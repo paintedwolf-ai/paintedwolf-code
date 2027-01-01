@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -19,10 +20,13 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/scan"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/watch"
+	"github.com/lycaon/lycaon/internal/watchkind"
+	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -56,32 +60,12 @@ func (p watchIngressProbe) expectMatch(t *testing.T, receipt watch.RegisterRecei
 	p.matched[kind] = true
 }
 
-// Discover producer coverage from the actual registered watch schema. Polling
-// and timers are owned by the watch scheduler and exercised with its fake clock
-// in WW03, WW05 and the source integration tests, without an app startup hook.
-func (p watchIngressProbe) checkInventory(t *testing.T, built *ServeApp) {
+// checkInventory wants a producer for every kind a watch can have. Polling and
+// timers are driven by the watch scheduler, without an app startup hook.
+func (p watchIngressProbe) checkInventory(t *testing.T) {
 	t.Helper()
-	meta, ok := built.ToolRegistry.Meta("watch")
-	if !ok {
-		t.Fatal("watch tool not registered by Build")
-	}
-	properties, _ := meta.ArgsSchema["properties"].(map[string]any)
-	conditions, _ := properties["conditions"].(map[string]any)
-	items, _ := conditions["items"].(map[string]any)
-	fields, _ := items["properties"].(map[string]any)
-	kind, _ := fields["kind"].(map[string]any)
-	vocabulary, _ := kind["enum"].([]any)
-	if len(vocabulary) == 0 {
-		t.Fatal("registered watch schema declares no condition kinds")
-	}
-	declared := make(map[string]bool, len(vocabulary))
-	for _, value := range vocabulary {
-		name, ok := value.(string)
-		if !ok {
-			t.Errorf("invalid condition kind %v", value)
-			continue
-		}
-		declared[name] = true
+	kinds := watchkind.Matching(func(k watchkind.Kind) bool { return k.Watch })
+	for _, name := range kinds {
 		switch name {
 		case "timer", "http_ready", "port_ready":
 			continue
@@ -91,8 +75,8 @@ func (p watchIngressProbe) checkInventory(t *testing.T, built *ServeApp) {
 		}
 	}
 	for name := range p.matched {
-		if !declared[name] {
-			t.Errorf("%s: matched by a producer but missing from the registered schema", name)
+		if !slices.Contains(kinds, name) {
+			t.Errorf("%s: matched by a producer but no watch can have it", name)
 		}
 	}
 }
@@ -219,7 +203,7 @@ func assertBuiltWatchWorkerProducers(t *testing.T, built *ServeApp, probe watchI
 	}
 	_, err = built.DB.ExecContext(ctx, `UPDATE worker_jobs SET status = 'held', hold_reason = 'decision' WHERE id = ?`, job)
 	testutil.FailErr(t, "park the asking worker", err)
-	testutil.FailErr(t, "answer worker decision", built.Boards.AnswerDecision.Resolver.Resolve(ctx, asked, api.Message{
+	testutil.FailErr(t, "answer worker decision", worker.NewSQLDecisionResolver(sessionstore.NewSQL(built.DB), built.Workers.Queue).Resolve(ctx, asked, api.Message{
 		ID: "watch-ingress-answer", Role: api.MessageRoleUser, Content: "continue", CreatedAt: time.Now().UTC(),
 	}))
 	_, err = built.DB.ExecContext(ctx, `UPDATE worker_jobs SET status = 'running', hold_reason = '' WHERE id = ?`, job)

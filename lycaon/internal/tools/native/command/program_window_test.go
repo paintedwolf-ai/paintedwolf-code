@@ -17,6 +17,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/pathgrant"
@@ -26,6 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/sourcescope"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -69,6 +71,10 @@ func (o *countingOpener) OpenCommandWindow(ctx context.Context, in sourceledger.
 		o.last.Store(win)
 	}
 	return win, err
+}
+
+func (o *countingOpener) PlaceScratch(ctx context.Context, projectID, sessionID, dir string) error {
+	return o.inner.PlaceScratch(ctx, projectID, sessionID, dir)
 }
 
 func newWindowFixture(t *testing.T, timing sourceledger.Timing) *windowFixture {
@@ -133,7 +139,7 @@ func (f *windowFixture) forcePass(t *testing.T, paths ...string) {
 	var generation int
 	testutil.FailErr(t, "read roots generation", f.Database.QueryRowContext(t.Context(), `SELECT roots_generation FROM projects WHERE id = ?`, testdbseed.DefaultProjectID).Scan(&generation))
 	testutil.FailErr(t, "force inventory pass", f.ledger.Inventory.EnsureInventory(t.Context(), sourceledger.InventoryRequest{
-		ProjectID: testdbseed.DefaultProjectID, RootsGeneration: generation, Roots: []sourceledger.RootSpec{{ID: "r1", Path: f.Dir}}, Force: true, Wait: true,
+		ProjectID: testdbseed.DefaultProjectID, RootsGeneration: generation, Roots: []sourceledger.RootSpec{{ID: "r1", Path: f.Dir}}, Force: true,
 	}))
 }
 
@@ -309,6 +315,58 @@ func TestProgramWindowACCW04WorkerBranchOpensNone(t *testing.T) {
 	}
 	if rows := f.windowRows(t); rows != 0 {
 		t.Fatalf("worker window rows = %d, want 0", rows)
+	}
+}
+
+// Open views re-read a chat's places when the project signals a change, so a
+// scratch folder that a command filled is listed by the time of that signal.
+func TestCommandListsTheScratchItFilled(t *testing.T) {
+	lead := func(*testing.T, *windowFixture) {}
+	cases := []struct {
+		name    string
+		prepare func(t *testing.T, f *windowFixture)
+		file    string
+		want    bool
+	}{
+		{"the chat's command", lead, "notes.md", true},
+		{"no window could open", func(_ *testing.T, f *windowFixture) {
+			f.opener.before = func(context.Context) error { return errors.New("reconcile unavailable") }
+		}, "notes.md", true},
+		{"a worker's command", func(t *testing.T, f *windowFixture) {
+			testdbseed.InsertChildSession(t, f.Database, "worker-session", f.Session)
+			f.Session = "worker-session"
+			configure := f.Configure
+			f.Configure = func(tc *tools.ToolContext) {
+				configure(tc)
+				tc.Source.SourceWorkspaceKind, tc.Identity.WorkerJobID = api.SourceWorkspaceKindWorker, "job-1"
+				tc.Source.WorkerBranchRoot, tc.Source.BranchWorkspace = f.Dir, validBranchWorkspace{}
+			}
+		}, "notes.md", true},
+		{"program temp only", lead, enginepaths.ProgramTempDirName + "/a.o", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newWindowFixture(t, sourceledger.Timing{})
+			chat := f.Session
+			tc.prepare(t, f)
+			anchor, _ := projectroot.OutsideRel(f.ScratchDir)
+			listed := func() bool {
+				locations, err := f.ledger.ChatLocations(t.Context(), chat)
+				return err == nil && slices.ContainsFunc(locations, func(l sourceledger.ChatLocation) bool { return l.Anchor == anchor && l.Available() })
+			}
+			var signaled atomic.Bool
+			t.Cleanup(sourcefeed.SubscribeAll(func(string, string, sourcefeed.Notice) {
+				if listed() {
+					signaled.Store(true)
+				}
+			}))
+			if outcome := f.run(t, fmt.Sprintf(`external -- /bin/sh -c 'echo notes > %q'`, filepath.Join(f.ScratchDir, tc.file))); outcome.Status != 0 {
+				t.Fatalf("outcome = %+v", outcome)
+			}
+			if listed() != tc.want || signaled.Load() != tc.want {
+				t.Fatalf("listed = %t, signaled = %t, want %t", listed(), signaled.Load(), tc.want)
+			}
+		})
 	}
 }
 
@@ -837,11 +895,6 @@ func TestPublishedNoChangeWindowSurvivesSettlementAndRestart(t *testing.T) {
 		if folder.State != api.SourceWindowCoverageComplete {
 			t.Fatalf("unexpected observation gap %+v", folder)
 		}
-	}
-	var objects int
-	testutil.FailErr(t, "count pinned objects", reopened.QueryRowContext(ctx, "SELECT count(*) FROM source_command_window_objects WHERE window_id = ?", window).Scan(&objects))
-	if objects != 0 {
-		t.Fatalf("pinned objects = %d", objects)
 	}
 	testutil.FailErr(t, "delete chat", chat.Sessions.Delete(ctx, f.Session))
 	collected, err := db.New(reopened).DeleteUnreferencedEndedSourceCommandWindows(ctx)

@@ -179,6 +179,10 @@ func withSessionStore(store *sessionstore.Repositories) testDeps {
 func (*recordingInventoryService) SuspendInventory(context.Context, string) (func(), error) {
 	return func() {}, nil
 }
+func (*recordingInventoryService) HeadMovedSincePass(context.Context, string, []sourceledger.RootSpec) bool {
+	return true
+}
+
 func (*recordingInventoryService) ObservePaths(context.Context, string, []sourceledger.RootSpec, []sourceledger.PathRef) (int, error) {
 	return 0, nil
 }

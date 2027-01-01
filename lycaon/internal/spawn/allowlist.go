@@ -2,21 +2,18 @@ package spawn
 
 import (
 	"fmt"
-	"slices"
 	"sort"
 	"strings"
 	"sync"
 
 	"github.com/lycaon/lycaon/config"
-	"github.com/lycaon/lycaon/internal/agentdef"
 )
 
 type implementDefaultSpawnYAML struct {
-	AllowedAgents          []string          `yaml:"allowed_agents"`
-	SurfaceLanes           map[string]string `yaml:"surface_lanes"`
-	MaxInFlightTaskWorkers int               `yaml:"max_in_flight_task_workers"`
-	MaxReadTaskWorkers     int               `yaml:"max_read_task_workers"`
-	MaxWriteTaskWorkers    int               `yaml:"max_write_task_workers"`
+	AllowedAgents          []string `yaml:"allowed_agents"`
+	MaxInFlightTaskWorkers int      `yaml:"max_in_flight_task_workers"`
+	MaxReadTaskWorkers     int      `yaml:"max_read_task_workers"`
+	MaxWriteTaskWorkers    int      `yaml:"max_write_task_workers"`
 }
 
 var (
@@ -52,16 +49,6 @@ func loadImplementDefaultSpawn() (implementDefaultSpawnYAML, error) {
 	}
 	if len(raw.AllowedAgents) == 0 {
 		return implementDefaultSpawnYAML{}, fmt.Errorf("implement-default spawn: allowed_agents is empty")
-	}
-	for surfaceID, lane := range raw.SurfaceLanes {
-		if strings.TrimSpace(surfaceID) == "" {
-			return implementDefaultSpawnYAML{}, fmt.Errorf("implement-default spawn: surface_lanes has an empty surface id")
-		}
-		if !slices.Contains(agentdef.DispatchLanes(), strings.TrimSpace(lane)) {
-			return implementDefaultSpawnYAML{}, fmt.Errorf(
-				"implement-default spawn: surface_lanes[%s] = %q is not one of %s",
-				surfaceID, lane, strings.Join(agentdef.DispatchLanes(), ", "))
-		}
 	}
 	if raw.MaxInFlightTaskWorkers <= 0 {
 		return implementDefaultSpawnYAML{}, fmt.Errorf("implement-default spawn: max_in_flight_task_workers must be positive")

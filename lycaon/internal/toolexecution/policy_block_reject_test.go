@@ -3,10 +3,11 @@ package toolexecution
 import (
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/pkg/api"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/pkg/api"
 
 	"github.com/lycaon/lycaon/internal/authzcontext"
 	"github.com/lycaon/lycaon/internal/authzcontext/authztest"
@@ -91,7 +92,7 @@ func TestUnrenderedRejectIsRenderedAtTheBoundary(t *testing.T) {
 		"reason": "socks_proxy must be a boolean",
 	}}
 
-	out := exec.Rejections.renderUnrenderedReject("command", bare)
+	out := exec.Rejections.renderUnrenderedReject(t.Context(), "command", bare)
 	refusal, rendered := guidance.RefusalFromError(out)
 	if !rendered {
 		t.Fatalf("bare reject left the boundary unrendered: %#v", out)
@@ -110,11 +111,11 @@ func TestUnrenderedRejectIsRenderedAtTheBoundary(t *testing.T) {
 // The backstop renders refusals; it does not invent them.
 func TestBoundaryLeavesPlainErrorsAlone(t *testing.T) {
 	exec := NewExecutor(nil, tools.NewDefaultRegistry(), "implement")
-	if got := exec.Rejections.renderUnrenderedReject("command", nil); got != nil {
+	if got := exec.Rejections.renderUnrenderedReject(t.Context(), "command", nil); got != nil {
 		t.Fatalf("nil error became %#v", got)
 	}
 	plain := context.Canceled
-	if got := exec.Rejections.renderUnrenderedReject("command", plain); !errors.Is(got, plain) {
+	if got := exec.Rejections.renderUnrenderedReject(t.Context(), "command", plain); !errors.Is(got, plain) {
 		t.Fatalf("plain error rewritten to %#v", got)
 	}
 }
@@ -157,7 +158,7 @@ func TestExecutorPreservesStructuredFailurePartialOutput(t *testing.T) {
 func TestCoordinatorProfileDenialDoesNotInventDispatchState(t *testing.T) {
 	boundary := sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{{ID: "coordinator", Tools: map[string]bool{"read": true}}})
 	policy := toolprofiles.NewProfilePolicyEngine(boundary)
-	for _, name := range []string{"state_start", "write"} {
+	for _, name := range []string{"web_search", "write"} {
 		decision, err := policy.Evaluate(t.Context(), platform.PolicyContext{ToolName: name, ProfileID: "coordinator"})
 		if err != nil {
 			t.Fatalf("evaluate %s: %v", name, err)
@@ -198,7 +199,7 @@ func TestAskExecutorAdmitsOnlyRegisteredReadTools(t *testing.T) {
 		allowed    bool
 	}{
 		{name: "command", registered: true, allowed: true},
-		{name: "command_output", registered: true, allowed: true},
+		{name: "python", registered: true, allowed: true},
 		{name: "write", registered: true},
 		{name: "mcp_fixture_read", registered: true, mcpRead: true, allowed: true},
 		{name: "mcp_fixture_mutation", registered: true},
@@ -358,6 +359,8 @@ type fixedDenyGate struct {
 	hitl.ApprovalGate
 	result *hitl.ApprovalResult
 }
+
+func (fixedDenyGate) ReadHolds(context.Context, hitl.ProposedAction) *hitl.ReadHolds { return nil }
 
 func (g fixedDenyGate) Evaluate(context.Context, hitl.ProposedAction) (*hitl.ApprovalResult, error) {
 	return g.result, nil

@@ -6,7 +6,7 @@ selector:
   x-paintedwolf-tools:
     - {class: program_execution}
     - {class: python_execution}
-requires_facts: [paintedwolf.database_calls_limit, paintedwolf.database_calls_needed, paintedwolf.database_commits, paintedwolf.database_conflict, paintedwolf.database_discarded, paintedwolf.database_discovery, paintedwolf.database_files_read, paintedwolf.database_files_total, paintedwolf.database_generation, paintedwolf.database_limit_analysis, paintedwolf.database_limit_database_mib, paintedwolf.database_limit_databases, paintedwolf.database_limit_filters, paintedwolf.database_limit_instructions, paintedwolf.database_limit_links, paintedwolf.database_limit_memory_mib, paintedwolf.database_limit_name_bytes, paintedwolf.database_limit_objects, paintedwolf.database_limit_output_kib, paintedwolf.database_limit_relation, paintedwolf.database_limit_rows, paintedwolf.database_limit_script_kib, paintedwolf.database_limit_seconds, paintedwolf.database_limit_session_mib, paintedwolf.database_limit_statement_kib, paintedwolf.database_limit_statements, paintedwolf.database_limit_value_kib, paintedwolf.database_limited_files, paintedwolf.database_limited_prefix, paintedwolf.database_line, paintedwolf.database_lost_attachments, paintedwolf.database_lost_functions, paintedwolf.database_lost_parameters, paintedwolf.database_lost_rows, paintedwolf.database_lost_temporary, paintedwolf.database_narrower_path, paintedwolf.database_partial, paintedwolf.database_reason, paintedwolf.database_relation, paintedwolf.database_resume, paintedwolf.database_resume_line, paintedwolf.database_resume_repeat, paintedwolf.database_resume_saved, paintedwolf.database_resume_text, paintedwolf.database_text, paintedwolf.database_unresolved_calls, paintedwolf.database_visible, paintedwolf.database_visible_more, paintedwolf.next_steps, paintedwolf.program_completed_effects, paintedwolf.program_effects_final, paintedwolf.program_uncertain_effects, paintedwolf.reason_cause, paintedwolf.reason_fix, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.database_calls_limit, paintedwolf.database_calls_needed, paintedwolf.database_columns_named, paintedwolf.database_commits, paintedwolf.database_conflict, paintedwolf.database_discarded, paintedwolf.database_discovery, paintedwolf.database_files_read, paintedwolf.database_files_total, paintedwolf.database_generation, paintedwolf.database_limit_analysis, paintedwolf.database_limit_database_mib, paintedwolf.database_limit_databases, paintedwolf.database_limit_filters, paintedwolf.database_limit_instructions, paintedwolf.database_limit_links, paintedwolf.database_limit_memory_mib, paintedwolf.database_limit_name_bytes, paintedwolf.database_limit_objects, paintedwolf.database_limit_output_kib, paintedwolf.database_limit_relation, paintedwolf.database_limit_rows, paintedwolf.database_limit_script_kib, paintedwolf.database_limit_seconds, paintedwolf.database_limit_session_mib, paintedwolf.database_limit_statement_kib, paintedwolf.database_limit_statements, paintedwolf.database_limit_value_kib, paintedwolf.database_limited_files, paintedwolf.database_limited_prefix, paintedwolf.database_line, paintedwolf.database_lost_attachments, paintedwolf.database_lost_functions, paintedwolf.database_lost_parameters, paintedwolf.database_lost_rows, paintedwolf.database_lost_temporary, paintedwolf.database_narrower_path, paintedwolf.database_partial, paintedwolf.database_reason, paintedwolf.database_relation, paintedwolf.database_resume, paintedwolf.database_resume_line, paintedwolf.database_resume_repeat, paintedwolf.database_resume_saved, paintedwolf.database_resume_text, paintedwolf.database_text, paintedwolf.database_unresolved_calls, paintedwolf.database_values_given, paintedwolf.database_visible, paintedwolf.database_visible_more, paintedwolf.next_steps, paintedwolf.program_completed_effects, paintedwolf.program_effects_final, paintedwolf.program_uncertain_effects, paintedwolf.reason_cause, paintedwolf.reason_fix, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "COMMAND_DATABASE_STOPPED"
 effect: block
 x-paintedwolf-category: recoverable
@@ -23,7 +23,7 @@ fix: >-
 instead: ''
 x-paintedwolf-reasons:
   fact: paintedwolf.database_reason
-  values: [read_only, unsupported, syntax, unknown_object, attach_refused, admission, execution, uncommitted_transaction, busy, source_changed, interrupted, budget_exceeded, filling, records_held] # codegen:DatabaseErrorKind.stopped
+  values: [read_only, unsupported, syntax, unknown_object, value_count, attach_refused, admission, execution, uncommitted_transaction, busy, source_changed, interrupted, budget_exceeded, filling, records_held, records_failed] # codegen:DatabaseErrorKind.stopped
   words:
     read_only:
       cause: The invocation was read-only and could not save changes.
@@ -37,6 +37,9 @@ x-paintedwolf-reasons:
     unknown_object:
       cause: The command names a database, table or column that this view does not have, or its SQL is not valid.
       fix: Correct the name or the statement.
+    value_count:
+      cause: "The statement does not give one value for each column that it names. Columns named: {{ paintedwolf.database_columns_named }}. Values in the row: {{ paintedwolf.database_values_given }}."
+      fix: Give one value for each named column.
     attach_refused:
       cause: ATTACH accepts only another listed session database, by its address.
       fix: "Report the failed step and any confirmed effects.{% if paintedwolf.database_visible %} Session databases: {{ paintedwolf.database_visible }}{% if paintedwolf.database_visible_more %} and {{ paintedwolf.database_visible_more }} more{% endif %}.{% endif %}"
@@ -52,6 +55,9 @@ x-paintedwolf-reasons:
     records_held:
       cause: An earlier change to the session's records has yet to settle.
       fix: Check which changes took effect before sending any more.
+    records_failed:
+      cause: An error in the host stopped this change to the session's records.
+      fix: Do not send the same change in another form. Report the failed step and any confirmed effects.
     busy:
       cause: Another operation was using the database.
       fix: "{% if not paintedwolf.database_commits %}Run it again when that operation finishes.{% endif %}"
@@ -68,6 +74,24 @@ x-paintedwolf-reasons:
       cause: "The project read reached {{ paintedwolf.database_files_read }} of {{ paintedwolf.database_files_total }} files."
       fix: Narrow the statement by path or name, or try again. The files already read are kept.
 x-paintedwolf-scenarios:
+  - id: value-count
+    vars:
+      tool: command
+      database_reason: value_count
+      database_line: 1
+      database_columns_named: 5
+      database_values_given: 4
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
+  - id: records-failed
+    vars:
+      tool: command
+      database_reason: records_failed
+      database_line: 1
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
   - id: records-held
     vars:
       tool: command

@@ -1,0 +1,1 @@
+`sqlite3 {{ coordination_records }} "INSERT INTO blueprint_plans(blueprint_path) VALUES ('{% if blueprint_path %}{{ blueprint_path }}{% else %}<path of the Blueprint>{% endif %}')"`

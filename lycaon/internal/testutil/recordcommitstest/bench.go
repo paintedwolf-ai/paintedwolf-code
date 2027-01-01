@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"modernc.org/sqlite"
+
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -19,7 +21,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
-	"modernc.org/sqlite"
 )
 
 const (
@@ -110,6 +111,11 @@ func (b *Bench) NewStore() *recordcommits.Store {
 	return recordcommits.New(b.handle, db.New(b.handle), recordcommits.Options{Services: services, Roots: b.Roots, After: b.After})
 }
 
+// NoRules is a project and a posture without a rule about rows.
+func NoRules(context.Context, string, recordrelations.WriteOperation, map[string]any) error {
+	return nil
+}
+
 // Service is the bench's service of that name, for a store that binds it itself.
 func (b *Bench) Service(name string) recordcommits.Service { return service{b, name} }
 
@@ -119,9 +125,6 @@ type service struct {
 }
 
 func (s service) Act(r recordrelations.WriteRequest) (recordcommits.Act, error) {
-	if r.Tool == "" {
-		return recordcommits.Act{Unjudged: "the bench declares no tool"}, nil
-	}
 	return recordcommits.Act{Args: r.Values}, nil
 }
 
@@ -248,6 +251,7 @@ func (b *Bench) Readers() *recordrelations.Readers {
 func Relations(edit ...func(map[recordrelations.Name]*recordrelations.WriteSpec)) []recordrelations.Relation {
 	const host, agent = recordrelations.ColumnHost, recordrelations.ColumnAgent
 	owner := []recordrelations.WriteOwnerRule{{Role: recordrelations.OwnerSelfSession}}
+	unjudged := recordrelations.RowApproval{Unjudged: "the bench judges no row"}
 	specs := map[recordrelations.Name]*recordrelations.WriteSpec{
 		recordrelations.SharedFindings: {
 			OwnRows: true,
@@ -256,7 +260,7 @@ func Relations(edit ...func(map[recordrelations.Name]*recordrelations.WriteSpec)
 				"summary": {Authority: agent}, "body": {Authority: agent}, "ref": {Authority: agent}, "created_at": {Authority: host},
 			},
 			Operations: []recordrelations.WriteOperation{{
-				ID: "shared_findings.insert", Owner: owner,
+				ID: "shared_findings.insert", Owner: owner, Approval: unjudged,
 				Forms:   []recordrelations.WriteFormSpec{{Kind: recordrelations.WriteFormInsert}, {Kind: recordrelations.WriteFormInsertSelect}},
 				Settles: recordrelations.SettleCommit, Effect: recordrelations.EffectHostState, Service: Findings,
 				StableKey: []string{"finding_id"}, IDColumn: "finding_id", PermanentRows: true,
@@ -267,7 +271,7 @@ func Relations(edit ...func(map[recordrelations.Name]*recordrelations.WriteSpec)
 			OwnRows: true,
 			Columns: map[string]recordrelations.WriteColumnSpec{"id": {Authority: host}, "name": {Authority: agent}, "kind": {Authority: agent}},
 			Operations: []recordrelations.WriteOperation{{
-				ID: "host_resources.insert", Owner: owner,
+				ID: "host_resources.insert", Owner: owner, Approval: unjudged,
 				Forms:   []recordrelations.WriteFormSpec{{Kind: recordrelations.WriteFormInsert}},
 				Settles: recordrelations.SettleInvocationEnd, Effect: recordrelations.EffectHostState, Service: Resources,
 				StableKey: []string{"id"}, IDColumn: "id", PermanentRows: true,

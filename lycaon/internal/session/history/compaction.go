@@ -295,8 +295,7 @@ func (m *Service) writeCompactionView(ctx context.Context, sess *api.Session, or
 	if err := m.compactionStore.PutCompactionView(ctx, sess.ID, view); err != nil {
 		return err
 	}
-	// A new cut replaces the rendered prefix, so the next summary may too.
-	m.enrichment.forget(sess.ID)
+	m.enrichment.prefixReplaced(sess.ID)
 	slog.DebugContext(ctx, "compaction generation applied", "session_id", sess.ID, "generation", generation,
 		"chunks_compacted", report.ChunksCompacted, "session_compacted", report.SessionCompacted,
 		"tokens_before", report.TokensBefore, "tokens_after", report.TokensAfter)

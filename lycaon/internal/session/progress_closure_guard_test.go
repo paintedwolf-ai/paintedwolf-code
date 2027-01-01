@@ -1,33 +1,34 @@
 package session
 
 import (
-	"context"
+	"database/sql"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/owedresults/owedtest"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-type closureTestNames map[string]workerrecords.JobNames
-
-func (f closureTestNames) NamesByJob(_ context.Context, jobID string) (workerrecords.JobNames, bool, error) {
-	names, ok := f[jobID]
-	return names, ok, nil
+func newClosureGuardManager(t *testing.T, store progress.Store) *Host {
+	t.Helper()
+	mgr, _ := newClosureGuardHost(t)
+	mgr.SetProgressStore(store)
+	return mgr
 }
 
-func newClosureGuardManager(t *testing.T, store progress.Store) *Host {
+func newClosureGuardHost(t *testing.T) (*Host, *store.Repositories) {
 	t.Helper()
 	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})))
 	hints, err := guidance.LoadHintConfigStock()
@@ -36,13 +37,8 @@ func newClosureGuardManager(t *testing.T, store progress.Store) *Host {
 	mgr, sessionStore := newTestManager(t)
 	testdbseed.InsertSession(t, sessionStore.DB(), "root-1", testdbseed.DefaultProjectID)
 	mgr.SetRejectFormatter(rejectFmt)
-	mgr.SetProgressStore(store)
-	mgr.Coordinator.ProgressClosure.SetNames(closureTestNames{
-		"job-1": {Worker: "first", Handle: "first#1"},
-		"job-2": {Worker: "second", Handle: "second#1"},
-	})
 	mgr.SetOARPipeline(testCoordinatorPreInvokePipeline(t), oar.NewRenderer(rejectFmt, nil))
-	return mgr
+	return mgr, sessionStore
 }
 
 func testCoordinatorPreInvokePipeline(t *testing.T) *oar.GuardPipeline {
@@ -59,171 +55,56 @@ func testCoordinatorPreInvokePipeline(t *testing.T) *oar.GuardPipeline {
 	return pipeline
 }
 
-func closureGuardPreInvoke(t *testing.T, mgr *Host, sess *api.Session, rootID, tool string) (bool, error) {
-	t.Helper()
-	snap, err := mgr.RewindRuntime.Progress.Snapshot(t.Context(), rootID)
-	testutil.FailErr(t, "snapshot", err)
-	baseline, armed := mgr.Coordinator.ProgressClosure.Baseline(rootID)
-	reject, blocked, err := mgr.ToolPolicy.Block(t.Context(), oar.AnchorCoordinatorPreInvoke, sess, tool, nil, func(gc *oar.GuardContext) error {
-		guard.ObserveProgressReconciliationBeforeDispatch(sess, snap.OpenStepCount(), tool, baseline, armed, gc)
-		return nil
-	})
-	if err != nil {
-		return false, err
-	}
-	if blocked {
-		if reject != nil {
-			return false, reject
+// A finish that came while a step was open holds back a coordinator that has
+// seen it and goes on without accounting for it, and nothing else.
+func TestAShownFinishHoldsBackWorkUntilItIsAccountedFor(t *testing.T) {
+	mgr, repositories := newClosureGuardHost(t)
+	database := repositories.DB().(*db.Store)
+	testdbseed.InsertWorkflowRun(t, database, "run-root-1", "root-1", testdbseed.DefaultProjectID)
+	plan := progresstest.Over(database, progress.NewSQLStore(database, repositories))
+	mgr.SetProgressStore(plan)
+	rows := progresstest.SeedRows(t, plan, "root-1", progresstest.Item{Label: "step a"}, progresstest.Item{Label: "step b"}).Rows
+	root, child := &api.Session{ID: "root-1"}, &api.Session{ID: "child-1", ParentSessionID: "root-1"}
+	held := func(sess *api.Session, tool string) bool {
+		t.Helper()
+		snapshot, err := plan.Snapshot(t.Context(), "root-1")
+		testutil.FailErr(t, "read the checklist", err)
+		shown, err := mgr.Coordinator.ProgressClosure.Shown(t.Context(), "root-1")
+		testutil.FailErr(t, "read the shown results", err)
+		reject, blocked, err := mgr.ToolPolicy.Block(t.Context(), oar.AnchorCoordinatorPreInvoke, sess, tool, nil, func(gc *oar.GuardContext) error {
+			guard.ObserveProgressReconciliationBeforeDispatch(sess, snapshot.OpenStepCount(), tool, shown, gc)
+			return nil
+		})
+		testutil.FailErr(t, "evaluate "+tool, err)
+		if !blocked {
+			return false
 		}
-		return true, nil
+		if reject == nil || reject.Code() != policycode.ProgressReconciliationRequired {
+			t.Fatalf("%s was refused with %v", tool, reject)
+		}
+		return true
 	}
-	return false, nil
-}
+	want := func(when string, holds bool) {
+		t.Helper()
+		for _, tool := range []string{"workers.insert", "write"} {
+			if held(root, tool) != holds {
+				t.Fatalf("%s: %s held back = %v, want %v", when, tool, !holds, holds)
+			}
+		}
+		if held(root, "read") || held(child, "workers.insert") {
+			t.Fatalf("%s: a read or a worker was held back", when)
+		}
+	}
 
-func TestProgressClosureRejectWhenArmedAndNothingClosed(t *testing.T) {
-	store := progresstest.New(t, "root-1")
-	progresstest.SeedRows(t, store, "root-1",
-		progress.RowSpec{Label: "step a", State: "done"},
-		progress.RowSpec{Label: "step b"},
-		progress.RowSpec{Label: "step c"},
-	)
-	mgr := newClosureGuardManager(t, store)
-	sess := &api.Session{ID: "root-1"}
-
-	mgr.Coordinator.ProgressClosure.Arm(t.Context(), "root-1", "job-1")
-	skip, err := closureGuardPreInvoke(t, mgr, sess, "root-1", "task")
-	if err == nil || skip {
-		t.Fatalf("skip=%v err=%v", skip, err)
-	}
-	refusal, ok := guidance.RefusalFromError(err)
-	if !ok {
-		t.Fatalf("err = %T want a refusal", err)
-	}
-	if refusal.Code() != policycode.ProgressReconciliationRequired {
-		t.Fatalf("refusal code = %q", refusal.Code())
-	}
-	if !strings.Contains(refusal.Body, "PROGRESS_RECONCILIATION_REQUIRED") {
-		t.Fatalf("body = %q", refusal.Body)
-	}
-	if strings.Contains(refusal.Body, "job-1") {
-		t.Fatalf("body = %q names the job", refusal.Body)
-	}
-}
-
-func TestProgressClosureAccumulatesCompletedWork(t *testing.T) {
-	store := progresstest.New(t, "root-1")
-	progresstest.SeedRows(t, store, "root-1",
-		progress.RowSpec{Label: "step a"},
-		progress.RowSpec{Label: "step b"},
-	)
-	mgr := newClosureGuardManager(t, store)
-	mgr.Coordinator.ProgressClosure.Arm(t.Context(), "root-1", "job-1")
-	mgr.Coordinator.ProgressClosure.Arm(t.Context(), "root-1", "job-2")
-	mgr.Coordinator.ProgressClosure.Arm(t.Context(), "root-1", "job-1")
-	baseline, armed := mgr.Coordinator.ProgressClosure.Baseline("root-1")
-	if !armed || len(baseline.JobIDs) != 2 || baseline.JobIDs[0] != "job-1" || baseline.JobIDs[1] != "job-2" || len(baseline.Settled) != 2 {
-		t.Fatalf("baseline = %+v armed=%v want job-1 then job-2 once each", baseline, armed)
-	}
-}
-
-func TestProgressClosureRejectBlocksWriteWhenArmed(t *testing.T) {
-	store := progresstest.New(t, "root-1")
-	progresstest.SeedRows(t, store, "root-1", progress.RowSpec{Label: "step a"})
-	mgr := newClosureGuardManager(t, store)
-	sess := &api.Session{ID: "root-1"}
-	mgr.Coordinator.ProgressClosure.Arm(t.Context(), "root-1", "job-1")
-	skip, err := closureGuardPreInvoke(t, mgr, sess, "root-1", "write")
-	if err == nil || skip {
-		t.Fatalf("write should reject when armed; skip=%v err=%v", skip, err)
-	}
-}
-
-func TestProgressClosureRejectAllowsReadWhenArmed(t *testing.T) {
-	store := progresstest.New(t, "root-1")
-	progresstest.SeedRows(t, store, "root-1", progress.RowSpec{Label: "step a"})
-	mgr := newClosureGuardManager(t, store)
-	sess := &api.Session{ID: "root-1"}
-	mgr.Coordinator.ProgressClosure.Arm(t.Context(), "root-1", "job-1")
-	block, err := closureGuardPreInvoke(t, mgr, sess, "root-1", "read")
-	if err != nil || block {
-		t.Fatalf("read must allow; block=%v err=%v", block, err)
-	}
-}
-
-func TestProgressClosureAllowsDispatchAfterRelease(t *testing.T) {
-	store := progresstest.New(t, "root-1")
-	progresstest.SeedRows(t, store, "root-1",
-		progress.RowSpec{Label: "step a", State: "done"},
-		progress.RowSpec{Label: "step b"},
-	)
-	mgr := newClosureGuardManager(t, store)
-	sess := &api.Session{ID: "root-1"}
-	mgr.Coordinator.ProgressClosure.Arm(t.Context(), "root-1", "job-1")
-	mgr.Coordinator.ProgressClosure.Release("root-1", []string{"job-1"})
-
-	block, err := closureGuardPreInvoke(t, mgr, sess, "root-1", "task")
-	if err != nil || block {
-		t.Fatalf("after release must allow; block=%v err=%v", block, err)
-	}
-	if _, armed := mgr.Coordinator.ProgressClosure.Baseline("root-1"); armed {
-		t.Fatal("latch should clear after release")
-	}
-}
-
-func TestProgressClosureRejectSilentWhenUnarmed(t *testing.T) {
-	store := progresstest.New(t, "root-1")
-	progresstest.SeedRows(t, store, "root-1", progress.RowSpec{Label: "step a"})
-	mgr := newClosureGuardManager(t, store)
-	sess := &api.Session{ID: "root-1"}
-	block, err := closureGuardPreInvoke(t, mgr, sess, "root-1", "task")
-	if err != nil || block {
-		t.Fatalf("unarmed must allow; block=%v err=%v", block, err)
-	}
-}
-
-func TestProgressClosureArmSkipsWhenNothingPending(t *testing.T) {
-	store := progresstest.New(t, "root-1")
-	seeded := progresstest.SeedRows(t, store, "root-1",
-		progress.RowSpec{Label: "done"},
-		progress.RowSpec{Label: "note", State: "optional"},
-	)
-	progresstest.UpdateRows(t, store, "root-1",
-		progress.UpdateRowSpec{ID: seeded.Rows[0].ID, State: progresstest.State("done")},
-	)
-
-	mgr := newClosureGuardManager(t, store)
-	mgr.Coordinator.ProgressClosure.Arm(t.Context(), "root-1", "job-1")
-	if _, armed := mgr.Coordinator.ProgressClosure.Baseline("root-1"); armed {
-		t.Fatal("arm must no-op when pending is zero")
-	}
-}
-
-func TestProgressClosureRejectSkipsWorkerChild(t *testing.T) {
-	store := progresstest.New(t, "root-1")
-	progresstest.SeedRows(t, store, "root-1", progress.RowSpec{Label: "step a"})
-	mgr := newClosureGuardManager(t, store)
-	sess := &api.Session{ID: "child-1", ParentSessionID: "root-1"}
-	mgr.Coordinator.ProgressClosure.Arm(t.Context(), "root-1", "job-1")
-	block, err := closureGuardPreInvoke(t, mgr, sess, "root-1", "task")
-	if err != nil || block {
-		t.Fatalf("worker child must allow; block=%v err=%v", block, err)
-	}
-}
-
-func TestProgressClosureRowEditsDoNotClearWithoutHandleAck(t *testing.T) {
-	store := progresstest.New(t, "root-1")
-	seeded := progresstest.SeedRows(t, store, "root-1",
-		progress.RowSpec{Label: "step a"},
-		progress.RowSpec{Label: "step b"},
-	)
-	mgr := newClosureGuardManager(t, store)
-	mgr.Coordinator.ProgressClosure.Arm(t.Context(), "root-1", "job-1")
-
-	progresstest.UpdateRows(t, store, "root-1",
-		progress.UpdateRowSpec{ID: seeded.Rows[0].ID, State: progresstest.State("done")},
-		progress.UpdateRowSpec{ID: seeded.Rows[1].ID, Label: progresstest.Label("step b — waiting on rerun")},
-	)
-	if _, armed := mgr.Coordinator.ProgressClosure.Baseline("root-1"); !armed {
-		t.Fatal("row edits consumed a worker finish without acknowledge_results")
-	}
+	want("before a finish", false)
+	owedtest.Finish(t, database, "root-1", "first", "job-1")
+	want("before a message shows the finish", false)
+	owedtest.Show(t, database, "root-1", "message-1", "job-1")
+	want("after a message showed it", true)
+	progresstest.UpdateRows(t, plan, "root-1", progresstest.Change{ID: rows[0].ID, State: progresstest.State("done")})
+	want("after an edit that does not account for it", true)
+	testutil.FailErr(t, "account for the finish", db.InTx(t.Context(), database, nil, nil, func(_ *db.Queries, tx *sql.Tx) error {
+		return mgr.WorkerRecords.AccountJobsTx(t.Context(), tx, []string{"job-1"})
+	}))
+	want("after accounting for it", false)
 }

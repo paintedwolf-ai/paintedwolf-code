@@ -264,11 +264,11 @@ func TestPhaseHandoffCarriesDurableEvidenceAndResetsPreviousRunProgress(t *testi
 	wfStore := workflowpersistence.New(database)
 	manager := workflow.NewManager(wfStore, sessionsStore, manifests, nil)
 	testdbseed.InsertWorkflowRun(t, database, "previous-run", "chat", testdbseed.DefaultProjectID)
-	progressStore := progress.NewSQLStore(database, sessionsStore)
+	progressStore := progresstest.Over(database, progress.NewSQLStore(database, sessionsStore))
 	if _, err := progress.AdoptActiveRun(t.Context(), progressStore, "chat", "previous-run"); err != nil {
 		t.Fatalf("bind progress run: %v", err)
 	}
-	progresstest.SeedRows(t, progressStore, "chat", progress.RowSpec{Label: "old run checklist"})
+	progresstest.SeedRows(t, progressStore, "chat", progresstest.Item{Label: "old run checklist"})
 	_, err = database.ExecContext(ctx, `DELETE FROM workflow_runs WHERE id = 'previous-run'`)
 	testutil.FailErr(t, "clear previous run before handoff run", err)
 	now := time.Now().UTC()

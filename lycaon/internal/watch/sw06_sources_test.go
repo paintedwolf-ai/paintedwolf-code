@@ -121,7 +121,7 @@ func TestSW06CoordinatorWorkAndParkAcrossWorkerDecisionAndFailure(t *testing.T) 
 	store.SetLeaseWakeHandler(func(_ context.Context, _ awaitstore.Lease, winner awaitstore.Condition) {
 		wokeCh <- winner
 	})
-	parkRes, err := store.SelectOrPark(t.Context(), SelectRequest{
+	parkRes, err := SelectOrPark(t.Context(), t, store, SelectRequest{
 		Owner:     owner,
 		Handles:   []string{failWatch.Handle},
 		AllowPark: true,

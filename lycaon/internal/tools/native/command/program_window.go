@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -30,6 +31,7 @@ type programWindow struct {
 	// unobservedFolders lists what the window was due to cover, for a launch
 	// that ran with no window open.
 	unobservedFolders func([]sourceledger.OutsideRootSpec) []api.CommandFolderCoverage
+	scratch           scratchListing
 	clock             commandprogram.Clock
 	once              sync.Once
 	cancel            context.CancelFunc
@@ -68,8 +70,9 @@ func newProgramWindow(tc tools.ToolContext, commandLine string, clock commandpro
 			}
 			return unobservedFolders(tc, specs, outsideOnly || workerEligible)
 		},
-		clock: clock,
-		ready: make(chan struct{}),
+		scratch: scratchListingFor(tc),
+		clock:   clock,
+		ready:   make(chan struct{}),
 	}
 }
 
@@ -149,6 +152,22 @@ func (w *programWindow) unobserved(ctx context.Context) (func(), error) {
 	return func() {}, nil
 }
 
+// reportSavesDuring names what others saved while the programs ran and the files
+// no longer hold. A window that did not open in time has no start to ask from.
+func (w *programWindow) reportSavesDuring(ctx context.Context, tc tools.ToolContext) {
+	if !w.launchedExternal() {
+		return
+	}
+	select {
+	case <-w.ready:
+	default:
+		return
+	}
+	if w.window.open != nil {
+		sourceview.ReportSavesDuring(context.WithoutCancel(ctx), tc, w.window.open.Ordinal())
+	}
+}
+
 // settle ends the window when evaluation has ended. An open still in flight has
 // no launch left to serve, so it is abandoned.
 func (w *programWindow) settle(ctx context.Context) {
@@ -162,6 +181,7 @@ func (w *programWindow) settle(ctx context.Context) {
 	outside := append([]string(nil), w.launchedOutside...)
 	w.mu.Unlock()
 	if w.window.open == nil {
+		w.scratch.place(ctx)
 		if len(outside) > 0 {
 			invalidateUnobservedLinkedWriteRoots(w.gitRoots, outside)
 		}

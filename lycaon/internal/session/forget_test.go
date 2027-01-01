@@ -63,12 +63,8 @@ func TestForgetSessionClearsEveryReleasedStore(t *testing.T) {
 
 	const sid = "sess-1"
 	progressStore := progresstest.New(t, sid)
-	progresstest.SeedRows(t, progressStore, sid, progress.RowSpec{Label: "task"})
+	progresstest.SeedRows(t, progressStore, sid, progresstest.Item{Label: "task"})
 	m.SetProgressStore(progressStore)
-	m.Coordinator.ProgressClosure.SetNames(closureTestNames{
-		"job-closure": {Worker: "fixture", Handle: "fixture#1"},
-	})
-	m.Coordinator.ProgressClosure.Arm(t.Context(), sid, "job-closure")
 	m.Runner.Closeouts.RecordGroundingFriction(t.Context(), sid)
 	m.Runner.Closeouts.NoteCloseoutGroundingReject(t.Context(), sid, "citation", "offender", guidance.ParseCloseoutDraft("draft", citationmd.Options{}), nil)
 	m.Coordinator.Batch.AcceptSynthesis(t.Context(), sid)
@@ -87,7 +83,9 @@ func TestForgetSessionClearsEveryReleasedStore(t *testing.T) {
 	}
 	writeRootRuntime := approvalstate.NewSandboxPathGrantRuntime()
 	m.Resources.Authority.Writes = writeRootRuntime
-	writeRootRuntime.Begin(sid, "/opt/cache", "call-1")
+	cacheKey, err := approvalstate.WritePathAskKey("/opt/cache")
+	testutil.FailErr(t, "WritePathAskKey", err)
+	writeRootRuntime.Begin(sid, cacheKey, "call-1")
 
 	progress.TurnStarted(sid)
 	m.Runner.SubmissionState.LeaveOpen(sid, "receipt", func(context.Context) error { return context.DeadlineExceeded })
@@ -108,9 +106,8 @@ func TestForgetSessionClearsEveryReleasedStore(t *testing.T) {
 	}
 
 	held := map[string]func() bool{
-		"progressClosureExpect": func() bool { _, ok := m.Coordinator.ProgressClosure.Baseline(sid); return ok },
-		"coordinatorBatchTurn":  func() bool { return m.Coordinator.Batch.TurnGuard(sid).SynthesisAcceptedThisTurn },
-		"mergeReconcile":        func() bool { return len(m.Promotion.Conflicts(sid, root, "a.go")) > 0 },
+		"coordinatorBatchTurn": func() bool { return m.Coordinator.Batch.TurnGuard(sid).SynthesisAcceptedThisTurn },
+		"mergeReconcile":       func() bool { return len(m.Promotion.Conflicts(sid, root, "a.go")) > 0 },
 		"compactionTokenCalibration": func() bool {
 			return m.Runner.History.Calibration(t.Context(), calibrationSession) != (compaction.PromptTokenCalibration{})
 		},
@@ -126,7 +123,7 @@ func TestForgetSessionClearsEveryReleasedStore(t *testing.T) {
 	if len(forgot) != 1 || forgot[0] != sid {
 		t.Fatalf("approval gate release = %v, want [%s]", forgot, sid)
 	}
-	if begin, _ := writeRootRuntime.Begin(sid, "/opt/cache", "call-1"); begin != approvalstate.SandboxAskMint {
+	if begin, _ := writeRootRuntime.Begin(sid, cacheKey, "call-1"); begin != approvalstate.SandboxAskMint {
 		t.Fatalf("write-root runtime pending state survived ForgetSession: %v", begin)
 	}
 

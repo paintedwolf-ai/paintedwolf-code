@@ -2,7 +2,6 @@ package contract
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -10,14 +9,15 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/recordcommits"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
+	"github.com/lycaon/lycaon/internal/scan/access"
 	scancadence "github.com/lycaon/lycaon/internal/scan/cadence"
-	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
 	scancfg "github.com/lycaon/lycaon/internal/scan/configuration"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
-	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
+	"github.com/lycaon/lycaon/internal/scan/requests"
 	"github.com/lycaon/lycaon/internal/scan/scantest"
-	scantoolapi "github.com/lycaon/lycaon/internal/scan/toolapi"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -29,50 +29,6 @@ import (
 	"github.com/lycaon/lycaon/test/contract/internal/rejectinventory"
 )
 
-type witnessScanRegistry struct {
-	scanners []scanbase.CodeScanner
-}
-
-func (r *witnessScanRegistry) Register(scanbase.CodeScanner) error { return nil }
-
-func (r *witnessScanRegistry) List(categories ...api.ScanCategory) ([]scanbase.ScannerMeta, error) {
-	out := make([]scanbase.ScannerMeta, 0, len(r.scanners))
-	for _, sc := range r.scanners {
-		entry := scancatalog.ScannerEntry{
-			ID: sc.ID(), Driver: "mock", Engine: "mock",
-			ScopeKind: string(scancatalog.ScopeCustom), Categories: []string{string(api.ScanCategorySecurity)},
-		}
-		out = append(out, scanbase.ScannerMeta{ID: sc.ID(), Categories: sc.Categories(), Contract: entry.Contract()})
-	}
-	return out, nil
-}
-
-func (r *witnessScanRegistry) Get(id string) (scanbase.CodeScanner, error) {
-	for _, sc := range r.scanners {
-		if sc.ID() == id {
-			return sc, nil
-		}
-	}
-	return nil, fmt.Errorf("scanner %q not found", id)
-}
-
-func (r *witnessScanRegistry) RunBest(ctx context.Context, categories []api.ScanCategory, req scanbase.ScanRequest) (*scanoutput.Result, error) {
-	candidates, err := r.List(categories...)
-	if err != nil || len(candidates) == 0 {
-		return nil, fmt.Errorf("no scanner")
-	}
-	sc, err := r.Get(candidates[0].ID)
-	if err != nil {
-		return nil, err
-	}
-	return sc.Run(ctx, req)
-}
-
-func (r *witnessScanRegistry) SelectForProject(_ context.Context, _ string, categories ...api.ScanCategory) scanbase.Selection {
-	meta, _ := r.List()
-	return scanbase.ReadSelection(meta).ForCategories(categories)
-}
-
 func collectScanPathAuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	t.Helper()
 	var witnesses refusalWitnesses
@@ -82,20 +38,25 @@ func collectScanPathAuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	testdbseed.InsertSession(t, db, "sess", testdbseed.DefaultProjectID)
 	store := scanbase.NewSQLStore(db)
 	coord := scanbase.NewCoordinator(store, nil, snapshottest.Open(t, store.DB(), t.TempDir()))
-	scanners := &witnessScanRegistry{scanners: []scanbase.CodeScanner{
-		&scantest.MockScanner{IDVal: "sast", CategoryList: []api.ScanCategory{api.ScanCategorySAST}},
-	}}
+	scanners := &scantest.MockRegistry{Scanner: &scantest.MockScanner{IDVal: "sast", CategoryList: []api.ScanCategory{api.ScanCategorySAST}}}
 	coord.Registry = scanners
-	full := scancadence.New(store, coord, scanners, nil, scancfg.DefaultGatesConfig(), nil)
+	service := &requests.Rows{
+		Database: db, Coordinator: coord, Registry: scanners, Passes: store.FullPasses,
+		Full: scancadence.New(store, coord, scanners, nil, scancfg.DefaultGatesConfig(), nil),
+	}
+	ask := func(tc tools.ToolContext, scope access.CallerScope, path string) error {
+		preparer := requests.Preparer{Rows: service, Tool: tc, Scope: func(context.Context, tools.ToolContext) (access.CallerScope, error) { return scope, nil }}
+		_, err := preparer.Prepare(ctx, recordcommits.Commit{}, []recordrelations.WriteRequest{{
+			Relation: recordrelations.ScanRequests, Op: recordrelations.RequestInsert, ID: "request",
+			Values: map[string]any{"categories": `["sast"]`, "paths": `["` + path + `"]`},
+		}})
+		return err
+	}
 
 	root, err := scanbase.CanonicalPath(t.TempDir())
 	contractcheck.FailErr(t, "canonical root", err)
 	contractcheck.FailErr(t, "write root source", os.WriteFile(filepath.Join(root, "source.go"), []byte("package p\n"), 0o600))
 
-	// 1. scan_paths.go: resolveScanPaths denies named paths when caller scope is unenforced.
-	regUnscoped := tools.NewDefaultRegistry()
-	viewsUnscoped := scantoolapi.ResultViews{Reads: store.Reads, FullPasses: store.FullPasses}
-	contractcheck.FailErr(t, "register unscoped scan tools", scantoolapi.RegisterScanTools(regUnscoped, coord, viewsUnscoped, scanners, full, nil, nil, nil))
 	projectRoots := []projectroot.RootRef{{ID: "r1", Label: "primary", Path: root, IsPrimary: true}}
 	tc := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: "sess", ProjectID: testdbseed.DefaultProjectID},
@@ -104,13 +65,12 @@ func collectScanPathAuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 			Roots:        projectRoots,
 		},
 	}
-	_, err = regUnscoped.Run(ctx, "scan_pack", map[string]any{"paths": []any{"source.go"}}, tc)
 	witnesses.record(t,
-		"scan_pack named path without caller scope",
-		err,
+		"scan of a named path in a folder that the call may not read",
+		ask(tc, access.CallerScope{}, "source.go"),
 		policycode.SandboxReadPathDenied.String(),
-		"field github.com/lycaon/lycaon/internal/scan/toolapi.CallerScope.Enforced",
-		rejectinventory.Source{Function: "github.com/lycaon/lycaon/internal/scan/toolapi.resolveScanPaths", Target: rejectCarrier},
+		"field github.com/lycaon/lycaon/internal/scan/access.AuthorizedFolder.RootID",
+		rejectinventory.Source{Function: "github.com/lycaon/lycaon/internal/scan/requests.resolveTarget", Target: rejectCarrier},
 	)
 
 	// Prepare a real isolated worker branch layout for worker branch refusals.
@@ -118,49 +78,34 @@ func collectScanPathAuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	binding, layout, err := manager.CreateWorkerBranch(ctx, projectRoots, "r1", "job-1")
 	contractcheck.FailErr(t, "create worker branch", err)
 
-	// 2. worker_source.go: branchTarget denies a worker branch scan without worker identity/scope.
 	tcBranchNoWorker := tc
 	tcBranchNoWorker.Source.Roots = layout.Roots
 	tcBranchNoWorker.Source.WorkerBranchRoot = binding.Root
 	tcBranchNoWorker.Source.BranchWorkspace = testutil.CompleteBranchWorkspace{}
-	_, err = regUnscoped.Run(ctx, "scan_pack", map[string]any{"paths": []any{"source.go"}}, tcBranchNoWorker)
 	witnesses.record(t,
-		"scan_pack worker branch target without worker identity",
-		err,
+		"scan of a worker's files without the worker's identity",
+		ask(tcBranchNoWorker, access.CallerScope{}, "source.go"),
 		policycode.SandboxReadPathDenied.String(),
-		"(github.com/lycaon/lycaon/internal/scan/toolapi.CallerScope).resolveBranchTarget",
-		rejectinventory.Source{Function: rejectinventory.MethodIdentity(scantoolapi.CallerScope{}, "branchTarget"), Target: rejectCarrier},
+		"github.com/lycaon/lycaon/internal/scan/requests.resolveBranchTarget",
+		rejectinventory.Source{Function: "github.com/lycaon/lycaon/internal/scan/requests.branchTarget", Target: rejectCarrier},
 	)
 
-	// 3. worker_source.go: workerFiles denies a worker directory target when no entries are readable.
-	regWorker := tools.NewDefaultRegistry()
-	viewsWorker := scantoolapi.ResultViews{
-		Reads:      store.Reads,
-		FullPasses: store.FullPasses,
-		ResolveScope: func(context.Context, tools.ToolContext) (scantoolapi.CallerScope, error) {
-			return scantoolapi.CallerScope{
-				ProjectID: testdbseed.DefaultProjectID,
-				Folders: []scantoolapi.AuthorizedFolder{{
-					RootID:        "r1",
-					Incarnation:   "inc-1",
-					CanonicalPath: root,
-					Inventory:     scanfindings.InventoryScope{Readable: func(string) bool { return false }},
-				}},
-			}, nil
-		},
-	}
-	contractcheck.FailErr(t, "register worker scan tools", scantoolapi.RegisterScanTools(regWorker, coord, viewsWorker, scanners, full, nil, nil, nil))
 	tcWorker := tcBranchNoWorker
 	tcWorker.Identity.WorkerJobID = "job-1"
 	tcWorker.Identity.WorkerRecordID = "worker-1"
 	tcWorker.Identity.ParentSessionID = "parent-sess"
-	_, err = regWorker.Run(ctx, "scan_pack", map[string]any{"paths": []any{"."}, "categories": []any{"sast"}}, tcWorker)
 	witnesses.record(t,
-		"scan_pack worker directory target with no readable entries",
-		err,
+		"scan of a worker's folder with no readable file",
+		ask(tcWorker, access.CallerScope{
+			ProjectID: testdbseed.DefaultProjectID, WorkerID: "worker-1", ParentID: "parent-sess",
+			Folders: []access.AuthorizedFolder{{
+				RootID: "r1", Incarnation: "inc-1", CanonicalPath: root,
+				Inventory: scanfindings.InventoryScope{Readable: func(string) bool { return false }},
+			}},
+		}, "."),
 		policycode.SandboxReadPathDenied.String(),
 		"field github.com/lycaon/lycaon/internal/sourcesnapshot.Entry.Path",
-		rejectinventory.Source{Function: "(github.com/lycaon/lycaon/internal/scan/toolapi.scanFolder).workerFiles", Target: rejectCarrier},
+		rejectinventory.Source{Function: "(github.com/lycaon/lycaon/internal/scan/requests.folder).workerFiles", Target: rejectCarrier},
 	)
 
 	return witnesses

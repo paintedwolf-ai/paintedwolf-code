@@ -2,13 +2,18 @@ package toolexecution
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/pathrule"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -161,11 +166,55 @@ func (e *Boundary) SetPathRulesSource(fn PathRulesSource) {
 	}
 }
 
-// readPathRules carries the path rules that hold now into tc.
-func (e *Boundary) readPathRules(ctx context.Context, tc *tools.ToolContext) {
-	if e != nil && e.pathRulesSource != nil {
-		tc.Files.PathRules = e.pathRulesSource(ctx, tc.ApprovalScope())
+// PersonalPlacesSource returns the person's own folders that are closed to a
+// call's programs.
+type PersonalPlacesSource func(ctx context.Context, scope hitl.ActionScope) []string
+
+// SetPersonalPlacesSource supplies the closed folders to review and execution.
+func (e *Boundary) SetPersonalPlacesSource(fn PersonalPlacesSource) {
+	if e != nil {
+		e.personalPlacesSource = fn
 	}
+}
+
+// readPathRules carries the path rules and closed folders that hold now into tc.
+func (e *Boundary) readPathRules(ctx context.Context, tc *tools.ToolContext) {
+	if e == nil {
+		return
+	}
+	var rules []pathrule.Rule
+	if e.pathRulesSource != nil {
+		rules = e.pathRulesSource(ctx, tc.ApprovalScope())
+	}
+	tc.Files.PathRules = append(rules, tc.Files.ChangeRule.ClosedFolders(*tc)...)
+	if e.personalPlacesSource != nil {
+		tc.Files.PersonalPlaces = confine.PersonalPlaces{Closed: e.personalPlacesSource(ctx, tc.ApprovalScope())}
+		if len(tc.Files.PersonalPlaces.Closed) > 0 {
+			tc.Files.PersonalPlaces.Repositories = attachedRepositories(tc.Source.Roots)
+		}
+	}
+}
+
+// attachedRepositories is the Git data of the attached folders: the folder's
+// repository entry and, for a linked worktree, the common directory. Git reads
+// both for any use of the folder, and either can lie outside it. A pointer
+// counts only when the directory it names records the worktree in turn, so a
+// project cannot open a folder by naming it.
+func attachedRepositories(roots []projectroot.RootRef) []string {
+	var data []string
+	for _, root := range roots {
+		repo, err := gitrepo.Discover(root.Path)
+		if err != nil || repo.Root == "" {
+			continue
+		}
+		entry := filepath.Join(repo.Root, ".git")
+		if _, common, linked := privategit.LinkedWorktreeGitDirs(repo.Root); linked {
+			data = append(data, entry, common)
+		} else if info, err := os.Lstat(entry); err == nil && info.IsDir() {
+			data = append(data, entry)
+		}
+	}
+	return data
 }
 
 func (e *Boundary) pathGrants(tctx tools.ToolContext) []pathgrant.Path {

@@ -28,24 +28,6 @@ func (p BatchPolicy) String() string {
 	}
 }
 
-// TurnOrder positions control tools in an assistant batch.
-type TurnOrder uint8
-
-const (
-	TurnOrderNormal TurnOrder = iota
-	TurnOrderTerminal
-)
-
-// String returns the catalog order value.
-func (o TurnOrder) String() string {
-	switch o {
-	case TurnOrderTerminal:
-		return nativemanifest.TurnOrderTerminal
-	default:
-		return nativemanifest.TurnOrderNormal
-	}
-}
-
 // Lifecycle describes the invoked subsystem's durability boundary.
 type Lifecycle uint8
 
@@ -223,10 +205,12 @@ type Contract struct {
 	Reversibility         Reversibility
 	Batch                 BatchPolicy
 	BatchConcurrencyLimit int
-	Order                 TurnOrder
 	Lifecycle             Lifecycle
 	AskAllowed            bool
 	Capabilities          Capability
+	// FileChangeWhenArg names the destination argument whose presence makes a
+	// call change files. Empty on tools that never or always do.
+	FileChangeWhenArg string
 	// ChunkablePayload allows argument payloads to be split across calls.
 	ChunkablePayload bool
 	// SurveyNeutral preserves the read-only streak for bookkeeping calls.
@@ -288,6 +272,36 @@ func AdmitsSession(name string, workerChild bool) bool {
 // Supports reports whether this tool contract declares capability.
 func (c Contract) Supports(capability Capability) bool {
 	return c.Capabilities&capability != 0
+}
+
+// ChangesFiles reports a tool whose changes are asked when they are prepared.
+func (c Contract) ChangesFiles() bool {
+	return c.Supports(CapabilityFileChange)
+}
+
+// WritesFiles reports whether calling name with args changes files.
+func WritesFiles(name string, args map[string]any) bool {
+	if MutatesContent(name) {
+		return true
+	}
+	contract, ok := Lookup(name)
+	return ok && contract.writesFiles(args)
+}
+
+func (c Contract) writesFiles(args map[string]any) bool {
+	_, destination := c.FileDestination(args)
+	return destination || c.ChangesFiles()
+}
+
+// FileDestination returns where this call puts files, when the contract declares
+// a destination argument and the call names one.
+func (c Contract) FileDestination(args map[string]any) (string, bool) {
+	if c.FileChangeWhenArg == "" {
+		return "", false
+	}
+	destination, _ := args[c.FileChangeWhenArg].(string)
+	destination = strings.TrimSpace(destination)
+	return destination, destination != ""
 }
 
 // CapabilityRequestFields returns only the request fields this execution contract supports.
@@ -366,14 +380,17 @@ func (c Contract) Recovery() RecoveryPolicy {
 
 // Digest binds invocation receipts to execution and recovery policy.
 func (c Contract) Digest() string {
-	// The empty fields keep the digests that saved receipts already carry.
+	// The constant fields keep the digests that saved receipts already carry.
 	fields := []string{
 		"invocation-contract-v3", strings.TrimSpace(c.Owner),
 		strconv.Itoa(int(c.Reversibility)), strconv.Itoa(int(c.Batch)),
 		"", strconv.Itoa(c.BatchConcurrencyLimit), "",
-		strconv.Itoa(int(c.Order)), strconv.Itoa(int(c.Lifecycle)),
+		"0", strconv.Itoa(int(c.Lifecycle)),
 		string(c.Evidence()), string(c.Recovery()),
 		strconv.FormatUint(uint64(c.Capabilities), 10),
+	}
+	if c.FileChangeWhenArg != "" {
+		fields = append(fields, "file_change_when_arg:"+c.FileChangeWhenArg)
 	}
 	if c.SocketArg != "" {
 		fields = append(fields, "socket_arg:"+c.SocketArg)

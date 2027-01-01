@@ -35,7 +35,7 @@ func openAsk(t *testing.T, fx *askUserFixture, ctx context.Context, toolCallID s
 	out, err := fx.runAskUser(ctx, args, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: fx.sess.ID,
 		Agent:      orchestration.ProfileCoordinator,
 		ToolCallID: toolCallID}})
-	testutil.FailErr(t, "ask_user", err)
+	testutil.FailErr(t, "ask", err)
 	var body map[string]any
 	testutil.FailErr(t, "unmarshal", json.Unmarshal([]byte(out), &body))
 	testutil.FailErr(t, "AppendMessages", fx.repositories.Transcript.AppendMessages(ctx, fx.sess.ID, wire.Message{
@@ -43,7 +43,7 @@ func openAsk(t *testing.T, fx *askUserFixture, ctx context.Context, toolCallID s
 		Role:    wire.MessageRoleTool,
 		Content: out,
 		ToolResult: &wire.ToolResult{
-			Tool:       "ask_user",
+			Tool:       "command",
 			ToolCallID: toolCallID,
 			Content:    out,
 		},

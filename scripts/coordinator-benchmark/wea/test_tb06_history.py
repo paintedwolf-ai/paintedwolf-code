@@ -17,6 +17,7 @@ BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
+import plan_rows
 from capture_storage import ledger_path
 from host_route_stub import host_route
 from wea.observers import sha256_bytes
@@ -147,10 +148,10 @@ class TestTB06ObserversAndEvaluators(unittest.TestCase):
 
         self.assertEqual(anchor, "admitted-anchor")
         self.assertEqual(calls, [
-            ("update_progress", {"replace": [{"label": "Read and edit notes.txt"}]}),
+            ("command", plan_rows.add("Read and edit notes.txt")),
             ("command", {"command": "cat notes.txt"}),
             ("command", {"command": "edit --path notes.txt --old-string old --new-string new"}),
-            ("update_progress", {"replace": [{"label": "Read and edit notes.txt", "state": "done"}]}),
+            ("command", plan_rows.finish("Read and edit notes.txt")),
         ])
 
     def test_qualification_controls_pass(self) -> None:

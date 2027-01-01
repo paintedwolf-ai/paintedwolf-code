@@ -2,7 +2,9 @@ package programstages
 
 import (
 	"context"
+	"errors"
 	"io"
+	"slices"
 	"sync"
 	"testing"
 
@@ -23,9 +25,10 @@ func (l *stageLease) Refusals() confine.SandboxRefusals {
 	return confine.SandboxRefusals{Witness: confine.WitnessKernel, Refusals: append([]confine.SandboxRefusal(nil), l.refusals...)}
 }
 
-func (l *stageLease) ObservedHosts() []confine.EgressHost                 { return nil }
-func (l *stageLease) OnListening(func(port uint16)) func(context.Context) { return nil }
-func (l *stageLease) HostsOmitted() int                                   { return 0 }
+func (l *stageLease) ObservedHosts() []confine.EgressHost         { return nil }
+func (l *stageLease) OnListening(func()) bool                     { return true }
+func (l *stageLease) Listening(context.Context) ([]uint16, error) { return nil, nil }
+func (l *stageLease) HostsOmitted() int                           { return 0 }
 
 func (l *stageLease) LineageID() string { return "" }
 
@@ -197,6 +200,136 @@ func TestAParkedProgramSignalsWhenItGoesOnAfterAFailure(t *testing.T) {
 			if len(signal) != 0 {
 				t.Errorf("%s, parked at step %d: signaled too often", tc.name, parkedAt)
 			}
+		}
+	}
+}
+
+// serverLease is the sandbox of a stage whose open ports the test sets.
+type serverLease struct {
+	stageLease
+	open   []uint16
+	failed error
+}
+
+func (l *serverLease) Listening(context.Context) ([]uint16, error) { return l.open, l.failed }
+
+// A program is a server while its running stages together listen on every port
+// that their grants name, and its hand-over is signaled whichever change
+// brought that about.
+func TestAProgramListensWhileItsStagesHoldEveryNamedPort(t *testing.T) {
+	type stage struct {
+		named, open []uint16
+		ends        bool
+	}
+	for _, tc := range []struct {
+		name   string
+		stages []stage
+		want   bool
+	}{
+		{"no stage", nil, false},
+		{"no port is named", []stage{{open: []uint16{1}}}, false},
+		{"one of two ports", []stage{{named: []uint16{1, 2}, open: []uint16{1}}}, false},
+		{"both ports", []stage{{named: []uint16{1, 2}, open: []uint16{1, 2}}}, true},
+		{"two stages under one grant", []stage{{named: []uint16{1, 2}, open: []uint16{1}}, {named: []uint16{1, 2}, open: []uint16{2}}}, true},
+		{"a client beside the server", []stage{{named: []uint16{1}, open: []uint16{1}}, {}}, true},
+		{"another stage does not listen", []stage{{named: []uint16{1}, open: []uint16{1}}, {named: []uint16{2}}}, false},
+		{"the one that did not listen ended", []stage{{named: []uint16{1}, open: []uint16{1}}, {named: []uint16{2}, ends: true}}, true},
+		{"the server ended", []stage{{named: []uint16{1}, open: []uint16{1}, ends: true}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tracker := New()
+			ctx := WithTracker(t.Context(), tracker)
+			var ends []Settler
+			for _, s := range tc.stages {
+				started := confinedStage(&serverLease{open: s.open})
+				started.Report.ListenPorts = s.named
+				settle := Attach(ctx, started)
+				if s.ends {
+					ends = append(ends, settle)
+				}
+			}
+			tracker.Look(t.Context())
+			for _, settle := range ends {
+				select {
+				case <-tracker.Ready():
+				default:
+				}
+				settle(bgprocess.StageEnd{})
+			}
+			signaled := false
+			select {
+			case <-tracker.Ready():
+				signaled = true
+			default:
+			}
+			if got := tracker.ListensEverywhere(); got != tc.want || signaled != tc.want {
+				t.Fatalf("listens %t, signaled %t, want %t", got, signaled, tc.want)
+			}
+		})
+	}
+}
+
+// A look that fails is no sight of a server that listens on nothing. It keeps
+// what was seen and brings no news, so it cannot wake the one who looked.
+func TestAFailedLookKeepsWhatWasSeen(t *testing.T) {
+	tracker := New()
+	lease := &serverLease{open: []uint16{1}}
+	stage := confinedStage(lease)
+	stage.Report.ListenPorts = []uint16{1}
+	Attach(WithTracker(t.Context(), tracker), stage)
+	tracker.Look(t.Context())
+	<-tracker.Ready()
+	lease.open, lease.failed = nil, context.Canceled
+	tracker.Look(t.Context())
+	select {
+	case <-tracker.Ready():
+		t.Fatal("a failed look signaled the hand-over again")
+	default:
+	}
+	var told []uint16
+	_, err := tracker.Bind(func(history bgprocess.ProgramHistory, _ confine.SandboxRefusals) (string, error) {
+		told = history.Listening
+		return "", context.Canceled
+	}, nil)
+	if !errors.Is(err, context.Canceled) || !slices.Equal(told, []uint16{1}) {
+		t.Fatalf("the program's job was told of ports %v (%v), want 1", told, err)
+	}
+}
+
+// A stage that cannot be read does not hold back a server whose ports the other
+// stages show.
+func TestAnUnreadableStageDoesNotDelayTheServerBesideIt(t *testing.T) {
+	tracker := New()
+	ctx := WithTracker(t.Context(), tracker)
+	for _, lease := range []*serverLease{{failed: context.DeadlineExceeded}, {open: []uint16{1}}} {
+		stage := confinedStage(lease)
+		stage.Report.ListenPorts = []uint16{1}
+		Attach(ctx, stage)
+	}
+	tracker.Look(t.Context())
+	select {
+	case <-tracker.Ready():
+	default:
+		t.Fatal("the server listens on its port and was not signaled")
+	}
+}
+
+// What a stage listened on before does not count once it closed the port, and
+// listening again is noticed.
+func TestAClosedPortIsNoLongerListenedOn(t *testing.T) {
+	tracker := New()
+	lease := &serverLease{open: []uint16{1}}
+	stage := confinedStage(lease)
+	stage.Report.ListenPorts = []uint16{1}
+	Attach(WithTracker(t.Context(), tracker), stage)
+	for _, step := range []struct {
+		open []uint16
+		want bool
+	}{{[]uint16{1}, true}, {nil, false}, {[]uint16{1}, true}} {
+		lease.open = step.open
+		tracker.Look(t.Context())
+		if got := tracker.ListensEverywhere(); got != step.want {
+			t.Fatalf("open ports %v: listens %t", step.open, got)
 		}
 	}
 }

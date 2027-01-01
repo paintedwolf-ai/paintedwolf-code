@@ -27,6 +27,8 @@ type Builtins struct {
 	Databases DatabaseAddress
 	// Untrusted is called before a result that holds data of others is printed.
 	Untrusted func(context.Context)
+	// Before, when set, refuses a wait on a query or a handle that may not begin now.
+	Before func(context.Context) error
 }
 
 // HasRecords reports whether a query may name the session's records.

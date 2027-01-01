@@ -44,8 +44,14 @@ type OperationRequest struct {
 	// exist in the stage scope; nil is refused.
 	ExpectedEntries []ExpectedIndexEntry
 	Review          func(context.Context, []RestoreFile) error
+	// Approved returns the context for a change that Review let pass, in which Git
+	// may read and change these places.
+	Approved func(ctx context.Context, reads, writes []string) (context.Context, error)
 	// BeforeWorktree prepares inputs after ref planning, outside the repository lease.
 	BeforeWorktree func(context.Context) error
+	// ReviewSaved checks the files again that lose content once BeforeWorktree
+	// has saved unsaved text over them after Review.
+	ReviewSaved func(context.Context, []RestoreFile) error
 }
 
 func (r OperationRequest) appliesStash() bool {
@@ -283,11 +289,21 @@ func (m *Manager) Operate(ctx context.Context, root string, req OperationRequest
 	if repo.Root != gitrepo.CanonicalDir(root) {
 		return result, operationRefusal(RefusedRepositoryRootRequired)
 	}
+	deferBeforeWorktree := (req.Kind == "checkout" && req.Action == "paths") || (req.Kind == "reset" && req.Mode == "hard")
+	var deferredPrepare func(context.Context) error
+	if deferBeforeWorktree && req.BeforeWorktree != nil {
+		deferredPrepare = req.BeforeWorktree
+		req.BeforeWorktree = nil
+	}
 	prepared, err := prepareLeasedOperation(ctx, repo, req)
 	if prepared == nil {
 		return result, err
 	}
-	defer prepared.close()
+	defer func() {
+		if prepared != nil {
+			prepared.close()
+		}
+	}()
 	if err != nil || prepared.result.Status == OperationFailed {
 		prepared.result.RehearsalFailed = true
 		return prepared.result, err
@@ -298,12 +314,57 @@ func (m *Manager) Operate(ctx context.Context, root string, req OperationRequest
 		Available: prepared.result.Available, Before: prepared.result.Before, Paths: prepared.result.Paths,
 		Status: OperationFailed, ExitCode: -1,
 	}
+	changing := ctx
 	if req.Review != nil {
 		if err := req.Review(ctx, prepared.files); err != nil {
 			return result, err
 		}
+		if changing, err = openReviewed(ctx, req.Approved, repo.Root, prepared.files, req.Kind == "add"); err != nil {
+			return result, err
+		}
 	}
-	return prepared.apply(ctx, repo, result)
+	if deferredPrepare != nil {
+		// Revalidate before saving drafts so a stale precondition detected after
+		// review still refuses without saving unsaved editor drafts to disk.
+		if err := prepared.validateOutsideApply(ctx, repo); err != nil {
+			return result, err
+		}
+		if err := deferredPrepare(ctx); err != nil {
+			return result, err
+		}
+		prepared.close()
+		prepared = nil
+		prepared, err = prepareLeasedOperation(ctx, repo, req)
+		if prepared == nil {
+			return result, err
+		}
+		if err != nil || prepared.result.Status == OperationFailed {
+			prepared.result.RehearsalFailed = true
+			return prepared.result, err
+		}
+		result = OperationResult{
+			Available: prepared.result.Available, Before: prepared.result.Before, Paths: prepared.result.Paths,
+			Status: OperationFailed, ExitCode: -1,
+		}
+		if req.ReviewSaved != nil {
+			if err := req.ReviewSaved(ctx, prepared.files); err != nil {
+				return result, err
+			}
+		}
+	}
+	return prepared.apply(ctx, changing, repo, result)
+}
+
+func (p *preparedOperation) validateOutsideApply(ctx context.Context, repo gitrepo.Repo) error {
+	release, err := gitlease.Repository(ctx, repo.Root)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if err := p.validate(ctx, repo); err != nil {
+		return err
+	}
+	return p.validateRefs(ctx, repo.Root)
 }
 
 func prepareLeasedOperation(ctx context.Context, repo gitrepo.Repo, req OperationRequest) (*preparedOperation, error) {
@@ -336,7 +397,9 @@ func prepareLeasedOperation(ctx context.Context, repo gitrepo.Repo, req Operatio
 	return prepareOperation(ctx, repo, plan)
 }
 
-func (p *preparedOperation) apply(ctx context.Context, repo gitrepo.Repo, result OperationResult) (OperationResult, error) {
+// apply checks under ctx that the repository is as it was reviewed, and makes the
+// change under changing.
+func (p *preparedOperation) apply(ctx, changing context.Context, repo gitrepo.Repo, result OperationResult) (OperationResult, error) {
 	release, err := gitlease.Repository(ctx, repo.Root)
 	if err != nil {
 		return result, err
@@ -357,7 +420,7 @@ func (p *preparedOperation) apply(ctx context.Context, repo gitrepo.Repo, result
 	if err := refuseReplacingIgnored(ctx, repo.Root, p.folderWrites()); err != nil {
 		return result, err
 	}
-	effect, finish, err := gitstate.BeginMutation(ctx, repo.Root, result.Paths)
+	effect, finish, err := gitstate.BeginMutation(changing, repo.Root, result.Paths)
 	if err != nil {
 		return result, err
 	}
@@ -524,6 +587,30 @@ func readRepositoryStateAndStatus(ctx context.Context, dir string) (RepositorySt
 		}
 	}
 	return state, string(raw), err
+}
+
+// UncommittedPaths returns the files below dir whose content on disk is in no
+// commit that HEAD holds, relative to dir. Ignored files are left out.
+func UncommittedPaths(ctx context.Context, dir string) (map[string]bool, error) {
+	head, err := resolveOptionalObjectWithGit(ctx, dir, "HEAD^{commit}")
+	if err != nil {
+		return nil, err
+	}
+	changed := []string{"ls-files", "--cached", "-z"}
+	if head != "" {
+		changed = []string{"--no-optional-locks", "diff", "--name-only", "--no-renames", "--relative", "-z", head, "--"}
+	}
+	out := map[string]bool{}
+	for _, args := range [][]string{changed, {"ls-files", "--others", "--exclude-standard", "-z"}} {
+		paths, err := gitPaths(ctx, dir, args...)
+		if err != nil {
+			return nil, err
+		}
+		for _, path := range paths {
+			out[path] = true
+		}
+	}
+	return out, nil
 }
 
 func gitPaths(ctx context.Context, dir string, args ...string) ([]string, error) {

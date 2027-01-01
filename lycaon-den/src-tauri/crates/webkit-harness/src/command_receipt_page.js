@@ -20,6 +20,16 @@ window.__wkReceiptSmoke = {
     return text ? JSON.parse(text) : null;
   },
 
+  async waitSessionReady(token, sessionId) {
+    for (let i = 0; i < 120; i++) {
+      const session = await this.api(token, "GET", `/v1/sessions/${encodeURIComponent(sessionId)}`);
+      if (session.status === "error") throw new Error(`session ${sessionId} failed while preparing`);
+      if (session.status !== "preparing") return;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    throw new Error(`session ${sessionId} did not become ready`);
+  },
+
   async invokeTool(token, sessionId, name, args) {
     const pending = await this.api(token, "GET", `/harness/llm/pending?wait=30000&session_id=${encodeURIComponent(sessionId)}`);
     if (!pending?.pending) throw new Error(`no pending LLM turn for ${name}`);
@@ -200,6 +210,9 @@ window.__wkReceiptSmoke = {
     const commandSource = `printf '%s%s\\n' '${left}' '${right}'`;
     if (commandSource.includes(uniqueMarker)) throw new Error("marker unexpectedly appeared verbatim in command source");
 
+    this.step = "waitSessionReady";
+    await this.waitSessionReady(token, sessionId);
+
     this.step = "disableAutoAndPostPrompt";
     await this.api(token, "POST", "/harness/llm/auto", { enabled: false });
     await this.api(token, "POST", `/v1/sessions/${encodeURIComponent(sessionId)}/prompts`, {
@@ -207,29 +220,11 @@ window.__wkReceiptSmoke = {
       text: "Run WKWebView command output-specific receipt smoke and verify reload.",
     });
 
-    this.step = "requestUpdateProgress";
-    const reqId = await this.invokeTool(token, sessionId, "request_tools", { need: "update_progress" });
-    await this.waitToolCompleted(token, sessionId, reqId);
-    this.step = "updateProgressOpen";
-    const progCallId = await this.invokeTool(token, sessionId, "update_progress", {
-      content: "## Progress\n- [ ] Verify WKWebView output-specific receipt and reload\n",
-    });
-    const progRes = await this.waitToolCompleted(token, sessionId, progCallId);
-    const snap = JSON.parse(progRes.content).snapshot;
-
     this.step = "invokeCommand";
     const cmdCallId = await this.invokeTool(token, sessionId, "command", { command: commandSource });
     const cmdRes = await this.waitToolCompleted(token, sessionId, cmdCallId);
     const programId = cmdRes?.command_program?.id || "";
     if (!programId) throw new Error(`missing command_program.id in tool_result: ${JSON.stringify(cmdRes)}`);
-
-    this.step = "updateProgressClose";
-    const doneProgId = await this.invokeTool(token, sessionId, "update_progress", {
-      content: "## Progress\n- [x] Verify WKWebView output-specific receipt and reload\n",
-      expected_revision: snap.revision,
-      item_ids: snap.item_ids,
-    });
-    await this.waitToolCompleted(token, sessionId, doneProgId);
 
     this.step = "finalAssistantReply";
     const finalPending = await this.api(token, "GET", `/harness/llm/pending?wait=30000&session_id=${encodeURIComponent(sessionId)}`);

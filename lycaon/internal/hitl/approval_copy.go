@@ -90,7 +90,7 @@ func CoverageReadsOf(path string) string { return "reads of `" + path + "`" }
 
 // CoverageReadsOfTree is folder-and-descendants read coverage.
 func CoverageReadsOfTree(path string) string {
-	return "reads of `" + path + "` and files under it"
+	return "reads of `" + path + "` and files under it, except files that need their own question"
 }
 
 // CoverageWritesTo is exact-path write coverage.
@@ -145,7 +145,7 @@ const (
 	// SocketWhatFormat takes the number of local service targets.
 	SocketWhatFormat = "Connect to %d local service target(s)."
 	// SocketReplacedFormat takes the paths of sockets that were allowed before.
-	SocketReplacedFormat = "You allowed %s in this chat before. That answer held until the service or this app was started again, so this asks anew."
+	SocketReplacedFormat = "In this chat you allowed a different socket at %s. This asks about the one that is there now."
 	// SocketWhatOne takes one already-formatted socket path.
 	SocketWhatOne   = "Connect to the local service at %s."
 	SocketIfWrong   = "The command still runs inside the filesystem sandbox, and direct outbound network stays blocked unless separately approved. The service behind each socket acts with its own authority outside the sandbox; a container engine can reach any file it mounts."
@@ -153,8 +153,8 @@ const (
 	// SocketDialIfWrong is for a socket the app dials itself for one request.
 	SocketDialIfWrong = "The app sends the request to the service over the approved socket, and the service acts with its own authority outside the filesystem sandbox. No other socket or network destination opens."
 
-	DirectIPWhat      = "Run this command with direct network access, including hosts on your local network and local servers."
-	DirectIPIfWrong   = "The command still runs inside the filesystem sandbox, but network services may cause effects outside it. Local service sockets remain blocked unless separately approved."
+	DirectIPWhat      = "Direct network access reaches any destination, including hosts on your local network and local servers."
+	DirectIPIfWrong   = "Commands still run inside the filesystem sandbox, but network services may cause effects outside it. Local service sockets remain blocked unless separately approved."
 	DirectIPAllowLine = "direct network access for the selected duration (destinations unobserved)"
 
 	LocalListenWhat = "Let commands in this chat run a local server."
@@ -173,12 +173,12 @@ const (
 )
 
 const (
-	ProcessControlWhat     = "This command can signal processes outside its sandbox, and list the names, owners, resource use and open ports of other programs on this machine. Filesystem and network restrictions remain applied; individual signal targets are not observed."
-	ProcessControlIfWrong  = "It can interrupt processes your account may signal, including Painted Wolf Code and other tasks. What it lists can reveal other applications and work on this machine."
-	CredentialStoreWhat    = "This command can read credentials from the operating system's credential store. Filesystem, write, and network restrictions remain applied."
-	CredentialStoreIfWrong = "It can read saved logins and tokens that your account's credential store permits without an interactive prompt."
-	HostExecutionWhat      = "This command runs outside the command sandbox. Filesystem access, network destinations, and process effects are not restricted by that sandbox."
-	HostExecutionIfWrong   = "It can change files and services outside this project, including Painted Wolf Code itself, and read the app's settings and credentials. Programs such as sudo may obtain additional operating-system privileges."
+	ProcessControlWhat     = "Process control lets a command signal processes outside its sandbox, and list the names, owners, resource use and open ports of other programs on this machine. Filesystem and network restrictions remain applied; individual signal targets are not observed."
+	ProcessControlIfWrong  = "A command can interrupt processes your account may signal, including Painted Wolf Code and other tasks. What it lists can reveal other applications and work on this machine."
+	CredentialStoreWhat    = "A command with this access can read credentials from the operating system's credential store. Filesystem, write, and network restrictions remain applied."
+	CredentialStoreIfWrong = "A command can read saved logins and tokens that your account's credential store permits without an interactive prompt."
+	HostExecutionWhat      = "Outside the command sandbox, a command's filesystem access, network destinations, and process effects are not restricted."
+	HostExecutionIfWrong   = "A command can change files and services outside this project, including Painted Wolf Code itself, and read the app's settings and credentials. Programs such as sudo may obtain additional operating-system privileges."
 )
 
 const (
@@ -186,7 +186,7 @@ const (
 	ProcessListWhat      = "Lists the names, owners, process IDs and open ports of other programs on this machine. Arguments and environment are not read."
 	ProcessListIfWrong   = "What it lists can reveal other applications and work on this machine."
 	ProcessSignalTitle   = "Signal processes this session started"
-	ProcessSignalWhat    = "Sends the requested signal to these exact process instances. The host rechecks identity before signaling; it does not signal by name or process group."
+	ProcessSignalWhat    = "Sends signals to exact process instances. The host rechecks identity before signaling; it does not signal by name or process group."
 	ProcessSignalIfWrong = "Signals can interrupt work or discard unsaved data. A delivered signal does not mean the process has exited."
 )
 

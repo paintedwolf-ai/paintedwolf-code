@@ -3,6 +3,7 @@ package projectpaths
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -64,12 +65,19 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 			}
 		}
 	}
+	if count, ok := shell.RowCounts(err); ok {
+		data["database_columns_named"] = count.Columns
+		data["database_values_given"] = count.Values
+	}
 	if reason == shell.Filling {
 		var filling *relation.Filling
 		if errors.As(err, &filling) {
 			data["database_files_read"] = filling.Read
 			data["database_files_total"] = filling.Total
 		}
+	}
+	if reason == shell.RecordsFailed {
+		slog.Error("record change failed", "error", causes(err))
 	}
 	code := policycode.CommandDatabaseStateUnverified
 	if reason.IsStopped() {
@@ -79,8 +87,12 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 	case shell.UnknownName:
 		code = policycode.CommandDatabaseNameUnknown
 	case shell.RecordsReadOnly:
-		target, _ := shell.RecordsWrite(err)
+		target, onlyCoordinator := shell.RecordsWrite(err)
 		data["records_write_target"] = target
+		if onlyCoordinator {
+			data["records_coordinator_writes"] = true
+			data["records_directs_workers"] = recordrelations.Name(target).DirectsWorkers()
+		}
 		code = policycode.CommandRecordsReadOnly
 	case shell.RecordsFilterRequired:
 		if missing, ok := shell.RecordsFilter(err); ok {
@@ -127,6 +139,9 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 			}
 			if copyErr.Target != "" {
 				data["records_save_target"] = copyErr.Target
+			}
+			if copyErr.Unseen {
+				data["records_values_unseen"] = true
 			}
 		}
 		code = policycode.CommandRecordsCopyRefused
@@ -175,14 +190,32 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 			data["database_limit_relation"] = string(limit.Relation)
 			data["database_limit_filters"] = limit.NarrowBy
 		}
-	case shell.ReadOnly, shell.Unsupported, shell.Syntax, shell.UnknownObject,
+	case shell.ReadOnly, shell.Unsupported, shell.Syntax, shell.UnknownObject, shell.ValueCount,
 		shell.AttachRefused, shell.Recovery, shell.Stale, shell.Admission,
 		shell.Execution, shell.UncommittedTransaction, shell.Uncertain, shell.Unreadable,
 		shell.RecordsHeld, shell.Busy, shell.SourceChanged, shell.Interrupted,
-		shell.Filling, shell.AlreadyPublished:
+		shell.Filling, shell.AlreadyPublished, shell.RecordsFailed:
 		// Handled by CommandDatabaseStopped or CommandDatabaseStateUnverified above.
 	}
 	return &toolrejection.ToolReject{Code: code, Data: data, NoFallback: true}
+}
+
+// causes is the innermost text of every branch of err. The outer errors of a
+// database stop say only its kind.
+func causes(err error) string {
+	switch e := err.(type) {
+	case interface{ Unwrap() []error }:
+		var texts []string
+		for _, branch := range e.Unwrap() {
+			texts = append(texts, causes(branch))
+		}
+		return strings.Join(texts, "; ")
+	case interface{ Unwrap() error }:
+		if inner := e.Unwrap(); inner != nil {
+			return causes(inner)
+		}
+	}
+	return err.Error()
 }
 
 // explainChange states the fact that explains why a change to host records was

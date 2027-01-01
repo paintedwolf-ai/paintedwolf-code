@@ -29,6 +29,8 @@ const (
 	UnsavedOutside UnsavedReason = "outside"
 	// UnsavedCached names a folder of dependencies, caches or build output with such repositories.
 	UnsavedCached UnsavedReason = "cached"
+	// UnsavedNotFollowed is Git data behind a link, or behind a .git file where the view has none below .git.
+	UnsavedNotFollowed UnsavedReason = "not_followed"
 	// UnsavedDetached is a linked worktree whose HEAD is on no branch.
 	UnsavedDetached UnsavedReason = "detached"
 	// UnsavedUnreadable is a repository that is damaged or lacks objects.
@@ -45,6 +47,9 @@ type MadeRepository struct {
 	repo *openedRepo
 	// staged is our copy of a repository that lies in no folder.
 	staged *checkRepo
+	// gitDir is the repository's Git folder in the root, and taken what staged has of its objects.
+	gitDir string
+	taken  map[string]layeredfs.ChangeEntry
 	named  namedObjects
 	close  func()
 }
@@ -82,6 +87,9 @@ func (r *MadeRepository) leaveOut(ctx context.Context, err error) error {
 		return err
 	}
 	r.Unsaved = UnsavedUnreadable
+	if errors.Is(err, errNotFollowed) {
+		r.Unsaved = UnsavedNotFollowed
+	}
 	return nil
 }
 
@@ -91,6 +99,8 @@ type MadeSource struct {
 	// copied folder.
 	Held []layeredfs.ChangeEntry
 	Open func(layeredfs.ChangeEntry) (io.ReadCloser, error)
+	// Taken has objects of a mounted view's repositories that TakeObjects copied. It may be nil.
+	Taken *TakenObjects
 	// Copied are the .git names in a copied folder.
 	Copied []layeredfs.QualifiedPath
 	// LeftOut reports a folder whose repositories are only named.
@@ -254,8 +264,18 @@ func (r *madeReader) read(ctx context.Context, rel string) (*MadeRepository, err
 	head, err := made.repo.head()
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			made.Close()
-			return nil, nil
+			if pointer && r.source.Open != nil {
+				err = errNotFollowed
+			}
+			if !pointer {
+				refs, refsErr := made.repo.refs()
+				if refsErr == nil && len(refs) == 0 {
+					// Nothing here names a commit.
+					made.Close()
+					return nil, nil
+				}
+				err = errors.Join(err, refsErr)
+			}
 		}
 		return made, r.giveUp(ctx, made, err)
 	}
@@ -284,7 +304,7 @@ func (r *madeReader) read(ctx context.Context, rel string) (*MadeRepository, err
 	if r.refsOnly {
 		return made, nil
 	}
-	if err := r.takeObjects(ctx, made.staged, gitDir); err != nil {
+	if err := r.takeObjects(ctx, made); err != nil {
 		return made, r.giveUp(ctx, made, err)
 	}
 	if _, made.named, err = made.repo.checkpointState(); err != nil {
@@ -325,6 +345,9 @@ func (r *madeReader) pointer(dotGit string) (string, bool, error) {
 		entry, file := r.held[dotGit]
 		if !file || entry.Kind == layeredfs.EntryDirectory {
 			return dotGit, false, nil
+		}
+		if entry.Kind == layeredfs.EntrySymlink {
+			return "", false, errNotFollowed
 		}
 		if entry.Kind != layeredfs.EntryRegular {
 			return "", false, ErrUnauthorizedGitTarget
@@ -395,16 +418,21 @@ func (r *madeReader) open(ctx context.Context, made *MadeRepository, gitDir stri
 		made.repo, made.close = opened, opened.close
 		return nil
 	}
-	staged, err := newCheckRepo(r.m.store.ObjectsDir())
-	if err != nil {
-		return err
+	staged, files := r.source.Taken.give(gitDir)
+	var err error
+	if staged == nil {
+		if staged, err = newCheckRepo(r.m.store.ObjectsDir()); err != nil {
+			return err
+		}
 	}
 	// Only the worker's HEAD counts.
 	err = os.Remove(filepath.Join(staged.dir, "HEAD"))
 	if err == nil {
-		err = r.stage(ctx, gitDir, staged, func(name string) bool {
+		err = r.stage(ctx, gitDir, func(name string) bool {
 			return name == "HEAD" || name == "packed-refs" || name == "index" || strings.HasPrefix(name, "sharedindex.") ||
 				strings.HasPrefix(name, "refs/") || name == "logs/refs/stash"
+		}, func(name string, entry layeredfs.ChangeEntry) error {
+			return r.copyHeld(entry, staged, name)
 		})
 	}
 	var opened *openedRepo
@@ -415,46 +443,9 @@ func (r *madeReader) open(ctx context.Context, made *MadeRepository, gitDir stri
 		staged.close()
 		return err
 	}
-	made.repo, made.staged = opened, staged
+	made.repo, made.staged, made.gitDir, made.taken = opened, staged, gitDir, files
 	made.close = func() { opened.close(); staged.close() }
 	return nil
-}
-
-// takeObjects copies the objects of a repository that lies in the view's own storage. The worker's
-// alternates are not followed.
-func (r *madeReader) takeObjects(ctx context.Context, staged *checkRepo, gitDir string) error {
-	if staged == nil {
-		return nil
-	}
-	return r.stage(ctx, gitDir, staged, func(name string) bool {
-		return strings.HasPrefix(name, "objects/") && !strings.HasPrefix(name, "objects/info/")
-	})
-}
-
-// stage copies the held files below gitDir that wanted names. Links are left out.
-func (r *madeReader) stage(ctx context.Context, gitDir string, staged *checkRepo, wanted func(name string) bool) error {
-	for rel, entry := range r.held {
-		name, below := strings.CutPrefix(rel, gitDir+"/")
-		if !below || entry.Kind != layeredfs.EntryRegular || !wanted(name) {
-			continue
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if err := r.copyHeld(entry, staged, name); err != nil {
-			return fmt.Errorf("read %s: %w", rel, err)
-		}
-	}
-	return nil
-}
-
-func (r *madeReader) copyHeld(entry layeredfs.ChangeEntry, staged *checkRepo, name string) error {
-	content, err := r.source.Open(entry)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = content.Close() }()
-	return staged.addCopy(name, content)
 }
 
 // BuildRepository makes a repository of our own from commits a checkpoint keeps: it has their objects,

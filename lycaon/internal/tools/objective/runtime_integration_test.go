@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/session/verification"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -23,16 +24,9 @@ type noopSourceRunRecorder struct{}
 func (noopSourceRunRecorder) RecordSourceRunEvidence(context.Context, string, *api.Session, string, tools.SourceRunCapture) {
 }
 
-// jobHandoffs hands every unjoined job to the caller by its own handle.
-type jobHandoffs struct{}
+type unwatchedJobs struct{}
 
-func (jobHandoffs) HandoffCommand(_ context.Context, _ tools.ToolContext, handle string, cursor int64) (command.DerivedCommandHandoff, bool, error) {
-	return jobHandoffs{}.HandoffBound(handle, cursor), true, nil
-}
-
-func (jobHandoffs) HandoffBound(handle string, cursor int64) command.DerivedCommandHandoff {
-	return command.DerivedCommandHandoff{Handle: handle, WatchHandle: "watch-" + handle, OutputCursor: cursor}
-}
+func (unwatchedJobs) WatchCommand(context.Context, tools.ToolContext, string) error { return nil }
 
 func TestObjectiveDelayedAfterJobsBackgroundCompletion(t *testing.T) {
 	for _, tc := range []struct {
@@ -53,7 +47,7 @@ func TestObjectiveDelayedAfterJobsBackgroundCompletion(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := programtest.New(t, programtest.Options{Tools: []string{"command"}})
-			store := progress.NewSQLStore(f.Database)
+			store := progresstest.Over(f.Database, progress.NewSQLStore(f.Database))
 			bindings := f.Recorder.VerificationBindings()
 			ledger := sourceledger.New(f.Database, t.TempDir(), sourceledger.Timing{})
 			t.Cleanup(func() { testutil.FailErr(t, "close source snapshot store", ledger.Snapshots.Close()) })
@@ -65,21 +59,17 @@ func TestObjectiveDelayedAfterJobsBackgroundCompletion(t *testing.T) {
 			// Gate lives in session scratch outside f.Dir so releasing it keeps
 			// the workspace source revision stable across delayed settlement.
 			gatePath := filepath.Join(f.ScratchDir, "release.gate")
-			mutation, err := progress.PrepareMutation(map[string]any{
-				"add": []any{map[string]any{"label": "Delayed background job"}},
-				"objective": map[string]any{
-					"artifact":  map[string]any{"kind": "source_tree", "identity": rootDigest, "version": rev},
-					"predicate": map[string]any{"kind": "exit_status", "checker": tc.bgCmd, "selector": "bg", "expected": "0"},
-				},
-			})
-			testutil.FailErr(t, "prepare objective", err)
-			added, err := store.Apply(t.Context(), f.Session, mutation, progress.ApplyOptions{TurnID: "turn-bg"})
+			mutation := progresstest.Edit{Add: []progresstest.Item{{Label: "Delayed background job", Objective: &progress.ObjectiveSpec{
+				Artifact:  progress.VerificationArtifact{Kind: "source_tree", Identity: rootDigest, Version: rev},
+				Predicate: progress.VerificationPredicate{Kind: "exit_status", Checker: tc.bgCmd, Selector: "bg", Expected: "0"},
+			}}}}
+			added, err := store.Apply(t.Context(), f.Session, mutation, progresstest.Turn{ID: "turn-bg"})
 			testutil.FailErr(t, "apply objective", err)
 			objID := added.AddedItemIDs[0]
 
 			f.Runtime.ProgressStore = store
 			f.Runtime.SourceRuns = noopSourceRunRecorder{}
-			f.Runtime.SetDerivedWatches(jobHandoffs{})
+			f.Runtime.SetDerivedWatches(unwatchedJobs{})
 
 			raw, err := f.Invoke(t, t.Context(), "command", map[string]any{"command": "verify " + objID}, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
 				tc.Turn.UserIntentID = "turn-bg"
@@ -191,7 +181,7 @@ func TestDirectAndPipedChecksBindThroughProgramRuntime(t *testing.T) {
 	const cmdSrc = "sleep 0"
 
 	f := programtest.New(t, programtest.Options{Tools: []string{"command"}})
-	store := progress.NewSQLStore(f.Database)
+	store := progresstest.Over(f.Database, progress.NewSQLStore(f.Database))
 	bindings := f.Recorder.VerificationBindings()
 	ledger := sourceledger.New(f.Database, t.TempDir(), sourceledger.Timing{})
 	t.Cleanup(func() { testutil.FailErr(t, "close source snapshot store", ledger.Snapshots.Close()) })
@@ -221,15 +211,11 @@ func TestDirectAndPipedChecksBindThroughProgramRuntime(t *testing.T) {
 				asstID, "entry-"+asstID, f.Session, ordBase+1, ordBase+1, now)
 			testutil.FailErr(t, "seed turn messages", err)
 
-			mut, err := progress.PrepareMutation(map[string]any{
-				"add": []any{map[string]any{"label": "Check via " + form}},
-				"objective": map[string]any{
-					"artifact":  map[string]any{"kind": "source_tree", "identity": rootDigest, "version": rev},
-					"predicate": map[string]any{"kind": "exit_status", "checker": cmdSrc, "selector": "true", "expected": "0"},
-				},
-			})
-			testutil.FailErr(t, "prepare objective", err)
-			added, err := store.Apply(t.Context(), f.Session, mut, progress.ApplyOptions{TurnID: turnID})
+			mut := progresstest.Edit{Add: []progresstest.Item{{Label: "Check via " + form, Objective: &progress.ObjectiveSpec{
+				Artifact:  progress.VerificationArtifact{Kind: "source_tree", Identity: rootDigest, Version: rev},
+				Predicate: progress.VerificationPredicate{Kind: "exit_status", Checker: cmdSrc, Selector: "true", Expected: "0"},
+			}}}}
+			added, err := store.Apply(t.Context(), f.Session, mut, progresstest.Turn{ID: turnID})
 			testutil.FailErr(t, "apply objective", err)
 			objID := added.AddedItemIDs[0]
 

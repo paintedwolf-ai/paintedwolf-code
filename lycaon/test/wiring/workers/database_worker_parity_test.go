@@ -137,7 +137,7 @@ func TestSingleSessionAndStackedWorkersReachIdenticalDurableOutcomes(t *testing.
 		writes("caller.go", afterCaller),
 		saveCall,
 		readCall,
-		api.ToolCall{ID: "progress-single", Name: "update_progress", Args: singleFlow.h.ProgressUpdateArgs(t, singleFlow.ctx, singleFlow.sess.ID, "## Progress\n- [x] single-session edits and investigation\n")},
+		api.ToolCall{ID: "progress-single", Name: "command", Args: singleFlow.h.PlanCommand(t, singleFlow.ctx, singleFlow.sess.ID, "## Progress\n- [x] single-session edits and investigation\n")},
 	)
 	_, err := singleFlow.h.Sessions.Manager.Submissions.Prompt(singleFlow.ctx, singleFlow.sess.ID, "Add Helper, update Call, and save the review queue investigation.")
 	testutil.FailErr(t, "single-session coordinator turn", err)
@@ -173,7 +173,7 @@ func TestSingleSessionAndStackedWorkersReachIdenticalDurableOutcomes(t *testing.
 	stackedArgs["name"] = "upper"
 	stackedArgs["scope"].(map[string]any)["base_overlay_id"] = r1.ResultID
 	stackedFlow.scripts.Push("implementer", reads("origin.go"), writes("caller.go", afterCaller), delivers("complete", "Updated caller.go to call Helper."))
-	stackedFlow.run("task", stackedArgs)
+	stackedFlow.starts(stackedArgs)
 	stackedFlow.drain()
 	stackedFlow.wantState("upper", api.WorkerStateDelivered, workerstate.ReasonUnaccounted)
 	r2 := stackedFlow.result("upper", 1)
@@ -184,7 +184,7 @@ func TestSingleSessionAndStackedWorkersReachIdenticalDurableOutcomes(t *testing.
 	stackedFlow.wantPrimary("caller.go", seedCaller)
 
 	// Publish the stacked overlay, landing both lower and upper changes.
-	stackedFlow.run("promote_overlay", map[string]any{"overlay_id": r2.ResultID})
+	stackedFlow.land(r2.ResultID, nil)
 	stackedFlow.wantChange("upper", r2.ResultID, workerrecords.ChangeLanded)
 
 	// Run the exact same saved investigation and read-only receipt check after publication.
@@ -194,7 +194,7 @@ func TestSingleSessionAndStackedWorkersReachIdenticalDurableOutcomes(t *testing.
 	stackedFlow.scripts.Push("coordinator",
 		stackedSave,
 		stackedRead,
-		api.ToolCall{ID: "progress-stacked", Name: "update_progress", Args: stackedFlow.h.ProgressUpdateArgs(t, stackedFlow.ctx, stackedFlow.sess.ID, "## Progress\n- [x] stacked-worker publication and investigation\n")},
+		api.ToolCall{ID: "progress-stacked", Name: "command", Args: stackedFlow.h.PlanCommand(t, stackedFlow.ctx, stackedFlow.sess.ID, "## Progress\n- [x] stacked-worker publication and investigation\n")},
 	)
 	_, err = stackedFlow.h.Sessions.Manager.Submissions.Prompt(stackedFlow.ctx, stackedFlow.sess.ID, "Save and verify the review queue investigation after publication.")
 	testutil.FailErr(t, "stacked-worker investigation turn", err)

@@ -386,28 +386,11 @@ func (r *Runtime) OnScanCloseout(ctx context.Context, completed wire.CodeScan) e
 	return nil
 }
 
-// SessionVerdictCatalog is the session's effective submit_verdict schema, or
-// the registered one when the session has no catalog view.
-func (r *Runtime) SessionVerdictCatalog(ctx context.Context, sessionID string) map[string]any {
-	if view := r.deps.Sessions.Manager.Catalog.ViewForSessionID(ctx, sessionID); view != nil && view.ToolSchemas != nil {
-		if meta, ok := view.ToolSchemas.ToolMeta("submit_verdict"); ok {
-			return meta.ArgsSchema
-		}
-	}
-	if r.deps.Execution.Host != nil && r.deps.Execution.Host.Registry != nil {
-		if meta, ok := r.deps.Execution.Host.Registry.Meta("submit_verdict"); ok {
-			return meta.ArgsSchema
-		}
-	}
-	return nil
-}
-
 // A missing check remains unknown. If evaluating other criteria fails,
 // closeout retries the evaluation against the delivered result.
-func (r *Runtime) roundCriteriaOutcomes(ctx context.Context, task *wire.WorkerTask, projectDir string, jobComplete bool, summary string, changes worker.RoundChanges, report *wire.WorkerChangeReport) string {
+func (r *Runtime) roundCriteriaOutcomes(ctx context.Context, task *wire.WorkerTask, jobComplete bool, summary string, changes worker.RoundChanges, report *wire.WorkerChangeReport) string {
 	outcomes, err := r.Plan.EvaluateRoundDelivery(ctx, workerplan.DeliveryInput{
-		Job: task, ProjectDir: projectDir, JobComplete: jobComplete,
-		Summary: summary, ModifiedPaths: changes.Paths, SurveyError: changes.Err,
+		Job: task, JobComplete: jobComplete, Summary: summary,
 		CheckError: changes.CheckErr, ChangeReport: report,
 	})
 	if err != nil {

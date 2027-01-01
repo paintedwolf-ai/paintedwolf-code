@@ -19,7 +19,7 @@ type Coordination struct {
 
 var ErrCoordinationUnavailable = errors.New("worker coordination authority unavailable")
 
-func (g *Coordination) Check(ctx context.Context, tool, session, caller, agent string) error {
+func (g *Coordination) Check(ctx context.Context, session, caller, agent string) error {
 	if g == nil || g.Allows == nil || g.AgentProfile == nil || session == "" {
 		return ErrCoordinationUnavailable
 	}
@@ -33,17 +33,17 @@ func (g *Coordination) Check(ctx context.Context, tool, session, caller, agent s
 		}
 		caller = profile
 	}
-	if err := g.require(ctx, tool, session, caller, ""); err != nil {
+	if err := g.require(ctx, session, caller, ""); err != nil {
 		return err
 	}
 	worker, err := g.AgentProfile(agent)
 	if err != nil {
 		return err
 	}
-	return g.require(ctx, tool, session, worker, agent)
+	return g.require(ctx, session, worker, agent)
 }
 
-func (g *Coordination) require(ctx context.Context, tool, session, profile, agent string) error {
+func (g *Coordination) require(ctx context.Context, session, profile, agent string) error {
 	if profile == "" {
 		return ErrCoordinationUnavailable
 	}
@@ -56,6 +56,6 @@ func (g *Coordination) require(ctx context.Context, tool, session, profile, agen
 	}
 	return &toolrejection.ToolReject{
 		Code: policycode.CoordinationRecordsProfileRequired,
-		Data: map[string]any{"tool": tool, "agent_type": agent, "records_profile": profile, "records_kind": string(recordrelations.CoordinationKind)},
+		Data: map[string]any{"agent_type": agent, "records_profile": profile, "records_kind": string(recordrelations.CoordinationKind)},
 	}
 }

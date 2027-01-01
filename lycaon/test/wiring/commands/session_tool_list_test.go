@@ -105,7 +105,7 @@ func (f *listingFixture) compare(t *testing.T, ctx context.Context, sess *api.Se
 
 func TestSessionToolListProfileSnapshot(t *testing.T) {
 	h := newProgramHost(t)
-	h.h.Server.Admin.Settings.Power.SetEnabled(false)
+	testutil.FailErr(t, "allow idle sleep", h.h.Server.Admin.Settings.Service.Power.PutKeepAwakeWhileWorking(false))
 	dir := t.TempDir()
 	mgr := h.h.Sessions.Manager
 	ctx := t.Context()
@@ -163,7 +163,7 @@ func TestSessionToolListProfileSnapshot(t *testing.T) {
 
 func (f *listingFixture) compareProjectRules(t *testing.T, sess *api.Session, dir string) {
 	t.Helper()
-	const tool = "answer_decision"
+	const tool = "skills_read"
 	meta, ok := f.host.h.ToolRegistry.Meta(tool)
 	if !ok {
 		t.Fatalf("missing registered tool %s", tool)

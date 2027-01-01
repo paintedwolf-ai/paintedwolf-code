@@ -77,7 +77,7 @@ type HostRootConfig struct {
 	Dir      string
 	ReadOnly bool
 	// AdmitPath checks live source authority before reading or publishing data.
-	AdmitPath func(ctx context.Context, rel string, write, directory bool) error
+	AdmitPath func(ctx context.Context, rel string, use PathUse, directory bool) error
 	// AdmitListLink checks the link's own name before directory enumeration.
 	AdmitListLink func(rel string) error
 	// AdmitText checks a file before the program gets its text. A write that
@@ -170,7 +170,12 @@ func (s *HostDocumentStore) lookAt(ctx context.Context, target pythonruntime.Can
 	abs := filepath.Join(root.Dir, filepath.FromSlash(rel))
 	linfo, lstatErr := os.Lstat(abs)
 	dir := lstatErr == nil && linfo.IsDir()
-	if root.AdmitPath != nil && root.AdmitPath(ctx, rel, false, dir) != nil {
+	if lstatErr == nil && linfo.Mode()&os.ModeSymlink != 0 {
+		// A link to a folder is one on the way to a file, like the folder.
+		at, err := os.Stat(abs)
+		dir = err == nil && at.IsDir()
+	}
+	if root.AdmitPath != nil && root.AdmitPath(ctx, rel, pathUseOf(ctx), dir) != nil {
 		return DocumentSnapshot{Target: target}, pythonruntime.ErrnoEACCES
 	}
 	if lstatErr == nil {
@@ -394,7 +399,7 @@ func (s *HostDocumentStore) StatDocument(ctx context.Context, target pythonrunti
 	}
 	rel := cleanRelPath(target.RelPath)
 	if rel == "" {
-		if root.AdmitPath != nil && root.AdmitPath(ctx, rel, false, true) != nil {
+		if root.AdmitPath != nil && root.AdmitPath(ctx, rel, pathUseOf(ctx), true) != nil {
 			return DocumentSnapshot{Target: target}, pythonruntime.ErrnoEACCES
 		}
 		info, err := os.Stat(root.Dir)
@@ -425,7 +430,7 @@ func (s *HostDocumentStore) ListDir(ctx context.Context, target pythonruntime.Ca
 		return nil, errno
 	}
 	rel := cleanRelPath(target.RelPath)
-	if root.AdmitPath != nil && root.AdmitPath(ctx, rel, false, true) != nil {
+	if root.AdmitPath != nil && root.AdmitPath(ctx, rel, pathUseOf(ctx), true) != nil {
 		return nil, pythonruntime.ErrnoEACCES
 	}
 	readRoot, err := fseffect.OpenReadRoot(root.Dir)
@@ -458,7 +463,7 @@ func (s *HostDocumentStore) ListDir(ctx context.Context, target pythonruntime.Ca
 				return nil, mapOSErrno(statErr)
 			}
 		}
-		if root.AdmitPath != nil && root.AdmitPath(ctx, child, false, e.IsDir()) != nil {
+		if root.AdmitPath != nil && root.AdmitPath(ctx, child, pathUseOf(ctx), e.IsDir()) != nil {
 			continue
 		}
 		info, ierr := e.Info()
@@ -500,7 +505,7 @@ func (s *HostDocumentStore) PublishWrite(ctx context.Context, req PublishWriteRe
 		return PublishResult{}, pythonruntime.ErrnoEROFS
 	}
 	if root.AdmitPath != nil {
-		if err := root.AdmitPath(ctx, req.Target.RelPath, true, false); err != nil {
+		if err := root.AdmitPath(ctx, req.Target.RelPath, PathWrite, false); err != nil {
 			return PublishResult{}, err
 		}
 	}
@@ -683,7 +688,7 @@ func (s *HostDocumentStore) PublishDelete(ctx context.Context, req PublishDelete
 		return PublishResult{}, pythonruntime.ErrnoEROFS
 	}
 	if root.AdmitPath != nil {
-		if err := root.AdmitPath(ctx, req.Target.RelPath, true, false); err != nil {
+		if err := root.AdmitPath(ctx, req.Target.RelPath, PathWrite, false); err != nil {
 			return PublishResult{}, err
 		}
 	}
@@ -702,7 +707,7 @@ func (s *HostDocumentStore) PublishMove(ctx context.Context, req PublishMoveRequ
 		return PublishResult{}, pythonruntime.ErrnoEROFS
 	}
 	if source.AdmitPath != nil {
-		if err := source.AdmitPath(ctx, req.Source.RelPath, true, false); err != nil {
+		if err := source.AdmitPath(ctx, req.Source.RelPath, PathWrite, false); err != nil {
 			return PublishResult{}, err
 		}
 	}
@@ -714,7 +719,7 @@ func (s *HostDocumentStore) PublishMove(ctx context.Context, req PublishMoveRequ
 		return PublishResult{}, pythonruntime.ErrnoEROFS
 	}
 	if root.AdmitPath != nil {
-		if err := root.AdmitPath(ctx, req.Target.RelPath, true, false); err != nil {
+		if err := root.AdmitPath(ctx, req.Target.RelPath, PathWrite, false); err != nil {
 			return PublishResult{}, err
 		}
 	}
@@ -733,7 +738,7 @@ func (s *HostDocumentStore) PublishMkdir(ctx context.Context, req PublishMkdirRe
 		return PublishResult{}, pythonruntime.ErrnoEROFS
 	}
 	if root.AdmitPath != nil {
-		if err := root.AdmitPath(ctx, req.Target.RelPath, true, false); err != nil {
+		if err := root.AdmitPath(ctx, req.Target.RelPath, PathWrite, false); err != nil {
 			return PublishResult{}, err
 		}
 	}
@@ -752,7 +757,7 @@ func (s *HostDocumentStore) PublishSetTimes(ctx context.Context, req PublishSetT
 		return PublishResult{}, pythonruntime.ErrnoEROFS
 	}
 	if root.AdmitPath != nil {
-		if err := root.AdmitPath(ctx, req.Target.RelPath, true, req.IsDir); err != nil {
+		if err := root.AdmitPath(ctx, req.Target.RelPath, PathWrite, req.IsDir); err != nil {
 			return PublishResult{}, err
 		}
 	}

@@ -160,6 +160,8 @@ type Confinement struct {
 	ReadRoots []string
 	// ReadDenyPaths are per-action read exclusions.
 	ReadDenyPaths []string
+	// PersonalPlaces are the person's own folders that stay closed to this action.
+	PersonalPlaces PersonalPlaces
 	// PathRules are the person's path rules that hold for this action.
 	PathRules []pathrule.Rule
 	// View is what this command's mounted worker view keeps out of its reach.
@@ -286,6 +288,7 @@ func ConfinementFor(req Request, caller string) (*Confinement, bool) {
 		Workspaces:           WorkspaceRoots{SessionScratch: prepared.SessionScratchRoot, SessionOutput: req.SessionOutputRoot, Action: req.ActionWorkspace, OwnRootsOnly: req.OwnRootsOnly},
 		ReadRoots:            prepared.ReadRoots,
 		ReadDenyPaths:        prepared.ReadDenyPaths,
+		PersonalPlaces:       req.PersonalPlaces.normalized(),
 		PathRules:            slices.Clone(req.PathRules),
 		View:                 prepared.View,
 		SocketGrants:         prepared.SocketGrants,
@@ -482,7 +485,7 @@ func writeFilesystemRules(b *strings.Builder, c Confinement, deny, denyDir strin
 // filesystemRules builds the ordered filesystem policy for a confinement.
 // Later rules override earlier decisions.
 func filesystemRules(c Confinement) (FilesystemRules, error) {
-	rules := FilesystemRules{roots: slices.Clone(c.Roots)}
+	rules := FilesystemRules{roots: slices.Clone(c.Roots), staging: fspath.CanonicalPath(c.Workspaces.Action.Path())}
 	var err error
 	if rules.pathRules, err = holdPathRules(c.PathRules); err != nil {
 		return rules, err
@@ -584,6 +587,7 @@ func filesystemRules(c Confinement) (FilesystemRules, error) {
 	}
 	closeViewStorage(&rules, c.View)
 	addControlPlaneAccess(&rules, c)
+	rules.closePersonalPlaces(c, writeRoots)
 	// An ordinary directory grant must not move a control-plane parent.
 	pins := controlPlaneAncestorPins(writeRoots, controlPlaneReadDenyRootsResolved())
 	rules.add(fsRule{op: opUnlink, matches: literalMatches(pins, FloorControlPlane)})

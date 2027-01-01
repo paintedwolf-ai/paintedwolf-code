@@ -2,10 +2,11 @@ package toolfeedback
 
 import (
 	"context"
+	"strings"
+
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/curationctx"
@@ -55,7 +56,7 @@ func (bp *BlockPlane) Evaluate(ctx context.Context, anchor, tool, profile string
 		return err
 	}
 	if bp.Renderer == nil {
-		return toolrejection.FormatDecisionReject(decision.RaisedCode(), nil, nil)
+		return toolrejection.FormatDecisionReject(ctx, decision.RaisedCode(), nil, nil)
 	}
 	rendered, rerr := bp.Renderer.Render(ctx, oar.StageFromAnchor(anchor), decision)
 	if rerr != nil {
@@ -64,7 +65,7 @@ func (bp *BlockPlane) Evaluate(ctx context.Context, anchor, tool, profile string
 	if rd, ok := oar.FirstBlock(rendered); ok && rd.Text != "" {
 		return guidance.NewRefusal(rd.Decision.RaisedCode(), rd.Text).WithPolicyCopy(rd.Decision.Copy).WithDetails(oar.PolicyDecisionDetails(anchor, rd.Decision.Rule, nil, rd.Decision.Data), nil)
 	}
-	return toolrejection.FormatDecisionReject(decision.RaisedCode(), nil, nil)
+	return toolrejection.FormatDecisionReject(ctx, decision.RaisedCode(), nil, nil)
 }
 
 // evaluateBlock keeps one occurrence/fact/effect algorithm for both interfaces.
@@ -128,36 +129,49 @@ func (bp *BlockPlane) rejectFromObservation(ctx context.Context, anchor, tool, p
 		}
 	}
 	applyDatabaseRecovery(ctx, gc, profile, tr)
+	if tr.History != nil {
+		gc.ObserveFileHistory(tr.History.RootID, tr.History.Path)
+	}
 	res, err := bp.Pipeline.EvaluateBlock(ctx, anchor, gc)
 	if err != nil {
 		if gc.ObservedRejectCode.IsZero() {
 			return err
 		}
-		return toolrejection.RenderRejectBlock(gc.ObservedRejectCode, tr.Data, tr, nil)
+		return bp.renderUndecided(ctx, gc.ObservedRejectCode, tr)
 	}
 	if res == nil || !res.Enforced || res.Decision == nil {
 		return nil
 	}
 	if !gc.ObservedRejectCode.IsZero() && res.Decision.Code.String() != gc.ObservedRejectCode.String() {
-		return toolrejection.RenderRejectBlock(gc.ObservedRejectCode, tr.Data, tr, nil)
+		return bp.renderUndecided(ctx, gc.ObservedRejectCode, tr)
 	}
 	if res.Decision.Effect != oarcore.EffectBlock {
 		return nil
 	}
 	if bp.Renderer == nil {
-		return toolrejection.RenderRejectBlock(res.Decision.RaisedCode(), tr.Data, tr, nil)
+		return bp.renderUndecided(ctx, res.Decision.RaisedCode(), tr)
 	}
 	rendered, rerr := bp.Renderer.Render(ctx, oar.StageFromAnchor(anchor), res.Decision)
 	if rerr != nil {
 		if gc.ObservedRejectCode.IsZero() {
 			return rerr
 		}
-		return toolrejection.RenderRejectBlock(gc.ObservedRejectCode, tr.Data, tr, nil)
+		return bp.renderUndecided(ctx, gc.ObservedRejectCode, tr)
 	}
 	if rd, ok := oar.FirstBlock(rendered); ok && rd.Text != "" {
 		return guidance.NewRefusal(rd.Decision.RaisedCode(), rd.Text).WithPolicyCopy(rd.Decision.Copy).WithDetails(oar.PolicyDecisionDetails(anchor, rd.Decision.Rule, tr.Data, rd.Decision.Data), nil).WithCause(tr)
 	}
-	return toolrejection.RenderRejectBlock(res.Decision.RaisedCode(), tr.Data, tr, nil)
+	return bp.renderUndecided(ctx, res.Decision.RaisedCode(), tr)
+}
+
+// renderUndecided renders a rejection that no rule decided here. The card of its
+// code says it, with the steps this call can reach.
+func (bp *BlockPlane) renderUndecided(ctx context.Context, code policycode.Code, tr *toolrejection.ToolReject) error {
+	var formatter *guidance.StaticRejectFormatter
+	if bp.Renderer != nil {
+		formatter, _ = bp.Renderer.Reject.(*guidance.StaticRejectFormatter)
+	}
+	return toolrejection.RenderRejectBlock(ctx, code, tr.Data, tr, formatter)
 }
 
 // ApplyToolRejectObservations publishes ToolReject as GuardContext facts.

@@ -2,9 +2,7 @@ spec_version: "1.0"
 id: DECISION_NOT_SUSPENDED
 kind: policy
 on: tool.rejected
-selector:
-  tools:
-    - answer_decision
+selector: {}
 requires_facts: [paintedwolf.next_steps, paintedwolf.rejection_code, paintedwolf.status, paintedwolf.worker]
 when: paintedwolf.rejection_code == "DECISION_NOT_SUSPENDED"
 effect: block

@@ -145,7 +145,7 @@ components:
         instruction:
           x-go-pointer: true
           $ref: "#/components/schemas/WorkerInstructReceipt"
-          description: What an instruct_worker call did.
+          description: What an instruction to a worker did.
         completion:
           x-go-pointer: true
           $ref: "#/components/schemas/ToolCompletion"
@@ -154,6 +154,10 @@ components:
           x-go-pointer: true
           $ref: worker-report-acceptance.yaml#/components/schemas/WorkerReportAcceptance
           description: Report accepted against this worker job's observations and policy.
+        turn_effect:
+          x-go-pointer: true
+          $ref: turn-effect.yaml#/components/schemas/TurnEffect
+          description: The applied record row that ended or parked the turn of this call. Absent when the turn goes on.
         file_edit_previews:
           type: array
           description: Transcript reads carry one summary and reference per recorded file edit, in order, in place of the edits' text.
@@ -168,6 +172,14 @@ components:
         files_changed_unknown:
           type: boolean
           description: True when the call may have changed files and its own record of that is lost, such as after a stop of the host. Absent otherwise.
+        records_changed:
+          type: array
+          items: {type: string}
+          description: Relations of the records database in which the call changed a record, such as plan. Absent when it changed none, and for a result stored before the host recorded it.
+        worker_starts:
+          type: array
+          items: {$ref: "#/components/schemas/WorkerDispatch"}
+          description: Workers that records of the call gave a round, one per round, in the order of the records. Absent when it started none.
         file_edits:
           type: array
           maxItems: 64

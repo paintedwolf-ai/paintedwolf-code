@@ -3,6 +3,7 @@ package programstages
 
 import (
 	"context"
+	"log/slog"
 	"slices"
 	"sync"
 
@@ -30,9 +31,11 @@ type Tracker struct {
 	onPassed func()
 	// ready holds a signal once the program listens on every approved port.
 	ready chan struct{}
-	// looking is set while a look for listeners runs, and lookAgain once output
-	// came after it began.
+	// looking is set while a look for listeners runs, and lookAgain once there
+	// was a reason for another after it began.
 	looking, lookAgain bool
+	// oneLook keeps an older answer from replacing a newer one.
+	oneLook sync.Mutex
 }
 
 // New tracks a program that no job carries yet.
@@ -57,10 +60,12 @@ func JobOf(ctx context.Context, registry *bgprocess.Registry, sessionID, handle 
 }
 
 type heldStage struct {
-	stage     bgprocess.ProgramStage
-	settle    func(bgprocess.StageEnd) bool
+	stage  bgprocess.ProgramStage
+	settle func(bgprocess.StageEnd) bool
+	// listening are the approved ports on which it listened at the last look.
 	listening []uint16
-	look      func(context.Context)
+	// unreported is set where it can begin to listen without a report.
+	unreported bool
 }
 
 type trackerKey struct{}
@@ -102,11 +107,12 @@ func Attach(ctx context.Context, stage bgprocess.ProgramStage) Settler {
 	}
 	t.WentOn()
 	held, settle := t.attach(stage)
-	// The lease tells at once of ports that already listen, so the lock is free here.
-	if held != nil && stage.Lease != nil && len(stage.Report.ListenPorts) > 0 {
-		look := stage.Lease.OnListening(func(port uint16) { t.listens(held, port) })
+	// The lease can report at once, so the lock is free here.
+	if held != nil && held.mayListen() {
+		ctx := context.WithoutCancel(ctx)
+		complete := stage.Lease.OnListening(func() { t.lookSoon(ctx) })
 		t.mu.Lock()
-		held.look = look
+		held.unreported = !complete
 		t.mu.Unlock()
 	}
 	return settle
@@ -124,10 +130,14 @@ func (t *Tracker) attach(stage bgprocess.ProgramStage) (*heldStage, Settler) {
 	return held, t.settleHeld(held)
 }
 
-func (t *Tracker) listens(held *heldStage, port uint16) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	held.listening = append(held.listening, port)
+// mayListen reports a stage whose listener grant names ports. A grant for any
+// port serves programs that take free ports for themselves, such as tests, and
+// does not say that the program is a server.
+func (h *heldStage) mayListen() bool {
+	return h.stage.Lease != nil && len(h.stage.Report.ListenPorts) > 0
+}
+
+func (t *Tracker) signalLocked() {
 	if !t.listensEverywhereLocked() {
 		return
 	}
@@ -138,15 +148,25 @@ func (t *Tracker) listens(held *heldStage, port uint16) {
 }
 
 // Wrote looks for listeners that were not reported, now that the program wrote
-// output: a server tends to say that it is up. One look runs at a time.
+// output: a server tends to say that it is up.
 func (t *Tracker) Wrote(ctx context.Context) {
+	t.mu.Lock()
+	missing := slices.ContainsFunc(t.held, func(h *heldStage) bool {
+		return h.unreported && slices.ContainsFunc(h.stage.Report.ListenPorts, func(port uint16) bool { return !slices.Contains(h.listening, port) })
+	})
+	t.mu.Unlock()
+	if missing {
+		t.lookSoon(context.WithoutCancel(ctx))
+	}
+}
+
+// lookSoon looks on its own goroutine. One such look runs at a time, and one
+// more follows if it was asked for meanwhile.
+func (t *Tracker) lookSoon(ctx context.Context) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.looking {
 		t.lookAgain = true
-		return
-	}
-	if len(t.looksLocked()) == 0 {
 		return
 	}
 	t.looking = true
@@ -154,42 +174,51 @@ func (t *Tracker) Wrote(ctx context.Context) {
 		for again := true; again; {
 			t.Look(ctx)
 			t.mu.Lock()
-			again = t.lookAgain && ctx.Err() == nil && len(t.looksLocked()) > 0
+			again = t.lookAgain && len(t.held) > 0
 			t.looking, t.lookAgain = again, false
 			t.mu.Unlock()
 		}
 	}()
 }
 
-// Look checks the running stages for listeners that were not reported.
+// Look asks the system on which approved ports the running stages listen now.
+// For a stage it cannot tell of, what was last seen stays. A look that can tell
+// of none signals nothing.
 func (t *Tracker) Look(ctx context.Context) {
+	t.oneLook.Lock()
+	defer t.oneLook.Unlock()
 	t.mu.Lock()
-	looks := t.looksLocked()
+	stages := slices.Clone(t.held)
 	t.mu.Unlock()
-	for _, look := range looks {
-		look(ctx)
-	}
-}
-
-// looksLocked holds the look of each stage without a job that does not listen
-// on all its approved ports yet.
-func (t *Tracker) looksLocked() []func(context.Context) {
-	var looks []func(context.Context)
-	for _, held := range t.held {
-		missing := slices.ContainsFunc(held.stage.Report.ListenPorts, func(port uint16) bool { return !slices.Contains(held.listening, port) })
-		if held.look != nil && missing {
-			looks = append(looks, held.look)
+	told := false
+	for _, held := range stages {
+		if !held.mayListen() {
+			continue
 		}
+		listening, err := held.stage.Lease.Listening(ctx)
+		if err != nil {
+			slog.DebugContext(ctx, "look for listeners", "error", err)
+			continue
+		}
+		t.mu.Lock()
+		held.listening = listening
+		t.mu.Unlock()
+		told = true
 	}
-	return looks
+	if !told {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.signalLocked()
 }
 
-// Ready signals that the program may listen on every approved port by now.
-// ListensEverywhere says whether it still does.
+// Ready signals that the program may listen on every approved port by now. A
+// Look and ListensEverywhere say whether it still does.
 func (t *Tracker) Ready() <-chan struct{} { return t.ready }
 
 // ListensEverywhere reports that the running stages of a program without a job
-// listen on every port approved for them.
+// listened on every port approved for them at the last look.
 func (t *Tracker) ListensEverywhere() bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -276,6 +305,7 @@ func (t *Tracker) settleHeld(held *heldStage) Settler {
 			t.held = slices.Delete(t.held, i, i+1)
 			t.failed = t.history.Settle(held.stage, end) || t.failed
 		}
+		t.signalLocked()
 		t.mu.Unlock()
 	}
 }

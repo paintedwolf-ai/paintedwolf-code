@@ -289,6 +289,7 @@ func buildReaderDomains(vocab prompts.ReaderFactVocabulary) []readerDomainEntry 
 		{Key: "skills", Title: "Skills (`skills`)", Members: slices.Clone(vocab.SkillKeys)},
 		{Key: "command_programs", Title: "Command programs (`command_programs`)", Members: toolcontract.DeclaredCommandPrograms()},
 		{Key: "database_tables", Title: "Database tables (`database_tables`)", Members: databaseTableNames()},
+		{Key: "record_operations", Title: "Record operations (`record_operations`)", Members: prompts.RecordOperationFacts()},
 	}
 }
 

@@ -74,7 +74,7 @@ func TestIncrementalBuildMatchesFullBuild(t *testing.T) {
 		}
 		return out
 	}
-	_, layout := buildEntries(t, store, ordered())
+	base, layout := buildEntries(t, store, ordered())
 	if len(layout) < 8 {
 		t.Fatalf("base built %d chunks, want several", len(layout))
 	}
@@ -108,8 +108,30 @@ func TestIncrementalBuildMatchesFullBuild(t *testing.T) {
 			t.Fatalf("round %d: incremental %s (%d entries) != full %s (%d entries)",
 				round, incremental.id, incremental.entryCount, full.id, len(current))
 		}
-		layout = fullLayout
+		surveyed, written := surveyEntries(t, store, base.id, ordered())
+		if surveyed != full || written > len(overrides) {
+			t.Fatalf("round %d: a survey over the base wrote %d entries for %d changes and built %s, want %s",
+				round, written, len(overrides), surveyed.id, full.id)
+		}
+		base, layout = full, fullLayout
 	}
+}
+
+// surveyEntries hands entries to a survey over an earlier manifest in no order.
+func surveyEntries(t *testing.T, store *Store, base string, entries []Entry) (rootManifest, int) {
+	t.Helper()
+	held := store.pins.holdManifests(base)
+	kept, err := store.heldBase(t.Context(), base)
+	testutil.FailErr(t, "open base", err)
+	c := &rootCandidate{build: newBuildID(), pin: held, kept: kept}
+	defer c.close(t.Context(), store)
+	rand.New(rand.NewPCG(3, 5)).Shuffle(len(entries), func(i, j int) { entries[i], entries[j] = entries[j], entries[i] })
+	for _, entry := range entries {
+		testutil.FailErr(t, "put entry", c.put(t.Context(), store, entry))
+	}
+	out, err := c.manifest(t.Context(), store)
+	testutil.FailErr(t, "build survey manifest", err)
+	return out, c.written
 }
 
 func sortedKeys(entries map[string]Entry) []string {

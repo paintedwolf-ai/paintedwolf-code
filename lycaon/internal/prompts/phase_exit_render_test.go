@@ -25,6 +25,7 @@ func renderActiveWorkflow(t *testing.T, phaseExit *inject.PhaseExitView) string 
 		Phases:       []inject.ActiveWorkflowPhaseView{{ID: "one", IsCurrent: true}},
 		PhaseExit:    phaseExit,
 	}, nil, nil)
+	vars["can_write"] = map[string]bool{"phase_exits_insert": true, "verdicts_insert": true}
 	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
 	out, err := engine.Render(context.Background(), "guidance/active-workflow.md", vars)
 	testutil.FailErr(t, "render active-workflow guidance", err)
@@ -47,7 +48,7 @@ func TestPhaseExitRendersEveryKind(t *testing.T) {
 		{
 			name:  "terminal",
 			phase: workflowdef.PhaseDef{ID: "one", Terminal: true},
-			avoid: []string{"workflow_advance"},
+			avoid: []string{"phase_exits"},
 		},
 		{
 			name: "review_loop with owed reviewers",
@@ -63,7 +64,7 @@ func TestPhaseExitRendersEveryKind(t *testing.T) {
 			verdictOutline: "{challenges: [{cited_evidence?: [], id, statement, status}], verdict: CHALLENGED|NEEDS_INVESTIGATION}",
 			want: []string{
 				"`skeptic`", "`web-researcher`",
-				"submit_verdict", "CHALLENGED", "evidence_passed:survey_challenged", "workflow_advance",
+				"INSERT INTO verdicts(", "CHALLENGED", "evidence_passed:survey_challenged", "INSERT INTO phase_exits(",
 			},
 		},
 		{
@@ -87,7 +88,7 @@ func TestPhaseExitRendersEveryKind(t *testing.T) {
 					IterationCap: 1,
 				},
 			},
-			want: []string{"submit_verdict", "evidence_passed:claims"},
+			want: []string{"INSERT INTO verdicts(", "evidence_passed:claims"},
 		},
 		{
 			name: "human_approval",
@@ -112,7 +113,7 @@ func TestPhaseExitRendersEveryKind(t *testing.T) {
 				AdvanceWhenGateMet: api.AdvanceWhenGateMetCoordinator,
 			},
 			gates: []presentation.PhaseGateSnapshot{{ID: "fanout_planned"}},
-			want:  []string{"`fanout_planned`", "workflow_advance"},
+			want:  []string{"`fanout_planned`", "VALUES ('next')"},
 		},
 		{
 			name: "proof with dormant gates",
@@ -151,7 +152,7 @@ func TestPhaseExitRendersEveryKind(t *testing.T) {
 				AdvanceWhenGateMet: api.AdvanceWhenGateMetCoordinator,
 			},
 			gates: []presentation.PhaseGateSnapshot{{ID: "fanout_planned", Satisfied: true}},
-			want:  []string{"`workflow_advance`"},
+			want:  []string{"VALUES ('next')"},
 		},
 		{
 			name: "proof with everything satisfied host advances",
@@ -161,7 +162,7 @@ func TestPhaseExitRendersEveryKind(t *testing.T) {
 				AdvanceWhenGateMet: api.AdvanceWhenGateMetAuto,
 			},
 			gates: []presentation.PhaseGateSnapshot{{ID: "fanout_planned", Satisfied: true}},
-			avoid: []string{"workflow_advance"},
+			avoid: []string{"phase_exits"},
 		},
 		{
 			name: "choice transitions split by actor",
@@ -172,8 +173,8 @@ func TestPhaseExitRendersEveryKind(t *testing.T) {
 					{ID: "approve", Label: "Accept", Actors: []string{"human"}},
 				},
 			},
-			want:  []string{`workflow_transition(transition_id="deepen")`, "Accept"},
-			avoid: []string{`workflow_transition(transition_id="approve")`},
+			want:  []string{"VALUES ('deepen')", "Accept"},
+			avoid: []string{"VALUES ('approve')"},
 		},
 	}
 

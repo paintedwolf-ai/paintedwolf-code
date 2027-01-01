@@ -2,6 +2,8 @@ package workers
 
 import (
 	"context"
+	"database/sql"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,11 +12,19 @@ import (
 	"github.com/lycaon/lycaon/test/wiring"
 
 	"github.com/google/uuid"
+
+	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/owedresults/owedtest"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
@@ -40,6 +50,19 @@ func newWorkerFlow(t *testing.T, name string, beforeSession ...func(dir string))
 	state := t.TempDir()
 	wiring.CleanupBundledRuntime(t, filepath.Join(state, "config"))
 	return openWorkerFlow(t, state, name, "", beforeSession...)
+}
+
+// timedWorkerFlow is newWorkerFlow on a host whose program waits follow clock.
+func timedWorkerFlow(t *testing.T, name string, clock commandprogram.Clock) *workerFlow {
+	t.Helper()
+	state := t.TempDir()
+	wiring.CleanupBundledRuntime(t, filepath.Join(state, "config"))
+	var h *wiring.Harness
+	scripts := wiring.NewQueuedWorkerScripts()
+	h = wiring.BuildForTestAt(t, state, wiring.WithLLMClient(scripts.Mock(&h)), wiring.WithoutCoordinatorLoop(), wiring.WithProgramClock(clock))
+	f := workerFlowOn(t, h, name)
+	f.scripts = scripts
+	return f
 }
 
 func openWorkerFlow(t *testing.T, state, name, sessionID string, beforeSession ...func(dir string)) *workerFlow {
@@ -112,33 +135,94 @@ func (f *workerFlow) wantPrimary(rel, content string) {
 	}
 }
 
-// The supplied roster stays frozen for the simulated turn.
-func (f *workerFlow) invoke(tool string, args map[string]any, roster tools.TurnWorkerRoster) (string, error) {
+// newCall is the next tool call of the coordinator, in a turn that sees the workers as they are.
+func (f *workerFlow) newCall() tools.ToolContext {
 	f.t.Helper()
 	call := f.call
 	call.Identity.ToolCallID = uuid.NewString()
-	call.Turn.TurnWorkerRoster = roster
-	return f.h.ToolRegistry.Run(f.ctx, tool, args, call)
+	call.Turn.TurnWorkerRoster = wiring.ObserveTurnWorkerRoster(f.t, f.ctx, f.h, f.sess.ID)
+	return call
 }
 
-func (f *workerFlow) run(tool string, args map[string]any) string {
+// starts inserts a worker with these columns.
+func (f *workerFlow) starts(columns map[string]any) {
 	f.t.Helper()
-	out, err := f.invoke(tool, args, wiring.ObserveTurnWorkerRoster(f.t, f.ctx, f.h, f.sess.ID))
-	testutil.FailErr(f.t, tool, err)
-	return out
+	_, err := f.h.StartWorker(f.t, f.newCall(), columns)
+	testutil.FailErr(f.t, "start the worker", err)
 }
 
-func (f *workerFlow) refused(tool string, args map[string]any, code string) *toolrejection.ToolReject {
+// instruct inserts an instruction to a worker.
+func (f *workerFlow) instruct(worker, text string) {
 	f.t.Helper()
-	_, err := f.invoke(tool, args, wiring.ObserveTurnWorkerRoster(f.t, f.ctx, f.h, f.sess.ID))
+	_, err := f.h.InstructWorker(f.t, f.newCall(), map[string]any{"worker_id": worker, "text": text})
+	testutil.FailErr(f.t, "instruct "+worker, err)
+}
+
+// stop asks a worker to stop.
+func (f *workerFlow) stop(worker, reason string) {
+	f.t.Helper()
+	_, err := f.h.StopWorker(f.t, f.newCall(), worker, reason)
+	testutil.FailErr(f.t, "stop "+worker, err)
+}
+
+// refusedStart is why a worker with these columns does not start.
+func (f *workerFlow) refusedStart(columns map[string]any, code policycode.Code) *toolrejection.ToolReject {
+	f.t.Helper()
+	_, err := f.h.StartWorker(f.t, f.newCall(), columns)
+	return refusedWith(f.t, err, code)
+}
+
+// refusedInstruction is why a worker takes no instruction.
+func (f *workerFlow) refusedInstruction(worker, text string, code policycode.Code) *toolrejection.ToolReject {
+	f.t.Helper()
+	_, err := f.h.InstructWorker(f.t, f.newCall(), map[string]any{"worker_id": worker, "text": text})
+	return refusedWith(f.t, err, code)
+}
+
+func refusedWith(t *testing.T, err error, code policycode.Code) *toolrejection.ToolReject {
+	t.Helper()
 	rej := toolrejection.AsToolReject(err)
-	if rej == nil || rej.Code.String() != code {
-		f.t.Fatalf("%s = %v, want a rejection with code %s", tool, err, code)
+	if rej == nil || rej.Code != code {
+		t.Fatalf("row = %v, want a refusal with code %s", err, code)
 	}
 	return rej
 }
 
-// start starts a worker with task.
+// decide decides on a result by a row of the coordinator.
+func (f *workerFlow) decide(relation recordrelations.Name, resultID string, columns map[string]any) {
+	f.t.Helper()
+	row := map[string]any{"overlay_id": resultID}
+	maps.Copy(row, columns)
+	_, err := f.h.Decide(f.t, f.newCall(), relation, row)
+	testutil.FailErr(f.t, "insert into "+string(relation), err)
+}
+
+func (f *workerFlow) land(resultID string, columns map[string]any) {
+	f.t.Helper()
+	f.decide(recordrelations.Landings, resultID, columns)
+}
+
+func (f *workerFlow) reject(resultID, reason string) {
+	f.t.Helper()
+	f.decide(recordrelations.Rejections, resultID, map[string]any{"reason": reason})
+}
+
+func (f *workerFlow) shelve(resultID, reason string) {
+	f.t.Helper()
+	f.decide(recordrelations.Shelvings, resultID, map[string]any{"reason": reason})
+}
+
+// changes is what landing a result would do now.
+func (f *workerFlow) changes(resultID string) tooloutput.OverlayToolResult {
+	f.t.Helper()
+	out, err := worker.PreviewResult(f.ctx, f.h.Workers.Merge, f.h.Workers.Ops, f.sess.ID, resultID)
+	testutil.FailErr(f.t, "look at the changes", err)
+	projected, err := worker.ProjectOverlayToolResult(out)
+	testutil.FailErr(f.t, "project the changes", err)
+	return projected
+}
+
+// start starts a worker
 func (f *workerFlow) start(name, agentType, goal string, writePaths ...string) {
 	f.t.Helper()
 	args := wiring.TaskToolArgs(agentType, goal, writePaths...)
@@ -146,7 +230,7 @@ func (f *workerFlow) start(name, agentType, goal string, writePaths ...string) {
 	if _, write := args["scope"]; !write {
 		args["scope"] = map[string]any{"mode": "read"}
 	}
-	f.run("task", args)
+	f.starts(args)
 }
 
 // drain runs every admitted round to its end.
@@ -230,17 +314,21 @@ func (f *workerFlow) lane(name string) workerrecords.PreparationRecord {
 // which accounts for every worker finish the coordinator has been shown.
 func (f *workerFlow) account(item string) {
 	f.t.Helper()
-	unaccounted := f.h.Sessions.Manager.Coordinator.ProgressClosure.UnaccountedResults(f.sess.ID)
+	unaccounted := owedtest.Waiting(f.t, f.h.Sessions.Manager.Coordinator.ProgressClosure, f.sess.ID)
 	if len(unaccounted) == 0 {
 		f.t.Fatal("no worker finish awaits acknowledgement")
 	}
-	args := f.h.ProgressUpdateArgs(f.t, f.ctx, f.sess.ID, "## Progress\n- [x] "+item+"\n")
-	rawHandles := make([]any, len(unaccounted))
+	f.h.WritePlan(f.t, f.ctx, f.sess.ID, "## Progress\n- [x] "+item+"\n")
+	jobs := make([]string, len(unaccounted))
 	for i, u := range unaccounted {
-		rawHandles[i] = u.Handle
+		actor := workerrecords.Actor{SessionID: f.sess.ID, Role: workerrecords.RoleCoordinator, PrincipalID: f.sess.ID}
+		ref, err := f.h.Workers.Records.ResolveResultForAckTx(f.ctx, nil, actor, u.Handle)
+		testutil.FailErr(f.t, "find result "+u.Handle, err)
+		jobs[i] = ref.JobID
 	}
-	args["acknowledge_results"] = rawHandles
-	f.run("update_progress", args)
+	testutil.FailErr(f.t, "account for results", db.InTx(f.ctx, f.h.DB, nil, nil, func(_ *db.Queries, tx *sql.Tx) error {
+		return f.h.Workers.Records.AccountJobsTx(f.ctx, tx, jobs)
+	}))
 }
 
 // writes is a worker command that replaces a file's content. The content may
@@ -254,13 +342,11 @@ func reads(rel string) api.ToolCall {
 	return api.ToolCall{ID: uuid.NewString(), Name: "command", Args: map[string]any{"command": "cat " + rel}}
 }
 
-// delivers is a worker's complete_leg call.
-func delivers(status, brief string) api.ToolCall {
-	return api.ToolCall{ID: uuid.NewString(), Name: "complete_leg", Args: map[string]any{
-		"leg_status": status, "brief": brief, "objectives_met": []any{brief},
-	}}
+// delivers is a worker's delivery of its result.
+func delivers(status, summary string) api.ToolCall {
+	return wiring.Delivery(uuid.NewString(), map[string]any{"leg_status": status, "summary": summary, "objectives_met": []any{summary}})
 }
 
 func asks(question, class string) api.ToolCall {
-	return api.ToolCall{ID: uuid.NewString(), Name: "request_decision", Args: map[string]any{"question": question, "blocker_class": class}}
+	return runsOnRecords("INSERT INTO decision_requests(question, blocker_class) VALUES ('" + question + "', '" + class + "');")
 }

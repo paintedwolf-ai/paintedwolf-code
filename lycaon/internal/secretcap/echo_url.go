@@ -28,6 +28,29 @@ func (s *EchoScreen) ReferenceEchoes(text string) string {
 	return s.rewrite(text)
 }
 
+// ScreenableEnd returns where text, which was cut off at its end, has to stop: at
+// end, or before a binding that end would split or the cut left unfinished.
+func (s *EchoScreen) ScreenableEnd(text string, end int) int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if len(s.exact) == 0 {
+		return end
+	}
+	buf := []byte(text)
+	for at := 0; at < end; {
+		literal, step := s.next(buf, at, end-at, false)
+		switch {
+		case literal > 0:
+			at += literal
+		case step == moreInput || at+step.size > end:
+			return at
+		default:
+			at += step.size
+		}
+	}
+	return end
+}
+
 // attribute adds to found every binding that text holds, also one that another
 // binding hides in the rewritten text.
 func (s *EchoScreen) attribute(text string, found map[string]bool) {

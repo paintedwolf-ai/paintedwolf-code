@@ -3,6 +3,7 @@ package scope
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/git"
@@ -151,6 +152,23 @@ func (m *Service) Roots(ctx context.Context, sess *api.Session) ([]projectroot.R
 		return nil, err
 	}
 	return m.checkedWorktreeRoots(ctx, sess, refs)
+}
+
+// HistoryRoots are the session's roots and the project's namespace for files
+// outside them, which recorded changes may name.
+func (m *Service) HistoryRoots(ctx context.Context, sess *api.Session) ([]projectroot.RootRef, error) {
+	roots, err := m.Roots(ctx, sess)
+	if err != nil || m == nil || sess == nil {
+		return roots, err
+	}
+	p, err := m.project(ctx, sess.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	if outside, ok := p.OutsideRef(); ok {
+		roots = append(slices.Clone(roots), outside)
+	}
+	return roots, nil
 }
 
 func (m *Service) checkedWorktreeRoots(ctx context.Context, sess *api.Session, refs []projectroot.RootRef) ([]projectroot.RootRef, error) {

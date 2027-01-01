@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/hostresources"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/scopedstore"
@@ -39,6 +40,7 @@ type Service struct {
 	postureObserver       func(context.Context, string, gate.Posture)
 	externalObserver      func(context.Context, string, gate.Posture, bool)
 	commandExternalHidden func() bool
+	personalPlaces        func(context.Context, hitl.ActionScope) []string
 	SessionWriteRoots     func(context.Context, string, string) []string
 	coordinatorProfile    func(context.Context, string) (string, error)
 }

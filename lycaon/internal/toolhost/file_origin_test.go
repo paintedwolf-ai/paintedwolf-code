@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
@@ -278,6 +279,7 @@ func TestAProjectFilledFromOutsideGivesItsFilesTheirOrigin(t *testing.T) {
 // and what Git takes from it has these. That holds for each work tree of the
 // repository, and in a later command.
 func TestContentKeepsItsOriginThroughTheObjectStore(t *testing.T) {
+	t.Parallel()
 	const local = ""
 	for source, want := range map[string]map[string]string{
 		`git add page.txt; echo edited > page.txt; git restore page.txt`:                       {"page.txt": pageURL},
@@ -533,6 +535,7 @@ func TestFilesOfUnreadableOriginCanStillBeRead(t *testing.T) {
 // Without the origin of the source, no file appears or changes, and the agent
 // reads why.
 func TestFilesOfUnreadableOriginStayAsTheyAre(t *testing.T) {
+	t.Parallel()
 	for _, source := range []string{
 		`tee other.txt < page.txt`, `sort -o other.txt page.txt`, `cat page.txt > other.txt`,
 		`cp page.txt copy.txt`, `mv page.txt copy.txt`, `tar -cf other.txt page.txt`, `zip -q new.zip page.txt`, `gzip page.txt`,
@@ -751,7 +754,7 @@ func TestAWorkerAndItsChatNameTheSameFileInEveryFolder(t *testing.T) {
 
 			f.Session = worker.ID
 			testdbseed.InsertWorkflowRun(t, f.Database, "worker-run", worker.ID, testdbseed.DefaultProjectID)
-			testutil.FailErr(t, "give the worker its progress", f.ReplaceProgress(progress.RowSpec{Label: "Save the pages", State: progress.ProgressStatePending}))
+			testutil.FailErr(t, "give the worker its progress", f.ReplaceProgress(progresstest.Item{Label: "Save the pages", State: progress.ProgressStatePending}))
 			f.Configure = func(tc *tools.ToolContext) {
 				tc.Source.Roots, tc.Source.ActiveRootID = refs, "vendor"
 				tc.Identity.ParentSessionID, tc.Identity.RootSessionID = chat.ID, chat.ID

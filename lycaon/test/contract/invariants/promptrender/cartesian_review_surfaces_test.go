@@ -174,10 +174,9 @@ func TestReviewSurfaceWatchDeliveryREV01(t *testing.T) {
 			if err != nil || st.Excluded {
 				t.Fatalf("ResolveCoordinatorSeed(%s): st=%+v err=%v", tc.name, st, err)
 			}
-			// A watch may outlive the step that offered its controls.
-			auth, err := hoststate.FreezeTurnAuthorityWithResources(t.Context(), st, toolcontract.ResourcePresence{Watches: true})
+			auth, err := hoststate.FreezeTurnAuthority(t.Context(), st)
 			if err != nil {
-				t.Fatalf("FreezeTurnAuthorityWithResources(%s): %v", tc.name, err)
+				t.Fatalf("FreezeTurnAuthority(%s): %v", tc.name, err)
 			}
 
 			ae := &assembly.AssemblyEngine{}

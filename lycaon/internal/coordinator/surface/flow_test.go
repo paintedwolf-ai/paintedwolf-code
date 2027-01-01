@@ -292,8 +292,7 @@ func TestResolveAskTurnProfileUsesReadOnlyCatalog(t *testing.T) {
 	plan, err := CompileToolPlan(profile, 1)
 	testutil.FailErr(t, "compile Ask tool plan", err)
 	if !plan.Immediate("command") ||
-		!plan.Addressable("command_output") ||
-		plan.Addressable("terminal_open") || plan.Addressable("restore_version") || plan.Addressable("promote_overlay") {
+		plan.Addressable("terminal_open") || plan.Addressable("restore_version") {
 		t.Fatalf("Ask tool plan = %v", plan.AddressableNames())
 	}
 }
@@ -363,8 +362,8 @@ func TestReviewAdjudicateUsesVerdictModeContract(t *testing.T) {
 	testutil.FailErr(t, "read review adjudicate mode", err)
 	text := string(body)
 	// Field and citation shapes come from the offered schema; the mode names the
-	// exit tool and the host pause state it must honor.
-	for _, want := range []string{"`submit_verdict`", "`review_blocked`"} {
+	// verdict rows and the host pause state it must honor.
+	for _, want := range []string{"`verdicts`", "`review_blocked`"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("review adjudicate mode missing %q", want)
 		}

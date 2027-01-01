@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/blobstore"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/pagecursor"
@@ -19,7 +20,6 @@ import (
 type receiptRecord struct {
 	Type           string                       `json:"type"`
 	Program        wire.CommandProgramReceipt   `json:"program"`
-	Progress       json.RawMessage              `json:"progress"`
 	Activity       *wire.CommandActivity        `json:"activity"`
 	ExecutionCount int                          `json:"execution_count"`
 	NodeCount      int                          `json:"node_count"`
@@ -73,9 +73,6 @@ func TestReceiptDocumentOfEntryRejectedProgram(t *testing.T) {
 	header := records[0]
 	if header.Type != "program" || header.Program.State != "rejected" || header.Program.StopCode != "COMMAND_SYNTAX" || header.ExecutionCount != 0 || header.NodeCount != 2 || header.Activity != nil {
 		t.Fatalf("header = %+v", header)
-	}
-	if _, ok := header.Keys["progress"]; ok {
-		t.Fatalf("program without progress record carries progress: %s", page.Rows[0].Text)
 	}
 	if records[1].Type != "node" || records[1].Node.ID != "cat-node" || records[2].Node.ID != "untaken-node" || records[1].ProgramID != f.program {
 		t.Fatalf("node rows = %+v", records[1:])
@@ -202,9 +199,6 @@ func TestReceiptRevisionCoversEveryVisibleChange(t *testing.T) {
 	})
 	advance("statement begun", func() {
 		testutil.FailErr(t, "begin statement", f.recorder.ReachNode(t.Context(), f.program, "untaken-node"))
-	})
-	advance("progress refusal", func() {
-		testutil.FailErr(t, "refuse progress", f.recorder.RecordProgressRefusal(t.Context(), f.program, "output:progress-refused"))
 	})
 	advance("restart interruption", func() {
 		_, err := f.recorder.InterruptPrograms(t.Context(), f.session, "output:host-loss")

@@ -3,10 +3,11 @@ package inject
 import (
 	"context"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/configlayout"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/configlayout"
 
 	"github.com/lycaon/lycaon/internal/packboard"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -33,16 +34,13 @@ func TestCoordinationProtocolInWorkerTaskAssignment(t *testing.T) {
 	})
 	testutil.FailErr(t, "RenderWorkerTaskAssignment", err)
 	for _, want := range []string{
-		"record_finding",
-		"read_findings",
+		"INSERT INTO shared_findings",
+		"FROM shared_findings",
 		"Sibling edits never appear here live.",
 	} {
 		if !strings.Contains(strings.ToLower(out), strings.ToLower(want)) {
 			t.Fatalf("worker assignment missing %q in %q", want, out)
 		}
-	}
-	if strings.Contains(out, "pack_board(finding") {
-		t.Fatalf("worker assignment still teaches pack_board findings: %s", out)
 	}
 	mounted, err := RenderWorkerTaskAssignment(context.Background(), testInjectRenderer(t), WorkerTaskAssignmentInput{
 		Reader:            workerReader,

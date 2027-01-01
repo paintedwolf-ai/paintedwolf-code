@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
@@ -47,22 +50,29 @@ func SettleWorkerViewsAtStartup(ctx context.Context, queue *SQLQueue, views Work
 	if err != nil {
 		return err
 	}
-	active := make(map[string]string)
+	settled := bootrecovery.Items{Kind: "worker"}
+	active := make(map[string][]string)
 	for _, row := range rows {
-		if api.WorkerStatus(row.Status).IsTerminal() {
+		if !api.WorkerStatus(row.Status).IsTerminal() {
+			name := workspace.BranchName(row.WorkspaceRelpath.String)
+			active[name] = append(active[name], row.ID)
+		}
+	}
+	// Which of several jobs a folder belongs to is unknown, so its report settles
+	// none of them, and each is told of.
+	for _, name := range slices.Sorted(maps.Keys(active)) {
+		ids := active[name]
+		if name != "" && len(ids) == 1 {
 			continue
 		}
-		name := workspace.BranchName(row.WorkspaceRelpath.String)
-		if name == "" || active[name] != "" {
-			return fmt.Errorf("worker folder %q has no unique active job", name)
+		for _, id := range ids {
+			settled.Fail(id, fmt.Errorf("worker folder %q has no unique active job", name))
 		}
-		active[name] = row.ID
 	}
 	reports, err := views.RecoverWorkerViews(ctx)
 	if err != nil {
-		return err
+		return errors.Join(settled.Err(), err)
 	}
-	var errs []error
 	for _, report := range reports {
 		if report.Reason == recovery.ReasonVolumeUnavailable {
 			continue
@@ -70,41 +80,57 @@ func SettleWorkerViewsAtStartup(ctx context.Context, queue *SQLQueue, views Work
 		if report.Deletable() && !report.HadRuntime {
 			continue
 		}
-		id := active[report.WorkerID]
-		if id == "" {
+		ids := active[report.WorkerID]
+		if len(ids) != 1 {
+			if report.Deletable() && report.Reason == recovery.ReasonRecovered {
+				continue
+			}
+			for _, id := range ids {
+				settled.Fail(id, &ViewRecoveryError{WorkerID: id, Reason: report.Reason, Interrupted: report.Interrupted, Cause: report.Err})
+			}
 			continue
 		}
+		id := ids[0]
 		task, ok, err := queue.store.readTask(ctx, id)
 		if err != nil {
 			if stopped, stopErr := stopByHost(ctx, queue, id); !stopped || stopErr != nil {
-				errs = append(errs, fmt.Errorf("recover job %s in worker view %s: %w", id, report.WorkerID, errors.Join(err, stopErr)))
+				settled.Fail(id, fmt.Errorf("read the job of worker folder %s: %w", report.WorkerID, errors.Join(err, stopErr)))
 			}
 			continue
 		}
 		if !ok || task.Status.IsTerminal() || workspace.BranchName(task.WorkspaceRoot) != report.WorkerID {
-			errs = append(errs, fmt.Errorf("worker %s changed during recovery", id))
+			settled.Fail(id, errors.New("the job changed during recovery"))
 			continue
 		}
-		if err := settleRecoveredTask(ctx, queue, queue.Branches, task, report); err != nil {
-			errs = append(errs, fmt.Errorf("recover worker %s view: %w", report.WorkerID, err))
+		if err := settled.Settle(ctx, id, func(ctx context.Context) error {
+			return settleRecoveredTask(ctx, queue, queue.Branches, task, report)
+		}); err != nil {
+			return errors.Join(settled.Err(), err)
 		}
 	}
-	return errors.Join(errs...)
+	return settled.Err()
 }
 
 func settleRecoveredTask(ctx context.Context, queue WorkerQueue, branches WorkerBranches, task *api.WorkerTask, report recovery.WorkerRuntimeReport) error {
 	if !report.Deletable() {
 		return fenceUnresolvedTask(ctx, queue, task.ID)
 	}
-	if report.Reason != recovery.ReasonRecovered {
-		return failRecoveredTask(ctx, queue, task, &ViewRecoveryError{WorkerID: task.ID, Reason: report.Reason, Interrupted: report.Interrupted, Cause: report.Err})
+	failed := ViewRecoveryError{WorkerID: task.ID, Reason: report.Reason, Interrupted: report.Interrupted, Cause: report.Err}
+	switch report.Reason {
+	case recovery.ReasonRecovered:
+		failed.Reason = recovery.ReasonCheckpointUnusable
+	case recovery.ReasonNoCheckpoint:
+		// The working storage can still hold all of the round's work.
+	default:
+		return failRecoveredTask(ctx, queue, task, &failed)
 	}
 	_, lease, _, err := branches.EnsureWorkerBranch(ctx, task.ID)
 	if errors.Is(err, ErrWorkerBranchUnread) {
 		return fenceUnresolvedTask(ctx, queue, task.ID)
 	}
 	if err != nil {
-		return failRecoveredTask(ctx, queue, task, &ViewRecoveryError{WorkerID: task.ID, Reason: recovery.ReasonCheckpointUnusable, Cause: err})
+		failed.Cause = err
+		return failRecoveredTask(ctx, queue, task, &failed)
 	}
 	lease.Release()
 	return nil

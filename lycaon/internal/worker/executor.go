@@ -208,6 +208,18 @@ func (e *LocalWorkerExecutor) Execute(ctx context.Context, task api.WorkerTask, 
 	stopCancelWatch := watchWorkerPromptCancel(ctx, e.Cancellations, child.ID)
 	defer stopCancelWatch()
 
+	finalizeOpts, err := e.workerFinalizeOpts(ctx, task, child, run.ProjectDir)
+	if err != nil {
+		return api.WorkerResult{}, err
+	}
+	// A job claimed again whose report was accepted needs no turn. It only settles.
+	delivered := false
+	if reused {
+		if _, delivered, err = finalizeOpts.Deliveries.Get(ctx, task.ID); err != nil {
+			return api.WorkerResult{}, err
+		}
+	}
+
 	var turn *promptresult.Result
 	var waitLeaseID string
 	var condition awaitstore.Condition
@@ -218,7 +230,9 @@ func (e *LocalWorkerExecutor) Execute(ctx context.Context, task api.WorkerTask, 
 	if err != nil {
 		return api.WorkerResult{}, err
 	}
-	if resumedWait {
+	if delivered {
+		// Its wait, if it has one, ends with the job.
+	} else if resumedWait {
 		turn, err = e.Prompts.PromptWorkerResume(ctx, child.ID, task.ID, waitLeaseID, condition, func() error {
 			return e.Waits.MarkResumeDelivered(ctx, waitLeaseID)
 		})
@@ -226,15 +240,15 @@ func (e *LocalWorkerExecutor) Execute(ctx context.Context, task api.WorkerTask, 
 		if task.Attempt <= 1 && e.Touches != nil {
 			e.Touches.BeginJob(task.ID)
 		}
-		assignment, delivered := "", false
+		assignment, settles := "", false
 		if reused {
-			assignment, delivered, err = e.resumeReusedChild(ctx, child.ID, task.ID, prompt)
+			assignment, settles, err = e.resumeReusedChild(ctx, child.ID, task.ID, prompt)
 			if err != nil {
 				return api.WorkerResult{}, err
 			}
 		}
 		switch {
-		case delivered:
+		case settles:
 		case isContinuation:
 			turn, err = e.Prompts.PromptWorkerContinuation(ctx, child.ID, task.ID, assignment)
 		default:
@@ -244,14 +258,12 @@ func (e *LocalWorkerExecutor) Execute(ctx context.Context, task api.WorkerTask, 
 	if err != nil {
 		return api.WorkerResult{}, err
 	}
-	if parked, err := e.isWaiting(ctx, task.ID, child.ID); err != nil || parked {
-		return parkedResult, err
+	if !delivered {
+		if parked, err := e.isWaiting(ctx, task.ID, child.ID); err != nil || parked {
+			return parkedResult, err
+		}
 	}
 
-	finalizeOpts, err := e.workerFinalizeOpts(ctx, task, child, run.ProjectDir)
-	if err != nil {
-		return api.WorkerResult{}, err
-	}
 	finalizeOpts.Reach = turn.RequestReach()
 	finalizeOpts.SpendLimitReached = turn != nil && turn.Outcome == promptresult.OutcomeSpendLimit
 	reason, stopped, err := e.Stops.RequestedStop(ctx, child.ID)
@@ -295,14 +307,13 @@ func (e *LocalWorkerExecutor) settlementRoundStartedBy(ctx context.Context, jobI
 }
 
 // resumeReusedChild reads what a job claimed again still needs. A job whose
-// report was accepted, or whose question is still open, needs no turn:
-// delivered is true and it only settles.
+// question is still open needs no turn: settles is true.
 //
 // Retries reuse the job's persisted assignment or continuation entry, found by its declared kind.
 // A row released builds wrote carries no kind and reads as an ordinary user
 // row, which never stands in for the assignment: the host sends the job's own
 // assignment again rather than trust an undeclared row.
-func (e *LocalWorkerExecutor) resumeReusedChild(ctx context.Context, childID, jobID, prompt string) (assignment string, delivered bool, err error) {
+func (e *LocalWorkerExecutor) resumeReusedChild(ctx context.Context, childID, jobID, prompt string) (assignment string, settles bool, err error) {
 	messages, err := e.Transcripts.GetWorkerJobMessages(ctx, childID, jobID)
 	if err != nil {
 		return "", false, fmt.Errorf("read worker job history: %w", err)
@@ -311,9 +322,6 @@ func (e *LocalWorkerExecutor) resumeReusedChild(ctx context.Context, childID, jo
 		if _, asked, err := e.Questions.GetByJob(ctx, jobID); err != nil || asked {
 			return "", asked, err
 		}
-	}
-	if _, _, accepted := workercompletion.AcceptedWorkerReport(messages, jobID); accepted {
-		return "", true, nil
 	}
 	for _, message := range messages {
 		if message.Kind == api.MessageKindWorkerAssignment || message.Kind == api.MessageKindWorkerContinuation {

@@ -23,11 +23,11 @@ func TestObserveTaskWhilePendingUserInput(t *testing.T) {
 	guard.ObserveTaskWhilePendingUserInput(
 		sess,
 		surface.ImplementSessionState{PendingUserInput: true},
-		"wait",
+		"command",
 		gc,
 	)
 	if observeHasCode(t, gc, policycode.PendingUserInputTaskForbidden.String()) {
-		t.Fatal("wait must not trip the pending-user-input task guard")
+		t.Fatal("command must not trip the pending-user-input task guard")
 	}
 
 	gc = oar.NewGuardContext()

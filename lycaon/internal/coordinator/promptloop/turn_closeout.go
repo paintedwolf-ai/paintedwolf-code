@@ -12,10 +12,10 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/toolreach"
-	workertools "github.com/lycaon/lycaon/internal/tools/native/workercontrol"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -311,7 +311,7 @@ func (l *turnCloseout) runEarlyTurnCloseout(
 		}
 		assistantMsg.ToolCalls = answeredToolCalls(history, assistantMsg.ID, calls)
 		history = patchAssistantToolCalls(history, assistantMsg.ID, assistantMsg.ToolCalls)
-		if workerCompletionAccepted(history, assistantMsg.ID) {
+		if workerTurnDecided(history, assistantMsg.ID) {
 			st.closeCoordinatorDraftSlot(assistantMsg.ID)
 			return history, assistantMsg.ID, assistantMsg.Content, nil
 		}
@@ -376,14 +376,16 @@ func (l *turnCloseout) runEarlyTurnCloseout(
 	return history, committed.ID, committed.Content, nil
 }
 
-func workerCompletionAccepted(history []api.Message, assistantMessageID string) bool {
+// workerTurnDecided reports whether a call of the message delivered the worker's
+// result or asked for a decision.
+func workerTurnDecided(history []api.Message, assistantMessageID string) bool {
 	for _, msg := range history {
 		if msg.Role != api.MessageRoleTool || msg.ToolResult == nil {
 			continue
 		}
 		result := msg.ToolResult
 		if strings.TrimSpace(result.AssistantMessageID) == strings.TrimSpace(assistantMessageID) &&
-			result.Tool == workertools.CompleteLegTool && result.Outcome == api.ToolResultOutcomeCompleted {
+			result.TurnEffect != nil {
 			return true
 		}
 	}

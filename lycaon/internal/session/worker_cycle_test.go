@@ -166,7 +166,7 @@ func TestObserveTaskDispatchParallelCap(t *testing.T) {
 		})
 		testutil.FailErr(t, "Enqueue job", err)
 
-		gc := oartest.ToolCallContext("task", nil)
+		gc := oartest.ToolCallContext("workers.insert", nil)
 		testutil.FailErr(t, "Observe after enqueue", workeradmission.ObserveTaskDispatch(ctx, deps, sess, resolveObservedTask(t, readScoutArgs), gc))
 		blocked := evaluateHasCode(t, gc, policycode.CoordinatorWorkerInFlight.String())
 		if i < cap-1 {
@@ -199,7 +199,7 @@ func TestObserveTaskDispatch(t *testing.T) {
 		Workers: qReads,
 	}
 
-	gc := oartest.ToolCallContext("task", nil)
+	gc := oartest.ToolCallContext("workers.insert", nil)
 	testutil.FailErr(t, "Observe empty", workeradmission.ObserveTaskDispatch(ctx, deps, sess, resolveObservedTask(t, map[string]any{
 		"agent_type": "path-explorer",
 		"brief":      testTaskBrief("scout"),
@@ -219,7 +219,7 @@ func TestObserveTaskDispatch(t *testing.T) {
 		testutil.FailErr(t, "Enqueue", err)
 	}
 
-	gc = oartest.ToolCallContext("task", nil)
+	gc = oartest.ToolCallContext("workers.insert", nil)
 	testutil.FailErr(t, "Observe at cap", workeradmission.ObserveTaskDispatch(ctx, deps, sess, resolveObservedTask(t, map[string]any{
 		"agent_type": "implementer",
 		"brief":      testTaskBrief("write leg at cap"),
@@ -231,7 +231,7 @@ func TestObserveTaskDispatch(t *testing.T) {
 	if !evaluateHasCode(t, gc, policycode.CoordinatorWorkerInFlight.String()) {
 		t.Fatal("expected COORDINATOR_WORKER_IN_FLIGHT")
 	}
-	formatted, err := guidance.NewStaticRejectFormatter(cfg).Format(policycode.CoordinatorWorkerInFlight.String(), gc.RejectData[policycode.CoordinatorWorkerInFlight.String()])
+	formatted, err := guidance.NewStaticRejectFormatter(cfg).Format(t.Context(), policycode.CoordinatorWorkerInFlight.String(), gc.RejectData[policycode.CoordinatorWorkerInFlight.String()])
 	testutil.FailErr(t, "Format", err)
 	if !strings.Contains(formatted, "Rejected:") {
 		t.Fatalf("expected formatted reject block: %v", formatted)
@@ -260,7 +260,7 @@ func TestObserveTaskDispatchAllowsUnderCap(t *testing.T) {
 	})
 	testutil.FailErr(t, "Enqueue", err)
 
-	gc := oartest.ToolCallContext("task", nil)
+	gc := oartest.ToolCallContext("workers.insert", nil)
 	testutil.FailErr(t, "Observe under cap", workeradmission.ObserveTaskDispatch(ctx, deps, sess, resolveObservedTask(t, map[string]any{
 		"agent_type": "path-explorer",
 	}), gc))

@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -42,7 +43,7 @@ func TestPathExplorerChildSchemaUsesNativeCommandSurvey(t *testing.T) {
 			t.Fatalf("path-explorer schema must not include unavailable tool %q: %v", forbidden, schema)
 		}
 	}
-	for _, want := range []string{"command", "complete_leg"} {
+	for _, want := range []string{"command"} {
 		if !containsString(schema, want) {
 			t.Fatalf("path-explorer schema missing %q: %v", want, schema)
 		}
@@ -86,7 +87,7 @@ func TestPathExplorerSurveyUsesNativeFindAndGrep(t *testing.T) {
 	}
 
 	invoked := surveyMock.invokedTools()
-	if len(invoked) != 3 || invoked[0] != "command" || invoked[1] != "command" || invoked[2] != "complete_leg" {
+	if len(invoked) != 3 || invoked[0] != "command" || invoked[1] != "command" || invoked[2] != "command" {
 		t.Fatalf("survey calls=%v", invoked)
 	}
 	stored, ok := h.Workers.Tasks.Get(task.ID)
@@ -123,7 +124,7 @@ func (m *pathExplorerSurveyMock) invokedTools() []string {
 }
 
 func (m *pathExplorerSurveyMock) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
-	if SchemaHasTool(req.Tools, "command") && !SchemaHasTool(req.Tools, "task") {
+	if workercontext.Job(ctx) != "" {
 		n := m.workerTurn.Add(1)
 		switch n {
 		case 1:
@@ -139,14 +140,12 @@ func (m *pathExplorerSurveyMock) Complete(ctx context.Context, req modelcall.Com
 				Args: map[string]any{"command": "grep -n 'package main' main.go"},
 			}}}, nil
 		case 3:
-			m.recordInvoke("complete_leg")
-			return &modelcall.Completion{ToolCalls: []api.ToolCall{{
-				ID: "finish-survey", Name: "complete_leg", Args: map[string]any{
-					"leg_status": "complete", "brief": "Located one Go package entry point.",
-					"findings":       []any{map[string]any{"path": "main.go", "line": 1, "excerpt": "package main"}},
-					"objectives_met": []any{"Located the package entry point."},
-				},
-			}}}, nil
+			m.recordInvoke("command")
+			return &modelcall.Completion{ToolCalls: []api.ToolCall{Delivery("finish-survey", map[string]any{
+				"leg_status": "complete", "summary": "Located one Go package entry point.",
+				"findings":       []any{map[string]any{"path": "main.go", "line": 1, "excerpt": "package main"}},
+				"objectives_met": []any{"Located the package entry point."},
+			})}}, nil
 		default:
 			return &modelcall.Completion{Content: "Done."}, nil
 		}

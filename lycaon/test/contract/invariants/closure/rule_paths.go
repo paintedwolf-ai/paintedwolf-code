@@ -28,7 +28,7 @@ var sampleProjectPaths = func() []invariants.Exemption {
 	} {
 		out = append(out, invariants.Exemption{Call: "check", Finding: "violation", Key: sample, Reason: "a file of the example project in the rendered prompts"})
 	}
-	for _, schema := range []string{"schemas/ask_user", "schemas/render_view", "schemas/update_progress"} {
+	for _, schema := range []string{"schemas/render_view", "schemas/update_progress"} {
 		out = append(out, invariants.Exemption{Call: "check", Finding: "violation", Key: schema, Reason: "relative to the tool definitions; the consumer check requires the schema"})
 	}
 	out = append(out, invariants.Exemption{Call: "check", Finding: "violation", Key: ".paintedwolf/recovery", Reason: "the app's own storage in the example project of the rendered prompts"})

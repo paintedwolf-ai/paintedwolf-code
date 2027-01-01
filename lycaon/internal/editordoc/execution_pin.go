@@ -34,6 +34,9 @@ type ExecutionConflict struct {
 }
 
 func (e *ExecutionConflict) Error() string {
+	if e.Current.DiskSHA256 == "" && !e.Current.Absent {
+		return fmt.Sprintf("%s: document %s pinned at revision %d on %q, now revision %d", ErrExecutionConflict, e.DocumentID, e.Pinned.Revision, e.Pinned.DiskSHA256, e.Current.Revision)
+	}
 	return fmt.Sprintf("%s: document %s pinned at revision %d on %q, now revision %d on %q", ErrExecutionConflict, e.DocumentID, e.Pinned.Revision, e.Pinned.DiskSHA256, e.Current.Revision, e.Current.DiskSHA256)
 }
 

@@ -2,6 +2,7 @@ package guidance
 
 import (
 	"context"
+	"errors"
 	"strings"
 )
 
@@ -16,6 +17,8 @@ type WorkerRepositories struct {
 	// Unsaved are the worker's own repositories that only its files have, in Folder if that can be read.
 	Unsaved []UnsavedRepository
 	Folder  string
+	// Unread is a result whose repositories could not be read.
+	Unread bool
 }
 
 // MissingCommit is a commit by the repository that lacks it.
@@ -32,9 +35,9 @@ type UnsavedRepository struct{ Path, Reason string }
 const maxListedRepositories = 20
 
 // RenderWorkerRepositories says where commits are that the project does not get with the files. It is
-// empty when there are none.
+// empty when there are none. With an error the text may still have their numbers.
 func RenderWorkerRepositories(ctx context.Context, in WorkerRepositories) (string, error) {
-	if len(in.Missing)+len(in.Kept)+len(in.Unsaved) == 0 {
+	if len(in.Missing)+len(in.Kept)+len(in.Unsaved) == 0 && !in.Unread {
 		return "", nil
 	}
 	missing, moreMissing := listed(in.Missing, func(m MissingCommit) map[string]any {
@@ -47,12 +50,19 @@ func RenderWorkerRepositories(ctx context.Context, in WorkerRepositories) (strin
 		return map[string]any{"path": u.Path, "reason": u.Reason}
 	})
 	text, err := RenderGuidance(ctx, "enrich/worker-repositories", map[string]any{
-		"landed": in.Landed, "folder": in.Folder,
+		"landed": in.Landed, "folder": in.Folder, "unread": in.Unread,
 		"missing": missing, "more_missing": moreMissing,
 		"kept": kept, "more_kept": moreKept,
 		"unsaved": unsaved, "more_unsaved": moreUnsaved,
 	})
-	return strings.TrimSpace(text), err
+	if err != nil {
+		// The list is lost, but not that there is one.
+		short, shortErr := RenderGuidance(ctx, "enrich/worker-repositories-unlisted", map[string]any{
+			"landed": in.Landed, "unread": in.Unread, "missing": len(in.Missing), "kept": len(in.Kept), "unsaved": len(in.Unsaved),
+		})
+		return strings.TrimSpace(short), errors.Join(err, shortErr)
+	}
+	return strings.TrimSpace(text), nil
 }
 
 func listed[T any](in []T, row func(T) map[string]any) (rows []map[string]any, more int) {

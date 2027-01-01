@@ -29,20 +29,22 @@ import (
 // View holds registries derived from one EffectiveCatalog.
 type View struct {
 	// Unavailable is set when an applicable project catalog could not be verified.
-	Unavailable     error
-	Catalog         *extpacks.EffectiveCatalog
-	Policy          []hintregistry.Entry
-	Rules           *oar.RuleSet
-	Anchors         *anchor.Registry
-	ToolProfiles    []sandbox.ToolProfile
-	AgentProfiles   []agentdef.Profile
-	Approvals       []approvalregistry.Entry
-	ApprovalRules   []extpacks.ApprovalRuleUnit
-	Playbooks       *prompts.PlaybookMatcher
-	ToolSchemas     *toolschema.Config
-	Bindings        []bindings.Binding
-	Contributions   *contribution.Set
-	CredentialSlots *secretmint.Inspector
+	Unavailable   error
+	Catalog       *extpacks.EffectiveCatalog
+	Policy        []hintregistry.Entry
+	Rules         *oar.RuleSet
+	Anchors       *anchor.Registry
+	ToolProfiles  []sandbox.ToolProfile
+	AgentProfiles []agentdef.Profile
+	Approvals     []approvalregistry.Entry
+	ApprovalRules []extpacks.ApprovalRuleUnit
+	Playbooks     *prompts.PlaybookMatcher
+	ToolSchemas   *toolschema.Config
+	// OperationSchemas describe what a command reaches, never what the model calls.
+	OperationSchemas *toolschema.Config
+	Bindings         []bindings.Binding
+	Contributions    *contribution.Set
+	CredentialSlots  *secretmint.Inspector
 	// VocabularyNotes name a rule whose remedy another author's profile cannot
 	// reach. The authoring gate prints them; nothing here fails for one.
 	VocabularyNotes []string
@@ -70,21 +72,22 @@ func (v *View) WithRules(rules *oar.RuleSet) *View {
 		return v
 	}
 	return &View{
-		Unavailable:     v.Unavailable,
-		Catalog:         v.Catalog,
-		Policy:          v.Policy,
-		Rules:           rules,
-		Anchors:         v.Anchors,
-		ToolProfiles:    v.ToolProfiles,
-		AgentProfiles:   v.AgentProfiles,
-		Approvals:       v.Approvals,
-		ApprovalRules:   v.ApprovalRules,
-		Playbooks:       v.Playbooks,
-		ToolSchemas:     v.ToolSchemas,
-		Bindings:        v.Bindings,
-		Contributions:   v.Contributions,
-		CredentialSlots: v.CredentialSlots,
-		VocabularyNotes: v.VocabularyNotes,
+		Unavailable:      v.Unavailable,
+		Catalog:          v.Catalog,
+		Policy:           v.Policy,
+		Rules:            rules,
+		Anchors:          v.Anchors,
+		ToolProfiles:     v.ToolProfiles,
+		AgentProfiles:    v.AgentProfiles,
+		Approvals:        v.Approvals,
+		ApprovalRules:    v.ApprovalRules,
+		Playbooks:        v.Playbooks,
+		ToolSchemas:      v.ToolSchemas,
+		OperationSchemas: v.OperationSchemas,
+		Bindings:         v.Bindings,
+		Contributions:    v.Contributions,
+		CredentialSlots:  v.CredentialSlots,
+		VocabularyNotes:  v.VocabularyNotes,
 	}
 }
 
@@ -94,21 +97,22 @@ func (v *View) WithToolProfiles(profiles []sandbox.ToolProfile) *View {
 		return nil
 	}
 	return &View{
-		Unavailable:     v.Unavailable,
-		Catalog:         v.Catalog,
-		Policy:          v.Policy,
-		Rules:           v.Rules,
-		Anchors:         v.Anchors,
-		ToolProfiles:    profiles,
-		AgentProfiles:   v.AgentProfiles,
-		Approvals:       v.Approvals,
-		ApprovalRules:   v.ApprovalRules,
-		Playbooks:       v.Playbooks,
-		ToolSchemas:     v.ToolSchemas,
-		Bindings:        v.Bindings,
-		Contributions:   v.Contributions,
-		CredentialSlots: v.CredentialSlots,
-		VocabularyNotes: v.VocabularyNotes,
+		Unavailable:      v.Unavailable,
+		Catalog:          v.Catalog,
+		Policy:           v.Policy,
+		Rules:            v.Rules,
+		Anchors:          v.Anchors,
+		ToolProfiles:     profiles,
+		AgentProfiles:    v.AgentProfiles,
+		Approvals:        v.Approvals,
+		ApprovalRules:    v.ApprovalRules,
+		Playbooks:        v.Playbooks,
+		ToolSchemas:      v.ToolSchemas,
+		OperationSchemas: v.OperationSchemas,
+		Bindings:         v.Bindings,
+		Contributions:    v.Contributions,
+		CredentialSlots:  v.CredentialSlots,
+		VocabularyNotes:  v.VocabularyNotes,
 	}
 }
 
@@ -160,6 +164,10 @@ func Build(ctx context.Context, moduleRoot string, eff *extpacks.EffectiveCatalo
 		return nil, fmt.Errorf("catalogview tool schemas: %w", err)
 	}
 	loader.SetToolSchemas(schemas)
+	operations, err := loadOperationSchemas(eff)
+	if err != nil {
+		return nil, fmt.Errorf("catalogview operation schemas: %w", err)
+	}
 	rules, err := loader.LoadEffectivePolicyEntries(policy)
 	if err != nil {
 		return nil, fmt.Errorf("catalogview rules: %w", err)
@@ -221,20 +229,21 @@ func Build(ctx context.Context, moduleRoot string, eff *extpacks.EffectiveCatalo
 	}
 
 	return &View{
-		Catalog:         eff,
-		Policy:          policy,
-		Rules:           rules,
-		Anchors:         anchors,
-		ToolProfiles:    toolProfiles,
-		AgentProfiles:   agentProfiles,
-		Approvals:       approvals,
-		ApprovalRules:   approvalRules,
-		Playbooks:       playbooks,
-		ToolSchemas:     schemas,
-		Bindings:        binds,
-		Contributions:   contributions,
-		CredentialSlots: credentialSlots,
-		VocabularyNotes: vocabNotes,
+		Catalog:          eff,
+		Policy:           policy,
+		Rules:            rules,
+		Anchors:          anchors,
+		ToolProfiles:     toolProfiles,
+		AgentProfiles:    agentProfiles,
+		Approvals:        approvals,
+		ApprovalRules:    approvalRules,
+		Playbooks:        playbooks,
+		ToolSchemas:      schemas,
+		OperationSchemas: operations,
+		Bindings:         binds,
+		Contributions:    contributions,
+		CredentialSlots:  credentialSlots,
+		VocabularyNotes:  vocabNotes,
 	}, nil
 }
 

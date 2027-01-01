@@ -1,10 +1,21 @@
-emit: banner
-category: expected_behavior
-severity: info
-message: workflow_advance is unavailable on phase {{ paintedwolf.phase }}; the host advances it when its gates pass
-what: This workflow phase uses host auto-advance when gates pass
-cause: The active phase effective advance policy is auto, not coordinator
-why: workflow_advance is only on phases where the coordinator drives the advance
-fix: Satisfy the phase gates and let the host advance, or wait for the next coordinator-advance phase
-instead: Do not call workflow_advance on host-auto phases
+spec_version: "1.0"
 id: WORKFLOW_ADVANCE_NOT_COORDINATOR_MODE
+kind: policy
+on: tool.rejected
+selector: {}
+requires_facts: [paintedwolf.next_phase_open, paintedwolf.open_transitions, paintedwolf.phase, paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "WORKFLOW_ADVANCE_NOT_COORDINATOR_MODE"
+effect: block
+x-paintedwolf-category: expected_behavior
+x-paintedwolf-emit: guard:workflow
+message: 'Phase `{{ paintedwolf.phase }}` has no next step for you to take.'
+what: 'Phase `{{ paintedwolf.phase }}` has no next step for you to take.'
+cause: 'The host leaves this phase by itself when its gates pass.'
+why: 'Only some phases are left by the coordinator.'
+fix: '{% if paintedwolf.open_transitions %}Exits that are open now, as `transition_id`: {{ paintedwolf.open_transitions }}. {% endif %}{% if paintedwolf.next_phase_open %}The next phase is open with the `transition_id` `next`. {% else %}{% if paintedwolf.open_transitions %}{% else %}No exit of this phase is open to you now. {% endif %}{% endif %}Satisfy the gates of the phase.'
+instead: 'Go on with the work of the phase.'
+x-paintedwolf-scenarios:
+  - id: default
+    vars: {phase: implement}
+  - id: choices
+    vars: {phase: decide, open_transitions: [finish]}

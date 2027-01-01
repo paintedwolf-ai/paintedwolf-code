@@ -8,9 +8,10 @@ import (
 	"strings"
 	"time"
 
+	"mvdan.cc/sh/v3/syntax"
+
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"mvdan.cc/sh/v3/syntax"
 )
 
 // ResumeGap is why an interrupted program has no resume command.
@@ -180,7 +181,7 @@ func (e *evaluation) resumeParts(ctx context.Context, root *frame, plan commands
 	switch {
 	case len(command) > maximumResumeBytes:
 		return nil, false, ResumeGapLength
-	case toolcontract.SecretReferenceTokenPattern.MatchString(command):
+	case HoldsSecretMark(command) || toolcontract.SecretReferenceTokenPattern.MatchString(command):
 		return nil, false, ResumeGapWithheld
 	}
 	parsed, err := commandsurface.ParseAdmitted(ctx, e.ports.Memory, []byte(command), commandsurface.ParseOptions{SourceName: e.programName})
@@ -514,7 +515,7 @@ func inspectStatementsForJobs(stmts []commandsurface.Statement, restated []sourc
 		case "jobs", "eval", "source", ".":
 			gap = ResumeGapState
 		case "wait":
-			if withinAnyEdit(restated, words[0].Span) {
+			if withinAnyEdit(restated, words[0].Span) || waitsOnQuery(words[1:]) {
 				return
 			}
 			if !waitNamesJob(words[1:]) {
@@ -663,6 +664,15 @@ func unwrapTimeoutPrefix(words []commandsurface.DeferredWord, restated []sourceE
 		return nil, false
 	}
 	return words[i+1:], true
+}
+
+// waitsOnQuery reports a wait that is given its query, which needs no job.
+func waitsOnQuery(words []commandsurface.DeferredWord) bool {
+	return slices.ContainsFunc(words, func(word commandsurface.DeferredWord) bool {
+		text, literal := commandsurface.StaticWordText(word)
+		first, _, _ := strings.Cut(strings.ToUpper(strings.TrimSpace(text)), " ")
+		return literal && (first == "SELECT" || first == "WITH")
+	})
 }
 
 func waitNamesJob(words []commandsurface.DeferredWord) bool {

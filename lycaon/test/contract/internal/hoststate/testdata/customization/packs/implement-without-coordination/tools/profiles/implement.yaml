@@ -1,18 +1,13 @@
 id: implement
-description: Implementer without peer findings, decisions, waiting or restore_version, loading terminal_open on request
+description: Implementer without peer findings, decisions or restore_version, loading terminal_open on request
 command_effects: [read_only, mutation, external_exec, network_egress]
+record_write_operations:
+  - notes.insert
+  - deliveries.insert
 tools:
-  recall: sticky
-  scan_pack: true
-  scan_summary: true
-  scan_query: true
-  scan_compare: true
-  pack_board: sticky
-  message_coordinator: sticky
   web_search: true
   fetch_url: true
   command: sticky
-  complete_leg: sticky
   secret_generate: true
   secret_list: true
   secret_revoke: true
@@ -29,5 +24,4 @@ tools:
   terminal_read: true
   terminal_close: sticky
 deny_tools:
-  - plan_from_blueprint
   - state_*

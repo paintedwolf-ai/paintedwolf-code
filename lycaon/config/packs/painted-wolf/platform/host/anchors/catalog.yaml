@@ -60,7 +60,7 @@ anchors:
 
   - id: worker.task.finished
     title: Worker task finished
-    description: Implement-mode task() worker reaches a terminal state.
+    description: Implement-mode worker reaches a terminal state.
     trigger_class: manifest_on_reenter
     surface: coordinator
     planes: [inform]
@@ -158,7 +158,7 @@ anchors:
 
   - id: worker.task.started
     title: Worker task started
-    description: Implement-mode task() spawns a worker child.
+    description: Starting an implement-mode worker spawns a child.
     trigger_class: host_api
     surface: worker
     planes: [inform]
@@ -427,7 +427,7 @@ anchors:
 
   - id: worker.closeout
     title: Worker closeout
-    description: Worker child finish turn offers only complete_leg.
+    description: Worker child finish turn lets a command only read and deliver.
     trigger_class: host_api
     surface: worker
     planes: [inform]
@@ -439,7 +439,7 @@ anchors:
 
   - id: worker.cancel.closeout
     title: Worker cancel closeout
-    description: Canceled worker leg finish turn offers only complete_leg.
+    description: Canceled worker leg finish turn lets a command only read and deliver.
     trigger_class: host_api
     surface: worker
     planes: [inform]
@@ -698,7 +698,7 @@ anchors:
         executions: { type: "object[]", required: true }
         operations_omitted: { type: "int", required: true }
         executions_omitted: { type: "int", required: true }
-        checklist_updated: { type: "bool", required: true }
+        verdict_stated: { type: "bool", required: true }
         declared_command: { type: "string", required: true }
 
   - id: inject.turn_state
@@ -710,16 +710,17 @@ anchors:
     envelope:
       vars:
         progress_snapshot: { type: string }
+        open_plan_item: { type: int }
         progress_missing: { type: bool }
         verify_required: { type: bool }
         pending_overlays: { type: int }
         partial_workers: { type: int }
         workers: { type: "object[]" }
         workers_omitted: { type: int }
-        workers_to_preview: { type: "string[]" }
-        workers_to_promote: { type: "string[]" }
-        workers_to_reject: { type: "string[]" }
-        workers_to_shelve: { type: "string[]" }
+        results_to_preview: { type: "string[]" }
+        results_to_promote: { type: "string[]" }
+        results_to_reject: { type: "string[]" }
+        results_to_shelve: { type: "string[]" }
         delivered_nothing_to_land: { type: bool }
         workers_to_correct_changes: { type: "string[]" }
         workers_to_correct_findings: { type: "string[]" }
@@ -739,11 +740,8 @@ anchors:
     envelope:
       vars:
         jobs: { type: "object[]", required: true }
-        wait_process_done_allowed: { type: "bool", required: true }
         has_running: { type: "bool", required: true }
         has_exited: { type: "bool", required: true }
-        has_watched: { type: "bool", required: true }
-        has_unwatched_wait: { type: "bool", required: true }
 
   - id: inject.worker_messages
     title: Worker messages inject
@@ -760,6 +758,8 @@ anchors:
         message_count: { type: int, required: true }
         has_needs_reply: { type: bool, required: true }
         more: { type: bool, required: true }
+        note_count: { type: int, required: true }
+        read_notes: { type: string, required: true }
 
   - id: inject.worker_charter
     title: Worker charter inject
@@ -820,8 +820,9 @@ anchors:
     description: >-
       Ledger-recorded files other actors changed between the previous turn
       boundary and this one, actor-classified; itemized up to the row cap,
-      working set first, then files only this session's commands touched,
-      the rest counted. Each class reads under its own effect cap. Observed git ref movements (checkout, commit, pull …)
+      working set first, then files only seen changing while this session's
+      commands ran, whose writer is not recorded; the rest counted. Files in
+      the engine's own folders, such as a chat's scratch, are left out. Each class reads under its own effect cap. Observed git ref movements (checkout, commit, pull …)
       lead the block so file rows read against their cause. Each row carries a
       source_change handle citing that the change was recorded.
     trigger_class: assembly_inject
@@ -832,13 +833,18 @@ anchors:
         files:
           type: "object[]"
           required: true
-          description: "Rows with path, actor, detail, op, at, effects, working_set (bool) and during_your_command (bool)."
+          description: "Rows with path, actor, detail, op, at and effects."
+        command_files:
+          type: "object[]"
+          required: false
+          description: "Rows with path, op, at and effects, for files only seen changing while this session's commands ran."
         git: { type: "object[]", required: true }
         other_files: { type: "int", required: true }
         other_effects: { type: "int", required: true }
         other_may_include_working_set: { type: "bool", required: false }
         truncated: { type: "bool", required: true }
         own_truncated: { type: "bool", required: false }
+        unread: { type: "bool", required: false, description: "Part or all of the recorded changes could not be read." }
         citable: { type: "bool", required: false }
 
   - id: inject.view_context

@@ -3,8 +3,6 @@ package invariants_test
 import (
 	"context"
 	"errors"
-	"maps"
-	"path"
 	"slices"
 	"testing"
 
@@ -477,22 +475,8 @@ func TestAuthorityMatrixW1CatalogSweep(t *testing.T) {
 				readSet[k] = true
 			}
 		}
-		// What the profile offers as tools decides, read from its lists.
-		has := func(list []string, tool string) bool {
-			return slices.ContainsFunc(list, func(pattern string) bool {
-				ok, err := path.Match(pattern, tool)
-				contractcheck.FailErr(t, "tool pattern "+pattern, err)
-				return ok
-			})
-		}
-		offered := slices.Collect(maps.Keys(prof.Tools))
 		granted := func(op recordrelations.WriteOperation) bool {
-			if slices.Contains(prof.DenyRecordWriteOperations, op.ID) {
-				return false
-			}
-			return slices.Contains(prof.RecordWriteOperations, op.ID) || slices.ContainsFunc(op.ReleasedTools, func(tool string) bool {
-				return has(offered, tool) && !has(prof.DenyTools, tool)
-			})
+			return slices.Contains(prof.RecordWriteOperations, op.ID) && !slices.Contains(prof.DenyRecordWriteOperations, op.ID)
 		}
 
 		for _, tc := range topologies {

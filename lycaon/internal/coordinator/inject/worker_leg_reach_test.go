@@ -12,10 +12,8 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-// A worker is sent one way to the detail of findings and to further ones: the
-// findings relation when it can read it, else the findings tool when it has
-// that, else none. Both detail lookup and strict continuation cursor are emitted
-// for the offered route.
+// A worker that can read the findings relation is sent there for the detail of a
+// finding and, with a strict cursor, for further ones. Another is sent nowhere.
 func TestPeerFindingsOfferOnlyReachableDetail(t *testing.T) {
 	leg := inject.WorkerLegContext{
 		LegID: "leg-1", RequiresIsolation: true, SiblingNotesMore: true, SiblingNotesAfter: 7,
@@ -25,21 +23,15 @@ func TestPeerFindingsOfferOnlyReachableDetail(t *testing.T) {
 		},
 	}
 	for name, tc := range map[string]struct {
-		kind           recordrelations.Kind
-		withheld       bool
-		relation, tool bool
+		kind     recordrelations.Kind
+		relation bool
 	}{
-		"both":              {kind: recordrelations.CoordinationKind, relation: true},
-		"findings relation": {kind: recordrelations.CoordinationKind, withheld: true, relation: true},
-		"findings tool":     {kind: recordrelations.SessionKind, tool: true},
-		"neither":           {kind: recordrelations.SessionKind, withheld: true},
+		"readable": {kind: recordrelations.CoordinationKind, relation: true},
+		"withheld": {kind: recordrelations.SessionKind},
 	} {
 		t.Run(name, func(t *testing.T) {
 			reader := makeBoardScanReader(t, func(p *sandbox.ToolProfile) {
 				p.Records = []recordrelations.Kind{tc.kind}
-				if tc.withheld {
-					p.DenyTools = append(p.DenyTools, "read_findings")
-				}
 			}, "", projectroot.RootRef{ID: "root", Label: "app", Variable: "app", Path: "/work/app"})
 			block, err := inject.RenderWorkerLegInject(t.Context(), promptstest.InjectRenderer(t), reader, "sess", leg)
 			testutil.FailErr(t, "render worker leg", err)
@@ -49,12 +41,6 @@ func TestPeerFindingsOfferOnlyReachableDetail(t *testing.T) {
 			if got := strings.Contains(block, string(recordrelations.SharedFindings)); got != tc.relation {
 				t.Fatalf("relation offered=%v, want %v:\n%s", got, tc.relation, block)
 			}
-			if got := strings.Contains(block, "read_findings"); got != tc.tool {
-				t.Fatalf("tool offered=%v, want %v:\n%s", got, tc.tool, block)
-			}
-			if got := strings.Contains(block, "read_findings(findings_after: 7)"); got != tc.tool {
-				t.Fatalf("tool continuation cursor offered=%v, want %v:\n%s", got, tc.tool, block)
-			}
 			if got := strings.Contains(block, "WHERE seq > 7 ORDER BY seq"); got != tc.relation {
 				t.Fatalf("relation strict continuation cursor (seq > 7) offered=%v, want %v:\n%s", got, tc.relation, block)
 			}
@@ -63,9 +49,6 @@ func TestPeerFindingsOfferOnlyReachableDetail(t *testing.T) {
 			}
 			if got := strings.Contains(block, "SELECT body FROM shared_findings WHERE seq = 1"); got != tc.relation {
 				t.Fatalf("relation detail lookup offered=%v, want %v:\n%s", got, tc.relation, block)
-			}
-			if got := strings.Contains(block, "read_findings(finding_id: <number>)"); got != tc.tool {
-				t.Fatalf("tool detail lookup offered=%v, want %v:\n%s", got, tc.tool, block)
 			}
 		})
 	}

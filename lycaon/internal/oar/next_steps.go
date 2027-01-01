@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/oarcopy"
@@ -19,7 +21,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/pkg/api"
-	"gopkg.in/yaml.v3"
 )
 
 // NextStepsFact is the host fact that carries an occurrence's reachable steps.
@@ -29,6 +30,10 @@ const NextStepsFact = "paintedwolf.next_steps"
 
 // stepCallBinding is the exact text of the step's own call.
 const stepCallBinding = "call"
+
+// stepFolderBinding is the command word, in a step's program, for the database
+// of the reader's one folder. A reader without one cannot make the call.
+const stepFolderBinding = "folder_database"
 
 // stepLoadBinding is the exact loader call the reader must make before the
 // step's call, or empty when the call's tool is already loaded.
@@ -58,6 +63,12 @@ type NextStep struct {
 	// copy template, or a placeholder word the reader replaces.
 	Record string            `yaml:"record,omitempty"`
 	Where  map[string]string `yaml:"where,omitempty"`
+	// Columns are the columns a Record step reads, instead of all that identify
+	// and hold the evidence. With them it may list every row.
+	Columns []string `yaml:"columns,omitempty"`
+	// Set makes a Record step write instead: a new row with these columns, or
+	// the change of the row that Where names. Strings are copy templates.
+	Set map[string]any `yaml:"set,omitempty"`
 	// Probe is the invocation the host checks for reach when Program shows the
 	// reader placeholder words such as a line range. It names the same program.
 	Probe []string `yaml:"probe,omitempty"`
@@ -65,8 +76,8 @@ type NextStep struct {
 	// word the host already quoted, such as a database operand; it is shown
 	// verbatim so its variable expands.
 	Operands []int `yaml:"operands,omitempty"`
-	// Pick maps dotted argument paths, or a Program's word positions, to list
-	// facts; the reader needs one entry.
+	// Pick maps dotted argument paths, a Program's word positions or a Record's
+	// columns to list facts; the reader needs one entry.
 	Pick map[string]string `yaml:"pick,omitempty"`
 	// Complete says Args is the whole call rather than a shape to finish.
 	Complete bool `yaml:"complete,omitempty"`
@@ -215,20 +226,38 @@ func (l *Loader) validateNextStep(step NextStep, known map[string]bool, selector
 
 func (step NextStep) validateRecord() error {
 	if step.Record == "" {
-		if len(step.Where) > 0 {
-			return errors.New("where names the rows of a record step")
+		if len(step.Where) > 0 || len(step.Set) > 0 || len(step.Columns) > 0 {
+			return errors.New("where, set and columns describe a record step")
 		}
 		return nil
 	}
-	if step.Tool != "" || len(step.Args) > 0 || len(step.Pick) > 0 || len(step.Program) > 0 || len(step.Probe) > 0 {
-		return errors.New("record stands alone; it cannot combine with tool, args, pick, program or probe")
+	if step.Tool != "" || len(step.Args) > 0 || len(step.Program) > 0 || len(step.Probe) > 0 {
+		return errors.New("record stands alone; it cannot combine with tool, args, program or probe")
 	}
-	sample := make(map[string]string, len(step.Where))
+	for column := range step.Pick {
+		if _, dup := step.Where[column]; dup {
+			return fmt.Errorf("%s is set by both where and pick", column)
+		}
+	}
+	if len(step.Set) > 0 && len(step.Columns) > 0 {
+		return errors.New("a record step that writes reads no columns")
+	}
+	sample := make(map[string]string, len(step.Where)+len(step.Pick))
 	for column := range step.Where {
 		sample[column] = "1"
 	}
-	if rel, ok := recordrelations.Lookup(step.Record); !ok || rel.Database != recordrelations.RecordsDatabase || schema.RecordRead(rel.Name, sample) == "" {
-		return fmt.Errorf("no session record %s is read by %v", step.Record, slices.Sorted(maps.Keys(step.Where)))
+	for column := range step.Pick {
+		sample[column] = "1"
+	}
+	columns := slices.Sorted(maps.Keys(sample))
+	if len(step.Set) > 0 {
+		if _, _, ok := recordrelations.RowStatement(recordrelations.Name(step.Record), step.Set, anyValues(sample)); !ok {
+			return fmt.Errorf("no operation of %s writes %v where %v", step.Record, slices.Sorted(maps.Keys(step.Set)), columns)
+		}
+		return nil
+	}
+	if rel, ok := recordrelations.Lookup(step.Record); !ok || rel.Database != recordrelations.RecordsDatabase || schema.RecordRead(rel.Name, sample, step.Columns...) == "" {
+		return fmt.Errorf("no session record %s is read by %v", step.Record, columns)
 	}
 	return nil
 }
@@ -256,7 +285,7 @@ func checkStepSayBindings(say, where string) error {
 // tool that will receive it. Schemas the host did not load skip the check; the
 // production catalog view always loads them.
 func (l *Loader) checkStepArgPaths(step NextStep, selectors []string, where string) error {
-	if l.toolSchemas == nil || len(step.Program) > 0 {
+	if l.toolSchemas == nil || len(step.Program) > 0 || step.Record != "" {
 		return nil
 	}
 	paths := make([]string, 0, len(step.Args)+len(step.Pick))
@@ -356,13 +385,16 @@ func (step NextStep) FactReferences() ([]string, error) {
 	for _, value := range step.Args {
 		templates = collectArgTemplates(templates, value)
 	}
+	for _, value := range step.Set {
+		templates = collectArgTemplates(templates, value)
+	}
 	for _, source := range templates {
 		bindings, err := oarcore.ParseCopy(source)
 		if err != nil {
 			return nil, err
 		}
 		for _, binding := range bindings {
-			if binding.Name != stepCallBinding && binding.Name != stepLoadBinding {
+			if binding.Name != stepCallBinding && binding.Name != stepLoadBinding && binding.Name != stepFolderBinding {
 				refs = append(refs, binding.Name)
 			}
 		}
@@ -653,6 +685,9 @@ func stepCall(step NextStep, gc *GuardContext, facts map[string]any) (toolreach.
 		return recordCall(step, gc, facts)
 	}
 	if len(step.Program) > 0 {
+		bound := map[string]any{stepFolderBinding: gc.Reach.FolderDatabase()}
+		maps.Copy(bound, facts)
+		facts = bound
 		words, ok := renderProgramWords(step.Program, facts)
 		if !ok {
 			return toolreach.Call{}, false
@@ -708,15 +743,47 @@ func stepCall(step NextStep, gc *GuardContext, facts map[string]any) (toolreach.
 	return call, true
 }
 
-// recordCall reads the step's record in the database this turn addresses.
+func anyValues(in map[string]string) map[string]any {
+	out := make(map[string]any, len(in))
+	for name, value := range in {
+		out[name] = value
+	}
+	return out
+}
+
+// recordCall reads or writes the step's record in the database this turn addresses.
 func recordCall(step NextStep, gc *GuardContext, facts map[string]any) (toolreach.Call, bool) {
-	where := make(map[string]string, len(step.Where))
+	where := make(map[string]string, len(step.Where)+len(step.Pick))
 	for column, source := range step.Where {
 		if where[column] = oarcore.RenderCopy(source, facts); where[column] == "" {
 			return toolreach.Call{}, false
 		}
 	}
-	return gc.Reach.RecordCall(schema.RecordRead(recordrelations.Name(step.Record), where))
+	for column, fact := range step.Pick {
+		value, ok := firstListValue(facts[fact])
+		if !ok || value == nil || strings.TrimSpace(fmt.Sprint(value)) == "" {
+			return toolreach.Call{}, false
+		}
+		where[column] = fmt.Sprint(value)
+	}
+	if len(step.Set) > 0 {
+		set := make(map[string]any, len(step.Set))
+		for column, source := range step.Set {
+			value, ok := resolveStepArg(source, facts)
+			if !ok {
+				return toolreach.Call{}, false
+			}
+			set[column] = value
+		}
+		statement, operation, ok := recordrelations.RowStatement(recordrelations.Name(step.Record), set, anyValues(where))
+		if !ok {
+			return toolreach.Call{}, false
+		}
+		call, ok := gc.Reach.RecordWrite(operation, statement)
+		call.Partial = !step.Complete
+		return call, ok
+	}
+	return gc.Reach.RecordCall(schema.RecordRead(recordrelations.Name(step.Record), where, step.Columns...))
 }
 
 // renderProgramWords renders each word; a word that renders empty leaves no program.

@@ -4,7 +4,7 @@ kind: invariant
 on: tool.post_invoke
 selector: {}
 requires_facts: [paintedwolf.fruitless_search_run, paintedwolf.pattern, paintedwolf.worker_leg]
-when: paintedwolf.fruitless_search_run >= 3 && tool != "recall"
+when: paintedwolf.fruitless_search_run >= 3
 effect: warn
 x-paintedwolf-category: expected_behavior
 x-paintedwolf-emit: guard:doom_loop

@@ -178,7 +178,7 @@ func TestCapabilityRequestNarrowingsHold(t *testing.T) {
 		out, _ := properties["capability_request"].(map[string]any)
 		return out
 	}
-	for _, tool := range []string{"wait", "capture_page", "measure_page", "page_open"} {
+	for _, tool := range []string{"capture_page", "measure_page", "page_open"} {
 		if err := tools.ValidateToolArgs(request(tool), map[string]any{}); err == nil {
 			t.Errorf("%s accepted a capability_request without loopback_connect", tool)
 		}

@@ -21,7 +21,9 @@ import (
 	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/personwait"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolpresentation"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command/programstages"
@@ -204,6 +206,7 @@ func (r *ProgramRuntime) attend(callCtx context.Context, e *programEvaluation) (
 		case <-ending.done:
 			waiting = false
 		case <-ready:
+			e.stages.Look(callCtx)
 			if callCtx.Err() == nil && e.stages.ListensEverywhere() {
 				return r.handOver(callCtx, e, ending, startedAt)
 			}
@@ -247,9 +250,10 @@ func (r *ProgramRuntime) attend(callCtx context.Context, e *programEvaluation) (
 		out.ProgramRefusal = program.ProgramRefusal
 	}
 	storeLateEdits(context.WithoutCancel(callCtx), r.Effects, e.run)
-	reviewProgramPathRefusals(callCtx, r, e.run)
+	r.awaitPathRefusalReview(callCtx, e.run.tc, e.callTC.Effects.Out, e.run.tool, e.run.source)
 	stateObservation(e.callTC, e.run.window.fact())
 	stateProgramFeedback(e)
+	e.run.tc.Effects.LeftOut.State(e.callTC.Effects.Out)
 	for _, end := range ending.shownEnds(e.run) {
 		e.callTC.Effects.Out.AddShownEnd(end)
 	}
@@ -281,7 +285,24 @@ func stateGitNoRepository(e *programEvaluation) {
 	if out == nil || missed == nil || !missed.Load() {
 		return
 	}
-	out.Facts = out.Facts.WithFeedback(policycode.GitNoRepositoryOnWriteLeg, nil, nil)
+	out.Facts = out.Facts.WithFeedback(policycode.GitNoRepositoryOnWriteLeg, map[string]any{"root_id": e.callTC.Source.ActiveRootID}, nil)
+}
+
+// stateTurnDecided names the statements that did not run because the program had
+// written the row that ends or parks the turn. When the host refused that row at
+// the end of the call, the refusal names them.
+func stateTurnDecided(out *tools.ToolInvocationOut, evaluated commandprogram.ProgramOutcome, unstarted bgprocess.UnstartedStatements, settleErr error) {
+	if out == nil || !evaluated.TurnDecided || unstarted.Count == 0 {
+		return
+	}
+	data := map[string]any{"program_unstarted": unstarted.Count, "program_unstarted_first": unstarted.First}
+	if reject := toolrejection.AsToolReject(settleErr); reject != nil && reject.Data != nil {
+		maps.Copy(reject.Data, data)
+		return
+	}
+	out.WithLock(func(out *tools.ToolInvocationOut) {
+		out.Facts = out.Facts.WithFeedback(policycode.CommandEndedWithTurn, data, nil)
+	})
 }
 
 // stateDatabaseLimits puts the files the program's database statements left
@@ -297,6 +318,15 @@ func stateDatabaseLimits(e *programEvaluation) {
 		"database_limited_files":  files,
 		"database_limited_prefix": prefix,
 	}, nil)
+}
+
+// waitedFor states what a wait is on. A clock relation counts as the time.
+func waitedFor(state commandprogram.WaitState) toolpresentation.ProgramWait {
+	subjects := recordrelations.Subjects(state.Relations)
+	changes := slices.DeleteFunc(slices.Clone(subjects), func(subject string) bool { return subject == recordrelations.TimeSubject })
+	return toolpresentation.ProgramWait{
+		Jobs: len(state.Jobs) > 0, Timed: !state.Until.IsZero() || len(changes) < len(subjects), Subjects: changes,
+	}
 }
 
 // parkProgram ends the call's turn on the session's wait lease. The program
@@ -315,12 +345,14 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 	}
 	run := e.run
 	programID := run.root.Identity.ProgramID
-	reason := run.source
+	statement := run.source
+	waitsFor := toolpresentation.ProgramWait{Jobs: true}
 	var wakeUntil time.Time
 	claim := e.park.claimProgram
 	if blocked != nil {
-		reason = blocked.state.Statement
+		statement = blocked.state.Statement
 		wakeUntil = blocked.state.Until
+		waitsFor = waitedFor(blocked.state)
 		claim = func() bool { return e.park.claim(blocked) }
 	}
 	planCtx := context.WithoutCancel(callCtx)
@@ -329,8 +361,8 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 	})
 	var stored json.RawMessage
 	parked, err := r.Parking.ParkProgram(callCtx, e.callTC, tools.ProgramPark{
-		ProgramID: programID, Reason: reason,
-		Claim: claim,
+		ProgramID: programID, Reason: waitsFor.Label(),
+		Claim: claim, OnWorkers: e.park.onWorkers,
 		Resume: func() json.RawMessage {
 			stored = e.park.currentResume()
 			return stored
@@ -368,7 +400,8 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 	storeLateEdits(settleCtx, r.Effects, run)
 	e.observeRunningConfinement("")
 	stateProgramFeedback(e)
-	result := ParkedProgramResult{ProgramID: programID, State: "parked", Reason: reason, LeaseID: parked.LeaseID()}
+	e.run.tc.Effects.LeftOut.State(e.callTC.Effects.Out)
+	result := ParkedProgramResult{ProgramID: programID, State: "parked", Reason: statement, LeaseID: parked.LeaseID()}
 	if !wakeUntil.IsZero() {
 		result.WakeAt = wakeUntil.UTC().Format(time.RFC3339)
 	}
@@ -438,7 +471,7 @@ func (r *ProgramRuntime) recordDetachedSettlement(ctx context.Context, run *prog
 		run.reported.Store(true)
 		ending.feedback = recordDetachedEffects(ctx, r.Effects, run, observationFact(run.window.fact()))
 		ending.fires = ending.takeFires(run)
-		reviewProgramPathRefusals(ctx, r, run)
+		r.reviewDetachedPathRefusals(ctx, run)
 	})
 }
 
@@ -467,8 +500,8 @@ func recordDetachedEffects(ctx context.Context, effects tools.ProgramEffectSink,
 	raised := run.tc.Effects.Out.TakeFeedback()
 	committed := run.tc.Effects.Out.TakeCommitted()
 	late := tools.ProgramEffects{
-		FilesChanged: committed.FilesChanged(), FileEdits: committed.FileEdits, OmittedEdits: committed.OmittedEdits,
-		SourceContext: committed.SourceContext, Observation: observed,
+		FilesChanged: committed.FilesChanged(), RecordsChanged: committed.RecordsWritten(), WorkerStarts: committed.WorkerStarts(), FileEdits: committed.FileEdits, OmittedEdits: committed.OmittedEdits,
+		SourceContext: committed.SourceContext, Observation: observed, WorkerReport: committed.WorkerReport,
 	}
 	if effects != nil && !late.Empty() {
 		effects.AppendProgramEffects(ctx, run.tc.Identity.SessionID, run.tc.Identity.ToolCallID, late)
@@ -592,8 +625,10 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 	e.park.settle()
 	// Attribution ends with evaluation: a detached job must not hold other
 	// sessions' attribution or claim a person's edits for its whole life.
+	run.window.reportSavesDuring(ctx, run.tc)
 	run.window.settle(ctx)
 	run.window.window.stateChanges(ctx, run.tc, r.Effects)
+	invocationErr := e.invokeSettlement(ctx)
 	settled := make(chan error, 1)
 	lifetime := &programLifetime{release: e.release}
 	defer lifetime.callerDone()
@@ -601,7 +636,6 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 	delayed := newDelayedVerificationHook(run, e, settler, r.SourceRuns, r.Sessions)
 	r.Supervisor.AfterJobs(run.root.Identity.ProgramID, func(stopped bool) {
 		checked(context.WithoutCancel(ctx))
-		invocationErr := e.invokeSettlement(ctx)
 		settlement, err := settleProgram(ctx, r.Recorder, run, result, evaluated, stopped)
 		err = errors.Join(invocationErr, err)
 		settled <- err
@@ -615,6 +649,7 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 		settledNow = true
 	default:
 		// & jobs still run under supervision; the program settles when they end.
+		settleErr = invocationErr
 	}
 	feedbackCtx := ctx
 	if errors.Is(evalErr, ErrProgramInterrupted) {
@@ -647,6 +682,7 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 	}
 	jobs := r.Supervisor.Jobs(run.root.SessionID, run.tc.Identity.ProjectID)
 	unstarted := run.unstartedStatements(evaluated.Starts.Unstarted(jobs.startedJobs(ctx)...))
+	stateTurnDecided(run.tc.Effects.Out, evaluated, unstarted, settleErr)
 	refusal, releaseFeedback, feedbackErr := r.feedback(feedbackCtx, run, e.dispatcher, e.stderr, unstarted, evalErr)
 	if feedbackErr != nil || settleErr != nil {
 		abandonErr := abandonProgramPublication(context.WithoutCancel(ctx), r, run)
@@ -723,8 +759,8 @@ func nameOwnerStop(tool string, evaluated *commandprogram.ProgramOutcome, err er
 	return toolrejection.OwnerFailure(tool, tool, errors.New("the host could not complete command evaluation"))
 }
 
-// invokeSettlement does the work left for the end of the call. After a
-// background job the call has already answered, so the log is the only report.
+// invokeSettlement does the work left for the end of the call. When the call has
+// already answered, the log is the only report.
 func (e *programEvaluation) invokeSettlement(ctx context.Context) error {
 	if e.settleInvocation == nil {
 		return nil

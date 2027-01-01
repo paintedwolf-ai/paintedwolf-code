@@ -222,6 +222,7 @@
         "overlay_format_unsupported",
         "overlay_format_invalid",
         "project_settings_need_repair",
+        "device_settings_need_repair",
         "project_limits_device_only",
         "project_spend_looser",
         "project_spend_ceiling_required",
@@ -575,6 +576,7 @@
           "invalid_json",
           "invalid_request",
           "project_settings_need_repair",
+          "device_settings_need_repair",
           "project_limits_device_only",
           "project_spend_looser",
           "project_spend_ceiling_required",
@@ -719,7 +721,8 @@
         "visual_perception",
         "command",
         "terminal",
-        "file"
+        "file",
+        "comparison"
       ]
     },
     "ApprovalTargetKind": {
@@ -1116,14 +1119,6 @@
         ]
       }
     },
-    "CommandProgramProgressState": {
-      "values": [
-        "unchanged",
-        "committed",
-        "rejected",
-        "unknown"
-      ]
-    },
     "CommandProgramState": {
       "values": [
         "running",
@@ -1150,15 +1145,6 @@
           "interrupted"
         ]
       }
-    },
-    "CommandProgressReceiptState": {
-      "values": [
-        "running",
-        "unchanged",
-        "committed",
-        "rejected",
-        "unknown"
-      ]
     },
     "CommitComparisonStage": {
       "values": [
@@ -1242,6 +1228,12 @@
           "user"
         ]
       }
+    },
+    "ContentReviewSkipDuration": {
+      "values": [
+        "day",
+        "always"
+      ]
     },
     "ContentTrustTier": {
       "values": [
@@ -1370,6 +1362,7 @@
         "unsupported",
         "syntax",
         "unknown_object",
+        "value_count",
         "unknown_name",
         "attach_refused",
         "recovery",
@@ -1392,7 +1385,8 @@
         "records_coded",
         "database_host_owned",
         "plan_invalid",
-        "records_held"
+        "records_held",
+        "records_failed"
       ],
       "groups": {
         "recovery_safe": [
@@ -1411,6 +1405,7 @@
           "unsupported",
           "syntax",
           "unknown_object",
+          "value_count",
           "unknown_name",
           "attach_refused",
           "stale",
@@ -1428,6 +1423,7 @@
           "unsupported",
           "syntax",
           "unknown_object",
+          "value_count",
           "attach_refused",
           "admission",
           "execution",
@@ -1437,7 +1433,8 @@
           "interrupted",
           "budget_exceeded",
           "filling",
-          "records_held"
+          "records_held",
+          "records_failed"
         ],
         "undecided": [
           "recovery",
@@ -2164,23 +2161,6 @@
         ]
       }
     },
-    "InvocationProgressRecordState": {
-      "values": [
-        "running",
-        "unchanged",
-        "committed",
-        "rejected",
-        "unknown"
-      ]
-    },
-    "InvocationProgressState": {
-      "values": [
-        "unchanged",
-        "committed",
-        "rejected",
-        "unknown"
-      ]
-    },
     "InvocationRecoveryPolicy": {
       "values": [
         "none",
@@ -2468,6 +2448,7 @@
         "host_secret_redaction_notice",
         "user_continuation",
         "worker_assignment",
+        "worker_card",
         "worker_continuation",
         "worker_decision_answer",
         "person_decision",
@@ -3547,6 +3528,12 @@
         "shutdown"
       ]
     },
+    "TurnEffectKind": {
+      "values": [
+        "ends",
+        "parks"
+      ]
+    },
     "TurnOrigin": {
       "values": [
         "user",
@@ -3811,6 +3798,7 @@
         "relation_removed",
         "budget",
         "sql_error",
+        "source_ended",
         "session_stopped",
         "stored_state_unreadable"
       ]

@@ -120,10 +120,10 @@ func TestSecretGuidanceProfileMatrix_Card05(t *testing.T) {
 	}
 
 	// Explicit synthetic matrices required by Card 05 / Decision 009:
-	// 1. command + ask_user with external exec -> positive variable, secret.variable, KEY="$NAME"
-	// 2. ask_user only (no command) -> negative variable form, no KEY="$NAME"
+	// 1. command + a question with external exec -> positive variable, question, KEY="$NAME"
+	// 2. question only (no command) -> negative variable form, no KEY="$NAME"
 	// 3. command with restricted external execution -> positive "$NAME", negative KEY="$NAME"
-	// 4. variable-feature-absent build -> negative "$NAME", negative secret.variable, negative KEY="$NAME"
+	// 4. variable-feature-absent build -> negative "$NAME", negative KEY="$NAME"
 	cases := []struct {
 		name           string
 		vars           map[string]any
@@ -131,29 +131,29 @@ func TestSecretGuidanceProfileMatrix_Card05(t *testing.T) {
 		wantNotContain []string
 	}{
 		{
-			name: "command_and_ask_user_with_external_exec",
+			name: "command_and_question_with_external_exec",
 			vars: map[string]any{
 				"runner_secret_variable_tools": []string{"command"},
 				"can_name_secret_variable":     true,
 				"secret_process_env_admitted":  true,
-				"can_ask_user_secret":          true,
+				"can_write":                    map[string]any{"user_questions_insert_secret": true},
 				"profile_has_secret_generate":  true,
 				"runner_secret_use_tools":      []string{"command"},
 			},
-			wantContains:   []string{`"$NAME"`, `KEY="$NAME" ./program`, `secret.variable`, `http://127.0.0.1:8080`},
+			wantContains:   []string{`"$NAME"`, `KEY="$NAME" ./program`, `user_questions`, `http://127.0.0.1:8080`},
 			wantNotContain: []string{"command.env", "verify.env"},
 		},
 		{
-			name: "ask_user_only_without_command",
+			name: "question_only_without_command",
 			vars: map[string]any{
 				"runner_secret_variable_tools": []string{},
 				"can_name_secret_variable":     true,
 				"secret_process_env_admitted":  false,
-				"can_ask_user_secret":          true,
+				"can_write":                    map[string]any{"user_questions_insert_secret": true},
 				"profile_has_secret_generate":  false,
 				"runner_secret_use_tools":      []string{},
 			},
-			wantContains:   []string{`ask_user`, `{{paintedwolf-secret:`},
+			wantContains:   []string{`user_questions`, `{{paintedwolf-secret:`},
 			wantNotContain: []string{`"$NAME"`, `KEY="$NAME"`, `secret_use.services`},
 		},
 		{
@@ -162,12 +162,12 @@ func TestSecretGuidanceProfileMatrix_Card05(t *testing.T) {
 				"runner_secret_variable_tools": []string{"command"},
 				"can_name_secret_variable":     false,
 				"secret_process_env_admitted":  false,
-				"can_ask_user_secret":          false,
+				"can_write":                    map[string]any{},
 				"profile_has_secret_generate":  true,
 				"runner_secret_use_tools":      []string{},
 			},
 			wantContains:   []string{`"$NAME"`, `auth/header/data flags`},
-			wantNotContain: []string{`KEY="$NAME"`, `secret.variable`, `ask_user`},
+			wantNotContain: []string{`KEY="$NAME"`, `user_questions`},
 		},
 		{
 			name: "variable_feature_absent_build",
@@ -175,12 +175,12 @@ func TestSecretGuidanceProfileMatrix_Card05(t *testing.T) {
 				"runner_secret_variable_tools": []string{},
 				"can_name_secret_variable":     false,
 				"secret_process_env_admitted":  false,
-				"can_ask_user_secret":          true,
+				"can_write":                    map[string]any{"user_questions_insert_secret": true},
 				"profile_has_secret_generate":  true,
 				"runner_secret_use_tools":      []string{},
 			},
 			wantContains:   []string{`{{paintedwolf-secret:`, `secret_generate`},
-			wantNotContain: []string{`"$NAME"`, `KEY="$NAME"`, `secret.variable`},
+			wantNotContain: []string{`"$NAME"`, `KEY="$NAME"`},
 		},
 	}
 	for _, tc := range cases {

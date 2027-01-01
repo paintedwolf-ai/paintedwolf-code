@@ -10,7 +10,7 @@ from progress import save
 from snapshot import ROOT, file_hash
 from grounding.delivery_log import GROUNDED_VERDICTS
 
-VERSION = 1
+VERSION = 2
 
 
 def _boundary_reasons(source):
@@ -210,10 +210,33 @@ def _read_session(db, row, project_id):
                 'run_id': v['run_id'], 'phase': v['phase'], 'status': v['status'],
                 'submission': _json_or(v['evidence_json'], {}), 'outcome': _json_or(v['response_json'], {}),
             })
+    records = [
+        _record_row(r['tool_call_id'], r['created_at'], outcome, row)
+        for r in db.execute(
+            'SELECT tool_call_id, created_at, commit_outcome, end_outcome FROM record_commits '
+            'WHERE session_id = ? ORDER BY created_at, operation_id, position',
+            (sid,),
+        )
+        for outcome in (_json_or(r['commit_outcome'], {}), _json_or(r['end_outcome'], {}))
+        for row in outcome.get('rows') or ([outcome] if outcome.get('status') == 'refused' else [])
+    ]
+    waits = [
+        dict(w) for w in db.execute(
+            'SELECT id, tool_call_id, status, created_at FROM wait_leases WHERE session_id = ? ORDER BY created_at, id',
+            (sid,),
+        )
+    ]
     return {
         'id': sid, 'parent_id': row['parent_session_id'] or '', 'messages': messages,
         'invocations': invocations, 'checkpoints': checkpoints, 'verdicts': verdicts, 'workflows': workflows,
+        'records': records, 'waits': waits,
     }
+
+
+def _record_row(call, at, outcome, row):
+    return {'tool_call_id': call, 'created_at': at, 'status': outcome['status'],
+            'relation': row.get('relation', ''), 'outcome': row.get('outcome', ''),
+            'row_id': row.get('row_id', ''), 'job_id': row.get('job_id', ''), 'facts': row.get('facts') or {}}
 
 
 def snapshot_evidence(row, roots, matches_delivered):
@@ -406,12 +429,8 @@ def progress_checks(capture, case, expected):
     messages = member(read(capture, case['session_id']), case['session_id'])['messages']
     completed = [m['progress_complete'] for m in messages if m['origin'] == 'host' and m.get('kind') == 'progress_complete'
                  and m.get('seq', 0) > entry and m.get('progress_complete')]
-    updated = any(m['role'] == 'tool' and m['origin'] == 'tool' and m.get('seq', 0) > entry
-                  and (m.get('tool_result') or {}).get('outcome') == 'completed'
-                  and ((m.get('tool_result') or {}).get('invocation') or {}).get('tool') == 'update_progress'
-                  and ((m.get('tool_result') or {}).get('invocation') or {}).get('invoked') is True for m in messages)
     steps = completed[-1].get('steps', []) if completed else []
     actual = {s['label']: s['state'] for s in steps}
     allowed = {label: set(state) if isinstance(state, list) else {state} for label, state in expected.items()}
     valid = len(actual) == len(steps) and all(actual.get(label) in states for label, states in allowed.items())
-    return [{'id': 'reconciled-existing-progress', 'passed': bool(updated) and valid}]
+    return [{'id': 'reconciled-existing-progress', 'passed': valid}]

@@ -56,31 +56,13 @@ func TestOverlayPromotionSurvivesToolResultRoundTrip(t *testing.T) {
 	}}
 	result := &api.ToolResult{Content: "promoted", ToolCallID: "merge-call"}
 	applyToolResultSidecars(context.Background(), nil, nil, "project", "session", "session",
-		"promote_overlay", result.Content, result, toolCapturesFrom(tools.ToolContext{Effects: tools.InvocationEffects{Out: capture}}))
+		"command", result.Content, result, toolCapturesFrom(tools.ToolContext{Effects: tools.InvocationEffects{Out: capture}}))
 	raw, err := json.Marshal(result)
 	testutil.FailErr(t, "marshal promotion result", err)
 	var restored api.ToolResult
 	testutil.FailErr(t, "restore promotion result", json.Unmarshal(raw, &restored))
 	if restored.OverlayPromotion == nil || restored.OverlayPromotion.Files[0].After != "merged" {
 		t.Fatalf("promotion snapshots missing: %#v", restored.OverlayPromotion)
-	}
-}
-
-func TestWorkerInstructReceiptSurvivesToolResultRoundTrip(t *testing.T) {
-	capture := &tools.ToolInvocationOut{Instruction: &api.WorkerInstructReceipt{
-		Outcome:        api.WorkerInstructOutcomeStarted,
-		Round:          2,
-		InstructionSeq: 5,
-	}}
-	result := &api.ToolResult{Content: "instructed", ToolCallID: "instruct-call"}
-	applyToolResultSidecars(context.Background(), nil, nil, "project", "session", "session",
-		"instruct_worker", result.Content, result, toolCapturesFrom(tools.ToolContext{Effects: tools.InvocationEffects{Out: capture}}))
-	raw, err := json.Marshal(result)
-	testutil.FailErr(t, "marshal instruction result", err)
-	var restored api.ToolResult
-	testutil.FailErr(t, "restore instruction result", json.Unmarshal(raw, &restored))
-	if restored.Instruction == nil || restored.Instruction.Outcome != api.WorkerInstructOutcomeStarted || restored.Instruction.Round != 2 || restored.Instruction.InstructionSeq != 5 {
-		t.Fatalf("instruction receipt missing or altered: %#v", restored.Instruction)
 	}
 }
 
@@ -217,7 +199,7 @@ func TestOwnerSeamTerminalRefusalKeepsInvokedIsolationRejection(t *testing.T) {
 		t.Fatal("missing contract for write")
 	}
 	loop := NewPromptLoopForTest(PromptLoopDeps{})
-	runErr := toolrejection.RenderReject(&toolrejection.ToolReject{
+	runErr := toolrejection.RenderReject(t.Context(), &toolrejection.ToolReject{
 		Code: policycode.SandboxControlPlaneDenied, Data: map[string]any{"path": "/state/approvals.yaml", "tool": "write"},
 	}, nil)
 	run := loop.Tools.finalizeToolRun(t.Context(), &api.Session{ID: "session"}, completedToolRun{

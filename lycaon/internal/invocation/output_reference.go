@@ -24,11 +24,6 @@ func ProgramSourceReference(program string) string {
 	return outputReference("program-source", program)
 }
 
-// ProgressReference names an execution's progress detail.
-func ProgressReference(execution string) string {
-	return outputReference("progress", execution)
-}
-
 // ExecutionOutputReference names one child execution's retained stream.
 func ExecutionOutputReference(execution, stream string) string {
 	return outputReference(execution, stream)

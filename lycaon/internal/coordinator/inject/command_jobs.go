@@ -10,23 +10,9 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/runeclamp"
-	"github.com/lycaon/lycaon/internal/toolschema"
 )
 
 const maxCommandLedgerLineRunes = 64
-
-// WaitSchemaAllowsProcessDone reports whether a projected wait tool schema
-// accepts until_complete with conditions[].handles and conditions[].kind == "process_done".
-func WaitSchemaAllowsProcessDone(waitSchema map[string]any) bool {
-	return waitSchemaAllowsCondition(waitSchema, "process_done")
-}
-
-func waitSchemaAllowsCondition(waitSchema map[string]any, condition string) bool {
-	return waitSchema != nil &&
-		toolschema.SchemaAcceptsField(waitSchema, "until_complete") &&
-		toolschema.SchemaAcceptsField(waitSchema, "conditions.handles") &&
-		toolschema.SchemaAcceptsEnumValue(waitSchema, "conditions.kind", condition)
-}
 
 // RenderCommandJobsBlock renders the host ledger of command jobs for a turn.
 // Each sentence renders only in the states it is true for.
@@ -34,7 +20,6 @@ func RenderCommandJobsBlock(
 	ctx context.Context,
 	renderer *prompts.InjectRenderer,
 	reader prompts.Reader,
-	projectedWaitSchema map[string]any,
 	sessionID string,
 	jobs []bgprocess.JobSnapshot,
 	now time.Time,
@@ -43,14 +28,9 @@ func RenderCommandJobsBlock(
 	if renderer == nil || !reader.Valid() || len(jobs) == 0 {
 		return ""
 	}
-	offered := reader.Offered()
-	waitOffered := slices.Contains(offered, "wait")
-	vars := commandJobsVars(jobs, now, waitOffered && WaitSchemaAllowsProcessDone(projectedWaitSchema))
-	vars["wait_watch_match_allowed"] = waitOffered && waitSchemaAllowsCondition(projectedWaitSchema, "watch_match")
-	vars["watch_control_offered"] = slices.Contains(offered, "watch_control")
 	block, err := anchor.RenderInformWithReader(
 		ctx, anchor.InjectCommandJobs, anchor.MatchContext{Surface: surface, SessionID: sessionID},
-		renderer, reader, vars,
+		renderer, reader, commandJobsVars(jobs, now),
 	)
 	if err != nil {
 		return ""
@@ -60,9 +40,9 @@ func RenderCommandJobsBlock(
 
 // commandJobsVars are the ledger's facts: one row per job, and
 // which kinds are present, so each sentence is conditioned on its own state.
-func commandJobsVars(jobs []bgprocess.JobSnapshot, now time.Time, waitProcessDoneAllowed bool) map[string]any {
+func commandJobsVars(jobs []bgprocess.JobSnapshot, now time.Time) map[string]any {
 	rows := make([]map[string]any, 0, len(jobs))
-	running, exited, watched, unwatchedWait := false, false, false, false
+	running, exited := false, false
 	for _, job := range jobs {
 		row := map[string]any{"handle": job.Handle, "origin_tool": job.OriginTool, "exited": job.Exited}
 		if len(job.Stages) > 0 {
@@ -82,21 +62,12 @@ func commandJobsVars(jobs []bgprocess.JobSnapshot, now time.Time, waitProcessDon
 		if job.Timeout > 0 {
 			row["deadline_in"] = max(job.StartedAt.Add(job.Timeout).Sub(now).Round(time.Second), 0).String()
 		}
-		if wh := strings.TrimSpace(job.WatchHandle); wh != "" {
-			row["watch_handle"] = wh
-			watched = true
-		} else {
-			unwatchedWait = true
-		}
 		rows = append(rows, row)
 	}
 	return map[string]any{
-		"jobs":                      rows,
-		"has_running":               running,
-		"has_exited":                exited,
-		"has_watched":               watched,
-		"has_unwatched_wait":        unwatchedWait,
-		"wait_process_done_allowed": waitProcessDoneAllowed,
+		"jobs":        rows,
+		"has_running": running,
+		"has_exited":  exited,
 	}
 }
 

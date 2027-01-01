@@ -35,6 +35,7 @@ import (
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/secretcap"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -113,16 +114,18 @@ type ToolInvocationOut struct {
 	// the relations it wrote records in.
 	changedDatabases []string
 	recordsWritten   []string
+	// operations are the row operations the call carried out.
+	operations []string
+	// workerStarts are the workers that those rows gave a round.
+	workerStarts []api.WorkerDispatch
+	// TurnEffect is what an applied record did to the turn of the call.
+	TurnEffect *TurnEffect
 	// OwnerInvoked is set at the handler boundary.
 	OwnerInvoked bool
 	// OwnerRef identifies a concrete resource of the selected subsystem.
 	OwnerRef string
 	// Facts carries the structured outcome.
 	Facts guidance.ToolResultFacts
-	// Dispatch is a producer-stated worker enqueue outcome.
-	Dispatch *api.WorkerDispatch
-	// Instruction is what an instruct_worker call did.
-	Instruction *api.WorkerInstructReceipt
 	// Completion is a producer-stated lifecycle completion outcome.
 	WorkerReport     *api.WorkerReportAcceptance
 	Completion       *api.ToolCompletion
@@ -279,6 +282,16 @@ type RecordDeliveries struct {
 	// Emitted lists the record pins sqlite3 emitted, before later pipeline
 	// stages, screening or redirection.
 	Emitted []EmittedRecordPin
+	// Ends lists the finished work whose end sqlite3 wrote, before later
+	// pipeline stages or redirection.
+	Ends []EmittedEnd
+}
+
+// EmittedEnd is one end that a sqlite3 stage wrote, with where its stdout went.
+type EmittedEnd struct {
+	End  api.ShownEnd
+	Sink RecordSink
+	Pipe any
 }
 
 // UncreditedRecordRead records an evidence relation read that did not earn
@@ -433,6 +446,8 @@ type InvocationTurn struct {
 	// TurnWorkerRoster freezes the scoped worker observation captured when the
 	// model turn was compiled, for invocation-time round revalidation.
 	TurnWorkerRoster TurnWorkerRoster
+	// Closing marks the call of a worker's last request: it may read and deliver.
+	Closing bool
 	// TurnPrograms freezes which native programs and modes this model turn admits.
 	TurnPrograms *toolreach.ProgramTable
 	// Reader projects the model request that carried the call; it is invalid
@@ -446,6 +461,9 @@ type InvocationTurn struct {
 	WorkersInFlight   int
 	ResultsPending    int
 	DirectWorkReturns bool
+	// SpendWindDown marks the last round before the spend limit, in which no
+	// worker gets work.
+	SpendWindDown bool
 }
 
 // ExplicitWriteTarget records a validated write destination declared for one
@@ -462,8 +480,13 @@ type InvocationFiles struct {
 	ResolveProtectedAttachment func(context.Context, string) (string, error) `json:"-"`
 	// ApprovedFileAccess is exact path authority for this invocation only.
 	ApprovedFileAccess []pathgrant.Path
+	// ProgramReads is shared by the commands of one program.
+	ProgramReads *ProgramReads `json:"-"`
 	// PreparedFileAccess permits staging; FileChangeReview authorizes the mutation.
 	PreparedFileAccess []pathgrant.Path
+	// OutputApproval is the answer a redirect's destination got before its
+	// command started.
+	OutputApproval *OutputApproval
 	// GrantedWriteRoots holds this invocation’s reviewed write roots.
 	GrantedWriteRoots []string
 	// StandingWriteRoots holds write roots inherited from prior-call standing
@@ -479,6 +502,11 @@ type InvocationFiles struct {
 	AnsweredPaths []pathgrant.Path
 	// PathGrantsSource queries live path grants for this invocation's session and project.
 	PathGrantsSource func(session, project string) []pathgrant.Path `json:"-"`
+	// PersonalPlaces are the person's own folders closed to programs of this call.
+	PersonalPlaces confine.PersonalPlaces
+	// ChangeRule is the project rule that forbids this call to change the
+	// project's files, or nil.
+	ChangeRule *ProjectChangeRule
 	// PathRules are the path rules that hold for a program of this call.
 	PathRules []pathrule.Rule
 	// ClosedPlaces are those rules for the files that the host itself opens,
@@ -487,6 +515,11 @@ type InvocationFiles struct {
 	PolicyWriteGrants   []confine.ProtectedPathGrant
 	ControlPlanePermits []*confine.ControlPlanePermit
 	FileChangeReview    FileChangeReviewer
+	FileChangeAsks      FileChangeAsks
+	FolderQuestion      *FolderQuestion
+	FileReadReview      FileReadReviewer
+	changesAfterRead    []string
+	FileAsks            FileAsks
 	contentReviews      *contentReviews
 	// SessionReadPaths are exact protected-read grants.
 	SessionReadPaths []string
@@ -654,6 +687,10 @@ type InvocationEffects struct {
 	RequestedArgs          map[string]any
 	Secrets                *secretcap.Resolution
 	ResolveFileSecretWrite FileSecretWriteResolver
+	// DerivedTexts are the texts that the running program made from secrets.
+	DerivedTexts secretmatch.DerivedTexts
+	// ResolveInputSecrets puts secrets into a started program's input.
+	ResolveInputSecrets InputSecretResolver
 	// CredentialFiles receives credential-file reads and model-authored writes.
 	CredentialFiles CredentialFiles
 	Out             *ToolInvocationOut
@@ -669,6 +706,9 @@ type InvocationEffects struct {
 	// statements left out at the resource limit and whether any omission was
 	// unscoped.
 	DatabaseLimits *workspace.StatementLimits
+	// LeftOut receives what the walks of this call left out. A program's
+	// commands share the program's.
+	LeftOut *LeftOutRecord
 	// Presence receives what this call does to project files as the handler
 	// resolves it: targets, resolved mutations, approval holds, and landings.
 	Presence PresenceReporter
@@ -704,7 +744,7 @@ func (tc ToolContext) ApprovalScope(grantedWriteRoots ...string) hitl.ActionScop
 }
 
 // RuleFolders are the project folders of the call and where it has each: in
-// the project, or in the worker's own copy.
+// the project, or in the worker's own copy. The chat's own folders follow.
 func (tc ToolContext) RuleFolders() []pathrule.Folder {
 	here := make([]string, 0, len(tc.Source.Roots))
 	for _, root := range tc.Source.Roots {
@@ -717,9 +757,21 @@ func (tc ToolContext) RuleFolders() []pathrule.Folder {
 			here = copies
 		}
 	}
-	folders := make([]pathrule.Folder, 0, len(here))
+	folders := make([]pathrule.Folder, 0, len(here)+2)
 	for i, root := range tc.Source.Roots {
-		folders = append(folders, pathrule.Folder{Project: root.Path, Here: here[i]})
+		if isProjectFolder(root) {
+			folders = append(folders, pathrule.Folder{ID: root.ID, Label: root.Label, Primary: root.IsPrimary, Project: root.Path, Here: here[i]})
+		}
+	}
+	// The folders and their order are part of what an approval is given for.
+	for _, area := range []pathrule.Folder{
+		{Label: projectroot.VirtualScratchLabel, Project: tc.Host.SessionScratchDir},
+		{Label: projectroot.VirtualOutputLabel, Project: tc.Host.SessionOutputDir},
+	} {
+		if area.Project != "" {
+			area.Here, area.Area = area.Project, true
+			folders = append(folders, area)
+		}
 	}
 	return folders
 }
@@ -863,6 +915,8 @@ type Invocation struct {
 	NativeInputs    *hitl.NativeActionInputs
 	NativeOperation *toolcontract.BoundOperation
 	NativeStages    []toolcontract.ExecutionStage
+	// Row is set where the invocation stands for a row change in the host's records.
+	Row *hitl.RowOperation
 	hitl.ActionEntry
 	ID                   string
 	ProjectID            string
@@ -874,6 +928,8 @@ type Invocation struct {
 	ContractDigest       string
 	Contract             toolcontract.Contract
 	DeferredManagedWrite *FileSecretWriteRequest
+	// PlacesSecrets says that the owner works with stand-ins of its secrets.
+	PlacesSecrets bool
 	// TextPlace is where the text a file write carries begins and ends.
 	TextPlace secretcap.TextPlace
 	// SubmittedCommand is the whole command this operation is a step of.

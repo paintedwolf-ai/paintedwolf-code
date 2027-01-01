@@ -39,7 +39,17 @@ func LoadEffectiveSkills(eff *EffectiveCatalog) ([]skills.Skill, []Diagnostic) {
 		sk := res.Skill
 		// A pack body is a template; an unparsable one otherwise fails at
 		// activation, mid-turn.
-		if !eff.StockAuthority(u.WinnerPackID) {
+		if eff.StockAuthority(u.WinnerPackID) {
+			if err := sk.ExpandShared(eff.inlineSharedText); err != nil {
+				diags = append(diags, Diagnostic{
+					Code:    DiagSkillTemplateInvalid,
+					Message: fmt.Sprintf("skill %q includes a shared text that cannot be read: %v", sk.Name, err),
+					UnitID:  id,
+					PackID:  u.WinnerPackID,
+				})
+				continue
+			}
+		} else {
 			if _, err := pongoplain.Compile(sk.Body); err != nil {
 				diags = append(diags, Diagnostic{
 					Code:    DiagSkillTemplateInvalid,
@@ -72,6 +82,14 @@ func LoadEffectiveSkills(eff *EffectiveCatalog) ([]skills.Skill, []Diagnostic) {
 		})
 	}
 	return out, diags
+}
+
+// inlineSharedText replaces each included partial of the built-in packs by its text.
+func (e *EffectiveCatalog) inlineSharedText(text string) (string, error) {
+	return pongoplain.InlineIncludes(text, func(ref string) (string, bool) {
+		content, _, ok := e.UnitContent(UnitIDFor("", "shared/"+ref))
+		return string(content), ok
+	})
 }
 
 func skillNoteDiag(note string) string {

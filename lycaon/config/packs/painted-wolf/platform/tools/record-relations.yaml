@@ -7,7 +7,8 @@
 # database      root (each root database) or records (the reserved records database)
 # kind          record kind, the permission axis: session | sandbox | root | coordination | review
 # further_kinds record kinds of the rows that do not have the relation's own; a row has one kind
-# owner         subsystem owner, from the native-tools.yaml owner vocabulary
+# owner         subsystem owner, from the native-tools.yaml owner vocabulary or from
+#               owners below, which are the subsystems without a tool of their own
 # execution_capability
 #               optional producer-starting capability: command_execution | loopback_probe
 # requires_tool a native tool the reader's profile must allow besides the kind
@@ -17,15 +18,21 @@
 # read_columns  columns whose complete delivery is their recipient's read of the
 #               row's message, and the identity columns a statement projects
 #               beside them; separate from evidence
+# shows_end     work: scan or worker_result. A delivered row shows how that piece of work ended, so the
+#               session is no longer owed it. id names the work. by: what else a
+#               read can choose the rows of whole pieces of work by
 # untrusted     columns that may carry text the host did not write
 #               and the reading session did not write itself
+# file_text     columns with text of files. The reader names each file it took the text
+#               from, and the read fails unless that is recorded as shown
 # persistable   rows may be copied into a root database
 # subject       records database only: the word for what the relation holds in the
 #               prompt's row for the session records, or none when it only qualifies other relations
 # completeness  delivery_only | retained_body | ledger_window | git_history | inventory_revision |
 #               host_snapshot
 # requires      columns a read must pin by equality, each with the relation and
-#               column a host-built example takes a value from (newest by order)
+#               column a host-built example takes a value from (newest by order),
+#               or with an example of its own when no record holds the value
 # disambiguates columns a query must read when the required values name more than
 #               one record; the example pins them too
 # reads_from    integer column whose lower bound the reader applies itself
@@ -41,18 +48,62 @@
 #               and JSON name: mapped to a column of this relation (the
 #               fields below it are still accounted), or dropped with the reason
 #               derived | echo | paging | prose | receipt | related | unhomed
+# released_reads
+#               for a retired tool that read these rows: which of them a call asked
+#               for. One entry for each kind of call, chosen by only (argument: its
+#               values, '' when absent). select and where name columns; a condition
+#               takes an argument, or is, and file marks the path that chooses the
+#               folder. opens: the one selected column is the path of a file that
+#               holds the answer
 # outcome_notices
-#               what a caller is told of an outcome that did not give it the record alone;
-#               {other} is the row of somebody else that caused it
+#               what a caller is told of an outcome; {other} is what else the
+#               outcome names, such as the row of somebody else that caused it
 # reader        none: no current tool reads the relation
 # write         optional write block declaring owner rules, admitted forms,
 #               column authority (agent | host) and optional shape, closed
 #               values and referenced row, settle point
-#               (commit | invocation_end), qualified Go service function and
-#               effect class (host_state | workspace | egress | credential)
+#               (commit | invocation_end), turn (ends | parks) for a row that
+#               decides the turn of its call, qualified Go service function and
+#               effect class (host_state | workspace | egress | credential).
+#               An operation's id is its lasting name: a person's rules, answers
+#               and settings know it by that name. approval is what its card says:
+#               tier (reversible | recoverable | irreversible), title, and text
+#               with {column} for a value of the row; a line whose columns are
+#               all empty is left out. if_wrong says what a mistaken yes leads
+#               to; only a reversible change of host_state needs none.
+#               approval: { unjudged: reason } instead for
+#               an operation that no rule can be about. released_tools are the
+#               retired tools whose rules and denials hold for the operation too.
+#               released_calls says how a call of one is written as the operation:
+#               each argument is the column of its name unless set, columns or
+#               where say otherwise; each (or or_each) is the argument with one row
+#               per element, clear the one that replaces all rows, and prefix
+#               what stands before the number of a row that where finds
+# row_counts    what every result says of the rows a call wrote: {relation} with the
+#               count changed, and the count that already held the values asked for
+# unmatched     what every result says of a statement that succeeded and wrote no
+#               row: change is an UPDATE or DELETE, and {query} reads the rows
+#               there are; add is an INSERT from a query without rows; rows follows
+#               change on a relation whose service names its rows, as {rows}
+#               facts are what a rule of a posture, a workflow or a project can
+#               be about: starts_worker, continues_worker, delegates,
+#               proposes_workflow, leaves_phase, defers_phase_exit, changes_files,
+#               needs_folder.
+#               Every operation states them; [] says that it does none of these
 # Every entry states either fields or reader.
 
+owners: [board, findings, progress, scans, sessions, source_ledger, watches]
+
 outcome_notices_unknown: "row outcomes could not be read; inspect your rows before relying on them"
+
+row_counts:
+  changed: "`{relation}`: {count} changed"
+  same: "`{relation}`: {count} already held what you asked for"
+
+unmatched:
+  change: '`{form} {relation}` found no row to change, so nothing changed. This shows the rows there are: `{query}`'
+  add: '`INSERT INTO {relation}` added nothing: its SELECT found no row.'
+  rows: 'The rows there are, by `id`: {rows}.'
 
 relations:
   git_commits:
@@ -147,33 +198,7 @@ relations:
     completeness: retained_body
     presentation: { tool: recall }
     subject: messages
-    fields:
-      - { field: recall.Result.history, column: message_id }
-      - { field: recall.Result.scope_stated, drop: echo }
-      - { field: recall.Result.query_stated, drop: echo }
-      - { field: recall.Result.count, drop: derived }
-      - { field: recall.Result.removed, drop: derived }
-      - { field: recall.Result.unknown_workers, drop: derived }
-      - { field: recall.Result.workers, drop: derived }
-      - { field: recall.Result.workers_omitted, drop: paging }
-      - { field: recall.Result.facets, drop: derived }
-      - { field: recall.Result.truncated, drop: paging }
-      - { field: recall.Result.issues, drop: prose }
-      - { field: recall.Result.next_action, drop: prose }
-      - { field: recall.Result.receipt, drop: receipt }
-      - { field: recall.Result.next_request, drop: paging }
-      - { field: recall.HistoryPage.format, drop: echo }
-      - { field: recall.HistoryPage.entries, column: message_id }
-      - { field: recall.HistoryPage.next_after_ord, drop: paging }
-      - { field: recall.HistoryPage.next_offset, drop: paging }
-      - { field: recall.HistoryPage.through_ord, drop: paging }
-      - { field: recall.HistoryPage.source_changed, drop: derived }
-      - { field: recall.HistoryPage.recorded, drop: derived }
-      - { field: recall.HistoryEntry.record_request, drop: paging }
-      - { field: recall.HistoryEntry.content, column: body }
-      - { field: recall.HistoryEntry.runes, drop: derived }
-      - { field: recall.HistoryEntry.offset, drop: paging }
-      - { field: recall.HistoryEntry.seq, column: source_seq }
+    reader: none
     watch:
       unwatchable_reason: feeds_delivery
   message_parts:
@@ -186,8 +211,7 @@ relations:
     completeness: retained_body
     presentation: { tool: recall }
     subject: messages
-    fields:
-      - { field: recall.HistoryEntry.handles, column: handle_id }
+    reader: none
     watch:
       unwatchable_reason: feeds_delivery
   observations:
@@ -200,19 +224,40 @@ relations:
     completeness: delivery_only
     presentation: { tool: recall, noun: results }
     subject: messages
-    fields:
-      - { field: recall.Result.hits, column: handle_id }
-      - { field: recall.Hit.record_request, drop: related }
-      - { field: recall.Hit.handle, column: handle_id }
-      - { field: recall.Hit.hit_id, drop: derived }
-      - { field: recall.Hit.worker, column: worker_id }
-      - { field: recall.Hit.mine, drop: derived }
-      - { field: recall.Hit.observed_at, column: created_at }
-      - { field: recall.Hit.currency, drop: derived }
-      - { field: recall.Hit.body_truncated, column: complete }
-      - { field: recall.Result.resolution, column: resolution }
+    reader: none
     watch:
       unwatchable_reason: feeds_delivery
+  search:
+    database: records
+    kind: session
+    owner: sessions
+    evidence: { kind: none }
+    untrusted: [snippet]
+    persistable: false
+    completeness: delivery_only
+    presentation: { tool: recall, noun: results }
+    subject: messages
+    released_reads:
+      recall:
+        - only: { widen: ["", subtree] }
+          select: [handle_id, session_id, kind, path, snippet, created_at]
+          where:
+            - { column: query, argument: query }
+          oldest: rank
+          limit: limit
+        - only: { widen: [project, all] }
+          select: [handle_id, session_id, kind, path, snippet, created_at]
+          where:
+            - { column: query, argument: query }
+            - { column: scope, argument: widen }
+          oldest: rank
+          limit: limit
+    requires:
+      - { column: query, example: login timeout }
+    reader: none
+    watch:
+      unwatchable_reason: feeds_delivery
+
   observation_lines:
     database: records
     kind: session
@@ -227,8 +272,7 @@ relations:
       - { column: handle_id, from: { relation: observations, column: handle_id, order: created_at } }
     disambiguates:
       - { column: session_id, from: { relation: observations, column: session_id, order: created_at } }
-    fields:
-      - { field: recall.Hit.body, column: text }
+    reader: none
   process_details:
     database: records
     kind: session
@@ -249,6 +293,15 @@ relations:
       - { field: command.commandOutputResult.exec_failure, column: failure }
       - { field: hostcmd.ExecFailure.kind, column: reason }
       - { field: hostcmd.ExecFailure.detail, column: failure }
+    watch:
+      kind: state
+      revision_scope: session
+      revision_inputs:
+        - { store: main, table: process_runs, contract: transactional }
+        - { store: process_registry, contract: snapshot }
+        - { store: clock, contract: clock, clock_column: quiet_ms }
+      keys:
+        - { columns: [id], stability: stable, disclosure: retained }
   output:
     database: records
     kind: session
@@ -258,6 +311,7 @@ relations:
     persistable: false
     completeness: retained_body
     subject: commands
+    reads_from: seq
     fields:
       - { field: command.commandOutput.handle, column: task_id }
       - { field: command.commandOutput.cursor, drop: paging }
@@ -266,6 +320,13 @@ relations:
       - { field: command.commandOutput.truncated, drop: derived }
       - { field: bgprocess.OutputChunk.cursor, column: offset }
       - { field: bgprocess.OutputChunk.stream, drop: unhomed }
+    watch:
+      kind: occurrence
+      revision_scope: session
+      occurrence_key: seq
+      epoch: epoch
+      revision_inputs:
+        - { store: command_output, contract: snapshot }
   network:
     database: records
     kind: session
@@ -328,50 +389,12 @@ relations:
     untrusted: []
     persistable: true
     completeness: ledger_window
+    reader: none
     presentation: { tool: source_history }
-    fields:
-      - { field: survey.sourceHistoryResponse.mode, drop: echo }
-      - { field: survey.sourceHistoryResponse.recorded, drop: derived }
-      - { field: survey.sourceHistoryResponse.note, drop: prose }
-      - { field: survey.sourceHistoryResponse.count, drop: derived }
-      - { field: survey.sourceHistoryResponse.truncated, drop: paging }
-      - { field: survey.sourceHistoryResponse.since, drop: unhomed }
-      - { field: survey.sourceHistoryResponse.open_windows, drop: unhomed }
-      - { field: survey.sourceHistoryResponse.tip, column: tip_state }
-      - { field: survey.sourceHistoryResponse.head_sha256_12, column: tip_sha256_12 }
-      - { field: survey.sourceHistoryResponse.paths, column: path }
-      - { field: survey.sourceHistoryResponse.files, column: path }
-      - { field: survey.sourceHistoryResponse.path, column: path }
-      - { field: survey.sourceHistoryResponse.branch, column: branch }
-      - { field: survey.sourceHistoryResponse.unrecorded, column: unrecorded }
-      - { field: survey.sourceHistoryResponse.state, drop: unhomed }
-      - { field: survey.sourceHistoryResponse.content, drop: derived }
-      - { field: survey.sourceHistoryResponse.total_lines, drop: derived }
-      - { field: survey.sourceHistoryResponse.offset, drop: paging }
-      - { field: survey.sourceHistoryResponse.limit, drop: paging }
-      - { field: survey.sourceHistoryResponse.end_line, drop: paging }
-      - { field: survey.sourceHistoryResponse.next_offset, drop: paging }
-      - { field: survey.sourceHistoryResponse.next_before_ordinal, drop: paging }
-      - { field: survey.sourceHistoryTip.state, column: tip_state }
-      - { field: survey.sourceHistoryTip.sha256_12, column: tip_sha256_12 }
-      - { field: survey.sourceHistoryTip.version_id, column: head_version_id }
-      - { field: survey.sourceHistoryOverviewFile.op, drop: derived }
-      - { field: survey.sourceHistoryOverviewFile.actor, column: last_actor }
-      - { field: survey.sourceHistoryOverviewFile.detail, drop: derived }
-      - { field: survey.sourceHistoryOverviewFile.at, drop: derived }
-      - { field: survey.sourceHistoryOverviewFile.effects, column: change_count }
-      - { field: survey.sourceHistoryOverviewFile.version_id, column: current_version_id }
-      - { field: survey.sourceHistoryOverviewFile.window_id, drop: unhomed }
-      - { field: survey.sourceHistoryOverviewFile.during_your_command, drop: unhomed }
-      - { field: surveyreceipt.Receipt.tool, drop: receipt }
-      - { field: surveyreceipt.Receipt.path, drop: receipt }
-      - { field: surveyreceipt.Receipt.paths_touched, drop: receipt }
-      - { field: surveyreceipt.Receipt.bytes_returned, drop: receipt }
-      - { field: surveyreceipt.Receipt.truncated, drop: receipt }
-      - { field: surveyreceipt.Receipt.scope_hash, drop: receipt }
-      - { field: surveyreceipt.Receipt.age, drop: receipt }
-      - { field: surveyreceipt.Receipt.references, drop: receipt }
-      - { field: surveyreceipt.Receipt.source, drop: receipt }
+    released_reads:
+      source_history:
+        - only: { mode: ["", overview], path: [""] }
+          select: [path, last_actor, change_count, settled, unrecorded, tip_state, head_version_id]
   source_changes:
     database: root
     kind: root
@@ -380,20 +403,29 @@ relations:
     untrusted: []
     persistable: true
     completeness: ledger_window
+    reader: none
     presentation: { tool: source_history }
-    fields:
-      - { field: survey.sourceHistoryResponse.effects, column: seq }
-      - { field: survey.sourceHistoryResponse.version_id, column: version_id }
-      - { field: survey.sourceHistoryEffect.ordinal, column: seq }
-      - { field: survey.sourceHistoryEffect.op, column: effect_kind }
-      - { field: survey.sourceHistoryEffect.at, column: timestamp }
-      - { field: survey.sourceHistoryEffect.git, column: git_kind }
-      - { field: survey.sourceHistoryGit.kind, column: git_kind }
-      - { field: survey.sourceHistoryGit.from_ref, column: git_from_ref }
-      - { field: survey.sourceHistoryGit.to_ref, column: git_to_ref }
-      - { field: survey.sourceHistoryGit.from_commit, column: git_from_commit }
-      - { field: survey.sourceHistoryGit.to_commit, column: git_to_commit }
-      - { field: survey.sourceHistoryGit.detail, column: git_detail }
+    released_reads:
+      source_history:
+        - only: { mode: ["", effects] }
+          select: [seq, timestamp, actor, effect_kind, detail, turn, tool, cause, from_path, git_kind, git_detail, version_id, parent_version_id]
+          where:
+            - { column: path, argument: path, file: true }
+            - { column: seq, argument: before_ordinal, compare: "<", optional: true }
+          newest: seq
+          limit: limit
+        - only: { mode: [mine] }
+          select: [path]
+          distinct: true
+          where:
+            - { column: actor, is: you }
+        - only: { mode: [version] }
+          select: [version_path]
+          distinct: true
+          where:
+            - { column: path, argument: path, file: true }
+            - { column: version_id, argument: version_id }
+          opens: true
     watch:
       kind: state
       revision_scope: project
@@ -421,25 +453,46 @@ relations:
     untrusted: []
     persistable: true
     completeness: ledger_window
+    reader: none
     presentation: { tool: source_history }
-    fields:
-      - { field: survey.sourceHistoryResponse.intervals, column: start_line }
+    released_reads:
+      source_history:
+        - only: { mode: [lines] }
+          select: [start_line, end_line, actor, detail, turn, at]
+          where:
+            - { column: path, argument: path, file: true }
+            - { column: end_line, argument: start_line, compare: ">=", optional: true }
+            - { column: start_line, argument: end_line, compare: "<=", optional: true }
+          oldest: start_line
   source_diff:
     database: root
     kind: root
     owner: source_ledger
     evidence: { kind: provenance, identity: [path, base_version_id, head_version_id, hunk], content: [text] }
     untrusted: []
+    file_text: [text]
     persistable: true
     completeness: ledger_window
+    reader: none
     presentation: { tool: source_history }
+    released_reads:
+      source_history:
+        - only: { mode: [diff], version_id: [""], base_version_id: [""] }
+          select: [hunk, op, text]
+          where:
+            - { column: path, argument: path, file: true }
+            - { column: base_version_id, is: baseline }
+            - { column: head_version_id, is: head }
+        - only: { mode: [diff] }
+          select: [hunk, op, text]
+          where:
+            - { column: path, argument: path, file: true }
+            - { column: base_version_id, argument: base_version_id, from: { relation: source_changes, column: parent_version_id, key: version_id, argument: version_id } }
+            - { column: head_version_id, argument: version_id }
     requires:
       - { column: path, from: { relation: source_changes, column: path, order: seq } }
       - { column: base_version_id, from: { relation: source_changes, column: parent_version_id, order: seq } }
       - { column: head_version_id, from: { relation: source_changes, column: version_id, order: seq } }
-    fields:
-      - { field: survey.sourceHistoryResponse.diff, column: text }
-      - { field: survey.sourceHistoryResponse.base_version_id, column: base_version_id }
   workers:
     database: records
     kind: coordination
@@ -448,8 +501,20 @@ relations:
     untrusted: [about, parked_reason, brief, scope, files, shared_context, stop_reason]
     persistable: false
     completeness: retained_body
-    presentation: { tool: worker_history }
+    presentation: { tool: worker_records }
     subject: workers
+    released_reads:
+      pack_board:
+        - only: { detail_level: ["", status, compact] }
+          select: [name, state, reason, about, round]
+          where:
+            - { column: blueprint_path, argument: plan, optional: true }
+          oldest: attention_rank
+        - only: { detail_level: [full, forensic] }
+          select: [name, state, reason, about, round, brief, scope, files, workspace_state, latest_task_id, results_ahead, unread_messages]
+          where:
+            - { column: blueprint_path, argument: plan, optional: true }
+          oldest: attention_rank
     fields:
       - { field: worker.workerHistoryResult.worker, column: name }
       - { field: worker.workerHistoryResult.scope_mode, drop: related }
@@ -530,6 +595,22 @@ relations:
           host_defaults: [name, results_ahead]
           permanent_rows: true
           opens_new_round: true
+          facts: [starts_worker]
+          approval:
+            tier: recoverable
+            title: Start a worker
+            text: |-
+              Name: {name}
+              Role: {agent_type}
+              Work from the workflow: {workflow_work_id}
+              Reviews the result of: {review_of}
+              Brief: {brief}
+              Scope: {scope}
+              Files: {files}
+              Starts after: {after_workers}
+              Shared context: {shared_context}
+              Results it may run ahead of: {results_ahead}
+            if_wrong: The worker does work that you did not want. A worker that may write changes only its own copy until its result is taken over.
           released_tools: [task]
         - id: workers.stop
           owner:
@@ -542,7 +623,16 @@ relations:
           ask: allowed
           stable_key: [worker_id]
           permanent_rows: true
+          facts: []
+          approval:
+            tier: reversible
+            title: Stop a worker
+            text: |-
+              Worker: {name}
+              Reason: {stop_reason}
           released_tools: [worker_cancel]
+          released_calls:
+            worker_cancel: { set: { stop: requested }, columns: { stop_reason: reason }, where: { name: worker } }
         - id: workers.results_ahead
           owner:
             - role: coordinator_workers
@@ -552,6 +642,9 @@ relations:
           effect: host_state
           stable_key: [worker_id]
           permanent_rows: true
+          facts: []
+          approval:
+            unjudged: it only says how many results a running worker may be ahead of its reader
   worker_rounds:
     database: records
     kind: coordination
@@ -561,7 +654,7 @@ relations:
     untrusted: [text]
     persistable: false
     completeness: delivery_only
-    presentation: { tool: worker_history }
+    presentation: { tool: worker_records }
     subject: workers
     fields:
       - { field: worker.workerHistoryMessage.from, column: from_actor }
@@ -589,11 +682,62 @@ relations:
     kind: coordination
     owner: workers
     evidence: { kind: none }
+    shows_end: { work: worker_result, id: task_id }
     untrusted: [brief, suggested_next_task, objectives_met, remaining_risk, findings, finding_dispositions, coverage_gaps, coverage_review, cited_urls, cited_results, evidence_obligations, verification, failure, error]
     persistable: false
     completeness: delivery_only
     subject: workers
     reader: none
+  deliveries:
+    database: records
+    kind: coordination
+    owner: workers
+    evidence: { kind: none }
+    untrusted: [summary, suggested_next_task, objectives_met, remaining_risk, findings, coverage_gaps]
+    persistable: false
+    completeness: delivery_only
+    subject: workers
+    reader: none
+    write:
+      own_rows: true
+      columns:
+        task_id: host
+        leg_status: agent
+        summary: agent
+        findings: { authority: agent, shape: json }
+        coverage_gaps: { authority: agent, shape: json }
+        coverage_review: { authority: agent, shape: json }
+        verification: { authority: agent, shape: json }
+        cited_urls: { authority: agent, shape: json }
+        cited_results: { authority: agent, shape: json }
+        objectives_met: { authority: agent, shape: json }
+        remaining_risk: { authority: agent, shape: json }
+        suggested_next_task: agent
+        delivered_at: host
+      operations:
+        - id: deliveries.insert
+          owner:
+            - role: worker_leg
+          forms: [insert]
+          settles: invocation_end
+          turn: ends
+          service: github.com/lycaon/lycaon/internal/session/workerdeliveries.(*Rows).Apply
+          effect: host_state
+          ask: allowed
+          stable_key: [task_id]
+          key_at_commit: true
+          permanent_rows: true
+          immutable_rows: true
+          facts: []
+          approval:
+            tier: reversible
+            title: Deliver a worker's result
+            text: |-
+              State: {leg_status}
+              {summary}
+          released_tools: [complete_leg]
+          released_calls:
+            complete_leg: { columns: { summary: brief } }
   worker_paths:
     database: records
     kind: coordination
@@ -604,6 +748,120 @@ relations:
     completeness: retained_body
     subject: workers
     reader: none
+  notes:
+    database: records
+    kind: coordination
+    owner: workers
+    evidence: { kind: none }
+    untrusted: [text]
+    persistable: false
+    completeness: retained_body
+    subject: workers
+    reader: none
+    watch:
+      kind: state
+      revision_scope: session
+      revision_inputs:
+        - { store: main, table: worker_messages, contract: transactional }
+        - { store: main, table: worker_message_replies, contract: transactional }
+        - { store: main, table: worker_rounds, contract: transactional }
+        - { store: main, table: workers, contract: transactional }
+      keys:
+        - { columns: [note_id], stability: stable, disclosure: retained }
+    write:
+      columns:
+        note_id: host
+        worker_id: agent
+        seq: host
+        round: host
+        text: agent
+        needs_reply: agent
+        reply_to: { authority: agent, shape: json }
+        created_at: host
+      operations:
+        - id: notes.insert
+          owner:
+            - role: worker_leg
+              host_columns: [worker_id]
+            - role: coordinator_workers
+              required_columns: [worker_id]
+              forbidden_columns: [needs_reply]
+          forms: [insert, insert_select]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/worker.(*NoteRows).Apply
+          effect: host_state
+          ask: allowed
+          stable_key: [note_id]
+          id_column: note_id
+          defaults: { needs_reply: 0 }
+          permanent_rows: true
+          immutable_rows: true
+          facts: []
+          approval:
+            tier: reversible
+            title: Send a message
+            text: |-
+              To the worker: {worker_id}
+              Message: {text}
+              Answers the messages: {reply_to}
+  instructions:
+    database: records
+    kind: coordination
+    owner: workers
+    worker_rows: none
+    evidence: { kind: none }
+    untrusted: [text, goal]
+    persistable: false
+    completeness: retained_body
+    subject: workers
+    reader: none
+    watch:
+      kind: state
+      revision_scope: session
+      revision_inputs:
+        - { store: main, table: worker_messages, contract: transactional }
+        - { store: main, table: worker_message_replies, contract: transactional }
+        - { store: main, table: worker_rounds, contract: transactional }
+        - { store: main, table: workers, contract: transactional }
+      keys:
+        - { columns: [instruction_id], stability: stable, disclosure: retained }
+    write:
+      columns:
+        instruction_id: host
+        worker_id: agent
+        text: agent
+        goal: agent
+        agent_type: agent
+        seq: host
+        outcome: host
+        round: host
+        job_id: host
+        created_at: host
+      operations:
+        - id: instructions.insert
+          owner:
+            - role: coordinator_workers
+              required_columns: [worker_id]
+          forms: [insert, insert_select]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/worker.(*WorkerRows).Apply
+          effect: host_state
+          ask: allowed
+          stable_key: [instruction_id]
+          id_column: instruction_id
+          permanent_rows: true
+          immutable_rows: true
+          opens_new_round: true
+          facts: [continues_worker]
+          approval:
+            tier: recoverable
+            title: Direct a worker
+            text: |-
+              Worker: {worker_id}
+              Instructions: {text}
+              New goal: {goal}
+              New agent: {agent_type}
+            if_wrong: The worker does work that you did not want. A worker that may write changes only its own copy until its result is taken over.
   path_reservations:
     database: records
     kind: coordination
@@ -639,7 +897,15 @@ relations:
           effect: host_state
           stable_key: [path, task_id]
           key_at_commit: true
+          facts: []
+          approval:
+            tier: reversible
+            title: Reserve a path for a worker
+            text: |-
+              Path: {path}
           released_tools: [handoff_reserve, handoff_init]
+          released_calls:
+            handoff_reserve: { each: paths, columns: { path: paths } }
         - id: path_reservations.release
           owner:
             - role: worker_leg
@@ -648,7 +914,15 @@ relations:
           service: github.com/lycaon/lycaon/internal/call.(*ReservationRows).Apply
           effect: host_state
           stable_key: [path, task_id]
+          facts: []
+          approval:
+            tier: reversible
+            title: Release a path that a worker reserved
+            text: |-
+              Path: {path}
           released_tools: [handoff_release, handoff_release_all]
+          released_calls:
+            handoff_release: { each: paths, where: { path: paths } }
   overlay_paths:
     database: records
     kind: coordination
@@ -659,6 +933,159 @@ relations:
     completeness: retained_body
     subject: workers
     reader: none
+  result_changes:
+    database: records
+    kind: coordination
+    owner: worker_merge
+    evidence: { kind: none }
+    untrusted: [path, worker_delta, project_delta, base, project, worker, resolution]
+    persistable: false
+    completeness: retained_body
+    requires:
+      - { column: overlay_id, from: { relation: worker_rounds, column: overlay_id, order: created_at } }
+    subject: workers
+    reader: none
+  landings:
+    database: records
+    kind: coordination
+    owner: worker_merge
+    evidence: { kind: none }
+    untrusted: [resolutions, dropped_paths, conflicting_paths, report]
+    persistable: false
+    completeness: retained_body
+    subject: workers
+    reader: none
+    write:
+      own_rows: true
+      outcome_notices:
+        landed: "landed in the project"
+        conflicts: "not landed; nothing changed in the project. result_changes names the paths that need a choice"
+        refused: "not landed; nothing changed in the project"
+        interrupted: "the landing did not finish; read decide_with in worker_rounds for what the result still takes"
+      columns:
+        landing_id: host
+        overlay_id: { authority: agent, references: { relation: worker_rounds, column: overlay_id } }
+        resolutions: { authority: agent, shape: json }
+        dropped_paths: { authority: agent, shape: json }
+        outcome: host
+        code: host
+        conflicting_paths: host
+        report: host
+        requested_at: host
+        settled_at: host
+      operations:
+        - id: landings.insert
+          owner:
+            - role: coordinator_session
+          forms: [insert]
+          settles: invocation_end
+          service: github.com/lycaon/lycaon/internal/worker.(*ResultDecisionRows).Apply
+          effect: workspace
+          stable_key: [landing_id]
+          id_column: landing_id
+          permanent_rows: true
+          immutable_rows: true
+          facts: [changes_files]
+          approval:
+            tier: reversible
+            title: Land a worker's result
+            text: |-
+              Result: {overlay_id}
+              Choices for conflicts: {resolutions}
+              Left as they are in the project: {dropped_paths}
+            if_wrong: The changes are in your project files. The checkpoint made before landing brings the files back.
+          released_tools: [promote_overlay]
+          released_calls:
+            promote_overlay: { columns: { dropped_paths: drop } }
+  rejections:
+    database: records
+    kind: coordination
+    owner: worker_merge
+    evidence: { kind: none }
+    untrusted: [reason, report]
+    persistable: false
+    completeness: retained_body
+    subject: workers
+    reader: none
+    write:
+      own_rows: true
+      outcome_notices:
+        rejected: "rejected; its changes will not land"
+        refused: "not rejected; the result stands as it was"
+        interrupted: "the rejection did not finish; read decide_with in worker_rounds for what the result still takes"
+      columns:
+        rejection_id: host
+        overlay_id: { authority: agent, references: { relation: worker_rounds, column: overlay_id } }
+        reason: agent
+        outcome: host
+        code: host
+        report: host
+        requested_at: host
+        settled_at: host
+      operations:
+        - id: rejections.insert
+          owner:
+            - role: coordinator_session
+          forms: [insert]
+          settles: invocation_end
+          service: github.com/lycaon/lycaon/internal/worker.(*ResultDecisionRows).Apply
+          effect: host_state
+          stable_key: [rejection_id]
+          id_column: rejection_id
+          permanent_rows: true
+          immutable_rows: true
+          facts: []
+          approval:
+            tier: reversible
+            title: Reject a worker's result
+            text: |-
+              Result: {overlay_id}
+              Reason: {reason}
+          released_tools: [reject_overlay]
+  shelvings:
+    database: records
+    kind: coordination
+    owner: worker_merge
+    evidence: { kind: none }
+    untrusted: [reason, report]
+    persistable: false
+    completeness: retained_body
+    subject: workers
+    reader: none
+    write:
+      own_rows: true
+      outcome_notices:
+        shelved: "left unlanded, with the reason kept"
+        refused: "not shelved; the result stands as it was"
+        interrupted: "the decision did not finish; read decide_with in worker_rounds for what the result still takes"
+      columns:
+        shelving_id: host
+        overlay_id: { authority: agent, references: { relation: worker_rounds, column: overlay_id } }
+        reason: agent
+        outcome: host
+        code: host
+        report: host
+        requested_at: host
+        settled_at: host
+      operations:
+        - id: shelvings.insert
+          owner:
+            - role: coordinator_session
+          forms: [insert]
+          settles: invocation_end
+          service: github.com/lycaon/lycaon/internal/worker.(*ResultDecisionRows).Apply
+          effect: host_state
+          stable_key: [shelving_id]
+          id_column: shelving_id
+          permanent_rows: true
+          immutable_rows: true
+          facts: []
+          approval:
+            tier: reversible
+            title: Leave a worker's result unlanded
+            text: |-
+              Result: {overlay_id}
+              Reason: {reason}
   shared_findings:
     database: records
     kind: coordination
@@ -668,14 +1095,16 @@ relations:
     persistable: false
     completeness: delivery_only
     subject: workers
-    fields:
-      - { field: board.readFindingsPageResult.findings, column: finding_id }
-      - { field: board.readFindingsPageResult.next_after, drop: paging }
-      - { field: board.readFindingsPageResult.has_more, drop: paging }
-      - { field: api.Finding.id, column: seq }
-      - { field: api.Finding.has_body, drop: derived }
-      - { field: api.Finding.agent, column: agent }
-      - { field: api.Finding.recorded_at, column: created_at }
+    released_reads:
+      read_findings:
+        - select: [finding_id, seq, agent, summary, body, ref]
+          where:
+            - { column: seq, argument: finding_id }
+        - select: [finding_id, seq, agent, summary, ref]
+          where:
+            - { column: seq, argument: findings_after, compare: ">", optional: true }
+          oldest: seq
+    reader: none
     watch:
       kind: state
       revision_scope: session
@@ -706,6 +1135,14 @@ relations:
           permanent_rows: true
           immutable_rows: true
           defaults: { ref: "" }
+          facts: []
+          approval:
+            tier: reversible
+            title: Save a finding for the other workers
+            text: |-
+              Summary: {summary}
+              Details: {body}
+              Reference: {ref}
           released_tools: [record_finding]
 
   review_runs:
@@ -745,9 +1182,7 @@ relations:
     persistable: false
     completeness: delivery_only
     subject: reviews
-    fields:
-      - { field: review.reviewAssignmentsResult.assignments, column: assignment_id }
-      - { field: review.reviewAssignmentsResult.next_cursor, drop: paging }
+    reader: none
     watch:
       kind: state
       revision_scope: project
@@ -768,8 +1203,7 @@ relations:
     persistable: false
     completeness: retained_body
     subject: reviews
-    fields:
-      - { field: review.reviewSubjectResult.next_cursor, drop: paging }
+    reader: none
   scan_passes:
     database: root
     kind: root
@@ -784,16 +1218,22 @@ relations:
     kind: root
     owner: scans
     evidence: { kind: none }
+    shows_end: { work: scan, id: scan_id }
     untrusted: [error]
     persistable: true
     completeness: retained_body
+    released_reads:
+      scan_list:
+        - select: [scan_id, scanner, state, coverage_state, findings_stored, created_at]
+          newest: created_at
+          limit: limit
+      scan_summary:
+        - only: { pass_id: [""] }
+          select: [scan_id, scanner, state, coverage_state, findings_stored, created_at]
+          where:
+            - { column: scan_id, argument: scan_ids }
     presentation: { tool: scan_list }
     fields:
-      - { field: toolapi.ListScansResponse.scans, column: scan_id }
-      - { field: toolapi.ListScansResponse.count, drop: derived }
-      - { field: toolapi.ListScansResponse.truncated, drop: paging }
-      - { field: toolapi.ListScansResponse.hint_code, drop: prose }
-      - { field: toolapi.ListScansResponse.hint, drop: prose }
       - { field: api.CodeScan.id, column: scan_id }
       - { field: api.CodeScan.scanner_id, column: scanner }
       - { field: api.CodeScan.runtime, drop: derived }
@@ -816,9 +1256,6 @@ relations:
       - { field: api.CodeScan.warning_summary, drop: derived }
       - { field: api.CodeScan.result, drop: related }
       - { field: api.CodeScan.details_unavailable, drop: derived }
-      - { field: toolapi.ScanPackPerScan.coverage_status, column: coverage_state }
-      - { field: toolapi.ScanPackPerScan.error, column: error }
-      - { field: toolapi.ScanPackToolResult.error, column: error }
     watch:
       kind: state
       revision_scope: project
@@ -838,9 +1275,25 @@ relations:
     kind: root
     owner: scans
     evidence: { kind: scan, identity: [scan_id, fingerprint], content: [rule_id, summary] }
+    shows_end: { work: scan, id: scan_id }
     untrusted: [summary, ecosystem, package_name, package_version]
     persistable: true
     completeness: retained_body
+    released_reads:
+      scan_query:
+        - only: { view: ["", findings] }
+          select: [scan_id, severity, rule_id, path, line, summary, fingerprint]
+          where:
+            - { column: scan_id, argument: scan_ids }
+            - { column: rule_id, argument: rule_id, optional: true }
+            - { column: code, argument: code, optional: true }
+            - { column: severity, argument: level, optional: true }
+            - { column: kind, argument: kind, optional: true }
+            - { column: advisory_id, argument: advisory_id, optional: true }
+            - { column: fingerprint, argument: fingerprint, optional: true }
+            - { column: introduced_at, argument: introduced_since, compare: ">=", optional: true }
+          oldest: severity_rank
+          limit: limit
     presentation: { tool: scan_query }
     fields:
       - { field: api.ScanQueryResponse.findings, column: fingerprint }
@@ -922,20 +1375,22 @@ relations:
     kind: root
     owner: scans
     evidence: { kind: none }
+    shows_end: { work: scan, id: scan_id }
     untrusted: [message]
     persistable: true
     completeness: retained_body
+    released_reads:
+      scan_query:
+        - only: { view: [groups] }
+          select: [group_id, rule_id, level, finding_count, location_count, message]
+          where:
+            - { column: scan_id, argument: scan_ids }
+            - { column: rule_id, argument: rule_id, optional: true }
+            - { column: kind, argument: kind, optional: true }
+            - { column: advisory_id, argument: advisory_id, optional: true }
+          limit: limit
     presentation: { tool: scan_query }
     fields:
-      - { field: toolapi.ScanGroupsQueryResult.page_contract, drop: paging }
-      - { field: toolapi.ScanGroupsQueryResult.scan_ids, column: scan_id }
-      - { field: toolapi.ScanGroupsQueryResult.groups, column: group_id }
-      - { field: toolapi.ScanGroupsQueryResult.fixed_findings, drop: related }
-      - { field: toolapi.ScanGroupsQueryResult.total_match, drop: derived }
-      - { field: toolapi.ScanGroupsQueryResult.offset, drop: paging }
-      - { field: toolapi.ScanGroupsQueryResult.next_offset, drop: paging }
-      - { field: toolapi.ScanGroupsQueryResult.truncated, drop: paging }
-      - { field: toolapi.ScanGroupsQueryResult.details_unavailable, drop: derived }
       - { field: findings.FindingGroup.id, column: group_id }
       - { field: findings.FindingGroup.root_id, drop: related }
       - { field: findings.FindingGroup.count, column: finding_count }
@@ -962,22 +1417,22 @@ relations:
     kind: root
     owner: scans
     evidence: { kind: none }
+    shows_end: { work: scan, id: scan_id }
     untrusted: [detail]
     persistable: true
     completeness: retained_body
+    released_reads:
+      scan_query:
+        - only: { view: [coverage] }
+          select: [path, line, warning_kind, construct, rule_id, detail]
+          where:
+            - { column: scan_id, argument: scan_ids }
+            - { column: warning_kind, argument: warning_kind, optional: true }
+            - { column: construct, argument: construct, optional: true }
+            - { column: rule_id, argument: rule_id, optional: true }
+          limit: limit
     presentation: { tool: scan_query }
-    fields:
-      - { field: toolapi.ScanCoverageQueryResult.scan_ids, column: scan_id }
-      - { field: toolapi.ScanCoverageQueryResult.scope, drop: derived }
-      - { field: toolapi.ScanCoverageQueryResult.locations, column: path }
-      - { field: toolapi.ScanCoverageQueryResult.total_match, drop: derived }
-      - { field: toolapi.ScanCoverageQueryResult.offset, drop: paging }
-      - { field: toolapi.ScanCoverageQueryResult.next_offset, drop: paging }
-      - { field: toolapi.ScanCoverageQueryResult.truncated, drop: paging }
-      - { field: toolapi.CoverageLocation.message, column: detail }
-      - { field: toolapi.CoverageLocation.message_truncated, drop: paging }
-      - { field: toolapi.CoverageLocation.kind, column: warning_kind }
-      - { field: toolapi.CoverageLocation.column, column: start_column }
+    reader: none
     watch:
       kind: state
       revision_scope: project
@@ -995,6 +1450,7 @@ relations:
     kind: root
     owner: scans
     evidence: { kind: scan, identity: [scan_id, severity, state, scanner], content: [finding_count] }
+    shows_end: { work: scan, id: scan_id }
     untrusted: []
     persistable: true
     completeness: retained_body
@@ -1004,53 +1460,39 @@ relations:
     fields:
       - { field: api.CodeScan.findings_count, column: finding_count }
       - { field: api.CodeScan.findings_by_level, column: severity }
-      - { field: toolapi.ScanPackPerScan.scanner_id, column: scanner }
-      - { field: toolapi.ScanPackPerScan.root_id, drop: related }
-      - { field: toolapi.ScanPackPerScan.categories, drop: related }
-      - { field: toolapi.ScanPackPerScan.status, column: state }
-      - { field: toolapi.ScanPackPerScan.findings_count, column: finding_count }
-      - { field: toolapi.ScanPackPerScan.findings_by_level, column: severity }
-      - { field: toolapi.ScanPackPerScan.scan_scope, drop: related }
-      - { field: toolapi.ScanPackPerScan.supported_query_filters, drop: prose }
-      - { field: toolapi.ScanPackPerScan.warnings, drop: related }
-      - { field: toolapi.ScanPackPerScan.warning_summary, drop: derived }
-      - { field: toolapi.ScanPackPerScan.progress, drop: derived }
-      - { field: toolapi.ScanPackPerScan.delta, drop: derived }
-      - { field: toolapi.ScanPackPerScan.details_unavailable, drop: derived }
-      - { field: toolapi.ScanPackPerScan.guidance_preview, drop: prose }
   scan_totals_for_pass:
     database: root
     kind: root
     owner: scans
     evidence: { kind: scan, identity: [pass_id, scan_id, severity, state, scanner], content: [finding_count] }
+    shows_end: { work: scan, id: scan_id, by: [pass_id] }
     untrusted: []
     persistable: true
     completeness: retained_body
+    released_reads:
+      scan_summary:
+        - select: [scan_id, scanner, pass_phase, severity, state, finding_count, scope_complete]
+          where:
+            - { column: pass_id, argument: pass_id }
     presentation: { tool: scan_summary }
     requires:
       - { column: pass_id, from: { relation: scan_runs, column: pass_id, order: created_at } }
-    fields:
-      - { field: toolapi.ScanPackToolResult.scan_ids, column: scan_id }
-      - { field: toolapi.ScanPackToolResult.per_scan, column: scanner }
-      - { field: toolapi.ScanPackToolResult.status, drop: derived }
-      - { field: toolapi.ScanPackToolResult.coverage_status, drop: derived }
-      - { field: toolapi.ScanPackToolResult.uncovered_roots, drop: related }
-      - { field: toolapi.ScanPackToolResult.findings_count, column: finding_count }
-      - { field: toolapi.ScanPackToolResult.guidance_preview, drop: prose }
-      - { field: toolapi.ScanPackToolResult.findings_stored, drop: derived }
-      - { field: toolapi.ScanPackToolResult.findings, drop: related }
-      - { field: toolapi.ScanPackToolResult.details_unavailable, drop: derived }
-      - { field: toolapi.ScanPackToolResult.message, drop: prose }
-      - { field: toolapi.ScanPackToolResult.wait_timed_out, drop: paging }
-      - { field: toolapi.ScanPackToolResult.selection_unread_reason, drop: prose }
+    reader: none
   scan_comparison:
     database: root
     kind: root
     owner: scans
     evidence: { kind: scan, identity: [new_scan_id, fingerprint], content: [change_kind] }
+    shows_end: { work: scan, id: new_scan_id }
     untrusted: []
     persistable: true
     completeness: retained_body
+    released_reads:
+      scan_compare:
+        - select: [change_kind, severity, rule_id, path, line, fingerprint, baseline_scan_id]
+          where:
+            - { column: new_scan_id, argument: new_scan_id }
+            - { column: old_scan_id, argument: old_scan_id, optional: true }
     presentation: { tool: scan_compare }
     requires:
       - { column: new_scan_id, from: { relation: scan_runs, column: scan_id, order: created_at } }
@@ -1094,22 +1536,7 @@ relations:
       - { column: selector, from: { relation: scan_groups, column: group_id, order: group_id } }
       - { column: inventory_revision, from: { relation: scan_groups, column: inventory_revision, order: group_id } }
     fields:
-      - { field: workflow.InventoryAccountingResult.scan_ids, drop: related }
-      - { field: workflow.InventoryAccountingResult.total_groups, drop: derived }
-      - { field: workflow.InventoryAccountingResult.candidate_state, drop: derived }
-      - { field: workflow.InventoryAccountingResult.candidate_groups, drop: derived }
-      - { field: workflow.InventoryAccountingResult.mixed_location_groups, drop: derived }
-      - { field: workflow.InventoryAccountingResult.accepted_claim_groups, drop: derived }
-      - { field: workflow.InventoryAccountingResult.accepted_set_aside_groups, drop: derived }
-      - { field: workflow.InventoryAccountingResult.unaccounted_groups, drop: derived }
-      - { field: workflow.InventoryAccountingResult.selected_groups, drop: derived }
-      - { field: workflow.InventoryAccountingResult.locationless_groups, drop: derived }
-      - { field: workflow.InventoryAccountingResult.groups, column: group_id }
-      - { field: workflow.InventoryAccountingResult.offset, drop: paging }
-      - { field: workflow.InventoryAccountingResult.next_offset, drop: paging }
-      - { field: workflow.InventoryAccountingResult.truncated, drop: paging }
-      - { field: workflow.InventoryAccountingResult.page_contract, drop: paging }
-      - { field: workflow.InventoryAccountRow.id, column: group_id }
+      - { field: workflow.InventoryAccountRow.ID, column: group_id }
     watch:
       unwatchable_reason: host_operation
   scan_status:
@@ -1197,7 +1624,7 @@ relations:
       kind: state
       revision_scope: session
       revision_inputs:
-        - { store: process_registry, contract: observed }
+        - { store: process_registry, contract: snapshot }
       keys:
         - { columns: [rerun_key], stability: stable, disclosure: retained }
   endpoint_readiness:
@@ -1208,7 +1635,7 @@ relations:
     evidence: { kind: none }
     untrusted: [target]
     persistable: false
-    completeness: delivery_only
+    completeness: host_snapshot
     subject: ports
     reader: none
     watch:
@@ -1260,9 +1687,6 @@ relations:
     presentation: { tool: workflow_catalog_summaries }
     subject: workflows
     fields:
-      - { field: workflow.workflowCatalogSummariesResult.bundled_workflows, column: id }
-      - { field: workflow.workflowCatalogSummariesResult.session_workflows, column: id }
-      - { field: workflow.workflowCatalogSummariesResult.templates, column: id }
       - { field: api.WorkflowSummary.description, column: summary }
       - { field: api.WorkflowSummary.scope, column: source }
       - { field: api.WorkflowSummary.icon, drop: prose }
@@ -1298,6 +1722,340 @@ relations:
     completeness: delivery_only
     subject: workflows
     reader: none
+  fanout_legs:
+    database: records
+    kind: session
+    owner: workflows
+    evidence: { kind: none }
+    untrusted: [subject, prompt, done_when, scope, rationale, threat_model]
+    persistable: false
+    completeness: retained_body
+    subject: workflows
+    reader: none
+    write:
+      own_rows: true
+      outcome_notices:
+        planned: "planned and not started; start a worker with the workflow_work_id {other}"
+      columns:
+        id: host
+        run_id: host
+        phase_id: host
+        workflow_work_id: host
+        agent_type: agent
+        subject: agent
+        prompt: agent
+        done_when: { authority: agent, shape: json }
+        scope: { authority: agent, shape: json }
+        rationale: agent
+        threat_model: agent
+      operations:
+        - id: fanout_legs.insert
+          owner:
+            - role: coordinator_session
+          forms: [insert, insert_select]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/workflow/runrows.(*Service).Apply
+          effect: host_state
+          ask: read_scope
+          stable_key: [id]
+          id_column: id
+          permanent_rows: true
+          immutable_rows: true
+          released_tools: [fanout_plan]
+          released_calls:
+            fanout_plan: { each: legs }
+          facts: [needs_folder]
+          approval:
+            tier: reversible
+            title: Plan workers
+            text: |
+              {agent_type}: {subject}
+              {prompt}
+              Done when: {done_when}
+              Scope: {scope}
+              Reason: {rationale}
+              Threat model: {threat_model}
+            if_wrong: The workflow waits for workers that you did not want. None starts because of this alone.
+  phase_exits:
+    database: records
+    kind: session
+    owner: workflows
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    subject: workflows
+    reader: none
+    write:
+      own_rows: true
+      outcome_notices:
+        left: "the workflow is now in the phase {other}"
+        already_left: "the workflow had already left; it is in the phase {other}"
+      columns:
+        id: host
+        transition_id: agent
+      operations:
+        - id: phase_exits.insert
+          owner:
+            - role: coordinator_session
+          forms: [insert, insert_select]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/workflow/runrows.(*Service).Apply
+          effect: host_state
+          ask: allowed
+          stable_key: [id]
+          id_column: id
+          permanent_rows: true
+          immutable_rows: true
+          read_back_staged_only: true
+          released_tools: [workflow_advance, workflow_transition, state_update]
+          released_calls:
+            workflow_advance: { set: { transition_id: next } }
+            workflow_transition: { columns: { transition_id: transition_id } }
+          facts: [leaves_phase, defers_phase_exit, needs_folder]
+          approval:
+            tier: reversible
+            title: Leave the workflow phase
+            text: |
+              Leave the current phase of the workflow.
+              Exit: {transition_id}
+            if_wrong: The workflow goes on to its next phase too early, and work of that phase can begin.
+  verdicts:
+    database: records
+    kind: session
+    owner: workflows
+    evidence: { kind: none }
+    untrusted: [verdict, cited_evidence, cited_urls]
+    persistable: false
+    completeness: retained_body
+    subject: workflows
+    reader: none
+    write:
+      own_rows: true
+      outcome_notices:
+        accepted: "accepted; the workflow goes on by itself"
+        continues: "recorded; the review goes on"
+      columns:
+        id: host
+        run_id: host
+        phase_id: host
+        verdict: { authority: agent, shape: json }
+        cited_evidence: { authority: agent, shape: json }
+        cited_urls: { authority: agent, shape: json }
+        outcome: host
+        attempt: host
+      operations:
+        - id: verdicts.insert
+          owner:
+            - role: coordinator_session
+          forms: [insert, insert_select]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/workflow/runrows.(*Service).Apply
+          effect: host_state
+          ask: allowed
+          stable_key: [id]
+          id_column: id
+          permanent_rows: true
+          released_tools: [submit_verdict]
+          released_calls:
+            submit_verdict: {}
+          facts: [defers_phase_exit, needs_folder]
+          approval:
+            tier: reversible
+            title: Record a review verdict
+            text: |
+              Verdict: {verdict}
+              Evidence: {cited_evidence}
+              Links: {cited_urls}
+            if_wrong: The workflow goes by a judgement that you do not share.
+        # A refused verdict stays as an open row until one is accepted.
+        - id: verdicts.repair
+          owner:
+            - role: coordinator_session
+          forms: ["update(verdict,cited_evidence,cited_urls)"]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/workflow/runrows.(*Service).Apply
+          effect: host_state
+          ask: allowed
+          stable_key: [id]
+          permanent_rows: true
+          released_tools: [submit_verdict]
+          facts: [defers_phase_exit, needs_folder]
+          approval:
+            tier: reversible
+            title: Record a review verdict
+            text: |-
+              Verdict: {verdict}
+              Evidence: {cited_evidence}
+              Links: {cited_urls}
+            if_wrong: The workflow goes by a judgement that you do not share.
+  workflow_compositions:
+    database: records
+    kind: session
+    owner: workflows
+    evidence: { kind: none }
+    untrusted: [manifest, params, effective_summary]
+    persistable: false
+    completeness: retained_body
+    subject: workflows
+    reader: none
+    write:
+      own_rows: true
+      outcome_notices:
+        composed: "ready in this chat as {other}; propose it with a row in workflow_proposals"
+        checked: "{other} is valid; it was only checked, so nothing was kept"
+      columns:
+        id: host
+        workflow_id: host
+        workflow_version: host
+        name: host
+        manifest: agent
+        template_id: agent
+        params: { authority: agent, shape: json }
+        check_only: { authority: agent, shape: integer }
+        effective_summary: host
+      operations:
+        - id: workflow_compositions.insert
+          owner:
+            - role: coordinator_session
+          forms: [insert, insert_select]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/workflow/draftrows.(*Compositions).Apply
+          effect: host_state
+          stable_key: [id]
+          id_column: id
+          permanent_rows: true
+          immutable_rows: true
+          released_tools: [workflow_compose, workflow_compose_from_template]
+          released_calls:
+            workflow_compose: { columns: { manifest: manifest_yaml, check_only: dry_run } }
+            workflow_compose_from_template: { columns: { check_only: dry_run } }
+          facts: [needs_folder]
+          approval:
+            tier: reversible
+            title: Write a workflow for this chat
+            text: |-
+              Template: {template_id}
+              Values: {params}
+              {manifest}
+  workflow_saves:
+    database: records
+    kind: session
+    owner: workflows
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    subject: workflows
+    reader: none
+    write:
+      own_rows: true
+      outcome_notices:
+        saved: "saved in the project as {other}"
+      columns:
+        id: host
+        workflow_id: agent
+        workflow_version: agent
+        trigger_label: agent
+      operations:
+        - id: workflow_saves.insert
+          owner:
+            - role: coordinator_session
+          forms: [insert]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/workflow/draftrows.(*Saves).Apply
+          effect: workspace
+          stable_key: [id]
+          id_column: id
+          permanent_rows: true
+          immutable_rows: true
+          read_back_staged_only: true
+          alone: true
+          released_tools: [workflow_persist]
+          released_calls:
+            workflow_persist: { columns: { workflow_version: version, trigger_label: trigger } }
+          facts: [changes_files]
+          approval:
+            tier: recoverable
+            title: Save a workflow in the project
+            text: |-
+              Workflow: {workflow_id} {workflow_version}
+              Started with: {trigger_label}
+            if_wrong: This project offers the workflow to everyone who works in it until its file is changed or removed.
+  workflow_proposals:
+    database: records
+    kind: session
+    owner: workflows
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    subject: workflows
+    reader: none
+    write:
+      own_rows: true
+      outcome_notices:
+        proposed: "{other} is proposed; only the user starts it, so wait for them"
+      columns:
+        id: host
+        workflow_id: agent
+        workflow_version: agent
+      operations:
+        - id: workflow_proposals.insert
+          owner:
+            - role: coordinator_session
+          forms: [insert]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/workflow/draftrows.(*Proposals).Apply
+          effect: host_state
+          stable_key: [id]
+          id_column: id
+          permanent_rows: true
+          immutable_rows: true
+          released_tools: [state_start]
+          facts: [proposes_workflow, needs_folder]
+          approval:
+            tier: reversible
+            title: Propose a workflow
+            text: 'Workflow: {workflow_id} {workflow_version}'
+            if_wrong: A workflow that you did not want is suggested. It starts only if you start it.
+  blueprint_plans:
+    database: records
+    kind: session
+    owner: blueprints
+    evidence: { kind: none }
+    untrusted: [blueprint_path]
+    persistable: false
+    completeness: delivery_only
+    subject: workers
+    reader: none
+    write:
+      own_rows: true
+      outcome_notices:
+        planned: "workers are planned and none has started: {other}; start each with its workflow_work_id"
+      columns:
+        id: host
+        blueprint_path: agent
+      operations:
+        - id: blueprint_plans.insert
+          owner:
+            - role: coordinator_session
+          forms: [insert]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/workerplan.(*Blueprints).Apply
+          effect: host_state
+          stable_key: [id]
+          id_column: id
+          permanent_rows: true
+          immutable_rows: true
+          read_back_staged_only: true
+          released_tools: []
+          facts: [delegates, needs_folder]
+          approval:
+            tier: reversible
+            title: Plan workers from a Blueprint
+            text: 'Blueprint: {blueprint_path}'
+            if_wrong: The plan of this chat gets items that you did not want.
   secrets:
     database: records
     kind: sandbox
@@ -1372,6 +2130,14 @@ relations:
           authority: agent
           values: [pending, done, na, optional]  # codegen:ProgressItemState
         position: agent
+      outcome_notices:
+        added: "added. Items still pending: {other}"
+        updated: "changed. Items still pending: {other}"
+        state_changed: "changed. Items still pending: {other}"
+        completed: "done. Items still pending: {other}"
+        accounted: "changed. Items still pending: {other}"
+        removed: "removed. Items still pending: {other}"
+        unchanged: "was already like this; nothing changed"
       operations:
         - id: plan.insert
           owner:
@@ -1384,8 +2150,17 @@ relations:
           stable_key: [id]
           id_column: id
           defaults: { state: pending }
-          permanent_rows: true
+          facts: []
+          approval:
+            tier: reversible
+            title: Add an item to the plan
+            text: |-
+              Item: {label}
+              State: {state}
+              Position: {position}
           released_tools: [update_progress]
+          released_calls:
+            update_progress: { each: replace, or_each: add }
         - id: plan.update
           owner:
             - role: coordinator_session
@@ -1395,8 +2170,35 @@ relations:
           effect: host_state
           ask: allowed
           stable_key: [id]
-          permanent_rows: true
+          facts: []
+          approval:
+            tier: reversible
+            title: Change an item of the plan
+            text: |-
+              Item: {label}
+              State: {state}
+              Position: {position}
           released_tools: [update_progress]
+          released_calls:
+            update_progress: { each: update, prefix: p, where: { id: id } }
+        - id: plan.remove
+          owner:
+            - role: coordinator_session
+          forms: [delete]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/planrows.(*Service).Apply
+          effect: host_state
+          ask: allowed
+          stable_key: [id]
+          facts: []
+          approval:
+            tier: reversible
+            title: Remove an item from the plan
+            text: |-
+              Item: {label}
+          released_tools: [update_progress]
+          released_calls:
+            update_progress: { each: remove, clear: replace, prefix: p, where: { id: remove } }
   plan_checks:
     database: records
     kind: session
@@ -1443,8 +2245,24 @@ relations:
           stable_key: [id]
           id_column: id
           defaults: { decision: unverified, reason: awaiting_receipt }
+          host_defaults: [artifact_kind, artifact_identity, artifact_version]
           permanent_rows: true
           immutable_rows: true
+          facts: []
+          approval:
+            tier: reversible
+            title: Add a check to an item of the plan
+            text: |-
+              Plan item: {plan_id}
+              Kind: {kind}
+              Checks: {artifact_kind} {artifact_identity}
+              Version: {artifact_version}
+              Selects: {selector}
+              Checked with: {checker}
+              Action: {action_selector}
+              Expected: {expected}
+              At least: {minimum}
+              At most: {maximum}
           released_tools: [update_progress]
   result_acknowledgements:
     database: records
@@ -1459,7 +2277,7 @@ relations:
     write:
       own_rows: true
       columns:
-        task_id: { authority: agent, references: { relation: tasks, column: id } }
+        result_ref: { authority: agent, references: { relation: tasks, column: result_ref } }
       operations:
         - id: result_acknowledgements.insert
           owner:
@@ -1469,11 +2287,19 @@ relations:
           service: github.com/lycaon/lycaon/internal/session/progressclosure.(*AcknowledgementRows).Apply
           effect: host_state
           ask: allowed
-          stable_key: [task_id]
+          stable_key: [result_ref]
           permanent_rows: true
           immutable_rows: true
           read_back_staged_only: true
+          facts: []
+          approval:
+            tier: reversible
+            title: Note that a result was read
+            text: |-
+              Result: {result_ref}
           released_tools: [update_progress]
+          released_calls:
+            update_progress: { each: acknowledge_results, columns: { result_ref: acknowledge_results } }
   events:
     database: records
     kind: session
@@ -1599,6 +2425,59 @@ relations:
         - { store: main, table: history_pruned_bodies, contract: transactional }
       keys:
         - { columns: [id], stability: stable, disclosure: retained }
+  scan_requests:
+    database: records
+    kind: session
+    owner: scans
+    evidence: { kind: none }
+    untrusted: [selection_fault, error]
+    persistable: false
+    completeness: retained_body
+    subject: scans
+    reader: none
+    watch:
+      kind: state
+      revision_scope: session
+      revision_inputs:
+        - { store: main, table: scan_requests, contract: transactional }
+        - { store: main, table: security_full_passes, contract: transactional }
+        - { store: main, table: code_scans, contract: transactional }
+        - { store: main, table: scan_series, contract: transactional }
+      keys:
+        - { columns: [request_id], stability: stable, disclosure: retained }
+    write:
+      columns:
+        request_id: host
+        categories: { authority: agent, shape: json }
+        paths: { authority: agent, shape: json }
+        state: host
+        pass_id: host
+        scan_ids: host
+        selection_fault: host
+        error: host
+        created_at: host
+      operations:
+        - id: scan_requests.insert
+          owner:
+            - role: coordinator_session
+            - role: worker_leg
+          forms: [insert]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/scan/requests.(*Rows).Apply
+          effect: host_state
+          stable_key: [request_id]
+          id_column: request_id
+          permanent_rows: true
+          immutable_rows: true
+          defaults: { categories: '["all"]' }
+          facts: [needs_folder]
+          approval:
+            tier: reversible
+            title: Scan the project's code
+            text: |-
+              Categories: {categories}
+              Only: {paths}
+          released_tools: [scan_pack]
   verification_details:
     database: records
     kind: session
@@ -1609,7 +2488,7 @@ relations:
     completeness: delivery_only
     subject: none
     reader: none
-  decision_details:
+  decision_requests:
     database: records
     kind: coordination
     owner: workers
@@ -1625,7 +2504,158 @@ relations:
       revision_inputs:
         - { store: main, table: worker_decision_log, contract: transactional }
       keys:
-        - { columns: [id], stability: stable, disclosure: retained }
+        - { columns: [request_id], stability: stable, disclosure: retained }
+    write:
+      columns:
+        request_id: host
+        worker_id: host
+        worker: host
+        round: host
+        question: agent
+        options: { authority: agent, shape: json }
+        blocker_class: { authority: agent, values: [decision, checkpoint, sandbox] }
+        artifacts: { authority: agent, shape: json }
+        retry_of: host
+        state: host
+        created_at: host
+        answered_at: host
+      operations:
+        - id: decision_requests.insert
+          owner:
+            - role: worker_leg
+          forms: [insert]
+          settles: invocation_end
+          turn: parks
+          service: github.com/lycaon/lycaon/internal/session/decisions.(*RequestRows).Apply
+          effect: host_state
+          ask: allowed
+          stable_key: [request_id]
+          id_column: request_id
+          permanent_rows: true
+          immutable_rows: true
+          defaults: { blocker_class: decision }
+          facts: []
+          approval:
+            tier: reversible
+            title: Ask the coordinator for a decision
+            text: |-
+              Question: {question}
+              Options: {options}
+          released_tools: [request_decision]
+          released_calls:
+            request_decision: { columns: { artifacts: artifact_ids } }
+  decision_answers:
+    database: records
+    kind: coordination
+    owner: workers
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    subject: none
+    reader: none
+    write:
+      own_rows: true
+      columns:
+        request_id: { authority: agent, references: { relation: decision_requests, column: request_id } }
+        answer: agent
+        relayed_question_id: { authority: agent, references: { relation: user_questions, column: question_id } }
+      operations:
+        - id: decision_answers.insert
+          owner:
+            - role: coordinator_session
+          forms: [insert, insert_select]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/worker.(*DecisionAnswerRows).Apply
+          effect: host_state
+          ask: allowed
+          stable_key: [request_id]
+          permanent_rows: true
+          immutable_rows: true
+          read_back_staged_only: true
+          facts: []
+          approval:
+            tier: reversible
+            title: Answer a worker's question
+            text: |-
+              Answer: {answer}
+          released_tools: [answer_decision]
+          released_calls:
+            answer_decision:
+              expressions:
+                request_id: "(SELECT request_id FROM decision_requests WHERE worker = {worker} AND state = 'waiting')"
+  user_questions:
+    database: records
+    kind: session
+    owner: workflows
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    subject: none
+    reader: none
+    write:
+      own_rows: true
+      columns:
+        question_id: host
+        question: agent
+        options: { authority: agent, shape: json }
+        response_type: agent
+        purpose: agent
+        artifacts: { authority: agent, shape: json }
+        secret: { authority: agent, shape: json }
+        state: host
+        answer: host
+        secret_variable: host
+        created_at: host
+        answered_at: host
+      operations:
+        - id: user_questions.insert
+          owner:
+            - role: coordinator_session
+          forms: [insert]
+          discriminator: { column: response_type, values: [text, single_choice, multi_choice], omitted: true }
+          settles: invocation_end
+          turn: parks
+          service: github.com/lycaon/lycaon/internal/workflow/inputs.(*QuestionRows).Apply
+          effect: host_state
+          ask: allowed
+          stable_key: [question_id]
+          id_column: question_id
+          permanent_rows: true
+          immutable_rows: true
+          facts: [defers_phase_exit]
+          approval:
+            tier: reversible
+            title: Ask you a question
+            text: |-
+              Question: {question}
+              Options: {options}
+          released_tools: [ask_user]
+          released_calls:
+            ask_user: { columns: { question: prompt } }
+        - id: user_questions.insert_secret
+          owner:
+            - role: coordinator_session
+          forms: [insert]
+          discriminator: { column: response_type, values: [secret] }
+          settles: invocation_end
+          turn: parks
+          service: github.com/lycaon/lycaon/internal/workflow/inputs.(*QuestionRows).Apply
+          effect: credential
+          stable_key: [question_id]
+          id_column: question_id
+          permanent_rows: true
+          immutable_rows: true
+          facts: [defers_phase_exit]
+          approval:
+            tier: reversible
+            title: Ask you for a secret
+            text: |-
+              Question: {question}
+              Secret: {secret}
+            if_wrong: You are asked for a secret that is not needed. Nothing is stored until you enter one.
+          released_tools: [ask_user]
   elapsed:
     database: records
     kind: session
@@ -1659,3 +2689,43 @@ relations:
       coalesce: newest
       revision_inputs:
         - { store: clock, contract: clock, generated: true }
+  # A person's watches of the project, and what this chat proposed to them.
+  standing_watches:
+    database: records
+    kind: coordination
+    owner: watches
+    worker_rows: none
+    evidence: { kind: none }
+    untrusted: [name, prompt, conditions]
+    persistable: false
+    completeness: retained_body
+    subject: standing watches
+    reader: none
+    write:
+      outcome_notices:
+        overlaps: "proposed; the person already has {other} on one of these conditions"
+      columns:
+        watch_id: host
+        name: agent
+        prompt: agent
+        conditions: { authority: agent, shape: json }
+        replaces: { authority: agent, references: { relation: standing_watches, column: watch_id } }
+        state: host
+        state_reason: host
+        last_outcome: host
+        created_at: host
+        ended_at: host
+      operations:
+        - id: standing_watches.propose
+          owner:
+            - role: coordinator_session
+          forms: [insert]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/watch.(*ProposalRows).Apply
+          effect: host_state
+          facts: []
+          stable_key: [watch_id]
+          key_at_commit: true
+          permanent_rows: true
+          approval:
+            unjudged: nothing is watched until the person confirms the proposal

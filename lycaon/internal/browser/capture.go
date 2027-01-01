@@ -11,6 +11,7 @@ import (
 
 	"github.com/go-rod/rod"
 	"github.com/go-rod/rod/lib/proto"
+
 	"github.com/lycaon/lycaon/internal/browserengine"
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
@@ -45,8 +46,9 @@ type CaptureRequest struct {
 	AdmitFile AdmitFile
 	// DownloadDir is the user-chosen attachment destination; empty denies downloads.
 	DownloadDir string
-	// RecordDownload sees each saved attachment's path before the file appears there.
-	RecordDownload func(path string)
+	// AdmitDownloads reviews the attachments at their final paths before any
+	// file appears there.
+	AdmitDownloads AdmitDownloads
 }
 
 // CapturePreview binds a one-shot capture drive to the live preview stream.

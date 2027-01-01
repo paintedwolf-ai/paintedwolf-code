@@ -44,6 +44,8 @@ func SecretImpact(screen *SecretScreen) string {
 	case secretmatch.DestinationProcess:
 		return upperFirst(subject) + " is handed to this process. Where that process sends it" +
 			" from there is not observed here."
+	case secretmatch.DestinationComparison:
+		return "The command learns whether " + subject + " equals the text that it compares. The value itself goes nowhere."
 	default:
 		surface := strings.TrimSpace(screen.SurfaceLabel)
 		if surface == "" {

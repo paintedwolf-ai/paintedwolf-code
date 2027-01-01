@@ -104,6 +104,7 @@ func (f Fixture) hostFacts(ctx context.Context, sess *api.Session) (prompts.Host
 	} else if strings.TrimSpace(sess.WorkspacePath) != "" {
 		host.RootCount = 1
 	}
+	host.Profiles = sandbox.ProfilesFor(host.Profiles, host.RootCount > 0)
 	if !sess.IsWorkerChild() {
 		host.SpawnAllowlist = spawn.AmbientAllowedAgents()
 	}

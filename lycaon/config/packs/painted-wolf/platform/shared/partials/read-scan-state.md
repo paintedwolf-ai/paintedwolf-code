@@ -1,0 +1,1 @@
+`SELECT scan_id, scanner, state, coverage_state, findings_stored, created_at FROM scan_runs ORDER BY created_at DESC LIMIT 20`

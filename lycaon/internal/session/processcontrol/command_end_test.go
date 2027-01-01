@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/enumvalues"
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -271,13 +272,33 @@ func TestACommandsEndOutlivesTheWaitThatWasToTakeIt(t *testing.T) {
 
 // Exit code 0 alone does not make a command that was stopped or timed out a success.
 func TestACommandsOutcomeIsItsRecordedEnd(t *testing.T) {
-	for reason, want := range map[bgprocess.TerminationReason]awaitstore.Outcome{
-		bgprocess.TerminationExited:         awaitstore.OutcomeSatisfied,
-		bgprocess.TerminationStoppedByUser:  awaitstore.OutcomeStopped,
-		bgprocess.TerminationStoppedByAgent: awaitstore.OutcomeStopped,
-		bgprocess.TerminationTimedOut:       awaitstore.OutcomeFailed,
-	} {
+	outcomes := map[bgprocess.TerminationReason]awaitstore.Outcome{
+		bgprocess.TerminationExited:          awaitstore.OutcomeSatisfied,
+		bgprocess.TerminationTimedOut:        awaitstore.OutcomeFailed,
+		bgprocess.TerminationStopped:         awaitstore.OutcomeStopped,
+		bgprocess.TerminationStoppedByUser:   awaitstore.OutcomeStopped,
+		bgprocess.TerminationStoppedByAgent:  awaitstore.OutcomeStopped,
+		bgprocess.TerminationRootDetached:    awaitstore.OutcomeStopped,
+		bgprocess.TerminationAppQuit:         awaitstore.OutcomeStopped,
+		bgprocess.TerminationChatDeleted:     awaitstore.OutcomeStopped,
+		bgprocess.TerminationProjectDeleted:  awaitstore.OutcomeStopped,
+		bgprocess.TerminationWorkerCompleted: awaitstore.OutcomeStopped,
+		bgprocess.TerminationWorkerCancelled: awaitstore.OutcomeStopped,
+	}
+	reasons, err := enumvalues.Of[bgprocess.TerminationReason]()
+	testutil.FailErr(t, "list the reasons a command ends", err)
+	for _, reason := range reasons {
 		t.Run(string(reason), func(t *testing.T) {
+			want, decided := outcomes[reason]
+			if !decided {
+				t.Fatalf("nobody decided what %s says about the command", reason)
+			}
+			if !reason.DeliversToSession() {
+				if got := endOutcome(bgprocess.Completion{TerminationReason: reason}); got != want {
+					t.Fatalf("outcome = %s, want %s", got, want)
+				}
+				return
+			}
 			f := newCommandEndFixture(t)
 			f.service.HandleCommandCompletion(t.Context(), bgprocess.Completion{
 				SessionID: "session", Handle: "command-1", Attempt: f.run.Attempt, RunID: "run-1", OriginTool: "command", TerminationReason: reason, FinishedAt: time.Now(),

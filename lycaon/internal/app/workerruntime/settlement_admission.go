@@ -39,7 +39,7 @@ func (r *Runtime) checkSettlementAdmission(ctx context.Context, req worker.Settl
 	if err != nil {
 		return "", err
 	}
-	if err := r.Topology.Coordination.Check(ctx, "settlement", req.ParentSessionID, "", w.AgentType); err != nil {
+	if err := r.Topology.Coordination.Check(ctx, req.ParentSessionID, "", w.AgentType); err != nil {
 		if reject := toolrejection.AsToolReject(err); reject != nil && reject.Code == policycode.CoordinationRecordsProfileRequired {
 			return wire.WorkerRoundNextRefusedCoordinationProfileRequired, nil
 		}

@@ -26,6 +26,7 @@ import (
 // command, with three, with all, and with operations that report a failure after
 // their change is made. Operations that are refused change nothing.
 func TestEveryFileHasTheOriginsOfItsContent(t *testing.T) {
+	t.Parallel()
 	const length = 12
 	ways := []struct {
 		name     string

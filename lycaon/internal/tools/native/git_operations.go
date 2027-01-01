@@ -49,19 +49,19 @@ func (m GitMutations) Operate(ctx context.Context, tc tools.ToolContext, req git
 			return git.OperationResult{}, err
 		}
 	}
-	review := gitReview{tc: tc, boundary: m.Boundary, tool: tool}
-	req.Review = review.review
-	ctx, historyErr := tools.GitHistoryContext(ctx, tc, cwd)
-	if historyErr != nil {
-		return git.OperationResult{}, historyErr
-	}
 	target := root.Abs
 	if tc.Identity.WorkerJobID != "" {
 		target = cwd
 	}
+	review := gitReview{tc: tc, boundary: m.Boundary, tool: tool, root: target, keeps: req.Kind == "stash"}
+	req.Review, req.Approved, req.ReviewSaved = review.review, review.approved, review.checkDiscarded
+	ctx, historyErr := tools.GitHistoryContext(ctx, tc, cwd)
+	if historyErr != nil {
+		return git.OperationResult{}, historyErr
+	}
 	req.BeforeWorktree = m.BeforeWorktree
 	result, err = m.Git.Operate(ctx, target, req)
-	review.keepReservations(result)
+	review.settle(ctx, result)
 	if err != nil && !result.Attempted {
 		return result, preconditionReject(err, tool)
 	}

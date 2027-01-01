@@ -478,6 +478,8 @@ func (r *NativeEngineRuntime) Execute(ctx context.Context, inv Invocation) (*Exe
 		EngineTag:    r.identity.EngineTag,
 		OutsidePaths: outsideRecorder.Summary(),
 		GuestStderr:  stderrCapture.String(),
+		StdoutCut:    sealedStdout.DroppedBytes() > 0,
+		StderrCut:    sealedStderr.DroppedBytes() > 0,
 		Usage: ResourceUsage{
 			GuestWork:       meter.GuestWork(),
 			HostWork:        meter.HostWork(),

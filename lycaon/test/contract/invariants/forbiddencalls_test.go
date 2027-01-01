@@ -1,12 +1,13 @@
 package invariants_test
 
 import (
-	"github.com/lycaon/lycaon/test/contract/invariants/invariantstest"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/test/contract/invariants/invariantstest"
 
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/invariants"
@@ -148,6 +149,28 @@ func TestProcessLaunchRejectsPreparedStartBypasses(t *testing.T) {
 			"\tprocess.StartPrepared(nil, cmd)\n}\n",
 	}
 	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), invariantstest.Bare(invariantstest.Rule(t, forbiddencalls.Family, "process-launches-use-the-typed-door"))), invariantstest.Violates, 4)
+}
+
+// Only a package that starts a prepared service is held to its typed wait.
+func TestPreparedServicesEndAtTheTypedDoor(t *testing.T) {
+	t.Parallel()
+	const door = "package exec\n\nimport \"os/exec\"\n\nfunc StartPrepared(*exec.Cmd) {}\nfunc StartPreparedWith(*exec.Cmd) {}\nfunc WaitPrepared(*exec.Cmd) {}\n"
+	const head = "package fixture\n\nimport (\n\t\"os/exec\"\n\n\tprocess \"github.com/lycaon/lycaon/internal/exec\"\n)\n\nvar _ = process.WaitPrepared\n\n"
+	for name, tc := range map[string]struct {
+		body string
+		want invariantstest.Outcome
+		hits int
+	}{
+		"typed wait":                    {"func serve(cmd *exec.Cmd) { process.StartPrepared(cmd); process.WaitPrepared(cmd) }\n", invariantstest.Passes, 0},
+		"native wait":                   {"func serve(cmd *exec.Cmd) { process.StartPrepared(cmd); _ = cmd.Wait() }\n", invariantstest.Violates, 1},
+		"native wait in another method": {"type service struct{ cmd *exec.Cmd }\n\nfunc (s service) start() { process.StartPreparedWith(s.cmd) }\n\nfunc (s service) reap() { _ = s.cmd.Wait() }\n", invariantstest.Violates, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			files := map[string]string{"lycaon/internal/exec/exec.go": door, "lycaon/internal/fixture/serve.go": head + tc.body}
+			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), invariantstest.Rule(t, forbiddencalls.Family, "prepared-services-end-at-the-typed-door")), tc.want, tc.hits)
+		})
+	}
 }
 
 // A zero options value returned beside a non-nil error is not a launch
@@ -697,7 +720,7 @@ func TestACommandNamesTheFolderItWorksIn(t *testing.T) {
 	} {
 		t.Run(literal, func(t *testing.T) {
 			t.Parallel()
-			pkg := literal[:strings.Index(literal, ".")]
+			pkg, _, _ := strings.Cut(literal, ".")
 			result := invariants.Evaluate(invariantstest.Fixture(t, map[string]string{
 				"lycaon/internal/hostcmd/runner.go":        "package hostcmd\n\ntype Request struct {\n\tProjectDir string\n\tRootID string\n}\n",
 				"lycaon/internal/bgprocess/program_job.go": "package bgprocess\n\ntype Folder struct{}\n\ntype ProgramJobSpec struct {\n\tSessionID string\n\tFolder Folder\n}\n",

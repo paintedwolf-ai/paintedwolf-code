@@ -72,22 +72,17 @@ func StoreDeps(st *store.Repositories) PromptLoopDeps {
 			CountDraftVersions:          st.Transcript.CountDraftVersions,
 			SettledModelOutputIteration: st.Turns.SettledModelOutputIteration,
 		},
-		Tools: ToolsDeps{PolicyCode: stockPolicyCode},
+		Tools: ToolsDeps{PolicyCode: stockPolicyCode, SealWorkerReport: st.Deliveries.Seal},
 	}
 }
 
-func taskCallArgs(agentType, goal string) map[string]any {
-	return map[string]any{
-		"agent_type": agentType,
-		"brief":      map[string]any{"goal": goal, "done_when": []any{"Return grounded results."}},
-	}
+// startWorkerArgs are the arguments of a command that starts a worker by a row.
+func startWorkerArgs(agentType, goal string) map[string]any {
+	return map[string]any{"command": "sqlite3 \"$db/records.db\" \"INSERT INTO workers (agent_type, goal) VALUES ('" + agentType + "', '" + goal + "')\""}
 }
 
-func taskArgsWithScope(goal, path string) map[string]any {
-	args := taskCallArgs("implementer", goal)
-	args["scope"] = map[string]any{"paths": []any{path}}
-	return args
-}
+// startsWorker records what the start of a worker by a row leaves on its call.
+func startsWorker(ctx tools.ToolContext) { ctx.Effects.Out.RecordOperation("workers.insert") }
 
 // emptyEvidenceLedger satisfies closeout grounding in unit tests when no ledger is wired.
 type emptyEvidenceLedger struct{}

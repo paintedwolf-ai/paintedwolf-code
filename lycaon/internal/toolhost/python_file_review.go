@@ -10,13 +10,13 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native"
 )
 
-func pythonSettlement(tc tools.ToolContext, door *native.PythonMutationDoor, editor *editorDocumentsBridge) portablepython.SettlementOptions {
+func pythonSettlement(tc tools.ToolContext, door *native.PythonMutationDoor, editor *editorDocumentsBridge, protected *pythonProtectedPaths) portablepython.SettlementOptions {
 	return portablepython.SettlementOptions{
 		ProjectID: tc.Identity.ProjectID,
 		Call: portablepython.SettlementCall{
 			ToolCallID: tc.Identity.ToolCallID, MessageID: tc.Identity.MessageID, Profile: tc.ProfileID(), Turn: tc.Identity.UserTurn,
 		},
-		ReviewFiles: reviewPythonFiles(tc, door, editor),
+		ReviewFiles: reviewPythonFiles(tc, door, editor, protected),
 	}
 }
 
@@ -27,7 +27,7 @@ func editsDocument(change pythondocuments.StagedFileMutation) bool {
 // reviewPythonFiles reviews all file changes of a program in one request. It
 // marks a change whose loss can only be accepted by a person: when the review
 // passes, that person has.
-func reviewPythonFiles(tc tools.ToolContext, door *native.PythonMutationDoor, editor *editorDocumentsBridge) func(context.Context, []pythondocuments.StagedFileMutation) (portablepython.FileReview, error) {
+func reviewPythonFiles(tc tools.ToolContext, door *native.PythonMutationDoor, editor *editorDocumentsBridge, protected *pythonProtectedPaths) func(context.Context, []pythondocuments.StagedFileMutation) (portablepython.FileReview, error) {
 	return func(ctx context.Context, changes []pythondocuments.StagedFileMutation) (portablepython.FileReview, error) {
 		var all []tools.FileChange
 		for i := range changes {
@@ -50,7 +50,13 @@ func reviewPythonFiles(tc tools.ToolContext, door *native.PythonMutationDoor, ed
 			all = append(all, described...)
 		}
 		return portablepython.FileReview{Admit: func(ctx context.Context) error {
-			return tc.ReviewFileChanges(ctx, all...)
+			if err := tc.ReviewFileChanges(ctx, all...); err != nil {
+				return err
+			}
+			for _, change := range all {
+				protected.review(change.Path, change.FromPath)
+			}
+			return nil
 		}}, nil
 	}
 }

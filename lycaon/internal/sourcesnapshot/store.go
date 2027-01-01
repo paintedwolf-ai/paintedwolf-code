@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/sharedcall"
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/sourceobservation"
 	"github.com/lycaon/lycaon/internal/sourcescope"
@@ -27,15 +28,6 @@ const (
 	// maxStalledPasses detects a moving tree.
 	maxStalledPasses = 2
 )
-
-type buildJob struct {
-	done        chan struct{}
-	reading     bool
-	snapshot    Snapshot
-	coveredUpTo uint64
-	exact       bool
-	err         error
-}
 
 // Store publishes and reads immutable manifests. It copies no source bytes:
 // an entry names its content, and Bytes finds them in the retained revision
@@ -53,10 +45,16 @@ type Store struct {
 	onCapture func(abs string)
 	// onSurvey reports roots walked in full.
 	onSurvey func(root string)
+	// onFolder reports folders a survey is done with.
+	onFolder func(rel string)
 	watcher  *sourceWatcher
 
-	mu   sync.Mutex
-	jobs map[string]*buildJob
+	// takeProof begins the proof that one survey of a root may complete.
+	takeProof func(root string) *treeProof
+
+	mu sync.Mutex
+	// next holds, for each kind of read, the capture that has not begun to read.
+	next map[string]*sharedcall.Call[Snapshot]
 
 	// pins keep manifests and chunks in use safe from the sweep.
 	pins        *pinSet
@@ -83,7 +81,7 @@ func New(sqlDB db.Handle, blobs *sourceblob.Store, observationPath string, broke
 	watcher := processWatcher()
 	s := &Store{
 		db: sqlDB, queries: db.New(sqlDB), blobs: blobs, gitObject: gitBlob, observations: sourceobservation.New(observationPath), broker: broker,
-		jobs:   make(map[string]*buildJob),
+		next: make(map[string]*sharedcall.Call[Snapshot]), takeProof: takeTreeProof,
 		scopes: defaultScopes(), watcher: watcher, deltas: newDeltaTracker(watcher), pins: newPinSet(),
 	}
 	s.deltas.admit = func(ctx context.Context, root string) func(string) bool {
@@ -192,7 +190,9 @@ func normalizeRoots(roots []Root) []Root {
 	return out
 }
 
-// Ensure publishes the admitted files for one root set.
+// Ensure publishes the admitted files for one root set as they are at some moment
+// after the call. A caller joins the next capture that has not begun to read, so
+// callers who wait for one that did share the one after it.
 func (s *Store) Ensure(ctx context.Context, req Request) (Snapshot, error) {
 	if s == nil {
 		return Snapshot{}, errors.New("source snapshot store is not configured")
@@ -201,58 +201,39 @@ func (s *Store) Ensure(ctx context.Context, req Request) (Snapshot, error) {
 	if len(req.Roots) == 0 {
 		return Snapshot{}, errors.New("source snapshot request is incomplete")
 	}
-	req.Verify = req.Verify.Normalized()
-
-admit:
 	if err := ctx.Err(); err != nil {
 		return Snapshot{}, err
 	}
-	scopeKey := requestScopeKey(ctx, s, req)
-	key := rootsKey(req.Roots) + "\x00" + string(req.Verify) + "\x00" + scopeKey
+	req = req.asRead(s.watcher)
+	key := rootsKey(req.Roots) + "\x00" + string(req.Verify) + "\x00" + requestScopeKey(ctx, s, req)
 	if req.Unwatched {
 		key += "\x00unwatched"
 	}
-	if req.Settle {
-		key += "\x00settle"
-	}
 	s.mu.Lock()
-	if existing := s.jobs[key]; existing != nil {
-		alreadyReading := existing.reading
-		s.mu.Unlock()
-		select {
-		case <-ctx.Done():
-			return Snapshot{}, ctx.Err()
-		case <-existing.done:
-			if errors.Is(existing.err, context.Canceled) || errors.Is(existing.err, context.DeadlineExceeded) {
-				goto admit
-			}
-			if existing.err != nil {
-				return existing.snapshot, existing.err
-			}
-			if alreadyReading && (!existing.exact || req.Verify.checksContent() || req.Settle) {
-				goto admit
-			}
-			if !jobResultFresh(ctx, s, req, scopeKey, existing) {
-				goto admit
-			}
-			return existing.snapshot, nil
-		}
+	next := s.next[key]
+	if next == nil || !next.Join() {
+		next = s.startCaptureLocked(ctx, key, req)
 	}
-	job := &buildJob{done: make(chan struct{})}
-	s.jobs[key] = job
 	s.mu.Unlock()
-	defer func() {
+	return next.Wait(ctx)
+}
+
+// startCaptureLocked starts a capture that others may join until it reads.
+func (s *Store) startCaptureLocked(ctx context.Context, key string, req Request) *sharedcall.Call[Snapshot] {
+	var capture *sharedcall.Call[Snapshot]
+	closeJoining := func() {
 		s.mu.Lock()
-		delete(s.jobs, key)
-		close(job.done)
+		if s.next[key] == capture {
+			delete(s.next, key)
+		}
 		s.mu.Unlock()
-	}()
-	job.snapshot, job.coveredUpTo, job.exact, job.err = s.converge(ctx, req, func() {
-		s.mu.Lock()
-		job.reading = true
-		s.mu.Unlock()
+	}
+	capture = sharedcall.Start(ctx, func(ctx context.Context) (Snapshot, error) {
+		defer closeJoining()
+		return s.converge(ctx, req, closeJoining)
 	})
-	return job.snapshot, job.err
+	s.next[key] = capture
+	return capture
 }
 
 func requestScopeKey(ctx context.Context, s *Store, req Request) string {
@@ -262,24 +243,6 @@ func requestScopeKey(ctx context.Context, s *Store, req Request) string {
 	}
 	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
 	return hex.EncodeToString(sum[:16])
-}
-
-func jobResultFresh(ctx context.Context, s *Store, req Request, expectedScopeKey string, finished *buildJob) bool {
-	if requestScopeKey(ctx, s, req) != expectedScopeKey {
-		return false
-	}
-	if req.Unwatched {
-		return true
-	}
-	for _, root := range req.Roots {
-		if finished.exact && !s.watcher.complete(root.Path) {
-			return false
-		}
-		if s.deltas.moved(root.Path, deltaPlan{upTo: finished.coveredUpTo}) {
-			return false
-		}
-	}
-	return true
 }
 
 // EnsurePath publishes one path-scoped snapshot for security scanning.

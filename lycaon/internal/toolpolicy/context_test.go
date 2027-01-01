@@ -60,7 +60,7 @@ func TestBuildEvalContextWiresActiveRunStatus(t *testing.T) {
 	view := &recordingWorkflowView{activeRun: run}
 	deps := EngineDeps{Workflows: view.snapshot}
 	sess := &api.Session{ID: "s1", Posture: api.SessionPostureSpec}
-	eval, err := BuildEvalContext(context.Background(), deps, sess, "workflow_advance", nil)
+	eval, err := BuildEvalContext(context.Background(), deps, sess, "phase_exits.insert", nil)
 	if err != nil {
 		t.Fatalf("build evaluation context: %v", err)
 	}
@@ -150,42 +150,5 @@ func TestPlanProgressFollowsTheWorkflowDeclaration(t *testing.T) {
 				t.Fatalf("%s with %d declared milestones: next action = %q want %q", name, len(declared), eval.PlanProgress.NextAction, want)
 			}
 		}
-	}
-}
-
-// TestBuildEvalContextEmptyAttachedRosterIsNotDeclaredFallback: an attached-but-empty
-// turn roster means "no agents dispatchable" and must never fall back to the broader
-// declared workflow allowlist (the repoKnownEmpty fail-open).
-func TestBuildEvalContextEmptyAttachedRosterIsNotDeclaredFallback(t *testing.T) {
-	view := &recordingWorkflowView{}
-	deps := EngineDeps{Workflows: view.snapshot}
-	sess := &api.Session{ID: "s1", Posture: api.SessionPostureBuild}
-
-	ctx := WithTaskSpawnAllowlist(context.Background(), []string{})
-	eval, err := BuildEvalContext(ctx, deps, sess, "task", map[string]any{"agent_type": "implementer"})
-	if err != nil {
-		t.Fatalf("build evaluation context: %v", err)
-	}
-	if eval.AllowedAgents == nil {
-		t.Fatal("attached empty roster must stay non-nil (no agents dispatchable)")
-	}
-	if len(eval.AllowedAgents) != 0 {
-		t.Fatalf("allowed agents = %v, want empty", eval.AllowedAgents)
-	}
-}
-
-// TestTaskSpawnAllowlistContextEmptyAttaches pins the nil-vs-empty contract of the ctx
-// carrier itself.
-func TestTaskSpawnAllowlistContextEmptyAttaches(t *testing.T) {
-	if _, ok := TaskSpawnAllowlistFromContext(context.Background()); ok {
-		t.Fatal("no attach must read as absent")
-	}
-	ctx := WithTaskSpawnAllowlist(context.Background(), nil)
-	agents, ok := TaskSpawnAllowlistFromContext(ctx)
-	if !ok {
-		t.Fatal("an attached roster must read as present even when empty")
-	}
-	if agents == nil || len(agents) != 0 {
-		t.Fatalf("agents = %#v, want empty non-nil", agents)
 	}
 }

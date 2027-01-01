@@ -365,7 +365,7 @@ func TestReadersOfOneParentAgree(t *testing.T) {
 	}
 
 	// A parked round takes no slot, and the workers are not idle.
-	gc := &oar.GuardContext{Invocation: oar.InvocationFacts{Tool: "task"}}
+	gc := &oar.GuardContext{Invocation: oar.InvocationFacts{Tool: "workers.insert"}}
 	sess := &api.Session{ID: f.parentID, ProjectID: f.projectID, WorkspacePath: f.workspaceDir, AgentType: "coordinator"}
 	err = workeradmission.ObserveTaskDispatch(
 		t.Context(),

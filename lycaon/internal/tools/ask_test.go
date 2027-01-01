@@ -39,7 +39,7 @@ func TestAskCatalogHasOnlyReadAndReviewedCoordinationTools(t *testing.T) {
 			t.Errorf("%s has a protected effect in Ask", row.Tool)
 		}
 	}
-	for _, allowed := range []string{"command", "python", "command_output", "recall"} {
+	for _, allowed := range []string{"command", "python"} {
 		if !tools.AllowedInAsk(tools.ToolMeta{Name: allowed}) {
 			t.Errorf("AllowedInAsk(%q) = false, want true", allowed)
 		}
@@ -54,20 +54,20 @@ func TestAskCatalogHasOnlyReadAndReviewedCoordinationTools(t *testing.T) {
 func TestAskRegistryStopsProtectedToolsBeforeHandler(t *testing.T) {
 	registry := tools.NewDefaultRegistry()
 	var calls []string
-	for _, name := range []string{"secret_generate", "promote_overlay", "restore_version", "command", "python", "command_output", "recall"} {
+	for _, name := range []string{"secret_generate", "restore_version", "command", "python"} {
 		testutil.FailErr(t, "register "+name, registry.Register(name, func(context.Context, map[string]any, tools.ToolContext) (string, error) {
 			calls = append(calls, name)
 			return "", nil
 		}))
 	}
 	tc := tools.ToolContext{Source: tools.InvocationSource{AskMode: true}}
-	for _, name := range []string{"secret_generate", "promote_overlay", "restore_version"} {
+	for _, name := range []string{"secret_generate", "restore_version"} {
 		_, err := registry.Run(t.Context(), name, nil, tc)
 		if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.SessionAskModeActive {
 			t.Errorf("%s reject = %v", name, err)
 		}
 	}
-	wantAllowed := []string{"command", "python", "command_output", "recall"}
+	wantAllowed := []string{"command", "python"}
 	for _, name := range wantAllowed {
 		_, err := registry.Run(t.Context(), name, nil, tc)
 		testutil.FailErr(t, name, err)

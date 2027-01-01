@@ -9,6 +9,7 @@ import (
 )
 
 func (a *OverlayAdapter) Rename(ctx context.Context, oldPath, newPath string) pythonruntime.Errno {
+	ctx = withPathUse(ctx, PathReplace)
 	oldTarget, errno := a.mounts.resolvePath(oldPath)
 	if errno != pythonruntime.ErrnoSuccess {
 		return errno
@@ -303,6 +304,7 @@ func renameWorkspaceLocked(a *OverlayAdapter, ctx context.Context, parentOpID st
 
 	oldNode.mu.Lock()
 	oldNode.target = newTarget
+	oldNode.named = true
 	if parentOpID != "" {
 		oldNode.parentOpID = parentOpID
 	}

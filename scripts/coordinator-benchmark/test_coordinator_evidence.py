@@ -150,23 +150,19 @@ class CoordinatorProtocolControls(EvidenceCase):
                 self.insert(grounding_json=json.dumps(value),**extra)
                 self.assertEqual(closeout_checks(self.root,self.case,['report.py'])[0]['passed'],mutation=='none')
 
-    def test_progress_requires_post_entry_committed_update_and_exact_item_states(self):
+    def test_progress_requires_a_completion_after_entry_and_exact_item_states(self):
         expected={'Apply labels':'done','Export report':'na'}
-        invocation={'outcome':'completed','invocation':{'tool':'update_progress','invoked':True}}
-        for mutation in ('none','delete','rename','annotate','false-done','pending','duplicate','preparation-only','uncommitted','prose-only'):
+        for mutation in ('none','delete','rename','annotate','false-done','pending','duplicate','preparation-only','prose-only'):
             with self.subTest(mutation=mutation):
                 self.session['messages'].clear()
                 steps=[{'label':label,'state':state} for label,state in expected.items()]
                 seq=5 if mutation=='preparation-only' else 20
-                result=json.loads(json.dumps(invocation))
                 if mutation=='delete': steps.pop()
                 if mutation=='rename': steps[1]['label']='Another task'
                 if mutation=='annotate': steps[1]['label']='Export report — worker failed'
                 if mutation=='false-done': steps[1]['state']='done'
                 if mutation=='pending': steps[1]['state']='pending'
                 if mutation=='duplicate': steps.append(steps[0])
-                if mutation=='uncommitted': result['invocation']['invoked']=False
-                self.insert(role='tool',origin='tool',seq=seq,tool_result_json=json.dumps(result))
                 self.insert(origin='model' if mutation=='prose-only' else 'host',seq=seq+1,
                             kind='progress_complete',progress_complete_json=json.dumps({'steps':steps}))
                 self.assertEqual(progress_checks(self.root,self.case,expected)[0]['passed'],mutation=='none')

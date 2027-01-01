@@ -125,9 +125,6 @@ func (b *rootBinder) fileRows(ctx context.Context, req recordrelations.Request, 
 	for _, fileID := range order {
 		agg := byFile[fileID]
 		recordedPaths[agg.path] = true
-		if agg.newest.FromPath != "" {
-			recordedPaths[agg.newest.FromPath] = true
-		}
 		if pathFilter != "" && agg.path != pathFilter {
 			continue
 		}
@@ -147,9 +144,9 @@ func (b *rootBinder) fileRows(ctx context.Context, req recordrelations.Request, 
 		*rowWindows = append(*rowWindows, agg.windowIDs)
 	}
 
-	comparedTree := b.cfg.WorkspaceKind == api.SourceWorkspaceKindWorker && b.cfg.History.Tree != nil
+	comparedTree := b.comparesTree()
 	if comparedTree {
-		unrecRows, hiddenRows, err := b.workerUnrecordedFileRows(ctx, pathFilter, recordedPaths, readable)
+		unrecRows, hiddenRows, err := b.workerUnrecordedFileRows(ctx, pathFilter, effects, recordedPaths, readable)
 		if err != nil {
 			treeGaps, err := treeGap(ctx, err, b.label())
 			if err != nil {
@@ -176,6 +173,12 @@ func (b *rootBinder) fileRows(ctx context.Context, req recordrelations.Request, 
 // false when the session changed more than one read may hold.
 func (b *rootBinder) effectsAfter(ctx context.Context, floor int64) ([]sourceledger.Effect, bool, error) {
 	branches := map[string]sourcebranch.ID{b.cfg.Root.ID: b.cfg.Branch}
+	if b.comparesTree() {
+		// A file that left this root is recorded where it arrived.
+		for _, root := range b.cfg.AllRoots {
+			branches[root.ID] = b.cfg.Branch
+		}
+	}
 	var out []sourceledger.Effect
 	for through := int64(0); len(out) < sourceFilesEffectCap; through = out[len(out)-1].Ordinal - 1 {
 		page, err := b.cfg.History.Files.EffectsBetweenOnBranch(ctx, b.cfg.ProjectID, branches, floor, through, sourceFilesPage)
@@ -244,19 +247,25 @@ func (b *rootBinder) buildSourceFileRow(
 	}, nil
 }
 
+// workerUnrecordedFileRows lists what the worker's folder changed without a
+// record.
 func (b *rootBinder) workerUnrecordedFileRows(
 	ctx context.Context,
 	pathFilter string,
+	effects []sourceledger.Effect,
 	recordedPaths map[string]bool,
 	readable func(string) bool,
 ) (rows []recordrelations.SourceFilesRow, hidden bool, err error) {
-	budget := b.cfg.TreeBudget
-	if budget == 0 {
-		budget = sourceledger.WindowSettleBudget
-	}
-	tctx, cancel := context.WithTimeout(ctx, budget)
+	compare, cancel := b.treeContext(ctx)
 	defer cancel()
-	changes, err := b.cfg.History.Tree.TreeChanges(tctx, b.cfg.WorkerTree)
+	changes, err := awaitTree(compare, func(ctx context.Context) ([]workspacebaseline.Change, error) {
+		return b.cfg.History.Tree.TreeChanges(ctx, b.cfg.WorkerTree)
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	recorded := b.recordedKeys(effects)
+	covered, err := b.coveredByMoves(compare, effects, changes, recorded)
 	if err != nil {
 		return nil, false, err
 	}
@@ -266,7 +275,7 @@ func (b *rootBinder) workerUnrecordedFileRows(
 		if rootID != b.cfg.Root.ID {
 			continue
 		}
-		if recordedPaths[rel] {
+		if recordedPaths[rel] || recorded[ch.Path] || covered[ch.Path] {
 			continue
 		}
 		if pathFilter != "" && rel != pathFilter {

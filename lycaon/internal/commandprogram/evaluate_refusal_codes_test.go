@@ -17,13 +17,11 @@ import (
 func TestEvaluateRefusalsCarryTheirCode(t *testing.T) {
 	oversized := "echo " + strings.Repeat("a", int(commandsurface.SyntaxUnitByteLimit(true))) + "\n"
 	secret := func(f *evalFixture) {
+		f.ports.SecretMarks = NewSecretMarks()
 		f.ports.SecretBindings = map[string]string{"TOKEN": secretmatch.ReferenceToken("01234567-89ab-cdef-0123-456789abcdef")}
 	}
 	storeDown := func(f *evalFixture) {
 		f.ports.SecretBindingLoader = func() (map[string]string, error) { return nil, errors.New("secret store unavailable") }
-	}
-	unresolvable := func(f *evalFixture) {
-		f.ports.DocumentUnresolvable = func(text string) bool { return strings.Contains(text, "managed-reference") }
 	}
 	noPublication := func(f *evalFixture) { f.log.bindings.Publication = nil }
 	credentialSlot := func(f *evalFixture) {
@@ -41,9 +39,8 @@ func TestEvaluateRefusalsCarryTheirCode(t *testing.T) {
 		{"sourced unit beyond its byte bound", "source -- ./big.sh", nil, policycode.CommandLimitExceeded},
 		{"eval body needing an absent publication", "eval 'echo b > out'", noPublication, policycode.CommandSyntaxUnsupported},
 		{"sourced body needing an absent publication", "source -- ./write.sh", noPublication, policycode.CommandSyntaxUnsupported},
-		{"reference in a here-string", "cat <<< managed-reference", unresolvable, policycode.SecretReferenceOutsideSink},
-		{"reference in a redirect target", "echo a > managed-reference", unresolvable, policycode.SecretReferenceOutsideSink},
-		{"reference read from a here-string", "read x <<< managed-reference", unresolvable, policycode.SecretValueOpaque},
+		{"reference in a redirect target", "echo a > $TOKEN", secret, policycode.SecretReferenceOutsideSink},
+		{"secret read into parts", `read -r a b <<< "$TOKEN"`, secret, policycode.SecretValueOpaque},
 		{"secret in arithmetic", "echo $((TOKEN + 1))", secret, policycode.SecretValueOpaque},
 		{"secret as a subscript", "a=(x y); echo ${a[TOKEN]}", secret, policycode.SecretValueOpaque},
 		{"secret as an assignment subscript", "a[TOKEN]=x", secret, policycode.SecretValueOpaque},

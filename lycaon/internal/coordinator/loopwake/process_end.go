@@ -42,7 +42,7 @@ func (l *WaitSubscriptions) endProcessWait(ctx context.Context, lease awaitstore
 	}
 	won, err := l.endFor(ctx, lease, winner)
 	if won {
-		l.resumeResolvedLease(ctx, lease, winner)
+		l.resumeResolvedLease(ctx, lease, winner, nil)
 	}
 	return won, err
 }
@@ -68,7 +68,7 @@ func (l *WaitSubscriptions) recoverProcessWait(ctx context.Context, lease awaits
 	}
 	ending.settled = func(ctx context.Context, answer waitAnswer) {
 		if answer.won && ending.status == "resolved" {
-			l.resumeResolvedLease(ctx, answer.lease, ending.winner)
+			l.resumeResolvedLease(ctx, answer.lease, ending.winner, nil)
 		}
 	}
 	l.end(ctx, ending)

@@ -3,6 +3,7 @@ package promptrender
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -108,7 +109,7 @@ func renderCoordinatorEditGrants(ctx context.Context, s *Stock, sum *CartesianSu
 					return err
 				}
 				for held := range 1 << len(tools) {
-					offered := []string{"recall"}
+					offered := []string{"skills_read"}
 					for i, name := range tools {
 						if held&(1<<i) != 0 {
 							offered = append(offered, name)
@@ -264,6 +265,23 @@ func sweepUnmatchedEdits(ctx context.Context, harness *oarproducers.Harness, cel
 			data["path"], data["total_lines"] = "src/main.go", 12
 			obs := harness.ObserveRejectedTool(ctx, cell, "command", map[string]any{"command": "sed -i s/old/new/ src/main.go"}, &toolrejection.ToolReject{Code: policycode.EditOldStringNotFound, Data: data})
 			check(fmt.Sprintf("oar/%s:%s (%s)", policycode.EditOldStringNotFound, state.Name, cell.Label), cell, obs, data)
+		}
+	}
+	return nil
+}
+
+// sweepUnreadChanges crosses the states of a command that is stopped before it
+// takes an unread change away.
+func sweepUnreadChanges(ctx context.Context, harness *oarproducers.Harness, cells []oarproducers.AuthCell, check refusalCheck) error {
+	surfaces := writerCells(cells, "command")
+	if len(surfaces) == 0 {
+		return fmt.Errorf("no surface offers command to take a change away")
+	}
+	for _, cell := range surfaces {
+		for _, state := range oarproducers.UnreadChangeStops {
+			obs := harness.ObserveRejectedTool(ctx, cell, "command", map[string]any{"command": "cp src/new.go src/main.go"},
+				&toolrejection.ToolReject{Code: policycode.FileChangeNotRead, Data: maps.Clone(state.Facts)})
+			check(fmt.Sprintf("oar/%s:%s (%s)", policycode.FileChangeNotRead, state.Name, cell.Label), cell, obs, state.Facts)
 		}
 	}
 	return nil

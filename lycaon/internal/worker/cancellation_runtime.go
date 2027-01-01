@@ -140,10 +140,7 @@ func (b *BranchService) retainUnpublishedEnd(ctx context.Context, task *api.Work
 		return nil
 	}
 	if retained != nil {
-		kept.recoveryFolder = retained.QuarantineDir
-		if kept.changes.Err == nil {
-			applyRecoveryRecord(kept, retained)
-		}
+		kept.recovered(workspace.RecoveredFiles(*retained))
 		return nil
 	}
 	if kept.unsaved == nil || kept.recoveryFolder != "" {
@@ -157,7 +154,7 @@ func (b *BranchService) retainUnpublishedEnd(ctx context.Context, task *api.Work
 	if alreadySettled {
 		// Settling a mounted view moved there what no checkpoint holds.
 		if saved := b.workerFiles(task); saved.Place == workspace.FilesRecovered {
-			kept.recovered(saved.Folder, saved.Paths)
+			kept.recovered(saved)
 		}
 		return nil
 	}
@@ -166,7 +163,7 @@ func (b *BranchService) retainUnpublishedEnd(ctx context.Context, task *api.Work
 		return err
 	}
 	if rec != nil {
-		applyRecoveryRecord(kept, rec)
+		kept.recovered(workspace.RecoveredFiles(*rec))
 	}
 	return nil
 }
@@ -204,13 +201,8 @@ func (b *BranchService) settleFailedMountedRuntime(ctx context.Context, task *ap
 			if result.ChangeReport == nil {
 				result.ChangeReport = &api.WorkerChangeReport{}
 			}
-			result.ChangeReport.ChangesInRecoveryFolder = true
+			addRecovered(result.ChangeReport, saved)
 			renameUnsaved(b.store.failureCatalog, result, saved)
-			for _, p := range saved.Paths {
-				if p != "" && !slices.Contains(result.ChangeReport.ChangedPaths, p) {
-					result.ChangeReport.ChangedPaths = append(result.ChangeReport.ChangedPaths, p)
-				}
-			}
 			return true
 		})
 		if err != nil || !amended {
@@ -220,22 +212,31 @@ func (b *BranchService) settleFailedMountedRuntime(ctx context.Context, task *ap
 	})
 }
 
-func applyRecoveryRecord(kept *keptChanges, rec *recovery.InterruptedWorkingRecord) {
-	paths := make([]string, 0, len(rec.AffectedPaths))
-	for _, p := range rec.AffectedPaths {
-		paths = append(paths, p.Rel)
-	}
-	kept.recovered(rec.QuarantineDir, paths)
+// recovered records that the recovery folder holds the round's changes. It adds what is known to have
+// changed, and never settles a survey that failed.
+func (k *keptChanges) recovered(saved workspace.WorkerFiles) {
+	k.recoveryFolder = saved.Folder
+	k.changes.observed = true
+	k.changes.partial = k.changes.partial || saved.Partial
+	k.changes.Paths = addPaths(k.changes.Paths, saved.Paths)
 }
 
-// recovered records that folder, in the recovery folder, holds the round's changes.
-func (k *keptChanges) recovered(folder string, paths []string) {
-	k.recoveryFolder = folder
-	for _, path := range paths {
-		if path != "" && !slices.Contains(k.changes.Paths, path) {
-			k.changes.Paths = append(k.changes.Paths, path)
+// addRecovered does to a stored report what recovered does before one is stored.
+func addRecovered(report *api.WorkerChangeReport, saved workspace.WorkerFiles) {
+	report.ChangesInRecoveryFolder = true
+	report.ChangedPaths = addPaths(report.ChangedPaths, saved.Paths)
+	if saved.Partial {
+		markUnread(report)
+	}
+}
+
+func addPaths(paths, more []string) []string {
+	for _, path := range more {
+		if path != "" && !slices.Contains(paths, path) {
+			paths = append(paths, path)
 		}
 	}
+	return paths
 }
 
 // workerFiles says where the files of the task's round are now. Whatever names their place asks it.

@@ -305,7 +305,7 @@ func (f *uncheckedFolder) read(reader, key string) []RecordedMatch {
 		testutil.FailErr(f.T, "collect", err)
 		return batch.Matches
 	}
-	selected, err := f.store.SelectOrPark(f.Context(), SelectRequest{
+	selected, err := SelectOrPark(f.Context(), f.T, f.store, SelectRequest{
 		Owner: f.owner, Handles: []string{f.watch.Handle}, AllowPark: true,
 		ParkLease: awaitstore.Lease{SessionID: f.owner.SessionID, ProjectID: f.owner.ProjectID, ToolCallID: key},
 	})

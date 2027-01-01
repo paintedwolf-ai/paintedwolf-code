@@ -165,6 +165,7 @@ func (b *rootBinder) readSourceChangesSnapshot(ctx context.Context, req recordre
 			GitFromCommit:     gitFromCommit,
 			GitToCommit:       gitToCommit,
 			GitDetail:         gitDetail,
+			DuringYourCommand: flag(eff.DuringCommandOf(b.cfg.SessionID)),
 			VersionId:         optString(eff.AfterVersionID),
 			ParentVersionId:   optString(eff.BeforeVersionID),
 			VersionPath:       b.storedVersionPath(stored, eff.AfterVersionID, eff.AfterVersionID, eff.Path),
@@ -241,4 +242,11 @@ func (b *rootBinder) loadGitTransitions(ctx context.Context, effects []sourceled
 		}
 	}
 	return tr, nil
+}
+
+func flag(set bool) int64 {
+	if set {
+		return 1
+	}
+	return 0
 }

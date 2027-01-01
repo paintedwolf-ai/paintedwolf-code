@@ -14,8 +14,10 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
+	"github.com/lycaon/lycaon/internal/testutil/workflowrowstest"
 	"github.com/lycaon/lycaon/internal/workflow"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	"github.com/lycaon/lycaon/internal/workflow/runrows"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -763,8 +765,8 @@ func (r *failOnceObligationRuns) ActiveBySession(ctx context.Context, sessionID 
 }
 
 // TestFollowUpContextClearsCommandValuesForWorkersAndMultiStepConvergence
-// verifies that moving into a worker phase via workflow_advance,
-// workflow_transition, or a person's transition strips per-commit command
+// verifies that moving into a worker phase via a phase_exits row
+// or a person's transition strips per-commit command
 // values (operation_id, expected_revision) before starting background workers
 // or converging multi-step phases, so workers finishing advance the run,
 // workers failing fail the run, and multi-step convergence succeeds.
@@ -772,8 +774,8 @@ func TestFollowUpContextClearsCommandValuesForWorkersAndMultiStepConvergence(t *
 	modes := []struct {
 		name string
 	}{
-		{name: "tool_advance"},
-		{name: "tool_transition"},
+		{name: "next_row"},
+		{name: "transition_row"},
 		{name: "human_transition"},
 	}
 	outcomes := []struct {
@@ -833,16 +835,14 @@ func TestFollowUpContextClearsCommandValuesForWorkersAndMultiStepConvergence(t *
 					t.Fatalf("initial phase = %q, want prep", run.CurrentPhase)
 				}
 
-				tctx := WiringToolContext(sess.ID, dir)
-				tctx.Identity.Agent = "coordinator"
-				tctx.Identity.ToolCallID = "call-" + mode.name + "-" + outcome.name
+				rows := workflowrowstest.New(t, h.DB, h.Workflows.Manager)
 				switch mode.name {
-				case "tool_advance":
-					_, err = h.ToolRegistry.Run(ctx, "workflow_advance", map[string]any{}, tctx)
-					testutil.FailErr(t, "workflow_advance", err)
-				case "tool_transition":
-					_, err = h.ToolRegistry.Run(ctx, "workflow_transition", map[string]any{"transition_id": "start_workers"}, tctx)
-					testutil.FailErr(t, "workflow_transition", err)
+				case "next_row":
+					_, err = rows.Insert(ctx, sess.ID, runrows.LeavePhase, map[string]any{})
+					testutil.FailErr(t, "take the next step", err)
+				case "transition_row":
+					_, err = rows.Insert(ctx, sess.ID, runrows.LeavePhase, map[string]any{"transition_id": "start_workers"})
+					testutil.FailErr(t, "take the transition", err)
 				case "human_transition":
 					revCtx := runstate.WithExpectedRevision(ctx, run.Revision)
 					_, err = h.Workflows.Manager.Phases.FireTransition(revCtx, run.ID, "start_workers", workflowdef.TransitionActorHuman)
@@ -850,10 +850,7 @@ func TestFollowUpContextClearsCommandValuesForWorkersAndMultiStepConvergence(t *
 				}
 
 				if outcome.expectRunFailed {
-					testutil.WaitFor(t, "run fails after worker failure", func() bool {
-						got, getErr := h.Workflows.Manager.Store.Runs.Get(ctx, run.ID)
-						return getErr == nil && got != nil && got.Status == api.WorkflowRunStatusFailed
-					})
+					waitForRunEnd(ctx, t, h, run.ID, api.WorkflowRunStatusFailed)
 					if outcome.expectFailedWorker {
 						tasks, listErr := h.Workers.Tasks.ListByWorkflowRunID(ctx, run.ID)
 						testutil.FailErr(t, "ListByWorkflowRunID", listErr)
@@ -868,17 +865,14 @@ func TestFollowUpContextClearsCommandValuesForWorkersAndMultiStepConvergence(t *
 							t.Fatalf("expected at least one started worker to settle as failed, got %+v", tasks)
 						}
 					}
-				} else {
-					testutil.WaitFor(t, "run advances to done after workers finish", func() bool {
-						got, getErr := h.Workflows.Manager.Store.Runs.Get(ctx, run.ID)
-						return getErr == nil && got != nil && got.CurrentPhase == "done" && got.Status == api.WorkflowRunStatusComplete
-					})
+				} else if got := waitForRunEnd(ctx, t, h, run.ID, api.WorkflowRunStatusComplete); got.CurrentPhase != "done" {
+					t.Fatalf("run completed in phase %s, want done", got.CurrentPhase)
 				}
 			})
 		}
 	}
 
-	t.Run("tool_advance_converges_through_two_met_phases", func(t *testing.T) {
+	t.Run("next_row_converges_through_two_met_phases", func(t *testing.T) {
 		h := BuildForTest(t, WithRecordingLLM())
 		limits := &enabledLoopLimits{}
 		limits.enabled.Store(false)
@@ -915,21 +909,14 @@ func TestFollowUpContextClearsCommandValuesForWorkersAndMultiStepConvergence(t *
 		})
 		testutil.FailErr(t, "StartHuman", err)
 
-		tctx := WiringToolContext(sess.ID, dir)
-		tctx.Identity.Agent = "coordinator"
-		tctx.Identity.ToolCallID = "call-two-met-phases"
-		_, err = h.ToolRegistry.Run(ctx, "workflow_advance", map[string]any{}, tctx)
-		testutil.FailErr(t, "workflow_advance through two met phases", err)
+		_, err = workflowrowstest.New(t, h.DB, h.Workflows.Manager).Insert(ctx, sess.ID, runrows.LeavePhase, map[string]any{})
+		testutil.FailErr(t, "leave through two met phases", err)
 
 		got, err := h.Workflows.Manager.Store.Runs.Get(ctx, run.ID)
 		testutil.FailErr(t, "reload converged run", err)
 		if got.CurrentPhase != "final" {
 			t.Fatalf("phase after two-step convergence = %q, want final", got.CurrentPhase)
 		}
-
-		// Repeat of the exact tool call still finds its receipt and succeeds.
-		_, err = h.ToolRegistry.Run(ctx, "workflow_advance", map[string]any{}, tctx)
-		testutil.FailErr(t, "repeat workflow_advance tool call", err)
 	})
 }
 

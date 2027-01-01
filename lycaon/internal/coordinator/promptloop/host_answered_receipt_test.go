@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
@@ -334,7 +335,7 @@ func TestInvocationSettlementMatchesEffectsAndRefusal(t *testing.T) {
 		invoked        bool
 		code           policycode.Code
 	}{
-		{name: "owner precondition", beforeEffect: true, status: api.InvocationStatusRejected, code: policycode.ProgressItemNotFound},
+		{name: "owner precondition", beforeEffect: true, status: api.InvocationStatusRejected, code: policycode.ToolArgsInvalid},
 		{name: "owner refused", status: api.InvocationStatusRejected, invoked: true, code: policycode.AskUserOptionsForbidden},
 		{name: "program stopped before any operation", programState: "rejected", status: api.InvocationStatusRejected, code: policycode.CommandOptionUnsupported},
 		{name: "program stopped after an operation", programState: "rejected", programStarted: true, status: api.InvocationStatusRejected, invoked: true, code: policycode.CommandOptionUnsupported},
@@ -347,7 +348,7 @@ func TestInvocationSettlementMatchesEffectsAndRefusal(t *testing.T) {
 			reg := toolstest.NewRegistry()
 			testutil.FailErr(t, "register fixture handler", reg.Register("read", func(_ context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
 				if want.programState == "" {
-					return "", toolrejection.RenderReject(&toolrejection.ToolReject{Code: want.code, BeforeEffect: want.beforeEffect}, nil)
+					return "", toolrejection.RenderReject(t.Context(), &toolrejection.ToolReject{Code: want.code, BeforeEffect: want.beforeEffect}, nil)
 				}
 				status := 0
 				tc.Effects.Out.CommandProgram = &api.CommandProgramReceipt{

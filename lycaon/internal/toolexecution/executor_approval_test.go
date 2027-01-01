@@ -2,16 +2,17 @@ package toolexecution_test
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/toolapproval"
-	"github.com/lycaon/lycaon/internal/toolexecution"
-	"github.com/lycaon/lycaon/internal/toolprofiles"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolapproval"
+	"github.com/lycaon/lycaon/internal/toolexecution"
+	"github.com/lycaon/lycaon/internal/toolprofiles"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
 
@@ -35,6 +36,14 @@ type countingApprovalGate struct {
 	calls atomic.Int32
 }
 
+func (*countingApprovalGate) RulesForPath(context.Context, hitl.ActionScope, string) (asking, denying []hitl.ApprovalRuleMatch, err error) {
+	return nil, nil, nil
+}
+
+func (*countingApprovalGate) ReadHolds(context.Context, hitl.ProposedAction) *hitl.ReadHolds {
+	return nil
+}
+
 func (g *countingApprovalGate) Evaluate(context.Context, hitl.ProposedAction) (*hitl.ApprovalResult, error) {
 	g.calls.Add(1)
 	return &hitl.ApprovalResult{
@@ -42,10 +51,10 @@ func (g *countingApprovalGate) Evaluate(context.Context, hitl.ProposedAction) (*
 			Primary: api.GateAuthorityMisuse,
 			Cited:   []gate.Fact{{Key: "detection.rule", Value: "test detection", Source: "detection_pack"}},
 		},
-		DetectionCitation: &hitl.DetectionMatch{
+		Detections: []hitl.DetectionMatch{{
 			PackID: "test-pack", RuleID: "test-rule", RuleTitle: "test detection", Level: "critical",
 			External: true, Unrecoverable: true, Tagged: true,
-		},
+		}},
 	}, nil
 }
 
@@ -143,7 +152,7 @@ func TestApprovalRuleDenyRendersTheMatchedRule(t *testing.T) {
 
 	hints, err := guidance.LoadHintConfigStock()
 	testutil.FailErr(t, "LoadHintConfigStock", err)
-	rendered := toolrejection.RenderReject(&toolrejection.ToolReject{
+	rendered := toolrejection.RenderReject(t.Context(), &toolrejection.ToolReject{
 		Code: decision.RejectCode, Data: decision.RejectData, FailureClass: api.FailureClassPolicyRejection,
 	}, guidance.NewStaticRejectFormatter(hints))
 	refusal, ok := guidance.RefusalFromError(rendered)

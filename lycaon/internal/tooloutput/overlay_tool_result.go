@@ -2,8 +2,8 @@ package tooloutput
 
 import "github.com/lycaon/lycaon/pkg/api"
 
-// OverlayToolResult is the bounded model-facing projection of preview_overlay
-// and promote_overlay results. The in-memory api.WorkerMergeResult and Den API
+// OverlayToolResult is the bounded model-facing report of what a landing did
+// or would do. The in-memory api.WorkerMergeResult and Den API
 // response are unchanged.
 type OverlayToolResult struct {
 	ResultHandle              string                               `json:"result_handle"`

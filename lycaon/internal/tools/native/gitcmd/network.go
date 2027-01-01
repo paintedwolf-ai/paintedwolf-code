@@ -101,6 +101,10 @@ func runPull(ctx context.Context, p Prepared, tc tools.ToolContext, repo gitrepo
 		writeLine(stderr, fmt.Sprintf("fatal: %s: managed SSH transport setup failed", p.command.spec.Name))
 		return toolcontract.ProducerResult{Status: 128, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
 	}
+	// The fetch changes the repository before the files of the pull are known.
+	if err := tc.AskAboutFolder(ctx); err != nil {
+		return settleMutationError(err, toolcontract.EffectNone)
+	}
 	mut := p.mutations()
 	mode := git.PullMerge
 	if has(p.Argv, "--rebase") {
@@ -158,12 +162,6 @@ func runClone(ctx context.Context, p Prepared, tc tools.ToolContext, out *metere
 	}
 	ops := p.Argv.Operands().Values()
 	rawURL := ops[0]
-	ctx, forget := attributeRemotes(ctx, p, tc, dir)
-	defer forget()
-	admitted := admittedRemotes{urls: []string{rawURL}}
-	if err := authorizeRemote(ctx, p, dir, rawURL, false, &admitted, stderr); err != nil {
-		return settleMutationError(err, toolcontract.EffectNone)
-	}
 	var destTarget string
 	if len(ops) == 2 {
 		destTarget = ops[1]
@@ -178,6 +176,16 @@ func runClone(ctx context.Context, p Prepared, tc tools.ToolContext, out *metere
 	}
 	boundDest, err := p.paths.Bind(ctx, destTarget, true)
 	if err != nil {
+		return settleMutationError(err, toolcontract.EffectNone)
+	}
+	// A checkout is not reviewed file by file, so the whole folder answers here.
+	if refused := tc.RefusedProjectChange(boundDest.Resolved.Abs); refused != nil {
+		return settleMutationError(refused, toolcontract.EffectNone)
+	}
+	ctx, forget := attributeRemotes(ctx, p, tc, dir)
+	defer forget()
+	admitted := admittedRemotes{urls: []string{rawURL}}
+	if err := authorizeRemote(ctx, p, dir, rawURL, false, &admitted, stderr); err != nil {
 		return settleMutationError(err, toolcontract.EffectNone)
 	}
 	admitted.writes = append(admitted.writes, filepath.Dir(boundDest.Resolved.Abs))

@@ -49,11 +49,7 @@ func (q *SQLQueue) completeAdmitted(ctx context.Context, claimed *api.WorkerTask
 	if jobComplete {
 		saved := checkpointID != "" || overlayPath != "" || task.WorkspaceOverlayPath != ""
 		result.ChangeReport = prepared.changes.report(result.ChangeReport, saved)
-		said, err := resultRepositories(ctx, task, checkpointID)
-		if err != nil {
-			return false, err
-		}
-		result.Summary = strings.TrimSpace(result.Summary + "\n\n" + said)
+		result.Summary = strings.TrimSpace(result.Summary + "\n\n" + resultRepositories(ctx, task, checkpointID))
 	}
 	jobID := claimed.ID
 	criteriaJSON := q.evaluateRoundCriteria(ctx, task, prepared.changes, jobComplete, result.Summary, result.ChangeReport)
@@ -125,7 +121,7 @@ func (q *SQLQueue) failAdmitted(ctx context.Context, claimed *api.WorkerTask, ru
 	}
 	var viewErr *ViewRecoveryError
 	if errors.As(runErr, &viewErr) && viewErr.Interrupted != nil {
-		applyRecoveryRecord(&kept, viewErr.Interrupted)
+		kept.recovered(workspace.RecoveredFiles(*viewErr.Interrupted))
 	} else if !missing {
 		if err := q.Branches.retainUnpublishedEnd(ctx, task, &kept, nil, false); err != nil {
 			return false, err
@@ -404,14 +400,7 @@ func (q *SQLQueue) evaluateRoundCriteria(
 	if eval == nil {
 		return ""
 	}
-
-	projectDir := strings.TrimSpace(task.WorkspacePath)
-	if projectDir == "" {
-		if refs := q.Branches.rootRefs(ctx, task); len(refs) > 0 {
-			projectDir = strings.TrimSpace(refs[0].Path)
-		}
-	}
-	return eval(ctx, task, projectDir, jobComplete, summary, changes, report)
+	return eval(ctx, task, jobComplete, summary, changes, report)
 }
 
 func notifyRoundSettled(ctx context.Context, q *SQLQueue, task *api.WorkerTask) {

@@ -33,7 +33,9 @@ type watchEngineFixture struct {
 // works on by itself here, and nothing waits for a person.
 func bindQuestions(store *db.Store) func(tools.ToolContext, *recordrelations.Reach, *recordrelations.Readers) {
 	guards := questionrelations.GuardFacts{
-		WorkerCycleIsIdle:   func(context.Context, *sql.Tx, string) (bool, error) { return true, nil },
+		WorkerCycle: func(context.Context, *sql.Tx, string) (questionrelations.WorkerCycle, error) {
+			return questionrelations.WorkerCycle{Idle: true}, nil
+		},
 		ResultCarriesOn:     func(context.Context, *sql.Tx, []string) (map[string]bool, error) { return map[string]bool{}, nil },
 		HasPendingUserInput: func(context.Context, *sql.Tx, string) (bool, error) { return false, nil },
 	}

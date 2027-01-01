@@ -51,14 +51,6 @@ func TestToolContextForCallPreservesCompiledSurface(t *testing.T) {
 	}
 }
 
-func TestReorderToolBatchExecutionRunsTerminalCallsLast(t *testing.T) {
-	reg := batchTestRegistry(t, "wait", "read", "grep")
-	got := toolCallNames(reorderToolBatchExecution(reg, []api.ToolCall{{Name: "wait"}, {Name: "read"}, {Name: "grep"}}))
-	if want := []string{"read", "grep", "wait"}; !slices.Equal(got, want) {
-		t.Fatalf("order = %v, want %v", got, want)
-	}
-}
-
 func TestConcurrentRunLimit_readGrepUncapped(t *testing.T) {
 	reg := batchTestRegistry(t, "read", "grep")
 	if got := concurrentRunLimit(reg, []api.ToolCall{{Name: "read"}, {Name: "grep"}}); got != spawn.MaxConcurrentToolCalls {
@@ -136,7 +128,7 @@ func (l *surfacePinningTestLLM) Stream(_ context.Context, _ modelcall.Completion
 		ch <- modelcall.StreamChunk{
 			ToolCalls: []api.ToolCall{{
 				ID:   "tc-surface-1",
-				Name: "recall",
+				Name: "skills_read",
 				Args: map[string]any{"query": "status"},
 			}},
 			Done: true,
@@ -168,7 +160,7 @@ func TestTurnPinsStartSurfaceAcrossRealToolCall(t *testing.T) {
 		var observedToolSurface string
 		var pinnedSurfaces []string
 		reg := toolstest.NewRegistry()
-		testutil.FailErr(t, "register recall", reg.Register("recall", func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
+		testutil.FailErr(t, "register skills_read", reg.Register("skills_read", func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
 			observedToolSurface = tctx.Turn.TurnSurfaceID
 			return `{"ok":true}`, nil
 		}))
@@ -177,7 +169,7 @@ func TestTurnPinsStartSurfaceAcrossRealToolCall(t *testing.T) {
 		loop := NewPromptLoopForTest(PromptLoopDeps{
 			Context: ContextDeps{
 				Tools:  reg,
-				Policy: registryTestPolicy{metas: []tools.ToolMeta{{Name: "recall"}}},
+				Policy: registryTestPolicy{metas: []tools.ToolMeta{{Name: "skills_read"}}},
 				Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
 					return settings.DefaultSessionLimits(), nil
 				},

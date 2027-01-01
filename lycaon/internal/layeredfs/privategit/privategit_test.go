@@ -2,7 +2,6 @@ package privategit
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
@@ -613,50 +612,37 @@ func TestHasDivergenceMatrixAcrossViewKindsRestartsAndActions(t *testing.T) {
 	}
 }
 
-func TestHasDivergenceLegacyRecordWithoutInitialRefs(t *testing.T) {
+// A host that ends between making a repository and recording it leaves the start unknown. Commits on a
+// branch that HEAD has left again must still count.
+func TestARepositoryWithoutItsRecordCountsAsMoved(t *testing.T) {
 	t.Parallel()
-	ctx := t.Context()
 	srcDir := t.TempDir()
 	gittest.Init(t, srcDir)
 	testutil.FailErr(t, "write p.txt", os.WriteFile(filepath.Join(srcDir, "p.txt"), []byte("committed\n"), 0o644))
 	gittest.CommitAll(t, srcDir, "initial")
-
 	backingDir := t.TempDir()
 	mgr := newTestManager(t, backingDir)
-	viewID := "view-legacy"
-	core := newMountedViewWithManager(t, mgr, viewID, srcDir)
+	core := newMountedViewWithManager(t, mgr, "view-unrecorded", srcDir)
 	_, err := core.ReadFile(layeredfs.QualifiedPath{RootID: "primary", Rel: ".git/HEAD"})
-	testutil.FailErr(t, "init private git", err)
-
-	// Rewrite durable record without initial_refs to simulate a pre-change record.
-	recPath := durableRepoStatePath(mgr, viewID, ".")
-	raw, err := os.ReadFile(recPath)
-	testutil.FailErr(t, "read durable record", err)
-	var doc map[string]any
-	testutil.FailErr(t, "unmarshal durable record", json.Unmarshal(raw, &doc))
-	delete(doc, "initial_refs")
-	trimmed, err := json.Marshal(doc)
-	testutil.FailErr(t, "marshal legacy record", err)
-	testutil.FailErr(t, "write legacy record", os.WriteFile(recPath, trimmed, 0o644))
-
-	// Restart with legacy record: unchanged round must report false.
-	restarted := newTestManager(t, backingDir)
-	_ = newMountedViewWithManager(t, restarted, viewID, srcDir)
-	got, err := restarted.RefsChanged(ctx, viewID, nil)
-	testutil.FailErr(t, "legacy unchanged HasDivergence", err)
-	if got {
-		t.Fatal("legacy record without initial_refs falsely reported unchanged round as diverged")
-	}
-
-	// A commit on the legacy record must still report true.
-	gitDir, err := readyPrivateGitDir(t.Context(), restarted, viewID, ".")
-	testutil.FailErr(t, "readyPrivateGitDir legacy", err)
+	testutil.FailErr(t, "make the repository", err)
+	gitDir, err := readyPrivateGitDir(t.Context(), mgr, "view-unrecorded", ".")
+	testutil.FailErr(t, "find the repository", err)
+	testutil.FailErr(t, "lose the record", os.Remove(durableRepoStatePath(mgr, "view-unrecorded", ".")))
 	wt := t.TempDir()
-	gittest.Run(t, wt, "--git-dir="+gitDir, "--work-tree="+wt, "commit", "--allow-empty", "-m", "legacy commit")
-	got, err = restarted.RefsChanged(ctx, viewID, nil)
-	testutil.FailErr(t, "legacy commit HasDivergence", err)
-	if !got {
-		t.Fatal("legacy record failed to detect commit")
+	git := func(args ...string) string {
+		return strings.TrimSpace(gittest.Run(t, wt, append([]string{"--git-dir=" + gitDir, "--work-tree=" + wt}, args...)...))
+	}
+	first := git("symbolic-ref", "HEAD")
+	git("symbolic-ref", "HEAD", "refs/heads/side")
+	git("commit", "--allow-empty", "-m", "on a side branch")
+	git("symbolic-ref", "HEAD", first)
+
+	restarted := newTestManager(t, backingDir)
+	_ = newMountedViewWithManager(t, restarted, "view-unrecorded", srcDir)
+	changed, err := restarted.RefsChanged(t.Context(), "view-unrecorded", nil)
+	testutil.FailErr(t, "compare with the start", err)
+	if !changed {
+		t.Fatal("the commit on the side branch is not seen")
 	}
 }
 
@@ -702,7 +688,6 @@ func TestHasDivergenceAfterCommitLandedAndRefreshed(t *testing.T) {
 // trunk cannot be read, ExportCheckpointObjects must not fall back to InitialRefs
 // (which includes the unlanded parent commit) and omit the parent's commits.
 func TestExportCheckpointObjectsIncludesParentCommitsWhenTrunkUnreadable(t *testing.T) {
-	t.Parallel()
 	ctx := t.Context()
 	srcDir := t.TempDir()
 	gittest.Init(t, srcDir)

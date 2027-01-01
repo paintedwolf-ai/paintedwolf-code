@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/test/contract/internal/oarproducers"
@@ -27,27 +29,58 @@ func secretRefusals() []secretRefusal {
 		{"beside other text", unsafe, map[string]any{"secret_line": 2, "secret_line_text": "KEY=<reference>"}},
 		{"beside a long text", unsafe, map[string]any{"secret_line": 2}},
 		{"line edit", unsafe, map[string]any{}},
-		{"here-document", outside, map[string]any{"secret_place": "here_document", "field": "<<"}},
-		{"reference through a variable", outside, map[string]any{"secret_place": "found_text", "field": "<<", "secret_text_part": "$FOUND"}},
-		{"reference from read text", outside, map[string]any{"secret_place": "found_text", "field": "<<"}},
-		{"echo outside a file", outside, map[string]any{"secret_place": "builtin_argument", "native_command": "echo", "field": "echo"}},
-		{"printf outside a file", outside, map[string]any{"secret_place": "builtin_argument", "native_command": "printf", "field": "printf"}},
-		{"other command", outside, map[string]any{"secret_place": "builtin_argument", "native_command": "wc", "field": "wc"}},
+		{"read text saved", outside, map[string]any{"secret_place": "found_text", "field": ">"}},
+		{"read text given to a program", outside, map[string]any{"secret_place": "found_text", "field": "./deploy"}},
+		{"redirect target", outside, map[string]any{"secret_place": "redirect", "field": ">"}},
+		{"other command", outside, map[string]any{"secret_place": "builtin_argument", "native_command": "head", "field": "head"}},
 		{"cut by printf", opaque, map[string]any{"opaque_operation": "printf %.5s"}},
+		{"counted by a command", opaque, map[string]any{"opaque_operation": "wc"}},
+		{"matched against a pattern", opaque, map[string]any{"opaque_operation": "pattern"}},
+		{"searched by sed", opaque, map[string]any{"opaque_operation": "sed s|a|", "command": "sed"}},
+		{"sed writes it to a file", outside, map[string]any{"secret_place": "replacement", "command": "sed", "native_command": "sed", "field": "w"}},
+		{"sed writes a variable to a file", outside, map[string]any{"secret_place": "replacement", "command": "sed", "native_command": "sed", "field": "w", "secret_variable": "TOKEN"}},
+		{"length", opaque, map[string]any{"opaque_operation": "length", "secret_variable": "TOKEN"}},
 	}
+	for _, tables := range [][]string{nil, {"notes"}, {"notes", "shared_findings"}} {
+		for _, variable := range []string{"", "TOKEN"} {
+			data := map[string]any{"secret_in_sql": true, "secret_row_tables": tables, "command": "sqlite3", "database_query": true}
+			if variable != "" {
+				data["secret_variable"] = variable
+			}
+			out = append(out, secretRefusal{fmt.Sprintf("in SQL beside %d tables %s", len(tables), variable), opaque, data})
+		}
+	}
+	compared := map[string]any{"surface": string(secretmatch.SurfaceComparison), "rule_id": secretmatch.ManagedRuleID, "shape": "Protected value", "host": "this command"}
+	guided := maps.Clone(compared)
+	guided["user_guidance"] = "Use the staging password."
+	out = append(out, secretRefusal{"comparison declined", policycode.OutboundSecretDenied, compared},
+		secretRefusal{"comparison declined with guidance", policycode.OutboundSecretDenied, guided})
+	for _, stage := range []string{secretmatch.FaultStageRaise, secretmatch.FaultStageHeldUnreleased, secretmatch.FaultStageVaultLocked} {
+		failed := maps.Clone(compared)
+		failed["fault_stage"] = stage
+		out = append(out, secretRefusal{"comparison not asked at " + stage, policycode.OutboundSecretScreenFailed, failed})
+	}
+	for _, command := range []string{"yq", "jq"} {
+		out = append(out, expressionRefusals(command)...)
+	}
+	return out
+}
+
+func expressionRefusals(command string) []secretRefusal {
+	var out []secretRefusal
 	for _, expression := range []string{".[0:4]", `test("^a")`, `$TOKEN > "m"`} {
-		out = append(out, secretRefusal{"yq reads " + expression, opaque, map[string]any{"command": "yq", "secret_expression": expression, "secret_variable": "TOKEN"}})
+		out = append(out, secretRefusal{command + " reads " + expression, policycode.SecretValueOpaque, map[string]any{"command": command, "native_command": command, "secret_expression": expression, "secret_variable": "TOKEN"}})
 	}
 	for _, problem := range []string{"", "defines", "key", "encoding", "structure", "unused"} {
 		for _, variable := range []string{"", "TOKEN"} {
-			data := map[string]any{"command": "yq", "secret_expression": "length"}
+			data := map[string]any{"command": command, "native_command": command, "secret_expression": "length"}
 			if problem != "" {
 				data["secret_expression_"+problem] = true
 			}
 			if variable != "" {
 				data["secret_variable"] = variable
 			}
-			out = append(out, secretRefusal{"yq expression " + problem + " " + variable, opaque, data})
+			out = append(out, secretRefusal{command + " expression " + problem + " " + variable, policycode.SecretValueOpaque, data})
 		}
 	}
 	return out

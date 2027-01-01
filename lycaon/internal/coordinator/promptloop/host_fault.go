@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -43,7 +46,7 @@ func (l *toolBatch) settlementHostFault(ctx context.Context, sess *api.Session, 
 		receipt = refused.Receipt
 		fault.CallRan = !receipt.NotInvoked()
 	}
-	reject := l.Tools.toolReject(policycode.InvocationSettlementRefused, map[string]any{"tool": tc.Name})
+	reject := l.Tools.toolReject(ctx, policycode.InvocationSettlementRefused, map[string]any{"tool": tc.Name})
 	// The copy renders as a refusal; the call failed rather than being refused.
 	facts := reject.Facts
 	facts.Outcome = api.ToolResultOutcomeError
@@ -55,8 +58,23 @@ func (l *toolBatch) settlementHostFault(ctx context.Context, sess *api.Session, 
 	msg.ToolResult.Invocation = receipt
 	return singleToolOutcome{
 		toolName: tc.Name, toolMsg: msg, endTurn: fault,
-		taskCommitted: run.startedWorker(tc.Name), planItemCompleted: run.captures.planItemCompleted,
+		taskCommitted: run.startedWorker(), operations: run.captures.operations, planItemCompleted: run.captures.planItemCompleted,
 	}
+}
+
+// unreadReview is the failed read or missing phase of a workflow's review a
+// call was refused for. It preserves a typed cause when present, and otherwise
+// ends the turn held so the next turn reads again.
+func unreadReview(result *api.ToolResult, cause error) error {
+	if result == nil || !slices.Contains(result.Codes, policycode.WorkflowReviewUnread.String()) {
+		return nil
+	}
+	if tr := toolrejection.AsToolReject(cause); tr != nil {
+		if inner := tr.Unwrap(); inner != nil {
+			return inner
+		}
+	}
+	return &noticeerr.UnreadError{Fact: "workflow review", Cause: errors.New("the change was refused")}
 }
 
 // batchHostFault joins the host faults of a concurrent batch's results.
@@ -70,13 +88,17 @@ func batchHostFault(outcomes []toolCallOutcome) error {
 	return errors.Join(faults...)
 }
 
-// closeBatchForHostFault settles the calls a host fault kept from running and
-// ends the turn with that fault.
+// closeBatchForHostFault settles the calls a host fault or failed read kept from
+// running and ends the turn with it.
 func (l *toolBatch) closeBatchForHostFault(
 	ctx context.Context, sess *api.Session, sessionID, assistantID string,
 	history []api.Message, calls []api.ToolCall, turnTools []string,
 	lastToolTS *time.Time, st *promptLoopTurnState, fault error,
 ) ([]api.Message, []string, error) {
-	history, turnTools, err := l.settleUnattemptedCalls(ctx, sess, sessionID, assistantID, history, calls, turnTools, lastToolTS, st, notRunBoundary)
+	cause := notRunBoundary
+	if unread := (*noticeerr.UnreadError)(nil); errors.As(fault, &unread) {
+		cause = notRunWorkflowUnread
+	}
+	history, turnTools, err := l.settleUnattemptedCalls(ctx, sess, sessionID, assistantID, history, calls, turnTools, lastToolTS, st, cause)
 	return history, turnTools, errors.Join(fault, err)
 }

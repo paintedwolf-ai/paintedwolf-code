@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/projectcontrib"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -99,12 +100,7 @@ func Build(ctx context.Context, deps Dependencies) (_ *Runtime, buildErr error) 
 		// they settle before that result is written.
 		if err := deps.RegisterRecovery(bootrecovery.Entry{
 			Name: "record-commits", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,
-			Run: func(c context.Context) error {
-				if err := records.RecoverAll(c); err != nil {
-					slog.WarnContext(c, "record commits left for a later attempt", "error", err)
-				}
-				return nil
-			},
+			Run: records.RecoverAll,
 		}); err != nil {
 			return nil, err
 		}
@@ -164,6 +160,16 @@ func Build(ctx context.Context, deps Dependencies) (_ *Runtime, buildErr error) 
 	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(promptEngine))
 	mgr.Profiles.SetPostureRegistry(deps.Agents.Postures)
 	mgr.SetProjectRegistry(deps.Storage.Projects)
+	if deps.Settings.Service != nil && deps.Settings.Service.Approvals != nil {
+		folderCtx := context.WithoutCancel(ctx)
+		deps.Settings.Service.Approvals.SetProjectFolders(func(projectID string) []projectroot.RootRef {
+			roots, err := mgr.Workspace.ProjectRoots(folderCtx, projectID)
+			if err != nil {
+				return nil
+			}
+			return roots
+		})
+	}
 	mgr.SetDataDir(deps.Storage.Directory)
 	folders := scratch.New(deps.Storage.Directory)
 	folders.BindNames(deps.Storage.Sessions.Sessions)

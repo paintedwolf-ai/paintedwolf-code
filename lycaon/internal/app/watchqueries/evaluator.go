@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/endpointprobe"
 	"github.com/lycaon/lycaon/internal/hostzone"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/pathnotice"
@@ -29,6 +30,7 @@ type evaluatorConfig struct {
 	catalog     sqlshape.CatalogView
 	open        func(ctx context.Context, route queryengine.RouteContext) (*watchSource, error)
 	liveResolve func(ctx context.Context, sub *queryengine.Subscription) (queryengine.RouteContext, error)
+	probes      *endpointprobe.Prober
 }
 
 // evaluator authorizes and evaluates watch statements through the
@@ -233,7 +235,7 @@ func (e *evaluator) positions(ctx context.Context, reader *watchReader, route qu
 		key := queryengine.KeyOf(input)
 		switch {
 		case input.Contract == sqlshape.ContractClock:
-		case input.Contract == sqlshape.ContractObserved:
+		case input.Contract.InMemory():
 			pos.Entries[key] = e.observedRevision(observedPart(key, route))
 		case input.Database == queryengine.HostStoreDatabase:
 			revision, err := e.hostRevision(ctx, input.Table)
@@ -391,6 +393,15 @@ func (e *evaluator) Evaluate(ctx context.Context, route queryengine.RouteContext
 	if err != nil {
 		return queryengine.EvalSnapshot{}, watchReadError(ctx, err)
 	}
+	if e.probes != nil {
+		probing, settle := e.probes.Begin(ctx, sub.WatchID, endpointReader(source.tools, sub.Route))
+		ctx = probing
+		defer func() {
+			if settled := settle(err); settled != err {
+				err = fmt.Errorf("%w: %w", queryengine.ErrAuthorityRevoked, settled)
+			}
+		}()
+	}
 	// Records of the host store alone are read from one state of it, so writes
 	// that go on meanwhile cannot spoil the look.
 	oneState := !slices.ContainsFunc(sub.Analysis.RevisionInputs, func(input sqlshape.RevisionInput) bool {
@@ -401,12 +412,13 @@ func (e *evaluator) Evaluate(ctx context.Context, route queryengine.RouteContext
 		defer scope.Close()
 		ctx = state
 	}
+	ctx, outlook := recordrelations.WithOutlook(ctx)
 	reader, err := source.read(ctx, sub.Request.Database, sub.Request.Attached)
 	if err != nil {
 		return queryengine.EvalSnapshot{}, watchReadError(ctx, err)
 	}
 	defer func() { _ = reader.Close() }()
-	snap, err := e.evaluate(ctx, reader, clock, sub)
+	snap, err := e.evaluate(ctx, reader, clock, outlook, sub)
 	if err = reader.failure(ctx, err); err != nil {
 		return queryengine.EvalSnapshot{}, err
 	}
@@ -464,7 +476,7 @@ func readCompleteBranches(ctx context.Context, source *watchSource, req sqlshape
 	return nil
 }
 
-func (e *evaluator) evaluate(ctx context.Context, reader *watchReader, clock *questionrelations.Clock, sub *queryengine.Subscription) (queryengine.EvalSnapshot, error) {
+func (e *evaluator) evaluate(ctx context.Context, reader *watchReader, clock *questionrelations.Clock, outlook *recordrelations.Outlook, sub *queryengine.Subscription) (queryengine.EvalSnapshot, error) {
 	req := sub.Request
 	if sub.Analysis.EvaluatedSQL != "" {
 		req.SQL = sub.Analysis.EvaluatedSQL
@@ -525,10 +537,13 @@ func (e *evaluator) evaluate(ctx context.Context, reader *watchReader, clock *qu
 		statement = occurrencePage(req.SQL, occurrence.sequence)
 		args = append(args, least, after, string(owedJSON), int64(queryengine.OccurrencePageSize))
 	}
+	// Only the statement itself says which rows it asks for.
+	outlook.Restart()
 	answer, err := reader.query(statement, args...)
 	if err != nil {
 		return snap, err
 	}
+	snap.Final, snap.Unbound = expectedRows(sub.Analysis, outlook)
 	snap.Columns = answer.columns
 	snap.HasMorePages = sub.Analysis.Mode == sqlshape.ModeOccurrence && len(answer.rows) == queryengine.OccurrencePageSize
 	snap.Rows = watchRows(answer.columns, answer.rows, occurrence, reader.Untrusted(), !reader.CopyState().HasNonPersistable())
@@ -542,6 +557,22 @@ func (e *evaluator) evaluate(ctx context.Context, reader *watchReader, clock *qu
 		!slices.ContainsFunc(snap.Rows, func(r queryengine.Row) bool { return r.OccurrenceEpoch != snap.OccurrenceEpoch })
 	snap.Complete, snap.Gaps, snap.RowsHold = !reader.IncompleteEvidence(), answer.gaps, sub.Analysis.RowsHold
 	return snap, nil
+}
+
+// expectedRows says what the readers know of a statement's later rows: that there
+// are none, or that it names something that is not there. Saved tables always can
+// change, and so does a time that goes on.
+func expectedRows(analysis *sqlshape.Analysis, outlook *recordrelations.Outlook) (final bool, unbound *sqlshape.Refusal) {
+	names := make([]recordrelations.Name, len(analysis.ReadRelations))
+	for i, read := range analysis.ReadRelations {
+		_, name := splitQualifiedRel(read)
+		names[i] = recordrelations.Name(strings.ToLower(name))
+	}
+	if relation, column, ok := outlook.Unbound(names); ok {
+		unbound = &sqlshape.Refusal{Reason: sqlshape.RefusalTargetUnbound, Relation: string(relation), Column: column}
+	}
+	saved := slices.ContainsFunc(analysis.RevisionInputs, func(input sqlshape.RevisionInput) bool { return input.Store == sqlshape.UserDataStore })
+	return !saved && !analysis.HasClockInput && outlook.Final(names), unbound
 }
 
 func watchArgs(params []sqlshape.ParamValue) []any {

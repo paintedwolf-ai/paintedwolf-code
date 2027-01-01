@@ -5,7 +5,6 @@ import (
 	"database/sql"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
-	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/kick"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
@@ -56,7 +55,7 @@ type Progress interface {
 	Snapshot(context.Context, string) (progress.Snapshot, error)
 }
 type Closure interface {
-	Baseline(string) (guard.ProgressClosureBaseline, bool)
+	Reconciliation(context.Context, string) (*progress.Reconciliation, error)
 }
 
 // RequestReader projects a session's next model request.
@@ -86,7 +85,6 @@ type Service struct {
 	anchors         *anchor.Bus
 	owed            db.Handle
 	presenters      map[owedresults.Kind]OwedPresenter
-	canResumeWait   func(sessionID string) bool
 	messageLimit    func(ctx context.Context, sessionID string) (int, error)
 }
 
@@ -112,9 +110,4 @@ func (m *Service) SetRenderer(renderer *oar.Renderer) { m.renderer = renderer }
 // SetMessageLimit sets how long a notice that can leave something out may be.
 func (m *Service) SetMessageLimit(limit func(ctx context.Context, sessionID string) (int, error)) {
 	m.messageLimit = limit
-}
-func (m *Service) SetCanResumeWait(fn func(sessionID string) bool) {
-	if m != nil {
-		m.canResumeWait = fn
-	}
 }

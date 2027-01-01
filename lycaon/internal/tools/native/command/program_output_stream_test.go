@@ -25,9 +25,15 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
-type outputSpillAccount struct{ held int64 }
+type outputSpillAccount struct {
+	held int64
+	full bool
+}
 
 func (a *outputSpillAccount) ReserveSpill(_ context.Context, n int64) (func(), error) {
+	if a.full {
+		return nil, &toolcontract.ProgramMemoryLimitError{LimitID: "session_spill_bytes", Maximum: a.held, Observed: a.held + n}
+	}
 	a.held += n
 	return func() { a.held -= n }, nil
 }

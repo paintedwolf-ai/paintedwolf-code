@@ -33,7 +33,7 @@ it("publishes a file-window save session and retires it with the surface", async
   const onSessionChange = vi.fn(); const performSave = vi.fn().mockResolvedValue(true);
   const dispose = createRoot(stop => {
     bindFilesEditorSurface({ ...f.scope, projectId: f.projectId, editorPaneEl: () => undefined,
-      document: () => ({ rootId: "root", path: " file.ts ", onSessionChange }), performSave }); return stop;
+      document: () => ({ rootId: "root", path: "file.ts", onSessionChange }), performSave }); return stop;
   }); disposers.push(dispose);
   flush();
   const session = onSessionChange.mock.calls[0]![0] as ProjectFileDocumentSession;

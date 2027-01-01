@@ -120,6 +120,10 @@ func finishAgentMutation(ctx context.Context, tctx tools.ToolContext, mutation a
 	}
 	if applied && !mutation.IsDir && !mutation.IsLink && mutation.Op != api.SourceChangeOpDelete {
 		tctx.RecordModelAuthoredCredentials(ctx, mutation.AbsPath, mutation.After)
+		tools.RecordOwnRevision(ctx, mutation.AbsPath, mutation.AfterSHA256)
+		if mutation.FromAbsPath == "" {
+			tctx.Files.ProgramReads.Rewritten(mutation.AbsPath)
+		}
 	}
 	if applied {
 		activityID := tctx.Identity.ToolCallID
@@ -166,13 +170,19 @@ type agentMutation struct {
 	AfterSHA256     string
 	BeforeSize      int64
 	AfterSize       int64
+	BeforeFromDraft bool
+	AfterFromDraft  bool
 	IsDir           bool
 	IsLink          bool
 	Recursive       bool
 	Unrecoverable   bool
+	// Replaces is set when After is no edit of Before.
+	Replaces        bool
 	RemovalSnapshot *sourceeffect.RemovalSnapshot
 	RemovalIdentity string
 	ReviewedFiles   []sourceeffect.ReviewedFile
+	// Inside are files of the changed folder that the same review shows.
+	Inside []tools.FileChange
 }
 
 type agentFileEvidence struct {
@@ -297,6 +307,9 @@ func agentCommitInputsWithWorkspace(tctx tools.ToolContext, m agentMutation, wor
 		Turn:         tctx.Identity.UserTurn,
 		BeforeSHA256: m.BeforeSHA256, AfterSHA256: m.AfterSHA256, Before: m.Before, After: m.After,
 		BeforeSize: max(m.BeforeSize, int64(len(m.Before))), AfterSize: max(m.AfterSize, int64(len(m.After)))}
+	if m.Replaces {
+		in.Cause = sourceledger.CauseAgentReplacement
+	}
 	if m.Op == api.SourceChangeOpRename {
 		// The approval previews the overwritten target; history follows the moved entry.
 		in.Before, in.BeforeSHA256, in.BeforeSize = in.After, in.AfterSHA256, in.AfterSize

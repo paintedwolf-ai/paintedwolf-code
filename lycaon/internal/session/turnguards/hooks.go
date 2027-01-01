@@ -11,14 +11,16 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/closeouts"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
-	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolpolicy"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -34,17 +36,71 @@ func (m *Service) BeforeTool(
 	return m.beforeTool(ctx, sess, history, tool, args, nil)
 }
 
-// BeforeWorkerRow applies to a row that starts a worker what BeforeTool applies
-// to a task call. starting are the workers that the same commit starts before it.
+// BeforeWait holds back a wait for something of the host that the running command
+// of a call comes to, as BeforeTool holds back a command whose text shows it.
+func (m *Service) BeforeWait(ctx context.Context, sessionID, callID string) error {
+	sess, err := m.store.Get(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	surfaceID := m.surface.PromptTurnSurfaceID(sessionID)
+	if sess.IsWorkerChild() || !surface.PublishesMidTurnText(surfaceID) {
+		return nil
+	}
+	history, err := m.messages(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	if !guard.HoldsReachedWait(ctx, history, callID) {
+		return nil
+	}
+	reject, blocked, err := m.ToolPolicy.Block(ctx, oar.AnchorCoordinatorPreInvoke, sess, toolcontract.ToolCommand, nil, func(gc *oar.GuardContext) error {
+		guard.ObserveReachedWait(ctx, history, gc)
+		gc.Session.MidTurnEvidenceUnreadable = m.midTurnEvidenceUnreadable(ctx, sessionID, history)
+		return nil
+	})
+	if blocked && reject != nil {
+		return reject.WithCause(&toolrejection.ToolReject{Code: reject.Code()})
+	}
+	return err
+}
+
+// BeforeRow asks the rules of the posture, the workflow and the project about a
+// row that the session is about to write.
+func (m *Service) BeforeRow(ctx context.Context, sessionID string, op recordrelations.WriteOperation, row map[string]any) error {
+	sess, err := m.store.Get(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	return toolpolicy.NewOperationRules(m.PolicyDependencies()).EvaluateOperation(ctx, sess, op, row)
+}
+
+// BeforeWorkerRow judges a row that starts a worker. starting are the workers
+// that the same commit starts before it.
 func (m *Service) BeforeWorkerRow(ctx context.Context, sessionID string, args map[string]any, starting []api.WorkerTask) error {
+	return m.beforeRow(ctx, sessionID, startWorkerRow, args, starting)
+}
+
+// BeforeInstructionRow judges a row that instructs a worker.
+func (m *Service) BeforeInstructionRow(ctx context.Context, sessionID string, args map[string]any) error {
+	return m.beforeRow(ctx, sessionID, instructWorkerRow, args, nil)
+}
+
+// The record operations that give a worker work.
+const (
+	startWorkerRow    = "workers.insert"
+	instructWorkerRow = "instructions.insert"
+)
+
+func (m *Service) beforeRow(ctx context.Context, sessionID, operation string, args map[string]any, starting []api.WorkerTask) error {
 	sess, err := m.store.Get(ctx, sessionID)
 	if err != nil {
 		return err
 	}
 	// Only a wait reads the history.
-	_, blocked, err := m.beforeTool(ctx, sess, nil, toolcontract.ToolTask, args, starting)
+	_, blocked, err := m.beforeTool(ctx, sess, nil, operation, args, starting)
 	if err == nil && blocked {
-		err = errors.New("a worker start was stopped without a reason")
+		err = errors.New(operation + " was stopped without a reason")
 	}
 	return err
 }
@@ -58,7 +114,7 @@ func (m *Service) beforeTool(
 	starting []api.WorkerTask,
 ) (string, bool, error) {
 	var identity workeradmission.TaskIdentity
-	if tool == "task" && sess != nil {
+	if tool == startWorkerRow && sess != nil {
 		var err error
 		identity, err = m.taskIdentities.Resolve(ctx, sess.ID, args)
 		if err != nil {
@@ -75,7 +131,7 @@ func (m *Service) beforeTool(
 		return "", blocked, err
 	}
 	implState := m.state.ForSession(ctx, sess)
-	if tool == "task" && implState.WorkflowUnread != nil {
+	if tool == startWorkerRow && implState.WorkflowUnread != nil {
 		return "", false, implState.WorkflowUnread
 	}
 	surfaceID := m.surface.PromptTurnSurfaceID(sess.ID)
@@ -83,22 +139,23 @@ func (m *Service) beforeTool(
 	if err != nil {
 		return "", false, err
 	}
-	root, reviewLoopActive := progressState.RootSessionID, progressState.ReviewLoopActive
-	closureBaseline, closureArmed := m.ProgressClosure.Baseline(root)
-	closureArmed = closureArmed && !m.accountsLatchedResult(ctx, sess, tool, args, closureBaseline)
+	reviewLoopActive, waiting := progressState.ReviewLoopActive, progressState.Reconciliation
+	if m.accountsForWaitingResult(ctx, sess, tool, args, waiting) {
+		waiting = nil
+	}
 	guardDeps := m.WorkerAdmission()
 	guardDeps.Starting = starting
 	if reject, skip, err := m.ToolPolicy.Block(ctx, oar.AnchorCoordinatorPreInvoke, sess, tool, args, func(gc *oar.GuardContext) error {
-		guard.ObserveWaitVisibility(sess, history, tool, surface.PublishesMidTurnText(surfaceID), gc)
+		guard.ObserveWaitVisibility(ctx, sess, history, tool, args, surface.PublishesMidTurnText(surfaceID), gc)
 		if gc.Session.UnpublishedToolTextPending {
 			gc.Session.MidTurnEvidenceUnreadable = m.midTurnEvidenceUnreadable(ctx, sess.ID, history)
 		}
 		guard.ObserveTaskWhilePendingUserInput(sess, implState, tool, gc)
 		guard.ObserveCoordinatorWorkerBranchPath(sess, tool, args, gc)
 		guard.ObserveProgressMissingBeforeDispatch(sess, progressState.Missing, tool, reviewLoopActive, gc)
-		guard.ObserveProgressReconciliationBeforeDispatch(sess, progressState.OpenSteps, tool, closureBaseline, closureArmed, gc)
+		guard.ObserveProgressReconciliationBeforeDispatch(sess, progressState.OpenSteps, tool, waiting, gc)
 		guard.ObserveCoordinatorBatchPhaseTool(sess, tool, implState, m.Batch.TurnGuard(sess.ID), gc)
-		guard.ObserveCoordinatorSynthesisWrapupTool(surfaceID, tool, tools.ToolOffered(ctx, tool), gc)
+		guard.ObserveCoordinatorSynthesisWrapupTool(surfaceID, tool, offered(ctx, tool), gc)
 		return workeradmission.ObserveTaskDispatch(ctx, guardDeps, sess, identity, gc)
 	}); skip || err != nil {
 		if reject != nil {
@@ -107,6 +164,15 @@ func (m *Service) beforeTool(
 		return "", skip, err
 	}
 	return "", false, nil
+}
+
+// offered reports whether the turn offers a tool, or for a row the command that
+// writes it. What a row may do is its grant.
+func offered(ctx context.Context, tool string) bool {
+	if tool == startWorkerRow || tool == instructWorkerRow {
+		tool = toolcontract.ToolCommand
+	}
+	return tools.ToolOffered(ctx, tool)
 }
 
 func (m *Service) BeforeFinish(
@@ -141,7 +207,14 @@ func (m *Service) BeforeFinish(
 	if sess.IsWorkerChild() {
 		return m.ToolPolicy.FinishBlock(ctx, sess, func(gc *oar.GuardContext) error {
 			if invokeAllowed {
-				if _, _, accepted := workercompletion.AcceptedWorkerReport(history, workercontext.Job(ctx)); workercontext.Job(ctx) == "" || !accepted {
+				delivered := false
+				if job := workercontext.Job(ctx); job != "" {
+					var err error
+					if _, delivered, err = m.deliveries.Get(ctx, job); err != nil {
+						return err
+					}
+				}
+				if !delivered {
 					gc.Rejection.RejectObservation = "worker_report_required"
 				}
 			}

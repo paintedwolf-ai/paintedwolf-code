@@ -48,6 +48,9 @@ func (e *Boundary) preflightWriteRoot(ctx context.Context, tool string, args map
 }
 
 func (e *Boundary) preflightWriteRootTarget(ctx context.Context, tool string, args map[string]any, tc *tools.ToolContext, root string) (*pathgrant.Subject, error) {
+	if err := e.Approvals.refuseProjectChange(ctx, tool, args, *tc, "", []hitl.NativePathTarget{{Path: root, Write: true}}); err != nil {
+		return nil, err
+	}
 	roots := tools.ConfineRootsForAction(*tc)
 	settings := confine.OverlaySettings(root, roots...)
 	folder := len(settings) > 0
@@ -120,6 +123,17 @@ func (e *Boundary) ReviewRedirectRoot(ctx context.Context, tc tools.ToolContext,
 		appendExplicitWriteTarget(&tc, tools.ExplicitWriteTarget{Path: canonicalExplicitTargetPath(subject.Path), ExactFile: true})
 		return tc, nil
 	}
+	approved, err := e.reviewOutsideOutput(ctx, tc, executionID, operator, subject.Path)
+	if err != nil {
+		return tc, err
+	}
+	if approved != nil {
+		tc.Files.ApprovedFileAccess = append(slices.Clone(tc.Files.ApprovedFileAccess), approved.FileAccess...)
+		tc.Files.OutputApproval = &tools.OutputApproval{ExecutionID: executionID, Shown: approved}
+		e.redirectGranted(ctx, &tc, subject.Path)
+		appendExplicitWriteTarget(&tc, tools.ExplicitWriteTarget{Path: canonicalExplicitTargetPath(subject.Path), ExactFile: true})
+		return tc, nil
+	}
 	ctx = context.WithValue(ctx, redirectReviewExecutionKey{}, executionID)
 	ctx = context.WithValue(ctx, redirectReviewSubjectKey{}, subject)
 	args := map[string]any{"command": operator + " " + subject.Path}
@@ -129,6 +143,33 @@ func (e *Boundary) ReviewRedirectRoot(ctx context.Context, tc tools.ToolContext,
 	e.redirectGranted(ctx, &tc, subject.Path)
 	appendExplicitWriteTarget(&tc, tools.ExplicitWriteTarget{Path: canonicalExplicitTargetPath(subject.Path), ExactFile: true})
 	return tc, nil
+}
+
+// reviewOutsideOutput asks for a redirect as the write it leads to, with the
+// place and every rule on the file in one approval. It returns nil when nothing
+// about that write needs an answer.
+func (e *Boundary) reviewOutsideOutput(ctx context.Context, tc tools.ToolContext, executionID, operator, path string) (*hitl.ApprovalResult, error) {
+	if e.Approvals.approvalGate == nil {
+		return nil, nil
+	}
+	action, result, err := e.decideRedirect(ctx, &tc, executionID, operator, hitl.NativePathTarget{Path: path, Write: true}, toolcontract.ReadUse{})
+	if err != nil || result == nil || !result.Required() {
+		return nil, err
+	}
+	args := action.Invocation.Args
+	final, err := e.Approvals.answerForAction(ctx, action, args, tc, result)
+	if err != nil {
+		return nil, err
+	}
+	if !hitl.CheckpointAuthorizes(final) {
+		reject := reviewedAccessReject(policycode.SandboxWriteRootDenied, final)
+		if reject.Data == nil {
+			reject.Data = map[string]any{}
+		}
+		reject.Data["path"] = path
+		return nil, e.Rejections.rejectBeforeInvoke(ctx, action.Invocation.Tool, tc.Identity.Agent, args, reject)
+	}
+	return result, nil
 }
 
 // redirectGranted carries the gate's current path grants into tc, so the spawn

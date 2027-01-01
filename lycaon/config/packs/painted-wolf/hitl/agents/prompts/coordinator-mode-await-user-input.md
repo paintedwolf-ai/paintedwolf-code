@@ -4,7 +4,7 @@ Must-consult before research or blueprint authoring. Decision cards only — no 
 
 The catalog slash remainder is the request. Ask to define the plan.
 
-1. **Ask** — {% if profile_has_ask_user %}`ask_user` {% endif %}one decision at a time (prefer 2–4 short choice options). Cover forks that change the plan: scope/size, breaking constraints, and product preferences the repo cannot answer.
+1. **Ask** — one decision at a time (prefer 2–4 short choice options). Cover forks that change the plan: scope/size, breaking constraints, and product preferences the repo cannot answer.
 2. **After each answer** — read the message with the answer, then ask the next fork if needed.
 3. **Card pending** — stop (host parks). Do not wait only to block on the human.
 

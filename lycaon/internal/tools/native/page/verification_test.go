@@ -2,19 +2,21 @@ package page
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+
 	"github.com/lycaon/lycaon/internal/browser"
 	"github.com/lycaon/lycaon/internal/browser/pagesession"
 	"github.com/lycaon/lycaon/internal/browserengine/browsertest"
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
-	"os"
-	"path/filepath"
-	"testing"
 )
 
 func TestPageActionVerifiesOnlyTheDeclaredLiveDocumentTransition(t *testing.T) {
@@ -36,11 +38,11 @@ func TestPageActionVerifiesOnlyTheDeclaredLiveDocumentTransition(t *testing.T) {
 	}
 	db := testdbfixture.Open(t, "transition.db")
 	testdbseed.InsertWorkflowRun(t, db, "run", "session", testdbseed.DefaultProjectID)
-	store := progress.NewSQLStore(db)
+	store := progresstest.Over(db, progress.NewSQLStore(db))
 	args := map[string]any{"id": entry.ID, "actions": []any{map[string]any{"type": "click", "selector": "#move"}}}
 	tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "session", ToolCallID: "move"}, Turn: tools.InvocationTurn{UserIntentID: "intent"}}
 	for _, document := range []string{"old-document", version} {
-		res, err := store.Apply(t.Context(), "session", progress.Mutation{Add: []progress.AddRowSpec{{Label: "Game outcome", Objective: &progress.ObjectiveSpec{Artifact: progress.VerificationArtifact{Kind: "deployment", Identity: entry.ID, Version: document}, Predicate: progress.VerificationPredicate{Kind: "transition", ActionSelector: "#move", Selector: "#result", Expected: "Won"}}}}}, progress.ApplyOptions{TurnID: "intent"})
+		res, err := store.Apply(t.Context(), "session", progresstest.Edit{Add: []progresstest.Item{{Label: "Game outcome", Objective: &progress.ObjectiveSpec{Artifact: progress.VerificationArtifact{Kind: "deployment", Identity: entry.ID, Version: document}, Predicate: progress.VerificationPredicate{Kind: "transition", ActionSelector: "#move", Selector: "#result", Expected: "Won"}}}}}, progresstest.Turn{ID: "intent"})
 		testutil.FailErr(t, "declare", err)
 		args["objective_id"] = res.AddedItemIDs[0]
 		output, err := ActHandler(pages, nil, store)(t.Context(), args, tc)

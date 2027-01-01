@@ -84,18 +84,18 @@ func TestAllTerminalAndOpenSteps(t *testing.T) {
 
 func TestRenderMarkdownAndBuildDigest(t *testing.T) {
 	s := progresstest.New(t, "root-1")
-	out, err := s.Apply(t.Context(), "root-1", progress.Mutation{
-		Replace: []progress.RowSpec{
+	out, err := s.Apply(t.Context(), "root-1", progresstest.Edit{
+		Replace: []progresstest.Item{
 			{Label: "a", State: progress.ProgressStatePending},
 			{Label: "b", State: progress.ProgressStateOptional},
 		},
-	}, progress.ApplyOptions{})
+	}, progresstest.Turn{})
 	testutil.FailErr(t, "apply initial rows", err)
 	if out.Snapshot.RenderMarkdown() != "- [ ] a\n- [>] b" {
 		t.Fatalf("RenderMarkdown = %q", out.Snapshot.RenderMarkdown())
 	}
 	digest := progress.BuildDigest(out.Snapshot)
-	if digest.Revision != 1 || len(digest.Steps) != 1 || digest.Steps[0].Label != "a" {
+	if digest.Revision != out.Snapshot.DocumentVersion() || len(digest.Steps) != 1 || digest.Steps[0].Label != "a" {
 		t.Fatalf("BuildDigest = %+v", digest)
 	}
 	other, err := s.Snapshot(t.Context(), "other")
@@ -105,7 +105,7 @@ func TestRenderMarkdownAndBuildDigest(t *testing.T) {
 	}
 }
 
-func TestInitialProgressItemStateAndValidateMutationFromIndependentInputs(t *testing.T) {
+func TestInitialProgressItemStates(t *testing.T) {
 	predicateCases := []struct {
 		state string
 		want  bool
@@ -120,29 +120,6 @@ func TestInitialProgressItemStateAndValidateMutationFromIndependentInputs(t *tes
 	for _, tc := range predicateCases {
 		if got := progress.IsInitialProgressItemState(tc.state); got != tc.want {
 			t.Fatalf("IsInitialProgressItemState(%q) = %t, want %t", tc.state, got, tc.want)
-		}
-	}
-
-	mutationCases := []struct {
-		state      string
-		wantAccept bool
-	}{
-		{state: "", wantAccept: true},
-		{state: "pending", wantAccept: true},
-		{state: "optional", wantAccept: true},
-		{state: "done", wantAccept: false},
-		{state: "na", wantAccept: false},
-		{state: "unknown", wantAccept: false},
-	}
-	for _, tc := range mutationCases {
-		err := progress.ValidateMutation(progress.Mutation{
-			Add: []progress.AddRowSpec{{Label: "step", State: tc.state}},
-		})
-		if tc.wantAccept && err != nil {
-			t.Fatalf("ValidateMutation(add.state=%q) returned unexpected error: %v", tc.state, err)
-		}
-		if !tc.wantAccept && err == nil {
-			t.Fatalf("ValidateMutation(add.state=%q) unexpectedly accepted non-initial state", tc.state)
 		}
 	}
 }

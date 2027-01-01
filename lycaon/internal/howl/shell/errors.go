@@ -8,6 +8,9 @@ import (
 	"io"
 	"io/fs"
 
+	"modernc.org/sqlite"
+	lib "modernc.org/sqlite/lib"
+
 	"github.com/lycaon/lycaon/internal/errornode"
 	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
@@ -17,8 +20,6 @@ import (
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
-	"modernc.org/sqlite"
-	lib "modernc.org/sqlite/lib"
 )
 
 // ErrUnknownName reports an operand that names no database in the caller's
@@ -30,11 +31,12 @@ var ErrUnknownName = errors.New("no database with that name in this view")
 // it can never accept.
 var ErrUnmanagedOperand = fmt.Errorf("%w: not a session database address", ErrUnknownName)
 
-// RecordsWrite returns the object a refused records write named.
-func RecordsWrite(err error) (string, bool) {
+// RecordsWrite returns the object a refused records write named, and whether a
+// worker tried to change what only its coordinator may.
+func RecordsWrite(err error) (target string, onlyCoordinator bool) {
 	var denied *admit.Refusal
 	if errors.As(err, &denied) && denied.Records {
-		return denied.Target, true
+		return denied.Target, denied.OnlyCoordinator
 	}
 	return "", false
 }
@@ -270,6 +272,9 @@ func causeKind(err error) ErrorKind {
 	if _, ok := RecordsCodedReject(err); ok {
 		return RecordsCoded
 	}
+	if _, ok := errors.AsType[*recordrelations.HostFaultError](err); ok {
+		return RecordsFailed
+	}
 	var duplicate *AlreadyCommittedError
 	if errors.As(err, &duplicate) {
 		return AlreadyPublished
@@ -360,6 +365,9 @@ func prepareError(tokens []string, err error) error {
 	}
 	if depth != 0 {
 		return classify(Syntax, err)
+	}
+	if count := miscounted(tokens); count != nil {
+		return classify(ValueCount, errors.Join(count, err))
 	}
 	return classify(UnknownObject, err)
 }

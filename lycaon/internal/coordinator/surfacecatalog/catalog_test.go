@@ -41,7 +41,7 @@ func TestBundledInvestigateLoadsEveryCapabilityItNames(t *testing.T) {
 			t.Fatalf("implement_investigate loadable tools lack %s", want)
 		}
 	}
-	for _, floor := range []string{"command", "task", "answer_decision", "worker_cancel", "wait", "request_tools", "source_history"} {
+	for _, floor := range []string{"command", "request_tools"} {
 		if !contains(row.Floor, floor) {
 			t.Fatalf("implement_investigate floor lacks %s", floor)
 		}
@@ -235,21 +235,6 @@ func TestPublishingSurfaces(t *testing.T) {
 	for _, id := range []string{"implement_synthesis", "observe_synthesis"} {
 		if row, err := catalog.Surface(id); err != nil || row.PublishesMidTurnText {
 			t.Errorf("%s must keep tool-step text private: %+v, %v", id, row, err)
-		}
-	}
-}
-
-func TestCommandSurfacesCanInspectContinuations(t *testing.T) {
-	catalog, err := Load()
-	testutil.FailErr(t, "load command surfaces", err)
-	for _, id := range catalog.SurfaceIDs() {
-		row, err := catalog.Surface(id)
-		testutil.FailErr(t, "read command surface", err)
-		if !contains(row.FloorTools(), "command") && !contains(row.LoadableTools(), "command") {
-			continue
-		}
-		if !contains(row.FloorTools(), "command_output") && !contains(row.LoadableTools(), "command_output") {
-			t.Errorf("%s cannot read a running program's output", id)
 		}
 	}
 }

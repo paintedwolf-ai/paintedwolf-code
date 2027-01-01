@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/sourceblob"
 	"os"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
-	"github.com/lycaon/lycaon/internal/textfile"
+	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/sourceblob"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -18,7 +20,7 @@ func reviewAgentMutation(ctx context.Context, tc tools.ToolContext, m agentMutat
 	if metadata {
 		preview.PreviewNote = m.MetadataChange
 	}
-	if err := tc.ReviewFileChanges(ctx, mutationFileChange(m, preview)); err != nil {
+	if err := tc.ReviewFileChanges(ctx, append(slices.Clone(m.Inside), m.fileChange(preview, metadata))...); err != nil {
 		return err
 	}
 	verifyTarget := verifyMutationSnapshot
@@ -26,22 +28,36 @@ func reviewAgentMutation(ctx context.Context, tc tools.ToolContext, m agentMutat
 		// A removed or replaced entry is the entry itself, never a link's target.
 		verifyTarget = verifyEntrySnapshot
 	}
-	if err := verifyTarget(ctx, target, m.BeforeSHA256, m.IsDir); err != nil {
-		return err
+	if !m.BeforeFromDraft {
+		if err := verifyTarget(ctx, target, m.BeforeSHA256, m.IsDir); err != nil {
+			return err
+		}
 	}
-	if m.FromAbsPath != "" {
+	if m.FromAbsPath != "" && !m.AfterFromDraft {
 		return verifyMutationSnapshot(ctx, from, m.AfterSHA256, m.IsDir)
 	}
 	return nil
 }
 
-func mutationFileChange(m agentMutation, preview api.ApprovalFileChange) tools.FileChange {
-	return tools.FileChange{Preview: preview, Path: m.AbsPath, FromPath: m.FromAbsPath, RecoveryLoss: m.Unrecoverable, Removes: m.Op == api.SourceChangeOpDelete, MakesFolder: m.IsDir && m.Op == api.SourceChangeOpCreate}
+// fileChange is the mutation as a person reviews it.
+func (m agentMutation) fileChange(preview api.ApprovalFileChange, metadata bool) tools.FileChange {
+	change := tools.FileChange{Preview: preview, Path: m.AbsPath, FromPath: m.FromAbsPath, RecoveryLoss: m.Unrecoverable, Removes: m.Op == api.SourceChangeOpDelete, Folder: m.IsDir}
+	switch {
+	case m.Op == api.SourceChangeOpDelete:
+		change.Kind = hitl.FileRemoval
+	case m.Op == api.SourceChangeOpRename:
+		change.Kind = hitl.FileMove
+	case m.IsLink:
+		change.Kind = hitl.FileLink
+	case metadata:
+		change.Kind = hitl.FileMetadata
+	}
+	return change
 }
 
 func reviewHeldAgentMutation(ctx context.Context, tc tools.ToolContext, m agentMutation, target fseffect.Location, held fseffect.Target) error {
 	preview := agentMutationPreview(tc, m, target, fseffect.Location{})
-	if err := tc.ReviewFileChanges(ctx, mutationFileChange(m, preview)); err != nil {
+	if err := tc.ReviewFileChanges(ctx, m.fileChange(preview, false)); err != nil {
 		return err
 	}
 	return verifyHeldMutationSnapshot(ctx, target, held, m.BeforeSHA256)
@@ -117,8 +133,8 @@ func agentMutationPreview(tc tools.ToolContext, m agentMutation, target, from fs
 func showContents(p *api.ApprovalFileChange, tc tools.ToolContext, before, after []byte) {
 	p.BeforeBytes, p.AfterBytes = max(p.BeforeBytes, int64(len(before))), max(p.AfterBytes, int64(len(after)))
 	var beforeNote, afterNote string
-	p.Before, beforeNote = approvalText(before, p.BeforeBytes)
-	p.After, afterNote = approvalText(after, p.AfterBytes)
+	p.Before, beforeNote = tools.FileChangeText(before, p.BeforeBytes)
+	p.After, afterNote = tools.FileChangeText(after, p.AfterBytes)
 	// The review carries the reference the call named, never the value it resolves.
 	p.Before, p.After = tc.Effects.Secrets.ReferenceEchoes(p.Before), tc.Effects.Secrets.ReferenceEchoes(p.After)
 	if beforeNote != "" {
@@ -129,22 +145,33 @@ func showContents(p *api.ApprovalFileChange, tc tools.ToolContext, before, after
 	}
 }
 
-// PreviewTextOmitted stands for a text that a review has no room for.
-const PreviewTextOmitted = "Text preview omitted to keep this review within its content limit. The change identifies its size and content hash."
+// unversionedReplacement describes the removal of the file that mutation
+// replaces, when source history cannot hold it.
+func unversionedReplacement(ctx context.Context, tctx tools.ToolContext, target mutationTarget, mutation agentMutation) (agentMutation, bool, error) {
+	if mutation.Op != api.SourceChangeOpWrite || mutation.BeforeSize <= sourceblob.MaxRevisionContentBytes {
+		return agentMutation{}, false, nil
+	}
+	if info, err := os.Lstat(target.Abs); err != nil || !info.Mode().IsRegular() {
+		return agentMutation{}, false, err
+	}
+	replaced := agentMutation{Memory: mutation.Memory, Op: api.SourceChangeOpDelete, AbsPath: target.Abs,
+		BeforeSHA256: mutation.BeforeSHA256, BeforeSize: mutation.BeforeSize}
+	if _, ok := recoverableRemoval(tctx, replaced); !ok {
+		return agentMutation{}, false, nil
+	}
+	return replaced, true, measureAgentRemoval(ctx, tctx, target, &replaced, target.Location.Rel)
+}
 
-func approvalText(raw []byte, size int64) (string, string) {
-	if size > sourceblob.MaxRevisionContentBytes {
-		return "", "This file is too large for a text preview. The change identifies its size and content hash."
+func currentDiskRevision(role toolcontract.ExecutionRevisionRole, rootID, rel, sha string, size int64) toolcontract.ExecutionRevision {
+	return toolcontract.ExecutionRevision{
+		Role:           role,
+		Mode:           toolcontract.PublishedDiskRevision,
+		Basis:          toolcontract.CapturedRevision,
+		RootID:         rootID,
+		Path:           rel,
+		DiskSHA256:     sha,
+		Representation: toolcontract.OriginalEncodedBytes,
+		ContentSHA256:  sha,
+		ContentBytes:   size,
 	}
-	if size > int64(len(raw)) {
-		return "", PreviewTextOmitted
-	}
-	if len(raw) == 0 {
-		return "", ""
-	}
-	text, _, err := textfile.Decode(raw, textfile.LimitsForRaw(sourceblob.MaxRevisionContentBytes))
-	if err != nil {
-		return "", "This file has no text preview. The change identifies its size and content hash."
-	}
-	return text, ""
 }

@@ -5,7 +5,7 @@ import (
 	"log/slog"
 	"strings"
 
-	workertools "github.com/lycaon/lycaon/internal/tools/native/workercontrol"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
@@ -101,8 +101,8 @@ func (m *Service) Closeout(
 		} else {
 			data["leg_command_mutation_capable"] = commandMutationCapable(sess, reader)
 		}
-		// The closeout request offers only the report tool.
-		closeoutReader, err := reader.Restricted([]string{workertools.CompleteLegTool})
+		// The closeout request offers only the command that delivers.
+		closeoutReader, err := reader.Restricted([]string{toolcontract.ToolCommand})
 		if err != nil {
 			slog.WarnContext(ctx, "worker closeout reader", "session_id", sess.ID, "error", err)
 		}

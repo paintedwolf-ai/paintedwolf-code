@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -471,7 +472,7 @@ func TestAFireThatComesWithTheLimitIsTold(t *testing.T) {
 	res, err := awaitFire(t.Context(), nil, func() (WaitResult, bool, error) {
 		looks++
 		return WaitResult{Output: "fire"}, looks > 1, nil
-	}, func() {}, nil, time.Nanosecond, "wait")
+	}, func() commandprogram.WaitState { return commandprogram.WaitState{Statement: "wait"} }, nil, time.Nanosecond)
 	testutil.FailErr(t, "wait", err)
 	if res.Capped || res.Output != "fire" {
 		t.Fatalf("the wait returns %+v", res)

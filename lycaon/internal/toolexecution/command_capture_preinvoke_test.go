@@ -46,16 +46,6 @@ func TestCommandCaptureValidationRejectsBeforeApprovalAndOwnerDispatch(t *testin
 			args:     map[string]any{"command": "python3 src/main.py > out.txt", "terminal_capture": map[string]any{}},
 			wantCode: "COMMAND_REDIRECTION_UNSUPPORTED",
 		},
-		{
-			name:     "terminal_capture incompatible progress_update",
-			args:     map[string]any{"command": "python3 src/main.py", "progress_update": map[string]any{"replace": []any{map[string]any{"label": "Capture"}}}, "terminal_capture": map[string]any{}},
-			wantCode: "TOOL_ARGS_INVALID",
-		},
-		{
-			name:     "snapshot_capture incompatible progress_update",
-			args:     map[string]any{"command": "python3 src/main.py", "progress_update": map[string]any{"replace": []any{map[string]any{"label": "Capture"}}}, "snapshot_capture": map[string]any{}},
-			wantCode: "TOOL_ARGS_INVALID",
-		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var effects tools.ToolInvocationOut

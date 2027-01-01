@@ -2,9 +2,6 @@ facts:
   - name: can_any_git_read
     type: bool
     states: At least one workspace root has Git, is not a worker branch, and offers Git inspection forms through command.
-  - name: can_ask_user_secret
-    type: bool
-    states: Ask-user is offered and its projected schema accepts response_type secret and the secret object.
   - name: can_command_external_selector
     type: bool
     states: Command is offered with external execution and the explicit external selector is visible.
@@ -50,6 +47,9 @@ facts:
   - name: card_may_dispatch
     type: bool
     states: The surface card can dispatch worker tasks.
+  - name: closed_personal_places
+    type: "[]string"
+    states: The person's own folders on this computer that sandboxed programs of the session cannot read, apart from attached folders inside them and what the person approved.
   - name: command_external_hidden
     type: bool
     states: The explicit external selector on command is hidden for this session.
@@ -86,6 +86,9 @@ facts:
   - name: on_worker_branch
     type: bool
     states: The workspace is on an isolated worker branch.
+  - name: worker_start_limits
+    type: "[]map[string]any"
+    states: Bounded fields of a worker's start, each with its most entries or characters.
   - name: plan_research_depths
     type: "[]map[string]any"
     states: Research depths a plan may declare, each with its id and when to choose it.
@@ -95,6 +98,9 @@ facts:
   - name: profile_can_park_command
     type: bool
     states: The offered command schema accepts until_complete.
+  - name: command_runs_programs
+    type: bool
+    states: The command tool runs programs on files, not only on the session records and skill files.
   - name: profile_command_external_exec
     type: bool
     states: The executor admits command programs that run external executables.
@@ -119,9 +125,6 @@ facts:
   - name: profile_has_retrieval
     type: bool
     states: At least one external retrieval tool is offered on this turn.
-  - name: profile_has_scan_drilldown
-    type: bool
-    states: At least one scan drill-down tool is offered on this turn.
   - name: profile_has_terminal_capture
     type: bool
     states: Command admits external execution for one-shot terminal capture.
@@ -137,18 +140,12 @@ facts:
   - name: progress_gated_tools
     type: "[]string"
     states: Offered tools gated on an active progress checklist item.
-  - name: progress_ungated_lifecycle_tools
-    type: "[]string"
-    states: Offered worker-lifecycle tools that run without an active progress checklist item.
   - name: read_globs
     type: "[]string"
     states: Readable path globs for this coordinator surface.
   - name: read_scope_set
     type: bool
     states: The profile names the project paths it can read. Without names, every project path is in its read scope.
-  - name: recall_may_widen
-    type: bool
-    states: Recall supports widening beyond the current leg.
   - name: requestable_capabilities
     type: "[]string"
     states: Capability group labels for tools loadable via request_tools.
@@ -185,6 +182,12 @@ facts:
   - name: runner_loopback_connect_tools
     type: "[]string"
     states: Offered host-runner tools that can connect to loopback ports.
+  - name: finding_summary_characters
+    type: int
+    states: Most characters in the summary of a finding shared with other workers.
+  - name: finding_body_bytes
+    type: int
+    states: Most bytes in the body of a finding shared with other workers.
   - name: runner_park_seconds
     type: int
     states: Seconds a command call holds a waiting program before parking it in the background.
@@ -257,9 +260,6 @@ facts:
   - name: web_search_enabled
     type: bool
     states: Web search and fetch are enabled for this session.
-  - name: worker_check_ins
-    type: "[]map[string]any"
-    states: Worker tools, offered or loadable, that reach the coordinator, each with the chat item its presentation catalog entry declares (note or question); empty for coordinators.
   - name: worker_leg
     type: bool
     states: The session was started by a coordinator and reports to it.
@@ -296,6 +296,10 @@ families:
     over: database_tables
     type: bool
     states: Reader can query the named table with sqlite3 on this turn, in the session records or in at least one attached folder.
+  - pattern: can_write.{operation}
+    over: record_operations
+    type: bool
+    states: Reader can make the named change with sqlite3 or Python on this turn. The member is the operation's id in record-relations.yaml with an underscore for the dot, such as workers_insert.
 
 reserved_prefixes:
   - profile_
@@ -309,6 +313,7 @@ reserved_prefixes:
   - can_spawn_
   - can_run
   - can_read
+  - can_write
 
 # Template {% set %} names under these prefixes read as capability predicates,
 # so a template may not bind them even when no fact of that name is declared.

@@ -1,11 +1,13 @@
 package main
 
 import (
-	"github.com/lycaon/lycaon/internal/configlayout"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/configlayout"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolschema"
@@ -227,7 +229,7 @@ func TestVisibilityClassMembership(t *testing.T) {
 		vis  Visibility
 		want []string
 	}{
-		{VisibilityCoordinatorInternal, []string{"git_status", "pack_board", "read_findings", "read_review", "update_progress"}},
+		{VisibilityCoordinatorInternal, []string{"git_status", "pack_board", "read_findings", "update_progress"}},
 		{VisibilityLongRunning, []string{"command", "instruct_worker", "python", "task", "wait"}},
 	} {
 		got := cfg.ToolsWithVisibility(tc.vis)
@@ -265,8 +267,8 @@ func TestValidateRejectsTitleKeyThatCannotProduceAString(t *testing.T) {
 		key      string
 		contains string
 	}{
-		{"object", "submit_verdict", "verdict", "an object"},
-		{"integer", "wait", "timeout_ms", "an integer"},
+		{"object", "command", "secret_use", "an object"},
+		{"integer", "terminal_read", "timeout_ms", "an integer"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -528,9 +530,11 @@ func TestValidateRetirementsAndNewProperties(t *testing.T) {
 	})
 }
 
-func TestWaitPresentationCoversExactlyTheSchemaInPriorityOrder(t *testing.T) {
-	cfg, schemas, _ := loadBundled(t)
-	kinds := toolschema.ConditionKindEnum(schemas.Tools["wait"].Schema)
+func TestWaitPresentationCoversExactlyTheReleasedKindsInPriorityOrder(t *testing.T) {
+	cfg, _, _ := loadBundled(t)
+	declared, err := toolschema.LoadConditionKinds()
+	testutil.FailErr(t, "load condition kinds", err)
+	kinds := releasedWaitKinds(declared)
 	if len(kinds) == 0 || len(cfg.WaitConditions) != len(kinds) {
 		t.Fatalf("wait conditions: %v, presentation: %v", kinds, cfg.WaitConditions)
 	}
@@ -599,23 +603,13 @@ func TestLoadToolRetirements_RejectsDuplicateKeysAndAllowsSharedSuccessor(t *tes
 	}
 }
 
-func TestValidateWorkerDispatchTools_RejectsInvalidAndDuplicateNames(t *testing.T) {
+func TestWorkerDispatchToolsAreTheRetiredOnesThatCanBeShown(t *testing.T) {
 	cfg, _, _ := loadBundled(t)
-	got, err := cfg.ValidateWorkerDispatchTools([]string{"task"})
-	if err != nil || len(got) != 1 || got[0] != "task" {
-		t.Fatalf("ValidateWorkerDispatchTools([task]) = (%v, %v), want ([task], nil)", got, err)
+	got, err := cfg.WorkerDispatchTools(map[string][]string{"task": {"task_dispatch"}, "no_such_tool": {"other"}})
+	if err != nil || !slices.Equal(got, []string{"task"}) {
+		t.Fatalf("dispatch tools = %v, %v", got, err)
 	}
-	for name, raw := range map[string][]string{
-		"empty":      nil,
-		"blank":      {" "},
-		"whitespace": {" task "},
-		"duplicate":  {"task", "task"},
-		"unknown":    {"no_such_tool"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			if _, err := cfg.ValidateWorkerDispatchTools(raw); err == nil {
-				t.Fatalf("ValidateWorkerDispatchTools(%v) unexpectedly succeeded", raw)
-			}
-		})
+	if got, err := cfg.WorkerDispatchTools(map[string][]string{"no_such_tool": {"task_dispatch"}}); err == nil {
+		t.Fatalf("a tool that cannot be shown was accepted: %v", got)
 	}
 }

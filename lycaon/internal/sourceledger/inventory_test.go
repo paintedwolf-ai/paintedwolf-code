@@ -71,88 +71,12 @@ func TestSuspendInventoryCancelsAllBranchesAndBlocksAdmission(t *testing.T) {
 	testutil.FailErr(t, "resume new generation", st.Inventory.EnsureInventory(ctx, InventoryRequest{ProjectID: "p1", RootsGeneration: 2}))
 }
 
-func TestEnsureInventoryCoalescesAndRunsNewestRootsGeneration(t *testing.T) {
-	st, ctx := openLedger(t)
-	started := make(chan struct{})
-	release := make(chan struct{})
-	var calls atomic.Int32
-	st.Inventory.inventoryReconcile = func(_ context.Context, _ string, roots []RootSpec) (int, error) {
-		call := calls.Add(1)
-		if call == 1 {
-			close(started)
-			<-release
-		}
-		return len(roots), nil
-	}
-
-	firstDone := make(chan error, 1)
-	go func() {
-		firstDone <- st.Inventory.EnsureInventory(ctx, InventoryRequest{
-			ProjectID: "p1", RootsGeneration: 1,
-			Roots: []RootSpec{{ID: "r1", Path: "/first"}},
-		})
-	}()
-	select {
-	case <-started:
-	case <-t.Context().Done():
-		t.Fatal("first inventory generation did not start")
-	}
-
-	testutil.FailErr(t, "join same generation", st.Inventory.EnsureInventory(ctx, InventoryRequest{
-		ProjectID: "p1", RootsGeneration: 1,
-		Roots: []RootSpec{{ID: "r1", Path: "/duplicate"}},
-	}))
-	testutil.FailErr(t, "queue next generation", st.Inventory.EnsureInventory(ctx, InventoryRequest{
-		ProjectID: "p1", RootsGeneration: 2,
-		Roots: []RootSpec{{ID: "r1", Path: "/next"}, {ID: "r2", Path: "/added"}},
-	}))
-	close(release)
-	select {
-	case err := <-firstDone:
-		testutil.FailErr(t, "finish inventory", err)
-	case <-t.Context().Done():
-		t.Fatal("inventory generations did not finish")
-	}
-	if got := calls.Load(); got != 2 {
-		t.Fatalf("inventory calls = %d, want one active plus one newer generation", got)
-	}
-	state, err := st.Inventory.InventoryState(ctx, "p1", "", 2)
-	testutil.FailErr(t, "inventory state", err)
-	if !state.Complete || state.Phase != InventoryReady || state.CompletedGeneration != 2 || state.FileCount != 2 {
-		t.Fatalf("inventory state = %+v", state)
-	}
-}
-
 func TestInventoryStateIsUninitializedWithoutDurableRow(t *testing.T) {
 	st, ctx := openLedger(t)
 	state, err := st.Inventory.InventoryState(ctx, "p1", "", 3)
 	testutil.FailErr(t, "inventory state", err)
 	if state.Complete || state.Phase != InventoryUninitialized || state.CompletedGeneration != -1 {
 		t.Fatalf("inventory state = %+v", state)
-	}
-}
-
-func TestInventoryJobRetirementCannotDeleteNewerJob(t *testing.T) {
-	st, _ := openLedger(t)
-	completed := InventoryRequest{ProjectID: "p1", RootsGeneration: 1, requestedEpoch: "epoch-1", serial: 1}
-	retiring := &inventoryJob{request: completed, done: make(chan struct{})}
-	st.Inventory.inventoryJobs["p1"] = retiring
-
-	if !st.Inventory.settleInventoryJob("p1", retiring, completed, nil) {
-		t.Fatal("completed inventory job did not settle")
-	}
-	select {
-	case <-retiring.done:
-	default:
-		t.Fatal("settled job did not release its waiters")
-	}
-	newer := &inventoryJob{request: InventoryRequest{
-		ProjectID: "p1", RootsGeneration: 2, requestedEpoch: "epoch-2", serial: 2,
-	}, done: make(chan struct{})}
-	st.Inventory.inventoryJobs["p1"] = newer
-	st.Inventory.releaseInventoryJob("p1", retiring)
-	if st.Inventory.inventoryJobs["p1"] != newer {
-		t.Fatal("retiring job deleted the newer inventory record")
 	}
 }
 
@@ -345,10 +269,10 @@ func TestEnsureInventoryPropagatesProjectLookupFailureAndReleasesLock(t *testing
 	if !st.Inventory.inventoryMu.TryLock() {
 		t.Fatal("inventoryMu remained locked after project lookup failure")
 	}
-	activeJobs := len(st.Inventory.inventoryJobs)
+	activeJobs := len(st.Inventory.passes)
 	st.Inventory.inventoryMu.Unlock()
 	if activeJobs != 0 {
-		t.Fatalf("failed project lookup admitted %d inventory jobs, want 0", activeJobs)
+		t.Fatalf("failed project lookup admitted %d inventory passes, want 0", activeJobs)
 	}
 
 	// Restore table and prove inventoryMu was released so a subsequent caller succeeds.
@@ -433,7 +357,6 @@ func TestEnsureInventoryInvalidatesSameGenerationWhenEpochAdvances(t *testing.T)
 		ProjectID:       "p1",
 		RootsGeneration: 1,
 		Roots:           []RootSpec{{ID: "r1", Path: root}},
-		Wait:            true,
 	}
 	testutil.FailErr(t, "initial inventory", st.Inventory.EnsureInventory(ctx, req))
 	if calls.Load() != 1 {

@@ -195,8 +195,9 @@ func TestPromotionCountsAsChangedFiles(t *testing.T) {
 				sess, err := sessions.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 				testutil.FailErr(t, "create session", err)
 				reg := toolstest.NewRegistry()
-				testutil.FailErr(t, "register promote_overlay", reg.Register("promote_overlay", func(_ context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
+				testutil.FailErr(t, "register command", reg.Register("command", func(_ context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
 					tc.Effects.Out.OverlayPromotion = promotion
+					tc.Effects.Out.NoteFilesChanged()
 					return landed, nil
 				}))
 				deps := promptloop.StoreDeps(sessions)
@@ -204,7 +205,7 @@ func TestPromotionCountsAsChangedFiles(t *testing.T) {
 				deps.Context.Tools = reg
 				deps.Tools.Invocations = invocation.NewSQLRecorder(database)
 				deps.Model.LLM = llm.NewMockProvider(&llm.MockConfig{Responses: mockToolThenDone("run tool", []llm.MockToolCall{
-					{ID: "call", Name: "promote_overlay", Args: map[string]any{"overlay_id": "result-1"}},
+					{ID: "call", Name: "command", Args: map[string]any{"command": "land"}},
 				})})
 				if withheld {
 					deps.Closeout.EvaluateContentAnchor = func(_ context.Context, _ *api.Session, anchor string, _ oar.ContentObservation, _ string, _ map[string]any) (*guidance.Refusal, bool) {

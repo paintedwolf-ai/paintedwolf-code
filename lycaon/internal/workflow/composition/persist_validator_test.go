@@ -23,7 +23,7 @@ func testPersister(t *testing.T) (*workflowcomposition.Persister, *workflowdraft
 	testutil.FailErr(t, "build conditions registry", err)
 	agents := orchestration.NewMemoryAgentRegistry()
 	_ = orchestration.LoadRequiredAgentRegistry(context.Background(), agents)
-	store := draftstest.NewStore(t, "sess-1", "s")
+	store := draftstest.NewStore(t, "sess-1", "sess-2", "s")
 	return &workflowcomposition.Persister{
 		SessionStore: store,
 		Registry:     reg,
@@ -167,5 +167,56 @@ phases:
 	}
 	if _, err := store.Get(context.Background(), "sess-1", "hotfix", "1.0.0"); err == nil {
 		t.Fatal("expected session row deleted")
+	}
+}
+
+func TestPublishRefusesATriggerTakenSinceThePlan(t *testing.T) {
+	p, store := testPersister(t)
+	projectDir := t.TempDir()
+	manifestFor := func(id string) string {
+		return "id: " + id + `
+version: 1.0.0
+extends: plan@1.0.0
+initial_posture: spec
+agents:
+  - { id: plan-writer, tools: profile }
+  - { id: implementer, tools: profile }
+phases:
+  - id: research
+    activity_label: Test phase
+    next: build
+  - id: build
+    activity_label: Test phase
+    on_enter:
+      set_posture: build
+    complete_when: gates_satisfied
+    gates:
+      - delegation_closeout_complete
+      - evidence_passed:verify
+`
+	}
+	testutil.FailErr(t, "seed first draft", store.Upsert(t.Context(), "sess-1", []byte(manifestFor("alpha")), workflowdrafts.Coordinator, nil))
+	testutil.FailErr(t, "seed second draft", store.Upsert(t.Context(), "sess-2", []byte(manifestFor("beta")), workflowdrafts.Coordinator, nil))
+
+	request := func(session, id string) workflowcomposition.PersistRequest {
+		return workflowcomposition.PersistRequest{
+			SessionID: session, ProjectDir: projectDir, WorkflowID: id, Version: "1.0.0", Confirm: true, Trigger: "/shared-trigger",
+		}
+	}
+	planned, err := p.Plan(t.Context(), request("sess-1", "alpha"))
+	testutil.FailErr(t, "plan the first workflow", err)
+	_, err = p.Persist(t.Context(), request("sess-2", "beta"))
+	testutil.FailErr(t, "publish the second workflow", err)
+	err = p.Publish(t.Context(), *planned)
+	var vf *workflowcomposition.ComposeValidationFailed
+	if !errors.As(err, &vf) || len(vf.Errors) == 0 || vf.Errors[0].Code != "trigger_collision" {
+		t.Fatalf("Publish err = %v, want trigger_collision", err)
+	}
+	// Refused workflow was never written, and its draft remains in the session store.
+	if _, statErr := os.Stat(filepath.Join(projectDir, settingsoverlay.DirName(), "workflows", "alpha", "workflow.yaml")); !os.IsNotExist(statErr) {
+		t.Fatalf("refused workflow file exists: %v", statErr)
+	}
+	if _, getErr := store.Get(t.Context(), "sess-1", "alpha", "1.0.0"); getErr != nil {
+		t.Fatalf("refused draft was deleted: %v", getErr)
 	}
 }

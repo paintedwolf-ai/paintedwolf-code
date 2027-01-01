@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/owedresults"
@@ -279,7 +280,7 @@ func TestAStoppedRoundsCardShowsItsSettlement(t *testing.T) {
 			exec.SetPromptInjects(testInjectRenderer(t))
 			coordinator := &invariantMockSessions{}
 			poller := NewLocalWorkerPoller(f.q, f.q.reads, exec, DefaultWorkersConfig(),
-				&SessionOutcomeBridge{Workers: coordinator, Closure: coordinator, Results: host.Workers.Results})
+				&SessionOutcomeBridge{Workers: coordinator, Results: host.Workers.Results})
 			poller.execute(t.Context(), claimed)
 			testutil.FailErr(t, "deliver", poller.Outcomes.DeliverPending(t.Context()))
 
@@ -910,7 +911,27 @@ func (f *settlementFixture) holdRound(t *testing.T) {
 
 func (f *settlementFixture) withdraw(t *testing.T, cancel func(context.Context, string) error) (workerops.Stop, error) {
 	t.Helper()
-	return newOpsForFixture(f).Stop(t.Context(), f.coord, workerrecords.Op{ID: "withdraw"}, f.worker.Name, stopReason, cancel)
+	return f.stop(t, workerrecords.Op{ID: "withdraw"}, stopReason, cancel)
+}
+
+// stop records a stop and then ends its round with cancel, unless the round has
+// settled.
+func (f *settlementFixture) stop(t *testing.T, op workerrecords.Op, reason string, cancel func(context.Context, string) error) (workerops.Stop, error) {
+	t.Helper()
+	ctx := t.Context()
+	var out workerops.Stop
+	err := db.InTx(ctx, f.db, db.New(f.db), nil, func(_ *db.Queries, tx *sql.Tx) (err error) {
+		out, err = newOpsForFixture(f).StopTx(ctx, tx, f.coord, op, f.worker.WorkerID, reason)
+		return err
+	})
+	if err != nil || out.JobID == "" {
+		return out, err
+	}
+	round, found, err := f.records.RoundByJob(ctx, out.JobID)
+	if err != nil || !found || round.SettledAt != "" {
+		return out, err
+	}
+	return out, cancel(ctx, out.JobID)
 }
 
 func (f *settlementFixture) cancelRound(ctx context.Context, jobID string) error {

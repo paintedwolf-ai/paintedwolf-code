@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/orchestration"
@@ -301,8 +302,8 @@ func TestTopologyStartedInsideReconcileCompletesChildAndResumesParent(t *testing
 
 	waitTopologyStageComplete(t, h.Workflows.Manager, child.ID, orchestration.TopologyBindStageFanOut)
 
-	testutil.WaitFor(t, "parent settles and completes after child topology finishes", func() bool {
-		got, getErr := h.Workflows.Manager.Store.Runs.Get(ctx, parent.ID)
-		return getErr == nil && got != nil && got.CurrentPhase == "done" && got.Status == api.WorkflowRunStatusComplete
-	})
+	// The parent settles once its child's workers are done.
+	if got := waitForRunEnd(ctx, t, h, parent.ID, api.WorkflowRunStatusComplete); got.CurrentPhase != "done" {
+		t.Fatalf("parent completed in phase %s, want done", got.CurrentPhase)
+	}
 }

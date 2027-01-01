@@ -83,18 +83,17 @@ func (c *SimpleCompactor) compactSession(ctx context.Context, info SessionInfo, 
 	if EstimateMessagesTokens(candidate) <= target {
 		reason = "target_reached"
 	}
-	record.RenderTokens = c.recordRoom(text, messages, candidate)
+	record.RenderTokens = c.RecordRoom(text, EstimateMessagesTokens(messages), EstimateMessagesTokens(candidate))
 	return sessionReduction{messages: candidate, continuation: record, reason: reason}, nil
 }
 
-// recordRoom is the size the record may reach as summaries arrive. It is
-// settled with the cut, so a later summary neither undoes the cut's savings nor
-// passes the hard ceiling.
-func (c *SimpleCompactor) recordRoom(text string, before, after []ContextMessage) int {
-	size := EstimateMessagesTokens(after)
-	growth := EstimateMessagesTokens(before) - size - c.cfg.SessionMinSavingsTokens
+// RecordRoom is the size a record shown as text may reach as summaries arrive,
+// after a cut from before to after tokens. A later summary then neither undoes
+// the cut's savings nor passes the hard ceiling.
+func (c *SimpleCompactor) RecordRoom(text string, before, after int) int {
+	growth := before - after - c.cfg.SessionMinSavingsTokens
 	if c.cfg.HardCeilingTokens > 0 {
-		growth = min(growth, c.cfg.HardCeilingTokens-size)
+		growth = min(growth, c.cfg.HardCeilingTokens-after)
 	}
 	current := max(1, tokenest.FromUnitCount(len(text), tokenest.DefaultDivisor))
 	return max(current, min(ContinuationRenderBudget(c.cfg.ModelContextWindow), current+max(0, growth)))

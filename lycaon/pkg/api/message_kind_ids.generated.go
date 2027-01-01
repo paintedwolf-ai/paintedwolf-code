@@ -51,12 +51,14 @@ const (
 	// MessageKindWorkerAssignment tags a coordinator's brief or instruction
 	// applied to a worker round.
 	MessageKindWorkerAssignment MessageKind = "worker_assignment"
+	// MessageKindWorkerCard tags the card of a worker whose start has no card of
+	// its own. The worker's report reaches the model apart from it.
+	MessageKindWorkerCard MessageKind = "worker_card"
 	// MessageKindWorkerContinuation tags the host's continuation entry that opens
 	// a worker round admitted at settlement.
 	MessageKindWorkerContinuation MessageKind = "worker_continuation"
-	// MessageKindWorkerDecisionAnswer tags the answer to a worker's
-	// request_decision; workflow_feedback carries the question, the answer and who
-	// gave it.
+	// MessageKindWorkerDecisionAnswer tags the answer to a worker's question;
+	// workflow_feedback carries the question, the answer and who gave it.
 	MessageKindWorkerDecisionAnswer MessageKind = "worker_decision_answer"
 	// MessageKindPersonDecision tags what a person answered or decided about a
 	// call whose result is already recorded; the tool row keeps its words.
@@ -92,6 +94,7 @@ var allMessageKindValues = []MessageKind{
 	MessageKindHostSecretRedactionNotice,
 	MessageKindUserContinuation,
 	MessageKindWorkerAssignment,
+	MessageKindWorkerCard,
 	MessageKindWorkerContinuation,
 	MessageKindWorkerDecisionAnswer,
 	MessageKindPersonDecision,
@@ -158,6 +161,7 @@ var messageKindExcludedFromModelHistory = map[MessageKind]bool{
 	MessageKindHostSecretRedactionNotice: false,
 	MessageKindUserContinuation:          false,
 	MessageKindWorkerAssignment:          false,
+	MessageKindWorkerCard:                true,
 	MessageKindWorkerContinuation:        false,
 	MessageKindWorkerDecisionAnswer:      false,
 	MessageKindPersonDecision:            false,
@@ -193,6 +197,7 @@ var messageKindHiddenFromPerson = map[MessageKind]bool{
 	MessageKindHostSecretRedactionNotice: true,
 	MessageKindUserContinuation:          false,
 	MessageKindWorkerAssignment:          false,
+	MessageKindWorkerCard:                false,
 	MessageKindWorkerContinuation:        true,
 	MessageKindWorkerDecisionAnswer:      false,
 	MessageKindPersonDecision:            true,

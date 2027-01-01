@@ -68,7 +68,10 @@ type PromptRunResult struct {
 	LastAssistantID      string
 	LastOutputID         string
 	LastAssistantContent string
-	TurnTools            []string
+	// TurnTools are the tools that ran and the row operations they carried out.
+	TurnTools []string
+	// Parked means a wait holds the turn, which goes on later.
+	Parked bool
 	// Reach is what the final model request could call.
 	Reach                toolreach.Request
 	TasksDispatchedCount int

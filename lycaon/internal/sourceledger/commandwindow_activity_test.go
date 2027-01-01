@@ -20,7 +20,7 @@ func forceTestPass(t *testing.T, store *Store, ctx context.Context, root string)
 	t.Helper()
 	req, err := store.Commands.windowInventoryRequest(ctx, "p1", onDiskRoots(root))
 	testutil.FailErr(t, "inventory request", err)
-	req.Force, req.Wait = true, true
+	req.Force = true
 	testutil.FailErr(t, "force inventory pass", store.Inventory.EnsureInventory(ctx, req))
 }
 
@@ -41,13 +41,18 @@ func newestEffects(t *testing.T, store *Store, ctx context.Context) map[string]E
 
 func wantOutsideEffect(t *testing.T, effects map[string]Effect, path string) {
 	t.Helper()
+	wantUnattributedEffect(t, effects, path, CauseFilesystemReconcile)
+}
+
+func wantUnattributedEffect(t *testing.T, effects map[string]Effect, path, cause string) {
+	t.Helper()
 	effect, ok := effects[path]
 	if !ok {
 		t.Fatalf("%s did not reach history: %+v", path, effects)
 	}
 	if effect.CommandWindowID != "" || effect.SessionID != "" || effect.Origin != api.SourceChangeOriginExternal ||
-		effect.Cause != CauseFilesystemReconcile || effect.ActorLabel != "Outside app" {
-		t.Fatalf("%s effect = %+v, want a plain outside change", path, effect)
+		effect.Cause != cause || effect.ActorLabel != "Outside app" {
+		t.Fatalf("%s effect = %+v, want an unattributed change with cause %s", path, effect, cause)
 	}
 }
 
@@ -175,31 +180,27 @@ func TestUnclaimedPassMovesStartsPastADeletion(t *testing.T) {
 	testutil.FailErr(t, "remove old.txt", os.Remove(filepath.Join(root, "old.txt")))
 	deliverWrites(ctx, root, "old.txt")
 	forceTestPass(t, store, ctx, root)
-	wantOutsideEffect(t, newestEffects(t, store, ctx), "old.txt")
+	wantUnattributedEffect(t, newestEffects(t, store, ctx), "old.txt", CauseUnclaimedCommand)
 
 	closeAndSettle(t, ctx, second)
 	writeRootFile(t, root, "later.txt", "later\n")
 	deliverWrites(ctx, root, "later.txt")
 	closeAndSettle(t, ctx, first)
 	effects := newestEffects(t, store, ctx)
-	wantOutsideEffect(t, effects, "old.txt")
+	wantUnattributedEffect(t, effects, "old.txt", CauseUnclaimedCommand)
 	if effects["later.txt"].CommandWindowID != first.ID {
 		t.Fatalf("later file = %+v, want the remaining session's window", effects["later.txt"])
 	}
 }
 
-func windowPins(t *testing.T, store *Store, ctx context.Context, id string) map[string]bool {
+func windowPins(t *testing.T, store *Store, ctx context.Context, window *OpenCommandWindow) map[string]bool {
 	t.Helper()
-	rows, err := store.sqlDB.QueryContext(ctx, `SELECT sha256 FROM source_command_window_objects WHERE window_id = ?`, id)
-	testutil.FailErr(t, "read pins", err)
-	defer func() { _ = rows.Close() }()
 	out := map[string]bool{}
-	for rows.Next() {
-		var sha string
-		testutil.FailErr(t, "scan pin", rows.Scan(&sha))
+	for sha := range window.window.retained.shas {
+		_, err := store.queries.GetSourceBlobObject(ctx, sha)
+		testutil.FailErr(t, "read retained object", err)
 		out[sha] = true
 	}
-	testutil.FailErr(t, "read pin rows", rows.Err())
 	return out
 }
 
@@ -215,7 +216,7 @@ func TestReanchorRetainsTheNewStart(t *testing.T) {
 	deliverWrites(ctx, root, "gap.txt")
 	second, err := window.Hold(ctx)
 	testutil.FailErr(t, "hold after the gap", err)
-	if pins := windowPins(t, store, ctx, window.ID); !pins[sourceblob.ContentSHA([]byte("gap\n"))] {
+	if pins := windowPins(t, store, ctx, window); !pins[sourceblob.ContentSHA([]byte("gap\n"))] {
 		t.Fatalf("pins after the re-anchor = %v, want the gap's file", pins)
 	}
 	second()
@@ -273,7 +274,7 @@ func TestHoldAbandonedDuringReanchorLeavesTheWindowIdle(t *testing.T) {
 		defer store.Commands.windowsMu.Unlock()
 		return window.window.anchoring == nil
 	})
-	if claimant := store.Commands.attributionWindow("p1", onDiskRoots(root)); claimant != nil {
+	if claimant, _ := store.Commands.attributionWindow("p1", onDiskRoots(root)); claimant != nil {
 		t.Fatalf("abandoned hold left window %s claiming drift", claimant.id)
 	}
 	closeAndSettle(t, ctx, window)
@@ -287,7 +288,7 @@ func TestActiveWindowsOfTwoSessionsAttributeToNobody(t *testing.T) {
 	writeRootFile(t, root, "Cargo.lock", "lock\n")
 	deliverWrites(ctx, root, "Cargo.lock")
 	forceTestPass(t, store, ctx, root)
-	wantOutsideEffect(t, newestEffects(t, store, ctx), "Cargo.lock")
+	wantUnattributedEffect(t, newestEffects(t, store, ctx), "Cargo.lock", CauseUnclaimedCommand)
 	for _, session := range []string{"a", "b"} {
 		authored, err := store.Walk.SessionAuthoredPaths(ctx, "p1", session, "r1")
 		testutil.FailErr(t, "session authored paths", err)
@@ -302,7 +303,7 @@ func TestActiveWindowsOfTwoSessionsAttributeToNobody(t *testing.T) {
 	deliverWrites(ctx, root, "later.txt")
 	closeAndSettle(t, ctx, first)
 	effects := newestEffects(t, store, ctx)
-	wantOutsideEffect(t, effects, "Cargo.lock")
+	wantUnattributedEffect(t, effects, "Cargo.lock", CauseUnclaimedCommand)
 	if effects["later.txt"].CommandWindowID != first.ID {
 		t.Fatalf("later file = %+v, want the remaining session's window", effects["later.txt"])
 	}
@@ -336,12 +337,12 @@ func TestIncompleteWindowLeavesThePeersDriftToNobody(t *testing.T) {
 	if listed := store.Commands.OpenSessionWindows("p1", "s1"); len(listed) != 1 || !listed[0].Incomplete {
 		t.Fatalf("open windows = %+v, want it incomplete", listed)
 	}
-	if claimant := store.Commands.attributionWindow("p1", onDiskRoots(root)); claimant != nil {
+	if claimant, _ := store.Commands.attributionWindow("p1", onDiskRoots(root)); claimant != nil {
 		t.Fatalf("window %s claims with an incomplete peer in doubt", claimant.id)
 	}
 	writeRootFile(t, root, "Cargo.lock", "lock\n")
 	forceTestPass(t, store, ctx, root)
-	wantOutsideEffect(t, newestEffects(t, store, ctx), "Cargo.lock")
+	wantUnattributedEffect(t, newestEffects(t, store, ctx), "Cargo.lock", CauseUnclaimedCommand)
 	closeAndSettle(t, ctx, window)
 	closeAndSettle(t, ctx, peer)
 }
@@ -367,7 +368,7 @@ func TestFailedSettlementReportsUnsettledAndListsAsIncomplete(t *testing.T) {
 	if len(listed) != 1 || listed[0].ID != window.ID || !listed[0].Incomplete || !listed[0].Closing {
 		t.Fatalf("open windows = %+v, want the incomplete window", listed)
 	}
-	if claimant := store.Commands.attributionWindow("p1", onDiskRoots(root)); claimant != nil {
+	if claimant, _ := store.Commands.attributionWindow("p1", onDiskRoots(root)); claimant != nil {
 		t.Fatalf("incomplete window %s still claims drift", claimant.id)
 	}
 
@@ -379,7 +380,7 @@ func TestFailedSettlementReportsUnsettledAndListsAsIncomplete(t *testing.T) {
 	if !window.IsSettled() {
 		t.Fatal("window still unsettled after the pass recorded its drift")
 	}
-	wantOutsideEffect(t, newestEffects(t, store, ctx), "gen.txt")
+	wantUnattributedEffect(t, newestEffects(t, store, ctx), "gen.txt", CauseUnclaimedCommand)
 }
 
 // failingLocks refuses observation locks until the test restores the real port.
@@ -449,7 +450,7 @@ func TestFailedGracePassListsAsIncompleteAndClearsOnTheNextPass(t *testing.T) {
 	if listed := store.Commands.OpenSessionWindows("p1", "s1"); len(listed) != 0 {
 		t.Fatalf("open windows after a completed pass = %+v", listed)
 	}
-	wantOutsideEffect(t, newestEffects(t, store, ctx), "gen.txt")
+	wantUnattributedEffect(t, newestEffects(t, store, ctx), "gen.txt", CauseUnclaimedCommand)
 }
 
 // gatedInventory holds passes until the test releases them, and runs during
@@ -488,7 +489,7 @@ func TestPartialRetentionLosesOnlyTheBeforeImage(t *testing.T) {
 	}
 	store.Commands.retention.files = 1
 	partial := openTestWindow(t, store, ctx, root, "make")
-	pins := windowPins(t, store, ctx, partial.ID)
+	pins := windowPins(t, store, ctx, partial)
 	if len(pins) != 1 {
 		t.Fatalf("pins with room for one = %d", len(pins))
 	}
@@ -535,7 +536,7 @@ func TestRetentionPinsStoredObjectsWithoutStoringThemAgain(t *testing.T) {
 	_, err := store.sqlDB.ExecContext(ctx, `UPDATE source_blob_objects SET stored_size = ? WHERE sha256 = ?`, marked, sha)
 	testutil.FailErr(t, "mark the stored object", err)
 	resumed := openTestWindow(t, store, ctx, root, "make again")
-	if pins := windowPins(t, store, ctx, resumed.ID); !pins[sha] {
+	if pins := windowPins(t, store, ctx, resumed); !pins[sha] {
 		t.Fatalf("resumed pins = %v, want the stored object", pins)
 	}
 	object, err := store.queries.GetSourceBlobObject(ctx, sha)

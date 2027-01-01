@@ -40,7 +40,7 @@ var ErrPatchTargetMissing = errors.New("no such file")
 func (o *Owners) CapturePatchTarget(ctx context.Context, tc tools.ToolContext, executionID, oldAbs, newAbs string) (PatchTarget, error) {
 	target := PatchTarget{OldAbs: oldAbs, NewAbs: newAbs}
 	if oldAbs != "" {
-		captured, err := o.Revisions.CaptureBytes(ctx, tc, oldAbs, o.limit("stream_bytes"))
+		captured, err := o.Revisions.CaptureBytes(ctx, tc.ReadingToChange(oldAbs, newAbs), oldAbs, o.limit("stream_bytes"))
 		if err != nil {
 			if _, ok := ordinary(err); ok {
 				return target, errors.Join(ErrPatchTargetMissing, err)
@@ -112,6 +112,16 @@ type PatchStep struct {
 // OpenPatch opens the files of a patch for working out its result, which
 // ReviewPatch then settles.
 func (o *Owners) OpenPatch(ctx context.Context, tc tools.ToolContext, targets []PatchTarget) (tools.ToolContext, error) {
+	return native.OpenForReview(ctx, tc, o.Revisions.Memory, patchPaths(targets))
+}
+
+// AdmitPatchTrial refuses a patch that is only tried out when a path rule denies
+// one of its files. Whether the patch fits says what the file holds.
+func AdmitPatchTrial(tc tools.ToolContext, targets []PatchTarget) error {
+	return native.RefuseDenied(tc, patchPaths(targets))
+}
+
+func patchPaths(targets []PatchTarget) []string {
 	var paths []string
 	for _, target := range targets {
 		for _, path := range []string{target.OldAbs, target.NewAbs} {
@@ -120,7 +130,7 @@ func (o *Owners) OpenPatch(ctx context.Context, tc tools.ToolContext, targets []
 			}
 		}
 	}
-	return native.OpenForReview(ctx, tc, o.Revisions.Memory, paths)
+	return paths
 }
 
 // ReviewPatch settles the path rules for a whole patch before its first file
@@ -182,7 +192,7 @@ func (o *Owners) PublishPatchTarget(ctx context.Context, tc tools.ToolContext, t
 		if err := o.Revisions.Verify(ctx, tc, target.source); err != nil {
 			return effect, err
 		}
-		deleted, err := o.Operations.Delete.Delete(ctx, native.DeleteInput{Memory: o.Revisions.Memory, Paths: []string{target.OldAbs}, FilesOnly: true}, tc)
+		deleted, err := o.Operations.Delete.Delete(ctx, native.DeleteInput{Memory: o.Revisions.Memory, Paths: []string{target.OldAbs}, FilesOnly: true, Matched: true}, tc)
 		if err != nil {
 			return effect, err
 		}

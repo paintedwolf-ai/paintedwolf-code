@@ -5,15 +5,15 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/coordinator/guard"
+	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// Only a call that accounts for the result the latch holds is exempt: an
+// Only a call that accounts for a result the checklist waits for is exempt: an
 // instruction to the worker that delivered it, or a review of it. Another
-// worker or result, a lookup failure or another tool stays under the latch.
-func TestLatchExemptsOnlyCallsThatAccountForTheLatchedResult(t *testing.T) {
+// worker or result, a lookup failure or another tool is not.
+func TestOnlyCallsThatAccountForAWaitingResultAreExempt(t *testing.T) {
 	latest := map[string]string{"fixer": "job-held", "scout": "job-other"}
 	handles := map[string]string{"result-held": "job-held", "result-other": "job-other"}
 	m := &Service{}
@@ -32,22 +32,22 @@ func TestLatchExemptsOnlyCallsThatAccountForTheLatchedResult(t *testing.T) {
 		return job, ok, nil
 	})
 	sess := &api.Session{ID: "coord"}
-	baseline := guard.ProgressClosureBaseline{JobIDs: []string{"job-held"}}
+	waiting := &progress.Reconciliation{Jobs: []string{"job-held"}}
 	for _, tc := range []struct {
 		tool   string
 		args   map[string]any
 		exempt bool
 	}{
-		{"instruct_worker", map[string]any{"worker": "fixer"}, true},
-		{"instruct_worker", map[string]any{"worker": "scout"}, false},
-		{"instruct_worker", map[string]any{"worker": "nobody"}, false},
-		{"instruct_worker", map[string]any{"worker": "broken"}, false},
-		{"task", map[string]any{"review_of": "result-held"}, true},
-		{"task", map[string]any{"review_of": "result-other"}, false},
-		{"task", map[string]any{"worker": "fixer"}, false},
-		{"shelve_overlay", map[string]any{"review_of": "result-held"}, false},
+		{instructWorkerRow, map[string]any{"worker_id": "fixer"}, true},
+		{instructWorkerRow, map[string]any{"worker_id": "scout"}, false},
+		{instructWorkerRow, map[string]any{"worker_id": "nobody"}, false},
+		{instructWorkerRow, map[string]any{"worker_id": "broken"}, false},
+		{startWorkerRow, map[string]any{"review_of": "result-held"}, true},
+		{startWorkerRow, map[string]any{"review_of": "result-other"}, false},
+		{startWorkerRow, map[string]any{"worker": "fixer"}, false},
+		{"rejections.insert", map[string]any{"review_of": "result-held"}, false},
 	} {
-		if got := m.accountsLatchedResult(t.Context(), sess, tc.tool, tc.args, baseline); got != tc.exempt {
+		if got := m.accountsForWaitingResult(t.Context(), sess, tc.tool, tc.args, waiting); got != tc.exempt {
 			t.Fatalf("%s %v: exempt=%v, want %v", tc.tool, tc.args, got, tc.exempt)
 		}
 	}

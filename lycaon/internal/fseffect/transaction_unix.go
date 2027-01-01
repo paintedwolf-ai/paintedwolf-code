@@ -109,12 +109,12 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 		return nil, Result{}, err
 	}
 	closed := false
-	committed := false
+	committed, keptAside := false, false
 	cleanup := func() {
 		if !closed {
 			_ = unix.Close(tmpFD)
 		}
-		if !committed {
+		if !committed && !keptAside {
 			_ = unix.Unlinkat(parent.fd, tmpName, 0)
 		}
 		held.retire()
@@ -169,10 +169,13 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 		}
 		targetMode := posixChmodMode(contentMode(mode))
 		if !stagedStatOK || uint32(stagedStat.Mode)&0o7777 != targetMode {
+			var written unix.Stat_t
+			untouched := stagedStatOK && unix.Fstat(tmpFD, &written) == nil && written.Size == stagedStat.Size &&
+				written.Mtim == stagedStat.Mtim && written.Ctim == stagedStat.Ctim
 			if err := unix.Fchmod(tmpFD, targetMode); err != nil {
 				return result, fmt.Errorf("chmod replacement: %w", err)
 			}
-			stagedStatOK = false
+			stagedStatOK = untouched && unix.Fstat(tmpFD, &stagedStat) == nil
 		}
 		if err := injectAt(inject, stageModeSet); err != nil {
 			return result, err
@@ -190,11 +193,10 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 		if err := injectAt(inject, stageFileClosed); err != nil {
 			return result, err
 		}
-		if err := req.precondition(targetAt{parent: parent}, result); err != nil {
-			return result, err
-		}
-		if err := injectAt(inject, stageValidated); err != nil {
-			return result, err
+		if req.NoReplace {
+			if err := req.precondition(targetAt{parent: parent}, result); err != nil {
+				return result, err
+			}
 		}
 		stagingUnchanged := false
 		if stagedStatOK {
@@ -204,14 +206,33 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 					currentStat.Nlink == 1 && currentStat.Ctim == stagedStat.Ctim
 			}
 		}
-		if req.ReviewStaged != nil && !stagingUnchanged {
+		if !stagingUnchanged {
 			stagedParent := *parent
 			stagedParent.name = tmpName
 			if err := verifyTarget(targetAt{parent: &stagedParent}, result, req.CopyBuffer); err != nil {
-				return result, fmt.Errorf("reviewed staging changed: %w", err)
+				return result, fmt.Errorf("staged file changed: %w", err)
 			}
 		}
-		if err := commitStagedFile(parent, tmpName, req.NoReplace); err != nil {
+		if req.CreateOnly {
+			err = renameNoReplace(parent.fd, tmpName, parent.fd, parent.name)
+			if exclusiveRenameUnavailable(err) {
+				result.Publication, err = createInPlace(parent, tmpName, targetMode, result, req.CopyBuffer, func(fd int) error {
+					if err := injectAt(inject, stageCopied); err != nil {
+						return err
+					}
+					return fssync.FD(fd)
+				})
+			}
+			if result.Publication == PublicationIncomplete {
+				return result, fmt.Errorf("%s was left incomplete: %w", filepath.Join(parent.rootPath, parent.rel, parent.name), err)
+			}
+			if err != nil {
+				return result, fmt.Errorf("commit replacement: %w", err)
+			}
+		} else if err := commitStagedFile(parent, tmpName, req, result, inject); err != nil {
+			if keptAside = errors.Is(err, errKeptAside); keptAside {
+				result.Publication = PublicationUnknown
+			}
 			return result, err
 		}
 		committed = true
@@ -254,20 +275,29 @@ func matchesStagedContent(current, staged *unix.Stat_t, size int64) bool {
 		current.Mode == staged.Mode && current.Size == size && current.Mtim == staged.Mtim
 }
 
-func commitStagedFile(parent *openedParent, tmpName string, noReplace bool) error {
-	if noReplace {
-		if err := renameNoReplace(parent.fd, tmpName, parent.fd, parent.name); err != nil {
-			if errors.Is(err, unix.EEXIST) || errors.Is(err, os.ErrExist) {
-				return ErrDestinationExists
+// commitStagedFile gives the staged file its name. A request that compares what
+// it replaces is published by publishCompared, which notices a newer save.
+func commitStagedFile(parent *openedParent, tmpName string, req ReplaceRequest, staged Result, inject func(stage) error) error {
+	if req.BeforeCommit != nil && !req.NoReplace {
+		return publishCompared(parent, tmpName, req.CopyBuffer, func() error {
+			if err := req.precondition(targetAt{parent: parent}, staged); err != nil {
+				return err
 			}
-			return fmt.Errorf("commit exclusive create: %w", err)
-		}
-		return nil
+			return injectAt(inject, stageValidated)
+		})
 	}
-	if err := unix.Renameat(parent.fd, tmpName, parent.fd, parent.name); err != nil {
-		return fmt.Errorf("commit replacement: %w", err)
+	if err := injectAt(inject, stageValidated); err != nil {
+		return err
 	}
-	return nil
+	if !req.NoReplace {
+		_, err := renameOver(parent, tmpName)
+		return err
+	}
+	published, err := exchangeExpected(parent, tmpName, Occupant{}, nil)
+	if err == nil && !published {
+		return ErrDestinationExists
+	}
+	return err
 }
 
 func posixChmodMode(mode os.FileMode) uint32 {

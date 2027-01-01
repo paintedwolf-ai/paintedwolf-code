@@ -1099,8 +1099,6 @@ func TestStopAndSettlementInEitherOrder(t *testing.T) {
 
 	t.Run("stop_after_settlement_cancels_admitted_round", func(t *testing.T) {
 		f := newSettlementFixture(t, 4)
-		ops := newOpsForFixture(f)
-		cancelSvc := &CancelService{Queue: f.q, Tasks: f.q.reads}
 		claimed := f.seedAndClaim(t, api.WorkerTask{
 			ID:    "job-settle-first",
 			Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
@@ -1110,11 +1108,8 @@ func TestStopAndSettlementInEitherOrder(t *testing.T) {
 		if comp.NextJobID == "" {
 			t.Fatalf("expected round 2 admitted")
 		}
-		stop, err := ops.Stop(t.Context(), f.coord, workerrecords.Op{ID: "stop-1"}, f.worker.Name, "done", func(ctx context.Context, jobID string) error {
-			_, cErr := cancelSvc.CancelForSession(ctx, "coord", jobID, "done")
-			return cErr
-		})
-		testutil.FailErr(t, "ops.Stop after settlement", err)
+		stop, err := f.stop(t, workerrecords.Op{ID: "stop-1"}, "done", f.cancelRound)
+		testutil.FailErr(t, "stop after settlement", err)
 		if stop.JobID != comp.NextJobID {
 			t.Fatalf("stopped job = %q, want newly admitted %q", stop.JobID, comp.NextJobID)
 		}
@@ -1459,20 +1454,19 @@ func TestResultsAheadBoundsChain(t *testing.T) {
 	})
 }
 
-// Invariant I30: SetResultsAhead changes results_ahead in any worker state
+// Invariant I30: results_ahead changes in any worker state
 // without side effects; the next settlement uses the updated value.
 func TestSetResultsAheadWithoutSideEffects(t *testing.T) {
 	f := newSettlementFixture(t, 4)
-	ops := newOpsForFixture(f)
 
 	claimed := f.seedAndClaim(t, api.WorkerTask{
 		ID:    "job-adj-1",
 		Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
 	}, nil)
 
-	receipt, err := ops.SetResultsAhead(t.Context(), f.coord, workerrecords.Op{ID: "adj-1"}, f.worker.Name, 0)
+	receipt, err := f.records.SetResultsAhead(t.Context(), f.coord, workerrecords.Op{ID: "adj-1"}, f.worker.WorkerID, 0)
 	testutil.FailErr(t, "SetResultsAhead while running", err)
-	if receipt.Worker != f.worker.Name || receipt.ResultsAhead != 0 {
+	if receipt.Name != f.worker.Name || receipt.ResultsAhead != 0 {
 		t.Fatalf("adjust receipt = %+v, want worker=%s results_ahead=0", receipt, f.worker.Name)
 	}
 	stillRunning, ok := f.q.reads.Get(claimed.ID)
@@ -1496,7 +1490,7 @@ func TestSetResultsAheadWithoutSideEffects(t *testing.T) {
 		t.Fatalf("expected results_waiting after lowering to 0, got %+v", comp)
 	}
 
-	_, err = ops.SetResultsAhead(t.Context(), f.coord, workerrecords.Op{ID: "adj-2"}, f.worker.Name, 5)
+	_, err = f.records.SetResultsAhead(t.Context(), f.coord, workerrecords.Op{ID: "adj-2"}, f.worker.WorkerID, 5)
 	testutil.FailErr(t, "SetResultsAhead raise while stopped", err)
 	rounds, err := f.records.Rounds(t.Context(), f.coord, f.worker.WorkerID)
 	testutil.FailErr(t, "rounds after raise", err)
@@ -1513,10 +1507,10 @@ func TestSetResultsAheadWithoutSideEffects(t *testing.T) {
 
 	_, err = f.records.Close(t.Context(), f.coord, workerrecords.Op{ID: "close-w"}, f.worker.WorkerID, "done")
 	testutil.FailErr(t, "close worker", err)
-	_, err = ops.SetResultsAhead(t.Context(), f.coord, workerrecords.Op{ID: "adj-3"}, f.worker.Name, 3)
+	_, err = f.records.SetResultsAhead(t.Context(), f.coord, workerrecords.Op{ID: "adj-3"}, f.worker.WorkerID, 3)
 	testutil.FailErr(t, "SetResultsAhead while closed", err)
 
-	_, err = ops.SetResultsAhead(t.Context(), f.coord, workerrecords.Op{ID: "adj-neg"}, f.worker.Name, -1)
+	_, err = f.records.SetResultsAhead(t.Context(), f.coord, workerrecords.Op{ID: "adj-neg"}, f.worker.WorkerID, -1)
 	if !errors.Is(err, workerrecords.ErrInvalidResultsAhead) {
 		t.Fatalf("negative results_ahead err = %v, want ErrInvalidResultsAhead", err)
 	}
@@ -1770,8 +1764,8 @@ func TestClaimNextBacksOffOnAdmissionCheckErrorAndRunsHealthyJobBehindIt(t *test
 }
 
 // A job is claimed again when the host ended before it settled. Its accepted
-// report is the result: the model gets no further turn. Another job's report,
-// or one that was refused, delivers nothing for this job.
+// report is the result: the model gets no further turn. Another job's report
+// delivers nothing for this job.
 func TestExecuteSettlesAReclaimedJobFromItsAcceptedReport(t *testing.T) {
 	statuses := map[api.CompletionLegStatus]api.WorkerSummaryStatus{
 		api.CompletionLegStatusComplete: api.WorkerSummaryStatusComplete,
@@ -1780,29 +1774,27 @@ func TestExecuteSettlesAReclaimedJobFromItsAcceptedReport(t *testing.T) {
 	}
 	for leg, want := range statuses {
 		for _, reporter := range []string{"job-1", "earlier-job"} {
-			for _, outcome := range api.AllToolResultOutcomeValues() {
-				runner := &outcomeRunner{msgs: []api.Message{
-					{ID: "assignment", Role: api.MessageRoleUser, Kind: api.MessageKindWorkerAssignment, WorkerID: "job-1", Content: "inspect"},
-					{ID: "report", Role: api.MessageRoleTool, WorkerID: "job-1", ToolResult: &api.ToolResult{
-						Tool: "complete_leg", Outcome: outcome,
-						WorkerReport: &api.WorkerReportAcceptance{
-							WorkerID: reporter, Report: &api.WorkerCompletionReport{LegStatus: leg, Brief: "delivered before the restart"},
-							Grounding: &api.CitationGrounding{Traced: true},
-						},
-					}},
-				}}
-				result, err := newTestWorkerExecutor(t, runner).Execute(t.Context(), api.WorkerTask{
-					ID: "job-1", ParentSessionID: "parent-1", ChildSessionID: "child-1",
-					Prompt: "inspect", Brief: "fixture", AgentType: "path-explorer", Attempt: 2,
-				}, WorkerRunContext{ProjectDir: t.TempDir()})
-				testutil.FailErr(t, "execute reclaimed job", err)
-				delivered := reporter == "job-1" && outcome == api.ToolResultOutcomeCompleted
-				if got := len(runner.promptCalls) == 0; got != delivered {
-					t.Fatalf("%s report of %s, outcome %s: prompts=%+v", leg, reporter, outcome, runner.promptCalls)
-				}
-				if delivered && (result.Status != string(want) || result.CompletionReport == nil || result.CompletionReport.Brief != "delivered before the restart") {
-					t.Fatalf("%s report settled as %+v", leg, result)
-				}
+			runner := &outcomeRunner{msgs: []api.Message{
+				{ID: "assignment", Role: api.MessageRoleUser, Kind: api.MessageKindWorkerAssignment, WorkerID: "job-1", Content: "inspect"},
+				{ID: "report", Role: api.MessageRoleTool, WorkerID: "job-1", ToolResult: &api.ToolResult{
+					Tool: "command", Outcome: api.ToolResultOutcomeCompleted,
+					WorkerReport: &api.WorkerReportAcceptance{
+						WorkerID: reporter, Report: &api.WorkerCompletionReport{LegStatus: leg, Brief: "delivered before the restart"},
+						Grounding: &api.CitationGrounding{Traced: true},
+					},
+				}},
+			}}
+			result, err := newTestWorkerExecutor(t, runner).Execute(t.Context(), api.WorkerTask{
+				ID: "job-1", ParentSessionID: "parent-1", ChildSessionID: "child-1",
+				Prompt: "inspect", Brief: "fixture", AgentType: "path-explorer", Attempt: 2,
+			}, WorkerRunContext{ProjectDir: t.TempDir()})
+			testutil.FailErr(t, "execute reclaimed job", err)
+			delivered := reporter == "job-1"
+			if got := len(runner.promptCalls) == 0; got != delivered {
+				t.Fatalf("%s report of %s: prompts=%+v", leg, reporter, runner.promptCalls)
+			}
+			if delivered && (result.Status != string(want) || result.CompletionReport == nil || result.CompletionReport.Brief != "delivered before the restart") {
+				t.Fatalf("%s report settled as %+v", leg, result)
 			}
 		}
 	}

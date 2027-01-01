@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -119,6 +120,41 @@ func TestUnstartedStatementsLeaveNoTrace(t *testing.T) {
 					}
 					seen[left] = true
 				}
+			}
+		})
+	}
+}
+
+// TestADecidedTurnEndsTheProgramWithoutAFailure holds over every joining form: an
+// operation that decides the turn stops the program where a refusal would, and
+// the program still succeeded.
+func TestADecidedTurnEndsTheProgramWithoutAFailure(t *testing.T) {
+	t.Parallel()
+	others := []string{"E", "echo one", "F", "echo two", "G", "echo three"}
+	for _, form := range joiningForms {
+		t.Run(form, func(t *testing.T) {
+			t.Parallel()
+			ends := func(operation string) (ProgramOutcome, []string, error) {
+				f := newEvalFixture(t)
+				expand := strings.NewReplacer(append([]string{"R", operation}, others...)...)
+				units := newUnitRecorder(expand.Replace(form))
+				f.ports.Executions = units
+				f.sources.files["unit.sh"] = expand.Replace("R; E")
+				out, err := f.run(t, t.Context(), units.texts["program"])
+				left := []string{}
+				for _, l := range out.Starts.Unstarted() {
+					left = append(left, strings.ReplaceAll(units.texts[l.SourceUnitID][l.Span.StartByte:l.Span.EndByte], operation, "R"))
+				}
+				return out, left, err
+			}
+			refused, want, _ := ends("rm x")
+			decided, got, err := ends("sqlite3 x")
+			stoppedHere := refused.Stop != nil && refused.Stop.Result.Terminal == toolcontract.ProducerRefused && refused.Stop.Result.StopCode == policycode.ToolNotOffered
+			if decided.TurnDecided != stoppedHere || !slices.Equal(got, want) {
+				t.Fatalf("decided %v and left %q; a refusal there stops %v and leaves %q", decided.TurnDecided, got, stoppedHere, want)
+			}
+			if stoppedHere && (err != nil || decided.Stop != nil || decided.Status != 0) {
+				t.Fatalf("the program failed: status %d, stop %+v, %v", decided.Status, decided.Stop, err)
 			}
 		})
 	}

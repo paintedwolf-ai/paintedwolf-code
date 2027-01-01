@@ -5,7 +5,6 @@ on: tool.post_invoke
 selector:
   x-paintedwolf-tools:
     - {class: program_execution}
-    - {family: command_job, class: polls_work}
 requires_facts: [paintedwolf.confine_applied, paintedwolf.git_transport_cause, paintedwolf.git_transport_command, paintedwolf.git_transport_destination, paintedwolf.git_transport_exit_code, paintedwolf.git_transport_policy_reason, paintedwolf.git_transport_stage]
 when: >-
   paintedwolf.confine_applied && paintedwolf.git_transport_cause in ["setup_failed", "invalid_request"]
@@ -31,7 +30,7 @@ x-paintedwolf-scenarios:
       git_transport_policy_reason: service_start_failed
   - id: helper_bind_failed
     vars:
-      tool: command_output
+      tool: command
       confine_applied: true
       git_transport_cause: setup_failed
       git_transport_command: git fetch origin

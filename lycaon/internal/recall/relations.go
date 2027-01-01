@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/contentblob"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/search"
 )
 
 // RelationCaller is the invocation whose session records are read.
@@ -23,6 +24,7 @@ type relationReader struct {
 	dataDir string
 	caller  RelationCaller
 	work    *statementWork
+	router  *search.Router
 }
 
 // BindRelations attaches the transcript relations of one invocation.
@@ -30,11 +32,12 @@ func (s *Service) BindRelations(readers *recordrelations.Readers, caller Relatio
 	if s == nil || s.db == nil || readers == nil || caller.Topology.SessionID == "" {
 		return
 	}
-	r := relationReader{db: s.db, dataDir: s.dataDir, caller: caller, work: &statementWork{}}
+	r := relationReader{db: s.db, dataDir: s.dataDir, caller: caller, work: &statementWork{}, router: s.router}
 	readers.Messages = r.messages
 	readers.MessageParts = r.messageParts
 	readers.Observations = r.observations
 	readers.ObservationLines = r.observationLines
+	readers.Search = r.search
 }
 
 // scope bounds a read of rel to the sessions the caller's topology owns, or to

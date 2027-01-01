@@ -271,7 +271,12 @@ func (e emptyReviews) Subjects(context.Context, string) ([]coordinationrecords.R
 	return nil, e.err
 }
 
-type emptyRuns struct{ err error }
+type emptyRuns struct {
+	coordinationrecords.WorkflowRunSource
+	err error
+}
+
+func (e emptyRuns) Latest(context.Context, string) (*api.WorkflowRun, error) { return nil, e.err }
 
 func (e emptyRuns) Runs(context.Context, string) ([]api.WorkflowRun, error) { return nil, e.err }
 
@@ -306,7 +311,7 @@ func TestEveryCoordinationRelationTellsUnreadFromEmpty(t *testing.T) {
 	}
 	// A chat without cost has its parts, each with zero.
 	table[recordrelations.Costs][nothing] = recordtest.Answer{SQL: "SELECT part, estimated_nano_usd FROM costs", Rows: 4, First: "total|0"}
-	for _, rel := range []recordrelations.Name{recordrelations.DecisionDetails, recordrelations.WorkerDetails} {
+	for _, rel := range []recordrelations.Name{recordrelations.DecisionRequests, recordrelations.DecisionAnswers, recordrelations.UserQuestions, recordrelations.WorkerDetails} {
 		table[rel] = map[string]recordtest.Answer{
 			nothing: {Never: "bound by questionrelations"},
 			unread:  {Never: "bound by questionrelations"},
@@ -320,7 +325,7 @@ func TestEveryCoordinationRelationTellsUnreadFromEmpty(t *testing.T) {
 		sources, readers := emptySources{err: err}, &recordrelations.Readers{}
 		coordinationrecords.Bind(readers, coordinationrecords.Deps{
 			SessionID: "s1", Workers: sources, Overlays: sources, Findings: sources, Costs: sources, Reviews: emptyReviews{err},
-			WorkflowRuns: emptyRuns{err},
+			WorkflowRuns: emptyRuns{err: err},
 			WorkflowResolver: &workflowcatalog.Resolver{
 				SessionStore: emptyDrafts{err: err},
 				CatalogFor:   func(context.Context, string, string) *extpacks.EffectiveCatalog { return &extpacks.EffectiveCatalog{} },
@@ -415,6 +420,7 @@ func TestEveryCoordinationRelationTellsUnreadFromEmpty(t *testing.T) {
 }
 
 type secondReadFailingRuns struct {
+	coordinationrecords.WorkflowRunSource
 	runs []api.WorkflowRun
 	err  error
 }

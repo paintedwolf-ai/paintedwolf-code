@@ -305,19 +305,17 @@ func TestDamagedReviewLeavesOtherWorkersRunnable(t *testing.T) {
 					}
 				}
 			}
-			starts := WorkerStarts{deps: TaskToolDeps{WorkerRecords: f.records}}
-			_, replay := starts.alreadyStarted(ctx, f.coord, api.WorkerTask{ID: "first"})
 			req := ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal}
 			got, err := q.ClaimNext(ctx, req)
 			testutil.FailErr(t, "claim healthy job", err)
 			if subject == "" {
-				if got.ID != "first" || replay != nil {
-					t.Fatalf("ordinary read: %s, %v", got.ID, replay)
+				if got.ID != "first" {
+					t.Fatalf("ordinary read: %s", got.ID)
 				}
 				return
 			}
-			if got.ID != "second" || !errors.Is(replay, workerrecords.ErrReviewSubjectUnreadable) {
-				t.Fatalf("claimed %s, replay %v", got.ID, replay)
+			if got.ID != "second" {
+				t.Fatalf("claimed %s", got.ID)
 			}
 			cancel := func(ctx context.Context, id string) error {
 				return q.Cancel(ctx, id, &api.WorkerResult{Status: "canceled"})
@@ -327,7 +325,7 @@ func TestDamagedReviewLeavesOtherWorkersRunnable(t *testing.T) {
 				t.Fatalf("damaged job claim: %+v %v", next, err)
 			}
 			if name == "wrong shape" {
-				_, err = f.ops.Stop(ctx, f.coord, workerrecords.Op{ID: "stop"}, "surveyor", "stop", cancel)
+				_, err = f.stop(t, "stop", "surveyor", "stop")
 			} else {
 				err = cancel(ctx, "first")
 			}

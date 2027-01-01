@@ -77,27 +77,17 @@ func schemaRequiredNames(raw any) []string {
 	}
 }
 
+// A relation between fields that providers do not take is left out of their
+// schema. The host still holds a call to it.
 func TestProviderProjectionLeavesHostRelationsAuthoritative(t *testing.T) {
-	cfg, err := toolschema.LoadSchemaDir(filepath.Join("..", "..", "config", "packs", "painted-wolf", "platform", "tools", "schemas"))
-	testutil.FailErr(t, "load catalog", err)
-	for _, tc := range []struct {
-		name string
-		args map[string]any
-	}{
-		{"recall", map[string]any{"history": map[string]any{}}},
-		{"submit_verdict", map[string]any{"verdict": map[string]any{"verdict": "CLAIMED"}, "cited_evidence": []any{map[string]any{}}}},
-		{"ask_user", map[string]any{"prompt": "Credential", "response_type": "secret", "secret": map[string]any{"name": "token", "scope": "project"}}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			meta, ok := cfg.ToolMeta(tc.name)
-			if !ok {
-				t.Fatal("metadata missing")
-			}
-			projected := ProjectProviderToolMeta(ToolMeta{Name: tc.name, ArgsSchema: meta.ArgsSchema})
-			testutil.FailErr(t, "generation guidance", ValidateToolArgs(projected.ArgsSchema, tc.args))
-			if err := ValidateToolArgs(meta.ArgsSchema, tc.args); err == nil {
-				t.Fatal("host accepted missing relational field")
-			}
-		})
+	schema := map[string]any{
+		"type":       "object",
+		"properties": map[string]any{"path": map[string]any{"type": "string"}, "url": map[string]any{"type": "string"}},
+		"anyOf":      []any{map[string]any{"required": []any{"path"}}, map[string]any{"required": []any{"url"}}},
+	}
+	projected := ProjectProviderToolMeta(ToolMeta{Name: "fixture", ArgsSchema: schema})
+	testutil.FailErr(t, "provider schema", ValidateToolArgs(projected.ArgsSchema, map[string]any{}))
+	if err := ValidateToolArgs(schema, map[string]any{}); err == nil {
+		t.Fatal("the host accepted a call without either field")
 	}
 }

@@ -1159,16 +1159,15 @@ func TestTypedRefusalsAndRestartMidCancellation(t *testing.T) {
 			Agents:           prompts.AgentMutationCapable,
 			ResumeReadyWaits: func(context.Context) (int, error) { return 0, nil },
 		}
-		reg := tools.NewDefaultRegistry()
-		testutil.FailErr(t, "register worker_cancel", RegisterWorkerCancelTool(reg, CancelToolDeps{
+		host := RowHost{DB: database, Queue: services.Queue, Stops: StopDeps{
 			Cancel:  &CancelService{Queue: services.Queue, Tasks: services.Queue.reads},
 			Workers: ops,
-		}))
+		}}
 
-		_, err = reg.Run(t.Context(), "worker_cancel", map[string]any{"worker": "idle-worker", "reason": "nothing running"}, tools.ToolContext{
+		_, err = host.Write(t, StopRow, tools.ToolContext{
 			Identity: tools.InvocationIdentity{SessionID: "rounds-coord", ProjectID: testdbseed.DefaultProjectID, ToolCallID: "rounds-cancel-idle"},
 			Source:   tools.InvocationSource{ActiveRootID: "rounds-root", Roots: []projectroot.RootRef{{ID: "rounds-root", Path: rootDir, IsPrimary: true}}},
-		})
+		}, map[string]any{"worker": "idle-worker", "reason": "nothing running"})
 		roundsAssertRejectCode(t, err, "WORKER_CANCEL_NOT_RUNNING")
 	})
 

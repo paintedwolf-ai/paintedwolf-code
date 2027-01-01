@@ -75,12 +75,15 @@ func newHandoverFixture(t *testing.T, reviewer bool) *handoverFixture {
 
 	plan := plantest.Deps(f.records)
 	plan.Approvals = f
-	f.rows = NewWorkerRows(TaskToolDeps{
+	f.rows = NewWorkerRows(StartDeps{
 		Coordination: admissiontest.Allow(), Queue: f.queue, Tasks: f.queue.reads, Agents: orchestrationtest.Registry(t),
 		Workers: DefaultWorkersConfig(), WorkerRecords: f.records, Reviews: f.ops, Plan: plantest.New(t, plan),
 		ComposePrompt: testComposePrompt, HeadSHA: f,
-	}, CancelToolDeps{Cancel: &CancelService{Queue: f.queue, Tasks: f.queue.reads}, Workers: f.ops}, f.queue,
-		func(context.Context, string, map[string]any, []api.WorkerTask) error { return nil })
+	}, StopDeps{Cancel: &CancelService{Queue: f.queue, Tasks: f.queue.reads}, Workers: f.ops}, f.queue, f.rowHost.Rounds, RowGuard{
+		Start:    func(context.Context, string, map[string]any, []api.WorkerTask) error { return nil },
+		Instruct: func(context.Context, string, map[string]any) error { return nil },
+		Rules:    allowsEveryRow.judge,
+	})
 	f.rows.SetScratchHandover(f.folders, loopReviewers(reviewer))
 	return f
 }

@@ -12,6 +12,8 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil/exposure"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -24,7 +26,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/pkg/api"
-	"gopkg.in/yaml.v3"
 )
 
 func loadValidatedHints(t *testing.T) *guidance.HintConfig {
@@ -54,7 +55,7 @@ func TestStaticEffectRefusalFollowsInvokingTool(t *testing.T) {
 		{tool: "python", want: "The bundled Python runtime refused"},
 	} {
 		t.Run(tc.tool, func(t *testing.T) {
-			block, err := formatter.Format("COMMAND_EFFECT_NOT_ALLOWED", map[string]any{
+			block, err := formatter.Format(t.Context(), "COMMAND_EFFECT_NOT_ALLOWED", map[string]any{
 				"tool": tc.tool, "profile": "worker_readonly", "class": "mutation",
 			})
 			testutil.FailErr(t, "format effect refusal", err)
@@ -84,7 +85,7 @@ func TestEveryRejectCodeHasScenario(t *testing.T) {
 		for _, sc := range scenarios {
 			t.Run(code+"/"+sc.ID, func(t *testing.T) {
 				vars := guidance.ScenarioVars(entry, sc)
-				raw, err := f.Format(code, vars)
+				raw, err := f.Format(t.Context(), code, vars)
 				testutil.FailErr(t, "Format "+code, err)
 				for line := range strings.Lines(raw) {
 					for _, label := range []string{"Rejected:", "Cause:", "Why:", "Fix:", "Next:", "Code:"} {
@@ -202,7 +203,7 @@ func TestRenderUnifiedRejectBlock(t *testing.T) {
 	entry := cfg.HintCodes["TOOL_ARGS_INVALID"]
 	block, err := guidance.RenderUnifiedRejectBlock(context.Background(), "TOOL_ARGS_INVALID", entry, map[string]any{
 		"reason": "missing path",
-	})
+	}, nil)
 	testutil.FailErr(t, "RenderUnifiedRejectBlock", err)
 	for _, want := range []string{"Rejected:", "missing path", "Code: TOOL_ARGS_INVALID"} {
 		if !strings.Contains(block, want) {
@@ -222,7 +223,7 @@ func TestRejectBlockCarriesTheAuthoredCause(t *testing.T) {
 	const reason = "pongoplain: render context limit exceeded: collection has 1026 items"
 	block, err := guidance.RenderUnifiedRejectBlock(context.Background(), "TOOL_OWNER_FAILED", entry, map[string]any{
 		"reason": reason,
-	})
+	}, nil)
 	testutil.FailErr(t, "RenderUnifiedRejectBlock", err)
 	if !strings.Contains(block, "Cause: "+reason) {
 		t.Fatalf("the subsystem owner's reason must reach the agent:\n%s", block)
@@ -239,7 +240,7 @@ func TestRejectBlockOmitsACauseThatOnlyRestatesWhat(t *testing.T) {
 	setupGuidanceRenderer(t)
 	cfg := loadValidatedHints(t)
 	for code, entry := range cfg.HintCodes {
-		block, err := guidance.RenderUnifiedRejectBlock(context.Background(), code, entry, nil)
+		block, err := guidance.RenderUnifiedRejectBlock(context.Background(), code, entry, nil, nil)
 		if err != nil {
 			continue
 		}
@@ -268,7 +269,7 @@ func TestCapabilityRequestFieldsReachRejectCopy(t *testing.T) {
 	block, err := guidance.RenderUnifiedRejectBlock(context.Background(), "SANDBOX_CAPABILITY_REQUEST_INVALID", entry, map[string]any{
 		"tool": "http_request", "capability_request_fields": []string{"host_execution"},
 		"supports_loopback_connect": true,
-	})
+	}, nil)
 	testutil.FailErr(t, "RenderUnifiedRejectBlock", err)
 	for _, field := range contract.CapabilityRequestFields() {
 		if !strings.Contains(block, field) {
@@ -290,7 +291,7 @@ func TestInapplicableArgumentRecoveryUsesHostFacts(t *testing.T) {
 		block, err := guidance.RenderUnifiedRejectBlock(t.Context(), "TOOL_ARGS_INVALID", entry, map[string]any{
 			"tool": "task", "field": "workflow_work_id", "reason": "not_a_planned_fanout_phase",
 			"inapplicable_fields": fields, "argument_schema_tool": "task",
-		})
+		}, nil)
 		testutil.FailErr(t, "render argument recovery", err)
 		if !strings.Contains(block, "at `workflow_work_id`") || strings.Contains(block, "Omit `") != (len(fields) > 0) {
 			t.Fatalf("recovery for %v: %s", fields, block)
@@ -318,7 +319,7 @@ func TestAskModeRefusalProducersRenderSpecificCausesAndConditionedRecovery(t *te
 		for k, v := range extra {
 			data[k] = v
 		}
-		raw, err := fmtReject.Format(rej.Code.String(), data)
+		raw, err := fmtReject.Format(t.Context(), rej.Code.String(), data)
 		testutil.FailErr(t, "Format "+rej.Code.String(), err)
 		parsed, err := fmtReject.Parse(raw)
 		testutil.FailErr(t, "Parse "+rej.Code.String(), err)
@@ -344,10 +345,7 @@ func TestAskModeRefusalProducersRenderSpecificCausesAndConditionedRecovery(t *te
 	// 5. Workflow start or advance requiring Agent mode.
 	t.Run("workflow_requires_agent", func(t *testing.T) { assertAskWorkflowRequiresAgent(t, renderToolReject) })
 
-	// 6. Secret input request via ask_user.
-	t.Run("secret_ask_user", func(t *testing.T) { assertAskSecretAskUser(t, renderToolReject) })
-
-	// 7. Unavailable alternative: when command and task are not offered, recovery does not recommend calling them.
+	// 6. Unavailable alternative: when command and task are not offered, recovery does not recommend calling them.
 	t.Run("unavailable_alternative_omitted", func(t *testing.T) { assertAskUnavailableAlternativeOmitted(t, renderToolReject) })
 
 	// 8. Independent restriction: COMMAND_EFFECT_NOT_ALLOWED on worker_readonly in Agent mode is not
@@ -409,12 +407,12 @@ func assertAskHiddenCommandField(t *testing.T, renderToolReject askRejectRendere
 }
 
 func assertAskWorkerMutatingProfileVsWriteScope(t *testing.T, renderToolReject askRejectRenderer) {
-	mutRej := toolrejection.AsToolReject(workeradmission.RequireAskReadScope("task", true, true, api.TaskScope{Mode: api.TaskScopeModeRead}))
-	mutRej.Data["agent_type"] = "implementer"
+	mutRej := toolrejection.AsToolReject(workeradmission.RequireAskReadScope(true, true, api.TaskScope{Mode: api.TaskScopeModeRead}))
+	mutRej.Data["agent_type"], mutRej.Data["tool"] = "implementer", "command"
 	rawMut, _ := renderToolReject(t, mutRej, map[string]any{"can_task": true})
 	for _, want := range []string{
 		"Worker profile `implementer` is mutation-capable",
-		"Dispatch a read-only worker profile in read scope",
+		"Start a read-only worker in read scope",
 		"existing read-only workers keep their read-only scope after upgrade",
 	} {
 		if !strings.Contains(rawMut, want) {
@@ -422,7 +420,8 @@ func assertAskWorkerMutatingProfileVsWriteScope(t *testing.T, renderToolReject a
 		}
 	}
 
-	scopeRej := toolrejection.AsToolReject(workeradmission.RequireAskReadScope("task", false, true, api.TaskScope{Mode: api.TaskScopeModeWrite}))
+	scopeRej := toolrejection.AsToolReject(workeradmission.RequireAskReadScope(false, true, api.TaskScope{Mode: api.TaskScopeModeWrite}))
+	scopeRej.Data["tool"] = "command"
 	rawScope, _ := renderToolReject(t, scopeRej, map[string]any{"can_task": true})
 	for _, want := range []string{
 		"requested scope `write`",
@@ -460,7 +459,7 @@ func assertAskWorkflowRequiresAgent(t *testing.T, renderToolReject askRejectRend
 	wfRej := &toolrejection.ToolReject{
 		Code: policycode.SessionAskModeWorkflowRequiresAgent,
 		Data: map[string]any{
-			"tool":        "workflow_advance",
+			"tool":        "command",
 			"workflow_id": "feature-build",
 			"phase":       "plan",
 			"requested":   "implement",
@@ -475,26 +474,6 @@ func assertAskWorkflowRequiresAgent(t *testing.T, renderToolReject askRejectRend
 	} {
 		if !strings.Contains(rawWF, want) {
 			t.Fatalf("workflow Ask refusal missing %q:\n%s", want, rawWF)
-		}
-	}
-}
-
-func assertAskSecretAskUser(t *testing.T, renderToolReject askRejectRenderer) {
-	secRej := &toolrejection.ToolReject{
-		Code: policycode.SessionAskModeActive,
-		Data: map[string]any{
-			"tool":          "ask_user",
-			"reason":        "secret_input",
-			"response_type": "secret",
-		},
-	}
-	rawSec, _ := renderToolReject(t, secRej, nil)
-	for _, want := range []string{
-		"Secret collection via ask_user is unavailable in Ask mode.",
-		"never ask the user to paste a secret into chat",
-	} {
-		if !strings.Contains(rawSec, want) {
-			t.Fatalf("secret ask_user refusal missing %q:\n%s", want, rawSec)
 		}
 	}
 }

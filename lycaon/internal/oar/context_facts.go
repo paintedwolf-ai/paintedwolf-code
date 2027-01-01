@@ -4,6 +4,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/llm/failure"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -41,7 +42,7 @@ func (f *InvocationFacts) ResolvedClasses() toolcontract.InvocationClasses {
 		return toolcontract.InvocationClasses{}
 	}
 	if !f.compiledClassesSet || f.compiledClassesTool != f.Tool {
-		f.compiledClasses = toolcontract.InvocationClassesOf(f.Tool)
+		f.compiledClasses = recordrelations.InvocationClassesOf(f.Tool)
 		f.compiledClassesTool = f.Tool
 		f.compiledClassesSet = true
 	}
@@ -51,6 +52,11 @@ func (f *InvocationFacts) ResolvedClasses() toolcontract.InvocationClasses {
 type SessionFacts struct {
 	// UnpublishedToolTextPending holds a carrier's text with no later note this intent.
 	UnpublishedToolTextPending bool
+	// ParksOnHostCondition holds while a call that waits for something of the host
+	// is held back over that text.
+	ParksOnHostCondition bool
+	// WaitReached holds when the command of that call had already begun.
+	WaitReached bool
 	// MidTurnEvidenceUnreadable means the host failed to read evidence, so pending
 	// text was never judged and no citation of its is at fault.
 	MidTurnEvidenceUnreadable bool
@@ -221,6 +227,11 @@ type RefusalsFacts struct {
 	// patterns of those rules.
 	RefusedRulePaths []string
 	RefusedPathRules []string
+	// RefusedProjectRule is the code of the project's own rule that forbade
+	// changing some of those paths. Its message and its file follow.
+	RefusedProjectRule        string
+	RefusedProjectRuleMessage string
+	RefusedProjectRuleFile    string
 	// LeftOutDenied and LeftOutAsked are files that built-in commands did not
 	// read because a path rule denies them or asks first.
 	LeftOutDenied []string
@@ -252,6 +263,13 @@ type RefusalsFacts struct {
 	RefusedSignals                []string
 	UnsandboxedRefusals           []string
 	RefusedNestedSandboxProcesses []string
+	// Refused paths whose review was answered or remains open when the result was published.
+	ApprovedWritePaths []string
+	ApprovedReadPaths  []string
+	DeclinedWritePaths []string
+	DeclinedReadPaths  []string
+	PendingWritePaths  []string
+	PendingReadPaths   []string
 }
 
 // capabilityFamilyCount counts the capability families the sandbox
@@ -284,6 +302,7 @@ type SourceFacts struct {
 	GitNoRepositoryOnWriteLeg bool
 	SyntaxChecked             bool
 	EditUnmatched             bool
+	UnreadChangeReplaced      bool
 	ReproducedSourceLines     int64
 	ReproducedSourceFileLines int64
 	ReproducedSourcePath      string

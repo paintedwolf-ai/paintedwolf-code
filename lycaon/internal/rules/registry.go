@@ -3,7 +3,7 @@ package rules
 import (
 	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/conditions"
-	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 )
 
 // RegisterRuleConditions registers rule-engine condition primitives.
@@ -16,11 +16,15 @@ func RegisterRuleConditions(reg *conditions.ConditionRegistry) error {
 		fn   func(EvalContext) (bool, error)
 	}
 	entries := []entry{
+		// A record acts under the name of the tool whose rules hold for it, so these
+		// two still decide in rules that a project wrote for the tools.
 		{"tool_is_workflow_advance", func(e EvalContext) (bool, error) {
-			return e.ToolName == toolcontract.ToolWorkflowAdvance, nil
+			next, leaves := phaseExit(e)
+			return leaves && next, nil
 		}},
 		{"tool_is_workflow_transition", func(e EvalContext) (bool, error) {
-			return e.ToolName == toolcontract.ToolWorkflowTransition, nil
+			next, leaves := phaseExit(e)
+			return leaves && !next, nil
 		}},
 		{"research_task", func(e EvalContext) (bool, error) {
 			return isResearchAgentTask(e.ToolArgs), nil
@@ -59,6 +63,15 @@ func RegisterRuleConditions(reg *conditions.ConditionRegistry) error {
 		}
 	}
 	return nil
+}
+
+// phaseExit reports whether the act takes an exit of a phase, and whether that
+// is the one to the next phase. Rules that a project wrote for the two released
+// tools tell them apart.
+func phaseExit(e EvalContext) (next, leaves bool) {
+	op, _ := recordrelations.OperationNamed(e.ToolName)
+	id, _ := e.ToolArgs["transition_id"].(string)
+	return id == "" || id == "next", op.Is(recordrelations.FactLeavesPhase)
 }
 
 // The dispatch class comes from the capabilities the agent declares, so a new

@@ -13,6 +13,7 @@ import (
 	"syscall"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -21,6 +22,8 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+var workerStartLog = observability.LazyComponent("worker_start")
 
 // ScratchHandover gives a new worker its own copies of what the coordinator
 // names in its scratch.
@@ -261,14 +264,14 @@ func (s *WorkerStarts) stageHandover(ctx context.Context, p PreparedStart) error
 			return found && task.Status.IsTerminal(), err
 		})
 		if err != nil {
-			taskToolLog.Warn("remove copies that no worker takes", "error", err)
+			workerStartLog.Warn("remove copies that no worker takes", "error", err)
 		}
 	}
 	err := s.scratch.StageHandover(ctx, p.Task.ParentSessionID, p.Task.ID, p.Handover)
 	if err == nil || ctx.Err() != nil {
 		return err
 	}
-	taskToolLog.Warn("copy scratch files for a worker", "job_id", p.Task.ID, "error", err)
+	workerStartLog.Warn("copy scratch files for a worker", "job_id", p.Task.ID, "error", err)
 	var refusal handoverRefusal
 	if pagedview.StorageFull(err) {
 		refusal = handoverNoSpace
@@ -281,7 +284,7 @@ func (s *WorkerStarts) discardHandover(p PreparedStart) {
 		return
 	}
 	if err := s.scratch.DiscardHandover(p.Task.ID); err != nil {
-		taskToolLog.Warn("remove the copies of a start that was refused", "job_id", p.Task.ID, "error", err)
+		workerStartLog.Warn("remove the copies of a start that was refused", "job_id", p.Task.ID, "error", err)
 	}
 }
 

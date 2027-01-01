@@ -19,6 +19,7 @@ import (
 	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -970,7 +971,7 @@ func hostRecipeSkipReviewPath(ctx context.Context, s *conformanceSweep, _ *confo
 		fields: map[string]any{
 			"review_paths": []map[string]any{{
 				"path":   reviewPath,
-				"tool":   "edit",
+				"tool":   toolcontract.ToolWrite,
 				"reason": "conformance",
 			}},
 		},
@@ -981,7 +982,7 @@ func hostRecipeSkipReviewPath(ctx context.Context, s *conformanceSweep, _ *confo
 		query: query,
 		fields: map[string]any{
 			"path": reviewPath,
-			"tool": "edit",
+			"tool": toolcontract.ToolWrite,
 			"mode": "always",
 		},
 	}, nil

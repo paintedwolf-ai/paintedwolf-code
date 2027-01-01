@@ -3,26 +3,22 @@ package worker
 import (
 	"context"
 	"database/sql"
-	"fmt"
 
 	"github.com/lycaon/lycaon/internal/gitrepo"
-	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/workeridentity"
 	"github.com/lycaon/lycaon/internal/workerplan"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
-	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
-// TaskToolDeps wires the native task spawn tool.
-type TaskToolDeps struct {
+// StartDeps is what a worker start runs on.
+type StartDeps struct {
 	Coordination     *workeradmission.Coordination
 	Lanes            *WorkerLanes
 	Queue            WorkerQueue
@@ -34,7 +30,6 @@ type TaskToolDeps struct {
 	Workflow         WorkflowTasks
 	// WorkflowWork resolves dispatch constraints for an active workflow work id.
 	WorkflowWork func(context.Context, string, string) (spawn.WorkflowWork, bool, error)
-	TaskReceipt  func(context.Context, string, string) (*api.WorkerTask, error)
 	// WorkerRecords records the worker each task starts and its first round.
 	WorkerRecords *workerrecords.Store
 	// Reviews binds a reviewer to the sealed result it reads.
@@ -60,14 +55,13 @@ type WorkflowTasks interface {
 // that starts the review.
 type ReviewBinder interface {
 	Review(ctx context.Context, actor workerrecords.Actor, resultID string) (workerrecords.ReviewSubject, error)
-	NoteReviewAccounted(sessionID, jobID string)
 	stoppedWorkerReader
 	// WorkerView reads a worker by its name.
 	WorkerView(ctx context.Context, actor workerrecords.Actor, name string) (workerstate.View, error)
 }
 
 // IdentityResolver reads the same sources at admission and again at execution.
-func (d TaskToolDeps) IdentityResolver() workeradmission.TaskIdentityResolver {
+func (d StartDeps) IdentityResolver() workeradmission.TaskIdentityResolver {
 	r := workeradmission.TaskIdentityResolver{WorkflowWork: d.resolveWorkflowWork}
 	if d.WorkerRecords != nil && d.Tasks != nil {
 		r.Result, r.ReadTask = d.WorkerRecords.Result, d.Tasks.ReadTask
@@ -75,7 +69,7 @@ func (d TaskToolDeps) IdentityResolver() workeradmission.TaskIdentityResolver {
 	return r
 }
 
-func (d TaskToolDeps) resolveWorkflowWork(ctx context.Context, sessionID, workID string) (spawn.WorkflowWork, bool, error) {
+func (d StartDeps) resolveWorkflowWork(ctx context.Context, sessionID, workID string) (spawn.WorkflowWork, bool, error) {
 	if d.WorkflowWork != nil {
 		work, found, err := d.WorkflowWork(ctx, sessionID, workID)
 		if err != nil || found {
@@ -83,37 +77,6 @@ func (d TaskToolDeps) resolveWorkflowWork(ctx context.Context, sessionID, workID
 		}
 	}
 	return d.Plan.ResolvePlannedWorkflowWork(ctx, sessionID, workID)
-}
-
-var taskToolLog = observability.LazyComponent("task_tool")
-
-// RegisterTaskTool registers task(agent_type, brief, files?) for coordinator spawns.
-func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
-	if reg == nil || deps.Queue == nil || deps.Agents == nil || deps.WorkerRecords == nil || deps.Reviews == nil || deps.Plan == nil || deps.ComposePrompt == nil {
-		return fmt.Errorf("registry, queue, agents, worker records, reviews, plan and compose prompt required")
-	}
-	starts := &WorkerStarts{deps: deps, identity: deps.IdentityResolver()}
-	return reg.Register("task", func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
-		req, err := newStartRequest(args, tctx)
-		if err != nil {
-			return "", err
-		}
-		started, replayed, err := starts.Replay(ctx, req)
-		if err != nil {
-			return "", err
-		}
-		if !replayed {
-			prepared, err := starts.Prepare(ctx, req)
-			if err != nil {
-				return "", err
-			}
-			if started, err = starts.Start(ctx, prepared); err != nil {
-				return "", err
-			}
-		}
-		scope := project.ScopeFromToolContext(tctx.Identity.ProjectID, tctx.Source.ActiveRootID, tctx.Source.Roots, tctx.ActiveRootPath())
-		return taskEnqueueOutput(tctx, scope, started)
-	})
 }
 
 func taskIncludesLinkedCheckout(tctx tools.ToolContext, scope project.ProjectScope, task api.WorkerTask) bool {
@@ -136,61 +99,4 @@ func taskIncludesLinkedCheckout(tctx tools.ToolContext, scope project.ProjectSco
 		}
 	}
 	return false
-}
-
-func taskEnqueueOutput(tctx tools.ToolContext, scope project.ProjectScope, started StartedWorker) (string, error) {
-	task, worker, reviewed := started.Task, started.Worker, started.Reviewed
-	if task.Status == api.WorkerStatusCanceled {
-		return "", roundCanceledReject("task", worker)
-	}
-	jobID, childSessionID, agentType := task.ID, task.ChildSessionID, task.AgentType
-	if tctx.Effects.Out != nil {
-		tctx.Effects.Out.OwnerRef = jobID
-		tctx.Effects.Out.Dispatch = &api.WorkerDispatch{
-			WorkerID: jobID, ChildSessionID: childSessionID, AgentType: agentType,
-			Label: workeridentity.DisplayLabel(worker, agentType, workeridentity.WorkspaceKey(scope.ProjectID, task.WorkerRecordID, jobID)),
-		}
-	}
-	taskToolLog.Info("task enqueued",
-		"parent_session_id", tctx.Identity.SessionID,
-		"job_id", jobID,
-		"agent_type", agentType,
-		"project_id", scope.ProjectID,
-		"workspace_path", scope.WorkspacePath,
-	)
-
-	out := map[string]any{
-		"worker":             worker,
-		"agent_type":         agentType,
-		"status":             "enqueued",
-		"scope_mode":         task.EffectiveScope().Mode,
-		"sibling_files_live": false,
-	}
-	if reviewed.WorkerStoppedWithWorkLeft {
-		out["reviewed_worker"] = reviewed.Worker
-		out["worker_stopped_with_work_left"] = true
-	}
-	if reviewed.WorkerStateUnavailable {
-		out["worker_state_unavailable"] = true
-	}
-	switch workerrecords.WorkspaceKindOf(&task) {
-	case api.WorkerWorkspaceKindOwnFolder:
-		out["workspace_kind"] = "private_snapshot"
-		if task.EffectiveScope().IsWrite() && taskIncludesLinkedCheckout(tctx, scope, task) {
-			out["linked_checkout"] = true
-			out["vcs_access"] = false
-			out["vcs_note"] = "Scope includes a linked worktree or submodule without VCS access in this workspace; route history or branch work to a read-scoped leg or the coordinator."
-		}
-	case api.WorkerWorkspaceKindReviewedState:
-		out["workspace_kind"] = "reviewed_state"
-	case api.WorkerWorkspaceKindProject:
-		out["workspace_kind"] = "primary"
-	case api.WorkerWorkspaceKindUnreadable:
-		out["workspace_kind"] = "unreadable"
-	}
-	raw, err := literaljson.Marshal(out)
-	if err != nil {
-		return "", fmt.Errorf("encode task result: %w", err)
-	}
-	return string(raw), nil
 }

@@ -72,7 +72,7 @@ func requestRecord(o options) (record map[string]any, represented map[string]boo
 			parts = append(parts, map[string]any{"name": form.name, slot: form.text})
 		}
 		record["form"] = parts
-		represented["-F"] = true
+		represented["-F"], represented["--form-string"] = true, true
 	case len(o.json) > 0:
 		if body, ok := inlineJSON(o.json); ok {
 			record["body_text"] = body

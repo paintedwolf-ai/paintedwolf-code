@@ -14,9 +14,9 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
+	"github.com/lycaon/lycaon/internal/scan/access"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	scanrecords "github.com/lycaon/lycaon/internal/scan/records"
-	scantoolapi "github.com/lycaon/lycaon/internal/scan/toolapi"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
@@ -66,6 +66,7 @@ func (a workflowAccountingAdapter) PreviewAccounting(ctx context.Context, sessio
 		ScopeComplete:     res.ScopeComplete,
 		Withheld:          res.Withheld,
 		IsSubtotal:        res.IsSubtotal,
+		CandidateState:    string(res.Candidate),
 		Rows:              rows,
 		Scans:             res.Scans,
 	}, nil
@@ -286,26 +287,28 @@ func (r scanRoots) sessionScope(ctx context.Context, tctx tools.ToolContext) (sc
 }
 
 // toolScope resolves the invocation's authorized folders and compiled path
-// policies for scan tools from the same root and path authority as SQL record
+// policies for its scans from the same root and path authority as SQL record
 // relations.
-func (r scanRoots) toolScope(ctx context.Context, tctx tools.ToolContext) (scantoolapi.CallerScope, error) {
-	scope := scantoolapi.CallerScope{
-		Enforced:  true,
+func (r scanRoots) toolScope(ctx context.Context, tctx tools.ToolContext) (access.CallerScope, error) {
+	scope := access.CallerScope{
 		ProjectID: strings.TrimSpace(tctx.Identity.ProjectID),
+		WorkerID:  tctx.Identity.WorkerRecordID,
+		ParentID:  tctx.Identity.ParentSessionID,
+		SessionID: tctx.Identity.SessionID,
 	}
 	for _, ref := range tctx.Source.Roots {
 		rootScope, ok, err := r.scope(ctx, tctx, ref.ID, "")
 		if err != nil {
-			return scantoolapi.CallerScope{}, err
+			return access.CallerScope{}, err
 		}
 		if !ok {
 			continue
 		}
 		pathScope, err := rootScope.Readable(ctx)
 		if err != nil {
-			return scantoolapi.CallerScope{}, err
+			return access.CallerScope{}, err
 		}
-		scope.Folders = append(scope.Folders, scantoolapi.AuthorizedFolder{
+		scope.Folders = append(scope.Folders, access.AuthorizedFolder{
 			RootID:        rootScope.RootID,
 			Incarnation:   rootScope.RootIncarnation,
 			CanonicalPath: rootScope.CanonicalPath,
@@ -352,7 +355,7 @@ func readCurrentFile(ctx context.Context, tctx tools.ToolContext, resolved proje
 			return doc.Text, doc.SHA256, nil
 		}
 	}
-	disk, err := sourceview.ReadTextDocument("command", sourceview.AccessCommand, resolved, tctx.Host.MaxToolSpillBytes)
+	disk, _, err := sourceview.ReadTextDocument(ctx, "command", sourceview.AccessCommand, tctx, resolved)
 	if err != nil {
 		return "", "", err
 	}

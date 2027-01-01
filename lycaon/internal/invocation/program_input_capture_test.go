@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/actioncard"
 	"github.com/lycaon/lycaon/internal/blobstore"
 	"github.com/lycaon/lycaon/internal/captureprojection"
@@ -31,7 +32,7 @@ func (q *inputCaptureQuota) ReserveBytes(_ context.Context, n int64) error {
 }
 func (q *inputCaptureQuota) ReleaseBytes(n int64) { q.detector -= n }
 
-func TestProgramReviewedInputCaptureScreensOriginalBytesAndRetainsIndependentProgress(t *testing.T) {
+func TestProgramReviewedInputCaptureScreensOriginalBytes(t *testing.T) {
 	f := newProgramReceiptFixture(t)
 	child := f.child(t)
 	quota := &inputCaptureQuota{}
@@ -73,17 +74,11 @@ func TestProgramReviewedInputCaptureScreensOriginalBytesAndRetainsIndependentPro
 	releaseArguments()
 	releaseInspection()
 	releaseReview()
-	progressIdentity := toolcontract.ProgramProgressIdentity{ProgramID: f.program, ExecutionID: uuid.NewString(), ActorID: "fixture-person", SessionID: f.session, RootSessionID: f.session, Scope: toolcontract.OperationScope{Kind: toolcontract.SessionOperationScope}}
-	progressReview, releaseProgress, err := toolcontract.NewReviewedOperationInputs(t.Context(), quota, map[string]any{"replace": []any{map[string]any{"label": "fixture"}}})
-	testutil.FailErr(t, "freeze actual envelope review", err)
-	testutil.FailErr(t, "retain and mark independent progress envelope", recorder.BeforeProgressOwner(t.Context(), progressIdentity, "actual-model-call", progressReview))
-	releaseProgress()
-	var envelopeInputs, children, observations int
-	testutil.FailErr(t, "inspect envelope input without fake child", f.database.QueryRowContext(t.Context(), `SELECT count(*) FROM invocation_program_outputs WHERE program_id=? AND execution_id IS NULL AND initiating_claim_id=?`, f.program, progressIdentity.ExecutionID).Scan(&envelopeInputs))
+	var children, observations int
 	testutil.FailErr(t, "inspect actual dynamic child count", f.database.QueryRowContext(t.Context(), `SELECT count(*) FROM invocation_program_executions WHERE program_id=?`, f.program).Scan(&children))
 	testutil.FailErr(t, "input capture is not delivered source evidence", f.database.QueryRowContext(t.Context(), `SELECT count(*) FROM evidence_records WHERE session_id=?`, f.session).Scan(&observations))
-	if envelopeInputs != 1 || children != 1 || observations != 0 || quota.detector != 0 || quota.memory != 0 {
-		t.Fatalf("capture invented child/evidence or leaked detector scratch: envelope=%d children=%d observations=%d quota=%+v", envelopeInputs, children, observations, quota)
+	if children != 1 || observations != 0 || quota.detector != 0 || quota.memory != 0 {
+		t.Fatalf("capture invented child/evidence or leaked detector scratch: children=%d observations=%d quota=%+v", children, observations, quota)
 	}
 	if quota.state != 0 || quota.disk != 0 {
 		t.Fatalf("inspection retention leaked leases: %+v", quota)
