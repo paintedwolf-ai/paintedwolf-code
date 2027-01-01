@@ -3,6 +3,7 @@ package bgprocess
 import (
 	"context"
 	"encoding/base64"
+	"math"
 	"strings"
 	"testing"
 
@@ -97,7 +98,7 @@ func TestCommandOutputWithholdsEvictedManagedTail(t *testing.T) {
 
 // Output that could not be screened can leave the buffer with the beginning of a
 // value in it. Screening that works again must not show the rest, and shows what
-// was written later, a whole value included.
+// was written later, a whole value included. Rows state the rest as lost.
 func TestCommandOutputWithholdsTheTailOfAValueNoScreeningSaw(t *testing.T) {
 	const size = 64
 	for before := range size {
@@ -122,7 +123,21 @@ func TestCommandOutputWithholdsTheTailOfAValueNoScreeningSaw(t *testing.T) {
 				if err != nil {
 					t.Fatalf("read output: %v", err)
 				}
-				for _, text := range []string{joinOutputChunks(snapshot.Output.Chunks), view.Chunks[0].Text} {
+				got, err := h.reg.Output.Rows(t.Context(), "s1", OutputWindow{Last: math.MaxUint64})
+				if err != nil || len(got.Tasks) != 1 {
+					t.Fatalf("read rows: %v, tasks = %+v", err, got.Tasks)
+				}
+				at, rows := got.Tasks[0].Head, ""
+				for _, row := range got.Rows {
+					if row.Offset != at || row.Text == "" {
+						t.Fatalf("%d before, split at %d: row %+v passes over output from %d", before, split, row, at)
+					}
+					at, rows = row.EndOffset, rows+row.Text
+				}
+				if at != got.Tasks[0].Held {
+					t.Fatalf("%d before, split at %d: rows end at %d of %+v", before, split, at, got.Tasks[0])
+				}
+				for _, text := range []string{joinOutputChunks(snapshot.Output.Chunks), view.Chunks[0].Text, rows} {
 					rest := strings.ReplaceAll(text, commandEchoReference, "")
 					if strings.Trim(rest, "ABCDE") != "" || later != "" && !strings.HasSuffix(rest, later[len(later)-1:]) {
 						t.Fatalf("%d before, split at %d, then %q: output = %q", before, split, later, text)

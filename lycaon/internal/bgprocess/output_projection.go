@@ -27,6 +27,9 @@ type safeProjection struct {
 	// Empty is true when the buffer holds nothing to project.
 	Empty bool
 	Limit *captureprojection.LimitError
+	// unseen is where the text begins when what stands before it was never
+	// screened, and zero otherwise.
+	unseen int64
 	// retained is the raw window the projection was made from.
 	retained []OutputChunk
 }
@@ -90,6 +93,7 @@ func (r *Output) projectWindow(ctx context.Context, proc *Process, cursor int64)
 		var drop int
 		drop, text, mappings = dropBeginning(int(hidden-start), text, mappings)
 		raw, out.Head = raw[drop:], start+int64(drop)
+		out.unseen = out.Head
 	}
 	out.Text = text
 	out.Chunks = projectedChunks(chunks, out.Head, cursor, raw, text, mappings)
