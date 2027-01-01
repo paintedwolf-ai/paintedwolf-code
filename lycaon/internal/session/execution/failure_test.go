@@ -103,6 +103,7 @@ func TestStatusPublishIdleWithMessageOverride(t *testing.T) {
 		}
 	}
 
+	testutil.FailErr(t, "end turn", sessionStore.Sessions.SetSessionIdle(t.Context(), sess.ID, api.SessionIdleDispositionCompleted))
 	status.PublishIdle(t.Context(), sess.ID)
 	fallbackEv := readSessionEvent("PublishIdle")
 	if fallbackEv.ID != sess.ID || fallbackEv.Status != api.SessionStatusIdle || fallbackEv.IdleDisposition != api.SessionIdleDispositionCompleted {
