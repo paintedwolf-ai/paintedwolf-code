@@ -103,10 +103,19 @@ func TestSQLProgressSnapshotReadsHeaderAndRowsAtomically(t *testing.T) {
 	testdbseed.InsertWorkflowRun(t, database, "run", "session", testdbseed.DefaultProjectID)
 	store := progresstest.Over(database, progress.NewSQLStore(database, sessionstore.NewSQL(database)))
 
-	_, err := store.Apply(t.Context(), "session", progresstest.Edit{
-		Replace: []progresstest.Item{{Label: "ver-1", State: progress.ProgressStatePending}},
+	seeded, err := store.Apply(t.Context(), "session", progresstest.Edit{
+		Replace: []progresstest.Item{{Label: "first", State: progress.ProgressStatePending}},
 	}, progresstest.Turn{})
-	testutil.FailErr(t, "seed v1", err)
+	testutil.FailErr(t, "seed plan", err)
+	// Every later write names the version it leaves.
+	firstVersion := seeded.Snapshot.DocumentVersion() + 1
+	write := func(version uint64) {
+		_, err := store.Apply(t.Context(), "session", progresstest.Edit{
+			Replace: []progresstest.Item{{Label: fmt.Sprintf("ver-%d", version), State: progress.ProgressStatePending}},
+		}, progresstest.Turn{})
+		testutil.FailErr(t, "apply version", err)
+	}
+	write(firstVersion)
 
 	readCtx, cancelReads := context.WithCancel(t.Context())
 	var reads atomic.Int64
@@ -151,15 +160,12 @@ func TestSQLProgressSnapshotReadsHeaderAndRowsAtomically(t *testing.T) {
 	}()
 
 	<-readerReady
-	const finalVersion = 200
-	for v := 2; v <= finalVersion; v++ {
+	finalVersion := firstVersion + 200
+	for v := firstVersion + 1; v <= finalVersion; v++ {
 		if msg := tear.Load(); msg != nil {
 			break
 		}
-		_, err := store.Apply(t.Context(), "session", progresstest.Edit{
-			Replace: []progresstest.Item{{Label: fmt.Sprintf("ver-%d", v), State: progress.ProgressStatePending}},
-		}, progresstest.Turn{})
-		testutil.FailErr(t, "apply version", err)
+		write(v)
 	}
 	cancelReads()
 	wg.Wait()
@@ -169,7 +175,7 @@ func TestSQLProgressSnapshotReadsHeaderAndRowsAtomically(t *testing.T) {
 	if reads.Load() == 0 {
 		t.Fatal("concurrent reader never executed a snapshot")
 	}
-	if maxSeen.Load() <= 1 {
+	if maxSeen.Load() <= firstVersion {
 		t.Fatalf("concurrent reader only saw initial version %d across %d reads", maxSeen.Load(), reads.Load())
 	}
 	finalSnap, err := store.Snapshot(t.Context(), "session")

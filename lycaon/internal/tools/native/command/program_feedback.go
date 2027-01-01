@@ -163,7 +163,7 @@ func (r *ProgramRuntime) feedback(ctx context.Context, run *programRun, dispatch
 		return failedDelivery(rendered)
 	}
 	if rendered == nil {
-		rendered = toolrejection.RenderReject(prepared.Rejection, nil)
+		rendered = toolrejection.RenderReject(ctx, prepared.Rejection, nil)
 	}
 	return &ProgramRefusal{Code: reject.Code.String(), Feedback: rendered.Error(), Details: prepared.Rejection.Data}, release, nil
 }

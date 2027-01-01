@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/mcp/bindings"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -78,6 +79,7 @@ func (b *serveBuilder) wireOARBlockPlane() error {
 
 	b.startup.resources.Track("session-anchor-resolver", 22, func(context.Context) error { releaseAnchors(); return nil })
 
+	b.execution.Rejections.SetNextSteps(tools.HintNextStepsResolver(rs))
 	renderer := oar.NewRenderer(b.execution.Rejections, nudgeFormatter{f: b.execution.Rejections})
 	bp := &toolfeedback.BlockPlane{Pipeline: pipeline, Renderer: renderer}
 	b.execution.Host.Executor.Rejections.SetBlockPlane(bp)

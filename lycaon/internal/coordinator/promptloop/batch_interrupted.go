@@ -42,7 +42,7 @@ func (l *toolBatch) settleUnattemptedCalls(
 		if settled[call.ID] {
 			continue
 		}
-		reject := l.Tools.toolReject(policycode.ToolBatchNotRun, map[string]any{
+		reject := l.Tools.toolReject(ctx, policycode.ToolBatchNotRun, map[string]any{
 			"tool": call.Name, "workflow_unread": cause == notRunWorkflowUnread,
 			"run_stopped": cause == notRunStopped, "instruction_waiting": cause == notRunInstructionWaiting,
 		})
