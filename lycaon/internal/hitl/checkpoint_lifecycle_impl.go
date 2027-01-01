@@ -27,9 +27,9 @@ func (m *Checkpoints) SetCheckpointExpiry(fn func() time.Duration) {
 
 // RestorePending restores pending checkpoints with their original expiry deadlines.
 func (m *Checkpoints) RestorePending(ctx context.Context) error {
-	rows, err := m.Store.ListPending(ctx)
-	if err != nil {
-		return err
+	rows, unread := m.Store.ListPending(ctx)
+	if _, fault := bootrecovery.SplitItems(unread); fault != nil {
+		return unread
 	}
 	checkpoints := bootrecovery.Items{Kind: "checkpoint"}
 	lostByID := make(map[string]bool, len(rows))
@@ -48,10 +48,10 @@ func (m *Checkpoints) RestorePending(ctx context.Context) error {
 			continue
 		}
 		if err := checkpoints.Settle(ctx, row.ID, func(ctx context.Context) error { return m.restorePendingCheckpoint(ctx, row, lost, now) }); err != nil {
-			return errors.Join(checkpoints.Err(), err)
+			return errors.Join(unread, checkpoints.Err(), err)
 		}
 	}
-	return checkpoints.Err()
+	return errors.Join(unread, checkpoints.Err())
 }
 
 func (m *Checkpoints) restorePendingCheckpoint(ctx context.Context, row StoredCheckpoint, lost bool, now time.Time) error {

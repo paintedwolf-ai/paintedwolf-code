@@ -70,22 +70,50 @@ WHERE turn_attempts.status = 'running' AND EXISTS (
     SELECT 1 FROM turns WHERE turns.id = turn_attempts.turn_id AND turns.session_id = ?
 );
 
+-- A turn the app lost runs again once; a turn lost again while recovered waits
+-- for the person. A closeout or grounding turn belongs to its worker job's
+-- claim, which runs it again. The app's own exit interrupted the last host turn
+-- on purpose, so that one always continues at the next start.
 -- name: RecoverRunningTurnsForSession :exec
 UPDATE turns
-SET status = CASE WHEN continuation_handoff >= 0 AND origin IN (
+SET status = CASE WHEN status = 'interrupted' OR (continuation_handoff >= 0 AND loss_recovered = 0 AND origin IN (
     -- codegen:TurnOrigin.resumable:start
     'user', 'loop_wake', 'worker'
     -- codegen:TurnOrigin.resumable:end
-) AND loss_recovered = 0 THEN 'recovering' ELSE 'interrupted' END,
+)) THEN 'recovering' ELSE 'interrupted' END,
     continuation_handoff = 0,
-    revision = revision + 1, updated_at = ?,
-    completed_at = CASE WHEN continuation_handoff >= 0 AND origin IN (
+    revision = revision + 1, updated_at = sqlc.arg(updated_at),
+    completed_at = CASE WHEN status = 'interrupted' OR (continuation_handoff >= 0 AND loss_recovered = 0 AND origin IN (
         -- codegen:TurnOrigin.resumable:start
         'user', 'loop_wake', 'worker'
         -- codegen:TurnOrigin.resumable:end
-    ) AND loss_recovered = 0 THEN NULL ELSE ? END,
-    error = 'host stopped during turn execution', stopped_by = 'app_loss', loss_recovered = 1
-WHERE turns.session_id = ? AND turns.status = 'running';
+    )) THEN NULL ELSE sqlc.arg(completed_at) END,
+    error = 'host stopped during turn execution',
+    stopped_by = CASE WHEN status = 'running' THEN 'app_loss' ELSE stopped_by END,
+    loss_recovered = CASE WHEN status = 'running' THEN 1 ELSE loss_recovered END
+WHERE turns.session_id = sqlc.arg(session_id) AND (status = 'running'
+   OR (CAST(sqlc.arg(at_start) AS INTEGER) = 1 AND origin = 'loop_wake' AND status = 'interrupted' AND stopped_by = 'app_exit'
+       AND EXISTS (SELECT 1 FROM session_turn_heads head WHERE head.turn_id = turns.id)));
+
+-- Chats with a turn, an attempt or a prompt that an ended app left open.
+-- name: ListSessionsWithTurnsToRecover :many
+SELECT turns.session_id FROM turns
+WHERE turns.status IN (
+    -- codegen:TurnStatus.unpublished:start
+    'running', 'recovering'
+    -- codegen:TurnStatus.unpublished:end
+)
+UNION
+SELECT turns.session_id FROM turn_attempts JOIN turns ON turns.id = turn_attempts.turn_id
+WHERE turn_attempts.status = 'running'
+UNION
+SELECT prompt_submissions.session_id FROM prompt_submissions
+JOIN turn_submissions ON turn_submissions.submission_id = prompt_submissions.id
+WHERE prompt_submissions.status = 'running'
+UNION
+SELECT turns.session_id FROM session_turn_heads head JOIN turns ON turns.id = head.turn_id
+WHERE turns.origin = 'loop_wake' AND turns.status = 'interrupted' AND turns.stopped_by = 'app_exit'
+ORDER BY 1;
 
 -- name: ListRecoveringTurnsForSession :many
 SELECT id, session_id, project_id, origin, input_json, status, revision,
@@ -97,7 +125,7 @@ ORDER BY created_at, id
 LIMIT 256;
 
 -- name: ListUnpublishedTurnAttempts :many
--- Boot and explicitly fenced single-session repair share this query.
+-- The recovery of prompts asks for every chat with an empty filter.
 SELECT t.id AS turn_id, a.id AS attempt_id,
        CASE WHEN json_extract(a.checkpoint_json, '$.provider_completed_attempt_id') = a.id
                  AND length(json_extract(a.checkpoint_json, '$.provider_completed_output_id')) > 0
