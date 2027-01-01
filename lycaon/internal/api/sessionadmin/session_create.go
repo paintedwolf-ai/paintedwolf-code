@@ -133,15 +133,13 @@ func (s *Lifecycle) ResumePreparingSessions(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	for _, id := range ids {
-		if err := ctx.Err(); err != nil {
-			return err
+	return bootrecovery.Each(ctx, "chat", ids, bootrecovery.Self, func(ctx context.Context, id string) error {
+		err := s.resumePreparingSession(ctx, id)
+		if err == nil || errors.Is(err, sessionstore.ErrSessionNotFound) || s.settlePreparation(ctx, id, err) {
+			return nil
 		}
-		if err := s.resumePreparingSession(ctx, id); err != nil && !errors.Is(err, sessionstore.ErrSessionNotFound) {
-			s.settlePreparation(ctx, id, err)
-		}
-	}
-	return nil
+		return err
+	})
 }
 
 func (s *Lifecycle) resumePreparingSession(ctx context.Context, id string) error {

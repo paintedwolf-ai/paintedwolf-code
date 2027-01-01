@@ -150,12 +150,17 @@ func (s *Execution) RecoverPromptSubmissions(ctx context.Context) error {
 	})
 }
 
+// drainRecoveredPrompts runs the prompts of one chat. A prompt whose attachments
+// cannot be read ends as failed and keeps no other from running.
 func (s *Execution) drainRecoveredPrompts(ctx context.Context, sessionID string, promptIDs []string) error {
+	var failed error
 	retentionSets := make([]promptAttachmentRetentionSet, 0, len(promptIDs))
 	for _, promptID := range promptIDs {
 		retentions, err := s.Attachments.capturePromptAttachmentRetentions(ctx, promptID)
 		if err != nil {
-			return err
+			// A prompt left queued would pend forever.
+			failed = errors.Join(failed, err, s.Sessions.Submissions.AbandonPromptSubmission(ctx, promptID, err))
+			continue
 		}
 		retentionSets = append(retentionSets, retentions)
 	}
@@ -170,5 +175,5 @@ func (s *Execution) drainRecoveredPrompts(ctx context.Context, sessionID string,
 			}
 		}
 	})
-	return nil
+	return failed
 }
