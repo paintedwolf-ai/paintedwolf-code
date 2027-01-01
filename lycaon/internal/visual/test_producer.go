@@ -78,7 +78,7 @@ func RegisterTestProducer(reg tools.ToolRegistry) error {
 		},
 		Contract: toolcontract.Contract{
 			Owner: "visual_artifacts", Reversibility: toolcontract.ReversibilityReversible,
-			Batch: toolcontract.BatchSerial, Order: toolcontract.TurnOrderNormal,
+			Batch:     toolcontract.BatchSerial,
 			Lifecycle: toolcontract.LifecycleDBTransaction,
 		},
 		Handler: handler,

@@ -115,17 +115,21 @@ var commandFacts = []string{
 	"profile_has_terminal_capture", "can_git_read", "can_any_git_read", "can_request_git_read", "can_git_commit",
 }
 
+// commandFactFamilies are the facts of what a command reaches: a program, a table
+// of the session records and a change of them.
+var commandFactFamilies = []string{"can_run.", "can_read.", "can_write."}
+
 // isCommandFact reports whether the offered command and its admitted effects
-// move fact; can_run.<program> is command program reach.
+// move fact.
 func isCommandFact(fact string) bool {
-	return slices.Contains(commandFacts, fact) || strings.HasPrefix(fact, "can_run.")
+	return slices.Contains(commandFacts, fact) || slices.ContainsFunc(commandFactFamilies, func(family string) bool { return strings.HasPrefix(fact, family) })
 }
 
-// commandFactsOf returns commandFacts plus the program reach facts in facts.
+// commandFactsOf returns commandFacts plus the facts of a command's reach in facts.
 func commandFactsOf(facts []string) []string {
 	out := slices.Clone(commandFacts)
 	for _, f := range facts {
-		if strings.HasPrefix(f, "can_run.") {
+		if isCommandFact(f) && !slices.Contains(out, f) {
 			out = append(out, f)
 		}
 	}
@@ -140,7 +144,7 @@ func factTools(fact string) []string {
 	case fact == "step_writes":
 		return []string{"restore_version", "command"}
 	case fact == "card_may_dispatch":
-		return []string{"task", "instruct_worker"}
+		return []string{"command"}
 	case strings.HasPrefix(fact, "profile_has_"):
 		if name := strings.TrimPrefix(fact, "profile_has_"); isTool(name) {
 			return []string{name}
@@ -381,6 +385,7 @@ func (p *skillCaseProducer) reader(recipient string, extra []string, c skillCase
 	if err != nil {
 		return prompts.Reader{}, false, err
 	}
+	profiles = sandbox.ProfilesFor(profiles, c.roots > 0)
 	host := prompts.HostFacts{
 		SessionMode: string(api.SessionModeAgent), Schemas: p.stock.Schemas, RootCount: c.roots,
 		HasGit: c.git == "primary" && c.roots > 0, HasAnyGitRoot: c.git != "none" && c.roots > 0, WebSearch: true, SessionScratchDir: c.scratch,
@@ -611,8 +616,6 @@ const (
 	srcWorkerHostResources = "toolvocab.SkillToolsOfferedForReader admits a host_resources skill only with runner_host_resources_tools, the tools whose schema accepts " +
 		"capability_request.host_resources (command, terminal_open, verify); native-tools.yaml lists all three under requires_worker_branch, so the agent is " +
 		"mutation-capable and internal/worker/task_tool.go refuses its zero-root spawn (WORKER_WORKSPACE_REQUIRED)"
-	srcWorkerChildTools = "internal/toolpolicy/engine.go:ListForPrompt drops tools whose contract admits only worker children " +
-		"(native-tools.yaml session_scope request_decision: worker_child) from a coordinator"
 	srcCoordinatorNoParent = "internal/session/readerfacts/resolver.go:Derive sets WorkerLeg from the session's parent, which a coordinator has not"
 	srcCoordinatorBranch   = "internal/session/workerworkspace/worker_tool_coord.go:OnWorkerBranch is false for a session without a parent"
 )
@@ -663,7 +666,6 @@ func (p *skillCaseProducer) skillDerived(site interactions.ConditionSite, recipi
 		}
 	}
 	for _, f := range []independence.Fixed{
-		{Atom: "profile_has_request_decision", Value: independence.False, Source: srcWorkerChildTools},
 		{Atom: "on_worker_branch", Value: independence.False, Source: srcCoordinatorBranch},
 	} {
 		if has(f.Atom) {

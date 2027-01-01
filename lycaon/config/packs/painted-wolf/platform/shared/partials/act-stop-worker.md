@@ -1,1 +1,1 @@
-`sqlite3 {{ coordination_records }} "UPDATE workers SET stop = 'requested', stop_reason = '<why>' WHERE name = '{% if stop_worker %}{{ stop_worker }}{% else %}<worker>{% endif %}'"`
+`sqlite3 {{ coordination_records }} "UPDATE workers SET stop = 'requested' WHERE name = '{% if stop_worker %}{{ stop_worker }}{% else %}<worker>{% endif %}'"`

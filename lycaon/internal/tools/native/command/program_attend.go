@@ -21,7 +21,9 @@ import (
 	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/personwait"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolpresentation"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command/programstages"
@@ -248,9 +250,10 @@ func (r *ProgramRuntime) attend(callCtx context.Context, e *programEvaluation) (
 		out.ProgramRefusal = program.ProgramRefusal
 	}
 	storeLateEdits(context.WithoutCancel(callCtx), r.Effects, e.run)
-	reviewProgramPathRefusals(callCtx, r, e.run)
+	r.awaitPathRefusalReview(callCtx, e.run.tc, e.callTC.Effects.Out, e.run.tool, e.run.source)
 	stateObservation(e.callTC, e.run.window.fact())
 	stateProgramFeedback(e)
+	e.run.tc.Effects.LeftOut.State(e.callTC.Effects.Out)
 	for _, end := range ending.shownEnds(e.run) {
 		e.callTC.Effects.Out.AddShownEnd(end)
 	}
@@ -282,7 +285,7 @@ func stateGitNoRepository(e *programEvaluation) {
 	if out == nil || missed == nil || !missed.Load() {
 		return
 	}
-	out.Facts = out.Facts.WithFeedback(policycode.GitNoRepositoryOnWriteLeg, nil, nil)
+	out.Facts = out.Facts.WithFeedback(policycode.GitNoRepositoryOnWriteLeg, map[string]any{"root_id": e.callTC.Source.ActiveRootID}, nil)
 }
 
 // stateTurnDecided names the statements that did not run because the program had
@@ -317,6 +320,15 @@ func stateDatabaseLimits(e *programEvaluation) {
 	}, nil)
 }
 
+// waitedFor states what a wait is on. A clock relation counts as the time.
+func waitedFor(state commandprogram.WaitState) toolpresentation.ProgramWait {
+	subjects := recordrelations.Subjects(state.Relations)
+	changes := slices.DeleteFunc(slices.Clone(subjects), func(subject string) bool { return subject == recordrelations.TimeSubject })
+	return toolpresentation.ProgramWait{
+		Jobs: len(state.Jobs) > 0, Timed: !state.Until.IsZero() || len(changes) < len(subjects), Subjects: changes,
+	}
+}
+
 // parkProgram ends the call's turn on the session's wait lease. The program
 // keeps running under supervision; its end settles the lease. A wait that
 // ended before the park claimed it returns waitEnded=true so the caller can
@@ -333,12 +345,14 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 	}
 	run := e.run
 	programID := run.root.Identity.ProgramID
-	reason := run.source
+	statement := run.source
+	waitsFor := toolpresentation.ProgramWait{Jobs: true}
 	var wakeUntil time.Time
 	claim := e.park.claimProgram
 	if blocked != nil {
-		reason = blocked.state.Statement
+		statement = blocked.state.Statement
 		wakeUntil = blocked.state.Until
+		waitsFor = waitedFor(blocked.state)
 		claim = func() bool { return e.park.claim(blocked) }
 	}
 	planCtx := context.WithoutCancel(callCtx)
@@ -347,8 +361,8 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 	})
 	var stored json.RawMessage
 	parked, err := r.Parking.ParkProgram(callCtx, e.callTC, tools.ProgramPark{
-		ProgramID: programID, Reason: reason,
-		Claim: claim,
+		ProgramID: programID, Reason: waitsFor.Label(),
+		Claim: claim, OnWorkers: e.park.onWorkers,
 		Resume: func() json.RawMessage {
 			stored = e.park.currentResume()
 			return stored
@@ -386,7 +400,8 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 	storeLateEdits(settleCtx, r.Effects, run)
 	e.observeRunningConfinement("")
 	stateProgramFeedback(e)
-	result := ParkedProgramResult{ProgramID: programID, State: "parked", Reason: reason, LeaseID: parked.LeaseID()}
+	e.run.tc.Effects.LeftOut.State(e.callTC.Effects.Out)
+	result := ParkedProgramResult{ProgramID: programID, State: "parked", Reason: statement, LeaseID: parked.LeaseID()}
 	if !wakeUntil.IsZero() {
 		result.WakeAt = wakeUntil.UTC().Format(time.RFC3339)
 	}
@@ -456,7 +471,7 @@ func (r *ProgramRuntime) recordDetachedSettlement(ctx context.Context, run *prog
 		run.reported.Store(true)
 		ending.feedback = recordDetachedEffects(ctx, r.Effects, run, observationFact(run.window.fact()))
 		ending.fires = ending.takeFires(run)
-		reviewProgramPathRefusals(ctx, r, run)
+		r.reviewDetachedPathRefusals(ctx, run)
 	})
 }
 
@@ -485,8 +500,8 @@ func recordDetachedEffects(ctx context.Context, effects tools.ProgramEffectSink,
 	raised := run.tc.Effects.Out.TakeFeedback()
 	committed := run.tc.Effects.Out.TakeCommitted()
 	late := tools.ProgramEffects{
-		FilesChanged: committed.FilesChanged(), FileEdits: committed.FileEdits, OmittedEdits: committed.OmittedEdits,
-		SourceContext: committed.SourceContext, Observation: observed,
+		FilesChanged: committed.FilesChanged(), RecordsChanged: committed.RecordsWritten(), FileEdits: committed.FileEdits, OmittedEdits: committed.OmittedEdits,
+		SourceContext: committed.SourceContext, Observation: observed, WorkerReport: committed.WorkerReport,
 	}
 	if effects != nil && !late.Empty() {
 		effects.AppendProgramEffects(ctx, run.tc.Identity.SessionID, run.tc.Identity.ToolCallID, late)

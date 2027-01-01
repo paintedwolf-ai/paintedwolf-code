@@ -5,7 +5,10 @@ import (
 	"context"
 	"testing"
 
+	"errors"
+
 	"github.com/lycaon/lycaon/internal/blueprint"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/workerplan"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -54,4 +57,23 @@ func New(t testing.TB, deps workerplan.Deps) *workerplan.Service {
 		t.Fatalf("plan service: %v", err)
 	}
 	return svc
+}
+
+// Seed plans workers from a Blueprint as one commit, as a blueprint_plans row
+// does.
+func Seed(t testing.TB, database db.Handle, svc *workerplan.Service, operationID string, req workerplan.SeedRequest) (workerplan.SeedResult, error) {
+	t.Helper()
+	seed, err := svc.ReadSeed(t.Context(), req)
+	if err != nil {
+		return workerplan.SeedResult{}, err
+	}
+	tx, err := database.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	roster, err := svc.PlantTx(t.Context(), tx, req.Actor, operationID, seed)
+	if err != nil {
+		return roster, errors.Join(err, tx.Rollback())
+	}
+	return roster, tx.Commit()
 }

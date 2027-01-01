@@ -1,6 +1,6 @@
 steps:
-  - tool: "source_history"
-    args:
-      mode: "effects"
-    say: "{% if load %}Call {{ load }}, then check{% else %}Check{% endif %} {{ call }} for valid version IDs recorded for this file."
-    otherwise: "Omit version_id to restore the immediate predecessor, or pass a version ID a result in this session named."
+  - program: ["sqlite3", "-readonly", "{{ paintedwolf.file_history_database }}", "{{ paintedwolf.file_history_query }}"]
+    operands: [2]
+    complete: true
+    say: "{% if load %}Call {{ load }}, then list{% else %}List{% endif %} the recorded changes of this file with {{ call }}, and pass a version_id from there."
+    otherwise: "Omit version_id to restore the version before the current one, or pass a version_id that a result in this session named."

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/curationctx"
@@ -204,7 +206,7 @@ func (l *toolInvocations) rejectToolOccurrence(ctx context.Context, sess *api.Se
 		data["results_pending"] = toolCtx.Turn.ResultsPending
 		data["direct_work_returns"] = toolCtx.Turn.DirectWorkReturns
 		if _, exists := data["can_task"]; !exists {
-			data["can_task"] = reach.Status("task") == toolreach.Callable
+			data["can_task"] = reach.WritesRecord("workers.insert")
 		}
 	}
 	if code == policycode.ToolNotOffered {
@@ -219,6 +221,7 @@ func (l *toolInvocations) rejectToolOccurrence(ctx context.Context, sess *api.Se
 			data["tool_retired_to_command"], data["tool_retired_to_records"] = false, true
 			describeRecordSuccessor(ctx, reach, relations, tc, toolCtx, data)
 		}
+		describeCommandSuccessor(ctx, reach, tc, data)
 		data["offered_tools"] = append([]string(nil), toolCtx.Turn.TurnOfferedToolNames...)
 		data["tool_discovery_available"] = data["tool_record_command"] == nil && data["tool_record_schema"] == nil &&
 			tools.ToolOffered(ctx, "request_tools") && len(toolCtx.Turn.TurnToolPlan.DeferredNames()) > 0
@@ -288,6 +291,24 @@ func describeRecordSuccessor(ctx context.Context, reach toolreach.Request, relat
 	}
 	if database != "" {
 		data["tool_record_schema"] = "sqlite3 " + database + " '.schema " + string(relation.Name) + "'"
+	}
+}
+
+// describeCommandSuccessor gives the command that does a retired call's work
+// when that work is no row, or the programs that do it when the call's own
+// arguments make no command this request can run.
+func describeCommandSuccessor(ctx context.Context, reach toolreach.Request, tc api.ToolCall, data map[string]any) {
+	forms, retired := recordrelations.CommandForms(tc.Name)
+	if !retired {
+		return
+	}
+	forms = slices.DeleteFunc(forms, func(form string) bool { return !reach.Program(form) })
+	data["tool_retired_to_command"], data["tool_command_forms"] = len(forms) > 0, forms
+	database := reach.RecordsDatabase(recordrelations.Tasks)
+	call, ok := recordrelations.CommandForCall(tc.Name, tc.Args, database)
+	unread := func(relation recordrelations.Name) bool { return reach.RecordsDatabase(relation) == "" }
+	if ok && len(call.Command) <= recordStatementMaxBytes && !slices.ContainsFunc(call.Reads, unread) && reach.ProgramInvocation(ctx, call.Words...) {
+		data["tool_record_command"], data["tool_record_unplaced"] = call.Command, call.Unplaced
 	}
 }
 
@@ -385,14 +406,12 @@ func (l *toolInvocations) toolResultMessage(toolName, toolCallID, assistantMessa
 	}
 }
 
-func isTaskToolName(tool string) bool {
-	return toolcontract.IsClass(tool, toolcontract.ClassTaskDispatch)
-}
-
-// startedWorker reports whether a task call started its worker, whatever became
-// of its output.
-func (t toolInvocation) startedWorker(tool string) bool {
-	return isTaskToolName(tool) && t.captures.dispatch != nil && strings.TrimSpace(t.captures.dispatch.WorkerID) != ""
+// startedWorker reports whether the call started a worker, whatever became of
+// its output.
+func (t toolInvocation) startedWorker() bool {
+	return slices.ContainsFunc(t.captures.operations, func(operation string) bool {
+		return toolcontract.IsClass(operation, toolcontract.ClassTaskDispatch)
+	})
 }
 
 func (l *toolInvocations) overlayIntegrateRejectEndsToolLoop(

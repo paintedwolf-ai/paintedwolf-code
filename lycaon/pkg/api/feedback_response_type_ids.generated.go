@@ -14,7 +14,7 @@ const (
 	// FeedbackResponseMultiChoice is any number of options from the ask's options.
 	FeedbackResponseMultiChoice FeedbackResponseType = "multi_choice"
 	// FeedbackResponseSecret collects a value through the protected secret path.
-	// It is valid for coordinator ask_user only, never manifest feedback.
+	// Only the agent's own question can ask for it, never manifest feedback.
 	FeedbackResponseSecret FeedbackResponseType = "secret"
 )
 

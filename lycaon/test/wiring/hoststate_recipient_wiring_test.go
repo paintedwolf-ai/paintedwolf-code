@@ -9,12 +9,14 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/decide/decidetest"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -138,8 +140,8 @@ type workerLoadRecorder struct {
 	candidate []string
 }
 
-func (m *workerLoadRecorder) Complete(_ context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
-	if !SchemaHasTool(req.Tools, "complete_leg") {
+func (m *workerLoadRecorder) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
+	if workercontext.Job(ctx) == "" {
 		return &modelcall.Completion{Content: "Done."}, nil
 	}
 	m.mu.Lock()

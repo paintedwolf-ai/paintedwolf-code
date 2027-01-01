@@ -14,7 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/session/profiles"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/invariants"
@@ -126,6 +125,9 @@ func (w planWalk) enter(state planState, phaseID string, seen map[string]bool, v
 	w.enter(state, def.Next, seen, visit)
 }
 
+// startWorker is the row operation that starts a worker.
+const startWorker = "workers.insert"
+
 // plansAt is every sample plan, or only the complete ones once the run passed
 // the gate that asks for them.
 func (w planWalk) plansAt(state planState) []samplePlan {
@@ -136,8 +138,8 @@ func (w planWalk) plansAt(state planState) []samplePlan {
 	return plans
 }
 
-// calls is every tool the phase's surface offers, task once for each agent of
-// the roster and once unnamed, as the tool list evaluates it.
+// calls is every tool the phase's surface offers and, where it runs commands,
+// the start of a worker: once for each agent of the roster and once unnamed.
 func (w planWalk) calls(state planState) []planCall {
 	binding, err := workflowdef.ResolveSurfaceBinding(w.manifest, state.phase.ID, w.manifest.ID)
 	w.run.Must(err)
@@ -147,21 +149,21 @@ func (w planWalk) calls(state planState) []planCall {
 	surface, err := w.surfaces.Surface(binding.CoordinatorSurface)
 	w.run.Must(err)
 	var out []planCall
-	for _, tool := range slices.Concat(surface.FloorTools(), surface.LoadableTools()) {
-		if tool != toolcontract.ToolTask {
-			out = append(out, planCall{tool: tool})
-			continue
-		}
-		anyAsked := false
-		for _, agent := range w.manifest.AllowedAgents {
-			call := planCall{tool: tool, agent: agent}
-			call.asked = w.asks(state, call)
-			anyAsked = anyAsked || call.asked
-			out = append(out, call)
-		}
-		out = append(out, planCall{tool: tool, asked: anyAsked})
+	offered := slices.Concat(surface.FloorTools(), surface.LoadableTools())
+	for _, tool := range offered {
+		out = append(out, planCall{tool: tool})
 	}
-	return out
+	if !slices.Contains(offered, "command") {
+		return out
+	}
+	anyAsked := false
+	for _, agent := range w.manifest.AllowedAgents {
+		call := planCall{tool: startWorker, agent: agent}
+		call.asked = w.asks(state, call)
+		anyAsked = anyAsked || call.asked
+		out = append(out, call)
+	}
+	return append(out, planCall{tool: startWorker, asked: anyAsked})
 }
 
 // asks reports that the phase's own work needs the agent: research its scouts,

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -44,6 +45,28 @@ func TestPathAtOrUnderFoldsCaseWhereTheFilesystemDoes(t *testing.T) {
 	}
 	if !PathEqual(filepath.Join(dir, ".SSH"), root) {
 		t.Fatal("PathEqual must fold a case-variant spelling of the same directory")
+	}
+}
+
+// Two spellings name one place wherever the filesystem opens the same folder
+// for both.
+func TestPlacesAreComparedAsTheFilesystemComparesThem(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"Second", "caf\u00e9", "STRASSE"} {
+		root := filepath.Join(dir, name)
+		testutil.FailErr(t, "create folder", os.Mkdir(root, 0o755))
+		made, err := os.Stat(root)
+		testutil.FailErr(t, "read folder", err)
+		for _, spelling := range []string{name, strings.ToUpper(name), strings.ToLower(name), "cafe\u0301"} {
+			other := filepath.Join(dir, spelling)
+			info, err := os.Stat(other)
+			if err != nil || !os.SameFile(made, info) || !FoldsCase(dir) && other != root {
+				continue
+			}
+			if rel, ok := RelUnder(filepath.Join(other, "Key"), root); !ok || rel != "Key" || !PathEqual(other, root) {
+				t.Errorf("%q opens %q, yet the path below is %q, %v", spelling, name, rel, ok)
+			}
+		}
 	}
 }
 

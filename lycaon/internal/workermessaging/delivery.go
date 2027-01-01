@@ -42,8 +42,8 @@ func actorFor(sess *api.Session) workerrecords.Actor {
 }
 
 // PrepareMessages lists the session's outstanding messages for the next
-// request. A worker gets the running round's non-opening instructions; a
-// coordinator gets fair, byte-bounded slices across its active workers ordered
+// request. A worker gets the running round's non-opening instructions and the
+// number of notes it has yet to read; a coordinator gets fair, byte-bounded slices across its active workers ordered
 // by oldest unread message.
 func (d *Delivery) PrepareMessages(ctx context.Context, sess *api.Session) (assembly.MessageDelivery, error) {
 	if d == nil || d.Records == nil || sess == nil {
@@ -65,6 +65,9 @@ func (d *Delivery) PrepareMessages(ctx context.Context, sess *api.Session) (asse
 			ExcludeRoundOpenings: true,
 		}, &out)
 		if err != nil {
+			return assembly.MessageDelivery{}, err
+		}
+		if out.Notes, err = d.Records.Messages.UnreadNotes(ctx, actor, w.ID); err != nil {
 			return assembly.MessageDelivery{}, err
 		}
 		return out, nil
@@ -174,7 +177,8 @@ func (d *Delivery) CommitMessages(ctx context.Context, sessionID, responseID str
 func (d *Delivery) commitReceived(ctx context.Context, actor workerrecords.Actor, recipient inject.WorkerMessageRecipient, responseID string, pending []assembly.PendingMessageRead) error {
 	var outcomes workerrecords.MessageOutcomes
 	for _, item := range pending {
-		if item.Recipient != recipient {
+		// A queried message names no side; NotRead drops what is not the actor's.
+		if item.Recipient != "" && item.Recipient != recipient {
 			continue
 		}
 		ref := workerrecords.MessageRef{WorkerID: item.WorkerID, Seq: item.Seq}
@@ -199,8 +203,8 @@ func (d *Delivery) commitReceived(ctx context.Context, actor workerrecords.Actor
 	return err
 }
 
-// Unread keeps the messages that sessionID receives as a coordinator and has
-// yet to read. A worker reads its instructions from its round, never by query.
+// Unread keeps the messages that sessionID receives by query and has yet to
+// read: as a coordinator what its workers sent, as a worker its coordinator's notes.
 func (d *Delivery) Unread(ctx context.Context, sessionID string, messages []api.CommandMessageRead) ([]api.CommandMessageRead, error) {
 	if d == nil || d.Records == nil || len(messages) == 0 {
 		return nil, nil
@@ -209,10 +213,13 @@ func (d *Delivery) Unread(ctx context.Context, sessionID string, messages []api.
 	for _, message := range messages {
 		refs = append(refs, workerrecords.MessageRef{WorkerID: message.WorkerID, Seq: message.Seq})
 	}
-	actor := workerrecords.Actor{SessionID: sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: sessionID}
-	unread, err := d.Records.Messages.NotRead(ctx, actor, refs)
-	if err != nil {
-		return nil, err
+	var unread []workerrecords.MessageRef
+	for _, role := range []workerrecords.Role{workerrecords.RoleCoordinator, workerrecords.RoleWorker} {
+		kept, err := d.Records.Messages.NotRead(ctx, workerrecords.Actor{SessionID: sessionID, Role: role, PrincipalID: sessionID}, refs)
+		if err != nil {
+			return nil, err
+		}
+		unread = append(unread, kept...)
 	}
 	var out []api.CommandMessageRead
 	for _, message := range messages {

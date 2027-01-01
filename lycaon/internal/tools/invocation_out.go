@@ -164,6 +164,9 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 	for _, pin := range child.RecordDeliveries.Emitted {
 		o.addEmittedRecordPin(pin)
 	}
+	if child.WorkerReport != nil {
+		o.WorkerReport = child.WorkerReport
+	}
 	if child.Listener != nil {
 		o.Listener = child.Listener
 	}
@@ -195,6 +198,7 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 		o.Facts = o.Facts.WithLeftOut(child.Facts.LeftOut...)
 		o.Facts.LeftOutMore = o.Facts.LeftOutMore || child.Facts.LeftOutMore
 		o.Facts = o.Facts.WithRowSecrets(child.Facts.RowSecrets)
+		o.Facts = o.Facts.WithRowWrites(child.Facts.RowWrites...)
 		o.Facts = o.Facts.WithRecordOutcomeNotices(child.Facts.RecordOutcomeNotices...)
 		if child.Facts.RecordOutcomesUnknown {
 			o.Facts = o.Facts.WithRecordOutcomesUnknown(child.Facts.RecordOutcomeUnknownRelations...)
@@ -230,6 +234,7 @@ func (o *ToolInvocationOut) TakeCommitted() *ToolInvocationOut {
 	taken.SourceReads, o.SourceReads = o.SourceReads, nil
 	taken.SourceDeliveries, o.SourceDeliveries = o.SourceDeliveries, nil
 	taken.RecordDeliveries, o.RecordDeliveries = o.RecordDeliveries, RecordDeliveries{}
+	taken.WorkerReport, o.WorkerReport = o.WorkerReport, nil
 	taken.Listener, o.Listener = o.Listener, nil
 	taken.ExternalAccess, o.ExternalAccess = o.ExternalAccess, nil
 	taken.TurnEffect, o.TurnEffect = o.TurnEffect, nil
@@ -569,6 +574,12 @@ func (o *ToolInvocationOut) RecordWritten(relation string) {
 	o.WithLock(func(o *ToolInvocationOut) { o.recordsWritten = appendNew(o.recordsWritten, relation) })
 }
 
+// RecordsWritten lists the relations in which the call changed a record.
+func (o *ToolInvocationOut) RecordsWritten() (relations []string) {
+	o.WithLock(func(o *ToolInvocationOut) { relations = slices.Clone(o.recordsWritten) })
+	return relations
+}
+
 // TurnEffect is the applied record row that ends the turn of its call or parks it.
 type TurnEffect struct {
 	Kind recordrelations.TurnRule
@@ -610,10 +621,9 @@ func (o *ToolInvocationOut) NoteFilesChanged() {
 }
 
 // FilesChanged reports whether the call changed a file beyond the chat's scratch
-// folder. A promotion lands only in the project. FileEdits alone do not tell:
-// they can lie in the scratch folder.
+// folder. FileEdits alone do not tell: they can lie in the scratch folder.
 func (o *ToolInvocationOut) FilesChanged() (changed bool) {
-	o.WithLock(func(o *ToolInvocationOut) { changed = o.filesChanged || o.OverlayPromotion != nil })
+	o.WithLock(func(o *ToolInvocationOut) { changed = o.filesChanged })
 	return changed
 }
 
@@ -678,12 +688,6 @@ func walkChangedFilesReader(r io.Reader, fn func(absPath string) error) error {
 		}
 	}
 	return scanner.Err()
-}
-
-// TruncateSourceContext marks the invocation's SourceContext as truncated so
-// incomplete lists cannot establish unique bare-name abbreviations.
-func (o *ToolInvocationOut) TruncateSourceContext() {
-	o.WithLock(func(o *ToolInvocationOut) { o.truncateSourceContext() })
 }
 
 func (o *ToolInvocationOut) truncateSourceContext() {

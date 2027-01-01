@@ -37,7 +37,7 @@ type PendingCheckpointSource interface {
 }
 
 // AskLatchSource reports whether a session is holding an open ask latch —
-// ask_user / request_user_feedback awaiting an answer, or a plan awaiting human
+// a question awaiting an answer, or a plan awaiting human
 // approval — and when that wait opened. Both park the turn on a person. A
 // failed read returns err; false means the session is not waiting.
 type AskLatchSource interface {

@@ -87,7 +87,9 @@ func (p *Publication) Open(ctx context.Context, destination commandprogram.Outpu
 	if p.Admission.Begin == nil {
 		return nil, errors.New("redirect publication admission required")
 	}
-	admission, err := p.Admission.Begin(ctx, destination, outputTarget(destination, bound))
+	admitted := outputTarget(destination, bound)
+	admitted.Approved, admitted.Approval = tc.Files.ApprovedFileAccess, tc.Files.OutputApproval
+	admission, err := p.Admission.Begin(ctx, destination, admitted)
 	if err != nil {
 		return nil, err
 	}
@@ -129,7 +131,14 @@ func (p *Publication) OpenInput(ctx context.Context, destination commandprogram.
 	if err := projectpaths.RequireDevicePath(p.Program.Paths, projectpaths.PhysicalTarget(destination.Target, false)); err != nil {
 		return nil, redirectError(destination.Redirect.Operator, destination.Target, err)
 	}
-	bound, tc, err := p.bindInput(ctx, destination.Redirect.Operator, destination.Target.Value)
+	var bound projectpaths.BoundPath
+	var tc tools.ToolContext
+	var err error
+	if files, ok := tools.ReviewedInput(ctx, destination.Statement, destination.Target.Value); ok {
+		bound, tc, err = p.bindReviewedInput(ctx, files, destination.Target.Value)
+	} else {
+		bound, tc, err = p.bindInput(ctx, destination.Redirect.Operator, destination.Target.Value, destination.Invocation.SourceUnitID+"/"+string(destination.Statement), destination.Use)
+	}
 	if err != nil {
 		return nil, redirectError(destination.Redirect.Operator, destination.Target, err)
 	}
@@ -152,7 +161,7 @@ func (p *Publication) Capture(ctx context.Context, inv toolcontract.OperationInv
 	if err := projectpaths.RequireDevicePath(p.Program.Paths, projectpaths.PhysicalTarget(request.Path, false)); err != nil {
 		return commandprogram.CapturedSource{}, wrapPathError("source", err)
 	}
-	bound, tc, err := p.bindInput(ctx, "source", request.Path.Value)
+	bound, tc, err := p.bindInput(ctx, "source", request.Path.Value, "", toolcontract.ReadUse{})
 	if err != nil {
 		return commandprogram.CapturedSource{}, wrapPathError("source", err)
 	}

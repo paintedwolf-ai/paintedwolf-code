@@ -75,33 +75,6 @@ func TestCommandSchemaOffersExternalOnlyWhenNotHidden(t *testing.T) {
 	if !slices.Contains(parts(), "external_exec_selector") {
 		t.Fatalf("offered selector missing from DescriptionParts: %v", parts())
 	}
-	hasProgressUpdate := func(profileID, surfaceID string) bool {
-		metas, err := rt.Executor.Metadata.List(t.Context(), platform.ToolFilter{ProfileID: profileID, SurfaceID: surfaceID, ProjectRootCount: 1})
-		testutil.FailErr(t, "list tools for "+profileID+"/"+surfaceID, err)
-		for _, meta := range metas {
-			if meta.Name == "command" {
-				props, _ := meta.ArgsSchema["properties"].(map[string]any)
-				_, ok := props["progress_update"]
-				return ok
-			}
-		}
-		t.Fatalf("command not listed for %s/%s", profileID, surfaceID)
-		return false
-	}
-	if !hasProgressUpdate("coordinator", "implement_investigate") {
-		t.Fatal("coordinator implement_investigate command schema must offer progress_update")
-	}
-	for _, restrictedSurface := range []string{"await_user", "observe_plan", "unknown_surface"} {
-		if hasProgressUpdate("coordinator", restrictedSurface) {
-			t.Fatalf("coordinator %s command schema must prune progress_update", restrictedSurface)
-		}
-	}
-	if hasProgressUpdate("implement", "") {
-		t.Fatal("implement command schema must prune progress_update when update_progress is unoffered")
-	}
-	if hasProgressUpdate("explore_readonly", "") {
-		t.Fatal("explore_readonly command schema must prune progress_update when update_progress is unoffered")
-	}
 	readOnlyMetas, err := rt.Executor.Metadata.List(t.Context(), platform.ToolFilter{ProfileID: "explore_readonly", ProjectRootCount: 1})
 	testutil.FailErr(t, "list read-only tools", err)
 	for _, meta := range readOnlyMetas {
@@ -264,26 +237,6 @@ func TestCommandMetaProjectionMatchesAdmittedEffects(t *testing.T) {
 	}
 }
 
-type parkProjectionPolicy struct {
-	allowWait      bool
-	waitConditions []string
-}
-
-func (p parkProjectionPolicy) Evaluate(_ context.Context, eval platform.PolicyContext) (*platform.PolicyDecision, error) {
-	if eval.ToolName == "wait" && !p.allowWait {
-		return &platform.PolicyDecision{Blocked: true, RejectCode: policycode.ToolProfileDenied}, nil
-	}
-	return &platform.PolicyDecision{Allowed: true}, nil
-}
-
-func (p parkProjectionPolicy) EvaluateForList(ctx context.Context, eval platform.PolicyContext) (*platform.PolicyDecision, error) {
-	return p.Evaluate(ctx, eval)
-}
-
-func (p parkProjectionPolicy) WaitConditions(string) []string {
-	return p.waitConditions
-}
-
 func TestCommandSchemaProjectsUntilCompleteByProfileParking(t *testing.T) {
 	schemas, err := toolschema.LoadSchemaDirWithOperations(filepath.Join("..", "..", "config", "packs", "painted-wolf", "platform", "tools", "schemas"))
 	testutil.FailErr(t, "LoadSchemaDirWithOperations", err)
@@ -330,18 +283,16 @@ func TestCommandSchemaProjectsUntilCompleteByProfileParking(t *testing.T) {
 		return false
 	}
 
-	allowPolicy := parkProjectionPolicy{allowWait: true, waitConditions: []string{"process_done"}}
-	noWaitPolicy := parkProjectionPolicy{allowWait: false, waitConditions: []string{"process_done"}}
-	noProcessDonePolicy := parkProjectionPolicy{allowWait: true, waitConditions: []string{"http_ready"}}
+	holds, err := toolcontract.NewCommandTokens(toolcontract.TokenSessionProcessControl)
+	testutil.FailErr(t, "process control token", err)
+	allowPolicy := fixedEffectsPolicy{effects: toolcontract.AllCommandEffects() | holds}
+	blockedPolicy := fixedEffectsPolicy{effects: toolcontract.AllCommandEffects()}
 
 	if !hasUntilComplete(t, allowPolicy) {
 		t.Fatal("expected until_complete for profile that can park")
 	}
-	if hasUntilComplete(t, noWaitPolicy) {
-		t.Fatal("expected until_complete to be pruned when wait is disallowed")
-	}
-	if hasUntilComplete(t, noProcessDonePolicy) {
-		t.Fatal("expected until_complete to be pruned without process_done wait condition")
+	if hasUntilComplete(t, blockedPolicy) {
+		t.Fatal("expected until_complete to be pruned when the profile cannot hold a job")
 	}
 
 	for _, asEntry := range []bool{true, false} {
@@ -353,17 +304,15 @@ func TestCommandSchemaProjectsUntilCompleteByProfileParking(t *testing.T) {
 			t.Fatalf("allowed invoke (entry=%v): out=%q ran=%d", asEntry, out, ran)
 		}
 
-		for _, blockedPolicy := range []platform.PolicyEngine{noWaitPolicy, noProcessDonePolicy} {
-			for _, flagVal := range []bool{true, false} {
-				ran = 0
-				_, err := newExec(blockedPolicy, asEntry).Invoke(t.Context(), "command", map[string]any{"command": "echo hi", "until_complete": flagVal}, tc)
-				tr := toolrejection.AsToolReject(err)
-				if tr == nil || tr.Code != policycode.ToolArgsInvalid {
-					t.Fatalf("expected TOOL_ARGS_INVALID when profile cannot park (entry=%v, val=%v), got err=%v", asEntry, flagVal, err)
-				}
-				if ran != 0 {
-					t.Fatalf("command ran despite unsupported until_complete (entry=%v, val=%v)", asEntry, flagVal)
-				}
+		for _, flagVal := range []bool{true, false} {
+			ran = 0
+			_, err := newExec(blockedPolicy, asEntry).Invoke(t.Context(), "command", map[string]any{"command": "echo hi", "until_complete": flagVal}, tc)
+			tr := toolrejection.AsToolReject(err)
+			if tr == nil || tr.Code != policycode.ToolArgsInvalid {
+				t.Fatalf("expected TOOL_ARGS_INVALID when profile cannot park (entry=%v, val=%v), got err=%v", asEntry, flagVal, err)
+			}
+			if ran != 0 {
+				t.Fatalf("command ran despite unsupported until_complete (entry=%v, val=%v)", asEntry, flagVal)
 			}
 		}
 	}

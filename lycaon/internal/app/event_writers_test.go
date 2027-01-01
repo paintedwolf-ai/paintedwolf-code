@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/scan"
@@ -214,17 +215,17 @@ func runEveryTransition(t *testing.T, store *db.Store) {
 func runEveryCheckTransition(t *testing.T, store *db.Store) {
 	t.Helper()
 	ctx := t.Context()
-	plans := progress.NewSQLStore(store)
+	plans := progresstest.Over(store, progress.NewSQLStore(store))
 	tree := progress.VerificationArtifact{Kind: progress.VerificationArtifactSourceTree, Identity: "root", Version: "v1"}
 	exit := progress.VerificationPredicate{Kind: progress.VerificationPredicateExitStatus, Selector: "unit", Expected: "0"}
 	suite := progress.VerificationPredicate{Kind: progress.VerificationPredicateSuite, Selector: "unit", Expected: "pass"}
-	declared, err := plans.Apply(ctx, "coord-1", progress.Mutation{Replace: []progress.RowSpec{
+	declared, err := plans.Apply(ctx, "coord-1", progresstest.Edit{Replace: []progresstest.Item{
 		{Label: "passes", Objective: &progress.ObjectiveSpec{Artifact: tree, Predicate: exit}},
 		{Label: "fails", Objective: &progress.ObjectiveSpec{Artifact: tree, Predicate: suite}},
 		{Label: "is refused", Objective: &progress.ObjectiveSpec{Artifact: tree, Predicate: exit}},
 		{Label: "is looked at", Objective: &progress.ObjectiveSpec{Artifact: tree, Predicate: exit}},
 		{Label: "has no check"},
-	}}, progress.ApplyOptions{TurnID: "turn-1"})
+	}}, progresstest.Turn{ID: "turn-1"})
 	testutil.FailErr(t, "declare checks", err)
 	for i, observed := range []progress.VerificationObservation{
 		{Method: progress.VerificationMethodChildExit, Selector: "unit", Observed: "0", Executed: true},
@@ -240,10 +241,7 @@ func runEveryCheckTransition(t *testing.T, store *db.Store) {
 		}
 		testutil.FailErr(t, "start a run", invocation.NewSQLRecorder(store).VerificationBindings().RecordProgramObjective(ctx, run))
 		observed.CheckID, observed.ReceiptID, observed.Objective = check.CheckID, "receipt-"+id, check.Objective
-		_, err = plans.Apply(ctx, "coord-1", progress.Mutation{}, progress.ApplyOptions{
-			CurrentArtifact: tree, Observation: &observed,
-			Run: &progress.RunEnd{Start: run.RunStart(), ExecutionState: api.VerificationExecutionStateExecuted, ExitCode: new(0)},
-		})
+		_, err = plans.See(ctx, "coord-1", progress.Observed{Artifact: tree, Observation: observed, Run: &progress.RunEnd{Start: run.RunStart(), ExecutionState: api.VerificationExecutionStateExecuted, ExitCode: new(0)}})
 		testutil.FailErr(t, "record the end of a run", err)
 	}
 }

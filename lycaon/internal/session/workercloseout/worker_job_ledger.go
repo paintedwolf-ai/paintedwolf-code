@@ -115,7 +115,7 @@ func sourceResponseIDsForMessages(messages []api.Message) map[string]struct{} {
 	responses := make(map[string]struct{})
 	for _, message := range messages {
 		result := message.ToolResult
-		if message.Role != api.MessageRoleTool || result == nil || (result.Tool != toolcontract.ToolCommand && result.Tool != toolcontract.ToolCommandOutput) {
+		if message.Role != api.MessageRoleTool || result == nil || !toolcontract.StoredProgramResultTool(result.Tool) {
 			continue
 		}
 		receipt := result.Invocation

@@ -172,7 +172,7 @@ func surfaceVariableAgentView(agent agentdef.Profile, toolProfile string, surfac
 		CanCommand:      set["command"],
 		RunsPrograms:    commandEffectFlags(set["command"], surface.CommandEffects).externalExec,
 		ReadsProject:    len(orderedEnabledTools(surveyToolDisplayOrder, set)) > 0,
-		Delegates:       set["task"] || set["instruct_worker"],
+		Delegates:       set["command"],
 		SurfaceVariable: true,
 	}
 }

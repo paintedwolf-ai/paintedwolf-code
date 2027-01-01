@@ -229,6 +229,9 @@ func explainUnmatched(ctx context.Context, tc tools.ToolContext, abs, displayPat
 	if reject == nil || reject.Code != policycode.EditOldStringNotFound {
 		return err
 	}
+	if _, rootID, rel, ok := sourceview.LedgerLocation(tc, abs); ok {
+		reject.History = &toolrejection.RecordedFile{RootID: rootID, Path: rel}
+	}
 	maps.Copy(reject.Data, sourceview.UnmatchedFacts(sourceview.SearchedText(ctx, tc, abs, displayPath, []byte(content), extent)))
 	return amended
 }

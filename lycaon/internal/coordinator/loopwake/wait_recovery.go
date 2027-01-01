@@ -10,50 +10,7 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
-	"github.com/lycaon/lycaon/internal/tools"
 )
-
-func restoreWaitRequest(ctx context.Context, loop *WaitSubscriptions, store *awaitstore.Store, tctx tools.ToolContext, request *waitRequest) error {
-	if strings.TrimSpace(tctx.Identity.WorkerJobID) == "" {
-		if subscription, complete := loop.Waits.runtimeWaitSubscription(tctx.Identity.SessionID); complete {
-			if !request.ExplicitConditions {
-				request.Conditions = subscription.Conditions
-				request.Triggers = subscription.Triggers
-				request.ProcessHandles = subscription.ProcessHandles
-				request.WorkerHandles = subscription.WorkerHandles
-				request.WatchHandles = watchHandlesFromConditions(subscription.Conditions)
-			}
-			if !request.ExplicitMode {
-				request.UntilComplete = subscription.UntilComplete
-				if subscription.UntilComplete {
-					request.TimeoutMS = MaxWaitSeconds * 1000
-				}
-			}
-			return nil
-		}
-	}
-	if store == nil {
-		return nil
-	}
-	lease, found, err := store.LatestResumeCandidateForOwner(ctx, tctx.Identity.SessionID, tctx.Identity.WorkerJobID)
-	if err != nil || !found {
-		return err
-	}
-	if !request.ExplicitMode {
-		request.UntilComplete = lease.UntilComplete
-		request.ResumeDeadline = lease.Deadline
-		if lease.UntilComplete {
-			request.TimeoutMS = MaxWaitSeconds * 1000
-		}
-	}
-	if !request.ExplicitConditions {
-		request.Conditions = append([]awaitstore.Condition(nil), lease.Conditions...)
-		request.Triggers, request.ProcessHandles = triggersFromConditions(request.Conditions)
-		request.WorkerHandles = conditionTargets(request.Conditions, WaitTriggerNextWorkerDone).filter()
-		request.WatchHandles = watchHandlesFromConditions(request.Conditions)
-	}
-	return nil
-}
 
 // RecoverWaitLeases reconstructs timers, subscriptions and active probes after
 // boot. A parked program did not survive the restart, so its lease resolves

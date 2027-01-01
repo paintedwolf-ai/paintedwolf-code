@@ -360,6 +360,7 @@ const (
 	WorkerWorkspaceStateRecovering        WorkerWorkspaceState = "recovering"
 	WorkerWorkspaceStateVolumeUnavailable WorkerWorkspaceState = "volume_unavailable"
 	WorkerWorkspaceStateReady             WorkerWorkspaceState = "ready"
+	WorkerWorkspaceStateNone              WorkerWorkspaceState = "none"
 	WorkerWorkspaceStateCleared           WorkerWorkspaceState = "cleared"
 	WorkerWorkspaceStateGone              WorkerWorkspaceState = "gone"
 )

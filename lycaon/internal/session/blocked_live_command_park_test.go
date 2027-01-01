@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	hostexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/findings"
+	"github.com/lycaon/lycaon/internal/findings/findingstest"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	howlworkspace "github.com/lycaon/lycaon/internal/howl/workspace"
@@ -697,7 +698,7 @@ func TestRecentSiblingNotesExcludesPriorRunFindings(t *testing.T) {
 	root := parent.ID
 	testutil.FailErr(t, "record human intent", transcript.Transcript.AppendMessages(t.Context(), root, api.Message{ID: "intent", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Authority: api.ContentAuthorityUser, Content: "build modules", CreatedAt: time.Now().UTC().Add(-time.Hour)}))
 	sqlDB := testdbfixture.Open(t, "findings.db")
-	findingsStore := findings.NewSQLStore(sqlDB)
+	findingsStore := findingstest.Over(sqlDB, findings.NewSQLStore(sqlDB))
 	testdbseed.InsertSession(t, sqlDB, root, testdbseed.DefaultProjectID)
 
 	oldTime := time.Now().UTC().Add(-2 * time.Hour)

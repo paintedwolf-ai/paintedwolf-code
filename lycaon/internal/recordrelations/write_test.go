@@ -50,7 +50,7 @@ func TestAuthorizeWriteDecidesEachRowByItsValues(t *testing.T) {
 			},
 			Operations: []WriteOperation{
 				{
-					Approval:      RowApproval{Unjudged: "a fixture"},
+					Approval: RowApproval{Unjudged: "a fixture"}, Facts: []OperationFact{},
 					ID:            "user_questions.ask",
 					Owner:         []WriteOwnerRule{{Role: OwnerSelfSession}},
 					Forms:         []WriteFormSpec{{Kind: WriteFormInsert}, {Kind: WriteFormUpdate, Columns: []string{"prompt"}}},
@@ -62,7 +62,7 @@ func TestAuthorizeWriteDecidesEachRowByItsValues(t *testing.T) {
 					IDColumn:      "question_id",
 				},
 				{
-					Approval:      RowApproval{Unjudged: "a fixture"},
+					Approval: RowApproval{Unjudged: "a fixture"}, Facts: []OperationFact{},
 					ID:            "user_questions.ask_secret",
 					Owner:         []WriteOwnerRule{{Role: OwnerSelfSession}},
 					Forms:         []WriteFormSpec{{Kind: WriteFormInsert}},
@@ -140,22 +140,22 @@ func TestWriteOperationsResolutionAndOverlapValidation(t *testing.T) {
 		Columns: map[string]WriteColumnSpec{"text": {Authority: ColumnAgent}},
 		Operations: []WriteOperation{
 			{
-				Approval: RowApproval{Unjudged: "a fixture"},
-				ID:       "op.a",
-				Owner:    []WriteOwnerRule{{Role: OwnerSelfSession}},
-				Forms:    []WriteFormSpec{{Kind: WriteFormInsert}},
-				Settles:  SettleCommit,
-				Service:  "github.com/lycaon/lycaon/internal/findings.(*SQLStore).Append",
-				Effect:   EffectHostState,
+				Approval: RowApproval{Unjudged: "a fixture"}, Facts: []OperationFact{},
+				ID:      "op.a",
+				Owner:   []WriteOwnerRule{{Role: OwnerSelfSession}},
+				Forms:   []WriteFormSpec{{Kind: WriteFormInsert}},
+				Settles: SettleCommit,
+				Service: "github.com/lycaon/lycaon/internal/findings.(*SQLStore).Append",
+				Effect:  EffectHostState,
 			},
 			{
-				Approval: RowApproval{Unjudged: "a fixture"},
-				ID:       "op.b",
-				Owner:    []WriteOwnerRule{{Role: OwnerSelfSession}},
-				Forms:    []WriteFormSpec{{Kind: WriteFormInsert}},
-				Settles:  SettleCommit,
-				Service:  "github.com/lycaon/lycaon/internal/findings.(*SQLStore).Append",
-				Effect:   EffectHostState,
+				Approval: RowApproval{Unjudged: "a fixture"}, Facts: []OperationFact{},
+				ID:      "op.b",
+				Owner:   []WriteOwnerRule{{Role: OwnerSelfSession}},
+				Forms:   []WriteFormSpec{{Kind: WriteFormInsert}},
+				Settles: SettleCommit,
+				Service: "github.com/lycaon/lycaon/internal/findings.(*SQLStore).Append",
+				Effect:  EffectHostState,
 			},
 		},
 	}
@@ -183,6 +183,7 @@ func TestATurnRuleNeedsTheEndOfTheCall(t *testing.T) {
 		err := validateWriteOperation(&WriteOperation{
 			ID: "notes.write", Owner: []WriteOwnerRule{{Role: OwnerSelfSession}}, Forms: []WriteFormSpec{{Kind: WriteFormInsert}},
 			Settles: tc.settles, Turn: tc.turn, Service: "github.com/lycaon/lycaon/internal/findings.(*RowService).Apply", Effect: EffectHostState,
+			Approval: RowApproval{Tier: "reversible", Title: "Send a message", Text: "{text}"}, Facts: []OperationFact{},
 		}, map[string]WriteColumnSpec{"text": {Authority: ColumnAgent}})
 		if (err == nil) != tc.valid {
 			t.Errorf("turn %q settling at %s: %v", tc.turn, tc.settles, err)
@@ -205,8 +206,8 @@ func TestAuthorizeWriteStrictTargetPolicyAndInFlightPreservation(t *testing.T) {
 			},
 			Operations: []WriteOperation{
 				{
-					Approval: RowApproval{Unjudged: "a fixture"},
-					ID:       "notes.write",
+					Approval: RowApproval{Unjudged: "a fixture"}, Facts: []OperationFact{},
+					ID: "notes.write",
 					Owner: []WriteOwnerRule{
 						{Role: OwnerWorkerLeg, HostColumns: []string{"worker_id"}},
 						{Role: OwnerCoordinatorWorkers, RequiredColumns: []string{"worker_id"}, ForbiddenColumns: []string{"needs_reply"}},
@@ -288,8 +289,8 @@ func TestAuthorizeWriteStrictTargetPolicyAndInFlightPreservation(t *testing.T) {
 			},
 			Operations: []WriteOperation{
 				{
-					Approval: RowApproval{Unjudged: "a fixture"},
-					ID:       "dual_coord.insert",
+					Approval: RowApproval{Unjudged: "a fixture"}, Facts: []OperationFact{},
+					ID: "dual_coord.insert",
 					Owner: []WriteOwnerRule{
 						{Role: OwnerCoordinatorWorkers},
 						{Role: OwnerCoordinatorSession},
@@ -341,7 +342,7 @@ func TestWriteOperationHostDefaultsValidation(t *testing.T) {
 	}
 	base := func(hostDefaults []string, defaults map[string]any) *WriteOperation {
 		return &WriteOperation{
-			Approval:     RowApproval{Unjudged: "a fixture"},
+			Approval: RowApproval{Unjudged: "a fixture"}, Facts: []OperationFact{},
 			ID:           "workers.insert",
 			Owner:        []WriteOwnerRule{{Role: OwnerCoordinatorSession}},
 			Forms:        []WriteFormSpec{{Kind: WriteFormInsert}},
@@ -381,7 +382,7 @@ func TestJobColumnValidationAndOwnership(t *testing.T) {
 			},
 			Operations: []WriteOperation{
 				{
-					Approval:  RowApproval{Unjudged: "a fixture"},
+					Approval: RowApproval{Unjudged: "a fixture"}, Facts: []OperationFact{},
 					ID:        "path_reservations.release",
 					Owner:     []WriteOwnerRule{{Role: OwnerWorkerLeg}},
 					Forms:     []WriteFormSpec{{Kind: WriteFormDelete}},
@@ -475,13 +476,13 @@ func TestWriteSpecOutcomeNotices(t *testing.T) {
 		Columns:        map[string]WriteColumnSpec{"path": {Authority: ColumnAgent}},
 		OutcomeNotices: map[string]string{"blocked": "held by another worker"},
 		Operations: []WriteOperation{{
-			Approval: RowApproval{Unjudged: "a fixture"},
-			ID:       "t.insert",
-			Owner:    []WriteOwnerRule{{Role: OwnerWorkerLeg}},
-			Forms:    []WriteFormSpec{{Kind: WriteFormInsert}},
-			Settles:  SettleCommit,
-			Service:  "github.com/lycaon/lycaon/internal/call.(*ReservationRows).Apply",
-			Effect:   EffectHostState,
+			Approval: RowApproval{Unjudged: "a fixture"}, Facts: []OperationFact{},
+			ID:      "t.insert",
+			Owner:   []WriteOwnerRule{{Role: OwnerWorkerLeg}},
+			Forms:   []WriteFormSpec{{Kind: WriteFormInsert}},
+			Settles: SettleCommit,
+			Service: "github.com/lycaon/lycaon/internal/call.(*ReservationRows).Apply",
+			Effect:  EffectHostState,
 		}},
 	}
 	if err := valid.validate(); err != nil {
@@ -512,8 +513,8 @@ func TestAnInsertSaysWhenItsHostKeyIsKnown(t *testing.T) {
 		{"a key of the agent", func(op *WriteOperation) { op.StableKey, op.KeyAtCommit = []string{"text"}, true }, false},
 	} {
 		op := WriteOperation{
-			Approval: RowApproval{Unjudged: "a fixture"},
-			ID:       "notes.insert", Owner: []WriteOwnerRule{{Role: OwnerSelfSession}}, Forms: []WriteFormSpec{{Kind: WriteFormInsert}},
+			Approval: RowApproval{Unjudged: "a fixture"}, Facts: []OperationFact{},
+			ID: "notes.insert", Owner: []WriteOwnerRule{{Role: OwnerSelfSession}}, Forms: []WriteFormSpec{{Kind: WriteFormInsert}},
 			Settles: SettleCommit, Service: "github.com/lycaon/lycaon/internal/findings.(*RowService).Apply", Effect: EffectHostState,
 			Ask: AskAllowed, StableKey: []string{"id"}, PermanentRows: true, ImmutableRows: true,
 		}
@@ -536,8 +537,8 @@ func TestADiscriminatorNamesValuesOfItsColumn(t *testing.T) {
 		spec := &WriteSpec{
 			Columns: map[string]WriteColumnSpec{"id": {Authority: ColumnHost}, "stop": {Authority: ColumnAgent, Values: []string{"requested", "withdrawn"}}},
 			Operations: []WriteOperation{{
-				Approval: RowApproval{Unjudged: "a fixture"},
-				ID:       "rows.stop", Owner: []WriteOwnerRule{{Role: OwnerSelfSession}}, Forms: []WriteFormSpec{{Kind: WriteFormUpdate, Columns: []string{"stop"}}},
+				Approval: RowApproval{Unjudged: "a fixture"}, Facts: []OperationFact{},
+				ID: "rows.stop", Owner: []WriteOwnerRule{{Role: OwnerSelfSession}}, Forms: []WriteFormSpec{{Kind: WriteFormUpdate, Columns: []string{"stop"}}},
 				Discriminator: &WriteDiscriminator{Column: "stop", Values: tc.own},
 				Settles:       SettleCommit, Service: "github.com/lycaon/lycaon/internal/findings.(*RowService).Apply", Effect: EffectHostState,
 				Ask: AskAllowed, StableKey: []string{"id"}, PermanentRows: true,

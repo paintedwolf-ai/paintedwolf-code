@@ -1122,6 +1122,19 @@
             "read"
           ],
           "mode": "always"
+        },
+        {
+          "requires": [
+            "list"
+          ],
+          "mode": "--files",
+          "when": [
+            {
+              "any_option": [
+                "--files"
+              ]
+            }
+          ]
         }
       ],
       "platform_capabilities": [
@@ -1877,13 +1890,13 @@
       "effects": [
         {
           "requires": [
-            "read"
+            "list"
           ],
           "mode": "default-predicates-print"
         },
         {
           "requires": [
-            "read",
+            "list",
             "write",
             "recovery"
           ],
@@ -1904,7 +1917,7 @@
         },
         {
           "requires": [
-            "read",
+            "list",
             "bound-child-effect-set"
           ],
           "mode": "-exec",
@@ -2154,7 +2167,7 @@
       "effects": [
         {
           "requires": [
-            "read"
+            "list"
           ],
           "mode": "always"
         }

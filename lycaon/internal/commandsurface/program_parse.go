@@ -10,10 +10,11 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/syntax"
+
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // ParseOptions identifies one submitted or captured source unit. Sourced units
@@ -195,6 +196,12 @@ func parserPosition(pos syntax.Pos, length int) toolcontract.SourceSpan {
 	return toolcontract.SourceSpan{StartByte: start, EndByte: min(start+1, length), Line: int(pos.Line()), Column: int(pos.Col())}
 }
 
+// trapUnit is a parsed handler; its nodes index the handler's own text.
+type trapUnit struct {
+	file   *syntax.File
+	source []byte
+}
+
 type programCompiler struct {
 	catalog           toolcontract.LanguageCatalog
 	source            []byte
@@ -204,7 +211,7 @@ type programCompiler struct {
 	braces            braceContexts
 	arithmeticIndexes map[*syntax.ParamExp]bool
 	staticProof       map[*syntax.Word]bool
-	traps             map[*syntax.CallExpr]*syntax.File
+	traps             map[*syntax.CallExpr]trapUnit
 	trapSpans         map[*syntax.CallExpr]nestedText
 	spanOverride      *toolcontract.SourceSpan
 	braceWord         *braceWord

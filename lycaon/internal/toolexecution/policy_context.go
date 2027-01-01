@@ -42,11 +42,13 @@ func (e *Boundary) preInvokePolicyContext(
 		AuthorizedSocketDigests:         append([]string(nil), tc.Socket.AuthorizedSocketDigests...),
 		AuthorizedExecutionCapabilities: tc.AuthorizedExecutionCapabilities(args, confReq),
 		CurrentActionReview:             tc.CurrentActionReview(args, confReq),
-		AuthorizedDirectIP:              tc.Direct.DirectIPAuthorized,
-		DirectIPRequested:               tc.Direct.DirectIPRequested,
-		DirectIPVisibility:              directIPVisibility(tc.Direct.DirectIPRequested),
-		DeclaredDestinations:            append([]string(nil), tc.Direct.DirectIPDeclared...),
-		PackageExecution:                tc.Files.PackageExecution,
+		DirectIP: platform.PolicyDirectIP{
+			Authorized:           tc.Direct.DirectIPAuthorized,
+			Requested:            tc.Direct.DirectIPRequested,
+			Visibility:           directIPVisibility(tc.Direct.DirectIPRequested),
+			DeclaredDestinations: append([]string(nil), tc.Direct.DirectIPDeclared...),
+		},
+		PackageExecution: tc.Files.PackageExecution,
 	}
 	if tc.Invocation.NativeOperation != nil {
 		policyEval.NativeOperation = tc.Invocation.NativeOperation

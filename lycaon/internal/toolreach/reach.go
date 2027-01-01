@@ -17,7 +17,6 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 )
@@ -68,6 +67,7 @@ type Request struct {
 	databaseCommands    DatabaseCommands
 	redirectPublication bool
 	recordsDatabase     string
+	recordWrites        map[string]bool
 	rootDatabases       map[string]string
 	schemas             map[string]map[string]any
 	known               bool
@@ -120,6 +120,7 @@ func (r Request) WithProgramTable(table *ProgramTable) Request {
 		r.databaseCommands = nil
 		r.redirectPublication = false
 		r.recordsDatabase = ""
+		r.recordWrites = nil
 		r.rootDatabases = nil
 		return r
 	}
@@ -129,6 +130,7 @@ func (r Request) WithProgramTable(table *ProgramTable) Request {
 	r.databaseCommands = table.databaseCommands
 	r.redirectPublication = table.RedirectPublication()
 	r.recordsDatabase = table.recordsDatabase
+	r.recordWrites = table.recordWrites
 	r.rootDatabases = table.rootDatabases
 	return r
 }
@@ -194,16 +196,6 @@ func (r Request) EnumValues(tool, field string) []string {
 		}
 	}
 	return values
-}
-
-// AskUserAcceptsSecret reports whether ask_user is reachable and its projected
-// schema can request a secret response.
-func (r Request) AskUserAcceptsSecret() bool {
-	if r.Status("ask_user") == Absent {
-		return false
-	}
-	schema, ok := r.ToolSchema("ask_user")
-	return ok && toolschema.AskUserAcceptsSecret(schema)
 }
 
 // Program reports whether a native program can enter the reader's next call.
@@ -316,28 +308,60 @@ func (r Request) RecordsDatabase(relation recordrelations.Name) string {
 	return r.recordsDatabase
 }
 
+// WritesRecord reports whether this request can run the record operation now.
+func (r Request) WritesRecord(operation string) bool {
+	return r.Status(ProgramTool) == Callable && r.recordsDatabase != "" && r.recordWrites[operation]
+}
+
 // RootDatabase is the command word under which this request can query the
 // relation of one folder now, or empty when it cannot.
 func (r Request) RootDatabase(relation recordrelations.Name, rootID string) string {
-	if r.Status(ProgramTool) != Callable || !r.RecordRelation(string(relation), rootID, nil) {
+	operand := r.rootDatabases[rootID]
+	if operand == "" || r.Status(ProgramTool) != Callable || !r.RecordRelation(string(relation), rootID, map[string]bool{rootID: true}) {
 		return ""
 	}
-	return r.rootDatabases[rootID]
+	return operand
 }
+
+// FileHistory is the query for the recorded changes of a file, or of a whole
+// folder without a path, with the command word of its database. Both are empty
+// when this request cannot run it.
+func (r Request) FileHistory(rootID, path string) (database, query string) {
+	relation, args := recordrelations.SourceFiles, map[string]any{}
+	if path != "" {
+		relation, args["path"] = recordrelations.SourceChanges, path
+	}
+	place := func(string) (string, string, bool) {
+		operand := r.RootDatabase(relation, rootID)
+		return operand, path, operand != ""
+	}
+	call, ok := recordrelations.StatementForCall(releasedHistoryTool, args, place)
+	if !ok {
+		return "", ""
+	}
+	return call.Database, call.SQL
+}
+
+// FolderDatabase is the command word for the database of the turn's one folder.
+// It is empty without a folder, and with several, since none of them is meant.
+func (r Request) FolderDatabase() string {
+	if len(r.rootDatabases) != 1 {
+		return ""
+	}
+	for _, operand := range r.rootDatabases {
+		return operand
+	}
+	return ""
+}
+
+// releasedHistoryTool is the released tool whose declared reads state which
+// columns tell a file's history.
+const releasedHistoryTool = "source_history"
 
 // ReadsHistory reports whether the reader can get back what its session said and
-// saw: from the session records or, without those, through recall.
+// saw from the session records.
 func (r Request) ReadsHistory() bool {
-	return r.RecordsDatabase(recordrelations.Messages) != "" || r.recallsHistory()
-}
-
-func (r Request) recallsHistory() bool {
-	return r.Status(toolcontract.ToolRecall) == Callable &&
-		r.AcceptsField(toolcontract.ToolRecall, "query") &&
-		r.AcceptsField(toolcontract.ToolRecall, "history.after_ord") &&
-		r.AcceptsField(toolcontract.ToolRecall, "history.through_ord") &&
-		r.AcceptsField(toolcontract.ToolRecall, "history.message_id") &&
-		r.AcceptsEnumValue(toolcontract.ToolRecall, "history.format", "record")
+	return r.RecordsDatabase(recordrelations.Messages) != ""
 }
 
 // RecordCall runs one statement on the session records, addressed as this turn
@@ -347,6 +371,20 @@ func (r Request) RecordCall(statement string) (Call, bool) {
 		return Call{}, false
 	}
 	return ProgramCallWithOperands([]string{"sqlite3", "-readonly", r.recordsDatabase, statement}, []int{2})
+}
+
+// RecordWrite is the call that runs one write of the session records, from a
+// quoted heredoc so that text in it stays as written. It reports false when the
+// turn does not grant the operation.
+func (r Request) RecordWrite(operation, statement string) (Call, bool) {
+	if statement == "" || !r.WritesRecord(operation) {
+		return Call{}, false
+	}
+	call, ok := ProgramCallWithOperands([]string{"sqlite3", r.recordsDatabase, statement}, []int{1})
+	if ok {
+		call.Args = map[string]any{ProgramTool: recordrelations.SQLiteCommand(r.recordsDatabase, statement)}
+	}
+	return call, ok
 }
 
 var plainWord = regexp.MustCompile(`^[A-Za-z0-9_./:=@%+,-]+$`)

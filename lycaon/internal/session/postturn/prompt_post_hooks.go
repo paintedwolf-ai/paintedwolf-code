@@ -9,19 +9,9 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/progress"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-func turnCalledUpdateProgress(turnTools []string) bool {
-	for _, tool := range turnTools {
-		if strings.TrimSpace(tool) == toolcontract.ToolUpdateProgress {
-			return true
-		}
-	}
-	return false
-}
 
 // Ended is a turn that the hooks follow.
 type Ended struct {
@@ -29,6 +19,8 @@ type Ended struct {
 	// AnswerID is the message the turn ended with, or empty.
 	AnswerID string
 	Tools    []string
+	// Parked means a wait holds the turn. Its grounding is checked when it ends.
+	Parked bool
 }
 
 // After runs post-turn hooks. Workers skip phase-exit, progress, and grounding.
@@ -49,7 +41,7 @@ func (m *Service) After(ctx context.Context, turn Ended) error {
 		return nil
 	}
 	m.ProgressMissing(ctx, sessionID, turnTools)
-	if m.grounding == nil {
+	if m.grounding == nil || turn.Parked {
 		return nil
 	}
 	if err := m.grounding.AfterPrompt(ctx, sessionID, turnTools); err != nil {
@@ -79,7 +71,7 @@ func (m *Service) commitFeedback(ctx context.Context, turn Ended) {
 }
 
 // ProgressMissing nudges the coordinator to author a progress checklist via
-// update_progress when it attempts progress-gated tools without a checklist.
+// rows of plan when it attempts progress-gated tools without a checklist.
 func (m *Service) ProgressMissing(ctx context.Context, sessionID string, turnTools []string) {
 	if m == nil || m.progress == nil {
 		return
@@ -90,9 +82,6 @@ func (m *Service) ProgressMissing(ctx context.Context, sessionID string, turnToo
 				return
 			}
 		}
-	}
-	if turnCalledUpdateProgress(turnTools) {
-		return
 	}
 	if reach := toolreach.FromContext(ctx); reach.Known() {
 		reachableTools := make([]string, 0, len(turnTools))

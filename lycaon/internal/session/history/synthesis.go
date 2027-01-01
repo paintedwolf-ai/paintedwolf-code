@@ -124,7 +124,7 @@ func (e continuationEnrichment) run(ctx context.Context, token lifecycle.Turn, s
 				return synthesisStale
 			}
 			var pubErr error
-			promoted, pubErr = e.publishWithRevision(publishCtx, info, snapshot, enriched, chunkRevision)
+			promoted, pubErr = e.publishWithRevision(publishCtx, sc, info, snapshot, enriched, chunkRevision)
 			return pubErr
 		})
 	})
@@ -179,7 +179,7 @@ func (e continuationEnrichment) checkSnapshot(ctx context.Context, info compacti
 	return err
 }
 
-func (e continuationEnrichment) publishWithRevision(ctx context.Context, info compaction.SessionInfo, snapshot store.CompactionView, enriched *messageview.Continuation, chunkRevision int64) (bool, error) {
+func (e continuationEnrichment) publishWithRevision(ctx context.Context, sc *compaction.SimpleCompactor, info compaction.SessionInfo, snapshot store.CompactionView, enriched *messageview.Continuation, chunkRevision int64) (bool, error) {
 	if err := e.checkSnapshot(ctx, info, snapshot); err != nil {
 		return false, err
 	}
@@ -201,43 +201,47 @@ func (e continuationEnrichment) publishWithRevision(ctx context.Context, info co
 	// A record without findings gives a request nothing that is worth keeping its
 	// prefix for.
 	immediate := !view.Continuation.HasSummary() || !e.cutoffs.hasSession(info.ID)
-	if err := fitSynthesisProjection(ctx, view, enriched); err != nil {
+	if err := fitSynthesisProjection(ctx, sc, view, enriched); err != nil {
 		return false, err
 	}
 	return e.pending.stage(ctx, e.compactions, immediate, info, snapshot, view, chunkRevision)
 }
 
-// fitSynthesisProjection builds the replacement on a detached view, within the
-// room that the cut reserved for the record.
-func fitSynthesisProjection(ctx context.Context, view *store.CompactionView, enriched *messageview.Continuation) error {
-	messages := append([]api.Message(nil), view.Messages...)
-	if compactionSummaryIndex(messages) < 0 {
+// fitSynthesisProjection turns view into its replacement with the enriched
+// record, within the room that the cut reserved for it.
+func fitSynthesisProjection(ctx context.Context, sc *compaction.SimpleCompactor, view *store.CompactionView, enriched *messageview.Continuation) error {
+	if compactionSummaryIndex(view.Messages) < 0 {
 		return synthesisNoSummaryPart
 	}
-	if err := renderRecordInto(ctx, messages, enriched); err != nil {
+	if err := putRecord(ctx, sc, view, enriched); err != nil {
 		return err
 	}
 	if enriched.Level == messageview.ContinuationLevelReferences {
 		return synthesisWouldGrow
 	}
-	view.Messages = messages
-	view.Continuation = enriched
 	view.Generation++
-	view.TokensAfter = compaction.EstimateMessagesTokens(compaction.ContextMessagesFromAPI(messages))
+	view.TokensAfter = compaction.EstimateMessagesTokens(compaction.ContextMessagesFromAPI(view.Messages))
 	return nil
 }
 
-// renderRecordInto replaces the summary row's text with the rendered record.
-func renderRecordInto(ctx context.Context, messages []api.Message, record *messageview.Continuation) error {
-	index := compactionSummaryIndex(messages)
+// putRecord gives view the record and its text. Every replacement of a
+// published record passes here, so all keep to the room of the last cut. A
+// record stored before cuts reserved room gets it from the sizes of its cut.
+func putRecord(ctx context.Context, sc *compaction.SimpleCompactor, view *store.CompactionView, record *messageview.Continuation) error {
+	view.Continuation = record
+	index := compactionSummaryIndex(view.Messages)
 	if index < 0 {
 		return nil
+	}
+	view.Messages = append([]api.Message(nil), view.Messages...)
+	row := &view.Messages[index]
+	if record.RenderTokens == 0 {
+		record.RenderTokens = sc.RecordRoom(row.Content, view.TokensBefore, view.TokensAfter)
 	}
 	text, err := compaction.RenderContinuation(ctx, record, 0)
 	if err != nil {
 		return err
 	}
-	row := &messages[index]
 	row.Content = text
 	row.ContentParts = append([]api.MessageContentPart(nil), row.ContentParts...)
 	row.ContentParts[0].Content = text

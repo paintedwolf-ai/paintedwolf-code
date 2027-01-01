@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -106,7 +107,7 @@ func TestAppendTurnCloseoutNudgeDedupsVerbatim(t *testing.T) {
 	}
 }
 
-func TestEarlyWorkerCloseoutExecutesCompleteLeg(t *testing.T) {
+func TestEarlyWorkerCloseoutExecutesTheDelivery(t *testing.T) {
 	sessionStore := storetest.New(t, "project-1")
 	sess, err := sessionStore.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, "project-1")
 	testutil.FailErr(t, "create worker", err)
@@ -115,15 +116,16 @@ func TestEarlyWorkerCloseoutExecutesCompleteLeg(t *testing.T) {
 
 	completeCalls := 0
 	reg := toolstest.NewRegistry()
-	testutil.FailErr(t, "register complete_leg", reg.Register("complete_leg", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+	testutil.FailErr(t, "register command", reg.Register("command", func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
 		completeCalls++
-		return `{"recorded":true}`, nil
+		tctx.Effects.Out.SetTurnEffect(tools.TurnEffect{Kind: recordrelations.TurnEnds, Operation: "deliveries.insert"})
+		return "delivered", nil
 	}))
 	client := llm.NewMockProvider(&llm.MockConfig{
 		Responses: []llm.MockResponseEntry{{
 			Pattern: ".*", ToolCalls: []llm.MockToolCall{{
-				ID: "complete-1", Name: "complete_leg",
-				Args: map[string]any{"leg_status": "complete", "brief": "reviewed"},
+				ID: "complete-1", Name: "command",
+				Args: map[string]any{"command": "deliver"},
 			}},
 		}},
 	})
@@ -132,7 +134,7 @@ func TestEarlyWorkerCloseoutExecutesCompleteLeg(t *testing.T) {
 	deps.Context.Tools = reg
 	deps.Context.Policy = &recordingToolPolicy{}
 	deps.Closeout.TurnCloseoutNudge = func(context.Context, *api.Session, prompts.Reader, TurnCloseoutCause) HostNudge {
-		return HostNudge{Content: "close out with complete_leg", SignalID: "turn.closeout"}
+		return HostNudge{Content: "deliver what you have", SignalID: "turn.closeout"}
 	}
 	loop := NewPromptLoopForTest(deps)
 	history := []api.Message{{ID: "user-1", Role: api.MessageRoleUser, Content: "finish"}}
@@ -148,9 +150,9 @@ func TestEarlyWorkerCloseoutExecutesCompleteLeg(t *testing.T) {
 	)
 	testutil.FailErr(t, "run early closeout", err)
 	if completeCalls != 1 {
-		t.Fatalf("complete_leg calls = %d want 1", completeCalls)
+		t.Fatalf("deliveries = %d want 1", completeCalls)
 	}
 	if !workerTurnDecided(history, assistantID) {
-		t.Fatal("accepted complete_leg receipt missing from early closeout history")
+		t.Fatal("accepted delivery missing from early closeout history")
 	}
 }

@@ -14,8 +14,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/sourcefeed"
 )
 
 type ChatLocationKind string
@@ -146,9 +148,14 @@ func placeChatLocation(ctx context.Context, q *db.Queries, chat, rel string, rel
 	})
 }
 
-// PlaceChatFolder lists a folder the host made for the chat, whether or not a
-// change in it was recorded. A folder the person hid stays hidden.
-func (s *Store) PlaceChatFolder(ctx context.Context, sessionID, dir string) error {
+// PlaceScratch lists a session's scratch folder in its chat once the folder
+// holds a file of its own, and announces a new listing so that open views show
+// it. The folder is a host fact: no change in it needs to be recorded. A folder
+// the person hid stays hidden; one made again takes its row over.
+func (s *Commands) PlaceScratch(ctx context.Context, projectID, sessionID, dir string) error {
+	if !holdsMoreThanProgramTemp(dir) {
+		return nil
+	}
 	anchor, ok := projectroot.OutsideRel(dir)
 	if !ok {
 		return nil
@@ -171,10 +178,27 @@ func (s *Store) PlaceChatFolder(ctx context.Context, sessionID, dir string) erro
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	return s.queries.InsertSourceChatLocation(ctx, db.InsertSourceChatLocationParams{
+	if err := s.queries.InsertSourceChatLocation(ctx, db.InsertSourceChatLocationParams{
 		ID: uuid.NewString(), SessionID: chat, Anchor: anchor, AnchorIdentity: identity,
 		Kind: string(ChatLocationFolder), CreatedTs: time.Now().UTC().Format(time.RFC3339Nano),
-	})
+	}); err != nil {
+		return err
+	}
+	roots, err := attachedRootRefs(ctx, s.queries, projectID)
+	if err != nil || len(roots) == 0 {
+		return err
+	}
+	return sourcefeed.EmitProjectSignal(ctx, projectID, roots)
+}
+
+func holdsMoreThanProgramTemp(dir string) bool {
+	folder, err := os.Open(dir) // #nosec G304 -- The host names its own session folder.
+	if err != nil {
+		return false
+	}
+	defer func() { _ = folder.Close() }()
+	names, _ := folder.Readdirnames(2)
+	return slices.ContainsFunc(names, func(name string) bool { return name != enginepaths.ProgramTempDirName })
 }
 
 // VisibleChatLocationAnchors returns the chat's recorded visible locations

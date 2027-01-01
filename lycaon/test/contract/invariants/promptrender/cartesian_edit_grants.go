@@ -108,7 +108,7 @@ func renderCoordinatorEditGrants(ctx context.Context, s *Stock, sum *CartesianSu
 					return err
 				}
 				for held := range 1 << len(tools) {
-					offered := []string{"recall"}
+					offered := []string{"skills_read"}
 					for i, name := range tools {
 						if held&(1<<i) != 0 {
 							offered = append(offered, name)

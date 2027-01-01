@@ -5,7 +5,6 @@ on: tool.rejected
 selector:
   x-paintedwolf-tools:
     - {class: program_execution}
-    - {family: command_job, argument: handle}
 requires_facts: [paintedwolf.open_handles, paintedwolf.handle, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "BACKGROUND_HANDLE_NOT_FOUND"
 effect: block
@@ -16,21 +15,21 @@ what: 'Handle {{ paintedwolf.handle }} is unavailable to {{ tool }}. Running in 
 cause: The supplied handle was not found in this session’s retained command jobs. Background commands also end when the application quits, without attributing this missing handle to a restart.
 why: A handle identifies a particular execution; another running job is not a substitute.
 fix: Use the intended execution’s handle from its actual spawn or yield result. If that result is already final or its handle is no longer retained, use the retained outcome and do not restart completed work merely to obtain a handle.
-instead: Resolve the intended job identity before polling or stopping it
+instead: Find out which job is meant before reading or stopping it
 x-paintedwolf-scenarios:
   - id: default
     vars:
       handle: bg-1
       path: src/main.go
       profile: coordinator
-      tool: command_output
+      tool: command
       none_open: false
       open_handles: [command-4]
   - id: several_open
     vars:
       handle: bg-1
       profile: coordinator
-      tool: command_output
+      tool: command
       none_open: false
       open_handles: [command-4, command-6]
   - id: kill

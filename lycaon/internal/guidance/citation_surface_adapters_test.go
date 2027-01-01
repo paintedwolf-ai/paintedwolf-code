@@ -153,9 +153,9 @@ func recordFindingCitationSurface() citationSurface {
 	}
 }
 
-func submitVerdictCitationSurface() citationSurface {
+func verdictCitationSurface() citationSurface {
 	return citationSurface{
-		Name: "submit_verdict",
+		Name: "verdict",
 		EvalCitation: func(roots evidence.CitationRoots, ev evidence.Ledger, c surfaceCitation) surfaceVerdict {
 			eval := guidance.EvaluateVerdictGrounding(
 				roots,

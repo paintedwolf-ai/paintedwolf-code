@@ -43,11 +43,11 @@ type callRecord struct {
 	commandStarted  bool
 	sourceRun       *tools.SourceRunCapture
 	cardFacts       []api.ActionFact
-	dispatch        *api.WorkerDispatch
-	instruction     *api.WorkerInstructReceipt
-	workerReport    *api.WorkerReportAcceptance
-	completion      *api.ToolCompletion
-	turnEffect      *tools.TurnEffect
+	// operations names the row operations that the call carried out, one per row.
+	operations   []string
+	workerReport *api.WorkerReportAcceptance
+	completion   *api.ToolCompletion
+	turnEffect   *tools.TurnEffect
 }
 
 // returnedOutput describes the content the call returned and goes with it.
@@ -75,6 +75,7 @@ func toolCapturesFrom(tc tools.ToolContext) toolCaptures {
 		programRefusal:           out.ProgramRefusal,
 		programProgressPublished: out.ProgramProgressPublished(),
 		planItemCompleted:        out.PlanItemCompleted(),
+		operations:               out.Operations(),
 		sourceContext:            out.SourceContext,
 		overlayPromotion:         out.OverlayPromotion,
 		ownerRef:                 out.OwnerRef,
@@ -89,12 +90,10 @@ func toolCapturesFrom(tc tools.ToolContext) toolCaptures {
 		commandStarted:           out.Command.Started,
 		sourceRun:                out.SourceRun,
 		cardFacts:                slices.Clone(out.CardFacts),
-		dispatch:                 out.Dispatch,
-		instruction:              out.Instruction,
 		workerReport:             out.WorkerReport,
 		completion:               out.Completion,
 		turnEffect:               out.TurnEffect,
-		recordNotices:            guidance.RenderRecordOutcomeNotices(out.Facts.RecordOutcomeNotices),
+		recordNotices:            append(guidance.RenderRowWrites(out.Facts.RowWrites), guidance.RenderRecordOutcomeNotices(out.Facts.RecordOutcomeNotices)...),
 	}
 	if unknown := guidance.RenderRecordOutcomeUnknown(out.Facts); unknown != "" {
 		record.recordNotices = append(record.recordNotices, unknown)
@@ -174,7 +173,7 @@ func (r callRecord) textFacts() (map[string]any, bool) {
 		"changed_unnamed": r.filesChanged && len(shown) == 0,
 		"records":         r.recordsWritten, "notices": r.recordNotices,
 		"step_done": r.planItemCompleted, "report_accepted": r.workerReport != nil,
-		"running": "", "ended": "", "worker": "", "instruction": "", "verdict": "", "operation": "", "state": "",
+		"running": "", "ended": "", "verdict": "", "operation": "", "state": "",
 		"exited": false, "exit_status": 0,
 	}
 	stated := len(shown) > 0 || r.filesChanged || len(r.recordsWritten) > 0 || len(r.recordNotices) > 0 || r.planItemCompleted || r.workerReport != nil
@@ -200,16 +199,10 @@ func (r callRecord) textFacts() (map[string]any, bool) {
 		}
 	}
 	facts["jobs"] = jobs
-	switch {
-	case r.dispatch != nil:
-		state("worker", r.dispatch.Label)
-	case r.instruction != nil:
-		state("instruction", string(r.instruction.Outcome))
-	}
 	if r.verdict != nil {
 		state("verdict", r.verdict.Verdict)
 	}
-	if r.completion != nil && r.dispatch == nil && r.completion.State != "" {
+	if r.completion != nil && r.completion.State != "" {
 		state("operation", r.completion.Operation)
 		state("state", r.completion.State)
 	}

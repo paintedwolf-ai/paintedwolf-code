@@ -10,11 +10,14 @@ import (
 	"testing"
 
 	"github.com/BurntSushi/toml"
+	"gopkg.in/yaml.v3"
+
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/exposure"
 	"github.com/lycaon/lycaon/internal/tools"
-	"gopkg.in/yaml.v3"
+	"github.com/lycaon/lycaon/internal/tools/native"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // Each value has parts that no spelling changes, so a part that shows up
@@ -54,6 +57,7 @@ var structuredEdits = map[string]func(file string) []string{
 // surfaces is everything a person, the record, the log and the agent get. The
 // host screens each text before it leaves; so does this.
 type surfaces struct {
+	native.ContentReview
 	matcher                         *secretmatch.Matcher
 	card, diff, record, log, result strings.Builder
 }
@@ -62,7 +66,11 @@ func (s *surfaces) add(to *strings.Builder, text string) {
 	to.WriteString(s.matcher.RedactString(context.Background(), text))
 }
 
-func (s *surfaces) GateApply(_ context.Context, _, _ string, before *string, after string, _ tools.ToolContext) (string, error) {
+func (s *surfaces) PrepareReview(context.Context, string, projectpaths.Resolved, tools.ToolContext) (native.ContentReview, error) {
+	return s, nil
+}
+
+func (s *surfaces) ApproveText(_ context.Context, before *string, after string, _ tools.ToolContext) (string, error) {
 	s.add(&s.card, *before)
 	s.add(&s.card, after)
 	return after, nil

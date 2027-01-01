@@ -186,19 +186,19 @@ func TestRequestToolsLoadsSurfaceDeferred(t *testing.T) {
 	}
 }
 
-// The command job controls can be requested together by exact name.
-func TestRequestToolsLoadsExplicitControlFamily(t *testing.T) {
+// Several tools can be requested together by exact name.
+func TestRequestToolsLoadsEveryNamedTool(t *testing.T) {
 	reg := tools.NewDefaultRegistry()
-	registerRequestFixtureTools(t, reg, "command", "command_output")
+	registerRequestFixtureTools(t, reg, "command", "view_image")
 	store := tools.NewMemoryActivation()
 	testutil.FailErr(t, "RegisterRequestTools", tools.RegisterRequestTools(reg, tools.RequestToolsDeps{
 		Activation: store,
 		Boundary:   fakeRequestBoundary{allowed: map[string]bool{"command": true}},
 	}))
 
-	family := []string{"command", "command_output"}
+	family := []string{"command", "view_image"}
 	out, err := reg.Run(context.Background(), "request_tools",
-		map[string]any{"need": "command command_output"},
+		map[string]any{"need": "command view_image"},
 		tools.ToolContext{
 			Identity: tools.InvocationIdentity{SessionID: "s1",
 				Agent: "coordinator"},
@@ -210,7 +210,7 @@ func TestRequestToolsLoadsExplicitControlFamily(t *testing.T) {
 	var result turnload.RequestToolsResult
 	testutil.FailErr(t, "unmarshal result", json.Unmarshal([]byte(out), &result))
 	if !reflect.DeepEqual(result.Loaded, family) {
-		t.Fatalf("loaded = %v want the whole family", result.Loaded)
+		t.Fatalf("loaded = %v want every named tool", result.Loaded)
 	}
 	for _, name := range family {
 		if !store.Active("s1")[name] {

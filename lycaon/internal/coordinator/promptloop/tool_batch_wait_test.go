@@ -33,14 +33,15 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestReorderToolBatchExecutionPutsTerminalToolsLast(t *testing.T) {
-	calls := []api.ToolCall{
-		{Name: "wait", Args: map[string]any{"timeout_ms": 60_000}},
-		{Name: "read", Args: map[string]any{"path": "x.go"}},
-	}
-	got := reorderToolBatchExecution(batchTestRegistry(t, "wait", "read"), calls)
-	if len(got) != 2 || got[0].Name != "read" || got[1].Name != "wait" {
-		t.Fatalf("got = %+v", got)
+// parkingArgs are the arguments of a command that waits for a worker.
+var parkingArgs = map[string]any{"command": `wait "$db/records.db" "SELECT id FROM tasks WHERE kind = 'worker' AND state = 'done'"`}
+
+// parkingCommand runs like a command whose wait parks the turn.
+func parkingCommand(ran func()) tools.ToolHandler {
+	return func(_ context.Context, _ map[string]any, ctx tools.ToolContext) (string, error) {
+		ran()
+		ctx.Effects.Out.Completion = &api.ToolCompletion{Operation: "wait", State: "parked", ResourceKind: "wait"}
+		return `{"status":"sleeping"}`, nil
 	}
 }
 
@@ -79,24 +80,20 @@ func TestWaitVisibilityAtBatchBoundary(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			reg := toolstest.NewRegistry()
 			waitRuns := 0
-			testutil.FailErr(t, "register wait", reg.Register("wait", func(_ context.Context, _ map[string]any, ctx tools.ToolContext) (string, error) {
-				waitRuns++
-				ctx.Effects.Out.Completion = &api.ToolCompletion{Operation: "wait", State: "parked", ResourceKind: "wait"}
-				return `{"status":"sleeping"}`, nil
-			}))
+			testutil.FailErr(t, "register command", reg.Register("command", parkingCommand(func() { waitRuns++ })))
 			loop := NewPromptLoopForTest(PromptLoopDeps{
 				Context:    ContextDeps{Tools: reg},
 				Projection: ProjectionDeps{AppendMessages: func(context.Context, string, ...api.Message) error { return nil }},
-				Tools: ToolsDeps{PolicyCode: stockPolicyCode, BeforeToolRun: func(_ context.Context, sess *api.Session, history []api.Message, tool string, _ map[string]any) (string, bool, error) {
+				Tools: ToolsDeps{PolicyCode: stockPolicyCode, BeforeToolRun: func(_ context.Context, sess *api.Session, history []api.Message, tool string, args map[string]any) (string, bool, error) {
 					gc := oar.NewGuardContext()
-					guard.ObserveWaitVisibility(sess, history, tool, true, gc)
+					guard.ObserveWaitVisibility(t.Context(), sess, history, tool, args, true, gc)
 					if oartest.EvaluateHasCode(t, gc, oar.AnchorCoordinatorPreInvoke, policycode.WaitHiddenText.String()) {
 						return "", false, guidance.NewRefusal(policycode.WaitHiddenText, "")
 					}
 					return "", false, nil
 				}},
 			})
-			calls := []api.ToolCall{{ID: "wait-1", Name: "wait", Args: map[string]any{"timeout_ms": 60000}}}
+			calls := []api.ToolCall{{ID: "wait-1", Name: "command", Args: parkingArgs}}
 			sess := &api.Session{ID: "coordinator", Posture: api.SessionPostureBuild}
 			history := []api.Message{{ID: "assistant-1", Role: api.MessageRoleAssistant, Content: tc.text, ToolCalls: calls}}
 			if tc.note {
@@ -113,7 +110,7 @@ func TestWaitVisibilityAtBatchBoundary(t *testing.T) {
 			if !tc.park {
 				found := false
 				for _, msg := range history {
-					if msg.ToolResult != nil && msg.ToolResult.Tool == "wait" && msg.ToolResult.Outcome == api.ToolResultOutcomeRejected {
+					if msg.ToolResult != nil && msg.ToolResult.Tool == "command" && msg.ToolResult.Outcome == api.ToolResultOutcomeRejected {
 						found = true
 					}
 				}
@@ -193,11 +190,7 @@ func newMidTurnHarness(t *testing.T, surfaceID string) *midTurnHarness {
 		ctx.Effects.Out.Dispatch = &api.WorkerDispatch{WorkerID: "w1", AgentType: "explore"}
 		return `{"job_id":"w1","status":"enqueued"}`, nil
 	}))
-	testutil.FailErr(t, "register wait", reg.Register("wait", func(_ context.Context, _ map[string]any, ctx tools.ToolContext) (string, error) {
-		h.order = append(h.order, "wait")
-		ctx.Effects.Out.Completion = &api.ToolCompletion{Operation: "wait", State: "parked", ResourceKind: "wait"}
-		return `{"status":"sleeping"}`, nil
-	}))
+	testutil.FailErr(t, "register command", reg.Register("command", parkingCommand(func() { h.order = append(h.order, "wait") })))
 	h.loop = NewPromptLoopForTest(PromptLoopDeps{
 		Context: ContextDeps{Tools: reg},
 		Projection: ProjectionDeps{AppendMessages: func(_ context.Context, _ string, msgs ...api.Message) error {
@@ -241,9 +234,9 @@ func newMidTurnHarness(t *testing.T, surfaceID string) *midTurnHarness {
 		},
 		Tools: ToolsDeps{
 			PolicyCode: stockPolicyCode,
-			BeforeToolRun: func(_ context.Context, sess *api.Session, history []api.Message, tool string, _ map[string]any) (string, bool, error) {
+			BeforeToolRun: func(_ context.Context, sess *api.Session, history []api.Message, tool string, args map[string]any) (string, bool, error) {
 				gc := oar.NewGuardContext()
-				guard.ObserveWaitVisibility(sess, history, tool, surfaceID == publishingSurface, gc)
+				guard.ObserveWaitVisibility(t.Context(), sess, history, tool, args, surfaceID == publishingSurface, gc)
 				if gc.Session.UnpublishedToolTextPending {
 					return "", false, guidance.NewRefusal(policycode.WaitHiddenText, "unpublished")
 				}
@@ -263,12 +256,13 @@ func newMidTurnHarness(t *testing.T, surfaceID string) *midTurnHarness {
 	return h
 }
 
-// respond runs one model response through the real batch.
+// respond runs one model response through the real batch. The call "wait" is a
+// command that waits.
 func (h *midTurnHarness) respond(t *testing.T, history []api.Message, surfaceID, id, text string, calls ...string) ([]api.Message, bool) {
 	t.Helper()
 	toolCalls := make([]api.ToolCall, 0, len(calls))
 	for i, name := range calls {
-		toolCalls = append(toolCalls, api.ToolCall{ID: id + "-" + string(rune('a'+i)), Name: name, Args: map[string]any{"timeout_ms": 60000, "path": "a.go"}})
+		toolCalls = append(toolCalls, batchCall(id+"-"+string(rune('a'+i)), name))
 	}
 	history = append(history, api.Message{ID: id, Role: api.MessageRoleAssistant, Content: text, ToolCalls: toolCalls})
 	st := midTurnState(t, surfaceID)
@@ -279,6 +273,13 @@ func (h *midTurnHarness) respond(t *testing.T, history []api.Message, surfaceID,
 		tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: h.sess.ID, Agent: "coordinator"}}, history, "go", id, surfaceID, st)
 	testutil.FailErr(t, "execute batch", err)
 	return batch.history, batch.breakToolLoop
+}
+
+func batchCall(id, name string) api.ToolCall {
+	if name == "wait" {
+		return api.ToolCall{ID: id, Name: "command", Args: parkingArgs}
+	}
+	return api.ToolCall{ID: id, Name: name, Args: map[string]any{"path": "a.go"}}
 }
 
 // midTurnState carries the tool plan a coordinator turn compiles for its surface.
@@ -317,7 +318,7 @@ func noteFor(history []api.Message, carrierID string) (api.Message, bool) {
 func refusedWaits(history []api.Message) int {
 	n := 0
 	for _, msg := range history {
-		if msg.ToolResult != nil && msg.ToolResult.Tool == "wait" && msg.ToolResult.Outcome == api.ToolResultOutcomeRejected {
+		if msg.ToolResult != nil && msg.ToolResult.Tool == "command" && msg.ToolResult.Outcome == api.ToolResultOutcomeRejected {
 			n++
 		}
 	}
@@ -452,29 +453,25 @@ func (h *midTurnHarness) recordEvidence() {
 func TestALandingAfterARefusedOneCanBeCited(t *testing.T) {
 	h := newMidTurnHarness(t, publishingSurface)
 	h.plan = func() toolsurface.Plan {
-		return toolsurface.Compile([]string{"preview_overlay", "promote_overlay", "recall"}, nil)
+		return toolsurface.Compile([]string{"command", "recall"}, nil)
 	}
-	testutil.FailErr(t, "register preview_overlay", h.reg.Register("preview_overlay", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
-		return `{"mode":"preview","merge_status":"pending"}`, nil
-	}))
 	refuse := true
-	testutil.FailErr(t, "register promote_overlay", h.reg.Register("promote_overlay", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+	testutil.FailErr(t, "register command", h.reg.Register("command", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
 		if refuse {
 			return "", guidance.NewRefusal(policycode.ToolArgsInvalid, "refused")
 		}
-		return `{"mode":"merge","merge_status":"merged"}`, nil
+		return "landed", nil
 	}))
 	h.recordEvidence()
-	history, _ := h.respond(t, []api.Message{midTurnUser()}, publishingSurface, "c0", "Looking at it.", "preview_overlay")
-	history, _ = h.respond(t, history, publishingSurface, "c1", "The preview is clean.", "promote_overlay")
+	history, _ := h.respond(t, []api.Message{midTurnUser()}, publishingSurface, "c1", "The changes are clean.", "command")
 	refuse = false
-	history, _ = h.respond(t, history, publishingSurface, "c2", "It was refused, trying again.", "promote_overlay")
+	history, _ = h.respond(t, history, publishingSurface, "c2", "It was refused, trying again.", "command")
 	if _, ok := noteFor(history, "c2"); ok {
 		t.Fatal("an update published on a refused call")
 	}
-	history, _ = h.respond(t, history, publishingSurface, "c3", "It has landed [overlay_receipt#2].", "recall")
+	history, _ = h.respond(t, history, publishingSurface, "c3", "It has landed [command_output#1].", "recall")
 	note, ok := noteFor(history, "c3")
-	if !ok || note.Grounding == nil || len(note.Grounding.CitedEvidence) != 1 || note.Grounding.CitedEvidence[0].Handle != "overlay_receipt#2" {
+	if !ok || note.Grounding == nil || len(note.Grounding.CitedEvidence) != 1 || note.Grounding.CitedEvidence[0].Handle != "command_output#1" {
 		t.Fatalf("update = %+v, notices %v", note, h.notices)
 	}
 }
@@ -509,21 +506,6 @@ func TestRefusedDispatchProducesNoCitableRecord(t *testing.T) {
 		if len(msg.EvidenceHandles) > 0 {
 			t.Fatalf("refused dispatch carries handles: %+v", msg)
 		}
-	}
-}
-
-func TestToolEvidenceEligibleRequiresAcceptedDispatch(t *testing.T) {
-	succeeded := toolInvocation{facts: guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeCompleted}}
-	if toolEvidenceEligible(succeeded, "task", nil) {
-		t.Fatal("a task result without a dispatch outcome is not a dispatch record")
-	}
-	succeeded.captures.dispatch = &api.WorkerDispatch{WorkerID: " "}
-	if toolEvidenceEligible(succeeded, "task", nil) {
-		t.Fatal("a dispatch needs worker identity")
-	}
-	succeeded.captures.dispatch = &api.WorkerDispatch{WorkerID: "w1"}
-	if !toolEvidenceEligible(succeeded, "task", nil) {
-		t.Fatal("an accepted dispatch records evidence")
 	}
 }
 
@@ -568,8 +550,8 @@ func TestPublicationPrecedesToolsAndToolsAlwaysRun(t *testing.T) {
 			if h.friction != tc.friction {
 				t.Fatalf("friction = %d, want %d", h.friction, tc.friction)
 			}
-			if !tc.note && guard.DeriveWaitVisibility(out).Unpublished != (tc.notice != "") {
-				t.Fatalf("debt = %+v", guard.DeriveWaitVisibility(out))
+			if !tc.note && guard.DeriveWaitVisibility(t.Context(), out).Unpublished != (tc.notice != "") {
+				t.Fatalf("debt = %+v", guard.DeriveWaitVisibility(t.Context(), out))
 			}
 		})
 	}
@@ -626,7 +608,7 @@ func TestPendingDispatchCannotBeCitedBesideItsOwnCall(t *testing.T) {
 	if len(h.notices) != 1 || h.notices[0] != strings.ToLower(policycode.MidTurnNoteHandleUnground.String()) || h.friction != 1 {
 		t.Fatalf("notices = %v, friction = %d", h.notices, h.friction)
 	}
-	if !guard.DeriveWaitVisibility(out).Unpublished {
+	if !guard.DeriveWaitVisibility(t.Context(), out).Unpublished {
 		t.Fatal("withheld text left no debt")
 	}
 }
@@ -711,7 +693,7 @@ func TestNoteStorageOutcomes(t *testing.T) {
 		if !errors.Is(err, boom) || len(h.order) != 0 {
 			t.Fatalf("err=%v order=%v", err, h.order)
 		}
-		if _, ok := noteFor(out.history, "c1"); ok || !guard.DeriveWaitVisibility(out.history).Unpublished {
+		if _, ok := noteFor(out.history, "c1"); ok || !guard.DeriveWaitVisibility(t.Context(), out.history).Unpublished {
 			t.Fatal("a failed commit must stay unpublished")
 		}
 	})
@@ -764,7 +746,7 @@ func TestUnreadableLedgerNeverPublishesAsExempt(t *testing.T) {
 			if h.friction != 0 {
 				t.Fatalf("a host read failure charged the model: %d", h.friction)
 			}
-			if !guard.DeriveWaitVisibility(out).Unpublished {
+			if !guard.DeriveWaitVisibility(t.Context(), out).Unpublished {
 				t.Fatal("unpublished text must be owed")
 			}
 			if len(h.notices) != 1 || h.notices[0] != guidance.MidTurnObservation(policycode.MidTurnNoteEvidenceUnreadable.String()) {
@@ -1029,10 +1011,10 @@ func TestTextIsEitherShownOrTheModelIsTold(t *testing.T) {
 		{"malformed", "See [read#3:9-2].", false, policycode.MidTurnNoteInvalidSyntax.String()},
 		{"evidence unreadable", "Found it [read#3:2].", true, policycode.MidTurnNoteEvidenceUnreadable.String()},
 	}
-	refusedWait := api.Message{ID: "w0", Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "wait", Outcome: api.ToolResultOutcomeRejected, Codes: []string{policycode.WaitHiddenText.String()}}}
+	refusedWait := api.Message{ID: "w0", Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "command", Outcome: api.ToolResultOutcomeRejected, Codes: []string{policycode.WaitHiddenText.String()}}}
 	unread := &noticeerr.UnreadError{Fact: "stop state", Cause: errors.New("offline")}
 	exhausted := slices.Concat(
-		[]api.Message{{ID: "old", Role: api.MessageRoleAssistant, Content: "Earlier.", ToolCalls: []api.ToolCall{{ID: "old-a", Name: "wait"}}}},
+		[]api.Message{{ID: "old", Role: api.MessageRoleAssistant, Content: "Earlier.", ToolCalls: []api.ToolCall{batchCall("old-a", "wait")}}},
 		slices.Repeat([]api.Message{refusedWait}, limits.DefaultWaitVisibilityRepairs))
 	settings := []struct {
 		name, call string
@@ -1057,7 +1039,7 @@ func TestTextIsEitherShownOrTheModelIsTold(t *testing.T) {
 					h.ledger.err = errors.New("offline")
 				}
 				h.loop.Control.Deps.AssertRunnable = func(context.Context, string) error { return in.runnable }
-				calls := []api.ToolCall{{ID: "c1-a", Name: in.call, Args: map[string]any{"timeout_ms": 60000}}}
+				calls := []api.ToolCall{batchCall("c1-a", in.call)}
 				history := append(append([]api.Message{midTurnUser(), observed}, in.before...), api.Message{ID: "c1", Role: api.MessageRoleAssistant, Content: tc.text, ToolCalls: calls})
 				batch, err := h.loop.Batch.executeToolCallsInTurn(t.Context(), h.sess, h.sess.ID, calls,
 					tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: h.sess.ID, Agent: "coordinator"}}, history, "go", "c1", publishingSurface, midTurnState(t, publishingSurface))

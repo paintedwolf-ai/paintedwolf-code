@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -281,6 +282,31 @@ func TestRetiredToolNameReportsItsStatement(t *testing.T) {
 			// The reader copies the command out of the refusal.
 			if !strings.Contains(rejected.Copy["fix"], command) || !strings.Contains(rejected.Copy["fix"], schema) {
 				t.Fatalf("fix = %s", rejected.Copy["fix"])
+			}
+		})
+	}
+}
+
+// A removed reading tool leads to its query on the folder that it read, or says
+// nothing of a query that this request cannot run.
+func TestRetiredReadingToolReportsItsQuery(t *testing.T) {
+	call := api.ToolCall{Name: "source_history", Args: map[string]any{"path": "a's.go", "mode": "mine"}}
+	for _, reads := range []bool{true, false} {
+		t.Run(fmt.Sprintf("reads=%t", reads), func(t *testing.T) {
+			programs := toolreach.TableFromPrograms(func(string) bool { return true }).
+				WithRootDatabases(map[string]string{"r1": `"$db/app.db"`}).
+				WithRecordRelations(func(string, string) bool { return reads }).
+				WithDatabaseCommands(func(context.Context, []string) bool { return true })
+			tctx := tools.ToolContext{
+				Identity: tools.InvocationIdentity{SessionID: "s", Agent: "implement"},
+				Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "app", Path: t.TempDir(), IsPrimary: true}}, ActiveRootID: "r1"},
+				Turn:     tools.InvocationTurn{TurnSurfaceID: "fixture", TurnOfferedToolNames: []string{"command"}, TurnToolPlan: toolsurface.Compile([]string{"command"}, nil), TurnPrograms: programs},
+			}
+			loop := discoveryRecoveryLoop(t, tools.NewDefaultRegistry(), tools.NewMemoryActivation().Active)
+			rejected := loop.Tools.rejectToolOccurrence(t.Context(), &api.Session{ID: "s"}, call, tctx, policycode.ToolNotOffered, nil)
+			command, _ := toolrejection.AsToolReject(rejected).Data["tool_record_command"].(string)
+			if (command != "") != reads || !strings.Contains(rejected.Copy["fix"], command) {
+				t.Fatalf("command = %q in %q", command, rejected.Copy["fix"])
 			}
 		})
 	}

@@ -27,7 +27,7 @@ func coordinatorTestReader(t *testing.T, surfaceID string, rootCount int) prompt
 	plan, err := prompts.CompileSurfacePlan(surfaceID, rootCount)
 	contractcheck.FailErr(t, "compile surface plan", err)
 	reader, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:       profiles,
+		Profiles:       sandbox.ProfilesFor(profiles, rootCount > 0),
 		RootCount:      rootCount,
 		HasGit:         rootCount > 0,
 		HasAnyGitRoot:  rootCount > 0,

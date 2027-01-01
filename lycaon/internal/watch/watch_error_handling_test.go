@@ -58,7 +58,7 @@ func TestCancelPreservesLeaseWakeAcrossStopCheckFailureAndSuppressesWhenStopped(
 		woke = append(woke, lease.ID)
 	})
 
-	parked, err := store.SelectOrPark(ctx, SelectRequest{
+	parked, err := SelectOrPark(ctx, t, store, SelectRequest{
 		Owner:     owner,
 		Handles:   []string{rec.Handle},
 		AllowPark: true,
@@ -66,7 +66,7 @@ func TestCancelPreservesLeaseWakeAcrossStopCheckFailureAndSuppressesWhenStopped(
 			SessionID: owner.SessionID, ProjectID: owner.ProjectID,
 			ToolCallID: "wait-cancel-1", ProfileID: "implement",
 			Deadline:   clock.Now().Add(60 * time.Second),
-			Conditions: []awaitstore.Condition{rec.WaitCondition},
+			Conditions: []awaitstore.Condition{MatchOf(rec.Handle)},
 			Reason:     "wait for cmd-cancel-wake",
 		},
 	})
@@ -108,7 +108,7 @@ func TestCancelPreservesLeaseWakeAcrossStopCheckFailureAndSuppressesWhenStopped(
 	})
 	testutil.FailErr(t, "Register stopped session", err)
 
-	stoppedParked, err := store.SelectOrPark(ctx, SelectRequest{
+	stoppedParked, err := SelectOrPark(ctx, t, store, SelectRequest{
 		Owner:     stoppedOwner,
 		Handles:   []string{stoppedRec.Handle},
 		AllowPark: true,
@@ -116,7 +116,7 @@ func TestCancelPreservesLeaseWakeAcrossStopCheckFailureAndSuppressesWhenStopped(
 			SessionID: stoppedOwner.SessionID, ProjectID: stoppedOwner.ProjectID,
 			ToolCallID: "wait-cancel-stopped", ProfileID: "implement",
 			Deadline:   clock.Now().Add(60 * time.Second),
-			Conditions: []awaitstore.Condition{stoppedRec.WaitCondition},
+			Conditions: []awaitstore.Condition{MatchOf(stoppedRec.Handle)},
 			Reason:     "wait for cmd-cancel-stopped",
 		},
 	})
@@ -154,7 +154,7 @@ func TestRetireOwnerPreservesLeaseWakeAcrossStopCheckFailureAndSuppressesWhenSto
 		woke = append(woke, lease.ID)
 	})
 
-	parked, err := store.SelectOrPark(ctx, SelectRequest{
+	parked, err := SelectOrPark(ctx, t, store, SelectRequest{
 		Owner:     owner,
 		Handles:   []string{rec.Handle},
 		AllowPark: true,
@@ -162,7 +162,7 @@ func TestRetireOwnerPreservesLeaseWakeAcrossStopCheckFailureAndSuppressesWhenSto
 			SessionID: owner.SessionID, ProjectID: owner.ProjectID,
 			ToolCallID: "wait-retire-1", ProfileID: "implement",
 			Deadline:   clock.Now().Add(60 * time.Second),
-			Conditions: []awaitstore.Condition{rec.WaitCondition},
+			Conditions: []awaitstore.Condition{MatchOf(rec.Handle)},
 			Reason:     "wait for cmd-retire-wake",
 		},
 	})
@@ -198,7 +198,7 @@ func TestRetireOwnerPreservesLeaseWakeAcrossStopCheckFailureAndSuppressesWhenSto
 	})
 	testutil.FailErr(t, "Register stopped session", err)
 
-	stoppedParked, err := store.SelectOrPark(ctx, SelectRequest{
+	stoppedParked, err := SelectOrPark(ctx, t, store, SelectRequest{
 		Owner:     stoppedOwner,
 		Handles:   []string{stoppedRec.Handle},
 		AllowPark: true,
@@ -206,7 +206,7 @@ func TestRetireOwnerPreservesLeaseWakeAcrossStopCheckFailureAndSuppressesWhenSto
 			SessionID: stoppedOwner.SessionID, ProjectID: stoppedOwner.ProjectID,
 			ToolCallID: "wait-retire-stopped", ProfileID: "implement",
 			Deadline:   clock.Now().Add(60 * time.Second),
-			Conditions: []awaitstore.Condition{stoppedRec.WaitCondition},
+			Conditions: []awaitstore.Condition{MatchOf(stoppedRec.Handle)},
 			Reason:     "wait for cmd-retire-stopped",
 		},
 	})

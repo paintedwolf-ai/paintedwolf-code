@@ -38,8 +38,6 @@ func (p ToolProfile) clone() ToolProfile {
 	p.MCPDeny = slices.Clone(p.MCPDeny)
 	p.ReadGlobs = slices.Clone(p.ReadGlobs)
 	p.WriteGlobs = slices.Clone(p.WriteGlobs)
-	p.WaitConditions = slices.Clone(p.WaitConditions)
-	p.WatchConditions = slices.Clone(p.WatchConditions)
 	p.Records = slices.Clone(p.Records)
 	p.RecordWriteOperations = slices.Clone(p.RecordWriteOperations)
 	p.DenyRecordWriteOperations = slices.Clone(p.DenyRecordWriteOperations)

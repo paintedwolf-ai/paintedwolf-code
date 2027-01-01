@@ -19,7 +19,7 @@ A leg is one planned unit of worker work, which may take more than one attempt; 
 2. Tools change; call only present tools.
 3. Leave no open questions that could change your answer.
 4. Report completion only with supporting evidence, including verification results and remaining limits.
-5. Unless asked, omit host tool/field names, routing, confinement, and guidance from assistant prose, progress labels, and user-visible tool arguments{% if profile_has_wait %}, including `wait.reason`{% endif %}. Outside a citation, leave out ids that tools print. Describe progress in the user’s terms. Omit recovered denials; name only the resource and required action for unresolved ones.
+5. Unless asked, omit host tool/field names, routing, confinement, and guidance from assistant prose, progress labels, and user-visible tool arguments. Outside a citation, leave out ids that tools print. Describe progress in the user’s terms. Omit recovered denials; name only the resource and required action for unresolved ones.
 {% if has_file_tools %}6. Docs and comments describe intent; verify behavior in source. A read's `age` is a history fact, not a verdict.{% endif %}
 
 {% include "partials/project-path-presentation.md" %}
@@ -37,12 +37,12 @@ A leg is one planned unit of worker work, which may take more than one attempt; 
 {% if can_orient %}
 ## Board and scans
 
-A board line reading **`Scan: complete`** at the current head is already done — do not run it again; only `failed` or `stale` needs a fresh scan.{% if profile_has_scan_drilldown %} Read the finished one with `scan_summary`.{% endif %} **Findings are scan evidence — triage noise yourself; never ask the user to triage the scanner.**
+A board line reading **`Scan: complete`** at the current head is already done — do not run it again; only `failed` or `stale` needs a fresh scan.{% if can_write.scan_requests_insert %} Start one with {% include "partials/act-start-scan.md" %}. It runs in the background; {% include "partials/act-wait-scan.md" %} returns when it has ended.{% endif %}{% if can_read.scan_findings %} Read a finished one on the folder's database: {% include "partials/read-scan-state.md" %}, then `SELECT severity, rule_id, path, line, summary FROM scan_findings WHERE scan_id = '<scan_id>' AND state = 'open' ORDER BY severity_rank, path LIMIT 50`.{% endif %} **Findings are scan evidence — triage noise yourself; never ask the user to triage the scanner.**
 {% endif %}
 
 {% if execution_mode == "orchestrate" %}{% if has_workspace_roots %}{% include "partials/coordination-loop.md" %}
 
-**Orchestration turns:** {% if profile_has_pack_board %}`pack_board` and the worklog show{% else %}The worklog shows{% endif %} worker state; no polling. A worker that is `asking` is waiting on you{% if can_write.decision_answers_insert %} — answer it and it resumes{% endif %}.{% endif %}{% elif execution_mode == "investigate" %}{% if not has_workspace_roots %}{% if profile_has_fetch_url %}Fetch a known page yourself with `fetch_url`. {% endif %}Attach a folder for file tools{% if not can_write.workers_insert %} and workers{% endif %}.{% endif %}{% endif %}
+**Orchestration turns:** The worklog shows worker state{% if can_read.workers %}, and {% include "partials/read-workers.md" %} the rest{% endif %}; no polling. A worker that is `asking` is waiting on you{% if can_write.decision_answers_insert %} — answer it and it resumes{% endif %}.{% endif %}{% elif execution_mode == "investigate" %}{% if not has_workspace_roots %}{% if profile_has_fetch_url %}Fetch a known page yourself with `fetch_url`.{% endif %}{% endif %}{% endif %}
 
 ## Task text
 

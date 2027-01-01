@@ -6,7 +6,6 @@ import "github.com/lycaon/lycaon/internal/readerfactspec"
 
 var declaredReaderFactScalarNames = []string{
 	"can_any_git_read",
-	"can_ask_user_secret",
 	"can_command_external_selector",
 	"can_command_file_search",
 	"can_command_verify",
@@ -23,12 +22,15 @@ var declaredReaderFactScalarNames = []string{
 	"can_spawn_workers",
 	"caps.vision",
 	"card_may_dispatch",
+	"closed_personal_places",
 	"command_external_hidden",
 	"command_external_shown",
 	"command_on_floor",
 	"command_runs_programs",
 	"coordination_records",
 	"execution_mode",
+	"finding_body_bytes",
+	"finding_summary_characters",
 	"has_any_git_root",
 	"has_file_tools",
 	"has_git",
@@ -46,7 +48,6 @@ var declaredReaderFactScalarNames = []string{
 	"profile_has_managed_secrets",
 	"profile_has_page_controls",
 	"profile_has_retrieval",
-	"profile_has_scan_drilldown",
 	"profile_has_terminal_capture",
 	"profile_has_write_tools",
 	"profile_mutation_capable",
@@ -54,11 +55,9 @@ var declaredReaderFactScalarNames = []string{
 	"program_local_listen",
 	"program_loopback_connect",
 	"progress_gated_tools",
-	"progress_ungated_lifecycle_tools",
 	"python_resolves_secrets",
 	"read_globs",
 	"read_scope_set",
-	"recall_may_widen",
 	"requestable_capabilities",
 	"reviews_confined_writes",
 	"root_count",
@@ -99,7 +98,6 @@ var declaredReaderFactScalarNames = []string{
 
 var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
 	"can_any_git_read":                    {Name: "can_any_git_read", Type: "bool", States: "At least one workspace root has Git, is not a worker branch, and offers Git inspection forms through command."},
-	"can_ask_user_secret":                 {Name: "can_ask_user_secret", Type: "bool", States: "Ask-user is offered and its projected schema accepts response_type secret and the secret object."},
 	"can_command_external_selector":       {Name: "can_command_external_selector", Type: "bool", States: "Command is offered with external execution and the explicit external selector is visible."},
 	"can_command_file_search":             {Name: "can_command_file_search", Type: "bool", States: "Attached workspace roots exist and command admits every program of rg --files -0 | fzf --read0 -f."},
 	"can_command_verify":                  {Name: "can_command_verify", Type: "bool", States: "Command is offered and admits external execution for verification checks."},
@@ -116,12 +114,15 @@ var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
 	"can_spawn_workers":                   {Name: "can_spawn_workers", Type: "bool", States: "At least one worker agent is spawnable in the active roster."},
 	"caps.vision":                         {Name: "caps.vision", Type: "bool", States: "The active model accepts image inputs."},
 	"card_may_dispatch":                   {Name: "card_may_dispatch", Type: "bool", States: "The surface card can dispatch worker tasks."},
+	"closed_personal_places":              {Name: "closed_personal_places", Type: "[]string", States: "The person's own folders on this computer that sandboxed programs of the session cannot read, apart from attached folders inside them and what the person approved."},
 	"command_external_hidden":             {Name: "command_external_hidden", Type: "bool", States: "The explicit external selector on command is hidden for this session."},
 	"command_external_shown":              {Name: "command_external_shown", Type: "bool", States: "The explicit external selector on command is visible for this session."},
 	"command_on_floor":                    {Name: "command_on_floor", Type: "bool", States: "Command is immediately offered on the floor without request_tools."},
 	"command_runs_programs":               {Name: "command_runs_programs", Type: "bool", States: "The command tool runs programs on files, not only on the session records and skill files."},
 	"coordination_records":                {Name: "coordination_records", Type: "string", States: "Quoted sqlite3 operand of the session records when this reader can query worker and board relations there; empty otherwise."},
 	"execution_mode":                      {Name: "execution_mode", Type: "string", States: "Active coordinator execution mode family."},
+	"finding_body_bytes":                  {Name: "finding_body_bytes", Type: "int", States: "Most bytes in the body of a finding shared with other workers."},
+	"finding_summary_characters":          {Name: "finding_summary_characters", Type: "int", States: "Most characters in the summary of a finding shared with other workers."},
 	"has_any_git_root":                    {Name: "has_any_git_root", Type: "bool", States: "At least one attached workspace root is a Git repository."},
 	"has_file_tools":                      {Name: "has_file_tools", Type: "bool", States: "Workspace roots are attached and at least one project-file tool or command is offered."},
 	"has_git":                             {Name: "has_git", Type: "bool", States: "The primary workspace root is a Git repository."},
@@ -139,7 +140,6 @@ var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
 	"profile_has_managed_secrets":         {Name: "profile_has_managed_secrets", Type: "bool", States: "Every managed secret tool is offered on this turn."},
 	"profile_has_page_controls":           {Name: "profile_has_page_controls", Type: "bool", States: "At least one browser page tool is offered on this turn."},
 	"profile_has_retrieval":               {Name: "profile_has_retrieval", Type: "bool", States: "At least one external retrieval tool is offered on this turn."},
-	"profile_has_scan_drilldown":          {Name: "profile_has_scan_drilldown", Type: "bool", States: "At least one scan drill-down tool is offered on this turn."},
 	"profile_has_terminal_capture":        {Name: "profile_has_terminal_capture", Type: "bool", States: "Command admits external execution for one-shot terminal capture."},
 	"profile_has_write_tools":             {Name: "profile_has_write_tools", Type: "bool", States: "At least one workspace-mutating tool or mutating command is offered."},
 	"profile_mutation_capable":            {Name: "profile_mutation_capable", Type: "bool", States: "At least one workspace-mutating tool or mutating command is reachable."},
@@ -147,11 +147,9 @@ var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
 	"program_local_listen":                {Name: "program_local_listen", Type: "bool", States: "An offered program-execution tool can bind a local listener."},
 	"program_loopback_connect":            {Name: "program_loopback_connect", Type: "bool", States: "An offered program-execution tool can connect to loopback ports."},
 	"progress_gated_tools":                {Name: "progress_gated_tools", Type: "[]string", States: "Offered tools gated on an active progress checklist item."},
-	"progress_ungated_lifecycle_tools":    {Name: "progress_ungated_lifecycle_tools", Type: "[]string", States: "Offered worker-lifecycle tools that run without an active progress checklist item."},
 	"python_resolves_secrets":             {Name: "python_resolves_secrets", Type: "bool", States: "Python is offered in a project with a running portable Python service and a managed secret resolver. The effective runner must allow mutation and network egress outside ask mode. A worker needs write scope and its own branch."},
 	"read_globs":                          {Name: "read_globs", Type: "[]string", States: "Readable path globs for this coordinator surface."},
 	"read_scope_set":                      {Name: "read_scope_set", Type: "bool", States: "The profile names the project paths it can read. Without names, every project path is in its read scope."},
-	"recall_may_widen":                    {Name: "recall_may_widen", Type: "bool", States: "Recall supports widening beyond the current leg."},
 	"requestable_capabilities":            {Name: "requestable_capabilities", Type: "[]string", States: "Capability group labels for tools loadable via request_tools."},
 	"reviews_confined_writes":             {Name: "reviews_confined_writes", Type: "bool", States: "Declared writes outside attached workspace roots and session scratch require review."},
 	"root_count":                          {Name: "root_count", Type: "int", States: "Workspace roots attached to the session."},
@@ -224,7 +222,6 @@ var capabilityBindingPrefixes = []string{
 // Typed scalar keys generated from platform/host/reader-facts.yaml.
 var (
 	ReaderFactCanAnyGitRead                   = ReaderScalarKey[bool]{Name: "can_any_git_read", Type: "bool"}
-	ReaderFactCanAskUserSecret                = ReaderScalarKey[bool]{Name: "can_ask_user_secret", Type: "bool"}
 	ReaderFactCanCommandExternalSelector      = ReaderScalarKey[bool]{Name: "can_command_external_selector", Type: "bool"}
 	ReaderFactCanCommandFileSearch            = ReaderScalarKey[bool]{Name: "can_command_file_search", Type: "bool"}
 	ReaderFactCanCommandVerify                = ReaderScalarKey[bool]{Name: "can_command_verify", Type: "bool"}
@@ -241,12 +238,15 @@ var (
 	ReaderFactCanSpawnWorkers                 = ReaderScalarKey[bool]{Name: "can_spawn_workers", Type: "bool"}
 	ReaderFactCapsVision                      = ReaderScalarKey[bool]{Name: "caps.vision", Type: "bool"}
 	ReaderFactCardMayDispatch                 = ReaderScalarKey[bool]{Name: "card_may_dispatch", Type: "bool"}
+	ReaderFactClosedPersonalPlaces            = ReaderScalarKey[[]string]{Name: "closed_personal_places", Type: "[]string"}
 	ReaderFactCommandExternalHidden           = ReaderScalarKey[bool]{Name: "command_external_hidden", Type: "bool"}
 	ReaderFactCommandExternalShown            = ReaderScalarKey[bool]{Name: "command_external_shown", Type: "bool"}
 	ReaderFactCommandOnFloor                  = ReaderScalarKey[bool]{Name: "command_on_floor", Type: "bool"}
 	ReaderFactCommandRunsPrograms             = ReaderScalarKey[bool]{Name: "command_runs_programs", Type: "bool"}
 	ReaderFactCoordinationRecords             = ReaderScalarKey[string]{Name: "coordination_records", Type: "string"}
 	ReaderFactExecutionMode                   = ReaderScalarKey[string]{Name: "execution_mode", Type: "string"}
+	ReaderFactFindingBodyBytes                = ReaderScalarKey[int]{Name: "finding_body_bytes", Type: "int"}
+	ReaderFactFindingSummaryCharacters        = ReaderScalarKey[int]{Name: "finding_summary_characters", Type: "int"}
 	ReaderFactHasAnyGitRoot                   = ReaderScalarKey[bool]{Name: "has_any_git_root", Type: "bool"}
 	ReaderFactHasFileTools                    = ReaderScalarKey[bool]{Name: "has_file_tools", Type: "bool"}
 	ReaderFactHasGit                          = ReaderScalarKey[bool]{Name: "has_git", Type: "bool"}
@@ -264,7 +264,6 @@ var (
 	ReaderFactProfileHasManagedSecrets        = ReaderScalarKey[bool]{Name: "profile_has_managed_secrets", Type: "bool"}
 	ReaderFactProfileHasPageControls          = ReaderScalarKey[bool]{Name: "profile_has_page_controls", Type: "bool"}
 	ReaderFactProfileHasRetrieval             = ReaderScalarKey[bool]{Name: "profile_has_retrieval", Type: "bool"}
-	ReaderFactProfileHasScanDrilldown         = ReaderScalarKey[bool]{Name: "profile_has_scan_drilldown", Type: "bool"}
 	ReaderFactProfileHasTerminalCapture       = ReaderScalarKey[bool]{Name: "profile_has_terminal_capture", Type: "bool"}
 	ReaderFactProfileHasWriteTools            = ReaderScalarKey[bool]{Name: "profile_has_write_tools", Type: "bool"}
 	ReaderFactProfileMutationCapable          = ReaderScalarKey[bool]{Name: "profile_mutation_capable", Type: "bool"}
@@ -272,11 +271,9 @@ var (
 	ReaderFactProgramLocalListen              = ReaderScalarKey[bool]{Name: "program_local_listen", Type: "bool"}
 	ReaderFactProgramLoopbackConnect          = ReaderScalarKey[bool]{Name: "program_loopback_connect", Type: "bool"}
 	ReaderFactProgressGatedTools              = ReaderScalarKey[[]string]{Name: "progress_gated_tools", Type: "[]string"}
-	ReaderFactProgressUngatedLifecycleTools   = ReaderScalarKey[[]string]{Name: "progress_ungated_lifecycle_tools", Type: "[]string"}
 	ReaderFactPythonResolvesSecrets           = ReaderScalarKey[bool]{Name: "python_resolves_secrets", Type: "bool"}
 	ReaderFactReadGlobs                       = ReaderScalarKey[[]string]{Name: "read_globs", Type: "[]string"}
 	ReaderFactReadScopeSet                    = ReaderScalarKey[bool]{Name: "read_scope_set", Type: "bool"}
-	ReaderFactRecallMayWiden                  = ReaderScalarKey[bool]{Name: "recall_may_widen", Type: "bool"}
 	ReaderFactRequestableCapabilities         = ReaderScalarKey[[]string]{Name: "requestable_capabilities", Type: "[]string"}
 	ReaderFactReviewsConfinedWrites           = ReaderScalarKey[bool]{Name: "reviews_confined_writes", Type: "bool"}
 	ReaderFactRootCount                       = ReaderScalarKey[int]{Name: "root_count", Type: "int"}

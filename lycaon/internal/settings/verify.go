@@ -10,6 +10,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -17,7 +19,6 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
-	"gopkg.in/yaml.v3"
 )
 
 // VerifyConfig is the project's declared verify command. Empty Test is
@@ -68,7 +69,7 @@ func (s *VerifyStore) readProject(projectDir string) (VerifyConfig, bool, *Proje
 	if projectDir == "" {
 		return VerifyConfig{}, false, nil
 	}
-	return readProjectFile(projectDir, settingsoverlay.BasenameVerify, loadVerifyFile)
+	return readProjectFile(projectDir, settingsoverlay.BasenameVerify, decodeVerify)
 }
 
 // Get returns the effective verify config for scope (project overlays global).
@@ -134,6 +135,10 @@ func loadVerifyFile(path string) (VerifyConfig, error) {
 	if err != nil {
 		return VerifyConfig{}, err
 	}
+	return decodeVerify(data)
+}
+
+func decodeVerify(data []byte) (VerifyConfig, error) {
 	var cfg VerifyConfig
 	if err := decodeProjectFile(data, &cfg); err != nil {
 		return VerifyConfig{}, err

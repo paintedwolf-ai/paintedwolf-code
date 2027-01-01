@@ -175,7 +175,7 @@ func TestAProjectChangeCostsAWorkerNoAttempt(t *testing.T) {
 		job := p.startReader()
 		p.h.Start(t)
 		testutil.AwaitClosed(t, "the worker works", working)
-		p.run("worker_cancel", map[string]any{"worker": "reader", "reason": "scope changed"})
+		p.stop("reader", "scope changed")
 		p.change()
 		close(proceed)
 		p.awaitTurnAtGate(job)

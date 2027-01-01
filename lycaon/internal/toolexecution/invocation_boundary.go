@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -12,6 +13,9 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/egressgate"
+	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/hostresources"
 	"github.com/lycaon/lycaon/internal/pathgrant"
@@ -21,6 +25,8 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // applyPreInvokeBoundary prepares and reviews confinement.
@@ -37,7 +43,7 @@ func (e *Executor) applyPreInvokeBoundary(
 	} else if socks {
 		tc.Local.SocksProxyEnv = true
 	}
-	tc.Host.RecordRequests = e.Records.requests(tc)
+	tc.Host.RecordRequests = e.Records.serve(tool, args, tc)
 	tc.Host.ExecutableAlternates = e.Network.execAlternates
 	var hostResourceResolution *hostresources.ActionResolution
 	args, hostResourceResolution, err = e.Network.expandHostResourceConnections(ctx, tool, args, tc)
@@ -133,7 +139,7 @@ func (e *Executor) applyPreInvokeBoundary(
 	if err != nil {
 		return nil, tc, false, err
 	}
-	e.applySocketPreflight(&tc, socketPreflight)
+	applySocketPreflight(e.Capabilities, &tc, socketPreflight)
 	tc.Local.AuthzRecorder = e.Approvals.authzRecorder
 	directPreflight, err := e.Capabilities.preflightDirectIPCapability(
 		ctx,
@@ -145,7 +151,7 @@ func (e *Executor) applyPreInvokeBoundary(
 	if err != nil {
 		return nil, tc, false, err
 	}
-	e.applyDirectIPPreflight(&tc, directPreflight, args)
+	applyDirectIPPreflight(e.Capabilities, &tc, directPreflight, args)
 	// Live leases first, then combined or single-axis preflight.
 	e.Boundary.applySessionListenGrant(ctx, &tc)
 	e.Boundary.applySessionLoopbackGrant(ctx, &tc)
@@ -189,7 +195,7 @@ func (e *Executor) applyPreInvokeBoundary(
 	if _, err := e.applyPreInvokePolicy(ctx, tool, profileID, inspectArgs, &tc, confReq, boundaryApproved); err != nil {
 		return nil, tc, boundaryApproved, err
 	}
-	if err := e.Boundary.openNamedPlaces(ctx, tool, inspectArgs, &tc, confReq); err != nil {
+	if err := e.Boundary.openNamedPlaces(ctx, tool, args, inspectArgs, &tc, confReq); err != nil {
 		return nil, tc, boundaryApproved, err
 	}
 	return args, tc, boundaryApproved, nil
@@ -220,7 +226,7 @@ func (e *Executor) ReviewProgramCallCapabilities(
 	} else if socks {
 		tc.Local.SocksProxyEnv = true
 	}
-	tc.Host.RecordRequests = e.Records.requests(tc)
+	tc.Host.RecordRequests = e.Records.serve(tool, args, tc)
 	tc.Host.ExecutableAlternates = e.Network.execAlternates
 	var hostResourceResolution *hostresources.ActionResolution
 	var err error
@@ -255,7 +261,7 @@ func (e *Executor) ReviewProgramCallCapabilities(
 	if err != nil {
 		return ctx, nil, tc, err
 	}
-	e.applySocketPreflight(&tc, socketPreflight)
+	applySocketPreflight(e.Capabilities, &tc, socketPreflight)
 	tc.Local.AuthzRecorder = e.Approvals.authzRecorder
 	directPreflight, err := e.Capabilities.preflightDirectIPCapability(
 		ctx,
@@ -267,7 +273,7 @@ func (e *Executor) ReviewProgramCallCapabilities(
 	if err != nil {
 		return ctx, nil, tc, err
 	}
-	e.applyDirectIPPreflight(&tc, directPreflight, args)
+	applyDirectIPPreflight(e.Capabilities, &tc, directPreflight, args)
 	e.Boundary.applySessionListenGrant(ctx, &tc)
 	e.Boundary.applySessionLoopbackGrant(ctx, &tc)
 	listenPreflight, connectPreflight, err := e.Capabilities.preflightLocalNetworkCapability(ctx, tool, args, tc)
@@ -316,17 +322,22 @@ func (e *Executor) applyPreInvokePolicy(
 	call, _ := ctx.Value(callApprovalsKey{}).(*callApprovals)
 	reachedAction := reachedActionKey(e.Boundary.preInvokePolicyContext(tool, profileID, args, *tc, confReq))
 	if approvals, final := call.covering(*tc, reachedAction); len(approvals) > 0 {
-		fileAccess := slices.Clone(tc.Files.ApprovedFileAccess)
 		for _, approval := range approvals {
-			fileAccess = append(fileAccess, approval.FileAccess...)
-			tc.Files.ApprovedFileAccess = fileAccess
+			tc.Files.ApprovedFileAccess = append(slices.Clone(tc.Files.ApprovedFileAccess), approval.FileAccess...)
+			confReq = e.Boundary.approvedConfineRequest(ctx, *tc, confReq)
 			priorEval := e.Boundary.preInvokePolicyContext(tool, profileID, args, *tc, confReq)
 			tc.RecordCurrentActionReview(args, confReq, proposedActionFromPolicy(priorEval), approval)
 		}
+		tc.Execution.AcceptOwnRevisions(ctx)
 		if final != nil {
 			priorEval := e.Boundary.preInvokePolicyContext(tool, profileID, args, *tc, confReq)
 			recordAuthorizedCheckpoint(ctx, proposedActionFromPolicy(priorEval), final)
 		}
+	}
+	if output := tc.Files.OutputApproval; output != nil && output.ExecutionID == tc.Invocation.ID {
+		confReq = e.Boundary.approvedConfineRequest(ctx, *tc, confReq)
+		priorEval := e.Boundary.preInvokePolicyContext(tool, profileID, args, *tc, confReq)
+		tc.RecordCurrentActionReview(args, confReq, proposedActionFromPolicy(priorEval), output.Shown)
 	}
 	act := &policyAct{tool: tool, profileID: profileID, args: args, tc: tc, confine: confReq, boundaryApprovalSatisfied: boundaryApprovalSatisfied}
 	if err := e.Boundary.judge(ctx, act); err != nil {
@@ -337,13 +348,24 @@ func (e *Executor) applyPreInvokePolicy(
 		return args, nil
 	}
 	decision := act.decision
-	changesFiles := tc.Invocation.Contract.Supports(toolcontract.CapabilityFileChange)
+	changesFiles := tc.Invocation.Contract.ChangesFiles()
 	needsGate := len(tc.Files.PolicyWriteGrants) != 0 || changesFiles && decision.RequiresApproval
 	needsCheckpoint := needsGate || decision.RequiresApproval && !toolcontract.IsClass(tool, toolcontract.ClassProcessControl)
 	if needsGate && e.Approvals.approvalGate == nil || needsCheckpoint && e.Approvals.checkpointMgr == nil {
 		return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, &toolrejection.ToolReject{Code: policycode.SandboxApprovalUnavailable, BeforeEffect: true})
 	}
-	if changesFiles {
+	capture, _ := ctx.Value(preInvokeToolPolicyCaptureKey{}).(*toolPolicyCapture)
+	// A file change is asked when it is prepared, with its content. What the
+	// action reads is opened before that, so such an action asks first.
+	asksToRead := decision.RequiresApproval && decision.Approval != nil && decision.Approval.Decision.ReadsFile()
+	unlisted, state := e.Boundary.asksAboutUnlistedFiles(ctx, tool, args, *tc, decision.Approval)
+	if changesFiles && !asksToRead || unlisted {
+		if capture != nil && decision.RequiresApproval {
+			capture.change = decision.Approval
+		}
+		if state {
+			tc.Files.FolderQuestion = tools.NewFolderQuestion(e.Boundary.folderQuestion(tool, args, *tc, decision.Approval))
+		}
 		if decision.Approval != nil {
 			tc.Files.PreparedFileAccess = append([]pathgrant.Path(nil), decision.Approval.FileAccess...)
 		} else if !boundaryApprovalSatisfied {
@@ -355,36 +377,112 @@ func (e *Executor) applyPreInvokePolicy(
 	if toolcontract.IsClass(tool, toolcontract.ClassProcessControl) {
 		return args, nil
 	}
-	capture, _ := ctx.Value(preInvokeToolPolicyCaptureKey{}).(*toolPolicyCapture)
+	if decision.RequiresApproval {
+		if refusal := unanswerableWrite(tool, args, *tc); refusal != nil {
+			return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, toolrejection.AsToolReject(refusal))
+		}
+	}
 	if capture != nil && decision.RequiresApproval {
 		capture.approval = decision.Approval
 	}
-	recorded := false
-	err := e.Boundary.reviewUntilSettled(ctx, []*policyAct{act}, func(ctx context.Context, _ []*policyAct) error {
+	asked := false
+	err := e.Boundary.reviewUntilSettled(ctx, []*policyAct{act}, func(ctx context.Context, _ []*policyAct) (bool, error) {
 		approval := act.decision.Approval
 		if capture == nil && approval != nil {
 			approval.FurtherStages = call.furtherStages(*tc, act.args, approval)
 		}
-		if call.coversFurther(approval) {
-			return nil
+		// A stage that its own card left open asks again: what the card showed
+		// has changed, and it is no further stage of itself.
+		if !asked && call.coversFurther(approval) {
+			return true, nil
 		}
-		if !recorded {
+		answered := func() {}
+		if approval != nil && len(hitl.ProgramReads(proposedActionFromPolicy(act.eval), approval.Decision)) > 0 {
+			var err error
+			if answered, err = tc.Files.ProgramReads.Ask(ctx); err != nil {
+				return false, err
+			}
+			if tc.Files.AdoptProgramReads("", tc.ReadUse()) {
+				answered()
+				act.confine = e.Boundary.approvedConfineRequest(ctx, *tc, act.confine)
+				return false, nil
+			}
+		}
+		if !asked {
 			recordAuthorityRequirement(ctx, tool, hitl.GrantKey(proposedActionFromPolicy(act.eval)).String(), "")
-			recorded = true
+			asked = true
 		}
-		runArgs, err := e.Approvals.awaitApproval(ctx, tool, act.args, tc, approval, confReq)
+		runArgs, err := e.Approvals.awaitApproval(ctx, tool, act.args, tc, approval, act.confine)
+		answered()
 		if err != nil {
-			return err
+			return false, err
 		}
 		act.args = runArgs
 		call.addReached(reachedAction, approval)
-		call.addStage(approval)
-		return nil
+		return true, nil
 	})
 	if err != nil {
 		return nil, err
 	}
 	return act.args, nil
+}
+
+// asksAboutUnlistedFiles reports a question of path rules alone about an
+// operation that changes a folder, whose files it works out and asks about
+// itself. A card about the folder could not say which of its files change, and
+// one about files the command names could not say what the folder gets. state
+// reports a rule that also covers the repository's own state, which changes even
+// when no file does.
+func (e *Boundary) asksAboutUnlistedFiles(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext, approval *hitl.ApprovalResult) (unlisted, state bool) {
+	op := tc.Invocation.NativeOperation
+	if op == nil || !op.ReviewsEachFile() || !approval.Required() || approval.Decision == nil || approval.Denied ||
+		slices.ContainsFunc(approval.Decision.Gates(), func(reason api.ApprovalGate) bool { return reason != api.GateUserRule }) ||
+		slices.ContainsFunc(approval.MatchedRules, func(match hitl.ApprovalRuleMatch) bool {
+			return match.Category != string(hitl.ApprovalGrantCategoryPath)
+		}) {
+		return false, false
+	}
+	confReq := e.actionConfineRequest(ctx, tc)
+	holds := e.Approvals.approvalGate.ReadHolds(ctx, callAction(tool, args, tc, confReq))
+	changes := changedPaths(tool, args, tc)
+	folders := slices.ContainsFunc(changes, func(change string) bool { return fspath.Revision(change) == fspath.FolderRevision })
+	for _, fact := range approval.Decision.Cited {
+		if fact.Key != gate.FactKeyFilePath {
+			continue
+		}
+		if !slices.ContainsFunc(changes, func(change string) bool { return confine.PathAtOrUnder(fact.Value, change) }) {
+			return false, false
+		}
+		if fspath.Revision(fact.Value) != fspath.FolderRevision {
+			continue
+		}
+		repo, err := gitrepo.Discover(fact.Value)
+		if err != nil {
+			return false, false
+		}
+		// A rule about the state alone is another question than one about files.
+		ruled := func(dir string) string {
+			path := filepath.Join(dir, "HEAD")
+			held, _ := holds.Of(hitl.FoundFile{Path: path, Named: path})
+			return held.Rule
+		}
+		if rule := ruled(repo.GitDir); rule != "" {
+			if rule != ruled(repo.Root) {
+				return false, false
+			}
+			state = true
+		}
+	}
+	return folders, state && folders
+}
+
+// folderQuestion asks what approval says about the folder a call changes.
+func (e *Boundary) folderQuestion(tool string, args map[string]any, tc tools.ToolContext, approval *hitl.ApprovalResult) func(context.Context) error {
+	return func(ctx context.Context) error {
+		action := callAction(tool, args, tc, e.actionConfineRequest(ctx, tc))
+		_, err := e.Approvals.awaitActionApproval(ctx, action, args, tc, approval)
+		return err
+	}
 }
 
 // reachedActionKey is the exact action of a program's stage in its directory.
@@ -415,7 +513,7 @@ type policyAct struct {
 	answered string
 	// renew brings the act to what it would do now and where. It is nil for a tool
 	// call, whose arguments and folders stay the ones it was admitted with.
-	renew func(*policyAct) error
+	renew func(context.Context, *policyAct) error
 
 	eval     platform.PolicyContext
 	decision *platform.PolicyDecision
@@ -435,7 +533,7 @@ func (a *policyAct) refuse(err error) error {
 // person has reviewed counts as answered for the action that the person saw.
 func (b *Boundary) judge(ctx context.Context, act *policyAct) error {
 	if act.renew != nil {
-		if err := act.renew(act); err != nil {
+		if err := act.renew(ctx, act); err != nil {
 			return err
 		}
 	}
@@ -461,18 +559,22 @@ func (b *Boundary) judge(ctx context.Context, act *policyAct) error {
 }
 
 // reviewUntilSettled asks about the judged acts that still need a person, and
-// judges all of them again after the answer, until nothing is open.
-func (b *Boundary) reviewUntilSettled(ctx context.Context, acts []*policyAct, ask func(ctx context.Context, open []*policyAct) error) error {
+// judges all of them again, until nothing is open. ask reports whether the open
+// acts were answered; it returns false where an earlier answer opened files.
+func (b *Boundary) reviewUntilSettled(ctx context.Context, acts []*policyAct, ask func(ctx context.Context, open []*policyAct) (bool, error)) error {
 	for {
 		open := slices.DeleteFunc(slices.Clone(acts), func(act *policyAct) bool { return !act.decision.RequiresApproval })
 		if len(open) == 0 {
 			return nil
 		}
-		if err := ask(ctx, open); err != nil {
+		answered, err := ask(ctx, open)
+		if err != nil {
 			return err
 		}
-		for _, act := range open {
-			b.recordReview(act)
+		if answered {
+			for _, act := range open {
+				b.recordReview(ctx, act)
+			}
 		}
 		for _, act := range acts {
 			if err := b.judge(ctx, act); err != nil {
@@ -484,7 +586,7 @@ func (b *Boundary) reviewUntilSettled(ctx context.Context, acts []*policyAct, as
 
 // recordReview keeps what the person has just approved with the act, whose
 // folders are still the ones that the person saw.
-func (b *Boundary) recordReview(act *policyAct) {
+func (b *Boundary) recordReview(ctx context.Context, act *policyAct) {
 	reviewed := act.decision.Approval
 	if reviewed == nil {
 		action := hitl.ActionKeyForCurrentReview(proposedActionFromPolicy(b.preInvokePolicyContext(act.tool, act.profileID, act.args, *act.tc, act.confine)))
@@ -493,6 +595,10 @@ func (b *Boundary) recordReview(act *policyAct) {
 	}
 	act.tc.Files.ApprovedFileAccess = append(slices.Clone(act.tc.Files.ApprovedFileAccess), reviewed.FileAccess...)
 	b.readPathGrants(act.tc)
+	// A record write has no boundary of its own.
+	if act.renew == nil {
+		act.confine = b.approvedConfineRequest(ctx, *act.tc, act.confine)
+	}
 	b.recordApproval(act, reviewed)
 }
 
@@ -500,6 +606,35 @@ func (b *Boundary) recordReview(act *policyAct) {
 func (b *Boundary) recordApproval(act *policyAct, approval *hitl.ApprovalResult) {
 	eval := b.preInvokePolicyContext(act.tool, act.profileID, act.args, *act.tc, act.confine)
 	act.tc.RecordCurrentActionReview(act.args, act.confine, proposedActionFromPolicy(eval), approval)
+}
+
+// unanswerableWrite is the refusal that waits for one of the call's writes
+// whatever a person answers, so no card offers that write. Git's own operations
+// may change repository metadata.
+func unanswerableWrite(tool string, args map[string]any, tc tools.ToolContext) error {
+	native := tc.Invocation.NativeOperation
+	if native == nil || native.Definition().ReadOnlyFacts().Contract.Owner == toolcontract.OwnerGit {
+		return nil
+	}
+	for _, target := range nativePathTargetsFromArgs(tool, args, native) {
+		if !target.Write {
+			continue
+		}
+		if refusal := projectpaths.WriteRefusal(tc, target.Path); refusal != nil {
+			return refusal
+		}
+	}
+	return nil
+}
+
+// approvedConfineRequest is the boundary the action runs under once an approval
+// opened its files, so the approval's receipt still matches at the launch and at
+// the write. An execution permit already fixed its own boundary.
+func (e *Boundary) approvedConfineRequest(ctx context.Context, tc tools.ToolContext, reviewed confine.Request) confine.Request {
+	if tc.HasExecutionApproval() {
+		return reviewed
+	}
+	return e.actionConfineRequest(ctx, tc)
 }
 
 func (b *Boundary) preflightFileAccess(ctx context.Context, tool string, args map[string]any, tc *tools.ToolContext) error {
@@ -513,7 +648,7 @@ func (b *Boundary) preflightFileAccess(ctx context.Context, tool string, args ma
 }
 
 // applySocketPreflight carries the socket preflight's authority into the call.
-func (e *Executor) applySocketPreflight(tc *tools.ToolContext, preflight *socketCapabilityPreflightResult) {
+func applySocketPreflight(caps *Capabilities, tc *tools.ToolContext, preflight *socketCapabilityPreflightResult) {
 	if preflight == nil {
 		return
 	}
@@ -521,13 +656,13 @@ func (e *Executor) applySocketPreflight(tc *tools.ToolContext, preflight *socket
 	tc.Socket.DurableSocketGrants = append([]confine.SocketGrant(nil), preflight.DurableSocketGrants...)
 	tc.Socket.AuthorizedSocketDigests = append([]string(nil), preflight.AuthorizedSocketDigests...)
 	tc.Socket.SocketActionDigest = preflight.ActionDigest
-	tc.Socket.SocketCapabilityRuntime = e.Capabilities.socketRuntime
+	tc.Socket.SocketCapabilityRuntime = caps.socketRuntime
 	tc.Socket.SocketAuthorizationSource = preflight.AuthorizationSource
 	tc.Socket.SocketScopes = maps.Clone(preflight.SocketScopes)
 }
 
 // applyDirectIPPreflight carries the direct-network preflight into the call.
-func (e *Executor) applyDirectIPPreflight(tc *tools.ToolContext, preflight *directIPCapabilityPreflightResult, args map[string]any) {
+func applyDirectIPPreflight(caps *Capabilities, tc *tools.ToolContext, preflight *directIPCapabilityPreflightResult, args map[string]any) {
 	if preflight == nil {
 		return
 	}
@@ -537,8 +672,8 @@ func (e *Executor) applyDirectIPPreflight(tc *tools.ToolContext, preflight *dire
 	tc.Direct.DirectIPRequestDigest = preflight.RequestDigest
 	tc.Direct.DirectIPConfineDigest = preflight.ConfineDigest
 	tc.Direct.DirectIPAuthorized = preflight.Authorized
-	tc.Direct.DirectIPCapabilityRuntime = e.Capabilities.directIPRuntime
-	tc.Direct.DirectIPLifecycle = e.Capabilities.directIPLifecycle
+	tc.Direct.DirectIPCapabilityRuntime = caps.directIPRuntime
+	tc.Direct.DirectIPLifecycle = caps.directIPLifecycle
 	tc.Direct.DirectIPBackground = capabilityrequest.BoolArg(args, "background")
 }
 

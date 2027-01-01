@@ -4,30 +4,17 @@ description: >
   bounded readiness probes. No external programs, network content fetch, MCP,
   or spawn/delegate. Used by inline edit and the seven selection verbs.
 command_effects: [read_only, mutation]
-command_tokens: [session-owned-process-control]
+command_tokens: [session-owned-process-control, await-host-condition, loopback-probe, register-subscription]
 record_write_operations:
   - shared_findings.insert
 tools:
   command: sticky
   python: sticky
-  command_output: sticky
-  recall: sticky
   restore_version: sticky
-  scan_query: sticky
-  scan_list: sticky
-  record_finding: sticky
-  pack_board: sticky
-  read_findings: sticky
-  read_review: sticky
-  wait: sticky
   skills_read: sticky
   secret_generate: sticky
   secret_list: sticky
   secret_revoke: sticky
-  watch: sticky
-  watch_control: true
-wait_conditions: [process_done, watch_match, http_ready, port_ready]
-watch_conditions: [process_done, process_output, http_ready, port_ready, file_change, git_ref, timer]
 deny_tools:
   - web_search
   - fetch_url
@@ -43,8 +30,6 @@ deny_tools:
   - render_view
   - capture_page
   - measure_page
-  - plan_from_blueprint
-  - state_*
   - git_commit
   - git_restore
   - git_checkout

@@ -79,7 +79,8 @@ type OutstandingOptions struct {
 	ExcludeRoundOpenings bool
 }
 
-// ListOutstanding lists outstanding messages addressed to the actor's side
+// ListOutstanding lists the outstanding messages that the host delivers to the
+// actor's side, a coordinator's notes to a worker not among them,
 // within a count cap and a hard framed byte bound. A message is outstanding
 // when it is addressed to the recipient, has no read row for the actor's
 // session. Read the running round's stop border (message_seq) and messages
@@ -98,7 +99,10 @@ func (m *Messages) ListOutstanding(ctx context.Context, actor Actor, workerID st
 	if err != nil {
 		return OutstandingPage{}, err
 	}
-	recipient := sd.recipient()
+	recipient, kind := sd.recipient(), MessageNote
+	if recipient == RoleWorker {
+		kind = MessageInstruction
+	}
 	framedName := ""
 	if sd == sideCoordinator {
 		framedName = w.Name
@@ -124,7 +128,24 @@ func (m *Messages) ListOutstanding(ctx context.Context, actor Actor, workerID st
 			maxSeq = sql.NullInt64{Int64: stop.MessageSeq, Valid: true}
 		}
 	}
-	return listOutstandingWithQueries(ctx, q, w.ID, recipient, framedName, actor.SessionID, 0, maxSeq, round, excludeOpenings, opts.Limit, opts.MaxBytes)
+	return listOutstandingWithQueries(ctx, q, w.ID, recipient, kind, framedName, actor.SessionID, 0, maxSeq, round, excludeOpenings, opts.Limit, opts.MaxBytes)
+}
+
+// UnreadNotes counts the coordinator's notes that the worker of the actor's
+// session has yet to read. A stopped round does not see what came after its stop.
+func (m *Messages) UnreadNotes(ctx context.Context, actor Actor, workerID string) (int, error) {
+	if err := actor.check(); err != nil {
+		return 0, err
+	}
+	w, sd, err := loadWorker(ctx, m.q, actor, workerID)
+	if err != nil {
+		return 0, err
+	}
+	if sd != sideWorker {
+		return 0, ErrNotRecipient
+	}
+	n, err := m.q.CountUnreadWorkerNotes(ctx, db.CountUnreadWorkerNotesParams{WorkerID: w.ID, ReaderSessionID: actor.SessionID})
+	return int(n), err
 }
 
 // ListOutstandingWorkerInstructionsTx lists a worker's outstanding coordinator
@@ -146,7 +167,7 @@ func (m *Messages) ListOutstandingWorkerInstructionsAfterTx(ctx context.Context,
 	if err != nil {
 		return OutstandingPage{}, err
 	}
-	return listOutstandingWithQueries(ctx, q, w.ID, RoleWorker, "", w.ChildSessionID.String, afterSeq, sql.NullInt64{}, sql.NullInt64{}, false, limit, maxBytes)
+	return listOutstandingWithQueries(ctx, q, w.ID, RoleWorker, MessageInstruction, "", w.ChildSessionID.String, afterSeq, sql.NullInt64{}, sql.NullInt64{}, false, limit, maxBytes)
 }
 
 func listOutstandingWithQueries(
@@ -154,6 +175,7 @@ func listOutstandingWithQueries(
 	q *db.Queries,
 	workerID string,
 	recipient Role,
+	kind MessageKind,
 	framedName string,
 	readerSessionID string,
 	afterSeq int64,
@@ -173,6 +195,7 @@ func listOutstandingWithQueries(
 	rows, err := q.ListOutstandingWorkerMessages(ctx, db.ListOutstandingWorkerMessagesParams{
 		WorkerID:        workerID,
 		RecipientRole:   string(recipient),
+		Kind:            nullString(string(kind)),
 		AfterSeq:        afterSeq,
 		MaxSeq:          maxSeq,
 		RoundOrdinal:    round,
@@ -352,7 +375,8 @@ func (o *outcomeWriter) block(ctx context.Context, item MessageRef) error {
 
 // NotRead keeps the messages addressed to the actor's side that hold no read of
 // the actor's session. A blocked message stays, because a later read supersedes
-// its block; messages of workers the actor cannot see are dropped.
+// its block; messages of workers the actor cannot see are dropped. So are
+// instructions, which a worker reads only where the host presents them.
 func (m *Messages) NotRead(ctx context.Context, actor Actor, refs []MessageRef) ([]MessageRef, error) {
 	if err := actor.check(); err != nil {
 		return nil, err
@@ -376,7 +400,14 @@ func (m *Messages) NotRead(ctx context.Context, actor Actor, refs []MessageRef) 
 			sides[item.WorkerID] = sd
 		}
 		state, known := states[item.WorkerID][item.Seq]
-		if known && state.Recipient == sides[item.WorkerID].recipient() && state.Read != api.WorkerMessageReadStateRead {
+		if !known || state.Recipient != sides[item.WorkerID].recipient() || state.Read == api.WorkerMessageReadStateRead {
+			continue
+		}
+		msg, err := m.q.GetWorkerMessageBySeq(ctx, db.GetWorkerMessageBySeqParams{WorkerID: strings.TrimSpace(item.WorkerID), Seq: item.Seq})
+		if err != nil {
+			return nil, err
+		}
+		if MessageKind(msg.Kind) == MessageNote {
 			out = append(out, item)
 		}
 	}

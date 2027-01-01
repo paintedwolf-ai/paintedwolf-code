@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/observability"
@@ -27,9 +28,9 @@ func (m *Checkpoints) SetCheckpointExpiry(fn func() time.Duration) {
 
 // RestorePending restores pending checkpoints with their original expiry deadlines.
 func (m *Checkpoints) RestorePending(ctx context.Context) error {
-	rows, err := m.Store.ListPending(ctx)
-	if err != nil {
-		return err
+	rows, unread := m.Store.ListPending(ctx)
+	if _, fault := bootrecovery.SplitItems(unread); fault != nil {
+		return unread
 	}
 	checkpoints := bootrecovery.Items{Kind: "checkpoint"}
 	lostByID := make(map[string]bool, len(rows))
@@ -48,10 +49,10 @@ func (m *Checkpoints) RestorePending(ctx context.Context) error {
 			continue
 		}
 		if err := checkpoints.Settle(ctx, row.ID, func(ctx context.Context) error { return m.restorePendingCheckpoint(ctx, row, lost, now) }); err != nil {
-			return errors.Join(checkpoints.Err(), err)
+			return errors.Join(unread, checkpoints.Err(), err)
 		}
 	}
-	return checkpoints.Err()
+	return errors.Join(unread, checkpoints.Err())
 }
 
 func (m *Checkpoints) restorePendingCheckpoint(ctx context.Context, row StoredCheckpoint, lost bool, now time.Time) error {
@@ -242,6 +243,9 @@ func (m *Checkpoints) RequestCheckpoint(ctx context.Context, req CheckpointReque
 			row.Title = contentApplyTitle(plan)
 		}
 		row.Payload["content_apply_plan"] = stored
+		if req.ContentApply.Workflow != "" {
+			row.Payload[contentApplyWorkflowKey] = req.ContentApply.Workflow
+		}
 	default:
 		return nil, fmt.Errorf("unsupported checkpoint kind %q", req.Kind)
 	}

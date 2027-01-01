@@ -69,6 +69,8 @@ type ToolResultFacts struct {
 	// could not be read. RecordOutcomeUnknownRelations names the relations known.
 	RecordOutcomesUnknown         bool
 	RecordOutcomeUnknownRelations []recordrelations.Name
+	// RowWrites are the writes in record relations that this call settled.
+	RowWrites []RowWrites
 	// RowSecrets are the columns of rows that this call wrote in which the host
 	// replaced a secret value.
 	RowSecrets rowsecrets.Found
@@ -405,6 +407,7 @@ func (f ToolResultFacts) Merge(other ToolResultFacts) ToolResultFacts {
 	next = next.WithLeftOut(other.LeftOut...)
 	next.LeftOutMore = next.LeftOutMore || other.LeftOutMore
 	next = next.WithRowSecrets(other.RowSecrets)
+	next = next.WithRowWrites(other.RowWrites...)
 	next = next.WithRecordOutcomeNotices(other.RecordOutcomeNotices...)
 	if other.RecordOutcomesUnknown {
 		next = next.WithRecordOutcomesUnknown(other.RecordOutcomeUnknownRelations...)

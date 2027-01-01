@@ -24,9 +24,9 @@ func TestFloorTransitionPreservesRequestedAndExpiresFloorOnly(t *testing.T) {
 	t.Parallel()
 	l := NewLedger()
 
-	investigateFloor := []string{"ask_user", "command", "python", "recall", "request_tools", "update_progress"}
-	investigateLoadable := []string{"answer_decision", "instruct_worker", "secret_generate", "task", "wait", "web_search", "worker_cancel", "worker_history"}
-	allAuthorized := append(append([]string(nil), investigateFloor...), append(investigateLoadable, "promote_overlay", "preview_overlay", "reject_overlay", "shelve_overlay")...)
+	investigateFloor := []string{"command", "python", "recall", "request_tools", "update_progress"}
+	investigateLoadable := []string{"instruct_worker", "secret_generate", "task", "web_search", "worker_cancel", "worker_history"}
+	allAuthorized := append(append([]string(nil), investigateFloor...), append(investigateLoadable, "terminal_open", "restore_version")...)
 
 	// Receipt 5 equivalent: open investigate, predict secret_generate, request worker + web_search.
 	l.BeginTurn("s1", TurnOpening{
@@ -36,19 +36,19 @@ func TestFloorTransitionPreservesRequestedAndExpiresFloorOnly(t *testing.T) {
 		Authorized:       allAuthorized,
 		Boundary:         Boundary{Cache: CacheCold, Reason: ColdFirstTurn},
 	}, predict("secret_generate"))
-	l.Activate("s1", []string{"task", "instruct_worker", "worker_history", "wait", "worker_cancel", "answer_decision"}, "delegate and manage workers")
+	l.Activate("s1", []string{"task", "instruct_worker", "worker_history", "worker_cancel"}, "delegate and manage workers")
 	l.Activate("s1", []string{"web_search"}, "look up API docs")
 
-	wantStanding := "answer_decision,instruct_worker,secret_generate,task,wait,web_search,worker_cancel,worker_history"
+	wantStanding := "instruct_worker,secret_generate,task,web_search,worker_cancel,worker_history"
 	if got := standingNames(l, "s1"); got != wantStanding {
 		t.Fatalf("investigate standing = %s, want %s", got, wantStanding)
 	}
-	if got := sortedActive(l, "s1"); !slices.Equal(got, []string{"answer_decision", "instruct_worker", "secret_generate", "task", "wait", "web_search", "worker_cancel", "worker_history"}) {
+	if got := sortedActive(l, "s1"); !slices.Equal(got, []string{"instruct_worker", "secret_generate", "task", "web_search", "worker_cancel", "worker_history"}) {
 		t.Fatalf("investigate active = %v", got)
 	}
 
-	// Receipt 13 equivalent: move to implement_overlay_promote with worker + overlay tools on floor.
-	promoteFloor := []string{"answer_decision", "ask_user", "command", "instruct_worker", "preview_overlay", "promote_overlay", "python", "recall", "reject_overlay", "request_tools", "shelve_overlay", "task", "update_progress", "wait", "worker_cancel", "worker_history"}
+	// Receipt 13 equivalent: move to implement_overlay_promote with further tools on its floor.
+	promoteFloor := []string{"command", "instruct_worker", "python", "recall", "request_tools", "restore_version", "task", "terminal_open", "update_progress", "worker_cancel", "worker_history"}
 	promoteLoadable := []string{"secret_generate", "web_search"}
 	promoteSurface := Surface{Immediate: promoteFloor, Loadable: promoteLoadable, Authorized: allAuthorized}
 
@@ -87,12 +87,12 @@ func TestFloorTransitionPreservesRequestedAndExpiresFloorOnly(t *testing.T) {
 	if got := standingNames(restarted, "s1"); got != wantStanding {
 		t.Fatalf("return standing = %s, want %s", got, wantStanding)
 	}
-	wantRestoredActive := []string{"answer_decision", "instruct_worker", "secret_generate", "task", "wait", "web_search", "worker_cancel", "worker_history"}
+	wantRestoredActive := []string{"instruct_worker", "secret_generate", "task", "web_search", "worker_cancel", "worker_history"}
 	if got := sortedActive(restarted, "s1"); !slices.Equal(got, wantRestoredActive) {
 		t.Fatalf("return active = %v, want %v", got, wantRestoredActive)
 	}
-	// Floor-only tools from promote (promote_overlay) must NOT leak into standing or active.
-	for _, floorOnly := range []string{"promote_overlay", "preview_overlay", "reject_overlay", "shelve_overlay"} {
+	// Floor-only tools from promote (restore_version) must NOT leak into standing or active.
+	for _, floorOnly := range []string{"restore_version", "terminal_open"} {
 		if restarted.Active("s1")[floorOnly] {
 			t.Fatalf("floor-only tool %s leaked into active after leaving promote", floorOnly)
 		}
@@ -107,9 +107,9 @@ func TestFloorTransitionPreservesRequestedAndExpiresFloorOnly(t *testing.T) {
 func TestClosedParkAndRestrictedSurfacesPreserveRequestedWithoutMakingAbsentCallable(t *testing.T) {
 	t.Parallel()
 	l := NewLedger()
-	investigateFloor := []string{"ask_user", "command", "recall", "request_tools"}
+	investigateFloor := []string{"command", "recall", "request_tools"}
 	investigateLoadable := []string{"instruct_worker", "web_search", "worker_history"}
-	authorized := []string{"ask_user", "command", "instruct_worker", "recall", "request_tools", "web_search", "worker_history"}
+	authorized := []string{"command", "instruct_worker", "recall", "request_tools", "web_search", "worker_history"}
 
 	l.BeginTurn("s1", TurnOpening{
 		OpeningMessageID: "u1",
@@ -122,7 +122,7 @@ func TestClosedParkAndRestrictedSurfacesPreserveRequestedWithoutMakingAbsentCall
 	l.Activate("s1", []string{"web_search"}, "check docs")
 
 	// Closed park surface: no discovery, empty loadable, instruct_worker immediate, web_search temporarily absent.
-	parkFloor := []string{"ask_user", "command", "instruct_worker", "recall", "worker_history"}
+	parkFloor := []string{"command", "instruct_worker", "recall", "worker_history"}
 	l.ReconcileCatalog("s1", "u1", Surface{Immediate: parkFloor, Loadable: nil, Authorized: authorized}, "")
 	if got := standingNames(l, "s1"); got != "instruct_worker,web_search,worker_history" {
 		t.Fatalf("park standing = %s", got)
@@ -132,7 +132,7 @@ func TestClosedParkAndRestrictedSurfacesPreserveRequestedWithoutMakingAbsentCall
 	}
 
 	// Restricted phase (plan_stub): both tools are absent from surface yet remain authorized.
-	stubFloor := []string{"ask_user", "command", "recall"}
+	stubFloor := []string{"command", "recall"}
 	l.ReconcileCatalog("s1", "u1", Surface{Immediate: stubFloor, Loadable: nil, Authorized: authorized}, "")
 	if got := standingNames(l, "s1"); got != "instruct_worker,web_search,worker_history" {
 		t.Fatalf("restricted phase standing = %s", got)

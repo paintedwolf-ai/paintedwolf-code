@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/blobstore"
 	"github.com/lycaon/lycaon/internal/bytebound"
 	"github.com/lycaon/lycaon/internal/captureprojection"
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
@@ -38,7 +39,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
-	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
@@ -239,6 +239,103 @@ func TestOutputPastTheScreeningLimitShowsItsScreenedBeginning(t *testing.T) {
 	}
 }
 
+// A write that is refused ends the stream inside whatever the program was
+// writing. What was captured of a secret by then is withheld, shown and saved.
+func TestOutputCutInsideASecretKeepsNoPieceOfIt(t *testing.T) {
+	const managed, before = "orchard value 7731", "first line\nlast line before it: "
+	shaped := "ghp_" + "x7Kq2mB9vT4nW8sD1fG6hJ3kL5pZ0rY2cQ8e"
+	for _, cut := range []string{"size", "room", "stop"} {
+		for name, secret := range map[string]string{"managed": managed, "shaped": shaped} {
+			t.Run(cut+"/"+name, func(t *testing.T) {
+				const programID = "00000000-0000-0000-0000-000000000016"
+				f := newChangedFilesFixture(t, "sess-cut", programID, 16384)
+				f.rt.Provenance = noopProgramProvenance{}
+				matcher, err := secretmatch.BuildMatcher()
+				testutil.FailErr(t, "build matcher", err)
+				matcher.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {
+					return []secretmatch.HarvestedValue{{Secret: managed, RuleID: secretmatch.ManagedRuleID, NonDisclosable: true}}
+				})
+				f.rt.Projector = captureprojection.New(matcher, nil)
+				half := len(secret) - 4
+				limit := int64(16 << 20)
+				if cut == "size" {
+					limit = int64(len(before) + half)
+				}
+				account := &outputSpillAccount{}
+				ctx, stop := context.WithCancel(t.Context())
+				defer stop()
+				stdout := newProgramStream(ctx, limit, account, nil)
+				defer func() { _ = stdout.Close() }()
+				stderr := newProgramStream(ctx, limit, account, nil)
+				defer func() { _ = stderr.Close() }()
+				_, err = stdout.Write([]byte(before + secret[:half]))
+				testutil.FailErr(t, "write the first half", err)
+				switch cut {
+				case "room":
+					account.full = true
+				case "stop":
+					stop()
+				}
+				if _, err := stdout.Write([]byte(secret[half:] + strings.Repeat("\nmore", 1<<20))); err == nil {
+					t.Fatal("the second write was not refused")
+				}
+
+				out, _, err := f.rt.outcome(t.Context(), f.run, f.outputs, toolcontract.ProducerResult{Status: 1}, stdout, stderr, f.scope, receiptFacts{checks: &programChecks{}})
+				testutil.FailErr(t, "outcome", err)
+				shown := out.Stdout
+				if len(out.Outputs) == 0 || out.Outputs[0].Complete {
+					t.Fatalf("windows = %+v, want an incomplete stdout", out.Outputs)
+				}
+				if path := out.Outputs[0].OutputPath; path != "" {
+					saved, err := os.ReadFile(filepath.Join(f.run.tc.Host.SessionOutputDir, programID+".stdout"))
+					testutil.FailErr(t, "read saved output", err)
+					shown += string(saved)
+				}
+				if !strings.HasPrefix(out.Stdout, "first line\n") {
+					t.Fatalf("the output before the secret is missing: %q", out.Stdout)
+				}
+				exposure.Absent(t, shown, secret[:6])
+			})
+		}
+	}
+}
+
+// The copy kept of a failed child holds its first bytes, which can end inside a
+// secret too.
+func TestChildOutputCutInsideASecretKeepsNoPieceOfIt(t *testing.T) {
+	const secret, execution, programID = "orchard value 7731", "00000000-0000-0000-0000-0000000000fe", "00000000-0000-0000-0000-000000000017"
+	f := newChangedFilesFixture(t, "sess-child-cut", programID, 16384)
+	matcher := &secretmatch.Matcher{}
+	matcher.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {
+		return []secretmatch.HarvestedValue{{Secret: secret, RuleID: secretmatch.ManagedRuleID, NonDisclosable: true}}
+	})
+	f.rt.Projector = captureprojection.New(matcher, nil)
+	// Keeping a failed child's output takes more than the fixture's allowance.
+	limits, err := toolcontract.CatalogProgramMemoryLimits()
+	testutil.FailErr(t, "read the program's memory limits", err)
+	f.run.memory, err = toolcontract.NewProgramMemory(limits)
+	testutil.FailErr(t, "create the program's memory", err)
+	testutil.FailErr(t, "bind capture", f.rt.bindProgramCapture(t.Context(), f.run))
+	request := commandprogram.OperationRequest{Invocation: f.startChild(t, execution)}
+	streams, finish, err := f.run.childOutputs(t.Context(), request, commandprogram.Streams{})
+	testutil.FailErr(t, "admit child capture", err)
+	const line = "sixteen letters\n"
+	_, err = io.WriteString(streams.Output, strings.Repeat(line, childOutputBytes/len(line)-1)+"ends: "+secret+"\n")
+	testutil.FailErr(t, "write child output", err)
+	testutil.FailErr(t, "finish capture", finish(t.Context(), toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerCompleted, Complete: true}, nil))
+
+	outputs, err := f.rt.sessionOutputs(t.Context(), f.session, f.folders.Output)
+	testutil.FailErr(t, "session outputs", err)
+	read, err := outputs.Open(t.Context(), f.session, programID, invocation.ExecutionOutputReference(execution, "stdout"))
+	testutil.FailErr(t, "open the kept output", err)
+	kept, err := io.ReadAll(read.Reader)
+	testutil.FailErr(t, "read the kept output", errors.Join(err, read.Reader.Close()))
+	if !strings.HasPrefix(string(kept), line) {
+		t.Fatalf("kept %d bytes, want the lines before the secret", len(kept))
+	}
+	exposure.Absent(t, string(kept), secret[:6])
+}
+
 func TestFitChangedFilesExactBoundaryAndEscapedBytes(t *testing.T) {
 	base := ProgramOutcome{
 		ProgramID:        "prog-budget",
@@ -357,12 +454,6 @@ func TestSnapshotChangedFilesUsesCanonicalDisplayAndDeduplicatesInOrder(t *testi
 func recordedChangedFiles(tc tools.ToolContext) changedFiles {
 	paths, omitted, incomplete := snapshotChangedFiles(tc)
 	return changedFiles{paths: paths, total: len(paths) + omitted, incomplete: incomplete}
-}
-
-// watchBound is the widest handoff the watch store can register for handle.
-func watchBound(handle string) DerivedCommandHandoff {
-	h := watch.DerivedCommandHandoffBound(handle, 0)
-	return DerivedCommandHandoff{Handle: h.Handle, WatchHandle: h.WatchHandle, WaitCondition: h.WaitCondition, OutputCursor: h.OutputCursor}
 }
 
 // deliverChangedFiles fits files onto base with no inline streams and states
@@ -606,6 +697,7 @@ type changedFilesFixture struct {
 	outputs *invocation.ProgramOutputRetention
 	run     *programRun
 	out     *tools.ToolInvocationOut
+	parent  string
 	appDir  string
 	folders scratch.Directories
 	session string
@@ -667,10 +759,33 @@ func newChangedFilesFixture(t *testing.T, session, programID string, contextWind
 	testutil.FailErr(t, "load command catalog", err)
 
 	return &changedFilesFixture{
-		rt: rt, outputs: outputs, out: out, appDir: appDir, folders: folders, session: session,
+		rt: rt, outputs: outputs, out: out, parent: parent.ID, appDir: appDir, folders: folders, session: session,
 		run:   &programRun{tc: tc, root: toolcontract.OperationInvocation{Identity: toolcontract.ExecutionIdentity{ProgramID: programID}}, memory: memory, catalog: catalog},
 		scope: captureprojection.Scope{SessionID: session},
 	}
+}
+
+// startChild records an execution of the fixture's program, as its output needs one.
+func (f *changedFilesFixture) startChild(t *testing.T, execution string) toolcontract.OperationInvocation {
+	t.Helper()
+	contract, _ := toolcontract.Lookup("grep")
+	definition, err := toolcontract.ToolOperation("grep", json.RawMessage(`{"type":"object"}`), contract)
+	testutil.FailErr(t, "freeze the child's definition", err)
+	invoked := toolcontract.OperationInvocation{
+		Kind: toolcontract.ProgramChildInvocation,
+		Identity: toolcontract.ExecutionIdentity{
+			ProgramID: f.run.root.Identity.ProgramID, NodeID: "node-1", ExecutionID: execution, ParentExecutionID: "00000000-0000-0000-0000-0000000000ff",
+		},
+		ActorID: "fixture-person", SessionID: f.session, Scope: toolcontract.OperationScope{Kind: toolcontract.SessionOperationScope},
+		SourceUnitID: "submitted", Span: toolcontract.SourceSpan{StartByte: 0, EndByte: 5, Line: 1, Column: 1}, CatalogDigest: toolcontract.LanguageCatalogDigest(),
+	}
+	inputs, release, err := toolcontract.NewReviewedOperationInputs(t.Context(), f.run.memory, map[string]any{"path": "input"})
+	testutil.FailErr(t, "freeze the child's inputs", err)
+	defer release()
+	testutil.FailErr(t, "prepare the child", f.rt.Recorder.PrepareChild(t.Context(), toolcontract.ProgramChildStart{
+		ParentReceiptID: f.parent, Invocation: invoked, Definition: definition, ArgumentsReference: "output:arguments", ExpandedInputs: inputs, Canonical: "grep input",
+	}))
+	return invoked
 }
 
 func (f *changedFilesFixture) record(t *testing.T, rel string) {
@@ -909,7 +1024,7 @@ func TestDeliveredProgramReceiptFitsTheOutputBudget(t *testing.T) {
 				facts.unlisted = []string{UnlistedExternalProcessWrites}
 				for n := range 6 {
 					handle := fmt.Sprintf("job-%02d", n)
-					facts.backgroundJobs = append(facts.backgroundJobs, backgroundJob(handle, watchBound(handle)))
+					facts.backgroundJobs = append(facts.backgroundJobs, ProgramBackgroundJob{Handle: handle})
 				}
 			}
 			stdout := newProgramStream(ctx, 64<<10, &outputSpillAccount{}, nil)

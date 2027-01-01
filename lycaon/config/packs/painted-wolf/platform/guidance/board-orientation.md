@@ -15,5 +15,5 @@
 {% endif %}{% endif %}{% for line in lines %}{{ line.text }}
 {% endfor %}{% if reserved_paths_unread %}{% include "partials/reserved-paths-unread.md" %}
 {% endif %}{% if scan_coverage_query %}Scan limitations: inspect with `{{ scan_coverage_query }}`
-{% endif %}{% if workers_omitted > 0 %}Workers omitted: {{ workers_omitted }} older workers{% if profile_has_pack_board %} — call `pack_board` for full pages{% elif profile_can_request.pack_board %} — load the board tool via `request_tools(need="pack_board")` for full pages{% endif %}.
+{% endif %}{% if workers_omitted > 0 %}Workers omitted: {{ workers_omitted }} older workers{% if can_read.workers %}; `workers` in the session records lists them all{% endif %}.
 {% endif %}

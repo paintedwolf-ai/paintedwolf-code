@@ -32,6 +32,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/providers/anthropic"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -839,8 +840,8 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, cell hostCell) HostWo
 				} else if isImpl && n == readTurns {
 					writeResp(w, raw, fmt.Sprintf("msg_h48_%d", stepIdx), res, []openAIToolCallSpec{{
 						ID:   fmt.Sprintf("call_h48_progress_%03d", n),
-						Name: "update_progress",
-						Args: map[string]any{"update": []any{map[string]any{"id": "p1", "state": "done"}}},
+						Name: "command",
+						Args: wiring.RowsCommand(wiring.PlanItemDone),
 					}}, "")
 				} else {
 					writeResp(w, raw, fmt.Sprintf("msg_h48_%d", stepIdx), res, []openAIToolCallSpec{{
@@ -1037,14 +1038,12 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, cell hostCell) HostWo
 		return inv
 
 	case "worker_fanout":
-		// 5 coordinator sends in genuine Agent+Build (production deferred-tool
-		// implement_investigate surface via WithDecider):
-		// (1) request_tools("task") to load task, (2) fan out 3 parallel
-		// repo-researcher workers, (3) wait(all_workers_idle) on implement_park
-		// to park before workers finish, (4) legitimate post-worker wake calling
-		// update_progress(p1=done, acknowledge_results=[...]) for all 3 durable
-		// worker results, (5) final completion closeout.
-		const expectedCoordSends = 5
+		// 4 coordinator sends in genuine Agent+Build (production
+		// implement_investigate surface via WithDecider): (1) start 3 parallel
+		// repo-researcher workers, (2) wait for them on implement_park before
+		// they finish, (3) legitimate post-worker wake that closes the plan item
+		// and acknowledges the 3 durable results, (4) final completion closeout.
+		const expectedCoordSends = 4
 		const expectedWorkerSends = 6
 		const expectedSendsPerJob = 2
 		inv.DeclaredPhysicalSends = expectedCoordSends + expectedWorkerSends + 1
@@ -1152,43 +1151,40 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, cell hostCell) HostWo
 			case modelcall.ProducerCoordinator:
 				switch n {
 				case 1:
-					writeResp(w, raw, fmt.Sprintf("msg_wf_%d", stepIdx), res, []openAIToolCallSpec{
-						{ID: "call_wf_load_task", Name: "request_tools", Args: map[string]any{"need": "task"}},
-					}, "")
-				case 2:
 					taskA := wiring.TaskToolArgs(orchestration.ProfileRepoResearcher, "Inspect worker_a.go and report WorkerAnchorA.")
 					taskA["name"] = "worker-a"
 					taskB := wiring.TaskToolArgs(orchestration.ProfileRepoResearcher, "Inspect worker_b.go and report WorkerAnchorB.")
 					taskB["name"] = "worker-b"
 					taskC := wiring.TaskToolArgs(orchestration.ProfileRepoResearcher, "Inspect worker_c.go and report WorkerAnchorC.")
 					taskC["name"] = "worker-c"
+					start := func(id string, columns map[string]any) openAIToolCallSpec {
+						call := wiring.WorkerStart(id, columns)
+						return openAIToolCallSpec{ID: call.ID, Name: call.Name, Args: call.Args}
+					}
 					writeResp(w, raw, fmt.Sprintf("msg_wf_%d", stepIdx), res, []openAIToolCallSpec{
-						{ID: "call_wf_a", Name: "task", Args: taskA},
-						{ID: "call_wf_b", Name: "task", Args: taskB},
-						{ID: "call_wf_c", Name: "task", Args: taskC},
+						start("call_wf_a", taskA),
+						start("call_wf_b", taskB),
+						start("call_wf_c", taskC),
 					}, "")
-				case 3:
+				case 2:
 					writeResp(w, raw, fmt.Sprintf("msg_wf_%d", stepIdx), res, []openAIToolCallSpec{
 						{
 							ID:   "call_wf_wait_workers",
-							Name: "wait",
-							Args: map[string]any{
-								"conditions": []any{map[string]any{"kind": "all_workers_idle"}},
-								"timeout_ms": 1800000,
-							},
+							Name: "command",
+							Args: wiring.WaitForWorkers(),
 						},
 					}, "")
-				case 4:
+				case 3:
 					mu.Lock()
 					hCur := harnessRef
 					sCur := parentSessID
 					mu.Unlock()
-					var ackHandles []any
+					var ackHandles []string
 					var missingWire []string
 					if hCur != nil && sCur != "" {
-						unaccounted := hCur.Sessions.Manager.Coordinator.ProgressClosure.UnaccountedResults(sCur)
+						unaccounted := progresstest.Unaccounted(hCur.Sessions.Manager.Coordinator.ProgressClosure, sCur)
 						seen := make(map[string]struct{}, len(unaccounted))
-						ackHandles = make([]any, 0, len(unaccounted))
+						ackHandles = make([]string, 0, len(unaccounted))
 						for _, u := range unaccounted {
 							hStr := strings.TrimSpace(u.Handle)
 							if hStr == "" {
@@ -1209,14 +1205,12 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, cell hostCell) HostWo
 					ackHandlesCount = len(ackHandles)
 					missingWireAckHandles = missingWire
 					mu.Unlock()
-					args := map[string]any{
-						"update": []any{map[string]any{"id": "p1", "state": "done"}},
-					}
-					if len(ackHandles) > 0 {
-						args["acknowledge_results"] = ackHandles
+					sql := "BEGIN; " + wiring.PlanItemDone
+					for _, handle := range ackHandles {
+						sql += "; INSERT INTO result_acknowledgements(result_ref) VALUES ('" + handle + "')"
 					}
 					writeResp(w, raw, fmt.Sprintf("msg_wf_%d", stepIdx), res, []openAIToolCallSpec{
-						{ID: "call_wf_progress_done", Name: "update_progress", Args: args},
+						{ID: "call_wf_progress_done", Name: "command", Args: wiring.RowsCommand(sql + "; COMMIT")},
 					}, "")
 				default:
 					writeResp(w, raw, fmt.Sprintf("msg_wf_%d", stepIdx), res, nil, "H48 worker fanout complete.")
@@ -1262,15 +1256,11 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, cell hostCell) HostWo
 						http.Error(w, "worker completion barrier aborted: workload canceled", http.StatusGatewayTimeout)
 						return
 					}
-					writeResp(w, raw, fmt.Sprintf("msg_w_%s_%d", jobID, stepIdx), res, []openAIToolCallSpec{{
-						ID:   fmt.Sprintf("call_w_%s_done_%d", jobID, stepIdx),
-						Name: "complete_leg",
-						Args: map[string]any{
-							"leg_status":     "complete",
-							"brief":          fmt.Sprintf("Inspected %s and verified %s.", filePath, anchor),
-							"objectives_met": []string{"inspect " + filePath},
-						},
-					}}, "")
+					writeResp(w, raw, fmt.Sprintf("msg_w_%s_%d", jobID, stepIdx), res, []openAIToolCallSpec{rowCall(wiring.Delivery(fmt.Sprintf("call_w_%s_done_%d", jobID, stepIdx), map[string]any{
+						"leg_status":     "complete",
+						"summary":        fmt.Sprintf("Inspected %s and verified %s.", filePath, anchor),
+						"objectives_met": []string{"inspect " + filePath},
+					}))}, "")
 				}
 			default:
 				writeResp(w, raw, fmt.Sprintf("msg_wf_u_%d", stepIdx), res, nil, "H48 worker fanout")
@@ -1295,8 +1285,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, cell hostCell) HostWo
 
 		// Genuine Agent+Build across all 6 windows: WithDecider keeps
 		// implement_investigate at its 11 floor tools (~15,915 tokens, fitting
-		// legally inside 32K with 4,096 reserve), request_tools("task") loads
-		// `task`, and turn 3 closes the seeded progress row p1 cleanly.
+		// legally inside 32K with 4,096 reserve), and turn 3 closes the seeded progress row p1 cleanly.
 		agentMode := api.SessionModeAgent
 		sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{
 			Mode:       &agentMode,
@@ -1329,7 +1318,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, cell hostCell) HostWo
 			drainWG.Wait()
 		}()
 
-		// Prove the coordinator parked on wait(all_workers_idle) BEFORE releasing
+		// Prove the coordinator parked on its wait for the workers BEFORE releasing
 		// worker completion, while workers remain in flight. Under host-owned sleep
 		// (SleepMoverHost with loopwake.UserTurnContinues),
 		// the user turn stays open so SessionStatus remains SessionStatusBusy until
@@ -1344,7 +1333,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, cell hostCell) HostWo
 			pendingWakes := loop.Nudges.HasPendingLoopWakes(sess.ID)
 			promptActive := loop.Admission.PromptExecutionActive(sess.ID)
 			turnActive := loop.Turns.Active(sess.ID)
-			unacc := len(h.Sessions.Manager.Coordinator.ProgressClosure.UnaccountedResults(sess.ID))
+			unacc := len(progresstest.Unaccounted(h.Sessions.Manager.Coordinator.ProgressClosure, sess.ID))
 			sessStatus := "<err>"
 			if gs, gErr := h.Store.Sessions.Get(context.Background(), sess.ID); gErr == nil && gs != nil {
 				sessStatus = string(gs.Status)
@@ -1352,7 +1341,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, cell hostCell) HostWo
 			waitOutcome := "<none>"
 			if ms, mErr := h.Store.Transcript.GetMessages(context.Background(), sess.ID); mErr == nil {
 				for _, m := range ms {
-					if m.ToolResult != nil && m.ToolResult.Tool == "wait" {
+					if m.ToolResult != nil && m.ToolResult.ToolCallID == "call_wf_wait_workers" {
 						waitOutcome = string(m.ToolResult.Outcome)
 					}
 				}
@@ -1366,7 +1355,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, cell hostCell) HostWo
 			if loop.Admission.PromptExecutionActive(sess.ID) || loop.Turns.Active(sess.ID) {
 				return false
 			}
-			if !loop.Waits.IsSleeping(sess.ID) || !slices.Contains(loop.Waits.Triggers(sess.ID), loopwake.WaitTriggerAllWorkersIdle) {
+			if !loop.Waits.IsSleeping(sess.ID) || !slices.Contains(loop.Waits.Triggers(sess.ID), loopwake.WaitTriggerProgramDone) {
 				return false
 			}
 			var armedLeases int
@@ -1380,19 +1369,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, cell hostCell) HostWo
 			if sErr != nil {
 				t.Fatalf("%s coordinator parked on wait: read session failed (%v) [%s]", cellID, sErr, wfDiag("park"))
 			}
-			if gotSess == nil || gotSess.Status != api.SessionStatusBusy {
-				return false
-			}
-			tMsgs, mErr := h.Store.Transcript.GetMessages(ctx, sess.ID)
-			if mErr != nil {
-				t.Fatalf("%s coordinator parked on wait: read transcript failed (%v) [%s]", cellID, mErr, wfDiag("park"))
-			}
-			for _, m := range tMsgs {
-				if m.ToolResult != nil && m.ToolResult.Tool == "wait" && m.ToolResult.Outcome == api.ToolResultOutcomeCompleted {
-					return true
-				}
-			}
-			return false
+			return gotSess != nil && gotSess.Status == api.SessionStatusBusy
 		})
 		var completedBeforeRelease int
 		testutil.FailErr(t, cellID+" query completed worker jobs before release",
@@ -1403,8 +1380,8 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, cell hostCell) HostWo
 		mu.Lock()
 		coordBeforeRelease := coordCalls
 		mu.Unlock()
-		if coordBeforeRelease != 3 {
-			t.Fatalf("%s expected exactly 3 coordinator sends before releasing wait park barrier, got %d", cellID, coordBeforeRelease)
+		if coordBeforeRelease != 2 {
+			t.Fatalf("%s expected exactly 2 coordinator sends before releasing wait park barrier, got %d", cellID, coordBeforeRelease)
 		}
 		close(parkedOnWait)
 
@@ -1438,7 +1415,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, cell hostCell) HostWo
 			if outstandingLeases != 0 {
 				return false
 			}
-			if len(h.Sessions.Manager.Coordinator.ProgressClosure.UnaccountedResults(sess.ID)) != 0 {
+			if len(progresstest.Unaccounted(h.Sessions.Manager.Coordinator.ProgressClosure, sess.ID)) != 0 {
 				return false
 			}
 			gotSess, sErr := h.Store.Sessions.Get(ctx, sess.ID)
@@ -1469,10 +1446,10 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, cell hostCell) HostWo
 		mu.Unlock()
 
 		if len(gotMissingWire) > 0 {
-			t.Fatalf("%s call 4 provider wire input missing worker acknowledgement handle(s): %v", cellID, gotMissingWire)
+			t.Fatalf("%s call 3 provider wire input missing worker acknowledgement handle(s): %v", cellID, gotMissingWire)
 		}
 		if gotAckHandles != 3 {
-			t.Fatalf("%s expected update_progress on wake turn to acknowledge 3 distinct wire-visible worker results, got %d", cellID, gotAckHandles)
+			t.Fatalf("%s expected the plan update on the wake turn to acknowledge 3 distinct wire-visible worker results, got %d", cellID, gotAckHandles)
 		}
 		if tMsgs, mErr := h.Store.Transcript.GetMessages(ctx, sess.ID); mErr == nil {
 			for _, m := range tMsgs {

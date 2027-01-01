@@ -7,6 +7,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -20,12 +21,14 @@ import (
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/turnkind"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
+	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -245,13 +248,13 @@ func denialInvariantCases(t *testing.T) []denialInvariantCase {
 			return denialInvariantOutcome{res.Raised, res.Authorized, res.Denied}, err
 		}},
 		{name: "WriteRootCheckpointBroker.Authorize", request: func(ctx context.Context, s *denialInvariantStores, call string) (denialInvariantOutcome, error) {
-			b := &WriteRootCheckpointBroker{Checkpoints: s.checkpoints, Store: s.store.Sessions, Runtime: s.write, ReadRuntime: s.read, Posture: strict}
+			b := &WriteRootCheckpointBroker{Authority: settings.BypassApprovalGate{}, Checkpoints: s.checkpoints, Store: s.store.Sessions, Runtime: s.write, ReadRuntime: s.read, Posture: strict}
 			res, err := b.Authorize(ctx, command.SandboxWriteRootAsk{SessionID: s.invokingSession, ToolCallID: call, ProjectDir: projectDir,
 				ProposedWriteRoot: outsideWriteRoot})
 			return denialInvariantOutcome{res.Raised, res.Authorized, res.Denied}, err
 		}},
 		{name: "WriteRootCheckpointBroker.AuthorizeRead", request: func(ctx context.Context, s *denialInvariantStores, call string) (denialInvariantOutcome, error) {
-			b := &WriteRootCheckpointBroker{Checkpoints: s.checkpoints, Store: s.store.Sessions, Runtime: s.write, ReadRuntime: s.read, Posture: strict}
+			b := &WriteRootCheckpointBroker{Authority: settings.BypassApprovalGate{}, Checkpoints: s.checkpoints, Store: s.store.Sessions, Runtime: s.write, ReadRuntime: s.read, Posture: strict}
 			res, err := b.AuthorizeRead(ctx, command.SandboxReadPathAsk{SessionID: s.invokingSession, ToolCallID: call, ProjectDir: projectDir,
 				ProposedReadPath: outsidePath, ReadDenyPaths: []string{outsidePath}})
 			return denialInvariantOutcome{res.Raised, res.Authorized, res.Denied}, err
@@ -611,17 +614,15 @@ func TestSandboxAskAnswerCarriesWhoEndedANonHumanRejection(t *testing.T) {
 	}
 }
 
-// ruleAuthority answers Evaluate and fails the test on any other use.
+// ruleAuthority answers for a path and fails the test on any other use.
 type ruleAuthority struct {
 	hitl.ApprovalGate
-	result *hitl.ApprovalResult
-	err    error
-	calls  int
+	denying []hitl.ApprovalRuleMatch
+	err     error
 }
 
-func (a *ruleAuthority) Evaluate(context.Context, hitl.ProposedAction) (*hitl.ApprovalResult, error) {
-	a.calls++
-	return a.result, a.err
+func (a *ruleAuthority) RulesForPath(context.Context, hitl.ActionScope, string) (asking, denying []hitl.ApprovalRuleMatch, err error) {
+	return nil, a.denying, a.err
 }
 
 type deniedRecorder struct {
@@ -651,7 +652,7 @@ func TestAuthorizeReadAppliesDenyRulesToUnprotectedPathsAndRecordsThem(t *testin
 		{Category: string(settings.ApprovalCategoryPath), Pattern: "*.txt", Effect: "deny", UnitID: "rules/a"},
 		{Category: string(settings.ApprovalCategoryPath), Pattern: "notes/*", Effect: "deny", UnitID: "rules/b"},
 	}
-	authority := &ruleAuthority{result: &hitl.ApprovalResult{Denied: true, DenyCode: policycode.ApprovalRuleDenied, MatchedRules: matches}}
+	authority := &ruleAuthority{denying: matches}
 	recorder := &deniedRecorder{}
 	path := filepath.Join(t.TempDir(), "notes", "a.txt")
 
@@ -662,6 +663,52 @@ func TestAuthorizeReadAppliesDenyRulesToUnprotectedPathsAndRecordsThem(t *testin
 	}
 	if len(recorder.denied) != 1 || recorder.denied[0].Tool != "read_path" || recorder.denied[0].RejectCode != policycode.ApprovalRuleDenied.String() || len(recorder.denied[0].ApprovalRules) != 2 {
 		t.Fatalf("recorded denials = %+v", recorder.denied)
+	}
+}
+
+// A deny rule holds where its folder lies, and before any saved approval.
+func TestBrokersHoldADenyRuleInItsOwnFolder(t *testing.T) {
+	var folders []projectroot.RootRef
+	for i, id := range []string{"primary", "second"} {
+		folder := projectroot.RootRef{ID: id, Path: brokerOutsideDirectory(t), IsPrimary: i == 0}
+		testutil.FailErr(t, "create overlay", os.MkdirAll(filepath.Join(folder.Path, settingsoverlay.DirName()), 0o755))
+		folders = append(folders, folder)
+	}
+	rules := filepath.Join(folders[1].Path, settingsoverlay.DirName(), settingsoverlay.BasenameApprovals)
+	testutil.FailErr(t, "write rules", os.WriteFile(rules, []byte("rules:\n  - {category: path, pattern: 'data/**', effect: deny}\n"), 0o600))
+	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
+	testutil.FailErr(t, "open approvals", err)
+	gateOf := settings.NewRuleApprovalGate(store, settingstest.EmptySources()).(*settings.RuleApprovalGate)
+	broker := readBroker(t, gateOf, nil)
+	broker.Runtime.SetPathGrantsSource(gateOf.PathGrants, pathgrant.AccessWrite)
+	_, err = gateOf.ApplyGrant(hitl.ApprovalGrant{
+		ID: "second", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "sess", ProjectID: "project",
+		Predicate: hitl.ApprovalGrantPredicate{
+			Category: hitl.ApprovalGrantCategoryPath, Pattern: folders[1].Path,
+			Path: &pathgrant.Path{Path: folders[1].Path, Access: pathgrant.AccessWrite, Tree: true},
+		},
+	})
+	testutil.FailErr(t, "approve the second folder", err)
+	attached := tools.ToolContext{Source: tools.InvocationSource{Roots: folders}}.RuleFolders()
+	for _, tc := range []struct {
+		path   string
+		denied bool
+	}{
+		{filepath.Join(folders[0].Path, "data", "a"), false},
+		{filepath.Join(folders[1].Path, "data", "a"), true},
+		{filepath.Join(folders[1].Path, "other", "a"), false},
+	} {
+		read, err := broker.AuthorizeRead(t.Context(), command.SandboxReadPathAsk{
+			SessionID: "sess", ProjectID: "project", ProjectDir: folders[0].Path, ProposedReadPath: tc.path, Folders: attached,
+		})
+		testutil.FailErr(t, "authorize read", err)
+		write, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
+			SessionID: "sess", ProjectID: "project", ProjectDir: folders[0].Path, ProposedWriteRoot: tc.path, Folders: attached,
+		})
+		testutil.FailErr(t, "authorize write", err)
+		if read.Denied != tc.denied || write.Denied != tc.denied || read.Authorized == tc.denied || write.Authorized == tc.denied {
+			t.Errorf("%s: read = %+v, write = %+v, want denied %v", tc.path, read, write, tc.denied)
+		}
 	}
 }
 

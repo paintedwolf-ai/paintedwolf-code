@@ -9,4 +9,6 @@ hosts: [worker]
 ---
 #### Questions to the coordinator
 
-Ask the coordinator only when you cannot go on without the answer. The question ends your turn, so it is the last thing in its command; you resume with the answer. Set **blocker_class** from the structured constraint: confinement/write-boundary → sandbox; missing path or bad cwd → decision (or fix args and continue); user approval or decision → checkpoint.
+Ask the coordinator only when you cannot go on without the answer. The question ends your turn; you resume with the answer. Set **blocker_class** from the structured constraint: confinement/write-boundary → sandbox; missing path or bad cwd → decision (or fix args and continue); user approval or decision → checkpoint.
+
+{% include "partials/act-ask-lead.md" %}

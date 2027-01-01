@@ -2,11 +2,14 @@ package workflowvalidate
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/vocabulary"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowvalidation "github.com/lycaon/lycaon/internal/workflow/validation"
@@ -19,6 +22,12 @@ func checkLeaveability(m workflowdef.Manifest) []api.ComposeValidationError {
 	surfaces, err := surface.CompileToolPlans(1)
 	if err != nil {
 		out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("load_error"), "surfaces",
+			map[string]any{"detail": err.Error()}))
+		return out
+	}
+	coordinatorWrites, err := coordinatorRecordWrites()
+	if err != nil {
+		out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("load_error"), "tool_profiles",
 			map[string]any{"detail": err.Error()}))
 		return out
 	}
@@ -41,8 +50,11 @@ func checkLeaveability(m workflowdef.Manifest) []api.ComposeValidationError {
 			continue
 		}
 		surfID := strings.TrimSpace(binding.CoordinatorSurface)
-		tools := surfaces[surfID].AddressableNames()
-		out = append(out, workflowvalidation.ValidateResolvedSurfaceTools(m, p, surfID, tools)...)
+		var writes map[string]bool
+		if slices.Contains(surfaces[surfID].AddressableNames(), toolcontract.ToolCommand) {
+			writes = coordinatorWrites
+		}
+		out = append(out, workflowvalidation.ValidateSurfaceExit(m, p, surfID, writes)...)
 		out = append(out, workflowvalidation.ValidatePhaseSpawnRoster(m, p, surfID, fanOutProfile)...)
 
 		bind := strings.TrimSpace(p.BindTopologyStage)
@@ -71,6 +83,21 @@ func checkLeaveability(m workflowdef.Manifest) []api.ComposeValidationError {
 		}
 	}
 	return out
+}
+
+// coordinatorRecordWrites are the record operations of the coordinator's tool
+// profile.
+func coordinatorRecordWrites() (map[string]bool, error) {
+	profiles, err := sandbox.LoadToolProfiles()
+	if err != nil {
+		return nil, err
+	}
+	for _, profile := range profiles {
+		if profile.ID == orchestration.ProfileCoordinator {
+			return profile.WriteOperations(), nil
+		}
+	}
+	return nil, fmt.Errorf("no tool profile %q", orchestration.ProfileCoordinator)
 }
 
 // loadTopologyDispatch returns pipeline stages and the dispatched worker.

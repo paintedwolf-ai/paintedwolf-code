@@ -1,11 +1,14 @@
 package toolexecution_test
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -295,12 +298,13 @@ func TestAnApprovalOfARecordCommitStaysWithItsFolder(t *testing.T) {
 // withFiles is a service whose requests touch files.
 type withFiles struct {
 	recordcommits.Service
-	files func() []recordcommits.ActFile
+	files func(row string) []recordcommits.ActFile
 }
 
 func (s withFiles) Act(r recordrelations.WriteRequest) (recordcommits.Act, error) {
 	act, err := s.Service.Act(r)
-	act.Files = s.files()
+	row, _ := r.ID.(string)
+	act.Files = s.files(row)
 	return act, err
 }
 
@@ -314,9 +318,11 @@ func TestTheFilesOfARecordCommitAreJudged(t *testing.T) {
 		file string
 		// moved is the file by the time the person answers the first card.
 		moved string
-		rules []settings.ApprovalRule
-		cards int
-		deny  bool
+		// before is the content that the write replaces, edited what it is by then.
+		before, edited string
+		rules          []settings.ApprovalRule
+		cards          int
+		deny           bool
 		// writes is set when a rule asks about every tool that writes files.
 		writes bool
 	}{
@@ -327,13 +333,22 @@ func TestTheFilesOfARecordCommitAreJudged(t *testing.T) {
 		"a rule denies":    {file: "kept/a.txt", rules: []settings.ApprovalRule{denied}, deny: true},
 		"agent policy":     {file: "AGENTS.md", cards: 1},
 		"agent workflows":  {file: ".paintedwolf/workflows/review.yaml", cards: 1},
+		"same content":     {file: ".paintedwolf/workflows/review.yaml", before: "one", edited: "one", cards: 1},
+		"other content":    {file: ".paintedwolf/workflows/review.yaml", before: "one", edited: "two", cards: 2},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if c.writes {
 				stageApprovals(t, settings.ApprovalEffectAsk)
 			}
 			w := newRuledCommit(t, "task")
-			w.file.Store(&c.file)
+			writes := func(path, before string) *recordcommits.ActFile {
+				file := &recordcommits.ActFile{Path: path, Write: true}
+				if before != "" {
+					file.Change = &recordcommits.ContentChange{Before: []byte(before), Exists: true, After: []byte("saved")}
+				}
+				return file
+			}
+			w.file.Store(writes(c.file, c.before))
 			testutil.FailErr(t, "set the rules", w.rules.PutProject(w.root, settings.ApprovalConfig{Rules: c.rules}))
 			if c.deny {
 				_, err := w.approvals.ApplyGrant(hitl.ApprovalGrant{
@@ -346,10 +361,20 @@ func TestTheFilesOfARecordCommitAreJudged(t *testing.T) {
 				testutil.FailErr(t, "approve the folder", err)
 			}
 			done := w.commit(t)
-			for range c.cards {
+			for card := range c.cards {
 				w.awaitCard(t, done)
-				if c.moved != "" {
-					w.file.Store(&c.moved)
+				if c.before != "" {
+					replaced := c.before
+					if card > 0 {
+						replaced = c.edited
+					}
+					changes := w.manager.request.ApprovalPlan.Presentation.FileChanges
+					if len(changes) != 1 || changes[0].Before != replaced || changes[0].After != "saved" {
+						t.Fatalf("the card shows %+v, want %q replaced", changes, replaced)
+					}
+				}
+				if c.moved != "" || c.edited != "" {
+					w.file.Store(writes(cmp.Or(c.moved, c.file), c.edited))
 				}
 				if applied := w.bench.Effects(recordcommitstest.Findings, "row"); len(applied) != 0 {
 					t.Fatalf("applied %v before the answer", applied)
@@ -362,6 +387,76 @@ func TestTheFilesOfARecordCommitAreJudged(t *testing.T) {
 				t.Fatal("the person was asked again")
 			}
 			if applied := w.bench.Effects(recordcommitstest.Findings, "row"); (len(applied) != 1) != c.deny {
+				t.Fatalf("applied %v: %v", applied, w.outcome)
+			}
+		})
+	}
+}
+
+// A person answers once for all that a commit asks: several rows, a row that two
+// rules are about, or several files, also where one of them is approved already.
+// The yes is for this one commit and nothing else.
+func TestOneAnswerSettlesACommit(t *testing.T) {
+	outside := t.TempDir()
+	write := func(paths ...string) (files []recordcommits.ActFile) {
+		for _, path := range paths {
+			files = append(files, recordcommits.ActFile{Path: path, Write: true})
+		}
+		return files
+	}
+	kept := settings.ApprovalRule{Category: settings.ApprovalCategoryPath, Pattern: "kept", Effect: settings.ApprovalEffectAsk}
+	act := settings.ApprovalRule{Category: settings.ApprovalCategoryTool, Pattern: "task", Effect: settings.ApprovalEffectAsk}
+	outsideA, outsideB := filepath.Join(outside, "a.txt"), filepath.Join(outside, "b.txt")
+	for name, c := range map[string]struct {
+		rows    map[string][]recordcommits.ActFile
+		rules   []settings.ApprovalRule
+		granted string
+	}{
+		"rows under one rule":                {rows: map[string][]recordcommits.ActFile{"one": nil, "two": nil}, rules: []settings.ApprovalRule{act}},
+		"the act and its file":               {rows: map[string][]recordcommits.ActFile{"one": write("kept/a.txt")}, rules: []settings.ApprovalRule{act, kept}},
+		"a file for each row":                {rows: map[string][]recordcommits.ActFile{"one": write("kept/a.txt"), "two": write("kept/b.txt")}, rules: []settings.ApprovalRule{kept}},
+		"one file for both rows":             {rows: map[string][]recordcommits.ActFile{"one": write("kept/a.txt"), "two": write("kept/a.txt")}, rules: []settings.ApprovalRule{kept}},
+		"two files of a row":                 {rows: map[string][]recordcommits.ActFile{"one": write("kept/a.txt", "kept/b.txt")}, rules: []settings.ApprovalRule{kept}},
+		"the act and files outside":          {rows: map[string][]recordcommits.ActFile{"one": nil, "two": write(outsideA, outsideB)}, rules: []settings.ApprovalRule{act}},
+		"files outside, one approved before": {rows: map[string][]recordcommits.ActFile{"one": write(outsideA, outsideB), "two": write(outsideB)}, granted: outsideA},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newRuledCommit(t, "task")
+			w.rows = c.rows
+			testutil.FailErr(t, "set the rules", w.rules.PutProject(w.root, settings.ApprovalConfig{Rules: c.rules}))
+			if c.granted != "" {
+				path := pathgrant.Canonical(c.granted)
+				_, err := w.approvals.ApplyGrant(hitl.ApprovalGrant{
+					ID: "file", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "task",
+					Predicate: hitl.ApprovalGrantPredicate{
+						Category: hitl.ApprovalGrantCategoryPath, Pattern: path, Path: &pathgrant.Path{Path: path, Access: pathgrant.AccessWrite},
+					},
+				})
+				testutil.FailErr(t, "approve the file", err)
+			}
+			done := w.commit(t)
+			w.awaitCard(t, done)
+			var stated strings.Builder
+			for _, target := range w.manager.request.ApprovalPlan.Subject.Targets {
+				stated.WriteString(target.Label + "\n")
+			}
+			for row, files := range c.rows {
+				if !strings.Contains(stated.String(), row) {
+					t.Errorf("the card leaves out row %q: %q", row, stated.String())
+				}
+				for _, file := range files {
+					if !strings.Contains(stated.String(), file.Path) {
+						t.Errorf("the card leaves out %q: %q", file.Path, stated.String())
+					}
+				}
+			}
+			w.manager.approve()
+			select {
+			case <-done:
+			case <-w.manager.requested:
+				t.Fatal("the person was asked again")
+			}
+			if applied := w.bench.Effects(recordcommitstest.Findings, "row"); len(applied) != len(c.rows) {
 				t.Fatalf("applied %v: %v", applied, w.outcome)
 			}
 		})
@@ -381,7 +476,9 @@ type ruledCommit struct {
 	// folder is where the project is now.
 	folder atomic.Pointer[string]
 	// file is what the row writes now, if it writes one.
-	file atomic.Pointer[string]
+	file atomic.Pointer[recordcommits.ActFile]
+	// rows are the rows of the commit with their files, when it is more than one.
+	rows map[string][]recordcommits.ActFile
 	// outcome is what the commit told the tool, which reports it in its own words.
 	outcome error
 }
@@ -400,9 +497,12 @@ func newRuledCommit(t *testing.T, tool string) *ruledCommit {
 	w.bench = recordcommitstest.New(t, "task")
 	w.bench.After = recordcommitstest.Never
 	w.bench.Serve = func(_ string, base recordcommits.Service) recordcommits.Service {
-		return withFiles{base, func() []recordcommits.ActFile {
+		return withFiles{base, func(row string) []recordcommits.ActFile {
+			if w.rows != nil {
+				return w.rows[row]
+			}
 			if file := w.file.Load(); file != nil {
-				return []recordcommits.ActFile{{Path: *file, Write: true}}
+				return []recordcommits.ActFile{*file}
 			}
 			return nil
 		}}
@@ -425,7 +525,16 @@ func newRuledCommit(t *testing.T, tool string) *ruledCommit {
 	registry := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register the committing tool", registry.Register(committingTool, func(ctx context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
 		call := w.bench.Store.Begin("task", "call", "task")
-		proposal, err := call.Propose(ctx, "row", findingRow("row"), tc.Host.RecordRequests.Admission())
+		requests := findingRow("row")
+		if w.rows != nil {
+			requests = nil
+			for _, name := range slices.Sorted(maps.Keys(w.rows)) {
+				request := findingRow(name)[0]
+				request.Position = len(requests) + 1
+				requests = append(requests, request)
+			}
+		}
+		proposal, err := call.Propose(ctx, "row", requests, tc.Host.RecordRequests.Admission())
 		if err == nil {
 			_, err = call.Commit(ctx, proposal)
 		}
@@ -435,6 +544,7 @@ func newRuledCommit(t *testing.T, tool string) *ruledCommit {
 	w.executor = toolexecution.NewExecutor(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), w.approvals), registry, "implement")
 	w.executor.Records.SetWrites(toolexecution.RecordWrites{
 		Store: w.bench.Store, Relations: standingFor(tool), Profiles: boundary,
+		Rules: recordcommitstest.NoRules,
 		Current: func(_ context.Context, tc tools.ToolContext) (tools.ToolContext, error) {
 			tc.Source.Roots = []projectroot.RootRef{{ID: "root", Path: *w.folder.Load(), IsPrimary: true}}
 			return tc, nil

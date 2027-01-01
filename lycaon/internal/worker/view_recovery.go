@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/bootrecovery"
@@ -49,19 +51,23 @@ func SettleWorkerViewsAtStartup(ctx context.Context, queue *SQLQueue, views Work
 		return err
 	}
 	settled := bootrecovery.Items{Kind: "worker"}
-	active := make(map[string]string)
+	active := make(map[string][]string)
 	for _, row := range rows {
-		if api.WorkerStatus(row.Status).IsTerminal() {
+		if !api.WorkerStatus(row.Status).IsTerminal() {
+			name := workspace.BranchName(row.WorkspaceRelpath.String)
+			active[name] = append(active[name], row.ID)
+		}
+	}
+	// Which of several jobs a folder belongs to is unknown, so its report settles
+	// none of them, and each is told of.
+	for _, name := range slices.Sorted(maps.Keys(active)) {
+		ids := active[name]
+		if name != "" && len(ids) == 1 {
 			continue
 		}
-		name := workspace.BranchName(row.WorkspaceRelpath.String)
-		if _, taken := active[name]; name == "" || taken {
-			// Which job the folder belongs to is unknown, so its report settles none.
-			active[name] = ""
-			settled.Fail(row.ID, fmt.Errorf("worker folder %q has no unique active job", name))
-			continue
+		for _, id := range ids {
+			settled.Fail(id, fmt.Errorf("worker folder %q has no unique active job", name))
 		}
-		active[name] = row.ID
 	}
 	reports, err := views.RecoverWorkerViews(ctx)
 	if err != nil {
@@ -74,10 +80,17 @@ func SettleWorkerViewsAtStartup(ctx context.Context, queue *SQLQueue, views Work
 		if report.Deletable() && !report.HadRuntime {
 			continue
 		}
-		id := active[report.WorkerID]
-		if id == "" {
+		ids := active[report.WorkerID]
+		if len(ids) != 1 {
+			if report.Deletable() && report.Reason == recovery.ReasonRecovered {
+				continue
+			}
+			for _, id := range ids {
+				settled.Fail(id, &ViewRecoveryError{WorkerID: id, Reason: report.Reason, Interrupted: report.Interrupted, Cause: report.Err})
+			}
 			continue
 		}
+		id := ids[0]
 		task, ok, err := queue.store.readTask(ctx, id)
 		if err != nil {
 			if stopped, stopErr := stopByHost(ctx, queue, id); !stopped || stopErr != nil {

@@ -34,12 +34,6 @@ func (p *plan) takeItemID() string {
 	return id
 }
 
-func (p *plan) takeCheckID() uint64 {
-	id := p.nextCheck
-	p.nextCheck++
-	return id
-}
-
 // ItemID is the name of the item with that number.
 func ItemID(n uint64) string { return "p" + strconv.FormatUint(n, 10) }
 

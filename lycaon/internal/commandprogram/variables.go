@@ -80,7 +80,11 @@ type variable struct {
 	array          bool
 	set            bool
 	exported       bool
-	release        func()
+	// own marks a variable the program set or exported itself, and source is the
+	// text it did so with.
+	own     bool
+	source  string
+	release func()
 }
 
 var _ ExpansionScope = (*Variables)(nil)
@@ -200,6 +204,7 @@ func (v *Variables) Export(ctx context.Context, name string) error {
 			return &ExpansionError{Code: policycode.SecretStoreUnavailable, Expected: err.Error()}
 		}
 	}
+	current.own = current.own || !current.exported
 	current.exported = true
 	return v.store(ctx, name, current)
 }
@@ -476,7 +481,7 @@ func (v *Variables) store(ctx context.Context, name string, entry variable) erro
 }
 
 func variableSize(name string, entry variable) int64 {
-	bytes := int64(len(name) + len(entry.value) + variableBytes)
+	bytes := int64(len(name) + len(entry.value) + len(entry.source) + variableBytes)
 	for _, elem := range entry.elements {
 		bytes += int64(len(elem.value) + arrayElementBytes)
 	}

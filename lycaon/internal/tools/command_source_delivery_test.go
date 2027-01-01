@@ -83,7 +83,7 @@ func TestRememberCommandDeliveryCreditsOnlyExactPinnedDraftBytes(t *testing.T) {
 					Representation: toolcontract.OriginalEncodedBytes, SHA256: tc.diskDigest, EndByte: int64(len(draft))},
 				SourceEndByte: int64(len(tc.delivered)), OutputEndByte: int64(len(tc.delivered)),
 			}
-			RememberCommandSourceDelivery(t.Context(), tcCtx, memory, mapping, tc.delivered)
+			RememberCommandSourceDeliveries(t.Context(), tcCtx, memory, []CommandSourceRead{{Mapping: mapping, Delivered: tc.delivered}})
 			if reader.whole != tc.wantWhole || len(reader.byteReads) != tc.wantBytes {
 				t.Fatalf("delivery credited %d whole reads and %d byte reads, want %d and %d",
 					reader.whole, len(reader.byteReads), tc.wantWhole, tc.wantBytes)

@@ -784,19 +784,6 @@ FROM findings f JOIN ancestors a ON a.id = f.session_id AND a.parent_session_id 
 WHERE f.agent = sqlc.arg(job_id)
 ORDER BY f.id LIMIT 8;
 
--- name: LatestAcceptedWorkerReport :one
--- A message without a result, or whose report is null, bears none; anything
--- else in the report's place is returned, so that damage is not passed over.
-SELECT m.tool_result_json, m.ts AS accepted_at
-FROM messages m JOIN worker_jobs w ON m.session_id = w.child_session_id AND m.worker_job_id = w.id
-WHERE w.id = sqlc.arg(job_id) AND m.role = 'tool'
-  AND CASE WHEN json_valid(m.tool_result_json) THEN
-      CASE json_type(m.tool_result_json)
-        WHEN 'object' THEN COALESCE(json_type(m.tool_result_json, '$.worker_report'), 'null') != 'null'
-        ELSE json_type(m.tool_result_json) != 'null' END
-      ELSE m.tool_result_json IS NOT NULL END
-ORDER BY m.ord DESC LIMIT 1;
-
 -- name: GetWorkerCompletionSubject :one
 SELECT CAST(COALESCE(j.parent_session_id, '') AS TEXT) AS parent_session_id,
        CAST(COALESCE(j.child_session_id, '') AS TEXT) AS child_session_id,

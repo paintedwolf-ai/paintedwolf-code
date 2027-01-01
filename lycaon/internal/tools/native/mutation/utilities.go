@@ -49,27 +49,51 @@ func (inv *invocation) each(operands []string, op func(string) (int, error)) err
 	return nil
 }
 
+// eachReviewed is each for an operation that changes every operand on its own.
+// What a person has to answer about any of them is asked once, before the first.
+func (inv *invocation) eachReviewed(operands []string, op func(*invocation, string) (int, error)) error {
+	ctx, err := native.ReviewBatch(inv.ctx, inv.tc, operands, func(tc tools.ToolContext, operand string) error {
+		_, err := op(inv.preparing(tc), operand)
+		return stopping(err)
+	})
+	if err != nil {
+		return err
+	}
+	inv.ctx = ctx
+	return inv.each(operands, func(operand string) (int, error) { return op(inv, operand) })
+}
+
+// preparing is the invocation while its changes are prepared for one review:
+// what it reports is said when the operation runs.
+func (inv *invocation) preparing(tc tools.ToolContext) *invocation {
+	preparing := *inv
+	preparing.tc, preparing.stdout, preparing.stderr = tc, io.Discard, io.Discard
+	return &preparing
+}
+
+// stopping is err unless it is a failure the utility reports and goes on from.
+func stopping(err error) error {
+	if _, goesOn := ordinary(err); goesOn {
+		return nil
+	}
+	return err
+}
+
 func runRm(inv *invocation) error {
 	recursive, force, directories := inv.flag("-r"), inv.flag("-f"), inv.flag("-d")
 	if len(inv.operands()) == 0 && !force {
 		return inv.usage(inv.name(), "at least one PATH")
 	}
-	if err := inv.reviewRuledOperands(api.SourceChangeOpDelete, inv.operands(), recursive, inPlace); err != nil {
-		return err
-	}
-	return inv.each(inv.operands(), func(operand string) (int, error) {
-		bound, err := inv.bind(operand, true)
+	return inv.eachReviewed(inv.operands(), func(inv *invocation, operand string) (int, error) {
+		bound, err := bindWritePath(inv, operand)
 		if err != nil {
-			return 0, err
-		}
-		if err := inv.owners.Revisions.SaveDrafts(inv.ctx, inv.tc, bound.Resolved.Abs, true); err != nil {
 			return 0, err
 		}
 		dirs, err := inv.directoriesUnder(bound.Resolved.Abs)
 		if err != nil {
 			return 0, err
 		}
-		result, err := inv.owners.Operations.Delete.Delete(inv.ctx, native.DeleteInput{Memory: inv.owners.Revisions.Memory, Paths: []string{bound.Resolved.Abs}, FilesOnly: !recursive && !directories, Recursive: recursive, Force: force}, inv.tc)
+		result, err := inv.owners.Operations.Delete.Delete(inv.ctx, native.DeleteInput{Memory: inv.owners.Revisions.Memory, Paths: []string{bound.Resolved.Abs}, FilesOnly: !recursive && !directories, Recursive: recursive, Force: force, SaveDraftsAfterReview: true}, inv.tc)
 		// The owner reports the operand as given and the entries beneath it
 		// scope-relative; both map back onto the bound path.
 		scope := filepath.ToSlash(bound.Resolved.ScopeRel) + "/"
@@ -92,11 +116,8 @@ func runRmdir(inv *invocation) error {
 	if len(inv.operands()) == 0 {
 		return inv.usage(inv.name(), "at least one PATH")
 	}
-	if err := inv.reviewRuledOperands(api.SourceChangeOpDelete, inv.operands(), false, inPlace); err != nil {
-		return err
-	}
-	return inv.each(inv.operands(), func(operand string) (int, error) {
-		bound, err := inv.bindStructured(operand)
+	return inv.eachReviewed(inv.operands(), func(inv *invocation, operand string) (int, error) {
+		bound, err := bindWritePath(inv, operand)
 		if err != nil {
 			return 0, err
 		}
@@ -112,10 +133,7 @@ func runRmdir(inv *invocation) error {
 			inv.fail(operand, projectpaths.UtilityMessage(syscall.ENOTDIR))
 			return 0, nil
 		}
-		if err := inv.owners.Revisions.SaveDrafts(inv.ctx, inv.tc, bound.Resolved.Abs, true); err != nil {
-			return 0, err
-		}
-		result, err := inv.owners.Operations.Delete.Delete(inv.ctx, native.DeleteInput{Memory: inv.owners.Revisions.Memory, Paths: []string{bound.Resolved.Abs}, DirectoriesOnly: true}, inv.tc)
+		result, err := inv.owners.Operations.Delete.Delete(inv.ctx, native.DeleteInput{Memory: inv.owners.Revisions.Memory, Paths: []string{bound.Resolved.Abs}, DirectoriesOnly: true, SaveDraftsAfterReview: true}, inv.tc)
 		if errornode.Same(err, syscall.ENOTDIR) {
 			inv.fail(operand, projectpaths.UtilityMessage(syscall.ENOTDIR))
 			return 0, nil
@@ -134,18 +152,12 @@ func runMv(inv *invocation) error {
 		return err
 	}
 	return inv.each(sources, func(operand string) (int, error) {
-		source, err := inv.bind(operand, true)
+		source, err := bindWritePath(inv, operand)
 		if err != nil {
 			return 0, err
 		}
-		if err := inv.owners.Revisions.SaveDrafts(inv.ctx, inv.tc, source.Resolved.Abs, true); err != nil {
-			return 0, err
-		}
-		to, err := inv.destinationEntry(dest, source.Resolved.Abs)
-		if err != nil {
-			return 0, err
-		}
-		result, err := inv.owners.Operations.Move.Move(inv.ctx, native.MoveInput{Memory: inv.owners.Revisions.Memory, Pairs: []native.FilePair{{From: source.Resolved.Abs, To: to}}, NoClobber: noClobber, Directories: true}, inv.tc)
+		to := dest.entry(source.Resolved.Abs)
+		result, err := inv.owners.Operations.Move.Move(inv.ctx, native.MoveInput{Memory: inv.owners.Revisions.Memory, Pairs: []native.FilePair{{From: source.Resolved.Abs, To: to}}, NoClobber: noClobber, Directories: true, SaveDraftsAfterReview: true}, inv.tc)
 		if len(result.Moved) > 0 {
 			inv.verbose("renamed %s -> %s", quote(operand), quote(destinationDisplay(dest.operand, dest.abs, to)))
 		}
@@ -168,7 +180,7 @@ func runCp(inv *invocation) error {
 	if err := inv.reviewRuledOperands(api.SourceChangeOpCreate, sources, recursive, dest.into(noClobber)); err != nil {
 		return err
 	}
-	return inv.each(sources, func(operand string) (int, error) {
+	err = inv.each(sources, func(operand string) (int, error) {
 		source, err := inv.bindInput(operand)
 		if err != nil {
 			return 0, err
@@ -196,6 +208,7 @@ func runCp(inv *invocation) error {
 		}
 		return result.Effects, err
 	})
+	return inv.copied(err, 1)
 }
 
 func runMkdir(inv *invocation) error {
@@ -264,10 +277,7 @@ func runChmod(inv *invocation) error {
 		return inv.usage(inv.name(), "MODE PATH ...")
 	}
 	mode := operands[0]
-	if err := inv.reviewRuledOperands(api.SourceChangeOpWrite, operands[1:], false, inPlace); err != nil {
-		return err
-	}
-	return inv.each(operands[1:], func(operand string) (int, error) {
+	return inv.eachReviewed(operands[1:], func(inv *invocation, operand string) (int, error) {
 		bound, err := inv.bind(operand, true)
 		if err != nil {
 			return 0, err
@@ -298,10 +308,7 @@ func runTouch(inv *invocation) error {
 		access = nil
 	}
 	noCreate := inv.flag("-c")
-	if err := inv.reviewRuledOperands(api.SourceChangeOpWrite, inv.operands(), false, inPlace); err != nil {
-		return err
-	}
-	return inv.each(inv.operands(), func(operand string) (int, error) {
+	return inv.eachReviewed(inv.operands(), func(inv *invocation, operand string) (int, error) {
 		bound, err := inv.bind(operand, true)
 		if err != nil {
 			return 0, err
@@ -407,10 +414,7 @@ func runChown(inv *invocation) error {
 	if !hasGroup {
 		gid = -1
 	}
-	if err := inv.reviewRuledOperands(api.SourceChangeOpWrite, operands[1:], false, inPlace); err != nil {
-		return err
-	}
-	return inv.each(operands[1:], func(operand string) (int, error) {
+	return inv.eachReviewed(operands[1:], func(inv *invocation, operand string) (int, error) {
 		bound, err := inv.bind(operand, true)
 		if err != nil {
 			return 0, err

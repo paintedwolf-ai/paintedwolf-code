@@ -9,6 +9,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/overlayplan"
+	"github.com/lycaon/lycaon/internal/session/workerdeliveries"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerroster"
@@ -124,12 +126,16 @@ func (r *TaskReads) ReadTask(ctx context.Context, jobID string) (*api.WorkerTask
 }
 
 func (r *TaskReads) AttemptsSpent(ctx context.Context, jobID string) (int, bool, error) {
-	report, acceptedAt, err := latestAcceptedReport(ctx, r.store.queries, jobID)
+	delivery, delivered, err := workerdeliveries.Read(ctx, r.store.queries, jobID)
 	if err != nil {
 		return 0, false, err
 	}
-	spent, err := r.store.queries.CountWorkerAttemptsAfter(ctx, db.CountWorkerAttemptsAfterParams{WorkerJobID: jobID, After: acceptedAt})
-	return int(spent), report != nil, err
+	var after string
+	if delivered {
+		after = timelayout.Format(delivery.AcceptedAt)
+	}
+	spent, err := r.store.queries.CountWorkerAttemptsAfter(ctx, db.CountWorkerAttemptsAfterParams{WorkerJobID: jobID, After: after})
+	return int(spent), delivered, err
 }
 
 // Lookup returns a task under the caller's context.
@@ -167,41 +173,19 @@ func (r *TaskReads) TaskReceipt(ctx context.Context, sessionID, callID string) (
 	return r.store.jobs.FromRow(ctx, r.store.db, row)
 }
 
-// latestAcceptedReport reads the report the host accepted for a job and when;
-// it is nil when there is none.
-func latestAcceptedReport(ctx context.Context, q *db.Queries, jobID string) (*api.WorkerReportAcceptance, string, error) {
-	row, err := q.LatestAcceptedWorkerReport(ctx, jobID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, "", nil
-	}
-	if err != nil {
-		return nil, "", err
-	}
-	var result api.ToolResult
-	if err := db.UnmarshalJSON(row.ToolResultJson, &result); err != nil {
-		return nil, "", fmt.Errorf("%w: worker %s report: %w", db.ErrDamaged, jobID, err)
-	}
-	acceptance := result.WorkerReport
-	if result.Tool != "complete_leg" || result.Outcome != api.ToolResultOutcomeCompleted ||
-		acceptance == nil || acceptance.WorkerID != jobID || acceptance.Report == nil || acceptance.Grounding == nil {
-		return nil, "", fmt.Errorf("%w: incomplete report for worker %s", db.ErrDamaged, jobID)
-	}
-	return acceptance, row.AcceptedAt, nil
-}
-
 // failedAttemptResult reads only findings committed to this job's root worklog
-// and a host-accepted report attached to this job's child tool result. Raw
+// and the report this job delivered. Raw
 // child input, command output and unaccepted model reports remain child-local.
 func failedAttemptResult(ctx context.Context, q *db.Queries, jobID string) (api.WorkerResult, error) {
 	result := api.WorkerResult{Status: "failed"}
 	report := &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatusBlocked}
-	acceptance, _, err := latestAcceptedReport(ctx, q, jobID)
+	delivery, delivered, err := workerdeliveries.Read(ctx, q, jobID)
 	if err != nil {
 		return result, err
 	}
-	if acceptance != nil {
-		report = acceptance.Report
-		result.Grounding = acceptance.Grounding
+	if delivered {
+		report = delivery.Report.Report
+		result.Grounding = delivery.Report.Grounding
 		result.ReportEvaluated = true
 	}
 	notes, err := q.ListFailedWorkerFindingNotes(ctx, jobID)

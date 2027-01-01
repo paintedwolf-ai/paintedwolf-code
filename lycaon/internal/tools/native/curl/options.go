@@ -63,6 +63,9 @@ type options struct {
 	include         bool
 	head            bool
 	location        bool
+	pathAsIs        bool
+	redirectLimit   int
+	referer         string
 	fail            failMode
 	verbose         bool
 	maxTime         time.Duration
@@ -91,6 +94,7 @@ func usage(word, expected string) error {
 func parseOptions(bound commandprogram.BoundArgv) (options, error) {
 	var o options
 	var connectTo []outboundhttp.ResolveMapping
+	var remoteName bool
 	for _, item := range bound.Items {
 		option := item.Option
 		if option == nil {
@@ -112,6 +116,21 @@ func parseOptions(bound commandprogram.BoundArgv) (options, error) {
 			o.head = true
 		case "-L":
 			o.location = true
+		case "--path-as-is":
+			o.pathAsIs = true
+		case "--max-redirs":
+			limit, err := strconv.Atoi(value)
+			if err != nil || limit < 1 {
+				return options{}, usage(value, "a positive number of redirects; without -L none is followed")
+			}
+			o.redirectLimit = limit
+		case "-e":
+			if strings.HasSuffix(value, ";auto") {
+				return options{}, usage(value, "the referring URL itself")
+			}
+			o.referer = value
+		case "-O":
+			remoteName = true
 		case "-f", "--fail-with-body":
 			mode := failQuiet
 			if option.Key == "--fail-with-body" {
@@ -194,6 +213,12 @@ func parseOptions(bound commandprogram.BoundArgv) (options, error) {
 				return options{}, err
 			}
 			o.forms = append(o.forms, part)
+		case "--form-string":
+			name, text, ok := strings.Cut(value, "=")
+			if !ok || name == "" {
+				return options{}, usage(value, "a form part as name=value")
+			}
+			o.forms = append(o.forms, formPart{name: name, inlineOrFile: inlineOrFile{text: text}})
 		case "-u":
 			o.user = value
 		case "-o":
@@ -246,13 +271,12 @@ func parseOptions(bound commandprogram.BoundArgv) (options, error) {
 			o.unixSocket = value
 		}
 	}
-	operands := bound.Operands().Values()
+	operands := bound.Operands()
 	if len(operands) != 1 {
 		return options{}, usage("curl", "exactly one URL")
 	}
-	o.url = operands[0]
-	if !strings.Contains(o.url, "://") {
-		o.url = "http://" + o.url
+	if err := o.setURL(operands[0], remoteName); err != nil {
+		return options{}, err
 	}
 	if len(o.forms) > 0 && (len(o.data) > 0 || len(o.json) > 0) {
 		return options{}, usage("-F", "either -F or -d style data, not both")

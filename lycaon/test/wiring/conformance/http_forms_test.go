@@ -24,7 +24,33 @@ var httpFormContracts = []contractCase{{
 	},
 	Prepare: prepareCurlTransportForms,
 	Stdout:  "234\nuploaded\nfailure-body\nstatus:22\n",
+}, {
+	Case: commandconformance.Case{
+		ID: "http-curl-address-forms", Commands: []string{"curl"},
+		Forms: []string{"curl:--path-as-is", "curl:-g", "curl:--no-progress-meter", "curl:-e", "curl:--max-redirs", "curl:--form-string", "curl:-O"},
+	},
+	Prepare: prepareCurlAddressForms,
+	Stdout:  "/files/../report.txt\n/report.txt https://docs.example.test/\n/form @literal\n",
 }, managedHTTPContract}
+
+func prepareCurlAddressForms(t *testing.T, c commandconformance.Case) commandconformance.Case {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/moved":
+			http.Redirect(w, r, "/report.txt", http.StatusFound)
+		case r.Method == http.MethodPost:
+			_, _ = fmt.Fprintln(w, r.RequestURI, r.FormValue("note"))
+		default:
+			_, _ = fmt.Fprintln(w, strings.TrimSpace(r.RequestURI+" "+r.Referer()))
+		}
+	}))
+	t.Cleanup(server.Close)
+	port := server.Listener.Addr().(*net.TCPAddr).Port
+	c.Program = fmt.Sprintf("curl -sO --path-as-is %[1]s/files/../report.txt && cat report.txt && curl -s -g --no-progress-meter -L --max-redirs 1 -e https://docs.example.test/ %[1]s/moved && curl -s --form-string note=@literal %[1]s/form", server.URL)
+	c.CapabilityRequest = fmt.Sprintf(`{"loopback_connect":{"ports":[%d]}}`, port)
+	return c
+}
 
 func prepareCurlTransportForms(t *testing.T, c commandconformance.Case) commandconformance.Case {
 	t.Helper()

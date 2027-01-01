@@ -417,7 +417,7 @@ func (m *Service) evaluateGateEvidence(ctx context.Context, sess *api.Session, h
 			if rootErr != nil {
 				return false, false, false, false, "", fmt.Errorf("resolve verification workspace root: %w", rootErr)
 			}
-			currentRevision, currentRootDigest = m.SettledRevision(ctx, root)
+			currentRevision, currentRootDigest = m.Revision(ctx, root)
 		}
 		attempts++
 		revision, _ := rec.Artifacts["source_revision"].(string)
@@ -479,15 +479,6 @@ func (m *Service) Revision(ctx context.Context, root string) (string, string) {
 		return m.verificationSource(ctx, root)
 	}
 	return sourceledger.VerificationState(ctx, m.sourceObservations, root)
-}
-
-// SettledRevision flushes the root's watcher barrier before evaluating
-// authoritative verification gates.
-func (m *Service) SettledRevision(ctx context.Context, root string) (string, string) {
-	if m.verificationSource != nil {
-		return m.verificationSource(ctx, root)
-	}
-	return sourceledger.SettledVerificationState(ctx, m.sourceObservations, root)
 }
 
 // boundaryTime is the current user-intent boundary; older evidence does not count.

@@ -14,7 +14,7 @@ import (
 // live tools, command operations, patterns, and denials of a retired operation or
 // of a tool that record operations stand for are not.
 func TestRetiredNamesRefusesProfileReferences(t *testing.T) {
-	live := []sandbox.ToolProfile{{ID: "live", Tools: map[string]bool{"command": true, "state_start": true}, DenyTools: []string{"state_*", "git_commit", "read", "code_rewrite", "handoff_reserve"}}}
+	live := []sandbox.ToolProfile{{ID: "live", Tools: map[string]bool{"command": true, "web_search": true}, DenyTools: []string{"state_*", "git_commit", "read", "code_rewrite", "handoff_reserve"}}}
 	if err := toolvocab.RetiredNames(live, nil, nil); err != nil {
 		t.Fatalf("live names refused: %v", err)
 	}

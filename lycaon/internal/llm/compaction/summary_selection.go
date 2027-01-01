@@ -1,6 +1,7 @@
 package compaction
 
 import (
+	"slices"
 	"sort"
 
 	"github.com/lycaon/lycaon/internal/messageview"
@@ -22,40 +23,50 @@ func (s *compactionSummary) lists() [3]*[]messageview.ContinuationSummaryItem {
 	return [3]*[]messageview.ContinuationSummaryItem{&s.Facts, &s.Completed, &s.Reacquire}
 }
 
-type summaryPageKey struct {
-	startOrd int64
-	pageID   uint64
-}
-
 // summaryItemOrder lists items in the order they earn their room: first one
 // item of every page, then the further items of each page, newest page first.
-// Any prefix of it therefore spans the whole covered history.
+// Any prefix of it therefore spans the whole covered history. An item that
+// several pages stated stands for each of them.
 func summaryItemOrder(summary compactionSummary) []summaryItemRef {
-	pages := make(map[summaryPageKey][][]summaryItemRef)
-	var keys []summaryPageKey
+	pages := make(map[messageview.ContinuationSummaryPage][][]summaryItemRef)
+	var keys []messageview.ContinuationSummaryPage
 	for list, items := range summary.lists() {
-		rank := make(map[summaryPageKey]int)
+		rank := make(map[messageview.ContinuationSummaryPage]int)
 		for index, item := range *items {
-			key := pageKeyOf(item)
-			if _, ok := pages[key]; !ok {
-				keys = append(keys, key)
+			for _, key := range item.Pages() {
+				if _, ok := pages[key]; !ok {
+					keys = append(keys, key)
+				}
+				for len(pages[key]) <= rank[key] {
+					pages[key] = append(pages[key], nil)
+				}
+				pages[key][rank[key]] = append(pages[key][rank[key]], summaryItemRef{list: list, index: index})
+				rank[key]++
 			}
-			for len(pages[key]) <= rank[key] {
-				pages[key] = append(pages[key], nil)
-			}
-			pages[key][rank[key]] = append(pages[key][rank[key]], summaryItemRef{list: list, index: index})
-			rank[key]++
 		}
 	}
 	sort.Slice(keys, func(i, j int) bool {
-		if keys[i].startOrd != keys[j].startOrd {
-			return keys[i].startOrd < keys[j].startOrd
+		if keys[i].StartOrd != keys[j].StartOrd {
+			return keys[i].StartOrd < keys[j].StartOrd
 		}
-		return keys[i].pageID < keys[j].pageID
+		return keys[i].PageID < keys[j].PageID
 	})
-	var first, further []summaryItemRef
+	var order []summaryItemRef
+	taken := make(map[summaryItemRef]bool)
+	take := func(ref summaryItemRef) {
+		if !taken[ref] {
+			taken[ref] = true
+			order = append(order, ref)
+		}
+	}
 	for _, page := range spreadOrder(len(keys)) {
-		first = append(first, pages[keys[page]][0][0])
+		ranks := pages[keys[page]]
+		stated := slices.ContainsFunc(ranks, func(refs []summaryItemRef) bool {
+			return slices.ContainsFunc(refs, func(ref summaryItemRef) bool { return taken[ref] })
+		})
+		if !stated {
+			take(ranks[0][0])
+		}
 	}
 	for rank, found := 0, true; found; rank++ {
 		found = false
@@ -65,14 +76,12 @@ func summaryItemOrder(summary compactionSummary) []summaryItemRef {
 				continue
 			}
 			found = true
-			refs := ranks[rank]
-			if rank == 0 {
-				refs = refs[1:]
+			for _, ref := range ranks[rank] {
+				take(ref)
 			}
-			further = append(further, refs...)
 		}
 	}
-	return append(first, further...)
+	return order
 }
 
 // spreadOrder orders 0..n-1 so that every prefix is spread over the range and
@@ -116,7 +125,8 @@ func withSummaryItems(summary compactionSummary, chosen []summaryItemRef) compac
 }
 
 // boundSummary keeps the items that fit tokens. Pages give up their further
-// items before any page gives up its last one.
+// items before any page gives up its last one. Only texts count: a reader never
+// gets the pages an item rests on.
 func boundSummary(summary compactionSummary, tokens int) compactionSummary {
 	order := summaryItemOrder(summary)
 	lists := summary.lists()

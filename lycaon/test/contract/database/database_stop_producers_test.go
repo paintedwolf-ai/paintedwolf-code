@@ -230,6 +230,7 @@ var databaseStopProducers = map[shell.ErrorKind]struct {
 		}
 		w.f.Host.Executor.Records.SetWrites(toolexecution.RecordWrites{
 			Store: bench.Store, Relations: recordcommitstest.Relations(), Profiles: w.f.Boundary,
+			Rules:   recordcommitstest.NoRules,
 			Current: func(_ context.Context, tc tools.ToolContext) (tools.ToolContext, error) { return tc, nil },
 		})
 	}},

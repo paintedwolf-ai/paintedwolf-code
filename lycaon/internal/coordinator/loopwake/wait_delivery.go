@@ -10,7 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
-	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/watch"
 )
 
@@ -65,16 +64,6 @@ func WaitShows(winner awaitstore.Condition) map[owedresults.Kind][]string {
 		return nil
 	}
 	return map[owedresults.Kind][]string{owedresults.KindProcess: winner.Handles}
-}
-
-// showCommandEnds records the finished work whose report the wait's result
-// carries.
-func showCommandEnds(tctx tools.ToolContext, winner awaitstore.Condition) {
-	for kind, sources := range WaitShows(winner) {
-		for _, source := range sources {
-			tctx.Effects.Out.AddShownEnd(kind.End(source))
-		}
-	}
 }
 
 // WaitEndedText is how a wait's end reaches the turn that follows it: the

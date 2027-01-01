@@ -9,9 +9,10 @@ import (
 	"strconv"
 	"strings"
 
+	"modernc.org/sqlite/vtab"
+
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
-	"modernc.org/sqlite/vtab"
 )
 
 // stagedRow is one request with the row identity SQLite knows it by.
@@ -74,6 +75,7 @@ type stagingState struct {
 	baseRows      map[stagedRowKey][]any      // rowids read from backing store during this tx
 	rowIdentity   map[stagedIdentityKey]int64 // stable typed row identity -> base rowid
 	stmtSnap      *stagedSnapshot             // statement-level rollback snapshot
+	stmtRows      int                         // rows the running statement wrote
 	spNamed       []stagedSnapshot            // named savepoints
 }
 
@@ -174,6 +176,7 @@ func (m *Module) BeginStatementWrite() {
 	if m == nil || m.staging == nil {
 		return
 	}
+	m.staging.stmtRows = 0
 	m.staging.stmtSnap = &stagedSnapshot{
 		mutations: cloneStaged(m.staging.mutations),
 		baseRows:  cloneBaseRows(m.staging.baseRows),
@@ -191,6 +194,10 @@ func (m *Module) RollbackStatementWrite() {
 	m.staging.baseRows = cloneBaseRows(snap.baseRows)
 	m.staging.stmtSnap = nil
 }
+
+// StatementRows is how many rows the last statement wrote. A row that already
+// held the values counts.
+func (m *Module) StatementRows() int { return m.staging.stmtRows }
 
 // StatementInserts returns the rowids of the rows the running statement staged.
 func (m *Module) StatementInserts() []string {
@@ -273,6 +280,7 @@ func (t *table) beginRow() (recordrelations.Relation, []string, error) {
 	if t.m.statement == nil {
 		return rel, nil, errors.New("record write was not prepared")
 	}
+	t.m.staging.stmtRows++
 	named := t.m.staging.statement.Columns[strings.ToLower(t.rel.object.Name)]
 	var cols []string
 	for _, col := range t.rel.catalog.Columns {
@@ -537,17 +545,25 @@ func (t *table) Delete(oldRowid int64) error {
 	if !ok {
 		return fmt.Errorf("row %d not found in %s", oldRowid, t.rel.object.Name)
 	}
-	// If deleting a row inserted earlier in this same transaction, simply drop it.
+	// A deletion takes the place of what this transaction did to the row before:
+	// an inserted row was never there, and a changed one goes as it was saved.
 	mutations := t.m.staging.mutations
-	if index < len(mutations) && mutations[index].Op == recordrelations.RequestInsert {
-		t.m.staging.mutations = slices.Delete(mutations, index, index+1)
-		return nil
+	changed := index < len(mutations)
+	if changed {
+		if mutations[index].Op == recordrelations.RequestInsert {
+			t.m.staging.mutations = slices.Delete(mutations, index, index+1)
+			return nil
+		}
+		before = recordrelations.CloneRow(mutations[index].Before)
 	}
 	dec, err := t.authorize(rel, recordrelations.WriteAttempt{Form: recordrelations.WriteFormDelete, Values: before, Before: before, TargetRow: before})
 	if err != nil {
 		return err
 	}
 	op := dec.Operation
+	if changed {
+		t.m.staging.mutations = slices.Delete(mutations, index, index+1)
+	}
 	t.stage(oldRowid, op.Request(recordrelations.Name(t.rel.object.Name), recordrelations.WriteRequest{Op: recordrelations.RequestDelete, Before: before}), recordrelations.WriteFormDelete)
 	return nil
 }

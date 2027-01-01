@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/aymanbagabas/go-udiff"
+
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -27,6 +28,10 @@ type ContentApplyPlan struct {
 	Before     *string                `json:"before,omitempty"`
 	After      string                 `json:"after"`
 	Hunks      []ContentApplyPlanHunk `json:"hunks"`
+	// WholeOnly marks a change that can only be accepted or declined as a whole.
+	WholeOnly bool `json:"whole_only,omitempty"`
+	// Target is the file a skip covers; plans stored without it cannot skip.
+	Target ContentReviewTarget `json:"target,omitzero"`
 }
 
 // ContentApplyPlanHunk is one host-authored selectable edit. Start and End are
@@ -48,15 +53,21 @@ func CompileContentApplyPlan(payload ContentApplyPayload) (*ContentApplyPlan, er
 		return nil, fmt.Errorf("content_apply tool and path are required")
 	}
 	before := derefContent(payload.Before)
-	hunks, err := compileContentApplyHunks(payload.Path, before, payload.After)
-	if err != nil {
-		return nil, err
+	var hunks []ContentApplyPlanHunk
+	var err error
+	if payload.WholeOnly {
+		hunks = []ContentApplyPlanHunk{newContentApplyHunk(payload.Path, 0, len(before), before, payload.After, 0)}
+	} else {
+		hunks, err = compileContentApplyHunks(payload.Path, before, payload.After)
+		if err != nil {
+			return nil, err
+		}
 	}
 	plan := ContentApplyPlan{
 		Version: contentApplyPlanVersion,
 		Tool:    payload.Tool, ToolCallID: payload.ToolCallID, Path: payload.Path,
 		Before: cloneStringPointer(payload.Before), After: payload.After,
-		Hunks: hunks,
+		Hunks: hunks, WholeOnly: payload.WholeOnly, Target: payload.Target,
 	}
 	id, err := plan.canonicalID()
 	if err != nil {
@@ -165,7 +176,7 @@ func (p ContentApplyPlan) Compose(decision api.ContentApplyDecision, approvedHun
 		}
 		return p.After, nil
 	}
-	if decision != api.ContentApplyApprovePartial || len(approvedHunks) == 0 {
+	if p.WholeOnly || decision != api.ContentApplyApprovePartial || len(approvedHunks) == 0 {
 		return "", ErrContentApplySelectionInvalid
 	}
 	selected := make(map[string]struct{}, len(approvedHunks))

@@ -63,12 +63,8 @@ type PolicyContext struct {
 	AuthorizedExecutionCapabilities []string
 	// CurrentActionReview carries the exact reasons approved by a human checkpoint for this invocation.
 	CurrentActionReview *hitl.CurrentActionReview
-	// AuthorizedDirectIP is true when a current-call direct-IP permit covers this invocation.
-	AuthorizedDirectIP bool
-	// DirectIPRequested is true when the would-be confinement selects NetworkDirectIP.
-	DirectIPRequested    bool
-	DirectIPVisibility   string
-	DeclaredDestinations []string
+	// DirectIP holds direct-IP authorization and request state for this invocation.
+	DirectIP PolicyDirectIP
 	// BoundaryApprovalSatisfied is true when the current action's typed capability
 	// checkpoint already resolved the approval result produced for this boundary.
 	BoundaryApprovalSatisfied bool
@@ -76,6 +72,16 @@ type PolicyContext struct {
 	PolicyWritesReviewed bool
 	// PackageExecution is the resolved package action.
 	PackageExecution *packageexec.Execution
+}
+
+// PolicyDirectIP groups direct-IP policy state for a single invocation.
+type PolicyDirectIP struct {
+	// Authorized is true when a current-call direct-IP permit covers this invocation.
+	Authorized bool
+	// Requested is true when the would-be confinement selects NetworkDirectIP.
+	Requested            bool
+	Visibility           string
+	DeclaredDestinations []string
 }
 
 // ChatSessionID returns the chat's root session, the identity chat-lifetime
@@ -118,14 +124,13 @@ type PolicyEngine interface {
 // ToolFilter limits listed tools for a profile.
 type ToolFilter struct {
 	// SurfaceID pins the coordinator declaration for typed native operations.
-	SurfaceID         string
-	ProfileID         string
-	ToolAccess        sandbox.ToolAccess
-	Namespace         string
-	ProjectRootCount  int
-	PythonSession     toolcontract.PythonSession
-	Rootless          bool
-	OmitStandingDraft bool
+	SurfaceID        string
+	ProfileID        string
+	ToolAccess       sandbox.ToolAccess
+	Namespace        string
+	ProjectRootCount int
+	PythonSession    toolcontract.PythonSession
+	Rootless         bool
 	// ProjectID and ProjectDir select the approval rules a turn runs under.
 	ProjectID, ProjectDir string
 	// RecordsDatabase is the quoted command word by which the turn addresses the

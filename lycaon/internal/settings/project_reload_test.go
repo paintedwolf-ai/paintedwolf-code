@@ -64,20 +64,20 @@ func TestReviewStoreReadsLiveProjectFileAfterSave(t *testing.T) {
 	testutil.FailErr(t, "PutProject initial", store.PutProject(dir, ReviewConfig{
 		ReviewPaths: []ContentReviewRule{{Path: "docs/**"}},
 	}))
-	if !store.Get(llm.SettingsScopeProject, dir).MatchesReviewPath("edit", "docs/a.md") {
+	if !store.Get(llm.SettingsScopeProject, dir).MatchesReviewPath("edit", dir, "docs/a.md") {
 		t.Fatal("expected docs/a.md to match saved review rule")
 	}
 
 	// Edit on disk: same store reflects updated rule and drops old one.
 	testutil.FailErr(t, "edit review.yaml", os.WriteFile(reviewPath, []byte("review_paths:\n  - path: infra/**\n"), 0o600))
 	cfg := store.Get(llm.SettingsScopeProject, dir)
-	if !cfg.MatchesReviewPath("edit", "infra/main.tf") || cfg.MatchesReviewPath("edit", "docs/a.md") {
+	if !cfg.MatchesReviewPath("edit", dir, "infra/main.tf") || cfg.MatchesReviewPath("edit", dir, "docs/a.md") {
 		t.Fatalf("after edit rules did not reload: %+v", cfg.ReviewPaths)
 	}
 
 	// Delete on disk: same store falls back to bundled/global config.
 	testutil.FailErr(t, "delete review.yaml", os.Remove(reviewPath))
-	if store.Get(llm.SettingsScopeProject, dir).MatchesReviewPath("edit", "infra/main.tf") {
+	if store.Get(llm.SettingsScopeProject, dir).MatchesReviewPath("edit", dir, "infra/main.tf") {
 		t.Fatal("after delete infra/main.tf should no longer match")
 	}
 
@@ -91,7 +91,7 @@ func TestReviewStoreReadsLiveProjectFileAfterSave(t *testing.T) {
 	if rej := store.ProjectRejected(dir); len(rej) == 0 {
 		t.Fatal("expected ProjectRejected after breaking review.yaml")
 	}
-	if !store.Get(llm.SettingsScopeProject, dir).MatchesReviewPath("edit", "unrelated/file.go") {
+	if !store.Get(llm.SettingsScopeProject, dir).MatchesReviewPath("edit", dir, "unrelated/file.go") {
 		t.Fatal("expected fail-closed review-everything rule when review.yaml is broken")
 	}
 	if err := store.PutProject(dir, ReviewConfig{ReviewPaths: []ContentReviewRule{{Path: "src/**"}}}); !errors.Is(err, ErrProjectSettingsNeedRepair) {

@@ -358,14 +358,61 @@ func (v *View) releaseWorkerMount(workspaceKey string) {
 	}
 }
 
-// workerWorkspaceProjection holds one worker workspace's snapshot state.
+// workerWorkspaceProjection holds one worker workspace's snapshot state. Below
+// its row come the worker's own folders, then its copy of the project.
 type workerWorkspaceProjection struct {
 	workspace WorkerWorkspace
-	expanded  bool
+	open      bool
 	mounted   bool
+	expanded  bool
+	folders   []rootProjection
 	roots     []workerRootProjection
 	marks     *workerworkspace.ChangeMarks
 	rows      int64
+}
+
+// workerSegment is one root below a worker's row. The only root of a project
+// copy has no row of its own: its children sit directly below the worker.
+type workerSegment struct {
+	id         string
+	label      string
+	projection *Projection
+	total      int64
+	merged     bool
+}
+
+func (s workerSegment) rows() int64 { return s.total - s.hidden() }
+
+func (s workerSegment) hidden() int64 {
+	if s.merged {
+		return 1
+	}
+	return 0
+}
+
+// segments lists the roots an open worker row shows.
+func (w *workerWorkspaceProjection) segments() []workerSegment {
+	if !w.expanded {
+		return nil
+	}
+	out := make([]workerSegment, 0, len(w.folders)+len(w.roots))
+	for i := range w.folders {
+		folder := &w.folders[i]
+		out = append(out, workerSegment{id: folder.root.ID, label: folder.root.Label, projection: &folder.projection, total: folder.rows})
+	}
+	for i := range w.roots {
+		root := &w.roots[i]
+		out = append(out, workerSegment{id: root.captured.ID, label: root.captured.Label, projection: &root.projection, total: root.rows, merged: len(w.roots) == 1})
+	}
+	return out
+}
+
+func (w *workerWorkspaceProjection) layout() {
+	w.expanded = w.open && (w.mounted || len(w.folders) > 0)
+	w.rows = 1
+	for _, segment := range w.segments() {
+		w.rows += segment.rows()
+	}
 }
 
 type workerRootProjection struct {
@@ -402,159 +449,103 @@ func (w *workerWorkspaceProjection) frameRows(ctx context.Context, start int64, 
 		return nil, nil, nil
 	}
 	var out []Row
-	var firstAncestors []Ancestor
-	wsRow := w.workspaceRow()
-
+	var ancestors []Ancestor
+	row := w.workspaceRow()
 	if start == 0 {
-		out = append(out, wsRow)
-		if len(out) >= limit || !w.expanded || !w.mounted {
-			return out, nil, nil
-		}
+		out = append(out, row)
 	}
-
-	wsAncestor := Ancestor{
-		Address: wsRow.Address,
-		Name:    wsRow.Name,
-		Kind:    "workspace",
-		Depth:   0,
-		Index:   0,
-		End:     w.rows,
-		Deleted: wsRow.Deleted,
-	}
-
-	if len(w.roots) == 1 {
-		// Single-root workspace: catalog root "." is merged into the workspace row at index 0.
-		// Catalog child rows start at catalog rank 1, which maps to workspace rank 1.
-		rp := &w.roots[0]
-		catOffset := start
-		if catOffset == 0 {
-			catOffset = 1
-		}
-		if catOffset < rp.rows {
-			rows, err := rp.projection.frameRows(ctx, catOffset, limit-len(out), rp.rows)
-			if err != nil {
-				return nil, nil, err
-			}
-			if len(rows) > 0 && len(out) == 0 {
-				anc, err := rp.projection.Ancestors(ctx, rows[0])
-				if err != nil {
-					return nil, nil, err
-				}
-				firstAncestors = append(firstAncestors, wsAncestor)
-				for _, a := range anc {
-					if a.Address.Path == "." {
-						continue
-					}
-					firstAncestors = append(firstAncestors, a)
-				}
-			}
-			out = append(out, rows...)
-		}
-		return out, firstAncestors, nil
-	}
-
-	// Multi-root workspace: row 0 is workspace, followed by each captured root at depth 1+.
 	base := int64(1)
-	for i := range w.roots {
-		rp := &w.roots[i]
-		if start >= base+rp.rows {
-			base += rp.rows
-			continue
-		}
-		subStart := max(int64(0), start-base)
-		rows, err := rp.projection.frameRows(ctx, subStart, limit-len(out), rp.rows)
-		if err != nil {
-			return nil, nil, err
-		}
-		for j := range rows {
-			rows[j].Depth++
-			if rows[j].Address.Path == "." && rows[j].Kind == "directory" {
-				rows[j].Name = rp.captured.Label
-			}
-		}
-		if len(rows) > 0 && len(out) == 0 {
-			firstAncestors = append(firstAncestors, wsAncestor)
-			anc, err := rp.projection.Ancestors(ctx, rows[0])
-			if err != nil {
-				return nil, nil, err
-			}
-			for _, a := range anc {
-				a.Depth++
-				a.Index += base
-				a.End += base
-				if a.Address.Path == "." {
-					a.Name = rp.captured.Label
-				}
-				firstAncestors = append(firstAncestors, a)
-			}
-		}
-		out = append(out, rows...)
+	for _, segment := range w.segments() {
 		if len(out) >= limit {
 			break
 		}
-		base += rp.rows
+		if start >= base+segment.rows() {
+			base += segment.rows()
+			continue
+		}
+		rows, err := segment.projection.frameRows(ctx, max(0, start-base)+segment.hidden(), limit-len(out), segment.total)
+		if err != nil {
+			return nil, nil, err
+		}
+		if len(rows) > 0 && len(out) == 0 {
+			above, err := segment.projection.Ancestors(ctx, rows[0])
+			if err != nil {
+				return nil, nil, err
+			}
+			ancestors = append(ancestors, Ancestor{Address: row.Address, Name: row.Name, Kind: "workspace", End: w.rows})
+			for _, ancestor := range above {
+				if ancestor.Address.Path == "." {
+					if segment.merged {
+						continue
+					}
+					ancestor.Name = segment.label
+				}
+				if !segment.merged {
+					ancestor.Depth++
+				}
+				ancestor.Index += base - segment.hidden()
+				ancestor.End += base - segment.hidden()
+				ancestors = append(ancestors, ancestor)
+			}
+		}
+		for i := range rows {
+			if segment.merged {
+				continue
+			}
+			rows[i].Depth++
+			if rows[i].Address.Path == "." && rows[i].Kind == "directory" {
+				rows[i].Name = segment.label
+			}
+		}
+		out = append(out, rows...)
+		base += segment.rows()
 	}
-	return out, firstAncestors, nil
+	return out, ancestors, nil
+}
+
+func workerRowAddress(workspaceKey string) Address {
+	return Address{WorkspaceKey: workspaceKey, Root: workspaceKey, Path: "."}
 }
 
 func (w *workerWorkspaceProjection) locate(ctx context.Context, address Address) (Location, error) {
-	wsAddr := Address{WorkspaceKey: w.workspace.WorkspaceKey, Root: w.workspace.WorkspaceKey, Path: "."}
 	if address.Root == w.workspace.WorkspaceKey {
 		if address.Path != "." {
 			return Location{}, ErrAddress
 		}
-		return Location{Address: wsAddr, Index: 0, Visible: true}, nil
+		return Location{Address: workerRowAddress(address.Root), Visible: true}, nil
 	}
-	// Validate that address.Root is one of the workspace's known captured roots.
-	knownRoot := false
-	for _, r := range w.workspace.Roots {
-		if r.CapturedRootID == address.Root {
-			knownRoot = true
-			break
-		}
-	}
-	if !knownRoot && w.mounted {
-		for _, rp := range w.roots {
-			if rp.captured.ID == address.Root {
-				knownRoot = true
-				break
-			}
-		}
-	}
-	if !knownRoot {
+	if !slices.ContainsFunc(w.workspace.Roots, func(r workerworkspace.Root) bool { return r.CapturedRootID == address.Root }) &&
+		!slices.ContainsFunc(w.roots, func(r workerRootProjection) bool { return r.captured.ID == address.Root }) {
 		return Location{}, ErrUnknownRoot
 	}
-	if !w.expanded || !w.mounted {
-		return Location{Address: wsAddr, Index: 0, Visible: false}, nil
-	}
-	if len(w.roots) == 1 {
-		rp := &w.roots[0]
-		if address.Path == "." {
-			return Location{Address: wsAddr, Index: 0, Visible: true}, nil
+	return w.locateSegment(ctx, address)
+}
+
+// locateSegment finds a path in one of the worker's roots. A root that is not
+// shown resolves to the worker's row.
+func (w *workerWorkspaceProjection) locateSegment(ctx context.Context, address Address) (Location, error) {
+	row := workerRowAddress(w.workspace.WorkspaceKey)
+	base := int64(1)
+	for _, segment := range w.segments() {
+		if segment.id != address.Root {
+			base += segment.rows()
+			continue
 		}
-		loc, err := rp.projection.Locate(ctx, address.Path)
+		if segment.merged && address.Path == "." {
+			return Location{Address: row, Visible: true}, nil
+		}
+		location, err := segment.projection.Locate(ctx, address.Path)
 		if err != nil {
 			return Location{}, err
 		}
-		if loc.Address.Path == "." {
-			loc.Address = wsAddr
+		if segment.merged && location.Address.Path == "." {
+			location.Address, location.Index = row, 0
+			return location, nil
 		}
-		return loc, nil
+		location.Index += base - segment.hidden()
+		return location, nil
 	}
-	base := int64(1)
-	for i := range w.roots {
-		rp := &w.roots[i]
-		if rp.captured.ID == address.Root {
-			loc, err := rp.projection.Locate(ctx, address.Path)
-			if err != nil {
-				return Location{}, err
-			}
-			loc.Index += base
-			return loc, nil
-		}
-		base += rp.rows
-	}
-	return Location{}, ErrUnknownRoot
+	return Location{Address: row}, nil
 }
 
 // isValidWorkerAddress validates an address that targets a worker workspace.

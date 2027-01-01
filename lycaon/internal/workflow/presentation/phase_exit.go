@@ -1,9 +1,10 @@
 package presentation
 
 import (
-	"github.com/lycaon/lycaon/pkg/api"
 	"net/url"
 	"strings"
+
+	"github.com/lycaon/lycaon/pkg/api"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/vocabulary"
@@ -49,8 +50,8 @@ type PhaseExitView struct {
 	Kind             string
 	AdvanceAuthority string
 	DepthParam       string
-	// CoordinatorAdvances reports whether workflow_advance is the coordinator's
-	// call on this phase, or the host's.
+	// CoordinatorAdvances reports whether the coordinator leaves this phase,
+	// or the host.
 	CoordinatorAdvances bool
 	// AdvancesOnGates reports whether the phase moves on once its gates pass. A
 	// terminal phase has nowhere to go and a human approval phase waits for the

@@ -33,14 +33,13 @@ func TestImplementDefaultParitySmoke(t *testing.T) {
 	// This smoke exercises workflow behavior, not confinement.
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "1")
 	mock := newScriptedLLM().on("default_parity",
-		loadSchemasStep("load-task", "task"),
-		toolStep("", call("c1", "task", wiring.TaskToolArgs("implementer", "[[scn:default_parity_worker]] Add a // TODO: review here comment at the top of main.go"))),
+		toolStep("", wiring.WorkerStart("c1", wiring.TaskToolArgs("implementer", "[[scn:default_parity_worker]] Add a // TODO: review here comment at the top of main.go"))),
 		textStep("Delegated to implementer to update main.go."),
 	).on("default_parity_worker",
 		toolStep("", call("w1", "command", map[string]any{"command": "printf '// TODO: review here\\npackage main\\n\\nfunc main() {}\\n' > main.go"})),
-		toolStep("", call("w2", "complete_leg", map[string]any{
+		toolStep("", wiring.Delivery("w2", map[string]any{
 			"leg_status":     "complete",
-			"brief":          "Added the TODO comment at the top of main.go.",
+			"summary":        "Added the TODO comment at the top of main.go.",
 			"objectives_met": []any{"Added the TODO comment to main.go."},
 		})),
 	)
@@ -75,7 +74,7 @@ func TestImplementDefaultParitySmoke(t *testing.T) {
 		testutil.FailErr(t, "DrainPendingWorkerJobs", err)
 	}
 	// The worker writes into an overlay; promotion makes its edits visible in the primary root.
-	if err := wiring.PromotePendingWriteOverlays(ctx, h, sess.ProjectID, sess.ID); err != nil {
+	if err := wiring.PromotePendingWriteOverlays(t, ctx, h, sess.ProjectID, sess.ID); err != nil {
 		testutil.FailErr(t, "PromotePendingWriteOverlays", err)
 	}
 	data, err := os.ReadFile(mainPath)
@@ -115,9 +114,6 @@ func TestImplementDefaultParitySmoke(t *testing.T) {
 		if strings.Contains(msg.Content, `<task job_id="`) && strings.Contains(msg.Content, "implementer") {
 			foundTask = true
 		}
-		if msg.Role == api.MessageRoleTool && strings.Contains(msg.Content, "state_start") {
-			t.Fatalf("trace must not include state_start: %q", msg.Content)
-		}
 	}
 	if !foundTask {
 		t.Fatal("expected task(implementer) worker completion trace on coordinator session")
@@ -127,12 +123,8 @@ func TestImplementDefaultParitySmoke(t *testing.T) {
 func TestImplementDefaultDisallowsPlanWriterSpawn(t *testing.T) {
 	mock := llm.NewMockProvider(&llm.MockConfig{
 		Responses: []llm.MockResponseEntry{{
-			Pattern: "spawn plan writer",
-			ToolCalls: []llm.MockToolCall{{
-				ID:   "call_task",
-				Name: "task",
-				Args: wiring.TaskToolArgs("plan-writer", "Draft a plan for auth refactor", "PLAN.md"),
-			}},
+			Pattern:      "spawn plan writer",
+			ToolCalls:    []llm.MockToolCall{wiring.MockWorkerStart("call_task", wiring.TaskToolArgs("plan-writer", "Draft a plan for auth refactor", "PLAN.md"))},
 			FollowUpText: "task handled",
 		}},
 	})

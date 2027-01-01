@@ -86,7 +86,7 @@ func runCommandTerminalCapture(
 		tools.EmitDirectIPLifecycle(tctx, tools.DirectIPLifecycleStarted)
 	}
 	request := hostcmd.Request{
-		Launch:     withFolderVariables(tctx, agentCommandLaunch(tctx, toolName, bound.confinement, bound.lease, commandLine)),
+		Launch:     projectpaths.WithFolderVariables(tctx, agentCommandLaunch(tctx, toolName, bound.confinement, bound.lease, commandLine)),
 		ProjectDir: cwd, RootID: tctx.FolderID(cwd), ProfileID: tctx.ProfileID(), Stages: stages, IOParams: ioParams,
 		PathExtra:  append([]string(nil), tctx.Host.HostResourcePathExtra...),
 		ServiceEnv: append([]string(nil), tctx.Host.HostResourceEnv...),

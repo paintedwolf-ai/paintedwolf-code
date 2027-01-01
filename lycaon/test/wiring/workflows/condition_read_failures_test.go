@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/citationmd"
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/evidence"
@@ -233,7 +234,7 @@ func TestUnreadableRunOpensNoGuard(t *testing.T) {
 				t.Errorf("%s stopped the closeout = %v with a readable run %v: %v", name, stopped, readable, refusal)
 			}
 		}
-		err := workeradmission.ObserveTaskDispatch(eval.Ctx, guards.WorkerAdmission(), sess, workeradmission.TaskIdentity{}, oartest.ToolCallContext("task", nil))
+		err := workeradmission.ObserveTaskDispatch(eval.Ctx, guards.WorkerAdmission(), sess, workeradmission.TaskIdentity{}, oartest.ToolCallContext("workers.insert", nil))
 		if (err == nil) != readable {
 			t.Errorf("task dispatch = %v with a readable run %v", err, readable)
 		}

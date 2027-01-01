@@ -40,6 +40,8 @@ func TestWatchKeysIdentifySiblingRows(t *testing.T) {
 		"requirements":      {RequirementsRow{Id: "1"}, RequirementsRow{Id: "2"}},
 		"worker_details":    {WorkerDetailsRow{Id: "1"}, WorkerDetailsRow{Id: "2"}},
 		"scan_details":      {ScanDetailsRow{Id: "1"}, ScanDetailsRow{Id: "2"}},
+		"instructions":      {InstructionsRow{InstructionId: "1"}, InstructionsRow{InstructionId: "2"}},
+		"notes":             {NotesRow{NoteId: "1"}, NotesRow{NoteId: "2"}},
 		"decision_requests": {DecisionRequestsRow{RequestId: "1"}, DecisionRequestsRow{RequestId: "2"}},
 	}
 	for _, rel := range All() {

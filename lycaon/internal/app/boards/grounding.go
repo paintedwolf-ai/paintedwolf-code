@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/briefingstore"
 	"github.com/lycaon/lycaon/internal/browser"
@@ -28,8 +27,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/page"
-	reporttools "github.com/lycaon/lycaon/internal/tools/native/reporting"
-	workertools "github.com/lycaon/lycaon/internal/tools/native/workercontrol"
 	"github.com/lycaon/lycaon/internal/visual"
 	"github.com/lycaon/lycaon/internal/visualscreen"
 	"github.com/lycaon/lycaon/internal/worker"
@@ -46,7 +43,7 @@ func (r *Runtime) WireGroundingAndFindings(ctx context.Context) error {
 	if err := r.wireGroundingCoordinators(); err != nil {
 		return err
 	}
-	if err := r.wireFindingAndProgressTools(); err != nil {
+	if err := r.wireFindingsAndProgress(); err != nil {
 		return err
 	}
 	if err := r.wireVisualAndRenderTools(ctx); err != nil {
@@ -76,12 +73,11 @@ func (r *Runtime) wireGroundingCoordinators() error {
 		State:     grounding.NewStateStore(),
 		Ledger:    r.deps.Storage.Sessions.Evidence,
 		RejectFmt: r.deps.Execution.Rejections,
-		Nudger:    r.deps.Sessions.Manager.Coordinator.Guidance,
 	}
 	return nil
 }
 
-func (r *Runtime) wireFindingAndProgressTools() error {
+func (r *Runtime) wireFindingsAndProgress() error {
 	r.Findings = findings.NewSQLStore(r.deps.Storage.Database)
 	if r.deps.Events != nil && r.deps.Events.Outbox != nil {
 		r.Findings.SetEventOutbox(r.deps.Events.Outbox)
@@ -101,32 +97,12 @@ func (r *Runtime) wireFindingAndProgressTools() error {
 		}
 	}
 	r.deps.Sessions.Manager.SetJobNames(r.WorkerRecords)
-	if err := native.RegisterMessageCoordinatorTool(r.deps.Execution.Host.Registry, workertools.MessageCoordinatorDeps{
-		Records:    r.WorkerRecords,
-		NeedsReply: r.deps.Sessions.Manager.Coordinator.Workers.MessageNeedsReply,
-	}); err != nil {
-		return fmt.Errorf("message_coordinator tool: %w", err)
-	}
-	if err := native.RegisterRecordFindingTool(r.deps.Execution.Host.Registry, reporttools.RecordFindingGates{
-		Grounding: r.Grounding,
-	}, r.Findings); err != nil {
-		return fmt.Errorf("record_finding tool: %w", err)
-	}
 	r.Progress = progress.NewSQLStore(r.deps.Storage.Database, r.deps.Storage.Sessions)
 	r.deps.Workflows.Manager.Fanout.Progress = r.Progress
 	r.deps.Sessions.Manager.SetProgressStore(r.Progress)
 	r.deps.Sessions.Manager.Verification.SetProgressStore(r.Progress)
 	r.deps.Execution.Host.Commands.SetVerificationProgress(r.Progress)
-	if err := native.RegisterUpdateProgressTool(r.deps.Execution.Host.Registry, r.Progress, r.deps.Sessions.Manager.Coordinator.ProgressClosure); err != nil {
-		return fmt.Errorf("update_progress tool: %w", err)
-	}
-	if err := native.RegisterCompleteLegTool(r.deps.Execution.Host.Registry, r.deps.DecodeCompleteLeg); err != nil {
-		return fmt.Errorf("complete_leg tool: %w", err)
-	}
 	r.Recall = recall.NewService(r.deps.Storage.Database, r.deps.Storage.Directory)
-	if err := native.RegisterRecallTool(r.deps.Execution.Host.Registry, r.Recall); err != nil {
-		return fmt.Errorf("recall tool: %w", err)
-	}
 	return nil
 }
 
@@ -240,19 +216,12 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 	r.deps.Sessions.Decisions = decisions.NewSQL(r.deps.Storage.Database)
 	r.deps.Sessions.Manager.SetDecisionStore(r.deps.Sessions.Decisions)
 	shown := workerroster.NewShownQuestions()
-	r.AnswerDecision = &worker.AnswerDecisionService{
+	r.DecisionAnswers = &worker.DecisionAnswerRows{
+		Database:  r.deps.Storage.Database,
 		Queue:     r.deps.Workers.Queue,
-		Tasks:     r.deps.Workers.Tasks,
 		Decisions: r.deps.Sessions.Decisions,
 		Resolver:  worker.NewSQLDecisionResolver(r.deps.Storage.Sessions, r.deps.Workers.Queue),
-		Reject:    r.deps.Execution.Rejections,
 		Shown:     shown,
-	}
-	if err := native.RegisterRequestDecisionTool(r.deps.Execution.Host.Registry, workertools.RequestDecisionDeps{
-		Recorder:  r.deps.Sessions.Decisions,
-		Artifacts: r.Visual,
-	}); err != nil {
-		return fmt.Errorf("request_decision tool: %w", err)
 	}
 	r.Calls = call.NewSQLManager(r.deps.Storage.Database)
 	r.deps.Sessions.Manager.Workers.Workspaces.SetCalls(r.Calls)
@@ -306,13 +275,12 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 	r.deps.Sessions.Manager.SetDeliveredWorkerIDs(func(ctx context.Context, sessionID string) ([]string, error) {
 		return roster.Reader.StateResultJobIDs(ctx, coordinator(sessionID), api.WorkerStateDelivered)
 	})
-	r.deps.Sessions.Manager.SetWorkerAffordances(func(ctx context.Context, sessionID string, requestedAt time.Time) (workeroutcomes.AffordanceSnapshot, error) {
-		aff, err := roster.Reader.SessionAffordances(ctx, coordinator(sessionID), requestedAt)
+	r.deps.Sessions.Manager.SetWorkerAffordances(func(ctx context.Context, sessionID string) (workeroutcomes.AffordanceSnapshot, error) {
+		aff, err := roster.Reader.SessionAffordances(ctx, coordinator(sessionID))
 		if err != nil {
 			return workeroutcomes.AffordanceSnapshot{}, err
 		}
 		return workeroutcomes.AffordanceSnapshot{
-			Tools:          aff.ToolNames(),
 			ObservedKnown:  true,
 			ObservedRounds: aff.ObservedRounds,
 		}, nil

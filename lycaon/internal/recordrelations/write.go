@@ -7,8 +7,9 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"gopkg.in/yaml.v3"
+
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // WriteOwnerScope names the run-graph ownership rule for a writable relation.
@@ -297,6 +298,12 @@ type WriteOperation struct {
 	ImmutableRows      bool `yaml:"immutable_rows,omitempty"`
 	ReadBackStagedOnly bool `yaml:"read_back_staged_only,omitempty"`
 	OpensNewRound      bool `yaml:"opens_new_round,omitempty"`
+	// Alone keeps every other change out of the row's transaction: its effect
+	// lies outside the database, where a refusal of another row cannot undo it.
+	Alone bool `yaml:"alone,omitempty"`
+	// Facts are what rules of a workflow, a posture or a project can be about.
+	// Every operation states them, if only as an empty list.
+	Facts []OperationFact `yaml:"facts"`
 	// Approval is what the gate and the card know the operation as.
 	Approval RowApproval `yaml:"approval"`
 	// ReleasedTools declares the proven shipped/retiring tool names whose
@@ -334,9 +341,10 @@ type WriteSpec struct {
 	// relation whose reader also shows the rows of other workers. A worker
 	// changes the rows of its running job and no others.
 	JobColumn string `yaml:"job_column,omitempty"`
-	// OutcomeNotices maps committed RowResult.Outcome values that did not carry
-	// out what the caller asked for to the notice written to the command output.
-	// {other} stands for the row of somebody else that caused the outcome.
+	// OutcomeNotices maps committed RowResult.Outcome values to the notice
+	// written to the command output.
+	// {other} stands for what else the outcome names, such as the row of
+	// somebody else that caused it. Without that, such a notice is not written.
 	OutcomeNotices map[string]string `yaml:"outcome_notices,omitempty"`
 	Operations     []WriteOperation  `yaml:"operations"`
 }
@@ -348,7 +356,11 @@ func (w *WriteSpec) OutcomeNotice(outcome, other string) string {
 	if w == nil || outcome == "" {
 		return ""
 	}
-	return strings.ReplaceAll(w.OutcomeNotices[outcome], "{other}", other)
+	notice := w.OutcomeNotices[outcome]
+	if other == "" && strings.Contains(notice, "{other}") {
+		return ""
+	}
+	return strings.ReplaceAll(notice, "{other}", other)
 }
 
 // IsRowidAlias reports whether col is one of SQLite's built-in rowid aliases.
@@ -788,6 +800,9 @@ func validateWriteOperation(op *WriteOperation, cols map[string]WriteColumnSpec)
 		if _, hasLiteral := op.Defaults[col]; hasLiteral {
 			return fmt.Errorf("write operation %q column %q cannot appear in both defaults and host_defaults", op.ID, col)
 		}
+	}
+	if err := op.validateFacts(cols); err != nil {
+		return fmt.Errorf("write operation %q: %w", op.ID, err)
 	}
 	if err := op.Approval.validate(op.Effect, cols); err != nil {
 		return fmt.Errorf("write operation %q: %w", op.ID, err)

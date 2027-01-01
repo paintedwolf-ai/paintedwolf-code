@@ -128,20 +128,21 @@ func preInvokeService(t *testing.T, state State) *Service {
 	policy.SetSources(nil, nil, nil, stubFeedback{}, nil)
 	policy.SetPipeline(pipeline)
 
-	svc := New(nil, policy, nil, nil, state, nil, nil, nil, nil, nil, nil, nil)
+	svc := New(nil, nil, policy, nil, nil, state, nil, nil, nil, nil, nil, nil, nil)
 	svc.SetSurface(stubSurface{})
 	return svc
 }
 
 // No worker goes out while it is unknown whether the run waits for a person.
-func TestBeforeToolHoldsATaskWhileItsWorkflowIsUnread(t *testing.T) {
+func TestAWorkerRowWaitsWhileItsWorkflowIsUnread(t *testing.T) {
 	unread := errors.New("run cannot be read")
 	svc := preInvokeService(t, stubState{state: surface.ImplementSessionState{WorkflowUnread: unread}})
 	sess := &api.Session{ID: "coord-1", Posture: api.SessionPostureBuild}
-	if _, _, err := svc.BeforeTool(t.Context(), sess, nil, "task", map[string]any{
+	svc.store = stubSessions{sess: sess}
+	if err := svc.BeforeWorkerRow(t.Context(), sess.ID, map[string]any{
 		"agent_type": "path-explorer", "brief": map[string]any{"goal": "work", "done_when": []any{"done"}},
-	}); !errors.Is(err, unread) {
-		t.Fatalf("task while the workflow is unread = %v", err)
+	}, nil); !errors.Is(err, unread) {
+		t.Fatalf("a worker row while the workflow is unread = %v", err)
 	}
 }
 
@@ -151,11 +152,11 @@ func TestBeforeToolObservesWaitVisibility(t *testing.T) {
 	history := []api.Message{{
 		Role:      api.MessageRoleAssistant,
 		Content:   "Still running",
-		ToolCalls: []api.ToolCall{{ID: "wait-1", Name: "wait"}},
+		ToolCalls: []api.ToolCall{{ID: "wait-1", Name: "command"}},
 	}}
 
-	ctx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"wait"}))
-	_, _, err := svc.BeforeTool(ctx, sess, history, "wait", map[string]any{"timeout_ms": 60000})
+	ctx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command"}))
+	_, _, err := svc.BeforeTool(ctx, sess, history, "command", map[string]any{"command": `wait "SELECT id FROM tasks WHERE state = 'done'"`})
 	refusal, rejected := guidance.RefusalFromError(err)
 	if !rejected || refusal.Code().String() != policycode.WaitHiddenText.String() {
 		t.Fatalf("expected %s refusal, got %v", policycode.WaitHiddenText, err)
@@ -204,7 +205,7 @@ func TestBeforeFinishSkipsHostNoToolTurnWhenInvokeDisallowed(t *testing.T) {
 
 	sess := &api.Session{ID: "coord-1", Posture: api.SessionPostureBuild}
 	state := stubState{state: surface.ImplementSessionState{WorkersInFlight: 1}}
-	svc := New(stubSessions{sess: sess}, policy, nil, nil, state, nil, nil, nil, nil, closeouts.New(stubSessions{sess: sess}), nil, nil)
+	svc := New(stubSessions{sess: sess}, nil, policy, nil, nil, state, nil, nil, nil, nil, closeouts.New(stubSessions{sess: sess}), nil, nil)
 
 	reject, blocked := svc.BeforeFinish(
 		t.Context(), sess, nil, "Final summary.", guidance.CloseoutDraft{}, surface.SurfaceImplementDispatch, false, nil, false,
@@ -242,7 +243,7 @@ func TestBeforeFinishPrioritizesOpenProgressAndStopsOnExhaustion(t *testing.T) {
 		},
 		progress: progressStore,
 	}
-	svc := New(store, policy, nil, nil, state, nil, nil, nil, nil, closeoutSvc, nil, nil)
+	svc := New(store, nil, policy, nil, nil, state, nil, nil, nil, nil, closeoutSvc, nil, nil)
 	svc.SetProgress(progressStore)
 
 	history := []api.Message{
@@ -346,7 +347,7 @@ func TestPlanCloseoutBlocksUnmetCriteriaAndAssertCompletion(t *testing.T) {
 	sess := &api.Session{ID: "coord-plan", ProjectID: "proj-1", Posture: api.SessionPostureBuild}
 	store := stubSessions{sess: sess}
 	state := stubState{state: surface.ImplementSessionState{}}
-	svc := New(store, policy, nil, nil, state, nil, stubWorkspace{path: "/tmp/ws"}, nil, nil, closeouts.New(store), nil, nil)
+	svc := New(store, nil, policy, nil, nil, state, nil, stubWorkspace{path: "/tmp/ws"}, nil, nil, closeouts.New(store), nil, nil)
 
 	svc.SetPlanCloseout(stubPlanCloseout{verdict: workerplan.CloseoutVerdict{OK: true}})
 	if reject, blocked := svc.PlanCloseout(t.Context(), sess, true, true); blocked || reject != nil {

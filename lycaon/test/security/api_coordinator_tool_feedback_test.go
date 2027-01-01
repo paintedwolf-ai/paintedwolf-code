@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -68,56 +67,6 @@ func (s *sequentialLLMClient) Stream(ctx context.Context, req modelcall.Completi
 		}
 	}()
 	return ch, nil
-}
-
-func TestCoordinatorPromptRejectsOffSurfaceDelegate(t *testing.T) {
-	mock := &sequentialLLMClient{completions: []*modelcall.Completion{
-		{ToolCalls: []wire.ToolCall{{
-			ID:   "call_delegate",
-			Name: "plan_from_blueprint",
-			Args: map[string]any{},
-		}}},
-		{Content: "cannot delegate yet"},
-	}}
-	h := wiring.BuildForTest(t, wiring.WithLLMClient(mock), wiring.WithoutCoordinatorLoop())
-	srv := h.Server
-	store := h.Store
-	blueprintMgr := h.Workflows.Blueprints
-	sess := createSessionHTTP(t, srv, t.TempDir())
-	ctx := t.Context()
-
-	startBody := planStartBody
-	req := AuthedRequest(t, http.MethodPost, "/v1/sessions/"+sess.ID+"/workflow-runs", strings.NewReader(startBody))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	if w.Code != http.StatusCreated {
-		t.Fatalf("start status = %d body = %s", w.Code, w.Body.String())
-	}
-	var run wire.WorkflowRun
-	if err := json.Unmarshal(w.Body.Bytes(), &run); err != nil {
-		testutil.FailErr(t, "unmarshal JSON document", err)
-	}
-	SeedPlanStub(t, blueprintMgr, run.ProjectID, run.BlueprintPath)
-
-	if _, err := h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "delegate now"); err != nil {
-		testutil.FailErr(t, "run coordinator prompt", err)
-	}
-
-	msgs, err := store.Transcript.GetMessages(ctx, sess.ID)
-	testutil.FailErr(t, "store.GetMessages failed", err)
-	seenRejection := false
-	for _, msg := range msgs {
-		if result := msg.ToolResult; result != nil && result.ToolCallID == "call_delegate" {
-			if result.Tool != "plan_from_blueprint" || result.Outcome != wire.ToolResultOutcomeRejected || !slices.Contains(result.Codes, "SPEC_POSTURE_DELEGATION_FORBIDDEN") {
-				t.Fatalf("off-surface delegate result = %+v", result)
-			}
-			seenRejection = true
-		}
-	}
-	if !seenRejection {
-		t.Fatal("off-surface delegate call has no structured rejection")
-	}
 }
 
 func TestCoordinatorPromptSuccessWorkflowGateBanner(t *testing.T) {

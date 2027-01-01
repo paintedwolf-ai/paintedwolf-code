@@ -262,14 +262,19 @@ func (s *Store) recoveryPage(ctx context.Context, after string) ([]Request, erro
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
+	unread := bootrecovery.Items{Kind: "file request"}
 	for rows.Next() {
 		r, err := scanRequest(rows)
-		if err != nil {
+		if err != nil && r.ID == "" {
 			return nil, err
+		}
+		if err != nil {
+			unread.Fail(r.ID, err)
+			continue
 		}
 		requests = append(requests, r)
 	}
-	return requests, rows.Err()
+	return requests, errors.Join(unread.Err(), rows.Err())
 }
 
 func (s *Store) recoverRequest(ctx context.Context, r Request, reconcile Reconcile) error {

@@ -116,6 +116,16 @@ func GrantKey(action ProposedAction) identitykey.Key {
 	return identity.Digest("action_")
 }
 
+// ExactApprovalKey identifies what an exact approval holds for: the action, and
+// the files of it that a path rule asks about.
+func ExactApprovalKey(action ProposedAction) string {
+	key := GrantKey(action)
+	if len(action.Invocation.RuledFiles) == 0 {
+		return key.String()
+	}
+	return key.With(canonicalIDs(action.Invocation.RuledFiles)...).Digest("action_").String()
+}
+
 func packageExecutionIdentity(action ProposedAction) string {
 	if action.Execution.PackageExecution == nil {
 		return ""

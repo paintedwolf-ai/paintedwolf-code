@@ -55,9 +55,7 @@ func ReadDecisionRequests(ctx context.Context, rc ReaderContext, req recordrelat
 		if err != nil {
 			return nil, fmt.Errorf("decision %s artifacts: %w", d.DecisionID, err)
 		}
-		if len(images) == 1 {
-			row.ArtifactId = &images[0]
-		} else if row.ArtifactIds, err = jsonTexts(images); err != nil {
+		if row.Artifacts, err = jsonTexts(images); err != nil {
 			return nil, err
 		}
 		out = append(out, row)
@@ -127,7 +125,7 @@ func ReadUserQuestions(ctx context.Context, rc ReaderContext, req recordrelation
 
 func userQuestionRow(ask runstate.CoordinatorAsk) (recordrelations.UserQuestionsRow, error) {
 	row := recordrelations.UserQuestionsRow{
-		QuestionId: ask.ID, Prompt: ask.Prompt, ResponseType: optString(ask.ResponseType),
+		QuestionId: ask.ID, Question: ask.Prompt, ResponseType: optString(ask.ResponseType),
 		State: optString(askState(ask.State)), Answer: optString(ask.Response), SecretVariable: optString(ask.SecretVariable),
 		CreatedAt: optString(storedTime(&ask.CreatedAt)), AnsweredAt: optString(storedTime(ask.AnsweredAt)),
 	}

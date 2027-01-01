@@ -18,7 +18,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/internal/workercontext"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -180,7 +179,7 @@ func TestCompositeWorkerContextToolsAndChecklists(t *testing.T) {
 	matcher, err := prompts.LoadPlaybookMatcherEffective(contract)
 	testutil.FailErr(t, "load playbook matcher", err)
 
-	want := []string{"command", "edit", "grep", "list_dir", "read", "scan_pack", "write"}
+	want := []string{"command", "edit", "grep", "list_dir", "read", "write"}
 	c := &workercontext.CompositeWorkerContext{
 		Tools: workercontext.LegToolListerFunc(func(_ context.Context, _ *api.Session, profileID string) ([]string, error) {
 			if profileID != "implement" {
@@ -250,7 +249,7 @@ func TestCompositeWorkerContextScanDigestAndInvocationPreservation(t *testing.T)
 			return digestScans{}, nil
 		},
 		Tools: workercontext.LegToolListerFunc(func(context.Context, *api.Session, string) ([]string, error) {
-			return []string{"scan_query"}, nil
+			return []string{"command"}, nil
 		}),
 		AgentsFor: func(*api.Session) profiles.AgentProfileResolver { return agents },
 		AgentsMDChain: func(got context.Context, childID, _ string, _ []string) (api.Message, error) {
@@ -276,9 +275,7 @@ func TestCompositeWorkerContextScanDigestAndInvocationPreservation(t *testing.T)
 	}
 }
 
-func TestWorkerScansRequireAnOfferedToolThatCanInspectScanIDs(t *testing.T) {
-	schemas, err := toolschema.LoadBundled()
-	testutil.FailErr(t, "load tool schemas", err)
+func TestWorkerScansRequireTheCommandThatReadsThem(t *testing.T) {
 	agents := orchestration.NewMemoryAgentRegistry()
 	testutil.FailErr(t, "load agents", orchestration.LoadRequiredAgentRegistry(t.Context(), agents))
 	sess := &api.Session{ID: "child", ParentSessionID: "parent", AgentType: "skeptic", WorkspacePath: t.TempDir()}
@@ -300,21 +297,9 @@ func TestWorkerScansRequireAnOfferedToolThatCanInspectScanIDs(t *testing.T) {
 			t.Fatalf("tools %v: lister calls = %d, digest entries = %d, want inspection = %v", offered, calls, len(got.ScanDigest), want)
 		}
 	}
-	check(false, toolcontract.ToolScanList)
-	check(false, toolcontract.ToolRead, toolcontract.ToolScanList)
-	inspectors := 0
-	for _, tool := range toolcontract.ClassMembers(toolcontract.ClassScanDrilldown) {
-		props, _ := schemas.Tools[tool].Schema["properties"].(map[string]any)
-		_, acceptsIDs := props["scan_ids"]
-		check(acceptsIDs, tool)
-		check(acceptsIDs, toolcontract.ToolScanList, tool)
-		if acceptsIDs {
-			inspectors++
-		}
-	}
-	if inspectors == 0 {
-		t.Fatal("no scan drilldown accepts scan IDs")
-	}
+	check(false, toolcontract.ToolRead)
+	check(true, toolcontract.ToolCommand)
+	check(true, toolcontract.ToolRead, toolcontract.ToolCommand)
 }
 
 func TestCompositeWorkerContextPlanReviewPlaybooksInReviewPhase(t *testing.T) {

@@ -66,6 +66,9 @@ type AgentPromptSurface struct {
 	SessionScratchDir     string
 	Posture               gate.Posture
 	CommandExternalHidden bool
+	// ClosedPersonalPlaces are the person's own folders that programs of the
+	// session cannot read without an approval.
+	ClosedPersonalPlaces []string
 }
 
 type AgentToolSurfaceData struct {

@@ -49,7 +49,7 @@ var diagnosticFields = []string{
 	"index", "type", "locators", "locators_truncated", "interactive_truncated", "timeout",
 	"work_ids", "job_ids", "missing_claim_ids", "expected_claim_ids", "json_open_paths",
 	"json_trailing_members", "json_trailing_belongs_under", "misplaced_fields", "conflict_keys",
-	"issues", "schema_issues", "repairs", "unknown_groups", "unaccounted_group_ids",
+	"issues", "schema_issues", "repairs", "unknown_groups", "unaccounted_examples",
 	"input_sent", "navigation_pending", "completed_action_count", "completed_actions", "interactive_controls",
 }
 

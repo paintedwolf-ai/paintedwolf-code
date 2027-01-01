@@ -4,13 +4,15 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
+
+	"modernc.org/sqlite"
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/recordsql"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
-	"modernc.org/sqlite"
 )
 
 // RecordRequestHost makes record relations writable for one session.
@@ -29,8 +31,13 @@ type RecordRequestHost struct {
 	// Admission decides one commit. A transaction that also changes a root keeps
 	// its writer lease while a person answers. A typed refusal refuses the commit.
 	Admission func() recordcommits.Admission
-	// Applied is told of each commit that changed records.
+	// Applied is told of each commit that was settled.
 	Applied func(recordcommits.Record)
+	// Unmatched is told of each statement that succeeded and wrote no row. id
+	// stands for that one statement.
+	Unmatched func(id string, relation recordrelations.Name, form recordrelations.WriteFormKind)
+	// Settled hears what became of the work a call left for its end.
+	Settled func(context.Context, []recordcommits.Record) error
 	// Ended is told of each commit whose end part changed records.
 	Ended func(recordcommits.Record)
 	// OnOutcomeNotices receives declared outcome notices collected at the end
@@ -129,6 +136,9 @@ func (r *RecordRequests) End(ctx context.Context) ([]recordcommits.Record, error
 			r.host.Ended(rec)
 		}
 		err = errors.Join(err, rec.Err())
+	}
+	if len(records) > 0 && r.host.Settled != nil {
+		err = errors.Join(err, r.host.Settled(ctx, records))
 	}
 	return records, recordFailure(err)
 }
@@ -251,6 +261,11 @@ func (s *session) endRequests(ctx context.Context, p *admit.Plan, auto bool, fai
 	switch {
 	case failed == nil:
 		s.records.CommitStatementWrite()
+		if told := s.store.in.Records.host.Unmatched; told != nil && s.records.StatementRows() == 0 {
+			for o := range p.RequestWrites {
+				told(fmt.Sprintf("%s/%d", s.store.in.OperationID, s.statements), recordrelations.Name(o.Name), p.RequestForm)
+			}
+		}
 	case auto:
 		return s.takeBack(ctx, failed)
 	default:
@@ -316,7 +331,7 @@ func (s *session) keepRecord(record *recordcommits.Record, err error) error {
 		return recordFailure(err)
 	}
 	s.result.Records = append(s.result.Records, *record)
-	if record.Changed() && s.store.in.Records != nil && s.store.in.Records.host.Applied != nil {
+	if s.store.in.Records != nil && s.store.in.Records.host.Applied != nil {
 		s.store.in.Records.host.Applied(*record)
 	}
 	return recordFailure(record.Err())

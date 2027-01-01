@@ -44,16 +44,17 @@ func appendSummaryPage(summary, page compactionSummary, tokens int) compactionSu
 }
 
 // mergeSummaryItems appends a page. A repeated item keeps its newest position
-// and page range.
+// and rests on every page that stated it.
 func mergeSummaryItems(accepted, page []messageview.ContinuationSummaryItem) []messageview.ContinuationSummaryItem {
 	all := append(append([]messageview.ContinuationSummaryItem(nil), accepted...), page...)
-	seen := make(map[string]struct{}, len(all))
+	seen := make(map[string]int, len(all))
 	kept := all[:0:0]
 	for i := len(all) - 1; i >= 0; i-- {
-		if _, ok := seen[all[i].Text]; ok {
+		if newest, ok := seen[all[i].Text]; ok {
+			kept[newest] = kept[newest].RestingAlsoOn(all[i].Pages())
 			continue
 		}
-		seen[all[i].Text] = struct{}{}
+		seen[all[i].Text] = len(kept)
 		kept = append(kept, all[i])
 	}
 	slices.Reverse(kept)
@@ -99,8 +100,10 @@ func survivingSummaryPageIDs(summary compactionSummary) map[uint64]struct{} {
 	pages := make(map[uint64]struct{})
 	for _, list := range [][]messageview.ContinuationSummaryItem{summary.Facts, summary.Completed, summary.Reacquire} {
 		for _, item := range list {
-			if item.PageID > 0 {
-				pages[item.PageID] = struct{}{}
+			for _, page := range item.Pages() {
+				if page.PageID > 0 {
+					pages[page.PageID] = struct{}{}
+				}
 			}
 		}
 	}
@@ -110,8 +113,10 @@ func survivingSummaryPageIDs(summary compactionSummary) map[uint64]struct{} {
 func ordCoveredBySummary(ord int64, summary compactionSummary) bool {
 	for _, list := range [][]messageview.ContinuationSummaryItem{summary.Facts, summary.Completed, summary.Reacquire} {
 		for _, item := range list {
-			if ord >= item.StartOrd && ord <= item.EndOrd {
-				return true
+			for _, page := range item.Pages() {
+				if ord >= page.StartOrd && ord <= page.EndOrd {
+					return true
+				}
 			}
 		}
 	}

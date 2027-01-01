@@ -9,6 +9,6 @@ missing_signals:
     fix: "Complete plan review via the optional critique leave from approve."
 satisfy_auto:
   - "Start a worker for each review_loop agent of the workflow (e.g. plan-reviewer / plan-reviewer-alt)."
-  - "Weigh the critique, then call `submit_verdict` (APPROVED|NEEDS_REVISION per the phase verdict_schema)."
+  - "Weigh the critique, then record the verdict in `verdicts` (APPROVED or NEEDS_REVISION)."
 satisfy:
-  - "Dispatch review_loop critics and record the verdict via `submit_verdict` — a terminal verdict satisfies evidence_passed:plan_review."
+  - "Dispatch review_loop critics and record the verdict in `verdicts` — a terminal verdict satisfies evidence_passed:plan_review."

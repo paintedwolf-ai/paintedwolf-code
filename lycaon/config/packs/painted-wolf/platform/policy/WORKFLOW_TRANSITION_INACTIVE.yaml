@@ -3,21 +3,19 @@ id: WORKFLOW_TRANSITION_INACTIVE
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.rejection_code]
+requires_facts: [paintedwolf.next_phase_open, paintedwolf.open_transitions, paintedwolf.phase, paintedwolf.rejection_code, paintedwolf.requested]
 when: paintedwolf.rejection_code == "WORKFLOW_TRANSITION_INACTIVE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: rule:coordinator
-message: workflow_transition requires an active running workflow run
-what: "workflow_transition has no active running workflow to advance."
-cause: workflow_transition requires an active running workflow run
-why: "A transition applies only to the current active run and cannot create or resume one implicitly."
-fix: "Inspect the current session workflow state. If the task calls for a new workflow, use its proposal and human approval path; do not start a replacement merely to make this transition available."
-instead: "Preserve completed or paused workflow state and use the current task's available actions."
+message: '{% if paintedwolf.requested %}The workflow is no longer in phase `{{ paintedwolf.requested }}`; it is in `{{ paintedwolf.phase }}`.{% else %}No workflow is running that this row could move.{% endif %}'
+what: '{% if paintedwolf.requested %}The workflow is no longer in phase `{{ paintedwolf.requested }}`; it is in `{{ paintedwolf.phase }}`.{% else %}No workflow is running that this row could move.{% endif %}'
+cause: '{% if paintedwolf.requested %}The workflow moved on while the change was waiting.{% else %}There is no run, or the run is paused or has ended.{% endif %}'
+why: 'An exit applies only to the phase that the run is in.'
+fix: '{% if paintedwolf.requested %}{% if paintedwolf.open_transitions %}Exits that are open now, as `transition_id`: {{ paintedwolf.open_transitions }}. {% endif %}{% if paintedwolf.next_phase_open %}The next phase is open with the `transition_id` `next`. {% else %}{% if paintedwolf.open_transitions %}{% else %}No exit of this phase is open to you now. {% endif %}{% endif %}Read the duties of the current phase before you leave it.{% else %}Keep the accepted results. If the task needs a new workflow, propose one; the person starts it.{% endif %}'
+instead: 'Go on with what the task needs now.'
 x-paintedwolf-scenarios:
-  - id: default
-    vars:
-      detail: bad args
-      path: src/main.go
-      profile: coordinator
-      tool: workflow_transition
+  - id: none
+    vars: {}
+  - id: moved
+    vars: {phase: implement, requested: plan, next_phase_open: true}

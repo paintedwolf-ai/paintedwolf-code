@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/bootrecovery"
@@ -36,12 +37,19 @@ func TestStartSettlesTheWorkersBesideADamagedOne(t *testing.T) {
 	if fault != nil {
 		t.Errorf("one damaged worker failed the step: %v", fault)
 	}
-	named := map[string]bool{}
+	named, damage := map[string]bool{}, map[string]bool{}
 	for _, item := range items {
 		named[item.ID] = true
+		var view *ViewRecoveryError
+		if errors.As(item.Err, &view) {
+			damage[item.ID] = view.Reason == recovery.ReasonUnresolvedSettlement
+		}
 	}
-	if len(named) != 2 || !named["a-damaged"] || !named["c-shared"] {
-		t.Errorf("reported %v, want the damaged worker and the second one of the shared folder", items)
+	if len(named) != 3 || !named["a-damaged"] || !named["b-shared"] || !named["c-shared"] {
+		t.Errorf("reported %v, want the damaged worker and both of the shared folder", items)
+	}
+	if len(damage) != 2 || !damage["b-shared"] || !damage["c-shared"] {
+		t.Errorf("reported %v, want the damage of the shared folder for both of its workers", items)
 	}
 	for job, want := range map[string]bool{"a-damaged": false, "b-shared": false, "c-shared": false, "d-healthy": true} {
 		var stopped bool

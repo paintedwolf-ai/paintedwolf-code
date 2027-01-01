@@ -1,0 +1,1 @@
+`sqlite3 {{ coordination_records }} "INSERT INTO scan_requests(categories) VALUES (json_array('security')); SELECT state, pass_id, scan_ids, error FROM scan_requests ORDER BY created_at DESC LIMIT 1"`. Without `categories` every scanner runs; with `paths`, such as `json_array('src/app')`, only those files and folders are scanned

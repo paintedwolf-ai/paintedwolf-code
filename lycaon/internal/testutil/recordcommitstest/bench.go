@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"modernc.org/sqlite"
+
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -19,7 +21,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
-	"modernc.org/sqlite"
 )
 
 const (
@@ -108,6 +109,11 @@ func (b *Bench) NewStore() *recordcommits.Store {
 		}
 	}
 	return recordcommits.New(b.handle, db.New(b.handle), recordcommits.Options{Services: services, Roots: b.Roots, After: b.After})
+}
+
+// NoRules is a project and a posture without a rule about rows.
+func NoRules(context.Context, string, recordrelations.WriteOperation, map[string]any) error {
+	return nil
 }
 
 // Service is the bench's service of that name, for a store that binds it itself.

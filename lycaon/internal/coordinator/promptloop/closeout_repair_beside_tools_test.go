@@ -29,7 +29,7 @@ func TestADirectiveBesideToolCallsRepairsTheKeptAnswer(t *testing.T) {
 	const repaired = "It retries twice [internal/retry.go:7](internal/retry.go#L7)."
 	for _, tc := range []struct {
 		name, tool, beside, want string
-		awaiting, lastBlock      bool
+		awaiting                 bool
 		notices                  int
 		refuse, stopped          error
 	}{
@@ -38,7 +38,6 @@ func TestADirectiveBesideToolCallsRepairsTheKeptAnswer(t *testing.T) {
 		{name: "a batch that ends the cycle", tool: "read", awaiting: true, want: repaired},
 		{name: "a repair still open when the batch ends the cycle", tool: "read", awaiting: true, refuse: errStillOpen},
 		{name: "a repair exhausted when the batch ends the cycle", tool: "read", awaiting: true, refuse: guidance.ErrCloseoutStopped},
-		{name: "a refused question that ends the run", tool: "ask_user", lastBlock: true, want: repaired},
 		{name: "a read in a stopped run", tool: "read", stopped: errors.New("run stopped")},
 		{name: "a command in a stopped run", tool: "command", stopped: errors.New("run stopped")},
 		{name: "a write in a stopped run", tool: "write", stopped: errors.New("run stopped")},
@@ -50,10 +49,6 @@ func TestADirectiveBesideToolCallsRepairsTheKeptAnswer(t *testing.T) {
 			retained := activeRetained("It retries twice [gone.go:7].", 1, false, "INVEST_HANDLE_NOT_OBSERVED")
 			retained.CitationRepair = true
 			ledger := &midTurnLedgerStub{}
-			if tc.lastBlock {
-				// The question is refused, so the source was read before it.
-				ledger.records = append(ledger.records, retryRead())
-			}
 			awaiting := false
 			reg := toolstest.NewRegistry()
 			_ = reg.Register(tc.tool, func(context.Context, map[string]any, tools.ToolContext) (string, error) {
@@ -115,9 +110,6 @@ func TestADirectiveBesideToolCallsRepairsTheKeptAnswer(t *testing.T) {
 			}
 			st.stampOfferedToolNames([]tools.ToolMeta{{Name: tc.tool}})
 			st.reader = testCoordinatorReader(t, st.offeredToolNames...)
-			if tc.lastBlock {
-				st.blockedBatchesThisStreak = BlockedLoopAbsoluteCap - 1
-			}
 			sess := &api.Session{ID: "s", WorkspacePath: t.TempDir()}
 			out, err := loop.processPromptLoopAssistantTurn(t.Context(), sess, sess.ID, PromptRunInput{}, 0, 20, "implement_investigate", "inspect", st, carrier, &modelcall.Completion{ToolCalls: carrier.ToolCalls})
 			testutil.FailErr(t, "process the turn", err)

@@ -57,19 +57,21 @@ func (r viewRepair) publish(ctx context.Context, sess *api.Session) (bool, error
 		}
 		changed = append(changed, row)
 	}
+	// The changed row has broken the sent prefix already, so the repair takes a
+	// staged record with it, as a cut does.
 	pending, _, err := compactionReader{transcript: r.transcript, compaction: r.compactions}.matchingPendingEnrichment(ctx, sess.ID, view)
 	if err != nil {
 		return false, err
 	}
 	view.Messages = withCurrentRows(view.Messages, changed)
 	if record := effectivePriorContinuation(view, pending); record != nil {
-		view.Continuation, err = r.compactor.WithoutOutdatedPages(ctx, record, changed, func(ctx context.Context, afterOrd, throughOrd int64, limit int) ([]api.Message, int64, error) {
+		repaired, err := r.compactor.WithoutOutdatedPages(ctx, record, changed, func(ctx context.Context, afterOrd, throughOrd int64, limit int) ([]api.Message, int64, error) {
 			return readCoveredRows(ctx, r.transcript, sess.ID, afterOrd, throughOrd, limit)
 		})
 		if err != nil {
 			return false, err
 		}
-		if err := renderRecordInto(ctx, view.Messages, view.Continuation); err != nil {
+		if err := putRecord(ctx, r.compactor, view, repaired); err != nil {
 			return false, err
 		}
 	}
@@ -80,7 +82,7 @@ func (r viewRepair) publish(ctx context.Context, sess *api.Session) (bool, error
 		return false, err
 	}
 	sess.CompactionGeneration = view.Generation
-	r.enrichment.forget(sess.ID)
+	r.enrichment.prefixReplaced(sess.ID)
 	return true, nil
 }
 

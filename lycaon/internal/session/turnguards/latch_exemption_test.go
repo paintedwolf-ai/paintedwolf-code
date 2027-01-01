@@ -45,7 +45,7 @@ func TestLatchExemptsOnlyCallsThatAccountForTheLatchedResult(t *testing.T) {
 		{"task", map[string]any{"review_of": "result-held"}, true},
 		{"task", map[string]any{"review_of": "result-other"}, false},
 		{"task", map[string]any{"worker": "fixer"}, false},
-		{"shelve_overlay", map[string]any{"review_of": "result-held"}, false},
+		{"reject_overlay", map[string]any{"review_of": "result-held"}, false},
 	} {
 		if got := m.accountsLatchedResult(t.Context(), sess, tc.tool, tc.args, baseline); got != tc.exempt {
 			t.Fatalf("%s %v: exempt=%v, want %v", tc.tool, tc.args, got, tc.exempt)

@@ -161,6 +161,13 @@ func (s *programStream) snapshotInput() (io.Reader, int64, error) {
 	return reader, s.size, err
 }
 
+// wasCut reports whether the program wrote more than the stream holds.
+func (s *programStream) wasCut() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.truncated
+}
+
 func (s *programStream) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

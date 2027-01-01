@@ -3,7 +3,6 @@ package review
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 
 	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
@@ -15,11 +14,7 @@ func (m *Verdicts) RecoverVerdictOperations(ctx context.Context) error {
 	if m == nil || m.Runs == nil {
 		return nil
 	}
-	operations, err := m.Records.PendingVerdictOperations(ctx)
-	if err != nil {
-		return fmt.Errorf("list pending verdict operations: %w", err)
-	}
-	return bootrecovery.Each(ctx, "workflow verdict", operations, func(op runstate.VerdictOperation) string { return op.ToolCallID }, m.recoverVerdictOperation)
+	return bootrecovery.EachListed(ctx, "workflow verdict", m.Records.PendingVerdictOperations, func(op runstate.VerdictOperation) string { return op.ToolCallID }, m.recoverVerdictOperation)
 }
 
 func (m *Verdicts) recoverVerdictOperation(ctx context.Context, op runstate.VerdictOperation) error {

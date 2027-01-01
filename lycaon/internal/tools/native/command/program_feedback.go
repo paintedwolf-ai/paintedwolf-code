@@ -6,6 +6,8 @@ import (
 	"io"
 	"strings"
 
+	"mvdan.cc/sh/v3/syntax"
+
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
@@ -20,7 +22,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
-	"mvdan.cc/sh/v3/syntax"
 )
 
 // feedback renders the first native owner rejection through the program
@@ -228,6 +229,9 @@ func annotateUnstarted(reject *toolrejection.ToolReject, rest bgprocess.Unstarte
 }
 
 func annotateAskModeReject(ctx context.Context, run *programRun, reject *toolrejection.ToolReject) *toolrejection.ToolReject {
+	if run != nil && run.tc.Turn.Closing && reject != nil && reject.Code == policycode.SessionAskModeActive {
+		return &toolrejection.ToolReject{Code: policycode.ToolInvokeProseTurn, Data: map[string]any{"tool": reject.Data["tool"]}}
+	}
 	if !run.tc.Source.AskMode || reject == nil {
 		return reject
 	}

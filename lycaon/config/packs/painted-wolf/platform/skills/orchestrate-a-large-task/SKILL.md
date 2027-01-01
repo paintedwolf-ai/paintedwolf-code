@@ -21,9 +21,9 @@ You are a worker: apply decomposition, dependency, and verification within your 
 5. **Verify your own assignment against its `done_when` before reporting.**
 6. **Hand back evidence, not prose**: integrated overlays, explicit rejections, or a named blocker.{% endif %}
 7. **Keep dependent stages sequential.** Workers can share findings with one another, but a finding releases no one who waits.
-8. **Wait for every worker, read each result's report and change summary, open what needs a closer look{% if profile_has_preview_overlay %} with `preview_overlay`{% endif %}, integrate write overlays explicitly, and verify the combined result once no worker is running.**
+8. **Wait for every worker, read each result's report and change summary, open what needs a closer look{% if can_read.result_changes %} in `result_changes` of the session records{% endif %}, integrate write overlays explicitly, and verify the combined result once no worker is running.**
 
-Stop when every checklist row is closed by an integrated overlay, an explicit rejection{% if profile_has_shelve_overlay %} or shelved result{% endif %}, or a named blocker. Send a partial result back to its worker{% if can_write.instructions_insert %} with an instruction{% endif %} at most once; a second failure is a decomposition problem.
+Stop when every checklist row is closed by an integrated overlay, an explicit rejection{% if can_write.shelvings_insert %} or shelved result{% endif %}, or a named blocker. Send a partial result back to its worker{% if can_write.instructions_insert %} with an instruction{% endif %} at most once; a second failure is a decomposition problem.
 
 ## Procedures
 

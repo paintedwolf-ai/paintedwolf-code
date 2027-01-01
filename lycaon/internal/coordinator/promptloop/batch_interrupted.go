@@ -9,7 +9,6 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/sourceledger"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -54,7 +53,7 @@ func (l *toolBatch) settleUnattemptedCalls(
 		if err != nil {
 			return history, turnTools, err
 		}
-		turnTools = l.settleToolRow(ctx, sess, sessionID, call.Name, msg.ToolResult, turnTools, st)
+		turnTools = l.settleToolRow(ctx, sess, sessionID, call.Name, nil, msg.ToolResult, turnTools, st)
 	}
 	return history, turnTools, nil
 }
@@ -64,13 +63,14 @@ func (l *toolBatch) settleToolRow(
 	ctx context.Context,
 	sess *api.Session,
 	sessionID, toolName string,
+	operations []string,
 	result *api.ToolResult,
 	turnTools []string,
 	st *promptLoopTurnState,
 ) []string {
-	l.announceToolAskAfterCommit(ctx, sessionID, toolName, result)
+	l.announceToolAskAfterCommit(ctx, sessionID, result)
 	l.Nudges.publishWorkerProgress(ctx, sess, st.workerRunID(), st.progress().SettleCall(), false)
-	return append(turnTools, toolName)
+	return append(append(turnTools, toolName), operations...)
 }
 
 // attachRejectReceipt binds the settled invocation to its own tool result.
@@ -113,8 +113,8 @@ func (l *toolBatch) invocationSettlement(
 		}
 	}
 	run.sourceRevision, run.sourceRootDigest = invocation.SourceRevisionForRoot(tools.HostWriteRoot(toolCtx))
-	if tc.Name == toolcontract.ToolCompleteLeg {
-		run.sourceRevision, run.sourceRootDigest = sourceledger.SettledVerificationState(ctx, toolCtx.Source.Observations, tools.HostWriteRoot(toolCtx))
+	if run.captures.workerReport != nil {
+		run.sourceRevision, run.sourceRootDigest = sourceledger.VerificationState(ctx, toolCtx.Source.Observations, tools.HostWriteRoot(toolCtx))
 	}
 	if source := run.captures.sourceRun; source != nil {
 		run.sourceRevision, run.sourceRootDigest = source.SourceRevision, source.SourceRootDigest
@@ -140,6 +140,11 @@ func (l *toolBatch) settleToolResult(
 	run toolInvocation,
 ) (toolInvocation, error) {
 	run, settled := l.invocationSettlement(ctx, tc, toolCtx, run)
+	if report := run.captures.workerReport; report != nil {
+		if err := l.Tools.Deps.SealWorkerReport(ctx, report.WorkerID, run.sourceRevision, run.sourceRootDigest); err != nil {
+			return run, err
+		}
+	}
 	ownerRef := invocationOwnerRef(run.captures.ownerRef, toolMsg.ToolResult)
 	return l.Tools.settleInvocation(ctx, run, settled.Status, settled.EvidenceKind, toolMsg.ID, ownerRef)
 }
@@ -291,7 +296,8 @@ func (l *toolBatch) rejectedOutcome(
 		toolMsg:           msg,
 		presentation:      run.presentation(api.MessageOriginTool, tc.Name),
 		completion:        run.captures.completion,
-		taskCommitted:     run.startedWorker(tc.Name),
+		taskCommitted:     run.startedWorker(),
+		operations:        run.captures.operations,
 		planItemCompleted: run.captures.planItemCompleted,
 	}
 }

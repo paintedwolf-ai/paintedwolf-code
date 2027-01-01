@@ -91,8 +91,7 @@ wait_conditions: [next_worker_done]
 			f := newNamedWaitProfile(t, tc.profile)
 			id := f.add("reader")
 			old := f.job(id, "child-reader", "earlier", "parent")
-			_, err := f.call("wait", "reader")
-			testutil.FailErr(t, "wait for reader", err)
+			f.waitOnReader()
 			lease, active, err := f.leases.ForSession(t.Context(), "parent")
 			testutil.FailErr(t, "read lease", err)
 			if !active || lease.WorkerJobID != f.caller.WorkerJobID {
@@ -124,8 +123,7 @@ func TestNamedWaitReceivesRunningWorkerNotices(t *testing.T) {
 				_, err := f.db.ExecContext(t.Context(), "UPDATE worker_jobs SET status='running'")
 				testutil.FailErr(t, "run workers", err)
 			}
-			_, err := f.call("wait", "reader")
-			testutil.FailErr(t, "wait for reader", err)
+			f.waitOnReader()
 			f.checkActive()
 			f.nudge(kind, peer)
 			f.checkActive()

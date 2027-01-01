@@ -94,10 +94,10 @@ func TestClaimSubjectsEvaluateAgainstTargetActorReader(t *testing.T) {
 		invalid := toolvocabtest.EvaluateClaimBlock(baseCtx, toolvocabtest.ClaimBlock{
 			Label:   "invalid-edit-loader",
 			Subject: toolvocabtest.SubjectSelfNow(),
-			Text:    "Call `request_tools(need=\"complete_leg\")`.",
+			Text:    "Call `request_tools(need=\"secret_generate\")`.",
 		})
 		if len(invalid) == 0 {
-			t.Fatal("expected request_tools(need=\"complete_leg\") to fail when complete_leg is not in Requestable()")
+			t.Fatal("expected request_tools(need=\"secret_generate\") to fail when secret_generate is not in Requestable()")
 		}
 
 		noLoaderAuth := toolvocabtest.AuthorityFromReaderAndMetas(coordAskReader, nil, nil)
@@ -141,9 +141,9 @@ func TestClaimSubjectsEvaluateAgainstTargetActorReader(t *testing.T) {
 		roUnreachable := toolvocabtest.EvaluateClaimBlock(askCtx, toolvocabtest.ClaimBlock{
 			Label:   "roster-path-explorer-unreachable",
 			Subject: toolvocabtest.SubjectNamedAgent("path-explorer"),
-			Text:    "Lands results with `promote_overlay`.",
+			Text:    "Lands results with `secret_generate`.",
 		})
-		if !hasViolationClaim(roUnreachable, "promote_overlay") {
+		if !hasViolationClaim(roUnreachable, "secret_generate") {
 			t.Fatalf("expected a roster entry naming a tool path-explorer cannot reach to fail, got %+v", roUnreachable)
 		}
 
@@ -170,7 +170,7 @@ func testDeferredAndHistoricalSubjects(
 	t.Helper()
 	t.Run("SubjectFollowupLeg and SubjectSessionNextTurn evaluate non-closeout Reader", func(t *testing.T) {
 		engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{Catalog: eff})
-		closeoutOnlyProfile := []sandbox.ToolProfile{{ID: "closeout_only", Tools: map[string]bool{"complete_leg": true}}}
+		closeoutOnlyProfile := []sandbox.ToolProfile{{ID: "closeout_only", Tools: map[string]bool{"secret_generate": true}}}
 		closeoutSelfReader, err := prompts.NewReader(prompts.HostFacts{
 			Profiles:  closeoutOnlyProfile,
 			Schemas:   schemas,
@@ -280,7 +280,7 @@ func testDeferredAndHistoricalSubjects(
 		if got := toolvocabtest.EvaluateClaimBlock(askCtx, toolvocabtest.ClaimBlock{
 			Label:   "user-quoted",
 			Subject: toolvocabtest.SubjectHistoricalObservation(api.MessageOriginUser),
-			Text:    "User wrote: please run `promote_overlay` and `bogus_handle#9`.",
+			Text:    "User wrote: please run `secret_generate` and `bogus_handle#9`.",
 		}); len(got) > 0 {
 			t.Fatalf("expected non-host quoted message to be exempt, got %+v", got)
 		}
@@ -365,12 +365,12 @@ func TestClaimGrammarReadsMentionsAndLoaderCalls(t *testing.T) {
 
 	t.Run("a mention of an unreachable tool fails whatever its polarity", func(t *testing.T) {
 		for _, text := range []string{
-			"Call `promote_overlay` now.",
-			"Never call `promote_overlay`.",
-			"`promote_overlay` is not available on this turn.",
+			"Call `secret_generate` now.",
+			"Never call `secret_generate`.",
+			"`secret_generate` is not available on this turn.",
 		} {
-			if got := eval(evalCtx, text); !hasViolationClaim(got, "promote_overlay") {
-				t.Fatalf("%q: want promote_overlay violation, got %+v", text, got)
+			if got := eval(evalCtx, text); !hasViolationClaim(got, "secret_generate") {
+				t.Fatalf("%q: want secret_generate violation, got %+v", text, got)
 			}
 		}
 	})

@@ -2,10 +2,13 @@ package bgprocess
 
 import (
 	"context"
+	"log/slog"
 	"sort"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/captureprojection"
+	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -25,7 +28,12 @@ type safeProjection struct {
 	Screened bool
 	// Empty is true when the buffer holds nothing to project.
 	Empty bool
+	// Limit is set when screening stopped at a limit. Text and Chunks then hold
+	// what was screened before it and a notice.
 	Limit *captureprojection.LimitError
+	// unseen is where the text begins when what stands before it was never
+	// screened, and zero otherwise.
+	unseen int64
 	// retained is the raw window the projection was made from.
 	retained []OutputChunk
 }
@@ -38,13 +46,26 @@ func (r *Output) projectWindow(ctx context.Context, proc *Process, cursor int64)
 	if len(chunks) == 0 {
 		return safeProjection{Next: next, Truncated: truncated, Screened: true, Empty: true}
 	}
-	// A window that cannot be screened is never shown, so it need not be kept.
-	defer proc.buffer.markScreened(next)
 	head := chunks[0].Cursor
+	start := withheldThrough(proc.withheld, head)
+	// The buffer may drop output that no screening saw. What follows may then be
+	// the end of a value, as far as one value can reach.
+	if head > proc.screenedThrough {
+		proc.lostAt = head
+	}
+	through, longest := head, int64(0)
+	defer func() {
+		proc.screenedThrough = through
+		if through < next {
+			// The buffer need not keep what screening did not reach.
+			longest = 0
+		}
+		proc.buffer.markScreened(next, longest)
+	}()
 	r.jobs.mu.Lock()
 	projector := r.projector
 	r.jobs.mu.Unlock()
-	out := safeProjection{Head: head, Next: next, Truncated: truncated, retained: chunks}
+	out := safeProjection{Head: start, Next: next, Truncated: truncated, retained: chunks}
 	if projector == nil {
 		return out
 	}
@@ -61,17 +82,20 @@ func (r *Output) projectWindow(ctx context.Context, proc *Process, cursor int64)
 		return out
 	}
 	defer memory.ReleaseBytes(rawCharge)
-	raw := joinOutputChunks(chunks)
-	if resume := withheldThrough(proc.withheld, head); resume > head {
-		drop := min(int(resume-head), len(raw))
-		raw = raw[drop:]
-		out.Head = head + int64(drop)
-	}
-	text, mappings, release, err := r.screenWindow(ctx, proc, projector, raw)
+	raw := joinOutputChunks(chunks)[start-head:]
+	text, mappings, longest, release, err := r.screenWindow(ctx, proc, projector, raw)
 	defer release()
+	var notice string
+	screened := len(raw)
 	if err != nil {
-		out.Limit = captureprojection.ScreeningLimit(err)
-		return out
+		if out.Limit = screeningLimit(err); out.Limit == nil {
+			return out
+		}
+		if notice, err = guidance.RenderGuidance(ctx, guidance.UtilityBackgroundOutputUncheckedRef, nil); err != nil || notice == "" {
+			slog.ErrorContext(ctx, "background output notice", "err", err)
+			return out
+		}
+		screened = sourceLength(text, mappings)
 	}
 	copyCharge := int64(len(text))*2 + int64(len(chunks))*128
 	if err = memory.ReserveBytes(ctx, copyCharge); err != nil {
@@ -83,10 +107,64 @@ func (r *Output) projectWindow(ctx context.Context, proc *Process, cursor int64)
 		spans[i] = captureprojection.Span{Start: int(span.InputStart), End: int(span.InputEnd)}
 	}
 	proc.withheld = recordWithheld(proc.withheld, head, out.Head, spans)
+	through = start + int64(screened)
+	hidden := head
+	if proc.lostAt > 0 {
+		hidden = min(proc.lostAt+longest, next)
+	}
+	if hidden > start {
+		var drop int
+		drop, text, mappings = dropBeginning(min(int(hidden-start), screened), text, mappings)
+		raw, screened, out.Head = raw[drop:], screened-drop, start+int64(drop)
+	}
+	if hidden > head {
+		out.unseen = out.Head
+	}
 	out.Text = text
-	out.Chunks = projectedChunks(chunks, out.Head, cursor, raw, text, mappings)
+	out.Chunks = projectedChunks(chunks, out.Head, cursor, raw[:screened], text, mappings)
 	out.Screened = true
+	if out.Limit != nil {
+		out.addNotice(notice, max(cursor, through))
+	}
 	return out
+}
+
+// addNotice ends the projection with a line that says where screening stopped.
+func (p *safeProjection) addNotice(notice string, at int64) {
+	if p.Text != "" && !strings.HasSuffix(p.Text, "\n") {
+		notice = "\n" + notice
+	}
+	p.Text += notice
+	if at >= p.Next {
+		return
+	}
+	stream := p.retained[0].Stream
+	if len(p.Chunks) > 0 {
+		stream = p.Chunks[len(p.Chunks)-1].Stream
+	}
+	p.Chunks = append(p.Chunks, OutputChunk{Cursor: at, Stream: stream, Text: notice, HostOrigin: true})
+}
+
+// dropBeginning removes the first source bytes from screened text, and the whole
+// of a replacement that they end inside. It returns how many source bytes went.
+func dropBeginning(bytes int, text string, spans []secretmatch.StreamSpan) (int, string, []secretmatch.StreamSpan) {
+	source, shown, kept := int64(bytes), int64(bytes), 0
+	for _, span := range spans {
+		if span.InputStart >= source {
+			break
+		}
+		source = max(source, span.InputEnd)
+		shown = span.OutputEnd + source - span.InputEnd
+		kept++
+	}
+	rest := make([]secretmatch.StreamSpan, 0, len(spans)-kept)
+	for _, span := range spans[kept:] {
+		rest = append(rest, secretmatch.StreamSpan{
+			InputStart: span.InputStart - source, InputEnd: span.InputEnd - source,
+			OutputStart: span.OutputStart - shown, OutputEnd: span.OutputEnd - shown,
+		})
+	}
+	return int(source), text[shown:], rest
 }
 
 // withheldThrough returns the end of the range the head sits inside, if any.
@@ -132,12 +210,14 @@ func (r *Output) publishStream(ctx context.Context, proc *Process, stream string
 	r.jobs.mu.Lock()
 	silent := proc.silent
 	running := proc.running
+	first := !silent && !proc.wroteTold
+	proc.wroteTold = proc.wroteTold || first
 	r.jobs.mu.Unlock()
 	if !silent && running {
 		r.sweeper.onOutputChunk() //nolint:contextcheck // The sweeper loop outlives this call and holds its own context.
 	}
 	if !silent {
-		r.notifyWatchOutput(ctx, proc.SessionID, proc.Handle)
+		r.notifyChanged(ctx, proc.SessionID, proc.Handle, first)
 	}
 	if silent || r.publish == nil {
 		// Screen before eviction to retain masked ranges that cross writes.

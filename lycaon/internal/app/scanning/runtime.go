@@ -18,13 +18,16 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/scan"
+	"github.com/lycaon/lycaon/internal/scan/access"
 	scancadence "github.com/lycaon/lycaon/internal/scan/cadence"
 	scancfg "github.com/lycaon/lycaon/internal/scan/configuration"
 	scanexecution "github.com/lycaon/lycaon/internal/scan/execution"
+	"github.com/lycaon/lycaon/internal/scan/requests"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcescope"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -48,6 +51,10 @@ type Runtime struct {
 	Triggers    *scan.TriggerService
 	GatesCfg    scancfg.GatesConfig
 	Scopes      *sourcescope.Provider
+	// Requests stores and starts the scans that agents ask for.
+	Requests *requests.Rows
+	// ScopeOf is what one call may read of the project's scans.
+	ScopeOf func(context.Context, tools.ToolContext) (access.CallerScope, error)
 }
 
 // ResourceTracker owns scanning bindings from their allocation through shutdown.
@@ -210,6 +217,11 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 		Provider: scanProvider,
 	}
 
+	asked := &requests.Rows{Database: deps.Database, Coordinator: coord, Registry: scannerReg, Full: cadence, Passes: store.FullPasses}
+	if deps.Settings != nil {
+		asked.Settings = deps.Settings.SecurityScanners
+	}
+
 	return &Runtime{
 		Store:       store,
 		Coordinator: coord,
@@ -222,6 +234,7 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 		Triggers:    triggers,
 		GatesCfg:    gatesCfg,
 		Scopes:      scopes,
+		Requests:    asked,
 	}, nil
 }
 

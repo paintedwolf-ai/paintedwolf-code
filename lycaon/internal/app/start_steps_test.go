@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/db"
@@ -30,6 +31,9 @@ type openWork struct {
 	// item selects the ID that the step reports for chat ?1, where the host made
 	// the ID up. Any other ID starts with the chat's.
 	item string
+	// stored selects the rows that hold the work of ?chat, as a table and its
+	// condition, where they are not the ones that refuse names.
+	stored string
 	// ownLog marks a step that writes what it could not settle to its own log.
 	ownLog bool
 	// alwaysReported marks work that a start ends as failed for every chat.
@@ -51,6 +55,50 @@ func inOrder(steps ...func(*testing.T, *ServeApp, string)) func(*testing.T, *Ser
 			step(t, app, chat)
 		}
 	}
+}
+
+// unreadable puts values that no reader of the step expects into every time and
+// JSON column of the work that a chat left open.
+func (w openWork) unreadable(t *testing.T, app *ServeApp, chat string) {
+	t.Helper()
+	stored := w.stored
+	if stored == "" {
+		_, table, _ := strings.Cut(w.refuse, " ON ")
+		stored = table + " WHERE " + strings.ReplaceAll(w.when, "OLD.", "")
+	}
+	table, where, _ := strings.Cut(strings.ReplaceAll(stored, "?chat", "'"+chat+"'"), " WHERE ")
+	var columns string
+	testutil.FailErr(t, "list the columns of "+table, app.DB.QueryRowContext(t.Context(), `SELECT group_concat(name) FROM pragma_table_info(?)`, table).Scan(&columns))
+	spoiled := 0
+	for _, column := range strings.Split(columns, ",") {
+		value := "unreadable"
+		switch {
+		case strings.HasSuffix(column, "_json"):
+			value = `"unreadable"`
+		case !strings.HasSuffix(column, "_at"):
+			continue
+		}
+		// A column whose own constraint refuses the value cannot hold it.
+		result, err := app.DB.ExecContext(t.Context(), fmt.Sprintf(`UPDATE OR IGNORE %s SET %s = ? WHERE %s`, table, column, where), value)
+		if err != nil {
+			continue
+		}
+		changed, err := result.RowsAffected()
+		testutil.FailErr(t, "count the spoiled rows of "+table, err)
+		spoiled += int(changed)
+	}
+	if spoiled == 0 {
+		t.Errorf("no stored value of %s in %s was spoiled", chat, table)
+	}
+}
+
+func openTurn(t *testing.T, app *ServeApp, chat string) {
+	t.Helper()
+	_, err := app.Sessions.Store.Turns.BeginTurn(t.Context(), store.TurnStart{
+		SessionID: chat, ProjectID: testdbseed.DefaultProjectID, Origin: store.TurnOriginGroundingRetry, InputJSON: "{}",
+		SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, app.DB, chat, string(store.TurnOriginGroundingRetry))},
+	})
+	testutil.FailErr(t, "begin turn", err)
 }
 
 func workflowRun(t *testing.T, app *ServeApp, chat string) {
@@ -106,8 +154,9 @@ func savedCheckpoint(status string) func(*testing.T, *ServeApp, string) {
 
 var openWorkOfStep = map[string]openWork{
 	"session-turns": {
-		leave:  insert(`UPDATE sessions SET status = 'busy' WHERE id = ?1`),
+		leave:  inOrder(openTurn, insert(`UPDATE sessions SET status = 'busy' WHERE id = ?1`)),
 		refuse: "UPDATE OF status ON sessions", when: "OLD.id = ?chat",
+		stored:  "turns WHERE session_id = ?chat",
 		settled: `SELECT status = 'idle' FROM sessions WHERE id = ?1`,
 	},
 	"process-runs": {
@@ -118,11 +167,13 @@ var openWorkOfStep = map[string]openWork{
 	},
 	"transcript-invocations": {
 		leave: unansweredCall, refuse: "INSERT ON messages", when: "NEW.session_id = ?chat",
+		stored:  "invocation_receipts WHERE session_id = ?chat",
 		settled: `SELECT count(*) FROM messages WHERE session_id = ?1 AND tool_result_call_id = ?1 || '-call'`,
 	},
 	"answered-turns": {
 		leave: answeredTurn, refuse: "INSERT ON turn_attempt_closeouts",
 		when:    "(SELECT turn.session_id FROM turn_attempts attempt JOIN turns turn ON turn.id = attempt.turn_id WHERE attempt.id = NEW.turn_attempt_id) = ?chat",
+		stored:  "turn_attempts WHERE turn_id IN (SELECT id FROM turns WHERE session_id = ?chat)",
 		item:    `SELECT id FROM turns WHERE session_id = ?1`,
 		settled: `SELECT count(*) FROM turn_attempt_closeouts c JOIN turn_attempts a ON a.id = c.turn_attempt_id JOIN turns t ON t.id = a.turn_id WHERE t.session_id = ?1`,
 	},
@@ -148,6 +199,7 @@ var openWorkOfStep = map[string]openWork{
 		leave: insert(`INSERT INTO chat_grants (chat_session_id, id, checkpoint_id, delta_json, created_at, expires_at)
 			VALUES (?1, ?1 || '-grant', 'gone', CASE WHEN ?1 LIKE '%damaged%' THEN '{"kind":"grant","grant":"unreadable"}' ELSE '{"kind":"grant"}' END,
 				?3, CASE WHEN ?1 LIKE '%damaged%' THEN NULL ELSE ?3 END)`),
+		stored:  "chat_grants WHERE chat_session_id = ?chat",
 		settled: `SELECT count(*) = 0 FROM chat_grants WHERE chat_session_id = ?1`,
 	},
 	"pending-checkpoints": {
@@ -175,6 +227,7 @@ var openWorkOfStep = map[string]openWork{
 	"blueprint-launches": {
 		leave:  insert(`INSERT INTO session_workflow_scaffold (session_id, vars_json, updated_at) VALUES (?1, '{"blueprint_launching":true}', ?3)`),
 		refuse: "DELETE ON sessions", when: "OLD.id = ?chat",
+		stored:  "session_workflow_scaffold WHERE session_id = ?chat",
 		settled: `SELECT count(*) = 0 FROM sessions WHERE id = ?1`,
 	},
 	"source-file-requests": {
@@ -239,8 +292,9 @@ var stepsWithoutChats = map[string]string{
 	"home-starts":                  "launches run in the background: TestResumeUnfinishedGoesOnBesideADamagedOne",
 }
 
-// Every start step settles the healthy chat beside a damaged one and names only
-// the damaged one, so that no chat decides whether the engine starts.
+// Every start step settles the healthy chat beside one whose record refuses the
+// write and one whose stored work cannot be read, and names no healthy one, so
+// that no chat decides whether the engine starts.
 func TestEveryStartStepSettlesTheChatsBesideADamagedOne(t *testing.T) {
 	testutil.SkipIfShort(t, "assembles the full app graph")
 	t.Setenv("LYCAON_LLM_MOCK", "1")
@@ -250,13 +304,15 @@ func TestEveryStartStepSettlesTheChatsBesideADamagedOne(t *testing.T) {
 	t.Cleanup(func() { _ = app.Close() })
 
 	damaged := func(step string) string { return "a-damaged-" + step }
+	unreadable := func(step string) string { return "a-unreadable-" + step }
 	healthy := func(step string) string { return "b-healthy-" + step }
 	testdbseed.InsertProjectRoot(t, app.DB, testdbseed.DefaultProjectID, t.TempDir())
 	for step, work := range openWorkOfStep {
-		for _, chat := range []string{damaged(step), healthy(step)} {
+		for _, chat := range []string{damaged(step), unreadable(step), healthy(step)} {
 			testdbseed.InsertSession(t, app.DB, chat, testdbseed.DefaultProjectID)
 			work.leave(t, app, chat)
 		}
+		work.unreadable(t, app, unreadable(step))
 		if work.refuse == "" {
 			continue
 		}
@@ -281,14 +337,17 @@ func TestEveryStartStepSettlesTheChatsBesideADamagedOne(t *testing.T) {
 			if !seeded {
 				continue
 			}
-			named, reported := false, damaged(outcome.Name)
+			named, reported, unread := false, damaged(outcome.Name), unreadable(outcome.Name)
 			if work.item != "" {
-				testutil.FailErr(t, "read the ID of the damaged item", app.DB.QueryRowContext(t.Context(), work.item, reported).Scan(&reported))
+				for _, id := range []*string{&reported, &unread} {
+					testutil.FailErr(t, "read the ID of the damaged item", app.DB.QueryRowContext(t.Context(), work.item, *id).Scan(id))
+				}
 			}
 			for _, item := range outcome.Unsettled {
 				switch {
 				case strings.HasPrefix(item.ID, reported):
 					named = true
+				case strings.HasPrefix(item.ID, unread):
 				case !work.alwaysReported || !strings.HasPrefix(item.ID, healthy(outcome.Name)):
 					t.Errorf("step %s reports %s %s: %v", outcome.Name, item.Kind, item.ID, item.Err)
 				}

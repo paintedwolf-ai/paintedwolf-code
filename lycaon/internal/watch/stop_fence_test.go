@@ -81,7 +81,7 @@ func TestSessionTreeStopFencesAndCancelsExplicitDerivedAndChildWatches(t *testin
 		Conditions: []awaitstore.Condition{{Kind: ConditionProcessDone, Handles: []string{"selected-cmd"}}},
 	})
 	testutil.FailErr(t, "register selected watch", err)
-	_, err = store.SelectOrPark(t.Context(), SelectRequest{
+	_, err = SelectOrPark(t.Context(), t, store, SelectRequest{
 		Owner:     owner,
 		Handles:   []string{selectedRec.Handle},
 		AllowPark: true,
@@ -184,7 +184,7 @@ func TestHumanCancelSelectedWaitVsIdleWakeAndRestartStopReconcile(t *testing.T) 
 		Conditions: []awaitstore.Condition{{Kind: ConditionProcessDone, Handles: []string{"parked-cmd"}}},
 	})
 	testutil.FailErr(t, "register selected watch", err)
-	parkedRes, err := store.SelectOrPark(t.Context(), SelectRequest{
+	parkedRes, err := SelectOrPark(t.Context(), t, store, SelectRequest{
 		Owner:     owner,
 		Handles:   []string{selRec.Handle},
 		AllowPark: true,

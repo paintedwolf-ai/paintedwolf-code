@@ -26,11 +26,7 @@ var providerSchemaValueKeys = []string{
 
 // ProjectOptions specifies per-turn narrowing inputs for ProjectToolArgsSchema.
 type ProjectOptions struct {
-	CommandReadOnly     bool
-	CommandHideProgress bool
-	PruneWaitConditions bool
-	WaitConditions      []string
-	AskMode             bool
+	CommandReadOnly bool
 }
 
 // ProjectArgsSchema projects a raw tool schema into its provider-bound request schema.
@@ -59,72 +55,11 @@ func PruneCommandReadOnlySchema(schema map[string]any) map[string]any {
 	return out
 }
 
-// PruneWaitConditionSchema narrows wait's conditions property to allowed kinds.
-func PruneWaitConditionSchema(schema map[string]any, allowed []string) map[string]any {
-	cloned := cloneSchemaMap(schema)
-	properties, _ := cloned["properties"].(map[string]any)
-	if len(allowed) == 0 {
-		delete(properties, "conditions")
-		return cloned
-	}
-	conditions, _ := properties["conditions"].(map[string]any)
-	items, _ := conditions["items"].(map[string]any)
-	itemProperties, _ := items["properties"].(map[string]any)
-	kind, _ := itemProperties["kind"].(map[string]any)
-	if kind != nil {
-		values := make([]any, 0, len(allowed))
-		for _, value := range allowed {
-			values = append(values, value)
-		}
-		kind["enum"] = values
-	}
-	return cloned
-}
-
-// AskUserAcceptsSecret reports whether an ask_user schema can request a secret:
-// it declares the secret field and its response_type enum admits "secret".
-func AskUserAcceptsSecret(schema map[string]any) bool {
-	return SchemaAcceptsField(schema, "secret") && SchemaAcceptsEnumValue(schema, "response_type", "secret")
-}
-
-// PruneAskUserSchema narrows ask_user for Ask-mode turns by removing secret prompts.
-func PruneAskUserSchema(schema map[string]any) map[string]any {
-	cloned := cloneSchemaMap(schema)
-	properties, _ := cloned["properties"].(map[string]any)
-	if response, ok := properties["response_type"].(map[string]any); ok {
-		if values, ok := response["enum"].([]any); ok {
-			response["enum"] = slices.DeleteFunc(values, func(v any) bool { return v == "secret" })
-		}
-	}
-	delete(properties, "secret")
-	return cloned
-}
-
 // NarrowToolSchema applies the host-state narrowing for toolName: read-only
-// command, the profile's wait conditions, and Ask-mode ask_user. Tool metadata
-// and reader facts both narrow through it.
+// command. Tool metadata and reader facts both narrow through it.
 func NarrowToolSchema(toolName string, rawSchema map[string]any, opts ProjectOptions) map[string]any {
-	name := strings.TrimSpace(toolName)
-	switch {
-	case toolcontract.IsClass(name, toolcontract.ClassAskReadOnlySurface):
-		if opts.CommandReadOnly {
-			rawSchema = PruneCommandReadOnlySchema(rawSchema)
-		}
-		if opts.CommandHideProgress {
-			if !opts.CommandReadOnly {
-				rawSchema = cloneSchemaMap(rawSchema)
-			}
-			properties, _ := rawSchema["properties"].(map[string]any)
-			delete(properties, "progress_update")
-		}
-	case name == toolcontract.ToolWait:
-		if opts.PruneWaitConditions {
-			return PruneWaitConditionSchema(rawSchema, opts.WaitConditions)
-		}
-	case name == toolcontract.ToolAskUser:
-		if opts.AskMode {
-			return PruneAskUserSchema(rawSchema)
-		}
+	if opts.CommandReadOnly && toolcontract.IsClass(strings.TrimSpace(toolName), toolcontract.ClassAskReadOnlySurface) {
+		return PruneCommandReadOnlySchema(rawSchema)
 	}
 	return rawSchema
 }
@@ -339,9 +274,10 @@ func projectRequiredProperties(schema map[string]any) []any {
 	return out
 }
 
-// CanParkCommand reports whether the profile can wait for its originating command.
-func CanParkCommand(profileID string, waitOffered bool, conditions []string) bool {
-	return profileID != "" && waitOffered && slices.Contains(conditions, "process_done")
+// CanParkCommand reports whether a command with these effects can wait for the
+// job it starts.
+func CanParkCommand(effects toolcontract.CommandEffects) bool {
+	return slices.Contains(effects.Tokens(), toolcontract.TokenSessionProcessControl)
 }
 
 // PruneCommandParkSchema removes until_complete when a profile cannot park.

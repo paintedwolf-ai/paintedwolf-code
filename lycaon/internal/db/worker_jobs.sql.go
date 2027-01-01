@@ -1038,32 +1038,6 @@ func (q *Queries) JobHasUnboundChat(ctx context.Context, arg JobHasUnboundChatPa
 	return column_1, err
 }
 
-const latestAcceptedWorkerReport = `-- name: LatestAcceptedWorkerReport :one
-SELECT m.tool_result_json, m.ts AS accepted_at
-FROM messages m JOIN worker_jobs w ON m.session_id = w.child_session_id AND m.worker_job_id = w.id
-WHERE w.id = ?1 AND m.role = 'tool'
-  AND CASE WHEN json_valid(m.tool_result_json) THEN
-      CASE json_type(m.tool_result_json)
-        WHEN 'object' THEN COALESCE(json_type(m.tool_result_json, '$.worker_report'), 'null') != 'null'
-        ELSE json_type(m.tool_result_json) != 'null' END
-      ELSE m.tool_result_json IS NOT NULL END
-ORDER BY m.ord DESC LIMIT 1
-`
-
-type LatestAcceptedWorkerReportRow struct {
-	ToolResultJson sql.NullString `json:"tool_result_json"`
-	AcceptedAt     string         `json:"accepted_at"`
-}
-
-// A message without a result, or whose report is null, bears none; anything
-// else in the report's place is returned, so that damage is not passed over.
-func (q *Queries) LatestAcceptedWorkerReport(ctx context.Context, jobID string) (LatestAcceptedWorkerReportRow, error) {
-	row := q.db.QueryRowContext(ctx, latestAcceptedWorkerReport, jobID)
-	var i LatestAcceptedWorkerReportRow
-	err := row.Scan(&i.ToolResultJson, &i.AcceptedAt)
-	return i, err
-}
-
 const listExpiredWorkerJobIDs = `-- name: ListExpiredWorkerJobIDs :many
 SELECT id FROM worker_jobs
 WHERE status = 'running' AND lease_expires_at IS NOT NULL

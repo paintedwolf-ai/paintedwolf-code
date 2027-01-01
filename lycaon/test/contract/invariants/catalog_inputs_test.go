@@ -1,13 +1,10 @@
 package invariants_test
 
 import (
-	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 	"github.com/lycaon/lycaon/test/contract/invariants/catalogload"
-	"github.com/lycaon/lycaon/test/contract/invariants/invariantstest"
 )
 
 const (
@@ -32,15 +29,6 @@ func TestCatalogInputs(t *testing.T) {
 	const scanner = "scanners:\n  - {id: lint, categories: [lint], driver: internal"
 	const tool = "description: Scan\nschema: {type: object}\n"
 	const chrome = "binaries:\n  - {name: opengrep, artifact: opengrep}\n  - {name: chrome-headless-shell, version: '1', license: BSD"
-	levels := []string{}
-	for _, v := range api.AllFindingLevelValues() {
-		levels = append(levels, string(v))
-	}
-	categories := []string{"all"}
-	for _, v := range api.AllScanCategoryValues() {
-		categories = append(categories, string(v))
-	}
-	pack := "schema: {properties: {categories: {items: {enum: [" + strings.Join(categories, ", ")
 	checkInputs(t, catalogload.Family, []inputPair{
 		catalogPair("config-yaml-is-syntactically-valid", scopes, 1, "yaml", "scopes: [", "scopes: {}", nil),
 		catalogPair("config-yaml-parses-strictly-against-its-type", scopes, 1, "path-scopes", "scopse: {}", "scopes: {}", map[string]string{
@@ -54,20 +42,6 @@ func TestCatalogInputs(t *testing.T) {
 		}),
 		catalogPair("bundled-binaries-are-attributed", binaries, 3, "binary:chrome-headless-shell", chrome+"}", chrome+", source_path: chrome}", nil),
 		catalogPair("tool-schemas-describe-their-tool", toolSchemas+"added.yaml", 1, "added", "description: Scan", tool, nil),
-		{
-			name: "scan-tool-catalog-enums-match-the-wire", input: toolSchemas + "scan_pack.yaml",
-			valid: pack + "]}}}}", invalid: pack + ", unknown]}}}}",
-			files: map[string]string{
-				"lycaon/internal/scan/categories.go": "package scan\nconst CategoryAll = \"all\"\n",
-				"lycaon/pkg/api/scan.go": "package api\ntype ScanCategory string\ntype FindingLevel string\n" +
-					"var allScanCategoryValues = []ScanCategory{\"" + strings.Join(categories[1:], `", "`) + "\"}\n" +
-					"var allFindingLevelValues = []FindingLevel{\"" + strings.Join(levels, `", "`) + "\"}\n" +
-					"func AllScanCategoryValues() []ScanCategory { return append([]ScanCategory(nil), allScanCategoryValues...) }\n" +
-					"func AllFindingLevelValues() []FindingLevel { return append([]FindingLevel(nil), allFindingLevelValues...) }\n",
-				toolSchemas + "scan_query.yaml": "schema: {properties: {level: {enum: [" + strings.Join(levels, ", ") + "]}}}",
-			},
-			sites: []invariants.Finding{{Call: "agree_1", Name: "only_in_registered", File: toolSchemas + "scan_pack.yaml", Line: 1, Key: "unknown"}},
-		},
 	})
 }
 
@@ -84,29 +58,4 @@ func TestProviderInputs(t *testing.T) {
 			"lycaon/internal/llm/providerretry/config.go": "package providerretry\nfunc ValidateHTTPRetry() {}\n",
 		}),
 	})
-}
-
-func TestScanToolCatalogEnumsReadSelectedCorpus(t *testing.T) {
-	t.Parallel()
-	rule := invariantstest.Rule(t, catalogload.Family, "scan-tool-catalog-enums-match-the-wire")
-	corpus := invariantstest.Fixture(t, map[string]string{
-		"lycaon/internal/scan/categories.go": `package scan
-const CategoryAll = "everything"
-`,
-		"lycaon/pkg/api/scan.go": `package api
-type ScanCategory string
-type FindingLevel string
-const (
-	ScanCategoryAlpha ScanCategory = "alpha"
-	FindingLevelSevere FindingLevel = "severe"
-)
-var allScanCategoryValues = []ScanCategory{ScanCategoryAlpha}
-var allFindingLevelValues = []FindingLevel{FindingLevelSevere}
-func AllScanCategoryValues() []ScanCategory { return append([]ScanCategory(nil), allScanCategoryValues...) }
-func AllFindingLevelValues() []FindingLevel { return append([]FindingLevel(nil), allFindingLevelValues...) }
-`,
-		toolSchemas + "scan_pack.yaml":  "schema: {properties: {categories: {items: {enum: [everything, alpha]}}}}\n",
-		toolSchemas + "scan_query.yaml": "schema: {properties: {level: {enum: [severe]}}}\n",
-	})
-	invariantstest.Expect(t, invariants.Evaluate(corpus, rule), invariantstest.Passes, 0)
 }

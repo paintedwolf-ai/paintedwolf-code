@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/invocation"
@@ -32,7 +33,9 @@ func (m *Recovery) ClearContinuationHandoff(ctx context.Context, sessionID strin
 
 // RecoverOrphanedTurns idles sessions left busy by process death. Still busy at
 // boot means the engine went away under a live turn. A chat that cannot be
-// repaired is reported and keeps no other from being recovered.
+// repaired is reported and keeps no other from being recovered. While its turn
+// still runs in the record it stays busy, so that no prompt starts a second one.
+// The person's stop frees it.
 func (m *Recovery) RecoverOrphanedTurns(ctx context.Context) error {
 	if m == nil || (m.sessionStore == nil) {
 		return nil
@@ -45,19 +48,19 @@ func (m *Recovery) RecoverOrphanedTurns(ctx context.Context) error {
 }
 
 func (m *Recovery) recoverOrphanedChats(ctx context.Context) error {
-	recovering, err := m.turnStore.RecoverTurns(ctx)
-	if err != nil {
-		return err
+	recovering, turnsErr := m.turnStore.RecoverTurns(ctx)
+	if _, fault := bootrecovery.SplitItems(turnsErr); fault != nil {
+		return turnsErr
 	}
 	draftsErr := bootrecovery.Each(ctx, "chat", recovering, func(turn store.Turn) string { return turn.SessionID },
 		func(ctx context.Context, turn store.Turn) error {
 			return m.transcript.WithdrawUnsettledDrafts(ctx, turn.SessionID)
 		})
 	if _, err := m.turnStore.SettleAbandonedTurnClocks(ctx); err != nil {
-		return errors.Join(draftsErr, err)
+		return errors.Join(turnsErr, draftsErr, err)
 	}
-	return errors.Join(draftsErr, bootrecovery.EachPage(ctx, "chat", func(ctx context.Context, after string) ([]string, error) {
-		return m.sessionStore.ListBusySessionIDs(ctx, after, sessionRecoveryPageSize)
+	return errors.Join(turnsErr, draftsErr, bootrecovery.EachPage(ctx, "chat", func(ctx context.Context, after string) ([]string, error) {
+		return m.sessionStore.ListSessionsLeftBusy(ctx, after, sessionRecoveryPageSize)
 	}, bootrecovery.Self, m.idleLeftBusy))
 }
 
@@ -240,9 +243,7 @@ func (m *Recovery) completedResult(ctx context.Context, sessionID string, rec ap
 func (c CompletedCall) facts(rec api.InvocationReceipt) map[string]any {
 	shown, more := guidance.ShownNames(c.Changed)
 	return map[string]any{
-		"read_only": rec.Lifecycle == toolcontract.LifecycleReadOnly.String(),
-		// An accepted report is kept in the result alone.
-		"report_lost":  rec.Tool == toolcontract.ToolCompleteLeg,
+		"read_only":    rec.Lifecycle == toolcontract.LifecycleReadOnly.String(),
 		"worker":       c.Worker,
 		"changed":      shown,
 		"changed_more": more,

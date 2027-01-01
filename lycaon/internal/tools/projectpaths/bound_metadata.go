@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 )
 
@@ -71,6 +72,12 @@ func (e *DirectoryEntriesLimitError) Error() string {
 type DirectoryNames struct {
 	Maximum       int
 	IncludeHidden bool
+	// Excluded names what the caller's own options pass over.
+	Excluded func(name string) bool
+}
+
+func (o DirectoryNames) selects(name string) bool {
+	return (o.IncludeHidden || !strings.HasPrefix(name, ".")) && (o.Excluded == nil || !o.Excluded(name))
 }
 
 // Names reads byte-ordered membership with one hidden-entry selection.
@@ -96,7 +103,8 @@ func (d *BoundDir) Names(options DirectoryNames) ([]string, error) {
 		}
 		batch, err := d.file.Readdirnames(1024)
 		for _, name := range batch {
-			if d.VisibleChild(name) && (options.IncludeHidden || !strings.HasPrefix(name, ".")) {
+			// What stays out is reported, so only names the caller would show count.
+			if options.selects(name) && d.VisibleChild(name) {
 				names = append(names, name)
 				if options.Maximum > 0 && len(names) > options.Maximum {
 					d.listErr = &DirectoryEntriesLimitError{Entries: options.Maximum + 1}
@@ -145,13 +153,17 @@ func (d *BoundDir) Child(name string) (BoundPath, error) {
 	return child, nil
 }
 
-// VisibleChild applies the namespace's recovery exclusions.
+// VisibleChild checks a listing before it can emit the name, even when
+// it never descends. Content walks check after their own exclusions.
 func (d *BoundDir) VisibleChild(name string) bool {
 	if strings.Contains(d.dir.Resolved.Abs, settingsoverlay.DirName()) || name == settingsoverlay.DirName() || name == settingsoverlay.RecoveryDirName {
 		child := d.dir.Resolved.Abs + string(filepath.Separator) + name
-		return !settingsoverlay.HasRecoverySegment(child) && !settingsoverlay.IsRecoveryOnlyDir(child)
+		if settingsoverlay.HasRecoverySegment(child) || settingsoverlay.IsRecoveryOnlyDir(child) {
+			return false
+		}
 	}
-	return true
+	files := d.dir.leftOut
+	return files == nil || !files.NamesOnly() || !files.Leave(filepath.Join(d.dir.Resolved.Abs, name))
 }
 
 // Close releases the held directory and root descriptors.
@@ -227,7 +239,7 @@ func (p BoundPath) Lookup(follow bool) (fseffect.EntryStat, bool, error) {
 func (p BoundPath) stat(follow, lookup bool) (fseffect.EntryStat, bool, error) {
 	if settingsoverlay.IsRecoveryRelPath(p.Resolved.ScopeRel) || settingsoverlay.HasRecoverySegment(p.Resolved.Abs) || settingsoverlay.IsRecoveryOnlyDir(p.Resolved.Abs) {
 		if lookup {
-			return fseffect.EntryStat{}, false, surveyPathEscapeReject(p.Resolved.DisplayPath)
+			return fseffect.EntryStat{}, false, appStorageReject(p.Resolved.DisplayPath)
 		}
 		return fseffect.EntryStat{}, false, PathOperationError(p.Resolved.DisplayPath, &fs.PathError{Op: "stat", Path: p.Resolved.DisplayPath, Err: fs.ErrNotExist})
 	}
@@ -273,6 +285,47 @@ func (p BoundPath) ReadDir() ([]string, error) {
 	}
 	defer func() { _ = dir.Close() }()
 	return dir.Names(DirectoryNames{IncludeHidden: true})
+}
+
+// LeavesOut reports, and records, a found file whose content or name stays out.
+// A caller asks when it would read the file otherwise, so what its own options
+// pass over is never reported. For a linked entry the file it points at counts too.
+func (p BoundPath) LeavesOut(linked bool) bool {
+	return p.leaves(p.Resolved.Abs) || linked && p.leaves(fspath.CanonicalPath(p.Resolved.Abs))
+}
+
+// leaves reports, and records, a found file that stays out of the result.
+func (p BoundPath) leaves(path string) bool {
+	return p.leftOut != nil && p.leftOut.Leave(path)
+}
+
+// StaysClosed reports, and records, a found folder whose entries stay out.
+func (p BoundPath) StaysClosed() bool {
+	return p.leftOut != nil && p.leftOut.Closes(fspath.CanonicalPath(p.Resolved.Abs))
+}
+
+// ReadDirFollowed is ReadDir for a caller that reads what the entries hold or
+// point at: it passes over what excluded names and leaves out what stays out.
+func (p BoundPath) ReadDirFollowed(excluded func(name string) bool) ([]string, error) {
+	dir, err := p.OpenDir()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = dir.Close() }()
+	names, err := dir.Names(DirectoryNames{IncludeHidden: true, Excluded: excluded})
+	if err != nil {
+		return nil, err
+	}
+	kept := make([]string, 0, len(names))
+	for _, name := range names {
+		child, st, err := dir.StatChild(name)
+		if err == nil && child.LeavesOut(st.Mode&fs.ModeSymlink != 0) {
+			continue
+		}
+		// The caller meets any other fault when it reads the entry.
+		kept = append(kept, name)
+	}
+	return kept, nil
 }
 
 // Child binds one entry beneath a bound directory with the same authority.

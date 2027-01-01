@@ -90,6 +90,7 @@ var Family = invariants.Family{Name: "forbidden-calls", Invariants: slices.Conca
 	prompts,
 	readerFacts,
 	reviewFacts,
+	reviewFileChangesCoverage,
 	promptInputs,
 	egressSeams,
 	downloadOwnership,
@@ -114,4 +115,5 @@ var Family = invariants.Family{Name: "forbidden-calls", Invariants: slices.Conca
 	outputSpaceRoom,
 	recordWriteEffects,
 	closeoutObservations,
+	writeClassification,
 )}

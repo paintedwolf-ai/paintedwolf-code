@@ -32,6 +32,7 @@ func publishSessionScalars(sessionPub *ReaderSourcePublisher, host HostFacts, ha
 		PublishReaderScalar(sessionPub, ReaderFactSessionMode, host.SessionMode),
 		PublishReaderScalar(sessionPub, ReaderFactSessionScratchDir, strings.TrimSpace(host.SessionScratchDir)),
 		PublishReaderScalar(sessionPub, ReaderFactRootCount, host.RootCount),
+		PublishReaderScalar(sessionPub, ReaderFactClosedPersonalPlaces, host.ClosedPersonalPlaces),
 		PublishReaderScalar(sessionPub, ReaderFactCommandExternalHidden, host.CommandExternalHidden),
 	)
 }
