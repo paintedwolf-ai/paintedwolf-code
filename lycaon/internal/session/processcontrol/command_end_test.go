@@ -98,7 +98,9 @@ func newCommandEndFixture(t *testing.T) *commandEndFixture {
 			if err := delivery.Admitted(); err != nil {
 				return nil, err
 			}
-			f.show(delivery.Condition)
+			if err := f.show(delivery.Condition); err != nil {
+				return nil, err
+			}
 			return &promptresult.Result{}, nil
 		},
 	})
@@ -163,16 +165,22 @@ func (f *commandEndFixture) settle() {
 }
 
 // show stores a message with a wait's end, as the turn that opens with it does.
-func (f *commandEndFixture) show(ended awaitstore.Condition) {
-	f.t.Helper()
+func (f *commandEndFixture) show(ended awaitstore.Condition) error {
+	tx, err := f.faults.BeginTx(f.t.Context(), nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }() // does nothing after the commit
+	if _, err = owedresults.CloseSourcesTx(f.t.Context(), tx, "session", owedresults.ClosedByWait, "message", loopwake.WaitShows(ended)); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
 	if strings.Contains(ended.Report, "all done") {
 		f.shown++
 	}
-	tx, err := f.faults.BeginTx(f.t.Context(), nil)
-	testutil.FailErr(f.t, "open the turn's message", err)
-	_, err = owedresults.CloseSourcesTx(f.t.Context(), tx, "session", owedresults.ClosedByWait, "message", loopwake.WaitShows(ended))
-	testutil.FailErr(f.t, "close what the message shows", err)
-	testutil.FailErr(f.t, "store the turn's message", tx.Commit())
+	return nil
 }
 
 // told is how often the chat gets the command's report: in the messages it has,
@@ -249,7 +257,7 @@ func TestACommandsEndOutlivesTheWaitThatWasToTakeIt(t *testing.T) {
 				t.Fatal("the chat was not stopped while the command's end was told")
 			}
 			err := f.loop.Deliveries.DeliverEndedWaits(t.Context(), "session", func(ended loopwake.EndedWait) error {
-				f.show(ended.Condition)
+				testutil.FailErr(t, "store the turn's message", f.show(ended.Condition))
 				return nil
 			})
 			testutil.FailErr(t, "open the next turn", err)
