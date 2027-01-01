@@ -65,13 +65,11 @@ func TestRosterCommandLimitsAreTheAdmissionAnswer(t *testing.T) {
 			contractcheck.FailErr(t, "program reach "+a.ToolProfile, err)
 			_, allowed, err := executor.Metadata.FreezeCommandEffects(t.Context(), filter)
 			contractcheck.FailErr(t, "command effects "+a.ToolProfile, err)
-			if !a.RunsPrograms && reach("git clone") {
-				t.Errorf("%s under %v: roster says it cannot clone, admission lets it", a.ID, allowed.Names())
-			}
 			for _, fact := range []struct {
 				name         string
 				said, answer bool
 			}{
+				{"clones", a.Clones, reach("git clone")},
 				{"downloads", a.Downloads, reach("curl")},
 				{"runs programs", a.RunsPrograms, allowed.Allows(external)},
 			} {
