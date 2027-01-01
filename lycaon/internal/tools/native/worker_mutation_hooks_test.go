@@ -250,8 +250,8 @@ func TestWorkerPublicationTracksParentsAndPendingWrites(t *testing.T) {
 	if !errors.Is(err, refusal) {
 		t.Fatalf("expected refusal, got %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(branch, "other", "sub")); err != nil {
-		t.Fatalf("expected implicit parent before refusal: %v", err)
+	if _, err := os.Stat(filepath.Join(branch, "other")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a refused write left its parent folder: %v", err)
 	}
 	check()
 	syncErr := errors.New("directory sync failed")
