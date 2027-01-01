@@ -135,8 +135,8 @@ func TestMergePhaseDefCloseoutOverride(t *testing.T) {
 
 func TestValidateGatedCloseoutAsk(t *testing.T) {
 	gated := workflowdef.PhaseDef{ID: "execute", Closeout: workflowdef.CloseoutGated}
-	if diags := workflowvalidation.ValidateGatedCloseoutAsk(gated, "survey_execute", []string{"task", "ask_user"}); len(diags) != 0 {
-		t.Fatalf("surface offering ask_user must validate clean, got %v", diags)
+	if diags := workflowvalidation.ValidateGatedCloseoutAsk(gated, "survey_execute", []string{"task", "command"}); len(diags) != 0 {
+		t.Fatalf("surface offering command must validate clean, got %v", diags)
 	}
 	diags := workflowvalidation.ValidateGatedCloseoutAsk(gated, "survey_execute", []string{"task"})
 	if len(diags) != 1 || diags[0].Code != "missing_gated_closeout_ask" {
@@ -145,7 +145,7 @@ func TestValidateGatedCloseoutAsk(t *testing.T) {
 	// A phase without the control never needs the channel.
 	free := workflowdef.PhaseDef{ID: "execute"}
 	if diags := workflowvalidation.ValidateGatedCloseoutAsk(free, "survey_execute", []string{"task"}); len(diags) != 0 {
-		t.Fatalf("ungated phase must not require ask_user, got %v", diags)
+		t.Fatalf("ungated phase must not require command, got %v", diags)
 	}
 	// Unresolved surface binding defers to turn time.
 	if diags := workflowvalidation.ValidateGatedCloseoutAsk(gated, "", nil); len(diags) != 0 {

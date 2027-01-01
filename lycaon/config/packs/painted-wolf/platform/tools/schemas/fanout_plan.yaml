@@ -1,7 +1,7 @@
 description: >-
   Stamp a planned parallel fan-out (1–N read-only legs). Call on fanout_planned phases,
   then workflow_advance. Stamping records the plan only; it does not enqueue workers.
-  In the worker phase, dispatch each leg with task and its host-issued
+  In the worker phase, start a worker for each leg with its host-issued
   workflow_work_id. Recover incomplete legs within the plan's attempt allowance.
 path_arguments: []
 schema:

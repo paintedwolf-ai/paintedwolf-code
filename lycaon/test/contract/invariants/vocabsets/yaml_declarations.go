@@ -66,7 +66,6 @@ func nativeToolSelections(r *invariants.Run, doc *yaml.Node) map[string][]string
 	r.Must(doc.Decode(&tools))
 	selections := map[string][]string{
 		"/bounded_in_process": tools.BoundedInProcess,
-		"/worker_controls":    tools.WorkerControls,
 	}
 	bind := func(field string, groups map[string][]string) {
 		for name, members := range groups {

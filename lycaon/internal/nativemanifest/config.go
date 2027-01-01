@@ -58,12 +58,15 @@ type Config struct {
 	// LaunchersByResource names the tools that start each resource, except held
 	// calls, whose launchers are DetachAfterBudget. Read ResourceLaunchers.
 	LaunchersByResource map[string][]string `yaml:"resource_launchers"`
-	// WorkerControls names the tools a worker starter brings with it.
-	WorkerControls []string `yaml:"worker_controls"`
 	// SurveyNeutral names bookkeeping tools that neither observe nor act.
 	SurveyNeutral []string `yaml:"survey_neutral"`
 	// ToolClasses lists each tool class's members; ToolClassNames is the closed set.
 	ToolClasses map[string][]string `yaml:"tool_classes"`
+	// RowOperationClasses declares the classes of record write operations. Host
+	// code that judges a call by its class judges a row the same way.
+	RowOperationClasses map[string][]string `yaml:"row_operation_classes"`
+	// RowOwners are subsystem owners that act only through record rows.
+	RowOwners []string `yaml:"row_owners"`
 	// RetiredToolClasses declares the classes a retired tool held when a
 	// published build shipped it, so replayed rows keep their meaning.
 	RetiredToolClasses map[string][]string `yaml:"retired_tool_classes"`
@@ -369,9 +372,6 @@ func (c Config) ValidateFamilies() error {
 		}
 	}
 	faults = append(faults, c.resourceLauncherFaults(known)...)
-	if err := validateToolList("worker_controls", c.WorkerControls, known); err != nil {
-		faults = append(faults, err.Error())
-	}
 	if len(faults) == 0 {
 		faults = resourceControlFaults(c.ResourceImplied, memberFamily, c.Families)
 	}

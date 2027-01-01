@@ -2,13 +2,14 @@ id: implement
 description: Implementer whose commands may only read and reach the network, with a terminal snapshot and no recall
 command_effects: [read_only, network_egress]
 command_tokens: [session-owned-process-control, await-host-condition, loopback-probe, register-subscription]
+record_write_operations:
+  - decision_requests.insert
 tools:
   scan_list: true
   scan_summary: true
   scan_query: true
   pack_board: sticky
   read_review: sticky
-  request_decision: sticky
   message_coordinator: sticky
   web_search: true
   fetch_url: true

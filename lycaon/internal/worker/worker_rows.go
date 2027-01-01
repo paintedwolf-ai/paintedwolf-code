@@ -34,23 +34,36 @@ type startAdmission interface {
 	PublishEnqueued(ctx context.Context, jobID string)
 }
 
-// WorkerRows applies writes to the workers relation. A start and a stop go
-// through the services that the task and worker_cancel tools use.
+// WorkerRows applies writes to the workers and instructions relations. One
+// service admits a commit once, whichever of them it writes.
 type WorkerRows struct {
 	starts *WorkerStarts
 	queue  startAdmission
-	stops  CancelToolDeps
-	guard  StartGuard
+	stops  StopDeps
+	rounds *NextRounds
+	guard  RowGuard
+	// onStart hears about each started worker.
+	onStart func(ctx context.Context, sessionID, agentType string)
 }
 
-// StartGuard applies what the host checks before the task tool runs. earlier are
-// the workers that the same commit starts before this one.
-type StartGuard func(ctx context.Context, sessionID string, args map[string]any, earlier []api.WorkerTask) error
+// RowGuard applies what the host checks before a worker gets work.
+type RowGuard struct {
+	// Start judges a new worker. earlier are the workers that the same commit
+	// starts before it.
+	Start func(ctx context.Context, sessionID string, args map[string]any, earlier []api.WorkerTask) error
+	// Instruct judges an instruction to an existing worker.
+	Instruct func(ctx context.Context, sessionID string, args map[string]any) error
+}
 
-// NewWorkerRows binds the relation's writes to what the task and worker_cancel
-// tools run on, and to what the host checks before the task tool.
-func NewWorkerRows(starts TaskToolDeps, stops CancelToolDeps, queue *SQLQueue, guard StartGuard) *WorkerRows {
-	return &WorkerRows{starts: &WorkerStarts{deps: starts, identity: starts.IdentityResolver()}, stops: stops, queue: queue, guard: guard}
+// NewWorkerRows binds the writes of workers and instructions to the services
+// they run on, and to what the host checks before them.
+func NewWorkerRows(starts StartDeps, stops StopDeps, queue *SQLQueue, rounds *NextRounds, guard RowGuard) *WorkerRows {
+	return &WorkerRows{starts: &WorkerStarts{deps: starts, identity: starts.IdentityResolver()}, stops: stops, queue: queue, rounds: rounds, guard: guard}
+}
+
+// OnStart sets what hears about each started worker, by session and agent type.
+func (w *WorkerRows) OnStart(notify func(ctx context.Context, sessionID, agentType string)) {
+	w.onStart = notify
 }
 
 var (
@@ -82,7 +95,18 @@ type WorkerRowPreparer struct {
 func (p WorkerRowPreparer) Prepare(ctx context.Context, c recordcommits.Commit, requests []recordrelations.WriteRequest) ([]json.RawMessage, error) {
 	out := make([]json.RawMessage, len(requests))
 	var earlier []api.WorkerTask
+	starting := map[string]bool{}
 	for i, r := range requests {
+		if r.Operation == insertInstructionRow {
+			instruction, err := p.instruct(ctx, c, r, starting)
+			if err != nil {
+				return nil, rowRefusal(r, err)
+			}
+			if out[i], err = json.Marshal(instruction); err != nil {
+				return nil, fmt.Errorf("encode prepared instruction: %w", err)
+			}
+			continue
+		}
 		if r.Operation == stopWorkerRow {
 			if _, err := workerRowText(r, "stop_reason"); err != nil {
 				return nil, rowRefusal(r, err)
@@ -108,7 +132,7 @@ func (p WorkerRowPreparer) prepare(ctx context.Context, c recordcommits.Commit, 
 	if err != nil {
 		return PreparedStart{}, err
 	}
-	if err := p.Rows.guard(ctx, c.SessionID, args, earlier); err != nil {
+	if err := p.Rows.guard.Start(ctx, c.SessionID, args, earlier); err != nil {
 		return PreparedStart{}, err
 	}
 	req, err := newStartRequest(args, p.Tool)
@@ -222,6 +246,12 @@ func policyRefusal(err error) (policycode.Code, map[string]any) {
 // how far a worker runs ahead stands for neither.
 func (w *WorkerRows) Act(r recordrelations.WriteRequest) (recordcommits.Act, error) {
 	switch r.Operation {
+	case insertInstructionRow:
+		args, err := instructionArgs(r)
+		if err != nil {
+			return recordcommits.Act{}, rowRefusal(r, err)
+		}
+		return recordcommits.Act{Args: args}, nil
 	case insertWorkerRow:
 		args, err := startArgs(r)
 		if err != nil {
@@ -255,12 +285,9 @@ func (w *WorkerRows) Enter(ctx context.Context, c recordcommits.Commit, requests
 		return nil, rowRefusal(requests[0], err)
 	}
 	for _, r := range requests {
-		if r.Operation != insertWorkerRow {
-			continue
-		}
-		start, err := decodeStart(r)
-		if err == nil {
-			err = runstate.RefuseToolCall(toolcontract.ToolTask, w.queue.CheckStart(ctx, start.Task))
+		task, err := preparedJob(r)
+		if err == nil && task != nil {
+			err = runstate.RefuseToolCall(toolcontract.ToolCommand, w.queue.CheckStart(ctx, *task))
 		}
 		if err != nil {
 			leave()
@@ -270,14 +297,26 @@ func (w *WorkerRows) Enter(ctx context.Context, c recordcommits.Commit, requests
 	return leave, nil
 }
 
+// preparedJob is the job that a request adds, or nil when it adds none.
+func preparedJob(r recordrelations.WriteRequest) (*api.WorkerTask, error) {
+	switch r.Operation {
+	case insertWorkerRow:
+		start, err := decodeStart(r)
+		return &start.Task, err
+	case insertInstructionRow:
+		instruction, err := decodeInstruction(r)
+		return instruction.Task, err
+	default:
+		return nil, nil
+	}
+}
+
 // Validate refuses a start that was never completed. What the records decide is
 // decided when the rows are applied.
 func (w *WorkerRows) Validate(_ context.Context, _ *sql.Tx, _ recordcommits.Commit, _ recordcommits.Owed, requests []recordrelations.WriteRequest) error {
 	for _, r := range requests {
-		if r.Operation == insertWorkerRow {
-			if _, err := decodeStart(r); err != nil {
-				return err
-			}
+		if _, err := preparedJob(r); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -291,6 +330,8 @@ func (w *WorkerRows) Apply(ctx context.Context, tx *sql.Tx, c recordcommits.Comm
 		switch r.Operation {
 		case insertWorkerRow:
 			out[i], err = w.start(ctx, tx, r)
+		case insertInstructionRow:
+			out[i], err = w.instruct(ctx, tx, c, r)
 		case setWorkerAhead, stopWorkerRow:
 			out[i], err = w.update(ctx, tx, c, r)
 		default:
@@ -348,7 +389,7 @@ func (w *WorkerRows) update(ctx context.Context, tx *sql.Tx, c recordcommits.Com
 	stop, err := w.stops.Workers.StopTx(ctx, tx, rowActor(c), op, id, reason)
 	if err != nil {
 		name, _ := r.Before["name"].(string)
-		return out, ToolRejectFromError("worker_cancel", name, "", err)
+		return out, ToolRejectFromError(stopWorkerRow, name, "", err)
 	}
 	if r.Copied && reason != "" {
 		if err := w.starts.deps.WorkerRecords.Within(tx).MarkTextCopied(ctx, id); err != nil {
@@ -372,6 +413,10 @@ func rowActor(c recordcommits.Commit) workerrecords.Actor {
 // stop, and recovery settles a stopped round that nobody runs.
 func (w *WorkerRows) Committed(ctx context.Context, c recordcommits.Commit, rows []recordcommits.RowResult) {
 	for _, row := range rows {
+		if row.Relation == recordrelations.Instructions {
+			w.instructed(ctx, c, row)
+			continue
+		}
 		if row.JobID == "" {
 			continue
 		}
@@ -401,6 +446,15 @@ func (w *WorkerRows) cancelStopped(ctx context.Context, c recordcommits.Commit, 
 
 func (w *WorkerRows) announceStarted(ctx context.Context, c recordcommits.Commit, row recordcommits.RowResult) error {
 	w.queue.PublishEnqueued(ctx, row.JobID)
+	if w.onStart != nil {
+		task, ok, err := w.starts.deps.Tasks.ReadTask(ctx, row.JobID)
+		if err != nil {
+			return err
+		}
+		if ok {
+			w.onStart(ctx, c.SessionID, task.AgentType)
+		}
+	}
 	round, ok, err := w.starts.deps.WorkerRecords.RoundByJob(ctx, row.JobID)
 	if err != nil || !ok {
 		return err
@@ -450,6 +504,21 @@ type storedTaskHost struct {
 	WorkspaceRoots []api.WorkerJobRoot `json:"workspace_roots,omitempty"`
 }
 
+func hostOf(t api.WorkerTask) storedTaskHost {
+	return storedTaskHost{
+		Prompt: t.Prompt, ToolCallID: t.SourceCall.ID, ArgsDigest: t.SourceCall.ArgsDigest,
+		Root: t.WorkspaceRoot, BaselinePath: t.WorkspaceBaselinePath, OverlayPath: t.WorkspaceOverlayPath,
+		WorkspaceRoots: t.WorkspaceRoots,
+	}
+}
+
+func (h storedTaskHost) restore(t api.WorkerTask) api.WorkerTask {
+	t.Prompt, t.SourceCall.ID, t.SourceCall.ArgsDigest = h.Prompt, h.ToolCallID, h.ArgsDigest
+	t.WorkspaceRoot, t.WorkspaceBaselinePath, t.WorkspaceOverlayPath = h.Root, h.BaselinePath, h.OverlayPath
+	t.WorkspaceRoots = h.WorkspaceRoots
+	return t
+}
+
 type storedReview struct {
 	Binding     reviewcoverage.Binding `json:"binding"`
 	RunRevision int64                  `json:"run_revision"`
@@ -460,11 +529,7 @@ func (p PreparedStart) MarshalJSON() ([]byte, error) {
 	t := p.Task
 	out := storedStart{
 		Task: t, Planned: p.Planned, New: p.New, Subject: p.Subject, OpID: p.opID,
-		Host: storedTaskHost{
-			Prompt: t.Prompt, ToolCallID: t.SourceCall.ID, ArgsDigest: t.SourceCall.ArgsDigest,
-			Root: t.WorkspaceRoot, BaselinePath: t.WorkspaceBaselinePath, OverlayPath: t.WorkspaceOverlayPath,
-			WorkspaceRoots: t.WorkspaceRoots,
-		},
+		Host: hostOf(t),
 	}
 	if p.Review != nil {
 		out.Review = &storedReview{Binding: p.Review.Binding, RunRevision: p.Review.RunRevision}
@@ -484,12 +549,8 @@ func (p *PreparedStart) UnmarshalJSON(raw []byte) error {
 	if in.Task.ID == "" || strings.TrimSpace(in.OpID) == "" {
 		return errors.New("prepared worker start is incomplete")
 	}
-	t := in.Task
-	t.Prompt, t.SourceCall.ID, t.SourceCall.ArgsDigest = in.Host.Prompt, in.Host.ToolCallID, in.Host.ArgsDigest
-	t.WorkspaceRoot, t.WorkspaceBaselinePath, t.WorkspaceOverlayPath = in.Host.Root, in.Host.BaselinePath, in.Host.OverlayPath
-	t.WorkspaceRoots = in.Host.WorkspaceRoots
 	*p = PreparedStart{
-		Task: t, Planned: in.Planned, New: in.New, Subject: in.Subject, opID: in.OpID,
+		Task: in.Host.restore(in.Task), Planned: in.Planned, New: in.New, Subject: in.Subject, opID: in.OpID,
 	}
 	if in.Review != nil {
 		p.Review = &reviewcoverage.Reservation{Binding: in.Review.Binding, RunRevision: in.Review.RunRevision}

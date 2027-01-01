@@ -7,7 +7,6 @@ tools:
   recall: sticky
   pack_board: sticky
   read_review: sticky
-  request_decision: sticky
   message_coordinator: sticky
   complete_leg: sticky
   skills_read: sticky

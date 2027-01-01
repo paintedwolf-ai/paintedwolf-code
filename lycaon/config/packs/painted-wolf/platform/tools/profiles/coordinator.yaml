@@ -6,6 +6,8 @@ record_write_operations:
   - workers.insert
   - workers.stop
   - workers.results_ahead
+  - instructions.insert
+  - notes.insert
   - landings.insert
   - rejections.insert
   - shelvings.insert
@@ -24,10 +26,6 @@ tools:
   pack_board: sticky
   read_review: sticky
   plan_from_blueprint: sticky
-  task: sticky
-  worker_cancel: sticky
-  instruct_worker: sticky
-  worker_history: sticky
   promote_overlay: sticky
   reject_overlay: sticky
   preview_overlay: sticky

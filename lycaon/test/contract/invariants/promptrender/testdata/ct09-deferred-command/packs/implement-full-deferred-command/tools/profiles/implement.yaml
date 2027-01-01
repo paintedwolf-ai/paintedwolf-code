@@ -4,6 +4,7 @@ command_effects: [read_only, mutation, external_exec, network_egress]
 command_tokens: [session-owned-process-control, await-host-condition, loopback-probe, register-subscription]
 record_write_operations:
   - shared_findings.insert
+  - decision_requests.insert
 tools:
   recall: sticky
   restore_version: sticky
@@ -14,7 +15,6 @@ tools:
   scan_compare: true
   pack_board: sticky
   read_review: sticky
-  request_decision: sticky
   message_coordinator: sticky
   web_search: true
   fetch_url: true

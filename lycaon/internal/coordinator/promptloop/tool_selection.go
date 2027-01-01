@@ -3,7 +3,6 @@ package promptloop
 import (
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -96,9 +95,6 @@ func projectCoordinatorOffer(surfaceID string, meta tools.ToolMeta, taskAllowlis
 	}
 	outMeta := tools.ProjectProviderToolMeta(meta)
 	switch meta.Name {
-	case toolcontract.ToolTask, toolcontract.ToolInstructWorker:
-		schema, option = modelcall.ToolSpawnScope, taskAllowlist
-		outMeta = guard.ApplySpawnAllowlistSchema(outMeta, taskAllowlist)
 	case toolcontract.ToolCommand:
 		if strings.TrimSpace(surfaceID) != "" {
 			effects, err := surfacecatalog.CommandEffects(surfaceID)

@@ -37,10 +37,9 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// WorkerToolAffordances holds transient worker-control tools and the observed
-// scoped worker roster captured when one model turn is compiled.
+// WorkerToolAffordances holds the workers observed when one model turn is
+// compiled.
 type WorkerToolAffordances struct {
-	Tools  []string
 	Roster tools.TurnWorkerRoster
 }
 
@@ -70,9 +69,9 @@ type ContextDeps struct {
 	RecordOffered func(sessionID string, offered []string)
 	// StandingActivations returns the loads whose tools still stand in the session.
 	StandingActivations func(sessionID string) []modelcall.StandingActivation
-	// WorkerAffordances derives transient worker-control tools and observed
-	// worker round ordinals from the coordinator session's current workers.
-	WorkerAffordances func(ctx context.Context, sess *api.Session, history []api.Message) WorkerToolAffordances
+	// WorkerAffordances reads the latest rounds of the coordinator session's
+	// current workers.
+	WorkerAffordances func(ctx context.Context, sess *api.Session) WorkerToolAffordances
 	ProjectRootCount  func(ctx context.Context, sess *api.Session) (int, error)
 	// HostFacts resolves the session facts every request Reader derives from,
 	// for a reader under profileID.

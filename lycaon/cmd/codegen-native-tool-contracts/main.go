@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/nativemanifest"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolschema"
 )
 
@@ -153,6 +154,9 @@ func runWithManifest(args []string, stdout io.Writer, load func() (nativemanifes
 // validateNativeManifest checks every declared native tool contract table.
 func validateNativeManifest(cfg nativemanifest.Config, retirements map[string]toolRetirement) error {
 	if err := cfg.ValidateToolContracts(); err != nil {
+		return err
+	}
+	if err := cfg.ValidateRowOperationClasses(func(id string) bool { return slices.Contains(recordrelations.WriteOperations(), id) }); err != nil {
 		return err
 	}
 	known := cfg.KnownTool
@@ -363,7 +367,6 @@ func renderToolContracts(cfg nativemanifest.Config, retirements map[string]toolR
 	writeToolArgTable(&b, "compiledGrantIdentityNeutralArgs", cfg.GrantIdentityNeutralArgRows())
 	writeResourceTools(&b, "compiledResourceImplied", cfg.ResourceImpliedFacts(), cfg.ResourceImpliedTools)
 	writeResourceTools(&b, "compiledResourceLaunchers", cfg.ResourceImpliedFacts(), cfg.ResourceLaunchers)
-	fmt.Fprintf(&b, "var compiledWorkerControls = %#v\n\n", cfg.WorkerControls)
 	b.WriteString("// Content mutations include host-produced tools without contract rows.\n")
 	b.WriteString("var compiledMutatesContent = map[string]struct{}{\n")
 	for _, tool := range cfg.ContentMutatingTools() {

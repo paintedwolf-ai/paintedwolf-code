@@ -1,0 +1,21 @@
+spec_version: "1.0"
+id: NOTE_REPLY_UNKNOWN
+kind: schema
+on: tool.rejected
+selector: {}
+requires_facts: [paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "NOTE_REPLY_UNKNOWN"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:tool
+message: reply_to names no message of this worker that you can answer.
+what: reply_to names no message of this worker that you can answer. Nothing was sent.
+cause: The number does not match a message you received in this worker's history.
+why: A reply links to an earlier message so the reader can follow the thread.
+fix: Use the number shown beside the message, or leave reply_to out.
+instead: Use the number shown beside the message, or leave reply_to out
+x-paintedwolf-scenarios:
+  - id: default
+    vars:
+      profile: explore
+      tool: command

@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -24,11 +25,12 @@ func TestExecuteToolCallsInTurnHostDecoratedCycleTerminator(t *testing.T) {
 	tests := []struct {
 		name       string
 		tool       string
+		turn       *tools.TurnEffect
 		toolOutput string
 	}{
-		{name: "worker decision", tool: "request_decision", toolOutput: `{"status":"decision_requested"}`},
+		{name: "worker decision", tool: "command", turn: &tools.TurnEffect{Kind: recordrelations.TurnEnds, Operation: "decision_requests.insert"}, toolOutput: "asked"},
 		{name: "worker completion", tool: "complete_leg", toolOutput: `{"recorded":true}`},
-		{name: "ask user", tool: "ask_user", toolOutput: "question saved"},
+		{name: "question to the person", tool: "command", turn: &tools.TurnEffect{Kind: recordrelations.TurnParks, Operation: "user_questions.insert"}, toolOutput: "asked"},
 		{name: "wait", tool: "wait", toolOutput: `{"status":"sleeping"}`},
 	}
 	for _, tt := range tests {
@@ -37,6 +39,9 @@ func TestExecuteToolCallsInTurnHostDecoratedCycleTerminator(t *testing.T) {
 			err := reg.Register(tt.tool, func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
 				if tt.tool == "wait" && tctx.Effects.Out != nil {
 					tctx.Effects.Out.Completion = &api.ToolCompletion{Operation: "wait", State: "parked", ResourceKind: "wait"}
+				}
+				if tt.turn != nil {
+					tctx.Effects.Out.SetTurnEffect(*tt.turn)
 				}
 				return tt.toolOutput, nil
 			})
@@ -362,8 +367,9 @@ func TestExecuteToolCallsInTurnWriteContinuesWhenNotAwaiting(t *testing.T) {
 
 func TestWorkerDecisionSettlesUnattemptedCompletion(t *testing.T) {
 	reg := toolstest.NewRegistry()
-	testutil.FailErr(t, "register decision", reg.Register("request_decision", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
-		return `{ "status": "decision_requested" }`, nil
+	testutil.FailErr(t, "register decision", reg.Register("command", func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
+		tctx.Effects.Out.SetTurnEffect(tools.TurnEffect{Kind: recordrelations.TurnEnds, Operation: "decision_requests.insert"})
+		return "asked", nil
 	}))
 	completed := false
 	testutil.FailErr(t, "register completion", reg.Register("complete_leg", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
@@ -378,7 +384,7 @@ func TestWorkerDecisionSettlesUnattemptedCompletion(t *testing.T) {
 			AppendMessages: func(context.Context, string, ...api.Message) error { return nil },
 		},
 	})
-	calls := []api.ToolCall{{ID: "decision", Name: "request_decision"}, {ID: "completion", Name: "complete_leg"}}
+	calls := []api.ToolCall{{ID: "decision", Name: "command"}, {ID: "completion", Name: "complete_leg"}}
 	sess := &api.Session{ID: "worker", ParentSessionID: "parent"}
 	history := []api.Message{{ID: "assistant", Role: api.MessageRoleAssistant, ToolCalls: calls}}
 	batchResult, err := loop.Batch.executeToolCallsInTurn(t.Context(), sess, sess.ID, calls, tools.ToolContext{}, history, "implement", "assistant", "", nil)

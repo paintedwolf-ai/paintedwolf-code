@@ -5,6 +5,7 @@ command_tokens: [session-owned-process-control, await-host-condition, loopback-p
 record_write_operations:
   - deliveries.insert
   - shared_findings.insert
+  - notes.insert
   - decision_requests.insert
 tools:
   command: sticky
@@ -12,7 +13,6 @@ tools:
   recall: sticky
   pack_board: sticky
   read_review: sticky
-  message_coordinator: sticky
   source_history: true
   scan_list: true
   scan_summary: true

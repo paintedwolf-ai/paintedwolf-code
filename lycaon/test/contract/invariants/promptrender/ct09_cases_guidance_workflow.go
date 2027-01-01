@@ -41,13 +41,13 @@ func activeWorkflowCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase,
 		func(cr coordRep) bool {
 			return cr.state.TurnProfile.WorkflowActive || slices.Contains(cr.auth.Offered, "promote_overlay")
 		},
-		func(cr coordRep) string { return offers(cr.auth, "promote_overlay", "ask_user", "workflow_advance") })
+		func(cr coordRep) string { return offers(cr.auth, "promote_overlay", "command", "workflow_advance") })
 	if len(reps) == 0 {
 		return nil, fmt.Errorf("no stock coordinator on an active run")
 	}
 	gateStates := []string{"open", "failed", "satisfied", "dormant", "none", "open-two", "dormant-two", "failed-two", "failed-coordinator", "unread", "unread-two"}
 	knobs := []casegen.Knob{
-		repKnob([]string{"profile_has_promote_overlay", "profile_has_ask_user", "profile_has_workflow_advance", casegen.AnyFact}, len(reps), func(i int) string { return reps[i].state.ID }),
+		repKnob([]string{"profile_has_promote_overlay", "can_write.user_questions_insert", "profile_has_workflow_advance", casegen.AnyFact}, len(reps), func(i int) string { return reps[i].state.ID }),
 		indexKnob("gates", []string{"unsatisfied_gate_leaves", "failed_leaves", "current_phase_gates", "phase_exit.open_gates", "phase_exit.dormant_gates", "phase_exit.unread_gates"}, gateStates),
 		indexKnob("complete_when", []string{"complete_when", "phase_exit.complete_when"}, []string{"none", "set"}),
 		indexKnob("blueprint", []string{"blueprint_approval", "blueprint_approval.status == \"approved\""}, []string{"none", "approved", "invalid"}),
@@ -385,14 +385,14 @@ func workerTaskFinishedCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceC
 	// readers receive this kick too. Preserve offered vs requestable vs
 	// unavailable distinctions for every gated tool on the surface.
 	reps := catalogRepsBy(e.cReps, func(cr coordRep) string {
-		return toolReachKey(cr.auth, "promote_overlay", "instruct_worker", "preview_overlay", "worker_history", "update_progress", "wait", "answer_decision", "task")
+		return toolReachKey(cr.auth, "promote_overlay", "instruct_worker", "preview_overlay", "worker_history", "update_progress", "wait", "command", "task")
 	})
 	knobs := []casegen.Knob{
 		repKnob([]string{
 			"profile_has_promote_overlay", "profile_has_instruct_worker", "profile_can_request.instruct_worker",
 			"profile_has_preview_overlay", "profile_has_worker_history", "profile_can_request.worker_history",
 			"profile_has_update_progress", "profile_has_wait", "profile_can_request.wait",
-			"profile_has_answer_decision", "profile_can_request.answer_decision",
+			"can_write.decision_answers_insert",
 			"profile_has_task", "profile_can_request.task", casegen.AnyFact,
 		}, len(reps), func(i int) string { return reps[i].state.ID }),
 		indexKnob("handle", []string{"worker_result.result_handle"}, []string{"named", "none"}),

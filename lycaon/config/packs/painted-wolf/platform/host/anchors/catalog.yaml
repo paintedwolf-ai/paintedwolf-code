@@ -60,7 +60,7 @@ anchors:
 
   - id: worker.task.finished
     title: Worker task finished
-    description: Implement-mode task() worker reaches a terminal state.
+    description: Implement-mode worker reaches a terminal state.
     trigger_class: manifest_on_reenter
     surface: coordinator
     planes: [inform]
@@ -158,7 +158,7 @@ anchors:
 
   - id: worker.task.started
     title: Worker task started
-    description: Implement-mode task() spawns a worker child.
+    description: Starting an implement-mode worker spawns a child.
     trigger_class: host_api
     surface: worker
     planes: [inform]
@@ -759,6 +759,8 @@ anchors:
         message_count: { type: int, required: true }
         has_needs_reply: { type: bool, required: true }
         more: { type: bool, required: true }
+        note_count: { type: int, required: true }
+        read_notes: { type: string, required: true }
 
   - id: inject.worker_charter
     title: Worker charter inject

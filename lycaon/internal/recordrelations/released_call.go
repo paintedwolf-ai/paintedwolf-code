@@ -131,14 +131,14 @@ func statementForCall(relations []Relation, tool string, args map[string]any) (C
 	return out, true
 }
 
-// RowStatement writes set into the relation: a new row, or the change or removal
-// of the row that where names. A new row whose plain column has a list becomes
-// one row for each of its elements. It reports false when no operation has that
-// form or a value has no column an agent writes.
-func RowStatement(name Name, set, where map[string]any) (string, bool) {
+// RowStatement writes set into the relation and names the operation: a new row,
+// or the change or removal of the row that where names. A new row whose plain
+// column has a list becomes one row for each of its elements. It reports false
+// when no operation has that form or a value has no column an agent writes.
+func RowStatement(name Name, set, where map[string]any) (statement, operation string, ok bool) {
 	r, ok := Lookup(string(name))
 	if !ok || r.Write == nil {
-		return "", false
+		return "", "", false
 	}
 	if len(where) == 0 {
 		if column, values := listedColumn(r, set); column != "" {
@@ -151,7 +151,7 @@ func RowStatement(name Name, set, where map[string]any) (string, bool) {
 	}
 	for column, value := range where {
 		if _, both := set[column]; both {
-			return "", false
+			return "", "", false
 		}
 		row[column], call.Where[column] = value, column
 	}
@@ -161,10 +161,10 @@ func RowStatement(name Name, set, where map[string]any) (string, bool) {
 		}
 		used := map[string]bool{}
 		if sql, ok := op.callStatement(r, call, row, used); ok && len(used) == len(row) {
-			return sql, true
+			return sql, op.ID, true
 		}
 	}
-	return "", false
+	return "", "", false
 }
 
 // listedColumn finds the column that set gives a list though it holds one value.
@@ -187,23 +187,22 @@ func listedColumn(r Relation, set map[string]any) (string, []any) {
 	return "", nil
 }
 
-func rowsStatement(r Relation, set map[string]any, column string, values []any) (string, bool) {
-	statement := ""
+func rowsStatement(r Relation, set map[string]any, column string, values []any) (statement, operation string, ok bool) {
 	for _, value := range values {
 		row := maps.Clone(set)
 		row[column] = value
-		one, ok := RowStatement(r.Name, row, nil)
+		one, op, ok := RowStatement(r.Name, row, nil)
 		if !ok {
-			return "", false
+			return "", "", false
 		}
 		if statement == "" {
-			statement = one
+			statement, operation = one, op
 			continue
 		}
 		_, tuple, _ := strings.Cut(one, "\nVALUES ")
 		statement = strings.TrimSuffix(statement, ";") + ",\n  " + tuple
 	}
-	return statement, statement != ""
+	return statement, operation, statement != ""
 }
 
 // elements are an argument's elements as rows. A bare value is the row's one

@@ -12,7 +12,6 @@ tools:
   scan_compare: true
   pack_board: sticky
   read_review: sticky
-  request_decision: sticky
   message_coordinator: sticky
   web_search: true
   fetch_url: true

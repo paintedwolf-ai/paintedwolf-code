@@ -11,7 +11,6 @@ tools:
   inspect_source: sticky
   recall: sticky
   read_review: sticky
-  ask_user: sticky
   skills_read: sticky
   scan_pack: sticky
 deny_tools:

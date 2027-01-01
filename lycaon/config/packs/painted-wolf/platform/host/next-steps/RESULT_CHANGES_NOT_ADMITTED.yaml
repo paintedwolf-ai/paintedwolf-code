@@ -1,8 +1,8 @@
 steps:
   - when: "paintedwolf.state != 'recovering' && !paintedwolf.promotion_in_flight && paintedwolf.later_round_unsettled && ((paintedwolf.operation == 'reject_overlay' && (paintedwolf.result_change == 'open' || paintedwolf.result_change == 'shelved')) || (paintedwolf.operation == 'shelve_overlay' && paintedwolf.result_change == 'open')) && paintedwolf.worker != ''"
-    tool: "worker_cancel"
-    args:
-      worker: "{{ paintedwolf.worker }}"
+    record: "workers"
+    where: {name: "{{ paintedwolf.worker }}"}
+    set: {stop: "requested"}
     complete: true
     say: "Stop the worker with {% if load %}{{ load }}, then {% endif %}{{ call }}, then try again."
     otherwise: "Stop the worker first, then try again."

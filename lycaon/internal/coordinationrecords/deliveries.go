@@ -15,10 +15,10 @@ type DeliverySource interface {
 
 // readDeliveries returns the reading session's own deliveries. What other
 // workers delivered is in worker_reports.
-func (d Deps) readDeliveries(ctx context.Context, req recordrelations.Request) ([]recordrelations.DeliveriesRow, error) {
+func (d Deps) readDeliveries(ctx context.Context, req recordrelations.Request) ([]recordrelations.DeliveriesRow, []recordrelations.Incomplete, error) {
 	deliveries, err := d.Deliveries.OfSession(ctx, d.SessionID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	taskID, filtered := req.Equal["task_id"].(string)
 	out := make([]recordrelations.DeliveriesRow, 0, len(deliveries))
@@ -44,5 +44,5 @@ func (d Deps) readDeliveries(ctx context.Context, req recordrelations.Request) (
 			RowUntrusted:      true,
 		})
 	}
-	return out, nil
+	return out, nil, nil
 }

@@ -31,10 +31,6 @@ tools:
   - pack_board
   - read_review
 
-  # message_coordinator worker note to its coordinator
-  - message_coordinator
 
-  # instruct_worker, shelve_overlay, worker_history: long-lived worker control
-  - instruct_worker
+  # shelve_overlay: long-lived worker control
   - shelve_overlay
-  - worker_history

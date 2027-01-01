@@ -93,7 +93,7 @@ Credential files (`.env`, keys, cloud and registry configuration) are indexed pe
 
 ## Protected user responses
 
-A secret answer to `ask_user` goes straight to the vault, and the waiting invocation receives the reference. See [Coordinator ask user](coordinator-ask-user.md#protected-secret-responses).
+A secret answer to a question goes straight to the vault, and the coordinator receives the reference. See [Coordinator ask user](coordinator-ask-user.md#protected-secret-responses).
 
 ## Outbound screening and approval
 

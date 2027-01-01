@@ -144,10 +144,9 @@ func (m *Context) Build() promptloop.ContextDeps {
 		RecordOffered:       m.Loading.RecordOffered,
 		JoinControls:        m.Loading.JoinControls,
 		StandingActivations: m.Loading.StandingActivations,
-		WorkerAffordances: func(ctx context.Context, sess *api.Session, history []api.Message) promptloop.WorkerToolAffordances {
-			aff := m.WorkerState.AffordancesForSession(ctx, sess, history)
+		WorkerAffordances: func(ctx context.Context, sess *api.Session) promptloop.WorkerToolAffordances {
+			aff := m.WorkerState.AffordancesForSession(ctx, sess)
 			return promptloop.WorkerToolAffordances{
-				Tools: aff.Tools,
 				Roster: tools.TurnWorkerRoster{
 					Known:      aff.ObservedKnown,
 					Unreadable: aff.ObservationFailed,

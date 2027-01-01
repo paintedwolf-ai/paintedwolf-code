@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/briefingstore"
 	"github.com/lycaon/lycaon/internal/browser"
@@ -28,7 +27,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/page"
-	workertools "github.com/lycaon/lycaon/internal/tools/native/workercontrol"
 	"github.com/lycaon/lycaon/internal/visual"
 	"github.com/lycaon/lycaon/internal/visualscreen"
 	"github.com/lycaon/lycaon/internal/worker"
@@ -99,12 +97,6 @@ func (r *Runtime) wireFindingsAndProgress() error {
 		}
 	}
 	r.deps.Sessions.Manager.SetJobNames(r.WorkerRecords)
-	if err := native.RegisterMessageCoordinatorTool(r.deps.Execution.Host.Registry, workertools.MessageCoordinatorDeps{
-		Records:    r.WorkerRecords,
-		NeedsReply: r.deps.Sessions.Manager.Coordinator.Workers.MessageNeedsReply,
-	}); err != nil {
-		return fmt.Errorf("message_coordinator tool: %w", err)
-	}
 	r.Progress = progress.NewSQLStore(r.deps.Storage.Database, r.deps.Storage.Sessions)
 	r.deps.Workflows.Manager.Fanout.Progress = r.Progress
 	r.deps.Sessions.Manager.SetProgressStore(r.Progress)
@@ -286,13 +278,12 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 	r.deps.Sessions.Manager.SetDeliveredWorkerIDs(func(ctx context.Context, sessionID string) ([]string, error) {
 		return roster.Reader.StateResultJobIDs(ctx, coordinator(sessionID), api.WorkerStateDelivered)
 	})
-	r.deps.Sessions.Manager.SetWorkerAffordances(func(ctx context.Context, sessionID string, requestedAt time.Time) (workeroutcomes.AffordanceSnapshot, error) {
-		aff, err := roster.Reader.SessionAffordances(ctx, coordinator(sessionID), requestedAt)
+	r.deps.Sessions.Manager.SetWorkerAffordances(func(ctx context.Context, sessionID string) (workeroutcomes.AffordanceSnapshot, error) {
+		aff, err := roster.Reader.SessionAffordances(ctx, coordinator(sessionID))
 		if err != nil {
 			return workeroutcomes.AffordanceSnapshot{}, err
 		}
 		return workeroutcomes.AffordanceSnapshot{
-			Tools:          aff.ToolNames(),
 			ObservedKnown:  true,
 			ObservedRounds: aff.ObservedRounds,
 		}, nil

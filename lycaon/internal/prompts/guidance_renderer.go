@@ -248,9 +248,8 @@ func (r *GuidanceRenderer) RenderWithReach(ctx context.Context, req toolreach.Re
 	merged["can_promote_overlay"] = callableField("promote_overlay", "overlay_id") &&
 		callableField("promote_overlay", "resolutions.path") &&
 		callableField("promote_overlay", "resolutions.content")
-	merged["can_instruct_worker"] = callableField("instruct_worker", "worker") &&
-		callableField("instruct_worker", "instructions")
-	merged["can_task"] = req.Status("task") == toolreach.Callable
+	merged["can_instruct_worker"] = req.WritesRecord("instructions.insert")
+	merged["can_task"] = req.WritesRecord("workers.insert")
 	return r.engine.RenderGuidance(ctx, name, merged)
 }
 

@@ -689,7 +689,7 @@ func TestContinuityReplay_ColdRestartCompactionAndGenuineHold(t *testing.T) {
 		t.Fatalf("cold restart + compaction must preserve parked worker and 2 pending rows, got %+v", disp)
 	}
 
-	// Genuine human ask_user hold must park with SleepHoldPendingAsk, not idle-after-host.
+	// Genuine question to the person must park with SleepHoldPendingAsk, not idle-after-host.
 	f.pendingUserAsk = true
 	f.settlement.Begin(f.sess.ID)
 	testutil.FailErr(t, "finish turn with pending ask", f.settlement.Finish(ctx, f.sess.ID, false, true, ""))

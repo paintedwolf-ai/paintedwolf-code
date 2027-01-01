@@ -308,8 +308,8 @@ func seedWatchedRows(t *testing.T, host *app.ServeApp, sess *wire.Session, root 
 	exec(`INSERT INTO worker_decision_log (decision_id, transition, parent_session_id, child_session_id, job_id, question, created_at)
 		VALUES ('d-1', 'opened', ?1, 'watched-child', 'watched-next', 'which?', ?2)`, sess.ID, at)
 	for seq, role := range []string{"coordinator", "worker"} {
-		exec(`INSERT INTO worker_messages (id, worker_id, seq, sender_role, sender_id, recipient_role, round_ordinal, body, needs_reply, operation_id, created_at)
-			VALUES ('watched-message-' || ?1, 'worker-watched-job', ?1, ?2, 'sender', ?3, 2, 'text', 0, 'message-' || ?1, ?4)`,
+		exec(`INSERT INTO worker_messages (id, worker_id, seq, sender_role, sender_id, recipient_role, kind, round_ordinal, body, needs_reply, operation_id, created_at)
+			VALUES ('watched-message-' || ?1, 'worker-watched-job', ?1, ?2, 'sender', ?3, CASE ?2 WHEN 'coordinator' THEN 'instruction' ELSE 'note' END, 2, 'text', 0, 'message-' || ?1, ?4)`,
 			seq+1, role, map[string]string{"coordinator": "worker", "worker": "coordinator"}[role], at)
 	}
 	exec(`INSERT INTO process_runs (handle, attempt, session_id, incarnation, mode, backgrounded, command, started_at, ended_at, outcome, sub_state, exit_code)
@@ -410,8 +410,8 @@ func TestWatchedChangesNameTheirPlace(t *testing.T) {
 		}
 		exec(statement)
 	}
-	exec(`INSERT INTO worker_messages (id, worker_id, seq, sender_role, sender_id, recipient_role, round_ordinal, body, needs_reply, operation_id, created_at)
-		VALUES ('watched-message-3', 'worker-watched-job', 3, 'coordinator', 'sender', 'worker', 2, 'text', 0, 'message-3', ?1)`, at)
+	exec(`INSERT INTO worker_messages (id, worker_id, seq, sender_role, sender_id, recipient_role, kind, round_ordinal, body, needs_reply, operation_id, created_at)
+		VALUES ('watched-message-3', 'worker-watched-job', 3, 'coordinator', 'sender', 'worker', 'instruction', 2, 'text', 0, 'message-3', ?1)`, at)
 	exec(`INSERT INTO worker_result_dispositions (result_id, worker_id) VALUES ('watched-result', 'worker-watched-job')`)
 	exec(`INSERT INTO worker_round_openings (worker_id, round, seq) VALUES ('worker-watched-job', 2, 1)`)
 	exec(`INSERT INTO worker_message_reads (worker_id, seq, reader_session_id, read_at, source) VALUES ('worker-watched-job', 1, 'watched-child', ?1, 'presented')`, at)
