@@ -9209,6 +9209,8 @@ export interface components {
             completion?: components["schemas"]["ToolCompletion"];
             /** @description Report accepted against this worker job's observations and policy. */
             worker_report?: components["schemas"]["WorkerReportAcceptance"];
+            /** @description The applied record row that ended or parked the turn of this call. Absent when the turn goes on. */
+            turn_effect?: components["schemas"]["TurnEffect"];
             /** @description Transcript reads carry one summary and reference per recorded file edit, in order, in place of the edits' text. */
             file_edit_previews?: components["schemas"]["FileEditPreview"][];
             promotion_previews?: components["schemas"]["FileEditPreview"][];
@@ -13327,6 +13329,21 @@ export interface components {
             worker_id: string;
             report: components["schemas"]["WorkerCompletionReport"];
             grounding: components["schemas"]["CitationGrounding"];
+        };
+        /**
+         * @description Whether the turn is over, or waits for an answer.
+         * @enum {string}
+         */
+        TurnEffectKind: "ends" | "parks";
+        /** @description What an applied record row did to the turn of the call that wrote it. */
+        TurnEffect: {
+            kind: components["schemas"]["TurnEffectKind"];
+            /** @description Declared record operation that wrote the row. */
+            operation: string;
+            /** @description ID of the row. */
+            row_id?: string;
+            /** @description Worker job whose round the row ended or parked. Absent for the coordinator's own turn. */
+            job_id?: string;
         };
         /** @description Registered Git checkout that holds an edit outside the attached folders, with the attached folder that checkout mirrors and the file's path within it. */
         FileEditCheckout: {
@@ -35932,6 +35949,8 @@ export type WorkerCompletionReport = components["schemas"]["WorkerCompletionRepo
 export type CitationGroundingCheckStatus = components["schemas"]["CitationGroundingCheckStatus"];
 export type CitationGroundingFinding = components["schemas"]["CitationGroundingFinding"];
 export type WorkerReportAcceptance = components["schemas"]["WorkerReportAcceptance"];
+export type TurnEffectKind = components["schemas"]["TurnEffectKind"];
+export type TurnEffect = components["schemas"]["TurnEffect"];
 export type FileEditCheckout = components["schemas"]["FileEditCheckout"];
 export type FileEditSource = components["schemas"]["FileEditSource"];
 export type FileEditReference = components["schemas"]["FileEditReference"];
