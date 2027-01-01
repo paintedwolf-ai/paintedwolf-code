@@ -682,28 +682,6 @@ func writeFile(writer *native.WriteTool) func(context.Context, map[string]any, t
 	}
 }
 
-type recordingApproveHITL struct {
-	hitl.CheckpointManager
-	requests []hitl.CheckpointRequest
-}
-
-func (m *recordingApproveHITL) RequestCheckpoint(_ context.Context, req hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
-	m.requests = append(m.requests, req)
-	return &hitl.CheckpointResponse{CheckpointID: "cp-1", Status: api.CheckpointStatusApproved, Result: &hitl.DecisionResult{Approved: true}}, nil
-}
-
-func (m *recordingApproveHITL) ApprovalReviewSuppressed(context.Context, string, string) (bool, error) {
-	return false, nil
-}
-
-func (m *recordingApproveHITL) SessionApprovalDenied(context.Context, string) (bool, error) {
-	return false, nil
-}
-
-func (m *recordingApproveHITL) PollCheckpoint(_ context.Context, id string) (*hitl.CheckpointResponse, error) {
-	return &hitl.CheckpointResponse{CheckpointID: id, Status: api.CheckpointStatusApproved, Result: &hitl.DecisionResult{Approved: true}}, nil
-}
-
 type observedSkips struct {
 	files fixedSkips
 	calls int

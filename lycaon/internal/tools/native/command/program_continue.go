@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"reflect"
 	"slices"
 	"strings"
@@ -70,8 +71,8 @@ func (r *ProgramRuntime) continueProgram(ctx context.Context, e *programEvaluati
 	run.tc.Effects.LeftOut.State(e.callTC.Effects.Out)
 	running := r.runningProgram(ctx, e, job)
 	if r.DerivedWatches != nil {
-		if handoff, ok, hErr := r.DerivedWatches.HandoffCommand(context.WithoutCancel(ctx), e.callTC, job.handle, running.OutputCursor); hErr == nil && ok {
-			running.OutputCursor = handoff.OutputCursor
+		if watchErr := r.DerivedWatches.WatchCommand(context.WithoutCancel(ctx), e.callTC, job.handle); watchErr != nil {
+			slog.WarnContext(ctx, "a continued program is named without a watch", "handle", job.handle, "error", watchErr)
 		}
 	}
 	result, err := literaljson.Marshal(running)

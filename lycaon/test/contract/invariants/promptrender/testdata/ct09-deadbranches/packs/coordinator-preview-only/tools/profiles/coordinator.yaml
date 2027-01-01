@@ -3,6 +3,8 @@ description: Coordinator that previews worker results; it never lands, instructs
 command_effects: [read_only]
 command_tokens: [session-owned-process-control, await-host-condition, loopback-probe, register-subscription]
 record_write_operations:
+  - rejections.insert
+  - shelvings.insert
   - plan.insert
   - plan.update
   - plan.remove
@@ -24,9 +26,6 @@ tools:
   recall: sticky
   pack_board: sticky
   worker_cancel: sticky
-  reject_overlay: sticky
-  preview_overlay: sticky
-  shelve_overlay: sticky
   web_search: sticky
   fetch_url: sticky
   command: sticky

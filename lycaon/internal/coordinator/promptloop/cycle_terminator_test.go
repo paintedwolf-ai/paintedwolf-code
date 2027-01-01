@@ -199,9 +199,9 @@ func TestWaitingInstructionKeepsOlderCallsFromStarting(t *testing.T) {
 		tools        []string
 		ran          int
 	}{
-		"before the first call":     {0, []string{"web_search", "web_search"}, 0},
-		"between two calls":         {1, []string{"command", "command"}, 1},
-		"after calls run together":  {1, []string{"web_search", "web_search", "command"}, 2},
+		"before the first call":    {0, []string{"web_search", "web_search"}, 0},
+		"between two calls":        {1, []string{"command", "command"}, 1},
+		"after calls run together": {1, []string{"web_search", "web_search", "command"}, 2},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var started atomic.Int32

@@ -39,7 +39,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
-	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
@@ -455,12 +454,6 @@ func TestSnapshotChangedFilesUsesCanonicalDisplayAndDeduplicatesInOrder(t *testi
 func recordedChangedFiles(tc tools.ToolContext) changedFiles {
 	paths, omitted, incomplete := snapshotChangedFiles(tc)
 	return changedFiles{paths: paths, total: len(paths) + omitted, incomplete: incomplete}
-}
-
-// watchBound is the widest handoff the watch store can register for handle.
-func watchBound(handle string) DerivedCommandHandoff {
-	h := watch.DerivedCommandHandoffBound(handle, 0)
-	return DerivedCommandHandoff{Handle: h.Handle, WatchHandle: h.WatchHandle, WaitCondition: h.WaitCondition, OutputCursor: h.OutputCursor}
 }
 
 // deliverChangedFiles fits files onto base with no inline streams and states
@@ -1031,7 +1024,7 @@ func TestDeliveredProgramReceiptFitsTheOutputBudget(t *testing.T) {
 				facts.unlisted = []string{UnlistedExternalProcessWrites}
 				for n := range 6 {
 					handle := fmt.Sprintf("job-%02d", n)
-					facts.backgroundJobs = append(facts.backgroundJobs, backgroundJob(handle, watchBound(handle)))
+					facts.backgroundJobs = append(facts.backgroundJobs, ProgramBackgroundJob{Handle: handle})
 				}
 			}
 			stdout := newProgramStream(ctx, 64<<10, &outputSpillAccount{}, nil)

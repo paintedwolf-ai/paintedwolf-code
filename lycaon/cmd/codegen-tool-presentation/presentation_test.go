@@ -266,8 +266,8 @@ func TestValidateRejectsTitleKeyThatCannotProduceAString(t *testing.T) {
 		key      string
 		contains string
 	}{
-		{"object", "ask_user", "secret", "an object"},
-		{"integer", "wait", "timeout_ms", "an integer"},
+		{"object", "command", "secret_use", "an object"},
+		{"integer", "terminal_read", "timeout_ms", "an integer"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
