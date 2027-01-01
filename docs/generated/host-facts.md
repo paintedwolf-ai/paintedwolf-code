@@ -12,7 +12,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 |---|---:|
 | OAR core facts | 6 |
 | OAR standard profile facts | 18 |
-| OAR host facts | 1002 |
+| OAR host facts | 1001 |
 | OAR observation functions | 7 |
 | Reader scalar facts | 103 |
 | Reader fact families | 7 |
@@ -402,7 +402,6 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 | `paintedwolf.found_under` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `TOOL_ARGS_INVALID (copy)` |
 | `paintedwolf.fruitless_search_run` | `int` | `internal/oar.CountersFacts` (`lycaon/internal/oar/context_facts.go`, `ledger_record`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `DOOM_LOOP_FRUITLESS_RECALL`, `DOOM_LOOP_FRUITLESS_RECALL (copy)`, `DOOM_LOOP_FRUITLESS_SEARCH`, `DOOM_LOOP_FRUITLESS_SEARCH (copy)` |
 | `paintedwolf.gh_credential_store_refused` | `bool` | `internal/oar.ExecutionFacts` (`lycaon/internal/oar/context_facts.go`, `typed_event`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `SANDBOX_TRY_CREDENTIAL_STORE (copy)` |
-| `paintedwolf.git_addressed_session_required` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `GIT_OPERATION_PRECONDITION (copy)` |
 | `paintedwolf.git_change_unrecorded` | `bool` | `internal/oar.InvocationFacts` (`lycaon/internal/oar/context_facts.go`, `typed_event`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `GIT_CHANGE_NOT_IN_HISTORY` |
 | `paintedwolf.git_changed_path_count` | `int` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `GIT_COMMIT_NO_SESSION_AUTHORSHIP (copy)` |
 | `paintedwolf.git_check_failed` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `GIT_OBJECTS_NOT_KEPT (copy)` |
