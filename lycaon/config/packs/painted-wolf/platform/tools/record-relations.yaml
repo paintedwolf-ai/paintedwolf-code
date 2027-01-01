@@ -813,6 +813,7 @@ relations:
               Result: {overlay_id}
               Choices for conflicts: {resolutions}
               Left as they are in the project: {dropped_paths}
+            if_wrong: The changes are in your project files. The checkpoint made before landing brings the files back.
           released_tools: [promote_overlay]
           released_calls:
             promote_overlay: { columns: { dropped_paths: drop } }
