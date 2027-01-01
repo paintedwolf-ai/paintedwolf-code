@@ -184,6 +184,21 @@ func ValidWriteOperation(id string) bool {
 	})
 }
 
+// WriteOperations lists the id of every declared write operation.
+func WriteOperations() []string {
+	var out []string
+	for _, r := range compiled {
+		if r.Write == nil {
+			continue
+		}
+		for _, op := range r.Write.Operations {
+			out = append(out, op.ID)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
 // Lookup returns the compiled relation with this name.
 func Lookup(name string) (Relation, bool) {
 	for _, r := range compiled {

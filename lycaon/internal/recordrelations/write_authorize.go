@@ -240,6 +240,24 @@ func (r Reach) MayWrite(rel Relation, mode WriteMode, serves func(service string
 	})
 }
 
+// Operations lists the write operations that this actor may ask for. Values are
+// decided for each row.
+func (r Reach) Operations(mode WriteMode, serves func(service string) bool) []string {
+	var out []string
+	for _, rel := range compiled {
+		if rel.Write == nil {
+			continue
+		}
+		for _, op := range rel.Write.Operations {
+			if r.opens(rel, op, mode, serves) && slices.ContainsFunc(op.Owner, r.Topology.holds) {
+				out = append(out, op.ID)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
 // MayState is MayWrite for a statement of that form which names cols.
 func (r Reach) MayState(rel Relation, form WriteFormKind, cols []string, mode WriteMode, serves func(service string) bool) bool {
 	if rel.Write == nil {
