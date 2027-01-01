@@ -1,0 +1,16 @@
+syntax = "proto3";
+package shop.v1;
+import "google/protobuf/timestamp.proto";
+option go_package = "example.com/shop/v1;shopv1";
+enum Kind { KIND_UNSPECIFIED = 0; KIND_ONE = 1 [deprecated = true]; reserved 4, 6 to 8; }
+message Order {
+  message Row { int32 x = 1; optional int32 y = 2; }
+  repeated Row rows = 1; map<string, Row> by_name = 2;
+  oneof price { double amount = 3; string text = 4; }
+  google.protobuf.Timestamp at = 5 [json_name = "at"];
+  reserved 9; reserved "old";
+}
+service Orders {
+  rpc Get(Order) returns (Order);
+  rpc Watch(stream Order) returns (stream Order) { option deprecated = true; }
+}
