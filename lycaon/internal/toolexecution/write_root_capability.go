@@ -127,9 +127,7 @@ func (e *Boundary) ReviewRedirectRoot(ctx context.Context, tc tools.ToolContext,
 // confines to the same grants review saw, and reports whether they already let
 // the redirect write path.
 func (e *Boundary) redirectGranted(ctx context.Context, tc *tools.ToolContext, path string) bool {
-	if e != nil && e.pathGrantsSource != nil {
-		tc.Files.PathGrants = e.pathGrants(*tc)
-	}
+	e.readPathGrants(tc)
 	req := e.actionConfineRequest(ctx, *tc)
 	tc.Files.GrantedWriteRoots = req.GrantedWriteRoots
 	tc.Files.StandingWriteRoots = e.standingWriteRoots(ctx, *tc)

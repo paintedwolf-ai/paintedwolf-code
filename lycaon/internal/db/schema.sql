@@ -3564,7 +3564,9 @@ CREATE TABLE IF NOT EXISTS session_progress (
     workflow_run_id TEXT NOT NULL DEFAULT '',
     updated_at TEXT NOT NULL,
     document_version INTEGER NOT NULL DEFAULT 1 CHECK (document_version >= 1),
-    next_item_seq INTEGER NOT NULL DEFAULT 1 CHECK (next_item_seq >= 1)
+    -- Numbers given out are never given again, whatever becomes of their rows.
+    next_item_seq INTEGER NOT NULL DEFAULT 1 CHECK (next_item_seq >= 1),
+    next_check_seq INTEGER NOT NULL DEFAULT 1 CHECK (next_check_seq >= 1)
 ) STRICT, WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS session_progress_items (
@@ -3582,7 +3584,6 @@ CREATE TABLE IF NOT EXISTS session_progress_items (
         -- codegen:ProgressItemState:end
     )),
     label TEXT NOT NULL CHECK (length(trim(label)) > 0 AND length(label) <= 8000),
-    verification_json TEXT NOT NULL DEFAULT '' CHECK (verification_json = '' OR json_valid(verification_json)),
     PRIMARY KEY (session_id, item_id),
     UNIQUE (session_id, ord)
 ) STRICT, WITHOUT ROWID;
@@ -6888,90 +6889,6 @@ CREATE TABLE IF NOT EXISTS python_settlement_steps (
 CREATE INDEX IF NOT EXISTS idx_python_settlements_call ON python_settlements(session_id, tool_call_id);
 CREATE INDEX IF NOT EXISTS idx_python_settlements_decided ON python_settlements(outcome) WHERE outcome = 'decided';
 
-CREATE TABLE invocation_program_objectives (
-    program_id TEXT PRIMARY KEY REFERENCES invocation_programs(id) ON DELETE CASCADE,
-    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    root_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    turn_id TEXT NOT NULL,
-    objective_id TEXT NOT NULL,
-    tool_call_id TEXT NOT NULL,
-    tool_name TEXT NOT NULL CHECK (tool_name IN (
-        -- values:internal/invocation.ObjectiveToolName
-        'command', 'verify'
-    )),
-    run_disposition TEXT NOT NULL CHECK (run_disposition IN (
-        -- codegen:VerificationRunDisposition.bound:start
-        'exact', 'related'
-        -- codegen:VerificationRunDisposition.bound:end
-    )),
-    artifact_kind TEXT NOT NULL,
-    artifact_identity TEXT NOT NULL,
-    artifact_version TEXT NOT NULL,
-    predicate_kind TEXT NOT NULL,
-    predicate_checker TEXT NOT NULL DEFAULT '',
-    predicate_selector TEXT NOT NULL DEFAULT '',
-    predicate_expected TEXT NOT NULL DEFAULT '',
-    display_name TEXT NOT NULL DEFAULT '',
-    declared_at TEXT NOT NULL,
-    admitted_at TEXT NOT NULL
-) STRICT;
-
-CREATE INDEX idx_invocation_program_objectives_session
-    ON invocation_program_objectives(session_id, objective_id);
-
-CREATE INDEX idx_invocation_program_objectives_root
-    ON invocation_program_objectives(root_session_id, objective_id);
-
-CREATE TABLE verification_settlements (
-    program_id TEXT NOT NULL,
-    terminal_occurrence_id TEXT NOT NULL,
-    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    root_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    turn_id TEXT NOT NULL DEFAULT '',
-    objective_id TEXT NOT NULL DEFAULT '',
-    tool_call_id TEXT NOT NULL DEFAULT '',
-    child_receipt_id TEXT NOT NULL DEFAULT '',
-    run_disposition TEXT NOT NULL CHECK (run_disposition IN (
-        -- codegen:VerificationRunDisposition:start
-        'exact', 'related', 'configured_project_check', 'observation'
-        -- codegen:VerificationRunDisposition:end
-    )),
-    execution_state TEXT NOT NULL CHECK (execution_state IN (
-        -- codegen:VerificationExecutionState:start
-        'unstarted', 'running', 'executed', 'unknown'
-        -- codegen:VerificationExecutionState:end
-    )),
-    observed_verdict TEXT NOT NULL DEFAULT '' CHECK (observed_verdict IN ('',
-        -- codegen:VerificationObservedVerdict:start
-        'passed', 'failed', 'unverifiable', 'skipped'
-        -- codegen:VerificationObservedVerdict:end
-    )),
-    objective_decision TEXT NOT NULL DEFAULT '' CHECK (objective_decision IN ('',
-        -- codegen:VerificationDecision:start
-        'verified', 'failed', 'unverified', 'skipped'
-        -- codegen:VerificationDecision:end
-    )),
-    exit_code INTEGER,
-    assertion_satisfied INTEGER CHECK (assertion_satisfied IS NULL OR assertion_satisfied IN (0,1)),
-    source_revision TEXT NOT NULL DEFAULT '',
-    source_root_digest TEXT NOT NULL DEFAULT '',
-    subject TEXT NOT NULL DEFAULT '',
-    detail_ref TEXT NOT NULL DEFAULT '',
-    refusal_code TEXT NOT NULL DEFAULT '',
-    display_name TEXT NOT NULL DEFAULT '',
-    settled_at TEXT NOT NULL,
-    PRIMARY KEY (program_id, terminal_occurrence_id)
-) STRICT, WITHOUT ROWID;
-
-CREATE INDEX idx_verification_settlements_session
-    ON verification_settlements(session_id, settled_at);
-
-CREATE INDEX idx_verification_settlements_root
-    ON verification_settlements(root_session_id, settled_at);
-
-CREATE INDEX idx_verification_settlements_objective
-    ON verification_settlements(root_session_id, objective_id, settled_at);
-
 CREATE TABLE IF NOT EXISTS process_runs (
     handle TEXT NOT NULL CHECK (handle != ''),
     attempt INTEGER NOT NULL CHECK (attempt >= 1),
@@ -7067,6 +6984,8 @@ CREATE TABLE IF NOT EXISTS event_log_state (
 CREATE TABLE IF NOT EXISTS event_log (
     global_seq INTEGER PRIMARY KEY AUTOINCREMENT,
     epoch TEXT NOT NULL CHECK (epoch != ''),
+    session_id TEXT REFERENCES sessions(id) ON DELETE CASCADE,
+    payload_json TEXT,
     kind TEXT NOT NULL CHECK (kind != ''),
     task_id TEXT,
     requirement_id TEXT,
@@ -7074,11 +6993,15 @@ CREATE TABLE IF NOT EXISTS event_log (
     source_record_id TEXT NOT NULL DEFAULT '',
     task_outcome TEXT,
     requirement_state TEXT,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    CHECK ((session_id IS NULL) = (payload_json IS NULL))
 ) STRICT;
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_event_log_idempotency
-    ON event_log(epoch, kind, COALESCE(task_id, ''), round, source_record_id);
+    ON event_log(epoch, kind, COALESCE(task_id, ''), round, source_record_id)
+    WHERE session_id IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_event_log_session
+    ON event_log(session_id, kind, source_record_id) WHERE session_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_event_log_epoch_kind
     ON event_log(epoch, kind, global_seq);
 CREATE INDEX IF NOT EXISTS idx_event_log_task

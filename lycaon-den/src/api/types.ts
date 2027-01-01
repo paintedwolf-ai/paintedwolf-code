@@ -11143,7 +11143,7 @@ export interface components {
          * @description What qualifies a worker's state.
          * @enum {string}
          */
-        WorkerStateReason: "queued" | "parked" | "approval_wait" | "prerequisite" | "run_paused" | "result_unaccounted" | "changes_unresolved" | "no_report" | "recovery_required" | "instructions_unreadable" | "withdrawn" | "session_unusable";
+        WorkerStateReason: "queued" | "parked" | "approval_wait" | "prerequisite" | "run_paused" | "result_unaccounted" | "changes_unresolved" | "no_report" | "recovery_required" | "instructions_unreadable" | "result_unreadable" | "withdrawn" | "session_unusable";
         /**
          * @description What became of a worker's latest result. undone is a landing whose files
          *     a rewind took back.
@@ -12740,7 +12740,7 @@ export interface components {
             assertion?: string;
         };
         /**
-         * @description State of one checklist row. Derived by the host from the coordinator's markdown markers; the coordinator never writes these strings directly.
+         * @description State of one checklist row, derived by the host from the item's state in the coordinator's plan.
          * @enum {string}
          */
         ProgressState: "pending" | "done" | "na";
@@ -13991,7 +13991,7 @@ export interface components {
          * @description The reason a human was interrupted. Closed set; every approval card names one.
          * @enum {string}
          */
-        ApprovalGate: "secret_outbound" | "consent_drift" | "remote_package_execution" | "remote_package_execution_known" | "authority_misuse" | "agent_policy_change" | "sensitive_location" | "agent_chosen_outbound" | "secret_exposed_outbound" | "user_rule" | "outside_roots_write" | "outside_roots_read" | "unobserved_channel" | "explicit_approval_request" | "capability_widening" | "first_host" | "mcp_unleased" | "incomplete_facts";
+        ApprovalGate: "secret_outbound" | "consent_drift" | "remote_package_execution" | "remote_package_execution_known" | "authority_misuse" | "agent_policy_change" | "sensitive_location" | "agent_chosen_outbound" | "secret_exposed_outbound" | "user_rule" | "unread_command" | "outside_roots_write" | "outside_roots_read" | "unobserved_channel" | "explicit_approval_request" | "capability_widening" | "first_host" | "mcp_unleased" | "incomplete_facts";
         ApprovalCitedFact: {
             /** @description The approval gate this fact supports. */
             gate?: components["schemas"]["ApprovalGate"];

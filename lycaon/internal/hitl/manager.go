@@ -195,7 +195,9 @@ type ActionExecution struct {
 	ProcessTargets                  []ApprovalTarget
 	ExecutionBoundaryDigest         string
 	AuthorizedExecutionCapabilities []string `json:"-"`
-	PackageExecution                *packageexec.Execution
+	// LaunchChanges are what the call came to reach after it was allowed.
+	LaunchChanges    []LaunchChange `json:"-"`
+	PackageExecution *packageexec.Execution
 }
 
 // ActionResources carries host-resolved policy identity and resource targets.

@@ -1,6 +1,7 @@
 package workerworkspace
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -21,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestWorkerTouchFollowsCommitAndKeepsItsRoot(t *testing.T) {
@@ -93,13 +95,17 @@ func newOverlapFixture(t *testing.T) overlapFixture {
 
 type overlapWriter struct{ chat, folder, worker, job string }
 
-// write commits one file as a worker and returns what the call was told.
-func (f overlapFixture) write(t *testing.T, w overlapWriter, path string, told bool) []guidance.RecordOutcomeNotice {
-	t.Helper()
-	tctx := tools.ToolContext{
+func (f overlapFixture) context(w overlapWriter) tools.ToolContext {
+	return tools.ToolContext{
 		Identity: tools.InvocationIdentity{WorkerJobID: w.job, WorkerRecordID: w.worker, HandoffSessionID: "chat-" + w.chat, HandoffAgentID: w.job},
 		Source:   tools.InvocationSource{Roots: f.roots, ActiveRootID: "root-" + w.folder},
 	}
+}
+
+// write commits one file as a worker and returns what the call was told.
+func (f overlapFixture) write(t *testing.T, w overlapWriter, path string, told bool) []guidance.RecordOutcomeNotice {
+	t.Helper()
+	tctx := f.context(w)
 	if told {
 		tctx.Effects.Out = &tools.ToolInvocationOut{}
 	}
@@ -117,8 +123,8 @@ func (f overlapFixture) write(t *testing.T, w overlapWriter, path string, told b
 
 func TestAWorkerIsToldOnceOfAnotherWorkersClaimOnItsFile(t *testing.T) {
 	first := overlapWriter{chat: "A", folder: "A", worker: "w-1", job: "job-1"}
-	notice := func(path, outcome string) []guidance.RecordOutcomeNotice {
-		return []guidance.RecordOutcomeNotice{{Relation: recordrelations.PathReservations, RowID: path, Outcome: outcome}}
+	notice := func(path string, conflict call.Conflict) []guidance.RecordOutcomeNotice {
+		return []guidance.RecordOutcomeNotice{{Relation: recordrelations.PathReservations, RowID: path, Outcome: conflict.Outcome(), Other: conflict.Nested}}
 	}
 	for _, tc := range []struct {
 		name     string
@@ -127,9 +133,11 @@ func TestAWorkerIsToldOnceOfAnotherWorkersClaimOnItsFile(t *testing.T) {
 		released bool
 		want     []guidance.RecordOutcomeNotice
 	}{
-		{name: "same chat", second: overlapWriter{"A", "A", "w-2", "job-2"}, path: "src/shared.go", want: notice("src/shared.go", reservationBlocked)},
-		{name: "another chat in another folder", second: overlapWriter{"B", "B", "w-2", "job-2"}, path: "@A/src/shared.go", want: notice("@A/src/shared.go", reservationBlocked)},
-		{name: "hold released", second: overlapWriter{"A", "A", "w-2", "job-2"}, path: "src/shared.go", released: true, want: notice("src/shared.go", reservationOverlap)},
+		{name: "same chat", second: overlapWriter{"A", "A", "w-2", "job-2"}, path: "src/shared.go", want: notice("src/shared.go", call.Conflict{Held: true})},
+		{name: "another chat in another folder", second: overlapWriter{"B", "B", "w-2", "job-2"}, path: "@A/src/shared.go", want: notice("@A/src/shared.go", call.Conflict{Held: true})},
+		{name: "hold released", second: overlapWriter{"A", "A", "w-2", "job-2"}, path: "src/shared.go", released: true, want: notice("src/shared.go", call.Conflict{})},
+		{name: "a folder above it from another folder", second: overlapWriter{"B", "B", "w-2", "job-2"}, path: "@A/src", want: notice("@A/src", call.Conflict{Held: true, Nested: "@A/src/shared.go"})},
+		{name: "a changed file below it", second: overlapWriter{"B", "B", "w-2", "job-2"}, path: "@A/src", released: true, want: notice("@A/src", call.Conflict{Nested: "@A/src/shared.go"})},
 		{name: "same name in another folder", second: overlapWriter{"B", "B", "w-2", "job-2"}, path: "src/shared.go"},
 		{name: "a later round of the same worker", second: overlapWriter{"A", "A", "w-1", "job-2"}, path: "src/shared.go", released: true},
 	} {
@@ -167,5 +175,133 @@ func TestOneOfTwoConcurrentWritersIsTold(t *testing.T) {
 		if len(told[0]) == 0 && len(told[1]) == 0 {
 			t.Fatalf("neither writer of %s was told", path)
 		}
+	}
+}
+
+func TestAFolderChangeMeetsTheFilesBelowIt(t *testing.T) {
+	first, second := overlapWriter{"A", "A", "w-1", "job-1"}, overlapWriter{"A", "A", "w-2", "job-2"}
+	for _, tc := range []struct {
+		name, held, changed string
+		released            bool
+		want                *call.Conflict
+	}{
+		{"folder over a held file", "src/game/rules.go", "src/game", false, &call.Conflict{Held: true, Nested: "src/game/rules.go"}},
+		{"file in a held folder", "src/game", "src/game/rules.go", false, &call.Conflict{Held: true, Nested: "src/game"}},
+		{"folder over a changed file", "src/game/rules.go", "src/game", true, &call.Conflict{Nested: "src/game/rules.go"}},
+		{"file in a changed folder", "src/game", "src/game/rules.go", true, &call.Conflict{Nested: "src/game"}},
+		{"folder of a longer name", "src/game2/rules.go", "src/game", false, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newOverlapFixture(t)
+			f.write(t, first, tc.held, true)
+			if tc.released {
+				testutil.FailErr(t, "release", f.calls.Release(t.Context(), "chat-A", []string{tc.held}, first.job))
+			}
+			var want []guidance.RecordOutcomeNotice
+			if tc.want != nil {
+				want = append(want, guidance.RecordOutcomeNotice{Relation: recordrelations.PathReservations, RowID: tc.changed, Outcome: tc.want.Outcome(), Other: tc.want.Nested})
+			}
+			if got := f.write(t, second, tc.changed, true); !slices.Equal(got, want) {
+				t.Fatalf("told %+v, want %+v", got, want)
+			}
+		})
+	}
+	for name, tc := range map[string]struct {
+		changed string
+		want    call.Conflict
+	}{
+		"the same file":             {"src/game/rules.go", call.Conflict{Unreserved: true}},
+		"another file below it":     {"src/game/score.go", call.Conflict{Unreserved: true, Nested: "src/game/score.go"}},
+		"a file the holder changed": {"", call.Conflict{}},
+	} {
+		t.Run("held by one worker, with "+name+" changed by another", func(t *testing.T) {
+			f := newOverlapFixture(t)
+			own, holder := "src/game", overlapWriter{"A", "A", "w-3", "job-3"}
+			if tc.want.Nested == "" {
+				own = "src/game/rules.go"
+			}
+			want := []guidance.RecordOutcomeNotice{{Relation: recordrelations.PathReservations, RowID: own, Outcome: call.Conflict{Held: true}.Outcome()}}
+			if tc.changed != "" {
+				f.write(t, first, tc.changed, true)
+				testutil.FailErr(t, "release", f.calls.Release(t.Context(), "chat-A", []string{tc.changed}, first.job))
+				want = append(want, guidance.RecordOutcomeNotice{Relation: recordrelations.PathReservations, RowID: own, Outcome: tc.want.Outcome(), Other: tc.want.Nested})
+			}
+			f.write(t, holder, own, false)
+			if got := f.write(t, second, own, true); !slices.Equal(got, want) {
+				t.Fatalf("told %+v, want %+v", got, want)
+			}
+		})
+	}
+	t.Run("changed by a job that left nothing to land", func(t *testing.T) {
+		f := newOverlapFixture(t)
+		ended := &api.WorkerTask{ID: first.job, Status: api.WorkerStatusFailed, MergeStatus: api.WorkerMergeStatusAborted}
+		f.service.SetTasks(oneTask{ended})
+		f.write(t, first, "src/game.go", true)
+		testutil.FailErr(t, "release", f.calls.ReleaseAll(t.Context(), "chat-A", first.job))
+		if got := f.write(t, second, "src/game.go", true); len(got) != 0 {
+			t.Fatalf("told of changes that are gone: %+v", got)
+		}
+		ended.MergeStatus = api.WorkerMergeStatusPending
+		if got := f.write(t, overlapWriter{"A", "A", "w-3", "job-3"}, "src/game.go", true); len(got) != 2 {
+			t.Fatalf("told %+v, want the holder and the waiting change", got)
+		}
+	})
+	t.Run("a folder both make", func(t *testing.T) {
+		f := newOverlapFixture(t)
+		f.service.AfterWorkerWrite(t.Context(), f.context(first), tools.WorkerFileObservationFacts{RootID: "root-A", RelPath: "gen"})
+		if got := f.write(t, second, "gen/part.go", true); len(got) != 0 {
+			t.Fatalf("a new folder was taken for a claim: %+v", got)
+		}
+	})
+}
+
+type oneTask struct{ task *api.WorkerTask }
+
+func (o oneTask) Get(id string) (*api.WorkerTask, bool) { return o.task, id == o.task.ID }
+
+func (o oneTask) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
+	return o.task, id == o.task.ID, nil
+}
+
+func TestACallKeepsOnlyTheReservationsOfWhatItChanged(t *testing.T) {
+	first := overlapWriter{"A", "A", "w-1", "job-1"}
+	const path = "src/game.go"
+	target := tools.WorkerWriteTarget{RootID: "root-A", Path: path}
+	facts := tools.WorkerFileObservationFacts{RootID: "root-A", RelPath: path}
+	for name, tc := range map[string]struct {
+		run  func(*testing.T, overlapFixture, func(call string) tools.ToolContext)
+		held bool
+	}{
+		"nothing landed": {func(*testing.T, overlapFixture, func(string) tools.ToolContext) {}, false},
+		"landed": {func(t *testing.T, f overlapFixture, in func(string) tools.ToolContext) {
+			f.service.AfterWorkerWrite(t.Context(), in("one"), facts)
+		}, true},
+		"may have landed": {func(_ *testing.T, f overlapFixture, _ func(string) tools.ToolContext) {
+			f.service.UnconfirmedWorkerWrite(first.job, "root-A", path)
+		}, true},
+		"another call is still writing": {func(t *testing.T, f overlapFixture, in func(string) tools.ToolContext) {
+			testutil.FailErr(t, "second call", f.service.BeforeWorkerWrite(t.Context(), in("two"), target))
+		}, true},
+		"landed before and failed again": {func(t *testing.T, f overlapFixture, in func(string) tools.ToolContext) {
+			f.service.AfterWorkerWrite(t.Context(), in("two"), facts)
+			testutil.FailErr(t, "write again", f.service.BeforeWorkerWrite(t.Context(), in("one"), target))
+		}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newOverlapFixture(t)
+			in := func(callID string) tools.ToolContext {
+				tctx := f.context(first)
+				tctx.Identity.ToolCallID = callID
+				return tctx
+			}
+			testutil.FailErr(t, "reserve", f.service.BeforeWorkerWrite(t.Context(), in("one"), target))
+			tc.run(t, f, in)
+			f.service.EndWorkerCall(t.Context(), in("one"))
+			held, err := f.calls.ListActiveReservations(t.Context(), "chat-A")
+			testutil.FailErr(t, "list", err)
+			if (len(held) == 1) != tc.held {
+				t.Fatalf("held after the call: %+v", held)
+			}
+		})
 	}
 }

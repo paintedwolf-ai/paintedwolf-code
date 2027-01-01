@@ -28,6 +28,7 @@ const (
 	EligibilityBlockPendingDeliveries       ReportEligibilityBlockReason = "pending_deliveries"
 	EligibilityBlockActiveWorkers           ReportEligibilityBlockReason = "active_workers"
 	EligibilityBlockOpenProgress            ReportEligibilityBlockReason = "open_progress"
+	EligibilityBlockUnknownCheckRead        ReportEligibilityBlockReason = "unknown_check_read"
 	EligibilityBlockSourceVerification      ReportEligibilityBlockReason = "source_verification"
 	EligibilityBlockSurfaceRequiresAction   ReportEligibilityBlockReason = "surface_requires_action"
 )
@@ -81,14 +82,18 @@ type ReportEligibilityDecision struct {
 	Eligible    bool
 	BlockReason ReportEligibilityBlockReason
 	// Unread is what kept an unknown decision from being made.
-	Unread                 error
-	RemedyCode             string
-	WorkerGeneration       int64
-	ProgressVersion        int64
-	RunID                  string
-	IntentID               string
-	PendingProgressCount   int
-	PendingRowIDs          []string
+	Unread               error
+	RemedyCode           string
+	WorkerGeneration     int64
+	ProgressVersion      int64
+	RunID                string
+	IntentID             string
+	PendingProgressCount int
+	PendingRowIDs        []string
+	// PendingLabels are the pending items in plan order.
+	PendingLabels []string
+	// FailedChecks counts the pending items whose current check failed.
+	FailedChecks           int
 	HasActiveWorkers       bool
 	HasPendingDeliveries   bool
 	HasUnaccountedResults  bool
@@ -120,6 +125,8 @@ func EvaluateReportEligibility(req ReportEligibilityRequest) ReportEligibilityDe
 		IntentID:               strings.TrimSpace(req.Inputs.IntentID),
 		PendingProgressCount:   len(pendingIDs),
 		PendingRowIDs:          pendingIDs,
+		PendingLabels:          pendingLabels(req.Progress),
+		FailedChecks:           failedChecks(pendingIDs, req.BlockedVerificationRowIDs),
 		PlanTerminalWithNA:     planTerminalWithNA,
 		SourceVerifyBlocked:    req.SourceVerifyBlocked,
 		SourceVerifyBlockerKey: req.SourceVerifyBlockerKey,
@@ -192,7 +199,7 @@ func EvaluateReportEligibility(req ReportEligibilityRequest) ReportEligibilityDe
 	if req.SourceVerifyReadFailed {
 		d.Status = promptresult.EligibilityStatusUnknown
 		d.Eligible = false
-		d.BlockReason = EligibilityBlockSourceVerification
+		d.BlockReason = EligibilityBlockUnknownCheckRead
 		d.RemedyCode = policycode.CoordinatorHostTurnRequiresWait.String()
 		d.SubstantiveKey = buildSubstantiveKey(req, d, false)
 		return d
@@ -272,6 +279,7 @@ func (d ReportEligibilityDecision) Disposition() *promptresult.EligibilityDispos
 		BlockReason:            string(d.BlockReason),
 		Unread:                 d.Unread,
 		RemedyCode:             d.RemedyCode,
+		RefusalFacts:           d.RefusalFacts(),
 		WorkerGeneration:       d.WorkerGeneration,
 		ProgressVersion:        d.ProgressVersion,
 		RunID:                  d.RunID,

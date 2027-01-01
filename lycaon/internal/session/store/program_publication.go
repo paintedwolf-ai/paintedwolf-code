@@ -555,7 +555,7 @@ func (ev *sqlEvidence) readOrigins(ctx context.Context, sessionID, excludeWrite 
 	}
 	defer func() { _ = tx.Rollback() }()
 	q := ev.core.queries.WithTx(tx)
-	roots, err := evidenceCitationRoots(ctx, q, sessionID)
+	roots, err := custodyRoots(ctx, ev.core, q, sessionID)
 	if err != nil {
 		return evidence.LedgerOrigins{}, err
 	}

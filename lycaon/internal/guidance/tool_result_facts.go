@@ -66,11 +66,13 @@ type ToolResultFacts struct {
 	RecordOutcomeUnknownRelations []recordrelations.Name
 }
 
-// RecordOutcomeNotice names the outcome that one record of a relation had.
+// RecordOutcomeNotice names the outcome that one record of a relation had, and
+// the row of somebody else that caused it when that is another one.
 type RecordOutcomeNotice struct {
 	Relation recordrelations.Name
 	RowID    string
 	Outcome  string
+	Other    string
 }
 
 // WithRecordOutcomeNotices appends unique record outcome notices in order.
@@ -110,7 +112,7 @@ func RenderRecordOutcomeNotices(notices []RecordOutcomeNotice) []string {
 		if !ok {
 			continue
 		}
-		if text := rel.Write.OutcomeNotice(n.Outcome); text != "" {
+		if text := rel.Write.OutcomeNotice(n.Outcome, n.Other); text != "" {
 			row := strings.TrimSuffix(string(n.Relation)+" "+n.RowID, " ")
 			lines = append(lines, row+": "+text)
 		}

@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/findings"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
@@ -138,6 +140,71 @@ func TestEndedJobTakesTheChatOfItsInterruptedStart(t *testing.T) {
 			})
 		}
 	}
+}
+
+// A job holds its paths as long as its changes can land, and no longer.
+func TestEndedJobHoldsPathsOnlyForChangesThatCanLand(t *testing.T) {
+	inWorkspace := keptChanges{unsaved: errors.New("no checkpoint"), held: true, inWorkspace: "shared"}
+	stopped := func(kept keptChanges) *api.WorkerResult {
+		return &api.WorkerResult{Status: string(api.WorkerStatusCanceled), ChangeReport: kept.applyStorageLocations(nil)}
+	}
+	for name, tc := range map[string]struct {
+		kept keptChanges
+		want int
+	}{
+		"nothing kept":             {keptChanges{}, 0},
+		"a result waits":           {keptChanges{checkpointID: "chk"}, 1},
+		"its folder holds changes": {inWorkspace, 1},
+	} {
+		for _, end := range []string{"failed", "stopped"} {
+			t.Run(name+", "+end, func(t *testing.T) {
+				q := cancellationQueue(t)
+				id := enqueueCancellationWorker(t, q)
+				seedWorkerReservation(t, q.store, id, "chat")
+				claimed := claimCancellationWorker(t, q)
+				var won bool
+				var err error
+				if end == "failed" {
+					won, _, err = q.store.FailJob(t.Context(), claimed, "the host stopped", nil, tc.kept, "")
+				} else {
+					won, err = q.store.CancelJob(t.Context(), id, stopped(tc.kept), tc.kept)
+				}
+				if err != nil || !won {
+					t.Fatalf("end = %v, %v", won, err)
+				}
+				assertReservationCount(t, q.store, "chat", tc.want)
+			})
+		}
+	}
+	t.Run("complete without changes", func(t *testing.T) {
+		q := cancellationQueue(t)
+		id := enqueueCancellationWorker(t, q)
+		seedWorkerReservation(t, q.store, id, "chat")
+		claimed := claimCancellationWorker(t, q)
+		if _, err := q.store.CompleteJob(t.Context(), deliveryPending, id, api.WorkerResult{Status: string(api.WorkerSummaryStatusComplete)}, claimed.ClaimToken, api.WorkerMergeStatusAborted, "", "", ""); err != nil {
+			t.Fatal(err)
+		}
+		assertReservationCount(t, q.store, "chat", 0)
+	})
+	t.Run("a later round saves the folder", func(t *testing.T) {
+		q := cancellationQueue(t)
+		id := enqueueCancellationWorker(t, q)
+		seedWorkerReservation(t, q.store, id, "chat")
+		claimCancellationWorker(t, q)
+		won, err := q.store.CancelJob(t.Context(), id, stopped(inWorkspace), inWorkspace)
+		if err != nil || !won {
+			t.Fatalf("cancel = %v, %v", won, err)
+		}
+		testutil.FailErr(t, "save folder", q.store.inTx(t.Context(), func(_ *db.Queries, tx *sql.Tx) error {
+			return q.store.saveWorkspaceChangesTx(t.Context(), tx, "later-round", "/folders/shared")
+		}))
+		var holder string
+		testutil.FailErr(t, "read holder", q.store.db.QueryRowContext(t.Context(), "SELECT agent FROM call_reservations").Scan(&holder))
+		if holder != "later-round" {
+			t.Fatalf("held by %q, want the round that saved the changes", holder)
+		}
+		assertReservationCount(t, q.store, "chat", 1)
+	})
 }
 
 func TestTerminalWorkerFailureRetainsCommittedFindings(t *testing.T) {

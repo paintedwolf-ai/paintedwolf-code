@@ -336,6 +336,7 @@ components:
       - no_report
       - recovery_required
       - instructions_unreadable
+      - result_unreadable
       - withdrawn
       - session_unusable
     WorkerResultDisposition:

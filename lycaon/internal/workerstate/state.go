@@ -25,6 +25,7 @@ const (
 	ReasonChangesOpen     Reason = "changes_unresolved"
 	ReasonNoReport        Reason = "no_report"
 	ReasonUnreadable      Reason = "instructions_unreadable"
+	ReasonResultUnread    Reason = "result_unreadable"
 	ReasonRecovery        Reason = "recovery_required"
 	ReasonWithdrawn       Reason = "withdrawn"
 	ReasonSessionUnusable Reason = "session_unusable"
@@ -89,8 +90,10 @@ const (
 // Facts are the host facts a worker's state is derived from.
 type Facts struct {
 	InstructionsUnreadable bool
-	Closed                 bool
-	SessionUnusable        bool
+	// LatestUnreadable is a latest round whose job cannot be read.
+	LatestUnreadable bool
+	Closed           bool
+	SessionUnusable  bool
 	// Planned is a plan leg that has not started.
 	Planned  bool
 	Role     Role
@@ -118,12 +121,15 @@ type View struct {
 // Admits reports whether the view allows op.
 func (v View) Admits(op Operation) bool { return slices.Contains(v.Ops, op) }
 
+// unreadable reports whether damage hides what the worker was told or did last.
+func (f Facts) unreadable() bool { return f.InstructionsUnreadable || f.LatestUnreadable }
+
 // Derive maps facts to a view. Precedence follows how binding each fact is:
 // a closed worker admits nothing but reading, recovery blocks everything
 // else, and a live round outranks what earlier results left behind.
 func Derive(f Facts) View {
 	switch {
-	case f.Closed || f.SessionUnusable && !f.InstructionsUnreadable:
+	case f.Closed || f.SessionUnusable && !f.unreadable():
 		reason := ReasonWithdrawn
 		if f.SessionUnusable {
 			reason = ReasonSessionUnusable
@@ -134,7 +140,7 @@ func Derive(f Facts) View {
 		}
 		ops = append(ops, OpHistory)
 		return View{State: api.WorkerStateClosed, Reason: reason, Ops: ops}
-	case f.InstructionsUnreadable:
+	case f.unreadable():
 		v := View{State: api.WorkerStateRecovering, Reason: ReasonUnreadable, Ops: []Operation{OpWithdraw, OpHistory}}
 		if r := f.Latest; r != nil && !r.Settled {
 			switch {
@@ -148,6 +154,8 @@ func Derive(f Facts) View {
 				v.State = api.WorkerStateWorking
 				v.Ops = []Operation{OpCancel, OpHistory}
 			}
+		} else if !f.InstructionsUnreadable {
+			v.Reason = ReasonResultUnread
 		}
 		return v
 	case f.Recovery != NoRecovery:
@@ -198,7 +206,7 @@ func Derive(f Facts) View {
 		return View{State: api.WorkerStateDelivered, Reason: reason, Ops: append(ops, OpHistory)}
 	}
 	if f.ResultUnreadable {
-		return View{State: api.WorkerStateRecovering, Reason: ReasonUnreadable, Ops: append(changes, OpWithdraw, OpHistory)}
+		return View{State: api.WorkerStateRecovering, Reason: ReasonResultUnread, Ops: append(changes, OpAccount, OpWithdraw, OpHistory)}
 	}
 	return View{State: api.WorkerStateIdle, Ops: append([]Operation{OpInstruct}, append(changes, OpHistory)...)}
 }

@@ -508,7 +508,7 @@ func checkSkillRenderClaims(
 			sum.Violations = append(sum.Violations, v)
 			sum.SkillClaims.Violations = append(sum.SkillClaims.Violations, v)
 		}, func() []string {
-			return checkClaimsOnce(s, label, joined, sr.Authority, "", "", toolvocabtest.SubjectSelfNow(), nil, nil, nil, false)
+			return checkClaimsOnce(s, label, joined, *sr.Authority, "", "", toolvocabtest.SubjectSelfNow(), nil, nil, nil, false)
 		})
 	}
 }

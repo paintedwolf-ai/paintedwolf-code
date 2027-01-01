@@ -10,6 +10,8 @@ CREATE TABLE IF NOT EXISTS event_log_state (
 CREATE TABLE IF NOT EXISTS event_log (
     global_seq INTEGER PRIMARY KEY AUTOINCREMENT,
     epoch TEXT NOT NULL CHECK (epoch != ''),
+    session_id TEXT REFERENCES sessions(id) ON DELETE CASCADE,
+    payload_json TEXT,
     kind TEXT NOT NULL CHECK (kind != ''),
     task_id TEXT,
     requirement_id TEXT,
@@ -17,11 +19,15 @@ CREATE TABLE IF NOT EXISTS event_log (
     source_record_id TEXT NOT NULL DEFAULT '',
     task_outcome TEXT,
     requirement_state TEXT,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    CHECK ((session_id IS NULL) = (payload_json IS NULL))
 ) STRICT;
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_event_log_idempotency
-    ON event_log(epoch, kind, COALESCE(task_id, ''), round, source_record_id);
+    ON event_log(epoch, kind, COALESCE(task_id, ''), round, source_record_id)
+    WHERE session_id IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_event_log_session
+    ON event_log(session_id, kind, source_record_id) WHERE session_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_event_log_epoch_kind
     ON event_log(epoch, kind, global_seq);
 CREATE INDEX IF NOT EXISTS idx_event_log_task

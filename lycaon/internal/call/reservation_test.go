@@ -255,3 +255,36 @@ func TestReservationsUseFolderIdentityAcrossActiveFolders(t *testing.T) {
 		t.Fatalf("released path still held: %+v", got)
 	}
 }
+
+func TestAFolderAndWhatIsBelowItHoldAgainstEachOther(t *testing.T) {
+	for _, tc := range []struct {
+		held, asked string
+		blocked     bool
+	}{
+		{"src/game/rules.go", "src/game", true},
+		{"src/game/rules.go", "src", true},
+		{"src/game", "src/game/rules.go", true},
+		{"src", "src/game/rules.go", true},
+		{"src/game", "src/game2/rules.go", false},
+		{"src/game2/rules.go", "src/game", false},
+		{"src/g_me/rules.go", "src/game", false},
+		{"src/spiel-für/a.go", "src/spiel-für", true},
+	} {
+		t.Run(tc.held+" then "+tc.asked, func(t *testing.T) {
+			mgr := call.NewSQLManager(openCallTestDB(t))
+			_, err := mgr.Reserve(t.Context(), "sess-a", []string{tc.held}, "job-a")
+			testutil.FailErr(t, "reserve first", err)
+			own, err := mgr.Reserve(t.Context(), "sess-a", []string{tc.asked}, "job-a")
+			testutil.FailErr(t, "reserve for the holder", err)
+			testutil.FailErr(t, "release", mgr.Release(t.Context(), "sess-a", []string{tc.asked}, "job-a"))
+			other, err := mgr.Reserve(t.Context(), "sess-b", []string{tc.asked}, "job-b")
+			testutil.FailErr(t, "reserve for another", err)
+			if len(own.Blocked) != 0 || (len(other.Blocked) == 1) != tc.blocked {
+				t.Fatalf("holder %+v, another %+v", own, other)
+			}
+			if want := map[bool]string{true: tc.held}[tc.blocked]; other.Files[0].Nested != want {
+				t.Fatalf("named %q as held, want %q", other.Files[0].Nested, want)
+			}
+		})
+	}
+}

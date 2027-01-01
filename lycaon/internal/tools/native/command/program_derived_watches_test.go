@@ -180,7 +180,8 @@ func TestBashDerivedWatchesFastExitSameCallAndLaterJoins(t *testing.T) {
 	}
 	testutil.FailErr(t, "commit fast batch", watch.CommitCollectBatch(t.Context(), watchStore, f.Session, batch.DeliveryID))
 
-	// 3. Later-call shell wait on a previously handed-off job preserves shell exit code, and storing its result settles the watch.
+	// 3. A later wait for a job that was handed off keeps the shell's exit code,
+	// and storing its result settles the watch.
 	rawUnjoined, err := f.CallArgs(t, t.Context(), map[string]any{
 		"command": `{ sleep 0.05; false; } &`,
 	})
@@ -432,6 +433,7 @@ func TestLaterProgramJoinsAContinuedCall(t *testing.T) {
 	if !strings.Contains(got.content, "joined=7") {
 		t.Fatalf("join lost the exit status: %s", got.content)
 	}
+	showCommandEnd(t, f, running.Handle)
 	owner := watch.Owner{Kind: watch.OwnerSession, ProjectID: testdbseed.DefaultProjectID, SessionID: f.Session}
 	_, has, err := watch.ReserveCollectBatch(t.Context(), store, owner, inject.WatchDestination{Key: "req:joined:1"})
 	testutil.FailErr(t, "collect after explicit join", err)

@@ -152,6 +152,7 @@ func landEditedText(ctx context.Context, tctx tools.ToolContext, tool string, re
 	}
 	edit.ReviewedRevision = preview.Before.Revision
 	applied, err := documents.ApplyAgentEdit(ctx, tctx.Identity.ProjectID, edit)
+	keepEditorReservation(tctx, resolved.Abs, err)
 	if err != nil {
 		return landing{}, err
 	}
@@ -221,6 +222,7 @@ func ApplyReviewedDocumentEdit(ctx context.Context, tctx tools.ToolContext, docu
 		return preview, tools.EditorDocumentApplied{}, err
 	}
 	applied, err := documents.ApplyAgentEdit(ctx, tctx.Identity.ProjectID, edit)
+	keepEditorReservation(tctx, target.Abs, err)
 	if err != nil {
 		return preview, tools.EditorDocumentApplied{}, err
 	}
@@ -254,6 +256,14 @@ func PreviewDocumentEdit(ctx context.Context, tctx tools.ToolContext, documents 
 		return tools.FileChange{}, changeRefused(err)
 	}
 	return editorFileChange(tctx, target, preview), nil
+}
+
+// keepEditorReservation keeps the file reserved unless the document moved on,
+// which applies nothing.
+func keepEditorReservation(tctx tools.ToolContext, path string, err error) {
+	if !errors.Is(err, tools.ErrEditorDocumentMoved) {
+		keepWorkerReservation(tctx, path)
+	}
 }
 
 func editorFileChange(tctx tools.ToolContext, target DocumentEditTarget, preview tools.EditorDocumentPreview) tools.FileChange {

@@ -116,13 +116,13 @@ One ordered rule list, `confine.FilesystemRules`, renders the macOS profile, com
 
 ### Host processes and exceptional execution
 
-Native process tools inspect and signal the session's own descendants without a sandbox, rechecked before delivery so PID reuse cannot redirect a signal. Otherwise, `command` accepts `process_control`, which also lists other programs' names, owners, resource use and open ports, for `lsof` too; `credential_store` (read-only OS credential store, never the app vault); or `host_execution` (no sandbox). Each asks once per chat at every posture. Revocation applies from the next decision; a running process keeps what the kernel already admitted.
+Native process tools inspect and signal the session's own descendants without a sandbox, rechecked before delivery so PID reuse cannot redirect a signal. Otherwise, `command` accepts `process_control`, which also lists other programs' names, owners, resource use and open ports, for `lsof` too; `credential_store` (read-only OS credential store, never the app vault); or `host_execution` (no sandbox). Each asks once per chat at every posture. Revocation applies from the next decision; a running process keeps what the kernel already admitted. A program that a `host_execution` command started keeps running after that command has ended by itself, and after the app quits, as it would from a terminal. Stopping the command ends the programs it started.
 
 ### Egress
 
 A confined process gets no network, mediated network through the host broker, direct network (explicit, unobserved), or exact local capabilities.
 
-One broker serves the host at a stable address, so proxy variables do not change between runs. Identity is the calling process, resolved through an inherited descriptor that fork, exec and setsid preserve; where descent cannot be observed, mediated egress is not offered. A process a command left running is recorded against its project's running action, or refused when none runs. On Linux a command's processes end with the command.
+One broker serves the host at a stable address, so proxy variables do not change between runs. Identity is the calling process, resolved through an inherited descriptor that fork, exec and setsid preserve; where descent cannot be observed, mediated egress is not offered. A process a command left running is recorded against its project's running action, or refused when none runs. On Linux a sandboxed command's processes end with the command.
 
 Plain HTTP is mediated per request; CONNECT and SOCKS tunnels are decided by host, port and transport together, and every redirect hop crosses the gate. Hosts known before a run share the call's one card; a host discovered while running asks on its own. Proxy settings that are invalid or unsupported fail rather than authorize a direct retry, and pinned routes keep proxy-side DNS from changing the destination. The engine's own TLS trusts the system store; on Linux it ignores `SSL_CERT_FILE` and `SSL_CERT_DIR`, which a same-user process could set.
 
