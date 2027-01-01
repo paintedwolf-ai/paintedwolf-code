@@ -4,7 +4,7 @@ import { stubFilesClient } from "../../test/source-client-fixture.ts";
 import { PROJECT, ROOTS, BLUEPRINT_PATH, resetProjectFilesViewTest, sourceWorkspace } from "./project-files-view-test-harness.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
-import type { ProjectRoot } from "../../api/types.ts";
+import type { ProjectRoot, SourceTreeRow, SourceView, WorkerWorkspaceDescriptor } from "../../api/types.ts";
 import { ProjectFilesView } from "./ProjectFilesView.tsx";
 import { createAppStore } from "../../store/app-state.ts";
 import { resetProjectFilesForTests } from "../documents/project-files-buffer-lifecycle.ts";
@@ -207,6 +207,52 @@ describe("ProjectFilesView stage chrome", () => {
         for (const tree of trees) expect(tree).toEqual({ project: PROJECT, session: address });
       });
     }
+  });
+
+  it("opens a worker in the selected chat from the counts on its folder", async () => {
+    resetProjectFilesForTests();
+    const appStore = createAppStore();
+    appStore.actions.setSidecarStatus("connected");
+    appStore.actions.setCurrentSession({
+      mode: "agent", started: true, id: "chat-1", root_session_id: "chat-1", project_id: PROJECT,
+      owner_person_id: "00000000-0000-4000-8000-000000000002", workspace_path: ROOTS[0]!.path, title: "Chat",
+      posture: "build", status: "idle", created_at: "t", activity_at: "t", updated_at: "t",
+    });
+    const worker: WorkerWorkspaceDescriptor = {
+      workspace_key: "ws-1", worker_record_id: "rec-1", binding_job_id: "job-1", label: "Cleanup", worker_name: "Cleanup",
+      state: "ready", incarnation: "inc-1", roots: [], change_summary: { changed: 0, deleted: 2 },
+    };
+    const row: SourceTreeRow = {
+      address: { workspace_key: "ws-1", root_id: "ws-1", path: "." }, name: "Cleanup", kind: "workspace", depth: 0, expanded: false,
+      workspace_key: "ws-1", workspace_state: "ready", incarnation: "inc-1", change_summary: worker.change_summary,
+    };
+    const client = stubFilesClient({ ...getLycaonClient()!, getSourceWorkspace: async () => sourceWorkspace("project", ROOTS) });
+    const withWorker = (view: SourceView): SourceView => view.kind === "tree"
+      ? { ...view, worker_workspaces: [worker], extent: { ...view.extent, rows: view.extent.rows + 1 } }
+      : view;
+    const { createSourceView, getSourceView, createSourcePresentation, getSourceViewRows } = client;
+    client.createSourceView = async (...args) => withWorker(await createSourceView(...args));
+    client.getSourceView = async (...args) => withWorker(await getSourceView(...args));
+    client.createSourcePresentation = async (...args) => {
+      const shown = await createSourcePresentation(...args);
+      return { ...shown, view: withWorker(shown.view) };
+    };
+    client.getSourceViewRows = async (...args) => {
+      const frame = await getSourceViewRows(...args);
+      if (frame.kind !== "tree") return frame;
+      const start = frame.extent.rows;
+      return {
+        ...frame, rows: [...frame.rows, row], span: { start: frame.span.start, end: start + 1 }, extent: { ...frame.extent, rows: start + 1 },
+        sections: [...frame.sections, { kind: "workers", start }],
+      };
+    };
+    const reveal = vi.fn();
+    render(() => (
+      <ProjectFilesView projectId={PROJECT} appStore={appStore} roots={ROOTS} client={client} onRevealInTranscript={reveal} />
+    ));
+
+    fireEvent.click(await screen.findByTestId("files-tree-workspace-deleted-count"));
+    expect(reveal).toHaveBeenCalledWith({ sessionId: "chat-1", workerId: "job-1" });
   });
 
   it("shows the selected root's summary when another root is clicked", async () => {
