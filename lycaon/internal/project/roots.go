@@ -10,7 +10,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/projectsource"
@@ -170,7 +173,8 @@ func absoluteSpelling(path string) (string, error) {
 	return cwd + string(filepath.Separator) + path, nil
 }
 
-// ResolveExistingDir returns the absolute path when path exists and is a directory.
+// ResolveExistingDir returns the absolute path when path exists and is a directory
+// that a project can have.
 func ResolveExistingDir(path string) (string, error) {
 	if strings.TrimSpace(path) == "" {
 		return "", ErrInvalidPath
@@ -204,6 +208,13 @@ func ResolveExistingDir(path string) (string, error) {
 	}
 	if !info.IsDir() {
 		return "", fmt.Errorf("%w: %s", ErrNotDirectory, resolved)
+	}
+	base, err := configdir.Root()
+	if err != nil {
+		return "", err
+	}
+	if fspath.NewRootMatcher(enginepaths.ProjectRemovalsRootUnder(base)).Contains(resolved) {
+		return "", fmt.Errorf("%w: %q: this folder holds deleted projects until they are removed", ErrInvalidPath, resolved)
 	}
 	return resolved, nil
 }
