@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -81,6 +82,7 @@ func readWorkersIdleRequirement(ctx context.Context, rc ReaderContext, sessionID
 		return recordrelations.RequirementsRow{}, err
 	}
 	state, reason := string(questionledgers.ReqOpen), "workers_running"
+	var subject string // the finished tasks whose results wait
 	switch {
 	case undecided:
 		state, reason = string(questionledgers.ReqUnknown), "worker_needs_recovery"
@@ -88,13 +90,43 @@ func readWorkersIdleRequirement(ctx context.Context, rc ReaderContext, sessionID
 		state, reason = string(questionledgers.ReqBlocked), cycle.Blocked
 	case cycle.Idle:
 		state, reason = string(questionledgers.ReqMet), "idle"
+	default:
+		waiting, err := resultsWaiting(ctx, rc, sessionID)
+		if err != nil {
+			return recordrelations.RequirementsRow{}, err
+		}
+		if len(waiting) > 0 {
+			reason, subject = "result_waiting", strings.Join(waiting, ", ")
+		}
 	}
 	return recordrelations.RequirementsRow{
-		Id:     id,
-		Kind:   "workers_idle",
-		State:  state,
-		Reason: optString(reason),
+		Id:      id,
+		Kind:    "workers_idle",
+		Subject: optString(subject),
+		State:   state,
+		Reason:  optString(reason),
 	}, nil
+}
+
+// resultsWaiting lists the finished tasks that no worker carries on and whose
+// results the coordinator has not accounted for.
+func resultsWaiting(ctx context.Context, rc ReaderContext, sessionID string) ([]string, error) {
+	results, err := workerrecords.ReadWorkerResultsTx(ctx, rc.Tx, sessionID, rc.isWorker(), "")
+	if err != nil {
+		return nil, err
+	}
+	carriesOn, err := readCarriesOn(ctx, rc, results)
+	if err != nil {
+		return nil, err
+	}
+	var waiting []string
+	for _, r := range results {
+		// A job whose records cannot say is missing from the answer.
+		if on, known := carriesOn[r.JobID]; r.JobStatus.IsTerminal() && known && !on && !r.Accounted {
+			waiting = append(waiting, r.JobID)
+		}
+	}
+	return waiting, nil
 }
 
 func readScansSettledRequirement(ctx context.Context, rc ReaderContext, sessionID, id string) (recordrelations.RequirementsRow, error) {
