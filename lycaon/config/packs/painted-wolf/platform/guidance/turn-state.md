@@ -10,7 +10,7 @@
 {% endif %}{% if w.earlier_unresolved_count %}  Earlier results with unresolved changes: {{ w.earlier_unresolved_count }}{% if can_read.worker_rounds %} (`worker_rounds` of the session records lists them, and `decide_with` the tables that still take each){% endif %}
 {% endif %}{% if w.changed %}  Changed: {% for p in w.changed %}`{{ p }}`{% if not forloop.Last %}, {% endif %}{% endfor %}{% if w.changed_omitted %} and {{ w.changed_omitted }} more{% endif %}
 {% endif %}{% if w.read %}  Read: {% for p in w.read %}`{{ p }}`{% if not forloop.Last %}, {% endif %}{% endfor %}{% if w.read_omitted %} and {{ w.read_omitted }} more{% endif %}
-{% endif %}{% endfor %}{% if workers_omitted %}- {{ workers_omitted }} more worker{% if workers_omitted != 1 %}s{% endif %} not shown{% if profile_has_pack_board %}; `pack_board` lists them all{% endif %}.
+{% endif %}{% endfor %}{% if workers_omitted %}- {{ workers_omitted }} more worker{% if workers_omitted != 1 %}s{% endif %} not shown{% if can_read.workers %}; `workers` in the session records lists them all{% endif %}.
 {% endif %}{% if workers_asking %}A worker that is asking waits for your answer.{% if can_write.decision_answers_insert %} Its ID is the `request_id` of this statement:
 
 {% include "partials/act-answer-worker.md" %}{% endif %}
