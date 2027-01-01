@@ -34,6 +34,7 @@ type ReviewStore struct {
 	mu         sync.RWMutex
 	globalPath string
 	bundled    ReviewConfig
+	global     *settingsoverlay.DeviceFile[ReviewConfig]
 }
 
 // NewReviewStoreAt loads the global overlay at globalPath.
@@ -44,7 +45,8 @@ func NewReviewStoreAt(globalPath string) (*ReviewStore, error) {
 	if err := s.reloadBundled(); err != nil {
 		return nil, err
 	}
-	if _, err := loadReviewFile(globalPath); err != nil && !os.IsNotExist(err) {
+	var err error
+	if s.global, err = settingsoverlay.OpenDeviceFile(globalPath, decodeReview); err != nil {
 		return nil, err
 	}
 	return s, nil
@@ -70,14 +72,6 @@ func (s *ReviewStore) reloadBundled() error {
 	}
 	s.bundled = normalizeReviewConfig(cfg)
 	return nil
-}
-
-func loadReviewFile(path string) (ReviewConfig, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return ReviewConfig{}, err
-	}
-	return decodeReview(data)
 }
 
 func decodeReview(data []byte) (ReviewConfig, error) {

@@ -212,51 +212,42 @@ func (s *Handler) HandleUpdateApprovals(w http.ResponseWriter, r *http.Request) 
 		}
 	default:
 		beforePosture := s.Service.Approvals.Posture()
-		existingRules := s.Service.Approvals.OverlayRules()
-		if !rulesPresent {
-			rules = existingRules
-		}
-
-		posture := s.Service.Approvals.Posture()
-		if _, ok := raw["approval_posture"]; ok {
-			if raw["approval_posture"] == nil {
-				posture = gate.PostureBalanced
-			} else {
-				parsed, ok := requestedPosture(req.ApprovalPosture)
-				if !ok {
+		var posture *gate.Posture
+		if _, sent := raw["approval_posture"]; sent {
+			parsed := gate.PostureBalanced
+			if raw["approval_posture"] != nil {
+				var ok bool
+				if parsed, ok = requestedPosture(req.ApprovalPosture); !ok {
 					s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": "approval_posture"}, "unknown approval_posture (light|balanced|strict)")
 					return
 				}
-				posture = parsed
 			}
+			posture = &parsed
 		}
-
-		aiRationale := s.Service.Approvals.AIRationaleEnabled()
-		if _, ok := raw["ai_rationale_enabled"]; ok {
-			if raw["ai_rationale_enabled"] == nil {
-				aiRationale = true
-			} else if req.AIRationaleEnabled != nil {
-				aiRationale = *req.AIRationaleEnabled
+		aiRationale, neverAsk := req.AIRationaleEnabled, req.NeverAsk
+		if _, sent := raw["ai_rationale_enabled"]; sent && aiRationale == nil {
+			on := true
+			aiRationale = &on
+		}
+		if _, sent := raw["never_ask"]; sent && neverAsk == nil {
+			off := false
+			neverAsk = &off
+		}
+		if err := s.Service.Approvals.UpdateGlobal(func(cfg *settings.ApprovalConfig) error {
+			if rulesPresent {
+				cfg.Rules = rules
 			}
-		}
-
-		neverAsk := s.Service.Approvals.NeverAsk()
-		if _, ok := raw["never_ask"]; ok {
-			if raw["never_ask"] == nil {
-				neverAsk = false
-			} else if req.NeverAsk != nil {
-				neverAsk = *req.NeverAsk
+			if posture != nil {
+				cfg.Posture = *posture
 			}
-		}
-
-		cfg := settings.ApprovalConfig{
-			Rules:       rules,
-			Grants:      s.Service.Approvals.GlobalGrants(),
-			Posture:     posture,
-			AIRationale: &aiRationale,
-			NeverAsk:    &neverAsk,
-		}
-		if err := s.Service.Approvals.PutGlobal(cfg); err != nil {
+			if aiRationale != nil {
+				cfg.AIRationale = aiRationale
+			}
+			if neverAsk != nil {
+				cfg.NeverAsk = neverAsk
+			}
+			return nil
+		}); err != nil {
 			s.responses.InternalError(w, r, err)
 			return
 		}

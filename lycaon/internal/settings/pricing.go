@@ -3,13 +3,13 @@ package settings
 import (
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/pricing"
+	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"gopkg.in/yaml.v3"
 )
 
@@ -50,11 +50,10 @@ type PricingEffective struct {
 
 // PricingStore loads the feed catalog and optional global user overlay.
 type PricingStore struct {
-	mu         sync.RWMutex
-	catalog    []pricing.SourceConfig
-	globalPath string
-	global     *PricingUserOverlay
-	now        func() time.Time
+	mu      sync.RWMutex
+	catalog []pricing.SourceConfig
+	global  *settingsoverlay.DeviceFile[PricingUserOverlay]
+	now     func() time.Time
 }
 
 // NewPricingStore loads the catalog and device overlay.
@@ -74,20 +73,20 @@ func NewPricingStoreAt(globalPath string) (*PricingStore, error) {
 	}
 	catalog := append([]pricing.SourceConfig(nil), cfg.Sources...)
 	store := &PricingStore{
-		catalog:    catalog,
-		globalPath: globalPath,
-		now:        func() time.Time { return time.Now().UTC() },
+		catalog: catalog,
+		now:     func() time.Time { return time.Now().UTC() },
 	}
-	if data, err := os.ReadFile(globalPath); err == nil {
+	store.global, err = settingsoverlay.OpenDeviceFile(globalPath, func(data []byte) (PricingUserOverlay, error) {
 		var overlay PricingUserOverlay
 		if err := yaml.Unmarshal(data, &overlay); err != nil {
-			return nil, fmt.Errorf("parse global pricing: %w", err)
+			return overlay, fmt.Errorf("parse global pricing: %w", err)
 		}
-		if err := store.validateOverlayLocked(overlay); err != nil {
-			return nil, fmt.Errorf("validate global pricing: %w", err)
+		if err := store.validateOverlay(overlay); err != nil {
+			return overlay, fmt.Errorf("validate global pricing: %w", err)
 		}
-		store.global = &overlay
-	} else if !os.IsNotExist(err) {
+		return overlay, nil
+	})
+	if err != nil {
 		return nil, err
 	}
 	return store, nil
@@ -105,8 +104,6 @@ func (s *PricingStore) SetClock(now func() time.Time) {
 
 // Catalog returns bundled feed entries in catalog order.
 func (s *PricingStore) Catalog() []pricing.SourceConfig {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
 	out := make([]pricing.SourceConfig, len(s.catalog))
 	copy(out, s.catalog)
 	return out
@@ -114,17 +111,15 @@ func (s *PricingStore) Catalog() []pricing.SourceConfig {
 
 // Effective returns merged pricing settings.
 // With no device overlay, tracking is on and the first catalog source is selected.
-func (s *PricingStore) Effective() PricingEffective {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+func (s *PricingStore) Effective() PricingEffective { return s.effective(s.global.Load()) }
 
-	if s.global == nil {
-		return s.defaultEffectiveLocked()
+func (s *PricingStore) effective(overlay *PricingUserOverlay) PricingEffective {
+	if overlay == nil {
+		return s.defaultEffective()
 	}
 
 	enabled := false
 	var since *time.Time
-	overlay := s.global
 	if overlay.CostTrackingEnabled != nil {
 		enabled = *overlay.CostTrackingEnabled
 	}
@@ -154,7 +149,7 @@ func (s *PricingStore) Effective() PricingEffective {
 	}
 }
 
-func (s *PricingStore) defaultEffectiveLocked() PricingEffective {
+func (s *PricingStore) defaultEffective() PricingEffective {
 	sources := make([]PricingSourcePref, 0, len(s.catalog))
 	for i, ent := range s.catalog {
 		sources = append(sources, PricingSourcePref{ID: ent.ID, Enabled: i == 0})
@@ -167,49 +162,37 @@ func (s *PricingStore) defaultEffectiveLocked() PricingEffective {
 
 // PutGlobal validates and persists the overlay, stamping cost_tracking_since.
 func (s *PricingStore) PutGlobal(overlay PricingUserOverlay) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	enabled := overlay.CostTrackingEnabled != nil && *overlay.CostTrackingEnabled
-	if err := s.validateOverlayLocked(overlay); err != nil {
-		return err
-	}
-
-	prevEnabled := s.global != nil && s.global.CostTrackingEnabled != nil && *s.global.CostTrackingEnabled
-	var since *time.Time
-	switch {
-	case enabled && !prevEnabled:
-		t := s.now().UTC()
-		since = &t
-	case enabled && prevEnabled:
-		if s.global != nil && s.global.CostTrackingSince != nil {
-			t := s.global.CostTrackingSince.UTC()
-			since = &t
-		} else {
-			t := s.now().UTC()
-			since = &t
-		}
-	default:
-		since = nil
-	}
-	overlay.CostTrackingSince = since
-	if overlay.CostTrackingEnabled == nil {
-		overlay.CostTrackingEnabled = boolPtr(false)
-	}
-
-	data, err := yaml.Marshal(overlay)
-	if err != nil {
-		return err
-	}
-	if err := writeSettingsFile(s.globalPath, data); err != nil {
-		return err
-	}
-	n := overlay
-	s.global = &n
-	return nil
+	return s.UpdateGlobal(func(PricingEffective) PricingUserOverlay { return overlay })
 }
 
-func (s *PricingStore) validateOverlayLocked(overlay PricingUserOverlay) error {
+// UpdateGlobal saves the overlay that change makes of the present settings,
+// stamping cost_tracking_since. It may run again when another program saves
+// them meanwhile.
+func (s *PricingStore) UpdateGlobal(change func(current PricingEffective) PricingUserOverlay) error {
+	s.mu.RLock()
+	now := s.now().UTC()
+	s.mu.RUnlock()
+	return s.global.Update(func(global *PricingUserOverlay) (*PricingUserOverlay, error) {
+		overlay := change(s.effective(global))
+		if err := s.validateOverlay(overlay); err != nil {
+			return nil, err
+		}
+		if overlay.CostTrackingEnabled == nil {
+			overlay.CostTrackingEnabled = boolPtr(false)
+		}
+		overlay.CostTrackingSince = nil
+		if *overlay.CostTrackingEnabled {
+			overlay.CostTrackingSince = &now
+			if global != nil && global.CostTrackingEnabled != nil && *global.CostTrackingEnabled && global.CostTrackingSince != nil {
+				since := global.CostTrackingSince.UTC()
+				overlay.CostTrackingSince = &since
+			}
+		}
+		return &overlay, nil
+	})
+}
+
+func (s *PricingStore) validateOverlay(overlay PricingUserOverlay) error {
 	allowed := make(map[string]struct{}, len(s.catalog))
 	for _, e := range s.catalog {
 		allowed[e.ID] = struct{}{}

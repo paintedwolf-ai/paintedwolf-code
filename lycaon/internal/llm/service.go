@@ -82,6 +82,7 @@ func (s *Service) ApplyModelPolicy(ctx context.Context, scope SettingsScope, pro
 	if err != nil {
 		return err
 	}
+	requested := patch
 	if scope == SettingsScopeGlobal {
 		patch = initialCoordinatorPatch(overlay, patch)
 	}
@@ -111,7 +112,9 @@ func (s *Service) ApplyModelPolicy(ctx context.Context, scope SettingsScope, pro
 		s.ResetPlanes()
 		return nil
 	}
-	if err := s.Policy.PutGlobal(overlay); err != nil {
+	if err := s.Policy.updateGlobal(func(current, _ ModelPolicy) (ModelPolicy, bool) {
+		return applyPolicyPatch(current, initialCoordinatorPatch(current, requested)), true
+	}); err != nil {
 		return err
 	}
 	s.ResetPlanes()

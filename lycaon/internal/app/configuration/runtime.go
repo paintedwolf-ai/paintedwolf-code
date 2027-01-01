@@ -65,6 +65,9 @@ func (b *Runtime) BuildHostPower(resources ResourceLifetime) {
 	}
 	b.Power = hostpower.New(keepAwake)
 	controller := b.Power
+	if b.Service != nil && b.Service.Power != nil {
+		controller.Follow(b.Service.Power.KeepAwakeWhileWorking)
+	}
 	resources.Track("host-power", 25, func(context.Context) error { return controller.Close() })
 }
 

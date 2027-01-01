@@ -223,12 +223,12 @@ func (h *PricingHost) chainFromStoreLocked(eff PricingEffective) cost.Pricer {
 	return cost.NewChainPricer(h.Live, h.Kinds, nil)
 }
 
-// ApplySettings persists the overlay and resyncs the pricer.
-func (h *PricingHost) ApplySettings(ctx context.Context, overlay PricingUserOverlay) error {
+// ApplySettings persists what change makes of the present settings and resyncs the pricer.
+func (h *PricingHost) ApplySettings(ctx context.Context, change func(current PricingEffective) PricingUserOverlay) error {
 	if h.Store == nil {
 		return fmt.Errorf("pricing store not configured")
 	}
-	if err := h.Store.PutGlobal(overlay); err != nil {
+	if err := h.Store.UpdateGlobal(change); err != nil {
 		return err
 	}
 	return h.SyncFromStore(ctx)

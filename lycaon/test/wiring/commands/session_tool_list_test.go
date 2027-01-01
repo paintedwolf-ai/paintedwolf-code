@@ -105,7 +105,7 @@ func (f *listingFixture) compare(t *testing.T, ctx context.Context, sess *api.Se
 
 func TestSessionToolListProfileSnapshot(t *testing.T) {
 	h := newProgramHost(t)
-	h.h.Server.Admin.Settings.Power.SetEnabled(false)
+	testutil.FailErr(t, "allow idle sleep", h.h.Server.Admin.Settings.Service.Power.PutKeepAwakeWhileWorking(false))
 	dir := t.TempDir()
 	mgr := h.h.Sessions.Manager
 	ctx := t.Context()

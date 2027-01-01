@@ -104,7 +104,7 @@ func (s *PolicyStore) ProviderReferenceScopes(providerID string) []string {
 	if policyReferencesProvider(s.bundled, providerID) {
 		scopes = append(scopes, "bundled policy")
 	}
-	if s.global != nil && policyReferencesProvider(*s.global, providerID) {
+	if global := s.global.Load(); global != nil && policyReferencesProvider(*global, providerID) {
 		scopes = append(scopes, "global policy")
 	}
 	for projectDir, policy := range s.projectCache {

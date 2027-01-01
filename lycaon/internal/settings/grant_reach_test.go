@@ -252,18 +252,16 @@ func checkCategoryReach(
 		}
 	case hitl.ApprovalGrantCategorySecretRedact:
 		fp := secretmatch.SecretFingerprint("sha256:redact-fp")
-		g := &RuleApprovalGate{
-			store: &ApprovalStore{
-				global: &ApprovalConfig{
-					Grants: []ApprovalGrant{{
-						ID: grant.ID, Scope: grant.Scope, Category: ApprovalCategorySecretRedact,
-						Pattern:   secretmatch.FingerprintDigest([]secretmatch.SecretFingerprint{fp}),
-						ProjectID: grantProjectID, ExpiresAt: &future,
-						SecretFingerprints: []string{string(fp)},
-					}},
-				},
-			},
-		}
+		store, err := NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
+		testutil.FailErr(t, "open approvals", err)
+		defer store.Close()
+		testutil.FailErr(t, "save the grant", store.PutGlobal(ApprovalConfig{Grants: []ApprovalGrant{{
+			ID: grant.ID, Scope: grant.Scope, Category: ApprovalCategorySecretRedact,
+			Pattern:   secretmatch.FingerprintDigest([]secretmatch.SecretFingerprint{fp}),
+			ProjectID: grantProjectID, ExpiresAt: &future,
+			SecretFingerprints: []string{string(fp)},
+		}}}))
+		g := &RuleApprovalGate{store: store}
 		gotCovered = g.SecretRedactionStanding(actionProjectID, []string{string(fp)})
 	default:
 		// SocketPath, SocketCapability, ExecutionCapability, DirectIP use GrantScopeApplies.
