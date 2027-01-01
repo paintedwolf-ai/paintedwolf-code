@@ -3,8 +3,9 @@ package workflows
 import (
 	"context"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/testutil/oartest"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/testutil/oartest"
 
 	"github.com/lycaon/lycaon/test/wiring"
 
