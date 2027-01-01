@@ -124,6 +124,31 @@ type ReadColumns struct {
 // Declared reports whether the relation records reads.
 func (r ReadColumns) Declared() bool { return len(r.Content) > 0 }
 
+// Work is a kind of work whose end a session is owed, as the owed results name it.
+type Work string
+
+// ScanWork is one security scan.
+const ScanWork Work = "scan"
+
+// ShowsEnd declares that a delivered row shows how a piece of work ended.
+type ShowsEnd struct {
+	Work Work `yaml:"work"`
+	// ID is the column or argument that names the work.
+	ID string `yaml:"id"`
+	// By are further columns and arguments that choose the rows of whole pieces
+	// of work.
+	By []string `yaml:"by,omitempty"`
+}
+
+// Declared reports whether the relation shows how work ended.
+func (s ShowsEnd) Declared() bool { return s.Work != "" }
+
+// End names one piece of work whose end was shown.
+type End struct {
+	Work Work
+	ID   string
+}
+
 // Source names where a host-built example takes a required value from.
 type Source struct {
 	Relation Name   `yaml:"relation"`
@@ -206,6 +231,7 @@ type Entry struct {
 	WorkerRows   WorkerRows   `yaml:"worker_rows,omitempty"`
 	Evidence     Evidence     `yaml:"evidence"`
 	ReadColumns  ReadColumns  `yaml:"read_columns,omitempty"`
+	ShowsEnd     ShowsEnd     `yaml:"shows_end,omitempty"`
 	Untrusted    []string     `yaml:"untrusted"`
 	Persistable  *bool        `yaml:"persistable"`
 	Completeness Completeness `yaml:"completeness"`
@@ -352,6 +378,9 @@ func (e Entry) validate() error {
 	}
 	if e.ReadColumns.Declared() && e.Evidence.Kind != NoEvidence {
 		return errors.New("a relation declares evidence or read_columns, not both")
+	}
+	if end := e.ShowsEnd; end.Work != "" && end.Work != ScanWork || end.Declared() != (end.ID != "") || !end.Declared() && len(end.By) > 0 {
+		return errors.New("shows_end needs a known work and the column that names it")
 	}
 	for _, r := range e.pins() {
 		if r.Column == "" || r.From.Relation == "" || r.From.Column == "" || r.From.Order == "" {

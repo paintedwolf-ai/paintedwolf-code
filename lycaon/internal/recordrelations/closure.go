@@ -63,7 +63,7 @@ func Close(c Catalog, tables map[Name]Table, vocab Vocabulary) ([]Relation, erro
 		if card := e.Presentation; card != (Presentation{}) && !vocab.HasCard(card.Tool) {
 			errs = append(errs, fmt.Errorf("record relation %s: presentation %q names no action card", name, card.Tool))
 		}
-		r := Relation{Name: name, Database: e.Database, Kind: e.Kind, FurtherKinds: e.FurtherKinds, Owner: e.Owner, ExecutionCapability: e.ExecutionCapability, RequiresTool: e.RequiresTool, WorkerRows: e.WorkerRows, Evidence: e.Evidence, ReadColumns: e.ReadColumns,
+		r := Relation{Name: name, Database: e.Database, Kind: e.Kind, FurtherKinds: e.FurtherKinds, Owner: e.Owner, ExecutionCapability: e.ExecutionCapability, RequiresTool: e.RequiresTool, WorkerRows: e.WorkerRows, Evidence: e.Evidence, ReadColumns: e.ReadColumns, ShowsEnd: e.ShowsEnd,
 			Untrusted: e.Untrusted, Persistable: *e.Persistable, Completeness: e.Completeness, Subject: e.compiledSubject(), Requires: e.Requires, Disambiguates: e.Disambiguates, Pattern: e.Pattern, ReadsFrom: e.ReadsFrom, Presentation: e.Presentation, ReleasedReads: e.ReleasedReads, Watch: e.Watch, Write: e.Write}
 		for _, col := range t.Columns {
 			if col.Hidden {
@@ -83,6 +83,9 @@ func Close(c Catalog, tables map[Name]Table, vocab Vocabulary) ([]Relation, erro
 		}
 		all := append(slices.Clone(r.Columns), r.Arguments...)
 		named := slices.Concat(e.Evidence.Identity, e.Evidence.Content, e.ReadColumns.Identity, e.ReadColumns.Content, e.Untrusted)
+		if e.ShowsEnd.Declared() {
+			named = append(append(named, e.ShowsEnd.ID), e.ShowsEnd.By...)
+		}
 		for _, q := range e.pins() {
 			named = append(named, q.Column)
 		}

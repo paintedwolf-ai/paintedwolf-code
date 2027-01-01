@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/mcp"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/projectcontrib"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -431,6 +432,9 @@ func (b *serveBuilder) wireMCP() error {
 				Provenance: b.storage.Sessions.Evidence, SourceObserver: b.storage.Sessions.Evidence,
 				UnreadMessages: b.boards.WorkerMessages.Unread,
 				SourceRuns:     b.sessions.Manager.Verification, ExternalHidden: programSettings.ExternalHidden(),
+				Owed: func(ctx context.Context, sessionID string) ([]owedresults.Row, error) {
+					return owedresults.Open(ctx, b.storage.Database, sessionID)
+				},
 				Clock: b.startup.cfg.TestProgramClock, GitStartSSH: b.startup.cfg.TestGitStartSSH,
 			}); err != nil {
 				return err

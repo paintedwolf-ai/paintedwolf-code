@@ -284,6 +284,16 @@ type RecordDeliveries struct {
 	// Emitted lists the record pins sqlite3 emitted, before later pipeline
 	// stages, screening or redirection.
 	Emitted []EmittedRecordPin
+	// Ends lists the finished work whose end sqlite3 wrote, before later
+	// pipeline stages or redirection.
+	Ends []EmittedEnd
+}
+
+// EmittedEnd is one end that a sqlite3 stage wrote, with where its stdout went.
+type EmittedEnd struct {
+	End  api.ShownEnd
+	Sink RecordSink
+	Pipe any
 }
 
 // UncreditedRecordRead records an evidence relation read that did not earn

@@ -315,6 +315,9 @@ func render(relations []recordrelations.Relation, tables map[recordrelations.Nam
 		if r.ReadColumns.Declared() {
 			reads = fmt.Sprintf(" ReadColumns: ReadColumns{Identity: %s, Content: %s},", strs(r.ReadColumns.Identity), strs(r.ReadColumns.Content))
 		}
+		if end := r.ShowsEnd; end.Declared() {
+			reads += fmt.Sprintf(" ShowsEnd: ShowsEnd{Work: %q, ID: %q, By: %s},", end.Work, end.ID, strs(end.By))
+		}
 		if r.Pattern != "" {
 			pattern = fmt.Sprintf(", Pattern: %q", r.Pattern)
 		}

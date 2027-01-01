@@ -18,6 +18,9 @@
 # read_columns  columns whose complete delivery is their recipient's read of the
 #               row's message, and the identity columns a statement projects
 #               beside them; separate from evidence
+# shows_end     work: scan. A delivered row shows how that piece of work ended, so the
+#               session is no longer owed it. id names the work. by: what else a
+#               read can choose the rows of whole pieces of work by
 # untrusted     columns that may carry text the host did not write
 #               and the reading session did not write itself
 # persistable   rows may be copied into a root database
@@ -1215,6 +1218,7 @@ relations:
     kind: root
     owner: scans
     evidence: { kind: none }
+    shows_end: { work: scan, id: scan_id }
     untrusted: [error]
     persistable: true
     completeness: retained_body
@@ -1271,6 +1275,7 @@ relations:
     kind: root
     owner: scans
     evidence: { kind: scan, identity: [scan_id, fingerprint], content: [rule_id, summary] }
+    shows_end: { work: scan, id: scan_id }
     untrusted: [summary, ecosystem, package_name, package_version]
     persistable: true
     completeness: retained_body
@@ -1370,6 +1375,7 @@ relations:
     kind: root
     owner: scans
     evidence: { kind: none }
+    shows_end: { work: scan, id: scan_id }
     untrusted: [message]
     persistable: true
     completeness: retained_body
@@ -1411,6 +1417,7 @@ relations:
     kind: root
     owner: scans
     evidence: { kind: none }
+    shows_end: { work: scan, id: scan_id }
     untrusted: [detail]
     persistable: true
     completeness: retained_body
@@ -1443,6 +1450,7 @@ relations:
     kind: root
     owner: scans
     evidence: { kind: scan, identity: [scan_id, severity, state, scanner], content: [finding_count] }
+    shows_end: { work: scan, id: scan_id }
     untrusted: []
     persistable: true
     completeness: retained_body
@@ -1457,6 +1465,7 @@ relations:
     kind: root
     owner: scans
     evidence: { kind: scan, identity: [pass_id, scan_id, severity, state, scanner], content: [finding_count] }
+    shows_end: { work: scan, id: scan_id, by: [pass_id] }
     untrusted: []
     persistable: true
     completeness: retained_body
@@ -1474,6 +1483,7 @@ relations:
     kind: root
     owner: scans
     evidence: { kind: scan, identity: [new_scan_id, fingerprint], content: [change_kind] }
+    shows_end: { work: scan, id: new_scan_id }
     untrusted: []
     persistable: true
     completeness: retained_body
