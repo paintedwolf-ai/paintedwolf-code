@@ -38,6 +38,8 @@ const (
 	// QueryKindRequired is a query that does not say which kinds of rows it reads,
 	// or names one that does not exist.
 	QueryKindRequired QueryRefusal = "kind_required"
+	// QueryKindUnread is a query in a form whose kinds the host cannot read.
+	QueryKindUnread QueryRefusal = "kind_unread"
 	// QueryColumnNotApplicable is a condition on a column that is empty for the
 	// kinds read.
 	QueryColumnNotApplicable QueryRefusal = "column_not_applicable"
@@ -108,6 +110,7 @@ var allQueryRefusalValues = []QueryRefusal{
 	QueryRelationWithheld,
 	QueryRelationUndeclared,
 	QueryKindRequired,
+	QueryKindUnread,
 	QueryColumnNotApplicable,
 	QueryTargetUnbound,
 	QuerySnapshotScopedID,
@@ -159,7 +162,7 @@ func QueryRefusalNoAnswerValues() []QueryRefusal {
 // WATCH_QUERY_UNWATCHABLE.
 func (v QueryRefusal) IsUnwatchable() bool {
 	switch v {
-	case QueryInvalidSQL, QueryUnknownObject, QueryUnknownDatabase, QueryFilterRequired, QueryQueryFails, QueryWrites, QueryNoChangeSource, QueryRelationHistory, QueryRelationFeedsDelivery, QueryRelationHostOperation, QueryRelationWithheld, QueryRelationUndeclared, QueryKindRequired, QueryColumnNotApplicable, QueryTargetUnbound, QuerySnapshotScopedID, QueryUndeclaredFunction, QueryNondeterministic, QueryClockDependent, QueryTimeShape, QueryCalendarShape, QueryNeverDue, QueryOccurrenceSource, QuerySinceUnsupported, QueryOccurrenceShape, QueryOrderSensitive, QuerySubqueryRows, QueryUnreadRows, QueryUnprovable, QueryUnstableOrder, QueryTransitionKey, QueryParameters, QueryOther:
+	case QueryInvalidSQL, QueryUnknownObject, QueryUnknownDatabase, QueryFilterRequired, QueryQueryFails, QueryWrites, QueryNoChangeSource, QueryRelationHistory, QueryRelationFeedsDelivery, QueryRelationHostOperation, QueryRelationWithheld, QueryRelationUndeclared, QueryKindRequired, QueryKindUnread, QueryColumnNotApplicable, QueryTargetUnbound, QuerySnapshotScopedID, QueryUndeclaredFunction, QueryNondeterministic, QueryClockDependent, QueryTimeShape, QueryCalendarShape, QueryNeverDue, QueryOccurrenceSource, QuerySinceUnsupported, QueryOccurrenceShape, QueryOrderSensitive, QuerySubqueryRows, QueryUnreadRows, QueryUnprovable, QueryUnstableOrder, QueryTransitionKey, QueryParameters, QueryOther:
 		return true
 	}
 	return false
@@ -167,5 +170,5 @@ func (v QueryRefusal) IsUnwatchable() bool {
 
 // QueryRefusalUnwatchableValues returns the unwatchable group in vocab order.
 func QueryRefusalUnwatchableValues() []QueryRefusal {
-	return []QueryRefusal{QueryInvalidSQL, QueryUnknownObject, QueryUnknownDatabase, QueryFilterRequired, QueryQueryFails, QueryWrites, QueryNoChangeSource, QueryRelationHistory, QueryRelationFeedsDelivery, QueryRelationHostOperation, QueryRelationWithheld, QueryRelationUndeclared, QueryKindRequired, QueryColumnNotApplicable, QueryTargetUnbound, QuerySnapshotScopedID, QueryUndeclaredFunction, QueryNondeterministic, QueryClockDependent, QueryTimeShape, QueryCalendarShape, QueryNeverDue, QueryOccurrenceSource, QuerySinceUnsupported, QueryOccurrenceShape, QueryOrderSensitive, QuerySubqueryRows, QueryUnreadRows, QueryUnprovable, QueryUnstableOrder, QueryTransitionKey, QueryParameters, QueryOther}
+	return []QueryRefusal{QueryInvalidSQL, QueryUnknownObject, QueryUnknownDatabase, QueryFilterRequired, QueryQueryFails, QueryWrites, QueryNoChangeSource, QueryRelationHistory, QueryRelationFeedsDelivery, QueryRelationHostOperation, QueryRelationWithheld, QueryRelationUndeclared, QueryKindRequired, QueryKindUnread, QueryColumnNotApplicable, QueryTargetUnbound, QuerySnapshotScopedID, QueryUndeclaredFunction, QueryNondeterministic, QueryClockDependent, QueryTimeShape, QueryCalendarShape, QueryNeverDue, QueryOccurrenceSource, QuerySinceUnsupported, QueryOccurrenceShape, QueryOrderSensitive, QuerySubqueryRows, QueryUnreadRows, QueryUnprovable, QueryUnstableOrder, QueryTransitionKey, QueryParameters, QueryOther}
 }
