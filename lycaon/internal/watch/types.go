@@ -203,6 +203,10 @@ type Registration struct {
 	EndedAt              *time.Time
 }
 
+// isProposal reports a watch that waits for the person to keep it. It observes
+// nothing until then.
+func (r Registration) isProposal() bool { return r.Standing != nil && r.Owner.Kind == OwnerSession }
+
 // Lifecycle groups mutable watch state and retention metadata.
 type Lifecycle struct {
 	Delivery       DeliveryMode

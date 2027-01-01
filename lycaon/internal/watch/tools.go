@@ -135,7 +135,7 @@ func executeWatchTool(ctx context.Context, deps ToolDeps, args map[string]any, t
 	}
 	conditions = request.Conditions
 	if standing != nil {
-		if dismissedHandle, err := deps.Store.DismissedStandingDraftHandle(ctx, tctx.Identity.SessionID, conditions); err != nil {
+		if dismissedHandle, err := deps.Store.DismissedStandingDraft(ctx, tctx.Identity.SessionID, conditions); err != nil {
 			return "", err
 		} else if dismissedHandle != "" {
 			return "", &toolrejection.ToolReject{

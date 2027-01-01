@@ -101,13 +101,7 @@ func (b *serveBuilder) wireCoordinatorRuntime() error {
 			known, _ := b.sessions.Manager.Processes.Background.State(sessionID, handle)
 			return known
 		},
-		ProjectChat: func(ctx context.Context, projectID string) bool {
-			if b.storage.Projects == nil || projectID == "" {
-				return false
-			}
-			p, err := b.storage.Projects.Get(ctx, projectID)
-			return err == nil && p != nil && !p.IsDraft
-		},
+		ProjectChat: b.projectChat,
 		StandingWatchExists: func(projectID, watchID string) bool {
 			return watchStore != nil && watchStore.Standing().Exists(b.startup.ctx, projectID, watchID)
 		},
@@ -139,6 +133,16 @@ func (b *serveBuilder) wireCoordinatorRuntime() error {
 		return fmt.Errorf("serve wiring: %w", err)
 	}
 	return nil
+}
+
+// projectChat reports a chat of a project that keeps its settings, which a draft
+// does not.
+func (b *serveBuilder) projectChat(ctx context.Context, projectID string) bool {
+	if b.storage.Projects == nil || projectID == "" {
+		return false
+	}
+	p, err := b.storage.Projects.Get(ctx, projectID)
+	return err == nil && p != nil && !p.IsDraft
 }
 
 func newCoordinatorWatchStore(

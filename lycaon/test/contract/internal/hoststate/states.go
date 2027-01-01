@@ -112,6 +112,7 @@ func AllPythonHostClasses() []PythonHostClass {
 // request Reader tests compare this with the assembled host.
 var writableRelations = []recordrelations.Name{
 	recordrelations.Workers, recordrelations.PathReservations, recordrelations.Plan, recordrelations.ResultAcknowledgements, recordrelations.SharedFindings,
+	recordrelations.StandingWatches,
 }
 
 func boundRecordServices() []string {

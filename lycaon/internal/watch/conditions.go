@@ -515,16 +515,11 @@ func parseStandingDraftArg(raw any, conditions []awaitstore.Condition, delivery 
 		}
 	}
 	name, _ := obj["name"].(string)
-	name = strings.TrimSpace(name)
-	if n := utf8.RuneCountInString(name); n < api.AgentStandingDraftNameMinLength || n > api.AgentStandingDraftNameMaxLength {
-		return nil, invalidDraft(fmt.Sprintf("standing.name must be %d to %d characters", api.AgentStandingDraftNameMinLength, api.AgentStandingDraftNameMaxLength), "standing.name")
-	}
 	prompt, _ := obj["prompt"].(string)
-	prompt = strings.TrimSpace(prompt)
-	if n := utf8.RuneCountInString(prompt); n < api.AgentStandingDraftPromptMinLength || n > api.AgentStandingDraftPromptMaxLength {
-		return nil, invalidDraft(fmt.Sprintf("standing.prompt must be %d to %d characters", api.AgentStandingDraftPromptMinLength, api.AgentStandingDraftPromptMaxLength), "standing.prompt")
+	draft, err := newStandingDraft(name, prompt, "standing.")
+	if err != nil {
+		return nil, err
 	}
-	draft := &StandingDraft{Name: name, Prompt: prompt}
 	if rawReplaces, present := obj["replaces"]; present {
 		rep, ok := rawReplaces.(string)
 		rep = strings.TrimSpace(rep)
@@ -540,6 +535,19 @@ func parseStandingDraftArg(raw any, conditions []awaitstore.Condition, delivery 
 		draft.Replaces = rep
 	}
 	return draft, nil
+}
+
+// newStandingDraft checks the text of a proposal. prefix stands before the name
+// of a refused field.
+func newStandingDraft(name, prompt, prefix string) (*StandingDraft, error) {
+	name, prompt = strings.TrimSpace(name), strings.TrimSpace(prompt)
+	if n := utf8.RuneCountInString(name); n < api.AgentStandingDraftNameMinLength || n > api.AgentStandingDraftNameMaxLength {
+		return nil, invalidDraft(fmt.Sprintf("%sname must be %d to %d characters", prefix, api.AgentStandingDraftNameMinLength, api.AgentStandingDraftNameMaxLength), prefix+"name")
+	}
+	if n := utf8.RuneCountInString(prompt); n < api.AgentStandingDraftPromptMinLength || n > api.AgentStandingDraftPromptMaxLength {
+		return nil, invalidDraft(fmt.Sprintf("%sprompt must be %d to %d characters", prefix, api.AgentStandingDraftPromptMinLength, api.AgentStandingDraftPromptMaxLength), prefix+"prompt")
+	}
+	return &StandingDraft{Name: name, Prompt: prompt}, nil
 }
 
 func nonOutsideRoots(roots []projectroot.RootRef) []projectroot.RootRef {

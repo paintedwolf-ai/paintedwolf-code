@@ -35,6 +35,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/recordaccess"
 	"github.com/lycaon/lycaon/internal/tools/sourcerelations"
+	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -54,6 +55,7 @@ type recordReaders struct {
 	jobs      *bgprocess.Registry
 	stored    *store.Repositories
 	database  *db.Store
+	watches   func() *watch.Store
 }
 
 func (b *serveBuilder) recordReaders() recordReaders {
@@ -61,6 +63,7 @@ func (b *serveBuilder) recordReaders() recordReaders {
 		host: b.execution.Host, git: b.git.mgr, sessions: b.sessions, workers: b.workerRuntime,
 		boards: b.boards, security: b.security, workflows: b.workflows, scanning: b.scanning, costs: b.providers.Costs,
 		jobs: b.interactions.Processes, stored: b.storage.Sessions, database: b.storage.Database,
+		watches: b.watchStore,
 	}
 }
 
@@ -263,6 +266,14 @@ func (r recordReaders) bindCoordination(ctx context.Context, tctx tools.ToolCont
 		Costs:             r.costs,
 	}
 
+	if !top.IsWorker && r.watches != nil {
+		if store := r.watches(); store.Configured() {
+			reader := watch.Reader{ProjectID: tctx.Identity.ProjectID, SessionID: tctx.Identity.SessionID, Visible: top.VisibleRoots}
+			readers.StandingWatches = func(ctx context.Context, _ recordrelations.Request) ([]recordrelations.StandingWatchesRow, []recordrelations.Incomplete, error) {
+				return (&watch.ProposalRows{Store: store}).Rows(ctx, reader)
+			}
+		}
+	}
 	if r.boards != nil && r.boards.Findings != nil {
 		deps.Findings = r.boards.Findings
 	}

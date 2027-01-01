@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/reporting"
+	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/internal/worker"
 )
 
@@ -47,6 +48,10 @@ func (b *serveBuilder) bindRecordWrites(workers *worker.WorkerRows) error {
 		}},
 		{relation: recordrelations.SharedFindings, service: &findings.RowService{Store: b.boards.Findings}, preparer: b.findingRowPreparer},
 	}
+	proposals := &watch.ProposalRows{Store: b.watchStore()}
+	writers = append(writers, recordWriter{relation: recordrelations.StandingWatches, service: proposals, preparer: func(tc tools.ToolContext) recordcommits.Preparer {
+		return watch.ProposalPreparer{Rows: proposals, Tool: tc, ProjectChat: b.projectChat}
+	}})
 	writes := toolexecution.RecordWrites{
 		Store:     b.sessions.Records,
 		Profiles:  b.execution.Host.Boundary,
