@@ -6,7 +6,7 @@ import record_rows
 
 
 def parse_content_json(tool_result):
-    """The JSON body of a tool result, without the labels above it; {} when it has none."""
+    """The JSON body of a tool result, without the text around it; {} when it has none."""
     body = (tool_result or {}).get('content') if (tool_result or {}).get('content') is not None else (tool_result or {}).get('result')
     if isinstance(body, dict):
         return body
@@ -16,10 +16,10 @@ def parse_content_json(tool_result):
     if not text.startswith('{'):
         return {}
     try:
-        value = json.loads(text)
+        # What the command changed is told below the object.
+        return json.JSONDecoder().raw_decode(text)[0]
     except ValueError:
         return {}
-    return value if isinstance(value, dict) else {}
 
 
 def _rows(text):

@@ -552,7 +552,7 @@ def run_slot_c31_ceilings(
 
         def subscribe(index: int) -> str:
             return driver.call_subscribe(
-                f"--deliver collect \"$db/watched.db\" \"SELECT path FROM observed_files WHERE path = 'made-{index}.txt'\""
+                f"--deliver collect \"$db/{proj_dir.name}.db\" \"SELECT path FROM observed_files WHERE path = 'made-{index}.txt'\""
             )[2]
 
         handles = [subscribe(1)]
