@@ -236,7 +236,7 @@ class _FakeApp:
                         db.execute("INSERT INTO wait_leases(id, session_id, tool_call_id, status) VALUES ('lease-1', 'sess-fake', ?, 'armed')", (cid,))
                     self._record_tool_result(
                         cid,
-                        {"outcome": "completed", "content": json.dumps({"status": "parked"})},
+                        {"outcome": "completed", "content": json.dumps({"state": "parked"})},
                     )
                     self._pending = None
             return {"ok": True}

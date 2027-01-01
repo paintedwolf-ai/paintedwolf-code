@@ -54,6 +54,8 @@ class WorkerStepsTests(unittest.TestCase):
 
     def test_a_refused_start_has_no_round(self):
         self.assertEqual(self.start({"outcome": "rejected", "rejection": {"code": "REFUSED"}}), ("", "REFUSED"))
+        stopped = COMPLETED | {"content": '[command#2]\n{"state": "failed", "refusal": {"code": "WORKER_NAME_UNKNOWN"}}'}
+        self.assertEqual(self.start(stopped), ("", "WORKER_NAME_UNKNOWN"))
         self.refuse("call", commit={"refused": {"code": "TASK_WORKER_NAME_TAKEN"}})
         self.assertEqual(self.start(), ("", "TASK_WORKER_NAME_TAKEN"))
 

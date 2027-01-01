@@ -280,7 +280,7 @@ def run_slot_c02(out_dir: pathlib.Path, *, engine_bin: pathlib.Path | None, seed
         b_retry.wait_reached(timeout_s=timeout_s, dump_state=driver._dump_state)
 
         _, _, wait_retry_parsed = driver.call_wait(f"wait {handle_retry}", timeout_ms=int(timeout_s * 1000))
-        assertions["stale_attempt_did_not_settle_retry"] = (wait_retry_parsed.get("status") == "parked")
+        assertions["stale_attempt_did_not_settle_retry"] = (wait_retry_parsed.get("state") == "parked")
         _confirm_parked_lease(ledger_path(app_dir), sse_path, session_id, timeout_s, driver._dump_state)
 
         b_retry.release()

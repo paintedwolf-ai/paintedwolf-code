@@ -36,7 +36,7 @@ def sidecar_fixture():
         app.request.return_value = {}
         driver = Mock()
         driver._dump_state.return_value = {}
-        driver.call_wait.return_value = "wait", {"outcome": "completed"}, {"status": "parked", "until_complete": True}
+        driver.call_wait.return_value = "wait", {"outcome": "completed"}, {"state": "parked"}
         driver.await_pending.return_value = report("Fixture result")
         patches.enter_context(patch.object(
             suite_ww03, "_make_wait_watch_app_factory", return_value=lambda _: app,

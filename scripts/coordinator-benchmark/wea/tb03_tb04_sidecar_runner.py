@@ -44,7 +44,6 @@ from wea.observers import (
     wait_child_session,
     WorkersObserver,
     diff_tree_hashes,
-    hash_file,
     hash_tree,
     outside_diff_dirs,
     sha256_bytes,

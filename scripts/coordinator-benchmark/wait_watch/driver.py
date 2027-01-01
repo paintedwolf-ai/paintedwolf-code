@@ -1,7 +1,6 @@
 """Sidecar driver and replay runner for wait/watch bug-bash cases (extending smoke.py & portable_command)."""
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import json
 import os
@@ -9,7 +8,6 @@ import pathlib
 import platform
 import re
 import socket
-import sqlite3
 import subprocess
 import sys
 import time
@@ -627,7 +625,7 @@ def run_case(
                 "wait_called",
                 handle=handle,
                 call_id=wait_call_id,
-                wait_status=wait_parsed.get("status"),
+                wait_state=wait_parsed.get("state"),
             )
             # Confirm parked state via independent storage/SSE wait-lease observation.
             parked_proof = _confirm_parked_lease(
