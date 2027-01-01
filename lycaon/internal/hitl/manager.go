@@ -604,7 +604,10 @@ func (review *CurrentActionReview) coversReasons(result *ApprovalResult) bool {
 		}
 	}
 	for _, match := range result.MatchedRules {
-		if !slices.Contains(review.MatchedRules, match) {
+		// A stage and the redirect beside it reach one rule by different tools.
+		if !slices.ContainsFunc(review.MatchedRules, func(answered ApprovalRuleMatch) bool {
+			return answered.Command == match.Command && answered.SameRule(match)
+		}) {
 			return false
 		}
 	}
