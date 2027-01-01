@@ -163,9 +163,14 @@ func (e *Boundary) SetPathRulesSource(fn PathRulesSource) {
 
 // readPathRules carries the path rules that hold now into tc.
 func (e *Boundary) readPathRules(ctx context.Context, tc *tools.ToolContext) {
-	if e != nil && e.pathRulesSource != nil {
-		tc.Files.PathRules = e.pathRulesSource(ctx, tc.ApprovalScope())
+	if e == nil {
+		return
 	}
+	var rules []pathrule.Rule
+	if e.pathRulesSource != nil {
+		rules = e.pathRulesSource(ctx, tc.ApprovalScope())
+	}
+	tc.Files.PathRules = append(rules, tc.Files.ChangeRule.ClosedFolders(*tc)...)
 }
 
 func (e *Boundary) pathGrants(tctx tools.ToolContext) []pathgrant.Path {

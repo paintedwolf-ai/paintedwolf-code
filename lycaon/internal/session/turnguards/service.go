@@ -189,4 +189,5 @@ func (m *Service) SetRuntimeRules(rules *toolpolicy.ProfileRuntimeRules) {
 	m.profileRuntimeRules = rules
 }
 func (m *Service) SetFrame(frame inject.CoordinatorTurnFrameSource) { m.coordinatorFrame = frame }
+func (m *Service) ChangeRules() toolpolicy.ChangeRules { return toolpolicy.NewChangeRules(m.PolicyDependencies()) }
 func (m *Service) Policy() toolpolicy.Engine                        { return toolpolicy.NewEngine(m.PolicyDependencies()) }

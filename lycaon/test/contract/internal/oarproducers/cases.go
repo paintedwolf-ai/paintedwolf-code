@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/osrefusal"
+	"github.com/lycaon/lycaon/internal/pathrule"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/policycode/registered"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -144,6 +145,7 @@ var confineFacts = []string{
 	"paintedwolf.refused_signals", "paintedwolf.refused_nested_sandbox_processes",
 	"paintedwolf.unsandboxed_refusals", "paintedwolf.refused_terminal_write_paths",
 	"paintedwolf.refused_recovery_paths", "paintedwolf.refused_rule_paths", "paintedwolf.refused_path_rules",
+	"paintedwolf.refused_project_rule", "paintedwolf.refused_project_rule_file", "paintedwolf.refused_project_rule_message",
 	"paintedwolf.refused_project_folders", "paintedwolf.made_project_folders", "paintedwolf.unfinished_clones",
 	"paintedwolf.refused_write_paths", "paintedwolf.ordinary_write_paths", "paintedwolf.refused_terminal_read_paths",
 	"paintedwolf.refused_read_paths", "paintedwolf.refused_write_grants", "paintedwolf.ordinary_write_grants",
@@ -239,6 +241,8 @@ var generatedRefusalSets = append(slices.Clone(sandboxRefusalSets),
 	[]confine.SandboxRefusal{{Operation: "file-write-data", Target: "/work/project/.paintedwolf/recovery/copy", Process: "tee", Count: 1, Recovery: confine.RecoverNone, Layer: confine.FloorRecoveryStore}},
 	[]confine.SandboxRefusal{{Operation: "file-read-data", Target: "/work/project/notes/private.txt", Process: "cat", Count: 1, Recovery: confine.RecoverNone, Layer: confine.FloorPathRule, PathRule: "notes"}},
 	[]confine.SandboxRefusal{{Operation: "file-write-data", Target: "/work/project/notes/private.txt", Process: "tee", Count: 1, Recovery: confine.RecoverNone, Layer: confine.FloorPathRule, PathRule: "notes"}},
+	[]confine.SandboxRefusal{{Operation: "file-write-data", Target: "/work/project/main.go", Process: "tee", Count: 1, Recovery: confine.RecoverNone, Layer: confine.FloorProjectRule, PathRule: "PROJECT_DENY_WRITE",
+		ProjectRule: &pathrule.Rule{Named: "PROJECT_DENY_WRITE", Message: "This project is read-only.", File: "/work/project/.paintedwolf/rules/house.yaml"}}},
 	[]confine.SandboxRefusal{{Operation: "file-read-data", Target: "/work/project/asked.txt", Process: "cat", Count: 1, Recovery: confine.RecoverReadPath, Grant: "/work/project/asked.txt", Layer: confine.FloorPathRuleRead, PathRule: "asked.txt"}},
 	[]confine.SandboxRefusal{{Operation: "file-write-data", Target: "/work/project/asked.txt", Process: "tee", Count: 1, Recovery: confine.RecoverWriteRoot, Grant: "/work/project/asked.txt", Layer: confine.FloorPathRuleWrite, PathRule: "asked.txt"}},
 	[]confine.SandboxRefusal{{Operation: "file-write-create", Target: "/work/project/.agents", Process: "ln", Count: 1, Recovery: confine.RecoverNone, ProjectFolder: &confine.ProjectFolderRefusal{}}},
@@ -893,6 +897,9 @@ func refusalFacts(set []confine.SandboxRefusal) []string {
 		}
 		if r.Layer == confine.FloorPathRule {
 			out = append(out, "paintedwolf.refused_rule_paths", "paintedwolf.refused_path_rules")
+		}
+		if r.Layer == confine.FloorProjectRule {
+			out = append(out, "paintedwolf.refused_rule_paths", "paintedwolf.refused_project_rule", "paintedwolf.refused_project_rule_file", "paintedwolf.refused_project_rule_message")
 		}
 		if r.ProjectFolder != nil {
 			out = append(out, "paintedwolf.refused_project_folders", "paintedwolf.made_project_folders", "paintedwolf.unfinished_clones")

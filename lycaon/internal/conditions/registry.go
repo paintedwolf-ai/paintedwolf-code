@@ -41,6 +41,8 @@ type EvalContext struct {
 	RunStatus                  api.WorkflowRunStatus
 	ToolName                   string
 	ToolArgs                   map[string]any
+	// ChangesFiles judges the call as one that changes files, whatever it names.
+	ChangesFiles               bool
 	AllowedAgents              []string
 	Vars                       map[string]any
 	ConditionID                string

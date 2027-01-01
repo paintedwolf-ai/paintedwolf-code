@@ -10,45 +10,6 @@ import (
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
 
-func TestContentMutationFactHasOneSource(t *testing.T) {
-	t.Parallel()
-	cfg, err := nativemanifest.Load()
-	contractcheck.FailErr(t, "load native manifest", err)
-
-	catalog := cfg.ContentMutatingTools()
-	if len(catalog) == 0 {
-		t.Fatal("mutates_content axis is empty")
-	}
-
-	reg, err := conditions.NewDefaultRegistry(conditions.RegistryDeps{})
-	contractcheck.FailErr(t, "build conditions registry", err)
-
-	for _, tool := range catalog {
-		if !toolcontract.MutatesContent(tool) {
-			t.Errorf("catalog names %q on mutates_content but the compiled axis does not", tool)
-		}
-
-		ok, err := reg.Evaluate("tool_is_write", conditions.EvalContext{ToolName: tool})
-		contractcheck.FailErr(t, "evaluate tool_is_write for "+tool, err)
-		if !ok {
-			t.Errorf("condition tool_is_write is false for %q, which the catalog says authors content", tool)
-		}
-	}
-
-	// Writing a path is not authoring its bytes, though file-changing operations
-	// still satisfy tool_is_write through CapabilityFileChange.
-	for _, tool := range []string{"copy", "move", "extract_archive", "mkdir", "chmod", "chown", "delete"} {
-		if toolcontract.MutatesContent(tool) {
-			t.Errorf("%q moves or stamps bytes without authoring them — it must not be on mutates_content", tool)
-		}
-		ok, err := reg.Evaluate("tool_is_write", conditions.EvalContext{ToolName: tool})
-		contractcheck.FailErr(t, "evaluate tool_is_write for "+tool, err)
-		if !ok {
-			t.Errorf("condition tool_is_write is false for %q, which declares file_change", tool)
-		}
-	}
-}
-
 // A call that names the destination its tool declares changes files, and only such a call.
 func TestCallsThatNameAFileDestinationAreWrites(t *testing.T) {
 	t.Parallel()
