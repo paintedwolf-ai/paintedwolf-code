@@ -45,6 +45,7 @@ type windowFixture struct {
 	*programtest.Fixture
 	ledger             *sourceledger.Store
 	opener             *countingOpener
+	clock              *programtest.ManualClock
 	continuousCoverage atomic.Bool
 }
 
@@ -82,8 +83,11 @@ func newWindowFixture(t *testing.T, timing sourceledger.Timing) *windowFixture {
 		configure(tc)
 		tc.Source.Commands = opener
 	}
-	f.Runtime.ParkThreshold = time.Hour
-	fixture := &windowFixture{Fixture: f, ledger: ledger, opener: opener}
+	// Only a test moves this clock, so a slow machine cannot hand a program back
+	// as running before the step the test waits for.
+	clock := programtest.NewManualClock()
+	f.Runtime.Clock, f.Runtime.ParkThreshold = clock, time.Hour
+	fixture := &windowFixture{Fixture: f, ledger: ledger, opener: opener, clock: clock}
 	// Retire each observed stream to exercise settlement without coverage.
 	t.Cleanup(repochange.RegisterObserver(func(_ context.Context, event repochange.Event) {
 		if event.ProjectDir == f.Dir && slices.Contains(event.Sources(), repochange.SourceWatcher) && !fixture.continuousCoverage.Load() {
@@ -641,8 +645,13 @@ func TestProgramWindowSpansAParkOverAJobItWaitsOn(t *testing.T) {
 	f := newWindowFixture(t, sourceledger.Timing{})
 	parking := newRecordingParking()
 	f.Runtime.Parking, f.Runtime.ParkThreshold = parking, time.Nanosecond
-	raw, err := f.Call(t, t.Context(), `external -- /bin/sh -c 'echo a > gen.txt; until test -e release; do sleep 0.01; done; echo b > late.txt' &
+	done := f.StartCall(t, `external -- /bin/sh -c 'echo a > gen.txt; until test -e release; do sleep 0.01; done; echo b > late.txt' &
 wait`)
+	testutil.WaitFor(t, "the program waits on its job", func() bool {
+		return slices.Contains(f.clock.TimersDue(), f.Runtime.ParkThreshold)
+	})
+	f.clock.Advance(f.Runtime.ParkThreshold)
+	raw, err := done.Result(t)
 	testutil.FailErr(t, "park program", err)
 	if !strings.Contains(raw, `"state":"parked"`) {
 		t.Fatalf("parked result %s", raw)
