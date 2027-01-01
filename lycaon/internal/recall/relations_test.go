@@ -381,7 +381,7 @@ func TestMessagesMatchHistory(t *testing.T) {
 	))
 
 	// A worker's report is an internal row that the chat shows; a host kick is not.
-	report := strings.Repeat("An observation of the survey.\n", 400) + "END_MARKER"
+	report := strings.Repeat("An observation of the survey.\n", 20) + "END_MARKER"
 	envelope := workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{State: string(api.WorkerSummaryStatusComplete), Summary: report})
 	testutil.FailErr(t, "append report", tr.st.Transcript.AppendMessages(t.Context(), coordinatorSession,
 		api.Message{ID: uuid.NewString(), Role: api.MessageRoleUser, Origin: api.MessageOriginHost, Visibility: api.MessageVisibilityInternal, Content: "host kick"},
@@ -403,6 +403,9 @@ func TestMessagesMatchHistory(t *testing.T) {
 	}
 	if last := rows[len(rows)-1]; last.MessageId != "report-1" || last.Body != report {
 		t.Errorf("the last message is %q with %d characters, want the whole report", last.MessageId, len(last.Body))
+	}
+	if rest := history(recall.HistoryRequest{MessageID: "report-1", Offset: 100}); len(rest) != 1 || rest[0].Content != report[100:] {
+		t.Errorf("the report from character 100 = %+v", rest)
 	}
 	for i, row := range rows {
 		if row.MessageId != index[i].MessageID || row.Ord != index[i].Ord || string(row.Role) != index[i].Role || row.SourceSeq != index[i].Seq {

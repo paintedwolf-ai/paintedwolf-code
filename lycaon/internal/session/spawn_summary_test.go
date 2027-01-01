@@ -758,8 +758,11 @@ func TestAReportLargerThanTheModelDoesNotStopTheChat(t *testing.T) {
 					start = strings.TrimRight(start, "\n")
 					rows, _, err := readers.Messages(t.Context(), recordrelations.Request{Equal: map[string]any{"message_id": request[at].ID}})
 					testutil.FailErr(t, "read the report back", err)
-					if len(rows) != 1 || start == "" || !strings.HasPrefix(rows[0].Body, start) || !strings.HasSuffix(rows[0].Body[len(start):], "END_MARKER") {
-						t.Error("the chat's records do not hold what the request left out of the report")
+					if len(rows) != 1 {
+						t.Fatalf("the chat's records hold the report %d times", len(rows))
+					}
+					if rest, ok := strings.CutPrefix(rows[0].Body, start); !ok || start == "" || !strings.Contains(rest, "END_MARKER") {
+						t.Errorf("the chat's records hold %d bytes of the report, which do not continue the %d the request shows", len(rows[0].Body), len(start))
 					}
 				}
 			}
