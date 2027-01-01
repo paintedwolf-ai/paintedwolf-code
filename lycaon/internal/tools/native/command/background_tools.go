@@ -217,12 +217,11 @@ func missingCommandHandleReject(reg *bgprocess.Registry, sessionID, handle strin
 	for _, job := range reg.ActiveJobs(sessionID) {
 		running = append(running, job.Handle)
 	}
-	reject := &toolrejection.ToolReject{Code: policycode.BackgroundHandleNotFound, Data: map[string]any{"handle": handle}}
+	code := policycode.BackgroundHandleNotFound
 	if len(running) == 0 {
-		reject.Code = policycode.CommandOutputNoLiveJob
+		code = policycode.CommandOutputNoLiveJob
 	}
-	reject.SetOpenHandles(running)
-	return reject
+	return &toolrejection.ToolReject{Code: code, Data: toolrejection.WithOpenHandles(map[string]any{"handle": handle}, running)}
 }
 
 func commandStartError(err error) error {
