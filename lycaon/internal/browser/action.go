@@ -2,6 +2,7 @@ package browser
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -79,7 +80,6 @@ func (a CaptureAction) kind() string {
 }
 
 func (h *HeldPage) runAction(page *rod.Page, act CaptureAction) (json.RawMessage, error) {
-	// A failed settle can still have changed the page. Publish only after observing it.
 	defer h.syncLiveURL(page)
 	drive := h.drive
 	if !stepKinds[act.kind()].sendsInput {
@@ -117,7 +117,11 @@ func dispatchAction(page *rod.Page, drive *pageDrive, act CaptureAction) (json.R
 	case "select":
 		opts := act.driverArgs()
 		opts["value"] = act.Value
-		return driverCall(page, "select", withTimeout(opts, act.TimeoutMS))
+		found, err := driverCall(page, "awaitSelect", withTimeout(opts, act.TimeoutMS))
+		if err != nil || !driverOK(found) {
+			return found, err
+		}
+		return driverAct(page, "select", opts)
 	case "press":
 		return pressAction(page, act)
 	case "route":
@@ -164,26 +168,33 @@ func pause(page *rod.Page, d time.Duration) error {
 	}
 }
 
+// settleAction waits for the page to be idle after a step that is already done. A page that
+// does not become idle is part of the step's result; it does not undo the step.
 func settleAction(page *rod.Page, act CaptureAction, res json.RawMessage) (json.RawMessage, error) {
 	if !driverOK(res) || act.kind() == "wait" || strings.TrimSpace(act.Wait) != DefaultWaitIdle {
 		return res, nil
 	}
-	idleRes, err := driverCall(page, "waitIdle", map[string]any{})
-	if err != nil {
-		return idleRes, err
-	}
-	if !driverOK(idleRes) {
-		return idleRes, nil
-	}
-	var result, settled map[string]json.RawMessage
+	var result map[string]json.RawMessage
 	if err := json.Unmarshal(res, &result); err != nil {
 		return res, err
 	}
-	if err := json.Unmarshal(idleRes, &settled); err != nil {
-		return idleRes, err
+	var settled struct {
+		State json.RawMessage `json:"state"`
+		Error string          `json:"error"`
 	}
-	if state, ok := settled["state"]; ok {
-		result["state"] = state
+	idleRes, err := driverCall(page, "waitIdle", map[string]any{})
+	if err == nil {
+		err = json.Unmarshal(idleRes, &settled)
+	}
+	if err == nil && !driverOK(idleRes) {
+		err = errors.New(settled.Error)
+	}
+	if len(settled.State) > 0 {
+		result["state"] = settled.State
+	}
+	if err != nil {
+		unsettled, _ := literaljson.Marshal(map[string]any{"reached": false, "reason": err.Error()})
+		result["idle"] = unsettled
 	}
 	return literaljson.Marshal(result)
 }

@@ -168,11 +168,6 @@ func invocationDomainBindings() []domainFactBinding {
 				}
 				return gc.Invocation.Tool
 			}),
-		bindOptionalScalar(KeyCommandForm, srcDeriv, allAnchorsApp, CaptureOccurrence, AuthorityAuthoritative,
-			func(gc *GuardContext) (string, bool) {
-				form := oarcopy.CommandFormOf(gc.Invocation.NativeOperation)
-				return form, form != ""
-			}),
 	}
 }
 

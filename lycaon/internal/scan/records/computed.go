@@ -94,7 +94,7 @@ func (p *Provider) readScanTotals(ctx context.Context, scope RootScope, req reco
 		if rec == nil || rec.CanonicalPath != scope.CanonicalPath {
 			return &scanbase.DrilldownReject{Code: policycode.ScanNotFound, Data: map[string]any{"scan_id": scanID}}
 		}
-		unrecorded, err := p.unrecordedRoots(ctx, view, scope, passID)
+		unplaced, err := p.passGaps(ctx, view, scope, passID)
 		if err != nil {
 			return err
 		}
@@ -123,7 +123,7 @@ func (p *Provider) readScanTotals(ctx context.Context, scope RootScope, req reco
 		for i := range rows {
 			rows[i].ProofDigest = digest
 		}
-		gaps = slices.Concat(unrecorded, scanGaps(scope.RootID, counts.Withheld, []api.CodeScan{*rec}, nil))
+		gaps = slices.Concat(unplaced, scanGaps(scope.RootID, counts.Withheld, []api.CodeScan{*rec}, nil))
 		return nil
 	})
 	return rows, gaps, err
@@ -176,11 +176,11 @@ func (p *Provider) readScanTotalsForPass(ctx context.Context, scope RootScope, r
 			}
 			item = *detail
 		}
-		unrecorded, err := p.unrecordedRoots(ctx, view, scope, passID)
+		unplaced, err := p.passGaps(ctx, view, scope, passID)
 		if err != nil {
 			return err
 		}
-		incomplete = append(incomplete, unrecorded...)
+		incomplete = append(incomplete, unplaced...)
 		pass := item.Pass
 		var scans []api.CodeScan
 		var scanCounts []scanfindings.ScanCounts
@@ -268,7 +268,7 @@ func (p *Provider) readScanComparison(ctx context.Context, scope RootScope, req 
 
 	var newPassID, oldPassID, resolvedOld string
 	var newRec, oldRec *api.CodeScan
-	var unrecorded []recordrelations.Incomplete
+	var unplaced []recordrelations.Incomplete
 	err = p.inView(ctx, func(view PassReadSession) error {
 		var newAllowed bool
 		var err error
@@ -308,7 +308,7 @@ func (p *Provider) readScanComparison(ctx context.Context, scope RootScope, req 
 		if !oldAllowed || oldRec.CanonicalPath != scope.CanonicalPath {
 			return &scanbase.CompareReject{Code: policycode.ScanCompareProjectMismatch, Data: map[string]any{"old_scan_id": resolvedOld}}
 		}
-		unrecorded, err = p.unrecordedRoots(ctx, view, scope, newPassID, oldPassID)
+		unplaced, err = p.passGaps(ctx, view, scope, newPassID, oldPassID)
 		return err
 	})
 	if err != nil {
@@ -354,7 +354,7 @@ func (p *Provider) readScanComparison(ctx context.Context, scope RootScope, req 
 	appendBucket(ComparisonChangeResolved, cmpResult.ResolvedFindings)
 	appendBucket(ComparisonChangePersisted, cmpResult.PersistedFindings)
 
-	incomplete := slices.Concat(unrecorded, scanGaps(scope.RootID, answer.withheld, []api.CodeScan{*newRec, *oldRec}, nil))
+	incomplete := slices.Concat(unplaced, scanGaps(scope.RootID, answer.withheld, []api.CodeScan{*newRec, *oldRec}, nil))
 	if cmpResult.Truncated {
 		incomplete = append(incomplete, recordrelations.Incomplete{Reason: recordrelations.ReasonBudget, Subject: scope.RootID, Count: 1})
 	}

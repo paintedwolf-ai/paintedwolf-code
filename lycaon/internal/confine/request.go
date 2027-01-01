@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/pathrule"
 	"github.com/lycaon/lycaon/internal/socketref"
 )
 
@@ -129,6 +130,8 @@ type Request struct {
 	ReadRoots        []string
 	// ReadDenyPaths are host-resolved per-action exclusions.
 	ReadDenyPaths []string
+	// PathRules are the person's path rules, with what was approved in them.
+	PathRules []pathrule.Rule `json:",omitempty"`
 	// View is a host fact about the live views, not reviewed authority, so a view starting between
 	// review and launch does not change what was reviewed.
 	View         ViewBoundary `json:"-"`

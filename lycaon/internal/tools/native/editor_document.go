@@ -158,7 +158,7 @@ func landEditedText(ctx context.Context, tctx tools.ToolContext, tool string, re
 	readEdit.Content = proposal.Authored
 	documents.AdvanceAgentRead(tctx.Identity.ProjectID, tctx.Identity.SessionID, tctx.Source.EditorReadBases, readEdit, applied.Document)
 	tctx.RecordModelAuthoredCredentials(ctx, resolved.Abs, []byte(newContent))
-	recordLandedDocument(tctx, applied.Document)
+	recordLandedDocument(tctx, resolved.Abs, applied.Document)
 	reportLandedEditorConfig(ctx, tctx, resolved, st, newContent)
 	return landing{change: mutationContext(preview.Before.Text, applied.Document.Text), editor: true, saved: applied.Saved, recreated: st.Editor.Absent && applied.Saved,
 		heldVersionID: applied.HeldVersionID, publicationError: applied.PublicationError,
@@ -223,7 +223,7 @@ func ApplyReviewedDocumentEdit(ctx context.Context, tctx tools.ToolContext, docu
 		return preview, tools.EditorDocumentApplied{}, err
 	}
 	tctx.RecordModelAuthoredCredentials(ctx, target.Abs, []byte(edit.Content))
-	recordLandedDocument(tctx, applied.Document)
+	recordLandedDocument(tctx, target.Abs, applied.Document)
 	return preview, applied, nil
 }
 

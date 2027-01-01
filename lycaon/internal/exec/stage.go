@@ -1,9 +1,6 @@
 package exec
 
 import (
-	"fmt"
-	"strings"
-
 	"github.com/lycaon/lycaon/internal/argv"
 )
 
@@ -116,30 +113,6 @@ func StagesFromCommandLine(line string) ([]Stage, error) {
 		}
 	}
 	return stages, nil
-}
-
-// StagesFromCommandLines requires one command per pipeline element; sequences have no single output stream.
-func StagesFromCommandLines(lines []string) ([]Stage, error) {
-	if len(lines) == 0 {
-		return nil, fmt.Errorf("pipeline requires at least one stage")
-	}
-	out := make([]Stage, 0, len(lines))
-	for i, line := range lines {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			return nil, fmt.Errorf("pipeline stage %d is empty", i)
-		}
-		el, err := argv.SplitElement(line)
-		if err != nil {
-			return nil, fmt.Errorf("pipeline stage %d: %w", i, err)
-		}
-		el.Connector = argv.ConnectorPipe
-		if i == 0 {
-			el.Connector = argv.ConnectorNone
-		}
-		out = append(out, stageFromElement(el))
-	}
-	return out, nil
 }
 
 func stageFromElement(el argv.SequenceElement) Stage {

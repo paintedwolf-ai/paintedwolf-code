@@ -126,7 +126,8 @@ func (c ruledCall) result(t *testing.T) string {
 }
 
 // cards runs the call and hands over each approval that waits, wherever in the
-// chat it was asked, until the call ends or asked returns false.
+// chat it was asked, until the call ends or asked returns false. A card that is
+// published again while it waits is still the same card.
 func (c ruledCall) cards(t *testing.T, asked func(wire.CheckpointEvent) bool) <-chan error {
 	t.Helper()
 	stream, unsubscribe, err := c.h.Events.Subscribe(t.Context(), events.Subscription{Project: c.project, Viewer: testutil.HostOwner()})
@@ -134,6 +135,7 @@ func (c ruledCall) cards(t *testing.T, asked func(wire.CheckpointEvent) bool) <-
 	defer unsubscribe()
 	done := make(chan error, 1)
 	go func() { done <- c.run() }()
+	seen := map[string]bool{}
 	for {
 		select {
 		case err := <-done:
@@ -147,7 +149,11 @@ func (c ruledCall) cards(t *testing.T, asked func(wire.CheckpointEvent) bool) <-
 			testutil.FailErr(t, "encode checkpoint event", err)
 			var card wire.CheckpointEvent
 			testutil.FailErr(t, "decode checkpoint event", json.Unmarshal(raw, &card))
-			if card.Status == wire.CheckpointStatusPending && card.ToolApproval != nil && !asked(card) {
+			if card.Status != wire.CheckpointStatusPending || card.ToolApproval == nil || seen[card.ID] {
+				continue
+			}
+			seen[card.ID] = true
+			if !asked(card) {
 				return done
 			}
 		}
@@ -163,6 +169,17 @@ func (c ruledCall) card(t *testing.T) (wire.CheckpointEvent, <-chan error) {
 		t.Fatalf("the call ended without a card (%v): %s", <-done, c.result(t))
 	}
 	return first, done
+}
+
+// answer approves this one action, or declines it.
+func (c ruledCall) answer(t *testing.T, card wire.CheckpointEvent, approve bool) {
+	t.Helper()
+	if !approve {
+		c.decline(t, card)
+		return
+	}
+	_, err := c.h.Sessions.Checkpoints.(*hitl.Checkpoints).Authority.ResolveApprovalOption(c.h.OwnerCtx(t, t.Context()), card.SessionID, card.ID, hitl.CurrentActionOption().ID)
+	testutil.FailErr(t, "approve", err)
 }
 
 // decline answers a card with no.
@@ -191,6 +208,8 @@ func (p *programHost) inWorker(t *testing.T, a ruledAttempt, rules string) ruled
 	t.Helper()
 	scripts := wiring.NewQueuedWorkerScripts()
 	s := p.withClient(t, scripts.Mock(&p.h), wire.CreateSessionRequest{}, rules)
+	s.add(t, a.files)
+	s.link(t, a.links)
 	s.h.SeedProgress(t, t.Context(), s.session)
 	scripts.Push("implementer",
 		wire.ToolCall{ID: "read-1", Name: toolcontract.ToolCommand, Args: map[string]any{"command": "cat -n notes.txt"}},
@@ -219,6 +238,9 @@ type ruledAttempt struct {
 	name, tool, calls, changes string
 	args                       map[string]any
 	inWorker                   bool
+	// files, and links by what they point to, are in the project before the
+	// worker starts.
+	files, links map[string]string
 }
 
 func (p *programHost) attempt(t *testing.T, a ruledAttempt, rules string) ruledCall {

@@ -17,22 +17,12 @@ type RetiredScratchOperand struct {
 	Relative  string
 }
 
-// FindRetiredScratchOperand inspects command or pipeline source in args for
+// FindRetiredScratchOperand inspects the command in args for
 // any argument or file-redirect target whose unquoted start is @scratch (in
 // any letter case), alone or followed by /<path>. It covers both simple
 // stage commands and compound shell programs before any statement runs.
 func FindRetiredScratchOperand(args map[string]any) (RetiredScratchOperand, bool) {
-	if cmd, _ := args["command"].(string); strings.TrimSpace(cmd) != "" {
-		return findRetiredScratchInSource(cmd)
-	}
-	if lines, err := pipelineLinesFromArg(args["pipeline"]); err == nil {
-		for _, line := range lines {
-			if found, ok := findRetiredScratchInSource(line); ok {
-				return found, true
-			}
-		}
-	}
-	return RetiredScratchOperand{}, false
+	return findRetiredScratchInSource(stringArg(args, "command"))
 }
 
 func findRetiredScratchInSource(source string) (RetiredScratchOperand, bool) {

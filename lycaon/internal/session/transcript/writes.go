@@ -77,17 +77,19 @@ func (m *Service) append(ctx context.Context, sessionID string, msgs []api.Messa
 }
 
 func (m *Service) Update(ctx context.Context, sessionID, messageID string, msg api.Message) error {
-	return m.updateWithGuard(ctx, sessionID, messageID, msg, nil)
+	return m.update(ctx, sessionID, messageID, msg, nil)
 }
 
-// PromoteIfCurrent promotes a message to the transcript only if the durable
-// worker parent generation and progress document version still match guard
-// inside the same immediate SQLite write transaction.
-func (m *Service) PromoteIfCurrent(ctx context.Context, sessionID, messageID string, msg api.Message, guard store.PromotionVersionGuard) error {
-	return m.updateWithGuard(ctx, sessionID, messageID, msg, &guard)
+// StoreAnswer publishes the answer that ends the running turn. A guard that no
+// longer holds leaves the message and the turn as they were.
+func (m *Service) StoreAnswer(ctx context.Context, sessionID, messageID string, msg api.Message, guard *store.PromotionVersionGuard) error {
+	return m.update(ctx, sessionID, messageID, msg, &answer{guard: guard})
 }
 
-func (m *Service) updateWithGuard(ctx context.Context, sessionID, messageID string, msg api.Message, guard *store.PromotionVersionGuard) error {
+// answer makes an update the one that ends the running turn.
+type answer struct{ guard *store.PromotionVersionGuard }
+
+func (m *Service) update(ctx context.Context, sessionID, messageID string, msg api.Message, ends *answer) error {
 	if m == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.turnStore == nil || m.people == nil) {
 		return fmt.Errorf("session store not configured")
 	}
@@ -115,12 +117,8 @@ func (m *Service) updateWithGuard(ctx context.Context, sessionID, messageID stri
 		merged = m.Streams.StampMessage(sessionID, merged)
 	}
 	var stored api.Message
-	if guard != nil {
-		if promoter, ok := m.transcriptStore.(store.GuardedMessagePromoter); ok {
-			stored, err = promoter.PromoteMessageIfCurrent(ctx, sessionID, messageID, merged, *guard)
-		} else {
-			stored, err = m.transcriptStore.UpdateMessage(ctx, sessionID, messageID, merged)
-		}
+	if ends != nil {
+		stored, err = m.transcriptStore.StoreAnswer(ctx, sessionID, messageID, merged, ends.guard)
 	} else {
 		stored, err = m.transcriptStore.UpdateMessage(ctx, sessionID, messageID, merged)
 	}

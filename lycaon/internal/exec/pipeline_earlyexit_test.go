@@ -4,8 +4,6 @@ package exec
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -58,28 +56,6 @@ func TestRunPipelineFinalStageFailureStillFails(t *testing.T) {
 	}
 	if res.Stages[0].Failed || !res.Stages[1].Failed {
 		t.Fatalf("failed verdicts = %v, %v; want only the final stage", res.Stages[0].Failed, res.Stages[1].Failed)
-	}
-}
-
-// stdout_to and stderr_to naming the same file share one descriptor: both
-// streams land in the file instead of overwriting each other from offset 0.
-func TestRunPipelineRedirectSamePathKeepsBothStreams(t *testing.T) {
-	dir := t.TempDir()
-	out := filepath.Join(dir, "both.log")
-	res, err := RunPipeline(context.Background(), []Stage{
-		{Name: "python3", Args: []string{"-c", "import sys; sys.stdout.write('OUTLINE\\n'); sys.stdout.flush(); sys.stderr.write('ERRLINE\\n')"}},
-	}, ExecOpts{Launch: HostLaunch("exec test"),
-		Dir: dir, Timeout: 10 * time.Second, MaxOutputBytes: 4096,
-		Redirect: &RedirectSpec{Stdout: testOutputTarget(out, false), Stderr: testOutputTarget(out, false)},
-	})
-	testutil.FailErr(t, "RunPipeline same-path redirect", err)
-	if res.ExitCode != 0 {
-		t.Fatalf("exit = %d", res.ExitCode)
-	}
-	body, rerr := os.ReadFile(out)
-	testutil.FailErr(t, "ReadFile both.log", rerr)
-	if !strings.Contains(string(body), "OUTLINE") || !strings.Contains(string(body), "ERRLINE") {
-		t.Fatalf("file = %q, want both streams", body)
 	}
 }
 

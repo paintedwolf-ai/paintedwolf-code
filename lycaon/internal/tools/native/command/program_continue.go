@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"io"
+	"reflect"
+	"slices"
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
@@ -48,6 +50,7 @@ func (r *ProgramRuntime) continueProgram(ctx context.Context, e *programEvaluati
 			out.CommandProgram = &projection.Program
 		}
 	}
+	storeLateEdits(context.WithoutCancel(ctx), r.Effects, run)
 	e.observeRunningConfinement(handle)
 	if out := e.callTC.Effects.Out; out != nil {
 		if stamped.Observation.Applied {
@@ -100,10 +103,9 @@ func (r *ProgramRuntime) startProgramJob(ctx context.Context, e *programEvaluati
 				}
 				<-ending.done
 				r.recordDetachedSettlement(context.WithoutCancel(ctx), run, ending)
+				endReturned := delivery != nil && !<-delivery
 				settled := ending.jobResult(run)
-				if delivery != nil {
-					settled.EndReturned = !<-delivery
-				}
+				settled.EndReturned = endReturned
 				return settled, errors.Join(ending.err, attachErr)
 			},
 		})
@@ -211,6 +213,9 @@ func (e *programEnding) jobResult(run *programRun) bgprocess.ProgramJobResult {
 	if e.settlement.releaseFeedback != nil {
 		settled.ReleaseNotices = e.releaseNotices
 	}
+	settled.Feedback = slices.DeleteFunc(slices.Clone(e.feedback.Feedback), func(raised api.ToolFeedback) bool {
+		return slices.ContainsFunc(e.told, func(told api.ToolFeedback) bool { return reflect.DeepEqual(told, raised) })
+	})
 	settled.ProgramStop.Code, settled.ProgramStop.Unstarted = outcome.StopCode, e.settlement.unstarted
 	if refusal := outcome.Refusal; refusal != nil {
 		settled.ProgramStop.Code, settled.ProgramStop.Feedback = refusal.Code, refusal.Feedback

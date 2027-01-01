@@ -1,7 +1,6 @@
 package gotreesitter
 
 import (
-	"bytes"
 	"fmt"
 	"strings"
 	"time"
@@ -976,6 +975,10 @@ func (p *Parser) pushOrExtendErrorNode(s *glrStack, state StateID, tok Token, no
 	}
 	pushState := p.schemeErrorRecoveryState(state)
 	errNode.parseState = pushState
+	// As in C, an error that leaves the state as it is is no child that a
+	// production counts. Counted, it alone was reduced to that state again
+	// without end.
+	errNode.setExtra(pushState == s.top().state)
 	p.pushStackNode(s, pushState, errNode, entryScratch, gssScratch)
 	if nodeCount != nil {
 		*nodeCount = *nodeCount + 1
@@ -1351,7 +1354,7 @@ func (p *Parser) tryResyncErrorRecoveryMode(source []byte, s *glrStack, tok Toke
 		}
 		poppedNodes = append(poppedNodes, node)
 	}
-	if !languageScoped && opportunisticRetryOnly && opportunisticRetryAllowed && p.tryReplayTopLevelRecovery(source, s, tok, recoverState, poppedNodes, entryScratch, gssScratch) {
+	if !languageScoped && opportunisticRetryOnly && opportunisticRetryAllowed && p.tryReplayTopLevelRecovery(s, tok, recoverState, poppedNodes, entryScratch, gssScratch) {
 		if p.glrTrace {
 			fmt.Printf("      -> LEGAL-REPLAY-RESYNC tok=%d recover_state=%d popped=%d depth=%d\n",
 				tok.Symbol, recoverState, len(poppedNodes), s.depth())
@@ -1470,6 +1473,7 @@ func (p *Parser) tryResyncErrorRecoveryMode(source []byte, s *glrStack, tok Toke
 	// map; eager link wiring here would link this ERROR under itself.
 	errNode := p.newRecoveryParentNodeInArena(arena, errorSymbol, true, errChildren, 0)
 	errNode.setHasError(true)
+	errNode.setExtra(true)
 	nodeBumpEquivVersionBeforePublication(errNode)
 	if perfCountersEnabled {
 		perfRecordErrorNode()
@@ -1734,7 +1738,7 @@ func (p *Parser) sameAliasTokenShape(a, b Symbol) bool {
 	return am.Visible && bm.Visible && am.Named == bm.Named && uint32(ai) < p.language.TokenCount && uint32(bi) < p.language.TokenCount
 }
 
-func (p *Parser) tryReplayTopLevelRecovery(source []byte, s *glrStack, tok Token, recoverState StateID, poppedNodes []*Node, entryScratch *glrEntryScratch, gssScratch *gssScratch) bool {
+func (p *Parser) tryReplayTopLevelRecovery(s *glrStack, tok Token, recoverState StateID, poppedNodes []*Node, entryScratch *glrEntryScratch, gssScratch *gssScratch) bool {
 	if p == nil || s == nil || p.language == nil || len(poppedNodes) == 0 {
 		return false
 	}
@@ -1743,7 +1747,7 @@ func (p *Parser) tryReplayTopLevelRecovery(source []byte, s *glrStack, tok Token
 			return false
 		}
 	}
-	split, targets, ok := p.findTopLevelReplaySplit(source, recoverState, poppedNodes, tok.Symbol)
+	kept, split, targets, ok := p.findTopLevelReplaySplit(recoverState, poppedNodes, tok.Symbol)
 	if !ok {
 		return false
 	}
@@ -1752,121 +1756,101 @@ func (p *Parser) tryReplayTopLevelRecovery(source []byte, s *glrStack, tok Token
 	if !s.truncate(depth - len(poppedNodes)) {
 		return false
 	}
-	for i := 0; i < split; i++ {
-		n := poppedNodes[i]
-		n.setExtra(true)
+	for i, n := range poppedNodes {
 		n.preGotoState = state
-		n.parseState = state
-		nodeBumpEquivVersion(n)
-		p.pushStackNode(s, state, n, entryScratch, gssScratch)
-	}
-	for i, n := range poppedNodes[split:] {
-		next := targets[i]
-		n.preGotoState = state
-		n.parseState = next
-		nodeBumpEquivVersionMetadata(n)
-		state = next
+		n.parseState = targets[i]
+		if i >= kept && i < split {
+			n.setExtra(true)
+			nodeBumpEquivVersion(n)
+		} else {
+			nodeBumpEquivVersionMetadata(n)
+		}
+		state = targets[i]
 		p.pushStackNode(s, state, n, entryScratch, gssScratch)
 	}
 	return true
 }
 
-func (p *Parser) findTopLevelReplaySplit(source []byte, recoverState StateID, poppedNodes []*Node, lookahead Symbol) (int, []StateID, bool) {
-	// The fully degenerate split (split == len(poppedNodes), i.e. a
-	// zero-length suffix) leaves EVERY popped node unchased: none of them
-	// are validated by walking the automaton, they are simply re-attached
-	// as unvalidated "extra" top-level siblings (see tryReplayTopLevelRecovery).
-	// That trivially succeeds whenever the lookahead can merely START a new
-	// top-level construct (already checked by the caller), regardless of
-	// whether the popped fragments ever combined into anything grammatically
-	// complete — which silently discards a real parse failure (e.g. a class
-	// body missing its terminating ';') instead of wrapping it in an ERROR.
-	//
-	// Every OTHER split (< len(poppedNodes)) requires its suffix to walk a
-	// real GOTO/SHIFT chain through the automaton and land in a state that
-	// accepts the lookahead — that is itself a meaningful validity check, so
-	// it stays unrestricted; it is what correctly rescues legitimate GLR
-	// ambiguity-resolution dead ends (e.g. constructor-name-vs-declaration
-	// forks that transiently merge into a state that can't see the next
-	// token, such as `extern std::string foo();`) without ever touching an
-	// ERROR node.
-	//
-	// We only gate the fully degenerate case, and only on AFFIRMATIVE
-	// evidence of truncation: the popped span's source text contains a
-	// brace ('{' or '}'). This closes the brace-carrying subclass of
-	// truncation only — a class/struct/function body that closed cleanly
-	// but whose enclosing declaration never reached a legal end (e.g. a
-	// missing ';' after `class C { ... }`). It is NOT a general truncation
-	// detector: brace-free top-level truncations (a bodyless
-	// `class C : public D` missing its ';', a truncated `using X = int`,
-	// an un-terminated template forward declaration, etc.) carry no brace
-	// in the popped span, so the degenerate split is still accepted and
-	// those cases still false-clean — identical, not worse than, base
-	// behavior before this change; not fixed by it either. Empirically
-	// (LLVM + tree-sitter-cpp corpus walk), legitimate GLR-rescue popped
-	// spans (e.g. a constructor-name-vs-declaration fork that transiently
-	// dead-ends, `extern std::string foo();`) are brace-free, so this
-	// narrower check leaves that rescue path intact.
-	//
-	// The scan is a raw byte search, not token-aware: a '{'/'}' inside a
-	// string or comment literal within the popped span would also count as
-	// "evidence" and could in principle cause an over-eager rejection of a
-	// degenerate split that was otherwise legal. In practice this has not
-	// been observed to cause a false rejection on valid code (~20 adversarial
-	// brace-in-string/comment probes against the corpus produced zero
-	// flips): whenever the popped span is genuinely valid, a smaller,
-	// non-degenerate split with a real GOTO/SHIFT-validated suffix chain
-	// almost always exists and is tried first (the loop below tries
-	// split=0..len(poppedNodes) in order), so the degenerate case is only
-	// ever reached — and only ever needs gating — when it is the sole
-	// candidate. A pathological grammar/input combination where the ONLY
-	// viable split is the degenerate one AND the popped span's only brace
-	// is inside a string/comment remains a theoretical false-rejection
-	// gap; it has not been demonstrated in practice.
-	degenerate := len(poppedNodes)
-	rejectDegenerate := poppedSpanHasBraceEvidence(source, poppedNodes)
-	for split := 0; split <= len(poppedNodes); split++ {
-		if split == degenerate && rejectDegenerate {
+// findTopLevelReplaySplit finds where the popped nodes, put down at the top
+// level, lead to a state that takes the lookahead. The nodes from kept to split
+// become extras without such a check. They are only what the preprocessor would
+// take away: everything else would be a fault that the tree no longer shows.
+func (p *Parser) findTopLevelReplaySplit(recoverState StateID, poppedNodes []*Node, lookahead Symbol) (kept, split int, targets []StateID, ok bool) {
+	state := recoverState
+	for _, n := range poppedNodes {
+		next := p.lookupGoto(state, n.symbol)
+		if next == 0 || p.lookupActionIndex(next, 0) == 0 {
+			break
+		}
+		targets = append(targets, next)
+		state = next
+		kept++
+	}
+	for split = kept; split <= len(poppedNodes); split++ {
+		if !p.isMacroUse(poppedNodes[kept:split]) {
 			continue
 		}
-		state := recoverState
-		targets := make([]StateID, 0, len(poppedNodes)-split)
-		ok := true
-		for i := split; i < len(poppedNodes); i++ {
-			next, replayOK := p.replayTopLevelNodeTarget(state, poppedNodes[i])
-			if !replayOK {
-				ok = false
+		targets = targets[:kept]
+		for range poppedNodes[kept:split] {
+			targets = append(targets, state)
+		}
+		next, replayOK := state, true
+		for _, n := range poppedNodes[split:] {
+			if next, replayOK = p.replayTopLevelNodeTarget(next, n); !replayOK {
 				break
 			}
 			targets = append(targets, next)
-			state = next
 		}
-		if ok && p.lookupActionIndex(state, lookahead) != 0 {
-			return split, targets, true
+		if replayOK && p.lookupActionIndex(next, lookahead) != 0 {
+			return kept, split, targets, true
 		}
 	}
-	return 0, nil, false
+	return 0, 0, nil, false
 }
 
-// poppedSpanHasBraceEvidence reports whether any popped node's source span
-// contains a '{' or '}' byte. See findTopLevelReplaySplit for why this is
-// used as affirmative evidence that a degenerate (fully unvalidated) replay
-// would silently swallow a genuine truncation rather than rescue a spurious
-// GLR dead end.
-func poppedSpanHasBraceEvidence(source []byte, poppedNodes []*Node) bool {
-	for _, n := range poppedNodes {
-		if n == nil {
-			continue
+// isMacroUse reports whether nodes hold nothing but extras and at most one use
+// of a macro: a name, or a name with its arguments. Only a grammar that reads
+// macro definitions has them.
+func (p *Parser) isMacroUse(nodes []*Node) bool {
+	var leaves []*Node
+	var collect func(n *Node)
+	collect = func(n *Node) {
+		if len(n.children) == 0 {
+			leaves = append(leaves, n)
 		}
-		s, e := n.startByte, n.endByte
-		if e > uint32(len(source)) || s >= e {
-			continue
-		}
-		if bytes.IndexByte(source[s:e], '{') >= 0 || bytes.IndexByte(source[s:e], '}') >= 0 {
-			return true
+		for _, child := range n.children {
+			collect(child)
 		}
 	}
-	return false
+	for _, n := range nodes {
+		if !n.isExtra() {
+			collect(n)
+		}
+	}
+	if len(leaves) == 0 {
+		return true
+	}
+	if _, macros := symbolByName(p.language, "preproc_function_def"); !macros {
+		return false
+	}
+	switch leaves[0].Type(p.language) {
+	case "identifier", "type_identifier":
+	default:
+		return false
+	}
+	depth := 0
+	for i, leaf := range leaves[1:] {
+		switch leaf.Type(p.language) {
+		case "(":
+			depth++
+		case ")":
+			depth--
+		}
+		if last := i == len(leaves)-2; (depth == 0) != last {
+			return false
+		}
+	}
+	return true
 }
 
 func (p *Parser) replayTopLevelNodeTarget(state StateID, n *Node) (StateID, bool) {
@@ -2722,6 +2706,7 @@ func (p *Parser) applyReduceActionDispatch(source []byte, s *glrStack, act Parse
 			} else {
 				p.applyReduceActionFromGSS(source, s, act, tok, anyReduced, nodeCount, arena, entryScratch, gssScratch, tmpEntries, tmp, deferParentLinks, trackChildErrors != nil && *trackChildErrors)
 			}
+			p.settleVersionScore(s)
 			return
 		}
 		if s.cacheEntries {
@@ -2739,6 +2724,7 @@ func (p *Parser) applyReduceActionDispatch(source []byte, s *glrStack, act Parse
 	} else {
 		p.applyReduceAction(source, s, act, tok, anyReduced, nodeCount, arena, entryScratch, gssScratch, entries, deferParentLinks, trackChildErrors != nil && *trackChildErrors)
 	}
+	p.settleVersionScore(s)
 	if borrowed && tmpEntries != nil {
 		*tmpEntries = entries[:0]
 	}
@@ -3062,6 +3048,15 @@ func rawShapeForStackWalkEntry(arena *nodeArena, item rawStackWalkEntry) (*rawSh
 	return shape, ref, ok
 }
 
+// rawStackWalkChildCount counts the children that rawStackWalkChildAt gives. A
+// finished node has dropped its hidden children, so its own count is too low.
+func rawStackWalkChildCount(arena *nodeArena, item rawStackWalkEntry) int {
+	if shape, _, ok := rawShapeForStackWalkEntry(arena, item); ok {
+		return len(arena.rawShapeChildren(shape))
+	}
+	return stackEntryNodeChildCount(item.entry)
+}
+
 func rawStackWalkChildAt(arena *nodeArena, item rawStackWalkEntry, i int) (rawStackWalkEntry, bool) {
 	if shape, parentRef, ok := rawShapeForStackWalkEntry(arena, item); ok {
 		children := arena.rawShapeChildren(shape)
@@ -3108,7 +3103,7 @@ func (p *Parser) rawStackEntryErrorCost(arena *nodeArena, entry stackEntry) uint
 		if !stackEntryHasNode(item.entry) {
 			continue
 		}
-		childCount := stackEntryNodeChildCount(item.entry)
+		childCount := rawStackWalkChildCount(arena, item)
 		if stackEntryNodeIsMissing(item.entry) && childCount == 0 {
 			cost += cErrCostPerMissingTree + cErrCostPerRecovery
 			continue
@@ -3167,7 +3162,7 @@ func (p *Parser) rawStackWalkVisibleChildCount(arena *nodeArena, root rawStackWa
 			count++
 			continue
 		}
-		for i := stackEntryNodeChildCount(item.entry) - 1; i >= 0; i-- {
+		for i := rawStackWalkChildCount(arena, item) - 1; i >= 0; i-- {
 			child, ok := rawStackWalkChildAt(arena, item, i)
 			if ok {
 				pending = append(pending, child)
@@ -4599,6 +4594,7 @@ func (p *Parser) applyReduceActionForked(source []byte, s *glrStack, act ParseAc
 		}
 		applyForkToStack(&clone, forks[i])
 		clone.score = base.score + int(act.DynamicPrecedence)
+		p.settleVersionScore(&clone)
 		if workCountInstrumentationEnabled {
 			workCountTopologyCommitVersion(&clone) // work-count-assembly: topology packed-clone commit seam
 		}
@@ -6229,6 +6225,12 @@ func symbolMarked(table []bool, sym Symbol) bool {
 	return idx < len(table) && table[idx]
 }
 
+// nodeStructuralForHiddenFlattening keeps a missing token that is hidden, so that
+// dropMissingSeparators can decide about it beside its siblings.
+func nodeStructuralForHiddenFlattening(n *Node, symbolMeta []SymbolMetadata, preservedHidden []bool) bool {
+	return n.isMissing() || symbolStructuralForHiddenFlattening(n.symbol, symbolMeta, preservedHidden)
+}
+
 func symbolStructuralForHiddenFlattening(sym Symbol, symbolMeta []SymbolMetadata, preservedHidden []bool) bool {
 	if symbolMarked(preservedHidden, sym) {
 		return true
@@ -6330,6 +6332,43 @@ type reduceBuildScratch struct {
 	repeatEpoch       uint32
 	transientParents  *transientParentScratch
 	transientChildren *transientChildScratch
+}
+
+// dropMissingSeparators takes out missing hidden tokens beside other children:
+// a separator that the grammar asks for and the language does not, such as the
+// semicolon before a closing brace. Alone, the token is all its parent has, a
+// name that is not there, and dropping it would hide the fault and its cost.
+func (s *reduceBuildScratch) dropMissingSeparators(symbolMeta []SymbolMetadata) {
+	dropped := func(n *Node) bool {
+		return n.isMissing() && !symbolVisibleForPending(n.symbol, symbolMeta)
+	}
+	kept := 0
+	for _, n := range s.nodes {
+		if !dropped(n) {
+			kept++
+		}
+	}
+	if kept == 0 || kept == len(s.nodes) {
+		return
+	}
+	out := 0
+	for i, n := range s.nodes {
+		if dropped(n) {
+			continue
+		}
+		s.nodes[out] = n
+		if s.trackFields {
+			s.fieldIDs[out] = s.fieldIDs[i]
+			s.fieldSources[out] = s.fieldSources[i]
+		}
+		out++
+	}
+	clear(s.nodes[out:])
+	s.nodes = s.nodes[:out]
+	if s.trackFields {
+		s.fieldIDs = s.fieldIDs[:out]
+		s.fieldSources = s.fieldSources[:out]
+	}
 }
 
 func (s *reduceBuildScratch) reset() {
@@ -6439,7 +6478,7 @@ func appendFlattenedHiddenChildrenToScratch(scratch *reduceBuildScratch, n *Node
 	if scratch == nil || n == nil {
 		return
 	}
-	if symbolStructuralForHiddenFlattening(n.symbol, symbolMeta, preservedHidden) {
+	if nodeStructuralForHiddenFlattening(n, symbolMeta, preservedHidden) {
 		scratch.appendNode(n)
 		return
 	}
@@ -6458,7 +6497,7 @@ func appendFlattenedHiddenChildrenWithFieldScratch(scratch *reduceBuildScratch, 
 	if scratch == nil || n == nil {
 		return
 	}
-	if symbolStructuralForHiddenFlattening(n.symbol, symbolMeta, preservedHidden) {
+	if nodeStructuralForHiddenFlattening(n, symbolMeta, preservedHidden) {
 		scratch.appendNode(n)
 		return
 	}
@@ -6688,6 +6727,7 @@ func (p *Parser) buildReduceChildrenWithPath(entries []stackEntry, start, end, c
 
 	scratch := p.newReduceBuildScratch(rawFieldIDs)
 	p.appendReduceChildrenToScratch(scratch, entries, start, end, aliasSeq, rawFieldIDs, rawInherited, parentVisible, symbolMeta, arena)
+	scratch.dropMissingSeparators(symbolMeta)
 	if scratch.trackFields {
 		p.suppressReducedChildFields(scratch.nodes, scratch.fieldIDs, scratch.fieldSources)
 		if parentVisible {
@@ -6735,10 +6775,7 @@ func (p *Parser) buildReduceChildrenNoAliasNoFieldsPlanned(entries []stackEntry,
 		if n == nil {
 			continue
 		}
-		visible := true
-		if idx := int(n.symbol); idx < len(symbolMeta) {
-			visible = symbolMeta[n.symbol].Visible
-		}
+		visible := symbolVisibleForPending(n.symbol, symbolMeta)
 		if visible {
 			visibleCount++
 			continue
@@ -6789,10 +6826,7 @@ func (p *Parser) buildReduceChildrenNoAliasNoFieldsPlanned(entries []stackEntry,
 		if n == nil {
 			continue
 		}
-		visible := true
-		if idx := int(n.symbol); idx < len(symbolMeta) {
-			visible = symbolMeta[n.symbol].Visible
-		}
+		visible := n.isMissing() || symbolVisibleForPending(n.symbol, symbolMeta)
 		if visible {
 			if havePendingPadding && flattenedHiddenSiblingPaddingTarget(n, pendingPaddingSource, symbolMeta) && pendingPaddingStart < n.startByte {
 				n = cloneNodeInArena(arena, n)
@@ -6819,6 +6853,7 @@ func (p *Parser) buildReduceChildrenNoAliasNoFieldsPlanned(entries []stackEntry,
 	if perfCountersEnabled {
 		perfRecordReduceScratchNoAlias(len(scratch.nodes))
 	}
+	scratch.dropMissingSeparators(symbolMeta)
 	arena.recordReduceChildSliceScratchNoAlias(len(scratch.nodes))
 	children := p.materializeNoFieldReduceChildrenFromScratch(scratch, arena)
 	path := reduceChildPathNone
@@ -6874,7 +6909,7 @@ func (p *Parser) appendReduceChildrenToScratch(scratch *reduceBuildScratch, entr
 			}
 			structuralChildIndex++
 		}
-		visible := symbolVisibleForPending(item.node.symbol, symbolMeta)
+		visible := item.node.isMissing() || symbolVisibleForPending(item.node.symbol, symbolMeta)
 		spanStart, spanEnd := p.appendReduceChildItemToScratch(scratch, item, visible, parentVisible, symbolMeta, havePendingPadding, pendingPaddingStart, pendingPaddingPoint, pendingPaddingSource, arena)
 		if !visible {
 			pendingPaddingStart, pendingPaddingPoint, havePendingPadding = flattenedHiddenEntryPadding(item.node, scratch.nodes, spanStart, spanEnd)
@@ -7064,7 +7099,7 @@ func countFlattenedHiddenChildren(n *Node, symbolMeta []SymbolMetadata, preserve
 	if n == nil {
 		return 0
 	}
-	if symbolStructuralForHiddenFlattening(n.symbol, symbolMeta, preservedHidden) {
+	if nodeStructuralForHiddenFlattening(n, symbolMeta, preservedHidden) {
 		return 1
 	}
 	count := 0
@@ -7136,7 +7171,7 @@ func appendFlattenedHiddenChildrenWithFieldsScratch(scratch *hiddenFieldRepeatSc
 	if n == nil {
 		return out
 	}
-	if symbolStructuralForHiddenFlattening(n.symbol, symbolMeta, preservedHidden) {
+	if nodeStructuralForHiddenFlattening(n, symbolMeta, preservedHidden) {
 		dst[out] = n
 		return out + 1
 	}

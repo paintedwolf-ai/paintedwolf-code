@@ -2,6 +2,8 @@ package secretmatch
 
 import (
 	"context"
+	"regexp"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -131,7 +133,7 @@ func ScreenedWithin(text string, managed []Remembered) bool {
 			continue
 		}
 		for _, n := range harvestNeedles(value.Secret, MinNeedleRunes(true)) {
-			if strings.Contains(text, n.text) {
+			if n.standsIn(text) {
 				return true
 			}
 		}
@@ -146,36 +148,51 @@ type needle struct {
 	plain string
 	// whole marks a spelling of the entire value, which its reference may replace.
 	whole bool
+	// line marks a spelling of one line, which counts only where it stands alone.
+	line bool
+}
+
+// standsIn reports a place in text where the needle counts.
+func (n needle) standsIn(text string) bool {
+	for from := 0; ; {
+		at := strings.Index(text[from:], n.text)
+		if at < 0 {
+			return false
+		}
+		from += at + len(n.text)
+		if !n.line || StandsAlone(text, from-len(n.text), from) {
+			return true
+		}
+	}
 }
 
 // harvestNeedles spells the value, and each eligible line of a multi-line
-// value, in every form a serializer could give it. Base64 of a text around the
-// value shows only a part of its own, which the reference cannot replace.
+// value, in every form a serializer could give it. Base64 of a text around
+// either shows only a part of its own, which the reference cannot replace.
 func harvestNeedles(secret string, floor int) []needle {
 	seen := map[string]struct{}{}
 	var needles []needle
-	add := func(text, plain string, whole bool) {
+	add := func(text, plain string, whole, line bool) {
 		if _, dup := seen[text]; dup {
 			return
 		}
 		seen[text] = struct{}{}
-		needles = append(needles, needle{text: text, plain: plain, whole: whole})
+		needles = append(needles, needle{text: text, plain: plain, whole: whole, line: line})
 	}
 	for i, plain := range needleSources(secret, floor) {
 		for _, text := range append([]string{plain}, EncodedForms(plain)...) {
-			add(text, plain, i == 0)
+			add(text, plain, i == 0, i > 0)
 		}
-		if i == 0 {
-			for _, text := range base64Parts(plain) {
-				add(text, plain, false)
-			}
+		for _, text := range base64Parts(plain) {
+			add(text, plain, false, false)
 		}
 	}
 	return needles
 }
 
-// ManagedLines lists the lines of a managed value of several lines that the
-// screens hide on their own; none for a value of one line.
+// ManagedLines lists the lines of a managed value of several lines that every
+// screen hides on their own, where they stand alone; none for a value of one
+// line.
 func ManagedLines(secret string) []string {
 	sources := needleSources(secret, MinNeedleRunes(true))
 	if len(sources) < 2 {
@@ -184,8 +201,15 @@ func ManagedLines(secret string) []string {
 	return sources[1:]
 }
 
+// minLineRunes is the shortest line that tells a value from ordinary text, such
+// as the "data:" or "true" of a configuration.
+const minLineRunes = 8
+
+// keyHeading is a line that says what a PEM block holds, and is the same in all.
+var keyHeading = regexp.MustCompile(`^-----(?:BEGIN|END) [^\r\n]*-----$`)
+
 // needleSources is the value, then each line of a multi-line value that is
-// long enough to spell on its own; none when the value is too short.
+// hidden on its own; none when the value is too short.
 func needleSources(secret string, floor int) []string {
 	if utf8.RuneCountInString(secret) < floor {
 		return nil
@@ -195,7 +219,8 @@ func needleSources(secret string, floor int) []string {
 		return sources
 	}
 	for _, line := range strings.FieldsFunc(secret, func(r rune) bool { return r == '\n' || r == '\r' }) {
-		if line = strings.TrimSpace(line); utf8.RuneCountInString(line) >= floor {
+		line = strings.TrimSpace(line)
+		if utf8.RuneCountInString(line) >= max(floor, minLineRunes) && !keyHeading.MatchString(line) {
 			sources = append(sources, line)
 		}
 	}
@@ -206,11 +231,8 @@ func needleSources(secret string, floor int) []string {
 // spelling plus its bytes, without running a serializer.
 func needleBound(secret string, floor int, perNeedle int64) int64 {
 	var bound int64
-	for i, plain := range needleSources(secret, floor) {
-		forms := int64(maxEncodedForms + 1)
-		if i == 0 {
-			forms += maxBase64Parts
-		}
+	for _, plain := range needleSources(secret, floor) {
+		const forms = maxEncodedForms + 1 + maxBase64Parts
 		bound += forms * (perNeedle + int64(len(plain))*maxEncodedExpansion + base64Padding)
 	}
 	return bound
@@ -270,6 +292,43 @@ func (m *Matcher) needleMatches(s string, n needle, v HarvestedValue) []Match {
 // wordBounded reports whether a match belongs to a larger token.
 func wordBounded(s string, start, end int) bool {
 	return isWordByteBefore(s, start) || isWordByteAt(s, end)
+}
+
+// StandsAlone reports that text[start:end] is not part of a longer word. An
+// escape before it, such as the \n of a JSON string, is no part of a word.
+func StandsAlone(text string, start, end int) bool {
+	if start == end {
+		return false
+	}
+	if isWordByteAt(text, end) && isWordByte(text[end-1]) {
+		return false
+	}
+	return !isWordByteBefore(text, start) || !isWordByte(text[start]) || endsInEscape(text[:start])
+}
+
+// EscapeContext is how many bytes before a text StandsAlone looks at.
+const EscapeContext = len(`\u000a`)
+
+// endsInEscape reports that text ends with an escape for a character that
+// separates words.
+func endsInEscape(text string) bool {
+	if n := len(text); n >= 2 && text[n-2] == '\\' && strings.IndexByte("abfnrtv0", text[n-1]) >= 0 {
+		return true
+	}
+	for _, escape := range []struct {
+		mark   string
+		digits int
+	}{{`\u`, 4}, {"%", 2}} {
+		at := len(text) - len(escape.mark) - escape.digits
+		if at < 0 || !strings.HasPrefix(text[at:], escape.mark) {
+			continue
+		}
+		code, err := strconv.ParseUint(text[at+len(escape.mark):], 16, 32)
+		if err == nil && code < utf8.RuneSelf && !isWordByte(byte(code)) {
+			return true
+		}
+	}
+	return false
 }
 
 func isWordByteBefore(s string, at int) bool {

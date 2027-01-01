@@ -91,40 +91,6 @@ func TestPortableVocabulary(t *testing.T) {
 	}
 }
 
-func TestCommandFormOfFollowsCatalog(t *testing.T) {
-	for _, tc := range []struct {
-		operation string
-		want      string
-	}{
-		{"git_commit", "git commit"},
-		{"write", ""},
-		{"grep", ""},
-		{"extract_archive", ""},
-		{"command", ""},
-		{"absent_tool", ""},
-		{"", ""},
-	} {
-		if got := CommandFormOf(tc.operation); got != tc.want {
-			t.Errorf("CommandFormOf(%q) = %q, want %q", tc.operation, got, tc.want)
-		}
-	}
-}
-
-func TestFactsFromDataDerivesCommandForm(t *testing.T) {
-	got := FactsFromData(map[string]any{"native_operation": "git_commit"})
-	if got["paintedwolf.command_form"] != "git commit" {
-		t.Fatalf("command leg lost its catalog spelling: %#v", got["paintedwolf.command_form"])
-	}
-	multi := FactsFromData(map[string]any{"native_operation": "write"})
-	if _, present := multi["paintedwolf.command_form"]; present {
-		t.Fatal("multi-form operation invented a canonical command spelling")
-	}
-	plain := FactsFromData(map[string]any{"path": "src"})
-	if _, present := plain["paintedwolf.command_form"]; present {
-		t.Fatal("tool leg invented a command form")
-	}
-}
-
 func TestMissingCapabilityFactsCoverNewestCapabilityFields(t *testing.T) {
 	// capability_request.host_resources and capability_request.direct_ip are
 	// the newest catalog capability fields. Their missing_capability_* facts

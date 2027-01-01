@@ -158,6 +158,7 @@ func OpenHandler(pool *browser.Pool, pages *pagesession.Registry, bg *bgprocess.
 				Width: width, Height: height, Wait: in.Wait, Routes: in.Routes,
 				CaptureScope: captureScope(tctx),
 				Loopback:     loopbackPolicy(tctx),
+				AdmitFile:    admitFile(tctx),
 			})
 			if err != nil {
 				return "", mapBrowserReject(err)
@@ -210,7 +211,7 @@ func reopenHeld(ctx context.Context, pages *pagesession.Registry, tctx tools.Too
 	if err != nil || entry == nil || entry.Held == nil {
 		return nil, nil //nolint:nilerr // A page that stopped running is replaced by a fresh one.
 	}
-	entry.Held.SetLoopbackPolicy(loopbackPolicy(tctx))
+	limitToCall(entry.Held, tctx)
 	if err := entry.Held.Reload(ctx, width, height, in.Wait, in.Routes); err != nil {
 		return nil, mapBrowserReject(err)
 	}
@@ -248,9 +249,7 @@ func mapPageLifecycleReject(err error, id string, open []string) error {
 		code = policycode.PageNotRunning
 		reason = "not_running"
 	}
-	reject := &toolrejection.ToolReject{Code: code, Data: map[string]any{"id": id, "reason": reason}}
-	reject.SetOpenHandles(open)
-	return reject
+	return &toolrejection.ToolReject{Code: code, Data: toolrejection.WithOpenHandles(map[string]any{"id": id, "reason": reason}, open)}
 }
 
 // attachPageVisual makes a page result's raster or recording the tool's visual. A timeline

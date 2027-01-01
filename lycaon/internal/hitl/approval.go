@@ -3,6 +3,7 @@ package hitl
 import (
 	"context"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/pathrule"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gate"
@@ -140,6 +141,11 @@ type CapabilityGrantStore interface {
 // PathGrantReader lists active path grants visible to a chat session and project.
 type PathGrantReader interface {
 	PathGrants(session, project string) []pathgrant.Path
+}
+
+// PathRuleReader lists the path rules that hold for a program of an action.
+type PathRuleReader interface {
+	PathRules(ctx context.Context, scope ActionScope) []pathrule.Rule
 }
 
 // PortGrantReader lists active local-port grants visible to a chat session and project.

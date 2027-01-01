@@ -15,12 +15,19 @@ func settleParked(r *ProgramRuntime, ctx context.Context, run *programRun, endin
 	r.recordDetachedSettlement(ctx, run, ending)
 	content, err := ending.content()
 	if err == nil {
-		content = r.renderParkedResult(ctx, run, content, guidance.ToolResultFacts{})
+		content = r.renderParkedResult(ctx, run, content, raisedFacts(run), ending.feedback)
 	}
 	parked.Settle(ctx, content, ending.shownEnds(run), err)
 }
 
-func (r *ProgramRuntime) renderParkedResult(ctx context.Context, run *programRun, content string, extra guidance.ToolResultFacts) string {
+// raisedFacts reads what the program raised so far and no result told.
+func raisedFacts(run *programRun) guidance.ToolResultFacts {
+	var facts guidance.ToolResultFacts
+	run.tc.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) { facts = out.Facts })
+	return facts
+}
+
+func (r *ProgramRuntime) renderParkedResult(ctx context.Context, run *programRun, content string, facts, extra guidance.ToolResultFacts) string {
 	if r.PostTool == nil || r.Sessions == nil || run.tc.Effects.Out == nil {
 		return content
 	}
@@ -28,14 +35,10 @@ func (r *ProgramRuntime) renderParkedResult(ctx context.Context, run *programRun
 	if err != nil || sess == nil {
 		return content
 	}
-	var facts guidance.ToolResultFacts
-	run.tc.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) {
-		facts = out.Facts
-		if extra.Confine.Applied {
-			facts.Confine = facts.Confine.WithoutStageReports()
-		}
-		facts = facts.Merge(extra)
-	})
+	if extra.Confine.Applied {
+		facts.Confine = facts.Confine.WithoutStageReports()
+	}
+	facts = facts.Merge(extra)
 	return r.PostTool(ctx, sess, run.tool, run.envelope, content, 0, facts)
 }
 
@@ -49,7 +52,13 @@ func (r *ProgramRuntime) promoteParked(ctx context.Context, e *programEvaluation
 		default:
 		}
 		delivery := make(chan bool, 1)
-		published := func(won bool) { delivery <- won }
+		var told []api.ToolFeedback
+		published := func(won bool) {
+			if won {
+				ending.told = told
+			}
+			delivery <- won
+		}
 		handle, stamped, err := r.startProgramJob(ctx, e, ending, e.call.started, delivery)
 		if err != nil {
 			published(false)
@@ -63,8 +72,11 @@ func (r *ProgramRuntime) promoteParked(ctx context.Context, e *programEvaluation
 			published(false)
 			return tools.PromotedProgram{}, err
 		}
+		// One read serves the result and what the end leaves out, so nothing raised meanwhile is told twice.
+		raised := raisedFacts(e.run)
+		told = raised.Feedback
 		facts := tools.ApplyRefusalFacts(guidance.ToolResultFacts{}, stamped)
-		content := r.renderParkedResult(ctx, e.run, string(body), facts)
+		content := r.renderParkedResult(ctx, e.run, string(body), raised, facts)
 		return tools.PromotedProgram{Handle: handle, Result: content, Delivery: published}, nil
 	})
 	if err != nil && !errors.Is(err, tools.ErrWaitEnded) {

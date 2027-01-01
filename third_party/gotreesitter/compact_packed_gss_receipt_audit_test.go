@@ -21,7 +21,7 @@ type compactPackedGSSReceiptAuditFixture struct {
 
 func newCompactPackedGSSReceiptAuditFixture() *compactPackedGSSReceiptAuditFixture {
 	arena := newNodeArena(arenaClassFull)
-	language := &Language{CompactPackedGSSVersionOrderCertified: true}
+	language := &Language{}
 	transient := &transientParentScratch{}
 	parser := &Parser{
 		language: language,

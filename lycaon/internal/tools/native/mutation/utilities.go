@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/datetext"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // each runs op for every operand, reporting ordinary failures and continuing;
@@ -50,6 +51,9 @@ func runRm(inv *invocation) error {
 	recursive, force, directories := inv.flag("-r"), inv.flag("-f"), inv.flag("-d")
 	if len(inv.operands()) == 0 && !force {
 		return inv.usage(inv.name(), "at least one PATH")
+	}
+	if err := inv.reviewRuledOperands(api.SourceChangeOpDelete, inv.operands(), recursive, removed); err != nil {
+		return err
 	}
 	return inv.each(inv.operands(), func(operand string) (int, error) {
 		bound, err := inv.bind(operand, true)
@@ -121,6 +125,9 @@ func runMv(inv *invocation) error {
 		return err
 	}
 	noClobber := inv.flag("-n")
+	if err := inv.reviewRuledOperands(api.SourceChangeOpRename, sources, true, dest.into(noClobber)); err != nil {
+		return err
+	}
 	return inv.each(sources, func(operand string) (int, error) {
 		source, err := inv.bind(operand, true)
 		if err != nil {
@@ -153,6 +160,9 @@ func runCp(inv *invocation) error {
 		return err
 	}
 	defer operation.Close()
+	if err := inv.reviewRuledOperands(api.SourceChangeOpCreate, sources, recursive, dest.into(noClobber)); err != nil {
+		return err
+	}
 	return inv.each(sources, func(operand string) (int, error) {
 		source, err := inv.bindInput(operand)
 		if err != nil {

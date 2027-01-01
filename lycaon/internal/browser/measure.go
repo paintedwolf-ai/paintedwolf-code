@@ -37,6 +37,8 @@ type MeasureRequest struct {
 	Caption      string
 	CaptureScope captureprojection.Scope
 	Loopback     LoopbackPolicy
+	// AdmitFile decides about each file served from ProjectDir.
+	AdmitFile AdmitFile
 }
 
 // ElementRect is getBoundingClientRect in CSS pixels.
@@ -147,7 +149,7 @@ func (m *MeasurePool) Measure(ctx context.Context, req MeasureRequest) (MeasureR
 	held, err := OpenHeld(ctx, m.Pool, OpenOpts{
 		URL: req.URL, ProjectDir: req.ProjectDir, Path: req.Path,
 		Width: req.Width, Height: req.Height, Wait: req.Wait, CaptureScope: req.CaptureScope,
-		Loopback: req.Loopback,
+		Loopback: req.Loopback, AdmitFile: req.AdmitFile,
 	})
 	if err != nil {
 		return MeasureResult{}, err

@@ -57,30 +57,38 @@ func (p *Provider) listScopedScans(ctx context.Context, view PassReadSession, sc
 	return p.Passes.ListScopedScans(ctx, scope.ProjectID, scope.RootID, scope.RootIncarnation, scope.CanonicalPath, limit, hydrateFindings)
 }
 
-// unrecordedRoots reports how many of the named passes were recorded without
-// their roots: they are shown to everyone who works in the folder, and for
-// which project they were made is not known.
-func (p *Provider) unrecordedRoots(ctx context.Context, view PassReadSession, scope RootScope, passIDs ...string) ([]recordrelations.Incomplete, error) {
+// passGaps says which of the named passes are damaged or never recorded for
+// which project they ran. The latter are shown to everyone who works in the folder.
+func (p *Provider) passGaps(ctx context.Context, view PassReadSession, scope RootScope, passIDs ...string) ([]recordrelations.Incomplete, error) {
 	if p.Passes == nil {
 		return nil, nil
 	}
-	var unrooted []string
-	var err error
+	read := p.Passes.PassGaps
 	if view != nil {
-		unrooted, err = view.PassIDsWithoutRoots(ctx, scope.CanonicalPath)
-	} else {
-		unrooted, err = p.Passes.PassIDsWithoutRoots(ctx, scope.CanonicalPath)
+		read = view.PassGaps
 	}
-	if err != nil || len(unrooted) == 0 {
+	found, err := read(ctx, scope.ProjectID, scope.RootID, scope.RootIncarnation, scope.CanonicalPath)
+	if err != nil {
 		return nil, err
 	}
+	found = slices.DeleteFunc(found, func(pass scanbase.PassGap) bool { return !slices.Contains(passIDs, pass.PassID) })
+	gaps := unrecordedPassRoots(scope.RootID, unrecordedPasses(found))
+	for _, pass := range found {
+		if pass.Damaged {
+			gaps = append(gaps, unreadablePass(pass.PassID))
+		}
+	}
+	return gaps, nil
+}
+
+func unrecordedPasses(found []scanbase.PassGap) int64 {
 	var count int64
-	for _, id := range unrooted {
-		if slices.Contains(passIDs, id) {
+	for _, pass := range found {
+		if !pass.Damaged {
 			count++
 		}
 	}
-	return unrecordedPassRoots(scope.RootID, count), nil
+	return count
 }
 
 func unrecordedPassRoots(subject string, count int64) []recordrelations.Incomplete {
@@ -90,7 +98,17 @@ func unrecordedPassRoots(subject string, count int64) []recordrelations.Incomple
 	return []recordrelations.Incomplete{{Reason: recordrelations.ReasonUnrecordedHistory, Subject: subject, Count: count}}
 }
 
-func (p *Provider) unrecordedScanRoots(ctx context.Context, view PassReadSession, scope RootScope, scans []api.CodeScan) ([]recordrelations.Incomplete, error) {
+// appendNew adds the gaps that are not listed yet.
+func appendNew(listed, gaps []recordrelations.Incomplete) []recordrelations.Incomplete {
+	for _, gap := range gaps {
+		if !slices.Contains(listed, gap) {
+			listed = append(listed, gap)
+		}
+	}
+	return listed
+}
+
+func (p *Provider) scanPassGaps(ctx context.Context, view PassReadSession, scope RootScope, scans []api.CodeScan) ([]recordrelations.Incomplete, error) {
 	if len(scans) == 0 {
 		return nil, nil
 	}
@@ -98,7 +116,7 @@ func (p *Provider) unrecordedScanRoots(ctx context.Context, view PassReadSession
 	for i, s := range scans {
 		passIDs[i] = s.AssessmentID
 	}
-	return p.unrecordedRoots(ctx, view, scope, passIDs...)
+	return p.passGaps(ctx, view, scope, passIDs...)
 }
 
 func (p *Provider) loadScopedScanByID(ctx context.Context, view PassReadSession, scope RootScope, scanID string) (*api.CodeScan, error) {
@@ -145,11 +163,11 @@ func (p *Provider) readScanRuns(ctx context.Context, scope RootScope, req record
 				incomplete = []recordrelations.Incomplete{{Reason: recordrelations.ReasonBudget, Subject: scope.RootID, Count: 1}}
 			}
 		}
-		unrecorded, err := p.unrecordedScanRoots(ctx, view, scope, scans)
+		unplaced, err := p.scanPassGaps(ctx, view, scope, scans)
 		if err != nil {
 			return err
 		}
-		incomplete = append(incomplete, unrecorded...)
+		incomplete = appendNew(incomplete, unplaced)
 		return nil
 	})
 	if err != nil {
@@ -310,11 +328,11 @@ func (p *Provider) completeScans(ctx context.Context, scope RootScope, req recor
 			incomplete = append(incomplete, gaps...)
 		}
 		scans = slices.DeleteFunc(slices.Clone(scans), func(s api.CodeScan) bool { return s.Status != api.CodeScanStatusComplete })
-		unrecorded, err := p.unrecordedScanRoots(ctx, view, scope, scans)
+		unplaced, err := p.scanPassGaps(ctx, view, scope, scans)
 		if err != nil {
 			return err
 		}
-		incomplete = append(incomplete, unrecorded...)
+		incomplete = appendNew(incomplete, unplaced)
 		return nil
 	})
 	return scans, incomplete, err

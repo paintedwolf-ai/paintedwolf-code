@@ -85,6 +85,52 @@ commit `638b096f276196e0e201970f39f665c2e4613b0d`:
   `languages.manifest`, `grammar_updates.json`, `registry_builtin_gen.go`,
   `z_subset_registry_register_cairo.go`, and `zzz_scanner_attachments.go`.
 
+Tables made from an original grammar keep the parse versions in the order of the
+C runtime, with its limits and its rules for joining them. Each node of the stack
+carries the best dynamic precedence of the paths to it, as in C. Tables from
+`grammargen` (Go, Swift, YAML) rank their conflicts by rules of their own and keep
+the older order, and so does an incremental parse, which the product does not use.
+One token is still read for all versions; a version whose lexer mode reads the
+same bytes as another symbol is dispatched with that symbol, and a version in the
+error state whose mode reads nothing there waits, as in C.
+
+Recovery after a fault is that of C wherever the table lists which external
+tokens each state takes. HCL and XML got that list from their locked originals,
+and HTML, JavaScript and Julia no longer opt out. C++ still does: C calls a macro
+line without a semicolon a fault, and many files have one.
+
+The Dockerfile scanner ends a heredoc only at a line that is exactly its word,
+after tabs alone for `<<-`, as Docker does, and needs a word after `<<`. The
+original scanner ends it at any line that starts with the word.
+
+No recovery drops its fault. When a C++ or Perl declaration breaks off, the pieces
+put down at the top level are checked against the table; only a macro before a
+declaration is left out of that check. A root keeps an error behind its last
+statement, and no pass replaces a broken Swift declaration by a second parse of
+its text.
+
+A missing token that is hidden stays in the tree when it is all its parent has: in
+Kotlin `val x = }` was read without a fault before. Beside other children it is a
+separator that only the grammar asks for, and is left out.
+
+The Kotlin scanner ends no statement at a line comment that a call chain goes on
+after (`// c` and then `.map`), as the newest original does.
+
+The Kotlin table is made from the locked grammar with two changes. In
+`collection_literal` everything between `[` and `]` is optional, so `@A(b = [])`
+is read. In `_class_member_declarations` the `_semi` after the last member is
+optional, so the body of `object : B { val x = 1 }` is a class body and not a
+lambda. To make it again, change `src/grammar.json` so, run `tree-sitter generate
+--abi 14` (0.25.10) on it and give the commit with the new `parser.c` to `ts2go`.
+Without the changes the same steps give the trees of the original table.
+
+JSON, PowerShell and Dart are at newer commits of their grammars than in the
+release (`grammars/languages.lock`): JSON reads `1e+10`, PowerShell reads
+`--name=value`, a bare `--` and `&` at the end of a pipeline, Dart reads
+`f.of<Map<K, V>>(x)` as a call. All are MIT as before. Build their
+tables with `go run ./cmd/ts2go -manifest <lines of languages.lock> -outdir <dir>
+-package grammars -compact=true`.
+
 A failed scan skips what every scan from the same state would fail on again.
 Upstream moves one character and scans once more, so damaged text followed by
 many blank lines takes time that grows with the square of its length and runs

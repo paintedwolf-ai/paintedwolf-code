@@ -1,5 +1,7 @@
 package gotreesitter
 
+import "slices"
+
 type resultRootBuild struct {
 	parser                *Parser
 	source                []byte
@@ -1296,7 +1298,7 @@ func splitResultRootExtras(nodes []*Node, lang *Language) resultRootExtraSplit {
 	for _, n := range nodes {
 		if n.isExtra() {
 			split.allExtras = append(split.allExtras, n)
-			if symbolIsVisible(lang, n.symbol) && n.endByte > n.startByte {
+			if showsResultRootExtra(n, lang) {
 				split.visibleExtras = append(split.visibleExtras, n)
 			}
 			continue
@@ -1310,26 +1312,20 @@ func splitResultRootExtras(nodes []*Node, lang *Language) resultRootExtraSplit {
 	return split
 }
 
-func (s resultRootExtraSplit) canFoldVisibleExtras() bool {
-	if len(s.visibleExtras) == 0 {
-		return false
-	}
-	for _, extra := range s.allExtras {
-		if extra != nil && (extra.IsError() || extra.HasError()) {
-			return false
-		}
-	}
-	return true
-}
-
 func classifyResultRootExtras(extras []*Node, lang *Language) resultRootExtraSplit {
 	split := resultRootExtraSplit{allExtras: extras}
 	for _, extra := range extras {
-		if extra != nil && symbolIsVisible(lang, extra.symbol) && extra.endByte > extra.startByte {
+		if extra != nil && showsResultRootExtra(extra, lang) {
 			split.visibleExtras = append(split.visibleExtras, extra)
 		}
 	}
 	return split
+}
+
+// showsResultRootExtra counts an error as visible, so that the tree says where
+// the fault is and not only that there is one.
+func showsResultRootExtra(extra *Node, lang *Language) bool {
+	return extra.endByte > extra.startByte && (extra.IsError() || symbolIsVisible(lang, extra.symbol))
 }
 
 // attachResultRootExtraSplit publishes only visible, positive-width extras as
@@ -1340,15 +1336,11 @@ func attachResultRootExtraSplit(root *Node, split resultRootExtraSplit, arena *n
 	if root == nil || len(split.allExtras) == 0 {
 		return
 	}
-	if split.canFoldVisibleExtras() {
-		foldResultRootExtras(root, split.visibleExtras, arena)
-	} else {
-		for _, extra := range split.allExtras {
-			if extra != nil && (extra.IsError() || extra.HasError()) {
-				root.setHasError(true)
-				break
-			}
-		}
+	foldResultRootExtras(root, split.visibleExtras, arena)
+	if slices.ContainsFunc(split.allExtras, func(extra *Node) bool {
+		return extra != nil && (extra.IsError() || extra.HasError())
+	}) {
+		root.setHasError(true)
 	}
 	extendResultRootRangeToExtras(root, split.allExtras)
 }

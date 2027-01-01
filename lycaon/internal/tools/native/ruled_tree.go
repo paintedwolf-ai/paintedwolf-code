@@ -1,0 +1,225 @@
+package native
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+
+	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/pathrule"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+// RuledChange is one operand of a command that changes several. To is where it
+// will lie, or "" when it is removed.
+type RuledChange struct {
+	From projectpaths.Resolved
+	To   string
+	// Whole reports that a folder is taken with everything in it.
+	Whole bool
+}
+
+// ReviewRuledChanges settles the path rules for every operand of one command
+// before the first of them changes. A rule that denies any file refuses the
+// whole command, and the files of rules that ask go on one card. The returned
+// context has the approved places open.
+func ReviewRuledChanges(ctx context.Context, tc tools.ToolContext, memory *toolcontract.ProgramMemory, op api.SourceChangeOp, changes []RuledChange) (tools.ToolContext, error) {
+	// The places that the command names are open for its own steps, each of
+	// which would ask about them alone. Here they are asked about together. What
+	// a copy reads was settled before the command started.
+	targets := pathrule.Close(tc.Files.PathRules)
+	sources := targets
+	if op == api.SourceChangeOpCreate {
+		sources = tc.Files.ClosedPlaces
+	}
+	r := ruledReview{tc: tc, memory: memory, op: op, sources: sources, targets: targets}
+	defer r.release()
+	for _, change := range changes {
+		info, err := os.Lstat(change.From.Abs)
+		if err != nil {
+			continue // The step for this operand reports it.
+		}
+		if info.IsDir() && !change.Whole && op == api.SourceChangeOpCreate {
+			continue
+		}
+		if err = r.add(ctx, change.From.Abs, change.To, info); err == nil && info.IsDir() && change.Whole {
+			err = r.walk(ctx, change.From.EffectLocation(), change.From.Abs, change.To)
+		}
+		if errors.Is(err, errRuleDenies) {
+			break
+		}
+		if err != nil {
+			return tc, err
+		}
+	}
+	return r.settle(ctx)
+}
+
+// reviewRuledTree settles the path rules inside folder before a change takes it
+// as a whole. to is where its entries will lie, or "" when they are removed.
+func reviewRuledTree(ctx context.Context, tc tools.ToolContext, memory *toolcontract.ProgramMemory, op api.SourceChangeOp, folder projectpaths.Resolved, to string) (tools.ToolContext, error) {
+	r := ruledReview{tc: tc, memory: memory, op: op, sources: tc.Files.ClosedPlaces, targets: tc.Files.ClosedPlaces}
+	defer r.release()
+	if err := r.walk(ctx, folder.EffectLocation(), folder.Abs, to); err != nil && !errors.Is(err, errRuleDenies) {
+		return tc, err
+	}
+	return r.settle(ctx)
+}
+
+// ruledFilesIn are the files in folder that reviewRuledTree would ask about or
+// refuse, for a caller that reviews them with its other changes.
+func ruledFilesIn(ctx context.Context, tc tools.ToolContext, memory *toolcontract.ProgramMemory, op api.SourceChangeOp, location fseffect.Location, folder, to string) ([]tools.FileChange, error) {
+	r := ruledReview{tc: tc, memory: memory, op: op, sources: tc.Files.ClosedPlaces, targets: tc.Files.ClosedPlaces}
+	defer r.release()
+	if err := r.walk(ctx, location, folder, to); err != nil && !errors.Is(err, errRuleDenies) {
+		return nil, err
+	}
+	return r.changes, nil
+}
+
+// ruledReview collects the files that path rules cover, or only the first that
+// a rule denies.
+type ruledReview struct {
+	tc               tools.ToolContext
+	memory           *toolcontract.ProgramMemory
+	op               api.SourceChangeOp
+	sources, targets *pathrule.Closed
+
+	changes  []tools.FileChange
+	denied   *pathrule.Rule
+	opened   []ruledPlace
+	releases []func()
+}
+
+type ruledPlace struct {
+	path   string
+	access pathrule.Access
+}
+
+func (r *ruledReview) release() {
+	for _, release := range r.releases {
+		release()
+	}
+}
+
+// errRuleDenies ends the walk at the first file that a rule denies.
+var errRuleDenies = errors.New("a path rule denies a file of the change")
+
+// taken is what the change does to an entry where it lies now.
+func (r *ruledReview) taken() pathrule.Access {
+	if r.op == api.SourceChangeOpCreate {
+		return pathrule.Read
+	}
+	return pathrule.Write
+}
+
+func (r *ruledReview) add(ctx context.Context, from, to string, info os.FileInfo) error {
+	rule, held := r.sources.At(from, r.taken())
+	if to != "" {
+		if target, ruled := r.targets.At(to, pathrule.Write); ruled && (!held || !target.Asks) {
+			rule, held = target, true
+		}
+	}
+	if !held {
+		return nil
+	}
+	if !rule.Asks {
+		r.changes, r.denied = []tools.FileChange{r.change(from, to, info)}, &rule
+		return errRuleDenies
+	}
+	release, err := r.memory.ReserveProgramState(ctx, int64(1024+2*(len(from)+len(to))))
+	if err != nil {
+		return err
+	}
+	r.releases = append(r.releases, release)
+	r.changes = append(r.changes, r.change(from, to, info))
+	r.sources = r.sources.Open(from, r.taken())
+	r.opened = append(r.opened, ruledPlace{from, r.taken()})
+	if to != "" {
+		r.targets = r.targets.Open(to, pathrule.Write)
+		r.opened = append(r.opened, ruledPlace{to, pathrule.Write})
+	}
+	return nil
+}
+
+// walk adds the entries below folder.
+func (r *ruledReview) walk(ctx context.Context, location fseffect.Location, folder, to string) error {
+	if r.sources == nil && r.targets == nil {
+		return nil
+	}
+	inside := r.sources.Below(folder) || to != "" && r.targets.Below(to)
+	// A copy follows a link in the folder, which can lead to any place.
+	follows := r.op == api.SourceChangeOpCreate
+	if !inside && !follows {
+		return nil
+	}
+	root, err := fseffect.OpenReadRoot(location.Root)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	visit := func(rel string, info os.FileInfo) error {
+		if rel == "." || !inside && info.Mode()&os.ModeSymlink == 0 {
+			return nil
+		}
+		target := to
+		if to != "" {
+			target = filepath.Join(to, rel)
+		}
+		return r.add(ctx, filepath.Join(folder, rel), target, info)
+	}
+	return walkMutationTree(ctx, root, location.Rel, ".", nil, visit, nil, r.memory)
+}
+
+// settle asks about the collected files and opens what was approved.
+func (r *ruledReview) settle(ctx context.Context) (tools.ToolContext, error) {
+	tc := r.tc
+	if len(r.changes) == 0 {
+		return tc, nil
+	}
+	if tc.Files.FileChangeReview == nil {
+		return tc, &toolrejection.ToolReject{Code: policycode.FileChangeApprovalUnavailable, Data: map[string]any{"path": r.changes[0].Path}}
+	}
+	if err := tc.ReviewRuledFiles(ctx, r.changes); err != nil {
+		return tc, err
+	}
+	if r.denied != nil {
+		// The gate refuses a denied file and names the rule. Without that
+		// answer the change still does not go on.
+		return tc, &toolrejection.ToolReject{Code: policycode.ApprovalRuleDenied, Data: map[string]any{
+			"path": r.changes[0].Path, "rule_category": "path", "rule_pattern": r.denied.Named,
+		}}
+	}
+	for _, place := range r.opened {
+		tc.Files.ClosedPlaces = tc.Files.ClosedPlaces.Open(place.path, place.access)
+	}
+	return tc, nil
+}
+
+func (r *ruledReview) change(from, to string, info os.FileInfo) tools.FileChange {
+	change := tools.FileChange{Path: to, FromPath: from, Removes: r.op == api.SourceChangeOpDelete}
+	if to == "" {
+		change.Path, change.FromPath = from, ""
+	}
+	change.Preview = api.ApprovalFileChange{Path: change.Path, FromPath: change.FromPath, Operation: string(r.op)}
+	if root, rel, ok := r.tc.SourceLocation(change.Path); ok {
+		change.Preview.RootID, change.Preview.Path = root.ID, rel
+		if at, rel, ok := r.tc.SourceLocation(change.FromPath); ok && at.ID == root.ID {
+			change.Preview.FromPath = rel
+		}
+	}
+	switch {
+	case info.IsDir():
+		change.Preview.PreviewNote = "This changes a directory."
+	case info.Mode().IsRegular():
+		change.Preview.BeforeBytes = info.Size()
+		change.Preview.PreviewNote = PreviewTextOmitted
+	}
+	return change
+}

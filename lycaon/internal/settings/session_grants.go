@@ -94,7 +94,7 @@ func (s *sessionGrants) matching(action hitl.ProposedAction, witness hitl.Approv
 		if grant.ExpiresAt != nil && !grant.ExpiresAt.After(now) {
 			continue
 		}
-		if hitl.WitnessEqual(grant.Witness, witness) && grantMatchesAction(grant, action) {
+		if grant.Witness.Covers(witness) && grantMatchesAction(grant, action) {
 			return grant, true
 		}
 	}
