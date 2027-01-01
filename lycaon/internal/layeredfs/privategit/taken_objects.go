@@ -3,8 +3,6 @@ package privategit
 import (
 	"context"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
