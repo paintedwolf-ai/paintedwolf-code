@@ -133,15 +133,15 @@ func RequiredSurfaceToolsForPhase(m workflowdef.Manifest, p workflowdef.PhaseDef
 		out = append(out, tool)
 	}
 	if workflowdef.EffectiveAdvancePolicy(m, p) == api.AdvanceWhenGateMetCoordinator {
-		add(toolcontract.ToolWorkflowAdvance)
+		add(toolcontract.ToolCommand)
 	}
 	if PhaseImpliesHITLTools(p) {
 		add(toolcontract.ToolAskUser)
 		add(toolcontract.ToolWait)
 	}
-	// Review loops leave through a recorded verdict.
+	// A review phase is left with a verdict, and both are rows that a command writes.
 	if p.ReviewLoop != nil {
-		add(toolcontract.ToolSubmitVerdict)
+		add(toolcontract.ToolCommand)
 	}
 	return out
 }

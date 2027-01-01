@@ -26,7 +26,6 @@ deny_tools:
   - command
   - secret_*
   - git_*
-  - plan_from_blueprint
   - state_*
   - scan_pack
   - task

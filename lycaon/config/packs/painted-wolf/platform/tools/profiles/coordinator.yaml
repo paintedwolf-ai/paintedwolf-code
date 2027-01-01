@@ -10,13 +10,20 @@ record_write_operations:
   - plan.update
   - plan_checks.insert
   - result_acknowledgements.insert
+  - fanout_legs.insert
+  - phase_exits.insert
+  - verdicts.insert
+  - verdicts.repair
+  - workflow_compositions.insert
+  - workflow_saves.insert
+  - workflow_proposals.insert
+  - blueprint_plans.insert
 merge_reconcile_writes: true
 tools:
   recall: sticky
   pack_board: sticky
   read_findings: sticky
   read_review: sticky
-  plan_from_blueprint: sticky
   update_progress: sticky
   task: sticky
   worker_cancel: sticky
@@ -27,16 +34,7 @@ tools:
   reject_overlay: sticky
   preview_overlay: sticky
   shelve_overlay: sticky
-  workflow_compose: sticky
-  workflow_compose_from_template: sticky
-  workflow_catalog_summaries: sticky
-  workflow_persist: sticky
   ask_user: sticky
-  workflow_advance: sticky
-  workflow_transition: sticky
-  fanout_plan: sticky
-  submit_verdict: sticky
-  state_start: sticky
   source_history: sticky
   restore_version: true
   scan_pack: sticky

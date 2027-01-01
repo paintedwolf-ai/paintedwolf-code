@@ -187,7 +187,7 @@ func (e *ToolOutputEnricher) appendSpecProgressBannerIfNeeded(ctx context.Contex
 }
 
 func (e *ToolOutputEnricher) appendWorkflowGateBanner(ctx context.Context, in EnrichInput, acc *enrichAccumulator) bool {
-	leaves := feedback.ActionableFailedLeaves(in.Tool, in.Workflow.FailedLeaves)
+	leaves := feedback.ActionableFailedLeaves(in.Workflow.FailedLeaves)
 	if e == nil || len(leaves) == 0 {
 		return false
 	}
@@ -198,10 +198,6 @@ func (e *ToolOutputEnricher) appendWorkflowGateBanner(ctx context.Context, in En
 			"phase":   in.Workflow.CurrentPhase,
 			"blocked": strings.Join(leaves, ","),
 		})
-	}
-	// A blocked workflow_advance is a rejection; on other tools the gate is a banner.
-	if feedback.IsWorkflowAdvance(in.Tool) {
-		return acc.raiseRejection(policycode.WorkflowGateBlocked, msg)
 	}
 	return acc.raise(policycode.WorkflowGateBlocked, msg)
 }
@@ -238,7 +234,7 @@ func (e *ToolOutputEnricher) gateFeedbackMessage(ctx context.Context, in EnrichI
 
 func (e *ToolOutputEnricher) appendWorkflowProgressLine(in EnrichInput, acc *enrichAccumulator) {
 	wf := in.Workflow
-	leaves := feedback.ActionableFailedLeaves(in.Tool, wf.FailedLeaves)
+	leaves := feedback.ActionableFailedLeaves(wf.FailedLeaves)
 	if !wf.RunActive || strings.TrimSpace(wf.CurrentPhase) == "" || len(leaves) == 0 {
 		return
 	}

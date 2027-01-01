@@ -109,7 +109,7 @@ func (m *Verdicts) decideCoordinatorVerdict(ctx context.Context, q CoordinatorVe
 		return nil, refuse(policycode.SubmitVerdictUnavailable, map[string]any{"reason": "phase_has_no_review_loop"})
 	}
 	rl := *def.ReviewLoop
-	outline := m.verdictOutline(ctx, run.SessionID, rl, manifest.ReportBrief())
+	outline := verdictOutline(rl, manifest.ReportBrief())
 	verdict, cited, citedURLs, err := ParseSubmission(rl, q.Submission)
 	if err != nil {
 		return nil, refuse(policycode.SubmitVerdictInvalid, verdictInvalidDetails(outline, err))

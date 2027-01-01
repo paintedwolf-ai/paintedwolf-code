@@ -13,6 +13,7 @@ import (
 
 // Relation names, one per catalog entry.
 const (
+	BlueprintPlans         Name = "blueprint_plans"
 	Calendar               Name = "calendar"
 	CommandResults         Name = "command_results"
 	Confinement            Name = "confinement"
@@ -23,6 +24,7 @@ const (
 	Elapsed                Name = "elapsed"
 	EndpointReadiness      Name = "endpoint_readiness"
 	Events                 Name = "events"
+	FanoutLegs             Name = "fanout_legs"
 	FindingRequirements    Name = "finding_requirements"
 	GitCommitFiles         Name = "git_commit_files"
 	GitCommits             Name = "git_commits"
@@ -41,6 +43,7 @@ const (
 	Output                 Name = "output"
 	OverlayPaths           Name = "overlay_paths"
 	PathReservations       Name = "path_reservations"
+	PhaseExits             Name = "phase_exits"
 	Plan                   Name = "plan"
 	PlanChecks             Name = "plan_checks"
 	ProcessDetails         Name = "process_details"
@@ -73,20 +76,25 @@ const (
 	SourceLines            Name = "source_lines"
 	SystemInfo             Name = "system_info"
 	Tasks                  Name = "tasks"
+	Verdicts               Name = "verdicts"
 	VerificationDetails    Name = "verification_details"
 	WorkerDetails          Name = "worker_details"
 	WorkerPaths            Name = "worker_paths"
 	WorkerReports          Name = "worker_reports"
 	WorkerRounds           Name = "worker_rounds"
 	Workers                Name = "workers"
+	WorkflowCompositions   Name = "workflow_compositions"
 	WorkflowPhases         Name = "workflow_phases"
+	WorkflowProposals      Name = "workflow_proposals"
 	WorkflowRunDetails     Name = "workflow_run_details"
+	WorkflowSaves          Name = "workflow_saves"
 	Workflows              Name = "workflows"
 )
 
 var queryTables = []QueryTable{
 	{Name: "arguments", Database: "root"},
 	{Name: "base_calls", Database: "root"},
+	{Name: "blueprint_plans", Database: "records"},
 	{Name: "calendar", Database: "records"},
 	{Name: "call_candidates", Database: "root"},
 	{Name: "calls", Database: "root"},
@@ -108,6 +116,7 @@ var queryTables = []QueryTable{
 	{Name: "endpoint_readiness", Database: "records"},
 	{Name: "events", Database: "records"},
 	{Name: "exports", Database: "root"},
+	{Name: "fanout_legs", Database: "records"},
 	{Name: "files", Database: "root"},
 	{Name: "finding_requirements", Database: "root"},
 	{Name: "git_commit_files", Database: "root"},
@@ -133,6 +142,7 @@ var queryTables = []QueryTable{
 	{Name: "packages", Database: "root"},
 	{Name: "parameters", Database: "root"},
 	{Name: "path_reservations", Database: "records"},
+	{Name: "phase_exits", Database: "records"},
 	{Name: "plan", Database: "records"},
 	{Name: "plan_checks", Database: "records"},
 	{Name: "process_details", Database: "records"},
@@ -169,14 +179,18 @@ var queryTables = []QueryTable{
 	{Name: "system_info", Database: "records"},
 	{Name: "tasks", Database: "records"},
 	{Name: "unresolved_calls", Database: "root"},
+	{Name: "verdicts", Database: "records"},
 	{Name: "verification_details", Database: "records"},
 	{Name: "worker_details", Database: "records"},
 	{Name: "worker_paths", Database: "records"},
 	{Name: "worker_reports", Database: "records"},
 	{Name: "worker_rounds", Database: "records"},
 	{Name: "workers", Database: "records"},
+	{Name: "workflow_compositions", Database: "records"},
 	{Name: "workflow_phases", Database: "records"},
+	{Name: "workflow_proposals", Database: "records"},
 	{Name: "workflow_run_details", Database: "records"},
+	{Name: "workflow_saves", Database: "records"},
 	{Name: "workflows", Database: "records"},
 }
 
@@ -184,6 +198,7 @@ var queryTables = []QueryTable{
 const OutcomeNoticesUnknown = "row outcomes could not be read; inspect your rows before relying on them"
 
 var compiled = []Relation{
+	{Name: BlueprintPlans, Database: "records", Kind: "session", FurtherKinds: nil, Owner: "blueprints", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"blueprint_path"}, Persistable: false, Completeness: "delivery_only", Subject: "workers", Requires: nil, Disambiguates: nil, ReadsFrom: "", Columns: []string{"id", "blueprint_path"}, Arguments: nil, Write: &WriteSpec{Columns: map[string]WriteColumnSpec{"blueprint_path": {Authority: "agent", Shape: "text"}, "id": {Authority: "host", Shape: ""}}, OwnRows: true, JobColumn: "", OutcomeNotices: nil, Operations: []WriteOperation{{ID: "blueprint_plans.insert", Owner: []WriteOwnerRule{{Role: "coordinator_session", RequiredColumns: nil, HostColumns: nil, ForbiddenColumns: nil}}, Forms: []WriteFormSpec{{Kind: "insert", Columns: nil}}, Discriminator: nil, Settles: "commit", Service: "github.com/lycaon/lycaon/internal/workerplan.(*Blueprints).Apply", Effect: "host_state", Ask: "", StableKey: []string{"id"}, IDColumn: "id", KeyAtCommit: false, Defaults: nil, HostDefaults: nil, PermanentRows: true, ImmutableRows: true, ReadBackStagedOnly: true, OpensNewRound: false, Approval: RowApproval{Tier: "reversible", Title: "Plan workers from a Blueprint", Text: "Blueprint: {blueprint_path}", Unjudged: ""}, ReleasedTools: nil, ReleasedCalls: nil}}}},
 	{Name: Calendar, Database: "records", Kind: "session", FurtherKinds: nil, Owner: "sessions", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Subject: "time", Requires: nil, Disambiguates: nil, ReadsFrom: "", Columns: []string{"seq", "epoch", "date", "time", "weekday", "is_weekday", "at", "zone"}, Arguments: nil, Write: nil, Watch: &Watch{Kind: "occurrence", RevisionInputs: []WatchRevisionInput{{Store: "clock", Table: "", Contract: "clock", ClockColumn: "", Generated: true}}, Coalesce: "newest", RevisionScope: "project", OccurrenceKey: "seq", Epoch: "epoch"}},
 	{Name: CommandResults, Database: "records", Kind: "session", FurtherKinds: nil, Owner: "processes", ExecutionCapability: "command_execution", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"command"}, Persistable: false, Completeness: "delivery_only", Subject: "commands", Requires: nil, Disambiguates: nil, ReadsFrom: "", Columns: []string{"rerun_key", "command", "exit_status", "stdout_digest", "stderr_digest", "run_outcome", "runs", "observed_at"}, Arguments: nil, Write: nil, Watch: &Watch{Kind: "state", RevisionInputs: []WatchRevisionInput{{Store: "process_registry", Table: "", Contract: "observed", ClockColumn: "", Generated: false}}, RevisionScope: "session", Keys: []WatchKey{{Columns: []string{"rerun_key"}, Stability: "stable", Disclosure: "retained"}}}},
 	{Name: Confinement, Database: "records", Kind: "session", FurtherKinds: nil, Owner: "processes", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "retained_body", Subject: "commands", Requires: nil, Disambiguates: nil, ReadsFrom: "", Columns: []string{"task_id", "confined", "host_execution", "network_mode", "network_posture", "boundary_refusal", "socks_proxy", "process_control", "credential_store", "local_listen", "local_listen_ports", "loopback_connect", "loopback_connect_ports", "remote_package_environment", "remote_package_hosts", "remote_package_read_paths", "settled_processes", "sandbox_refusals_omitted", "refusal_witness"}, Arguments: nil, Write: nil},
@@ -194,6 +209,7 @@ var compiled = []Relation{
 	{Name: Elapsed, Database: "records", Kind: "session", FurtherKinds: nil, Owner: "sessions", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Subject: "time", Requires: nil, Disambiguates: nil, ReadsFrom: "", Columns: []string{"ms"}, Arguments: nil, Write: nil, Watch: &Watch{Kind: "state", RevisionInputs: []WatchRevisionInput{{Store: "clock", Table: "", Contract: "clock", ClockColumn: "ms", Generated: false}}, RevisionScope: "project"}},
 	{Name: EndpointReadiness, Database: "records", Kind: "sandbox", FurtherKinds: nil, Owner: "processes", ExecutionCapability: "loopback_probe", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"target"}, Persistable: false, Completeness: "delivery_only", Subject: "ports", Requires: nil, Disambiguates: nil, ReadsFrom: "", Columns: []string{"target", "protocol", "method", "probe_generation", "ready", "status", "observed_at"}, Arguments: nil, Write: nil, Watch: &Watch{Kind: "state", RevisionInputs: []WatchRevisionInput{{Store: "endpoint_prober", Table: "", Contract: "observed", ClockColumn: "", Generated: false}}, RevisionScope: "session", Keys: []WatchKey{{Columns: []string{"target", "protocol", "method", "probe_generation"}, Stability: "stable", Disclosure: "retained"}}}},
 	{Name: Events, Database: "records", Kind: "session", FurtherKinds: []Kind{"coordination"}, Owner: "sessions", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "ledger_window", Subject: "events", Requires: nil, Disambiguates: nil, ReadsFrom: "seq", Columns: []string{"seq", "epoch", "kind", "task_id", "requirement_id", "task_outcome", "requirement_state"}, Arguments: nil, Write: nil, Watch: &Watch{Kind: "occurrence", RevisionInputs: []WatchRevisionInput{{Store: "main", Table: "event_log", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "event_log_state", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "event_log_visible_seq", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "event_log_visibility_epochs", Contract: "transactional", ClockColumn: "", Generated: false}}, RevisionScope: "session", OccurrenceKey: "seq", Epoch: "epoch", SinceOpen: &WatchSinceOpen{EventValue: "decision_opened", StateRelation: "requirements", StateKey: "requirement_id", OpenState: "open"}}},
+	{Name: FanoutLegs, Database: "records", Kind: "session", FurtherKinds: nil, Owner: "workflows", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"subject", "prompt", "done_when", "scope", "rationale", "threat_model"}, Persistable: false, Completeness: "retained_body", Subject: "workflows", Requires: nil, Disambiguates: nil, ReadsFrom: "", Columns: []string{"id", "run_id", "phase_id", "workflow_work_id", "agent_type", "subject", "prompt", "done_when", "scope", "rationale", "threat_model"}, Arguments: nil, Write: &WriteSpec{Columns: map[string]WriteColumnSpec{"agent_type": {Authority: "agent", Shape: "text"}, "done_when": {Authority: "agent", Shape: "json"}, "id": {Authority: "host", Shape: ""}, "phase_id": {Authority: "host", Shape: ""}, "prompt": {Authority: "agent", Shape: "text"}, "rationale": {Authority: "agent", Shape: "text"}, "run_id": {Authority: "host", Shape: ""}, "scope": {Authority: "agent", Shape: "json"}, "subject": {Authority: "agent", Shape: "text"}, "threat_model": {Authority: "agent", Shape: "text"}, "workflow_work_id": {Authority: "host", Shape: ""}}, OwnRows: true, JobColumn: "", OutcomeNotices: nil, Operations: []WriteOperation{{ID: "fanout_legs.insert", Owner: []WriteOwnerRule{{Role: "coordinator_session", RequiredColumns: nil, HostColumns: nil, ForbiddenColumns: nil}}, Forms: []WriteFormSpec{{Kind: "insert", Columns: nil}, {Kind: "insert_select", Columns: nil}}, Discriminator: nil, Settles: "commit", Service: "github.com/lycaon/lycaon/internal/workflow/runrows.(*Service).Apply", Effect: "host_state", Ask: "read_scope", StableKey: []string{"id"}, IDColumn: "id", KeyAtCommit: false, Defaults: nil, HostDefaults: nil, PermanentRows: true, ImmutableRows: true, ReadBackStagedOnly: false, OpensNewRound: false, Approval: RowApproval{Tier: "reversible", Title: "Plan workers", Text: "{agent_type}: {subject}\n{prompt}\nDone when: {done_when}\nScope: {scope}\nReason: {rationale}\nThreat model: {threat_model}\n", Unjudged: ""}, ReleasedTools: []string{"fanout_plan"}, ReleasedCalls: map[string]ReleasedCall{"fanout_plan": {Each: "legs", Set: map[string]string(nil), Columns: map[string]string(nil), Where: map[string]string(nil)}}}}}},
 	{Name: FindingRequirements, Database: "root", Kind: "root", FurtherKinds: nil, Owner: "scans", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"requirement", "version"}, Persistable: true, Completeness: "retained_body", Subject: "", Requires: nil, Disambiguates: nil, ReadsFrom: "", Columns: []string{"scan_id", "fingerprint", "requirement", "version"}, Arguments: nil, Write: nil},
 	{Name: GitCommitFiles, Database: "root", Kind: "root", FurtherKinds: nil, Owner: "filesystem", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: true, Completeness: "git_history", Subject: "", Requires: nil, Disambiguates: nil, ReadsFrom: "", Columns: []string{"root_id", "sha", "path", "status", "old_path", "added", "deleted"}, Arguments: nil, Write: nil, Watch: &Watch{UnwatchableReason: "history"}},
 	{Name: GitCommits, Database: "root", Kind: "root", FurtherKinds: nil, Owner: "filesystem", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"subject"}, Persistable: true, Completeness: "git_history", Subject: "", Requires: nil, Disambiguates: nil, ReadsFrom: "", Columns: []string{"root_id", "sha", "author_time", "commit_time", "subject", "parent_count", "first_parent"}, Arguments: nil, Write: nil, Watch: &Watch{UnwatchableReason: "history"}},
@@ -212,6 +228,7 @@ var compiled = []Relation{
 	{Name: Output, Database: "records", Kind: "session", FurtherKinds: nil, Owner: "processes", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "command", Identity: []string{"task_id", "epoch", "offset"}, Content: []string{"text"}}, Untrusted: []string{"text"}, Persistable: false, Completeness: "retained_body", Subject: "commands", Requires: nil, Disambiguates: nil, ReadsFrom: "", Columns: []string{"seq", "epoch", "task_id", "offset", "end_offset", "text"}, Arguments: nil, Write: nil},
 	{Name: OverlayPaths, Database: "records", Kind: "coordination", FurtherKinds: nil, Owner: "worker_merge", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"worker_id", "path"}, Persistable: false, Completeness: "retained_body", Subject: "workers", Requires: nil, Disambiguates: nil, ReadsFrom: "", Columns: []string{"overlay_id", "worker_id", "root_id", "path", "change_kind", "complete"}, Arguments: nil, Write: nil},
 	{Name: PathReservations, Database: "records", Kind: "coordination", FurtherKinds: nil, Owner: "workers", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"path", "leg_label"}, Persistable: false, Completeness: "retained_body", Subject: "workers", Requires: nil, Disambiguates: nil, ReadsFrom: "", Columns: []string{"path", "root_id", "task_id", "leg_label"}, Arguments: nil, Write: &WriteSpec{Columns: map[string]WriteColumnSpec{"leg_label": {Authority: "host", Shape: ""}, "path": {Authority: "agent", Shape: "text"}, "root_id": {Authority: "host", Shape: ""}, "task_id": {Authority: "host", Shape: ""}}, OwnRows: false, JobColumn: "task_id", OutcomeNotices: map[string]string{"blocked": "held by another worker; not reserved", "blocked_nested": "another worker holds {other}; not reserved", "changed": "a worker other than the one that holds it has changed this path in its own copy", "changed_nested": "a worker other than the one that holds it has changed {other} in its own copy", "overlap_nested": "reserved for you; another worker has changed {other} in its own copy", "overlap_reserved": "reserved for you; another worker has changed this path in its own copy", "reserved_normalized": "stored under normalized path"}, Operations: []WriteOperation{{ID: "path_reservations.reserve", Owner: []WriteOwnerRule{{Role: "worker_leg", RequiredColumns: nil, HostColumns: nil, ForbiddenColumns: nil}}, Forms: []WriteFormSpec{{Kind: "insert", Columns: nil}}, Discriminator: nil, Settles: "commit", Service: "github.com/lycaon/lycaon/internal/call.(*ReservationRows).Apply", Effect: "host_state", Ask: "", StableKey: []string{"path", "task_id"}, IDColumn: "", KeyAtCommit: true, Defaults: nil, HostDefaults: nil, PermanentRows: false, ImmutableRows: false, ReadBackStagedOnly: false, OpensNewRound: false, Approval: RowApproval{Tier: "reversible", Title: "Reserve a path for a worker", Text: "Path: {path}", Unjudged: ""}, ReleasedTools: []string{"handoff_reserve", "handoff_init"}, ReleasedCalls: map[string]ReleasedCall{"handoff_reserve": {Each: "paths", Set: map[string]string(nil), Columns: map[string]string{"path": "paths"}, Where: map[string]string(nil)}}}, {ID: "path_reservations.release", Owner: []WriteOwnerRule{{Role: "worker_leg", RequiredColumns: nil, HostColumns: nil, ForbiddenColumns: nil}}, Forms: []WriteFormSpec{{Kind: "delete", Columns: nil}}, Discriminator: nil, Settles: "commit", Service: "github.com/lycaon/lycaon/internal/call.(*ReservationRows).Apply", Effect: "host_state", Ask: "", StableKey: []string{"path", "task_id"}, IDColumn: "", KeyAtCommit: false, Defaults: nil, HostDefaults: nil, PermanentRows: false, ImmutableRows: false, ReadBackStagedOnly: false, OpensNewRound: false, Approval: RowApproval{Tier: "reversible", Title: "Release a path that a worker reserved", Text: "Path: {path}", Unjudged: ""}, ReleasedTools: []string{"handoff_release", "handoff_release_all"}, ReleasedCalls: map[string]ReleasedCall{"handoff_release": {Each: "paths", Set: map[string]string(nil), Columns: map[string]string(nil), Where: map[string]string{"path": "paths"}}}}}}},
+	{Name: PhaseExits, Database: "records", Kind: "session", FurtherKinds: nil, Owner: "workflows", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Subject: "workflows", Requires: nil, Disambiguates: nil, ReadsFrom: "", Columns: []string{"id", "transition_id"}, Arguments: nil, Write: &WriteSpec{Columns: map[string]WriteColumnSpec{"id": {Authority: "host", Shape: ""}, "transition_id": {Authority: "agent", Shape: "text"}}, OwnRows: true, JobColumn: "", OutcomeNotices: nil, Operations: []WriteOperation{{ID: "phase_exits.insert", Owner: []WriteOwnerRule{{Role: "coordinator_session", RequiredColumns: nil, HostColumns: nil, ForbiddenColumns: nil}}, Forms: []WriteFormSpec{{Kind: "insert", Columns: nil}, {Kind: "insert_select", Columns: nil}}, Discriminator: nil, Settles: "commit", Service: "github.com/lycaon/lycaon/internal/workflow/runrows.(*Service).Apply", Effect: "host_state", Ask: "allowed", StableKey: []string{"id"}, IDColumn: "id", KeyAtCommit: false, Defaults: nil, HostDefaults: nil, PermanentRows: true, ImmutableRows: true, ReadBackStagedOnly: true, OpensNewRound: false, Approval: RowApproval{Tier: "reversible", Title: "Leave the workflow phase", Text: "Leave the current phase of the workflow.\nExit: {transition_id}\n", Unjudged: ""}, ReleasedTools: []string{"workflow_advance", "workflow_transition"}, ReleasedCalls: map[string]ReleasedCall{"workflow_advance": {Each: "", Set: map[string]string{"transition_id": "next"}, Columns: map[string]string(nil), Where: map[string]string(nil)}, "workflow_transition": {Each: "", Set: map[string]string(nil), Columns: map[string]string{"transition_id": "transition_id"}, Where: map[string]string(nil)}}}}}},
 	{Name: Plan, Database: "records", Kind: "session", FurtherKinds: nil, Owner: "progress", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Subject: "plan", Requires: nil, Disambiguates: nil, ReadsFrom: "", Columns: []string{"id", "label", "state", "position"}, Arguments: nil, Write: &WriteSpec{Columns: map[string]WriteColumnSpec{"id": {Authority: "host", Shape: ""}, "label": {Authority: "agent", Shape: "text"}, "position": {Authority: "agent", Shape: "integer"}, "state": {Authority: "agent", Shape: "text", Values: []string{"pending", "done", "na", "optional"}}}, OwnRows: true, JobColumn: "", OutcomeNotices: nil, Operations: []WriteOperation{{ID: "plan.insert", Owner: []WriteOwnerRule{{Role: "coordinator_session", RequiredColumns: nil, HostColumns: nil, ForbiddenColumns: nil}}, Forms: []WriteFormSpec{{Kind: "insert", Columns: nil}, {Kind: "insert_select", Columns: nil}}, Discriminator: nil, Settles: "commit", Service: "github.com/lycaon/lycaon/internal/planrows.(*Service).Apply", Effect: "host_state", Ask: "allowed", StableKey: []string{"id"}, IDColumn: "id", KeyAtCommit: false, Defaults: map[string]any{"state": string("pending")}, HostDefaults: nil, PermanentRows: true, ImmutableRows: false, ReadBackStagedOnly: false, OpensNewRound: false, Approval: RowApproval{Tier: "reversible", Title: "Add an item to the plan", Text: "Item: {label}\nState: {state}\nPosition: {position}", Unjudged: ""}, ReleasedTools: []string{"update_progress"}, ReleasedCalls: nil}, {ID: "plan.update", Owner: []WriteOwnerRule{{Role: "coordinator_session", RequiredColumns: nil, HostColumns: nil, ForbiddenColumns: nil}}, Forms: []WriteFormSpec{{Kind: "update", Columns: []string{"label", "state", "position"}}}, Discriminator: nil, Settles: "commit", Service: "github.com/lycaon/lycaon/internal/planrows.(*Service).Apply", Effect: "host_state", Ask: "allowed", StableKey: []string{"id"}, IDColumn: "", KeyAtCommit: false, Defaults: nil, HostDefaults: nil, PermanentRows: true, ImmutableRows: false, ReadBackStagedOnly: false, OpensNewRound: false, Approval: RowApproval{Tier: "reversible", Title: "Change an item of the plan", Text: "Item: {label}\nState: {state}\nPosition: {position}", Unjudged: ""}, ReleasedTools: []string{"update_progress"}, ReleasedCalls: nil}}}},
 	{Name: PlanChecks, Database: "records", Kind: "session", FurtherKinds: nil, Owner: "progress", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Subject: "", Requires: nil, Disambiguates: nil, ReadsFrom: "", Columns: []string{"id", "plan_id", "kind", "artifact_kind", "artifact_identity", "artifact_version", "selector", "checker", "action_selector", "expected", "minimum", "maximum", "superseded_by", "decision", "reason", "receipt_id", "same_content"}, Arguments: nil, Write: &WriteSpec{Columns: map[string]WriteColumnSpec{"action_selector": {Authority: "agent", Shape: "text"}, "artifact_identity": {Authority: "agent", Shape: "text"}, "artifact_kind": {Authority: "agent", Shape: "text", Values: []string{"file", "source_tree", "deployment"}}, "artifact_version": {Authority: "agent", Shape: "text"}, "checker": {Authority: "agent", Shape: "text"}, "decision": {Authority: "host", Shape: ""}, "expected": {Authority: "agent", Shape: "text"}, "id": {Authority: "host", Shape: ""}, "kind": {Authority: "agent", Shape: "text", Values: []string{"page_count", "transition", "suite", "exit_status"}}, "maximum": {Authority: "agent", Shape: "integer"}, "minimum": {Authority: "agent", Shape: "integer"}, "plan_id": {Authority: "agent", Shape: "integer"}, "reason": {Authority: "host", Shape: ""}, "receipt_id": {Authority: "host", Shape: ""}, "same_content": {Authority: "host", Shape: ""}, "selector": {Authority: "agent", Shape: "text"}, "superseded_by": {Authority: "host", Shape: ""}}, OwnRows: true, JobColumn: "", OutcomeNotices: nil, Operations: []WriteOperation{{ID: "plan_checks.insert", Owner: []WriteOwnerRule{{Role: "coordinator_session", RequiredColumns: nil, HostColumns: nil, ForbiddenColumns: nil}}, Forms: []WriteFormSpec{{Kind: "insert", Columns: nil}, {Kind: "insert_select", Columns: nil}}, Discriminator: nil, Settles: "commit", Service: "github.com/lycaon/lycaon/internal/planrows.(*Service).Apply", Effect: "host_state", Ask: "allowed", StableKey: []string{"id"}, IDColumn: "id", KeyAtCommit: false, Defaults: map[string]any{"decision": string("unverified"), "reason": string("awaiting_receipt")}, HostDefaults: nil, PermanentRows: true, ImmutableRows: true, ReadBackStagedOnly: false, OpensNewRound: false, Approval: RowApproval{Tier: "reversible", Title: "Add a check to an item of the plan", Text: "Plan item: {plan_id}\nKind: {kind}\nChecks: {artifact_kind} {artifact_identity}\nVersion: {artifact_version}\nSelects: {selector}\nChecked with: {checker}\nAction: {action_selector}\nExpected: {expected}\nAt least: {minimum}\nAt most: {maximum}", Unjudged: ""}, ReleasedTools: []string{"update_progress"}, ReleasedCalls: nil}}}},
 	{Name: ProcessDetails, Database: "records", Kind: "session", FurtherKinds: nil, Owner: "processes", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "command", Identity: []string{"id"}, Content: []string{"ended_at", "exit_code"}}, Untrusted: []string{"command", "failure"}, Persistable: false, Completeness: "ledger_window", Subject: "commands", Requires: nil, Disambiguates: nil, ReadsFrom: "", Columns: []string{"id", "incarnation", "mode", "command", "exit_code", "signal", "refusals", "reason", "failure", "started_at", "ended_at", "quiet_ms"}, Arguments: nil, Write: nil},
@@ -244,16 +261,31 @@ var compiled = []Relation{
 	{Name: SourceLines, Database: "root", Kind: "root", FurtherKinds: nil, Owner: "source_ledger", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "provenance", Identity: []string{"root_id", "path", "start_line"}, Content: []string{"actor"}}, Untrusted: nil, Persistable: true, Completeness: "ledger_window", Subject: "", Requires: nil, Disambiguates: nil, ReadsFrom: "", Presentation: Presentation{Tool: "source_history", Noun: "", Total: nil}, Columns: []string{"root_id", "path", "start_line", "end_line", "actor", "detail", "turn", "at"}, Arguments: nil, Write: nil},
 	{Name: SystemInfo, Database: "records", Kind: "sandbox", FurtherKinds: nil, Owner: "processes", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "host_snapshot", Subject: "system", Requires: nil, Disambiguates: nil, ReadsFrom: "", Columns: []string{"os", "arch", "os_version", "cpu_count", "memory_bytes"}, Arguments: nil, Write: nil},
 	{Name: Tasks, Database: "records", Kind: "session", FurtherKinds: []Kind{"coordination"}, Owner: "sessions", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Subject: "tasks", Requires: nil, Disambiguates: nil, ReadsFrom: "", Columns: []string{"id", "kind", "state", "sub_state", "outcome", "result_ref", "accounted", "carries_on", "started_seq", "settled_seq", "running_ms"}, Arguments: nil, Write: nil, Watch: &Watch{Kind: "state", RevisionInputs: []WatchRevisionInput{{Store: "clock", Table: "", Contract: "clock", ClockColumn: "running_ms", Generated: false}}, RevisionScope: "session", Keys: []WatchKey{{Columns: []string{"id"}, Stability: "stable", Disclosure: "retained"}}, Kinds: []WatchKindEntry{{Kind: "worker", RevisionInputs: []WatchRevisionInput{{Store: "main", Table: "worker_jobs", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "worker_rounds", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "workers", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "worker_results", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "worker_result_dispositions", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "landed_changes", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "event_log_state", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "event_log_visibility_epochs", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "task_visible_watermarks", Contract: "transactional", ClockColumn: "", Generated: false}}, InapplicableColumns: nil}, {Kind: "scan", RevisionInputs: []WatchRevisionInput{{Store: "main", Table: "code_scans", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "session_scan_bindings", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "task_event_watermarks", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "event_log_state", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "event_log_visibility_epochs", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "task_visible_watermarks", Contract: "transactional", ClockColumn: "", Generated: false}}, InapplicableColumns: []string{"accounted"}}}}},
+	{Name: Verdicts, Database: "records", Kind: "session", FurtherKinds: nil, Owner: "workflows", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"verdict", "cited_evidence", "cited_urls"}, Persistable: false, Completeness: "retained_body", Subject: "workflows", Requires: nil, Disambiguates: nil, ReadsFrom: "", Columns: []string{"id", "run_id", "phase_id", "verdict", "cited_evidence", "cited_urls", "outcome", "attempt"}, Arguments: nil, Write: &WriteSpec{Columns: map[string]WriteColumnSpec{"attempt": {Authority: "host", Shape: ""}, "cited_evidence": {Authority: "agent", Shape: "json"}, "cited_urls": {Authority: "agent", Shape: "json"}, "id": {Authority: "host", Shape: ""}, "outcome": {Authority: "host", Shape: ""}, "phase_id": {Authority: "host", Shape: ""}, "run_id": {Authority: "host", Shape: ""}, "verdict": {Authority: "agent", Shape: "json"}}, OwnRows: true, JobColumn: "", OutcomeNotices: nil, Operations: []WriteOperation{{ID: "verdicts.insert", Owner: []WriteOwnerRule{{Role: "coordinator_session", RequiredColumns: nil, HostColumns: nil, ForbiddenColumns: nil}}, Forms: []WriteFormSpec{{Kind: "insert", Columns: nil}, {Kind: "insert_select", Columns: nil}}, Discriminator: nil, Settles: "commit", Service: "github.com/lycaon/lycaon/internal/workflow/runrows.(*Service).Apply", Effect: "host_state", Ask: "allowed", StableKey: []string{"id"}, IDColumn: "id", KeyAtCommit: false, Defaults: nil, HostDefaults: nil, PermanentRows: true, ImmutableRows: false, ReadBackStagedOnly: false, OpensNewRound: false, Approval: RowApproval{Tier: "reversible", Title: "Record a review verdict", Text: "Verdict: {verdict}\nEvidence: {cited_evidence}\nLinks: {cited_urls}\n", Unjudged: ""}, ReleasedTools: []string{"submit_verdict"}, ReleasedCalls: map[string]ReleasedCall{"submit_verdict": {Each: "", Set: map[string]string(nil), Columns: map[string]string(nil), Where: map[string]string(nil)}}}, {ID: "verdicts.repair", Owner: []WriteOwnerRule{{Role: "coordinator_session", RequiredColumns: nil, HostColumns: nil, ForbiddenColumns: nil}}, Forms: []WriteFormSpec{{Kind: "update", Columns: []string{"verdict", "cited_evidence", "cited_urls"}}}, Discriminator: nil, Settles: "commit", Service: "github.com/lycaon/lycaon/internal/workflow/runrows.(*Service).Apply", Effect: "host_state", Ask: "allowed", StableKey: []string{"id"}, IDColumn: "", KeyAtCommit: false, Defaults: nil, HostDefaults: nil, PermanentRows: true, ImmutableRows: false, ReadBackStagedOnly: false, OpensNewRound: false, Approval: RowApproval{Tier: "reversible", Title: "Record a review verdict", Text: "Verdict: {verdict}\nEvidence: {cited_evidence}\nLinks: {cited_urls}", Unjudged: ""}, ReleasedTools: []string{"submit_verdict"}, ReleasedCalls: nil}}}},
 	{Name: VerificationDetails, Database: "records", Kind: "session", FurtherKinds: nil, Owner: "progress", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"observed", "note"}, Persistable: false, Completeness: "delivery_only", Subject: "", Requires: nil, Disambiguates: nil, ReadsFrom: "", Columns: []string{"id", "check_id", "tool_call_id", "disposition", "exit_status", "receipt_id", "method", "executed", "observed", "count", "decision", "reason", "refusal_code", "note", "same_content"}, Arguments: nil, Write: nil},
 	{Name: WorkerDetails, Database: "records", Kind: "coordination", FurtherKinds: nil, Owner: "workers", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"worker", "brief", "shelve_reason"}, Persistable: false, Completeness: "delivery_only", Subject: "workers", Requires: nil, Disambiguates: nil, ReadsFrom: "", Columns: []string{"id", "worker_id", "worker", "round", "brief", "review_of", "root_id", "workflow_run_id", "workflow_phase", "workflow_work_id", "spawn_reason", "execution_target", "disposition", "shelve_reason", "turns", "tool_calls", "started_at", "completed_at"}, Arguments: nil, Write: nil, Watch: &Watch{Kind: "state", RevisionInputs: []WatchRevisionInput{{Store: "main", Table: "worker_jobs", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "worker_rounds", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "workers", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "worker_results", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "worker_result_dispositions", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "landed_changes", Contract: "transactional", ClockColumn: "", Generated: false}}, RevisionScope: "session", Keys: []WatchKey{{Columns: []string{"id"}, Stability: "stable", Disclosure: "retained"}}}},
 	{Name: WorkerPaths, Database: "records", Kind: "coordination", FurtherKinds: nil, Owner: "workers", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"path"}, Persistable: false, Completeness: "retained_body", Subject: "workers", Requires: nil, Disambiguates: nil, ReadsFrom: "", Columns: []string{"task_id", "root_id", "path", "kind"}, Arguments: nil, Write: nil},
 	{Name: WorkerReports, Database: "records", Kind: "coordination", FurtherKinds: nil, Owner: "workers", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"brief", "suggested_next_task", "objectives_met", "remaining_risk", "findings", "finding_dispositions", "coverage_gaps", "coverage_review", "cited_urls", "cited_results", "evidence_obligations", "verification", "failure", "error"}, Persistable: false, Completeness: "delivery_only", Subject: "workers", Requires: nil, Disambiguates: nil, ReadsFrom: "", Columns: []string{"task_id", "leg_status", "declared_leg_status", "report_evaluated", "hint_code", "brief", "suggested_next_task", "objectives_met", "remaining_risk", "findings", "finding_dispositions", "coverage_gaps", "coverage_review", "cited_urls", "cited_results", "evidence_obligations", "verification", "grounding", "policy_feedback", "workspace_dirty", "survey_tools", "receipt_count", "failure", "error"}, Arguments: nil, Write: nil},
 	{Name: WorkerRounds, Database: "records", Kind: "coordination", FurtherKinds: nil, Owner: "workers", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, ReadColumns: ReadColumns{Identity: []string{"worker_id", "seq"}, Content: []string{"text"}}, Untrusted: []string{"text"}, Persistable: false, Completeness: "delivery_only", Subject: "workers", Requires: nil, Disambiguates: nil, ReadsFrom: "", Presentation: Presentation{Tool: "worker_history", Noun: "", Total: nil}, Columns: []string{"worker_id", "round", "seq", "agent_type", "scope_mode", "from_actor", "text", "settled", "changed", "overlay_id", "needs_reply", "reply_to", "reply_state", "unread", "read_at", "read_state", "opened_round", "started_by", "next_round", "next_refused", "result_handle", "created_at"}, Arguments: nil, Write: nil, Watch: &Watch{Kind: "state", RevisionInputs: []WatchRevisionInput{{Store: "main", Table: "worker_rounds", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "worker_messages", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "worker_message_replies", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "worker_reply_requests", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "worker_results", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "workers", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "worker_jobs", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "worker_round_openings", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "worker_message_reads", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "worker_message_blocks", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "worker_result_dispositions", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "landed_changes", Contract: "transactional", ClockColumn: "", Generated: false}}, RevisionScope: "session", Keys: []WatchKey{{Columns: []string{"worker_id", "round", "seq"}, Stability: "stable", Disclosure: "retained"}}}},
 	{Name: Workers, Database: "records", Kind: "coordination", FurtherKinds: nil, Owner: "workers", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"about", "parked_reason", "brief", "scope", "files", "shared_context", "stop_reason"}, Persistable: false, Completeness: "retained_body", Subject: "workers", Requires: nil, Disambiguates: nil, ReadsFrom: "", Presentation: Presentation{Tool: "worker_history", Noun: "", Total: nil}, Columns: []string{"worker_id", "name", "agent_type", "role", "state", "reason", "workspace_state", "about", "parked_reason", "parked_until", "latest_task_id", "child_session_id", "blueprint_path", "unread_messages", "replies_waiting", "results_ahead", "brief", "scope", "files", "after_workers", "review_of", "shared_context", "workflow_work_id", "stop", "stop_reason", "outcome", "round", "attention_rank", "started_at", "updated_at", "ended_at"}, Arguments: nil, Write: &WriteSpec{Columns: map[string]WriteColumnSpec{"about": {Authority: "host", Shape: ""}, "after_workers": {Authority: "agent", Shape: "json"}, "agent_type": {Authority: "agent", Shape: "text"}, "attention_rank": {Authority: "host", Shape: ""}, "blueprint_path": {Authority: "host", Shape: ""}, "brief": {Authority: "agent", Shape: "json"}, "child_session_id": {Authority: "host", Shape: ""}, "ended_at": {Authority: "host", Shape: ""}, "files": {Authority: "agent", Shape: "json"}, "latest_task_id": {Authority: "host", Shape: ""}, "name": {Authority: "agent", Shape: "text"}, "outcome": {Authority: "host", Shape: ""}, "parked_reason": {Authority: "host", Shape: ""}, "parked_until": {Authority: "host", Shape: ""}, "reason": {Authority: "host", Shape: ""}, "replies_waiting": {Authority: "host", Shape: ""}, "results_ahead": {Authority: "agent", Shape: "integer"}, "review_of": {Authority: "agent", Shape: "text"}, "role": {Authority: "host", Shape: ""}, "round": {Authority: "host", Shape: ""}, "scope": {Authority: "agent", Shape: "json"}, "shared_context": {Authority: "agent", Shape: "text"}, "started_at": {Authority: "host", Shape: ""}, "state": {Authority: "host", Shape: ""}, "stop": {Authority: "agent", Shape: "text", Values: []string{"requested"}}, "stop_reason": {Authority: "agent", Shape: "text"}, "unread_messages": {Authority: "host", Shape: ""}, "updated_at": {Authority: "host", Shape: ""}, "worker_id": {Authority: "host", Shape: ""}, "workflow_work_id": {Authority: "agent", Shape: "text"}, "workspace_state": {Authority: "host", Shape: ""}}, OwnRows: true, JobColumn: "", OutcomeNotices: nil, Operations: []WriteOperation{{ID: "workers.insert", Owner: []WriteOwnerRule{{Role: "coordinator_session", RequiredColumns: nil, HostColumns: nil, ForbiddenColumns: []string{"stop", "stop_reason"}}}, Forms: []WriteFormSpec{{Kind: "insert", Columns: nil}, {Kind: "insert_select", Columns: nil}}, Discriminator: nil, Settles: "commit", Service: "github.com/lycaon/lycaon/internal/worker.(*WorkerRows).Apply", Effect: "host_state", Ask: "read_scope", StableKey: []string{"worker_id"}, IDColumn: "worker_id", KeyAtCommit: false, Defaults: nil, HostDefaults: []string{"name", "results_ahead"}, PermanentRows: true, ImmutableRows: false, ReadBackStagedOnly: false, OpensNewRound: true, Approval: RowApproval{Tier: "recoverable", Title: "Start a worker", Text: "Name: {name}\nRole: {agent_type}\nWork from the workflow: {workflow_work_id}\nReviews the result of: {review_of}\nBrief: {brief}\nScope: {scope}\nFiles: {files}\nStarts after: {after_workers}\nShared context: {shared_context}\nResults it may run ahead of: {results_ahead}", Unjudged: ""}, ReleasedTools: []string{"task"}, ReleasedCalls: nil}, {ID: "workers.stop", Owner: []WriteOwnerRule{{Role: "coordinator_workers", RequiredColumns: nil, HostColumns: nil, ForbiddenColumns: nil}}, Forms: []WriteFormSpec{{Kind: "update", Columns: []string{"stop", "stop_reason"}}}, Discriminator: &WriteDiscriminator{Column: "stop", Values: []string{"requested"}}, Settles: "commit", Service: "github.com/lycaon/lycaon/internal/worker.(*WorkerRows).Apply", Effect: "host_state", Ask: "allowed", StableKey: []string{"worker_id"}, IDColumn: "", KeyAtCommit: false, Defaults: nil, HostDefaults: nil, PermanentRows: true, ImmutableRows: false, ReadBackStagedOnly: false, OpensNewRound: false, Approval: RowApproval{Tier: "reversible", Title: "Stop a worker", Text: "Worker: {name}\nReason: {stop_reason}", Unjudged: ""}, ReleasedTools: []string{"worker_cancel"}, ReleasedCalls: map[string]ReleasedCall{"worker_cancel": {Each: "", Set: map[string]string{"stop": "requested"}, Columns: map[string]string{"stop_reason": "reason"}, Where: map[string]string{"name": "worker"}}}}, {ID: "workers.results_ahead", Owner: []WriteOwnerRule{{Role: "coordinator_workers", RequiredColumns: nil, HostColumns: nil, ForbiddenColumns: nil}}, Forms: []WriteFormSpec{{Kind: "update", Columns: []string{"results_ahead"}}}, Discriminator: nil, Settles: "commit", Service: "github.com/lycaon/lycaon/internal/worker.(*WorkerRows).Apply", Effect: "host_state", Ask: "", StableKey: []string{"worker_id"}, IDColumn: "", KeyAtCommit: false, Defaults: nil, HostDefaults: nil, PermanentRows: true, ImmutableRows: false, ReadBackStagedOnly: false, OpensNewRound: false, Approval: RowApproval{Tier: "", Title: "", Text: "", Unjudged: "it only says how many results a running worker may be ahead of its reader"}, ReleasedTools: nil, ReleasedCalls: nil}}}, Watch: &Watch{Kind: "state", RevisionInputs: []WatchRevisionInput{{Store: "main", Table: "workers", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "worker_rounds", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "worker_jobs", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "worker_results", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "worker_result_dispositions", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "worker_round_openings", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "worker_messages", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "worker_message_reads", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "worker_message_blocks", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "worker_reply_requests", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "worker_prerequisites", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "worker_decisions", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "worker_workspace_preparations", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "wait_leases", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "checkpoints", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "worker_stops", Contract: "transactional", ClockColumn: "", Generated: false}, {Store: "main", Table: "landed_changes", Contract: "transactional", ClockColumn: "", Generated: false}}, RevisionScope: "session", Keys: []WatchKey{{Columns: []string{"worker_id"}, Stability: "stable", Disclosure: "retained"}}}},
+	{Name: WorkflowCompositions, Database: "records", Kind: "session", FurtherKinds: nil, Owner: "workflows", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"manifest", "params", "effective_summary"}, Persistable: false, Completeness: "retained_body", Subject: "workflows", Requires: nil, Disambiguates: nil, ReadsFrom: "", Columns: []string{"id", "workflow_id", "workflow_version", "name", "manifest", "template_id", "params", "check_only", "effective_summary"}, Arguments: nil, Write: &WriteSpec{Columns: map[string]WriteColumnSpec{"check_only": {Authority: "agent", Shape: "integer"}, "effective_summary": {Authority: "host", Shape: ""}, "id": {Authority: "host", Shape: ""}, "manifest": {Authority: "agent", Shape: "text"}, "name": {Authority: "host", Shape: ""}, "params": {Authority: "agent", Shape: "json"}, "template_id": {Authority: "agent", Shape: "text"}, "workflow_id": {Authority: "host", Shape: ""}, "workflow_version": {Authority: "host", Shape: ""}}, OwnRows: true, JobColumn: "", OutcomeNotices: nil, Operations: []WriteOperation{{ID: "workflow_compositions.insert", Owner: []WriteOwnerRule{{Role: "coordinator_session", RequiredColumns: nil, HostColumns: nil, ForbiddenColumns: nil}}, Forms: []WriteFormSpec{{Kind: "insert", Columns: nil}, {Kind: "insert_select", Columns: nil}}, Discriminator: nil, Settles: "commit", Service: "github.com/lycaon/lycaon/internal/workflow/runrows.(*Service).Apply", Effect: "host_state", Ask: "", StableKey: []string{"id"}, IDColumn: "id", KeyAtCommit: false, Defaults: nil, HostDefaults: nil, PermanentRows: true, ImmutableRows: true, ReadBackStagedOnly: false, OpensNewRound: false, Approval: RowApproval{Tier: "reversible", Title: "Write a workflow for this chat", Text: "Template: {template_id}\nValues: {params}\n{manifest}", Unjudged: ""}, ReleasedTools: []string{"workflow_compose", "workflow_compose_from_template"}, ReleasedCalls: map[string]ReleasedCall{"workflow_compose": {Each: "", Set: map[string]string(nil), Columns: map[string]string{"check_only": "dry_run", "manifest": "manifest_yaml"}, Where: map[string]string(nil)}, "workflow_compose_from_template": {Each: "", Set: map[string]string(nil), Columns: map[string]string{"check_only": "dry_run"}, Where: map[string]string(nil)}}}}}},
 	{Name: WorkflowPhases, Database: "records", Kind: "session", FurtherKinds: nil, Owner: "workflows", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Subject: "workflows", Requires: nil, Disambiguates: nil, ReadsFrom: "", Columns: []string{"run_id", "phase_id", "ordinal", "is_current", "terminal", "next_phase", "human_approval", "advances_automatically"}, Arguments: nil, Write: nil},
+	{Name: WorkflowProposals, Database: "records", Kind: "session", FurtherKinds: nil, Owner: "workflows", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"blueprint_path", "blueprint_title"}, Persistable: false, Completeness: "delivery_only", Subject: "workflows", Requires: nil, Disambiguates: nil, ReadsFrom: "", Columns: []string{"id", "workflow_id", "workflow_version", "blueprint_path", "blueprint_title"}, Arguments: nil, Write: &WriteSpec{Columns: map[string]WriteColumnSpec{"blueprint_path": {Authority: "agent", Shape: "text"}, "blueprint_title": {Authority: "agent", Shape: "text"}, "id": {Authority: "host", Shape: ""}, "workflow_id": {Authority: "agent", Shape: "text"}, "workflow_version": {Authority: "agent", Shape: "text"}}, OwnRows: true, JobColumn: "", OutcomeNotices: nil, Operations: []WriteOperation{{ID: "workflow_proposals.insert", Owner: []WriteOwnerRule{{Role: "coordinator_session", RequiredColumns: nil, HostColumns: nil, ForbiddenColumns: nil}}, Forms: []WriteFormSpec{{Kind: "insert", Columns: nil}}, Discriminator: nil, Settles: "commit", Service: "github.com/lycaon/lycaon/internal/workflow/runrows.(*Service).Apply", Effect: "host_state", Ask: "", StableKey: []string{"id"}, IDColumn: "id", KeyAtCommit: false, Defaults: nil, HostDefaults: nil, PermanentRows: true, ImmutableRows: true, ReadBackStagedOnly: false, OpensNewRound: false, Approval: RowApproval{Tier: "reversible", Title: "Propose a workflow", Text: "Workflow: {workflow_id} {workflow_version}\nBlueprint: {blueprint_title} {blueprint_path}", Unjudged: ""}, ReleasedTools: []string{"state_start"}, ReleasedCalls: nil}}}},
 	{Name: WorkflowRunDetails, Database: "records", Kind: "session", FurtherKinds: nil, Owner: "workflows", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"pause_reason", "failure_message"}, Persistable: false, Completeness: "delivery_only", Subject: "workflows", Requires: nil, Disambiguates: nil, ReadsFrom: "", Columns: []string{"id", "workflow_id", "workflow_version", "current_phase", "parent_run_id", "revision", "pause_reason", "attach_policy", "blueprint_path", "start_message_id", "end_message_id", "failure_code", "failure_phase", "failure_stage", "failure_retryable", "failure_message"}, Arguments: nil, Write: nil},
+	{Name: WorkflowSaves, Database: "records", Kind: "session", FurtherKinds: nil, Owner: "workflows", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Subject: "workflows", Requires: nil, Disambiguates: nil, ReadsFrom: "", Columns: []string{"id", "workflow_id", "workflow_version", "trigger_label"}, Arguments: nil, Write: &WriteSpec{Columns: map[string]WriteColumnSpec{"id": {Authority: "host", Shape: ""}, "trigger_label": {Authority: "agent", Shape: "text"}, "workflow_id": {Authority: "agent", Shape: "text"}, "workflow_version": {Authority: "agent", Shape: "text"}}, OwnRows: true, JobColumn: "", OutcomeNotices: nil, Operations: []WriteOperation{{ID: "workflow_saves.insert", Owner: []WriteOwnerRule{{Role: "coordinator_session", RequiredColumns: nil, HostColumns: nil, ForbiddenColumns: nil}}, Forms: []WriteFormSpec{{Kind: "insert", Columns: nil}}, Discriminator: nil, Settles: "commit", Service: "github.com/lycaon/lycaon/internal/workflow/runrows.(*Service).Apply", Effect: "workspace", Ask: "", StableKey: []string{"id"}, IDColumn: "id", KeyAtCommit: false, Defaults: nil, HostDefaults: nil, PermanentRows: true, ImmutableRows: true, ReadBackStagedOnly: true, OpensNewRound: false, Approval: RowApproval{Tier: "recoverable", Title: "Save a workflow in the project", Text: "Workflow: {workflow_id} {workflow_version}\nStarted with: {trigger_label}", Unjudged: ""}, ReleasedTools: []string{"workflow_persist"}, ReleasedCalls: map[string]ReleasedCall{"workflow_persist": {Each: "", Set: map[string]string(nil), Columns: map[string]string{"trigger_label": "trigger", "workflow_version": "version"}, Where: map[string]string(nil)}}}}}},
 	{Name: Workflows, Database: "records", Kind: "coordination", FurtherKinds: nil, Owner: "workflows", ExecutionCapability: "", RequiresTool: "", WorkerRows: "none", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"summary"}, Persistable: false, Completeness: "retained_body", Subject: "workflows", Requires: nil, Disambiguates: nil, ReadsFrom: "", Presentation: Presentation{Tool: "workflow_catalog_summaries", Noun: "", Total: nil}, Columns: []string{"id", "source", "version", "name", "summary", "trigger", "topology", "initial_posture", "requires_agent", "requires_repo", "supports_blueprints", "report_enabled", "phases", "presets", "request", "parameters"}, Arguments: nil, Write: nil},
 }
+
+// BlueprintPlansRow is one row of blueprint_plans.
+type BlueprintPlansRow struct {
+	Id            string
+	BlueprintPath string
+	// RowUntrusted marks whether this row carries untrusted content.
+	RowUntrusted bool
+}
+
+func (r BlueprintPlansRow) values() []any     { return []any{r.Id, r.BlueprintPath} }
+func (r BlueprintPlansRow) isUntrusted() bool { return r.RowUntrusted }
 
 // CalendarRow is one row of calendar.
 type CalendarRow struct {
@@ -420,6 +452,28 @@ func (r EventsRow) values() []any {
 	return []any{r.Seq, r.Epoch, r.Kind, text(r.TaskId), text(r.RequirementId), text(r.TaskOutcome), text(r.RequirementState)}
 }
 func (r EventsRow) isUntrusted() bool { return false }
+
+// FanoutLegsRow is one row of fanout_legs.
+type FanoutLegsRow struct {
+	Id             string
+	RunId          string
+	PhaseId        string
+	WorkflowWorkId string
+	AgentType      string
+	Subject        string
+	Prompt         string
+	DoneWhen       *string
+	Scope          *string
+	Rationale      *string
+	ThreatModel    *string
+	// RowUntrusted marks whether this row carries untrusted content.
+	RowUntrusted bool
+}
+
+func (r FanoutLegsRow) values() []any {
+	return []any{r.Id, r.RunId, r.PhaseId, r.WorkflowWorkId, r.AgentType, r.Subject, r.Prompt, text(r.DoneWhen), text(r.Scope), text(r.Rationale), text(r.ThreatModel)}
+}
+func (r FanoutLegsRow) isUntrusted() bool { return r.RowUntrusted }
 
 // FindingRequirementsRow is one row of finding_requirements.
 type FindingRequirementsRow struct {
@@ -770,6 +824,15 @@ func (r PathReservationsRow) values() []any {
 	return []any{r.Path, text(r.RootId), r.TaskId, text(r.LegLabel)}
 }
 func (r PathReservationsRow) isUntrusted() bool { return r.RowUntrusted }
+
+// PhaseExitsRow is one row of phase_exits.
+type PhaseExitsRow struct {
+	Id           string
+	TransitionId *string
+}
+
+func (r PhaseExitsRow) values() []any     { return []any{r.Id, text(r.TransitionId)} }
+func (r PhaseExitsRow) isUntrusted() bool { return false }
 
 // PlanRow is one row of plan.
 type PlanRow struct {
@@ -1529,6 +1592,25 @@ func (r TasksRow) values() []any {
 }
 func (r TasksRow) isUntrusted() bool { return false }
 
+// VerdictsRow is one row of verdicts.
+type VerdictsRow struct {
+	Id            string
+	RunId         string
+	PhaseId       string
+	Verdict       string
+	CitedEvidence *string
+	CitedUrls     *string
+	Outcome       *string
+	Attempt       *int64
+	// RowUntrusted marks whether this row carries untrusted content.
+	RowUntrusted bool
+}
+
+func (r VerdictsRow) values() []any {
+	return []any{r.Id, r.RunId, r.PhaseId, r.Verdict, text(r.CitedEvidence), text(r.CitedUrls), text(r.Outcome), integer(r.Attempt)}
+}
+func (r VerdictsRow) isUntrusted() bool { return r.RowUntrusted }
+
 // VerificationDetailsRow is one row of verification_details.
 type VerificationDetailsRow struct {
 	Id          string
@@ -1752,6 +1834,26 @@ func (r WorkersRow) validate() error {
 	return nil
 }
 
+// WorkflowCompositionsRow is one row of workflow_compositions.
+type WorkflowCompositionsRow struct {
+	Id               string
+	WorkflowId       string
+	WorkflowVersion  string
+	Name             *string
+	Manifest         *string
+	TemplateId       *string
+	Params           *string
+	CheckOnly        *int64
+	EffectiveSummary *string
+	// RowUntrusted marks whether this row carries untrusted content.
+	RowUntrusted bool
+}
+
+func (r WorkflowCompositionsRow) values() []any {
+	return []any{r.Id, r.WorkflowId, r.WorkflowVersion, text(r.Name), text(r.Manifest), text(r.TemplateId), text(r.Params), integer(r.CheckOnly), text(r.EffectiveSummary)}
+}
+func (r WorkflowCompositionsRow) isUntrusted() bool { return r.RowUntrusted }
+
 // WorkflowPhasesRow is one row of workflow_phases.
 type WorkflowPhasesRow struct {
 	RunId                 string
@@ -1768,6 +1870,22 @@ func (r WorkflowPhasesRow) values() []any {
 	return []any{r.RunId, r.PhaseId, r.Ordinal, r.IsCurrent, r.Terminal, text(r.NextPhase), r.HumanApproval, r.AdvancesAutomatically}
 }
 func (r WorkflowPhasesRow) isUntrusted() bool { return false }
+
+// WorkflowProposalsRow is one row of workflow_proposals.
+type WorkflowProposalsRow struct {
+	Id              string
+	WorkflowId      string
+	WorkflowVersion string
+	BlueprintPath   *string
+	BlueprintTitle  *string
+	// RowUntrusted marks whether this row carries untrusted content.
+	RowUntrusted bool
+}
+
+func (r WorkflowProposalsRow) values() []any {
+	return []any{r.Id, r.WorkflowId, r.WorkflowVersion, text(r.BlueprintPath), text(r.BlueprintTitle)}
+}
+func (r WorkflowProposalsRow) isUntrusted() bool { return r.RowUntrusted }
 
 // WorkflowRunDetailsRow is one row of workflow_run_details.
 type WorkflowRunDetailsRow struct {
@@ -1795,6 +1913,19 @@ func (r WorkflowRunDetailsRow) values() []any {
 	return []any{r.Id, r.WorkflowId, r.WorkflowVersion, text(r.CurrentPhase), text(r.ParentRunId), r.Revision, text(r.PauseReason), text(r.AttachPolicy), text(r.BlueprintPath), text(r.StartMessageId), text(r.EndMessageId), text(r.FailureCode), text(r.FailurePhase), text(r.FailureStage), integer(r.FailureRetryable), text(r.FailureMessage)}
 }
 func (r WorkflowRunDetailsRow) isUntrusted() bool { return r.RowUntrusted }
+
+// WorkflowSavesRow is one row of workflow_saves.
+type WorkflowSavesRow struct {
+	Id              string
+	WorkflowId      string
+	WorkflowVersion string
+	TriggerLabel    *string
+}
+
+func (r WorkflowSavesRow) values() []any {
+	return []any{r.Id, r.WorkflowId, r.WorkflowVersion, text(r.TriggerLabel)}
+}
+func (r WorkflowSavesRow) isUntrusted() bool { return false }
 
 // WorkflowsRow is one row of workflows.
 type WorkflowsRow struct {
@@ -1827,6 +1958,7 @@ func (r WorkflowsRow) isUntrusted() bool { return r.RowUntrusted }
 // statement and returns the rows this actor may see alongside any typed
 // incompleteness gaps.
 type Readers struct {
+	BlueprintPlans         func(context.Context, Request) ([]BlueprintPlansRow, []Incomplete, error)
 	Calendar               func(context.Context, Request) ([]CalendarRow, []Incomplete, error)
 	CommandResults         func(context.Context, Request) ([]CommandResultsRow, []Incomplete, error)
 	Confinement            func(context.Context, Request) ([]ConfinementRow, []Incomplete, error)
@@ -1838,6 +1970,7 @@ type Readers struct {
 	EndpointReadiness      func(context.Context, Request) ([]EndpointReadinessRow, []Incomplete, error)
 	Events                 func(context.Context, Request) ([]EventsRow, []Incomplete, error)
 	EventsBounds           func(context.Context) (Bounds, error)
+	FanoutLegs             func(context.Context, Request) ([]FanoutLegsRow, []Incomplete, error)
 	FindingRequirements    func(context.Context, Request) ([]FindingRequirementsRow, []Incomplete, error)
 	GitCommitFiles         func(context.Context, Request) ([]GitCommitFilesRow, []Incomplete, error)
 	GitCommits             func(context.Context, Request) ([]GitCommitsRow, []Incomplete, error)
@@ -1856,6 +1989,7 @@ type Readers struct {
 	Output                 func(context.Context, Request) ([]OutputRow, []Incomplete, error)
 	OverlayPaths           func(context.Context, Request) ([]OverlayPathsRow, []Incomplete, error)
 	PathReservations       func(context.Context, Request) ([]PathReservationsRow, []Incomplete, error)
+	PhaseExits             func(context.Context, Request) ([]PhaseExitsRow, []Incomplete, error)
 	Plan                   func(context.Context, Request) ([]PlanRow, []Incomplete, error)
 	PlanChecks             func(context.Context, Request) ([]PlanChecksRow, []Incomplete, error)
 	ProcessDetails         func(context.Context, Request) ([]ProcessDetailsRow, []Incomplete, error)
@@ -1888,19 +2022,25 @@ type Readers struct {
 	SourceLines            func(context.Context, Request) ([]SourceLinesRow, []Incomplete, error)
 	SystemInfo             func(context.Context, Request) ([]SystemInfoRow, []Incomplete, error)
 	Tasks                  func(context.Context, Request) ([]TasksRow, []Incomplete, error)
+	Verdicts               func(context.Context, Request) ([]VerdictsRow, []Incomplete, error)
 	VerificationDetails    func(context.Context, Request) ([]VerificationDetailsRow, []Incomplete, error)
 	WorkerDetails          func(context.Context, Request) ([]WorkerDetailsRow, []Incomplete, error)
 	WorkerPaths            func(context.Context, Request) ([]WorkerPathsRow, []Incomplete, error)
 	WorkerReports          func(context.Context, Request) ([]WorkerReportsRow, []Incomplete, error)
 	WorkerRounds           func(context.Context, Request) ([]WorkerRoundsRow, []Incomplete, error)
 	Workers                func(context.Context, Request) ([]WorkersRow, []Incomplete, error)
+	WorkflowCompositions   func(context.Context, Request) ([]WorkflowCompositionsRow, []Incomplete, error)
 	WorkflowPhases         func(context.Context, Request) ([]WorkflowPhasesRow, []Incomplete, error)
+	WorkflowProposals      func(context.Context, Request) ([]WorkflowProposalsRow, []Incomplete, error)
 	WorkflowRunDetails     func(context.Context, Request) ([]WorkflowRunDetailsRow, []Incomplete, error)
+	WorkflowSaves          func(context.Context, Request) ([]WorkflowSavesRow, []Incomplete, error)
 	Workflows              func(context.Context, Request) ([]WorkflowsRow, []Incomplete, error)
 }
 
 func (r *Readers) reader(name Name) reader {
 	switch name {
+	case BlueprintPlans:
+		return adapt(BlueprintPlans, r.BlueprintPlans)
 	case Calendar:
 		return adapt(Calendar, r.Calendar)
 	case CommandResults:
@@ -1921,6 +2061,8 @@ func (r *Readers) reader(name Name) reader {
 		return adapt(EndpointReadiness, r.EndpointReadiness)
 	case Events:
 		return adapt(Events, r.Events)
+	case FanoutLegs:
+		return adapt(FanoutLegs, r.FanoutLegs)
 	case FindingRequirements:
 		return adapt(FindingRequirements, r.FindingRequirements)
 	case GitCommitFiles:
@@ -1957,6 +2099,8 @@ func (r *Readers) reader(name Name) reader {
 		return adapt(OverlayPaths, r.OverlayPaths)
 	case PathReservations:
 		return adapt(PathReservations, r.PathReservations)
+	case PhaseExits:
+		return adapt(PhaseExits, r.PhaseExits)
 	case Plan:
 		return adapt(Plan, r.Plan)
 	case PlanChecks:
@@ -2021,6 +2165,8 @@ func (r *Readers) reader(name Name) reader {
 		return adapt(SystemInfo, r.SystemInfo)
 	case Tasks:
 		return adapt(Tasks, r.Tasks)
+	case Verdicts:
+		return adapt(Verdicts, r.Verdicts)
 	case VerificationDetails:
 		return adapt(VerificationDetails, r.VerificationDetails)
 	case WorkerDetails:
@@ -2033,10 +2179,16 @@ func (r *Readers) reader(name Name) reader {
 		return adapt(WorkerRounds, r.WorkerRounds)
 	case Workers:
 		return adapt(Workers, r.Workers)
+	case WorkflowCompositions:
+		return adapt(WorkflowCompositions, r.WorkflowCompositions)
 	case WorkflowPhases:
 		return adapt(WorkflowPhases, r.WorkflowPhases)
+	case WorkflowProposals:
+		return adapt(WorkflowProposals, r.WorkflowProposals)
 	case WorkflowRunDetails:
 		return adapt(WorkflowRunDetails, r.WorkflowRunDetails)
+	case WorkflowSaves:
+		return adapt(WorkflowSaves, r.WorkflowSaves)
 	case Workflows:
 		return adapt(Workflows, r.Workflows)
 	}

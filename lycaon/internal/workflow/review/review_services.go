@@ -48,8 +48,6 @@ type Verdicts struct {
 	VerdictGrounding        func(context.Context, string, []api.CitationGroundingCitedEvidence, []string, []string) (guidance.VerdictGroundingEval, error)
 	OnGateEvidencePersisted func(context.Context, string, string, evidence.Record)
 	OnReviewLoopHeld        ReviewLoopHeldHook
-	// Fragments are the verdict members that a session's catalog declares.
-	Fragments func(ctx context.Context, sessionID string) map[string]any
 	// OnVerdictRefused counts a verdict that the coordinator can repair.
 	OnVerdictRefused          func(context.Context, RefusedVerdict) error
 	WorkerJobsSettled         func(ctx context.Context, sessionID string, jobs []string) (bool, error)

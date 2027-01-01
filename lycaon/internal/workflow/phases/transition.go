@@ -147,7 +147,7 @@ func clearChoiceEntryProofs(vars map[string]any, target workflowdef.PhaseDef) ma
 		vars = runstate.SetGateSatisfied(vars, gate, false)
 	}
 	conditions.DeleteDotPath(vars, "phase_skipped."+target.ID)
-	vars = clearHostAutoAdvancedMarker(vars)
+	vars = runstate.SeenHostAdvance(vars)
 	vars = runstate.SetHostVar(vars, runstate.ReviewLoopAttemptPath(target.ID), "0")
 	return vars
 }

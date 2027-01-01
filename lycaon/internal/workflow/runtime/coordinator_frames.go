@@ -93,7 +93,7 @@ func (l *CoordinatorFrames) BuildCoordinatorTurnFrame(
 		return inject.CoordinatorTurnFrame{WorkflowRevision: active.Revision, RunContext: out}, err
 	}
 	runtime := l.Snapshots.Project(ctx, active, manifest, vars)
-	if err := l.attachPhaseVerdictCall(ctx, sessionID, active, manifest, phase, runtime.PhaseExit); err != nil {
+	if err := l.attachPhaseVerdict(ctx, active, manifest, phase, runtime.PhaseExit); err != nil {
 		var invalid *reviewContractError
 		if !errors.As(err, &invalid) {
 			return inject.CoordinatorTurnFrame{}, err

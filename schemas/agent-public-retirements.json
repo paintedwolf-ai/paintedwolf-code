@@ -1034,11 +1034,10 @@
         "worker_cancel"
       ],
       "delegate_init": [
-        "plan_from_blueprint"
+        "command"
       ],
       "delegate_decompose": [
-        "plan_from_blueprint",
-        "fanout_plan"
+        "command"
       ],
       "delegate_dispatch": [
         "task"
@@ -1047,12 +1046,10 @@
         "pack_board"
       ],
       "parse_decomposition": [
-        "plan_from_blueprint",
-        "fanout_plan"
+        "command"
       ],
       "parse_delegation_plan": [
-        "plan_from_blueprint",
-        "fanout_plan"
+        "command"
       ],
       "handoff_init": [
         "command"
@@ -1073,7 +1070,7 @@
         "version": 1
       },
       "plan_append_review_evidence": [
-        "submit_verdict"
+        "command"
       ],
       "state_query": {
         "content_contract": "paintedwolf.workflow_run_context",
@@ -1084,8 +1081,7 @@
         "version": 1
       },
       "state_update": [
-        "workflow_advance",
-        "workflow_transition"
+        "command"
       ],
       "workflow_user_feedback": {
         "content_contract": "paintedwolf.workflow_run_context",
@@ -1114,6 +1110,33 @@
         "command"
       ],
       "handoff_release_all": [
+        "command"
+      ],
+      "fanout_plan": [
+        "command"
+      ],
+      "submit_verdict": [
+        "command"
+      ],
+      "workflow_advance": [
+        "command"
+      ],
+      "workflow_transition": [
+        "command"
+      ],
+      "workflow_compose": [
+        "command"
+      ],
+      "workflow_compose_from_template": [
+        "command"
+      ],
+      "workflow_persist": [
+        "command"
+      ],
+      "state_start": [
+        "command"
+      ],
+      "workflow_catalog_summaries": [
         "command"
       ]
     },

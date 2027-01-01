@@ -49,7 +49,6 @@ tools:
   watch: sticky
   watch_control: true
 deny_tools:
-  - plan_from_blueprint
   - state_*
 wait_conditions: [process_done, watch_match, http_ready, port_ready]
 watch_conditions: [process_done, process_output, http_ready, port_ready, file_change, git_ref, timer]

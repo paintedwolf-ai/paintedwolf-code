@@ -112,7 +112,7 @@ func (m *Service) decideCoordinatorExit(ctx context.Context, q CoordinatorExit) 
 	}
 	if from, ok := hostAutoAdvancedFromPhase(vars); ok {
 		command := runstate.CommandMeta{Kind: runstate.AdvanceAlreadyCommandKind, Payload: struct{}{}}
-		exit, err := m.newExit(ctx, run, from, command, clearHostAutoAdvancedMarker(vars), nil, "", runstate.WorkerMutation{}, 0,
+		exit, err := m.newExit(ctx, run, from, command, runstate.SeenHostAdvance(vars), nil, "", runstate.WorkerMutation{}, 0,
 			func(context.Context) (*api.WorkflowRun, error) { return run, nil })
 		if err != nil {
 			return nil, err
@@ -144,7 +144,7 @@ func coordinatorExitRefusal(err error, q CoordinatorExit) error {
 		return &toolrejection.ToolReject{Code: code, Data: data}
 	}
 	if gate, ok := runstate.IsPhaseGateUnmet(err); ok {
-		return &toolrejection.ToolReject{Code: policycode.WorkflowGateBlocked, Data: map[string]any{
+		return &toolrejection.ToolReject{Code: policycode.WorkflowTransitionNotArmed, Data: map[string]any{
 			"phase": gate.Phase, "reason": gate.Reason, "failed_gate": gate.FailedGate,
 			"failed_leaves": append([]string{}, gate.FailedLeaves...), "blocked": strings.Join(gate.FailedLeaves, ", "),
 		}}
