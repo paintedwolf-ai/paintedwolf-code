@@ -3041,6 +3041,10 @@ host_facts:
    type: bool
    diagnostic: true
    observation: Whether the session's posture withholds every refused effect class that the tool profile grants.
+ - name: paintedwolf.denied_by_step
+   type: bool
+   diagnostic: true
+   observation: Whether the tool profile grants every refused effect class, and the current step withholds at least one that the posture leaves.
  - name: paintedwolf.denied_external_exec
    type: bool
    diagnostic: true

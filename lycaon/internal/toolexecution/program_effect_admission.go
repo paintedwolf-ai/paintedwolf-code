@@ -26,9 +26,12 @@ type ProgramSurface struct {
 	allowed   toolcontract.CommandEffects
 	// heldByPosture are the profile's effects that the session's posture withholds.
 	heldByPosture toolcontract.CommandEffects
-	profile       string
-	surfaceID     string
-	table         *frozenProgramTable
+	// heldByStep are the effects that the profile and the posture leave and the
+	// surface withholds.
+	heldByStep toolcontract.CommandEffects
+	profile    string
+	surfaceID  string
+	table      *frozenProgramTable
 }
 
 // admitEffects reports whether effects may happen on this surface, and the code
@@ -106,27 +109,34 @@ func (s ProgramSurface) ValidateOperation(bound toolcontract.BoundOperation) err
 // FreezeCommandEffects resolves the profile's command effects and narrows them
 // by the surface restriction when filter.SurfaceID is set.
 func (e *Metadata) FreezeCommandEffects(ctx context.Context, filter platform.ToolFilter) (context.Context, toolcontract.CommandEffects, error) {
+	frozen, allowed, _, err := e.freezeStepEffects(ctx, filter)
+	return frozen, allowed, err
+}
+
+// freezeStepEffects resolves what FreezeCommandEffects admits and the profile's
+// effects that the surface withholds.
+func (e *Metadata) freezeStepEffects(ctx context.Context, filter platform.ToolFilter) (frozen context.Context, allowed, heldByStep toolcontract.CommandEffects, err error) {
 	if e == nil {
-		return ctx, 0, fmt.Errorf("command metadata required")
+		return ctx, 0, 0, fmt.Errorf("command metadata required")
 	}
 	source, ok := e.policy.(interface {
 		FreezeCommandProfile(context.Context, string) (context.Context, toolcontract.CommandEffects, error)
 	})
 	if !ok {
-		return ctx, 0, fmt.Errorf("command profile effect boundary required")
+		return ctx, 0, 0, fmt.Errorf("command profile effect boundary required")
 	}
-	frozen, allowed, err := source.FreezeCommandProfile(ctx, filter.ProfileID)
+	frozen, granted, err := source.FreezeCommandProfile(ctx, filter.ProfileID)
 	if err != nil {
-		return ctx, 0, err
+		return ctx, 0, 0, err
 	}
 	if filter.ProfileID == toolcontract.CoordinatorProfileID && filter.SurfaceID == "" {
-		return ctx, 0, fmt.Errorf("coordinator program requires captured surface")
+		return ctx, 0, 0, fmt.Errorf("coordinator program requires captured surface")
 	}
-	allowed, err = surfacecatalog.RestrictCommandEffects(allowed, filter.SurfaceID)
+	allowed, err = surfacecatalog.RestrictCommandEffects(granted, filter.SurfaceID)
 	if err != nil {
-		return ctx, 0, err
+		return ctx, 0, 0, err
 	}
-	return frozen, allowed, nil
+	return frozen, allowed, granted &^ allowed, nil
 }
 
 // FreezeProgramSurface uses the effective profile boundary and explicit native
@@ -151,11 +161,11 @@ func (e *Metadata) FreezeProgramSurface(ctx context.Context, filter platform.Too
 // freezeEffects resolves the effects a profile and surface admit, without any
 // operation.
 func (e *Metadata) freezeEffects(ctx context.Context, filter platform.ToolFilter) (context.Context, ProgramSurface, error) {
-	frozen, allowed, err := e.FreezeCommandEffects(ctx, filter)
+	frozen, allowed, heldByStep, err := e.freezeStepEffects(ctx, filter)
 	if err != nil {
 		return ctx, ProgramSurface{}, err
 	}
-	surface := ProgramSurface{allowed: allowed, profile: filter.ProfileID, surfaceID: strings.TrimSpace(filter.SurfaceID)}
+	surface := ProgramSurface{allowed: allowed, heldByStep: heldByStep, profile: filter.ProfileID, surfaceID: strings.TrimSpace(filter.SurfaceID)}
 	if source, ok := e.policy.(interface {
 		EffectsHeldByPosture(context.Context, string) toolcontract.CommandEffects
 	}); ok {
@@ -198,8 +208,11 @@ func (s ProgramSurface) describeDenied(data map[string]any, effects toolcontract
 		return
 	}
 	data["class"] = strings.Join(names, ", ")
-	if denied&^s.heldByPosture == 0 {
+	switch {
+	case denied&^s.heldByPosture == 0:
 		data["denied_by_posture"] = true
+	case denied&^(s.heldByPosture|s.heldByStep) == 0:
+		data["denied_by_step"] = true
 	}
 }
 

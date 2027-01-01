@@ -1,6 +1,7 @@
 package toolexecution
 
 import (
+	"context"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
@@ -12,9 +13,20 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
+// postureEffectPolicy leaves effects to a profile whose posture withholds held.
+type postureEffectPolicy struct {
+	programEffectPolicy
+	held toolcontract.CommandEffects
+}
+
+func (p postureEffectPolicy) EffectsHeldByPosture(context.Context, string) toolcontract.CommandEffects {
+	return p.held
+}
+
 // A terminal is refused exactly where command refuses to start an installed
 // program, with the same code and the same effect class, on every surface and
-// under every set of effects a profile and a posture can leave.
+// under every set of effects a profile and a posture can leave. Both refusals
+// name the posture or the step only when the profile itself grants the launch.
 func TestATerminalIsAdmittedWhereCommandStartsPrograms(t *testing.T) {
 	language, err := toolcontract.ReadOnlyLanguageV1()
 	testutil.FailErr(t, "read command catalog", err)
@@ -32,9 +44,12 @@ func TestATerminalIsAdmittedWhereCommandStartsPrograms(t *testing.T) {
 	testutil.FailErr(t, "load surfaces", err)
 
 	classes := []toolcontract.CommandEffectClass{toolcontract.CommandMutation, toolcontract.CommandExternalExec, toolcontract.CommandNetworkEgress}
+	launch, err := toolcontract.NewCommandEffects(toolcontract.CommandExternalExec)
+	testutil.FailErr(t, "compile launch effect", err)
 	codes := map[policycode.Code]int{}
-	check := func(profile, surfaceID string, effects toolcontract.CommandEffects) {
-		executor := NewExecutor(programEffectPolicy{effects: effects}, tools.NewDefaultRegistry(), profile)
+	holders := map[string]int{}
+	check := func(profile, surfaceID string, effects, held toolcontract.CommandEffects) {
+		executor := NewExecutor(postureEffectPolicy{programEffectPolicy{effects: effects}, held}, tools.NewDefaultRegistry(), profile)
 		filter := platform.ToolFilter{ProfileID: profile, SurfaceID: surfaceID}
 		surface, err := executor.Metadata.FreezeProgramSurface(t.Context(), filter, []toolcontract.OperationDefinition{external})
 		testutil.FailErr(t, "freeze command surface", err)
@@ -52,6 +67,19 @@ func TestATerminalIsAdmittedWhereCommandStartsPrograms(t *testing.T) {
 				continue
 			}
 			codes[got.Code]++
+			holder := "profile"
+			switch {
+			case held.Allows(launch):
+				holder = "posture"
+			case effects.Allows(launch):
+				holder = "step"
+			}
+			holders[holder]++
+			for _, data := range []map[string]any{got.Data, want.Data} {
+				if (data["denied_by_posture"] == true) != (holder == "posture") || (data["denied_by_step"] == true) != (holder == "step") {
+					t.Errorf("%s as %s on %q with %v, posture holding %v: the %s withholds the launch, refusal says %v", tool, profile, surfaceID, effects.Names(), held.Names(), holder, data)
+				}
+			}
 			if got.Code != want.Code || got.Data["class"] != want.Data["class"] || got.Data["tool"] != tool {
 				t.Errorf("%s as %s on %q with %v: refusal %+v, command's %+v", tool, profile, surfaceID, effects.Names(), got, want)
 			}
@@ -67,14 +95,22 @@ func TestATerminalIsAdmittedWhereCommandStartsPrograms(t *testing.T) {
 				effects |= bit
 			}
 		}
-		check("implement", "", effects)
-		for _, surfaceID := range catalog.SurfaceIDs() {
-			check(toolcontract.CoordinatorProfileID, surfaceID, effects)
+		for _, posture := range []toolcontract.CommandEffects{0, launch &^ effects} {
+			check("implement", "", effects, posture)
+			for _, surfaceID := range catalog.SurfaceIDs() {
+				check(toolcontract.CoordinatorProfileID, surfaceID, effects, posture)
+			}
 		}
 	}
 	for _, code := range []policycode.Code{{}, policycode.CommandEffectNotAllowed, policycode.CoordinatorOrchestrateWriteDenied} {
 		if codes[code] == 0 {
 			t.Errorf("no case ended with %q: %v", code, codes)
+		}
+	}
+
+	for _, holder := range []string{"profile", "posture", "step"} {
+		if holders[holder] == 0 {
+			t.Errorf("no refusal was withheld by the %s: %v", holder, holders)
 		}
 	}
 

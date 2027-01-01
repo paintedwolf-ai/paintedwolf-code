@@ -12,7 +12,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 |---|---:|
 | OAR core facts | 6 |
 | OAR standard profile facts | 18 |
-| OAR host facts | 1053 |
+| OAR host facts | 1054 |
 | OAR observation functions | 7 |
 | Reader scalar facts | 90 |
 | Reader fact families | 7 |
@@ -368,6 +368,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 | `paintedwolf.deferred_unactivated` | `int` | `internal/oar.CountersFacts` (`lycaon/internal/oar/context_facts.go`, `ledger_record`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `DOOM_LOOP_REPEAT`, `DOOM_LOOP_REPEAT (next-steps)`, `DOOM_LOOP_REPEAT_WARN`, `DOOM_LOOP_REPEAT_WARN (next-steps)` |
 | `paintedwolf.denial_subject` | `string` | `internal/oar.ExecutionFacts` (`lycaon/internal/oar/context_facts.go`, `typed_event`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `REMOTE_PACKAGE_EXECUTION_DESTINATION_DENIED`, `VERIFY_UNVERIFIABLE (copy)` |
 | `paintedwolf.denied_by_posture` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `COMMAND_EFFECT_NOT_ALLOWED (copy)` |
+| `paintedwolf.denied_by_step` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `COMMAND_EFFECT_NOT_ALLOWED (copy)` |
 | `paintedwolf.denied_external_exec` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `COMMAND_EFFECT_NOT_ALLOWED (copy)` |
 | `paintedwolf.denied_mutation` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `COMMAND_EFFECT_NOT_ALLOWED (copy)` |
 | `paintedwolf.denied_network_egress` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `COMMAND_EFFECT_NOT_ALLOWED (copy)` |
