@@ -161,9 +161,8 @@ func establishedRefsChanged(m *Manager, view *managedView, repo initializedRepo,
 
 // tipsMoved compares a repository with the tips it was made with.
 func tipsMoved(head string, refs map[string]string, initialHead string, initialRefs map[string]string) bool {
-	// Older records retained the starting HEAD but no ref map; a repository without refs has an empty one.
-	return head != initialHead || (initialRefs != nil && !maps.Equal(refs, initialRefs)) ||
-		(initialRefs == nil && refs["refs/stash"] != "")
+	// A repository found without its record has an unknown start. One made without refs has an empty map.
+	return initialRefs == nil || head != initialHead || !maps.Equal(refs, initialRefs)
 }
 
 // recordedRepositories names the repositories that a view has a durable record of.

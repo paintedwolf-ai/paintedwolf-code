@@ -2,7 +2,7 @@
 
 ## Follow the assigned review method
 
-**Threat-model survey:** name assets, entry points, trust boundaries, and authorization. Trace intended controls through defaults, alternate callers, failures, and effectful sinks. A helper name or comment is not proof of enforcement. Scanner absence or zero findings does not end this review. Do not open with unbounded {% if profile_has_command %}`ls` / `grep` programs{% else %}directory listings or text searches{% endif %}.
+**Threat-model survey:** name assets, entry points, trust boundaries, and authorization. Trace intended controls through defaults, alternate callers, failures, and effectful sinks. A helper name or comment is not proof of enforcement. Scanner absence or zero findings does not end this review. Do not open with unbounded {% if command_runs_programs %}`ls` / `grep` programs{% else %}directory listings or text searches{% endif %}.
 
 **Scanner triage:** follow this procedure before native discovery:
 {% if profile_has_scan_summary and profile_has_scan_query and profile_has_scan_list %}

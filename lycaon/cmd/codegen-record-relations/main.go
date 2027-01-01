@@ -467,7 +467,7 @@ func releasedCalls(calls map[string]recordrelations.ReleasedCall) string {
 	parts := make([]string, 0, len(calls))
 	for _, tool := range slices.Sorted(maps.Keys(calls)) {
 		c := calls[tool]
-		parts = append(parts, fmt.Sprintf("%q: {Each: %q, Set: %#v, Columns: %#v, Where: %#v}", tool, c.Each, c.Set, c.Columns, c.Where))
+		parts = append(parts, fmt.Sprintf("%q: {Each: %q, Set: %#v, Columns: %#v, Where: %#v, Expressions: %#v}", tool, c.Each, c.Set, c.Columns, c.Where, c.Expressions))
 	}
 	return "map[string]ReleasedCall{" + strings.Join(parts, ", ") + "}"
 }
@@ -598,7 +598,7 @@ func writeSpec(w *recordrelations.WriteSpec) string {
 		}
 		disc := "nil"
 		if op.Discriminator != nil {
-			disc = fmt.Sprintf("&WriteDiscriminator{Column: %q, Values: %s}", op.Discriminator.Column, strs(op.Discriminator.Values))
+			disc = fmt.Sprintf("&WriteDiscriminator{Column: %q, Values: %s, Omitted: %t}", op.Discriminator.Column, strs(op.Discriminator.Values), op.Discriminator.Omitted)
 		}
 		defaults := "nil"
 		if len(op.Defaults) > 0 {

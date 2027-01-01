@@ -521,7 +521,7 @@ func TestCatalogExcludesInternalReaders(t *testing.T) {
 			t.Fatalf("internal reader %q must not appear in agent-public recordrelations catalog", internal)
 		}
 	}
-	for _, pub := range []string{"tasks", "events", "requirements", "worker_details", "scan_details", "decision_details", "elapsed", "calendar"} {
+	for _, pub := range []string{"tasks", "events", "requirements", "worker_details", "scan_details", "decision_requests", "elapsed", "calendar"} {
 		if _, ok := recordrelations.Lookup(pub); !ok {
 			t.Fatalf("expected public relation %q in recordrelations catalog", pub)
 		}

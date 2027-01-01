@@ -17,6 +17,7 @@ message: >-
   What it could keep of them is in {{ folder }}.
   {%- elif place == "folder" -%}
   The worker’s files are in {{ folder }}.
+  {%- if continues %} Its next round has them.{% endif %}
   {%- elif continues -%}
   The worker’s files stay with it, and its next round has them.
   {%- elif place == "mounted" -%}
@@ -38,7 +39,7 @@ message: >-
   round. No worker changes were applied to the project.
   {%- endif %}
 suggested_action: >-
-  {% if reason == "missing_repository" or reason == "unsaved" and (place == "recovered" or place == "folder" or place == "mounted" and not continues) -%}
+  {% if reason == "missing_repository" or reason == "unsaved" and (place == "recovered" or (place == "folder" or place == "mounted") and not continues) -%}
   Copy the files you need and continue with a new worker.
   {%- elif reason == "unsaved" and continues -%}
   Continue with the same worker.
@@ -83,6 +84,20 @@ scenarios:
       place: folder
       folder: /work/worker
       continues: false
+      unlisted: true
+  - id: unsaved_continues_in_folder
+    vars:
+      reason: unsaved
+      place: folder
+      folder: /work/worker
+      continues: true
+      unlisted: false
+  - id: unlisted_continues_in_folder
+    vars:
+      reason: unsaved
+      place: folder
+      folder: /work/worker
+      continues: true
       unlisted: true
   - id: unsaved_moving
     vars:

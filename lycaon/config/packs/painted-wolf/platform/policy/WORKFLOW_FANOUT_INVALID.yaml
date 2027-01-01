@@ -3,17 +3,45 @@ id: WORKFLOW_FANOUT_INVALID
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.agent_type, paintedwolf.count, paintedwolf.leg, paintedwolf.limit, paintedwolf.rejection_code, paintedwolf.rejection_field, paintedwolf.rejection_reason, paintedwolf.workflow_allowed_agents]
+requires_facts: [paintedwolf.agent_type, paintedwolf.count, paintedwolf.leg, paintedwolf.limit, paintedwolf.reason_cause, paintedwolf.reason_fix, paintedwolf.rejection_code, paintedwolf.rejection_field, paintedwolf.rejection_reason, paintedwolf.workflow_allowed_agents]
 when: paintedwolf.rejection_code == "WORKFLOW_FANOUT_INVALID"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:workflow
 message: '{% if paintedwolf.leg %}Row {{ paintedwolf.leg }} of the plan{% else %}The plan{% endif %} was refused{% if paintedwolf.rejection_field %} for `{{ paintedwolf.rejection_field }}`{% endif %}.'
 what: '{% if paintedwolf.leg %}Row {{ paintedwolf.leg }} of the plan{% else %}The plan{% endif %} was refused{% if paintedwolf.rejection_field %} for `{{ paintedwolf.rejection_field }}`{% endif %}.'
-cause: '{% if paintedwolf.rejection_reason == "required" %}The phase needs a value there.{% endif %}{% if paintedwolf.rejection_reason == "too_many" %}It has {{ paintedwolf.count }} entries; {{ paintedwolf.limit }} are allowed.{% endif %}{% if paintedwolf.rejection_reason == "too_long" %}It is {{ paintedwolf.count }} characters long; {{ paintedwolf.limit }} are allowed.{% endif %}{% if paintedwolf.rejection_reason == "read_only" %}Planned workers only read.{% endif %}{% if paintedwolf.rejection_reason == "too_many_legs" %}It has {{ paintedwolf.count }} rows; this phase takes {{ paintedwolf.limit }}.{% endif %}{% if paintedwolf.rejection_reason == "reviewer" %}`{{ paintedwolf.agent_type }}` reviews the result in a later phase.{% endif %}{% if paintedwolf.rejection_reason == "not_allowed" %}`{{ paintedwolf.agent_type }}` is not an agent that this workflow starts.{% endif %}{% if paintedwolf.rejection_reason == "differs" %}The rows of one plan state it differently.{% endif %}'
+cause: '{{ paintedwolf.reason_cause }}'
 why: 'The plan is stored whole or not at all.'
-fix: '{% if paintedwolf.rejection_reason == "required" %}Give it a value and write all rows again.{% endif %}{% if paintedwolf.rejection_reason == "too_many" %}Combine or drop entries, then write all rows again.{% endif %}{% if paintedwolf.rejection_reason == "too_long" %}Shorten it, then write all rows again.{% endif %}{% if paintedwolf.rejection_reason == "read_only" %}Leave `scope` out or give it the mode `read`, then write all rows again.{% endif %}{% if paintedwolf.rejection_reason == "too_many_legs" %}Combine rows, then write the plan again.{% endif %}{% if paintedwolf.rejection_reason == "reviewer" %}Plan a worker that does the work instead of judging it.{% endif %}{% if paintedwolf.rejection_reason == "not_allowed" %}{% if paintedwolf.workflow_allowed_agents %}Choose from {{ paintedwolf.workflow_allowed_agents }}, then write all rows again.{% else %}This phase has no agent to plan for.{% endif %}{% endif %}{% if paintedwolf.rejection_reason == "differs" %}State it once, or the same in every row.{% endif %}'
+fix: '{{ paintedwolf.reason_fix }}'
 instead: 'Keep the rows that were right.'
+x-paintedwolf-reasons:
+  fact: paintedwolf.rejection_reason
+  values: [differs, not_allowed, read_only, required, reviewer, too_long, too_many, too_many_legs]
+  words:
+    differs:
+      cause: 'The rows of one plan state it differently.'
+      fix: 'State it once, or the same in every row.'
+    not_allowed:
+      cause: '`{{ paintedwolf.agent_type }}` is not an agent that this workflow starts.'
+      fix: '{% if paintedwolf.workflow_allowed_agents %}Choose from {{ paintedwolf.workflow_allowed_agents }}, then write all rows again.{% else %}This phase has no agent to plan for.{% endif %}'
+    read_only:
+      cause: 'Planned workers only read.'
+      fix: 'Leave `scope` out or give it the mode `read`, then write all rows again.'
+    required:
+      cause: 'The phase needs a value there.'
+      fix: 'Give it a value and write all rows again.'
+    reviewer:
+      cause: '`{{ paintedwolf.agent_type }}` reviews the result in a later phase.'
+      fix: 'Plan a worker that does the work instead of judging it.'
+    too_long:
+      cause: 'It is {{ paintedwolf.count }} characters long; {{ paintedwolf.limit }} are allowed.'
+      fix: 'Shorten it, then write all rows again.'
+    too_many:
+      cause: 'It has {{ paintedwolf.count }} entries; {{ paintedwolf.limit }} are allowed.'
+      fix: 'Combine or drop entries, then write all rows again.'
+    too_many_legs:
+      cause: 'It has {{ paintedwolf.count }} rows; this phase takes {{ paintedwolf.limit }}.'
+      fix: 'Combine rows, then write the plan again.'
 x-paintedwolf-scenarios:
   - id: required
     vars: {leg: 2, field: prompt, reason: required}

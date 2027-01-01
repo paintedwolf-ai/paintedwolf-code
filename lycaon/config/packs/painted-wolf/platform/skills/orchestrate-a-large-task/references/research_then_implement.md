@@ -8,7 +8,7 @@ The dispatch steps below are coordinator-only: a worker applies the matching res
 
 1. List the open decisions as questions. Separate current external claims ("what does this API return in v3?") from repository questions ("where is this validated today?") — they need different tools.
 2. Mark each question **blocking** or **supplemental**. Blocking means a dependent builder cannot start; supplemental means the builder has a safe default and can proceed while the answer arrives.
-3. Answer the questions yourself with the tools you have or can load. When several questions are independent, workers started together can each take some; choose `agent_type` from the spawn roster in your prompt by what each worker can do. Recommend `research-current-information` for external questions and bounded search and line-inspection programs{% if profile_has_command %} in `command`{% endif %} for repository questions. Finish blocking research before the build that depends on it; separate builders can fan out once the packet is ready.
+3. Answer the questions yourself with the tools you have or can load. When several questions are independent, workers started together can each take some; choose `agent_type` from the spawn roster in your prompt by what each worker can do. Recommend `research-current-information` for external questions and bounded search and line-inspection programs{% if command_runs_programs %} in `command`{% endif %} for repository questions. Finish blocking research before the build that depends on it; separate builders can fan out once the packet is ready.
 4. Collect facts with evidence handles or URLs, scope limits, conflicts found, and remaining uncertainty — not an implementation plan outside its assignment.
 5. Synthesize the answers into a decision packet, which is the artifact this skill exists to produce:
 
@@ -31,7 +31,7 @@ Stop and report rather than proceeding when a blocking claim cannot be verified,
 
 ## Stopping rule
 
-Research ends when every blocking question is answered or explicitly escalated. Supplemental questions may remain open — record them in the packet and continue. Send a researcher back{% if profile_has_instruct_worker %} with `instruct_worker`{% endif %} at most once per unanswered blocking question; a second failure is an escalation, not a third search.
+Research ends when every blocking question is answered or explicitly escalated. Supplemental questions may remain open — record them in the packet and continue. Send a researcher back{% if can_write.instructions_insert %} with an instruction{% endif %} at most once per unanswered blocking question; a second failure is an escalation, not a third search.
 
 ## Report
 
