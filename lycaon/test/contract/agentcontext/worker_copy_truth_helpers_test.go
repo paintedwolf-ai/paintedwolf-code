@@ -109,6 +109,8 @@ func rosterMapForCell(cell workerStateMatrixCell, workerName, handle, workspace 
 		"reason":          string(cell.view.Reason),
 		"about":           "verify auth boundary",
 		"read":            []string{"internal/auth/token.go"},
+
+		"takes_instruction": cell.view.Admits(workerstate.OpInstruct), "has_conversation": true,
 	}
 	if cell.view.State == api.WorkerStateAsking {
 		row["question"] = "Which audience claim applies?"
@@ -149,6 +151,8 @@ var workerToolOps = map[string]workerstate.Operation{
 var volatilePromptVars = map[string]bool{
 	"workers": true, "workers_omitted": true, "workers_asking": true,
 	"workers_delivered": true, "workers_failed": true, "workers_idle": true,
+	"delivered_takes_instruction": true, "failed_takes_instruction": true,
+	"write_workers_to_return_to": true, "read_workers_to_return_to": true,
 	"worker_result": true, "worker_digest": true, "last_worker_decision_request": true,
 	"message_count": true, "has_needs_reply": true, "round_instructions": true,
 	"quiet_minutes": true, "model_calls": true, "estimated_spend_usd": true,

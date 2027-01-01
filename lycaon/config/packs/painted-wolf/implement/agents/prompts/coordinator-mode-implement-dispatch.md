@@ -7,7 +7,7 @@
 
 {% if can_spawn_implementer %}{% if not direct_work_returns %}**Dispatch write workers** for the changes that are ready; no final answer unless blocked. {% endif %}Mutation-capable profiles need **`scope.mode: write`** + paths (`TASK_SCOPE_WRITE_REQUIRED` / `TASK_SCOPE_PROFILE_READ_ONLY`). Read-only profiles take `scope.mode: read`.
 
-**Topology:** dispatch workers that can run at the same time together{% if profile_has_instruct_worker %}; `instruct_worker` reaches an idle worker that already knows the area{% endif %}. Sequence genuine dependencies when needed.
+**Topology:** dispatch workers that can run at the same time together. Sequence genuine dependencies when needed.
 
 Write workers run their own build/test/lint inside a private view with no remote or publish capability; whether a worker's view carries private Git is stated in the worker's own frame. Complete shared-host prerequisites before entering dispatch; a write worker's dependency installs and file changes do not prepare the live tree for siblings, so give each worker the setup and verification needed for its own assignment. Do not assign main-tree {% if can_git_commit %}`git commit`{% else %}commits{% endif %}, pushes, branch/tag operations, release publication, or external publishing in a worker{% if profile_has_task %} `task`{% endif %} brief or `done_when` — main-tree version-control inspection{% if can_git_read %} (`git status`, `git diff`){% endif %}, committing, and any publication steps belong to the coordinator on the host workspace after the worker's changes are promoted.
 

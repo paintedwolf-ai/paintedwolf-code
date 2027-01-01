@@ -697,6 +697,10 @@ anchors:
         result_admits_promote: { type: bool }
         result_admits_reject: { type: bool }
         result_admits_shelve: { type: bool }
+        delivered_takes_instruction: { type: bool }
+        failed_takes_instruction: { type: bool }
+        write_workers_to_return_to: { type: "string[]" }
+        read_workers_to_return_to: { type: "string[]" }
 
   - id: inject.command_jobs
     title: Live handles inject

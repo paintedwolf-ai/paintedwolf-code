@@ -229,6 +229,7 @@ func runCoordinatorInjectRenders(
 		tsInputs = append(tsInputs, p9TurnStateMatrixInputs(cr.auth.Reader)...)
 		tsInputs = append(tsInputs, inject.TurnStateInjectInput{Reader: cr.auth.Reader, Workers: workerStates})
 		tsInputs = append(tsInputs, unreadableRosterInputs(cr.auth.Reader)...)
+		tsInputs = append(tsInputs, instructableRosterInputs(cr.auth.Reader)...)
 		for tIdx, tsIn := range tsInputs {
 			if tIdx > 0 && !firstOfReader[idx] {
 				continue

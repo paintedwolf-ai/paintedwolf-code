@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // TurnStateInjectInput carries variables for inject.turn_state.
@@ -39,11 +40,13 @@ func RenderTurnStateBlock(ctx context.Context, renderer *prompts.InjectRenderer,
 	}
 	// Each state present on the roster gates the guidance for it, and each
 	// result's admitted operations gate the result-action tools offered.
+	ask := reader.Facts()["session_mode"] == string(api.SessionModeAsk)
 	for _, w := range in.Workers {
 		state, _ := w["state"].(string)
 		if state != "" {
 			occ["workers_"+state] = true
 		}
+		addInstructable(occ, w, state, ask)
 		if rawOps, hasOps := w["result_ops"]; hasOps {
 			ops, _ := rawOps.([]string)
 			for _, op := range ops {
@@ -76,4 +79,39 @@ func RenderTurnStateBlock(ctx context.Context, renderer *prompts.InjectRenderer,
 		return "", err
 	}
 	return strings.TrimSpace(block), nil
+}
+
+// addInstructable records what an instruction can reach between rounds. Ask
+// mode refuses one to a write worker. Only a worker with a conversation knows
+// the work it did; a read worker that just delivered is not named, because its
+// result is read first.
+func addInstructable(occ map[string]any, w map[string]any, state string, ask bool) {
+	takes, _ := w["takes_instruction"].(bool)
+	reads := w["scope_mode"] == string(api.TaskScopeModeRead)
+	if !takes || (ask && !reads) {
+		return
+	}
+	switch api.WorkerState(state) {
+	case api.WorkerStateFailed:
+		occ["failed_takes_instruction"] = true
+		return
+	case api.WorkerStateDelivered:
+		occ["delivered_takes_instruction"] = true
+		if reads {
+			return
+		}
+	case api.WorkerStateIdle:
+	default:
+		return
+	}
+	if known, _ := w["has_conversation"].(bool); !known {
+		return
+	}
+	key := "write_workers_to_return_to"
+	if reads {
+		key = "read_workers_to_return_to"
+	}
+	names, _ := occ[key].([]string)
+	name, _ := w["name"].(string)
+	occ[key] = append(names, name)
 }

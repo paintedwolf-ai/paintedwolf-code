@@ -193,6 +193,7 @@ func workerStateRows() ([]map[string]any, error) {
 		rows = append(rows, workerroster.Row{
 			Name: fmt.Sprintf("w-%d", i), Agent: "implementer", ScopeMode: "write",
 			State: view.State, Reason: view.Reason, WorkspaceState: folders[i%len(folders)],
+			TakesInstruction: view.Admits(workerstate.OpInstruct), ChildSessionID: "chat",
 		})
 	}
 	dispositions, err := enumvalues.Of[api.WorkerResultDisposition]()
@@ -224,4 +225,37 @@ func workerStateRows() ([]map[string]any, error) {
 		}
 	}
 	return workerroster.Roster{Rows: rows}.Vars(), nil
+}
+
+// instructableRosterInputs crosses every state that decides whether a worker
+// takes an instruction between rounds with its scope and its conversation.
+func instructableRosterInputs(reader prompts.Reader) []inject.TurnStateInjectInput {
+	settled := &workerstate.Round{Settled: true, Reported: true}
+	var out []inject.TurnStateInjectInput
+	for _, facts := range []workerstate.Facts{
+		{Latest: settled},
+		{Latest: settled, ShelvedChanges: true},
+		{Latest: settled, OpenChanges: true},
+		{Latest: settled, UnaccountedComplete: true},
+		{Latest: &workerstate.Round{Settled: true}},
+		{Latest: &workerstate.Round{}},
+		{Latest: settled, ResultUnreadable: true},
+	} {
+		view := workerstate.Derive(facts)
+		for _, scope := range api.AllTaskScopeModeValues() {
+			for _, chat := range []string{"", "chat"} {
+				var rows []workerroster.Row
+				for _, name := range []string{"parser-fix", "parser-tests"} {
+					rows = append(rows, workerroster.Row{
+						Name: name, Agent: "implementer", ScopeMode: string(scope), State: view.State, Reason: view.Reason,
+						TakesInstruction: view.Admits(workerstate.OpInstruct), ChildSessionID: chat,
+					})
+				}
+				out = append(out,
+					inject.TurnStateInjectInput{Reader: reader, Workers: workerroster.Roster{Rows: rows}.Vars()},
+					inject.TurnStateInjectInput{Reader: reader, Workers: workerroster.Roster{Rows: rows[:1]}.Vars()})
+			}
+		}
+	}
+	return out
 }
