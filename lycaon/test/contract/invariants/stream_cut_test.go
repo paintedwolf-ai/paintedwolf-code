@@ -10,7 +10,7 @@ import (
 
 func TestStreamScreeningSaysWhetherItWasCut(t *testing.T) {
 	t.Parallel()
-	rule := invariantstest.Rule(t, failclosed.Family, "stream-screening-says-whether-it-was-cut")
+	rule := invariantstest.Bare(invariantstest.Rule(t, failclosed.Family, "stream-screening-says-whether-it-was-cut"))
 	for name, tc := range map[string]struct {
 		options string
 		want    invariantstest.Outcome
