@@ -302,6 +302,9 @@ func TestAComputedStatementMayHoldWhatAnotherConnectionRead(t *testing.T) {
 	if _, _, err := runWritten(t, false, broker, cs, "computed", "root.db", "INSERT INTO notes VALUES ('fetched')"); Kind(err) != RecordsCopyRefused {
 		t.Fatalf("insert after the read: kind=%q err=%v, want %q", Kind(err), err, RecordsCopyRefused)
 	}
+	if refused, _ := cs.Refused(); !refused.Unseen {
+		t.Fatalf("refusal %+v does not say that its values were not seen", refused)
+	}
 	if !cs.Untrusted() {
 		t.Fatal("the invocation lost the mark of the untrusted row it read")
 	}

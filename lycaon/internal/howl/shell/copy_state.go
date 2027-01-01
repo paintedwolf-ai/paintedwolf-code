@@ -15,6 +15,9 @@ import (
 type CopyRefusedError struct {
 	Relations []string
 	Target    string
+	// Unseen means that the statement itself reads no such record, and that the
+	// host cannot see where its values came from.
+	Unseen bool
 }
 
 func (e *CopyRefusedError) Error() string {
@@ -100,7 +103,9 @@ func (cs *CopyState) latched() *CopyRefusedError {
 	if cs.refusal == nil {
 		return nil
 	}
-	return &CopyRefusedError{Relations: slices.Clone(cs.refusal.Relations), Target: cs.refusal.Target}
+	refusal := *cs.refusal
+	refusal.Relations = slices.Clone(refusal.Relations)
+	return &refusal
 }
 
 // Commit runs commit unless a copy was refused. A refusal waits for a commit
@@ -130,21 +135,23 @@ func (cs *CopyState) CheckWrite(target string, sources []string, computed bool) 
 	}
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
-	read := map[string]bool{}
+	read, reads := map[string]bool{}, 0
 	if computed || cs.refusal != nil {
 		maps.Copy(read, cs.nonPersistable)
 	}
 	for _, name := range sources {
 		if rel, ok := recordrelations.Lookup(name); ok && !rel.Persistable {
 			read[string(rel.Name)] = true
+			reads++
 		}
 	}
 	if cs.refusal == nil && len(read) == 0 {
 		return nil
 	}
-	rels := slices.Sorted(maps.Keys(read))
+	refusal := CopyRefusedError{Relations: slices.Sorted(maps.Keys(read)), Target: target, Unseen: reads == 0}
 	if cs.refusal == nil {
-		cs.refusal = &CopyRefusedError{Relations: slices.Clone(rels), Target: target}
+		cs.refusal = &refusal
+		return cs.latched()
 	}
-	return &CopyRefusedError{Relations: rels, Target: target}
+	return &refusal
 }

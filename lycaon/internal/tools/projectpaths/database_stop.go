@@ -136,6 +136,9 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 			if copyErr.Target != "" {
 				data["records_save_target"] = copyErr.Target
 			}
+			if copyErr.Unseen {
+				data["records_values_unseen"] = true
+			}
 		}
 		code = policycode.CommandRecordsCopyRefused
 	case shell.DatabaseHostOwned:

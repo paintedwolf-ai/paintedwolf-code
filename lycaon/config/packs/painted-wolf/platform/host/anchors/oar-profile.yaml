@@ -1059,6 +1059,9 @@ host_facts:
  - name: paintedwolf.records_required
    type: string
    diagnostic: true
+ - name: paintedwolf.records_values_unseen
+   type: bool
+   diagnostic: true
  - name: paintedwolf.records_save_target
    type: string
    diagnostic: true
