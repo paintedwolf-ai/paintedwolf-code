@@ -25,7 +25,7 @@ import (
 func ObserveTurnWorkerRoster(t *testing.T, ctx context.Context, h *Harness, sessionID string) tools.TurnWorkerRoster {
 	t.Helper()
 	actor := workerrecords.Actor{SessionID: sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: sessionID}
-	aff, err := h.Boards.WorkerReader().SessionAffordances(ctx, actor, time.Time{})
+	aff, err := h.Boards.WorkerReader().SessionAffordances(ctx, actor)
 	testutil.FailErr(t, "observe turn worker roster", err)
 	return tools.TurnWorkerRoster{Known: true, Rounds: aff.ObservedRounds}
 }

@@ -117,18 +117,14 @@ func TestDatabaseAuthorityRejectsForeignOrMissingListing(t *testing.T) {
 }
 
 func TestToolProfileSnapshotClonesAllMutableSlices(t *testing.T) {
-	wait := []string{"http_ready"}
-	watch := []string{"file_change"}
 	records := []recordrelations.Kind{recordrelations.SessionKind}
 	roots := []string{"r1"}
 	live := sandbox.ToolProfile{
-		ID:              "agent",
-		Tools:           map[string]bool{"command": true},
-		WaitConditions:  wait,
-		WatchConditions: watch,
-		Records:         records,
-		CommandScope:    recordrelations.CommandScopeRecords,
-		RootRelations:   roots,
+		ID:            "agent",
+		Tools:         map[string]bool{"command": true},
+		Records:       records,
+		CommandScope:  recordrelations.CommandScopeRecords,
+		RootRelations: roots,
 	}
 	b := sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{live})
 	b.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile {
@@ -139,26 +135,20 @@ func TestToolProfileSnapshotClonesAllMutableSlices(t *testing.T) {
 	testutil.FailErr(t, "freeze profile snapshot", err)
 
 	// Mutating the source slices in place must not alter the frozen snapshot.
-	wait[0] = "timer"
-	watch[0] = "timer"
 	records[0] = recordrelations.ReviewKind
 	roots[0] = "r2"
 
 	// Give the live profile full access so any withheld access must come from the frozen snapshot.
 	live = sandbox.ToolProfile{
-		ID:             "agent",
-		Tools:          map[string]bool{"command": true},
-		WaitConditions: []string{"http_ready"},
-		Records:        []recordrelations.Kind{recordrelations.SessionKind, recordrelations.ReviewKind},
-		CommandScope:   recordrelations.CommandScopeRecords,
-		RootRelations:  []string{"r1", "r2"},
+		ID:            "agent",
+		Tools:         map[string]bool{"command": true},
+		Records:       []recordrelations.Kind{recordrelations.SessionKind, recordrelations.ReviewKind},
+		CommandScope:  recordrelations.CommandScopeRecords,
+		RootRelations: []string{"r1", "r2"},
 	}
 	reach, ok := b.ProfileRecordsReach(frozen, "worker", live.ID, recordrelations.Topology{})
 	if !ok {
 		t.Fatal("ProfileRecordsReach returned ok=false")
-	}
-	if !reach.LoopbackProbe {
-		t.Fatal("mutated WaitConditions leaked into frozen snapshot")
 	}
 	if !reach.Kinds[recordrelations.SessionKind] || reach.Kinds[recordrelations.ReviewKind] {
 		t.Fatalf("mutated Records leaked into frozen snapshot: %+v", reach.Kinds)
@@ -171,6 +161,8 @@ func TestToolProfileSnapshotClonesAllMutableSlices(t *testing.T) {
 func TestProfileRecordsReachIntersectsReadinessAcrossCommandAndProbe(t *testing.T) {
 	extExec, err := toolcontract.NewCommandEffects(toolcontract.CommandExternalExec)
 	testutil.FailErr(t, "external exec effects", err)
+	probe, err := toolcontract.NewCommandTokens(toolcontract.TokenLoopbackProbe)
+	testutil.FailErr(t, "probe token", err)
 	byCommand := sandbox.ToolProfile{
 		ID:             "agent",
 		Tools:          map[string]bool{"command": true},
@@ -178,8 +170,8 @@ func TestProfileRecordsReachIntersectsReadinessAcrossCommandAndProbe(t *testing.
 	}
 	byProbe := sandbox.ToolProfile{
 		ID:             "agent",
-		Tools:          map[string]bool{"wait": true},
-		WaitConditions: []string{"http_ready"},
+		Tools:          map[string]bool{"command": true},
+		CommandEffects: probe,
 	}
 	neither := sandbox.ToolProfile{
 		ID:    "agent",

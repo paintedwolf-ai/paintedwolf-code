@@ -63,7 +63,6 @@ func newComposedProgramFixture(t *testing.T, toolsEnabled ...string) *databaseFi
 	allowed := map[string]bool{
 		"command": true,
 		"python":  true,
-		"wait":    true,
 	}
 	for _, name := range toolsEnabled {
 		allowed[name] = true
@@ -71,7 +70,6 @@ func newComposedProgramFixture(t *testing.T, toolsEnabled ...string) *databaseFi
 	profile := sandbox.ToolProfile{
 		ID:             "fixture",
 		Tools:          allowed,
-		WaitConditions: []string{"process_done"},
 		CommandEffects: classes,
 	}
 	f := &databaseFixture{
