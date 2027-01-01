@@ -256,6 +256,13 @@ func definitions() []definition {
 			reasons:   userRuleReasons,
 		},
 		{
+			gate:      api.GateUnreadCommand,
+			stages:    []Stage{StagePreSpawn},
+			when:      ordinaryAction,
+			requires:  ProducerRule | ProducerLease,
+			predicate: unreadCommand,
+		},
+		{
 			gate:      api.GateExplicitApprovalRequest,
 			stages:    []Stage{StagePreSpawn},
 			when:      func(f Facts) bool { return f.ApprovalRequest != nil && f.CapabilityWidening == nil },
@@ -817,6 +824,15 @@ func userRule(f Facts) (bool, []Fact, string) {
 		}
 	}
 	return true, cited, ""
+}
+
+// unreadCommand fires where a rule could hold for a command that nobody can name
+// before it runs. A deny rule asks here too, since it may be about another command.
+func unreadCommand(f Facts) (bool, []Fact, string) {
+	if f.UnreadStart == "" || f.Leased {
+		return false, nil, ""
+	}
+	return true, []Fact{fact("command.started_by", f.UnreadStart, "argv")}, f.UnreadStart
 }
 
 func userRuleReasons(f Facts) []string {

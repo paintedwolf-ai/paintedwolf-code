@@ -125,6 +125,8 @@ func quietLabel(reason gate.Reason, secret *SecretScreen) string {
 			return "your " + reason.RuleCategory + " rule for " + reason.RulePattern
 		}
 		return reason.Subject
+	case api.GateUnreadCommand:
+		return "commands started by " + reason.Subject + " that the app cannot name"
 	case api.GateSecretOutbound:
 		if secret != nil {
 			return secretQuietLabel(secret)

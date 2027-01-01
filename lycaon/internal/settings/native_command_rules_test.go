@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestNativeCommandRulesFollowReachedArgv(t *testing.T) {
@@ -88,15 +89,20 @@ func TestToolRulesHoldForTheInstalledProgram(t *testing.T) {
 // program run with argv.
 func installedProgramDenied(t *testing.T, tool string, argv ...string) bool {
 	t.Helper()
+	return installedProgramAnswer(t, settings.ApprovalRule{Category: settings.ApprovalCategoryTool, Pattern: tool, Effect: settings.ApprovalEffectDeny}, argv).Denied
+}
+
+func installedProgramAnswer(t *testing.T, rule settings.ApprovalRule, argv []string) *hitl.ApprovalResult {
+	t.Helper()
 	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "global.yaml"))
 	testutil.FailErr(t, "create approval store", err)
-	testutil.FailErr(t, "save the rule", store.PutGlobal(settings.ApprovalConfig{Rules: []settings.ApprovalRule{{Category: settings.ApprovalCategoryTool, Pattern: tool, Effect: settings.ApprovalEffectDeny}}}))
+	testutil.FailErr(t, "save the rule", store.PutGlobal(settings.ApprovalConfig{Rules: []settings.ApprovalRule{rule}}))
 	result, err := settings.NewRuleApprovalGate(store, settingstest.EmptySources()).Evaluate(t.Context(), hitl.ProposedAction{Invocation: hitl.ActionInvocation{
 		Tool: "command", NativeCommand: toolcontract.ExternalLaunchForm(), ActionEntry: hitl.ActionEntry{EntryTool: "command"},
 		BoundStages: []toolcontract.ExecutionStage{{Argv: argv}},
 	}})
 	testutil.FailErr(t, "evaluate the installed program", err)
-	return result.Denied
+	return result
 }
 
 // A rule on a subcommand holds behind every option the installed program takes
@@ -176,7 +182,8 @@ func TestToolRulesHoldForAProgramAnotherOneStarts(t *testing.T) {
 				`bash -c -- 'rg x'`, `bash -c -e 'rg x'`, `bash -eo pipefail -c 'rg x'`, `bash --rcfile f -c 'rg x'`, `sh -c 'rg "$1"' sh x`,
 				`timeout -vk 1 5 rg x`, `timeout -k1 5 rg x`, `nice -n5 rg x`, `xargs --max-args 1 rg x`, `xargs --max-procs=4 rg x`, `xargs --replace rg {}`,
 				`command -p rg x`, `sudo -u me A=1 rg x`, `sudo -nu me rg x`, `setsid -w rg x`, `stdbuf -oL rg x`, `stdbuf --output L rg x`,
-				`find . -exec rg x {} ';'`, `find . -name a -exec echo {} + -ok rg x {} ';'`, `pwsh -NoProfile -Command rg x`,
+				`find . -exec rg x {} ';'`, `find . -name a -exec echo {} + -ok rg x {} ';'`, `bash -c 'eval rg x'`,
+				`pwsh -NoProfile -Command rg x`, `pwsh -command 'rg x'`, `pwsh --com rg x`, `pwsh -WD sub -C rg x`, `pwsh -EncodedCommand cgBnACAAeAA=`, `pwsh -ec cgBnACAAeAA=`,
 			},
 			"does not ask": {
 				`env -C rg ls`, `env -u rg ls`, `env -S 'ls rg'`, `cat rg`, `timeout -s rg 5 ls`,
@@ -200,6 +207,54 @@ func TestToolRulesHoldForAProgramAnotherOneStarts(t *testing.T) {
 					t.Errorf("a rule on %s for %q: matched %v", rule, line, denied)
 				}
 			}
+		}
+	}
+}
+
+// Words that name no command ask wherever the person has a rule on a command,
+// and only there.
+func TestACommandThatTheWordsDoNotNameAsks(t *testing.T) {
+	unread := []string{
+		`bash -c '"$@"' _ rg x`, `bash -c '$X y'`, `env bash -c '"$X"'`, `bash -c 'eval "$X"'`, `bash -c '/bin/r? x'`, `bash -c 'if'`,
+		`pwsh -Command:rg x`, `pwsh -Command -`, `pwsh -EncodedCommand x`,
+	}
+	named := []string{`bash -c 'ls "$X"'`, `bash -c '~/bin/tool x'`, `bash script.sh "$X"`, `pwsh -NoLogo -File a.ps1 -c x`, `ls x`, `python3.12 -m json.tool`}
+	for _, tc := range []struct {
+		rule settings.ApprovalRule
+		asks bool
+	}{
+		{settings.ApprovalRule{Category: settings.ApprovalCategoryTool, Pattern: "rg", Effect: settings.ApprovalEffectAsk}, true},
+		{settings.ApprovalRule{Category: settings.ApprovalCategoryTool, Pattern: "git *", Effect: settings.ApprovalEffectDeny}, true},
+		{settings.ApprovalRule{Category: settings.ApprovalCategoryCommand, Pattern: "npm publish*", Effect: settings.ApprovalEffectDeny}, true},
+		{settings.ApprovalRule{Category: settings.ApprovalCategoryPath, Pattern: "*.pem", Effect: settings.ApprovalEffectAsk}, false},
+		{settings.ApprovalRule{Category: settings.ApprovalCategoryMCP, Pattern: "*", Effect: settings.ApprovalEffectAsk}, false},
+	} {
+		check := func(want bool, lines []string) {
+			for _, line := range lines {
+				stage, err := exec.StagesFromCommandLine(line)
+				testutil.FailErr(t, "read "+line, err)
+				result := installedProgramAnswer(t, tc.rule, append([]string{stage[0].Name}, stage[0].Args...))
+				if asked := result.Required() && slices.Contains(result.Decision.Gates(), api.GateUnreadCommand); asked != want || result.Denied {
+					t.Errorf("with a rule on %s, %q: asked %v, denied %v", tc.rule.Pattern, line, asked, result.Denied)
+				}
+			}
+		}
+		check(tc.asks, unread)
+		check(false, named)
+	}
+}
+
+// A rule on a command's words holds for the command that another program starts.
+func TestCommandRulesHoldForAProgramAnotherOneStarts(t *testing.T) {
+	rule := settings.ApprovalRule{Category: settings.ApprovalCategoryCommand, Pattern: "pip install *", Effect: settings.ApprovalEffectDeny}
+	for line, want := range map[string]bool{
+		`pip install x`: true, `env pip install x`: true, `bash -c 'cd sub && pip install x'`: true, `python3 -m pip install x`: true, `python3.12 -I -m pip install x`: true,
+		`pip list`: false, `python3 -m pip list`: false, `python3 pip install x`: false, `echo pip install x`: false,
+	} {
+		stage, err := exec.StagesFromCommandLine(line)
+		testutil.FailErr(t, "read "+line, err)
+		if denied := installedProgramAnswer(t, rule, append([]string{stage[0].Name}, stage[0].Args...)).Denied; denied != want {
+			t.Errorf("%q: denied %v", line, denied)
 		}
 	}
 }
@@ -246,7 +301,7 @@ func TestAnAskNamesAndQuietsEveryRuleThatMatches(t *testing.T) {
 			action := hitl.ProposedAction{
 				Invocation: hitl.ActionInvocation{Tool: "command", NativeCommand: toolcontract.ExternalLaunchForm(), ActionEntry: hitl.ActionEntry{EntryTool: "command", Check: tc.check}},
 				Resources:  hitl.ActionResources{HostResources: []string{"docker"}}, Scope: hitl.ActionScope{SessionID: "chat"},
-				Execution:  hitl.ActionExecution{Contained: hitl.Contained{FSJailed: true, Egress: hitl.ContainedEgressProxy}},
+				Execution: hitl.ActionExecution{Contained: hitl.Contained{FSJailed: true, Egress: hitl.ContainedEgressProxy}},
 			}
 			for _, argv := range tc.stages {
 				action.Invocation.BoundStages = append(action.Invocation.BoundStages, toolcontract.ExecutionStage{Argv: argv, CommandLine: strings.Join(argv, " ")})

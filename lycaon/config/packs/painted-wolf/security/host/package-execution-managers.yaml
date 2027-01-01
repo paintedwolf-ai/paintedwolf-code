@@ -79,16 +79,23 @@ wrappers:
     command_flags: [-m]
     value_flags: [-W, -X]
     no_command_flags: [-c]
+  # PowerShell takes its options in any case and shortened: "[" begins what may be left out.
   - executable: pwsh
     mode: shell_command
-    command_flags: [-Command, -c]
-    value_flags: [-ExecutionPolicy, -ep, -InputFormat, -OutputFormat, -Version, -WindowStyle, -WorkingDirectory, -wd]
-    no_command_flags: [-File, -f, -EncodedCommand, -e, -ec]
+    command_flags: ["-c[ommand]", -commandwithargs, -cwa]
+    encoded_flags: ["-e[ncodedcommand]", -ec]
+    value_flags: ["-ex[ecutionpolicy]", -ep, "-inp[utformat]", -if, "-o[utputformat]", -of, "-w[indowstyle]", "-wo[rkingdirectory]", -wd, "-config[urationname]", -configurationfile, "-cus[tompipename]", "-settings[file]"]
+    no_command_flags: ["-f[ile]", "-h[elp]", "-?", "-v[ersion]"]
+    switches: ["-i[nteractive]", "-l[ogin]", -mta, "-noe[xit]", "-nol[ogo]", "-noni[nteractive]", "-nop[rofile]", -noprofileloadtime, "-sshs[ervermode]", -sta]
   - executable: powershell
     mode: shell_command
-    command_flags: [-Command, -c]
-    value_flags: [-ExecutionPolicy, -ep, -InputFormat, -OutputFormat, -Version, -WindowStyle, -WorkingDirectory, -wd]
-    no_command_flags: [-File, -f, -EncodedCommand, -e, -ec]
+    command_flags: ["-c[ommand]", -commandwithargs, -cwa]
+    encoded_flags: ["-e[ncodedcommand]", -ec]
+    value_flags: ["-ex[ecutionpolicy]", -ep, "-inp[utformat]", -if, "-o[utputformat]", -of, "-w[indowstyle]", "-wo[rkingdirectory]", -wd, "-config[urationname]", -configurationfile, "-cus[tompipename]", "-settings[file]", "-v[ersion]"]
+    no_command_flags: ["-f[ile]", "-h[elp]", "-?"]
+    switches: ["-i[nteractive]", "-l[ogin]", -mta, "-noe[xit]", "-nol[ogo]", "-noni[nteractive]", "-nop[rofile]", -noprofileloadtime, "-sshs[ervermode]", -sta]
+  - executable: eval
+    mode: written_command
 
 # `registry` names an entry in package-registries.yaml. download_hosts are
 # general-purpose sites a manager also fetches from; only a recognized package
