@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/gitstate"
+	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -110,5 +111,31 @@ func TestHeadMovedSincePassComparesTheCheckoutsOwnPosition(t *testing.T) {
 	delete(reader.states, root)
 	if !moved() {
 		t.Error("an unreadable position counts as unmoved")
+	}
+}
+
+// A file that is written without pause keeps every pass inexact. News about
+// other branches must not answer that with one pass after another.
+func TestHeadMovedSincePassAfterAFileThatNeverRests(t *testing.T) {
+	st, ctx, root := openLedgerOnDisk(t)
+	position := gitstate.State{Repo: gitstate.RepoPresent, HeadCommit: "aaa", HeadRef: "main"}
+	st.Git.SetGitReader(&fakeGitReader{states: map[string]gitstate.State{root: position}})
+	content := "line\n"
+	writeRootFile(t, root, "growing.log", content)
+	defer st.Inventory.snapshots.ObserveSurveys(func(sourcesnapshot.SurveyEvent) {
+		content += "line\n"
+		writeRootFile(t, root, "growing.log", content)
+	})()
+	roots := onDiskRoots(root)
+	testutil.FailErr(t, "inventory", st.Inventory.EnsureInventory(ctx, InventoryRequest{ProjectID: "p1", RootsGeneration: 1, Roots: roots}))
+	state, err := st.Inventory.InventoryState(ctx, "p1", inventoryBranch(roots), 1)
+	testutil.FailErr(t, "inventory state", err)
+	snapshot, err := st.Inventory.snapshots.Get(ctx, state.SnapshotID)
+	testutil.FailErr(t, "read the capture", err)
+	if snapshot.Quality == sourcesnapshot.CaptureExact {
+		t.Fatal("the capture is exact although the file never rested")
+	}
+	if st.Inventory.HeadMovedSincePass(ctx, "p1", roots) {
+		t.Error("an unmoved checkout counts as moved")
 	}
 }
