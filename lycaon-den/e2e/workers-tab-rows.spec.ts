@@ -4,7 +4,7 @@ import { PRODUCT_TEXT_SCALES } from "../shared/app-state-types.ts";
 import { apiJson, bootstrapChatSession, openBottomTab, sendChatPrompt, settledChatSessionId, webE2e } from "./helpers.ts";
 import { manualHarnessTools } from "./manual-harness-tools.ts";
 
-const QUESTION = "Should the report keep the three older sections, or may I replace them with the single summary table that the second reviewer asked for in the last round of comments on the draft?";
+const QUESTION = "Should the report keep the three older sections, or may I replace them with the single summary table that the second reviewer asked for in the last round?";
 const NAMES = ["notes-writer", "reviewer-of-the-generated-interface-definitions-and-consumers"] as const;
 
 /** Where each part of a row lies, left to right, and which parts are shortened. */
