@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/bgprocess"
@@ -28,7 +29,8 @@ type RunningProgramResult struct {
 	Handle        string                  `json:"handle"`
 	WatchHandle   string                  `json:"watch_handle,omitempty"`
 	WaitCondition *awaitstore.Condition   `json:"wait_condition,omitempty"`
-	// ListeningPorts are the approved ports on which the program listens.
+	// ListeningPorts are the approved ports on which the program listened when
+	// this call returned.
 	ListeningPorts []uint16 `json:"listening_ports,omitempty"`
 	// Chunks are the output so far, up to OutputCursor. UnreadBytes of it stay
 	// for a read from there. Truncated says that the host dropped the start.
@@ -182,7 +184,7 @@ func firstOutput(output bgprocess.RawOutput, budget int) (shown []bgprocess.Outp
 		}
 		if len(chunk.Text) > budget {
 			if end-chunk.Cursor == int64(len(chunk.Text)) {
-				chunk.Text = strings.ToValidUTF8(chunk.Text[:max(0, budget)], "")
+				chunk.Text = wholeCharacters(chunk.Text, budget)
 				if line := strings.LastIndexByte(chunk.Text, '\n'); line >= 0 {
 					chunk.Text = chunk.Text[:line+1]
 				}
@@ -200,6 +202,21 @@ func firstOutput(output bgprocess.RawOutput, budget int) (shown []bgprocess.Outp
 		shown = append(shown, chunk)
 	}
 	return shown, output.Next
+}
+
+// wholeCharacters is the start of text that fits limit bytes and splits no
+// character. Bytes that are no text stay and count as what they are.
+func wholeCharacters(text string, limit int) string {
+	limit = max(0, min(limit, len(text)))
+	for cut := limit; cut > 0 && limit-cut < utf8.UTFMax; cut-- {
+		if utf8.RuneStart(text[cut-1]) {
+			if utf8.FullRuneInString(text[cut-1 : limit]) {
+				return text[:limit]
+			}
+			return text[:cut-1]
+		}
+	}
+	return text[:limit]
 }
 
 func programReceiptCertainty(outcome ProgramOutcome) toolcontract.EffectCertainty {
