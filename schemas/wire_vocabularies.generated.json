@@ -3547,6 +3547,12 @@
         "shutdown"
       ]
     },
+    "TurnEffectKind": {
+      "values": [
+        "ends",
+        "parks"
+      ]
+    },
     "TurnOrigin": {
       "values": [
         "user",

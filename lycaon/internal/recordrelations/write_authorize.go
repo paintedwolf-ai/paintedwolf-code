@@ -197,7 +197,10 @@ func (w *WriteSpec) ResolveOperation(
 				ok = true
 			}
 		}
-		if !ok {
+		if !ok || raw == nil {
+			if op.Discriminator.Omitted {
+				matched = append(matched, op)
+			}
 			continue
 		}
 		val, isStr := raw.(string)

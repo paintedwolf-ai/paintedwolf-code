@@ -90,6 +90,7 @@ var readerScalarBehavioralFamily = map[string]string{
 	"plan_research_depths":             "catalog_and_runner",
 	"plan_stub_headings":               "catalog_and_runner",
 	"profile_can_park_command":         "catalog_and_runner",
+	"command_runs_programs":            "catalog_and_runner",
 	"profile_command_external_exec":    "catalog_and_runner",
 	"profile_command_mutation":         "catalog_and_runner",
 	"profile_command_network_egress":   "catalog_and_runner",
@@ -129,7 +130,6 @@ var readerScalarBehavioralFamily = map[string]string{
 	"surface_publishes_text":   "role_specific",
 	"step_writes":              "role_specific",
 	"card_may_dispatch":        "role_specific",
-	"worker_check_ins":         "role_specific",
 
 	// Visual-show scalars.
 	"visual_show_page":                   "visual_show",

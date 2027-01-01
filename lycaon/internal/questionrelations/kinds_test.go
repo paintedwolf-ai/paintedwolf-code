@@ -93,7 +93,7 @@ func TestEachRowIsShownForItsOwnKindOnly(t *testing.T) {
 		if len(workers) > 0 {
 			out["worker details"] = true
 		}
-		decisions, err := questionrelations.ReadDecisionDetails(ctx, rc, all)
+		decisions, err := questionrelations.ReadDecisionRequests(ctx, rc, all)
 		testutil.FailErr(t, "read decision details", err)
 		if len(decisions) > 0 {
 			out["decision details"] = true

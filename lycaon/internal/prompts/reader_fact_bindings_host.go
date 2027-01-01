@@ -126,6 +126,7 @@ func profileAndRunnerReaderRegistrations() []ReaderBindingRegistration {
 	allRoles := ReaderApplicability{AllRoles: true}
 	return []ReaderBindingRegistration{
 		NewReaderScalarBinding(ReaderFactProfileCommandMutation, buildSrc, allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
+		NewReaderScalarBinding(ReaderFactCommandRunsPrograms, buildSrc, allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
 		NewReaderScalarBinding(ReaderFactProfileCommandExternalExec, buildSrc, allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
 		NewReaderScalarBinding(ReaderFactProfileCommandNetworkEgress, buildSrc, allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
 		NewReaderScalarBinding(ReaderFactTokenSessionOwnedProcessControl, buildSrc, allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
@@ -208,8 +209,6 @@ func roleWorkerOutputRegistrations() []ReaderBindingRegistration {
 		NewReaderScalarBinding(ReaderFactStepWrites, workerSrc(ReaderSourceDerived), workerApp, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
 		NewReaderScalarBinding(ReaderFactCardMayDispatch, coordSrc(ReaderSourceSurface), coordApp, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
 		NewReaderScalarBinding(ReaderFactCardMayDispatch, workerSrc(ReaderSourceDerived), workerApp, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
-		NewReaderScalarBinding(ReaderFactWorkerCheckIns, coordSrc(ReaderSourceDerived), coordApp, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
-		NewReaderScalarBinding(ReaderFactWorkerCheckIns, workerSrc(ReaderSourceDerived), workerApp, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
 	}
 }
 

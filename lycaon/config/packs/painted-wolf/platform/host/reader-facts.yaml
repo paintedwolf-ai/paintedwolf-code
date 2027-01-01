@@ -95,6 +95,9 @@ facts:
   - name: profile_can_park_command
     type: bool
     states: The offered command schema accepts until_complete.
+  - name: command_runs_programs
+    type: bool
+    states: The command tool runs programs on files, not only on the session records and skill files.
   - name: profile_command_external_exec
     type: bool
     states: The executor admits command programs that run external executables.
@@ -257,9 +260,6 @@ facts:
   - name: web_search_enabled
     type: bool
     states: Web search and fetch are enabled for this session.
-  - name: worker_check_ins
-    type: "[]map[string]any"
-    states: Worker tools, offered or loadable, that reach the coordinator, each with the chat item its presentation catalog entry declares (note or question); empty for coordinators.
   - name: worker_leg
     type: bool
     states: The session was started by a coordinator and reports to it.

@@ -148,6 +148,8 @@ var recordsCommandForms = []RecordsCommandForm{
 	{Name: "cat", SkillReadOnlyTargets: true},
 	{Name: "head", SkillReadOnlyTargets: true},
 	{Name: "sed", RequireQuietFlag: true, SkillReadOnlyTargets: true},
+	{Name: "wait"},
+	{Name: "subscribe"},
 }
 
 // LookupRecordsCommandForm returns the typed records-scope form policy for name.

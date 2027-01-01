@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -43,8 +44,7 @@ func (m *Service) bindTaskBranch(ctx context.Context, tc *tools.ToolContext, tas
 	}
 	tc.Source.SourceWorkspaceKind = api.SourceWorkspaceKindWorker
 	tc.Source.WorkerSourceRoots = workerSourceRootPaths(layout.Roots)
-	tc.Source.Roots = namedAsInProject(layout.Roots, tc.Source.Roots)
-	tc.Source.WorkerBranchRoot = root
+	bindBranchFolders(tc, root, layout)
 	tc.Source.WorkerBranchName = workspace.BranchName(root)
 	tc.Source.WorkerBranchID = string(enginepaths.BranchNameOf(root))
 	tc.Source.RecordViewProcess = workspace.BranchProcessRecorder(root)
@@ -66,30 +66,49 @@ func namedAsInProject(branch, current []projectroot.RootRef) []projectroot.RootR
 	return named
 }
 
-// Folders returns those of the project's folders that the calls of a chat
-// reach. A worker with a branch has the folders that the branch was made from.
+func bindBranchFolders(tc *tools.ToolContext, root string, layout workspace.SandboxLayout) {
+	tc.Source.Roots = namedAsInProject(layout.Roots, tc.Source.Roots)
+	tc.Source.WorkerBranchRoot = root
+}
+
+// Folders returns those of the project's folders that the programs of a chat
+// find in an environment variable. A worker with a branch has the folders that
+// the branch was made from.
 func (m *Service) Folders(ctx context.Context, sess *api.Session, current []projectroot.RootRef) ([]projectroot.RootRef, error) {
-	jobID := workercontext.Job(ctx)
-	if m == nil || m.tasks == nil || jobID == "" || !sess.IsWorkerChild() {
+	if m == nil || sess == nil {
 		return current, nil
+	}
+	call := tools.ToolContext{Source: tools.InvocationSource{Roots: current, ActiveRootID: sess.WorkspaceRootID}}
+	if err := m.bindListedBranch(ctx, sess, &call); err != nil {
+		return nil, err
+	}
+	named := projectpaths.NamedFolders(call)
+	return slices.DeleteFunc(slices.Clone(current), func(folder projectroot.RootRef) bool {
+		return !slices.ContainsFunc(named, func(n projectpaths.NamedFolder) bool { return n.Root.ID == folder.ID })
+	}), nil
+}
+
+// A branch that is not made yet, or is gone, narrows nothing.
+func (m *Service) bindListedBranch(ctx context.Context, sess *api.Session, call *tools.ToolContext) error {
+	jobID := workercontext.Job(ctx)
+	if m.tasks == nil || jobID == "" || !sess.IsWorkerChild() {
+		return nil
 	}
 	task, err := m.readTask(ctx, jobID)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	root := strings.TrimSpace(task.WorkspaceRoot)
 	if root == "" {
-		return current, nil
+		return nil
 	}
 	layout, err := workspace.LoadBranchLayout(root)
 	if errors.Is(err, os.ErrNotExist) {
-		return current, nil
+		return nil
 	}
 	if err != nil {
-		return nil, err
+		return err
 	}
-	return slices.DeleteFunc(slices.Clone(current), func(folder projectroot.RootRef) bool {
-		_, ok := projectroot.RootRefByID(layout.Roots, folder.ID)
-		return !ok
-	}), nil
+	bindBranchFolders(call, root, layout)
+	return nil
 }

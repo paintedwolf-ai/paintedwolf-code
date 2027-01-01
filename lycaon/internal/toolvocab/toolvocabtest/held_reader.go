@@ -20,7 +20,7 @@ func ReaderHolding(held map[string]bool) (prompts.Reader, error) {
 	tools := make(map[string]bool, len(held))
 	var offered []string
 	for name, ok := range held {
-		if !ok || (strings.HasPrefix(name, toolcontract.ReachCommandDeniedPrefix) || slices.Contains(toolcontract.ReachCommandMarks(), name)) {
+		if !ok || (strings.HasPrefix(name, toolcontract.ReachCommandDeniedPrefix) || strings.HasPrefix(name, toolcontract.ReachCommandFormPrefix) || name == toolcontract.ReachCommandFormsOnly || slices.Contains(toolcontract.ReachCommandMarks(), name)) {
 			continue
 		}
 		tools[name] = true

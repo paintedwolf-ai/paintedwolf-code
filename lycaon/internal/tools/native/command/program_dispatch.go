@@ -99,9 +99,9 @@ type ProgramOwners struct {
 	ReviewRead    projectpaths.ReadReview
 	Builtins      func(BuiltinPorts) (builtins map[string]commandprogram.OperationDispatcher, release func(), err error)
 	DeclareLaunch func(ctx context.Context, tc tools.ToolContext, executionID, cwd string, argv []string) error
-	// SettleInvocation runs once at outer invocation end (after program
-	// evaluation and supervised jobs finish) so deferred request effects
-	// surface outcomes and errors through the command result.
+	// SettleInvocation runs once when the foreground has ended. Background jobs
+	// write no records, so nothing waits for them, and the command's result
+	// states what became of the requests.
 	SettleInvocation func(context.Context) error
 }
 
@@ -283,7 +283,7 @@ func (d *ProgramDispatcher) Invoke(ctx context.Context, request commandprogram.O
 		request.Process.Times.Unmeasured()
 	}
 	if reader, only := d.run.recordsOnly(ctx); only {
-		if !native || !recordsScopeCommand(spec.Name) || d.natives[spec.Name].Prepare == nil {
+		if !native || !recordsScopeCommand(spec.Name) || d.natives[spec.Name].Prepare == nil && d.builtins[spec.Name] == nil {
 			reject := recordsScopeReject(spec.Name, reader)
 			return commandprogram.Produced(d.refuseArgv(ctx, spec, request, reject, streams))
 		}

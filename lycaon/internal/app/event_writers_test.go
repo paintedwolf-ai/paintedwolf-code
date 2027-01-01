@@ -385,7 +385,7 @@ func questionColumns(t *testing.T, readers *recordrelations.Readers) map[string]
 	for _, rel := range recordrelations.All() {
 		if !slices.Contains([]recordrelations.Name{
 			recordrelations.Tasks, recordrelations.Events, recordrelations.Requirements,
-			recordrelations.WorkerDetails, recordrelations.ScanDetails, recordrelations.DecisionDetails,
+			recordrelations.WorkerDetails, recordrelations.ScanDetails, recordrelations.DecisionRequests,
 			recordrelations.VerificationDetails,
 		}, rel.Name) {
 			continue

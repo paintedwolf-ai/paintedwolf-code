@@ -54,7 +54,7 @@ func (l *toolBatch) settleUnattemptedCalls(
 		if err != nil {
 			return history, turnTools, err
 		}
-		turnTools = l.settleToolRow(ctx, sess, sessionID, call.Name, turnTools, st)
+		turnTools = l.settleToolRow(ctx, sess, sessionID, call.Name, msg.ToolResult, turnTools, st)
 	}
 	return history, turnTools, nil
 }
@@ -64,10 +64,11 @@ func (l *toolBatch) settleToolRow(
 	ctx context.Context,
 	sess *api.Session,
 	sessionID, toolName string,
+	result *api.ToolResult,
 	turnTools []string,
 	st *promptLoopTurnState,
 ) []string {
-	l.announceToolAskAfterCommit(ctx, sessionID, toolName)
+	l.announceToolAskAfterCommit(ctx, sessionID, toolName, result)
 	l.Nudges.publishWorkerProgress(ctx, sess, st.workerRunID(), st.progress().SettleCall(), false)
 	return append(turnTools, toolName)
 }

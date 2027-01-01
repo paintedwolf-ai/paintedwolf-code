@@ -2,6 +2,7 @@ package assembly
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -145,6 +146,28 @@ func TestPromptTurnReadsWorkspaceRootsOnce(t *testing.T) {
 	}
 	if reads != 1 {
 		t.Fatalf("workspace roots loaded %d times, want one immutable turn snapshot", reads)
+	}
+}
+
+// A prompt never goes out without the folders that could not be read.
+func TestUnreadFoldersEndThePrompt(t *testing.T) {
+	for _, sess := range []*api.Session{
+		{ID: "coordinator", AgentType: orchestration.ProfileCoordinator},
+		{ID: "worker", ParentSessionID: "coordinator", AgentType: "repo-researcher"},
+	} {
+		t.Run(sess.ID, func(t *testing.T) {
+			eng := prefixStabilityEngine(t)
+			deps := eng.deps()
+			deps.WorkspaceRoots = func(context.Context, *api.Session) ([]map[string]any, int, string, int) {
+				return nil, -1, "", 0
+			}
+			eng.SetDeps(withTestTurnReader(deps))
+			sess.WorkspacePath = t.TempDir()
+			eng.BeginPromptTurn(sess.ID, "")
+			if _, err := eng.BuildCompletionMessages(t.Context(), sess, nil, nil); !errors.Is(err, errFoldersUnread) {
+				t.Fatalf("prompt without its folders: %v", err)
+			}
+		})
 	}
 }
 

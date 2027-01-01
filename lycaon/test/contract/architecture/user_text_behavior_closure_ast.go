@@ -148,8 +148,6 @@ var coordinatorOccurrenceGates = map[string]bool{
 	"verify_command":         true,
 	// Results a canceled folder removal kept, from removedFolderVars.
 	"overlays": true,
-	// The loop value of the templates that include coordinator-reach-tool.md.
-	"check_in": true,
 }
 
 type coordinatorGateSite struct {
