@@ -32,8 +32,8 @@ func TestInterruptedLandingEndsOrStaysDecidable(t *testing.T) {
 				target := filepath.Join(f.source, "main.go")
 				crashDuring(t, func() {
 					tx, err := beginPromoteTransactionWith(dir, job.ID, []promoteMutation{{
-						path: "main.go", original: []byte("package main\n"), originalExists: true, originalMode: 0o644,
-						target: []byte("package changed\n"), targetExists: true,
+						path: "main.go", original: checkpoint.HeldContent([]byte("package main\n")), originalExists: true, originalMode: 0o644,
+						target: checkpoint.HeldContent([]byte("package changed\n")), targetExists: true,
 					}}, checkpoint.TransactionConfig{Reached: func(step checkpoint.TransactionStep, _ string) error {
 						if step == checkpoint.StepTargetMutated {
 							panic(errPromoteCrash)
