@@ -33,8 +33,6 @@ type Finding struct {
 
 // Store records worker findings keyed by root session.
 type Store interface {
-	// Append reports whether it inserted a new finding.
-	Append(context.Context, string, string, string, string, string) (bool, error)
 	Delivery(context.Context, string) (Delivery, error)
 	CommitDelivery(context.Context, string, string, Delivery) error
 	Get(context.Context, string, int64) (Finding, error)

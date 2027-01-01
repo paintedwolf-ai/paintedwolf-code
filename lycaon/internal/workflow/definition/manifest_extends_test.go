@@ -7,9 +7,10 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
+	"gopkg.in/yaml.v3"
+
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"gopkg.in/yaml.v3"
 )
 
 func TestResolveManifestExtendsPlanHasParameters(t *testing.T) {

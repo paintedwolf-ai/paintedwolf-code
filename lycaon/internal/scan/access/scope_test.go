@@ -21,7 +21,7 @@ func TestCallerScopeNarrowsAScan(t *testing.T) {
 			Readable:   func(p string) bool { return strings.HasPrefix(p, "pkg/") },
 		},
 	}
-	scope := CallerScope{Enforced: true, ProjectID: "proj-a", Folders: []AuthorizedFolder{folder}}
+	scope := CallerScope{ProjectID: "proj-a", Folders: []AuthorizedFolder{folder}}
 
 	rec := api.CodeScan{
 		ID:             "scan-1",

@@ -4,7 +4,16 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/app"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
@@ -40,13 +49,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/pkg/api"
-	"io"
-	"os"
-	"os/exec"
-	"path/filepath"
-	"strings"
-	"testing"
-	"time"
 )
 
 // noChangesNothingReviewCallers maps every production caller of
@@ -64,8 +66,7 @@ var noChangesNothingReviewCallers = map[string]string{
 	"internal/tools/native/gitcmd/file_mutation.go:(*fileMutation).reviewContext": "git_rm",
 	"internal/tools/native/source_approval.go:reviewAgentMutation":                "native_mv",
 	"internal/tools/native/source_approval.go:reviewHeldAgentMutation":            "python_write",
-	"internal/worker/overlay_tools.go:RegisterOverlayTools":                       "document_edit",
-	"internal/workflow/persist_tools.go:RegisterPersistTool":                      "document_edit",
+	"internal/worker/result_decision_rows.go:(*ResultDecisionRows).land":          "document_edit",
 }
 
 type noChangeFixture struct {

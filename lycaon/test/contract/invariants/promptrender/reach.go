@@ -9,6 +9,7 @@ import (
 
 	"crypto/sha256"
 	"encoding/hex"
+
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -258,7 +259,7 @@ func closeoutTurnReader(st hoststate.CoordinatorState, worker bool) (prompts.Rea
 	}
 	visible := []string{}
 	if worker {
-		visible = []string{"complete_leg"}
+		visible = []string{"command"}
 	}
 	return prompts.NewReader(prompts.HostFacts{
 		SessionMode:           string(st.SessionMode),
@@ -297,7 +298,7 @@ func workerCloseoutReader(ws hoststate.WorkerState) (prompts.Reader, error) {
 		CommandExternalHidden: ws.CommandExternalHidden,
 	}, prompts.TurnProjection{
 		ProfileID: ws.ToolProfile,
-		Offered:   []string{"complete_leg"},
+		Offered:   []string{"command"},
 		Declared:  true,
 	})
 }

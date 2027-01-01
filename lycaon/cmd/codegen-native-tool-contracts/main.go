@@ -244,10 +244,6 @@ func renderContractRow(b *bytes.Buffer, row nativemanifest.ToolContractRow) erro
 	if err != nil {
 		return fmt.Errorf("%s: %w", row.Tool, err)
 	}
-	order, err := turnOrderConstant(row.TurnOrder)
-	if err != nil {
-		return fmt.Errorf("%s: %w", row.Tool, err)
-	}
 	lifecycle, err := lifecycleConstant(row.Lifecycle)
 	if err != nil {
 		return fmt.Errorf("%s: %w", row.Tool, err)
@@ -264,8 +260,6 @@ func renderContractRow(b *bytes.Buffer, row nativemanifest.ToolContractRow) erro
 		b.WriteString(", BatchConcurrencyLimit: ")
 		b.WriteString(strconv.Itoa(row.BatchConcurrencyLimit))
 	}
-	b.WriteString(", Order: ")
-	b.WriteString(order)
 	b.WriteString(", Lifecycle: ")
 	b.WriteString(lifecycle)
 	b.WriteString(", Capabilities: ")
@@ -497,17 +491,6 @@ func reversibilityConstant(value string) (string, error) {
 		return "ReversibilityIrreversible", nil
 	default:
 		return "", fmt.Errorf("unknown reversibility %q", value)
-	}
-}
-
-func turnOrderConstant(value string) (string, error) {
-	switch value {
-	case "", nativemanifest.TurnOrderNormal:
-		return "TurnOrderNormal", nil
-	case nativemanifest.TurnOrderTerminal:
-		return "TurnOrderTerminal", nil
-	default:
-		return "", fmt.Errorf("unknown turn_order %q", value)
 	}
 }
 

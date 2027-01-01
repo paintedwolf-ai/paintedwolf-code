@@ -16,36 +16,31 @@ func configRoot(t *testing.T) string {
 }
 
 // The task-finished notice renders every result shape with and without the
-// tools it names: supplied values appear, and a tool is named only when offered.
+// session records: supplied values appear, a statement only for a reader that
+// can run it.
 func TestWorkerResultNoticeRendersEveryShape(t *testing.T) {
 	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: configRoot(t)})
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "LoadToolProfiles", err)
-	named := []string{"promote_overlay", "reject_overlay", "instruct_worker"}
-	namedLoaded := map[string]bool{}
-	for _, tool := range named {
-		namedLoaded[tool] = true
-	}
-	withNamed, err := prompts.NewReader(prompts.HostFacts{
+	withRecords, err := prompts.NewReader(prompts.HostFacts{
 		Profiles:  profiles,
 		RootCount: 1,
 		WebSearch: true,
 	}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
-		Offered:   readerDeclaredOffer(profiles, prompts.CoordinatorProfileID, named, namedLoaded),
 		Declared:  true,
 	})
-	testutil.FailErr(t, "NewReader withNamed", err)
-	withoutNamed, err := prompts.NewReader(prompts.HostFacts{
+	testutil.FailErr(t, "NewReader withRecords", err)
+	withoutRecords, err := prompts.NewReader(prompts.HostFacts{
 		Profiles:  profiles,
 		RootCount: 1,
 		WebSearch: true,
 	}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
-		Offered:   readerDeclaredOffer(profiles, prompts.CoordinatorProfileID, []string{"recall"}, map[string]bool{"recall": true}),
+		Offered:   []string{"skills_read"},
 		Declared:  true,
 	})
-	testutil.FailErr(t, "NewReader withoutNamed", err)
+	testutil.FailErr(t, "NewReader withoutRecords", err)
 	shapes := map[string]map[string]any{
 		"changed": {"worker": "fixer", "leg_status": "complete", "result_handle": "result-1",
 			"changed": []string{"src/a.go"}, "changed_omitted": 2},
@@ -55,9 +50,9 @@ func TestWorkerResultNoticeRendersEveryShape(t *testing.T) {
 	}
 	for name, notice := range shapes {
 		for _, offered := range []bool{true, false} {
-			reader := withoutNamed
+			reader := withoutRecords
 			if offered {
-				reader = withNamed
+				reader = withRecords
 			}
 			data := map[string]any{"worker_result": notice}
 			prompts.MergeCoordinatorKickVarsForTools(data, reader)
@@ -77,10 +72,8 @@ func TestWorkerResultNoticeRendersEveryShape(t *testing.T) {
 				}
 			}
 			if !offered {
-				for _, tool := range named {
-					if strings.Contains(out, "`"+tool+"`") {
-						t.Fatalf("%s: names %s without offering it\n%s", name, tool, out)
-					}
+				if strings.Contains(out, "sqlite3") {
+					t.Fatalf("%s states a statement that the reader cannot run\n%s", name, out)
 				}
 			}
 		}

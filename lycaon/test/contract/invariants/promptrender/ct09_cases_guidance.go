@@ -400,6 +400,18 @@ func toolReachKey(auth hoststate.TurnAuthority, tools ...string) string {
 	return b.String()
 }
 
+// writesRow reports whether the reader can make the named change of the session
+// records.
+func writesRow(r prompts.Reader, operation string) bool {
+	can, _ := r.Facts()["can_write"].(map[string]bool)
+	return can[operation]
+}
+
+func readsTable(r prompts.Reader, table string) bool {
+	can, _ := r.Facts()["can_read"].(map[string]bool)
+	return can[table]
+}
+
 func readerFact(r prompts.Reader, name string) bool {
 	v, _ := r.Facts()[name].(bool)
 	return v

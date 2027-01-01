@@ -85,29 +85,13 @@ func (l *PromptLoop) ExecuteBatchForContract(
 	return out.history, err
 }
 
-// toolBatch runs one assistant message's tool calls: ordering, concurrency, holds, and settlement.
+// toolBatch runs one assistant message's tool calls: concurrency, holds, and settlement.
 func registryContract(reg tools.ToolRegistry, name string) (toolcontract.Contract, bool) {
 	if reg == nil {
 		return toolcontract.Contract{}, false
 	}
 	def, ok := reg.Definition(name)
 	return def.Contract, ok
-}
-
-func reorderToolBatchExecution(reg tools.ToolRegistry, calls []api.ToolCall) []api.ToolCall {
-	if len(calls) < 2 {
-		return calls
-	}
-	var normal, terminal []api.ToolCall
-	for i := range calls {
-		contract, _ := registryContract(reg, calls[i].Name)
-		if contract.Order == toolcontract.TurnOrderTerminal {
-			terminal = append(terminal, calls[i])
-		} else {
-			normal = append(normal, calls[i])
-		}
-	}
-	return append(normal, terminal...)
 }
 
 func concurrentRunLimit(reg tools.ToolRegistry, run []api.ToolCall) int {
@@ -141,7 +125,6 @@ type toolCallOutcome struct {
 	// endTurn is a host fault that ends the turn once toolMsg is durable.
 	endTurn           error
 	planItemCompleted bool
-	operations        []string
 }
 
 func partitionToolBatchRuns(reg tools.ToolRegistry, calls []api.ToolCall) [][]api.ToolCall {
@@ -315,7 +298,6 @@ func (l *toolBatch) executeToolCallsInTurn(
 	if baseToolCtx.Turn.SpendWindDown {
 		toolCalls = filterSpendSoftStopToolCalls(toolCalls)
 	}
-	toolCalls = reorderToolBatchExecution(l.Context.Deps.Tools, toolCalls)
 	toolCalls = sanitizeToolCallsForExecution(toolCalls)
 	// Persist only storage-safe tool results.
 	result.history = patchAssistantToolCalls(result.history, assistantMessageID, toolCalls)
@@ -666,7 +648,6 @@ func (l *toolBatch) runConcurrentToolBatch(
 				taskMessageID:     out.toolMsg.ID,
 				endTurn:           out.endTurn,
 				planItemCompleted: out.planItemCompleted,
-				operations:        out.operations,
 			}
 			l.appendParallelResult(ctx, commit, &outcomes[i])
 		}(idx, tc)
@@ -753,7 +734,6 @@ type singleToolOutcome struct {
 	// durable.
 	endTurn           error
 	planItemCompleted bool
-	operations        []string
 }
 
 func (l *toolBatch) executeOneToolCall(
@@ -854,7 +834,6 @@ func (l *toolBatch) executeOneToolCall(
 		handleEligible:    sess != nil && toolEvidenceEligible(run, tc.Name, tc.Args),
 		deliveries:        run.captures.sourceDeliveries,
 		planItemCompleted: run.captures.planItemCompleted,
-		operations:        run.captures.operations,
 	}
 }
 

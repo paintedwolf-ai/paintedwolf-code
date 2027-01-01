@@ -23,14 +23,12 @@ type callRecord struct {
 	programRefusal           *tools.ProgramRefusalVisibility
 	programProgressPublished bool
 	planItemCompleted        bool
-	// operations are the row operations that the call carried out.
-	operations       []string
-	sourceContext    *api.SourceContext
-	overlayPromotion *api.OverlayPromotion
-	ownerRef         string
-	fileEdits        []api.FileEditSnapshot
-	fileEditsOmitted int
-	filesChanged     bool
+	sourceContext            *api.SourceContext
+	overlayPromotion         *api.OverlayPromotion
+	ownerRef                 string
+	fileEdits                []api.FileEditSnapshot
+	fileEditsOmitted         int
+	filesChanged             bool
 	// changed names the files and databases the call changed, changedMore counts
 	// the ones it does not name, and recordsWritten names the relations.
 	changed         []string
@@ -92,7 +90,6 @@ func toolCapturesFrom(tc tools.ToolContext) toolCaptures {
 		commandStarted:           out.Command.Started,
 		sourceRun:                out.SourceRun,
 		cardFacts:                slices.Clone(out.CardFacts),
-		operations:               out.Operations(),
 		workerReport:             out.WorkerReport,
 		completion:               out.Completion,
 		turnEffect:               out.TurnEffect,

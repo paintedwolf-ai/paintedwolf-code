@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -90,7 +91,7 @@ func TestWorkerCopyStateMatrixAndReachability(t *testing.T) {
 	}
 
 	for _, profile := range profiles {
-		if !profile.Tools["complete_leg"] {
+		if !slices.Contains(profile.RecordWriteOperations, "deliveries.insert") {
 			continue
 		}
 		var reachable []string
@@ -172,10 +173,10 @@ func TestWorkerCopyAdmissionAgreement(t *testing.T) {
 			Reader:  reader,
 		})
 		contractcheck.FailErr(t, "render turn state", err)
-		for tool, op := range workerToolOps {
-			if strings.Contains(block, "`"+tool+"`") && !cell.view.Admits(op) {
+		for act, op := range workerActs {
+			if strings.Contains(block, act) && !cell.view.Admits(op) {
 				t.Errorf("cell %s (%s/%s) offered %s (%s) which state does not admit (ops=%v)",
-					cell.name, cell.view.State, cell.view.Reason, tool, op, cell.view.Ops)
+					cell.name, cell.view.State, cell.view.Reason, act, op, cell.view.Ops)
 			}
 		}
 	}
@@ -195,8 +196,6 @@ func TestWorkerCopyAdmissionAgreement(t *testing.T) {
 	stepOp := map[string]workerstate.Operation{
 		"worker_cancel":   workerstate.OpWithdraw,
 		"task":            workerstate.OpStart,
-		"promote_overlay": workerstate.OpPromote,
-		"reject_overlay":  workerstate.OpReject,
 		"instruct_worker": workerstate.OpInstruct,
 	}
 	for code, facts := range refusalStates {

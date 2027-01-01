@@ -28,9 +28,9 @@ func TestValidateFamiliesRejectsOverlapAndUnknown(t *testing.T) {
 		ApprovalReversibility: map[string]string{"command": nativemanifest.TierRecoverable},
 		Families: map[string][]string{
 			"command": {"command", "missing"},
-			"other":   {"page_open"},
+			"other":   {"command"},
 		},
-		ResourceImplied: map[string][]string{"not_a_fact": {"page_open"}},
+		ResourceImplied: map[string][]string{"not_a_fact": {"command"}},
 	}
 	err := cfg.ValidateFamilies()
 	if err == nil {
@@ -79,7 +79,7 @@ func TestImpliedControlsBelongToOneResourceFamily(t *testing.T) {
 }
 
 func TestValidateFamiliesRejectsLauncherInControlFamily(t *testing.T) {
-	tools := []string{"terminal_open", "terminal_send", "terminal_close", "wait", "command", "page_act"}
+	tools := []string{"terminal_open", "terminal_send", "terminal_close", "wait", "page_open", "page_act"}
 	tiers := map[string]string{}
 	for _, name := range tools {
 		tiers[name] = nativemanifest.TierReversible

@@ -10,8 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"gopkg.in/yaml.v3"
+
+	"github.com/lycaon/lycaon/internal/settingsoverlay"
 )
 
 func configRelPath() string {

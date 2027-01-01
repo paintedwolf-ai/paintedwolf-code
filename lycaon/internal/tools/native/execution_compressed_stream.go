@@ -7,6 +7,7 @@ import (
 	"os"
 
 	"github.com/klauspost/compress/zstd"
+
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/zstdcodec"

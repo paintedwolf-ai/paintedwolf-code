@@ -1,9 +1,10 @@
 package command
 
 import (
+	"testing"
+
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/confine"
-	"testing"
 )
 
 func TestRenderedRunningTerminalCaptureHasSuccessfulTypedResult(t *testing.T) {

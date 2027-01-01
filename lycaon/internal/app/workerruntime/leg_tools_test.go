@@ -11,15 +11,15 @@ import (
 // A worker leg names exactly what its request offers: skills_read only when
 // the compiled catalog holds a skill.
 func TestOfferedLegToolsFollowSkills(t *testing.T) {
-	metas := []tools.ToolMeta{{Name: "command"}, {Name: "skills_read"}, {Name: " "}, {Name: "complete_leg"}}
+	metas := []tools.ToolMeta{{Name: "command"}, {Name: "skills_read"}, {Name: " "}, {Name: "wait"}}
 	for _, tc := range []struct {
 		name    string
 		machine inject.Machine
 		want    []string
 	}{
-		{"empty catalog", inject.Machine{ProfileID: "explore_readonly", SkillCount: 0}, []string{"command", "complete_leg"}},
-		{"catalog with a skill", inject.Machine{ProfileID: "explore_readonly", SkillCount: 1}, []string{"command", "skills_read", "complete_leg"}},
-		{"machine not compiled", inject.Machine{}, []string{"command", "skills_read", "complete_leg"}},
+		{"empty catalog", inject.Machine{ProfileID: "explore_readonly", SkillCount: 0}, []string{"command", "wait"}},
+		{"catalog with a skill", inject.Machine{ProfileID: "explore_readonly", SkillCount: 1}, []string{"command", "skills_read", "wait"}},
+		{"machine not compiled", inject.Machine{}, []string{"command", "skills_read", "wait"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := offeredLegTools(metas, tc.machine); !slices.Equal(got, tc.want) {
