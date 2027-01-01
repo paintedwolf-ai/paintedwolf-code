@@ -20,7 +20,7 @@ var profileRows = []profileRow{
 	{
 		ID:       "implement",
 		Grants:   []string{"restore_version", "command"},
-		Eager:    []string{"command", "command_output", "complete_leg", "request_tools", "skills_read", "terminal_open", "terminal_close"},
+		Eager:    []string{"command", "command_output", "request_tools", "skills_read", "terminal_open", "terminal_close"},
 		Deferred: []string{"page_open", "page_act", "page_close", "capture_page", "secret_generate", "secret_list", "secret_revoke"},
 		Denied:   []string{"delegate_start", "state_set", "write", "read", "grep", "find", "list_dir", "jq", "http_request"},
 		Effects:  []toolcontract.CommandEffectClass{toolcontract.CommandReadOnly, toolcontract.CommandMutation, toolcontract.CommandExternalExec, toolcontract.CommandNetworkEgress},
@@ -28,7 +28,7 @@ var profileRows = []profileRow{
 	{
 		ID:       "explore_readonly",
 		Grants:   []string{"command"},
-		Eager:    []string{"command", "complete_leg", "request_tools", "skills_read"},
+		Eager:    []string{"command", "request_tools", "skills_read"},
 		Deferred: []string{"page_open", "page_act", "page_close", "capture_page"},
 		Denied:   []string{"write", "git_commit", "secret_generate", "read", "grep", "find", "list_dir", "jq", "git_status", "git_diff", "git_log", "git_show"},
 		Effects:  []toolcontract.CommandEffectClass{toolcontract.CommandReadOnly},

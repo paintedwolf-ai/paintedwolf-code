@@ -59,8 +59,8 @@ func TestLoopProseFinishInputOmitsToolsOnFirstTurn(t *testing.T) {
 		},
 	})
 	testutil.FailErr(t, "loop.Run failed", err)
-	if len(client.requests) != 1 || len(client.requests[0].Tools) != 1 || client.requests[0].Tools[0].Name != "complete_leg" {
-		t.Fatalf("request tools = %+v, want exactly [complete_leg]", client.requests)
+	if len(client.requests) != 1 || len(client.requests[0].Tools) != 1 || client.requests[0].Tools[0].Name != "command" {
+		t.Fatalf("request tools = %+v, want exactly [command]", client.requests)
 	}
 	if readCalls != 0 {
 		t.Fatalf("prose-finish turn executed %d read calls", readCalls)

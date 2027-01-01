@@ -2,6 +2,9 @@ id: coordinator
 description: Coordinator tools without worker dispatch, waiting, progress rows or mutating commands
 command_effects: [read_only, external_exec, network_egress]
 record_write_operations:
+  - landings.insert
+  - rejections.insert
+  - shelvings.insert
   - user_questions.insert
   - user_questions.insert_secret
   - fanout_legs.insert
@@ -14,10 +17,6 @@ record_write_operations:
   - blueprint_plans.insert
 tools:
   inspect_source: sticky
-  promote_overlay: sticky
-  reject_overlay: sticky
-  shelve_overlay: sticky
-  preview_overlay: sticky
   restore_version: true
   web_search: sticky
   command: sticky

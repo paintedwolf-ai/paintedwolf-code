@@ -3,6 +3,7 @@ description: Implementer — stock implement surface with deferred command
 command_effects: [read_only, mutation, external_exec, network_egress]
 command_tokens: [session-owned-process-control, await-host-condition, loopback-probe, register-subscription]
 record_write_operations:
+  - deliveries.insert
   - shared_findings.insert
   - decision_requests.insert
 tools:
@@ -14,7 +15,6 @@ tools:
   fetch_url: true
   command: true
   python: sticky
-  complete_leg: sticky
   skills_read: sticky
   secret_generate: true
   secret_list: true

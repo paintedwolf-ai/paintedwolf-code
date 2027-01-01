@@ -1,6 +1,8 @@
 id: implement
 description: Implementer without peer findings, decisions, waiting or restore_version, loading terminal_open on request
 command_effects: [read_only, mutation, external_exec, network_egress]
+record_write_operations:
+  - deliveries.insert
 tools:
   recall: sticky
   pack_board: sticky
@@ -8,7 +10,6 @@ tools:
   web_search: true
   fetch_url: true
   command: sticky
-  complete_leg: sticky
   secret_generate: true
   secret_list: true
   secret_revoke: true

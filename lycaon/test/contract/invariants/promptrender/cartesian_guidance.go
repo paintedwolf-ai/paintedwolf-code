@@ -16,8 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolreach"
-	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -72,57 +70,6 @@ func collectDistinctReachAuthorities(s *Stock, cReps []coordRep, wReps []workerR
 	}
 	for _, i := range distinctReaderIndexes(len(wReps), func(i int) prompts.Reader { return wReps[i].auth.Reader }) {
 		out = append(out, labeledAuth{label: wReps[i].ws.ID, auth: wReps[i].auth})
-	}
-	// Narrowed recall and overlay projections no stock state produces, so the
-	// recall and overlay guidance branches that read those facts render.
-	if len(cReps) > 0 {
-		baseAuth := cReps[0].auth
-		for _, cr := range cReps {
-			if cr.state.RootCount >= 1 && cr.state.SessionMode == api.SessionModeAgent && cr.state.Posture == api.SessionPostureBuild {
-				baseAuth = cr.auth
-				break
-			}
-		}
-		var readerErr error
-		mkSyntheticReachAuth := func(offered []string, metas []tools.ToolMeta, schemas map[string]map[string]any) hoststate.TurnAuthority {
-			a := baseAuth
-			a.Offered = offered
-			a.Metas = metas
-			a.Schemas = schemas
-			a.PostLoadSchemas = nil
-			a.Plan = toolsurface.Compile(offered, nil)
-			a.Reach = toolreach.Offered(offered).WithSchemas(schemas)
-			r, rErr := prompts.NewReader(prompts.HostFacts{
-				Profiles:  s.Profiles,
-				Schemas:   s.Schemas,
-				RootCount: 1,
-				HasGit:    true,
-			}, prompts.TurnProjection{
-				ProfileID:        prompts.CoordinatorProfileID,
-				Plan:             a.Plan,
-				Offered:          offered,
-				ProjectedSchemas: schemas,
-			})
-			if rErr != nil {
-				readerErr = rErr
-			}
-			a.Reader = r
-			return a
-		}
-		previewMeta, _ := s.Schemas.ToolMeta("preview_overlay")
-		instructMeta, _ := s.Schemas.ToolMeta("instruct_worker")
-		previewNoPromote := mkSyntheticReachAuth(
-			[]string{"preview_overlay", "instruct_worker"},
-			[]tools.ToolMeta{
-				{Name: "preview_overlay", Description: previewMeta.Description, ArgsSchema: previewMeta.ArgsSchema},
-				{Name: "instruct_worker", Description: instructMeta.Description, ArgsSchema: instructMeta.ArgsSchema},
-			},
-			map[string]map[string]any{"preview_overlay": previewMeta.ArgsSchema, "instruct_worker": instructMeta.ArgsSchema},
-		)
-		out = append(out, labeledAuth{label: "preview-and-instruct-without-promote", auth: previewNoPromote})
-		if readerErr != nil {
-			return nil, readerErr
-		}
 	}
 	return out, nil
 }
