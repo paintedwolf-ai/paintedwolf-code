@@ -64,8 +64,7 @@ var noChangesNothingReviewCallers = map[string]string{
 	"internal/tools/native/gitcmd/file_mutation.go:(*fileMutation).reviewContext": "git_rm",
 	"internal/tools/native/source_approval.go:reviewAgentMutation":                "native_mv",
 	"internal/tools/native/source_approval.go:reviewHeldAgentMutation":            "python_write",
-	"internal/worker/overlay_tools.go:RegisterOverlayTools":                       "document_edit",
-	"internal/workflow/persist_tools.go:RegisterPersistTool":                      "document_edit",
+	"internal/worker/result_decision_rows.go:(*ResultDecisionRows).land":          "document_edit",
 }
 
 type noChangeFixture struct {

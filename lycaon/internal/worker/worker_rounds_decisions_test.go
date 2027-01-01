@@ -134,7 +134,7 @@ func (f *roundsRoundsFixture) insertChildSession(t *testing.T, childID, agentTyp
 
 func (f *roundsRoundsFixture) write(t *testing.T, operation, callID string, args map[string]any, askMode bool) (recordcommits.RowResult, error) {
 	t.Helper()
-	aff, err := f.ops.Reader.SessionAffordances(t.Context(), f.coord, time.Time{})
+	aff, err := f.ops.Reader.SessionAffordances(t.Context(), f.coord)
 	testutil.FailErr(t, "observe worker roster", err)
 	return f.writeSeeing(t, operation, callID, args, askMode, tools.TurnWorkerRoster{Known: true, Rounds: aff.ObservedRounds})
 }
@@ -572,7 +572,7 @@ func TestAnInstructionIsRefusedByTheWorkersState(t *testing.T) {
 		f.settleJobWithCheckpoint(t, "job-closed", "")
 		// Capture the real turn roster before the worker closes, simulating a
 		// turn compiled while closed-w was still live on round 1.
-		affBeforeClose, err := f.ops.Reader.SessionAffordances(t.Context(), f.coord, time.Time{})
+		affBeforeClose, err := f.ops.Reader.SessionAffordances(t.Context(), f.coord)
 		testutil.FailErr(t, "observe roster before close", err)
 		_, err = f.db.ExecContext(t.Context(), `UPDATE workers SET child_session_id = NULL WHERE id = ?`, w.WorkerID)
 		testutil.FailErr(t, "clear child session", err)

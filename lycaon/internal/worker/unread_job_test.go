@@ -15,16 +15,12 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/internal/workerlane"
-	"github.com/lycaon/lycaon/internal/workerops"
-	"github.com/lycaon/lycaon/internal/workerplan/plantest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -464,21 +460,14 @@ func TestANextRoundDoesNotStartWithoutItsPaths(t *testing.T) {
 			database := &testdbfixture.FailOnce{Handle: f.db}
 			defer func() { fired = database.Fired() }()
 			queue := NewSQLServices(database, 1).Queue
-			f.reg = tools.NewDefaultRegistry()
-			testutil.FailErr(t, "register", RegisterWorkerTools(f.reg, WorkerToolDeps{
-				Ops: &workerops.Service{
-					Coordination:     admissiontest.Allow(),
-					Reader:           workerops.Reader{Records: f.records, Jobs: queue.reads, Decisions: f.decisions},
-					Agents:           f.ops.Agents,
-					ResumeReadyWaits: f.ops.ResumeReadyWaits,
-				},
-				Queue: queue, Tasks: queue.reads, Plan: plantest.New(t, plantest.Deps(f.records)), ComposePrompt: testComposePrompt,
-			}))
+			ops := *f.ops
+			ops.Reader.Jobs = queue.reads
+			f.rowHost.Rounds.Ops, f.rowHost.Rounds.Queue, f.rowHost.Rounds.Tasks, f.rowHost.Queue = &ops, queue, queue.reads, queue
 
-			args := map[string]any{"worker": "surveyor", "instructions": "go on"}
-			database.During(jobRead, nth, func() { _, err = f.run(t, InstructWorkerTool, "call-1", args) })
+			args := map[string]any{"worker_id": "surveyor", "text": "go on"}
+			database.During(jobRead, nth, func() { _, err = f.instruct(t, "call-1", args) })
 			if err != nil {
-				_, err = f.run(t, InstructWorkerTool, "call-1", args)
+				_, err = f.instruct(t, "call-2", args)
 				testutil.FailErr(t, "instruct again", err)
 			}
 			job, ok := f.queue.reads.Get(latestJob(t, f.db))

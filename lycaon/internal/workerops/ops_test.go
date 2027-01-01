@@ -177,7 +177,7 @@ func (f *fixture) instruct(t *testing.T, opID string, in workerops.Instruction, 
 	if in.RoundCheck == workerops.RoundCheckUnreadable {
 		rounds := f.observedRounds
 		if rounds == nil {
-			aff, err := f.svc.Reader.SessionAffordances(t.Context(), f.coord, time.Time{})
+			aff, err := f.svc.Reader.SessionAffordances(t.Context(), f.coord)
 			testutil.FailErr(t, "observe worker roster", err)
 			rounds = aff.ObservedRounds
 		}

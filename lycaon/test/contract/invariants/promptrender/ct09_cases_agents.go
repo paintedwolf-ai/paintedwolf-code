@@ -31,7 +31,7 @@ var projectAgentPairings = []projectAgentPairing{
 	{agent: "web-path-explorer", template: "agents/path-explorer.md", profile: "web_research"},
 	// security_scan_survey's else arm needs no scan tools and no request_tools.
 	{agent: "web-security-reviewer", template: "agents/security-reviewer.md", profile: "web_research"},
-	// validation-execution reaches a worker without complete_leg on the
+	// validation-execution reaches a worker that delivers no result on the
 	// implement_shell include path only through a write profile without it.
 	{agent: "editor-implementer", template: "agents/implementer.md", profile: "editor_file"},
 }

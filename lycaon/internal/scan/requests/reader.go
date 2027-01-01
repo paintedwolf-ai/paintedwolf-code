@@ -66,7 +66,7 @@ func (s *Rows) settlePasses(ctx context.Context, rows []recordrelations.ScanRequ
 	return gaps, nil
 }
 
-func readRow(ctx context.Context, queries *db.Queries, item db.ScanRequest, withScans bool) (recordrelations.ScanRequestsRow, error) {
+func readRow(ctx context.Context, queries *db.Queries, item db.ScanRequests, withScans bool) (recordrelations.ScanRequestsRow, error) {
 	scans, state := item.ScanIdsJson, item.State
 	if withScans {
 		ids, settled, err := scansOf(ctx, queries, item)
@@ -90,7 +90,7 @@ func readRow(ctx context.Context, queries *db.Queries, item db.ScanRequest, with
 // scansOf lists the scans that answer a request, and reports whether a request
 // without a pass has none left to wait for. A replaced scan is answered by the
 // scan that took its place.
-func scansOf(ctx context.Context, queries *db.Queries, item db.ScanRequest) ([]string, bool, error) {
+func scansOf(ctx context.Context, queries *db.Queries, item db.ScanRequests) ([]string, bool, error) {
 	if item.PassID != "" {
 		started, err := queries.ListFullPassScans(ctx, item.PassID)
 		if err != nil {

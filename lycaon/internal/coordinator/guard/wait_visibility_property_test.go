@@ -98,8 +98,9 @@ func generateVisibilityIntentWindow(rng *rand.Rand, trial int) []api.Message {
 		tcid := fmt.Sprintf("tc-%d-%d", trial, step)
 		isWait := rng.IntN(3) == 0
 		tool := []string{"command", "task", "read"}[rng.IntN(3)]
+		calls := []api.ToolCall{{ID: tcid, Name: tool}}
 		if isWait {
-			tool = "wait"
+			tool, calls = "command", parked(tcid)
 		}
 		hasText := rng.IntN(2) == 0
 		content := ""
@@ -114,7 +115,7 @@ func generateVisibilityIntentWindow(rng *rand.Rand, trial int) []api.Message {
 			ID:        cid,
 			Role:      api.MessageRoleAssistant,
 			Content:   content,
-			ToolCalls: []api.ToolCall{{ID: tcid, Name: tool}},
+			ToolCalls: calls,
 		})
 		published := hasText && rng.IntN(2) == 0
 		if published {
@@ -142,7 +143,7 @@ func generateVisibilityIntentWindow(rng *rand.Rand, trial int) []api.Message {
 	msgs = append(msgs, api.Message{
 		ID:        fmt.Sprintf("c-wait-%d", trial),
 		Role:      api.MessageRoleAssistant,
-		ToolCalls: []api.ToolCall{{ID: fmt.Sprintf("tc-wait-%d", trial), Name: "wait"}},
+		ToolCalls: parked(fmt.Sprintf("tc-wait-%d", trial)),
 	})
 	return msgs
 }

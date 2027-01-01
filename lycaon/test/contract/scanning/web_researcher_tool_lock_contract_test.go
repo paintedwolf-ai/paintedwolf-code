@@ -61,7 +61,7 @@ func TestWebResearcherToolLockContract(t *testing.T) {
 	}
 	sort.Strings(granted)
 	want := []string{
-		"command", "complete_leg", "fetch_url", "skills_read", "web_search",
+		"command", "fetch_url", "skills_read", "web_search",
 	}
 	if !reflect.DeepEqual(granted, want) {
 		t.Fatalf("web_research profile grants %v want exactly %v", granted, want)

@@ -712,10 +712,10 @@ func TestADamagedJobLeavesOtherWorkersListed(t *testing.T) {
 			if len(board) != 3 {
 				t.Errorf("board lists %d workers, want 3", len(board))
 			}
-			tools, err := f.source.Reader.SessionAffordances(t.Context(), f.coord, time.Time{})
-			testutil.FailErr(t, "read the coordinator's worker tools", err)
-			if !tools.InstructWorker || !tools.WorkerCancel || len(tools.ObservedRounds) != 3 {
-				t.Errorf("worker tools = %+v", tools)
+			observed, err := f.source.Reader.SessionAffordances(t.Context(), f.coord)
+			testutil.FailErr(t, "read the observed rounds", err)
+			if len(observed.ObservedRounds) != 3 {
+				t.Errorf("observed rounds = %+v", observed)
 			}
 		})
 	}

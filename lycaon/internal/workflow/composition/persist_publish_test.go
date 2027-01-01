@@ -121,70 +121,57 @@ func TestPersistCancellationAndRefusedTriggerFolders(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		p.SessionStore = cancelAtCleanup{Store: store, cancel: cancel}
-		var reviewed PersistFile
-		_, err := p.Persist(ctx, PersistRequest{
+		published, err := p.Persist(ctx, PersistRequest{
 			SessionID: "sess-1", ProjectDir: projectDir, WorkflowID: "gamma", Version: "1.0.0", Confirm: true, Trigger: "/gamma",
-			Review: func(_ context.Context, file PersistFile) error { reviewed = file; return nil },
 		})
 		testutil.FailErr(t, "publish gamma", err)
-		if !errors.Is(ctx.Err(), context.Canceled) || reviewed.Rel != ProjectWorkflowOverlayPath("gamma") || len(reviewed.After) == 0 {
-			t.Fatalf("publication did not reach cleanup with reviewed file %q, context %v", reviewed.Rel, ctx.Err())
+		if !errors.Is(ctx.Err(), context.Canceled) || published.Path != ProjectWorkflowOverlayPath("gamma") {
+			t.Fatalf("publication of %q did not reach cleanup, context %v", published.Path, ctx.Err())
 		}
-		got, rErr := os.ReadFile(filepath.Join(projectDir, reviewed.Rel))
+		got, rErr := os.ReadFile(filepath.Join(projectDir, published.Path))
 		testutil.FailErr(t, "read published file", rErr)
-		if string(got) != string(reviewed.After) {
-			t.Fatalf("published file content mismatch")
+		if !strings.Contains(string(got), "trigger: /gamma") {
+			t.Fatalf("published %s", got)
 		}
 		if _, getErr := store.Get(t.Context(), "sess-1", "gamma", "1.0.0"); !errors.Is(getErr, workflowdrafts.ErrNotFound) {
 			t.Fatalf("draft after publication: %v", getErr)
 		}
 	})
 
-	t.Run("refused trigger leaves no workflow folder with or without review", func(t *testing.T) {
-		for _, withReview := range []bool{false, true} {
-			name := "without review"
-			if withReview {
-				name = "with review"
-			}
-			t.Run(name, func(t *testing.T) {
-				p, store := newInternalTestPersister(t)
-				projectDir := t.TempDir()
-				testutil.FailErr(t, "seed beta", store.Upsert(t.Context(), "sess-1", []byte(testWorkflowManifest("beta")), workflowdrafts.Coordinator, nil))
-				_, err := p.Persist(t.Context(), PersistRequest{
-					SessionID:  "sess-1",
-					ProjectDir: projectDir,
-					WorkflowID: "beta",
-					Version:    "1.0.0",
-					Confirm:    true,
-					Trigger:    "/shared-trigger",
-				})
-				testutil.FailErr(t, "publish beta", err)
+	t.Run("refused trigger leaves no workflow folder", func(t *testing.T) {
+		p, store := newInternalTestPersister(t)
+		projectDir := t.TempDir()
+		testutil.FailErr(t, "seed beta", store.Upsert(t.Context(), "sess-1", []byte(testWorkflowManifest("beta")), workflowdrafts.Coordinator, nil))
+		_, err := p.Persist(t.Context(), PersistRequest{
+			SessionID:  "sess-1",
+			ProjectDir: projectDir,
+			WorkflowID: "beta",
+			Version:    "1.0.0",
+			Confirm:    true,
+			Trigger:    "/shared-trigger",
+		})
+		testutil.FailErr(t, "publish beta", err)
 
-				testutil.FailErr(t, "seed alpha", store.Upsert(t.Context(), "sess-1", []byte(testWorkflowManifest("alpha")), workflowdrafts.Coordinator, nil))
-				req := PersistRequest{
-					SessionID:  "sess-1",
-					ProjectDir: projectDir,
-					WorkflowID: "alpha",
-					Version:    "1.0.0",
-					Confirm:    true,
-					Trigger:    "/shared-trigger",
-				}
-				if withReview {
-					req.Review = func(context.Context, PersistFile) error { return nil }
-				}
-				_, err = p.Persist(t.Context(), req)
-				var vf *ComposeValidationFailed
-				if !errors.As(err, &vf) || len(vf.Errors) == 0 || vf.Errors[0].Code != "trigger_collision" {
-					t.Fatalf("Persist err = %v, want trigger_collision", err)
-				}
-				workflowDir := filepath.Join(projectDir, settingsoverlay.DirName(), "workflows", "alpha")
-				if _, statErr := os.Stat(workflowDir); !os.IsNotExist(statErr) {
-					t.Fatalf("refused trigger created workflow folder %q: %v", workflowDir, statErr)
-				}
-				if !strings.Contains(vf.Errors[0].Message, "/shared-trigger") {
-					t.Fatalf("validation message = %q, want trigger name", vf.Errors[0].Message)
-				}
-			})
+		testutil.FailErr(t, "seed alpha", store.Upsert(t.Context(), "sess-1", []byte(testWorkflowManifest("alpha")), workflowdrafts.Coordinator, nil))
+		req := PersistRequest{
+			SessionID:  "sess-1",
+			ProjectDir: projectDir,
+			WorkflowID: "alpha",
+			Version:    "1.0.0",
+			Confirm:    true,
+			Trigger:    "/shared-trigger",
+		}
+		_, err = p.Persist(t.Context(), req)
+		var vf *ComposeValidationFailed
+		if !errors.As(err, &vf) || len(vf.Errors) == 0 || vf.Errors[0].Code != "trigger_collision" {
+			t.Fatalf("Persist err = %v, want trigger_collision", err)
+		}
+		workflowDir := filepath.Join(projectDir, settingsoverlay.DirName(), "workflows", "alpha")
+		if _, statErr := os.Stat(workflowDir); !os.IsNotExist(statErr) {
+			t.Fatalf("refused trigger created workflow folder %q: %v", workflowDir, statErr)
+		}
+		if !strings.Contains(vf.Errors[0].Message, "/shared-trigger") {
+			t.Fatalf("validation message = %q, want trigger name", vf.Errors[0].Message)
 		}
 	})
 }

@@ -101,7 +101,7 @@ func (b *answerBench) answer(t *testing.T, requestID, answer, relayed string) er
 func asking(t *testing.T, f *workerToolsFixture, question api.WorkerDecisionRequest) api.WorkerDecisionRequest {
 	t.Helper()
 	f.deliver(t, "job-1")
-	_, err := f.run(t, InstructWorkerTool, "call-1", map[string]any{"worker": "surveyor", "instructions": "check the encoder"})
+	_, err := f.instruct(t, "call-1", map[string]any{"worker_id": "surveyor", "text": "check the encoder"})
 	testutil.FailErr(t, "instruct", err)
 	question.ChildSessionID, question.WorkerID = "child", latestJob(t, f.db)
 	stored, err := f.decisions.Put(t.Context(), question)
