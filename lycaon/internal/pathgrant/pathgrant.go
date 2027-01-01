@@ -51,6 +51,11 @@ func (p Path) Answers(rules []string) bool {
 	return !slices.ContainsFunc(rules, func(rule string) bool { return !slices.Contains(p.Rules, rule) })
 }
 
+// Equal reports two grants of the same access, named for the same rules.
+func (p Path) Equal(other Path) bool {
+	return p.Path == other.Path && p.Access == other.Access && p.Tree == other.Tree && slices.Equal(p.Rules, other.Rules)
+}
+
 // Canonical reduces an absolute path (or ~/... home-relative path) to its
 // canonical spelling by resolving the deepest existing ancestor through
 // symlinks and preserving any missing suffix components.

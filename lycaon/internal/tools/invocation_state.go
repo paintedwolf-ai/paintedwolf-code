@@ -275,7 +275,7 @@ func (f *InvocationFiles) AdoptProgramReads(at string, use toolcontract.ReadUse)
 	defer r.mu.Unlock()
 	access := slices.Clone(f.ApprovedFileAccess)
 	for _, place := range r.opened {
-		if place.at != "" && place.at != at || slices.Contains(access, place.Place) {
+		if place.at != "" && place.at != at || slices.ContainsFunc(access, place.Place.Equal) {
 			continue
 		}
 		if use.MaySend && (place.at == "" || place.at != at) {
