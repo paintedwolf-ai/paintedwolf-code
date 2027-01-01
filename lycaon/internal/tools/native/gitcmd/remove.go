@@ -425,7 +425,12 @@ func (r *fileMutation) holdsOnly(dir string, gone map[string]bool) bool {
 	if err != nil || r.behindLink(dir) {
 		return false
 	}
-	folder, err := fseffect.OpenRead(fseffect.Location{Root: r.repo.Root, Rel: rel})
+	root, err := fseffect.OpenReadRoot(r.repo.Root)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = root.Close() }()
+	folder, err := projectpaths.OpenFolder(root, rel)
 	if err != nil {
 		return false
 	}
