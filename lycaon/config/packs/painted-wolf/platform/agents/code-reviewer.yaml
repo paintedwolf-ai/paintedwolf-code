@@ -12,7 +12,4 @@ capabilities:
 topology_roles:
   - worker
   - gate
-dispatch_lanes:
-  - read
-  - review
 system_prompt_template: agents/code-reviewer.md

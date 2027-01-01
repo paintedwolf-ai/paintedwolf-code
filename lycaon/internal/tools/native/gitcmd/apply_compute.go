@@ -58,15 +58,27 @@ func (r *applyRun) compute(sections []*applySection) error {
 	return nil
 }
 
-// computeReviewed computes sections that will change the work tree, and settles
-// the path rules for their files before it says anything about them.
-func (r *applyRun) computeReviewed(sections []*applySection) error {
+// try computes sections that change nothing.
+func (r *applyRun) try(sections []*applySection) error {
+	if err := mutation.AdmitPatchTrial(r.tc, patchTargets(sections)); err != nil {
+		return err
+	}
+	return r.compute(sections)
+}
+
+func patchTargets(sections []*applySection) []mutation.PatchTarget {
 	targets := make([]mutation.PatchTarget, 0, len(sections))
 	for _, s := range sections {
 		targets = append(targets, s.target)
 	}
+	return targets
+}
+
+// computeReviewed computes sections that will change the work tree, and settles
+// the path rules for their files before it says anything about them.
+func (r *applyRun) computeReviewed(sections []*applySection) error {
 	var err error
-	if r.tc, err = r.p.filesystem.OpenPatch(r.ctx, r.tc, targets); err != nil {
+	if r.tc, err = r.p.filesystem.OpenPatch(r.ctx, r.tc, patchTargets(sections)); err != nil {
 		return err
 	}
 	stderr, said := r.stderr, &bytes.Buffer{}

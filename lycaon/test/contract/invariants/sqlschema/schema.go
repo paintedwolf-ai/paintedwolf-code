@@ -89,6 +89,7 @@ var housekeepingTables = map[string]bool{
 	"content_blob_reclaim_queue":     true,
 	"source_blob_reclaim_queue":      true,
 	"artifact_gc_queue":              true,
+	"released_files":                 true, // names files for the clean-up, which alone reads it
 	"checkpoint_resolution_ordinals": true,
 	"session_source_turns":           true, // permanent attribution allocation accompanies the announced message insert
 }

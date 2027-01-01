@@ -209,7 +209,7 @@ func unlinkPathAdmitted(c *Core, qpath QualifiedPath, removeDir bool) error {
 				c.mu.Unlock()
 				return syscall.EPERM
 			}
-			if rErr := os.Remove(gitHostPath); rErr != nil && !os.IsNotExist(rErr) {
+			if rErr := c.backing.fileError(os.Remove(gitHostPath)); rErr != nil && !errors.Is(rErr, os.ErrNotExist) {
 				c.mu.Unlock()
 				return rErr
 			}

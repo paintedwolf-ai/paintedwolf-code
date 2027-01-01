@@ -42,6 +42,7 @@ func TestSandboxReconciliationPreservesDetachedDurableWorker(t *testing.T) {
 	}
 
 	testbaseline.SettledPreparation(t, detached, orphan)
+	testutil.FailErr(t, "record the folder no worker took", runtime.Records.ReserveFolder(t.Context(), "orphan"))
 	canceled, cancel := context.WithCancel(t.Context())
 	cancel()
 	if _, err := runtime.ReconcileWorkerSandboxes(canceled, []string{detached}); !errors.Is(err, context.Canceled) {

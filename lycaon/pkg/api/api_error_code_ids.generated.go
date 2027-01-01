@@ -393,6 +393,10 @@ const (
 	// .paintedwolf/limits.yaml, verify.yaml, or review.yaml has content the host
 	// did not apply; saving would replace it, so the file must be fixed first
 	ApiErrorCodeProjectSettingsNeedRepair ApiErrorCode = "project_settings_need_repair"
+	// ApiErrorCodeDeviceSettingsNeedRepair a settings file of this device was
+	// edited and the host cannot read it; saving would replace it, so the file
+	// must be fixed first. details.file names it
+	ApiErrorCodeDeviceSettingsNeedRepair ApiErrorCode = "device_settings_need_repair"
 	// ApiErrorCodeProjectLimitsDeviceOnly a project-scope limits patch set limits
 	// that only the device setting holds; details.fields lists them and nothing
 	// was saved
@@ -1221,6 +1225,7 @@ var allApiErrorCodeValues = []ApiErrorCode{
 	ApiErrorCodeOverlayFormatUnsupported,
 	ApiErrorCodeOverlayFormatInvalid,
 	ApiErrorCodeProjectSettingsNeedRepair,
+	ApiErrorCodeDeviceSettingsNeedRepair,
 	ApiErrorCodeProjectLimitsDeviceOnly,
 	ApiErrorCodeProjectSpendLooser,
 	ApiErrorCodeProjectSpendCeilingRequired,
@@ -1689,7 +1694,7 @@ func ApiErrorCodeProviderTransientValues() []ApiErrorCode {
 // any write.
 func (v ApiErrorCode) IsRefusedBeforeWrite() bool {
 	switch v {
-	case ApiErrorCodeUnsupportedMediaType, ApiErrorCodeMethodNotAllowed, ApiErrorCodeBodyTooLarge, ApiErrorCodeInvalidJson, ApiErrorCodeInvalidRequest, ApiErrorCodeProjectSettingsNeedRepair, ApiErrorCodeProjectLimitsDeviceOnly, ApiErrorCodeProjectSpendLooser, ApiErrorCodeProjectSpendCeilingRequired, ApiErrorCodeProjectFieldsForbidden, ApiErrorCodeUnauthorized, ApiErrorCodeForbidden:
+	case ApiErrorCodeUnsupportedMediaType, ApiErrorCodeMethodNotAllowed, ApiErrorCodeBodyTooLarge, ApiErrorCodeInvalidJson, ApiErrorCodeInvalidRequest, ApiErrorCodeProjectSettingsNeedRepair, ApiErrorCodeDeviceSettingsNeedRepair, ApiErrorCodeProjectLimitsDeviceOnly, ApiErrorCodeProjectSpendLooser, ApiErrorCodeProjectSpendCeilingRequired, ApiErrorCodeProjectFieldsForbidden, ApiErrorCodeUnauthorized, ApiErrorCodeForbidden:
 		return true
 	}
 	return false
@@ -1697,7 +1702,7 @@ func (v ApiErrorCode) IsRefusedBeforeWrite() bool {
 
 // ApiErrorCodeRefusedBeforeWriteValues returns the refused_before_write group in vocab order.
 func ApiErrorCodeRefusedBeforeWriteValues() []ApiErrorCode {
-	return []ApiErrorCode{ApiErrorCodeUnsupportedMediaType, ApiErrorCodeMethodNotAllowed, ApiErrorCodeBodyTooLarge, ApiErrorCodeInvalidJson, ApiErrorCodeInvalidRequest, ApiErrorCodeProjectSettingsNeedRepair, ApiErrorCodeProjectLimitsDeviceOnly, ApiErrorCodeProjectSpendLooser, ApiErrorCodeProjectSpendCeilingRequired, ApiErrorCodeProjectFieldsForbidden, ApiErrorCodeUnauthorized, ApiErrorCodeForbidden}
+	return []ApiErrorCode{ApiErrorCodeUnsupportedMediaType, ApiErrorCodeMethodNotAllowed, ApiErrorCodeBodyTooLarge, ApiErrorCodeInvalidJson, ApiErrorCodeInvalidRequest, ApiErrorCodeProjectSettingsNeedRepair, ApiErrorCodeDeviceSettingsNeedRepair, ApiErrorCodeProjectLimitsDeviceOnly, ApiErrorCodeProjectSpendLooser, ApiErrorCodeProjectSpendCeilingRequired, ApiErrorCodeProjectFieldsForbidden, ApiErrorCodeUnauthorized, ApiErrorCodeForbidden}
 }
 
 // IsSearchQueryLint reports whether the value is in the search_query_lint
@@ -2175,6 +2180,7 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeOverlayFormatUnsupported,
 		ApiErrorCodeOverlayFormatInvalid,
 		ApiErrorCodeProjectSettingsNeedRepair,
+		ApiErrorCodeDeviceSettingsNeedRepair,
 		ApiErrorCodeProjectApprovalsNeedRepair,
 		ApiErrorCodeRootBusy,
 		ApiErrorCodeLocalDataInUse,

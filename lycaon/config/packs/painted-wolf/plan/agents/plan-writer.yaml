@@ -9,6 +9,4 @@ capabilities:
   - write
 topology_roles:
   - worker
-dispatch_lanes:
-  - plan
 system_prompt_template: agents/plan-writer.md
