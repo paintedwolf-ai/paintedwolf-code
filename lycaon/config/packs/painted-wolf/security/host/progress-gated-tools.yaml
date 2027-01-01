@@ -1,4 +1,5 @@
-# Tools, command operations and record writes that require a non-empty progress checklist on the coordinator root session.
+# Tools, command operations and record writes that require a non-empty progress
+# checklist on the coordinator root session.
 tools:
   - restore_version
   - workers.insert
