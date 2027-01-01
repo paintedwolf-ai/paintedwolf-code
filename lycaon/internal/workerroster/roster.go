@@ -582,6 +582,7 @@ func (r Roster) Vars() []map[string]any {
 			"read":          row.Read.Shown, "read_omitted": row.Read.Omitted,
 			"changed": row.Changed.Shown, "changed_omitted": row.Changed.Omitted,
 			"takes_instruction": row.TakesInstruction, "has_conversation": row.ChildSessionID != "",
+			"awaits_acknowledgement": row.Reason == workerstate.ReasonUnaccounted,
 		}
 		if row.Result != nil {
 			m["result_handle"] = row.Result.Handle

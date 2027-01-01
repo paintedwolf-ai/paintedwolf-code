@@ -7,7 +7,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/prompts"
-	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -48,7 +47,7 @@ func RenderTurnStateBlock(ctx context.Context, renderer *prompts.InjectRenderer,
 			occ["workers_"+state] = true
 		}
 		changes := addResultActions(occ, w, state)
-		if state == string(api.WorkerStateDelivered) && !changes && w["reason"] == string(workerstate.ReasonUnaccounted) {
+		if awaits, _ := w["awaits_acknowledgement"].(bool); awaits && !changes {
 			occ["delivered_nothing_to_land"] = true
 		}
 		addInstructable(occ, w, state, changes, ask)

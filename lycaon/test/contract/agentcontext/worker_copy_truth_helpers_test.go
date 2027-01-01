@@ -111,6 +111,7 @@ func rosterMapForCell(cell workerStateMatrixCell, workerName, handle, workspace 
 		"read":            []string{"internal/auth/token.go"},
 
 		"takes_instruction": cell.view.Admits(workerstate.OpInstruct), "has_conversation": true,
+		"awaits_acknowledgement": cell.view.Reason == workerstate.ReasonUnaccounted,
 	}
 	if cell.view.State == api.WorkerStateAsking {
 		row["question"] = "Which audience claim applies?"
