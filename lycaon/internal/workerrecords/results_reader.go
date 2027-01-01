@@ -24,9 +24,8 @@ type WorkerResultRow struct {
 	ResultStatus    string // the status the result declares; empty without one
 	ResultID        string
 	HasOverlay      bool
-	ResultRef       string // worker_results.id when workspace_overlay_id is non-NULL; empty otherwise
-	KeptChanges     bool   // the result left changes to promote: an overlay, or a stopped round's checkpoint
-	Accounted       bool   // worker_result_dispositions.accounted_at IS NOT NULL
+	KeptChanges     bool // the result left changes to promote: an overlay, or a stopped round's checkpoint
+	Accounted       bool // worker_result_dispositions.accounted_at IS NOT NULL
 	MergeStatus     string
 	ChangeState     string
 	ShelveReason    string
@@ -149,9 +148,6 @@ func ReadWorkerResultsTx(ctx context.Context, tx *sql.Tx, actorSessionID string,
 			return nil, fmt.Errorf("scan worker result row: %w", err)
 		}
 		row.HasOverlay = hasOverlay != 0
-		if row.HasOverlay && row.ResultID != "" {
-			row.ResultRef = row.ResultID
-		}
 		row.KeptChanges = row.ResultID != "" && (row.HasOverlay || fileResult)
 		row.Accounted = accounted != 0
 		if row.ResultID != "" {
