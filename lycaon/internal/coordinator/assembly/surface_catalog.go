@@ -42,6 +42,26 @@ func (e *promptSurface) resolveSystemPromptRef(ctx context.Context, sess *api.Se
 	}
 	return ResolveSystemPromptTemplate(sess, e.agentsForSession(ctx, sess), manifest.CoordinatorProfile), nil
 }
+
+// ListsFolders reports whether the system prompt that a chat gets on each turn
+// shows the folders of its project. A template of a project can leave them out.
+func (e *AssemblyEngine) ListsFolders(ctx context.Context, sess *api.Session) (bool, error) {
+	prompt, _ := newAssemblyDomains(e.deps(), &SessionPromptCache{})
+	rawEngine, err := prompt.projectPrompts(ctx, sess)
+	if err != nil {
+		return false, err
+	}
+	engine, ok := rawEngine.(*prompts.FileTemplateEngine)
+	if !ok || engine == nil {
+		return false, errPromptEngineNotConfigured
+	}
+	ref, err := prompt.resolveSystemPromptRef(ctx, sess)
+	if err != nil {
+		return false, err
+	}
+	return engine.Shows(ref, "workspace_roots")
+}
+
 func (e *promptSurface) agentsForSession(ctx context.Context, sess *api.Session) AgentProfileResolver {
 	if view := e.sessionCatalogView(ctx, sess); view != nil {
 		return view

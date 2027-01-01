@@ -160,6 +160,9 @@ func (s *WorkerStarts) Prepare(ctx context.Context, req StartRequest) (PreparedS
 	if err := s.checkWorkspace(identity.AgentType, home); err != nil {
 		return PreparedStart{}, err
 	}
+	if err := checkTaskBaseFolders(ctx, s.deps, tctx, scope); err != nil {
+		return PreparedStart{}, err
+	}
 	call := strings.TrimSpace(tctx.Identity.ToolCallID)
 	if call == "" {
 		return PreparedStart{}, fmt.Errorf("a worker start requires a tool call identity")
@@ -276,6 +279,11 @@ func (s *WorkerStarts) completeWorker(ctx context.Context, req StartRequest, nam
 	if task.EffectiveScope().IsWrite() {
 		p.New.ScopeMode = workerrecords.ScopeWrite
 	}
+	base, err := resolveTaskBaseResultID(ctx, s.deps, task)
+	if err != nil {
+		return err
+	}
+	p.New.BaseResultID = base
 	if root := strings.TrimSpace(task.PrimaryRootPath()); root != "" && s.deps.HeadSHA != nil {
 		// A folder without Git, or without a commit yet, has no base.
 		sha, err := s.deps.HeadSHA.HeadSHA(ctx, root)

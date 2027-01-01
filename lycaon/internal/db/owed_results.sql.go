@@ -403,6 +403,34 @@ func (q *Queries) SetOwedWatchFiresWake(ctx context.Context, arg SetOwedWatchFir
 	return err
 }
 
+const settleShownCommandWatch = `-- name: SettleShownCommandWatch :exec
+UPDATE watch_matches
+SET reservation_state = 'delivered', retained_ref = COALESCE(NULLIF(retained_ref, ''), ?1)
+WHERE reservation_state = 'pending'
+  AND watch_id IN (
+      SELECT watch.watch_id FROM watch_registrations watch
+      WHERE watch.session_id = ?2 AND watch.derived_command_handle = ?3
+        AND NOT EXISTS (
+            SELECT 1 FROM owed_results owed
+            WHERE owed.session_id = watch.session_id AND owed.kind = 'process'
+              AND owed.source_id = watch.derived_command_handle AND owed.closed_at IS NULL
+        )
+  )
+`
+
+type SettleShownCommandWatchParams struct {
+	ShownBy   sql.NullString `json:"shown_by"`
+	SessionID sql.NullString `json:"session_id"`
+	Handle    sql.NullString `json:"handle"`
+}
+
+// The watch a command was handed off with has nothing left to tell once the
+// session is owed no end of the command.
+func (q *Queries) SettleShownCommandWatch(ctx context.Context, arg SettleShownCommandWatchParams) error {
+	_, err := q.db.ExecContext(ctx, settleShownCommandWatch, arg.ShownBy, arg.SessionID, arg.Handle)
+	return err
+}
+
 const withdrawOwedQuestion = `-- name: WithdrawOwedQuestion :exec
 DELETE FROM owed_results
 WHERE kind = 'worker_question' AND source_id = ?1 AND closed_at IS NULL

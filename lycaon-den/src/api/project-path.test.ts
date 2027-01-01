@@ -79,13 +79,26 @@ describe("resolveProjectFile", () => {
     });
   });
 
-  it("falls back to the primary root when activeRootId is empty or unknown", () => {
-    for (const activeRootId of [undefined, "", "   ", "root-gone"]) {
+  it("falls back to the primary root only when no active root is named", () => {
+    for (const activeRootId of [undefined, "", "   "]) {
       expect(
         resolveProjectFile({ ...twoRoots, activeRootId }, "src/a.ts", "macos"),
       ).toEqual({
         absolutePath: "/Users/me/repo/src/a.ts",
         rootId: "root-main",
+      });
+    }
+  });
+
+  it("resolves nothing beneath an active root that is gone, but still a path that names its own root", () => {
+    const gone = { ...twoRoots, activeRootId: "root-gone" };
+    for (const path of ["src/a.ts", "."]) {
+      expect(resolveProjectFile(gone, path, "macos")).toEqual({ error: "outside_roots" });
+    }
+    for (const path of ["@app/src/a.ts", "/Users/me/app/src/a.ts"]) {
+      expect(resolveProjectFile(gone, path, "macos")).toEqual({
+        absolutePath: "/Users/me/app/src/a.ts",
+        rootId: "root-app",
       });
     }
   });

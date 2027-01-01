@@ -444,6 +444,8 @@ type storedTaskHost struct {
 	Root         string `json:"root,omitempty"`
 	BaselinePath string `json:"baseline_path,omitempty"`
 	OverlayPath  string `json:"overlay_path,omitempty"`
+
+	WorkspaceRoots []api.WorkerJobRoot `json:"workspace_roots,omitempty"`
 }
 
 type storedReview struct {
@@ -459,6 +461,7 @@ func (p PreparedStart) MarshalJSON() ([]byte, error) {
 		Host: storedTaskHost{
 			Prompt: t.Prompt, ToolCallID: t.SourceCall.ID, ArgsDigest: t.SourceCall.ArgsDigest,
 			Root: t.WorkspaceRoot, BaselinePath: t.WorkspaceBaselinePath, OverlayPath: t.WorkspaceOverlayPath,
+			WorkspaceRoots: t.WorkspaceRoots,
 		},
 	}
 	if p.Review != nil {
@@ -482,6 +485,7 @@ func (p *PreparedStart) UnmarshalJSON(raw []byte) error {
 	t := in.Task
 	t.Prompt, t.SourceCall.ID, t.SourceCall.ArgsDigest = in.Host.Prompt, in.Host.ToolCallID, in.Host.ArgsDigest
 	t.WorkspaceRoot, t.WorkspaceBaselinePath, t.WorkspaceOverlayPath = in.Host.Root, in.Host.BaselinePath, in.Host.OverlayPath
+	t.WorkspaceRoots = in.Host.WorkspaceRoots
 	*p = PreparedStart{
 		Task: t, Planned: in.Planned, New: in.New, Subject: in.Subject, opID: in.OpID,
 	}

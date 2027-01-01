@@ -1,8 +1,6 @@
 package worker
 
 import (
-	"strings"
-
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -28,15 +26,15 @@ func authorizedPromoteGitDirs(task *api.WorkerTask, roots []projectroot.RootRef)
 		if r.IsPrimary {
 			hasPrimary = true
 		}
-		id := strings.TrimSpace(r.ID)
-		p := strings.TrimSpace(r.Path)
+		id := r.ID
+		p := r.Path
 		if id != "" && p != "" {
 			targets = append(targets, rootTarget{id: id, path: p})
 		}
 	}
 	if !hasPrimary && task != nil {
-		id := strings.TrimSpace(task.WorkspaceRootID)
-		p := strings.TrimSpace(task.WorkspacePath)
+		id := task.WorkspaceRootID
+		p := task.WorkspacePath
 		if id != "" && p != "" {
 			targets = append(targets, rootTarget{id: id, path: p})
 		}

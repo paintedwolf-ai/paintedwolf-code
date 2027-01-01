@@ -87,7 +87,7 @@ func (r *ProgramRuntime) startProgramJob(ctx context.Context, e *programEvaluati
 		}
 		return registry.StartProgram(ctx, bgprocess.ProgramJobSpec{
 			SessionID: session, RootSessionID: run.tc.ChatSessionID(),
-			ProjectID: run.tc.Identity.ProjectID, Cwd: cwdDisplay,
+			ProjectID: run.tc.Identity.ProjectID, Cwd: cwdDisplay, Folder: commandFolder(run.tc, e.paths.Cwd().Abs),
 			CommandLine: run.source, OriginTool: run.tool, ToolCallID: run.tc.Identity.ToolCallID, StartedAt: startedAt,
 			History: history, Continued: true,
 			OnStop: func(reason bgprocess.TerminationReason) {
@@ -110,10 +110,8 @@ func (r *ProgramRuntime) startProgramJob(ctx context.Context, e *programEvaluati
 				return settled, errors.Join(ending.err, attachErr)
 			},
 		})
-	}, func(handle string) func(bgprocess.ProgramStage) programstages.Settler {
-		return func(stage bgprocess.ProgramStage) programstages.Settler {
-			return registry.AttachProgramStage(context.WithoutCancel(ctx), session, handle, stage)
-		}
+	}, func(handle string) *programstages.Job {
+		return programstages.JobOf(context.WithoutCancel(ctx), registry, session, handle)
 	})
 	named <- handle
 	if err != nil {

@@ -62,25 +62,32 @@ func linkedTarget(git *os.Root, marker string) (string, error) {
 	return ResolveMarker(git.Name(), raw)
 }
 
+// A linked worktree marker holds exactly one path. Only its line
+// terminator is separate from the name.
+func markerLine(content string) string {
+	line := strings.TrimSuffix(strings.TrimSuffix(content, "\n"), "\r")
+	if strings.ContainsAny(line, "\r\n\x00") {
+		return ""
+	}
+	return line
+}
+
 // ParseGitdirPointer resolves the gitdir: line of a worktree's .git file.
 func ParseGitdirPointer(baseDir, content string) (string, error) {
-	raw, ok := strings.CutPrefix(strings.TrimSpace(content), "gitdir:")
-	if !ok {
+	target := gitrepo.GitDirFromPointer(baseDir, markerLine(content))
+	if target == "" {
 		return "", ErrUnauthorizedGitTarget
 	}
-	return ResolveMarker(baseDir, []byte(raw))
+	return target, nil
 }
 
 // ResolveMarker reads the target of a gitdir or commondir marker relative to its folder.
 func ResolveMarker(gitDir string, raw []byte) (string, error) {
-	val := strings.TrimSpace(string(raw))
-	if val == "" || strings.ContainsRune(val, 0) {
+	target := gitrepo.CommonDirFromPointer(gitDir, markerLine(string(raw)))
+	if target == "" {
 		return "", ErrUnauthorizedGitTarget
 	}
-	if !filepath.IsAbs(val) {
-		val = filepath.Join(gitDir, val)
-	}
-	return filepath.Clean(val), nil
+	return target, nil
 }
 
 func checkWorktreeBacklink(common, git *os.Root) error {

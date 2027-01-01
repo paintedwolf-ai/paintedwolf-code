@@ -300,6 +300,9 @@ type OverlayRejectOutcome struct {
 	// rejection left them open.
 	Unchecked      []string `json:"unchecked_overlay_ids,omitempty"`
 	CleanupPending bool     `json:"cleanup_pending,omitempty"`
+	// MergedFiles names files that an interrupted merge of these changes left
+	// changed and that could not be restored.
+	MergedFiles []string `json:"merged_files,omitempty"`
 	ResultWorkerState
 }
 
@@ -337,6 +340,17 @@ type WorkerFolders struct {
 	WorkspaceOverlayPath  string `json:"-"`
 }
 
+// WorkerJobRoot records one resolved folder captured when a worker job is created.
+type WorkerJobRoot struct {
+	ID        string `json:"id"`
+	Label     string `json:"label,omitempty"`
+	Variable  string `json:"variable,omitempty"`
+	Path      string `json:"path"`
+	IsPrimary bool   `json:"is_primary,omitempty"`
+	External  bool   `json:"external,omitempty"`
+	Outside   bool   `json:"outside,omitempty"`
+}
+
 type WorkerTask struct {
 	Label             string                  `json:"label"`
 	Dependencies      []WorkerDependency      `json:"dependencies,omitempty"`
@@ -357,6 +371,7 @@ type WorkerTask struct {
 	WorkspaceRootID   string                  `json:"workspace_root_id,omitempty"`
 	WorkspacePath     string                  `json:"workspace_path,omitempty"`
 	WorkspaceKind     WorkerWorkspaceKind     `json:"workspace_kind,omitempty"`
+	WorkspaceRoots    []WorkerJobRoot         `json:"-"`
 	DelegationID      string                  `json:"delegation_id,omitempty"`
 	LegID             string                  `json:"leg_id,omitempty"`
 	ParentSessionID   string                  `json:"parent_session_id,omitempty"`

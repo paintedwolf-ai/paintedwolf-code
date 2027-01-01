@@ -3,6 +3,7 @@ package sandbox
 import (
 	"context"
 	"path/filepath"
+	"strings"
 )
 
 type scopeTokensKey struct{}
@@ -58,6 +59,41 @@ func ScopeTokensFromContext(ctx context.Context) ScopeTokens {
 		return v
 	}
 	return ScopeTokens{}
+}
+
+type branchFoldersKey struct{}
+
+// BranchFolders are the directories of a worker's branch that each hold one
+// attached folder. Scope patterns are relative to a folder, so a path of the
+// branch is judged without its directory. A branch of one folder has none.
+type BranchFolders map[string]struct{}
+
+// within returns the path inside its folder; other paths stay as they are.
+func (f BranchFolders) within(rel string) string {
+	if len(f) == 0 {
+		return rel
+	}
+	dir, rest, nested := strings.Cut(filepath.ToSlash(filepath.Clean(rel)), "/")
+	if _, ok := f[dir]; !ok {
+		return rel
+	}
+	if !nested {
+		return "."
+	}
+	return rest
+}
+
+// WithBranchFolders attaches the layout of a worker's branch to scope checks.
+func WithBranchFolders(ctx context.Context, folders BranchFolders) context.Context {
+	return context.WithValue(ctx, branchFoldersKey{}, folders)
+}
+
+func branchFoldersFromContext(ctx context.Context) BranchFolders {
+	if ctx == nil {
+		return nil
+	}
+	folders, _ := ctx.Value(branchFoldersKey{}).(BranchFolders)
+	return folders
 }
 
 type turnWritePinKey struct{}

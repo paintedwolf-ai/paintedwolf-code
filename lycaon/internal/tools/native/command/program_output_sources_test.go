@@ -112,7 +112,7 @@ func (noopProgramProvenance) ListRecoverableProgramPublications(context.Context,
 	return nil, nil
 }
 
-func (noopProgramProvenance) ExternalCustody(context.Context, string, string, string) (evidence.RecordedOrigins, error) {
+func (noopProgramProvenance) ExternalCustody(context.Context, string, string) (evidence.RecordedOrigins, error) {
 	return sessionOrigins{}, nil
 }
 

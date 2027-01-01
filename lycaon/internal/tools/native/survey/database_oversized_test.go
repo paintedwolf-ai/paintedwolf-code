@@ -232,7 +232,7 @@ func TestOversizedUnsavedDraftAndTailChange(t *testing.T) {
 	draftA := string(makeOversizedPayload(header, graph.MaxFileBytes+64, '1'))
 	draftB := string(makeOversizedPayload(header, graph.MaxFileBytes+64, '2'))
 	docs := &databaseDrafts{drafts: map[string]tools.EditorDocumentText{
-		"Huge.java": {ID: "d1", Path: "Huge.java", RootID: "r1", Revision: 1, Text: draftA, Dirty: true, Absent: true},
+		"Huge.java": {ID: "d1", Path: "Huge.java", RootID: "r1", Revision: 1, Text: draftA, Absent: true},
 	}}
 	tc.Source.EditorDocuments = docs
 
@@ -274,7 +274,7 @@ func TestOversizedUnsavedDraftAndTailChange(t *testing.T) {
 	}
 
 	// Update draft tail past 64 KiB at constant size.
-	docs.drafts["Huge.java"] = tools.EditorDocumentText{ID: "d1", Path: "Huge.java", RootID: "r1", Revision: 2, Text: draftB, Dirty: true, Absent: true}
+	docs.drafts["Huge.java"] = tools.EditorDocumentText{ID: "d1", Path: "Huge.java", RootID: "r1", Revision: 2, Text: draftB, Absent: true}
 	viewB, srcB, _ := scopedSource(t, root, tc)
 	snapB, err := srcB.Load(t.Context(), []string{"files", "definitions", "coverage", "diagnostics"})
 	testutil.FailErr(t, "load draft B", err)

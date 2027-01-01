@@ -278,13 +278,17 @@ func TestWorkerFrameDamageSettlesOnce(t *testing.T) {
 
 func newMergeServiceForFixture(t *testing.T, f *layeredWorkerFixture) *MergeService {
 	t.Helper()
-	return &MergeService{
+	svc := &MergeService{
 		Queue:     f.queue.reads,
 		Branches:  f.queue.Branches,
 		Store:     f.promotions,
 		DataDir:   testbaseline.DataDir(t, f.db),
 		Workspace: f.manager,
 	}
+	if f.db != nil {
+		svc.Lanes = &WorkerLanes{Records: workerrecords.New(f.db)}
+	}
+	return svc
 }
 
 func writeNChanges(t *testing.T, root string, prefix string, n int) {
@@ -1094,6 +1098,11 @@ func (f laneRounds) reviewStack(t *testing.T, writer *api.WorkerTask, mounted bo
 		if i != 0 {
 			child := name + "-session"
 			testdbseed.InsertChildSession(t, f.database, child, "coord")
+			baseNames, ok, err := f.records.NamesByJob(ctx, writer.ID)
+			testutil.FailErr(t, "lookup base result", err)
+			if !ok || baseNames.Handle == "" {
+				t.Fatalf("missing result handle for base job %s", writer.ID)
+			}
 			w, err := f.records.CreateWorker(ctx, f.coord, workerrecords.Op{ID: name}, workerrecords.WorkerSpec{
 				Name: name, AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, ChildSessionID: child,
 			})

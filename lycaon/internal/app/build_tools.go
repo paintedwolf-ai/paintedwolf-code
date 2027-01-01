@@ -234,7 +234,10 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 		Accounted:        b.sessions.Manager.Coordinator.ProgressClosure.Release,
 		ResumeReadyWaits: b.workerRuntime.Queue.ResumeReadyWaits,
 	}
+	lanes := workerLanes(b)
+	b.workerRuntime.Queue.Branches.SetWorkerLanes(lanes)
 	taskDeps := taskToolDeps(b)
+	taskDeps.Lanes = lanes
 	taskDeps.Reviews = workerOps
 	taskDeps.Coordination = workerOps.Coordination
 	b.sessions.Manager.Coordinator.Guards.SetTaskIdentityResolver(taskDeps.IdentityResolver())
@@ -252,26 +255,18 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 		return fmt.Errorf("answer_decision tool: %w", err)
 	}
 	if err := worker.RegisterWorkerTools(b.execution.Host.Registry, worker.WorkerToolDeps{
-		Ops: workerOps, Queue: b.workerRuntime.Queue, Tasks: b.workerRuntime.Tasks, Workers: b.worker.cfg, Plan: b.workerRuntime.Plan, Workflow: b.workflows.Manager.Fanout, ComposePrompt: b.composeWorkerAssignment,
+		Lanes: lanes, Ops: workerOps, Queue: b.workerRuntime.Queue, Tasks: b.workerRuntime.Tasks, Workers: b.worker.cfg, Plan: b.workerRuntime.Plan, Workflow: b.workflows.Manager.Fanout, ComposePrompt: b.composeWorkerAssignment,
 	}); err != nil {
 		return fmt.Errorf("worker tools: %w", err)
 	}
 	b.execution.Host.Boundary.SetMergeReconcileAllowlister(promotionstate.ConflictWrites{Previews: b.sessions.Manager.Promotion, ReadTask: b.workerRuntime.Tasks.ReadTask})
-	lanes := &worker.WorkerLanes{
-		Lanes:   workerlane.New(b.workerRuntime.Workspace, b.boards.WorkerRecords),
-		Records: b.boards.WorkerRecords,
-		State:   workerlane.NewM14State(b.workerRuntime.Tasks),
-	}
-	if b.workerRuntime.Recovery != nil {
-		lanes.Checkpoints = b.workerRuntime.Recovery
-	}
-	b.workerRuntime.Queue.Branches.SetWorkerLanes(lanes)
 	workerMergeSvc := &worker.MergeService{
 		Lanes: lanes, Queue: b.workerRuntime.Tasks, Branches: b.workerRuntime.Queue.Branches, Store: b.workerRuntime.Promotions, Workspace: b.workerRuntime.Workspace,
 		Reject: b.execution.Rejections, Names: b.boards.WorkerRecords, Sessions: b.workerRuntime.Tasks,
 		Reconcile: b.sessions.Manager.Promotion, Captures: b.sessions.Manager.Chats.Captures,
 		Coord:      b.sessions.Manager.Workers.Workspaces,
 		OnPromoted: b.workerRuntime.NotifyPromotedTask, Projects: b.storage.Projects, Scans: b.scanning.Triggers,
+		SessionRoots: b.workerRuntime.SessionRoots,
 		SourceLedger: b.storage.SourceLedger, SourceHistory: b.storage.SourceLedger.Walk,
 		DataDir: b.storage.Directory, Accounted: b.sessions.Manager.Coordinator.ProgressClosure.Release,
 	}
@@ -286,7 +281,7 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 			return b.sessions.Manager.Verification.SourceVerifyCommand(ctx, task.WorkspacePath)
 		},
 	}
-	b.worker.merge = workerMergeSvc
+	b.workerRuntime.Merge = workerMergeSvc
 	if err := b.registerRecovery(bootrecovery.Entry{
 		// Reconcile database and worktree state under the lease after graph wiring.
 		Name: "worker-merge-applies", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,
@@ -310,7 +305,7 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 	if err := b.bindRecordWrites(worker.NewWorkerRows(taskDeps, cancelDeps, b.workerRuntime.Queue, guard)); err != nil {
 		return err
 	}
-	b.sessions.Manager.ProjectControl.SetOverlayPromoter(workerMergeSvc)
+	b.sessions.Manager.ProjectControl.SetOpenChanges(workerMergeSvc)
 	if err := worker.RegisterOverlayTools(b.execution.Host.Registry, worker.OverlayToolDeps{
 		Merge:   workerMergeSvc,
 		Results: workerOps,
@@ -328,6 +323,20 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 		return fmt.Errorf("agent skill surface: %w", err)
 	}
 	return nil
+}
+
+// workerLanes wires the folders that workers keep between their rounds.
+func workerLanes(b *serveBuilder) *worker.WorkerLanes {
+	lanes := &worker.WorkerLanes{
+		Lanes:   workerlane.New(b.workerRuntime.Workspace, b.boards.WorkerRecords),
+		Records: b.boards.WorkerRecords,
+		State:   workerlane.NewM14State(b.workerRuntime.Tasks),
+		Folders: worker.ChatFolders{Projects: b.storage.Projects, Sessions: b.workerRuntime.SessionRoots, DataDir: b.storage.Directory},
+	}
+	if b.workerRuntime.Recovery != nil {
+		lanes.Checkpoints = b.workerRuntime.Recovery
+	}
+	return lanes
 }
 
 // taskToolDeps wires the task tool to the queue, the workflow's planned legs,
@@ -552,12 +561,4 @@ func (a derivedCommandWatchAdapter) HandoffCommand(
 func (derivedCommandWatchAdapter) HandoffBound(commandHandle string, outputCursor int64) command.DerivedCommandHandoff {
 	h := watch.DerivedCommandHandoffBound(commandHandle, outputCursor)
 	return command.DerivedCommandHandoff{Handle: h.Handle, WatchHandle: h.WatchHandle, WaitCondition: h.WaitCondition, OutputCursor: h.OutputCursor}
-}
-
-func (a derivedCommandWatchAdapter) ReconcileShellJoin(ctx context.Context, tc tools.ToolContext, commandHandle string) error {
-	if !a.store.Configured() {
-		return nil
-	}
-	owner := watch.ScopeOwner(tc.Identity.ProjectID, tc.Identity.SessionID, tc.Identity.WorkerJobID)
-	return a.store.ReconcileShellJoin(ctx, owner, commandHandle)
 }

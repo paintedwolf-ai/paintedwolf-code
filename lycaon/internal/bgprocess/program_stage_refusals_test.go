@@ -2,6 +2,7 @@ package bgprocess
 
 import (
 	"context"
+	"errors"
 	"io"
 	"sync"
 	"testing"
@@ -232,4 +233,45 @@ func TestStoppedJobRecordCountsRefusalsNothingShowed(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAProgramWorksInTheFoldersOfItsRunningStages(t *testing.T) {
+	r := NewRegistry(DefaultConfig(), Hooks{})
+	api, docs := Folder{RootID: "api", Dir: t.TempDir()}, Folder{RootID: "docs", Dir: t.TempDir()}
+	inAPI, inDocs := NewProgramStay(api), NewProgramStay(docs)
+	handle, _ := runningProgram(t, r, ProgramHistory{Stays: []*ProgramStay{inDocs}})
+	testutil.FailErr(t, "enter a folder", r.EnterFolder("session", handle, inAPI))
+
+	works := func(folder Folder) int {
+		return len(r.ProjectProcessesUnderRoot(t.Context(), "", map[string]struct{}{"session": {}}, folder))
+	}
+	if works(api) != 1 || works(Folder{RootID: "api", Dir: t.TempDir()}) != 1 || works(docs) != 1 {
+		t.Fatal("a running stage's folder did not name its program")
+	}
+	inAPI.End()
+	inDocs.End()
+	if works(api) != 0 || works(docs) != 0 {
+		t.Fatal("a folder kept a program whose stages there had ended")
+	}
+}
+
+// A foreground program can be continued as a job while one of its processes
+// works in a folder that is being removed. The job must not take that over.
+func TestAProgramDoesNotContinueInAFolderBeingRemoved(t *testing.T) {
+	r := NewRegistry(DefaultConfig(), Hooks{})
+	folder := Folder{Dir: t.TempDir()}
+	t.Cleanup(r.Lifecycle.FenceRoot("project", folder))
+	stay := NewProgramStay(folder)
+	start := func() error {
+		_, err := r.StartProgram(t.Context(), ProgramJobSpec{
+			SessionID: "session", ProjectID: "project", CommandLine: "make", History: ProgramHistory{Stays: []*ProgramStay{stay}},
+			Run: func(context.Context, io.Writer, io.Writer) (ProgramJobResult, error) { return ProgramJobResult{}, nil },
+		})
+		return err
+	}
+	if err := start(); !errors.Is(err, ErrTeardownInProgress) {
+		t.Fatalf("continue in a folder being removed: %v", err)
+	}
+	stay.End()
+	testutil.FailErr(t, "continue after its process left the folder", start())
 }

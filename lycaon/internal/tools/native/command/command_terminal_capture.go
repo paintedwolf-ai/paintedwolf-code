@@ -90,7 +90,7 @@ func runCommandTerminalCapture(
 	}
 	request := hostcmd.Request{
 		Launch:     agentCommandLaunch(tctx, toolName, bound.confinement, bound.lease, commandLine),
-		ProjectDir: cwd, ProfileID: tctx.ProfileID(), Stages: stages, IOParams: ioParams,
+		ProjectDir: cwd, RootID: tctx.FolderID(cwd), ProfileID: tctx.ProfileID(), Stages: stages, IOParams: ioParams,
 		PathExtra:  append([]string(nil), tctx.Host.HostResourcePathExtra...),
 		ServiceEnv: append([]string(nil), tctx.Host.HostResourceEnv...),
 	}

@@ -231,6 +231,7 @@ func closeFiresTx(ctx context.Context, tx *sql.Tx, sessionID string, by ClosedBy
 	return err
 }
 
+// closeTx is the one place that closes rows, and it settles what waited for them.
 func closeTx(ctx context.Context, tx *sql.Tx, sessionID string, by ClosedBy, ref string, occurrences []Occurrence) ([]Occurrence, error) {
 	q := db.New(tx)
 	closedAt := db.NullString(timelayout.Format(time.Now().UTC()))
@@ -243,8 +244,17 @@ func closeTx(ctx context.Context, tx *sql.Tx, sessionID string, by ClosedBy, ref
 		if err != nil {
 			return nil, fmt.Errorf("close owed %s %s: %w", occurrence.Kind, occurrence.SourceID, err)
 		}
-		if rows == 1 {
-			closed = append(closed, occurrence)
+		if rows != 1 {
+			continue
+		}
+		closed = append(closed, occurrence)
+		if occurrence.Kind != KindProcess {
+			continue
+		}
+		if err := q.SettleShownCommandWatch(ctx, db.SettleShownCommandWatchParams{
+			ShownBy: db.NullString(ref), SessionID: db.NullString(sessionID), Handle: db.NullString(occurrence.SourceID),
+		}); err != nil {
+			return nil, fmt.Errorf("settle the watch of command %s: %w", occurrence.SourceID, err)
 		}
 	}
 	return closed, nil
@@ -343,15 +353,11 @@ var ErrUnread = errors.New("what the session is owed could not be read")
 var ErrSourceGone = errors.New("the source of an owed result no longer exists")
 
 // CloseGone closes an open row whose source no longer exists.
-func CloseGone(ctx context.Context, conn db.DBTX, sessionID string, occurrence Occurrence) error {
-	_, err := db.New(conn).CloseOwedResult(ctx, db.CloseOwedResultParams{
-		ClosedAt: db.NullString(timelayout.Format(time.Now().UTC())), ClosedBy: db.NullString(string(ClosedBySourceGone)),
-		SessionID: sessionID, Kind: string(occurrence.Kind), SourceID: occurrence.SourceID, Attempt: occurrence.Attempt,
+func CloseGone(ctx context.Context, database db.Handle, sessionID string, occurrence Occurrence) error {
+	return db.InTx(ctx, database, db.New(database), nil, func(_ *db.Queries, tx *sql.Tx) error {
+		_, err := closeTx(ctx, tx, sessionID, ClosedBySourceGone, "", []Occurrence{occurrence})
+		return err
 	})
-	if err != nil {
-		return fmt.Errorf("close owed %s %s without its source: %w", occurrence.Kind, occurrence.SourceID, err)
-	}
-	return nil
 }
 
 // ReopenForRewindTx drops every row (open or closed) whose work started at or
