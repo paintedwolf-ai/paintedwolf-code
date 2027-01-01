@@ -98,6 +98,7 @@ func TestSW07ProcessOutputCursorCatchupBurstCoalescingHostTrailerAndTruncation(t
 
 	// Overflow ring buffer (> 64 bytes) sets truncated=true and explicit cursor=0 catches up from retained head.
 	writeProc([]byte(strings.Repeat("X", 96)))
+	writeProc([]byte(strings.Repeat("Y", 96)))
 	zero := int64(0)
 	wCatchup, err := store.Register(t.Context(), RegisterRequest{
 		Owner:      owner,

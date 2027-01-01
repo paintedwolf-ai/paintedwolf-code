@@ -14171,10 +14171,10 @@ export interface components {
             references: components["schemas"]["NavigationReference"][];
         };
         /**
-         * @description Lifecycle state of a worker's own copy of the project in a session family.
+         * @description Lifecycle state of a worker's own copy of the project in a session family. A worker in state none has no copy; its row holds only its scratch folder.
          * @enum {string}
          */
-        WorkerWorkspaceState: "preparing" | "recovering" | "volume_unavailable" | "ready" | "cleared" | "gone";
+        WorkerWorkspaceState: "preparing" | "recovering" | "volume_unavailable" | "ready" | "cleared" | "gone" | "none";
         WorkerWorkspaceRoot: {
             /** Format: uuid */
             captured_root_id: string;
@@ -15563,6 +15563,11 @@ export interface components {
              * @description The root chat the location belongs to.
              */
             session_id: string;
+            /**
+             * Format: uuid
+             * @description The worker whose row under Workers holds this location. Absent for a location in the outside section.
+             */
+            workspace_key?: string;
             /**
              * Format: uuid
              * @description The project's outside namespace, which addresses the location's files in source history.

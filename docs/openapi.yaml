@@ -36592,7 +36592,9 @@ components:
         - ready
         - cleared
         - gone
-      description: Lifecycle state of a worker's own copy of the project in a session family.
+        - none
+      description: |
+        Lifecycle state of a worker's own copy of the project in a session family. A worker in state none has no copy; its row holds only its scratch folder.
     WorkerWorkspaceRoot:
       x-go-generate: true
       type: object
@@ -39603,6 +39605,10 @@ components:
           type: string
           format: uuid
           description: The root chat the location belongs to.
+        workspace_key:
+          type: string
+          format: uuid
+          description: The worker whose row under Workers holds this location. Absent for a location in the outside section.
         root_id:
           type: string
           format: uuid
