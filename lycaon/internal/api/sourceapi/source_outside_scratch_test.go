@@ -120,7 +120,7 @@ func TestOpenedOutsideFileStaysOutOfEngineState(t *testing.T) {
 	if len(recorded) != 1 || recorded[0].Anchor != anchor {
 		t.Fatalf("expected an uncovered program temp location, got %+v", recorded)
 	}
-	proj, err := server.Trees.chatLocations(ctx, pagedview.Scope{Person: parent.OwnerPersonID, Project: p.ID}, p, other)
+	proj, err := server.Trees.chatLocations(ctx, pagedview.Scope{Person: parent.OwnerPersonID, Project: p.ID}, p, other, nil)
 	testutil.FailErr(t, "project chat locations", err)
 	if len(proj.details) != 0 || len(proj.roots) != 0 {
 		t.Fatalf("program temp surfaced in chat locations: %+v", proj)
