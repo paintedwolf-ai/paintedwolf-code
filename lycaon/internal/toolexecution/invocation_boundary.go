@@ -412,9 +412,9 @@ type policyAct struct {
 	// answered names the command that ran the act, once a person's answer about
 	// that command holds for the act. A rule about both then counts as answered.
 	answered string
-	// source is where the act works now. It is nil for a tool call, whose folders
-	// stay the ones it was admitted with.
-	source func() tools.InvocationSource
+	// renew brings the act to what it would do now and where. It is nil for a tool
+	// call, whose arguments and folders stay the ones it was admitted with.
+	renew func(*policyAct) error
 
 	eval     platform.PolicyContext
 	decision *platform.PolicyDecision
@@ -433,8 +433,10 @@ func (a *policyAct) refuse(err error) error {
 // judge decides the act by the policy and the folders that hold now. What a
 // person has reviewed counts as answered for the action that the person saw.
 func (b *Boundary) judge(ctx context.Context, act *policyAct) error {
-	if act.source != nil {
-		act.tc.Source = act.source()
+	if act.renew != nil {
+		if err := act.renew(act); err != nil {
+			return err
+		}
 	}
 	act.eval = b.preInvokePolicyContext(act.tool, act.profileID, act.args, *act.tc, act.confine)
 	act.eval.EntryTool = cmp.Or(act.eval.EntryTool, act.answered)

@@ -8,8 +8,14 @@ import (
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
-// heldViewSteps read a worker's view while its writes wait.
+// heldViewSteps run while the writes of a worker's view wait. Calls through an interface are not followed,
+// so what the steps reach that way is listed too. An adapter's own hold is not: before it, one may start
+// a helper that flushes files.
 var heldViewSteps = []string{
+	"(*github.com/lycaon/lycaon/internal/layeredfs.Core).BeginCheckpointBarrier",
+	"(*github.com/lycaon/lycaon/internal/layeredfs.Core).CheckpointBarrierValid",
+	"(*github.com/lycaon/lycaon/internal/layeredfs.Core).EndCheckpointBarrier",
+	"(*github.com/lycaon/lycaon/internal/layeredfs.Core).SyncGitOverlayTo",
 	"(*github.com/lycaon/lycaon/internal/layeredfs/checkpoint.Publisher).heldChanges",
 	"(*github.com/lycaon/lycaon/internal/layeredfs/checkpoint.Publisher).captureView",
 	"(*github.com/lycaon/lycaon/internal/workspace.gitHold).Hold",
@@ -17,6 +23,9 @@ var heldViewSteps = []string{
 
 // processDoors start programs.
 var processDoors = []string{"os/exec", "github.com/lycaon/lycaon/internal/exec", "github.com/lycaon/lycaon/internal/gitexec"}
+
+// processStarts are the starts below os/exec.
+var processStarts = []string{"os.StartProcess", "syscall.ForkExec", "syscall.StartProcess"}
 
 var heldViews = []invariants.Invariant{{
 	// A view is held for a bounded time, and a project can have any number of repositories.
@@ -35,7 +44,7 @@ var heldViews = []invariants.Invariant{{
 		}
 		bodies := map[*types.Func]body{}
 		var open []*types.Func
-		for _, pkg := range r.TypedPackages("internal/layeredfs", "internal/workspace") {
+		for _, pkg := range r.TypedPackages("internal") {
 			syntax := pkg.Syntax()
 			for i, f := range pkg.Files {
 				for _, decl := range syntax[i].Decls {
@@ -74,7 +83,7 @@ var heldViews = []invariants.Invariant{{
 					return true
 				}
 				used = used.Origin()
-				if slices.Contains(processDoors, used.Pkg().Path()) {
+				if slices.Contains(processDoors, used.Pkg().Path()) || slices.Contains(processStarts, used.FullName()) {
 					r.ReportAt(ident.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: from.file.Site(ident.Pos())}, "%s runs while a view is held; start the process before or after the hold", used.FullName())
 				} else if _, declared := bodies[used]; declared {
 					open = append(open, used)

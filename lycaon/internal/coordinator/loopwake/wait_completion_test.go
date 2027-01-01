@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/promptresult"
@@ -13,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/watch"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -214,6 +216,34 @@ func TestRecoveredBoundedCompletionWaitKeepsMode(t *testing.T) {
 	testutil.FailErr(t, "recover bounded completion wait", RecoverWaitLeases(t.Context(), loop.Subscriptions, store))
 	if untilComplete, hasTimer, until := completionSleepState(loop, "s1"); !untilComplete || !hasTimer || until.IsZero() {
 		t.Fatalf("recovered state: untilComplete=%v timer=%v until=%v", untilComplete, hasTimer, until)
+	}
+}
+
+func TestRecoveryKeepsAStoppedChatAwakeWhoseStopCannotBeSettled(t *testing.T) {
+	loop, store, _ := completionWaitFixture(t)
+	testdbseed.InsertSession(t, store.DB, "s2", testdbseed.DefaultProjectID)
+	t.Cleanup(func() { loop.ForgetSession(context.Background(), "s2") })
+	watches := watch.NewStore(store.DB, nil, watch.ProjectRootAuthority(store.DB))
+	loop.Subscriptions.SetWatchStore(watches)
+	for _, session := range []string{"s1", "s2"} {
+		_, err := store.Arm(t.Context(), awaitstore.Lease{SessionID: session, ProjectID: testdbseed.DefaultProjectID,
+			Deadline: time.Now().UTC().Add(10 * time.Minute), Conditions: []awaitstore.Condition{{Kind: "timer"}}})
+		testutil.FailErr(t, "arm wait of "+session, err)
+	}
+	testutil.FailErr(t, "stop s1", watches.FenceSessions(t.Context(), []string{"s1"}))
+	_, err := store.DB.ExecContext(t.Context(), `CREATE TRIGGER keep_wait BEFORE UPDATE ON wait_leases WHEN OLD.session_id='s1'
+		BEGIN SELECT RAISE(ABORT, 'wait cannot be ended'); END`)
+	testutil.FailErr(t, "keep the wait of s1", err)
+
+	items, fault := bootrecovery.SplitItems(RecoverWaitLeases(t.Context(), loop.Subscriptions, store))
+	if fault != nil || len(items) != 1 || items[0].ID != "s1" {
+		t.Fatalf("unsettled = %v, fault = %v, want the stopped chat alone", items, fault)
+	}
+	if loop.Waits.IsSleeping("s1") {
+		t.Error("the stopped chat waits again")
+	}
+	if !loop.Waits.IsSleeping("s2") {
+		t.Error("the other chat lost its wait")
 	}
 }
 

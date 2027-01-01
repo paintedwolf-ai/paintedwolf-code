@@ -35,7 +35,7 @@ func (f fakeWaitJobs) ReadTask(_ context.Context, id string) (*api.WorkerTask, b
 }
 
 // A wait names a worker by its session name; a raw job id is a handle only for a job without a worker round.
-func TestWaitHandlesNameWorkersAndRoundlessJobs(t *testing.T) {
+func TestWaitWorkerKnownAcceptsNamesAndRoundlessJobs(t *testing.T) {
 	known := WaitWorkerKnown(
 		fakeWaitRecords{
 			namesBySession: map[string]map[string]bool{

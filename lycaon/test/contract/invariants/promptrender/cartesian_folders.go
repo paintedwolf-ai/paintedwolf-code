@@ -120,7 +120,7 @@ func runFolderRefusals(ctx context.Context, s *Stock, h *oarproducers.Harness, c
 func workerRepositoryStates() []map[string]any {
 	missing := []map[string]any{{"repository": "library", "commit": "5f1c0a"}}
 	var unsaved []map[string]any
-	for _, reason := range []privategit.UnsavedReason{privategit.UnsavedOutside, privategit.UnsavedCached, privategit.UnsavedDetached, privategit.UnsavedUnreadable} {
+	for _, reason := range []privategit.UnsavedReason{privategit.UnsavedOutside, privategit.UnsavedNotFollowed, privategit.UnsavedCached, privategit.UnsavedDetached, privategit.UnsavedUnreadable} {
 		unsaved = append(unsaved, map[string]any{"path": "tools/" + string(reason), "reason": string(reason)})
 	}
 	var out []map[string]any
@@ -132,7 +132,7 @@ func workerRepositoryStates() []map[string]any {
 		for _, folder := range []string{"", "/workers/one"} {
 			state := func(more int, lists map[string]any) {
 				data := map[string]any{
-					"landed": landed, "folder": folder, "missing": nil, "more_missing": 0, "kept": nil, "more_kept": 0, "unsaved": nil, "more_unsaved": 0,
+					"landed": landed, "folder": folder, "unread": false, "missing": nil, "more_missing": 0, "kept": nil, "more_kept": 0, "unsaved": nil, "more_unsaved": 0,
 				}
 				for name, list := range lists {
 					data[name], data["more_"+name] = list, more
@@ -150,6 +150,10 @@ func workerRepositoryStates() []map[string]any {
 			}
 			state(0, all)
 			state(3, all)
+			if !landed {
+				state(0, nil)
+				out[len(out)-1]["unread"] = true
+			}
 		}
 	}
 	return out
