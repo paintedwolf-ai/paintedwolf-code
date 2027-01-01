@@ -22,7 +22,7 @@
     "APPROVAL_RULE_DENIED": {
       "branch_instruction": "Branch on Code APPROVAL_RULE_DENIED. Say what was denied and which rule denied it, then continue with the part of the task that does not need this action.",
       "category": "blocked",
-      "summary": "{% if paintedwolf.command %}`{{ paintedwolf.command }}`{% else %}This {{ tool }} call{% endif %} was refused by an approval rule before it ran."
+      "summary": "{% if paintedwolf.command %}`{{ paintedwolf.command }}`{% else %}This {{ tool }} call{% endif %} was refused by {% if paintedwolf.rule_file %}a rule of this project{% else %}an approval rule before it ran{% endif %}."
     },
     "ASK_USER_ALREADY_PENDING": {
       "branch_instruction": "Do not repeat the question, infer an answer, or open replacement work to bypass the pending response.",
@@ -1088,6 +1088,12 @@
       "category": "recoverable",
       "emit": "guard:tool",
       "summary": "This call cannot review the change to {{ paintedwolf.path }}."
+    },
+    "FILE_CHANGE_NOT_READ": {
+      "branch_instruction": "Edit only the lines that you want to change",
+      "category": "recoverable",
+      "emit": "guard:file_change_not_read",
+      "summary": "The command stopped before it {% if paintedwolf.file_removal %}removed{% else %}replaced{% endif %} {{ paintedwolf.path }}. The file holds a change that you have not read."
     },
     "FILE_ORIGIN_UNREADABLE": {
       "branch_instruction": "Do not make the same change in another way",
@@ -3355,6 +3361,12 @@
       "category": "recoverable",
       "emit": "guard:path",
       "summary": "The @label/ prefix names a folder label that is not attached to this project."
+    },
+    "UNREAD_CHANGE_REPLACED": {
+      "branch_instruction": "If the new content already includes the change, no step is needed",
+      "category": "informational",
+      "emit": "guard:unread_change_replaced",
+      "summary": "{% if paintedwolf.unread_replaced %}This command wrote over a change that you had not read in {{ paintedwolf.unread_replaced }}.{% endif %}{% if paintedwolf.unread_removed %} This command removed a change that you had not read with {{ paintedwolf.unread_removed }}.{% endif %}"
     },
     "VERIFY_COMMAND_UNDECLARED": {
       "category": "recoverable",

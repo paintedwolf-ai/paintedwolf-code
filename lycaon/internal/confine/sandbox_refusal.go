@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/pathrule"
 	"github.com/lycaon/lycaon/internal/socketref"
 )
 
@@ -26,6 +27,8 @@ type SandboxRefusal struct {
 	Layer FloorLayer `json:"-"`
 	// PathRule is the person's path rule that decided, as they wrote it.
 	PathRule string `json:"-"`
+	// ProjectRule is the project's own rule that decided.
+	ProjectRule *pathrule.Rule `json:"-"`
 	// ControlPlaneSubject identifies an exact protected file that may be reviewed.
 	ControlPlaneSubject ControlPlaneSubject `json:"-"`
 	// CreatesDirectory records observed directory creation intent.
@@ -222,13 +225,14 @@ func (s SandboxRefusals) Paths(access FilesystemAccess) []BoundaryPath {
 		}
 		seen[r.Target] = len(out)
 		out = append(out, BoundaryPath{
-			Path:       r.Target,
-			Access:     access,
-			Layer:      r.Layer,
-			PathRule:   r.PathRule,
-			Grant:      r.Grant,
-			Folder:     r.CreatesDirectory,
-			Operations: []string{r.Operation},
+			Path:        r.Target,
+			Access:      access,
+			Layer:       r.Layer,
+			PathRule:    r.PathRule,
+			ProjectRule: r.ProjectRule,
+			Grant:       r.Grant,
+			Folder:      r.CreatesDirectory,
+			Operations:  []string{r.Operation},
 		})
 	}
 	return out
@@ -307,6 +311,8 @@ type BoundaryPath struct {
 	Layer  FloorLayer
 	// PathRule is the person's path rule that decided.
 	PathRule string
+	// ProjectRule is the project's own rule that decided.
+	ProjectRule *pathrule.Rule
 	// Grant is the path the layer's recovery asks for; empty when terminal.
 	Grant      string
 	Folder     bool
@@ -326,7 +332,7 @@ func routeRefusal(rules FilesystemRules, operation, target string, truncated boo
 		r.Target += truncatedReportSuffix
 		switch r.Recovery {
 		case RecoverWriteRoot, RecoverReadPath, RecoverCredentialStore, RecoverSocketPath:
-			r.Recovery, r.Grant, r.Layer, r.PathRule, r.ControlPlaneSubject = RecoverNone, "", "", "", ""
+			r.Recovery, r.Grant, r.Layer, r.PathRule, r.ProjectRule, r.ControlPlaneSubject = RecoverNone, "", "", "", nil, ""
 		case RecoverLocalListen, RecoverProcessControl, RecoverOutboundPort, RecoverHostExecution, RecoverNestedSandbox, RecoverNone:
 			// These recoveries do not grant a path from the truncated target.
 		}
@@ -374,7 +380,7 @@ func routeFilesystemRefusal(rules FilesystemRules, r SandboxRefusal, access File
 		// The rendered rules admit the path, so no grant would change the answer.
 		return r
 	}
-	r.Layer, r.PathRule = verdict.Layer, verdict.PathRule
+	r.Layer, r.PathRule, r.ProjectRule = verdict.Layer, verdict.PathRule, verdict.ProjectRule
 	if rules.staging != "" && PathAtOrUnder(r.Target, rules.staging) {
 		return r
 	}

@@ -231,7 +231,7 @@ func runIconv(inv *invocation) error {
 		return inv.convertSources(sources, from, to, translit, ignore, inv.out)
 	}
 	// -o publishes only a complete conversion, like a redirect.
-	stage, err := inv.openDestination(destination)
+	stage, err := inv.openDestination(destination, false)
 	if err != nil {
 		return err
 	}

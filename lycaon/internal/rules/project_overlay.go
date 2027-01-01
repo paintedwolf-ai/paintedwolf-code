@@ -2,11 +2,13 @@ package rules
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
@@ -26,12 +28,16 @@ type ProjectRules struct {
 	Rules []RuleDefinition `yaml:"rules"`
 }
 
-// RuleDefinition is one machine-evaluated project deny rule.
+// RuleDefinition is one machine-evaluated rule of a project. Where it holds,
+// the call is refused.
 type RuleDefinition struct {
-	When          string `yaml:"when"`
-	Code          string `yaml:"code"`
-	Message       string `yaml:"message,omitempty"`
+	When    string `yaml:"when"`
+	Code    string `yaml:"code"`
+	Message string `yaml:"message,omitempty"`
+	// PhaseRequired is accepted so that files with it load. It has no effect.
 	PhaseRequired string `yaml:"phase_required,omitempty"`
+	// File is the absolute path of the file that holds the rule.
+	File string `yaml:"-"`
 }
 
 // ProjectRulesDir is <overlay>/rules under a project root.
@@ -201,34 +207,38 @@ func (o *ProjectRulesOverlay) Evaluate(ctx context.Context, reg *conditions.Cond
 	if reg == nil {
 		reg = o.registry
 	}
-	var unread error
+	var unread *RuleOutcome
 	for _, def := range rules.Rules {
 		ok, err := MatchWhenExpr(reg, def.When, eval)
 		if err != nil {
 			if unread == nil {
-				unread = err
+				slog.WarnContext(ctx, "condition of a project rule could not be read", "file", def.File, "when", def.When, "error", err)
+				unread = def.refusal(policycode.ApprovalRuleDenied)
+				unread.Project.Unread = true
 			}
 			continue
 		}
 		if !ok {
 			continue
 		}
-		msg := def.Message
-		if msg == "" {
-			msg = def.Code
-		}
 		// A code the session's catalog does not declare is raised as an
-		// approval rule deny; the message, or the code itself, keeps it.
+		// approval rule deny, which names the code.
 		code, ok := o.codes.PolicyCode(ctx, eval.SessionID, def.Code)
 		if !ok {
 			code = policycode.ApprovalRuleDenied
 		}
-		return refusal(code, msg, def.PhaseRequired), nil
+		return def.refusal(code), nil
 	}
 	if unread != nil {
-		return nil, unread
+		return unread, nil
 	}
 	return &RuleOutcome{Allowed: true}, nil
+}
+
+func (r RuleDefinition) refusal(code policycode.Code) *RuleOutcome {
+	out := refusal(code, cmp.Or(r.Message, r.Code), "")
+	out.Project = &ProjectRule{Code: r.Code, Message: r.Message, File: r.File}
+	return out
 }
 
 func (o *ProjectRulesOverlay) loadProjectRulesFromOverlayRoots(rootPaths []string) (ProjectRules, error) {
@@ -276,6 +286,7 @@ func (o *ProjectRulesOverlay) loadProjectRulesFromDir(projectDir string) (Projec
 			if err := validateProjectRule(o.registry, rule); err != nil {
 				return ProjectRules{}, fmt.Errorf("%s rule %d (%s): %w", path, i+1, rule.Code, err)
 			}
+			cfg.Rules[i].File = path
 		}
 		merged = mergeProjectRuleDefinitions(merged, cfg.Rules)
 	}
@@ -309,7 +320,6 @@ func normalizeProjectRules(cfg ProjectRules) ProjectRules {
 		r.When = strings.TrimSpace(r.When)
 		r.Code = strings.TrimSpace(r.Code)
 		r.Message = strings.TrimSpace(r.Message)
-		r.PhaseRequired = strings.TrimSpace(r.PhaseRequired)
 		out = append(out, r)
 	}
 	return ProjectRules{Rules: out}

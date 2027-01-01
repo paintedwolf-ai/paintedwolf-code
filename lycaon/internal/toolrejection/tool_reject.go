@@ -51,6 +51,9 @@ type ToolReject struct {
 	// NoFallback marks a policy refusal that stays terminal instead of falling
 	// back to an installed external binary as a native gap.
 	NoFallback bool `json:"-"`
+	// Shown is the part of a file that the refusal shows. Once the refusal is
+	// delivered, its reader has read those lines.
+	Shown *ShownSource `json:"-"`
 	// MCPServerID identifies the MCP server that produced or handled this call.
 	MCPServerID string `json:"-"`
 	// MCPServerCode is the namespaced code an MCP server declared for its

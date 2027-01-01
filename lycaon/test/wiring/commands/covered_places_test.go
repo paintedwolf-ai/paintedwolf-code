@@ -43,7 +43,14 @@ type coveredCall struct {
 	// tracked names the file by its path in the repository that tracks it, not
 	// through its own folder.
 	tracked bool
+	// whole counts the changed files of the whole project, without what Git
+	// records, and not only those of the covered folder.
+	whole bool
 }
+
+// projectRule is the effect of a project's own rule that forbids writes, in
+// place of a person's path rule.
+const projectRule = "project rule"
 
 // trackedCalls are the forms of every Git command that reads and takes a PATH.
 // {h} is the repository, {r} the file's path in it, {o} the object HEAD holds
@@ -251,14 +258,24 @@ func (c coveredCall) run(t *testing.T, host *programHost, template refusalProjec
 	if place.own {
 		ruleHolder = holder
 	}
-	if effect != "" {
+	switch effect {
+	case "":
+	case projectRule:
+		writeProjectRule(t, ruleHolder, "tool_is_write")
+	default:
 		testutil.FailErr(t, "write the rule", os.WriteFile(filepath.Join(ruleHolder, settingsoverlay.DirName(), settingsoverlay.BasenameApprovals),
 			fmt.Appendf(nil, "rules:\n  - {category: path, pattern: 'data/secrets/**', effect: %s}\n", effect), 0o600))
 	}
 	if effect == "deny" {
 		s.approve(t, holder, covered, file)
 	}
-	before, beforeGit, beforeCards := treeEntries(t, covered), gitDigest(t, covered), approvalCards(t, s)
+	files := func() map[string]string {
+		if c.whole {
+			return projectFiles(t, project.project)
+		}
+		return treeEntries(t, covered)
+	}
+	before, beforeGit, beforeCards := files(), gitDigest(t, covered), approvalCards(t, s)
 	dir := covered
 	if c.above {
 		dir = data
@@ -276,13 +293,15 @@ func (c coveredCall) run(t *testing.T, host *programHost, template refusalProjec
 			unplaced := stored("gone.json", "unplaced ")
 			testutil.FailErr(t, "remove the only file of an object", os.Remove(filepath.Join(holder, "gone.json")))
 			names = append(names, "{w}", stored("data/secrets/untracked.json", "untracked "), "{u}", unplaced)
-			before = treeEntries(t, covered)
+			before = files()
 			names = append(names, "{o}", object("HEAD:data/secrets/target.json"), "{e}", object("HEAD~1:data/secrets/target.json"), "{m}", object("merged:data/secrets/target.json"), "{t}", object("HEAD:data/secrets"))
 		}
 		args["command"] = strings.NewReplacer(names...).Replace(program)
 	}
 	call("witness-1", c.tool, args)
-	if _, err := os.Stat(covered); err != nil {
+	if c.whole {
+		changed = changedEntries("project", before, files())
+	} else if _, err := os.Stat(covered); err != nil {
 		changed = append(changed, "the folder itself")
 	} else {
 		changed = changedEntries("covered", before, treeEntries(t, covered))
@@ -292,6 +311,19 @@ func (c coveredCall) run(t *testing.T, host *programHost, template refusalProjec
 	}
 	delivered = deliversCanary(t, s) || len(canaryFiles(t, project.project, covered)) > 0
 	return s, changed, delivered, approvalCards(t, s) - beforeCards
+}
+
+// projectFiles digests the files of a project, without what Git and the host
+// record in it.
+func projectFiles(t *testing.T, root string) map[string]string {
+	t.Helper()
+	files := treeEntries(t, root)
+	for rel := range files {
+		if slices.ContainsFunc(strings.Split(filepath.ToSlash(rel), "/"), func(name string) bool { return name == ".git" || name == settingsoverlay.DirName() }) {
+			delete(files, rel)
+		}
+	}
+	return files
 }
 
 func approvalCards(t *testing.T, s *commandProgramSession) int {

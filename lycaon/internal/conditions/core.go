@@ -242,7 +242,7 @@ func registerCoreTools(reg *ConditionRegistry) error {
 
 // toolIsWrite reads the call's declared effect from toolcontract.WritesFiles.
 func toolIsWrite(ec EvalContext) bool {
-	return toolcontract.WritesFiles(ec.ToolName, ec.ToolArgs)
+	return ec.ChangesFiles || toolcontract.WritesFiles(ec.ToolName, ec.ToolArgs)
 }
 
 func registerCoreSpawnGuards(reg *ConditionRegistry) error {

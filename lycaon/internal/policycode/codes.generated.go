@@ -199,6 +199,7 @@ var (
 	FetchUrlSecretWithheld                      = Code{"FETCH_URL_SECRET_WITHHELD", api.ToolResultUiVisibilityBenign}
 	FetchUrlTypeUnsupported                     = Code{"FETCH_URL_TYPE_UNSUPPORTED", api.ToolResultUiVisibilityBenign}
 	FileChangeApprovalUnavailable               = Code{"FILE_CHANGE_APPROVAL_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
+	FileChangeNotRead                           = Code{"FILE_CHANGE_NOT_READ", api.ToolResultUiVisibilityBenign}
 	FileOriginUnreadable                        = Code{"FILE_ORIGIN_UNREADABLE", api.ToolResultUiVisibilityBenign}
 	FilesLeftOut                                = Code{"FILES_LEFT_OUT", api.ToolResultUiVisibilityBenign}
 	FindPathNotFound                            = Code{"FIND_PATH_NOT_FOUND", api.ToolResultUiVisibilityBenign}
@@ -589,6 +590,7 @@ var (
 	ToolSurveyByteClamped                       = Code{"TOOL_SURVEY_BYTE_CLAMPED", api.ToolResultUiVisibilityBenign}
 	TuiNotDriven                                = Code{"TUI_NOT_DRIVEN", api.ToolResultUiVisibilityBenign}
 	UnknownRootLabel                            = Code{"UNKNOWN_ROOT_LABEL", api.ToolResultUiVisibilityBenign}
+	UnreadChangeReplaced                        = Code{"UNREAD_CHANGE_REPLACED", api.ToolResultUiVisibilityBenign}
 	VerifyCommandUndeclared                     = Code{"VERIFY_COMMAND_UNDECLARED", api.ToolResultUiVisibilityBenign}
 	VerifyRunRelated                            = Code{"VERIFY_RUN_RELATED", api.ToolResultUiVisibilityBenign}
 	VerifyUnverifiable                          = Code{"VERIFY_UNVERIFIABLE", api.ToolResultUiVisibilityBenign}

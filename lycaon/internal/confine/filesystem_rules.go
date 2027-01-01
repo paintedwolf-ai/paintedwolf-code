@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/pathrule"
 )
 
 // FilesystemAccess names the operation a boundary verdict answers.
@@ -52,6 +53,9 @@ const (
 	FloorPersonalPlace FloorLayer = "personal_place"
 	// FloorPathRule holds the person's path rules that deny.
 	FloorPathRule FloorLayer = "path_rule"
+	// FloorProjectRule holds the project's own rule that forbids changing its
+	// files.
+	FloorProjectRule FloorLayer = "project_rule"
 	// FloorPathRuleRead and FloorPathRuleWrite hold the person's path rules that
 	// ask, for reading and for writing.
 	FloorPathRuleRead  FloorLayer = "path_rule_read"
@@ -103,6 +107,8 @@ type FloorVerdict struct {
 	Layer FloorLayer
 	// PathRule is the person's path rule that decided, as they wrote it.
 	PathRule string
+	// ProjectRule is the project's own rule that decided.
+	ProjectRule *pathrule.Rule
 }
 
 type fsOperation int
@@ -150,6 +156,8 @@ type fsMatch struct {
 	except  []string
 	// exceptEntries are left out of regex or subpath without what lies below them.
 	exceptEntries []string
+	// exceptRegex is left out of regex with everything it covers.
+	exceptRegex string
 	// extension narrows regex to the files macOS has marked with it for the
 	// process that asks.
 	extension string
@@ -353,13 +361,16 @@ func (m fsMatch) render(b *strings.Builder, indent string) {
 	case m.regex != "" && m.subpath != "":
 		b.WriteString(indent + "(require-all\n" + indent + "  (subpath " + sbplString(m.subpath) + ")\n")
 		b.WriteString(indent + "  (regex " + sbplString(m.regex) + ")\n" + indent + ")\n")
-	case m.regex != "" && len(m.except)+len(m.exceptEntries) > 0:
+	case m.regex != "" && len(m.except)+len(m.exceptEntries) > 0 || m.regex != "" && m.exceptRegex != "":
 		b.WriteString(indent + "(require-all\n" + indent + "  (regex " + sbplString(m.regex) + ")\n")
 		for _, path := range m.except {
 			b.WriteString(indent + "  (require-not (subpath " + sbplString(path) + "))\n")
 		}
 		for _, path := range m.exceptEntries {
 			b.WriteString(indent + "  (require-not (literal " + sbplString(path) + "))\n")
+		}
+		if m.exceptRegex != "" {
+			b.WriteString(indent + "  (require-not (regex " + sbplString(m.exceptRegex) + "))\n")
 		}
 		b.WriteString(indent + ")\n")
 	case m.regex != "":
@@ -467,7 +478,7 @@ const maxSBPLStringBytes = 1023
 func (r FilesystemRules) checkStringLengths() error {
 	for _, rule := range r.rules {
 		for _, m := range rule.matches {
-			for _, s := range slices.Concat([]string{m.literal, m.subpath, m.regex}, m.except, m.exceptEntries) {
+			for _, s := range slices.Concat([]string{m.literal, m.subpath, m.regex, m.exceptRegex}, m.except, m.exceptEntries) {
 				if len(s) > maxSBPLStringBytes {
 					return fmt.Errorf("confine: filesystem rule %.64q... is %d bytes; the profile reader accepts at most %d",
 						s, len(s), maxSBPLStringBytes)

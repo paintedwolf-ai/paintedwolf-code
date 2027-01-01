@@ -54,9 +54,22 @@ type EvalContext struct {
 	ManifestRules    []string
 }
 
+// ProjectRule names a rule of the project as its file states it.
+type ProjectRule struct {
+	Code    string
+	Message string
+	// File is the absolute path of the file that holds the rule.
+	File string
+	// Unread reports that a condition of the rule could not be read, so nobody
+	// knows whether it holds.
+	Unread bool
+}
+
 // RuleOutcome is the result of evaluating ordered rules.
 type RuleOutcome struct {
-	Allowed           bool
+	Allowed bool
+	// Project is the project's own rule that decided, or nil for a bundled one.
+	Project           *ProjectRule
 	Code              policycode.Code
 	Message           string
 	PhaseRequired     string
