@@ -185,6 +185,8 @@ func workerStateRows() ([]map[string]any, error) {
 		{Latest: settled},
 		{Recovery: workerstate.RecoveryNeeded},
 		{InstructionsUnreadable: true},
+		{Latest: settled, LatestUnreadable: true},
+		{Latest: settled, ResultUnreadable: true},
 		{Closed: true, ShelvedChanges: true},
 		{SessionUnusable: true, OpenChanges: true},
 	} {
