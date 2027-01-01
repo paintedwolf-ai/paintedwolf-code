@@ -192,7 +192,7 @@ const (
 	WorkerPromoteConflictTierLineShift WorkerPromoteConflictTier = "line_shift"
 	// WorkerPromoteConflictTierOverlappingEdit — few hunks with distinct primary vs branch bodies.
 	WorkerPromoteConflictTierOverlappingEdit WorkerPromoteConflictTier = "overlapping_edit"
-	// WorkerPromoteConflictTierArtifact — a version that cannot be compared as text; host proposes drop.
+	// WorkerPromoteConflictTierArtifact — binary or opaque bytes; host proposes keep_ours or drop.
 	WorkerPromoteConflictTierArtifact WorkerPromoteConflictTier = "artifact"
 )
 
