@@ -419,6 +419,64 @@ func TestAnUpdateRestsOnTheResultBeforeIt(t *testing.T) {
 	}
 }
 
+// An instruction that reaches a running round is accepted work like a new round, so
+// the text after it rests on that receipt.
+func TestAnUpdateRestsOnAnAcceptedInstruction(t *testing.T) {
+	for _, outcome := range api.AllWorkerInstructOutcomeValues() {
+		t.Run(string(outcome), func(t *testing.T) {
+			h := newMidTurnHarness(t, publishingSurface)
+			h.plan = func() toolsurface.Plan { return toolsurface.Compile([]string{"instruct_worker", "recall"}, nil) }
+			testutil.FailErr(t, "register instruct_worker", h.reg.Register("instruct_worker", func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
+				tctx.Effects.Out.Instruction = &api.WorkerInstructReceipt{Outcome: outcome, Round: 2, InstructionSeq: 3}
+				if outcome == api.WorkerInstructOutcomeStarted {
+					tctx.Effects.Out.Dispatch = &api.WorkerDispatch{WorkerID: "w1"}
+				}
+				return `{"worker":"parser","outcome":"` + string(outcome) + `","round":2}`, nil
+			}))
+			h.recordEvidence()
+			history, _ := h.respond(t, []api.Message{midTurnUser()}, publishingSurface, "c0", "Changing the course.", "instruct_worker")
+			history, _ = h.respond(t, history, publishingSurface, "c1", "The worker has the new instruction.", "recall")
+			note, ok := noteFor(history, "c1")
+			if !ok || note.Grounding == nil || len(note.Grounding.CitedEvidence) != 1 || note.Grounding.CitedEvidence[0].Handle != "task#1" {
+				t.Fatalf("update = %+v, notices %v", note, h.notices)
+			}
+		})
+	}
+}
+
+// The first text after the user's message answers it, in a new request or a running
+// one. Results that arrive after the message are what the text rests on again, and a
+// second text without any is no answer.
+func TestTextThatAnswersTheUserNeedsNoCitation(t *testing.T) {
+	for _, kind := range []api.MessageKind{"", api.MessageKindUserContinuation} {
+		t.Run("kind "+string(kind), func(t *testing.T) {
+			h := newMidTurnHarness(t, publishingSurface)
+			h.plan = func() toolsurface.Plan { return toolsurface.Compile([]string{"python", "recall"}, nil) }
+			testutil.FailErr(t, "register python", h.reg.Register("python", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+				return `{"execution_id":"e1","exit_code":0,"stdout":"pages: 1\n"}`, nil
+			}))
+			h.recordEvidence()
+			history, _ := h.respond(t, []api.Message{midTurnUser()}, publishingSurface, "c0", "Counting the pages.", "python")
+			history, _ = h.respond(t, history, publishingSurface, "c1", "There is one page.", "recall")
+			history = append(history, api.Message{ID: "u2", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Kind: kind, Content: "Count words instead?"})
+			history, _ = h.respond(t, history, publishingSurface, "c2", "Yes, I will count words.", "recall")
+			note, ok := noteFor(history, "c2")
+			if !ok || note.Grounding == nil || !note.Grounding.EvidenceOptional || len(note.Grounding.CitedEvidence) != 0 {
+				t.Fatalf("answer = %+v, notices %v", note, h.notices)
+			}
+			history, _ = h.respond(t, history, publishingSurface, "c3", "", "python")
+			history, _ = h.respond(t, history, publishingSurface, "c4", "There are ten words.", "recall")
+			if note, ok := noteFor(history, "c4"); !ok || len(note.Grounding.CitedEvidence) != 1 {
+				t.Fatalf("report after a result = %+v", note)
+			}
+			history, _ = h.respond(t, history, publishingSurface, "c5", "There are twenty words.", "recall")
+			if _, ok := noteFor(history, "c5"); ok {
+				t.Fatal("a second text with no new result published")
+			}
+		})
+	}
+}
+
 // recordEvidence mints each result's record as the evidence catalog declares it.
 func (h *midTurnHarness) recordEvidence() {
 	h.loop.Batch.Tools.Deps.CommitEvidenceToolResult = func(_ context.Context, _ string, _ *api.Session, tool string, args map[string]any, output evidence.ToolOutput, _ string, _ evidence.DeliveryCheck) (string, string, error) {

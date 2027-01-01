@@ -173,6 +173,35 @@ func (e CloseoutEvidence) SincePreviousText(ctx context.Context, reader Closeout
 	return e, nil
 }
 
+// AnswersUser reports whether carrierID holds the model's first text since the
+// user's newest message, with nothing citable received after that message. Such text
+// answers the user, so there is no result it could report.
+func AnswersUser(ctx context.Context, reader CloseoutEvidenceReader, sessionID string, history []api.Message, carrierID string) (bool, error) {
+	rows := history
+	if i := slices.IndexFunc(rows, func(m api.Message) bool { return m.ID == carrierID }); i >= 0 {
+		rows = rows[:i]
+	}
+	for _, row := range slices.Backward(rows) {
+		switch {
+		case wroteUser(row):
+			matches, err := reader.WatchMatches(ctx, strings.TrimSpace(sessionID), row.CreatedAt)
+			return err == nil && len(matches) == 0, err
+		case row.Role == api.MessageRoleTool && len(row.EvidenceHandles) > 0, row.WorkerSummary != nil:
+			return false, nil
+		case row.Role == api.MessageRoleAssistant && MidTurnTextHasSpeech(hostmarker.StripParrotedTransportMarkers(row.Content)):
+			return false, nil
+		}
+	}
+	return false, nil
+}
+
+// wroteUser reports a message the user wrote, whether it opened a request or changed
+// the course of a running one.
+func wroteUser(row api.Message) bool {
+	return api.IsUserIntentMessage(row) ||
+		(row.Role == api.MessageRoleUser && row.Kind == api.MessageKindUserContinuation && row.Visibility != api.MessageVisibilityInternal)
+}
+
 // CurrentTurnLedger returns a ledger containing only handles observed in the
 // current user intent window.
 func (e CloseoutEvidence) CurrentTurnLedger() evidence.Ledger {

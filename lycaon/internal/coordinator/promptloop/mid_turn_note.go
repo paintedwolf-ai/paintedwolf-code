@@ -125,6 +125,10 @@ func (l *toolBatch) auditCarrier(ctx context.Context, sess *api.Session, session
 	if err == nil {
 		received, err = ev.SincePreviousText(ctx, reader, sessionID, history, carrierID)
 	}
+	answers := false
+	if err == nil {
+		answers, err = guidance.AnswersUser(ctx, reader, sessionID, history, carrierID)
+	}
 	if err != nil {
 		slog.WarnContext(ctx, "mid-turn note evidence unavailable; text stays unpublished", "session_id", sessionID, "error", err)
 		return guidance.MidTurnNoteAudit{Outcome: guidance.MidTurnWithhold, Code: policycode.MidTurnNoteEvidenceUnreadable.String()}
@@ -136,7 +140,7 @@ func (l *toolBatch) auditCarrier(ctx context.Context, sess *api.Session, session
 		Evidence:          ev,
 		Received:          received,
 		Presentable:       guidance.SessionPresentableArtifactIDs(history),
-		CitationsRequired: guidance.IntentWindowHasObservations(history, ev) && guidance.CloseoutLedgerHasCitableEvidence(ev),
+		CitationsRequired: !answers && guidance.IntentWindowHasObservations(history, ev) && guidance.CloseoutLedgerHasCitableEvidence(ev),
 		RecentHandles:     guidance.IntentWindowHandles(history, midTurnHandleSample),
 	})
 }
