@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -86,15 +87,7 @@ func (s *Verdicts) PendingVerdictOperations(ctx context.Context) ([]runstate.Ver
 	if err != nil {
 		return nil, err
 	}
-	out := make([]runstate.VerdictOperation, 0, len(rows))
-	for _, row := range rows {
-		op, err := verdictOperationFromRow(row)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, op)
-	}
-	return out, nil
+	return bootrecovery.Read("workflow verdict", rows, func(row db.WorkflowVerdictOperations) string { return row.ToolCallID }, verdictOperationFromRow)
 }
 
 func (s *Verdicts) CommitVerdictOperation(ctx context.Context, op runstate.VerdictOperation, run *api.WorkflowRun, projectDir string, vars map[string]any, outcome runstate.ReviewOutcome) error {

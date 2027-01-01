@@ -154,11 +154,7 @@ func (m *ReviewRepairs) Recover(ctx context.Context) error {
 	if m.TranscriptStore == nil {
 		return nil
 	}
-	runs, err := m.Runs.ListRunning(ctx)
-	if err != nil {
-		return err
-	}
-	return bootrecovery.Each(ctx, "workflow run", runs, func(run api.WorkflowRun) string { return run.ID }, m.recoverRun)
+	return bootrecovery.EachListed(ctx, "workflow run", m.Runs.ListRunning, func(run api.WorkflowRun) string { return run.ID }, m.recoverRun)
 }
 
 func (m *ReviewRepairs) recoverRun(ctx context.Context, run api.WorkflowRun) error {

@@ -123,3 +123,44 @@ func TestEveryPageIsReachedPastFailedItems(t *testing.T) {
 		})
 	}
 }
+
+// A stored row that cannot be read is reported like an item that cannot be
+// settled, on whichever page it stands.
+func TestAnUnreadableItemNeverStopsTheOthers(t *testing.T) {
+	broken := errors.New("unreadable")
+	read := func(rows ...string) ([]string, error) {
+		return Read("chat", rows, Self, func(row string) (string, error) {
+			if row == "a" || row == "d" || row == "e" {
+				return "", broken
+			}
+			return row, nil
+		})
+	}
+	stored := []string{"a", "b", "c", "d", "e", "f"}
+	for name, pass := range map[string]func(settle func(context.Context, string) error) error{
+		"listed at once": func(settle func(context.Context, string) error) error {
+			return EachListed(t.Context(), "chat", func(context.Context) ([]string, error) { return read(stored...) }, Self, settle)
+		},
+		"listed in pages": func(settle func(context.Context, string) error) error {
+			return EachPage(t.Context(), "chat", func(_ context.Context, after string) ([]string, error) {
+				rest := slices.DeleteFunc(slices.Clone(stored), func(id string) bool { return id <= after })
+				return read(rest[:min(2, len(rest))]...)
+			}, Self, settle)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var settled []string
+			failed, fault := itemIDs(pass(func(_ context.Context, id string) error {
+				settled = append(settled, id)
+				if id == "c" {
+					return broken
+				}
+				return nil
+			}))
+			slices.Sort(failed)
+			if fault != nil || !slices.Equal(settled, []string{"b", "c", "f"}) || !slices.Equal(failed, []string{"a", "c", "d", "e"}) {
+				t.Fatalf("settled = %v, failed = %v, fault = %v", settled, failed, fault)
+			}
+		})
+	}
+}

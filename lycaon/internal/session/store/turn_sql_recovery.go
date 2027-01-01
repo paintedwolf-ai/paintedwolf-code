@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/timelayout"
 )
@@ -82,72 +83,27 @@ func finishTurnSQL(ctx context.Context, s *sqlCore, turnID, attemptID string, st
 	return tx.Commit()
 }
 
-// RecoverTurns fences attempts abandoned by process loss and marks the turns that
-// run again.
+// RecoverTurns fences attempts abandoned by process loss and returns the turns
+// that run again. Each chat is one transaction. A chat that cannot be recovered
+// is an ItemError and keeps its state.
 func (t *sqlTurns) RecoverTurns(ctx context.Context) ([]Turn, error) {
-	return recoverTurnsSQL(ctx, t.core)
-}
-
-func recoverTurnsSQL(ctx context.Context, s *sqlCore) ([]Turn, error) {
-	now := time.Now().UTC()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	q := s.queries.WithTx(tx)
-	recoveredAt := timelayout.Format(now)
-	timestamp := db.NullString(recoveredAt)
-	if err := interruptUnpublishedAttempts(ctx, q, "", recoveredAt); err != nil {
-		return nil, err
-	}
-	if err := q.CompleteFinalizingTurns(ctx, db.CompleteFinalizingTurnsParams{
-		UpdatedAt: recoveredAt, CompletedAt: timestamp,
-	}); err != nil {
-		return nil, err
-	}
-	if err := q.CompleteFinalizingTurnAttempts(ctx, db.CompleteFinalizingTurnAttemptsParams{
-		UpdatedAt: recoveredAt, CompletedAt: timestamp,
-	}); err != nil {
-		return nil, err
-	}
-	if err := q.CloseSubmissionsOfEndedTurns(ctx, timestamp); err != nil {
-		return nil, err
-	}
-	if err := q.InterruptRunningTurnAttempts(ctx, db.InterruptRunningTurnAttemptsParams{
-		UpdatedAt: recoveredAt, CompletedAt: timestamp,
-	}); err != nil {
-		return nil, err
-	}
-	if err := q.RecoverRunningTurns(ctx, db.RecoverRunningTurnsParams{
-		UpdatedAt: recoveredAt, CompletedAt: timestamp,
-	}); err != nil {
-		return nil, err
-	}
-	rows, err := q.ListRecoveringTurns(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var out []Turn
-	for _, row := range rows {
-		turn, convertErr := s.turnFromDB(ctx, row)
-		if convertErr != nil {
-			return nil, convertErr
-		}
-		out = append(out, turn)
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
-	return out, nil
+	var recovering []Turn
+	err := bootrecovery.EachListed(ctx, "chat", t.core.queries.ListSessionsWithTurnsToRecover, bootrecovery.Self, func(ctx context.Context, sessionID string) error {
+		turns, err := recoverSessionTurnsSQL(ctx, t.core, sessionID, 1)
+		recovering = append(recovering, turns...)
+		return err
+	})
+	return recovering, err
 }
 
 // RecoverTurnsForSession fences one session while other sessions remain active.
 func (t *sqlTurns) RecoverTurnsForSession(ctx context.Context, sessionID string) ([]Turn, error) {
-	return recoverTurnsForSessionSQL(ctx, t.core, sessionID)
+	return recoverSessionTurnsSQL(ctx, t.core, sessionID, 0)
 }
 
-func recoverTurnsForSessionSQL(ctx context.Context, s *sqlCore, sessionID string) ([]Turn, error) {
+// recoverSessionTurnsSQL recovers one chat's turns. atStart is 1 when the app
+// starts, which also continues the host turn that the app's own exit interrupted.
+func recoverSessionTurnsSQL(ctx context.Context, s *sqlCore, sessionID string, atStart int64) ([]Turn, error) {
 	if strings.TrimSpace(sessionID) == "" {
 		return nil, fmt.Errorf("session id required")
 	}
@@ -184,7 +140,7 @@ func recoverTurnsForSessionSQL(ctx context.Context, s *sqlCore, sessionID string
 		return nil, err
 	}
 	if err := q.RecoverRunningTurnsForSession(ctx, db.RecoverRunningTurnsForSessionParams{
-		UpdatedAt: recoveredAt, CompletedAt: timestamp, SessionID: sessionID,
+		UpdatedAt: recoveredAt, CompletedAt: timestamp, SessionID: sessionID, AtStart: atStart,
 	}); err != nil {
 		return nil, err
 	}

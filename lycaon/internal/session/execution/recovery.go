@@ -44,18 +44,18 @@ func (m *Recovery) RecoverOrphanedTurns(ctx context.Context) error {
 }
 
 func (m *Recovery) recoverOrphanedChats(ctx context.Context) error {
-	recovering, err := m.turnStore.RecoverTurns(ctx)
-	if err != nil {
-		return err
+	recovering, turnsErr := m.turnStore.RecoverTurns(ctx)
+	if _, fault := bootrecovery.SplitItems(turnsErr); fault != nil {
+		return turnsErr
 	}
 	draftsErr := bootrecovery.Each(ctx, "chat", recovering, func(turn store.Turn) string { return turn.SessionID },
 		func(ctx context.Context, turn store.Turn) error {
 			return m.transcript.WithdrawUnsettledDrafts(ctx, turn.SessionID)
 		})
 	if _, err := m.turnStore.SettleAbandonedTurnClocks(ctx); err != nil {
-		return errors.Join(draftsErr, err)
+		return errors.Join(turnsErr, draftsErr, err)
 	}
-	return errors.Join(draftsErr, bootrecovery.EachPage(ctx, "chat", func(ctx context.Context, after string) ([]string, error) {
+	return errors.Join(turnsErr, draftsErr, bootrecovery.EachPage(ctx, "chat", func(ctx context.Context, after string) ([]string, error) {
 		return m.sessionStore.ListBusySessionIDs(ctx, after, sessionRecoveryPageSize)
 	}, bootrecovery.Self, m.idleLeftBusy))
 }
