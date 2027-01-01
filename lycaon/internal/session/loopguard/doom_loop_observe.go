@@ -77,6 +77,5 @@ func ObserveDoomLoopWarn(gc *oar.GuardContext, count, maxAttempts int, tool stri
 		"max":                  maxAttempts,
 		"deferred_unactivated": gc.Counters.DeferredUnactivated,
 	}
-	putCommandOutputRepeatData(data, tool, args)
 	gc.PutRejectData(policycode.DoomLoopRepeatWarn.String(), data)
 }
