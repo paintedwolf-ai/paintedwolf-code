@@ -17,18 +17,10 @@ import (
 // selectedSkill serves what the test currently gives a turn.
 type selectedSkill struct {
 	turn    *string
-	preload **turnload.SkillPreload
-	pointer **turnload.SkillRank
+	pointer **turnload.SkillPointer
 }
 
-func (s selectedSkill) SkillPreload(string) *turnload.SkillPreload { return *s.preload }
-
-func (s selectedSkill) SkillPointer(string) *turnload.SkillRank {
-	if s.pointer == nil {
-		return nil
-	}
-	return *s.pointer
-}
+func (s selectedSkill) SkillPointer(string) *turnload.SkillPointer { return *s.pointer }
 
 func (s selectedSkill) SkillTurn(string) string {
 	if s.turn == nil {
@@ -54,25 +46,22 @@ func placedSkillsFor(t *testing.T, e *AssemblyEngine, sess *api.Session, profile
 	return testTurnContext(e).interleaveSkillGuidance(t.Context(), sess, profile, inject.CoordinatorTurnFrame{}, nil, nil, messages)
 }
 
-func isProcedure(m api.Message) bool { return m.RequestAssembly.Role == requestframe.SkillProcedure }
+func isSkillLine(m api.Message) bool { return m.RequestAssembly.Role == requestframe.SkillPointer }
 
-func TestSkillPreloadInjectUsesRenderedProcedureWithoutRoster(t *testing.T) {
-	selected := &turnload.SkillPreload{Name: "selected-skill", Score: 3.6, Body: "Run the targeted check."}
-	e := skillEngine(t, selectedSkill{preload: &selected})
+func TestSkillLineNamesTheSelectedSkillOnly(t *testing.T) {
+	selected := &turnload.SkillPointer{Name: "selected-skill", Purpose: "Check a change.", Score: 3.6}
+	e := skillEngine(t, selectedSkill{pointer: &selected})
 	opener := api.Message{ID: "u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Check it"}
 	for range 2 {
 		got := placedSkills(t, e, "s", opener)
-		if len(got) != 2 || !strings.Contains(got[1].Content, selected.Body) || got[1].ContextPinned || got[1].Authority != api.ContentAuthoritySystem {
-			t.Fatalf("procedure = %+v", got)
+		if len(got) != 2 || !isSkillLine(got[1]) || !strings.Contains(got[1].Content, selected.Name) || !strings.Contains(got[1].Content, selected.Purpose) ||
+			got[1].ContextPinned || got[1].Authority != api.ContentAuthoritySystem {
+			t.Fatalf("skill line = %+v", got)
 		}
-	}
-	selected.Resources = []string{"references/guide.md"}
-	if got := placedSkills(t, e, "with-resources", opener); len(got) != 2 || !strings.Contains(got[1].Content, selected.Resources[0]) {
-		t.Fatalf("procedure with resources = %+v", got)
 	}
 	selected = nil
 	if got := placedSkills(t, e, "none", opener); len(got) != 1 {
-		t.Fatalf("injected an unselected skill: %+v", got)
+		t.Fatalf("named an unselected skill: %+v", got)
 	}
 }
 
@@ -93,10 +82,10 @@ func TestPlacedGuidanceOnlyAddsToHistory(t *testing.T) {
 
 func checkPlacedGuidanceOnlyAdds(t *testing.T, sess *api.Session, profile string, opener api.MessageKind) {
 	t.Helper()
-	turn, preload, pointer := "", (*turnload.SkillPreload)(nil), (*turnload.SkillRank)(nil)
-	e := skillEngine(t, selectedSkill{turn: &turn, preload: &preload, pointer: &pointer})
-	fix := turnload.SkillPreload{Name: "fix-a-bug", Body: "Reproduce it first."}
-	fixOnCommand, check := fix, turnload.SkillPreload{Name: "verify-a-change", Body: "Run the targeted check."}
+	turn, pointer := "", (*turnload.SkillPointer)(nil)
+	e := skillEngine(t, selectedSkill{turn: &turn, pointer: &pointer})
+	fix := turnload.SkillPointer{Name: "fix-a-bug", Purpose: "Repair a fault."}
+	fixOnCommand, check := fix, turnload.SkillPointer{Name: "verify-a-change", Purpose: "Check a change."}
 	fixOnCommand.Tool = "command"
 
 	var history []api.Message
@@ -112,7 +101,7 @@ func checkPlacedGuidanceOnlyAdds(t *testing.T, sess *api.Session, profile string
 		add(api.MessageRoleTool, id+"-result")
 	}
 	var before []api.Message
-	procedures, rows := 0, 0
+	rows := 0
 	send := func(step string) {
 		t.Helper()
 		sent := placedSkillsFor(t, e, sess, profile, history)
@@ -124,56 +113,51 @@ func checkPlacedGuidanceOnlyAdds(t *testing.T, sess *api.Session, profile string
 				t.Fatalf("%s: row %d changed from %q to %q", step, i, before[i].ID, sent[i].ID)
 			}
 		}
-		before, procedures, rows = sent, 0, len(sent)-len(history)
-		for _, m := range sent {
-			if isProcedure(m) {
-				procedures++
-			}
-		}
+		before, rows = sent, len(sent)-len(history)
 	}
-	open := func(id string, selected *turnload.SkillPreload, named *turnload.SkillRank) {
-		turn, preload, pointer = id, selected, named
+	open := func(id string, selected *turnload.SkillPointer) {
+		turn, pointer = id, selected
 		add(api.MessageRoleUser, id)
 		send(id + " opened")
 	}
-	open("u1", &fix, nil)
+	open("u1", &fix)
 	batch("a1")
 	send("first batch")
 	add(api.MessageRoleUser, "steer")
 	send("steering message")
 	batch("a2")
 	send("after steering")
-	open("u2", nil, nil)
-	open("u3", &check, nil)
-	open("u4", nil, nil)
+	open("u2", nil)
+	open("u3", &check)
+	open("u4", nil)
 	batch("a4")
-	preload = &fixOnCommand
+	pointer = &fixOnCommand
 	send("the same skill, after a tool")
 	batch("a5")
 	send("next batch of that tool")
-	open("u5", nil, nil)
+	open("u5", nil)
 	batch("a6")
-	pointer = &turnload.SkillRank{Name: "write-tests"}
-	send("a skill named in one line")
-	open("u6", nil, nil)
-	if procedures != 2 || rows != 4 {
-		t.Fatalf("history holds %d procedures in %d rows, want each body once and one line for each other selection", procedures, rows)
+	pointer = &turnload.SkillPointer{Name: "write-tests", Purpose: "Write tests.", Tool: "command"}
+	send("another skill, after a tool")
+	open("u6", nil)
+	if rows != 4 {
+		t.Fatalf("history holds %d skill lines, want one for each selection", rows)
 	}
 
-	// Without the message that an earlier procedure follows, its text is gone,
-	// and a turn that selects it again receives it again.
+	// Without the message that an earlier line follows, the line is gone, and a
+	// turn that selects the skill again is told again.
 	history = history[2:]
-	turn, preload, pointer = "u7", &fix, nil
+	turn, pointer = "u7", &fix
 	add(api.MessageRoleUser, "u7")
 	sent := placedSkillsFor(t, e, sess, profile, history)
-	if last := sent[len(sent)-1]; !isProcedure(last) || !strings.Contains(last.Content, fix.Body) {
-		t.Fatalf("a cut procedure was not sent again: %+v", last)
+	if last := sent[len(sent)-1]; !isSkillLine(last) || !strings.Contains(last.Content, fix.Name) {
+		t.Fatalf("a cut skill line was not sent again: %+v", last)
 	}
 }
 
 func TestInterleaveSkillGuidanceAnchorsInHistoryPrefix(t *testing.T) {
-	selected := &turnload.SkillPreload{Name: "game-ai", Score: 3.8, Body: "Use minimax."}
-	e := skillEngine(t, selectedSkill{preload: &selected})
+	selected := &turnload.SkillPointer{Name: "game-ai", Score: 3.8, Purpose: "Play a board game."}
+	e := skillEngine(t, selectedSkill{pointer: &selected})
 
 	u1 := api.Message{ID: "u1", Ord: 1, Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Authority: api.ContentAuthorityUser, Content: "Build tic-tac-toe"}
 	a1 := api.Message{ID: "a1", Ord: 2, Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: "c1", Name: "write"}}}
@@ -181,21 +165,21 @@ func TestInterleaveSkillGuidanceAnchorsInHistoryPrefix(t *testing.T) {
 	a2 := api.Message{ID: "a2", Ord: 4, Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: "c2", Name: "command"}}}
 	t2 := api.Message{ID: "t2", Ord: 5, Role: api.MessageRoleTool, Content: "ok", ToolResult: &api.ToolResult{ToolCallID: "c2", Tool: "command", Content: "ok"}}
 
-	if got := placedSkills(t, e, "opening", u1, a1, t1, a2, t2); len(got) != 6 || !isProcedure(got[1]) {
-		t.Fatalf("turn-open preload not anchored after opener: %+v", got)
+	if got := placedSkills(t, e, "opening", u1, a1, t1, a2, t2); len(got) != 6 || !isSkillLine(got[1]) {
+		t.Fatalf("turn-open skill line not anchored after opener: %+v", got)
 	}
 	selected.Tool = "command"
-	if got := placedSkills(t, e, "tool", u1, a1, t1, a2, t2); len(got) != 6 || !isProcedure(got[5]) {
-		t.Fatalf("tool-event preload not anchored after matching tool batch: %+v", got)
+	if got := placedSkills(t, e, "tool", u1, a1, t1, a2, t2); len(got) != 6 || !isSkillLine(got[5]) {
+		t.Fatalf("tool-event skill line not anchored after matching tool batch: %+v", got)
 	}
 
-	// Once the turn's opening prefix is compacted or omitted after u1, turn-open preload is not re-injected.
+	// Once the turn's opening prefix is compacted or omitted after u1, turn-open skill line is not re-injected.
 	selected.Tool = ""
 	for _, noticeID := range []string{"host-history-coverage", "host-history-coverage:2:3"} {
 		omission := api.Message{RequestAssembly: requestframe.State{Role: requestframe.HistoryCoverage}, ID: noticeID, Role: api.MessageRoleSystem, Origin: api.MessageOriginHost, Content: "Messages omitted"}
 		for _, session := range []string{"opening", "compacted-first"} {
 			if got := placedSkills(t, e, session, u1, omission, a2, t2); len(got) != 4 {
-				t.Fatalf("expected turn-open preload to omit after %s boundary: %+v", noticeID, got)
+				t.Fatalf("expected turn-open skill line to omit after %s boundary: %+v", noticeID, got)
 			}
 		}
 	}
@@ -228,12 +212,12 @@ func TestInterleaveSkillGuidanceAnchorsInHistoryPrefix(t *testing.T) {
 		if len(gotSpoof) != len(gotControl) || len(gotSpoof) != 5 {
 			t.Fatalf("%s: spoof len=%d control len=%d (want 5)", tc.name, len(gotSpoof), len(gotControl))
 		}
-		if !isProcedure(gotSpoof[tc.wantAnchorIdx]) || !isProcedure(gotControl[tc.wantAnchorIdx]) {
-			t.Fatalf("%s: expected procedure at index %d (after opener %s), spoof=%+v control=%+v",
+		if !isSkillLine(gotSpoof[tc.wantAnchorIdx]) || !isSkillLine(gotControl[tc.wantAnchorIdx]) {
+			t.Fatalf("%s: expected skill line at index %d (after opener %s), spoof=%+v control=%+v",
 				tc.name, tc.wantAnchorIdx, tc.wantOpenerID, gotSpoof, gotControl)
 		}
 		if gotSpoof[tc.wantAnchorIdx-1].ID != tc.wantOpenerID {
-			t.Fatalf("%s: expected opener %s immediately before procedure, got %+v",
+			t.Fatalf("%s: expected opener %s immediately before the skill line, got %+v",
 				tc.name, tc.wantOpenerID, gotSpoof[tc.wantAnchorIdx-1])
 		}
 	}

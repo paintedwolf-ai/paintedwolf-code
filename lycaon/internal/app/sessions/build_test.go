@@ -1,6 +1,7 @@
 package sessions
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -123,17 +124,20 @@ func TestWiredSkillTemplateVarsRenderCallerShapeAndCaps(t *testing.T) {
 		},
 	})
 	body := "coord:{% if is_coordinator %}yes{% else %}no{% endif %} branch:{% if on_worker_branch %}yes{% else %}no{% endif %} git:{% if has_git %}yes{% else %}no{% endif %} roots:{{ root_count }}"
-	out, err := rt.Skills.RenderSkillBody(t.Context(), coordinator, skills.Skill{Name: "shape-probe", Body: body})
+	rt.Skills.SetSkillsCatalog(func(context.Context, tools.ToolContext) []skills.Skill {
+		return []skills.Skill{{Name: "shape-probe", Body: body}, {Name: "caps-probe", Body: "in_flight:{{ max_in_flight }}"}}
+	})
+	out, err := rt.Registry.Run(t.Context(), "skills_read", map[string]any{"need": "shape-probe"}, coordinator)
 	testutil.FailErr(t, "render coordinator surface skill body", err)
-	if want := "coord:yes branch:yes git:yes roots:2"; out != want {
+	if want := "coord:yes branch:yes git:yes roots:2"; !strings.Contains(out, want) {
 		t.Fatalf("coordinator surface render = %q, want %q", out, want)
 	}
 
 	// Unregistered readers use spawn policy caps.
 	unknown := withRequestReader(t, tools.ToolContext{Identity: tools.InvocationIdentity{Agent: "mystery-agent", SessionID: sessionID}})
-	out, err = rt.Skills.RenderSkillBody(t.Context(), unknown, skills.Skill{Name: "caps-probe", Body: "in_flight:{{ max_in_flight }}"})
+	out, err = rt.Registry.Run(t.Context(), "skills_read", map[string]any{"need": "caps-probe"}, unknown)
 	testutil.FailErr(t, "render fallback skill body", err)
-	if want := fmt.Sprintf("in_flight:%d", spawn.MaxInFlightTaskWorkers); out != want {
+	if want := fmt.Sprintf("in_flight:%d", spawn.MaxInFlightTaskWorkers); !strings.Contains(out, want) {
 		t.Fatalf("fallback render = %q, want %q", out, want)
 	}
 }

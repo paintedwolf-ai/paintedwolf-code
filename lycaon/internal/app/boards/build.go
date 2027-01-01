@@ -136,7 +136,6 @@ func (r *Runtime) WireBoardAndResearch(ctx context.Context) error {
 	r.deps.Sessions.Manager.Coordinator.Loading.SetLedger(r.deps.Execution.TurnLoads)
 	r.deps.Sessions.Manager.Coordinator.Nudges.SetLedger(r.deps.Execution.TurnLoads)
 	r.deps.Sessions.Manager.Coordinator.Loading.SetDecider(r.deps.Decisions.Decider)
-	r.deps.Sessions.Manager.Coordinator.Loading.SetSkillBodyRenderer(r.deps.Execution.Host.Skills.RenderSkillBody)
 
 	r.WebRuntime, err = webresearch.WireRuntime(ctx, r.deps.WebResearchExchange)
 	if err != nil {

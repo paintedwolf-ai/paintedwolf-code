@@ -115,7 +115,7 @@ func (t *SkillsReadTool) Run(ctx context.Context, args map[string]any, tctx tool
 			}
 			return formatSkillResource(sk.Name, resource, []byte(activated.Body)), nil
 		}
-		body, err := t.RenderBody(ctx, tctx, sk)
+		body, err := t.renderBody(ctx, tctx, sk)
 		if err != nil {
 			return "", err
 		}
@@ -127,9 +127,9 @@ func (t *SkillsReadTool) Run(ctx context.Context, args map[string]any, tctx tool
 	return "", skillUnknown(need)
 }
 
-// RenderBody returns the instructions a read of sk delivers: project skills
+// renderBody returns the instructions a read of sk delivers: project skills
 // verbatim, pack skills through their template with policy and pack settings.
-func (t *SkillsReadTool) RenderBody(ctx context.Context, tctx tools.ToolContext, sk skills.Skill) (string, error) {
+func (t *SkillsReadTool) renderBody(ctx context.Context, tctx tools.ToolContext, sk skills.Skill) (string, error) {
 	if sk.Project {
 		return sk.Body, nil
 	}

@@ -68,7 +68,6 @@ const (
 	InjectWorkerRound             ID = "inject.worker_round"
 	InjectWorkerContinuation      ID = "inject.worker_continuation"
 	InjectToolProcedures          ID = "inject.tool_procedures"
-	InjectSkillProcedure          ID = "inject.skill_procedure"
 	InjectSkillPointer            ID = "inject.skill_pointer"
 	InjectSourceChanges           ID = "inject.source_changes"
 	InjectViewContext             ID = "inject.view_context"

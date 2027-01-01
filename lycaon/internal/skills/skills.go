@@ -48,9 +48,9 @@ const (
 	// RosterDescriptionBudget is the rune budget a bundled skill's
 	// description spends on every roster line and engine card.
 	RosterDescriptionBudget = 180
-	// BundledBodyBudget is the byte budget of a bundled skill body. A
-	// preloaded body rides every call of its turn beside the standing
-	// prompt, so it must stay small for local models.
+	// BundledBodyBudget is the byte budget of a bundled skill body. A read
+	// keeps it in history beside the standing prompt, so it must stay small
+	// for local models.
 	BundledBodyBudget = 4 << 10
 	// BundledResourceBudget is the byte budget of one bundled resource,
 	// which a read places in the same context.

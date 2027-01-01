@@ -32,7 +32,7 @@ class _FakeCorpus:
                 "confidence_floor": confidence_floor,
                 "options": kind_options,
             },
-            "skills": {"list_at": 1.0, "roster_max": 6, "preload_at": 3.0},
+            "skills": {"list_at": 1.0, "roster_max": 6, "pointer_at": 3.0},
         }
         self.state_spec = {"user_text_chars": 900}
         self.data = {"request": {"load_at": 2.5, "max_loads": 12, "nearest_loads": 0}}

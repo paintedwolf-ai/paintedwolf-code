@@ -18,7 +18,7 @@ const (
 	TurnLoadTriggerRequest = "request"
 	// TurnLoadTriggerLookup is a skills_read lookup by description.
 	TurnLoadTriggerLookup = "lookup"
-	// TurnLoadTriggerToolEvent is the skill read a turn's first loadable tool call asked for.
+	// TurnLoadTriggerToolEvent is the skill choice a turn's first loadable tool call asked for.
 	TurnLoadTriggerToolEvent = "tool_event"
 	// TurnLoadTriggerVisibility records a changed continuation surface.
 	TurnLoadTriggerVisibility = "visibility"

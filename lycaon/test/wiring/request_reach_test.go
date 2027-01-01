@@ -256,7 +256,7 @@ func reachResponses() []llm.MockResponseEntry {
 // Every tool, operation and command program that host text names in a
 // request production sends is in that request's own tools or command reach,
 // and every argument a refusal's recovery names is in a named tool's schema as
-// sent. A preloaded skill is host text, so its tools are checked the same way.
+// sent. The line that names a skill is host text, so its tools are checked the same way.
 func TestEveryRequestNamesOnlyWhatItOffers(t *testing.T) {
 	oracle := newReachOracle(t)
 	scenarios := []reachScenario{

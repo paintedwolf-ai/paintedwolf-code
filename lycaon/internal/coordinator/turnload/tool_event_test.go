@@ -18,18 +18,17 @@ func toolEventRoster() []skills.Skill {
 	}
 }
 
-func TestRankToolEventReadsPointsOrLeavesTheTurnAlone(t *testing.T) {
-	spec := ToolEventSpec{DeadlineMS: 500, ReadAt: 3.4, PointerAt: 2.8, Margin: 0.3}
+func TestRankToolEventNamesOneSkillOrLeavesTheTurnAlone(t *testing.T) {
+	spec := ToolEventSpec{DeadlineMS: 500, SkillPointerSpec: SkillPointerSpec{PointerAt: 2.8, Margin: 0.3}}
 	tool := ToolCard{Name: "capture_page", Description: "Open a page and capture it."}
 	cases := []struct {
-		name         string
-		scores       []float64
-		read, points string
+		name   string
+		scores []float64
+		points string
 	}{
-		{"clear read", []float64{3.6, 1.0, 1.2}, "verify-visual-change", ""},
-		{"pointer band", []float64{3.0, 1.0, 1.2}, "", "verify-visual-change"},
-		{"close second reads nothing", []float64{3.6, 3.5, 1.2}, "", ""},
-		{"below the pointer bar", []float64{2.0, 1.0, 1.2}, "", ""},
+		{"clear match", []float64{3.0, 1.0, 1.2}, "verify-visual-change"},
+		{"close second names nothing", []float64{3.6, 3.5, 1.2}, ""},
+		{"below the bar", []float64{2.0, 1.0, 1.2}, ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -38,15 +37,15 @@ func TestRankToolEventReadsPointsOrLeavesTheTurnAlone(t *testing.T) {
 			if got.Abstained || got.Tool != "capture_page" {
 				t.Fatalf("outcome = %+v", got)
 			}
-			read, pointer := "", ""
-			if got.Read != nil {
-				read = got.Read.Name
-			}
+			pointer := ""
 			if got.Pointer != nil {
 				pointer = got.Pointer.Name
+				if got.Pointer.Tool != "capture_page" || got.Pointer.Purpose != toolEventRoster()[0].Description {
+					t.Fatalf("pointer = %+v", got.Pointer)
+				}
 			}
-			if read != c.read || pointer != c.points {
-				t.Fatalf("read=%q pointer=%q, want %q %q", read, pointer, c.read, c.points)
+			if pointer != c.points {
+				t.Fatalf("pointer=%q, want %q", pointer, c.points)
 			}
 			need := fake.Ranks[0].Task
 			if !strings.Contains(need, "Build me a chess game") || !strings.Contains(need, "First tool called: capture_page — Open a page") {
@@ -57,7 +56,7 @@ func TestRankToolEventReadsPointsOrLeavesTheTurnAlone(t *testing.T) {
 }
 
 func TestRankToolEventAbstainsWithoutAnEngineOrARequest(t *testing.T) {
-	spec := ToolEventSpec{DeadlineMS: 500, ReadAt: 3.4, PointerAt: 2.8}
+	spec := ToolEventSpec{DeadlineMS: 500, SkillPointerSpec: SkillPointerSpec{PointerAt: 2.8}}
 	tool := ToolCard{Name: "git_commit"}
 	if got := RankToolEvent(context.Background(), decide.Absent{}, spec, "commit it", tool, toolEventRoster()); !got.Abstained || len(got.Names()) != 0 {
 		t.Fatalf("absent engine = %+v", got)
@@ -81,7 +80,7 @@ func TestLedgerClaimsOneToolEventPerTurn(t *testing.T) {
 	if _, ok := ledger.ClaimToolEvent("s", "git_commit"); ok {
 		t.Fatal("a second loadable tool must not claim the same turn")
 	}
-	ledger.SetPointer("s", &SkillRank{Name: "verify-visual-change", Score: 3.0})
+	ledger.SetPointer("s", &SkillPointer{Name: "verify-visual-change", Score: 3.0})
 	if p := ledger.Pointer("s"); p == nil || p.Name != "verify-visual-change" {
 		t.Fatalf("pointer = %+v", p)
 	}
@@ -102,11 +101,11 @@ func TestLedgerClaimsOneToolEventPerTurn(t *testing.T) {
 	if _, ok := ledger.ClaimToolEvent("s", "git_commit"); !ok {
 		t.Fatal("the next turn must accept a claim")
 	}
-	// A turn that already read a skill takes no tool event.
+	// A turn that already names a skill takes no tool event.
 	ledger.BeginTurn("s", TurnOpening{OpeningMessageID: "m3", Request: "Again", Loadable: []string{"git_commit"}}, Decision{})
-	ledger.SetPreload("s", &SkillPreload{Name: "commit-in-logical-groups", Body: "body"})
+	ledger.SetPointer("s", &SkillPointer{Name: "commit-in-logical-groups"})
 	if _, ok := ledger.ClaimToolEvent("s", "git_commit"); ok {
-		t.Fatal("a preloaded turn must not claim a tool event")
+		t.Fatal("a turn that names a skill must not claim a tool event")
 	}
 }
 

@@ -8,14 +8,12 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// skillSelection names the guidance the host gave a turn: a skill's procedure,
-// or the line that names the skill.
+// skillSelection is the skill the host named in a turn.
 type skillSelection struct {
 	turn, skill string
-	procedure   bool
 }
 
-// skillRow is skill guidance that stands in a session's history.
+// skillRow is a line naming a skill that stands in a session's history.
 type skillRow struct {
 	skillSelection
 	message api.Message
@@ -23,10 +21,6 @@ type skillRow struct {
 	after string
 	// atOpening marks a row that follows the request instead of tool results.
 	atOpening bool
-	// body is the procedure's text; empty for a line that names a skill.
-	body string
-	// procedureID names the standing procedure this row refers to.
-	procedureID string
 }
 
 // deliveredRows are the skill rows the host placed between a session's messages.
@@ -81,7 +75,7 @@ func (d *deliveredRows) place(row skillRow) {
 	d.skills = append(d.skills, row)
 }
 
-// visible returns the rows whose message, and whose procedure, messages hold.
+// visible returns the rows whose message is among messages.
 func (d *deliveredRows) visible(messages []api.Message) map[string][]skillRow {
 	next := make(map[string]int, len(messages))
 	for i, m := range messages {
@@ -90,16 +84,14 @@ func (d *deliveredRows) visible(messages []api.Message) map[string][]skillRow {
 		}
 	}
 	out := map[string][]skillRow{}
-	shown := map[string]bool{}
 	for _, row := range d.skills {
 		at, ok := next[row.after]
-		if !ok || (row.procedureID != "" && !shown[row.procedureID]) {
+		if !ok {
 			continue
 		}
 		if row.atOpening && at < len(messages) && isCompactedOrOmittedTurnBoundary(messages[at]) {
 			continue
 		}
-		shown[row.message.ID] = true
 		out[row.after] = append(out[row.after], row)
 	}
 	return out

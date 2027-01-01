@@ -246,7 +246,7 @@ func (m *Context) ToolProcedureInputs(ctx context.Context, reader prompts.Reader
 
 // PromptSurface reports the host facts that shaped a request offering these
 // tools: their turn-load sources, the procedure units they attached, the skill
-// the turn read and the decision in effect.
+// the turn was told about and the decision in effect.
 func (m *Context) PromptSurface(ctx context.Context, sess *api.Session, reader prompts.Reader, offered []string) (trainingcapture.PromptSurface, error) {
 	surface := trainingcapture.PromptSurface{Tools: []trainingcapture.OfferedTool{}, Units: []trainingcapture.RenderedUnit{}}
 	var standing turnload.Standing
@@ -279,8 +279,8 @@ func (m *Context) PromptSurface(ctx context.Context, sess *api.Session, reader p
 		}
 		surface.Units = append(surface.Units, rendered)
 	}
-	if standing.Skill != nil {
-		surface.Skill = &trainingcapture.SkillRead{Name: standing.Skill.Name, Tool: standing.Skill.Tool}
+	if standing.Pointer != nil {
+		surface.Skill = &trainingcapture.NamedSkill{Name: standing.Pointer.Name, Tool: standing.Pointer.Tool}
 	}
 	receipt, found, err := m.Loading.LatestDecision(ctx, sess.ID)
 	if err != nil {

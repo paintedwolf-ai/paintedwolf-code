@@ -96,7 +96,7 @@ func TestModelFacingRenderEntryPointsRequireReader(t *testing.T) {
 		}
 		for _, ref := range []string{
 			"turn-state", "tool-procedures", "implement-spawn",
-			"skill-pointer", "skill-procedure",
+			"skill-pointer",
 			"worker-leg", "worker-task-assignment", "worker-task-preamble",
 		} {
 			if _, err := ir.Render(ctx, ref, nil); err == nil {

@@ -65,7 +65,6 @@ type Service struct {
 	workflows        Workflow
 	workerQueue      Workers
 	workerBriefs     func(ctx context.Context, jobID string) (string, bool, error)
-	skillBody        SkillBodyRenderer
 	hostFacts        func(context.Context, *api.Session, string) (prompts.HostFacts, error)
 	screenText       func(context.Context, string, string) string
 	webSearchEnabled func() bool

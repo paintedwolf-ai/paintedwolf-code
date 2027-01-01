@@ -71,7 +71,7 @@ Every mutation is optimistic and atomic: it names the expected revision, compile
 
 ## Skills
 
-A skill adds instructions to model context, never tools, permissions or execution. It is offered only while the host resources and tools it names are reachable for the reader. The catalog stays out of the prompt: the agent asks `skills_read` for a need in plain words and gets one skill back, and the decision engine may preload a confident match at turn start ([Decision engine](decision-engine.md)). Without the engine, skills are listed by name. A preloaded body rides every call of its turn, so bundled skills are held to size limits.
+A skill adds instructions to model context, never tools, permissions or execution. It is offered only while the host resources and tools it names are reachable for the reader. The catalog stays out of the prompt: the agent asks `skills_read` for a need in plain words and gets one skill back, and the decision engine may name a confident match ([Decision engine](decision-engine.md)). Without the engine, skills are listed by name. A body that was read stays in history, so bundled skills are held to size limits.
 
 ## Prompt units
 

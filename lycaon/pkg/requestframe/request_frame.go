@@ -6,7 +6,6 @@ type Role string
 const (
 	HistoryCoverage Role = "history_coverage"
 	ContextTrim     Role = "context_trim"
-	SkillProcedure  Role = "skill_procedure"
 	SkillPointer    Role = "skill_pointer"
 	ProjectGuidance Role = "project_guidance"
 	RequestNotice   Role = "request_notice"
@@ -43,7 +42,6 @@ type State struct {
 var roleProperties = map[Role]Properties{
 	HistoryCoverage: {Metadata: true, ProjectedHistory: true, HistoryBoundary: true},
 	ContextTrim:     {Metadata: true, ProjectedHistory: true, HistoryBoundary: true},
-	SkillProcedure:  {Metadata: true, ProjectedHistory: true},
 	SkillPointer:    {Metadata: true, ProjectedHistory: true},
 	ProjectGuidance: {},
 	RequestNotice:   {},

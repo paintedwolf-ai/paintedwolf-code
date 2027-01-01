@@ -186,7 +186,7 @@ Every decision writes `turn_load_receipts` in the store: `trigger` is `turn`,
   reads only the start of a description: write the operation first.
 - A missed tool shows as a `request` receipt without the tool the model then
   asked for again. A missed skill shows as a `turn` receipt with no
-  `preloaded_skill` whose top rank cleared the bar.
+  `named_skill` whose top rank came near the bar.
 
 A threshold is never fixed by hand: a miss is evidence for the next
 campaign's data, and only a new policy changes a number.

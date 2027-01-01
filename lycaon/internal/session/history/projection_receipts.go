@@ -77,7 +77,7 @@ func snapshotAnchored(rows []api.Message) []modelcall.HistoryAnchoredState {
 			after = row.Ord
 		}
 		switch row.RequestAssembly.Role {
-		case requestframe.SkillProcedure, requestframe.SkillPointer:
+		case requestframe.SkillPointer:
 			digest, _ := fittedMessageDigest(row)
 			out = append(out, modelcall.HistoryAnchoredState{
 				SourceID: modelcall.MessageSourceID(modelcall.PromptSourceTierHistory, 0, row),

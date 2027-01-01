@@ -40,11 +40,11 @@ type Policy struct {
 
 // PromptSurface is what selected one request's surface, from host state alone:
 // each offered tool and why it is offered, the procedure units those offers
-// attached, the skill the turn read, and the turn-load decision in effect.
+// attached, the skill the turn was told about, and the turn-load decision in effect.
 type PromptSurface struct {
 	Tools []OfferedTool  `json:"tools"`
 	Units []RenderedUnit `json:"units"`
-	Skill *SkillRead     `json:"skill,omitempty"`
+	Skill *NamedSkill    `json:"skill,omitempty"`
 	// TurnLoadReceiptID is the latest turn-load decision of the session; zero
 	// when the session has made none.
 	TurnLoadReceiptID int64 `json:"turn_load_receipt_id,omitempty"`
@@ -70,9 +70,9 @@ type RenderedUnit struct {
 	AttachedBy []string `json:"attached_by,omitempty"`
 }
 
-// SkillRead is the skill the turn preloaded. Tool names the loadable tool whose
+// NamedSkill is the skill the turn was told about. Tool names the loadable tool whose
 // first call selected it; empty when the turn's opening decision did.
-type SkillRead struct {
+type NamedSkill struct {
 	Name string `json:"name"`
 	Tool string `json:"tool,omitempty"`
 }

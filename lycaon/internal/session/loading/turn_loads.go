@@ -124,9 +124,7 @@ type Decision struct {
 	loadable   []string
 	decision   turnload.Decision
 	ranking    turnload.Ranking
-	skill      *skills.Skill
-	skillScore float64
-	preload    *turnload.SkillPreload
+	pointer    *turnload.SkillPointer
 	catalog    turnload.Catalog
 	revision   string
 	started    time.Time
@@ -340,6 +338,7 @@ func (m *Service) Begin(
 		HistoryEpoch:     epoch,
 	}
 	m.Ledger.BeginTurn(sessionID, decision.opening, decision.decision)
+	m.Ledger.SetPointer(sessionID, decision.pointer)
 	m.Ledger.ExposeCatalog(sessionID, decision.ranking.Failure)
 	return decision, nil
 }
@@ -351,7 +350,7 @@ func (m *Service) decideTurn(ctx context.Context, sess *api.Session, profileID, 
 	release := d.HoldPriority(ctx)
 	defer release()
 	decision.decision = turnload.Decide(ctx, d, decision.catalog.Turn, decision.state, candidates)
-	m.selectSkillPreload(ctx, sess, profileID, text, decision)
+	m.selectSkill(ctx, sess, profileID, text, decision)
 }
 
 func nameSet(names []string) map[string]bool {
@@ -369,7 +368,6 @@ func (m *Service) Finish(ctx context.Context, sess *api.Session, sessionID strin
 	if m == nil || decision == nil {
 		return
 	}
-	m.renderSkillPreload(ctx, sessionID, tctx, decision)
 	receipt := decision.receipt()
 	m.recordTurnLoad(ctx, sess, sessionID, receipt)
 	attrs := []any{
@@ -402,7 +400,7 @@ func (d *Decision) receipt() store.TurnLoadReceipt {
 		CatalogRevision: d.revision,
 		StateJSON:       marshalJSON(state),
 		Decisions: marshalJSON(map[string]any{
-			"turn": d.decision, "skills": d.ranking, "preloaded_skill": preloadIdentity(d.preload), "floor": d.floor, "boundary": d.opening.Boundary,
+			"turn": d.decision, "skills": d.ranking, "named_skill": d.pointer, "floor": d.floor, "boundary": d.opening.Boundary,
 			"candidates": map[string][]string{"loadable": append([]string{}, d.loadable...)},
 		}),
 		ElapsedMs: time.Since(d.started).Milliseconds(),

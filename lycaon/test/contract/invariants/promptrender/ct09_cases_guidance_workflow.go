@@ -517,31 +517,26 @@ func scheduledWakeCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, 
 	}}, nil
 }
 
-// skillProcedureCases render inject.RenderSkillProcedureBlock for a preload
-// the turn's opening decision selected (no trigger tool) and one a loadable
-// tool's first call selected.
-func skillProcedureCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
-	reps := coordinatorRepsBy(e.cReps, func(coordRep) bool { return true },
-		func(cr coordRep) string { return offers(cr.auth, "skills_read", "command") })
+// skillPointerCases render inject.RenderSkillPointerBlock for a skill the turn's
+// opening decision selected (no trigger tool) and one a loadable tool's first
+// call selected.
+func skillPointerCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
+	reps := coordinatorRepsBy(e.cReps, func(cr coordRep) bool { return slices.Contains(cr.auth.Offered, "skills_read") },
+		func(cr coordRep) string { return offers(cr.auth, "command") })
 	knobs := []casegen.Knob{
 		repKnob([]string{casegen.AnyFact}, len(reps), func(i int) string { return reps[i].state.ID }),
 		indexKnob("trigger", []string{"trigger_tool"}, []string{"tool", "decision"}),
-		indexKnob("resources", []string{"skill_resources"}, []string{"none", "one", "two"}),
 	}
 	return []guidanceCase{{
-		unit: "guidance/skill-procedure", recipient: interactions.RecipientCoordinator, knobs: knobs,
+		unit: "guidance/skill-pointer", recipient: interactions.RecipientCoordinator, knobs: knobs,
 		render: func(ctx context.Context, e *guidanceCaseEnv, set casegen.Setting) (guidanceRender, error) {
 			cr := reps[knobValue[int](knobs, set, "rep")]
-			preload := turnload.SkillPreload{Name: "verify-a-change", Body: "Run the declared project check after each change.",
-				Resources: []string{"references/checks.md", "references/evidence.md"}[:knobValue[int](knobs, set, "resources")]}
+			pointer := turnload.SkillPointer{Name: "verify-a-change", Purpose: "Check a change with the project's own commands."}
 			if knobValue[int](knobs, set, "trigger") == 0 {
 				// The trigger is one of the recipient's own tools.
-				if len(cr.auth.Offered) == 0 {
-					return guidanceRender{}, nil
-				}
-				preload.Tool = cr.auth.Offered[0]
+				pointer.Tool = cr.auth.Offered[0]
 			}
-			text, err := inject.RenderSkillProcedureBlock(ctx, e.inj, cr.auth.Reader, "sess-skill-ct09", prompts.CoordinatorProfileID, preload)
+			text, err := inject.RenderSkillPointerBlock(ctx, e.inj, cr.auth.Reader, "sess-skill-ct09", prompts.CoordinatorProfileID, pointer)
 			if err != nil {
 				return guidanceRender{}, err
 			}

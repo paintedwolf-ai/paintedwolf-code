@@ -13,7 +13,7 @@
 
 | Part | Limit |
 |---|---|
-| `SKILL.md` body | 4 KiB for bundled skills; keep project skills there too, since a preloaded body rides every call of its turn |
+| `SKILL.md` body | 4 KiB for bundled skills; keep project skills there too, since a body that was read stays in history |
 | One reference or asset | 8 KiB for bundled skills |
 | Whole `SKILL.md` | 64 KiB host limit; larger files are not loaded |
 | Listed resources | 32 per skill |

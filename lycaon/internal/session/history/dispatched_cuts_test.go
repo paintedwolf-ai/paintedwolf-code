@@ -895,12 +895,12 @@ func TestAnswerSettledAfterItsFeedbackIsAnAppend(t *testing.T) {
 	}
 }
 
-// A skill's text stands after the tool results that loaded it. When a cut takes
+// The line that names a skill stands after the tool results that selected it. When a cut takes
 // those away it moves, and the record names the cut; without one it does not.
-func TestSkillTextMovedByACutIsRecorded(t *testing.T) {
+func TestSkillLineMovedByACutIsRecorded(t *testing.T) {
 	skill := func(text string) api.Message {
-		return api.Message{ID: "host-skill-procedure", Role: api.MessageRoleSystem, Content: text,
-			RequestAssembly: requestframe.State{Role: requestframe.SkillProcedure}}
+		return api.Message{ID: "host-skill-pointer", Role: api.MessageRoleSystem, Content: text,
+			RequestAssembly: requestframe.State{Role: requestframe.SkillPointer}}
 	}
 	row := func(ord int64) api.Message {
 		return api.Message{ID: fmt.Sprintf("row-%d", ord), Ord: ord, Role: api.MessageRoleAssistant, Content: "text"}
@@ -920,7 +920,7 @@ func TestSkillTextMovedByACutIsRecorded(t *testing.T) {
 		"moved without a cut":  {sent: []api.Message{all[0], all[1], all[2], skill("steps"), all[3]}},
 	} {
 		after := buildHistoryCutState(requestBuild{key: key, work: cutoffMark{ord: tc.work}, canonicalSource: all}, all, tc.sent, false)
-		entry := modelcall.PromptSourceEntry{SourceID: "history:host-skill-procedure", Tier: modelcall.PromptSourceTierHistory, RowKind: "system", Revision: "gen:0"}
+		entry := modelcall.PromptSourceEntry{SourceID: "history:host-skill-pointer", Tier: modelcall.PromptSourceTierHistory, RowKind: "system", Revision: "gen:0"}
 		_, receipts := after.Transition(before, true)
 		got := slices.ContainsFunc(receipts, func(r modelcall.PromptChangeReceipt) bool { return r.CoversReorder(entry) })
 		if got != tc.want {

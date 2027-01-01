@@ -57,24 +57,21 @@ type KindSpec struct {
 	Options         map[string]string `yaml:"options" json:"options"`
 }
 
-// SkillPreloadSpec controls automatic selection of one procedure at turn
-// start: the top skill is read when it scores at least preload_at and leads
-// the runner-up by margin. Zero preload_at disables the read.
-type SkillPreloadSpec struct {
-	PreloadAt float64 `yaml:"preload_at" json:"preload_at"`
+// SkillPointerSpec controls which skill a turn is told about: the top skill
+// is named when it scores at least pointer_at and leads the runner-up by
+// margin. Zero pointer_at disables it.
+type SkillPointerSpec struct {
+	PointerAt float64 `yaml:"pointer_at" json:"pointer_at"`
 	Margin    float64 `yaml:"margin" json:"margin"`
 }
 
-// ToolEventSpec controls the skill read a turn takes when it first calls a
-// loadable tool: the roster is ranked against the request and that tool,
-// the top skill is read at read_at and pointed to at pointer_at, both with
-// margin over the runner-up. Tools in skip never trigger it.
+// ToolEventSpec controls the skill a turn is told about when it first calls a
+// loadable tool: the roster is ranked against the request and that tool.
+// Tools in skip never trigger it.
 type ToolEventSpec struct {
-	DeadlineMS int      `yaml:"deadline_ms" json:"deadline_ms"`
-	ReadAt     float64  `yaml:"read_at" json:"read_at"`
-	PointerAt  float64  `yaml:"pointer_at" json:"pointer_at"`
-	Margin     float64  `yaml:"margin" json:"margin"`
-	Skip       []string `yaml:"skip" json:"skip,omitempty"`
+	DeadlineMS       int `yaml:"deadline_ms" json:"deadline_ms"`
+	SkillPointerSpec `yaml:",inline"`
+	Skip             []string `yaml:"skip" json:"skip,omitempty"`
 }
 
 // Deadline returns the engine budget for a tool-event ranking.
@@ -82,7 +79,7 @@ func (s ToolEventSpec) Deadline() time.Duration {
 	return time.Duration(s.DeadlineMS) * time.Millisecond
 }
 
-// Skips reports whether a tool's first call never triggers a skill read.
+// Skips reports whether a tool's first call never names a skill.
 func (s ToolEventSpec) Skips(tool string) bool {
 	return slices.Contains(s.Skip, strings.TrimSpace(tool))
 }
@@ -91,7 +88,7 @@ func (s ToolEventSpec) Skips(tool string) bool {
 type TurnSpec struct {
 	DeadlineMS int              `yaml:"deadline_ms" json:"deadline_ms"`
 	Tools      ToolsSpec        `yaml:"tools" json:"tools"`
-	Skills     SkillPreloadSpec `yaml:"skills" json:"skills"`
+	Skills     SkillPointerSpec `yaml:"skills" json:"skills"`
 	Kind       KindSpec         `yaml:"kind" json:"kind"`
 }
 
@@ -267,8 +264,8 @@ func (c Catalog) validate() error {
 	if c.Request.NearestLoads < 0 || c.Request.NearestLoads > c.Request.MaxLoads {
 		fault("request.nearest_loads must be in [0, max_loads]")
 	}
-	if !(c.Turn.Skills.PreloadAt >= 0 && c.Turn.Skills.PreloadAt <= RankScoreCeiling) {
-		fault("turn.skills.preload_at must be in [0,%v]", RankScoreCeiling)
+	if !(c.Turn.Skills.PointerAt >= 0 && c.Turn.Skills.PointerAt <= RankScoreCeiling) {
+		fault("turn.skills.pointer_at must be in [0,%v]", RankScoreCeiling)
 	}
 	if !rankMargin(c.Turn.Skills.Margin) {
 		fault("turn.skills.margin must be in [0,%v]", RankScoreCeiling)
@@ -285,11 +282,8 @@ func (c Catalog) validate() error {
 	if c.ToolEvent.DeadlineMS <= 0 {
 		fault("tool_event.deadline_ms must be positive")
 	}
-	if !(c.ToolEvent.ReadAt >= 0 && c.ToolEvent.ReadAt <= RankScoreCeiling) {
-		fault("tool_event.read_at must be in [0,%v]", RankScoreCeiling)
-	}
-	if !(c.ToolEvent.PointerAt >= 0 && c.ToolEvent.PointerAt <= c.ToolEvent.ReadAt) {
-		fault("tool_event.pointer_at must be in [0, read_at]")
+	if !(c.ToolEvent.PointerAt >= 0 && c.ToolEvent.PointerAt <= RankScoreCeiling) {
+		fault("tool_event.pointer_at must be in [0,%v]", RankScoreCeiling)
 	}
 	if !rankMargin(c.ToolEvent.Margin) {
 		fault("tool_event.margin must be in [0,%v]", RankScoreCeiling)

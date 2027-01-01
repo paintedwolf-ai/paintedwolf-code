@@ -24,15 +24,15 @@ func (m *Service) ObserveToolCall(ctx context.Context, sess *api.Session, tctx t
 		return
 	}
 	m.Ledger.Use(sess.ID, tool)
-	m.readSkillForTool(ctx, sess, tctx, tool)
+	m.nameSkillForTool(ctx, sess, tctx, tool)
 }
 
-func (m *Service) readSkillForTool(ctx context.Context, sess *api.Session, tctx tools.ToolContext, tool string) {
-	if m.skillBody == nil || m.skills == nil || m.Ledger.FullCatalog(sess.ID) {
+func (m *Service) nameSkillForTool(ctx context.Context, sess *api.Session, tctx tools.ToolContext, tool string) {
+	if m.skills == nil || m.Ledger.FullCatalog(sess.ID) {
 		return
 	}
 	catalog, err := turnload.LoadCatalog()
-	if err != nil || (catalog.ToolEvent.ReadAt <= 0 && catalog.ToolEvent.PointerAt <= 0) || catalog.ToolEvent.Skips(tool) {
+	if err != nil || catalog.ToolEvent.PointerAt <= 0 || catalog.ToolEvent.Skips(tool) {
 		return
 	}
 	request, ok := m.Ledger.ClaimToolEvent(sess.ID, tool)
@@ -61,11 +61,7 @@ func (m *Service) readSkillForTool(ctx context.Context, sess *api.Session, tctx 
 	outcome := turnload.RankToolEvent(ctx, m.Decider(), catalog.ToolEvent, request, card, roster)
 	finishDeciding()
 	m.Ledger.ExposeCatalog(sess.ID, outcome.Ranking.Failure)
-	var preload *turnload.SkillPreload
-	switch {
-	case outcome.Read != nil:
-		preload = m.renderToolEventSkill(ctx, sess.ID, tctx, tool, *outcome.Read, roster)
-	case outcome.Pointer != nil:
+	if outcome.Pointer != nil {
 		m.Ledger.SetPointer(sess.ID, outcome.Pointer)
 	}
 	stateSurface := strings.TrimSpace(tctx.Turn.TurnSurfaceID)
@@ -78,7 +74,7 @@ func (m *Service) readSkillForTool(ctx context.Context, sess *api.Session, tctx 
 		SurfaceID:  stateSurface,
 		Engine:     transcript.EngineLabel(outcome.Engine),
 		StateJSON:  marshalJSON(map[string]any{"need": turnload.BoundUser(outcome.Need, catalog.State.UserTextChars), "surface": stateSurface, "tool": tool}),
-		Decisions:  marshalJSON(map[string]any{"tool_event": outcome, "preloaded_skill": preloadIdentity(preload)}),
+		Decisions:  marshalJSON(map[string]any{"tool_event": outcome}),
 		ElapsedMs:  time.Since(started).Milliseconds(),
 		Abstained:  outcome.Abstained,
 		Reason:     outcome.Reason,
@@ -86,8 +82,6 @@ func (m *Service) readSkillForTool(ctx context.Context, sess *api.Session, tctx 
 	turnLoadLog.Info("tool event decided",
 		"session_id", sess.ID,
 		"tool", tool,
-		"read", outcome.Read != nil,
-		"pointer", outcome.Pointer != nil,
 		"skills", outcome.Names(),
 		"abstained", outcome.Abstained,
 		"elapsed_ms", time.Since(started).Milliseconds())
@@ -103,33 +97,6 @@ func sortedToolSet(set map[string]bool) []string {
 	}
 	sort.Strings(out)
 	return out
-}
-
-// renderToolEventSkill renders the selected skill's body into the turn ledger.
-func (m *Service) renderToolEventSkill(ctx context.Context, sessionID string, tctx tools.ToolContext, tool string, read turnload.SkillRank, roster []skills.Skill) *turnload.SkillPreload {
-	for i := range roster {
-		if roster[i].Name != read.Name {
-			continue
-		}
-		body, err := m.skillBody(ctx, tctx, roster[i])
-		if err != nil {
-			turnLoadLog.Warn("tool event skill render failed", "skill", read.Name, "tool", tool, "error", err)
-			return nil
-		}
-		if strings.TrimSpace(body) == "" {
-			return nil
-		}
-		preload := &turnload.SkillPreload{
-			Name:      read.Name,
-			Score:     read.Score,
-			Body:      body,
-			Tool:      tool,
-			Resources: append([]string(nil), roster[i].Resources...),
-		}
-		m.Ledger.SetPreload(sessionID, preload)
-		return preload
-	}
-	return nil
 }
 
 // toolDescription returns the policy description for tool on profileID.

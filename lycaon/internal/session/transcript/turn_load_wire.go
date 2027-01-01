@@ -48,9 +48,9 @@ func cloneTurnLoad(in api.TurnLoad) api.TurnLoad {
 		cp := *in.Engine
 		out.Engine = &cp
 	}
-	if in.PreloadedSkill != nil {
-		cp := *in.PreloadedSkill
-		out.PreloadedSkill = &cp
+	if in.NamedSkill != nil {
+		cp := *in.NamedSkill
+		out.NamedSkill = &cp
 	}
 	if in.Kind != nil {
 		cp := *in.Kind
@@ -70,12 +70,12 @@ func cloneTurnLoad(in api.TurnLoad) api.TurnLoad {
 
 // receiptDecisions is the decisions_json a receipt carries, one key per trigger.
 type receiptDecisions struct {
-	Skills         *turnload.Ranking          `json:"skills"`
-	PreloadedSkill *turnload.SkillRank        `json:"preloaded_skill"`
-	Turn           *turnload.Decision         `json:"turn"`
-	Request        *turnload.RequestOutcome   `json:"request"`
-	Lookup         *turnload.LookupOutcome    `json:"lookup"`
-	ToolEvent      *turnload.ToolEventOutcome `json:"tool_event"`
+	Skills     *turnload.Ranking          `json:"skills"`
+	NamedSkill *turnload.SkillPointer     `json:"named_skill"`
+	Turn       *turnload.Decision         `json:"turn"`
+	Request    *turnload.RequestOutcome   `json:"request"`
+	Lookup     *turnload.LookupOutcome    `json:"lookup"`
+	ToolEvent  *turnload.ToolEventOutcome `json:"tool_event"`
 	// Floor names the tools the surface offers on every call.
 	Floor []string `json:"floor"`
 	// Boundary is the prompt-cache state the turn opened on.
@@ -106,8 +106,8 @@ func TurnLoadWire(r store.TurnLoadReceipt) api.TurnLoad {
 	out.Engine = wireEngine(decisions)
 	switch r.Trigger {
 	case store.TurnLoadTriggerTurn, store.TurnLoadTriggerVisibility:
-		if p := decisions.PreloadedSkill; p != nil {
-			out.PreloadedSkill = &api.TurnLoadSkill{Name: p.Name, Score: p.Score}
+		if p := decisions.NamedSkill; p != nil {
+			out.NamedSkill = &api.TurnLoadSkill{Name: p.Name, Score: p.Score}
 		}
 		if len(decisions.Floor) > 0 {
 			out.Floor = append(out.Floor, decisions.Floor...)
@@ -139,9 +139,6 @@ func TurnLoadWire(r store.TurnLoadReceipt) api.TurnLoad {
 	case store.TurnLoadTriggerToolEvent:
 		if o := decisions.ToolEvent; o != nil {
 			out.Match = &api.TurnLoadMatch{Need: o.Tool, By: toolEventMatchBy(*o), Names: o.Names()}
-		}
-		if p := decisions.PreloadedSkill; p != nil {
-			out.PreloadedSkill = &api.TurnLoadSkill{Name: p.Name, Score: p.Score}
 		}
 	}
 	if out.Match != nil && out.Match.Names == nil {
@@ -214,7 +211,7 @@ func requestMatchBy(o turnload.RequestOutcome) api.TurnLoadMatchBy {
 }
 
 func toolEventMatchBy(o turnload.ToolEventOutcome) api.TurnLoadMatchBy {
-	if o.Read != nil || o.Pointer != nil {
+	if o.Pointer != nil {
 		return api.TurnLoadMatchByEngine
 	}
 	return api.TurnLoadMatchByNone

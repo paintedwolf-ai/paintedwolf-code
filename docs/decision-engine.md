@@ -4,7 +4,7 @@ A model call works best with exactly the tools and procedure it needs.
 Offering every tool schema costs tokens and cache on every call; offering too
 few costs a round trip. Bialy, a local decision engine, settles this. The host
 asks it typed questions: once per human request, which loadable tools join the
-first call and which skill to read; at retrieval sites, how candidates rerank.
+first call and which skill to name; at retrieval sites, how candidates rerank.
 Each answer is a calibrated score the host consumes as a fact, never a
 judgement over prose ([Architecture](architecture.md#typed-decisions-from-a-local-model)).
 The turn and its ledger are in [Coordination](coordination.md); training is in
@@ -17,7 +17,7 @@ Convai Innovations' multilingual checkpoint under Apache-2.0, with three heads
 we train:
 
 - **turn-load** chooses which loadable tools join a request's first model call.
-- **unit-rank** ranks skills, for the turn-start preload, `skills_read` and the
+- **unit-rank** ranks skills, for the turn-start choice, `skills_read` and the
   first loadable tool call, and ranks tools for plain-words `request_tools` needs.
 - **code-rank** reranks code for project search.
 
@@ -46,7 +46,7 @@ changes a permission floor, or answers an approval, so a wrong answer never
 costs authority.
 
 **It only adds.** A tool loads with confidence and is otherwise requestable
-through `request_tools`; a skill is read with confidence and is otherwise one
+through `request_tools`; a skill is named in one line, and its procedure is one
 `skills_read` away. Each mistake is one the model can see and recover from.
 Below a threshold, past the deadline, or without an engine, a decision
 abstains and the turn runs as it would with no model.
@@ -60,33 +60,33 @@ tool brings its procedures with it.
 **Each tool is answered on its own.** turn-load encodes each tool
 option on its own row, so adding a tool to a pack moves no other tool's score.
 
-## Skills: preload, lookup, and the first tool call
+## Skills: turn start, lookup, and the first tool call
 
 Three moments select a skill, through one ranking of the profile's effective
 catalog and one rule: the top skill is taken when its score reaches the
 moment's bar and leads the runner-up by `margin`. A close second means the text
-fits two procedures, and reading one would steer the turn on a coin flip.
+fits two procedures, and naming one would steer the turn on a coin flip.
 
 - **Turn start.** The catalog is ranked against the request and the top skill
-  is read at `turn.skills.preload_at`.
+  is named in one line, with what it is for, at `turn.skills.pointer_at`.
 - **`skills_read`.** The model's free-text need is ranked and the top skill is
   read at `lookup.read_at`. An exact skill name bypasses ranking.
-- **The first loadable tool call.** Once per turn, if no skill is read yet,
+- **The first loadable tool call.** Once per turn, if no skill is named yet,
   the catalog is ranked against the request and the tool, the strongest
   structured signal of the work (a commit names the commit procedure). The top
-  skill is read at `tool_event.read_at`, or named in one line at
-  `tool_event.pointer_at`, so a less certain fit costs a line rather than a
-  body. Editing tools are skipped (`tool_event.skip`): their names pull skills
+  skill is named in one line at `tool_event.pointer_at`. Editing tools are skipped (`tool_event.skip`): their names pull skills
   about writing rather than the work.
 
-A read stays with the turn, through recovery, and renders at one fixed point
-of the prompt, so a mid-turn read shifts the cached prefix once. The full
-skill list stays out of context.
+The ranker sees one message, and a short follow-up can match a procedure by a
+single word. So only the model, which knows the chat, opens a procedure: a
+wrong match costs a line, a right one costs a `skills_read` call. The line keeps
+its place in history, so the cached prefix only grows. The full skill list stays
+out of context.
 
 ## Without ranking
 
 When the engine is off, late or faulted, every permitted tool is offered,
-skills are listed by name, nothing is pre-read, and guidance is unchanged.
+skills are listed by name, no skill is named, and guidance is unchanged.
 Permissions and workflow restrictions are untouched, and receipts mark the
 tools `fallback`.
 

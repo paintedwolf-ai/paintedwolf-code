@@ -72,10 +72,9 @@ type ActivationRecord struct {
 // history epoch the current turn opened on. Every receipt carries it, so a
 // restart restores the surface the provider last cached.
 type Standing struct {
-	FullCatalog bool          `json:"full_catalog,omitempty"`
-	Skill       *SkillPreload `json:"skill,omitempty"`
+	FullCatalog bool `json:"full_catalog,omitempty"`
 	// Pointer is the skill the turn was told about in one line.
-	Pointer *SkillRank `json:"pointer,omitempty"`
+	Pointer *SkillPointer `json:"pointer,omitempty"`
 	// ToolEvent is the loadable tool whose first call already asked for a
 	// skill this turn; a turn asks once.
 	ToolEvent string `json:"tool_event,omitempty"`
@@ -89,12 +88,11 @@ type Standing struct {
 
 type sessionLoads struct {
 	fullCatalog bool
-	preload     *SkillPreload
-	pointer     *SkillRank
+	pointer     *SkillPointer
 	// request is the current turn's request in its author's words, which a
 	// tool event ranks skills against; empty after a restart.
 	request string
-	// toolEvent names the loadable tool that claimed this turn's skill read.
+	// toolEvent names the loadable tool that claimed this turn's skill choice.
 	toolEvent    string
 	restored     bool
 	surfaceKnown bool
@@ -377,7 +375,6 @@ func (s *sessionLoads) open(opening TurnOpening) {
 	if opening.Boundary.Cold() {
 		s.controls = nil
 	}
-	s.preload = nil
 	s.pointer = nil
 	s.toolEvent = ""
 }
@@ -447,9 +444,9 @@ func (l *Ledger) BeginUndecidedTurn(sessionID string, opening TurnOpening) {
 	}
 }
 
-// ClaimToolEvent gives one loadable tool's first call the turn's skill read.
+// ClaimToolEvent gives one loadable tool's first call the turn's skill choice.
 // It returns the turn's request when the tool could load on this turn, no
-// tool has claimed the turn yet, and no skill is already read; the claim
+// tool has claimed the turn yet, and no skill is already named; the claim
 // holds for the rest of the turn whatever the ranking then decides.
 func (l *Ledger) ClaimToolEvent(sessionID, tool string) (request string, ok bool) {
 	if l == nil {
@@ -459,7 +456,7 @@ func (l *Ledger) ClaimToolEvent(sessionID, tool string) (request string, ok bool
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	s := l.sessions[strings.TrimSpace(sessionID)]
-	if s == nil || tool == "" || s.request == "" || s.toolEvent != "" || s.preload != nil || !s.loadable[tool] {
+	if s == nil || tool == "" || s.request == "" || s.toolEvent != "" || s.pointer != nil || !s.loadable[tool] {
 		return "", false
 	}
 	s.toolEvent = tool
@@ -467,7 +464,7 @@ func (l *Ledger) ClaimToolEvent(sessionID, tool string) (request string, ok bool
 }
 
 // SetPointer records the skill the turn is told about in one line.
-func (l *Ledger) SetPointer(sessionID string, pointer *SkillRank) {
+func (l *Ledger) SetPointer(sessionID string, pointer *SkillPointer) {
 	if l == nil || strings.TrimSpace(sessionID) == "" {
 		return
 	}
@@ -477,7 +474,7 @@ func (l *Ledger) SetPointer(sessionID string, pointer *SkillRank) {
 }
 
 // Pointer returns the skill the turn is told about in one line, if any.
-func (l *Ledger) Pointer(sessionID string) *SkillRank {
+func (l *Ledger) Pointer(sessionID string) *SkillPointer {
 	if l == nil {
 		return nil
 	}
@@ -489,7 +486,7 @@ func (l *Ledger) Pointer(sessionID string) *SkillRank {
 	return nil
 }
 
-func clonePointer(p *SkillRank) *SkillRank {
+func clonePointer(p *SkillPointer) *SkillPointer {
 	if p == nil {
 		return nil
 	}
@@ -558,7 +555,7 @@ func (s *sessionLoads) standingRecord() Standing {
 		tools = append(tools, load)
 	}
 	sortByOffer(tools, s.offered)
-	return Standing{FullCatalog: s.fullCatalog, Tools: tools, Offered: slices.Clone(s.offered), HistoryEpoch: s.epoch, Skill: clonePreload(s.preload), Pointer: clonePointer(s.pointer), ToolEvent: s.toolEvent}
+	return Standing{FullCatalog: s.fullCatalog, Tools: tools, Offered: slices.Clone(s.offered), HistoryEpoch: s.epoch, Pointer: clonePointer(s.pointer), ToolEvent: s.toolEvent}
 }
 
 func sortedKeys[V any](set map[string]V) []string {
@@ -635,7 +632,6 @@ func (l *Ledger) Restore(sessionID string, recorded Standing, history []api.Mess
 	}
 	s.fullCatalog = recorded.FullCatalog
 	s.epoch = recorded.HistoryEpoch
-	s.preload = clonePreload(recorded.Skill)
 	s.pointer = clonePointer(recorded.Pointer)
 	s.toolEvent = recorded.ToolEvent
 	s.requested = requested
