@@ -8709,16 +8709,6 @@ export interface components {
          */
         CommandProgramState: "running" | "waiting" | "completed" | "rejected" | "failed" | "interrupted";
         /**
-         * @description What a command program's progress envelope did to the checklist.
-         * @enum {string}
-         */
-        CommandProgramProgressState: "unchanged" | "committed" | "rejected" | "unknown";
-        /**
-         * @description State of the progress envelope invocation inside one command program.
-         * @enum {string}
-         */
-        CommandProgressReceiptState: "running" | "unchanged" | "committed" | "rejected" | "unknown";
-        /**
          * @description Lifecycle state of one host execution inside a command program.
          * @enum {string}
          */
@@ -12626,8 +12616,6 @@ export interface components {
             status_code?: number;
             stop_code?: string;
             detail_ref: string;
-            progress_state: components["schemas"]["CommandProgramProgressState"];
-            progress_ref?: string;
             /** Format: date-time */
             started_at: string;
             /** Format: date-time */
@@ -14275,21 +14263,6 @@ export interface components {
             /** @description Opaque cursor for the next search page; absent when the search reached the end of the content. */
             next_cursor?: string;
         };
-        /** @description Existing progress owner's envelope invocation, independent of shell effects. */
-        CommandProgramProgressReceipt: {
-            /** Format: uuid */
-            execution_id: string;
-            /** Format: uuid */
-            program_id: string;
-            /** Format: uuid */
-            root_session_id: string;
-            state: components["schemas"]["CommandProgressReceiptState"];
-            owner_invoked: boolean;
-            arguments_representation?: string;
-            arguments_digest: string;
-            arguments_ref: string;
-            detail_ref: string;
-        };
         CommandExecutionOutput: {
             /** @enum {string} */
             stream: "stdout" | "stderr";
@@ -14454,7 +14427,6 @@ export interface components {
         };
         CommandProgramReceiptPage: {
             program: components["schemas"]["CommandProgramReceipt"];
-            progress?: components["schemas"]["CommandProgramProgressReceipt"];
             executions: components["schemas"]["CommandExecutionReceipt"][];
             /** @description Known static nodes only; never speculative future loop iterations. */
             nodes: components["schemas"]["CommandProgramNode"][];
@@ -35555,8 +35527,6 @@ export type MessageLiveStatus = components["schemas"]["MessageLiveStatus"];
 export type ActionResultOutcome = components["schemas"]["ActionResultOutcome"];
 export type DraftStatus = components["schemas"]["DraftStatus"];
 export type CommandProgramState = components["schemas"]["CommandProgramState"];
-export type CommandProgramProgressState = components["schemas"]["CommandProgramProgressState"];
-export type CommandProgressReceiptState = components["schemas"]["CommandProgressReceiptState"];
 export type CommandExecutionState = components["schemas"]["CommandExecutionState"];
 export type CommandActivityState = components["schemas"]["CommandActivityState"];
 export type CommandActivityPhase = components["schemas"]["CommandActivityPhase"];
@@ -36065,7 +36035,6 @@ export type RestoreWorkerWorkspaceResponse = components["schemas"]["RestoreWorke
 export type ChatContentPage = components["schemas"]["ChatContentPage"];
 export type ChatContentMatch = components["schemas"]["ChatContentMatch"];
 export type ChatContentSearchPage = components["schemas"]["ChatContentSearchPage"];
-export type CommandProgramProgressReceipt = components["schemas"]["CommandProgramProgressReceipt"];
 export type CommandExecutionOutput = components["schemas"]["CommandExecutionOutput"];
 export type CommandRevisionConflict = components["schemas"]["CommandRevisionConflict"];
 export type CommandExecutionTransportAttempt = components["schemas"]["CommandExecutionTransportAttempt"];

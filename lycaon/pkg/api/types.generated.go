@@ -2499,35 +2499,20 @@ type CommandProgramOutputWindow struct {
 	Limit             *CommandProgramOutputLimit `json:"limit,omitempty"`
 }
 
-// CommandProgramProgressReceipt Existing progress owner's envelope invocation, independent of shell effects.
-type CommandProgramProgressReceipt struct {
-	ExecutionID             string                      `json:"execution_id"`
-	ProgramID               string                      `json:"program_id"`
-	RootSessionID           string                      `json:"root_session_id"`
-	State                   CommandProgressReceiptState `json:"state"`
-	OwnerInvoked            bool                        `json:"owner_invoked"`
-	ArgumentsRepresentation string                      `json:"arguments_representation,omitempty"`
-	ArgumentsDigest         string                      `json:"arguments_digest"`
-	ArgumentsRef            string                      `json:"arguments_ref"`
-	DetailRef               string                      `json:"detail_ref"`
-}
-
 // CommandProgramReceipt
 type CommandProgramReceipt struct {
-	ID              string                      `json:"id"`
-	ParentReceiptID string                      `json:"parent_receipt_id"`
-	LanguageVersion int                         `json:"language_version"`
-	CatalogDigest   string                      `json:"catalog_digest"`
-	SourceDigest    string                      `json:"source_digest"`
-	SourceRef       string                      `json:"source_ref"`
-	State           CommandProgramState         `json:"state"`
-	StatusCode      *int                        `json:"status_code,omitempty"`
-	StopCode        string                      `json:"stop_code,omitempty"`
-	DetailRef       string                      `json:"detail_ref"`
-	ProgressState   CommandProgramProgressState `json:"progress_state"`
-	ProgressRef     string                      `json:"progress_ref,omitempty"`
-	StartedAt       time.Time                   `json:"started_at"`
-	SettledAt       *time.Time                  `json:"settled_at,omitempty"`
+	ID              string              `json:"id"`
+	ParentReceiptID string              `json:"parent_receipt_id"`
+	LanguageVersion int                 `json:"language_version"`
+	CatalogDigest   string              `json:"catalog_digest"`
+	SourceDigest    string              `json:"source_digest"`
+	SourceRef       string              `json:"source_ref"`
+	State           CommandProgramState `json:"state"`
+	StatusCode      *int                `json:"status_code,omitempty"`
+	StopCode        string              `json:"stop_code,omitempty"`
+	DetailRef       string              `json:"detail_ref"`
+	StartedAt       time.Time           `json:"started_at"`
+	SettledAt       *time.Time          `json:"settled_at,omitempty"`
 	// Whole-program structural activities with complete repetition and outcome counts. Receipt paging does not change these rows.
 	Activities []CommandActivity `json:"activities,omitempty"`
 	// Monotonic receipt trace revision for live snapshot reconciliation.
@@ -2539,9 +2524,8 @@ type CommandProgramReceipt struct {
 
 // CommandProgramReceiptPage
 type CommandProgramReceiptPage struct {
-	Program    CommandProgramReceipt          `json:"program"`
-	Progress   *CommandProgramProgressReceipt `json:"progress,omitempty"`
-	Executions []CommandExecutionReceipt      `json:"executions"`
+	Program    CommandProgramReceipt     `json:"program"`
+	Executions []CommandExecutionReceipt `json:"executions"`
 	// Known static nodes only; never speculative future loop iterations.
 	Nodes []CommandProgramNode `json:"nodes"`
 	// Host-composed work for this bounded execution page, in first-touch order. Supporting operations retain their execution identities.
