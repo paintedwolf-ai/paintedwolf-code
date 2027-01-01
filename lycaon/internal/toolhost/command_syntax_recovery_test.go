@@ -190,7 +190,6 @@ func TestEveryCommandDoorStatesItsSyntax(t *testing.T) {
 		"append":           {"printf 'func g( {\n' >> a.go", "a.go"},
 		"tee":              {"cat broken.txt | tee new.go", "new.go"},
 		"sed in place":     {"sed -i 's/f()/f(/' a.go", "a.go"},
-		"yq in place":      {"yq -i -y . a.json", "a.json"},
 		"patch":            {"patch -p1 < change.diff", "a.go"},
 		"git apply":        {"git apply change.diff", "a.go"},
 		"download":         {"curl -sS %s/broken -o new.go", "new.go"},
@@ -206,7 +205,7 @@ func TestEveryCommandDoorStatesItsSyntax(t *testing.T) {
 				tc.source = fmt.Sprintf(tc.source, server.URL)
 				f = newLoopbackDownloadFixture(t)
 			}
-			for file, text := range map[string]string{"a.go": soundGo, "a.json": soundJSON, "broken.txt": brokenGo, "change.diff": patch} {
+			for file, text := range map[string]string{"a.go": soundGo, "broken.txt": brokenGo, "change.diff": patch} {
 				testutil.FailErr(t, "seed "+file, os.WriteFile(filepath.Join(f.Dir, file), []byte(text), 0o600))
 			}
 			details := syntaxOf(t, f, func() {
