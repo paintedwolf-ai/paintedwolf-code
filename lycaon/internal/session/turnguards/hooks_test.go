@@ -134,14 +134,15 @@ func preInvokeService(t *testing.T, state State) *Service {
 }
 
 // No worker goes out while it is unknown whether the run waits for a person.
-func TestBeforeToolHoldsATaskWhileItsWorkflowIsUnread(t *testing.T) {
+func TestAWorkerRowWaitsWhileItsWorkflowIsUnread(t *testing.T) {
 	unread := errors.New("run cannot be read")
 	svc := preInvokeService(t, stubState{state: surface.ImplementSessionState{WorkflowUnread: unread}})
 	sess := &api.Session{ID: "coord-1", Posture: api.SessionPostureBuild}
-	if _, _, err := svc.BeforeTool(t.Context(), sess, nil, "task", map[string]any{
+	svc.store = stubSessions{sess: sess}
+	if err := svc.BeforeWorkerRow(t.Context(), sess.ID, map[string]any{
 		"agent_type": "path-explorer", "brief": map[string]any{"goal": "work", "done_when": []any{"done"}},
-	}); !errors.Is(err, unread) {
-		t.Fatalf("task while the workflow is unread = %v", err)
+	}, nil); !errors.Is(err, unread) {
+		t.Fatalf("a worker row while the workflow is unread = %v", err)
 	}
 }
 

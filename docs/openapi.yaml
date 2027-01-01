@@ -20123,6 +20123,7 @@ components:
         - last_activity_at
         - last_opened_at
         - created_at
+        - fault
       type: object
       required:
         - id
@@ -20215,6 +20216,9 @@ components:
             - 'null'
           format: date-time
           description: When the product-render cover was last designated.
+        fault:
+          type: string
+          description: Why the stored project cannot be opened. Only the project list returns such a project, so that it does not hide the others.
     FileBriefingRequest:
       x-go-generate: true
       type: object

@@ -38,6 +38,7 @@ type Skill struct {
 	resourceFS       fs.FS
 	resourceRoot     string
 	resourceHostRoot string
+	expand           func(string) (string, error)
 }
 
 const (
@@ -179,6 +180,17 @@ func (s *Skill) BindResources(fsys fs.FS, root string, catalog ResourceCatalog, 
 	s.resourceHostRoot = hostRoot
 }
 
+// ExpandShared puts the shared texts that a skill includes into its body, and into
+// each of its templated resources when it is read.
+func (s *Skill) ExpandShared(expand func(string) (string, error)) error {
+	body, err := expand(s.Body)
+	if err != nil {
+		return err
+	}
+	s.Body, s.expand = body, expand
+	return nil
+}
+
 // AnyOfTools returns the disjunctive tool requirement from
 // `metadata.paintedwolf.any_of_tools`: a comma-separated tool list of which
 // at least one member must be offered for the skill to be usable. Empty when
@@ -283,6 +295,10 @@ func (s Skill) ReadResource(name string) ([]byte, error) {
 	}
 	if len(body) > ResourceMax {
 		return nil, fmt.Errorf("resource is over the size limit")
+	}
+	if s.expand != nil && s.TemplatesResource(name) {
+		text, err := s.expand(string(body))
+		return []byte(text), err
 	}
 	return body, nil
 }

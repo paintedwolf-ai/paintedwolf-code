@@ -270,6 +270,9 @@ func causeKind(err error) ErrorKind {
 	if _, ok := RecordsCodedReject(err); ok {
 		return RecordsCoded
 	}
+	if _, ok := errors.AsType[*recordrelations.HostFaultError](err); ok {
+		return RecordsFailed
+	}
 	var duplicate *AlreadyCommittedError
 	if errors.As(err, &duplicate) {
 		return AlreadyPublished

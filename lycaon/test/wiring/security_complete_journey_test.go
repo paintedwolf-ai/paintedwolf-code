@@ -26,7 +26,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
 	"github.com/lycaon/lycaon/internal/testutil/workflowrowstest"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/workflow/runrows"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -36,7 +35,6 @@ func TestSecuritySurveyCompletesWithFullCoverageWithoutRepeatingWork(t *testing.
 	var mu sync.Mutex
 	calls := map[string]int{}
 	reportBody := ""
-	parentID := ""
 	mock := llmtest.NewKickDrivenMock(llmtest.KickDrivenConfig{Fallback: func(ctx context.Context, _ llmtest.Snapshot) modelcall.Completion {
 		jobID := workercontext.Job(ctx)
 		mu.Lock()
@@ -96,7 +94,6 @@ func TestSecuritySurveyCompletesWithFullCoverageWithoutRepeatingWork(t *testing.
 	testutil.FailErr(t, "write survey input", os.WriteFile(filepath.Join(dir, "audit.go"), []byte("package audit\n"), 0600))
 	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureVet}, dir)
 	testutil.FailErr(t, "create survey", err)
-	parentID = sess.ID
 	run, err := h.Workflows.Manager.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{WorkflowID: "security-survey", WorkflowVersion: "2.0.1", Request: "Review each trust boundary."})
 	testutil.FailErr(t, "start survey", err)
 	scans := scan.NewSQLStore(h.DB)
@@ -120,15 +117,11 @@ func TestSecuritySurveyCompletesWithFullCoverageWithoutRepeatingWork(t *testing.
 	call.Identity.ProjectID, call.Identity.Agent = sess.ProjectID, "coordinator"
 	testutil.FailErr(t, "resolve source root", h.DB.QueryRowContext(ctx, "SELECT id FROM project_roots WHERE project_id = ? AND is_primary = 1", sess.ProjectID).Scan(&call.Source.ActiveRootID))
 	call.Source.Roots[0].ID = call.Source.ActiveRootID
-	invoke := func(name string, args map[string]any) string {
+	start := func(columns map[string]any) {
 		t.Helper()
 		call.Identity.ToolCallID = uuid.NewString()
-		out, err := h.ToolRegistry.Run(ctx, name, args, call)
-		if reject := toolrejection.AsToolReject(err); reject != nil {
-			t.Fatalf("invoke %s: %s %+v", name, reject.Code, reject.Data)
-		}
-		testutil.FailErr(t, "invoke "+name, err)
-		return out
+		_, err := h.StartWorker(t, call, columns)
+		testutil.FailErr(t, "start worker", err)
 	}
 	var legs []map[string]any
 	for i := 1; i <= 5; i++ {
@@ -157,7 +150,7 @@ func TestSecuritySurveyCompletesWithFullCoverageWithoutRepeatingWork(t *testing.
 	_, err = h.Workflows.Manager.Phases.Advance(ctx, run.ID)
 	testutil.FailErr(t, "enter planned execution", err)
 	for i := 1; i <= 5; i++ {
-		invoke("task", map[string]any{"workflow_work_id": fmt.Sprintf("leg-%d", i), "prompt": "Review the assigned boundary."})
+		start(map[string]any{"workflow_work_id": fmt.Sprintf("leg-%d", i)})
 	}
 	testutil.FailErr(t, "execute survey workers", DrainPendingWorkerJobs(ctx, h, sess.ProjectID, ""))
 	WaitWorkflowPhase(t, ctx, h.Workflows.Manager, run.ID, "claims")
@@ -201,7 +194,7 @@ func TestSecuritySurveyCompletesWithFullCoverageWithoutRepeatingWork(t *testing.
 	submit(map[string]any{"verdict": "CLAIMED", "threat_model": "Local application reading untrusted project content.", "claims": []any{}, "set_asides": []any{}, "coverage": coverage()}, nil, nil)
 	WaitWorkflowPhase(t, ctx, h.Workflows.Manager, run.ID, "challenge")
 	for _, agent := range []string{"skeptic", "web-researcher"} {
-		invoke("task", map[string]any{"workflow_work_id": "review/" + agent, "agent_type": agent, "brief": map[string]any{"goal": "Independently review coverage", "done_when": []any{"Account for the assigned boundary"}}, "prompt": "Independently review the assigned coverage and source evidence.", "scope": map[string]any{"mode": "read"}})
+		start(map[string]any{"workflow_work_id": "review/" + agent, "agent_type": agent, "brief": map[string]any{"goal": "Independently review coverage", "done_when": []any{"Account for the assigned boundary"}}, "scope": map[string]any{"mode": "read"}})
 	}
 	testutil.FailErr(t, "execute independent review", DrainPendingWorkerJobs(ctx, h, sess.ProjectID, ""))
 	tasks, err := h.Workers.Tasks.ListByWorkflowRunID(ctx, run.ID)

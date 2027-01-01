@@ -8,7 +8,6 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // ProgramFeedbackAdmission charges retained feedback before SQL strings or JSON

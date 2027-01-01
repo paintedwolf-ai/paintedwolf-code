@@ -120,24 +120,7 @@ func TestExactEdgeWhitespaceFileAndFolderGrants(t *testing.T) {
 			if !applied {
 				t.Fatal("session grant was not applied")
 			}
-			if !approvalGate.GrantCovers(fileAction(tc.probe)) {
-				t.Fatalf("session grant must cover %q", tc.probe)
-			}
-			if approvalGate.GrantCovers(fileAction(tc.deny)) {
-				t.Fatalf("session grant for %q must not cover %q", tc.allow, tc.deny)
-			}
-			found := false
-			for _, g := range approvalGate.PathGrants("chat-1", "proj-1") {
-				if g.Path == tc.allow {
-					found = true
-				}
-				if g.Path == tc.deny {
-					t.Fatalf("session PathGrants trimmed %q into %q", tc.allow, tc.deny)
-				}
-			}
-			if !found {
-				t.Fatalf("session PathGrants missing exact %q", tc.allow)
-			}
+			requireExactGrant(t, "session", approvalGate, "chat-1", tc.allow, tc.deny, fileAction(tc.probe), fileAction(tc.deny))
 
 			// 3. Permanent (device) grant with reload from disk
 			permStorePath := filepath.Join(t.TempDir(), "perm-approvals.yaml")
@@ -158,24 +141,7 @@ func TestExactEdgeWhitespaceFileAndFolderGrants(t *testing.T) {
 			reloadedStore, err := NewApprovalStoreAt(permStorePath)
 			testutil.FailErr(t, "reload ApprovalStoreAt", err)
 			reloadedGate := NewRuleApprovalGate(reloadedStore, emptySources()).(*RuleApprovalGate)
-			if !reloadedGate.GrantCovers(fileAction(tc.probe)) {
-				t.Fatalf("reloaded permanent grant must cover %q", tc.probe)
-			}
-			if reloadedGate.GrantCovers(fileAction(tc.deny)) {
-				t.Fatalf("reloaded permanent grant for %q must not cover %q", tc.allow, tc.deny)
-			}
-			found = false
-			for _, g := range reloadedGate.PathGrants("chat-other", "proj-1") {
-				if g.Path == tc.allow {
-					found = true
-				}
-				if g.Path == tc.deny {
-					t.Fatalf("reloaded PathGrants trimmed %q into %q", tc.allow, tc.deny)
-				}
-			}
-			if !found {
-				t.Fatalf("reloaded PathGrants missing exact %q", tc.allow)
-			}
+			requireExactGrant(t, "reloaded permanent", reloadedGate, "chat-other", tc.allow, tc.deny, fileAction(tc.probe), fileAction(tc.deny))
 
 			// 4. Exact-action predicate and escape check keep edge whitespace distinct.
 			allowPred := GrantPredicateForAction(fileAction(tc.allow))
@@ -193,6 +159,28 @@ func TestExactEdgeWhitespaceFileAndFolderGrants(t *testing.T) {
 				t.Fatalf("PathEscapesRoots must not treat %q as inside %q", tc.probe, tc.deny)
 			}
 		})
+	}
+}
+
+// requireExactGrant checks that a grant of allow covers the action inside it and
+// neither covers nor lists deny, which is allow without its edge space.
+func requireExactGrant(t *testing.T, kind string, granted *RuleApprovalGate, chat, allow, deny string, inside, outside hitl.ProposedAction) {
+	t.Helper()
+	if !granted.GrantCovers(inside) {
+		t.Fatalf("%s grant of %q does not cover what is inside it", kind, allow)
+	}
+	if granted.GrantCovers(outside) {
+		t.Fatalf("%s grant of %q covers %q", kind, allow, deny)
+	}
+	found := false
+	for _, g := range granted.PathGrants(chat, "proj-1") {
+		found = found || g.Path == allow
+		if g.Path == deny {
+			t.Fatalf("%s grants turned %q into %q", kind, allow, deny)
+		}
+	}
+	if !found {
+		t.Fatalf("%s grants lack exactly %q", kind, allow)
 	}
 }
 

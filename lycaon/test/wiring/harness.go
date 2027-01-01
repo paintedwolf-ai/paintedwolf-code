@@ -140,14 +140,6 @@ func BuildForTestAt(t *testing.T, dir string, opts ...Option) *Harness {
 		lim.CoordinatorLoop = &loop
 		cfg.TestSessionLimits = &lim
 	}
-	if o.maxToolResultBytes > 0 {
-		lim := settings.DefaultSessionLimits()
-		if cfg.TestSessionLimits != nil {
-			lim = *cfg.TestSessionLimits
-		}
-		lim.MaxToolResultBytes = o.maxToolResultBytes
-		cfg.TestSessionLimits = &lim
-	}
 	switch {
 	case o.scanRegistry != nil:
 		cfg.TestScanRegistry = o.scanRegistry
@@ -409,6 +401,12 @@ const PlanItemDone = "UPDATE plan SET state = 'done' WHERE id = 1"
 // may hold no double quote.
 func RowsCommand(sql string) map[string]any {
 	return map[string]any{"command": `sqlite3 "$db/records.db" "` + sql + `"`}
+}
+
+// WaitForWorkers is the command that waits until none of the session's workers
+// has work left.
+func WaitForWorkers() map[string]any {
+	return map[string]any{"command": `wait "$db/records.db" "SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM workers WHERE state IN ('planned', 'waiting', 'working', 'asking'))"`}
 }
 
 func parseHarnessProgressLines(content string) []progresstest.Item {

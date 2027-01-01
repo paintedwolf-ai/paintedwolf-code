@@ -83,22 +83,7 @@ func TestTransactionRecovery(t *testing.T) {
 			}
 			var preservedJournal []byte
 			if phase == "unknown journal field" || phase == "bad journal version" || phase == "escaping image digest" {
-				path := filepath.Join(dir, transactionJournalName)
-				raw, err := os.ReadFile(path)
-				testutil.FailErr(t, "read recovery record", err)
-				var document map[string]any
-				testutil.FailErr(t, "decode recovery fixture", json.Unmarshal(raw, &document))
-				switch phase {
-				case "unknown journal field":
-					document["unknown_effect"] = true
-				case "bad journal version":
-					document["version"] = 99
-				case "escaping image digest":
-					document["targets"].([]any)[0].(map[string]any)["before"].(map[string]any)["sha256"] = "../../outside"
-				}
-				preservedJournal, err = json.Marshal(document)
-				testutil.FailErr(t, "encode invalid fixture", err)
-				testutil.FailErr(t, "write invalid fixture", os.WriteFile(path, preservedJournal, 0600))
+				preservedJournal = spoilJournal(t, filepath.Join(dir, transactionJournalName), phase)
 			}
 			if phase == "changed root" {
 				retained := filepath.Join(t.TempDir(), "retained-root")
@@ -182,6 +167,28 @@ func TestTransactionRecovery(t *testing.T) {
 			}
 		})
 	}
+}
+
+// spoilJournal makes the recovery record at path one that must be refused, and
+// returns what it then holds.
+func spoilJournal(t *testing.T, path, phase string) []byte {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	testutil.FailErr(t, "read recovery record", err)
+	var document map[string]any
+	testutil.FailErr(t, "decode recovery fixture", json.Unmarshal(raw, &document))
+	switch phase {
+	case "unknown journal field":
+		document["unknown_effect"] = true
+	case "bad journal version":
+		document["version"] = 99
+	case "escaping image digest":
+		document["targets"].([]any)[0].(map[string]any)["before"].(map[string]any)["sha256"] = "../../outside"
+	}
+	spoiled, err := json.Marshal(document)
+	testutil.FailErr(t, "encode invalid fixture", err)
+	testutil.FailErr(t, "write invalid fixture", os.WriteFile(path, spoiled, 0600))
+	return spoiled
 }
 
 func publishAndApplyHostCheckpoint(t *testing.T, primary, checkpointID string, mutate func(*layeredfs.Core, func(string) layeredfs.QualifiedPath)) (string, PromoterConfig) {

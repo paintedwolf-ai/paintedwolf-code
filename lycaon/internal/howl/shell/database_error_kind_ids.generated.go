@@ -59,6 +59,9 @@ const (
 	// RecordsHeld is a write that stopped while waiting for an earlier commit to
 	// settle.
 	RecordsHeld ErrorKind = "records_held"
+	// RecordsFailed is a record change that an unexpected error in the host
+	// stopped.
+	RecordsFailed ErrorKind = "records_failed"
 )
 
 var allErrorKindValues = []ErrorKind{
@@ -89,6 +92,7 @@ var allErrorKindValues = []ErrorKind{
 	DatabaseHostOwned,
 	PlanInvalid,
 	RecordsHeld,
+	RecordsFailed,
 }
 
 // AllErrorKindValues returns every ErrorKind in vocab order.
@@ -148,7 +152,7 @@ func ErrorKindStateUnverifiedValues() []ErrorKind {
 // known.
 func (v ErrorKind) IsStopped() bool {
 	switch v {
-	case ReadOnly, Unsupported, Syntax, UnknownObject, AttachRefused, Admission, Execution, UncommittedTransaction, Busy, SourceChanged, Interrupted, BudgetExceeded, Filling, RecordsHeld:
+	case ReadOnly, Unsupported, Syntax, UnknownObject, AttachRefused, Admission, Execution, UncommittedTransaction, Busy, SourceChanged, Interrupted, BudgetExceeded, Filling, RecordsHeld, RecordsFailed:
 		return true
 	}
 	return false
@@ -156,7 +160,7 @@ func (v ErrorKind) IsStopped() bool {
 
 // ErrorKindStoppedValues returns the stopped group in vocab order.
 func ErrorKindStoppedValues() []ErrorKind {
-	return []ErrorKind{ReadOnly, Unsupported, Syntax, UnknownObject, AttachRefused, Admission, Execution, UncommittedTransaction, Busy, SourceChanged, Interrupted, BudgetExceeded, Filling, RecordsHeld}
+	return []ErrorKind{ReadOnly, Unsupported, Syntax, UnknownObject, AttachRefused, Admission, Execution, UncommittedTransaction, Busy, SourceChanged, Interrupted, BudgetExceeded, Filling, RecordsHeld, RecordsFailed}
 }
 
 // IsUndecided reports whether the value is in the undecided group: The host

@@ -7361,6 +7361,8 @@ type Project struct {
 	// When the person last opened the project: created a chat in it, or had one of its chats on screen (markSessionSeen). Fetching a session does not open its project.
 	LastOpenedAt time.Time `json:"last_opened_at"`
 	CreatedAt    time.Time `json:"created_at"`
+	// Why the stored project cannot be opened. Only the project list returns such a project, so that it does not hide the others.
+	Fault string `json:"fault,omitempty"`
 }
 
 // MarshalJSON encodes each required array or map that is nil as empty.

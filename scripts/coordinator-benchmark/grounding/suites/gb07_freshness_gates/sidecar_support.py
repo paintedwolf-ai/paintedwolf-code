@@ -12,6 +12,7 @@ import time
 from typing import Any, Mapping, Sequence
 import uuid
 
+import plan_rows
 from harness_requests import tool_call, worker_task
 from vocab_catalog import load_wire_enum_group
 from grounding.sidecar_runtime import commit_workspace
@@ -279,7 +280,7 @@ def _dispatch_worker_and_get_child(
     timeout: float = 180.0,
 ) -> tuple[str, dict[str, Any]]:
     client.send_prompt(root_sid, f"Dispatch {agent_type} to {goal}.")
-    _answer_tool(client, root_sid, "update_progress", {"content": f"## Progress\n- [ ] {goal}"}, timeout=timeout)
+    _answer_tool(client, root_sid, "command", plan_rows.add(goal), timeout=timeout)
     _answer_tool(
         client,
         root_sid,

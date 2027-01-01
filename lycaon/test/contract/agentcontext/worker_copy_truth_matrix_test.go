@@ -181,7 +181,6 @@ func TestWorkerCopyAdmissionAgreement(t *testing.T) {
 		}
 	}
 
-	nextStepsDir := filepath.Join(root, "lycaon/config/packs/painted-wolf/platform/host/next-steps")
 	refusalStates := map[string]workerstate.Facts{
 		"INSTRUCT_WORKER_ASKING":  {Latest: &workerstate.Round{DecisionPending: true}},
 		"INSTRUCT_WORKER_WAITING": {Latest: &workerstate.Round{Held: true}},
@@ -193,26 +192,41 @@ func TestWorkerCopyAdmissionAgreement(t *testing.T) {
 			Role: workerstate.RoleReviewer, Latest: &workerstate.Round{Settled: true, Reported: true},
 		},
 	}
-	stepOp := map[string]workerstate.Operation{
-		"worker_cancel":   workerstate.OpWithdraw,
-		"task":            workerstate.OpStart,
-		"instruct_worker": workerstate.OpInstruct,
+	// stepOp is what a step does to the worker that refused, if anything.
+	stepOp := func(step oar.NextStep) (workerstate.Operation, bool) {
+		switch step.Record {
+		case "decision_requests":
+			return workerstate.OpAnswer, true
+		case "instructions":
+			return workerstate.OpInstruct, true
+		case "landings":
+			return workerstate.OpPromote, true
+		case "rejections":
+			return workerstate.OpReject, true
+		case "workers":
+			if step.Set["stop"] != nil {
+				return workerstate.OpWithdraw, true
+			}
+			return workerstate.OpStart, step.Set["workflow_work_id"] != nil
+		}
+		return "", false
 	}
 	for code, facts := range refusalStates {
-		raw := contractcheck.ReadRepoFile(t, root, filepath.ToSlash(filepath.Join("lycaon/config/packs/painted-wolf/platform/host/next-steps", code+".yaml")))
+		raw := contractcheck.ReadRepoFile(t, root, "lycaon/config/packs/painted-wolf/platform/host/next-steps/"+code+".yaml")
 		ns, err := oar.DecodeNextSteps([]byte(raw))
 		contractcheck.FailErr(t, "decode next steps "+code, err)
-		view := workerstate.Derive(facts)
+		view, judged := workerstate.Derive(facts), false
 		for _, step := range ns.Steps {
-			if code == "INSTRUCT_WORKER_AGENT_SEALED" && step.Tool == "task" {
-				continue
-			}
-			if op, ok := stepOp[step.Tool]; ok && !view.Admits(op) {
-				t.Errorf("%s recovery offers %s (%s), not admitted in %v", code, step.Tool, op, view.Ops)
+			op, ok := stepOp(step)
+			judged = judged || ok
+			if ok && !view.Admits(op) {
+				t.Errorf("%s recovery offers %s (%s), not admitted in %v", code, step.Record, op, view.Ops)
 			}
 		}
+		if !judged {
+			t.Errorf("%s names no step for the worker", code)
+		}
 	}
-	_ = nextStepsDir
 
 	sqlDB, records, svc, jobs, decs, actor := newAdmissionService(t)
 	ts := timelayout.Format(time.Now().UTC())
@@ -228,9 +242,8 @@ func TestWorkerCopyAdmissionAgreement(t *testing.T) {
 	contractcheck.FailErr(t, "admit r1", err)
 
 	decs["child"] = api.WorkerDecisionRequest{WorkerID: "j1", Question: "port?"}
-	_, err = svc.Instruct(t.Context(), actor, workerrecords.Op{ID: "i-ask"}, workerops.Instruction{
-		Worker: "w-live", Instructions: "go", RoundCheck: workerops.RoundCheckExact, ExpectedRound: 1,
-	}, nil)
+	onFirstRound := func(string) (workerops.RoundCheck, int64) { return workerops.RoundCheckExact, 1 }
+	_, _, err = svc.PlanInstruction(t.Context(), actor, workerops.Instruction{Worker: "w-live", Instructions: "go", Observed: onFirstRound})
 	var ref *workerops.Refusal
 	if !errors.As(err, &ref) || ref.View.State != api.WorkerStateAsking || !ref.View.Admits(workerstate.OpAnswer) {
 		t.Fatalf("expected asking refusal admitting answer, got %v", err)
@@ -249,26 +262,22 @@ func TestWorkerCopyAdmissionAgreement(t *testing.T) {
 	if disp.ChangeState != "shelved" {
 		t.Fatalf("disposition = %q, want shelved", disp.ChangeState)
 	}
-	enqueue := func(ctx context.Context, rj workerops.RoundJob, write func(ctx context.Context, jobID, executionTarget string, hooks workerops.JobTxHooks) error) (api.WorkerTask, error) {
-		err := write(ctx, "j2", "local", workerops.JobTxHooks{
-			Insert: func(ctx context.Context, tx *sql.Tx) error {
-				_, e := tx.ExecContext(ctx, `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
-					VALUES ('j2', ?, 'coord', 'child', ?, 'pending', 'p', 'b', ?)`, testdbseed.DefaultProjectID, rj.Worker.AgentType, ts)
-				return e
-			},
-		})
-		task := api.WorkerTask{ID: "j2", Status: api.WorkerStatusPending}
-		if err == nil {
-			jobs["j2"] = &task
-		}
-		return task, err
-	}
-	rec, err := svc.Instruct(t.Context(), actor, workerrecords.Op{ID: "i-idle"}, workerops.Instruction{
-		Worker: "w-live", Instructions: "next round", RoundCheck: workerops.RoundCheckExact, ExpectedRound: 1,
-	}, enqueue)
+	plan, _, err := svc.PlanInstruction(t.Context(), actor, workerops.Instruction{Worker: "w-live", Instructions: "next round", Observed: onFirstRound})
 	contractcheck.FailErr(t, "instruct admitted on idle worker", err)
+	var rec workerops.Receipt
+	contractcheck.FailErr(t, "start the next round", db.InTx(t.Context(), sqlDB, db.New(sqlDB), nil, func(_ *db.Queries, tx *sql.Tx) error {
+		var err error
+		rec, err = svc.InstructTx(t.Context(), tx, actor, workerrecords.Op{ID: "i-idle"}, "message-i-idle", plan, &workerops.RoundJob{
+			ID: "j2", ExecutionTarget: "local",
+			Insert: func(ctx context.Context, tx *sql.Tx) error {
+				_, err := tx.ExecContext(ctx, `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
+					VALUES ('j2', ?, 'coord', 'child', 'implementer', 'pending', 'p', 'b', ?)`, testdbseed.DefaultProjectID, ts)
+				return err
+			},
+		}, false)
+		return err
+	}))
 	if rec.Outcome != api.WorkerInstructOutcomeStarted {
 		t.Fatalf("outcome = %q, want started", rec.Outcome)
 	}
-	_ = sandbox.ToolProfile{}
 }

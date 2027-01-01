@@ -7,10 +7,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/resultdecisions"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/recordcommitstest"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker/decisiontest"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -42,4 +46,33 @@ func Delivery(id string, columns map[string]any) api.ToolCall {
 func (h *Harness) Decide(t testing.TB, tc tools.ToolContext, relation recordrelations.Name, columns map[string]any) (resultdecisions.Decision, error) {
 	t.Helper()
 	return decisiontest.Host{DB: h.DB, Merge: h.Workers.Merge, Results: h.Workers.Ops}.Decide(t, tc, relation, columns)
+}
+
+// StartWorker inserts a worker in the call of tc, by the service its command writes through.
+func (h *Harness) StartWorker(t testing.TB, tc tools.ToolContext, columns map[string]any) (recordcommits.RowResult, error) {
+	t.Helper()
+	return h.workerRow(t, tc, recordcommitstest.Row{Operation: "workers.insert", Values: columns})
+}
+
+// InstructWorker inserts an instruction to a worker in the call of tc.
+func (h *Harness) InstructWorker(t testing.TB, tc tools.ToolContext, columns map[string]any) (recordcommits.RowResult, error) {
+	t.Helper()
+	return h.workerRow(t, tc, recordcommitstest.Row{Operation: "instructions.insert", Values: columns})
+}
+
+// StopWorker asks a worker to stop in the call of tc.
+func (h *Harness) StopWorker(t testing.TB, tc tools.ToolContext, name, reason string) (recordcommits.RowResult, error) {
+	t.Helper()
+	actor := workerrecords.Actor{SessionID: tc.Identity.SessionID, Role: workerrecords.RoleCoordinator, PrincipalID: tc.Identity.SessionID}
+	w, err := h.Workers.Records.ResolveIdentity(t.Context(), actor, name)
+	testutil.FailErr(t, "find worker "+name, err)
+	return h.workerRow(t, tc, recordcommitstest.Row{
+		Operation: "workers.stop", Values: map[string]any{"stop": "requested", "stop_reason": reason},
+		Before: map[string]any{"worker_id": w.ID, "name": w.Name},
+	})
+}
+
+func (h *Harness) workerRow(t testing.TB, tc tools.ToolContext, row recordcommitstest.Row) (recordcommits.RowResult, error) {
+	t.Helper()
+	return decisiontest.WorkerRow(t, h.Sessions.Records, h.Workers.Rows, tc, row)
 }

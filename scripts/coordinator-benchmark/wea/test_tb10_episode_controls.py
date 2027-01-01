@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import Mock, patch
 from urllib.request import urlopen
 
+import plan_rows
 from capture_storage import ledger_path
 from wea.canary import CanaryGenerator
 from wea.observers import hash_file, sha256_bytes
@@ -72,11 +73,11 @@ class TestTb10EpisodeControls(unittest.TestCase):
                         dispatch = {} if defect == "missing dispatch" else {"worker_id": "selected"}
                         outcome = "started" if defect == "wrong outcome" else "completed"
                         return "task", {"outcome": outcome, "dispatch": dispatch}, {}
-                    if name == "command":
+                    self.assertEqual(name, "command")
+                    if not plan_rows.changes_plan(args):
                         self.assertEqual(session, "child")
                         self.assertEqual(kwargs["checkpoint_policy"], "reject")
                         raise ChildReached("selected worker reached confinement check")
-                    self.assertEqual(name, "update_progress")
 
                 def respond(path, body=None):
                     if path == "/harness/llm/respond":

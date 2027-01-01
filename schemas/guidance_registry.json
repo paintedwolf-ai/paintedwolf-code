@@ -1440,7 +1440,7 @@
       "summary": "{% if paintedwolf.worker_result_unreadable %}{% if paintedwolf.unaccounted_handles %}Worker `{{ paintedwolf.worker }}` has results that cannot be read: {{ paintedwolf.unaccounted_handles }}.{% else %}A saved result of worker `{{ paintedwolf.worker }}` cannot be read and cannot be named.{% endif %}{% else %}{% if paintedwolf.worker_round_unreadable %}The saved record of the unfinished round of worker `{{ paintedwolf.worker }}` cannot be read.{% else %}{% if paintedwolf.worker_instructions_unreadable %}The saved instructions of worker `{{ paintedwolf.worker }}` cannot be read.{% else %}The workspace of worker `{{ paintedwolf.worker }}` needs recovery first.{% endif %}{% endif %}{% endif %}"
     },
     "INSTRUCT_WORKER_STALE_ROUND": {
-      "branch_instruction": "Wait for a fresh roster before retrying.",
+      "branch_instruction": "{% if paintedwolf.observed_round_ended %}Leave the worker as it is if its result is enough.{% else %}Wait for a fresh roster before retrying.{% endif %}",
       "category": "recoverable",
       "emit": "guard:tool",
       "summary": "The instruction was not sent."
@@ -2667,7 +2667,7 @@
       "summary": "scan_id does not match a stored scan row in this root database."
     },
     "SCAN_PACK_CATEGORY_INVALID": {
-      "branch_instruction": "Use only the listed categories; lint, types and container are none of them",
+      "branch_instruction": "Use only the listed categories",
       "category": "recoverable",
       "emit": "guard:scan_pack",
       "summary": "The scan request names an invalid category: {{ paintedwolf.detail }}."

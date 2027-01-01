@@ -1,11 +1,9 @@
 package rules
 
 import (
-	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/conditions"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // Dispatch class follows the capabilities an agent declares, so every agent with
@@ -36,20 +34,14 @@ func TestAgentTaskClassFollowsDeclaredCapabilities(t *testing.T) {
 }
 
 // The registered pack_runner_task condition reflects whether a worker-round
-// tool dispatches a file-changing agent profile, across every worker-round tool.
+// row gives work to an agent whose profile changes files.
 func TestFileChangingWorkerTaskFollowsProfiles(t *testing.T) {
 	t.Parallel()
 	reg := conditions.NewRegistry()
 	if err := RegisterRuleConditions(reg); err != nil {
 		t.Fatalf("RegisterRuleConditions: %v", err)
 	}
-	tools := toolcontract.ClassMembers(toolcontract.ClassStartsWorkerRound)
-	for _, required := range []string{"task", "instruct_worker"} {
-		if !slices.Contains(tools, required) {
-			t.Fatalf("ClassStartsWorkerRound = %v, missing %q", tools, required)
-		}
-	}
-	for _, tool := range tools {
+	for _, tool := range []string{"workers.insert", "instructions.insert"} {
 		got, err := reg.Evaluate("pack_runner_task", conditions.EvalContext{
 			ToolName: tool,
 			ToolArgs: map[string]any{"agent_type": "implementer"},

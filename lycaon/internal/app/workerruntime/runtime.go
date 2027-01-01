@@ -31,7 +31,9 @@ type Runtime struct {
 	Cancel     *worker.CancelService
 	Merge      *worker.MergeService
 	// Ops decides what can be done with a worker and its results.
-	Ops          *workerops.Service
+	Ops *workerops.Service
+	// Rows starts, stops and instructs workers by rows.
+	Rows         *worker.WorkerRows
 	Workspace    *workspace.Manager
 	Incarnations *branchgen.Registry
 	Recovery     *recovery.Coordinator

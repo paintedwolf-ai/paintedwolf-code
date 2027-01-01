@@ -1382,7 +1382,8 @@
         "records_coded",
         "database_host_owned",
         "plan_invalid",
-        "records_held"
+        "records_held",
+        "records_failed"
       ],
       "groups": {
         "recovery_safe": [
@@ -1427,7 +1428,8 @@
           "interrupted",
           "budget_exceeded",
           "filling",
-          "records_held"
+          "records_held",
+          "records_failed"
         ],
         "undecided": [
           "recovery",

@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -35,8 +35,7 @@ func (b *batchThenWait) Complete(context.Context, modelcall.CompletionRequest) (
 	case 2:
 		return &modelcall.Completion{
 			ToolCalls: []api.ToolCall{{
-				ID: "await-workers", Name: "wait",
-				Args: map[string]any{"conditions": []any{map[string]any{"kind": "all_workers_idle"}}},
+				ID: "await-workers", Name: "command", Args: wiring.WaitForWorkers(),
 			}},
 		}, nil
 	default:
@@ -57,15 +56,15 @@ func (b *batchThenWait) Stream(ctx context.Context, req modelcall.CompletionRequ
 
 func batchThreeTaskMock() *batchThenWait {
 	return &batchThenWait{calls: []api.ToolCall{
-		{ID: "tc1", Name: "task", Args: wiring.TaskToolArgs("repo-researcher", "Survey lockfiles and package manifests.")},
-		{ID: "tc2", Name: "task", Args: wiring.TaskToolArgs("path-explorer", "Map src/ structure with line-cited excerpts.")},
-		{ID: "tc3", Name: "task", Args: wiring.TaskToolArgs("implementer", "Document the package entry point in main.go.")},
+		wiring.WorkerStart("tc1", wiring.TaskToolArgs("repo-researcher", "Survey lockfiles and package manifests.")),
+		wiring.WorkerStart("tc2", wiring.TaskToolArgs("path-explorer", "Map src/ structure with line-cited excerpts.")),
+		wiring.WorkerStart("tc3", wiring.TaskToolArgs("implementer", "Document the package entry point in main.go.")),
 	}}
 }
 
 func batchTaskAndReadMock() *batchThenWait {
 	return &batchThenWait{calls: []api.ToolCall{
-		{ID: "tc1", Name: "task", Args: wiring.TaskToolArgs("path-explorer", "List top-level paths under src/.")},
+		wiring.WorkerStart("tc1", wiring.TaskToolArgs("path-explorer", "List top-level paths under src/.")),
 		{ID: "tc2", Name: "command", Args: map[string]any{"command": "cat README.md"}},
 	}}
 }
@@ -95,7 +94,7 @@ func submitBatch(t *testing.T, h *wiring.Harness, sess *api.Session, rec *llmtes
 		jobs, jobErr := h.Workers.Tasks.ListBySession(t.Context(), sess.ProjectID, sess.ID, api.WorkerStatusPending)
 		t.Fatalf("want batch then wait, got %d requests, err=%v, lease=%+v sleep=%+v pending=%d jobErr=%v", len(requests), promptErr, lease, sleep, len(jobs), jobErr)
 	}
-	if !ok || lease.SessionID != sess.ID || lease.ToolCallID != "await-workers" || len(lease.Conditions) != 1 || lease.Conditions[0].Kind != "all_workers_idle" {
+	if !ok || lease.SessionID != sess.ID || lease.ToolCallID != "await-workers" || len(lease.Conditions) != 1 || lease.Conditions[0].Kind != "program_done" {
 		t.Fatalf("coordinator wait = %+v", lease)
 	}
 	if !armed || sleep.LeaseID != lease.ID || sleep.ToolCallID != lease.ToolCallID {
@@ -130,42 +129,39 @@ func requireBatchJobs(t *testing.T, h *wiring.Harness, sess *api.Session, msgs [
 func batchOverCapTaskMock() *batchThenWait {
 	calls := make([]api.ToolCall, spawn.MaxInFlightTaskWorkers+1)
 	for i := range calls {
-		calls[i] = api.ToolCall{
-			ID:   fmt.Sprintf("tc%d", i+1),
-			Name: "task",
-			Args: wiring.TaskToolArgs("path-explorer", fmt.Sprintf("Survey package %d", i+1)),
-		}
+		calls[i] = wiring.WorkerStart(fmt.Sprintf("tc%d", i+1), wiring.TaskToolArgs("path-explorer", fmt.Sprintf("Survey package %d", i+1)))
 	}
 	return &batchThenWait{calls: calls}
 }
 
+// requireDispatches checks that each job comes from one completed call, and
+// that wantRefused calls were refused for the cap.
 func requireDispatches(t *testing.T, msgs []api.Message, jobs []api.WorkerTask, wantRefused int) {
 	t.Helper()
-	dispatched := map[string]*api.WorkerDispatch{}
-	refused := 0
+	started := map[string]bool{}
+	for _, job := range jobs {
+		if started[job.SourceCall.ID] {
+			t.Fatalf("call %s started two workers", job.SourceCall.ID)
+		}
+		started[job.SourceCall.ID] = true
+	}
+	completed, refused := 0, 0
 	for _, msg := range msgs {
 		result := msg.ToolResult
-		if result == nil || result.Tool != "task" {
+		if result == nil || !strings.HasPrefix(result.ToolCallID, "tc") {
 			continue
 		}
-		if result.Outcome == api.ToolResultOutcomeRejected && result.Dispatch == nil && slices.Contains(result.Codes, policycode.CoordinatorWorkerInFlight.String()) {
+		switch {
+		case started[result.ToolCallID] && result.Outcome == api.ToolResultOutcomeCompleted:
+			completed++
+		case !started[result.ToolCallID] && strings.Contains(msg.Content, policycode.CoordinatorWorkerInFlight.String()):
 			refused++
-			continue
+		default:
+			t.Fatalf("unexpected result of a start: %+v", result)
 		}
-		if result.Outcome != api.ToolResultOutcomeCompleted || result.Dispatch == nil || dispatched[result.ToolCallID] != nil {
-			t.Fatalf("unexpected task result: %+v", result)
-		}
-		dispatched[result.ToolCallID] = result.Dispatch
 	}
-	if len(dispatched) != len(jobs) || refused != wantRefused {
-		t.Fatalf("dispatches/refusals = %d/%d, want %d/%d", len(dispatched), refused, len(jobs), wantRefused)
-	}
-	for _, job := range jobs {
-		d := dispatched[job.SourceCall.ID]
-		if d == nil || d.WorkerID != job.ID || d.AgentType != job.AgentType || d.ChildSessionID != job.ChildSessionID {
-			t.Fatalf("dispatch = %+v, pending job = %+v", d, job)
-		}
-		delete(dispatched, job.SourceCall.ID)
+	if completed != len(jobs) || refused != wantRefused {
+		t.Fatalf("started/refused = %d/%d, want %d/%d", completed, refused, len(jobs), wantRefused)
 	}
 }
 

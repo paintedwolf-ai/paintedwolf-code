@@ -105,9 +105,8 @@ func setupScopedToolFixture(t *testing.T) scopedToolFixture {
 	testutil.FailErr(t, "attach folder-b", err)
 	rootB := *rootBChange.Added
 
-	foreignProj, err := projecttest.CreateWithRoot(ctx, projects, dirForeign)
+	_, err = projecttest.CreateWithRoot(ctx, projects, dirForeign)
 	testutil.FailErr(t, "create foreign project", err)
-	rootForeign := foreignProj.Roots[0]
 
 	t0 := time.Date(2026, 4, 2, 19, 0, 0, 0, time.UTC)
 

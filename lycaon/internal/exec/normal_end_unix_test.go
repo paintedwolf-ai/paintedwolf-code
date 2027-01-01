@@ -20,6 +20,7 @@ import (
 // system and however it was started. They are asked first and may finish their
 // work; one that does not is killed. The command keeps its own exit code.
 func TestACommandThatEndsLeavesNoProgramRunning(t *testing.T) {
+	t.Parallel()
 	const code = 3
 	starts := map[string]func(t *testing.T, stage Stage, opts ExecOpts) (int, error){
 		"in the foreground": func(t *testing.T, stage Stage, opts ExecOpts) (int, error) {

@@ -46,6 +46,9 @@ const (
 // askedScan starts the scan of an owedScan session.
 const askedScan = `sqlite3 "$db/records.db" "INSERT INTO scan_requests(categories, paths) VALUES (json_array('security'), json_array('main.go'))"`
 
+// awaitedScan waits for the end of that scan.
+const awaitedScan = `wait "$db/records.db" "SELECT id FROM tasks WHERE kind = 'scan' AND state = 'done'"`
+
 // watchedEnd is the watch of a worker's end that an owedWatch session registers.
 const watchedEnd = `subscribe "$db/records.db" "SELECT id FROM tasks WHERE kind = 'worker' AND state = 'done'"`
 
@@ -116,16 +119,15 @@ func (m *owedModel) Complete(ctx context.Context, req modelcall.CompletionReques
 	if workercontext.Job(ctx) != "" {
 		return m.worker(ctx, req)
 	}
-	starts := "task"
-	args := wiring.TaskToolArgs("path-explorer", m.goal)
+	start := wiring.WorkerStart("start-1", wiring.TaskToolArgs("path-explorer", m.goal))
 	if m.kind == owedScan {
-		starts, args = "command", map[string]any{"command": askedScan}
+		start.Args = map[string]any{"command": askedScan}
 	}
 	m.reportRefusal(req.Messages)
 	switch {
 	case !calledAs(req.Messages, "start-1"):
-		return toolCall("start-1", starts, args), nil
-	case m.kind == owedWatch && !calledTool(req.Messages, "command"):
+		return &modelcall.Completion{ToolCalls: []wire.ToolCall{start}}, nil
+	case m.kind == owedWatch && !calledAs(req.Messages, "watch-1"):
 		return toolCall("watch-1", "command", map[string]any{"command": watchedEnd}), nil
 	case m.state == owedBusy:
 		if err := m.turn.pass(ctx); err != nil {
@@ -134,12 +136,11 @@ func (m *owedModel) Complete(ctx context.Context, req modelcall.CompletionReques
 		if m.read != nil && !calledAs(req.Messages, m.read.ID) {
 			return &modelcall.Completion{ToolCalls: []wire.ToolCall{*m.read}}, nil
 		}
-	case m.state == owedWaiting && !calledTool(req.Messages, "wait"):
-		condition := "all_workers_idle"
+	case m.state == owedWaiting && !calledAs(req.Messages, "wait-1"):
 		if m.kind == owedScan {
-			condition = "scan_done"
+			return toolCall("wait-1", "command", map[string]any{"command": awaitedScan}), nil
 		}
-		return toolCall("wait-1", "wait", map[string]any{"conditions": []any{map[string]any{"kind": condition}}}), nil
+		return toolCall("wait-1", "command", wiring.WaitForWorkers()), nil
 	}
 	if asked, tries := unansweredQuestion(req.Messages); asked {
 		return toolCall(fmt.Sprintf("answer-%d", tries), "command", map[string]any{"command": `sqlite3 "$db/records.db" "INSERT INTO decision_answers(request_id, answer) SELECT request_id, '1' FROM decision_requests WHERE state = 'waiting'"`}), nil
@@ -171,7 +172,7 @@ func calledAs(messages []wire.Message, id string) bool {
 }
 
 func shownFinish(messages []wire.Message) bool {
-	return calledTool(messages, "wait") || slices.ContainsFunc(messages, func(msg wire.Message) bool {
+	return calledAs(messages, "wait-1") || slices.ContainsFunc(messages, func(msg wire.Message) bool {
 		return slices.Contains(owedSignals, msg.HostSignalID) || msg.HostSignalID == anchor.LoopWake.String()
 	})
 }

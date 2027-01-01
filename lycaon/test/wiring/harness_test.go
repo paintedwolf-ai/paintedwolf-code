@@ -58,12 +58,7 @@ func TestServedAppCompletesWorkerJob(t *testing.T) {
 	testutil.FailErr(t, "CreateHarnessSession failed", err)
 	h.SeedProgress(t, ctx, sess.ID)
 
-	_, err = h.ToolRegistry.Run(
-		ctx,
-		"task",
-		TaskToolArgs(orchestration.ProfileRepoResearcher, "inspect feature"),
-		h.CoordinatorToolContext(t, ctx, sess, dir),
-	)
+	_, err = h.StartWorker(t, h.CoordinatorToolContext(t, ctx, sess, dir), TaskToolArgs(orchestration.ProfileRepoResearcher, "inspect feature"))
 	testutil.FailErr(t, "task tool failed", err)
 
 	testutil.WaitFor(t, "the worker job completes and its outcome is delivered", func() bool {

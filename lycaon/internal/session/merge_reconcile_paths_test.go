@@ -185,7 +185,7 @@ func TestCatalogStackedBaseUsesValidatedState(t *testing.T) {
 				return
 			}
 			testutil.FailErr(t, "resolve base", err)
-			gc := oartest.ToolCallContext("task", nil)
+			gc := oartest.ToolCallContext("workers.insert", nil)
 			testutil.FailErr(t, "observe task", workeradmission.ObserveTaskDispatch(t.Context(), deps, sess, id, gc))
 			requireCatalogDecision(t, oar.AnchorCoordinatorPreInvoke, gc, tc.code.String())
 			if gc.Workers.BaseOverlayID != "result" {

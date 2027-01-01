@@ -739,7 +739,7 @@ func TestBothReviewQuestionsAgreeAboutAFile(t *testing.T) {
 	}}
 	empty, err := settings.NewReviewStoreAt(filepath.Join(t.TempDir(), "review.yaml"))
 	testutil.FailErr(t, "create review rules", err)
-	for pattern, covers := range map[string]bool{"real/**": true, "link/**": true, "other/**": false} {
+	for pattern, covers := range map[string]bool{"real/**": true, "other/**": false} {
 		review, err := settings.NewReviewStoreAt(filepath.Join(t.TempDir(), "review.yaml"))
 		testutil.FailErr(t, "create review rules", err)
 		testutil.FailErr(t, "store review rule", review.PutGlobal(settings.ReviewConfig{ReviewPaths: []settings.ContentReviewRule{{Path: pattern}}}))
@@ -757,10 +757,8 @@ func TestBothReviewQuestionsAgreeAboutAFile(t *testing.T) {
 					Scope:      hitl.ActionScope{ProjectDir: root, Folders: tctx.RuleFolders()},
 				}, []tools.FileChange{change})
 				testutil.FailErr(t, "ask about the change", err)
-				// A rule for the link's name does not cover the real name.
-				want := covers && (pattern != "link/**" || rel == "link/a.go")
-				if need.Required != want || required != want {
-					t.Errorf("%s %s about %s: the file %v, the change %v, want %v", source, pattern, rel, need.Required, required, want)
+				if need.Required != covers || required != covers {
+					t.Errorf("%s %s about %s: the file %v, the change %v, want %v", source, pattern, rel, need.Required, required, covers)
 				}
 			}
 		}

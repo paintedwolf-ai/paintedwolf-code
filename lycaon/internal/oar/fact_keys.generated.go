@@ -595,6 +595,7 @@ var (
 	KeyObservedPathsOmitted                     = NewFactKey[int64]("paintedwolf.observed_paths_omitted", oarcore.TypeInt)
 	KeyObservedPathsSample                      = NewFactKey[string]("paintedwolf.observed_paths_sample", oarcore.TypeString)
 	KeyObservedRevision                         = NewFactKey[string]("paintedwolf.observed_revision", oarcore.TypeString)
+	KeyObservedRoundEnded                       = NewFactKey[bool]("paintedwolf.observed_round_ended", oarcore.TypeBool)
 	KeyObservedUrlsCount                        = NewFactKey[string]("paintedwolf.observed_urls_count", oarcore.TypeString)
 	KeyObservedUrlsSample                       = NewFactKey[string]("paintedwolf.observed_urls_sample", oarcore.TypeString)
 	KeyOccurrences                              = NewFactKey[string]("paintedwolf.occurrences", oarcore.TypeString)

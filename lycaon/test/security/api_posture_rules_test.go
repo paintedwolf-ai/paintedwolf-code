@@ -48,12 +48,8 @@ func advancePlanRunToImplement(t *testing.T, h *wiring.Harness, srv *api.Server,
 func TestBuildPostureDisallowedAgentAfterImplementPhase(t *testing.T) {
 	mock := llm.NewMockProvider(&llm.MockConfig{
 		Responses: []llm.MockResponseEntry{{
-			Pattern: "spawn task",
-			ToolCalls: []llm.MockToolCall{{
-				ID:   "call_task",
-				Name: "task",
-				Args: map[string]any{"agent_type": "sentinel"},
-			}},
+			Pattern:      "spawn task",
+			ToolCalls:    []llm.MockToolCall{wiring.MockWorkerStart("call_task", map[string]any{"agent_type": "sentinel"})},
 			FollowUpText: "task handled",
 		}},
 	})
@@ -105,12 +101,8 @@ func TestBuildPostureAllowsDelegationWithPlanManifestRules(t *testing.T) {
 	// Build posture delegates through task under its active agent rules.
 	mock := llm.NewMockProvider(&llm.MockConfig{
 		Responses: []llm.MockResponseEntry{{
-			Pattern: "spawn delegate",
-			ToolCalls: []llm.MockToolCall{{
-				ID:   "call_delegate",
-				Name: "task",
-				Args: wiring.TaskToolArgs("implementer", "implement the change", "feature.go"),
-			}},
+			Pattern:      "spawn delegate",
+			ToolCalls:    []llm.MockToolCall{wiring.MockWorkerStart("call_delegate", wiring.TaskToolArgs("implementer", "implement the change", "feature.go"))},
 			FollowUpText: "delegated",
 		}},
 	})

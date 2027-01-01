@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -48,6 +49,9 @@ func migrateFolderVariables(ctx context.Context, tx *sql.Tx) error {
 	if err != nil {
 		return err
 	}
+	if err := releaseHostLabels(ctx, tx, list); err != nil {
+		return err
+	}
 	occupiedByProject := map[string]map[string]struct{}{}
 	for _, r := range list {
 		occupied := occupiedByProject[r.projectID]
@@ -59,6 +63,34 @@ func migrateFolderVariables(ctx context.Context, tx *sql.Tx) error {
 		occupied[name] = struct{}{}
 		if _, err := tx.ExecContext(ctx, `UPDATE project_roots SET variable = ? WHERE id = ?`, name, r.id); err != nil {
 			return fmt.Errorf("backfill project_roots.variable for %s: %w", r.id, err)
+		}
+	}
+	return nil
+}
+
+// hostFolderLabels are the labels that name a chat's own folders at this
+// revision. Released versions let a project folder carry "output".
+var hostFolderLabels = []string{"scratch", "output"}
+
+// releaseHostLabels renames the folders that carry a host label, to the name
+// that attaching them now would give.
+func releaseHostLabels(ctx context.Context, tx *sql.Tx, list []variableBackfillRow) error {
+	taken := func(projectID, label string) bool {
+		return slices.ContainsFunc(list, func(r variableBackfillRow) bool {
+			return r.projectID == projectID && strings.EqualFold(r.label, label)
+		})
+	}
+	for i, r := range list {
+		if !slices.ContainsFunc(hostFolderLabels, func(host string) bool { return strings.EqualFold(r.label, host) }) {
+			continue
+		}
+		next := 2
+		for taken(r.projectID, r.label+"-"+strconv.Itoa(next)) {
+			next++
+		}
+		list[i].label = r.label + "-" + strconv.Itoa(next)
+		if _, err := tx.ExecContext(ctx, `UPDATE project_roots SET label = ? WHERE id = ?`, list[i].label, r.id); err != nil {
+			return fmt.Errorf("rename project_roots.label of %s: %w", r.id, err)
 		}
 	}
 	return nil

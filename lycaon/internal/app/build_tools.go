@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/boot"
 	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/captureprojection"
+	"github.com/lycaon/lycaon/internal/catalogview"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
@@ -23,7 +24,6 @@ import (
 	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/projectcontrib"
 	"github.com/lycaon/lycaon/internal/prompts"
-	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -249,20 +249,22 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 	guards := b.sessions.Manager.Coordinator.Guards
 	guard := worker.RowGuard{
 		Start: func(ctx context.Context, sessionID string, args map[string]any, earlier []wire.WorkerTask) error {
-			if err := validateRow(b.sessions.Manager.Catalog.ViewForSessionID(ctx, sessionID), "workers_insert", recordrelations.Workers, args); err != nil {
+			if err := b.sessions.Manager.Catalog.ViewForSessionID(ctx, sessionID).ValidateRow(catalogview.WorkerShape, args); err != nil {
 				return err
 			}
 			return guards.BeforeWorkerRow(ctx, sessionID, args, earlier)
 		},
 		Instruct: guards.BeforeInstructionRow,
+		Rules:    guards.BeforeRow,
 	}
 	decided := &worker.ResultDecisionRows{Store: b.storage.Sessions.ResultDecisions, Merge: workerMergeSvc, Results: workerOps}
 	decided.Shape = func(ctx context.Context, sessionID string, columns map[string]any) error {
-		return validateRow(b.sessions.Manager.Catalog.ViewForSessionID(ctx, sessionID), worker.LandingSchema, recordrelations.Landings, columns)
+		return b.sessions.Manager.Catalog.ViewForSessionID(ctx, sessionID).ValidateRow(catalogview.LandingShape, columns)
 	}
 	rows := worker.NewWorkerRows(starts, stops, b.workerRuntime.Queue, rounds, guard)
 	rows.OnStart(b.sessions.Manager.Coordinator.Batch.TaskEnqueued)
-	if err := b.bindRecordWrites(rows, decided); err != nil {
+	b.workerRuntime.Rows = rows
+	if err := b.bindRecordWrites(decided); err != nil {
 		return err
 	}
 	b.sessions.Manager.ProjectControl.SetOpenChanges(workerMergeSvc)

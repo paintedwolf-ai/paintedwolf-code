@@ -3,11 +3,9 @@ package app
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/call"
-	"github.com/lycaon/lycaon/internal/catalogview"
 	"github.com/lycaon/lycaon/internal/findings"
 	"github.com/lycaon/lycaon/internal/planrows"
 	"github.com/lycaon/lycaon/internal/progress"
@@ -37,7 +35,8 @@ type recordWriter struct {
 }
 
 // bindRecordWrites makes the record relations writable.
-func (b *serveBuilder) bindRecordWrites(workers *worker.WorkerRows, decided *worker.ResultDecisionRows) error {
+func (b *serveBuilder) bindRecordWrites(decided *worker.ResultDecisionRows) error {
+	workers := b.workerRuntime.Rows
 	plan := &planrows.Service{Plans: b.boards.Progress, Deliver: b.events.Outbox.Notify}
 	closure := b.sessions.Manager.Coordinator.ProgressClosure
 	reservations := call.NewReservationRows(b.boards.Calls, b.events.Agents)
@@ -125,24 +124,6 @@ func (b *serveBuilder) bindRecordWrites(workers *worker.WorkerRows, decided *wor
 	}
 	b.execution.Host.Executor.Metadata.SetRecordServices(b.sessions.Records.Serves)
 	b.execution.Host.Executor.Records.SetWrites(writes)
-	return nil
-}
-
-// validateRow checks the columns of a row against its declared schema.
-func validateRow(view *catalogview.View, schema string, relation recordrelations.Name, args map[string]any) error {
-	if view == nil {
-		return errors.New("session tool catalog unavailable")
-	}
-	if view.Unavailable != nil {
-		return view.Unavailable
-	}
-	meta, ok := view.ToolSchemas.ToolMeta(schema)
-	if !ok || !tools.SchemaRequiresValidation(meta.ArgsSchema) {
-		return fmt.Errorf("the shape of a row of %s is unavailable", relation)
-	}
-	if reject := tools.ValidateCallArguments(string(relation), args, meta.ArgsSchema, tools.ToolContext{}); reject != nil {
-		return reject
-	}
 	return nil
 }
 

@@ -16,6 +16,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -134,28 +135,55 @@ func (f *workerFlow) wantPrimary(rel, content string) {
 	}
 }
 
-// The supplied roster stays frozen for the simulated turn.
-func (f *workerFlow) invoke(tool string, args map[string]any, roster tools.TurnWorkerRoster) (string, error) {
+// newCall is the next tool call of the coordinator, in a turn that sees the workers as they are.
+func (f *workerFlow) newCall() tools.ToolContext {
 	f.t.Helper()
 	call := f.call
 	call.Identity.ToolCallID = uuid.NewString()
-	call.Turn.TurnWorkerRoster = roster
-	return f.h.ToolRegistry.Run(f.ctx, tool, args, call)
+	call.Turn.TurnWorkerRoster = wiring.ObserveTurnWorkerRoster(f.t, f.ctx, f.h, f.sess.ID)
+	return call
 }
 
-func (f *workerFlow) run(tool string, args map[string]any) string {
+// starts inserts a worker with these columns.
+func (f *workerFlow) starts(columns map[string]any) {
 	f.t.Helper()
-	out, err := f.invoke(tool, args, wiring.ObserveTurnWorkerRoster(f.t, f.ctx, f.h, f.sess.ID))
-	testutil.FailErr(f.t, tool, err)
-	return out
+	_, err := f.h.StartWorker(f.t, f.newCall(), columns)
+	testutil.FailErr(f.t, "start the worker", err)
 }
 
-func (f *workerFlow) refused(tool string, args map[string]any, code string) *toolrejection.ToolReject {
+// instruct inserts an instruction to a worker.
+func (f *workerFlow) instruct(worker, text string) {
 	f.t.Helper()
-	_, err := f.invoke(tool, args, wiring.ObserveTurnWorkerRoster(f.t, f.ctx, f.h, f.sess.ID))
+	_, err := f.h.InstructWorker(f.t, f.newCall(), map[string]any{"worker_id": worker, "text": text})
+	testutil.FailErr(f.t, "instruct "+worker, err)
+}
+
+// stop asks a worker to stop.
+func (f *workerFlow) stop(worker, reason string) {
+	f.t.Helper()
+	_, err := f.h.StopWorker(f.t, f.newCall(), worker, reason)
+	testutil.FailErr(f.t, "stop "+worker, err)
+}
+
+// refusedStart is why a worker with these columns does not start.
+func (f *workerFlow) refusedStart(columns map[string]any, code policycode.Code) *toolrejection.ToolReject {
+	f.t.Helper()
+	_, err := f.h.StartWorker(f.t, f.newCall(), columns)
+	return refusedWith(f.t, err, code)
+}
+
+// refusedInstruction is why a worker takes no instruction.
+func (f *workerFlow) refusedInstruction(worker, text string, code policycode.Code) *toolrejection.ToolReject {
+	f.t.Helper()
+	_, err := f.h.InstructWorker(f.t, f.newCall(), map[string]any{"worker_id": worker, "text": text})
+	return refusedWith(f.t, err, code)
+}
+
+func refusedWith(t *testing.T, err error, code policycode.Code) *toolrejection.ToolReject {
+	t.Helper()
 	rej := toolrejection.AsToolReject(err)
-	if rej == nil || rej.Code.String() != code {
-		f.t.Fatalf("%s = %v, want a rejection with code %s", tool, err, code)
+	if rej == nil || rej.Code != code {
+		t.Fatalf("row = %v, want a refusal with code %s", err, code)
 	}
 	return rej
 }
@@ -165,10 +193,7 @@ func (f *workerFlow) decide(relation recordrelations.Name, resultID string, colu
 	f.t.Helper()
 	row := map[string]any{"overlay_id": resultID}
 	maps.Copy(row, columns)
-	call := f.call
-	call.Identity.ToolCallID = uuid.NewString()
-	call.Turn.TurnWorkerRoster = wiring.ObserveTurnWorkerRoster(f.t, f.ctx, f.h, f.sess.ID)
-	_, err := f.h.Decide(f.t, call, relation, row)
+	_, err := f.h.Decide(f.t, f.newCall(), relation, row)
 	testutil.FailErr(f.t, "insert into "+string(relation), err)
 }
 
@@ -205,7 +230,7 @@ func (f *workerFlow) start(name, agentType, goal string, writePaths ...string) {
 	if _, write := args["scope"]; !write {
 		args["scope"] = map[string]any{"mode": "read"}
 	}
-	f.run("task", args)
+	f.starts(args)
 }
 
 // drain runs every admitted round to its end.
