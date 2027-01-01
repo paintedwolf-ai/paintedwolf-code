@@ -3831,13 +3831,13 @@
       "branch_instruction": "Do not assume that the query is being watched",
       "category": "recoverable",
       "emit": "guard:watch",
-      "summary": "Nothing is being watched, because the answer of the query could not be read ({{ paintedwolf.rejection_reason }})."
+      "summary": "The command ended without watching the query, because it has no answer."
     },
     "WATCH_QUERY_UNWATCHABLE": {
-      "branch_instruction": "Do not repeat the same refused query unchanged",
+      "branch_instruction": "Do not assume that the query is being watched",
       "category": "recoverable",
       "emit": "guard:watch",
-      "summary": "The host refused this query before starting a watch."
+      "summary": "The command ended without watching the query."
     },
     "WATCH_REPEAT_UNSUPPORTED": {
       "branch_instruction": "Do not mark one-shot completion conditions as repeating",
@@ -3849,13 +3849,13 @@
       "branch_instruction": "Do not take this for a query without changes, and do not subscribe a second time",
       "category": "recoverable",
       "emit": "guard:watch",
-      "summary": "The wait ended without an answer, because the host could not read its records."
+      "summary": "The wait ended without an answer."
     },
     "WATCH_SUBSCRIPTIONS_FULL": {
       "branch_instruction": "Do not assume that the query is being watched",
       "category": "recoverable",
       "emit": "guard:watch",
-      "summary": "Nothing was started, because this session already watches as many queries as it may."
+      "summary": "Nothing was started, because this session already watches {{ paintedwolf.maximum }} queries."
     },
     "WATCH_TERMINAL": {
       "branch_instruction": "Do not call `watch_control` with `operation=\"set_delivery\"` on an ended watch",
