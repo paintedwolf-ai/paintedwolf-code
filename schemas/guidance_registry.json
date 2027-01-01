@@ -1945,10 +1945,10 @@
       "summary": "Page {{ paintedwolf.id }} was closed or the browser target ended."
     },
     "PATH_RULE_LEFT_OUT": {
-      "branch_instruction": "Say which files were left out when you report what this command found",
+      "branch_instruction": "Say which files were left out when you report the result",
       "category": "control-plane",
       "emit": "guard:path_rule_left_out",
-      "summary": "This command did not read {% if paintedwolf.left_out_denied %}{{ paintedwolf.left_out_denied }}{% if paintedwolf.left_out_asked %} or {% endif %}{% endif %}{{ paintedwolf.left_out_asked }}{% if paintedwolf.left_out_more %}, nor further files under the same kind of rule{% endif %}."
+      "summary": "This call did not read {% if paintedwolf.left_out_denied %}{{ paintedwolf.left_out_denied }}{% if paintedwolf.left_out_asked %} or {% endif %}{% endif %}{{ paintedwolf.left_out_asked }}{% if paintedwolf.left_out_more %}, nor further files under the same kind of rule{% endif %}."
     },
     "PENDING_USER_INPUT_TASK_FORBIDDEN": {
       "branch_instruction": "Wait for the pending ask to clear",
