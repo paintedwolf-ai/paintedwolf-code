@@ -17,8 +17,8 @@ func TestCommandWholeFileQueryEditsUseDeclaredCapacity(t *testing.T) {
 	memory := observedProgramMemory(t, env)
 	chunk := bytes.Repeat([]byte{' '}, 1<<20)
 	body := "{\"x\":1}\n"
-	// The command's 64 MiB hold the text an edit reads and the one it writes.
-	for _, size := range []int{16, 31} {
+	// An edit holds its text, its tree and the text it writes in the command's 64 MiB.
+	for _, size := range []int{4, 12} {
 		path := filepath.Join(env.Dir, "near.json")
 		file, err := os.Create(path)
 		testutil.FailErr(t, "os.Create failed", err)
@@ -40,7 +40,7 @@ func TestCommandWholeFileQueryEditsUseDeclaredCapacity(t *testing.T) {
 		if err != nil || info.Size() != int64(size)<<20 {
 			t.Fatalf("fixture size %v %v", info, err)
 		}
-		out, err := env.Call(t, t.Context(), `jq-edit --path near.json --query '.x = 2'`)
+		out, err := env.Call(t, t.Context(), `yq -i '.x = 2' near.json`)
 		testutil.FailErr(t, "env.Call failed", err)
 		result := decodePipeOutcome(t, out)
 		if result.State != "completed" || result.Status != 0 {
@@ -70,7 +70,7 @@ func TestCommandWholeFileQueryEditsUseDeclaredCapacity(t *testing.T) {
 	if err = file.Close(); err != nil {
 		testutil.FailErr(t, "file.Close failed", err)
 	}
-	out, err := env.Call(t, t.Context(), `jq-edit --path over.json --query '.x = 2'`)
+	out, err := env.Call(t, t.Context(), `yq -i '.x = 2' over.json`)
 	testutil.FailErr(t, "env.Call failed", err)
 	result := decodePipeOutcome(t, out)
 	if result.Refusal == nil || result.Refusal.Code != "COMMAND_LIMIT_EXCEEDED" || result.CompletedEffects != 0 {

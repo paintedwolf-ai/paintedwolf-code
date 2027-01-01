@@ -144,6 +144,8 @@ const (
 const (
 	// SocketWhatFormat takes the number of local service targets.
 	SocketWhatFormat = "Connect to %d local service target(s)."
+	// SocketReplacedFormat takes the paths of sockets that were allowed before.
+	SocketReplacedFormat = "You allowed %s in this chat before. That answer held until the service or this app was started again, so this asks anew."
 	// SocketWhatOne takes one already-formatted socket path.
 	SocketWhatOne   = "Connect to the local service at %s."
 	SocketIfWrong   = "The command still runs inside the filesystem sandbox, and direct outbound network stays blocked unless separately approved. The service behind each socket acts with its own authority outside the sandbox; a container engine can reach any file it mounts."
@@ -186,6 +188,17 @@ const (
 	ProcessSignalTitle   = "Signal processes this session started"
 	ProcessSignalWhat    = "Sends the requested signal to these exact process instances. The host rechecks identity before signaling; it does not signal by name or process group."
 	ProcessSignalIfWrong = "Signals can interrupt work or discard unsaved data. A delivered signal does not mean the process has exited."
+)
+
+const (
+	LaunchChanged             = "This call was allowed before. Since then its limits have changed: %s."
+	LaunchChangeReads         = "it can now read `%s`"
+	LaunchChangeWrites        = "it can now change `%s`"
+	LaunchChangeReaches       = "it can now use `%s`"
+	LaunchChangeWritesProject = "it can now change the project"
+	LaunchChangeNetwork       = "its network access is different"
+	LaunchChangeOther         = "its sandbox is different"
+	LaunchChangesMore         = "%d more"
 )
 
 const (

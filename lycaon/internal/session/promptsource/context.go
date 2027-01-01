@@ -139,6 +139,8 @@ func (m *Context) Build() promptloop.ContextDeps {
 		LoadedTools:         m.Loading.LoadedTools,
 		RequiredLoadedTools: m.Loading.RequiredLoadedTools,
 		OfferOrder:          m.Loading.OfferOrder,
+		RecordOffered:       m.Loading.RecordOffered,
+		JoinControls:        m.Loading.JoinControls,
 		StandingActivations: m.Loading.StandingActivations,
 		WorkerAffordances: func(ctx context.Context, sess *api.Session, history []api.Message) promptloop.WorkerToolAffordances {
 			aff := m.WorkerState.AffordancesForSession(ctx, sess, history)
@@ -161,7 +163,6 @@ func (m *Context) Build() promptloop.ContextDeps {
 				presence.Pages = m.Pages.CountLive(sessionID) > 0
 			}
 			if m != nil {
-				presence.HeldCalls = m.Processes.Held.HasHandles(sessionID)
 				presence.Watches = m.Processes.HasActionableWatches(ctx, sessionID)
 			}
 			return presence

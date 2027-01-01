@@ -151,8 +151,7 @@ INSERT INTO checkpoint_anchors(session_id, anchor_id, project_id, root_key, seal
 SELECT ?1, ?2, project_id,
        ?3, ?4, ?5
 FROM sessions WHERE id = ?1
-ON CONFLICT(session_id, anchor_id) DO UPDATE SET manifest_json = excluded.manifest_json
-WHERE checkpoint_anchors.root_key = excluded.root_key
+ON CONFLICT(session_id, anchor_id) DO NOTHING
 `
 
 type PutCheckpointAnchorParams struct {
@@ -170,6 +169,36 @@ func (q *Queries) PutCheckpointAnchor(ctx context.Context, arg PutCheckpointAnch
 		arg.RootKey,
 		arg.SealedAt,
 		arg.ManifestJson,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const updateCheckpointAnchor = `-- name: UpdateCheckpointAnchor :execrows
+UPDATE checkpoint_anchors
+SET manifest_json = ?1
+WHERE session_id = ?2
+  AND anchor_id = ?3
+  AND (root_key = ?4 OR root_key = ?5)
+`
+
+type UpdateCheckpointAnchorParams struct {
+	ManifestJson string `json:"manifest_json"`
+	SessionID    string `json:"session_id"`
+	AnchorID     string `json:"anchor_id"`
+	RootKey      string `json:"root_key"`
+	PriorRootKey string `json:"prior_root_key"`
+}
+
+func (q *Queries) UpdateCheckpointAnchor(ctx context.Context, arg UpdateCheckpointAnchorParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, updateCheckpointAnchor,
+		arg.ManifestJson,
+		arg.SessionID,
+		arg.AnchorID,
+		arg.RootKey,
+		arg.PriorRootKey,
 	)
 	if err != nil {
 		return 0, err

@@ -58,12 +58,22 @@ func parseTerminalObserve(args map[string]any) (TerminalObserveMode, error) {
 
 func requireTerminalRunning(bg *bgprocess.Registry, sessionID, id string) error {
 	if err := bg.RequireRunning(sessionID, id); err != nil {
-		return mapTerminalLifecycleReject(err, id)
+		return terminalHandleReject(bg, sessionID, id, err)
 	}
 	if err := bg.Terminal.LookupPTY(sessionID, id); err != nil {
-		return mapTerminalLifecycleReject(err, id)
+		return terminalHandleReject(bg, sessionID, id, err)
 	}
 	return nil
+}
+
+// terminalHandleReject maps a failed handle lookup and adds the terminals the
+// session has open.
+func terminalHandleReject(bg *bgprocess.Registry, sessionID, id string, err error) error {
+	mapped := mapTerminalLifecycleReject(err, id)
+	if reject := toolrejection.AsToolReject(mapped); reject != nil {
+		reject.SetOpenHandles(bg.LivePTYs(sessionID))
+	}
+	return mapped
 }
 
 func mapTerminalLifecycleReject(err error, id string) error {

@@ -14,7 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/indexwatch"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -45,7 +44,7 @@ func (r *Output) Promote(ctx context.Context, sessionID, handle string) error {
 	}
 	proc.silent = false
 	workDir := r.jobs.workDirs[proc.Handle]
-	teardownReason, admitted := r.jobs.checkAdmissionLocked(proc.ProjectID, proc.SessionID, proc.RootSessionID, workDir)
+	teardownReason, admitted := r.jobs.checkAdmissionLocked(proc.ProjectID, proc.SessionID, proc.RootSessionID, Folder{RootID: proc.rootID, Dir: workDir})
 	var (
 		killAsync  *exec.AsyncPipeline
 		killPTY    exec.PTY
@@ -112,12 +111,6 @@ func (r *Output) Promote(ctx context.Context, sessionID, handle string) error {
 		}
 	}
 	r.publishTerminal(ctx, proc)
-	r.jobs.mu.Lock()
-	refused := len(proc.confinementLocked().Refusals().Refusals) > 0
-	r.jobs.mu.Unlock()
-	if running && refused {
-		r.refusalObserved(context.WithoutCancel(ctx), proc)
-	}
 	return refusal
 }
 
@@ -297,34 +290,52 @@ func (r *ProcessLifecycle) ProgramsLeft(sessionID string) bool {
 	return r.jobs.leftPrograms[strings.TrimSpace(sessionID)]
 }
 
-// StopUnderRoot stops and awaits live background jobs matching handles or running under rootPath.
+// StopUnderRoot stops and awaits live background jobs matching handles or working in folder.
 func (r *ProcessLifecycle) StopUnderRoot(
 	ctx context.Context,
 	projectID string,
 	sessionIDs map[string]struct{},
-	rootPath string,
+	folder Folder,
 	handles []RootProcess,
 	reason TerminationReason,
+) error {
+	if folder.isZero() {
+		return errors.New("folder required to stop commands")
+	}
+	if reason == "" {
+		reason = TerminationReasonFromContext(ctx, TerminationRootDetached)
+	}
+	return r.stopCommands(ctx, projectID, sessionIDs, folder, handles, reason)
+}
+
+// StopForProjectDeletion ends commands even outside the attached folders.
+// DisposeProject handles the later removal of their completion records.
+func (r *ProcessLifecycle) StopForProjectDeletion(ctx context.Context, projectID string, sessionIDs map[string]struct{}) error {
+	if strings.TrimSpace(projectID) == "" {
+		return errors.New("project ID required to stop commands")
+	}
+	return r.stopCommands(ctx, projectID, sessionIDs, Folder{}, nil, TerminationProjectDeleted)
+}
+
+func (r *ProcessLifecycle) stopCommands(
+	ctx context.Context, projectID string, sessionIDs map[string]struct{},
+	folder Folder, handles []RootProcess, reason TerminationReason,
 ) error {
 	ctx, cancel := withDefaultCloseTimeout(ctx)
 	defer cancel()
 	if r == nil || r.jobs == nil {
 		return nil
 	}
-	if reason == "" {
-		reason = TerminationReasonFromContext(ctx, TerminationRootDetached)
-	}
 	projectID = strings.TrimSpace(projectID)
-	rootPath = strings.TrimSpace(rootPath)
 	seen := make(map[string]*Process)
 	r.jobs.mu.Lock()
 	if projectID != "" {
-		r.jobs.detachingRoots[projectID] = append(r.jobs.detachingRoots[projectID], rootPath)
+		r.jobs.detachingRoots[projectID] = append(r.jobs.detachingRoots[projectID], folder)
 		defer func() {
 			r.jobs.mu.Lock()
 			roots := r.jobs.detachingRoots[projectID]
 			for i, candidate := range roots {
-				if candidate == rootPath {
+				if candidate == folder {
 					r.jobs.detachingRoots[projectID] = append(roots[:i], roots[i+1:]...)
 					break
 				}
@@ -352,8 +363,7 @@ func (r *ProcessLifecycle) StopUnderRoot(
 			if !matchesProjectOrSessions(proc, sessionID, projectID, sessionIDs) {
 				continue
 			}
-			workDir := r.jobs.workDirs[handle]
-			if rootPath != "" && !projectroot.PathWithinRoot(rootPath, workDir) {
+			if !r.jobs.worksInLocked(proc, folder) {
 				continue
 			}
 			seen[sessionID+"/"+handle] = proc
@@ -458,10 +468,12 @@ func (r *Output) publishTerminal(ctx context.Context, proc *Process) confine.Obs
 	stamped := confine.StampRefusal(originTool, sessionID, confinement.Boundary, confine.RefusalContext{
 		MediatedNetwork:        confinement.Network(),
 		RemotePackageExecution: confinement.Report.RemotePackageExecution,
+		CommandLine:            hostcmd.CommandLine(completion.Stages),
 		FailedStages:           hostcmd.FailedStages(completion.Stages, exitCode),
 		TerminationReason:      string(completion.TerminationReason),
 		Refusals:               confinement.SettledRefusals(ctx),
 		GitTransports:          confinement.GitTransports(),
+		Programs:               confinement.Programs(),
 	})
 	stamped.Observation = confinement.MergedObservation(stamped.Observation)
 	completion.BoundaryRefusal = string(stamped.Attribution)

@@ -2,8 +2,12 @@ package command_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -18,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -94,11 +99,6 @@ func (a testDerivedAdapter) HandoffCommand(ctx context.Context, tc tools.ToolCon
 func (testDerivedAdapter) HandoffBound(commandHandle string, outputCursor int64) command.DerivedCommandHandoff {
 	h := watch.DerivedCommandHandoffBound(commandHandle, outputCursor)
 	return command.DerivedCommandHandoff{Handle: h.Handle, WatchHandle: h.WatchHandle, WaitCondition: h.WaitCondition, OutputCursor: h.OutputCursor}
-}
-
-func (a testDerivedAdapter) ReconcileShellJoin(ctx context.Context, tc tools.ToolContext, commandHandle string) error {
-	owner := watch.ScopeOwner(tc.Identity.ProjectID, tc.Identity.SessionID, tc.Identity.WorkerJobID)
-	return a.store.ReconcileShellJoin(ctx, owner, commandHandle)
 }
 
 func newDerivedWatchProgramHarness(t *testing.T) (*programtest.Fixture, *watch.Store, *processcontrol.Service, *derivedWatchTestEnv, *testutil.FakeClock) {
@@ -180,7 +180,7 @@ func TestBashDerivedWatchesFastExitSameCallAndLaterJoins(t *testing.T) {
 	}
 	testutil.FailErr(t, "commit fast batch", watch.CommitCollectBatch(t.Context(), watchStore, f.Session, batch.DeliveryID))
 
-	// 3. Later-call shell wait on a previously handed-off job preserves shell exit code and reconciles watch delivery.
+	// 3. A later wait keeps the exit code; storing its result settles the watch.
 	rawUnjoined, err := f.CallArgs(t, t.Context(), map[string]any{
 		"command": `{ sleep 0.05; false; } &`,
 	})
@@ -201,11 +201,57 @@ func TestBashDerivedWatchesFastExitSameCallAndLaterJoins(t *testing.T) {
 	if waitOutcome.Status != 1 {
 		t.Fatalf("later shell wait status = %d, want 1", waitOutcome.Status)
 	}
+	showCommandEnd(t, f, laterJob.Handle)
 	if _, hasAfterJoin, err := watch.ReserveCollectBatch(t.Context(), watchStore, owner, inject.WatchDestination{Key: "req:after-join:1"}); err != nil || hasAfterJoin {
-		t.Fatalf("later shell join failed to reconcile derived watch: has=%v err=%v", hasAfterJoin, err)
+		t.Fatalf("a shown end was told again by its watch: has=%v err=%v", hasAfterJoin, err)
 	}
 	if kicks := env.activeKicks(); len(kicks) != 0 {
 		t.Fatalf("later shell join leaked fallback kicks: %v", kicks)
+	}
+}
+
+// showCommandEnd closes what the session is owed for the command, as storing the
+// result that shows its end does.
+func showCommandEnd(t *testing.T, f *programtest.Fixture, handle string) {
+	t.Helper()
+	testutil.FailErr(t, "store the shown end", db.InTx(t.Context(), f.Database, db.New(f.Database), nil, func(_ *db.Queries, tx *sql.Tx) error {
+		return owedresults.CloseShownTx(t.Context(), tx, f.Session, "result", []api.ShownEnd{owedresults.KindProcess.End(handle)})
+	}))
+}
+
+// A background job that waits for another shows its end to nobody, so every
+// watch on the finished job still tells of it.
+func TestABackgroundWaitLeavesTheEndToTheWatches(t *testing.T) {
+	f, watchStore, _, _, _ := newDerivedWatchProgramHarness(t)
+	owner := watch.Owner{Kind: watch.OwnerSession, ProjectID: testdbseed.DefaultProjectID, SessionID: f.Session}
+	background := func(source string) command.ProgramBackgroundJob {
+		t.Helper()
+		raw, err := f.CallArgs(t, t.Context(), map[string]any{"command": source})
+		testutil.FailErr(t, "start background job", err)
+		var out command.ProgramOutcome
+		testutil.FailErr(t, "decode outcome", json.Unmarshal([]byte(raw), &out))
+		if len(out.BackgroundJobs) != 1 {
+			t.Fatalf("want one background job, got %+v", out.BackgroundJobs)
+		}
+		return out.BackgroundJobs[0]
+	}
+	job := background("until test -e go; do sleep 0.01; done &")
+	asked, err := watchStore.Register(t.Context(), watch.RegisterRequest{
+		Owner: owner, Delivery: watch.DeliveryWake,
+		Conditions: []awaitstore.Condition{{Kind: watch.ConditionProcessDone, Handles: []string{job.Handle}}},
+	})
+	testutil.FailErr(t, "watch the job", err)
+	waiter := background(fmt.Sprintf("wait %s &", job.Handle))
+	testutil.FailErr(t, "let the job end", os.WriteFile(filepath.Join(f.Dir, "go"), nil, 0600))
+	_, _, err = f.Background.Lifecycle.Wait(t.Context(), f.Session, waiter.Handle)
+	testutil.FailErr(t, "await the waiting job", err)
+
+	batch, _, err := watch.ReserveCollectBatch(t.Context(), watchStore, owner, inject.WatchDestination{Key: "req:after"})
+	testutil.FailErr(t, "collect", err)
+	for _, want := range []string{job.WatchHandle, asked.Handle} {
+		if !slices.ContainsFunc(batch.Matches, func(m watch.RecordedMatch) bool { return m.Handle == want }) {
+			t.Fatalf("watch %s lost the end nobody was shown: %+v", want, batch.Matches)
+		}
 	}
 }
 
@@ -386,6 +432,7 @@ func TestLaterProgramJoinsAContinuedCall(t *testing.T) {
 	if !strings.Contains(got.content, "joined=7") {
 		t.Fatalf("join lost the exit status: %s", got.content)
 	}
+	showCommandEnd(t, f, running.Handle)
 	owner := watch.Owner{Kind: watch.OwnerSession, ProjectID: testdbseed.DefaultProjectID, SessionID: f.Session}
 	_, has, err := watch.ReserveCollectBatch(t.Context(), store, owner, inject.WatchDestination{Key: "req:joined:1"})
 	testutil.FailErr(t, "collect after explicit join", err)

@@ -34,8 +34,6 @@ func (jobHandoffs) HandoffBound(handle string, cursor int64) command.DerivedComm
 	return command.DerivedCommandHandoff{Handle: handle, WatchHandle: "watch-" + handle, OutputCursor: cursor}
 }
 
-func (jobHandoffs) ReconcileShellJoin(context.Context, tools.ToolContext, string) error { return nil }
-
 func TestObjectiveDelayedAfterJobsBackgroundCompletion(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
@@ -97,7 +95,7 @@ func TestObjectiveDelayedAfterJobsBackgroundCompletion(t *testing.T) {
 
 			// While release.gate does not exist, the `&` job is guaranteed still running:
 			// bound program MUST be visible as execution_state: "running" with omitted verdict.
-			pending, err := bindings.ListPendingProgramObjectives(t.Context(), f.Session)
+			pending, _, err := bindings.ListCheckRuns(t.Context(), f.Session)
 			testutil.FailErr(t, "list pending while gate closed", err)
 			if len(pending) != 1 || pending[0].ProgramID != outcome.ProgramID {
 				t.Fatalf("expected 1 running bound program before gate release, got %+v", pending)
@@ -126,14 +124,15 @@ func TestObjectiveDelayedAfterJobsBackgroundCompletion(t *testing.T) {
 
 			deadline := time.Now().Add(5 * time.Second)
 			for time.Now().Before(deadline) {
-				rows, err := bindings.ListVerificationSettlements(t.Context(), f.Session)
+				_, rows, err := bindings.ListCheckRuns(t.Context(), f.Session)
 				testutil.FailErr(t, "poll settlements after gate release", err)
-				if len(rows) > 0 {
+				// Until its end is recorded, the program alone tells of the run.
+				if len(rows) > 0 && rows[0].SourceRevision != "" {
 					break
 				}
 				time.Sleep(20 * time.Millisecond)
 			}
-			settlements, err := bindings.ListVerificationSettlements(t.Context(), f.Session)
+			_, settlements, err := bindings.ListCheckRuns(t.Context(), f.Session)
 			testutil.FailErr(t, "list settlements after AfterJobs", err)
 			if len(settlements) != 1 || settlements[0].ProgramID != outcome.ProgramID || settlements[0].ObjectiveID != objID || settlements[0].ExecutionState != api.VerificationExecutionStateExecuted {
 				t.Fatalf("expected AfterJobs to settle bound program to executed, got %+v", settlements)
@@ -148,7 +147,7 @@ func TestObjectiveDelayedAfterJobsBackgroundCompletion(t *testing.T) {
 			if settlements[0].ChildReceiptID != "" || settlements[0].AssertionSatisfied != nil || settlements[0].ObjectiveDecision != "" {
 				t.Fatalf("compound & launcher should not certify via matching child: %+v", settlements[0])
 			}
-			pendingAfter, err := bindings.ListPendingProgramObjectives(t.Context(), f.Session)
+			pendingAfter, _, err := bindings.ListCheckRuns(t.Context(), f.Session)
 			testutil.FailErr(t, "list pending after AfterJobs", err)
 			if len(pendingAfter) != 0 {
 				t.Fatalf("terminal program still listed as pending/running: %+v", pendingAfter)
@@ -181,13 +180,6 @@ func TestObjectiveDelayedAfterJobsBackgroundCompletion(t *testing.T) {
 			}
 			if len(finalSummary.Attempts) != 1 || finalSummary.Attempts[0].ExecutionState != "executed" {
 				t.Fatalf("expected 1 executed attempt in verification_summary, got %+v", finalSummary.Attempts)
-			}
-
-			// Re-running settlement idempotently keeps exactly 1 attempt.
-			inserted, err := bindings.RecordVerificationSettlement(t.Context(), settlements[0])
-			testutil.FailErr(t, "idempotent settlement replay", err)
-			if inserted {
-				t.Fatal("replayed authoritative settlement must be a no-op")
 			}
 		})
 	}
@@ -265,7 +257,7 @@ func TestDirectAndPipedChecksBindThroughProgramRuntime(t *testing.T) {
 			if !verified {
 				t.Fatalf("expected progress objective %s to be verified via %s, got %+v", objID, form, snap.Rows)
 			}
-			settlements, err := bindings.ListVerificationSettlements(t.Context(), f.Session)
+			_, settlements, err := bindings.ListCheckRuns(t.Context(), f.Session)
 			testutil.FailErr(t, "list settlements", err)
 			var found bool
 			for _, s := range settlements {

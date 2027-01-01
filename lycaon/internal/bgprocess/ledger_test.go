@@ -62,9 +62,9 @@ func TestProgramJobCarriesItsStagesSettledRefusals(t *testing.T) {
 		},
 		Run: func(ctx context.Context, _, _ io.Writer) (ProgramJobResult, error) {
 			handle := <-gate
-			settle := r.AttachProgramStage(ctx, "session", handle, ProgramStage{Boundary: confine.Boundary{Applied: true}, Lease: &confine.ActionLease{}})
-			settle(refusals, nil)
-			settle(confine.SandboxRefusals{Refusals: []confine.SandboxRefusal{{Operation: "signal", Count: 1}}}, nil)
+			settle := r.AttachProgramStage("session", handle, ProgramStage{Boundary: confine.Boundary{Applied: true}, Lease: &confine.ActionLease{}})
+			settle(StageEnd{Refusals: refusals})
+			settle(StageEnd{Refusals: confine.SandboxRefusals{Refusals: []confine.SandboxRefusal{{Operation: "signal", Count: 1}}}})
 			return ProgramJobResult{ExitCode: 1}, nil
 		},
 	})

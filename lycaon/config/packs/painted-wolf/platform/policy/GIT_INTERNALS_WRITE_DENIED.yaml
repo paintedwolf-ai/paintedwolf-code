@@ -30,7 +30,7 @@ x-paintedwolf-scenarios:
       path: .git/config
       class: config
       profile: implement
-      tool: edit
+      tool: write
   - id: worker_leg
     vars:
       command_git_config_reachable: true

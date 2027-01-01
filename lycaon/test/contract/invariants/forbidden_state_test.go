@@ -25,9 +25,15 @@ func TestStateBoundaries(t *testing.T) {
 		tc := argumentCase{
 			"background-goroutines-pair-with-shutdown", "internal/app/serve_loop.go",
 			"package app\nimport \"sync\"\nfunc start(wg *sync.WaitGroup) {\n $\n go func() { defer wg.Done() }()\n}\n",
-			"", "wg.Add(1)", 5, policyPackages("session", "session/turnadmission", "app/security"),
+			"", "wg.Add(1)", 5, policyPackages("session", "session/turnadmission", "app/security", "coordinator/loopwake"),
 		}
 		tc.checkKey(t, forbiddencalls.Family, tc.file)
+		probe := argumentCase{
+			"background-goroutines-pair-with-shutdown", "internal/coordinator/loopwake/probe.go",
+			"package loopwake\nfunc start(g *group) {\n ctx, finish, err := g.Begin(nil)\n if err != nil { return }\n go func() { $probe(ctx) }()\n}\n",
+			"", "defer finish(); ", 5, policyPackages("app", "session", "session/turnadmission", "app/security"),
+		}
+		probe.checkKey(t, forbiddencalls.Family, probe.file)
 	})
 	t.Run("retention-closed-set-is-declared", func(t *testing.T) {
 		t.Parallel()

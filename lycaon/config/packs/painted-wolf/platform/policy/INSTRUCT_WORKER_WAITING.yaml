@@ -15,7 +15,7 @@ what: '{% if paintedwolf.worker_run_paused %}The worker is held; its workflow ru
 cause: '{% if paintedwolf.worker_run_paused %}A paused run starts no worker.{% else %}Its prerequisite has not delivered and landed yet.{% endif %}'
 why: 'A waiting worker''s brief is its instruction, and it starts on its own when the {% if paintedwolf.worker_run_paused %}pause ends{% else %}prerequisite lands{% endif %}.'
 fix: '{{ paintedwolf.next_steps }}'
-instead: Branch on Code INSTRUCT_WORKER_WAITING; do not retry the same call
+instead: Do not retry the same call
 x-paintedwolf-scenarios:
   - id: default
     vars:

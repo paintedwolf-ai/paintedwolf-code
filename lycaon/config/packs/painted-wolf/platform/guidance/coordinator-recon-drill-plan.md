@@ -1,7 +1,7 @@
-Plan one targeted drill wave from the scout evidence. This is the final exploration wave.
+Plan one targeted drill wave from what the read workers found. This is the final exploration wave.
 
 {% if topology_output %}
-**Scout evidence:**
+**What the read workers found:**
 {{ topology_output }}
 {% endif %}
 

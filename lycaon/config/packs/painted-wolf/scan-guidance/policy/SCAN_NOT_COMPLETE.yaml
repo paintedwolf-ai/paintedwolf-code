@@ -17,7 +17,7 @@ what: 'Scan {{ paintedwolf.scan_id }} exists with status {{ paintedwolf.status }
 cause: Host SAST/SCA/secrets is still pending or running, or the scan failed before ingest.
 why: '{% if paintedwolf.database_query %}scan_findings, scan_groups, and scan_coverage require the authoritative finding set written at completion.{% else %}scan_query and scan_summary drill-down require the authoritative finding set written at completion.{% endif %}'
 fix: '{% if paintedwolf.database_query %}Try again after the scan ends.{% else %}Wait or poll only while the scan is active.{% endif %} For failed or canceled scans, resolve the failure and report the need for a new intended assessment. Do not substitute another scan when the task binds this ID.'
-instead: 'Branch on Code; {% if paintedwolf.database_query %}query findings only on complete scans{% else %}drill down only on complete scans{% endif %}'
+instead: '{% if paintedwolf.database_query %}query findings only on complete scans{% else %}drill down only on complete scans{% endif %}'
 x-paintedwolf-scenarios:
   - id: default
     vars:

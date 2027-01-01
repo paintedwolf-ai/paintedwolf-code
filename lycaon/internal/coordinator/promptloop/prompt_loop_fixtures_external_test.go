@@ -49,7 +49,7 @@ func (denyToolPolicy) ListForPrompt(context.Context, *api.Session, string) ([]to
 }
 
 func promptLoopFixtureTools() []tools.ToolMeta {
-	names := []string{"command", "edit", "read", "write", "state_start", "task", "summarize"}
+	names := []string{"command", "edit", "read", "write", "state_start", "task", "web_search"}
 	metas := make([]tools.ToolMeta, len(names))
 	for i, name := range names {
 		metas[i] = tools.ToolMeta{Name: name, ArgsSchema: map[string]any{"type": "object"}}

@@ -137,7 +137,11 @@ func (s *Store) Inspect(ctx context.Context, owner Owner, handle string) (Inspec
 		// References and compacted matches can rest on any condition.
 		refs, reg.Lifecycle.Overflow = nil, nil
 		if latest != nil {
-			if reason, _ := may(latest.SourceKind).withheld(); reason != "" {
+			reason, err := may(latest.SourceKind).withheld()
+			if err != nil {
+				return InspectView{}, err
+			}
+			if reason != "" {
 				redacted := redactRecordedMatch(*latest, reg.WatchID, reason)
 				latest = &redacted
 			}

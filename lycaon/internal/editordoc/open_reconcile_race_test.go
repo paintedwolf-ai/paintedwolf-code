@@ -154,6 +154,32 @@ func TestOpenAbsentReloadsDocumentUnderLockAcrossConcurrentReconcile(t *testing.
 	}
 }
 
+// A document opened while a save recreates its deleted file has that file.
+func TestOpenDuringTheSaveOfADeletedFileFindsTheFile(t *testing.T) {
+	f := newExternalFixture(t, map[string]string{"a.txt": "one\n"})
+	opened := f.open(t, "a.txt")
+	testutil.FailErr(t, "delete the file", os.Remove(filepath.Join(f.root, "a.txt")))
+	testutil.FailErr(t, "observe the file", f.service.ObserveExternal(t.Context(), f.project, nil))
+	absent, err := f.store.Get(t.Context(), opened.ID)
+	testutil.FailErr(t, "read the document", err)
+	other := make(chan error, 1)
+	f.service.beforePublish = func(context.Context, *Document, *Mutation) {
+		go func() {
+			_, err := f.service.Open(t.Context(), f.project, "a.txt", f.rootID, "", "other window", nil)
+			other <- err
+		}()
+		waitForDocumentLockWaiter(t, &f.service.docLocks, documentLockKey(opened.ID), 2)
+	}
+	_, err = f.service.Save(t.Context(), f.project, opened.ID, "window", uuid.NewString(), "", 0, absent.Revision)
+	testutil.FailErr(t, "save", err)
+	testutil.FailErr(t, "open meanwhile", <-other)
+	stored, err := f.store.Get(t.Context(), opened.ID)
+	testutil.FailErr(t, "read the document again", err)
+	if stored.Absent {
+		t.Fatal("the document counts as deleted while its file is there")
+	}
+}
+
 // Reopening a name must recheck the row after taking its document lock. A
 // concurrent eviction or rename can invalidate the result of GetByIdentity.
 func TestOpenDiscardsDocumentIdentityChangedWhileWaiting(t *testing.T) {

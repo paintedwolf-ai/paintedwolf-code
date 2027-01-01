@@ -2,6 +2,7 @@ package coordgrounding
 
 import (
 	"context"
+	"log/slog"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/events"
@@ -259,7 +260,9 @@ func (g *AmbientGroundingCoordinator) checkCloseoutEscalation(ctx context.Contex
 		return nil
 	}
 	if blockMode && g.Sessions != nil {
-		_, _ = g.Sessions.Runner.Closeouts.RecordGroundingFriction(ctx, sessionID)
+		if _, err := g.Sessions.Runner.Closeouts.RecordGroundingFriction(ctx, sessionID); err != nil {
+			slog.WarnContext(ctx, "ungrounded claim not counted against the turn", "session_id", sessionID, "error", err)
+		}
 	}
 	if !wasTripped {
 		verdict := grounding.GroundingVerdict{

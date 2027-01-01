@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -67,6 +68,9 @@ type PreparedStart struct {
 	Copied bool
 
 	opID string
+	// taken is the worker that already has the requested name. The transaction
+	// decides, because a repeated call finds the worker it started itself.
+	taken *workerstate.View
 }
 
 // actor is the coordinator that starts the worker.
@@ -158,6 +162,9 @@ func (s *WorkerStarts) Prepare(ctx context.Context, req StartRequest) (PreparedS
 		return PreparedStart{}, err
 	}
 	if err := s.checkWorkspace(identity.AgentType, home); err != nil {
+		return PreparedStart{}, err
+	}
+	if err := checkTaskBaseFolders(ctx, s.deps, tctx, scope); err != nil {
 		return PreparedStart{}, err
 	}
 	call := strings.TrimSpace(tctx.Identity.ToolCallID)
@@ -257,6 +264,20 @@ func (s *WorkerStarts) completeTask(ctx context.Context, tctx tools.ToolContext,
 	return runstate.RefuseToolCall(toolcontract.ToolTask, s.deps.Queue.PrepareEnqueue(ctx, "", task))
 }
 
+// nameTaken refuses a start under the name of an existing worker and states
+// what that worker can do now, so the call that gives it the work needs no
+// reading first. Without a view, the worker took the name meanwhile.
+func nameTaken(name string, taken *workerstate.View) *toolrejection.ToolReject {
+	var view workerstate.View
+	if taken != nil {
+		view = *taken
+	}
+	return &toolrejection.ToolReject{Code: policycode.TaskWorkerNameTaken, Data: map[string]any{
+		"tool": toolcontract.ToolTask, "worker": name, "state": string(view.State),
+		"worker_takes_instructions": view.Admits(workerstate.OpInstruct),
+	}}
+}
+
 // completeWorker settles which worker the job runs on. Without a name the
 // records derive one from the agent.
 func (s *WorkerStarts) completeWorker(ctx context.Context, req StartRequest, name string, brief api.WorkerTaskCharter, planned *workerrecords.Worker, p *PreparedStart) error {
@@ -267,6 +288,15 @@ func (s *WorkerStarts) completeWorker(ctx context.Context, req StartRequest, nam
 		}
 		return nil
 	}
+	if name != "" {
+		view, err := s.deps.Reviews.WorkerView(ctx, p.actor(), name)
+		switch {
+		case err == nil:
+			p.taken = &view
+		case !errors.Is(err, workerrecords.ErrWorkerNotFound):
+			return fmt.Errorf("read the worker that has the requested name: %w", err)
+		}
+	}
 	task := p.Task
 	p.New = workerrecords.WorkerSpec{
 		WorkerID: req.workerID, ResultsAhead: req.resultsAhead,
@@ -276,6 +306,11 @@ func (s *WorkerStarts) completeWorker(ctx context.Context, req StartRequest, nam
 	if task.EffectiveScope().IsWrite() {
 		p.New.ScopeMode = workerrecords.ScopeWrite
 	}
+	base, err := resolveTaskBaseResultID(ctx, s.deps, task)
+	if err != nil {
+		return err
+	}
+	p.New.BaseResultID = base
 	if root := strings.TrimSpace(task.PrimaryRootPath()); root != "" && s.deps.HeadSHA != nil {
 		// A folder without Git, or without a commit yet, has no base.
 		sha, err := s.deps.HeadSHA.HeadSHA(ctx, root)
@@ -361,7 +396,7 @@ func (s *WorkerStarts) StartTx(ctx context.Context, tx *sql.Tx, p PreparedStart)
 	}
 	start, err := records.StartWorkerRound(ctx, req)
 	if errors.Is(err, workerrecords.ErrNameTaken) {
-		return StartedRound{}, &toolrejection.ToolReject{Code: policycode.TaskWorkerNameTaken, Data: map[string]any{"tool": "task", "worker": p.New.Name}}
+		return StartedRound{}, nameTaken(p.New.Name, p.taken)
 	}
 	if err != nil {
 		var active *ReviewAssignmentActiveError

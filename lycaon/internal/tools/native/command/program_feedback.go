@@ -112,7 +112,7 @@ func (r *ProgramRuntime) feedback(ctx context.Context, run *programRun, dispatch
 			}
 			rejection = normalizeOrchestrateProgramReject(run.tc, rejection)
 			rejection = enrichProgramReject(rejection, evaluationRefusal.Command, span)
-			rejection = annotateOtherResolvingReferences(rejection, run.source, span, run.commands)
+			rejection = annotateOtherResolvingReferences(rejection, run.source, span, run.commands, dispatcher.natives)
 			rejection = annotateLiveSecretVariables(ctx, rejection, run)
 			if rejection.Code == policycode.CommandLimitExceeded && dispatcher.claimStopLine() {
 				writeLimitRefusal(stderr, run.tool, "", rejection)
@@ -136,7 +136,7 @@ func (r *ProgramRuntime) feedback(ctx context.Context, run *programRun, dispatch
 
 	reject, cause := normalizeOrchestrateProgramCause(run.tc, rejection.cause)
 	reject = annotateAskModeReject(ctx, run, reject)
-	reject = annotateOtherResolvingReferences(reject, run.source, rejection.operation.Invocation().Span, run.commands)
+	reject = annotateOtherResolvingReferences(reject, run.source, rejection.operation.Invocation().Span, run.commands, dispatcher.natives)
 	reject = annotateLiveSecretVariables(ctx, reject, run)
 	reject = annotateUnstarted(reject, unstarted)
 	cause = toolrejection.Restate(cause, reject)
@@ -276,7 +276,7 @@ func annotateLiveSecretVariables(ctx context.Context, reject *toolrejection.Tool
 // annotateOtherResolvingReferences marks secret_other_references_resolve when
 // another command in the same program outside the refused span places a secret
 // reference in a statically proven bound sink.
-func annotateOtherResolvingReferences(reject *toolrejection.ToolReject, source string, refusedSpan toolcontract.SourceSpan, catalog map[string]toolcontract.CommandSpecification) *toolrejection.ToolReject {
+func annotateOtherResolvingReferences(reject *toolrejection.ToolReject, source string, refusedSpan toolcontract.SourceSpan, catalog map[string]toolcontract.CommandSpecification, natives map[string]NativeOperation) *toolrejection.ToolReject {
 	if reject == nil || reject.Code != policycode.SecretReferenceOutsideSink || strings.TrimSpace(source) == "" {
 		return reject
 	}
@@ -301,7 +301,7 @@ func annotateOtherResolvingReferences(reject *toolrejection.ToolReject, source s
 		if refusedSpan.EndByte > refusedSpan.StartByte && start < refusedSpan.EndByte && end > refusedSpan.StartByte {
 			return true
 		}
-		if callHasResolvingSecretReference(call, source, catalog) {
+		if callHasResolvingSecretReference(call, source, catalog, natives) {
 			found = true
 			return false
 		}
@@ -340,7 +340,7 @@ func staticFeedbackWord(word *syntax.Word) (string, bool) {
 	return b.String(), true
 }
 
-func callHasResolvingSecretReference(call *syntax.CallExpr, source string, catalog map[string]toolcontract.CommandSpecification) bool {
+func callHasResolvingSecretReference(call *syntax.CallExpr, source string, catalog map[string]toolcontract.CommandSpecification, natives map[string]NativeOperation) bool {
 	if len(call.Args) == 0 {
 		return false
 	}
@@ -372,6 +372,9 @@ func callHasResolvingSecretReference(call *syntax.CallExpr, source string, catal
 	if err != nil {
 		return false
 	}
+	if writes := natives[cmd].WritesReference; writes != nil && writes(bound, fields) {
+		return true
+	}
 	sinkOptions := map[string]bool{}
 	for _, form := range spec.Forms {
 		if toolcontract.CommandValueRole(form.ValueRole).SecretSink {
@@ -379,14 +382,6 @@ func callHasResolvingSecretReference(call *syntax.CallExpr, source string, catal
 				sinkOptions[sp] = true
 			}
 		}
-	}
-	switch cmd {
-	case "edit":
-		sinkOptions["--new-string"] = true
-	case "replace-lines", "write":
-		sinkOptions["--content"] = true
-	case "jq-edit":
-		sinkOptions["--arg"] = true
 	}
 	for key := range sinkOptions {
 		for _, opt := range bound.Options(key) {

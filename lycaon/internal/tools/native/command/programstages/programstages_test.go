@@ -13,9 +13,8 @@ import (
 
 // stageLease reports refusals the test records, as a kernel feed would.
 type stageLease struct {
-	mu        sync.Mutex
-	refusals  []confine.SandboxRefusal
-	listeners []func()
+	mu       sync.Mutex
+	refusals []confine.SandboxRefusal
 }
 
 func (l *stageLease) Refusals() confine.SandboxRefusals {
@@ -27,22 +26,22 @@ func (l *stageLease) Refusals() confine.SandboxRefusals {
 func (l *stageLease) ObservedHosts() []confine.EgressHost { return nil }
 func (l *stageLease) HostsOmitted() int                   { return 0 }
 
-func (l *stageLease) OnRefusal(fn func()) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.listeners = append(l.listeners, fn)
-}
-
 func (l *stageLease) LineageID() string { return "" }
 
 func (l *stageLease) refuse(target string) {
 	l.mu.Lock()
+	defer l.mu.Unlock()
 	l.refusals = append(l.refusals, confine.SandboxRefusal{Operation: "network-bind", Target: target, Count: 1, Recovery: confine.RecoverHostExecution})
-	listeners := append([]func(){}, l.listeners...)
-	l.mu.Unlock()
-	for _, listen := range listeners {
-		listen()
-	}
+}
+
+// failed is how a refused stage of program ends when it fails.
+func failed(program, operation string) bgprocess.StageEnd {
+	refusals := confine.SandboxRefusals{Witness: confine.WitnessKernel, Refusals: []confine.SandboxRefusal{
+		{Operation: operation, Target: "com.example.agent", Process: program, Count: 1, Recovery: confine.RecoverHostExecution},
+	}}
+	return bgprocess.StageEnd{Refusals: refusals, Programs: confine.ProgramRefusals{Failed: confine.RefusedPrograms{
+		{Program: program, Commands: []string{program + " --run"}, Refusals: refusals},
+	}}}
 }
 
 func confinedStage(lease bgprocess.StageLease) bgprocess.ProgramStage {
@@ -65,10 +64,8 @@ func continueAsJob(t *testing.T, registry *bgprocess.Registry, tracker *Tracker)
 				return bgprocess.ProgramJobResult{}, nil
 			},
 		})
-	}, func(handle string) func(bgprocess.ProgramStage) Settler {
-		return func(stage bgprocess.ProgramStage) Settler {
-			return registry.AttachProgramStage(context.WithoutCancel(t.Context()), "session", handle, stage)
-		}
+	}, func(handle string) *Job {
+		return JobOf(context.WithoutCancel(t.Context()), registry, "session", handle)
 	})
 	testutil.FailErr(t, "continue program as a job", err)
 	return handle
@@ -101,7 +98,7 @@ func TestContinuedProgramCarriesItsForegroundStages(t *testing.T) {
 	settled := &stageLease{}
 	settleFirst := Attach(ctx, confinedStage(settled))
 	settled.refuse("/Users/person/.lima/colima/lima.sock")
-	settleFirst(settled.Refusals(), []confine.EgressHost{{Host: "github.com", Port: 443}})
+	settleFirst(bgprocess.StageEnd{Refusals: settled.Refusals(), Network: []confine.EgressHost{{Host: "github.com", Port: 443}}})
 
 	running := &stageLease{}
 	settleRunning := Attach(ctx, confinedStage(running))
@@ -109,9 +106,6 @@ func TestContinuedProgramCarriesItsForegroundStages(t *testing.T) {
 
 	handle := continueAsJob(t, registry, tracker)
 
-	if unshown := registry.Output.UnshownRefusals("session", handle); unshown != 0 {
-		t.Fatalf("running refusal delivered on promotion counted as unshown: %d", unshown)
-	}
 	snapshot, err := registry.Output.ReadRawOutput("session", handle, 0)
 	testutil.FailErr(t, "read job output", err)
 	if !snapshot.Confinement.Boundary.Applied {
@@ -124,8 +118,8 @@ func TestContinuedProgramCarriesItsForegroundStages(t *testing.T) {
 		t.Fatalf("job network = %+v, want the settled stage's", got)
 	}
 
-	settleRunning(running.Refusals(), nil)
-	settleRunning(confine.SandboxRefusals{}, nil)
+	settleRunning(bgprocess.StageEnd{Refusals: running.Refusals()})
+	settleRunning(bgprocess.StageEnd{})
 	snapshot, err = registry.Output.ReadRawOutput("session", handle, 0)
 	testutil.FailErr(t, "read job output after settle", err)
 	if got := snapshot.Confinement.Refusals().Refusals; len(got) != 2 {
@@ -133,119 +127,75 @@ func TestContinuedProgramCarriesItsForegroundStages(t *testing.T) {
 	}
 }
 
-func TestStagesAfterContinuationAttachToTheJob(t *testing.T) {
+func TestAJobHearsOfAFailureWhenItsProgramGoesOn(t *testing.T) {
 	hooks, notices := refusalNotices()
 	registry := bgprocess.NewRegistry(bgprocess.DefaultConfig(), hooks)
 	tracker := &Tracker{}
 	ctx := WithTracker(t.Context(), tracker)
+	Attach(ctx, confinedStage(&stageLease{}))(failed("probe", "mach-lookup"))
+	running := Attach(ctx, confinedStage(&stageLease{}))
 	handle := continueAsJob(t, registry, tracker)
 
-	later := &stageLease{}
-	Attach(ctx, confinedStage(later))
-	later.refuse("/dev/bpf0")
-	if notice := nextNotice(t, notices); notice.Handle != handle || registry.Output.UnshownRefusals("session", handle) != 1 {
-		t.Fatalf("later stage notice = %+v, unshown=%d", notice, registry.Output.UnshownRefusals("session", handle))
+	untold := func(want int) {
+		t.Helper()
+		if _, _, got, ok := registry.RefusalObservation("session", handle); !ok || got != want {
+			t.Fatalf("untold failures = %d (%t), want %d", got, ok, want)
+		}
 	}
-}
+	tracker.WentOn()
+	untold(0) // the result that names the job told of it
 
-func TestSettledStagesBeforeContinuationAreNotNoticedAgain(t *testing.T) {
-	hooks, _ := refusalNotices()
-	registry := bgprocess.NewRegistry(bgprocess.DefaultConfig(), hooks)
-	tracker := &Tracker{}
-	ctx := WithTracker(t.Context(), tracker)
-	lease := &stageLease{}
-	settle := Attach(ctx, confinedStage(lease))
-	lease.refuse("/Users/person/.lima/colima/ha.sock")
-	settle(lease.Refusals(), nil)
-
-	handle := continueAsJob(t, registry, tracker)
-	if unshown := registry.Output.UnshownRefusals("session", handle); unshown != 0 {
-		t.Fatalf("refusals the promoting result showed are unshown: %d", unshown)
-	}
-}
-
-func heldRefusalSignal(t *testing.T, tracker *Tracker) chan struct{} {
-	t.Helper()
-	signal := make(chan struct{}, 4)
-	tracker.OnHeldRefusal(func() { signal <- struct{}{} })
-	return signal
-}
-
-func awaitSignal(t *testing.T, signal chan struct{}) {
-	t.Helper()
-	select {
-	case <-signal:
-	case <-t.Context().Done():
-		t.Fatal("held refusal did not signal")
-	}
-}
-
-func TestHeldStageRefusalSignalsOnceForAParkedProgram(t *testing.T) {
-	tracker := &Tracker{}
-	ctx := WithTracker(t.Context(), tracker)
-	lease := &stageLease{}
-	Attach(ctx, confinedStage(lease))
-	signal := heldRefusalSignal(t, tracker)
-
-	lease.refuse("/Users/person/.lima/colima/ha.sock")
-	awaitSignal(t, signal)
-	lease.refuse("/Users/person/.lima/colima/ssh.sock")
-	later := &stageLease{}
-	Attach(ctx, confinedStage(later))
-	later.refuse("/dev/bpf0")
-	if len(signal) != 0 {
-		t.Fatalf("held refusals signalled %d more times", len(signal))
-	}
-}
-
-func TestHeldStageRefusedBeforeTheParkSignals(t *testing.T) {
-	tracker := &Tracker{}
-	ctx := WithTracker(t.Context(), tracker)
-	lease := &stageLease{}
-	Attach(ctx, confinedStage(lease))
-	lease.refuse("/Users/person/.lima/colima/ha.sock")
-	awaitSignal(t, heldRefusalSignal(t, tracker))
-}
-
-func TestStageHeldAfterTheParkSignalsWhenRefused(t *testing.T) {
-	tracker := &Tracker{}
-	ctx := WithTracker(t.Context(), tracker)
-	signal := heldRefusalSignal(t, tracker)
-	lease := &stageLease{}
-	lease.refuse("/Users/person/.lima/colima/ha.sock")
-	Attach(ctx, confinedStage(lease))
-	awaitSignal(t, signal)
-}
-
-func TestHeldRefusalsAfterContinuationBelongToTheJob(t *testing.T) {
-	hooks, notices := refusalNotices()
-	registry := bgprocess.NewRegistry(bgprocess.DefaultConfig(), hooks)
-	tracker := &Tracker{}
-	ctx := WithTracker(t.Context(), tracker)
-	lease := &stageLease{}
-	Attach(ctx, confinedStage(lease))
-	continueAsJob(t, registry, tracker)
-	signal := heldRefusalSignal(t, tracker)
-
-	lease.refuse("/Users/person/.lima/colima/ha.sock")
+	running(failed("signer", "mach-lookup"))
+	untold(0)
+	Attach(ctx, confinedStage(&stageLease{}))
 	nextNotice(t, notices)
-	if len(signal) != 0 {
-		t.Fatal("a refusal on a job's stage signalled the park")
-	}
+	untold(1)
 }
 
-func TestFloorRefusalOnAHeldStageSignals(t *testing.T) {
-	tracker := &Tracker{}
-	ctx := WithTracker(t.Context(), tracker)
-	signal := heldRefusalSignal(t, tracker)
-	lease := &stageLease{}
-	Attach(ctx, confinedStage(lease))
-	lease.mu.Lock()
-	lease.refusals = append(lease.refusals, confine.SandboxRefusal{Operation: "file-read-data", Target: "/proc/kcore", Count: 1, Recovery: confine.RecoverNone})
-	listeners := append([]func(){}, lease.listeners...)
-	lease.mu.Unlock()
-	for _, listen := range listeners {
-		listen()
+// A parked program is ended for its agent only by a refused stage that failed,
+// and only once the program goes on after it.
+func TestAParkedProgramSignalsWhenItGoesOnAfterAFailure(t *testing.T) {
+	refused := &stageLease{}
+	refused.refuse("/dev/bpf0")
+	succeeded := bgprocess.StageEnd{Refusals: refused.Refusals()}
+	stage := func(end bgprocess.StageEnd) func(context.Context, *Tracker) {
+		return func(ctx context.Context, _ *Tracker) { Attach(ctx, confinedStage(&stageLease{}))(end) }
 	}
-	awaitSignal(t, signal)
+	wait := func(_ context.Context, tracker *Tracker) { tracker.WentOn() }
+	for _, tc := range []struct {
+		name    string
+		steps   []func(context.Context, *Tracker)
+		signals int
+	}{
+		{"a refusal while it runs", []func(context.Context, *Tracker){func(ctx context.Context, _ *Tracker) { Attach(ctx, confinedStage(refused)) }, wait}, 0},
+		{"a refused stage that succeeds", []func(context.Context, *Tracker){stage(succeeded), wait, stage(succeeded)}, 0},
+		{"a failure at the end", []func(context.Context, *Tracker){stage(failed("probe", "mach-lookup"))}, 0},
+		{"a failure before a wait", []func(context.Context, *Tracker){stage(failed("probe", "mach-lookup")), wait}, 1},
+		{"a failure before another stage", []func(context.Context, *Tracker){stage(failed("probe", "mach-lookup")), stage(succeeded)}, 1},
+		{"a loop of the same failure", []func(context.Context, *Tracker){stage(failed("probe", "mach-lookup")), wait, stage(failed("probe", "mach-lookup")), wait}, 1},
+	} {
+		for _, parkedAt := range []int{0, len(tc.steps)} {
+			tracker := &Tracker{}
+			ctx := WithTracker(t.Context(), tracker)
+			signal := make(chan struct{}, 4)
+			for i := range len(tc.steps) + 1 {
+				if i == parkedAt {
+					tracker.OnWentOn(func() { signal <- struct{}{} })
+				}
+				if i < len(tc.steps) {
+					tc.steps[i](ctx, tracker)
+				}
+			}
+			for range tc.signals {
+				select {
+				case <-signal:
+				case <-t.Context().Done():
+					t.Fatalf("%s, parked at step %d: no signal", tc.name, parkedAt)
+				}
+			}
+			if len(signal) != 0 {
+				t.Errorf("%s, parked at step %d: signaled too often", tc.name, parkedAt)
+			}
+		}
+	}
 }

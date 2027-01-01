@@ -2,7 +2,7 @@ import { sizeActivity } from "./activity/geometry.ts";
 import type { WatchRun, WatchRunListResponse } from "../src/api/types.ts";
 import { expect, type Locator, type Page } from "@playwright/test";
 import {
-  apiConfig, apiJson, bootstrapActiveProject, bootstrapChatSession, e2eTempDir, e2eUniqueLabel,
+  apiJson, apiRemoveProjectFolder, bootstrapActiveProject, bootstrapChatSession, e2eTempDir, e2eUniqueLabel,
   liveChatStage, settledChatSessionId, waitForSessionReady, webE2e,
 } from "./helpers.ts";
 import {
@@ -61,11 +61,7 @@ webE2e.describe("Activity standing watches", () => {
     const project = await bootstrapActiveProject(page, request, e2eTempDir(request, "timer"), e2eUniqueLabel("Timers"));
     const chat = await settledChatSessionId(page);
     await waitForSessionReady(request, chat);
-    const { apiUrl, token } = apiConfig();
-    const detached = await request.delete(`${apiUrl}/v1/projects/${project.id}/roots/${project.roots[0]!.id}`, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    expect(detached.ok(), await detached.text()).toBeTruthy();
+    await apiRemoveProjectFolder(request, project.id, project.roots[0]!.id);
     try {
       await page.getByTestId("project-running-entry").press("Enter");
       const stage = page.getByTestId("project-running-view");

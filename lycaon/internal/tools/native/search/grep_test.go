@@ -286,6 +286,9 @@ func TestNoMatchIsCompleteAndPublishes(t *testing.T) {
 
 func TestSearchRefusals(t *testing.T) {
 	h := newHarness(t, grepTree)
+	outside := t.TempDir()
+	seed(t, outside, map[string]string{"secret.txt": "alpha\n"})
+	symlink(t, outside, filepath.Join(h.root, "escape"))
 	for _, c := range []struct {
 		name string
 		argv []string
@@ -298,6 +301,11 @@ func TestSearchRefusals(t *testing.T) {
 		{"pattern budget", []string{"grep", string(make([]byte, 600)), "input"}, "GREP_MATCH_BUDGET"},
 		{"BSD decompression", []string{"grep", "-J", "a", "input"}, "COMMAND_OPTION_UNSUPPORTED"},
 		{"outside the roots", []string{"grep", "a", "/etc/hosts"}, ""},
+		{"grep of an outside folder", []string{"grep", "-r", "alpha", outside}, ""},
+		{"rg of an outside folder", []string{"rg", "alpha", outside}, ""},
+		{"find in an outside folder", []string{"find", outside, "-name", "secret.txt"}, ""},
+		{"grep through a link that leaves the roots", []string{"grep", "alpha", "escape/secret.txt"}, ""},
+		{"rg through a link that leaves the roots", []string{"rg", "alpha", "escape/secret.txt"}, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := h.exec("", c.argv...)

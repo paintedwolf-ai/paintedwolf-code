@@ -123,8 +123,8 @@ func (r *secretSinkRun) outcomes(t *testing.T) []programOutcome {
 	return outcomes
 }
 
-// A host-generated chat value reaches a local file without a card, through both
-// the edit and replace-lines sinks, and never reaches the transcript.
+// A host-generated chat value reaches a local file without a card, through a
+// matched line and a numbered line, and never reaches the transcript.
 func TestCommandFileSinksResolveAChatGeneratedReference(t *testing.T) {
 	run, sess := newSecretSinkRun(t)
 	reference := run.generatedReference(t, sess, secretcap.ScopeChat)
@@ -132,9 +132,9 @@ func TestCommandFileSinksResolveAChatGeneratedReference(t *testing.T) {
 	lines := run.seed(t, "lines.env", "first\nkeep\n")
 	run.h.SeedDeliveredEditorReads(t, run.session, "edit.env", "lines.env")
 	run.script.Steps = []wiring.CitableStep{
-		{Command: "edit --path edit.env --old-string TOKEN=old --new-string 'TOKEN=" + reference + "'"},
-		{Command: "replace-lines --path lines.env --start 1 --end 1 --content 'TOKEN=" + reference + "'"},
-		{Command: "edit --path edit.env --old-string 'TOKEN=" + reference + "' --new-string TOKEN=rotated"},
+		{Command: "sed -i 's/^TOKEN=old$/TOKEN=" + reference + "/' edit.env"},
+		{Command: "sed -i '1s/.*/TOKEN=" + reference + "/' lines.env"},
+		{Command: "sed -i 's/^TOKEN=" + reference + "$/TOKEN=rotated/' edit.env"},
 	}
 	_, err := run.h.Sessions.Manager.Submissions.Prompt(t.Context(), run.session, "write the token")
 	testutil.FailErr(t, "prompt", err)
@@ -145,11 +145,11 @@ func TestCommandFileSinksResolveAChatGeneratedReference(t *testing.T) {
 		}
 	}
 	if got := run.file(t, lines); got != "TOKEN="+sinkSentinel+"\nkeep\n" {
-		t.Fatalf("replace-lines left %d bytes, want the resolved line", len(got))
+		t.Fatalf("the numbered line left %d bytes, want the resolved line", len(got))
 	}
-	// The old-string sink resolved too: the third call matched the written value.
+	// The third call matched the written value.
 	if got := run.file(t, edited); got != "TOKEN=rotated\nkeep\n" {
-		t.Fatalf("edit left %d bytes, want the rotated line", len(got))
+		t.Fatalf("the matched line left %d bytes, want the rotated line", len(got))
 	}
 }
 
@@ -160,7 +160,7 @@ func TestCommandFileSinkKeepsAHeldValueWithoutPresence(t *testing.T) {
 	reference := run.suppliedReference(t, sess)
 	target := run.seed(t, "config.env", "TOKEN=old\n")
 	run.h.SeedDeliveredEditorReads(t, run.session, "config.env")
-	run.script.Steps = []wiring.CitableStep{{Command: "edit --path config.env --old-string TOKEN=old --new-string 'TOKEN=" + reference + "'"}}
+	run.script.Steps = []wiring.CitableStep{{Command: "sed -i 's/^TOKEN=old$/TOKEN=" + reference + "/' config.env"}}
 	_, err := run.h.Sessions.Manager.Submissions.Prompt(t.Context(), run.session, "write the token")
 	testutil.FailErr(t, "prompt", err)
 	outcomes := run.outcomes(t)
@@ -178,7 +178,7 @@ func TestCommandFileSinkKeepsAHeldValueWithoutPresence(t *testing.T) {
 func TestCommandFileSinkAsksBeforeWritingATrackedSecret(t *testing.T) {
 	const before, after = "TOKEN=old\n", "TOKEN=" + sinkSentinel + "\n"
 	forms := []struct{ name, command, file, before, after string }{
-		{"edit", "edit --path config.env --old-string TOKEN=old --new-string 'TOKEN=REFERENCE'", "config.env", before, after},
+		{"sed", "sed -i 's/^TOKEN=old$/TOKEN=REFERENCE/' config.env", "config.env", before, after},
 		{"here_document", "cat > config.env <<'EOF'\nTOKEN=REFERENCE\nEOF", "config.env", before, after},
 		{"echo", "echo 'TOKEN=REFERENCE' > config.env", "config.env", before, after},
 		{"comparison", `for g in guess; do yq -i --arg v 'REFERENCE' --arg g "$g" '.same = ($g == $v)' config.yaml; done`, "config.yaml", "same: 1\n", "same: false\n"},
@@ -262,7 +262,7 @@ func TestCommandSecretReferenceOutsideDeclaredSinksIsRefused(t *testing.T) {
 		"printf 'TOKEN=" + reference + "\\n' | tee piped.env",
 		"cat <<'EOF' | tee heredoc.env\nTOKEN=" + reference + "\nEOF",
 		"sed s/x/y/ > herestring.env <<< 'TOKEN=" + reference + "'",
-		"edit --path '" + reference + "' --old-string keep --new-string changed",
+		"sed -i s/keep/changed/ '" + reference + "'",
 	}
 	for _, command := range commands {
 		run.script.Steps = append(run.script.Steps, wiring.CitableStep{Command: command})
@@ -296,7 +296,7 @@ func TestCommandSecretResolutionStaysWithItsOperation(t *testing.T) {
 	first := run.seed(t, "first.env", "TOKEN=old\n")
 	second := run.seed(t, "second.env", "TOKEN=old\n")
 	run.h.SeedDeliveredEditorReads(t, run.session, "first.env", "second.env")
-	run.script.Steps = []wiring.CitableStep{{Command: "edit --path first.env --old-string TOKEN=old --new-string 'TOKEN=" + reference + "' && edit --path second.env --old-string TOKEN=old --new-string TOKEN=plain"}}
+	run.script.Steps = []wiring.CitableStep{{Command: "sed -i 's/^TOKEN=old$/TOKEN=" + reference + "/' first.env && sed -i 's/^TOKEN=old$/TOKEN=plain/' second.env"}}
 	_, err := run.h.Sessions.Manager.Submissions.Prompt(t.Context(), run.session, "write both")
 	testutil.FailErr(t, "prompt", err)
 	run.outcomes(t)
@@ -308,9 +308,9 @@ func TestCommandSecretResolutionStaysWithItsOperation(t *testing.T) {
 	}
 }
 
-// A value line-oriented sinks must refuse reaches a document through jq-edit, which
+// A value line-oriented sinks must refuse reaches a document through yq, which
 // encodes it for the document's format.
-func TestCommandJqEditArgCarriesAValueLineSinksRefuse(t *testing.T) {
+func TestCommandYqArgCarriesAValueLineSinksRefuse(t *testing.T) {
 	const multiline = sinkSentinel + "\nsecond line"
 	run, sess := newSecretSinkRun(t)
 	put, err := run.h.Server.Admin.Capabilities.CheckpointActions.ManagedSecrets.Put(t.Context(), secretcap.PutRequest{
@@ -324,16 +324,16 @@ func TestCommandJqEditArgCarriesAValueLineSinksRefuse(t *testing.T) {
 	document := run.seed(t, "settings.json", "{\"name\":\"svc\"}\n")
 	run.h.SeedDeliveredEditorReads(t, run.session, "settings.json")
 	run.script.Steps = []wiring.CitableStep{
-		{Command: "edit --path lines.env --old-string TOKEN=old --new-string 'TOKEN=" + reference + "'"},
-		{Command: "jq-edit --path settings.json --query '.token = $token' --arg token '" + reference + "'"},
-		{Command: "jq-edit --path settings.json --query '.name = $name' --arg name renamed"},
-		{Command: "jq-edit --path '" + reference + "' --query . --arg token value"},
-		{Command: "jq-edit --path settings.json --query '.x = \"" + reference + "\"'"},
+		{Command: "sed -i 's/^TOKEN=old$/TOKEN=" + reference + "/' lines.env"},
+		{Command: "yq -i --arg token '" + reference + "' '.token = $token' settings.json"},
+		{Command: "yq -i --arg name renamed '.name = $name' settings.json"},
+		{Command: "yq -i --arg token value . '" + reference + "'"},
+		{Command: "yq -i '.x = \"" + reference + "\"' settings.json"},
 	}
 	_, err = run.h.Sessions.Manager.Submissions.Prompt(t.Context(), run.session, "write the token")
 	testutil.FailErr(t, "prompt", err)
 	outcomes := run.outcomes(t)
-	want := []string{"SECRET_REFERENCE_VALUE_UNSAFE", "", "", "SECRET_REFERENCE_OUTSIDE_SINK", "SECRET_REFERENCE_OUTSIDE_SINK"}
+	want := []string{"SECRET_REFERENCE_VALUE_UNSAFE", "", "", "SECRET_REFERENCE_OUTSIDE_SINK", ""}
 	if len(outcomes) != len(want) {
 		t.Fatalf("outcomes = %+v", outcomes)
 	}
@@ -347,8 +347,8 @@ func TestCommandJqEditArgCarriesAValueLineSinksRefuse(t *testing.T) {
 	}
 	var written map[string]string
 	testutil.FailErr(t, "decode document", json.Unmarshal([]byte(run.file(t, document)), &written))
-	if written["token"] != multiline || written["name"] != "renamed" || len(written) != 2 {
-		t.Fatalf("document has %d keys; token match %t", len(written), written["token"] == multiline)
+	if written["token"] != multiline || written["x"] != multiline || written["name"] != "renamed" || len(written) != 3 {
+		t.Fatalf("document has %d keys; token match %t, x match %t", len(written), written["token"] == multiline, written["x"] == multiline)
 	}
 }
 

@@ -25,7 +25,7 @@ type TerminationReason string
 
 const (
 	TerminationExited          TerminationReason = confine.TerminationExited
-	TerminationTimedOut        TerminationReason = "timed_out"
+	TerminationTimedOut        TerminationReason = confine.TerminationTimedOut
 	TerminationStopped         TerminationReason = "stopped"
 	TerminationStoppedByAgent  TerminationReason = "stopped_by_agent"
 	TerminationStoppedByUser   TerminationReason = "stopped_by_user"
@@ -136,7 +136,8 @@ type Hooks struct {
 	Publish        StreamPublisher
 	PublishProject ProjectBackgroundPublisher
 	Complete       CompletionPublisher
-	// Refused hears refusals the kernel made to a running visible job.
+	// Refused hears of a visible job that went on after a refused program of it
+	// had failed.
 	Refused RefusalPublisher
 	// Runs keeps the durable record of each command job. Terminals have none.
 	Runs processruns.Recorder
@@ -187,7 +188,6 @@ type JobSnapshot struct {
 type RootProcess struct {
 	Handle    string
 	SessionID string
-	Cwd       string
 }
 
 // StartConflict describes the live jobs that prevented a new command from starting.

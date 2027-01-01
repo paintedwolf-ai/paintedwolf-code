@@ -78,6 +78,7 @@ func (r *ProgramRuntime) startProgramJob(ctx context.Context, e *programEvaluati
 			Running:                true,
 			Refusals:               observed,
 			GitTransports:          history.GitTransports,
+			Programs:               &history.Programs,
 		})
 		cwdDisplay := e.paths.Cwd().DisplayPath
 		if abs := e.paths.Cwd().Abs; abs != "" {
@@ -85,7 +86,7 @@ func (r *ProgramRuntime) startProgramJob(ctx context.Context, e *programEvaluati
 		}
 		return registry.StartProgram(ctx, bgprocess.ProgramJobSpec{
 			SessionID: session, RootSessionID: run.tc.ChatSessionID(),
-			ProjectID: run.tc.Identity.ProjectID, Cwd: cwdDisplay,
+			ProjectID: run.tc.Identity.ProjectID, Cwd: cwdDisplay, Folder: commandFolder(run.tc, e.paths.Cwd().Abs),
 			CommandLine: run.source, OriginTool: run.tool, ToolCallID: run.tc.Identity.ToolCallID, StartedAt: startedAt,
 			History: history, Continued: true,
 			OnStop: func(reason bgprocess.TerminationReason) {
@@ -106,10 +107,8 @@ func (r *ProgramRuntime) startProgramJob(ctx context.Context, e *programEvaluati
 				return settled, errors.Join(ending.err, attachErr)
 			},
 		})
-	}, func(handle string) func(bgprocess.ProgramStage) programstages.Settler {
-		return func(stage bgprocess.ProgramStage) programstages.Settler {
-			return registry.AttachProgramStage(context.WithoutCancel(ctx), session, handle, stage)
-		}
+	}, func(handle string) *programstages.Job {
+		return programstages.JobOf(context.WithoutCancel(ctx), registry, session, handle)
 	})
 	if err != nil {
 		return "", confine.StampedRefusal{}, err
@@ -202,7 +201,7 @@ func (e *programEnding) jobResult(run *programRun) bgprocess.ProgramJobResult {
 	}
 	if run != nil && run.tc.Effects.Out != nil {
 		run.tc.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) {
-			if out.Facts.Confine.Applied {
+			if out.Facts.Confine.Applied || out.Facts.Confine.Settled.Count > 0 || out.Facts.Confine.OutputLeftOpen {
 				obs := out.Facts.Confine
 				obs.Running, obs.RunningHandle = false, ""
 				settled.Observation = &obs

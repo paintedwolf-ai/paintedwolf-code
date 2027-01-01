@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/indexwatch"
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/processruns"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -26,6 +27,7 @@ type Process struct {
 	SessionID     string
 	ProjectID     string
 	RootSessionID string
+	rootID        string
 	Stages        []hostcmd.StageResult
 	kind          string
 	mode          JobMode
@@ -48,7 +50,8 @@ type processRuntimeState struct {
 	exitCode          int
 	exitSignal        string
 	hasExit           bool
-	settledProcesses  int
+	settledProcesses  osprocess.Ended
+	outputLeftOpen    bool
 	activityState     api.CommandActivityState
 	startedAt         time.Time
 	finishedAt        time.Time
@@ -172,12 +175,9 @@ type processConfinementState struct {
 	program            programStages
 	settledObservation *confine.Observation
 	programReceipt     *ProgramReceipt
-	// refusals tracks the highest refusal count delivered to the model.
-	refusals refusalWatermark
-	// refusalCtx retains the detached process context for post-ack remainder notices.
-	refusalCtx context.Context
-	// refusalNotice gathers a burst of refusals before one notice.
-	refusalNotice   *time.Timer
+	failuresTold       failureWatermark
+	// noticeCtx is what the job's refusal notices are sent under, once it had one.
+	noticeCtx       context.Context
 	livenessUnknown bool
 	resources       completionResources
 }

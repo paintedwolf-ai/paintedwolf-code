@@ -71,21 +71,6 @@ func (inv *invocation) value(key string) (string, bool) {
 	return option.Values[0].Value, true
 }
 
-// secretSink is a declared sink's admitted value: the host's resolved copy when
-// the option carried managed-secret references, otherwise the bound word.
-func (inv *invocation) secretSink(key string) (string, bool) {
-	value, ok := inv.value(key)
-	if !ok {
-		return "", false
-	}
-	if resolution := inv.tc.Effects.Secrets; resolution != nil {
-		if resolved, ok := resolution.Arguments[secretSinkOptions[inv.name()][key]].(string); ok {
-			return resolved, true
-		}
-	}
-	return value, true
-}
-
 func (inv *invocation) operands() []string { return inv.argv.Operands().Values() }
 
 // fail reports one operand's ordinary failure as the utility would and keeps
@@ -111,7 +96,7 @@ func (inv *invocation) unsupportedForm(word, reason string) error {
 func (inv *invocation) bindStructured(operand string) (projectpaths.BoundPath, error) {
 	bound, err := inv.paths.Bind(inv.ctx, operand, true)
 	if err != nil {
-		return projectpaths.BoundPath{}, err
+		return projectpaths.BoundPath{}, selectionError(operand, err)
 	}
 	if bound.Null {
 		return projectpaths.BoundPath{}, inv.usage(operand, "a filesystem path, not the null device")
@@ -124,7 +109,7 @@ func (inv *invocation) bindStructured(operand string) (projectpaths.BoundPath, e
 func (inv *invocation) bind(operand string, write bool) (projectpaths.BoundPath, error) {
 	bound, err := inv.paths.Bind(inv.ctx, operand, write)
 	if err != nil {
-		return projectpaths.BoundPath{}, err
+		return projectpaths.BoundPath{}, selectionError(operand, err)
 	}
 	if bound.Null {
 		return projectpaths.BoundPath{}, inv.usage(operand, "a filesystem path, not the null device")
@@ -144,6 +129,11 @@ func (inv *invocation) bindInput(operand string) (projectpaths.BoundPath, error)
 	bound, err := inv.bind(operand, false)
 	if err != nil {
 		return projectpaths.BoundPath{}, err
+	}
+	// Binding for reading accepts an address below an ordinary file, and the
+	// copy would report it as a protected path.
+	if _, err := os.Lstat(bound.Resolved.Abs); errors.Is(err, syscall.ENOTDIR) {
+		return projectpaths.BoundPath{}, selectionError(operand, err)
 	}
 	if err := native.SaveResolvedDrafts(inv.ctx, inv.tc, bound.Resolved, true); err != nil {
 		return projectpaths.BoundPath{}, err
@@ -279,11 +269,16 @@ func (inv *invocation) sourcesAndDestination() ([]string, transferDestination, e
 	dest := operands[len(operands)-1]
 	bound, err := inv.bindStructured(dest)
 	if err != nil {
-		return nil, transferDestination{}, selectionError(dest, err)
+		return nil, transferDestination{}, err
 	}
 	info, found, err := bound.Lookup(true)
 	if err != nil {
 		return nil, transferDestination{}, selectionError(dest, err)
+	}
+	if !found {
+		if err := missingFolder(bound.Resolved.Abs, dest); err != nil {
+			return nil, transferDestination{}, err
+		}
 	}
 	directory := found && info.Mode.IsDir()
 	if !directory && strings.HasSuffix(dest, "/") {

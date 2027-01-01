@@ -35,23 +35,13 @@ func (s *SQLStore) SetMergeStatuses(ctx context.Context, updates []MergeStatusUp
 			if err != nil {
 				return err
 			}
-			existingMerge := api.WorkerMergeStatus(strings.TrimSpace(db.StringFromNull(worker.MergeStatus)))
-			var n int64
-			if update.Status == api.WorkerMergeStatusOrphaned && existingMerge == "" {
-				// Not-yet-delivered stacked children have no merge_status yet; orphan them directly.
-				n, err = q.SetWorkerJobMergeStatus(ctx, db.SetWorkerJobMergeStatusParams{
-					MergeStatus: db.NullString(string(update.Status)), ID: jobID,
-				})
-			} else {
-				n, err = q.SetLiveWorkerJobMergeStatus(ctx, db.SetLiveWorkerJobMergeStatusParams{
-					MergeStatus: db.NullString(string(update.Status)), ID: jobID,
-				})
+			if update.ClaimToken != "" {
+				if err := releaseMergeClaim(ctx, q, jobID, update.ClaimToken); err != nil {
+					return err
+				}
 			}
-			if err != nil {
+			if err := setWorkerMergeStatus(ctx, q, jobID, worker.MergeStatus, update.Status); err != nil {
 				return err
-			}
-			if n != 1 {
-				return fmt.Errorf("worker %s not found for merge status update", jobID)
 			}
 			if err := settleMergedRound(ctx, q, worker, update.Status); err != nil {
 				return err
@@ -62,6 +52,25 @@ func (s *SQLStore) SetMergeStatuses(ctx context.Context, updates []MergeStatusUp
 		}
 		return nil
 	})
+}
+
+// setWorkerMergeStatus replaces a live status. Only a result that was not yet
+// delivered has none, and it can only be orphaned.
+func setWorkerMergeStatus(ctx context.Context, q *db.Queries, jobID string, stored sql.NullString, status api.WorkerMergeStatus) error {
+	var n int64
+	var err error
+	if status == api.WorkerMergeStatusOrphaned && strings.TrimSpace(db.StringFromNull(stored)) == "" {
+		n, err = q.SetWorkerJobMergeStatus(ctx, db.SetWorkerJobMergeStatusParams{MergeStatus: db.NullString(string(status)), ID: jobID})
+	} else {
+		n, err = q.SetLiveWorkerJobMergeStatus(ctx, db.SetLiveWorkerJobMergeStatusParams{MergeStatus: db.NullString(string(status)), ID: jobID})
+	}
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return fmt.Errorf("worker %s not found for merge status update", jobID)
+	}
+	return nil
 }
 
 // settleMergedRound carries a new merge status of a job to its worker's result
@@ -99,11 +108,7 @@ func (s *SQLStore) DiscardUnreadable(ctx context.Context, jobID string) error {
 		if err := settleMergedRound(ctx, q, row, api.WorkerMergeStatusOrphaned); err != nil {
 			return err
 		}
-		// Damage outside the merge status outlives the discard and has no event.
-		if err := s.jobs.EnqueueJobEventTx(ctx, tx, s.outbox, jobID); err != nil && !db.IsDamaged(err) {
-			return err
-		}
-		return nil
+		return s.emitReadableJobTx(ctx, tx, jobID)
 	})
 }
 

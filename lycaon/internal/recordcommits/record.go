@@ -56,6 +56,8 @@ type RowResult struct {
 	Outcome string `json:"outcome,omitempty"`
 	Round   int64  `json:"round,omitempty"`
 	JobID   string `json:"job_id,omitempty"`
+	// Other is the row of somebody else that the outcome names.
+	Other string `json:"other,omitempty"`
 	// Facts are what else the service states about the outcome, as the relation's
 	// result text reads them.
 	Facts json.RawMessage `json:"facts,omitempty"`

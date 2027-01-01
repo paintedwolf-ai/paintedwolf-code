@@ -118,7 +118,7 @@ func TestToolProfileCapabilityVarsImplement(t *testing.T) {
 		t.Fatalf("implement must have command: %#v", vars["profile_has_command"])
 	}
 	// Loadable tools are untaught until they load; the profile says more can load.
-	if vars["profile_has_fetch_url"] != false || vars["more_tools_loadable"] != true {
+	if canRequest, _ := vars["profile_can_request"].(map[string]bool); vars["profile_has_fetch_url"] != false || !canRequest["fetch_url"] {
 		t.Fatalf("implement must leave loadable HTTP tools untaught until loaded: %#v", vars)
 	}
 	if vars["profile_has_managed_secrets"] != false {
@@ -131,34 +131,16 @@ func TestToolProfileCapabilityVarsImplement(t *testing.T) {
 	if vars["profile_has_git_commit"] == true {
 		t.Fatalf("implement is isolated and must not have git_commit")
 	}
-	writeTools, _ := vars["tool_check_write_tools"].([]string)
-	if !slices.Contains(writeTools, "command") {
-		t.Fatalf("write tools missing command: %v", writeTools)
-	}
-	surveyTools, _ := vars["tool_check_survey_tools"].([]string)
-	for _, want := range []string{"command"} {
-		if !slices.Contains(surveyTools, want) {
-			t.Fatalf("survey tools missing %q: %v", want, surveyTools)
-		}
-	}
-	for _, retired := range []string{"read", "grep", "find", "list_dir", "jq"} {
-		if slices.Contains(surveyTools, retired) {
-			t.Fatalf("survey tools still require retired routine schema %q: %v", retired, surveyTools)
-		}
-	}
-	canRequest, _ := vars["profile_can_request"].(map[string]bool)
-	for _, retired := range []string{"read", "grep", "find", "list_dir", "jq", "write", "edit", "jq_edit", "summarize", "survey_repo"} {
-		if canRequest[retired] {
-			t.Errorf("command operation %s is requestable", retired)
-		}
+	if vars["profile_has_write_tools"] != true {
+		t.Fatal("implement must offer a write tool")
 	}
 	if vars["visual_show_available"] != true || vars["visual_show_terminal"] != true || vars["visual_show_page"] != false {
 		t.Fatalf("implement must expose terminals and leave page capture untaught until loaded: %#v", vars)
 	}
-	// Terminal driving and page tools load on demand; the terminal lifecycle
-	// stays eager beside the command leg's sealed one-shot capture.
-	if vars["profile_has_capture_page"] != false || vars["profile_has_page_open"] != false || vars["profile_has_terminal_snapshot"] != false {
-		t.Fatalf("implement defers terminal driving and page tools until they load: capture=%#v page_open=%#v terminal_snapshot=%#v",
+	// Page tools load on demand; the terminal and its controls stay eager
+	// beside the command leg's sealed one-shot capture.
+	if vars["profile_has_capture_page"] != false || vars["profile_has_page_open"] != false || vars["profile_has_terminal_snapshot"] != true {
+		t.Fatalf("implement offers the terminal with its controls and defers page tools: capture=%#v page_open=%#v terminal_snapshot=%#v",
 			vars["profile_has_capture_page"], vars["profile_has_page_open"], vars["profile_has_terminal_snapshot"])
 	}
 	if vars["profile_has_terminal_open"] != true || vars["visual_show_terminal_needs_request"] != false {
@@ -172,11 +154,8 @@ func TestToolProfileCapabilityVarsImplement(t *testing.T) {
 
 func TestToolProfileCapabilityVarsExploreReadonly(t *testing.T) {
 	vars := loadProfileCapabilityVars(t, "explore_readonly")
-	if vars["profile_has_scan_drilldown"] != false || vars["more_tools_loadable"] != true {
+	if canRequest, _ := vars["profile_can_request"].(map[string]bool); vars["profile_has_scan_drilldown"] != false || !canRequest["scan_query"] {
 		t.Fatal("unloaded scan tools stay untaught while the profile says more can load")
-	}
-	if required, _ := vars["tool_check_scan_drilldown_tools"].([]string); len(required) != 0 {
-		t.Fatalf("deferred scans must not fail the eager schema check: %v", required)
 	}
 	if vars["profile_has_write_tools"] != false {
 		t.Fatalf("explore_readonly must not advertise write tools")
@@ -199,29 +178,14 @@ func TestToolProfileCapabilityVarsExploreReadonly(t *testing.T) {
 	if vars["profile_has_terminal_capture"] != false {
 		t.Fatalf("explore_readonly must not advertise sealed terminal capture")
 	}
-	surveyTools, _ := vars["tool_check_survey_tools"].([]string)
-	if slices.Contains(surveyTools, "write") || slices.Contains(surveyTools, "edit") {
-		t.Fatalf("survey tools must be read-only: %v", surveyTools)
-	}
-	for _, want := range []string{"command"} {
-		if !slices.Contains(surveyTools, want) {
-			t.Fatalf("explore_readonly survey tools missing %q: %v", want, surveyTools)
-		}
-	}
-	for _, retired := range []string{"read", "grep", "find", "list_dir", "jq"} {
-		if slices.Contains(surveyTools, retired) {
-			t.Fatalf("explore_readonly survey tools still load retired routine schema %q up front: %v", retired, surveyTools)
-		}
+	if vars["profile_has_command"] != true {
+		t.Fatal("explore_readonly must offer command")
 	}
 	canRequest, _ := vars["profile_can_request"].(map[string]bool)
 	for _, retired := range []string{"read", "grep", "find", "list_dir", "jq", "git_status", "git_diff"} {
 		if canRequest[retired] {
 			t.Errorf("retired routine schema %s is requestable", retired)
 		}
-	}
-	verifyTools, _ := vars["tool_check_verify_tools"].([]string)
-	if len(verifyTools) != 0 {
-		t.Fatalf("explore_readonly must not list verify tools: %v", verifyTools)
 	}
 }
 
@@ -303,23 +267,17 @@ func TestToolProfileCapabilityVarsWebResearch(t *testing.T) {
 	if vars["profile_has_command"] != false {
 		t.Fatalf("web_research must not have command")
 	}
-	mcp, _ := vars["tool_check_scan_drilldown_tools"].([]string)
-	if !reflect.DeepEqual(mcp, []string{"scan_query"}) {
-		t.Fatalf("web_research must expose only the advisory inventory query: %v", mcp)
+	if vars["profile_has_scan_drilldown"] != true {
+		t.Fatal("web_research must expose the advisory inventory query")
 	}
 }
 
 func TestReaderFactsFromSurfaceTools(t *testing.T) {
-	vars := factsFromOffered(t, []string{"command", "survey_repo", "summarize", "code_rewrite"}, true)
-	for _, key := range []string{"profile_has_command", "profile_has_survey_repo", "profile_has_summarize", "profile_has_write_tools", "profile_has_code_rewrite"} {
+	vars := factsFromOffered(t, []string{"command"}, true)
+	for _, key := range []string{"profile_has_command", "profile_has_write_tools"} {
 		if vars[key] != true {
 			t.Errorf("%s = %v, want true", key, vars[key])
 		}
-	}
-	// Having command is not having a tool that shares its form.
-	commandOnly := factsFromOffered(t, []string{"command"}, true)
-	if commandOnly["profile_has_summarize"] != false || commandOnly["profile_has_survey_repo"] != false || commandOnly["profile_has_code_rewrite"] != false {
-		t.Fatalf("command implied a form tool: %v", commandOnly)
 	}
 	vars = factsFromOffered(t, []string{"restore_version"}, true)
 	if vars["profile_has_write_tools"] != true {
@@ -339,7 +297,7 @@ func TestPreferNativeAndHostRunnerDerivedFromSurface(t *testing.T) {
 }
 
 func TestCommandProgressGuidanceFollowsOfferedEffects(t *testing.T) {
-	offered := []string{"command", "restore_version", "task", "edit", "jq_edit"}
+	offered := []string{"command", "restore_version", "task"}
 	vars := factsFromOffered(t, offered, true)
 	if got := vars["progress_gated_tools"]; !reflect.DeepEqual(got, []string{"command", "restore_version", "task"}) {
 		t.Fatalf("offered progress guidance = %v", got)
@@ -353,8 +311,6 @@ func TestCommandProgressGuidanceFollowsOfferedEffects(t *testing.T) {
 				"command":         true,
 				"restore_version": true,
 				"task":            true,
-				"edit":            true,
-				"jq_edit":         true,
 			},
 			CommandEffects: readOnly,
 		}},

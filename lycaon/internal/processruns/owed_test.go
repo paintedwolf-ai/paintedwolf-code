@@ -15,9 +15,8 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func stoppedByAgent(unshownRefusals int) processruns.End {
-	end := processruns.Stopped(processruns.ReasonStoppedByAgent)
-	end.Refusals, end.UnshownRefusals = &unshownRefusals, unshownRefusals
+func refused(end processruns.End) processruns.End {
+	end.Refusals = new(1)
 	return end
 }
 
@@ -46,8 +45,8 @@ func TestAnEndIsOwedOnceToTheSessionThatDoesNotKnowIt(t *testing.T) {
 		{"stopped by a person", processruns.Stopped(processruns.ReasonStoppedByUser), true},
 		{"folder detached", processruns.Stopped(processruns.ReasonRootDetached), true},
 		{"app closed", processruns.Stopped(processruns.ReasonAppQuit), true},
-		{"stopped by the agent", stoppedByAgent(0), false},
-		{"stopped by the agent with unshown refusals", stoppedByAgent(1), true},
+		{"stopped by the agent", processruns.Stopped(processruns.ReasonStoppedByAgent), false},
+		{"refused and stopped by the agent", refused(processruns.Stopped(processruns.ReasonStoppedByAgent)), false},
 		{"session ended", processruns.Stopped(processruns.ReasonSessionEnded), false},
 		{"never started", processruns.Unavailable(processruns.ReasonLaunchFailed), false},
 		{"returned by its call", returned(processruns.Exited(true)), false},
@@ -119,7 +118,7 @@ func TestAnEndIsOwedOnceToTheSessionThatDoesNotKnowIt(t *testing.T) {
 					check("repeated reports")
 
 					testutil.FailErr(t, "show", db.InTx(t.Context(), database, db.New(database), nil, func(_ *db.Queries, tx *sql.Tx) error {
-						_, err := owedresults.CloseSourcesTx(t.Context(), tx, session, owedresults.ClosedByRead, "message",
+						_, err := owedresults.CloseSourcesTx(t.Context(), tx, session, "message",
 							map[owedresults.Kind][]string{owedresults.KindProcess: {handle}})
 						return err
 					}))

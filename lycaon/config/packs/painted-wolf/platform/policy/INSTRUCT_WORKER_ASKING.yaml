@@ -15,7 +15,7 @@ what: The worker is waiting on its question.
 cause: The worker asked a blocking question and is suspended until it is answered.
 why: An instruction cannot reach a suspended round; the answer resumes it.
 fix: '{{ paintedwolf.next_steps }}'
-instead: Branch on Code INSTRUCT_WORKER_ASKING; do not retry the same call
+instead: Do not retry the same call
 x-paintedwolf-scenarios:
   - id: default
     vars:

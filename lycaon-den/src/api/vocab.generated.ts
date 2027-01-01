@@ -872,6 +872,7 @@ export const APPROVAL_GATE = {
   AGENT_CHOSEN_OUTBOUND: "agent_chosen_outbound",
   SECRET_EXPOSED_OUTBOUND: "secret_exposed_outbound",
   USER_RULE: "user_rule",
+  UNREAD_COMMAND: "unread_command",
   OUTSIDE_ROOTS_WRITE: "outside_roots_write",
   OUTSIDE_ROOTS_READ: "outside_roots_read",
   UNOBSERVED_CHANNEL: "unobserved_channel",
@@ -3261,6 +3262,7 @@ export const WORKER_STATE_REASON = {
   NO_REPORT: "no_report",
   RECOVERY_REQUIRED: "recovery_required",
   INSTRUCTIONS_UNREADABLE: "instructions_unreadable",
+  RESULT_UNREADABLE: "result_unreadable",
   WITHDRAWN: "withdrawn",
   SESSION_UNUSABLE: "session_unusable",
 } as const satisfies Record<string, WorkerStateReason>;

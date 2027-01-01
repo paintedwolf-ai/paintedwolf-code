@@ -88,6 +88,7 @@ func buildHistoryCutState(
 	for _, row := range fitted {
 		if row.Ord > 0 {
 			fittedOrds[row.Ord] = true
+			state.RetainedOrds = append(state.RetainedOrds, row.Ord)
 		}
 	}
 	source := build.canonicalSource

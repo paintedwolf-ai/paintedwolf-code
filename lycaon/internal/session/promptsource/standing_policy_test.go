@@ -207,8 +207,8 @@ func newProdStandingHarness(t *testing.T) *prodStandingHarness {
 	for _, meta := range []tools.ToolMeta{
 		{Name: "command", Description: "Run command"},
 		{Name: "request_tools", Description: "Request tools"},
-		{Name: "survey_repo", Deferred: true, Description: "Survey repo"},
-		{Name: "verify", Deferred: true, Description: "Verify"},
+		{Name: "source_history", Deferred: true, Description: "Source history"},
+		{Name: "read_findings", Deferred: true, Description: "Read findings"},
 		{Name: "web_search", Deferred: true, Description: "Web search"},
 		{Name: "mcp_alpha", Deferred: true, Source: tools.ToolSourceMCP, SourceID: "alpha", Description: "MCP alpha"},
 		{Name: "mcp_beta", Deferred: true, Source: tools.ToolSourceMCP, SourceID: "beta", Description: "MCP beta"},
@@ -237,13 +237,13 @@ func newProdStandingHarness(t *testing.T) *prodStandingHarness {
 		ProviderID:    "anthropic-primary",
 		Model:         "claude-sonnet-4-6",
 	}
-	loadable := []string{"survey_repo", "verify", "web_search", "mcp_alpha", "mcp_beta"}
+	loadable := []string{"source_history", "read_findings", "web_search", "mcp_alpha", "mcp_beta"}
 	ledger.BeginTurn(sess.ID, turnload.TurnOpening{
 		OpeningMessageID: "u1",
 		Identities:       map[string]string{"mcp_alpha": "mcp:alpha", "mcp_beta": "mcp:beta"},
 		Loadable:         loadable,
 		Boundary:         turnload.Boundary{Cache: turnload.CacheCold, Reason: turnload.ColdFirstTurn},
-	}, turnload.Decision{Tools: map[string]float64{"survey_repo": 0.9, "verify": 0.9, "mcp_alpha": 0.8, "mcp_beta": 0.8}})
+	}, turnload.Decision{Tools: map[string]float64{"source_history": 0.9, "read_findings": 0.9, "mcp_alpha": 0.8, "mcp_beta": 0.8}})
 	ledger.BeginTurn(sess.ID, turnload.TurnOpening{
 		OpeningMessageID: "u2",
 		Identities:       map[string]string{"mcp_alpha": "mcp:alpha", "mcp_beta": "mcp:beta"},
@@ -318,18 +318,18 @@ func TestProductionPromptLoopStandingPolicyReconciliationAndDenials(t *testing.T
 		switch round {
 		case 0:
 			h.reg.remove("mcp_alpha")
-			h.lister.revoke("verify", "mcp_beta")
+			h.lister.revoke("read_findings", "mcp_beta")
 			return modelcall.Completion{
 				ProviderID: "anthropic-primary",
 				Model:      "claude-sonnet-4-6",
-				ToolCalls:  []api.ToolCall{{ID: "c1", Name: "survey_repo", Args: map[string]any{}}},
+				ToolCalls:  []api.ToolCall{{ID: "c1", Name: "source_history", Args: map[string]any{}}},
 			}, nil
 		case 1:
 			return modelcall.Completion{
 				ProviderID: "openai-backup",
 				Model:      "gpt-5",
 				ToolCalls: []api.ToolCall{
-					{ID: "c2", Name: "verify", Args: map[string]any{}},
+					{ID: "c2", Name: "read_findings", Args: map[string]any{}},
 					{ID: "c3", Name: "mcp_beta", Args: map[string]any{}},
 				},
 			}, nil
@@ -357,7 +357,7 @@ func TestProductionPromptLoopStandingPolicyReconciliationAndDenials(t *testing.T
 	if len(h.client.offered) != 3 {
 		t.Fatalf("expected 3 model rounds, got %d: %v", len(h.client.offered), h.client.offered)
 	}
-	for _, want := range []string{"survey_repo", "verify", "mcp_alpha", "mcp_beta"} {
+	for _, want := range []string{"source_history", "read_findings", "mcp_alpha", "mcp_beta"} {
 		if !slices.Contains(h.client.offered[0], want) {
 			t.Fatalf("round 0 missing %q: %v", want, h.client.offered[0])
 		}
@@ -365,29 +365,29 @@ func TestProductionPromptLoopStandingPolicyReconciliationAndDenials(t *testing.T
 	if slices.Contains(h.client.offered[0], "web_search") {
 		t.Fatalf("round 0 should not offer web_search: %v", h.client.offered[0])
 	}
-	for _, absent := range []string{"mcp_alpha", "mcp_beta", "verify", "web_search"} {
+	for _, absent := range []string{"mcp_alpha", "mcp_beta", "read_findings", "web_search"} {
 		if slices.Contains(h.client.offered[1], absent) {
 			t.Fatalf("round 1 leaked %q into req.Tools: %v", absent, h.client.offered[1])
 		}
 	}
-	for _, absent := range []string{"mcp_alpha", "mcp_beta", "verify", "web_search"} {
+	for _, absent := range []string{"mcp_alpha", "mcp_beta", "read_findings", "web_search"} {
 		if slices.Contains(h.client.offered[2], absent) {
 			t.Fatalf("round 2 after failover leaked revoked %q: %v", absent, h.client.offered[2])
 		}
 	}
-	if h.invoked["survey_repo"] != 1 {
-		t.Fatalf("expected survey_repo invoked once, got %d", h.invoked["survey_repo"])
+	if h.invoked["source_history"] != 1 {
+		t.Fatalf("expected survey_repo invoked once, got %d", h.invoked["source_history"])
 	}
-	if h.invoked["verify"] != 0 || h.invoked["mcp_beta"] != 0 || h.invoked["mcp_alpha"] != 0 {
+	if h.invoked["read_findings"] != 0 || h.invoked["mcp_beta"] != 0 || h.invoked["mcp_alpha"] != 0 {
 		t.Fatalf("revoked/unavailable tools must never execute: %v", h.invoked)
 	}
-	if err := h.policyEngine.EvaluateInvoke(ctx, h.sess, "verify", nil); err == nil {
-		t.Fatal("production toolpolicy.Engine.EvaluateInvoke must deny revoked verify")
+	if err := h.policyEngine.EvaluateInvoke(ctx, h.sess, "read_findings", nil); err == nil {
+		t.Fatal("production toolpolicy.Engine.EvaluateInvoke must deny revoked read_findings")
 	}
 	if err := h.policyEngine.EvaluateInvoke(ctx, h.sess, "mcp_beta", nil); err == nil {
 		t.Fatal("production toolpolicy.Engine.EvaluateInvoke must deny revoked mcp_beta")
 	}
-	for _, name := range []string{"mcp_alpha", "mcp_beta", "verify"} {
+	for _, name := range []string{"mcp_alpha", "mcp_beta", "read_findings"} {
 		if h.ledger.Loadable(h.sess.ID, name) {
 			t.Fatalf("%s can still be activated", name)
 		}
@@ -399,8 +399,8 @@ func TestContextBuildWiresStandingToolCallbacks(t *testing.T) {
 	ledger := turnload.NewLedger()
 	reg := newProdTestRegistry()
 	for _, meta := range []tools.ToolMeta{
-		{Name: "survey_repo", Deferred: true, Description: "Survey repo"},
-		{Name: "verify", Deferred: true, Description: "Verify"},
+		{Name: "source_history", Deferred: true, Description: "Source history"},
+		{Name: "read_findings", Deferred: true, Description: "Read findings"},
 		{Name: "web_search", Deferred: true, Description: "Web search"},
 		{Name: "mcp_alpha", Deferred: true, Source: tools.ToolSourceMCP, SourceID: "alpha", Description: "MCP alpha"},
 	} {
@@ -421,12 +421,12 @@ func TestContextBuildWiresStandingToolCallbacks(t *testing.T) {
 		ProviderID:    "anthropic-primary",
 		Model:         "claude-sonnet-4-6",
 	}
-	loadable := []string{"survey_repo", "verify", "web_search", "mcp_alpha"}
+	loadable := []string{"source_history", "read_findings", "web_search", "mcp_alpha"}
 	ledger.BeginTurn(sess.ID, turnload.TurnOpening{
 		OpeningMessageID: "u1",
 		Loadable:         loadable,
 		Boundary:         turnload.Boundary{Cache: turnload.CacheCold, Reason: turnload.ColdFirstTurn},
-	}, turnload.Decision{Tools: map[string]float64{"survey_repo": 0.9, "verify": 0.9}})
+	}, turnload.Decision{Tools: map[string]float64{"source_history": 0.9, "read_findings": 0.9}})
 	ledger.BeginTurn(sess.ID, turnload.TurnOpening{
 		OpeningMessageID: "u2",
 		Loadable:         loadable,
@@ -462,19 +462,19 @@ func TestContextBuildWiresStandingToolCallbacks(t *testing.T) {
 	}
 
 	permitted := []tools.ToolMeta{
-		{Name: "survey_repo"},
+		{Name: "source_history"},
 		{Name: "web_search"},
 	}
 	deps.ReconcileStandingTools(ctx, sess, permitted)
 	loaded = deps.LoadedTools(sess.ID)
-	if loaded["verify"] || !loaded["survey_repo"] {
-		t.Fatalf("after revocation loaded=%v, want survey_repo active and verify withdrawn", loaded)
+	if loaded["read_findings"] || !loaded["source_history"] {
+		t.Fatalf("after revocation loaded=%v, want source_history active and read_findings withdrawn", loaded)
 	}
 
 	deps.OnModelFailover(ctx, sess, sess.ProviderID, sess.Model, "openai-backup", "gpt-5")
-	ledger.Activate(sess.ID, []string{"verify", "web_search"}, "research")
+	ledger.Activate(sess.ID, []string{"read_findings", "web_search"}, "research")
 	loaded = deps.LoadedTools(sess.ID)
-	if loaded["verify"] || !loaded["web_search"] || !loaded["survey_repo"] {
+	if loaded["read_findings"] || !loaded["web_search"] || !loaded["source_history"] {
 		t.Fatalf("invalid grant after failover: %v", loaded)
 	}
 }

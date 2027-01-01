@@ -57,7 +57,6 @@ var (
 	_ recordcommits.Service  = (*WorkerRows)(nil)
 	_ recordcommits.Gated    = (*WorkerRows)(nil)
 	_ recordcommits.Notified = (*WorkerRows)(nil)
-	_ recordcommits.Acting   = (*WorkerRows)(nil)
 	_ recordcommits.Preparer = WorkerRowPreparer{}
 )
 
@@ -126,7 +125,12 @@ func (p WorkerRowPreparer) prepare(ctx context.Context, c recordcommits.Commit, 
 		}
 		req.resultsAhead = &n
 	}
-	return p.Rows.starts.Prepare(ctx, req)
+	start, err := p.Rows.starts.Prepare(ctx, req)
+	if err == nil && start.taken != nil {
+		// A stored start keeps no view, and a commit that already ran is not prepared again.
+		return PreparedStart{}, nameTaken(start.New.Name, start.taken)
+	}
+	return start, err
 }
 
 // workerRowText preserves NULL as absence. A blob must never become an
@@ -214,30 +218,30 @@ func policyRefusal(err error) (policycode.Code, map[string]any) {
 	return policycode.Code{}, nil
 }
 
-// Act names the task or worker_cancel call that a request stands for. Changing
+// Act states the task or worker_cancel call that a request stands for. Changing
 // how far a worker runs ahead stands for neither.
-func (w *WorkerRows) Act(r recordrelations.WriteRequest) (string, map[string]any, error) {
+func (w *WorkerRows) Act(r recordrelations.WriteRequest) (recordcommits.Act, error) {
 	switch r.Operation {
 	case insertWorkerRow:
 		args, err := startArgs(r)
 		if err != nil {
-			return "", nil, rowRefusal(r, err)
+			return recordcommits.Act{}, rowRefusal(r, err)
 		}
-		return toolcontract.ToolTask, args, nil
+		return recordcommits.Act{Args: args}, nil
 	case stopWorkerRow:
 		reason, err := workerRowText(r, "stop_reason")
 		if err != nil {
-			return "", nil, rowRefusal(r, err)
+			return recordcommits.Act{}, rowRefusal(r, err)
 		}
 		args := map[string]any{"worker": r.Before["name"]}
 		if reason != "" {
 			args["reason"] = reason
 		}
-		return toolcontract.ToolWorkerCancel, args, nil
+		return recordcommits.Act{Args: args}, nil
 	case setWorkerAhead:
-		return "", nil, nil
+		return recordcommits.Act{Unjudged: "no tool changes how far a worker runs ahead"}, nil
 	default:
-		return "", nil, unknownWorkerOperation(r)
+		return recordcommits.Act{}, unknownWorkerOperation(r)
 	}
 }
 
@@ -444,6 +448,8 @@ type storedTaskHost struct {
 	Root         string `json:"root,omitempty"`
 	BaselinePath string `json:"baseline_path,omitempty"`
 	OverlayPath  string `json:"overlay_path,omitempty"`
+
+	WorkspaceRoots []api.WorkerJobRoot `json:"workspace_roots,omitempty"`
 }
 
 type storedReview struct {
@@ -459,6 +465,7 @@ func (p PreparedStart) MarshalJSON() ([]byte, error) {
 		Host: storedTaskHost{
 			Prompt: t.Prompt, ToolCallID: t.SourceCall.ID, ArgsDigest: t.SourceCall.ArgsDigest,
 			Root: t.WorkspaceRoot, BaselinePath: t.WorkspaceBaselinePath, OverlayPath: t.WorkspaceOverlayPath,
+			WorkspaceRoots: t.WorkspaceRoots,
 		},
 	}
 	if p.Review != nil {
@@ -482,6 +489,7 @@ func (p *PreparedStart) UnmarshalJSON(raw []byte) error {
 	t := in.Task
 	t.Prompt, t.SourceCall.ID, t.SourceCall.ArgsDigest = in.Host.Prompt, in.Host.ToolCallID, in.Host.ArgsDigest
 	t.WorkspaceRoot, t.WorkspaceBaselinePath, t.WorkspaceOverlayPath = in.Host.Root, in.Host.BaselinePath, in.Host.OverlayPath
+	t.WorkspaceRoots = in.Host.WorkspaceRoots
 	*p = PreparedStart{
 		Task: t, Planned: in.Planned, New: in.New, Subject: in.Subject, opID: in.OpID,
 	}

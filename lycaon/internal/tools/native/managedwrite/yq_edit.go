@@ -8,12 +8,16 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/itchyny/gojq"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 	nativejq "github.com/lycaon/lycaon/internal/tools/native/jq"
+	"github.com/lycaon/lycaon/internal/tools/safecmd"
 )
 
 // SecretVariable is a program variable whose text holds references.
@@ -79,7 +83,8 @@ type encodedText struct{ standIn, format, text string }
 
 // editRun is one run of the program, before or after the values are known.
 type editRun struct {
-	edit *DocumentEdit
+	limits ProgramLimits
+	edit   *DocumentEdit
 	// resolution is nil before the values are known.
 	resolution *secretcap.Resolution
 	encoded    []encodedText
@@ -99,21 +104,20 @@ var errEncodedStructure = errors.New("only a text with a secret can be encoded")
 
 // edit runs the program over doc and returns the changed text. Without a
 // resolution it returns what can be refused before any secret is looked up.
-func (e *DocumentEdit) edit(ctx context.Context, doc *nativejq.Document, content string, resolution *secretcap.Resolution) (string, error) {
-	run := &editRun{edit: e, resolution: resolution}
+func (e *DocumentEdit) edit(ctx context.Context, doc *nativejq.Document, content string, resolution *secretcap.Resolution, limits ProgramLimits) (string, error) {
+	run := &editRun{edit: e, resolution: resolution, limits: limits}
 	program, err := nativejq.CompileProgram(e.program, nativejq.ProgramOptions{Variables: e.Variables, Functions: []gojq.CompilerOption{
 		gojq.WithFunction(encodeFunction, 1, 1, run.encode),
 		gojq.WithFunction(sameFunction, 3, 3, run.compare),
 	}})
 	if err != nil {
-		return "", nativejq.RejectQuery(e.Query, errors.New(run.unmarked(err.Error())))
+		return "", rejectQuery(e.Query, errors.New(run.unmarked(err.Error())))
 	}
-	doc.WithoutQuotes()
 	inputs, err := doc.Inputs()
 	if err != nil {
 		return "", err
 	}
-	outputs, err := doc.Run(ctx, program, e.Query, inputs)
+	outputs, err := run.results(ctx, program, inputs)
 	if errors.Is(run.err, errEncodedStructure) {
 		return "", expressionReject(problemStructure, e.Query, "")
 	}
@@ -299,8 +303,58 @@ func (r *editRun) unmarked(text string) string {
 	return strings.ReplaceAll(text, r.edit.mark, "")
 }
 
+// ProgramLimits are the command's own limits for a program; zero is none.
+type ProgramLimits struct {
+	Outputs int64
+	Elapsed time.Duration
+}
+
+// rejectQuery is the refusal of an expression that is no jq program.
+func rejectQuery(query string, err error) error {
+	return safecmd.Reject(policycode.JqQueryInvalid, map[string]any{"query": query, "detail": err.Error()})
+}
+
+// results keeps every result of program over inputs.
+func (r *editRun) results(ctx context.Context, program *nativejq.Program, inputs []any) ([]nativejq.Output, error) {
+	running := ctx
+	if r.limits.Elapsed > 0 {
+		var cancel context.CancelFunc
+		running, cancel = context.WithTimeout(ctx, r.limits.Elapsed)
+		defer cancel()
+	}
+	var results []nativejq.Output
+	for i, input := range inputs {
+		halt, err := program.Run(running, input, func(v any) error {
+			results = append(results, nativejq.Output{Value: v, Input: i})
+			if count := int64(len(results)); r.limits.Outputs > 0 && count > r.limits.Outputs {
+				return tools.CommandLimitExceeded("query_outputs", r.limits.Outputs, count)
+			}
+			return nil
+		})
+		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+			maximum := r.limits.Elapsed.Milliseconds()
+			return nil, tools.CommandLimitExceeded("query_elapsed_ms", maximum, maximum+1)
+		}
+		var failed *nativejq.QueryError
+		if errors.As(err, &failed) {
+			return nil, &nativejq.QueryError{Err: errors.New(gojq.ErrorKinds(failed.Err))}
+		}
+		if err != nil {
+			return nil, err
+		}
+		if halt != nil {
+			break
+		}
+	}
+	return results, nil
+}
+
 // unmarkedError shows references where the program had stand-ins.
 func (r *editRun) unmarkedError(err error) error {
+	var failed *nativejq.QueryError
+	if errors.As(err, &failed) {
+		return &nativejq.QueryError{Err: errors.New(r.unmarked(failed.Error()))}
+	}
 	var reject *toolrejection.ToolReject
 	if !errors.As(err, &reject) {
 		return err
@@ -328,7 +382,7 @@ func (r *editRun) noteMatched(ctx context.Context, doc *nativejq.Document, conte
 		if err != nil {
 			return err
 		}
-		places, err := doc.Run(ctx, find, matchedPlaces, inputs)
+		places, err := r.results(ctx, find, inputs)
 		if err != nil {
 			return err
 		}
@@ -339,7 +393,7 @@ func (r *editRun) noteMatched(ctx context.Context, doc *nativejq.Document, conte
 			if err != nil {
 				return err
 			}
-			outputs, err := doc.Run(ctx, name, namedPlace, inputs[place.Input:place.Input+1])
+			outputs, err := r.results(ctx, name, inputs[place.Input:place.Input+1])
 			if err != nil {
 				return err
 			}

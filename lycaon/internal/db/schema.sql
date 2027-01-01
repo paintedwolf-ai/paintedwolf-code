@@ -2362,7 +2362,10 @@ CREATE TABLE IF NOT EXISTS worker_jobs (
         'pause', 'decision'
     )) CHECK ((hold_reason != '') = (status = 'held')),
     -- Whether a read-only job requires its own isolated workspace view at claim.
-    isolated_workspace INTEGER NOT NULL DEFAULT 0 CHECK (isolated_workspace IN (0, 1))
+    isolated_workspace INTEGER NOT NULL DEFAULT 0 CHECK (isolated_workspace IN (0, 1)),
+    workspace_roots_json TEXT NOT NULL DEFAULT '' CHECK (
+        workspace_roots_json = '' OR json_valid(workspace_roots_json)
+    )
 ) STRICT;
 
 CREATE INDEX idx_worker_jobs_cancellation ON worker_jobs(status, lease_expires_at)
@@ -3561,7 +3564,9 @@ CREATE TABLE IF NOT EXISTS session_progress (
     workflow_run_id TEXT NOT NULL DEFAULT '',
     updated_at TEXT NOT NULL,
     document_version INTEGER NOT NULL DEFAULT 1 CHECK (document_version >= 1),
-    next_item_seq INTEGER NOT NULL DEFAULT 1 CHECK (next_item_seq >= 1)
+    -- Numbers given out are never given again, whatever becomes of their rows.
+    next_item_seq INTEGER NOT NULL DEFAULT 1 CHECK (next_item_seq >= 1),
+    next_check_seq INTEGER NOT NULL DEFAULT 1 CHECK (next_check_seq >= 1)
 ) STRICT, WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS session_progress_items (
@@ -3579,7 +3584,6 @@ CREATE TABLE IF NOT EXISTS session_progress_items (
         -- codegen:ProgressItemState:end
     )),
     label TEXT NOT NULL CHECK (length(trim(label)) > 0 AND length(label) <= 8000),
-    verification_json TEXT NOT NULL DEFAULT '' CHECK (verification_json = '' OR json_valid(verification_json)),
     PRIMARY KEY (session_id, item_id),
     UNIQUE (session_id, ord)
 ) STRICT, WITHOUT ROWID;
@@ -6122,6 +6126,7 @@ CREATE TABLE worker_workspace_preparations (
     worker_id TEXT NOT NULL REFERENCES workers(id) ON DELETE CASCADE,
     generation INTEGER NOT NULL CHECK (generation > 0),
     source_result_id TEXT REFERENCES worker_results(id) ON DELETE SET NULL,
+    base_result_id TEXT NOT NULL DEFAULT '',
     preparation_ref TEXT NOT NULL DEFAULT '',
     binding_generation INTEGER NOT NULL CHECK (binding_generation >= 0),
     operation_id TEXT NOT NULL CHECK (operation_id != ''),
@@ -6884,90 +6889,6 @@ CREATE TABLE IF NOT EXISTS python_settlement_steps (
 CREATE INDEX IF NOT EXISTS idx_python_settlements_call ON python_settlements(session_id, tool_call_id);
 CREATE INDEX IF NOT EXISTS idx_python_settlements_decided ON python_settlements(outcome) WHERE outcome = 'decided';
 
-CREATE TABLE invocation_program_objectives (
-    program_id TEXT PRIMARY KEY REFERENCES invocation_programs(id) ON DELETE CASCADE,
-    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    root_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    turn_id TEXT NOT NULL,
-    objective_id TEXT NOT NULL,
-    tool_call_id TEXT NOT NULL,
-    tool_name TEXT NOT NULL CHECK (tool_name IN (
-        -- values:internal/invocation.ObjectiveToolName
-        'command', 'verify'
-    )),
-    run_disposition TEXT NOT NULL CHECK (run_disposition IN (
-        -- codegen:VerificationRunDisposition.bound:start
-        'exact', 'related'
-        -- codegen:VerificationRunDisposition.bound:end
-    )),
-    artifact_kind TEXT NOT NULL,
-    artifact_identity TEXT NOT NULL,
-    artifact_version TEXT NOT NULL,
-    predicate_kind TEXT NOT NULL,
-    predicate_checker TEXT NOT NULL DEFAULT '',
-    predicate_selector TEXT NOT NULL DEFAULT '',
-    predicate_expected TEXT NOT NULL DEFAULT '',
-    display_name TEXT NOT NULL DEFAULT '',
-    declared_at TEXT NOT NULL,
-    admitted_at TEXT NOT NULL
-) STRICT;
-
-CREATE INDEX idx_invocation_program_objectives_session
-    ON invocation_program_objectives(session_id, objective_id);
-
-CREATE INDEX idx_invocation_program_objectives_root
-    ON invocation_program_objectives(root_session_id, objective_id);
-
-CREATE TABLE verification_settlements (
-    program_id TEXT NOT NULL,
-    terminal_occurrence_id TEXT NOT NULL,
-    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    root_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    turn_id TEXT NOT NULL DEFAULT '',
-    objective_id TEXT NOT NULL DEFAULT '',
-    tool_call_id TEXT NOT NULL DEFAULT '',
-    child_receipt_id TEXT NOT NULL DEFAULT '',
-    run_disposition TEXT NOT NULL CHECK (run_disposition IN (
-        -- codegen:VerificationRunDisposition:start
-        'exact', 'related', 'configured_project_check', 'observation'
-        -- codegen:VerificationRunDisposition:end
-    )),
-    execution_state TEXT NOT NULL CHECK (execution_state IN (
-        -- codegen:VerificationExecutionState:start
-        'unstarted', 'running', 'executed', 'unknown'
-        -- codegen:VerificationExecutionState:end
-    )),
-    observed_verdict TEXT NOT NULL DEFAULT '' CHECK (observed_verdict IN ('',
-        -- codegen:VerificationObservedVerdict:start
-        'passed', 'failed', 'unverifiable', 'skipped'
-        -- codegen:VerificationObservedVerdict:end
-    )),
-    objective_decision TEXT NOT NULL DEFAULT '' CHECK (objective_decision IN ('',
-        -- codegen:VerificationDecision:start
-        'verified', 'failed', 'unverified', 'skipped'
-        -- codegen:VerificationDecision:end
-    )),
-    exit_code INTEGER,
-    assertion_satisfied INTEGER CHECK (assertion_satisfied IS NULL OR assertion_satisfied IN (0,1)),
-    source_revision TEXT NOT NULL DEFAULT '',
-    source_root_digest TEXT NOT NULL DEFAULT '',
-    subject TEXT NOT NULL DEFAULT '',
-    detail_ref TEXT NOT NULL DEFAULT '',
-    refusal_code TEXT NOT NULL DEFAULT '',
-    display_name TEXT NOT NULL DEFAULT '',
-    settled_at TEXT NOT NULL,
-    PRIMARY KEY (program_id, terminal_occurrence_id)
-) STRICT, WITHOUT ROWID;
-
-CREATE INDEX idx_verification_settlements_session
-    ON verification_settlements(session_id, settled_at);
-
-CREATE INDEX idx_verification_settlements_root
-    ON verification_settlements(root_session_id, settled_at);
-
-CREATE INDEX idx_verification_settlements_objective
-    ON verification_settlements(root_session_id, objective_id, settled_at);
-
 CREATE TABLE IF NOT EXISTS process_runs (
     handle TEXT NOT NULL CHECK (handle != ''),
     attempt INTEGER NOT NULL CHECK (attempt >= 1),
@@ -7056,13 +6977,14 @@ FROM (
 -- the host. An event lives as long as a session that may read it.
 CREATE TABLE IF NOT EXISTS event_log_state (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-    epoch TEXT NOT NULL CHECK (epoch != ''),
-    updated_at TEXT NOT NULL
+    epoch TEXT NOT NULL CHECK (epoch != '')
 ) STRICT, WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS event_log (
     global_seq INTEGER PRIMARY KEY AUTOINCREMENT,
     epoch TEXT NOT NULL CHECK (epoch != ''),
+    session_id TEXT REFERENCES sessions(id) ON DELETE CASCADE,
+    payload_json TEXT,
     kind TEXT NOT NULL CHECK (kind != ''),
     task_id TEXT,
     requirement_id TEXT,
@@ -7070,11 +6992,15 @@ CREATE TABLE IF NOT EXISTS event_log (
     source_record_id TEXT NOT NULL DEFAULT '',
     task_outcome TEXT,
     requirement_state TEXT,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    CHECK ((session_id IS NULL) = (payload_json IS NULL))
 ) STRICT;
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_event_log_idempotency
-    ON event_log(epoch, kind, COALESCE(task_id, ''), round, source_record_id);
+    ON event_log(epoch, kind, COALESCE(task_id, ''), round, source_record_id)
+    WHERE session_id IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_event_log_session
+    ON event_log(session_id, kind, source_record_id) WHERE session_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_event_log_epoch_kind
     ON event_log(epoch, kind, global_seq);
 CREATE INDEX IF NOT EXISTS idx_event_log_task
@@ -7236,14 +7162,10 @@ CREATE TABLE owed_results (
     -- a turn that starts for another reason shows it.
     starts_turn INTEGER NOT NULL DEFAULT 1 CHECK (starts_turn IN (0, 1)),
     closed_at TEXT,
-    closed_by TEXT CHECK (closed_by IN (
-        -- values:internal/owedresults.ClosedBy
-        'opening', 'wait', 'read', 'subscription', 'source_gone'
-    )),
     -- The message or response that showed the result; null when its source is gone.
     closed_ref TEXT CHECK (closed_ref != ''),
     PRIMARY KEY (session_id, kind, source_id, attempt),
-    CHECK ((closed_at IS NULL) = (closed_by IS NULL) AND (closed_ref IS NULL) = (closed_by IS NULL OR closed_by = 'source_gone'))
+    CHECK (closed_ref IS NULL OR closed_at IS NOT NULL)
 ) STRICT, WITHOUT ROWID;
 
 CREATE INDEX idx_owed_results_open ON owed_results(session_id, opened_at) WHERE closed_at IS NULL;

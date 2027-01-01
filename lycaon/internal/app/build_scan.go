@@ -22,14 +22,8 @@ func (b *serveBuilder) wireScan() error {
 	}
 	b.sessions.Manager.Coordinator.Scans.Wait = coordinatorcontrol.ScanWaitState{
 		InFlight: func(ctx context.Context, sessionID string) bool {
-			requested, qErr := b.scanning.Store.Reads.ListBySessionID(ctx, sessionID)
-			if qErr != nil {
+			if running, qErr := b.runningScans(ctx, sessionID); qErr != nil || len(running) > 0 {
 				return true
-			}
-			for _, requestedScan := range requested {
-				if requestedScan.Status.IsActive() {
-					return true
-				}
 			}
 			owed, oErr := b.scanning.Store.FullPasses.FullPassOwedForSession(ctx, sessionID)
 			return oErr != nil || owed
@@ -48,8 +42,8 @@ func (b *serveBuilder) wireScan() error {
 		},
 	}
 	b.sessions.Manager.SetScanGuidance(b.scanning.Guidance)
-	if b.worker.merge != nil {
-		b.worker.merge.Scans = b.scanning.Cadence
+	if b.workerRuntime.Merge != nil {
+		b.workerRuntime.Merge.Scans = b.scanning.Cadence
 	}
 	roots := scanRoots{projects: b.storage.Projects, manager: b.sessions.Manager, host: b.execution.Host}
 	if b.storage.Sessions != nil {
@@ -126,4 +120,42 @@ func (b *serveBuilder) wireScan() error {
 		return err
 	}
 	return b.workflows.RegisterTools(b.execution.Host.Registry, b.execution.Host.Boundary, b.storage.Sessions.Sessions, b.settings.ProjectSurfaceGate(projectcontrib.SurfaceScanConfig, b.storage.Projects))
+}
+
+// runningScans lists the unfinished scans a session asked for.
+func (b *serveBuilder) runningScans(ctx context.Context, sessionID string) ([]string, error) {
+	requested, err := b.scanning.Store.Reads.ListBySessionID(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	var running []string
+	for _, one := range requested {
+		if one.Status.IsActive() {
+			running = append(running, one.ID)
+		}
+	}
+	return running, nil
+}
+
+// compareFinishedScan compares a scan with the one that scan_compare takes as its
+// baseline, or returns nil where that tool refuses to compare.
+func compareFinishedScan(ctx context.Context, scans scanbase.ScanCoordinator, scanID string) (*coordinatorcontrol.ScanComparison, error) {
+	var refused *scanbase.CompareReject
+	baseline, err := scanbase.ResolveCompareBaseline(ctx, scans, "", scanID, nil)
+	if err != nil {
+		if errors.As(err, &refused) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	compared, err := scans.Compare(ctx, baseline, scanID)
+	if err != nil {
+		if errors.As(err, &refused) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &coordinatorcontrol.ScanComparison{
+		New: compared.NewCount, NewCritical: compared.NewByLevel[string(api.FindingLevelCritical)], Resolved: compared.ResolvedCount,
+	}, nil
 }

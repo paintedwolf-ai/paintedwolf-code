@@ -297,6 +297,7 @@ func wireFieldNames(fields []Field) []string {
 // StructGoInternal records why exported structs have no wire projection.
 var StructGoInternal = map[string]string{
 	"WorkerFolders":         "host-only branch and state paths excluded from WorkerTask JSON",
+	"ShownEnd":              "finished work that a stored message shows; Message leaves it out of its JSON",
 	"ScanClaim":             "host-only scanner lease excluded from CodeScan JSON",
 	"BoardSnapshot":         "board assembly shape; BoardView is what serializes",
 	"BoardHostSlice":        "BoardSnapshot member; not carried by BoardView",
@@ -310,6 +311,7 @@ var StructGoInternal = map[string]string{
 	"TranscriptPageQuery":       "query-string carrier; parameters are declared in docs/openapi/components/parameters.yaml",
 	"ModelReasoning":            "Message carries it as json:\"-\"",
 	"WorkerSourceCall":          "WorkerTask carries it as json:\"-\"",
+	"WorkerJobRoot":             "WorkerTask carries it as json:\"-\"; persisted in worker_jobs.workspace_roots_json",
 	"DetectionPackRejectedRule": "pack loader diagnostic; DetectionPack carries the counts",
 
 	"PromoteOverlayInput":     "promote_overlay tool arguments, not an HTTP body",

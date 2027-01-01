@@ -2,6 +2,6 @@
 
 Repo and optional web fact-gathering — **not** another interview. Use intake answers as scope.
 
-Take the survey-ladder first move, then gather the facts the plan needs. Do **not** author the expand stub here — expand states the headings and frontmatter it needs. Optional short research notes in the bound file are fine; a freeform outline will **not** satisfy expand.
+Orient in the project first, then gather the facts the plan needs. Do **not** author the expand stub here — expand states the headings and frontmatter it needs. Optional short research notes in the bound file are fine; a freeform outline will **not** satisfy expand.
 
 **Done when:** facts are enough for expand. Leave research per Phase exit — the host stamps `research_satisfied` and moves on. Do **not** dispatch `plan-reviewer*` here — critics run only via optional critique from approve.

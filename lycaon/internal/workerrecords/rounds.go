@@ -200,9 +200,6 @@ type RoundReceipt struct {
 	// Accounted is the result admission accounted for, and AccountedJob its job.
 	Accounted    string `json:"accounted,omitempty"`
 	AccountedJob string `json:"accounted_job,omitempty"`
-	// UnseenRounds counts the earlier rounds of a worker without a chat; the
-	// chat this round opens holds none of them.
-	UnseenRounds int64 `json:"unseen_rounds,omitempty"`
 }
 
 func normalizeRoundSpec(spec RoundSpec, role Role) (RoundSpec, error) {
@@ -386,9 +383,6 @@ func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor 
 	}
 	if spec.AgentType != "" {
 		receipt.AgentType = spec.AgentType
-	}
-	if !w.ChildSessionID.Valid {
-		receipt.UnseenRounds = ordinal - 1
 	}
 	if spec.Accounts == "" {
 		return receipt, nil

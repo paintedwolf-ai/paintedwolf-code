@@ -41,7 +41,19 @@ func (p *Provider) folderGaps(ctx context.Context, view PassReadSession, scope R
 		return nil, err
 	}
 	gaps := resultGaps(scope.RootID, work)
-	if !cut && !coversFolder(work) {
+	// What an unread pass found or owes matters until a later one is complete.
+	latest := passes
+	if i := slices.IndexFunc(passes, func(item scanbase.PassWithScans) bool { return item.Pass.Complete }); i >= 0 {
+		latest = passes[:i]
+	}
+	unread := false
+	for _, item := range latest {
+		if item.Unread() {
+			unread = true
+			gaps = append(gaps, unreadableGap(item)...)
+		}
+	}
+	if !cut && !unread && !coversFolder(work) {
 		gaps = append(gaps, notStartedGap(scope.RootID, 1)...)
 	}
 	return gaps, nil
@@ -157,7 +169,7 @@ func (p *Provider) owedWork(ctx context.Context, view PassReadSession, scope Roo
 	}
 	for i, s := range confirmed {
 		at := slices.IndexFunc(passes, func(item scanbase.PassWithScans) bool { return item.Pass.PassID == s.AssessmentID })
-		if at < 0 {
+		if at < 0 || passes[at].Unread() {
 			continue
 		}
 		if confirmed[i], err = passes[at].Pass.Confirm(s); err != nil {

@@ -384,9 +384,9 @@ type countingQueuedSubmissions struct {
 	listed atomic.Int32
 }
 
-func (c *countingQueuedSubmissions) ListQueuedUserPromptSubmissions(ctx context.Context, sessionID string) ([]store.PromptSubmission, error) {
+func (c *countingQueuedSubmissions) ListRunnablePromptSubmissions(ctx context.Context, sessionID string) ([]store.PromptSubmission, error) {
 	c.listed.Add(1)
-	return c.SubmissionRepository.ListQueuedUserPromptSubmissions(ctx, sessionID)
+	return c.SubmissionRepository.ListRunnablePromptSubmissions(ctx, sessionID)
 }
 
 func TestLoopOnStateNeedsRepairStillEndsAdmissionRoundWhenSettlementFails(t *testing.T) {

@@ -71,7 +71,7 @@ func TestTaskExecutionPermissionCoversDifferentCommandsAndRevokes(t *testing.T) 
 		}
 	}
 	facts, _, _ := approvals.factsForAction(action, ApprovalConfig{}, ApprovalRuleLayers{})
-	facts.UserRule = &gate.UserRule{Category: "tool", Pattern: "command", Subject: "command"}
+	facts.UserRules = []gate.UserRule{{Category: "tool", Pattern: "command", Subject: "command"}}
 	verdict, independent := gate.Evaluate(facts, gate.PostureBalanced)
 	if verdict != gate.Ask || independent.Primary != api.GateUserRule {
 		t.Fatalf("task capability suppressed independent rule: %+v", independent)

@@ -67,6 +67,10 @@ func (m *Service) openDatabaseFrame(ctx context.Context, sess *api.Session, prof
 		profile = toolprofiles.DefaultToolProfileID
 	}
 	assignment, err := m.databaseAssignment(ctx, sess)
+	if errors.Is(err, errNoRound) {
+		// The instructions of a worker's next round are written before it runs.
+		return nil, workspace.ErrUnavailable
+	}
 	if err != nil {
 		return nil, err
 	}

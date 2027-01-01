@@ -5,9 +5,6 @@ command_tokens: [session-owned-process-control]
 record_write_operations: [workers.results_ahead]
 merge_reconcile_writes: true
 tools:
-  code_rewrite: true
-  survey_repo: sticky
-  summarize: sticky
   recall: sticky
   pack_board: sticky
   read_findings: sticky
@@ -48,8 +45,6 @@ tools:
   command: sticky
   python: sticky
   command_output: true
-  held_result: true
-  held_stop: true
   skills_read: sticky
   secret_generate: sticky
   secret_list: sticky

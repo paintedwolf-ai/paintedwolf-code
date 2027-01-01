@@ -14,9 +14,13 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/scan"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
+	"github.com/lycaon/lycaon/internal/testutil/enumvalues"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -74,7 +78,8 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 
 // observeDatabaseStops delivers every stop to one recipient.
 func observeDatabaseStops(ctx context.Context, s *Stock, h *oarproducers.Harness, cell oarproducers.AuthCell, stops []databaseStopCase, sum *CartesianSummary) error {
-	for _, variant := range stops {
+	recipient := cell.RefusalRecipient()
+	for stopIndex, variant := range stops {
 		for _, committed := range []bool{false, true} {
 			result := shell.Result{Status: 1, IncompleteEvidence: variant.partial}
 			if committed {
@@ -100,6 +105,9 @@ func observeDatabaseStops(ctx context.Context, s *Stock, h *oarproducers.Harness
 			}
 			if variant.refusal != nil {
 				cause = errors.Join(cause, variant.refusal)
+			}
+			if variant.progress != nil {
+				cause = errors.Join(cause, variant.progress)
 			}
 			if variant.coded != nil {
 				cause = errors.Join(cause, variant.coded)
@@ -136,7 +144,8 @@ func observeDatabaseStops(ctx context.Context, s *Stock, h *oarproducers.Harness
 				}
 			}
 			args := map[string]any{"command": `sqlite3 "$db/hidden-label.db" 'select secret_row from hidden_table'`}
-			obs := h.ObserveRejectedTool(ctx, cell, "command", args, rejection)
+			rejectionID := fmt.Sprintf("database/%d/%t/%t", stopIndex, committed, canSave)
+			obs := h.ObserveRejectedToolOnce(ctx, cell, recipient, rejectionID, "command", args, rejection)
 			label := fmt.Sprintf("database/command/%+v/%v/%s", variant, committed, cell.Label)
 			want := 0
 			if discoverable && !variant.revoked && !variant.fallback && variant.command != "" && cell.Reach.AcceptsField("command", "command") && cell.Reach.ProgramInvocation(ctx, "sqlite3", "-readonly", variant.database(), variant.command) {
@@ -320,6 +329,7 @@ func runPythonDatabaseSettlementOAR(ctx context.Context, s *Stock, h *oarproduce
 		},
 	}
 	return runCellSweeps(ctx, cells, sum, func(ctx context.Context, _ int, cell oarproducers.AuthCell, sum *CartesianSummary) error {
+		recipient := cell.RefusalRecipient()
 		for _, tc := range cases {
 			rejection := toolhost.PythonChangesStop(tc.settlement, tc.fileReport)
 			if rejection == nil {
@@ -328,7 +338,7 @@ func runPythonDatabaseSettlementOAR(ctx context.Context, s *Stock, h *oarproduce
 			if rejection.Code != tc.wantCode {
 				return fmt.Errorf("python settlement %s: got %s, want %s", tc.name, rejection.Code, tc.wantCode)
 			}
-			obs := h.ObserveRejectedTool(ctx, cell, "python", map[string]any{"code": "db.commit()"}, rejection)
+			obs := h.ObserveRejectedToolOnce(ctx, cell, recipient, "python-database-settlement/"+tc.name, "python", map[string]any{"code": "db.commit()"}, rejection)
 			label := fmt.Sprintf("python-database-settlement/%s/%s", tc.name, cell.Label)
 			if obs.Kind != oarproducers.RefusalDeliveryPolicyRule || obs.Code != tc.wantCode.String() || obs.Historical == "" {
 				return fmt.Errorf("%s: unexpected refusal delivery %+v", label, obs)
@@ -403,7 +413,10 @@ type databaseStopCase struct {
 	// coded is what a record relation refused the read with.
 	coded   recordrelations.CodedError
 	refusal error
-	tools   []string
+	// progress is how far a read came, or the limit that ended it. No recovery
+	// follows from it.
+	progress error
+	tools    []string
 	// fallback simulates a recovery projection that fell back to another root
 	// (Discovery set, Relation cleared).
 	fallback bool
@@ -462,26 +475,90 @@ func databaseStops(queries map[string][]string) ([]databaseStopCase, error) {
 		databaseStopCase{kind: shell.RecordsReadOnly, roots: capped, rootsMore: 7},
 		databaseStopCase{kind: shell.RecordsReadOnly, roots: []string{visibleDatabase}, revoked: true},
 	)
+	limit := errors.New("limit")
+	cases = append(cases,
+		databaseStopCase{kind: shell.BudgetExceeded, progress: &recordrelations.WorkLimitError{Relation: recordrelations.SourceChanges, NarrowBy: []string{"path"}, Err: limit}},
+		databaseStopCase{kind: shell.BudgetExceeded, progress: &recordrelations.WorkLimitError{Relation: recordrelations.SourceChanges, NarrowBy: []string{"path", "version"}, Err: limit}},
+		databaseStopCase{kind: shell.Filling, progress: &relation.Filling{Read: 1, Total: 3}},
+	)
 	records, err := recordsStops()
-	return append(append(cases, records...), relationRefusals()...), err
+	if err != nil {
+		return nil, err
+	}
+	refused, err := relationRefusals()
+	return slices.Concat(cases, records, refused), err
 }
 
-// relationRefusals refuses writes of a record relation, with the relation known
-// and unknown. No recovery supplies the name. A change to
-// workers that no statement may make leads to the tools that make it.
-func relationRefusals() []databaseStopCase {
+// relationRefusals refuses writes of a record relation for every reason that the
+// host declares, with the relation known and unknown. No recovery supplies the
+// name. A change to workers that no statement may make leads to the tools that
+// make it.
+func relationRefusals() ([]databaseStopCase, error) {
+	reasons, err := enumvalues.Of[recordrelations.WriteRefusalReason]()
+	if err != nil {
+		return nil, err
+	}
+	reasons = append(reasons, recordcommits.ReasonStopped)
 	var cases []databaseStopCase
-	for _, relation := range []recordrelations.Name{recordrelations.Workers, ""} {
-		cases = append(cases, databaseStopCase{kind: shell.DatabaseHostOwned, relation: string(relation), refusal: &recordrelations.HostOwnedError{Table: string(relation), Column: "round"}})
-		for _, reason := range []recordrelations.WriteRefusalReason{recordrelations.ReasonWriteKindWithheld, recordrelations.ReasonContextNotAllowed, recordrelations.ReasonConflictClause} {
-			refused := databaseStopCase{kind: shell.PlanInvalid, relation: string(relation), refusal: &recordrelations.RequestInvalidError{Table: string(relation), Reason: string(reason)}}
-			if relation == recordrelations.Workers && reason != recordrelations.ReasonConflictClause {
+	for _, name := range []recordrelations.Name{recordrelations.Workers, ""} {
+		cases = append(cases, databaseStopCase{kind: shell.DatabaseHostOwned, relation: string(name), refusal: &recordrelations.HostOwnedError{Table: string(name), Column: "round"}})
+		explained := map[string]bool{}
+		for _, reason := range reasons {
+			if reason == recordrelations.ReasonHostOwnedColumn {
+				continue
+			}
+			invalid := &recordrelations.RequestInvalidError{Table: string(name), Reason: string(reason)}
+			fact, err := refusalFact(invalid)
+			if err != nil {
+				return nil, err
+			}
+			if explained[fact] {
+				continue
+			}
+			explained[fact] = true
+			if name != "" {
+				invalid.RowID, invalid.Accepts = "row-7", []string{"`INSERT`", "`DELETE`"}
+			}
+			refused := databaseStopCase{kind: shell.PlanInvalid, relation: string(name), refusal: invalid}
+			if name == recordrelations.Workers && (fact == "change_not_permitted" || fact == "change_in_background") {
 				refused.tools = []string{"task", "worker_cancel"}
 			}
 			cases = append(cases, refused)
 		}
 	}
-	return cases
+	// The plan refuses for reasons of its own.
+	planReasons, err := enumvalues.Of[progress.WriteRefusalReason]()
+	if err != nil {
+		return nil, err
+	}
+	for _, reason := range planReasons {
+		name := recordrelations.Plan
+		if reason == progress.WriteCheckInvalid {
+			name = recordrelations.PlanChecks
+		}
+		for _, row := range []string{"", "7"} {
+			invalid := &recordrelations.RequestInvalidError{Table: string(name), Reason: string(reason), RowID: row, Accepts: []string{"`INSERT`", "`UPDATE (label, state, position)`"}}
+			if _, err := refusalFact(invalid); err != nil {
+				return nil, err
+			}
+			cases = append(cases, databaseStopCase{kind: shell.PlanInvalid, relation: string(name), refusal: invalid})
+		}
+	}
+	return cases, nil
+}
+
+// refusalFact is the one fact by which the host explains a refused change.
+func refusalFact(refused *recordrelations.RequestInvalidError) (string, error) {
+	var facts []string
+	for name := range projectpaths.DatabaseStop(shell.PlanInvalid, refused, shell.Result{}).Data {
+		if strings.HasPrefix(name, "change_") {
+			facts = append(facts, name)
+		}
+	}
+	if len(facts) != 1 {
+		return "", fmt.Errorf("a change refused for %q is explained by %q, want one fact", refused.Reason, facts)
+	}
+	return facts[0], nil
 }
 
 // recordsStops takes from the record catalog one required value with its

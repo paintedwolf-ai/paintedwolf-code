@@ -42,7 +42,7 @@ func TestSecretOutsideSinkDiagnostics_Card02(t *testing.T) {
 		if !strings.Contains(text, "here-document") {
 			t.Fatalf("expected here-document in refusal, got %q", text)
 		}
-		if !strings.Contains(text, "edit --path FILE") {
+		if !strings.Contains(text, "sed -i") {
 			t.Fatalf("expected file-edit form in refusal, got %q", text)
 		}
 	})

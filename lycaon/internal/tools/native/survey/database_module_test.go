@@ -46,7 +46,7 @@ func TestManifestIsPinnedWithItsSource(t *testing.T) {
 			tc.Identity.ProjectID = "p"
 			docs := &databaseDrafts{drafts: map[string]tools.EditorDocumentText{}}
 			edit := func(revision int64, text string) {
-				docs.drafts["go.mod"] = tools.EditorDocumentText{ID: "mod", Path: "go.mod", RootID: "r1", Revision: revision, Text: text, Dirty: true}
+				docs.drafts["go.mod"] = tools.EditorDocumentText{ID: "mod", Path: "go.mod", RootID: "r1", Revision: revision, Text: text}
 			}
 			if test.draft != "" {
 				edit(1, test.draft)

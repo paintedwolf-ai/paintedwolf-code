@@ -56,9 +56,18 @@ func TestScanRefusalsFollowTheWayThatWasCalled(t *testing.T) {
 
 func TestSecretRefusalsNameOnlyFormsTheReaderCanRun(t *testing.T) {
 	stock, h, cells := refusalCells(t, []string{"command"},
-		[]string{"tee", "FILE"}, []string{"yq", "-i", ".", "FILE"}, []string{"jq-edit", "--path", "FILE", "--query", "."}, []string{"external"})
+		[]string{"tee", "FILE"}, []string{"yq", "-i", ".", "FILE"}, []string{"external"})
 	var summary CartesianSummary
 	contractcheck.FailErr(t, "deliver secret refusals", runSecretRefusals(t.Context(), stock, h, cells, &summary))
+	if len(summary.Violations) > 0 {
+		t.Fatal(summary.Violations)
+	}
+}
+
+func TestPathRefusalsNameThePlaceAndAReachableStep(t *testing.T) {
+	stock, h, cells := refusalCells(t, []string{"command", "view_image", "scan_pack"})
+	var summary CartesianSummary
+	contractcheck.FailErr(t, "deliver path refusals", runPathRefusals(t.Context(), stock, h, cells, &summary))
 	if len(summary.Violations) > 0 {
 		t.Fatal(summary.Violations)
 	}

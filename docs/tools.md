@@ -10,9 +10,9 @@ How the agent's capabilities are shaped, admitted, settled and presented. The mo
 
 ## Model and altitude
 
-`command` is the single entry point for filesystem, search, structural edit, Git, HTTP and process work. Operations such as `read`, `grep`, `find`, `edit`, `write`, `jq_edit` and `http_request` bind to their subsystem owners for receipts, approvals and policy, never as callable tool names.
+`command` is the single entry point for filesystem, search, editing, Git, HTTP and process work. Operations such as `read`, `grep`, `find`, `write`, `delete` and `http_request` bind to their subsystem owners for receipts, approvals and policy, never as callable tool names.
 
-Structured tools exist only where a program cannot carry the host lifecycle (durable leases, a person in the loop or a live resource): workers and overlays, workflow, source history, decisions, managed secrets, browser and terminal sessions, waits, verification, Python, recall, scans, web research, `summarize`, `survey_repo` and `code_rewrite`.
+Structured tools exist only where a program cannot carry the host lifecycle (durable leases, a person in the loop or a live resource): workers and overlays, workflow, source history, decisions, managed secrets, browser and terminal sessions, waits, Python, recall, scans and web research.
 
 Prefer the highest-level capability: domain tool, confined MCP tool, then `command`.
 
@@ -95,9 +95,9 @@ Result prose is presentation; outcomes, codes, handles, verdicts, and evidence r
 
 A profile declares what a role may request: tools, filesystem scope, `command_effects` (`read_only`, `mutation`, `external_exec`, `network_egress`) and budgets. Coordinator surfaces and posture narrow it further; the effect boundary still decides each effect.
 
-Each model call compiles one typed tool plan from the surface, profile, attached folders, live resources, activations and MCP definitions, which provider schemas, invocation reachability and `request_tools` all read. A surface's `floor` is always offered; `loadable` tools join when predicted, requested or previously used. Unoffered calls receive `TOOL_NOT_OFFERED` without running so the model can load them. A surface that fails to compile is closed, never unrestricted.
+Each model call compiles one tool plan from the surface, profile, attached folders, activations and MCP definitions, which provider schemas, invocation reachability and `request_tools` all read. A surface's `floor` is always offered; `loadable` tools join when predicted, requested or previously used. A tool that starts a job, watch, terminal, page or worker brings its controls, so the prompt cache survives. Unoffered calls receive `TOOL_NOT_OFFERED` without running so the model can load them. A surface that fails to compile is closed, never unrestricted.
 
-Calls in one response run together only per `batch_policy`: `serial` for mutations, spawns or resources; `shared` for bounded reads; `same_tool` for one name. Each keeps its own receipt.
+Calls in one response run together only per `batch_policy`: `serial` for mutations, spawns or resources; `shared` for bounded reads. Each keeps its own receipt.
 
 ## Long-running work
 
@@ -105,12 +105,11 @@ Programs and repository walks return handles after a bounded foreground wait.
 
 - **Command jobs.** A `running` program continues without replay. `command_output` reads retained output. `kill` targets only session jobs and their descendants.
 - **Room for output.** Stored output shares one row-counted limit (`internal/outputspace`). When room is needed, oldest results release files (rows and previews stay; reads report removal). Running programs count while leaving room for the next command.
-- **Held calls.** Only read-only `detach_after_budget` tools (`summarize`, `survey_repo`) can return `{"running": true, "handle": "held-1", "tool": "summarize", "waited_ms": 30000}`. Effects settle within their turn. `held_result` reads outcomes. `held_stop` or restart ends the call.
-- **Waits and watches.** `wait` parks without occupying a worker slot until a handle, worker, watch match, HTTP status, port or timeout settles it. Programs blocked solely on `sleep` or `wait` share this durable, idempotent lease. Restart interrupts them without replay. An interrupted program carries its continuation (`resume.command`, plus `resume.cwd` when named) with remaining time, or `resume.unavailable`; after a restart that comes from the lease's latest wait record. `watch` registers alternatives while work continues. Delivered matches earn citable `watch_match#N` receipts. A worker's subscriptions pass to its next round and retire when none follows; blocking waits and process handles end with the round. One-shot timers select the earliest alternative. Delays must end before expiry. Local timers use the first repeated minute or first valid minute after a gap. After sleep or restart, agent timers group missed ticks. Standing timers record each miss and consider only the newest instant for catch-up within one period or 24 hours, whichever is shorter.
+- **Waits and watches.** `wait` parks without occupying a worker slot until a handle, worker, watch match, HTTP status, port or timeout settles it. Programs blocked solely on `sleep` or `wait` share this durable, idempotent lease. Restart interrupts them without replay. An interrupted program carries its continuation (`resume.command`, plus `resume.cwd` when named) with remaining time, or `resume.unavailable`. `watch` registers alternatives while work continues. Delivered matches earn citable `watch_match#N` receipts. A worker's subscriptions pass to its next round and retire when none follows; blocking waits and process handles end with the round. One-shot timers select the earliest alternative. Delays must end before expiry. Local timers use the first repeated minute or first valid minute after a gap. After sleep or restart, agent timers group missed ticks. Standing timers record each miss and consider only the newest instant for catch-up within one period or 24 hours, whichever is shorter.
 
 ### Interactive exec (PTY)
 
-`command` with `terminal_capture` runs one process in a sealed PTY and returns its settled screen, so the approval and the evidence describe the same action. Terminal tools hold a PTY when input or several states matter. Authority freezes at process start; a later need opens a new process.
+`command` with `terminal_capture` runs one process in a sealed PTY and returns its settled screen, so the approval and the evidence describe the same action. Terminal tools hold a PTY when input or several states matter. Authority freezes at process start.
 
 ## Evidence and provenance
 

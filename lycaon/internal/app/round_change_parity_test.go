@@ -217,7 +217,7 @@ func TestRoundChangeReadersPropagateDamagedJobErrors(t *testing.T) {
 	testutil.FailErr(t, "Worker", err)
 	snap, err := reader.ReadBounded(ctx, coord, w, 10)
 	testutil.FailErr(t, "read the worker of a damaged job", err)
-	if snap.View.State != api.WorkerStateRecovering || snap.View.Reason != workerstate.ReasonUnreadable {
+	if snap.View.State != api.WorkerStateRecovering || snap.View.Reason != workerstate.ReasonResultUnread {
 		t.Fatalf("worker of a damaged job = %+v", snap.View)
 	}
 	rosterSrc := workerroster.Source{Reader: reader, Shown: workerroster.NewShownQuestions()}

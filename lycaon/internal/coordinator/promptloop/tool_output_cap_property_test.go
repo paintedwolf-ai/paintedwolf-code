@@ -766,7 +766,7 @@ func TestEvidenceMatchesDeliveredToolBody(t *testing.T) {
 			input := guidance.EnrichInput{
 				Session: sess, Tool: call.Name, Output: tc.body,
 				Args:  map[string]any{"_pending_feedback_line": pending},
-				Facts: guidance.ToolResultFacts{}.WithCode(policycode.RepoMapEmpty),
+				Facts: guidance.ToolResultFacts{}.WithCode(policycode.InvocationSettlementRefused),
 			}
 			result := enricher.Enrich(ctx, input)
 			run := toolInvocation{invoked: true, content: result.Body, facts: result.Facts}
@@ -782,7 +782,7 @@ func TestEvidenceMatchesDeliveredToolBody(t *testing.T) {
 			testutil.FailErr(t, "commit", loop.Batch.enrichToolRow(ctx, sess.ID, sess, call.Name, call.Args, &msg, nil, true, run.presentation(msg.Origin, call.Name), &promptLoopTurnState{limits: settings.SessionLimits{MaxToolResultBytes: limit}}))
 			prefix := "[read#1]\n" + saved
 			notes, ok := strings.CutPrefix(msg.Content, prefix)
-			if !ok || notes != run.facts.HostNote || !strings.Contains(notes, pending) || !result.Facts.RenderedCode(policycode.RepoMapEmpty) ||
+			if !ok || notes != run.facts.HostNote || !strings.Contains(notes, pending) || !result.Facts.RenderedCode(policycode.InvocationSettlementRefused) ||
 				msg.Content != msg.ToolResult.Content || toolWireProjectionBytes(msg) > limit {
 				t.Fatalf("message does not preserve evidence and complete feedback: saved %d, message %d, notes %d", len(saved), len(msg.Content), len(notes))
 			}

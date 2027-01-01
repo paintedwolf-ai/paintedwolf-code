@@ -309,7 +309,7 @@ func applyAndExec(profile []byte, resolved string, target []string) error {
 	if err != nil {
 		return ClassifyExecError(resolved, err)
 	}
-	if ended < 0 {
+	if ended.Count < 0 {
 		linuxsandbox.ReportSettledUnavailable()
 	} else {
 		linuxsandbox.ReportSettled(ended)

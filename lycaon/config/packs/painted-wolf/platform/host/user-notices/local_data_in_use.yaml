@@ -1,0 +1,5 @@
+surfaces: [http]
+notification: { tier: non_catastrophic, scope: session }
+title: Some data was kept
+message: A program may still be using some of these files.
+suggested_action: Wait for the program to finish or stop it, then clear this data again.

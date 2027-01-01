@@ -7,13 +7,10 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/session/policyfacts"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/toolhost"
@@ -128,7 +125,6 @@ func TestManagedCommandPropagatesOrderedOutsidePathsAcrossFailedLaterStage(t *te
 			"def test_ok_with_later_open():\n    try:\n        open('/opt/later_explicit.txt')\n    except OSError:\n        pass\n    assert 1 + 1 == 2\n",
 		), 0o644))
 
-		var noIniAttempts int32
 		for _, tc := range []struct {
 			name    string
 			withIni bool
@@ -153,26 +149,14 @@ func TestManagedCommandPropagatesOrderedOutsidePathsAcrossFailedLaterStage(t *te
 				t.Fatalf("clean pytest (%s) failed: status=%d raw=%s", tc.name, cmdResult.Status, raw)
 			}
 			obs := callOut.Facts.PythonOutsidePaths
-			if obs != nil && obs.Summary != nil {
-				t.Logf("clean pytest (%s) inherited-locale observations: attempts=%d hasOmitted=%v samples=%+v",
-					tc.name, obs.Summary.Attempts, obs.Summary.HasOmitted, obs.Summary.Samples)
+			if tc.name != "without_ini_later_explicit_open" {
+				if !obs.Empty() {
+					t.Fatalf("clean pytest (%s) looked for its settings and was told of a refusal: %+v", tc.name, obs.Summary)
+				}
+				continue
 			}
-			if tc.name == "without_ini" && obs != nil && obs.Summary != nil {
-				noIniAttempts = obs.Summary.Attempts
-			}
-			if tc.name == "without_ini_later_explicit_open" {
-				if obs.Empty() || !obs.Summary.HasOmitted {
-					t.Fatalf("without_ini_later_explicit_open expected saturated HasOmitted=true, got %+v", obs)
-				}
-				if noIniAttempts > 0 && obs.Summary.Attempts <= noIniAttempts {
-					t.Fatalf("expected attempts to increase after later explicit open: baseline=%d got=%d", noIniAttempts, obs.Summary.Attempts)
-				}
-				gc := oar.NewGuardContext()
-				policyfacts.ObservePythonOutsidePaths(context.Background(), gc, obs)
-				pathsDisplay, _ := gc.ObservationData["python_outside_paths_display"].(string)
-				if !strings.HasSuffix(pathsDisplay, ", …") || len(pathsDisplay) > 128 {
-					t.Fatalf("expected bounded omission marker in screened display, got %q (len=%d)", pathsDisplay, len(pathsDisplay))
-				}
+			if obs.Empty() || len(obs.Summary.Samples) != 1 || obs.Summary.Samples[0].Path != "/opt/later_explicit.txt" {
+				t.Fatalf("refused paths = %+v, want only the file that the test opens", obs)
 			}
 		}
 	})

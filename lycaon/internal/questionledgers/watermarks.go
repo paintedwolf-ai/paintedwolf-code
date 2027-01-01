@@ -22,6 +22,12 @@ func RecordTaskStartedTx(ctx context.Context, tx *sql.Tx, taskKind, taskID strin
 	if err != nil {
 		return err
 	}
+	return RecordSessionsTaskStartedTx(ctx, tx, taskKind, taskID, sessions...)
+}
+
+// RecordSessionsTaskStartedTx is RecordTaskStartedTx for a task whose sessions
+// the caller knows.
+func RecordSessionsTaskStartedTx(ctx context.Context, tx *sql.Tx, taskKind, taskID string, sessions ...string) error {
 	if len(sessions) == 0 {
 		return nil
 	}
@@ -86,6 +92,12 @@ func RecordTaskSettledTx(ctx context.Context, tx *sql.Tx, taskKind, taskID strin
 	if err != nil {
 		return err
 	}
+	return RecordSessionsTaskSettledTx(ctx, tx, taskKind, taskID, sessions...)
+}
+
+// RecordSessionsTaskSettledTx is RecordTaskSettledTx for a task whose sessions
+// the caller knows.
+func RecordSessionsTaskSettledTx(ctx context.Context, tx *sql.Tx, taskKind, taskID string, sessions ...string) error {
 	if len(sessions) == 0 {
 		return nil
 	}

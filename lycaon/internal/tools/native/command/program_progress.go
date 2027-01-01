@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools/native/reporting"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -21,17 +22,6 @@ import (
 type ProgramProgressOwner interface {
 	ProgramProgressStore() progress.Store
 	ProgramProgressReconciler() progress.TxReconciler
-}
-
-// ProgramProgressOutcome reports the independently settled progress_update
-// result in the same shape as standalone update_progress.
-type ProgramProgressOutcome struct {
-	Status               string                        `json:"status"`
-	DocumentChanged      bool                          `json:"document_changed"`
-	StateChanged         bool                          `json:"state_changed"`
-	ClosedItemIDs        []string                      `json:"closed_item_ids,omitempty"`
-	ReconciliationStatus progress.ReconciliationStatus `json:"reconciliation_status,omitempty"`
-	Snapshot             progress.RequestSnapshot      `json:"snapshot"`
 }
 
 func extractProgramProgressUpdate(tool string, args map[string]any) (*toolexecution.ProgramProgressUpdate, error) {
@@ -81,7 +71,7 @@ func applyProgramProgress(
 	prepared *toolexecution.PreparedProgramEnvelope,
 	store progress.Store,
 	reconciler progress.TxReconciler,
-) (*ProgramProgressOutcome, error) {
+) (*progress.UpdateReceipt, error) {
 	if prepared == nil {
 		return nil, nil
 	}
@@ -94,14 +84,14 @@ func applyProgramProgress(
 		return nil, settleFailedProgramProgress(settleCtx, r, run, res, detailRef, err)
 	}
 	if run.tc.Effects.Out != nil {
-		advanced := res.Outcome.AdvancesWorkflow()
-		run.tc.Effects.Out.Facts.WorkflowAdvanced = &advanced
+		// The program's own records may have advanced it already.
+		if advanced := res.Outcome.AdvancesWorkflow(); advanced || run.tc.Effects.Out.Facts.WorkflowAdvanced == nil {
+			run.tc.Effects.Out.Facts.WorkflowAdvanced = &advanced
+		}
 	}
 	receiptState := api.CommandProgressReceiptStateUnchanged
-	status := "unchanged"
 	if res.Outcome.Updated {
 		receiptState = api.CommandProgressReceiptStateCommitted
-		status = "updated"
 	}
 	if settleErr := r.Recorder.SettleProgramProgress(settleCtx, invocation.ProgressSettlement{
 		Identity:        res.Identity,
@@ -111,14 +101,9 @@ func applyProgramProgress(
 	}); settleErr != nil {
 		return nil, recoverCommittedProgressSettlementFault(settleCtx, r, run, res, detailRef, settleErr)
 	}
-	return &ProgramProgressOutcome{
-		Status:               status,
-		DocumentChanged:      res.Outcome.Updated,
-		StateChanged:         res.Outcome.StateChanged,
-		ClosedItemIDs:        res.Outcome.ClosedItemIDs,
-		ReconciliationStatus: res.Outcome.ReconciliationStatus,
-		Snapshot:             progress.ForRequest(res.Identity.RootSessionID, res.Outcome.Snapshot),
-	}, nil
+	receipt := progress.NewUpdateReceipt(res.Outcome, nil)
+	receipt.Message = reporting.ProgressReceiptMessage(ctx, receipt)
+	return &receipt, nil
 }
 
 func settleFailedProgramProgress(

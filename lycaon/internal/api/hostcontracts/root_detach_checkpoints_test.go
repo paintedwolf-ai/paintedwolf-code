@@ -2,8 +2,6 @@ package hostcontracts
 
 import (
 	"errors"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -79,7 +77,7 @@ func (f *movedFolder) saveState(t *testing.T, p *project.Project, path string) (
 	session, err := f.sessions.Sessions.Create(t.Context(), wire.CreateSessionRequest{ProjectID: p.ID}, p.ID)
 	testutil.FailErr(t, "create session", err)
 	key := enginepaths.SavedRootKey(path)
-	testutil.FailErr(t, "save checkpoint", f.sessions.Checkpoints.PutCheckpoint(t.Context(), key, session.ID, "anchor", "2026-01-01T00:00:00Z", "{}", nil))
+	testutil.FailErr(t, "save checkpoint", f.sessions.Checkpoints.PutCheckpoint(t.Context(), key, "", session.ID, "anchor", "2026-01-01T00:00:00Z", "{}", nil))
 	folder, now := fspath.CanonicalPath(path), time.Now().UTC()
 	testutil.FailErr(t, "save scan demand", f.scans.Series.UpsertSeries(t.Context(), scan.SeriesRow{
 		CanonicalPath: folder, ScannerID: "test-scanner", DesiredPaths: []string{"main.go"},
@@ -111,10 +109,8 @@ func (f *movedFolder) detach(t *testing.T, p *project.Project, path string) {
 		if root.Path != path {
 			continue
 		}
-		rec := httptest.NewRecorder()
-		f.srv.ServeHTTP(rec, contractfixture.NewAuthedRequest(http.MethodDelete, "/v1/projects/"+p.ID+"/roots/"+root.ID, nil))
-		if rec.Code != http.StatusNoContent {
-			t.Fatalf("detach = %d body = %s", rec.Code, rec.Body.String())
+		if got := contractfixture.RemoveRoot(t, f.srv, p.ID, root.ID, false); got.RootState != "removed" {
+			t.Fatalf("detach = %+v", got)
 		}
 		contractfixture.DrainBackground(t, f.srv)
 		return

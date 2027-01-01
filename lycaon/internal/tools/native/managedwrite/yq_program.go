@@ -9,7 +9,6 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-	nativejq "github.com/lycaon/lycaon/internal/tools/native/jq"
 )
 
 // The ways an expression can need more of a secret than its place, as
@@ -62,7 +61,7 @@ func composeProgram(query, mark string, variables []SecretVariable) (string, *co
 	}
 	q, err := gojq.Parse(query)
 	if err != nil {
-		return "", nil, nativejq.RejectQuery(query, err)
+		return "", nil, rejectQuery(query, err)
 	}
 	if err := c.check(q, false); err != nil {
 		return "", nil, err

@@ -327,7 +327,7 @@ func incompleteReasons(result shell.Result) string {
 	if len(reasons) == 0 {
 		return ""
 	}
-	return " records_incomplete_reason=" + strings.Join(reasons, ",")
+	return fmt.Sprintf(" records_incomplete_reason=%s", strings.Join(reasons, ","))
 }
 
 // databaseBroker is shared by managed command and Portable Python. It binds the
@@ -365,7 +365,7 @@ func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sand
 			if tc.Host.RecordReaders != nil {
 				readers = *tc.Host.RecordReaders
 			}
-			tc.Host.BindRecordReadersForReach(reach, &readers)
+			tc.Host.BindRecordReadersForReach(tc, reach, &readers)
 			return &readers
 		}
 		if tc.Host.RootRecordReaders == nil || entry.RootID() == "" {

@@ -9,11 +9,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/exposure"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	nativejq "github.com/lycaon/lycaon/internal/tools/native/jq"
 	"github.com/lycaon/lycaon/internal/tools/native/managedwrite"
 )
 
@@ -235,16 +237,42 @@ func TestYqErrorsQuoteNoValueOfTheFile(t *testing.T) {
 			request, err := managedwrite.ParseYqRequest(bound, fields)
 			testutil.FailErr(t, "parse", err)
 			_, err = managedwrite.Execute(t.Context(), env.deps, env.tc, request)
+			var failed *nativejq.QueryError
+			if !errors.As(err, &failed) {
+				t.Fatalf("ended with %v, want an error of the expression", err)
+			}
+			if want != "" && err.Error() != want {
+				t.Errorf("the error says %q, want %q", err, want)
+			}
+			exposure.Absent(t, err.Error(), "PartQ1")
+		})
+	}
+}
+
+// An expression without an end stops at the limits of the command, before the
+// secret is looked up.
+func TestYqStopsAProgramAtItsLimits(t *testing.T) {
+	env := newManagedWriteTestEnv(t)
+	path := filepath.Join(env.root, "e.yaml")
+	testutil.FailErr(t, "write the file", os.WriteFile(path, []byte("k: 1\n"), 0o600))
+	env.deps.Program = managedwrite.ProgramLimits{Outputs: 50, Elapsed: 50 * time.Millisecond}
+	for query, limit := range map[string]string{
+		"repeat(.) | .k = $v":       "query_outputs",
+		"until(false; .) | .k = $v": "query_elapsed_ms",
+	} {
+		t.Run(limit, func(t *testing.T) {
+			calls := env.resolveCalls.Load()
+			bound, fields := bindCommand(t, "yq", "yq", "-i", "--arg", "v", env.newRef, query, "e.yaml")
+			request, err := managedwrite.ParseYqRequest(bound, fields)
+			testutil.FailErr(t, "parse", err)
+			_, err = managedwrite.Execute(t.Context(), env.deps, env.tc, request)
 			reject := toolrejection.AsToolReject(err)
-			if reject == nil {
-				t.Fatalf("ended with %v, want a refusal", err)
+			if reject == nil || reject.Code != policycode.CommandLimitExceeded || reject.Data["limit_id"] != limit {
+				t.Fatalf("ended with %v, want the limit %s", err, limit)
 			}
-			if detail, _ := reject.Data["detail"].(string); want != "" && detail != want {
-				t.Errorf("the refusal says %q, want %q", detail, want)
+			if env.resolveCalls.Load() != calls {
+				t.Error("the secret was looked up")
 			}
-			data, err := json.Marshal(reject.Data)
-			testutil.FailErr(t, "encode the refusal", err)
-			exposure.Absent(t, string(data), "PartQ1")
 		})
 	}
 }

@@ -1,13 +1,14 @@
 package command
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"iter"
 	"log/slog"
 	"maps"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -19,15 +20,27 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
-func (r *programRun) lookupCustody(ctx context.Context, normPaths []string) (evidence.ExternalContent, error) {
-	if len(normPaths) == 0 {
+func (r *programRun) lookupCustody(ctx context.Context, files []evidence.OriginFile) (evidence.ExternalContent, error) {
+	if len(files) == 0 {
 		return evidence.ExternalContent{}, nil
 	}
 	stored, _, err := r.storedCustody(ctx)
 	if err != nil {
 		return evidence.ExternalContent{}, err
 	}
-	return r.provenance.origins.ofAll(normPaths, stored), nil
+	return r.provenance.origins.ofAll(files, stored), nil
+}
+
+// loadedCustody is the record as it was last read, without asking for newer ones.
+func (r *programRun) loadedCustody(ctx context.Context) (evidence.RecordedOrigins, error) {
+	r.provenance.storedMu.Lock()
+	stored := r.provenance.stored
+	r.provenance.storedMu.Unlock()
+	if stored != nil {
+		return stored, nil
+	}
+	stored, _, err := r.storedCustody(ctx)
+	return stored, err
 }
 
 // storedCustody reads what the session and its chat have recorded about files.
@@ -103,7 +116,7 @@ func (r *programRun) readStoredCustody(ctx context.Context, store programCustody
 			return nil, nil, nil, err
 		}
 		versions[id] = ver
-		origins, err := store.ExternalCustody(ctx, id, r.projectDir(), r.writeID())
+		origins, err := store.ExternalCustody(ctx, id, r.writeID())
 		if err != nil {
 			return nil, nil, nil, err
 		}
@@ -116,15 +129,15 @@ func (r *programRun) readStoredCustody(ctx context.Context, store programCustody
 // sessionOrigins joins the records of a session and its chat.
 type sessionOrigins []evidence.RecordedOrigins
 
-func (s sessionOrigins) Of(path string, covered map[string]int) evidence.ExternalContent {
+func (s sessionOrigins) Of(file evidence.OriginFile, covered map[string]int) evidence.ExternalContent {
 	var content evidence.ExternalContent
 	for _, origins := range s {
-		content.Add(origins.Of(path, covered))
+		content.Add(origins.Of(file, covered))
 	}
 	return content
 }
 
-func (s sessionOrigins) Within(folder string) []evidence.FileOrigin {
+func (s sessionOrigins) Within(folder evidence.OriginFile) []evidence.FileOrigin {
 	var within []evidence.FileOrigin
 	for _, origins := range s {
 		within = append(within, origins.Within(folder)...)
@@ -195,12 +208,12 @@ func (r *programRun) unpackFilesObserver(ctx context.Context) func(archivePath s
 		}
 		announced := make([]evidence.AnnouncedUnpackFile, 0, len(targetPaths))
 		for _, absPath := range targetPaths {
-			norm := r.normalizeProvenancePath(absPath)
-			if norm == "" {
+			file := r.originFile(absPath)
+			if !file.Named() {
 				continue
 			}
 			item := evidence.AnnouncedUnpackFile{
-				Path:    norm,
+				File:    file,
 				AbsPath: absPath,
 			}
 			if info, statErr := os.Lstat(absPath); statErr == nil {
@@ -211,7 +224,7 @@ func (r *programRun) unpackFilesObserver(ctx context.Context) func(archivePath s
 					item.PreDevIno = strconv.FormatUint(dev, 10) + ":" + strconv.FormatUint(ino, 10)
 				}
 			} else if !errors.Is(statErr, os.ErrNotExist) {
-				return fmt.Errorf("stat unpack target %s: %w", norm, statErr)
+				return fmt.Errorf("stat unpack target %s: %w", file, statErr)
 			}
 			announced = append(announced, item)
 		}
@@ -221,7 +234,6 @@ func (r *programRun) unpackFilesObserver(ctx context.Context) func(archivePath s
 		return r.provenance.fallback.RecordProgramPublicationFallback(ctx, evidence.ProgramProvenanceTarget{
 			SessionID:     r.tc.Identity.SessionID,
 			ChatSessionID: r.tc.ChatSessionID(),
-			ProjectDir:    r.projectDir(),
 		}, evidence.ProgramHTTPProvenance{
 			ProgramID:        r.root.Identity.ProgramID,
 			ObservedURLs:     content.URLs,
@@ -243,7 +255,7 @@ func unreadableOrigins(ctx context.Context, err error) error {
 
 func (r *programRun) recordFileChange(change evidence.FileChange, tracker *opProvenanceTracker, stored evidence.RecordedOrigins, seqs map[string]int) {
 	origins := &r.provenance.origins
-	path := r.normalizeProvenancePath(change.Path)
+	path := r.originFile(change.Path)
 	switch change.Kind {
 	case evidence.FileWritten:
 		// A second download from the same source still needs its own
@@ -254,14 +266,14 @@ func (r *programRun) recordFileChange(change evidence.FileChange, tracker *opPro
 	case evidence.FileJoined:
 		content := r.originsOfContent(change, tracker, stored)
 		for _, from := range change.From {
-			for _, inside := range origins.within(r.normalizeProvenancePath(from), stored) {
+			for _, inside := range origins.within(r.originFile(from), stored) {
 				content.Add(inside.Content())
 			}
 		}
 		origins.add(path, content, change.Folder)
 	case evidence.FileMoved:
 		if len(change.From) > 0 {
-			origins.move(r.normalizeProvenancePath(change.From[0]), path, change.Folder, stored, seqs)
+			origins.move(r.originFile(change.From[0]), path, change.Folder, stored, seqs)
 		}
 	case evidence.FileRemoved:
 		origins.replaceAt(path, evidence.ExternalContent{}, change.Folder, seqs)
@@ -276,9 +288,9 @@ func (r *programRun) originsOfContent(change evidence.FileChange, tracker *opPro
 		content.Add(tracker.contentOrigins())
 	}
 	for _, path := range change.From {
-		content.Add(r.provenance.origins.of(r.normalizeProvenancePath(path), stored))
+		content.Add(r.provenance.origins.of(r.originFile(path), stored))
 		if target, err := filepath.EvalSymlinks(path); err == nil && target != path {
-			content.Add(r.provenance.origins.of(r.normalizeProvenancePath(target), stored))
+			content.Add(r.provenance.origins.of(r.originFile(target), stored))
 		}
 	}
 	return content
@@ -299,17 +311,17 @@ type originEntry struct {
 	observedSeqs map[string]int
 }
 
-type originEntries map[string]originEntry
+type originEntries map[evidence.OriginFile]originEntry
 
-func (e originEntries) nearest(file string) (originEntry, bool) {
+func (e originEntries) nearest(file evidence.OriginFile) (originEntry, bool) {
 	if entry, ok := e[file]; ok {
 		return entry, true
 	}
 	return e.folderAbove(file)
 }
 
-func (e originEntries) folderAbove(file string) (originEntry, bool) {
-	for dir := evidence.FolderOfKey(file); dir != ""; dir = evidence.FolderOfKey(dir) {
+func (e originEntries) folderAbove(file evidence.OriginFile) (originEntry, bool) {
+	for dir := file.Folder(); dir.Named(); dir = dir.Folder() {
 		if entry := e[dir]; entry.folder {
 			return entry, true
 		}
@@ -318,8 +330,8 @@ func (e originEntries) folderAbove(file string) (originEntry, bool) {
 }
 
 // of is the origin of a file after what the program did to it.
-func (o *fileOrigins) of(file string, stored evidence.RecordedOrigins) evidence.ExternalContent {
-	if file == "" {
+func (o *fileOrigins) of(file evidence.OriginFile, stored evidence.RecordedOrigins) evidence.ExternalContent {
+	if !file.Named() {
 		return evidence.ExternalContent{}
 	}
 	o.mu.Lock()
@@ -327,7 +339,7 @@ func (o *fileOrigins) of(file string, stored evidence.RecordedOrigins) evidence.
 	return o.entries.of(file, stored)
 }
 
-func (o *fileOrigins) ofAll(files []string, stored evidence.RecordedOrigins) evidence.ExternalContent {
+func (o *fileOrigins) ofAll(files []evidence.OriginFile, stored evidence.RecordedOrigins) evidence.ExternalContent {
 	var content evidence.ExternalContent
 	for _, file := range files {
 		content.Add(o.of(file, stored))
@@ -335,7 +347,7 @@ func (o *fileOrigins) ofAll(files []string, stored evidence.RecordedOrigins) evi
 	return content
 }
 
-func (e originEntries) of(file string, stored evidence.RecordedOrigins) evidence.ExternalContent {
+func (e originEntries) of(file evidence.OriginFile, stored evidence.RecordedOrigins) evidence.ExternalContent {
 	entry, changed := e.nearest(file)
 	if changed && !entry.joined && len(entry.observedSeqs) == 0 {
 		return entry.content.Clone()
@@ -346,34 +358,34 @@ func (e originEntries) of(file string, stored evidence.RecordedOrigins) evidence
 }
 
 // within lists what is recorded by itself inside a folder, each folder before
-// what it holds. Paths are those inside the folder.
-func (o *fileOrigins) within(folder string, stored evidence.RecordedOrigins) []evidence.FileOrigin {
+// what it holds.
+func (o *fileOrigins) within(folder evidence.OriginFile, stored evidence.RecordedOrigins) []evidence.FileOrigin {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	return o.entries.within(folder, stored)
 }
 
-func (e originEntries) within(folder string, stored evidence.RecordedOrigins) []evidence.FileOrigin {
-	inside := map[string]bool{}
+func (e originEntries) within(folder evidence.OriginFile, stored evidence.RecordedOrigins) []evidence.FileOrigin {
+	inside := map[evidence.OriginFile]bool{}
 	for _, origin := range stored.Within(folder) {
-		inside[origin.Path] = inside[origin.Path] || origin.Folder
+		inside[origin.File] = inside[origin.File] || origin.Folder
 	}
 	for file, entry := range e {
-		if name, ok := evidence.KeyInFolder(folder, file); ok {
-			inside[name] = entry.folder
+		if _, ok := file.PathIn(folder); ok {
+			inside[file] = entry.folder
 		}
 	}
 	origins := make([]evidence.FileOrigin, 0, len(inside))
-	for _, name := range slices.Sorted(maps.Keys(inside)) {
-		content := e.of(path.Join(folder, name), stored)
-		origins = append(origins, evidence.FileOrigin{Path: name, Folder: inside[name], External: content.Held, URLs: content.URLs})
+	for _, file := range sortedFiles(maps.Keys(inside)) {
+		content := e.of(file, stored)
+		origins = append(origins, evidence.FileOrigin{File: file, Folder: inside[file], External: content.Held, URLs: content.URLs})
 	}
 	return origins
 }
 
 // add records outside content that a file or folder received.
-func (o *fileOrigins) add(file string, content evidence.ExternalContent, folder bool) {
-	if file == "" || !content.Held {
+func (o *fileOrigins) add(file evidence.OriginFile, content evidence.ExternalContent, folder bool) {
+	if !file.Named() || !content.Held {
 		return
 	}
 	o.mu.Lock()
@@ -391,8 +403,8 @@ func (o *fileOrigins) add(file string, content evidence.ExternalContent, folder 
 
 // replaceAt gives a file or folder the origin of its new content alone,
 // bounded by the custody sequence numbers observed before the write.
-func (o *fileOrigins) replaceAt(file string, content evidence.ExternalContent, folder bool, seqs map[string]int) {
-	if file == "" {
+func (o *fileOrigins) replaceAt(file evidence.OriginFile, content evidence.ExternalContent, folder bool, seqs map[string]int) {
+	if !file.Named() {
 		return
 	}
 	o.mu.Lock()
@@ -400,10 +412,10 @@ func (o *fileOrigins) replaceAt(file string, content evidence.ExternalContent, f
 	o.replaceLocked(file, content, folder, seqs)
 }
 
-func (o *fileOrigins) replaceLocked(file string, content evidence.ExternalContent, folder bool, seqs map[string]int) {
+func (o *fileOrigins) replaceLocked(file evidence.OriginFile, content evidence.ExternalContent, folder bool, seqs map[string]int) {
 	if folder {
-		maps.DeleteFunc(o.entries, func(other string, _ originEntry) bool {
-			_, inside := evidence.KeyInFolder(file, other)
+		maps.DeleteFunc(o.entries, func(other evidence.OriginFile, _ originEntry) bool {
+			_, inside := other.PathIn(file)
 			return inside
 		})
 	}
@@ -412,8 +424,8 @@ func (o *fileOrigins) replaceLocked(file string, content evidence.ExternalConten
 
 // move takes the origin of a file or folder, and of everything in it, to
 // another place, and leaves none behind.
-func (o *fileOrigins) move(from, to string, folder bool, stored evidence.RecordedOrigins, seqs map[string]int) {
-	if from == "" || to == "" || from == to {
+func (o *fileOrigins) move(from, to evidence.OriginFile, folder bool, stored evidence.RecordedOrigins, seqs map[string]int) {
+	if !from.Named() || !to.Named() || from == to {
 		return
 	}
 	o.mu.Lock()
@@ -426,13 +438,14 @@ func (o *fileOrigins) move(from, to string, folder bool, stored evidence.Recorde
 	o.replaceLocked(from, evidence.ExternalContent{}, folder, seqs)
 	o.replaceLocked(to, content, folder, seqs)
 	for _, origin := range inside {
-		if file := path.Join(to, origin.Path); !o.entries.of(file, stored).Equal(origin.Content()) {
+		rel, _ := origin.File.PathIn(from)
+		if file := to.Join(rel); !o.entries.of(file, stored).Equal(origin.Content()) {
 			o.replaceLocked(file, origin.Content(), origin.Folder, seqs)
 		}
 	}
 }
 
-func (o *fileOrigins) setLocked(file string, entry originEntry) {
+func (o *fileOrigins) setLocked(file evidence.OriginFile, entry originEntry) {
 	if o.entries == nil {
 		o.entries = originEntries{}
 	}
@@ -454,7 +467,7 @@ func (o *fileOrigins) changes(readStored func() (evidence.RecordedOrigins, error
 	if err != nil {
 		return nil, err
 	}
-	for _, file := range slices.Sorted(maps.Keys(entries)) {
+	for _, file := range sortedFiles(maps.Keys(entries)) {
 		entry := entries[file]
 		// A replacement records only its own content. Concurrent origins
 		// remain visible independently and pending writes can still fail.
@@ -465,7 +478,7 @@ func (o *fileOrigins) changes(readStored func() (evidence.RecordedOrigins, error
 		if !content.Held && !entries.hidesOrigin(file, stored) {
 			continue
 		}
-		origin := evidence.FileOrigin{Path: file, Folder: entry.folder, External: content.Held, URLs: append([]string{}, content.URLs...)}
+		origin := evidence.FileOrigin{File: file, Folder: entry.folder, External: content.Held, URLs: append([]string{}, content.URLs...)}
 		if len(entry.observedSeqs) > 0 {
 			origin.ObservedCustodySeqs = maps.Clone(entry.observedSeqs)
 		}
@@ -475,22 +488,29 @@ func (o *fileOrigins) changes(readStored func() (evidence.RecordedOrigins, error
 		}
 		// The new record of the folder would hide what was stored about its files.
 		for _, inside := range stored.Within(file) {
-			name := path.Join(file, inside.Path)
-			if _, own := entries[name]; own {
+			if _, own := entries[inside.File]; own {
 				continue
 			}
-			if nearest, _ := entries.nearest(name); nearest.joined {
-				ic := entries.of(name, stored)
-				origins = append(origins, evidence.FileOrigin{Path: name, Folder: inside.Folder, External: ic.Held, URLs: append([]string{}, ic.URLs...)})
+			if nearest, _ := entries.nearest(inside.File); nearest.joined {
+				ic := entries.of(inside.File, stored)
+				inside.External, inside.URLs = ic.Held, append([]string{}, ic.URLs...)
+				origins = append(origins, inside)
 			}
 		}
 	}
 	return origins, nil
 }
 
+// sortedFiles puts each folder before what it holds.
+func sortedFiles(files iter.Seq[evidence.OriginFile]) []evidence.OriginFile {
+	return slices.SortedFunc(files, func(a, b evidence.OriginFile) int {
+		return cmp.Or(cmp.Compare(a.RootID(), b.RootID()), cmp.Compare(a.String(), b.String()))
+	})
+}
+
 // hidesOrigin reports whether a reader would find an origin at a path, or in
 // the folder there, without the path's own entry.
-func (e originEntries) hidesOrigin(file string, stored evidence.RecordedOrigins) bool {
+func (e originEntries) hidesOrigin(file evidence.OriginFile, stored evidence.RecordedOrigins) bool {
 	above, changed := e.folderAbove(file)
 	if above.content.Held {
 		return true
@@ -507,15 +527,17 @@ func (e originEntries) hidesOrigin(file string, stored evidence.RecordedOrigins)
 func (r *programRun) announceWrites(ctx context.Context, tracker *opProvenanceTracker, stored evidence.RecordedOrigins, writes []evidence.FileChange) error {
 	var origins []evidence.FileOrigin
 	for _, change := range writes {
-		dest := r.normalizeProvenancePath(change.Path)
+		dest := r.originFile(change.Path)
 		content := r.originsOfContent(change, tracker, stored)
 		if content.Held {
-			origins = append(origins, evidence.FileOrigin{Path: dest, Folder: change.Folder, External: true, URLs: append([]string{}, content.URLs...)})
+			origins = append(origins, evidence.FileOrigin{File: dest, Folder: change.Folder, External: true, URLs: append([]string{}, content.URLs...)})
 		}
 		if change.Kind == evidence.FileMoved && change.Folder && len(change.From) == 1 {
-			for _, child := range r.provenance.origins.within(r.normalizeProvenancePath(change.From[0]), stored) {
+			from := r.originFile(change.From[0])
+			for _, child := range r.provenance.origins.within(from, stored) {
 				if child.IsExternal() {
-					child.Path = path.Join(dest, child.Path)
+					rel, _ := child.File.PathIn(from)
+					child.File = dest.Join(rel)
 					child.URLs = append([]string{}, child.URLs...)
 					origins = append(origins, child)
 				}
@@ -541,7 +563,7 @@ func (r *programRun) unannouncedOrigins(origins []evidence.FileOrigin) []evidenc
 	defer r.provenance.announcedMu.Unlock()
 	var pending []evidence.FileOrigin
 	for _, origin := range origins {
-		key := announcedOriginKey{path: origin.Path, folder: origin.Folder}
+		key := announcedOriginKey{file: origin.File, folder: origin.Folder}
 		if prev, ok := r.provenance.announced[key]; ok && externalContentCovers(prev, origin.Content()) {
 			continue
 		}
@@ -557,7 +579,7 @@ func (r *programRun) markAnnouncedOrigins(origins []evidence.FileOrigin) {
 		r.provenance.announced = make(map[announcedOriginKey]evidence.ExternalContent, len(origins))
 	}
 	for _, origin := range origins {
-		key := announcedOriginKey{path: origin.Path, folder: origin.Folder}
+		key := announcedOriginKey{file: origin.File, folder: origin.Folder}
 		cur := r.provenance.announced[key]
 		cur.Add(origin.Content())
 		r.provenance.announced[key] = cur
@@ -590,7 +612,7 @@ func (r *programRun) journalOrigins(ctx context.Context, origins []evidence.File
 		prov.Tool = "python"
 	}
 	return r.provenance.fallback.RecordProgramPublicationFallback(ctx, evidence.ProgramProvenanceTarget{
-		SessionID: r.tc.Identity.SessionID, ChatSessionID: r.tc.ChatSessionID(), ProjectDir: r.projectDir(),
+		SessionID: r.tc.Identity.SessionID, ChatSessionID: r.tc.ChatSessionID(),
 	}, prov)
 }
 

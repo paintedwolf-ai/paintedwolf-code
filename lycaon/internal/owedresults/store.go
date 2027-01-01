@@ -33,19 +33,6 @@ func (k Kind) End(sourceID string) api.ShownEnd {
 	return api.ShownEnd{Kind: string(k), SourceID: sourceID}
 }
 
-// ClosedBy is what ended the debt for a result.
-type ClosedBy string
-
-const (
-	ClosedByOpening      ClosedBy = "opening"
-	ClosedByWait         ClosedBy = "wait"
-	ClosedByRead         ClosedBy = "read"
-	ClosedBySubscription ClosedBy = "subscription"
-	// ClosedBySourceGone closes a row whose source no longer exists; no message
-	// shows it.
-	ClosedBySourceGone ClosedBy = "source_gone"
-)
-
 // Occurrence names one finish of one source. Attempt tells the finishes of a
 // source that runs again apart; it is 0 for a scan.
 type Occurrence struct {
@@ -166,7 +153,7 @@ func OpenScanTx(ctx context.Context, tx *sql.Tx, scanID string, at time.Time) er
 // CloseTx closes the occurrences in the transaction that shows them and returns
 // those it closed. One missing from the return was shown elsewhere, so the
 // caller must not show it.
-func CloseTx(ctx context.Context, tx *sql.Tx, sessionID string, by ClosedBy, ref string, occurrences []Occurrence) ([]Occurrence, error) {
+func CloseTx(ctx context.Context, tx *sql.Tx, sessionID, ref string, occurrences []Occurrence) ([]Occurrence, error) {
 	if strings.TrimSpace(ref) == "" {
 		return nil, fmt.Errorf("closing owed results needs the message that shows them")
 	}
@@ -175,14 +162,23 @@ func CloseTx(ctx context.Context, tx *sql.Tx, sessionID string, by ClosedBy, ref
 	var closed []Occurrence
 	for _, occurrence := range occurrences {
 		rows, err := q.CloseOwedResult(ctx, db.CloseOwedResultParams{
-			ClosedAt: closedAt, ClosedBy: db.NullString(string(by)), ClosedRef: db.NullString(ref),
+			ClosedAt: closedAt, ClosedRef: db.NullString(ref),
 			SessionID: sessionID, Kind: string(occurrence.Kind), SourceID: occurrence.SourceID, Attempt: occurrence.Attempt,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("close owed %s %s: %w", occurrence.Kind, occurrence.SourceID, err)
 		}
-		if rows == 1 {
-			closed = append(closed, occurrence)
+		if rows != 1 {
+			continue
+		}
+		closed = append(closed, occurrence)
+		if occurrence.Kind != KindProcess {
+			continue
+		}
+		if err := q.SettleShownCommandWatch(ctx, db.SettleShownCommandWatchParams{
+			ShownBy: db.NullString(ref), SessionID: db.NullString(sessionID), Handle: db.NullString(occurrence.SourceID),
+		}); err != nil {
+			return nil, fmt.Errorf("settle the watch of command %s: %w", occurrence.SourceID, err)
 		}
 	}
 	return closed, nil
@@ -231,7 +227,7 @@ func Names(sources map[Kind][]string, occurrence Occurrence) bool {
 
 // CloseSourcesTx closes the open rows of the named sources, for a delivery that
 // knows what finished but not which attempt. It returns what it closed.
-func CloseSourcesTx(ctx context.Context, tx *sql.Tx, sessionID string, by ClosedBy, ref string, sources map[Kind][]string) ([]Occurrence, error) {
+func CloseSourcesTx(ctx context.Context, tx *sql.Tx, sessionID, ref string, sources map[Kind][]string) ([]Occurrence, error) {
 	rows, err := Open(ctx, tx, sessionID)
 	if err != nil {
 		return nil, err
@@ -245,7 +241,7 @@ func CloseSourcesTx(ctx context.Context, tx *sql.Tx, sessionID string, by Closed
 	if len(shown) == 0 {
 		return nil, nil
 	}
-	return CloseTx(ctx, tx, sessionID, by, ref, shown)
+	return CloseTx(ctx, tx, sessionID, ref, shown)
 }
 
 // CloseShownTx closes what a stored tool result shows, in the transaction that
@@ -254,7 +250,7 @@ func CloseShownTx(ctx context.Context, tx *sql.Tx, sessionID, messageID string, 
 	if len(ends) == 0 {
 		return nil
 	}
-	_, err := CloseSourcesTx(ctx, tx, sessionID, ClosedByRead, messageID, Sources(ends))
+	_, err := CloseSourcesTx(ctx, tx, sessionID, messageID, Sources(ends))
 	return err
 }
 
@@ -280,7 +276,7 @@ var ErrSourceGone = errors.New("the source of an owed result no longer exists")
 // CloseGone closes an open row whose source no longer exists.
 func CloseGone(ctx context.Context, conn db.DBTX, sessionID string, occurrence Occurrence) error {
 	_, err := db.New(conn).CloseOwedResult(ctx, db.CloseOwedResultParams{
-		ClosedAt: db.NullString(timelayout.Format(time.Now().UTC())), ClosedBy: db.NullString(string(ClosedBySourceGone)),
+		ClosedAt:  db.NullString(timelayout.Format(time.Now().UTC())),
 		SessionID: sessionID, Kind: string(occurrence.Kind), SourceID: occurrence.SourceID, Attempt: occurrence.Attempt,
 	})
 	if err != nil {

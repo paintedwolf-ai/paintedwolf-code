@@ -80,6 +80,9 @@ type LoopProcessDeps struct {
 	// false until its completion is published.
 	ProcessReport        func(sessionID, handle string) (report string, published bool)
 	CheckProcessRefusals func(ctx context.Context, sessionID string, handles []string, anyProcess bool)
+	// RefusedWhileRunning says what the sandbox refused the awaited jobs that
+	// still run at a wait's deadline.
+	RefusedWhileRunning func(sessionID string, handles []string, anyProcess bool) string
 	// ProcessEndedSince returns the first process job that ended since a time and
 	// what was published of it.
 	ProcessEndedSince              func(ctx context.Context, sessionID string, since time.Time) (handle, report string, ended bool, err error)

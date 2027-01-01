@@ -2,8 +2,6 @@ id: coordinator
 description: Coordinator that runs scan_pack without scan_summary
 command_effects: [read_only]
 tools:
-  survey_repo: sticky
-  summarize: sticky
   inspect_source: sticky
   recall: sticky
   read_findings: sticky

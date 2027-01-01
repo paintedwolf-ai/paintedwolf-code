@@ -13,7 +13,8 @@ import (
 )
 
 // RetiredNames refuses profile grants and denies, rule selectors, and skill
-// any_of_tools that name a retired tool. Each refusal is a
+// any_of_tools that name a retired tool. A denial of a retired command
+// operation stays valid. Each refusal is a
 // *toolcontract.RetiredToolError carrying the recorded successor.
 func RetiredNames(profiles []sandbox.ToolProfile, rules *oar.RuleSet, loaded []skills.Skill) error {
 	var found []error
@@ -30,7 +31,9 @@ func RetiredNames(profiles []sandbox.ToolProfile, rules *oar.RuleSet, loaded []s
 			check(fmt.Sprintf("profile %q grant", p.ID), name)
 		}
 		for _, name := range p.DenyTools {
-			check(fmt.Sprintf("profile %q deny", p.ID), name)
+			if !toolcontract.RetiredOperation(name) {
+				check(fmt.Sprintf("profile %q deny", p.ID), name)
+			}
 		}
 	}
 	if rules != nil {

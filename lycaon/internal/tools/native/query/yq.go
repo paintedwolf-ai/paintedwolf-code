@@ -9,10 +9,12 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	nativejq "github.com/lycaon/lycaon/internal/tools/native/jq"
 	"github.com/lycaon/lycaon/internal/tools/native/managedwrite"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/mikefarah/yq/v4/pkg/yqlib"
@@ -91,9 +93,19 @@ func runYq(inv *invocation) error {
 			Paths:        inv.paths,
 			Memory:       inv.owners.Revisions.Memory,
 			MaxFileBytes: inv.owners.limit("whole_file_bytes"),
-			ExecutionID:  inv.request.Invocation.Identity.ExecutionID,
+			Program: managedwrite.ProgramLimits{
+				Outputs: inv.owners.limit("query_outputs"),
+				Elapsed: time.Duration(inv.owners.limit("query_elapsed_ms")) * time.Millisecond,
+			},
+			ExecutionID: inv.request.Invocation.Identity.ExecutionID,
 		}, inv.tc, inv.managedWrite)
 		inv.published = inv.published || res.Published
+		var failed *nativejq.QueryError
+		if errors.As(err, &failed) {
+			_, _ = fmt.Fprintf(inv.stderr, "Error: %s\n", err)
+			inv.status = 1
+			return nil
+		}
 		return err
 	}
 	if inv.pythonYq() {

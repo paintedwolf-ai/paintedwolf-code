@@ -78,7 +78,6 @@ func TestChildPromptIncludesWorkerContextBlock(t *testing.T) {
 		PhaseID:            "implement",
 		TopologyPattern:    "pipeline",
 		CompletionCriteria: []string{"job:complete"},
-		LegTools:           []string{"read", "write"},
 		Checklist:          []string{implementVerifyChecklist},
 	}})
 
@@ -116,8 +115,8 @@ func TestChildPromptIncludesWorkerContextBlock(t *testing.T) {
 	if !strings.Contains(legBlock, "lycaon-worker-leg:v1") {
 		t.Fatalf("leg block missing inject sentinel: %q", legBlock)
 	}
-	if !strings.Contains(legBlock, "phase_id: implement") || !strings.Contains(legBlock, "- read") {
-		t.Fatalf("leg block missing phase or tools: %q", legBlock)
+	if !strings.Contains(legBlock, "phase_id: implement") {
+		t.Fatalf("leg block missing phase: %q", legBlock)
 	}
 }
 

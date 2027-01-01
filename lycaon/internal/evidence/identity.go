@@ -25,6 +25,9 @@ func ResolvePathIdentity(roots CitationRoots, token string) PathIdentity {
 	if token == "" || sandbox.HasParentTraversal(token) {
 		return PathIdentity{}
 	}
+	if address, ok := roots.Areas.DisplayAbs(token, "@"); ok {
+		return PathIdentity{ScopeRel: address}
+	}
 	if len(roots.Roots) > 0 {
 		if abs, root, err := projectroot.ResolveAbs(roots.Roots, roots.ActiveRootID, token); err == nil && !root.External {
 			return PathIdentity{RootID: root.ID, ScopeRel: projectroot.ScopeRel(root, abs)}

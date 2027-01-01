@@ -15,8 +15,6 @@ type Document struct {
 	path   string
 	format string
 	doc    *docedit.Document
-	// unquoted keeps the values of the document out of errors.
-	unquoted bool
 }
 
 // OpenDocument resolves the format and parses text. path names the file in
@@ -147,10 +145,6 @@ func (d *Document) CandidateValues(text string) ([]*docedit.Value, error) {
 	}
 	return again.Values(), nil
 }
-
-// WithoutQuotes makes an error of a program state the types of values and not
-// the values, whose cut text no screen would recognize.
-func (d *Document) WithoutQuotes() { d.unquoted = true }
 
 // SpellWith sets how an edit spells the texts that have to stay recognizable
 // in the file; nil leaves every text to the format.

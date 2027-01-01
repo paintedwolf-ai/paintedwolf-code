@@ -3,7 +3,6 @@ package tools
 import (
 	"context"
 	"errors"
-	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -24,7 +23,7 @@ func (v GitView) MutationRoot(tc ToolContext) (string, error) {
 		return HostWriteRoot(tc), nil
 	}
 	if v.dir == "" || v.branch != tc.Source.WorkerBranchID || v.root != tc.Source.ActiveRootID {
-		return "", gitViewError("git_view_unavailable", privategit.ErrIdentityMismatch)
+		return "", gitViewError(privategit.ErrIdentityMismatch)
 	}
 	return v.dir, nil
 }
@@ -33,33 +32,28 @@ func (v GitView) MutationRoot(tc ToolContext) (string, error) {
 func PrepareGitView(ctx context.Context, tc ToolContext, manager *privategit.Manager) (GitView, func() error, error) {
 	root := HostWriteRoot(tc)
 	if tc.Source.WorkerBranchID == "" || tc.Source.WorkerBranchRoot == "" {
-		return GitView{}, nil, gitViewError("git_view_unavailable", privategit.ErrIdentityMismatch)
+		return GitView{}, nil, gitViewError(privategit.ErrIdentityMismatch)
 	}
 	if len(tc.Source.Roots) > 1 {
-		rel, _, err := projectroot.WorkerBranchRelative(tc.Source.Roots, tc.Source.ActiveRootID, ".")
+		folder, err := projectroot.ActiveBranchRoot(root, tc.Source.Roots, tc.Source.ActiveRootID)
 		if err != nil {
-			return GitView{}, nil, gitViewError("git_view_unavailable", err)
+			return GitView{}, nil, gitViewError(err)
 		}
-		root = filepath.Join(root, rel)
+		root = folder
 	}
 	dir, finish, managed, err := privategit.PrepareManagerViewOperation(ctx, manager, root, tc.Source.WorkerBranchID)
 	if err != nil {
-		return GitView{}, nil, gitViewError("git_view_unavailable", err)
+		return GitView{}, nil, gitViewError(err)
 	}
 	if !managed {
-		return GitView{}, nil, gitViewError("git_view_unavailable", privategit.ErrIdentityMismatch)
+		return GitView{}, nil, gitViewError(privategit.ErrIdentityMismatch)
 	}
 	view := GitView{dir: dir, branch: tc.Source.WorkerBranchID, root: tc.Source.ActiveRootID}
-	return view, func() error {
-		if err := finish(); err != nil {
-			return gitViewError("git_view_sync_failed", err)
-		}
-		return nil
-	}, nil
+	return view, finish, nil
 }
 
-func gitViewError(reason string, cause error) error {
-	return errors.Join(&toolrejection.ToolReject{Code: policycode.GitOperationPrecondition, Data: map[string]any{"reason": reason, reason: true}}, cause)
+func gitViewError(cause error) error {
+	return errors.Join(&toolrejection.ToolReject{Code: policycode.GitOperationPrecondition, Data: map[string]any{"reason": "git_view_unavailable", "git_view_unavailable": true}}, cause)
 }
 
 // GitHistoryContext supplies invocation identity without teaching Git about tools.

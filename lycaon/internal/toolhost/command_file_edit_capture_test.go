@@ -56,7 +56,7 @@ func TestCommandTextMutationsRecordRootQualifiedEdits(t *testing.T) {
 		want      api.FileEditSnapshot
 	}{
 		"edit in the primary root": {
-			source: `edit --path notes.txt --old-string alpha --new-string beta`,
+			source: `sed -i s/alpha/beta/ notes.txt`,
 			want:   api.FileEditSnapshot{RootID: "r1", Path: "notes.txt", After: "beta\n"},
 		},
 		"redirect in the primary root": {
@@ -65,7 +65,7 @@ func TestCommandTextMutationsRecordRootQualifiedEdits(t *testing.T) {
 		},
 		"edit in a second root": {
 			secondary: true,
-			source:    `edit --path "$docs/notes.txt" --old-string alpha --new-string beta`,
+			source:    `sed -i s/alpha/beta/ "$docs/notes.txt"`,
 			want:      api.FileEditSnapshot{RootID: "r2", Path: "notes.txt", After: "beta\n"},
 		},
 		"removal in the primary root": {

@@ -3,6 +3,7 @@ package projectcontrol
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 
@@ -12,26 +13,26 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// SetOverlayPromoter wires overlay merge operations.
-func (m *Service) SetOverlayPromoter(p OverlayPromoter) {
+// SetOpenChanges wires the giving up of open changes.
+func (m *Service) SetOpenChanges(changes OpenChanges) {
 	if m == nil {
 		return
 	}
-	m.overlayPromoter = p
+	m.changes = changes
 }
 
-// RejectOverlay closes an overlay and records affected children.
-func (m *Service) RejectOverlay(ctx context.Context, sessionID, overlayID, reason string) (api.OverlayRejectOutcome, error) {
-	if m == nil || m.overlayPromoter == nil || m.sessionStore == nil {
-		return api.OverlayRejectOutcome{}, nil
+// GiveUpChange closes an open change and records it, with the changes built on
+// it, in the chat it came from. A change whose chat is deleted has no sessionID.
+func (m *Service) GiveUpChange(ctx context.Context, sessionID, overlayID, reason string, leaves func([]string) error) (api.OverlayRejectOutcome, error) {
+	if m == nil || m.changes == nil {
+		return api.OverlayRejectOutcome{}, fmt.Errorf("giving up changes not configured")
 	}
-	sessionID = strings.TrimSpace(sessionID)
-	overlayID = strings.TrimSpace(overlayID)
-	if sessionID == "" || overlayID == "" {
-		return api.OverlayRejectOutcome{}, nil
+	sessionID, overlayID = strings.TrimSpace(sessionID), strings.TrimSpace(overlayID)
+	if sessionID == "" {
+		return m.changes.GiveUpOverlay(ctx, overlayID, reason, leaves)
 	}
 	m.batch.Reconcile(ctx, sessionID)
-	out, err := m.overlayPromoter.RejectOverlay(ctx, sessionID, overlayID, reason)
+	out, err := m.changes.GiveUpOverlay(ctx, overlayID, reason, leaves)
 	if err != nil {
 		return out, err
 	}
@@ -65,7 +66,7 @@ func (m *Service) AppendHostEvent(ctx context.Context, sessionID, prefix string,
 	if err != nil {
 		return err
 	}
-	msg := api.Message{
+	return m.transcript.AppendPlain(ctx, sessionID, api.Message{
 		ID:      uuid.NewString(),
 		Role:    api.MessageRoleTool,
 		Content: content,
@@ -76,7 +77,5 @@ func (m *Service) AppendHostEvent(ctx context.Context, sessionID, prefix string,
 		// An empty run ID records an event outside a workflow run.
 		WorkflowRunID: m.instructions.ActiveWorkflowRunID(ctx, sessionID),
 		CreatedAt:     time.Now().UTC(),
-	}
-
-	return m.transcript.AppendPlain(ctx, sessionID, msg)
+	})
 }

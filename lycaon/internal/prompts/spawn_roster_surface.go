@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/spawn"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // SpawnAgentView is one worker row exposed to the coordinator.
@@ -21,6 +22,9 @@ type SpawnAgentView struct {
 	DeniedTools  []string
 	CanEdit      bool
 	CanCommand   bool
+	// RunsPrograms reports whether the agent may start installed programs, not
+	// only the built-in ones.
+	RunsPrograms bool
 	// ReadsProject reports whether the agent holds any tool that reads project files.
 	ReadsProject bool
 	// Delegates reports whether the agent may dispatch work.
@@ -41,7 +45,7 @@ type SpawnRosterData struct {
 // SpawnToolSurface supplies a variable agent's callable tools and command effects.
 type SpawnToolSurface struct {
 	Tools          []string
-	CommandMutates bool
+	CommandEffects toolcontract.CommandEffects
 }
 
 // LoadSpawnRosterSurface uses committed device state when no catalog is supplied.
@@ -131,6 +135,7 @@ func spawnAgentView(
 	enabled := enabledToolNames(prof)
 	denied := append([]string(nil), prof.DenyTools...)
 	sort.Strings(denied)
+	command := commandEffectFlags(prof.Tools["command"], prof.CommandEffects)
 	return SpawnAgentView{
 		ID:           agent.ID,
 		Name:         strings.TrimSpace(agent.Name),
@@ -140,6 +145,7 @@ func spawnAgentView(
 		DeniedTools:  denied,
 		CanEdit:      ToolProfileMutationCapable(prof),
 		CanCommand:   prof.Tools["command"],
+		RunsPrograms: command.externalExec,
 		ReadsProject: len(orderedEnabledTools(surveyToolDisplayOrder, prof.Tools)) > 0,
 		CheckIns:     CheckIns(enabled),
 	}, nil
@@ -165,8 +171,9 @@ func surfaceVariableAgentView(agent agentdef.Profile, toolProfile string, surfac
 		Description:     strings.TrimSpace(agent.Description),
 		ToolProfile:     toolProfile,
 		EnabledTools:    enabled,
-		CanEdit:         set["restore_version"] || ((set["command"] || set["python"]) && surface.CommandMutates),
+		CanEdit:         set["restore_version"] || commandEffectFlags(set["command"] || set["python"], surface.CommandEffects).mutation,
 		CanCommand:      set["command"],
+		RunsPrograms:    commandEffectFlags(set["command"], surface.CommandEffects).externalExec,
 		ReadsProject:    len(orderedEnabledTools(surveyToolDisplayOrder, set)) > 0,
 		Delegates:       set["task"] || set["instruct_worker"],
 		SurfaceVariable: true,
@@ -187,8 +194,12 @@ func enabledToolNames(prof sandbox.ToolProfile) []string {
 // SpawnRosterTemplateVars builds the visible spawn roster.
 func SpawnRosterTemplateVars(data SpawnRosterData, excludedDisclosures []SpawnAgentView) map[string]any {
 	spawnCtx := make([]map[string]any, len(data.SpawnAgents))
+	var programIDs []string
 	for i, a := range data.SpawnAgents {
 		spawnCtx[i] = spawnAgentTemplateVars(a)
+		if a.RunsPrograms && !a.SurfaceVariable {
+			programIDs = append(programIDs, a.ID)
+		}
 	}
 	excludedCtx := make([]map[string]any, len(excludedDisclosures))
 	for i, a := range excludedDisclosures {
@@ -196,6 +207,7 @@ func SpawnRosterTemplateVars(data SpawnRosterData, excludedDisclosures []SpawnAg
 	}
 	return map[string]any{
 		"spawn_agents":         spawnCtx,
+		"program_agent_ids":    programIDs,
 		"excluded_disclosures": excludedCtx,
 		"max_in_flight":        data.MaxInFlight,
 	}
@@ -234,6 +246,7 @@ func spawnAgentTemplateVars(a SpawnAgentView) map[string]any {
 		"denied_tools":     a.DeniedTools,
 		"can_edit":         a.CanEdit,
 		"can_command":      a.CanCommand,
+		"runs_programs":    a.RunsPrograms,
 		"reads_project":    a.ReadsProject,
 		"delegates":        a.Delegates,
 		"surface_variable": a.SurfaceVariable,
