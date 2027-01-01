@@ -448,8 +448,13 @@ type Message struct {
 	Ord               int64       `json:"ord,omitempty"`
 	DraftVersionCount int         `json:"draft_version_count,omitempty"`
 	DraftStatus       DraftStatus `json:"draft_status,omitempty"`
-	MessageLiveState
-	CreatedAt time.Time `json:"created_at"`
+	// Status is the runtime-derived message state.
+	Status MessageLiveStatus `json:"status,omitempty"`
+	// ComposingTokens is transient and never includes generated program text.
+	ComposingTokens int `json:"composing_tokens,omitempty"`
+	// GeneratingTokens estimates tokens for the active stream.
+	GeneratingTokens int       `json:"generating_tokens,omitempty"`
+	CreatedAt        time.Time `json:"created_at"`
 	// RequestAssembly holds transient prompt-assembly state outside HTTP and SSE.
 	RequestAssembly requestframe.State `json:"-"`
 	// ModelReasoning holds provider-specific replay state outside HTTP and SSE.
@@ -463,16 +468,6 @@ type Message struct {
 type ShownEnd struct {
 	Kind     string
 	SourceID string
-}
-
-// MessageLiveState is what a message has while its stream runs. The host stamps
-// it on what it sends and never stores it.
-type MessageLiveState struct {
-	Status MessageLiveStatus `json:"status,omitempty"`
-	// ComposingTokens never includes generated program text.
-	ComposingTokens int `json:"composing_tokens,omitempty"`
-	// GeneratingTokens estimates tokens for the active stream.
-	GeneratingTokens int `json:"generating_tokens,omitempty"`
 }
 
 // ModelReasoning stores provider-specific replay state for one assistant turn.

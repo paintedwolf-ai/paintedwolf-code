@@ -69,8 +69,8 @@ func (s *workspaceStore) savedRead(ctx context.Context, read admit.Object) (Save
 			continue
 		}
 		var kind, definition string
-		err := s.c.QueryRowContext(ctx, "SELECT type,sql FROM "+quote(alias)+".sqlite_schema WHERE name=? COLLATE NOCASE AND type IN ('table','view')", read.Name).Scan(&kind, &definition)
-		if errors.Is(err, sql.ErrNoRows) {
+		err := s.c.QueryRowContext(ctx, "SELECT type,coalesce(sql,'') FROM "+quote(alias)+".sqlite_schema WHERE name=? COLLATE NOCASE AND type<>'trigger'", read.Name).Scan(&kind, &definition)
+		if errors.Is(err, sql.ErrNoRows) || err == nil && kind == "index" {
 			continue
 		}
 		if err != nil {

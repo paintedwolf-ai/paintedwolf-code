@@ -256,12 +256,13 @@ func refusalRejection(cmd string, ref *sqlshape.Refusal) error {
 			data[fact] = value
 		}
 	}
-	switch reason {
-	case QueryParameters:
+	if reason == QueryParameters {
 		data["watch_parameters_needed"], data["watch_parameters_given"] = ref.ExpectedParams, ref.GotParams
-	case QueryCalendarShape:
+	}
+	if reason == QueryCalendarShape {
 		data["watch_times_limit"] = sqlshape.MaxGeneratedTimes
-	case QuerySinceUnsupported:
+	}
+	if reason == QuerySinceUnsupported {
 		options := make([]string, len(ref.SinceOptions))
 		for i, option := range ref.SinceOptions {
 			options[i] = string(option)

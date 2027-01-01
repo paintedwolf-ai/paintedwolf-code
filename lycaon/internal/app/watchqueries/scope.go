@@ -34,52 +34,59 @@ type changedRoots struct {
 	roots   []string
 }
 
-// placeOfEvent reads where a change took place. A Git change and a resync name
-// no complete set of paths, so they concern the whole project.
+// placeOfEvent reads where a change took place.
 func placeOfEvent(event wire.EventEnvelope) changedRoots {
-	switch event.Topic {
-	case wire.EventTopicSourceChanged:
-		var change wire.SourceChangesEvent
-		if json.Unmarshal(event.Data, &change) != nil {
-			return changedRoots{}
-		}
-		place := changedRoots{project: change.ProjectID}
-		if change.Resync || change.GitChanged {
-			return place
-		}
-		for _, entry := range change.Changes {
-			if entry.RootID == "" {
-				return changedRoots{project: change.ProjectID}
-			}
-			place.add(entry.RootID)
-			place.add(entry.FromRootID)
-		}
-		return place
-	case wire.EventTopicSourceIndex:
-		var coverage wire.SourceIndexCoverageEvent
-		if json.Unmarshal(event.Data, &coverage) != nil {
-			return changedRoots{}
-		}
-		place := changedRoots{project: coverage.ProjectID}
-		place.add(coverage.RootID)
-		return place
-	case wire.EventTopicSourceOperation:
-		var operation wire.SourceOperationEvent
-		if json.Unmarshal(event.Data, &operation) != nil {
-			return changedRoots{}
-		}
-		return changedRoots{project: operation.ProjectID}
-	case wire.EventTopicEditorDocument:
-		var document wire.EditorDocumentEvent
-		if json.Unmarshal(event.Data, &document) != nil {
-			return changedRoots{}
-		}
-		place := changedRoots{project: document.ProjectID}
-		place.add(document.RootID)
-		return place
-	default:
-		return changedRoots{}
+	if place, ok := eventPlaces[event.Topic]; ok {
+		return place(event.Data)
 	}
+	return changedRoots{}
+}
+
+// eventPlaces reads the place of each event that tells one.
+var eventPlaces = map[wire.EventTopic]func(json.RawMessage) changedRoots{
+	wire.EventTopicSourceChanged: placeIn(placeOfSourceChange),
+	wire.EventTopicSourceIndex: placeIn(func(coverage wire.SourceIndexCoverageEvent) changedRoots {
+		return placeOfRoot(coverage.ProjectID, coverage.RootID)
+	}),
+	wire.EventTopicSourceOperation: placeIn(func(operation wire.SourceOperationEvent) changedRoots {
+		return changedRoots{project: operation.ProjectID}
+	}),
+	wire.EventTopicEditorDocument: placeIn(func(document wire.EditorDocumentEvent) changedRoots {
+		return placeOfRoot(document.ProjectID, document.RootID)
+	}),
+}
+
+func placeIn[T any](place func(T) changedRoots) func(json.RawMessage) changedRoots {
+	return func(data json.RawMessage) changedRoots {
+		var body T
+		if json.Unmarshal(data, &body) != nil {
+			return changedRoots{}
+		}
+		return place(body)
+	}
+}
+
+func placeOfRoot(project, root string) changedRoots {
+	place := changedRoots{project: project}
+	place.add(root)
+	return place
+}
+
+// placeOfSourceChange reads the changed roots. A Git change and a resync name no
+// complete set of paths, so they concern the whole project.
+func placeOfSourceChange(change wire.SourceChangesEvent) changedRoots {
+	place := changedRoots{project: change.ProjectID}
+	if change.Resync || change.GitChanged {
+		return place
+	}
+	for _, entry := range change.Changes {
+		if entry.RootID == "" {
+			return changedRoots{project: change.ProjectID}
+		}
+		place.add(entry.RootID)
+		place.add(entry.FromRootID)
+	}
+	return place
 }
 
 // changesOnlyFiles reports whether a source change left the repository's

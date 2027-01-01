@@ -17,7 +17,7 @@ var commandImports = []invariants.Invariant{{
 	Anchors: []invariants.Anchor{invariants.Package(commandDir)},
 	Check: func(r *invariants.Run) {
 		native := r.Go().Pkg(nativeDir)
-		allowed := []string{native + "/toolkit", native + "/terminal", native + "/command"}
+		allowed := []string{native + "/toolkit", native + "/terminal", native + "/command", native + "/watchcommand"}
 		for _, f := range r.GoFiles(func(f *invariants.GoFile) bool { return f.Dir == commandDir }, commandDir) {
 			for _, spec := range f.Syntax().Imports {
 				importPath, err := strconv.Unquote(spec.Path.Value)
