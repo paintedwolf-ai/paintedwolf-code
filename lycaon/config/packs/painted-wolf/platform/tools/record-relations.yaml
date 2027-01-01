@@ -7,7 +7,8 @@
 # database      root (each root database) or records (the reserved records database)
 # kind          record kind, the permission axis: session | sandbox | root | coordination | review
 # further_kinds record kinds of the rows that do not have the relation's own; a row has one kind
-# owner         subsystem owner, from the native-tools.yaml owner vocabulary
+# owner         subsystem owner, from the native-tools.yaml owner vocabulary or from
+#               owners below, which are the subsystems without a tool of their own
 # execution_capability
 #               optional producer-starting capability: command_execution | loopback_probe
 # requires_tool a native tool the reader's profile must allow besides the kind
@@ -73,6 +74,8 @@
 #               each argument is the column of its name unless set, columns or
 #               where say otherwise; each is the argument with one row per element
 # Every entry states either fields or reader.
+
+owners: [source_ledger]
 
 outcome_notices_unknown: "row outcomes could not be read; inspect your rows before relying on them"
 
@@ -350,54 +353,12 @@ relations:
     untrusted: []
     persistable: true
     completeness: ledger_window
+    reader: none
     presentation: { tool: source_history }
     released_reads:
       source_history:
         - only: { mode: ["", overview], path: [""] }
           select: [path, last_actor, change_count, settled, unrecorded, tip_state, head_version_id]
-    fields:
-      - { field: survey.sourceHistoryResponse.mode, drop: echo }
-      - { field: survey.sourceHistoryResponse.recorded, drop: derived }
-      - { field: survey.sourceHistoryResponse.note, drop: prose }
-      - { field: survey.sourceHistoryResponse.count, drop: derived }
-      - { field: survey.sourceHistoryResponse.truncated, drop: paging }
-      - { field: survey.sourceHistoryResponse.since, drop: unhomed }
-      - { field: survey.sourceHistoryResponse.open_windows, drop: unhomed }
-      - { field: survey.sourceHistoryResponse.tip, column: tip_state }
-      - { field: survey.sourceHistoryResponse.head_sha256_12, column: tip_sha256_12 }
-      - { field: survey.sourceHistoryResponse.paths, column: path }
-      - { field: survey.sourceHistoryResponse.files, column: path }
-      - { field: survey.sourceHistoryResponse.path, column: path }
-      - { field: survey.sourceHistoryResponse.branch, column: branch }
-      - { field: survey.sourceHistoryResponse.unrecorded, column: unrecorded }
-      - { field: survey.sourceHistoryResponse.state, drop: unhomed }
-      - { field: survey.sourceHistoryResponse.content, drop: derived }
-      - { field: survey.sourceHistoryResponse.total_lines, drop: derived }
-      - { field: survey.sourceHistoryResponse.offset, drop: paging }
-      - { field: survey.sourceHistoryResponse.limit, drop: paging }
-      - { field: survey.sourceHistoryResponse.end_line, drop: paging }
-      - { field: survey.sourceHistoryResponse.next_offset, drop: paging }
-      - { field: survey.sourceHistoryResponse.next_before_ordinal, drop: paging }
-      - { field: survey.sourceHistoryTip.state, column: tip_state }
-      - { field: survey.sourceHistoryTip.sha256_12, column: tip_sha256_12 }
-      - { field: survey.sourceHistoryTip.version_id, column: head_version_id }
-      - { field: survey.sourceHistoryOverviewFile.op, drop: derived }
-      - { field: survey.sourceHistoryOverviewFile.actor, column: last_actor }
-      - { field: survey.sourceHistoryOverviewFile.detail, drop: derived }
-      - { field: survey.sourceHistoryOverviewFile.at, drop: derived }
-      - { field: survey.sourceHistoryOverviewFile.effects, column: change_count }
-      - { field: survey.sourceHistoryOverviewFile.version_id, column: current_version_id }
-      - { field: survey.sourceHistoryOverviewFile.window_id, drop: unhomed }
-      - { field: survey.sourceHistoryOverviewFile.during_your_command, drop: related }
-      - { field: surveyreceipt.Receipt.tool, drop: receipt }
-      - { field: surveyreceipt.Receipt.path, drop: receipt }
-      - { field: surveyreceipt.Receipt.paths_touched, drop: receipt }
-      - { field: surveyreceipt.Receipt.bytes_returned, drop: receipt }
-      - { field: surveyreceipt.Receipt.truncated, drop: receipt }
-      - { field: surveyreceipt.Receipt.scope_hash, drop: receipt }
-      - { field: surveyreceipt.Receipt.age, drop: receipt }
-      - { field: surveyreceipt.Receipt.references, drop: receipt }
-      - { field: surveyreceipt.Receipt.source, drop: receipt }
   source_changes:
     database: root
     kind: root
@@ -406,6 +367,7 @@ relations:
     untrusted: []
     persistable: true
     completeness: ledger_window
+    reader: none
     presentation: { tool: source_history }
     released_reads:
       source_history:
@@ -428,19 +390,6 @@ relations:
             - { column: path, argument: path, file: true }
             - { column: version_id, argument: version_id }
           opens: true
-    fields:
-      - { field: survey.sourceHistoryResponse.effects, column: seq }
-      - { field: survey.sourceHistoryResponse.version_id, column: version_id }
-      - { field: survey.sourceHistoryEffect.ordinal, column: seq }
-      - { field: survey.sourceHistoryEffect.op, column: effect_kind }
-      - { field: survey.sourceHistoryEffect.at, column: timestamp }
-      - { field: survey.sourceHistoryEffect.git, column: git_kind }
-      - { field: survey.sourceHistoryGit.kind, column: git_kind }
-      - { field: survey.sourceHistoryGit.from_ref, column: git_from_ref }
-      - { field: survey.sourceHistoryGit.to_ref, column: git_to_ref }
-      - { field: survey.sourceHistoryGit.from_commit, column: git_from_commit }
-      - { field: survey.sourceHistoryGit.to_commit, column: git_to_commit }
-      - { field: survey.sourceHistoryGit.detail, column: git_detail }
     watch:
       kind: state
       revision_scope: project
@@ -468,6 +417,7 @@ relations:
     untrusted: []
     persistable: true
     completeness: ledger_window
+    reader: none
     presentation: { tool: source_history }
     released_reads:
       source_history:
@@ -478,8 +428,6 @@ relations:
             - { column: end_line, argument: start_line, compare: ">=", optional: true }
             - { column: start_line, argument: end_line, compare: "<=", optional: true }
           oldest: start_line
-    fields:
-      - { field: survey.sourceHistoryResponse.intervals, column: start_line }
   source_diff:
     database: root
     kind: root
@@ -489,6 +437,7 @@ relations:
     file_text: [text]
     persistable: true
     completeness: ledger_window
+    reader: none
     presentation: { tool: source_history }
     released_reads:
       source_history:
@@ -508,9 +457,6 @@ relations:
       - { column: path, from: { relation: source_changes, column: path, order: seq } }
       - { column: base_version_id, from: { relation: source_changes, column: parent_version_id, order: seq } }
       - { column: head_version_id, from: { relation: source_changes, column: version_id, order: seq } }
-    fields:
-      - { field: survey.sourceHistoryResponse.diff, column: text }
-      - { field: survey.sourceHistoryResponse.base_version_id, column: base_version_id }
   workers:
     database: records
     kind: coordination

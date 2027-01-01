@@ -239,6 +239,8 @@ type Entry struct {
 
 // Catalog is the authored relation catalog.
 type Catalog struct {
+	// Owners are the subsystems that own relations and no tool.
+	Owners []string `yaml:"owners"`
 	// OutcomeNoticesUnknown is told when the outcomes of written records cannot
 	// be read.
 	OutcomeNoticesUnknown string         `yaml:"outcome_notices_unknown"`

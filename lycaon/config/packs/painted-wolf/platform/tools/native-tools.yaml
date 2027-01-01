@@ -7,7 +7,6 @@ native:
     - skills_read
     - complete_leg
     - recall
-    - source_history
     - secret_generate
     - secret_list
     - secret_revoke
@@ -47,7 +46,6 @@ multi_root:
     - restore_version
     - scan_pack
     - pack_board
-    - source_history
     - view_image
     - view_video
   command:
@@ -276,9 +274,6 @@ grant_identity_neutral_args:
     - terminal_capture
   python:
     - purpose
-  source_history:
-    - limit
-    - before_ordinal
   scan_pack:
     - completion
     - timeout_ms
@@ -411,10 +406,6 @@ tool_classes:
   static_page_target:
     - page_open
     - measure_page
-  # Source-bearing tools whose results project provider excerpt text.
-  source_excerpt_projection:
-    - recall
-    - source_history
 
 # Pagination arguments checked when an unpaginated survey call overflows.
 # Codegen: ./task codegen:native-tool-contracts
@@ -531,7 +522,6 @@ approval_reversibility:
   state_start: reversible
   submit_verdict: reversible
   skills_read: reversible
-  source_history: reversible
   task: recoverable
   terminal_close: recoverable
   terminal_open: recoverable
@@ -595,7 +585,6 @@ owner:
   scan_summary: scans
   shelve_overlay: worker_merge
   skills_read: skills
-  source_history: source_ledger
   state_start: workflow_state
   submit_verdict: workflow_verdicts
   task: workers
@@ -663,7 +652,6 @@ batch_policy:
   state_start: serial
   submit_verdict: serial
   skills_read: shared
-  source_history: shared
   task: serial
   terminal_close: serial
   terminal_open: serial
@@ -740,7 +728,6 @@ lifecycle:
   state_start: db_transaction
   submit_verdict: db_transaction
   skills_read: read_only
-  source_history: read_only
   task: durable_job
   terminal_close: ephemeral_control
   terminal_open: effect_attempt
@@ -788,7 +775,6 @@ ask_allowed:
   - scan_summary
   - secret_list
   - skills_read
-  - source_history
   - task
   - update_progress
   - wait

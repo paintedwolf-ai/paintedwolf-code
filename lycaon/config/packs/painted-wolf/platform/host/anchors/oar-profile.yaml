@@ -2921,6 +2921,12 @@ host_facts:
  - name: paintedwolf.state
    type: string
    diagnostic: true
+ - name: paintedwolf.file_history_database
+   type: string
+   diagnostic: true
+ - name: paintedwolf.file_history_query
+   type: string
+   diagnostic: true
  - name: paintedwolf.version_binary
    type: bool
    diagnostic: true

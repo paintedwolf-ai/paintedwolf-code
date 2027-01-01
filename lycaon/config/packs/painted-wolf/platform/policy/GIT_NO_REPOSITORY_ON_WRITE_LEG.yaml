@@ -4,7 +4,7 @@ kind: policy
 on: tool.post_invoke
 selector:
   tools: [command]
-requires_facts: [paintedwolf.git_no_repository_on_write_leg, paintedwolf.next_steps]
+requires_facts: [paintedwolf.file_history_database, paintedwolf.file_history_query, paintedwolf.git_no_repository_on_write_leg, paintedwolf.next_steps]
 when: paintedwolf.git_no_repository_on_write_leg
 effect: warn
 x-paintedwolf-category: informational
@@ -20,7 +20,9 @@ x-paintedwolf-scenarios:
     vars:
       tool: command
       profile: implement
-  - id: without_source_history
+      file_history_database: '"$db/app.db"'
+      file_history_query: "SELECT path, last_actor, change_count FROM source_files"
+  - id: without_the_record
     vars:
       tool: command
       profile: plan_write_only

@@ -384,9 +384,6 @@
       "paintedwolf.replacement_calls_available": [
         "paintedwolf.next_steps"
       ],
-      "paintedwolf.source_history_offered": [
-        "paintedwolf.next_steps"
-      ],
       "paintedwolf.task_loadable": [
         "paintedwolf.next_steps"
       ],
@@ -906,6 +903,9 @@
       }
     },
     "tools": {
+      "source_history": [
+        "command"
+      ],
       "chmod": [
         "command"
       ],

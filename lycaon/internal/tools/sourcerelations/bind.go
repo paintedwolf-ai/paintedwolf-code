@@ -27,7 +27,7 @@ const (
 	VersionSelectorBaseline = "baseline"
 	// VersionSelectorHead names a file's latest recorded state on the caller's branch.
 	VersionSelectorHead = "head"
-	// StampTimeLayout matches the source_history reader's RFC 3339 UTC timestamp format.
+	// StampTimeLayout writes the times of the source relations.
 	StampTimeLayout = time.RFC3339
 )
 

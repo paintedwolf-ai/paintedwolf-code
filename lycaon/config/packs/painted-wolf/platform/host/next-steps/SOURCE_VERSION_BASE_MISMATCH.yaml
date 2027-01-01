@@ -1,6 +1,6 @@
 steps:
-  - tool: "source_history"
-    args:
-      path: "{{ paintedwolf.path }}"
-    say: "{% if load %}Call {{ load }}, then query{% else %}Query{% endif %} {{ call }} to inspect the current head version before retrying the restore."
+  - program: ["sqlite3", "-readonly", "{{ paintedwolf.file_history_database }}", "{{ paintedwolf.file_history_query }}"]
+    operands: [2]
+    complete: true
+    say: "{% if load %}Call {{ load }}, then list{% else %}List{% endif %} the recorded changes of this file, newest first, with {{ call }}. Restore only if the changes since the version you expected may go."
     otherwise: "Re-read the file, then retry without base_version_id only if its current content should be replaced."

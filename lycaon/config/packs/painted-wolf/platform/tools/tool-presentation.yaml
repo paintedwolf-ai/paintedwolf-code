@@ -90,6 +90,13 @@ fallback_title_keys:
   - refs
 
 retired_tools:
+  source_history:
+    label: "Session changes"
+    title_keys: [path]
+    title_fallback: "Session changes"
+    running_label: "Loading file history…"
+    activity: {headline: "inspecting Git", salience: supporting, role: investigation}
+    noun: path
   jq_edit:
     label: "Edit JSON"
     running_label: "Updating document…"
@@ -309,13 +316,6 @@ tools:
     running_label: "Shelving changes…"
     title_keys: [reason]
     activity: {headline: "managing worker changes", salience: defining, role: coordination}
-  source_history:
-    label: "Session changes"
-    title_keys: [path]
-    title_fallback: "Session changes"
-    running_label: "Loading file history…"
-    activity: {headline: "inspecting Git", salience: supporting, role: investigation}
-    noun: path
   git_branches:
     label: "Branches"
     title_keys: []
@@ -672,6 +672,13 @@ tools:
     running_label: "Reading worker history…"
     title_keys: [worker]
     activity: {headline: "reviewing workers", salience: supporting, role: investigation}
+  workers_insert:
+    label: "Start worker"
+    title_keys: [name]
+    title_fallback: "Worker"
+    running_label: "Spawning worker…"
+    visibility: long_running
+    activity: {headline: "delegating work", salience: defining, role: coordination}
   workflow_advance:
     label: "Workflow step"
     running_label: "Moving to the next phase…"

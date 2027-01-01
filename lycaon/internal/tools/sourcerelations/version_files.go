@@ -401,20 +401,6 @@ func StageExternalVersionArgs(
 	return rewritten, cleanupStage, nil
 }
 
-// VersionSource names the source file whose version is at abs.
-func VersionSource(tctx tools.ToolContext, abs string) (root projectroot.RootRef, relPath string, ok bool) {
-	rel, stored := StoredVersionRel(tctx.Host.SessionOutputDir, abs)
-	if !stored {
-		return projectroot.RootRef{}, "", false
-	}
-	ref, ok := ParseVersionPath(rel)
-	if !ok {
-		return projectroot.RootRef{}, "", false
-	}
-	root, ok = findVisibleRootByLabel(tctx.Source.Roots, ref.Label)
-	return root, ref.RelPath, ok
-}
-
 // findVisibleRootByLabel finds the root a version path names, spelled as
 // rootBinder.label spells it: by label, or by id for a root without one.
 func findVisibleRootByLabel(roots []projectroot.RootRef, label string) (projectroot.RootRef, bool) {

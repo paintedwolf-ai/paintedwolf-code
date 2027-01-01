@@ -10,7 +10,6 @@ tools:
   read_review: sticky
   update_progress: sticky
   ask_user: sticky
-  source_history: sticky
   restore_version: true
   wait: sticky
   web_search: sticky

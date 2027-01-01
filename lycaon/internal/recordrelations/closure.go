@@ -82,7 +82,7 @@ func Close(c Catalog, tables map[Name]Table, vocab Vocabulary) ([]Relation, erro
 			r.Columns = append(r.Columns, col.Name)
 		}
 		all := append(slices.Clone(r.Columns), r.Arguments...)
-		named := slices.Concat(e.Evidence.Identity, e.Evidence.Content, e.ReadColumns.Identity, e.ReadColumns.Content, e.Untrusted, e.FileText)
+		named := slices.Concat(e.Evidence.Identity, e.Evidence.Content, e.ReadColumns.Identity, e.ReadColumns.Content, e.Untrusted)
 		for _, q := range e.pins() {
 			named = append(named, q.Column)
 		}

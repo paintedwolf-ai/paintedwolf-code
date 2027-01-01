@@ -371,6 +371,8 @@ var (
 	KeyFaultStage                               = NewFactKey[string]("paintedwolf.fault_stage", oarcore.TypeString)
 	KeyFetchBudgetRetryAfterSeconds             = NewFactKey[int64]("paintedwolf.fetch_budget_retry_after_seconds", oarcore.TypeInt)
 	KeyFetchBudgetUsed                          = NewFactKey[int64]("paintedwolf.fetch_budget_used", oarcore.TypeInt)
+	KeyFileHistoryDatabase = NewFactKey[string]("paintedwolf.file_history_database", oarcore.TypeString)
+	KeyFileHistoryQuery = NewFactKey[string]("paintedwolf.file_history_query", oarcore.TypeString)
 	KeyFileReadFormsLoadableWithoutSchema       = NewFactKey[bool]("paintedwolf.file_read_forms_loadable_without_schema", oarcore.TypeBool)
 	KeyFireCount                                = NewFactKey[int64]("fire_count", oarcore.TypeInt)
 	KeyForbidden                                = NewFactKey[bool]("paintedwolf.forbidden", oarcore.TypeBool)
