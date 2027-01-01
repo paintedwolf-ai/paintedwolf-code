@@ -18,11 +18,24 @@ const (
 	windowRetainBytes = 256 << 20
 )
 
-// windowStart names the file list one observation of a window began from.
+// windowStart is how one observation of a window began.
 type windowStart struct {
-	// path is a folder beyond the project, or empty for the attached roots.
-	path       string
+	// path is a folder or file beyond the project, or empty for the attached roots.
+	path string
+	// snapshotID is empty for an exact file and for a folder that did not exist.
 	snapshotID string
+	exact      *outsideExactState
+}
+
+func (s windowStart) row(w *openCommandWindow) db.UpsertSourceCommandWindowStartParams {
+	out := db.UpsertSourceCommandWindowStartParams{
+		WindowID: w.id, Path: s.path, SessionScratch: w.sessionScratch,
+		SnapshotID: sql.NullString{String: s.snapshotID, Valid: s.snapshotID != ""},
+	}
+	if s.exact != nil {
+		out.ExactFile, out.FileSha256, out.FileSize = 1, s.exact.sha256, s.exact.size
+	}
+	return out
 }
 
 // retainedSet is the before-images that share one window's budget.
@@ -60,11 +73,11 @@ func (r *startRetention) Retain(ctx context.Context, w *openCommandWindow, start
 	release := r.objects.AcquireReferenceLease()
 	defer release()
 	for _, start := range starts {
-		if err := r.queries.UpsertSourceCommandWindowStart(ctx, db.UpsertSourceCommandWindowStartParams{
-			WindowID: w.id, Path: start.path, SessionScratch: w.sessionScratch,
-			SnapshotID: sql.NullString{String: start.snapshotID, Valid: true},
-		}); err != nil {
+		if err := r.queries.UpsertSourceCommandWindowStart(ctx, start.row(w)); err != nil {
 			return err
+		}
+		if start.snapshotID == "" {
+			continue
 		}
 		if err := r.storeObjects(ctx, w.id, start.snapshotID, held); err != nil {
 			return err

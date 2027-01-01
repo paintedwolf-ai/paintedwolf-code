@@ -74,6 +74,18 @@ func (q *Queries) CompleteSourceAgentPresentationsThrough(ctx context.Context, a
 	return err
 }
 
+const deleteInterruptedAttachedStarts = `-- name: DeleteInterruptedAttachedStarts :exec
+DELETE FROM source_command_window_starts
+WHERE path = '' AND window_id IN (SELECT id FROM source_command_windows WHERE state != 'running')
+`
+
+// The inventory answers for the attached roots, so an interrupted window's start
+// there has no further use.
+func (q *Queries) DeleteInterruptedAttachedStarts(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, deleteInterruptedAttachedStarts)
+	return err
+}
+
 const deleteNamedSourceCheckpoint = `-- name: DeleteNamedSourceCheckpoint :execrows
 DELETE FROM source_checkpoints WHERE id = ? AND project_id = ? AND kind = 'named'
 `
@@ -89,16 +101,6 @@ func (q *Queries) DeleteNamedSourceCheckpoint(ctx context.Context, arg DeleteNam
 		return 0, err
 	}
 	return result.RowsAffected()
-}
-
-const deleteSettledSourceCommandWindowStarts = `-- name: DeleteSettledSourceCommandWindowStarts :exec
-DELETE FROM source_command_window_starts
-WHERE window_id IN (SELECT id FROM source_command_windows WHERE state != 'running')
-`
-
-func (q *Queries) DeleteSettledSourceCommandWindowStarts(ctx context.Context) error {
-	_, err := q.db.ExecContext(ctx, deleteSettledSourceCommandWindowStarts)
-	return err
 }
 
 const deleteSourceBlobObject = `-- name: DeleteSourceBlobObject :exec
@@ -134,6 +136,20 @@ func (q *Queries) DeleteSourceCommandWindowIfUnreferenced(ctx context.Context, i
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const deleteSourceCommandWindowStart = `-- name: DeleteSourceCommandWindowStart :exec
+DELETE FROM source_command_window_starts WHERE window_id = ? AND path = ?
+`
+
+type DeleteSourceCommandWindowStartParams struct {
+	WindowID string `json:"window_id"`
+	Path     string `json:"path"`
+}
+
+func (q *Queries) DeleteSourceCommandWindowStart(ctx context.Context, arg DeleteSourceCommandWindowStartParams) error {
+	_, err := q.db.ExecContext(ctx, deleteSourceCommandWindowStart, arg.WindowID, arg.Path)
+	return err
 }
 
 const deleteSourceCommandWindowStarts = `-- name: DeleteSourceCommandWindowStarts :exec
@@ -179,6 +195,10 @@ DELETE FROM source_command_windows
 WHERE state != 'running'
   AND NOT EXISTS (SELECT 1 FROM source_operations o WHERE o.command_window_id = source_command_windows.id)
   AND NOT EXISTS (SELECT 1 FROM source_git_transitions g WHERE g.command_window_id = source_command_windows.id)
+  AND NOT (
+    EXISTS (SELECT 1 FROM source_command_window_starts start WHERE start.window_id = source_command_windows.id)
+    AND (source_command_windows.session_id = '' OR EXISTS (SELECT 1 FROM sessions s WHERE s.id = source_command_windows.session_id))
+  )
   AND NOT (
     EXISTS (SELECT 1 FROM source_command_window_coverage c WHERE c.window_id = source_command_windows.id AND c.coverage != 'complete')
     AND EXISTS (SELECT 1 FROM sessions s WHERE s.id = source_command_windows.session_id)
@@ -1603,6 +1623,58 @@ func (q *Queries) ListEffectsForContributions(ctx context.Context, contributionI
 	for rows.Next() {
 		var i SourceEffectContributions
 		if err := rows.Scan(&i.EffectID, &i.ContributionID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listInterruptedSourceCommandWindowStarts = `-- name: ListInterruptedSourceCommandWindowStarts :many
+SELECT w.project_id, start.window_id, start.path, start.snapshot_id, start.exact_file,
+       start.file_sha256, start.file_size, start.session_scratch
+FROM source_command_window_starts start
+JOIN source_command_windows w ON w.id = start.window_id
+WHERE start.path != '' AND w.state = 'interrupted'
+ORDER BY w.ordinal, start.path
+`
+
+type ListInterruptedSourceCommandWindowStartsRow struct {
+	ProjectID      string         `json:"project_id"`
+	WindowID       string         `json:"window_id"`
+	Path           string         `json:"path"`
+	SnapshotID     sql.NullString `json:"snapshot_id"`
+	ExactFile      int64          `json:"exact_file"`
+	FileSha256     string         `json:"file_sha256"`
+	FileSize       int64          `json:"file_size"`
+	SessionScratch string         `json:"session_scratch"`
+}
+
+func (q *Queries) ListInterruptedSourceCommandWindowStarts(ctx context.Context) ([]ListInterruptedSourceCommandWindowStartsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listInterruptedSourceCommandWindowStarts)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListInterruptedSourceCommandWindowStartsRow
+	for rows.Next() {
+		var i ListInterruptedSourceCommandWindowStartsRow
+		if err := rows.Scan(
+			&i.ProjectID,
+			&i.WindowID,
+			&i.Path,
+			&i.SnapshotID,
+			&i.ExactFile,
+			&i.FileSha256,
+			&i.FileSize,
+			&i.SessionScratch,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

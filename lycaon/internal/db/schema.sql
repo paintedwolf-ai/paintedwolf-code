@@ -4825,7 +4825,8 @@ END;
 
 -- Where a command's observation began: one file list per folder. It keeps the
 -- contents the list names, so a file the command rewrites or removes still has a
--- before-image. Deleted when the window ends.
+-- before-image. Deleted when the window ends; after a stop of the app, a start
+-- beyond the project stays until its folder has been compared.
 -- path is a folder or file beyond the project, and empty for the attached roots.
 -- snapshot_id is NULL for a folder that did not exist and for an exact file,
 -- whose content file_sha256 names; an empty hash is a file that did not exist.

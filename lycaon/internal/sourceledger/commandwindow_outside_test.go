@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -527,41 +528,78 @@ func TestACommandThatChangesNothingStoresNothingPerFile(t *testing.T) {
 	}
 }
 
-// An app that stops during a command forgets where the command began, so the
-// next command in the same folder answers for its own changes and no others.
-func TestAStopDuringACommandCreditsNothingToTheNextOne(t *testing.T) {
+// What a command changed beyond the project before the app stopped is recorded at
+// the next start without naming a command, before the next command there begins.
+func TestAStopDuringACommandLeavesItsOutsideChangesToNobody(t *testing.T) {
+	ledger := openDiskLedger(t)
+	store, ctx, root := ledger.store, t.Context(), ledger.root
+	insertChat(t, store, ctx, "s1", "")
+	dir, parent := outsideDir(t), outsideDir(t)
+	absent, exact := filepath.Join(parent, "made"), filepath.Join(parent, "exact.conf")
+	writeRootFile(t, dir, "first.txt", "one\n")
+	writeRootFile(t, dir, "second.txt", "one\n")
+	writeRootFile(t, parent, "exact.conf", "a = 1\n")
+	stopped, err := store.Commands.OpenCommandWindow(ctx, CommandWindowInput{
+		ProjectID: "p1", Roots: onDiskRoots(root), SessionID: "s1", Turn: 3, ToolName: "command",
+		Outside: []OutsideRootSpec{{Path: dir}, {Path: absent}, {Path: exact, ExactFile: true, Explicit: true}},
+	})
+	testutil.FailErr(t, "open command window", err)
+	writeRootFile(t, dir, "first.txt", "by the stopped command\n")
+	writeRootFile(t, absent, "new.txt", "made\n")
+	writeRootFile(t, parent, "exact.conf", "a = 2\n")
+
+	restarted := New(ledger.sqlDB, ledger.contentDir, Timing{})
+	_, err = restarted.Snapshots.Sweep(ctx, time.Now().Add(time.Hour))
+	testutil.FailErr(t, "sweep file lists", err)
+	testutil.FailErr(t, "sweep contents", restarted.Retention.SweepBlobs(ctx))
+	next := openOutsideWindow(t, restarted, ctx, root, dir)
+	writeRootFile(t, dir, "second.txt", "by the next command\n")
+	testutil.FailErr(t, "record the rest", restarted.Commands.RecordInterruptedFolders(ctx))
+	closeAndSettle(t, ctx, next)
+
+	effects := newestEffects(t, restarted, ctx)
+	for _, path := range []string{filepath.Join(dir, "first.txt"), filepath.Join(absent, "new.txt"), exact} {
+		wantOutsideEffect(t, effects, outsideRel(t, path))
+	}
+	if effect := effects[outsideRel(t, filepath.Join(dir, "second.txt"))]; effect.CommandWindowID != next.ID {
+		t.Fatalf("second.txt effect = %+v, want the next command's", effect)
+	}
+	comparison, err := restarted.Comparisons.CompareEffect(ctx, "p1", effects[outsideRel(t, filepath.Join(dir, "first.txt"))].ID)
+	testutil.FailErr(t, "compare", err)
+	if comparison.Before.Content != "one\n" || comparison.After.Content != "by the stopped command\n" {
+		t.Fatalf("first.txt = %+v", comparison)
+	}
+	if left := heldStarts(t, restarted, ctx, stopped.ID); left != 0 {
+		t.Fatalf("starts left after every folder was compared = %d", left)
+	}
+}
+
+// A folder that cannot be read after the stop says so and is compared at a later
+// start instead of passing for unchanged.
+func TestAnUnreadableFolderKeepsItsInterruptedStart(t *testing.T) {
 	ledger := openDiskLedger(t)
 	store, ctx, root := ledger.store, t.Context(), ledger.root
 	insertChat(t, store, ctx, "s1", "")
 	dir := outsideDir(t)
-	writeRootFile(t, dir, "first.txt", "one\n")
-	writeRootFile(t, dir, "second.txt", "one\n")
+	writeRootFile(t, dir, "edit.txt", "one\n")
 	stopped := openOutsideWindow(t, store, ctx, root, dir)
-	writeRootFile(t, dir, "first.txt", "by the stopped command\n")
+	writeRootFile(t, dir, "edit.txt", "two\n")
+	restart := func() *Store { return New(ledger.sqlDB, ledger.contentDir, Timing{}) }
 
-	restarted := New(ledger.sqlDB, ledger.contentDir, Timing{})
-	testutil.FailErr(t, "recover windows", restarted.Commands.RecoverInterruptedWindows(ctx))
-	next := openOutsideWindow(t, restarted, ctx, root, dir)
-	writeRootFile(t, dir, "second.txt", "by the next command\n")
-	closeAndSettle(t, ctx, next)
-	testutil.FailErr(t, "sweep contents", restarted.Retention.SweepBlobs(ctx))
+	away := dir + ".away"
+	testutil.FailErr(t, "take the folder away", os.Rename(dir, away))
+	first := restart()
+	testutil.FailErr(t, "compare without the folder", first.Commands.RecordInterruptedFolders(ctx))
+	coverage := storedCoverage(t, first, ctx, stopped.ID)[outsideKey(outsideRoot(t, first, ctx), outsideRel(t, dir))]
+	if coverage.State != api.SourceWindowCoverageNotObserved || heldStarts(t, first, ctx, stopped.ID) != 1 {
+		t.Fatalf("an unreadable folder = %+v with %d starts", coverage, heldStarts(t, first, ctx, stopped.ID))
+	}
 
-	effects := effectsByPath(sessionWalk(t, restarted, ctx))
-	if effect, ok := effects[outsideRel(t, filepath.Join(dir, "first.txt"))]; ok && effect.CommandWindowID == next.ID {
-		t.Fatalf("the stopped command's change was credited to the next one: %+v", effect)
-	}
-	effect := effects[outsideRel(t, filepath.Join(dir, "second.txt"))]
-	if effect.CommandWindowID != next.ID {
-		t.Fatalf("effects after the restart = %+v, want the next command's change", effects)
-	}
-	comparison, err := restarted.Comparisons.CompareEffect(ctx, "p1", effect.ID)
-	testutil.FailErr(t, "compare", err)
-	if comparison.Before.Content != "one\n" {
-		t.Fatalf("before-image = %+v", comparison.Before)
-	}
-	windows, err := restarted.Commands.CommandWindows(ctx, []string{stopped.ID})
-	testutil.FailErr(t, "read the stopped window", err)
-	if window, ok := windows[stopped.ID]; ok && window.State == api.SourceCommandWindowRunning {
-		t.Fatalf("the stopped command still runs: %+v", window)
+	testutil.FailErr(t, "bring the folder back", os.Rename(away, dir))
+	second := restart()
+	testutil.FailErr(t, "compare the folder", second.Commands.RecordInterruptedFolders(ctx))
+	wantOutsideEffect(t, newestEffects(t, second, ctx), outsideRel(t, filepath.Join(dir, "edit.txt")))
+	if left := heldStarts(t, second, ctx, stopped.ID); left != 0 {
+		t.Fatalf("starts left = %d", left)
 	}
 }

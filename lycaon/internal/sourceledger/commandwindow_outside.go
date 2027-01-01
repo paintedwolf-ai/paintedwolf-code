@@ -42,6 +42,7 @@ type OutsideRootSpec struct {
 type outsideSnapshotPort interface {
 	Ensure(context.Context, sourcesnapshot.Request) (sourcesnapshot.Snapshot, error)
 	OutsideScope(root string, omit []string) *sourcescope.Scope
+	Get(ctx context.Context, id string) (sourcesnapshot.Snapshot, error)
 }
 
 type outsideFolder struct {
@@ -276,6 +277,9 @@ func (s *Commands) baselineOutside(ctx context.Context, w *openCommandWindow, sp
 	if len(added) == 0 {
 		return nil
 	}
+	for _, folder := range added {
+		s.recordInterruptedNear(ctx, folder.spec.Path)
+	}
 	ctx, cancel := context.WithTimeout(ctx, windowSettlePassBudget)
 	defer cancel()
 	policy := sourcescope.NewOutsideRecordingPolicy(sourcescope.OutsideRecordingInputs{SessionScratch: w.sessionScratch})
@@ -297,6 +301,7 @@ func (s *Commands) baselineOutside(ctx context.Context, w *openCommandWindow, sp
 			w.outside.mu.Lock()
 			folder.exactStart, folder.exactReady = state, true
 			w.outside.mu.Unlock()
+			starts = append(starts, windowStart{path: folder.spec.Path, exact: &state})
 			continue
 		}
 		identity, err := outsideFolderIdentity(folder.spec.Path, nil)
@@ -313,6 +318,7 @@ func (s *Commands) baselineOutside(ctx context.Context, w *openCommandWindow, sp
 			w.outside.mu.Lock()
 			folder.absentStart, folder.anchorPath, folder.anchorInfo = true, anchorPath, anchorInfo
 			w.outside.mu.Unlock()
+			starts = append(starts, windowStart{path: folder.spec.Path})
 			continue
 		}
 		var snapshot sourcesnapshot.Snapshot
@@ -431,7 +437,7 @@ func (s *Commands) compareOutside(ctx context.Context, w *openCommandWindow, fol
 
 // Tracked files reconcile from their ledger head. New identities record both snapshot states.
 func (s *Inventory) recordOutsideChanges(ctx context.Context, w *openCommandWindow, rootID string, spec OutsideRootSpec, comparison outsideComparison) ([]string, error) {
-	cause := observationCause{batchID: newID(), window: w}
+	cause := w.cause()
 	now := time.Now().UTC()
 	policy := sourcescope.NewOutsideRecordingPolicy(sourcescope.OutsideRecordingInputs{SessionScratch: w.sessionScratch})
 	var admitted []RecordInput
