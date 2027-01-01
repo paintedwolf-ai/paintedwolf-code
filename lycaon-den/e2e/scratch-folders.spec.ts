@@ -31,7 +31,7 @@ webE2e("Files shows the chat's scratch and each worker's own", async ({ page, re
     for (const name of WORKERS) {
       await coordinator.completed(await coordinator.invoke("task", {
         agent_type: "implementer", name, scope: { mode: "write" },
-        brief: { goal: "Write one scratch file.", done_when: ["The file holds one line."] },
+        brief: { goal: "Write one scratch file and one result file.", done_when: ["Each file holds one line."] },
       }));
       let childSessionId: string | undefined;
       await expect.poll(async () => {
@@ -39,9 +39,9 @@ webE2e("Files shows the chat's scratch and each worker's own", async ({ page, re
         return childSessionId = workers.find((worker) => worker.worker_name === name)?.child_session_id;
       }, { timeout: 30_000 }).toBeTruthy();
       const worker = manualHarnessTools(request, childSessionId!);
-      await worker.completed(await worker.invoke("command", { command: `echo ${name} > $scratch/report.md` }));
+      await worker.completed(await worker.invoke("command", { command: `echo ${name} > $scratch/report.md && echo ${name} > result-${name}.txt` }));
       await worker.completed(await worker.invoke("complete_leg", {
-        leg_status: "complete", brief: "Wrote one scratch file.",
+        leg_status: "complete", brief: "Wrote one scratch file and one result file.",
         verification: { method: "inspection", reason: "The command succeeded." },
       }));
     }
