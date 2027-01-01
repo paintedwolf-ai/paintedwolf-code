@@ -121,6 +121,12 @@ func (m *Service) Observe(ctx context.Context, sess *api.Session, tctx tools.Too
 	if task.Status.IsTerminal() {
 		return tctx, ErrWorkerFinished
 	}
+	return m.bindAsItIs(ctx, sess, tctx, task)
+}
+
+// bindAsItIs binds what the worker has now. Only the worker's own work claims its
+// folder or fills it again.
+func (m *Service) bindAsItIs(ctx context.Context, sess *api.Session, tctx tools.ToolContext, task *api.WorkerTask) (tools.ToolContext, error) {
 	claims, err := claimsBranch(task)
 	if err != nil {
 		return tctx, err
@@ -212,13 +218,22 @@ func (m *Service) bindTask(ctx context.Context, sess *api.Session, tctx tools.To
 	return tctx, nil
 }
 
+// BoardRoots lists the folders a session works in, also a finished worker's. It
+// only looks.
 func (m *Service) BoardRoots(ctx context.Context, sess *api.Session) ([]projectroot.RootRef, error) {
 	roots, err := m.workspace.Roots(ctx, sess)
 	if err != nil {
 		return nil, err
 	}
-	tctx, err := m.Enrich(ctx, sess, tools.ToolContext{Source: tools.InvocationSource{Roots: roots, ActiveRootID: sess.WorkspaceRootID}})
+	tctx := tools.ToolContext{Source: tools.InvocationSource{Roots: roots, ActiveRootID: sess.WorkspaceRootID}}
+	task, err := m.workerTask(ctx, sess, tctx)
 	if err != nil {
+		return nil, err
+	}
+	if task == nil {
+		return roots, nil
+	}
+	if tctx, err = m.bindAsItIs(ctx, sess, tctx, task); err != nil {
 		return nil, err
 	}
 	return tctx.Source.Roots, nil

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -130,7 +131,7 @@ func salvageIfInterruptedOrUnsealed(
 	}
 	if n := len(j.Transitions); n > 0 {
 		last := j.Transitions[n-1]
-		if last.State == StateInterrupted && last.ViewID == prevViewID && last.CheckpointID == manifest.CheckpointID {
+		if last.State == StateInterrupted && last.Phase == phase && last.ViewID == prevViewID && last.CheckpointID == manifest.CheckpointID {
 			return rec, nil
 		}
 	}
@@ -276,10 +277,18 @@ func (c *Coordinator) unresumable(j WorkerLifecycleJournal, viewID, backing stri
 		return "no_recorded_view"
 	case j.BootID != c.cfg.CurrentBootID:
 		return "other_boot"
-	case j.ActivePhase != "" && j.ActivePhase != PhaseActiveMutation:
+	case j.ActivePhase != "" && j.ActivePhase != PhaseActiveMutation, j.cutOffInLifecycle(viewID):
 		return "lifecycle_operation"
 	}
 	return ""
+}
+
+// cutOffInLifecycle reports whether viewID was interrupted in a lifecycle operation. Settling its
+// runtime ends that operation, and what it left half done stays.
+func (j WorkerLifecycleJournal) cutOffInLifecycle(viewID string) bool {
+	return slices.ContainsFunc(j.Transitions, func(tr LifecycleTransitionRecord) bool {
+		return tr.State == StateInterrupted && tr.ViewID == viewID && tr.Phase != PhaseActiveMutation
+	})
 }
 
 // ResumesWorkingStorage reports whether a mounted view can try to reopen the worker's recorded

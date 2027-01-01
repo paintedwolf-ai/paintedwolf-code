@@ -53,7 +53,8 @@ func recordedViewForBranch(coord *recovery.Coordinator, stateRoot, jobID, root s
 		}
 		return recovery.RecordedView{}, false, nil
 	}
-	if !id.Mounted {
+	// Either record of a mount is enough: a folder that was one holds nothing without it.
+	if !id.Mounted && meta.folderState() != folderMounted {
 		return recovery.RecordedView{}, false, nil
 	}
 	if id.WorkerID != jobID || id.ViewID != viewID || id.RuntimeViewDir == "" || meta.AdapterID != "" && id.AdapterID != meta.AdapterID {
@@ -411,6 +412,33 @@ func (m *Manager) settleBranchRuntime(ctx context.Context, root string, removal 
 // checkpoint. It reports false when neither could apply, so the caller's other rebuild source still
 // gets its turn.
 func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root string) (bool, error) {
+	release, present, err := m.holdRebuild(ctx, root)
+	if err != nil {
+		return false, err
+	}
+	defer release()
+	if present {
+		return true, nil
+	}
+	return m.rebuildRecoveredBranch(ctx, root)
+}
+
+// holdRebuild lets one caller at a time rebuild a branch, from reading its records until its new view
+// is in use. It reports a tree that somebody else rebuilt while this caller waited.
+func (m *Manager) holdRebuild(ctx context.Context, root string) (func(), bool, error) {
+	release, err := m.rebuilds.Acquire(ctx, filepath.Clean(root))
+	if err != nil {
+		return nil, false, err
+	}
+	present, err := BranchTreePresent(root)
+	if err != nil {
+		release()
+		return nil, false, err
+	}
+	return release, present, nil
+}
+
+func (m *Manager) rebuildRecoveredBranch(ctx context.Context, root string) (bool, error) {
 	jobID := BranchName(root)
 	coord, journal, err := m.recoveryCoordinatorForJob(jobID) //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 	if errors.Is(err, errNoWorkerJournal) {
@@ -472,6 +500,7 @@ func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root string) (bool
 			continue
 		}
 		if errors.Is(err, recovery.ErrNoValidCheckpoint) {
+			slog.WarnContext(ctx, "worker branch not rebuilt from its checkpoint", "job_id", jobID, "checkpoint_id", journal.LastPublishedCheckpointID, "err", err)
 			return false, nil
 		}
 		if err != nil {

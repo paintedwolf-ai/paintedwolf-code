@@ -387,6 +387,17 @@ func TestEnrichClaimsARecordedFolderThatLostItsContents(t *testing.T) {
 		{complete, 0},
 		{folder(workspace.JobMeta{Settled: true}), 1},
 	} {
+		// Whoever only looks at the folders leaves them as they are.
+		looking := New(nil, reservationRoots{{ID: "root", Path: complete}}, func(string) (tools.BranchWorkspace, error) { return &boundBranch{}, nil })
+		looked := &enrichmentJobs{task: task(row.root), claimTask: task(complete)}
+		looking.SetTasks(looked)
+		looking.SetBranches(looked)
+		ctx := workercontext.WithJob(t.Context(), "write-job")
+		roots, err := looking.BoardRoots(ctx, &api.Session{ID: "child", ParentSessionID: "parent"})
+		looking.Close()
+		if looked.claims != 0 || (err == nil) != (row.claims == 0) || err == nil && len(roots) != 1 {
+			t.Fatalf("looking: claims=%d roots=%+v err=%v", looked.claims, roots, err)
+		}
 		service := New(nil, nil, func(string) (tools.BranchWorkspace, error) { return &boundBranch{}, nil })
 		jobs := &enrichmentJobs{task: task(row.root), claimTask: task(complete)}
 		service.SetTasks(jobs)
