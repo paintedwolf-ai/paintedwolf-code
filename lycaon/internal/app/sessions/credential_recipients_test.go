@@ -468,7 +468,7 @@ func runCoverageCommandAndTerminalControls(
 		termRan.Add(1)
 		return "terminal-open-ok", nil
 	}))
-	exec := toolexecution.NewExecutor(nil, reg, "")
+	exec := toolexecution.NewExecutor(toolstest.OpenPolicy{}, reg, "fixture")
 	tc := tools.ToolContext{
 		Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: "sess-recipient-tools", ToolCallID: "tc-1"},
 		Effects:  tools.InvocationEffects{CredentialFiles: files},

@@ -33,12 +33,13 @@ func (m *Service) ConstrainCommandProfiles(ctx context.Context, sessionID string
 // ConstrainSessionProfiles applies sess's posture restriction to input; a nil
 // session or an unresolved posture closes the command surface.
 func (m *Service) ConstrainSessionProfiles(ctx context.Context, sess *api.Session, input []sandbox.ToolProfile) []sandbox.ToolProfile {
-	var allowed toolcontract.CommandEffects
+	var allowed, posture toolcontract.CommandEffects
 	if m != nil && sess != nil {
 		if registry, err := m.EffectivePostures(ctx, sess); err == nil {
-			if posture, err := registry.Get(sess.Posture); err == nil {
+			if spec, err := registry.Get(sess.Posture); err == nil {
 				if mode, ok := m.sessionCommandMode(ctx, sess); ok {
-					allowed = posture.CommandEffects
+					posture = spec.CommandEffects
+					allowed = posture
 					if mode == api.SessionModeAsk {
 						allowed &= readOnlyCommandEffects
 					}
@@ -48,7 +49,11 @@ func (m *Service) ConstrainSessionProfiles(ctx context.Context, sess *api.Sessio
 	}
 	output := slices.Clone(input)
 	for index := range output {
-		output[index].CommandEffects = output[index].CommandEffects.RestrictClasses(allowed)
+		granted := output[index].CommandEffects
+		output[index].CommandEffects = granted.RestrictClasses(allowed)
+		if posture != 0 {
+			output[index].HeldByPosture = granted &^ granted.RestrictClasses(posture)
+		}
 	}
 	return output
 }
