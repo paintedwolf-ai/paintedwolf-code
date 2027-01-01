@@ -1,0 +1,62 @@
+// Package pathglobtest holds the one table of what a path pattern covers. The
+// matcher and every sandbox translation of a pattern are tested against it.
+package pathglobtest
+
+// Cover is one pattern below a folder and one path it does or does not cover.
+type Cover struct {
+	Below, Pattern, Path string
+	Want                 bool
+}
+
+// Covers is the table.
+var Covers = []Cover{
+	{"/", "/p/secret", "/p/secret", true},
+	{"/", "/p/secret", "/p/secret/key", true},
+	{"/", "/p/secret/", "/p/secret/deep/key", true},
+	{"/", "/p/secret", "/p/secrets", false},
+	{"/", "/p/secret", "/p", false},
+	{"/", "/p/secret", "/q/p/secret", false},
+	{"/", "/p/secret/**", "/p/secret/key", true},
+	{"/", "/p/secret/**", "/p/secret", false},
+	{"/", ".env", "/p/.env", true},
+	{"/", ".env", "/p/deep/.env/below", true},
+	{"/", ".env", "/p/x.env", false},
+	{"/", "*.pem", "/p/a.pem", true},
+	{"/", "*.pem", "/p/a.pem.txt", false},
+	{"/", "*.pem", "/p/a\nb.pem", true},
+	{"/", "/p/*.pem", "/p/deep/a.pem", false},
+	{"/", "/p/**/*.pem", "/p/a.pem", true},
+	{"/", "/p/**/*.pem", "/p/x/y/a.pem", true},
+	{"/", "/p/**/*.pem", "/q/a.pem", false},
+	{"/", "/p/**/k/**", "/p/k/a", true},
+	{"/", "/p/**/k/**", "/p/k", false},
+	{"/", "/p/**/k/**", "/p/k/k", true},
+	{"/", "/p/?", "/p/a", true},
+	{"/", "/p/?", "/p/ab", false},
+	{"/", "/p/?", "/p/é", true},
+	{"/", "/p/?", "/p/漢", true},
+	{"/", "/p/?", "/p/😀", true},
+	{"/", "/p/??", "/p/é", false},
+	{"/", "/p/[a-c]x", "/p/bx", true},
+	{"/", "/p/[a-c]x", "/p/dx", false},
+	{"/", "/p/[!a-c]x", "/p/dx", true},
+	{"/", "/p/[^a-c]x", "/p/bx", false},
+	{"/", "/p/[!a]x", "/p/éx", true},
+	{"/", "/p/[é漢]x", "/p/漢x", true},
+	{"/", "/p/[é漢]x", "/p/èx", false},
+	{"/", "/p/[à-ï]x", "/p/éx", true},
+	{"/", "/p/[à-ï]x", "/p/ñx", false},
+	{"/", "/p/[!à-ï]x", "/p/😀x", true},
+	{"/", `/p/[\]\-]x`, "/p/]x", true},
+	{"/", `/p/\*`, "/p/*", true},
+	{"/", `/p/\*`, "/p/a", false},
+	{"/", "/p/a+(b).{c}|$^", "/p/a+(b).{c}|$^", true},
+	{"/", "/p/a.c", "/p/abc", false},
+	{"/", "**", "/p", true},
+	{"/", "*", "/p/a", true},
+	{"/p/[x]", "a*", "/p/[x]/deep/ab", true},
+	{"/p/[x]", "a*", "/p/x/ab", false},
+	{"/p/[x]", "src/a*", "/p/[x]/src/ab", true},
+	{"/p/[x]", "src/a*", "/p/[x]/deep/src/ab", false},
+	{"/p/**", "a", "/p/q/a", false},
+}

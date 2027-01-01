@@ -109,6 +109,9 @@ func (s *supervisor) perform(listener int, n seccompNotif) (int64, unix.Errno, b
 	if operand, ok := metadatacall.Decode(uint32(n.Nr), n.Args, target.read); ok {
 		return s.observeMetadata(target, operand)
 	}
+	if slices.Contains(execSyscalls, uint32(n.Nr)) {
+		return s.observeExec(target, n)
+	}
 	if restartsAnsweredCalls() && !holdCaller(target, n) {
 		return 0, unix.EINTR, true
 	}

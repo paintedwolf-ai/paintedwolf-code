@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/pathrule"
 )
 
 // FilesystemAccess names the operation a boundary verdict answers.
@@ -155,6 +156,8 @@ type FilesystemRules struct {
 	// resolve against.
 	roots []string
 	view  ViewBoundary
+	// pathRules are the person's path rules. They hold over every allow.
+	pathRules []pathrule.Rule
 }
 
 func (r *FilesystemRules) add(rule fsRule) {
