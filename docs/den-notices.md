@@ -61,6 +61,8 @@ One store entry backs every rendering of a notice, so one dismissal clears every
 
 **A notice's buttons come only from its catalog entry.** The host adds no actions of its own, and Den turns each declared action into a button from a closed vocabulary; it never parses remedy prose. An informational notice therefore never offers to re-run a prompt. Prompt recovery actions are templated over the host-stamped turn progress: a turn that produced nothing offers **Retry**, and one that made progress offers **Keep going** and **Rewind and retry**, because tools may already have run. Prompt actions act on the chat the notice's session scope names; a notice whose chat is not mounted in this window shows no prompt button.
 
+**A refusal says what the host knows, in the notice's own words.** Each `http` notice declares the facts of its condition in `context_schema`, and `./task codegen:client-notices` turns it into a type in `internal/api/refusal` whose fields are those facts. A handler refuses with that type, so it cannot leave a fact out, add prose the person never sees, or describe a cause the notice does not. A cause with a different next step is a code of its own. Facts that only a client reads are listed under `client`; every other fact appears in the copy. Den shows the message and suggested action the host sent, in a dialog or pane as much as in a card.
+
 An unclassified exception never renders its raw message; it falls back to a catalog entry.
 
 ## Admission control is not a notice

@@ -102,7 +102,7 @@ func (s *Content) HandleGetChatContent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if offset > read.reference.TotalRunes {
-		s.responses.InvalidQueryParam(w, "offset", "The content offset is outside this revision.")
+		s.responses.InvalidQueryParam(w, "offset", "is outside this revision")
 		return
 	}
 	limit, present, err := httpio.OptionalIntQuery(r, "limit", 1, chatContentMaxRunes)
@@ -133,7 +133,7 @@ func (s *Content) writeChatContentRows(w http.ResponseWriter, r *http.Request, r
 		row = messageview.ContentRowAt(offsets, locate)
 	}
 	if row > read.reference.Rows || locate > len(read.text) {
-		s.responses.InvalidQueryParam(w, "row", "The content position is outside this revision.")
+		s.responses.InvalidQueryParam(w, "row", "is outside this revision")
 		return
 	}
 	rows := messageview.ContentRows(read.text, offsets, read.spans, row, 64, chatContentMaxRunes)
@@ -148,7 +148,7 @@ func (s *Content) HandleSearchChatContent(w http.ResponseWriter, r *http.Request
 	}
 	rawQuery := r.URL.Query().Get("q")
 	if n := utf8.RuneCountInString(rawQuery); n == 0 || n > 1024 {
-		s.responses.InvalidQueryParam(w, "q", "Search requires between 1 and 1024 characters.")
+		s.responses.InvalidQueryParam(w, "q", "must hold 1 to 1024 characters")
 		return
 	}
 	sensitive, _, err := httpio.OptionalBoolQuery(r, "case_sensitive")

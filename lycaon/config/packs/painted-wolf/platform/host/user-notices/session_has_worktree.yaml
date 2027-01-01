@@ -1,0 +1,9 @@
+surfaces: [http]
+notification: { tier: non_catastrophic, scope: session }
+title: This chat has a worktree
+message: >-
+  A chat cannot be deleted while it has its own worktree.
+suggested_action: Land the worktree or return the chat to the project folder, then delete the chat.
+scenarios:
+  - id: default
+    vars: {}

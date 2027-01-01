@@ -9,52 +9,52 @@ import (
 func validateLimitsPatch(raw map[string]any, req wire.SettingsLimitsPatch) (string, string) {
 	if _, ok := raw["max_iterations"]; ok && raw["max_iterations"] != nil {
 		if *req.MaxIterations < 1 {
-			return "max_iterations", "max_iterations must be >= 1"
+			return "max_iterations", "must be >= 1"
 		}
 	}
 	if _, ok := raw["max_tool_result_bytes"]; ok && raw["max_tool_result_bytes"] != nil {
 		if *req.MaxToolResultBytes < 0 {
-			return "max_tool_result_bytes", "max_tool_result_bytes must be >= 0"
+			return "max_tool_result_bytes", "must be >= 0"
 		}
 	}
 	if _, ok := raw["max_coordinator_loop_cycles"]; ok && raw["max_coordinator_loop_cycles"] != nil {
 		if *req.MaxCoordinatorLoopCycles < 0 {
-			return "max_coordinator_loop_cycles", "max_coordinator_loop_cycles must be >= 0"
+			return "max_coordinator_loop_cycles", "must be >= 0"
 		}
 	}
 	if _, ok := raw["overlay_promote_max_iterations"]; ok && raw["overlay_promote_max_iterations"] != nil {
 		if *req.OverlayPromoteMaxIterations < 1 {
-			return "overlay_promote_max_iterations", "overlay_promote_max_iterations must be >= 1"
+			return "overlay_promote_max_iterations", "must be >= 1"
 		}
 	}
 	if _, ok := raw["llm_turn_timeout_ms"]; ok && raw["llm_turn_timeout_ms"] != nil {
-		if msg := wholeSecondsMs(*req.LLMTurnTimeoutMs); msg != "" {
-			return "llm_turn_timeout_ms", "llm_turn_timeout_ms " + msg
+		if reason := wholeSecondsMs(*req.LLMTurnTimeoutMs); reason != "" {
+			return "llm_turn_timeout_ms", reason
 		}
 	}
 	if _, ok := raw["coordinator_host_turn_timeout_ms"]; ok && raw["coordinator_host_turn_timeout_ms"] != nil {
-		if msg := wholeSecondsMs(*req.CoordinatorHostTurnTimeoutMs); msg != "" {
-			return "coordinator_host_turn_timeout_ms", "coordinator_host_turn_timeout_ms " + msg
+		if reason := wholeSecondsMs(*req.CoordinatorHostTurnTimeoutMs); reason != "" {
+			return "coordinator_host_turn_timeout_ms", reason
 		}
 	}
 	if _, ok := raw["coordinator_max_sleep_ms"]; ok && raw["coordinator_max_sleep_ms"] != nil {
-		if msg := wholeSecondsMs(*req.CoordinatorMaxSleepMs); msg != "" {
-			return "coordinator_max_sleep_ms", "coordinator_max_sleep_ms " + msg
+		if reason := wholeSecondsMs(*req.CoordinatorMaxSleepMs); reason != "" {
+			return "coordinator_max_sleep_ms", reason
 		}
 	}
 	if _, ok := raw["await_parent_workers_timeout_ms"]; ok && raw["await_parent_workers_timeout_ms"] != nil {
-		if msg := wholeSecondsMs(*req.AwaitParentWorkersTimeoutMs); msg != "" {
-			return "await_parent_workers_timeout_ms", "await_parent_workers_timeout_ms " + msg
+		if reason := wholeSecondsMs(*req.AwaitParentWorkersTimeoutMs); reason != "" {
+			return "await_parent_workers_timeout_ms", reason
 		}
 	}
 	if _, ok := raw["session_spend_ceiling_nano_usd"]; ok && raw["session_spend_ceiling_nano_usd"] != nil {
 		if *req.SessionSpendCeilingNanoUSD < 0 {
-			return "session_spend_ceiling_nano_usd", "session_spend_ceiling_nano_usd must be >= 0"
+			return "session_spend_ceiling_nano_usd", "must be >= 0"
 		}
 	}
 	if _, ok := raw["spend_warning_ratio"]; ok && raw["spend_warning_ratio"] != nil {
 		if *req.SpendWarningRatio < 0.1 || *req.SpendWarningRatio > 0.95 {
-			return "spend_warning_ratio", "spend_warning_ratio must be between 0.1 and 0.95"
+			return "spend_warning_ratio", "must be between 0.1 and 0.95"
 		}
 	}
 	return "", ""

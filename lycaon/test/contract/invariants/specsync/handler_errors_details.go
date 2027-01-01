@@ -119,6 +119,9 @@ func (p *handlerErrorProgram) pairsOf(fn *ssa.Function) []detailPair {
 	}
 	for _, block := range fn.Blocks {
 		for _, instr := range block.Instrs {
+			if conversion, ok := p.refusedType(instr); ok {
+				add(p.refusalPair(conversion, fn))
+			}
 			switch in := instr.(type) {
 			case *ssa.Store:
 				if p.isErrorCodeField(in.Addr) {
@@ -270,6 +273,9 @@ func (p *handlerErrorProgram) resolveKeysInto(out *keySet, v ssa.Value, fn *ssa.
 }
 
 func (p *handlerErrorProgram) resolveKeyReturns(out *keySet, common *ssa.CallCommon, index int, fn *ssa.Function, seen map[ssa.Value]bool) {
+	if p.readsRefusal(common) {
+		return
+	}
 	targets := p.implementations(common)
 	if len(targets) == 0 {
 		out.unresolved[p.site(common.Value, fn)] = true

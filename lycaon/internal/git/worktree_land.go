@@ -93,6 +93,9 @@ func validateLandWorktrees(ctx context.Context, m *Manager, req WorktreeLandRequ
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		if _, ok := errors.AsType[*WorktreeBranchError](err); ok {
+			return err
+		}
 		return &WorktreeLandError{Reason: "worktree_stale"}
 	}
 	st, err := m.Status(ctx, req.WorktreePath)

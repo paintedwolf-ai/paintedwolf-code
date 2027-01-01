@@ -1,0 +1,9 @@
+surfaces: [http]
+notification: { tier: non_catastrophic, scope: session }
+title: Command record not found
+message: >-
+  The record of the files this command touched is no longer kept.
+suggested_action: Open the files from the Files tree instead.
+scenarios:
+  - id: default
+    vars: {}

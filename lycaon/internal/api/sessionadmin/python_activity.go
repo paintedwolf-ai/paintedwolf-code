@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/api/httpio"
+	"github.com/lycaon/lycaon/internal/api/refusal"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -65,7 +66,7 @@ func (s *Transcript) servePythonProgramReceipt(w http.ResponseWriter, r *http.Re
 		case errors.Is(err, portablepython.ErrExecutionNotFound):
 			return false
 		case errors.Is(err, portablepython.ErrAmbiguousExecutionID):
-			s.responses.Fail(w, wire.ApiErrorCodeForbidden, "python activity scope is ambiguous")
+			s.responses.Refuse(w, refusal.PythonActivityAmbiguous{})
 			return true
 		default:
 			s.responses.InternalError(w, r, err)
@@ -73,13 +74,17 @@ func (s *Transcript) servePythonProgramReceipt(w http.ResponseWriter, r *http.Re
 		}
 	}
 	if !proj.Visible || proj.RedactedForVisibility {
-		s.responses.Fail(w, wire.ApiErrorCodeForbidden, "python activity belongs to another session or worker")
+		s.responses.Refuse(w, refusal.PythonActivityNotVisible{})
 		return true
 	}
 	adms, err := s.PythonEvidence.PythonPersistedAdmissions(executionID, scope)
 	if err != nil {
-		if errors.Is(err, pythonevidence.ErrAccessDenied) || errors.Is(err, portablepython.ErrAmbiguousExecutionID) {
-			s.responses.Fail(w, wire.ApiErrorCodeForbidden, "python activity belongs to another session or worker")
+		switch {
+		case errors.Is(err, pythonevidence.ErrAccessDenied):
+			s.responses.Refuse(w, refusal.PythonActivityNotVisible{})
+			return true
+		case errors.Is(err, portablepython.ErrAmbiguousExecutionID):
+			s.responses.Refuse(w, refusal.PythonActivityAmbiguous{})
 			return true
 		}
 		s.responses.InternalError(w, r, err)

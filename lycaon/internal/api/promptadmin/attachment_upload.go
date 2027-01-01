@@ -32,7 +32,7 @@ func (s *Attachments) HandleUploadAttachment(w http.ResponseWriter, r *http.Requ
 	projectID := p.ID
 	filename := strings.TrimSpace(r.URL.Query().Get("filename"))
 	if filename == "" {
-		s.responses.InvalidQueryParam(w, "filename", "filename query parameter required")
+		s.responses.InvalidQueryParam(w, "filename", "is required")
 		return
 	}
 	reportedMIME := ""

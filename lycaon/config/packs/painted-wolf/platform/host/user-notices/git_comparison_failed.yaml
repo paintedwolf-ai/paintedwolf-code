@@ -1,0 +1,9 @@
+surfaces: [http]
+notification: { tier: non_catastrophic, scope: project }
+title: Git changes could not be read
+message: >-
+  Git could not read the changes between these versions.
+suggested_action: Refresh the Git history, then open the comparison again.
+scenarios:
+  - id: default
+    vars: {}

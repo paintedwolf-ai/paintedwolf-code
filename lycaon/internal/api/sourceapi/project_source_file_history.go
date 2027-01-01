@@ -13,6 +13,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/api/httpio"
+	"github.com/lycaon/lycaon/internal/api/refusal"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectsource"
@@ -373,7 +374,7 @@ func (s *Mutations) HandleRestoreProjectSourceCommitState(w http.ResponseWriter,
 	mgr := s.Git.Manager()
 	rootAbs, prefix, mapped := s.Comparisons.resolveRootRepoPosition(r.Context(), p, strings.TrimSpace(req.RootID))
 	if !mapped {
-		s.responses.Fail(w, wire.ApiErrorCodeSourceCommitNotFound, "no git repository serves this root")
+		s.responses.Refuse(w, refusal.RootWithoutRepository{})
 		return
 	}
 	exists, err := mgr.CommitExists(r.Context(), rootAbs, commit)

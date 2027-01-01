@@ -266,11 +266,16 @@ async fn response_json(mut response: reqwest::Response) -> Result<serde_json::Va
     let value: serde_json::Value =
         serde_json::from_slice(&bytes).map_err(|_| "Invalid engine response")?;
     if !success {
-        return Err(value
-            .get("message")
-            .and_then(|v| v.as_str())
-            .unwrap_or("Backup operation failed")
-            .to_string());
+        let said: Vec<&str> = ["message", "suggested_action"]
+            .iter()
+            .filter_map(|field| value.get(field)?.as_str())
+            .filter(|text| !text.is_empty())
+            .collect();
+        return Err(if said.is_empty() {
+            "Backup operation failed".into()
+        } else {
+            said.join(" ")
+        });
     }
     Ok(value)
 }

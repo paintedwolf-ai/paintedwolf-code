@@ -41,7 +41,7 @@ func (s *Projects) HandleGetProjectAgentContext(w http.ResponseWriter, r *http.R
 		Skills:       []wire.AgentContextSkill{},
 	}
 	if filepath.IsAbs(relPath) || result.Path == ".." || strings.HasPrefix(result.Path, "../") {
-		s.responses.Fail(w, wire.ApiErrorCodeInvalidPath, "path escapes the project folder")
+		s.responses.Fail(w, wire.ApiErrorCodeSourcePathDenied, "path escapes the project folder")
 		return
 	}
 	if rootPath == "" || confine.PathObservationRestricted(filepath.Join(rootPath, filepath.FromSlash(result.Path))) {
@@ -50,7 +50,7 @@ func (s *Projects) HandleGetProjectAgentContext(w http.ResponseWriter, r *http.R
 	}
 	chain, err := governance.ResolveChainMetadata(rootPath, relPath)
 	if errors.Is(err, governance.ErrPathOutsideRoot) {
-		s.responses.Fail(w, wire.ApiErrorCodeInvalidPath, "path escapes the project folder")
+		s.responses.Fail(w, wire.ApiErrorCodeSourcePathDenied, "path escapes the project folder")
 		return
 	}
 	if err != nil {

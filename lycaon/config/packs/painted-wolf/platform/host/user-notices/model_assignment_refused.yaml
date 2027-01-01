@@ -1,0 +1,18 @@
+surfaces: [http]
+notification: { tier: non_catastrophic, scope: app }
+context_schema:
+  required:
+    - model
+    - provider_id
+    - role
+    - reason
+title: Model not assigned
+message: "{{ model }} from {{ provider_id }} was not assigned as {{ role }}. {{ reason }}"
+suggested_action: Choose an available model, or check the provider's settings.
+scenarios:
+  - id: default
+    vars:
+      model: example-model
+      provider_id: cloud-1
+      role: Coordinator
+      reason: The provider does not list this model.

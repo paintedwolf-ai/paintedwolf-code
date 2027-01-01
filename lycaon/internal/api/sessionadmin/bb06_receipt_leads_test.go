@@ -211,7 +211,7 @@ func TestBB06_L02_L06_PipelineReceiptLookupCorrelation(t *testing.T) {
 
 // TestBB06_L07_SourceCommandWindowsReadOnlyVsMutating verifies backend command
 // window retention: read-only windows without operations or coverage gaps are
-// intentionally pruned (returning 404 source_history_not_found), while mutating
+// intentionally pruned (returning 404 command_observation_not_found), while mutating
 // or gapped windows remain readable (200 OK).
 func TestBB06_L07_SourceCommandWindowsReadOnlyVsMutating(t *testing.T) {
 	f := newBB06Fixture(t)
@@ -261,8 +261,8 @@ func TestBB06_L07_SourceCommandWindowsReadOnlyVsMutating(t *testing.T) {
 	}
 	var roErr wire.ErrorResponse
 	testutil.FailErr(t, "decode read-only 404", json.Unmarshal(roResp.Body.Bytes(), &roErr))
-	if roErr.Code != wire.ApiErrorCodeSourceHistoryNotFound {
-		t.Fatalf("pruned read-only window code = %q, want %q", roErr.Code, wire.ApiErrorCodeSourceHistoryNotFound)
+	if roErr.Code != wire.ApiErrorCodeCommandObservationNotFound {
+		t.Fatalf("pruned read-only window code = %q, want %q", roErr.Code, wire.ApiErrorCodeCommandObservationNotFound)
 	}
 
 	mutResp := f.get(fmt.Sprintf("/v1/projects/%s/source/command-windows/%s?session_id=%s", f.project.ID, mutatingWin, f.session.ID))

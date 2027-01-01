@@ -99,10 +99,7 @@ func (s *Handler) HandleSkipReviewPath(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if errors.Is(err, settings.ErrReviewPathSkipInvalid) || errors.Is(err, settings.ErrReviewPathSkipUnsafe) {
-			s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{
-				"field":  "path",
-				"reason": err.Error(),
-			}, err.Error())
+			s.responses.InvalidField(w, "path", err.Error())
 			return
 		}
 		s.responses.InternalError(w, r, err)

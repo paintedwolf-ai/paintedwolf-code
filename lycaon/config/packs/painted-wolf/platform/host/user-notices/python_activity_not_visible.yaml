@@ -1,0 +1,9 @@
+surfaces: [http]
+notification: { tier: non_catastrophic, scope: session }
+title: Python run belongs elsewhere
+message: >-
+  That Python run belongs to another chat or worker.
+suggested_action: Open the chat or worker that ran it.
+scenarios:
+  - id: default
+    vars: {}
