@@ -53,6 +53,9 @@ type NativeOperation struct {
 // NativePrepared is one bound owner invocation: its review record and the
 // single owner call admission reaches.
 type NativePrepared struct {
+	// PlacesSecrets reports that the owner takes the words with their marks and
+	// only places the secrets.
+	PlacesSecrets bool
 	DatabaseBatch toolcontract.DatabaseBatch
 	// Mode is the catalog effect mode the bound form selects; empty uses the
 	// evaluator's single declared mode.

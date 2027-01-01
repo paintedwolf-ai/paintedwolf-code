@@ -172,11 +172,13 @@ type Prepared struct {
 	Mode           string
 	DeferredSource bool
 	ManagedWrite   *managedwrite.Request
-	owners         *Owners
-	request        commandprogram.OperationRequest
-	spec           toolcontract.CommandSpecification
-	run            utility
-	sed            *preparedSed
+	// PlacesSecrets reports secrets in the words that the run only places.
+	PlacesSecrets bool
+	owners        *Owners
+	request       commandprogram.OperationRequest
+	spec          toolcontract.CommandSpecification
+	run           utility
+	sed           *preparedSed
 }
 
 // Close releases any admitted resources retained by the prepared invocation.
@@ -221,7 +223,19 @@ func (o *Owners) Prepare(ctx context.Context, request commandprogram.OperationRe
 	}
 	prepared := Prepared{Argv: bound, Review: bound.Review(spec.Name), owners: o, request: request, spec: spec, run: utilities[command]}
 	if command == "sed" {
-		if complete, malformed := managedwrite.InspectArgvSecrets(request.Argv); complete || malformed {
+		_, inPlace := bound.Last("-i")
+		complete, malformed := managedwrite.InspectArgvSecrets(request.Argv)
+		if complete && !malformed && !inPlace && request.Marked != nil {
+			if err := managedwrite.CheckSedStream(bound); err != nil {
+				return Prepared{}, err
+			}
+			// The output carries the marks on to whatever takes it.
+			request.Argv = request.Marked.Argv
+			if bound, err = (commandprogram.CatalogBinder{}).Bind(spec, numericOperands(command, request.Argv)); err != nil {
+				return Prepared{}, nativeutility.ArgvRejection(err, spec)
+			}
+			prepared.PlacesSecrets, prepared.request, prepared.Argv = true, request, bound
+		} else if complete || malformed {
 			mwReq, err := managedwrite.ParseSedRequest(bound, request.Argv)
 			if err != nil {
 				return Prepared{}, err

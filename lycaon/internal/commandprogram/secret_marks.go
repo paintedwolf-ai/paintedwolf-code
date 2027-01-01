@@ -35,6 +35,7 @@ func HoldsSecretMark(text string) bool {
 // owners of files, processes and output take them back at the program's edge.
 // A nil *SecretMarks marks nothing.
 type SecretMarks struct {
+	comparison SecretComparison
 	used       atomic.Bool
 	mu         sync.RWMutex
 	marks      map[string]string

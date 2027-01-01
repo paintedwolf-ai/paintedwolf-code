@@ -66,7 +66,7 @@ func namesReference(texts []string) bool {
 // computesOnSecret reports a native command with a secret among its own words
 // that would use the secret's reference as if it were the value.
 func computesOnSecret(spec toolcontract.CommandSpecification, contract toolcontract.Contract, prepared NativePrepared, request commandprogram.OperationRequest) bool {
-	if request.Marked == nil || prepared.ManagedWrite != nil || contract.AcceptsSecretReferences() || commandprogram.CarriesSecretArguments(spec.Name) {
+	if request.Marked == nil || prepared.ManagedWrite != nil || prepared.PlacesSecrets || contract.AcceptsSecretReferences() || commandprogram.CarriesSecretArguments(spec.Name) {
 		return false
 	}
 	nested := false

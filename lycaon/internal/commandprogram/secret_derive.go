@@ -67,6 +67,20 @@ func (m *SecretMarks) sources(id string) []string {
 	return ids
 }
 
+// CompareWith sets what answers comparisons for the program's commands.
+func (m *SecretMarks) CompareWith(compare SecretComparison) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.comparison = compare
+}
+
+// Comparison answers whether texts are equal once their secrets are in them.
+func (m *SecretMarks) Comparison() SecretComparison {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.comparison
+}
+
 // MarkedText reads up to limit bytes of r and reports whether they hold a mark.
 func MarkedText(r io.Reader, limit int64) (string, bool, error) {
 	data, err := io.ReadAll(io.LimitReader(r, limit))

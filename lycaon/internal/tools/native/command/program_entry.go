@@ -364,9 +364,11 @@ func buildProgramEvaluationPorts(
 	tc tools.ToolContext,
 	stdout, stderr io.Writer,
 ) commandprogram.EvaluationPorts {
+	comparison := run.executor.CompareSecrets(tc, run.source)
+	run.marks.CompareWith(comparison)
 	return commandprogram.EvaluationPorts{
 		Invocation: run.root, Dispatch: dispatcher, Refusals: dispatcher.reportRefusal, Binder: commandprogram.CatalogBinder{},
-		SecretMarks: run.marks, SecretComparison: run.executor.CompareSecrets(tc, run.source),
+		SecretMarks: run.marks, SecretComparison: comparison,
 		Executions: dispatcher, Supervision: runSupervision{ProgramSupervisor: supervisor, run: run},
 		Memory:              memory,
 		Clock:               clock,

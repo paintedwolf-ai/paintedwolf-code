@@ -44,6 +44,13 @@ func TestCommandSecretVariableForms(t *testing.T) {
 		{name: "jq_uri", command: `U=$(jq -rn --arg v "$TK" '$v|@uri'); echo "pg://a:$U@h" > out.txt`, file: "pg://a:" + value + "@h\n"},
 		{name: "sed_stream", command: `printf 'k=@@\n' | sed "s|@@|$TK|" > out.txt`, file: "k=" + value + "\n"},
 
+		{name: "jq_environment", command: `T="$TK" jq -cn '{token:$ENV.T}' > out.txt`, file: `{"token":"` + value + `"}` + "\n"},
+		{name: "jq_filter", command: `jq -cn "{token:\"$TK\"}" > out.txt`, file: `{"token":"` + value + `"}` + "\n"},
+		{name: "jq_compare", command: `jq -n --arg t "$TK" '$t == "guess"'`, says: "false", cards: 1},
+		{name: "jq_length", command: `jq -n --arg t "$TK" '$t|length' > out.txt`, stop: opaque},
+		{name: "sed_two", command: `printf '@A@ @B@\n' | sed "s|@A@|$TK|; s|@B@|$TK|" > out.txt`, file: value + " " + value + "\n"},
+		{name: "sed_searches", command: `printf '@A@\n' | sed "s|@A@|$TK|; s|a|b|" > out.txt`, stop: opaque},
+
 		{name: "unquoted", command: `echo k=$TK > out.txt`, file: "k=" + value + "\n"},
 		{name: "printf", command: `printf 'k=%s\n' "$TK" > out.txt`, file: "k=" + value + "\n"},
 		{name: "printf_escapes", command: `printf '%b' "$TK" > out.txt`, file: value},
