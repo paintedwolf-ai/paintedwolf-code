@@ -118,7 +118,7 @@ func preserveBeforeRelease(
 	if req.View != nil && req.View.Core != nil {
 		if tok, bErr := req.View.Core.BeginCheckpointBarrier(ctx); bErr == nil {
 			_ = req.View.Core.EndCheckpointBarrier(tok)
-		} else if !errors.Is(bErr, layeredfs.ErrBarrierActive) && !errors.Is(bErr, layeredfs.ErrViewReleased) {
+		} else if !errors.Is(bErr, layeredfs.ErrBarrierActive) && !errors.Is(bErr, layeredfs.ErrViewReleased) && !layeredfs.WorkingStorageLost(backingDir) {
 			return nil, bErr
 		}
 	}

@@ -456,12 +456,16 @@ func BranchCheckpoint(branchRoot string) (storeDir, checkpointID string, ok bool
 }
 
 // privateGitSnapshot captures each root's private refs and exports the objects those refs add, beside
-// the checkpoint, where promotion imports them from. It captures only once a repository was
-// initialized: a view whose worker never touched Git has none, and capturing must not initialize it.
+// the checkpoint, where promotion imports them from. It captures only what was
+// initialized, here or by an earlier process: a view whose worker never touched Git has none, and
+// capturing must not initialize it.
 func privateGitSnapshot(ctx context.Context, mgr *privategit.Manager, viewID, checkpointID, storeDir string) (checkpoint.PrivateGitSnapshot, error) {
 	snapshot := checkpoint.PrivateGitSnapshot{}
-	metrics, initialized := mgr.RepoMetrics(viewID, ".")
-	if initialized && metrics.State == privategit.StateReady {
+	held, err := mgr.HoldsRepository(ctx, viewID)
+	if err != nil {
+		return checkpoint.PrivateGitSnapshot{}, err
+	}
+	if held {
 		state, err := mgr.CaptureCheckpointGitState(ctx, viewID, checkpointID)
 		if err != nil {
 			return checkpoint.PrivateGitSnapshot{}, err
@@ -473,7 +477,9 @@ func privateGitSnapshot(ctx context.Context, mgr *privategit.Manager, viewID, ch
 		snapshot.HeadRef, snapshot.Refs, snapshot.RetainedObjects = state.HeadSymbolic, state.Refs, state.Artifact.ReachableOIDs
 	}
 	for _, secondary := range mgr.SecondaryViews(viewID) {
-		if metrics, initialized := mgr.RepoMetrics(secondary, "."); !initialized || metrics.State != privategit.StateReady {
+		if held, err := mgr.HoldsRepository(ctx, secondary); err != nil {
+			return checkpoint.PrivateGitSnapshot{}, err
+		} else if !held {
 			continue
 		}
 		state, err := mgr.CaptureCheckpointGitState(ctx, secondary, checkpointID)

@@ -369,7 +369,9 @@ func verifyEstablishedPrivateRepo(
 			return "", "", "", fmt.Errorf("%w: %w: %w", layeredfs.ErrGitPending, ErrCorruptObjectStore, err)
 		}
 	}
-	if !storeLeaseBoundAndIntactOnDisk(mgr.store, holder, leaseID) {
+	// A repository made without any ref holds a lease on nothing. Its later tips are checked below.
+	emptyStart := hasDurable && durable.InitialHeadOID == "" && durable.InitialRefs != nil && len(durable.InitialRefs) == 0
+	if !emptyStart && !storeLeaseBoundAndIntactOnDisk(mgr.store, holder, leaseID) {
 		return "", "", "", fmt.Errorf("%w: %w: retained object store lease %q unavailable for established private repository", layeredfs.ErrGitPending, ErrCorruptObjectStore, leaseID)
 	}
 	if headOID == "" {

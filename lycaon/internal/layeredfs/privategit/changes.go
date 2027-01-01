@@ -62,6 +62,21 @@ func (m *Manager) RefsChanged(ctx context.Context, viewID string, base *Reposito
 	return false, nil
 }
 
+// HoldsRepository reports whether the view's root has an established private repository, also one that
+// an earlier process made. Asking must not initialize one.
+func (m *Manager) HoldsRepository(ctx context.Context, viewID string) (bool, error) {
+	m.mu.RLock()
+	view := m.views[viewID]
+	m.mu.RUnlock()
+	if view == nil {
+		return false, nil
+	}
+	view.mu.Lock()
+	defer view.mu.Unlock()
+	lookup, err := establishedRepoLocked(ctx, m, view, ".")
+	return lookup.established, err
+}
+
 func establishedRefsChanged(ctx context.Context, m *Manager, view *managedView, repo initializedRepo, base *RepositoryState) (bool, error) {
 	opened, err := openViewRepo(m, view, repo.privateGitDir)
 	if err != nil {

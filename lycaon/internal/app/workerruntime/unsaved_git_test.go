@@ -72,6 +72,7 @@ var emptyCommit = []string{"-c", "user.name=Worker", "-c", "user.email=worker@ex
 func (f *engineFixture) mountedRepository(task *api.WorkerTask, rel string) string {
 	f.t.Helper()
 	view := f.liveView(task.WorkspaceRoot)
+	testutil.FailErr(f.t, "show the repository's folder", os.MkdirAll(filepath.Join(task.WorkspaceRoot, rel), 0o755))
 	_, err := f.git.InitRepo(f.t.Context(), view.ViewID, rel)
 	testutil.FailErr(f.t, "make the worker's repository", err)
 

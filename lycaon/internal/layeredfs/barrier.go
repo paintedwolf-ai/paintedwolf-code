@@ -5,6 +5,7 @@ import (
 	"errors"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -78,6 +79,10 @@ func (c *Core) ReleaseView() error {
 		releaseErr = errors.Join(releaseErr, runJournalSyncHook(c, "journal_dir_sync"), flushFD(c, int(c.backing.journalDirFile.Fd())))
 	}
 
+	if releaseErr != nil && WorkingStorageLost(filepath.Dir(c.backing.journalDir)) {
+		// A later attempt would find no more of it, and the mount would stay for ever.
+		releaseErr = nil
+	}
 	if releaseErr != nil {
 		c.barrier.endReleaseAttempt(att, releaseErr)
 		return releaseErr

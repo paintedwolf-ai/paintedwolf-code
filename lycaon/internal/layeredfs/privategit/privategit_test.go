@@ -794,9 +794,8 @@ func TestRepositoriesMovedReportsViewsItCannotList(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root lists a closed folder")
 	}
-	backingDir := t.TempDir()
-	mgr := newTestManager(t, backingDir)
-	views := filepath.Join(backingDir, "views")
+	mgr := newTestManager(t, t.TempDir())
+	views := filepath.Join(mgr.cfg.BackingDir, "views")
 	testutil.FailErr(t, "make the views", os.MkdirAll(views, 0o700))
 	testutil.FailErr(t, "close the views", os.Chmod(views, 0o300))
 	t.Cleanup(func() { _ = os.Chmod(views, 0o700) })
