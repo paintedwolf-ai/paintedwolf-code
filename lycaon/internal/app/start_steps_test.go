@@ -100,7 +100,7 @@ func interruptedSave(t *testing.T, database db.ReadHandle, chat string) {
 	testutil.FailErr(t, "leave an interrupted save", err)
 }
 
-func checkpoint(status string) func(*testing.T, db.ReadHandle, string) {
+func savedCheckpoint(status string) func(*testing.T, db.ReadHandle, string) {
 	return insert(`INSERT INTO checkpoints (id, session_id, project_id, kind, status, created_at)
 		VALUES (?1 || '-checkpoint', ?1, ?2, 'tool_approval', '` + status + `', ?3)`)
 }
@@ -139,7 +139,7 @@ var openWorkOfStep = map[string]openWork{
 		settled: `SELECT outcome != 'decided' FROM python_settlements WHERE session_id = ?1`,
 	},
 	"approval-operations": {
-		leave: inOrder(checkpoint("canceled"), insert(`INSERT INTO approval_operations (checkpoint_id, session_id, option_id, option_json, status, created_at)
+		leave: inOrder(savedCheckpoint("canceled"), insert(`INSERT INTO approval_operations (checkpoint_id, session_id, option_id, option_json, status, created_at)
 			VALUES (?1 || '-checkpoint', ?1, 'once', '{}', 'prepared', ?3)`)),
 		refuse: "UPDATE ON approval_operations", when: "OLD.session_id = ?chat",
 		settled: `SELECT status = 'rolled_back' FROM approval_operations WHERE session_id = ?1`,
@@ -151,7 +151,7 @@ var openWorkOfStep = map[string]openWork{
 		settled: `SELECT count(*) = 0 FROM chat_grants WHERE chat_session_id = ?1`,
 	},
 	"pending-checkpoints": {
-		leave: checkpoint("pending"), refuse: "UPDATE ON checkpoints", when: "OLD.session_id = ?chat",
+		leave: savedCheckpoint("pending"), refuse: "UPDATE ON checkpoints", when: "OLD.session_id = ?chat",
 		settled: `SELECT status = 'expired' FROM checkpoints WHERE session_id = ?1`,
 	},
 	"rewind-operations": {
