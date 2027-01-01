@@ -1,9 +1,5 @@
 components:
   schemas:
-    TurnEffectKind:
-      type: string
-      enum: [ends, parks]
-      description: Whether the turn is over, or waits for an answer.
     TurnEffect:
       type: object
       x-go-generate: true
@@ -11,7 +7,7 @@ components:
       required: [kind, operation]
       properties:
         kind:
-          $ref: "#/components/schemas/TurnEffectKind"
+          $ref: ../turn-effect-kind.generated.yaml#/components/schemas/TurnEffectKind
         operation:
           type: string
           description: Declared record operation that wrote the row.

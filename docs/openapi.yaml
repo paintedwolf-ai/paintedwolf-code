@@ -34732,10 +34732,10 @@ components:
       description: Host-accepted worker report retained with its successful submitting invocation.
     TurnEffectKind:
       type: string
+      description: What an applied record row did to the turn of the call that wrote it.
       enum:
         - ends
         - parks
-      description: Whether the turn is over, or waits for an answer.
     TurnEffect:
       type: object
       x-go-generate: true
