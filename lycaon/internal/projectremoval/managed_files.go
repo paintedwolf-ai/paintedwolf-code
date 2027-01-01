@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/bloblifecycle"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/project"
@@ -47,7 +48,7 @@ func (m ManagedFiles) paths(projectID, operationID string) (string, string, erro
 		return "", "", fmt.Errorf("managed project directory unavailable")
 	}
 	// A sibling on the same filesystem makes the rename atomic.
-	staged := filepath.Join(filepath.Dir(filepath.Dir(original)), "pending-project-removals", operationID)
+	staged := filepath.Join(enginepaths.ProjectRemovalsRootUnder(filepath.Dir(filepath.Dir(original))), operationID)
 	return original, staged, nil
 }
 
@@ -296,21 +297,30 @@ func (m ManagedFiles) removeTree(ctx context.Context, root *os.Root, tree manage
 	return m.settleStaged(ctx, root, tree, original, staged, chosen)
 }
 
-// settleStaged deletes the folder that was moved aside if it is the recorded one and
-// no project has it. Otherwise it goes back, or stays aside when its place is taken.
+// settleStaged deletes the folder that was moved aside if it is the recorded one, or
+// holds nothing, and no project has it. Otherwise it goes back, or stays aside when its place is taken.
 func (m ManagedFiles) settleStaged(ctx context.Context, root *os.Root, tree managedTree, original, staged string, chosen []string) (bool, error) {
 	opened, err := m.inUse(ctx, tree.staged, chosen)
 	if opened {
 		return false, err
 	}
-	var removable bool
+	var removable, empty bool
 	if err == nil {
 		removable, err = tree.ours(tree.staged)
+	}
+	if err == nil && !removable {
+		// A deletion that stopped after the marker leaves the folder empty.
+		empty, err = isEmptyFolder(root, staged)
+		removable = empty
 	}
 	if err == nil && removable {
 		var used bool
 		used, err = m.inUse(ctx, tree.original, chosen)
 		removable = !used
+	}
+	if err == nil && removable && empty {
+		err := root.Remove(staged)
+		return err == nil, err
 	}
 	if err == nil && removable {
 		err := deleteStaged(root, staged, tree.marker)
@@ -337,6 +347,15 @@ func deleteStaged(root *os.Root, staged, marker string) error {
 		}
 	}
 	return root.RemoveAll(staged)
+}
+
+func isEmptyFolder(root *os.Root, path string) (bool, error) {
+	info, err := root.Lstat(path)
+	if err != nil || !info.IsDir() {
+		return false, err
+	}
+	entries, err := fs.ReadDir(root.FS(), filepath.ToSlash(path))
+	return err == nil && len(entries) == 0, err
 }
 
 func putBack(ctx context.Context, base, staged, original string) error {
