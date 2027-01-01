@@ -6,7 +6,6 @@ import json
 import os
 import pathlib
 import platform
-import re
 import secrets
 import socket
 import subprocess
@@ -172,7 +171,10 @@ def _pid_alive(pid: int | None) -> bool | None:
         return True
 
 
-_WATCH_RECEIPT_RE = re.compile(r"Watch observations \(receipt ([0-9a-fA-F-]+)\):")
+def _fire_notices(messages: list[dict[str, Any]], handle: str) -> list[dict[str, Any]]:
+    """Messages in which the host tells of unread results of a subscription."""
+    return [m for m in messages if f"Subscription {handle} has " in str(m.get("content") or "")]
+
 
 
 def _message_identity(msg: dict[str, Any], index: int) -> str:
@@ -201,54 +203,29 @@ def _new_messages_since(pending_req: dict[str, Any], prior_ids: set[str]) -> lis
     return out
 
 
-def _extract_watch_receipt_ids(messages: list[dict[str, Any]]) -> list[str]:
-    found: list[str] = []
-    for m in messages:
-        content = str(m.get("content") or "")
-        for match in _WATCH_RECEIPT_RE.findall(content):
-            if match not in found:
-                found.append(match)
-    return found
-
-
 def _confirmed_cold_restart(restart_info: dict[str, Any]) -> bool:
     before, after = restart_info.get("old_pid"), restart_info.get("new_pid")
     return isinstance(before, int) and isinstance(after, int) and before > 0 and after > 0 and before != after
 
 
 def _check_cold_restart_delivery(
-    deliveries: list[dict[str, Any]],
-    receipt_id: str,
-    watch_id: str,
-    match_id: str,
-    checks: dict[str, Any],
-    errors: list[str],
+    deliveries: list[dict[str, Any]], presentation_id: str, checks: dict[str, Any], errors: list[str],
 ) -> None:
-    checks["committed_delivery_count"] = len(deliveries)
+    """The subscription fired once, and that fire, stored before the restart, is the one that was read."""
+    checks["delivery_count"] = len(deliveries)
     if len(deliveries) != 1:
-        errors.append(f"expected exactly 1 committed watch delivery across cold restart, got {len(deliveries)}")
+        errors.append(f"expected exactly 1 delivery across cold restart, got {len(deliveries)}")
         return
-
     delivery = deliveries[0]
-    delivery_id = str(delivery.get("delivery_id") or "")
-    watch_ids = json.loads(delivery.get("watch_ids_json") or "[]")
-    match_ids = json.loads(delivery.get("match_ids_json") or "[]")
-    checks["receipt_correlated_to_sqlite_delivery"] = bool(receipt_id and watch_id) and (
-        delivery_id == receipt_id and watch_id in watch_ids
+    checks["same_delivery_read_after_restart"] = (
+        bool(presentation_id) and delivery.get("presentation_id") == presentation_id and bool(delivery.get("shown_ref"))
     )
-    if not checks["receipt_correlated_to_sqlite_delivery"]:
-        errors.append(
-            f"presented receipt_id={receipt_id!r} did not correlate to SQLite watch_deliveries "
-            f"row id={delivery_id!r} watch_ids={watch_ids}"
-        )
-
-    checks["sqlite_delivery_contains_match"] = bool(match_id) and match_ids.count(match_id) == 1
-    if not checks["sqlite_delivery_contains_match"]:
-        errors.append(f"expected explicit watch match_id={match_id!r} exactly once in delivery {delivery_id!r}, got {match_ids}")
+    if not checks["same_delivery_read_after_restart"]:
+        errors.append(f"delivery {presentation_id!r} from before the restart was not the one read: {delivery}")
 
 
 def _run_c19_cold_sidecar_restart(engine_bin: pathlib.Path, slot_dir: pathlib.Path, timeout_s: float) -> dict[str, Any]:
-    """C19-cold-sidecar-restart: arm watch + trigger match, cold-restart sidecar on same store.db, confirm exact single delivery."""
+    """C19-cold-sidecar-restart: a fire stored before a cold restart is told and read once after it."""
     app_dir = slot_dir / "app"
     project_dir = slot_dir / "project"
     barrier_dir = project_dir / ".ww06-c19-barrier"
@@ -270,8 +247,7 @@ def _run_c19_cold_sidecar_restart(engine_bin: pathlib.Path, slot_dir: pathlib.Pa
     session_id = ""
     project_id = ""
     watch_handle = ""
-    watch_id = ""
-    match_id = ""
+    presentation_id = ""
     cmd_handle = ""
     restart_info: dict[str, Any] = {}
     errors: list[str] = []
@@ -294,51 +270,44 @@ def _run_c19_cold_sidecar_restart(engine_bin: pathlib.Path, slot_dir: pathlib.Pa
         barrier.wait_reached(timeout_s=timeout_s, dump_state=driver._dump_state)
         source_obs.record_event("barrier_reached", handle=cmd_handle, pid=barrier.child_pid)
 
-        # 2. Register explicit collect watch on process_done for cmd_handle, then finish turn 1 cleanly.
-        _, watch_res, watch_parsed = driver.call_watch(
-            {
-                "conditions": [{"kind": "process_done", "handles": [cmd_handle]}],
-                "delivery": "collect",
-            }
+        # 2. Subscribe to the end of the command, collected, then finish turn 1 cleanly.
+        _, watch_res, watch_handle = driver.call_subscribe(
+            "--deliver collect \"$db/records.db\" "
+            f"\"SELECT id, exit_code FROM process_details WHERE id = '{cmd_handle}' AND ended_at IS NOT NULL\""
         )
-        watch_handle = str(watch_parsed.get("handle") or "")
-        watch_id = str(watch_parsed.get("watch_id") or "")
-        source_obs.record_event("watch_registered", watch_handle=watch_handle, watch_id=watch_id, outcome=(watch_res or {}).get("outcome"))
-        if not watch_handle or not watch_id:
+        source_obs.record_event("subscribed", watch_handle=watch_handle, outcome=(watch_res or {}).get("outcome"))
+        if not watch_handle:
             raise BarrierTimeoutError(
-                "watch registration did not return an identity", phase="c19.register_watch",
-                diagnostics={"watch_result": watch_res, "watch_parsed": watch_parsed},
+                "subscribe did not print a handle", phase="c19.subscribe", diagnostics={"subscribe_result": watch_res},
             )
 
         post_watch_req = driver.await_pending("c19:finish_turn1")
         baseline_msg_ids = _message_identities(post_watch_req)
         driver.finish_turn(post_watch_req, f"Armed watch {watch_handle} for {cmd_handle}.")
 
-        # 3. Release barrier while session is idle so match commits to SQLite (pending) before restart.
+        # 3. Release barrier while session is idle so the fire is stored, unread, before restart.
         rel_info = barrier.release()
         source_obs.record_event("barrier_released", handle=cmd_handle, **rel_info)
         barrier.wait_child_exited(timeout_s=min(10.0, timeout_s))
 
-        pending_match = _poll_storage(
+        unread = _poll_storage(
             ledger_path(app_dir),
             session_id,
             lambda snap: next(
                 (
-                    m
-                    for m in (snap.get("tables", {}).get("watch_matches") or [])
-                    if m.get("watch_id") == watch_id and m.get("reservation_state") == "pending"
+                    d for d in (snap.get("tables", {}).get("watch_query_deliveries") or [])
+                    if d.get("handle") == watch_handle and d.get("offered_at") and not d.get("shown_at")
                 ),
                 None,
             ),
-            phase="c19.wait_pending_match_before_restart",
+            phase="c19.wait_unread_fire_before_restart",
             timeout_s=timeout_s,
             dump_state=driver._dump_state,
-            detail=f"pending watch_match for {watch_handle}/{watch_id} not persisted before restart",
+            detail=f"no unread delivery of {watch_handle} stored before restart",
         )
-        match_id = str(pending_match.get("match_id") or "")
-        occurrence_id = str(pending_match.get("source_occurrence_id") or "")
-        source_obs.record_event("pending_match_persisted", match_id=match_id, occurrence_id=occurrence_id)
-        checks["pending_match_before_restart"] = bool(match_id)
+        presentation_id = str(unread.get("presentation_id") or "")
+        source_obs.record_event("unread_fire_stored", presentation_id=presentation_id)
+        checks["unread_fire_before_restart"] = bool(presentation_id)
 
         # 4. Cold-restart sidecar on the exact same store.db.
         if sse is not None:
@@ -358,91 +327,41 @@ def _run_c19_cold_sidecar_restart(engine_bin: pathlib.Path, slot_dir: pathlib.Pa
         app.request(f"/v1/sessions/{session_id}/prompts", {"operation_id": sub2, "text": "WW06 C19 collect after cold restart."})
         driver2 = WaitWatchDriver(app, session_id, rendered_observer=rendered_obs, source_observer=source_obs, timeout_s=timeout_s, sse_path=sse_after_path)
         resumed_req = driver2.await_pending("c19:post_restart_pending")
-        new_msgs_turn2 = _new_messages_since(resumed_req, baseline_msg_ids)
-        turn2_watch_msgs = [
-            m
-            for m in new_msgs_turn2
-            if _WATCH_RECEIPT_RE.search(str(m.get("content") or ""))
-            and (
-                (watch_handle and f"- {watch_handle} " in str(m.get("content") or ""))
-                or (watch_id and watch_id in str(m.get("content") or ""))
-                or (occurrence_id and occurrence_id in str(m.get("content") or ""))
-            )
-        ]
-        turn2_receipt_ids = _extract_watch_receipt_ids(turn2_watch_msgs)
-        presented_receipt_id = turn2_receipt_ids[0] if len(turn2_receipt_ids) == 1 else ""
+        notices = _fire_notices(_new_messages_since(resumed_req, baseline_msg_ids), watch_handle)
         rendered_obs.record_pending(
             resumed_req,
             presentation_kind="new_model_presentation",
             session_id=session_id,
             handle=watch_handle,
-            occurrence_id=occurrence_id,
-            claim_id=presented_receipt_id,
+            occurrence_id=presentation_id,
         )
-        checks["delivered_in_post_restart_new_messages"] = len(turn2_watch_msgs) == 1 and bool(presented_receipt_id)
-        checks["presented_receipt_id"] = presented_receipt_id
-        checks["turn2_new_watch_presentation_count"] = len(turn2_watch_msgs)
-        if not checks["delivered_in_post_restart_new_messages"]:
-            errors.append(
-                f"post-restart newly presented messages did not contain exact watch observation for "
-                f"handle={watch_handle} watch_id={watch_id} occ={occurrence_id} (receipts={turn2_receipt_ids}, count={len(turn2_watch_msgs)})"
-            )
+        checks["told_once_after_restart"] = len(notices) == 1
+        if not checks["told_once_after_restart"]:
+            errors.append(f"the turn after the restart tells of {watch_handle} {len(notices)} times")
+        _, read_res, read_parsed = driver2.call_wait(f"wait {watch_handle}", timeout_ms=int(timeout_s * 1000))
+        checks["read_after_restart"] = read_parsed.get("status") == 0 and f'"{cmd_handle}"' in str(read_parsed.get("stdout") or "")
+        if not checks["read_after_restart"]:
+            errors.append(f"wait {watch_handle} did not print the fire: {read_res}")
 
-        turn2_msg_ids = _message_identities(resumed_req)
-        driver2.finish_turn(resumed_req, "Confirmed single delivery after cold restart.")
+        answered_req = driver2.await_pending("c19:post_read_pending")
+        turn2_msg_ids = _message_identities(answered_req)
+        driver2.finish_turn(answered_req, "Confirmed single delivery after cold restart.")
 
-        # Wait for delivery to commit in SQLite and correlate receipt_id to persisted watch_deliveries row.
-        delivered_match = _poll_storage(
-            ledger_path(app_dir),
-            session_id,
-            lambda snap: next(
-                (
-                    m
-                    for m in (snap.get("tables", {}).get("watch_matches") or [])
-                    if m.get("match_id") == match_id and m.get("reservation_state") == "delivered"
-                ),
-                None,
-            ),
-            phase="c19.wait_match_delivered_after_restart",
-            timeout_s=timeout_s,
-            dump_state=driver2._dump_state,
-            detail="watch_match did not transition to delivered after cold restart",
-        )
-        checks["match_delivered_in_sqlite"] = delivered_match is not None
-        sqlite_match_delivery_id = str((delivered_match or {}).get("delivery_id") or "")
-        checks["receipt_correlated_to_sqlite_match"] = bool(presented_receipt_id) and sqlite_match_delivery_id == presented_receipt_id
-        if not checks["receipt_correlated_to_sqlite_match"]:
-            errors.append(
-                f"presented receipt_id={presented_receipt_id!r} did not match SQLite watch_matches.delivery_id={sqlite_match_delivery_id!r}"
-            )
-
-        # Send one more turn and use message-ID delta to prove zero duplicate presentation.
+        # Send one more turn: nothing new may tell of the fire again.
         sub3 = str(uuid.uuid4())
         app.request(f"/v1/sessions/{session_id}/prompts", {"operation_id": sub3, "text": "WW06 C19 verify zero duplicate."})
         third_req = driver2.await_pending("c19:verify_no_duplicate")
-        new_msgs_turn3 = _new_messages_since(third_req, turn2_msg_ids)
-        turn3_receipt_ids = _extract_watch_receipt_ids(new_msgs_turn3)
-        turn3_watch_msgs = [
-            m
-            for m in new_msgs_turn3
-            if _WATCH_RECEIPT_RE.search(str(m.get("content") or ""))
-            or (presented_receipt_id and presented_receipt_id in str(m.get("content") or ""))
-        ]
+        repeated = _fire_notices(_new_messages_since(third_req, turn2_msg_ids), watch_handle)
         rendered_obs.record_pending(
             third_req,
             presentation_kind="new_model_presentation",
             session_id=session_id,
             handle=watch_handle,
-            occurrence_id=occurrence_id,
+            occurrence_id=presentation_id,
         )
-        total_new_presentations = len(turn2_watch_msgs) + len(turn3_watch_msgs)
-        checks["turn3_new_watch_presentation_count"] = len(turn3_watch_msgs)
-        checks["total_new_watch_presentation_count"] = total_new_presentations
-        checks["zero_duplicate_presentation"] = len(turn3_watch_msgs) == 0 and len(turn3_receipt_ids) == 0 and total_new_presentations == 1
-        if not checks["zero_duplicate_presentation"]:
-            errors.append(
-                f"duplicate watch presentation detected in turn 3 message delta: turn3_msgs={len(turn3_watch_msgs)} receipts={turn3_receipt_ids}"
-            )
+        checks["not_told_again"] = not repeated
+        if repeated:
+            errors.append(f"the next turn tells of {watch_handle} again")
         driver2.finish_turn(third_req, "Zero duplicate confirmed.")
 
         admission_obs.capture_http(app, session_id=session_id, project_id=project_id, submission_ids=[sub1, sub2, sub3])
@@ -465,15 +384,11 @@ def _run_c19_cold_sidecar_restart(engine_bin: pathlib.Path, slot_dir: pathlib.Pa
         checkpoint_closed_store(ledger_path(app_dir), app.process)
     storage_snap = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id or None)
     deliveries = [
-        d
-        for d in (storage_snap.get("tables", {}).get("watch_deliveries") or [])
-        if d.get("state") == "committed" and d.get("destination_kind") != "final_receipt"
+        d for d in (storage_snap.get("tables", {}).get("watch_query_deliveries") or []) if d.get("handle") == watch_handle
     ]
-    _check_cold_restart_delivery(
-        deliveries, str(checks.get("presented_receipt_id") or ""), watch_id, match_id, checks, errors,
-    )
+    _check_cold_restart_delivery(deliveries, presentation_id, checks, errors)
 
-    source_obs.set_facts({**barrier.source_facts(), "watch_handle": watch_handle, "watch_id": watch_id, "restart": restart_info})
+    source_obs.set_facts({**barrier.source_facts(), "watch_handle": watch_handle, "restart": restart_info})
     observers = correlate_observers(
         source=source_obs.snapshot(),
         storage=storage_snap,

@@ -61,7 +61,6 @@ from wait_watch.observers import (  # noqa: E402
     canonical_sha256,
     optional_file_sha256,
 )
-from harness_requests import tool_call
 
 SIDECAR_SLOTS = (
     "C28-api-sse-reconnect",
@@ -505,19 +504,6 @@ def run_slot_c28(
     return result
 
 
-def _registered_watches(pending: dict[str, Any], call_ids: set[str]) -> dict[str, tuple[str, str]]:
-    registrations = {}
-    for message in pending.get("messages") or []:
-        result = message.get("tool_result") or {}
-        call_id = result.get("tool_call_id")
-        if result.get("outcome") != "completed" or call_id not in call_ids:
-            continue
-        receipt = parse_content_json(result)
-        if receipt.get("watch_id") and receipt.get("handle"):
-            registrations[call_id] = (receipt["watch_id"], receipt["handle"])
-    return registrations
-
-
 def run_slot_c31_ceilings(
     out_dir: pathlib.Path,
     *,
@@ -564,53 +550,35 @@ def run_slot_c31_ceilings(
         captures["idle_0_watches"] = _measure_pending_payload(idle_req)
         _write_json(slot_dir / "pending-idle-0-watches.json", idle_req)
 
-        # Register watch #1 (fast timer + long timer).
-        w1_id = str(uuid.uuid4())
-        application.request(
-            "/harness/llm/respond",
-            {
-                "id": idle_req["id"],
-                "tool_calls": [
-                    tool_call(
-                        w1_id, "watch", {"conditions": [{"kind": "timer", "delay_ms": 120_000}], "delivery": "collect"},
-                    )
-                ],
-            },
-        )
+        def subscribe(index: int) -> str:
+            return driver.call_subscribe(
+                f"--deliver collect \"$db/watched.db\" \"SELECT path FROM observed_files WHERE path = 'made-{index}.txt'\""
+            )[2]
+
+        handles = [subscribe(1)]
         one_watch_req = driver.await_pending("c31:one_watch_pending")
         captures["active_1_watch"] = _measure_pending_payload(one_watch_req)
         _write_json(slot_dir / "pending-1-watch.json", one_watch_req)
 
-        one_registration = _registered_watches(one_watch_req, {w1_id})
-        checks["one_watch_registered"] = len(one_registration) == 1
+        checks["one_watch_registered"] = bool(handles[0])
 
-        # Register the remaining watches in two batches and vary the timers so
-        # repeat-call protection cannot silently collapse the burst fixtures.
-        calls = [
-            tool_call(
-                str(uuid.uuid4()), "watch", {"conditions": [{"kind": "timer", "delay_ms": delay}], "delivery": "collect"},
-            )
-            for delay in (180_000, 190_000, 200_000, 210_000, 220_000, 1_000, 1_200)
-        ]
-        application.request("/harness/llm/respond", {"id": one_watch_req["id"], "tool_calls": calls[:4]})
-        intermediate = driver.await_pending("c31:five_watches_pending")
-        application.request("/harness/llm/respond", {"id": intermediate["id"], "tool_calls": calls[4:]})
-        eight_watches_req = driver.await_pending("c31:eight_watches_pending")
-        registrations = _registered_watches(eight_watches_req, {w1_id, *(call["id"] for call in calls)})
-        checks["eight_distinct_watches_registered"] = len(set(registrations.values())) == 8
+        handles += [subscribe(index) for index in range(2, 9)]
+        checks["eight_distinct_watches_registered"] = len({handle for handle in handles if handle}) == 8
         if not checks["eight_distinct_watches_registered"]:
-            raise ValueError(f"expected eight watch registrations, received {len(registrations)}")
+            raise ValueError(f"expected eight subscriptions, received {handles}")
 
-        burst_watches = [registrations[call["id"]] for call in calls[-2:]]
-        burst_ids = {watch_id for watch_id, _ in burst_watches}
+        burst_handles = set(handles[-2:])
+        for index in (7, 8):
+            (proj_dir / f"made-{index}.txt").write_text("made\n", encoding="utf-8")
 
         def observed_burst():
             snapshot = StorageObserver(ledger_path(app_dir)).snapshot(sess_id)
-            matched = {row.get("watch_id") for row in snapshot["tables"].get("watch_matches", [])}
-            return burst_ids <= matched
+            return burst_handles <= {
+                row.get("handle") for row in snapshot["tables"].get("watch_query_deliveries", []) if row.get("offered_at")
+            }
 
-        TimerGuard(timeout_s, phase="c31.timer_burst", dump_state=driver._dump_state).poll(
-            observed_burst, detail="both timer watches must fire before measuring the burst request",
+        TimerGuard(timeout_s, phase="c31.burst", dump_state=driver._dump_state).poll(
+            observed_burst, detail="both changed files must fire before measuring the burst request",
         )
         _, read_result, _ = driver.call_command("cat README.md", progress_label="Read the C31 fixture")
         checks["fixture_read_completed"] = (
@@ -618,15 +586,9 @@ def run_slot_c31_ceilings(
             and "# WW08 C31 ceilings fixture" in str(parse_content_json(read_result).get("stdout") or "")
         )
         burst_req = driver.await_pending("c31:eight_watches_burst_pending")
-        observations = "\n".join(
-            message["content"] for message in burst_req.get("messages", [])
-            if message.get("role") == "system"
-            and isinstance(message.get("content"), str)
-            and "Watch observations (receipt " in message["content"]
-        )
-        checks["both_timer_observations_rendered"] = all(
-            bool(re.search(rf"- (?:\[[^\]]+\] )?{re.escape(handle)} \[timer/", observations))
-            for _, handle in burst_watches
+        checks["both_fires_told"] = all(
+            any(f"Subscription {handle} has " in str(message.get("content") or "") for message in burst_req.get("messages", []))
+            for handle in burst_handles
         )
         captures["active_8_watches_burst"] = _measure_pending_payload(burst_req)
         _write_json(slot_dir / "pending-8-watches-burst.json", burst_req)

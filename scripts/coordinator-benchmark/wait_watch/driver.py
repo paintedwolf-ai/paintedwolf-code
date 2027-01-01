@@ -189,7 +189,7 @@ def _extract_report_from_wait_result(wait_result: dict[str, Any]) -> tuple[str, 
     return "", None, ""
 
 
-def _observe_product_identities(storage_snap: dict[str, Any]) -> tuple[dict[str, Any], dict[str, str], list[str]]:
+def _observe_product_identities(storage_snap: dict[str, Any], wait_call_id: str = "") -> tuple[dict[str, Any], dict[str, str], list[str]]:
     """Correlate actual product-exposed IDs from SQLite records (never fabricate expected IDs)."""
     tables = storage_snap.get("tables") or {}
     ids: dict[str, Any] = {
@@ -224,17 +224,13 @@ def _observe_product_identities(storage_snap: dict[str, Any]) -> tuple[dict[str,
             refs["invocation_id"] = f"storage:wait_leases:{lease.get('id', '')}.tool_call_id"
 
     if not ids["invocation_id"]:
-        receipts = [r for r in (tables.get("invocation_receipts") or []) if r.get("tool_name") == "wait"]
+        receipts = [r for r in (tables.get("invocation_receipts") or []) if wait_call_id and r.get("tool_call_id") == wait_call_id]
         if receipts and receipts[-1].get("tool_call_id"):
             ids["invocation_id"] = str(receipts[-1]["tool_call_id"])
             refs["invocation_id"] = f"storage:invocation_receipts:{receipts[-1].get('id', '')}.tool_call_id"
 
-    matches = tables.get("watch_matches") or []
-    if matches and matches[-1].get("source_occurrence_id"):
-        ids["occurrence_id"] = str(matches[-1]["source_occurrence_id"])
-        refs["occurrence_id"] = f"storage:watch_matches:{matches[-1].get('match_id', '')}.source_occurrence_id"
-    elif ids["program_id"]:
-        # Direct wait(process_done) without a watch registration uses the program record as occurrence anchor.
+    if ids["program_id"]:
+        # A wait on a command's handle uses the program record as occurrence anchor.
         ids["occurrence_id"] = ids["program_id"]
         refs["occurrence_id"] = f"storage:invocation_programs:{ids['program_id']}"
     else:
@@ -597,7 +593,7 @@ def run_case(
             report_ref = "rendered_input:pending.messages"
 
             storage_now = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id)
-            prod_ids, prod_refs, prod_lims = _observe_product_identities(storage_now)
+            prod_ids, prod_refs, prod_lims = _observe_product_identities(storage_now, wait_call_id)
             identity_limitations.extend(prod_lims)
             ev_refs = {
                 "session_id": "rendered_input:pending.session_id",
@@ -656,7 +652,7 @@ def run_case(
             else:
                 instrumentation_gaps.append("missing_report_publication_after_release")
 
-            prod_ids, prod_refs, prod_lims = _observe_product_identities(storage_now)
+            prod_ids, prod_refs, prod_lims = _observe_product_identities(storage_now, wait_call_id)
             identity_limitations.extend(prod_lims)
             ev_refs = {
                 "session_id": "rendered_input:pending.session_id",
@@ -703,7 +699,7 @@ def run_case(
     scoped_phases = admission_obs.load_phase_records(app_dir / "sidecar.log", session_id=session_id or None)
 
     storage_snap = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id or None)
-    final_prod_ids, final_prod_refs, _ = _observe_product_identities(storage_snap)
+    final_prod_ids, final_prod_refs, _ = _observe_product_identities(storage_snap, wait_call_id)
     source_facts = {
         **barrier.source_facts(),
         "report_publication": report_pub_fact,
