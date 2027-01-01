@@ -247,6 +247,9 @@ func matConsumeIdentifier(lexer *gotreesitter.ExternalLexer) string {
 // 0b100 -> newline was at the end of skipped sequence.
 func matSkipWhitespaces(lexer *gotreesitter.ExternalLexer) int {
 	skipped := 0
+	if lexer.SkipBlankLines(true) > 0 {
+		skipped = 0b111
+	}
 	for lexer.Lookahead() != 0 && unicode.IsSpace(lexer.Lookahead()) {
 		skipped &= 0b011
 		if lexer.Lookahead() == '\n' || lexer.Lookahead() == '\r' {
@@ -262,6 +265,9 @@ func matSkipWhitespaces(lexer *gotreesitter.ExternalLexer) int {
 // matConsumeWhitespaces consumes whitespace (using skip=false / advance).
 func matConsumeWhitespaces(lexer *gotreesitter.ExternalLexer) int {
 	skipped := 0
+	if lexer.SkipBlankLines(false) > 0 {
+		skipped = 0b111
+	}
 	for unicode.IsSpace(lexer.Lookahead()) {
 		skipped &= 0b011
 		if lexer.Lookahead() == '\n' || lexer.Lookahead() == '\r' {
