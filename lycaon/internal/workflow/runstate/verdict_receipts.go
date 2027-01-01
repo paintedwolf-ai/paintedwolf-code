@@ -2,7 +2,7 @@ package runstate
 
 import "github.com/lycaon/lycaon/pkg/api"
 
-// VerdictSubmission is the journaled submit_verdict input.
+// VerdictSubmission is the journaled input of a verdict.
 type VerdictSubmission struct {
 	SessionID string                               `json:"session_id"`
 	Verdict   map[string]string                    `json:"verdict"`
