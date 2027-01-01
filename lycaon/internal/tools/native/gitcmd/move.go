@@ -7,8 +7,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/git"
-	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -104,14 +102,14 @@ func (r *fileMutation) move() error {
 			if err != nil {
 				return err
 			}
-			return &toolrejection.ToolReject{Code: policycode.GitOperationPrecondition, Data: map[string]any{"reason": "repository_changed_during_review", "path": plan.to}}
+			return preconditionReject(git.Refusal(git.RefusedRepositoryChanged, plan.to))
 		}))
 		r.effects = r.effects || len(result.Moved) > 0 || len(result.DestinationCopied) > 0
 		if err != nil {
 			return err
 		}
 		if len(result.Skipped) != 0 {
-			return &toolrejection.ToolReject{Code: policycode.GitOperationPrecondition, Data: map[string]any{"reason": "repository_changed_during_review", "path": plan.to}}
+			return preconditionReject(git.Refusal(git.RefusedRepositoryChanged, plan.to))
 		}
 		if err := r.stage(plan.entries, plan.expected, nil); err != nil {
 			return err

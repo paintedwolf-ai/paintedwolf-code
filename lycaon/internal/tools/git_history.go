@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 
+	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
-	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -53,7 +53,8 @@ func PrepareGitView(ctx context.Context, tc ToolContext, manager *privategit.Man
 }
 
 func gitViewError(cause error) error {
-	return errors.Join(&toolrejection.ToolReject{Code: policycode.GitOperationPrecondition, Data: map[string]any{"reason": "git_view_unavailable", "git_view_unavailable": true}}, cause)
+	refusal := git.Refusal(git.RefusedGitViewUnavailable)
+	return errors.Join(&toolrejection.ToolReject{Code: refusal.Code(), Data: refusal.Data()}, cause)
 }
 
 // GitHistoryContext supplies invocation identity without teaching Git about tools.

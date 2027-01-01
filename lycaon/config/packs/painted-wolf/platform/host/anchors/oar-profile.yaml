@@ -1732,14 +1732,13 @@ host_facts:
  - name: paintedwolf.git_too_many_pack_files
    type: bool
    diagnostic: true
- - name: paintedwolf.git_ignored_files_in_the_way
-   type: bool
+ - name: paintedwolf.git_operation
+   type: string
+   observation: The merge, rebase, cherry-pick or revert that a refused Git operation found, or missed, under way.
    diagnostic: true
- - name: paintedwolf.git_view_unavailable
-   type: bool
-   diagnostic: true
- - name: paintedwolf.git_command_failed
-   type: bool
+ - name: paintedwolf.git_ref
+   type: string
+   observation: The branch or stash entry that a refused Git operation names.
    diagnostic: true
  - name: paintedwolf.git_pull_branch
    type: string
@@ -1758,18 +1757,6 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.git_pull_upstream
    type: string
-   diagnostic: true
- - name: paintedwolf.git_linked_storage_missing
-   type: bool
-   observation: All linked Git storage parts point to a Git directory that is missing or not a Git directory.
-   diagnostic: true
- - name: paintedwolf.git_marks_of_another_bisect
-   type: bool
-   observation: The checkout holds bisect marks from a bisect that was not started there.
-   diagnostic: true
- - name: paintedwolf.git_storage_link_not_followed
-   type: bool
-   observation: The repository's Git storage contains a symbolic link that is not followed.
    diagnostic: true
  - name: paintedwolf.git_stash_applied
    type: bool

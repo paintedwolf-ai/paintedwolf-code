@@ -88,7 +88,7 @@ func settleGitError(err error, stderr io.Writer, certainty toolcontract.EffectCe
 		return settleMutationError(err, certainty)
 	}
 	var precondition *git.OperationError
-	if errors.Is(err, git.ErrUnsafeGitStorage) && errors.As(err, &precondition) {
+	if errors.As(err, &precondition) {
 		return settleMutationError(preconditionReject(precondition), certainty)
 	}
 	writeLine(stderr, "fatal: "+err.Error())

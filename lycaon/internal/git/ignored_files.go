@@ -16,10 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/gitrepo"
 )
 
-// ReasonIgnoredFilesInTheWay refuses a change that would replace files only
-// this folder holds.
-const ReasonIgnoredFilesInTheWay = "ignored_files_in_the_way"
-
 // folderWrites is what a change will do to the files in a folder.
 type folderWrites struct {
 	// paths are relative to the repository's root.
@@ -37,7 +33,7 @@ func refuseReplacingIgnored(ctx context.Context, dir string, writes folderWrites
 		return err
 	}
 	if len(replaced) > 0 {
-		return operationRefusal(ReasonIgnoredFilesInTheWay, replaced...)
+		return operationRefusal(RefusedIgnoredFilesInTheWay, replaced...)
 	}
 	return nil
 }
