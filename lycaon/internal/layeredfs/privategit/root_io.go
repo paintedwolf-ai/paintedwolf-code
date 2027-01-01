@@ -73,6 +73,9 @@ func openRegularFromRoot(root *os.Root, rel string) (*os.File, fs.FileInfo, erro
 	if err != nil {
 		return nil, nil, rootAccessError(root, rel, false, err, ErrUnauthorizedGitTarget)
 	}
+	if info.Mode()&fs.ModeSymlink != 0 {
+		return nil, nil, errNotFollowed
+	}
 	if !info.Mode().IsRegular() {
 		return nil, nil, ErrUnauthorizedGitTarget
 	}
