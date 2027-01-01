@@ -74,10 +74,11 @@ func New(sessionStore Sessions, transcriptStore Transcript, workspace *sessionsc
 func (m *Service) SetDataDir(dir string)                       { m.dataDir = strings.TrimSpace(dir) }
 func (m *Service) SetProgressStore(store progress.Store)       { m.progressStore = store }
 func (m *Service) SetSettlementReader(reader SettlementReader) { m.settlements = reader }
+
 // SetDeliveries binds the reader of what worker jobs delivered.
 func (m *Service) SetDeliveries(reader workerdeliveries.Reader) { m.deliveries = reader }
-func (m *Service) SetWorkers(workers Workers)                  { m.workerQueue = workers }
-func (m *Service) SetWorkflow(workflow Workflow)               { m.workflows = workflow }
+func (m *Service) SetWorkers(workers Workers)                   { m.workerQueue = workers }
+func (m *Service) SetWorkflow(workflow Workflow)                { m.workflows = workflow }
 func (m *Service) SetSourceObservations(source *sourceledger.Inventory) {
 	m.sourceObservations = source
 }

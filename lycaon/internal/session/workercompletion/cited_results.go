@@ -23,6 +23,6 @@ func CheckCitedResults(cited, earlier []string) error {
 	}
 	return &toolrejection.ToolReject{Code: policycode.CompleteLegResultNotEarlier, Data: map[string]any{
 		"unknown_cited_results": unknown,
-		"earlier_results": append([]string{}, earlier...),
+		"earlier_results":       append([]string{}, earlier...),
 	}}
 }

@@ -58,6 +58,15 @@ func (p RowPreparer) Prepare(ctx context.Context, _ recordcommits.Commit, reques
 	return out, nil
 }
 
+// Act is the call that delivers what the row says, for the person's rules.
+func (*Rows) Act(r recordrelations.WriteRequest) (recordcommits.Act, error) {
+	args, err := columnValues(r.Values)
+	if err != nil {
+		return recordcommits.Act{}, refusal(r, err)
+	}
+	return recordcommits.Act{Args: args}, nil
+}
+
 // columnValues returns what the agent wrote, with the JSON columns decoded. A
 // NULL column is left out.
 func columnValues(row map[string]any) (map[string]any, error) {

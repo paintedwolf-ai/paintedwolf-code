@@ -43,9 +43,9 @@ type SourceRevision struct {
 
 // WorkerInvocationReceipt is a host-observed terminal receipt.
 type WorkerInvocationReceipt struct {
-	WorkerJobID      string               `json:"-"`
-	CheckID          string               `json:"check_id,omitempty"`
-	IsCheck          bool                 `json:"is_check,omitempty"`
+	WorkerJobID string `json:"-"`
+	CheckID     string `json:"check_id,omitempty"`
+	IsCheck     bool   `json:"is_check,omitempty"`
 	// Delivery marks the worker's delivery, which stands for its own inspection.
 	Delivery         bool                 `json:"delivery,omitempty"`
 	Command          string               `json:"command,omitempty"`
