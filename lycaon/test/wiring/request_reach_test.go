@@ -544,9 +544,9 @@ func TestRequestReachFailsOnSeededRequests(t *testing.T) {
 		return api.Message{Role: api.MessageRoleSystem, Origin: api.MessageOriginHost, Authority: api.ContentAuthoritySystem, Content: text}
 	}
 	// command's schema here is the one without timeout_ms, as after the
-	// parameter is dropped; wait's schema allows only http_ready and port_ready.
-	waitNarrowed := tools.ToolMeta{
-		Name: "wait",
+	// parameter is dropped; narrowed's schema allows only http_ready and port_ready.
+	narrowed := tools.ToolMeta{
+		Name: "narrowed",
 		ArgsSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -576,7 +576,7 @@ func TestRequestReachFailsOnSeededRequests(t *testing.T) {
 	offered := []tools.ToolMeta{
 		asking,
 		tool("command", "command"),
-		waitNarrowed,
+		narrowed,
 	}
 	for name, tc := range map[string]struct {
 		message api.Message

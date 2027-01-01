@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -75,9 +76,7 @@ func commandStep(text, command string) stackStep {
 }
 
 func waitStep(text string) stackStep {
-	return stackStep{text: text, tool: "wait", args: map[string]any{
-		"conditions": []any{map[string]any{"kind": "all_workers_idle"}},
-	}}
+	return stackStep{text: text, tool: "command", args: WaitForWorkers()}
 }
 
 // runStack drives one prompt on the wiring stack against a directory holding notes.txt.
@@ -101,10 +100,11 @@ func stackMessages(t *testing.T, h *Harness, sessionID string) []wire.Message {
 	return msgs
 }
 
-func toolResults(msgs []wire.Message, tool string, outcome wire.ToolResultOutcome) []wire.Message {
+// callResults are the results of the named calls that ended with this outcome.
+func callResults(msgs []wire.Message, outcome wire.ToolResultOutcome, calls ...string) []wire.Message {
 	var out []wire.Message
 	for _, msg := range msgs {
-		if msg.ToolResult != nil && msg.ToolResult.Tool == tool && msg.ToolResult.Outcome == outcome {
+		if msg.ToolResult != nil && slices.Contains(calls, msg.ToolResult.ToolCallID) && msg.ToolResult.Outcome == outcome {
 			out = append(out, msg)
 		}
 	}
@@ -146,10 +146,10 @@ func TestWaitPathOnTheRealStack(t *testing.T) {
 		testutil.FailErr(t, "prompt", err)
 		msgs := stackMessages(t, h, sess.ID)
 		notes := agentNotes(msgs)
-		if len(notes) != 1 || codeCount(msgs, "WAIT_HIDDEN_TEXT") != 0 || len(toolResults(msgs, "wait", wire.ToolResultOutcomeRejected)) != 0 {
+		if len(notes) != 1 || codeCount(msgs, "WAIT_HIDDEN_TEXT") != 0 || len(callResults(msgs, wire.ToolResultOutcomeRejected, "call-2")) != 0 {
 			t.Fatalf("notes = %d, refused waits = %d", len(notes), codeCount(msgs, "WAIT_HIDDEN_TEXT"))
 		}
-		waits := toolResults(msgs, "wait", wire.ToolResultOutcomeCompleted)
+		waits := callResults(msgs, wire.ToolResultOutcomeCompleted, "call-2")
 		if len(waits) != 1 || notes[0].Ord >= waits[0].Ord {
 			t.Fatalf("the note must commit before the wait result: waits = %+v, note ord = %d", waits, notes[0].Ord)
 		}
@@ -163,11 +163,11 @@ func TestWaitPathOnTheRealStack(t *testing.T) {
 		}}, "inspect")
 		testutil.FailErr(t, "prompt", err)
 		msgs := stackMessages(t, h, sess.ID)
-		refused := toolResults(msgs, "wait", wire.ToolResultOutcomeRejected)
+		refused := callResults(msgs, wire.ToolResultOutcomeRejected, "call-2", "call-3")
 		if len(refused) != 1 || !strings.Contains(refused[0].Content, "Code: WAIT_HIDDEN_TEXT") {
 			t.Fatalf("refused waits = %+v", refused)
 		}
-		if got := toolResults(msgs, "wait", wire.ToolResultOutcomeCompleted); len(got) != 1 {
+		if got := callResults(msgs, wire.ToolResultOutcomeCompleted, "call-2", "call-3"); len(got) != 1 {
 			t.Fatalf("the identical wait within the repair bound did not run: completed = %d, refusals = %+v", len(got), refused)
 		}
 		for _, note := range agentNotes(msgs) {
@@ -266,7 +266,7 @@ func TestNoteAndToolResultSurviveAnInterruptedTurnOnce(t *testing.T) {
 		t.Fatalf("notes = %+v", notes)
 	}
 	// The program's receipt and its effect each happen once.
-	ran := toolResults(msgs, "command", wire.ToolResultOutcomeCompleted)
+	ran := callResults(msgs, wire.ToolResultOutcomeCompleted, "call-1")
 	if len(ran) != 1 {
 		t.Fatalf("command results = %+v", ran)
 	}
