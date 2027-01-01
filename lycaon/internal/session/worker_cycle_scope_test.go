@@ -22,7 +22,7 @@ import (
 
 func observeTaskInFlight(t *testing.T, ctx context.Context, deps workeradmission.WorkerCycleGuardDeps, sess *api.Session, args map[string]any) *oar.GuardContext {
 	t.Helper()
-	gc := oartest.ToolCallContext("task", nil)
+	gc := oartest.ToolCallContext("workers.insert", nil)
 	testutil.FailErr(t, "workeradmission.ObserveTaskDispatch", workeradmission.ObserveTaskDispatch(ctx, deps, sess, resolveObservedTask(t, args), gc))
 	return gc
 }

@@ -590,7 +590,7 @@ func TestWorkerFocusApproval(t *testing.T) {
 						args["workflow_work_id"] = "leg-1"
 					}
 				}
-				call := llm.MockToolCall{ID: "program-1", Name: "task", Args: args}
+				call := wiring.MockWorkerStart("program-1", args)
 				if route == "row" {
 					var columns, values []string
 					for _, key := range []string{"agent_type", "scope", "name", "brief", "files", "after_workers", "review_of", "workflow_work_id"} {
