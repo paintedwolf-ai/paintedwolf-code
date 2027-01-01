@@ -59,6 +59,7 @@ func (r *sedRun) inPlace(files commandprogram.Fields, suffix string) error {
 	if err != nil {
 		return err
 	}
+	r.paths = paths
 	if err := inv.reserve(192 << 10); err != nil { // the buffers of one file's text
 		return err
 	}
@@ -84,29 +85,26 @@ func (r *sedRun) inPlace(files commandprogram.Fields, suffix string) error {
 		if err != nil || quit {
 			return err
 		}
-		if err := r.noteSearch(paths, operand); err != nil {
-			return err
-		}
 	}
 	// A script over many files is meant to match in some of them.
 	if !r.found {
-		sourceview.ReportUnmatched(inv.ctx, inv.ports.ToolContext, r.unmatched...)
+		sourceview.ReportUnmatched(inv.ports.ToolContext, r.unmatched...)
 	}
 	return nil
 }
 
-// noteSearch keeps whether the script found what it searched for in the file
-// it just edited.
-func (r *sedRun) noteSearch(paths *projectpaths.ProgramPaths, operand commandprogram.Field) error {
+// noteSearch keeps whether the script found what it searched for in the file,
+// before its output is published.
+func (r *sedRun) noteSearch(operand commandprogram.Field) error {
 	if !r.machine.Missed() {
 		r.found = true
 		return nil
 	}
-	bound, err := paths.Bind(r.inv.ctx, operand.Value, false)
+	bound, err := r.paths.Bind(r.inv.ctx, operand.Value, false)
 	if err != nil {
 		return err
 	}
-	r.unmatched = append(r.unmatched, sourceview.Unmatched{Abs: bound.Resolved.Abs, Display: bound.Resolved.DisplayPath, Content: r.searched})
+	r.unmatched = append(r.unmatched, sourceview.Searched(r.inv.ctx, r.inv.ports.ToolContext, bound.Resolved.Abs, bound.Resolved.DisplayPath, r.searched))
 	return nil
 }
 
@@ -142,6 +140,9 @@ func (r *sedRun) editFile(operand commandprogram.Field, reader io.ReadCloser, st
 	quit = false
 	if err == nil {
 		quit, err = r.editText(operand.Value, reader, stage)
+		if err == nil && !quit {
+			err = r.noteSearch(operand)
+		}
 	}
 	if backup != nil && backup.stage != nil {
 		err = inv.settleStage(backup.stage, err)

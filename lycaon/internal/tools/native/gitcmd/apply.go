@@ -93,7 +93,7 @@ func runApply(ctx context.Context, p Prepared, tc tools.ToolContext, streams com
 	result := toolcontract.ProducerResult{Status: run.status, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: run.status == 0, EffectCertainty: certainty}
 	if len(run.failures) > 0 {
 		result.Evidence = toolcontract.OperationEvidence{Kind: patchapply.EvidenceKind, EvidenceRef: patchapply.EvidenceRef(run.failures)}
-		sourceview.ReportUnmatched(ctx, tc, run.unmatched...)
+		sourceview.ReportUnmatched(tc, run.unmatched...)
 	}
 	return result, nil
 }

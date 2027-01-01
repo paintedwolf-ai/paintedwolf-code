@@ -255,7 +255,7 @@ func explainUnmatched(ctx context.Context, tc tools.ToolContext, abs, displayPat
 	if reject == nil || reject.Code != policycode.EditOldStringNotFound {
 		return err
 	}
-	maps.Copy(reject.Data, sourceview.UnmatchedFacts(ctx, tc, sourceview.NewUnmatched(abs, displayPath, []byte(content))))
+	maps.Copy(reject.Data, sourceview.UnmatchedFacts(sourceview.SearchedText(ctx, tc, abs, displayPath, []byte(content))))
 	return amended
 }
 

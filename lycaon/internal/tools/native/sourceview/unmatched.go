@@ -58,31 +58,51 @@ func (d *TextDigest) matches(pin toolcontract.SourcePin) bool {
 }
 
 // Unmatched is a file in which an edit did not find the text it searched for,
-// with the content that it searched.
+// and what was known of it then.
 type Unmatched struct {
-	Abs, Display string
-	Content      *TextDigest
+	display string
+	standing
 }
 
-func NewUnmatched(abs, display string, content []byte) Unmatched {
+// standing is how a file's content stands to the session's last reading.
+type standing struct {
+	read, changed bool
+	authors       []authorship
+}
+
+// Searched returns an unmatched file whose searched content is in digest. Call
+// it before the edit writes the file: that write is no change since the reading.
+func Searched(ctx context.Context, tc tools.ToolContext, abs, display string, digest *TextDigest) Unmatched {
+	file := Unmatched{display: display}
+	pin, read := lastRead(ctx, tc, abs)
+	file.read = read
+	if read && !digest.matches(pin) {
+		file.changed = true
+		file.authors = changesSince(ctx, tc, abs, pin)
+	}
+	return file
+}
+
+// SearchedText is Searched for content that is held whole.
+func SearchedText(ctx context.Context, tc tools.ToolContext, abs, display string, content []byte) Unmatched {
 	digest := NewTextDigest()
 	_, _ = digest.Write(content)
-	return Unmatched{Abs: abs, Display: display, Content: digest}
+	return Searched(ctx, tc, abs, display, digest)
 }
 
 // ReportUnmatched records that an edit matched nothing in the files, and what
 // is known of each since the session last read it.
-func ReportUnmatched(ctx context.Context, tc tools.ToolContext, files ...Unmatched) {
+func ReportUnmatched(tc tools.ToolContext, files ...Unmatched) {
 	if len(files) == 0 || tc.Effects.Out == nil {
 		return
 	}
-	tc.Effects.Out.Facts = tc.Effects.Out.Facts.WithFeedback(policycode.EditDidNotMatch, UnmatchedFacts(ctx, tc, files...),
-		&api.FeedbackSubject{Kind: "path", ID: files[0].Display})
+	tc.Effects.Out.Facts = tc.Effects.Out.Facts.WithFeedback(policycode.EditDidNotMatch, UnmatchedFacts(files...),
+		&api.FeedbackSubject{Kind: "path", ID: files[0].display})
 }
 
 // UnmatchedFacts sorts the files by how they stand to the session's last
 // reading.
-func UnmatchedFacts(ctx context.Context, tc tools.ToolContext, files ...Unmatched) map[string]any {
+func UnmatchedFacts(files ...Unmatched) map[string]any {
 	facts := map[string]any{}
 	add := func(key, value string) {
 		values, _ := facts[key].([]string)
@@ -91,26 +111,25 @@ func UnmatchedFacts(ctx context.Context, tc tools.ToolContext, files ...Unmatche
 		}
 	}
 	for _, file := range files {
-		add("unmatched_paths", file.Display)
-		pin, read := lastRead(ctx, tc, file)
+		add("unmatched_paths", file.display)
 		switch {
-		case !read:
-			add("read_not_recorded", file.Display)
-		case file.Content.matches(pin):
-			add("unchanged_since_read", file.Display)
+		case !file.read:
+			add("read_not_recorded", file.display)
+		case !file.changed:
+			add("unchanged_since_read", file.display)
 		default:
-			add("changed_since_read", file.Display)
-			for _, change := range changesSince(ctx, tc, file, pin) {
+			add("changed_since_read", file.display)
+			for _, change := range file.authors {
 				switch change.class {
 				case sourceledger.ActorUser:
-					add("changed_by_person", file.Display)
+					add("changed_by_person", file.display)
 				case sourceledger.ActorAgent:
-					add("changed_by_agents", file.Display)
+					add("changed_by_agents", file.display)
 					add("changing_agents", change.agent)
 				case sourceledger.ActorYou:
-					add("changed_by_self", file.Display)
+					add("changed_by_self", file.display)
 				case sourceledger.ActorExternal:
-					add("changed_by_programs", file.Display)
+					add("changed_by_programs", file.display)
 				case sourceledger.ActorUnknown, sourceledger.ActorMixed:
 				}
 			}
@@ -119,8 +138,8 @@ func UnmatchedFacts(ctx context.Context, tc tools.ToolContext, files ...Unmatche
 	return facts
 }
 
-func lastRead(ctx context.Context, tc tools.ToolContext, file Unmatched) (toolcontract.SourcePin, bool) {
-	_, rootID, rel, ok := LedgerLocation(tc, file.Abs)
+func lastRead(ctx context.Context, tc tools.ToolContext, abs string) (toolcontract.SourcePin, bool) {
+	_, rootID, rel, ok := LedgerLocation(tc, abs)
 	if !ok || tc.Source.History.Reads == nil {
 		return toolcontract.SourcePin{}, false
 	}
@@ -139,8 +158,8 @@ type authorship struct {
 
 // changesSince names who made the versions after the one that was read. It
 // names nobody when the history does not hold that version.
-func changesSince(ctx context.Context, tc tools.ToolContext, file Unmatched, pin toolcontract.SourcePin) []authorship {
-	branch, rootID, rel, ok := LedgerLocation(tc, file.Abs)
+func changesSince(ctx context.Context, tc tools.ToolContext, abs string, pin toolcontract.SourcePin) []authorship {
+	branch, rootID, rel, ok := LedgerLocation(tc, abs)
 	history := tc.Source.History.Files
 	if !ok || history == nil {
 		return nil

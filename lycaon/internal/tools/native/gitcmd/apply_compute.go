@@ -244,7 +244,7 @@ func (r *applyRun) direct(s *applySection) bool {
 	case text.Failed > 0:
 		r.failures = append(r.failures, text.Failures(s.name)...)
 		if !r.cached {
-			r.unmatched = append(r.unmatched, sourceview.NewUnmatched(s.target.OldAbs, s.name, s.before))
+			r.unmatched = append(r.unmatched, sourceview.SearchedText(r.ctx, r.tc, s.target.OldAbs, s.name, s.before))
 		}
 		for _, hunk := range text.Hunks {
 			if hunk.Applied {

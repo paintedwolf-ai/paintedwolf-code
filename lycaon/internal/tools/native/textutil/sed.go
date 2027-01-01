@@ -125,6 +125,8 @@ type sedRun struct {
 	stages  map[string]commandprogram.StagedOutput
 	// stdin carries mapped stdin through records sed prints unchanged.
 	stdin *commandprogram.InputProjection
+	// paths binds the files edited in place.
+	paths *projectpaths.ProgramPaths
 	// found is set once an edited file held what the script searched for;
 	// unmatched are those that did not. searched covers the current file.
 	found     bool

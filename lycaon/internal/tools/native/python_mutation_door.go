@@ -163,6 +163,8 @@ func (d *PythonMutationDoor) ApplyFile(ctx context.Context, req pythondocuments.
 		if err != nil {
 			return pythondocuments.PublishResult{Conflict: conflict}, err
 		}
+		_, display := d.editLocation(req.Target, target)
+		tools.ReportSyntaxOverride(ctx, d.tctx, display)
 		d.recordWriteEdit(req.Target, target, created, beforeRaw, req.Bytes)
 		return pythondocuments.PublishResult{
 			CommittedRevision: landedRevision(root, req.Target, res.SHA256),

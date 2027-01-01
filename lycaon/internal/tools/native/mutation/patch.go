@@ -92,7 +92,7 @@ func runPatch(inv *invocation) error {
 	}
 	if len(failures) > 0 {
 		inv.evidence = toolcontract.OperationEvidence{Kind: patchapply.EvidenceKind, EvidenceRef: patchapply.EvidenceRef(failures)}
-		sourceview.ReportUnmatched(inv.ctx, inv.tc, unmatchedSections(sections)...)
+		sourceview.ReportUnmatched(inv.tc, inv.unmatchedSections(sections)...)
 	}
 	for _, section := range sections {
 		if err := inv.publishPatchSection(section); err != nil {
@@ -103,11 +103,11 @@ func runPatch(inv *invocation) error {
 }
 
 // unmatchedSections are the existing files in which a hunk found no place.
-func unmatchedSections(sections []*patchSection) []sourceview.Unmatched {
+func (inv *invocation) unmatchedSections(sections []*patchSection) []sourceview.Unmatched {
 	var files []sourceview.Unmatched
 	for _, section := range sections {
 		if section.skipped == "" && section.text.Failed > 0 && section.from == nil && section.target.Exists {
-			files = append(files, sourceview.NewUnmatched(section.target.OldAbs, section.display, section.target.Before))
+			files = append(files, sourceview.SearchedText(inv.ctx, inv.tc, section.target.OldAbs, section.display, section.target.Before))
 		}
 	}
 	return files
