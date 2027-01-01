@@ -320,7 +320,7 @@ func (m *Coverage) ValidateReview(ctx context.Context, run *api.WorkflowRun, def
 }
 
 // coverageReject refuses a coverage review the model can repair. The
-// submit_verdict handler adds the call the phase accepts to every repair.
+// verdict decision adds the shape the phase accepts to every repair.
 func coverageReject(_ workflowdef.ReviewLoopDef, cause error) *toolrejection.ToolReject {
 	data := map[string]any{"reason": cause.Error()}
 	var validation *reviewcoverage.ValidationError
