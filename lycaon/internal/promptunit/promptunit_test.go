@@ -14,7 +14,7 @@ description: >-
   sandbox confinement.
 slot: execution
 order: 30
-attaches: [command, terminal_open, verify]
+attaches: [command, terminal_open, command_output]
 modes: [investigate, orchestrate]
 hosts: [coordinator]
 ---
@@ -43,7 +43,7 @@ func TestParseReadsFrontMatterAndBody(t *testing.T) {
 }
 
 func TestParseAcceptsNeededWithFromExtensionPacksAndIgnoresIt(t *testing.T) {
-	const unit = "---\ndescription: claims and receipts\nslot: evidence\nneeded_with: [capture_page, verify]\n---\nbody\n"
+	const unit = "---\ndescription: claims and receipts\nslot: evidence\nneeded_with: [capture_page, command]\n---\nbody\n"
 	u, err := Parse("claim-evidence", []byte(unit))
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
