@@ -180,6 +180,7 @@ var doorExemptions = []invariants.Exemption{
 	{Call: "check", Finding: "violation", Key: "internal/testvolume/clone.go", Reason: "disposable test tree: exclusive destination of a volume clone"},
 
 	{Call: "check", Finding: "violation", Key: "internal/fileclone/probe.go", Reason: "O_EXCL volume-capability probe in a private temporary directory; its fsynced input and clone are removed before return, never published as durable content"},
+	{Call: "check", Finding: "violation", Key: "internal/browser/download.go:moveDownloadToHold:rename", Reason: "moves a completed download into a folder made for this hold, under a number used once, so it replaces nothing"},
 	{Call: "check", Finding: "violation", Key: "internal/git/index_lock.go", Reason: "Git .git/index.lock exclusive creation (Link/O_EXCL) and ModTime-preserving staged swap under the index lock"},
 	{Call: "check", Finding: "violation", Key: "internal/git/index_lock.go:indexLock.replaceWith:rename", Reason: "promotes the staged index while the host holds Git's index lock"},
 	{Call: "check", Finding: "violation", Key: "internal/scan/installed/verify.go", Reason: "ephemeral installed-scanner fixtures in an owned temporary directory removed before return"},

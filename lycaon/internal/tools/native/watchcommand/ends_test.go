@@ -91,10 +91,10 @@ func (w *endingWatch) Evaluate(ctx context.Context, route queryengine.RouteConte
 	if w.fails != nil {
 		return queryengine.EvalSnapshot{}, w.fails
 	}
-	if w.holds {
-		return findingsAt(w.position, "open"), nil
-	}
 	snap := findingsAt(w.position)
+	if w.holds {
+		snap = findingsAt(w.position, "open")
+	}
 	snap.Final = w.final
 	return snap, nil
 }

@@ -75,7 +75,7 @@ func lostSave(ctx context.Context, tc tools.ToolContext, save sourceledger.Effec
 		if !change.person && len(change.agents) == 0 {
 			return UnseenChange{}, false
 		}
-		now, err := storedDigest(root.Path, filepath.FromSlash(save.Path))
+		now, err := storedDigest(abs, root.Path, filepath.FromSlash(save.Path))
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			slog.DebugContext(ctx, "file saved during a program is not readable", "error", err)
 			return UnseenChange{}, false
@@ -101,10 +101,10 @@ func newestSave(ctx context.Context, tc tools.ToolContext, save sourceledger.Eff
 	return sourceledger.Version{}, false
 }
 
-// storedDigest is the digest of a regular file under root, or "" for anything
-// else. It compares content and hands none of it on.
-func storedDigest(root, rel string) (string, error) {
-	info, err := os.Lstat(filepath.Join(root, rel))
+// storedDigest is the digest of the regular file at abs, which is rel under root,
+// or "" for anything else. None of the content goes on to the agent.
+func storedDigest(abs, root, rel string) (string, error) {
+	info, err := os.Lstat(abs)
 	if err != nil {
 		return "", err
 	}
