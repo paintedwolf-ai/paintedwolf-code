@@ -44,14 +44,14 @@ func (s ReviewRepairState) Open() bool {
 }
 
 type ReviewRepair struct {
-	Snapshot           *ReviewSnapshot        `json:"snapshot,omitempty"`
-	CoverageFacts      *reviewcoverage.Facts  `json:"coverage_facts,omitempty"`
-	ID                 string                 `json:"id"`
-	Phase              string                 `json:"phase"`
-	State              ReviewRepairState      `json:"state"`
-	Attempts           int                    `json:"attempts"`
-	Repeated           int                    `json:"repeated"`
-	Fingerprint        string                 `json:"fingerprint"`
+	Snapshot      *ReviewSnapshot       `json:"snapshot,omitempty"`
+	CoverageFacts *reviewcoverage.Facts `json:"coverage_facts,omitempty"`
+	ID            string                `json:"id"`
+	Phase         string                `json:"phase"`
+	State         ReviewRepairState     `json:"state"`
+	Attempts      int                   `json:"attempts"`
+	Repeated      int                   `json:"repeated"`
+	Fingerprint   string                `json:"fingerprint"`
 	// Candidate is the last refused verdict. CandidateMessageID is the message that
 	// holds it in runs that an earlier version left.
 	Candidate          map[string]any         `json:"candidate,omitempty"`

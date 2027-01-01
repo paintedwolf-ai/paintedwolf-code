@@ -3,6 +3,7 @@ package phases
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -12,13 +13,17 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// NextPhase names the exit to the phase's next step.
+const NextPhase = "next"
+
 // CoordinatorExit is a way out of a phase that a coordinator asks for.
 type CoordinatorExit struct {
 	// RunID and Phase are what the coordinator asked to leave. The exit is refused
 	// once the run is anywhere else.
 	RunID string
 	Phase string
-	// TransitionID is a declared choice of the phase, or empty for its next step.
+	// TransitionID is a declared choice of the phase. Empty and NextPhase are its
+	// next step, unless the phase declares a choice with that name.
 	TransitionID string
 	// OperationID identifies the exit in the command journal.
 	OperationID string
@@ -77,6 +82,17 @@ func (m *Service) decideCoordinatorExit(ctx context.Context, q CoordinatorExit) 
 	if err != nil {
 		return nil, err
 	}
+	manifest, err := m.Resolver.ForRun(ctx, run)
+	if err != nil {
+		return nil, err
+	}
+	phase, err := manifest.CurrentPhase(run)
+	if err != nil {
+		return nil, err
+	}
+	if q.TransitionID == NextPhase && !slices.ContainsFunc(phase.Transitions, func(t workflowdef.PhaseTransitionDef) bool { return t.ID == NextPhase }) {
+		q.TransitionID = ""
+	}
 	ctx = withAskRound(runstate.WithCommandOperation(runstate.WithExpectedRevision(ctx, run.Revision), q.OperationID), q.AskRound)
 	if q.TransitionID != "" {
 		if run.CurrentPhase != q.Phase {
@@ -90,14 +106,6 @@ func (m *Service) decideCoordinatorExit(ctx context.Context, q CoordinatorExit) 
 	}
 	if inputPending(vars, TransitionRequest{Actor: workflowdef.TransitionActorCoordinator}) {
 		return nil, runstate.ErrTransitionPendingInput
-	}
-	manifest, err := m.Resolver.ForRun(ctx, run)
-	if err != nil {
-		return nil, err
-	}
-	phase, err := manifest.CurrentPhase(run)
-	if err != nil {
-		return nil, err
 	}
 	if workflowdef.EffectiveAdvancePolicy(manifest, phase) != api.AdvanceWhenGateMetCoordinator {
 		return nil, &toolrejection.ToolReject{Code: policycode.WorkflowAdvanceNotCoordinatorMode, Data: map[string]any{"phase": run.CurrentPhase}}

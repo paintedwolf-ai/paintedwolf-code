@@ -195,10 +195,10 @@ func refuseVerdict(run *api.WorkflowRun, code policycode.Code, details map[strin
 }
 
 // verdictOutline names the members of the verdict that a phase accepts.
-func (m *Verdicts) verdictOutline(ctx context.Context, sessionID string, rl workflowdef.ReviewLoopDef, brief *workflowdef.Brief) string {
-	if m.Fragments != nil {
-		if call, err := verdictcall.Compose(m.Fragments(ctx, sessionID), rl, brief); err == nil {
-			return verdictcall.Outline(call)
+func verdictOutline(rl workflowdef.ReviewLoopDef, brief *workflowdef.Brief) string {
+	if catalog, err := verdictcall.Shipped(); err == nil {
+		if verdict, err := catalog.Compose(rl, brief); err == nil {
+			return verdictcall.Outline(verdict)
 		}
 	}
 	return "{verdict: " + strings.Join(rl.Decisions(), "|") + "}"

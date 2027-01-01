@@ -32,22 +32,22 @@ type Questions struct {
 	WorkerTasks func(context.Context, string) ([]api.WorkerTask, error)
 }
 type Verdicts struct {
-	Assignments               *Assignments
-	Evidence                  *ReviewEvidence
-	Runs                      runstate.RunsRepository
-	Records                   runstate.VerdictsRepository
-	Vars                      *runstate.Variables
-	Resolver                  *catalog.Resolver
-	TranscriptStore           TranscriptReader
-	Phases                    *workflowphases.Service
-	Coverage                  *Coverage
-	Questions                 *Questions
-	EvidenceStore             inspector.EvidenceStore
-	EvidenceProjectDir        func(context.Context, string) (string, error)
-	WorkerTasks               func(context.Context, string) ([]api.WorkerTask, error)
-	VerdictGrounding          func(context.Context, string, []api.CitationGroundingCitedEvidence, []string, []string) (guidance.VerdictGroundingEval, error)
-	OnGateEvidencePersisted   func(context.Context, string, string, evidence.Record)
-	OnReviewLoopHeld          ReviewLoopHeldHook
+	Assignments             *Assignments
+	Evidence                *ReviewEvidence
+	Runs                    runstate.RunsRepository
+	Records                 runstate.VerdictsRepository
+	Vars                    *runstate.Variables
+	Resolver                *catalog.Resolver
+	TranscriptStore         TranscriptReader
+	Phases                  *workflowphases.Service
+	Coverage                *Coverage
+	Questions               *Questions
+	EvidenceStore           inspector.EvidenceStore
+	EvidenceProjectDir      func(context.Context, string) (string, error)
+	WorkerTasks             func(context.Context, string) ([]api.WorkerTask, error)
+	VerdictGrounding        func(context.Context, string, []api.CitationGroundingCitedEvidence, []string, []string) (guidance.VerdictGroundingEval, error)
+	OnGateEvidencePersisted func(context.Context, string, string, evidence.Record)
+	OnReviewLoopHeld        ReviewLoopHeldHook
 	// Fragments are the verdict members that a session's catalog declares.
 	Fragments func(ctx context.Context, sessionID string) map[string]any
 	// OnVerdictRefused counts a verdict that the coordinator can repair.

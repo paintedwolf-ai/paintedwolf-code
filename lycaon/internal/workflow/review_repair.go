@@ -20,13 +20,13 @@ import (
 // ReviewRepairs accounts for refused verdicts and pauses a review whose repair
 // cannot converge, retaining the evidence an incomplete report needs.
 type ReviewRepairs struct {
-	Runs            runstate.RunsRepository
-	Vars            *runstate.Variables
-	Resolver        *workflowcatalog.Resolver
-	Coverage        *workflowreview.Coverage
-	Verdicts        *workflowreview.Verdicts
-	Journal         *runstate.Journal
-	Publication     reviewPublication
+	Runs        runstate.RunsRepository
+	Vars        *runstate.Variables
+	Resolver    *workflowcatalog.Resolver
+	Coverage    *workflowreview.Coverage
+	Verdicts    *workflowreview.Verdicts
+	Journal     *runstate.Journal
+	Publication reviewPublication
 }
 
 type reviewPublication interface {

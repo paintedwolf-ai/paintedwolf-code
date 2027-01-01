@@ -243,25 +243,26 @@ var _ inject.CoordinatorTurnFrameSource = (*CoordinatorFrames)(nil)
 // reviewContractError identifies an invalid phase verdict contract.
 type reviewContractError struct{ error }
 
-// attachPhaseVerdictCall gives a review phase's exit the submit_verdict call it
-// accepts, composed from the session's effective catalog.
-func (l *CoordinatorFrames) attachPhaseVerdictCall(ctx context.Context, sessionID string, active *api.WorkflowRun, manifest workflowdef.Manifest, phase workflowdef.PhaseDef, exit *inject.PhaseExitView) error {
-	if exit == nil || l.VerdictCatalog == nil || phase.ReviewLoop == nil {
+// attachPhaseVerdict gives a review phase's exit the verdict that it accepts.
+func (l *CoordinatorFrames) attachPhaseVerdict(ctx context.Context, active *api.WorkflowRun, manifest workflowdef.Manifest, phase workflowdef.PhaseDef, exit *inject.PhaseExitView) error {
+	if exit == nil || phase.ReviewLoop == nil {
 		return nil
 	}
-	catalog := l.VerdictCatalog(ctx, sessionID)
-	if catalog == nil {
-		return nil
+	catalog, err := verdictcall.Shipped()
+	if err != nil {
+		return err
 	}
-	if err := verdictcall.Attach(exit, catalog, *phase.ReviewLoop, manifest.ReportBrief()); err != nil {
+	verdict, err := catalog.Compose(*phase.ReviewLoop, manifest.ReportBrief())
+	if err != nil {
 		return &reviewContractError{err}
 	}
+	verdictcall.Attach(exit, verdict)
 	if phase.ReviewLoop.CarriesCoverage() && l.Coverage != nil {
 		facts, err := l.Coverage.CoverageFacts(ctx, active, manifest)
 		if err != nil {
 			return fmt.Errorf("load coverage contract facts: %w", err)
 		}
-		if err = verdictcall.CheckCoverageIDs(exit.SubmitVerdictArgsSchema, *phase.ReviewLoop, facts); err != nil {
+		if err = verdictcall.CheckCoverageIDs(verdict, *phase.ReviewLoop, facts); err != nil {
 			return &reviewContractError{err}
 		}
 	}
