@@ -227,9 +227,6 @@ type Contract struct {
 	Lifecycle             Lifecycle
 	AskAllowed            bool
 	Capabilities          Capability
-	// LandsWorkerFiles marks tools that land changes reviewed where a worker made
-	// them. CapabilityFileChange covers tools whose own changes are reviewed.
-	LandsWorkerFiles bool
 	// FileChangeWhenArg names the destination argument whose presence makes a
 	// call change files. Empty on tools that never or always do.
 	FileChangeWhenArg string
@@ -298,7 +295,7 @@ func (c Contract) Supports(capability Capability) bool {
 
 // ChangesFiles reports a tool whose changes are asked when they are prepared.
 func (c Contract) ChangesFiles() bool {
-	return c.LandsWorkerFiles || c.Supports(CapabilityFileChange)
+	return c.Supports(CapabilityFileChange)
 }
 
 // WritesFiles reports whether calling name with args changes files.
@@ -410,9 +407,6 @@ func (c Contract) Digest() string {
 		strconv.Itoa(int(c.Order)), strconv.Itoa(int(c.Lifecycle)),
 		string(c.Evidence()), string(c.Recovery()),
 		strconv.FormatUint(uint64(c.Capabilities), 10),
-	}
-	if c.LandsWorkerFiles {
-		fields = append(fields, "lands_worker_files:true")
 	}
 	if c.FileChangeWhenArg != "" {
 		fields = append(fields, "file_change_when_arg:"+c.FileChangeWhenArg)

@@ -270,9 +270,6 @@ func renderContractRow(b *bytes.Buffer, row nativemanifest.ToolContractRow) erro
 	b.WriteString(lifecycle)
 	b.WriteString(", Capabilities: ")
 	b.WriteString(caps)
-	if row.LandsWorkerFiles {
-		b.WriteString(", LandsWorkerFiles: true")
-	}
 	if row.FileChangeWhenArg != "" {
 		b.WriteString(", FileChangeWhenArg: ")
 		b.WriteString(strconv.Quote(row.FileChangeWhenArg))

@@ -41,8 +41,6 @@ const (
 type FileChangeDeclarations struct {
 	// WhenArg names the argument whose presence makes a call change files.
 	WhenArg map[string]string `yaml:"when_arg"`
-	// LandsWorkerFiles names tools that land changes reviewed where a worker made them.
-	LandsWorkerFiles []string `yaml:"lands_worker_files"`
 }
 
 // Config holds native tools, the operations command reaches, and their contracts.

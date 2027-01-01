@@ -36,14 +36,17 @@ func ComposeRowApprovals(toolCallID string, reviews []*PreparedApproval) (Propos
 		return ProposedAction{}, nil, nil, fmt.Errorf("row review has no plans")
 	}
 	var titles, actions []string
-	var changes []api.ApprovalFileChange
+	var content ActionMutations
 	rows, requests := make([]*RowOperation, len(reviews)), make([]any, len(reviews))
 	for i, review := range reviews {
 		if review.Request.ProposedAction == nil || review.Request.ProposedAction.Invocation.Row == nil {
 			return ProposedAction{}, nil, nil, fmt.Errorf("row review is not about a row")
 		}
 		rows[i], requests[i] = review.Request.ProposedAction.Invocation.Row, review.Request.ProposedAction.Invocation.Args
-		changes = append(changes, review.Request.ProposedAction.Mutations.FileChanges...)
+		part := review.Request.ProposedAction.Mutations
+		content.FileChanges = append(content.FileChanges, part.FileChanges...)
+		content.ContentReview = content.ContentReview || part.ContentReview
+		content.WorkflowReview = firstNonEmpty(content.WorkflowReview, part.WorkflowReview)
 		if plan := review.Request.ApprovalPlan; plan != nil {
 			titles, actions = append(titles, plan.Subject.Title), append(actions, plan.Presentation.Action)
 		}
@@ -54,7 +57,7 @@ func ComposeRowApprovals(toolCallID string, reviews []*PreparedApproval) (Propos
 			Tool: first.Invocation.Tool, ToolCallID: toolCallID, ActionID: first.Invocation.ActionID,
 			Row: joinRows(rows), Args: map[string]any{"requests": requests},
 		},
-		Mutations: ActionMutations{FileChanges: changes},
+		Mutations: content,
 		Scope:     first.Scope, Resources: first.Resources,
 	}
 	plan, decision, err := composeApprovals(action, reviews, strings.Join(uniqueCopy(titles), ", "), strings.Join(uniqueCopy(actions), ", "))

@@ -76,6 +76,10 @@ type ContentChange struct {
 	Before []byte
 	// Exists tells an empty file from an absent one.
 	Exists bool
+	// Size and SHA256 describe a file that is too large for Before. They are
+	// empty where Before is the whole content.
+	Size   int64
+	SHA256 string
 	After  []byte
 }
 
