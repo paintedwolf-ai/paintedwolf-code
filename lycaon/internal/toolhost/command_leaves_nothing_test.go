@@ -100,7 +100,11 @@ func failingPrograms(t *testing.T, spec toolcontract.CommandSpecification) []str
 			case form.Arity > 0 && form.Writes:
 				option += " ./absent/out"
 			case form.Arity > 0 && len(form.SampleValues) > 0:
-				option += " " + form.SampleValues[0]
+				value := form.SampleValues[0]
+				if strings.Contains(value, " ") {
+					value = "'" + value + "'"
+				}
+				option += " " + value
 			}
 			programs = append(programs, strings.Replace(moved, spec.Name, spec.Name+option, 1)+paths)
 		}

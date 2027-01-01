@@ -857,8 +857,8 @@ func TestExtractAuxiliaryDirsCountAsEffectWhenFirstEntryFails(t *testing.T) {
 		if !errors.As(err, &rej) {
 			t.Fatalf("expected ToolReject, got %v", err)
 		}
-		if rej.BeforeEffect {
-			t.Fatal("BeforeEffect = true after creating brand-new dest dir, want false")
+		if !rej.BeforeEffect {
+			t.Fatal("BeforeEffect = false, but no entry was begun")
 		}
 		if entries, _ := rej.Data["extracted_entries"].(int); entries != 0 {
 			t.Fatalf("extracted_entries = %d, want 0", entries)
@@ -866,8 +866,8 @@ func TestExtractAuxiliaryDirsCountAsEffectWhenFirstEntryFails(t *testing.T) {
 		if paths, _ := rej.Data["extracted_paths"].([]string); len(paths) != 0 {
 			t.Fatalf("extracted_paths = %v, want empty", paths)
 		}
-		if info, statErr := os.Stat(filepath.Join(tmpDir, "brand-new")); statErr != nil || !info.IsDir() {
-			t.Fatalf("expected brand-new dir on disk, stat err=%v", statErr)
+		if _, statErr := os.Lstat(filepath.Join(tmpDir, "brand-new")); !os.IsNotExist(statErr) {
+			t.Fatalf("the destination was made for no entry, lstat err=%v", statErr)
 		}
 	})
 
