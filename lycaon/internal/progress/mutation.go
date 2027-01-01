@@ -193,6 +193,26 @@ func PrepareMutation(args map[string]any) (Mutation, error) {
 	return m, nil
 }
 
+// Objective returns the check that the call declares, if any.
+func (m Mutation) Objective() *ObjectiveSpec {
+	for _, r := range m.Replace {
+		if r.Objective != nil {
+			return r.Objective
+		}
+	}
+	for _, r := range m.Add {
+		if r.Objective != nil {
+			return r.Objective
+		}
+	}
+	for _, r := range m.Update {
+		if r.Objective != nil {
+			return r.Objective
+		}
+	}
+	return nil
+}
+
 // ValidateMutation checks structural and intra-call conflict invariants on m.
 func ValidateMutation(m Mutation) error {
 	if m.IsEmpty() {

@@ -256,6 +256,17 @@ func (q *Queries) DeleteUnreferencedSourceSnapshotsForRootsKey(ctx context.Conte
 	return result.RowsAffected()
 }
 
+const getNewestSourceSnapshotID = `-- name: GetNewestSourceSnapshotID :one
+SELECT id FROM source_snapshots WHERE roots_key = ? ORDER BY created_ts DESC LIMIT 1
+`
+
+func (q *Queries) GetNewestSourceSnapshotID(ctx context.Context, rootsKey string) (string, error) {
+	row := q.db.QueryRowContext(ctx, getNewestSourceSnapshotID, rootsKey)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
 const getSourceManifest = `-- name: GetSourceManifest :one
 SELECT id, entry_count, total_bytes FROM source_manifests WHERE id = ?
 `
@@ -325,6 +336,22 @@ func (q *Queries) GetSourceSnapshot(ctx context.Context, id string) (SourceSnaps
 		&i.CaptureQuality,
 		&i.CreatedTs,
 	)
+	return i, err
+}
+
+const getSourceSnapshotHead = `-- name: GetSourceSnapshotHead :one
+SELECT snapshot_id, published_ts FROM source_snapshot_heads WHERE roots_key = ?
+`
+
+type GetSourceSnapshotHeadRow struct {
+	SnapshotID  string `json:"snapshot_id"`
+	PublishedTs string `json:"published_ts"`
+}
+
+func (q *Queries) GetSourceSnapshotHead(ctx context.Context, rootsKey string) (GetSourceSnapshotHeadRow, error) {
+	row := q.db.QueryRowContext(ctx, getSourceSnapshotHead, rootsKey)
+	var i GetSourceSnapshotHeadRow
+	err := row.Scan(&i.SnapshotID, &i.PublishedTs)
 	return i, err
 }
 

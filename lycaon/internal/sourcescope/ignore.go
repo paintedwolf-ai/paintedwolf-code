@@ -22,6 +22,15 @@ const (
 
 var repoLocalExclude = filepath.Join(".git", "info", "exclude")
 
+// IgnoreFilesOf names the files, relative to a folder, whose rules a scope reads
+// there. The folder is relative to the scope's root.
+func IgnoreFilesOf(relDir string) []string {
+	if relDir == "." || relDir == "" {
+		return []string{repoLocalExclude, gitIgnoreName, plainIgnore}
+	}
+	return []string{gitIgnoreName, plainIgnore}
+}
+
 // Parsed rules are shared by content and root-relative directory.
 const ignoreFileCacheLimit = 8192
 
@@ -147,11 +156,9 @@ func directoryPatterns(rootAbs, relDir string) []gitignore.Pattern {
 		domain = strings.Split(relDir, "/")
 	}
 	var out []gitignore.Pattern
-	if relDir == "." || relDir == "" {
-		out = append(out, ignorePatternsFromRoot(root, repoLocalExclude, nil)...)
+	for _, name := range IgnoreFilesOf(relDir) {
+		out = append(out, ignorePatternsFromRoot(root, filepath.Join(baseRel, name), domain)...)
 	}
-	out = append(out, ignorePatternsFromRoot(root, filepath.Join(baseRel, gitIgnoreName), domain)...)
-	out = append(out, ignorePatternsFromRoot(root, filepath.Join(baseRel, plainIgnore), domain)...)
 	return out
 }
 

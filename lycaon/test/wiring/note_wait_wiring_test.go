@@ -170,7 +170,7 @@ func runMixedReportReload(t *testing.T, drain bool) {
 	t.Run("integrated_run", func(t *testing.T) {
 		var h *Harness
 		script := &scriptedTurnLLM{steps: []scriptedTurnStep{
-			probeSourceStep("comb-probe"),
+			startPlanStep("comb-probe"),
 			bindObjectiveStep("comb-prog", "Run full gate", "sh full_gate.sh", "full"),
 			{
 				calls: func(modelcall.CompletionRequest) []wire.ToolCall {
