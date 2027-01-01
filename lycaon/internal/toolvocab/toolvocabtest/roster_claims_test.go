@@ -56,3 +56,11 @@ func TestSplitRosterClaimsPartitionsLinesByNamedAgent(t *testing.T) {
 		t.Fatalf("Rows = %+v, want %+v", got.Rows, wantRows)
 	}
 }
+
+func TestSplitRosterClaimsGivesOneLineToEachAgentItNames(t *testing.T) {
+	got := SplitRosterClaims("- **`scout`**, **`builder`**\n  uses ask", map[string]bool{"scout": true, "builder": true})
+	if len(got.Rows) != 2 || got.Rows[0].AgentID != "scout" || got.Rows[1].AgentID != "builder" ||
+		got.Rows[0].Under != "  uses ask" || got.Rows[1].Under != "  uses ask" {
+		t.Fatalf("rows = %+v", got.Rows)
+	}
+}

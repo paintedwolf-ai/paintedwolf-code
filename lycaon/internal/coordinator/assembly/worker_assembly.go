@@ -24,9 +24,10 @@ type SiblingNoteDeliveryRecorder interface {
 }
 
 // PeerReservationSource returns the paths sibling workers hold in folders that
-// this worker works in.
+// this worker works in, and whether other workers of its chat are still open.
 type PeerReservationSource interface {
 	PeerReservations(ctx context.Context, childSessionID string) ([]inject.ReservedPath, error)
+	OtherWorkers(ctx context.Context, childSessionID string) (inject.OtherWorkers, error)
 }
 
 // FilterChecklistDedup drops L3 checklist lines that duplicate the persona's process steps.

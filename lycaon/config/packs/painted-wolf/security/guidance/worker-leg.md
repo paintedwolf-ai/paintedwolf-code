@@ -39,9 +39,9 @@ The host could not read which paths sibling workers hold, so none are listed her
 {% endfor %}
 {% endif %}{% if partial_collections %}
 **Partial host view:** {% for item in partial_collections %}{% if item.list == "checklist" %}checklist{% elif item.list == "sibling_notes" %}peer findings{% elif item.list == "reserved_paths" %}reserved paths{% elif item.list == "failed_leaves" %}failed leaves{% elif item.list == "completion_criteria" %}completion criteria{% elif item.list == "scan_digest" %}scan digest{% else %}layout entries{% endif %} ({{ item.shown }} shown, {{ item.omitted }} omitted){% if not forloop.Last %}; {% endif %}{% endfor %}. Use the relevant host tool or evidence source for the complete data.
-{% endif %}{% if requires_isolation %}
-## Peer coordination (isolated overlay)
-{% if view_kind != "mounted" %}This is a private snapshot; sibling edits never appear live. {% endif %}{% if profile_has_record_finding %}Publish shared interfaces and corrections with `record_finding`. {% endif %}A path reference does not share its file. Request a decision if a missing dependency prevents progress.
+{% endif %}{% if other_workers %}
+## Other workers
+{% if other_workers == "unread" %}The host could not read whether other workers of this chat are still open.{% else %}Other workers of this chat are still open.{% endif %}{% if requires_isolation %}{% if view_kind == "mounted" %} Their changes are not in your files before they land.{% else %} Their changes do not appear in your files during this round.{% endif %}{% endif %} Their notes arrive at the start of a turn; a path in a note does not share its file.{% if requires_isolation and reserved_paths %} {% if profile_has_record_finding %}Before you edit a path under `## Reserved paths (host)`, say what you intend with `record_finding(summary, ref)`.{% else %}Edit a path under `## Reserved paths (host)` only where your brief requires it.{% endif %}{% endif %} Request a decision if a missing dependency prevents progress.
 {% endif %}
 ## Playbook
 {% if checklist %}{% for item in checklist %}{{ item.index }}. {{ item.text }}

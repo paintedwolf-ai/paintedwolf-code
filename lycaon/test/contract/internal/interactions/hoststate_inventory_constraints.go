@@ -21,7 +21,6 @@ const (
 
 var readerFactConstraints = map[string]map[string]string{
 	RecipientCoordinator: {
-		"agent_tools":                        srcWorkerOnlyFacts,
 		"can_request_command_verify":         srcCommandSticky,
 		"can_request_git_bisect":             srcCommandSticky,
 		"can_request_git_commit":             srcCommandSticky,

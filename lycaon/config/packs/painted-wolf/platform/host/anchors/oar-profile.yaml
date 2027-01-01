@@ -147,6 +147,9 @@ host_facts:
    type: bool
  - name: paintedwolf.mid_turn_citation_attempted
    type: bool
+ - name: paintedwolf.mid_turn_uncited_told
+   type: bool
+   observation: True when this request already told the agent that uncited text stays hidden, and the agent has published no update since.
  - name: paintedwolf.mid_turn_dispatch_observed
    type: bool
    observation: True when the handles a refused wait names include a worker dispatch.

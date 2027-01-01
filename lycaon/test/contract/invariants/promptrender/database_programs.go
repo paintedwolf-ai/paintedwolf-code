@@ -70,7 +70,12 @@ func checkDatabasePrograms(ctx context.Context, reach toolreach.Request, rendere
 	return nil
 }
 
-func checkPythonFolder(rendered, key string) error {
+func checkPythonFolder(rendered, key string, scratch bool) error {
+	const scratchForm = "`os.environ[\"scratch\"]`"
+	if got, want := strings.Count(rendered, scratchForm), scratch && key != ""; got > 1 || (got == 1) != want {
+		return fmt.Errorf("scratch lookup shown %d times, want shown %t", got, want)
+	}
+	rendered = strings.Replace(rendered, scratchForm, "", 1)
 	n := 0
 	for i, segment := range strings.Split(rendered, "`") {
 		if i%2 == 0 || !strings.HasPrefix(segment, "os.environ[") {
