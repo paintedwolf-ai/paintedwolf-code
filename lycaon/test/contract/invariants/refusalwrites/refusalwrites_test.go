@@ -1,4 +1,4 @@
-package invariants_test
+package refusalwrites_test
 
 import (
 	"testing"

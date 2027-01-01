@@ -1,4 +1,4 @@
-package invariants_test
+package vendorpin_test
 
 import (
 	"strings"

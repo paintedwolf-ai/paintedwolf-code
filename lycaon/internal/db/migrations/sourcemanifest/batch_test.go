@@ -1,4 +1,4 @@
-package migrations
+package sourcemanifest
 
 import (
 	"context"
@@ -125,6 +125,10 @@ func manifestBatchEntries(count int) []layoutEntry {
 		entries[index] = layoutEntry{path: fmt.Sprintf("dir/file-%05d-'λ'.go", index), sha256: fmt.Sprintf("%064x", index+1), identity: "hashed", size: int64(index + 1), mode: 420, modifiedNS: int64(9000000000 + index)}
 	}
 	return entries
+}
+
+func writeLayoutChunk(ctx context.Context, tx *sql.Tx, insert *sql.Stmt, entries []layoutEntry) (layoutChunk, error) {
+	return insertLayoutChunk(ctx, tx, insert, buildLayoutChunk(entries), entries)
 }
 
 func TestManifestMigrationBatchBoundariesPreserveRowsAndBoundCalls(t *testing.T) {

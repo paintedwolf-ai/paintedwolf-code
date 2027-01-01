@@ -99,7 +99,7 @@ func DatabaseClaims(reader Reader, rows []map[string]any) []map[string]any {
 func projectRoots(reader Reader, rows []map[string]any, standing bool) []map[string]any {
 	save, _ := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
 	visible := reader.view.queriesDatabases()
-	writable := visible && reader.Effects().Allows(save) && reader.view.Facts["session_mode"] != "ask"
+	writable := visible && reader.Effects().Allows(save) && !reader.AskMode()
 	out := make([]map[string]any, len(rows))
 	python := reader.Valid() && reader.view.PythonRuntime && slices.Contains(reader.view.Offered, "python") &&
 		toolschema.SchemaAcceptsField(reader.ProjectedSchema("python"), "code")

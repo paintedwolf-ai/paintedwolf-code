@@ -1,32 +1,29 @@
 package workercompletion_test
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestParseWorkerCompletionReportFromJSONFence(t *testing.T) {
-	raw := "```json\n{\"leg_status\":\"complete\",\"files_modified\":[\"src/a.go\"],\"objectives_met\":[\"added handler\"],\"remaining_risk\":[],\"suggested_next_task\":\"verify tests\",\"brief\":\"Done.\"}\n```"
-	report, ok := workercompletion.ParseWorkerCompletionReport(raw)
+// submittedReport reads raw as a worker submits it.
+func submittedReport(t testing.TB, raw string) workercompletion.WorkerCompletionReport {
+	t.Helper()
+	var args map[string]any
+	testutil.FailErr(t, "decode report arguments", json.Unmarshal([]byte(raw), &args))
+	report, ok := workercompletion.ReportFromCompleteLegArgs(args)
 	if !ok {
-		t.Fatal("expected parse ok")
+		t.Fatalf("report was not accepted: %s", raw)
 	}
-	if report.LegStatus != "complete" || report.Brief != "Done." {
-		t.Fatalf("report = %+v", report)
-	}
-	if len(report.FilesModified) != 1 || report.FilesModified[0] != "src/a.go" {
-		t.Fatalf("worker-supplied files_modified must be preserved, got %v", report.FilesModified)
-	}
+	return report
 }
 
-func TestParseWorkerCompletionReportFindingPath(t *testing.T) {
+func TestSubmittedReportKeepsFindingPath(t *testing.T) {
 	raw := `{"leg_status":"complete","findings":[{"path":"internal/foo/bar.go","line":42,"excerpt":"return nil","note":"nil guard"}]}`
-	report, ok := workercompletion.ParseWorkerCompletionReport(raw)
-	if !ok {
-		t.Fatal("expected parse ok")
-	}
+	report := submittedReport(t, raw)
 	if len(report.Findings) != 1 {
 		t.Fatalf("findings = %+v", report.Findings)
 	}
@@ -42,10 +39,7 @@ func TestNormalizeFindingsKeepsClaimAndStripsSeverityUnlessVulnerability(t *test
 		{"path":"b.go","line":2,"excerpt":"0600","note":"documented","claim":"accepted_residual","severity":"high"},
 		{"path":"c.go","line":3,"excerpt":"listen","note":"loopback only","claim":"model"}
 	]}`
-	report, ok := workercompletion.ParseWorkerCompletionReport(raw)
-	if !ok {
-		t.Fatal("expected parse ok")
-	}
+	report := submittedReport(t, raw)
 	if len(report.Findings) != 3 {
 		t.Fatalf("findings = %+v", report.Findings)
 	}
@@ -61,22 +55,16 @@ func TestNormalizeFindingsKeepsClaimAndStripsSeverityUnlessVulnerability(t *test
 	}
 }
 
-func TestParseWorkerCompletionReportOptionalEvidenceHint(t *testing.T) {
+func TestSubmittedReportKeepsEvidenceHint(t *testing.T) {
 	raw := `{"leg_status":"complete","findings":[{"path":"f.go","evidence":"read#1","line":1,"excerpt":"alpha"}]}`
-	report, ok := workercompletion.ParseWorkerCompletionReport(raw)
-	if !ok {
-		t.Fatal("expected parse ok")
-	}
+	report := submittedReport(t, raw)
 	if len(report.Findings) != 1 || report.Findings[0].Path != "f.go" || report.Findings[0].Evidence != "read#1" {
 		t.Fatalf("findings = %+v", report.Findings)
 	}
 }
 
 func TestNormalizeFindingsDedupesByPath(t *testing.T) {
-	report, ok := workercompletion.ParseWorkerCompletionReport(`{"leg_status":"complete","findings":[{"path":"a.go","line":1,"excerpt":"x"},{"path":"a.go","line":1,"excerpt":"x"},{"path":"b.go","note":"note-only"}]}`)
-	if !ok {
-		t.Fatal("expected parse ok")
-	}
+	report := submittedReport(t, `{"leg_status":"complete","findings":[{"path":"a.go","line":1,"excerpt":"x"},{"path":"a.go","line":1,"excerpt":"x"},{"path":"b.go","note":"note-only"}]}`)
 	if len(report.Findings) != 2 {
 		t.Fatalf("findings = %+v want 2 after dedupe", report.Findings)
 	}
@@ -177,29 +165,11 @@ func TestReportFromCompleteLegArgsAcceptsOnlyDeclaredStatuses(t *testing.T) {
 		{},
 		{"brief": "no status"},
 		{"leg_status": "completed", "brief": "alias"},
+		{"leg_status": "in_progress", "brief": "alias"},
 	} {
 		if _, ok := workercompletion.ReportFromCompleteLegArgs(args); ok {
 			t.Fatalf("args %v must not decode", args)
 		}
-	}
-}
-
-func TestParseWorkerCompletionReportRejectsAliasStatus(t *testing.T) {
-	for _, status := range []string{"completed", "in_progress", "in progress", "done"} {
-		if _, ok := workercompletion.ParseWorkerCompletionReport(`{"leg_status":"` + status + `","brief":"done"}`); ok {
-			t.Fatalf("alias %q must not parse", status)
-		}
-	}
-}
-
-func TestParseWorkerCompletionReportRejectsHybrid(t *testing.T) {
-	t.Parallel()
-	raw := `{"leg_status":"complete","brief":"done"}`
-	if _, ok := workercompletion.ParseWorkerCompletionReport(raw); !ok {
-		t.Fatal("expected bare json envelope")
-	}
-	if _, ok := workercompletion.ParseWorkerCompletionReport("Summary\n" + raw); ok {
-		t.Fatal("hybrid prose must not parse")
 	}
 }
 

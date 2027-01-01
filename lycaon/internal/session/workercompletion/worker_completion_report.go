@@ -7,7 +7,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/jsonfence"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -134,11 +133,6 @@ func DecodeCompleteLegArgs(args map[string]any) (WorkerCompletionReport, error) 
 	return report, nil
 }
 
-// ParseWorkerCompletionReport extracts envelope-only completion JSON from assistant content.
-func ParseWorkerCompletionReport(content string) (WorkerCompletionReport, bool) {
-	return jsonfence.ParseStrict(content, decodeWorkerCompletionReport)
-}
-
 func decodeWorkerCompletionReport(candidate string) (WorkerCompletionReport, bool) {
 	var report WorkerCompletionReport
 	if err := json.Unmarshal([]byte(candidate), &report); err != nil {
@@ -181,7 +175,7 @@ func (r *WorkerCompletionReport) Normalize() {
 func (r *WorkerCompletionReport) normalizeListsAndLeg() {
 	r.LegStatus = NormalizeReportLegStatus(r.LegStatus)
 	r.DeclaredLegStatus = NormalizeReportLegStatus(r.DeclaredLegStatus)
-	r.FilesModified = normalizeReportPathList(r.FilesModified, 0)
+	r.FilesModified = normalizeReportPathList(r.FilesModified)
 	r.ObjectivesMet = normalizeReportStringList(r.ObjectivesMet)
 	r.RemainingRisk = normalizeReportStringList(r.RemainingRisk)
 	if r.FindingDispositions == nil {
@@ -303,7 +297,7 @@ func NormalizeReportLegStatus(status string) string {
 	return ""
 }
 
-func normalizeReportPathList(in []string, max int) []string {
+func normalizeReportPathList(in []string) []string {
 	if len(in) == 0 {
 		return nil
 	}

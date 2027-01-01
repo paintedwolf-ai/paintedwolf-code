@@ -1,6 +1,6 @@
 //go:build stress && !unix
 
-package db_test
+package editordoc_test
 
 import "io/fs"
 

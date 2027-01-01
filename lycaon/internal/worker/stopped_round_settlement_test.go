@@ -53,7 +53,7 @@ const stopReason = "no longer needed"
 // requestStop records a new stop by the coordinator.
 func (f *settlementFixture) requestStop(t *testing.T) {
 	t.Helper()
-	_, err := f.records.RequestStop(t.Context(), f.coord, workerrecords.Op{ID: uuid.NewString()}, f.worker.WorkerID, stopReason)
+	_, err := f.records.RequestStop(t.Context(), f.coord, workerrecords.Op{ID: uuid.NewString()}, f.worker.WorkerID, stopReason, false)
 	testutil.FailErr(t, "request stop", err)
 }
 
@@ -686,7 +686,7 @@ func TestARequestedStopHoldsUntilItsRoundSettles(t *testing.T) {
 	op := workerrecords.Op{ID: "stop-1"}
 	stop := func() {
 		t.Helper()
-		_, err := f.records.RequestStop(t.Context(), f.coord, op, f.worker.WorkerID, stopReason)
+		_, err := f.records.RequestStop(t.Context(), f.coord, op, f.worker.WorkerID, stopReason, false)
 		testutil.FailErr(t, "request stop", err)
 	}
 	stop()
@@ -711,7 +711,7 @@ func TestPostStopInstructionIsNotShownOrMarkedReadByOldRound(t *testing.T) {
 	f.startReadRound(t)
 
 	before := f.instruct(t, "before-stop", "still for round 1")
-	_, err := f.records.RequestStop(t.Context(), f.coord, workerrecords.Op{ID: "stop-border"}, f.worker.WorkerID, stopReason)
+	_, err := f.records.RequestStop(t.Context(), f.coord, workerrecords.Op{ID: "stop-border"}, f.worker.WorkerID, stopReason, false)
 	testutil.FailErr(t, "request stop", err)
 	after := f.instruct(t, "after-stop", "for round 2 only")
 

@@ -868,7 +868,6 @@ var (
 	KeySecretExternalCommandAdmitted            = NewFactKey[bool]("paintedwolf.secret_external_command_admitted", oarcore.TypeBool)
 	KeySecretFormsLoadableWithoutSchema         = NewFactKey[bool]("paintedwolf.secret_forms_loadable_without_schema", oarcore.TypeBool)
 	KeySecretLine                               = NewFactKey[int64]("paintedwolf.secret_line", oarcore.TypeInt)
-	KeySecretLineEdit                           = NewFactKey[bool]("paintedwolf.secret_line_edit", oarcore.TypeBool)
 	KeySecretLineText                           = NewFactKey[string]("paintedwolf.secret_line_text", oarcore.TypeString)
 	KeySecretMatches                            = NewProfileFactKey[[]map[string]any]("secret_matches", oarcore.TypeListMap, "content-safety")
 	KeySecretOtherReferencesResolve             = NewFactKey[bool]("paintedwolf.secret_other_references_resolve", oarcore.TypeBool)
