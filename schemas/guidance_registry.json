@@ -1752,10 +1752,10 @@
       "summary": "[HOST: MESSAGE WITHHELD FROM USER] The update embedded {{ paintedwolf.offender_count }} image(s) from a source this chat never observed: {{ paintedwolf.offenders_sample }}{% if paintedwolf.offenders_omitted %} +{{ paintedwolf.offenders_omitted }} more{% endif %}"
     },
     "MID_TURN_NOTE_INVALID_SYNTAX": {
-      "branch_instruction": "Branch on Code MID_TURN_NOTE_INVALID_SYNTAX; continue from the tool results above and correct the node without re-running completed tool calls",
+      "branch_instruction": "{% if paintedwolf.mid_turn_repair_moot %}Branch on Code MID_TURN_NOTE_INVALID_SYNTAX; write the answer anew instead of correcting the dropped one{% else %}Branch on Code MID_TURN_NOTE_INVALID_SYNTAX; continue from the tool results above and correct the node without re-running completed tool calls{% endif %}",
       "category": "recoverable",
       "emit": "guard:mid_turn_note",
-      "summary": "[HOST: MESSAGE WITHHELD FROM USER] {{ paintedwolf.offender_count }} citation or directive node(s) could not be read: {{ paintedwolf.offenders_sample }}{% if paintedwolf.offenders_omitted %} +{{ paintedwolf.offenders_omitted }} more{% endif %}"
+      "summary": "{% if paintedwolf.mid_turn_repair_moot %}[HOST: REPAIR NOT APPLIED] {{ paintedwolf.offender_count }} directive(s) changed nothing: {{ paintedwolf.offenders_sample }}{% if paintedwolf.offenders_omitted %} +{{ paintedwolf.offenders_omitted }} more{% endif %}{% else %}[HOST: MESSAGE WITHHELD FROM USER] {{ paintedwolf.offender_count }} citation or directive node(s) could not be read: {{ paintedwolf.offenders_sample }}{% if paintedwolf.offenders_omitted %} +{{ paintedwolf.offenders_omitted }} more{% endif %}{% endif %}"
     },
     "MID_TURN_NOTE_MARKDOWN_EMBED": {
       "branch_instruction": "Branch on Code MID_TURN_NOTE_MARKDOWN_EMBED; continue from the tool results above and use the artifact directive",
