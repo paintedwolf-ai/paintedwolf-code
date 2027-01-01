@@ -296,7 +296,7 @@ func buildReaderFacts(
 		return nil, nil, nil, err
 	}
 
-	if err := publishRoleReaderScalars(pub, isCoordinator, host.Profiles, profile, surfaceID, offered, requestable, offeredSet, view.Effects, command, schemas, deps); err != nil {
+	if err := publishRoleReaderScalars(pub, isCoordinator, host.Profiles, profile, surfaceID, offered, requestable, offeredSet, view.Effects, view.RecordOperations, command, schemas, deps); err != nil {
 		return nil, nil, nil, err
 	}
 	if err := publishAllReaderFamilies(pub, readerBindings.Vocabulary(), host.WebSearch, offeredSet, rawCanRequest, view.Held, view.ReadableTables, view.RecordOperations, deps); err != nil {
@@ -514,6 +514,7 @@ func publishRoleReaderScalars(
 	offered, requestable []string,
 	offeredSet map[string]bool,
 	effects toolcontract.CommandEffects,
+	writable []string,
 	command commandFlags,
 	schemas *toolschema.Config,
 	deps *factToolRecorder,
@@ -534,7 +535,7 @@ func publishRoleReaderScalars(
 		if err != nil {
 			return err
 		}
-		return publishCoordinatorReaderFacts(coordPub, profiles, surfaceID, offered, requestable, offeredSet, effects, schemas, deps)
+		return publishCoordinatorReaderFacts(coordPub, profiles, surfaceID, offered, requestable, offeredSet, effects, writable, schemas, deps)
 	}
 	workerPub, err := pub.ForSource(readerSourceWorkerFacts)
 	if err != nil {
@@ -573,6 +574,7 @@ func publishCoordinatorReaderFacts(
 	offered, requestable []string,
 	offeredSet map[string]bool,
 	effects toolcontract.CommandEffects,
+	writable []string,
 	schemas *toolschema.Config,
 	deps *factToolRecorder,
 ) error {
@@ -594,7 +596,10 @@ func publishCoordinatorReaderFacts(
 		if err != nil {
 			return err
 		}
-		cv = CoordinatorSurfaceCardVars(card, offered, SurfaceReach{
+		cv = CoordinatorSurfaceCardVars(card, SurfaceReach{
+			Dispatches: slices.ContainsFunc(writable, func(operation string) bool {
+				return toolcontract.IsClass(operation, toolcontract.ClassStartsWorkerRound)
+			}),
 			ChangesFiles: toolcontract.CanChangeFiles(func(name string) bool { return offeredSet[name] }, effects),
 			EveryPath:    toolcontract.SurfaceAdmitsProductWrites(surfaceID) || !sandbox.ScopeSet(scopeData.WriteGlobs),
 		})

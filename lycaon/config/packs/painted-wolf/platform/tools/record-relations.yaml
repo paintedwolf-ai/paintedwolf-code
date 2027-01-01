@@ -460,7 +460,7 @@ relations:
     untrusted: [about, parked_reason, brief, scope, files, shared_context, stop_reason]
     persistable: false
     completeness: retained_body
-    presentation: { tool: worker_history }
+    presentation: { tool: worker_records }
     subject: workers
     fields:
       - { field: worker.workerHistoryResult.worker, column: name }
@@ -598,7 +598,7 @@ relations:
     untrusted: [text]
     persistable: false
     completeness: delivery_only
-    presentation: { tool: worker_history }
+    presentation: { tool: worker_records }
     subject: workers
     fields:
       - { field: worker.workerHistoryMessage.from, column: from_actor }
@@ -736,7 +736,7 @@ relations:
               required_columns: [worker_id]
           forms: [insert, insert_select]
           settles: commit
-          service: github.com/lycaon/lycaon/internal/worker.(*InstructionRows).Apply
+          service: github.com/lycaon/lycaon/internal/worker.(*WorkerRows).Apply
           effect: host_state
           ask: allowed
           stable_key: [instruction_id]

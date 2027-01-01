@@ -68,6 +68,7 @@ type Request struct {
 	databaseCommands    DatabaseCommands
 	redirectPublication bool
 	recordsDatabase     string
+	recordWrites        map[string]bool
 	schemas             map[string]map[string]any
 	known               bool
 }
@@ -119,6 +120,7 @@ func (r Request) WithProgramTable(table *ProgramTable) Request {
 		r.databaseCommands = nil
 		r.redirectPublication = false
 		r.recordsDatabase = ""
+		r.recordWrites = nil
 		return r
 	}
 	r.programs = table.Program
@@ -127,6 +129,7 @@ func (r Request) WithProgramTable(table *ProgramTable) Request {
 	r.databaseCommands = table.databaseCommands
 	r.redirectPublication = table.RedirectPublication()
 	r.recordsDatabase = table.recordsDatabase
+	r.recordWrites = table.recordWrites
 	return r
 }
 
@@ -311,6 +314,11 @@ func (r Request) RecordsDatabase(relation recordrelations.Name) string {
 		return ""
 	}
 	return r.recordsDatabase
+}
+
+// WritesRecord reports whether this request can run the record operation now.
+func (r Request) WritesRecord(operation string) bool {
+	return r.Status(ProgramTool) == Callable && r.recordsDatabase != "" && r.recordWrites[operation]
 }
 
 // ReadsHistory reports whether the reader can get back what its session said and

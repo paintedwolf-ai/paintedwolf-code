@@ -243,6 +243,7 @@ func (e *Metadata) ProgramTable(ctx context.Context, filter platform.ToolFilter)
 		WithRedirectPublication(redirectAllowed).
 		WithRecordsDatabase(filter.RecordsDatabase).
 		WithRecordRelations(records.relation).
+		WithRecordWrites(records.reach.WriteOperations).
 		WithDatabaseCommands(records.command), nil
 }
 

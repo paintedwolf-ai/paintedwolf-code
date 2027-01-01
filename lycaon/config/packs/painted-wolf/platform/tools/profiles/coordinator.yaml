@@ -6,6 +6,8 @@ record_write_operations:
   - workers.insert
   - workers.stop
   - workers.results_ahead
+  - instructions.insert
+  - notes.insert
   - plan.insert
   - plan.update
   - plan_checks.insert
@@ -18,11 +20,7 @@ tools:
   read_review: sticky
   plan_from_blueprint: sticky
   update_progress: sticky
-  task: sticky
-  worker_cancel: sticky
   answer_decision: sticky
-  instruct_worker: sticky
-  worker_history: sticky
   promote_overlay: sticky
   reject_overlay: sticky
   preview_overlay: sticky

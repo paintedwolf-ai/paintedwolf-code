@@ -103,9 +103,6 @@ func projectCoordinatorOffer(plan toolsurface.Plan, surfaceID string, meta tools
 	}
 	outMeta := tools.ProjectProviderToolMeta(meta)
 	switch meta.Name {
-	case toolcontract.ToolTask, toolcontract.ToolInstructWorker:
-		schema, option = modelcall.ToolSpawnScope, taskAllowlist
-		outMeta = guard.ApplySpawnAllowlistSchema(outMeta, taskAllowlist)
 	case toolcontract.ToolCommand:
 		outMeta = projectCoordinatorCommandProgress(outMeta, plan)
 		if strings.TrimSpace(surfaceID) != "" {

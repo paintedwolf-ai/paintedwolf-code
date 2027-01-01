@@ -63,7 +63,7 @@ func TestDerivedWorkerAffordancesNeverPersistAndRespectSurfaceAndAskClamp(t *tes
 		Context: ContextDeps{
 			Policy:      registryTestPolicy{metas: allMetas},
 			LoadedTools: ledger.Active,
-			WorkerAffordances: func(context.Context, *api.Session, []api.Message) WorkerToolAffordances {
+			WorkerAffordances: func(context.Context, *api.Session) WorkerToolAffordances {
 				return derived
 			},
 		},
@@ -243,7 +243,7 @@ func TestOneResponseBatchPropagatesObservedRosterAndEnforcesExactlyOnce(t *testi
 			BuildMessages: func(context.Context, *api.Session, []api.Message, *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 				return []api.Message{{Role: api.MessageRoleUser, Content: "continue remaining 5"}}, nil
 			},
-			WorkerAffordances: func(context.Context, *api.Session, []api.Message) WorkerToolAffordances {
+			WorkerAffordances: func(context.Context, *api.Session) WorkerToolAffordances {
 				return WorkerToolAffordances{
 					Tools: []string{"instruct_worker", "worker_history"},
 					Roster: tools.TurnWorkerRoster{
@@ -359,7 +359,7 @@ func TestFailedAffordanceReadBlocksStandingInstructWorkerInBatch(t *testing.T) {
 			BuildMessages: func(context.Context, *api.Session, []api.Message, *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 				return []api.Message{{Role: api.MessageRoleUser, Content: "continue"}}, nil
 			},
-			WorkerAffordances: func(context.Context, *api.Session, []api.Message) WorkerToolAffordances {
+			WorkerAffordances: func(context.Context, *api.Session) WorkerToolAffordances {
 				return WorkerToolAffordances{Roster: tools.TurnWorkerRoster{Unreadable: true}}
 			},
 		},

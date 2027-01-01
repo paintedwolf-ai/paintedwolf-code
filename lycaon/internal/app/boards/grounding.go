@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/briefingstore"
 	"github.com/lycaon/lycaon/internal/browser"
@@ -101,12 +100,6 @@ func (r *Runtime) wireFindingAndProgressTools() error {
 		}
 	}
 	r.deps.Sessions.Manager.SetJobNames(r.WorkerRecords)
-	if err := native.RegisterMessageCoordinatorTool(r.deps.Execution.Host.Registry, workertools.MessageCoordinatorDeps{
-		Records:    r.WorkerRecords,
-		NeedsReply: r.deps.Sessions.Manager.Coordinator.Workers.MessageNeedsReply,
-	}); err != nil {
-		return fmt.Errorf("message_coordinator tool: %w", err)
-	}
 	if err := native.RegisterRecordFindingTool(r.deps.Execution.Host.Registry, reporttools.RecordFindingGates{
 		Grounding: r.Grounding,
 	}, r.Findings); err != nil {
@@ -306,8 +299,8 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 	r.deps.Sessions.Manager.SetDeliveredWorkerIDs(func(ctx context.Context, sessionID string) ([]string, error) {
 		return roster.Reader.StateResultJobIDs(ctx, coordinator(sessionID), api.WorkerStateDelivered)
 	})
-	r.deps.Sessions.Manager.SetWorkerAffordances(func(ctx context.Context, sessionID string, requestedAt time.Time) (workeroutcomes.AffordanceSnapshot, error) {
-		aff, err := roster.Reader.SessionAffordances(ctx, coordinator(sessionID), requestedAt)
+	r.deps.Sessions.Manager.SetWorkerAffordances(func(ctx context.Context, sessionID string) (workeroutcomes.AffordanceSnapshot, error) {
+		aff, err := roster.Reader.SessionAffordances(ctx, coordinator(sessionID))
 		if err != nil {
 			return workeroutcomes.AffordanceSnapshot{}, err
 		}

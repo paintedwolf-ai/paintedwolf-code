@@ -450,6 +450,9 @@ type InvocationTurn struct {
 	WorkersInFlight   int
 	ResultsPending    int
 	DirectWorkReturns bool
+	// SpendWindDown marks the last round before the spend limit, in which no
+	// worker gets work.
+	SpendWindDown bool
 }
 
 // ExplicitWriteTarget records a validated write destination declared for one

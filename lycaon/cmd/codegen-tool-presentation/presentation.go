@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -244,32 +245,23 @@ type Config struct {
 	WaitConditions    []waitCondition  `yaml:"wait_conditions"`
 	FallbackTitleKeys []string         `yaml:"fallback_title_keys"`
 	RetiredTools      map[string]Entry `yaml:"retired_tools"`
+	RecordCards       map[string]Entry `yaml:"record_cards"`
 	Tools             map[string]Entry `yaml:"tools"`
 }
 
-// ValidateWorkerDispatchTools validates and sorts active task_dispatch members
-// from native-tools.yaml before projecting WORKER_DISPATCH_TOOLS.
-func (c Config) ValidateWorkerDispatchTools(raw []string) ([]string, error) {
-	if len(raw) == 0 {
-		return nil, fmt.Errorf("tool_classes.task_dispatch must not be empty")
-	}
-	seen := make(map[string]struct{}, len(raw))
-	out := make([]string, 0, len(raw))
-	for _, name := range raw {
-		trimmed := strings.TrimSpace(name)
-		if trimmed == "" || trimmed != name {
-			return nil, fmt.Errorf("tool_classes.task_dispatch: invalid tool name %q", name)
+// WorkerDispatchTools are the tools whose stored calls stand for a worker that
+// they started. No live tool starts one.
+func (c Config) WorkerDispatchTools(retired map[string][]string) ([]string, error) {
+	var out []string
+	for _, name := range sortedKeys(retired) {
+		if !slices.Contains(retired[name], "task_dispatch") {
+			continue
 		}
-		if _, dup := seen[name]; dup {
-			return nil, fmt.Errorf("tool_classes.task_dispatch: duplicate tool name %q", name)
+		if _, ok := c.RetiredTools[name]; !ok {
+			return nil, fmt.Errorf("retired_tool_classes: %q needs a retired_tools entry to be shown", name)
 		}
-		if _, ok := c.Tools[name]; !ok {
-			return nil, fmt.Errorf("tool_classes.task_dispatch: unknown live tool %q", name)
-		}
-		seen[name] = struct{}{}
 		out = append(out, name)
 	}
-	slices.Sort(out)
 	return out, nil
 }
 
@@ -398,6 +390,12 @@ func (c Config) Validate(schemas *toolschema.Config, retirements map[string]tool
 		}
 	}
 
+	for _, name := range sortedKeys(c.RecordCards) {
+		if _, tool := schemas.Tools[name]; tool {
+			problems = append(problems, fmt.Sprintf("record_cards: %q is a tool", name))
+		}
+		problems = append(problems, validateBaseEntry("record_cards "+name, c.RecordCards[name])...)
+	}
 	problems = append(problems, c.validateRetirements(retirements)...)
 
 	if len(problems) > 0 {
@@ -406,12 +404,12 @@ func (c Config) Validate(schemas *toolschema.Config, retirements map[string]tool
 	return nil
 }
 
-// allEntries returns live tool entries merged with declared retired_tools entries.
+// allEntries returns live tool entries merged with declared retired_tools and
+// record_cards entries.
 func (c Config) allEntries() map[string]Entry {
 	out := make(map[string]Entry, len(c.Tools)+len(c.RetiredTools))
-	for name, entry := range c.RetiredTools {
-		out[name] = entry
-	}
+	maps.Copy(out, c.RetiredTools)
+	maps.Copy(out, c.RecordCards)
 	for name, entry := range c.Tools {
 		out[name] = entry
 	}

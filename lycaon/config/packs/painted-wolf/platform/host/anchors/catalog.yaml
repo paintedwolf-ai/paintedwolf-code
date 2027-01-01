@@ -760,6 +760,8 @@ anchors:
         message_count: { type: int, required: true }
         has_needs_reply: { type: bool, required: true }
         more: { type: bool, required: true }
+        note_count: { type: int, required: true }
+        read_notes: { type: string, required: true }
 
   - id: inject.worker_charter
     title: Worker charter inject

@@ -24,7 +24,7 @@ func (r TaskIdentityResolver) stackedBase(ctx context.Context, sessionID, handle
 	actor := workerrecords.Actor{SessionID: sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: sessionID}
 	ref, err := r.Result(ctx, actor, handle)
 	if errors.Is(err, workerrecords.ErrResultNotFound) {
-		return nil, &toolrejection.ToolReject{Code: policycode.ResultHandleUnknown, Data: map[string]any{"tool": "task", "overlay_id": handle}}
+		return nil, &toolrejection.ToolReject{Code: policycode.ResultHandleUnknown, Data: map[string]any{"overlay_id": handle}}
 	}
 	if err != nil {
 		return nil, err
@@ -50,7 +50,7 @@ func (id TaskIdentity) JobScope(parentSessionID string) (api.TaskScope, *toolrej
 		return api.TaskScope{}, &toolrejection.ToolReject{
 			Code: policycode.ToolArgsInvalid,
 			Data: map[string]any{
-				"tool": "task", "field": "scope.base_overlay_id",
+				"field":  "scope.base_overlay_id",
 				"reason": "base_overlay_requires_write_scope", "read_worker_with_base": true,
 			},
 		}

@@ -14,14 +14,6 @@ func toolEvidenceEligible(run toolInvocation, tool string, args map[string]any) 
 	if run.hostAnswered || run.reject != nil {
 		return false
 	}
-	// A dispatch record exists only for work the producer says a worker accepted: a
-	// round it starts, or an instruction that reaches the round it is running.
-	if binding := evidence.ActiveBinding(); binding.ToolKindForArgs(tool, args) == evidence.KindTask {
-		if receipt := run.captures.instruction; run.succeeded() && receipt != nil && receipt.Outcome == api.WorkerInstructOutcomeQueued {
-			return true
-		}
-		return run.succeeded() && run.captures.dispatch != nil && strings.TrimSpace(run.captures.dispatch.WorkerID) != ""
-	}
 	if run.succeeded() {
 		return true
 	}

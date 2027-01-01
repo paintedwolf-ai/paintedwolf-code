@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"errors"
-	"maps"
 
 	"github.com/lycaon/lycaon/internal/call"
 	"github.com/lycaon/lycaon/internal/catalogview"
@@ -13,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/progressclosure"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -45,6 +43,7 @@ func (b *serveBuilder) bindRecordWrites(workers *worker.WorkerRows) error {
 		{relation: recordrelations.ResultAcknowledgements, service: &progressclosure.AcknowledgementRows{Closure: closure}, preparer: func(tools.ToolContext) recordcommits.Preparer {
 			return progressclosure.AcknowledgementPreparer{Closure: closure, Database: b.storage.Database}
 		}},
+		{relation: recordrelations.Notes, service: &worker.NoteRows{Records: b.boards.WorkerRecords, NeedsReply: b.sessions.Manager.Coordinator.Workers.MessageNeedsReply}},
 		{relation: recordrelations.SharedFindings, service: &findings.RowService{Store: b.boards.Findings}, preparer: b.findingRowPreparer},
 	}
 	writes := toolexecution.RecordWrites{
@@ -74,24 +73,20 @@ func (b *serveBuilder) bindRecordWrites(workers *worker.WorkerRows) error {
 	return nil
 }
 
-// validateWorkerRowTask uses the session's task schema before policy reads
-// the arguments. The row alone may also set the worker's results bound.
-func validateWorkerRowTask(view *catalogview.View, args map[string]any) error {
+// validateWorkerStart checks a start against the limits of its row before the
+// policy reads it.
+func validateWorkerStart(view *catalogview.View, args map[string]any) error {
 	if view == nil {
 		return errors.New("session tool catalog unavailable")
 	}
 	if view.Unavailable != nil {
 		return view.Unavailable
 	}
-	meta, ok := view.ToolSchemas.ToolMeta(toolcontract.ToolTask)
+	meta, ok := view.ToolSchemas.ToolMeta("workers_insert")
 	if !ok || !tools.SchemaRequiresValidation(meta.ArgsSchema) {
-		return errors.New("session task schema unavailable")
+		return errors.New("schema of a worker start unavailable")
 	}
-	if _, set := args["results_ahead"]; set {
-		args = maps.Clone(args)
-		delete(args, "results_ahead")
-	}
-	if reject := tools.ValidateCallArguments(toolcontract.ToolTask, args, meta.ArgsSchema, tools.ToolContext{}); reject != nil {
+	if reject := tools.ValidateCallArguments(string(recordrelations.Workers), args, meta.ArgsSchema, tools.ToolContext{}); reject != nil {
 		return reject
 	}
 	return nil
