@@ -221,7 +221,7 @@ func (r *ruledReview) walk(ctx context.Context, location fseffect.Location, fold
 		}
 		return r.add(ctx, filepath.Join(folder, rel), target, info)
 	}
-	return walkMutationTree(ctx, root, location.Rel, ".", nil, visit, nil, r.memory)
+	return walkMutationTree(ctx, root, location.Rel, ".", nil, nil, visit, nil, r.memory)
 }
 
 // settle asks about the collected files and opens what was approved.
@@ -275,7 +275,7 @@ func (r *ruledReview) change(from, to string, info os.FileInfo) tools.FileChange
 		change.Preview.PreviewNote = "This changes a directory."
 	case info.Mode().IsRegular():
 		change.Preview.BeforeBytes = info.Size()
-		change.Preview.PreviewNote = PreviewTextOmitted
+		change.Preview.PreviewNote = tools.PreviewSizeOnly
 	}
 	return change
 }

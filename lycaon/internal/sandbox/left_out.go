@@ -16,6 +16,9 @@ type LeftOutFiles interface {
 	Holds(path string) bool
 	// Leave is Holds, and records a held file as left out of the result.
 	Leave(path string) bool
+	// LeaveUnruled is Leave for a walk whose path rules are settled already: only
+	// a sensitive file stays out.
+	LeaveUnruled(path string) bool
 	// CopyLacks reports whether the call left something out of the copy it
 	// made, and records that the copy lacks it.
 	CopyLacks() bool

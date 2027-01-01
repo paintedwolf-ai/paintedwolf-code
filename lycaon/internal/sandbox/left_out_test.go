@@ -15,6 +15,8 @@ type stubLeftOut struct {
 
 func (s *stubLeftOut) NamesOnly() bool     { return s.namesOnly }
 func (s *stubLeftOut) Holds(p string) bool { return s.held[filepath.Clean(p)] }
+func (s *stubLeftOut) LeaveUnruled(p string) bool { return s.Leave(p) }
+
 func (s *stubLeftOut) Leave(p string) bool {
 	if s.held[filepath.Clean(p)] {
 		s.left = append(s.left, filepath.Clean(p))

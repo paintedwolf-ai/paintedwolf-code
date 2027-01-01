@@ -403,6 +403,9 @@ func (tc ToolContext) ConsumeContentApproval(changes []FileChange) bool {
 	return tc.Files.contentReviews.consume(changes)
 }
 
+// PreviewSizeOnly stands for a file that a review shows before its text is read.
+const PreviewSizeOnly = "The change identifies the file and its size, without its text."
+
 // PreviewOmitted stands in for text that a review has no room for.
 const PreviewOmitted = "Text preview omitted to keep this review within its content limit. The change identifies its size and content hash."
 

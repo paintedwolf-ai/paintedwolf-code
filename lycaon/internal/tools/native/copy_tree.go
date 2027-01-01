@@ -194,14 +194,15 @@ func (op *CopyOperation) copyTree(ctx context.Context, tc tools.ToolContext, sou
 }
 
 // leftOutOfCopy judges an entry of source by its place and a link also by the
-// file it points at, which is what the copy reads.
+// file it points at, which is what the copy reads. The tree's own review has
+// settled the files of path rules.
 func leftOutOfCopy(files sandbox.LeftOutFiles, source string) func(string, bool) bool {
 	if files == nil {
 		return nil
 	}
 	return func(rel string, link bool) bool {
 		path := filepath.Join(source, rel)
-		return files.Leave(path) || link && files.Leave(fspath.CanonicalPath(path))
+		return files.LeaveUnruled(path) || link && files.LeaveUnruled(fspath.CanonicalPath(path))
 	}
 }
 

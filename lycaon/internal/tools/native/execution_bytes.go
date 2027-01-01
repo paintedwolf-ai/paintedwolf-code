@@ -67,7 +67,7 @@ func (e ExecutionRevisions) captureBytes(ctx context.Context, tctx tools.ToolCon
 	root, rel := revisionLocation(resolved)
 	revision := toolcontract.ExecutionRevision{Role: toolcontract.SourceRevision, Mode: toolcontract.PublishedDiskRevision, Basis: toolcontract.CapturedRevision, RootID: root, Path: rel, Representation: toolcontract.OriginalEncodedBytes}
 	if err := projectpaths.AdmitAskedRead(tctx, resolved.Abs); err != nil {
-		return nil, revision, nil, err
+		return nil, time.Time{}, revision, nil, err
 	}
 	if err := tools.ObserveCommandFileRead(ctx, resolved.Abs); err != nil {
 		return nil, time.Time{}, revision, nil, err

@@ -76,6 +76,15 @@ func (l *leftOutFiles) Leave(path string) bool {
 	return held
 }
 
+func (l *leftOutFiles) LeaveUnruled(path string) bool {
+	file, held := l.keeps(path)
+	held = held && file.Rule == ""
+	if held {
+		l.leave(path, file)
+	}
+	return held
+}
+
 func (l *leftOutFiles) leave(path string, file hitl.HeldRead) {
 	l.record.Add(filepath.Clean(path), file)
 	l.mu.Lock()
