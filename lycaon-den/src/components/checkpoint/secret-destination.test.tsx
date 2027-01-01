@@ -85,6 +85,19 @@ describe("secret card destination", () => {
     expect(chip.textContent).not.toContain("model");
   });
 
+  it("tells a comparison apart from every destination that receives the value", () => {
+    const view = mount(secretCard("this command", "comparison"));
+    const chip = view.getByTestId("approval-location-destination-kind");
+    expect(chip.getAttribute("data-destination-kind")).toBe("comparison");
+    for (const kind of ["model_provider", "service", "process", "file"] as const) {
+      const other = mount(secretCard("this command", kind));
+      expect(chip.textContent).not.toBe(
+        other.getByTestId("approval-location-destination-kind").textContent,
+      );
+      other.unmount();
+    }
+  });
+
   it("names why an image was not screened and keeps the redacted send disabled", () => {
     const reason = "Image text not screened: text recognition is unavailable on this device";
     const note =

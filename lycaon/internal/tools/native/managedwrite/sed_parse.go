@@ -2,7 +2,6 @@ package managedwrite
 
 import (
 	"regexp"
-	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
@@ -26,7 +25,8 @@ func outsideSinkReject(command, place, field string) error {
 	}
 }
 
-func malformedRefReject(command string) error {
+// MalformedReference refuses a word with a broken secret reference.
+func MalformedReference(command string) error {
 	return &toolrejection.ToolReject{
 		Code:       policycode.SecretReferenceMalformed,
 		Retryable:  true,
@@ -35,179 +35,75 @@ func malformedRefReject(command string) error {
 	}
 }
 
-// ParseSedRequest validates and compiles a secret-bearing native sed
-// invocation into a typed GuardedLineReplace request. It never resolves
-// secrets and never compiles a secret reference as regex source.
-func ParseSedRequest(bound commandprogram.BoundArgv, rawArgv commandprogram.Fields) (*Request, error) {
-	_, malformed := InspectArgvSecrets(rawArgv)
-	if malformed {
-		return nil, malformedRefReject("sed")
-	}
-
-	var (
-		inPlace  bool
-		extended bool
-		script   string
-		hasExpr  bool
-	)
+// ParseSedRotation recognizes sed -i 's/^TEXT$OLD TEXT$/NEW LINE/' FILE: an
+// edit that finds its line by a secret. Every other form with a secret is an
+// ordinary sed.
+func ParseSedRotation(bound commandprogram.BoundArgv) (*Request, bool) {
+	var scripts []string
 	for _, item := range bound.Items {
-		opt := item.Option
-		if opt == nil {
+		if item.Option == nil {
 			continue
 		}
-		switch opt.Key {
+		switch values := item.Option.Values; item.Option.Key {
 		case "-i":
-			if len(opt.Values) > 0 && opt.Values[0].Value != "" {
-				return nil, outsideSinkReject("sed", "non_sink_option", "-i")
+			if len(values) > 0 && values[0].Value != "" {
+				return nil, false
 			}
-			inPlace = true
 		case "-E":
-			extended = true
 		case "-e":
-			if hasExpr || len(opt.Values) != 1 {
-				return nil, outsideSinkReject("sed", "non_sink_option", "-e")
-			}
-			script = opt.Values[0].Value
-			hasExpr = true
+			scripts = append(scripts, values[0].Value)
 		default:
-			// Disallow -I (backup), -n (quiet), -f (script file), -z (NUL records), etc.
-			return nil, outsideSinkReject("sed", "non_sink_option", opt.Key)
+			return nil, false
 		}
 	}
-	if !inPlace {
-		return nil, outsideSinkReject("sed", "builtin_argument", "sed")
-	}
-
 	operands := bound.Operands()
-	// Handle BSD-style `sed -i '' ...` empty backup suffix operand.
+	// BSD sed takes an empty backup suffix as a word of its own.
 	if len(operands) > 0 && operands[0].Value == "" {
 		operands = operands[1:]
 	}
-	if !hasExpr {
-		if len(operands) < 2 {
-			return nil, outsideSinkReject("sed", "builtin_argument", "sed")
-		}
-		// Reject backup suffix before script (e.g. `sed -i .bak 's/...' file`).
-		if len(operands) != 2 {
-			return nil, outsideSinkReject("sed", "non_sink_option", "-i")
-		}
-		script = operands[0].Value
-		operands = operands[1:]
+	if len(scripts) == 0 && len(operands) > 0 {
+		scripts, operands = []string{operands[0].Value}, operands[1:]
 	}
-	if len(operands) != 1 {
-		return nil, outsideSinkReject("sed", "path", "path")
+	if len(scripts) != 1 || len(operands) != 1 {
+		return nil, false
 	}
 	target := operands[0]
-	if target.Value == "" || target.Value == "-" || target.ProcessSubstitution() != nil {
-		return nil, outsideSinkReject("sed", "path", "path")
+	if target.Value == "" || target.Value == "-" || target.ProcessSubstitution() != nil || secretmatch.ContainsReferenceToken(target.Value) {
+		return nil, false
 	}
-	if secretmatch.ContainsReferenceToken(target.Value) || secretmatch.ContainsMalformedReferenceToken(target.Value) {
-		return nil, outsideSinkReject("sed", "path", "path")
-	}
-
-	spec, err := parseSedSinkScript(script, extended)
-	if err != nil {
-		return nil, err
-	}
-	req := &Request{
-		Kind:        KindGuardedLineReplace,
-		Command:     "sed",
-		Target:      target.Value,
-		GuardedLine: spec,
-	}
-	if len(req.Operands()) == 0 {
-		return nil, outsideSinkReject("sed", "builtin_argument", "sed")
-	}
-	return req, nil
+	line, ok := parseRotation(scripts[0])
+	return &Request{Kind: KindGuardedLineReplace, Command: "sed", Target: target.Value, GuardedLine: line}, ok
 }
 
-func parseSedSinkScript(script string, extended bool) (*GuardedLineReplace, error) {
-	if script == "#n" || strings.HasPrefix(script, "#n\n") {
-		return nil, outsideSinkReject("sed", "non_sink_option", "#n")
+func parseRotation(script string) (*GuardedLineReplace, bool) {
+	script = strings.TrimLeft(script, " \t")
+	address := sedSinkAddress.FindString(script)
+	script = script[len(address):]
+	if len(script) < 2 || script[0] != 's' || script[1] == '\\' || script[1] == '\n' {
+		return nil, false
 	}
-	pos := skipSedSpace(script, 0)
-	if pos >= len(script) {
-		return nil, outsideSinkReject("sed", "builtin_argument", "sed")
-	}
-	addr := sedSinkAddress.FindString(script[pos:])
-	pos += len(addr)
-	if pos >= len(script) || script[pos] != 's' {
-		return nil, outsideSinkReject("sed", "builtin_argument", "sed")
-	}
-	pos++
-	if pos >= len(script) {
-		return nil, outsideSinkReject("sed", "builtin_argument", "sed")
-	}
-	delim := script[pos]
-	if delim == 0 || delim == '\n' || delim == '\\' {
-		return nil, outsideSinkReject("sed", "builtin_argument", "sed")
-	}
-	pos++
-
-	rawPattern, nextPos, ok := scanSedDelimited(script, pos, delim)
+	delim := script[1]
+	pattern, next, ok := scanSedDelimited(script, 2, delim)
 	if !ok {
-		return nil, outsideSinkReject("sed", "builtin_argument", "sed")
+		return nil, false
 	}
-	rawReplacement, nextPos, ok := scanSedDelimited(script, nextPos, delim)
-	if !ok {
-		return nil, outsideSinkReject("sed", "builtin_argument", "sed")
+	replacement, next, ok := scanSedDelimited(script, next, delim)
+	// The pattern is a whole line, so g adds nothing.
+	if flags := strings.TrimRight(script[min(next, len(script)):], " \t;\n"); !ok || flags != "" && flags != "g" {
+		return nil, false
 	}
-	flags, nextPos, err := parseSedSinkFlags(script, nextPos)
-	if err != nil {
-		return nil, err
+	if len(pattern) < 2 || pattern[0] != '^' || pattern[len(pattern)-1] != '$' {
+		return nil, false
 	}
-	// Reject any additional commands after the single substitution.
-	nextPos = skipSedTrailing(script, nextPos)
-	if nextPos < len(script) {
-		return nil, outsideSinkReject("sed", "builtin_argument", "sed")
+	pattern = pattern[1 : len(pattern)-1]
+	old := secretmatch.ReferenceTokenIndexes(pattern)
+	if len(old) != 1 {
+		return nil, false
 	}
-
-	spec := &GuardedLineReplace{
-		Extended: extended,
-		Fold:     flags.fold,
-		Global:   flags.global,
-		Ordinal:  flags.ordinal,
-		Address:  addr,
-	}
-
-	if secretmatch.ContainsReferenceToken(rawPattern) {
-		prefix, oldID, suffix, err := parseGuardedSedPattern(rawPattern, delim)
-		if err != nil {
-			return nil, err
-		}
-		if flags.fold || flags.ordinal > 1 {
-			return nil, outsideSinkReject("sed", "non_sink_option", "flags")
-		}
-		spec.GuardedOldID = oldID
-		spec.PublicPrefix = prefix
-		spec.PublicSuffix = suffix
-	} else {
-		if rawPattern == "" {
-			return nil, outsideSinkReject("sed", "builtin_argument", "sed")
-		}
-		spec.Pattern = unescapeSedDelimiter(rawPattern, delim)
-	}
-
-	pieces, err := parseSedSinkReplacement(rawReplacement, delim, spec.GuardedOldID != "")
-	if err != nil {
-		return nil, err
-	}
-	spec.Replacement = pieces
-	return spec, nil
-}
-
-func skipSedSpace(s string, pos int) int {
-	for pos < len(s) && (s[pos] == ' ' || s[pos] == '\t') {
-		pos++
-	}
-	return pos
-}
-
-func skipSedTrailing(s string, pos int) int {
-	for pos < len(s) && (s[pos] == ' ' || s[pos] == '\t' || s[pos] == ';' || s[pos] == '\n') {
-		pos++
-	}
-	return pos
+	prefix, before := literalSegment(pattern[:old[0][0]], delim)
+	suffix, after := literalSegment(pattern[old[0][1]:], delim)
+	line, whole := rotatedLine(replacement, delim)
+	return &GuardedLineReplace{OldID: pattern[old[0][2]:old[0][3]], Prefix: prefix, Suffix: suffix, Address: address, Replacement: line}, before && after && whole
 }
 
 var sedSinkAddress = regexp.MustCompile(`^(?:(?:[1-9][0-9]*|\$)[ \t]*(?:,[ \t]*(?:[1-9][0-9]*|\$)[ \t]*)?!?[ \t]*)?`)
@@ -239,164 +135,45 @@ func scanSedDelimited(s string, pos int, delim byte) (string, int, bool) {
 	return "", pos, false
 }
 
-type sedSinkFlags struct {
-	global  bool
-	fold    bool
-	ordinal int
-}
-
-func parseSedSinkFlags(s string, pos int) (sedSinkFlags, int, error) {
-	var flags sedSinkFlags
-	for pos < len(s) {
-		c := s[pos]
-		switch {
-		case c == ' ' || c == '\t' || c == ';' || c == '\n':
-			return flags, pos, nil
-		case c == 'g' && !flags.global:
-			flags.global = true
-			pos++
-		case (c == 'I' || c == 'i') && !flags.fold:
-			flags.fold = true
-			pos++
-		case c >= '1' && c <= '9' && flags.ordinal == 0:
-			start := pos
-			for pos < len(s) && s[pos] >= '0' && s[pos] <= '9' {
-				pos++
-			}
-			n, err := strconv.Atoi(s[start:pos])
-			if err != nil || n < 1 {
-				return sedSinkFlags{}, pos, outsideSinkReject("sed", "non_sink_option", "flags")
-			}
-			flags.ordinal = n
-		default:
-			// Reject p, w, e, M, m, duplicate flags, or unknown flags.
-			return sedSinkFlags{}, pos, outsideSinkReject("sed", "non_sink_option", string(c))
-		}
-	}
-	return flags, pos, nil
-}
-
-// parseGuardedSedPattern parses ^<publicPrefix><$OLD><publicSuffix>$ as typed
-// literals, never as regex source.
-func parseGuardedSedPattern(raw string, delim byte) (prefix, oldID, suffix string, err error) {
-	if !strings.HasPrefix(raw, "^") || !strings.HasSuffix(raw, "$") || len(raw) < 2 {
-		return "", "", "", outsideSinkReject("sed", "builtin_argument", "pattern")
-	}
-	// Ensure trailing $ is not escaped.
-	backslashes := 0
-	for i := len(raw) - 2; i >= 0 && raw[i] == '\\'; i-- {
-		backslashes++
-	}
-	if backslashes%2 == 1 {
-		return "", "", "", outsideSinkReject("sed", "builtin_argument", "pattern")
-	}
-	body := raw[1 : len(raw)-1]
-	matches := secretmatch.ReferenceTokenIndexes(body)
-	if len(matches) != 1 {
-		return "", "", "", outsideSinkReject("sed", "builtin_argument", "pattern")
-	}
-	m := matches[0]
-	oldID = body[m[2]:m[3]]
-	prefix, err = parsePublicLiteralSegment(body[:m[0]], delim)
-	if err != nil {
-		return "", "", "", err
-	}
-	suffix, err = parsePublicLiteralSegment(body[m[1]:], delim)
-	if err != nil {
-		return "", "", "", err
-	}
-	return prefix, oldID, suffix, nil
-}
-
-func parsePublicLiteralSegment(raw string, delim byte) (string, error) {
+// literalSegment is the text that a part of a pattern matches, if it is only
+// literal text.
+func literalSegment(raw string, delim byte) (string, bool) {
 	var b strings.Builder
 	for i := 0; i < len(raw); i++ {
 		c := raw[i]
 		if c == '\\' {
-			if i+1 >= len(raw) {
-				return "", outsideSinkReject("sed", "builtin_argument", "pattern")
+			if i++; i == len(raw) || raw[i] != delim && strings.IndexByte(`.*+?[](){}|^$\`, raw[i]) < 0 {
+				return "", false
 			}
-			next := raw[i+1]
-			// Allow escaping the delimiter or regex punctuation as literal bytes.
-			if next == delim || strings.ContainsRune(`.*+?[](){}|^$\`, rune(next)) {
-				b.WriteByte(next)
-				i++
-				continue
-			}
-			return "", outsideSinkReject("sed", "builtin_argument", "pattern")
-		}
-		if strings.ContainsRune(`.*+?[](){}|^$`, rune(c)) {
-			return "", outsideSinkReject("sed", "builtin_argument", "pattern")
+			c = raw[i]
+		} else if strings.IndexByte(`.*+?[](){}|^$`, c) >= 0 {
+			return "", false
 		}
 		b.WriteByte(c)
 	}
-	return b.String(), nil
+	return b.String(), true
 }
 
-func unescapeSedDelimiter(raw string, delim byte) string {
+// rotatedLine is the line that a replacement writes, if it takes nothing from
+// the line it replaces, which holds a secret.
+func rotatedLine(raw string, delim byte) (string, bool) {
 	var b strings.Builder
 	for i := 0; i < len(raw); i++ {
-		if raw[i] == '\\' && i+1 < len(raw) && raw[i+1] == delim {
-			b.WriteByte(delim)
+		c := raw[i]
+		if c == '&' {
+			return "", false
+		}
+		if c == '\\' && i+1 < len(raw) {
 			i++
-			continue
-		}
-		b.WriteByte(raw[i])
-	}
-	return b.String()
-}
-
-func parseSedSinkReplacement(raw string, delim byte, guardedRotation bool) ([]ReplacementPiece, error) {
-	var pieces []ReplacementPiece
-	var literal []byte
-	flush := func() {
-		if len(literal) > 0 {
-			pieces = append(pieces, ReplacementPiece{Kind: PieceLiteral, Literal: literal})
-			literal = nil
-		}
-	}
-	for pos := 0; pos < len(raw); {
-		if strings.HasPrefix(raw[pos:], "{{paintedwolf-secret:") {
-			if idx := secretmatch.ReferenceTokenIndexes(raw[pos:]); len(idx) > 0 && idx[0][0] == 0 {
-				flush()
-				id := raw[pos+idx[0][2] : pos+idx[0][3]]
-				pieces = append(pieces, ReplacementPiece{Kind: PieceSecretRef, SecretID: id})
-				pos += idx[0][1]
-				continue
+			switch c = raw[i]; {
+			case c == delim:
+			case c == 't':
+				c = '\t'
+			case c >= '0' && c <= '9', strings.IndexByte("ULulEnr", c) >= 0:
+				return "", false
 			}
 		}
-		c := raw[pos]
-		pos++
-		switch {
-		case c == '&':
-			if guardedRotation {
-				return nil, outsideSinkReject("sed", "builtin_argument", "replacement")
-			}
-			flush()
-			pieces = append(pieces, ReplacementPiece{Kind: PieceGroup, Group: 0})
-		case c == '\\' && pos < len(raw):
-			e := raw[pos]
-			pos++
-			switch {
-			case e == delim || e == '\\' || e == '&':
-				literal = append(literal, e)
-			case e == 't':
-				literal = append(literal, '\t')
-			case e >= '0' && e <= '9':
-				if guardedRotation {
-					return nil, outsideSinkReject("sed", "builtin_argument", "replacement")
-				}
-				flush()
-				pieces = append(pieces, ReplacementPiece{Kind: PieceGroup, Group: int(e - '0')})
-			case e == 'U' || e == 'L' || e == 'u' || e == 'l' || e == 'E' || e == 'n' || e == 'r':
-				return nil, outsideSinkReject("sed", "builtin_argument", "replacement")
-			default:
-				literal = append(literal, e)
-			}
-		default:
-			literal = append(literal, c)
-		}
+		b.WriteByte(c)
 	}
-	flush()
-	return pieces, nil
+	return b.String(), true
 }

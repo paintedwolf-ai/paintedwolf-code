@@ -24,10 +24,9 @@ func TestManagedWriteStatesAFaultWithoutItsSecret(t *testing.T) {
 	secret := `qv"7` + strings.Repeat("Hk2mZ9xT4pL8wR3n", 2) + "B6yC1dF5gJ0sV7uK" + strings.Repeat("aE9iO4tXq8Wz5Nc3", 3)
 	for sink, write := range map[string]func(*testing.T, *secretRun){
 		"sed": func(t *testing.T, run *secretRun) {
-			bound, fields := bindCommand(t, "sed", "sed", "-i", `s|"api_key":"placeholder"|"api_key":"`+run.unusual+`"|`, filepath.Base(run.path))
-			request, err := managedwrite.ParseSedRequest(bound, fields)
-			testutil.FailErr(t, "parse sed", err)
-			_, err = managedwrite.Execute(t.Context(), run.deps, run.tc, request)
+			run.write(t, `"api_key":"`+secret+"\"\n")
+			request := rotation(t, `s|^"api_key":"`+run.unusual+`"$|{"api_key":"`+run.unusual+`"}|`, filepath.Base(run.path))
+			_, err := managedwrite.Execute(t.Context(), run.deps, run.tc, request)
 			testutil.FailErr(t, "run sed", err)
 			if got := string(run.disk(t)); got != `{"api_key":"`+secret+"\"}\n" {
 				t.Fatalf("the file holds %d bytes, want the line with the value", len(got))
@@ -127,9 +126,8 @@ func TestWritesReferenceOnlyForStoredForms(t *testing.T) {
 		argv []string
 		want bool
 	}{
-		{[]string{"sed", "-i", "s/^TOKEN=old$/TOKEN=" + token + "/", "app.env"}, true},
-		{[]string{"sed", "s/^TOKEN=old$/TOKEN=" + token + "/", "app.env"}, false},
-		{[]string{"sed", "-i", "s/^TOKEN=old$/TOKEN=new/", "app.env"}, false},
+		{[]string{"yq", "--arg", "v", token, ".token = $v", "app.yaml"}, false},
+		{[]string{"yq", "-i", ".token = 1", "app.yaml"}, false},
 		{[]string{"yq", "-i", "--arg", "v", token, ".token = $v", "app.yaml"}, true},
 	} {
 		bound, raw := bindCommand(t, tc.argv[0], tc.argv...)

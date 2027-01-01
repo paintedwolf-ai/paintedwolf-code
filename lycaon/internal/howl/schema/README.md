@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 ff1aefeb0a103bb0a6df3b95b05f23f8c4b85824742b997fcd19469c48da77d8
+DDL SHA-256 70946ef98de9a3851ec5ef7e962f18ade62a95866e74d51f141bc946ce63cd52
 
 Generated from [schema.sql](schema.sql). Run `./task codegen:workspace-schema` to regenerate this reference.
 
@@ -704,7 +704,7 @@ CREATE TABLE verification_details(id TEXT NOT NULL PRIMARY KEY, check_id INTEGER
 ## records.decision_requests
 
 ```sql
-CREATE TABLE decision_requests(request_id TEXT NOT NULL PRIMARY KEY, worker_id TEXT, worker TEXT, round INTEGER, question TEXT NOT NULL, options TEXT /* JSON array of two or more texts; NULL asks an open question */, blocker_class TEXT CHECK(blocker_class IN ('decision', 'checkpoint', 'sandbox')) /* who must decide: checkpoint is for the user, sandbox is a boundary of this host; decision when left out */, artifacts TEXT /* JSON array of up to 4 image UUIDs; two or more are choices */, retry_of TEXT, state TEXT CHECK(state IN ('waiting', 'answered', 'withdrawn')), created_at TEXT, answered_at TEXT);
+CREATE TABLE decision_requests(request_id TEXT NOT NULL PRIMARY KEY, worker_id TEXT, worker TEXT, round INTEGER, question TEXT NOT NULL, options TEXT /* JSON array of two or more texts; NULL asks an open question */, blocker_class TEXT CHECK(blocker_class IN ('decision', 'checkpoint', 'sandbox')) /* who must decide: checkpoint is for the user, sandbox is a boundary of this host; decision when left out */, artifact_id TEXT, artifact_ids TEXT /* JSON array of 2 to 4 images to choose between */, retry_of TEXT, state TEXT CHECK(state IN ('waiting', 'answered', 'withdrawn')), created_at TEXT, answered_at TEXT);
 ```
 
 ## records.decision_answers
@@ -716,7 +716,7 @@ CREATE TABLE decision_answers(request_id TEXT NOT NULL PRIMARY KEY, answer TEXT 
 ## records.user_questions
 
 ```sql
-CREATE TABLE user_questions(question_id TEXT NOT NULL PRIMARY KEY, question TEXT NOT NULL, options TEXT /* JSON array of 2 to 6 texts, for a choice; the user can always answer in other words */, response_type TEXT CHECK(response_type IN ('text', 'single_choice', 'multi_choice', 'secret')), purpose TEXT CHECK(purpose IN ('clarify', 'review', 'compare')), artifacts TEXT /* JSON array of up to 4 images: visual UUIDs, evidence handles or paths */, secret TEXT /* JSON object for response_type secret: name, variable, purpose, scope, agent_use_ttl_seconds */, state TEXT CHECK(state IN ('waiting', 'answered', 'withdrawn')), answer TEXT, secret_variable TEXT, created_at TEXT, answered_at TEXT);
+CREATE TABLE user_questions(question_id TEXT NOT NULL PRIMARY KEY, prompt TEXT NOT NULL, options TEXT /* JSON array of 2 to 6 texts, for a choice; the user can always answer in other words */, response_type TEXT CHECK(response_type IN ('text', 'single_choice', 'multi_choice', 'secret')), purpose TEXT CHECK(purpose IN ('clarify', 'review', 'compare')), artifacts TEXT /* JSON array of up to 4 images: visual UUIDs, evidence handles or paths */, secret TEXT /* JSON object for response_type secret: name, variable, purpose, scope, agent_use_ttl_seconds */, state TEXT CHECK(state IN ('waiting', 'answered', 'withdrawn')), answer TEXT, secret_variable TEXT, created_at TEXT, answered_at TEXT);
 ```
 
 ## records.elapsed
