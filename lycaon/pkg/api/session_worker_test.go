@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"slices"
 	"testing"
 )
@@ -49,7 +50,7 @@ func TestWorkerTaskLegStatusUsesHostGrade(t *testing.T) {
 			task.Result.CompletionReport = &WorkerCompletionReport{LegStatus: leg}
 			want := string(status)
 			if status == WorkerStatusComplete {
-				want = string(leg)
+				want = cmp.Or(string(leg), WorkerLegUnreported)
 			}
 			check(task, want, status == WorkerStatusComplete && leg == CompletionLegStatusComplete)
 		}
