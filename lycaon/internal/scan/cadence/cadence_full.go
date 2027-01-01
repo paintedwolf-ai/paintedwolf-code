@@ -442,14 +442,18 @@ func (f fullPassAdmission) oweAgainLocked(ctx context.Context, canonical string,
 	if len(members) == 0 {
 		return nil
 	}
-	series, err := seriesPlanner(f).syncLocked(ctx, canonical)
-	var unread *scancatalog.UnreadSelectionError
-	if err != nil && !errors.As(err, &unread) {
+	series, err := keepStoredWhenUnread(seriesPlanner(f).syncLocked(ctx, canonical))
+	if err != nil {
 		return err
 	}
+	unasked := len(members)
 	members = slices.DeleteFunc(members, func(id string) bool {
 		return !slices.ContainsFunc(series, func(row scanbase.SeriesRow) bool { return row.ScannerID == id })
 	})
+	if len(members) == 0 && unasked == len(pass.Members) {
+		// The pass would settle without one scan.
+		return scanbase.ErrNoScannerAvailable
+	}
 	return f.oweLocked(ctx, series, members, pass.ID, trigger)
 }
 

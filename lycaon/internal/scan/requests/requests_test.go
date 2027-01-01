@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -33,9 +34,14 @@ import (
 type folderScanners struct {
 	scantest.MockRegistry
 	selected map[string][]scanbase.ScannerMeta
+	// override replaces a folder's whole selection.
+	override map[string]scanbase.Selection
 }
 
 func (s *folderScanners) SelectForProject(_ context.Context, dir string, categories ...api.ScanCategory) scanbase.Selection {
+	if selection, ok := s.override[dir]; ok {
+		return selection.ForCategories(categories)
+	}
 	return scanbase.ReadSelection(s.selected[dir]).ForCategories(categories)
 }
 
@@ -265,5 +271,63 @@ func TestAStoredRequestStartsOnceAfterARestart(t *testing.T) {
 				t.Errorf("a second recovery turns %v into %v", first, got)
 			}
 		})
+	}
+}
+
+// The app can also stop after the pass is stored and before its scanners are
+// asked. When none of them can be asked any more, the request ends and says why.
+func TestAPassThatNoScannerCanJoinFailsItsRequest(t *testing.T) {
+	for name, selection := range map[string]scanbase.Selection{
+		"deselected": scanbase.ReadSelection(nil),
+		"unreadable": scanbase.UnreadSelection(nil, errors.New("broken selection")),
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newBench(t)
+			row, err := b.commit(t, b.service(), map[string]any{"categories": list("sast")})
+			testutil.FailErr(t, "request", err)
+			folder := b.tool.Source.Roots[0].Path
+			testutil.FailErr(t, "store the pass", scanbase.NewSQLStore(b.db).FullPasses.InsertFullPass(t.Context(), scanbase.FullPassDraft{
+				ID: row.RowID, CanonicalPath: folder, Scanners: []string{"first"}, Trigger: api.ScanTriggerScanPack, RequestedAt: time.Now(),
+			}))
+			b.scanners.override = map[string]scanbase.Selection{folder: selection}
+			next := b.service()
+			testutil.FailErr(t, "recover", next.Recover(t.Context()))
+			if got := b.row(t, next); *got.State != string(requests.StateFailed) || got.Error == nil {
+				t.Errorf("request reads %+v", got)
+			}
+		})
+	}
+}
+
+// A start that fails in one folder still names the scans that run in another.
+func TestAFailedStartNamesTheScansItStarted(t *testing.T) {
+	b := newBench(t)
+	service := b.service()
+	_, err := b.commit(t, service, map[string]any{"categories": list("sast"), "paths": list("file.go", "@other/file.go")})
+	testutil.FailErr(t, "request", err)
+	delete(b.scanners.selected, b.tool.Source.Roots[1].Path)
+	testutil.FailErr(t, "start", service.Recover(t.Context()))
+	got, started := b.row(t, service), b.column(t, "SELECT id FROM code_scans")
+	if *got.State != string(requests.StateFailed) || len(started) != 1 || *got.ScanIds != list(started[0]) {
+		t.Errorf("with scans %v the request reads %+v", started, got)
+	}
+}
+
+// Nothing is left to wait for, and the reader learns that no result remains.
+func TestScansThatAreGoneLeaveAGap(t *testing.T) {
+	b := newBench(t)
+	service := b.service()
+	_, err := b.commit(t, service, map[string]any{"categories": list("sast"), "paths": list("file.go")})
+	testutil.FailErr(t, "request", err)
+	testutil.FailErr(t, "start", service.Recover(t.Context()))
+	ids := b.column(t, "SELECT id FROM code_scans")
+	_, err = b.db.ExecContext(t.Context(), "DELETE FROM code_scans")
+	testutil.FailErr(t, "delete scans", err)
+	var readers recordrelations.Readers
+	service.BindReader(&readers, "sess")
+	rows, gaps, err := readers.ScanRequests(t.Context(), recordrelations.Request{})
+	testutil.FailErr(t, "read requests", err)
+	if len(rows) != 1 || *rows[0].State != "settled" || len(gaps) != 1 || gaps[0].Reason != recordrelations.ReasonNotRetained || gaps[0].Subject != ids[0] {
+		t.Errorf("rows %+v, gaps %+v", rows, gaps)
 	}
 }
