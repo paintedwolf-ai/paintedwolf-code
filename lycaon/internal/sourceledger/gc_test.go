@@ -194,7 +194,7 @@ func TestInventoryPassCompletesWhenItsRepairIsDeferred(t *testing.T) {
 	releaseCapture := store.Content.AcquireReferenceLease()
 	defer releaseCapture()
 	testutil.FailErr(t, "inventory during another capture", store.Inventory.EnsureInventory(ctx, InventoryRequest{
-		ProjectID: "p1", Roots: []RootSpec{{ID: "r1", Path: root}}, Force: true, Wait: true,
+		ProjectID: "p1", Roots: []RootSpec{{ID: "r1", Path: root}}, Force: true,
 	}))
 	state, err := store.Inventory.InventoryState(ctx, "p1", "", 0)
 	testutil.FailErr(t, "inventory state", err)
