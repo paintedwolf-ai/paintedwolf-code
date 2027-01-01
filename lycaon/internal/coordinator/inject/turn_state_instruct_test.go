@@ -15,13 +15,12 @@ import (
 )
 
 // The turn state names a worker beside a tool exactly when the host would
-// accept that tool for it, whatever other worker is listed. A worker in a
-// round also takes an instruction, but is not listed for one.
+// accept that tool for it, whatever other worker is listed.
 func TestTurnStateNamesEachWorkerForItsAdmittedActions(t *testing.T) {
 	renderer := prompts.NewInjectRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: testConfigRoot(t)}))
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "LoadToolProfiles", err)
-	rows := rowsBetweenRounds()
+	rows := rowsPerWorkerState()
 	for _, mode := range api.AllSessionModeValues() {
 		reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, RootCount: 1, SessionMode: string(mode)}, prompts.TurnProjection{
 			ProfileID: prompts.CoordinatorProfileID, Declared: true,
@@ -39,7 +38,7 @@ func TestTurnStateNamesEachWorkerForItsAdmittedActions(t *testing.T) {
 				testutil.FailErr(t, "RenderTurnStateBlock", err)
 				for tool, admits := range map[string]func(workerroster.Row) bool{
 					"instruct_worker": func(row workerroster.Row) bool {
-						return row.State != api.WorkerStateWorking && row.TakesInstruction && (mode != api.SessionModeAsk || row.ScopeMode == string(api.TaskScopeModeRead))
+						return row.TakesInstruction && (mode != api.SessionModeAsk || row.ScopeMode == string(api.TaskScopeModeRead))
 					},
 					"preview_overlay": func(row workerroster.Row) bool { return slices.Contains(row.ResultOps, workerstate.OpPreview) },
 					"promote_overlay": func(row workerroster.Row) bool { return slices.Contains(row.ResultOps, workerstate.OpPromote) },
@@ -72,9 +71,9 @@ func pairOther(pair []workerroster.Row, row workerroster.Row) string {
 	return pair[0].Name
 }
 
-// rowsBetweenRounds has a worker for each set of operations a result admits and
+// rowsPerWorkerState has a worker for each set of operations a result admits and
 // for each state that decides about an instruction.
-func rowsBetweenRounds() []workerroster.Row {
+func rowsPerWorkerState() []workerroster.Row {
 	settled := &workerstate.Round{Settled: true, Reported: true}
 	var rows []workerroster.Row
 	for _, state := range []struct {
@@ -87,6 +86,9 @@ func rowsBetweenRounds() []workerroster.Row {
 		{"changes", workerstate.Facts{Latest: settled, OpenChanges: true}, workerstate.ResultChangeOpen, false},
 		{"landing", workerstate.Facts{Latest: settled, OpenChanges: true}, workerstate.ResultChangeOpen, true},
 		{"running", workerstate.Facts{Latest: &workerstate.Round{}}, workerstate.ResultChangeOpen, false},
+		{"queued", workerstate.Facts{Latest: &workerstate.Round{Queued: true}}, workerstate.ResultChangeNone, false},
+		{"parked", workerstate.Facts{Latest: &workerstate.Round{Parked: true}}, workerstate.ResultChangeNone, false},
+		{"asking", workerstate.Facts{Latest: &workerstate.Round{DecisionPending: true}}, workerstate.ResultChangeNone, false},
 		{"landed", workerstate.Facts{Latest: settled}, workerstate.ResultChangeLanded, false},
 		{"findings", workerstate.Facts{Latest: settled, UnaccountedComplete: true}, workerstate.ResultChangeNone, false},
 		{"failed", workerstate.Facts{Latest: &workerstate.Round{Settled: true}}, workerstate.ResultChangeNone, false},
