@@ -9,7 +9,6 @@ import (
 	"github.com/lycaon/lycaon/internal/approvaloutcome"
 	"github.com/lycaon/lycaon/internal/approvals"
 	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/decide"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -51,8 +50,6 @@ type RuntimeConfig struct {
 	// SkillLookup ranks loaded skills against skills_read text; nil matches
 	// by word overlap alone.
 	SkillLookup tools.SkillLookup
-	// Rerank blends the decision engine into task-ranked tool results.
-	Rerank decide.Reranker
 	// PrivateGit is the manager worker Git tools run their prepared views through.
 	PrivateGit *privategit.Manager
 	// GitCommitRecords is the folder that names the commits being made; without
