@@ -76,12 +76,14 @@ func continuationDisplayFor(record *messageview.Continuation, level string) cont
 // describeShown states coverage from the items the text will show. A stored
 // item that does not fit leaves its page without a summary for this reader.
 func describeShown(record *messageview.Continuation, shown compactionSummary) compactionSummary {
-	pages := make(map[summaryPageKey]bool)
+	pages := make(map[messageview.ContinuationSummaryPage]bool)
 	shown.SummaryThroughOrd = 0
 	for _, items := range shown.lists() {
 		for _, item := range *items {
-			pages[pageKeyOf(item)] = true
-			shown.SummaryThroughOrd = max(shown.SummaryThroughOrd, item.EndOrd)
+			for _, page := range item.Pages() {
+				pages[page] = true
+				shown.SummaryThroughOrd = max(shown.SummaryThroughOrd, page.EndOrd)
+			}
 		}
 	}
 	from, through := record.UnsummarizedGapOrd, int64(0)
@@ -101,8 +103,10 @@ func describeShown(record *messageview.Continuation, shown compactionSummary) co
 	stored := priorSummary(record)
 	for _, items := range stored.lists() {
 		for _, item := range *items {
-			if !pages[pageKeyOf(item)] {
-				include(item.StartOrd, item.EndOrd)
+			for _, page := range item.Pages() {
+				if !pages[page] {
+					include(page.StartOrd, page.EndOrd)
+				}
 			}
 		}
 	}

@@ -2,30 +2,32 @@ package compaction
 
 import (
 	"context"
+	"slices"
 	"sort"
 
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// WithoutOutdatedPages returns record after the given covered rows changed. The
-// items of every page that read one of them are dropped and that page's rows
-// wait for a new summary; the items of all other pages stay.
+// WithoutOutdatedPages returns record after the given covered rows changed.
+// Every item that rests on a page that read one of them is dropped. The rows of
+// that page, and of a page this leaves without an item, wait for a new summary.
 func (c *SimpleCompactor) WithoutOutdatedPages(ctx context.Context, record *messageview.Continuation, changed []api.Message, readAfter func(context.Context, int64, int64, int) ([]api.Message, int64, error)) (*messageview.Continuation, error) {
 	record = messageview.CloneContinuation(record)
 	known := make(map[string]messageview.ContinuationSource, len(record.Sources))
 	for _, source := range record.Sources {
 		known[source.MessageID] = source
 	}
-	outdated := outdatedPages(record, changed, known)
+	summary := priorSummary(record)
+	outdated := dropOutdatedItems(&summary, changed, known)
 	reread := make(map[string]api.Message)
 	for _, row := range changed {
 		if row.Ord <= record.ThroughOrd {
 			reread[row.ID] = row
 		}
 	}
-	for page, span := range outdated {
-		rows, err := readSpan(ctx, span, readAfter)
+	for page := range outdated {
+		rows, err := readSpan(ctx, page, readAfter)
 		if err != nil {
 			return nil, err
 		}
@@ -35,16 +37,6 @@ func (c *SimpleCompactor) WithoutOutdatedPages(ctx context.Context, record *mess
 			}
 			reread[row.ID] = row
 		}
-	}
-	summary := priorSummary(record)
-	for _, items := range summary.lists() {
-		var kept []messageview.ContinuationSummaryItem
-		for _, item := range *items {
-			if _, stale := outdated[pageKeyOf(item)]; !stale {
-				kept = append(kept, item)
-			}
-		}
-		*items = kept
 	}
 	rows := make([]api.Message, 0, len(reread))
 	for _, row := range reread {
@@ -65,50 +57,66 @@ func (c *SimpleCompactor) WithoutOutdatedPages(ctx context.Context, record *mess
 	return record, nil
 }
 
-func pageKeyOf(item messageview.ContinuationSummaryItem) summaryPageKey {
-	return summaryPageKey{startOrd: item.StartOrd, pageID: item.PageID}
-}
-
-func readByPage(source messageview.ContinuationSource, page summaryPageKey) bool {
+func readByPage(source messageview.ContinuationSource, page messageview.ContinuationSummaryPage) bool {
 	for _, id := range source.SummaryPages {
-		if id == page.pageID {
+		if id == page.PageID {
 			return true
 		}
 	}
 	return len(source.SummaryPages) == 0 && !source.IsPendingReference()
 }
 
-// outdatedPages finds the pages with surviving items that read a changed row.
-func outdatedPages(record *messageview.Continuation, changed []api.Message, known map[string]messageview.ContinuationSource) map[summaryPageKey]summaryOrdRange {
-	summary := priorSummary(record)
-	pages := make(map[summaryPageKey]summaryOrdRange)
+// dropOutdatedItems removes the items that rest on a page that read a changed
+// row, and names the pages to read again.
+func dropOutdatedItems(summary *compactionSummary, changed []api.Message, known map[string]messageview.ContinuationSource) map[messageview.ContinuationSummaryPage]bool {
+	outdated := make(map[messageview.ContinuationSummaryPage]bool)
+	readChanged := func(page messageview.ContinuationSummaryPage) bool {
+		return slices.ContainsFunc(changed, func(row api.Message) bool {
+			if row.Ord < page.StartOrd || row.Ord > page.EndOrd {
+				return false
+			}
+			source, ok := known[row.ID]
+			return !ok || readByPage(source, page)
+		})
+	}
+	stated := make(map[messageview.ContinuationSummaryPage]bool)
+	var dropped []messageview.ContinuationSummaryItem
 	for _, items := range summary.lists() {
+		var kept []messageview.ContinuationSummaryItem
 		for _, item := range *items {
-			key := pageKeyOf(item)
-			for _, row := range changed {
-				if row.Ord < item.StartOrd || row.Ord > item.EndOrd {
-					continue
-				}
-				if source, ok := known[row.ID]; !ok || readByPage(source, key) {
-					pages[key] = summaryOrdRange{startOrd: item.StartOrd, endOrd: item.EndOrd}
-				}
+			pages := item.Pages()
+			if slices.ContainsFunc(pages, readChanged) {
+				dropped = append(dropped, item)
+				continue
+			}
+			kept = append(kept, item)
+			for _, page := range pages {
+				stated[page] = true
+			}
+		}
+		*items = kept
+	}
+	for _, item := range dropped {
+		for _, page := range item.Pages() {
+			if !stated[page] {
+				outdated[page] = true
 			}
 		}
 	}
-	return pages
+	return outdated
 }
 
-func readSpan(ctx context.Context, span summaryOrdRange, readAfter func(context.Context, int64, int64, int) ([]api.Message, int64, error)) ([]api.Message, error) {
+func readSpan(ctx context.Context, page messageview.ContinuationSummaryPage, readAfter func(context.Context, int64, int64, int) ([]api.Message, int64, error)) ([]api.Message, error) {
 	var rows []api.Message
-	for cursor := span.startOrd - 1; ; {
-		page, next, err := readAfter(ctx, cursor, span.endOrd, messageview.MaxCompactionRows)
+	for cursor := page.StartOrd - 1; ; {
+		read, next, err := readAfter(ctx, cursor, page.EndOrd, messageview.MaxCompactionRows)
 		if err != nil {
 			return nil, err
 		}
-		rows = append(rows, page...)
-		if next == 0 || len(page) == 0 {
+		rows = append(rows, read...)
+		if next == 0 || len(read) == 0 {
 			return rows, nil
 		}
-		cursor = page[len(page)-1].Ord
+		cursor = read[len(read)-1].Ord
 	}
 }

@@ -233,6 +233,9 @@ func renderReachBoundGuidance(
 			"level": "summary", "through_ord": 10, "summary_through_ord": 10,
 		}},
 		{"compaction/continuation-record", map[string]any{
+			"level": "summary", "through_ord": 0, "summary_through_ord": 0,
+		}},
+		{"compaction/continuation-record", map[string]any{
 			"level": "summary", "through_ord": 10, "summary_through_ord": 0, "unsummarized_from_ord": 1, "unsummarized_through_ord": 10,
 		}},
 		{"enrich/overlay-rebase-conflict", map[string]any{"overlay_id": "ov-1", "worker": "impl-1", "conflict_paths": []string{"a.go", "b.go"}}},

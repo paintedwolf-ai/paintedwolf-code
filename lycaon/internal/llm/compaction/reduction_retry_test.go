@@ -25,7 +25,7 @@ func TestSummaryFailureDoesNotPoisonTheInsufficientSavingsMemo(t *testing.T) {
 	c.cfg.SessionMinSavingsTokens = 1
 	info := SessionInfo{ID: "session", Attempts: &attemptFixture{}}
 	rows := []ContextMessage{
-		{ID: "source", Role: "assistant", Content: strings.Repeat("previous ", 60)},
+		{ID: "source", Role: "assistant", Content: strings.Repeat("previous ", 30)},
 		{ID: "tail", Role: "assistant", Content: "Continue."},
 	}
 	for attempt := range 3 {
