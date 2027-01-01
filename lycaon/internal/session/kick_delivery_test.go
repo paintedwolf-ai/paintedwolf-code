@@ -608,7 +608,7 @@ func TestEndedCommandsLeaveOutWhatDoesNotFit(t *testing.T) {
 				if len(owed) != commands-named {
 					t.Fatalf("turn %d: %d still owed after %d of %d were named", turn, len(owed), named, commands)
 				}
-				if omitted := fmt.Sprintf("%d more ended", len(owed)); (len(owed) > 0) != strings.Contains(report, omitted) {
+				if omitted := fmt.Sprintf("%d more command", len(owed)); (len(owed) > 0) != strings.Contains(report, omitted) {
 					t.Fatalf("turn %d leaves out %d commands without saying so:\n%s", turn, len(owed), report)
 				}
 			}
