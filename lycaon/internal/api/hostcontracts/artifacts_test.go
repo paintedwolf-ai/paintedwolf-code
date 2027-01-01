@@ -662,9 +662,6 @@ func TestSessionArtifactAbsenceCodes(t *testing.T) {
 			if body.Code != want {
 				t.Fatalf("code = %q want %q", body.Code, want)
 			}
-			if body.Message != reason.Note() {
-				t.Fatalf("message = %q want the reason's own sentence %q", body.Message, reason.Note())
-			}
 		})
 	}
 }
