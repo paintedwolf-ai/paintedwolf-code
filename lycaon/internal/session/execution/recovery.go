@@ -2,6 +2,7 @@ package execution
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -73,55 +74,41 @@ func (m *Recovery) withdrawUnsettledDrafts(ctx context.Context, recovering []sto
 	return nil
 }
 
-// RecoverOrphanedTurnsForSession repairs projections and fences one session after a panic.
+// RecoverOrphanedTurnsForSession repairs projections and fences one session after
+// a panic. A chat left busy takes no prompt and the person cannot free it, so it
+// becomes idle whichever repair fails.
 func (m *Recovery) RecoverOrphanedTurnsForSession(ctx context.Context, sessionID string) error {
 	sessionID = strings.TrimSpace(sessionID)
 	if m == nil || (m.sessionStore == nil) || sessionID == "" {
 		return nil
 	}
-	if err := m.transcript.RepairPendingOutputsForSession(ctx, sessionID); err != nil {
-		return err
-	}
-	recovering, err := m.turnStore.RecoverTurnsForSession(ctx, sessionID)
-	if err != nil {
-		return err
-	}
-	if err := m.withdrawUnsettledDrafts(ctx, recovering); err != nil {
-		return err
-	}
+	repairErr := m.transcript.RepairPendingOutputsForSession(ctx, sessionID)
+	recovering, fenceErr := m.turnStore.RecoverTurnsForSession(ctx, sessionID)
+	errs := []error{repairErr, fenceErr, m.withdrawUnsettledDrafts(ctx, recovering)}
 	if m.finishAnswered != nil {
-		if err := m.finishAnswered(ctx, sessionID); err != nil {
-			return err
-		}
+		errs = append(errs, m.finishAnswered(ctx, sessionID))
 	}
 	sess, err := m.sessionStore.Get(ctx, sessionID)
-	if err != nil {
-		return err
+	if errors.Is(err, store.ErrSessionNotFound) || err == nil && sess.Status != api.SessionStatusBusy {
+		return errors.Join(append(errs, err)...)
 	}
-	if sess.Status != api.SessionStatusBusy {
-		return nil
-	}
-	return m.idleLeftBusy(ctx, sessionID)
+	return errors.Join(append(errs, err, m.idleLeftBusy(ctx, sessionID))...)
 }
 
-// The busy status survives terminal turn fencing, so retry still finds any live draft.
+// idleLeftBusy ends the busy status of a session no turn holds any more, also
+// when its drafts or its last turn cannot be read.
 func (m *Recovery) idleLeftBusy(ctx context.Context, sessionID string) error {
-	if err := m.transcript.WithdrawUnsettledDrafts(ctx, sessionID); err != nil {
-		return err
-	}
+	draftErr := m.transcript.WithdrawUnsettledDrafts(ctx, sessionID)
 	if err := m.sessionStore.SetSessionStatus(ctx, sessionID, api.SessionStatusIdle); err != nil {
-		return err
+		return errors.Join(draftErr, err)
 	}
-	head, err := m.turnStore.LatestTurnHeadState(ctx, sessionID)
-	if err != nil {
-		return err
-	}
+	head, headErr := m.turnStore.LatestTurnHeadState(ctx, sessionID)
 	disposition := api.SessionIdleDispositionInterrupted
-	if head.Status == store.TurnStatusComplete {
+	if headErr == nil && head.Status == store.TurnStatusComplete {
 		disposition = api.SessionIdleDispositionCompleted
 	}
 	m.status.PublishIdle(ctx, sessionID, disposition)
-	return nil
+	return errors.Join(draftErr, headErr)
 }
 
 // RecoverSettledToolResults appends a tool result for each settled invocation
