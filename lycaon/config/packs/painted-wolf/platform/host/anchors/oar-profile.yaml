@@ -942,6 +942,12 @@ host_facts:
  - name: paintedwolf.database_unresolved_calls
    type: int
    diagnostic: true
+ - name: paintedwolf.program_unstarted
+   type: int
+   diagnostic: true
+ - name: paintedwolf.program_unstarted_first
+   type: string
+   diagnostic: true
  - name: paintedwolf.database_limited_files
    type: int
    diagnostic: true
