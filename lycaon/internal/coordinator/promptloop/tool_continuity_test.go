@@ -404,7 +404,7 @@ func TestRestorationBeforeReconciliationAndRevokedPermissionBlockExecution(t *te
 	executed := false
 	reg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register pack_board", reg.RegisterDefinition(tools.Definition{
-		Meta:     tools.ToolMeta{Name: "pack_board"},
+		Meta:     tools.ToolMeta{Name: "pack_board", ArgsSchema: map[string]any{"type": "object"}},
 		Contract: toolcontract.Contract{Owner: "worker"},
 		Handler: func(context.Context, map[string]any, tools.ToolContext) (string, error) {
 			executed = true

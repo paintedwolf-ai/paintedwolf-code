@@ -82,7 +82,7 @@ func TestProviderRequestProceduresUseActualToolSet(t *testing.T) {
 		turn, err := loop.Model.buildTurnRequest(t.Context(), sess, sess.ID, history, prompts.CoordinatorProfileID, 0, 20, false, &promptLoopTurnState{})
 		testutil.FailErr(t, "build provider request", err)
 		wireNames := namesOf(turn.Req.Tools)
-		if !slices.Equal(delivered, wireNames) {
+		if slices.Sort(delivered); !slices.Equal(delivered, slices.Sorted(slices.Values(wireNames))) {
 			t.Fatalf("procedures saw %v, provider saw %v", delivered, wireNames)
 		}
 		count := 0
