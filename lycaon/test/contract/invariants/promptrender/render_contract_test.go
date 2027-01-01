@@ -519,11 +519,7 @@ func (r *renderSuite) skillsNameOnlyOffered(t *testing.T) {
 		label := fmt.Sprintf("skill %s as read by %s", sr.Skill.Name, sr.Reader)
 		rKey := hoststate.RenderCacheKey("skillcheck:"+sr.Skill.Name, s.Catalog.Revision, nil, map[string]any{"body": joined})
 		checkClaimsCached(cache, rKey, sr.Authority.Digest, func(v string) { t.Error(v) }, func() []string {
-			auth := sr.Authority
-			if !auth.Reader.Valid() {
-				auth.Reader = sr.State
-			}
-			return checkClaimsOnce(s, label, joined, auth, "", "", toolvocabtest.SubjectSelfNow(), nil, nil, nil, false)
+			return checkClaimsOnce(s, label, joined, *sr.Authority, "", "", toolvocabtest.SubjectSelfNow(), nil, nil, nil, false)
 		})
 	}
 }
