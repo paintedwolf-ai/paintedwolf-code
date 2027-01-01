@@ -30,7 +30,8 @@ type stubSocketRuntime struct {
 	err   error
 }
 
-func (s stubSocketRuntime) AppliedGrants(string) []confine.SocketGrant { return nil }
+func (s stubSocketRuntime) AppliedGrants(string) []confine.SocketGrant             { return nil }
+func (s stubSocketRuntime) ReplacedSockets(string, []confine.SocketGrant) []string { return nil }
 func (s stubSocketRuntime) AuthorizedGrants(string, hitl.EffectPermitIdentity, string, []confine.SocketGrant) []confine.SocketGrant {
 	return nil
 }
