@@ -178,6 +178,17 @@ func TestAParkedCommandDeliversWhenItEnds(t *testing.T) {
 	if len(results) != 2 || results[1].WorkerReport == nil {
 		t.Errorf("the round made %d calls, the last with report %+v", len(results), results[len(results)-1].WorkerReport)
 	}
+	if t.Failed() {
+		task, _, err := f.h.Workers.Tasks.ReadTask(f.ctx, f.worker("parked").Rounds[0].JobID)
+		testutil.FailErr(t, "read the job", err)
+		messages, err := f.h.Store.Transcript.GetMessages(f.ctx, task.ChildSessionID)
+		testutil.FailErr(t, "read the worker's chat", err)
+		for _, msg := range messages {
+			if msg.Kind == api.MessageKindHostLoopWake {
+				t.Logf("the worker was told: %s", msg.Content)
+			}
+		}
+	}
 }
 
 // A refused row delivers nothing, and the round goes on until one is accepted.
