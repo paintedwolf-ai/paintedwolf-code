@@ -187,6 +187,16 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 			}}
 		}
 	}
+	// The call's other folders are open to it unless a rule of the person names the path.
+	if subject.Kind == confine.WriteSubjectOrdinary && len(userRules) == 0 {
+		own, err := confine.WriteRootsForBoundary(in.ControlPlaneScope.Roots, nil, "")
+		if err != nil {
+			return out, err
+		}
+		if confine.PathWithinRoots(proposed, own) {
+			return command.SandboxWriteRootResult{Authorized: true, ProposedWriteRoot: proposed}, nil
+		}
+	}
 	if in.CreateDirectory {
 		if info, statErr := os.Lstat(proposed); statErr == nil && !info.IsDir() {
 			return out, fmt.Errorf("requested write root is not a directory")

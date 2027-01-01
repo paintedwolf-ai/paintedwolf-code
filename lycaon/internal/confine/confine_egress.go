@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/githelper"
+	"github.com/lycaon/lycaon/internal/personwait"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/scopedstore"
 )
@@ -220,6 +221,8 @@ type egressBrokerT struct {
 	egressOmitted map[string]int           // action lineage → connections that egress does not name
 	attempts      uint64                   // numbers every attempt of every action in one order
 	loopback      map[string]func(uint16) bool
+	// waits hear when an action's dial waits on a person.
+	waits         map[string]personwait.Observer
 	ownedLoopback *ownedLoopbackRegistration
 	// lineages retains an action's identity past its lease so a process it left
 	// running can still be placed against its project.
@@ -240,6 +243,7 @@ var egressBroker = &egressBrokerT{
 	egress:        map[string][]EgressHost{},
 	egressOmitted: map[string]int{},
 	loopback:      map[string]func(uint16) bool{},
+	waits:         map[string]personwait.Observer{},
 	lineages:      map[string]EgressCommand{},
 	lineageSeq:    map[string]uint64{},
 }
@@ -645,7 +649,11 @@ func (b *egressBrokerT) decideAttributedEndpoint(ctx context.Context, cmd Egress
 func (b *egressBrokerT) decideVerdictEndpoint(ctx context.Context, token string, ep egressproxy.Endpoint) (egressproxy.EndpointDecision, *EgressDetectionCitation) {
 	b.mu.Lock()
 	cmd, attributed := b.tokens[token]
+	waits := b.waits[token]
 	b.mu.Unlock()
+	if waits != nil {
+		ctx = personwait.WithObserver(ctx, waits)
+	}
 	allow, decided, reason, rule, det := b.ruleOrPosture(ctx, cmd, ep, EgressOriginConfinedProxy)
 	if decided {
 		return egressproxy.EndpointDecision{Allowed: allow, Reason: reason}, det
