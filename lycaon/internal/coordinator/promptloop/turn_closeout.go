@@ -12,10 +12,10 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/toolreach"
-	workertools "github.com/lycaon/lycaon/internal/tools/native/workercontrol"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -385,7 +385,7 @@ func workerTurnDecided(history []api.Message, assistantMessageID string) bool {
 		}
 		result := msg.ToolResult
 		if strings.TrimSpace(result.AssistantMessageID) == strings.TrimSpace(assistantMessageID) &&
-			(result.TurnEffect != nil || result.Tool == workertools.CompleteLegTool && result.Outcome == api.ToolResultOutcomeCompleted) {
+			result.TurnEffect != nil {
 			return true
 		}
 	}

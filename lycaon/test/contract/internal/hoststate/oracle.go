@@ -63,6 +63,7 @@ func (a TurnAuthority) ActorAuthority() toolvocabtest.ActorAuthority {
 }
 
 type executorCacheKey struct {
+	hasFolder      bool
 	revision       string
 	posture        api.SessionPosture
 	askClamped     bool
@@ -142,8 +143,9 @@ func newAuthorityMemoStore() *authorityMemoStore {
 
 // shared returns the held authority with the same content as auth, or holds
 // auth. Thousands of states freeze to the same turn, and each reader carries
-// its own fact maps. The key covers all that the reader shows and every host
-// fact from which it derives other readers.
+// its own fact maps. The key covers all that the reader shows, every host fact
+// from which it derives other readers, and the tool entries. Their argument
+// schemas are in the digest.
 func (s *authorityMemoStore) shared(auth TurnAuthority, host prompts.HostFacts, posture api.SessionPosture) TurnAuthority {
 	if auth.Digest == "" {
 		return auth
@@ -153,7 +155,11 @@ func (s *authorityMemoStore) shared(auth TurnAuthority, host prompts.HostFacts, 
 		revision = host.Catalog.Revision
 	}
 	host.Catalog, host.Profiles, host.Schemas = nil, nil, nil
-	key := sha256.Sum256(fmt.Appendf(nil, "%s|%s|%s|%s|%+v|%+v", auth.Digest, auth.Reader.Fingerprint(), revision, posture, host, auth.Plan))
+	metas := slices.Clone(auth.Metas)
+	for i := range metas {
+		metas[i].ArgsSchema = nil
+	}
+	key := sha256.Sum256(fmt.Appendf(nil, "%s|%s|%s|%s|%+v|%+v|%#v", auth.Digest, auth.Reader.Fingerprint(), revision, posture, host, auth.Plan, metas))
 	s.frozenMu.Lock()
 	defer s.frozenMu.Unlock()
 	if held, ok := s.distinct[key]; ok {
@@ -298,21 +304,23 @@ func executorBundleForOverlay(
 	if err != nil {
 		return executorBundle{}, nil, err
 	}
-	return executorBundleForOverlayWithStore(store, overlay, posture, clampReadOnly, webSearch, externalHidden, mcpState)
+	return executorBundleForOverlayWithStore(store, overlay, posture, true, clampReadOnly, webSearch, externalHidden, mcpState)
 }
 
 func executorBundleForOverlayWithStore(
 	store *authorityMemoStore,
 	overlay PackOverlay,
 	posture api.SessionPosture,
-	clampReadOnly, webSearch, externalHidden bool,
+	hasFolder, clampReadOnly, webSearch, externalHidden bool,
 	mcpState MCPState,
 ) (executorBundle, []sandbox.ToolProfile, error) {
 	narrowed, err := NarrowProfilesForPosture(overlay.Profiles, posture, clampReadOnly)
 	if err != nil {
 		return executorBundle{}, nil, err
 	}
+	narrowed = sandbox.ProfilesFor(narrowed, hasFolder)
 	key := executorCacheKey{
+		hasFolder:      hasFolder,
 		revision:       overlay.Catalog.Revision,
 		posture:        posture,
 		askClamped:     clampReadOnly,
@@ -502,7 +510,7 @@ func FreezeTurnAuthorityWithResources(
 		overlay = overlays[0]
 	}
 	bundle, narrowed, err := executorBundleForOverlayWithStore(
-		store, overlay, state.Posture, false, state.WebSearch, state.CommandExternalHidden, state.MCPState,
+		store, overlay, state.Posture, state.RootCount > 0, false, state.WebSearch, state.CommandExternalHidden, state.MCPState,
 	)
 	if err != nil {
 		return TurnAuthority{}, err

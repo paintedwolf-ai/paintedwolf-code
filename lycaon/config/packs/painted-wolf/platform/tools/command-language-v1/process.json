@@ -224,12 +224,27 @@
         "1": "ordinary command failure",
         "2": "usage or utility error"
       },
+      "mode_selector": "wait-condition",
+      "unresolved_mode": "jobs",
       "effects": [
         {
-          "mode": "default",
+          "mode": "jobs",
           "requires": [
             "session-resource-read",
             "await-owned-job"
+          ]
+        },
+        {
+          "mode": "host-condition",
+          "requires": [
+            "session-resource-read",
+            "await-host-condition"
+          ]
+        },
+        {
+          "mode": "preview",
+          "requires": [
+            "session-resource-read"
           ]
         }
       ],
@@ -483,7 +498,8 @@
         {
           "mode": "default",
           "requires": [
-            "session-resource-read"
+            "session-resource-read",
+            "register-subscription"
           ]
         }
       ],
@@ -1495,7 +1511,7 @@
           }
         }
       },
-      "notes": "Program streams are not a terminal, so nothing is written to nohup.out; stdout and stderr stay the program's streams and nohup COMMAND & is an ordinary session job read with command_output. A redirect to nohup.out on the statement is refused.",
+      "notes": "Program streams are not a terminal, so nothing is written to nohup.out; stdout and stderr stay the program's streams and nohup COMMAND & is an ordinary session job whose output is in the output relation. A redirect to nohup.out on the statement is refused.",
       "reuse": {
         "implementation": "lycaon/internal/tools/native/command/program_prefixes.go",
         "tests": [

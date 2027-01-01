@@ -4,7 +4,6 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -100,21 +99,19 @@ func TestAttributedClaimsComeFromCallsAndToolPaths(t *testing.T) {
 	}
 
 	readOnlyCommand := toolschema.PruneCommandReadOnlySchema(baseSchema("command"))
-	askMetas := promptloop.ProjectAskToolMetas([]tools.ToolMeta{{Name: "ask_user", ArgsSchema: baseSchema("ask_user")}})
-	askUserNarrowed := askMetas[0].ArgsSchema
 	webWait := baseSchema("wait")
 	webWait["properties"].(map[string]any)["conditions"].(map[string]any)["items"].(map[string]any)["properties"].(map[string]any)["kind"].(map[string]any)["enum"] = []any{"http_ready", "port_ready"}
 
 	projected := map[string]map[string]any{
 		"command":         readOnlyCommand,
-		"ask_user":        askUserNarrowed,
+		"web_search":      baseSchema("web_search"),
 		"wait":            webWait,
 		"complete_leg":    baseSchema("complete_leg"),
 		"page_open":       baseSchema("page_open"),
 		"restore_version": baseSchema("restore_version"),
 	}
 	offered := map[string]bool{
-		"command": true, "ask_user": true, "wait": true,
+		"command": true, "web_search": true, "wait": true,
 		"complete_leg": true, "page_open": true, "restore_version": true,
 	}
 	lookup := func(tool string) (map[string]any, bool) {
@@ -135,14 +132,6 @@ func TestAttributedClaimsComeFromCallsAndToolPaths(t *testing.T) {
 			text: "Park with `wait(conditions=[{\"kind\":\"process_done\"}], …)`.",
 		},
 		{
-			name: "ask_user narrowed secret enum in partial call",
-			text: "Request key via `ask_user(response_type=\"secret\", …)`.",
-		},
-		{
-			name: "ask_user pruned secret object in JSON call",
-			text: "Request key via `ask_user({\"prompt\":\"Key?\",\"secret\":{\"name\":\"api_key\"}})`.",
-		},
-		{
 			name: "conflicting verification boolean on complete_leg",
 			text: "Finish with `complete_leg(leg_status=\"complete\", brief=\"done\", verification=true)`.",
 		},
@@ -151,20 +140,20 @@ func TestAttributedClaimsComeFromCallsAndToolPaths(t *testing.T) {
 			text: "Open with `page_open(url=\"http://127.0.0.1:3000\", capability_request={\"local_listen\":{\"ports\":[3000]}})`.",
 		},
 		{
-			name: "cross-tool path argument on ask_user not excused by restore_version or page_open",
-			text: "Ask via `ask_user(prompt=\"Check\", path=\"src/main.go\")`.",
+			name: "cross-tool path argument on web_search not excused by restore_version or page_open",
+			text: "Search via `web_search(query=\"Check\", path=\"src/main.go\")`.",
 		},
 		{
 			name: "complete call missing required field",
-			text: "Ask via `ask_user({\"response_type\":\"text\"})`.",
+			text: "Search via `web_search({\"limit\":5})`.",
 		},
 		{
 			name: "complete empty JSON call missing required field",
-			text: "Ask via `ask_user({})`.",
+			text: "Search via `web_search({})`.",
 		},
 		{
 			name: "complete zero-arg call missing required field",
-			text: "Ask via `ask_user()`.",
+			text: "Search via `web_search()`.",
 		},
 		{
 			name: "tool path the projected schema lacks",
@@ -201,8 +190,8 @@ func TestAttributedClaimsComeFromCallsAndToolPaths(t *testing.T) {
 			text: "Finish via `complete_leg(leg_status=\"complete\", brief=\"done\", verification={\"method\":\"targeted\",\"reason\":\"unit tests passed\"})`.",
 		},
 		{
-			name: "ask_user text response in Ask mode",
-			text: "Clarify with `ask_user(prompt=\"Which target?\", response_type=\"text\")`.",
+			name: "complete call with its required field",
+			text: "Search with `web_search(query=\"Which target?\")`.",
 		},
 		{
 			name: "argument spans outside a call claim nothing",
@@ -210,11 +199,11 @@ func TestAttributedClaimsComeFromCallsAndToolPaths(t *testing.T) {
 		},
 		{
 			name: "partial ellipsis call skips required field check",
-			text: "Ask via `ask_user(…)`.",
+			text: "Search via `web_search(…)`.",
 		},
 		{
 			name: "partial JSON ellipsis call skips required field check",
-			text: "Ask via `ask_user({...})`.",
+			text: "Search via `web_search({...})`.",
 		},
 	}
 	for _, tc := range passingCases {
@@ -226,15 +215,15 @@ func TestAttributedClaimsComeFromCallsAndToolPaths(t *testing.T) {
 	}
 
 	t.Run("UnacceptedArgs rejects empty calls missing required fields", func(t *testing.T) {
-		got := toolvocabtest.UnacceptedArgs(catalog, "Ask via `ask_user({})` or `ask_user()`.", lookup)
+		got := toolvocabtest.UnacceptedArgs(catalog, "Search via `web_search({})` or `web_search()`.", lookup)
 		want := []toolvocabtest.ArgClaim{
-			{Tool: "ask_user", Arg: "ask_user()"},
-			{Tool: "ask_user", Arg: "ask_user({})"},
+			{Tool: "web_search", Arg: "web_search()"},
+			{Tool: "web_search", Arg: "web_search({})"},
 		}
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("UnacceptedArgs = %v, want %v", got, want)
 		}
-		if partial := toolvocabtest.UnacceptedArgs(catalog, "Ask via `ask_user(…)` or `ask_user({...})`.", lookup); len(partial) != 0 {
+		if partial := toolvocabtest.UnacceptedArgs(catalog, "Search via `web_search(…)` or `web_search({...})`.", lookup); len(partial) != 0 {
 			t.Fatalf("partial calls unexpectedly flagged: %v", partial)
 		}
 	})
@@ -296,12 +285,12 @@ func TestValidateCallExampleChecksZeroArgAndEmptyListCalls(t *testing.T) {
 
 func TestEvaluateClaimBlockChecksEmptyCallsForHeldAndLoadedTools(t *testing.T) {
 	schemas := toolschema.ConfigFromEntries(map[string]toolschema.Entry{
-		"ask_user": {
-			Description: "Ask user",
+		"web_search": {
+			Description: "Search",
 			Schema: map[string]any{
 				"type":       "object",
-				"properties": map[string]any{"prompt": map[string]any{"type": "string"}},
-				"required":   []any{"prompt"},
+				"properties": map[string]any{"query": map[string]any{"type": "string"}},
+				"required":   []any{"query"},
 			},
 		},
 		"recall": {
@@ -330,7 +319,7 @@ func TestEvaluateClaimBlockChecksEmptyCallsForHeldAndLoadedTools(t *testing.T) {
 	})
 	profs := []sandbox.ToolProfile{{
 		ID:    prompts.CoordinatorProfileID,
-		Tools: map[string]bool{"ask_user": true, "recall": true, "ping": true, "request_tools": true},
+		Tools: map[string]bool{"web_search": true, "recall": true, "ping": true, "request_tools": true},
 	}}
 	cat, err := toolvocab.NewCatalog(schemas, profs, toolvocab.Provenance{})
 	testutil.FailErr(t, "catalog", err)
@@ -338,12 +327,12 @@ func TestEvaluateClaimBlockChecksEmptyCallsForHeldAndLoadedTools(t *testing.T) {
 	proj := func(name string) map[string]any {
 		return toolschema.ProjectArgsSchema(schemas.Tools[name].Schema)
 	}
-	offered := []string{"ask_user", "ping", "request_tools"}
+	offered := []string{"web_search", "ping", "request_tools"}
 	deferred := []string{"recall"}
 	plan := toolsurface.Compile(offered, deferred)
-	loaded := map[string]bool{"ask_user": true, "ping": true, "request_tools": true}
+	loaded := map[string]bool{"web_search": true, "ping": true, "request_tools": true}
 	projSchemas := map[string]map[string]any{
-		"ask_user":      proj("ask_user"),
+		"web_search":    proj("web_search"),
 		"ping":          proj("ping"),
 		"request_tools": proj("request_tools"),
 	}
@@ -379,10 +368,10 @@ func TestEvaluateClaimBlockChecksEmptyCallsForHeldAndLoadedTools(t *testing.T) {
 		text     string
 		wantFail bool
 	}{
-		{"held zero-arg missing required", "Call `ask_user()`.", true},
-		{"held empty object missing required", "Call `ask_user({})`.", true},
-		{"held ellipsis allowed", "Call `ask_user(…)`.", false},
-		{"held json ellipsis allowed", "Call `ask_user({...})`.", false},
+		{"held zero-arg missing required", "Call `web_search()`.", true},
+		{"held empty object missing required", "Call `web_search({})`.", true},
+		{"held ellipsis allowed", "Call `web_search(…)`.", false},
+		{"held json ellipsis allowed", "Call `web_search({...})`.", false},
 		{"held zero-arg tool allowed", "Call `ping()` or `ping({})`.", false},
 		{"loaded zero-arg missing required", "Load `request_tools(need=\"recall\")`, then call `recall()`.", true},
 		{"loaded empty object missing required", "Load `request_tools(need=\"recall\")`, then call `recall({})`.", true},

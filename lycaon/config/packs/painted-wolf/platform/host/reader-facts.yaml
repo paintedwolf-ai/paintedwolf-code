@@ -2,9 +2,6 @@ facts:
   - name: can_any_git_read
     type: bool
     states: At least one workspace root has Git, is not a worker branch, and offers Git inspection forms through command.
-  - name: can_ask_user_secret
-    type: bool
-    states: Ask-user is offered and its projected schema accepts response_type secret and the secret object.
   - name: can_command_external_selector
     type: bool
     states: Command is offered with external execution and the explicit external selector is visible.
@@ -128,9 +125,6 @@ facts:
   - name: profile_has_retrieval
     type: bool
     states: At least one external retrieval tool is offered on this turn.
-  - name: profile_has_scan_drilldown
-    type: bool
-    states: At least one scan drill-down tool is offered on this turn.
   - name: profile_has_terminal_capture
     type: bool
     states: Command admits external execution for one-shot terminal capture.
@@ -146,18 +140,12 @@ facts:
   - name: progress_gated_tools
     type: "[]string"
     states: Offered tools gated on an active progress checklist item.
-  - name: progress_ungated_lifecycle_tools
-    type: "[]string"
-    states: Offered worker-lifecycle tools that run without an active progress checklist item.
   - name: read_globs
     type: "[]string"
     states: Readable path globs for this coordinator surface.
   - name: read_scope_set
     type: bool
     states: The profile names the project paths it can read. Without names, every project path is in its read scope.
-  - name: recall_may_widen
-    type: bool
-    states: Recall supports widening beyond the current leg.
   - name: requestable_capabilities
     type: "[]string"
     states: Capability group labels for tools loadable via request_tools.

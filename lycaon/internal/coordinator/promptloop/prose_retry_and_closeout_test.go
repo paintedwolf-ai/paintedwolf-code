@@ -11,7 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/progress/progresstest"
-	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -51,27 +51,22 @@ func TestHostClosingDraftScopesEvidenceHandlesLookupFailureAndUsesStoredProgress
 
 		progStore := progresstest.New(t, "sess-1")
 		progresstest.SeedRows(t, progStore, "sess-1",
-			progress.RowSpec{Label: "Audit auth", State: progress.ProgressStatePending},
-			progress.RowSpec{Label: "Check tests", State: progress.ProgressStatePending},
+			progresstest.Item{Label: "Audit auth", State: progress.ProgressStatePending},
+			progresstest.Item{Label: "Check tests", State: progress.ProgressStatePending},
 		)
 		// Insert at the start and mark the original first row done.
-		if _, err := progStore.Apply(t.Context(), "sess-1", progress.Mutation{
-			Add: []progress.AddRowSpec{{Label: "Verify invariants", State: progress.ProgressStatePending, AfterID: "start"}},
-			Update: []progress.UpdateRowSpec{{
-				ID:    "p1",
-				State: progresstest.State(progress.ProgressStateDone),
-			}},
-		}, progress.ApplyOptions{}); err != nil {
-			t.Fatalf("apply valid progress mutation: %v", err)
-		}
-		// Refused edit targeting a nonexistent row must not alter the stored snapshot.
-		if _, err := progStore.Apply(t.Context(), "sess-1", progress.Mutation{
-			Update: []progress.UpdateRowSpec{{
-				ID:    "p999",
-				Label: progresstest.Label("Refused ghost row"),
-			}},
-		}, progress.ApplyOptions{}); err == nil {
-			t.Fatalf("expected invalid update_progress mutation to be refused")
+		number, err := progStore.MintItem(t.Context(), "sess-1")
+		testutil.FailErr(t, "number the new item", err)
+		was := progress.ItemWrite{Number: 1, Label: "Audit auth", State: progress.ProgressStatePending}
+		first := int64(1)
+		testutil.FailErr(t, "change the plan", progStore.Write(t.Context(), "sess-1", progress.Writes{Items: []progress.ItemWrite{
+			{Number: uint64(number), Label: "Verify invariants", State: progress.ProgressStatePending, Position: &first},
+			{Number: 1, Label: "Audit auth", State: progress.ProgressStateDone, Was: &was},
+		}}))
+		// A refused change of an item that does not exist leaves the stored plan.
+		ghost := progress.ItemWrite{Number: 999, Label: "Refused ghost row", State: progress.ProgressStatePending, Was: &was}
+		if err := progStore.Write(t.Context(), "sess-1", progress.Writes{Items: []progress.ItemWrite{ghost}}); err == nil {
+			t.Fatal("a change of an unknown item was accepted")
 		}
 
 		tc := &turnCloseout{
@@ -92,7 +87,7 @@ func TestHostClosingDraftScopesEvidenceHandlesLookupFailureAndUsesStoredProgress
 					ToolCalls: []api.ToolCall{
 						{
 							ID:   "up-refused",
-							Name: toolcontract.ToolUpdateProgress,
+							Name: "update_progress",
 							Args: map[string]any{
 								"replace": []any{
 									map[string]any{"label": "Refused history edit", "state": "done"},
@@ -138,7 +133,7 @@ func TestHostClosingDraftScopesEvidenceHandlesLookupFailureAndUsesStoredProgress
 					ToolCalls: []api.ToolCall{
 						{
 							ID:   "up-1",
-							Name: toolcontract.ToolUpdateProgress,
+							Name: "update_progress",
 							Args: map[string]any{"content": "- [ ] Stale history checklist"},
 						},
 					},

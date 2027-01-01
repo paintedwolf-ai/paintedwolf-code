@@ -380,16 +380,6 @@ func (l *WaitSubscriptions) processConditionOutcome(ctx context.Context, session
 	}
 	return awaitstore.Condition{}, false
 }
-func (l *WaitSubscriptions) scanCycleOpen(ctx context.Context, sessionID string) bool {
-	if l == nil {
-		return false
-	}
-	deps := l.loopDeps()
-	if deps.ScanCycleOpen == nil {
-		return false
-	}
-	return deps.ScanCycleOpen(ctx, sessionID)
-}
 func (l *WaitSubscriptions) processCycleOpen(sessionID string, handles []string) bool {
 	if l == nil {
 		return false
@@ -465,6 +455,12 @@ func (l *WaitSubscriptions) waitWakeAccepted(ctx context.Context, sessionID stri
 	in = l.activeMatchInput(ctx, sessionID, pending)
 	triggers := l.Waits.Triggers(sessionID)
 	accepted = waitEventMatches(triggers, in)
+	// A query cannot see what a running worker asks, so a parked program that
+	// waits for workers ends for it, as a wait on those workers does.
+	if !accepted && anchor.AboutRunningWorker(pending.wake) && l.parkedOnWorkers(sessionID) {
+		accepted = in.aboutRunningRound()
+		return in, accepted, !accepted && in.unread != nil && (in.nameUnread || !NeedsRepair(in.unread))
+	}
 	return in, accepted, in.undecided(triggers, accepted)
 }
 

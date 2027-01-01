@@ -40,6 +40,11 @@ type WorkerSummaryEvalInput struct {
 	WorkspaceChanges *WorkspaceChangeObservation
 	WorkspaceCheck   WorkspaceChangeChecker
 	Ledger           guidance.EvidenceLedgerReader
+	// SessionLedger holds the observations of all rounds of the worker.
+	SessionLedger guidance.EvidenceLedgerReader
+	// CitedRoundObservations are observations of this round that the report listed
+	// among earlier results.
+	CitedRoundObservations []string
 	// Hints is the loaded guidance registry. The audit reads evidence metadata
 	// (UI label / check id) from it; nil falls back to a humanized code.
 	Hints *guidance.HintConfig
@@ -75,8 +80,8 @@ type workerSummaryObs struct {
 	PageMeasureUngrounded     bool
 	UnobservedCitedHandles    []string
 	UnobservedCitationHandles []string
-	// CitedHandleRanges describes what the unresolved citations' handles did observe.
-	CitedHandleRanges   string
+	// CitationFaults lists every refused citation with what the round observed there.
+	CitationFaults      string
 	UnobservedCitedURLs []string
 	NoArtifact          bool
 	RejectDataCodes     []string // PutRejectData keys for render vars only
@@ -108,7 +113,11 @@ func EvaluateWorkerSummary(ctx context.Context, in WorkerSummaryEvalInput) (Work
 	}
 
 	if prompts.AgentIsReadScout(in.AgentType) && strings.EqualFold(strings.TrimSpace(string(report.LegStatus)), string(api.CompletionLegStatusComplete)) {
-		if !audit.recordScoutSurveyCheck() {
+		surveyed, err := surveyedInAnyRound(ctx, in, audit.ev)
+		if err != nil {
+			return WorkerSummaryEvalResult{}, err
+		}
+		if !audit.recordScoutSurveyCheck(surveyed) {
 			obs.NoSurveyEvidence = true
 			obs.RejectDataCodes = append(obs.RejectDataCodes, policycode.WorkerScoutNoSurveyEvidence.String())
 		}
@@ -121,6 +130,7 @@ func EvaluateWorkerSummary(ctx context.Context, in WorkerSummaryEvalInput) (Work
 	}
 
 	roots := evidence.CitationRoots{ProjectDir: in.ProjectDir, Roots: in.ProjectRoots, ActiveRootID: in.ActiveRootID}
+	audit.recordCitedRoundObservations(in.CitedRoundObservations)
 	audit.recordUnobservedLines(dropUnobservedLines(&report, roots, audit.ev))
 	citationEval := guidance.EvaluateWorkerCitations(
 		roots,
@@ -143,7 +153,7 @@ func EvaluateWorkerSummary(ctx context.Context, in WorkerSummaryEvalInput) (Work
 			default:
 				obs.UnobservedCitedHandles = append([]string(nil), offenders...)
 				obs.UnobservedCitationHandles = ungroundedCitationHandles(citationEval.Resolutions)
-				obs.CitedHandleRanges = guidance.CitedHandleRanges(citationEval.Resolutions, audit.ev)
+				obs.CitationFaults = guidance.CitationFaults(roots, workerReportCitations(report), citationEval, audit.ev)
 			}
 		}
 	}
@@ -182,6 +192,19 @@ func EvaluateWorkerSummary(ctx context.Context, in WorkerSummaryEvalInput) (Work
 	return decideWorkerSummary(ctx, in, &audit, brief, obs, report)
 }
 
+// surveyedInAnyRound reports whether the worker has read the project. A later round
+// that only answers a question needs no new reading.
+func surveyedInAnyRound(ctx context.Context, in WorkerSummaryEvalInput, round evidence.Ledger) (bool, error) {
+	if in.SessionLedger == nil || guidance.LedgerHasSurveyHandle(round) {
+		return guidance.LedgerHasSurveyHandle(round), nil
+	}
+	all, err := in.SessionLedger.LoadLedger(ctx, in.ChildSessionID)
+	if err != nil {
+		return false, fmt.Errorf("load worker evidence of earlier rounds: %w", err)
+	}
+	return guidance.LedgerHasSurveyHandle(all), nil
+}
+
 // decideWorkerSummary publishes facts and lets EvaluateBlock decide.
 func decideWorkerSummary(
 	ctx context.Context,
@@ -204,8 +227,8 @@ func decideWorkerSummary(
 	if obs.MaxChars > 0 {
 		data["actual_chars"], data["max_chars"] = obs.ActualChars, obs.MaxChars
 	}
-	if obs.CitedHandleRanges != "" {
-		data["cited_handle_ranges"] = obs.CitedHandleRanges
+	if obs.CitationFaults != "" {
+		data["citation_faults"] = obs.CitationFaults
 	}
 	if in.Pipeline == nil || !in.Pipeline.AnchorEnforced(oar.AnchorWorkerReportCheck) {
 		return WorkerSummaryEvalResult{Status: "complete", Summary: summary, Report: report, Grounding: audit.finish(observedValid, "", report)}, nil

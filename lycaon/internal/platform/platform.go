@@ -124,14 +124,13 @@ type PolicyEngine interface {
 // ToolFilter limits listed tools for a profile.
 type ToolFilter struct {
 	// SurfaceID pins the coordinator declaration for typed native operations.
-	SurfaceID         string
-	ProfileID         string
-	ToolAccess        sandbox.ToolAccess
-	Namespace         string
-	ProjectRootCount  int
-	PythonSession     toolcontract.PythonSession
-	Rootless          bool
-	OmitStandingDraft bool
+	SurfaceID        string
+	ProfileID        string
+	ToolAccess       sandbox.ToolAccess
+	Namespace        string
+	ProjectRootCount int
+	PythonSession    toolcontract.PythonSession
+	Rootless         bool
 	// ProjectID and ProjectDir select the approval rules a turn runs under.
 	ProjectID, ProjectDir string
 	// RecordsDatabase is the quoted command word by which the turn addresses the

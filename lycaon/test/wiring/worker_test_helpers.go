@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -90,7 +91,7 @@ func MockWorkerCompletionJSON(legStatus, brief string, objectives []string) stri
 }
 
 // PromotePendingWriteOverlays lands completed write workers as the coordinator does, by their result handles.
-func PromotePendingWriteOverlays(ctx context.Context, h *Harness, projectID, parentSessionID string) error {
+func PromotePendingWriteOverlays(t testing.TB, ctx context.Context, h *Harness, projectID, parentSessionID string) error {
 	if h == nil || h.Workers.Queue == nil || h.Sessions.Manager == nil || strings.TrimSpace(parentSessionID) == "" {
 		return nil
 	}
@@ -120,7 +121,7 @@ func PromotePendingWriteOverlays(ctx context.Context, h *Harness, projectID, par
 		}
 		call := WiringToolContext(parentSessionID, job.WorkspacePath)
 		call.Identity.ToolCallID = "promote-" + job.ID
-		if _, err := h.ToolRegistry.Run(ctx, "promote_overlay", map[string]any{"overlay_id": names.Handle, "detail": "hunks"}, call); err != nil {
+		if _, err := h.Decide(t, call, recordrelations.Landings, map[string]any{"overlay_id": names.Handle}); err != nil {
 			return err
 		}
 	}

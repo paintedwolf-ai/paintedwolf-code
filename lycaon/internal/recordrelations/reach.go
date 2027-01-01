@@ -96,8 +96,10 @@ type Reach struct {
 	// Withheld lists relations whose required tool the profile does not allow.
 	Withheld map[Name]bool
 	// WriteOperations are the catalog operations that the profile grants.
-	WriteOperations  map[string]bool
-	CommandScope     CommandScope
+	WriteOperations map[string]bool
+	CommandScope    CommandScope
+	// WithoutFolder says that CommandScope is narrow for want of a folder.
+	WithoutFolder    bool
 	RootRelations    []string
 	CommandExecution bool
 	LoopbackProbe    bool
@@ -148,6 +150,8 @@ var recordsCommandForms = []RecordsCommandForm{
 	{Name: "cat", SkillReadOnlyTargets: true},
 	{Name: "head", SkillReadOnlyTargets: true},
 	{Name: "sed", RequireQuietFlag: true, SkillReadOnlyTargets: true},
+	{Name: "wait"},
+	{Name: "subscribe"},
 }
 
 // LookupRecordsCommandForm returns the typed records-scope form policy for name.
@@ -273,7 +277,7 @@ const (
 // Width reads the hidden scope value a relation was asked for. Only results
 // widen, and never for a worker; ok is false for a value the caller may not use.
 func (top Topology) Width(rel Name, asked string) (width Width, ok bool) {
-	if rel != Observations && rel != ObservationLines {
+	if rel != Observations && rel != ObservationLines && rel != Search {
 		return WidthOwned, true
 	}
 	switch asked = strings.TrimSpace(asked); {

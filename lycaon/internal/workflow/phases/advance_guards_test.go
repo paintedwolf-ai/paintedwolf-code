@@ -6,7 +6,9 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/workflowrowstest"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
@@ -39,14 +41,8 @@ func TestCoordinatorAndHostCannotAdvancePausedRun(t *testing.T) {
 		requireEvaluation(t, eval, []workflowphases.TransitionReason{workflowphases.ReasonNotRunnable})
 	}
 
-	reg := registerAdvanceToolTestRegistry(t, h.mgr)
-	tctx := toolContext("coordinator", paused.SessionID, h.dir)
-	tctx.Identity.ToolCallID = "tc-paused"
-	_, toolErr := reg.Run(t.Context(), "workflow_advance", map[string]any{}, tctx)
-	var notRunnable *runstate.NotRunnableError
-	if !errors.As(toolErr, &notRunnable) {
-		t.Fatalf("coordinator workflow_advance on paused run err = %v, want NotRunnableError", toolErr)
-	}
+	_, err := leavePhase(t, rowsOf(t, h.mgr), paused.SessionID, "")
+	workflowrowstest.RequireRefusal(t, err, policycode.WorkflowTransitionInactive)
 	stillPaused, _ := h.stored(t, run.ID)
 	if stillPaused.CurrentPhase != "work" || stillPaused.Status != api.WorkflowRunStatusPaused {
 		t.Fatalf("paused run moved after coordinator advance: %+v", stillPaused)

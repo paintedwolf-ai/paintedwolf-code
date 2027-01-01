@@ -3,10 +3,6 @@ description: Implementer without peer findings, decisions, waiting or restore_ve
 command_effects: [read_only, mutation, external_exec, network_egress]
 tools:
   recall: sticky
-  scan_pack: true
-  scan_summary: true
-  scan_query: true
-  scan_compare: true
   pack_board: sticky
   message_coordinator: sticky
   web_search: true
@@ -29,5 +25,4 @@ tools:
   terminal_read: true
   terminal_close: sticky
 deny_tools:
-  - plan_from_blueprint
   - state_*

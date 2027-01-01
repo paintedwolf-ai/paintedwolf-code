@@ -98,11 +98,6 @@ func projectionRows() map[string]evidenceProjectionRow {
 				`"exit_code":1`:                  `"exit_code":1`,
 			},
 		},
-		"recall": {
-			payload: `{"hits":[{"hit_id":"hidden-recall-hit-id","path":"fixture.go","body":["recall says \"hello\" today"]}]}`,
-			quotes:  map[string]string{"recall says \"hello\" today": "recall says \"hello\" today"},
-			hidden:  []string{"hidden-recall-hit-id", "\"hit_id\":"},
-		},
 		"source_history": {
 			payload: `{"mode":"version","path":"fixture.go","content":"     1: version says \"hello\" today","offset":1,"end_line":1,"receipt":{"tool":"source_history"}}`,
 			args:    pathArgs,

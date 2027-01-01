@@ -2,6 +2,11 @@ package coordinatorcontrol
 
 import (
 	"context"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
 	"github.com/lycaon/lycaon/internal/coordinator"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/kick"
@@ -13,10 +18,6 @@ import (
 	setupanchor "github.com/lycaon/lycaon/internal/testsetup/anchor"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
-	"reflect"
-	"strings"
-	"testing"
-	"time"
 )
 
 type scanRecipients struct {
@@ -112,7 +113,7 @@ func TestScanDeltaNoticeSeparatesAttributedAndLedgerOnlyGroups(t *testing.T) {
 		reader, err := prompts.NewReader(prompts.HostFacts{
 			Profiles: []sandbox.ToolProfile{{
 				ID:    prompts.CoordinatorProfileID,
-				Tools: map[string]bool{"scan_query": true},
+				Tools: map[string]bool{"command": true},
 			}},
 		}, prompts.TurnProjection{ProfileID: prompts.CoordinatorProfileID, Declared: true})
 		testutil.FailErr(t, "build prompt reader", err)

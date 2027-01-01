@@ -10,4 +10,4 @@ hosts: [coordinator]
 ---
 ### Sandbox and worker checks
 
-Finish shared setup before dispatching dependent workers; workers run source checks in isolated branches. Review results{% if profile_has_wait %}, resolve decisions or `wait` for a result{% else %} and resolve decisions{% endif %}. Workers cannot expand the access available to this chat.
+Finish shared setup before dispatching dependent workers; workers run source checks in isolated branches. Review results and resolve decisions. Workers cannot expand the access available to this chat.

@@ -3,6 +3,7 @@ package sessions
 import (
 	"context"
 
+	"github.com/lycaon/lycaon/internal/endpointprobe"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -34,4 +35,8 @@ type Runtime struct {
 	SandboxReadPath  *approvalstate.SandboxPathGrantRuntime
 	SandboxListen    *approvalstate.SandboxPortGrantRuntime
 	SandboxLoopback  *approvalstate.SandboxPortGrantRuntime
+	// Endpoints observes the endpoints that waiting queries name.
+	Endpoints *endpointprobe.Prober
+
+	loopbackProvenance session.LoopbackProvenanceResolver
 }

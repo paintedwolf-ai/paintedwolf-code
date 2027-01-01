@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	api "github.com/lycaon/lycaon/pkg/api"
 )
@@ -12,9 +13,9 @@ func TestRunRefreshUsesTransactionalPredecessor(t *testing.T) {
 	for _, kind := range []string{"bootstrap", "new run", "adoption"} {
 		t.Run(kind, func(t *testing.T) {
 			f := newProgressFixture(t)
-			replacePlan(t, f.plans, progress.RowSpec{Label: "Deliver"}, progress.RowSpec{Label: "Review"}, progress.RowSpec{Label: "Extra", State: progress.ProgressStateOptional})
+			replacePlan(t, f.plans, progresstest.Item{Label: "Deliver"}, progresstest.Item{Label: "Review"}, progresstest.Item{Label: "Extra", State: progress.ProgressStateOptional})
 			done, na := progress.ProgressStateDone, progress.ProgressStateNA
-			before := updatePlan(t, f.plans, progress.UpdateRowSpec{ID: "p1", State: &done}, progress.UpdateRowSpec{ID: "p2", State: &na})
+			before := updatePlan(t, f.plans, progresstest.Change{ID: "p1", State: &done}, progresstest.Change{ID: "p2", State: &na})
 			target := "run"
 			refresh := progress.EnsureBootstrap
 			if kind != "bootstrap" {
@@ -66,7 +67,7 @@ func (f progressFixture) refuseMessages(t *testing.T) {
 
 func TestPendingRunChangePublishesRemovalAtomically(t *testing.T) {
 	f := newProgressFixture(t)
-	before := replacePlan(t, f.plans, progress.RowSpec{Label: "Deliver"})
+	before := replacePlan(t, f.plans, progresstest.Item{Label: "Deliver"})
 	f.insertChildRun(t)
 	f.refuseMessages(t)
 	changed, err := progress.AdoptActiveRun(t.Context(), f.plans, "session", "child")
@@ -110,7 +111,7 @@ func TestUnboundPlanAdoptionPreservesRowsAndItemIdentity(t *testing.T) {
 		t.Fatalf("adoption changed visible plan: %+v", snapshot)
 	}
 	done := progress.ProgressStateDone
-	updatePlan(t, f.plans, progress.UpdateRowSpec{ID: "p1", State: &done})
+	updatePlan(t, f.plans, progresstest.Change{ID: "p1", State: &done})
 	rows := f.messages(t)
 	if len(rows) != 1 || rows[0].ProgressComplete == nil || rows[0].WorkflowRunID != "run" {
 		t.Fatalf("adopted completion=%+v", rows)
@@ -121,9 +122,9 @@ func TestVisiblePlanWithoutWorkflowRunIsRefused(t *testing.T) {
 	f := newProgressFixture(t)
 	_, err := f.database.ExecContext(t.Context(), `DELETE FROM workflow_runs WHERE id='run'`)
 	testutil.FailErr(t, "remove active run", err)
-	if _, err := f.plans.Apply(t.Context(), "session", progress.Mutation{
-		Replace: []progress.RowSpec{{Label: "Unbound", State: progress.ProgressStatePending}},
-	}, progress.ApplyOptions{}); err == nil {
+	if _, err := f.plans.Apply(t.Context(), "session", progresstest.Edit{
+		Replace: []progresstest.Item{{Label: "Unbound", State: progress.ProgressStatePending}},
+	}, progresstest.Turn{}); err == nil {
 		t.Fatal("unbound visible mutation accepted")
 	}
 	snap, err := f.plans.Snapshot(t.Context(), "session")

@@ -8,18 +8,18 @@ when: paintedwolf.progress_closure_armed && paintedwolf.progress_gated_tool
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
-x-paintedwolf-prerequisite-tool: update_progress
+x-paintedwolf-prerequisite-record: result_acknowledgements
 message: Acknowledge settled worker results before more progress-gated work
 what: 'Settled worker rounds await acknowledgement before **`{{ tool }}`**{% if paintedwolf.settled_work %}: {{ paintedwolf.settled_work }}{% endif %}.'
-cause: Newly settled worker rounds have not been acknowledged in current progress state.
+cause: Newly settled worker rounds have not been acknowledged.
 why: The coordinator must review settled worker round results before continuing governed work.
-fix: '{{ paintedwolf.next_steps }} Update completed deliverable rows to `"done"` (or `"na"` when superseded) and keep unfinished rows `"pending"`; `acknowledge_results` may be called alone when no row states changed. Then immediately retry the authorized `{{ tool }}` action.'
-instead: 'Acknowledge the settled result handles{% if paintedwolf.unaccounted_handles %} ({{ paintedwolf.unaccounted_handles }}){% endif %} via acknowledge_results, then retry the authorized action'
+fix: '{{ paintedwolf.next_steps }} Set finished plan items to `done` (or `na` when superseded) in the same command if any changed, and leave unfinished items `pending`. Then immediately retry the authorized `{{ tool }}` action.'
+instead: 'Acknowledge the settled results{% if paintedwolf.unaccounted_handles %} {{ paintedwolf.unaccounted_handles }}{% endif %}, then retry the authorized action.'
 x-paintedwolf-scenarios:
   - id: not_closed
     vars:
       pending: 3
-      tool: task
+      tool: command
       unaccounted_handles:
         - res-1
       settled_work:

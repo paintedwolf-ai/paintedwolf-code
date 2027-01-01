@@ -147,7 +147,7 @@ func TestWorkerTaskFinishedGatesToolsAndResumeByProviderOffer(t *testing.T) {
 
 	t.Run("deferred loadable offer selects distinct branch from restricted phase", func(t *testing.T) {
 		t.Parallel()
-		deferred := []string{"instruct_worker", "wait", "answer_decision", "task"}
+		deferred := []string{"instruct_worker", "wait", "task"}
 		rDeferred := readerForPlan(t, []string{"request_tools", "update_progress"}, deferred)
 		rRestricted := readerForPlan(t, []string{"recall"}, nil)
 		decisionOpt := kick.WithWorkerDecisionRequest(api.WorkerDecisionRequest{

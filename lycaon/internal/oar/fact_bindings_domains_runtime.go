@@ -416,6 +416,7 @@ func nextStepsRegistration() BindingRegistration {
 func packWordsRegistrations() []BindingRegistration {
 	src := FactSource{Symbol: PackWordsSourceSymbol, Kind: SourcePureDerivation}
 	return []BindingRegistration{
+		ScalarBinding(KeyVerdictKeptOpen, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative),
 		ScalarBinding(KeyDatabaseResume, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative),
 		ScalarBinding(KeyReasonCause, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative),
 		ScalarBinding(KeyReasonFix, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative),
@@ -435,8 +436,6 @@ func recoveryToolsDomainRegistrations() []BindingRegistration {
 		recoveryReg(KeyAdmittedProcessCapabilityFields),
 		recoveryReg(KeyCommandLoadableWithoutSchema),
 		recoveryReg(KeyAdmittedCommandForms),
-		recoveryReg(KeyAskUserSecretAllowed),
-		recoveryReg(KeyAskUserLoadableWithoutSchema),
 		recoveryReg(KeyTaskCallable),
 		recoveryReg(KeySurfaceSnapshotHandles),
 		recoveryReg(KeyCommandLoaderCall),

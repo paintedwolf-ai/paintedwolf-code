@@ -15,14 +15,15 @@ import (
 	"strconv"
 	"strings"
 
+	"modernc.org/sqlite"
+	lib "modernc.org/sqlite/lib"
+	"modernc.org/sqlite/vtab"
+
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	graph "github.com/lycaon/lycaon/internal/sourcegraph/relation"
-	"modernc.org/sqlite"
-	lib "modernc.org/sqlite/lib"
-	"modernc.org/sqlite/vtab"
 )
 
 // Origin identifies the root and snapshot backing one bound schema alias.
@@ -65,6 +66,7 @@ type Module struct {
 	stated                 map[string]bool
 	untrusted              bool
 	statementReads         []ReadOrigin
+	ends                   []recordrelations.End
 	statementCoverage      []CoverageRecord
 	statementCoverageReads []CoverageRecord
 	sessionCoverage        []CoverageRecord
@@ -346,7 +348,7 @@ func (m *Module) BeginStatement(ctx context.Context, statement int) {
 	m.reads = map[string][]recordrelations.ReadRow{}
 	m.readCols, m.stated = nil, nil
 	m.untrusted = false
-	m.statementReads = nil
+	m.statementReads, m.ends = nil, nil
 	m.statementCoverage = nil
 	m.statementCoverageReads = nil
 	m.Calls = 0
@@ -389,6 +391,38 @@ func (m *Module) noteFilter(alias string, object schema.Object, equal map[string
 		found.reads++
 	}
 }
+
+// noteEnds keeps the work that a read chose by name. A read that compares
+// nothing shows only the work that its rows name.
+func (m *Module) noteEnds(rel recordrelations.Relation, equal map[string]any, rows []recordrelations.ReadRow) {
+	end := rel.ShowsEnd
+	if !end.Declared() {
+		return
+	}
+	if id, ok := equal[end.ID].(string); ok {
+		m.noteEnd(recordrelations.End{Work: end.Work, ID: id})
+		return
+	}
+	column := slices.Index(rel.Columns, end.ID)
+	if column < 0 || !slices.ContainsFunc(end.By, func(name string) bool { _, chosen := equal[name].(string); return chosen }) {
+		return
+	}
+	for _, row := range rows {
+		if id, ok := row.Values[column].(string); ok {
+			m.noteEnd(recordrelations.End{Work: end.Work, ID: id})
+		}
+	}
+}
+
+func (m *Module) noteEnd(end recordrelations.End) {
+	if !slices.Contains(m.ends, end) {
+		m.ends = append(m.ends, end)
+	}
+}
+
+// Ends returns the work that the current statement chose by name, in the order
+// it was read.
+func (m *Module) Ends() []recordrelations.End { return slices.Clone(m.ends) }
 
 // ReadSavedRows reports whether the current statement read a saved row of
 // relation, or a staged row that may hold the text of one. The agent's own
@@ -667,6 +701,7 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 		}
 	}
 	t.m.noteFilter(t.alias, t.rel.object, req.Equal)
+	t.m.noteEnds(t.rel.catalog, req.Equal, rows)
 	c.rows, c.rowIDs = t.overlayStagedRows(rows)
 	c.offset = 0
 	c.untrustedEligible = t.hasUntrustedRead()

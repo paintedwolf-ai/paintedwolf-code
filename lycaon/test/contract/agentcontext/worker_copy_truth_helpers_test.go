@@ -147,7 +147,6 @@ func rosterMapForCell(cell workerStateMatrixCell, workerName, handle, workspace 
 
 var workerToolOps = map[string]workerstate.Operation{
 	"instruct_worker": workerstate.OpInstruct,
-	"answer_decision": workerstate.OpAnswer,
 	"preview_overlay": workerstate.OpPreview,
 	"promote_overlay": workerstate.OpPromote,
 	"reject_overlay":  workerstate.OpReject,

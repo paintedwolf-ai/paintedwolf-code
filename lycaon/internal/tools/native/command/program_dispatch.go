@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
@@ -294,9 +295,9 @@ func (d *ProgramDispatcher) Invoke(ctx context.Context, request commandprogram.O
 		// An in-process owner's processor time is the host's, not its own.
 		request.Process.Times.Unmeasured()
 	}
-	if reader, only := d.run.recordsOnly(ctx); only {
-		if !native || !recordsScopeCommand(spec.Name) || d.natives[spec.Name].Prepare == nil {
-			reject := recordsScopeReject(spec.Name, reader)
+	if limit, only := d.run.recordsOnly(ctx); only {
+		if !native || !recordsScopeCommand(spec.Name) || d.natives[spec.Name].Prepare == nil && d.builtins[spec.Name] == nil {
+			reject := recordsScopeReject(spec.Name, limit)
 			return commandprogram.Produced(d.refuseArgv(ctx, spec, request, reject, streams))
 		}
 	}
@@ -359,11 +360,7 @@ func (d *ProgramDispatcher) pathOperation(spec toolcontract.CommandSpecification
 
 func (d *ProgramDispatcher) invokeBuiltin(ctx context.Context, spec toolcontract.CommandSpecification, builtin commandprogram.OperationDispatcher, request commandprogram.OperationRequest, streams commandprogram.Streams) (commandprogram.CallOutcome, error) {
 	if request.EffectMode == "" {
-		if m, ok := builtin.(interface {
-			EffectMode(context.Context, commandprogram.OperationRequest) string
-		}); ok {
-			request.EffectMode = m.EffectMode(ctx, request)
-		}
+		request.EffectMode = builtinMode(ctx, spec, builtin, request)
 	}
 	return d.InvokeEvaluator(ctx, request, streams, func(ctx context.Context, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 		if !prefixCommands[spec.Name] {
@@ -413,8 +410,8 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 		return commandprogram.Produced(refusedResult(reject.Code), reject)
 	}
 	spec := d.run.commands[external]
-	if reader, only := d.run.recordsOnly(ctx); only {
-		return commandprogram.Produced(d.refuseArgv(ctx, spec, request, recordsScopeReject(command, reader), streams))
+	if limit, only := d.run.recordsOnly(ctx); only {
+		return commandprogram.Produced(d.refuseArgv(ctx, spec, request, recordsScopeReject(command, limit), streams))
 	}
 	found := foundLaunchReference(request)
 	if found && request.Marked != nil {
@@ -543,8 +540,12 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 	}
 	prepared, err := operation.Prepare(ctx, d.paths, d, prepareReq)
 	if err != nil {
-		if reader, only := d.run.recordsOnly(ctx); only {
-			return commandprogram.Produced(d.refuseArgv(ctx, spec, request, recordsScopeReject(spec.Name, reader), streams))
+		if limit, only := d.run.recordsOnly(ctx); only {
+			// A database that cannot be opened has a refusal of its own.
+			if form, _ := recordrelations.LookupRecordsCommandForm(spec.Name); !form.ManagedDatabaseOnly {
+				err = recordsScopeReject(spec.Name, limit)
+			}
+			return commandprogram.Produced(d.refuseArgv(ctx, spec, request, err, streams))
 		}
 		if gap := unsupportedForm(spec, err); gap != nil && (operation.Tool != "" || len(operation.Tools) > 0) && d.GapLaunchable(request) {
 			request.Gap = gap
@@ -567,8 +568,8 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 		mode = request.EffectMode
 	}
 	mode = selectEffectMode(spec, mode)
-	if reader, only := d.run.recordsOnly(ctx); only {
-		if scopeErr := checkRecordsScopePrepared(ctx, d, spec, mode, request, prepared, reader); scopeErr != nil {
+	if limit, only := d.run.recordsOnly(ctx); only {
+		if scopeErr := checkRecordsScopePrepared(ctx, d, spec, mode, request, prepared, limit); scopeErr != nil {
 			return commandprogram.Produced(d.refuseArgv(ctx, spec, request, scopeErr, streams))
 		}
 	}

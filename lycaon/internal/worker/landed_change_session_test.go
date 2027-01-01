@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fileedit"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/scan/obligation"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/transcript"
@@ -18,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -222,8 +224,8 @@ func TestPromotionSourceFactsInvariantI5Property(t *testing.T) {
 	}
 }
 
-// End-to-end stored-row proof for BR05: runs promote_overlay through the real
-// registered tool handler (MergeService + formatOverlayPromoteHostContent +
+// End-to-end stored-row proof for BR05: runs a landing through the real
+// service of the landings relation (MergeService +
 // ToolInvocationOut), commits the actual api.Message row to SQLite via
 // transcript.Service.Append, reloads the persisted row from the transcript
 // store, and measures the reloaded row's serialized JSON with its real Content
@@ -242,14 +244,14 @@ func TestPromoteOverlayStoredTranscriptRowBoundedEndToEnd(t *testing.T) {
 
 		invOut := &tools.ToolInvocationOut{}
 		args := map[string]any{"overlay_id": handle}
-		content, err := h.reg.Run(ctx, "promote_overlay", args, tools.ToolContext{
+		content, err := decideByRow(t, h.sqlDB, h.merge, h.ops, tools.ToolContext{
 			Identity: tools.InvocationIdentity{SessionID: h.parent, ProjectID: testdbseed.DefaultProjectID, ToolCallID: "call-promote-e2e", UserTurn: 1},
 			Source:   tools.InvocationSource{ActiveRootID: h.rootID, Roots: []projectroot.RootRef{{ID: h.rootID, Path: h.primary, IsPrimary: true}}},
 			Effects:  tools.InvocationEffects{Out: invOut},
-		})
-		testutil.FailErr(t, "run promote_overlay tool", err)
+		}, recordrelations.Landings, args)
+		testutil.FailErr(t, "land", err)
 		if !strings.Contains(content, handle) || !strings.Contains(content, "books/book-01.txt") {
-			t.Fatalf("promote_overlay content did not come from real formatter: %q", content)
+			t.Fatalf("the landing reports %q", content)
 		}
 
 		if len(invOut.ChangedFiles.Paths) != count || !invOut.FilesChanged() {
@@ -267,7 +269,7 @@ func TestPromoteOverlayStoredTranscriptRowBoundedEndToEnd(t *testing.T) {
 			Content:   content,
 			CreatedAt: time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC),
 			ToolResult: &api.ToolResult{
-				Tool:             "promote_overlay",
+				Tool:             toolcontract.ToolCommand,
 				ToolCallID:       "call-promote-e2e",
 				ToolArgs:         args,
 				Content:          content,
@@ -346,7 +348,7 @@ func TestPromoteOverlayStoredTranscriptRowBoundedEndToEnd(t *testing.T) {
 		t.Fatalf("projected action changed fact = %+v, want Files=%d", changed, largeCount)
 	}
 
-	// Eight 4 KiB files through the same real promote_overlay -> transcript persistence path stay inline.
+	// Eight 4 KiB files through the same landing -> transcript persistence path stay inline.
 	const smallCount = 8
 	const smallSize = 4 << 10
 	smallMsg, smallMsgBytes, _ := runStoredPromotion(t, smallCount, smallSize)

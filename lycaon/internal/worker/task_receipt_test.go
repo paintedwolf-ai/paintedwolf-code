@@ -171,9 +171,8 @@ func TestTaskToolPlannedWorkerDispatchNameValidationAndReplay(t *testing.T) {
 	planDeps.Plans, planDeps.Approvals, planDeps.WorkflowReady = plans, plans, plans
 	planSvc := plantest.New(t, planDeps)
 	actor := workerrecords.Actor{SessionID: "parent-1", Role: workerrecords.RoleCoordinator, PrincipalID: "parent-1"}
-	seeded, err := planSvc.PlanFromBlueprint(t.Context(), workerplan.SeedRequest{
+	seeded, err := plantest.Seed(t, sqlDB, planSvc, "seed-1", workerplan.SeedRequest{
 		Actor:         actor,
-		OperationID:   "seed-1",
 		ProjectID:     testdbseed.DefaultProjectID,
 		BlueprintPath: "plan.md",
 		WorkspacePath: dir,

@@ -15,19 +15,19 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
-	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/report"
 	"github.com/lycaon/lycaon/internal/scan"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
-	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
+	"github.com/lycaon/lycaon/internal/testutil/workflowrowstest"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/workflow"
-	workflowreview "github.com/lycaon/lycaon/internal/workflow/review"
+	"github.com/lycaon/lycaon/internal/workflow/runrows"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -46,18 +46,7 @@ func TestSecuritySurveyCompletesWithFullCoverageWithoutRepeatingWork(t *testing.
 		mu.Unlock()
 		if jobID == "" {
 			if turn == 1 {
-				snap, snapErr := progress.NewSQLStore(h.DB, sessionstore.NewSQL(h.DB)).Snapshot(ctx, parentID)
-				if snapErr != nil {
-					t.Errorf("snapshot: %v", snapErr)
-					return modelcall.Completion{}
-				}
-				updates := make([]any, 0, len(snap.Rows))
-				for _, r := range snap.Rows {
-					if r.State == progress.ProgressStatePending {
-						updates = append(updates, map[string]any{"id": r.ID, "state": "done"})
-					}
-				}
-				return modelcall.Completion{ToolCalls: []api.ToolCall{{ID: uuid.NewString(), Name: "update_progress", Args: map[string]any{"update": updates}}}}
+				return modelcall.Completion{ToolCalls: []api.ToolCall{{ID: uuid.NewString(), Name: "command", Args: RowsCommand("UPDATE plan SET state = 'done' WHERE state = 'pending'")}}}
 			}
 			return modelcall.Completion{Content: body}
 		}
@@ -86,7 +75,7 @@ func TestSecuritySurveyCompletesWithFullCoverageWithoutRepeatingWork(t *testing.
 		if assignment != nil && assignment.CoverageRequired {
 			args["coverage_review"] = CompleteCoverageReview(assignment.Subject.Facts, api.CitationGroundingCitedEvidence{Path: "audit.go", Line: 1, Excerpt: "package audit"})
 		}
-		return modelcall.Completion{ToolCalls: []api.ToolCall{{ID: uuid.NewString(), Name: "complete_leg", Args: args}}}
+		return modelcall.Completion{ToolCalls: []api.ToolCall{Delivery(uuid.NewString(), args)}}
 	}})
 	h = BuildForTest(t, WithLLMClient(mock), WithoutCoordinatorLoop(), WithWebResearchExchange(surveyAdvisoryExchange))
 	ctx := h.OwnerCtx(t, t.Context())
@@ -141,7 +130,7 @@ func TestSecuritySurveyCompletesWithFullCoverageWithoutRepeatingWork(t *testing.
 		testutil.FailErr(t, "invoke "+name, err)
 		return out
 	}
-	var legs []any
+	var legs []map[string]any
 	for i := 1; i <= 5; i++ {
 		legs = append(legs, map[string]any{"agent_type": "security-reviewer", "subject": fmt.Sprintf("Boundary %d", i), "prompt": "Review the assigned boundary.", "done_when": []any{"Account for the assigned boundary"}})
 	}
@@ -152,13 +141,16 @@ func TestSecuritySurveyCompletesWithFullCoverageWithoutRepeatingWork(t *testing.
 		gates, _ := vars["gates"].(map[string]any)
 		return gates["fanout_planned"] == true
 	}
+	rows := workflowrowstest.New(t, h.DB, h.Workflows.Manager)
 	// The plan phase refuses a plan without a threat model and leaves its gate shut.
-	var refused workflow.FanoutPlanToolResult
-	testutil.FailErr(t, "decode refused plan", json.Unmarshal([]byte(invoke("fanout_plan", map[string]any{"legs": legs})), &refused))
-	if refused.OK || refused.Error != "invalid_plan" || fanoutPlanned() {
-		t.Fatalf("plan without a threat model = %+v, gate planned %v", refused, fanoutPlanned())
+	_, err = rows.Insert(ctx, sess.ID, runrows.PlanLeg, legs...)
+	workflowrowstest.RequireRefusal(t, err, policycode.WorkflowFanoutInvalid)
+	if fanoutPlanned() {
+		t.Fatal("a plan without a threat model opened the fanout gate")
 	}
-	invoke("fanout_plan", map[string]any{"legs": legs, "threat_model": "Local application reading untrusted project content."})
+	legs[0]["threat_model"] = "Local application reading untrusted project content."
+	_, err = rows.Insert(ctx, sess.ID, runrows.PlanLeg, legs...)
+	testutil.FailErr(t, "plan the survey", err)
 	if !fanoutPlanned() {
 		t.Fatal("plan with a threat model left the fanout gate shut")
 	}
@@ -193,15 +185,17 @@ func TestSecuritySurveyCompletesWithFullCoverageWithoutRepeatingWork(t *testing.
 	}
 	submit := func(verdict map[string]any, cited, urls []any) {
 		t.Helper()
-		args := map[string]any{"verdict": verdict, "cited_evidence": cited}
-		if len(urls) > 0 {
-			args["cited_urls"] = urls
+		row := map[string]any{"verdict": verdict}
+		if len(cited) > 0 {
+			row["cited_evidence"] = cited
 		}
-		out := invoke("submit_verdict", args)
-		var result workflowreview.SubmitVerdictToolResult
-		testutil.FailErr(t, "decode accepted verdict", json.Unmarshal([]byte(out), &result))
-		if !result.OK || !result.Terminal {
-			t.Fatalf("verdict result=%+v", result)
+		if len(urls) > 0 {
+			row["cited_urls"] = urls
+		}
+		results, err := rows.Insert(ctx, sess.ID, runrows.GiveVerdict, row)
+		if err != nil || results[0].Outcome != "accepted" {
+			reject := workflowrowstest.Refusal(err)
+			t.Fatalf("verdict results = %+v, error %v, refusal %+v", results, err, reject)
 		}
 	}
 	submit(map[string]any{"verdict": "CLAIMED", "threat_model": "Local application reading untrusted project content.", "claims": []any{}, "set_asides": []any{}, "coverage": coverage()}, nil, nil)

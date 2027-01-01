@@ -48,7 +48,7 @@ func TestSecureAskOrdinaryAnswer(t *testing.T) {
 			pending, err := json.Marshal(workflowinputs.AskUserAnswerBody{Status: "pending", PhaseID: handle.PhaseID})
 			testutil.FailErr(t, "encode pending result", err)
 			toolRow := api.Message{ID: "ask-result", Role: api.MessageRoleTool, Content: string(pending),
-				ToolResult: &api.ToolResult{Tool: "ask_user", ToolCallID: request.ToolCallID, Content: string(pending)}}
+				ToolResult: &api.ToolResult{Tool: "command", ToolCallID: request.ToolCallID, Content: string(pending)}}
 			testutil.FailErr(t, "append pending tool result", store.Transcript.AppendMessages(ctx, run.SessionID, toolRow))
 			current, err := mgr.Feedback.ResolveUserFeedback(runstate.WithExpectedRevision(ctx, handle.IssuedRevision), run.SessionID, run.ID, handle.PhaseID, answer)
 			testutil.FailErr(t, "answer through ordinary feedback", err)

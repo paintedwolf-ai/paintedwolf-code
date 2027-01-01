@@ -2,6 +2,7 @@ package progress
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
@@ -98,39 +99,8 @@ func IsProgressGatedTool(name string) bool {
 	return ok
 }
 
-// SurfaceMissingUpdateProgress reports whether tools include any progress-gated
-// tool but omit update_progress, using the same gated set as
-// session host gating.
-func SurfaceMissingUpdateProgress(tools []string) bool {
-	gated := false
-	hasAuthoring := false
-	for _, tool := range tools {
-		tool = strings.TrimSpace(tool)
-		if tool == "" {
-			continue
-		}
-		if IsProgressGatedTool(tool) {
-			gated = true
-		}
-		if tool == toolcontract.ToolUpdateProgress {
-			hasAuthoring = true
-		}
-	}
-	return gated && !hasAuthoring
-}
-
-// UngatedLifecycleTools lists the offered lifecycle tools that are not
-// progress-gated.
-func UngatedLifecycleTools(offered map[string]bool) []string {
-	return ungatedLifecycleTools(offered, IsProgressGatedTool)
-}
-
-func ungatedLifecycleTools(offered map[string]bool, gated func(string) bool) []string {
-	var out []string
-	for _, tool := range toolcontract.ClassMembers(toolcontract.ClassWorkerLifecycle) {
-		if offered[tool] && !gated(tool) {
-			out = append(out, tool)
-		}
-	}
-	return out
+// GatedWithoutPlan reports whether tools include any progress-gated tool but not
+// command, which writes the plan that the gate asks for.
+func GatedWithoutPlan(tools []string) bool {
+	return slices.ContainsFunc(tools, IsProgressGatedTool) && !slices.Contains(tools, toolcontract.ToolCommand)
 }

@@ -16,7 +16,6 @@ const (
 	srcStartLimits          = "internal/prompts/worker_start_limits.go reads them from the schema of a worker's start"
 	srcCadence              = "internal/prompts/reader_facts.go:fillCoordinatorReaderFacts sets visual_review_cadence on_request"
 	srcWorkerReadScope      = "config/packs/painted-wolf/*/tools/profiles: no worker profile sets read_scope"
-	srcAskUser              = "config/packs/painted-wolf/*/tools/profiles: no worker profile admits ask_user"
 )
 
 var readerFactConstraints = map[string]map[string]string{
@@ -29,7 +28,6 @@ var readerFactConstraints = map[string]map[string]string{
 		"on_worker_branch":                   srcBranchView,
 		"plan_research_depths":               srcPlanFields,
 		"plan_stub_headings":                 srcPlanFields,
-		"recall_may_widen":                   srcCoordinatorRole,
 		"runner_inline_wait_seconds":         srcRunnerTimings,
 		"runner_park_seconds":                srcRunnerTimings,
 		"tool_profile":                       srcCoordinatorRole,
@@ -39,7 +37,6 @@ var readerFactConstraints = map[string]map[string]string{
 		"worker_leg":                         srcSessionParent,
 	},
 	RecipientWorker: {
-		"can_ask_user_secret":        srcAskUser,
 		"can_spawn_implementer":      srcSpawnRoster,
 		"can_spawn_workers":          srcSpawnRoster,
 		"card_may_dispatch":          srcCoordinatorOnlyFacts,
@@ -50,7 +47,6 @@ var readerFactConstraints = map[string]map[string]string{
 		"plan_stub_headings":         srcPlanFields,
 		"read_globs":                 srcCoordinatorOnlyFacts,
 		"read_scope_set":             srcWorkerReadScope,
-		"recall_may_widen":           srcWorkerRole,
 		"runner_inline_wait_seconds": srcRunnerTimings,
 		"runner_park_seconds":        srcRunnerTimings,
 		"surface_card_label":         srcCoordinatorOnlyFacts,

@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolschema"
 )
@@ -169,7 +170,7 @@ func CheckRules(c *Catalog, s Surfaces, rules *oar.RuleSet) (notes []string, err
 					rule.ID, tool))
 				continue
 			}
-			if !c.KnownPattern(tool) {
+			if !c.KnownPattern(tool) && !recordrelations.ValidWriteOperation(tool) {
 				problems = append(problems, fmt.Sprintf(
 					"rule %q: selector.tool names %q, which resolves to no registered tool — the clause can never match",
 					rule.ID, tool))

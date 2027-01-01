@@ -1,6 +1,0 @@
-steps:
-  - tool: "request_decision"
-    say: "If you cannot proceed without an answer, ask with {% if load %}{{ load }}, then {% endif %}{{ call }}."
-  - tool: "complete_leg"
-    say: "If you can proceed, put it in your report when you deliver with {% if load %}{{ load }}, then {% endif %}{{ call }}."
-    otherwise: "If you can proceed, put it in your final response."

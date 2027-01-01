@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/invocation"
@@ -78,7 +79,7 @@ func (f programReceiptFixture) childFor(t *testing.T, name string) toolcontract.
 	definition, err := toolcontract.ToolOperation(name, json.RawMessage(`{"type":"object"}`), contract)
 	testutil.FailErr(t, "freeze operation", err)
 	in := toolcontract.OperationInvocation{Kind: toolcontract.ProgramChildInvocation, Identity: toolcontract.ExecutionIdentity{ProgramID: f.program, NodeID: "cat-node", ExecutionID: uuid.NewString(), ParentExecutionID: f.root}, ActorID: "fixture-person", SessionID: f.session, Scope: toolcontract.OperationScope{Kind: toolcontract.SessionOperationScope}, SourceUnitID: "submitted", Span: f.span, CatalogDigest: toolcontract.LanguageCatalogDigest()}
-	expanded, release, err := toolcontract.NewReviewedOperationInputs(t.Context(), progressMemory(t), map[string]any{"path": "input"})
+	expanded, release, err := toolcontract.NewReviewedOperationInputs(t.Context(), programMemory(t), map[string]any{"path": "input"})
 	testutil.FailErr(t, "freeze lossless expanded arguments", err)
 	defer release()
 	testutil.FailErr(t, "prepare dynamic child", f.recorder.PrepareChild(t.Context(), toolcontract.ProgramChildStart{ParentReceiptID: f.parent, Invocation: in, Definition: definition, ArgumentsReference: "output:expanded-input", ExpandedInputs: expanded, Canonical: "cat input"}))
@@ -99,7 +100,7 @@ func (f programReceiptFixture) childFor(t *testing.T, name string) toolcontract.
 func (f programReceiptFixture) start(t *testing.T, bound toolcontract.BoundOperation) {
 	t.Helper()
 	inputs := f.capture(t)
-	review, release, err := toolcontract.NewReviewedOperationInputs(t.Context(), progressMemory(t), map[string]any{"path": "input"})
+	review, release, err := toolcontract.NewReviewedOperationInputs(t.Context(), programMemory(t), map[string]any{"path": "input"})
 	testutil.FailErr(t, "freeze actual lossless reviewed inputs", err)
 	defer release()
 	observer := invocation.ProgramAdmissionRecorder{Recorder: f.recorder, Inputs: inputs}
@@ -175,4 +176,13 @@ func TestProgramForReceiptFindsOnlyTheProgramThatReceiptLaunched(t *testing.T) {
 	if _, err := f.recorder.ProgramForReceipt(t.Context(), f.session, plain.ID); !errors.Is(err, invocation.ErrProgramNotFound) {
 		t.Fatalf("receipt without a program: %v", err)
 	}
+}
+
+func programMemory(t *testing.T) *toolcontract.ProgramMemory {
+	t.Helper()
+	limits, err := toolcontract.CatalogProgramMemoryLimits()
+	testutil.FailErr(t, "catalog memory limits", err)
+	memory, err := toolcontract.NewProgramMemory(limits)
+	testutil.FailErr(t, "program memory", err)
+	return memory
 }

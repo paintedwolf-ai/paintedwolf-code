@@ -1,8 +1,6 @@
 steps:
-  - tool: "command_output"
-    args:
-      cursor: 0
+  - program: ["wait", "HANDLE"]
     complete: true
     pick:
-      handle: "paintedwolf.live_command_handles"
-    say: "{% if load %}{{ load }}, then {% endif %}{{ call }} shows what the command does next."
+      "1": "paintedwolf.live_command_handles"
+    say: "{% if load %}{{ load }}, then {% endif %}{{ call }} waits until the command has ended and shows how."

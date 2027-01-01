@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/flosch/pongo2/v6"
+
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/extpacks"
@@ -277,7 +278,7 @@ func AuditStockSkillSurfaces(ctx context.Context, stock *Stock, cache *hoststate
 			}
 			pairKey := fmt.Sprintf("%s\x00%s\x00%s\x00%v/%v/%v/%v/%v/%v/%v/%v/%v/%v",
 				catalogRev, sk.Name, auth.Digest, vars["can_git_read"], vars["can_any_git_read"], vars["can_git_commit"],
-				vars["has_git"], vars["has_any_git_root"], vars["root_count"], vars["can_ask_user_secret"],
+				vars["has_git"], vars["has_any_git_root"], vars["root_count"], vars["can_write"],
 				vars["session_scratch_dir"], vars["on_worker_branch"], vars["worker_leg"])
 			if !seenRenderAuth[pairKey] {
 				seenRenderAuth[pairKey] = true

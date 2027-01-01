@@ -68,7 +68,8 @@ type PromptRunResult struct {
 	LastAssistantID      string
 	LastOutputID         string
 	LastAssistantContent string
-	TurnTools            []string
+	// TurnTools are the tools that ran and the row operations they carried out.
+	TurnTools []string
 	// Reach is what the final model request could call.
 	Reach                toolreach.Request
 	TasksDispatchedCount int

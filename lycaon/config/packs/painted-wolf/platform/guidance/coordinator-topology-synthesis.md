@@ -9,4 +9,4 @@ Read the scaffold topology output below (authoritative for this workflow phase).
 {{ topology_output }}
 {% endif %}
 
-When the summary is complete, the host advances the report phase automatically — do not call the phase-advance tool from coordinator prose.
+When the summary is complete, the host advances the report phase automatically — do not leave the phase yourself.

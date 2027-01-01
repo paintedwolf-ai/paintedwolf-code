@@ -44,10 +44,10 @@ func (s staticJobNames) NamesByJob(_ context.Context, jobID string) (workerrecor
 func TestCurrentProgressSnapshotUsesRootStoreIndependentlyOfHistory(t *testing.T) {
 	store := progresstest.New(t, "root", "child")
 	progresstest.SeedRows(t, store, "root",
-		progress.RowSpec{Label: "Deliver"},
-		progress.RowSpec{Label: "Verify"},
+		progresstest.Item{Label: "Deliver"},
+		progresstest.Item{Label: "Verify"},
 	)
-	progresstest.SeedRows(t, store, "child", progress.RowSpec{Label: "Wrong scope"})
+	progresstest.SeedRows(t, store, "child", progresstest.Item{Label: "Wrong scope"})
 
 	closure := progressclosure.New(workerrecords.New(testdbfixture.Open(t, "worker-progress.db")))
 	closure.SetProgress(store)
@@ -77,7 +77,7 @@ func TestCurrentProgressSnapshotUsesRootStoreIndependentlyOfHistory(t *testing.T
 			t.Fatal("current snapshot reused older transcript state")
 		}
 		previousLabel = snapshot.Rows[0].Label
-		progresstest.UpdateRows(t, store, "root", progress.UpdateRowSpec{
+		progresstest.UpdateRows(t, store, "root", progresstest.Change{
 			ID: "p1", Label: progresstest.Label("Deliver revised"),
 		})
 	}

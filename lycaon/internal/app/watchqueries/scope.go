@@ -17,7 +17,12 @@ import (
 
 // observedStore names an in-memory store, or the part of it that belongs to a
 // project, one of its roots, or a session. An empty field covers every one.
-type observedStore struct{ store, project, root, session string }
+type observedStore struct {
+	store, project, root, session string
+	// rearms limits a notice to the repeating watches that have fired and wait
+	// for their condition to end.
+	rearms bool
+}
 
 // reaches reports whether an advance of s can change what reader sees.
 func (s observedStore) reaches(reader observedStore) bool {

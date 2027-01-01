@@ -89,6 +89,12 @@ func lineContentIndex(rec Record, claimPath string) map[int]string {
 	return idx
 }
 
+// LineAt returns what rec showed at a line of path.
+func (rec Record) LineAt(path string, line int) (string, bool) {
+	text, ok := lineContentIndex(rec, path)[line]
+	return text, ok
+}
+
 // excerptLinesNormalized returns the excerpt's non-empty lines in match form.
 func excerptLinesNormalized(excerpt string) []string {
 	excerpt = strings.TrimSpace(excerpt)

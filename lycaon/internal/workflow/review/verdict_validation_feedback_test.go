@@ -20,7 +20,7 @@ func TestVerdictInvalidDetailsPreservesClaimRepairFacts(t *testing.T) {
 	if data["reason"] != "claim_outcome_required" || !slices.Equal(data["missing_claim_ids"].([]string), missing) || !slices.Equal(data["expected_claim_ids"].([]string), missing) {
 		t.Fatalf("lost structured repair: %+v", data)
 	}
-	if data["expected_call"] != describeVerdictCall("{verdict: CHALLENGED}") || data["issues"] != err.Error() {
+	if data["expected_call"] != "{verdict: CHALLENGED}" || data["issues"] != err.Error() {
 		t.Fatalf("lost schema or independent issues: %+v", data)
 	}
 	ordinary := verdictInvalidDetails("{}", errors.New("wrong field"))

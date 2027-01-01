@@ -1037,6 +1037,7 @@ func recordWriteFixture(t *testing.T) (*programtest.Fixture, *recordcommitstest.
 	}
 	f.Runtime.Executor.Records.SetWrites(toolexecution.RecordWrites{
 		Store: bench.Store, Relations: recordcommitstest.Relations(), Profiles: f.Boundary,
+		Rules:   recordcommitstest.NoRules,
 		Current: func(_ context.Context, tc tools.ToolContext) (tools.ToolContext, error) { return tc, nil },
 	})
 	return f, bench

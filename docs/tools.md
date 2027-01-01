@@ -129,11 +129,11 @@ The source ledger records every project change with its actor, read through one 
 
 ### Worker scope coordination
 
-`task`, or a row inserted into `workers`, starts a named worker with a bounded brief; workers reacquire source through tools rather than inheriting a transcript. Task paths are guidance and never widen or narrow a boundary. While any worker runs, the coordinator only reads and reviews ([Coordination](coordination.md#execution-modes)).
+A row inserted into `workers` starts a named worker with a bounded brief; workers reacquire source through tools rather than inheriting a transcript. Task paths are guidance and never widen or narrow a boundary. While any worker runs, the coordinator only reads and reviews ([Coordination](coordination.md#execution-modes)).
 
 ### Promotion
 
-Promotion checks current evidence and conflicts of prepared bytes, then lands the overlay atomically. The model sees a bounded summary; the overlay manifest holds the complete record, and a spill manifest lists omitted paths ([Changed paths](worker-result-contract.md#changed-paths)). A folder `path` selects everything below it to preview or drop; dropped paths report `dropped` and leave the project unchanged. `shelve_overlay` keeps a result unlanded with a reason; `reject_overlay` discards it.
+Promotion checks current evidence and conflicts of prepared bytes, then lands the overlay atomically. The model sees a bounded summary; the overlay manifest holds the complete record, and a spill manifest lists omitted paths ([Changed paths](worker-result-contract.md#changed-paths)). The coordinator reads `result_changes`, and decides by inserting a row: `landings` lands a result, `rejections` discards it and `shelvings` keeps it unlanded with a reason. A folder in `dropped_paths` covers everything below it; dropped paths stay as they are in the project. The row keeps the outcome.
 
 ### Scans
 

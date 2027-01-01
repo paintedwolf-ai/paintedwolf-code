@@ -180,7 +180,7 @@ func TestCompositeWorkerContextToolsAndChecklists(t *testing.T) {
 	matcher, err := prompts.LoadPlaybookMatcherEffective(contract)
 	testutil.FailErr(t, "load playbook matcher", err)
 
-	want := []string{"command", "edit", "grep", "list_dir", "read", "scan_pack", "write"}
+	want := []string{"command", "edit", "grep", "list_dir", "read", "write"}
 	c := &workercontext.CompositeWorkerContext{
 		Tools: workercontext.LegToolListerFunc(func(_ context.Context, _ *api.Session, profileID string) ([]string, error) {
 			if profileID != "implement" {
@@ -250,7 +250,7 @@ func TestCompositeWorkerContextScanDigestAndInvocationPreservation(t *testing.T)
 			return digestScans{}, nil
 		},
 		Tools: workercontext.LegToolListerFunc(func(context.Context, *api.Session, string) ([]string, error) {
-			return []string{"scan_query"}, nil
+			return []string{"command"}, nil
 		}),
 		AgentsFor: func(*api.Session) profiles.AgentProfileResolver { return agents },
 		AgentsMDChain: func(got context.Context, childID, _ string, _ []string) (api.Message, error) {

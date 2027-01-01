@@ -168,7 +168,7 @@ func TestWatchedRelationsDeclareTheTablesTheyRead(t *testing.T) {
 			}
 		}
 	}
-	if noReaderYet := []recordrelations.Name{recordrelations.CommandResults, recordrelations.EndpointReadiness}; !slices.Equal(unread, noReaderYet) {
+	if noReaderYet := []recordrelations.Name{recordrelations.CommandResults}; !slices.Equal(unread, noReaderYet) {
 		t.Errorf("relations without a reader: %v, want %v", unread, noReaderYet)
 	}
 }
@@ -308,10 +308,12 @@ func seedWatchedRows(t *testing.T, host *app.ServeApp, sess *wire.Session, root 
 	exec(`INSERT INTO worker_decision_log (decision_id, transition, parent_session_id, child_session_id, job_id, question, created_at)
 		VALUES ('d-1', 'opened', ?1, 'watched-child', 'watched-next', 'which?', ?2)`, sess.ID, at)
 	for seq, role := range []string{"coordinator", "worker"} {
-		exec(`INSERT INTO worker_messages (id, worker_id, seq, sender_role, sender_id, recipient_role, round_ordinal, body, needs_reply, operation_id, created_at)
-			VALUES ('watched-message-' || ?1, 'worker-watched-job', ?1, ?2, 'sender', ?3, 2, 'text', 0, 'message-' || ?1, ?4)`,
+		exec(`INSERT INTO worker_messages (id, worker_id, seq, sender_role, sender_id, recipient_role, kind, round_ordinal, body, needs_reply, operation_id, created_at)
+			VALUES ('watched-message-' || ?1, 'worker-watched-job', ?1, ?2, 'sender', ?3, CASE ?2 WHEN 'coordinator' THEN 'instruction' ELSE 'note' END, 2, 'text', 0, 'message-' || ?1, ?4)`,
 			seq+1, role, map[string]string{"coordinator": "worker", "worker": "coordinator"}[role], at)
 	}
+	exec(`INSERT INTO process_runs (handle, attempt, session_id, incarnation, mode, backgrounded, command, started_at, ended_at, outcome, sub_state, exit_code)
+		VALUES ('watched-command', 1, ?1, 'earlier', 'program', 1, 'make', ?2, ?2, 'succeeded', 'exited', 0)`, sess.ID, at)
 	exec(`INSERT INTO findings (session_id, agent, summary, ref, created_at) VALUES (?1, 'explorer', 'shared', 'a.go', ?2)`, sess.ID, at)
 
 	testdbseed.InsertSessionWorkflowRun(t, host.DB, "watched-run", sess.ID, "running")
@@ -408,8 +410,8 @@ func TestWatchedChangesNameTheirPlace(t *testing.T) {
 		}
 		exec(statement)
 	}
-	exec(`INSERT INTO worker_messages (id, worker_id, seq, sender_role, sender_id, recipient_role, round_ordinal, body, needs_reply, operation_id, created_at)
-		VALUES ('watched-message-3', 'worker-watched-job', 3, 'coordinator', 'sender', 'worker', 2, 'text', 0, 'message-3', ?1)`, at)
+	exec(`INSERT INTO worker_messages (id, worker_id, seq, sender_role, sender_id, recipient_role, kind, round_ordinal, body, needs_reply, operation_id, created_at)
+		VALUES ('watched-message-3', 'worker-watched-job', 3, 'coordinator', 'sender', 'worker', 'instruction', 2, 'text', 0, 'message-3', ?1)`, at)
 	exec(`INSERT INTO worker_result_dispositions (result_id, worker_id) VALUES ('watched-result', 'worker-watched-job')`)
 	exec(`INSERT INTO worker_round_openings (worker_id, round, seq) VALUES ('worker-watched-job', 2, 1)`)
 	exec(`INSERT INTO worker_message_reads (worker_id, seq, reader_session_id, read_at, source) VALUES ('worker-watched-job', 1, 'watched-child', ?1, 'presented')`, at)

@@ -18,7 +18,6 @@ import (
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/rules/rulestest"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
@@ -67,11 +66,11 @@ func TestSpecToolFeedbackRejectShape(t *testing.T) {
 
 	scenarios := []specRejectScenario{
 		{
-			name: "delegation forbidden smoke", tool: "plan_from_blueprint", plan: stubComplete,
+			name: "delegation forbidden smoke", tool: "blueprint_plans.insert", plan: stubComplete,
 			wantCode: "SPEC_POSTURE_DELEGATION_FORBIDDEN", wantPhase: "4",
 		},
 		{
-			name: "state forbidden", tool: toolcontract.ToolStateStart, plan: stubComplete,
+			name: "state forbidden", tool: "workflow_proposals.insert", plan: stubComplete,
 			wantCode: "SPEC_POSTURE_STATE_FORBIDDEN", wantPhase: "4",
 		},
 		{

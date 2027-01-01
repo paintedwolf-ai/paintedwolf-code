@@ -8,11 +8,9 @@ import (
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 )
 
-// CheckCoverageIDs verifies the host can name its current facts in the offered
-// contract before asking a model to submit them.
-func CheckCoverageIDs(call map[string]any, loop workflowdef.ReviewLoopDef, facts reviewcoverage.Facts) error {
-	props, _ := call["properties"].(map[string]any)
-	verdict, _ := props["verdict"].(map[string]any)
+// CheckCoverageIDs verifies that the composed verdict can name the host's current
+// facts before a model is asked for it.
+func CheckCoverageIDs(verdict map[string]any, loop workflowdef.ReviewLoopDef, facts reviewcoverage.Facts) error {
 	members, _ := verdict["properties"].(map[string]any)
 	for field, kind := range loop.VerdictSchema {
 		if kind != workflowdef.VerdictCoverageType {

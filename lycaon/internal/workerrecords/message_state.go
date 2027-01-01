@@ -75,7 +75,7 @@ func (m *Messages) MessageStates(ctx context.Context, actor Actor, workerID stri
 func outstandingSeqs(ctx context.Context, q *db.Queries, workerID string, recipient Role, readerSessionID string) ([]int64, error) {
 	var seqs []int64
 	for after := int64(0); ; after = seqs[len(seqs)-1] {
-		page, err := listOutstandingWithQueries(ctx, q, workerID, recipient, "", readerSessionID, after, sql.NullInt64{}, sql.NullInt64{}, false, MaxPageMessages, math.MaxInt)
+		page, err := listOutstandingWithQueries(ctx, q, workerID, recipient, "", "", readerSessionID, after, sql.NullInt64{}, sql.NullInt64{}, false, MaxPageMessages, math.MaxInt)
 		if err != nil {
 			return nil, err
 		}

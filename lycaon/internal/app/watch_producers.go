@@ -60,12 +60,10 @@ func wireWatchProducers(b *serveBuilder, watchStore *watch.Store) {
 			stored.SetOnChanged(decisionChanged)
 		}
 	}
-	if b.boards != nil && b.boards.AnswerDecision != nil {
-		if resolver, ok := b.boards.AnswerDecision.Resolver.(*worker.SQLDecisionResolver); ok {
-			resolver.SetOnResolved(func(ctx context.Context, answered api.WorkerDecisionRequest) {
-				decisionChanged(ctx, strings.TrimSpace(answered.ChildSessionID))
-			})
-		}
+	if b.boards != nil && b.boards.DecisionAnswers != nil {
+		b.boards.DecisionAnswers.Resolver.SetOnResolved(func(ctx context.Context, answered api.WorkerDecisionRequest) {
+			decisionChanged(ctx, strings.TrimSpace(answered.ChildSessionID))
+		})
 	}
 	if b.sessions != nil && b.sessions.Manager != nil {
 		mgr := b.sessions.Manager
@@ -138,6 +136,9 @@ func wireProcessOutputWatchProducer(b *serveBuilder, watchStore *watch.Store) {
 			return watchStore.NotifyProcessOutput(ctx, sessionID, handle)
 		}})
 	})
+	if b.watchQueries != nil {
+		bg.Output.SetChangedHook(b.startup.ctx, b.watchQueries.CommandChanged)
+	}
 }
 
 func bindWorkerOutcomeWatches(b *serveBuilder, bridge *worker.SessionOutcomeBridge) {

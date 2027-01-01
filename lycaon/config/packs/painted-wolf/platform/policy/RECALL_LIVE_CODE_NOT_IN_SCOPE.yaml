@@ -3,21 +3,21 @@ id: RECALL_LIVE_CODE_NOT_IN_SCOPE
 kind: schema
 on: tool.rejected
 selector:
-  tools:
-    - recall
+  x-paintedwolf-tools:
+    - {class: program_execution}
+    - {class: python_execution}
 requires_facts: [paintedwolf.can_find, paintedwolf.can_grep, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "RECALL_LIVE_CODE_NOT_IN_SCOPE"
 effect: block
 x-paintedwolf-category: recoverable
-x-paintedwolf-emit: guard:recall
-message: recall reads the record, not the working tree.
-what: recall reads the record, not the working tree.
-cause: The query asked for kind:code or kind:file, which are matches against files as they are now.
-why: The two answer different questions. A recalled observation is dated and may be stale; a tree match is current. One result shape carrying both would leave no way to tell which one you got.
-fix: '{% if paintedwolf.can_grep %}Use grep for current-tree content.{% endif %}{% if paintedwolf.can_find %} Use find for current paths.{% endif %} Current-source evidence requires an offered source tool; recall retrieves dated observations, including completed legs, and cannot establish current file contents.'
-instead: Use an offered current-source tool, or report the missing evidence
+x-paintedwolf-emit: guard:command_composition_redirect
+message: A search of the records does not read the files as they are now.
+what: A search of the records does not read the files as they are now. The statement did not run.
+cause: The query asked for kind:code or kind:file.
+why: A record is dated and can be older than the file. One answer with both would not show which is which.
+fix: 'Leave `kind` out to find what was recorded.{% if paintedwolf.can_grep %} Use grep for the text of files as they are now.{% endif %}{% if paintedwolf.can_find %} Use find for paths.{% endif %}'
+instead: ''
 x-paintedwolf-scenarios:
   - id: default
     vars:
-      profile: coordinator
-      tool: recall
+      tool: command

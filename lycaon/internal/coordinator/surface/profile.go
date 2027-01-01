@@ -318,15 +318,7 @@ func CompileToolPlan(profile TurnProfile, rootCount int) (toolsurface.Plan, erro
 				}
 			}
 		}
-		if profile.AdvanceWhenGateMet == string(api.AdvanceWhenGateMetCoordinator) {
-			if promoted, filterErr := FilterSurfaceToolsForRootCount([]string{"workflow_advance"}, rootCount); filterErr == nil && len(promoted) > 0 {
-				plan = plan.Promote(promoted...)
-			}
-		}
 		plan = applyAskCatalogCeiling(plan)
-		if !profile.WorkflowActive {
-			plan = plan.Without("ask_user", toolcontract.ToolUpdateProgress)
-		}
 	}
 	return plan, err
 }

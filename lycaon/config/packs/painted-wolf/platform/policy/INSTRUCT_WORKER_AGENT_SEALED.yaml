@@ -2,14 +2,12 @@ spec_version: "1.0"
 id: INSTRUCT_WORKER_AGENT_SEALED
 kind: schema
 on: tool.rejected
-selector:
-  tools:
-    - instruct_worker
+selector: {}
 requires_facts: [paintedwolf.next_steps, paintedwolf.rejection_code, paintedwolf.worker]
 when: paintedwolf.rejection_code == "INSTRUCT_WORKER_AGENT_SEALED"
 effect: block
 x-paintedwolf-category: recoverable
-x-paintedwolf-emit: guard:instruct_worker
+x-paintedwolf-emit: guard:tool
 message: 'This worker''s agent cannot change.'
 what: 'This worker''s agent cannot change.'
 cause: It is a reviewer or bound to a plan or workflow, so its role and agent are sealed.
@@ -20,4 +18,4 @@ x-paintedwolf-scenarios:
   - id: default
     vars:
       session_role: coordinator
-      tool: instruct_worker
+      tool: command

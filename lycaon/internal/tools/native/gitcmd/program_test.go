@@ -227,8 +227,8 @@ func newProgramFixture(t *testing.T) *programFixture {
 	testutil.FailErr(t, "compile profile effects", err)
 	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{{ID: "fixture", CommandEffects: classes}})
 	executor := toolexecution.NewExecutor(toolprofiles.NewProfilePolicyEngine(boundary), registry, "fixture")
-	owner := progress.NewSQLStore(database, store.NewSQL(database))
-	progresstest.SeedRows(t, owner, session, progress.RowSpec{Label: "Run the fixture program"})
+	owner := progresstest.Over(database, progress.NewSQLStore(database, store.NewSQL(database)))
+	progresstest.SeedRows(t, owner, session, progresstest.Item{Label: "Run the fixture program"})
 	background := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
 	t.Cleanup(func() { _ = background.Lifecycle.Close(context.Background()) })
 	evidenceStore := store.NewSQL(database).Evidence

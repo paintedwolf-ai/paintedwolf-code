@@ -99,7 +99,7 @@ func TestReportVerdict_ProjectsWhateverTheSchemaDeclared(t *testing.T) {
 	}
 }
 
-// The citation channels submit_verdict carries beside the verdict are not
+// The citation channels a verdict row carries beside the verdict are not
 // schema members, and a composite value is not a member's text — neither
 // reaches the page whatever its key.
 func TestReportVerdict_ReservedCitationChannelsAreNotFields(t *testing.T) {

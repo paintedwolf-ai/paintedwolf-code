@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/citationmd"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
@@ -21,7 +20,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -167,7 +165,7 @@ func TestProseFinishTurnForbidsCoordinatorToolUse(t *testing.T) {
 	procedures := 0
 	loop := NewPromptLoopForTest(PromptLoopDeps{
 		Context: ContextDeps{
-			Policy: registryTestPolicy{metas: []tools.ToolMeta{{Name: "command"}, {Name: "submit_verdict"}}},
+			Policy: registryTestPolicy{metas: []tools.ToolMeta{{Name: "command"}, {Name: "command_output"}}},
 			BuildMessages: func(_ context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 				return history, nil
 			},
@@ -376,50 +374,6 @@ func testCoordinatorReader(t *testing.T, offered ...string) prompts.Reader {
 	})
 	testutil.FailErr(t, "reader", err)
 	return reader
-}
-
-func TestCitationRepairQuestionCannotParkOrConsumeRetainedAnswer(t *testing.T) {
-	const report = "The app rendered its home screen and displayed the expected title."
-	retained := guidance.RetainedCloseout{Active: true, CitationRepair: true, Attempt: 1, Draft: guidance.ParseCloseoutDraft(report, citationmd.Options{}), Revision: 2}
-	registry := toolstest.NewRegistry()
-	testutil.FailErr(t, "register evidence read", registry.Register("read", func(context.Context, map[string]any, tools.ToolContext) (string, error) { return "observed", nil }))
-	asks := 0
-	testutil.FailErr(t, "register interaction owner", registry.Register("ask_user", func(context.Context, map[string]any, tools.ToolContext) (string, error) { asks++; return "park", nil }))
-	loop := NewPromptLoopForTest(PromptLoopDeps{
-		Context: ContextDeps{Tools: registry, Policy: registryTestPolicy{metas: []tools.ToolMeta{{Name: "recall"}, {Name: "ask_user"}, {Name: "request_tools"}}}, BuildMessages: func(_ context.Context, _ *api.Session, h []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
-			return h, nil
-		}},
-		Closeout: CloseoutDeps{CloseoutStallState: func(context.Context, string) guidance.RetainedCloseout { return retained }, CloseoutTrackingDeps: CloseoutTrackingDeps{ResumeCloseoutWork: func(context.Context, string) { retained = guidance.RetainedCloseout{} }}},
-	})
-	sess := &api.Session{ID: "repair", AgentType: prompts.CoordinatorProfileID, Posture: api.SessionPostureBuild, Mode: api.SessionModeAsk, WorkspacePath: t.TempDir()}
-	h := []api.Message{{Role: api.MessageRoleUser, Content: "Report the outcome"}}
-	state := &promptLoopTurnState{}
-	state.coordinatorFrameReady = true
-	state.coordinatorFrame.RunContext.RunID = "run"
-	state.coordinatorFrame.RunContext.PhaseCoordinatorSurface = "implement_routing"
-	req, err := loop.Model.buildTurnRequest(t.Context(), sess, sess.ID, h, prompts.CoordinatorProfileID, 0, 20, false, state)
-	testutil.FailErr(t, "build repair request", err)
-	names := offeredToolNames(req.Req.Tools)
-	call := api.ToolCall{ID: "ask", Name: "ask_user", Args: map[string]any{"prompt": "?"}}
-	loop.Closeout.retireBeforeEffects(t.Context(), sess.ID, state, []api.ToolCall{call})
-	state.turnToolPlan = req.ToolPlan
-	tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sess.ID}}
-	applyTurnStateToToolContext(t.Context(), &tc, h, req.SurfaceID, state)
-	result := loop.Tools.executeToolCall(t.Context(), sess, sess.ID, "", h, call, tc, nil, 0, "", api.CoordinatorRunContext{})
-	loop.Closeout.retireAfterCommands(t.Context(), sess.ID, state, []api.ToolCall{call}, h, "assistant")
-	if result.reject == nil || result.reject.Code() != policycode.AskUserDuringCitationRepair || result.invoked || asks != 0 || !retained.Active || retained.Revision != 2 || retained.Draft.Parsed.Source != report {
-		t.Fatalf("question count %d, retained %+v, result %+v", asks, retained, result.reject)
-	}
-	loop.Closeout.resumeWork(t.Context(), sess.ID, state)
-	req, err = loop.Model.buildTurnRequest(t.Context(), sess, sess.ID, h, prompts.CoordinatorProfileID, 1, 20, false, state)
-	testutil.FailErr(t, "build resumed request", err)
-	if resumed := offeredToolNames(req.Req.Tools); !slices.Equal(names, resumed) || !slices.Contains(names, "ask_user") {
-		t.Fatalf("tool list changed with the repair: %v, then %v", names, resumed)
-	}
-	applyTurnStateToToolContext(t.Context(), &tc, h, req.SurfaceID, state)
-	if denied := turnDenialCode(sess, &tc, "ask_user"); !denied.IsZero() {
-		t.Fatalf("question refused after the repair: %v", denied)
-	}
 }
 
 func TestBuildTurnRequestCarriesStandingStateWithoutMutatingAcrossDiscardedPlans(t *testing.T) {

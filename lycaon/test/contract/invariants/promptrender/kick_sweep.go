@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
 	"github.com/lycaon/lycaon/internal/worker/jobstate"
+	"github.com/lycaon/lycaon/internal/workflow/runrows"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 )
@@ -126,7 +127,7 @@ func kickOccurrenceProducible(kick string, data map[string]any, reader prompts.R
 	if named, ok := data["tools"].([]string); ok && slices.ContainsFunc(named, func(t string) bool { return !slices.Contains(offered, t) }) {
 		return false
 	}
-	if data["advance_when_gate_met"] == "coordinator" && !slices.Contains(offered, "workflow_advance") {
+	if data["advance_when_gate_met"] == "coordinator" && !reader.CanChangeRecord(runrows.LeavePhase) {
 		return false
 	}
 	mints := reader.Mints()
@@ -490,7 +491,7 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"partial_workers":                   0,
 		"batch_phase":                       "integrate",
 		"guidance":                          "Store secret via Den settings.",
-		"tools":                             []string{"command", "recall"},
+		"tools":                             []string{"command", "wait"},
 		"scanner_id":                        "semgrep",
 		"scan_id":                           "scan-1",
 		"scan_status":                       "failed",

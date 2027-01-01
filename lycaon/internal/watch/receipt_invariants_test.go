@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -22,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/recall"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/closeoutevidence"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -256,7 +258,7 @@ func verifyParkedWatchReceipt(t *testing.T, ws *watch.Store, repos *store.Reposi
 		wokeCalled = true
 		wokeWinner = winner
 	})
-	parkRes, err := ws.SelectOrPark(t.Context(), watch.SelectRequest{
+	parkRes, err := watch.SelectOrPark(t.Context(), t, ws, watch.SelectRequest{
 		Owner:     owner,
 		Handles:   []string{reg.Handle},
 		AllowPark: true,
@@ -448,7 +450,7 @@ func TestWatchMatchReceiptInvariantI7(t *testing.T) {
 				if hasReserved {
 					continue
 				}
-				sel, err := ws.SelectOrPark(t.Context(), watch.SelectRequest{
+				sel, err := watch.SelectOrPark(t.Context(), t, ws, watch.SelectRequest{
 					Owner:     owner,
 					Handles:   []string{reg.Handle},
 					AllowPark: false,
@@ -533,56 +535,35 @@ func TestWatchMatchReceiptRecallAfterBlockLeavesPrompt(t *testing.T) {
 
 	delivered := batch.Matches[0]
 	svc := recall.NewService(ws.Database().(db.ReadHandle), dataDir)
-	res, err := svc.Answer(t.Context(), recall.Request{
-		Query: "handle:" + delivered.ReceiptHandle,
-		Caller: recall.Caller{
-			SessionID: sessID,
-			ProjectID: testdbseed.DefaultProjectID,
-		},
-		Widen: recall.WidenDefault,
-	})
-	testutil.FailErr(t, "recall watch_match handle", err)
-	if res.Resolution != recall.ResolutionMatched || len(res.Hits) != 1 {
-		t.Fatalf("recall did not resolve %s: resolution=%s hits=%+v", delivered.ReceiptHandle, res.Resolution, res.Hits)
+	read := func(session, handle string) []string {
+		t.Helper()
+		readers := &recordrelations.Readers{}
+		svc.BindRelations(readers, recall.RelationCaller{ProjectID: testdbseed.DefaultProjectID, Topology: recordrelations.Topology{SessionID: session, RootSessionID: session}})
+		rows, _, err := readers.ObservationLines(t.Context(), recordrelations.Request{Equal: map[string]any{"handle_id": handle}})
+		testutil.FailErr(t, "read "+handle, err)
+		lines := []string{}
+		for _, row := range rows {
+			lines = append(lines, row.Text)
+		}
+		return lines
 	}
-	wantBody := []string{watch.FormatDeliveredMatch(delivered)}
-	if res.Hits[0].Handle != delivered.ReceiptHandle || !reflect.DeepEqual(res.Hits[0].Body, wantBody) {
-		t.Fatalf("recall hit mismatch: handle=%q body=%v, want handle=%q body=%v",
-			res.Hits[0].Handle, res.Hits[0].Body, delivered.ReceiptHandle, wantBody)
+	if got, want := read(sessID, delivered.ReceiptHandle), strings.Split(watch.FormatDeliveredMatch(delivered), "\n"); !slices.Equal(got, want) {
+		t.Fatalf("%s reads %q, want %q", delivered.ReceiptHandle, got, want)
 	}
-
-	// Out-of-scope session in the same project cannot recall another session's watch_match.
+	// Another session of the project does not read it.
 	otherSessID := "sess-recall-other"
 	testdbseed.InsertSession(t, ws.Database(), otherSessID, testdbseed.DefaultProjectID)
-	otherRes, err := svc.Answer(t.Context(), recall.Request{
-		Query: "handle:" + delivered.ReceiptHandle,
-		Caller: recall.Caller{
-			SessionID: otherSessID,
-			ProjectID: testdbseed.DefaultProjectID,
-		},
-		Widen: recall.WidenDefault,
-	})
-	testutil.FailErr(t, "recall out-of-scope watch_match handle", err)
-	if otherRes.Resolution == recall.ResolutionMatched || len(otherRes.Hits) != 0 {
-		t.Fatalf("out-of-scope session recalled %s: resolution=%s hits=%+v", delivered.ReceiptHandle, otherRes.Resolution, otherRes.Hits)
+	if got := read(otherSessID, delivered.ReceiptHandle); len(got) != 0 {
+		t.Fatalf("another session reads %q", got)
 	}
 
-	// Tool-produced evidence kinds are not served through the non-tool ledger fallback.
-	testutil.FailErr(t, "seed unindexed tool record", repos.Evidence.UpsertEvidenceRecord(t.Context(), sessID, evidence.Record{
+	// A recorded tool result that no message holds is not read back.
+	testutil.FailErr(t, "seed a result without a message", repos.Evidence.UpsertEvidenceRecord(t.Context(), sessID, evidence.Record{
 		Handle: "read#1", Kind: "read", Shape: evidence.ShapeFileRegion, Fidelity: evidence.FidelityStructured,
 		Path: "a.go", Body: []string{"package main"},
 	}))
-	toolRes, err := svc.Answer(t.Context(), recall.Request{
-		Query: "handle:read#1",
-		Caller: recall.Caller{
-			SessionID: sessID,
-			ProjectID: testdbseed.DefaultProjectID,
-		},
-		Widen: recall.WidenDefault,
-	})
-	testutil.FailErr(t, "recall unindexed tool handle", err)
-	if toolRes.Resolution == recall.ResolutionMatched || len(toolRes.Hits) != 0 {
-		t.Fatalf("non-tool fallback unexpectedly served tool-produced read#1: %+v", toolRes)
+	if got := read(sessID, "read#1"); len(got) != 0 {
+		t.Fatalf("a result without a message reads %q", got)
 	}
 }
 

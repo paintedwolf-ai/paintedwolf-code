@@ -1,5 +1,6 @@
 steps:
-  - tool: "pack_board"
+  - record: "decision_requests"
+    where: {state: "waiting"}
     complete: true
-    say: "Find which workers are asking with {% if load %}{{ load }}, then {% endif %}{{ call }}."
-    otherwise: "Answer only a worker that is asking a question."
+    say: "See which questions wait for an answer with {% if load %}{{ load }}, then {% endif %}{{ call }}, and use the `request_id` of one of them."
+    otherwise: "Answer only a question that is still waiting."

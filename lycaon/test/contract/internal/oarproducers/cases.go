@@ -674,7 +674,7 @@ func (p *CaseProducer) toolKnob(rule *oar.Rule, fallback string, sources []strin
 		// Only a search tool has a run of searches that found nothing.
 		add(toolcontract.ToolGrep)
 	}
-	add(fallback, "command", "recall", "task")
+	add(fallback, "command", "task")
 	add(rule.Tools()...)
 	add(literals("tool", sources...)...)
 	add(literals("paintedwolf.operation", sources...)...)

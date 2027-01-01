@@ -264,7 +264,7 @@ func TestProgramParkSettlesWithTheCompleteResult(t *testing.T) {
 	if parked.State != "parked" || parked.Reason != "sleep 120" || parked.LeaseID != recorded.LeaseID() || parked.WakeAt != clock.Now().Add(120*time.Second).Format(time.RFC3339) {
 		t.Fatalf("parked result %s", result.content)
 	}
-	if recorded.park.Reason != "sleep 120" || recorded.park.ProgramID != parked.ProgramID {
+	if recorded.park.Reason == "" || strings.Contains(recorded.park.Reason, "sleep") || recorded.park.ProgramID != parked.ProgramID {
 		t.Fatalf("park request %+v", recorded.park)
 	}
 	if programs := f.Programs(t); len(programs) != 1 || programs[0] != "running" {

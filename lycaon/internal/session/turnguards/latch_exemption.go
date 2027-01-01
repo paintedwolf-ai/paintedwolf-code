@@ -11,8 +11,8 @@ import (
 )
 
 // LatestResultJobs names the job of a coordinator's worker's latest result,
-// by worker name.
-type LatestResultJobs func(ctx context.Context, sessionID, name string) (jobID string, ok bool, err error)
+// by worker id or name.
+type LatestResultJobs func(ctx context.Context, sessionID, worker string) (jobID string, ok bool, err error)
 
 // ResultJobs names the job of one of a coordinator's worker results, by handle.
 type ResultJobs func(ctx context.Context, sessionID, handle string) (jobID string, ok bool, err error)
@@ -42,10 +42,10 @@ func (m *Service) accountsLatchedResult(ctx context.Context, sess *api.Session, 
 	var ok bool
 	var err error
 	switch handle, _ := args["review_of"].(string); {
-	case tool == "instruct_worker" && m.latestResultJob != nil:
-		name, _ := args["worker"].(string)
-		job, ok, err = m.latestResultJob(ctx, sess.ID, name)
-	case tool == "task" && handle != "" && m.resultJob != nil:
+	case tool == instructWorkerRow && m.latestResultJob != nil:
+		worker, _ := args["worker_id"].(string)
+		job, ok, err = m.latestResultJob(ctx, sess.ID, worker)
+	case tool == startWorkerRow && handle != "" && m.resultJob != nil:
 		job, ok, err = m.resultJob(ctx, sess.ID, handle)
 	default:
 		return false

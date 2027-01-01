@@ -171,7 +171,7 @@ func buildProgramOutcome(programID string, projection invocation.ProgramProjecti
 		return ProgramOutcome{}, err
 	}
 	out.Status, out.StopCode = result.Status, result.StopCode.String()
-	out.ProgressUpdate, out.SettledProcesses = run.progressOutcome, settledProcesses
+	out.SettledProcesses = settledProcesses
 	return out, nil
 }
 
@@ -463,11 +463,10 @@ func (r *ProgramRuntime) recordProgramStreamDelivery(ctx context.Context, run *p
 	}
 	defer resolved.Close()
 	creditedRecords := map[string]bool{}
-	for _, part := range output.ranges {
-		r.commitStreamSourceDeliveries(ctx, run, program, window.Ref, part.Data, resolved.Mappings, [][2]int64{{part.Start, part.Start + int64(len(part.Data))}}, creditedRecords)
-	}
+	r.commitStreamSourceDeliveries(ctx, run, program, window.Ref, output.ranges, resolved.Mappings, creditedRecords)
 	if window.Stream == "stdout" {
 		settleRecordProvenance(run, resolved.Mappings, creditedRecords)
+		settleShownEnds(run)
 	}
 	return nil
 }

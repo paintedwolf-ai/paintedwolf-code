@@ -216,11 +216,11 @@ func TestPromptLoop_ToolMessageContainsSpecProgress(t *testing.T) {
 	}
 }
 
-func TestPromptLoop_PhaseGateUnmetJSONSkipsDoomLoopRecord(t *testing.T) {
+func TestPromptLoop_GateBlockedResultSkipsDoomLoopRecord(t *testing.T) {
 	guard := &memoryDoomLoopGuard{counts: map[string]map[string]int{}}
 	reg := toolstest.NewRegistry()
-	_ = reg.Register("workflow_advance", func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
-		return `{"error":"phase_gate_unmet","failed_gate":"research_satisfied","phase":"research"}`, nil
+	_ = reg.Register("skills_read", func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
+		return `{"scans":[]}`, nil
 	})
 	loop := NewPromptLoopForTest(PromptLoopDeps{
 		Context: ContextDeps{
@@ -240,11 +240,11 @@ func TestPromptLoop_PhaseGateUnmetJSONSkipsDoomLoopRecord(t *testing.T) {
 	})
 	sess := &api.Session{ID: "s1", Posture: api.SessionPostureSpec}
 	_ = loop.Tools.executeToolCall(context.Background(), sess, "s1", "", nil, api.ToolCall{
-		Name: "workflow_advance",
+		Name: "skills_read",
 		Args: map[string]any{},
 	}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "s1"}}, nil, 0, "", api.CoordinatorRunContext{})
 	if got := guard.counts["s1"]; len(got) != 0 {
-		t.Fatalf("doom-loop count for gate-blocked advance = %v want empty", got)
+		t.Fatalf("doom-loop count for a gate-blocked result = %v want empty", got)
 	}
 }
 

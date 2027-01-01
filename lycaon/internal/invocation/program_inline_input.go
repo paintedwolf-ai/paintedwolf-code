@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -38,24 +39,20 @@ func (r *SQLRecorder) prepareChildInline(ctx context.Context, in toolcontract.Pr
 	if err := insertProgramChild(ctx, tx, in); err != nil {
 		return err
 	}
-	if err := insertInlineProgramInput(ctx, tx, in.Invocation.Identity.ProgramID, in.Invocation.Identity.ExecutionID, in.Invocation.Identity.ExecutionID, in.ArgumentsReference, body, redacted); err != nil {
+	if err := insertInlineProgramInput(ctx, tx, in.Invocation.Identity.ProgramID, in.Invocation.Identity.ExecutionID, in.ArgumentsReference, body, redacted); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
-func insertInlineProgramInput(ctx context.Context, tx *sql.Tx, program, execution, initiating, reference string, body []byte, redacted bool) error {
+func insertInlineProgramInput(ctx context.Context, tx *sql.Tx, program, execution, reference string, body []byte, redacted bool) error {
 	claim := "inline:" + uuid.NewString()
 	digest := sha256.Sum256(body)
 	encodedDigest := hex.EncodeToString(digest[:])
-	if err := chargeProgramTrace(ctx, tx, program, 1, int64(len(program)+len(initiating)+len(reference)+len(claim)+len(body)+len(encodedDigest)), traceChargeNonTerminal); err != nil {
+	if err := chargeProgramTrace(ctx, tx, program, 1, int64(len(program)+len(execution)+len(reference)+len(claim)+len(body)+len(encodedDigest)), traceChargeNonTerminal); err != nil {
 		return err
 	}
-	var child any
-	if execution != "" {
-		child = execution
-	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO invocation_program_outputs(id,program_id,execution_id,stream,reference,retention_claim_id,initiating_claim_id,blob_json,inline_digest,inline_body,complete,redacted,mappings_json,created_at) VALUES(?,?,?,'arguments',?,?,?,'{}',?,?,1,?,'[]',?)`, uuid.NewString(), program, child, reference, claim, initiating, encodedDigest, body, redacted, time.Now().UTC().Format(time.RFC3339Nano))
+	_, err := tx.ExecContext(ctx, `INSERT INTO invocation_program_outputs(id,program_id,execution_id,stream,reference,retention_claim_id,initiating_claim_id,blob_json,inline_digest,inline_body,complete,redacted,mappings_json,created_at) VALUES(?,?,?,'arguments',?,?,?,'{}',?,?,1,?,'[]',?)`, uuid.NewString(), program, execution, reference, claim, execution, encodedDigest, body, redacted, time.Now().UTC().Format(time.RFC3339Nano))
 	return err
 }
 

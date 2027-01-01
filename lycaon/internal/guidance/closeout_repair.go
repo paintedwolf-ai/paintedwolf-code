@@ -1,6 +1,7 @@
 package guidance
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
@@ -130,6 +131,12 @@ func citedFileOperand(roots evidence.CitationRoots, ev evidence.Ledger, citation
 			path = rec.PrimaryLedgerPath()
 		}
 	}
+	return fileOperand(roots, ev, path)
+}
+
+// fileOperand is the command word that names an existing file of an attached
+// folder, or "" when path names none or several.
+func fileOperand(roots evidence.CitationRoots, ev evidence.Ledger, path string) string {
 	path, candidates := resolveWrittenPath(roots, ev, path)
 	if len(candidates) > 0 {
 		return ""
@@ -351,75 +358,74 @@ func observedLineRanges(rec evidence.Record) string {
 	return strings.Join(ranges, ",")
 }
 
-// citedHandleRangeLimit bounds the citations a refusal describes.
-const citedHandleRangeLimit = 8
+const (
+	// citationFaultLine bounds the observed text that a refusal repeats.
+	citationFaultLine = 200
+	// citationFaultReadings bounds the readings named for one place.
+	citationFaultReadings = 4
+)
 
-// CitedHandleRanges describes rejected provenance and, when unique, the captured
-// source observation that matches it. Suggestions never change the report.
-func CitedHandleRanges(resolutions []evidence.Resolution, ev evidence.Ledger) string {
-	var parts []string
+// CitationFaults describes every refused citation on a line of its own, with
+// what this round observed at the place it names. The worker can then correct
+// all of them at once. The observation never changes the report.
+func CitationFaults(roots evidence.CitationRoots, findings []WorkerFindingInput, eval WorkerCitationEval, ev evidence.Ledger) string {
+	var lines []string
 	seen := map[string]bool{}
-	for _, res := range resolutions {
-		if res.Verdict != evidence.VerdictUnverifiable {
+	for i, res := range eval.Resolutions {
+		if i >= len(findings) || res.Verdict.Grounded() {
 			continue
 		}
-		part := workerCitationRepairObservation(res, ev)
-		if part == "" || seen[part] {
+		offender := FormatResolutionOffender(res, findings[i])
+		if seen[offender] || !slices.Contains(eval.Offenders, offender) {
 			continue
 		}
-		seen[part] = true
-		parts = append(parts, part)
-		if len(parts) == citedHandleRangeLimit {
-			break
-		}
+		seen[offender] = true
+		lines = append(lines, "- "+offender+": "+observedAtPlace(roots, findings[i], ev))
 	}
-	return strings.Join(parts, "; ")
+	return strings.Join(lines, "\n")
 }
 
-func workerCitationRepairObservation(res evidence.Resolution, ev evidence.Ledger) string {
-	var observation string
-	if rec, ok := evidence.ResolveHandle(ev, res.Handle); ok {
-		if len(rec.LineRanges) > 0 {
-			ranges := make([]string, 0, len(rec.LineRanges))
-			for _, r := range rec.LineRanges {
-				ranges = append(ranges, fmt.Sprintf("%d-%d", r.Start, r.End))
-			}
-			observation = fmt.Sprintf("%s %s lines %s", res.Handle, rec.PrimaryLedgerPath(), strings.Join(ranges, ","))
-		} else {
-			observation = fmt.Sprintf("%s shape %s", res.Handle, evidence.RecordShape(rec))
+// observedAtPlace says what the round's readings show where a citation points.
+func observedAtPlace(roots evidence.CitationRoots, finding WorkerFindingInput, ev evidence.Ledger) string {
+	path, line := strings.TrimSpace(finding.Path), finding.Line
+	if p, n, ok := evidence.SplitPathLineToken(path); ok {
+		path, line = p, cmp.Or(line, n)
+	}
+	key := evidence.LedgerPathKey(roots, path, ev.ByPath)
+	if path == "" || key == "" {
+		rec, known := evidence.ResolveHandle(ev, finding.Evidence)
+		switch {
+		case !known:
+			return "nothing observed in this round"
+		case rec.PrimaryLedgerPath() == "":
+			return fmt.Sprintf("%s is no reading of a file", rec.Handle)
+		default:
+			return fmt.Sprintf("%s read %s", rec.Handle, rec.PrimaryLedgerPath())
 		}
 	}
-	if res.Reason != "" {
-		observation = strings.TrimSpace(observation + " reason=" + res.Reason)
-	}
-	if handle := matchingSourceObservation(res, ev); handle != "" {
-		match := fmt.Sprintf("%s:%d excerpt matches %s; use that handle in evidence for this source citation", res.Path, res.Line, handle)
-		if observation != "" {
-			return observation + "; " + match
-		}
-		return match
-	}
-	return observation
-}
-
-func matchingSourceObservation(res evidence.Resolution, ev evidence.Ledger) string {
-	if res.Path == "" || res.Line <= 0 || strings.TrimSpace(res.Excerpt) == "" {
-		return ""
-	}
-	var match string
-	for _, handle := range ev.ByPath[res.Path] {
+	var readings []string
+	for _, handle := range slices.Backward(ev.ByPath[key]) {
 		rec, ok := evidence.ResolveHandle(ev, handle)
-		if !ok || rec.Survey || evidence.RecordShape(rec) != evidence.ShapeFileRegion {
+		if !ok || rec.Survey || rec.SupersededBy != "" {
 			continue
 		}
-		claim := evidence.Claim{Handle: handle, Path: res.Path, Line: res.Line, Excerpt: res.Excerpt}
-		if verified, _ := evidence.VerifyRecord(rec, claim); !verified {
-			continue
+		if text, shown := rec.LineAt(key, line); shown && line > 0 {
+			return fmt.Sprintf("%s shows line %d as %q", rec.Handle, line, shortLine(text))
 		}
-		if match != "" && match != handle {
-			return ""
+		if ranges := observedLineRanges(rec); ranges != "" && len(readings) < citationFaultReadings {
+			readings = append(readings, fmt.Sprintf("%s lines %s", rec.Handle, ranges))
 		}
-		match = handle
 	}
-	return match
+	if len(readings) == 0 {
+		return "no line of it observed in this round"
+	}
+	return "observed " + strings.Join(readings, ", ")
+}
+
+func shortLine(text string) string {
+	runes := []rune(strings.TrimSpace(text))
+	if len(runes) > citationFaultLine {
+		return string(runes[:citationFaultLine]) + "…"
+	}
+	return string(runes)
 }

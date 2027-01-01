@@ -43,7 +43,7 @@ func TestArmedLeaseWakeTimeoutRecoveryAndErrorFormatting(t *testing.T) {
 		ExpiresAt:    now.Add(10 * time.Minute),
 	})
 	testutil.FailErr(t, "register w1", err)
-	park1, err := store.SelectOrPark(t.Context(), watch.SelectRequest{
+	park1, err := watch.SelectOrPark(t.Context(), t, store, watch.SelectRequest{
 		Owner:     owner,
 		Handles:   []string{w1.Handle},
 		AllowPark: true,
@@ -79,7 +79,7 @@ func TestArmedLeaseWakeTimeoutRecoveryAndErrorFormatting(t *testing.T) {
 		ExpiresAt:    now.Add(20 * time.Minute),
 	})
 	testutil.FailErr(t, "register w2", err)
-	_, err = store.SelectOrPark(t.Context(), watch.SelectRequest{
+	_, err = watch.SelectOrPark(t.Context(), t, store, watch.SelectRequest{
 		Owner:     owner,
 		Handles:   []string{w2.Handle},
 		AllowPark: true,
@@ -102,7 +102,7 @@ func TestArmedLeaseWakeTimeoutRecoveryAndErrorFormatting(t *testing.T) {
 	}
 
 	// 3. Armed lease settled by Cancel on w2.
-	_, err = store.SelectOrPark(t.Context(), watch.SelectRequest{
+	_, err = watch.SelectOrPark(t.Context(), t, store, watch.SelectRequest{
 		Owner:     owner,
 		Handles:   []string{w2.Handle},
 		AllowPark: true,

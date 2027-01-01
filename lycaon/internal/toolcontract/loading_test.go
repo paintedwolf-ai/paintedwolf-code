@@ -20,7 +20,6 @@ func TestLoadFamiliesRespectsAvailability(t *testing.T) {
 		{"job launcher", []string{"command"}, []string{"command", "command_output"}, []string{"command", "command_output"}},
 		{"command job", []string{"command_output"}, []string{"command", "command_output"}, []string{"command_output"}},
 		{"worker starter", []string{"task"}, []string{"task", "instruct_worker", "worker_history"}, []string{"task", "instruct_worker", "worker_history"}},
-		{"worker control", []string{"answer_decision"}, []string{"task", "instruct_worker", "answer_decision"}, []string{"answer_decision"}},
 		{"closed", []string{"terminal_open"}, nil, nil},
 	}
 	for _, tc := range cases {

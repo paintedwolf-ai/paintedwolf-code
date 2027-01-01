@@ -594,7 +594,6 @@ func registerCommandToolsWithPython(
 	pythonSvc *portablepython.Service,
 	commandTool **command.CommandTool,
 	checkObserver **native.CheckObserver,
-	commandOutputTool **command.CommandOutputTool,
 	pythonRunner **portablePythonRunner,
 ) error {
 	ft := command.NewCommandFailureTracker()
@@ -615,12 +614,8 @@ func registerCommandToolsWithPython(
 	*commandTool = &command.CommandTool{Runner: runner, Boundary: boundary, FailureTracker: ft, Programs: programs}
 	*checkObserver = &native.CheckObserver{Inputs: native.ExecutionRevisions{Boundary: boundary}}
 	programs.CheckObserver = *checkObserver
-	*commandOutputTool = &command.CommandOutputTool{}
 	if err := reg.Register("command", (*commandTool).Run); err != nil {
 		return err
 	}
-	if err := reg.Register("python", pyHandler.Run); err != nil {
-		return err
-	}
-	return reg.Register("command_output", (*commandOutputTool).Run)
+	return reg.Register("python", pyHandler.Run)
 }

@@ -2,27 +2,26 @@ spec_version: "1.0"
 id: RESULT_CHANGES_NOT_ADMITTED
 kind: schema
 on: tool.rejected
-selector:
-  x-paintedwolf-tools:
-    - {argument: overlay_id}
-requires_facts: [paintedwolf.later_round_unsettled, paintedwolf.next_steps, paintedwolf.operation, paintedwolf.promotion_in_flight, paintedwolf.rejection_code, paintedwolf.result_change, paintedwolf.state, paintedwolf.worker]
+selector: {}
+requires_facts: [paintedwolf.change_action, paintedwolf.later_round_unsettled, paintedwolf.next_steps, paintedwolf.overlay_id, paintedwolf.promotion_in_flight, paintedwolf.rejection_code, paintedwolf.result_change, paintedwolf.state, paintedwolf.worker]
 when: paintedwolf.rejection_code == "RESULT_CHANGES_NOT_ADMITTED"
 effect: block
 x-paintedwolf-category: recoverable
-x-paintedwolf-emit: guard:promote_overlay
-message: This result does not admit this operation now.
-what: 'The named result ({{ paintedwolf.result_change }}) of worker {{ paintedwolf.worker }} ({{ paintedwolf.state }}) does not admit {{ paintedwolf.operation }} now.'
-cause: '{% if paintedwolf.promotion_in_flight %}A promotion is already in flight on this result''s lineage.{% else %}{% if paintedwolf.later_round_unsettled %}An unsettled later round uses the worker''s workspace, so rejecting or shelving requires stopping the worker first; landed, rejected, or empty results admit no change operations, and an already-shelved result cannot be shelved again.{% else %}Preview, landing, and rejecting apply to open or shelved results; shelving applies to open results; landed, rejected, or empty results admit no change operations.{% endif %}{% endif %}'
-why: 'Each result''s admitted operations follow that result''s own change state and whether a later round or promotion is in flight.'
+x-paintedwolf-emit: guard:tool
+message: The result does not take this now.
+what: 'Result `{{ paintedwolf.overlay_id }}` of worker {{ paintedwolf.worker }} (changes {{ paintedwolf.result_change }}, worker {{ paintedwolf.state }}) does not take this now.'
+cause: '{% if paintedwolf.promotion_in_flight %}Changes that this result shares are landing right now.{% else %}{% if paintedwolf.later_round_unsettled %}A later round of the worker builds on these changes and has not ended, so they are not rejected or shelved before the worker is stopped.{% else %}Changes that are open or shelved can be looked at, landed or rejected, and open ones can be shelved. Nothing more is decided about changes that landed or were rejected.{% endif %}{% endif %}'
+why: 'Each result is decided on its own, once.'
 fix: '{{ paintedwolf.next_steps }}'
-instead: 'Follow the route for this operation and result change state.'
+instead: 'Do not repeat the same statement.'
 x-paintedwolf-scenarios:
   - id: default
     vars:
       session_role: coordinator
       worker: parser-fix
-      tool: reject_overlay
-      operation: reject_overlay
+      overlay_id: result-1
+      tool: command
+      change_action: reject
       state: working
       result_change: open
       later_round_unsettled: true
@@ -31,8 +30,9 @@ x-paintedwolf-scenarios:
     vars:
       session_role: coordinator
       worker: parser-fix
-      tool: reject_overlay
-      operation: reject_overlay
+      overlay_id: result-1
+      tool: command
+      change_action: reject
       state: asking
       result_change: open
       later_round_unsettled: true
@@ -41,8 +41,9 @@ x-paintedwolf-scenarios:
     vars:
       session_role: coordinator
       worker: parser-fix
-      tool: preview_overlay
-      operation: preview_overlay
+      overlay_id: result-1
+      tool: command
+      change_action: preview
       state: working
       result_change: landed
       later_round_unsettled: true
@@ -51,8 +52,9 @@ x-paintedwolf-scenarios:
     vars:
       session_role: coordinator
       worker: parser-fix
-      tool: promote_overlay
-      operation: promote_overlay
+      overlay_id: result-1
+      tool: command
+      change_action: promote
       state: working
       result_change: open
       later_round_unsettled: true
@@ -61,8 +63,9 @@ x-paintedwolf-scenarios:
     vars:
       session_role: coordinator
       worker: parser-fix
-      tool: shelve_overlay
-      operation: shelve_overlay
+      overlay_id: result-1
+      tool: command
+      change_action: shelve
       state: working
       result_change: shelved
       later_round_unsettled: true
@@ -71,8 +74,9 @@ x-paintedwolf-scenarios:
     vars:
       session_role: coordinator
       worker: parser-fix
-      tool: promote_overlay
-      operation: promote_overlay
+      overlay_id: result-1
+      tool: command
+      change_action: promote
       state: delivered
       result_change: none
       later_round_unsettled: false
@@ -81,8 +85,9 @@ x-paintedwolf-scenarios:
     vars:
       session_role: coordinator
       worker: parser-fix
-      tool: promote_overlay
-      operation: promote_overlay
+      overlay_id: result-1
+      tool: command
+      change_action: promote
       state: closed
       result_change: landed
       later_round_unsettled: false

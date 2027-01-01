@@ -76,7 +76,7 @@ Synthesis is eligible when worker jobs are terminal, overlays are resolved or he
 
 ## Grounding friction
 
-Repair spends a shared friction budget per user intent (each newly entered workflow phase starts afresh) and ends in ledger assembly or a partial result rather than a loop. Severity is per-surface policy in `grounding.yaml`: an ungrounded post-turn reply warns, while a closeout and a `record_finding` write block, because a finding becomes shared state later work treats as established. A circuit breaker on repeated ungrounded turns can flag or stop the session, and escalation is sticky.
+Repair spends a shared friction budget per user intent (each newly entered workflow phase starts afresh) and ends in ledger assembly or a partial result rather than a loop. Severity is per-surface policy in `grounding.yaml`: an ungrounded post-turn reply warns, while a closeout and a shared finding block, because a finding becomes shared state later work treats as established. A circuit breaker on repeated ungrounded turns can flag or stop the session, and escalation is sticky.
 
 ## Invariants
 

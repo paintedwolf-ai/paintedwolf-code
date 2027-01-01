@@ -6,11 +6,11 @@ Maintained sources of truth: `docs/coordinator-ask-user.md` and `docs/session.md
 
 | Need | Columns of `user_questions` | Do not send |
 |---|---|---|
-| Open clarification | `prompt`, default `response_type: text` | Unrelated questions in one prompt |
-| One choice | `prompt`, `response_type: single_choice`, 2–4 `options` | Fewer than two options; an Other option |
-| Several choices | `prompt`, `response_type: multi_choice`, 2–4 `options` | More than six options; an Other option |
-| Review visual(s) | `prompt`, `artifacts: [refs]` (1–4), optional `response_type: text` | Confusing review with comparison |
-| Compare variants | `prompt`, `purpose: compare`, `artifacts: [refA, refB, …]` (2–4) | More than four variants |
+| Open clarification | `question`, default `response_type: text` | Unrelated questions in one |
+| One choice | `question`, `response_type: single_choice`, 2–4 `options` | Fewer than two options; an Other option |
+| Several choices | `question`, `response_type: multi_choice`, 2–4 `options` | More than six options; an Other option |
+| Review visual(s) | `question`, `artifacts: [refs]` (1–4), optional `response_type: text` | Confusing review with comparison |
+| Compare variants | `question`, `purpose: compare`, `artifacts: [refA, refB, …]` (2–4) | More than four variants |
 
 Do not include Other on clarify choice cards — the composer accepts off-menu answers (`off_menu: true`). Artifact refs may be producer UUIDs{% if mints.render or mints.page %} or session-tree evidence handles such as {% if mints.render %}`render#N`{% endif %}{% if mints.render and mints.page %} / {% endif %}{% if mints.page %}`page#N`{% endif %}{% endif %}. Review synthesizes Approve / Request changes / Reject (or accepts open text when `response_type: text`). Comparison synthesizes variant choices A/B/C/D. Human approval is preference evidence, not proof that console, geometry, or runtime behavior is correct.
 
@@ -22,7 +22,7 @@ When a worker reports a decision request{% if can_write.decision_answers_insert 
 
 ## Worker decision requests
 
-A worker asks with `question`, optional concrete mutually exclusive `options` (omitted when the question is open), an honest `blocker_class` — `decision` when the coordinator may answer, `checkpoint` when the user must approve, `sandbox` only for a confinement or host-environment block after the write root is declared — and `artifact_id` for one artifact or `artifact_ids` for two to four variants. The row stops the round until an answer arrives; the worker resumes on the same workspace, applies the option or free-text answer, and continues the round, so the pause is not a failure.{% endif %}
+A worker asks with `question`, optional concrete mutually exclusive `options` (omitted when the question is open), an honest `blocker_class` — `decision` when the coordinator may answer, `checkpoint` when the user must approve, `sandbox` only for a confinement or host-environment block after the write root is declared — and `artifacts`, a list of one image or of two to four variants. The row stops the round until an answer arrives; the worker resumes on the same workspace, applies the option or free-text answer, and continues the round, so the pause is not a failure.{% endif %}
 
 ## Pending and answered state
 

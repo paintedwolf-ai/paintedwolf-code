@@ -71,6 +71,7 @@ const (
 	ModeSelectorSedScript     = "sed-script"
 	ModeSelectorCurlTransfer  = "curl-transfer"
 	ModeSelectorFzfInvocation = "fzf-invocation"
+	ModeSelectorWait          = "wait-condition"
 )
 
 // EffectAlternative declares the read-only form offered when a mutating mode
@@ -320,7 +321,7 @@ func (c CommandSpecification) validateDeclarations() error {
 			if defaults != 1 {
 				return fmt.Errorf("command %q declares %d unconditional modes among %d; want exactly one", c.Name, defaults, len(c.Effects))
 			}
-		case ModeSelectorSedScript, ModeSelectorCurlTransfer, ModeSelectorFzfInvocation:
+		case ModeSelectorSedScript, ModeSelectorCurlTransfer, ModeSelectorFzfInvocation, ModeSelectorWait:
 		default:
 			return fmt.Errorf("command %q declares unknown mode selector %q", c.Name, c.ModeSelector)
 		}

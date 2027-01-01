@@ -12,6 +12,8 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil/exposure"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -24,7 +26,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/pkg/api"
-	"gopkg.in/yaml.v3"
 )
 
 func loadValidatedHints(t *testing.T) *guidance.HintConfig {
@@ -344,10 +345,7 @@ func TestAskModeRefusalProducersRenderSpecificCausesAndConditionedRecovery(t *te
 	// 5. Workflow start or advance requiring Agent mode.
 	t.Run("workflow_requires_agent", func(t *testing.T) { assertAskWorkflowRequiresAgent(t, renderToolReject) })
 
-	// 6. Secret input request via ask_user.
-	t.Run("secret_ask_user", func(t *testing.T) { assertAskSecretAskUser(t, renderToolReject) })
-
-	// 7. Unavailable alternative: when command and task are not offered, recovery does not recommend calling them.
+	// 6. Unavailable alternative: when command and task are not offered, recovery does not recommend calling them.
 	t.Run("unavailable_alternative_omitted", func(t *testing.T) { assertAskUnavailableAlternativeOmitted(t, renderToolReject) })
 
 	// 8. Independent restriction: COMMAND_EFFECT_NOT_ALLOWED on worker_readonly in Agent mode is not
@@ -460,7 +458,7 @@ func assertAskWorkflowRequiresAgent(t *testing.T, renderToolReject askRejectRend
 	wfRej := &toolrejection.ToolReject{
 		Code: policycode.SessionAskModeWorkflowRequiresAgent,
 		Data: map[string]any{
-			"tool":        "workflow_advance",
+			"tool":        "command",
 			"workflow_id": "feature-build",
 			"phase":       "plan",
 			"requested":   "implement",
@@ -475,26 +473,6 @@ func assertAskWorkflowRequiresAgent(t *testing.T, renderToolReject askRejectRend
 	} {
 		if !strings.Contains(rawWF, want) {
 			t.Fatalf("workflow Ask refusal missing %q:\n%s", want, rawWF)
-		}
-	}
-}
-
-func assertAskSecretAskUser(t *testing.T, renderToolReject askRejectRenderer) {
-	secRej := &toolrejection.ToolReject{
-		Code: policycode.SessionAskModeActive,
-		Data: map[string]any{
-			"tool":          "ask_user",
-			"reason":        "secret_input",
-			"response_type": "secret",
-		},
-	}
-	rawSec, _ := renderToolReject(t, secRej, nil)
-	for _, want := range []string{
-		"Secret collection via ask_user is unavailable in Ask mode.",
-		"never ask the user to paste a secret into chat",
-	} {
-		if !strings.Contains(rawSec, want) {
-			t.Fatalf("secret ask_user refusal missing %q:\n%s", want, rawSec)
 		}
 	}
 }

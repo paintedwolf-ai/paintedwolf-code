@@ -839,8 +839,8 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, cell hostCell) HostWo
 				} else if isImpl && n == readTurns {
 					writeResp(w, raw, fmt.Sprintf("msg_h48_%d", stepIdx), res, []openAIToolCallSpec{{
 						ID:   fmt.Sprintf("call_h48_progress_%03d", n),
-						Name: "update_progress",
-						Args: map[string]any{"update": []any{map[string]any{"id": "p1", "state": "done"}}},
+						Name: "command",
+						Args: wiring.RowsCommand(wiring.PlanItemDone),
 					}}, "")
 				} else {
 					writeResp(w, raw, fmt.Sprintf("msg_h48_%d", stepIdx), res, []openAIToolCallSpec{{
@@ -1183,12 +1183,12 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, cell hostCell) HostWo
 					hCur := harnessRef
 					sCur := parentSessID
 					mu.Unlock()
-					var ackHandles []any
+					var ackHandles []string
 					var missingWire []string
 					if hCur != nil && sCur != "" {
 						unaccounted := hCur.Sessions.Manager.Coordinator.ProgressClosure.UnaccountedResults(sCur)
 						seen := make(map[string]struct{}, len(unaccounted))
-						ackHandles = make([]any, 0, len(unaccounted))
+						ackHandles = make([]string, 0, len(unaccounted))
 						for _, u := range unaccounted {
 							hStr := strings.TrimSpace(u.Handle)
 							if hStr == "" {
@@ -1209,14 +1209,12 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, cell hostCell) HostWo
 					ackHandlesCount = len(ackHandles)
 					missingWireAckHandles = missingWire
 					mu.Unlock()
-					args := map[string]any{
-						"update": []any{map[string]any{"id": "p1", "state": "done"}},
-					}
-					if len(ackHandles) > 0 {
-						args["acknowledge_results"] = ackHandles
+					sql := "BEGIN; " + wiring.PlanItemDone
+					for _, handle := range ackHandles {
+						sql += "; INSERT INTO result_acknowledgements(result_ref) VALUES ('" + handle + "')"
 					}
 					writeResp(w, raw, fmt.Sprintf("msg_wf_%d", stepIdx), res, []openAIToolCallSpec{
-						{ID: "call_wf_progress_done", Name: "update_progress", Args: args},
+						{ID: "call_wf_progress_done", Name: "command", Args: wiring.RowsCommand(sql + "; COMMIT")},
 					}, "")
 				default:
 					writeResp(w, raw, fmt.Sprintf("msg_wf_%d", stepIdx), res, nil, "H48 worker fanout complete.")
@@ -1262,15 +1260,11 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, cell hostCell) HostWo
 						http.Error(w, "worker completion barrier aborted: workload canceled", http.StatusGatewayTimeout)
 						return
 					}
-					writeResp(w, raw, fmt.Sprintf("msg_w_%s_%d", jobID, stepIdx), res, []openAIToolCallSpec{{
-						ID:   fmt.Sprintf("call_w_%s_done_%d", jobID, stepIdx),
-						Name: "complete_leg",
-						Args: map[string]any{
-							"leg_status":     "complete",
-							"brief":          fmt.Sprintf("Inspected %s and verified %s.", filePath, anchor),
-							"objectives_met": []string{"inspect " + filePath},
-						},
-					}}, "")
+					writeResp(w, raw, fmt.Sprintf("msg_w_%s_%d", jobID, stepIdx), res, []openAIToolCallSpec{wiring.Delivery(fmt.Sprintf("call_w_%s_done_%d", jobID, stepIdx), map[string]any{
+						"leg_status":     "complete",
+						"summary":        fmt.Sprintf("Inspected %s and verified %s.", filePath, anchor),
+						"objectives_met": []string{"inspect " + filePath},
+					})}, "")
 				}
 			default:
 				writeResp(w, raw, fmt.Sprintf("msg_wf_u_%d", stepIdx), res, nil, "H48 worker fanout")

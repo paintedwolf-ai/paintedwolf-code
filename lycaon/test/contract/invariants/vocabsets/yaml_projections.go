@@ -7,17 +7,21 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/lycaon/lycaon/test/contract/invariants"
 	"github.com/paintedwolf-ai/snib"
 	"gopkg.in/yaml.v3"
+
+	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
 const stockPacks = "lycaon/config/packs/painted-wolf/"
-const platformTools = stockPacks + "platform/tools/"
+const (
+	platformTools  = stockPacks + "platform/tools/"
+	verdictMembers = stockPacks + "platform/host/verdict-members.yaml"
+)
 const securityHost = stockPacks + "security/host/"
 const detectorRules = securityHost + "detection-packs/"
 
-// The verdict and worker tools accept different outer records. Both
+// A verdict and a worker report are different outer records. Both
 // assessments must use the fields the worker report actually requires.
 func assessmentFields(r *invariants.Run, sets []LiteralSet) {
 	var doc struct {
@@ -33,65 +37,10 @@ func assessmentFields(r *invariants.Run, sets []LiteralSet) {
 	want := invariants.SortedMembers(doc.Components.Schemas["CoverageAssessment"].Required)
 	for i := range sets {
 		s := &sets[i]
-		if s.File == platformTools+"schemas/complete_leg.yaml" && s.Location == "/schema/properties/coverage_review/properties/assessments/items/required" ||
-			s.File == platformTools+"schemas/submit_verdict.yaml" && s.Location == "/schema/$defs/coverage_review/properties/assessments/items/required" {
+		if s.File == platformTools+"operation-schemas/deliveries_insert.yaml" && s.Location == "/schema/properties/coverage_review/properties/assessments/items/required" ||
+			s.File == verdictMembers && s.Location == "/members/coverage_review/properties/assessments/items/required" {
 			if slices.Equal(s.Members, want) {
 				s.NonSet = "required wire assessment fields"
-			}
-		}
-	}
-}
-
-// A profile may restrict the offered conditions further. Recognize only
-// complete schema projections and the complete snapshot-independent subset.
-// Any other choice remains visible for review, including new restrictions.
-func conditionProfiles(r *invariants.Run, sets []LiteralSet) {
-	var kinds = map[string]bool{}
-	for _, tool := range []string{"wait", "watch"} {
-		var doc struct {
-			Kinds map[string]struct {
-				Snapshot bool `yaml:"coordinator_snapshot"`
-			} `yaml:"x-paintedwolf-condition-kinds"`
-		}
-		if err := yaml.Unmarshal(r.Bytes(platformTools+"schemas/"+tool+".yaml"), &doc); err != nil {
-			r.Fatalf("condition kinds: %v", err)
-		}
-		for id, spec := range doc.Kinds {
-			kinds[id] = spec.Snapshot
-		}
-	}
-	for _, tool := range []string{"wait", "watch"} {
-		var full, independent []string
-		for _, s := range sets {
-			if s.File == platformTools+"schemas/"+tool+".yaml" && s.Location == "/schema/properties/conditions/items/properties/kind/enum" {
-				full = s.Members
-			}
-		}
-		for _, id := range full {
-			snapshot, ok := kinds[id]
-			if !ok {
-				independent = nil
-				break
-			}
-			if !snapshot {
-				independent = append(independent, id)
-			}
-		}
-		if len(independent) == 0 {
-			continue
-		}
-		for i := range sets {
-			s := &sets[i]
-			profile, _ := path.Match(stockPacks+"*/tools/profiles/*.yaml", s.File)
-			if !profile || s.Location != "/"+tool+"_conditions" {
-				continue
-			}
-			want := independent
-			if s.File == platformTools+"profiles/coordinator.yaml" {
-				want = full
-			}
-			if slices.Equal(s.Members, want) {
-				s.NonSet = "declared condition projection by snapshot reach"
 			}
 		}
 	}

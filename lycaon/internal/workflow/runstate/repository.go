@@ -41,6 +41,8 @@ type RunsRepository interface {
 
 type StateRepository interface {
 	UpdateVars(ctx context.Context, run *api.WorkflowRun, projectDir string, vars map[string]any) error
+	ActiveVarsTx(ctx context.Context, tx *sql.Tx, sessionID string) (*api.WorkflowRun, map[string]any, error)
+	UpdateVarsTx(ctx context.Context, tx *sql.Tx, run *api.WorkflowRun, vars map[string]any) error
 	AcknowledgeWake(ctx context.Context, run *api.WorkflowRun, vars map[string]any) error
 	UpdateTopologyVars(ctx context.Context, run *api.WorkflowRun, projectDir string, vars map[string]any, outputs map[string]string, workerIDs map[string][]string, designForkCriterion string) error
 }
@@ -56,6 +58,8 @@ type CommandsRepository interface {
 	ReplayCommand(ctx context.Context, runID string, sourceRevision int64, kind, inputDigest string) (*api.WorkflowRun, bool, error)
 	ReplayCommandOperation(ctx context.Context, operationID, kind, inputDigest string) (*api.WorkflowRun, bool, error)
 	CommitCommand(ctx context.Context, run *api.WorkflowRun, mutation CommandMutation) error
+	CommitCommandTx(ctx context.Context, tx *sql.Tx, run *api.WorkflowRun, mutation CommandMutation) error
+	Announce()
 }
 
 type BlueprintsRepository interface {
@@ -77,6 +81,8 @@ type VerdictsRepository interface {
 	MarkVerdictEvidencePublished(ctx context.Context, toolCallID string) error
 	PendingVerdictOperations(ctx context.Context) ([]VerdictOperation, error)
 	CommitVerdictOperation(ctx context.Context, op VerdictOperation, run *api.WorkflowRun, projectDir string, vars map[string]any, outcome ReviewOutcome) error
+	RecordVerdictTx(ctx context.Context, tx *sql.Tx, op VerdictOperation, run *api.WorkflowRun, projectDir string, vars map[string]any, outcome ReviewOutcome) (VerdictOperation, error)
+	Announce()
 	ResolveVerdictOperationDiverged(ctx context.Context, toolCallID, reason string) error
 	RebaseVerdictOperation(ctx context.Context, toolCallID string, sourceRevision int64) error
 }

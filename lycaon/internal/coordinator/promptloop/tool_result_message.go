@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/agentpresence"
 	"github.com/lycaon/lycaon/internal/datamark"
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -118,8 +119,6 @@ func applyToolResultSidecars(
 	tr *api.ToolResult,
 	captures toolCaptures,
 ) string {
-	guidance.ApplyTaskDispatchMetadata(toolName, tr, captures.dispatch)
-	tr.Instruction = captures.instruction
 	tr.WorkerReport = captures.workerReport
 	if effect := captures.turnEffect; effect != nil {
 		tr.TurnEffect = &api.TurnEffect{Kind: api.TurnEffectKind(effect.Kind), Operation: effect.Operation, RowID: effect.RowID, JobID: effect.JobID}
@@ -131,6 +130,7 @@ func applyToolResultSidecars(
 		tr.Completion = &completion
 	}
 	tr.FileEdits, tr.FileEditsOmitted, tr.FilesChanged = captures.fileEdits, captures.fileEditsOmitted, new(captures.filesChanged)
+	tr.RecordsChanged = captures.recordsWritten
 	if captures.externalAccess != nil {
 		tr.ExternalAccess = tools.ExternalAccessFromCapture(captures.externalAccess)
 	}
@@ -241,24 +241,7 @@ func (l *toolInvocations) truncateToolResultForSession(
 			limit:   agentpresence.OutputLimit{KeptEntries: clamp.KeptEntries, KeptThroughLine: clamp.KeptThroughLine},
 		}.withCode(policycode.ToolSurveyByteClamped)
 	}
-	overlayPromote := tooloutput.IsOverlayPromoteTool(tool)
-	if overlayPromote {
-		maxBytes = tooloutput.OverlayToolResultMaxBytes(maxBytes)
-	}
-	screened := tooloutput.Screened(durableContent)
-	inline := screened
-	if overlayPromote {
-		if compact, ok := tooloutput.InlineOverlayPromoteJSON(durableContent); ok {
-			inline = tooloutput.Screened(compact)
-		}
-	}
-
-	var out tooloutput.WireSpillOutcome
-	if overlayPromote && hostDataDir != "" {
-		out = tooloutput.WireSpillOverlayPromote(ctx, hostDataDir, screened, inline, maxBytes, maxSpillBytes)
-	} else {
-		out = tooloutput.WireSpillToolOutput(ctx, hostDataDir, screened, maxBytes, maxSpillBytes)
-	}
+	out := tooloutput.WireSpillToolOutput(ctx, hostDataDir, tooloutput.Screened(durableContent), maxBytes, maxSpillBytes)
 	if !out.RejectCode.IsZero() {
 		rejectData := out.RejectData
 		if out.RejectCode.String() == policycode.ToolOutputSpillCapExceeded.String() {
@@ -297,27 +280,6 @@ func (l *toolInvocations) truncateToolResultForSession(
 		commandReachable: reach.Status("command") == toolreach.Callable && reach.ProgramInvocation(ctx, "sed", "-n", "1,50p", "FILE"),
 	}
 	hintVars := spillHintVars(out)
-	if overlayPromote {
-		hintVars["overlay_id"] = toolOutputField(durableContent, "result_handle")
-		spillCode := policycode.OverlayPromoteSpill.String()
-		hint := guidance.EnvelopeHintMessage(ctx, l.Closeout.Deps.HintConfig, l.Closeout.Deps.HintNextSteps, spillCode, hintVars)
-		fitted, banner := fitTruncatedToolOutputWithBanner(out.Preview, durableContent, spillCode, hint, compactFacts, maxBytes)
-		if fitted == "" {
-			data := tooloutput.TooLargeRejectData(out.OriginalBytes, maxBytes, "structured_json_cannot_fit_cap")
-			if out.SpillPath != "" {
-				data["spill_path"] = out.SpillPath
-			}
-			return toolResultProjection{reject: &toolrejection.ToolReject{
-				Code: policycode.ToolResultTooLarge,
-				Data: data,
-			}}
-		}
-		return toolResultProjection{
-			content: fitted,
-			facts:   guidance.ToolResultFacts{HostNote: banner},
-			limit:   agentpresence.OutputLimit{Spilled: true},
-		}.withCode(policycode.OverlayPromoteSpill)
-	}
 	hintCode := policycode.ToolOutputTruncated
 	if out.SpillCapped {
 		hintCode = policycode.ToolOutputSpillCapped
@@ -498,25 +460,6 @@ func spillHintVars(out tooloutput.WireSpillOutcome) map[string]any {
 		"max_file_bytes": readcaps.MaxFileBytes,
 		"spill_readable": out.SpillPath != "" && out.SpillBytes <= readcaps.MaxFileBytes,
 	}
-}
-
-// toolOutputField reads a string member of the last JSON object in a tool's
-// own output.
-func toolOutputField(content, key string) string {
-	content = strings.TrimSpace(content)
-	for i := len(content) - 1; i >= 0; i-- {
-		if content[i] != '{' {
-			continue
-		}
-		var payload map[string]any
-		if err := json.Unmarshal([]byte(content[i:]), &payload); err != nil {
-			continue
-		}
-		if v, ok := payload[key].(string); ok && strings.TrimSpace(v) != "" {
-			return strings.TrimSpace(v)
-		}
-	}
-	return ""
 }
 
 func (l *toolInvocations) reloadHistoryAfterToolCompaction(ctx context.Context, sessionID string, sess *api.Session, history []api.Message, st *promptLoopTurnState) ([]api.Message, error) {

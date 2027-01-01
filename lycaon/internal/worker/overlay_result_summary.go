@@ -21,7 +21,7 @@ import (
 
 const (
 	// MaxOverlayResultBytes is the hard JSON byte ceiling for model-facing
-	// preview_overlay and promote_overlay tool outputs (I1).
+	// reports of a landing (I1).
 	MaxOverlayResultBytes = 16 << 10
 	// MaxOverlayHandleList caps handle lists in priority 1 of overlay tool results.
 	MaxOverlayHandleList = 24

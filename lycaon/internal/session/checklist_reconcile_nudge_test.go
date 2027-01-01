@@ -32,9 +32,9 @@ func pendingReconcileNudge(mgr *Host, rootID string) (string, bool) {
 func TestChecklistReconcileNudgeFiresOnOpenSteps(t *testing.T) {
 	store := progresstest.New(t, "root-1")
 	progresstest.SeedRows(t, store, "root-1",
-		progress.RowSpec{Label: "survey repo", State: "done"},
-		progress.RowSpec{Label: "wire the handler"},
-		progress.RowSpec{Label: "add tests"},
+		progresstest.Item{Label: "survey repo", State: "done"},
+		progresstest.Item{Label: "wire the handler"},
+		progresstest.Item{Label: "add tests"},
 	)
 	mgr := newClosureGuardManager(t, store)
 
@@ -48,12 +48,12 @@ func TestChecklistReconcileNudgeFiresOnOpenSteps(t *testing.T) {
 func TestChecklistReconcileNudgeSilentWhenAllTerminal(t *testing.T) {
 	store := progresstest.New(t, "root-1")
 	seeded := progresstest.SeedRows(t, store, "root-1",
-		progress.RowSpec{Label: "survey repo"},
-		progress.RowSpec{Label: "wire the handler"},
+		progresstest.Item{Label: "survey repo"},
+		progresstest.Item{Label: "wire the handler"},
 	)
 	progresstest.UpdateRows(t, store, "root-1",
-		progress.UpdateRowSpec{ID: seeded.Rows[0].ID, State: progresstest.State("done")},
-		progress.UpdateRowSpec{ID: seeded.Rows[1].ID, State: progresstest.State("na")},
+		progresstest.Change{ID: seeded.Rows[0].ID, State: progresstest.State("done")},
+		progresstest.Change{ID: seeded.Rows[1].ID, State: progresstest.State("na")},
 	)
 	mgr := newClosureGuardManager(t, store)
 
@@ -78,11 +78,11 @@ func TestChecklistReconcileNudgeSilentWhenProgressMissing(t *testing.T) {
 func TestChecklistReconcileNudgeIgnoresOptionalOnlyRemainder(t *testing.T) {
 	store := progresstest.New(t, "root-1")
 	seeded := progresstest.SeedRows(t, store, "root-1",
-		progress.RowSpec{Label: "investigate"},
-		progress.RowSpec{Label: "write up findings", State: "optional"},
+		progresstest.Item{Label: "investigate"},
+		progresstest.Item{Label: "write up findings", State: "optional"},
 	)
 	progresstest.UpdateRows(t, store, "root-1",
-		progress.UpdateRowSpec{ID: seeded.Rows[0].ID, State: progresstest.State("done")},
+		progresstest.Change{ID: seeded.Rows[0].ID, State: progresstest.State("done")},
 	)
 	mgr := newClosureGuardManager(t, store)
 
@@ -377,7 +377,7 @@ func TestFirstChecklistPublicationResolvesMissingProgressWithoutGeneralAdvanceme
 	session, err := sessions.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create coordinator", err)
 	testdbseed.InsertWorkflowRun(t, sessions.DB(), "run-"+session.ID, session.ID, testdbseed.DefaultProjectID)
-	store := progress.NewSQLStore(sessions.DB(), sessions)
+	store := progresstest.Over(sessions.DB(), progress.NewSQLStore(sessions.DB(), sessions))
 	manager.SetProgressStore(store)
 	guard := loopguard.NewMemoryDoomLoopGuard()
 	manager.SetDoomLoopGuard(guard)
@@ -390,15 +390,8 @@ func TestFirstChecklistPublicationResolvesMissingProgressWithoutGeneralAdvanceme
 	if allowed {
 		t.Fatal("missing checklist released rejection")
 	}
-	seedArgs := map[string]any{"replace": []any{map[string]any{"label": "Deliver"}}}
-	update, err := progress.PrepareMutation(seedArgs)
-	testutil.FailErr(t, "prepare first checklist", err)
-	result, err := store.Apply(t.Context(), session.ID, update, progress.ApplyOptions{})
-	testutil.FailErr(t, "publish first checklist", err)
-	if result.StateChanged {
-		t.Fatal("first checklist claimed deliverable advancement")
-	}
-	testutil.FailErr(t, "record neutral establishment", guard.RecordAttempt(t.Context(), session.ID, "checklist", "update_progress", seedArgs, nil, false))
+	progresstest.SeedRows(t, store, session.ID, progresstest.Item{Label: "Deliver"})
+	testutil.FailErr(t, "record neutral establishment", guard.RecordAttempt(t.Context(), session.ID, "checklist", "command", map[string]any{"command": "sqlite3 host.db"}, nil, false))
 	allowed, count, _, err := guard.Check(t.Context(), session.ID, "recovered", "edit", args, true, nil)
 	testutil.FailErr(t, "check stored prerequisite recovery", err)
 	if !allowed || count != 0 {

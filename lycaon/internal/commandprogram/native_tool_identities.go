@@ -98,24 +98,11 @@ func ResolveNativeOperations(ctx context.Context, commandLine string) (NativeRes
 	if err != nil {
 		return NativeResolutionResult{}, err
 	}
-	limits, err := toolcontract.CatalogProgramMemoryLimits()
+	snapshot, release, err := writtenPlan(ctx, commandLine)
 	if err != nil {
 		return NativeResolutionResult{}, err
 	}
-	memory, err := toolcontract.NewProgramMemory(limits)
-	if err != nil {
-		return NativeResolutionResult{}, err
-	}
-	parsed, err := commandsurface.ParseAdmitted(ctx, memory, []byte(commandLine), commandsurface.ParseOptions{SourceName: "preflight"})
-	if err != nil {
-		return NativeResolutionResult{}, err
-	}
-	defer func() { _ = parsed.Close() }()
-	snapshot, err := parsed.SnapshotWithMemory(ctx, memory)
-	if err != nil {
-		return NativeResolutionResult{}, err
-	}
-	defer func() { _ = snapshot.Close() }()
+	defer release()
 
 	// A program whose checks cannot be read is refused when it starts.
 	checks, _ := ReadChecks(commandLine, snapshot.Plan.Statements)
@@ -154,6 +141,60 @@ func ResolveNativeOperations(ctx context.Context, commandLine string) (NativeRes
 		})
 		if spec.Name == "cd" {
 			directory.change(bound, undecided)
+		}
+	})
+	return out, nil
+}
+
+// writtenPlan parses a program as the run does. release frees the plan.
+func writtenPlan(ctx context.Context, commandLine string) (snapshot *commandsurface.ProgramSnapshotLease, release func(), err error) {
+	limits, err := toolcontract.CatalogProgramMemoryLimits()
+	if err != nil {
+		return snapshot, nil, err
+	}
+	memory, err := toolcontract.NewProgramMemory(limits)
+	if err != nil {
+		return snapshot, nil, err
+	}
+	parsed, err := commandsurface.ParseAdmitted(ctx, memory, []byte(commandLine), commandsurface.ParseOptions{SourceName: "preflight"})
+	if err != nil {
+		return snapshot, nil, err
+	}
+	snapshot, err = parsed.SnapshotWithMemory(ctx, memory)
+	if err != nil {
+		_ = parsed.Close()
+		return snapshot, nil, err
+	}
+	return snapshot, func() {
+		_ = snapshot.Close()
+		_ = parsed.Close()
+	}, nil
+}
+
+// UnknownValue stands in a written command for a value that only the run
+// supplies.
+const UnknownValue = "\uFFFD"
+
+// WrittenCommands are the words of every command in a program's text, at any
+// depth, whose name the text gives.
+func WrittenCommands(ctx context.Context, commandLine string) ([][]string, error) {
+	commandLine = strings.TrimSpace(commandLine)
+	if commandLine == "" {
+		return nil, nil
+	}
+	snapshot, release, err := writtenPlan(ctx, commandLine)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	var out [][]string
+	commandsurface.WalkSimpleCommands(snapshot.Plan.Statements, func(cmd commandsurface.SimpleCommand) {
+		words := make([]string, len(cmd.Words))
+		for i, word := range cmd.Words {
+			words[i], _ = commandsurface.WordText(word, UnknownValue)
+		}
+		if len(words) > 0 && !strings.Contains(words[0], UnknownValue) {
+			out = append(out, words)
 		}
 	})
 	return out, nil

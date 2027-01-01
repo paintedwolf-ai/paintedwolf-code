@@ -17,7 +17,6 @@ import (
 	"github.com/lycaon/lycaon/internal/packageexec"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -111,7 +110,7 @@ func TestInvokeNativeArgumentMergeAndDisclosureBounds(t *testing.T) {
 	testutil.FailErr(t, "bind native read", err)
 
 	owner := progresstest.New(t, parent.SessionID)
-	progresstest.SeedRows(t, owner, parent.SessionID, progress.RowSpec{Label: "Inspect"})
+	progresstest.SeedRows(t, owner, parent.SessionID, progresstest.Item{Label: "Inspect"})
 
 	// Negative: disclosure that changes operation attribution (InvokeOwner != nil alongside DisclosedArgv) is refused.
 	var out bytes.Buffer

@@ -25,7 +25,7 @@ x-paintedwolf-scenarios:
       tool_args: {}
   - id: wait_loopback_grant_missing
     vars:
-      tool: wait
+      tool: command
       tool_args: {}
       port: 8080
   - id: python_request

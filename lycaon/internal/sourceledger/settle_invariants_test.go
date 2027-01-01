@@ -287,10 +287,9 @@ func TestCommandWindowStartForcesAuthoritativeReadUnlessDeliveryProven(t *testin
 }
 
 // TestEnsureInventoryVerifyContentCoalescingAndSuspension verifies:
-//  1. A command-start VerifyContent request joining an active VerifyStat pass
-//     waits for the covering VerifyContent rerun.
-//  2. A subsequent eager VerifyStat refresh for the same generation cannot
-//     downgrade the queued VerifyContent rerun.
+//  1. A command-start VerifyContent request during a VerifyStat pass waits for
+//     the pass after it.
+//  2. A later VerifyStat refresh shares that pass without weakening it.
 //  3. SuspendInventory cancels an in-flight pass and a roots-generation change
 //     after resume runs a fresh pass rather than serving the stale baseline.
 func TestEnsureInventoryVerifyContentCoalescingAndSuspension(t *testing.T) {
@@ -304,7 +303,7 @@ func TestEnsureInventoryVerifyContentCoalescingAndSuspension(t *testing.T) {
 		watchDelayed(t, root)
 		roots := onDiskRoots(root)
 		testutil.FailErr(t, "seed inventory", store.Inventory.EnsureInventory(ctx, InventoryRequest{
-			ProjectID: "p1", RootsGeneration: 1, Roots: roots, Force: true, Wait: true,
+			ProjectID: "p1", RootsGeneration: 1, Roots: roots, Force: true,
 		}))
 
 		pass1Entered := make(chan struct{})
@@ -326,7 +325,7 @@ func TestEnsureInventoryVerifyContentCoalescingAndSuspension(t *testing.T) {
 		pass1Done := make(chan error, 1)
 		go func() {
 			pass1Done <- store.Inventory.EnsureInventory(ctx, InventoryRequest{
-				ProjectID: "p1", RootsGeneration: 1, Roots: roots, Force: true, Verify: sourcesnapshot.VerifyStat, Wait: true,
+				ProjectID: "p1", RootsGeneration: 1, Roots: roots, Force: true, Verify: sourcesnapshot.VerifyStat,
 			})
 		}()
 		testutil.AwaitClosed(t, "VerifyStat pass enters", pass1Entered)
@@ -334,50 +333,27 @@ func TestEnsureInventoryVerifyContentCoalescingAndSuspension(t *testing.T) {
 		// Only the covering pass can see this write.
 		writeRootFile(t, root, "written_during_stat_pass.go", "package during\n")
 
-		// Command-start authoritative request joins the active VerifyStat job.
-		authDone := make(chan error, 1)
-		go func() {
-			authDone <- store.Inventory.EnsureInventory(ctx, InventoryRequest{
-				ProjectID: "p1", RootsGeneration: 1, Roots: roots, Force: true, Verify: sourcesnapshot.VerifyContent, Wait: true,
-			})
-		}()
-
-		scopeKey := (InventoryRequest{ProjectID: "p1", Roots: roots}).scopeKey()
-		testutil.WaitFor(t, "VerifyContent merged onto active job", func() bool {
-			store.Inventory.inventoryMu.Lock()
-			defer store.Inventory.inventoryMu.Unlock()
-			active := store.Inventory.inventoryJobs[scopeKey]
-			return active != nil && active.request.Verify == sourcesnapshot.VerifyContent
-		})
-
-		select {
-		case err := <-authDone:
-			t.Fatalf("VerifyContent waiter returned before pass 1 finished: %v", err)
-		default:
+		// A later cheap refresh does not weaken the pass both will share.
+		request := InventoryRequest{ProjectID: "p1", RootsGeneration: 1, Roots: roots, Force: true}
+		cheap, authoritative := request, request
+		cheap.Verify, authoritative.Verify = sourcesnapshot.VerifyStat, sourcesnapshot.VerifyContent
+		shared, err := store.Inventory.joinPass(ctx, authoritative)
+		testutil.FailErr(t, "ask for a pass by content", err)
+		refresh, err := store.Inventory.joinPass(ctx, cheap)
+		testutil.FailErr(t, "ask for a cheap pass", err)
+		if refresh != shared || shared.request.Verify != sourcesnapshot.VerifyContent {
+			t.Fatalf("the callers share one pass = %v, by %q", refresh == shared, shared.request.Verify)
 		}
 
-		// An eager VerifyStat refresh for the same generation must NOT downgrade VerifyContent.
-		testutil.FailErr(t, "eager VerifyStat refresh", store.Inventory.EnsureInventory(ctx, InventoryRequest{
-			ProjectID: "p1", RootsGeneration: 1, Roots: roots, Force: true, Verify: sourcesnapshot.VerifyStat, Wait: false,
-		}))
-		store.Inventory.inventoryMu.Lock()
-		active := store.Inventory.inventoryJobs[scopeKey]
-		gotVerify := sourcesnapshot.Verify("")
-		if active != nil {
-			gotVerify = active.request.Verify
-		}
-		store.Inventory.inventoryMu.Unlock()
-		if gotVerify != sourcesnapshot.VerifyContent {
-			t.Fatalf("eager VerifyStat downgraded queued Verify to %q, want VerifyContent", gotVerify)
-		}
-
-		// Release pass 1; the job must loop and execute the covering VerifyContent rerun.
 		close(releasePass1)
 		testutil.FailErr(t, "pass 1 finished", testutil.Receive(t, "pass 1 done", pass1Done))
-		testutil.FailErr(t, "VerifyContent waiter finished", testutil.Receive(t, "VerifyContent done", authDone))
+		for range 2 {
+			_, err := shared.call.Wait(ctx)
+			testutil.FailErr(t, "shared pass", err)
+		}
 
-		if got := passCount.Load(); got < 2 {
-			t.Fatalf("inventory pass count = %d, want >= 2 (stat pass + covering VerifyContent rerun)", got)
+		if got := passCount.Load(); got != 2 {
+			t.Fatalf("inventory pass count = %d, want the first and one after it", got)
 		}
 		state, err := store.Inventory.InventoryState(ctx, "p1", inventoryBranch(roots), 1)
 		testutil.FailErr(t, "inventory state after VerifyContent rerun", err)
@@ -398,7 +374,7 @@ func TestEnsureInventoryVerifyContentCoalescingAndSuspension(t *testing.T) {
 		repochangetest.Watch(t, root)
 		roots := onDiskRoots(root)
 		testutil.FailErr(t, "gen 1 inventory", store.Inventory.EnsureInventory(ctx, InventoryRequest{
-			ProjectID: "p1", RootsGeneration: 1, Roots: roots, Force: true, Wait: true,
+			ProjectID: "p1", RootsGeneration: 1, Roots: roots, Force: true,
 		}))
 		gen1State, err := store.Inventory.InventoryState(ctx, "p1", inventoryBranch(roots), 1)
 		testutil.FailErr(t, "gen 1 state", err)
@@ -407,7 +383,7 @@ func TestEnsureInventoryVerifyContentCoalescingAndSuspension(t *testing.T) {
 		testutil.FailErr(t, "suspend inventory", err)
 
 		if err := store.Inventory.EnsureInventory(ctx, InventoryRequest{
-			ProjectID: "p1", RootsGeneration: 2, Roots: roots, Wait: true,
+			ProjectID: "p1", RootsGeneration: 2, Roots: roots,
 		}); !errors.Is(err, context.Canceled) {
 			t.Fatalf("EnsureInventory while suspended = %v, want context.Canceled", err)
 		}
@@ -416,7 +392,7 @@ func TestEnsureInventoryVerifyContentCoalescingAndSuspension(t *testing.T) {
 		resume()
 
 		testutil.FailErr(t, "gen 2 inventory", store.Inventory.EnsureInventory(ctx, InventoryRequest{
-			ProjectID: "p1", RootsGeneration: 2, Roots: roots, Wait: true,
+			ProjectID: "p1", RootsGeneration: 2, Roots: roots,
 		}))
 		gen2State, err := store.Inventory.InventoryState(ctx, "p1", inventoryBranch(roots), 2)
 		testutil.FailErr(t, "gen 2 state", err)
@@ -478,14 +454,14 @@ func TestAuthoritativeBoundariesDoNotReuseStaleInventoryOnDelayedEvent(t *testin
 
 	// 3. VerificationState (authoritative boundary) must observe a further
 	// delayed edit even when ChangeToken has not moved.
-	revBefore, rootDigest := SettledVerificationState(ctx, store.Inventory, root)
+	revBefore, rootDigest := VerificationState(ctx, store.Inventory, root)
 	if revBefore == "" || rootDigest == "" {
-		t.Fatalf("SettledVerificationState before delayed edit = (%q, %q), want non-empty", revBefore, rootDigest)
+		t.Fatalf("VerificationState before delayed edit = (%q, %q), want non-empty", revBefore, rootDigest)
 	}
 	edit("delayed_verify.go", "package delayed // verify\n")
-	revAfter, rootDigestAfter := SettledVerificationState(ctx, store.Inventory, root)
+	revAfter, rootDigestAfter := VerificationState(ctx, store.Inventory, root)
 	if revAfter == "" || revAfter == revBefore || rootDigestAfter != rootDigest {
-		t.Fatalf("SettledVerificationState after delayed edit = (%q, %q), want new revision on %q (before=%q)",
+		t.Fatalf("VerificationState after delayed edit = (%q, %q), want new revision on %q (before=%q)",
 			revAfter, rootDigestAfter, rootDigest, revBefore)
 	}
 

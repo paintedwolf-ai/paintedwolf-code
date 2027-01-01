@@ -2,16 +2,14 @@ spec_version: "1.0"
 id: ASK_USER_ALREADY_PENDING
 kind: schema
 on: tool.rejected
-selector:
-  tools:
-    - ask_user
+selector: {}
 requires_facts: [paintedwolf.pending_input_id, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "ASK_USER_ALREADY_PENDING"
 effect: block
 x-paintedwolf-category: recoverable
-x-paintedwolf-emit: guard:ask_user
+x-paintedwolf-emit: guard:tool
 message: a user ask is already pending
-what: ask_user cannot open a second coordinator-to-human wait while one is still pending.
+what: The user already has an open question of this chat, so a second one cannot be asked yet.
 cause: 'A user response is already pending{% if paintedwolf.pending_input_id %} for {{ paintedwolf.pending_input_id }}{% endif %}.'
 why: A second request would compete with the unresolved response.
 fix: Preserve the existing request and wait for its response. Ask another question only if a distinct unresolved need remains afterward.
@@ -22,4 +20,4 @@ x-paintedwolf-scenarios:
       detail: stub
       path: src/main.go
       profile: coordinator
-      tool: ask_user
+      tool: command

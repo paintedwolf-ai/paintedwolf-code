@@ -1,6 +1,7 @@
 package queryengine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
@@ -65,7 +66,7 @@ func (v *evaluations) initial(ctx context.Context, sub *Subscription) ([]Deliver
 		refusal, err := refusedEvaluation(err)
 		return nil, refusal, err
 	}
-	if refusal := neverDue(snap); refusal != nil {
+	if refusal := cmp.Or(snap.Unbound, neverDue(snap)); refusal != nil {
 		return nil, refusal, nil
 	}
 	valid, err := v.authority.evaluator.ValidateBasis(ctx, sub.Route, snap)
@@ -106,8 +107,11 @@ func (v *evaluations) initial(ctx context.Context, sub *Subscription) ([]Deliver
 }
 
 // tells reports whether a look has something to tell although it did not read
-// everything.
+// everything. An occurrence is told whatever else is missing.
 func tells(sub *Subscription, snap EvalSnapshot) bool {
+	if sub.Analysis.Mode == sqlshape.ModeOccurrence {
+		return hasUnexaminedOccRows(snap.Rows, sub.Occurrences.ExaminedThrough)
+	}
 	return sub.Analysis.Mode == sqlshape.ModeSatisfied && sub.Armed && snap.decides()
 }
 

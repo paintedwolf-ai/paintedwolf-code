@@ -57,9 +57,6 @@ func TestImplementModeTaskEnqueue(t *testing.T) {
 			if msg.WorkerSummary != nil || strings.Contains(msg.Content, `<task job_id="`) {
 				foundTask = true
 			}
-			if msg.Role == wire.MessageRoleTool && strings.Contains(msg.Content, "state_start") {
-				t.Fatalf("must not invoke state_start: %q", msg.Content)
-			}
 		}
 		return foundTask
 	})

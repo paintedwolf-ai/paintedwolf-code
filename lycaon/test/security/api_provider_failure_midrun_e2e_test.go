@@ -101,9 +101,7 @@ func TestProviderFailureMidRunIsRecoverable(t *testing.T) {
 			script := newScriptedLLM().
 				on(tc.marker,
 					toolStep("Reading the tree.",
-						call("f1", "update_progress", map[string]any{
-							"replace": []any{map[string]any{"label": "mid-run fault rehearsal", "state": "pending"}},
-						})),
+						call("f1", "command", wiring.RowsCommand("INSERT INTO plan(label) VALUES ('mid-run fault rehearsal')"))),
 					fault,
 				).
 				on(tc.marker+"_after", textStep("Recovered and finished."))
@@ -162,7 +160,7 @@ func assertProgressToolRoundSurvived(t *testing.T, h *wiring.Harness, sessionID 
 			continue
 		}
 		for _, tc := range m.ToolCalls {
-			if tc.Name == "update_progress" {
+			if tc.Name == "command" {
 				callID = tc.ID
 			}
 		}

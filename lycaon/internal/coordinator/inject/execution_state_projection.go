@@ -35,7 +35,7 @@ type executionStateRow struct {
 	Invoked                                               *bool
 	Path, Command, Cwd, Resolvable                        string
 	SourceRevision, SourceRootDigest                      string
-	ChecklistAfter, ToolRequestAfter                      bool
+	RecordAfter, ToolRequestAfter                         bool
 
 	rawPath, rawCommand, rawCwd, rawRoot string
 	// editedPaths are the files the call changed, as a later call would name them.
@@ -81,7 +81,7 @@ func projectExecutionState(ctx context.Context, window []api.Message, scope Exec
 		row.lastFileChangeSettledAt = latestFileChangeSettledAt
 		row.missingFileChangeTime = missingFileChangeTime
 		if row.completed && row.wasInvoked() {
-			notePrerequisite(operations, result.Tool)
+			notePrerequisite(operations, result)
 		}
 		// A change that landed counts, also when a later stage of its call failed.
 		// One that nobody knows of counts too: a check before it proves nothing.
@@ -203,16 +203,14 @@ func failedExecution(result *api.ToolResult) bool {
 	return !receipt.WasInvoked() || receipt.Status != api.InvocationStatusCompleted || receipt.Failure != nil || receipt.SourceVerdict == api.SourceVerdictFailed
 }
 
-// notePrerequisite marks rows whose code names tool as the call that clears it.
-func notePrerequisite(operations []executionStateRow, tool string) {
+// notePrerequisite marks rows whose code names what the completed call did as
+// the act that clears it.
+func notePrerequisite(operations []executionStateRow, result *api.ToolResult) {
 	for i := range operations {
-		if prerequisiteTool(operations[i].Code) != tool {
-			continue
+		if record := prerequisiteRecord(operations[i].Code); record != "" && slices.Contains(result.RecordsChanged, record) {
+			operations[i].RecordAfter = true
 		}
-		switch tool {
-		case toolcontract.ToolUpdateProgress:
-			operations[i].ChecklistAfter = true
-		case toolcontract.ToolRequestTools:
+		if result.Tool == toolcontract.ToolRequestTools && prerequisiteTool(operations[i].Code) == result.Tool {
 			operations[i].ToolRequestAfter = true
 		}
 	}

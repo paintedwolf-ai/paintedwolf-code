@@ -18,7 +18,7 @@ import (
 // function-name token.
 func TestUnofferedToolErrorGrammar(t *testing.T) {
 	policy := shippedToolCallRejections(t)
-	req := Request{Tools: toolsToOllama([]tools.ToolMeta{{Name: "read"}, {Name: "ask_user"}})}
+	req := Request{Tools: toolsToOllama([]tools.ToolMeta{{Name: "read"}, {Name: "recall"}})}
 	for errText, want := range map[string]string{
 		"tool 'edit' not found":                                 "edit",
 		"tool 'mcp_git-hub_open_pr' not found":                  "mcp_git-hub_open_pr",
@@ -56,7 +56,7 @@ func TestUnofferedToolErrorGrammar(t *testing.T) {
 
 func TestOllamaRecoversUnofferedToolRejection(t *testing.T) {
 	read := tools.ToolMeta{Name: "read", ArgsSchema: map[string]any{"type": "object"}}
-	ask := tools.ToolMeta{Name: "ask_user", ArgsSchema: map[string]any{"type": "object"}}
+	ask := tools.ToolMeta{Name: "recall", ArgsSchema: map[string]any{"type": "object"}}
 	cases := []struct {
 		name          string
 		tools         []tools.ToolMeta

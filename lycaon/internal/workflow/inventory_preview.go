@@ -30,6 +30,7 @@ type InventoryPreview struct {
 	RevisionMoved bool
 	ScopeComplete bool
 	IsSubtotal    bool
+	Candidate     CandidateState
 	Groups        []InventoryAccountRow
 }
 
@@ -109,13 +110,14 @@ func (m *InventoryAccounting) PreviewAccounting(ctx context.Context, sessionID s
 	// Verdicts and candidates account for the whole run, so they are judged
 	// against it and only the reported rows are scoped.
 	account := scanfindings.AccountInventory(inventory.Groups, linked, workflowpresentation.RunSetAsides(verdicts))
-	candidate, _, err := m.candidateInventory(ctx, run, manifest, inventory)
+	candidate, candidateState, err := m.candidateInventory(ctx, run, manifest, inventory)
 	if err != nil {
 		return InventoryPreview{}, err
 	}
 	out := InventoryPreview{
 		ScopedInventory:  scoped,
 		WorkflowRevision: run.Revision,
+		Candidate:        candidateState,
 		RevisionMoved:    expectedRevision != "" && expectedRevision != scoped.Revision,
 		ScopeComplete:    !scoped.Withheld && (len(scoped.Scans) > 0 || len(inventory.Scans) == 0),
 		Groups:           accountRows(scanfindings.InventoryGroups(scanfindings.InventoryFindings(scoped.Scans)), account, candidate, selector),

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/questionledgers"
@@ -52,20 +53,42 @@ func (s *SQL) Put(ctx context.Context, decision api.WorkerDecisionRequest) (api.
 		return api.WorkerDecisionRequest{}, err
 	}
 
-	now := time.Now().UTC()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return api.WorkerDecisionRequest{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	stored, _, err := s.putTx(ctx, tx, decision)
+	if err != nil {
+		return api.WorkerDecisionRequest{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return api.WorkerDecisionRequest{}, err
+	}
+	if s.changed != nil {
+		s.changed(ctx, stored.ChildSessionID)
+	}
+	return stored, nil
+}
 
+// errRoundEnded refuses a decision of a round that no longer runs.
+var errRoundEnded = errors.New("the decision's round has ended")
+
+// decisionRound is the running round that a decision belongs to.
+type decisionRound struct {
+	parentSessionID string
+	ordinal         int64
+}
+
+// askingRound verifies that the decision's job is the running round of its chat.
+func askingRound(ctx context.Context, tx *sql.Tx, decision api.WorkerDecisionRequest) (decisionRound, error) {
 	// Verify authoritative job, child ownership, and actual worker round inside tx.
 	// Missing or mismatched round associations are rejected rather than coalesced to 0.
 	var parentSessionID, jobChildSessionID, workerChildSessionID string
 	var round int64
 	var status api.WorkerStatus
 	var settled bool
-	err = tx.QueryRowContext(ctx, `
+	err := tx.QueryRowContext(ctx, `
 		SELECT COALESCE(j.parent_session_id, ''),
 		       COALESCE(j.child_session_id, ''),
 		       COALESCE(w.child_session_id, ''),
@@ -77,28 +100,38 @@ func (s *SQL) Put(ctx context.Context, decision api.WorkerDecisionRequest) (api.
 		decision.WorkerID,
 	).Scan(&parentSessionID, &jobChildSessionID, &workerChildSessionID, &round, &status, &settled)
 	if errors.Is(err, sql.ErrNoRows) {
-		return api.WorkerDecisionRequest{}, fmt.Errorf("decision job %s missing authoritative worker round binding", decision.WorkerID)
+		return decisionRound{}, fmt.Errorf("decision job %s missing authoritative worker round binding", decision.WorkerID)
 	}
 	if err != nil {
-		return api.WorkerDecisionRequest{}, fmt.Errorf("verify decision job %s: %w", decision.WorkerID, err)
+		return decisionRound{}, fmt.Errorf("verify decision job %s: %w", decision.WorkerID, err)
 	}
 	if status.IsTerminal() || settled {
-		return api.WorkerDecisionRequest{}, fmt.Errorf("decision job %s has ended", decision.WorkerID)
+		return decisionRound{}, fmt.Errorf("decision job %s: %w", decision.WorkerID, errRoundEnded)
 	}
 	if round <= 0 {
-		return api.WorkerDecisionRequest{}, fmt.Errorf("decision job %s has invalid round %d", decision.WorkerID, round)
+		return decisionRound{}, fmt.Errorf("decision job %s has invalid round %d", decision.WorkerID, round)
 	}
 	if strings.TrimSpace(jobChildSessionID) != decision.ChildSessionID {
-		return api.WorkerDecisionRequest{}, fmt.Errorf("decision job %s does not belong to child session %s", decision.WorkerID, decision.ChildSessionID)
+		return decisionRound{}, fmt.Errorf("decision job %s does not belong to child session %s", decision.WorkerID, decision.ChildSessionID)
 	}
 	if strings.TrimSpace(workerChildSessionID) != "" && strings.TrimSpace(workerChildSessionID) != decision.ChildSessionID {
-		return api.WorkerDecisionRequest{}, fmt.Errorf("decision worker does not match child session %s", decision.ChildSessionID)
+		return decisionRound{}, fmt.Errorf("decision worker does not match child session %s", decision.ChildSessionID)
 	}
 	ledgerParentID := strings.TrimSpace(parentSessionID)
 	if ledgerParentID == "" {
 		ledgerParentID = decision.ChildSessionID
 	}
+	return decisionRound{parentSessionID: ledgerParentID, ordinal: round}, nil
+}
 
+// putTx stores the decision and owes it, and reports whether it was new. The
+// decision's ID is minted when it has none.
+func (s *SQL) putTx(ctx context.Context, tx *sql.Tx, decision api.WorkerDecisionRequest) (api.WorkerDecisionRequest, bool, error) {
+	round, err := askingRound(ctx, tx, decision)
+	if err != nil {
+		return api.WorkerDecisionRequest{}, false, err
+	}
+	now := time.Now().UTC()
 	q := s.queries.WithTx(tx)
 	var retryOf string
 	existingRow, getErr := q.GetWorkerDecision(ctx, decision.ChildSessionID)
@@ -106,42 +139,38 @@ func (s *SQL) Put(ctx context.Context, decision api.WorkerDecisionRequest) (api.
 	case getErr == nil:
 		existing, _, decErr := decodeStoredDecision(existingRow.ChildSessionID, existingRow.JobID, existingRow.DecisionJson)
 		if decErr != nil {
-			return api.WorkerDecisionRequest{}, decErr
+			return api.WorkerDecisionRequest{}, false, decErr
 		}
 		if sameDecisionRequest(existing, decision) {
-			if err := tx.Commit(); err != nil {
-				return api.WorkerDecisionRequest{}, err
-			}
-			if s.changed != nil {
-				s.changed(ctx, existing.ChildSessionID)
-			}
-			return existing, nil
+			return existing, false, nil
 		}
 		// Replacing an active decision clears the superseded decision first.
 		if err := questionledgers.RecordDecisionTransitionTx(ctx, tx, existing.DecisionID, questionledgers.DecisionCleared, now); err != nil {
-			return api.WorkerDecisionRequest{}, err
+			return api.WorkerDecisionRequest{}, false, err
 		}
 		if err := owedresults.WithdrawQuestionTx(ctx, tx, existing.WorkerID); err != nil {
-			return api.WorkerDecisionRequest{}, err
+			return api.WorkerDecisionRequest{}, false, err
 		}
 		if existing.WorkerID == decision.WorkerID {
 			retryOf = existing.DecisionID
 		}
 	case !db.IsNoRows(getErr):
-		return api.WorkerDecisionRequest{}, getErr
+		return api.WorkerDecisionRequest{}, false, getErr
 	}
 
-	decision.DecisionID = uuid.NewString()
+	if decision.DecisionID == "" {
+		decision.DecisionID = uuid.NewString()
+	}
 	raw, err := json.Marshal(decision)
 	if err != nil {
-		return api.WorkerDecisionRequest{}, fmt.Errorf("encode decision: %w", err)
+		return api.WorkerDecisionRequest{}, false, fmt.Errorf("encode decision: %w", err)
 	}
 	if err := q.UpsertWorkerDecision(ctx, db.UpsertWorkerDecisionParams{
 		ChildSessionID: decision.ChildSessionID, JobID: decision.WorkerID,
 		DecisionJson: string(raw), CreatedAt: timelayout.Format(now),
 		ID: decision.DecisionID,
 	}); err != nil {
-		return api.WorkerDecisionRequest{}, err
+		return api.WorkerDecisionRequest{}, false, err
 	}
 
 	artifactIDs := append([]string(nil), decision.ArtifactIDs...)
@@ -150,10 +179,10 @@ func (s *SQL) Put(ctx context.Context, decision api.WorkerDecisionRequest) (api.
 	}
 	if _, err := questionledgers.RecordDecisionOpenedTx(ctx, tx, questionledgers.DecisionOpenInput{
 		DecisionID:      decision.DecisionID,
-		ParentSessionID: ledgerParentID,
+		ParentSessionID: round.parentSessionID,
 		ChildSessionID:  decision.ChildSessionID,
 		JobID:           decision.WorkerID,
-		Round:           round,
+		Round:           round.ordinal,
 		Question:        decision.Question,
 		Options:         decision.Options,
 		BlockerClass:    string(decision.BlockerClass),
@@ -161,19 +190,13 @@ func (s *SQL) Put(ctx context.Context, decision api.WorkerDecisionRequest) (api.
 		RetryOf:         retryOf,
 		CreatedAt:       now,
 	}); err != nil {
-		return api.WorkerDecisionRequest{}, err
+		return api.WorkerDecisionRequest{}, false, err
 	}
 	if err := owedresults.OpenQuestionTx(ctx, tx, decision.WorkerID, now); err != nil {
-		return api.WorkerDecisionRequest{}, err
+		return api.WorkerDecisionRequest{}, false, err
 	}
 
-	if err := tx.Commit(); err != nil {
-		return api.WorkerDecisionRequest{}, err
-	}
-	if s.changed != nil {
-		s.changed(ctx, decision.ChildSessionID)
-	}
-	return decision, nil
+	return decision, true, nil
 }
 
 func sameDecisionRequest(existing, incoming api.WorkerDecisionRequest) bool {

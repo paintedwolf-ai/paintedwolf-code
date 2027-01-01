@@ -5,14 +5,14 @@ import (
 	"errors"
 	"os"
 
-	"github.com/lycaon/lycaon/internal/projectcontrib"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
+	"github.com/lycaon/lycaon/internal/scan/access"
 	scanrecords "github.com/lycaon/lycaon/internal/scan/records"
-	scantoolapi "github.com/lycaon/lycaon/internal/scan/toolapi"
 	"github.com/lycaon/lycaon/internal/session/coordinatorcontrol"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/recordaccess"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -57,11 +57,6 @@ func (b *serveBuilder) wireScan() error {
 			b.scanning.Obligation.ReconcileProofs = b.scanning.Cadence.ReconcilePassRootProofs
 		}
 	}
-	views := scantoolapi.ResultViews{
-		Reads:        b.scanning.Store.Reads,
-		FullPasses:   b.scanning.Store.FullPasses,
-		ResolveScope: roots.toolScope,
-	}
 	b.workerRuntime.ContextLoader.Scans = func(ctx context.Context, sess *api.Session) (scanbase.WorkerScanLister, error) {
 		profile, err := b.sessions.Manager.Profiles.PromptToolProfile(ctx, sess)
 		if err != nil || profile == "" {
@@ -71,7 +66,15 @@ func (b *serveBuilder) wireScan() error {
 		if err != nil {
 			return nil, err
 		}
-		return views.WorkerScans(ctx, tctx, b.scanning.Coordinator)
+		reach, known := b.execution.Host.Boundary.ProfileRecordsReach(ctx, sess.ID, profile, recordaccess.Topology(tctx))
+		if !known || !reach.CanRead(recordrelations.ScanFindings) {
+			return nil, nil
+		}
+		scope, err := roots.toolScope(ctx, tctx)
+		if err != nil || len(scope.Folders) == 0 {
+			return nil, err
+		}
+		return access.WorkerScans{Scope: scope, Coordinator: b.scanning.Coordinator, Passes: b.scanning.Store.FullPasses}, nil
 	}
 	scanProvider := &scanrecords.Provider{
 		Coordinator: b.scanning.Coordinator,
@@ -115,11 +118,10 @@ func (b *serveBuilder) wireScan() error {
 		scanProvider.BindSession(readers, func(ctx context.Context) (scanrecords.SessionSummaryScope, error) {
 			return roots.sessionScope(ctx, tctx)
 		})
+		b.scanning.Requests.BindReader(readers, tctx.Identity.SessionID)
 	})
-	if err := b.scanning.RegisterTools(b.execution.Host.Registry, b.execution.Rejections, b.settings.Service, b.workflows.Manager.Inventory, views); err != nil {
-		return err
-	}
-	return b.workflows.RegisterTools(b.execution.Host.Registry, b.execution.Host.Boundary, b.storage.Sessions.Sessions, b.settings.ProjectSurfaceGate(projectcontrib.SurfaceScanConfig, b.storage.Projects))
+	b.scanning.ScopeOf = roots.toolScope
+	return nil
 }
 
 // runningScans lists the unfinished scans a session asked for.
@@ -137,8 +139,8 @@ func (b *serveBuilder) runningScans(ctx context.Context, sessionID string) ([]st
 	return running, nil
 }
 
-// compareFinishedScan compares a scan with the one that scan_compare takes as its
-// baseline, or returns nil where that tool refuses to compare.
+// compareFinishedScan compares a scan with its baseline, or returns nil where
+// the two cannot be compared.
 func compareFinishedScan(ctx context.Context, scans scanbase.ScanCoordinator, scanID string) (*coordinatorcontrol.ScanComparison, error) {
 	var refused *scanbase.CompareReject
 	baseline, err := scanbase.ResolveCompareBaseline(ctx, scans, "", scanID, nil)
