@@ -15,7 +15,9 @@ func TestAPhasePostsNoCardForTheCoordinatorsQuestion(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			vars := SetCoordinatorAsk(pend(map[string]any{}, "ask"), CoordinatorAsk{ID: "ask", RunID: run.ID, State: CoordinatorAskPending})
+			vars := SetCoordinatorAsk(pend(map[string]any{}, "ask"), CoordinatorAsk{
+				ID: "ask", RunID: run.ID, Prompt: "How many?", ResponseType: api.FeedbackResponseText, State: CoordinatorAskPending,
+			})
 			if _, card := StampPendingAnnouncement(run, vars); card != nil {
 				t.Fatalf("posted %+v", card.WorkflowFeedback)
 			}
