@@ -375,6 +375,9 @@
       "paintedwolf.can_command_stop": [
         "paintedwolf.next_steps"
       ],
+      "paintedwolf.cited_handle_ranges": [
+        "paintedwolf.citation_faults"
+      ],
       "paintedwolf.can_edit": [
         "paintedwolf.can_command"
       ],
