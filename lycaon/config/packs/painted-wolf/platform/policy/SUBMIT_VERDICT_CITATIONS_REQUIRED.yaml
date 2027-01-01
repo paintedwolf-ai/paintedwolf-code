@@ -10,13 +10,13 @@ x-paintedwolf-category: recoverable
 x-paintedwolf-review-identity: [ungrounded_sample]
 x-paintedwolf-emit: guard:workflow
 x-paintedwolf-families: [verdict_repairable]
-message: Terminal verdict requires top-level cited_evidence or cited_urls from observed tool results.
-what: "The terminal verdict carried no usable top-level citations."
+message: A verdict that ends the review must cite observed results in cited_evidence or cited_urls.
+what: "The terminal verdict cites nothing that can be checked."
 cause: "cited_evidence and cited_urls were empty or absent."
 why: "Terminal adjudication must trace to observed evidence and every owed reviewer."
-fix: 'Use the current call shape: {{ paintedwolf.review_expected_call }}. Evidence-handle objects use handle. Available observed sample: {{ paintedwolf.review_observed_handles }}. {{ paintedwolf.next_steps }}'
-instead: "Add citations from retained review evidence and resubmit; do not invent tokens or repeat completed reviews merely to cite them."
+fix: 'Write the row again with `cited_evidence`, a JSON list of objects with `handle` or `path`, or with `cited_urls`. The column `verdict` takes {{ paintedwolf.review_expected_call }}. Available observed sample: {{ paintedwolf.review_observed_handles }}. {{ paintedwolf.next_steps }}'
+instead: "Add citations from retained review evidence and write the row again; do not invent tokens or repeat completed reviews merely to cite them."
 x-paintedwolf-scenarios:
   - id: missing
     vars:
-      review_expected_call: 'submit_verdict(verdict={verdict: CHALLENGED}, cited_evidence=[{"handle":"reviewer:read#1"}], cited_urls=[])'
+      review_expected_call: '{verdict: CHALLENGED|SUPPORTED}'

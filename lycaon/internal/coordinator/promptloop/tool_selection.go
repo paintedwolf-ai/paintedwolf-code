@@ -56,7 +56,7 @@ func (s offerSelection) offer(input, offered tools.ToolMeta, schema modelcall.To
 	s.decisions.Decide(input, offered, cause, schema, option)
 }
 
-// Project the plan's callable tools and phase-specific verdict guidance.
+// Project the plan's callable tools.
 func trimCoordinatorToolMetasForPlan(
 	selection offerSelection,
 	plan toolsurface.Plan,
@@ -64,7 +64,6 @@ func trimCoordinatorToolMetasForPlan(
 	all []tools.ToolMeta,
 	unprojected func(string) (tools.ToolMeta, bool),
 	taskAllowlist []string,
-	verdictSchema map[string]any,
 ) []tools.ToolMeta {
 	out := make([]tools.ToolMeta, 0, len(all))
 	for _, meta := range all {
@@ -77,7 +76,7 @@ func trimCoordinatorToolMetasForPlan(
 				input = raw
 			}
 		}
-		outMeta, schema, option := projectCoordinatorOffer(surfaceID, meta, taskAllowlist, verdictSchema)
+		outMeta, schema, option := projectCoordinatorOffer(plan, surfaceID, meta, taskAllowlist)
 		selection.offer(input, outMeta, schema, option, unprojected)
 		out = append(out, outMeta)
 	}
@@ -85,15 +84,9 @@ func trimCoordinatorToolMetasForPlan(
 }
 
 // Immediate and deferred offers share the same schema authority.
-func projectCoordinatorOffer(surfaceID string, meta tools.ToolMeta, taskAllowlist []string, verdictSchema map[string]any) (tools.ToolMeta, modelcall.ToolAuthority, any) {
+func projectCoordinatorOffer(plan toolsurface.Plan, surfaceID string, meta tools.ToolMeta, taskAllowlist []string) (tools.ToolMeta, modelcall.ToolAuthority, any) {
 	var schema modelcall.ToolAuthority
 	var option any
-	if meta.Name == toolcontract.ToolSubmitVerdict {
-		schema, option = modelcall.ToolVerdict, verdictSchema
-		if verdictSchema != nil {
-			meta.ArgsSchema = verdictSchema
-		}
-	}
 	outMeta := tools.ProjectProviderToolMeta(meta)
 	switch meta.Name {
 	case toolcontract.ToolTask, toolcontract.ToolInstructWorker:

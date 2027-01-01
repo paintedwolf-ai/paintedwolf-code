@@ -2116,6 +2116,15 @@ host_facts:
  - name: paintedwolf.tool_record_schema
    type: string
    diagnostic: true
+ - name: paintedwolf.open_transitions
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.next_phase_open
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.leg
+   type: int
+   diagnostic: true
  - name: paintedwolf.tool_record_unplaced
    type: list<string>
    diagnostic: true

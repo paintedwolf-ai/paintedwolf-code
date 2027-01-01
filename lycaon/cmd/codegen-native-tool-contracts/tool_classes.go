@@ -76,18 +76,7 @@ func renderToolClasses(b *bytes.Buffer, cfg nativemanifest.Config, rows []native
 		b.WriteString(strings.Join(idents, " | "))
 		b.WriteString(",\n")
 	}
-	retiredTools := slices.Sorted(maps.Keys(cfg.RetiredToolClasses))
-	for _, tool := range retiredTools {
-		idents := make([]string, 0, len(cfg.RetiredToolClasses[tool]))
-		for _, class := range slices.Sorted(slices.Values(cfg.RetiredToolClasses[tool])) {
-			idents = append(idents, classIdent(class))
-		}
-		b.WriteString("\t")
-		b.WriteString(strconv.Quote(tool))
-		b.WriteString(": ")
-		b.WriteString(strings.Join(idents, " | "))
-		b.WriteString(", // retired\n")
-	}
+	renderUnlistedClasses(b, cfg.RetiredToolClasses, "retired")
 	b.WriteString("}\n\n")
 	b.WriteString("var compiledClassMembers = map[Class][]string{\n")
 	for _, class := range classes {
@@ -103,6 +92,18 @@ func renderToolClasses(b *bytes.Buffer, cfg nativemanifest.Config, rows []native
 		b.WriteString("},\n")
 	}
 	b.WriteString("}\n\n")
+}
+
+// renderUnlistedClasses emits the class sets of names that no class lists as a
+// member.
+func renderUnlistedClasses(b *bytes.Buffer, classes map[string][]string, note string) {
+	for _, name := range slices.Sorted(maps.Keys(classes)) {
+		idents := make([]string, 0, len(classes[name]))
+		for _, class := range slices.Sorted(slices.Values(classes[name])) {
+			idents = append(idents, classIdent(class))
+		}
+		b.WriteString("\t" + strconv.Quote(name) + ": " + strings.Join(idents, " | ") + ", // " + note + "\n")
+	}
 }
 
 func classIdent(class string) string {

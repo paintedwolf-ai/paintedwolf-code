@@ -21,7 +21,7 @@ Resolution follows the standard's file-tree semantics:
 
 Each attached root has its own jurisdiction; nothing accumulates across roots.
 
-**AGENTS.md is guidance; the rules DSL is enforcement.** `AGENTS.md` tells the agent how to behave. `.paintedwolf/rules/*.yaml` are machine-evaluated rules applied at tool invocation, after bundled posture rules. A session can use both; neither replaces the other.
+**AGENTS.md is guidance; the rules DSL is enforcement.** `AGENTS.md` tells the agent how to behave. `.paintedwolf/rules/*.yaml` are machine-evaluated rules applied at tool invocation, and to each row that an agent writes in the session's records, after bundled posture rules. A session can use both; neither replaces the other.
 
 ## Delivery to the model
 

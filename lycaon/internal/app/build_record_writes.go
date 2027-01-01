@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
 	workflowinputs "github.com/lycaon/lycaon/internal/workflow/inputs"
+	"github.com/lycaon/lycaon/internal/workflow/runrows"
 )
 
 // recordWriter is what one relation's writes run on: their service, and the
@@ -44,6 +45,7 @@ func (b *serveBuilder) bindRecordWrites(workers *worker.WorkerRows) error {
 		return errors.New("worker questions need the durable decision store")
 	}
 	requests := &decisions.RequestRows{Store: store}
+	runs := b.workflows.Manager
 	writers := []recordWriter{
 		{relation: recordrelations.Workers, service: workers, preparer: func(tc tools.ToolContext) recordcommits.Preparer {
 			return worker.WorkerRowPreparer{Rows: workers, Tool: tc}
@@ -63,6 +65,9 @@ func (b *serveBuilder) bindRecordWrites(workers *worker.WorkerRows) error {
 		{relation: recordrelations.UserQuestions, service: &workflowinputs.QuestionRows{Asks: asks, Deliver: b.events.Outbox.Notify}, preparer: func(tc tools.ToolContext) recordcommits.Preparer {
 			return workflowinputs.QuestionPreparer{Asks: asks, Boundary: b.execution.Host.Boundary, Tool: tc}
 		}},
+		{relation: recordrelations.FanoutLegs, service: &runrows.Service{Fanout: runs.Fanout, Phases: runs.Phases, Verdicts: runs.Verdicts}, preparer: func(tc tools.ToolContext) recordcommits.Preparer {
+			return runrows.Preparer{Runs: runs.Store.Runs, Ask: tc.Source.AskMode}
+		}},
 		{relation: recordrelations.SharedFindings, service: &findings.RowService{Store: b.boards.Findings}, preparer: b.findingRowPreparer},
 	}
 	writes := toolexecution.RecordWrites{
@@ -70,6 +75,7 @@ func (b *serveBuilder) bindRecordWrites(workers *worker.WorkerRows) error {
 		Profiles:  b.execution.Host.Boundary,
 		Current:   b.sessions.Manager.ToolContext.Current,
 		Settled:   b.reportDelivered,
+		Rules:     b.sessions.Manager.Coordinator.Guards.BeforeRow,
 		Preparers: map[string]func(tools.ToolContext) recordcommits.Preparer{},
 		Minters: map[recordrelations.Name]func(context.Context, string) (int64, error){
 			recordrelations.Plan:       b.boards.Progress.MintItem,

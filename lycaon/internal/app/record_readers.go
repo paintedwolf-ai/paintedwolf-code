@@ -286,6 +286,7 @@ func (r recordReaders) bindCoordination(ctx context.Context, tctx tools.ToolCont
 		if r.workflows.Store != nil && r.workflows.Store.Runs != nil {
 			deps.WorkflowRuns = appWorkflowRunSource{
 				store:    r.workflows.Store.Runs,
+				verdicts: r.workflows.Store.Verdicts,
 				resolver: &resolver,
 			}
 		}

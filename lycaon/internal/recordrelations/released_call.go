@@ -15,7 +15,8 @@ import (
 // statement that stands for it. An argument with the name of a column needs no
 // entry.
 type ReleasedCall struct {
-	// Each names the argument whose elements are one row each.
+	// Each names the argument whose elements are one row each. A column that an
+	// element leaves out takes the argument of the call itself.
 	Each string `yaml:"each,omitempty"`
 	// OrEach names a second argument whose elements are rows of the same form.
 	OrEach string `yaml:"or_each,omitempty"`
@@ -87,7 +88,7 @@ func statementForCall(relations []Relation, tool string, args map[string]any) (C
 		}
 		if call.Each == "" {
 			used := map[string]bool{}
-			if sql, ok := c.op.callStatement(c.relation, call, args, used); ok {
+			if sql, ok := c.op.callStatement(c.relation, call, callValues{row: args, used: used, placed: placed}); ok {
 				statements = append(statements, sql)
 				maps.Copy(placed, used)
 			}
@@ -98,7 +99,7 @@ func statementForCall(relations []Relation, tool string, args map[string]any) (C
 			whole := true
 			for _, row := range rows {
 				used := map[string]bool{}
-				sql, ok := c.op.callStatement(c.relation, call, row, used)
+				sql, ok := c.op.callStatement(c.relation, call, callValues{row: row, shared: args, used: used, placed: placed})
 				if ok {
 					statements = append(statements, sql)
 				}
@@ -155,7 +156,7 @@ func RowStatement(name Name, set, where map[string]any) (string, bool) {
 			continue
 		}
 		used := map[string]bool{}
-		if sql, ok := op.callStatement(r, call, row, used); ok && len(used) == len(row) {
+		if sql, ok := op.callStatement(r, call, callValues{row: row, used: used}); ok && len(used) == len(row) {
 			return sql, true
 		}
 	}
@@ -216,10 +217,30 @@ func elements(argument string, value any) []map[string]any {
 	return out
 }
 
+// callValues are the arguments that one row's statement takes its values from.
+type callValues struct {
+	// row has the row's own arguments, and shared those of the whole call.
+	row, shared map[string]any
+	// used and placed mark the arguments of each that the statement took.
+	used, placed map[string]bool
+}
+
+func (v callValues) take(argument string) any {
+	if value := v.row[argument]; value != nil {
+		v.used[argument] = true
+		return value
+	}
+	value := v.shared[argument]
+	if value != nil {
+		v.placed[argument] = true
+	}
+	return value
+}
+
 // callStatement writes one row's statement and marks the arguments it used. It
 // reports false when the call leaves the statement without a value or without a
-// row to act on.
-func (op WriteOperation) callStatement(r Relation, call ReleasedCall, args map[string]any, used map[string]bool) (string, bool) {
+// row to act on. An insert that needs no argument states its columns by Set.
+func (op WriteOperation) callStatement(r Relation, call ReleasedCall, args callValues) (string, bool) {
 	var columns, values []string
 	carried := false
 	for _, column := range r.Columns {
@@ -229,10 +250,11 @@ func (op WriteOperation) callStatement(r Relation, call ReleasedCall, args map[s
 		}
 		if fixed, ok := call.Set[column]; ok {
 			columns, values = append(columns, column), append(values, SQLText(fixed))
+			carried = carried || len(call.Columns) == 0
 			continue
 		}
 		if expression := call.Expressions[column]; expression != "" {
-			value, ok := fillExpression(expression, args, used)
+			value, ok := fillExpression(expression, args)
 			if !ok {
 				return "", false
 			}
@@ -243,11 +265,11 @@ func (op WriteOperation) callStatement(r Relation, call ReleasedCall, args map[s
 		if renamed := call.Columns[column]; renamed != "" {
 			argument = renamed
 		}
-		value := args[argument]
+		value := args.take(argument)
 		if value == nil {
 			continue
 		}
-		used[argument], carried = true, true
+		carried = true
 		columns, values = append(columns, column), append(values, sqlValue(spec.Shape, value))
 	}
 	if op.inserts() {
@@ -258,11 +280,10 @@ func (op WriteOperation) callStatement(r Relation, call ReleasedCall, args map[s
 	}
 	where := make([]string, 0, len(call.Where))
 	for _, column := range slices.Sorted(maps.Keys(call.Where)) {
-		value := args[call.Where[column]]
+		value := args.take(call.Where[column])
 		if value == nil {
 			return "", false
 		}
-		used[call.Where[column]] = true
 		where = append(where, column+" = "+call.rowName(r.Write.Columns[column].Shape, value))
 	}
 	if len(where) == 0 {
@@ -297,16 +318,15 @@ var expressionArgument = regexp.MustCompile(`\{([a-z_]+)\}`)
 
 // fillExpression puts the call's arguments into expression as SQL values. It
 // reports false when the call lacks one.
-func fillExpression(expression string, args map[string]any, used map[string]bool) (string, bool) {
+func fillExpression(expression string, args callValues) (string, bool) {
 	whole := true
 	filled := expressionArgument.ReplaceAllStringFunc(expression, func(match string) string {
-		argument := match[1 : len(match)-1]
-		if args[argument] == nil {
+		value := args.take(match[1 : len(match)-1])
+		if value == nil {
 			whole = false
 			return match
 		}
-		used[argument] = true
-		return sqlValue(ShapeText, args[argument])
+		return sqlValue(ShapeText, value)
 	})
 	return filled, whole
 }

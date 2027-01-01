@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/recordaccess"
@@ -31,6 +33,9 @@ type RecordWrites struct {
 	Profiles recordaccess.Profiles
 	// Current brings a tool call's context to the folders that its project has now.
 	Current func(context.Context, tools.ToolContext) (tools.ToolContext, error)
+	// Rules asks the rules of the posture, the workflow and the project about one
+	// row. Without it no row is written.
+	Rules func(ctx context.Context, sessionID string, op recordrelations.WriteOperation, row map[string]any) error
 	// Relations replaces the compiled catalog. Production leaves it nil.
 	Relations []recordrelations.Relation
 	// Settled hears what became of the work that a tool call left for its end.
@@ -199,12 +204,34 @@ func (c *recordCommit) admit(ctx context.Context, requests []recordrelations.Wri
 		if err := reach.Refuses(relations[i], request, writeMode(tc)); err != nil {
 			return nil, err
 		}
+		if err := c.askRules(ctx, request); err != nil {
+			return nil, err
+		}
 	}
 	preparers := make(map[string]recordcommits.Preparer, len(r.writes.Preparers))
 	for service, preparer := range r.writes.Preparers {
 		preparers[service] = preparer(tc)
 	}
 	return preparers, nil
+}
+
+// askRules has the rules judge a request by its operation and its values. It
+// runs for every declared operation, whatever its approval says, and before
+// anything is prepared or shown to a person.
+func (c *recordCommit) askRules(ctx context.Context, request recordrelations.WriteRequest) error {
+	_, op, ok := recordrelations.OperationOf(c.r.writes.Relations, request)
+	if !ok {
+		return fmt.Errorf("record write names unknown operation %q", request.Operation)
+	}
+	if c.r.writes.Rules == nil {
+		return toolpolicy.ErrRulesUnavailable
+	}
+	row := recordrelations.CloneRow(request.Before)
+	if row == nil {
+		row = map[string]any{}
+	}
+	maps.Copy(row, recordrelations.CloneRow(request.Values))
+	return refusedRequest(request, c.r.writes.Rules(ctx, c.tc.Identity.SessionID, op, row))
 }
 
 // approve applies the person's approval rules to each request. The requests of
