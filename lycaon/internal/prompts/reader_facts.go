@@ -380,6 +380,10 @@ func publishTurnReaderScalars(
 	if slices.Contains(readable, string(recordrelations.Workers)) {
 		orientTools = append(orientTools, "command")
 	}
+	startLimits, err := workerStartLimits()
+	if err != nil {
+		return err
+	}
 	researchDepths, err := planResearchDepthRows()
 	if err != nil {
 		return err
@@ -391,6 +395,7 @@ func publishTurnReaderScalars(
 		PublishReaderScalar(buildPub, ReaderFactRunnerInlineWaitSeconds, int(toolcontract.ProgramInlineWait/time.Second)),
 		PublishReaderScalar(buildPub, ReaderFactRunnerParkSeconds, int(toolcontract.ProgramParkThreshold/time.Second)),
 		PublishReaderScalar(buildPub, ReaderFactPlanStubHeadings, conditions.PlanStubHeadings()),
+		PublishReaderScalar(buildPub, ReaderFactWorkerStartLimits, startLimits),
 		PublishReaderScalar(buildPub, ReaderFactPlanResearchDepths, researchDepths),
 		PublishReaderScalar(buildPub, ReaderFactHasWorkspaceRoots, host.RootCount > 0),
 		PublishReaderScalar(buildPub, ReaderFactMultiRoot, host.RootCount > 1),
