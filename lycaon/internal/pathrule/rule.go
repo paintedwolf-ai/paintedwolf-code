@@ -32,7 +32,7 @@ type Rule struct {
 
 // Readable reports why no rule can be made of a person's pattern.
 func Readable(pattern string) error {
-	for _, rule := range For(pattern, []Folder{{Project: "/project", Here: "/project"}}) {
+	for _, rule := range For(pattern, []Folder{{Project: "/home/person/project", Here: "/home/person/project"}}) {
 		if _, err := rule.Compile(); err != nil {
 			return err
 		}

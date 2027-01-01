@@ -39,7 +39,7 @@ func TestAPatternThatNamesNoPlaceIsNotLost(t *testing.T) {
 		if err := Readable(pattern); (err == nil) != readable {
 			t.Errorf("%q: %v, want readable %t", pattern, err, readable)
 		}
-		rules := For(pattern, []Folder{{Project: "/p", Here: "/p"}})
+		rules := For(pattern, []Folder{{Project: "/home/person/p", Here: "/home/person/p"}})
 		for i := range rules {
 			rules[i].Asks = true
 		}
