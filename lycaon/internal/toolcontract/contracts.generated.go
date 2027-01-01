@@ -620,6 +620,7 @@ var compiledRetirements = map[string]Retirement{
 // Command operations nothing can run any more.
 var compiledRetiredOperations = map[string]bool{
 	"code_rewrite":  true,
+	"edit":          true,
 	"jq_edit":       true,
 	"replace_lines": true,
 	"survey_repo":   true,
