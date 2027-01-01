@@ -19,7 +19,7 @@ func EnsureCurrentFormat(root string) error {
 		return fmt.Errorf("%w: an overlay root is required", ErrFormatInvalid)
 	}
 	path := FormatPath(root)
-	before, err := os.ReadFile(path)
+	before, err := ReadProjectFile(root, FormatFileName)
 	existed := err == nil
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err

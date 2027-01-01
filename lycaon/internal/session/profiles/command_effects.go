@@ -2,7 +2,6 @@ package profiles
 
 import (
 	"context"
-	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/hostctx"
@@ -48,12 +47,8 @@ func (m *Service) ConstrainSessionProfiles(ctx context.Context, sess *api.Sessio
 			}
 		}
 	}
-	output := slices.Clone(input)
-	recordsOnly := !m.hasFolder(ctx, sess)
+	output := sandbox.ProfilesFor(input, m.hasFolder(ctx, sess))
 	for index := range output {
-		if recordsOnly {
-			output[index] = output[index].ForRecordsOnly()
-		}
 		granted := output[index].CommandEffects
 		output[index].CommandEffects = granted.RestrictClasses(allowed)
 		if posture != 0 {

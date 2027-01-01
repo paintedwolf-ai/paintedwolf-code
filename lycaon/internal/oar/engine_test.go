@@ -152,7 +152,7 @@ func TestEvaluateBlockObservedPostureRefusal(t *testing.T) {
 	p.EnableAnchor(AnchorToolRejected)
 
 	gc := NewGuardContext()
-	gc.Invocation.Tool = "state_start"
+	gc.Invocation.Tool = "workflow_proposals.insert"
 	gc.Session.SessionPosture = "spec"
 	gc.ObservedRejectCode = policycode.SpecPostureStateForbidden
 	res, err := p.EvaluateBlock(t.Context(), AnchorToolRejected, gc)
@@ -264,7 +264,7 @@ func TestRetiredRiskFactRequiresExplicitToolCategories(t *testing.T) {
 		tool string
 		want bool
 	}{
-		{"state_start", true}, {"plan_from_blueprint", true}, {"task", true}, {"read", false}, {"command", false},
+		{"workflow_proposals.insert", true}, {"blueprint_plans.insert", true}, {"task", true}, {"read", false}, {"command", false},
 	} {
 		t.Run(tc.tool, func(t *testing.T) {
 			t.Parallel()

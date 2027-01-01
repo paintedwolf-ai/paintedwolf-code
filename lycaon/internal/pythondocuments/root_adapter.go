@@ -93,6 +93,7 @@ func (r *RootAdapter) Utimens(ctx context.Context, p string, atim, mtim int64, f
 // overlay. Clean settlement publishes surviving explicit times through the
 // reviewed metadata door (set_times).
 func (a *OverlayAdapter) Utimens(ctx context.Context, rawPath string, atim, mtim int64, followSymlinks bool) pythonruntime.Errno {
+	ctx = withPathUse(ctx, PathReplace)
 	target, errno := a.mounts.resolvePath(rawPath)
 	if errno != pythonruntime.ErrnoSuccess {
 		return errno

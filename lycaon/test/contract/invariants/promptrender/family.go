@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -146,7 +147,7 @@ func CoordinatorReader(stock *Stock, surfaceID string, roots int) (prompts.Reade
 		return prompts.Reader{}, err
 	}
 	return prompts.NewReader(prompts.HostFacts{
-		Profiles:  stock.Profiles,
+		Profiles:  sandbox.ProfilesFor(stock.Profiles, roots > 0),
 		RootCount: roots,
 		WebSearch: true,
 	}, prompts.TurnProjection{
@@ -193,17 +194,17 @@ func phaseExitChannels(m workflowdef.Manifest, phase workflowdef.PhaseDef) []exi
 	}
 	var out []exitChannel
 	if workflowdef.EffectiveAdvancePolicy(m, phase) == api.AdvanceWhenGateMetCoordinator {
-		out = append(out, exitChannel{"workflow_advance", "advance.when_gate_met: coordinator"})
+		out = append(out, exitChannel{"command", "advance.when_gate_met: coordinator"})
 	}
 	if phase.ReviewLoop != nil {
-		out = append(out, exitChannel{"submit_verdict", "review_loop verdict"})
+		out = append(out, exitChannel{"command", "review_loop verdict"})
 	}
 	if slices.ContainsFunc(phase.Gates, func(g string) bool { return strings.HasPrefix(g, "hitl_consulted") }) {
 		out = append(out, exitChannel{"command", "a hitl_consulted gate"})
 	}
 	for _, tr := range phase.Transitions {
 		if slices.Contains(tr.Actors, workflowdef.TransitionActorCoordinator) {
-			out = append(out, exitChannel{"workflow_transition", "coordinator transition " + tr.ID})
+			out = append(out, exitChannel{"command", "coordinator transition " + tr.ID})
 		}
 	}
 	return out

@@ -86,7 +86,7 @@ func observeRefusedPrograms(gc *oar.GuardContext, obs confine.Observation) {
 	if execution.SandboxAdviceApplies() {
 		refusals = obs.RefusedFailed.Refusals()
 	}
-	observeSandboxRefusals(gc, refusals)
+	observeSandboxRefusals(gc, obs.Unanswered(refusals))
 }
 
 func refusedOperations(programs confine.RefusedPrograms) []string {
@@ -185,6 +185,40 @@ func observeGitTransport(gc *oar.GuardContext, transports []confine.GitTransport
 		data["git_transport_exit_code"] = gc.Execution.GitTransportExitCode
 		return
 	}
+}
+
+// observeAccessReviews publishes the answers people gave about refused paths,
+// and any reviews still awaiting an answer.
+func observeAccessReviews(gc *oar.GuardContext, reviews []confine.AccessReview) {
+	guidance := ""
+	for _, review := range reviews {
+		var paths *[]string
+		switch {
+		case review.Answer == confine.AccessApproved && review.Access == confine.AccessWrite:
+			paths = &gc.Refusals.ApprovedWritePaths
+		case review.Answer == confine.AccessApproved:
+			paths = &gc.Refusals.ApprovedReadPaths
+		case review.Answer == confine.AccessPending && review.Access == confine.AccessWrite:
+			paths = &gc.Refusals.PendingWritePaths
+		case review.Answer == confine.AccessPending:
+			paths = &gc.Refusals.PendingReadPaths
+		case review.Access == confine.AccessWrite:
+			paths = &gc.Refusals.DeclinedWritePaths
+		default:
+			paths = &gc.Refusals.DeclinedReadPaths
+		}
+		*paths = appendUnique(*paths, review.Path)
+		if review.Guidance != "" {
+			guidance = review.Guidance
+		}
+	}
+	data := map[string]any{"tool": gc.Invocation.Tool}
+	if guidance != "" {
+		data["user_guidance"] = guidance
+	}
+	gc.PutRejectData(policycode.SandboxAccessApproved.String(), data)
+	gc.PutRejectData(policycode.SandboxAccessDeclined.String(), data)
+	gc.PutRejectData(policycode.SandboxAccessPending.String(), data)
 }
 
 // observeSandboxRefusals publishes what the kernel refused, grouped by the

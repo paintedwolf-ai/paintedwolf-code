@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/evidence"
-	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/pathrule"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -174,7 +173,7 @@ func (t *ExtractArchiveTool) loadArchive(ctx context.Context, tctx tools.ToolCon
 		return projectpaths.Resolved{}, "", 0, err
 	}
 	relSlash := filepath.ToSlash(resolved.DisplayPath)
-	f, err := fseffect.OpenRead(resolved.EffectLocation())
+	f, err := resolved.OpenRead(ctx, tctx, nil)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return projectpaths.Resolved{}, "", 0, &toolrejection.ToolReject{Code: policycode.ExtractNotFound, Data: map[string]any{"path": relSlash}}

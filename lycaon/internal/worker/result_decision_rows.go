@@ -346,8 +346,14 @@ func (d *ResultDecisionRows) land(ctx context.Context, tc tools.ToolContext, dec
 	if !toolreach.FromContext(ctx).Known() && (len(tc.Turn.TurnOfferedToolNames) > 0 || len(tc.Turn.TurnOfferedToolSchemas) > 0) {
 		ctx = toolreach.WithRequest(ctx, tools.TurnReach(tc))
 	}
-	out, landErr := d.Merge.PromoteOverlay(ctx, decision.SessionID, jobID, api.PromoteOverlayInput{
+	out, landErr := d.Merge.PromoteReviewedOverlay(ctx, decision.SessionID, jobID, api.PromoteOverlayInput{
 		Detail: PromoteDetailHunks, Resolutions: resolutions, ToolCallID: decision.ToolCallID, UserTurn: tc.Identity.UserTurn,
+	}, func(ctx context.Context, authored []AuthoredResolution) error {
+		changes := make([]tools.FileChange, 0, len(authored))
+		for _, file := range authored {
+			changes = append(changes, tools.ContentChange(tc, file.Path, file.Before, file.After))
+		}
+		return tc.ReviewFileChanges(ctx, changes...)
 	})
 	out.ResultHandle = handle
 	var state api.ResultWorkerState

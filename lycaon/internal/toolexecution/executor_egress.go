@@ -148,11 +148,11 @@ func (e *Network) evaluateEgress(ctx context.Context, cmd confine.EgressCommand,
 			CorrelationID: detection.CorrelationID,
 		}
 		// Authority-misuse rules apply to both local and external effects.
-		facts.Detection = &gate.Match{
+		facts.Detections = []gate.Match{{
 			PackID: det.PackID, RuleID: det.RuleID, RuleTitle: det.RuleTitle, Level: det.Level,
 			External: det.External || !det.Tagged, Local: det.Local,
 			Unrecoverable: det.Unrecoverable || !det.Tagged,
-		}
+		}}
 	}
 
 	// Whether a retrieval contract covers the dial depends on exposure, and

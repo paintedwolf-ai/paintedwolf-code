@@ -52,7 +52,7 @@ func (s *LimitsStore) readProject(projectDir string) (projectLimitsFile, bool, *
 	if projectDir == "" {
 		return projectLimitsFile{}, false, nil
 	}
-	file, ok, rejected := readProjectFile(projectDir, settingsoverlay.BasenameLimits, loadProjectLimitsFile)
+	file, ok, rejected := readProjectFile(projectDir, settingsoverlay.BasenameLimits, decodeProjectLimits)
 	if ok {
 		rejected = file.rejection()
 	}

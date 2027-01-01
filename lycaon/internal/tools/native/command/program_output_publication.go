@@ -101,7 +101,7 @@ func (p *programPublication) prepareOutput(ctx context.Context, destination comm
 		}
 		digest := child.review.ArgumentsDigest()
 		effect := toolexecution.NativeEffect{Operation: bound, Argv: &review, Inspection: p.run.capture, Check: destination.Check,
-			Stage: toolcontract.ExecutionStage{ExecutionID: destination.Invocation.Identity.ExecutionID, OperationID: operation.Facts().Identity, Argv: []string{destination.Redirect.Operator, path}}}
+			Stage: toolcontract.ExecutionStage{ExecutionID: destination.Invocation.Identity.ExecutionID, OperationID: operation.Facts().Identity, Argv: []string{destination.Redirect.Operator, path}, Directory: p.run.tc.ActiveRootPath()}}
 		expected := digest
 		if text != nil {
 			effect.Arguments, effect.TextPlace = map[string]any{outputText: text.Text}, text.Place
@@ -144,8 +144,10 @@ func (p *programPublication) prepareOutput(ctx context.Context, destination comm
 				return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectCompleted}, nil
 			}}, nil
 		}
+		tc := p.run.tc
+		tc.Files.ApprovedFileAccess, tc.Files.OutputApproval = target.Approved, target.Approval
 		marker := &invocation.ProgramAdmissionRecorder{Recorder: p.run.recorder, Inputs: p.run.capture}
-		result, err := p.run.executor.InvokeNative(ctx, p.run.frame, p.run.surface, p.run.memory, p.run.progress, marker, effect, p.run.tc)
+		result, err := p.run.executor.InvokeNative(ctx, p.run.frame, p.run.surface, p.run.memory, p.run.progress, marker, effect, tc)
 		settlement := result.Outcome().Checked(err).Settlement(result.OwnerInvoked || marker.OwnerStartRecorded)
 		settlement.AcceptedRevision, settlement.PublishedRevision = published.AcceptedRevision, published.PublishedRevision
 		settlement.Conflict = revisionConflict(err)

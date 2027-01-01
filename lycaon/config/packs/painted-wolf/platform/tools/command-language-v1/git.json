@@ -303,7 +303,7 @@
       "effects": [
         {
           "requires": [
-            "read"
+            "list"
           ],
           "mode": "query"
         }
@@ -603,6 +603,28 @@
             "read"
           ],
           "mode": "query"
+        },
+        {
+          "requires": [
+            "list"
+          ],
+          "mode": "list",
+          "when": [
+            {
+              "any_option": [
+                "--stat",
+                "--name-only",
+                "--name-status",
+                "--numstat",
+                "--shortstat",
+                "--quiet"
+              ],
+              "no_option": [
+                "-U",
+                "--unified"
+              ]
+            }
+          ]
         }
       ],
       "platform_capabilities": [
@@ -1094,9 +1116,22 @@
       "effects": [
         {
           "requires": [
+            "list"
+          ],
+          "mode": "list"
+        },
+        {
+          "requires": [
             "read"
           ],
-          "mode": "query"
+          "mode": "query",
+          "when": [
+            {
+              "any_option": [
+                "-p"
+              ]
+            }
+          ]
         }
       ],
       "platform_capabilities": [
@@ -1392,6 +1427,23 @@
             "read"
           ],
           "mode": "query"
+        },
+        {
+          "requires": [
+            "list"
+          ],
+          "mode": "list",
+          "when": [
+            {
+              "any_option": [
+                "--stat",
+                "--name-only",
+                "--name-status",
+                "-s"
+              ],
+              "no_operand_with": ":"
+            }
+          ]
         }
       ],
       "platform_capabilities": [
@@ -2271,7 +2323,7 @@
       "effects": [
         {
           "requires": [
-            "read"
+            "list"
           ],
           "mode": "query"
         }
@@ -3541,7 +3593,7 @@
       "effects": [
         {
           "requires": [
-            "read"
+            "list"
           ],
           "mode": "query"
         }
@@ -4713,7 +4765,7 @@
       "effects": [
         {
           "requires": [
-            "read"
+            "list"
           ],
           "mode": "query"
         }
@@ -4953,7 +5005,7 @@
       "effects": [
         {
           "requires": [
-            "read"
+            "list"
           ],
           "mode": "query"
         }
@@ -5146,9 +5198,22 @@
       "effects": [
         {
           "requires": [
+            "list"
+          ],
+          "mode": "list"
+        },
+        {
+          "requires": [
             "read"
           ],
-          "mode": "query"
+          "mode": "query",
+          "when": [
+            {
+              "any_option": [
+                "-p"
+              ]
+            }
+          ]
         }
       ],
       "platform_capabilities": [
@@ -6152,7 +6217,8 @@
             "revision",
             "recovery"
           ],
-          "mode": "mutation-network"
+          "mode": "mutation-network",
+          "reviews_each_file": true
         }
       ],
       "platform_capabilities": [
@@ -6350,7 +6416,8 @@
           "alternative": {
             "next_action": "dry_run_preview",
             "add_option": "--dry-run"
-          }
+          },
+          "reviews_each_file": true
         },
         {
           "requires": [
@@ -6581,7 +6648,8 @@
           "alternative": {
             "next_action": "dry_run_preview",
             "add_option": "--dry-run"
-          }
+          },
+          "reviews_each_file": true
         },
         {
           "requires": [
@@ -8328,7 +8396,8 @@
             "revision",
             "recovery"
           ],
-          "mode": "mutation-network"
+          "mode": "mutation-network",
+          "reviews_each_file": true
         }
       ],
       "platform_capabilities": [
@@ -8525,7 +8594,8 @@
             "revision",
             "recovery"
           ],
-          "mode": "mutation-network"
+          "mode": "mutation-network",
+          "reviews_each_file": true
         }
       ],
       "platform_capabilities": [
@@ -8733,7 +8803,8 @@
             "revision",
             "recovery"
           ],
-          "mode": "mutation-network"
+          "mode": "mutation-network",
+          "reviews_each_file": true
         }
       ],
       "platform_capabilities": [
@@ -8978,7 +9049,8 @@
             "revision",
             "recovery"
           ],
-          "mode": "mutation-network"
+          "mode": "mutation-network",
+          "reviews_each_file": true
         }
       ],
       "platform_capabilities": [
@@ -9171,7 +9243,8 @@
             "revision",
             "recovery"
           ],
-          "mode": "mutation-network"
+          "mode": "mutation-network",
+          "reviews_each_file": true
         }
       ],
       "platform_capabilities": [
@@ -9370,7 +9443,8 @@
             "revision",
             "recovery"
           ],
-          "mode": "mutation-network"
+          "mode": "mutation-network",
+          "reviews_each_file": true
         }
       ],
       "platform_capabilities": [
@@ -9547,7 +9621,8 @@
             "revision",
             "recovery"
           ],
-          "mode": "mutation-network"
+          "mode": "mutation-network",
+          "reviews_each_file": true
         }
       ],
       "platform_capabilities": [
@@ -9738,7 +9813,25 @@
             "revision",
             "recovery"
           ],
-          "mode": "mutation-network"
+          "mode": "mutation-network",
+          "reviews_each_file": true
+        },
+        {
+          "requires": [
+            "read",
+            "write",
+            "review",
+            "revision",
+            "recovery"
+          ],
+          "mode": "drop",
+          "when": [
+            {
+              "first_operand": [
+                "drop"
+              ]
+            }
+          ]
         }
       ],
       "platform_capabilities": [
@@ -9976,7 +10069,8 @@
             "revision",
             "recovery"
           ],
-          "mode": "mutation-network"
+          "mode": "mutation-network",
+          "reviews_each_file": true
         }
       ],
       "platform_capabilities": [
@@ -10186,7 +10280,8 @@
             "revision",
             "recovery"
           ],
-          "mode": "mutation-network"
+          "mode": "mutation-network",
+          "reviews_each_file": true
         }
       ],
       "platform_capabilities": [
@@ -10942,7 +11037,8 @@
             "recovery",
             "egress"
           ],
-          "mode": "mutation-network"
+          "mode": "mutation-network",
+          "reviews_each_file": true
         }
       ],
       "platform_capabilities": [

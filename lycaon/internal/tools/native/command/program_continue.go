@@ -67,6 +67,7 @@ func (r *ProgramRuntime) continueProgram(ctx context.Context, e *programEvaluati
 		}
 		out.Facts = tools.ApplyRefusalFacts(out.Facts, job.stamped)
 	}
+	run.tc.Effects.LeftOut.State(e.callTC.Effects.Out)
 	running := r.runningProgram(ctx, e, job)
 	if r.DerivedWatches != nil {
 		if handoff, ok, hErr := r.DerivedWatches.HandoffCommand(context.WithoutCancel(ctx), e.callTC, job.handle, running.OutputCursor); hErr == nil && ok {

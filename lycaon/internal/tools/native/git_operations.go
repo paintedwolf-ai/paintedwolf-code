@@ -50,7 +50,7 @@ func (m GitMutations) Operate(ctx context.Context, tc tools.ToolContext, req git
 		}
 	}
 	review := gitReview{tc: tc, boundary: m.Boundary, tool: tool}
-	req.Review = review.review
+	req.Review, req.Approved = review.review, review.approved
 	ctx, historyErr := tools.GitHistoryContext(ctx, tc, cwd)
 	if historyErr != nil {
 		return git.OperationResult{}, historyErr

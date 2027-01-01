@@ -144,6 +144,9 @@ export const API_OPERATIONS = {
   deleteProjectSourcePin: { method: "DELETE", path: "/v1/projects/{id}/source/pins/{pin_id}" },
   deleteProvider: { method: "DELETE", path: "/v1/providers/{provider_id}" },
   deleteProviderCredential: { method: "DELETE", path: "/v1/providers/{provider_id}/credential" },
+  deleteReviewSkip: { method: "DELETE", path: "/v1/settings/review/skips/{skip_id}", query: [
+    {"name":"project_id","type":"string","required":true},
+  ] },
   deleteScanner: { method: "DELETE", path: "/v1/scanners/{scanner_id}" },
   deleteSession: { method: "DELETE", path: "/v1/sessions/{id}", query: [
     {"name":"background_admission","type":"string","enum":["reviewed","uncertain"]},
@@ -819,9 +822,6 @@ export const API_OPERATIONS = {
   ] },
   selectLocalModel: { method: "POST", path: "/v1/providers/{provider_id}/local-model/select" },
   sendPrompt: { method: "POST", path: "/v1/sessions/{id}/prompts" },
-  skipReviewPath: { method: "POST", path: "/v1/settings/review/skip-path", query: [
-    {"name":"project_id","type":"string"},
-  ] },
   startFullScan: { method: "POST", path: "/v1/projects/{id}/scans", query: [
     {"name":"root_id","type":"string"},
   ] },
@@ -995,6 +995,7 @@ export type OperationPathParameters = {
   deleteProjectSourcePin: { id: string | number; pin_id: string | number; };
   deleteProvider: { provider_id: string | number; };
   deleteProviderCredential: { provider_id: string | number; };
+  deleteReviewSkip: { skip_id: string | number; };
   deleteScanner: { scanner_id: string | number; };
   deleteSession: { id: string | number; };
   deleteStandingWatch: { id: string | number; watch_id: string | number; };
@@ -1245,7 +1246,6 @@ export type OperationPathParameters = {
   searchSourceView: { id: string | number; view_id: string | number; presentation_id: string | number; };
   selectLocalModel: { provider_id: string | number; };
   sendPrompt: { id: string | number; };
-  skipReviewPath: Record<string, never>;
   startFullScan: { id: string | number; };
   startMcpOAuth: { provider_id: string | number; };
   startWorkflowRun: { id: string | number; };

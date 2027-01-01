@@ -65,10 +65,12 @@ type programOwnerTools struct {
 }
 
 func directProgramOutputAdmission(current *tools.ToolContext) tools.CommandOutputAdmission {
-	return tools.CommandOutputAdmission{Begin: func(context.Context, commandprogram.OutputDestination, tools.CommandOutputTarget) (tools.CommandOutputWrite, error) {
+	return tools.CommandOutputAdmission{Begin: func(_ context.Context, _ commandprogram.OutputDestination, target tools.CommandOutputTarget) (tools.CommandOutputWrite, error) {
 		return tools.CommandOutputWrite{
 			Publish: func(ctx context.Context, apply func(context.Context, tools.ToolContext) (commandprogram.OutputPublished, error)) (commandprogram.OutputPublished, error) {
-				return apply(ctx, *current)
+				tc := *current
+				tc.Files.ApprovedFileAccess = target.Approved
+				return apply(ctx, tc)
 			},
 			Abandon: func(context.Context, error) error { return nil },
 		}, nil
@@ -192,6 +194,7 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 		mutationProgram.Revisions.Memory = memory
 		mutationProgram.Admission = admission
 		mutationProgram.ManagedTemps = mutation.NewManagedTempTracker()
+		mutationProgram.ReviewRead = t.reviewShellRead()
 		textProgram.Revisions.Memory = memory
 		literalOwners, searchOwners, queryOwners, mutationOwners, textOwners := literalProgram, &searchProgram, &queryProgram, &mutationProgram, &textProgram
 		program := mutation.Program{Paths: paths}
@@ -378,12 +381,12 @@ func (t programOwnerTools) gitOperation() (func(*mutation.Owners) command.Native
 }
 
 // reviewShellRead asks about a place that the shell looks at before a command
-// runs.
+// runs. The program's later commands read what a yes opens.
 func (t programOwnerTools) reviewShellRead() projectpaths.ReadReview {
 	if t.reviewRead == nil {
 		return nil
 	}
 	return func(ctx context.Context, tc tools.ToolContext, path string) (tools.ToolContext, error) {
-		return t.reviewRead(ctx, tc, "ls", path)
+		return t.reviewRead(ctx, tc, tools.RedirectRead{Operator: "ls", Path: path, Closed: true, ForProgram: true})
 	}
 }

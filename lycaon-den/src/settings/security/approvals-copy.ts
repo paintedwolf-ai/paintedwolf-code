@@ -89,6 +89,8 @@ export const APPROVALS_COPY = {
       /** A checkpoint kind this version cannot show. */
       unknown: "Review a request",
     },
+    /** Names the workflow whose review asks. */
+    requiredBy: (workflow: string) => `Required by ${workflow}`,
     unknownKind: "This version of Painted Wolf Code can't show this request. Update the app to decide it.",
     /** Primary verbs: Allow for permissions, Apply for bytes; kind-specific only
      * when the verb is the meaning. */
@@ -136,7 +138,7 @@ export const APPROVALS_COPY = {
       skipDay: "For 1 day",
       skipDayMeta: "this path",
       skipAlways: "Always",
-      skipAlwaysMeta: "review setting",
+      skipAlwaysMeta: "this path",
     },
     /** Coverage and expiry of the face option, under the action row. */
     faceMeta: (coverage: string, expiresWhen: string) =>

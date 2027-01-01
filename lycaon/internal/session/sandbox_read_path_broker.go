@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
+	"github.com/lycaon/lycaon/internal/session/approvalstate"
 
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -56,47 +57,31 @@ func (b *WriteRootCheckpointBroker) authorizeReadPath(ctx context.Context, in co
 		ProjectID: in.ProjectID, ProjectDir: projectDir, Folders: in.Folders, SessionID: invokingSessionID, RootSessionID: rootSessionID,
 		SessionScratchRoot: in.SessionScratchRoot, SessionOutputRoot: in.SessionOutputRoot,
 	}
-	// Deny rules apply before any shortcut; an unevaluated rule set grants nothing.
-	if b.Authority != nil {
-		evalRes, err := b.Authority.Evaluate(ctx, hitl.ProposedAction{
-			Invocation: hitl.ActionInvocation{Files: []string{proposed}},
-			Scope:      call,
-		})
-		if err != nil {
-			return out, err
-		}
-		if evalRes != nil && evalRes.Denied && len(evalRes.MatchedRules) > 0 {
-			matches := append([]hitl.ApprovalRuleMatch(nil), evalRes.MatchedRules...)
-			b.recordRuleDeny(ctx, invokingSessionID, projectDir, "read_path", map[string]any{"proposed_read_path": proposed}, matches)
-			return command.SandboxReadPathResult{
-				Denied:           true,
-				DenialCause:      isolation.PathDenialApprovalRule,
-				DeniedRules:      matches,
-				ProposedReadPath: proposed,
-			}, nil
-		}
+	approvalMatches, denying, err := b.rulesForPath(ctx, call, proposed)
+	if err != nil {
+		return out, err
+	}
+	if len(denying) > 0 {
+		b.recordRuleDeny(ctx, invokingSessionID, projectDir, "read_path", map[string]any{"proposed_read_path": proposed}, denying)
+		return command.SandboxReadPathResult{
+			Denied:           true,
+			DenialCause:      isolation.PathDenialApprovalRule,
+			DeniedRules:      denying,
+			ProposedReadPath: proposed,
+		}, nil
 	}
 	// An ask rule needs an answer that was given for the path, not for a wider folder.
-	userRules, approvalMatches := askedRules(b.pathRules(ctx, call, proposed), proposed)
+	userRules := askedRules(approvalMatches, proposed)
 	ruled := len(userRules) > 0
 	if !ruled && pathgrant.CoversCanonicalTarget(pathgrant.Path{Path: in.SessionScratchRoot, Access: pathgrant.AccessRead, Tree: true}, proposed, pathgrant.AccessRead) {
 		return command.SandboxReadPathResult{Authorized: true, ProposedReadPath: proposed}, nil
 	}
-	if !ruled && !b.readPathNeedsApproval(proposed, in.ReadDenyPaths, in.ControlPlaneScope.Roots) {
+	if !ruled && !closedToPrograms(proposed, in.PersonalPlaces, in.ControlPlaneScope.Roots) && !b.readPathNeedsApproval(proposed, in.ReadDenyPaths, in.ControlPlaneScope.Roots) {
 		// No protection covers this read; the declaration needs no grant.
 		return command.SandboxReadPathResult{Authorized: true, ProposedReadPath: proposed}, nil
 	}
-	protectedTarget := confine.ClassifyBlockedWrite(proposed).Kind == confine.WriteSubjectKeyMaterial
-	for _, g := range b.ReadRuntime.PathGrants(rootSessionID, in.ProjectID) {
-		if !pathgrant.CoversCanonicalTarget(g, proposed, pathgrant.AccessRead) {
-			continue
-		}
-		if protectedTarget && confine.ClassifyBlockedWrite(pathgrant.Canonical(g.Path)).Kind == confine.WriteSubjectOrdinary {
-			continue
-		}
-		if ruled && !b.answersGuard(g, approvalMatches, nil) {
-			continue
-		}
+	answers := func(granted pathgrant.Path) bool { return !ruled || b.answersGuard(granted, approvalMatches, nil) }
+	if b.hasCoveringReadGrant(rootSessionID, in.ProjectID, proposed, answers) {
 		return command.SandboxReadPathResult{Authorized: true, ProposedReadPath: proposed}, nil
 	}
 	target := &gate.FileTarget{
@@ -146,7 +131,7 @@ func (b *WriteRootCheckpointBroker) authorizeReadPath(ctx context.Context, in co
 		}
 		return command.SandboxReadPathResult{Authorized: true, ProposedReadPath: proposed}, nil
 	}
-	return b.raiseReadPathCard(ctx, review, in, invokingSessionID, rootSessionID, projectDir, pathSubject, decision, approvalMatches)
+	return b.raiseReadPathCard(ctx, review, in, invokingSessionID, rootSessionID, projectDir, pathSubject, decision, approvalMatches, answers)
 }
 
 // readPathAskSubject builds the reviewed subject. ok is false when the
@@ -174,6 +159,17 @@ func readPathAskSubject(in command.SandboxReadPathAsk) (pathgrant.Subject, comma
 		return pathgrant.Subject{}, command.SandboxReadPathResult{}, false
 	}
 	return subject, command.SandboxReadPathResult{}, true
+}
+
+// closedToPrograms reports whether path lies in, or holds, a closed folder of the
+// person. own are the folders the call works in, which stay open there.
+func closedToPrograms(path string, closed, own []string) bool {
+	return !slices.ContainsFunc(own, func(root string) bool {
+		root = pathgrant.Canonical(root)
+		return root != "" && confine.PathAtOrUnder(path, root)
+	}) && slices.ContainsFunc(closed, func(place string) bool {
+		return confine.PathAtOrUnder(path, place) || confine.PathAtOrUnder(place, path)
+	})
 }
 
 // readPathNeedsApproval reports whether path is protected from the call. own are
@@ -217,6 +213,14 @@ func (b *WriteRootCheckpointBroker) SessionReadPaths(ctx context.Context, sessio
 	return b.ReadRuntime.SessionWriteRoots(rootSessionID, b.sessionProjectID(ctx, rootSessionID))
 }
 
+func (b *WriteRootCheckpointBroker) hasCoveringReadGrant(rootSessionID, projectID, proposed string, answers func(granted pathgrant.Path) bool) bool {
+	protectedTarget := confine.ClassifyBlockedWrite(proposed).Kind == confine.WriteSubjectKeyMaterial
+	return slices.ContainsFunc(b.ReadRuntime.PathGrants(rootSessionID, projectID), func(granted pathgrant.Path) bool {
+		return pathgrant.CoversCanonicalTarget(granted, proposed, pathgrant.AccessRead) && answers(granted) &&
+			(!protectedTarget || confine.ClassifyBlockedWrite(pathgrant.Canonical(granted.Path)).Kind != confine.WriteSubjectOrdinary)
+	})
+}
+
 // raiseReadPathCard builds and awaits a read-path checkpoint.
 func (b *WriteRootCheckpointBroker) raiseReadPathCard(
 	ctx context.Context, review sandboxPathReview,
@@ -225,16 +229,24 @@ func (b *WriteRootCheckpointBroker) raiseReadPathCard(
 	pathSubject pathgrant.Subject,
 	decision *gate.Decision,
 	approvalMatches []hitl.ApprovalRuleMatch,
+	answers func(granted pathgrant.Path) bool,
 ) (command.SandboxReadPathResult, error) {
 	proposed := pathSubject.Path
+	reviewKey, keyErr := approvalstate.ReadPathAskKey(proposed)
+	if keyErr != nil {
+		return command.SandboxReadPathResult{}, keyErr
+	}
 	if !in.AfterRefusal {
-		defer b.trackActiveAsk(invokingSessionID, proposed)()
+		defer b.ReadRuntime.EnterAsk(invokingSessionID, reviewKey)()
 	}
 	resolved, err := review(ctx, sandboxAskRequest{
 		Gate: b.ReadRuntime, Checkpoints: b.Checkpoints, Authz: b.Authz,
-		InvokingSessionID: invokingSessionID, Key: proposed, ToolCallID: in.ToolCallID,
+		InvokingSessionID: invokingSessionID, Key: reviewKey, ToolCallID: in.ToolCallID,
 		ProjectID: in.ProjectID, Tool: "read_path",
 		AskFamily: authzledger.AskFamilyReadPath, CheckpointLabel: "read-path",
+		AlreadyAuthorized: func() bool {
+			return b.hasCoveringReadGrant(rootSessionID, in.ProjectID, proposed, answers)
+		},
 		BuildCard: func() (sandboxAskCard, error) {
 			return b.buildReadPathCard(in, invokingSessionID, rootSessionID, projectDir, pathSubject, decision, approvalMatches)
 		},

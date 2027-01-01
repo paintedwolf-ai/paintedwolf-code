@@ -44,8 +44,8 @@ func TestDetectionPackBundledPackAskOnly(t *testing.T) {
 	if !res.Required() || res.Gate() != api.GateOutsideRootsWrite {
 		t.Fatalf("native path escape must ask outside_roots (not a detection card): %+v", res)
 	}
-	if res.DetectionCitation != nil {
-		t.Fatalf("path escape must not cite a detection: %+v", res.DetectionCitation)
+	if len(res.Detections) != 0 {
+		t.Fatalf("path escape must not cite a detection: %+v", res.Detections)
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/skills"
 	"github.com/lycaon/lycaon/internal/toolvocab"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
@@ -261,7 +262,7 @@ func closeoutTurnReader(st hoststate.CoordinatorState, worker bool) (prompts.Rea
 	}
 	return prompts.NewReader(prompts.HostFacts{
 		SessionMode:           string(st.SessionMode),
-		Profiles:              narrowed,
+		Profiles:              sandbox.ProfilesFor(narrowed, st.RootCount > 0),
 		Schemas:               st.Overlay.Schemas,
 		RootCount:             st.RootCount,
 		HasGit:                st.HasGit,
@@ -285,7 +286,7 @@ func workerCloseoutReader(ws hoststate.WorkerState) (prompts.Reader, error) {
 	}
 	return prompts.NewReader(prompts.HostFacts{
 		SessionMode:           string(ws.ParentSessionMode),
-		Profiles:              narrowed,
+		Profiles:              sandbox.ProfilesFor(narrowed, ws.RootCount > 0),
 		Schemas:               ws.Overlay.Schemas,
 		RootCount:             ws.RootCount,
 		HasGit:                ws.HasGit,

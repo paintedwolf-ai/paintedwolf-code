@@ -200,11 +200,11 @@ func (p *operationPlan) publishStageUnderIndexLock(effect gitstate.Effect, dir s
 		return []byte("index changed concurrently"), 1, operationRefusal(RefusedRepositoryChanged)
 	}
 
-	scratchDir, err := gitexec.MakeScratch(effect, "git-stage-index-*")
+	scratchDir, remove, err := gitexec.MakeScratch(effect, "git-stage-index-*")
 	if err != nil {
 		return nil, 1, err
 	}
-	defer func() { _ = os.RemoveAll(scratchDir) }()
+	defer remove()
 	tempPath := filepath.Join(scratchDir, "index")
 	if src, openErr := fseffect.OpenRead(fseffect.PathLocation(indexPath)); openErr == nil {
 		_, copyErr := fseffect.Replace(fseffect.ReplaceRequest{
@@ -386,11 +386,11 @@ func (p *operationPlan) writeBlob(effect gitstate.Effect, dir string, content []
 // returns the merged bytes and the number of conflicts it marked. The
 // input roles name both the private files and the conflict markers.
 func MergeFile(ctx context.Context, ours, base, theirs []byte) ([]byte, int, error) {
-	dir, err := gitexec.MakeScratch(ctx, "git-merge-file-*")
+	dir, remove, err := gitexec.MakeScratch(ctx, "git-merge-file-*")
 	if err != nil {
 		return nil, 0, err
 	}
-	defer func() { _ = os.RemoveAll(dir) }()
+	defer remove()
 	names := [3]string{"ours", "base", "theirs"}
 	for i, content := range [][]byte{ours, base, theirs} {
 		if _, err := fseffect.Replace(fseffect.ReplaceRequest{Location: fseffect.Location{Root: dir, Rel: names[i]}, Source: bytes.NewReader(content), Mode: 0o600, DirMode: 0o700}); err != nil {

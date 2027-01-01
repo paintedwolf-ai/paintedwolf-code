@@ -363,6 +363,24 @@ host_facts:
  - name: paintedwolf.unfinished_clones
    type: list<string>
    observation: Project folders of those names whose repository has a commit but was never checked out; empty when none.
+ - name: paintedwolf.approved_write_paths
+   type: list<string>
+   observation: Paths refused for writing during the call whose review was approved before its result was published; empty when none.
+ - name: paintedwolf.approved_read_paths
+   type: list<string>
+   observation: Paths refused for reading during the call whose review was approved before its result was published; empty when none.
+ - name: paintedwolf.declined_write_paths
+   type: list<string>
+   observation: Paths refused for writing during the call whose review was declined before its result was published; empty when none.
+ - name: paintedwolf.declined_read_paths
+   type: list<string>
+   observation: Paths refused for reading during the call whose review was declined before its result was published; empty when none.
+ - name: paintedwolf.pending_write_paths
+   type: list<string>
+   observation: Paths refused for writing during the call whose approval card is still open without an answer; empty when none.
+ - name: paintedwolf.pending_read_paths
+   type: list<string>
+   observation: Paths refused for reading during the call whose approval card is still open without an answer; empty when none.
  - name: paintedwolf.socket_path_references
    type: string
    observation: Bound endpoint reference syntax for the observed socket paths.
@@ -1004,6 +1022,9 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.records_kind
    type: string
+   diagnostic: true
+ - name: paintedwolf.records_without_folder
+   type: bool
    diagnostic: true
  - name: paintedwolf.records_only_coordinator
    type: bool
@@ -1665,6 +1686,22 @@ host_facts:
  - name: paintedwolf.grep_searched_files
    type: int
    observation: Inputs a completed multi-file grep searched, stopped ones included.
+   diagnostic: true
+ - name: paintedwolf.copy_lacks_files
+   type: bool
+   observation: True when a copy or an archive was made without the files that were left out.
+   diagnostic: true
+ - name: paintedwolf.left_out_count
+   type: int
+   observation: Files and folders a walk left out because reading each takes an answer of its own.
+   diagnostic: true
+ - name: paintedwolf.left_out_locations
+   type: list<string>
+   observation: Titles of the sensitive locations that what a walk left out belongs to.
+   diagnostic: true
+ - name: paintedwolf.left_out_commits
+   type: int
+   observation: Commits a history left out because they change nothing but files it leaves out.
    diagnostic: true
  - name: paintedwolf.grep_matched_files
    type: int

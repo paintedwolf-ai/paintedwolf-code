@@ -749,7 +749,8 @@ type singleToolOutcome struct {
 	// deliveries states what each source read covered, for the row's tags.
 	deliveries    []tools.SourceDeliveryTag
 	breakToolLoop bool
-	// endTurn is a host fault that ends the turn once toolMsg is durable.
+	// endTurn is a host fault or a failed read that ends the turn once toolMsg is
+	// durable.
 	endTurn           error
 	planItemCompleted bool
 	operations        []string
@@ -768,7 +769,9 @@ func (l *toolBatch) executeOneToolCall(
 	runCtx api.CoordinatorRunContext,
 	limits settings.SessionLimits,
 	proseTurn bool,
-) singleToolOutcome {
+) (out singleToolOutcome) {
+	var rejectCause error
+	defer func() { out.endTurn = cmp.Or(out.endTurn, unreadReview(out.toolMsg.ToolResult, rejectCause)) }()
 	if proseTurn {
 		toolCtx.Source.AskMode, toolCtx.Turn.Closing = true, true
 	}
@@ -782,13 +785,16 @@ func (l *toolBatch) executeOneToolCall(
 	}
 
 	run := l.Tools.executeToolCall(ctx, sess, sessionID, userPrompt, history, tc, toolCtx, taskAllowlist, doomPreCount, assistantMessageID, runCtx)
+	if run.reject != nil {
+		rejectCause = run.reject
+	}
 	if !run.invoked && run.reject != nil {
 		settled, err := l.settlePreInvokeReject(ctx, run)
 		if err != nil {
 			return l.settlementHostFault(ctx, sess, sessionID, tc, assistantMessageID, run, err)
 		}
-		out := l.refusePreInvokeReject(ctx, sess, sessionID, tc, assistantMessageID, settled.reject)
-		return attachRejectReceipt(out, settled.receipt)
+		refused := l.refusePreInvokeReject(ctx, sess, sessionID, tc, assistantMessageID, settled.reject)
+		return attachRejectReceipt(refused, settled.receipt)
 	}
 	if run.facts.Resolution() == api.ToolResultOutcomeRejected {
 		return l.settleRejectedInvocation(ctx, sess, sessionID, tc, assistantMessageID, run)

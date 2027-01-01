@@ -381,6 +381,7 @@ func (p *skillCaseProducer) reader(recipient string, extra []string, c skillCase
 	if err != nil {
 		return prompts.Reader{}, false, err
 	}
+	profiles = sandbox.ProfilesFor(profiles, c.roots > 0)
 	host := prompts.HostFacts{
 		SessionMode: string(api.SessionModeAgent), Schemas: p.stock.Schemas, RootCount: c.roots,
 		HasGit: c.git == "primary" && c.roots > 0, HasAnyGitRoot: c.git != "none" && c.roots > 0, WebSearch: true, SessionScratchDir: c.scratch,

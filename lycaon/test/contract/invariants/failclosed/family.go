@@ -66,9 +66,34 @@ var Family = invariants.Family{Name: "fail-closed", Invariants: []invariants.Inv
 			{Call: "check", Finding: "violation", Key: "internal/sandbox/config.go:LoadConfig:SandboxProfile", Reason: "attached root surveys do not contribute policy"},
 			{Call: "check", Finding: "violation", Key: "internal/scan/catalog/scanner_catalog.go:LoadScannerCatalog:ScannerCatalog", Reason: "device settings select installed scanners and trusted projects may only enable them"},
 			{Call: "check", Finding: "violation", Key: "internal/sensitivepath/sensitivepath.go:Bundled:AskTriggerPathsDir", Reason: "the constructor stores a path for Load to merge by catalog ID"},
-			{Call: "check", Finding: "violation", Key: "internal/settings/approvals.go:bundledApprovalConfig:SecurityApprovals", Reason: "device and project approval preferences override the shipped defaults"},
+			{Call: "check", Finding: "violation", Key: "internal/settings/approvals_validate.go:bundledApprovalConfig:SecurityApprovals", Reason: "device and project approval preferences override the shipped defaults"},
 		},
 		Check: securityOverlaysOnlyTighten,
+	},
+	{
+		Name:    "approval-cards-deliver-their-answer",
+		Claim:   "Every production function that opens an approval card waits for its answer via WaitForCheckpoint.",
+		Anchors: []invariants.Anchor{invariants.Func("internal/hitl", "WaitForCheckpoint")},
+		Exempt: []invariants.Exemption{
+			{Call: "check", Finding: "violation", Key: "internal/api/harness_approval.go:handleHarnessToolApprovalCheckpoint", Reason: "the test harness opens a card with no agent call behind it"},
+			{Call: "check", Finding: "violation", Key: "internal/api/contractfixture/approval_checkpoints_fixtures.go:RequestExplicitAPIApprovalCheckpoint", Reason: "the fixture hands its open card to the contract test that answers it"},
+		},
+		Check: approvalCardsDeliverTheirAnswer,
+	},
+	{
+		Name:    "credential-places-have-one-list",
+		Claim:   "Go code takes the folders that hold credentials from the catalog, so no executor refuses them by a list of its own.",
+		Anchors: []invariants.Anchor{invariants.File(credentialFiles), invariants.Func("internal/protectedpath", "IsCredentialFile")},
+		Exempt: []invariants.Exemption{
+			{Call: "check", Finding: "violation", Key: "internal/portablepython/service.go:<package>", Reason: "names what a program is stopped at when no card would ask; a use that asks is never stopped by it"},
+		},
+		Check: credentialPlacesHaveOneList,
+	},
+	{
+		Name:    "checkpoint-registrations-end-from-stored-state",
+		Claim:   "Every production function clearing a pending checkpoint registration reads stored state via PollCheckpoint first.",
+		Anchors: []invariants.Anchor{invariants.Decl("internal/session/approvalstate", "AskGate.FinishCheckpoint")},
+		Check:   checkpointRegistrationsEndFromStoredState,
 	},
 	{
 		Name:    "stored-row-readers-keep-decode-errors",

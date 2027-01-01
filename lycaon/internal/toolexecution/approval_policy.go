@@ -98,7 +98,7 @@ func (p *ApprovalPolicyEngine) Evaluate(ctx context.Context, eval platform.Polic
 	if approval.Denied {
 		return ruleDenyDecision(eval, approval)
 	}
-	if approval.Required() && !hitl.CurrentActionReviewCovers(action, approval.Decision, approval.DetectionCitation, approval.MatchedRules) {
+	if approval.Required() && !hitl.CurrentActionReviewCovers(action, approval) {
 		return &platform.PolicyDecision{
 			Allowed:            false,
 			RequiresApproval:   true,
@@ -225,6 +225,11 @@ func nativePathTargetsFromArgs(tool string, args map[string]any, native *toolcon
 	targets := []hitl.NativePathTarget{}
 	for _, path := range paths.Reads {
 		if path != "" {
+			targets = append(targets, hitl.NativePathTarget{Path: path, NamesOnly: native != nil && native.NamesOnly()})
+		}
+	}
+	for _, path := range paths.Inputs {
+		if path != "" {
 			targets = append(targets, hitl.NativePathTarget{Path: path})
 		}
 	}
@@ -246,20 +251,40 @@ func ownerBoundPaths(tool string, native *toolcontract.BoundOperation) bool {
 	return native != nil && native.Definition().ReadOnlyFacts().Identity == tool
 }
 
-// commandStreamFiles reads redirection paths from the plan. A plan that does
-// not parse cannot run.
+// onlyReads is the operation's own declaration; an undeclared action may do more.
+func onlyReads(native *toolcontract.BoundOperation) bool {
+	return native != nil && native.OnlyReads()
+}
+
+// commandStreamFiles reads redirection paths from the plan and the files that
+// input redirects of compound commands read. A plan that does not parse cannot run.
 func commandStreamFiles(args map[string]any) []string {
-	plan, err := commandsurface.ParsePlan(args)
-	if err != nil {
-		return nil
+	var files []string
+	add := func(path string) {
+		if path != "" && !slices.Contains(files, path) {
+			files = append(files, path)
+		}
 	}
-	return append(plan.WritePaths(), plan.ReadPaths()...)
+	if plan, err := commandsurface.ParsePlan(args); err == nil {
+		for _, path := range plan.WritePaths() {
+			add(path)
+		}
+		for _, path := range plan.ReadPaths() {
+			add(path)
+		}
+	}
+	if raw, ok := args["command"].(string); ok && strings.TrimSpace(raw) != "" {
+		for _, path := range commandsurface.StaticInputFiles(context.Background(), raw) {
+			add(path)
+		}
+	}
+	return files
 }
 
 // proposedActionFromPolicy builds the gate input, stamping Contained from the
 // same confine request the executor's spawn path will apply.
 func proposedActionFromPolicy(eval platform.PolicyContext) hitl.ProposedAction {
-	confReq := normalizedPolicyConfineRequestFromParts(eval.ConfineRequest, eval.ProjectDir, eval.DirectIPRequested, eval.AuthorizedDirectIP)
+	confReq := normalizedPolicyConfineRequestFromParts(eval.ConfineRequest, eval.ProjectDir, eval.DirectIP.Requested, eval.DirectIP.Authorized)
 	files := filesFromArgs(eval.ToolName, eval.ToolArgs, eval.PathArguments, eval.NativeOperation)
 	if eval.Row != nil {
 		files = targetPaths(eval.Row.Files)
@@ -287,6 +312,7 @@ func proposedActionFromPolicy(eval platform.PolicyContext) hitl.ProposedAction {
 			ApprovedFileAccess:  append([]pathgrant.Path(nil), eval.ApprovedFileAccess...),
 			CurrentActionReview: eval.CurrentActionReview,
 			ActionID:            eval.ActionID,
+			OnlyReads:           onlyReads(eval.NativeOperation),
 		},
 		Resources: hitl.ActionResources{
 			ApprovalCategory:     eval.ApprovalCategory,
@@ -316,10 +342,10 @@ func proposedActionFromPolicy(eval platform.PolicyContext) hitl.ProposedAction {
 			AuthorizedSocketDigests: append([]string(nil), eval.AuthorizedSocketDigests...),
 		},
 		Egress: hitl.ActionEgress{
-			AuthorizedDirectIP:   eval.AuthorizedDirectIP,
-			DirectIPRequested:    eval.DirectIPRequested,
-			Visibility:           eval.DirectIPVisibility,
-			DeclaredDestinations: append([]string(nil), eval.DeclaredDestinations...),
+			AuthorizedDirectIP:   eval.DirectIP.Authorized,
+			DirectIPRequested:    eval.DirectIP.Requested,
+			Visibility:           eval.DirectIP.Visibility,
+			DeclaredDestinations: append([]string(nil), eval.DirectIP.DeclaredDestinations...),
 		},
 	}
 }
@@ -370,15 +396,17 @@ func staticPageFiles(args map[string]any) []string {
 	return files
 }
 
-// capturePathTargets reads the mounted page and writes only into download_dir,
-// so a capture without a download destination stays a read.
+// capturePathTargets reads the mounted page and writes only into the destination
+// the contract declares, so a capture without one stays a read. Each saved file
+// is reviewed again at its own path before it appears.
 func capturePathTargets(args map[string]any) []hitl.NativePathTarget {
 	targets := []hitl.NativePathTarget{}
 	for _, file := range staticPageFiles(args) {
 		targets = append(targets, hitl.NativePathTarget{Path: file})
 	}
-	if dir, _ := args["download_dir"].(string); strings.TrimSpace(dir) != "" {
-		targets = append(targets, hitl.NativePathTarget{Path: strings.TrimSpace(dir), Write: true})
+	contract, _ := toolcontract.Lookup("capture_page")
+	if dir, writes := contract.FileDestination(args); writes {
+		targets = append(targets, hitl.NativePathTarget{Path: dir, Write: true})
 	}
 	return targets
 }

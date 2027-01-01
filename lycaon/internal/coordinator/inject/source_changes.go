@@ -30,7 +30,8 @@ type SourceChangeFile struct {
 	// the field render through the unflagged branch.
 	WorkingSet bool `json:"working_set,omitempty"`
 	// DuringYourCommand marks a file only the session's own command windows
-	// touched. Rows with it follow every other row.
+	// touched. The ledger records that a window was open, not who wrote,
+	// so the row names no actor. Rows with it follow every other row.
 	DuringYourCommand bool `json:"during_your_command,omitempty"`
 }
 
@@ -57,8 +58,8 @@ type SourceGitLine struct {
 
 // SourceChangeBrief is the host-stated record of what other actors changed
 // between the previous turn boundary and this one. Empty means the window held
-// no foreign change or no baseline exists — the builder never guesses. It is
-// stored on the turn it opened, so its JSON shape is durable.
+// no foreign change or no baseline exists; a failed read sets Unread instead.
+// It is stored on the turn it opened, so its JSON shape is durable.
 type SourceChangeBrief struct {
 	// Files itemizes changes up to the row cap: foreign changes with the working
 	// set first, then the session's own command effects with the working set first.
@@ -79,11 +80,14 @@ type SourceChangeBrief struct {
 	// OwnTruncated reports that the session's own command effects overflowed
 	// their cap. Every other actor's change was still read.
 	OwnTruncated bool `json:"own_truncated,omitempty"`
+	// Unread reports that part or all of the window could not be read. What is
+	// listed was recorded; what is missing is unknown.
+	Unread bool `json:"unread,omitempty"`
 }
 
 // Empty reports whether the brief carries nothing worth injecting.
 func (b SourceChangeBrief) Empty() bool {
-	return len(b.Files) == 0 && len(b.Git) == 0 && b.OtherFiles == 0 && !b.Truncated
+	return len(b.Files) == 0 && len(b.Git) == 0 && b.OtherFiles == 0 && !b.Truncated && !b.Unread
 }
 
 // OtherMayIncludeWorkingSet reports whether the counted files could be in the
@@ -111,14 +115,16 @@ func RenderSourceChangesBlock(
 		return ""
 	}
 	citable := false
-	files := make([]map[string]any, 0, len(brief.Files))
+	files, commandFiles := make([]map[string]any, 0, len(brief.Files)), make([]map[string]any, 0, len(brief.Files))
 	for _, f := range brief.Files {
 		citable = citable || f.Handle != ""
-		files = append(files, map[string]any{
-			"handle": f.Handle, "path": f.Path, "actor": f.Actor, "detail": f.Detail,
-			"op": f.Op, "at": f.At, "effects": f.Effects, "working_set": f.WorkingSet,
-			"during_your_command": f.DuringYourCommand,
-		})
+		row := map[string]any{"handle": f.Handle, "path": f.Path, "op": f.Op, "at": f.At, "effects": f.Effects}
+		if f.DuringYourCommand {
+			commandFiles = append(commandFiles, row)
+			continue
+		}
+		row["actor"], row["detail"] = f.Actor, f.Detail
+		files = append(files, row)
 	}
 	git := make([]map[string]any, 0, len(brief.Git))
 	for _, g := range brief.Git {
@@ -132,8 +138,9 @@ func RenderSourceChangesBlock(
 	block, err := anchor.RenderInformWithReader(
 		ctx, anchor.InjectSourceChanges, anchor.MatchContext{Surface: "coordinator", SessionID: sessionID},
 		renderer, reader, map[string]any{
-			"files": files, "git": git, "other_files": brief.OtherFiles,
+			"files": files, "command_files": commandFiles, "git": git, "other_files": brief.OtherFiles,
 			"other_effects": brief.OtherEffects, "truncated": brief.Truncated, "own_truncated": brief.OwnTruncated,
+			"unread":                        brief.Unread,
 			"other_may_include_working_set": brief.OtherMayIncludeWorkingSet(),
 			"citable":                       citable,
 		},

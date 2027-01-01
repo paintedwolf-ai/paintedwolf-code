@@ -424,6 +424,19 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell, emit fu
 				}
 			}
 		}
+		if hasCapRunner || cell.IsBoundary {
+			for rIdx, reviews := range AccessReviewSets {
+				if len(reviews) == 0 {
+					continue
+				}
+				observed := confine.Observation{Applied: true, Reviews: reviews, Refusals: confine.SandboxRefusals{Refusals: slices.Concat(refusalSets...)}}
+				endRefusedProgram(&observed, "failed")
+				_ = h.takeAdvisories()
+				_, _ = h.Policy.AfterTool(cctx, sess, "command", map[string]any{"command": "run"}, "ok", 1, guidance.ToolResultFacts{Confine: observed})
+				h.EvalCount++
+				h.drainAdvisoriesTo(emit, oar.AnchorToolPost, fmt.Sprintf("tool.post_invoke/access_review[%d]", rIdx), cell, hasCapRunner)
+			}
+		}
 		for _, tool := range []string{"command", "command_output"} {
 			if !slices.Contains(cell.Auth.Offered, tool) {
 				continue
@@ -451,6 +464,12 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell, emit fu
 			h.drainAdvisoriesTo(emit, oar.AnchorToolPost, "tool.post_invoke/"+tool+" navigation pending", cell, true)
 		}
 		if hasCmd || cell.IsBoundary {
+			for lIdx, facts := range LeftOutFacts() {
+				_ = h.takeAdvisories()
+				_, _ = h.Policy.AfterTool(cctx, sess, "command", map[string]any{"command": "run"}, "ok", 1, facts)
+				h.EvalCount++
+				h.drainAdvisoriesTo(emit, oar.AnchorToolPost, fmt.Sprintf("tool.post_invoke/left_out[%d]", lIdx), cell, hasCmd)
+			}
 			for _, code := range []policycode.Code{policycode.GitNoRepositoryOnWriteLeg, policycode.HttpRequestWebPage, policycode.GitChangeNotInHistory} {
 				_ = h.takeAdvisories()
 				_, _ = h.Policy.AfterTool(cctx, sess, "command", map[string]any{"command": "ls"}, "ok", 1, guidance.ToolResultFacts{

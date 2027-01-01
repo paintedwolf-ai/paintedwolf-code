@@ -11,25 +11,23 @@ record_write_operations:
   - decision_answers.insert
   - user_questions.insert
   - user_questions.insert_secret
+  - fanout_legs.insert
+  - phase_exits.insert
+  - verdicts.insert
+  - verdicts.repair
+  - workflow_compositions.insert
+  - workflow_saves.insert
+  - workflow_proposals.insert
+  - blueprint_plans.insert
 tools:
   inspect_source: sticky
   recall: sticky
   pack_board: sticky
-  plan_from_blueprint: sticky
   worker_cancel: sticky
   worker_history: sticky
   reject_overlay: sticky
   preview_overlay: sticky
   shelve_overlay: sticky
-  workflow_compose: sticky
-  workflow_compose_from_template: sticky
-  workflow_catalog_summaries: sticky
-  workflow_persist: sticky
-  workflow_advance: sticky
-  workflow_transition: sticky
-  fanout_plan: sticky
-  submit_verdict: sticky
-  state_start: sticky
   restore_version: true
   web_search: sticky
   fetch_url: sticky

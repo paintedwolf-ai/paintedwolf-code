@@ -37,7 +37,7 @@ func newReviewFactEvaluationPlane(t *testing.T) (*oar.GuardPipeline, toolfeedbac
 }
 
 // TestReviewFactBindingsCatchSameTypeSwapsAndTypeMismatches exercises the real
-// submit_verdict refusal -> OAR evaluation path twice with independently varied
+// verdict refusal -> OAR evaluation path twice with independently varied
 // sibling fields of identical types (string, int, []string) so any field swap
 // fails against expectations derived directly from the controlled inputs.
 func TestReviewFactBindingsCatchSameTypeSwapsAndTypeMismatches(t *testing.T) {
@@ -58,7 +58,7 @@ func TestReviewFactBindingsCatchSameTypeSwapsAndTypeMismatches(t *testing.T) {
 		{
 			name:             "scenario_alpha",
 			reason:           "alpha-reason-unique",
-			expectedCall:     "submit_verdict(alpha-call)",
+			expectedCall:     "alpha-call",
 			terminalValue:    "ALPHA_TERMINAL",
 			attempt:          2,
 			iterationCap:     5,
@@ -70,7 +70,7 @@ func TestReviewFactBindingsCatchSameTypeSwapsAndTypeMismatches(t *testing.T) {
 		{
 			name:             "scenario_beta",
 			reason:           "beta-reason-distinct",
-			expectedCall:     "submit_verdict(beta-call)",
+			expectedCall:     "beta-call",
 			terminalValue:    "BETA_TERMINAL",
 			attempt:          7,
 			iterationCap:     9,
@@ -143,7 +143,7 @@ func TestReviewFactBindingsCatchSameTypeSwapsAndTypeMismatches(t *testing.T) {
 
 			// Verify end-to-end consumption through the real OAR rule evaluator.
 			ctx := curationctx.WithSession(t.Context(), curationctx.Session{SessionID: t.Name()})
-			failure := plane.RejectObservation(ctx, "submit_verdict", "coordinator", nil, reject)
+			failure := plane.RejectObservation(ctx, "command", "coordinator", nil, reject)
 			refusal, ok := guidance.RefusalFromError(failure)
 			if !ok {
 				t.Fatalf("expected OAR refusal, got %v", failure)
@@ -198,7 +198,7 @@ func TestUnauthenticatedReviewDetailsFailClosedEndToEnd(t *testing.T) {
 		ReviewDetails: &reviewdetails.Details{},
 	}
 	ctx := curationctx.WithSession(t.Context(), curationctx.Session{SessionID: t.Name()})
-	failure := plane.RejectObservation(ctx, "submit_verdict", "coordinator", nil, forged)
+	failure := plane.RejectObservation(ctx, "command", "coordinator", nil, forged)
 	if failure == nil {
 		t.Fatal("RejectObservation with unauthenticated ReviewDetails returned nil, want fail-closed error")
 	}
@@ -210,7 +210,7 @@ func TestUnauthenticatedReviewDetailsFailClosedEndToEnd(t *testing.T) {
 
 	// Direct pipeline observation confirms TraceErrored without publishing forged review facts.
 	gc := oar.NewGuardContext()
-	gc.ObserveToolCall("submit_verdict", nil)
+	gc.ObserveToolCall("command", nil)
 	toolfeedback.ApplyToolRejectObservations(gc, forged)
 	res, err := pipeline.EvaluateBlock(ctx, oar.AnchorToolRejected, gc)
 	testutil.FailErr(t, "EvaluateBlock(forged review details)", err)

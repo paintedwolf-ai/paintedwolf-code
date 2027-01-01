@@ -67,7 +67,7 @@ func TestRecordedFailurePreservesProjectedEvidenceAndOriginalReject(t *testing.T
 	effect := &tools.ToolInvocationOut{}
 	ctx := tools.ToolContext{Effects: tools.InvocationEffects{Out: effect}}
 	capture := browser.CaptureResult{Mime: contactsheet.FilmstripMime, Bytes: []byte("recording"), Timeline: &timelinearchive.Report{}}
-	err := recordedFailure(ctx, capture, original)
+	err := recordedFailure(t.Context(), ctx, capture, original)
 	var reject *toolrejection.ToolReject
 	if !errors.As(err, &reject) || reject.Code.String() != original.Code.String() || reject.Data["recorded"] != true || reject.Data["timeline"] != capture.Timeline {
 		t.Fatalf("recorded rejection=%v", err)
@@ -78,7 +78,7 @@ func TestRecordedFailurePreservesProjectedEvidenceAndOriginalReject(t *testing.T
 	if effect.Visual == nil || !effect.Visual.Projected || !effect.Visual.Perceive || string(effect.Visual.Bytes) != "recording" {
 		t.Fatalf("lost projected recording: %+v", effect.Visual)
 	}
-	err = recordedFailure(tools.ToolContext{}, capture, original)
+	err = recordedFailure(t.Context(), tools.ToolContext{}, capture, original)
 	if !errors.As(err, &reject) || reject.Code.String() != original.Code.String() || reject.Data["recorded"] != true || reject.Data["timeline"] != capture.Timeline {
 		t.Fatalf("recorded rejection without invocation effects=%v", err)
 	}
@@ -149,7 +149,7 @@ func TestCapturePageFailureSurfacesCompletedDownloadsWithAndWithoutRecording(t *
 			if !errors.As(err, &reject) {
 				t.Fatalf("err = %v, want *toolrejection.ToolReject", err)
 			}
-			gotDownloads, ok := reject.Data["downloads"].([]browser.DownloadRecord)
+			gotDownloads, ok := reject.Data["downloads"].([]capturedDownload)
 			if !ok || len(gotDownloads) != 1 || gotDownloads[0].Path != "/tmp/downloads/report.csv" {
 				t.Fatalf("reject.Data[downloads] = %#v, want %+v", reject.Data["downloads"], downloaded)
 			}

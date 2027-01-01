@@ -482,8 +482,13 @@ type InvocationFiles struct {
 	ResolveProtectedAttachment func(context.Context, string) (string, error) `json:"-"`
 	// ApprovedFileAccess is exact path authority for this invocation only.
 	ApprovedFileAccess []pathgrant.Path
+	// ProgramReads is shared by the commands of one program.
+	ProgramReads *ProgramReads `json:"-"`
 	// PreparedFileAccess permits staging; FileChangeReview authorizes the mutation.
 	PreparedFileAccess []pathgrant.Path
+	// OutputApproval is the answer a redirect's destination got before its
+	// command started.
+	OutputApproval *OutputApproval
 	// GrantedWriteRoots holds this invocation’s reviewed write roots.
 	GrantedWriteRoots []string
 	// StandingWriteRoots holds write roots inherited from prior-call standing
@@ -499,6 +504,8 @@ type InvocationFiles struct {
 	AnsweredPaths []pathgrant.Path
 	// PathGrantsSource queries live path grants for this invocation's session and project.
 	PathGrantsSource func(session, project string) []pathgrant.Path `json:"-"`
+	// PersonalPlaces are the person's own folders closed to programs of this call.
+	PersonalPlaces confine.PersonalPlaces
 	// PathRules are the path rules that hold for a program of this call.
 	PathRules []pathrule.Rule
 	// ClosedPlaces are those rules for the files that the host itself opens,
@@ -507,6 +514,11 @@ type InvocationFiles struct {
 	PolicyWriteGrants   []confine.ProtectedPathGrant
 	ControlPlanePermits []*confine.ControlPlanePermit
 	FileChangeReview    FileChangeReviewer
+	FileChangeAsks      FileChangeAsks
+	FolderQuestion      *FolderQuestion
+	FileReadReview      FileReadReviewer
+	changesAfterRead    []string
+	FileAsks            FileAsks
 	contentReviews      *contentReviews
 	// SessionReadPaths are exact protected-read grants.
 	SessionReadPaths []string
@@ -693,6 +705,9 @@ type InvocationEffects struct {
 	// statements left out at the resource limit and whether any omission was
 	// unscoped.
 	DatabaseLimits *workspace.StatementLimits
+	// LeftOut receives what the walks of this call left out. A program's
+	// commands share the program's.
+	LeftOut *LeftOutRecord
 	// Presence receives what this call does to project files as the handler
 	// resolves it: targets, resolved mutations, approval holds, and landings.
 	Presence PresenceReporter
@@ -728,7 +743,7 @@ func (tc ToolContext) ApprovalScope(grantedWriteRoots ...string) hitl.ActionScop
 }
 
 // RuleFolders are the project folders of the call and where it has each: in
-// the project, or in the worker's own copy.
+// the project, or in the worker's own copy. The chat's own folders follow.
 func (tc ToolContext) RuleFolders() []pathrule.Folder {
 	here := make([]string, 0, len(tc.Source.Roots))
 	for _, root := range tc.Source.Roots {
@@ -741,9 +756,21 @@ func (tc ToolContext) RuleFolders() []pathrule.Folder {
 			here = copies
 		}
 	}
-	folders := make([]pathrule.Folder, 0, len(here))
+	folders := make([]pathrule.Folder, 0, len(here)+2)
 	for i, root := range tc.Source.Roots {
-		folders = append(folders, pathrule.Folder{Project: root.Path, Here: here[i]})
+		if isProjectFolder(root) {
+			folders = append(folders, pathrule.Folder{ID: root.ID, Label: root.Label, Primary: root.IsPrimary, Project: root.Path, Here: here[i]})
+		}
+	}
+	// The folders and their order are part of what an approval is given for.
+	for _, area := range []pathrule.Folder{
+		{Label: projectroot.VirtualScratchLabel, Project: tc.Host.SessionScratchDir},
+		{Label: projectroot.VirtualOutputLabel, Project: tc.Host.SessionOutputDir},
+	} {
+		if area.Project != "" {
+			area.Here, area.Area = area.Project, true
+			folders = append(folders, area)
+		}
 	}
 	return folders
 }

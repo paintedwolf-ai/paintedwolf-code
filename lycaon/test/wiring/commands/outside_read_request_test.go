@@ -32,6 +32,9 @@ func TestAnOutsideFolderInReadPathAsksAndOpens(t *testing.T) {
 		"tails by relation":  {"tail -n 1 {relative}/logs/*.log", "{outside}"},
 		"loop over files":    {"for f in {outside}/logs/*.log; do tail -n 1 \"$f\"; done", "{outside}"},
 		"several tails":      {"tail -n 1 {outside}/logs/*.log", "{outside}"},
+		"list a link":        {"ls linked/", "{outside}"},
+		"tail over a link":   {"tail -n 1 linked/logs/run.log", "{outside}"},
+		"tails over a link":  {"tail -n 1 linked/logs/*.log", "{outside}"},
 	} {
 		for _, requested := range []bool{false, true} {
 			t.Run(name+"/"+map[bool]string{false: "plain", true: "read_path"}[requested], func(t *testing.T) {
@@ -39,6 +42,7 @@ func TestAnOutsideFolderInReadPathAsksAndOpens(t *testing.T) {
 				testutil.FailErr(t, "create the folder", os.Mkdir(filepath.Join(outside, "logs"), 0o700))
 				testutil.FailErr(t, "seed the file", os.WriteFile(filepath.Join(outside, "logs", "run.log"), []byte("first\nlast run.log logs\n"), 0o600))
 				project := t.TempDir()
+				testutil.FailErr(t, "link the folder", os.Symlink(outside, filepath.Join(project, "linked")))
 				relative, err := filepath.Rel(project, outside)
 				testutil.FailErr(t, "relate the folders", err)
 				places := strings.NewReplacer("{outside}", outside, "{relative}", relative)
@@ -55,6 +59,47 @@ func TestAnOutsideFolderInReadPathAsksAndOpens(t *testing.T) {
 				}
 				if outcome.State != "completed" || outcome.Status != 0 || !strings.Contains(outcome.Stdout, "log") {
 					t.Errorf("the answer did not open the place after %d cards: %+v %+v", len(plans), outcome, outcome.Refusal)
+				}
+			})
+		}
+	}
+}
+
+// A change of a file outside the project asks once, whether the command's words
+// name the file, lead to it over a link, or only the text of a patch names it. A
+// yes changes it and a no leaves it alone.
+func TestAChangeOfAnOutsideFileAsksOnce(t *testing.T) {
+	p := newProgramHost(t)
+	for name, form := range map[string]string{
+		"edit":                 "sed -i s/old/new/ {outside}/notes.txt",
+		"edit over a link":     "sed -i s/old/new/ linked/notes.txt",
+		"copy":                 "echo new > made.txt && cp made.txt {outside}/notes.txt",
+		"copy over a link":     "echo new > made.txt && cp made.txt linked/notes.txt",
+		"redirect":             "echo new > {outside}/notes.txt",
+		"redirect over a link": "echo new > linked/notes.txt",
+		"patch":                "patch -p0 <<'END'\n--- {outside}/notes.txt\n+++ {outside}/notes.txt\n@@ -1 +1 @@\n-old\n+new\nEND",
+		"patch over a link":    "patch <<'END'\n--- linked/notes.txt\n+++ linked/notes.txt\n@@ -1 +1 @@\n-old\n+new\nEND",
+	} {
+		for _, approved := range []bool{true, false} {
+			t.Run(name+"/"+map[bool]string{false: "declined", true: "approved"}[approved], func(t *testing.T) {
+				outside, project := outsideCommandFolder(t), t.TempDir()
+				file := filepath.Join(outside, "notes.txt")
+				testutil.FailErr(t, "seed the file", os.WriteFile(file, []byte("old\n"), 0o600))
+				testutil.FailErr(t, "link the folder", os.Symlink(outside, filepath.Join(project, "linked")))
+				args := map[string]any{"command": strings.ReplaceAll(form, "{outside}", outside)}
+				s := p.withClientAt(t, project, programModel(args), wire.CreateSessionRequest{}, "")
+				s.h.SeedProgress(t, t.Context(), s.session)
+				plans := answerCards(t, s, func(_ string, plan wire.ApprovalPlan) string {
+					if !approved {
+						return ""
+					}
+					return plan.RecommendedOptionID
+				}, func() {})
+				got, err := os.ReadFile(file)
+				testutil.FailErr(t, "read the file", err)
+				want := map[bool]string{false: "old\n", true: "new\n"}[approved]
+				if len(plans) != 1 || string(got) != want {
+					t.Errorf("%d cards and %q, want 1 and %q: %+v", len(plans), got, want, s.outcome(t, "program-1"))
 				}
 			})
 		}

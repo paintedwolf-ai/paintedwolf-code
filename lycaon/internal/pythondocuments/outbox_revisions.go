@@ -168,7 +168,7 @@ func (e *ExpectedRevisions) directoryTime(ctx context.Context, target pythonrunt
 	if !want.HasModTime || want.BackingIdentity == "" {
 		return 0, false
 	}
-	snap, errno := e.store.StatDocument(ctx, target)
+	snap, errno := e.store.StatDocument(withPathUse(ctx, PathReplace), target)
 	return snap.Revision.ModTimeUnixNano, errno == pythonruntime.ErrnoSuccess && snap.IsDir &&
 		snap.Revision.HasModTime && snap.Revision.BackingIdentity == want.BackingIdentity
 }

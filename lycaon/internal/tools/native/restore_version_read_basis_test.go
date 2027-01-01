@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -138,9 +139,16 @@ func TestRestoreVersionNeedsAReadOfTheTextItReplaces(t *testing.T) {
 }
 
 // reviewingGate approves every change; during runs while the person decides.
-type reviewingGate struct{ during func() }
+type reviewingGate struct {
+	ContentReview
+	during func()
+}
 
-func (g *reviewingGate) GateApply(_ context.Context, _, _ string, _ *string, after string, _ tools.ToolContext) (string, error) {
+func (g *reviewingGate) PrepareReview(context.Context, string, projectpaths.Resolved, tools.ToolContext) (ContentReview, error) {
+	return g, nil
+}
+
+func (g *reviewingGate) ApproveText(_ context.Context, _ *string, after string, _ tools.ToolContext) (string, error) {
 	if g.during != nil {
 		g.during()
 	}
