@@ -82,7 +82,7 @@ func (r *ProgramRuntime) startProgramJob(ctx context.Context, e *programEvaluati
 		}
 		return registry.StartProgram(ctx, bgprocess.ProgramJobSpec{
 			SessionID: session, RootSessionID: run.tc.ChatSessionID(),
-			ProjectID: run.tc.Identity.ProjectID, Cwd: cwdDisplay,
+			ProjectID: run.tc.Identity.ProjectID, Cwd: cwdDisplay, Folder: commandFolder(run.tc, e.paths.Cwd().Abs),
 			CommandLine: run.source, OriginTool: run.tool, ToolCallID: run.tc.Identity.ToolCallID, StartedAt: startedAt,
 			History: history, Continued: true,
 			OnStop: func(reason bgprocess.TerminationReason) {

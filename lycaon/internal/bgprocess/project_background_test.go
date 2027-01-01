@@ -351,7 +351,7 @@ func TestRootDetachAdmissionBoundaryBlocksConcurrentLaunchAndPromotion(t *testin
 	wg.Add(3)
 	go func() {
 		defer wg.Done()
-		_ = reg.Lifecycle.StopUnderRoot(t.Context(), "proj-1", nil, rootA, nil, bgprocess.TerminationRootDetached)
+		_ = reg.Lifecycle.StopUnderRoot(t.Context(), "proj-1", nil, bgprocess.Folder{Dir: rootA}, nil, bgprocess.TerminationRootDetached)
 	}()
 	go func() {
 		defer wg.Done()

@@ -64,6 +64,9 @@ func (m *Service) hydrateProjectProcess(
 ) api.ProjectBackgroundProcess {
 	meta := m.resolveOwningSessionMeta(ctx, row.SessionID, row.RootSessionID, sessionCache)
 	var rootID, workingDir string
+	if attached, ok := projectroot.RootRefByID(roots, row.RootID); ok {
+		rootID = attached.ID
+	}
 	if matched, rel, ok := projectroot.MatchRoot(roots, row.Cwd); ok {
 		rootID = matched.ID
 		workingDir = rel

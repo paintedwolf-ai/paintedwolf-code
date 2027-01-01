@@ -118,7 +118,7 @@ func (s *ProgramSupervisor) StartJob(ctx context.Context, invocation toolcontrac
 	if jobs == nil {
 		return commandprogram.StartedJob{}, ErrProgramStopped
 	}
-	return jobs.start(ctx, commandLine, rest, func(jobCtx context.Context, handle string, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+	return jobs.start(ctx, invocation.Scope.Directory, commandLine, rest, func(jobCtx context.Context, handle string, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 		return run(hitl.WithStopContext(jobCtx, jobCtx), handle, streams)
 	})
 }

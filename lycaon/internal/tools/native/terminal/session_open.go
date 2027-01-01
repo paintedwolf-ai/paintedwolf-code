@@ -132,6 +132,7 @@ func OpenHandler(bg *bgprocess.Registry) tools.ToolHandler {
 		req := hostcmd.Request{
 			Launch:     launch,
 			ProjectDir: cwd,
+			RootID:     tctx.FolderID(cwd),
 			ProfileID:  profile,
 			Stages:     stages,
 			IOParams:   hostcmd.IOParams{InlineEnv: in.Env},

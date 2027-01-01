@@ -39,8 +39,8 @@ func (m *Service) EnqueueRootsChangedKick(ctx context.Context, projectID string,
 		}
 		sessionIDs := m.projectSessionIDs(ctx, projectID)
 		for _, r := range before {
-			if _, ok := remaining[r.ID]; !ok && strings.TrimSpace(r.Path) != "" {
-				_ = m.processes.Lifecycle.StopUnderRoot(ctx, projectID, sessionIDs, r.Path, nil, bgprocess.TerminationRootDetached)
+			if _, ok := remaining[r.ID]; !ok {
+				_ = m.processes.Lifecycle.StopUnderRoot(ctx, projectID, sessionIDs, bgprocess.Folder{RootID: r.ID, Dir: r.Path}, nil, bgprocess.TerminationRootDetached)
 			}
 		}
 	}

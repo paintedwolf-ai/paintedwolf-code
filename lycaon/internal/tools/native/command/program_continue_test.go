@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -96,6 +97,9 @@ func TestProgramContinuationPreservesSequenceAndOutput(t *testing.T) {
 			}
 			if _, err := f.Background.Snapshot(t.Context(), "another-session", running.Handle, 4096); err == nil {
 				t.Fatal("another session inspected the handle")
+			}
+			if !worksInMovedFolder(t, f, running.Handle) {
+				t.Fatal("the continued program is not in its folder")
 			}
 			cancel()
 			select {
@@ -366,5 +370,27 @@ func awaitProgramResult(t *testing.T, done <-chan callResult) callResult {
 	case <-t.Context().Done():
 		t.Fatalf("timed out waiting for command call: %v", t.Context().Err())
 		return callResult{}
+	}
+}
+
+// worksInMovedFolder reports whether a command is found in the project's folder
+// after the folder has moved.
+func worksInMovedFolder(t *testing.T, f *programtest.Fixture, handle string) bool {
+	t.Helper()
+	sessions := map[string]struct{}{f.Session: {}}
+	commands := f.Background.ProjectProcessesUnderRoot(t.Context(), "", sessions, bgprocess.Folder{RootID: "r1", Dir: t.TempDir()})
+	return slices.ContainsFunc(commands, func(command bgprocess.ProjectProcess) bool { return command.Handle == handle })
+}
+
+func TestABackgroundJobBelongsToItsFolder(t *testing.T) {
+	f := programtest.New(t, programtest.Options{})
+	raw, err := f.Call(t, t.Context(), "sleep 60 &")
+	testutil.FailErr(t, "start job", err)
+	started := f.Background.ProjectProcessesUnderRoot(t.Context(), "", map[string]struct{}{f.Session: {}}, bgprocess.Folder{})
+	if len(started) != 1 {
+		t.Fatalf("running commands = %+v after %s", started, raw)
+	}
+	if !worksInMovedFolder(t, f, started[0].Handle) {
+		t.Fatal("the job is not in its folder")
 	}
 }

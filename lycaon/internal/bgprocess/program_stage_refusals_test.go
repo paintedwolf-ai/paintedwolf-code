@@ -213,3 +213,25 @@ func TestStoppedJobCompletionCountsRefusalsNothingShowed(t *testing.T) {
 		})
 	}
 }
+
+func TestAProgramWorksInTheFoldersOfItsRunningStages(t *testing.T) {
+	r := NewRegistry(DefaultConfig(), Hooks{})
+	handle, _ := runningProgram(t, r, ProgramHistory{})
+	api, docs := Folder{RootID: "api", Dir: t.TempDir()}, Folder{RootID: "docs", Dir: t.TempDir()}
+	inAPI := appliedStage(&recordingLease{})
+	inAPI.Folder = api
+	leaveAPI := r.AttachProgramStage(t.Context(), "session", handle, inAPI)
+	leaveDocs := r.AttachProgramStage(t.Context(), "session", handle, ProgramStage{Folder: docs})
+
+	works := func(folder Folder) int {
+		return len(r.ProjectProcessesUnderRoot(t.Context(), "", map[string]struct{}{"session": {}}, folder))
+	}
+	if works(api) != 1 || works(Folder{RootID: "api", Dir: t.TempDir()}) != 1 || works(docs) != 1 {
+		t.Fatal("a running stage's folder did not name its program")
+	}
+	leaveAPI(confine.SandboxRefusals{}, nil)
+	leaveDocs(confine.SandboxRefusals{}, nil)
+	if works(api) != 0 || works(docs) != 0 {
+		t.Fatal("a folder kept a program whose stages there had ended")
+	}
+}
