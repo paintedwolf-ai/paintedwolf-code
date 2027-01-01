@@ -2442,6 +2442,9 @@ host_facts:
  - name: paintedwolf.actual_round
    type: int
    diagnostic: true
+ - name: paintedwolf.observed_round_ended
+   type: bool
+   diagnostic: true
  - name: paintedwolf.kept_unit
    type: string
    diagnostic: true
