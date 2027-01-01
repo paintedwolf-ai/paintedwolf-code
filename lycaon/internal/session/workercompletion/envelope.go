@@ -16,15 +16,17 @@ import (
 
 type WorkerCompletionEnvelope struct {
 	// Worker is the name the coordinator addresses the worker by.
-	Worker          string
-	JobID           string
-	ChildSessionID  string
-	AgentType       string
-	State           string
-	MergeStatus     string
-	HintCode        string
-	NextRound       int
-	NextRefused     string
+	Worker         string
+	JobID          string
+	ChildSessionID string
+	AgentType      string
+	State          string
+	MergeStatus    string
+	HintCode       string
+	NextRound      int
+	NextRefused    string
+	// PolicyNotice is the delivery policy's sentence, never the worker's text.
+	PolicyNotice    string
 	Summary         string
 	Body            string
 	Proof           WorkerCompletionProof
@@ -40,7 +42,7 @@ func FormatWorkerCompletionEnvelope(env WorkerCompletionEnvelope) string {
 	}
 	state := string(status)
 	summary := strings.TrimSpace(env.Summary)
-	if summary == "" {
+	if summary == "" && env.PolicyNotice == "" {
 		summary = defaultWorkerCompletionSummary(state, env.AgentType)
 	}
 	reportJSON := ""
@@ -55,6 +57,7 @@ func FormatWorkerCompletionEnvelope(env WorkerCompletionEnvelope) string {
 		HintCode:            strings.TrimSpace(env.HintCode),
 		NextRound:           env.NextRound,
 		NextRefused:         strings.TrimSpace(env.NextRefused),
+		PolicyNotice:        workercompletionxml.Text(strings.TrimSpace(env.PolicyNotice)),
 		Summary:             workercompletionxml.Text(summary),
 		TaskResult:          workercompletionxml.Text(parentTaskResult(summary, env.Body, !env.Report.Empty())),
 		ProofJSON:           workercompletionxml.Text(marshalEnvelopeJSON(ParentProofFrom(env.Proof))),
@@ -103,15 +106,16 @@ func ParseWorkerCompletionEnvelope(content string) (WorkerCompletionEnvelope, bo
 		return WorkerCompletionEnvelope{}, false
 	}
 	env := WorkerCompletionEnvelope{
-		Worker:      strings.TrimSpace(doc.Worker),
-		AgentType:   strings.TrimSpace(doc.AgentType),
-		State:       parsedEnvelopeState(doc.State),
-		MergeStatus: strings.TrimSpace(doc.MergeStatus),
-		HintCode:    strings.TrimSpace(doc.HintCode),
-		NextRound:   doc.NextRound,
-		NextRefused: strings.TrimSpace(doc.NextRefused),
-		Summary:     strings.TrimSpace(string(doc.Summary)),
-		Body:        strings.TrimSpace(string(doc.TaskResult)),
+		Worker:       strings.TrimSpace(doc.Worker),
+		AgentType:    strings.TrimSpace(doc.AgentType),
+		State:        parsedEnvelopeState(doc.State),
+		MergeStatus:  strings.TrimSpace(doc.MergeStatus),
+		HintCode:     strings.TrimSpace(doc.HintCode),
+		NextRound:    doc.NextRound,
+		NextRefused:  strings.TrimSpace(doc.NextRefused),
+		PolicyNotice: strings.TrimSpace(string(doc.PolicyNotice)),
+		Summary:      strings.TrimSpace(string(doc.Summary)),
+		Body:         strings.TrimSpace(string(doc.TaskResult)),
 	}
 	if proofJSON := strings.TrimSpace(string(doc.ProofJSON)); proofJSON != "" {
 		if proof, ok := parseParentProofJSON(proofJSON); ok {
