@@ -198,11 +198,13 @@ func (l *Lexer) nextWithFrontier(startState uint32, emitErrorRuns bool, lookahea
 	}
 	for {
 		// EOF check.
-		if l.atLogicalEOF() || l.work.stopped() {
+		if atEnd := l.atLogicalEOF(); atEnd || l.work.stopped() {
 			lookaheadEndByte = maxUint32(lookaheadEndByte, l.lookaheadEndByteAt(l.pos, false))
-			if tok, ok := l.emptyTokenAtEOF(startState); ok {
-				tok.lexerLookaheadEndByte = lookaheadEndByte
-				return tok
+			if atEnd {
+				if tok, ok := l.emptyTokenAtEOF(startState); ok {
+					tok.lexerLookaheadEndByte = lookaheadEndByte
+					return tok
+				}
 			}
 			return Token{
 				StartByte:             uint32(l.pos),
