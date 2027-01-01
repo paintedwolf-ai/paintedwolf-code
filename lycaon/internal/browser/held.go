@@ -341,7 +341,7 @@ func (h *HeldPage) snapshotWith(
 		evidence, nil, h.Projector, h.CaptureScope,
 	)
 	out.RoutesActive = h.drive.routes.len()
-	return out, err
+	return out, h.withPendingNavigation(err)
 }
 
 // Filmstrip runs actions while collecting per-settle frames (keeps page open).

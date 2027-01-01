@@ -172,11 +172,11 @@ func MeasureHeld(ctx context.Context, held *HeldPage, pageID string, req Measure
 	waitIdleQuiet(page, held.Evidence, held.WaitIdle)
 	finalURL, err := held.captureURL(page)
 	if err != nil {
-		return MeasureResult{}, err
+		return MeasureResult{}, held.withPendingNavigation(err)
 	}
 	out, err := measureOpenPage(page, sels, styleKeys, held.Width, held.Height, finalURL, req) //nolint:contextcheck // The page carries this call's context.
 	if err != nil {
-		return MeasureResult{}, err
+		return MeasureResult{}, held.withPendingNavigation(err)
 	}
 	out.PageID = strings.TrimSpace(pageID)
 	return projectMeasureResult(ctx, held.Projector, held.CaptureScope, out)

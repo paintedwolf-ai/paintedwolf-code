@@ -211,16 +211,9 @@ func TestAStepOnAPageThatNeverBecomesIdleIsStillReported(t *testing.T) {
 	}
 }
 
-// While the server has not answered, the page still shows the document before, and the result
-// says which request it waits for.
-func TestAResultNamesTheDocumentThePageIsStillLoading(t *testing.T) {
-	if testing.Short() {
-		t.Skip("browser navigation")
-	}
-	browsertest.SkipIfNoBrowser(t)
-	pool := newCaptureTestPool("")
-	t.Cleanup(pool.Close)
-	answer := make(chan struct{})
+// slowOrder is a page whose order form is answered only once answer is closed.
+func slowOrder(t *testing.T, pool *Pool, answer <-chan struct{}) (*HeldPage, string) {
+	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		if r.URL.Path == "/orders" {
@@ -228,29 +221,70 @@ func TestAResultNamesTheDocumentThePageIsStillLoading(t *testing.T) {
 			case <-answer:
 			case <-r.Context().Done():
 			}
-			_, _ = fmt.Fprint(w, `<h1>Order placed</h1>`)
+			_, _ = fmt.Fprint(w, `<title>Done</title><h1>Order placed</h1>`)
 			return
 		}
-		_, _ = fmt.Fprint(w, `<form action="/orders" method="post"><button id="send">Send</button></form>`)
+		_, _ = fmt.Fprint(w, `<title>Order</title><form action="/orders" method="post"><button id="send">Send</button></form>`)
 	}))
 	t.Cleanup(server.Close)
 	held, err := OpenHeld(t.Context(), pool, OpenOpts{URL: server.URL, Width: 400, Height: 300})
 	testutil.FailErr(t, "open page", err)
 	t.Cleanup(func() { _ = held.Close(t.Context()) })
-	waiting := &PendingNavigation{Method: "POST", URL: server.URL + "/orders"}
-	report, err := held.Act(t.Context(), []CaptureAction{{Type: "click", ActionLocator: ActionLocator{Selector: "#send"}}}, nil)
-	testutil.FailErr(t, "send the order", err)
-	before, err := held.Snapshot(t.Context(), SnapshotOpts{})
-	testutil.FailErr(t, "snapshot while the order is sent", err)
-	for _, got := range []*PendingNavigation{report.Evidence.PendingNavigation, before.PendingNavigation} {
-		if got == nil || *got != *waiting {
-			t.Fatalf("pending navigation = %+v, want %+v", got, waiting)
-		}
+	return held, server.URL
+}
+
+var sendOrder = []CaptureAction{{Type: "click", ActionLocator: ActionLocator{Selector: "#send"}}}
+
+// The server answers well after the page before it has become quiet.
+func TestAStepWaitsForASlowNextDocument(t *testing.T) {
+	if testing.Short() {
+		t.Skip("browser navigation")
 	}
-	_, err = held.Act(t.Context(), []CaptureAction{{Type: "scroll", ActionLocator: ActionLocator{Selector: "#absent"}, By: &ActionOffset{Y: 10}}}, nil)
-	rej := &browserengine.RejectError{}
-	if !errors.As(err, &rej) || rej.Data["navigation_pending"] != true {
-		t.Fatalf("failure = %v, want it to say the next document was still loading", err)
+	browsertest.SkipIfNoBrowser(t)
+	pool := newCaptureTestPool("")
+	t.Cleanup(pool.Close)
+	answer := make(chan struct{})
+	held, _ := slowOrder(t, pool, answer)
+	timer := time.AfterFunc(2*time.Second, func() { close(answer) })
+	defer timer.Stop()
+	report, err := held.Act(t.Context(), sendOrder, nil)
+	testutil.FailErr(t, "send the order", err)
+	var got movedResult
+	testutil.FailErr(t, "decode the step's result", json.Unmarshal(report.Results[0], &got))
+	if !got.OK || !got.Effect.DocumentReplaced || got.State.Title != "Done" || report.Evidence.PendingNavigation != nil {
+		t.Fatalf("result = %s, pending %+v, want the next document", report.Results[0], report.Evidence.PendingNavigation)
+	}
+}
+
+// A document that outlasts the time of a call is named by it, and by the calls after it that
+// cannot read the page.
+func TestACallNamesTheDocumentThePageIsStillLoading(t *testing.T) {
+	if testing.Short() {
+		t.Skip("browser navigation")
+	}
+	browsertest.SkipIfNoBrowser(t)
+	pool := newCaptureTestPool("")
+	t.Cleanup(pool.Close)
+	answer := make(chan struct{})
+	held, url := slowOrder(t, pool, answer)
+	within := func(d time.Duration) context.Context {
+		ctx, cancel := context.WithTimeout(t.Context(), d)
+		t.Cleanup(cancel)
+		return ctx
+	}
+	report, err := held.Act(within(8*time.Second), sendOrder, nil)
+	testutil.FailErr(t, "send the order", err)
+	if got := report.Evidence.PendingNavigation; got == nil || *got != (PendingNavigation{Method: "POST", URL: url + "/orders"}) {
+		t.Fatalf("pending navigation = %+v, want the order", got)
+	}
+	_, snapshotErr := held.Snapshot(within(2*time.Second), SnapshotOpts{})
+	_, actErr := held.Act(within(2*time.Second), sendOrder, nil)
+	_, measureErr := MeasureHeld(within(2*time.Second), held, "page", MeasureRequest{Selectors: []string{"#send"}})
+	for name, err := range map[string]error{"snapshot": snapshotErr, "act": actErr, "measure": measureErr} {
+		rej := &browserengine.RejectError{}
+		if !errors.As(err, &rej) || rej.Data["navigation_pending"] != true {
+			t.Fatalf("%s: %v, want it to say the next document was still loading", name, err)
+		}
 	}
 	close(answer)
 	report, err = held.Act(t.Context(), []CaptureAction{{Type: "wait_for", ActionLocator: ActionLocator{Text: "Order placed"}}}, nil)

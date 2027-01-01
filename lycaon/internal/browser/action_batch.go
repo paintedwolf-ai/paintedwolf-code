@@ -43,14 +43,7 @@ func withCompleted(err error, actions []CaptureAction, results []json.RawMessage
 	if err == nil || len(results) == 0 {
 		return err
 	}
-	rej := &browserengine.RejectError{}
-	if !errors.As(err, &rej) {
-		err = errors.Join(cdpUnavailable("after_actions", err), err)
-		_ = errors.As(err, &rej)
-	}
-	if rej.Data == nil {
-		rej.Data = map[string]any{}
-	}
+	err, rej := asReject("after_actions", err)
 	if _, named := rej.Data["completed_actions"]; !named {
 		rej.Data["completed_actions"] = completedActions(actions, results)
 		rej.Data["completed_action_count"] = len(results)
@@ -68,14 +61,29 @@ func (h *HeldPage) runCaptureActions(page *rod.Page, actions []CaptureAction, id
 	return results, h.withPendingNavigation(err)
 }
 
-// withPendingNavigation says of a failed step that the page was still on its way to another
-// document, where the step's target may be.
+// withPendingNavigation says of a failure that the page was still loading its next document.
+// The browser answers no question about the page until that request ends.
 func (h *HeldPage) withPendingNavigation(err error) error {
-	rej := &browserengine.RejectError{}
-	if errors.As(err, &rej) && rej.Code == policycode.CaptureActionFailed && h.Evidence.pendingNavigation() != nil {
-		rej.Data["navigation_pending"] = true
+	if err == nil || h.Evidence.pendingNavigation() == nil {
+		return err
 	}
+	err, rej := asReject("navigation_pending", err)
+	rej.Data["navigation_pending"] = true
 	return err
+}
+
+// asReject finds the rejection in err, or adds one for a page the browser could not read,
+// keeping the cause.
+func asReject(reason string, err error) (error, *browserengine.RejectError) {
+	rej := &browserengine.RejectError{}
+	if !errors.As(err, &rej) {
+		err = errors.Join(cdpUnavailable(reason, err), err)
+		_ = errors.As(err, &rej)
+	}
+	if rej.Data == nil {
+		rej.Data = map[string]any{}
+	}
+	return err, rej
 }
 
 // A rejected batch names its completed prefix.
