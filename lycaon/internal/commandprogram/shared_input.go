@@ -197,7 +197,9 @@ func (s *sharedInput) NegotiateTypedConsumer(ctx context.Context, spec TypedPipe
 
 // MaterializeOSFile returns the shared OS pipe read end for this scope,
 // starting a single scope-bound copier on first call.
-func (s *sharedInput) MaterializeOSFile() (*os.File, error) {
+func (s *sharedInput) MaterializeOSFile() (*os.File, error) { return s.materialize(nil) }
+
+func (s *sharedInput) materialize(guard *markGuard) (*os.File, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
@@ -241,7 +243,7 @@ func (s *sharedInput) MaterializeOSFile() (*os.File, error) {
 				return
 			}
 			s.mu.Unlock()
-			n, rerr := readContext(copyCtx, src, buf[:])
+			n, rerr := guard.read(buf[:], func(b []byte) (int, error) { return readContext(copyCtx, src, b) })
 			if n > 0 {
 				if _, werr := writeAll(w, buf[:n]); werr != nil {
 					// Early consumer closure (EPIPE) or scope close (os.ErrClosed) is not a source error.
@@ -251,6 +253,10 @@ func (s *sharedInput) MaterializeOSFile() (*os.File, error) {
 			if rerr != nil {
 				if !errors.Is(rerr, io.EOF) && copyCtx.Err() == nil {
 					sourceErr = rerr
+				}
+				if guard.stopped() {
+					// The program is ending; an end of input would look complete.
+					<-copyCtx.Done()
 				}
 				return
 			}
@@ -332,14 +338,18 @@ func (s *sharedInput) closeScope() error {
 type activitySharedInput struct {
 	shared *sharedInput
 	wait   *ExecutionWait
+	guard  *markGuard
 }
 
 func (a activitySharedInput) Read(p []byte) (int, error) {
-	return a.shared.read(context.Background(), p, a.wait)
+	return a.ReadContext(context.Background(), p)
 }
 
 func (a activitySharedInput) ReadContext(ctx context.Context, p []byte) (int, error) {
-	return a.shared.read(ctx, p, a.wait)
+	if a.guard == nil {
+		return a.shared.read(ctx, p, a.wait)
+	}
+	return a.guard.read(p, func(b []byte) (int, error) { return a.shared.read(ctx, b, a.wait) })
 }
 
 func (a activitySharedInput) InputReady() bool { return a.shared.InputReady() }
@@ -367,7 +377,7 @@ func (a activitySharedInput) NegotiateTypedConsumer(ctx context.Context, spec Ty
 }
 
 func (a activitySharedInput) MaterializeOSFile() (*os.File, error) {
-	return a.shared.MaterializeOSFile()
+	return a.shared.materialize(a.guard)
 }
 
 func (a activitySharedInput) sourceErr() error { return a.shared.sourceErr() }

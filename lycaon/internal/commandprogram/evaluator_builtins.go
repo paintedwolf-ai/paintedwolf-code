@@ -10,13 +10,11 @@ import (
 // evaluatorBuiltin is one name the evaluator handles itself. control marks a
 // reserved word that changes evaluator state and that a function cannot
 // shadow; run executes it in process (nil hands it to its owner); local
-// reports an invocation with no stream operation of its own; assignsStdin
-// marks a builtin that stores its standard input in shell variables.
+// reports an invocation with no stream operation of its own.
 type evaluatorBuiltin struct {
-	control      bool
-	assignsStdin bool
-	run          func(ctx context.Context, f *frame, s commandsurface.Statement, name string, fields Fields) (signal, error)
-	local        func(o *evaluatorOperation) bool
+	control bool
+	run     func(ctx context.Context, f *frame, s commandsurface.Statement, name string, fields Fields) (signal, error)
+	local   func(o *evaluatorOperation) bool
 }
 
 // evaluatorBuiltins is the one table of evaluator-run names; syntax forms
@@ -42,7 +40,11 @@ func init() {
 	test := evaluatorBuiltin{
 		run: func(ctx context.Context, f *frame, s commandsurface.Statement, name string, fields Fields) (signal, error) {
 			return signal{}, f.inProcess(ctx, s, name, func(ctx context.Context, inv toolcontract.OperationInvocation) (toolcontract.ProducerResult, error) {
-				return f.predicates().TestBuiltin(ctx, inv, name, fields.Values()[1:])
+				result, err := f.predicates().TestBuiltin(ctx, inv, name, fields.Values()[1:])
+				if stop, stopped := f.unanswered(ctx, s.SyntaxLocation, err); stopped {
+					return ownerResult(err), stop
+				}
+				return result, err
 			})
 		},
 		local: func(o *evaluatorOperation) bool {
@@ -73,7 +75,7 @@ func init() {
 		"set": {local: always, run: func(_ context.Context, f *frame, s commandsurface.Statement, _ string, fields Fields) (signal, error) {
 			return signal{}, f.setOptions(s, fields)
 		}},
-		"read": {assignsStdin: true, run: func(ctx context.Context, f *frame, s commandsurface.Statement, _ string, fields Fields) (signal, error) {
+		"read": {run: func(ctx context.Context, f *frame, s commandsurface.Statement, _ string, fields Fields) (signal, error) {
 			return signal{}, f.readBuiltin(ctx, s, fields)
 		}},
 		"ulimit": {run: func(ctx context.Context, f *frame, s commandsurface.Statement, _ string, fields Fields) (signal, error) {

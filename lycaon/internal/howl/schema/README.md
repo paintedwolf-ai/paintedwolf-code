@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 7e8950785d0d7cef2479943a91a7246610c7c8a43075c5a7144e6fe53c1ea5ea
+DDL SHA-256 70946ef98de9a3851ec5ef7e962f18ade62a95866e74d51f141bc946ce63cd52
 
 Generated from [schema.sql](schema.sql). Run `./task codegen:workspace-schema` to regenerate this reference.
 
@@ -489,6 +489,18 @@ CREATE TABLE workers(worker_id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, ag
 
 ```sql
 CREATE TABLE worker_rounds(worker_id TEXT NOT NULL, round INTEGER, seq INTEGER, agent_type TEXT, scope_mode TEXT CHECK(scope_mode IN ('read', 'write')), from_actor TEXT, text TEXT, settled INTEGER, changed INTEGER, overlay_id TEXT, needs_reply INTEGER NOT NULL, reply_to TEXT /* JSON array of answered seq, NULL for none; answers 4: EXISTS (SELECT 1 FROM json_each(reply_to) WHERE value=4) */, reply_state TEXT CHECK(reply_state IN ('waiting', 'answered', 'ended')), unread INTEGER, read_at TEXT, read_state TEXT CHECK(read_state IN ('read', 'unread', 'blocked')), opened_round INTEGER, started_by TEXT CHECK(started_by IN ('dispatch', 'instruction', 'continuation')), next_round INTEGER, next_refused TEXT CHECK(next_refused IN ('spend_limit', 'workflow_stopped', 'approval_withdrawn', 'results_waiting', 'result_unsealed', 'write_overlap', 'coordination_profile_required', 'instructions_unreadable')), result_handle TEXT, created_at TEXT NOT NULL, PRIMARY KEY(worker_id,round,seq));
+```
+
+## records.notes
+
+```sql
+CREATE TABLE notes(note_id TEXT NOT NULL PRIMARY KEY, worker_id TEXT NOT NULL, seq INTEGER, round INTEGER, text TEXT NOT NULL, needs_reply INTEGER NOT NULL CHECK(needs_reply IN (0,1)), reply_to TEXT /* JSON array of the numbers it answers */, created_at TEXT);
+```
+
+## records.instructions
+
+```sql
+CREATE TABLE instructions(instruction_id TEXT NOT NULL PRIMARY KEY, worker_id TEXT NOT NULL, text TEXT NOT NULL, goal TEXT /* a new standing goal, only when the goal changes */, agent_type TEXT /* another agent for the next round */, seq INTEGER, outcome TEXT CHECK(outcome IN ('started','queued')), round INTEGER, job_id TEXT, created_at TEXT);
 ```
 
 ## records.worker_reports

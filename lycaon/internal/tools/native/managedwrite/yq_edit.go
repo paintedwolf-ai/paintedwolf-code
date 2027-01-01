@@ -107,8 +107,8 @@ var errEncodedStructure = errors.New("only a text with a secret can be encoded")
 func (e *DocumentEdit) edit(ctx context.Context, doc *nativejq.Document, content string, resolution *secretcap.Resolution, limits ProgramLimits) (string, error) {
 	run := &editRun{edit: e, resolution: resolution, limits: limits}
 	program, err := nativejq.CompileProgram(e.program, nativejq.ProgramOptions{Variables: e.Variables, Functions: []gojq.CompilerOption{
-		gojq.WithFunction(encodeFunction, 1, 1, run.encode),
-		gojq.WithFunction(sameFunction, 3, 3, run.compare),
+		gojq.WithFunction(EncodeFunction, 1, 1, run.encode),
+		gojq.WithFunction(SameFunction, 3, 3, run.compare),
 	}})
 	if err != nil {
 		return "", rejectQuery(e.Query, errors.New(run.unmarked(err.Error())))
@@ -119,7 +119,7 @@ func (e *DocumentEdit) edit(ctx context.Context, doc *nativejq.Document, content
 	}
 	outputs, err := run.results(ctx, program, inputs)
 	if errors.Is(run.err, errEncodedStructure) {
-		return "", expressionReject(problemStructure, e.Query, "")
+		return "", expressionReject("yq", problemStructure, e.Query, "")
 	}
 	if err != nil {
 		return "", run.unmarkedError(err)
@@ -145,7 +145,7 @@ func (e *DocumentEdit) edit(ctx context.Context, doc *nativejq.Document, content
 func (r *editRun) encode(v any, args []any) any {
 	format, _ := args[0].(string)
 	if !r.holds(v) {
-		out, err := encodeText(format, v)
+		out, err := EncodeText(format, v)
 		if err != nil {
 			return err
 		}
@@ -164,8 +164,8 @@ func (r *editRun) encode(v any, args []any) any {
 	return standIn
 }
 
-// encodeText is jq's own encoding.
-func encodeText(format string, v any) (string, error) {
+// EncodeText is jq's own encoding.
+func EncodeText(format string, v any) (string, error) {
 	query, err := gojq.Parse(format)
 	if err != nil {
 		return "", err
@@ -272,7 +272,7 @@ func (r *editRun) fill(text string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		encoded, err := encodeText(e.format, inner)
+		encoded, err := EncodeText(e.format, inner)
 		if err != nil {
 			return "", err
 		}

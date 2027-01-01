@@ -37,6 +37,7 @@ type Props = {
 };
 
 const ACK_MS = 280;
+const AWAITS_APPROVAL = "Waiting for your approval";
 
 export function WorkersTab(props: Props) {
   const rows = () => sessionWorkerRows(props.workers);
@@ -104,6 +105,13 @@ export function WorkersTab(props: Props) {
               const bw = () => boardWorkerForTask(props.board, live());
               const disposition = () => workerDispositionPresentation(live(), bw());
               const unread = () => workerUnreadPresentation(bw());
+              const heading = () => workerRowAgentHeading(live());
+              const title = () => workerRowTitleDisambiguated(live(), props.workers);
+              const awaitsApproval = () => pendingApprovals().has(live().id);
+              const stateDetail = () => awaitsApproval() ? undefined : rowStateDetail(live());
+              const missingFacts = () => workerMissingFactsLine(live(), bw());
+              const fullLine = () => [heading(), title(), awaitsApproval() && AWAITS_APPROVAL, workerDependencyLabel(live()), stateDetail(), missingFacts()]
+                .filter(Boolean).join(" · ");
               return (
                 <li
                   class={["den-workers-tab-row", {
@@ -116,27 +124,29 @@ export function WorkersTab(props: Props) {
                   <button
                     type="button"
                     class="den-workers-tab-select"
+                    data-tip={fullLine()}
+                    data-tip-when-clipped=".den-workers-tab-agent, .den-workers-tab-title, .den-workers-tab-approval"
                     aria-pressed={resolvedSelectedId() === live().id ? "true" : "false"}
                     onClick={() => selectWorker(live().id)}
                   >
                     <span class="den-workers-tab-agent">
-                      {workerRowAgentHeading(live())}
+                      {heading()}
                     </span>
                     <span class="den-workers-tab-title">
-                      {workerRowTitleDisambiguated(live(), props.workers)}
+                      {title()}
                     </span>
-                    <Show when={pendingApprovals().has(live().id)}>
+                    <Show when={awaitsApproval()}>
                       <span
                         class="den-workers-tab-approval"
                         data-testid="workers-tab-approval"
                       >
-                        Waiting for your approval
+                        {AWAITS_APPROVAL}
                       </span>
                     </Show>
                     <Show when={workerDependencyLabel(live())}>
                       {(label) => <span class="den-workers-tab-approval">{label()}</span>}
                     </Show>
-                    <Show when={!pendingApprovals().has(live().id) && rowStateDetail(live())}>
+                    <Show when={stateDetail()}>
                       {(detail) => (
                         <span
                           class="den-workers-tab-approval"
@@ -149,7 +159,7 @@ export function WorkersTab(props: Props) {
                     <Show when={live().kept_workspace}>
                       <span class="den-worker-fact-badge" data-testid="worker-kept-changes">Changes not saved</span>
                     </Show>
-                    <Show when={workerMissingFactsLine(live(), bw())}>
+                    <Show when={missingFacts()}>
                       {(line) => (
                         <span class="den-workers-tab-approval" data-testid="workers-tab-missing-facts">
                           {line()}

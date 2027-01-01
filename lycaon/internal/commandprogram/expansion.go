@@ -269,7 +269,7 @@ func (e *WordExpander) fastLiteralField(ctx context.Context, word commandsurface
 	if need > e.limits.argumentBytes || need > e.limits.argvBytes || e.limits.fields < 1 {
 		return nil, false, nil
 	}
-	if strings.ContainsAny(text, "\\\"'*?[{}]") || toolcontract.SecretReferenceTokenPattern.MatchString(text) {
+	if strings.ContainsAny(text, "\\\"'*?[{}]") {
 		return nil, false, nil
 	}
 	if err := ctx.Err(); err != nil {

@@ -56,6 +56,22 @@ func (r TerminationReason) IsStopped() bool {
 	}
 }
 
+// Verdict returns what an ended command proves, with the reason when it proves
+// nothing. Neither a stop nor a time limit is a failure of what was checked.
+func (r TerminationReason) Verdict(boundaryRefusal string, succeeded bool) (verdict, reason string) {
+	switch {
+	case boundaryRefusal != "":
+		return api.SourceVerdictUnverifiable, "boundary_refused"
+	case r == TerminationTimedOut:
+		return api.SourceVerdictUnverifiable, "host_deadline"
+	case r.IsStopped():
+		return api.SourceVerdictUnverifiable, "host_stopped"
+	case succeeded:
+		return api.SourceVerdictPassed, ""
+	}
+	return api.SourceVerdictFailed, ""
+}
+
 // DeliversToSession reports whether a terminal command should publish session-scoped completion state.
 func (r TerminationReason) DeliversToSession() bool {
 	switch r {

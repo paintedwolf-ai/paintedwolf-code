@@ -564,6 +564,17 @@ func TestExternalMergeSortDedupLargeSkewedMultiChunk(t *testing.T) {
 	}
 }
 
+// A receipt names a bounded number of signaled programs and counts the rest.
+func TestAReceiptCountsTheSignaledProgramsItDoesNotName(t *testing.T) {
+	for _, signaled := range []int{0, 1, receiptSignaledPrograms, receiptSignaledPrograms + 2} {
+		var out ProgramOutcome
+		receiptFacts{signaled: make([]tools.SignaledProgram, signaled)}.apply(&out)
+		if want := min(signaled, receiptSignaledPrograms); len(out.Signaled) != want || out.OmittedSignaled != signaled-want {
+			t.Errorf("of %d signaled programs %d are named and %d counted", signaled, len(out.Signaled), out.OmittedSignaled)
+		}
+	}
+}
+
 func TestExternalMergeSortDedupHonorsCanceledContext(t *testing.T) {
 	canceledCtx, cancel := context.WithCancel(t.Context())
 	cancel()

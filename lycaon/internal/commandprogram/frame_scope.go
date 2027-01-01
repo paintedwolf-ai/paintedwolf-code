@@ -54,6 +54,15 @@ func (s frameScope) ElementFolders(name string) []string {
 	return s.frame.state.vars.ElementFolders(name)
 }
 
+// StatedText marks the references in text written in the submitted command. A
+// sourced file's own text is text that the program reads.
+func (s frameScope) StatedText(text string) string {
+	if s.frame.parent.SourceUnitID != s.frame.e.ports.Invocation.SourceUnitID {
+		return text
+	}
+	return s.frame.e.ports.SecretMarks.Mark(text)
+}
+
 func (s frameScope) ProgramName() string  { return s.frame.unit }
 func (s frameScope) Nounset() bool        { return s.frame.state.options.nounset }
 func (s frameScope) Positional() []string { return s.frame.positional }
