@@ -71,7 +71,7 @@ func TestBatchFiveDirectionsReplaySiblingRejectionClosedMidBatchAndNewerRound(t 
 	}
 
 	// 2. An operation carried out again returns its receipt and starts nothing more.
-	replayed, err := f.again(t, "batch-call-1", f.enqueue("job-should-not-enqueue"))
+	replayed, err := f.again(t, "batch-call-1")
 	testutil.FailErr(t, "replay batch-call-1", err)
 	if replayed != receipts[0] || len(f.enqueued) != 5 {
 		t.Fatalf("replay receipt = %+v, want %+v; started %d", replayed, receipts[0], len(f.enqueued))

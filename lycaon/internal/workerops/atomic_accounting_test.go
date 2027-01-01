@@ -54,7 +54,7 @@ func TestInstructChecklistFollowsCommitAndNotRollback(t *testing.T) {
 	}
 	// Carrying out the committed operation again finishes the checklist release.
 	f.svc.Accounted = checklist.Release
-	_, err = f.again(t, "commit", f.enqueue("job-2"))
+	_, err = f.again(t, "commit")
 	testutil.FailErr(t, "replay commit", err)
 	if _, armed := checklist.Baseline(f.coord.SessionID); armed {
 		t.Error("replayed committed instruction left the prior result outstanding")
@@ -106,7 +106,7 @@ func TestInstructReplaySignalsAccountedProgress(t *testing.T) {
 				checklist.Release(session, jobIDs)
 			}
 			for attempt := range 2 {
-				replayed, err := f.again(t, "start", f.enqueue("job-2"))
+				replayed, err := f.again(t, "start")
 				testutil.FailErr(t, "replay instruction", err)
 				_, armed := checklist.Baseline(f.coord.SessionID)
 				if replayed != first || armed != (tc.claimed == "") {
@@ -146,7 +146,7 @@ func TestReplayingInstructionsKeepsTheRecordedWorkerAndProfile(t *testing.T) {
 		t.Fatalf("new profile = %+v", changed)
 	}
 	for id, want := range map[string]workerops.Receipt{"start": start, "append": queued} {
-		got, err := f.again(t, id, f.enqueue("unexpected"))
+		got, err := f.again(t, id)
 		testutil.FailErr(t, "replay after profile change", err)
 		if got != want {
 			t.Fatalf("%s replay=%+v, original=%+v", id, got, want)
