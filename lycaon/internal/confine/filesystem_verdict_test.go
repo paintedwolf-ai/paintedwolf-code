@@ -54,7 +54,7 @@ func verdictFixture(t *testing.T, outside string) (confine.Confinement, []bounda
 		Roots:             []string{project, linked, attached},
 		Workspaces:        confine.WorkspaceRoots{SessionScratch: scratch},
 		ReadDenyPaths:     []string{workerSource},
-		PersonalPlaces:    confine.PersonalPlaces{Closed: []string{personal}, Repositories: []string{common}},
+		PersonalPlaces:    confine.ReadPersonalPlaces(func() (closed, repositories []string) { return []string{personal}, []string{common} }),
 		GrantedPaths:      confine.GrantedPathSet{ReadFiles: []string{approved}},
 		PolicyWriteGrants: []confine.ProtectedPathGrant{confine.NewProtectedPathGrant(granted)},
 	}

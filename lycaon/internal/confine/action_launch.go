@@ -110,7 +110,6 @@ func (c *Confinement) frozen() *Confinement {
 	frozen.ControlPlanePermits = slices.Clone(c.ControlPlanePermits)
 	frozen.controlPlaneAccess = slices.Clone(c.controlPlaneAccess)
 	frozen.ReadDenyPaths = slices.Clone(c.ReadDenyPaths)
-	frozen.PersonalPlaces = c.PersonalPlaces.clone()
 	frozen.PathRules = slices.Clone(c.PathRules)
 	frozen.View.DeniedPaths = slices.Clone(c.View.DeniedPaths)
 	frozen.View.ReopenedPaths = slices.Clone(c.View.ReopenedPaths)
