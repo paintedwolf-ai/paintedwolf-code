@@ -111,7 +111,10 @@ func (s *Inventory) reconcileSnapshot(
 		out.recorded += recorded
 		return out, err
 	}
-	start, _ := window.startSnapshot(ctx, s.snapshots)
+	start, _, err := window.startSnapshot(ctx, s.snapshots)
+	if err != nil {
+		return out, err
+	}
 	window.mu.Lock()
 	window.admissionMode = string(snapshot.AdmissionMode)
 	window.attachedBoundaries = mergeBoundaries(start.Unobserved(), snapshot.Unobserved(), unread)
@@ -351,7 +354,10 @@ func (s *Inventory) admitUnclaimed(
 	}
 	for _, window := range windows {
 		window.noteRecorded(inputs)
-		start, held := window.startSnapshot(ctx, s.snapshots)
+		start, held, err := window.startSnapshot(ctx, s.snapshots)
+		if err != nil {
+			return recorded, err
+		}
 		if !held || !sourcesnapshot.Compare(start, snapshot).Hides() {
 			window.moveStart(snapshot.ID)
 		}
