@@ -14,7 +14,7 @@ import (
 
 // RetiredNames refuses profile grants and denies, rule selectors, and skill
 // any_of_tools that name a retired tool. A denial of a retired command
-// operation stays valid. Each refusal is a
+// operation, or of a tool that record operations stand for, stays valid. Each refusal is a
 // *toolcontract.RetiredToolError carrying the recorded successor.
 func RetiredNames(profiles []sandbox.ToolProfile, rules *oar.RuleSet, loaded []skills.Skill) error {
 	var found []error
@@ -31,7 +31,7 @@ func RetiredNames(profiles []sandbox.ToolProfile, rules *oar.RuleSet, loaded []s
 			check(fmt.Sprintf("profile %q grant", p.ID), name)
 		}
 		for _, name := range p.DenyTools {
-			if !toolcontract.RetiredOperation(name) {
+			if !toolcontract.RetiredOperation(name) && !standsForRecords(name) {
 				check(fmt.Sprintf("profile %q deny", p.ID), name)
 			}
 		}
@@ -50,4 +50,11 @@ func RetiredNames(profiles []sandbox.ToolProfile, rules *oar.RuleSet, loaded []s
 	}
 	sort.Slice(found, func(i, j int) bool { return found[i].Error() < found[j].Error() })
 	return errors.Join(found...)
+}
+
+// standsForRecords reports a released tool, or a pattern of them, that record
+// operations stand for.
+func standsForRecords(selector string) bool {
+	operations, err := sandbox.ReleasedOperations(selector)
+	return err == nil && len(operations) > 0
 }

@@ -285,6 +285,9 @@ type WriteOperation struct {
 	// joins released selectors directly to these validated operation IDs. The
 	// first is the tool whose call one row stands for.
 	ReleasedTools []string `yaml:"released_tools,omitempty"`
+	// ReleasedCalls describes how a call of a released tool is written as the
+	// operation, where its arguments are not the inserted columns.
+	ReleasedCalls map[string]ReleasedCall `yaml:"released_calls,omitempty"`
 }
 
 // Tool is the tool whose call a row of the operation stands for, or empty when
@@ -608,6 +611,9 @@ func (w *WriteSpec) validate() error {
 	for i := range w.Operations {
 		op := &w.Operations[i]
 		if err := validateWriteOperation(op, w.Columns); err != nil {
+			return err
+		}
+		if err := op.validateReleasedCalls(w); err != nil {
 			return err
 		}
 		if seenID[op.ID] {
