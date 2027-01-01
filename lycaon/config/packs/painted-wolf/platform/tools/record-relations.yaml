@@ -75,7 +75,7 @@
 #               what stands before the number of a row that where finds
 # Every entry states either fields or reader.
 
-owners: [findings, progress]
+owners: [findings, progress, watches]
 
 outcome_notices_unknown: "row outcomes could not be read; inspect your rows before relying on them"
 
