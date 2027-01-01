@@ -144,10 +144,14 @@ func (DockerfileExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalL
 	return false
 }
 
-func dockerfileSkipBlanks(lexer *gotreesitter.ExternalLexer) {
+// dockerfileSkipBlanks reports whether it skipped nothing but tabs.
+func dockerfileSkipBlanks(lexer *gotreesitter.ExternalLexer) bool {
+	onlyTabs := true
 	for ch := lexer.Lookahead(); ch != '\n' && unicode.IsSpace(ch); ch = lexer.Lookahead() {
+		onlyTabs = onlyTabs && ch == '\t'
 		lexer.Advance(true)
 	}
+	return onlyTabs
 }
 
 // dockerfileScanMarker scans a <<[-]DELIM marker, with DELIM quoted or not.
@@ -167,6 +171,10 @@ func dockerfileScanMarker(s *dockerfileScannerState, lexer *gotreesitter.Externa
 	if ch := lexer.Lookahead(); ch == '"' || ch == '\'' {
 		quote = ch
 		lexer.Advance(false)
+	}
+
+	if ch := lexer.Lookahead(); quote == 0 && (ch == 0 || unicode.IsSpace(ch)) {
+		return false
 	}
 
 	var delimiter []rune
@@ -199,6 +207,9 @@ func dockerfileScanMarker(s *dockerfileScannerState, lexer *gotreesitter.Externa
 
 // dockerfileScanContent scans one line of the first open heredoc: its
 // delimiter where that may stand, or else a line of content.
+//
+// As in Docker, the delimiter must be the whole line, after tabs alone when
+// stripping. The C scanner takes any line that starts with it.
 func dockerfileScanContent(s *dockerfileScannerState, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	if len(s.heredocs) == 0 {
 		s.inHeredoc = false
@@ -206,20 +217,21 @@ func dockerfileScanContent(s *dockerfileScannerState, lexer *gotreesitter.Extern
 	}
 	s.inHeredoc = true
 	heredoc := s.heredocs[0]
-	if heredoc.stripping {
-		dockerfileSkipBlanks(lexer)
-	}
+	matched := !heredoc.stripping || dockerfileSkipBlanks(lexer)
 
 	if dockerfileValid(validSymbols, dockerfileTokEnd) {
-		matched := true
 		for _, want := range heredoc.delimiter {
-			if lexer.Lookahead() != want {
-				matched = false
+			if matched = matched && lexer.Lookahead() == want; !matched {
 				break
 			}
 			lexer.Advance(false)
 		}
-		if matched {
+		lexer.MarkEnd()
+		if matched && lexer.Lookahead() == '\r' {
+			lexer.Advance(false)
+			matched = lexer.Lookahead() == '\n'
+		}
+		if ch := lexer.Lookahead(); matched && (ch == '\n' || ch == 0) {
 			s.heredocs = append(s.heredocs[:0], s.heredocs[1:]...)
 			s.inHeredoc = len(s.heredocs) > 0
 			lexer.SetResultSymbol(dockerfileSymEnd)
@@ -231,6 +243,7 @@ func dockerfileScanContent(s *dockerfileScannerState, lexer *gotreesitter.Extern
 		return false
 	}
 	lexer.AdvanceUntilNewline(false)
+	lexer.MarkEnd()
 	if lexer.Lookahead() == 0 {
 		s.inHeredoc = false
 	}
