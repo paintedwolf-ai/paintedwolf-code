@@ -237,6 +237,26 @@ func SnapshotFacts(state string) guidance.ToolResultFacts {
 	}, nil)
 }
 
+// LeftOutFacts are the results of calls that leave out files which take an
+// answer of their own: what holds the files, whether a history lacks commits
+// for them, and whether a copy is incomplete.
+func LeftOutFacts() []guidance.ToolResultFacts {
+	var out []guidance.ToolResultFacts
+	for _, locations := range [][]string{{}, {"A credential file"}} {
+		for _, rules := range [][]string{{}, {"secrets/**"}} {
+			for _, commits := range []int{0, 3} {
+				for _, copies := range []bool{false, true} {
+					out = append(out, guidance.ToolResultFacts{}.WithFeedback(policycode.FilesLeftOut, map[string]any{
+						"left_out_count": 2, "left_out_locations": locations, "left_out_rules": rules,
+						"left_out_commits": commits, "copy_lacks_files": copies,
+					}, nil))
+				}
+			}
+		}
+	}
+	return out
+}
+
 // credentialValues are assigned literals whose secretmint measurements
 // differ in length, word count, character runs and listing.
 var credentialValues = []string{
