@@ -123,7 +123,7 @@ var openWorkOfStep = map[string]openWork{
 	"answered-turns": {
 		leave: answeredTurn, refuse: "INSERT ON turn_attempt_closeouts",
 		when:    "(SELECT turn.session_id FROM turn_attempts attempt JOIN turns turn ON turn.id = attempt.turn_id WHERE attempt.id = NEW.turn_attempt_id) = ?chat",
-		item:    `SELECT a.id FROM turn_attempts a JOIN turns t ON t.id = a.turn_id WHERE t.session_id = ?1`,
+		item:    `SELECT id FROM turns WHERE session_id = ?1`,
 		settled: `SELECT count(*) FROM turn_attempt_closeouts c JOIN turn_attempts a ON a.id = c.turn_attempt_id JOIN turns t ON t.id = a.turn_id WHERE t.session_id = ?1`,
 	},
 	"record-commits": {
