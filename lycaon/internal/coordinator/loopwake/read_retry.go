@@ -39,6 +39,7 @@ func (l *Nudges) deferForPromoteWait(ctx context.Context, sessionID string, d pe
 	l.scheduleReadRetryWithBudget(ctx, sessionID, &d, nil, nil, false)
 }
 
+// stopRetryTimers ends every pending retry at host shutdown.
 func (l *Nudges) stopRetryTimers() {
 	if l == nil {
 		return
@@ -51,15 +52,23 @@ func (l *Nudges) stopRetryTimers() {
 		}
 		st := &q.retry
 		st.mu.Lock()
-		st.stopped = true
+		if !st.stopped {
+			st.stopped = true
+			st.cancelReason = api.WakeReasonSessionClosed
+		}
+		cancelReason := st.cancelReason
 		st.armed = false
 		st.recheck = false
 		if st.timer != nil {
 			st.timer.Stop()
 			st.timer = nil
 		}
+		dropped := st.pending
 		st.pending = nil
 		st.mu.Unlock()
+		for _, item := range dropped {
+			item.ticket.Record(api.WakeStateDropped, cancelReason, "", "")
+		}
 		return true
 	})
 }
@@ -84,7 +93,7 @@ func (l *Nudges) scheduleReadRetry(ctx context.Context, sessionID string, wake *
 
 func (l *Nudges) scheduleReadRetryWithBudget(ctx context.Context, sessionID string, wake *pendingLoopWake, causeErr error, onExhausted func(context.Context, string, error), consumeAttempt bool) readRetryResult {
 	sessionID = strings.TrimSpace(sessionID)
-	if l == nil || sessionID == "" || l.retriesStopped.Load() {
+	if l == nil || sessionID == "" {
 		return readRetryDiscarded
 	}
 	var d pendingLoopWake
@@ -107,6 +116,11 @@ func (l *Nudges) scheduleReadRetryWithBudget(ctx context.Context, sessionID stri
 	st.mu.Lock()
 	if causeErr != nil {
 		st.lastErr = causeErr
+	}
+	// Checked under the lock so a queue created during shutdown cannot arm a timer.
+	if !st.stopped && l.retriesStopped.Load() {
+		st.stopped = true
+		st.cancelReason = api.WakeReasonSessionClosed
 	}
 	if st.stopped {
 		cancelReason := st.cancelReason
@@ -199,6 +213,7 @@ func (l *Nudges) deliverReadRetries(retryCtx context.Context, sessionID string, 
 	st.armed = false
 	st.timer = nil
 	stopped := st.stopped
+	cancelReason := st.cancelReason
 	batch := st.pending
 	st.pending = nil
 	if !stopped {
@@ -206,7 +221,6 @@ func (l *Nudges) deliverReadRetries(retryCtx context.Context, sessionID string, 
 	}
 	st.mu.Unlock()
 	if stopped {
-		cancelReason := st.cancelReason
 		for _, item := range batch {
 			item.ticket.Record(api.WakeStateDropped, cancelReason, "", "")
 		}
