@@ -2,6 +2,7 @@ package workers
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -92,6 +93,32 @@ phases:
 	// The worker's own change was reviewed where the worker made it.
 	if want := []string{manifest}; !slices.Equal(reviewed, want) {
 		t.Fatalf("reviewed files = %q, want %q", reviewed, want)
+	}
+}
+
+// A worker's own writes go to its private copy of the project, where the
+// project's rule holds too.
+func TestAProjectRuleHoldsForAWorkersWrites(t *testing.T) {
+	for _, ruled := range []bool{false, true} {
+		t.Run(fmt.Sprintf("rule=%t", ruled), func(t *testing.T) {
+			f := newWorkerFlow(t, "worker-writes", func(dir string) {
+				if !ruled {
+					return
+				}
+				rules := filepath.Join(dir, settingsoverlay.DirName(), "rules")
+				testutil.FailErr(t, "create rules folder", os.MkdirAll(rules, 0o755))
+				testutil.FailErr(t, "write rule", os.WriteFile(filepath.Join(rules, "rules.yaml"), []byte("rules:\n  - when: tool_is_write\n    code: PROJECT_DENY_WRITE\n    message: blocked\n"), 0o644))
+			})
+			f.seed("app.go", "package app\n")
+			write := writes("app.go", "package app\n\nvar Ready = true\n")
+			f.scripts.Push("implementer", write, delivers("complete", "Edited app.go."))
+			f.start("app", "implementer", "Edit app.go.", "app.go")
+			f.drain()
+			codes := toolResultByCallID(t, f, f.worker("app").Worker.ChildSessionID, write.ID).Codes
+			if refused := slices.Contains(codes, policycode.ApprovalRuleDenied.String()); refused != ruled {
+				t.Fatalf("the worker's write ended with %v", codes)
+			}
+		})
 	}
 }
 
