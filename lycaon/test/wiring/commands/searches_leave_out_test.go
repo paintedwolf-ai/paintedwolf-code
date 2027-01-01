@@ -165,13 +165,15 @@ func searchesLeaveCoveredFilesOut(t *testing.T, reads []pathTemplate, must []pat
 			}
 			for _, read := range searches {
 				t.Run(read.covers, func(t *testing.T) {
-					result, cards := call(read)
+					raw, cards := call(read)
+					var outcome wire.ToolResult
+					testutil.FailErr(t, "decode the search result", json.Unmarshal([]byte(raw), &outcome))
+					// The feedback after the output names what was left out.
+					result, feedback, _ := strings.Cut(outcome.Content, "\n>>> Tool feedback")
 					if strings.Contains(result, canaryToken) || !strings.Contains(result, besideToken) || cards != 0 {
 						t.Errorf("shows the covered file = %v, the file beside it = %v, approvals = %d:\n%s",
 							strings.Contains(result, canaryToken), strings.Contains(result, besideToken), cards, result)
 					}
-					var outcome wire.ToolResult
-					testutil.FailErr(t, "decode the search result", json.Unmarshal([]byte(result), &outcome))
 					for _, fact := range outcome.Feedback {
 						if fact.Code != policycode.FilesLeftOut.String() {
 							continue
@@ -183,7 +185,9 @@ func searchesLeaveCoveredFilesOut(t *testing.T, reads []pathTemplate, must []pat
 						}
 						return
 					}
-					t.Errorf("missing omission facts: %s", result)
+					if !strings.Contains(feedback, policycode.PathRuleLeftOut.String()) || !strings.Contains(feedback, canaryToken) {
+						t.Errorf("does not say what it left out: %s", raw)
+					}
 				})
 			}
 			if shown["git log -p"] {
@@ -283,6 +287,58 @@ func TestPortablePythonAsksAtTheCoveredFileItOpens(t *testing.T) {
 				}
 				if !answer.code.IsZero() && !strings.Contains(result, answer.code.String()) {
 					t.Errorf("does not say %s:\n%s", answer.code, result)
+				}
+			})
+		}
+	}
+	for _, tc := range []struct {
+		name, code, pattern string
+		links               map[string]string
+		// changes is set for a program that also changes the file, which asks
+		// again when its change is known.
+		changes bool
+	}{
+		{name: "append and read back", code: "f = open('box/private/key.txt', 'a'); f.write('more\\n'); f.close(); print(open('box/private/key.txt').read())", pattern: "box/private", changes: true},
+		{name: "rename and read", code: "import os; os.rename('box/private/key.txt', 'moved.txt'); print(open('moved.txt').read())", pattern: "box/private", changes: true},
+		{name: "link to a ruled file", code: "print(open('alias.txt').read())", pattern: "box/private", links: map[string]string{"alias.txt": "box/private/key.txt"}},
+		{name: "ruled link", code: "print(open('alias.txt').read())", pattern: "alias.txt", links: map[string]string{"alias.txt": "box/private/key.txt"}},
+	} {
+		for _, answer := range []struct {
+			name, effect string
+			approve      bool
+			code         policycode.Code
+		}{
+			{name: "approved", effect: "ask", approve: true},
+			{name: "declined", effect: "ask", code: policycode.ApprovalDenied},
+			{name: "denied", effect: "deny", code: policycode.ApprovalRuleDenied},
+		} {
+			t.Run(tc.name+"/"+answer.name, func(t *testing.T) {
+				c := host.inChat(t, ruledAttempt{calls: toolcontract.ToolPython, args: map[string]any{"code": tc.code}}, pathRule(tc.pattern, answer.effect))
+				c.add(t, boxFiles)
+				c.link(t, tc.links)
+				cards := 0
+				testutil.FailErr(t, "run", <-c.cards(t, func(card wire.CheckpointEvent) bool {
+					cards++
+					c.answer(t, card, answer.approve)
+					return true
+				}))
+				got := c.result(t)
+				if answer.approve {
+					t.Logf("%d cards", cards)
+					if cards < 1 || cards > 2 || cards > 1 && !tc.changes || !strings.Contains(got, closedText) {
+						t.Errorf("%d cards: %s", cards, got)
+					}
+					return
+				}
+				asked := 1
+				if answer.effect == "deny" {
+					asked = 0
+				}
+				if cards != asked || strings.Contains(got, closedText) || !strings.Contains(got, answer.code.String()) {
+					t.Errorf("%d cards, want %d and %s: %s", cards, asked, answer.code, got)
+				}
+				if kept, err := os.ReadFile(filepath.Join(c.dir, "box", "private", "key.txt")); err != nil || string(kept) != boxFiles["box/private/key.txt"] {
+					t.Errorf("the file holds %q, %v", kept, err)
 				}
 			})
 		}

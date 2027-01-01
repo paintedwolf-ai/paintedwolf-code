@@ -529,6 +529,25 @@ func TestADetectedCommandIsAskedOnce(t *testing.T) {
 	}
 }
 
+// The sandbox proves that a built-in deletion stays in the project, so it asks
+// nothing.
+func TestADeletionInTheProjectIsQuietInTheSandbox(t *testing.T) {
+	testutil.RequireConfinement(t, confine.Available())
+	p := newProgramHost(t)
+	admissiontest.Require(t)
+	for name, command := range map[string]string{"find": "find one -name '*.txt' -delete", "remove": "rm -rf one"} {
+		t.Run(name, func(t *testing.T) {
+			s := p.program(t, command, "")
+			s.add(t, map[string]string{"one/a.txt": plainText, "one/b.txt": plainText})
+			c, before, cards := ruledCall{s, func() error { return s.prompt(t.Context()) }}, s.entries(t), 0
+			testutil.FailErr(t, "run", <-c.cards(t, func(card wire.CheckpointEvent) bool { cards++; c.decline(t, card); return true }))
+			if now := s.entries(t); cards != 0 || slices.Equal(now, before) {
+				t.Errorf("%d cards, and the project has %v: %s", cards, now, c.result(t))
+			}
+		})
+	}
+}
+
 // An answered detection holds for the command its card showed. The next command
 // of the script that matches the same detection is asked about as well, unless
 // that card showed it too.
