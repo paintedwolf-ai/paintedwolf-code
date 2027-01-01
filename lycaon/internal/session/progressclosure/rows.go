@@ -17,7 +17,7 @@ import (
 )
 
 // AcknowledgementRows applies the result_acknowledgements relation. A row
-// accounts for a worker's result as update_progress does.
+// accounts for a worker's result by its handle.
 type AcknowledgementRows struct{ Closure *Service }
 
 // AcknowledgementPreparer states with each row whether the worker behind the
@@ -40,7 +40,7 @@ func (p AcknowledgementPreparer) Prepare(ctx context.Context, c recordcommits.Co
 	if err != nil {
 		return nil, err
 	}
-	actor := workerrecords.Actor{SessionID: c.SessionID, Role: workerrecords.RoleCoordinator, PrincipalID: c.Principal}
+	actor := coordinatorOf(c)
 	out := make([]json.RawMessage, len(requests))
 	for i, result := range results {
 		worker, err := p.Closure.stoppedWorker(ctx, actor, result)
@@ -66,7 +66,7 @@ func (p AcknowledgementPreparer) results(ctx context.Context, c recordcommits.Co
 	defer func() { _ = tx.Rollback() }()
 	out := make([]string, len(requests))
 	for i, r := range requests {
-		result, err := acknowledged(ctx, tx, c, r)
+		result, err := p.Closure.acknowledged(ctx, tx, c, r)
 		var unknown *recordrelations.RequestInvalidError
 		if err != nil && !errors.As(err, &unknown) {
 			return nil, err
@@ -76,15 +76,15 @@ func (p AcknowledgementPreparer) results(ctx context.Context, c recordcommits.Co
 	return out, nil
 }
 
-// Act states the update_progress call that accounts for the task's result.
+// Act states the acknowledgement that accounts for the task's result.
 func (a *AcknowledgementRows) Act(r recordrelations.WriteRequest) (recordcommits.Act, error) {
-	return recordcommits.Act{Args: map[string]any{"acknowledge_results": []any{r.Values["task_id"]}}}, nil
+	return recordcommits.Act{Args: map[string]any{"acknowledge_results": []any{r.Values["result_ref"]}}}, nil
 }
 
-// Validate refuses a task without a worker's result.
+// Validate refuses a handle without a worker's result.
 func (a *AcknowledgementRows) Validate(ctx context.Context, tx *sql.Tx, c recordcommits.Commit, _ recordcommits.Owed, requests []recordrelations.WriteRequest) error {
 	for _, r := range requests {
-		if _, err := acknowledged(ctx, tx, c, r); err != nil {
+		if _, err := a.Closure.acknowledged(ctx, tx, c, r); err != nil {
 			return err
 		}
 	}
@@ -95,11 +95,11 @@ func (a *AcknowledgementRows) Validate(ctx context.Context, tx *sql.Tx, c record
 func (a *AcknowledgementRows) Apply(ctx context.Context, tx *sql.Tx, c recordcommits.Commit, requests []recordrelations.WriteRequest) ([]recordcommits.RowResult, error) {
 	out := make([]recordcommits.RowResult, len(requests))
 	for i, r := range requests {
-		result, err := acknowledged(ctx, tx, c, r)
+		result, err := a.Closure.acknowledged(ctx, tx, c, r)
 		if err != nil {
 			return nil, err
 		}
-		out[i] = recordcommits.RowResult{RowID: result.JobID, JobID: result.JobID, Facts: r.Prepared}
+		out[i] = recordcommits.RowResult{RowID: result.ResultID, JobID: result.JobID, Facts: r.Prepared}
 		if !result.Accounted {
 			if err := a.Closure.accounts.AccountJobsTx(ctx, tx, []string{result.JobID}); err != nil {
 				return nil, err
@@ -119,17 +119,27 @@ func (a *AcknowledgementRows) Committed(_ context.Context, c recordcommits.Commi
 	a.Closure.Release(c.SessionID, jobs)
 }
 
+func coordinatorOf(c recordcommits.Commit) workerrecords.Actor {
+	return workerrecords.Actor{SessionID: c.SessionID, Role: workerrecords.RoleCoordinator, PrincipalID: c.Principal}
+}
+
 // acknowledged returns the worker result that a row stands for.
-func acknowledged(ctx context.Context, tx *sql.Tx, c recordcommits.Commit, r recordrelations.WriteRequest) (workerrecords.WorkerResultRow, error) {
-	id, _ := r.Values["task_id"].(string)
+func (s *Service) acknowledged(ctx context.Context, tx *sql.Tx, c recordcommits.Commit, r recordrelations.WriteRequest) (workerrecords.WorkerResultRow, error) {
+	id, _ := r.Values["result_ref"].(string)
 	if r.Op != recordrelations.RequestInsert || id == "" {
 		return workerrecords.WorkerResultRow{}, fmt.Errorf("result_acknowledgements rows do not take %s of %q", r.Op, id)
 	}
-	results, err := workerrecords.ReadWorkerResultsTx(ctx, tx, c.SessionID, false, id)
-	if err != nil {
+	ref, err := s.accounts.ResolveResultForAckTx(ctx, tx, coordinatorOf(c), id)
+	if err != nil && !errors.Is(err, workerrecords.ErrResultNotFound) {
 		return workerrecords.WorkerResultRow{}, err
 	}
-	at := slices.IndexFunc(results, func(w workerrecords.WorkerResultRow) bool { return w.ResultID != "" })
+	var results []workerrecords.WorkerResultRow
+	if err == nil {
+		if results, err = workerrecords.ReadWorkerResultsTx(ctx, tx, c.SessionID, false, ref.JobID); err != nil {
+			return workerrecords.WorkerResultRow{}, err
+		}
+	}
+	at := slices.IndexFunc(results, func(w workerrecords.WorkerResultRow) bool { return w.ResultID == id })
 	if at < 0 {
 		return workerrecords.WorkerResultRow{}, &recordrelations.RequestInvalidError{Table: string(r.Relation), Reason: string(recordrelations.ReasonResultUnknown), RowID: id}
 	}

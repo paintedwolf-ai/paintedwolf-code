@@ -20,7 +20,7 @@ x-paintedwolf-scenarios:
       offenders_sample: command
       text_action_fenced: true
       text_action_callable_tools: [command]
-      offered_tools: [command, request_tools, update_progress]
+      offered_tools: [command, request_tools]
   - id: envelope-callable
     vars:
       offenders_sample: read
@@ -28,9 +28,9 @@ x-paintedwolf-scenarios:
       offered_tools: [read]
   - id: fenced-loadable
     vars:
-      offenders_sample: task
+      offenders_sample: wait
       text_action_fenced: true
-      text_action_loadable_tools: [task]
+      text_action_loadable_tools: [wait]
       can_request_tools: true
       offered_tools: [command, request_tools]
   - id: fenced-retired-to-command
@@ -39,9 +39,9 @@ x-paintedwolf-scenarios:
       text_action_fenced: true
       text_action_command_forms: [tee, patch]
       can_command: true
-      offered_tools: [command, update_progress]
+      offered_tools: [command]
   - id: fenced-unavailable
     vars:
       offenders_sample: write
       text_action_fenced: true
-      offered_tools: [command, update_progress]
+      offered_tools: [command]

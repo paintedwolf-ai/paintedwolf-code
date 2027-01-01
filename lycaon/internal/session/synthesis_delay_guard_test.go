@@ -49,7 +49,7 @@ func newSynthesisDelayManager(t *testing.T) (*Host, *api.Session, *sessionstore.
 	testdbseed.InsertWorkflowRun(t, store.DB(), "run-"+sess.ID, sess.ID, testdbseed.DefaultProjectID)
 	rejectFmt := guidance.NewStaticRejectFormatter(hints)
 	mgr := NewHost(store, Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil)
-	mgr.SetProgressStore(progress.NewSQLStore(store.DB(), store))
+	mgr.SetProgressStore(progresstest.Over(store.DB(), progress.NewSQLStore(store.DB(), store)))
 	mgr.SetRejectFormatter(rejectFmt)
 	schemaDir := filepath.Join("..", "..", "..", "schemas")
 	loader, err := oar.NewLoader(schemaDir)
@@ -94,7 +94,7 @@ func rejectCloseout(t *testing.T, mgr *Host, sess *api.Session, surfaceID string
 
 func TestCloseoutSkipsOpenProgressWhenInvokeGated(t *testing.T) {
 	mgr, sess, _ := newSynthesisDelayManager(t)
-	progresstest.SeedRows(t, mgr.RewindRuntime.Progress, sess.ID, progress.RowSpec{Label: "review"})
+	progresstest.SeedRows(t, mgr.RewindRuntime.Progress, sess.ID, progresstest.Item{Label: "review"})
 
 	if _, block := finishOpenProgress(context.Background(), mgr, sess, "implement_investigate", false); block {
 		t.Fatal("expected no open-progress hold when invokeAllowed=false")
@@ -104,8 +104,8 @@ func TestCloseoutSkipsOpenProgressWhenInvokeGated(t *testing.T) {
 func TestCloseoutBlocksOnOpenSteps(t *testing.T) {
 	mgr, sess, _ := newSynthesisDelayManager(t)
 	progresstest.SeedRows(t, mgr.RewindRuntime.Progress, sess.ID,
-		progress.RowSpec{Label: "survey", State: "done"},
-		progress.RowSpec{Label: "review"},
+		progresstest.Item{Label: "survey", State: "done"},
+		progresstest.Item{Label: "review"},
 	)
 
 	reject, block := rejectCloseout(t, mgr, sess, "implement_investigate")
@@ -120,13 +120,13 @@ func TestCloseoutBlocksOnOpenSteps(t *testing.T) {
 func TestCloseoutAllowsWhenTerminal(t *testing.T) {
 	mgr, sess, _ := newSynthesisDelayManager(t)
 	seeded := progresstest.SeedRows(t, mgr.RewindRuntime.Progress, sess.ID,
-		progress.RowSpec{Label: "survey"},
-		progress.RowSpec{Label: "review"},
-		progress.RowSpec{Label: "synthesize report", State: "optional"},
+		progresstest.Item{Label: "survey"},
+		progresstest.Item{Label: "review"},
+		progresstest.Item{Label: "synthesize report", State: "optional"},
 	)
 	progresstest.UpdateRows(t, mgr.RewindRuntime.Progress, sess.ID,
-		progress.UpdateRowSpec{ID: seeded.Rows[0].ID, State: progresstest.State("done")},
-		progress.UpdateRowSpec{ID: seeded.Rows[1].ID, State: progresstest.State("na")},
+		progresstest.Change{ID: seeded.Rows[0].ID, State: progresstest.State("done")},
+		progresstest.Change{ID: seeded.Rows[1].ID, State: progresstest.State("na")},
 	)
 
 	if _, block := rejectCloseout(t, mgr, sess, "implement_investigate"); block {
@@ -136,7 +136,7 @@ func TestCloseoutAllowsWhenTerminal(t *testing.T) {
 
 func TestCloseoutSkipsReadOnlySynthesisAndNonProseSurfaces(t *testing.T) {
 	mgr, sess, _ := newSynthesisDelayManager(t)
-	progresstest.SeedRows(t, mgr.RewindRuntime.Progress, sess.ID, progress.RowSpec{Label: "review"})
+	progresstest.SeedRows(t, mgr.RewindRuntime.Progress, sess.ID, progresstest.Item{Label: "review"})
 
 	if _, block := rejectCloseout(t, mgr, sess, "implement_synthesis"); block {
 		t.Fatal("the read-only synthesis surface must never carry the open-plan push")
@@ -148,7 +148,7 @@ func TestCloseoutSkipsReadOnlySynthesisAndNonProseSurfaces(t *testing.T) {
 
 func TestCloseoutBoundedPerPrompt(t *testing.T) {
 	mgr, sess, _ := newSynthesisDelayManager(t)
-	progresstest.SeedRows(t, mgr.RewindRuntime.Progress, sess.ID, progress.RowSpec{Label: "review"})
+	progresstest.SeedRows(t, mgr.RewindRuntime.Progress, sess.ID, progresstest.Item{Label: "review"})
 	ctx := context.Background()
 
 	for i := 0; i < 2; i++ {

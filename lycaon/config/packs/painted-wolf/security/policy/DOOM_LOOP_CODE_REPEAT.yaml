@@ -32,7 +32,7 @@ x-paintedwolf-scenarios:
   - id: carries_repeated_code_exit
     vars:
       code: PROGRESS_RECONCILIATION_REQUIRED
-      code_instead: '`update_progress` with settled result handles in `acknowledge_results`, then retry `task`'
+      code_instead: 'a row in `result_acknowledgements` for each settled result, then start the worker again'
       count: 3
       profile: coordinator
-      tool: task
+      tool: command

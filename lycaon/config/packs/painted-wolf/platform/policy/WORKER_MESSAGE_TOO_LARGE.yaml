@@ -2,10 +2,7 @@ spec_version: "1.0"
 id: WORKER_MESSAGE_TOO_LARGE
 kind: schema
 on: tool.rejected
-selector:
-  tools:
-    - instruct_worker
-    - message_coordinator
+selector: {}
 requires_facts: [paintedwolf.bytes, paintedwolf.can_write, paintedwolf.cap, paintedwolf.rejection_code, paintedwolf.rejection_field]
 when: paintedwolf.rejection_code == "WORKER_MESSAGE_TOO_LARGE"
 effect: block
@@ -25,7 +22,7 @@ x-paintedwolf-scenarios:
       cap: 8192
       rejection_field: instructions
       session_role: coordinator
-      tool: instruct_worker
+      tool: command
   - id: instruct_worker_readonly
     vars:
       bytes: 9000
@@ -33,7 +30,7 @@ x-paintedwolf-scenarios:
       cap: 8192
       rejection_field: instructions
       session_role: coordinator
-      tool: instruct_worker
+      tool: command
   - id: message_coordinator_writable
     vars:
       bytes: 9000
@@ -41,7 +38,7 @@ x-paintedwolf-scenarios:
       cap: 8192
       rejection_field: text
       profile: implement
-      tool: message_coordinator
+      tool: command
   - id: message_coordinator_readonly
     vars:
       bytes: 9000
@@ -49,4 +46,4 @@ x-paintedwolf-scenarios:
       cap: 8192
       rejection_field: text
       profile: explore_readonly
-      tool: message_coordinator
+      tool: command

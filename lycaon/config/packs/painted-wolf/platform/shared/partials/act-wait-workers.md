@@ -1,0 +1,1 @@
+{% if wait_all %}`wait {{ coordination_records }} "SELECT id, subject FROM requirements WHERE kind = 'workers_idle' AND state = 'met'"`{% else %}`wait {{ coordination_records }} "SELECT id, outcome FROM tasks WHERE kind = 'worker' AND state = 'done' AND NOT carries_on AND NOT accounted"`{% endif %}

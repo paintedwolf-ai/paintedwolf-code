@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/tools"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -20,11 +19,7 @@ func TestProgressCompletionAppendsTranscriptMessage(t *testing.T) {
 	AttachDefaultAmbient(t, h, ctx, sess.ID)
 
 	runUpdate := func(content string) {
-		if _, err := h.ToolRegistry.Run(ctx, "update_progress", h.ProgressUpdateArgs(t, ctx, sess.ID, content), tools.ToolContext{
-			Identity: tools.InvocationIdentity{SessionID: sess.ID},
-		}); err != nil {
-			testutil.FailErr(t, "update_progress", err)
-		}
+		h.WritePlan(t, ctx, sess.ID, content)
 	}
 
 	completions := func() []wire.Message {

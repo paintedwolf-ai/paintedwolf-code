@@ -18,7 +18,6 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -118,7 +117,7 @@ func (l *turnNudges) applySpendCeiling(
 // windDownWithholds names the tools the spend wind-down round withholds:
 // every tool that starts or resumes a worker.
 func windDownWithholds(tool string) bool {
-	return guidance.StartsWorkerRound(tool) || toolcontract.IsClass(tool, toolcontract.ClassResumesWorker)
+	return guidance.StartsWorkerRound(tool)
 }
 
 func filterSpendSoftStopToolCalls(calls []api.ToolCall) []api.ToolCall {

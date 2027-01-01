@@ -344,9 +344,9 @@ func TestProjectWorkerCardAfterDecisionResume(t *testing.T) {
 		ID:         "decision-row",
 		Role:       api.MessageRoleTool,
 		Content:    decisionJSON,
-		ToolResult: &api.ToolResult{Tool: "answer_decision", Content: decisionJSON},
+		ToolResult: &api.ToolResult{Tool: "command", Content: decisionJSON},
 	}); err != nil {
-		testutil.FailErr(t, "AppendMessages answer_decision", err)
+		testutil.FailErr(t, "AppendMessages command", err)
 	}
 
 	testdbseed.InsertWorkerJob(t, store.DB(), jobID, "child-1")
@@ -358,7 +358,7 @@ func TestProjectWorkerCardAfterDecisionResume(t *testing.T) {
 	msgs, err := store.Transcript.GetMessages(ctx, parent.ID)
 	testutil.FailErr(t, "GetMessages", err)
 	if len(msgs) != 3 {
-		t.Fatalf("msgs = %d want task, answer_decision, and host summary", len(msgs))
+		t.Fatalf("msgs = %d want task, command, and host summary", len(msgs))
 	}
 	var taskRow, decision, summaryRow *api.Message
 	for i := range msgs {
@@ -372,13 +372,13 @@ func TestProjectWorkerCardAfterDecisionResume(t *testing.T) {
 		}
 	}
 	if decision == nil {
-		t.Fatal("answer_decision row missing")
+		t.Fatal("command row missing")
 	}
 	if decision.Content != decisionJSON {
-		t.Fatalf("answer_decision content mutated: %q", decision.Content)
+		t.Fatalf("command content mutated: %q", decision.Content)
 	}
 	if decision.WorkerSummary != nil {
-		t.Fatalf("answer_decision row must not carry worker_summary: %#v", decision.WorkerSummary)
+		t.Fatalf("command row must not carry worker_summary: %#v", decision.WorkerSummary)
 	}
 	if taskRow == nil || taskRow.Content != enqueueJSON || taskRow.WorkerSummary != nil {
 		t.Fatalf("task dispatch row mutated: %+v", taskRow)
@@ -401,7 +401,7 @@ func TestProjectWorkerCardAfterDecisionResume(t *testing.T) {
 		}
 	}
 	if projectedDecision == nil || projectedDecision.WorkerSummary != nil {
-		t.Fatalf("projected answer_decision row must not carry worker_summary: %+v", projectedDecision)
+		t.Fatalf("projected command row must not carry worker_summary: %+v", projectedDecision)
 	}
 	if projectedTask == nil || projectedTask.WorkerSummary == nil || projectedTask.WorkerSummary.WorkerID != jobID {
 		t.Fatalf("projected task row summary = %+v", projectedTask)

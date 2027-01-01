@@ -75,13 +75,10 @@ func (m *standingModel) end(result string) {
 	}
 	m.step++
 	receipt := fmt.Sprintf("receipt-%d", m.step)
-	_, err := m.plans.Apply(m.t.Context(), session, progress.Mutation{}, progress.ApplyOptions{
-		CurrentArtifact: ran,
-		Observation: &progress.VerificationObservation{
-			CheckID: run.CheckID, ReceiptID: receipt, Objective: run.Objective,
-			Method: progress.VerificationMethodTestSuite, Selector: "./...", Observed: result, Count: 1, Executed: true,
-		},
-	})
+	_, err := m.plans.See(m.t.Context(), session, progress.Observed{Artifact: ran, Observation: progress.VerificationObservation{
+		CheckID: run.CheckID, ReceiptID: receipt, Objective: run.Objective,
+		Method: progress.VerificationMethodTestSuite, Selector: "./...", Observed: result, Count: 1, Executed: true,
+	}})
 	testutil.FailErr(m.t, "end run", err)
 	m.outcomes[receipt] = "partial"
 	if ran.Version == declaredTree {

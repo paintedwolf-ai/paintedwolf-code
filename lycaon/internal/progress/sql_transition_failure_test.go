@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	api "github.com/lycaon/lycaon/pkg/api"
@@ -75,9 +76,7 @@ func TestPlanAndTranscriptRollbackTogether(t *testing.T) {
 				}
 			})
 			defer detach()
-			_, err = plans.Apply(ctx, "session", progress.Mutation{
-				Replace: []progress.RowSpec{{Label: "Keep", State: progress.ProgressStatePending}},
-			}, progress.ApplyOptions{})
+			_, err = plans.SeedIfMissing(ctx, "session", "run", []progress.RowSpec{{Label: "Keep", State: progress.ProgressStatePending}})
 			if err == nil {
 				t.Fatal("injected failure accepted")
 			}
@@ -99,7 +98,7 @@ func TestPlanAndTranscriptRollbackTogether(t *testing.T) {
 				_, err = f.database.ExecContext(t.Context(), "DROP TABLE deferred_failure")
 				testutil.FailErr(t, "remove deferred fixture", err)
 			}
-			snap := replacePlan(t, f.plans, progress.RowSpec{Label: "Keep", State: progress.ProgressStatePending})
+			snap := replacePlan(t, f.plans, progresstest.Item{Label: "Keep", State: progress.ProgressStatePending})
 			rows := f.messages(t)
 			if len(rows) != 1 || rows[0].Ord != 1 || !rows[0].ProgressUpdate.Initial || snap.Rows[0].ID != "p1" {
 				t.Fatalf("retry skipped initial transition or burned sequence: snap=%+v rows=%+v", snap, rows)
@@ -117,9 +116,7 @@ func TestPlanRunIdentityIsValidatedBeforeMutation(t *testing.T) {
 			}
 			before, err := f.plans.Snapshot(t.Context(), "session")
 			testutil.FailErr(t, "read before invalid binding", err)
-			_, err = f.plans.Apply(t.Context(), "session", progress.Mutation{
-				Replace: []progress.RowSpec{{Label: "Invalid", State: progress.ProgressStatePending}},
-			}, progress.ApplyOptions{RunID: runID})
+			_, err = f.plans.SeedIfMissing(t.Context(), "session", runID, []progress.RowSpec{{Label: "Invalid", State: progress.ProgressStatePending}})
 			if err == nil {
 				t.Fatal("invalid run accepted")
 			}

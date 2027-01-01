@@ -47,9 +47,9 @@ type Operation string
 
 const (
 	OpStart    Operation = "start"    // task with the planned leg's work identity
-	OpWithdraw Operation = "withdraw" // worker_cancel on a planned or waiting worker
+	OpWithdraw Operation = "withdraw" // a stop of a planned or waiting worker
 	OpInstruct Operation = "instruct"
-	OpCancel   Operation = "cancel" // worker_cancel on a running or queued round
+	OpCancel   Operation = "cancel" // a stop of a running or queued round
 	OpAnswer   Operation = "answer"
 	OpPreview  Operation = "preview"
 	OpPromote  Operation = "promote"

@@ -110,6 +110,7 @@ var activityRoles = map[string]string{
 	"parse_evaluation":               "investigation",
 	"parse_extract_json":             "investigation",
 	"parse_validate":                 "investigation",
+	"plan_from_blueprint":            "coordination",
 	"preview_overlay":                "investigation",
 	"process_list":                   "process",
 	"process_signal":                 "process",
@@ -232,6 +233,7 @@ var activityHeadlines = map[string]string{
 	"parse_evaluation":               "analyzing output",
 	"parse_extract_json":             "searching codebase",
 	"parse_validate":                 "checking work",
+	"plan_from_blueprint":            "delegating work",
 	"preview_overlay":                "comparing changes",
 	"process_list":                   "inspecting processes",
 	"process_signal":                 "signaling processes",
@@ -354,6 +356,7 @@ var actionLabels = map[string]string{
 	"parse_evaluation":               "Parse evaluation",
 	"parse_extract_json":             "Extract JSON",
 	"parse_validate":                 "Validate data",
+	"plan_from_blueprint":            "Plan workers",
 	"preview_overlay":                "Worker changes",
 	"process_list":                   "Processes",
 	"process_signal":                 "Signal process",
@@ -423,7 +426,6 @@ func Label(name string) string {
 
 var chatItems = map[string]string{
 	"message_coordinator": "note",
-	"request_decision":    "question",
 }
 
 // ChatItemValues lists every chat item a catalog entry may declare.
@@ -516,6 +518,7 @@ var titleKeys = map[string][]string{
 	"page_close":                     {"caption"},
 	"page_open":                      {"url", "project_dir"},
 	"page_snapshot":                  {"caption"},
+	"plan_from_blueprint":            {"blueprint_path"},
 	"preview_overlay":                {"path"},
 	"process_list":                   {},
 	"process_signal":                 {},
@@ -592,21 +595,28 @@ var waitConditionLabels = map[string]string{
 	"all_workers_idle":        "Waiting for workers",
 	"next_worker_done":        "Waiting for workers",
 }
+
+const (
+	programWaitJob     = "Waiting for a command to finish"
+	programWaitRecords = "Waiting for a change in"
+	programWaitTime    = "Waiting for a set time"
+)
+
 var retiredPresentedAs = map[string]string{
 	"command_stop":                "command",
 	"decline_worker_budget":       "worker_cancel",
-	"delegate_decompose":          "command",
+	"delegate_decompose":          "plan_from_blueprint",
 	"delegate_dispatch":           "task",
-	"delegate_init":               "command",
-	"delegate_status":             "pack_board",
+	"delegate_init":               "plan_from_blueprint",
+	"delegate_status":             "command",
 	"extend_worker_budget":        "worker_cancel",
-	"handoff_health":              "pack_board",
+	"handoff_health":              "command",
 	"handoff_init":                "command",
-	"parse_decomposition":         "command",
-	"parse_delegation_plan":       "command",
-	"plan_append_review_evidence": "command",
+	"parse_decomposition":         "plan_from_blueprint",
+	"parse_delegation_plan":       "plan_from_blueprint",
+	"plan_append_review_evidence": "submit_verdict",
 	"request_budget":              "complete_leg",
-	"state_update":                "command",
+	"state_update":                "workflow_advance",
 	"verify":                      "command",
 }
 
@@ -692,9 +702,7 @@ func SessionStep(name string) string {
 	return sessionSteps[strings.ToLower(strings.TrimSpace(name))]
 }
 
-var suppressSubjectDetailSet = map[string]struct{}{
-	"answer_decision": {},
-}
+var suppressSubjectDetailSet = map[string]struct{}{}
 
 // SuppressSubjectDetail reports whether SubjectTitle keeps only the subject line for name.
 func SuppressSubjectDetail(name string) bool {

@@ -424,8 +424,6 @@ func recoveryToolsDomainRegistrations() []BindingRegistration {
 		recoveryReg(KeyAdmittedProcessCapabilityFields),
 		recoveryReg(KeyCommandLoadableWithoutSchema),
 		recoveryReg(KeyAdmittedCommandForms),
-		recoveryReg(KeyAskUserSecretAllowed),
-		recoveryReg(KeyAskUserLoadableWithoutSchema),
 		recoveryReg(KeyTaskCallable),
 		recoveryReg(KeySurfaceSnapshotHandles),
 		recoveryReg(KeyCommandLoaderCall),

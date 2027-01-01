@@ -274,7 +274,7 @@ func sampleStringForVar(name string) string {
 func sampleListItemsForVar(name string) (string, string) {
 	switch name {
 	case "tools", "offered_tools":
-		return "recall", "command"
+		return "grep", "command"
 	case "promoted_paths", "diffs":
 		return "internal/app/a.go", "internal/app/b.go"
 	case "failed_leaves":

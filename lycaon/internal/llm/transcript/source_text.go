@@ -21,13 +21,10 @@ func projectSourceText(message api.Message, parts []api.MessageContentPart) []ap
 	if part.Origin != api.MessageOriginTool || part.Authority.Effective() != api.ContentAuthorityNone {
 		return parts
 	}
-	if !toolcontract.IsClass(message.ToolResult.Tool, toolcontract.ClassSourceExcerptProjection) {
-		return parts
-	}
 	switch message.ToolResult.Tool {
-	case toolcontract.ToolRecall:
+	case toolcontract.RecordedRecall:
 		return projectRecallText(message, part, parts)
-	case toolcontract.ToolSourceHistory:
+	case toolpresentation.ReleasedSourceHistory:
 		return projectSourceHistoryVersion(message, part, parts)
 	}
 	return parts

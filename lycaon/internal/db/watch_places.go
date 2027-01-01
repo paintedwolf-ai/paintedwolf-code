@@ -47,6 +47,7 @@ var watchPlaces = map[string]watchPlace{
 	"workflow_runs":             {column: "project_id"},
 
 	"findings":              {column: "session_id", resolve: projectOfSession},
+	"scan_requests":         {column: "session_id", resolve: projectOfSession},
 	"session_scan_bindings": {column: "session_id", resolve: projectOfSession},
 	"session_source_turns":  {column: "session_id", resolve: projectOfSession},
 	"session_workflows":     {column: "session_id", resolve: projectOfSession},

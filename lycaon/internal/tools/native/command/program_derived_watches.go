@@ -75,8 +75,7 @@ func reserveBackgroundJobs(ctx context.Context, supervisor *ProgramSupervisor, r
 }
 
 func backgroundJob(handle string, h DerivedCommandHandoff) ProgramBackgroundJob {
-	wc := h.WaitCondition
-	return ProgramBackgroundJob{Handle: handle, WatchHandle: h.WatchHandle, WaitCondition: &wc, OutputCursor: h.OutputCursor}
+	return ProgramBackgroundJob{Handle: handle, OutputCursor: h.OutputCursor}
 }
 
 func jobControls(ctx context.Context, supervisor *ProgramSupervisor, tc tools.ToolContext, handle string) []toolreach.Call {

@@ -2,24 +2,19 @@ package native
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
-	"github.com/lycaon/lycaon/internal/tools/native/survey"
-	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -212,43 +207,29 @@ func TestRestoreVersionNoPredecessorRejected(t *testing.T) {
 	}
 }
 
-// A restore's rejects name source_history only when this turn's plan offers it.
-func TestRestoreVersionRejectsStateWhetherThePlanOffersSourceHistory(t *testing.T) {
-	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{
-		{ID: "holds", Tools: map[string]bool{"restore_version": true, "source_history": true}},
-	})
+// What a refused restore needs is the file's recorded versions, so its refusals
+// carry the file.
+func TestARefusedRestoreNamesTheFileWithTheHistory(t *testing.T) {
 	version := sourceledger.RestorableVersion{ID: "v1", FileID: "f1", ProjectID: "p1", RootID: "r1", Path: "main.go", State: "content", Content: []byte("v1")}
-	rejects := []struct {
-		code string
-		args map[string]any
-	}{
-		{"SOURCE_VERSION_NO_PREDECESSOR", map[string]any{"path": "main.go"}},
-		{"SOURCE_VERSION_BASE_MISMATCH", map[string]any{"path": "main.go", "version_id": "v1", "base_version_id": "v1"}},
-		{"SOURCE_VERSION_NOT_FOUND", map[string]any{"path": "main.go", "version_id": "v_missing"}},
-	}
-	for _, offered := range []bool{true, false} {
-		for _, tc := range rejects {
-			t.Run(fmt.Sprintf("%s offered %v", tc.code, offered), func(t *testing.T) {
-				dir := t.TempDir()
-				nativefixture.WriteFile(t, dir, "main.go", "package main\n")
-				ledger := &nativefixture.SourceLedger{
-					Heads:        map[string]sourceledger.BranchHead{"r1/main.go": {FileID: "f1", VersionID: "v2", State: "content"}},
-					Versions:     map[string]sourceledger.RestorableVersion{"v1": version},
-					FileVersions: map[string][]sourceledger.Version{"f1": {{ID: "v2", FileID: "f1"}}},
-				}
-				tctx := nativefixture.LedgerContext(dir, ledger)
-				tctx.Identity.Agent = "holds"
-				tctx.Turn.TurnToolPlan = toolsurface.Compile([]string{"restore_version"}, nil)
-				if offered {
-					tctx.Turn.TurnToolPlan = toolsurface.Compile([]string{"restore_version"}, []string{"source_history"})
-				}
-				_, err := (&RestoreVersionTool{Boundary: boundary}).Run(context.Background(), tc.args, tctx)
-				var reject *toolrejection.ToolReject
-				if !errors.As(err, &reject) || reject.Code.String() != tc.code || reject.Data["source_history_offered"] != offered {
-					t.Fatalf("restore = %v, want %s with source_history_offered %v", err, tc.code, offered)
-				}
-			})
-		}
+	for code, args := range map[policycode.Code]map[string]any{
+		policycode.SourceVersionNoPredecessor: {"path": "main.go"},
+		policycode.SourceVersionBaseMismatch:  {"path": "main.go", "version_id": "v1", "base_version_id": "v1"},
+		policycode.SourceVersionNotFound:      {"path": "main.go", "version_id": "v_missing"},
+	} {
+		t.Run(code.String(), func(t *testing.T) {
+			dir := t.TempDir()
+			nativefixture.WriteFile(t, dir, "main.go", "package main\n")
+			ledger := &nativefixture.SourceLedger{
+				Heads:        map[string]sourceledger.BranchHead{"r1/main.go": {FileID: "f1", VersionID: "v2", State: "content"}},
+				Versions:     map[string]sourceledger.RestorableVersion{"v1": version},
+				FileVersions: map[string][]sourceledger.Version{"f1": {{ID: "v2", FileID: "f1"}}},
+			}
+			_, err := (&RestoreVersionTool{Boundary: nativefixture.Boundary(t)}).Run(t.Context(), args, nativefixture.LedgerContext(dir, ledger))
+			var reject *toolrejection.ToolReject
+			if !errors.As(err, &reject) || reject.Code != code || reject.History == nil || *reject.History != (toolrejection.RecordedFile{RootID: "r1", Path: "main.go"}) {
+				t.Fatalf("restore = %v, want %s with the file of the history", err, code)
+			}
+		})
 	}
 }
 
@@ -351,7 +332,7 @@ func TestRestoreVersionDefaultsToTheContentBeforeADeletion(t *testing.T) {
 }
 
 // Restoring a deleted path mints a new file identity; the path's baseline survives it.
-func TestRestoreVersionOfADeletedFileIsAnEmptySessionDiffACDF12(t *testing.T) {
+func TestRestoringADeletedFileRecordsItsTextAgain(t *testing.T) {
 	dir := t.TempDir()
 	st := bindLedgerForWrites(t, dir)
 	tctx := nativefixture.Context(dir)
@@ -380,16 +361,12 @@ func TestRestoreVersionOfADeletedFileIsAnEmptySessionDiffACDF12(t *testing.T) {
 
 	_, err = (&RestoreVersionTool{Boundary: nativefixture.Boundary(t)}).Run(t.Context(), map[string]any{"path": "a.go"}, tctx)
 	testutil.FailErr(t, "restore_version", err)
-	raw, err := (&survey.SourceHistoryTool{Boundary: nativefixture.Boundary(t)}).Run(t.Context(), map[string]any{"path": "a.go", "mode": "diff"}, tctx)
-	testutil.FailErr(t, "source_history diff", err)
-	var diff struct {
-		BaseVersionID string `json:"base_version_id"`
-		VersionID     string `json:"version_id"`
-		Diff          string `json:"diff"`
-	}
-	testutil.FailErr(t, "decode diff", json.Unmarshal([]byte(raw), &diff))
-	if diff.BaseVersionID != baseline.VersionID || diff.VersionID == "" || diff.Diff != "" {
-		t.Fatalf("diff = %+v, want an empty diff from %s", diff, baseline.VersionID)
+	head, err := st.History.ResolveHead(t.Context(), "p1", sourcebranch.Trunk, "r1", "a.go")
+	testutil.FailErr(t, "resolve head", err)
+	restored, err := st.History.ReadRestorableVersion(t.Context(), "p1", head.VersionID)
+	testutil.FailErr(t, "read head", err)
+	if head.VersionID == baseline.VersionID || string(restored.Content) != body {
+		t.Fatalf("head %s = %q, want a new version with the text of %s", head.VersionID, restored.Content, baseline.VersionID)
 	}
 }
 

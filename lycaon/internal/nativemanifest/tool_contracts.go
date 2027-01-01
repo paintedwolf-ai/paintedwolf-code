@@ -206,7 +206,7 @@ func (c Config) ValidateToolClasses(known func(string) bool) error {
 		if !snakeCaseName(class) {
 			return fmt.Errorf("tool_classes: class name %q is not snake_case", class)
 		}
-		if len(c.ToolClasses[class]) == 0 && !c.hasRetiredMember(class) {
+		if len(c.ToolClasses[class]) == 0 && !hasMember(c.RetiredToolClasses, class) && !hasMember(c.RowOperationClasses, class) {
 			return fmt.Errorf("tool_classes: class %s lists no tools", class)
 		}
 		if err := validateToolList("tool_classes."+class, c.ToolClasses[class], known); err != nil {
@@ -216,13 +216,29 @@ func (c Config) ValidateToolClasses(known func(string) bool) error {
 	return c.validateExecutionReceipts()
 }
 
-func (c Config) hasRetiredMember(class string) bool {
-	for _, classes := range c.RetiredToolClasses {
+func hasMember(declared map[string][]string, class string) bool {
+	for _, classes := range declared {
 		if slices.Contains(classes, class) {
 			return true
 		}
 	}
 	return false
+}
+
+// ValidateRowOperationClasses requires each row_operation_classes entry to name
+// a declared write operation and declared classes.
+func (c Config) ValidateRowOperationClasses(operation func(string) bool) error {
+	for op, classes := range c.RowOperationClasses {
+		if !operation(op) {
+			return fmt.Errorf("row_operation_classes: %s is not a record write operation", op)
+		}
+		for _, class := range classes {
+			if _, ok := c.ToolClasses[class]; !ok {
+				return fmt.Errorf("row_operation_classes.%s: unknown class %q", op, class)
+			}
+		}
+	}
+	return nil
 }
 
 // ValidateRetiredToolClasses requires each retired_tool_classes entry to name

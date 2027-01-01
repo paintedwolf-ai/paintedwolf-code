@@ -116,7 +116,7 @@ func TestInvestigateReturnsAfterWorkersCompleteAndNoQueuedPromotion(t *testing.T
 	if len(state.PendingOverlayIDs) == 0 {
 		t.Fatalf("expected pending overlay promote after write worker drain, PendingOverlayIDs=%v", state.PendingOverlayIDs)
 	}
-	if err := wiring.PromotePendingWriteOverlays(ctx, h, sess.ProjectID, sess.ID); err != nil {
+	if err := wiring.PromotePendingWriteOverlays(t, ctx, h, sess.ProjectID, sess.ID); err != nil {
 		testutil.FailErr(t, "PromotePendingWriteOverlays", err)
 	}
 	msgs, err = h.Sessions.Manager.Runner.Transcript.GetMessages(ctx, sess.ID)

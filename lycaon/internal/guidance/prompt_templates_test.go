@@ -2,7 +2,6 @@ package guidance
 
 import (
 	"context"
-	"maps"
 	"strings"
 	"testing"
 
@@ -92,14 +91,14 @@ func TestRenderCommandOutputOmittedPairedWitnesses(t *testing.T) {
 	})
 	withoutCommand := promptstest.StockToolReach(t, "recall")
 
-	pos, err := RenderCommandOutputOmitted(t.Context(), sedAdmitted, "4,182", "184 KB", "$output/prog.stdout", 251, 400, 5000, 200000, true, false, false, "")
+	pos, err := RenderCommandOutputOmitted(t.Context(), sedAdmitted, "4,182", "184 KB", "$output/prog.stdout", 251, 400, 5000, 200000, true, false, "")
 	testutil.FailErr(t, "render with sed admitted", err)
 	if !strings.Contains(pos, `(sed -n '251,400p' "$output/prog.stdout")`) {
 		t.Fatalf("positive witness missing sed command hint: %q", pos)
 	}
 
 	quotedPath := "$output/my file's.stdout"
-	quotedOut, err := RenderCommandOutputOmitted(t.Context(), sedAdmitted, "4,182", "184 KB", quotedPath, 251, 400, 5000, 200000, true, false, false, "")
+	quotedOut, err := RenderCommandOutputOmitted(t.Context(), sedAdmitted, "4,182", "184 KB", quotedPath, 251, 400, 5000, 200000, true, false, "")
 	testutil.FailErr(t, "render quoted path", err)
 	if !strings.Contains(quotedOut, quotedPath) {
 		t.Fatalf("quoted witness lost raw saved path: %q", quotedOut)
@@ -114,7 +113,7 @@ func TestRenderCommandOutputOmittedPairedWitnesses(t *testing.T) {
 		"narrowed no command": narrowedNoCommand,
 		"without command":     withoutCommand,
 	} {
-		neg, err := RenderCommandOutputOmitted(t.Context(), req, "4,182", "184 KB", quotedPath, 251, 400, 5000, 200000, true, false, false, "")
+		neg, err := RenderCommandOutputOmitted(t.Context(), req, "4,182", "184 KB", quotedPath, 251, 400, 5000, 200000, true, false, "")
 		testutil.FailErr(t, "render "+label, err)
 		if strings.Contains(neg, "sed -n") {
 			t.Fatalf("%s witness leaked sed command hint: %q", label, neg)
@@ -192,50 +191,28 @@ func TestRecallNoticesFollowProjectedArguments(t *testing.T) {
 	}
 }
 
-func TestRenderOverlayRebaseConflictProjectedArgumentWitnesses(t *testing.T) {
+func TestConflictAfterRebaseShowsHowToLookWhereItCan(t *testing.T) {
 	setTestRenderer(t)
-	offered := []string{"preview_overlay", "promote_overlay"}
-	full := promptstest.ProjectedToolSchemas(t, offered...)
 	outcomes := []api.OverlayRebaseOutcome{{
 		OverlayID: "ov-child",
 		Status:    api.WorkerMergeStatusRebasing,
 		Conflicts: []string{"pkg/main.go"},
 	}}
-
-	narrowPromote := maps.Clone(full)
-	narrowPromoteSchema := cloneNestedSchemaMap(full["promote_overlay"])
-	resItemsProps := narrowPromoteSchema["properties"].(map[string]any)["resolutions"].(map[string]any)["items"].(map[string]any)["properties"].(map[string]any)
-	delete(resItemsProps, "content")
-	narrowPromote["promote_overlay"] = narrowPromoteSchema
-
-	emptyNestedPromote := maps.Clone(full)
-	emptyNestedPromoteSchema := cloneNestedSchemaMap(full["promote_overlay"])
-	emptyNestedPromoteSchema["properties"].(map[string]any)["resolutions"].(map[string]any)["items"] = map[string]any{"type": "object"}
-	emptyNestedPromote["promote_overlay"] = emptyNestedPromoteSchema
-
-	for _, tc := range []struct {
-		name        string
-		schemas     map[string]map[string]any
-		wantPreview bool
-		wantPromote bool
+	for name, tc := range map[string]struct {
+		reach toolreach.Request
+		looks bool
 	}{
-		{"all schemas admitted", full, true, true},
-		{"promote_overlay narrowed omits content", narrowPromote, true, false},
-		{"promote_overlay empty nested items object", emptyNestedPromote, true, false},
-		{"all schemas missing", nil, false, false},
+		"reads the records": {promptstest.RecordsWriteReach(t, []string{"landings.insert"}, "command"), true},
+		"no records":        {toolreach.Offered([]string{"command"}), false},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			req := toolreach.Offered(offered).WithSchemas(tc.schemas)
-			out, err := RenderOverlayRebaseConflictBanners(t.Context(), req, "ov-parent", outcomes)
-			testutil.FailErr(t, "RenderOverlayRebaseConflictBanners", err)
+		t.Run(name, func(t *testing.T) {
+			out, err := RenderOverlayRebaseConflictBanners(t.Context(), tc.reach, "ov-parent", outcomes)
+			testutil.FailErr(t, "render the conflict", err)
 			if !strings.Contains(out, "Code: OVERLAY_REBASE_CONFLICT") || !strings.Contains(out, "`pkg/main.go`") {
-				t.Fatalf("conflict header/code missing:\n%s", out)
+				t.Fatalf("conflict header or code missing:\n%s", out)
 			}
-			if strings.Contains(out, "`preview_overlay`") != tc.wantPreview {
-				t.Fatalf("preview_overlay = %v, want %v:\n%s", !tc.wantPreview, tc.wantPreview, out)
-			}
-			if strings.Contains(out, "`promote_overlay`") != tc.wantPromote {
-				t.Fatalf("promote_overlay = %v, want %v:\n%s", !tc.wantPromote, tc.wantPromote, out)
+			if strings.Contains(out, "result_changes") != tc.looks {
+				t.Fatalf("names the changes = %v, want %v:\n%s", !tc.looks, tc.looks, out)
 			}
 		})
 	}

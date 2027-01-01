@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/session/progressclosure"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
@@ -164,10 +165,10 @@ func newRejectReleaseFixture(t *testing.T) *rejectReleaseFixture {
 	testdbseed.InsertSession(t, database, "coord", testdbseed.DefaultProjectID)
 	testdbseed.InsertWorkflowRun(t, database, "run-coord", "coord", testdbseed.DefaultProjectID)
 	testdbseed.InsertProjectRootWithID(t, database, testdbseed.DefaultProjectID, "root-id", t.TempDir())
-	progStore := progress.NewSQLStore(database, sessionstore.NewSQL(database))
-	_, err := progStore.Apply(t.Context(), "coord", progress.Mutation{
-		Replace: []progress.RowSpec{{Label: "Deliver"}},
-	}, progress.ApplyOptions{})
+	progStore := progresstest.Over(database, progress.NewSQLStore(database, sessionstore.NewSQL(database)))
+	_, err := progStore.Apply(t.Context(), "coord", progresstest.Edit{
+		Replace: []progresstest.Item{{Label: "Deliver"}},
+	}, progresstest.Turn{})
 	testutil.FailErr(t, "seed progress row", err)
 
 	services := worker.NewSQLServices(database, 1)

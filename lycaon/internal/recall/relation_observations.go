@@ -202,7 +202,7 @@ func (o observation) row() recordrelations.ObservationsRow {
 	if row.Resolution != resolutionAvailable {
 		return row
 	}
-	row.Path, row.Url = optional(cleanRecallPath(o.path)), optional(o.url)
+	row.Path, row.Url = optional(cleanPath(o.path)), optional(o.url)
 	if o.line > 0 {
 		row.Line, row.EndLine = &o.line, &o.endLine
 	}

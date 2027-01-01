@@ -2,6 +2,7 @@ package runstate
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"strings"
 	"sync"
@@ -18,6 +19,8 @@ type VarsWriter interface {
 	UpdateVars(context.Context, *api.WorkflowRun, string, map[string]any) error
 	AcknowledgeWake(context.Context, *api.WorkflowRun, map[string]any) error
 	UpdateTopologyVars(context.Context, *api.WorkflowRun, string, map[string]any, map[string]string, map[string][]string, string) error
+	ActiveVarsTx(context.Context, *sql.Tx, string) (*api.WorkflowRun, map[string]any, error)
+	UpdateVarsTx(context.Context, *sql.Tx, *api.WorkflowRun, map[string]any) error
 }
 
 type Variables struct {
@@ -89,6 +92,21 @@ func (m *Variables) Stamp(ctx context.Context, runID string, mutate VarsMutation
 func (m *Variables) StampLocked(ctx context.Context, runID string, mutate VarsMutation) (*api.WorkflowRun, error) {
 	run, _, err := m.stampLocked(ctx, runID, "", mutate)
 	return run, err
+}
+
+// StampActiveTx applies mutate to the vars of a session's active run inside the
+// caller's transaction, which alone writes the run, so nothing is retried. It
+// returns no run when the session has none.
+func (m *Variables) StampActiveTx(ctx context.Context, tx *sql.Tx, sessionID string, mutate VarsMutation) (*api.WorkflowRun, error) {
+	run, vars, err := m.writes.ActiveVarsTx(ctx, tx, sessionID)
+	if err != nil || run == nil {
+		return nil, err
+	}
+	next, changed, err := mutate(ctx, run, vars)
+	if err != nil || !changed {
+		return run, err
+	}
+	return run, m.writes.UpdateVarsTx(ctx, tx, run, next)
 }
 
 func (m *Variables) stamp(ctx context.Context, runID, projectDir string, mutate VarsMutation) (*api.WorkflowRun, error) {

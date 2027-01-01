@@ -14,7 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolreach"
-	"github.com/lycaon/lycaon/internal/toolvocab"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
@@ -94,26 +93,6 @@ func TestGuidanceFollowsSingleHostStateFlips(t *testing.T) {
 		}
 	})
 
-	t.Run("pack_board_follows_attached_folders", func(t *testing.T) {
-		t.Parallel()
-		park := func(roots hoststate.RootTopology) hoststate.CoordinatorState {
-			return pickCoordState(t, states, func(c hoststate.CoordinatorState) bool {
-				return c.SessionMode == api.SessionModeAgent && c.Posture == api.SessionPostureBuild &&
-					c.WorkflowState == hoststate.WorkflowWorkersInFlight && c.RootTopology == roots
-			})
-		}
-		oneRoot, zeroRoot := park(hoststate.RootsSingleGit), park(hoststate.RootsNone)
-		if zeroRoot.TurnProfile.SurfaceID != "implement_park" {
-			t.Fatalf("folderless workers-in-flight surface = %q, want implement_park", zeroRoot.TurnProfile.SurfaceID)
-		}
-		if !slices.Contains(toolvocab.ToolsIn(s.Names, renderStandingForWitness(t, s, oneRoot, "")), "pack_board") {
-			t.Errorf("%s: pack_board not named with one folder attached", oneRoot.ID)
-		}
-		if slices.Contains(toolvocab.ToolsIn(s.Names, renderStandingForWitness(t, s, zeroRoot, "")), "pack_board") {
-			t.Errorf("%s: pack_board named with no folder attached", zeroRoot.ID)
-		}
-	})
-
 	t.Run("compaction_texts_name_the_route_their_reader_has", func(t *testing.T) {
 		t.Parallel()
 		gr := prompts.NewGuidanceRenderer(s.Engine())
@@ -128,21 +107,20 @@ func TestGuidanceFollowsSingleHostStateFlips(t *testing.T) {
 			"compaction/context-trimmed":            nil,
 		} {
 			for _, tc := range []struct {
-				name            string
-				reach           toolreach.Request
-				records, recall bool
+				name    string
+				reach   toolreach.Request
+				records bool
 			}{
-				{"records and recall", promptstest.RecordsReach(t, recordrelations.Reach{}, "command", "recall"), true, false},
-				{"records withheld", promptstest.RecordsReach(t, withheld, "command", "recall"), false, true},
-				{"neither", toolreach.Offered(nil), false, false},
+				{"records", promptstest.RecordsReach(t, recordrelations.Reach{}, "command"), true},
+				{"records withheld", promptstest.RecordsReach(t, withheld, "command"), false},
+				{"no command", toolreach.Offered(nil), false},
 			} {
 				out, err := gr.RenderWithReach(t.Context(), tc.reach, ref, occ)
 				if err != nil {
 					t.Fatalf("%s, %s: %v", ref, tc.name, err)
 				}
-				records, recall := strings.Contains(out, "sqlite3 -readonly"), slices.Contains(toolvocab.ToolsIn(s.Names, out), "recall")
-				if records != tc.records || recall != tc.recall {
-					t.Errorf("%s, %s: records named=%t recall named=%t", ref, tc.name, records, recall)
+				if records := strings.Contains(out, "sqlite3 -readonly"); records != tc.records {
+					t.Errorf("%s, %s: records named=%t", ref, tc.name, records)
 				}
 			}
 		}
@@ -166,7 +144,7 @@ func TestGuidanceFollowsSingleHostStateFlips(t *testing.T) {
 		}
 	})
 
-	t.Run("ask_user_secret_follows_session_mode", func(t *testing.T) {
+	t.Run("secret_question_follows_session_mode", func(t *testing.T) {
 		t.Parallel()
 		agentWf := pickCoordState(t, states, func(c hoststate.CoordinatorState) bool {
 			return c.SessionMode == api.SessionModeAgent && c.Posture == api.SessionPostureBuild &&
@@ -184,8 +162,8 @@ func TestGuidanceFollowsSingleHostStateFlips(t *testing.T) {
 			if err != nil {
 				t.Fatalf("SkillVars(%s): %v", tc.st.ID, err)
 			}
-			if vars["can_ask_user_secret"] != tc.want {
-				t.Errorf("%s: can_ask_user_secret=%v, want %t", tc.st.ID, vars["can_ask_user_secret"], tc.want)
+			if vars["can_write"].(map[string]bool)["user_questions_insert_secret"] != tc.want {
+				t.Errorf("%s: can_write=%v, want %t", tc.st.ID, vars["can_write"], tc.want)
 			}
 		}
 	})

@@ -1,3 +1,4 @@
 steps:
-  - tool: "ask_user"
+  - record: "user_questions"
+    set: {question: "YOUR QUESTION"}
     say: "If a human decision is needed, use {% if load %}{{ load }}, then {% endif %}{{ call }} once and let the host park the run."

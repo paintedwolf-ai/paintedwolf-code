@@ -120,7 +120,7 @@ type replayFixture struct {
 	queue         *worker.SQLQueue
 	records       *workerrecords.Store
 	opsReader     workerops.Reader
-	progressStore *progress.SQLStore
+	progressStore *progresstest.Store
 	workerState   *workeroutcomes.State
 	awaitDB       *awaitstore.Store
 	watchDB       *watch.Store
@@ -192,7 +192,7 @@ func (f *replayFixture) mountHostServices() {
 	f.queue = svcs.Queue
 	f.records = workerrecords.New(f.sqlDB)
 	f.opsReader = workerops.NewReader(f.records, svcs.Tasks, nil, f.queue.Branches, nil)
-	f.progressStore = progress.NewSQLStore(f.sqlDB, f.sessionStore)
+	f.progressStore = progresstest.Over(f.sqlDB, progress.NewSQLStore(f.sqlDB, f.sessionStore))
 	f.workerState = workeroutcomes.NewState(workeroutcomes.StatePorts{
 		Workers:         svcs.Tasks,
 		WorkerFacts:     workeroutcomes.WorkerFactsPort{Records: f.records},
@@ -240,7 +240,7 @@ func (f *replayFixture) mountHostServices() {
 	policy.SetPipeline(pipeline)
 	closeoutSvc := closeouts.New(f.sessionStore.Sessions)
 	f.workerState.SetProgress(f.progressStore)
-	f.guards = turnguards.New(f.sessionStore.Sessions, policy, nil, nil, f.workerState, nil, nil, nil, nil, closeoutSvc, nil, nil)
+	f.guards = turnguards.New(f.sessionStore.Sessions, f.sessionStore.Deliveries, policy, nil, nil, f.workerState, nil, nil, nil, nil, closeoutSvc, nil, nil)
 	f.guards.SetProgress(f.progressStore)
 
 	status := execution.NewStatus(f.sessionStore.Sessions, f.sessionStore.Transcript)
@@ -472,8 +472,8 @@ func TestParkedWorkerKeepsEveryConsumerOutstanding(t *testing.T) {
 			f := newReplayFixture(t, fmt.Sprintf("parked-%d-%d-%s", c.n, c.parkedAt, c.mix))
 			intentStart := f.clock.Now().UTC().Add(-time.Second)
 			seeded := progresstest.SeedRows(t, f.progressStore, f.sess.ID,
-				progress.RowSpec{Label: "Item 1"},
-				progress.RowSpec{Label: "Item 2"},
+				progresstest.Item{Label: "Item 1"},
+				progresstest.Item{Label: "Item 2"},
 			)
 			workers := make([]workerrecords.Worker, c.n)
 			jobIDs := make([]string, c.n)
@@ -561,7 +561,7 @@ func TestParkedWorkerKeepsEveryConsumerOutstanding(t *testing.T) {
 			for i := range c.n {
 				f.accountResult(resultIDs[i], fmt.Sprintf("acct-%d", i+1))
 			}
-			progresstest.UpdateRows(t, f.progressStore, f.sess.ID, progress.UpdateRowSpec{ID: seeded.Rows[0].ID, State: progresstest.State("done")})
+			progresstest.UpdateRows(t, f.progressStore, f.sess.ID, progresstest.Change{ID: seeded.Rows[0].ID, State: progresstest.State("done")})
 			dispOpen := f.guards.CheckReportEligibility(ctx, f.sess, history, "implement_investigate", []string{"update_progress"})
 			if dispOpen == nil || dispOpen.Status != promptresult.EligibilityStatusBlocked || dispOpen.PendingProgressCount != 1 || !dispOpen.HasOpenPartialOutcome {
 				t.Fatalf("an open row must block the report after the set settles partial, got %+v", dispOpen)
@@ -573,7 +573,7 @@ func TestParkedWorkerKeepsEveryConsumerOutstanding(t *testing.T) {
 				t.Fatalf("blocked turn installed an idle sleep: %+v", rec)
 			}
 
-			progresstest.UpdateRows(t, f.progressStore, f.sess.ID, progress.UpdateRowSpec{ID: seeded.Rows[1].ID, State: progresstest.State("done")})
+			progresstest.UpdateRows(t, f.progressStore, f.sess.ID, progresstest.Change{ID: seeded.Rows[1].ID, State: progresstest.State("done")})
 			dispReady := f.guards.CheckReportEligibility(ctx, f.sess, history, "implement_investigate", []string{"update_progress"})
 			if dispReady == nil || dispReady.Status != promptresult.EligibilityStatusEligible {
 				t.Fatalf("settled set with a closed plan must be eligible, got %+v", dispReady)
@@ -658,7 +658,7 @@ doneDrain:
 	}
 
 	// Contrast: a live open progress obligation must prevent idle settlement.
-	progresstest.SeedRows(t, f.progressStore, f.sess.ID, progress.RowSpec{Label: "Still open"})
+	progresstest.SeedRows(t, f.progressStore, f.sess.ID, progresstest.Item{Label: "Still open"})
 	blockedDisp := f.guards.CheckReportEligibility(ctx, f.sess, history, "implement_investigate", nil)
 	if blockedDisp == nil || blockedDisp.Status != promptresult.EligibilityStatusBlocked {
 		t.Fatalf("open progress row must block direct eligibility, got %+v", blockedDisp)
@@ -669,8 +669,8 @@ func TestContinuityReplay_ColdRestartCompactionAndGenuineHold(t *testing.T) {
 	ctx := t.Context()
 	f := newReplayFixture(t, "restart-hold")
 	seeded := progresstest.SeedRows(t, f.progressStore, f.sess.ID,
-		progress.RowSpec{Label: "Step A"},
-		progress.RowSpec{Label: "Step B"},
+		progresstest.Item{Label: "Step A"},
+		progresstest.Item{Label: "Step B"},
 	)
 	w1 := f.createWorker("rev-r", "child-r-1")
 	f.admitRound(w1, "job-r-1", "admit-r-1", api.WorkerStatusWaiting) // Parked.
@@ -689,7 +689,7 @@ func TestContinuityReplay_ColdRestartCompactionAndGenuineHold(t *testing.T) {
 		t.Fatalf("cold restart + compaction must preserve parked worker and 2 pending rows, got %+v", disp)
 	}
 
-	// Genuine human ask_user hold must park with SleepHoldPendingAsk, not idle-after-host.
+	// Genuine question to the person must park with SleepHoldPendingAsk, not idle-after-host.
 	f.pendingUserAsk = true
 	f.settlement.Begin(f.sess.ID)
 	testutil.FailErr(t, "finish turn with pending ask", f.settlement.Finish(ctx, f.sess.ID, false, true, ""))
@@ -703,7 +703,7 @@ func TestContinuityReplay_ColdRestartCompactionAndGenuineHold(t *testing.T) {
 	res := f.settleRound(w1, 1, "job-r-1", "complete", true)
 	f.accountResult(res, "acct-r-1")
 	for _, row := range seeded.Rows {
-		progresstest.UpdateRows(t, f.progressStore, f.sess.ID, progress.UpdateRowSpec{
+		progresstest.UpdateRows(t, f.progressStore, f.sess.ID, progresstest.Change{
 			ID: row.ID, State: progresstest.State("done"),
 		})
 	}
@@ -717,9 +717,9 @@ func TestContinuityReplay_NonReviewDocumentComparisonTransfer(t *testing.T) {
 	ctx := t.Context()
 	f := newReplayFixture(t, "doc-compare")
 	seeded := progresstest.SeedRows(t, f.progressStore, f.sess.ID,
-		progress.RowSpec{Label: "Summarize document A"},
-		progress.RowSpec{Label: "Summarize document B"},
-		progress.RowSpec{Label: "Synthesize comparison"},
+		progresstest.Item{Label: "Summarize document A"},
+		progresstest.Item{Label: "Summarize document B"},
+		progresstest.Item{Label: "Synthesize comparison"},
 	)
 	docA := f.createWorker("doc-a", "child-doc-a")
 	docB := f.createWorker("doc-b", "child-doc-b")
@@ -745,7 +745,7 @@ func TestContinuityReplay_NonReviewDocumentComparisonTransfer(t *testing.T) {
 	f.accountResult(resB, "acct-doc-b")
 	f.accountResult(resC, "acct-doc-c")
 	for _, row := range seeded.Rows {
-		progresstest.UpdateRows(t, f.progressStore, f.sess.ID, progress.UpdateRowSpec{
+		progresstest.UpdateRows(t, f.progressStore, f.sess.ID, progresstest.Change{
 			ID: row.ID, State: progresstest.State("done"),
 		})
 	}

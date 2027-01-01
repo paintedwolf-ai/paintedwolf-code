@@ -19,10 +19,12 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/scan"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/watch"
+	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -219,7 +221,7 @@ func assertBuiltWatchWorkerProducers(t *testing.T, built *ServeApp, probe watchI
 	}
 	_, err = built.DB.ExecContext(ctx, `UPDATE worker_jobs SET status = 'held', hold_reason = 'decision' WHERE id = ?`, job)
 	testutil.FailErr(t, "park the asking worker", err)
-	testutil.FailErr(t, "answer worker decision", built.Boards.AnswerDecision.Resolver.Resolve(ctx, asked, api.Message{
+	testutil.FailErr(t, "answer worker decision", worker.NewSQLDecisionResolver(store.NewSQL(built.DB), built.Workers.Queue).Resolve(ctx, asked, api.Message{
 		ID: "watch-ingress-answer", Role: api.MessageRoleUser, Content: "continue", CreatedAt: time.Now().UTC(),
 	}))
 	_, err = built.DB.ExecContext(ctx, `UPDATE worker_jobs SET status = 'running', hold_reason = '' WHERE id = ?`, job)

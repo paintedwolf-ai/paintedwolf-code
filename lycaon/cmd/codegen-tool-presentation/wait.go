@@ -2,14 +2,49 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/toolschema"
 )
 
 type waitCondition struct {
 	Kind         string `yaml:"kind"`
 	Label        string `yaml:"label"`
 	ActivityOnly bool   `yaml:"activity_only"`
+}
+
+// programWaits words what a parked command waits for.
+type programWaits struct {
+	Job     string `yaml:"job"`
+	Records string `yaml:"records"`
+	Time    string `yaml:"time"`
+}
+
+func (p programWaits) validate() error {
+	for _, label := range []string{p.Job, p.Records, p.Time} {
+		if strings.TrimSpace(label) == "" {
+			return errors.New("program_waits: job, records and time each need a text")
+		}
+	}
+	return nil
+}
+
+func (p programWaits) renderGo(b *bytes.Buffer) {
+	fmt.Fprintf(b, "const (\n\tprogramWaitJob = %q\n\tprogramWaitRecords = %q\n\tprogramWaitTime = %q\n)\n", p.Job, p.Records, p.Time)
+}
+
+// releasedWaitKinds are the conditions a stored call of the released wait tool
+// can hold.
+func releasedWaitKinds(kinds []toolschema.ConditionKind) []string {
+	var out []string
+	for _, kind := range kinds {
+		if kind.Wait {
+			out = append(out, kind.Name)
+		}
+	}
+	return out
 }
 
 func validateWaitConditions(conditions []waitCondition, kinds []string) error {

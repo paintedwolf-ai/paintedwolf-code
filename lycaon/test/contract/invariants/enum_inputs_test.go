@@ -22,6 +22,7 @@ func TestWireEnumInputs(t *testing.T) {
 	const groupsHeader = "export function isTaskStateTerminal(state: string) { return TASK_STATE_GROUPS[state].length > 0; }\n"
 	const verdictMembers = "lycaon/config/packs/painted-wolf/platform/host/verdict-members.yaml"
 	const legHead = "description: Review\ntags: [review]\nschema:\n  type: object\n  properties:\n"
+	const delivery = "lycaon/config/packs/painted-wolf/platform/tools/operation-schemas/deliveries_insert.yaml"
 	const verdictHead = "citations: {type: array}\nmembers:\n    decision: {type: string}\n"
 	assessment := func(head, dispType, dispositions string) string {
 		return head + "    coverage_review:\n" +
@@ -146,7 +147,7 @@ func TaskStateTerminalValues() []TaskState { return []TaskState{TaskStateDone} }
 				spec: preamble + "    CoverageReview: {type: object, required: [assessments], properties: {assessments: {type: array, items: {$ref: '#/components/schemas/CoverageAssessment'}}}}\n" +
 					"    CoverageAssessment: {type: object, required: [disposition], properties: {disposition: {$ref: '#/components/schemas/CoverageDisposition'}}}\n" +
 					"    CoverageDisposition: {type: string, enum: [done]}\n",
-				schema + "complete_leg.yaml": assessment(legHead, "string", "[done]"),
+				delivery: assessment(legHead, "string", "[done]"),
 			},
 			input:   verdictMembers,
 			valid:   assessment(verdictHead, "string", "[done]"),

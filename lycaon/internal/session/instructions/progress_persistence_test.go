@@ -17,9 +17,9 @@ func TestInstructionBootstrapReportsPersistenceFailure(t *testing.T) {
 	database := testdbfixture.Open(t, "instruction-progress")
 	testdbseed.InsertWorkflowRun(t, database, "run", "session", testdbseed.DefaultProjectID)
 	sessions := sessionstore.NewSQL(database)
-	plans := progress.NewSQLStore(database, sessions)
-	seed := progresstest.SeedRows(t, plans, "session", progress.RowSpec{Label: "Deliver"})
-	before := progresstest.UpdateRows(t, plans, "session", progress.UpdateRowSpec{ID: seed.Rows[0].ID, State: progresstest.State("done")})
+	plans := progresstest.Over(database, progress.NewSQLStore(database, sessions))
+	seed := progresstest.SeedRows(t, plans, "session", progresstest.Item{Label: "Deliver"})
+	before := progresstest.UpdateRows(t, plans, "session", progresstest.Change{ID: seed.Rows[0].ID, State: progresstest.State("done")})
 
 	svc := New(sessions.Sessions, sessions.Transcript, nil, nil, nil)
 	svc.SetProgress(plans)

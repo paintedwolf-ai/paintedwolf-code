@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/session/workerdeliveries/deliverytest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -34,7 +35,7 @@ func TestWorkerTerminalTurnRecordsOnlyAcceptedStructuredCompletion(t *testing.T)
 			client := &sequentialLLMClient{completions: []*modelcall.Completion{completion}}
 			production := tools.NewDefaultRegistry()
 			testutil.FailErr(t, "register completion decoder", native.RegisterCompleteLegTool(production, func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (*api.WorkerReportAcceptance, error) {
-				report, err := workercompletion.DecodeCompleteLegArgs(args)
+				report, err := workercompletion.DecodeReport(args)
 				if err != nil {
 					return nil, err
 				}
@@ -68,9 +69,10 @@ func TestWorkerTerminalTurnRecordsOnlyAcceptedStructuredCompletion(t *testing.T)
 			}
 			messages, err := sessionStore.Transcript.GetMessages(t.Context(), sess.ID)
 			testutil.FailErr(t, "read terminal transcript", err)
-			report, _, recorded := workercompletion.LastCompleteLegReport(messages)
-			if recorded != (status != "prose") || (recorded && report.LegStatus != status) {
-				t.Fatalf("status=%s recorded=%v report=%+v", status, recorded, report)
+			delivery, recorded, err := deliverytest.FromCalls(func() []api.Message { return messages }).Get(t.Context(), "job")
+			testutil.FailErr(t, "read the delivery", err)
+			if recorded != (status != "prose") || (recorded && delivery.Report.Report.LegStatus != status) {
+				t.Fatalf("status=%s recorded=%v report=%+v", status, recorded, delivery.Report)
 			}
 		})
 	}

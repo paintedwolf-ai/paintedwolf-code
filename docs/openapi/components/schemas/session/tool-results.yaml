@@ -145,7 +145,7 @@ components:
         instruction:
           x-go-pointer: true
           $ref: "#/components/schemas/WorkerInstructReceipt"
-          description: What an instruct_worker call did.
+          description: What an instruction to a worker did.
         completion:
           x-go-pointer: true
           $ref: "#/components/schemas/ToolCompletion"
@@ -172,6 +172,10 @@ components:
         files_changed_unknown:
           type: boolean
           description: True when the call may have changed files and its own record of that is lost, such as after a stop of the host. Absent otherwise.
+        records_changed:
+          type: array
+          items: {type: string}
+          description: Relations of the records database in which the call changed a record, such as plan. Absent when it changed none, and for a result stored before the host recorded it.
         file_edits:
           type: array
           maxItems: 64

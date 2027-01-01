@@ -1,3 +1,4 @@
 steps:
-  - tool: "task"
-    say: "If aborted, {% if load %}call {{ load }}, then {% endif %}re-dispatch a fresh {{ call }} if needed."
+  - record: "workers"
+    set: {name: "NAME", agent_type: "AGENT", scope: {mode: "write"}, brief: {goal: "GOAL", done_when: ["WHEN IT IS DONE"]}}
+    say: "If aborted and still needed, start a new worker with {% if load %}{{ load }}, then {% endif %}{{ call }}."

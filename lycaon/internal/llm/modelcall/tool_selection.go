@@ -23,7 +23,6 @@ const (
 	ToolCloseout       ToolAuthority = "closeout"
 	ToolSpend          ToolAuthority = "spend"
 	ToolSpawnScope     ToolAuthority = "spawn_scope"
-	ToolProgress       ToolAuthority = "progress"
 	ToolCommandEffects ToolAuthority = "command_effects"
 	ToolPythonEffects  ToolAuthority = "python_effects"
 )
@@ -32,7 +31,7 @@ const (
 // authority for a surviving tool definition change.
 func IsAdmittedSchemaAuthority(a ToolAuthority) bool {
 	switch a {
-	case ToolSpawnScope, ToolProgress, ToolCommandEffects, ToolPythonEffects:
+	case ToolSpawnScope, ToolCommandEffects, ToolPythonEffects:
 		return true
 	default:
 		return false

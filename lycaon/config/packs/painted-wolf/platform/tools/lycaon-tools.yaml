@@ -6,31 +6,6 @@
 
 tools:
 
-  # scan_* host security scans and drill-down
-  - scan_pack
-  - scan_list
-  - scan_summary
-  - scan_query
-  - scan_compare
 
   # coordinator workflow surface
-  - ask_user
 
-  # pack_board, read_findings, and read_review orientation and review readers
-  - pack_board
-  - read_findings
-  - read_review
-
-  # record_finding agent feed writer (grounded)
-  - record_finding
-
-  # request_decision worker escalation (resumable)
-  - request_decision
-
-  # message_coordinator worker note to its coordinator
-  - message_coordinator
-
-  # instruct_worker, shelve_overlay, worker_history: long-lived worker control
-  - instruct_worker
-  - shelve_overlay
-  - worker_history

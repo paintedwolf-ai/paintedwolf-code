@@ -129,6 +129,7 @@ type parkedProgram struct {
 	toolCallID  string
 	reason      string
 	interrupt   func(context.Context) tools.ProgramReceipt
+	onWorkers   func() bool
 	// armed holds until the lease exists, so an early interruption settles it.
 	armed     sync.Mutex
 	leaseID   string
@@ -151,7 +152,7 @@ func (p ProgramParking) ParkProgram(ctx context.Context, tctx tools.ToolContext,
 	}
 	parked := &parkedProgram{
 		loop: l, sessionID: sessionID, agentID: parkAgentID(tctx), workerJobID: strings.TrimSpace(tctx.Identity.WorkerJobID),
-		programID: park.ProgramID, toolCallID: tctx.Identity.ToolCallID, reason: park.Reason, interrupt: park.Interrupt,
+		programID: park.ProgramID, toolCallID: tctx.Identity.ToolCallID, reason: park.Reason, interrupt: park.Interrupt, onWorkers: park.OnWorkers,
 	}
 	parked.armed.Lock()
 	defer parked.armed.Unlock()
@@ -212,6 +213,17 @@ func (l *WaitSubscriptions) parkedLeaseID(sessionID string) string {
 		return ""
 	}
 	return value.(*parkedProgram).LeaseID()
+}
+
+// parkedOnWorkers reports whether the session's parked program waits for records
+// about its workers.
+func (l *WaitSubscriptions) parkedOnWorkers(sessionID string) bool {
+	value, ok := l.parkedPrograms.Load(strings.TrimSpace(sessionID))
+	if !ok {
+		return false
+	}
+	onWorkers := value.(*parkedProgram).onWorkers
+	return onWorkers != nil && onWorkers()
 }
 
 // parkAnswer is what an event did to a parked program's wait.

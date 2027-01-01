@@ -215,11 +215,6 @@ func (e *DecisionStateError) Error() string {
 	return fmt.Sprintf("worker %s is %s, not suspended for a decision", e.JobID, e.Status)
 }
 
-// DecisionResolver commits a decision answer and worker resume.
-type DecisionResolver interface {
-	Resolve(context.Context, api.WorkerDecisionRequest, api.Message) error
-}
-
 // SQLDecisionResolver resolves decisions in one database transaction.
 type SQLDecisionResolver struct {
 	messages   sessionstore.TranscriptRepository
@@ -246,67 +241,84 @@ func (r *SQLDecisionResolver) Resolve(ctx context.Context, expected api.WorkerDe
 	if r == nil || r.messages == nil || r.queue == nil || r.database == nil || r.database != r.queue.store.db {
 		return fmt.Errorf("decision resolver not configured")
 	}
-	return r.resolve(ctx, expected, message)
-}
-
-func (r *SQLDecisionResolver) resolve(ctx context.Context, expected api.WorkerDecisionRequest, message api.Message) error {
 	childSessionID := strings.TrimSpace(expected.ChildSessionID)
-	jobID := strings.TrimSpace(expected.WorkerID)
 	err := r.messages.AppendMessagesWith(ctx, childSessionID, func(tx *sql.Tx) ([]api.Message, error) {
-		queries := db.New(tx)
-		row, err := queries.GetWorkerDecision(ctx, childSessionID)
-		if db.IsNoRows(err) {
-			return nil, errDecisionMissing
-		}
-		if err != nil {
-			return nil, err
-		}
-		if strings.TrimSpace(row.JobID) != jobID {
-			return nil, errDecisionJobMismatch
-		}
-		var current api.WorkerDecisionRequest
-		if err := json.Unmarshal([]byte(row.DecisionJson), &current); err != nil {
-			return nil, fmt.Errorf("decode decision: %w", err)
-		}
-		if !reflect.DeepEqual(current, expected) {
-			return nil, errDecisionChanged
-		}
-		resumed, err := queries.ResumeWorkerJobDecision(ctx, db.ResumeWorkerJobDecisionParams{
-			ID:             jobID,
-			ChildSessionID: db.NullString(childSessionID),
-		})
-		if err != nil {
-			return nil, err
-		}
-		if resumed != 1 {
-			job, loadErr := queries.GetWorkerJob(ctx, jobID)
-			if loadErr != nil {
-				return nil, loadErr
-			}
-			return nil, &DecisionStateError{JobID: jobID, Status: job.Status}
-		}
-		if err := r.queue.store.jobs.EnqueueJobEventTx(ctx, tx, r.queue.store.outbox, jobID); err != nil {
-			return nil, err
-		}
-		if err := queries.DeleteWorkerDecision(ctx, childSessionID); err != nil {
-			return nil, err
-		}
-		if err := owedresults.WithdrawQuestionTx(ctx, tx, jobID); err != nil {
-			return nil, err
-		}
-		if err := questionledgers.RecordDecisionTransitionTx(ctx, tx, current.DecisionID, questionledgers.DecisionAnswered, time.Now().UTC()); err != nil {
-			return nil, err
-		}
-		return []api.Message{message}, nil
+		return []api.Message{message}, r.answerTx(ctx, tx, expected)
 	})
 	if err != nil {
 		return err
 	}
+	r.announce(ctx, expected)
+	return nil
+}
+
+// resolveTx answers the decision in the caller's transaction. announce follows
+// its commit.
+func (r *SQLDecisionResolver) resolveTx(ctx context.Context, tx *sql.Tx, expected api.WorkerDecisionRequest, message api.Message) error {
+	if err := r.answerTx(ctx, tx, expected); err != nil {
+		return err
+	}
+	return r.messages.AppendMessagesTx(ctx, tx, strings.TrimSpace(expected.ChildSessionID), message)
+}
+
+// answerTx closes the decision, if it is still the expected one, and requeues
+// its worker.
+func (r *SQLDecisionResolver) answerTx(ctx context.Context, tx *sql.Tx, expected api.WorkerDecisionRequest) error {
+	childSessionID := strings.TrimSpace(expected.ChildSessionID)
+	jobID := strings.TrimSpace(expected.WorkerID)
+	queries := db.New(tx)
+	row, err := queries.GetWorkerDecision(ctx, childSessionID)
+	if db.IsNoRows(err) {
+		return errDecisionMissing
+	}
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(row.JobID) != jobID {
+		return errDecisionJobMismatch
+	}
+	var current api.WorkerDecisionRequest
+	if err := json.Unmarshal([]byte(row.DecisionJson), &current); err != nil {
+		return fmt.Errorf("decode decision: %w", err)
+	}
+	if !reflect.DeepEqual(current, expected) {
+		return errDecisionChanged
+	}
+	resumed, err := queries.ResumeWorkerJobDecision(ctx, db.ResumeWorkerJobDecisionParams{
+		ID:             jobID,
+		ChildSessionID: db.NullString(childSessionID),
+	})
+	if err != nil {
+		return err
+	}
+	if resumed != 1 {
+		job, loadErr := queries.GetWorkerJob(ctx, jobID)
+		if loadErr != nil {
+			return loadErr
+		}
+		return &DecisionStateError{JobID: jobID, Status: job.Status}
+	}
+	if err := r.queue.store.jobs.EnqueueJobEventTx(ctx, tx, r.queue.store.outbox, jobID); err != nil {
+		return err
+	}
+	if err := queries.DeleteWorkerDecision(ctx, childSessionID); err != nil {
+		return err
+	}
+	if err := owedresults.WithdrawQuestionTx(ctx, tx, jobID); err != nil {
+		return err
+	}
+	if err := questionledgers.RecordDecisionTransitionTx(ctx, tx, current.DecisionID, questionledgers.DecisionAnswered, time.Now().UTC()); err != nil {
+		return err
+	}
+	return nil
+}
+
+// announce wakes what waits for the committed answer.
+func (r *SQLDecisionResolver) announce(ctx context.Context, expected api.WorkerDecisionRequest) {
 	r.queue.store.notify()
-	r.queue.PublishEnqueued(ctx, jobID)
+	r.queue.PublishEnqueued(ctx, strings.TrimSpace(expected.WorkerID))
 	r.queue.NotifyRunnable()
 	if r.onResolved != nil {
 		r.onResolved(ctx, expected)
 	}
-	return nil
 }

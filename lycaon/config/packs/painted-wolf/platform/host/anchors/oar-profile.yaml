@@ -143,6 +143,12 @@ host_facts:
    observation: True when the terminal-empty request requires structured output.
  - name: paintedwolf.unpublished_tool_text_pending
    type: bool
+ - name: paintedwolf.parks_on_host_condition
+   type: bool
+   observation: True when this call would wait for something of the host while the user has not received the text before it.
+ - name: paintedwolf.wait_reached
+   type: bool
+   observation: True when the command had already begun and came to a wait that its text did not show.
  - name: paintedwolf.mid_turn_citations_required
    type: bool
  - name: paintedwolf.mid_turn_citation_attempted
@@ -526,12 +532,6 @@ host_facts:
    type: bool
  - name: paintedwolf.profile_surveys_project_tree
    type: bool
- - name: paintedwolf.ask_user_secret_allowed
-   type: bool
-   observation: True when ask_user is reachable on the request and its projected schema admits secret input.
- - name: paintedwolf.ask_user_loadable_without_schema
-   type: bool
-   observation: True when ask_user is loadable on a non-Ask request and no projected post-load schema is recorded.
  - name: paintedwolf.task_callable
    type: bool
    observation: True when task is callable on the frozen turn request.
@@ -1236,9 +1236,6 @@ host_facts:
  - name: paintedwolf.period_min_year
    type: int
    diagnostic: true
- - name: paintedwolf.wait_allowed_conditions
-   type: list<string>
-   diagnostic: true
  - name: paintedwolf.watch_invalid_fields
    type: list<string>
    diagnostic: true
@@ -1305,35 +1302,8 @@ host_facts:
  - name: paintedwolf.scan_no_engines
    type: bool
    diagnostic: true
- - name: paintedwolf.scan_active
-   type: bool
-   diagnostic: true
- - name: paintedwolf.scan_wait_ended
-   type: bool
-   diagnostic: true
  - name: paintedwolf.scan_failed
    type: bool
-   diagnostic: true
- - name: paintedwolf.scan_not_started
-   type: bool
-   diagnostic: true
- - name: paintedwolf.scan_incomplete
-   type: bool
-   diagnostic: true
- - name: paintedwolf.scan_has_findings
-   type: bool
-   diagnostic: true
- - name: paintedwolf.scan_uncovered
-   type: bool
-   diagnostic: true
- - name: paintedwolf.scan_wait
-   type: string
-   diagnostic: true
- - name: paintedwolf.scan_read
-   type: string
-   diagnostic: true
- - name: paintedwolf.scan_inspection_tools
-   type: string
    diagnostic: true
  - name: paintedwolf.scan_selection_fault
    type: string
@@ -1989,8 +1959,6 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.can_secret_generate
    type: bool
- - name: paintedwolf.can_ask_user
-   type: bool
  - name: paintedwolf.background_limit
    type: int
    diagnostic: true
@@ -2008,8 +1976,6 @@ host_facts:
  - name: paintedwolf.can_terminal_close
    type: bool
  - name: paintedwolf.can_terminal_read
-   type: bool
- - name: paintedwolf.can_command_output
    type: bool
  - name: paintedwolf.grounding_verdict
    type: string
@@ -2167,8 +2133,6 @@ host_facts:
    type: string
  - name: paintedwolf.can_task
    type: bool
- - name: paintedwolf.can_complete_leg
-   type: bool
  - name: paintedwolf.turn_surface
    type: string
    diagnostic: true
@@ -2207,12 +2171,6 @@ host_facts:
  - name: paintedwolf.can_render_view
    type: bool
  - name: paintedwolf.can_skills_read
-   type: bool
- - name: paintedwolf.can_wait
-   type: bool
- - name: paintedwolf.can_update_progress
-   type: bool
- - name: paintedwolf.can_preview_overlay
    type: bool
  - name: paintedwolf.can_fetch_url
    type: bool
@@ -2655,7 +2613,7 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.verdict_kept_open
    type: string
- - name: paintedwolf.cited_handle_ranges
+ - name: paintedwolf.citation_faults
    type: string
    diagnostic: true
  - name: paintedwolf.offset
@@ -2951,6 +2909,12 @@ host_facts:
  - name: paintedwolf.state
    type: string
    diagnostic: true
+ - name: paintedwolf.file_history_database
+   type: string
+   diagnostic: true
+ - name: paintedwolf.file_history_query
+   type: string
+   diagnostic: true
  - name: paintedwolf.version_binary
    type: bool
    diagnostic: true
@@ -3227,6 +3191,10 @@ host_facts:
  - name: paintedwolf.direct_work_returns
    type: bool
    observation: True when the coordinator flow table selects a surface admitting product writes once all workers finish and all results settle.
+   diagnostic: true
+ - name: paintedwolf.change_action
+   type: string
+   observation: What was asked of the named worker result (preview, promote, reject or shelve).
    diagnostic: true
  - name: paintedwolf.result_change
    type: string

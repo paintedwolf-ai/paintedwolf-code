@@ -244,6 +244,7 @@ func (e *Metadata) ProgramTable(ctx context.Context, filter platform.ToolFilter)
 		WithRecordsDatabase(filter.RecordsDatabase).
 		WithRootDatabases(filter.RootDatabases).
 		WithRecordRelations(records.relation).
+		WithRecordWrites(records.reach.WriteOperations).
 		WithDatabaseCommands(records.command), nil
 }
 

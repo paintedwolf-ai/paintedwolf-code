@@ -1,11 +1,13 @@
 package toolfeedback
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -13,12 +15,11 @@ import (
 
 func TestBlockedLandingOffersRecoveryWithoutDiscard(t *testing.T) {
 	bp := stockBlockPlane(t)
-	offered := []string{"preview_overlay", "promote_overlay", "ask_user", "reject_overlay", "task"}
-	ctx := toolreach.WithRequest(t.Context(), toolreach.Offered(offered))
+	ctx := toolreach.WithRequest(t.Context(), promptstest.RecordsWriteReach(t, []string{"landings.insert", "rejections.insert"}, "command"))
 	code := policycode.OverlayPromoteBlocked
 	for _, reason := range []string{"transaction_unfinished", "unknown_spelling", "git_boundary"} {
 		t.Run(reason, func(t *testing.T) {
-			err := bp.RejectObservation(ctx, "promote_overlay", "fixture", nil, &toolrejection.ToolReject{
+			err := bp.RejectObservation(ctx, "command", "fixture", nil, &toolrejection.ToolReject{
 				Code: code, Data: map[string]any{"reason": reason, "overlay_id": "result-1", "worker": "editor"},
 			})
 			ref, ok := guidance.RefusalFromError(err)
@@ -33,9 +34,7 @@ func TestBlockedLandingOffersRecoveryWithoutDiscard(t *testing.T) {
 				t.Fatal("no recovery offered")
 			}
 			for _, call := range calls {
-				switch call.Tool {
-				case "preview_overlay", "promote_overlay", "ask_user":
-				default:
+				if strings.Contains(fmt.Sprint(call.Args), "rejections") {
 					t.Errorf("unsafe action for a kept result: %+v", call)
 				}
 			}

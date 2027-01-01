@@ -15,9 +15,14 @@ import (
 // statement that stands for it. An argument with the name of a column needs no
 // entry.
 type ReleasedCall struct {
-	// Each names the argument whose elements are one row each. A column that an
-	// element leaves out takes the argument of the call itself.
+	// Each names the argument whose elements are one row each.
 	Each string `yaml:"each,omitempty"`
+	// OrEach names a second argument whose elements are rows of the same form.
+	OrEach string `yaml:"or_each,omitempty"`
+	// Clear names the argument that takes the place of all rows.
+	Clear string `yaml:"clear,omitempty"`
+	// Prefix stands before a number in the call's name of a row.
+	Prefix string `yaml:"prefix,omitempty"`
 	// Set gives columns a value that no argument carries.
 	Set map[string]string `yaml:"set,omitempty"`
 	// Columns and Where map a column to its argument.
@@ -81,43 +86,123 @@ func statementForCall(relations []Relation, tool string, args map[string]any) (C
 		}
 	}
 	placed := map[string]bool{}
-	var statements []string
+	var clears, statements []string
 	for _, c := range carriers {
 		call, declared := c.op.ReleasedCalls[tool]
 		if !declared && (len(carriers) > 1 || !c.op.inserts()) {
 			continue
 		}
-		rows, shared := []map[string]any{args}, map[string]any(nil)
-		if call.Each != "" {
-			rows, shared = elements(call.Each, args[call.Each]), args
+		if call.Clear != "" && args[call.Clear] != nil {
+			clears = append(clears, fmt.Sprintf("DELETE FROM %s;", c.relation.Name))
 		}
-		whole := true
-		for _, row := range rows {
+		if call.Each == "" {
 			used := map[string]bool{}
-			sql, ok := c.op.callStatement(c.relation, call, callValues{row: row, shared: shared, used: used, placed: placed})
-			if !ok {
-				whole = false
-				continue
-			}
-			statements = append(statements, sql)
-			if call.Each == "" {
+			if sql, ok := c.op.callStatement(c.relation, call, callValues{row: args, used: used, placed: placed}); ok {
+				statements = append(statements, sql)
 				maps.Copy(placed, used)
 			}
-			whole = whole && len(used) == len(row)
+			continue
 		}
-		if call.Each != "" && len(rows) > 0 {
-			placed[call.Each] = whole
+		for _, argument := range []string{call.Each, call.OrEach} {
+			rows := elements(argument, args[argument])
+			whole := true
+			for _, row := range rows {
+				used := map[string]bool{}
+				sql, ok := c.op.callStatement(c.relation, call, callValues{row: row, shared: args, used: used, placed: placed})
+				if ok {
+					statements = append(statements, sql)
+				}
+				whole = whole && ok && len(used) == len(row)
+			}
+			if len(rows) > 0 {
+				placed[argument] = whole
+			}
 		}
 	}
 	if len(statements) == 0 {
 		return CallStatement{}, false
 	}
+	statements = append(clears, statements...)
 	out := CallStatement{SQL: strings.Join(statements, "\n"), Relation: carriers[0].relation.Name}
 	if len(statements) > 1 {
 		out.SQL = "BEGIN;\n" + out.SQL + "\nCOMMIT;"
 	}
 	out.Unplaced = unplaced(args, placed)
 	return out, true
+}
+
+// RowStatement writes set into the relation and names the operation: a new row,
+// or the change or removal of the row that where names. A new row whose plain
+// column has a list becomes one row for each of its elements. It reports false
+// when no operation has that form or a value has no column an agent writes.
+func RowStatement(name Name, set, where map[string]any) (statement, operation string, ok bool) {
+	r, ok := Lookup(string(name))
+	if !ok || r.Write == nil {
+		return "", "", false
+	}
+	if len(where) == 0 {
+		if column, values := listedColumn(r, set); column != "" {
+			return rowsStatement(r, set, column, values)
+		}
+	}
+	row, call := maps.Clone(set), ReleasedCall{Where: map[string]string{}}
+	if row == nil {
+		row = map[string]any{}
+	}
+	for column, value := range where {
+		if _, both := set[column]; both {
+			return "", "", false
+		}
+		row[column], call.Where[column] = value, column
+	}
+	for _, op := range r.Write.Operations {
+		if op.inserts() != (len(where) == 0) || len(where) > 0 && op.hasForm(WriteFormUpdate) != (len(set) > 0) {
+			continue
+		}
+		used := map[string]bool{}
+		if sql, ok := op.callStatement(r, call, callValues{row: row, used: used}); ok && len(used) == len(row) {
+			return sql, op.ID, true
+		}
+	}
+	return "", "", false
+}
+
+// listedColumn finds the column that set gives a list though it holds one value.
+func listedColumn(r Relation, set map[string]any) (string, []any) {
+	for _, column := range slices.Sorted(maps.Keys(set)) {
+		if r.Write.Columns[column].Shape == ShapeJSON {
+			continue
+		}
+		switch values := set[column].(type) {
+		case []any:
+			return column, values
+		case []string:
+			out := make([]any, len(values))
+			for i, value := range values {
+				out[i] = value
+			}
+			return column, out
+		}
+	}
+	return "", nil
+}
+
+func rowsStatement(r Relation, set map[string]any, column string, values []any) (statement, operation string, ok bool) {
+	for _, value := range values {
+		row := maps.Clone(set)
+		row[column] = value
+		one, op, ok := RowStatement(r.Name, row, nil)
+		if !ok {
+			return "", "", false
+		}
+		if statement == "" {
+			statement, operation = one, op
+			continue
+		}
+		_, tuple, _ := strings.Cut(one, "\nVALUES ")
+		statement = strings.TrimSuffix(statement, ";") + ",\n  " + tuple
+	}
+	return statement, operation, statement != ""
 }
 
 // elements are an argument's elements as rows. A bare value is the row's one
@@ -202,7 +287,7 @@ func (op WriteOperation) callStatement(r Relation, call ReleasedCall, args callV
 		if value == nil {
 			return "", false
 		}
-		where = append(where, column+" = "+sqlValue(r.Write.Columns[column].Shape, value))
+		where = append(where, column+" = "+call.rowName(r.Write.Columns[column].Shape, value))
 	}
 	if len(where) == 0 {
 		return "", false
@@ -219,6 +304,17 @@ func (op WriteOperation) callStatement(r Relation, call ReleasedCall, args callV
 		sets[i] = columns[i] + " = " + values[i]
 	}
 	return fmt.Sprintf("UPDATE %s SET %s\nWHERE %s;", r.Name, strings.Join(sets, ", "), condition), true
+}
+
+// rowName is the value that finds a row, as a number when the call's name for
+// the row is one behind the prefix.
+func (call ReleasedCall) rowName(shape ColumnShape, value any) string {
+	if text, ok := value.(string); ok && call.Prefix != "" {
+		if number, err := strconv.ParseUint(strings.TrimPrefix(text, call.Prefix), 10, 63); err == nil {
+			return strconv.FormatUint(number, 10)
+		}
+	}
+	return sqlValue(shape, value)
 }
 
 var expressionArgument = regexp.MustCompile(`\{([a-z_]+)\}`)

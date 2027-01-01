@@ -76,7 +76,7 @@ func TestAWatchedCommandsEndIsShownOnce(t *testing.T) {
 						t.Fatalf("the watch showed a known end again: %d", shown)
 					}
 				case "wait":
-					selected, err := store.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: []string{registered.Handle}})
+					selected, err := SelectOrPark(ctx, t, store, SelectRequest{Owner: owner, Handles: []string{registered.Handle}})
 					testutil.FailErr(t, "wait on the watch", err)
 					commands := WinnerCommands(selected.Winner.Report)
 					if !slices.Equal(commands, []string{handle}) {

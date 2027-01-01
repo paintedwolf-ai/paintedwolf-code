@@ -11,18 +11,18 @@ import (
 const rejectedWorkerMutationFact = "profile_mutation_capable"
 
 // RequireAskReadScope checks the profile and the resolved work scope together.
-func RequireAskReadScope(tool string, mutationCapable, known bool, scope api.TaskScope) error {
+func RequireAskReadScope(mutationCapable, known bool, scope api.TaskScope) error {
 	scope = scope.Normalized()
 	if !known || mutationCapable {
 		return &toolrejection.ToolReject{
 			Code: policycode.SessionAskModeActive,
-			Data: map[string]any{"tool": tool, "reason": "mutating_profile", rejectedWorkerMutationFact: true, "scope_mode": string(scope.Mode)},
+			Data: map[string]any{"reason": "mutating_profile", rejectedWorkerMutationFact: true, "scope_mode": string(scope.Mode)},
 		}
 	}
 	if scope.Mode != api.TaskScopeModeRead || scope.BaseOverlayID != "" {
 		return &toolrejection.ToolReject{
 			Code: policycode.SessionAskModeActive,
-			Data: map[string]any{"tool": tool, "reason": "write_scope", rejectedWorkerMutationFact: false, "scope_mode": string(scope.Mode)},
+			Data: map[string]any{"reason": "write_scope", rejectedWorkerMutationFact: false, "scope_mode": string(scope.Mode)},
 		}
 	}
 	return nil

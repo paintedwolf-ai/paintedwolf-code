@@ -43,7 +43,7 @@ The **Workers** tab lists the whole session family, nested workers included, fro
 
 After the row is rewritten, a separate event wakes the coordinator. The wake is a scheduling signal; the committed result is the record. Whether a completion still wakes or kicks, and what the kick says, is decided at delivery, not when the worker finished ([Coordination](coordination.md#progress-and-waves)).
 
-`request_decision` is not a terminal result. It holds the round in `asking` and delivers a parent checkpoint; the answer resumes the same round. Only settlement (`complete_leg`, failure or cancellation) mints a result handle.
+A decision request is not a terminal result. It holds the round in `asking` and delivers a parent checkpoint; the answer resumes the same round. Only settlement (a delivery, failure or cancellation) mints a result handle.
 
 ## Cancellation and retry
 
@@ -79,7 +79,7 @@ A source change creates a verification obligation, satisfied only by a host rece
 
 ## Completion path
 
-Workers finish through `complete_leg`. Submission validates the report against the current job and stores an acceptance receipt, which is the completion record. An oversized report is refused with `WORKER_SUMMARY_TOO_LONG` for repair, never truncated; identity, leg status, proof, obligations and decision state are always delivered.
+Workers finish by writing a row into `deliveries`. Committing it validates the report against the current job; a refusal leaves the round open. The accepted report is recorded when the command that wrote it ends, which ends the round, and that record is the completion. An oversized report is refused with `WORKER_SUMMARY_TOO_LONG` for repair, never truncated; identity, leg status, proof, obligations and decision state are always delivered.
 
 Before acknowledging, the host resolves every citation, finding path, line and excerpt against evidence delivered to this job. An unobserved path blocks its finding; a mismatched excerpt rejects the submission for repair. A later round may cite the worker's own earlier results as provenance, never as an observation of current source.
 

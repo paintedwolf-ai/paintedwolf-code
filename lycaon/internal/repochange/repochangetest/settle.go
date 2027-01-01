@@ -15,7 +15,7 @@ import (
 func Settle(t testing.TB, root string) {
 	t.Helper()
 	testutil.WaitFor(t, "the clock passes the fixture's last change", func() bool {
-		settled := true
+		settled, tree := true, fspath.TakeTreeFloor(root)
 		testutil.FailErr(t, "read fixture", filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 			if err != nil || !entry.IsDir() && !entry.Type().IsRegular() {
 				return err
@@ -33,7 +33,8 @@ func Settle(t testing.TB, root string) {
 			if err != nil {
 				return err
 			}
-			settled = settled && floor.Settles(fspath.ObserveFile(info))
+			seen := fspath.ObserveFile(info)
+			settled = settled && floor.Settles(seen) && tree.Settles(seen)
 			return nil
 		}))
 		return settled

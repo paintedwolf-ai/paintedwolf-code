@@ -262,6 +262,12 @@ func registerServerHooks(b *serveBuilder, extensionJournal *extensionstate.SQLJo
 		return err
 	}
 	if err := b.registerRecovery(bootrecovery.Entry{
+		Name: "scan-requests", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseServe,
+		Run: b.scanning.Requests.Recover,
+	}); err != nil {
+		return err
+	}
+	if err := b.registerRecovery(bootrecovery.Entry{
 		Name: "preparing-sessions", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseServe,
 		Run: b.server.Server.Admin.SessionAdmin.Lifecycle.ResumePreparingSessions,
 	}); err != nil {

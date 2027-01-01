@@ -38,7 +38,7 @@ The runner confines each scanner to its declared root, environment, and egress, 
 
 Every driver hands its output to one registered parser; the host stamps identity, scope, and snapshot afterwards ([Evidence binding](scan-findings.md#evidence-binding)). Parser errors, skipped rules, and unscanned targets make coverage `partial`, and infrastructure failures make it `unavailable`. Partial is never clean, and engine limits are coverage limitations, not vulnerabilities ([Agent summary](scan-findings.md#agent-summary)). An incremental run carries untouched findings forward only from a base with the same execution identity; without one, the result is partial rather than an invented full set.
 
-## `scan_compare` (verify-fix diff)
+## `scan_comparison` (verify-fix diff)
 
 Comparison shows how a finding set changed between two immutable inputs:
 

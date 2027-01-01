@@ -15,7 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/worker/workertest"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
 
@@ -39,8 +38,7 @@ func ContractToolRuntime(t *testing.T) *toolhost.Runtime {
 	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})))
 	rt.Authority.ApplyGuidanceRejects(guidance.NewStaticRejectFormatter(hints))
 	WireContractBlockPlane(t, rt, guidance.NewStaticRejectFormatter(hints))
-	queue, tasks := workertest.OnDatabase(t, sqlDB, 2)
-	registerCatalogToolsOnto(t, rt.Registry, sqlDB, queue, tasks)
+	registerCatalogToolsOnto(t, rt.Registry)
 	return rt
 }
 

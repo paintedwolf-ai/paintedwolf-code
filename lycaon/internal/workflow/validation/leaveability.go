@@ -136,8 +136,8 @@ func RequiredSurfaceToolsForPhase(m workflowdef.Manifest, p workflowdef.PhaseDef
 		add(toolcontract.ToolCommand)
 	}
 	if PhaseImpliesHITLTools(p) {
-		add(toolcontract.ToolAskUser)
-		add(toolcontract.ToolWait)
+		// A question to the user is a record that command writes.
+		add(toolcontract.ToolCommand)
 	}
 	// A review phase is left with a verdict, and both are rows that a command writes.
 	if p.ReviewLoop != nil {
@@ -175,10 +175,9 @@ func ValidateResolvedSurfaceTools(m workflowdef.Manifest, p workflowdef.PhaseDef
 			if p.ReviewLoop != nil {
 				out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("missing_review_verdict_tool"), field+".review_loop", facts))
 			}
-		case toolcontract.ToolAskUser, toolcontract.ToolWait:
-			out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("missing_hitl_tools"),
-				field+".gates",
-				map[string]any{"phase": p.ID, "tool": tool, "surface": surfaceID}))
+			if PhaseImpliesHITLTools(p) {
+				out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("missing_hitl_tools"), field+".gates", facts))
+			}
 		}
 	}
 	out = append(out, ValidateReviewSpawnRoster(m, p, surfaceID)...)
@@ -189,7 +188,7 @@ func ValidateResolvedSurfaceTools(m workflowdef.Manifest, p workflowdef.PhaseDef
 // ValidateGatedCloseoutAsk requires a human-input path for gated closeout.
 func ValidateGatedCloseoutAsk(p workflowdef.PhaseDef, surfaceID string, surfaceTools []string) []api.ComposeValidationError {
 	surfaceID = strings.TrimSpace(surfaceID)
-	if !p.Closeout.Gated() || surfaceID == "" || containsToolID(surfaceTools, toolcontract.ToolAskUser) {
+	if !p.Closeout.Gated() || surfaceID == "" || containsToolID(surfaceTools, toolcontract.ToolCommand) {
 		return nil
 	}
 	return []api.ComposeValidationError{workflowdiag.EmitDefault(

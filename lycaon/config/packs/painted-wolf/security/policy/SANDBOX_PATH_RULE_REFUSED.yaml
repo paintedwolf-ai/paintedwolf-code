@@ -5,7 +5,6 @@ on: tool.post_invoke
 selector:
   x-paintedwolf-tools:
     - {class: program_execution}
-    - {family: command_job, class: polls_work}
 requires_facts: [paintedwolf.confine_applied, paintedwolf.refused_path_rules, paintedwolf.refused_rule_paths, paintedwolf.sandbox_advice_applies, paintedwolf.worker_leg]
 when: >-
   paintedwolf.confine_applied && size(paintedwolf.refused_rule_paths) > 0 && paintedwolf.sandbox_advice_applies

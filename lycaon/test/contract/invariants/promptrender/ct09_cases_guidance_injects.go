@@ -282,7 +282,9 @@ func (s scanListStub) ListBySessionID(context.Context, string) ([]api.CodeScan, 
 // stock coordinators through RenderPendingNudge.
 func scanFinishedCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
 	reps := coordinatorRepsBy(e.cReps, func(coordRep) bool { return true },
-		func(cr coordRep) string { return offers(cr.auth, "scan_compare", "wait") })
+		func(cr coordRep) string {
+			return fmt.Sprint(offers(cr.auth, "wait"), cr.auth.Reader.Facts()["can_read"])
+		})
 	statuses := api.CodeScanStatusTerminalValues()
 	names := make([]string, len(statuses))
 	for i, status := range statuses {
@@ -295,7 +297,7 @@ func scanFinishedCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, e
 	}
 	running := [][]string{nil, {"scan-2"}, {"scan-2", "scan-3"}}
 	knobs := []casegen.Knob{
-		repKnob([]string{"profile_has_scan_compare", "profile_has_wait"}, len(reps), func(i int) string { return reps[i].state.ID }),
+		repKnob([]string{casegen.AnyFact}, len(reps), func(i int) string { return reps[i].state.ID }),
 		indexKnob("status", []string{"scan_status", "scan_complete"}, names),
 		indexKnob("coverage", []string{"scan_partial"}, covered),
 		indexKnob("found", []string{"scan_findings_count"}, []string{"none", "some"}),
@@ -448,26 +450,20 @@ func rejectCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase, error) 
 // renders it: the delivered references and summary levels, whose
 // through_ord covers every compacted source, and the session revision digest,
 // which renders the summary level with no ordinal. Its reader has the session
-// records, only recall, or neither.
+// records or not.
 func continuationRecordCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
-	var records, recall *hoststate.TurnAuthority
+	var records *hoststate.TurnAuthority
 	for i, cr := range e.cReps {
 		if cr.auth.Reader.Mints()["read"] && cr.auth.Reach.RecordsDatabase(recordrelations.Messages) != "" {
 			records = &e.cReps[i].auth
 			break
 		}
 	}
-	for i, wr := range e.wReps {
-		if wr.auth.Reach.ReadsHistory() && wr.auth.Reach.RecordsDatabase(recordrelations.Messages) == "" {
-			recall = &e.wReps[i].auth
-			break
-		}
-	}
-	if records == nil || recall == nil {
-		return nil, fmt.Errorf("no coordinator for records (%t) or no worker for recall without records (%t)", records != nil, recall != nil)
+	if records == nil {
+		return nil, fmt.Errorf("no coordinator with the session records")
 	}
 	knobs := []casegen.Knob{
-		repKnob([]string{"session_records", "can_read_history"}, 3, func(i int) string { return []string{"records", "recall", "none"}[i] }),
+		repKnob([]string{"session_records"}, 2, func(i int) string { return []string{"records", "none"}[i] }),
 		indexKnob("record", []string{"through_ord"}, []string{"summary", "references", "revision"}),
 		indexKnob("source", []string{"s.handles", "s.tool"}, []string{"message", "handles", "message-without-tool"}),
 	}
@@ -475,10 +471,7 @@ func continuationRecordCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceC
 		unit: "guidance/compaction/continuation-record", recipient: unscopedRecipient, knobs: knobs,
 		render: func(ctx context.Context, e *guidanceCaseEnv, set casegen.Setting) (guidanceRender, error) {
 			reach, auth := records.Reach, *records
-			switch knobValue[int](knobs, set, "rep") {
-			case 1:
-				reach, auth = recall.Reach, *recall
-			case 2:
+			if knobValue[int](knobs, set, "rep") == 1 {
 				reach, auth = toolreach.Offered(nil), e.zeroAuth()
 			}
 			source := map[string]any{"tool": "command", "handles": []string(nil), "message_id": "m-3"}
@@ -724,7 +717,7 @@ func specPostureCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase, er
 // the board marked truncated.
 func boardOrientationCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
 	reps := coordinatorRepsBy(e.cReps, func(cr coordRep) bool { return cr.state.RootCount > 1 },
-		func(cr coordRep) string { return offers(cr.auth, "pack_board") })
+		func(cr coordRep) string { return fmt.Sprint(cr.auth.Reader.Facts()["coordination_records"]) })
 	if len(reps) == 0 {
 		return nil, fmt.Errorf("no stock coordinator with two folders")
 	}
@@ -809,7 +802,7 @@ func workerRepsBy(reps []workerRep, keep func(workerRep) bool, key func(workerRe
 func workerTaskAssignmentCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
 	reps := workerRepsBy(e.wReps, func(workerRep) bool { return true },
 		func(wr workerRep) string {
-			return fmt.Sprintf("%t|%s|%v", wr.auth.Reader.Held()["command_mutation"], offers(wr.auth, "read_review", "scan_query", "record_finding", "read_findings"), wr.auth.Reader.Facts()["can_write"])
+			return fmt.Sprintf("%t|%s|%v", wr.auth.Reader.Held()["command_mutation"], offers(wr.auth), []any{wr.auth.Reader.Facts()["can_write"], wr.auth.Reader.Facts()["can_read"]})
 		})
 	knobs := []casegen.Knob{
 		repKnob([]string{casegen.AnyFact}, len(reps), func(i int) string { return reps[i].ws.ID }),
@@ -891,7 +884,7 @@ func workerTaskAssignmentCases(_ context.Context, e *guidanceCaseEnv) ([]guidanc
 func workerLegCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
 	reps := workerRepsBy(e.wReps, func(workerRep) bool { return true },
 		func(wr workerRep) string {
-			return offers(wr.auth, "record_finding", "read_findings") + fmt.Sprint(wr.auth.Reader.Facts()["coordination_records"]) +
+			return fmt.Sprint(wr.auth.Reader.Facts()["coordination_records"]) +
 				fmt.Sprintf("|res=%v", wr.auth.Reader.CanWriteRecordRelation(recordrelations.PathReservations, recordrelations.WriteFormInsert, "path") &&
 					wr.auth.Reader.CanWriteRecordRelation(recordrelations.PathReservations, recordrelations.WriteFormDelete))
 		})

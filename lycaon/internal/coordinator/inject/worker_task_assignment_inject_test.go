@@ -28,8 +28,8 @@ func TestWorkerAssignmentCarriesInventoryIndependentlyOfTheBrief(t *testing.T) {
 		ScanInventory: inventory,
 	})
 	testutil.FailErr(t, "render inventory assignment", err)
-	if !strings.Contains(out, inventory) || !strings.Contains(out, "scan_query") {
-		t.Fatalf("independent inventory or continuation tool missing: %s", out)
+	if !strings.Contains(out, inventory) || !strings.Contains(out, "scan_groups") {
+		t.Fatalf("independent inventory or continuation query missing: %s", out)
 	}
 }
 

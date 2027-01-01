@@ -54,7 +54,7 @@ func TestWorkerCopyBranchCoverageAndMissingFacts(t *testing.T) {
 			for _, more := range []bool{false, true} {
 				block, err := inject.RenderWorkerMessagesBlock(context.Background(), renderer, "s-msg", recipient, []inject.WorkerMessageLine{
 					{Worker: "w1", Seq: 1, ReplyTo: []int64{1}, NeedsReply: needsReply, Body: "note", ArtifactRef: "art-1"},
-				}, more)
+				}, more, 0)
 				contractcheck.FailErr(t, "render worker messages", err)
 				parts := inject.WorkerMessagesParts(block, recipient)
 				if len(parts) != 2 {
@@ -249,7 +249,7 @@ func TestWorkerCopyAbsentStates(t *testing.T) {
 		t.Fatalf("expected empty turn-state block with no workers or gates, got %q", emptyTurnState)
 	}
 
-	emptyMsgs, err := inject.RenderWorkerMessagesBlock(context.Background(), renderer, "s-empty", "worker", nil, false)
+	emptyMsgs, err := inject.RenderWorkerMessagesBlock(context.Background(), renderer, "s-empty", "worker", nil, false, 0)
 	contractcheck.FailErr(t, "render no messages", err)
 	if emptyMsgs.Header != "" || emptyMsgs.Messages != "" || inject.WorkerMessagesParts(emptyMsgs, "worker") != nil {
 		t.Fatalf("expected empty message block when no messages exist, got %+v", emptyMsgs)

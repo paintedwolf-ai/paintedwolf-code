@@ -151,7 +151,7 @@ phases:
 // shipped surface is.
 func requireMissingCommand(t *testing.T, phase workflowdef.PhaseDef, want workflowdiag.Code) {
 	t.Helper()
-	for _, d := range workflowvalidation.ValidateResolvedSurfaceTools(workflowdef.Manifest{ID: "inv"}, phase, "fixture", []string{"ask_user"}) {
+	for _, d := range workflowvalidation.ValidateResolvedSurfaceTools(workflowdef.Manifest{ID: "inv"}, phase, "fixture", nil) {
 		if d.Code == string(want) {
 			return
 		}
@@ -180,41 +180,24 @@ func failClosedRequiredToolClasses() []failClosedClass {
 			},
 		},
 		{
-			Name: "hitl_facts_need_ask_user_wait",
+			Name: "question_gate_needs_command",
 			Code: workflowdiag.MustCode("missing_hitl_tools"),
-			YAML: `id: inv-hitl
-version: 1.0.0
-agents: [{ id: implementer, tools: profile }]
-phases:
-  - id: intake
-    activity_label: Understanding the request
-    coordinator_surface: plan_stub
-    surface_template: agents/coordinator-surface-plan.md
-    mode_refs: [plan-stub]
-    complete_when: gates_satisfied
-    gates: [hitl_consulted:intake]
-    advance: { when_gate_met: coordinator }
-    next: done
-  - id: done
-    activity_label: Wrapping up
-    coordinator_surface: await_user
-    surface_template: agents/coordinator-surface-plan.md
-    mode_refs: [await-user-input]
-    terminal: true
-    complete_when: orchestration_complete
-`,
+			Probe: func(t *testing.T) {
+				requireMissingCommand(t, workflowdef.PhaseDef{ID: "intake", Gates: []string{"hitl_consulted:intake"}},
+					workflowdiag.MustCode("missing_hitl_tools"))
+			},
 		},
 		{
-			Name: "progress_gated_needs_update_progress",
-			Code: workflowdiag.MustCode("surface_missing_update_progress"),
+			Name: "progress_gated_needs_command",
+			Code: workflowdiag.MustCode("surface_gated_without_plan"),
 			Probe: func(t *testing.T) {
 				// TestModePathsDoesNotAppendBundledSurfaceCatalogErrors gives the
 				// producer a violating surface; here the shipped ones stay clean.
-				if !progress.SurfaceMissingUpdateProgress([]string{"write", "read"}) {
-					t.Fatal("predicate must flag gated tools without update_progress")
+				if !progress.GatedWithoutPlan([]string{"write", "read"}) {
+					t.Fatal("predicate must flag gated tools without command")
 				}
-				if progress.SurfaceMissingUpdateProgress([]string{"write", "update_progress"}) {
-					t.Fatal("predicate must accept gated tools paired with update_progress")
+				if progress.GatedWithoutPlan([]string{"write", "command"}) {
+					t.Fatal("predicate must accept gated tools paired with command")
 				}
 				diags, err := workflowvalidate.ValidateCatalog(t.Context(), workflowvalidate.CatalogValidateOptions{
 					ConfigRoot: configlayout.FindModuleRoot(),
@@ -222,7 +205,7 @@ phases:
 				})
 				testutil.FailErr(t, "ValidateCatalog bundled", err)
 				for _, d := range diags {
-					if d.Code == string(workflowdiag.MustCode("surface_missing_update_progress")) {
+					if d.Code == string(workflowdiag.MustCode("surface_gated_without_plan")) {
 						t.Fatalf("bundled surfaces violate progress SSOT: %v", d)
 					}
 				}

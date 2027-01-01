@@ -2,6 +2,7 @@ package assembly
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
@@ -23,8 +24,9 @@ type MessageDeliveryRecorder interface {
 // PendingMessageRead identifies one message whose complete body was placed in
 // the current request and will be recorded as read if the provider answers.
 type PendingMessageRead struct {
-	WorkerID  string
-	Seq       int64
+	WorkerID string
+	Seq      int64
+	// Recipient is empty for a queried message, which its reader's session decides.
 	Recipient inject.WorkerMessageRecipient
 	// Outcome is how the request settles the message; zero means it was shown.
 	Outcome MessageOutcome
@@ -42,13 +44,12 @@ const (
 	MessageScreened
 )
 
-// QueriedMessages are the coordinator messages that command results in this
-// request carry whole or screened. Results the request cut or replaced carry
+// QueriedMessages are the messages that command results in this request carry whole or screened. Results the request cut or replaced carry
 // none, because their stdout no longer matches its receipt.
 func QueriedMessages(messages []api.Message) []PendingMessageRead {
 	var out []PendingMessageRead
 	for _, reads := range transcript.DeliveredMessageReads(messages) {
-		item := PendingMessageRead{WorkerID: reads.WorkerID, Seq: reads.Seq, Recipient: inject.RecipientCoordinator}
+		item := PendingMessageRead{WorkerID: reads.WorkerID, Seq: reads.Seq}
 		switch reads.State {
 		case toolcontract.MessageReadComplete:
 			item.Outcome = MessageQueried
@@ -67,7 +68,9 @@ type MessageDelivery struct {
 	Recipient inject.WorkerMessageRecipient
 	Lines     []inject.WorkerMessageLine
 	More      bool
-	Pending   []PendingMessageRead
+	// Notes is how many of its coordinator's notes a worker has yet to read.
+	Notes   int
+	Pending []PendingMessageRead
 }
 
 // WorkerRoundDelivery pairs a worker's running round frame with the opening
@@ -79,7 +82,7 @@ type WorkerRoundDelivery struct {
 
 // workerMessagesInject renders the messages the recorder prepared, for a
 // coordinator or a worker alike.
-func (e *turnContextAssembler) workerMessagesInject(ctx context.Context, sess *api.Session, turn *TurnAssemblyScratch) (api.Message, bool, error) {
+func (e *turnContextAssembler) workerMessagesInject(ctx context.Context, sess *api.Session, coordinator bool, frame inject.CoordinatorTurnFrame, history []api.Message, turn *TurnAssemblyScratch) (api.Message, bool, error) {
 	recorder := e.deps.Deliveries.Messages
 	if recorder == nil || sess == nil {
 		return api.Message{}, false, nil
@@ -88,7 +91,17 @@ func (e *turnContextAssembler) workerMessagesInject(ctx context.Context, sess *a
 	if err != nil {
 		return api.Message{}, false, err
 	}
-	block, err := inject.RenderWorkerMessagesBlock(ctx, e.deps.Injects, sess.ID, delivery.Recipient, delivery.Lines, delivery.More)
+	if len(delivery.Lines) == 0 && delivery.Notes == 0 {
+		return api.Message{}, false, nil
+	}
+	if e.surface == nil {
+		return api.Message{}, false, errors.New("worker messages need the turn's tools")
+	}
+	reader, err := e.surface.recipientReader(ctx, sess, coordinator, frame, history, turn)
+	if err != nil {
+		return api.Message{}, false, err
+	}
+	block, err := inject.RenderWorkerMessagesBlock(ctx, e.deps.Injects, reader, sess.ID, delivery.Recipient, delivery.Lines, delivery.More, delivery.Notes)
 	if err != nil {
 		return api.Message{}, false, err
 	}

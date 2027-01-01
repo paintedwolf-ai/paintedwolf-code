@@ -327,9 +327,8 @@ func TestAuthorityBoundariesUntrustedWorkerProseAndWorkerToolConfinement(t *test
 	}
 
 	coordinatorOnly := []string{
-		"task", "instruct_worker", "answer_decision", "worker_cancel",
+		"task", "instruct_worker", "worker_cancel",
 		"promote_overlay", "reject_overlay", "shelve_overlay", "preview_overlay",
-		"ask_user",
 	}
 	for _, agent := range agentReg.List() {
 		if agent.ID == orchestration.ProfileCoordinator {

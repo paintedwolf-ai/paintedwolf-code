@@ -171,17 +171,6 @@ func TestRevisedBlueprintRestagesUnstartedWorkersAndLeavesStartedOnes(t *testing
 	if leg := revised.Legs[1]; leg.State != "planned" || !slices.Equal(leg.Files, []string{"internal/svc/b2.go"}) {
 		t.Fatalf("an unstarted worker kept its old task: %+v", leg)
 	}
-
-	names, err := env.svc.PlanWorkers(t.Context(), env.coord.SessionID, featurePlan)
-	testutil.FailErr(t, "plan workers", err)
-	if len(names) != 2 || !names["leg-1"] || !names["leg-2"] {
-		t.Fatalf("plan workers = %v, want the two open legs", names)
-	}
-	other, err := env.svc.PlanWorkers(t.Context(), env.coord.SessionID, "feature.md")
-	testutil.FailErr(t, "plan workers by another path", err)
-	if len(other) != 0 {
-		t.Fatalf("a different path matched this plan's workers: %v", other)
-	}
 }
 
 func TestPlanningUnderAWorkflowRunBindsWorkersToIt(t *testing.T) {

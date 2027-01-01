@@ -55,7 +55,7 @@ func (l *toolBatch) settlementHostFault(ctx context.Context, sess *api.Session, 
 	msg.ToolResult.Invocation = receipt
 	return singleToolOutcome{
 		toolName: tc.Name, toolMsg: msg, endTurn: fault,
-		taskCommitted: run.startedWorker(tc.Name), planItemCompleted: run.captures.planItemCompleted, operations: run.captures.operations,
+		taskCommitted: run.startedWorker(), operations: run.captures.operations, planItemCompleted: run.captures.planItemCompleted, operations: run.captures.operations,
 	}
 }
 

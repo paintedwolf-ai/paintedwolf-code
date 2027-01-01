@@ -13,12 +13,12 @@ import (
 const (
 	maxCoverageSchemaDepth = 8
 	wireSchemaRefPrefix    = "#/components/schemas/"
-	// verdictColumn stands for the shape of a verdict, which no tool carries.
-	verdictColumn = "verdicts.verdict"
+	verdictColumn          = "verdicts.verdict"
+	deliverySchema         = "deliveries_insert"
 )
 
 // compareCoverageSchemas verifies that the coverage review an agent writes, in a
-// tool's arguments or in a verdict, agrees with OpenAPI CoverageReview,
+// delivery or in a verdict, agrees with OpenAPI CoverageReview,
 // CoverageAssessment, and common input fields of CitationGroundingCitedEvidence
 // without admitting values the typed Go decoders reject.
 func compareCoverageSchemas(toolName string, review, wireSchemas map[string]any) []string {

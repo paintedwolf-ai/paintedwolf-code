@@ -18,7 +18,7 @@ import (
 
 func applyPlannedWorkerTask(
 	ctx context.Context,
-	deps TaskToolDeps,
+	deps StartDeps,
 	tctx tools.ToolContext,
 	projectID string,
 	workID string,
@@ -34,7 +34,7 @@ func applyPlannedWorkerTask(
 	if name != "" && name != w.Name {
 		return nil, nil, nil, &toolrejection.ToolReject{
 			Code: policycode.ToolArgsInvalid,
-			Data: map[string]any{"tool": "task", "field": "name", "worker": w.Name, "reason": "planned_worker_name_mismatch"},
+			Data: map[string]any{"field": "name", "worker": w.Name, "reason": "planned_worker_name_mismatch"},
 		}
 	}
 	*scope, files = roundFocus(*scope, files, w, nil)
@@ -64,7 +64,7 @@ func roundFocus(scope api.TaskScope, files []string, plan workerrecords.Worker, 
 	return scope, files
 }
 
-func resolveTaskBaseResultID(ctx context.Context, deps TaskToolDeps, task api.WorkerTask) (string, error) {
+func resolveTaskBaseResultID(ctx context.Context, deps StartDeps, task api.WorkerTask) (string, error) {
 	baseJob := strings.TrimSpace(task.EffectiveScope().BaseOverlayID)
 	if baseJob == "" {
 		return "", nil
@@ -81,7 +81,7 @@ func resolveTaskBaseResultID(ctx context.Context, deps TaskToolDeps, task api.Wo
 
 // checkTaskBaseFolders refuses to build on a result from other folders than
 // the chat now uses.
-func checkTaskBaseFolders(ctx context.Context, deps TaskToolDeps, tctx tools.ToolContext, scope api.TaskScope) error {
+func checkTaskBaseFolders(ctx context.Context, deps StartDeps, tctx tools.ToolContext, scope api.TaskScope) error {
 	if len(tctx.Source.Roots) == 0 {
 		return nil
 	}
@@ -93,13 +93,13 @@ func checkTaskBaseFolders(ctx context.Context, deps TaskToolDeps, tctx tools.Too
 		return errors.New("worker lanes unavailable")
 	}
 	if err := deps.Lanes.Lanes.CheckResultWorkspace(ctx, strings.TrimSpace(scope.BaseOverlayID), handle, tctx.Source.Roots); err != nil {
-		return deps.Lanes.nameMismatch(ctx, tctx, err, ToolRejectFromError("task", "", "", err, handle))
+		return deps.Lanes.nameMismatch(ctx, tctx, err, ToolRejectFromError("workers.insert", "", "", err, handle))
 	}
 	return nil
 }
 
 // bindReviewSubject resolves the sealed result the task addresses.
-func bindReviewSubject(ctx context.Context, deps TaskToolDeps, tctx tools.ToolContext, handle string) (*workerrecords.ReviewSubject, error) {
+func bindReviewSubject(ctx context.Context, deps StartDeps, tctx tools.ToolContext, handle string) (*workerrecords.ReviewSubject, error) {
 	if handle == "" {
 		return nil, nil
 	}
@@ -111,13 +111,13 @@ func bindReviewSubject(ctx context.Context, deps TaskToolDeps, tctx tools.ToolCo
 }
 
 // A prerequisite follows its producer from its latest round onwards.
-func resolveTaskPrerequisites(ctx context.Context, deps TaskToolDeps, tctx tools.ToolContext, after []string) ([]string, error) {
+func resolveTaskPrerequisites(ctx context.Context, deps StartDeps, tctx tools.ToolContext, after []string) ([]string, error) {
 	actor := coordinatorActor(tctx)
 	jobs := make([]string, 0, len(after))
 	for _, name := range after {
 		w, err := deps.WorkerRecords.Resolve(ctx, actor, name)
 		if errors.Is(err, workerrecords.ErrWorkerNotFound) {
-			return nil, &toolrejection.ToolReject{Code: policycode.WorkerNameUnknown, Data: map[string]any{"tool": "task", "worker": name}}
+			return nil, &toolrejection.ToolReject{Code: policycode.WorkerNameUnknown, Data: map[string]any{"worker": name}}
 		}
 		if err != nil {
 			return nil, err
@@ -127,7 +127,7 @@ func resolveTaskPrerequisites(ctx context.Context, deps TaskToolDeps, tctx tools
 			return nil, err
 		}
 		if len(rounds) == 0 {
-			return nil, &toolrejection.ToolReject{Code: policycode.WorkerNameUnknown, Data: map[string]any{"tool": "task", "worker": name}}
+			return nil, &toolrejection.ToolReject{Code: policycode.WorkerNameUnknown, Data: map[string]any{"worker": name}}
 		}
 		jobs = append(jobs, rounds[len(rounds)-1].JobID)
 	}
@@ -138,17 +138,17 @@ func reviewReject(handle string, err error) error {
 	var settled *workerops.ReviewSettledError
 	switch {
 	case errors.Is(err, workerrecords.ErrResultNotFound):
-		return &toolrejection.ToolReject{Code: policycode.ResultHandleUnknown, Data: map[string]any{"tool": "task", "overlay_id": handle}}
+		return &toolrejection.ToolReject{Code: policycode.ResultHandleUnknown, Data: map[string]any{"overlay_id": handle}}
 	case errors.Is(err, workerrecords.ErrSourceUnavailable):
-		return &toolrejection.ToolReject{Code: policycode.ReviewSourceUnavailable, Data: map[string]any{"tool": "task", "overlay_id": handle}}
+		return &toolrejection.ToolReject{Code: policycode.ReviewSourceUnavailable, Data: map[string]any{"overlay_id": handle}}
 	case errors.Is(err, workerops.ErrReviewNoChanges):
-		return &toolrejection.ToolReject{Code: policycode.ReviewOfNoChanges, Data: map[string]any{"tool": "task", "overlay_id": handle}}
+		return &toolrejection.ToolReject{Code: policycode.ReviewOfNoChanges, Data: map[string]any{"overlay_id": handle}}
 	case errors.As(err, &settled):
 		status := api.WorkerMergeStatusRejected
 		if settled.Change == workerrecords.ChangeLanded {
 			status = api.WorkerMergeStatusMerged
 		}
-		return &toolrejection.ToolReject{Code: policycode.ReviewOfNotAdmitted, Data: map[string]any{"tool": "task", "overlay_id": handle, "worker": settled.Worker, "merge_status": string(status)}}
+		return &toolrejection.ToolReject{Code: policycode.ReviewOfNotAdmitted, Data: map[string]any{"overlay_id": handle, "worker": settled.Worker, "merge_status": string(status)}}
 	}
 	return err
 }

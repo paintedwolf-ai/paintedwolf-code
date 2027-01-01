@@ -8,7 +8,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -41,8 +40,6 @@ type EnrichInput struct {
 	// BlueprintPath is relative to the session root.
 	BlueprintPath string
 	Workflow      feedback.WorkflowEvaluationContext
-
-	BatchPhase string
 }
 
 type EnrichResult struct {
@@ -95,7 +92,6 @@ func (e *ToolOutputEnricher) Enrich(ctx context.Context, in EnrichInput) EnrichR
 	toolSpecific = e.renderRecordOutcomeNotices(in, acc) || toolSpecific
 	toolSpecific = e.appendTUINotDrivenIfNeeded(ctx, in, acc) || toolSpecific
 	if strings.TrimSpace(in.Session.ParentSessionID) == "" {
-		toolSpecific = e.appendToolSpecificBanners(ctx, in, acc) || toolSpecific
 		e.appendPendingFeedbackLine(in, acc)
 		toolSpecific = e.appendWorkflowGateBanner(ctx, in, acc) || toolSpecific
 		toolSpecific = e.appendWorkflowPhaseExitRequired(ctx, in, acc) || toolSpecific
@@ -110,7 +106,7 @@ func (e *ToolOutputEnricher) Enrich(ctx context.Context, in EnrichInput) EnrichR
 }
 
 func (e *ToolOutputEnricher) renderRecordOutcomeNotices(in EnrichInput, acc *enrichAccumulator) bool {
-	lines := RenderRecordOutcomeNotices(in.Facts.RecordOutcomeNotices)
+	lines := append(RenderRowWrites(in.Facts.RowWrites), RenderRecordOutcomeNotices(in.Facts.RecordOutcomeNotices)...)
 	if unknown := RenderRecordOutcomeUnknown(in.Facts); unknown != "" {
 		lines = append(lines, unknown)
 	}
@@ -274,24 +270,6 @@ func (e *ToolOutputEnricher) appendPendingFeedbackLine(in EnrichInput, acc *enri
 	}
 	line, _ := in.Args["_pending_feedback_line"].(string)
 	acc.appendLine(line)
-}
-
-// appendToolSpecificBanners raises the mid-batch ask banner: ask_user returns
-// only after its question is pending, and the batch phase is a session fact.
-func (e *ToolOutputEnricher) appendToolSpecificBanners(ctx context.Context, in EnrichInput, acc *enrichAccumulator) bool {
-	if in.Tool != toolcontract.ToolAskUser || !askUserMidBatch(in) {
-		return false
-	}
-	return acc.raise(policycode.AskUserMidBatch,
-		e.bannerMessage(ctx, policycode.AskUserMidBatch.String(), map[string]any{"tool": in.Tool, "batch_phase": in.BatchPhase}))
-}
-
-func askUserMidBatch(in EnrichInput) bool {
-	phase := strings.TrimSpace(in.BatchPhase)
-	if phase == "" {
-		return false
-	}
-	return phase != batch.PhasePreDispatch
 }
 
 // AppendOutputBanner adds a >>> Tool feedback block with a registered hint code.

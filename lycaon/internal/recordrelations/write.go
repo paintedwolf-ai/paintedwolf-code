@@ -337,9 +337,10 @@ type WriteSpec struct {
 	// relation whose reader also shows the rows of other workers. A worker
 	// changes the rows of its running job and no others.
 	JobColumn string `yaml:"job_column,omitempty"`
-	// OutcomeNotices maps committed RowResult.Outcome values that did not carry
-	// out what the caller asked for to the notice written to the command output.
-	// {other} stands for the row of somebody else that caused the outcome.
+	// OutcomeNotices maps committed RowResult.Outcome values to the notice
+	// written to the command output.
+	// {other} stands for what else the outcome names, such as the row of
+	// somebody else that caused it. Without that, such a notice is not written.
 	OutcomeNotices map[string]string `yaml:"outcome_notices,omitempty"`
 	Operations     []WriteOperation  `yaml:"operations"`
 }
@@ -351,7 +352,11 @@ func (w *WriteSpec) OutcomeNotice(outcome, other string) string {
 	if w == nil || outcome == "" {
 		return ""
 	}
-	return strings.ReplaceAll(w.OutcomeNotices[outcome], "{other}", other)
+	notice := w.OutcomeNotices[outcome]
+	if other == "" && strings.Contains(notice, "{other}") {
+		return ""
+	}
+	return strings.ReplaceAll(notice, "{other}", other)
 }
 
 // IsRowidAlias reports whether col is one of SQLite's built-in rowid aliases.

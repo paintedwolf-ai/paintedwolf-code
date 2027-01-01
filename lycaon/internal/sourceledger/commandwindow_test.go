@@ -278,7 +278,7 @@ func TestDriftIsAttributedToTheOpenWindowAndOutsideAppOtherwise(t *testing.T) {
 	// outside the app.
 	req, err := store.Commands.windowInventoryRequest(ctx, "p1", onDiskRoots(root))
 	testutil.FailErr(t, "inventory request", err)
-	req.Force, req.Wait = true, true
+	req.Force = true
 	testutil.FailErr(t, "seed tracking", store.Inventory.EnsureInventory(ctx, req))
 	writeRootFile(t, root, "config.toml", "a = 2\n")
 	deliverWrites(ctx, root, "config.toml")
@@ -319,7 +319,7 @@ func TestWindowStillAttributesUntilItSettles(t *testing.T) {
 	// process exited; the window still names it.
 	req, err := store.Commands.windowInventoryRequest(ctx, "p1", onDiskRoots(root))
 	testutil.FailErr(t, "inventory request", err)
-	req.Force, req.Wait = true, true
+	req.Force = true
 	testutil.FailErr(t, "late watcher pass", store.Inventory.EnsureInventory(ctx, req))
 	endSettle()
 	testutil.AwaitClosed(t, "command window settles", window.Settled())
@@ -343,7 +343,7 @@ func TestRunningWindowOutranksASettlingOne(t *testing.T) {
 	deliverWrites(ctx, root, "second.out")
 	req, err := store.Commands.windowInventoryRequest(ctx, "p1", onDiskRoots(root))
 	testutil.FailErr(t, "inventory request", err)
-	req.Force, req.Wait = true, true
+	req.Force = true
 	testutil.FailErr(t, "pass while the first window settles", store.Inventory.EnsureInventory(ctx, req))
 	endSettle()
 	testutil.AwaitClosed(t, "first window settles", first.Settled())
@@ -364,7 +364,7 @@ func TestUntrackedFilesStayOutsideHistoryWithoutAWindow(t *testing.T) {
 	writeRootFile(t, root, "seed.txt", "seed\n")
 	req, err := store.Commands.windowInventoryRequest(ctx, "p1", onDiskRoots(root))
 	testutil.FailErr(t, "inventory request", err)
-	req.Force, req.Wait = true, true
+	req.Force = true
 	testutil.FailErr(t, "seed tracking", store.Inventory.EnsureInventory(ctx, req))
 
 	writeRootFile(t, root, "generated.txt", "outside\n")
@@ -387,7 +387,7 @@ func TestMidWindowPassAttributesAndCloseDoesNotDuplicate(t *testing.T) {
 	deliverWrites(ctx, root, "gen/out.go")
 	req, err := store.Commands.windowInventoryRequest(ctx, "p1", onDiskRoots(root))
 	testutil.FailErr(t, "inventory request", err)
-	req.Force, req.Wait = true, true
+	req.Force = true
 	testutil.FailErr(t, "watcher pass during the command", store.Inventory.EnsureInventory(ctx, req))
 	closeAndSettle(t, ctx, window)
 
@@ -408,7 +408,7 @@ func TestInterruptedWindowsSettleWhenAFreshProcessOpensOne(t *testing.T) {
 	deliverWrites(ctx, root, "public/bundle.js")
 	req, err := store.Commands.windowInventoryRequest(ctx, "p1", onDiskRoots(root))
 	testutil.FailErr(t, "inventory request", err)
-	req.Force, req.Wait = true, true
+	req.Force = true
 	testutil.FailErr(t, "pass during the orphan", store.Inventory.EnsureInventory(ctx, req))
 	quiet := openTestWindow(t, store, ctx, root, "true")
 

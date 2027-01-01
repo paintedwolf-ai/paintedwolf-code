@@ -24,19 +24,19 @@ func TestLoopBeforeToolRunSkipsRegistryRun(t *testing.T) {
 	testutil.FailErr(t, "create session in store", err)
 	reg := toolstest.NewRegistry()
 	registryCalls := 0
-	reg.Register("scan_list", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+	reg.Register("skills_read", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
 		registryCalls++
 		return `{"scans":[]}`, nil
 	})
 	client := llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{
 		Pattern:   ".*",
-		ToolCalls: []llm.MockToolCall{{ID: "tc1", Name: "scan_list", Args: map[string]any{}}},
+		ToolCalls: []llm.MockToolCall{{ID: "tc1", Name: "skills_read", Args: map[string]any{}}},
 	}}})
 	deps := promptloop.StoreDeps(store)
 	deps.Model.LLM = client
 	deps.Context.Tools = reg
 	deps.Tools.BeforeToolRun = func(_ context.Context, _ *api.Session, _ []api.Message, tool string, _ map[string]any) (string, bool, error) {
-		if tool == "scan_list" {
+		if tool == "skills_read" {
 			return "host answered", true, nil
 		}
 		return "", false, nil
@@ -52,14 +52,14 @@ func TestLoopBeforeToolRunSkipsRegistryRun(t *testing.T) {
 	msgs, err := store.Transcript.GetMessages(ctx, sess.ID)
 	testutil.FailErr(t, "store.GetMessages failed", err)
 	if registryCalls != 0 {
-		t.Fatalf("registry scan_list executed %d times, want 0", registryCalls)
+		t.Fatalf("registry skills_read executed %d times, want 0", registryCalls)
 	}
 	found := false
 	for _, msg := range msgs {
 		if msg.Role == api.MessageRoleTool && strings.Contains(msg.Content, "host answered") {
 			found = true
 			if strings.Contains(msg.Content, `{"scans":[]}`) {
-				t.Fatal("registry scan_list should not have run")
+				t.Fatal("registry skills_read should not have run")
 			}
 		}
 	}

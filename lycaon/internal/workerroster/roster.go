@@ -18,7 +18,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// Bounds keep the roster small; the full story is a worker_history read.
+// Bounds keep the roster small; the full story is read from the worker records.
 const (
 	MaxRows          = 12
 	MaxPaths         = 6
@@ -52,7 +52,11 @@ type Row struct {
 	About string
 	// Question is the pending decision a worker in asking waits on.
 	Question string
-	Result   *Result
+	// QuestionID is its key in decision_requests.
+	QuestionID string
+	// QuestionCut says that Question leaves out text or offered options.
+	QuestionCut bool
+	Result      *Result
 	// TakesInstruction reports that the worker's state admits an instruction.
 	TakesInstruction bool
 	// ResultOps are the operations admitted on Result from workerstate.DeriveResult.
@@ -62,7 +66,7 @@ type Row struct {
 	EarlierUnresolvedCount int
 	// UnreadableResults are the results to acknowledge before the worker takes another round.
 	UnreadableResults []string
-	// CancelsRound is true when worker_cancel cancels an active or queued round rather than closing the worker.
+	// CancelsRound is true when a stop cancels an active or queued round rather than closing the worker.
 	CancelsRound bool
 	Read         Paths
 	Changed      Paths
@@ -341,7 +345,8 @@ func (s Source) row(ctx context.Context, actor workerrecords.Actor, snap workero
 			return Row{}, err
 		}
 		if ok {
-			row.Question = clip(req.Question)
+			row.Question, row.QuestionID = clip(req.Question), req.DecisionID
+			row.QuestionCut = len(req.Options) > 0 || row.Question != strings.TrimSpace(req.Question)
 			if latest, has := snap.Latest(); has {
 				row.asked, row.askedJob = &req, latest.JobID
 			}
@@ -580,7 +585,7 @@ func (r Roster) Vars() []map[string]any {
 			"workspace_state": string(row.WorkspaceState), "workspace_label": row.WorkspaceLabel,
 			"state": string(row.State), "reason": strings.ReplaceAll(string(row.Reason), "_", " "),
 			"state_label": row.StateLabel, "updated_at": row.UpdatedAt, "about": row.About,
-			"question": row.Question, "parked_reason": strings.TrimSpace(row.ParkedReason),
+			"question": row.Question, "question_id": row.QuestionID, "question_cut": row.QuestionCut, "parked_reason": strings.TrimSpace(row.ParkedReason),
 			"shelve_reason": row.ShelveReason,
 			"read":          row.Read.Shown, "read_omitted": row.Read.Omitted,
 			"changed": row.Changed.Shown, "changed_omitted": row.Changed.Omitted,

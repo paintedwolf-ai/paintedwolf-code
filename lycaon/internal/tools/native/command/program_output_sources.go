@@ -377,6 +377,36 @@ func reasonForPipedRecordPin(sourceID string, startPipe any, edges map[any]pipeS
 	return ""
 }
 
+// settleShownEnds states on the call's result the ends that sqlite3 wrote and
+// the program printed.
+func settleShownEnds(run *programRun) {
+	if run.tc.Effects.Out == nil {
+		return
+	}
+	var ends []tools.EmittedEnd
+	run.tc.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) {
+		ends, out.RecordDeliveries.Ends = out.RecordDeliveries.Ends, nil
+	})
+	edges := run.snapshotPipeEdges()
+	for _, emitted := range ends {
+		if emitted.Sink == tools.RecordSinkStdout || emitted.Sink == tools.RecordSinkPiped && pipePrints(emitted.Pipe, edges) {
+			run.tc.Effects.Out.AddShownEnd(emitted.End)
+		}
+	}
+}
+
+// pipePrints reports whether the stages after pipe end in the program's stdout.
+func pipePrints(pipe any, edges map[any]pipeStageDisposition) bool {
+	for range edges {
+		edge, ok := edges[pipe]
+		if !ok || edge.topLevel {
+			return ok
+		}
+		pipe = edge.nextPipe
+	}
+	return false
+}
+
 func settleRecordProvenance(run *programRun, finalMappings []toolcontract.StreamSourceMapping, creditedRecords map[string]bool) {
 	if run == nil || run.tc.Effects.Out == nil {
 		return

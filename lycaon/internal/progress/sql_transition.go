@@ -3,144 +3,48 @@ package progress
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/hintregistry"
-	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	api "github.com/lycaon/lycaon/pkg/api"
 )
 
-// Apply validates and commits a row mutation and result acknowledgements in one transaction.
-func (s *SQLStore) Apply(ctx context.Context, sessionID string, mutation Mutation, opts ApplyOptions) (MutationResult, error) {
-	result := MutationResult{
-		ReconciliationStatus: ReconciliationNotRequested,
-		AddedItemIDs:         []string{},
-		ClosedItemIDs:        []string{},
-		RemovedItemIDs:       []string{},
-	}
-	if err := ctx.Err(); err != nil {
-		return result, err
-	}
+// Observe records an observation in the check it names and returns that check.
+func (s *SQLStore) Observe(ctx context.Context, sessionID string, observed Observed) (Check, error) {
 	key := normalizeKey(sessionID)
 	if key == "" {
-		return result, fmt.Errorf("session id required")
+		return Check{}, fmt.Errorf("session id required")
 	}
 	if s == nil || s.transcript == nil {
-		return result, fmt.Errorf("progress transactions not configured")
+		return Check{}, fmt.Errorf("progress transactions not configured")
 	}
-	if err := ValidateMutation(mutation); err != nil && !(mutation.IsEmpty() && opts.Observation != nil) {
-		return result, err
-	}
-
 	var (
-		before, after       Snapshot
-		edited              rowEditOutcome
-		accountedJobIDs     []string
-		stoppedWithWorkLeft []string
+		before, after Snapshot
+		check         Check
 	)
 	err := s.exclusively(ctx, key, func(tx *sql.Tx) ([]api.Message, error) {
 		var txErr error
-		before, txErr = querySnapshot(ctx, tx, key)
-		after = before
-		if txErr != nil {
+		if before, txErr = querySnapshot(ctx, tx, key); txErr != nil {
 			return nil, txErr
 		}
-		if len(mutation.AcknowledgeResults) > 0 {
-			if opts.Reconciler == nil {
-				return nil, &MutationRejection{
-					Code: policycode.ProgressResultHandleUnknown,
-					Data: map[string]any{"unknown_handles": slices.Clone(mutation.AcknowledgeResults)},
-				}
-			}
-			principal := strings.TrimSpace(opts.PrincipalID)
-			if principal == "" {
-				principal = key
-			}
-			ack, ackErr := opts.Reconciler.AcknowledgeTx(ctx, tx, key, principal, mutation.AcknowledgeResults)
-			if ackErr != nil {
-				return nil, ackErr
-			}
-			if len(ack.UnknownHandles) > 0 {
-				return nil, &MutationRejection{
-					Code: policycode.ProgressResultHandleUnknown,
-					Data: map[string]any{"unknown_handles": ack.UnknownHandles},
-				}
-			}
-			accountedJobIDs = ack.AccountedJobIDs
-			stoppedWithWorkLeft = ack.StoppedWithWorkLeft
-		}
-		edited, txErr = applyRowMutation(before, mutation, opts.Basis)
-		if txErr != nil {
+		next := before.plan()
+		if check, txErr = observeCheckTx(ctx, tx, key, observed, &next); txErr != nil {
 			return nil, txErr
 		}
-		if txErr := applyVerificationEdits(key, mutation, opts, &edited); txErr != nil {
-			return nil, txErr
-		}
-		if mutation.HasRowEdits() {
-			if txErr := checkPlan(opts.ReportTurn, before.Rows, edited.plan.rows); txErr != nil {
-				return nil, txErr
-			}
-		}
-		if opts.Observation != nil {
-			if result.ObservedCheck, txErr = observeCheckTx(ctx, tx, key, opts, &edited.plan); txErr != nil {
-				return nil, txErr
-			}
-		}
-		after, txErr = writePlan(ctx, tx, key, before, edited.plan, opts.RunID)
-		if txErr != nil {
+		if after, txErr = writePlan(ctx, tx, key, before, next, ""); txErr != nil {
 			return nil, txErr
 		}
 		return transitionMessages(before, after), nil
 	})
 	if err != nil {
-		var rejection *MutationRejection
-		if errors.As(err, &rejection) {
-			if opts.Reconciler != nil {
-				before.Reconciliation = opts.Reconciler.Reconciliation(key)
-				if rejection.Code.String() == policycode.ProgressResultHandleUnknown.String() {
-					rejection.Data["unaccounted_results"] = opts.Reconciler.UnaccountedResults(key)
-				}
-			}
-			result.Snapshot = before
-			if rejection.Data == nil {
-				rejection.Data = map[string]any{}
-			}
-			if hintregistry.InFamily(rejection.Code.String(), hintregistry.FamilyProgressSnapshot) {
-				rejection.Data["snapshot"] = before
-			}
-		}
-		return result, err
-	}
-
-	if len(mutation.AcknowledgeResults) > 0 {
-		opts.Reconciler.Release(key, accountedJobIDs)
-		result.ReconciliationStatus = ReconciliationAcknowledged
-		result.AcknowledgedResults = slices.Clone(mutation.AcknowledgeResults)
-		result.StoppedWithWorkLeft = stoppedWithWorkLeft
+		return Check{}, err
 	}
 	if before.DocumentVersion() != after.DocumentVersion() {
 		NotifyWriteObservers(ctx, WriteEvent{SessionID: key, Before: before, After: after})
 	}
-	if opts.Reconciler != nil {
-		after.Reconciliation = opts.Reconciler.Reconciliation(key)
-	}
-	result.Snapshot = after
-	result.Updated = !equalRows(before.Rows, after.Rows)
-	transitions := ClassifyTransitions(before, after)
-	result.CompletedItemIDs = transitions.CompletedItemIDs
-	result.StateChanged = transitions.Changed
-	if len(transitions.ClosedItemIDs) > 0 {
-		result.ClosedItemIDs = transitions.ClosedItemIDs
-	}
-	result.ChangedRows = changedRows(before.Rows, after.Rows)
-	result.AddedItemIDs = edited.addedIDs
-	result.RemovedItemIDs = edited.removedIDs
-	return result, nil
+	return check, nil
 }
 
 // BindRun binds unbound progress to runID and resets items on run changes or terminal bootstrap.

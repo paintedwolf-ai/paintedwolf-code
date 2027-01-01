@@ -4,13 +4,11 @@ import (
 	"context"
 	"errors"
 
-	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/tooloutput"
@@ -20,13 +18,11 @@ import (
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
-// ProgramBackgroundJob carries the session handle, derived watch, and output cursor for an unjoined job.
+// ProgramBackgroundJob carries the session handle and output cursor for an unjoined job.
 type ProgramBackgroundJob struct {
-	Handle        string                `json:"handle"`
-	WatchHandle   string                `json:"watch_handle,omitempty"`
-	WaitCondition *awaitstore.Condition `json:"wait_condition,omitempty"`
-	OutputCursor  int64                 `json:"output_cursor"`
-	NextCalls     []toolreach.Call      `json:"next_calls,omitempty"`
+	Handle       string           `json:"handle"`
+	OutputCursor int64            `json:"output_cursor"`
+	NextCalls    []toolreach.Call `json:"next_calls,omitempty"`
 }
 
 // UnlistedExternalProcessWrites marks writes made by an external process the
@@ -69,8 +65,6 @@ type ProgramOutcome struct {
 	// Refusal is the host decision that stopped the program; the output and
 	// status of every child that ran before it stay in this outcome.
 	Refusal *ProgramRefusal `json:"refusal,omitempty"`
-	// ProgressUpdate is the independently settled optional progress_update result.
-	ProgressUpdate *progress.UpdateReceipt `json:"progress_update,omitempty"`
 	// Resume is how to continue an interrupted program from where it waited.
 	Resume *commandprogram.Resume `json:"resume,omitempty"`
 	// SourceWindow is the observation window of a program that launched an

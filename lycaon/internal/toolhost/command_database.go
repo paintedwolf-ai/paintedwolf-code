@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -92,6 +94,36 @@ func recordDatabaseReads(out *tools.ToolInvocationOut, frame *workspace.Frame, r
 	}
 }
 
+// OwedEnds lists the finished work whose end a session has not been shown.
+type OwedEnds func(ctx context.Context, sessionID string) ([]owedresults.Row, error)
+
+// open returns what the session is owed. What cannot be read stays owed.
+func (o OwedEnds) open(ctx context.Context, sessionID string) []owedresults.Row {
+	if o == nil || sessionID == "" {
+		return nil
+	}
+	rows, err := o(ctx, sessionID)
+	if err != nil {
+		slog.WarnContext(ctx, "owed results not read", "session_id", sessionID, "error", err)
+		return nil
+	}
+	return rows
+}
+
+// recordShownEnds keeps the ends that were owed before the read. Work that ended
+// during it can have been shown while it still ran.
+func recordShownEnds(out *tools.ToolInvocationOut, before []owedresults.Row, shown []recordrelations.End, sink tools.RecordSink, pipe any) {
+	for _, end := range shown {
+		kind := owedresults.Kind(end.Work)
+		if !slices.ContainsFunc(before, func(row owedresults.Row) bool { return row.Kind == kind && row.SourceID == end.ID }) {
+			continue
+		}
+		out.WithLock(func(o *tools.ToolInvocationOut) {
+			o.RecordDeliveries.Ends = append(o.RecordDeliveries.Ends, tools.EmittedEnd{End: kind.End(end.ID), Sink: sink, Pipe: pipe})
+		})
+	}
+}
+
 // recordUnlistedValues puts each closed column whose compared value left a
 // statement without rows on the call's result, for the command and Python.
 func recordUnlistedValues(out *tools.ToolInvocationOut, values []shell.UnlistedValue) {
@@ -134,7 +166,7 @@ func selectDatabaseOperationMode(ctx context.Context, boundary *sandbox.Boundary
 	return commandmode.SelectModeUnder(spec, bound, entry.Records() || recordsScoped || tc.Source.AskMode || tc.Source.ReadOnly || !effects.Allows(mutation))
 }
 
-func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalog, memory *toolcontract.ProgramMemory, root *projectpaths.ProgramPaths, copyState *shell.CopyState, records func() *shell.RecordRequests) command.NativeOperation {
+func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalog, memory *toolcontract.ProgramMemory, root *projectpaths.ProgramPaths, copyState *shell.CopyState, records func() *shell.RecordRequests, owed OwedEnds) command.NativeOperation {
 	return command.NativeOperation{Tool: "sqlite3", SelectMode: func(ctx context.Context, args commandprogram.Fields) (string, bool) {
 		return selectDatabaseOperationMode(ctx, boundary, root, args)
 	}, Prepare: func(ctx context.Context, paths *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
@@ -218,12 +250,14 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 					requests = requests.In(recordrelations.WriteContextBackgroundJob)
 				}
 				in := shell.Invocation{Args: args, Stdin: streams.Input, Stdout: output, Stderr: io.Discard, Broker: broker, Budget: budget, OperationID: execution, CopyState: copyState, Records: requests, Secrets: request.Marks}
+				before := owed.open(ctx, tc.Identity.SessionID)
 				result, err := shell.Run(ctx, in)
 				if result.Untrusted {
 					command.MarkUntrustedOutput(ctx)
 				}
 				sink, pipe := tools.RecordSinkFromContext(ctx)
 				recordDatabaseReads(tc.Effects.Out, frame, result, sink, pipe)
+				recordShownEnds(tc.Effects.Out, before, result.ShownEnds, sink, pipe)
 				outcome := toolcontract.ProducerResult{Status: result.Status, Terminal: toolcontract.ProducerCompleted, Complete: !result.Partial() && err == nil, PublicationEligible: result.Status == 0 && err == nil && !result.Partial(), EffectCertainty: toolcontract.EffectNone, DatabaseReads: result.Reads()}
 				outcome.DecidesTurn = slices.ContainsFunc(result.Records, func(r recordcommits.Record) bool { return r.TurnRow() != nil })
 				if n := len(result.Commits); n != 0 {

@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/outputspace"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -977,15 +978,11 @@ func TestRecordBindingFailureInterruptsAndReclaimsSource(t *testing.T) {
 	f.Runtime.ProgressStore = f.ProgressStore()
 
 	// Seed a valid verification objective so BindAdmission produces a non-nil binding.
-	mutation, err := progress.PrepareMutation(map[string]any{
-		"add": []any{map[string]any{"label": "Check echo"}},
-		"objective": map[string]any{
-			"artifact":  map[string]any{"kind": "source_tree", "identity": "root-digest", "version": "rev-1"},
-			"predicate": map[string]any{"kind": "exit_status", "checker": "echo hi", "selector": "echo", "expected": "0"},
-		},
-	})
-	testutil.FailErr(t, "prepare objective mutation", err)
-	added, err := f.ProgressStore().Apply(ctx, f.Session, mutation, progress.ApplyOptions{TurnID: "turn-1"})
+	mutation := progresstest.Edit{Add: []progresstest.Item{{Label: "Check echo", Objective: &progress.ObjectiveSpec{
+		Artifact:  progress.VerificationArtifact{Kind: "source_tree", Identity: "root-digest", Version: "rev-1"},
+		Predicate: progress.VerificationPredicate{Kind: "exit_status", Checker: "echo hi", Selector: "echo", Expected: "0"},
+	}}}}
+	added, err := f.ProgressStore().Apply(ctx, f.Session, mutation, progresstest.Turn{ID: "turn-1"})
 	testutil.FailErr(t, "apply objective mutation", err)
 	objID := added.AddedItemIDs[0]
 	f.Configure = func(tc *tools.ToolContext) {

@@ -2,14 +2,12 @@ spec_version: "1.0"
 id: ASK_USER_ARTIFACT_UNSUPPORTED
 kind: schema
 on: tool.rejected
-selector:
-  tools:
-    - ask_user
+selector: {}
 requires_facts: [paintedwolf.ask_artifact_formats, paintedwolf.ask_artifact_mime, paintedwolf.ref, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "ASK_USER_ARTIFACT_UNSUPPORTED"
 effect: block
 x-paintedwolf-category: recoverable
-x-paintedwolf-emit: guard:ask_user
+x-paintedwolf-emit: guard:tool
 message: artifact cannot render in the decision card
 what: Artifact {{ paintedwolf.ref }} has unsupported preview type {{ paintedwolf.ask_artifact_mime }}.
 cause: The artifact MIME type is not an interactive preview format.
@@ -22,4 +20,4 @@ x-paintedwolf-scenarios:
       detail: stub
       path: src/main.go
       profile: coordinator
-      tool: ask_user
+      tool: command

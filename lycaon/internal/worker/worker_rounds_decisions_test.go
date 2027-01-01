@@ -125,19 +125,6 @@ func roundsNewRoundsFixture(t *testing.T, maxRunning int) *roundsRoundsFixture {
 		Cancel:  &CancelService{Queue: services.Queue, Tasks: services.Queue.reads},
 		Workers: ops,
 	}))
-	resolver := NewSQLDecisionResolver(sessionstore.NewSQL(database), services.Queue)
-	answers := &AnswerDecisionService{
-		Queue:     services.Queue,
-		Tasks:     services.Queue.reads,
-		Decisions: decisions,
-		Resolver:  resolver,
-		Shown:     &roundsShownTracker{shown: map[string]bool{}},
-	}
-	testutil.FailErr(t, "register answer_decision", RegisterAnswerDecisionTool(reg, AnswerDecisionToolDeps{
-		Answer:  answers,
-		Workers: ops,
-	}))
-
 	return &roundsRoundsFixture{
 		db:        database,
 		queue:     services.Queue,
@@ -149,27 +136,6 @@ func roundsNewRoundsFixture(t *testing.T, maxRunning int) *roundsRoundsFixture {
 		rootDir:   rootDir,
 		dataDir:   dataDir,
 	}
-}
-
-type roundsShownTracker struct {
-	mu    sync.Mutex
-	shown map[string]bool
-}
-
-func (s *roundsShownTracker) Take(_ string, jobID string, _ api.WorkerDecisionRequest) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.shown[jobID] {
-		return false
-	}
-	s.shown[jobID] = true
-	return true
-}
-
-func (s *roundsShownTracker) Hide(_, jobID string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	delete(s.shown, jobID)
 }
 
 func (f *roundsRoundsFixture) insertChildSession(t *testing.T, childID, agentType string) {
@@ -727,9 +693,8 @@ func TestDecisionRequestHoldAnswerAndStaleRefusal(t *testing.T) {
 	jobID := eff.Dispatch.WorkerID
 	testutil.FailErr(t, "bind child", f.queue.SetChildSessionID(t.Context(), jobID, "rounds-child"))
 
-	// Answering before any decision is raised -> DecisionNotFoundCode.
-	_, _, err = f.runTool(t, "answer_decision", "w07-early-ans", map[string]any{"worker": "decider", "answer": "A"}, false)
-	roundsAssertRejectCode(t, err, policycode.DecisionNotFound.String())
+	answers := newAnswerBench(f.db, "rounds-coord", f.queue, f.ops)
+	wantReject(t, answers.answer(t, "never-asked", "A", ""), policycode.DecisionNotFound.String())
 
 	claimed := roundsClaimNext(t, f.queue)
 	if _, putErr := f.decisions.Put(t.Context(), api.WorkerDecisionRequest{
@@ -760,17 +725,8 @@ func TestDecisionRequestHoldAnswerAndStaleRefusal(t *testing.T) {
 		t.Fatalf("held job = %+v, want status held", held)
 	}
 
-	// Answer via answer_decision tool: resumes the job to pending and clears the pending decision.
-	ansOut, _, err := f.runTool(t, "answer_decision", "w07-answer", map[string]any{
-		"worker": "decider",
-		"answer": "JSON",
-	}, false)
-	testutil.FailErr(t, "answer_decision", err)
-	var ansResp map[string]any
-	testutil.FailErr(t, "decode answer_decision", json.Unmarshal([]byte(ansOut), &ansResp))
-	if ansResp["status"] != "resumed" || ansResp["worker"] != "decider" || ansResp["answer"] != "JSON" {
-		t.Fatalf("answer response = %s", ansOut)
-	}
+	// The answer resumes the round and closes the question.
+	testutil.FailErr(t, "answer", answers.answer(t, savedDecision.DecisionID, "JSON", ""))
 	resumed, ok := f.queue.reads.Get(jobID)
 	if !ok || resumed.Status != api.WorkerStatusPending || resumed.ChildSessionID != "rounds-child" {
 		t.Fatalf("resumed job = %+v, want pending with same child session", resumed)
@@ -778,12 +734,11 @@ func TestDecisionRequestHoldAnswerAndStaleRefusal(t *testing.T) {
 	_, stillPending, err := f.decisions.Get(t.Context(), "rounds-child")
 	testutil.FailErr(t, "check cleared decision", err)
 	if stillPending {
-		t.Fatal("decision still pending after answer_decision")
+		t.Fatal("the question is still open after its answer")
 	}
 
-	// Second answer_decision when no longer asking -> DecisionNotFoundCode.
-	_, _, err = f.runTool(t, "answer_decision", "w07-dup-ans", map[string]any{"worker": "decider", "answer": "CBOR"}, false)
-	roundsAssertRejectCode(t, err, policycode.DecisionNotFound.String())
+	// A question takes one answer.
+	wantReject(t, answers.answer(t, savedDecision.DecisionID, "CBOR", ""), policycode.DecisionNotFound.String())
 
 	// Re-claim and complete the resumed job, then verify stale/changed resolution fails.
 	claimed2 := roundsClaimNext(t, f.queue)

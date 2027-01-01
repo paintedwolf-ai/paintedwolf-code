@@ -1,3 +1,4 @@
 steps:
-  - tool: "update_progress"
-    say: 'Call {% if load %}{{ load }}, then {% endif %}{{ call }} with at least one `"pending"` deliverable row, for example `{"replace":[{"label":"Deliver the requested changes"},{"label":"Verify the result"}]}`.'
+  - record: "plan"
+    set: {label: ["FIRST DELIVERABLE", "SECOND DELIVERABLE"]}
+    say: "Add the deliverables with {% if load %}{{ load }}, then {% endif %}{{ call }}."

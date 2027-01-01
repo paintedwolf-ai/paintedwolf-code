@@ -67,7 +67,7 @@ func TestAllWorkersIdleWatchRespectsInterruptsAndUnknown(t *testing.T) {
 		ExpiresAt:  expires,
 	})
 	testutil.FailErr(t, "Register decision watch", err)
-	selDec, err := store.SelectOrPark(ctx, SelectRequest{
+	selDec, err := SelectOrPark(ctx, t, store, SelectRequest{
 		Owner:     owner,
 		Handles:   []string{regDec.Handle},
 		AllowPark: true,
@@ -94,7 +94,7 @@ func TestAllWorkersIdleWatchRespectsInterruptsAndUnknown(t *testing.T) {
 		ExpiresAt:  expires,
 	})
 	testutil.FailErr(t, "Register prerequisite watch", err)
-	selPre, err := store.SelectOrPark(ctx, SelectRequest{
+	selPre, err := SelectOrPark(ctx, t, store, SelectRequest{
 		Owner:     owner,
 		Handles:   []string{regPre.Handle},
 		AllowPark: true,
@@ -116,7 +116,7 @@ func TestAllWorkersIdleWatchRespectsInterruptsAndUnknown(t *testing.T) {
 		ExpiresAt:  expires,
 	})
 	testutil.FailErr(t, "Register live watch", err)
-	selPark, err := store.SelectOrPark(ctx, SelectRequest{
+	selPark, err := SelectOrPark(ctx, t, store, SelectRequest{
 		Owner:     owner,
 		Handles:   []string{regLive.Handle},
 		AllowPark: true,
@@ -207,7 +207,7 @@ func TestAllWorkersIdleWatchGenerationGuardInitialAndRescanRaces(t *testing.T) {
 	if regInit.PendingMatches != 0 {
 		t.Fatalf("PendingMatches = %d, want 0 (no stale initial all_workers_idle)", regInit.PendingMatches)
 	}
-	selInit, err := store.SelectOrPark(ctx, SelectRequest{
+	selInit, err := SelectOrPark(ctx, t, store, SelectRequest{
 		Owner:     owner,
 		Handles:   []string{regInit.Handle},
 		AllowPark: true,
@@ -233,7 +233,7 @@ func TestAllWorkersIdleWatchGenerationGuardInitialAndRescanRaces(t *testing.T) {
 	}
 
 	// SelectOrPark must still see no pending match on the watch.
-	selAfterStale, err := store.SelectOrPark(ctx, SelectRequest{
+	selAfterStale, err := SelectOrPark(ctx, t, store, SelectRequest{
 		Owner:     owner,
 		Handles:   []string{regInit.Handle},
 		AllowPark: false,
@@ -260,7 +260,7 @@ func TestAllWorkersIdleWatchGenerationGuardInitialAndRescanRaces(t *testing.T) {
 	if !ok {
 		t.Fatal("expected unrelated non-worker watch match to commit")
 	}
-	selProc, err := store.SelectOrPark(ctx, SelectRequest{
+	selProc, err := SelectOrPark(ctx, t, store, SelectRequest{
 		Owner:     owner,
 		Handles:   []string{regProc.Handle},
 		AllowPark: false,
@@ -325,7 +325,7 @@ func TestAllWorkersIdleBusyToIdleRegistrationRace(t *testing.T) {
 	if reg.PendingMatches != 1 {
 		t.Fatalf("PendingMatches = %d, want 1 (must not miss idle transition during Register)", reg.PendingMatches)
 	}
-	sel, err := store.SelectOrPark(ctx, SelectRequest{
+	sel, err := SelectOrPark(ctx, t, store, SelectRequest{
 		Owner:     owner,
 		Handles:   []string{reg.Handle},
 		AllowPark: true,
@@ -376,7 +376,7 @@ func TestAllWorkersIdleDelayedOldBusyAndInterruptNeverRearmCursor(t *testing.T) 
 	if !claimed {
 		t.Fatal("expected episode 1 idle match to commit")
 	}
-	sel1, err := store.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: []string{reg.Handle}, AllowPark: false})
+	sel1, err := SelectOrPark(ctx, t, store, SelectRequest{Owner: owner, Handles: []string{reg.Handle}, AllowPark: false})
 	testutil.FailErr(t, "SelectOrPark ep1", err)
 	if len(sel1.Matches) != 1 || sel1.Matches[0].SourceKind != "all_workers_idle" {
 		t.Fatalf("expected 1 ep1 match, got %+v", sel1.Matches)
@@ -433,7 +433,7 @@ func TestAllWorkersIdleDelayedOldBusyAndInterruptNeverRearmCursor(t *testing.T) 
 	if got := regs[0].Cursors[levelEpisodeCursorKey("all_workers_idle", 0)]; got != "1" {
 		t.Fatalf("durable episode cursor = %q, want \"1\"", got)
 	}
-	sel2, err := store.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: []string{reg.Handle}, AllowPark: false})
+	sel2, err := SelectOrPark(ctx, t, store, SelectRequest{Owner: owner, Handles: []string{reg.Handle}, AllowPark: false})
 	testutil.FailErr(t, "SelectOrPark after stale events", err)
 	if len(sel2.Matches) != 0 {
 		t.Fatalf("expected 0 extra deliveries, got %+v", sel2.Matches)

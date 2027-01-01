@@ -60,9 +60,7 @@ var readerScalarBehavioralFamily = map[string]string{
 	"execution_mode":                      "derived_capability",
 	"command_on_floor":                    "derived_capability",
 	"has_file_tools":                      "derived_capability",
-	"recall_may_widen":                    "derived_capability",
 	"can_orient":                          "derived_capability",
-	"can_ask_user_secret":                 "derived_capability",
 	"can_name_secret_variable":            "derived_capability",
 	"can_command_external_selector":       "derived_capability",
 	"can_command_verify":                  "derived_capability",
@@ -98,12 +96,10 @@ var readerScalarBehavioralFamily = map[string]string{
 	"profile_has_managed_secrets":      "catalog_and_runner",
 	"profile_has_page_controls":        "catalog_and_runner",
 	"profile_has_retrieval":            "catalog_and_runner",
-	"profile_has_scan_drilldown":       "catalog_and_runner",
 	"profile_has_terminal_capture":     "catalog_and_runner",
 	"profile_has_write_tools":          "catalog_and_runner",
 	"profile_mutation_capable":         "catalog_and_runner",
 	"progress_gated_tools":             "catalog_and_runner",
-	"progress_ungated_lifecycle_tools": "catalog_and_runner",
 	"python_resolves_secrets":          "catalog_and_runner",
 	"runner_capability_request_tools":  "catalog_and_runner",
 	"runner_direct_ip_tools":           "catalog_and_runner",
@@ -310,8 +306,6 @@ func TestReaderBehavioralCoverageReconcilesAllDeclaredScalarsAndFamilies(t *test
 	// Independent cross-role behavioral assertions.
 	assertScalar(t, "coordinator", coordVars, prompts.ReaderFactIsCoordinator, true)
 	assertScalar(t, "worker", workerVars, prompts.ReaderFactIsCoordinator, false)
-	assertScalar(t, "coordinator", coordVars, prompts.ReaderFactRecallMayWiden, true)
-	assertScalar(t, "worker", workerVars, prompts.ReaderFactRecallMayWiden, false)
 	for _, role := range []prompts.TurnProjection{
 		{ProfileID: prompts.CoordinatorProfileID, SurfaceID: exp.surfaceID, Declared: true},
 		{ProfileID: "explore_readonly", Declared: true},

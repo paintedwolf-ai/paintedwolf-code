@@ -219,7 +219,7 @@ func TestPromptLoop_ToolMessageContainsSpecProgress(t *testing.T) {
 func TestPromptLoop_GateBlockedResultSkipsDoomLoopRecord(t *testing.T) {
 	guard := &memoryDoomLoopGuard{counts: map[string]map[string]int{}}
 	reg := toolstest.NewRegistry()
-	_ = reg.Register("scan_list", func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
+	_ = reg.Register("skills_read", func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
 		return `{"scans":[]}`, nil
 	})
 	loop := NewPromptLoopForTest(PromptLoopDeps{
@@ -240,7 +240,7 @@ func TestPromptLoop_GateBlockedResultSkipsDoomLoopRecord(t *testing.T) {
 	})
 	sess := &api.Session{ID: "s1", Posture: api.SessionPostureSpec}
 	_ = loop.Tools.executeToolCall(context.Background(), sess, "s1", "", nil, api.ToolCall{
-		Name: "scan_list",
+		Name: "skills_read",
 		Args: map[string]any{},
 	}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "s1"}}, nil, 0, "", api.CoordinatorRunContext{})
 	if got := guard.counts["s1"]; len(got) != 0 {

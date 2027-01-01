@@ -13,19 +13,12 @@ import (
 // coordinatorPromptlessAllowlist lists coordinator profile tools taught
 // outside coordinator prompt prose.
 var coordinatorPromptlessAllowlist = map[string]string{
-	"ask_user":          "taught by its schema; prompts say to ask the user",
 	"promote_overlay":   "taught by the overlay-promote partial on its surface",
 	"reject_overlay":    "taught by the overlay-promote partial on its surface",
 	"shelve_overlay":    "taught by the turn-state roster lines for delivered results",
 	"worker_history":    "taught by its schema; the roster carries each worker's bounded summary",
 	"restore_version":   "worker mutations via task(); coordinator plan surfaces only",
-	"source_history":    "universal repo inspection",
 	"task":              "delegation primitive; surfaced via leg-finished kick",
-	"scan_pack":         "host scan to completion; drill-down via scan_list/scan_summary/scan_query documented in pack-board-legend",
-	"scan_list":         "scan evidence drill-down; conventions in pack-board-legend partial",
-	"scan_summary":      "scan evidence drill-down; conventions in pack-board-legend partial",
-	"scan_query":        "scan evidence drill-down; conventions in pack-board-legend partial",
-	"scan_compare":      "verify-fix diff after scan_pack; new_scan_id required, old_scan_id optional (PreviousComplete)",
 	"render_view":       "visual mockup rasterize on investigate/overlay-promote; calling convention in tool schema",
 	"view_image":        "visual inspection on investigate/overlay-promote; calling convention in tool schema",
 	"view_video":        "visual inspection on investigate/overlay-promote; calling convention in tool schema",
