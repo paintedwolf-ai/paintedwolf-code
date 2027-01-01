@@ -29,7 +29,7 @@ type heldProgramEffects struct {
 	failed bool
 }
 
-// AppendProgramEffects adds a detached program's later file changes to the
+// AppendProgramEffects adds a detached program's later effects to the
 // stored result of the call that started it, and publishes the changed row.
 func (m *Service) AppendProgramEffects(ctx context.Context, sessionID, toolCallID string, late tools.ProgramEffects) {
 	if m == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.turnStore == nil || m.people == nil) || late.Empty() {
@@ -142,6 +142,9 @@ func (m *Service) applyProgramEffects(ctx context.Context, sessionID, messageID 
 			return fact.Kind == api.ActionFactSourceObservation
 		})
 		result.CardFacts = append(result.CardFacts, *late.Observation)
+	}
+	if late.WorkerReport != nil {
+		result.WorkerReport = late.WorkerReport
 	}
 	message.ToolResult = &result
 	if late.SourceContext != nil {

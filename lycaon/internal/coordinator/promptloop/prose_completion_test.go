@@ -34,7 +34,7 @@ func TestWorkerTerminalTurnRecordsOnlyAcceptedStructuredCompletion(t *testing.T)
 			client := &sequentialLLMClient{completions: []*modelcall.Completion{completion}}
 			production := tools.NewDefaultRegistry()
 			testutil.FailErr(t, "register completion decoder", native.RegisterCompleteLegTool(production, func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (*api.WorkerReportAcceptance, error) {
-				report, err := workercompletion.DecodeCompleteLegArgs(args)
+				report, err := workercompletion.DecodeReport(args)
 				if err != nil {
 					return nil, err
 				}

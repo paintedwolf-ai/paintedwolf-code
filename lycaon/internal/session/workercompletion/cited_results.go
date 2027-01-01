@@ -3,7 +3,6 @@ package workercompletion
 import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-	workertools "github.com/lycaon/lycaon/internal/tools/native/workercontrol"
 )
 
 // CheckCitedResults admits cited_results only from earlier, the handles of
@@ -23,7 +22,7 @@ func CheckCitedResults(cited, earlier []string) error {
 		return nil
 	}
 	return &toolrejection.ToolReject{Code: policycode.CompleteLegResultNotEarlier, Data: map[string]any{
-		"tool": workertools.CompleteLegTool, "unknown_cited_results": unknown,
+		"unknown_cited_results": unknown,
 		"earlier_results": append([]string{}, earlier...),
 	}}
 }

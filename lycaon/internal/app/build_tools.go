@@ -271,6 +271,7 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 		DataDir: b.storage.Directory, Accounted: b.sessions.Manager.Coordinator.ProgressClosure.Release,
 	}
 	workerMergeSvc.Evidence = worker.SourceEvidenceContext{
+		Deliveries:  b.storage.Sessions.Deliveries,
 		Workspaces:  b.sessions.Manager.Workers.Workspaces,
 		JobMessages: b.storage.Sessions.Transcript.GetWorkerJobMessages,
 		SourceRuns:  b.sessions.Manager.Verification.WorkerSourceRuns,

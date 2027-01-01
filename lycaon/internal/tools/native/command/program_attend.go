@@ -468,7 +468,7 @@ func recordDetachedEffects(ctx context.Context, effects tools.ProgramEffectSink,
 	committed := run.tc.Effects.Out.TakeCommitted()
 	late := tools.ProgramEffects{
 		FilesChanged: committed.FilesChanged(), FileEdits: committed.FileEdits, OmittedEdits: committed.OmittedEdits,
-		SourceContext: committed.SourceContext, Observation: observed,
+		SourceContext: committed.SourceContext, Observation: observed, WorkerReport: committed.WorkerReport,
 	}
 	if effects != nil && !late.Empty() {
 		effects.AppendProgramEffects(ctx, run.tc.Identity.SessionID, run.tc.Identity.ToolCallID, late)

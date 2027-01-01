@@ -34,6 +34,8 @@ type RecordWrites struct {
 	Current func(context.Context, tools.ToolContext) (tools.ToolContext, error)
 	// Relations replaces the compiled catalog. Production leaves it nil.
 	Relations []recordrelations.Relation
+	// Settled hears what became of the work that a tool call left for its end.
+	Settled func(context.Context, tools.ToolContext, []recordcommits.Record) error
 }
 
 // SetWrites makes record relations writable for the calls that run here.
@@ -63,6 +65,11 @@ func (r *Records) requests(tc tools.ToolContext) *shell.RecordRequestHost {
 		OnOutcomeNotices: func(res recordcommits.CallOutcomeNoticesResult) {
 			attachOutcomeNotices(tc, res)
 		},
+	}
+	if r.writes.Settled != nil {
+		host.Settled = func(ctx context.Context, records []recordcommits.Record) error {
+			return r.writes.Settled(ctx, tc, records)
+		}
 	}
 	return host
 }

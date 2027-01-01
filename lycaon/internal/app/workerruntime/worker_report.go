@@ -15,8 +15,10 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-func (r *Runtime) DecodeCompleteLeg(ctx context.Context, args map[string]any, tctx tools.ToolContext, validateCoverage func(context.Context, *wire.WorkerTask, *wire.CoverageReview) error) (*wire.WorkerReportAcceptance, error) {
-	report, err := workercompletion.DecodeCompleteLegArgs(args)
+// CheckDelivery decides whether a worker's report, given as the arguments of a
+// deliveries row, is acceptable. It records nothing.
+func (r *Runtime) CheckDelivery(ctx context.Context, args map[string]any, tctx tools.ToolContext, validateCoverage func(context.Context, *wire.WorkerTask, *wire.CoverageReview) error) (*wire.WorkerReportAcceptance, error) {
+	report, err := workercompletion.DecodeReport(args)
 	if err != nil {
 		return nil, err
 	}

@@ -57,7 +57,7 @@ func TestCompleteLegFindingAccountingSurvivesParentDeliveryAndReload(t *testing.
 	}
 	rows = append(rows, map[string]any{"severity": "high"}, rows[2])
 	handler := workercontrol.CompleteLegHandler(func(ctx context.Context, args map[string]any, tc tools.ToolContext) (*api.WorkerReportAcceptance, error) {
-		report, err := workercompletion.DecodeCompleteLegArgs(args)
+		report, err := workercompletion.DecodeReport(args)
 		if err != nil {
 			return nil, err
 		}

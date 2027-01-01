@@ -1,0 +1,21 @@
+spec_version: "1.0"
+id: COMPLETE_LEG_ROUND_DELIVERED
+kind: policy
+on: tool.rejected
+selector: {}
+requires_facts: [paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "COMPLETE_LEG_ROUND_DELIVERED"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:tool
+message: This round has already delivered its result.
+what: This round has already delivered its result.
+cause: The host accepted a result for this round earlier, and a round has one result.
+why: The coordinator acts on the accepted result, so a second one would leave it unclear which stands.
+fix: End the turn. The accepted result is with the coordinator, who can start another round for further work.
+instead: Leave the accepted result as it is.
+x-paintedwolf-scenarios:
+  - id: default
+    vars:
+      profile: explore
+      tool: complete_leg

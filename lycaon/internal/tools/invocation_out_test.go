@@ -48,7 +48,7 @@ var invocationOutRules = map[string]mergeRule{
 	"OwnerInvoked":     outerEnvelope,
 	"OwnerRef":         outerEnvelope,
 	"Dispatch":         outerEnvelope,
-	"WorkerReport":     outerEnvelope,
+	"WorkerReport":     committedEffect,
 	"Instruction":      outerEnvelope,
 	"Completion":       outerEnvelope,
 	"OverlayPromotion": outerEnvelope,

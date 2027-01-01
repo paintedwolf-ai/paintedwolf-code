@@ -124,7 +124,7 @@ func scoutSurveyFixtureMessages() []api.Message {
 }
 
 func completeLegToolRow(args map[string]any) api.Message {
-	report, _ := workercompletion.ReportFromCompleteLegArgs(args)
+	report, _ := workercompletion.ReportFromArgs(args)
 	return api.Message{
 		Role: api.MessageRoleTool,
 		ToolResult: &api.ToolResult{

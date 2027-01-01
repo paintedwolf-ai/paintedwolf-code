@@ -14,7 +14,7 @@ func submittedReport(t testing.TB, raw string) workercompletion.WorkerCompletion
 	t.Helper()
 	var args map[string]any
 	testutil.FailErr(t, "decode report arguments", json.Unmarshal([]byte(raw), &args))
-	report, ok := workercompletion.ReportFromCompleteLegArgs(args)
+	report, ok := workercompletion.ReportFromArgs(args)
 	if !ok {
 		t.Fatalf("report was not accepted: %s", raw)
 	}
@@ -151,11 +151,11 @@ func TestLastCompleteLegReportIgnoresResultBody(t *testing.T) {
 	}
 }
 
-func TestReportFromCompleteLegArgsAcceptsOnlyDeclaredStatuses(t *testing.T) {
+func TestReportFromArgsAcceptsOnlyDeclaredStatuses(t *testing.T) {
 	for _, status := range api.AllCompletionLegStatusValues() {
 		value := string(status)
 		args := map[string]any{"leg_status": value, "brief": "report"}
-		report, ok := workercompletion.ReportFromCompleteLegArgs(args)
+		report, ok := workercompletion.ReportFromArgs(args)
 		if !ok || report.LegStatus != value {
 			t.Fatalf("decode %q: report=%+v ok=%v", value, report, ok)
 		}
@@ -167,7 +167,7 @@ func TestReportFromCompleteLegArgsAcceptsOnlyDeclaredStatuses(t *testing.T) {
 		{"leg_status": "completed", "brief": "alias"},
 		{"leg_status": "in_progress", "brief": "alias"},
 	} {
-		if _, ok := workercompletion.ReportFromCompleteLegArgs(args); ok {
+		if _, ok := workercompletion.ReportFromArgs(args); ok {
 			t.Fatalf("args %v must not decode", args)
 		}
 	}
