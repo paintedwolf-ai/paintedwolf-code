@@ -144,7 +144,7 @@ func TestRefusalDigestOmittedTotalsRespectLostFlagAndZeroCount(t *testing.T) {
 			[]loopwake.WaitTrigger{loopwake.WaitTriggerProcessDone}, []string{handle}, loopwake.SleepMoverHost, loopwake.SleepHoldExplicitWait)
 		mgr.Processes.HandleCommandRefusal(t.Context(), bgprocess.RefusalNotice{
 			SessionID: sess.ID, Handle: handle, OriginTool: "command", Mode: bgprocess.JobModeBackground,
-			StartedAt: time.Now(), Stages: []hostcmd.StageResult{{Command: "vm start"}},
+			Stages: []hostcmd.StageResult{{Command: "vm start"}},
 		})
 		env := testutil.Receive(t, "refusal envelope", reports)
 		if env.CommandRefusal == nil {
@@ -205,7 +205,7 @@ func testHandleCommandRefusalWakesWithDigest(t *testing.T, offered []string) {
 	}
 	mgr.Processes.HandleCommandRefusal(ctx, bgprocess.RefusalNotice{
 		SessionID: sess.ID, Handle: handle, OriginTool: "command", Mode: bgprocess.JobModeBackground,
-		StartedAt: time.Now(), Stages: []hostcmd.StageResult{{Command: "vm start"}},
+		Stages: []hostcmd.StageResult{{Command: "vm start"}},
 	})
 	if loop.Waits.IsSleeping(sess.ID) {
 		t.Fatal("refusal left the matching process wait asleep")
@@ -541,19 +541,11 @@ func TestHeldTerminalBuildRecovery(t *testing.T) {
 	}
 }
 
-// TestQueuedRefusalReflectsLiveCommandExitAtWorkerDelivery verifies that when a
-// command finishes between a refusal notice and turn delivery (both with and
-// without a wait already taking the completion), the worker receives the
-// refusal with the command's ended state rather than state=running.
-func TestQueuedRefusalReflectsLiveCommandExitAtWorkerDelivery(t *testing.T) {
-	for _, tc := range []struct {
-		name            string
-		waitTakesFinish bool
-	}{
-		{"ended before delivery", false},
-		{"end already taken by wait", true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
+// A queued report of a refusal goes unsaid once its job has ended, whoever ended
+// it: the job's end has one notice, and its agent needs none for its own stop.
+func TestAQueuedRefusalIsNotToldOfAnEndedJob(t *testing.T) {
+	for _, reason := range []bgprocess.TerminationReason{bgprocess.TerminationStoppedByAgent, bgprocess.TerminationStoppedByUser} {
+		t.Run(string(reason), func(t *testing.T) {
 			ctx := t.Context()
 			sessionStore := storetest.New(t, testdbseed.DefaultProjectID)
 			mgr := NewHost(sessionStore, Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil)
@@ -586,67 +578,26 @@ func TestQueuedRefusalReflectsLiveCommandExitAtWorkerDelivery(t *testing.T) {
 				Handle:     handle,
 				OriginTool: "command",
 				Mode:       bgprocess.JobModeBackground,
-				StartedAt:  time.Now(),
 				Stages:     []hostcmd.StageResult{{Command: "sleep 30"}},
 			})
 
 			loop := mgr.Coordinator.Runtime.CoordinatorLoop()
-			waitTookEnd := make(chan anchor.Envelope, 1)
-			if tc.waitTakesFinish {
-				deps := mgr.Coordinator.Loop.Build()
-				deps.HostWakeActionable = func(context.Context, loopwake.HostWakeActionableInput) (api.WakeReason, error) { return "", nil }
-				deps.QueueInform = func(_ context.Context, _ string, inform anchor.ID, env anchor.Envelope) {
-					if inform == anchor.ProcessFinished {
-						waitTookEnd <- env
-					}
-				}
-				loop.SetDeps(deps)
-				loop.Waits.EnterSleep(ctx, worker.ID, time.Time{}, "waiting for command end",
-					[]loopwake.WaitTrigger{loopwake.WaitTriggerProcessDone}, []string{handle},
-					loopwake.SleepMoverHost, loopwake.SleepHoldExplicitWait)
-			}
-
 			// Stop the command so it ends before the worker's next turn opens.
-			_, err = bg.Lifecycle.Stop(worker.ID, handle, bgprocess.TerminationStoppedByAgent)
+			_, err = bg.Lifecycle.Stop(worker.ID, handle, reason)
 			testutil.FailErr(t, "stop command", err)
 			select {
 			case <-completed:
 			case <-ctx.Done():
 				t.Fatal("command completion did not fire")
 			}
-			if tc.waitTakesFinish {
-				select {
-				case <-waitTookEnd:
-				case <-ctx.Done():
-					t.Fatal("wait did not take command completion")
-				}
-			}
-
 			// Deliver queued guidance at the worker's next turn and inspect what the worker receives.
 			testutil.FailErr(t, "DeliverPending", mgr.Coordinator.Guidance.DeliverPending(ctx, worker.ID, nil))
 			msgs, err := sessionStore.Transcript.GetMessages(ctx, worker.ID)
 			testutil.FailErr(t, "get worker transcript", err)
-			var refusalMsg string
 			for _, m := range msgs {
-				if strings.Contains(m.Content, "sandbox_refusals:") {
-					refusalMsg = m.Content
-					break
+				if strings.Contains(m.Content, handle) {
+					t.Errorf("the worker was told of the ended job: %s", m.Content)
 				}
-			}
-			if refusalMsg == "" {
-				t.Fatalf("worker did not receive refusal report; transcript=%+v", msgs)
-			}
-			if !strings.Contains(refusalMsg, "state=finished") {
-				t.Fatalf("delivered refusal did not report finished state: %s", refusalMsg)
-			}
-			if strings.Contains(refusalMsg, "state=running") {
-				t.Fatalf("delivered refusal reported state=running after command ended: %s", refusalMsg)
-			}
-			if strings.Contains(refusalMsg, "Do not start replacement work while this job is running") {
-				t.Fatalf("delivered refusal told worker the ended job is still running: %s", refusalMsg)
-			}
-			if strings.Contains(refusalMsg, "A running command job reported a sandbox refusal") {
-				t.Fatalf("delivered refusal header claimed ended job is running: %s", refusalMsg)
 			}
 			loop.Turns.WaitForAsyncTurns(ctx)
 		})
@@ -674,7 +625,6 @@ func TestHandleCommandRefusalStoppedByPersonStaysUnshownUntilResume(t *testing.T
 
 	notice := bgprocess.RefusalNotice{
 		SessionID: sess.ID, Handle: "cmd-1", OriginTool: "command", Mode: bgprocess.JobModeBackground,
-		StartedAt: time.Now(),
 	}
 	mgr.Processes.HandleCommandRefusal(ctx, notice)
 	if pending := mgr.Coordinator.Guidance.PendingIDs(ctx, sess.ID); len(pending) != 0 {
@@ -715,7 +665,6 @@ func TestHandleCommandRefusalWaitEndingInBetweenQueuesRefusal(t *testing.T) {
 
 	notice := bgprocess.RefusalNotice{
 		SessionID: sess.ID, Handle: handle, OriginTool: "command", Mode: bgprocess.JobModeBackground,
-		StartedAt: time.Now(),
 	}
 	mgr.Processes.HandleCommandRefusal(ctx, notice)
 	if pending := mgr.Coordinator.Guidance.PendingIDs(ctx, sess.ID); len(pending) != 1 {
@@ -1052,7 +1001,6 @@ func TestRefusalBetweenSelectOrParkAndEnterSleepWakesWorkerOnceAndKeepsWatch(t *
 		Handle:     handle,
 		OriginTool: "command",
 		Mode:       bgprocess.JobModeBackground,
-		StartedAt:  time.Now(),
 		Stages:     []hostcmd.StageResult{{Command: "sleep 30"}},
 	})
 	if pending := mgr.Coordinator.Guidance.PendingIDs(ctx, worker.ID); len(pending) != 1 {
@@ -1186,7 +1134,6 @@ func TestPlainProcessWaitWakesOnceWhenRefusalArrivedBeforeWait(t *testing.T) {
 				Handle:     handle,
 				OriginTool: "command",
 				Mode:       bgprocess.JobModeBackground,
-				StartedAt:  time.Now(),
 				Stages:     []hostcmd.StageResult{{Command: "sleep 30"}},
 			})
 

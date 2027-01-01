@@ -21,6 +21,8 @@ type fakeProcesses struct {
 	failing int
 	// unread counts the listings that cannot read a program and miss it.
 	unread map[osprocess.Incarnation]int
+	// parents are who started a program, where the kernel tells.
+	parents map[osprocess.Incarnation]osprocess.Incarnation
 	// listed runs after each successful listing.
 	listed func()
 }
@@ -63,6 +65,9 @@ func (f *fakeProcesses) ops() sessionOps {
 			f.signals = append(f.signals, inc)
 			return nil
 		},
+		origin: func(inc osprocess.Incarnation) (uint64, uint64, bool) {
+			return uint64(inc.PID), uint64(f.parents[inc].PID), f.parents != nil
+		},
 		endLimit: 4 * sessionEndPoll,
 	}
 }
@@ -80,6 +85,7 @@ func TestSessionIsOverOnlyWhenItsListingShowsNobody(t *testing.T) {
 	}{
 		"nobody is left":                        {over: true},
 		"a program was never listed before":     {table: fakeProcesses{sessions: map[osprocess.Incarnation]int{stranger: leader.PID}}},
+		"somebody else started that program":    {table: fakeProcesses{sessions: map[osprocess.Incarnation]int{stranger: leader.PID}, parents: map[osprocess.Incarnation]osprocess.Incarnation{stranger: {PID: 7}}}},
 		"that program ends":                     {table: fakeProcesses{sessions: map[osprocess.Incarnation]int{stranger: leader.PID}}, ends: 2, over: true},
 		"only its parent's wait is outstanding": {table: fakeProcesses{sessions: map[osprocess.Incarnation]int{stranger: leader.PID}, phases: map[osprocess.Incarnation]osprocess.Phase{stranger: osprocess.PhaseExited}}, over: true},
 		"a later session has the ID":            {table: fakeProcesses{sessions: map[osprocess.Incarnation]int{later: leader.PID, stranger: leader.PID}}, over: true},
@@ -102,6 +108,27 @@ func TestSessionIsOverOnlyWhenItsListingShowsNobody(t *testing.T) {
 				t.Errorf("signalled %v, which nobody knew as the command's", table.signals)
 			}
 		})
+	}
+}
+
+// A program whose start was under way when its parent was ended belongs to the
+// command and ends with it, as does one that it started in turn.
+func TestAProgramThatAKnownOneStartedIsEnded(t *testing.T) {
+	leader := osprocess.Incarnation{PID: trackedSession, Start: 1}
+	started, further := osprocess.Incarnation{PID: 102, Start: 2}, osprocess.Incarnation{PID: 103, Start: 3}
+	table := newMortalProcesses()
+	table.sessions[leader] = trackedSession
+	table.parents = map[osprocess.Incarnation]osprocess.Incarnation{started: leader, further: started}
+	ops := table.companion().sessionOps
+	end := ops.newSessionEnd(leader, false, []osprocess.Incarnation{leader})
+	table.end(leader)
+	table.sessions[started] = trackedSession
+	table.listed = func() {
+		table.listed = nil
+		table.sessions[further] = trackedSession
+	}
+	if err := end.run(); err != nil || len(table.sessions) > 0 {
+		t.Errorf("the end reported %v and left %v", err, table.sessions)
 	}
 }
 
