@@ -81,23 +81,40 @@ func (a CaptureAction) kind() string {
 
 func (h *HeldPage) runAction(page *rod.Page, act CaptureAction) (json.RawMessage, error) {
 	defer h.syncLiveURL(page)
-	drive := h.drive
-	if !stepKinds[act.kind()].sendsInput {
-		res, err := dispatchAction(page, drive, act)
-		if err != nil {
-			return res, err
+	var effect *actionEffect
+	if stepKinds[act.kind()].sendsInput {
+		begun := beginActionEffect(page)
+		effect = &begun
+	}
+	res, err := dispatchAction(page, h.drive, act)
+	if err != nil || !driverOK(res) {
+		return res, err
+	}
+	return observeAction(page, act, effect, res)
+}
+
+// observeAction adds to a finished step's result what the page became after it. With a wait
+// for idle, the state and the effect are those of one document: the one the page settled on.
+func observeAction(page *rod.Page, act CaptureAction, effect *actionEffect, res json.RawMessage) (json.RawMessage, error) {
+	var out json.RawMessage
+	observe := func() error {
+		settled, err := settleAction(page, act, res)
+		if err == nil && effect != nil {
+			settled, err = effect.attach(page, settled)
 		}
-		return settleAction(page, act, res)
+		out = settled
+		return err
 	}
-	effect := beginActionEffect(page)
-	res, err := dispatchAction(page, drive, act)
-	if err != nil {
-		return res, err
+	if strings.TrimSpace(act.Wait) != DefaultWaitIdle {
+		err := observe()
+		return out, err
 	}
-	if res, err = settleAction(page, act, res); err != nil || !driverOK(res) {
-		return res, err
+	if err := onOneDocument(page, observe); err != nil && out == nil {
+		// The page could not be read at all; the step is done and its result says so.
+		err = observe()
+		return out, err
 	}
-	return effect.attach(page, res)
+	return out, nil
 }
 
 func dispatchAction(page *rod.Page, drive *pageDrive, act CaptureAction) (json.RawMessage, error) {

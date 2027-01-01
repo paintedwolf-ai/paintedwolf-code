@@ -43,7 +43,7 @@ func withCompleted(err error, actions []CaptureAction, results []json.RawMessage
 	if err == nil || len(results) == 0 {
 		return err
 	}
-	err, rej := asReject("after_actions", err)
+	rej, err := asReject("after_actions", err)
 	if _, named := rej.Data["completed_actions"]; !named {
 		rej.Data["completed_actions"] = completedActions(actions, results)
 		rej.Data["completed_action_count"] = len(results)
@@ -67,14 +67,14 @@ func (h *HeldPage) withPendingNavigation(err error) error {
 	if err == nil || h.Evidence.pendingNavigation() == nil {
 		return err
 	}
-	err, rej := asReject("navigation_pending", err)
+	rej, err := asReject("navigation_pending", err)
 	rej.Data["navigation_pending"] = true
 	return err
 }
 
 // asReject finds the rejection in err, or adds one for a page the browser could not read,
 // keeping the cause.
-func asReject(reason string, err error) (error, *browserengine.RejectError) {
+func asReject(reason string, err error) (*browserengine.RejectError, error) {
 	rej := &browserengine.RejectError{}
 	if !errors.As(err, &rej) {
 		err = errors.Join(cdpUnavailable(reason, err), err)
@@ -83,7 +83,7 @@ func asReject(reason string, err error) (error, *browserengine.RejectError) {
 	if rej.Data == nil {
 		rej.Data = map[string]any{}
 	}
-	return err, rej
+	return rej, err
 }
 
 // A rejected batch names its completed prefix.
