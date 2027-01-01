@@ -207,6 +207,7 @@ func (m *Recovery) unansweredToolMessage(ctx context.Context, item invocation.Un
 	toolResult.ToolCallID = rec.ToolCallID
 	toolResult.AssistantMessageID = item.AssistantMessageID
 	toolResult.Invocation = &rec
+	toolResult.FilesChangedUnknown = changesUnknown(rec)
 	return api.Message{
 		ID:         uuid.NewString(),
 		Role:       api.MessageRoleTool,
@@ -216,6 +217,16 @@ func (m *Recovery) unansweredToolMessage(ctx context.Context, item invocation.Un
 		ToolResult: toolResult,
 		CreatedAt:  time.Now().UTC(),
 	}, nil
+}
+
+// changesUnknown reports whether a call without a stored result may have changed
+// files: its kind of tool can, and it ran or nothing says that it did not.
+func changesUnknown(rec api.InvocationReceipt) bool {
+	switch rec.Lifecycle {
+	case toolcontract.LifecycleReadOnly.String(), toolcontract.LifecycleDBTransaction.String(), toolcontract.LifecycleEphemeralControl.String():
+		return false
+	}
+	return rec.Invoked || rec.Status == api.InvocationStatusInterrupted
 }
 
 func (m *Recovery) interruptedResult(ctx context.Context, sessionID string, rec api.InvocationReceipt) (*api.ToolResult, error) {

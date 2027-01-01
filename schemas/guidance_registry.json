@@ -563,11 +563,6 @@
       "emit": "guard:command_write_publication",
       "summary": "An edit was accepted but not published to disk{% if paintedwolf.path %} at {{ paintedwolf.path }}{% endif %}."
     },
-    "COMMAND_PWD_NOT_CWD": {
-      "category": "recoverable",
-      "emit": "guard:command_composition_redirect",
-      "summary": "env.PWD ({{ paintedwolf.pwd }}) does not match the resolved working directory ({{ paintedwolf.cwd }}) for this {{ tool }} call."
-    },
     "COMMAND_RECORDS_COPY_REFUSED": {
       "category": "recoverable",
       "emit": "guard:command_composition_redirect",

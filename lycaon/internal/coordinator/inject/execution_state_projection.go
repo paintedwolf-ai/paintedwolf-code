@@ -84,7 +84,8 @@ func projectExecutionState(ctx context.Context, window []api.Message, scope Exec
 			notePrerequisite(operations, result.Tool)
 		}
 		// A change that landed counts, also when a later stage of its call failed.
-		if result.ChangedFiles() {
+		// One that nobody knows of counts too: a check before it proves nothing.
+		if result.MayHaveChangedFiles() {
 			if row.settledAt.IsZero() {
 				missingFileChangeTime = true
 			} else if row.settledAt.After(latestFileChangeSettledAt) {
@@ -160,7 +161,7 @@ func newExecutionStateRow(ctx context.Context, result *api.ToolResult, age int, 
 	}
 	for _, edit := range result.FileEdits {
 		if edit.RootID == scope.RootID {
-			row.editedPaths = append(row.editedPaths, edit.Path)
+			row.editedPaths = append(row.editedPaths, path.Clean(edit.Path))
 		}
 	}
 	row.rawCommand, _ = result.ToolArgs["command"].(string)

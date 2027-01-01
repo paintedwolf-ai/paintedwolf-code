@@ -258,6 +258,15 @@ func TestOnlyLinkedEvidenceResolves_ACEXEC01(t *testing.T) {
 		{"failed again", []api.Message{checkAt("pass", "", "", api.SourceVerdictFailed, "sha256:fail2", "root", "project-check", ".", 3, 4)}, false},
 		{"plain command with a passing verdict", []api.Message{receiptMessage(receiptSpec{batch: "c", call: "c", tool: "command", digest: "c", verdict: api.SourceVerdictPassed, revision: "sha256:pass", root: "root", args: map[string]any{"command": "project-check", "cwd": "."}, startedAt: at(3), settledAt: at(4)})}, false},
 	}
+	lost := receiptMessage(receiptSpec{batch: "l", call: "l", tool: "command", digest: "l", args: map[string]any{"command": "mv a.go b.go"}, startedAt: at(3), settledAt: at(6)})
+	lost.ToolResult.FilesChanged, lost.ToolResult.FilesChangedUnknown = nil, true
+	cases = append(cases, struct {
+		name     string
+		later    []api.Message
+		resolved bool
+	}{"pass started before a call ended whose changes are not known", []api.Message{
+		lost, checkAt("pass", "", "", api.SourceVerdictPassed, "sha256:pass", "root", "project-check", ".", 5, 7),
+	}, false})
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			got := projectExecutionState(t.Context(), append([]api.Message{failing}, tc.later...), ExecutionStateScope{Check: "project-check"})

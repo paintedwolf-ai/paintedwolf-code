@@ -9212,8 +9212,10 @@ export interface components {
             /** @description Transcript reads carry one summary and reference per recorded file edit, in order, in place of the edits' text. */
             file_edit_previews?: components["schemas"]["FileEditPreview"][];
             promotion_previews?: components["schemas"]["FileEditPreview"][];
-            /** @description True when the call created, changed, moved or removed a file or folder, also when file_edits has no text change to show for it. Absent on a result stored before the host recorded it; file_edits and file_edits_omitted are then the only sign. */
+            /** @description True when the call created, changed, moved or removed a file or folder, also when file_edits has no text change to show for it. Changes in the chat's scratch folder do not count, so file_edits can list one while this is false. Absent when the host did not record it; file_edits and file_edits_omitted are then the only sign, unless files_changed_unknown is set. */
             files_changed?: boolean;
+            /** @description True when the call may have changed files and its own record of that is lost, such as after a stop of the host. Absent otherwise. */
+            files_changed_unknown?: boolean;
             /** @description Text changes the call made, one per file, from the text before its first write to the text after its last, in the order the files were first written. */
             file_edits?: components["schemas"]["FileEditSnapshot"][];
             /** @description Further text changes the call made that file_edits does not hold because the result reached its bound. Source history holds them. */

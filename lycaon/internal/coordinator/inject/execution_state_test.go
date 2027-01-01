@@ -37,6 +37,10 @@ func TestExecutionStateRetainsRejectedOperationAfterChecklist(t *testing.T) {
 	if got := executionStateVars(t.Context(), append(history, samePathOther), ExecutionStateScope{}); got != nil {
 		t.Fatalf("successful change to same path retained rejected operation: %#v", got)
 	}
+	samePathOther.ToolResult.FileEdits[0].Path = "./src/../test.py"
+	if got := executionStateVars(t.Context(), append(history, samePathOther), ExecutionStateScope{}); got != nil {
+		t.Fatalf("another spelling of the changed path retained the rejected operation: %#v", got)
+	}
 	samePathOther.ToolResult.FileEdits[0].RootID = "another-folder"
 	if got := executionStateVars(t.Context(), append(history, samePathOther), ExecutionStateScope{}); got == nil {
 		t.Fatal("an edit of the same path in another folder cleared the rejected operation")
