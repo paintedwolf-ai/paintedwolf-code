@@ -41,7 +41,7 @@ const statusOrder: Record<FileBriefingResponse["status"], number> = {
 };
 
 function key(projectId: string, rootId: string, path: string, targetKey: string): string {
-  return `${projectId.trim()}\0${rootId.trim()}\0${path.trim()}\0${targetKey.trim()}`;
+  return `${projectId.trim()}\0${rootId.trim()}\0${path}\0${targetKey.trim()}`;
 }
 
 function requestKey(projectId: string, requestIdentity: string): string {
@@ -166,7 +166,7 @@ export function beginFileBriefingRead(
 export function applyFileBriefingEvent(event: FileBriefingEvent): void {
   const projectId = event.project_id.trim();
   const rootId = event.root_id.trim();
-  const path = event.path.trim();
+  const path = event.path;
   if (!projectId || !rootId || !path) return;
   const entryKey = key(projectId, rootId, path, event.target_key);
   const prior = briefings.get(entryKey);

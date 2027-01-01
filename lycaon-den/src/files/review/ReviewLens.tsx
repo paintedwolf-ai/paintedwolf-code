@@ -312,7 +312,7 @@ export function ReviewLens(props: Props) {
   const rowKey = (row: ReviewFileRow) => reviewRowKey(row.rootId, row.path);
 
   const chatRefFor = (row: ReviewListRow): ChatAttachmentRef | null =>
-    props.projectId.trim() && row.rootId.trim() && row.path.trim()
+    props.projectId.trim() && row.rootId.trim() && row.path.length > 0
       ? {
           kind: "path-file",
           projectId: props.projectId.trim(),

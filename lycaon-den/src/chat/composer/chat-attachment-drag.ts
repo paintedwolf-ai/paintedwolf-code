@@ -12,10 +12,12 @@ const targets = new Map<HTMLElement, DropHandlers>();
 const activeDragTargets = new Set<HTMLElement>();
 let pointerTarget: HTMLElement | null = null;
 
+function recordedName(value: unknown): string | null {
+  return typeof value === "string" && value.trim() ? value : null;
+}
+
 function requiredString(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  const normalized = value.trim();
-  return normalized || null;
+  return recordedName(value)?.trim() ?? null;
 }
 
 function optionalLine(value: unknown): number | undefined | null {
@@ -29,12 +31,12 @@ function parseChatAttachmentRef(value: unknown): ChatAttachmentRef | null {
   if (typeof value !== "object" || value === null) return null;
   const ref = value as Record<string, unknown>;
   const projectId = requiredString(ref.projectId);
-  const name = requiredString(ref.name);
+  const name = recordedName(ref.name);
   if (!projectId || !name) return null;
   switch (ref.kind) {
     case "path-file": {
       const rootId = requiredString(ref.rootId);
-      const path = requiredString(ref.path);
+      const path = recordedName(ref.path);
       const startLine = optionalLine(ref.startLine);
       const endLine = optionalLine(ref.endLine);
       if (!rootId || !path || startLine === null || endLine === null) return null;
@@ -51,14 +53,14 @@ function parseChatAttachmentRef(value: unknown): ChatAttachmentRef | null {
     }
     case "path-folder": {
       const rootId = requiredString(ref.rootId);
-      const path = requiredString(ref.path);
+      const path = recordedName(ref.path);
       return rootId && path
         ? { kind: "path-folder", projectId, rootId, path, name }
         : null;
     }
     case "external-file":
     case "external-folder": {
-      const path = requiredString(ref.path);
+      const path = recordedName(ref.path);
       const startLine = optionalLine(ref.startLine);
       const endLine = optionalLine(ref.endLine);
       if (!path || startLine === null || endLine === null || (endLine !== undefined && startLine === undefined)) return null;

@@ -164,7 +164,7 @@ func (s *Comparisons) loadCommitComparison(ctx context.Context, p *project.Proje
 	mgr := s.Git.Manager()
 	if checkoutUnavailable {
 		beforePath := source.Path
-		if bp := strings.TrimSpace(source.BeforePath); bp != "" {
+		if bp := source.BeforePath; bp != "" {
 			beforePath = bp
 		}
 		var before sourceledger.ComparisonSide
@@ -211,7 +211,7 @@ func (s *Comparisons) loadCommitComparison(ctx context.Context, p *project.Proje
 		after = verifyHistoricalWorkingSide(readWorkingCommit(targetProject, source.RootID, rootAbs, source.Path).Side, source.ExpectedAfterSHA256)
 	case wire.CommitComparisonStageStaged:
 		beforeLookupPath := source.Path
-		if bp := strings.TrimSpace(source.BeforePath); bp != "" {
+		if bp := source.BeforePath; bp != "" {
 			if !filepath.IsLocal(bp) || bp == "." {
 				return sourceledger.Comparison{}, &comparisonFailure{wire.ApiErrorCodeInvalidRequest, "before_path must be a relative file path."}
 			}
@@ -239,7 +239,7 @@ func (s *Comparisons) loadCommitComparison(ctx context.Context, p *project.Proje
 		after.RootID, after.Path = source.RootID, source.Path
 	case wire.CommitComparisonStageUnstaged:
 		beforePath := source.Path
-		if bp := strings.TrimSpace(source.BeforePath); bp != "" {
+		if bp := source.BeforePath; bp != "" {
 			if !filepath.IsLocal(bp) || bp == "." {
 				return sourceledger.Comparison{}, &comparisonFailure{wire.ApiErrorCodeInvalidRequest, "before_path must be a relative file path."}
 			}

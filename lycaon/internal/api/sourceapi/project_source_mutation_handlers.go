@@ -216,7 +216,7 @@ func (s *Mutations) HandleRenameProjectSource(w http.ResponseWriter, r *http.Req
 	if s.rejectWorkerMutation(w, req.WorkspaceKey) {
 		return
 	}
-	if strings.TrimSpace(req.From) == "" || strings.TrimSpace(req.To) == "" {
+	if req.From == "" || req.To == "" {
 		s.responses.FailReason(w, wire.ApiErrorCodeInvalidRequest, "from and to are required")
 		return
 	}
@@ -257,7 +257,7 @@ func (s *Mutations) HandleCopyProjectSource(w http.ResponseWriter, r *http.Reque
 	if s.rejectWorkerMutation(w, req.WorkspaceKey) {
 		return
 	}
-	if strings.TrimSpace(req.From) == "" || strings.TrimSpace(req.To) == "" {
+	if req.From == "" || req.To == "" {
 		s.responses.FailReason(w, wire.ApiErrorCodeInvalidRequest, "from and to are required")
 		return
 	}

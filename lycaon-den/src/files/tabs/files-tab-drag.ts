@@ -384,7 +384,7 @@ export function createFilesTabDrag({ projectId, state, filesRoots, tabsElement, 
       setPullOffPreview(null);
       const buffer = state().byKey[key];
       const claimedByChat =
-        commit && ev && buffer?.rootId.trim() && buffer.path.trim()
+        commit && ev && buffer?.rootId.trim() && buffer.path.length > 0
           ? finishPointerChatAttachmentDrag(
               {
                 kind: "path-file",
