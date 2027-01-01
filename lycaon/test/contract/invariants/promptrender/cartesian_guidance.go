@@ -265,6 +265,14 @@ func renderReachBoundGuidance(
 func openSearchAnswers() []recall.Result {
 	hits := []recall.Hit{{Handle: "read#1"}}
 	out := []recall.Result{{Resolution: recall.ResolutionExecutorDegraded}}
+	for _, unknown := range [][]string{{"scout"}, {"scout", "audit"}} {
+		for _, workers := range [][]string{nil, {"survey"}, {"survey", "fix"}} {
+			for _, truncated := range []bool{false, true} {
+				out = append(out, recall.Result{Resolution: recall.ResolutionUnknownWorker, UnknownWorkers: unknown, Workers: workers, Truncated: truncated})
+			}
+		}
+		out = append(out, recall.Result{Resolution: recall.ResolutionUnknownWorker, UnknownWorkers: unknown, Workers: []string{"survey"}, WorkersOmitted: 3})
+	}
 	for _, truncated := range []bool{false, true} {
 		out = append(out,
 			recall.Result{Resolution: recall.ResolutionRecordDeleted, Truncated: truncated, Removed: 1},

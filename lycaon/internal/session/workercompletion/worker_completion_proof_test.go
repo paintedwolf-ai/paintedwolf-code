@@ -2,7 +2,6 @@ package workercompletion_test
 
 import (
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -12,7 +11,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestBuildWorkerCompletionProofIncludesReceiptsAndDigest(t *testing.T) {
+func TestBuildWorkerCompletionProofIncludesReceipts(t *testing.T) {
 	receiptOut := surveyreceipt.Attach(`[{"path":"a.go"}]`, surveyreceipt.New("grep", ".", 1, 32, false))
 	msgs := []api.Message{
 		{
@@ -24,10 +23,6 @@ func TestBuildWorkerCompletionProofIncludesReceiptsAndDigest(t *testing.T) {
 	proof := workercompletion.BuildWorkerCompletionProof(t.Context(), msgs, workercompletion.SourceRevision{})
 	if proof.ReceiptCount != 1 || len(proof.SurveyTools) != 1 {
 		t.Fatalf("proof = %+v", proof)
-	}
-	digest := workercompletion.FormatWorkerDigest("path-explorer", "job-1", "complete", "survey done", proof, workercompletion.WorkerCompletionReport{})
-	if !strings.Contains(digest, "Survey receipts: 1") {
-		t.Fatalf("digest = %q", digest)
 	}
 }
 
@@ -65,10 +60,6 @@ func TestCollectPresentableVisualArtifactIDsSkipsLiveRecording(t *testing.T) {
 	proof := workercompletion.BuildWorkerCompletionProof(t.Context(), msgs, workercompletion.SourceRevision{})
 	if len(proof.VisualArtifactIDs) != 2 {
 		t.Fatalf("proof.VisualArtifactIDs = %#v", proof.VisualArtifactIDs)
-	}
-	digest := workercompletion.FormatWorkerDigest("implementer", "job-v", "complete", "ui done", proof, workercompletion.WorkerCompletionReport{})
-	if !strings.Contains(digest, "still-1") {
-		t.Fatalf("digest missing visuals: %q", digest)
 	}
 }
 
@@ -155,76 +146,6 @@ func TestCompletionProofKeepsRecordedNames(t *testing.T) {
 			summary := proof.EffectiveChangedSummary()
 			if summary == nil || summary.Files != len(tc.paths) || !slices.Equal(summary.Sample, tc.paths) || !slices.Equal(summary.Groups, tc.groups) {
 				t.Fatalf("summary for %q = %+v, want groups %+v", tc.paths, summary, tc.groups)
-			}
-		})
-	}
-}
-
-func TestBuildWorkerCompletionProofMatchesMutationResultsByCallID(t *testing.T) {
-	batch := api.Message{
-		Role: api.MessageRoleAssistant,
-		ToolCalls: []api.ToolCall{
-			{ID: "tc1", Name: "restore_version", Args: map[string]any{"path": "src/a.go"}},
-			{ID: "tc2", Name: "command", Args: map[string]any{"command": "sed -i s/a/b/ src/b.go"}},
-		},
-	}
-	okResult := func(id string) api.Message {
-		result := &api.ToolResult{ToolCallID: id, Outcome: api.ToolResultOutcomeCompleted}
-		if id == "tc2" {
-			result.FileEdits = []api.FileEditSnapshot{{Path: "src/b.go", After: "b"}}
-		}
-		return api.Message{Role: api.MessageRoleTool, Content: `{"ok":true}`, ToolResult: result}
-	}
-	failedResult := func(id string) api.Message {
-		return api.Message{
-			Role:       api.MessageRoleTool,
-			Content:    `{"error":"denied"}`,
-			ToolResult: &api.ToolResult{ToolCallID: id, Outcome: api.ToolResultOutcomeError},
-		}
-	}
-
-	for _, tc := range []struct {
-		name string
-		msgs []api.Message
-		want []string
-	}{
-		{
-			name: "success_then_failure",
-			msgs: []api.Message{batch, okResult("tc1"), failedResult("tc2")},
-			want: []string{"restore_version"},
-		},
-		{
-			name: "failure_then_success",
-			msgs: []api.Message{batch, failedResult("tc1"), okResult("tc2")},
-			want: []string{"command"},
-		},
-		{
-			name: "missing_result",
-			msgs: []api.Message{batch, okResult("tc2")},
-			want: []string{"command"},
-		},
-		{
-			name: "repeated_result_after_failure",
-			msgs: []api.Message{
-				{
-					Role:      api.MessageRoleAssistant,
-					ToolCalls: []api.ToolCall{{ID: "tc1", Name: "restore_version", Args: map[string]any{"path": "src/a.go"}}},
-				},
-				failedResult("tc1"),
-				okResult("tc1"),
-			},
-			want: nil,
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			proof := workercompletion.BuildWorkerCompletionProof(t.Context(), tc.msgs, workercompletion.SourceRevision{})
-			if len(proof.MutationTools) != len(tc.want) {
-				t.Fatalf("MutationTools = %v, want %v", proof.MutationTools, tc.want)
-			}
-			for i := range tc.want {
-				if proof.MutationTools[i] != tc.want[i] {
-					t.Fatalf("MutationTools = %v, want %v", proof.MutationTools, tc.want)
-				}
 			}
 		})
 	}

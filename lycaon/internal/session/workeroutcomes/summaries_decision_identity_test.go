@@ -85,7 +85,7 @@ func TestSummariesAppendDecisionIdentityBindsToOriginatingAttempt(t *testing.T) 
 			Resources:       stubSummaryResources{},
 			Delivery:        stubSummaryDelivery{},
 			Cards:           cards,
-			Digests:         NewDigests(),
+			Changed:         NewChangedSummaries(),
 			Tasks:           tasks,
 			Decisions:       dec,
 			OverlayStatus: func(_ context.Context, status api.WorkerSummaryStatus, _ *api.WorkerTask) api.WorkerSummaryStatus {

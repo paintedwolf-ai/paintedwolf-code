@@ -38,7 +38,7 @@ anchors:
 
   - id: leg.finished
     title: Leg finished
-    description: Worker leg reaches terminal state (re-enter / digest).
+    description: Worker leg reaches terminal state (re-enter).
     trigger_class: manifest_on_reenter
     surface: coordinator
     planes: [inform]
@@ -46,7 +46,6 @@ anchors:
     envelope:
       vars:
         completed_ago: { type: string }
-        worker_digest: { type: string }
         evidence_digest: { type: string }
         batch_phase: { type: string }
         pending_overlays: { type: int }
@@ -69,7 +68,6 @@ anchors:
     envelope:
       vars:
         completed_ago: { type: string }
-        worker_digest: { type: string }
         evidence_digest: { type: string }
         last_worker_decision_request: { type: object }
         worker_result: { type: object }

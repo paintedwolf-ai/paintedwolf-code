@@ -35,7 +35,7 @@ func TestProf10WorkerFinalizationGatesSuccessfulAndFailedEnvelopes(t *testing.T)
 				deliveryPolicy := workeroutcomes.NewDeliveryPolicy(workeroutcomes.DeliveryPolicyPorts{Pipeline: pipeline, Facts: policyfacts.New(nil), Feedback: policyfeedback.New()})
 				env := workercompletion.WorkerCompletionEnvelope{
 					JobID: "job", ChildSessionID: "child", AgentType: "implement", State: status,
-					Summary: "original-secret-summary", Body: "original-secret-body", Digest: "original-secret-digest",
+					Summary: "original-secret-summary", Body: "original-secret-body",
 					Report: workercompletion.WorkerCompletionReport{Brief: "original-secret-report"},
 					Proof:  workercompletion.WorkerCompletionProof{ChangedPaths: []string{"original-secret-path"}},
 				}

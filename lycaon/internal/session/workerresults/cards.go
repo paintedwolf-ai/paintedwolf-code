@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
@@ -13,6 +15,8 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/textfile"
+	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/workeridentity"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -182,10 +186,27 @@ func (m *Cards) Project(ctx context.Context, parentID, jobID string, ws *api.Wor
 	return m.ProjectOccurrence(ctx, parentID, jobID, "", ws)
 }
 
+type projectOptions struct {
+	maxChars    int
+	hostDataDir string
+}
+
+// ProjectOption configures how a worker outcome is projected to the parent chat.
+type ProjectOption func(*projectOptions)
+
+// WithReportBudget bounds oversized worker reports to maxChars runes, spilling
+// the full report into hostDataDir so the coordinator can read the rest.
+func WithReportBudget(maxChars int, hostDataDir string) ProjectOption {
+	return func(o *projectOptions) {
+		o.maxChars = maxChars
+		o.hostDataDir = strings.TrimSpace(hostDataDir)
+	}
+}
+
 // ProjectOccurrence appends a worker outcome keyed by a producer-supplied
 // durable occurrenceID (or "terminal" when empty) without mutating the
 // persisted dispatch row.
-func (m *Cards) ProjectOccurrence(ctx context.Context, parentID, jobID, occurrenceID string, ws *api.WorkerSummaryMeta) error {
+func (m *Cards) ProjectOccurrence(ctx context.Context, parentID, jobID, occurrenceID string, ws *api.WorkerSummaryMeta, opts ...ProjectOption) error {
 	if m == nil || m.messages == nil {
 		return fmt.Errorf("worker card service unavailable")
 	}
@@ -246,7 +267,13 @@ func (m *Cards) ProjectOccurrence(ctx context.Context, parentID, jobID, occurren
 	if m.closeouts != nil {
 		m.closeouts.ResumeWork(ctx, parentID)
 	}
-	if err := m.transcript.Append(ctx, parentID, workerCompletionMessage(parentID, jobID, occurrenceID, ws)); err != nil {
+	var cfg projectOptions
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
+	if err := m.transcript.Append(ctx, parentID, workerCompletionMessage(ctx, parentID, jobID, occurrenceID, ws, cfg)); err != nil {
 		if errors.Is(err, store.ErrDuplicateMessageID) {
 			return nil
 		}
@@ -272,17 +299,37 @@ func WorkerCompletionMessageID(parentID, jobID, occurrenceID string) string {
 	return uuid.NewSHA1(uuid.NameSpaceOID, []byte(key)).String()
 }
 
-func workerCompletionMessage(parentID, jobID, occurrenceID string, ws *api.WorkerSummaryMeta) api.Message {
+func workerCompletionMessage(ctx context.Context, parentID, jobID, occurrenceID string, ws *api.WorkerSummaryMeta, cfg projectOptions) api.Message {
 	envelope := strings.TrimSpace(ws.Envelope)
+	var parts []api.MessageContentPart
+	if env, ok := workercompletion.ParseWorkerCompletionEnvelope(envelope); ok {
+		var spill workercompletion.ReportSpill
+		if cfg.maxChars > 0 && cfg.hostDataDir != "" {
+			body := workercompletion.FormatWorkerReportBody(env)
+			totalRunes := utf8.RuneCountInString(body)
+			if totalRunes > cfg.maxChars {
+				if out := tooloutput.SpillWholeRaw(ctx, cfg.hostDataDir, tooloutput.Screened(body), 0); out.SpillPath != "" && !out.SpillCapped && out.RejectCode.IsZero() {
+					spill = workercompletion.ReportSpill{
+						Path:       out.SpillPath,
+						TotalRunes: totalRunes,
+						TotalLines: textfile.CountLines(body),
+						MaxChars:   cfg.maxChars,
+					}
+				}
+			}
+		}
+		parts = workercompletion.FormatWorkerModelParts(env, spill, time.Now().UTC())
+	}
 	return api.Message{
 		ID:            WorkerCompletionMessageID(parentID, jobID, occurrenceID),
 		Role:          api.MessageRoleUser,
 		Origin:        api.MessageOriginHost,
 		Authority:     api.ContentAuthorityNone,
-		TrustTier:     api.ContentTrustTierTrusted,
+		TrustTier:     api.ContentTrustTierUntrusted,
 		Visibility:    api.MessageVisibilityInternal,
 		WorkerID:      strings.TrimSpace(jobID),
 		Content:       envelope,
+		ContentParts:  parts,
 		WorkerSummary: ws,
 		SourceContext: ws.SourceContext,
 		// Preserve completion structure during context compaction.

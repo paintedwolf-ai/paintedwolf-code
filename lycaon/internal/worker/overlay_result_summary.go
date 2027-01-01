@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -17,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 const (
@@ -146,7 +146,7 @@ func ProjectOverlayToolResult(out api.WorkerMergeResult) (tooloutput.OverlayTool
 
 	fitCandidate := func(cand tooloutput.OverlayToolResult) (tooloutput.OverlayToolResult, int, bool) {
 		withSpill := applySpillRefs(cand)
-		raw, err := json.Marshal(withSpill)
+		raw, err := literaljson.Marshal(withSpill)
 		if err != nil || len(raw) > MaxOverlayResultBytes {
 			return tooloutput.OverlayToolResult{}, 0, false
 		}
@@ -167,7 +167,7 @@ func ProjectOverlayToolResult(out api.WorkerMergeResult) (tooloutput.OverlayTool
 		}
 	}
 	if curBytes == 0 {
-		if raw, err := json.Marshal(applySpillRefs(proj)); err == nil {
+		if raw, err := literaljson.Marshal(applySpillRefs(proj)); err == nil {
 			curBytes = len(raw)
 		}
 	}
@@ -340,7 +340,7 @@ func spillWriteFailureSummary(jsonErr, pathsErr error) string {
 
 func refitOverlayToolResult(proj tooloutput.OverlayToolResult) tooloutput.OverlayToolResult {
 	fits := func(p tooloutput.OverlayToolResult) bool {
-		raw, err := json.Marshal(p)
+		raw, err := literaljson.Marshal(p)
 		return err == nil && len(raw) <= MaxOverlayResultBytes
 	}
 	if fits(proj) {
@@ -392,7 +392,7 @@ func hasOverlayOmission(p tooloutput.OverlayToolResult) bool {
 
 func shrinkPriority1ToFit(proj tooloutput.OverlayToolResult, applySpill func(tooloutput.OverlayToolResult) tooloutput.OverlayToolResult) tooloutput.OverlayToolResult {
 	fits := func(p tooloutput.OverlayToolResult) bool {
-		raw, err := json.Marshal(applySpill(p))
+		raw, err := literaljson.Marshal(applySpill(p))
 		return err == nil && len(raw) <= MaxOverlayResultBytes
 	}
 	if fits(proj) {
@@ -683,7 +683,7 @@ func BoundRejectPathList(paths []string) (sample []string, omitted int) {
 			continue
 		}
 		cand := append(slices.Clone(sample), p)
-		raw, err := json.Marshal(cand)
+		raw, err := literaljson.Marshal(cand)
 		if err != nil || len(raw) > MaxRejectPathListBytes {
 			continue
 		}

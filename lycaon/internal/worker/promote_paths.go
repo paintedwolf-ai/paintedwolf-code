@@ -3,7 +3,6 @@ package worker
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -21,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 	"github.com/lycaon/lycaon/pkg/pathglob"
 )
 
@@ -370,7 +370,7 @@ func WritePromoteSpillWithCap(hostDataDir, overlayID string, result api.WorkerMe
 		return "", nil
 	}
 	rel := tooloutput.PromoteSpillRelPath(overlayID)
-	raw, err := json.Marshal(result)
+	raw, err := literaljson.Marshal(result)
 	if err != nil {
 		return "", err
 	}

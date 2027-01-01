@@ -126,8 +126,8 @@ func bindCoordinatorRuntime(m *Host, store *sessionstore.Repositories) {
 
 	m.Coordinator.Admission = m.Admission
 	m.Coordinator.Runtime = runtime
-	m.Coordinator.Workers = &coordinatorcontrol.Workers{Runtime: runtime, Batch: m.Coordinator.Batch, Settlement: m.Runner.Settlement, Admission: m.Admission, Digests: m.Workers.Digests, Results: m.Workers.Results}
-	m.Coordinator.Owed = &coordinatorcontrol.Owed{Guidance: m.Coordinator.Guidance, Runtime: runtime, Results: m.Workers.Results, Digests: m.Workers.Digests, Command: m.Processes.EndedCommand}
+	m.Coordinator.Workers = &coordinatorcontrol.Workers{Runtime: runtime, Batch: m.Coordinator.Batch, Settlement: m.Runner.Settlement, Admission: m.Admission, Changed: m.Workers.Changed, Results: m.Workers.Results}
+	m.Coordinator.Owed = &coordinatorcontrol.Owed{Guidance: m.Coordinator.Guidance, Runtime: runtime, Results: m.Workers.Results, Command: m.Processes.EndedCommand}
 	m.Coordinator.Owed.Bind()
 	// A notice is as long as one tool result at most.
 	m.Coordinator.Guidance.SetMessageLimit(func(ctx context.Context, sessionID string) (int, error) {

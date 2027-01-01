@@ -23,7 +23,6 @@ type Envelope struct {
 	// Subject names the job, leg, scan, or process the fact is about.
 	Subject                 string
 	CompletedAt             *time.Time
-	WorkerDigest            string
 	WorkerAttempt           int
 	EvidenceDigest          string
 	CommandCompletionDigest string
@@ -60,9 +59,6 @@ func (e Envelope) KickOptions() []kick.KickOption {
 	}
 	if e.WorkerAttempt > 0 {
 		opts = append(opts, kick.WithWorkerAttempt(e.WorkerAttempt))
-	}
-	if d := strings.TrimSpace(e.WorkerDigest); d != "" {
-		opts = append(opts, kick.WithWorkerDigest(d))
 	}
 	if d := strings.TrimSpace(e.EvidenceDigest); d != "" {
 		opts = append(opts, kick.WithEvidenceDigest(d))

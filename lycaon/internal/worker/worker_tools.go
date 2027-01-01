@@ -2,9 +2,7 @@ package worker
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -25,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // Coordinator tools that act on long-lived workers.
@@ -134,7 +133,7 @@ func instructWorkerHandler(deps WorkerToolDeps) tools.ToolHandler {
 				})
 			}
 		}
-		raw, err := json.Marshal(receipt)
+		raw, err := literaljson.Marshal(receipt)
 		return string(raw), err
 	}
 }
@@ -277,19 +276,6 @@ func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]
 	}
 }
 
-func instructArgsDigest(args map[string]any, tctx tools.ToolContext) (string, error) {
-	raw, err := json.Marshal(struct {
-		Tool      string         `json:"tool"`
-		SessionID string         `json:"session_id"`
-		Args      map[string]any `json:"args"`
-	}{InstructWorkerTool, strings.TrimSpace(tctx.Identity.SessionID), args})
-	if err != nil {
-		return "", err
-	}
-	sum := sha256.Sum256(raw)
-	return fmt.Sprintf("%x", sum[:]), nil
-}
-
 func shelveOverlayHandler(deps WorkerToolDeps) tools.ToolHandler {
 	return func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 		op, err := toolOp(ShelveOverlayTool, tctx)
@@ -304,7 +290,7 @@ func shelveOverlayHandler(deps WorkerToolDeps) tools.ToolHandler {
 		if err != nil {
 			return "", ToolRejectFromError(ShelveOverlayTool, "", "", err, handle)
 		}
-		raw, err := json.Marshal(struct {
+		raw, err := literaljson.Marshal(struct {
 			OverlayID string `json:"overlay_id"`
 			Status    string `json:"status"`
 			Reason    string `json:"reason"`
@@ -320,8 +306,9 @@ type workerHistoryRound struct {
 	Settled   bool   `json:"settled"`
 	OverlayID string `json:"overlay_id,omitempty"`
 	Changed   *bool  `json:"changed,omitempty"`
-	// Operations is empty, and not absent, for a result that admits none.
-	Operations []string `json:"operations,omitzero"`
+	// OverlayOperations are what can still be done with the overlay: empty, and
+	// not absent, when nothing can.
+	OverlayOperations []string `json:"overlay_operations,omitzero"`
 }
 
 type workerHistoryMessage struct {
@@ -377,7 +364,7 @@ func workerHistoryHandler(deps WorkerToolDeps) tools.ToolHandler {
 			if r.ResultID != "" {
 				row.OverlayID = r.ResultID
 				row.Changed = r.Changed()
-				row.Operations = admittedOps(page.ResultOps[r.ResultID])
+				row.OverlayOperations = admittedOps(page.ResultOps[r.ResultID])
 			}
 			rounds = append(rounds, row)
 		}
@@ -409,7 +396,7 @@ func workerHistoryHandler(deps WorkerToolDeps) tools.ToolHandler {
 		if page.BeforeRound > 0 {
 			out.BeforeRound = page.BeforeRound
 		}
-		raw, err := json.Marshal(out)
+		raw, err := literaljson.Marshal(out)
 		if err != nil {
 			return "", err
 		}
@@ -510,6 +497,7 @@ func ToolRejectFromError(tool, worker, agent string, err error, handle ...string
 			data["worker_instructions_unreadable"] = refusal.View.Reason == workerstate.ReasonUnreadable
 			data["worker_result_unreadable"] = refusal.View.Reason == workerstate.ReasonResultUnread
 			data["unaccounted_handles"] = refusal.ClearableResults
+			data["worker_cancels_round"] = refusal.View.Admits(workerstate.OpCancel)
 		}
 		switch refusal.Op {
 		case workerstate.OpCancel:

@@ -371,6 +371,9 @@ func workerRoundNoticeCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCa
 	return out, nil
 }
 
+// workerResultDispositions are the standings workerroster.Source.ResultNotice reports.
+var workerResultDispositions = []string{"none", "pending", "landed", "rejected", "shelved"}
+
 // workerTaskFinishedCases queue the worker-finished kick with the result
 // notice workerroster.Source.ResultNotice describes: the worker and its leg
 // status, the result handle when the round named one, the changed paths
@@ -386,14 +389,17 @@ func workerTaskFinishedCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceC
 	})
 	knobs := []casegen.Knob{
 		repKnob([]string{
-			"profile_has_promote_overlay", "profile_has_instruct_worker", "profile_can_request.instruct_worker",
+			"profile_has_promote_overlay", "profile_can_request.promote_overlay", "profile_has_instruct_worker", "profile_can_request.instruct_worker",
 			"profile_has_preview_overlay", "profile_has_worker_history", "profile_can_request.worker_history",
-			"profile_has_update_progress", "profile_has_wait", "profile_can_request.wait",
+			"profile_has_update_progress", "profile_can_request.update_progress", "profile_has_wait", "profile_can_request.wait",
 			"profile_has_answer_decision", "profile_can_request.answer_decision",
 			"profile_has_task", "profile_can_request.task", casegen.AnyFact,
 		}, len(reps), func(i int) string { return reps[i].state.ID }),
 		indexKnob("handle", []string{"worker_result.result_handle"}, []string{"named", "none"}),
-		indexKnob("disposition", []string{"worker_result.disposition"}, []string{"absent", "none", "pending", "landed"}),
+		indexKnob("disposition", []string{"worker_result.disposition"}, workerResultDispositions),
+		indexKnob("acknowledged", []string{"worker_result.acknowledged"}, []string{"open", "acknowledged"}),
+		indexKnob("report", []string{"worker_result.leg_status"}, []string{"complete", "partial", "failed"}),
+		{Name: "work_returns", Facts: []string{"direct_work_returns"}, Values: []any{false, true}},
 		{Name: "progress_open", Facts: []string{"progress_closure_armed"}, Values: []any{1, 0}},
 		indexKnob("changed", []string{"worker_result.changed", "worker_result.changed_omitted"}, []string{"bounded", "shown", "none"}),
 		// The roster counts results awaiting landing and partial reports
@@ -412,18 +418,13 @@ func workerTaskFinishedCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceC
 		unit: "guidance/coordinator-worker-task-finished", recipient: interactions.RecipientCoordinator, knobs: knobs,
 		render: func(ctx context.Context, e *guidanceCaseEnv, set casegen.Setting) (guidanceRender, error) {
 			cr := reps[knobValue[int](knobs, set, "rep")]
-			notice := map[string]any{"worker": "impl-1", "leg_status": "complete", "changed": []string(nil), "changed_omitted": 0}
+			notice := map[string]any{"worker": "impl-1", "changed": []string(nil), "changed_omitted": 0}
 			if knobValue[int](knobs, set, "handle") == 0 {
 				notice["result_handle"] = "res-1"
 			}
-			switch knobValue[int](knobs, set, "disposition") {
-			case 1:
-				notice["disposition"] = "none"
-			case 2:
-				notice["disposition"] = "pending"
-			case 3:
-				notice["disposition"] = "landed"
-			}
+			notice["disposition"] = workerResultDispositions[knobValue[int](knobs, set, "disposition")]
+			notice["acknowledged"] = knobValue[int](knobs, set, "acknowledged") == 1
+			notice["leg_status"] = []string{"complete", "partial", "failed"}[knobValue[int](knobs, set, "report")]
 			switch knobValue[int](knobs, set, "changed") {
 			case 0:
 				notice["changed"], notice["changed_omitted"] = []string{"a.go", "b.go"}, 1
@@ -472,6 +473,7 @@ func workerTaskFinishedCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceC
 				Reader: cr.auth.Reader, WorkersInFlight: workersInFlight, PendingOverlays: pending, PartialWorkers: partial,
 				DecisionPending: decisionPending, CanResumeWait: canResumeWait, SuppressGroupAction: suppress,
 				ProgressClosureArmed: true, ProgressOpenItems: knobValue[int](knobs, set, "progress_open"),
+				DirectWorkReturns: knobValue[bool](knobs, set, "work_returns"),
 			}
 			if delivery == 0 {
 				text, _, _, err := engine.RenderPendingNudge(ctx, "sess-finished", rc)
