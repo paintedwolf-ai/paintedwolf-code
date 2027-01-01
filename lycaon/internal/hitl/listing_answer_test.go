@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -16,6 +17,7 @@ import (
 // Listing a path says nothing about what stands there. The answer to it must
 // reach a started program for a file as it does for a folder.
 func TestAnAnswerAboutAListedPathReachesAStartedProgram(t *testing.T) {
+	admissiontest.Enable(t)
 	floortest.UseBundled(t)
 	home := pathgrant.Canonical(t.TempDir())
 	t.Setenv("HOME", home)
