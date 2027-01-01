@@ -56,9 +56,11 @@ func (d Deps) readVerdicts(ctx context.Context, _ recordrelations.Request) ([]re
 		return nil, nil, err
 	}
 	if id := refused.OpenVerdict(); id != "" {
+		// A missing list reads as an empty one, so that a repair can add to it.
+		cited, urls := cmp.Or(deref(jsonPtr(refused.Candidate["cited_evidence"])), "[]"), cmp.Or(deref(jsonPtr(refused.Candidate["cited_urls"])), "[]")
 		out = append(out, recordrelations.VerdictsRow{
 			Id: id, RunId: run.ID, PhaseId: refused.Phase, Verdict: cmp.Or(deref(jsonPtr(refused.Candidate["verdict"])), "{}"),
-			CitedEvidence: jsonPtr(refused.Candidate["cited_evidence"]), CitedUrls: jsonPtr(refused.Candidate["cited_urls"]),
+			CitedEvidence: &cited, CitedUrls: &urls,
 			Outcome: strPtr("open"), RowUntrusted: true,
 		})
 	}
