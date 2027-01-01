@@ -104,7 +104,7 @@ func TestCheckpointScale2MLowerAndParentLayer(t *testing.T) {
 	})
 	testutil.FailErr(t, "NewPublisher", err)
 
-	core.ResetStepStats()
+	before := core.Stats()
 	res, err := pub.Publish(context.Background(), PublishRequest{
 		CheckpointID: "chk-scale-1",
 		Trigger:      TriggerExplicitCapture,
@@ -113,9 +113,9 @@ func TestCheckpointScale2MLowerAndParentLayer(t *testing.T) {
 	testutil.FailErr(t, "Publish 1 change in 2M", err)
 
 	stats := core.Stats()
-	if stats.LowerDirReads != 0 || stats.LowerLookups != 0 {
+	if stats.LowerDirReads != before.LowerDirReads || stats.LowerLookups != before.LowerLookups {
 		t.Fatalf("expected 0 lower dir reads and 0 lower lookups during checkpoint publication, got DirReads=%d Lookups=%d",
-			stats.LowerDirReads, stats.LowerLookups)
+			stats.LowerDirReads-before.LowerDirReads, stats.LowerLookups-before.LowerLookups)
 	}
 	if len(res.Manifest.Entries) != 1 || res.Manifest.ResourceAccounting.ChangedFiles != 1 {
 		t.Fatalf("expected exactly 1 changed entry, got %+v", res.Manifest)

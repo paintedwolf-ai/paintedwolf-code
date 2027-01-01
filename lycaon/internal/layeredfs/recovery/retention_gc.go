@@ -91,18 +91,7 @@ func commitCheckpointRetention(_ context.Context, c *Coordinator, workerID, chec
 		GitObjects:    append([]string(nil), gitObjects...),
 		CreatedAt:     time.Now().UTC(),
 	}
-	if err := c.AcquireClaim(claim); err != nil {
-		return err
-	}
-	cpPath := filepath.Join(c.cfg.CheckpointStore.RootDir(), "checkpoints", checkpointID)
-	return c.UpsertInventoryEntry(InventoryEntry{
-		ID:           checkpointInventoryID(checkpointID),
-		Bucket:       BucketRetainedWorkerResults,
-		WorkerID:     workerID,
-		CheckpointID: checkpointID,
-		Path:         cpPath,
-		PinnedBy:     []string{claim.ClaimID},
-	})
+	return c.AcquireClaim(claim)
 }
 
 // AcquireClaim persists a durable retention claim.
@@ -279,11 +268,6 @@ func (c *Coordinator) EvictDisposableWorkingMaterial(ctx context.Context, proof 
 			return nil, err
 		}
 		removed = append(removed, proof.backing)
-	}
-	if viewID != "" {
-		if err := c.RemoveInventoryEntry("inv-runtime-" + viewID); err != nil {
-			return nil, err
-		}
 	}
 	return &EvictionReport{
 		WorkerID:       workerID,

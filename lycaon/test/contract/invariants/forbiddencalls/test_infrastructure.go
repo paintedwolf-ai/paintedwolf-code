@@ -139,7 +139,7 @@ var testInfrastructure = []invariants.Invariant{{
 	Exempt: directDatabaseScenarios(
 		"internal/api/recovery_snapshot_baseline_test.go",
 		"internal/app/recovery_boot_test.go",
-		"internal/app/recovery_failed_restore_test.go",
+		"internal/app/recovery_registration_test.go",
 		"internal/app/recovery_startup_protocol_test.go",
 		"internal/app/persistence/upgrade_recovery_test.go",
 		"internal/backup/backup_test.go",

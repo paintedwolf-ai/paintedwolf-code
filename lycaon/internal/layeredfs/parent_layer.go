@@ -268,12 +268,6 @@ func (c *Core) Stats() Stats {
 	}
 }
 
-// ResetStepStats clears per-scenario lower read/lookup counters while preserving view state.
-func (c *Core) ResetStepStats() {
-	c.counters.lowerDirReads.Store(0)
-	c.counters.lowerLookups.Store(0)
-}
-
 func ensurePrivateDirNodeLocked(c *Core, qpath QualifiedPath, attr EntryAttr) *privateNode {
 	if nid, ok := c.state.pathIndex[qpath]; ok {
 		if n := c.state.nodesByID[nid]; n != nil && !n.flags.unlinked {
