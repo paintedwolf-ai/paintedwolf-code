@@ -60,7 +60,7 @@ func publishAllReaderFamilies(
 	pub *ReaderPublisher,
 	vocab ReaderFactVocabulary,
 	webSearch bool,
-	offeredSet, rawCanRequest, reachHeld map[string]bool,
+	offeredSet, rawCanRequest, reachHeld, mints map[string]bool,
 	readable, writable []string,
 	deps *factToolRecorder,
 ) error {
@@ -82,7 +82,7 @@ func publishAllReaderFamilies(
 	if err != nil {
 		return err
 	}
-	if err := publishMintsFamily(mintsPub, vocab, reachHeld); err != nil {
+	if err := publishMintsFamily(mintsPub, vocab, mints); err != nil {
 		return err
 	}
 	receiptPub, err := pub.ForSource(readerSourceReceiptKind)
@@ -111,6 +111,13 @@ func publishAllReaderFamilies(
 		return err
 	}
 	if err := publishCanWriteFamily(canWritePub, writable, deps); err != nil {
+		return err
+	}
+	deliveryPub, err := pub.ForSource(readerSourceDeliveryForm)
+	if err != nil {
+		return err
+	}
+	if err := publishDeliveryFormFamily(deliveryPub, vocab, writable, deps); err != nil {
 		return err
 	}
 	skillPub, err := pub.ForSource(readerSourceAgentHasSkill)
@@ -181,9 +188,8 @@ func publishProfileCanRequestFamily(
 func publishMintsFamily(
 	mintsPub *ReaderSourcePublisher,
 	vocab ReaderFactVocabulary,
-	reachHeld map[string]bool,
+	minted map[string]bool,
 ) error {
-	minted := evidenceMints(reachHeld)
 	for kind := range vocab.EvidenceKinds {
 		if err := PublishReaderFamilyMember(mintsPub, ReaderFamilyMints, kind, minted[kind]); err != nil {
 			return err
@@ -242,6 +248,25 @@ func publishCanWriteFamily(
 		name := recordOperationFact(id)
 		can := deps.bool("can_write."+name, slices.Contains(writable, id), "command")
 		if err := PublishReaderFamilyMember(canWritePub, ReaderFamilyCanWrite, name, can); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func publishDeliveryFormFamily(
+	deliveryPub *ReaderSourcePublisher,
+	vocab ReaderFactVocabulary,
+	writable []string,
+	deps *factToolRecorder,
+) error {
+	delivers := slices.Contains(writable, deliveriesInsert)
+	for column, form := range vocab.DeliveryForms {
+		if !delivers {
+			form = ""
+		}
+		deps.bool("delivery_form."+column, delivers, "command")
+		if err := PublishReaderFamilyMember(deliveryPub, ReaderFamilyDeliveryForm, column, form); err != nil {
 			return err
 		}
 	}

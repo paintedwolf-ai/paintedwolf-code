@@ -2,7 +2,7 @@ package guidance
 
 import (
 	"fmt"
-	"strings"
+	"reflect"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/evidence"
@@ -61,22 +61,28 @@ func TestEveryRefusedCitationIsNamedWithWhatWasObserved(t *testing.T) {
 		{Handle: "scan#3", Kind: "scan", Shape: evidence.ShapeArtifact},
 	})
 	findings := []WorkerFindingInput{{Path: "a.go", Line: 7, Excerpt: "return err", Evidence: "read#1"}}
-	want := []string{"read#1 shows line 7 as \"return err\"", "read#2 lines 1-1", "nothing observed in this round"}
 	findings = append(findings,
 		WorkerFindingInput{Path: "a.go", Line: 7, Excerpt: "return nil, nil", Evidence: "read#1"},
 		WorkerFindingInput{Path: "b.go", Line: 40, Excerpt: "func Missing() error", Evidence: "read#2"},
+		WorkerFindingInput{Path: "https://example.com/guide", Line: 1, Excerpt: "Install it", Evidence: "scan#3"},
 	)
 	for i := range 20 {
 		findings = append(findings, WorkerFindingInput{Path: fmt.Sprintf("unread%d.go", i), Line: 1, Excerpt: "package unread", Evidence: "read#1"})
 	}
 	eval := EvaluateWorkerCitations(evidence.CitationRoots{}, findings, nil, WorkerNarrativeInput{}, ev)
-	lines := strings.Split(CitationFaults(evidence.CitationRoots{}, findings, eval, ev), "\n")
-	if len(lines) != len(findings)-1 {
-		t.Fatalf("%d of %d refused citations named:\n%s", len(lines), len(findings)-1, strings.Join(lines, "\n"))
+	faults := CitationFaults(evidence.CitationRoots{}, findings, eval, ev)
+	if len(faults) != len(findings)-1 {
+		t.Fatalf("%d of %d refused citations named: %v", len(faults), len(findings)-1, faults)
 	}
-	for i, part := range want[:2] {
-		if !strings.Contains(lines[i], part) {
-			t.Errorf("line %q lacks %q", lines[i], part)
+	for i, want := range []map[string]any{
+		{"state": string(CitedOtherText), "handle": "read#1", "line": 7, "text": "return err"},
+		{"state": string(CitedOtherLines), "readings": []map[string]any{{"handle": "read#2", "lines": "1-1"}}},
+		{"state": string(CitedResultNoFile), "handle": "scan#3"},
+		{"state": string(CitedOtherFile), "handle": "read#1", "file": "a.go"},
+	} {
+		delete(faults[i], "cited")
+		if !reflect.DeepEqual(faults[i], want) {
+			t.Errorf("fault %d is %v, want %v", i, faults[i], want)
 		}
 	}
 }

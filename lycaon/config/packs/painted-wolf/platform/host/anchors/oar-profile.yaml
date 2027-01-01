@@ -2645,7 +2645,7 @@ host_facts:
  - name: paintedwolf.verdict_kept_open
    type: string
  - name: paintedwolf.citation_faults
-   type: string
+   type: list<map<string, dyn>>
    diagnostic: true
  - name: paintedwolf.offset
    type: string

@@ -81,7 +81,7 @@ type workerSummaryObs struct {
 	UnobservedCitedHandles    []string
 	UnobservedCitationHandles []string
 	// CitationFaults lists every refused citation with what the round observed there.
-	CitationFaults      string
+	CitationFaults      []map[string]any
 	UnobservedCitedURLs []string
 	NoArtifact          bool
 	RejectDataCodes     []string // PutRejectData keys for render vars only
@@ -227,7 +227,7 @@ func decideWorkerSummary(
 	if obs.MaxChars > 0 {
 		data["actual_chars"], data["max_chars"] = obs.ActualChars, obs.MaxChars
 	}
-	if obs.CitationFaults != "" {
+	if len(obs.CitationFaults) > 0 {
 		data["citation_faults"] = obs.CitationFaults
 	}
 	if in.Pipeline == nil || !in.Pipeline.AnchorEnforced(oar.AnchorWorkerReportCheck) {

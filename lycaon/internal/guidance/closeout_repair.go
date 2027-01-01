@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -365,11 +366,24 @@ const (
 	citationFaultReadings = 4
 )
 
-// CitationFaults describes every refused citation on a line of its own, with
-// what this round observed at the place it names. The worker can then correct
-// all of them at once. The observation never changes the report.
-func CitationFaults(roots evidence.CitationRoots, findings []WorkerFindingInput, eval WorkerCitationEval, ev evidence.Ledger) string {
-	var lines []string
+// CitationFaultState is what the round's readings say about a refused citation.
+type CitationFaultState string
+
+// Each refused citation is in one of these states.
+const (
+	CitedNothingObserved CitationFaultState = "nothing_observed" // no result of the round fits
+	CitedResultNoFile    CitationFaultState = "no_file"          // the named result shows no file
+	CitedOtherFile       CitationFaultState = "other_file"       // the named result shows another file
+	CitedOtherText       CitationFaultState = "other_text"       // the line reads differently
+	CitedOtherLines      CitationFaultState = "other_lines"      // other lines of the file were read
+	CitedNoLines         CitationFaultState = "no_lines"         // the file is known, and no line of it was read
+)
+
+// CitationFaults lists every refused citation with what this round observed at
+// the place it names. The worker can then correct all of them at once. The
+// observation never changes the report.
+func CitationFaults(roots evidence.CitationRoots, findings []WorkerFindingInput, eval WorkerCitationEval, ev evidence.Ledger) []map[string]any {
+	var faults []map[string]any
 	seen := map[string]bool{}
 	for i, res := range eval.Resolutions {
 		if i >= len(findings) || res.Verdict.Grounded() {
@@ -380,13 +394,20 @@ func CitationFaults(roots evidence.CitationRoots, findings []WorkerFindingInput,
 			continue
 		}
 		seen[offender] = true
-		lines = append(lines, "- "+offender+": "+observedAtPlace(roots, findings[i], ev))
+		fault := observedAtPlace(roots, findings[i], ev)
+		fault["cited"] = offender
+		faults = append(faults, fault)
 	}
-	return strings.Join(lines, "\n")
+	return faults
 }
 
-// observedAtPlace says what the round's readings show where a citation points.
-func observedAtPlace(roots evidence.CitationRoots, finding WorkerFindingInput, ev evidence.Ledger) string {
+// observedAtPlace is what the round's readings show where a citation points.
+func observedAtPlace(roots evidence.CitationRoots, finding WorkerFindingInput, ev evidence.Ledger) map[string]any {
+	fault := func(state CitationFaultState, facts map[string]any) map[string]any {
+		out := map[string]any{"state": string(state)}
+		maps.Copy(out, facts)
+		return out
+	}
 	path, line := strings.TrimSpace(finding.Path), finding.Line
 	if p, n, ok := evidence.SplitPathLineToken(path); ok {
 		path, line = p, cmp.Or(line, n)
@@ -396,30 +417,30 @@ func observedAtPlace(roots evidence.CitationRoots, finding WorkerFindingInput, e
 		rec, known := evidence.ResolveHandle(ev, finding.Evidence)
 		switch {
 		case !known:
-			return "nothing observed in this round"
+			return fault(CitedNothingObserved, nil)
 		case rec.PrimaryLedgerPath() == "":
-			return fmt.Sprintf("%s is no reading of a file", rec.Handle)
+			return fault(CitedResultNoFile, map[string]any{"handle": rec.Handle})
 		default:
-			return fmt.Sprintf("%s read %s", rec.Handle, rec.PrimaryLedgerPath())
+			return fault(CitedOtherFile, map[string]any{"handle": rec.Handle, "file": rec.PrimaryLedgerPath()})
 		}
 	}
-	var readings []string
+	var readings []map[string]any
 	for _, handle := range slices.Backward(ev.ByPath[key]) {
 		rec, ok := evidence.ResolveHandle(ev, handle)
 		if !ok || rec.Survey || rec.SupersededBy != "" {
 			continue
 		}
 		if text, shown := rec.LineAt(key, line); shown && line > 0 {
-			return fmt.Sprintf("%s shows line %d as %q", rec.Handle, line, shortLine(text))
+			return fault(CitedOtherText, map[string]any{"handle": rec.Handle, "line": line, "text": shortLine(text)})
 		}
 		if ranges := observedLineRanges(rec); ranges != "" && len(readings) < citationFaultReadings {
-			readings = append(readings, fmt.Sprintf("%s lines %s", rec.Handle, ranges))
+			readings = append(readings, map[string]any{"handle": rec.Handle, "lines": ranges})
 		}
 	}
 	if len(readings) == 0 {
-		return "no line of it observed in this round"
+		return fault(CitedNoLines, nil)
 	}
-	return "observed " + strings.Join(readings, ", ")
+	return fault(CitedOtherLines, map[string]any{"readings": readings})
 }
 
 func shortLine(text string) string {

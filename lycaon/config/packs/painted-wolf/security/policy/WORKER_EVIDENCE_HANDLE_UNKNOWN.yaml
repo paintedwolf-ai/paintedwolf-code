@@ -10,9 +10,12 @@ x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:worker_summary
 message: 'The delivery was refused: {{ paintedwolf.offender_count }} citation(s) do not match what this round observed'
 what: 'The delivery was refused: {{ paintedwolf.offender_count }} citation(s) do not match what this round observed. The round stays open.'
-cause: 'A citation needs the handle of a result of this round, and a quoted line must stand at its path and line in such a result.{% if paintedwolf.citation_uncredited_relation %} A query read `{{ paintedwolf.citation_uncredited_relation }}` without earning evidence credit ({{ paintedwolf.citation_uncredited_reason }}). A row earns it when {{ paintedwolf.citation_uncredited_columns }} are selected and printed unchanged.{% endif %}'
-why: "{% if paintedwolf.citation_faults %}Every citation to change, with what was observed there:\n{{ paintedwolf.citation_faults }}{% else %}{{ paintedwolf.offenders_sample }}{% if paintedwolf.offenders_omitted %} +{{ paintedwolf.offenders_omitted }} more{% endif %}{% endif %}"
-fix: 'Change only these findings: cite the handle of a result of this round, copy the observed line into `excerpt`, read the cited lines first, or drop the finding. {{ paintedwolf.next_steps }} `evidence` takes the handle of a result, never its text; a finding of a scanner alone has its handle in `evidence`, the conclusion in `note`, and no `path`, `line` or `excerpt`.{% if paintedwolf.unobserved_cited_urls %} Fetch these addresses or take them out of `cited_urls`: {{ paintedwolf.unobserved_cited_urls }}.{% endif %}'
+cause: 'A finding names a result of this round by its handle in `evidence`, and a quoted line must stand at its path and line in such a result.{% if paintedwolf.citation_uncredited_relation %} A query read `{{ paintedwolf.citation_uncredited_relation }}` without earning evidence credit ({{ paintedwolf.citation_uncredited_reason }}). A row earns it when {{ paintedwolf.citation_uncredited_columns }} are selected and printed unchanged.{% endif %}'
+why: |-
+  {% if paintedwolf.citation_faults %}Every citation to change:
+  {% for fault in paintedwolf.citation_faults %}- {{ fault.cited }}: {% if fault.state == "no_file" %}{{ fault.handle }} shows no file. Keep `{{ fault.handle }}` in `evidence`, say what it shows in `note`, and leave out `path`, `line` and `excerpt`.{% elif fault.state == "other_file" %}{{ fault.handle }} shows {{ fault.file }}. Cite a result that shows this file.{% elif fault.state == "other_text" %}{{ fault.handle }} shows line {{ fault.line }} as "{{ fault.text }}". Copy that into `excerpt`, or correct the line.{% elif fault.state == "other_lines" %}this round saw {% for reading in fault.readings %}{{ reading.handle }} lines {{ reading.lines }}{% if not forloop.Last %}, {% endif %}{% endfor %}. Read the cited line first.{% elif fault.state == "no_lines" %}no result of this round shows a line of this file. Read the cited line first.{% else %}no result of this round fits. Cite the handle of the result that shows it, as it was printed.{% endif %}
+  {% endfor %}{% else %}{{ paintedwolf.offenders_sample }}{% if paintedwolf.offenders_omitted %} +{{ paintedwolf.offenders_omitted }} more{% endif %}{% endif %}
+fix: 'Change only these findings{% if not paintedwolf.citation_faults %} to name the handle of a result of this round in `evidence`{% endif %}, or drop them. {{ paintedwolf.next_steps }}{% if paintedwolf.unobserved_cited_urls %} Fetch these addresses or take them out of `cited_urls`: {{ paintedwolf.unobserved_cited_urls }}.{% endif %}'
 instead: 'Send the same row with those findings changed and everything else as it was.'
 x-paintedwolf-evidence:
   ui_label: Evidence handles
@@ -41,13 +44,19 @@ x-paintedwolf-scenarios:
       offender_count: 1
       offenders_omitted: 0
       offenders_sample: internal/auth.go:412
-      citation_faults: '- internal/auth.go:412: observed read#3 lines 1-120'
+      citation_faults: [{cited: 'internal/auth.go:412', state: other_lines, readings: [{handle: 'read#3', lines: 1-120}]}]
   - id: scanner_source_handle_repair
     vars:
       offender_count: 1
       offenders_omitted: 0
       offenders_sample: fixture.go:7
-      citation_faults: '- fixture.go:7 ("return nil"): read#9 shows line 7 as "return err"'
+      citation_faults: [{cited: 'fixture.go:7 ("return nil")', state: other_text, handle: 'read#9', line: 7, text: return err}]
+  - id: result_without_a_file
+    vars:
+      offender_count: 1
+      offenders_omitted: 0
+      offenders_sample: https:/example.com/guide:1
+      citation_faults: [{cited: 'https:/example.com/guide:1 ("Install it")', state: no_file, handle: 'web#8'}]
   - id: uncredited_transformed
     vars:
       offender_count: 1
