@@ -13,7 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
 	"github.com/lycaon/lycaon/internal/oarcore"
-	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -409,12 +408,6 @@ func renderStructuralGuidanceVariants(
 			data map[string]any
 		}{"utility/worker-decision-answer", map[string]any{"question": "Which file?", "answer": "main.go", "user": user}})
 	}
-	for _, receipt := range progressReceiptStates() {
-		cases = append(cases, struct {
-			ref  string
-			data map[string]any
-		}{"enrich/progress-receipt", receipt.MessageFacts()})
-	}
 
 	for i, tc := range cases {
 		out, err := gr.Render(ctx, tc.ref, tc.data)
@@ -619,37 +612,5 @@ func zeroToolAuthority(base hoststate.TurnAuthority) hoststate.TurnAuthority {
 	out.ProgramReach = nil
 	out.ProgramTable = nil
 	out.Reach = toolreach.Offered(nil)
-	return out
-}
-
-// progressReceiptStates crosses what a progress update can change with what it
-// can leave open.
-func progressReceiptStates() []progress.UpdateReceipt {
-	row := func(id, state string) progress.Row { return progress.Row{ID: id, State: state, Label: "Deliver " + id} }
-	rows := func(before ...progress.Row) []progress.Row { return before }
-	worker := func(n int) *progress.Reconciliation {
-		var left []progress.UnaccountedResult
-		for i := range n {
-			left = append(left, progress.UnaccountedResult{Handle: fmt.Sprintf("result-%d", i)})
-		}
-		return &progress.Reconciliation{Unaccounted: left}
-	}
-	var out []progress.UpdateReceipt
-	for _, open := range [][]progress.Row{nil, rows(row("p3", progress.ProgressStatePending)), rows(row("p3", progress.ProgressStatePending), row("p4", progress.ProgressStatePending))} {
-		for _, unaccounted := range []int{0, 1, 2} {
-			for _, acknowledged := range [][]string{nil, {"result-a"}, {"result-a", "result-b"}} {
-				for _, change := range []struct {
-					changed []progress.Row
-					removed []string
-				}{{}, {changed: rows(row("p1", progress.ProgressStateDone))}, {removed: []string{"p2"}}, {changed: rows(row("p1", progress.ProgressStateDone)), removed: []string{"p2"}}} {
-					out = append(out, progress.NewUpdateReceipt(progress.MutationResult{
-						Updated: len(change.changed)+len(change.removed) > 0, ChangedRows: change.changed, RemovedItemIDs: change.removed,
-						AcknowledgedResults: acknowledged,
-						Snapshot:            progress.Snapshot{Rows: open, Reconciliation: worker(unaccounted)},
-					}))
-				}
-			}
-		}
-	}
 	return out
 }

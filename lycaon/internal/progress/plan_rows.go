@@ -71,9 +71,6 @@ const (
 	WriteNoWorkflow           WriteRefusalReason = "workflow_required"
 	// WriteReportTurn is a change other than closing items on a turn that reports.
 	WriteReportTurn WriteRefusalReason = "report_turn"
-	// WriteConflicting and WriteResultUnknown refuse a Mutation.
-	WriteConflicting   WriteRefusalReason = "conflicting"
-	WriteResultUnknown WriteRefusalReason = "result_unknown"
 )
 
 // Written is what a commit did to the plan.
@@ -137,7 +134,7 @@ func (s *SQLStore) CheckWritesTx(ctx context.Context, tx *sql.Tx, sessionID stri
 }
 
 // WriteTx changes the plan in the caller's transaction and appends the same
-// transcript message as Apply. The caller has the session's Hold and calls
+// transcript message as any other change of it. The caller has the session's Hold and calls
 // Announce once the transaction has committed.
 func (s *SQLStore) WriteTx(ctx context.Context, tx *sql.Tx, sessionID string, writes Writes) (Written, error) {
 	key := normalizeKey(sessionID)
@@ -246,7 +243,7 @@ func applyWrites(session string, before Snapshot, writes Writes) (plan, []WriteO
 			next.rows[slices.IndexFunc(next.rows, func(r Row) bool { return r.ID == ItemID(w.Number) })].skipCheck()
 		}
 	}
-	return next, outcomes, planRefusal(checkPlan(writes.ReportTurn, before.Rows, next.rows))
+	return next, outcomes, checkPlan(writes.ReportTurn, before.Rows, next.rows)
 }
 
 // moves reports whether an update asks for another place.
@@ -332,11 +329,22 @@ func applyCheckWrites(session string, before Snapshot, writes Writes, next *plan
 	return nil
 }
 
-// planRefusal says in the terms of rows why a plan cannot be left so.
-func planRefusal(err error) error {
-	var rejection *MutationRejection
-	if errors.As(err, &rejection) {
-		return &WriteRefusal{Reason: rejection.Reason}
+// validateAuthorLabel checks the text of an item.
+func validateAuthorLabel(raw string) error {
+	label := strings.TrimSpace(raw)
+	if label == "" {
+		return fmt.Errorf("row label required")
 	}
-	return err
+	if utf8.RuneCountInString(label) > MaxAuthorLabelRunes {
+		return fmt.Errorf("row label exceeds %d characters", MaxAuthorLabelRunes)
+	}
+	return nil
+}
+
+func trailingOptionalIndex(rows []Row) int {
+	idx := len(rows)
+	for idx > 0 && rows[idx-1].State == ProgressStateOptional {
+		idx--
+	}
+	return idx
 }

@@ -1,8 +1,14 @@
+// Package progresstest writes plans for tests.
 package progresstest
 
 import (
+	"context"
+	"database/sql"
+	"errors"
+	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/progress"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -10,26 +16,171 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func New(t testing.TB, sessionIDs ...string) *progress.SQLStore {
+// Store writes plan rows as a commit of the plan relations does.
+type Store struct {
+	*progress.SQLStore
+	database db.Handle
+}
+
+func New(t testing.TB, sessionIDs ...string) *Store {
 	t.Helper()
 	database := testdbfixture.Open(t, "progress.db")
 	for _, id := range sessionIDs {
 		testdbseed.InsertWorkflowRun(t, database, "run-"+id, id, testdbseed.DefaultProjectID)
 	}
-	return progress.NewSQLStore(database, sessionstore.NewSQL(database))
+	return On(database)
 }
 
-func SeedRows(t testing.TB, store progress.Store, sessionID string, rows ...progress.RowSpec) progress.Snapshot {
+// On writes the plans of a database that a test already has.
+func On(database db.Handle) *Store {
+	return Over(database, progress.NewSQLStore(database, sessionstore.NewSQL(database)))
+}
+
+// Over writes through a store that a test already has.
+func Over(database db.Handle, store *progress.SQLStore) *Store {
+	return &Store{SQLStore: store, database: database}
+}
+
+// Item is a plan item with the check it declares, if any.
+type Item struct {
+	Label, State string
+	Check        *progress.ObjectiveSpec
+}
+
+// Change is what a commit does to an item that exists. Nil leaves a column as it is.
+type Change struct {
+	ID           string
+	Label, State *string
+	Check        *progress.ObjectiveSpec
+}
+
+// Edit is one commit of plan rows.
+type Edit struct {
+	// Replace takes every present item out and puts these in.
+	Replace []Item
+	Add     []Item
+	Update  []Change
+	Remove  []string
+	// TurnID is the turn that asks.
+	TurnID     string
+	ReportTurn bool
+}
+
+// Result is the plan after an edit and the IDs of its new items.
+type Result struct {
+	Snapshot     progress.Snapshot
+	AddedItemIDs []string
+}
+
+// Apply commits an edit.
+func (s *Store) Apply(ctx context.Context, sessionID string, edit Edit) (Result, error) {
+	before, err := s.Snapshot(ctx, sessionID)
+	if err != nil {
+		return Result{}, err
+	}
+	writes := progress.Writes{TurnID: edit.TurnID, ReportTurn: edit.ReportTurn}
+	var out Result
+	check := func(item uint64, spec *progress.ObjectiveSpec) error {
+		if spec == nil {
+			return nil
+		}
+		number, err := s.MintCheck(ctx, sessionID)
+		writes.Checks = append(writes.Checks, progress.CheckWrite{Number: uint64(number), Item: item, Spec: *spec})
+		return err
+	}
+	remove := edit.Remove
+	if len(edit.Replace) > 0 {
+		for _, row := range before.Rows {
+			remove = append(slices.Clone(remove), row.ID)
+		}
+	}
+	for _, id := range remove {
+		write, err := present(before, id)
+		if err != nil {
+			return Result{}, err
+		}
+		write.Remove = true
+		writes.Items = append(writes.Items, write)
+	}
+	for _, change := range edit.Update {
+		write, err := present(before, change.ID)
+		if err != nil {
+			return Result{}, err
+		}
+		if change.Label != nil {
+			write.Label = *change.Label
+		}
+		if change.State != nil {
+			write.State = *change.State
+		}
+		writes.Items = append(writes.Items, write)
+		if err := check(write.Number, change.Check); err != nil {
+			return Result{}, err
+		}
+	}
+	for _, item := range slices.Concat(edit.Replace, edit.Add) {
+		number, err := s.MintItem(ctx, sessionID)
+		if err != nil {
+			return Result{}, err
+		}
+		if item.State == "" {
+			item.State = progress.ProgressStatePending
+		}
+		writes.Items = append(writes.Items, progress.ItemWrite{Number: uint64(number), Label: item.Label, State: item.State})
+		out.AddedItemIDs = append(out.AddedItemIDs, progress.ItemID(uint64(number)))
+		if err := check(uint64(number), item.Check); err != nil {
+			return Result{}, err
+		}
+	}
+	if err := s.Write(ctx, sessionID, writes); err != nil {
+		return Result{}, err
+	}
+	out.Snapshot, err = s.Snapshot(ctx, sessionID)
+	return out, err
+}
+
+// Write commits writes as they are.
+func (s *Store) Write(ctx context.Context, sessionID string, writes progress.Writes) error {
+	release, err := s.Hold(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if err := db.InTx(ctx, s.database, nil, nil, func(_ *db.Queries, tx *sql.Tx) error {
+		_, err := s.WriteTx(ctx, tx, sessionID, writes)
+		return err
+	}); err != nil {
+		return err
+	}
+	return s.Announce(ctx, sessionID)
+}
+
+// present is an update of an item that changes nothing yet.
+func present(plan progress.Snapshot, id string) (progress.ItemWrite, error) {
+	at := slices.IndexFunc(plan.Rows, func(r progress.Row) bool { return r.ID == id })
+	if at < 0 {
+		return progress.ItemWrite{}, errors.New("the plan has no item " + id)
+	}
+	number, err := progress.ItemNumber(id)
+	was := progress.ItemWrite{Number: number, Label: plan.Rows[at].Label, State: plan.Rows[at].State}
+	write := was
+	write.Was = &was
+	return write, err
+}
+
+// SeedRows replaces the plan.
+func SeedRows(t testing.TB, store *Store, sessionID string, items ...Item) progress.Snapshot {
 	t.Helper()
-	out, err := store.Apply(t.Context(), sessionID, progress.Mutation{Replace: rows}, progress.ApplyOptions{})
-	testutil.FailErr(t, "apply progress rows", err)
+	out, err := store.Apply(t.Context(), sessionID, Edit{Replace: items})
+	testutil.FailErr(t, "write plan items", err)
 	return out.Snapshot
 }
 
-func UpdateRows(t testing.TB, store progress.Store, sessionID string, updates ...progress.UpdateRowSpec) progress.Snapshot {
+// UpdateRows changes items of the plan.
+func UpdateRows(t testing.TB, store *Store, sessionID string, changes ...Change) progress.Snapshot {
 	t.Helper()
-	out, err := store.Apply(t.Context(), sessionID, progress.Mutation{Update: updates}, progress.ApplyOptions{})
-	testutil.FailErr(t, "update progress rows", err)
+	out, err := store.Apply(t.Context(), sessionID, Edit{Update: changes})
+	testutil.FailErr(t, "change plan items", err)
 	return out.Snapshot
 }
 
