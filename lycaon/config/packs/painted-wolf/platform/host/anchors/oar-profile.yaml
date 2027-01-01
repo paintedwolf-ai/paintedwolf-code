@@ -641,7 +641,7 @@ host_facts:
    observation: True when the failing SSH stage ran through native Git rather than external ssh.
  - name: paintedwolf.syntax_check_reported
    type: bool
-   observation: The syntax check could not read all of a file that the call changed, or could not check it.
+   observation: The call changed a file in which the syntax check found something to name, or a file that it could not check.
  - name: paintedwolf.edit_unmatched
    type: bool
    observation: An edit in the call found no match for the text it searched for.
