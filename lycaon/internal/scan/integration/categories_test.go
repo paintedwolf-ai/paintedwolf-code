@@ -31,10 +31,10 @@ func TestResolveScanCategoriesAll(t *testing.T) {
 			t.Errorf("non-slot %q published a scanner classification", nonSlot)
 		}
 	}
-	for _, input := range [][]any{{"all"}, {"all", "all"}, {"", "all", string(api.ScanCategorySecurity)}} {
-		got, err := scan.ParseScanCategoryArgs(input)
+	for _, input := range [][]api.ScanCategory{{"all"}, {"all", "all"}, {"", "all", api.ScanCategorySecurity}} {
+		got, err := scan.ResolveScanCategories(input)
 		if err != nil {
-			t.Fatalf("parse category request %v: %v", input, err)
+			t.Fatalf("resolve category request %v: %v", input, err)
 		}
 		if len(want) == 0 || len(got) != len(want) {
 			t.Fatalf("request %v resolved to %v, expected bundled categories %v", input, got, want)

@@ -1967,6 +1967,7 @@ relations:
           permanent_rows: true
           immutable_rows: true
           read_back_staged_only: true
+          alone: true
           released_tools: [workflow_persist]
           released_calls:
             workflow_persist: { columns: { workflow_version: version, trigger_label: trigger } }
