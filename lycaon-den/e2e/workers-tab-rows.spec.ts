@@ -33,7 +33,7 @@ webE2e("rows of asking workers keep every part inside the row", async ({ page, r
     await coordinator.completed(await coordinator.invoke("update_progress", { replace: [{ label: "Write the overview" }] }));
     for (const name of NAMES) {
       await coordinator.completed(await coordinator.invoke("task", {
-        agent_type: "implementer", name, scope: { mode: "read" },
+        agent_type: "implementer", name, scope: { mode: "write" },
         brief: { goal: "Write the overview of every exported function and check each of its examples.", done_when: ["Every example was checked."] },
       }));
       let childSessionId: string | undefined;
