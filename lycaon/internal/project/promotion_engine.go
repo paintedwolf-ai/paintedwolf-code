@@ -512,7 +512,7 @@ func (e *PromotionEngine) removePromotedDraft(ctx context.Context, promotion *Pr
 
 func (e *PromotionEngine) removeUnchangedDraft(ctx context.Context, promotion *Promotion, path string) (bool, error) {
 	dataDir := filepath.Dir(filepath.Dir(promotion.SourcePath))
-	lock := bloblifecycle.ForDevice(dataDir)
+	lock := &bloblifecycle.ForDevice(dataDir).Folders
 	lock.Lock()
 	defer lock.Unlock()
 

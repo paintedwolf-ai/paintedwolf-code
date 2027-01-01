@@ -44,8 +44,6 @@ type archiveSource struct {
 
 // Create streams a zip archive of the durable installation to destPath.
 func Create(ctx context.Context, opts CreateOpts, destPath string) (Manifest, error) {
-	release := retainCaptureBodies(opts.ConfigDir)
-	defer release()
 	if opts.SQLDB == nil {
 		return Manifest{}, fmt.Errorf("backup: sql db required")
 	}
@@ -65,11 +63,15 @@ func Create(ctx context.Context, opts CreateOpts, destPath string) (Manifest, er
 	}
 	defer func() { _ = os.RemoveAll(tmpDir) }()
 
-	if err := captureOpenDirectories(ctx, opts.ConfigDir, tmpDir, nil); err != nil {
-		return Manifest{}, err
-	}
+	defer retainFolders(opts.ConfigDir)()
+	// A publication takes the lock on the bodies itself. Taken here first, the two would wait for
+	// each other as soon as a reclamation asks for it in between.
 	if err := publishMountedRounds(ctx, opts.ConfigDir, opts.SQLDB); err != nil {
 		return Manifest{}, fmt.Errorf("%w: %w", ErrCaptureIncomplete, err)
+	}
+	defer retainBodies(opts.ConfigDir)()
+	if err := captureOpenDirectories(ctx, opts.ConfigDir, tmpDir, nil); err != nil {
+		return Manifest{}, err
 	}
 	snapshotPath := filepath.Join(tmpDir, storeRelPath)
 	if err := db.CreateSnapshot(ctx, opts.SQLDB, snapshotPath); err != nil {

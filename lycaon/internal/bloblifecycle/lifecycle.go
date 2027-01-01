@@ -9,7 +9,12 @@ import (
 )
 
 // Lifecycle serializes reclamation against publication through reference commit.
-type Lifecycle struct{ sync.RWMutex }
+type Lifecycle struct {
+	sync.RWMutex
+	// Folders orders the removal of a whole folder against the archives that read it. No
+	// publication refers to such a folder any more, so none waits for its removal.
+	Folders sync.RWMutex
+}
 
 var lifecycles [64]Lifecycle
 
