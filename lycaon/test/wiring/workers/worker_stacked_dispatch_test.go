@@ -105,12 +105,12 @@ func TestTaskStacksOnTheNamedResult(t *testing.T) {
 	f.wantState("consumer", api.WorkerStateDelivered, workerstate.ReasonUnaccounted)
 	second := f.result("consumer", 1)
 	f.wantPrimary("source.txt", "original\n")
-	f.run("promote_overlay", map[string]any{"overlay_id": first.ResultID})
+	f.land(first.ResultID, nil)
 	rej := f.refused("task", stale, policycode.OverlayBaseNotPending.String())
 	if rej.Data["base_overlay_id"] != first.ResultID || f.workerCount() != 2 {
 		t.Fatalf("late task rejection = %+v, workers = %d", rej, f.workerCount())
 	}
-	f.run("promote_overlay", map[string]any{"overlay_id": second.ResultID})
+	f.land(second.ResultID, nil)
 	f.wantPrimary("copy.txt", "pending\n")
 }
 
@@ -173,8 +173,8 @@ func TestWorkerRowStacksOnTheNamedResult(t *testing.T) {
 		t.Fatalf("consumer did not record the selected job: %+v", child)
 	}
 	f.wantPrimary("source.txt", "original\n")
-	f.run("promote_overlay", map[string]any{"overlay_id": first.ResultID})
-	f.run("promote_overlay", map[string]any{"overlay_id": second.ResultID})
+	f.land(first.ResultID, nil)
+	f.land(second.ResultID, nil)
 	f.wantPrimary("copy.txt", "pending\n")
 }
 
@@ -215,9 +215,9 @@ func TestClosedWorkerAdviceStartsAWorker(t *testing.T) {
 			f.drain()
 			second := f.result("consumer", 1)
 			if action == "pending" {
-				f.run("promote_overlay", map[string]any{"overlay_id": first.ResultID})
+				f.land(first.ResultID, nil)
 			}
-			f.run("promote_overlay", map[string]any{"overlay_id": second.ResultID})
+			f.land(second.ResultID, nil)
 			want := "original\n"
 			if action == "pending" || action == "promote_overlay" {
 				want = "pending\n"

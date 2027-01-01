@@ -184,7 +184,7 @@ func TestSingleSessionAndStackedWorkersReachIdenticalDurableOutcomes(t *testing.
 	stackedFlow.wantPrimary("caller.go", seedCaller)
 
 	// Publish the stacked overlay, landing both lower and upper changes.
-	stackedFlow.run("promote_overlay", map[string]any{"overlay_id": r2.ResultID})
+	stackedFlow.land(r2.ResultID, nil)
 	stackedFlow.wantChange("upper", r2.ResultID, workerrecords.ChangeLanded)
 
 	// Run the exact same saved investigation and read-only receipt check after publication.

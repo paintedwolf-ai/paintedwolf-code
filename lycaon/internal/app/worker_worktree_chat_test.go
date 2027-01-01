@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
@@ -25,6 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/worker/decisiontest"
 	"github.com/lycaon/lycaon/internal/workerplan"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
@@ -147,6 +149,29 @@ func (f *worktreeChatWorkerFixture) runTool(t *testing.T, toolName, callID strin
 	tctx.Effects.Out = effects
 	out, err := f.app.ToolRegistry.Run(t.Context(), toolName, args, tctx)
 	return out, effects, err
+}
+
+// decide looks at a result's changes, or decides on them by a row of its own call.
+func (f *worktreeChatWorkerFixture) decide(t *testing.T, relation recordrelations.Name, callID string, values map[string]any) (string, *tools.ToolInvocationOut, error) {
+	t.Helper()
+	tctx, err := f.app.Sessions.Manager.ToolContext.Build(t.Context(), f.sess, toolprofiles.DefaultToolProfileID, inject.Machine{})
+	testutil.FailErr(t, "ToolContext.Build", err)
+	effects := &tools.ToolInvocationOut{}
+	tctx.Identity.ToolCallID = callID
+	tctx.Effects.Out = effects
+	out, err := f.decides(t, relation, values, tctx)
+	return out, effects, err
+}
+
+func (f *worktreeChatWorkerFixture) decides(t *testing.T, relation recordrelations.Name, values map[string]any, tctx tools.ToolContext) (string, error) {
+	t.Helper()
+	if relation == recordrelations.ResultChanges {
+		handle, _ := values["overlay_id"].(string)
+		_, err := worker.PreviewResult(t.Context(), f.app.Workers.Merge, f.app.Workers.Ops, tctx.Identity.SessionID, handle)
+		return "", err
+	}
+	decision, err := decisiontest.Host{DB: f.app.DB, Merge: f.app.Workers.Merge, Results: f.app.Workers.Ops}.Decide(t, tctx, relation, values)
+	return string(decision.Report), err
 }
 
 func (f *worktreeChatWorkerFixture) claimNextAndBranch(t *testing.T, wantJobID string) *wire.WorkerTask {
@@ -279,10 +304,10 @@ func testWorktreeChatSingleRoot(t *testing.T) {
 	testutil.FailErr(t, "write worker-edit.txt", os.WriteFile(filepath.Join(claimed.WorkspaceRoot, "worker-edit.txt"), []byte("from-worker\n"), 0o644))
 	handle := f.completeAndHandle(t, claimed)
 
-	if _, _, prevErr := f.runTool(t, "preview_overlay", "call-single-preview", map[string]any{"overlay_id": handle}); prevErr != nil {
+	if _, _, prevErr := f.decide(t, recordrelations.ResultChanges, "call-single-preview", map[string]any{"overlay_id": handle}); prevErr != nil {
 		t.Fatalf("preview_overlay failed: %v", prevErr)
 	}
-	if _, _, promErr := f.runTool(t, "promote_overlay", "call-single-promote", map[string]any{"overlay_id": handle}); promErr != nil {
+	if _, _, promErr := f.decide(t, recordrelations.Landings, "call-single-promote", map[string]any{"overlay_id": handle}); promErr != nil {
 		t.Fatalf("promote_overlay failed: %v", promErr)
 	}
 
@@ -328,7 +353,7 @@ func testWorktreeChatMultiRoot(t *testing.T) {
 	testutil.FailErr(t, "write foreign edit", os.WriteFile(filepath.Join(foreignSub, "multi-foreign-edit.txt"), []byte("foreign\n"), 0o644))
 	handle := f.completeAndHandle(t, claimed)
 
-	if _, _, promErr := f.runTool(t, "promote_overlay", "call-multi-promote", map[string]any{"overlay_id": handle}); promErr != nil {
+	if _, _, promErr := f.decide(t, recordrelations.Landings, "call-multi-promote", map[string]any{"overlay_id": handle}); promErr != nil {
 		t.Fatalf("promote_overlay failed: %v", promErr)
 	}
 	if !fileExists(filepath.Join(f.wtPath, "multi-primary-edit.txt")) {
@@ -408,9 +433,9 @@ func testWorktreeChatStackedWorker(t *testing.T) {
 	testutil.FailErr(t, "write child.txt", os.WriteFile(filepath.Join(stackClaimed.WorkspaceRoot, "child.txt"), []byte("from-child\n"), 0o644))
 	childHandle := f.completeAndHandle(t, stackClaimed)
 
-	_, _, promParentErr := f.runTool(t, "promote_overlay", "call-stack-promote-parent", map[string]any{"overlay_id": parentHandle})
+	_, _, promParentErr := f.decide(t, recordrelations.Landings, "call-stack-promote-parent", map[string]any{"overlay_id": parentHandle})
 	testutil.FailErr(t, "promote parent", promParentErr)
-	_, _, promChildErr := f.runTool(t, "promote_overlay", "call-stack-promote-child", map[string]any{"overlay_id": childHandle})
+	_, _, promChildErr := f.decide(t, recordrelations.Landings, "call-stack-promote-child", map[string]any{"overlay_id": childHandle})
 	testutil.FailErr(t, "promote child", promChildErr)
 
 	if !fileExists(filepath.Join(f.wtPath, "parent.txt")) || !fileExists(filepath.Join(f.wtPath, "child.txt")) {
@@ -442,7 +467,7 @@ func testWorktreeChatAcrossRestart(t *testing.T) {
 	handle := f.completeAndHandle(t, claimed)
 
 	f.restart(t)
-	if _, _, promErr := f.runTool(t, "promote_overlay", "call-restart-promote", map[string]any{"overlay_id": handle}); promErr != nil {
+	if _, _, promErr := f.decide(t, recordrelations.Landings, "call-restart-promote", map[string]any{"overlay_id": handle}); promErr != nil {
 		t.Fatalf("promote_overlay after restart #2 failed: %v", promErr)
 	}
 	if !fileExists(filepath.Join(f.wtPath, "after-restart.txt")) {
@@ -493,7 +518,7 @@ func testWorktreeChatRebindAfterEnqueue(t *testing.T) {
 
 	testutil.FailErr(t, "write stayed-on-wt1.txt", os.WriteFile(filepath.Join(claimed.WorkspaceRoot, "stayed-on-wt1.txt"), []byte("wt1\n"), 0o644))
 	handle := f.completeAndHandle(t, claimed)
-	_, _, promErr := f.runTool(t, "promote_overlay", "call-rebind-promote", map[string]any{"overlay_id": handle})
+	_, _, promErr := f.decide(t, recordrelations.Landings, "call-rebind-promote", map[string]any{"overlay_id": handle})
 	requireWorktreeRejectCode(t, promErr, policycode.OverlayPromoteTargetMismatch)
 	for _, dir := range []string{f.wtPath, wt2, f.repoDir} {
 		if fileExists(filepath.Join(dir, "stayed-on-wt1.txt")) {
@@ -517,7 +542,7 @@ func testWorktreeChatSecondRound(t *testing.T) {
 	}
 	testutil.FailErr(t, "write round1.txt", os.WriteFile(filepath.Join(r1.WorkspaceRoot, "round1.txt"), []byte("r1\n"), 0o644))
 	h1 := f.completeAndHandle(t, r1)
-	_, _, err = f.runTool(t, "promote_overlay", "call-r2-prom1", map[string]any{"overlay_id": h1})
+	_, _, err = f.decide(t, recordrelations.Landings, "call-r2-prom1", map[string]any{"overlay_id": h1})
 	testutil.FailErr(t, "promote round 1", err)
 	first, ok, err := f.app.Workers.Records.RoundByJob(t.Context(), r1.ID)
 	testutil.FailErr(t, "read first round", err)
@@ -557,7 +582,7 @@ func testWorktreeChatSecondRound(t *testing.T) {
 	}
 	testutil.FailErr(t, "write round2.txt", os.WriteFile(filepath.Join(r2.WorkspaceRoot, "round2.txt"), []byte("r2\n"), 0o644))
 	h2 := f.completeAndHandle(t, r2)
-	_, _, err = f.runTool(t, "promote_overlay", "call-r2-prom2", map[string]any{"overlay_id": h2})
+	_, _, err = f.decide(t, recordrelations.Landings, "call-r2-prom2", map[string]any{"overlay_id": h2})
 	testutil.FailErr(t, "promote round 2", err)
 
 	if !fileExists(filepath.Join(f.wtPath, "round2.txt")) {
@@ -591,13 +616,13 @@ func testWorktreeChatRemovedWorktree(t *testing.T) {
 	if _, err := f.app.Sessions.Manager.ToolContext.Build(t.Context(), f.sess, toolprofiles.DefaultToolProfileID, inject.Machine{}); !errors.Is(err, sessionscope.ErrWorktreeStale) {
 		t.Errorf("ToolContext.Build after worktree removal = %v, want ErrWorktreeStale", err)
 	}
-	_, promErr := f.app.ToolRegistry.Run(t.Context(), "promote_overlay", map[string]any{"overlay_id": handle}, tctxBeforeRemoval)
+	_, promErr := f.decides(t, recordrelations.Landings, map[string]any{"overlay_id": handle}, tctxBeforeRemoval)
 	rej := requireWorktreeRejectCode(t, promErr, policycode.OverlayPromoteTargetUnavailable)
 	if rej.Data["root_status"] != "missing" {
 		t.Errorf("reject root_status = %v, want missing", rej.Data["root_status"])
 	}
 	if fileExists(f.wtPath) {
-		t.Errorf("promote_overlay recreated removed worktree %s", f.wtPath)
+		t.Errorf("landing recreated removed worktree %s", f.wtPath)
 	}
 	if fileExists(filepath.Join(f.repoDir, "rmwt-edit.txt")) {
 		t.Errorf("rmwt-edit.txt wrongly landed in project folder %s", f.repoDir)
@@ -628,7 +653,7 @@ func testWorktreeChatPreRepairUnstarted(t *testing.T) {
 	}
 	testutil.FailErr(t, "write prerep-unstarted.txt", os.WriteFile(filepath.Join(claimed.WorkspaceRoot, "prerep-unstarted.txt"), []byte("ok\n"), 0o644))
 	handle := f.completeAndHandle(t, claimed)
-	_, _, err = f.runTool(t, "promote_overlay", "call-prerep-unstarted-prom", map[string]any{"overlay_id": handle})
+	_, _, err = f.decide(t, recordrelations.Landings, "call-prerep-unstarted-prom", map[string]any{"overlay_id": handle})
 	testutil.FailErr(t, "promote corrected pre-repair job", err)
 
 	if !fileExists(filepath.Join(f.wtPath, "prerep-unstarted.txt")) {
@@ -677,7 +702,7 @@ func testWorktreeChatBoundAfterFinish(t *testing.T) {
 		BaseBranch:   base,
 	}))
 
-	_, _, promErr := f.runTool(t, "promote_overlay", "call-prerep-fin-prom", map[string]any{"overlay_id": handle})
+	_, _, promErr := f.decide(t, recordrelations.Landings, "call-prerep-fin-prom", map[string]any{"overlay_id": handle})
 	rej := requireWorktreeRejectCode(t, promErr, policycode.OverlayPromoteTargetMismatch)
 	if rej.Data["path"] != f.repoDir || rej.Data["requested_path"] != wt2 || rej.Data["project_folder"] != true {
 		t.Errorf("refusal = %+v, want the result's folder %s and the chat's %s", rej.Data, f.repoDir, wt2)
@@ -695,7 +720,7 @@ func testWorktreeChatBoundAfterFinish(t *testing.T) {
 	f.requireRoundFolder(t, "prerep-finished", handle, map[string]any{"path": f.repoDir, "requested_path": wt2, "project_folder": true})
 
 	testutil.FailErr(t, "return to the project folder", f.app.Sessions.Store.Sessions.RetireWorktreeBinding(t.Context(), sess2.ID))
-	_, _, err = f.runTool(t, "promote_overlay", "call-prerep-fin-back", map[string]any{"overlay_id": handle})
+	_, _, err = f.decide(t, recordrelations.Landings, "call-prerep-fin-back", map[string]any{"overlay_id": handle})
 	testutil.FailErr(t, "land after the return", err)
 	if !fileExists(filepath.Join(f.repoDir, "prerep-finished.txt")) {
 		t.Errorf("the result did not land in its folder %s after the return", f.repoDir)
@@ -736,11 +761,11 @@ func testWorktreeChatResultOutlivesWorktree(t *testing.T) {
 
 	testutil.FailErr(t, "remove the worktree", gm.RemoveWorktree(t.Context(), f.repoDir, place))
 	testutil.FailErr(t, "return to the project folder", sessions.RetireWorktreeBinding(t.Context(), f.sess.ID))
-	for _, tool := range []string{"preview_overlay", "promote_overlay"} {
-		_, _, err := f.runTool(t, tool, "call-outlive-"+tool, map[string]any{"overlay_id": handle})
+	for _, relation := range []recordrelations.Name{recordrelations.ResultChanges, recordrelations.Landings} {
+		_, _, err := f.decide(t, relation, "call-outlive-"+string(relation), map[string]any{"overlay_id": handle})
 		rej := requireWorktreeRejectCode(t, err, policycode.OverlayPromoteTargetUnavailable)
 		if rej.Data["path"] != place || rej.Data["root_status"] != "missing" || rej.Data["chat_worktree"] != true || rej.Data["requested_path"] != f.repoDir {
-			t.Errorf("%s: refusal = %+v, want the missing worktree %s and the chat's folder", tool, rej.Data, place)
+			t.Errorf("%s: refusal = %+v, want the missing worktree %s and the chat's folder", relation, rej.Data, place)
 		}
 	}
 	if fileExists(place) || fileExists(filepath.Join(f.repoDir, "outlive.txt")) {
@@ -749,7 +774,7 @@ func testWorktreeChatResultOutlivesWorktree(t *testing.T) {
 	f.requireRoundFolder(t, "outlive-writer", handle, map[string]any{"path": place, "requested_path": f.repoDir, "chat_worktree": true})
 
 	create("chat/second")
-	_, _, err = f.runTool(t, "promote_overlay", "call-outlive-again", map[string]any{"overlay_id": handle})
+	_, _, err = f.decide(t, recordrelations.Landings, "call-outlive-again", map[string]any{"overlay_id": handle})
 	testutil.FailErr(t, "land in the new worktree", err)
 	if !fileExists(filepath.Join(place, "outlive.txt")) || fileExists(filepath.Join(f.repoDir, "outlive.txt")) {
 		t.Error("the result did not land in the new worktree alone")
@@ -811,7 +836,7 @@ func testWorktreeChatFolderAttachedAfterLanding(t *testing.T) {
 	testutil.FailErr(t, "write added.txt", os.WriteFile(filepath.Join(claimed.WorkspaceRoot, "added.txt"), []byte("kept\n"), 0o644))
 	handle := f.completeAndHandle(t, claimed)
 
-	_, _, err = f.runTool(t, "promote_overlay", "call-added-land", map[string]any{"overlay_id": handle})
+	_, _, err = f.decide(t, recordrelations.Landings, "call-added-land", map[string]any{"overlay_id": handle})
 	testutil.FailErr(t, "land", err)
 	attachPlainForeignRoot(t, f)
 	_, _, err = f.runTool(t, "task", "call-added-build", map[string]any{
@@ -858,14 +883,14 @@ func testWorktreeChatTwoFolderUntouchedMissingLands(t *testing.T) {
 
 	testutil.FailErr(t, "remove untouched foreign folder", os.RemoveAll(f.foreignDir))
 
-	if _, _, promErr := f.runTool(t, "promote_overlay", "call-2f-untouched-prom", map[string]any{"overlay_id": handle}); promErr != nil {
+	if _, _, promErr := f.decide(t, recordrelations.Landings, "call-2f-untouched-prom", map[string]any{"overlay_id": handle}); promErr != nil {
 		t.Fatalf("promote_overlay with untouched missing folder failed: %v", promErr)
 	}
 	if !fileExists(filepath.Join(f.wtPath, "primary-only.txt")) {
 		t.Errorf("primary-only.txt did NOT land in worktree %s", f.wtPath)
 	}
 	if fileExists(f.foreignDir) {
-		t.Errorf("promote_overlay recreated untouched missing folder %s", f.foreignDir)
+		t.Errorf("landing recreated untouched missing folder %s", f.foreignDir)
 	}
 }
 
@@ -885,13 +910,13 @@ func testWorktreeChatTwoFolderTouchedMissingRefuses(t *testing.T) {
 
 	testutil.FailErr(t, "remove touched foreign folder", os.RemoveAll(f.foreignDir))
 
-	_, _, promErr := f.runTool(t, "promote_overlay", "call-2f-touched-prom", map[string]any{"overlay_id": handle})
+	_, _, promErr := f.decide(t, recordrelations.Landings, "call-2f-touched-prom", map[string]any{"overlay_id": handle})
 	rej := requireWorktreeRejectCode(t, promErr, policycode.OverlayPromoteTargetUnavailable)
 	if rej.Data["root_status"] != "missing" {
 		t.Errorf("reject root_status = %v, want missing", rej.Data["root_status"])
 	}
 	if fileExists(f.foreignDir) {
-		t.Errorf("promote_overlay recreated missing foreign folder %s", f.foreignDir)
+		t.Errorf("landing recreated missing foreign folder %s", f.foreignDir)
 	}
 	kept, ok := f.app.Workers.Tasks.Get(claimed.ID)
 	if !ok || kept == nil || kept.MergeStatus != wire.WorkerMergeStatusPending {
@@ -918,7 +943,7 @@ func testWorktreeChatTwoFolderUntouchedMovedLands(t *testing.T) {
 	_, err = f.app.DB.ExecContext(t.Context(), `UPDATE project_roots SET path = ? WHERE project_id = ? AND id = ?`, foreign2, f.proj.ID, f.proj.Roots[1].ID)
 	testutil.FailErr(t, "repoint untouched foreign root", err)
 
-	if _, _, promErr := f.runTool(t, "promote_overlay", "call-2f-legacy-untouched-prom", map[string]any{"overlay_id": handle}); promErr != nil {
+	if _, _, promErr := f.decide(t, recordrelations.Landings, "call-2f-legacy-untouched-prom", map[string]any{"overlay_id": handle}); promErr != nil {
 		t.Fatalf("promote_overlay with an untouched folder moved failed: %v", promErr)
 	}
 	if !fileExists(filepath.Join(f.wtPath, "legacy-primary.txt")) {
@@ -944,7 +969,7 @@ func testWorktreeChatTwoFolderTouchedMovedRefuses(t *testing.T) {
 	_, err = f.app.DB.ExecContext(t.Context(), `UPDATE project_roots SET path = ? WHERE project_id = ? AND id = ?`, foreign2, f.proj.ID, f.proj.Roots[1].ID)
 	testutil.FailErr(t, "repoint touched foreign root", err)
 
-	_, _, promErr := f.runTool(t, "promote_overlay", "call-2f-legacy-touched-prom", map[string]any{"overlay_id": handle})
+	_, _, promErr := f.decide(t, recordrelations.Landings, "call-2f-legacy-touched-prom", map[string]any{"overlay_id": handle})
 	requireWorktreeRejectCode(t, promErr, policycode.OverlayPromoteTargetMismatch)
 	if fileExists(filepath.Join(f.foreignDir, "legacy-foreign.txt")) {
 		t.Errorf("legacy-foreign.txt unexpectedly landed in old foreign folder %s", f.foreignDir)
@@ -970,7 +995,7 @@ func testWorktreeChatRound2AfterSwitchToWorktreeB(t *testing.T) {
 	c1 := f.claimNextAndBranch(t, eff1.Dispatch.WorkerID)
 	testutil.FailErr(t, "write r1.txt", os.WriteFile(filepath.Join(c1.WorkspaceRoot, "r1.txt"), []byte("round1\n"), 0o644))
 	h1 := f.completeAndHandle(t, c1)
-	if _, _, promErr := f.runTool(t, "promote_overlay", "call-switch-r1-prom", map[string]any{"overlay_id": h1}); promErr != nil {
+	if _, _, promErr := f.decide(t, recordrelations.Landings, "call-switch-r1-prom", map[string]any{"overlay_id": h1}); promErr != nil {
 		t.Fatalf("promote r1 failed: %v", promErr)
 	}
 
@@ -1013,7 +1038,7 @@ func testWorktreeChatRound2AfterSwitchToWorktreeB(t *testing.T) {
 	}
 	testutil.FailErr(t, "write r2.txt", os.WriteFile(filepath.Join(c2.WorkspaceRoot, "r2.txt"), []byte("round2\n"), 0o644))
 	h2 := f.completeAndHandle(t, c2)
-	if _, _, promErr := f.runTool(t, "promote_overlay", "call-switch-r2-prom", map[string]any{"overlay_id": h2}); promErr != nil {
+	if _, _, promErr := f.decide(t, recordrelations.Landings, "call-switch-r2-prom", map[string]any{"overlay_id": h2}); promErr != nil {
 		t.Fatalf("promote r2 failed: %v", promErr)
 	}
 	if !fileExists(filepath.Join(wtB, "r2.txt")) {
@@ -1100,13 +1125,13 @@ func testWorktreeChatStackedOpenParentValidatesParentFolder(t *testing.T) {
 
 	testutil.FailErr(t, "remove foreign folder", os.RemoveAll(f.foreignDir))
 
-	_, _, promErr := f.runTool(t, "promote_overlay", "call-stack-child-prom", map[string]any{"overlay_id": childHandle})
+	_, _, promErr := f.decide(t, recordrelations.Landings, "call-stack-child-prom", map[string]any{"overlay_id": childHandle})
 	rej := requireWorktreeRejectCode(t, promErr, policycode.OverlayPromoteTargetUnavailable)
 	if rej.Data["root_status"] != "missing" {
 		t.Errorf("reject root_status = %v, want missing", rej.Data["root_status"])
 	}
 	if fileExists(f.foreignDir) {
-		t.Errorf("promote_overlay recreated missing foreign folder %s", f.foreignDir)
+		t.Errorf("landing recreated missing foreign folder %s", f.foreignDir)
 	}
 	if fileExists(filepath.Join(f.wtPath, "child-primary.txt")) {
 		t.Errorf("child-primary.txt partially landed when parent folder was missing")
@@ -1194,7 +1219,7 @@ func testWorktreeChatRound3RejectedThenResetZeroEditThenSwitchRunsInB(t *testing
 	c1 := f.claimNextAndBranch(t, eff1.Dispatch.WorkerID)
 	testutil.FailErr(t, "write rej3.txt", os.WriteFile(filepath.Join(c1.WorkspaceRoot, "rej3.txt"), []byte("rejected\n"), 0o644))
 	h1 := f.completeAndHandle(t, c1)
-	if _, _, rejErr := f.runTool(t, "reject_overlay", "call-rej3-reject", map[string]any{"overlay_id": h1, "reason": "discard"}); rejErr != nil {
+	if _, _, rejErr := f.decide(t, recordrelations.Rejections, "call-rej3-reject", map[string]any{"overlay_id": h1, "reason": "discard"}); rejErr != nil {
 		t.Fatalf("reject_overlay r1 failed: %v", rejErr)
 	}
 
@@ -1216,7 +1241,7 @@ func testWorktreeChatRound3RejectedThenResetZeroEditThenSwitchRunsInB(t *testing
 	}
 	testutil.FailErr(t, "write r3.txt", os.WriteFile(filepath.Join(c3.WorkspaceRoot, "r3.txt"), []byte("round3\n"), 0o644))
 	h3 := f.completeAndHandle(t, c3)
-	if _, _, promErr := f.runTool(t, "promote_overlay", "call-rej3-r3-prom", map[string]any{"overlay_id": h3}); promErr != nil {
+	if _, _, promErr := f.decide(t, recordrelations.Landings, "call-rej3-r3-prom", map[string]any{"overlay_id": h3}); promErr != nil {
 		t.Fatalf("promote r3 failed: %v", promErr)
 	}
 	if !fileExists(filepath.Join(wtB, "r3.txt")) {
@@ -1276,7 +1301,7 @@ func testWorktreeChatStackedRound1RejectedKeepsBaseChanges(t *testing.T) {
 	c1 := f.claimNextAndBranch(t, eff1.Dispatch.WorkerID)
 	testutil.FailErr(t, "write child-r1.txt", os.WriteFile(filepath.Join(c1.WorkspaceRoot, "child-r1.txt"), []byte("bad\n"), 0o644))
 	h1 := f.completeAndHandle(t, c1)
-	if _, _, rejErr := f.runTool(t, "reject_overlay", "call-srej-reject", map[string]any{"overlay_id": h1, "reason": "retry"}); rejErr != nil {
+	if _, _, rejErr := f.decide(t, recordrelations.Rejections, "call-srej-reject", map[string]any{"overlay_id": h1, "reason": "retry"}); rejErr != nil {
 		t.Fatalf("reject_overlay stacked r1 failed: %v", rejErr)
 	}
 
@@ -1327,7 +1352,7 @@ func testWorktreeChatStackedZeroEditSwitchAfterBaseLandedRunsInB(t *testing.T) {
 	c1 := f.claimNextAndBranch(t, eff1.Dispatch.WorkerID)
 	_ = f.completeAndHandle(t, c1)
 
-	if _, _, promErr := f.runTool(t, "promote_overlay", "call-slan-base-prom", map[string]any{"overlay_id": baseHandle}); promErr != nil {
+	if _, _, promErr := f.decide(t, recordrelations.Landings, "call-slan-base-prom", map[string]any{"overlay_id": baseHandle}); promErr != nil {
 		t.Fatalf("promote base failed: %v", promErr)
 	}
 
@@ -1340,7 +1365,7 @@ func testWorktreeChatStackedZeroEditSwitchAfterBaseLandedRunsInB(t *testing.T) {
 	}
 	testutil.FailErr(t, "write stacked-b.txt", os.WriteFile(filepath.Join(c2.WorkspaceRoot, "stacked-b.txt"), []byte("in-B\n"), 0o644))
 	h2 := f.completeAndHandle(t, c2)
-	if _, _, promErr := f.runTool(t, "promote_overlay", "call-slan-r2-prom", map[string]any{"overlay_id": h2}); promErr != nil {
+	if _, _, promErr := f.decide(t, recordrelations.Landings, "call-slan-r2-prom", map[string]any{"overlay_id": h2}); promErr != nil {
 		t.Fatalf("promote stacked r2 failed: %v", promErr)
 	}
 	if !fileExists(filepath.Join(wtB, "stacked-b.txt")) {
@@ -1371,7 +1396,7 @@ func testWorktreeChatStackedBaseLandedAndClosedRuns(t *testing.T) {
 	c1 := f.claimNextAndBranch(t, eff1.Dispatch.WorkerID)
 	_ = f.completeAndHandle(t, c1)
 
-	if _, _, promErr := f.runTool(t, "promote_overlay", "call-scl-base-prom", map[string]any{"overlay_id": baseHandle}); promErr != nil {
+	if _, _, promErr := f.decide(t, recordrelations.Landings, "call-scl-base-prom", map[string]any{"overlay_id": baseHandle}); promErr != nil {
 		t.Fatalf("promote base failed: %v", promErr)
 	}
 	f.closeWorkerByName(t, "base-closed-landed")
@@ -1397,7 +1422,7 @@ func testWorktreeChatStackedBaseOpenAndClosedKeepsBase(t *testing.T) {
 	c1 := f.claimNextAndBranch(t, eff1.Dispatch.WorkerID)
 	testutil.FailErr(t, "write sco-r1.txt", os.WriteFile(filepath.Join(c1.WorkspaceRoot, "sco-r1.txt"), []byte("bad\n"), 0o644))
 	h1 := f.completeAndHandle(t, c1)
-	if _, _, rejErr := f.runTool(t, "reject_overlay", "call-sco-rej", map[string]any{"overlay_id": h1, "reason": "retry"}); rejErr != nil {
+	if _, _, rejErr := f.decide(t, recordrelations.Rejections, "call-sco-rej", map[string]any{"overlay_id": h1, "reason": "retry"}); rejErr != nil {
 		t.Fatalf("reject_overlay failed: %v", rejErr)
 	}
 	f.closeWorkerByName(t, "base-closed-open")
@@ -1451,7 +1476,7 @@ func testWorktreeChatPlannedWorkerWithBaseKeepsBase(t *testing.T) {
 	}
 	testutil.FailErr(t, "write plan-r1.txt", os.WriteFile(filepath.Join(c1.WorkspaceRoot, "plan-r1.txt"), []byte("bad\n"), 0o644))
 	h1 := f.completeAndHandle(t, c1)
-	if _, _, rejErr := f.runTool(t, "reject_overlay", "call-plan-rej", map[string]any{"overlay_id": h1, "reason": "retry"}); rejErr != nil {
+	if _, _, rejErr := f.decide(t, recordrelations.Rejections, "call-plan-rej", map[string]any{"overlay_id": h1, "reason": "retry"}); rejErr != nil {
 		t.Fatalf("reject_overlay planned r1 failed: %v", rejErr)
 	}
 
@@ -1484,7 +1509,7 @@ func testWorktreeChatStackedRound2TracksBaseOnReject(t *testing.T) {
 	_ = f.completeAndHandle(t, c2)
 
 	// Rejecting base A must also dispose stacked worker B's round 2 (which has no Scope.BaseOverlayID).
-	if _, _, rejErr := f.runTool(t, "reject_overlay", "call-sr2-rej-base", map[string]any{"overlay_id": baseHandle, "reason": "drop base"}); rejErr != nil {
+	if _, _, rejErr := f.decide(t, recordrelations.Rejections, "call-sr2-rej-base", map[string]any{"overlay_id": baseHandle, "reason": "drop base"}); rejErr != nil {
 		t.Fatalf("reject base failed: %v", rejErr)
 	}
 	b2Task, ok := f.app.Workers.Tasks.Get(c2.ID)
@@ -1517,13 +1542,13 @@ func testWorktreeChatStackedRound2TracksBaseOnLandAndClearsOnFreshLane(t *testin
 	h2 := f.completeAndHandle(t, c2)
 
 	// Base A lands; B's round 2 is still linked via worker_dependencies and lands cleanly.
-	if _, _, promErr := f.runTool(t, "promote_overlay", "call-sl2-prom-base", map[string]any{"overlay_id": baseHandle}); promErr != nil {
+	if _, _, promErr := f.decide(t, recordrelations.Landings, "call-sl2-prom-base", map[string]any{"overlay_id": baseHandle}); promErr != nil {
 		t.Fatalf("promote base failed: %v", promErr)
 	}
 	if baseRes := f.baseResultOf(t, c2.ID); baseRes != baseHandle {
 		t.Fatalf("base of c2 before fresh lane = %q, want %q", baseRes, baseHandle)
 	}
-	if _, _, promErr := f.runTool(t, "promote_overlay", "call-sl2-prom-b2", map[string]any{"overlay_id": h2}); promErr != nil {
+	if _, _, promErr := f.decide(t, recordrelations.Landings, "call-sl2-prom-b2", map[string]any{"overlay_id": h2}); promErr != nil {
 		t.Fatalf("promote b2 failed: %v", promErr)
 	}
 
@@ -1584,7 +1609,7 @@ func testWorktreeChatDamagedWorkspaceRootsRefusedAtClaimAndLanding(t *testing.T)
 			handle := f.completeAndHandle(t, c)
 			_, err = f.app.DB.ExecContext(t.Context(), `UPDATE worker_jobs SET workspace_roots_json = ? WHERE id = ?`, tc.json(f.wtPath), c.ID)
 			testutil.FailErr(t, "corrupt workspace_roots_json", err)
-			if _, _, promErr := f.runTool(t, "promote_overlay", "call-dmg-prom-"+tc.name, map[string]any{"overlay_id": handle}); promErr == nil {
+			if _, _, promErr := f.decide(t, recordrelations.Landings, "call-dmg-prom-"+tc.name, map[string]any{"overlay_id": handle}); promErr == nil {
 				t.Fatalf("expected promote_overlay to refuse damaged workspace_roots_json (%s)", tc.name)
 			}
 		})
@@ -1608,7 +1633,7 @@ func testWorktreeChatStackedZeroEditAfterBaseRejectedRecreatesLane(t *testing.T)
 	}
 	_ = f.completeAndHandle(t, c1)
 
-	if _, _, rejErr := f.runTool(t, "reject_overlay", "call-zrej-drop-base", map[string]any{"overlay_id": baseHandle, "reason": "drop rejected base"}); rejErr != nil {
+	if _, _, rejErr := f.decide(t, recordrelations.Rejections, "call-zrej-drop-base", map[string]any{"overlay_id": baseHandle, "reason": "drop rejected base"}); rejErr != nil {
 		t.Fatalf("reject base failed: %v", rejErr)
 	}
 
@@ -1694,10 +1719,10 @@ func testWorktreeChatCheckpointBelongsToItsFolders(t *testing.T) {
 	}
 	testutil.FailErr(t, "write child-in-a.txt", os.WriteFile(filepath.Join(cChild.WorkspaceRoot, "child-in-a.txt"), []byte("ok\n"), 0o644))
 	childHandle := f.completeAndHandle(t, cChild)
-	if _, _, promErr := f.runTool(t, "promote_overlay", "call-404-prom-base", map[string]any{"overlay_id": baseHandle}); promErr != nil {
+	if _, _, promErr := f.decide(t, recordrelations.Landings, "call-404-prom-base", map[string]any{"overlay_id": baseHandle}); promErr != nil {
 		t.Fatalf("promote base in A failed: %v", promErr)
 	}
-	if _, _, promErr := f.runTool(t, "promote_overlay", "call-404-prom-child", map[string]any{"overlay_id": childHandle}); promErr != nil {
+	if _, _, promErr := f.decide(t, recordrelations.Landings, "call-404-prom-child", map[string]any{"overlay_id": childHandle}); promErr != nil {
 		t.Fatalf("promote child in A failed: %v", promErr)
 	}
 	if !fileExists(filepath.Join(f.wtPath, "child-in-a.txt")) || fileExists(filepath.Join(wtB, "child-in-a.txt")) {

@@ -202,7 +202,7 @@ func TestLandedChangeLeavesTheCompletePassAsItWas(t *testing.T) {
 	f.scripts.Push("implementer", writes("main.go", "package main\n\nfunc main() {}\n"), delivers("complete", "Wrote main"))
 	f.start("writer", "implementer", "Write main", "main.go")
 	f.drain()
-	f.run("promote_overlay", map[string]any{"overlay_id": f.result("writer", 1).ResultID})
+	f.land(f.result("writer", 1).ResultID, nil)
 	f.wantPrimary("main.go", "package main\n\nfunc main() {}\n")
 	if got := coordinatorRows(t, f.h, f.scripts, f.sess.ID, read); !slices.Equal(got, before) {
 		t.Errorf("passes with the change's scan pending = %q, want %q", got, before)
