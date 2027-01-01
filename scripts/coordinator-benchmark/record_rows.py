@@ -149,3 +149,20 @@ def recorded_lines(handle):
 def search(query):
     """Search what this chat and its workers observed."""
     return command(f'SELECT handle_id, session_id, kind, snippet FROM search WHERE query = {literal(query)}')
+
+
+def ask_secret(question, name, purpose):
+    """Ask the person for a secret, which ends the turn until they answer."""
+    return command(insert('user_questions', {'question': question, 'response_type': 'secret',
+                                             'secret': {'name': name, 'purpose': purpose}}))
+
+
+def wait_job(handle, seconds):
+    """Wait until a running command ends."""
+    return wait(f'wait {handle}', seconds)
+
+
+def job_output(handle):
+    """Show how a command that ran on ended and what it printed, as JSON rows."""
+    return {'command': f'sqlite3 -json -readonly {RECORDS} "SELECT ended_at, exit_code FROM process_details WHERE id = '
+                       f"{literal(handle)}; SELECT text FROM output WHERE task_id = {literal(handle)} ORDER BY seq\""}

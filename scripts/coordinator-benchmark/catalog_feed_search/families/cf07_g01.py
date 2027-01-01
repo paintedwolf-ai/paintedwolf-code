@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from dataclasses import replace
 import json
 from pathlib import Path
 import re
@@ -10,6 +11,8 @@ import subprocess
 import tempfile
 import threading
 import time
+
+from job_output import await_job
 
 from ..generators import BoundaryConfig, TreeGenOptions, generate_tree_spec, materialize_tree
 from ..live_controls import wait_catalog_settled
@@ -104,181 +107,26 @@ def _running_handle(call: CapturedToolCall) -> str | None:
     return ""
 
 
-def _incomplete_continuation_call(
-    call: CapturedToolCall,
-    reason_code: str,
-    *,
-    stdout: str = "",
-    stderr: str = "",
-    status_code: int | None = None,
-    stop_code: str | None = None,
-    tool_result_json: dict[str, object] | None = None,
-    model_facing_message: str | None = None,
-) -> CapturedToolCall:
-    return CapturedToolCall(
-        tool_name=call.tool_name,
-        args=call.args,
-        call_id=call.call_id,
-        outcome="incomplete",
-        rejection_code=reason_code,
-        stdout=stdout,
-        stderr=stderr,
-        status_code=status_code,
-        stop_code=stop_code,
-        generation_id=call.generation_id,
-        fresh=call.fresh,
-        declared_gaps=call.declared_gaps,
-        tool_result_json=tool_result_json if tool_result_json is not None else call.tool_result_json,
-        model_facing_message=model_facing_message if model_facing_message is not None else call.model_facing_message,
-    )
+def _await_command_completion(session: AgentToolSession, call: CapturedToolCall) -> CapturedToolCall:
+    """The call with the end and the whole recorded output of a command that ran on.
 
-
-def _await_command_completion(
-    session: AgentToolSession,
-    call: CapturedToolCall,
-    *,
-    max_polls: int = 60,
-    poll_interval_s: float = 0.25,
-) -> CapturedToolCall:
-    """Follow a state=running command to completion via command_output continuation.
-
-    Starts from cursor "0" without duplicating initial inline stdout, and fails
-    explicitly as outcome="incomplete" on missing handle, truncated stream,
-    awaiting_approval, malformed payload, missing terminal exit_code, or poll
-    exhaustion.
+    A command whose end or output cannot be read comes back with the outcome "incomplete".
     """
     handle = _running_handle(call)
     if handle is None:
         return call
     if not handle:
-        return _incomplete_continuation_call(call, "CONTINUATION_MISSING_HANDLE")
-    stdout_parts: list[str] = []
-    stderr_parts: list[str] = []
-    cursor: str = "0"
-    final_status: int | None = None
-    final_stop = call.stop_code
-    last_tr = call.tool_result_json
-    last_msg = call.model_facing_message
-    for _ in range(max_polls):
-        out_call = session.invoke_tool("command_output", {"handle": handle, "cursor": cursor})
-        if out_call.outcome != "completed":
-            return _incomplete_continuation_call(
-                call,
-                out_call.rejection_code or "CONTINUATION_CALL_FAILED",
-                stdout="".join(stdout_parts),
-                stderr="".join(stderr_parts),
-                status_code=out_call.status_code,
-                stop_code=out_call.stop_code,
-                tool_result_json=out_call.tool_result_json if isinstance(out_call.tool_result_json, dict) else {},
-                model_facing_message=out_call.model_facing_message,
-            )
-        tr = out_call.tool_result_json if isinstance(out_call.tool_result_json, dict) else {}
-        payload = _extract_json_object(str(tr.get("content") or "")) or _extract_json_object(out_call.stdout)
-        if not isinstance(payload, dict) or not isinstance(payload.get("running"), bool):
-            return _incomplete_continuation_call(
-                call,
-                "CONTINUATION_MALFORMED",
-                stdout="".join(stdout_parts),
-                stderr="".join(stderr_parts),
-                tool_result_json=tr,
-                model_facing_message=out_call.model_facing_message,
-            )
-        if payload.get("truncated") is True:
-            return _incomplete_continuation_call(
-                call,
-                "CONTINUATION_TRUNCATED",
-                stdout="".join(stdout_parts),
-                stderr="".join(stderr_parts),
-                tool_result_json=tr,
-                model_facing_message=out_call.model_facing_message,
-            )
-        if payload.get("awaiting_approval") is True:
-            return _incomplete_continuation_call(
-                call,
-                "CONTINUATION_AWAITING_APPROVAL",
-                stdout="".join(stdout_parts),
-                stderr="".join(stderr_parts),
-                tool_result_json=tr,
-                model_facing_message=out_call.model_facing_message,
-            )
-        chunks = payload.get("chunks")
-        if chunks is not None and not isinstance(chunks, list):
-            return _incomplete_continuation_call(
-                call,
-                "CONTINUATION_MALFORMED",
-                stdout="".join(stdout_parts),
-                stderr="".join(stderr_parts),
-                tool_result_json=tr,
-                model_facing_message=out_call.model_facing_message,
-            )
-        if isinstance(chunks, list):
-            for ch in chunks:
-                if not isinstance(ch, dict):
-                    return _incomplete_continuation_call(
-                        call,
-                        "CONTINUATION_MALFORMED",
-                        stdout="".join(stdout_parts),
-                        stderr="".join(stderr_parts),
-                        tool_result_json=tr,
-                        model_facing_message=out_call.model_facing_message,
-                    )
-                stream = str(ch.get("stream") or "stdout").lower()
-                text = str(ch.get("text") or ch.get("data") or "")
-                if not text:
-                    continue
-                if stream == "stderr":
-                    stderr_parts.append(text)
-                else:
-                    stdout_parts.append(text)
-        next_cursor = payload.get("next_cursor")
-        if isinstance(next_cursor, (str, int)) and str(next_cursor):
-            cursor = str(next_cursor)
-        raw_exit = payload.get("exit_code")
-        if isinstance(raw_exit, int) and not isinstance(raw_exit, bool):
-            final_status = raw_exit
-        if payload.get("program_stop_code"):
-            final_stop = str(payload["program_stop_code"])
-        last_tr = tr
-        last_msg = out_call.model_facing_message
-        if payload["running"] is False:
-            if final_status is None:
-                return _incomplete_continuation_call(
-                    call,
-                    "CONTINUATION_MISSING_EXIT_CODE",
-                    stdout="".join(stdout_parts),
-                    stderr="".join(stderr_parts),
-                    stop_code=final_stop,
-                    tool_result_json=last_tr,
-                    model_facing_message=last_msg,
-                )
-            return CapturedToolCall(
-                tool_name=call.tool_name,
-                args=call.args,
-                call_id=call.call_id,
-                outcome="completed",
-                rejection_code=call.rejection_code,
-                stdout="".join(stdout_parts),
-                stderr="".join(stderr_parts),
-                status_code=final_status,
-                stop_code=final_stop,
-                generation_id=call.generation_id,
-                fresh=call.fresh,
-                declared_gaps=call.declared_gaps,
-                tool_result_json=last_tr,
-                model_facing_message=last_msg,
-            )
-        if poll_interval_s > 0:
-            time.sleep(poll_interval_s)
-    return _incomplete_continuation_call(
-        call,
-        "CONTINUATION_EXHAUSTED",
-        stdout="".join(stdout_parts),
-        stderr="".join(stderr_parts),
-        status_code=final_status,
-        stop_code=final_stop,
-        tool_result_json=last_tr,
-        model_facing_message=last_msg,
-    )
+        return replace(call, outcome="incomplete", rejection_code="running_command_without_handle", stdout="", stderr="")
+
+    def run(args: dict[str, object]) -> tuple[str, dict[str, object]]:
+        answer = session.invoke_tool("command", args)
+        return answer.call_id, {**answer.tool_result_json, "outcome": answer.outcome}
+
+    job = await_job(run, handle, seconds=60)
+    status = job["final_output"]["exit_code"]
+    gap = next(iter(job["gaps"]), None) or (None if isinstance(status, int) else "missing_program_status_code")
+    return replace(call, outcome="incomplete" if gap else "completed", rejection_code=gap or call.rejection_code,
+                   stdout=job["final_output"]["stdout"], stderr="", status_code=status)
 
 
 def _fetch_complete_stdout(session: AgentToolSession, call: CapturedToolCall, *, page_lines: int = 350) -> str | None:

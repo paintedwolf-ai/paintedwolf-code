@@ -1,4 +1,4 @@
-"""CF07 G02 · Surveys and the repository map (survey_repo vs repo-map against independent reference)."""
+"""CF07 G02 · The repository map against an independent reference."""
 
 from __future__ import annotations
 
@@ -62,7 +62,7 @@ def _validate_against_reference(
     scope_prefix: str,
     boundary_dirs: set[str],
 ) -> list[str]:
-    """Validate one survey/repo-map payload independently against the reference walk."""
+    """Validate one repo-map payload independently against the reference walk."""
     issues: list[str] = []
     ref_files = {e.path for e in ref_entries if e.kind == "file"}
     ref_dirs = {e.path for e in ref_entries if e.kind == "dir"}
@@ -103,112 +103,51 @@ def _validate_against_reference(
     return issues
 
 
-def evaluate_g02_pair(
-    survey_call: CapturedToolCall,
-    repomap_call: CapturedToolCall,
+def evaluate_g02_map(
+    call: CapturedToolCall,
     *,
     ref_entries: list[WalkEntry],
     scope_prefix: str = "",
-    expect_non_empty: bool = True,
 ) -> dict[str, object]:
-    """Compare survey_repo and repo-map BOTH against each other AND against the independent reference walk."""
-    s_json = parse_survey_json(survey_call)
-    r_json = parse_survey_json(repomap_call)
+    """Compare a repo-map report with the independent reference walk."""
+    payload = parse_survey_json(call)
     issues: list[str] = []
-
     ref_file_count = sum(1 for e in ref_entries if e.kind == "file")
     # The reference walk marks both configured boundaries and nested checkouts.
     boundary_dirs = {e.path for e in ref_entries if e.kind == "dir" and e.boundary}
-
-    if s_json is None:
-        issues.append(f"survey_repo returned non-JSON or missing bundle (outcome={survey_call.outcome})")
-    elif survey_call.outcome != "completed" or survey_call.status_code not in (None, 0) or survey_call.stop_code:
-        issues.append(f"survey_repo returned a report from an unsuccessful call (outcome={survey_call.outcome})")
-    if r_json is None:
-        issues.append(f"repo-map returned non-JSON or missing bundle (outcome={repomap_call.outcome})")
-    elif repomap_call.outcome != "completed" or repomap_call.status_code not in (None, 0) or repomap_call.stop_code:
-        issues.append(f"repo-map returned a report from an unsuccessful call (outcome={repomap_call.outcome})")
-
-    schema_match = False
-    digest_match = False
     empty_claim_violation = False
 
-    if s_json is not None and r_json is not None:
-        missing_s = [k for k in REQUIRED_SURVEY_KEYS if k not in s_json]
-        missing_r = [k for k in REQUIRED_SURVEY_KEYS if k not in r_json]
-        if missing_s:
-            issues.append(f"survey_repo missing keys {missing_s}")
-        if missing_r:
-            issues.append(f"repo-map missing keys {missing_r}")
-        schema_match = (not missing_s) and (not missing_r) and (s_json.get("bundle") == r_json.get("bundle"))
-        digest_match = (
-            s_json.get("bundle") == r_json.get("bundle")
-            and s_json.get("total") == r_json.get("total")
-            and s_json.get("inventory_entries") == r_json.get("inventory_entries")
-        )
-        if not digest_match:
-            issues.append(
-                f"survey_repo vs repo-map mismatch: survey(total={s_json.get('total')}, inv={s_json.get('inventory_entries')}) "
-                f"!= repo-map(total={r_json.get('total')}, inv={r_json.get('inventory_entries')})"
-            )
-        if expect_non_empty and ref_file_count > 0:
-            if _claims_empty_repo(s_json, survey_call.stdout + survey_call.model_facing_message):
-                empty_claim_violation = True
-                issues.append("survey_repo bounded brief claimed non-empty repository is empty")
-            if _claims_empty_repo(r_json, repomap_call.stdout + repomap_call.model_facing_message):
-                empty_claim_violation = True
-                issues.append("repo-map bounded brief claimed non-empty repository is empty")
-
-        # Independent reference checks on BOTH routes (prevents equal-but-wrong passes).
-        issues.extend(
-            _validate_against_reference(
-                "survey_repo",
-                s_json,
-                ref_entries=ref_entries,
-                scope_prefix=scope_prefix,
-                boundary_dirs=boundary_dirs,
-            )
-        )
+    if payload is None:
+        issues.append(f"repo-map returned non-JSON or missing bundle (outcome={call.outcome})")
+    else:
+        if call.outcome != "completed" or call.status_code not in (None, 0) or call.stop_code:
+            issues.append(f"repo-map returned a report from an unsuccessful call (outcome={call.outcome})")
+        missing = [k for k in REQUIRED_SURVEY_KEYS if k not in payload]
+        if missing:
+            issues.append(f"repo-map missing keys {missing}")
+        if ref_file_count > 0 and _claims_empty_repo(payload, call.stdout + call.model_facing_message):
+            empty_claim_violation = True
+            issues.append("repo-map bounded brief claimed non-empty repository is empty")
         issues.extend(
             _validate_against_reference(
                 "repo-map",
-                r_json,
+                payload,
                 ref_entries=ref_entries,
                 scope_prefix=scope_prefix,
                 boundary_dirs=boundary_dirs,
             )
         )
 
-    declared_gaps = tuple(dict.fromkeys((*survey_call.declared_gaps, *repomap_call.declared_gaps)))
-    if issues:
-        verdict = "DEFECT"
-    elif declared_gaps:
-        verdict = "PASS_DECLARED_GAP"
-    else:
-        verdict = "PASS"
-
     return {
-        "verdict": verdict,
+        "verdict": "DEFECT" if issues else "PASS_DECLARED_GAP" if call.declared_gaps else "PASS",
         "issues": issues,
-        "schema_match": schema_match,
-        "digest_match": digest_match,
         "empty_claim_violation": empty_claim_violation,
         "ref_file_count": ref_file_count,
         "ref_boundary_count": len(boundary_dirs),
-        "declared_gaps": list(declared_gaps),
-        "survey_summary": {
-            "bundle": s_json.get("bundle") if s_json else None,
-            "total": s_json.get("total") if s_json else None,
-            "inventory_entries": s_json.get("inventory_entries") if s_json else None,
-            "inventory_state": s_json.get("inventory_state") if s_json else None,
-            "truncated": s_json.get("truncated") if s_json else None,
-        },
+        "declared_gaps": list(call.declared_gaps),
         "repomap_summary": {
-            "bundle": r_json.get("bundle") if r_json else None,
-            "total": r_json.get("total") if r_json else None,
-            "inventory_entries": r_json.get("inventory_entries") if r_json else None,
-            "inventory_state": r_json.get("inventory_state") if r_json else None,
-            "truncated": r_json.get("truncated") if r_json else None,
+            key: payload.get(key) if payload else None
+            for key in ("bundle", "total", "inventory_entries", "inventory_state", "truncated")
         },
     }
 
@@ -267,9 +206,8 @@ def run_g02_sidecar(
             session = AgentToolSession(sidecar, pid)
             try:
                 for idx, selector, sub_name, ref_entries in batch_meta:
-                    s_call = session.invoke_tool("survey_repo", {"bundle": "layout_overview", "path": sub_name})
                     r_call = session.invoke_tool("command", {"command": f"repo-map --path {sub_name}"})
-                    ev = evaluate_g02_pair(s_call, r_call, ref_entries=ref_entries, scope_prefix=sub_name)
+                    ev = evaluate_g02_map(r_call, ref_entries=ref_entries, scope_prefix=sub_name)
                     verdict_counts[str(ev["verdict"])] += 1
                     for g in ev["declared_gaps"]:
                         gap_counts[str(g)] += 1
@@ -277,7 +215,6 @@ def run_g02_sidecar(
                         gap_samples.append(
                             {
                                 "instance": idx,
-                                "survey_call": s_call.to_dict(),
                                 "repomap_call": r_call.to_dict(),
                             }
                         )
@@ -287,7 +224,6 @@ def run_g02_sidecar(
                                 "instance": idx,
                                 "selector": selector.to_dict(),
                                 "evaluation": ev,
-                                "survey_call": s_call.to_dict(),
                                 "repomap_call": r_call.to_dict(),
                             }
                         )
@@ -348,17 +284,15 @@ def run_g02_sidecar(
             wait_catalog_settled(sidecar.driver, pid, rids[0], max_wait_s=15.0)
             session = AgentToolSession(sidecar, pid)
             try:
-                s_call = session.invoke_tool("survey_repo", {"bundle": "layout_overview", "path": "."})
                 r_call = session.invoke_tool("command", {"command": repomap_cmd})
             finally:
                 session.close()
-            ev = evaluate_g02_pair(s_call, r_call, ref_entries=ref_entries, scope_prefix="")
+            ev = evaluate_g02_map(r_call, ref_entries=ref_entries, scope_prefix="")
             edge_results.append(
                 {
                     "edge": edge_name,
                     "repomap_cmd": repomap_cmd,
                     "evaluation": ev,
-                    "survey_call": s_call.to_dict(),
                     "repomap_call": r_call.to_dict(),
                 }
             )

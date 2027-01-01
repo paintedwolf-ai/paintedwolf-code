@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import itertools
+import json
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -246,80 +248,28 @@ class TestCF07G01Routes(unittest.TestCase):
         bad_bytes_call = self._make_call(truncated_stdout, tool_result_json=bad_bytes_tr, command="rg --no-heading -n -H alpha .")
         self.assertIsNone(_fetch_complete_stdout(fake_session, bad_bytes_call, page_lines=2))
 
-    def test_cf07_g01_summarize_state_running_follows_command_output_continuation(self) -> None:
-        # Initial inline stdout must NOT be duplicated when reading command_output from cursor "0".
-        running_call = self._make_call(
-            '{"coverage":{},',
-            tool_result_json={"content": '[command#1]\n{"state":"running","handle":"bg-sum-1"}'},
-            command='summarize --path . --focus "inspect moving tree"',
-        )
-        responses = [
-            self._make_call(
-                '{"handle":"bg-sum-1","cursor":"0","next_cursor":"16","running":true,"chunks":[{"stream":"stdout","text":"{\\"coverage\\":{},"}]}',
-                tool_result_json={"content": '{"handle":"bg-sum-1","cursor":"0","next_cursor":"16","running":true,"chunks":[{"stream":"stdout","text":"{\\"coverage\\":{},"}]}'},
-                command="command_output",
-            ),
-            self._make_call(
-                '{"handle":"bg-sum-1","cursor":"16","next_cursor":"30","running":false,"exit_code":0,"chunks":[{"stream":"stdout","text":"\\"gather\\":{}}"}]}',
-                tool_result_json={"content": '{"handle":"bg-sum-1","cursor":"16","next_cursor":"30","running":false,"exit_code":0,"chunks":[{"stream":"stdout","text":"\\"gather\\":{}}"}]}'},
-                command="command_output",
-            ),
-        ]
-        seen: list[tuple[str, dict[str, object]]] = []
+    def test_cf07_g01_follows_a_summary_that_runs_on(self) -> None:
+        def verdict(call: CapturedToolCall) -> object:
+            return evaluate_g01_observation("summarize", call, cold_no_complete_gen=False, tree_mutated_during_call=False)["verdict"]
 
-        def fake_invoke(tool: str, args: dict[str, object]) -> CapturedToolCall:
-            seen.append((tool, dict(args)))
-            return responses[len(seen) - 1]
+        def follow(running: str, output: str) -> CapturedToolCall:
+            replies = itertools.cycle(({"content": "{}"}, {"content": json.dumps({"stdout": output})}))
+            session = SimpleNamespace(invoke_tool=lambda _tool, _args: self._make_call("", tool_result_json=next(replies)))
+            return _await_command_completion(session, self._make_call('{"coverage":{},', tool_result_json={"content": running}))
 
-        settled = _await_command_completion(SimpleNamespace(invoke_tool=fake_invoke), running_call, poll_interval_s=0.0)
-        self.assertEqual(seen, [("command_output", {"handle": "bg-sum-1", "cursor": "0"}), ("command_output", {"handle": "bg-sum-1", "cursor": "16"})])
-        self.assertEqual(settled.stdout, '{"coverage":{},"gather":{}}')
-        self.assertEqual(settled.status_code, 0)
-        ev = evaluate_g01_observation("summarize", settled, cold_no_complete_gen=False, tree_mutated_during_call=False)
-        self.assertEqual(ev["verdict"], "PASS", ev)
-
-        # Incomplete continuation negative controls: all must surface outcome="incomplete" and DEFECT.
-        missing_handle = self._make_call("", tool_result_json={"content": '[command#1]\n{"state":"running"}'})
-        res_mh = _await_command_completion(SimpleNamespace(invoke_tool=fake_invoke), missing_handle, poll_interval_s=0.0)
-        self.assertEqual((res_mh.outcome, res_mh.rejection_code), ("incomplete", "CONTINUATION_MISSING_HANDLE"))
-        self.assertEqual(evaluate_g01_observation("summarize", res_mh, cold_no_complete_gen=False, tree_mutated_during_call=False)["verdict"], "DEFECT")
-
-        incomplete_payloads = [
-            ("CONTINUATION_TRUNCATED", '{"handle":"bg-sum-1","running":false,"exit_code":0,"truncated":true,"chunks":[]}'),
-            ("CONTINUATION_AWAITING_APPROVAL", '{"handle":"bg-sum-1","running":true,"awaiting_approval":true,"chunks":[]}'),
-            ("CONTINUATION_MALFORMED", "not-json-at-all"),
-            ("CONTINUATION_MISSING_EXIT_CODE", '{"handle":"bg-sum-1","running":false,"chunks":[{"stream":"stdout","text":"{\\"coverage\\":{},\\"gather\\":{}}"}]}'),
-        ]
-        for want_code, body in incomplete_payloads:
-            reply = self._make_call(body, tool_result_json={"content": body}, command="command_output")
-            res = _await_command_completion(
-                SimpleNamespace(invoke_tool=lambda _t, _a, r=reply: r),
-                running_call,
-                max_polls=2,
-                poll_interval_s=0.0,
-            )
-            self.assertEqual((res.outcome, res.rejection_code), ("incomplete", want_code), body)
-            self.assertEqual(
-                evaluate_g01_observation("summarize", res, cold_no_complete_gen=False, tree_mutated_during_call=False)["verdict"],
-                "DEFECT",
-            )
-
-        still_running = self._make_call(
-            '{"handle":"bg-sum-1","cursor":"0","next_cursor":"0","running":true,"chunks":[]}',
-            tool_result_json={"content": '{"handle":"bg-sum-1","cursor":"0","next_cursor":"0","running":true,"chunks":[]}'},
-            command="command_output",
-        )
-        res_exh = _await_command_completion(
-            SimpleNamespace(invoke_tool=lambda _t, _a: still_running),
-            running_call,
-            max_polls=2,
-            poll_interval_s=0.0,
-        )
-        self.assertEqual((res_exh.outcome, res_exh.rejection_code), ("incomplete", "CONTINUATION_EXHAUSTED"))
-        self.assertEqual(
-            evaluate_g01_observation("summarize", res_exh, cold_no_complete_gen=False, tree_mutated_during_call=False)["verdict"],
-            "DEFECT",
-        )
+        running = '[command#1]\n{"state":"running","handle":"bg-sum-1"}'
+        ended = '[{"ended_at":"now","exit_code":0}]\n'
+        settled = follow(running, ended + json.dumps([{"text": '{"coverage":{},'}, {"text": '"gather":{}}'}]))
+        self.assertEqual((settled.stdout, settled.status_code), ('{"coverage":{},"gather":{}}', 0))
+        self.assertEqual(verdict(settled), "PASS")
+        for gap, call in (
+            ("running_command_without_handle", follow('{"state":"running"}', ended)),
+            ("command_output_missing", follow(running, "")),
+            ("command_wait_timeout", follow(running, '[{"ended_at":null,"exit_code":null}]')),
+            ("missing_program_status_code", follow(running, '[{"ended_at":"now","exit_code":null}]')),
+        ):
+            with self.subTest(gap=gap):
+                self.assertEqual((call.outcome, call.rejection_code, verdict(call)), ("incomplete", gap, "DEFECT"))
 
     def test_cf07_g01_cold_rg_files_live_fallback_positive_and_negative_controls(self) -> None:
         ref = {"pkg_00/file_000.txt", "pkg_00/file_001.txt", "pkg_01/file_000.txt"}

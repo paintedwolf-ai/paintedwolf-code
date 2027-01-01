@@ -16,7 +16,7 @@ from unittest.mock import patch
 
 from catalog_feed_search.families import cf07_g01, cf07_g02, cf07_g03, cf07_g04, cf07_harness, cf07_runner
 from catalog_feed_search.families.cf07_g01 import evaluate_g01_observation
-from catalog_feed_search.families.cf07_g02 import evaluate_g02_pair, parse_survey_json
+from catalog_feed_search.families.cf07_g02 import evaluate_g02_map, parse_survey_json
 from catalog_feed_search.families.cf07_g03 import evaluate_g03_refusal, inspect_model_facing_completeness
 from catalog_feed_search.families.cf07_g04 import (
     evaluate_g04_agreement,
@@ -510,26 +510,25 @@ class TestCF07G02Controls(unittest.TestCase):
     def test_g02_rejects_a_report_from_a_failed_route(self) -> None:
         payload = json.dumps({"bundle": "layout_overview", "path": ".", "digest": "overview", "total": 1,
                               "probes_run": 1, "inventory_entries": 1, "entries_examined": 1})
-        completed = _make_call(stdout=payload)
-        for survey, repo_map, route in (
-            (_make_call(outcome="rejected", stdout=payload), completed, "survey_repo"),
-            (completed, _make_call(stdout=payload, status_code=2), "repo-map"),
-            (completed, _make_call(stdout=payload, stop_code="COMMAND_STOPPED"), "repo-map"),
+        for repo_map in (
+            _make_call(outcome="rejected", stdout=payload),
+            _make_call(stdout=payload, status_code=2),
+            _make_call(stdout=payload, stop_code="COMMAND_STOPPED"),
         ):
-            with self.subTest(route=route, repo_map=repo_map):
-                result = evaluate_g02_pair(survey, repo_map, ref_entries=[_walk_entry("entry.txt")])
+            with self.subTest(repo_map=repo_map):
+                result = evaluate_g02_map(repo_map, ref_entries=[_walk_entry("entry.txt")])
                 self.assertEqual(result["verdict"], "DEFECT")
                 self.assertEqual(len(result["issues"]), 1)
-                self.assertIn(f"{route} returned a report from an unsuccessful call", result["issues"][0])
+                self.assertIn("returned a report from an unsuccessful call", result["issues"][0])
 
     def test_g02_rejects_empty_scope_when_the_workspace_inventory_is_populated(self) -> None:
         payload = json.dumps({"bundle": "layout_overview", "path": "tree", "digest": "0 candidates",
                               "total": 0, "probes_run": 1, "inventory_entries": 100})
         report = _make_call(stdout=payload)
-        result = evaluate_g02_pair(report, report, ref_entries=[_walk_entry("entry.txt")], scope_prefix="tree")
+        result = evaluate_g02_map(report, ref_entries=[_walk_entry("entry.txt")], scope_prefix="tree")
         self.assertEqual(result["verdict"], "DEFECT")
         self.assertTrue(result["empty_claim_violation"])
-        self.assertEqual(len(result["issues"]), 2)
+        self.assertEqual(len(result["issues"]), 1)
 
     def test_g02_runner_retains_matching_gap_and_rejected_batches(self) -> None:
         calls = []
@@ -549,8 +548,8 @@ class TestCF07G02Controls(unittest.TestCase):
         def open_session(_sidecar, project):
             def invoke(tool, args):
                 calls.append((project, tool, args))
-                command = args.get("command")
-                path = args.get("path") or (command.split()[-1] if "--path" in command else ".")
+                command = args["command"]
+                path = command.split()[-1] if "--path" in command else "."
                 report = {"bundle": "layout_overview", "path": path, "digest": "overview", "total": 1,
                           "probes_run": 1, "inventory_entries": 100, "entries_examined": 100}
                 if command == "repo-map --path tree_020":
@@ -578,7 +577,7 @@ class TestCF07G02Controls(unittest.TestCase):
         self.assertEqual(report["edges"][2]["evaluation"]["verdict"], "PASS")
         self.assertEqual(report["edges"][-1]["repomap_cmd"], "repo-map --depth 1")
 
-    def test_g02_rejects_equal_but_wrong_inventories_and_boundary_or_exclusion_leaks(self) -> None:
+    def test_g02_rejects_wrong_inventories_and_boundary_or_exclusion_leaks(self) -> None:
         ref = [
             _walk_entry("src", "dir"),
             _walk_entry("src/app.go", "file"),
@@ -586,7 +585,7 @@ class TestCF07G02Controls(unittest.TestCase):
             _walk_entry("node_modules", "dir", boundary=True),
             _walk_entry("subrepo", "dir", boundary=True),
         ]
-        # Healthy matching pair -> PASS
+        # Healthy map -> PASS
         good_payload = json.dumps(
             {
                 "bundle": "layout_overview",
@@ -599,12 +598,11 @@ class TestCF07G02Controls(unittest.TestCase):
                 "snapshot": [{"handle": "h1", "kind": "dir", "path": "src"}],
             }
         )
-        s_call = _make_call(tool_name="survey_repo", stdout=good_payload)
         r_call = _make_call(tool_name="command", stdout=good_payload)
-        self.assertIsNotNone(parse_survey_json(s_call))
-        self.assertEqual(evaluate_g02_pair(s_call, r_call, ref_entries=ref)["verdict"], "PASS")
+        self.assertIsNotNone(parse_survey_json(r_call))
+        self.assertEqual(evaluate_g02_map(r_call, ref_entries=ref)["verdict"], "PASS")
 
-        # Equal-but-wrong: both claim non-existent path -> DEFECT
+        # A path that does not exist -> DEFECT
         wrong_payload = json.dumps(
             {
                 "bundle": "layout_overview",
@@ -618,7 +616,7 @@ class TestCF07G02Controls(unittest.TestCase):
             }
         )
         w_call = _make_call(stdout=wrong_payload)
-        self.assertEqual(evaluate_g02_pair(w_call, w_call, ref_entries=ref)["verdict"], "DEFECT")
+        self.assertEqual(evaluate_g02_map(w_call, ref_entries=ref)["verdict"], "DEFECT")
 
         # Boundary descent leak (node_modules/pkg/x.js) -> DEFECT
         bleak_payload = json.dumps(
@@ -634,7 +632,7 @@ class TestCF07G02Controls(unittest.TestCase):
             }
         )
         b_call = _make_call(stdout=bleak_payload)
-        self.assertEqual(evaluate_g02_pair(b_call, b_call, ref_entries=ref)["verdict"], "DEFECT")
+        self.assertEqual(evaluate_g02_map(b_call, ref_entries=ref)["verdict"], "DEFECT")
 
         # .paintedwolf path-component exclusion leak -> DEFECT
         pw_payload = json.dumps(
@@ -650,7 +648,7 @@ class TestCF07G02Controls(unittest.TestCase):
             }
         )
         p_call = _make_call(stdout=pw_payload)
-        self.assertEqual(evaluate_g02_pair(p_call, p_call, ref_entries=ref)["verdict"], "DEFECT")
+        self.assertEqual(evaluate_g02_map(p_call, ref_entries=ref)["verdict"], "DEFECT")
 
 
 class TestCF07G03AndG04Controls(unittest.TestCase):

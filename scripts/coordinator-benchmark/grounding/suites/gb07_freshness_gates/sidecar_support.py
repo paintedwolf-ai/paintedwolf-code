@@ -17,7 +17,6 @@ from record_outcomes import refused_row
 from grounding.sidecar_runtime import commit_workspace
 from grounding.sidecar_records import (
     query_stored_findings as _query_stored_findings,
-    query_tool_results as _query_tool_results,
 )
 
 
