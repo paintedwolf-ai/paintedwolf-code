@@ -245,7 +245,7 @@ func (e *engine) reject(ctx context.Context, sess *api.Session, tool string, arg
 	if err := e.deps.BlockPlane.RejectObservation(ctx, tool, refusalProfile(ctx, sess), args, tr); err != nil {
 		return err
 	}
-	return toolrejection.RenderReject(tr, nil)
+	return toolrejection.RenderReject(ctx, tr, nil)
 }
 
 func (e *engine) evaluatePreInvoke(ctx context.Context, sess *api.Session, toolName string, args map[string]any) error {
