@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/promptresult"
@@ -712,10 +713,10 @@ func TestPromotionLeaseExpiryReclaimPreventsDuplicateLanding(t *testing.T) {
 	promote := PromoteRootsForTask(task, f.merge.taskRootRefs(ctx, task))
 	tx, err := beginPromoteTransaction(promoteTestDir(t, f.merge, task), task.ID, []promoteMutation{{
 		path:           "app.go",
-		original:       []byte("package app\nconst Ver = 1\n"),
+		original:       checkpoint.HeldContent([]byte("package app\nconst Ver = 1\n")),
 		originalExists: true,
 		originalMode:   0o644,
-		target:         []byte("package app\nconst Ver = 999\n"),
+		target:         checkpoint.HeldContent([]byte("package app\nconst Ver = 999\n")),
 		targetExists:   true,
 	}})
 	testutil.FailErr(t, "beginPromoteTransaction", err)
@@ -1344,10 +1345,10 @@ func TestRestartBoundaryAroundPromotionCommit(t *testing.T) {
 		promote := PromoteRootsForTask(task, f.merge.taskRootRefs(ctx, task))
 		tx, err := beginPromoteTransaction(promoteTestDir(t, f.merge, task), task.ID, []promoteMutation{{
 			path:           "service.go",
-			original:       []byte("package svc\nconst State = \"before\"\n"),
+			original:       checkpoint.HeldContent([]byte("package svc\nconst State = \"before\"\n")),
 			originalExists: true,
 			originalMode:   0o644,
-			target:         []byte("package svc\nconst State = \"after\"\n"),
+			target:         checkpoint.HeldContent([]byte("package svc\nconst State = \"after\"\n")),
 			targetExists:   true,
 		}})
 		testutil.FailErr(t, "beginPromoteTransaction", err)
@@ -1405,10 +1406,10 @@ func TestRestartBoundaryAroundPromotionCommit(t *testing.T) {
 		promote := PromoteRootsForTask(task, f.merge.taskRootRefs(ctx, task))
 		tx, err := beginPromoteTransaction(hostDataDir, task.ID, []promoteMutation{{
 			path:           "service.go",
-			original:       []byte("package svc\nconst State = \"before\"\n"),
+			original:       checkpoint.HeldContent([]byte("package svc\nconst State = \"before\"\n")),
 			originalExists: true,
 			originalMode:   0o644,
-			target:         []byte("package svc\nconst State = \"after\"\n"),
+			target:         checkpoint.HeldContent([]byte("package svc\nconst State = \"after\"\n")),
 			targetExists:   true,
 		}})
 		testutil.FailErr(t, "beginPromoteTransaction", err)

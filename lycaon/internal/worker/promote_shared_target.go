@@ -134,8 +134,8 @@ func sharedTargetConflicts(promote PromoteRoots, task *api.WorkerTask, plans []p
 				Path: path, Reason: api.WorkerPromoteReasonSharedTarget, baseUnknown: true,
 				why: []conflictWhy{{Cause: side.Cause, Other: names[side.Other]}},
 			}
-			if max(len(plan.original), len(plan.target)) <= promoteConflictMaxFileBytes {
-				conflict.Primary, conflict.Branch = string(plan.original), string(plan.target)
+			if !plan.original.Large && !plan.target.Large && max(len(plan.original.Body), len(plan.target.Body)) <= promoteConflictMaxFileBytes {
+				conflict.Primary, conflict.Branch = string(plan.original.Body), string(plan.target.Body)
 			}
 			conflicts = append(conflicts, conflict)
 		}

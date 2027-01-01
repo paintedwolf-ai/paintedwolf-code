@@ -239,6 +239,8 @@ type LandedText struct {
 	Before  []byte
 	Existed bool
 	After   []byte
+	// BeforeLarge means that the earlier content is too large to be here.
+	BeforeLarge bool
 }
 
 // WorkerMergeResult is the promote_overlay / preview_overlay tool response.

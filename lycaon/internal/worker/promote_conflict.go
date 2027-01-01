@@ -42,13 +42,13 @@ func (c PromoteConflict) baseDelta() string {
 // PromoteMergeResult is the exact content one path gets without a conflict.
 type PromoteMergeResult struct {
 	Path    string
-	Content string
+	Content checkpoint.Content
 }
 
 type promotePrimarySnapshot struct {
 	attrs      map[string][]byte
 	id, parent string
-	content    []byte
+	content    checkpoint.Content
 	exists     bool
 	mode       os.FileMode
 	// unread means the file could not be read, so the other fields say nothing.

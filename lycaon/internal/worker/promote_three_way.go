@@ -1,7 +1,6 @@
 package worker
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -19,7 +18,7 @@ type promotePathVerdict struct {
 	conflict   PromoteConflict
 	isConflict bool
 	// landed is the exact content that the project gets.
-	landed []byte
+	landed checkpoint.Content
 	// noop keeps unchanged paths visible in the merge result.
 	noop bool
 	// isDelete distinguishes tombstones from absent create intents.
@@ -78,7 +77,7 @@ func assessPromotePath3Way(ctx context.Context, promote *PromoteResult, rel stri
 	}
 	var live *liveLanding
 	defer func() { out.primary = project; out.live = live }()
-	var branchBytes []byte
+	var branch checkpoint.Content
 	var branchPresent bool
 	if promote.Live() {
 		live, err = observeLiveLanding(ctx, promote.PromoteRoots, identity, project, baseline, rel, "")
@@ -90,14 +89,14 @@ func assessPromotePath3Way(ctx context.Context, promote *PromoteResult, rel stri
 			}
 			return promoteReadConflict(rel, "", err)
 		}
-		branchBytes, branchPresent = live.worker.content, live.worker.exists
+		branch, branchPresent = live.worker.content, live.worker.exists
 	} else {
-		branchBytes, branchPresent, err = promote.PublishedBytes(ctx, identity.RootID, identity.ScopeRel)
+		branch, branchPresent, err = promote.PublishedContent(ctx, identity.RootID, identity.ScopeRel)
 		if err != nil {
 			return unreadableMerge(rel, sideWorker)
 		}
 	}
-	out = assessFileContent(ctx, rel, baseline, project, live, branchBytes, branchPresent)
+	out = assessFileContent(ctx, rel, baseline, project, live, branch, branchPresent)
 	if live != nil && live.overlap {
 		overlap := conflictWhy{Cause: checkpoint.CauseAttributesOverlap}
 		if out.isConflict {
@@ -111,7 +110,7 @@ func assessPromotePath3Way(ctx context.Context, promote *PromoteResult, rel stri
 	return out
 }
 
-func snapshotMatchesBaseline(base workspacebaseline.File, basePresent bool, raw []byte, present bool, mode os.FileMode, hasMode bool) bool {
+func snapshotMatchesBaseline(base workspacebaseline.File, basePresent bool, content checkpoint.Content, present bool, mode os.FileMode, hasMode bool) bool {
 	if !basePresent {
 		return !present
 	}
@@ -121,10 +120,10 @@ func snapshotMatchesBaseline(base workspacebaseline.File, basePresent bool, raw 
 	if hasMode && mode.Perm() != os.FileMode(base.Mode).Perm() {
 		return false
 	}
-	return contentSHA256(raw) == base.SHA256
+	return content.SHA256 == base.SHA256
 }
 
-func assessFileContent(ctx context.Context, rel string, baseline *workspacebaseline.Reader, project promotePrimarySnapshot, live *liveLanding, branchBytes []byte, branchPresent bool) promotePathVerdict {
+func assessFileContent(ctx context.Context, rel string, baseline *workspacebaseline.Reader, project promotePrimarySnapshot, live *liveLanding, branch checkpoint.Content, branchPresent bool) promotePathVerdict {
 	rel = filepath.ToSlash(rel)
 	if rel == "" {
 		return promotePathVerdict{}
@@ -143,49 +142,49 @@ func assessFileContent(ctx context.Context, rel string, baseline *workspacebasel
 			return promotePathVerdict{isDelete: true}
 		}
 		return conflictOf(PromoteConflict{Path: rel, Reason: api.WorkerPromoteReasonBranchMissing}, checkpoint.CauseWorkerDeleted,
-			recordedVersion(ctx, baseline, rel, baseFile, basePresent), sideVersion{body: project.content, exists: true, read: true}, sideVersion{})
+			recordedVersion(ctx, baseline, rel, baseFile, basePresent), versionOf(project.content), sideVersion{})
 	case !project.exists:
 		if !basePresent {
-			return promotePathVerdict{landed: branchBytes}
+			return promotePathVerdict{landed: branch}
 		}
 		var branchMode os.FileMode
 		if live != nil {
 			branchMode = live.worker.mode
 		}
-		if snapshotMatchesBaseline(baseFile, basePresent, branchBytes, true, branchMode, live != nil && live.worker.exists) {
+		if snapshotMatchesBaseline(baseFile, basePresent, branch, true, branchMode, live != nil && live.worker.exists) {
 			return promotePathVerdict{noop: true}
 		}
 		return conflictOf(PromoteConflict{Path: rel, Reason: api.WorkerPromoteReasonThreeWayUnresolved}, checkpoint.CauseProjectDeleted,
-			recordedVersion(ctx, baseline, rel, baseFile, basePresent), sideVersion{}, sideVersion{body: branchBytes, exists: true, read: true})
+			recordedVersion(ctx, baseline, rel, baseFile, basePresent), sideVersion{}, versionOf(branch))
 	}
 
 	// Who changed the file decides. Only two different changes are merged, and
 	// only they need text.
 	modeChanges := live != nil && live.mode != project.mode
 	switch {
-	case bytes.Equal(project.content, branchBytes):
+	case project.content.SHA256 == branch.SHA256:
 		if !modeChanges {
 			return promotePathVerdict{noop: true}
 		}
-		return promotePathVerdict{landed: branchBytes}
+		return promotePathVerdict{landed: branch}
 	case snapshotMatchesBaseline(baseFile, basePresent, project.content, true, 0, false),
-		!basePresent && len(project.content) == 0:
-		return promotePathVerdict{landed: branchBytes}
-	case snapshotMatchesBaseline(baseFile, basePresent, branchBytes, true, 0, false):
+		!basePresent && project.content.Empty():
+		return promotePathVerdict{landed: branch}
+	case snapshotMatchesBaseline(baseFile, basePresent, branch, true, 0, false):
 		return promotePathVerdict{landed: project.content}
 	}
 	base := recordedVersion(ctx, baseline, rel, baseFile, basePresent)
 	cause := checkpoint.CauseBothChanged
 	var sections []checkpoint.ConflictSection
-	if base.read {
+	if base.read && !project.content.Large && !branch.Large {
 		var merged []byte
-		merged, sections, cause = checkpoint.MergeVersions(base.body, project.content, branchBytes)
+		merged, sections, cause = checkpoint.MergeVersions(base.body, project.content.Body, branch.Body)
 		if cause == "" {
-			return promotePathVerdict{landed: merged}
+			return promotePathVerdict{landed: checkpoint.HeldContent(merged)}
 		}
 	}
 	verdict := conflictOf(PromoteConflict{Path: rel, Reason: api.WorkerPromoteReasonThreeWayUnresolved}, cause,
-		base, sideVersion{body: project.content, exists: true, read: true}, sideVersion{body: branchBytes, exists: true, read: true})
+		base, versionOf(project.content), versionOf(branch))
 	if verdict.conflict.Reason == api.WorkerPromoteReasonThreeWayUnresolved && verdict.conflict.Primary != "" {
 		verdict.conflict.Hunks = conflictSectionsToHunks(sections)
 	}
@@ -270,7 +269,7 @@ func AssessPromotePaths3Way(ctx context.Context, svc *MergeService, chat ChatRes
 			seenClean[rel] = struct{}{}
 			out.CleanPaths = append(out.CleanPaths, rel)
 			out.MergeResults = append(out.MergeResults, PromoteMergeResult{
-				Path: rel, Content: string(verdict.landed),
+				Path: rel, Content: verdict.landed,
 			})
 		}
 	}

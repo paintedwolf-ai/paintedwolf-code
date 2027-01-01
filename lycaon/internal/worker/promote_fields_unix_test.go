@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -215,11 +216,11 @@ func BenchmarkLiveTextLanding(b *testing.B) {
 				copy(ours[64:], base[64:])
 				copy(theirs[:len(base)-64], base[:len(base)-64])
 			}
-			project := promotePrimarySnapshot{content: ours, exists: true}
-			live := &liveLanding{project: project, worker: promotePrimarySnapshot{content: theirs, exists: true}}
+			project := promotePrimarySnapshot{content: checkpoint.HeldContent(ours), exists: true}
+			live := &liveLanding{project: project, worker: promotePrimarySnapshot{content: checkpoint.HeldContent(theirs), exists: true}}
 			b.ReportAllocs()
 			for b.Loop() {
-				v := assessFileContent(b.Context(), "item", reader, project, live, theirs, true)
+				v := assessFileContent(b.Context(), "item", reader, project, live, live.worker.content, true)
 				if v.conflict.Reason == api.WorkerPromoteReasonUnreadable || v.conflict.Reason == api.WorkerPromoteReasonArtifact {
 					b.Fatal("did not compare text")
 				}

@@ -69,8 +69,12 @@ func (c PromoteConflict) whyText(ctx context.Context) ([]string, error) {
 type sideVersion struct {
 	body         []byte
 	exists, read bool
-	// dropped means that it was too large to keep.
+	// dropped means that it is too large to hold.
 	dropped bool
+}
+
+func versionOf(content checkpoint.Content) sideVersion {
+	return sideVersion{body: content.Body, exists: true, read: !content.Large, dropped: content.Large}
 }
 
 // show gives a conflict the text of its versions. When one has no text to show, it names that one

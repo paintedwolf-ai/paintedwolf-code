@@ -21,10 +21,10 @@ import (
 type promoteMutation struct {
 	path           string
 	rootID         string
-	original       []byte
+	original       checkpoint.Content
 	originalExists bool
 	originalMode   os.FileMode
-	target         []byte
+	target         checkpoint.Content
 	targetExists   bool
 	// notFile means that a side is a folder or a link, which only a checkpoint can land.
 	notFile bool
@@ -166,9 +166,9 @@ func preparePromoteResolution(ctx context.Context, promote PromoteRoots, task *a
 				if err != nil {
 					return promoteMutation{}, false, err
 				}
-				if base := recordedVersion(ctx, baseline, path, file, found && !file.Deleted); base.read {
-					if joined, _, cause := checkpoint.MergeVersions(base.body, project.content, plan.target); cause == "" {
-						plan.target = joined
+				if base := recordedVersion(ctx, baseline, path, file, found && !file.Deleted); base.read && !project.content.Large && !plan.target.Large {
+					if joined, _, cause := checkpoint.MergeVersions(base.body, project.content.Body, plan.target.Body); cause == "" {
+						plan.target = checkpoint.HeldContent(joined)
 					}
 				}
 			}
@@ -176,11 +176,13 @@ func preparePromoteResolution(ctx context.Context, promote PromoteRoots, task *a
 			plan.targetExists = false
 		}
 	case "", api.WorkerPromoteResolutionActionKeepBoth:
+		var body []byte
 		if len(res.Hunks) > 0 {
-			plan.target, err = resolveHunkBytes(ctx, project, path, res.Hunks, shownFiles, store, entry, baseline, plan.live)
+			body, err = resolveHunkBytes(ctx, project, path, res.Hunks, shownFiles, store, entry, baseline, plan.live)
 		} else {
-			plan.target, err = resolvedPrimaryBytes(original, originalExists, path, res)
+			body, err = resolvedPrimaryBytes(original, originalExists, path, res)
 		}
+		plan.target = checkpoint.HeldContent(body)
 	default:
 		err = fmt.Errorf("unknown promote resolution action %q for %q", action, path)
 	}
@@ -203,7 +205,7 @@ func checkpointChoices(paths []string, byPath map[string]api.WorkerPromoteResolu
 	for _, path := range paths {
 		choice := checkpoint.ConflictResolution{Choice: checkpoint.ResolutionKeepTarget}
 		if plan, writes := written[path]; writes {
-			choice = checkpoint.ConflictResolution{Choice: checkpoint.ResolutionManualBytes, ManualBytes: plan.target}
+			choice = checkpoint.ConflictResolution{Choice: checkpoint.ResolutionManualBytes, ManualBytes: plan.target.Body}
 			if api.WorkerPromoteResolutionAction(strings.TrimSpace(string(byPath[path].Action))) == api.WorkerPromoteResolutionActionKeepTheirs {
 				choice = checkpoint.ConflictResolution{Choice: checkpoint.ResolutionApplyWorker}
 			}
@@ -213,9 +215,13 @@ func checkpointChoices(paths []string, byPath map[string]api.WorkerPromoteResolu
 	return choices
 }
 
-func resolvedPrimaryBytes(original []byte, originalExists bool, path string, res api.WorkerPromoteResolution) ([]byte, error) {
+func resolvedPrimaryBytes(project checkpoint.Content, originalExists bool, path string, res api.WorkerPromoteResolution) ([]byte, error) {
 	if strings.TrimSpace(res.Content) == "" {
 		return nil, fmt.Errorf("keep_both for %q needs merged content or hunks; choose keep_theirs, keep_ours, or drop for an overlapping edit", path)
+	}
+	original, err := project.Read()
+	if err != nil {
+		return nil, err
 	}
 	encoding := textfile.UTF8
 	if originalExists {
@@ -239,13 +245,17 @@ func resolveHunkBytes(
 	baseline *workspacebaseline.Reader,
 	live *liveLanding,
 ) ([]byte, error) {
-	original, originalExists := project.content, project.exists
+	originalExists := project.exists
 	shown, hasShown := shownFiles[path]
 	if store != nil && hasShown && !shown.matches(project, live) {
 		return nil, errHunkConflictReopen
 	}
 	if !originalExists {
 		return nil, errHunkConflictReopen
+	}
+	original, err := project.content.Read()
+	if err != nil {
+		return nil, err
 	}
 	doc, _, err := textfile.Open(original, resolvedTextLimits(original))
 	if err != nil {
@@ -269,7 +279,11 @@ func resolveHunkBytes(
 		if baseline == nil {
 			return nil, fmt.Errorf("hunk resolution for %q requires a workspace baseline", path)
 		}
-		wDoc, _, err := textfile.Open(live.worker.content, resolvedTextLimits(live.worker.content))
+		wRaw, err := live.worker.content.Read()
+		if err != nil {
+			return nil, err
+		}
+		wDoc, _, err := textfile.Open(wRaw, resolvedTextLimits(wRaw))
 		if err != nil || (len(original) > 0 && wDoc.Encoding() != doc.Encoding()) {
 			return nil, errHunkConflictReopen
 		}
@@ -380,5 +394,5 @@ func applyOriginalPromoteMutation(promote PromoteRoots, task *api.WorkerTask, pl
 	if !plan.originalExists {
 		return promote.dropPrimary(task, plan.path, verify)
 	}
-	return promote.writePrimaryBytes(task, plan.path, plan.original, &plan.originalMode, verify)
+	return promote.writePrimaryBytes(task, plan.path, plan.original.Body, &plan.originalMode, verify)
 }

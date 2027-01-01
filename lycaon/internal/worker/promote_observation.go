@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -59,7 +58,7 @@ func observePromoteFile(root, abs string) (promotePrimarySnapshot, error) {
 	if err != nil {
 		return promotePrimarySnapshot{}, err
 	}
-	body, err := io.ReadAll(file)
+	content, size, err := checkpoint.ReadContent(file, info.Size(), checkpoint.ContentSource{Root: root, Rel: rel})
 	if err != nil {
 		return promotePrimarySnapshot{}, err
 	}
@@ -67,10 +66,10 @@ func observePromoteFile(root, abs string) (promotePrimarySnapshot, error) {
 	if err != nil {
 		return promotePrimarySnapshot{}, err
 	}
-	if int64(len(body)) != info.Size() || end.Size() != info.Size() || end.Mode() != info.Mode() || !end.ModTime().Equal(info.ModTime()) {
+	if size != info.Size() || end.Size() != info.Size() || end.Mode() != info.Mode() || !end.ModTime().Equal(info.ModTime()) {
 		return promotePrimarySnapshot{}, fseffect.ErrPredicateChanged
 	}
-	return promotePrimarySnapshot{exists: true, content: body, mode: info.Mode().Perm(), attrs: attrs, id: id, parent: parent}, nil
+	return promotePrimarySnapshot{exists: true, content: content, mode: info.Mode().Perm(), attrs: attrs, id: id, parent: parent}, nil
 }
 
 func (p PromoteRoots) observeProject(task *api.WorkerTask, id promoteIdentity) (promotePrimarySnapshot, error) {
@@ -81,8 +80,14 @@ func (p PromoteRoots) observeProject(task *api.WorkerTask, id promoteIdentity) (
 	return observePromoteFile(root, id.Primary)
 }
 
+// withoutBody keeps what matches compares.
+func (s promotePrimarySnapshot) withoutBody() promotePrimarySnapshot {
+	s.content = checkpoint.Content{SHA256: s.content.SHA256}
+	return s
+}
+
 func (s promotePrimarySnapshot) matches(other promotePrimarySnapshot) bool {
-	return s.exists == other.exists && s.id == other.id && s.parent == other.parent && s.mode == other.mode && bytes.Equal(s.content, other.content) && maps.EqualFunc(s.attrs, other.attrs, bytes.Equal)
+	return s.exists == other.exists && s.id == other.id && s.parent == other.parent && s.mode == other.mode && s.content.SHA256 == other.content.SHA256 && maps.EqualFunc(s.attrs, other.attrs, bytes.Equal)
 }
 
 type promoteEntrySnapshot struct {

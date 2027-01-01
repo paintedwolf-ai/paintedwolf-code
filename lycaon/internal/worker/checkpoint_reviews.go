@@ -106,12 +106,12 @@ func (a PromoteAssessment) shownFiles() map[string]reviewedFileObservations {
 		if !snap.exists && live == nil {
 			continue
 		}
-		obs := reviewedFileObservations{project: snap}
+		obs := reviewedFileObservations{project: snap.withoutBody()}
 		if live != nil && live.entryOnly {
 			obs.folder = live
 		} else if live != nil {
 			obs.hasWorker = true
-			obs.worker = live.worker
+			obs.worker = live.worker.withoutBody()
 		}
 		shown[path] = obs
 	}

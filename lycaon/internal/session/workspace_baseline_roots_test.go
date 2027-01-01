@@ -257,7 +257,7 @@ func TestCheckpointManifestChangedEntriesPreservesKindsAndFilter(t *testing.T) {
 	}
 }
 
-func TestWorkerResultPublishedBytesReadsEffectiveEndState(t *testing.T) {
+func TestWorkerResultPublishedContentReadsEffectiveEndState(t *testing.T) {
 	ctx := t.Context()
 	branch := t.TempDir()
 	storage := t.TempDir()
@@ -296,35 +296,35 @@ func TestWorkerResultPublishedBytesReadsEffectiveEndState(t *testing.T) {
 	}
 
 	// Path below a replaced parent that existed in baseline is an explicit deletion.
-	body, present, err := result.PublishedBytes(ctx, "root", "item/nested/leaf.txt")
+	body, present, err := result.PublishedContent(ctx, "root", "item/nested/leaf.txt")
 	testutil.FailErr(t, "published bytes for replaced descendant", err)
-	if present || body != nil {
-		t.Fatalf("replaced descendant: got (%q, %v), want (nil, false)", body, present)
+	if present || body.SHA256 != "" {
+		t.Fatalf("replaced descendant: got (%q, %v), want (nil, false)", body.Body, present)
 	}
 
 	// Path not in the result returns an error.
 	for _, missing := range []string{"untouched.txt", "unknown.txt", "item/never-existed.txt"} {
-		if _, _, err := result.PublishedBytes(ctx, "root", missing); err == nil {
-			t.Errorf("PublishedBytes(%q): expected error for absent path, got nil", missing)
+		if _, _, err := result.PublishedContent(ctx, "root", missing); err == nil {
+			t.Errorf("PublishedContent(%q): expected error for absent path, got nil", missing)
 		}
 	}
 
 	// Ordinary changed and added files return their published bytes.
 	for rel, want := range map[string]string{"keep.txt": "after", "added.txt": "added"} {
-		got, present, err := result.PublishedBytes(ctx, "root", rel)
+		content, present, err := result.PublishedContent(ctx, "root", rel)
 		testutil.FailErr(t, "published bytes for "+rel, err)
-		if !present || string(got) != want {
-			t.Fatalf("PublishedBytes(%q): got (%q, %v), want (%q, true)", rel, got, present, want)
+		if !present || string(content.Body) != want {
+			t.Fatalf("PublishedContent(%q): got (%q, %v), want (%q, true)", rel, content.Body, present, want)
 		}
 	}
 
 	// Non-regular replacement entry returns an error.
-	if _, _, err := result.PublishedBytes(ctx, "root", "item"); err == nil {
-		t.Fatalf("PublishedBytes(item): expected error for symlink entry, got nil")
+	if _, _, err := result.PublishedContent(ctx, "root", "item"); err == nil {
+		t.Fatalf("PublishedContent(item): expected error for symlink entry, got nil")
 	}
 }
 
-func TestWorkerResultPublishedBytesIgnoresRawRowsBelowReplacedParent(t *testing.T) {
+func TestWorkerResultPublishedContentIgnoresRawRowsBelowReplacedParent(t *testing.T) {
 	ctx := t.Context()
 	branch := t.TempDir()
 	storage := t.TempDir()
@@ -376,22 +376,22 @@ func TestWorkerResultPublishedBytesIgnoresRawRowsBelowReplacedParent(t *testing.
 	}
 
 	// Baseline child below replaced parent must be reported as deleted, never returning raw row bytes.
-	body, present, err := result.PublishedBytes(ctx, "root", "item/child.txt")
+	body, present, err := result.PublishedContent(ctx, "root", "item/child.txt")
 	testutil.FailErr(t, "published bytes for shadowed baseline child", err)
-	if present || body != nil {
-		t.Fatalf("shadowed baseline child: got (%q, %v), want (nil, false)", body, present)
+	if present || body.SHA256 != "" {
+		t.Fatalf("shadowed baseline child: got (%q, %v), want (nil, false)", body.Body, present)
 	}
 
 	// Non-baseline child below replaced parent is not part of the result and must return an error.
-	if _, _, err := result.PublishedBytes(ctx, "root", "item/extra.txt"); err == nil {
+	if _, _, err := result.PublishedContent(ctx, "root", "item/extra.txt"); err == nil {
 		t.Fatalf("extra child below replaced parent: expected error, got nil")
 	}
 
 	// Unrelated changed file still returns its published bytes.
-	got, present, err := result.PublishedBytes(ctx, "root", "changed.txt")
+	content, present, err := result.PublishedContent(ctx, "root", "changed.txt")
 	testutil.FailErr(t, "published bytes for changed.txt", err)
-	if !present || string(got) != "after" {
-		t.Fatalf("changed.txt: got (%q, %v), want (%q, true)", got, present, "after")
+	if !present || string(content.Body) != "after" {
+		t.Fatalf("changed.txt: got (%q, %v), want (%q, true)", content.Body, present, "after")
 	}
 }
 
@@ -430,8 +430,8 @@ func TestWorkerResultCapturedComputesEndStateOnce(t *testing.T) {
 	if _, err := result.Changes(canceled); err == nil {
 		t.Fatal("expected canceled Changes to fail")
 	}
-	if _, _, err := result.PublishedBytes(canceled, "root", "a.txt"); err == nil {
-		t.Fatal("expected canceled PublishedBytes to fail")
+	if _, _, err := result.PublishedContent(canceled, "root", "a.txt"); err == nil {
+		t.Fatal("expected canceled PublishedContent to fail")
 	}
 
 	changes, err := result.Changes(ctx)
@@ -452,11 +452,11 @@ func TestWorkerResultCapturedComputesEndStateOnce(t *testing.T) {
 		t.Fatalf("second changes count = %d, want 3", len(changesAgain.Entries))
 	}
 	for _, name := range []string{"a.txt", "b.txt", "c.txt"} {
-		got, present, err := result.PublishedBytes(ctx, "root", name)
+		content, present, err := result.PublishedContent(ctx, "root", name)
 		testutil.FailErr(t, "published bytes "+name, err)
 		want := "after-" + name
-		if !present || string(got) != want {
-			t.Fatalf("PublishedBytes(%q) = (%q, %v), want (%q, true)", name, got, present, want)
+		if !present || string(content.Body) != want {
+			t.Fatalf("PublishedContent(%q) = (%q, %v), want (%q, true)", name, content.Body, present, want)
 		}
 	}
 }

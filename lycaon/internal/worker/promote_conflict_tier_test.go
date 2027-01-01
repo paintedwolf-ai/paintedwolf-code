@@ -95,15 +95,15 @@ func TestConflictMenuNamesWhatItCannotShow(t *testing.T) {
 		for _, projectState := range []string{"read", "unread", "large", "opaque", "absent", "link"} {
 			for _, workerState := range []string{"read", "unread", "large", "opaque", "encoded", "absent"} {
 				conf := checkpoint.PromotionConflict{Kind: checkpoint.ConflictContentOverlap, Cause: checkpoint.CauseEditsOverlap, Base: baseCapture}
-				prim := promotePrimarySnapshot{content: []byte(project), exists: true}
+				prim := promotePrimarySnapshot{content: checkpoint.HeldContent([]byte(project)), exists: true}
 				conf.TargetObservation.Kind = layeredfs.EntryRegular
 				switch projectState {
 				case "unread":
 					prim = promotePrimarySnapshot{unread: true}
 				case "opaque":
-					prim.content = []byte("c\x00d")
+					prim.content = checkpoint.HeldContent([]byte("c\x00d"))
 				case "large":
-					prim.content = []byte(large)
+					prim.content = checkpoint.HeldContent([]byte(large))
 				case "absent":
 					prim, conf.TargetObservation.Kind = promotePrimarySnapshot{}, layeredfs.EntryAbsent
 				case "link":
@@ -195,12 +195,12 @@ func TestWhoChangedAFileDecidesWhetherItConflicts(t *testing.T) {
 					state := kind + ": base " + base + ", project " + project + ", worker " + worker
 					var held promotePrimarySnapshot
 					if project != "" {
-						held = promotePrimarySnapshot{exists: true, content: content(project), mode: 0o644}
+						held = promotePrimarySnapshot{exists: true, content: checkpoint.HeldContent(content(project)), mode: 0o644}
 					}
-					var left []byte
+					var left checkpoint.Content
 					live := &liveLanding{mode: 0o644, worker: promotePrimarySnapshot{mode: 0o644}}
 					if worker != "" {
-						left = content(worker)
+						left = checkpoint.HeldContent(content(worker))
 						live.worker = promotePrimarySnapshot{exists: true, content: left, mode: 0o644}
 					}
 					got := assessFileContent(t.Context(), "f", baseline, held, live, left, worker != "")
@@ -216,7 +216,7 @@ func TestWhoChangedAFileDecidesWhetherItConflicts(t *testing.T) {
 					case pinned && worker == base:
 						lands = project
 					default:
-						if !got.isConflict || got.landed != nil {
+						if !got.isConflict || got.landed.SHA256 != "" {
 							t.Errorf("%s: no conflict", state)
 						}
 						if text, err := got.conflict.whyText(t.Context()); err != nil || len(text) == 0 {
@@ -247,7 +247,7 @@ func TestWhoChangedAFileDecidesWhetherItConflicts(t *testing.T) {
 						if !got.noop {
 							t.Errorf("%s: the project does not stay as it is", state)
 						}
-					case !bytes.Equal(got.landed, content(lands)):
+					case !bytes.Equal(got.landed.Body, content(lands)):
 						t.Errorf("%s: other bytes land than %q", state, lands)
 					}
 				}

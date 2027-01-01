@@ -55,7 +55,7 @@ func prepareMergeMutations(assessment PromoteAssessment) ([]promoteMutation, err
 			return nil, fmt.Errorf("promote assessment has no primary snapshot for %q", path)
 		}
 		plan := promoteMutation{
-			path: path, live: assessment.live[path], original: append([]byte(nil), snapshot.content...),
+			path: path, live: assessment.live[path], original: snapshot.content,
 			originalExists: snapshot.exists, originalMode: snapshot.mode,
 		}
 		if _, drop := deleted[path]; drop {
@@ -70,7 +70,7 @@ func prepareMergeMutations(assessment PromoteAssessment) ([]promoteMutation, err
 			}
 			continue
 		}
-		plan.target = []byte(result.Content)
+		plan.target = result.Content
 		plan.targetExists = true
 		plans = append(plans, plan)
 	}
@@ -421,10 +421,17 @@ func assessBoundCheckpointTask(ctx context.Context, svc *MergeService, sessionID
 	for _, rel := range mergePaths {
 		out.primary[rel] = readPromotePrimary(promote, task, rel)
 	}
-	plannedBytes := make(map[layeredfs.QualifiedPath][]byte, len(cpPreview.PlannedChanges))
+	planned := make(map[layeredfs.QualifiedPath]checkpoint.Content, len(cpPreview.PlannedChanges))
 	for _, ch := range cpPreview.PlannedChanges {
 		if ch.Action == checkpoint.ActionWriteRegular || ch.Action == checkpoint.ActionReplaceDirWithRegular {
-			plannedBytes[ch.Path] = ch.MergedBytes
+			content := checkpoint.Content{Body: ch.MergedBytes, SHA256: ch.MergedSHA256}
+			if ch.MergedBytes == nil {
+				var err error
+				if content, err = store.Content(ch.MergedSHA256, promoteConflictMaxFileBytes); err != nil {
+					return PromoteAssessment{}, err
+				}
+			}
+			planned[ch.Path] = content
 		}
 	}
 	seen := make(map[string]bool, len(mergePaths))
@@ -444,11 +451,11 @@ func assessBoundCheckpointTask(ctx context.Context, svc *MergeService, sessionID
 		case checkpoint.ActionDelete:
 			out.DeletedPaths = append(out.DeletedPaths, rel)
 		case checkpoint.ActionWriteRegular, checkpoint.ActionReplaceDirWithRegular:
-			out.MergeResults = append(out.MergeResults, PromoteMergeResult{Path: rel, Content: string(ch.MergedBytes)})
+			out.MergeResults = append(out.MergeResults, PromoteMergeResult{Path: rel, Content: planned[ch.Path]})
 		case checkpoint.ActionHardLink:
 			if ch.HardLinkSource != nil {
-				if body, has := plannedBytes[*ch.HardLinkSource]; has {
-					out.MergeResults = append(out.MergeResults, PromoteMergeResult{Path: rel, Content: string(body)})
+				if content, has := planned[*ch.HardLinkSource]; has {
+					out.MergeResults = append(out.MergeResults, PromoteMergeResult{Path: rel, Content: content})
 				}
 			}
 		case checkpoint.ActionNoop, checkpoint.ActionMkdir, checkpoint.ActionReplaceWithDirectory, checkpoint.ActionSymlink:
@@ -506,12 +513,18 @@ func convertCheckpointConflict(store *checkpoint.Store, prim promotePrimarySnaps
 		if sha == "" {
 			return sideVersion{}
 		}
-		body, err := store.ReadBlob(sha)
-		return sideVersion{body: body, exists: true, read: err == nil}
+		content, err := store.Content(sha, promoteConflictMaxFileBytes)
+		if err != nil {
+			return sideVersion{exists: true}
+		}
+		return versionOf(content)
 	}
 	var base, project sideVersion
 	if conf.TargetObservation.Kind == layeredfs.EntryRegular {
-		project = sideVersion{body: prim.content, exists: true, read: !prim.unread}
+		project = sideVersion{exists: true}
+		if !prim.unread {
+			project = versionOf(prim.content)
+		}
 	}
 	switch {
 	case conf.Base.Kind == layeredfs.EntryRegular && conf.Base.SHA256 != "":
