@@ -31,6 +31,7 @@ type ActiveReservation struct {
 // CallManager manages the path holds of workers.
 type CallManager interface {
 	Reserve(ctx context.Context, sessionID string, paths []string, agent string) (*ReservationResult, error)
+	Release(ctx context.Context, sessionID string, paths []string, agent string) error
 	ReleaseAll(ctx context.Context, sessionID string, agent string) error
 	ListActiveReservations(ctx context.Context, sessionID string) ([]ActiveReservation, error)
 }
