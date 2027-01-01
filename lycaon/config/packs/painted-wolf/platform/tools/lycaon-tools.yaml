@@ -30,5 +30,3 @@ tools:
   # pack_board and read_review orientation and review readers
   - pack_board
   - read_review
-
-
