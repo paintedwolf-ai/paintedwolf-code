@@ -4,11 +4,12 @@ import (
 	"errors"
 	"testing"
 
+	"slices"
+
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
-	"slices"
 )
 
 // coordinatorOnlyWrites are the record operations with which a coordinator runs

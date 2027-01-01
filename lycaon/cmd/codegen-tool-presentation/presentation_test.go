@@ -1,11 +1,12 @@
 package main
 
 import (
-	"github.com/lycaon/lycaon/internal/configlayout"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/configlayout"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolschema"

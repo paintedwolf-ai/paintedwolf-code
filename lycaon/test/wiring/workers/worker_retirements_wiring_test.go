@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/test/wiring"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"

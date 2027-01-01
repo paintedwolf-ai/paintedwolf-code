@@ -3,13 +3,14 @@ package page
 import (
 	"context"
 	"fmt"
+	"strings"
+	"time"
+
 	"github.com/lycaon/lycaon/internal/browser"
 	"github.com/lycaon/lycaon/internal/browser/pagesession"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/tools"
-	"strings"
-	"time"
 )
 
 // A loader ID identifies the actual loaded document. Reload or navigation

@@ -20,13 +20,14 @@ import (
 	"sort"
 	"strings"
 
+	"gopkg.in/yaml.v3"
+	_ "modernc.org/sqlite"
+
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/nativemanifest"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolpresentation"
-	"gopkg.in/yaml.v3"
-	_ "modernc.org/sqlite"
 )
 
 func main() {

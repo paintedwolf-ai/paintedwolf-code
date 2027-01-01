@@ -4,10 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	sessionposture "github.com/lycaon/lycaon/internal/session/posture"
 	"log/slog"
 	"strings"
 	"time"
+
+	sessionposture "github.com/lycaon/lycaon/internal/session/posture"
 
 	"github.com/lycaon/lycaon/internal/conditions"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"

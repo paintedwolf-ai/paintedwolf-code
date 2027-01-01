@@ -15,14 +15,15 @@ import (
 	"strconv"
 	"strings"
 
+	"modernc.org/sqlite"
+	lib "modernc.org/sqlite/lib"
+	"modernc.org/sqlite/vtab"
+
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	graph "github.com/lycaon/lycaon/internal/sourcegraph/relation"
-	"modernc.org/sqlite"
-	lib "modernc.org/sqlite/lib"
-	"modernc.org/sqlite/vtab"
 )
 
 // Origin identifies the root and snapshot backing one bound schema alias.

@@ -7,9 +7,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/lycaon/lycaon/test/contract/invariants"
 	"github.com/paintedwolf-ai/snib"
 	"gopkg.in/yaml.v3"
+
+	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
 const stockPacks = "lycaon/config/packs/painted-wolf/"

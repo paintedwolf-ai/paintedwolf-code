@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/flosch/pongo2/v6"
+
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/extpacks"

@@ -7,8 +7,9 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"gopkg.in/yaml.v3"
+
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // WriteOwnerScope names the run-graph ownership rule for a writable relation.
