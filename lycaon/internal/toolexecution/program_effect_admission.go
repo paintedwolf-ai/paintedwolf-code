@@ -242,6 +242,7 @@ func (e *Metadata) ProgramTable(ctx context.Context, filter platform.ToolFilter)
 	return toolreach.NewProgramTable(reachable, modes).
 		WithRedirectPublication(redirectAllowed).
 		WithRecordsDatabase(filter.RecordsDatabase).
+		WithFolderDatabase(filter.FolderDatabase).
 		WithRecordRelations(records.relation).
 		WithDatabaseCommands(records.command), nil
 }

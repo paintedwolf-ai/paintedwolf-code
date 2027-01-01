@@ -146,5 +146,5 @@ Answer in Markdown with citations inline, then end with one `json` fence of the 
 
 {{ coverage_review }}
 
-Assess the obligations and gaps in the current reconciliation subject, citing evidence and affected obligation IDs. Normal scanner limitations are disclosed; they do not alone reduce completeness. Mark work open when a planned question remains materially unanswered. Submit the supplied revision; the host checks review applicability and prerequisites. Read `read_review(view: "summary")` for current context and exact review work IDs.
+Assess the obligations and gaps in the current reconciliation subject, citing evidence and affected obligation IDs. Normal scanner limitations are disclosed; they do not alone reduce completeness. Mark work open when a planned question remains materially unanswered. Submit the supplied revision; the host checks review applicability and prerequisites.{% if can_read.review_runs %} `sqlite3 -readonly {{ coordination_records }} "SELECT revision, work_ids, questions, review_prerequisite FROM review_runs; SELECT work_id, agent, job_status, revision FROM review_assignments"` shows the current revision, the review work ids and the reviews already started.{% endif %}
 {% endif %}

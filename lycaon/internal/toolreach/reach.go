@@ -68,6 +68,7 @@ type Request struct {
 	databaseCommands    DatabaseCommands
 	redirectPublication bool
 	recordsDatabase     string
+	folderDatabase      string
 	schemas             map[string]map[string]any
 	known               bool
 }
@@ -118,7 +119,7 @@ func (r Request) WithProgramTable(table *ProgramTable) Request {
 		r.recordRelations = nil
 		r.databaseCommands = nil
 		r.redirectPublication = false
-		r.recordsDatabase = ""
+		r.recordsDatabase, r.folderDatabase = "", ""
 		return r
 	}
 	r.programs = table.Program
@@ -126,7 +127,7 @@ func (r Request) WithProgramTable(table *ProgramTable) Request {
 	r.recordRelations = table.RecordRelations()
 	r.databaseCommands = table.databaseCommands
 	r.redirectPublication = table.RedirectPublication()
-	r.recordsDatabase = table.recordsDatabase
+	r.recordsDatabase, r.folderDatabase = table.recordsDatabase, table.folderDatabase
 	return r
 }
 
@@ -312,6 +313,10 @@ func (r Request) RecordsDatabase(relation recordrelations.Name) string {
 	}
 	return r.recordsDatabase
 }
+
+// FolderDatabase is the command word for the database of the turn's one folder.
+// It is empty without a folder, and with several, since none of them is meant.
+func (r Request) FolderDatabase() string { return r.folderDatabase }
 
 // ReadsHistory reports whether the reader can get back what its session said and
 // saw: from the session records or, without those, through recall.

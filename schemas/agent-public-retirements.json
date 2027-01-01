@@ -1121,6 +1121,21 @@
       ],
       "record_finding": [
         "command"
+      ],
+      "scan_pack": [
+        "command"
+      ],
+      "scan_list": [
+        "command"
+      ],
+      "scan_query": [
+        "command"
+      ],
+      "scan_summary": [
+        "command"
+      ],
+      "scan_compare": [
+        "command"
       ]
     },
     "workflow_terms": {

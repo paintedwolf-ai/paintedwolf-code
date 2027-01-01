@@ -78,6 +78,9 @@ retired_codes:
   REPO_MAP_NO_FILES: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.repo_map_no_files, version: 1}}
   REQUEST_BUDGET_ADDRESSED_SESSION: {ui_visibility: benign, successors: [COMPLETE_LEG_ADDRESSED_SESSION]}
   SANDBOX_REFUSAL_REPORT_SILENT: {ui_visibility: benign, successors: [SANDBOX_BOUNDARY_REFUSED]}
+  SCAN_INVENTORY_STALE: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
+  SCAN_LIST_EMPTY: {ui_visibility: normal, successors: [TOOL_NOT_OFFERED]}
+  SCAN_PROJECT_DIR_HOST: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
   SOURCE_ANALYSIS_UNAVAILABLE: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.source_analysis_unavailable, version: 1}}
   SOURCE_PARSE_FAILED: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
   SOURCE_PARSE_INCOMPLETE: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
@@ -138,4 +141,4 @@ retired_codes:
   WORKER_RESUME_CHILD_UNKNOWN: {ui_visibility: benign, successors: [WORKER_NAME_UNKNOWN]}
   WORKER_RESUME_MISMATCH: {ui_visibility: benign, successors: [INSTRUCT_WORKER_AGENT_CHANGES_OPEN]}
   WORKER_RESUME_OVERLAY_DISCARDED: {ui_visibility: benign, successors: [OVERLAY_PROMOTE_NOT_PENDING]}
-  WORKFLOW_REVIEW_VIEW_INVALID: {ui_visibility: benign, successors: [READ_REVIEW_INVALID]}
+  WORKFLOW_REVIEW_VIEW_INVALID: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}

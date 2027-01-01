@@ -921,7 +921,7 @@ relations:
     persistable: false
     completeness: delivery_only
     subject: reviews
-    fields:
+    reader: none
     watch:
       kind: state
       revision_scope: project
@@ -942,7 +942,7 @@ relations:
     persistable: false
     completeness: retained_body
     subject: reviews
-    fields:
+    reader: none
   scan_passes:
     database: root
     kind: root
@@ -1122,7 +1122,7 @@ relations:
     persistable: true
     completeness: retained_body
     presentation: { tool: scan_query }
-    fields:
+    reader: none
     watch:
       kind: state
       revision_scope: project
@@ -1160,7 +1160,7 @@ relations:
     presentation: { tool: scan_summary }
     requires:
       - { column: pass_id, from: { relation: scan_runs, column: pass_id, order: created_at } }
-    fields:
+    reader: none
   scan_comparison:
     database: root
     kind: root

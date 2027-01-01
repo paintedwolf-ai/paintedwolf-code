@@ -18,6 +18,7 @@ type ProgramTable struct {
 	databaseCommands    DatabaseCommands
 	redirectPublication bool
 	recordsDatabase     string
+	folderDatabase      string
 }
 
 // NewProgramTable builds a frozen program and effect-mode table from admitted maps.
@@ -58,6 +59,17 @@ func (t *ProgramTable) WithRecordsDatabase(operand string) *ProgramTable {
 	}
 	cp := *t
 	cp.recordsDatabase = operand
+	return &cp
+}
+
+// WithFolderDatabase returns a copy of t whose turn addresses the database of
+// its one folder by this quoted command word.
+func (t *ProgramTable) WithFolderDatabase(operand string) *ProgramTable {
+	if t == nil {
+		return nil
+	}
+	cp := *t
+	cp.folderDatabase = operand
 	return &cp
 }
 

@@ -208,9 +208,6 @@ func registerCoreTools(reg *ConditionRegistry) error {
 		{"tool_is_command", func(ec EvalContext) (bool, error) {
 			return ec.ToolName == toolcontract.ToolCommand, nil
 		}},
-		{"tool_is_scan_pack", func(ec EvalContext) (bool, error) {
-			return ec.ToolName == toolcontract.ToolScanPack, nil
-		}},
 	}
 	for _, e := range entries {
 		if err := reg.Register(e.name, e.fn); err != nil {

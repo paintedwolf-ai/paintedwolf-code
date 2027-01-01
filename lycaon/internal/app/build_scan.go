@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/coordinatorcontrol"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/recordaccess"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -65,6 +66,10 @@ func (b *serveBuilder) wireScan() error {
 		tctx, err := b.sessions.Manager.ToolContext.BuildSourceContext(ctx, sess, profile)
 		if err != nil {
 			return nil, err
+		}
+		reach, known := b.execution.Host.Boundary.ProfileRecordsReach(ctx, sess.ID, profile, recordaccess.Topology(tctx))
+		if !known || !reach.CanRead(recordrelations.ScanFindings) {
+			return nil, nil
 		}
 		scope, err := roots.toolScope(ctx, tctx)
 		if err != nil || len(scope.Folders) == 0 {
