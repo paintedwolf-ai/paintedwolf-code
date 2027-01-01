@@ -102,6 +102,7 @@ func TestNoLinkAtTheEndOpensAPrivateFileForAChange(t *testing.T) {
 					}
 					line := strings.Count(string(text), "\n") + 1
 					testutil.FailErr(t, "seed file", os.WriteFile(file, append(text, "# alpha\n"...), 0o644))
+					testutil.FailErr(t, "set the mode", os.Chmod(file, 0o644))
 					long := time.Now().Add(-time.Hour)
 					testutil.FailErr(t, "date the file", os.Chtimes(file, long, long))
 					testutil.FailErr(t, "seed source", os.WriteFile(filepath.Join(project, "plain.txt"), []byte("beta\n"), 0o644))
