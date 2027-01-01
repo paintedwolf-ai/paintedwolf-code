@@ -1,6 +1,7 @@
 package queryengine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
@@ -65,7 +66,7 @@ func (v *evaluations) initial(ctx context.Context, sub *Subscription) ([]Deliver
 		refusal, err := refusedEvaluation(err)
 		return nil, refusal, err
 	}
-	if refusal := neverDue(snap); refusal != nil {
+	if refusal := cmp.Or(snap.Unbound, neverDue(snap)); refusal != nil {
 		return nil, refusal, nil
 	}
 	valid, err := v.authority.evaluator.ValidateBasis(ctx, sub.Route, snap)

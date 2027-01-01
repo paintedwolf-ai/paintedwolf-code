@@ -41,7 +41,9 @@ func (s *source) processDetails(ctx context.Context, req recordrelations.Request
 	rows := make([]recordrelations.ProcessDetailsRow, len(seen.details))
 	var gaps []recordrelations.Incomplete
 	wanted := pinned(req, "id")
-	recordrelations.ReportFinality(ctx, recordrelations.ProcessDetails, err == nil && seen.ended(wanted))
+	if err == nil {
+		seen.report(ctx, recordrelations.ProcessDetails, "id", wanted, true)
+	}
 	for i, d := range seen.details {
 		rows[i] = recordrelations.ProcessDetailsRow{
 			Id: d.ID, Incarnation: d.Incarnation, Mode: d.Mode, Command: d.Command,
@@ -76,7 +78,7 @@ func (s *source) output(ctx context.Context, req recordrelations.Request) ([]rec
 		// Only the host start that wrote an epoch held it.
 		return nil, []recordrelations.Incomplete{{Reason: recordrelations.ReasonUnrecordedHistory, Subject: epoch, Count: 1}}, nil
 	}
-	recordrelations.ReportFinality(ctx, recordrelations.Output, seen.ended(pinned(req, "task_id")) &&
+	seen.report(ctx, recordrelations.Output, "task_id", pinned(req, "task_id"),
 		!slices.ContainsFunc(got.Tasks, func(task bgprocess.OutputTask) bool { return task.HeldSeq > 0 }))
 	if number, one := req.Equal["seq"].(int64); one && slices.ContainsFunc(got.Rows, func(row bgprocess.OutputRow) bool { return int64(row.Seq) == number }) { //nolint:gosec // A count of chunks fits.
 		return outputRows(got), nil, nil
@@ -113,18 +115,21 @@ func (s *source) outputBounds(ctx context.Context) (recordrelations.Bounds, erro
 	return bounds, nil
 }
 
-// ended reports whether a read names one command and that command has ended, or
-// is none of this session's. No later command gets its name.
-func (l look) ended(wanted []string) bool {
-	if len(wanted) == 0 {
-		return false
-	}
-	for _, task := range l.tasks {
-		if slices.Contains(wanted, task.ID) && task.State != processruns.TaskDone {
-			return false
+// report tells a waiting statement what is known of the command that it names in
+// column: that it ended, so that whole rows are final, or that this session has
+// no such command.
+func (l look) report(ctx context.Context, relation recordrelations.Name, column string, named []string, whole bool) {
+	final := whole && len(named) > 0
+	for _, id := range named {
+		i := slices.IndexFunc(l.tasks, func(task processruns.Task) bool { return task.ID == id })
+		if i < 0 {
+			recordrelations.ReportUnbound(ctx, relation, column)
+			return
 		}
+		final = final && l.tasks[i].State == processruns.TaskDone
 	}
-	return !slices.ContainsFunc(l.details, func(d processruns.Details) bool { return d.Unrecorded && slices.Contains(wanted, d.ID) })
+	unrecorded := slices.ContainsFunc(l.details, func(d processruns.Details) bool { return d.Unrecorded && slices.Contains(named, d.ID) })
+	recordrelations.ReportFinal(ctx, relation, final && !unrecorded)
 }
 
 func outputRows(got bgprocess.OutputRows) []recordrelations.OutputRow {

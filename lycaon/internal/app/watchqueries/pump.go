@@ -79,6 +79,13 @@ func (p *Queries) signalNoted() {
 	p.commits, p.noticed = nil, nil
 	p.mu.Unlock()
 	for _, part := range noticed {
+		if part.rearms {
+			p.engine.SignalAdvance(queryengine.AdvanceEvent{
+				Kind: queryengine.AdvanceObserved, Store: queryengine.StoreKey{Root: part.root, Store: part.store},
+				ProjectID: part.project, SessionID: part.session, Rearms: true,
+			})
+			continue
+		}
 		p.observe([]string{part.store}, []observedStore{part})
 	}
 	for _, commit := range commits {

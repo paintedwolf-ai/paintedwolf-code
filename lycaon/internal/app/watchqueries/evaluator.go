@@ -412,13 +412,13 @@ func (e *evaluator) Evaluate(ctx context.Context, route queryengine.RouteContext
 		defer scope.Close()
 		ctx = state
 	}
-	ctx, finality := recordrelations.WithFinality(ctx)
+	ctx, outlook := recordrelations.WithOutlook(ctx)
 	reader, err := source.read(ctx, sub.Request.Database, sub.Request.Attached)
 	if err != nil {
 		return queryengine.EvalSnapshot{}, watchReadError(ctx, err)
 	}
 	defer func() { _ = reader.Close() }()
-	snap, err := e.evaluate(ctx, reader, clock, finality, sub)
+	snap, err := e.evaluate(ctx, reader, clock, outlook, sub)
 	if err = reader.failure(ctx, err); err != nil {
 		return queryengine.EvalSnapshot{}, err
 	}
@@ -476,7 +476,7 @@ func readCompleteBranches(ctx context.Context, source *watchSource, req sqlshape
 	return nil
 }
 
-func (e *evaluator) evaluate(ctx context.Context, reader *watchReader, clock *questionrelations.Clock, finality *recordrelations.Finality, sub *queryengine.Subscription) (queryengine.EvalSnapshot, error) {
+func (e *evaluator) evaluate(ctx context.Context, reader *watchReader, clock *questionrelations.Clock, outlook *recordrelations.Outlook, sub *queryengine.Subscription) (queryengine.EvalSnapshot, error) {
 	req := sub.Request
 	if sub.Analysis.EvaluatedSQL != "" {
 		req.SQL = sub.Analysis.EvaluatedSQL
@@ -538,12 +538,12 @@ func (e *evaluator) evaluate(ctx context.Context, reader *watchReader, clock *qu
 		args = append(args, least, after, string(owedJSON), int64(queryengine.OccurrencePageSize))
 	}
 	// Only the statement itself says which rows it asks for.
-	finality.Restart()
+	outlook.Restart()
 	answer, err := reader.query(statement, args...)
 	if err != nil {
 		return snap, err
 	}
-	snap.Final = readsFinal(sub.Analysis, finality)
+	snap.Final, snap.Unbound = expectedRows(sub.Analysis, outlook)
 	snap.Columns = answer.columns
 	snap.HasMorePages = sub.Analysis.Mode == sqlshape.ModeOccurrence && len(answer.rows) == queryengine.OccurrencePageSize
 	snap.Rows = watchRows(answer.columns, answer.rows, occurrence, reader.Untrusted(), !reader.CopyState().HasNonPersistable())
@@ -559,18 +559,20 @@ func (e *evaluator) evaluate(ctx context.Context, reader *watchReader, clock *qu
 	return snap, nil
 }
 
-// readsFinal reports whether everything that a statement reads is final. Saved
-// tables never are, and neither is a time that goes on.
-func readsFinal(analysis *sqlshape.Analysis, finality *recordrelations.Finality) bool {
-	if analysis.HasClockInput || slices.ContainsFunc(analysis.RevisionInputs, func(input sqlshape.RevisionInput) bool { return input.Store == sqlshape.UserDataStore }) {
-		return false
-	}
+// expectedRows says what the readers know of a statement's later rows: that there
+// are none, or that it names something that is not there. Saved tables always can
+// change, and so does a time that goes on.
+func expectedRows(analysis *sqlshape.Analysis, outlook *recordrelations.Outlook) (final bool, unbound *sqlshape.Refusal) {
 	names := make([]recordrelations.Name, len(analysis.ReadRelations))
 	for i, read := range analysis.ReadRelations {
 		_, name := splitQualifiedRel(read)
 		names[i] = recordrelations.Name(strings.ToLower(name))
 	}
-	return finality.Every(names)
+	if relation, column, ok := outlook.Unbound(names); ok {
+		unbound = &sqlshape.Refusal{Reason: sqlshape.RefusalTargetUnbound, Relation: string(relation), Column: column}
+	}
+	saved := slices.ContainsFunc(analysis.RevisionInputs, func(input sqlshape.RevisionInput) bool { return input.Store == sqlshape.UserDataStore })
+	return !saved && !analysis.HasClockInput && outlook.Final(names), unbound
 }
 
 func watchArgs(params []sqlshape.ParamValue) []any {

@@ -79,6 +79,10 @@ func TestWaitsFollowACommand(t *testing.T) {
 		t.Fatalf("a wait for new output: %s", report)
 	}
 
+	if out := a.run(t, `wait "SELECT id FROM process_details WHERE id = '`+c.handle+`' AND quiet_ms >= 20"`); !strings.Contains(out, c.handle) {
+		t.Fatalf("a wait for silence: %s", out)
+	}
+
 	never := a.parkedWait(t, matches("absent"))
 	c.exit <- 7
 	if report := a.resolvedReport(t, never); !strings.Contains(report, "source_ended") || !strings.Contains(report, `over\n`) {
@@ -89,5 +93,16 @@ func TestWaitsFollowACommand(t *testing.T) {
 	}
 	if out := a.run(t, matches("absent")); !strings.Contains(out, "over") {
 		t.Fatalf("a wait that begins after the end: %s", out)
+	}
+	if out := a.run(t, `wait --new "SELECT text FROM output WHERE task_id = '`+c.handle+`'"`); strings.Contains(out, "request") {
+		t.Fatalf("a wait for new output at its end: %s", out)
+	}
+	for _, query := range []string{
+		`SELECT 1 FROM output WHERE task_id = 'no-such-command'`,
+		`SELECT 1 FROM process_details WHERE id = 'no-such-command' AND ended_at IS NOT NULL`,
+	} {
+		if status, _, raw := a.execute(t, `wait "`+query+`"`); status == 0 || !strings.Contains(raw, "no row with the ID") {
+			t.Fatalf("%s: %s", query, raw)
+		}
 	}
 }

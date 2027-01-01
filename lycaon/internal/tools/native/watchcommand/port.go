@@ -333,8 +333,11 @@ func (p *EnginePort) taken(ctx context.Context, handle string, route queryengine
 		return p.Arbiter.LeaveWithJob(ctx, fire.ID, job)
 	}}
 	res := WaitResult{Envelope: &fire.Envelope, Output: output, fire: shown, shown: p.Shown}
-	if fire.Envelope.Reason == queryengine.DeliveryTerminal && fire.Envelope.TerminalReason != queryengine.TerminalCompleted {
-		res.Status = 1
+	if end := fire.Envelope.TerminalReason; fire.Envelope.Reason == queryengine.DeliveryTerminal && end != queryengine.TerminalCompleted {
+		// Reading on to the end of something succeeds, as it does for a file.
+		if end != queryengine.TerminalSourceEnded || fire.Envelope.Mode != sqlshape.ModeOccurrence {
+			res.Status = 1
+		}
 	}
 	return res, true, nil
 }

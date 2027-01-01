@@ -206,7 +206,7 @@ func (r *roster) markAdvanced(ev AdvanceEvent) bool {
 		if sub.State == StateTerminal || sub.Paused {
 			continue
 		}
-		if !subscriptionMatchesAdvance(sub, ev) {
+		if !subscriptionMatchesAdvance(sub, ev) || ev.Rearms && sub.Analysis != nil && !sub.awaitsEmpty() {
 			continue
 		}
 		matched = true

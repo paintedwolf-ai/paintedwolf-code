@@ -220,6 +220,8 @@ type EvalSnapshot struct {
 	RowsHold bool
 	// Final says that the statement can never have other rows than these.
 	Final bool
+	// Unbound refuses a statement that names something that is not there.
+	Unbound *sqlshape.Refusal
 	// Gaps say why the snapshot is not complete.
 	Gaps                  []Gap
 	Position              PositionVector
@@ -454,4 +456,7 @@ type AdvanceEvent struct {
 	Store StoreKey
 	// SessionID limits an observed advance to one session; empty reaches all.
 	ProjectID, SessionID string
+	// Rearms limits the advance to repeating conditions that were told and have
+	// not ended since.
+	Rearms bool
 }

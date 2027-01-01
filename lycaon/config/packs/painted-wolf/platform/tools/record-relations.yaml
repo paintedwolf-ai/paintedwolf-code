@@ -282,7 +282,7 @@ relations:
       occurrence_key: seq
       epoch: epoch
       revision_inputs:
-        - { store: process_registry, contract: snapshot }
+        - { store: command_output, contract: snapshot }
   network:
     database: records
     kind: session

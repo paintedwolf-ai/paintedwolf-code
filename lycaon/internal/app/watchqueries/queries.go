@@ -106,6 +106,7 @@ const (
 	repositoryRefsStore = "repository_refs"
 	endpointStore       = "endpoint_prober"
 	commandStore        = "process_registry"
+	commandOutputStore  = "command_output"
 )
 
 // EndpointChanged notes that an endpoint the session waits for answered
@@ -114,12 +115,14 @@ func (q *Queries) EndpointChanged(projectID, sessionID string) {
 	q.Noticed([]observedStore{{store: endpointStore, project: projectID, session: sessionID}})
 }
 
-// CommandChanged notes that a command of the session wrote something, was moved
-// to the background, ended or is no longer held.
-func (q *Queries) CommandChanged(sessionID string) {
-	if q != nil {
-		q.Noticed([]observedStore{{store: commandStore, session: sessionID}})
-	}
+// CommandChanged notes that a command of the session changed. Mere output only
+// matters to what reads it, and to a repeating watch for silence that has fired
+// and waits for the next write.
+func (q *Queries) CommandChanged(sessionID string, beyondOutput bool) {
+	q.Noticed([]observedStore{
+		{store: commandOutputStore, session: sessionID},
+		{store: commandStore, session: sessionID, rearms: !beyondOutput},
+	})
 }
 
 // Screen redacts text that a watch is about to keep.

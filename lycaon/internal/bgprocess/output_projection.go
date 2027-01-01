@@ -132,12 +132,14 @@ func (r *Output) publishStream(ctx context.Context, proc *Process, stream string
 	r.jobs.mu.Lock()
 	silent := proc.silent
 	running := proc.running
+	first := !silent && !proc.wroteTold
+	proc.wroteTold = proc.wroteTold || first
 	r.jobs.mu.Unlock()
 	if !silent && running {
 		r.sweeper.onOutputChunk() //nolint:contextcheck // The sweeper loop outlives this call and holds its own context.
 	}
 	if !silent {
-		r.notifyWatchOutput(ctx, proc.SessionID, proc.Handle)
+		r.notifyChanged(ctx, proc.SessionID, proc.Handle, first)
 	}
 	if silent || r.publish == nil {
 		// Screen before eviction to retain masked ranges that cross writes.
