@@ -28,8 +28,7 @@ func (m *Recovery) ClearContinuationHandoff(ctx context.Context, sessionID strin
 }
 
 // RecoverOrphanedTurns idles sessions left busy by process death. Still busy at
-// boot means the engine went away under a live turn, so they settle as
-// interrupted.
+// boot means the engine went away under a live turn.
 func (m *Recovery) RecoverOrphanedTurns(ctx context.Context) error {
 	if m == nil || (m.sessionStore == nil) {
 		return nil
@@ -53,7 +52,7 @@ func (m *Recovery) RecoverOrphanedTurns(ctx context.Context) error {
 			return err
 		}
 		for _, sessionID := range sessionIDs {
-			if err := m.idleInterruptedSession(ctx, sessionID); err != nil {
+			if err := m.idleLeftBusy(ctx, sessionID); err != nil {
 				return err
 			}
 		}
@@ -90,6 +89,11 @@ func (m *Recovery) RecoverOrphanedTurnsForSession(ctx context.Context, sessionID
 	if err := m.withdrawUnsettledDrafts(ctx, recovering); err != nil {
 		return err
 	}
+	if m.finishAnswered != nil {
+		if err := m.finishAnswered(ctx, sessionID); err != nil {
+			return err
+		}
+	}
 	sess, err := m.sessionStore.Get(ctx, sessionID)
 	if err != nil {
 		return err
@@ -97,18 +101,26 @@ func (m *Recovery) RecoverOrphanedTurnsForSession(ctx context.Context, sessionID
 	if sess.Status != api.SessionStatusBusy {
 		return nil
 	}
-	return m.idleInterruptedSession(ctx, sessionID)
+	return m.idleLeftBusy(ctx, sessionID)
 }
 
 // The busy status survives terminal turn fencing, so retry still finds any live draft.
-func (m *Recovery) idleInterruptedSession(ctx context.Context, sessionID string) error {
+func (m *Recovery) idleLeftBusy(ctx context.Context, sessionID string) error {
 	if err := m.transcript.WithdrawUnsettledDrafts(ctx, sessionID); err != nil {
 		return err
 	}
 	if err := m.sessionStore.SetSessionStatus(ctx, sessionID, api.SessionStatusIdle); err != nil {
 		return err
 	}
-	m.status.PublishIdle(ctx, sessionID, api.SessionIdleDispositionInterrupted)
+	head, err := m.turnStore.LatestTurnHeadState(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	disposition := api.SessionIdleDispositionInterrupted
+	if head.Status == store.TurnStatusComplete {
+		disposition = api.SessionIdleDispositionCompleted
+	}
+	m.status.PublishIdle(ctx, sessionID, disposition)
 	return nil
 }
 

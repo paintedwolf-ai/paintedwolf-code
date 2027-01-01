@@ -394,15 +394,11 @@ func (f *replayFixture) promoteCompletionDraft(draftID, content string, disp *pr
 	if disp == nil || !disp.AllowsOrdinaryCompletion() {
 		return errors.New("report eligibility blocked")
 	}
-	promoter, ok := f.sessionStore.Transcript.(store.GuardedMessagePromoter)
-	if !ok {
-		f.t.Fatal("transcript store must implement GuardedMessagePromoter")
-	}
 	patch := draft
 	patch.Visibility = api.MessageVisibilityTranscript
 	patch.Kind = api.MessageKindCompletionReport
 	patch.DraftStatus = api.DraftStatusCommitted
-	_, err := promoter.PromoteMessageIfCurrent(ctx, f.sess.ID, draftID, patch, store.PromotionVersionGuard{
+	_, err := f.sessionStore.Transcript.StoreAnswer(ctx, f.sess.ID, draftID, patch, &store.PromotionVersionGuard{
 		WorkerGeneration: disp.WorkerGeneration,
 		ProgressVersion:  disp.ProgressVersion,
 		ProgressRootID:   f.sess.ID,

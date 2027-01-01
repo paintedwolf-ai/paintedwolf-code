@@ -255,7 +255,9 @@ func registerServerHooks(b *serveBuilder, extensionJournal *extensionstate.SQLJo
 	// Serve recovery begins after runtime gates are sealed.
 	if err := b.registerRecovery(bootrecovery.Entry{
 		Name: "prompt-submissions", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseServe,
-		Run: b.server.Server.Admin.Prompt.Execution.RecoverPromptSubmissions,
+		// A next turn would take the place of one that still lacks its closeout.
+		After: []string{"answered-turns"},
+		Run:   b.server.Server.Admin.Prompt.Execution.RecoverPromptSubmissions,
 	}); err != nil {
 		return err
 	}

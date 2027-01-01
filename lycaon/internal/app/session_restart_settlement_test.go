@@ -208,6 +208,7 @@ func TestServeRecoveryRunsHealthyChatAlongsideUnreadableAndSealedPrompts(t *test
 
 	healthyRaw, err := json.Marshal(promptinput.Input{
 		TurnKind:     turnkind.User,
+		SubmissionID: "sub-healthy",
 		Text:         "Explain main.go.",
 		Continuation: true,
 	})
