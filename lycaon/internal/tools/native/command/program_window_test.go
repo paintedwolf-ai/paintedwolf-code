@@ -700,13 +700,8 @@ func TestProgramWindowSpansAParkOverAJobItWaitsOn(t *testing.T) {
 	f := newWindowFixture(t, sourceledger.Timing{})
 	parking := newRecordingParking()
 	f.Runtime.Parking, f.Runtime.ParkThreshold = parking, time.Nanosecond
-	done := f.StartCall(t, `external -- /bin/sh -c 'echo a > gen.txt; until test -e release; do sleep 0.01; done; echo b > late.txt' &
+	raw, err := f.Call(t, t.Context(), `external -- /bin/sh -c 'echo a > gen.txt; until test -e release; do sleep 0.01; done; echo b > late.txt' &
 wait`)
-	testutil.WaitFor(t, "the program waits on its job", func() bool {
-		return slices.Contains(f.clock.TimersDue(), f.Runtime.ParkThreshold)
-	})
-	f.clock.Advance(f.Runtime.ParkThreshold)
-	raw, err := done.Result(t)
 	testutil.FailErr(t, "park program", err)
 	if !strings.Contains(raw, `"state":"parked"`) {
 		t.Fatalf("parked result %s", raw)
