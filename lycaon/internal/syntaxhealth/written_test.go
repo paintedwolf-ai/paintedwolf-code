@@ -146,8 +146,9 @@ func TestReasonsForAnUncheckedText(t *testing.T) {
 		string(gotreesitter.ParseStopMemoryBudget): "syntax_unchecked_limit", string(gotreesitter.ParseStopNodeLimit): "syntax_unchecked_limit",
 		tsparse.ReasonPanic: "syntax_unchecked_failed", tsparse.ReasonParserError: "syntax_unchecked_failed",
 	} {
-		if got := uncheckedFact(&tsparse.Failure{Reason: reason}); got != want {
-			t.Errorf("%q: %s, want %s", reason, got, want)
+		got := unchecked("a.go", &tsparse.Failure{Reason: reason}).facts()
+		if _, told := got[want]; !told || len(got) != 1 {
+			t.Errorf("%q: %v, want %s", reason, got, want)
 		}
 	}
 }

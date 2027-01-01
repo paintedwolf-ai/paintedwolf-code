@@ -127,6 +127,10 @@ func manifestBatchEntries(count int) []layoutEntry {
 	return entries
 }
 
+func writeLayoutChunk(ctx context.Context, tx *sql.Tx, insert *sql.Stmt, entries []layoutEntry) (layoutChunk, error) {
+	return insertLayoutChunk(ctx, tx, insert, buildLayoutChunk(entries), entries)
+}
+
 func TestManifestMigrationBatchBoundariesPreserveRowsAndBoundCalls(t *testing.T) {
 	for _, count := range []int{1, 63, 64, 65, 127, 128, 129, 4095, 4096} {
 		t.Run(fmt.Sprint(count), func(t *testing.T) {
