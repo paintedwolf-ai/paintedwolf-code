@@ -19,7 +19,7 @@ import (
 // refusingRounds fails a backup while it saves the unfinished worker rounds, the
 // step that needs a sandbox.
 type refusingRounds struct {
-	db.Handle
+	db.ReadHandle
 	backingUp atomic.Bool
 	hits      atomic.Int32
 	err       error
@@ -27,7 +27,7 @@ type refusingRounds struct {
 
 func (d *refusingRounds) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
 	if !d.backingUp.Load() {
-		return d.Handle.QueryContext(ctx, query, args...)
+		return d.ReadHandle.QueryContext(ctx, query, args...)
 	}
 	d.hits.Add(1)
 	return nil, d.err
@@ -38,7 +38,7 @@ func backupRefusalCase(t *testing.T, notices *usernotice.Catalog, cause error) c
 	dir := t.TempDir()
 	path := filepath.Join(dir, "store.db")
 	store := testdbfixture.OpenPath(t, path)
-	database := &refusingRounds{Handle: store, err: cause}
+	database := &refusingRounds{ReadHandle: store, err: cause}
 	srv := contractfixture.NewTestServer(t, contractfixture.WithSessionStore(sessionstore.NewSQL(store)), func(d *hostapi.Dependencies) {
 		d.Core.UserNotices = notices
 		d.Core.Database = database
