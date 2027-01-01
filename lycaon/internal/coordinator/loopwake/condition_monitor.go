@@ -18,7 +18,7 @@ const (
 )
 
 func startConditionMonitor(ctx context.Context, loop *WaitSubscriptions, store *awaitstore.Store, lease awaitstore.Lease) {
-	if loop == nil || store == nil || (!hasActiveCondition(lease.Conditions) && !hasConditionKind(lease.Conditions, WaitTriggerProcessDone)) {
+	if loop == nil || loop.Waits == nil || store == nil || (!hasActiveCondition(lease.Conditions) && !hasConditionKind(lease.Conditions, WaitTriggerProcessDone)) {
 		return
 	}
 	ctx, finish, err := loop.Waits.timerWork.Begin(ctx)

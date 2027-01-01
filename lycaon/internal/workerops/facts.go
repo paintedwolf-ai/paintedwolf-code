@@ -179,12 +179,14 @@ func (r Reader) read(ctx context.Context, actor workerrecords.Actor, w workerrec
 		if !jobs.unreadable[id] {
 			continue
 		}
-		names, _, err := r.Records.NamesByJob(ctx, id)
+		names, found, err := r.Records.NamesByJob(ctx, id)
 		if err != nil {
 			return Snapshot{}, err
 		}
 		snap.Facts.ResultUnreadable = true
-		snap.UnreadableResults = append(snap.UnreadableResults, names.Handle)
+		if found && names.Handle != "" {
+			snap.UnreadableResults = append(snap.UnreadableResults, names.Handle)
+		}
 	}
 	if latest := summary.LatestRound; latest != nil {
 		if jobs.unreadable[latest.JobID] {
