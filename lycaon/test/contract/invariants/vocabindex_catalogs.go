@@ -8,9 +8,10 @@ import (
 	"sort"
 	"strings"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/approvaloutcome"
-	"gopkg.in/yaml.v3"
 )
 
 func loadCatalogVocabs(c *Corpus) ([]*Vocabulary, error) {

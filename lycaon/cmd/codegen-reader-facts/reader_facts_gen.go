@@ -10,9 +10,10 @@ import (
 	"sort"
 	"strings"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/readerfactspec"
-	"gopkg.in/yaml.v3"
 )
 
 type readerFactCatalogFile struct {
