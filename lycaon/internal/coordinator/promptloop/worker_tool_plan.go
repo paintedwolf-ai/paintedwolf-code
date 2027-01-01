@@ -431,8 +431,9 @@ func trimPromptToolMetas(metas []tools.ToolMeta) []tools.ToolMeta {
 	return out
 }
 
-// joinedControls adds the controls that earlier requests of the chat were
-// offered for a resource, so its end withdraws no tool from the cached prefix.
+// joinedControls adds the controls and worker tools that earlier requests of
+// the chat were offered, so the end of a resource or a worker withdraws no tool
+// from the cached prefix.
 func (l *promptContext) joinedControls(sess *api.Session, live []string) []string {
 	if l == nil || l.Deps.JoinControls == nil || sess == nil {
 		return live
