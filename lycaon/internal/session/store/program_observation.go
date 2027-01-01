@@ -187,20 +187,30 @@ func (ev *sqlEvidence) writeProgramProvenance(ctx context.Context, q *db.Queries
 	return inserted, nil
 }
 
-// ExternalCustodyForPaths returns the external content any of paths holds in sessionID.
-func (ev *sqlEvidence) ExternalCustodyForPaths(ctx context.Context, sessionID, projectDir string, paths []string) (evidence.ExternalContent, error) {
+// ExternalCustodyForPaths returns the external content any of paths holds in the
+// ledgers of the target's session and of its chat.
+func (ev *sqlEvidence) ExternalCustodyForPaths(ctx context.Context, target evidence.ProgramProvenanceTarget, paths []string) (evidence.ExternalContent, error) {
 	if len(paths) == 0 {
 		return evidence.ExternalContent{}, nil
 	}
-	roots, err := sessionCitationRoots(ctx, ev.core.queries, sessionID, projectDir)
+	// The chat may work in another folder than the session whose paths these are.
+	roots, err := sessionCitationRoots(ctx, ev.core.queries, target.PathSession(), target.ProjectDir)
 	if err != nil {
 		return evidence.ExternalContent{}, err
 	}
-	metaLedger, err := loadMetadataLedger(ctx, ev.core.queries, sessionID, roots)
-	if err != nil {
-		return evidence.ExternalContent{}, err
+	sessions := []string{target.SessionID}
+	if target.ChatSessionID != "" && target.ChatSessionID != target.SessionID {
+		sessions = append(sessions, target.ChatSessionID)
 	}
-	return evidence.ExternalCustody(metaLedger, custodyQueryKeys(roots, paths)), nil
+	var content evidence.ExternalContent
+	for _, sessionID := range sessions {
+		ledger, err := loadMetadataLedger(ctx, ev.core.queries, sessionID, roots)
+		if err != nil {
+			return evidence.ExternalContent{}, err
+		}
+		content.Add(evidence.ExternalCustody(ledger, custodyQueryKeys(roots, paths)))
+	}
+	return content, nil
 }
 
 // custodyQueryKeys maps path tokens to the keys custody is indexed under, so

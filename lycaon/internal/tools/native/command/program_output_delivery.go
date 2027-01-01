@@ -69,7 +69,7 @@ func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *
 	if err := collectPublishedPythonStreams(ctx, run, staged); err != nil {
 		return ProgramOutcome{}, err
 	}
-	target := evidence.ProgramProvenanceTarget{SessionID: run.tc.Identity.SessionID, ChatSessionID: run.tc.ChatSessionID(), ProjectDir: run.projectDir()}
+	target := run.provenanceTarget()
 	for i := range staged {
 		if err := attachProgramStream(ctx, r.Recorder, run, outputs, &staged[i]); err != nil {
 			return ProgramOutcome{}, err

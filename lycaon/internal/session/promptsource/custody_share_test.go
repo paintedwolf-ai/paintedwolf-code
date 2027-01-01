@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/project"
+	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -72,10 +74,10 @@ func TestWorkerCustodyIsSharedWithTheChat(t *testing.T) {
 	}
 }
 
-// A worker in another folder of the project than its chat saves a page with a tool
-// and one with a command. The chat finds both where they are, and does not take its
-// own files of the same names for them.
-func TestAWorkersPagesStayInItsFolder(t *testing.T) {
+// A worker in another folder of the project than its chat saves pages with a tool
+// and with a command, and so does the chat. Each finds the other's pages where they
+// are, and does not take its own files of the same names for them.
+func TestSavedPagesStayInTheirFolder(t *testing.T) {
 	base := t.TempDir()
 	database := testdbfixture.OpenPath(t, filepath.Join(base, "folders.db"))
 	dirs := map[string]string{}
@@ -93,20 +95,43 @@ func TestAWorkersPagesStayInItsFolder(t *testing.T) {
 	_, err = database.ExecContext(t.Context(), `UPDATE sessions SET workspace_root_id = 'vendor' WHERE id = ?`, worker.ID)
 	testutil.FailErr(t, "move the worker to its folder", err)
 
-	m := &Tools{SessionStore: sessions.Sessions, EvidenceStore: sessions.Evidence}
+	scope := sessionscope.New(sessions.Sessions)
+	scope.SetProjects(project.NewSQLRegistry(database))
+	m := &Tools{SessionStore: sessions.Sessions, EvidenceStore: sessions.Evidence, Workspace: scope}
 	const url = "https://downloads.example/page"
-	testutil.FailErr(t, "save a page with a tool", m.shareCustodyWithChat(t.Context(), worker.ID, dirs["vendor"], "http_request",
-		map[string]any{"url": url, "response_path": "tool.txt"}, `{"status":200,"response_path":"tool.txt","written":true}`))
-	_, err = sessions.Evidence.CommitProgramHTTPProvenance(t.Context(),
-		evidence.ProgramProvenanceTarget{SessionID: worker.ID, ChatSessionID: chat.ID, ProjectDir: dirs["vendor"]},
-		evidence.ProgramHTTPProvenance{ProgramID: "program", ObservedURLs: []string{url}, CustodyPaths: []string{"command.txt"}})
-	testutil.FailErr(t, "save a page with a command", err)
+	outside := filepath.Join(dirs["app"], "absolute.txt")
+	for _, path := range []string{"tool.txt", outside} {
+		testutil.FailErr(t, "save a page with a tool", m.shareCustodyWithChat(t.Context(), worker.ID, dirs["vendor"], "http_request",
+			map[string]any{"url": url, "response_path": path}, `{"status":200,"written":true}`))
+	}
+	save := func(target evidence.ProgramProvenanceTarget, path string) {
+		t.Helper()
+		_, err := sessions.Evidence.CommitProgramHTTPProvenance(t.Context(), target,
+			evidence.ProgramHTTPProvenance{ProgramID: "program-" + path, ObservedURLs: []string{url}, CustodyPaths: []string{path}})
+		testutil.FailErr(t, "save a page with a command", err)
+	}
+	fromChat := evidence.ProgramProvenanceTarget{SessionID: chat.ID, ProjectDir: dirs["app"]}
+	fromWorker := evidence.ProgramProvenanceTarget{SessionID: worker.ID, ChatSessionID: chat.ID, ProjectDir: dirs["vendor"]}
+	save(fromWorker, "command.txt")
+	save(fromChat, "chat.txt")
 
-	for path, want := range map[string]bool{"@vendor/tool.txt": true, "@vendor/command.txt": true, "tool.txt": false, "command.txt": false} {
-		got, err := sessions.Evidence.ExternalCustodyForPaths(t.Context(), chat.ID, dirs["app"], []string{path})
-		testutil.FailErr(t, "look up "+path, err)
-		if got.Held != want {
-			t.Errorf("the chat finds %s external: %v, want %v", path, got.Held, want)
+	for name, lookup := range map[string]struct {
+		from evidence.ProgramProvenanceTarget
+		want map[string]bool
+	}{
+		"chat": {fromChat, map[string]bool{
+			"@vendor/tool.txt": true, "@vendor/command.txt": true, "tool.txt": false, "command.txt": false, "absolute.txt": true, "chat.txt": true,
+		}},
+		"worker": {fromWorker, map[string]bool{
+			"tool.txt": true, "command.txt": true, "@app/chat.txt": true, "chat.txt": false, outside: true, "absolute.txt": false,
+		}},
+	} {
+		for path, want := range lookup.want {
+			got, err := sessions.Evidence.ExternalCustodyForPaths(t.Context(), lookup.from, []string{path})
+			testutil.FailErr(t, "look up "+path, err)
+			if got.Held != want {
+				t.Errorf("the %s finds %s external: %v, want %v", name, path, got.Held, want)
+			}
 		}
 	}
 }
