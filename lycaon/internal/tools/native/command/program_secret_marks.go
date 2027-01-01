@@ -135,7 +135,7 @@ func measuringConversion(words commandprogram.Fields) string {
 // the program waits for the approval; without it the program is ended, so that
 // it never takes the part it has read for the whole.
 func launchWithInput(ctx context.Context, request commandprogram.OperationRequest, admitted tools.ToolContext, streams commandprogram.Streams, stages ExternalStages) (toolcontract.ProducerResult, error) {
-	if !request.Marks.Used() {
+	if request.Marks == nil {
 		return stages.Launch(ctx, request, streams)
 	}
 	running, stop := context.WithCancelCause(ctx)

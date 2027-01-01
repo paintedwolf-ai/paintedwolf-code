@@ -1,6 +1,7 @@
 package commandprogram
 
 import (
+	"errors"
 	"io"
 	"slices"
 	"strings"
@@ -60,6 +61,30 @@ func (m *SecretMarks) DeleteBreaks(text, breaks string, refusal error) string {
 			return remove(value), nil
 		})
 	})
+}
+
+// MapText writes what each makes of the pieces of r as they arrive. No piece
+// cuts a mark.
+func (m *SecretMarks) MapText(w io.Writer, r io.Reader, each func(text string) string) error {
+	var tail []byte
+	buf := make([]byte, 32<<10)
+	for {
+		n, err := r.Read(buf)
+		data, keep := slices.Concat(tail, buf[:n]), 0
+		if err == nil {
+			keep = partialMark(data)
+		}
+		tail = slices.Clone(data[len(data)-keep:])
+		if _, failed := io.WriteString(w, each(string(data[:len(data)-keep]))); failed != nil {
+			return failed
+		}
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
 }
 
 // Derived finds a text that this program made from secrets.

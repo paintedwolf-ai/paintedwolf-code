@@ -42,24 +42,34 @@ func runBase64(inv *invocation) error {
 		defer release()
 	}
 	input := in.reader()
-	if marks := inv.request.Marks; marks.Used() {
-		text, held, err := commandprogram.MarkedText(input, markedBase64Input)
-		if err != nil {
-			return err
-		}
-		if held && !inv.flag("-d") && len(text) < markedBase64Input {
-			line := marks.Encode(text, func(value string) (string, error) {
-				var out strings.Builder
-				err := encodeBase64(&out, strings.NewReader(value), width, nil)
-				return strings.TrimSuffix(out.String(), "\n"), err
-			})
-			if width > 0 {
-				line += "\n"
-			}
-			_, err = io.WriteString(inv.out, line)
-			return err
-		}
+	if marks := inv.request.Marks; marks != nil {
 		refusal := toolrejection.RejectInvalidArguments(policycode.SecretValueOpaque, map[string]any{"opaque_operation": "base64"})
+		var text string
+		if !inv.flag("-d") {
+			if memory := inv.owners.Revisions.Memory; memory != nil {
+				release, err := memory.Reserve(inv.ctx, markedBase64Input)
+				if err != nil {
+					return err
+				}
+				defer release()
+			}
+			var held bool
+			if text, held, err = commandprogram.MarkedText(input, markedBase64Input); err != nil {
+				return err
+			}
+			if held && len(text) < markedBase64Input {
+				line := marks.Encode(text, func(value string) (string, error) {
+					var out strings.Builder
+					err := encodeBase64(&out, strings.NewReader(value), width, nil)
+					return strings.TrimSuffix(out.String(), "\n"), err
+				})
+				if width > 0 {
+					line += "\n"
+				}
+				_, err = io.WriteString(inv.out, line)
+				return err
+			}
+		}
 		input = marks.GuardInput(commandprogram.Streams{Input: io.MultiReader(strings.NewReader(text), input)}, refusal).Input
 	}
 	var chunk [32 << 10]byte

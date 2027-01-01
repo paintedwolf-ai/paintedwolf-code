@@ -236,7 +236,7 @@ func (p *publicWriter) Close() error {
 // it, before any byte of the mark is read. A program without marks keeps its
 // streams as they are.
 func (m *SecretMarks) GuardInput(streams Streams, refusal error) Streams {
-	return m.guardInput(streams, &markGuard{refusal: refusal})
+	return m.guardInput(streams, &markGuard{marks: m, refusal: refusal})
 }
 
 // DeliverInput gives a started program its input with what deliver puts in the
@@ -246,7 +246,9 @@ func (m *SecretMarks) DeliverInput(streams Streams, deliver func(text string) (s
 }
 
 func (m *SecretMarks) guardInput(streams Streams, guard *markGuard) Streams {
-	if !m.Used() || streams.Input == nil || IsNullInput(streams.Input) {
+	// A secret can come into use after the reader is set up, so the guard looks
+	// at each piece it reads.
+	if m == nil || streams.Input == nil || IsNullInput(streams.Input) {
 		return streams
 	}
 	switch input := streams.Input.(type) {
@@ -283,6 +285,28 @@ func (g guardedInput) SettledSourceMappings(ctx context.Context) ([]toolcontract
 	return nil, nil
 }
 
+func (g guardedInput) PipeIdentity() any {
+	if pipe, ok := g.Reader.(interface{ PipeIdentity() any }); ok {
+		return pipe.PipeIdentity()
+	}
+	return nil
+}
+
+func (g guardedInput) Origins() (bool, []string) {
+	if from, ok := g.Reader.(interface{ Origins() (bool, []string) }); ok {
+		return from.Origins()
+	}
+	return false, nil
+}
+
+// NegotiateTypedConsumer hands over records of a producer that takes no secrets.
+func (g guardedInput) NegotiateTypedConsumer(ctx context.Context, spec TypedPipeConsumerSpec) (*TypedPipeReceiver, bool) {
+	if typed, ok := g.Reader.(TypedPipeConsumer); ok {
+		return typed.NegotiateTypedConsumer(ctx, spec)
+	}
+	return nil, false
+}
+
 type guardedFile struct {
 	guardedInput
 	io.Closer
@@ -311,7 +335,7 @@ func (f guardedFile) Close() error {
 // GuardFiles does for the process substitutions among fields what GuardInput
 // does for standard input.
 func (m *SecretMarks) GuardFiles(fields Fields, refusal error) {
-	m.guardFiles(fields, func() *markGuard { return &markGuard{refusal: refusal} })
+	m.guardFiles(fields, func() *markGuard { return &markGuard{marks: m, refusal: refusal} })
 }
 
 // DeliverFiles does for the process substitutions among fields what
@@ -321,11 +345,11 @@ func (m *SecretMarks) DeliverFiles(fields Fields, deliver func(text string) (str
 }
 
 func (m *SecretMarks) delivery(deliver func(text string) (string, error), stop func(error)) *markGuard {
-	return &markGuard{deliver: func(text string) (string, error) { return deliver(m.Public(text)) }, stop: stop}
+	return &markGuard{marks: m, deliver: func(text string) (string, error) { return deliver(m.Public(text)) }, stop: stop}
 }
 
 func (m *SecretMarks) guardFiles(fields Fields, guard func() *markGuard) {
-	if !m.Used() {
+	if m == nil {
 		return
 	}
 	for _, field := range fields {
@@ -340,6 +364,7 @@ func (m *SecretMarks) guardFiles(fields Fields, guard func() *markGuard) {
 // markGuard reads ahead over an unfinished mark, so its command never sees a
 // part of one.
 type markGuard struct {
+	marks   *SecretMarks
 	refusal error
 	// deliver, when set, gives the values instead of the refusal; stop ends a
 	// started command before it could take the end of its input for a whole.
@@ -377,6 +402,9 @@ func (g *markGuard) read(p []byte, next func([]byte) (int, error)) (int, error) 
 			return 0, g.err
 		}
 		n, err := next(p)
+		if len(g.tail) == 0 && !g.marks.Used() {
+			return n, err
+		}
 		if len(g.tail) == 0 && partialMark(p[:n]) == 0 && !secretMarkPattern.Match(p[:n]) {
 			return n, err
 		}

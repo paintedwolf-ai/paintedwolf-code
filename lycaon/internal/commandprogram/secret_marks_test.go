@@ -210,3 +210,24 @@ func TestDeletingBreaksKeepsASecretRecognizable(t *testing.T) {
 		})
 	}
 }
+
+// A reader can be set up before the program first uses a secret, as in
+// sort <(echo "$TOKEN"), so a guard judges what arrives.
+func TestAGuardHoldsForASecretThatComesLater(t *testing.T) {
+	marks := NewSecretMarks()
+	source, sink := io.Pipe()
+	file := NewProcessSubstitution("/dev/fd/3", "<(", func() (io.ReadCloser, bool) { return source, true }, nil)
+	marks.GuardFiles(Fields{NewFieldWithParts(file.Path(), Field{}.Span, []FieldPart{{Value: file.Path(), Substitution: file}})}, io.ErrNoProgress)
+	input := marks.GuardInput(Streams{Input: strings.NewReader("")}, io.ErrNoProgress).Input
+	if _, guarded := input.(guardedInput); !guarded {
+		t.Fatal("the input has no guard")
+	}
+	reader, _ := file.OpenReader()
+	go func() {
+		_, _ = io.WriteString(sink, marks.Mark(secretmatch.ReferenceToken("01234567-89ab-4cde-8f01-23456789abcd")))
+		_ = sink.Close()
+	}()
+	if read, err := io.ReadAll(reader); err != io.ErrNoProgress {
+		t.Fatalf("the command read %d bytes, %v", len(read), err)
+	}
+}
