@@ -325,7 +325,7 @@ func CompileToolPlan(profile TurnProfile, rootCount int) (toolsurface.Plan, erro
 		}
 		plan = applyAskCatalogCeiling(plan)
 		if !profile.WorkflowActive {
-			plan = plan.Without("ask_user", toolcontract.ToolUpdateProgress)
+			plan = plan.Without("ask_user")
 		}
 	}
 	return plan, err

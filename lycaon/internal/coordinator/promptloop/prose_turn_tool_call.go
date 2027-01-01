@@ -2,6 +2,7 @@ package promptloop
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
@@ -43,16 +44,12 @@ func proseTurnToolNames(calls []api.ToolCall) []string {
 	return names
 }
 
-func allBookkeepingToolCalls(calls []api.ToolCall) bool {
-	if len(calls) == 0 {
-		return false
-	}
-	for _, call := range calls {
-		if strings.TrimSpace(call.Name) != toolcontract.ToolUpdateProgress {
-			return false
-		}
-	}
-	return true
+// onlyCommandCalls reports an answer that is nothing but commands, such as one
+// that closes plan items.
+func onlyCommandCalls(calls []api.ToolCall) bool {
+	return len(calls) > 0 && !slices.ContainsFunc(calls, func(call api.ToolCall) bool {
+		return strings.TrimSpace(call.Name) != toolcontract.ToolCommand
+	})
 }
 
 func proseRetryRequest(req modelcall.CompletionRequest) modelcall.CompletionRequest {
@@ -76,7 +73,7 @@ func proseRetryRequest(req modelcall.CompletionRequest) modelcall.CompletionRequ
 func finishProseResponse(sess *api.Session, st *promptLoopTurnState, completion *modelcall.Completion, providerID, model string, retry bool) (bool, error) {
 	kept := retainOfferedToolCalls(nil, "", completion.ToolCalls, workerProseOfferedTools(sess))
 	if len(kept) == 0 && len(completion.ToolCalls) > 0 && strings.TrimSpace(completion.Content) == "" {
-		if !retry && allBookkeepingToolCalls(completion.ToolCalls) {
+		if !retry && onlyCommandCalls(completion.ToolCalls) {
 			return true, nil
 		}
 		return false, &ProseTurnToolCallError{ProviderID: providerID, Model: model, Tools: proseTurnToolNames(completion.ToolCalls), CloseoutReason: st.closeoutCauseTextOrEmpty()}

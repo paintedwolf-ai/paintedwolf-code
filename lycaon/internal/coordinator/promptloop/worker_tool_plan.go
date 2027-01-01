@@ -235,7 +235,7 @@ func (l *promptContext) coordinatorToolsForTurnWithLoaded(
 	if ask {
 		plan = clampAskMode(plan, all)
 		if frame.RunContext.RunID == "" {
-			plan = plan.Without("ask_user", toolcontract.ToolUpdateProgress)
+			plan = plan.Without("ask_user")
 		}
 		all = ProjectAskToolMetas(all)
 	}
@@ -265,7 +265,7 @@ func deferredToolSchemas(plan toolsurface.Plan, surfaceID string, all []tools.To
 		}
 		var proj tools.ToolMeta
 		if coordinator {
-			proj, _, _ = projectCoordinatorOffer(plan, surfaceID, meta, taskAllowlist, verdict)
+			proj, _, _ = projectCoordinatorOffer(surfaceID, meta, taskAllowlist, verdict)
 		} else {
 			proj = tools.ProjectProviderToolMeta(meta)
 		}

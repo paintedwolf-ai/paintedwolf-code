@@ -1115,6 +1115,12 @@
       ],
       "handoff_release_all": [
         "command"
+      ],
+      "update_progress": [
+        "command"
+      ],
+      "record_finding": [
+        "command"
       ]
     },
     "workflow_terms": {

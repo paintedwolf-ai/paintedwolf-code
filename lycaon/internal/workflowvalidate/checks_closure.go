@@ -393,8 +393,8 @@ func checkSurfaceProgress(opts CatalogValidateOptions) []api.ComposeValidationEr
 	}
 	var out []api.ComposeValidationError
 	for id, plan := range surfaces {
-		if progress.SurfaceMissingUpdateProgress(plan.AddressableNames()) {
-			out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("surface_missing_update_progress"),
+		if progress.GatedWithoutPlan(plan.AddressableNames()) {
+			out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("surface_gated_without_plan"),
 				"coordinator-surfaces.yaml",
 				map[string]any{"surface": id}))
 		}

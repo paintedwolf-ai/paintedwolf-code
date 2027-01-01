@@ -467,7 +467,7 @@ func recordDetachedEffects(ctx context.Context, effects tools.ProgramEffectSink,
 	raised := run.tc.Effects.Out.TakeFeedback()
 	committed := run.tc.Effects.Out.TakeCommitted()
 	late := tools.ProgramEffects{
-		FilesChanged: committed.FilesChanged(), FileEdits: committed.FileEdits, OmittedEdits: committed.OmittedEdits,
+		FilesChanged: committed.FilesChanged(), RecordsChanged: committed.RecordsWritten(), FileEdits: committed.FileEdits, OmittedEdits: committed.OmittedEdits,
 		SourceContext: committed.SourceContext, Observation: observed,
 	}
 	if effects != nil && !late.Empty() {

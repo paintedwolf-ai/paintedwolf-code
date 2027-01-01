@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/recordcommits"
@@ -147,19 +148,41 @@ func (s *Service) Apply(ctx context.Context, tx *sql.Tx, c recordcommits.Commit,
 	if err != nil {
 		return nil, err
 	}
-	outcomes, err := s.Plans.WriteTx(ctx, tx, c.SessionID, writes)
+	written, err := s.Plans.WriteTx(ctx, tx, c.SessionID, writes)
 	if err != nil {
 		return nil, refusal(err)
 	}
 	out := make([]recordcommits.RowResult, len(requests))
+	outcomes, last := written.Outcomes, -1
 	for i, r := range requests {
 		out[i] = recordcommits.RowResult{RowID: rowID(r), Changed: true, Outcome: string(progress.WriteAdded)}
 		if r.Relation == recordrelations.Plan {
 			out[i].Outcome, out[i].Changed = string(outcomes[0]), outcomes[0] != progress.WriteUnchanged
-			outcomes = outcomes[1:]
+			outcomes, last = outcomes[1:], i
 		}
 	}
+	// One of the commit's rows says what the plan still asks for.
+	if last >= 0 {
+		out[last].Other = pendingItems(written.Pending)
+	}
 	return out, nil
+}
+
+// pendingItems counts the items and lists the first of them.
+func pendingItems(numbers []uint64) string {
+	const listed = 10
+	out := strconv.Itoa(len(numbers))
+	if len(numbers) == 0 {
+		return out
+	}
+	names := make([]string, 0, listed+1)
+	for _, n := range numbers[:min(len(numbers), listed)] {
+		names = append(names, strconv.FormatUint(n, 10))
+	}
+	if len(numbers) > listed {
+		names = append(names, "…")
+	}
+	return out + " (" + strings.Join(names, ", ") + ")"
 }
 
 // Committed announces the plan to those who show it.

@@ -9,8 +9,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/hintregistry"
-	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	api "github.com/lycaon/lycaon/pkg/api"
 )
@@ -53,8 +51,8 @@ func (s *SQLStore) Apply(ctx context.Context, sessionID string, mutation Mutatio
 		if len(mutation.AcknowledgeResults) > 0 {
 			if opts.Reconciler == nil {
 				return nil, &MutationRejection{
-					Code: policycode.ProgressResultHandleUnknown,
-					Data: map[string]any{"unknown_handles": slices.Clone(mutation.AcknowledgeResults)},
+					Reason: WriteResultUnknown,
+					Data:   map[string]any{"unknown_handles": slices.Clone(mutation.AcknowledgeResults)},
 				}
 			}
 			principal := strings.TrimSpace(opts.PrincipalID)
@@ -67,8 +65,8 @@ func (s *SQLStore) Apply(ctx context.Context, sessionID string, mutation Mutatio
 			}
 			if len(ack.UnknownHandles) > 0 {
 				return nil, &MutationRejection{
-					Code: policycode.ProgressResultHandleUnknown,
-					Data: map[string]any{"unknown_handles": ack.UnknownHandles},
+					Reason: WriteResultUnknown,
+					Data:   map[string]any{"unknown_handles": ack.UnknownHandles},
 				}
 			}
 			accountedJobIDs = ack.AccountedJobIDs
@@ -102,7 +100,7 @@ func (s *SQLStore) Apply(ctx context.Context, sessionID string, mutation Mutatio
 		if errors.As(err, &rejection) {
 			if opts.Reconciler != nil {
 				before.Reconciliation = opts.Reconciler.Reconciliation(key)
-				if rejection.Code.String() == policycode.ProgressResultHandleUnknown.String() {
+				if rejection.Reason == WriteResultUnknown {
 					rejection.Data["unaccounted_results"] = opts.Reconciler.UnaccountedResults(key)
 				}
 			}
@@ -110,9 +108,7 @@ func (s *SQLStore) Apply(ctx context.Context, sessionID string, mutation Mutatio
 			if rejection.Data == nil {
 				rejection.Data = map[string]any{}
 			}
-			if hintregistry.InFamily(rejection.Code.String(), hintregistry.FamilyProgressSnapshot) {
-				rejection.Data["snapshot"] = before
-			}
+			rejection.Data["snapshot"] = before
 		}
 		return result, err
 	}

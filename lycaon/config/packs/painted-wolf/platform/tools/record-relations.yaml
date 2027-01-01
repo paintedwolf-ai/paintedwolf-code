@@ -7,7 +7,8 @@
 # database      root (each root database) or records (the reserved records database)
 # kind          record kind, the permission axis: session | sandbox | root | coordination | review
 # further_kinds record kinds of the rows that do not have the relation's own; a row has one kind
-# owner         subsystem owner, from the native-tools.yaml owner vocabulary
+# owner         subsystem owner, from the native-tools.yaml owner vocabulary or from
+#               owners below, which are the subsystems without a tool of their own
 # execution_capability
 #               optional producer-starting capability: command_execution | loopback_probe
 # requires_tool a native tool the reader's profile must allow besides the kind
@@ -42,8 +43,8 @@
 #               fields below it are still accounted), or dropped with the reason
 #               derived | echo | paging | prose | receipt | related | unhomed
 # outcome_notices
-#               what a caller is told of an outcome that did not give it the record alone;
-#               {other} is the row of somebody else that caused it
+#               what a caller is told of an outcome; {other} is what else the
+#               outcome names, such as the row of somebody else that caused it
 # reader        none: no current tool reads the relation
 # write         optional write block declaring owner rules, admitted forms,
 #               column authority (agent | host) and optional shape, closed
@@ -65,6 +66,8 @@
 #               per element, clear the one that replaces all rows, and prefix
 #               what stands before the number of a row that where finds
 # Every entry states either fields or reader.
+
+owners: [findings, progress]
 
 outcome_notices_unknown: "row outcomes could not be read; inspect your rows before relying on them"
 
@@ -1432,6 +1435,14 @@ relations:
           authority: agent
           values: [pending, done, na, optional]  # codegen:ProgressItemState
         position: agent
+      outcome_notices:
+        added: "added. Items still pending: {other}"
+        updated: "changed. Items still pending: {other}"
+        state_changed: "changed. Items still pending: {other}"
+        completed: "done. Items still pending: {other}"
+        accounted: "changed. Items still pending: {other}"
+        removed: "removed. Items still pending: {other}"
+        unchanged: "was already like this; nothing changed"
       operations:
         - id: plan.insert
           owner:

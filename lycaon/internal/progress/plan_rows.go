@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/timelayout"
 )
 
@@ -72,7 +71,18 @@ const (
 	WriteNoWorkflow           WriteRefusalReason = "workflow_required"
 	// WriteReportTurn is a change other than closing items on a turn that reports.
 	WriteReportTurn WriteRefusalReason = "report_turn"
+	// WriteConflicting and WriteResultUnknown refuse a Mutation.
+	WriteConflicting   WriteRefusalReason = "conflicting"
+	WriteResultUnknown WriteRefusalReason = "result_unknown"
 )
+
+// Written is what a commit did to the plan.
+type Written struct {
+	// Outcomes has one entry for each written item, in order.
+	Outcomes []WriteOutcome
+	// Pending are the items that are still to be done afterwards.
+	Pending []uint64
+}
 
 // WriteOutcome is what became of one written row.
 type WriteOutcome string
@@ -129,25 +139,35 @@ func (s *SQLStore) CheckWritesTx(ctx context.Context, tx *sql.Tx, sessionID stri
 // WriteTx changes the plan in the caller's transaction and appends the same
 // transcript message as Apply. The caller has the session's Hold and calls
 // Announce once the transaction has committed.
-func (s *SQLStore) WriteTx(ctx context.Context, tx *sql.Tx, sessionID string, writes Writes) ([]WriteOutcome, error) {
+func (s *SQLStore) WriteTx(ctx context.Context, tx *sql.Tx, sessionID string, writes Writes) (Written, error) {
 	key := normalizeKey(sessionID)
 	before, err := querySnapshot(ctx, tx, key)
 	if err != nil {
-		return nil, err
+		return Written{}, err
 	}
 	next, outcomes, err := applyWrites(key, before, writes)
 	if err != nil {
-		return nil, err
+		return Written{}, err
 	}
 	after, err := writePlan(ctx, tx, key, before, next, "")
 	if err != nil {
-		return nil, writeRefusal(err)
+		return Written{}, writeRefusal(err)
+	}
+	out := Written{Outcomes: outcomes}
+	for _, row := range after.Rows {
+		if row.State == ProgressStatePending {
+			n, err := ItemNumber(row.ID)
+			if err != nil {
+				return Written{}, err
+			}
+			out.Pending = append(out.Pending, n)
+		}
 	}
 	messages := transitionMessages(before, after)
 	if len(messages) == 0 {
-		return outcomes, nil
+		return out, nil
 	}
-	return outcomes, s.transcript.AppendMessagesTx(ctx, tx, key, messages...)
+	return out, s.transcript.AppendMessagesTx(ctx, tx, key, messages...)
 }
 
 // Announce tells the observers of a committed WriteTx.
@@ -312,20 +332,11 @@ func applyCheckWrites(session string, before Snapshot, writes Writes, next *plan
 	return nil
 }
 
-var planRefusals = map[policycode.Code]WriteRefusalReason{
-	policycode.ProgressSynthesisReconcileOnly: WriteReportTurn,
-	policycode.ProgressTooManyRows:            WriteTooManyRows,
-	policycode.ProgressNoOpenStep:             WriteNoOpenItem,
-	policycode.ProgressPendingAfterOptional:   WritePendingAfterOptional,
-}
-
 // planRefusal says in the terms of rows why a plan cannot be left so.
 func planRefusal(err error) error {
 	var rejection *MutationRejection
 	if errors.As(err, &rejection) {
-		if reason, ok := planRefusals[rejection.Code]; ok {
-			return &WriteRefusal{Reason: reason}
-		}
+		return &WriteRefusal{Reason: rejection.Reason}
 	}
 	return err
 }
