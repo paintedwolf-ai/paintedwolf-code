@@ -1,4 +1,4 @@
-package app
+package watchqueries_test
 
 import (
 	"context"
@@ -17,6 +17,9 @@ import (
 
 	"modernc.org/sqlite"
 
+	"github.com/lycaon/lycaon/internal/app"
+	"github.com/lycaon/lycaon/internal/app/configuration"
+	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/db"
@@ -36,7 +39,7 @@ import (
 
 // tableReads collects the host store tables that the test's own statements read
 // while it is on. SQLite names every table a statement reads when it compiles
-// it, on the goroutine that asked; the app's other work compiles on its own.
+// it, on the goroutine that asked; the host's other work compiles on its own.
 type tableReads struct {
 	mu     sync.Mutex
 	on     bool
@@ -106,7 +109,7 @@ func subscribableRelations() []recordrelations.Relation {
 // declared table that does not exist never wakes a watch.
 func TestWatchedRelationsDeclareTheTablesTheyRead(t *testing.T) {
 	var reads tableReads
-	app, proj, tc := newWatchedApp(t, &reads)
+	host, proj, tc := newWatchedApp(t, &reads)
 	ctx := t.Context()
 	var unread []recordrelations.Name
 	for _, relation := range subscribableRelations() {
@@ -129,14 +132,14 @@ func TestWatchedRelationsDeclareTheTablesTheyRead(t *testing.T) {
 				declared[input.Table] = true
 				if input.Contract == recordrelations.WatchContractTransactional {
 					transactional = true
-					if !hostTable(t, app, input.Table) {
+					if !hostTable(t, host, input.Table) {
 						t.Errorf("%s declares %s, which is no table", name, input.Table)
 					}
 				}
 			}
 			// A schema change makes every open connection compile its cached
 			// statements again.
-			_, err := app.DB.ExecContext(ctx, fmt.Sprintf(`CREATE TABLE "recompile for %s" (x)`, name))
+			_, err := host.DB.ExecContext(ctx, fmt.Sprintf(`CREATE TABLE "recompile for %s" (x)`, name))
 			testutil.FailErr(t, "change schema", err)
 
 			reads.set(true)
@@ -158,7 +161,7 @@ func TestWatchedRelationsDeclareTheTablesTheyRead(t *testing.T) {
 				t.Errorf("%s: no rows; its reader did not reach everything it reads", name)
 			}
 			for _, table := range slices.Sorted(maps.Keys(reads.tables)) {
-				if declared[table] || slices.Contains(identityTables, table) || table == openingMessages || !hostTable(t, app, table) {
+				if declared[table] || slices.Contains(identityTables, table) || table == openingMessages || !hostTable(t, host, table) {
 					continue
 				}
 				t.Errorf("%s reads %s and does not declare it as a revision input", name, table)
@@ -172,33 +175,34 @@ func TestWatchedRelationsDeclareTheTablesTheyRead(t *testing.T) {
 
 // newWatchedApp builds the host with a session that has rows in every relation
 // of the host store, and returns the session's tools.
-func newWatchedApp(t *testing.T, reads *tableReads) (*ServeApp, *project.Project, tools.ToolContext) {
+func newWatchedApp(t *testing.T, reads *tableReads) (*app.ServeApp, *project.Project, tools.ToolContext) {
 	t.Helper()
 	t.Setenv("LYCAON_LLM_MOCK", "1")
 	t.Setenv("LYCAON_API_TOKEN", "test-token")
 	ctx := t.Context()
-	cfg := testBuildConfig(t, configlayout.FindModuleRoot())
+	t.Setenv(configdir.EnvConfigDir, t.TempDir())
+	cfg := configuration.Config{DBPath: filepath.Join(t.TempDir(), "host.db"), ListenAddr: "127.0.0.1:0", ConfigRoot: configlayout.FindModuleRoot()}
 	reads.observe(t, cfg.DBPath)
-	app, err := Build(ctx, cfg)
-	testutil.FailErr(t, "build app", err)
-	t.Cleanup(func() { _ = app.Close() })
+	host, err := app.Build(ctx, cfg)
+	testutil.FailErr(t, "build host", err)
+	t.Cleanup(func() { _ = host.Close() })
 
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	testutil.FailErr(t, "root", err)
 	testutil.FailErr(t, "seed root", os.WriteFile(filepath.Join(dir, "a.go"), []byte("package a\n"), 0o644))
-	proj, err := project.NewSQLRegistry(app.DB).Create(ctx, project.CreateParams{Name: "watched", Roots: []project.AttachRootParams{{Path: dir, Label: "watched"}}})
+	proj, err := project.NewSQLRegistry(host.DB).Create(ctx, project.CreateParams{Name: "watched", Roots: []project.AttachRootParams{{Path: dir, Label: "watched"}}})
 	testutil.FailErr(t, "project", err)
-	sess, err := sessionstore.NewSQL(app.DB).Sessions.Create(ctx, wire.CreateSessionRequest{ProjectID: proj.ID, Posture: wire.SessionPostureBuild}, proj.ID)
+	sess, err := sessionstore.NewSQL(host.DB).Sessions.Create(ctx, wire.CreateSessionRequest{ProjectID: proj.ID, Posture: wire.SessionPostureBuild}, proj.ID)
 	testutil.FailErr(t, "session", err)
-	seedWatchedRows(t, app, sess, proj.Roots[0].Path)
+	seedWatchedRows(t, host, sess, proj.Roots[0].Path)
 
-	tc, err := app.Sessions.Manager.ToolContext.Build(ctx, sess, "coordinator", inject.Machine{})
+	tc, err := host.Sessions.Manager.ToolContext.Build(ctx, sess, "coordinator", inject.Machine{})
 	testutil.FailErr(t, "tool context", err)
 	testutil.FailErr(t, "bind records", tc.Host.BindRecords(ctx, &tc))
 	reach := recordrelations.Reach{Topology: recordaccess.Topology(tc)}
 	tc.Host.BindRecordReadersForReach(tc, &reach, tc.Host.RecordReaders)
-	seedSourceChange(t, app, tc)
-	return app, proj, tc
+	seedSourceChange(t, host, tc)
+	return host, proj, tc
 }
 
 // A look at the host's records reads one state of them. So a reader of such a
@@ -206,7 +210,7 @@ func newWatchedApp(t *testing.T, reads *tableReads) (*ServeApp, *project.Project
 // loss of everything that the relations hold.
 func TestWatchedHostRecordsAreReadFromOneState(t *testing.T) {
 	var reads tableReads
-	app, proj, tc := newWatchedApp(t, &reads)
+	host, proj, tc := newWatchedApp(t, &reads)
 	var relations []recordrelations.Relation
 	tables := map[string]bool{}
 	for _, relation := range subscribableRelations() {
@@ -236,7 +240,7 @@ func TestWatchedHostRecordsAreReadFromOneState(t *testing.T) {
 	for _, relation := range relations {
 		before[relation.Name] = read(state, relation)
 	}
-	loseTables(t, app, tables)
+	loseTables(t, host, tables)
 	for _, relation := range relations {
 		if now := read(t.Context(), relation); reflect.DeepEqual(now, before[relation.Name]) {
 			t.Errorf("%s: still %+v, so a read of the later state would not show", relation.Name, now)
@@ -248,10 +252,10 @@ func TestWatchedHostRecordsAreReadFromOneState(t *testing.T) {
 }
 
 // loseTables empties the tables, whatever refers to them or guards them.
-func loseTables(t *testing.T, app *ServeApp, tables map[string]bool) {
+func loseTables(t *testing.T, host *app.ServeApp, tables map[string]bool) {
 	t.Helper()
 	ctx := t.Context()
-	rows, err := app.DB.QueryContext(ctx, `SELECT name FROM sqlite_schema WHERE type = 'trigger'`)
+	rows, err := host.DB.QueryContext(ctx, `SELECT name FROM sqlite_schema WHERE type = 'trigger'`)
 	testutil.FailErr(t, "list triggers", err)
 	statements := []string{`PRAGMA foreign_keys = OFF`}
 	for rows.Next() {
@@ -264,15 +268,15 @@ func loseTables(t *testing.T, app *ServeApp, tables map[string]bool) {
 		statements = append(statements, `DELETE FROM "`+table+`"`)
 	}
 	for _, statement := range statements {
-		_, err := app.DB.ExecContext(ctx, statement)
+		_, err := host.DB.ExecContext(ctx, statement)
 		testutil.FailErr(t, statement, err)
 	}
 }
 
-func hostTable(t *testing.T, app *ServeApp, name string) bool {
+func hostTable(t *testing.T, host *app.ServeApp, name string) bool {
 	t.Helper()
 	var n int
-	testutil.FailErr(t, "schema", app.DB.QueryRowContext(t.Context(),
+	testutil.FailErr(t, "schema", host.DB.QueryRowContext(t.Context(),
 		`SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name = ?1 AND name NOT LIKE 'sqlite_%'`, name).Scan(&n))
 	return n == 1
 }
@@ -280,18 +284,18 @@ func hostTable(t *testing.T, app *ServeApp, name string) bool {
 // seedWatchedRows gives the session a worker that finished a round with
 // changes and is asking in the next, a completed scan with a finding, a shared
 // finding and a review run.
-func seedWatchedRows(t *testing.T, app *ServeApp, sess *wire.Session, root string) {
+func seedWatchedRows(t *testing.T, host *app.ServeApp, sess *wire.Session, root string) {
 	t.Helper()
 	exec := func(statement string, args ...any) {
 		t.Helper()
-		_, err := app.DB.ExecContext(t.Context(), statement, args...)
+		_, err := host.DB.ExecContext(t.Context(), statement, args...)
 		testutil.FailErr(t, "seed "+statement, err)
 	}
 	const at = "2026-12-23T10:00:00Z"
-	testdbseed.InsertChildSession(t, app.DB, "watched-child", sess.ID)
-	testdbseed.InsertWorkerJob(t, app.DB, "watched-job", "watched-child")
+	testdbseed.InsertChildSession(t, host.DB, "watched-child", sess.ID)
+	testdbseed.InsertWorkerJob(t, host.DB, "watched-job", "watched-child")
 	exec(`UPDATE worker_jobs SET project_id = ?1, parent_session_id = ?2, status = 'complete', completed_at = ?3, result_json = '{"status":"complete"}', merge_status = 'pending' WHERE id = 'watched-job'`, sess.ProjectID, sess.ID, at)
-	testdbseed.InsertWorkerRound(t, app.DB, "watched-job")
+	testdbseed.InsertWorkerRound(t, host.DB, "watched-job")
 	exec(`UPDATE workers SET child_session_id = 'watched-child', next_message_seq = 3, next_round_ordinal = 3`)
 	exec(`UPDATE worker_rounds SET settled_at = ?1, checkpoint_id = 'watched-checkpoint'`, at)
 	exec(`INSERT INTO worker_results (id, worker_job_id, status, result_json, created_at) VALUES ('watched-result', 'watched-job', 'complete', '{"status":"complete"}', ?1)`, at)
@@ -310,14 +314,14 @@ func seedWatchedRows(t *testing.T, app *ServeApp, sess *wire.Session, root strin
 	}
 	exec(`INSERT INTO findings (session_id, agent, summary, ref, created_at) VALUES (?1, 'explorer', 'shared', 'a.go', ?2)`, sess.ID, at)
 
-	testdbseed.InsertSessionWorkflowRun(t, app.DB, "watched-run", sess.ID, "running")
+	testdbseed.InsertSessionWorkflowRun(t, host.DB, "watched-run", sess.ID, "running")
 	workflow, phase := reviewedPhase(t)
 	exec(`UPDATE workflow_runs SET workflow_id = ?1, workflow_version = ?2, current_phase = ?3 WHERE id = 'watched-run'`, workflow.ID, workflow.Version, phase)
 	exec(`INSERT INTO workflow_review_subjects (id, run_id, phase, revision, subject_json) VALUES ('watched-subject', 'watched-run', ?1, 'revision', '{}')`, phase)
 	exec(`INSERT INTO workflow_review_assignments (id, run_id, subject_id, phase, work_id, agent, binding_json)
 		VALUES ('watched-assignment', 'watched-run', 'watched-subject', ?1, 'review/skeptic', 'skeptic', json_object('id', 'watched-assignment', 'run_id', 'watched-run', 'phase', ?1, 'work_id', 'review/skeptic', 'agent', 'skeptic'))`, phase)
 
-	scans := scan.NewSQLStore(app.DB)
+	scans := scan.NewSQLStore(host.DB)
 	testutil.FailErr(t, "request scan", scans.Runs.Insert(t.Context(), wire.CodeScan{
 		ID: "watched-scan", SessionID: sess.ID, CanonicalPath: root, ScannerID: "lycaon-sast", Trigger: wire.ScanTriggerManual,
 		Categories: []wire.ScanCategory{wire.ScanCategorySecurity}, Status: wire.CodeScanStatusPending, CreatedAt: time.Now().UTC(),
@@ -353,15 +357,15 @@ func reviewedPhase(t *testing.T) (workflowdef.Manifest, string) {
 var placeless = []string{"history_pruned_bodies", "event_log", "event_log_state", "event_log_visible_seq", "event_log_visibility_epochs"}
 
 func TestWatchedChangesNameTheirPlace(t *testing.T) {
-	app, proj, _ := newWatchedApp(t, &tableReads{})
+	host, proj, _ := newWatchedApp(t, &tableReads{})
 	exec := func(statement string, args ...any) {
 		t.Helper()
-		_, err := app.DB.ExecContext(t.Context(), statement, args...)
+		_, err := host.DB.ExecContext(t.Context(), statement, args...)
 		testutil.FailErr(t, "write "+statement, err)
 	}
 	places := func() map[string][]string {
 		t.Helper()
-		tx, err := app.DB.BeginTx(t.Context(), nil)
+		tx, err := host.DB.BeginTx(t.Context(), nil)
 		testutil.FailErr(t, "begin", err)
 		rows, err := db.DrainWakeWork(t.Context(), tx, 10_000)
 		testutil.FailErr(t, "drain", err)
@@ -399,7 +403,7 @@ func TestWatchedChangesNameTheirPlace(t *testing.T) {
 			statement = `UPDATE workers SET updated_at = updated_at`
 		default:
 			var column string
-			testutil.FailErr(t, "find a column of "+table, app.DB.QueryRowContext(t.Context(), `SELECT name FROM pragma_table_info(?1) WHERE cid = 0`, table).Scan(&column))
+			testutil.FailErr(t, "find a column of "+table, host.DB.QueryRowContext(t.Context(), `SELECT name FROM pragma_table_info(?1) WHERE cid = 0`, table).Scan(&column))
 			statement = fmt.Sprintf(`UPDATE %q SET %q = %q`, table, column, column)
 		}
 		exec(statement)
@@ -449,7 +453,7 @@ func TestWatchedChangesNameTheirPlace(t *testing.T) {
 	}
 }
 
-func seedSourceChange(t *testing.T, app *ServeApp, tc tools.ToolContext) {
+func seedSourceChange(t *testing.T, host *app.ServeApp, tc tools.ToolContext) {
 	t.Helper()
 	ctx := t.Context()
 	at := time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
@@ -460,12 +464,12 @@ func seedSourceChange(t *testing.T, app *ServeApp, tc tools.ToolContext) {
 		After: []byte("package a\n"),
 	}
 	testutil.FailErr(t, "record the file", tc.Source.SourceLedger.Record(ctx, change))
-	file, err := db.New(app.DB).GetSourceBranchHeadByPath(ctx, db.GetSourceBranchHeadByPathParams{
+	file, err := db.New(host.DB).GetSourceBranchHeadByPath(ctx, db.GetSourceBranchHeadByPathParams{
 		ProjectID: change.ProjectID, BranchID: change.BranchID.String(), RootID: change.RootID, Path: change.Path,
 	})
 	testutil.FailErr(t, "find the file", err)
 
-	tx, err := app.DB.BeginTx(ctx, nil)
+	tx, err := host.DB.BeginTx(ctx, nil)
 	testutil.FailErr(t, "begin typing", err)
 	defer func() { _ = tx.Rollback() }()
 	testutil.FailErr(t, "type", sourceledger.RecordTextContributionTx(ctx, tx, sourceledger.TextContribution{
