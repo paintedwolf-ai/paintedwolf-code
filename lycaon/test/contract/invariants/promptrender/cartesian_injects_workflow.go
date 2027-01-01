@@ -465,6 +465,15 @@ func executionStateVariants() []executionStateCase {
 	}
 	failedJob := completed()
 	failedJob.SourceVerdict = api.SourceVerdictFailed
+	ended := func(callID, command, verdict string, status int) api.Message {
+		receipt := completed()
+		receipt.SourceVerdict = verdict
+		message := msg("command", callID, "b-1", map[string]any{"command": command}, receipt)
+		message.ToolResult.CommandProgram = &api.CommandProgramReceipt{
+			ID: "prog-" + callID, ParentReceiptID: receipt.ID, State: api.CommandProgramStateCompleted, StatusCode: &status,
+		}
+		return message
+	}
 	// A command stopped before it ran, a change whose tool was not offered yet,
 	// and the failed result of a job, whose call names no command.
 	stoppedCommand := []api.Message{
@@ -477,6 +486,9 @@ func executionStateVariants() []executionStateCase {
 	return []executionStateCase{
 		{window: full, declared: "./task test:digest"},
 		{window: stoppedCommand},
+		// Commands that ended, with and without a check among them.
+		{window: []api.Message{user, ended("c-12", "ls missing", api.SourceVerdictFailed, 2), ended("c-13", "make", api.SourceVerdictPassed, 0)}},
+		{window: []api.Message{user, ended("c-14", "ls missing", api.SourceVerdictFailed, 2), ended("c-15", "make test | verify", api.SourceVerdictFailed, 1)}},
 		{window: []api.Message{user, msg("command", "c-8", "b-1", map[string]any{"command": "make"}, interrupted(new(true)))}},
 	}
 }

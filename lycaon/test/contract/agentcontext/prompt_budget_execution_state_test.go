@@ -24,7 +24,7 @@ func measureExecutionStateBlock(ctx context.Context, renderer *prompts.InjectRen
 			}
 			history = append(history, api.Message{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{
 				Tool: tool, ToolCallID: id, AssistantMessageID: fmt.Sprintf("batch-%d", i), Invocation: receipt,
-				ToolArgs: map[string]any{"command": strings.Repeat("c", 254), "path": strings.Repeat("p", 254), "cwd": "."},
+				ToolArgs: map[string]any{"verification": tool == "command", "command": strings.Repeat("c", 254), "path": strings.Repeat("p", 254), "cwd": "."},
 			}})
 		}
 	}

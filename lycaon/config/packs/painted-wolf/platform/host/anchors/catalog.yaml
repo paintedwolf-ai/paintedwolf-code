@@ -698,7 +698,7 @@ anchors:
         executions: { type: "object[]", required: true }
         operations_omitted: { type: "int", required: true }
         executions_omitted: { type: "int", required: true }
-        checklist_updated: { type: "bool", required: true }
+        verdict_stated: { type: "bool", required: true }
         declared_command: { type: "string", required: true }
 
   - id: inject.turn_state
