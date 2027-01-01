@@ -115,9 +115,6 @@ func TestImplementDefaultParitySmoke(t *testing.T) {
 		if strings.Contains(msg.Content, `<task job_id="`) && strings.Contains(msg.Content, "implementer") {
 			foundTask = true
 		}
-		if msg.Role == api.MessageRoleTool && strings.Contains(msg.Content, "state_start") {
-			t.Fatalf("trace must not include state_start: %q", msg.Content)
-		}
 	}
 	if !foundTask {
 		t.Fatal("expected task(implementer) worker completion trace on coordinator session")

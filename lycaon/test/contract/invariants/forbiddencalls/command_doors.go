@@ -117,7 +117,7 @@ var commandDoors = []invariants.Invariant{{
 	Name:  "command-read-credit-through-delivery-bridge",
 	Claim: "Only delivery helpers may credit editor reads so undelivered content never changes the read base.",
 	Anchors: []invariants.Anchor{
-		invariants.Func("internal/tools", "RememberCommandSourceDelivery"),
+		invariants.Func("internal/tools", "RememberCommandSourceDeliveries"),
 		invariants.Decl("internal/tools", "EditorDocuments"),
 	},
 	Check: func(r *invariants.Run) {

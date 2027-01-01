@@ -76,27 +76,12 @@ func TestObserveHostNoToolTurn_allowsFirstSynthesis(t *testing.T) {
 	}
 }
 
-func TestObserveCoordinatorBatchPhaseTool_synthesizePackBoard(t *testing.T) {
+func TestObserveCoordinatorBatchPhaseTool_closedBatch(t *testing.T) {
 	sess := &api.Session{Posture: api.SessionPostureBuild}
 	gc := oar.NewGuardContext()
 	guard.ObserveCoordinatorBatchPhaseTool(
 		sess,
-		"pack_board",
-		surface.ImplementSessionState{BatchPhase: batch.PhaseSynthesize},
-		guard.BatchTurnGuard{},
-		gc,
-	)
-	if !observeHasCode(t, gc, policycode.CoordinatorBatchWrongPhase.String()) {
-		t.Fatalf("want %s in %v", policycode.CoordinatorBatchWrongPhase, gc.Invocation.ArgValidationErrors)
-	}
-}
-
-func TestObserveCoordinatorBatchPhaseTool_closedPackBoard(t *testing.T) {
-	sess := &api.Session{Posture: api.SessionPostureBuild}
-	gc := oar.NewGuardContext()
-	guard.ObserveCoordinatorBatchPhaseTool(
-		sess,
-		"pack_board",
+		"task",
 		surface.ImplementSessionState{BatchPhase: batch.PhaseClosed},
 		guard.BatchTurnGuard{},
 		gc,
@@ -106,12 +91,12 @@ func TestObserveCoordinatorBatchPhaseTool_closedPackBoard(t *testing.T) {
 	}
 }
 
-func TestObserveCoordinatorBatchPhaseTool_latchBlocksPackBoard(t *testing.T) {
+func TestObserveCoordinatorBatchPhaseTool_latchBlocksTools(t *testing.T) {
 	sess := &api.Session{Posture: api.SessionPostureBuild}
 	gc := oar.NewGuardContext()
 	guard.ObserveCoordinatorBatchPhaseTool(
 		sess,
-		"pack_board",
+		"task",
 		surface.ImplementSessionState{BatchPhase: batch.PhaseSynthesize},
 		guard.BatchTurnGuard{SynthesisAcceptedThisTurn: true},
 		gc,
@@ -134,7 +119,7 @@ func TestFormatHostNoToolTurnReject_secondProseAfterLatchWithPriorTools(t *testi
 			history),
 
 		prose,
-		[]string{"pack_board"},
+		[]string{"task"},
 		"implement_synthesis",
 		true,
 		surface.ImplementSessionState{BatchPhase: batch.PhaseSynthesize},

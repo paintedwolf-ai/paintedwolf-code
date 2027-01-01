@@ -22,6 +22,7 @@ var declaredReaderFactScalarNames = []string{
 	"can_spawn_workers",
 	"caps.vision",
 	"card_may_dispatch",
+	"closed_personal_places",
 	"command_external_hidden",
 	"command_external_shown",
 	"command_on_floor",
@@ -52,7 +53,6 @@ var declaredReaderFactScalarNames = []string{
 	"program_local_listen",
 	"program_loopback_connect",
 	"progress_gated_tools",
-	"progress_ungated_lifecycle_tools",
 	"python_resolves_secrets",
 	"read_globs",
 	"read_scope_set",
@@ -112,6 +112,7 @@ var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
 	"can_spawn_workers":                   {Name: "can_spawn_workers", Type: "bool", States: "At least one worker agent is spawnable in the active roster."},
 	"caps.vision":                         {Name: "caps.vision", Type: "bool", States: "The active model accepts image inputs."},
 	"card_may_dispatch":                   {Name: "card_may_dispatch", Type: "bool", States: "The surface card can dispatch worker tasks."},
+	"closed_personal_places":              {Name: "closed_personal_places", Type: "[]string", States: "The person's own folders on this computer that sandboxed programs of the session cannot read, apart from attached folders inside them and what the person approved."},
 	"command_external_hidden":             {Name: "command_external_hidden", Type: "bool", States: "The explicit external selector on command is hidden for this session."},
 	"command_external_shown":              {Name: "command_external_shown", Type: "bool", States: "The explicit external selector on command is visible for this session."},
 	"command_on_floor":                    {Name: "command_on_floor", Type: "bool", States: "Command is immediately offered on the floor without request_tools."},
@@ -142,7 +143,6 @@ var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
 	"program_local_listen":                {Name: "program_local_listen", Type: "bool", States: "An offered program-execution tool can bind a local listener."},
 	"program_loopback_connect":            {Name: "program_loopback_connect", Type: "bool", States: "An offered program-execution tool can connect to loopback ports."},
 	"progress_gated_tools":                {Name: "progress_gated_tools", Type: "[]string", States: "Offered tools gated on an active progress checklist item."},
-	"progress_ungated_lifecycle_tools":    {Name: "progress_ungated_lifecycle_tools", Type: "[]string", States: "Offered worker-lifecycle tools that run without an active progress checklist item."},
 	"python_resolves_secrets":             {Name: "python_resolves_secrets", Type: "bool", States: "Python is offered in a project with a running portable Python service and a managed secret resolver. The effective runner must allow mutation and network egress outside ask mode. A worker needs write scope and its own branch."},
 	"read_globs":                          {Name: "read_globs", Type: "[]string", States: "Readable path globs for this coordinator surface."},
 	"read_scope_set":                      {Name: "read_scope_set", Type: "bool", States: "The profile names the project paths it can read. Without names, every project path is in its read scope."},
@@ -234,6 +234,7 @@ var (
 	ReaderFactCanSpawnWorkers                 = ReaderScalarKey[bool]{Name: "can_spawn_workers", Type: "bool"}
 	ReaderFactCapsVision                      = ReaderScalarKey[bool]{Name: "caps.vision", Type: "bool"}
 	ReaderFactCardMayDispatch                 = ReaderScalarKey[bool]{Name: "card_may_dispatch", Type: "bool"}
+	ReaderFactClosedPersonalPlaces            = ReaderScalarKey[[]string]{Name: "closed_personal_places", Type: "[]string"}
 	ReaderFactCommandExternalHidden           = ReaderScalarKey[bool]{Name: "command_external_hidden", Type: "bool"}
 	ReaderFactCommandExternalShown            = ReaderScalarKey[bool]{Name: "command_external_shown", Type: "bool"}
 	ReaderFactCommandOnFloor                  = ReaderScalarKey[bool]{Name: "command_on_floor", Type: "bool"}
@@ -264,7 +265,6 @@ var (
 	ReaderFactProgramLocalListen              = ReaderScalarKey[bool]{Name: "program_local_listen", Type: "bool"}
 	ReaderFactProgramLoopbackConnect          = ReaderScalarKey[bool]{Name: "program_loopback_connect", Type: "bool"}
 	ReaderFactProgressGatedTools              = ReaderScalarKey[[]string]{Name: "progress_gated_tools", Type: "[]string"}
-	ReaderFactProgressUngatedLifecycleTools   = ReaderScalarKey[[]string]{Name: "progress_ungated_lifecycle_tools", Type: "[]string"}
 	ReaderFactPythonResolvesSecrets           = ReaderScalarKey[bool]{Name: "python_resolves_secrets", Type: "bool"}
 	ReaderFactReadGlobs                       = ReaderScalarKey[[]string]{Name: "read_globs", Type: "[]string"}
 	ReaderFactReadScopeSet                    = ReaderScalarKey[bool]{Name: "read_scope_set", Type: "bool"}

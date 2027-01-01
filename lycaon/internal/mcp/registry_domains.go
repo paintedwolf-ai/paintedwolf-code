@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/catalogruntime"
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/sony/gobreaker"
@@ -145,14 +146,14 @@ func (tx *credentialOverlayTx) stage(
 	return nil
 }
 
-func (tx *credentialOverlayTx) saveConfig(path string, cfg UserMCPConfig) error {
+func (tx *credentialOverlayTx) saveConfig(path fseffect.Location, cfg UserMCPConfig) error {
 	if err := saveUserMCPConfig(path, cfg); err != nil {
 		return err
 	}
 	return tx.fireCrash("after_config_write")
 }
 
-func (tx *credentialOverlayTx) writeOrRemoveConfig(path string, cfg UserMCPConfig) error {
+func (tx *credentialOverlayTx) writeOrRemoveConfig(path fseffect.Location, cfg UserMCPConfig) error {
 	if err := writeOrRemoveUserMCPConfig(path, cfg); err != nil {
 		return err
 	}

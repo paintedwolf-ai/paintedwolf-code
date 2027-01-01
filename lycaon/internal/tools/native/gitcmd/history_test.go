@@ -145,6 +145,7 @@ func TestHistoryQueriesRefuseWritesAndUncataloguedForms(t *testing.T) {
 		argv []string
 		code string
 	}{
+		{[]string{"git", "cat-file", "blob", "HEAD:bin.dat"}, "COMMAND_OPERAND_INVALID"},
 		{[]string{"git", "cat-file", "--batch"}, "COMMAND_OPTION_UNSUPPORTED"},
 		{[]string{"git", "cat-file", "--batch-check"}, "COMMAND_OPTION_UNSUPPORTED"},
 		{[]string{"git", "cat-file", "-t", "-p", "HEAD"}, "COMMAND_OPERAND_INVALID"},

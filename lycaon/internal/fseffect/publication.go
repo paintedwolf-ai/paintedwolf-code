@@ -7,11 +7,15 @@ type PublicationState uint8
 const (
 	// PublicationNotCommitted includes preparation and all refusals before rename.
 	PublicationNotCommitted PublicationState = iota
-	// PublicationReplaced means the held destination entry was replaced. A later
-	// error must preserve recovery intent rather than replay the replacement.
+	// PublicationReplaced means the staged file took the destination name. A later
+	// error must preserve recovery intent rather than replay the publication.
 	PublicationReplaced
 	// PublicationDurable additionally observes successful directory synchronization.
 	PublicationDurable
+	// PublicationIncomplete means part of the content stands at the destination
+	// name of a volume without exclusive renames. The file stays, because
+	// another program may have written to it.
+	PublicationIncomplete
 	// PublicationVerified additionally confirms the committed bytes and digest.
 	PublicationVerified
 	// PublicationUnknown means the operation modified or staged filesystem state

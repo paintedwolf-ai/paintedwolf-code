@@ -42,6 +42,7 @@ type HostFacts struct {
 	ReviewsConfinedWrites bool
 	PythonServices        toolcontract.PythonServices
 	CommandExternalHidden bool
+	ClosedPersonalPlaces  []string
 	SessionScratchDir     string
 	// SpawnAllowlist is the declared dispatch roster; the reader applies the
 	// turn's lane, mode, root and web-search exclusions.

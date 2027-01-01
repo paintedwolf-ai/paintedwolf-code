@@ -6,7 +6,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -31,19 +30,21 @@ func GrantedPathOffers(action hitl.ProposedAction, target gate.FileTarget, decis
 	if !filepath.IsAbs(abs) {
 		return nil, nil
 	}
-	subject, ok := hitl.SelectedFileSubject(action, target)
-	if !ok {
-		return nil, nil
+	subjects, err := hitl.SelectedFileSubjects(action, target)
+	if err != nil || len(subjects) == 0 {
+		return nil, err
 	}
 	opts := []hitl.PathAccessPlanOption{hitl.WithPathDecision(decision)}
-	if len(subject.Create) > 0 {
-		creations, err := hitl.ApprovedCreationsForSubject(subject)
-		if err != nil {
-			return nil, err
+	for _, subject := range subjects {
+		if len(subject.Create) > 0 {
+			creations, err := hitl.ApprovedCreationsForSubject(subject)
+			if err != nil {
+				return nil, err
+			}
+			opts = append(opts, hitl.WithPathCreations(subject.Path, creations))
 		}
-		opts = append(opts, hitl.WithPathCreations(subject.Path, creations))
 	}
-	plan, err := hitl.PathAccessPlan([]pathgrant.Subject{subject}, action, opts...)
+	plan, err := hitl.PathAccessPlan(subjects, action, opts...)
 	if err != nil {
 		return nil, err
 	}

@@ -65,7 +65,7 @@ func (s *Saves) Validate(_ context.Context, _ *sql.Tx, _ recordcommits.Commit, _
 // after a stop writes the same bytes, and the draft goes only with the commit.
 func (s *Saves) Apply(ctx context.Context, tx *sql.Tx, _ recordcommits.Commit, requests []recordrelations.WriteRequest) ([]recordcommits.RowResult, error) {
 	return applyEach(requests, func(p composition.Publication) (string, string, error) {
-		if err := p.Write(); err != nil {
+		if err := s.Persister.Publish(ctx, p); err != nil {
 			return "", "", err
 		}
 		return "saved", p.Path, s.Drafts.DeletePublishedTx(ctx, tx, p.Draft)

@@ -1,6 +1,6 @@
 import { createCheckpointSubmission } from "./checkpoint-submission.ts";
-import type { ContentSkipSelection } from "./approval-card-types.ts";
 import type { LycaonClient } from "../../api/client.ts";
+import type { ContentReviewSkipDuration } from "../../api/types.ts";
 import type { PendingCheckpoint } from "../../chat/checkpoint/checkpoint-model.ts";
 import { sessionScope } from "../../notices/notice-scope.ts";
 import { resolveContentApply, resolveToolApproval } from "../../chat/checkpoint/checkpoint-actions.ts";
@@ -8,6 +8,11 @@ import { composerDraftForSession, flushComposerDraftsToDisk } from "../../chat/c
 import { pendingAttachmentsForSession } from "../../chat/composer/composer-attachment-store.ts";
 import { promptPartsFromPendingAttachments } from "../../chat/composer/prompt-parts.ts";
 import { removeComposerDocumentAttachment, replaceComposerDocumentDraft } from "../../chat/composer/composer-document-store.ts";
+
+type ContentSkipSelection = {
+  decision: "approve" | "approve_partial";
+  approvedHunks?: string[];
+};
 
 function normalizeContentSelection(
   checkpoint: PendingCheckpoint,
@@ -38,7 +43,7 @@ function normalizeContentSelection(
 }
 
 type Dependencies = {
-  client: Pick<LycaonClient, "resolveCheckpoint" | "skipReviewPath">;
+  client: Pick<LycaonClient, "resolveCheckpoint">;
   sessionId: () => string;
   projectId: () => string | undefined;
   onStart: (checkpointId: string) => void;
@@ -119,32 +124,10 @@ export function createCheckpointDecisions(dependencies: Dependencies) {
     );
   };
 
-  const skipReviewPath = async (
-    checkpoint: PendingCheckpoint,
-    mode: "day" | "always",
-    selection?: ContentSkipSelection,
-  ) => {
-    if (submissions.pending(checkpoint.checkpointId)) return;
-    const path = checkpoint.content_apply?.path?.trim();
-    const tool = checkpoint.content_apply?.tool?.trim() || "write";
-    const projectId = dependencies.projectId();
-    if (!path || !projectId) return;
-    const normalized = normalizeContentSelection(checkpoint, selection);
-    if (!normalized) return;
-    dependencies.onStart(checkpoint.checkpointId);
-    const completed = await submissions.run(checkpoint.checkpointId, scope(checkpoint, projectId), async () => {
-      await resolveContentApply(dependencies.client, checkpoint, normalized.decision, {
-        approvedHunks: normalized.approvedHunks,
-      });
-    });
-    if (completed) {
-      try {
-        await dependencies.client.skipReviewPath({ path, tool, mode }, projectId);
-      } catch (error) {
-        dependencies.reportError(error);
-      }
-    }
-  };
+  const skipReviewPath = (checkpoint: PendingCheckpoint, skipReview: ContentReviewSkipDuration) =>
+    submit(checkpoint, false, () =>
+      resolveContentApply(dependencies.client, checkpoint, "approve", { skipReview }),
+    );
 
   return { ...submissions, onToolApproval, onContentApply, skipReviewPath };
 }

@@ -14,5 +14,4 @@ tools:
   skills_read: sticky
   terminal_snapshot: sticky
 deny_tools:
-  - plan_from_blueprint
   - state_*

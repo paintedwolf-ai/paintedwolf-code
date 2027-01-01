@@ -33,6 +33,10 @@ type containmentObservingGate struct {
 	actions []hitl.ProposedAction
 }
 
+func (*containmentObservingGate) ReadHolds(context.Context, hitl.ProposedAction) *hitl.ReadHolds {
+	return nil
+}
+
 func (g *containmentObservingGate) Evaluate(_ context.Context, action hitl.ProposedAction) (*hitl.ApprovalResult, error) {
 	g.actions = append(g.actions, action)
 	return &hitl.ApprovalResult{}, nil

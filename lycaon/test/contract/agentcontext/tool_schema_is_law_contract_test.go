@@ -27,7 +27,6 @@ func TestSchemaRejectsMissingRequiredFields(t *testing.T) {
 		args map[string]any
 	}{
 		{tool: "task", args: map[string]any{}},
-		{tool: "plan_from_blueprint", args: map[string]any{}},
 	}
 	for _, tc := range cases {
 		turn := tools.InvocationTurn{TurnToolPlan: toolsurface.Compile([]string{tc.tool}, nil)}

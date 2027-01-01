@@ -63,7 +63,7 @@ func rootResolveErr(tctx tools.ToolContext, err error, modelPath string) error {
 	if reject := declinedRootReject(tctx, modelPath, err); reject != nil {
 		return reject
 	}
-	return mapResolveErr(err, modelPath)
+	return mapResolveErr(tctx, err, modelPath)
 }
 
 // currentRootReject refuses an effect under a root removed or moved after
@@ -85,10 +85,8 @@ func (p *ProgramPaths) commandAddressReject(err error, operand string, write boo
 	switch reject.Code {
 	case policycode.RootNotAttached:
 	case policycode.SurveyPathEscape:
-		path := p.absolute(operand)
 		reject.Data["path"] = operand
-		reject.Data["app_storage"] = appStorage(p.context, path, write)
-		reject.Data["outside_read_asks"] = !write && Reviewable(p.context, reject, path, false)
+		reject.Data["outside_read_asks"] = !write && Reviewable(p.context, reject, p.Absolute(operand), false)
 	default:
 		return err
 	}

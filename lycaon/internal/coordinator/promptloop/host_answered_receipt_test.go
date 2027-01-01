@@ -334,7 +334,7 @@ func TestInvocationSettlementMatchesEffectsAndRefusal(t *testing.T) {
 		invoked        bool
 		code           policycode.Code
 	}{
-		{name: "owner precondition", beforeEffect: true, status: api.InvocationStatusRejected, code: policycode.ProgressItemNotFound},
+		{name: "owner precondition", beforeEffect: true, status: api.InvocationStatusRejected, code: policycode.ToolArgsInvalid},
 		{name: "owner refused", status: api.InvocationStatusRejected, invoked: true, code: policycode.AskUserOptionsForbidden},
 		{name: "program stopped before any operation", programState: "rejected", status: api.InvocationStatusRejected, code: policycode.CommandOptionUnsupported},
 		{name: "program stopped after an operation", programState: "rejected", programStarted: true, status: api.InvocationStatusRejected, invoked: true, code: policycode.CommandOptionUnsupported},

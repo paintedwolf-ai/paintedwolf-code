@@ -1,5 +1,7 @@
 import { GrantMenu } from "./GrantMenu.tsx";
 import { For, Show, createSignal, untrack } from "solid-js";
+import type { ContentReviewSkipDuration } from "../../api/types.ts";
+import { CONTENT_REVIEW_SKIP_DURATION } from "../../api/vocab.generated.ts";
 import { APPROVALS_COPY } from "../../settings/security/approvals-copy.ts";
 import { DenButton } from "../primitives/DenButton.tsx";
 import { DenCheckboxControl } from "../primitives/DenCheckbox.tsx";
@@ -8,7 +10,7 @@ import { resolveSourceRequest } from "../../platform/navigation/open-source.ts";
 import { ActionsZone, approvalKeyHandler, RedirectRail, ShellCard, ShellHeader, ShellScroll, useApprovalCollapse } from "./ApprovalShell.tsx";
 import { restoresVersion } from "../../chat/checkpoint/approval-display.ts";
 import { checkpointRowLabel, contentApplyAction } from "./checkpoint-row-label.ts";
-import type { ApprovalCardProps, ContentSkipSelection } from "./approval-card-types.ts";
+import type { ApprovalCardProps } from "./approval-card-types.ts";
 
 export function ContentApplyBody(props: ApprovalCardProps) {
   const copy = APPROVALS_COPY.card;
@@ -19,32 +21,35 @@ export function ContentApplyBody(props: ApprovalCardProps) {
   let selection = untrack(() => new Set(hunks().map((hunk) => hunk.id)), false);
   const [selectedHunks, setSelectedHunks] = createSignal<ReadonlySet<string>>(selection);
 
-  const hasHunks = () => hunks().length > 0;
+  const requiredBy = () => {
+    const workflow = payload()?.workflow;
+    return workflow ? copy.requiredBy(workflow) : undefined;
+  };
+  // A skip answers the review rules, not a workflow's own review.
+  const canSkip = () => Boolean(props.onSkipReviewPath) && !payload()?.workflow;
+  const skipMeta: Record<ContentReviewSkipDuration, { title: string; meta: string }> = {
+    [CONTENT_REVIEW_SKIP_DURATION.DAY]: { title: copy.grantMenu.skipDay, meta: copy.grantMenu.skipDayMeta },
+    [CONTENT_REVIEW_SKIP_DURATION.ALWAYS]: { title: copy.grantMenu.skipAlways, meta: copy.grantMenu.skipAlwaysMeta },
+  };
+  const skipDurations: readonly ContentReviewSkipDuration[] = Object.values(CONTENT_REVIEW_SKIP_DURATION);
+
+  const wholeOnly = () => Boolean(payload()?.whole_only);
+  const hasHunks = () => !wholeOnly() && hunks().length > 0;
   const idsForSelection = (ids: ReadonlySet<string>) => hunks().filter((hunk) => ids.has(hunk.id)).map((hunk) => hunk.id);
   const selectedCount = () => idsForSelection(selectedHunks()).length;
-  const hasSelection = () => !hasHunks() || selectedCount() > 0;
-
-  const buildSelection = (): ContentSkipSelection | null => {
-    const all = hunks();
-    if (all.length === 0) return { decision: "approve" };
-    const ids = idsForSelection(selection);
-    if (ids.length === 0) return null;
-    if (ids.length < all.length) {
-      return { decision: "approve_partial", approvedHunks: ids };
-    }
-    return { decision: "approve" };
-  };
 
   const approve = () => {
-    const body = buildSelection();
-    if (!body) return;
-    props.onContentApply(body);
-  };
-
-  const skip = (mode: "day" | "always") => {
-    const body = buildSelection();
-    if (!body) return;
-    props.onSkipReviewPath?.(mode, body);
+    if (wholeOnly()) {
+      props.onContentApply({ decision: "approve" });
+      return;
+    }
+    const ids = idsForSelection(selection);
+    if (ids.length === 0) return;
+    if (ids.length < hunks().length) {
+      props.onContentApply({ decision: "approve_partial", approvedHunks: ids });
+    } else {
+      props.onContentApply({ decision: "approve" });
+    }
   };
 
   const no = (withGuidance: boolean) =>
@@ -76,10 +81,10 @@ export function ContentApplyBody(props: ApprovalCardProps) {
 
   const onCardKeyDown = approvalKeyHandler({
     enabled: () =>
-      !props.resolving && !collapse.minimized() && (!hasHunks() || idsForSelection(selection).length > 0),
+      !props.resolving && !collapse.minimized() && (wholeOnly() || idsForSelection(selection).length > 0),
     onPrimary: approve,
     onNo: () => no(false),
-    get onGrantMenu() { return props.onSkipReviewPath ? () => setSkipOpen(true) : undefined; },
+    get onGrantMenu() { return canSkip() ? () => setSkipOpen(true) : undefined; },
   });
 
   return (
@@ -97,6 +102,8 @@ export function ContentApplyBody(props: ApprovalCardProps) {
         <ShellHeader
           state={restoresVersion(payload()?.tool) ? copy.state.needsApproval : copy.state.editReview}
           action={contentApplyAction(payload()?.tool)}
+          reasonChip={requiredBy()}
+          reasonChipTestid="content-apply-workflow"
           chip={payload()?.tool}
           path={payload()?.path}
         />
@@ -154,25 +161,17 @@ export function ContentApplyBody(props: ApprovalCardProps) {
           testid: "content-apply-no",
         }}
         middle={
-          <Show when={props.onSkipReviewPath}>
+          <Show when={canSkip()}>
             <GrantMenu
               face={{ title: copy.grantMenu.applyAndSkip }}
-              items={[
-                {
-                  id: "day",
-                  title: copy.grantMenu.skipDay,
-                  meta: copy.grantMenu.skipDayMeta,
-                },
-                {
-                  id: "always",
-                  title: copy.grantMenu.skipAlways,
-                  meta: copy.grantMenu.skipAlwaysMeta,
-                },
-              ]}
-              disabled={props.resolving || !hasSelection()}
+              items={skipDurations.map((id) => ({ id, ...skipMeta[id] }))}
+              disabled={props.resolving}
               open={skipOpen()}
               onOpenChange={setSkipOpen}
-              onPick={(mode) => skip(mode === "day" ? "day" : "always")}
+              onPick={(mode) => {
+                const duration = skipDurations.find((d) => d === mode);
+                if (duration) props.onSkipReviewPath?.(duration);
+              }}
               testid="content-apply-skip-face"
             />
           </Show>
@@ -180,7 +179,7 @@ export function ContentApplyBody(props: ApprovalCardProps) {
         primary={{
           label: copy.apply,
           onPrimary: approve,
-          disabled: !hasSelection(),
+          disabled: !wholeOnly() && selectedCount() === 0,
           testid: "content-apply-approve",
         }}
       />

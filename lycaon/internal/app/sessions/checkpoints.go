@@ -74,6 +74,7 @@ func (r *Runtime) WireCheckpoints(ctx context.Context, deps CheckpointDependenci
 		deps.Execution.Host.Authority.SetAuthzRecorder(authzRec)
 	}
 	r.Checkpoints = checkpointMgr
+	r.ReviewSkips = hitl.NewContentReviewSkips(deps.Database)
 	r.Manager.Coordinator.Nudging.DoomLoop.SetReviewIntentResolver(checkpointMgr.ApprovalReviewIntent)
 	r.Manager.Stops.SetCheckpointStop(checkpointMgr)
 	r.Manager.Observations.SetExecutionCheckpoints(checkpointMgr)
@@ -97,6 +98,12 @@ func (r *Runtime) WireCheckpoints(ctx context.Context, deps CheckpointDependenci
 		return fmt.Errorf("authz: approval gate %T does not implement PathRuleReader", r.ApprovalGate)
 	}
 	deps.Execution.Host.Executor.Boundary.SetPathRulesSource(ruleSource.PathRules)
+	placeSource, ok := r.ApprovalGate.(hitl.PersonalPlaceReader)
+	if !ok {
+		return fmt.Errorf("authz: approval gate %T does not implement PersonalPlaceReader", r.ApprovalGate)
+	}
+	deps.Execution.Host.Executor.Boundary.SetPersonalPlacesSource(placeSource.ClosedPersonalPlaces)
+	r.Manager.Profiles.SetPersonalPlaces(placeSource.ClosedPersonalPlaces)
 	grantStore, ok := deps.Execution.Host.Authority.ApprovalGate().(hitl.CapabilityGrantStore)
 	if !ok {
 		return fmt.Errorf("authz: approval gate %T does not implement CapabilityGrantStore", deps.Execution.Host.Authority.ApprovalGate())
@@ -154,6 +161,7 @@ func (r *Runtime) WireCheckpoints(ctx context.Context, deps CheckpointDependenci
 			return fmt.Errorf("sensitive locations: %w", err)
 		}
 	}
+	deps.Execution.Host.Authority.SetSensitiveLocations(locations)
 	var protectedPathsFn func() []string
 	if locations != nil {
 		protectedPathsFn = locations.ProtectedPaths
@@ -169,7 +177,6 @@ func (r *Runtime) WireCheckpoints(ctx context.Context, deps CheckpointDependenci
 		Authority:         deps.Execution.Host.Authority.ApprovalGate(),
 		ApprovalsDisabled: deps.Execution.Host.Authority.ApprovalsDisabled,
 		Posture:           deps.Execution.Host.Authority.ApprovalPosture,
-		Rules:             deps.Execution.Host.Authority.PathRules,
 		Locations:         locations,
 		Authz:             authzRec,
 	}

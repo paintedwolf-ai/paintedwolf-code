@@ -44,7 +44,7 @@ func (s *CatalogStore) update(ctx context.Context, target string, publish bool, 
 	}
 	return catalogruntime.UpdateFile(ctx, catalogruntime.FileUpdate{
 		LockRoot: s.homeDir,
-		Target:   target,
+		Target:   fseffect.PathLocation(target),
 		Mode:     scannersFileMode,
 		DirMode:  0o700,
 		Apply:    apply,

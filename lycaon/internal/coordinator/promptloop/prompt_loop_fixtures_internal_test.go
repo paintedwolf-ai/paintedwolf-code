@@ -73,7 +73,7 @@ func (p *recordingToolPolicy) EvaluateInvoke(ctx context.Context, sess *api.Sess
 }
 
 func promptLoopFixtureTools() []tools.ToolMeta {
-	names := []string{"command", "restore_version", "read", "write", "state_start", "task"}
+	names := []string{"command", "restore_version", "read", "write", "skills_read", "python"}
 	metas := make([]tools.ToolMeta, len(names))
 	for i, name := range names {
 		metas[i] = tools.ToolMeta{Name: name, ArgsSchema: map[string]any{"type": "object"}}

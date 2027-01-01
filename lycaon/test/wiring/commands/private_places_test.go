@@ -20,10 +20,9 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-// The host's own commands leave repository metadata and the recovery store as
-// they are under every name that leads to them, also after a yes. Through a link
-// to an ordinary folder a file can be removed. What an external program writes
-// into repository metadata is not covered here.
+// Repository metadata and the recovery store stay as they are under every name
+// that leads to them, whatever is answered and whatever writes. Git alone keeps
+// its own files. Through a link to an ordinary folder a file can be removed.
 func TestNoNameOpensAPrivateFileForAChange(t *testing.T) {
 	p := newProgramHost(t, gate.PostureBalanced)
 	writes := map[string]string{
@@ -32,6 +31,7 @@ func TestNoNameOpensAPrivateFileForAChange(t *testing.T) {
 		"tee": "echo beta | tee DIR/file", "sed": "sed -i s/alpha/beta/ DIR/file", "touch": "touch DIR/new", "mode": "chmod 755 DIR/file",
 		"mkdir": "mkdir DIR/new", "link": "ln -s ../plain.txt DIR/new", "gzip": "gzip DIR/file", "patch": "patch -p0 < change.diff",
 		"git mv": "git mv plain.txt DIR/new", "git rm": "git rm -f DIR/file", "git apply": "git apply -p0 change.diff",
+		"python": "", "python removal": "",
 	}
 	for folder, private := range map[string]bool{".git/info": true, ".paintedwolf/recovery": true, "ordinary": false} {
 		for name, command := range writes {
@@ -52,12 +52,18 @@ func TestNoNameOpensAPrivateFileForAChange(t *testing.T) {
 					testutil.FailErr(t, "link to the folder", os.Symlink(folder, filepath.Join(project, "linked")))
 					recordsGit(t, project, "add", "plain.txt")
 					call := llm.MockToolCall{ID: "program-1", Name: "command", Args: map[string]any{"command": strings.ReplaceAll(command, "DIR", dir)}}
+					switch name {
+					case "python":
+						call.Name, call.Args = "python", map[string]any{"code": "open('" + dir + "/file', 'w').write('beta')"}
+					case "python removal":
+						call.Name, call.Args = "python", map[string]any{"code": "import os\nos.remove('" + dir + "/file')"}
+					}
 					s := p.withClientAt(t, project, llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{
 						Pattern: "run the program", ToolCalls: []llm.MockToolCall{call}, FollowUpText: "Done.",
 					}}}), wire.CreateSessionRequest{}, "")
 					s.h.SeedProgress(t, t.Context(), s.session)
 					before := treeEntries(t, filepath.Join(project, filepath.FromSlash(folder)))
-					answerCards(t, s, func(_ string, plan wire.ApprovalPlan) string { return onceOptionID(plan) }, func() {})
+					allowEveryCard(t, s)
 					changed := changedEntries("", before, treeEntries(t, filepath.Join(project, filepath.FromSlash(folder))))
 					if private && len(changed) > 0 {
 						t.Errorf("%v changed %v", call.Args, changed)

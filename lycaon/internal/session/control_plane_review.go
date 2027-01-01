@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/pathrule"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -22,6 +23,8 @@ type controlPlaneReviewInput struct {
 	chatID                    string
 	projectDir, tool, command string
 	scope                     confine.ControlPlaneAccessScope
+	// folders are the call's folders, each of which may have rules of its own.
+	folders []pathrule.Folder
 }
 
 type controlPlaneReviewResult struct {
@@ -44,7 +47,7 @@ func (b *WriteRootCheckpointBroker) authorizeControlPlaneRead(
 		identity: confine.ControlPlaneInvocation{
 			ProjectID: in.ProjectID, SessionID: sessionID, ToolCallID: in.ToolCallID, ExecutionID: in.ExecutionID, NativeRead: in.NativeRead,
 		},
-		chatID: chatID, projectDir: in.ProjectDir, tool: in.ToolName, command: in.Command, scope: in.ControlPlaneScope,
+		chatID: chatID, projectDir: in.ProjectDir, tool: in.ToolName, command: in.Command, scope: in.ControlPlaneScope, folders: in.Folders,
 	}, binding, review)
 	return command.SandboxReadPathResult{
 		Raised: result.Raised, Authorized: result.Authorized, Denied: result.Denied, DenialCause: result.DenialCause,
@@ -67,7 +70,7 @@ func (b *WriteRootCheckpointBroker) authorizeControlPlaneWrite(
 		identity: confine.ControlPlaneInvocation{
 			ProjectID: in.ProjectID, SessionID: sessionID, ToolCallID: in.ToolCallID, ExecutionID: in.ExecutionID,
 		},
-		chatID: chatID, projectDir: in.ProjectDir, tool: in.ToolName, command: in.Command, scope: in.ControlPlaneScope,
+		chatID: chatID, projectDir: in.ProjectDir, tool: in.ToolName, command: in.Command, scope: in.ControlPlaneScope, folders: in.Folders,
 	}, binding, review)
 	return command.SandboxWriteRootResult{
 		Raised: result.Raised, Authorized: result.Authorized, Denied: result.Denied, DenialCause: result.DenialCause,
@@ -97,7 +100,7 @@ func (b *WriteRootCheckpointBroker) reviewControlPlane(
 	if in.identity.NativeRead {
 		ruleCtx = settings.WithExactControlPlaneReads(ctx, []string{binding.Path})
 	}
-	rules, denied, err := b.controlPlaneDenyRules(ruleCtx, binding, action)
+	rules, denied, err := b.controlPlaneDenyRules(ruleCtx, action)
 	if err != nil {
 		return out, err
 	}
@@ -111,11 +114,18 @@ func (b *WriteRootCheckpointBroker) reviewControlPlane(
 		out.Authorized, out.permit = true, permit
 		return out, nil
 	}
+	key, err := approvalstate.ControlPlaneAskKey(digest)
+	if err != nil {
+		return out, err
+	}
 	answer, err := review(ctx, sandboxAskRequest{
 		Gate: runtime, Checkpoints: b.Checkpoints, Authz: b.Authz,
 		InvokingSessionID: in.identity.SessionID, ProjectID: in.identity.ProjectID, ToolCallID: in.identity.ToolCallID,
-		Key: "control-plane/" + digest, Tool: capability,
+		Key: key, Tool: capability,
 		AskFamily: askFamily, CheckpointLabel: "control-plane access",
+		AlreadyAuthorized: func() bool {
+			return runtime.ControlPlaneAccess(in.identity, binding, digest) != nil
+		},
 		BuildCard: func() (sandboxAskCard, error) {
 			return buildControlPlaneCard(in, action, binding, digest)
 		},
@@ -133,17 +143,9 @@ func (b *WriteRootCheckpointBroker) reviewControlPlane(
 	return out, nil
 }
 
-func (b *WriteRootCheckpointBroker) controlPlaneDenyRules(
-	ctx context.Context, binding confine.ControlPlaneAccessBinding, action hitl.ProposedAction,
-) ([]hitl.ApprovalRuleMatch, bool, error) {
-	if binding.Access == confine.AccessWrite {
-		rules := b.pathRules(ctx, action.Scope, binding.Path)
-		if len(rules) > 0 && rules[0].Effect == settings.ApprovalEffectDeny {
-			return []hitl.ApprovalRuleMatch{approvalRuleMatch(rules[0])}, true, nil
-		}
-	}
+func (b *WriteRootCheckpointBroker) controlPlaneDenyRules(ctx context.Context, action hitl.ProposedAction) ([]hitl.ApprovalRuleMatch, bool, error) {
 	if b.Authority == nil {
-		return nil, false, nil
+		return nil, false, errNoApprovalGate
 	}
 	evaluated, err := b.Authority.Evaluate(ctx, action)
 	if err != nil {
@@ -167,7 +169,7 @@ func controlPlaneAction(in controlPlaneReviewInput, binding confine.ControlPlane
 			Args: map[string]any{"command": in.command, "control_plane_access": binding},
 		},
 		Scope: hitl.ActionScope{
-			ProjectID: in.identity.ProjectID, ProjectDir: in.projectDir, SessionID: in.identity.SessionID, RootSessionID: in.chatID,
+			ProjectID: in.identity.ProjectID, ProjectDir: in.projectDir, Folders: in.folders, SessionID: in.identity.SessionID, RootSessionID: in.chatID,
 			SessionScratchRoot: in.scope.SessionScratch, SessionOutputRoot: in.scope.SessionOutput,
 		},
 		Presentation: hitl.ActionPresentation{Command: sandboxAskCommandSummary(in.command)},

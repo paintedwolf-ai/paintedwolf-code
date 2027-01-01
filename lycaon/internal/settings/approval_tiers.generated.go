@@ -5,31 +5,13 @@ package settings
 // Approval tiers come from platform/tools/native-tools.yaml.
 var (
 	reversibleTools = []string{
-		"fanout_plan",
-		"pack_board",
-		"plan_from_blueprint",
-		"read_review",
-		"recall",
 		"request_tools",
 		"restore_version",
-		"scan_compare",
-		"scan_list",
-		"scan_pack",
-		"scan_query",
-		"scan_summary",
 		"secret_generate",
 		"secret_list",
 		"skills_read",
-		"state_start",
-		"submit_verdict",
 		"view_image",
 		"view_video",
-		"workflow_advance",
-		"workflow_catalog_summaries",
-		"workflow_compose",
-		"workflow_compose_from_template",
-		"workflow_persist",
-		"workflow_transition",
 	}
 	recoverableTools = []string{
 		"capture_page",
@@ -113,31 +95,8 @@ var (
 		"measure_page",
 		"page_open",
 		"render_view",
-		"scan_pack",
 		"terminal_open",
 		"view_image",
 		"view_video",
-	}
-
-	// Declared write targets undergo protected-sink checks.
-	pathMutatingTools = []string{
-		"capture_page",
-		"chmod",
-		"chown",
-		"content_apply",
-		"copy",
-		"delete",
-		"extract_archive",
-		"git_checkout",
-		"git_commit",
-		"git_merge",
-		"git_restore",
-		"git_stash",
-		"http_request",
-		"mkdir",
-		"move",
-		"render_view",
-		"restore_version",
-		"write",
 	}
 )

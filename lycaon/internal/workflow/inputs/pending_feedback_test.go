@@ -2,11 +2,12 @@ package inputs_test
 
 import (
 	"context"
-	workflowinputs "github.com/lycaon/lycaon/internal/workflow/inputs"
+	"errors"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	workflowinputs "github.com/lycaon/lycaon/internal/workflow/inputs"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -159,5 +160,41 @@ func TestPendingFeedbackProjectsDeclaredDecisionOptionsAndCardinality(t *testing
 	}
 	if len(uiLegacy.PendingFeedback.Options) != 2 || uiLegacy.PendingFeedback.Options[0] != "fast" || uiLegacy.PendingFeedback.Options[1] != "thorough" {
 		t.Fatalf("legacy pick-single options = %v want [fast thorough]", uiLegacy.PendingFeedback.Options)
+	}
+}
+
+func TestResolvePendingFeedbackStopsOnMissingPhase(t *testing.T) {
+	mgr, _, _, _ := testManagerWithRegistry(t)
+	manifest := askUserTestManifest()
+	mgr.Resolver.Overlay = workflowdef.NewRegistry(map[string]workflowdef.Manifest{
+		"ask-user-host@1.0.0": manifest,
+	})
+	ctx := context.Background()
+	run, err := startRun(ctx, mgr, "sess-1", "ask-user-host", "1.0.0")
+	testutil.FailErr(t, "startRun", err)
+
+	_, err = mgr.Vars.Stamp(ctx, run.ID, func(_ context.Context, _ *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
+		vars["user_decision"] = map[string]any{
+			"choice": map[string]any{"pending": true, "prompt": "Pick a color"},
+		}
+		return vars, true, nil
+	})
+	testutil.FailErr(t, "stamp pending decision", err)
+
+	// A pending decision whose key is not in the current phase's intake is ignored.
+	testutil.FailErr(t, "TryResolveUserFeedback ignores unowned key", mgr.Feedback.TryResolveUserFeedback(ctx, "sess-1", "reply-msg-1", "person-1", "red"))
+
+	withoutPhases := manifest
+	withoutPhases.Phases = nil
+	withoutPhases.PhaseDefs = nil
+	mgr.Feedback.Resolver.Runs = nil
+	mgr.Feedback.Resolver.Overlay = workflowdef.NewRegistry(map[string]workflowdef.Manifest{
+		"ask-user-host@1.0.0": withoutPhases,
+	})
+
+	err = mgr.Feedback.TryResolveUserFeedback(ctx, "sess-1", "reply-msg-2", "person-1", "red")
+	var missing *workflowdef.PhaseMissingError
+	if !errors.As(err, &missing) {
+		t.Fatalf("TryResolveUserFeedback error = %v, want PhaseMissingError", err)
 	}
 }

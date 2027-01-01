@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
@@ -12,7 +13,8 @@ type preparedPathReview struct {
 	approval          *hitl.PreparedApproval
 	gate              approvalstate.AskGate
 	invokingSessionID string
-	key               string
+	key               approvalstate.AskKey
+	refusal           confine.SandboxRefusal
 }
 
 type preparedPathReviews []preparedPathReview
@@ -25,8 +27,22 @@ func (reviews preparedPathReviews) approvals() []*hitl.PreparedApproval {
 	return out
 }
 
+// openCard returns the open card that asks about the path already, or "".
+func (r preparedPathReview) openCard(ctx context.Context, checkpoints hitl.CheckpointManager) string {
+	if r.gate == nil || !r.key.SharesCard() {
+		return ""
+	}
+	if begin, existing := beginSandboxAsk(ctx, r.gate, checkpoints, r.invokingSessionID, r.key, ""); begin == approvalstate.SandboxAskJoin {
+		return existing
+	}
+	return ""
+}
+
 func (reviews *preparedPathReviews) prepare(ctx context.Context, req sandboxAskRequest) (sandboxAskResolution, error) {
-	key := "sandbox:" + req.AskFamily + ":" + req.Key
+	if !req.Key.Valid() {
+		return sandboxAskResolution{}, approvalstate.ErrInvalidAskKey
+	}
+	key := req.Key.ReviewKey(req.AskFamily)
 	declined, err := req.Checkpoints.ApprovalReviewSuppressed(ctx, req.InvokingSessionID, key)
 	if err != nil {
 		return sandboxAskResolution{}, err

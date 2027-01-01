@@ -315,13 +315,13 @@ func (c *recordCommit) approve(ctx context.Context, requests []recordrelations.W
 			return err
 		}
 	}
-	return r.Boundary.reviewUntilSettled(ctx, c.acts, func(ctx context.Context, open []*policyAct) error {
+	return r.Boundary.reviewUntilSettled(ctx, c.acts, func(ctx context.Context, open []*policyAct) (bool, error) {
 		approval, err := r.ask(ctx, c.tc, open)
 		if err != nil || approval == "" {
-			return err
+			return err == nil, err
 		}
 		c.requests, err = answered(ctx, approval)
-		return err
+		return true, err
 	})
 }
 

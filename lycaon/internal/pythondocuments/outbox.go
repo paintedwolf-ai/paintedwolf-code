@@ -485,7 +485,7 @@ func PublishStagedMutation(ctx context.Context, store DocumentStore, overlay *Ov
 }
 
 func checkTargetRevision(ctx context.Context, store DocumentStore, target pythonruntime.CanonicalTarget, base DocumentRevision, heldMetadata bool) error {
-	snap, errno := store.ReadDocument(ctx, target)
+	snap, errno := store.ReadDocument(withPathUse(ctx, PathReplace), target)
 	_ = snap.Text.Close()
 	var actual DocumentRevision
 	switch errno {

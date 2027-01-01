@@ -1,7 +1,7 @@
 import { For, Show, createMemo } from "solid-js";
 import type { LycaonClient } from "../../../api/client.ts";
 import { LycaonApiError } from "../../../api/http.ts";
-import type { ContentReviewRule, ReviewSettingsResponse } from "../../../api/types.ts";
+import type { ContentReviewRule, InheritedContentReviewRule, ReviewSettingsResponse } from "../../../api/types.ts";
 import { API_ERROR_CODE } from "../../../api/vocab.generated.ts";
 import type { AppStore } from "../../../store/app-state-model.ts";
 import type { SettingsStore } from "../../../store/settings-store.ts";
@@ -17,6 +17,7 @@ import {
   type ResolvedSettingsScope,
 } from "../../../settings/settings-scope.ts";
 import type { createProjectsStore } from "../../../store/projects-store.ts";
+import { revealTypedPathInFileManager } from "../../../platform/files/reveal-in-file-manager.ts";
 import { DenButton } from "../../primitives/DenButton.tsx";
 import { DenInput } from "../../primitives/DenInput.tsx";
 import { SettingsEditorTitle, EditReviewIcon } from "../SettingsEditorTitle.tsx";
@@ -24,6 +25,11 @@ import { chromeProps } from "../../../styling/ui-chrome.ts";
 import { ProjectSettingsRejected } from "../ProjectSettingsRejected.tsx";
 import { SettingsGovernedGroup } from "../SettingsGovernedGroup.tsx";
 import { PROJECT_SETTINGS_REJECTED_COPY } from "../../../settings/project-settings-rejected-copy.ts";
+
+const EDIT_REVIEW_ORIGIN_COPY: Record<InheritedContentReviewRule["origin"], string> = {
+  bundled: "Built in",
+  global: "All projects",
+};
 
 type ProjectsStore = ReturnType<typeof createProjectsStore>;
 
@@ -87,10 +93,15 @@ export function EditReviewSettingsPanel(props: Props) {
       let refreshed: ReviewSettingsResponse | undefined;
       const onScreen = () => writer.isMounted() && draft.isActive(scope);
       const captured = props.settingsStore.capture();
+      const skipIds = () =>
+        new Set((storeHolds(scope) ? (props.settingsStore.state.review?.skips ?? []) : []).map((skip) => skip.id));
+      const skipsAtStart = skipIds();
       const publish = (review: ReviewSettingsResponse) => {
-        if (draft.isActive(scope) || storeHolds(scope)) {
-          captured.setReview(review, scope.projectId);
-        }
+        if (!draft.isActive(scope) && !storeHolds(scope)) return;
+        // The answer still lists a skip that was removed while this save ran.
+        const remaining = storeHolds(scope) ? skipIds() : skipsAtStart;
+        const skips = review.skips.filter((skip) => !skipsAtStart.has(skip.id) || remaining.has(skip.id));
+        captured.setReview({ ...review, skips }, scope.projectId);
       };
       if (onScreen()) props.settingsStore.actions.setError(undefined);
       const updated = await writer.run({
@@ -147,6 +158,30 @@ export function EditReviewSettingsPanel(props: Props) {
 
   const removeRule = (index: number) => {
     setRules((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  const skips = () => storedReview()?.skips ?? [];
+
+  const removalScope = createMemo(() => ({
+    projectId: activeScope()?.projectId,
+    client: props.client,
+    store: props.settingsStore,
+  }));
+
+  const removeSkip = async (id: string) => {
+    const scope = removalScope();
+    if (!scope.projectId) return;
+    const current = () => writer.isMounted() && removalScope() === scope && storedReview() !== undefined;
+    try {
+      await scope.client.deleteReviewSkip(id, scope.projectId);
+      if (!current()) return;
+      const review = scope.store.state.review;
+      if (review?.skips.some((skip) => skip.id === id)) {
+        scope.store.actions.setReview({ ...review, skips: review.skips.filter((skip) => skip.id !== id) }, scope.projectId);
+      }
+    } catch (err) {
+      if (current()) scope.store.actions.setError(err instanceof Error ? err.message : String(err));
+    }
   };
 
   return (
@@ -253,12 +288,39 @@ export function EditReviewSettingsPanel(props: Props) {
           </p>
           <ul class="den-settings-rules den-settings-rules-pairs">
             <For each={inheritedRules()}>
-              {(rule) => (
+              {(inherited) => (
                 <li>
                   <div class="den-settings-rules-row">
-                    <span>{rule.tool || "any"}</span>
-                    <span>{rule.path}</span>
+                    <span>{inherited.rule.tool || "any"}</span>
+                    <span>{inherited.rule.path}</span>
+                    <Show when={inherited.file} keyed fallback={<span>{EDIT_REVIEW_ORIGIN_COPY[inherited.origin]}</span>}>
+                      {(file) => (
+                        <DenButton variant="secondary" onClick={() => void revealTypedPathInFileManager(file)}>
+                          {EDIT_REVIEW_ORIGIN_COPY[inherited.origin]}
+                        </DenButton>
+                      )}
+                    </Show>
+                  </div>
+                </li>
+              )}
+            </For>
+          </ul>
+        </section>
+      </Show>
+
+      <Show when={skips().length > 0}>
+        <section class="den-settings-section" data-testid="edit-review-skips">
+          <h3 class="den-settings-subhead" {...chromeProps()}>Skipped files</h3>
+          <ul class="den-settings-rules den-settings-rules-pairs">
+            <For each={skips()}>
+              {(skip) => (
+                <li>
+                  <div class="den-settings-rules-row">
+                    <DenInput kind="rules" aria-label="Skipped file" disabled value={skip.path} />
                     <span />
+                    <DenButton variant="danger" onClick={() => void removeSkip(skip.id)}>
+                      Remove
+                    </DenButton>
                   </div>
                 </li>
               )}

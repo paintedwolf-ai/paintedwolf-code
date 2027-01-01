@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/errornode"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -81,6 +83,15 @@ func (inv *invocation) fail(operand, reason string) {
 	inv.status = max(inv.status, 1)
 }
 
+// copied ends a copy that lacks files with the status the utility gives when it
+// cannot read one, so the next step does not take the copy for complete.
+func (inv *invocation) copied(err error, lacksStatus int) error {
+	if files := sandbox.LeftOutFilesFrom(inv.ctx); err == nil && files != nil && files.CopyLacks() {
+		inv.status = max(inv.status, lacksStatus)
+	}
+	return err
+}
+
 func (inv *invocation) usage(word, reason string) error {
 	return projectpaths.RefuseOperand(inv.name(), inv.spec.Argv, word, reason)
 }
@@ -92,10 +103,46 @@ func (inv *invocation) unsupportedForm(word, reason string) error {
 		"command": inv.name(), "word": word, "expected": reason, "expected_form": inv.spec.Argv}}
 }
 
+// resolve binds one operand. A place outside the attached folders that the
+// command's words did not name asks here when it is read, and at its change
+// when it is written.
+func (inv *invocation) resolve(operand string, write bool) (projectpaths.BoundPath, error) {
+	bound, err := inv.paths.Bind(inv.ctx, operand, write)
+	if err == nil {
+		return bound, nil
+	}
+	var paths *projectpaths.ProgramPaths
+	if write {
+		paths, err = inv.paths.PreparedForChange(inv.ctx, operand, err)
+	} else {
+		paths, err = inv.paths.Reviewed(inv.ctx, operand, err, inv.owners.ReviewRead)
+	}
+	if err != nil {
+		return projectpaths.BoundPath{}, err
+	}
+	inv.paths = paths
+	inv.tc.Files.ApprovedFileAccess = paths.ToolContext().Files.ApprovedFileAccess
+	inv.tc.Files.PreparedFileAccess = paths.ToolContext().Files.PreparedFileAccess
+	return inv.paths.Bind(inv.ctx, operand, write)
+}
+
 // bindStructured resolves a write path without saving any draft until the
 // command has selected its final target and checked its prerequisites.
 func (inv *invocation) bindStructured(operand string) (projectpaths.BoundPath, error) {
-	bound, err := inv.paths.Bind(inv.ctx, operand, true)
+	bound, err := inv.resolve(operand, true)
+	if err != nil {
+		return projectpaths.BoundPath{}, selectionError(operand, err)
+	}
+	if bound.Null {
+		return projectpaths.BoundPath{}, inv.usage(operand, "a filesystem path, not the null device")
+	}
+	return bound, nil
+}
+
+// bindWritePath resolves one write operand without saving open editor drafts to
+// disk, so operations that review before writing/removing can ask first.
+func bindWritePath(inv *invocation, operand string) (projectpaths.BoundPath, error) {
+	bound, err := inv.resolve(operand, true)
 	if err != nil {
 		return projectpaths.BoundPath{}, selectionError(operand, err)
 	}
@@ -108,7 +155,7 @@ func (inv *invocation) bindStructured(operand string) (projectpaths.BoundPath, e
 // bind resolves one operand through the invocation cwd under mutation or
 // read scope and returns the absolute address the owner re-resolves.
 func (inv *invocation) bind(operand string, write bool) (projectpaths.BoundPath, error) {
-	bound, err := inv.paths.Bind(inv.ctx, operand, write)
+	bound, err := inv.resolve(operand, write)
 	if err != nil {
 		return projectpaths.BoundPath{}, selectionError(operand, err)
 	}
@@ -259,6 +306,13 @@ func selectionError(operand string, err error) error {
 type transferDestination struct {
 	operand, abs string
 	directory    bool
+}
+
+func (d transferDestination) entry(source string) string {
+	if d.directory {
+		return filepath.Join(d.abs, filepath.Base(source))
+	}
+	return d.abs
 }
 
 // Capture the directory decision once, before saving any source drafts.

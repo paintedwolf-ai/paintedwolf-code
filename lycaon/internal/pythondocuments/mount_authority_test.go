@@ -45,7 +45,7 @@ func TestOverlayReevaluatesMountAuthorityAcrossLinksPhysicalSpellingAndFolding(t
 			ID:     "restricted",
 			Branch: "res-br",
 			Dir:    restrictedDir,
-			AdmitPath: func(_ context.Context, _ string, _ bool, _ bool) error {
+			AdmitPath: func(_ context.Context, _ string, _ PathUse, _ bool) error {
 				return fs.ErrPermission
 			},
 		},
