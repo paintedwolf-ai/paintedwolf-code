@@ -896,7 +896,6 @@ relations:
             text: |-
               Result: {overlay_id}
               Reason: {reason}
-          released_tools: [shelve_overlay]
   shared_findings:
     database: records
     kind: coordination
