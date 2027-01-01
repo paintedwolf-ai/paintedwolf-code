@@ -45,6 +45,7 @@ func NewServer(deps Dependencies, logger *slog.Logger, token string) *Server {
 		responses:    httpio.Responder{Logger: logger, Notices: deps.Core.UserNotices},
 		apiToken:     strings.TrimSpace(token),
 		sessionStore: deps.Core.Store.Sessions, peopleStore: deps.Core.Store.People,
+		mutationGate:   deps.Core.MutationGate,
 		personActions:  deps.Core.PersonActions,
 		sessions:       deps.Core.Sessions,
 		watches:        deps.Core.Watches,
@@ -100,7 +101,7 @@ func NewServer(deps Dependencies, logger *slog.Logger, token string) *Server {
 		SourceLedger:   deps.Source.SourceLedger, SourceMutations: deps.Source.SourceMutations, VisualStore: deps.Source.VisualStore,
 		Tasks: deps.Workflow.Tasks, WorkerWorkspaces: workerWorkspaces, AttachmentStore: func(ctx context.Context, id string) (blobstore.Store, bool) { return attachmentStore(ctx, id) },
 	})
-	s.Search = searchadmin.New(&s.responses, searchadmin.Dependencies{Database: deps.Core.Database, Projects: deps.Core.Projects, SessionStore: deps.Core.Store.Sessions, Rerank: deps.Providers.Rerank, EditorDocuments: deps.Source.EditorDocuments, SourceMutations: deps.Source.SourceMutations, ChatAffiliation: s.Sources.Workspace.UserSourceChatAffiliation, WriteSourceError: s.Sources.Workspace.WriteProjectSourceError})
+	s.Search = searchadmin.New(&s.responses, searchadmin.Dependencies{Database: deps.Core.Database, MutationGate: deps.Core.MutationGate, Projects: deps.Core.Projects, SessionStore: deps.Core.Store.Sessions, Rerank: deps.Providers.Rerank, EditorDocuments: deps.Source.EditorDocuments, SourceMutations: deps.Source.SourceMutations, ChatAffiliation: s.Sources.Workspace.UserSourceChatAffiliation, WriteSourceError: s.Sources.Workspace.WriteProjectSourceError})
 	var promptChatGrants promptadmin.ChatGrantStore
 	if store, ok := deps.Approvals.Checkpoints.(promptadmin.ChatGrantStore); ok {
 		promptChatGrants = store
