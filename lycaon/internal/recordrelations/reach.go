@@ -275,7 +275,7 @@ const (
 // Width reads the hidden scope value a relation was asked for. Only results
 // widen, and never for a worker; ok is false for a value the caller may not use.
 func (top Topology) Width(rel Name, asked string) (width Width, ok bool) {
-	if rel != Observations && rel != ObservationLines {
+	if rel != Observations && rel != ObservationLines && rel != Search {
 		return WidthOwned, true
 	}
 	switch asked = strings.TrimSpace(asked); {

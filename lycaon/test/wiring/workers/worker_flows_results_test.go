@@ -256,7 +256,7 @@ func TestFlowSmallEditNeedsNoWorker(t *testing.T) {
 	wiring.AttachDefaultAmbient(t, f.h, f.ctx, f.sess.ID)
 	f.scripts.SetCoordinatorReply("Set Direct in direct.go. [command#1]\n[verify: inspection - edit applied]")
 	f.scripts.Push("coordinator", writes("direct.go", edited),
-		api.ToolCall{ID: "progress", Name: "update_progress", Args: f.h.ProgressUpdateArgs(t, f.ctx, f.sess.ID, "## Progress\n- [x] direct edit\n")})
+		api.ToolCall{ID: "progress", Name: "command", Args: f.h.PlanCommand(t, f.ctx, f.sess.ID, "## Progress\n- [x] direct edit\n")})
 	_, err := f.h.Sessions.Manager.Submissions.Prompt(f.ctx, f.sess.ID, "Set Direct to 1 in direct.go.")
 	testutil.FailErr(t, "coordinator turn", err)
 

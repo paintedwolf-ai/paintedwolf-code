@@ -9,10 +9,8 @@ record_write_operations:
 tools:
   command: sticky
   python: sticky
-  recall: sticky
   view_image: sticky
   view_video: sticky
-  pack_board: sticky
   read_review: sticky
 deny_tools:
   - secret_*

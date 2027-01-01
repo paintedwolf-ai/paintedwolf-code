@@ -426,7 +426,6 @@ func Label(name string) string {
 
 var chatItems = map[string]string{
 	"message_coordinator": "note",
-	"request_decision":    "question",
 }
 
 // ChatItemValues lists every chat item a catalog entry may declare.
@@ -602,9 +601,9 @@ var retiredPresentedAs = map[string]string{
 	"delegate_decompose":          "plan_from_blueprint",
 	"delegate_dispatch":           "task",
 	"delegate_init":               "plan_from_blueprint",
-	"delegate_status":             "pack_board",
+	"delegate_status":             "command",
 	"extend_worker_budget":        "worker_cancel",
-	"handoff_health":              "pack_board",
+	"handoff_health":              "command",
 	"handoff_init":                "command",
 	"parse_decomposition":         "plan_from_blueprint",
 	"parse_delegation_plan":       "plan_from_blueprint",
@@ -696,9 +695,7 @@ func SessionStep(name string) string {
 	return sessionSteps[strings.ToLower(strings.TrimSpace(name))]
 }
 
-var suppressSubjectDetailSet = map[string]struct{}{
-	"answer_decision": {},
-}
+var suppressSubjectDetailSet = map[string]struct{}{}
 
 // SuppressSubjectDetail reports whether SubjectTitle keeps only the subject line for name.
 func SuppressSubjectDetail(name string) bool {

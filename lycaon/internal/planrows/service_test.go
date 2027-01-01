@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/planrows"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
@@ -27,7 +28,7 @@ const (
 type fixture struct {
 	t       *testing.T
 	bench   *recordcommitstest.Bench
-	plans   *progress.SQLStore
+	plans   *progresstest.Store
 	session string
 	turn    string
 	surface string
@@ -42,8 +43,8 @@ func newFixture(t *testing.T, more ...string) *fixture {
 	for _, id := range sessions {
 		testdbseed.InsertWorkflowRun(t, b.DB(), "run-"+id, id, testdbseed.DefaultProjectID)
 	}
-	f := &fixture{t: t, bench: b, session: session, turn: "turn-1", plans: progress.NewSQLStore(b.DB(), sessionstore.NewSQL(b.DB()))}
-	b.Services = map[string]recordcommits.Service{planService: &planrows.Service{Plans: f.plans}}
+	f := &fixture{t: t, bench: b, session: session, turn: "turn-1", plans: progresstest.Over(b.DB(), progress.NewSQLStore(b.DB(), sessionstore.NewSQL(b.DB())))}
+	b.Services = map[string]recordcommits.Service{planService: &planrows.Service{Plans: f.plans.SQLStore}}
 	b.Open()
 	return f
 }
@@ -343,7 +344,7 @@ func TestCompetingWritersRefuseAnApprovedCommitWhole(t *testing.T) {
 	done := "done"
 	for name, compete := range map[string]func(*fixture) error{
 		"a host check": func(f *fixture) error {
-			_, err := f.plans.Apply(f.t.Context(), session, progress.Mutation{Update: []progress.UpdateRowSpec{{ID: "p1", State: &done}}}, progress.ApplyOptions{})
+			_, err := f.plans.Apply(f.t.Context(), session, progresstest.Edit{Update: []progresstest.Change{{ID: "p1", State: &done}}}, progresstest.Turn{})
 			return err
 		},
 		"another commit": func(f *fixture) error { return f.commit(f.update(0, map[string]any{"label": "renamed"})) },
@@ -416,7 +417,7 @@ func TestAReplacementCheckKnowsWhatItReplaces(t *testing.T) {
 	}
 }
 
-// A receipt decides a check that a row declared as it decides the tool's.
+// A receipt decides a check that a row declared.
 func TestAReceiptDecidesARowsCheck(t *testing.T) {
 	f := newFixture(t)
 	item := f.item("work", "pending", nil)
@@ -425,12 +426,9 @@ func TestAReceiptDecidesARowsCheck(t *testing.T) {
 	if record.Decision.Status != api.VerificationDecisionUnverified || record.Objective.TurnID != f.turn {
 		t.Fatalf("declared %+v", record)
 	}
-	_, err := f.plans.Apply(t.Context(), session, progress.Mutation{}, progress.ApplyOptions{
-		CurrentArtifact: record.Objective.Artifact,
-		Observation: &progress.VerificationObservation{
-			CheckID: record.CheckID, ReceiptID: "receipt", Objective: record.Objective, Method: progress.VerificationMethodTestSuite, Selector: "./...", Observed: "pass", Count: 3, Executed: true,
-		},
-	})
+	_, err := f.plans.See(t.Context(), session, progress.Observed{Artifact: record.Objective.Artifact, Observation: progress.VerificationObservation{
+		CheckID: record.CheckID, ReceiptID: "receipt", Objective: record.Objective, Method: progress.VerificationMethodTestSuite, Selector: "./...", Observed: "pass", Count: 3, Executed: true,
+	}})
 	testutil.FailErr(t, "observe", err)
 	var readers recordrelations.Readers
 	planrows.Bind(&readers, f.plans, session, func(_ context.Context, declared progress.VerificationArtifact) (progress.VerificationArtifact, bool, error) {
@@ -463,18 +461,18 @@ func TestNumbersAreNeverGivenOutAgain(t *testing.T) {
 	items[item.ID.(int64)], checks[check.ID.(int64)] = true, true
 	f.must(item, check)
 	take("a commit")
-	_, err := f.plans.Apply(t.Context(), session, progress.Mutation{Replace: []progress.RowSpec{{Label: "replaced"}}}, progress.ApplyOptions{TurnID: "turn-1"})
-	testutil.FailErr(t, "update_progress", err)
+	_, err := f.plans.Apply(t.Context(), session, progresstest.Edit{Replace: []progresstest.Item{{Label: "replaced"}}}, progresstest.Turn{ID: "turn-1"})
+	testutil.FailErr(t, "replace the plan", err)
 	n, err := progress.ItemNumber(f.snapshot().Rows[0].ID)
 	testutil.FailErr(t, "item number", err)
 	if items[int64(n)] {
-		t.Fatal("update_progress took a number that was given out")
+		t.Fatal("the new plan took a number that was given out")
 	}
 	items[int64(n)] = true
-	take("update_progress")
+	take("a replaced plan")
 	testutil.FailErr(t, "clear", f.plans.Clear(t.Context(), session))
 	take("a rewind")
-	f.plans = progress.NewSQLStore(f.bench.DB(), sessionstore.NewSQL(f.bench.DB()))
+	f.plans = progresstest.Over(f.bench.DB(), progress.NewSQLStore(f.bench.DB(), sessionstore.NewSQL(f.bench.DB())))
 	take("a restart")
 }
 

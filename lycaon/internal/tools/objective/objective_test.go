@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/session/verification"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -25,16 +26,12 @@ import (
 func TestResolveObjectiveAndClassifyDisposition(t *testing.T) {
 	db := testdbfixture.Open(t, "objective-binding.db")
 	testdbseed.InsertWorkflowRun(t, db, "run-1", "sess-1", testdbseed.DefaultProjectID)
-	store := progress.NewSQLStore(db)
-	mutation, err := progress.PrepareMutation(map[string]any{
-		"add": []any{map[string]any{"label": "Run full gate"}},
-		"objective": map[string]any{
-			"artifact":  map[string]any{"kind": "source_tree", "identity": "root-digest", "version": "rev-1"},
-			"predicate": map[string]any{"kind": "exit_status", "checker": "tox -e full", "selector": "full", "expected": "0"},
-		},
-	})
-	testutil.FailErr(t, "prepare mutation", err)
-	added, err := store.Apply(t.Context(), "sess-1", mutation, progress.ApplyOptions{TurnID: "turn-1"})
+	store := progresstest.Over(db, progress.NewSQLStore(db))
+	mutation := progresstest.Edit{Add: []progresstest.Item{{Label: "Run full gate", Objective: &progress.ObjectiveSpec{
+		Artifact:  progress.VerificationArtifact{Kind: "source_tree", Identity: "root-digest", Version: "rev-1"},
+		Predicate: progress.VerificationPredicate{Kind: "exit_status", Checker: "tox -e full", Selector: "full", Expected: "0"},
+	}}}}
+	added, err := store.Apply(t.Context(), "sess-1", mutation, progresstest.Turn{ID: "turn-1"})
 	testutil.FailErr(t, "apply mutation", err)
 	objID := added.AddedItemIDs[0]
 
@@ -77,19 +74,15 @@ func TestResolveObjectiveAndClassifyDisposition(t *testing.T) {
 func TestPreSpawnRefusalPreservesEarlierFailureAndSettlementIsIdempotent(t *testing.T) {
 	db := testdbfixture.Open(t, "settlement-idempotent.db")
 	testdbseed.InsertWorkflowRun(t, db, "run-1", "sess-1", testdbseed.DefaultProjectID)
-	store := progress.NewSQLStore(db)
+	store := progresstest.Over(db, progress.NewSQLStore(db))
 	recorder := invocation.NewSQLRecorder(db)
 	bindings := recorder.VerificationBindings()
 
-	mutation, err := progress.PrepareMutation(map[string]any{
-		"add": []any{map[string]any{"label": "Run full gate"}},
-		"objective": map[string]any{
-			"artifact":  map[string]any{"kind": "source_tree", "identity": "root-digest", "version": "rev-1"},
-			"predicate": map[string]any{"kind": "exit_status", "checker": "tox -e full", "selector": "full", "expected": "0"},
-		},
-	})
-	testutil.FailErr(t, "prepare mutation", err)
-	added, err := store.Apply(t.Context(), "sess-1", mutation, progress.ApplyOptions{TurnID: "turn-1"})
+	mutation := progresstest.Edit{Add: []progresstest.Item{{Label: "Run full gate", Objective: &progress.ObjectiveSpec{
+		Artifact:  progress.VerificationArtifact{Kind: "source_tree", Identity: "root-digest", Version: "rev-1"},
+		Predicate: progress.VerificationPredicate{Kind: "exit_status", Checker: "tox -e full", Selector: "full", Expected: "0"},
+	}}}}
+	added, err := store.Apply(t.Context(), "sess-1", mutation, progresstest.Turn{ID: "turn-1"})
 	testutil.FailErr(t, "apply mutation", err)
 	obj := added.Snapshot.Rows[0].Verification.Objective
 
@@ -97,9 +90,7 @@ func TestPreSpawnRefusalPreservesEarlierFailureAndSettlementIsIdempotent(t *test
 		ReceiptID: "child-fail-1", CheckID: 1, Objective: obj, Method: "child_exit",
 		Selector: "full", Observed: "255", Executed: true,
 	}
-	failedSnap, err := store.Apply(t.Context(), "sess-1", progress.Mutation{}, progress.ApplyOptions{
-		CurrentArtifact: obj.Artifact, Observation: &failObs,
-	})
+	failedSnap, err := store.See(t.Context(), "sess-1", progress.Observed{Artifact: obj.Artifact, Observation: failObs})
 	testutil.FailErr(t, "record initial failure", err)
 	if failedSnap.Snapshot.Rows[0].Verification.Decision.Status != "failed" {
 		t.Fatalf("expected failed decision, got %+v", failedSnap.Snapshot.Rows[0].Verification.Decision)
@@ -138,20 +129,16 @@ func TestPreSpawnRefusalPreservesEarlierFailureAndSettlementIsIdempotent(t *test
 func TestExactSettlementDoesNotInheritEarlierFailedDecision(t *testing.T) {
 	storeDB := testdbfixture.Open(t, "settlement-attempt-decision.db")
 	testdbseed.InsertWorkflowRun(t, storeDB, "run-1", "sess-1", testdbseed.DefaultProjectID)
-	store := progress.NewSQLStore(storeDB)
+	store := progresstest.Over(storeDB, progress.NewSQLStore(storeDB))
 	recorder := invocation.NewSQLRecorder(storeDB)
 	bindings := recorder.VerificationBindings()
 
 	const checkerSrc = "tox -e full"
-	mutation, err := progress.PrepareMutation(map[string]any{
-		"add": []any{map[string]any{"label": "Run full gate"}},
-		"objective": map[string]any{
-			"artifact":  map[string]any{"kind": "source_tree", "identity": "root-digest", "version": "rev-1"},
-			"predicate": map[string]any{"kind": "exit_status", "checker": checkerSrc, "selector": "full", "expected": "0"},
-		},
-	})
-	testutil.FailErr(t, "prepare mutation", err)
-	added, err := store.Apply(t.Context(), "sess-1", mutation, progress.ApplyOptions{TurnID: "turn-1"})
+	mutation := progresstest.Edit{Add: []progresstest.Item{{Label: "Run full gate", Objective: &progress.ObjectiveSpec{
+		Artifact:  progress.VerificationArtifact{Kind: "source_tree", Identity: "root-digest", Version: "rev-1"},
+		Predicate: progress.VerificationPredicate{Kind: "exit_status", Checker: checkerSrc, Selector: "full", Expected: "0"},
+	}}}}
+	added, err := store.Apply(t.Context(), "sess-1", mutation, progresstest.Turn{ID: "turn-1"})
 	testutil.FailErr(t, "apply mutation", err)
 	obj := added.Snapshot.Rows[0].Verification.Objective
 	declared := added.Snapshot.Rows[0].Verification.DeclaredAt
@@ -160,9 +147,7 @@ func TestExactSettlementDoesNotInheritEarlierFailedDecision(t *testing.T) {
 		ReceiptID: "child-fail-1", CheckID: 1, Objective: obj, Method: "child_exit",
 		Selector: "full", Observed: "255", Executed: true,
 	}
-	failedSnap, err := store.Apply(t.Context(), "sess-1", progress.Mutation{}, progress.ApplyOptions{
-		CurrentArtifact: obj.Artifact, Observation: &failObs,
-	})
+	failedSnap, err := store.See(t.Context(), "sess-1", progress.Observed{Artifact: obj.Artifact, Observation: failObs})
 	testutil.FailErr(t, "record initial failure", err)
 	if failedSnap.Snapshot.Rows[0].Verification.Decision.Status != "failed" {
 		t.Fatalf("expected failed decision, got %+v", failedSnap.Snapshot.Rows[0].Verification.Decision)
@@ -207,19 +192,15 @@ func TestExactSettlementDoesNotInheritEarlierFailedDecision(t *testing.T) {
 func TestSettlementScreensSecretsBeforePersistence(t *testing.T) {
 	db := testdbfixture.Open(t, "settlement-screening.db")
 	testdbseed.InsertWorkflowRun(t, db, "run-1", "sess-1", testdbseed.DefaultProjectID)
-	store := progress.NewSQLStore(db)
+	store := progresstest.Over(db, progress.NewSQLStore(db))
 	recorder := invocation.NewSQLRecorder(db)
 	bindings := recorder.VerificationBindings()
 
-	mutation, err := progress.PrepareMutation(map[string]any{
-		"add": []any{map[string]any{"label": "Check API"}},
-		"objective": map[string]any{
-			"artifact":  map[string]any{"kind": "source_tree", "identity": "root-digest", "version": "rev-1"},
-			"predicate": map[string]any{"kind": "exit_status", "checker": "curl https://user:topsecretpass@example.com", "selector": "api", "expected": "0"},
-		},
-	})
-	testutil.FailErr(t, "prepare mutation", err)
-	added, err := store.Apply(t.Context(), "sess-1", mutation, progress.ApplyOptions{TurnID: "turn-1"})
+	mutation := progresstest.Edit{Add: []progresstest.Item{{Label: "Check API", Objective: &progress.ObjectiveSpec{
+		Artifact:  progress.VerificationArtifact{Kind: "source_tree", Identity: "root-digest", Version: "rev-1"},
+		Predicate: progress.VerificationPredicate{Kind: "exit_status", Checker: "curl https://user:topsecretpass@example.com", Selector: "api", Expected: "0"},
+	}}}}
+	added, err := store.Apply(t.Context(), "sess-1", mutation, progresstest.Turn{ID: "turn-1"})
 	testutil.FailErr(t, "apply mutation", err)
 
 	settler := Settler{Recorder: recorder, ProgressStore: store}
@@ -304,7 +285,7 @@ func seedMatchedChildForTest(
 func TestSettlementCrossIntentAndMissingIdentityFailClosed(t *testing.T) {
 	storeDB := testdbfixture.Open(t, "settlement-cross-intent.db")
 	testdbseed.InsertWorkflowRun(t, storeDB, "run-1", "sess-1", testdbseed.DefaultProjectID)
-	store := progress.NewSQLStore(storeDB)
+	store := progresstest.Over(storeDB, progress.NewSQLStore(storeDB))
 	recorder := invocation.NewSQLRecorder(storeDB)
 	bindings := recorder.VerificationBindings()
 	settler := Settler{Recorder: recorder, ProgressStore: store}
@@ -320,15 +301,11 @@ func TestSettlementCrossIntentAndMissingIdentityFailClosed(t *testing.T) {
 	const checkerSrc = "tox -e full"
 	addLiveObjective := func(label string) (*progress.VerificationRecord, int) {
 		t.Helper()
-		mut, err := progress.PrepareMutation(map[string]any{
-			"add": []any{map[string]any{"label": label}},
-			"objective": map[string]any{
-				"artifact":  map[string]any{"kind": "source_tree", "identity": liveRoot, "version": liveRev},
-				"predicate": map[string]any{"kind": "exit_status", "checker": checkerSrc, "selector": "full", "expected": "0"},
-			},
-		})
-		testutil.FailErr(t, "prepare live objective "+label, err)
-		added, err := store.Apply(t.Context(), "sess-1", mut, progress.ApplyOptions{TurnID: "turn-1"})
+		mut := progresstest.Edit{Add: []progresstest.Item{{Label: label, Objective: &progress.ObjectiveSpec{
+			Artifact:  progress.VerificationArtifact{Kind: "source_tree", Identity: liveRoot, Version: liveRev},
+			Predicate: progress.VerificationPredicate{Kind: "exit_status", Checker: checkerSrc, Selector: "full", Expected: "0"},
+		}}}}
+		added, err := store.Apply(t.Context(), "sess-1", mut, progresstest.Turn{ID: "turn-1"})
 		testutil.FailErr(t, "apply live objective "+label, err)
 		idx := len(added.Snapshot.Rows) - 1
 		return added.Snapshot.Rows[idx].Verification, idx
@@ -440,7 +417,7 @@ func TestSettlementCrossIntentAndMissingIdentityFailClosed(t *testing.T) {
 func TestAnUnrecordedEndNeverPassesAndTheFirstRecordedEndStands(t *testing.T) {
 	storeDB := testdbfixture.Open(t, "settlement-ordering.db")
 	testdbseed.InsertWorkflowRun(t, storeDB, "run-1", "sess-1", testdbseed.DefaultProjectID)
-	store := progress.NewSQLStore(storeDB)
+	store := progresstest.Over(storeDB, progress.NewSQLStore(storeDB))
 	recorder := invocation.NewSQLRecorder(storeDB)
 	bindings := recorder.VerificationBindings()
 	settler := Settler{Recorder: recorder, ProgressStore: store}
@@ -451,15 +428,11 @@ func TestAnUnrecordedEndNeverPassesAndTheFirstRecordedEndStands(t *testing.T) {
 	liveRev, liveRoot := sourceledger.VerificationState(t.Context(), ledger.Inventory, workspace)
 
 	const checkerSrc = "tox -e full"
-	mut, err := progress.PrepareMutation(map[string]any{
-		"add": []any{map[string]any{"label": "Run live full gate"}},
-		"objective": map[string]any{
-			"artifact":  map[string]any{"kind": "source_tree", "identity": liveRoot, "version": liveRev},
-			"predicate": map[string]any{"kind": "exit_status", "checker": checkerSrc, "selector": "full", "expected": "0"},
-		},
-	})
-	testutil.FailErr(t, "prepare live objective", err)
-	added, err := store.Apply(t.Context(), "sess-1", mut, progress.ApplyOptions{TurnID: "turn-1"})
+	mut := progresstest.Edit{Add: []progresstest.Item{{Label: "Run live full gate", Objective: &progress.ObjectiveSpec{
+		Artifact:  progress.VerificationArtifact{Kind: "source_tree", Identity: liveRoot, Version: liveRev},
+		Predicate: progress.VerificationPredicate{Kind: "exit_status", Checker: checkerSrc, Selector: "full", Expected: "0"},
+	}}}}
+	added, err := store.Apply(t.Context(), "sess-1", mut, progresstest.Turn{ID: "turn-1"})
 	testutil.FailErr(t, "apply live objective", err)
 	liveObj := added.Snapshot.Rows[0].Verification.Objective
 	liveDeclared := added.Snapshot.Rows[0].Verification.DeclaredAt
@@ -532,30 +505,26 @@ type failOnceProgressStore struct {
 	failRemaining int
 }
 
-func (f *failOnceProgressStore) Apply(ctx context.Context, sessionID string, m progress.Mutation, opts progress.ApplyOptions) (progress.MutationResult, error) {
+func (f *failOnceProgressStore) Observe(ctx context.Context, sessionID string, observed progress.Observed) (progress.Check, error) {
 	if f.failRemaining > 0 {
 		f.failRemaining--
-		return progress.MutationResult{}, errors.New("injected progress store failure")
+		return progress.Check{}, errors.New("injected progress store failure")
 	}
-	return f.Store.Apply(ctx, sessionID, m, opts)
+	return f.Store.Observe(ctx, sessionID, observed)
 }
 
 func TestSettlementStorageFailureConvergesOnReplay(t *testing.T) {
 	db := testdbfixture.Open(t, "settlement-converge.db")
 	testdbseed.InsertWorkflowRun(t, db, "run-1", "sess-1", testdbseed.DefaultProjectID)
-	baseStore := progress.NewSQLStore(db)
+	baseStore := progresstest.Over(db, progress.NewSQLStore(db))
 	recorder := invocation.NewSQLRecorder(db)
 	bindings := recorder.VerificationBindings()
 
-	mutation, err := progress.PrepareMutation(map[string]any{
-		"add": []any{map[string]any{"label": "Run full gate"}},
-		"objective": map[string]any{
-			"artifact":  map[string]any{"kind": "source_tree", "identity": "root-digest", "version": "rev-1"},
-			"predicate": map[string]any{"kind": "exit_status", "checker": "tox -e full", "selector": "full", "expected": "0"},
-		},
-	})
-	testutil.FailErr(t, "prepare mutation", err)
-	added, err := baseStore.Apply(t.Context(), "sess-1", mutation, progress.ApplyOptions{TurnID: "turn-1"})
+	mutation := progresstest.Edit{Add: []progresstest.Item{{Label: "Run full gate", Objective: &progress.ObjectiveSpec{
+		Artifact:  progress.VerificationArtifact{Kind: "source_tree", Identity: "root-digest", Version: "rev-1"},
+		Predicate: progress.VerificationPredicate{Kind: "exit_status", Checker: "tox -e full", Selector: "full", Expected: "0"},
+	}}}}
+	added, err := baseStore.Apply(t.Context(), "sess-1", mutation, progresstest.Turn{ID: "turn-1"})
 	testutil.FailErr(t, "apply mutation", err)
 	obj := added.Snapshot.Rows[0].Verification.Objective
 
@@ -665,17 +634,13 @@ func TestPreExecutionRefusalWithAdmittedActivityAndZeroChildrenIsUnstarted(t *te
 	testdbseed.InsertWorkflowRun(t, storeDB, "run-1", "sess-1", testdbseed.DefaultProjectID)
 	recorder := invocation.NewSQLRecorder(storeDB)
 	bindings := recorder.VerificationBindings()
-	pstore := progress.NewSQLStore(storeDB)
+	pstore := progresstest.Over(storeDB, progress.NewSQLStore(storeDB))
 
-	mut, err := progress.PrepareMutation(map[string]any{
-		"add": []any{map[string]any{"label": "Check denied probe"}},
-		"objective": map[string]any{
-			"artifact":  map[string]any{"kind": "source_tree", "identity": "repo/x", "version": "rev-1"},
-			"predicate": map[string]any{"kind": "exit_status", "checker": refusedChecker, "selector": "probe", "expected": "0"},
-		},
-	})
-	testutil.FailErr(t, "prepare objective", err)
-	added, err := pstore.Apply(t.Context(), "sess-1", mut, progress.ApplyOptions{TurnID: "turn-1"})
+	mut := progresstest.Edit{Add: []progresstest.Item{{Label: "Check denied probe", Objective: &progress.ObjectiveSpec{
+		Artifact:  progress.VerificationArtifact{Kind: "source_tree", Identity: "repo/x", Version: "rev-1"},
+		Predicate: progress.VerificationPredicate{Kind: "exit_status", Checker: refusedChecker, Selector: "probe", Expected: "0"},
+	}}}}
+	added, err := pstore.Apply(t.Context(), "sess-1", mut, progresstest.Turn{ID: "turn-1"})
 	testutil.FailErr(t, "seed progress", err)
 	obj := added.Snapshot.Rows[0].Verification.Objective
 	binding := invocation.ProgramObjectiveBinding{

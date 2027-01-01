@@ -151,7 +151,7 @@ func TestWorkerRowStacksOnTheNamedResult(t *testing.T) {
 	f, first := pendingSource(t, "stacked-row")
 	wiring.AttachDefaultAmbient(t, f.h, f.ctx, f.sess.ID)
 	testutil.FailErr(t, "orient coordinator", f.h.Workflows.Manager.Fanout.RecordBoardOrientReady(f.ctx, f.sess.ID, "stacked-row"))
-	f.run("update_progress", f.h.ProgressUpdateArgs(t, f.ctx, f.sess.ID, "## Progress\n- [x] Changed the source.\n- [ ] Copy the source.\n"))
+	f.h.WritePlan(t, f.ctx, f.sess.ID, "## Progress\n- [x] Changed the source.\n- [ ] Copy the source.\n")
 	insert := func(handle string) string {
 		return `sqlite3 "$db/records.db" "INSERT INTO workers(name,agent_type,brief,scope) VALUES ('consumer','implementer','{\"goal\":\"Copy the source.\",\"done_when\":[\"copy.txt has the source.\"]}','{\"mode\":\"write\",\"paths\":[\"copy.txt\"],\"base_overlay_id\":\"` + handle + `\"}')"`
 	}

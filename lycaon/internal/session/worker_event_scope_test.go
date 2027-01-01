@@ -21,7 +21,6 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/oar"
-	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/resourcelifecycle"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
@@ -281,7 +280,7 @@ func TestTaskPolicyRejectsPendingPhaseObligation(t *testing.T) {
 func TestBeforeToolResolvesTaskIdentityAndRendersRejects(t *testing.T) {
 	ctx := context.Background()
 	mgr, sess, _ := newSynthesisDelayManager(t)
-	progresstest.SeedRows(t, mgr.RewindRuntime.Progress, sess.ID, progress.RowSpec{Label: "active item"})
+	progresstest.SeedRows(t, mgr.RewindRuntime.Progress, sess.ID, progresstest.Item{Label: "active item"})
 
 	resolver := workeradmission.TaskIdentityResolver{
 		WorkflowWork: func(_ context.Context, _, workID string) (spawn.WorkflowWork, bool, error) {

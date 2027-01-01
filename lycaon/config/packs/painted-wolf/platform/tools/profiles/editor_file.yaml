@@ -10,11 +10,9 @@ record_write_operations:
 tools:
   command: sticky
   python: sticky
-  recall: sticky
   restore_version: sticky
   scan_query: sticky
   scan_list: sticky
-  pack_board: sticky
   read_review: sticky
   skills_read: sticky
   secret_generate: sticky

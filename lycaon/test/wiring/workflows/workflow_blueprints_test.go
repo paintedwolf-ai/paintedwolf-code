@@ -379,9 +379,7 @@ func runGatedWorkflowSubtest(t *testing.T) {
 	call.Identity.ToolCallID = uuid.NewString()
 	_, err = h.ToolRegistry.Run(ctx, "promote_overlay", map[string]any{"overlay_id": r1ID}, call)
 	testutil.FailErr(t, "promote R1", err)
-	call.Identity.ToolCallID = uuid.NewString()
-	_, err = h.ToolRegistry.Run(ctx, "update_progress", h.ProgressUpdateArgs(t, ctx, sess.ID, "## Progress\n- [x] implemented\n"), call)
-	testutil.FailErr(t, "update_progress", err)
+	h.WritePlan(t, ctx, sess.ID, "## Progress\n- [x] implemented\n")
 
 	coverageArg := func(cite api.CitationGroundingCitedEvidence) map[string]any {
 		cur, gErr := h.Workflows.Manager.Store.Runs.Get(ctx, run.ID)

@@ -93,7 +93,7 @@ func toolCapturesFrom(tc tools.ToolContext) toolCaptures {
 		workerReport:             out.WorkerReport,
 		completion:               out.Completion,
 		turnEffect:               out.TurnEffect,
-		recordNotices:            guidance.RenderRecordOutcomeNotices(out.Facts.RecordOutcomeNotices),
+		recordNotices:            append(guidance.RenderRowWrites(out.Facts.RowWrites), guidance.RenderRecordOutcomeNotices(out.Facts.RecordOutcomeNotices)...),
 	}
 	if unknown := guidance.RenderRecordOutcomeUnknown(out.Facts); unknown != "" {
 		record.recordNotices = append(record.recordNotices, unknown)

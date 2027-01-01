@@ -27,8 +27,8 @@ func TestPhaseEntryStopsWhenProgressCannotCommit(t *testing.T) {
 	database := testdbfixture.Open(t, "phase-progress-failure")
 	testdbseed.InsertWorkflowRun(t, database, "parent", "session", testdbseed.DefaultProjectID)
 	records := store.NewSQL(database)
-	plans := progress.NewSQLStore(database, records)
-	progresstest.SeedRows(t, plans, "session", progress.RowSpec{Label: "Retain"})
+	plans := progresstest.Over(database, progress.NewSQLStore(database, records))
+	progresstest.SeedRows(t, plans, "session", progresstest.Item{Label: "Retain"})
 
 	_, err := database.ExecContext(t.Context(), `INSERT INTO workflow_runs(id,session_id,project_id,workflow_id,workflow_version,status,current_phase,parent_run_id,created_at,updated_at) SELECT 'child',session_id,project_id,workflow_id,workflow_version,status,current_phase,id,created_at,updated_at FROM workflow_runs WHERE id='parent'`)
 	testutil.FailErr(t, "insert child run", err)

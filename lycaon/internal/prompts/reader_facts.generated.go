@@ -57,7 +57,6 @@ var declaredReaderFactScalarNames = []string{
 	"python_resolves_secrets",
 	"read_globs",
 	"read_scope_set",
-	"recall_may_widen",
 	"requestable_capabilities",
 	"reviews_confined_writes",
 	"root_count",
@@ -149,7 +148,6 @@ var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
 	"python_resolves_secrets":             {Name: "python_resolves_secrets", Type: "bool", States: "Python is offered in a project with a running portable Python service and a managed secret resolver. The effective runner must allow mutation and network egress outside ask mode. A worker needs write scope and its own branch."},
 	"read_globs":                          {Name: "read_globs", Type: "[]string", States: "Readable path globs for this coordinator surface."},
 	"read_scope_set":                      {Name: "read_scope_set", Type: "bool", States: "The profile names the project paths it can read. Without names, every project path is in its read scope."},
-	"recall_may_widen":                    {Name: "recall_may_widen", Type: "bool", States: "Recall supports widening beyond the current leg."},
 	"requestable_capabilities":            {Name: "requestable_capabilities", Type: "[]string", States: "Capability group labels for tools loadable via request_tools."},
 	"reviews_confined_writes":             {Name: "reviews_confined_writes", Type: "bool", States: "Declared writes outside attached workspace roots and session scratch require review."},
 	"root_count":                          {Name: "root_count", Type: "int", States: "Workspace roots attached to the session."},
@@ -273,7 +271,6 @@ var (
 	ReaderFactPythonResolvesSecrets           = ReaderScalarKey[bool]{Name: "python_resolves_secrets", Type: "bool"}
 	ReaderFactReadGlobs                       = ReaderScalarKey[[]string]{Name: "read_globs", Type: "[]string"}
 	ReaderFactReadScopeSet                    = ReaderScalarKey[bool]{Name: "read_scope_set", Type: "bool"}
-	ReaderFactRecallMayWiden                  = ReaderScalarKey[bool]{Name: "recall_may_widen", Type: "bool"}
 	ReaderFactRequestableCapabilities         = ReaderScalarKey[[]string]{Name: "requestable_capabilities", Type: "[]string"}
 	ReaderFactReviewsConfinedWrites           = ReaderScalarKey[bool]{Name: "reviews_confined_writes", Type: "bool"}
 	ReaderFactRootCount                       = ReaderScalarKey[int]{Name: "root_count", Type: "int"}

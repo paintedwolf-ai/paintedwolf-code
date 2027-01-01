@@ -336,7 +336,8 @@ type CodedError interface {
 func (r Relation) Pins() []Require { return slices.Concat(r.Requires, r.Disambiguates) }
 
 // Example is a query of the right shape for a relation that requires a value:
-// each value that names the record comes from the newest row of its declared source.
+// each value that names the record comes from the newest row of its declared source,
+// or is the declared example.
 // Names are catalog identifiers, never model text.
 func (r Relation) Example() string {
 	pins := r.Pins()
@@ -352,6 +353,10 @@ func (r Relation) Example() string {
 	var groups []*group
 	pin := make([]string, 0, len(pins))
 	for _, q := range pins {
+		if q.Example != "" {
+			pin = append(pin, fmt.Sprintf("r.%s = %s", q.Column, SQLText(q.Example)))
+			continue
+		}
 		var g *group
 		for _, candidate := range groups {
 			if candidate.source == q.From.Relation && candidate.order == q.From.Order {

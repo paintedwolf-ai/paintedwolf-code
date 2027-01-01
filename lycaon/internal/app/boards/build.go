@@ -113,14 +113,6 @@ func (r *Runtime) WireBoardAndResearch(ctx context.Context) error {
 		return r.deps.Settings.Service.SecurityScanners.Effective().Enabled
 	})
 
-	if err := board.RegisterBoardTools(r.deps.Execution.Host.Registry, board.ToolDeps{
-		Builder:            r.Snapshot,
-		PlanWorkers:        r.deps.Workers.Plan.PlanWorkers,
-		ActiveReservations: r.deps.Sessions.Manager.Workers.Workspaces.Reservations,
-		ChangedSummary:     r.deps.Sessions.Manager.Workers.Changed.Summary,
-	}); err != nil {
-		return fmt.Errorf("board tools: %w", err)
-	}
 	if err := workflowreview.RegisterReadReviewTool(r.deps.Execution.Host.Registry, r.deps.Workflows.Manager.Assignments.View); err != nil {
 		return fmt.Errorf("read_review tool: %w", err)
 	}

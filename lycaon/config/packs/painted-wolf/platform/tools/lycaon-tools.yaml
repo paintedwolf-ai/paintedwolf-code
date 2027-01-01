@@ -27,6 +27,5 @@ tools:
   # plan_from_blueprint blueprint seeding
   - plan_from_blueprint
 
-  # pack_board and read_review orientation and review readers
-  - pack_board
+  # read_review reads the bound reviewer view
   - read_review

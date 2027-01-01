@@ -7,10 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/progress/progresstest"
-	"github.com/lycaon/lycaon/internal/session/progressclosure"
-	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -21,15 +18,15 @@ func (s programSessions) Get(_ context.Context, id string) (*api.Session, error)
 func TestProgramProgressUsesLiveRootStoreAndWorkerFacts(t *testing.T) {
 	store := programSessions{"parent": {ID: "parent"}, "child": {ID: "child", ParentSessionID: "parent", RootSessionID: "parent"}}
 	owner := progresstest.New(t, "parent", "child")
-	progresstest.SeedRows(t, owner, "parent", progress.RowSpec{Label: "Root task"})
-	progresstest.SeedRows(t, owner, "child", progress.RowSpec{Label: "Child-only task"})
+	progresstest.SeedRows(t, owner, "parent", progresstest.Item{Label: "Root task"})
+	progresstest.SeedRows(t, owner, "child", progresstest.Item{Label: "Child-only task"})
 	svc := &Service{store: store, progress: owner}
 	state, err := svc.ProgramProgressState(t.Context(), "child")
 	testutil.FailErr(t, "read actual root facts", err)
 	if state.SessionID != "child" || state.RootSessionID != "parent" || state.Missing || state.OpenSteps != 1 || !state.WorkerChild || state.ReviewLoopActive {
 		t.Fatalf("incorrect root/session facts: %+v", state)
 	}
-	progresstest.UpdateRows(t, owner, "parent", progress.UpdateRowSpec{ID: "p1", State: progresstest.State(progress.ProgressStateDone)})
+	progresstest.UpdateRows(t, owner, "parent", progresstest.Change{ID: "p1", State: progresstest.State(progress.ProgressStateDone)})
 	state, err = svc.ProgramProgressState(t.Context(), "parent")
 	testutil.FailErr(t, "read current root facts", err)
 	if state.Missing || state.OpenSteps != 0 || state.WorkerChild {

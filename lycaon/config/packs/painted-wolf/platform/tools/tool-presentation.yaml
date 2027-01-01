@@ -113,6 +113,37 @@ retired_tools:
     wait_tool: true
     title_format: wait
     activity: {headline: "waiting", salience: incidental, role: coordination}
+  recall:
+    label: "Recall"
+    title_keys: [query]
+    running_label: "Recalling…"
+    title_format: recall
+    activity: {headline: "recalling context", salience: supporting, role: investigation}
+    noun: query
+  pack_board:
+    label: "Coordination board"
+    # detail_level is a closed enum.
+    title_keys: []
+    visibility: coordinator_internal
+    activity: {headline: "coordinating", salience: primary, role: coordination}
+  ask_user:
+    label: "Ask you"
+    running_label: "Asking you…"
+    title_keys: [prompt]
+    # The question is a workflow_feedback card, not this row.
+    activity: {headline: "coordinating", salience: incidental, role: coordination}
+  answer_decision:
+    label: "Answer decision"
+    running_label: "Answering a worker…"
+    title_keys: [answer]
+    # The reader needs to see which way a worker's question went.
+    activity: {headline: "resolving decisions", salience: defining, role: coordination}
+    title_fallback: "Worker decision"
+    suppress_subject_detail: true
+  request_decision:
+    label: "Decision"
+    title_keys: [question]
+    activity: {headline: "resolving decisions", salience: defining, role: coordination}
   update_progress:
     label: "Update progress"
     title_keys: [replace, add, update, remove, acknowledge_results]
@@ -450,12 +481,6 @@ tools:
     title_keys: [moves]
     activity: {headline: "managing files", salience: defining, role: mutation}
     noun: path
-  pack_board:
-    label: "Coordination board"
-    # detail_level is a closed enum.
-    title_keys: []
-    visibility: coordinator_internal
-    activity: {headline: "coordinating", salience: primary, role: coordination}
   page_act:
     label: "Act on page"
     # Titled from the drive script by the Den resolver; a page id is a uuid.
@@ -571,13 +596,6 @@ tools:
     discovery: true
     activity: {headline: "coordinating", salience: incidental, role: coordination}
     noun: skill
-  recall:
-    label: "Recall"
-    title_keys: [query]
-    running_label: "Recalling…"
-    title_format: recall
-    activity: {headline: "recalling context", salience: supporting, role: investigation}
-    noun: query
   terminal_close:
     label: "Terminal session"
     title_keys: []

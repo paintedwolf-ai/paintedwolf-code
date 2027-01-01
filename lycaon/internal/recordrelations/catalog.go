@@ -131,10 +131,12 @@ type Source struct {
 	Order    string `yaml:"order"`
 }
 
-// Require is a column a read must pin by equality.
+// Require is a column a read must pin by equality. Its value in an example comes
+// from a record, or is Example when no record holds one.
 type Require struct {
-	Column string `yaml:"column"`
-	From   Source `yaml:"from"`
+	Column  string `yaml:"column"`
+	From    Source `yaml:"from,omitempty"`
+	Example string `yaml:"example,omitempty"`
 }
 
 // Field accounts for one field of a reader's typed result that is not a
@@ -244,6 +246,8 @@ type Catalog struct {
 	// OutcomeNoticesUnknown is told when the outcomes of written records cannot
 	// be read.
 	OutcomeNoticesUnknown string         `yaml:"outcome_notices_unknown"`
+	RowCounts             RowCountText   `yaml:"row_counts"`
+	Unmatched             UnmatchedText  `yaml:"unmatched"`
 	Relations             map[Name]Entry `yaml:"relations"`
 }
 
@@ -256,6 +260,11 @@ func Load() (Catalog, error) {
 	c, err := Parse(data)
 	if err == nil && strings.TrimSpace(c.OutcomeNoticesUnknown) == "" {
 		err = errors.New("record relations: outcome_notices_unknown has no words")
+	}
+	for _, text := range []string{c.RowCounts.Changed, c.RowCounts.Same, c.Unmatched.Change, c.Unmatched.Add} {
+		if err == nil && strings.TrimSpace(text) == "" {
+			err = errors.New("record relations: row_counts or unmatched has no words")
+		}
 	}
 	return c, err
 }
@@ -276,6 +285,9 @@ func Parse(data []byte) (Catalog, error) {
 	}
 	for _, name := range c.Names() {
 		for _, r := range c.Relations[name].pins() {
+			if r.Example != "" {
+				continue
+			}
 			if _, ok := c.Relations[r.From.Relation]; !ok {
 				return Catalog{}, fmt.Errorf("record relation %s: %s takes values from unknown relation %s", name, r.Column, r.From.Relation)
 			}
@@ -357,8 +369,9 @@ func (e Entry) validate() error {
 		return errors.New("a relation declares evidence or read_columns, not both")
 	}
 	for _, r := range e.pins() {
-		if r.Column == "" || r.From.Relation == "" || r.From.Column == "" || r.From.Order == "" {
-			return errors.New("a pinned column needs a value source with an order")
+		sourced := r.From.Relation != "" && r.From.Column != "" && r.From.Order != ""
+		if r.Column == "" || sourced == (r.Example != "") {
+			return errors.New("a pinned column needs either a value source with an order or an example")
 		}
 	}
 	if e.Reader != "" && e.Reader != ReaderNone {

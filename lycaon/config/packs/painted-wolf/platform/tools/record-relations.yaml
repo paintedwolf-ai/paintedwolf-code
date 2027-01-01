@@ -28,7 +28,8 @@
 # completeness  delivery_only | retained_body | ledger_window | git_history | inventory_revision |
 #               host_snapshot
 # requires      columns a read must pin by equality, each with the relation and
-#               column a host-built example takes a value from (newest by order)
+#               column a host-built example takes a value from (newest by order),
+#               or with an example of its own when no record holds the value
 # disambiguates columns a query must read when the required values name more than
 #               one record; the example pins them too
 # reads_from    integer column whose lower bound the reader applies itself
@@ -75,13 +76,24 @@
 #               where say otherwise; each (or or_each) is the argument with one row
 #               per element, clear the one that replaces all rows, and prefix
 #               what stands before the number of a row that where finds
+# row_counts    what every result says of the rows a call wrote: {relation} with the
+#               count changed, and the count that already held the values asked for
+# unmatched     what every result says of a statement that succeeded and wrote no
+#               row: change is an UPDATE or DELETE, and {query} reads the rows
+#               there are; add is an INSERT from a query without rows
 # Every entry states either fields or reader.
 
-owners: [source_ledger]
-
-owners: [findings, progress, watches]
+owners: [findings, progress, sessions, source_ledger, watches]
 
 outcome_notices_unknown: "row outcomes could not be read; inspect your rows before relying on them"
+
+row_counts:
+  changed: "`{relation}`: {count} changed"
+  same: "`{relation}`: {count} already held what you asked for"
+
+unmatched:
+  change: '`{form} {relation}` found no row to change, so nothing changed. This shows the rows there are: `{query}`'
+  add: '`INSERT INTO {relation}` added nothing: its SELECT found no row.'
 
 relations:
   git_commits:
@@ -176,33 +188,7 @@ relations:
     completeness: retained_body
     presentation: { tool: recall }
     subject: messages
-    fields:
-      - { field: recall.Result.history, column: message_id }
-      - { field: recall.Result.scope_stated, drop: echo }
-      - { field: recall.Result.query_stated, drop: echo }
-      - { field: recall.Result.count, drop: derived }
-      - { field: recall.Result.removed, drop: derived }
-      - { field: recall.Result.unknown_workers, drop: derived }
-      - { field: recall.Result.workers, drop: derived }
-      - { field: recall.Result.workers_omitted, drop: paging }
-      - { field: recall.Result.facets, drop: derived }
-      - { field: recall.Result.truncated, drop: paging }
-      - { field: recall.Result.issues, drop: prose }
-      - { field: recall.Result.next_action, drop: prose }
-      - { field: recall.Result.receipt, drop: receipt }
-      - { field: recall.Result.next_request, drop: paging }
-      - { field: recall.HistoryPage.format, drop: echo }
-      - { field: recall.HistoryPage.entries, column: message_id }
-      - { field: recall.HistoryPage.next_after_ord, drop: paging }
-      - { field: recall.HistoryPage.next_offset, drop: paging }
-      - { field: recall.HistoryPage.through_ord, drop: paging }
-      - { field: recall.HistoryPage.source_changed, drop: derived }
-      - { field: recall.HistoryPage.recorded, drop: derived }
-      - { field: recall.HistoryEntry.record_request, drop: paging }
-      - { field: recall.HistoryEntry.content, column: body }
-      - { field: recall.HistoryEntry.runes, drop: derived }
-      - { field: recall.HistoryEntry.offset, drop: paging }
-      - { field: recall.HistoryEntry.seq, column: source_seq }
+    reader: none
     watch:
       unwatchable_reason: feeds_delivery
   message_parts:
@@ -215,8 +201,7 @@ relations:
     completeness: retained_body
     presentation: { tool: recall }
     subject: messages
-    fields:
-      - { field: recall.HistoryEntry.handles, column: handle_id }
+    reader: none
     watch:
       unwatchable_reason: feeds_delivery
   observations:
@@ -229,19 +214,40 @@ relations:
     completeness: delivery_only
     presentation: { tool: recall, noun: results }
     subject: messages
-    fields:
-      - { field: recall.Result.hits, column: handle_id }
-      - { field: recall.Hit.record_request, drop: related }
-      - { field: recall.Hit.handle, column: handle_id }
-      - { field: recall.Hit.hit_id, drop: derived }
-      - { field: recall.Hit.worker, column: worker_id }
-      - { field: recall.Hit.mine, drop: derived }
-      - { field: recall.Hit.observed_at, column: created_at }
-      - { field: recall.Hit.currency, drop: derived }
-      - { field: recall.Hit.body_truncated, column: complete }
-      - { field: recall.Result.resolution, column: resolution }
+    reader: none
     watch:
       unwatchable_reason: feeds_delivery
+  search:
+    database: records
+    kind: session
+    owner: sessions
+    evidence: { kind: none }
+    untrusted: [snippet]
+    persistable: false
+    completeness: delivery_only
+    presentation: { tool: recall, noun: results }
+    subject: messages
+    released_reads:
+      recall:
+        - only: { widen: ["", subtree] }
+          select: [handle_id, session_id, kind, path, snippet, created_at]
+          where:
+            - { column: query, argument: query }
+          oldest: rank
+          limit: limit
+        - only: { widen: [project, all] }
+          select: [handle_id, session_id, kind, path, snippet, created_at]
+          where:
+            - { column: query, argument: query }
+            - { column: scope, argument: widen }
+          oldest: rank
+          limit: limit
+    requires:
+      - { column: query, example: login timeout }
+    reader: none
+    watch:
+      unwatchable_reason: feeds_delivery
+
   observation_lines:
     database: records
     kind: session
@@ -256,8 +262,7 @@ relations:
       - { column: handle_id, from: { relation: observations, column: handle_id, order: created_at } }
     disambiguates:
       - { column: session_id, from: { relation: observations, column: session_id, order: created_at } }
-    fields:
-      - { field: recall.Hit.body, column: text }
+    reader: none
   process_details:
     database: records
     kind: session
@@ -488,6 +493,18 @@ relations:
     completeness: retained_body
     presentation: { tool: worker_records }
     subject: workers
+    released_reads:
+      pack_board:
+        - only: { detail_level: ["", status, compact] }
+          select: [name, state, reason, about, round]
+          where:
+            - { column: blueprint_path, argument: plan, optional: true }
+          oldest: attention_rank
+        - only: { detail_level: [full, forensic] }
+          select: [name, state, reason, about, round, brief, scope, files, workspace_state, latest_task_id, results_ahead, unread_messages]
+          where:
+            - { column: blueprint_path, argument: plan, optional: true }
+          oldest: attention_rank
     fields:
       - { field: worker.workerHistoryResult.worker, column: name }
       - { field: worker.workerHistoryResult.scope_mode, drop: related }
@@ -1056,14 +1073,16 @@ relations:
     persistable: false
     completeness: delivery_only
     subject: workers
-    fields:
-      - { field: board.readFindingsPageResult.findings, column: finding_id }
-      - { field: board.readFindingsPageResult.next_after, drop: paging }
-      - { field: board.readFindingsPageResult.has_more, drop: paging }
-      - { field: api.Finding.id, column: seq }
-      - { field: api.Finding.has_body, drop: derived }
-      - { field: api.Finding.agent, column: agent }
-      - { field: api.Finding.recorded_at, column: created_at }
+    released_reads:
+      read_findings:
+        - select: [finding_id, seq, agent, summary, body, ref]
+          where:
+            - { column: seq, argument: finding_id }
+        - select: [finding_id, seq, agent, summary, ref]
+          where:
+            - { column: seq, argument: findings_after, compare: ">", optional: true }
+          oldest: seq
+    reader: none
     watch:
       kind: state
       revision_scope: session
