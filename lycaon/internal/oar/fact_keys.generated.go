@@ -699,7 +699,6 @@ var (
 	KeyPurposeListDeleteTargets                 = NewFactKey[bool]("paintedwolf.purpose_list_delete_targets", oarcore.TypeBool)
 	KeyPurposePreviewQuery                      = NewFactKey[bool]("paintedwolf.purpose_preview_query", oarcore.TypeBool)
 	KeyPurposePreviewStream                     = NewFactKey[bool]("paintedwolf.purpose_preview_stream", oarcore.TypeBool)
-	KeyPwd                                      = NewFactKey[string]("paintedwolf.pwd", oarcore.TypeString)
 	KeyPythonFoldersDisplay                     = NewFactKey[string]("paintedwolf.python_folders_display", oarcore.TypeString)
 	KeyPythonGuest                              = NewFactKey[bool]("paintedwolf.python_guest", oarcore.TypeBool)
 	KeyPythonHTTPRequest                        = NewFactKey[bool]("paintedwolf.python_http_request", oarcore.TypeBool)

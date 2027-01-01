@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -71,38 +70,5 @@ func TestSessionAreaDisplayIgnoresUnsetAreas(t *testing.T) {
 	}
 	if got := sessionAreaDisplay(tctx, ""); got != "" {
 		t.Fatalf("empty dir = %q, want empty", got)
-	}
-}
-
-func TestRejectPwdEnvMismatchNamesBothDirectoriesInDisplayForm(t *testing.T) {
-	tctx, app, lib, _, _ := dirDisplayContext(t)
-	cwd := filepath.Join(app, "src")
-	testutil.FailErr(t, "create cwd", os.MkdirAll(cwd, 0o755))
-
-	for _, env := range []map[string]string{
-		nil,
-		{"HOME": "/home/agent"},
-		{"PWD": ""},
-		{"PWD": cwd},
-		{"PWD": "."},
-	} {
-		if reject := rejectPwdEnvMismatch(tctx, env, "make", cwd, "src"); reject != nil {
-			t.Fatalf("env %v rejected: %+v", env, reject)
-		}
-	}
-
-	wantLibPkg := filepath.Join(lib, "pkg")
-	reject := rejectPwdEnvMismatch(tctx, map[string]string{"PWD": wantLibPkg}, "make", cwd, "src")
-	if reject == nil || reject.Code != policycode.CommandPwdNotCwd {
-		t.Fatalf("mismatched PWD = %+v, want COMMAND_PWD_NOT_CWD", reject)
-	}
-	if reject.Data["cwd"] != "src" || reject.Data["pwd"] != wantLibPkg || reject.Data["command"] != "make" {
-		t.Fatalf("rejection data = %v, want cwd src, pwd %s", reject.Data, wantLibPkg)
-	}
-
-	wantOther := filepath.Join(app, "other")
-	relative := rejectPwdEnvMismatch(tctx, map[string]string{"PWD": "../other"}, "make", cwd, "src")
-	if relative == nil || relative.Data["pwd"] != wantOther {
-		t.Fatalf("relative PWD rejection = %+v, want pwd resolved against cwd as %s", relative, wantOther)
 	}
 }

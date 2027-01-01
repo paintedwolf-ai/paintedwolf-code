@@ -154,9 +154,6 @@ func runCommandForeground(
 	if err := tools.ValidateWorkerBranch(ctx, tctx); err != nil {
 		return RunOutcome{}, err
 	}
-	if tr := rejectPwdEnvMismatch(tctx, hostEnv, CanonicalCommandKey(tctx, args), cwd, cwdDisplay); tr != nil {
-		return RunOutcome{}, tr
-	}
 	cmdKey := CanonicalCommandKey(tctx, args)
 	approach := commandFailureApproachKey(CanonicalToolArgs(tctx, args))
 	observeSource := commandSourceReader(ctx, tctx, commandFailureSourceRoot(tctx, cwd))
@@ -509,29 +506,6 @@ func bindCommandForegroundConfine(
 	lease.ReportPersonWaits(ctx)
 	bound.lease = lease
 	return bound, nil
-}
-
-// rejectPwdEnvMismatch rejects conflicting working-directory inputs.
-func rejectPwdEnvMismatch(tctx tools.ToolContext, env map[string]string, canonicalCommand, cwd, cwdDisplay string) *toolrejection.ToolReject {
-	pwd := env["PWD"]
-	if pwd == "" {
-		return nil
-	}
-	if !filepath.IsAbs(pwd) {
-		pwd = filepath.Join(cwd, pwd)
-	}
-	pwd = filepath.Clean(pwd)
-	if pwd == filepath.Clean(cwd) {
-		return nil
-	}
-	return &toolrejection.ToolReject{
-		Code: policycode.CommandPwdNotCwd,
-		Data: map[string]any{
-			"command": canonicalCommand,
-			"cwd":     commandDirDisplay(tctx, cwdDisplay),
-			"pwd":     pwd,
-		},
-	}
 }
 
 // commandFolder places a command for the removal of attached folders.

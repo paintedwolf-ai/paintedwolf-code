@@ -2750,9 +2750,6 @@ host_facts:
  - name: paintedwolf.provider
    type: string
    diagnostic: true
- - name: paintedwolf.pwd
-   type: string
-   diagnostic: true
  - name: paintedwolf.redirect
    type: bool
    diagnostic: true
