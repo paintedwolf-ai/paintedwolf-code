@@ -2,6 +2,8 @@ package inspector
 
 import (
 	"bytes"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,7 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func TestEvidenceCutShortByACrashLeavesTheOtherRecordsReadable(t *testing.T) {
+func TestNextCheckMakesEvidenceCutShortByACrashReadable(t *testing.T) {
 	root := t.TempDir()
 	store := NewJSONLStore("evidence")
 	record := func(id string) evidence.Record {
@@ -23,28 +25,32 @@ func TestEvidenceCutShortByACrashLeavesTheOtherRecordsReadable(t *testing.T) {
 	whole, err := os.ReadFile(path)
 	testutil.FailErr(t, "read evidence", err)
 	firstEnd := bytes.IndexByte(whole, '\n') + 1
-	ids := func() []string {
-		t.Helper()
+	read := func() ([]string, error) {
 		records, err := store.ReadAll(t.Context(), root, "run", "tests", evidence.GateTypeVerify)
-		testutil.FailErr(t, "read evidence", err)
-		var out []string
+		var ids []string
 		for _, r := range records {
-			out = append(out, r.RecordID)
+			ids = append(ids, r.RecordID)
 		}
-		return out
+		return ids, err
 	}
 	for cut := firstEnd; cut < len(whole); cut++ {
 		testutil.FailErr(t, "cut evidence", os.WriteFile(path, whole[:cut], 0o600))
 		want := []string{"first"}
-		if cut == len(whole)-1 {
-			want = append(want, "second")
+		switch got, err := read(); {
+		case cut == firstEnd || cut == len(whole)-1:
+			if cut > firstEnd {
+				want = append(want, "second")
+			}
+			if err != nil || !slices.Equal(got, want) {
+				t.Fatalf("cut at %d: read %v, %v, want %v", cut, got, err, want)
+			}
+		case !errors.Is(err, io.ErrUnexpectedEOF):
+			t.Fatalf("cut at %d: read %v, %v, want the incomplete record reported", cut, got, err)
 		}
-		if got := ids(); !slices.Equal(got, want) {
-			t.Fatalf("cut at %d: read %v, want %v", cut, got, want)
-		}
+		want = append(want, "third")
 		testutil.FailErr(t, "write after the cut", store.Append(t.Context(), root, record("third")))
-		if got := ids(); !slices.Equal(got, append(want, "third")) {
-			t.Fatalf("cut at %d: after the next record read %v, want %v", cut, got, append(want, "third"))
+		if got, err := read(); err != nil || !slices.Equal(got, want) {
+			t.Fatalf("cut at %d: after the next record read %v, %v, want %v", cut, got, err, want)
 		}
 	}
 }

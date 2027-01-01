@@ -2,8 +2,6 @@ package worker
 
 import (
 	"context"
-	"errors"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -12,9 +10,11 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/session/projectcontrol"
+	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -53,6 +53,9 @@ func TestConfirmedRemovalGivesUpUnreadableChanges(t *testing.T) {
 				job := f.completeWithChange(t, task, func() {
 					testutil.FailErr(t, "edit", os.WriteFile(filepath.Join(task.WorkspaceRoot, "main.go"), []byte("package changed\n"), 0o644))
 				})
+				// A copy that still stands is kept after any decision, so the job holds a cleared one.
+				testbaseline.StageCopyEviction(t, f.manager, job.WorkspaceRoot)
+				testutil.FailErr(t, "clear the saved folder", f.queue.Branches.EvictBranch(t.Context(), job.WorkspaceRoot))
 				f.damage(t, job.ID, column, value)
 
 				list := func() projectcontrol.RootDependents {
@@ -84,8 +87,10 @@ func TestConfirmedRemovalGivesUpUnreadableChanges(t *testing.T) {
 				if left := list(); left.HasAny() {
 					t.Fatalf("left after the confirmed removal = %+v", left)
 				}
-				if _, err := os.Lstat(task.WorkspaceRoot); column != "workspace_relpath" && !errors.Is(err, fs.ErrNotExist) {
-					t.Fatalf("worker folder after its changes were given up: %v, want it gone", err)
+				names, err := workerrecords.New(f.db).ReferencedBranchNames(t.Context())
+				testutil.FailErr(t, "read folder holders", err)
+				if _, held := names[job.ID]; held && column != "workspace_relpath" {
+					t.Fatal("the job still holds its folder after its changes were given up")
 				}
 			})
 		}
