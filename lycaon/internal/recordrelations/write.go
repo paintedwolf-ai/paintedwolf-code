@@ -211,6 +211,20 @@ const (
 
 var validSettlePoints = []SettlePoint{SettleCommit, SettleInvocationEnd}
 
+// TurnRule says what an applied row does to the turn of the call that wrote it.
+type TurnRule string
+
+const (
+	// TurnContinues leaves the turn alone.
+	TurnContinues TurnRule = ""
+	// TurnEnds ends the round of the worker that wrote the row.
+	TurnEnds TurnRule = "ends"
+	// TurnParks holds the turn until the row is answered.
+	TurnParks TurnRule = "parks"
+)
+
+var validTurnRules = []TurnRule{TurnContinues, TurnEnds, TurnParks}
+
 // EffectClass classifies the side-effect boundary of a write service.
 type EffectClass string
 
@@ -261,6 +275,7 @@ type WriteOperation struct {
 	Forms         []WriteFormSpec     `yaml:"forms"`
 	Discriminator *WriteDiscriminator `yaml:"discriminator,omitempty"`
 	Settles       SettlePoint         `yaml:"settles"`
+	Turn          TurnRule            `yaml:"turn,omitempty"`
 	Service       string              `yaml:"service"`
 	Effect        EffectClass         `yaml:"effect"`
 	Ask           AskRule             `yaml:"ask,omitempty"`
@@ -295,7 +310,7 @@ type WriteOperation struct {
 // Request completes r, a row of the relation, with what the operation declares.
 func (op WriteOperation) Request(relation Name, r WriteRequest) WriteRequest {
 	r.Relation, r.Operation = relation, op.ID
-	r.Service, r.Settles, r.Effect = op.Service, op.Settles, op.Effect
+	r.Service, r.Settles, r.Turn, r.Effect = op.Service, op.Settles, op.Turn, op.Effect
 	return r
 }
 
@@ -711,6 +726,12 @@ func validateWriteOperation(op *WriteOperation, cols map[string]WriteColumnSpec)
 	}
 	if !slices.Contains(validSettlePoints, op.Settles) {
 		return fmt.Errorf("write operation %q has unknown settle point %q", op.ID, op.Settles)
+	}
+	if !slices.Contains(validTurnRules, op.Turn) {
+		return fmt.Errorf("write operation %q has unknown turn rule %q", op.ID, op.Turn)
+	}
+	if op.Turn != TurnContinues && op.Settles != SettleInvocationEnd {
+		return fmt.Errorf("write operation %q has turn rule %q and must settle at %s", op.ID, op.Turn, SettleInvocationEnd)
 	}
 	if strings.TrimSpace(op.Service) == "" || !strings.Contains(op.Service, ".") {
 		return fmt.Errorf("write operation %q service %q must name a qualified host function", op.ID, op.Service)
