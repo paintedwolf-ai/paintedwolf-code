@@ -36,7 +36,7 @@ func (s *Responder) InternalError(w http.ResponseWriter, r *http.Request, err er
 	if broken, ok := errors.AsType[*settingsoverlay.DeviceFileRepairError](err); ok {
 		file := filepath.Base(broken.Path)
 		s.Logger.WarnContext(r.Context(), "settings file cannot be read", "error", err)
-		s.FailDetails(w, wire.ApiErrorCodeDeviceSettingsNeedRepair, map[string]any{"file": file, "reason": broken.Reason()},
+		s.FailDetails(w, wire.ApiErrorCodeDeviceSettingsNeedRepair, map[string]any{"file": file},
 			fmt.Sprintf("Not saved: %s in the settings folder cannot be read (%s). Fix the file, then save again.", file, broken.Reason()))
 		return
 	}
