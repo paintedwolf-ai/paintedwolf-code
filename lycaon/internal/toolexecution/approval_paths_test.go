@@ -277,7 +277,6 @@ func TestBoundCatalogCommandsReviewTheirOwnerPathTargets(t *testing.T) {
 	child := parent
 	child.Identity = toolcontract.ExecutionIdentity{ProgramID: "program", NodeID: "stage", ExecutionID: "child", ParentExecutionID: "parent"}
 	b := Boundary{Metadata: &Metadata{}}
-	want := []hitl.NativePathTarget{{Path: "/outside/input"}, {Path: "/outside/output", Write: true}}
 	bound := 0
 	for _, spec := range catalog.Commands {
 		if toolcontract.IsClass(spec.Name, toolcontract.ClassCommandSurface) || toolcontract.IsCommandOperation(spec.Name) {
@@ -297,6 +296,7 @@ func TestBoundCatalogCommandsReviewTheirOwnerPathTargets(t *testing.T) {
 			continue
 		}
 		bound++
+		want := []hitl.NativePathTarget{{Path: "/outside/input", NamesOnly: operation.NamesOnly()}, {Path: "/outside/output", Write: true}}
 		args := commandprogram.ArgvReview{PathTargets: []commandprogram.PathTarget{{Path: "/outside/input"}, {Path: "/outside/output", Write: true}}}.Arguments()
 		for _, call := range []struct {
 			tool   string

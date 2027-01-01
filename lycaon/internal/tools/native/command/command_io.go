@@ -32,6 +32,8 @@ func SetOutputCommitter(c OutputCommitter) {
 // Redirect scope failures emit WRITE_SCOPE_DENIED.
 func CommandIO(ctx context.Context, boundary *sandbox.Boundary, tctx tools.ToolContext, plan commandsurface.Plan, hostEnv map[string]string, toolName string) (hostcmd.IOParams, error) {
 	var out hostcmd.IOParams
+	// The pipeline opens these files itself, after they were asked about here.
+	var reads []string
 	if err := exec.ValidateInlineEnv(hostEnv); err != nil {
 		return out, toolrejection.RejectInvalidArguments(policycode.EnvKeyInvalid, map[string]any{"reason": err.Error()})
 	}
@@ -71,7 +73,11 @@ func CommandIO(ctx context.Context, boundary *sandbox.Boundary, tctx tools.ToolC
 		if err != nil {
 			return out, err
 		}
+		reads = append(reads, resolved.Abs)
 		redirect.Bind(read.Written, resolved.EffectLocation())
+	}
+	if err := tctx.ReviewFileReads(ctx, reads...); err != nil {
+		return out, err
 	}
 	if len(redirect.Files) > 0 {
 		out.Redirect = redirect

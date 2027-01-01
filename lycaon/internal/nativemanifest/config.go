@@ -37,6 +37,14 @@ const (
 	ResourceFactPages     = "pages"
 )
 
+// FileChangeDeclarations names calls that change files without a tool-wide capability.
+type FileChangeDeclarations struct {
+	// WhenArg names the argument whose presence makes a call change files.
+	WhenArg map[string]string `yaml:"when_arg"`
+	// LandsWorkerFiles names tools that land changes reviewed where a worker made them.
+	LandsWorkerFiles []string `yaml:"lands_worker_files"`
+}
+
 // Config holds native tools, the operations command reaches, and their contracts.
 type Config struct {
 	Native map[string][]string `yaml:"native"`
@@ -74,6 +82,8 @@ type Config struct {
 	RecordOwners []string `yaml:"record_owners"`
 	// MutatesPath names tools that write a path their own arguments declare.
 	MutatesPath []string `yaml:"mutates_path"`
+	// FileChanges declares which calls change files, beside the file_change capability.
+	FileChanges FileChangeDeclarations `yaml:"file_changes"`
 	// MutatesContent names tools whose arguments carry authored file content.
 	MutatesContent []string `yaml:"mutates_content"`
 	// MultiRoot maps path-handling capabilities to tool ids.

@@ -1,23 +1,29 @@
 package detectionpack
 
-// boundCommandEvents consumes the same decoded argv used by native/external
-// dispatch. Wrapper identity normalization reuses the existing execution-plane
-// projection and does not tokenize or execute the canonical display strings.
-func boundCommandEvents(in ActionObservation) []Event {
-	groups := make([]Event, 0, len(in.BoundStages))
-	for _, stage := range in.BoundStages {
-		resolved := resolveBoundStage(stage.Argv)
-		event := Event{Tool: in.Tool, CommandLine: stage.CommandLine, PipelineCommandLine: stage.PipelineCommandLine, Argv: append([]string(nil), stage.Argv...), ProjectDir: in.ProjectDir, SessionID: in.SessionID, ActionID: stage.ExecutionID, Contained: "false", EgressMode: in.Boundary.Egress}
-		if in.Boundary.FSJailed && !in.Boundary.DirectIP && len(in.Sockets) == 0 {
-			event.Contained = "true"
+import (
+	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+)
+
+// boundProcesses projects the stages the host is about to run from the argv it
+// runs them with. Only a script handed to a shell is split as text.
+func boundProcesses(stages []toolcontract.ExecutionStage) []commandProcess {
+	out := make([]commandProcess, 0, len(stages))
+	for _, stage := range stages {
+		out = append(out, commandProcess{
+			argv: append([]string(nil), stage.Argv...), commandLine: hitl.StageCommandLine(stage),
+			pipelineLine: NormalizeCommandLine(hitl.StagePipelineLine(stage)),
+			directory:    stage.Directory, actionID: stage.ExecutionID,
+		})
+		script, ok := inlineShellScript(resolveBoundStage(stage.Argv))
+		if !ok {
+			continue
 		}
-		if resolved.image != "" {
-			event.Image = []string{resolved.image}
+		for _, inner := range expandInlineShellScripts(textProcesses(script, stage.Directory), 1) {
+			inner.pipelineLine = NormalizeCommandLine(stage.Pipeline.Around(inner.pipelineLine))
+			inner.actionID = stage.ExecutionID
+			out = append(out, inner)
 		}
-		if action := ApiActionFromArgv(resolved.image, resolved.argv); action != "" {
-			event.ApiAction = []string{action}
-		}
-		groups = append(groups, event)
 	}
-	return groups
+	return out
 }

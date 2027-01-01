@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -28,8 +27,12 @@ type ProjectRejection struct {
 
 // readProjectFile loads one project settings file. A missing file is absent;
 // a file that cannot be read or decoded is rejected, never silently skipped.
-func readProjectFile[T any](projectDir, basename string, load func(path string) (T, error)) (T, bool, *ProjectRejection) {
-	value, err := load(settingsoverlay.ProjectOverlayPath(projectDir, basename))
+func readProjectFile[T any](projectDir, basename string, decode func([]byte) (T, error)) (T, bool, *ProjectRejection) {
+	var value T
+	data, err := settingsoverlay.ReadProjectFile(projectDir, basename)
+	if err == nil {
+		value, err = decode(data)
+	}
 	switch {
 	case err == nil:
 		return value, true, nil
@@ -201,11 +204,7 @@ type projectLimitsFile struct {
 	ignored []string
 }
 
-func loadProjectLimitsFile(path string) (projectLimitsFile, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return projectLimitsFile{}, err
-	}
+func decodeProjectLimits(data []byte) (projectLimitsFile, error) {
 	var lim SessionLimits
 	if err := decodeProjectFile(data, &lim); err != nil {
 		return projectLimitsFile{}, err

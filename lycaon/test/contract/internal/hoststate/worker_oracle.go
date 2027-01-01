@@ -41,7 +41,7 @@ func FreezeWorkerAuthority(ctx context.Context, state WorkerState) (TurnAuthorit
 	}
 	askChild := state.ParentSessionMode == api.SessionModeAsk
 	bundle, narrowed, err := executorBundleForOverlayWithStore(
-		store, overlay, state.Posture, askChild, state.WebSearch, state.CommandExternalHidden, mcpState,
+		store, overlay, state.Posture, state.RootCount > 0, askChild, state.WebSearch, state.CommandExternalHidden, mcpState,
 	)
 	if err != nil {
 		return TurnAuthority{}, err
@@ -208,6 +208,7 @@ func WorkerHostFacts(state WorkerState, profiles []sandbox.ToolProfile, schemas 
 		WebSearch:             state.WebSearch,
 		ApprovalPosture:       state.ApprovalPosture,
 		CommandExternalHidden: state.CommandExternalHidden,
+		ClosedPersonalPlaces:  closedPersonalPlaces(state.ApprovalPosture),
 
 		SessionScratchDir: state.SessionScratchDir,
 		IsRepo:            func(path string) bool { return repos[path] },

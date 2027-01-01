@@ -33,24 +33,34 @@ type chmodResult struct {
 func (t *ChmodTool) Chmod(ctx context.Context, paths []string, modeSpec string, tctx tools.ToolContext) ([]chmodResult, error) {
 	var results []chmodResult
 	prof := tctx.ProfileID()
-	for _, relPath := range paths {
-		if err := ctx.Err(); err != nil {
-			return results, err
-		}
+	change := func(tctx tools.ToolContext, relPath string) error {
 		target, resolved, modeBefore, err := assertChmodTarget(ctx, t.Boundary, tctx, relPath, prof)
 		if err != nil {
-			return results, err
+			return err
 		}
 		modeAfter, err := resolvePermissionMode(modeBefore, modeSpec)
 		if err != nil {
-			return results, chmodModeRejection(err)
+			return chmodModeRejection(err)
 		}
 		if err := chmodAgentPath(ctx, tctx, target, modeAfter); err != nil {
-			return results, fmt.Errorf("chmod %s: %w", relPath, err)
+			return fmt.Errorf("chmod %s: %w", relPath, err)
 		}
 		relSlash := filepath.ToSlash(relPath)
 		results = append(results, chmodResult{Path: relSlash, ModeBefore: sourceview.FormatFileMode(uint32(modeBefore.Perm())), ModeAfter: sourceview.FormatFileMode(uint32(modeAfter.Perm()))})
 		afterSuccessfulMutationResolved(ctx, tctx, resolved)
+		return nil
+	}
+	ctx, err := ReviewBatch(ctx, tctx, paths, change)
+	if err != nil {
+		return results, err
+	}
+	for _, relPath := range paths {
+		if err := ctx.Err(); err != nil {
+			return results, err
+		}
+		if err := change(tctx, relPath); err != nil {
+			return results, err
+		}
 	}
 	return results, nil
 }
@@ -77,25 +87,35 @@ type TimesTool struct {
 func (t *TimesTool) SetTimes(ctx context.Context, paths []string, access, modify *time.Time, tctx tools.ToolContext) ([]string, error) {
 	var changed []string
 	prof := tctx.ProfileID()
-	for _, path := range paths {
-		if err := ctx.Err(); err != nil {
-			return changed, err
-		}
+	change := func(tctx tools.ToolContext, path string) error {
 		resolved, err := assertWritePath(ctx, t.Boundary, tctx, path, prof, "write", func(p string) error {
 			return &toolrejection.ToolReject{Code: policycode.WritePathDenied, Data: map[string]any{"path": p}}
 		})
 		if err != nil {
-			return changed, err
+			return err
 		}
 		if err := timesAgentPath(ctx, tctx, resolvedMutationTarget(resolved), access, modify); err != nil {
 			if errors.Is(err, fseffect.ErrUnsupported) {
-				return changed, &toolrejection.ToolReject{Code: policycode.CommandPlatformUnavailable, Data: map[string]any{"path": filepath.ToSlash(path), "capability": "timestamps"}}
+				return &toolrejection.ToolReject{Code: policycode.CommandPlatformUnavailable, Data: map[string]any{"path": filepath.ToSlash(path), "capability": "timestamps"}}
 			}
-			return changed, fmt.Errorf("set times %s: %w", path, err)
+			return fmt.Errorf("set times %s: %w", path, err)
 		}
 		rel := filepath.ToSlash(resolved.ScopeRel)
 		changed = append(changed, rel)
 		afterSuccessfulMutationResolved(ctx, tctx, resolved)
+		return nil
+	}
+	ctx, err := ReviewBatch(ctx, tctx, paths, change)
+	if err != nil {
+		return changed, err
+	}
+	for _, path := range paths {
+		if err := ctx.Err(); err != nil {
+			return changed, err
+		}
+		if err := change(tctx, path); err != nil {
+			return changed, err
+		}
 	}
 	return changed, nil
 }

@@ -54,7 +54,7 @@ func (d *PythonMutationDoor) describe(m agentMutation, target, from fseffect.Loc
 	if metadata {
 		preview.PreviewNote = m.MetadataChange
 	}
-	return mutationFileChange(m, preview)
+	return m.fileChange(preview, metadata)
 }
 
 // previewWrite describes data at target.

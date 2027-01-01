@@ -67,6 +67,7 @@ func TestServedAppCompletesWorkerJob(t *testing.T) {
 	testutil.FailErr(t, "task tool failed", err)
 
 	testutil.WaitFor(t, "the worker job completes and its outcome is delivered", func() bool {
+		FailOnEndedWorker(t, h, ctx, sess.ProjectID)
 		jobs, err := h.Workers.Tasks.ListBySession(ctx, sess.ProjectID, sess.ID, wire.WorkerStatusComplete)
 		if err != nil || len(jobs) != 1 {
 			return false

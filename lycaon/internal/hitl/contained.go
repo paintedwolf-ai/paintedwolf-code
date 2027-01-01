@@ -108,6 +108,8 @@ type ActionConfineInputs struct {
 	PathGrants []pathgrant.Path
 	// ApprovedAccess is what the person approved for this call alone.
 	ApprovedAccess []pathgrant.Path
+	// PersonalPlaces are the person's own folders that are closed to programs.
+	PersonalPlaces confine.PersonalPlaces
 	// PathRules are the path rules that hold for the action.
 	PathRules           []pathrule.Rule
 	PolicyWriteGrants   []confine.ProtectedPathGrant
@@ -160,6 +162,7 @@ func ActionConfineRequest(in ActionConfineInputs) confine.Request {
 		LocalListenPorts:     append([]uint16(nil), in.LocalListenPorts...),
 		LoopbackConnect:      in.LoopbackConnect,
 		LoopbackConnectPorts: append([]uint16(nil), in.LoopbackConnectPorts...),
+		PersonalPlaces:       in.PersonalPlaces,
 		PathRules:            openedPathRules(in),
 	}
 	if in.DirectIP {
@@ -219,7 +222,7 @@ func openedPathRules(in ActionConfineInputs) []pathrule.Rule {
 			access = pathrule.Write
 		}
 		for i := range rules {
-			if standing && !grant.Answers([]string{rules[i].Named}) {
+			if standing && !grant.Answers([]string{rules[i].Key()}) {
 				continue
 			}
 			if grant.Tree {

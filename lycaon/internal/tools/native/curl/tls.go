@@ -89,7 +89,7 @@ func (inv *invocation) readCAPath(directory *fileOperand) ([]byte, error) {
 		return nil, err
 	}
 	defer func() { _ = dir.Close() }()
-	names, err := bound.ReadDir()
+	names, err := bound.ReadDirFollowed(nil)
 	if err != nil {
 		return nil, err
 	}

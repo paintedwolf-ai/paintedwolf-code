@@ -6,7 +6,7 @@ import (
 )
 
 func scalarIsCredentialFile(path string) bool {
-	return MatchPathGlobs(credentialFileGlobs, path) && !MatchPathGlobs(credentialTemplateGlobs, path)
+	return MatchPathGlobs(credentialCatalog.Files, path) && !MatchPathGlobs(credentialCatalog.Templates, path)
 }
 
 func TestCredentialExamplesRequireExactSuffix(t *testing.T) {
@@ -21,8 +21,8 @@ func TestCredentialExamplesRequireExactSuffix(t *testing.T) {
 }
 
 func TestCompiledCredentialClassifierMatchesScalarReference(t *testing.T) {
-	if got := staticRuleSetCompilations.Load(); got != 2 {
-		t.Fatalf("static rule-set compilations = %d, want 2 (positive + template)", got)
+	if got := staticRuleSetCompilations.Load(); got != 3 {
+		t.Fatalf("static rule-set compilations = %d, want 3 (files, folders, templates)", got)
 	}
 	paths := []string{
 		"",
@@ -83,10 +83,10 @@ func TestCompiledCredentialClassifierMatchesScalarReference(t *testing.T) {
 			t.Fatalf("IsCredentialFile(%q) = %v, scalar = %v", p, got, want)
 		}
 		candidate, ok := prepareCredentialCandidate(p)
-		if gotFile, wantFile := ok && compiledCredentialFiles.MatchCandidate(candidate), MatchPathGlobs(credentialFileGlobs, p); gotFile != wantFile {
+		if gotFile, wantFile := ok && compiledCredentialFiles.MatchCandidate(candidate), MatchPathGlobs(credentialCatalog.Files, p); gotFile != wantFile {
 			t.Fatalf("compiled credential match for %q = %v, scalar = %v", p, gotFile, wantFile)
 		}
-		if gotTmpl, wantTmpl := ok && compiledCredentialTemplates.MatchCandidate(candidate), MatchPathGlobs(credentialTemplateGlobs, p); gotTmpl != wantTmpl {
+		if gotTmpl, wantTmpl := ok && compiledCredentialTemplates.MatchCandidate(candidate), MatchPathGlobs(credentialCatalog.Templates, p); gotTmpl != wantTmpl {
 			t.Fatalf("compiled template match for %q = %v, scalar = %v", p, gotTmpl, wantTmpl)
 		}
 	}
@@ -112,7 +112,7 @@ func TestCompiledCredentialClassifierMatchesScalarReference(t *testing.T) {
 	}
 	wg.Wait()
 
-	if got := staticRuleSetCompilations.Load(); got != 2 {
+	if got := staticRuleSetCompilations.Load(); got != 3 {
 		t.Fatalf("static rule sets recompiled under concurrency: %d", got)
 	}
 }

@@ -5,7 +5,7 @@ references:
   - https://attack.mitre.org/
 author: Painted Wolf Code
 date: '2026-08-07'
-modified: '2026-08-11'
+modified: '2026-12-24'
 status: stable
 logsource:
   product: lycaon
@@ -28,7 +28,7 @@ detection:
       - pwsh.exe
     CommandLine|contains: 'Clear-EventLog'
   filter_rehearsal:
-    CommandLine|re: '(?i)\s(-whatif|/[?])(?:["\x27]|\s)'
+    CommandLine|re: '(?i)[\s\x22](-whatif|/[?])(?:["\x27]|\s)'
   filter_local:
     EffectReach: local
   condition: (selection_wevtutil or selection_powershell) and not filter_rehearsal and not filter_local

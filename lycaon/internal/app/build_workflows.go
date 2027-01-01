@@ -17,7 +17,6 @@ import (
 	"github.com/lycaon/lycaon/internal/session/coordinatorcontrol"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/worker"
-	"github.com/lycaon/lycaon/internal/workflow"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -198,13 +197,15 @@ func (b *serveBuilder) wireWorkflowConditions() error {
 
 	if b.settings.Service != nil && b.settings.Service.Review != nil {
 		contentApply := &toolhost.ContentApplyService{
-			Mgr:    b.sessions.Checkpoints,
-			Review: b.settings.Service.Review,
-			PhaseSrc: &workflow.PhaseContentReviewSource{
-				Runs: b.workflows.Manager.Policy,
-			},
+			Mgr:      b.sessions.Checkpoints,
+			Review:   b.settings.Service.Review,
+			Skips:    b.sessions.ReviewSkips,
+			Workflow: b.workflows.Manager.Policy,
 		}
 		b.execution.Host.Mutations.SetContentApply(contentApply)
+		if b.execution.Host.Executor != nil && b.execution.Host.Executor.Approvals != nil {
+			b.execution.Host.Executor.Approvals.SetContentReview(contentApply)
+		}
 	}
 	if b.execution.Host != nil && b.workflows.Manager != nil {
 		releaseBlueprintObserver := b.execution.Host.Mutations.SetBlueprintWriteObserver(b.workflows.Manager.Blueprints)

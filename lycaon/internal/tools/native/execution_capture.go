@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"math"
 	"os"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -39,13 +40,13 @@ func (e ExecutionRevisions) reserveWorking(ctx context.Context, n int64) (func()
 
 // readCapturedBytes owns whole-input capacity before allocation and preserves
 // one descriptor, decoder and capture lifetime for every command caller.
-func (e ExecutionRevisions) readCapturedBytes(ctx context.Context, tc tools.ToolContext, resolved projectpaths.Resolved, maximum int64) (data []byte, release func(), finalErr error) {
+func (e ExecutionRevisions) readCapturedBytes(ctx context.Context, tc tools.ToolContext, resolved projectpaths.Resolved, maximum int64) (data []byte, modTime time.Time, release func(), finalErr error) {
 	if maximum <= 0 {
-		return nil, nil, fmt.Errorf("whole input capture requires a positive bound")
+		return nil, time.Time{}, nil, fmt.Errorf("whole input capture requires a positive bound")
 	}
-	file, err := projectpaths.OpenSessionFile(ctx, tc, resolved, nil)
+	file, err := resolved.OpenRead(ctx, tc, nil)
 	if err != nil {
-		return nil, nil, err
+		return nil, time.Time{}, nil, err
 	}
 	return e.readOpenedBytes(ctx, tc, resolved, file, maximum)
 }
@@ -68,12 +69,16 @@ func (e ExecutionRevisions) admitOpenedStat(ctx context.Context, tc tools.ToolCo
 
 // readOpenedBytes takes ownership of the checked descriptor, including
 // close failures, budget reservation and the content observation.
-func (e ExecutionRevisions) readOpenedBytes(ctx context.Context, tc tools.ToolContext, resolved projectpaths.Resolved, file *os.File, maximum int64) ([]byte, func(), error) {
+func (e ExecutionRevisions) readOpenedBytes(ctx context.Context, tc tools.ToolContext, resolved projectpaths.Resolved, file *os.File, maximum int64) ([]byte, time.Time, func(), error) {
 	info, err := e.admitOpenedStat(ctx, tc, resolved, file)
 	if err != nil {
-		return nil, nil, err
+		return nil, time.Time{}, nil, err
 	}
-	return e.readAdmittedBytes(ctx, resolved, file, info, maximum, nil)
+	data, release, err := e.readAdmittedBytes(ctx, resolved, file, info, maximum, nil)
+	if err != nil {
+		return nil, time.Time{}, nil, err
+	}
+	return data, info.ModTime(), release, nil
 }
 
 func (e ExecutionRevisions) readAdmittedBytes(ctx context.Context, resolved projectpaths.Resolved, file *os.File, info fs.FileInfo, maximum int64, proof *inventoryProof) (data []byte, release func(), finalErr error) {

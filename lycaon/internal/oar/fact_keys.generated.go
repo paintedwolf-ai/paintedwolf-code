@@ -34,7 +34,9 @@ var (
 	KeyApprovalRefusedAutomatically             = NewFactKey[bool]("paintedwolf.approval_refused_automatically", oarcore.TypeBool)
 	KeyApprovalStoppedByHost                    = NewFactKey[bool]("paintedwolf.approval_stopped_by_host", oarcore.TypeBool)
 	KeyApprovalStoppedByUser                    = NewFactKey[bool]("paintedwolf.approval_stopped_by_user", oarcore.TypeBool)
+	KeyApprovedReadPaths                        = NewFactKey[[]string]("paintedwolf.approved_read_paths", oarcore.TypeListString)
 	KeyApprovedSocketPaths                      = NewFactKey[[]string]("paintedwolf.approved_socket_paths", oarcore.TypeListString)
+	KeyApprovedWritePaths                       = NewFactKey[[]string]("paintedwolf.approved_write_paths", oarcore.TypeListString)
 	KeyArchiveFormsLoadableWithoutSchema        = NewFactKey[bool]("paintedwolf.archive_forms_loadable_without_schema", oarcore.TypeBool)
 	KeyArchiveTarExtractCall                    = NewFactKey[string]("paintedwolf.archive_tar_extract_call", oarcore.TypeString)
 	KeyArchiveTarListCall                       = NewFactKey[string]("paintedwolf.archive_tar_list_call", oarcore.TypeString)
@@ -101,7 +103,6 @@ var (
 	KeyCanTerminalOpen                          = NewFactKey[bool]("paintedwolf.can_terminal_open", oarcore.TypeBool)
 	KeyCanTerminalRead                          = NewFactKey[bool]("paintedwolf.can_terminal_read", oarcore.TypeBool)
 	KeyCanViewImage                             = NewFactKey[bool]("paintedwolf.can_view_image", oarcore.TypeBool)
-	KeyCanWorkflowAdvance                       = NewFactKey[bool]("paintedwolf.can_workflow_advance", oarcore.TypeBool)
 	KeyCanWrite                                 = NewFactKey[bool]("paintedwolf.can_write", oarcore.TypeBool)
 	KeyCap                                      = NewFactKey[string]("paintedwolf.cap", oarcore.TypeString)
 	KeyCapability                               = NewFactKey[string]("paintedwolf.capability", oarcore.TypeString)
@@ -135,7 +136,6 @@ var (
 	KeyChangedByPrograms                        = NewFactKey[[]string]("paintedwolf.changed_by_programs", oarcore.TypeListString)
 	KeyChangedBySelf                            = NewFactKey[[]string]("paintedwolf.changed_by_self", oarcore.TypeListString)
 	KeyChangedByThisEdit                        = NewFactKey[[]string]("paintedwolf.changed_by_this_edit", oarcore.TypeListString)
-	KeyChangedIds                               = NewFactKey[[]string]("paintedwolf.changed_ids", oarcore.TypeListString)
 	KeyChangedSinceRead                         = NewFactKey[[]string]("paintedwolf.changed_since_read", oarcore.TypeListString)
 	KeyChangesConflicted                        = NewFactKey[[]string]("paintedwolf.changes_conflicted", oarcore.TypeListString)
 	KeyChangesFailed                            = NewFactKey[[]string]("paintedwolf.changes_failed", oarcore.TypeListString)
@@ -211,6 +211,7 @@ var (
 	KeyCommandYqEditReachable                   = NewFactKey[bool]("paintedwolf.command_yq_edit_reachable", oarcore.TypeBool)
 	KeyCompletedActionCount                     = NewFactKey[int64]("paintedwolf.completed_action_count", oarcore.TypeInt)
 	KeyCompletedStages                          = NewFactKey[[]string]("paintedwolf.completed_stages", oarcore.TypeListString)
+	KeyCompositionProblems                      = NewFactKey[[]string]("paintedwolf.composition_problems", oarcore.TypeListString)
 	KeyCondition                                = NewFactKey[string]("paintedwolf.condition", oarcore.TypeString)
 	KeyConfineApplied                           = NewFactKey[bool]("paintedwolf.confine_applied", oarcore.TypeBool)
 	KeyConfineSignals                           = NewFactKey[[]string]("paintedwolf.confine_signals", oarcore.TypeListString)
@@ -231,6 +232,7 @@ var (
 	KeyContentType                              = NewFactKey[string]("paintedwolf.content_type", oarcore.TypeString)
 	KeyControlledHeader                         = NewFactKey[string]("paintedwolf.controlled_header", oarcore.TypeString)
 	KeyCookieJarName                            = NewFactKey[string]("paintedwolf.cookie_jar_name", oarcore.TypeString)
+	KeyCopyLacksFiles                           = NewFactKey[bool]("paintedwolf.copy_lacks_files", oarcore.TypeBool)
 	KeyCount                                    = NewFactKey[string]("paintedwolf.count", oarcore.TypeString)
 	KeyCreationRequired                         = NewFactKey[bool]("paintedwolf.creation_required", oarcore.TypeBool)
 	KeyCredentialDecisions                      = NewFactKey[int64]("paintedwolf.credential_decisions", oarcore.TypeInt)
@@ -311,6 +313,8 @@ var (
 	KeyDatabaseVisibleMore                      = NewFactKey[int64]("paintedwolf.database_visible_more", oarcore.TypeInt)
 	KeyDatabaseWritable                         = NewFactKey[bool]("paintedwolf.database_writable", oarcore.TypeBool)
 	KeyDatabaseWrite                            = NewFactKey[bool]("paintedwolf.database_write", oarcore.TypeBool)
+	KeyDeclinedReadPaths                        = NewFactKey[[]string]("paintedwolf.declined_read_paths", oarcore.TypeListString)
+	KeyDeclinedWritePaths                       = NewFactKey[[]string]("paintedwolf.declined_write_paths", oarcore.TypeListString)
 	KeyDeferredUnactivated                      = NewFactKey[int64]("paintedwolf.deferred_unactivated", oarcore.TypeInt)
 	KeyDenialSubject                            = NewFactKey[string]("paintedwolf.denial_subject", oarcore.TypeString)
 	KeyDeniedByPosture                          = NewFactKey[bool]("paintedwolf.denied_by_posture", oarcore.TypeBool)
@@ -483,9 +487,13 @@ var (
 	KeyLastAuditUngrounded                      = NewFactKey[bool]("paintedwolf.last_audit_ungrounded", oarcore.TypeBool)
 	KeyLaterRoundUnsettled                      = NewFactKey[bool]("paintedwolf.later_round_unsettled", oarcore.TypeBool)
 	KeyLeftOutAsked                             = NewFactKey[[]string]("paintedwolf.left_out_asked", oarcore.TypeListString)
+	KeyLeftOutCommits                           = NewFactKey[int64]("paintedwolf.left_out_commits", oarcore.TypeInt)
+	KeyLeftOutCount                             = NewFactKey[int64]("paintedwolf.left_out_count", oarcore.TypeInt)
 	KeyLeftOutDenied                            = NewFactKey[[]string]("paintedwolf.left_out_denied", oarcore.TypeListString)
+	KeyLeftOutLocations                         = NewFactKey[[]string]("paintedwolf.left_out_locations", oarcore.TypeListString)
 	KeyLeftOutMore                              = NewFactKey[bool]("paintedwolf.left_out_more", oarcore.TypeBool)
 	KeyLeftOutRules                             = NewFactKey[[]string]("paintedwolf.left_out_rules", oarcore.TypeListString)
+	KeyLeg                                      = NewFactKey[int64]("paintedwolf.leg", oarcore.TypeInt)
 	KeyLegID                                    = NewFactKey[string]("paintedwolf.leg_id", oarcore.TypeString)
 	KeyLimit                                    = NewFactKey[int64]("paintedwolf.limit", oarcore.TypeInt)
 	KeyLimitID                                  = NewFactKey[string]("paintedwolf.limit_id", oarcore.TypeString)
@@ -576,6 +584,7 @@ var (
 	KeyNetworkMode                              = NewFactKey[string]("paintedwolf.network_mode", oarcore.TypeString)
 	KeyNextAction                               = NewFactKey[string]("paintedwolf.next_action", oarcore.TypeString)
 	KeyNextOffset                               = NewFactKey[string]("paintedwolf.next_offset", oarcore.TypeString)
+	KeyNextPhaseOpen                            = NewFactKey[bool]("paintedwolf.next_phase_open", oarcore.TypeBool)
 	KeyNextSteps                                = NewFactKey[string]("paintedwolf.next_steps", oarcore.TypeString)
 	KeyNoneOpen                                 = NewFactKey[bool]("paintedwolf.none_open", oarcore.TypeBool)
 	KeyNotFound                                 = NewProfileFactKey[bool]("not_found", oarcore.TypeBool, "filesystem")
@@ -597,6 +606,8 @@ var (
 	KeyOpaqueOperation                          = NewFactKey[string]("paintedwolf.opaque_operation", oarcore.TypeString)
 	KeyOpaqueOverflow                           = NewFactKey[bool]("paintedwolf.opaque_overflow", oarcore.TypeBool)
 	KeyOpenHandles                              = NewFactKey[[]string]("paintedwolf.open_handles", oarcore.TypeListString)
+	KeyOpenTransitions                          = NewFactKey[[]string]("paintedwolf.open_transitions", oarcore.TypeListString)
+	KeyOpenVerdict                              = NewFactKey[string]("paintedwolf.open_verdict", oarcore.TypeString)
 	KeyOperandReason                            = NewFactKey[string]("paintedwolf.operand_reason", oarcore.TypeString)
 	KeyOperation                                = NewFactKey[string]("paintedwolf.operation", oarcore.TypeString)
 	KeyOperator                                 = NewFactKey[string]("paintedwolf.operator", oarcore.TypeString)
@@ -653,7 +664,9 @@ var (
 	KeyPendingCount                             = NewFactKey[string]("paintedwolf.pending_count", oarcore.TypeString)
 	KeyPendingInputID                           = NewFactKey[string]("paintedwolf.pending_input_id", oarcore.TypeString)
 	KeyPendingOverlayPromote                    = NewFactKey[bool]("paintedwolf.pending_overlay_promote", oarcore.TypeBool)
+	KeyPendingReadPaths                         = NewFactKey[[]string]("paintedwolf.pending_read_paths", oarcore.TypeListString)
 	KeyPendingUserInput                         = NewFactKey[bool]("paintedwolf.pending_user_input", oarcore.TypeBool)
+	KeyPendingWritePaths                        = NewFactKey[[]string]("paintedwolf.pending_write_paths", oarcore.TypeListString)
 	KeyPeriod                                   = NewFactKey[string]("paintedwolf.period", oarcore.TypeString)
 	KeyPeriodMaxYear                            = NewFactKey[int64]("paintedwolf.period_max_year", oarcore.TypeInt)
 	KeyPeriodMinYear                            = NewFactKey[int64]("paintedwolf.period_min_year", oarcore.TypeInt)
@@ -662,12 +675,6 @@ var (
 	KeyPhaseObligationPending                   = NewFactKey[bool]("paintedwolf.phase_obligation_pending", oarcore.TypeBool)
 	KeyPiiEntities                              = NewProfileFactKey[[]map[string]any]("pii_entities", oarcore.TypeListMap, "content-safety")
 	KeyPipeStarted                              = NewFactKey[bool]("paintedwolf.pipe_started", oarcore.TypeBool)
-	KeyPlanCheckChanged                         = NewFactKey[bool]("paintedwolf.plan_check_changed", oarcore.TypeBool)
-	KeyPlanItemAdded                            = NewFactKey[bool]("paintedwolf.plan_item_added", oarcore.TypeBool)
-	KeyPlanItemMoved                            = NewFactKey[bool]("paintedwolf.plan_item_moved", oarcore.TypeBool)
-	KeyPlanItemRelabeled                        = NewFactKey[bool]("paintedwolf.plan_item_relabeled", oarcore.TypeBool)
-	KeyPlanItemRemoved                          = NewFactKey[bool]("paintedwolf.plan_item_removed", oarcore.TypeBool)
-	KeyPlanItemReopened                         = NewFactKey[bool]("paintedwolf.plan_item_reopened", oarcore.TypeBool)
 	KeyPlanRowID                                = NewFactKey[string]("paintedwolf.plan_row_id", oarcore.TypeString)
 	KeyPolicyDenied                             = NewFactKey[bool]("paintedwolf.policy_denied", oarcore.TypeBool)
 	KeyPort                                     = NewFactKey[string]("paintedwolf.port", oarcore.TypeString)
@@ -696,7 +703,6 @@ var (
 	KeyProjectFolder                            = NewFactKey[bool]("paintedwolf.project_folder", oarcore.TypeBool)
 	KeyPromotionInFlight                        = NewFactKey[bool]("paintedwolf.promotion_in_flight", oarcore.TypeBool)
 	KeyPromptInjectionScore                     = NewProfileFactKey[float64]("prompt_injection_score", oarcore.TypeDouble, "content-safety")
-	KeyProposalNotStored                        = NewFactKey[bool]("paintedwolf.proposal_not_stored", oarcore.TypeBool)
 	KeyProvider                                 = NewFactKey[string]("paintedwolf.provider", oarcore.TypeString)
 	KeyPurposeCheckPatch                        = NewFactKey[bool]("paintedwolf.purpose_check_patch", oarcore.TypeBool)
 	KeyPurposeDryRunPreview                     = NewFactKey[bool]("paintedwolf.purpose_dry_run_preview", oarcore.TypeBool)
@@ -724,18 +730,13 @@ var (
 	KeyReadWorkerWithBase                       = NewFactKey[bool]("paintedwolf.read_worker_with_base", oarcore.TypeBool)
 	KeyReasonCause                              = NewFactKey[string]("paintedwolf.reason_cause", oarcore.TypeString)
 	KeyReasonFix                                = NewFactKey[string]("paintedwolf.reason_fix", oarcore.TypeString)
-	KeyRecallAllowedFields                      = NewFactKey[[]string]("paintedwolf.recall_allowed_fields", oarcore.TypeListString)
-	KeyRecallHistoryBodyMissing                 = NewFactKey[bool]("paintedwolf.recall_history_body_missing", oarcore.TypeBool)
-	KeyRecallHistoryBoundsInvalid               = NewFactKey[bool]("paintedwolf.recall_history_bounds_invalid", oarcore.TypeBool)
-	KeyRecallHistoryModeInvalid                 = NewFactKey[bool]("paintedwolf.recall_history_mode_invalid", oarcore.TypeBool)
-	KeyRecallHistorySearchInvalid               = NewFactKey[bool]("paintedwolf.recall_history_search_invalid", oarcore.TypeBool)
 	KeyRecallQueryTimeInvalid                   = NewFactKey[bool]("paintedwolf.recall_query_time_invalid", oarcore.TypeBool)
-	KeyRecallWidenInvalid                       = NewFactKey[bool]("paintedwolf.recall_widen_invalid", oarcore.TypeBool)
 	KeyReceiptToken                             = NewFactKey[string]("paintedwolf.receipt_token", oarcore.TypeString)
 	KeyRecordsCommandFormRefused                = NewFactKey[bool]("paintedwolf.records_command_form_refused", oarcore.TypeBool)
 	KeyRecordsCommandRefused                    = NewFactKey[bool]("paintedwolf.records_command_refused", oarcore.TypeBool)
 	KeyRecordsExample                           = NewFactKey[string]("paintedwolf.records_example", oarcore.TypeString)
 	KeyRecordsKind                              = NewFactKey[string]("paintedwolf.records_kind", oarcore.TypeString)
+	KeyRecordsWithoutFolder                     = NewFactKey[bool]("paintedwolf.records_without_folder", oarcore.TypeBool)
 	KeyRecordsOnlyCoordinator                   = NewFactKey[bool]("paintedwolf.records_only_coordinator", oarcore.TypeBool)
 	KeyRecordsOnlyReviewer                      = NewFactKey[bool]("paintedwolf.records_only_reviewer", oarcore.TypeBool)
 	KeyRecordsProfile                           = NewFactKey[string]("paintedwolf.records_profile", oarcore.TypeString)
@@ -784,6 +785,7 @@ var (
 	KeyRefusedWriteGrants                       = NewFactKey[[]string]("paintedwolf.refused_write_grants", oarcore.TypeListString)
 	KeyRefusedWritePaths                        = NewFactKey[[]string]("paintedwolf.refused_write_paths", oarcore.TypeListString)
 	KeyRegressedGroupIds                        = NewFactKey[[]string]("paintedwolf.regressed_group_ids", oarcore.TypeListString)
+	KeyRegressedOmitted                         = NewFactKey[int64]("paintedwolf.regressed_omitted", oarcore.TypeInt)
 	KeyReissueViaCommand                        = NewFactKey[bool]("paintedwolf.reissue_via_command", oarcore.TypeBool)
 	KeyRejectObservation                        = NewFactKey[string]("paintedwolf.reject_observation", oarcore.TypeString)
 	KeyRejectionCode                            = NewFactKey[string]("paintedwolf.rejection_code", oarcore.TypeString)
@@ -847,22 +849,13 @@ var (
 	KeySameCallRun                              = NewFactKey[int64]("same_call_run", oarcore.TypeInt)
 	KeySameCodeRejectRun                        = NewFactKey[int64]("same_code_reject_run", oarcore.TypeInt)
 	KeySandboxAdviceApplies                     = NewFactKey[bool]("paintedwolf.sandbox_advice_applies", oarcore.TypeBool)
-	KeyScanActive                               = NewFactKey[bool]("paintedwolf.scan_active", oarcore.TypeBool)
 	KeyScanBaselineMissing                      = NewFactKey[bool]("paintedwolf.scan_baseline_missing", oarcore.TypeBool)
 	KeyScanFailed                               = NewFactKey[bool]("paintedwolf.scan_failed", oarcore.TypeBool)
-	KeyScanHasFindings                          = NewFactKey[bool]("paintedwolf.scan_has_findings", oarcore.TypeBool)
 	KeyScanID                                   = NewFactKey[string]("paintedwolf.scan_id", oarcore.TypeString)
-	KeyScanIncomplete                           = NewFactKey[bool]("paintedwolf.scan_incomplete", oarcore.TypeBool)
-	KeyScanInspectionTools                      = NewFactKey[string]("paintedwolf.scan_inspection_tools", oarcore.TypeString)
 	KeyScanNewStatus                            = NewFactKey[string]("paintedwolf.scan_new_status", oarcore.TypeString)
 	KeyScanNoEngines                            = NewFactKey[bool]("paintedwolf.scan_no_engines", oarcore.TypeBool)
-	KeyScanNotStarted                           = NewFactKey[bool]("paintedwolf.scan_not_started", oarcore.TypeBool)
 	KeyScanOldStatus                            = NewFactKey[string]("paintedwolf.scan_old_status", oarcore.TypeString)
-	KeyScanRead                                 = NewFactKey[string]("paintedwolf.scan_read", oarcore.TypeString)
 	KeyScanSelectionFault                       = NewFactKey[string]("paintedwolf.scan_selection_fault", oarcore.TypeString)
-	KeyScanUncovered                            = NewFactKey[bool]("paintedwolf.scan_uncovered", oarcore.TypeBool)
-	KeyScanWait                                 = NewFactKey[string]("paintedwolf.scan_wait", oarcore.TypeString)
-	KeyScanWaitEnded                            = NewFactKey[bool]("paintedwolf.scan_wait_ended", oarcore.TypeBool)
 	KeyScopeMode                                = NewFactKey[string]("paintedwolf.scope_mode", oarcore.TypeString)
 	KeyScoutSurveyEvidencePresent               = NewFactKey[bool]("paintedwolf.scout_survey_evidence_present", oarcore.TypeBool)
 	KeyScratchAvailable                         = NewFactKey[bool]("paintedwolf.scratch_available", oarcore.TypeBool)
@@ -1028,15 +1021,12 @@ var (
 	KeyTotalLines                               = NewFactKey[string]("paintedwolf.total_lines", oarcore.TypeString)
 	KeyTurnSurface                              = NewFactKey[string]("paintedwolf.turn_surface", oarcore.TypeString)
 	KeyType                                     = NewFactKey[string]("paintedwolf.type", oarcore.TypeString)
-	KeyUnaccountedGroupIds                      = NewFactKey[[]string]("paintedwolf.unaccounted_group_ids", oarcore.TypeListString)
-	KeyUnaccountedGroupsOmitted                 = NewFactKey[int64]("paintedwolf.unaccounted_groups_omitted", oarcore.TypeInt)
+	KeyUnaccountedExamples                      = NewFactKey[[]string]("paintedwolf.unaccounted_examples", oarcore.TypeListString)
 	KeyUnaccountedHandles                       = NewFactKey[[]string]("paintedwolf.unaccounted_handles", oarcore.TypeListString)
 	KeyUnaccountedOmitted                       = NewFactKey[int64]("paintedwolf.unaccounted_omitted", oarcore.TypeInt)
 	KeyUnchangedSinceRead                       = NewFactKey[[]string]("paintedwolf.unchanged_since_read", oarcore.TypeListString)
 	KeyUnfinishedClones                         = NewFactKey[[]string]("paintedwolf.unfinished_clones", oarcore.TypeListString)
 	KeyUnknownCitedResults                      = NewFactKey[[]string]("paintedwolf.unknown_cited_results", oarcore.TypeListString)
-	KeyUnknownHandles                           = NewFactKey[[]string]("paintedwolf.unknown_handles", oarcore.TypeListString)
-	KeyUnknownIds                               = NewFactKey[[]string]("paintedwolf.unknown_ids", oarcore.TypeListString)
 	KeyUnknownTarget                            = NewFactKey[bool]("paintedwolf.unknown_target", oarcore.TypeBool)
 	KeyUnmetCriteria                            = NewFactKey[[]string]("paintedwolf.unmet_criteria", oarcore.TypeListString)
 	KeyUnobservedCitedHandles                   = NewFactKey[[]string]("paintedwolf.unobserved_cited_handles", oarcore.TypeListString)
@@ -1112,28 +1102,27 @@ var (
 )
 
 var generatedCanCallFactKeys = map[string]FactKey[bool]{
-	"can_capture_page":     KeyCanCapturePage,
-	"can_command":          KeyCanCommand,
-	"can_fetch_url":        KeyCanFetchURL,
-	"can_find":             KeyCanFind,
-	"can_grep":             KeyCanGrep,
-	"can_list_dir":         KeyCanListDir,
-	"can_measure_page":     KeyCanMeasurePage,
-	"can_page_act":         KeyCanPageAct,
-	"can_page_close":       KeyCanPageClose,
-	"can_page_snapshot":    KeyCanPageSnapshot,
-	"can_read":             KeyCanRead,
-	"can_recall":           KeyCanRecall,
-	"can_render_view":      KeyCanRenderView,
-	"can_request_tools":    KeyCanRequestTools,
-	"can_secret_generate":  KeyCanSecretGenerate,
-	"can_skills_read":      KeyCanSkillsRead,
-	"can_stat":             KeyCanStat,
-	"can_task":             KeyCanTask,
-	"can_terminal_close":   KeyCanTerminalClose,
-	"can_terminal_open":    KeyCanTerminalOpen,
-	"can_terminal_read":    KeyCanTerminalRead,
-	"can_view_image":       KeyCanViewImage,
-	"can_workflow_advance": KeyCanWorkflowAdvance,
-	"can_write":            KeyCanWrite,
+	"can_capture_page":    KeyCanCapturePage,
+	"can_command":         KeyCanCommand,
+	"can_fetch_url":       KeyCanFetchURL,
+	"can_find":            KeyCanFind,
+	"can_grep":            KeyCanGrep,
+	"can_list_dir":        KeyCanListDir,
+	"can_measure_page":    KeyCanMeasurePage,
+	"can_page_act":        KeyCanPageAct,
+	"can_page_close":      KeyCanPageClose,
+	"can_page_snapshot":   KeyCanPageSnapshot,
+	"can_read":            KeyCanRead,
+	"can_recall":          KeyCanRecall,
+	"can_render_view":     KeyCanRenderView,
+	"can_request_tools":   KeyCanRequestTools,
+	"can_secret_generate": KeyCanSecretGenerate,
+	"can_skills_read":     KeyCanSkillsRead,
+	"can_stat":            KeyCanStat,
+	"can_task":            KeyCanTask,
+	"can_terminal_close":  KeyCanTerminalClose,
+	"can_terminal_open":   KeyCanTerminalOpen,
+	"can_terminal_read":   KeyCanTerminalRead,
+	"can_view_image":      KeyCanViewImage,
+	"can_write":           KeyCanWrite,
 }

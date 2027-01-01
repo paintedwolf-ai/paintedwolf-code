@@ -53,8 +53,9 @@ func (e *Engine) RestoreFromStore(ctx context.Context) (int, error) {
 	}
 
 	fires, err := e.store.LoadPendingDeliveries(ctx)
-	if err != nil {
-		return live, errors.Join(unsettled, err)
+	unsettled = errors.Join(unsettled, err)
+	if _, fault := bootrecovery.SplitItems(err); fault != nil {
+		return live, unsettled
 	}
 	for _, env := range fires {
 		if sub, ok := e.live.byWatch(env.WatchID); ok {

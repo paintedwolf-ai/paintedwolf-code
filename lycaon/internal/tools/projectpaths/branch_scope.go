@@ -30,7 +30,7 @@ func resolveUnderBranch(ctx context.Context, b *sandbox.Boundary, tctx tools.Too
 		var err error
 		branchRel, err = relativeUnderBranch(branch, modelPath)
 		if err != nil {
-			return Resolved{}, mapResolveErr(fmt.Errorf("%w: %q", projectroot.ErrPathEscape, modelPath), modelPath)
+			return Resolved{}, mapResolveErr(tctx, fmt.Errorf("%w: %q", projectroot.ErrPathEscape, modelPath), modelPath)
 		}
 		displayPath = projectroot.BranchDisplayPath(tctx.Source.Roots, tctx.Source.ActiveRootID, branchRel)
 	} else {
@@ -45,7 +45,7 @@ func resolveUnderBranch(ctx context.Context, b *sandbox.Boundary, tctx tools.Too
 		scopeRel = ""
 	}
 	if settingsoverlay.IsRecoveryRelPath(scopeRel) || settingsoverlay.HasRecoverySegment(scopeRel) {
-		return Resolved{}, mapResolveErr(fmt.Errorf("%w: %q", projectroot.ErrPathEscape, modelPath), modelPath)
+		return Resolved{}, appStorageReject(modelPath)
 	}
 	if err := prepareBranchPath(ctx, tctx, scopeRel, op); err != nil {
 		return Resolved{}, err

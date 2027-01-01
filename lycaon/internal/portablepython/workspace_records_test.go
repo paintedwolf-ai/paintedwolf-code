@@ -475,7 +475,7 @@ except sqlite3.DatabaseError as e:
 		Roots: []pythondocuments.HostRootConfig{{
 			ID:  "r1",
 			Dir: rootDir,
-			AdmitPath: func(_ context.Context, rel string, _, _ bool) error {
+			AdmitPath: func(_ context.Context, rel string, _ pythondocuments.PathUse, _ bool) error {
 				if rel == "trigger_remove" {
 					broker.rootRemoved.Store(true)
 				}

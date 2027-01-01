@@ -365,7 +365,6 @@ var (
 	ReadIsDirectory                             = Code{"READ_IS_DIRECTORY", api.ToolResultUiVisibilityBenign}
 	ReadOnlyWriteDenied                         = Code{"READ_ONLY_WRITE_DENIED", api.ToolResultUiVisibilityBenign}
 	ReadPathNotFound                            = Code{"READ_PATH_NOT_FOUND", api.ToolResultUiVisibilityBenign}
-	ReadReviewInvalid                           = Code{"READ_REVIEW_INVALID", api.ToolResultUiVisibilityBenign}
 	RecallLiveCodeNotInScope                    = Code{"RECALL_LIVE_CODE_NOT_IN_SCOPE", api.ToolResultUiVisibilityBenign}
 	RecallQueryInvalid                          = Code{"RECALL_QUERY_INVALID", api.ToolResultUiVisibilityBenign}
 	RecordAfterTurnEnd                          = Code{"RECORD_AFTER_TURN_END", api.ToolResultUiVisibilityBenign}
@@ -463,16 +462,11 @@ var (
 	ScanCompareProjectMismatch                  = Code{"SCAN_COMPARE_PROJECT_MISMATCH", api.ToolResultUiVisibilityBenign}
 	ScanCompareSameScan                         = Code{"SCAN_COMPARE_SAME_SCAN", api.ToolResultUiVisibilityBenign}
 	ScanCompareScannerMismatch                  = Code{"SCAN_COMPARE_SCANNER_MISMATCH", api.ToolResultUiVisibilityBenign}
-	ScanInventoryStale                          = Code{"SCAN_INVENTORY_STALE", api.ToolResultUiVisibilityBenign}
-	ScanListEmpty                               = Code{"SCAN_LIST_EMPTY", api.ToolResultUiVisibilityBenign}
 	ScanNotComplete                             = Code{"SCAN_NOT_COMPLETE", api.ToolResultUiVisibilityBenign}
 	ScanNotFound                                = Code{"SCAN_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	ScanPackCategoryInvalid                     = Code{"SCAN_PACK_CATEGORY_INVALID", api.ToolResultUiVisibilityBenign}
 	ScanPackNoHostEngine                        = Code{"SCAN_PACK_NO_HOST_ENGINE", api.ToolResultUiVisibilityBenign}
 	ScanPassNotFound                            = Code{"SCAN_PASS_NOT_FOUND", api.ToolResultUiVisibilityBenign}
-	ScanProjectDirHost                          = Code{"SCAN_PROJECT_DIR_HOST", api.ToolResultUiVisibilityBenign}
-	ScanQueryAccountingInactive                 = Code{"SCAN_QUERY_ACCOUNTING_INACTIVE", api.ToolResultUiVisibilityBenign}
-	ScanReceipt                                 = Code{"SCAN_RECEIPT", api.ToolResultUiVisibilityBenign}
 	ScanWorkerEvidence                          = Code{"SCAN_WORKER_EVIDENCE", api.ToolResultUiVisibilityBenign}
 	SecretGenerateInvalid                       = Code{"SECRET_GENERATE_INVALID", api.ToolResultUiVisibilityBenign}
 	SecretRedactedReceipt                       = Code{"SECRET_REDACTED_RECEIPT", api.ToolResultUiVisibilityBenign}
