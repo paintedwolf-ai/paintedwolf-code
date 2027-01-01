@@ -244,7 +244,6 @@ export const TOOL_CHAT_ITEM = {
 /** Chat item each coordination tool declares; other tools declare none. */
 export const TOOL_CHAT_ITEMS: Readonly<Record<string, ToolChatItem>> = {
   message_coordinator: "note",
-  request_decision: "question",
 };
 
 /** Action card name each tool declares. */
