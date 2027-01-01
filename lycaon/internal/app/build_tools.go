@@ -224,9 +224,6 @@ func wireCoordinatorWatchDelivery(
 }
 
 func (b *serveBuilder) registerCoordinatorTools() error {
-	if err := b.workerRuntime.RegisterPlanTools(b.execution.Host.Registry); err != nil {
-		return fmt.Errorf("blueprint worker plan tools: %w", err)
-	}
 	workerOps := &workerops.Service{
 		Coordination:     b.workerRuntime.Topology.Coordination,
 		Reader:           b.boards.WorkerReader(),
