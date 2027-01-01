@@ -14,9 +14,9 @@ func TestObserveTaskWhilePendingUserInput(t *testing.T) {
 	sess := &api.Session{ID: "s1"}
 
 	gc := oar.NewGuardContext()
-	guard.ObserveTaskWhilePendingUserInput(sess, surface.ImplementSessionState{}, "task", gc)
+	guard.ObserveTaskWhilePendingUserInput(sess, surface.ImplementSessionState{}, "workers.insert", gc)
 	if observeHasCode(t, gc, policycode.PendingUserInputTaskForbidden.String()) {
-		t.Fatal("task must be allowed when PendingUserInput is false")
+		t.Fatal("a worker must be allowed to start when PendingUserInput is false")
 	}
 
 	gc = oar.NewGuardContext()
@@ -34,7 +34,7 @@ func TestObserveTaskWhilePendingUserInput(t *testing.T) {
 	guard.ObserveTaskWhilePendingUserInput(
 		&api.Session{ID: "child", ParentSessionID: "s1"},
 		surface.ImplementSessionState{PendingUserInput: true},
-		"task",
+		"workers.insert",
 		gc,
 	)
 	if observeHasCode(t, gc, policycode.PendingUserInputTaskForbidden.String()) {
@@ -45,7 +45,7 @@ func TestObserveTaskWhilePendingUserInput(t *testing.T) {
 	guard.ObserveTaskWhilePendingUserInput(
 		sess,
 		surface.ImplementSessionState{PendingUserInput: true},
-		"task",
+		"workers.insert",
 		gc,
 	)
 	if !observeHasCode(t, gc, policycode.PendingUserInputTaskForbidden.String()) {

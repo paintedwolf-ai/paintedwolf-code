@@ -13,7 +13,7 @@ import (
 func TestObserveProgressReconciliationBeforeDispatch_blocksWhenArmed(t *testing.T) {
 	sess := &api.Session{ID: "root-1"}
 	gc := oar.NewGuardContext()
-	ObserveProgressReconciliationBeforeDispatch(sess, 2, "task", ProgressClosureBaseline{
+	ObserveProgressReconciliationBeforeDispatch(sess, 2, "workers.insert", ProgressClosureBaseline{
 		Unaccounted: []progress.UnaccountedResult{{Handle: "fixer#1"}},
 	}, true, gc)
 	if !hasRejectCode(t, gc, policycode.ProgressReconciliationRequired.String()) {
@@ -24,7 +24,7 @@ func TestObserveProgressReconciliationBeforeDispatch_blocksWhenArmed(t *testing.
 func TestObserveProgressReconciliationBeforeDispatch_allowsWhenUnarmed(t *testing.T) {
 	sess := &api.Session{ID: "root-1"}
 	gc := oar.NewGuardContext()
-	ObserveProgressReconciliationBeforeDispatch(sess, 1, "task", ProgressClosureBaseline{}, false, gc)
+	ObserveProgressReconciliationBeforeDispatch(sess, 1, "workers.insert", ProgressClosureBaseline{}, false, gc)
 	if hasRejectCode(t, gc, policycode.ProgressReconciliationRequired.String()) {
 		t.Fatal("unarmed latch must not observe reject")
 	}
@@ -42,7 +42,7 @@ func TestObserveProgressReconciliationBeforeDispatch_allowsRead(t *testing.T) {
 func TestObserveProgressReconciliationBeforeDispatch_terminalDocumentStillNeedsAcknowledgement(t *testing.T) {
 	sess := &api.Session{ID: "root-1"}
 	gc := oar.NewGuardContext()
-	ObserveProgressReconciliationBeforeDispatch(sess, 0, "task", ProgressClosureBaseline{}, true, gc)
+	ObserveProgressReconciliationBeforeDispatch(sess, 0, "workers.insert", ProgressClosureBaseline{}, true, gc)
 	if !hasRejectCode(t, gc, policycode.ProgressReconciliationRequired.String()) {
 		t.Fatal("document transition bypassed worker acknowledgement")
 	}
@@ -51,7 +51,7 @@ func TestObserveProgressReconciliationBeforeDispatch_terminalDocumentStillNeedsA
 func TestObserveProgressReconciliationBeforeDispatch_skipsWorkerChild(t *testing.T) {
 	sess := &api.Session{ID: "child-1", ParentSessionID: "root-1"}
 	gc := oar.NewGuardContext()
-	ObserveProgressReconciliationBeforeDispatch(sess, 1, "task", ProgressClosureBaseline{}, true, gc)
+	ObserveProgressReconciliationBeforeDispatch(sess, 1, "workers.insert", ProgressClosureBaseline{}, true, gc)
 	if hasRejectCode(t, gc, policycode.ProgressReconciliationRequired.String()) {
 		t.Fatal("worker child must not observe reject")
 	}
@@ -78,12 +78,12 @@ func TestProgressReconciliationSuccessorSelectsFromCurrentFacts(t *testing.T) {
 		tool                  string
 		armed, child, blocked bool
 	}{
-		{"open checklist", 1, "task", true, false, true},
-		{"terminal document", 0, "task", true, false, true},
-		{"unarmed", 1, "task", false, false, false},
-		{"unarmed zero", 0, "task", false, false, false},
+		{"open checklist", 1, "workers.insert", true, false, true},
+		{"terminal document", 0, "workers.insert", true, false, true},
+		{"unarmed", 1, "workers.insert", false, false, false},
+		{"unarmed zero", 0, "workers.insert", false, false, false},
 		{"read only", 1, "read", true, false, false},
-		{"worker child", 1, "task", true, true, false},
+		{"worker child", 1, "workers.insert", true, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			session := &api.Session{ID: "session"}
