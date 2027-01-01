@@ -112,7 +112,11 @@ func TestSessionIsOverOnlyWhenItsListingShowsNobody(t *testing.T) {
 					clear(table.sessions)
 				}
 			}
-			err := table.ops().newSessionEnd(leader, false, []osprocess.Incarnation{leader, member}).run()
+			end := table.ops().newSessionEnd(leader, false, []osprocess.Incarnation{leader, member})
+			err := end.run()
+			if err == nil {
+				err = end.lookAgain()
+			}
 			if (err == nil) != test.over {
 				t.Errorf("the end reported %v, want the session over: %t", err, test.over)
 			}
