@@ -50,7 +50,7 @@ func TestNamedFilesHaveTheLanguageOfTheirOutline(t *testing.T) {
 				if origin == "disk" {
 					writeSurveyFixtureFile(t, root, f.path, []byte(f.text))
 				} else {
-					docs.drafts[f.path] = tools.EditorDocumentText{ID: f.path, Path: f.path, RootID: "r1", Revision: 1, Text: f.text, Dirty: true, Absent: true}
+					docs.drafts[f.path] = tools.EditorDocumentText{ID: f.path, Path: f.path, RootID: "r1", Revision: 1, Text: f.text, Absent: true}
 				}
 				if f.listed {
 					listed = append(listed, f.path)

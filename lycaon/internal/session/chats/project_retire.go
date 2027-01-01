@@ -56,7 +56,9 @@ func (m *Service) retireSessionForProjectDelete(
 		return err
 	}
 	if m.workers != nil {
-		_ = m.workers.AbortAllWorkers(ctx, sess.ID, sess.ProjectID, "project deleted")
+		if err := m.workers.AbortAllWorkers(ctx, sess.ID, sess.ProjectID, "project deletion"); err != nil {
+			return fmt.Errorf("stop workers of chat %s: %w", sess.ID, err)
+		}
 	}
 	if err := m.disposeTree(ctx, tree, retired); err != nil {
 		return err

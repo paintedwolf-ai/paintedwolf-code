@@ -6,6 +6,28 @@ import (
 	"strings"
 )
 
+// UnionPaths reports each recorded filename once. Leading and trailing
+// whitespace can distinguish two files in the same folder.
+func UnionPaths(groups ...[]string) []string {
+	paths := slices.Concat(groups...)
+	slices.Sort(paths)
+	paths = slices.Compact(paths)
+	if len(paths) > 0 && paths[0] == "" {
+		paths = paths[1:]
+	}
+	return paths
+}
+
+// DisplayMergedFiles names the entries a merge changed. A link installed at
+// one of these paths must not redirect the notice to its destination.
+func DisplayMergedFiles(roots []RootRef, paths []string) []string {
+	out := make([]string, 0, len(paths))
+	for _, path := range paths {
+		out = append(out, filepath.ToSlash(DisplayAbsolute(roots, "", path)))
+	}
+	return out
+}
+
 // BindRecordedPath resolves a path another component recorded to the one root
 // that holds it. An absolute path binds to its most specific root and an
 // @label path to that root. A plain relative path names no root: bare is true,

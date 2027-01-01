@@ -31,8 +31,6 @@ func (jobHandoff) HandoffBound(handle string, cursor int64) command.DerivedComma
 	return command.DerivedCommandHandoff{Handle: handle, OutputCursor: cursor}
 }
 
-func (jobHandoff) ReconcileShellJoin(context.Context, tools.ToolContext, string) error { return nil }
-
 func TestDocumentedBackgroundCommandYieldsHandleAcceptedByCapturePage(t *testing.T) {
 	schemasDir := filepath.Join("..", "..", "..", "..", "config", "packs", "painted-wolf", "platform", "tools", "schemas")
 	cfg, err := toolschema.LoadSchemaDir(schemasDir)

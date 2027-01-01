@@ -3,11 +3,14 @@ package worker
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -59,6 +62,40 @@ func roundFocus(scope api.TaskScope, files []string, plan workerrecords.Worker, 
 		scope.Paths = slices.Clone(plan.Files)
 	}
 	return scope, files
+}
+
+func resolveTaskBaseResultID(ctx context.Context, deps TaskToolDeps, task api.WorkerTask) (string, error) {
+	baseJob := strings.TrimSpace(task.EffectiveScope().BaseOverlayID)
+	if baseJob == "" {
+		return "", nil
+	}
+	names, ok, err := deps.WorkerRecords.NamesByJob(ctx, baseJob)
+	if err != nil {
+		return "", err
+	}
+	if !ok || strings.TrimSpace(names.Handle) == "" {
+		return "", fmt.Errorf("%w: %s has no settled result", workerlane.ErrStackedBaseUnavailable, baseJob)
+	}
+	return names.Handle, nil
+}
+
+// checkTaskBaseFolders refuses to build on a result from other folders than
+// the chat now uses.
+func checkTaskBaseFolders(ctx context.Context, deps TaskToolDeps, tctx tools.ToolContext, scope api.TaskScope) error {
+	if len(tctx.Source.Roots) == 0 {
+		return nil
+	}
+	handle, err := resolveTaskBaseResultID(ctx, deps, api.WorkerTask{Scope: &scope})
+	if err != nil || handle == "" {
+		return err
+	}
+	if deps.Lanes == nil || deps.Lanes.Lanes == nil {
+		return errors.New("worker lanes unavailable")
+	}
+	if err := deps.Lanes.Lanes.CheckResultWorkspace(ctx, strings.TrimSpace(scope.BaseOverlayID), handle, tctx.Source.Roots); err != nil {
+		return deps.Lanes.nameMismatch(ctx, tctx, err, ToolRejectFromError("task", "", "", err, handle))
+	}
+	return nil
 }
 
 // bindReviewSubject resolves the sealed result the task addresses.

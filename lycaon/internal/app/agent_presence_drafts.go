@@ -67,7 +67,7 @@ func (d presenceDrafts) ReadyFiles(ctx context.Context, jobID string) ([]agentpr
 	if err != nil {
 		return nil, err
 	}
-	roots := project.RootRefsFrom(p)
+	roots := worker.TaskRootRefs(ctx, task, d.projects)
 	promote, err := worker.OpenPromoteResult(ctx, task, roots)
 	if err != nil {
 		return nil, err
@@ -78,9 +78,6 @@ func (d presenceDrafts) ReadyFiles(ctx context.Context, jobID string) ([]agentpr
 	}
 	files := make([]agentpresence.DraftFile, 0, len(changes.Entries))
 	for _, changed := range changes.Entries {
-		// Changed paths are baseline spellings; parse them once into their
-		// structured identity against the session folder instead of
-		// re-resolving display strings against the task-active root.
 		root, rel, ok := projectroot.ParseBaselinePath(roots, changed.Path)
 		if !ok || rel == "" || rel == "." {
 			continue

@@ -20,6 +20,7 @@ import (
 func (s *MergeService) PromoteOverlay(ctx context.Context, sessionID, overlayID string, in api.PromoteOverlayInput) (api.WorkerMergeResult, error) {
 	ctx = gitexec.WithHostPurpose(ctx, mergeHostPurpose)
 	out, err := s.promoteOverlay(ctx, sessionID, overlayID, in)
+	err = s.refuseUnreadableResult(ctx, overlayID, err)
 	return out, translateCheckpointError(ctx, s, overlayID, err)
 }
 
@@ -542,6 +543,7 @@ func (s *MergeService) resolvePromoteWork(ctx context.Context, sessionID, overla
 				shownFiles = nil
 				s.reviews.replace(overlayID, nil, nil)
 			} else {
+				err = s.goneTarget(ctx, chat, task, roots, err)
 				lease.Release()
 				return promoteWork{}, err
 			}
@@ -554,6 +556,7 @@ func (s *MergeService) resolvePromoteWork(ctx context.Context, sessionID, overla
 	}
 	entries, bound, err := s.inspectPromotePlan(ctx, chat, task, roots, checkpointID)
 	if err != nil {
+		err = s.goneTarget(ctx, chat, task, roots, err)
 		lease.Release()
 		return promoteWork{}, err
 	}
@@ -568,10 +571,15 @@ func (s *MergeService) resolvePromoteWork(ctx context.Context, sessionID, overla
 			carried = append(carried, result.JobID)
 		}
 	}
-	return promoteWork{
+	work = promoteWork{
 		sessionID: sessionID, overlayID: overlayID, chat: chat, carried: carried,
 		task: task, roots: roots, checkpointID: checkpointID, bound: bound, review: review, shownFiles: shownFiles, entries: entries, paths: workercompletion.EntryPaths(entries), lease: lease,
-	}, nil
+	}
+	if err := s.validatePromoteTargets(ctx, overlayID, task, roots, bound.effectiveManifest(), bound != nil, work.paths); err != nil {
+		lease.Release()
+		return promoteWork{}, err
+	}
+	return work, nil
 }
 
 // finalizeEmptyPromote closes an overlay with no changes.

@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workeridentity"
+	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerplan"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -35,6 +36,7 @@ const (
 
 // WorkerToolDeps wires the worker tools.
 type WorkerToolDeps struct {
+	Lanes         *WorkerLanes
 	Ops           *workerops.Service
 	Queue         WorkerQueue
 	Tasks         WorkerTasks
@@ -109,7 +111,7 @@ func instructWorkerHandler(deps WorkerToolDeps) tools.ToolHandler {
 			if errors.As(err, &tooLarge) {
 				return "", toolrejection.WorkerMessageTooLarge(InstructWorkerTool, "instructions", tooLarge.Bytes, tooLarge.Cap)
 			}
-			return "", ToolRejectFromError(InstructWorkerTool, in.Worker, in.AgentType, err)
+			return "", deps.Lanes.nameMismatch(ctx, tctx, err, ToolRejectFromError(InstructWorkerTool, in.Worker, in.AgentType, err))
 		}
 		if tctx.Effects.Out != nil {
 			tctx.Effects.Out.Instruction = &api.WorkerInstructReceipt{Outcome: receipt.Outcome, Round: receipt.Round, InstructionSeq: receipt.InstructionSeq}
@@ -190,6 +192,16 @@ func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]
 			return api.WorkerTask{}, fmt.Errorf("read the worker's last round: %w", err)
 		}
 		taskScope, files := roundFocus(api.TaskScope{Mode: api.TaskScopeMode(mode)}, nil, w, prior)
+		if taskScope.Mode == api.TaskScopeModeWrite && len(tctx.Source.Roots) > 0 && deps.Lanes != nil && deps.Lanes.Lanes != nil && deps.Lanes.lineage != nil {
+			lanes := deps.Lanes
+			lineage, err := lanes.lineage(ctx, scope.ProjectID, w.SessionID)
+			if err != nil {
+				return api.WorkerTask{}, err
+			}
+			if err := lanes.Lanes.CheckNextRoundWorkspace(ctx, lanes.State, lineage, lanes.Checkpoints, coordinatorActor(tctx), w.ID, tctx.Source.Roots); err != nil {
+				return api.WorkerTask{}, err
+			}
+		}
 		outcome, err := deps.Plan.CheckRoundAdmission(ctx, workerplan.RoundAdmissionRequest{
 			Actor:      coordinatorActor(tctx),
 			Tool:       InstructWorkerTool,
@@ -441,7 +453,24 @@ var agentChangeCodes = map[workerstate.AgentChange]policycode.Code{
 func ToolRejectFromError(tool, worker, agent string, err error, handle ...string) error {
 	var refusal *workerops.Refusal
 	var stale *workerops.StaleRoundError
+	var mismatch *workerlane.WorkspaceMismatchError
 	switch {
+	case errors.As(err, &mismatch):
+		status := ""
+		if mismatch.Err != nil {
+			status = "unavailable"
+		}
+		return &toolrejection.ToolReject{
+			Code: policycode.WorkerLaneWorkspaceMismatch, BeforeEffect: true,
+			Data: map[string]any{
+				"worker":          worker,
+				"root_label":      workerlane.RootLabel(mismatch.LaneRoot),
+				"path":            mismatch.LaneRoot.Path,
+				"requested_path":  mismatch.RequestedPath,
+				"base_overlay_id": mismatch.BaseResultID,
+				"root_status":     status,
+			},
+		}
 	case errors.Is(err, workerops.ErrRoundCanceled):
 		return roundCanceledReject(tool, worker)
 	case errors.As(err, &stale):

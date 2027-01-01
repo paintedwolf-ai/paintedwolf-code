@@ -44,7 +44,7 @@ func acquireCoordinatorSources(m *Host, store *sessionstore.Repositories, client
 	m.Coordinator.Tools = &promptsource.Tools{
 		Results: &promptsource.ToolResults{Batch: m.Coordinator.Batch, Guards: m.Coordinator.Guards,
 			Guidance: m.Coordinator.Guidance, Policy: m.ToolPolicy, WorkerState: m.Workers.State},
-		Catalog: &m.Catalog, Folders: m.Coordinator.Closeout, DataDir: m.Workspace.DataDir, Feedback: m.Coordinator.Feedback, Guards: m.Coordinator.Guards,
+		Catalog: &m.Catalog, Folders: m.Coordinator.Closeout, Scratch: m.ToolContext, DataDir: m.Workspace.DataDir, Feedback: m.Coordinator.Feedback, Guards: m.Coordinator.Guards,
 		History: m.Runner.History, Naming: m.Chats.Naming, Processes: m.Processes,
 		SessionStore: store.Sessions, EvidenceStore: store.Evidence, Verification: m.Verification, Workspace: m.Workspace,
 	}
@@ -110,6 +110,10 @@ func bindCoordinatorRuntime(m *Host, store *sessionstore.Repositories) {
 	m.Processes.SetLoop(runtime.CoordinatorLoop().Waits, runtime.CoordinatorLoop().Nudges)
 	m.Admission.SetLoop(runtime.CoordinatorLoop().Nudges, runtime.CoordinatorLoop().Cycles)
 	m.ProjectControl.SetAnchors(runtime.Anchors())
+	m.ProjectControl.SetNotices(m.Coordinator.Guidance)
+	m.ProjectControl.SetFolderLists(func(ctx context.Context, sess *api.Session) (bool, error) {
+		return runtime.Assembly().ListsFolders(ctx, sess)
+	})
 	m.Coordinator.Nudges.SetSurface(runtime)
 	m.ReaderFacts.Bind(m.Coordinator.Context.WebSearchEnabled, m.Coordinator.Context.AllowedAgents)
 	m.Coordinator.Guidance.SetRequestReader(m.Coordinator.Context.NextRequestReader)

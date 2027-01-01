@@ -366,10 +366,10 @@ class _Cursor(_Resource):
                 fresh.append(reason)
         if fresh:
             reasons = ", ".join(fresh)
-            _warnings.warn(f"Incomplete rows ({reasons}). A missing row does not prove absence.",
+            _warnings.warn(_words["incomplete_rows_with_reasons"].format(reasons=reasons),
                            PartialResultWarning, skip_file_prefixes=(__file__,))
         elif first:
-            _warnings.warn("Incomplete rows. A missing row does not prove absence. Read coverage for the reason.",
+            _warnings.warn(_words["incomplete_rows"],
                            PartialResultWarning, skip_file_prefixes=(__file__,))
 
     def __del__(self):

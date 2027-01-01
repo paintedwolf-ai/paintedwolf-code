@@ -529,7 +529,7 @@ func TestAStackedLaneNeedsAFinishedBase(t *testing.T) {
 	_, err = f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-second"}, second.WorkerID, workerrecords.RoundSpec{JobID: id, ExecutionTarget: "local"})
 	testutil.FailErr(t, "admit round", err)
 	task, _ := f.queue.reads.Get(id)
-	if _, _, err := f.lanes.Prepare(t.Context(), task, f.roots); !errors.Is(err, ErrStackedBaseUnavailable) {
+	if _, _, err := f.lanes.Prepare(t.Context(), task, f.roots); !errors.Is(err, workerlane.ErrStackedBaseUnavailable) {
 		t.Fatalf("a lane was prepared on a running round: %v", err)
 	}
 

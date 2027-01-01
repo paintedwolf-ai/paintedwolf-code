@@ -190,8 +190,7 @@ func captureWindowDocumentIdentity(ctx context.Context, tc tools.ToolContext, ro
 	if err != nil || !open || doc.ID == "" || doc.Revision <= 0 {
 		return "", 0
 	}
-	lines := textfile.SplitLines(doc.Text)
-	if !tools.MatchesWholeDocumentWindow(doc, lines, startLine, endLine, body) {
+	if !tools.MatchesWholeDocumentWindow(ctx, documents, tc.Identity.ProjectID, doc, startLine, endLine, body) {
 		return "", 0
 	}
 	return doc.ID, doc.Revision
