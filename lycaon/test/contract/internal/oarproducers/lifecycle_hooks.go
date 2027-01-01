@@ -441,7 +441,7 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell, emit fu
 				_ = h.takeAdvisories()
 				_, _ = h.Policy.AfterTool(cctx, sess, "command", map[string]any{"command": "run"}, "ok", 1, guidance.ToolResultFacts{Confine: observed})
 				h.EvalCount++
-				h.drainAdvisoriesTo(&out, oar.AnchorToolPost, fmt.Sprintf("tool.post_invoke/access_review[%d]", rIdx), cell, hasCapRunner)
+				h.drainAdvisoriesTo(emit, oar.AnchorToolPost, fmt.Sprintf("tool.post_invoke/access_review[%d]", rIdx), cell, hasCapRunner)
 			}
 		}
 		for _, tool := range []string{"command", "command_output"} {
@@ -475,7 +475,7 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell, emit fu
 				_ = h.takeAdvisories()
 				_, _ = h.Policy.AfterTool(cctx, sess, "command", map[string]any{"command": "run"}, "ok", 1, facts)
 				h.EvalCount++
-				h.drainAdvisoriesTo(&out, oar.AnchorToolPost, fmt.Sprintf("tool.post_invoke/left_out[%d]", lIdx), cell, hasCmd)
+				h.drainAdvisoriesTo(emit, oar.AnchorToolPost, fmt.Sprintf("tool.post_invoke/left_out[%d]", lIdx), cell, hasCmd)
 			}
 			for _, code := range []policycode.Code{policycode.GitNoRepositoryOnWriteLeg, policycode.HttpRequestWebPage, policycode.GitChangeNotInHistory} {
 				_ = h.takeAdvisories()

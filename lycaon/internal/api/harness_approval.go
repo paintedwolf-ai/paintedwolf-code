@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -192,20 +193,23 @@ func harnessApprovalFacts(req harnessToolApprovalReq) gate.Facts {
 			ApprovalRequest: &gate.ApprovalRequest{Count: 1},
 		}
 	}
-	subject, mode := req.PathSubjects[0], gate.ModeRead
-	for _, candidate := range req.PathSubjects {
-		if candidate.Access == pathgrant.AccessWrite {
-			subject, mode = candidate, gate.ModeWrite
-			break
+	files := make([]gate.FileTarget, 0, len(req.PathSubjects))
+	for _, subject := range req.PathSubjects {
+		file := gate.FileTarget{Path: subject.Path, Mode: gate.ModeRead, OutsideRoots: true}
+		if subject.Access == pathgrant.AccessWrite {
+			file.Mode = gate.ModeWrite
 		}
+		files = append(files, file)
 	}
+	// A card names a write before the reads beside it.
+	at := max(0, slices.IndexFunc(files, func(file gate.FileTarget) bool { return file.Mode == gate.ModeWrite }))
+	file := files[at]
+	file.Others = slices.Delete(files, at, at+1)
 	return gate.Facts{
 		Stage: gate.StagePreSpawn,
 		Ran: gate.ProducerContainment | gate.ProducerLease | gate.ProducerRule |
 			gate.ProducerConsent | gate.ProducerFilePath | gate.ProducerDetection,
-		File: &gate.FileTarget{
-			Path: subject.Path, Mode: mode, OutsideRoots: true, OtherTargetCount: len(req.PathSubjects) - 1,
-		},
+		File: &file,
 	}
 }
 
