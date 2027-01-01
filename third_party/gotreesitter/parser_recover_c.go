@@ -59,7 +59,10 @@ const (
 const (
 	// C parser.c MAX_VERSION_COUNT / MAX_SUMMARY_DEPTH / MAX_COST_DIFFERENCE.
 	cRecoverMaxVersionCount = 6
-	cRecoverMaxSummaryDepth = 16
+	// cMaxVersionCountOverflow is how far reductions may exceed that count
+	// before the versions are sorted and cut again.
+	cMaxVersionCountOverflow = 4
+	cRecoverMaxSummaryDepth  = 16
 	// cRecoverMaxCostDifference: 18*ERROR_COST_PER_SKIPPED_TREE matches
 	// tree-sitter v0.25.0 (parser.c:83 — the oracle cgo_harness links and this
 	// port was verified against). Older tree-sitter releases (v0.24 and
@@ -3417,6 +3420,15 @@ func (p *Parser) cAppendReductionVersion(versions []glrStack, candidate glrStack
 		if p.cTryMergeReductionVersion(&versions[i], &candidate) {
 			return versions, false
 		}
+	}
+	live := 0
+	for i := range versions {
+		if !versions[i].dead {
+			live++
+		}
+	}
+	if live > cRecoverMaxVersionCount+cMaxVersionCountOverflow {
+		return versions, false
 	}
 	versions = append(versions, candidate)
 	return versions, true

@@ -3561,7 +3561,7 @@ func gssMainCanMergeWithScratch(scratch *glrMergeScratch, a, b *glrStack) bool {
 	if a.dead || b.dead || a.accepted != b.accepted {
 		return false
 	}
-	if a.shifted != b.shifted || (a.score != b.score && !faithfulCapOneMergeEnabled(scratch)) {
+	if a.shifted != b.shifted || (a.score != b.score && !compactPackedGSSVersionOrderEnabledForMerge(scratch)) {
 		return false
 	}
 	if a.top().state != b.top().state || a.byteOffset != b.byteOffset {
@@ -3602,7 +3602,7 @@ func gssMainCanMergeWithScratchPhase(scratch *glrMergeScratch, a, b *glrStack, p
 		workCountRecordGSSReject(workCountParserFromMergeScratch(scratch), phase, workCountConvergenceReasonStatus, "GSS merge status differs", a, b)
 		return false
 	}
-	if a.shifted != b.shifted || (a.score != b.score && !faithfulCapOneMergeEnabled(scratch)) {
+	if a.shifted != b.shifted || (a.score != b.score && !compactPackedGSSVersionOrderEnabledForMerge(scratch)) {
 		workCountRecordGSSScoreShiftReject(workCountParserFromMergeScratch(scratch), phase, a, b)
 		return false
 	}
@@ -3882,7 +3882,6 @@ func stackEntryPayloadsEquivalentIgnoringDynamicWithScratch(scratch *glrMergeScr
 func compactPackedGSSVersionOrderEnabledForMerge(scratch *glrMergeScratch) bool {
 	return scratch != nil &&
 		scratch.language != nil &&
-		scratch.language.CompactPackedGSSVersionOrderCertified &&
 		scratch.packedGSSVersionOrderActive
 }
 
@@ -5051,7 +5050,7 @@ func tryGSSMainMergeResult(scratch *glrMergeScratch, result []glrStack, idx int,
 	// same-state, same-offset candidates carry distinct cumulative dynamic
 	// precedence, so walking recovery state for those pairs can never affect the
 	// outcome. Diagnostic builds still retain the candidate and score rejection.
-	if result[idx].score != stack.score && !faithfulCapOneMergeEnabled(scratch) {
+	if result[idx].score != stack.score && !compactPackedGSSVersionOrderEnabledForMerge(scratch) {
 		if workCountInstrumentationEnabled {
 			workCountRecordGSSScoreShiftReject(workCountParserFromMergeScratch(scratch), workCountConvergencePhaseBoundaryGSS, &result[idx], stack)
 		}
@@ -5089,7 +5088,7 @@ func tryGSSMainMergeResult(scratch *glrMergeScratch, result []glrStack, idx int,
 	candidateGSSReceiver := false
 	// With one stack per state the pair must join, or its second reading is lost.
 	mixedMergeCertified := scratch != nil && scratch.gssOwner != nil &&
-		(scratch.language == nil || scratch.language.CompactMixedGSSMergeCertified || faithfulCapOneMergeEnabled(scratch))
+		(scratch.language == nil || scratch.language.CompactMixedGSSMergeCertified || compactPackedGSSVersionOrderEnabledForMerge(scratch))
 	if mixedMergeCertified &&
 		((left.gss.head == nil) != (right.gss.head == nil)) {
 		mixedRepresentation = true

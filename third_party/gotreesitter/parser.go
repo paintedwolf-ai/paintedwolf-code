@@ -3,6 +3,7 @@ package gotreesitter
 import (
 	"bytes"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -4572,6 +4573,10 @@ func compactPackedGSSActionCellRequiresTransaction(actions []ParseAction) bool {
 			(actions[0].Type == ParseActionShift && actions[0].Repetition))
 }
 
+func actionCellReduces(actions []ParseAction) bool {
+	return slices.ContainsFunc(actions, func(a ParseAction) bool { return a.Type == ParseActionReduce })
+}
+
 func compactPackedGSSDispatchVersionCount(certified bool, roundVersionCount, currentVersionCount int) int {
 	if certified {
 		return currentVersionCount
@@ -4582,7 +4587,6 @@ func compactPackedGSSDispatchVersionCount(certified bool, roundVersionCount, cur
 func (p *Parser) compactPackedGSSVersionOrderEnabled() bool {
 	return p != nil &&
 		p.language != nil &&
-		p.language.CompactPackedGSSVersionOrderCertified &&
 		p.mergeScratch != nil &&
 		p.mergeScratch.packedGSSVersionOrderActive
 }
@@ -4595,7 +4599,7 @@ func (p *Parser) stampCompactPackedGSSZeroChildReceipt(ref *rawShapeRef) {
 
 func compactPackedGSSVersionOrderActiveForParse(language *Language, reuse *reuseCursor, oldTree *Tree, noTreeBenchmarkOnly bool) bool {
 	return language != nil &&
-		language.CompactPackedGSSVersionOrderCertified &&
+		!language.GeneratedByGrammargen &&
 		reuse == nil && oldTree == nil &&
 		!noTreeBenchmarkOnly
 }
@@ -6100,9 +6104,8 @@ func (p *Parser) parseInternal(source []byte, ts TokenSource, reuse *reuseCursor
 					needToken = false
 					goto retryAction
 				}
-				if tok.NoLookahead {
-					// C halts a nonterminal-extra version whose fixed reduction
-					// produced no surviving physical version.
+				if tok.NoLookahead || actionCellReduces(actions) {
+					// Every reduction joined another version, so this one ends.
 					s.dead = true
 					continue
 				}
@@ -6650,7 +6653,7 @@ func (p *Parser) parseInternal(source []byte, ts TokenSource, reuse *reuseCursor
 					}
 					continue
 				}
-				base := s.conflictForkBase(&scratch.gss)
+				base := *s
 				if p.glrTrace {
 					p.traceParseFork(currentState, actions)
 				}
@@ -7454,9 +7457,11 @@ func (p *Parser) configureParseCaps(source []byte, reuse *reuseCursor, arenaClas
 	}
 	mergePerKeyCap := p.resolveParseMergePerKeyCap(source, reuse, maxMergePerKeyOverride)
 	scratch.merge.perKeyCap = mergePerKeyCap
-	// One stack per state is enough only when the other readings of that state
-	// stay reachable as links on it. Dropping them loses valid readings.
-	scratch.merge.faithfulCapOne = reuse == nil && mergePerKeyCap == 1
+	scratch.merge.faithfulCapOne = reuse == nil &&
+		mergePerKeyCap == 1 &&
+		((p.language != nil && p.language.FullParseGSSConvergenceEnabled) ||
+			parseMaxMergePerKeyEnvConfigured() ||
+			maxMergePerKeyOverride < 0)
 	// C keeps equivalent cap-one recovery readings as links on one graph
 	// stack. Preserve that convergence after recovery makes error cost
 	// relevant. Otherwise, separate Go stacks fork each history at each
