@@ -119,8 +119,8 @@ export type FilesTreeProps = {
   /** Signals when initial root listings settle. */
   workspaceReady?: () => boolean;
   onInitialLoadSettled?: (workspaceId: string) => void;
-  /** Opens the Workers tab detail for a worker job (from deleted count or restore report links). */
-  onOpenWorkerDetail?: (workerId: string, section?: "changed-paths" | "restore-report") => void;
+  /** Opens a worker in its chat, from the counts on its folder row. */
+  onOpenWorker?: (workerId: string) => void;
 };
 
 export type DirState = {
@@ -168,7 +168,7 @@ export type TreeOps = {
   retryWorkspace: (workspaceKey: string) => Promise<void>;
   workersUnavailable: () => boolean;
   retryWorkers: () => void;
-  openWorkerDetail: (workerId: string, section?: "changed-paths" | "restore-report") => void;
+  openWorker: (workerId: string) => void;
   workerWorkspace: (workspaceKey: string) => WorkerWorkspaceDescriptor | undefined;
   startNaming: (
     rootId: string,

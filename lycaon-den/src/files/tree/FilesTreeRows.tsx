@@ -334,7 +334,7 @@ function WorkspaceEntryRow(props: {
           data-tip={`${changeSummary()?.deleted ?? 0} deleted`}
           onClick={(e) => {
             e.stopPropagation();
-            ctx.openWorkerDetail(bindingJobId(), "changed-paths");
+            ctx.openWorker(bindingJobId());
           }}
         >
           {changeSummary()?.deleted ?? 0} deleted
@@ -350,7 +350,7 @@ function WorkspaceEntryRow(props: {
           data-tip={restoreUnavailableCountCopy(unavailableCount())}
           onClick={(e) => {
             e.stopPropagation();
-            ctx.openWorkerDetail(bindingJobId(), "restore-report");
+            ctx.openWorker(bindingJobId());
           }}
         >
           {restoreUnavailableShortCountCopy(unavailableCount())}
@@ -366,7 +366,7 @@ function WorkspaceEntryRow(props: {
           data-tip={restoreSubstitutedCountCopy(substitutedCount())}
           onClick={(e) => {
             e.stopPropagation();
-            ctx.openWorkerDetail(bindingJobId(), "restore-report");
+            ctx.openWorker(bindingJobId());
           }}
         >
           {restoreSubstitutedShortCountCopy(substitutedCount())}

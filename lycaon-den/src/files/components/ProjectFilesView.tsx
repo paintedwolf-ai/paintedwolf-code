@@ -251,6 +251,10 @@ export function ProjectFilesView(props: ProjectFilesViewProps) {
                 displayedTreeFile={displayedTreeFile()}
                 explicitTreeReveal={explicitTreeReveal()}
                 onRevealMotionStart={scrollActiveTabIntoView}
+                onOpenWorker={(workerId) => {
+                  const sessionId = chatSessionId();
+                  if (sessionId) props.onRevealInTranscript?.({ sessionId, workerId });
+                }}
                 selectedEntry={selectedEntry()}
                 onSelectEntry={setSelectedEntry}
                 agentPresenceForPath={agentPresenceForPath}

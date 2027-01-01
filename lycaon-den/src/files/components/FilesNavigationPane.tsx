@@ -20,7 +20,7 @@ type Props = Omit<ComponentProps<typeof FilesTreePane>, "tree" | "review"> &
     "selectedEntry" | "onSelectEntry" | "agentPresenceForPath" | "onOpenFile" |
     "createEntry" | "renaming" | "onCommitRename" |
     "onCancelRename" | "onMovePath" | "onReady" | "onRowMenu" |
-    "onWorkspaceMismatch" | "workspaceReady" | "onInitialLoadSettled"> & {
+    "onWorkspaceMismatch" | "workspaceReady" | "onInitialLoadSettled" | "onOpenWorker"> & {
       navigationRevision: number;
       publishedTreeFile: ActiveFile;
       displayedTreeFile: ActiveFile;
@@ -102,6 +102,7 @@ export function FilesNavigationPane(props: Props) {
             visible={props.paneMode === "files"}
             roots={props.roots}
             onWorkspaceMismatch={props.onWorkspaceMismatch}
+            onOpenWorker={props.onOpenWorker}
             workspaceReady={props.workspaceReady}
             onInitialLoadSettled={props.onInitialLoadSettled}
             client={props.client}
