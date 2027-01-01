@@ -64,10 +64,7 @@ func (s *Views) createSourceView(w http.ResponseWriter, r *http.Request, p *proj
 	var locations chatLocationProjection
 	var workers workerWorkspaceProjection
 	if request.Tree != nil {
-		locations, err = s.Trees.chatLocations(r.Context(), scope, p, request.Tree.Intent.ChatID)
-		if err == nil {
-			workers, err = s.Trees.chatWorkerWorkspaces(r.Context(), scope, request.Tree.Intent.ChatID, request.Tree.Intent.IncludeWorkers)
-		}
+		locations, workers, err = s.Trees.readTreeChat(r.Context(), scope, p, request.Tree.Intent.ChatID, request.Tree.Intent.IncludeWorkers)
 		if err == nil {
 			err = validateDisclosureRoots(p, locations.roots, workers.tree, request.Tree.Intent.Disclosures)
 		}

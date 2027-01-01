@@ -44,6 +44,9 @@ type OperationRequest struct {
 	// exist in the stage scope; nil is refused.
 	ExpectedEntries []ExpectedIndexEntry
 	Review          func(context.Context, []RestoreFile) error
+	// Approved returns the context for a change that Review let pass, in which Git
+	// may read and change these places.
+	Approved func(ctx context.Context, reads, writes []string) (context.Context, error)
 	// BeforeWorktree prepares inputs after ref planning, outside the repository lease.
 	BeforeWorktree func(context.Context) error
 }
@@ -237,23 +240,40 @@ func (r OperationResult) StateChanged() bool {
 
 // OperationError is a structured precondition, not a classification of Git stderr.
 type OperationError struct {
-	Reason string
+	Reason RefusalReason
 	Paths  []string
+	// Ref is the branch or stash entry the request named, for a refusal about it.
+	Ref string
+	// Operation is the merge or sequence that is, or is not, under way.
+	Operation string
 }
 
-func (e *OperationError) Error() string         { return "Git operation precondition: " + e.Reason }
+func (e *OperationError) Error() string         { return "Git operation precondition: " + string(e.Reason) }
 func (e *OperationError) Code() policycode.Code { return policycode.GitOperationPrecondition }
 
 // Data are the facts a refusal is told from.
 func (e *OperationError) Data() map[string]any {
 	return map[string]any{
-		"reason": e.Reason, "paths": e.Paths, "path": strings.Join(e.Paths[:min(len(e.Paths), 80)], ", "),
-		"git_ignored_files_in_the_way": e.Reason == ReasonIgnoredFilesInTheWay,
+		"reason": string(e.Reason), "paths": e.Paths, "path": strings.Join(e.Paths[:min(len(e.Paths), 80)], ", "),
+		"git_ref": e.Ref, "git_operation": e.Operation,
 	}
 }
 
-func operationRefusal(reason string, paths ...string) error {
+// Refusal is a refusal about paths, or about the repository when it names none.
+func Refusal(reason RefusalReason, paths ...string) *OperationError {
 	return &OperationError{Reason: reason, Paths: paths}
+}
+
+func operationRefusal(reason RefusalReason, paths ...string) error {
+	return Refusal(reason, paths...)
+}
+
+func refRefusal(reason RefusalReason, ref string) error {
+	return &OperationError{Reason: reason, Ref: ref}
+}
+
+func stateRefusal(reason RefusalReason, operation string) error {
+	return &OperationError{Reason: reason, Operation: operation}
 }
 
 // Operate releases the lease for review, then revalidates before applying the effect.
@@ -264,13 +284,23 @@ func (m *Manager) Operate(ctx context.Context, root string, req OperationRequest
 		return result, err
 	}
 	if repo.Root != gitrepo.CanonicalDir(root) {
-		return result, operationRefusal("repository_root_required")
+		return result, operationRefusal(RefusedRepositoryRootRequired)
+	}
+	deferBeforeWorktree := (req.Kind == "checkout" && req.Action == "paths") || (req.Kind == "reset" && req.Mode == "hard")
+	var deferredPrepare func(context.Context) error
+	if deferBeforeWorktree && req.BeforeWorktree != nil {
+		deferredPrepare = req.BeforeWorktree
+		req.BeforeWorktree = nil
 	}
 	prepared, err := prepareLeasedOperation(ctx, repo, req)
 	if prepared == nil {
 		return result, err
 	}
-	defer prepared.close()
+	defer func() {
+		if prepared != nil {
+			prepared.close()
+		}
+	}()
 	if err != nil || prepared.result.Status == OperationFailed {
 		prepared.result.RehearsalFailed = true
 		return prepared.result, err
@@ -281,12 +311,52 @@ func (m *Manager) Operate(ctx context.Context, root string, req OperationRequest
 		Available: prepared.result.Available, Before: prepared.result.Before, Paths: prepared.result.Paths,
 		Status: OperationFailed, ExitCode: -1,
 	}
+	changing := ctx
 	if req.Review != nil {
 		if err := req.Review(ctx, prepared.files); err != nil {
 			return result, err
 		}
+		if changing, err = openReviewed(ctx, req.Approved, repo.Root, prepared.files, req.Kind == "add"); err != nil {
+			return result, err
+		}
 	}
-	return prepared.apply(ctx, repo, result)
+	if deferredPrepare != nil {
+		// Revalidate before saving drafts so a stale precondition detected after
+		// review still refuses without saving unsaved editor drafts to disk.
+		if err := prepared.validateOutsideApply(ctx, repo); err != nil {
+			return result, err
+		}
+		if err := deferredPrepare(ctx); err != nil {
+			return result, err
+		}
+		prepared.close()
+		prepared = nil
+		prepared, err = prepareLeasedOperation(ctx, repo, req)
+		if prepared == nil {
+			return result, err
+		}
+		if err != nil || prepared.result.Status == OperationFailed {
+			prepared.result.RehearsalFailed = true
+			return prepared.result, err
+		}
+		result = OperationResult{
+			Available: prepared.result.Available, Before: prepared.result.Before, Paths: prepared.result.Paths,
+			Status: OperationFailed, ExitCode: -1,
+		}
+	}
+	return prepared.apply(ctx, changing, repo, result)
+}
+
+func (p *preparedOperation) validateOutsideApply(ctx context.Context, repo gitrepo.Repo) error {
+	release, err := gitlease.Repository(ctx, repo.Root)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if err := p.validate(ctx, repo); err != nil {
+		return err
+	}
+	return p.validateRefs(ctx, repo.Root)
 }
 
 func prepareLeasedOperation(ctx context.Context, repo gitrepo.Repo, req OperationRequest) (*preparedOperation, error) {
@@ -319,7 +389,9 @@ func prepareLeasedOperation(ctx context.Context, repo gitrepo.Repo, req Operatio
 	return prepareOperation(ctx, repo, plan)
 }
 
-func (p *preparedOperation) apply(ctx context.Context, repo gitrepo.Repo, result OperationResult) (OperationResult, error) {
+// apply checks under ctx that the repository is as it was reviewed, and makes the
+// change under changing.
+func (p *preparedOperation) apply(ctx, changing context.Context, repo gitrepo.Repo, result OperationResult) (OperationResult, error) {
 	release, err := gitlease.Repository(ctx, repo.Root)
 	if err != nil {
 		return result, err
@@ -340,7 +412,7 @@ func (p *preparedOperation) apply(ctx context.Context, repo gitrepo.Repo, result
 	if err := refuseReplacingIgnored(ctx, repo.Root, p.folderWrites()); err != nil {
 		return result, err
 	}
-	effect, finish, err := gitstate.BeginMutation(ctx, repo.Root, result.Paths)
+	effect, finish, err := gitstate.BeginMutation(changing, repo.Root, result.Paths)
 	if err != nil {
 		return result, err
 	}
@@ -517,7 +589,7 @@ func gitPaths(ctx context.Context, dir string, args ...string) ([]string, error)
 			return err
 		}
 		if filepath.IsAbs(p) || p == ".." || strings.HasPrefix(filepath.Clean(p), ".."+string(filepath.Separator)) {
-			return operationRefusal("invalid_repository_path", p)
+			return operationRefusal(RefusedPathOutsideRepository, p)
 		}
 		paths = append(paths, p)
 		return nil

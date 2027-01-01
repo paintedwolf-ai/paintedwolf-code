@@ -415,7 +415,7 @@ func runExitTrap(ctx context.Context, f *frame, bodyErr error) error {
 func expandAssignmentList(ctx context.Context, f *frame, items []commandsurface.Assignment) ([]assignment, error) {
 	out := make([]assignment, 0, len(items))
 	for _, item := range items {
-		a := assignment{loc: item.SyntaxLocation, name: item.Name, appendMode: item.Append}
+		a := assignment{loc: item.SyntaxLocation, name: item.Name, text: item.Text, appendMode: item.Append}
 		if item.Array != nil {
 			fields, err := f.expandWords(ctx, item.Array)
 			if err != nil {
@@ -457,7 +457,10 @@ func (a assignment) apply(ctx context.Context, vars *Variables) error {
 	case a.hasIndex:
 		return vars.assignIndex(ctx, a.name, a.index, a.scalar(), a.appendMode)
 	default:
-		return a.scalar().apply(ctx, vars, a.name, a.appendMode)
+		if err := a.scalar().apply(ctx, vars, a.name, a.appendMode); err != nil {
+			return err
+		}
+		return vars.describe(ctx, a.name, a.text)
 	}
 }
 

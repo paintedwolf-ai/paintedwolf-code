@@ -257,7 +257,7 @@ func TestWorkspaceScopeProtectedSinkAndHostWorkLimit(t *testing.T) {
 		latch := pythonruntime.NewStopLatch(cancel)
 		obs := NewAdmissionObserver(ObserverConfig{
 			ExecutionID: "exec-prot",
-			Protected:   func(target pythonruntime.CanonicalTarget) bool { return target.RelPath == ".ssh/id_rsa" },
+			Protected:   func(op pythonruntime.ReachedOperation) bool { return op.Target.RelPath == ".ssh/id_rsa" },
 			StopLatch:   latch,
 		})
 		dec, err := obs.Admit(context.Background(), pythonruntime.ReachedOperation{

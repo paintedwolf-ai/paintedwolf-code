@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 
@@ -71,7 +72,7 @@ func (b *serveBuilder) wireRuntimeObservers() error {
 	b.sessions.Manager.SetEventPublisher(b.events.Publisher)
 	b.workerRuntime.Queue.SetEventPublisher(b.events.Publisher)
 	releaseObservers := observations.Bind(b.events.Publisher, b.boards.RepoProvider, b.providers.Service)
-	b.startup.resources.Track("runtime-observers", 22, releaseObservers)
+	b.startup.resources.TrackInput("runtime-observers", 22, releaseObservers)
 	return nil
 }
 
@@ -89,7 +90,7 @@ func (b *serveBuilder) wireServer() error {
 		DataDir: b.storage.Directory, StorePath: b.storage.Path, WorkerBranchRoot: b.workerRuntime.BranchRoot,
 		ModuleRoot: b.catalog.ModuleRoot, StoreRevision: b.storage.Revision, MinDenVersion: os.Getenv("LYCAON_MIN_DEN_VERSION")}, Approvals: api.ApprovalsDependencies{
 		SecretIgnores: b.security.Ignores, ManagedSecrets: b.security.Capabilities(), SecretSpans: b.security.Spans,
-		Checkpoints: b.sessions.Checkpoints, ApprovalGate: b.execution.Host.Authority.ApprovalGate(),
+		Checkpoints: b.sessions.Checkpoints, ReviewSkips: b.sessions.ReviewSkips, ApprovalGate: b.execution.Host.Authority.ApprovalGate(),
 		Authority: capabilityadmin.Authority{
 			ChatGrants: chatGrantLedger(b.sessions.Checkpoints), Vault: b.security.Unlocks,
 		}}, Scans: api.ScansDependencies{
@@ -133,7 +134,7 @@ func (b *serveBuilder) wireServer() error {
 			},
 		},
 	})
-	b.startup.resources.Track("project-liveness", 85, func(context.Context) error {
+	b.startup.resources.TrackInput("project-liveness", 85, func(context.Context) error {
 		b.server.ProjectLiveness.Close()
 		return nil
 	})
@@ -206,7 +207,7 @@ func (b *serveBuilder) wireServer() error {
 		return nil
 	})
 	watch := b.server.Server.Sources.Watch
-	b.startup.resources.Track("api-source-watches", 22, func(ctx context.Context) error { watch.Stop(ctx); return watch.Wait(ctx) })
+	b.startup.resources.TrackInput("api-source-watches", 22, func(ctx context.Context) error { watch.Stop(ctx); return watch.Wait(ctx) })
 	return registerServerHooks(b, extensionJournal, readinessProbes)
 }
 
@@ -257,6 +258,12 @@ func registerServerHooks(b *serveBuilder, extensionJournal *extensionstate.SQLJo
 		// A next turn would take the place of one that still lacks its closeout.
 		After: []string{"answered-turns"},
 		Run:   b.server.Server.Admin.Prompt.Execution.RecoverPromptSubmissions,
+	}); err != nil {
+		return err
+	}
+	if err := b.registerRecovery(bootrecovery.Entry{
+		Name: "scan-requests", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseServe,
+		Run: b.scanning.Requests.Recover,
 	}); err != nil {
 		return err
 	}
@@ -317,10 +324,7 @@ func registerServerHooks(b *serveBuilder, extensionJournal *extensionstate.SQLJo
 	if err := b.registerRecovery(bootrecovery.Entry{
 		Name: "extension-operations", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseBuild,
 		Run: func(ctx context.Context) error {
-			if err := extpacks.RecoverMetaPackTransactions(ctx); err != nil {
-				return err
-			}
-			return extensionJournal.Recover(ctx, owner.Publisher, owner.Events)
+			return errors.Join(extpacks.RecoverMetaPackTransactions(ctx), extensionJournal.Recover(ctx, owner.Publisher, owner.Events))
 		},
 	}); err != nil {
 		return err

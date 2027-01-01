@@ -170,12 +170,13 @@ const SubjectPageSize = 50
 
 type BindingPage struct {
 	Binding
-	NextCursor string `json:"next_cursor,omitempty"`
+	// MoreFacts is how many assigned facts the projection leaves out.
+	MoreFacts int `json:"more_facts,omitempty"`
 }
 
 // FirstPage is the same bounded projection in initial context and repair feedback.
 func FirstPage(binding Binding) BindingPage {
-	page, next, _ := Page(binding.Subject, 0, SubjectPageSize)
-	binding.Subject = page
-	return BindingPage{Binding: binding, NextCursor: next}
+	total := len(binding.Subject.Facts.Obligations) + len(binding.Subject.Facts.Gaps)
+	binding.Subject, _, _ = Page(binding.Subject, 0, SubjectPageSize)
+	return BindingPage{Binding: binding, MoreFacts: max(0, total-SubjectPageSize)}
 }

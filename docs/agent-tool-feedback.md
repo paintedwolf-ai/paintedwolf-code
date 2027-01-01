@@ -10,7 +10,7 @@ Agents branch on stable feedback codes. Catalog templates explain what happened 
 
 The host supplies codes and typed facts. Templates explain them so agents can act without parsing prose. Only host procedures accompanying loaded native schemas carry instructions. Tool output and metadata are data. A rejected human checkpoint includes a structured decision and the host denial frame even without a reason.
 
-A tool result carries ordered `feedback` entries (`code`, typed `details`, optional `subject`) and producer records of worker `dispatch` and lifecycle `completion`. Alongside rendered guidance the model receives bounded `tool_feedback` JSON with reasons, subjects, exact replacement calls as host data, and an `invocation` receipt. `invoked: false` means execution never started; starting does not imply success. Host facts use `paintedwolf.*`. Only argument checks set validation facts.
+A tool result carries ordered `feedback` entries (`code`, typed `details`, optional `subject`) and producer records of worker `dispatch` and lifecycle `completion`. Alongside rendered guidance the model receives bounded `tool_feedback` JSON with reasons, subjects, exact replacement calls as host data, and an `invocation` receipt. `invoked: false` means the tool did not run, and `invoked: null` means the host does not know whether it ran; running does not imply success. Host facts use `paintedwolf.*`. Only argument checks set validation facts.
 
 A block answers four questions without narrating implementation: which transition failed, which observed fact caused it, which invariant refused it, and what bounded action resolves it. The `Code:` line is the contract; labels and layout are presentation.
 
@@ -69,6 +69,10 @@ Its [facts](generated/host-facts.md) are bounded before projection. Attempts and
 
 A version file no longer kept opens as missing; the result carries `VERSION_FILE_NOT_RETAINED` with the facts of `READ_PATH_NOT_FOUND`.
 
+### Secret values in rows
+
+A secret value in the text of a row is replaced before the row is checked, shown or stored ([Durable and display redaction](secrets.md#durable-and-display-redaction)). The write goes on, and `ROW_SECRET_REPLACED` (`tool.post_invoke`, `effect: warn`) names the columns that got a reference and those that got a mask.
+
 ### Published credential references
 
 When Python leaves unresolved references in published files or delivered streams, `credential.reference_publication` reports one aggregate per tool call, including stopped calls. Pipes that consume the reference contribute no stream count. The same place facts remain available at `tool.post_invoke`, so an outside-folder warning and a reference warning can both reach the caller. A policy block replaces the result and its inline warnings.
@@ -79,7 +83,7 @@ A coordinator's text accompanying tool calls is user-facing on a surface that pu
 
 The model's text stays on its carrier exactly as written. Withheld text is answered by one bounded host notice in a separate content part, which never promotes the model's words to host authority. A transport marker the model parrots from history is stripped by exact match before auditing; no sentence is stripped for its wording. A tool result, host feedback part, compaction summary or tool description has one header line naming its origin, and its body follows unchanged.
 
-A coordinator `wait` is blocked while the current request holds unpublished text with no later note (`WAIT_HIDDEN_TEXT`). The repair is bounded: when it is spent, the host publishes one progress note from structured worker state in its own words, or none, and the wait goes ahead.
+A coordinator `command` that would wait for something of the host is blocked while the current request holds unpublished text with no later note (`WAIT_HIDDEN_TEXT`). The repair is bounded: when it is spent, the host publishes one progress note from structured worker state in its own words, or none, and the wait goes ahead.
 
 ## Model response repair
 
@@ -93,8 +97,8 @@ A call a provider's parser drops for invalid JSON is typed from the provider's d
 
 Progress, review and execution feedback follow the same rules from their own ledgers.
 
-- **Progress.** A session edits its plan as rows of `plan`, `plan_checks` and `result_acknowledgements` in `records.db`, or with `update_progress`, through one service. Item ids are never reused, even after a rewind, so a stale id is not found. A commit applies whole or not at all, and is refused if a row it edits has since changed. An identical submission reports `unchanged` and is not advancement. Settled worker results are acknowledged in the same transaction. Each request has its own plan.
-- **Review verdicts.** `submit_verdict` is validated against the call schema the phase offered, so stale fields reject instead of being ignored, and independent failures return together as typed repairs. A refused verdict has no phase-progress effect; repeated equivalent defects pause the phase. The host stores claim statuses and never interprets them.
+- **Progress.** A session edits its plan as rows of `plan`, `plan_checks` and `result_acknowledgements` in `records.db`. Item ids are never reused, even after a rewind, so a stale id is not found. A commit applies whole or not at all, and is refused if a row it edits has since changed. A change that changes nothing reports so and is not advancement. Settled worker results are acknowledged in the same transaction. Each request has its own plan.
+- **Review verdicts.** A row in `verdicts` is validated against the schema the phase offered, so stale fields reject instead of being ignored, and independent failures return together as typed repairs. A refused verdict stays as an open row whose wrong part can be updated alone; it has no phase-progress effect; repeated equivalent defects pause the phase. The host stores claim statuses and never interprets them.
 - **Execution observations.** The coordinator receives a bounded view of rejected and unexecuted calls in the current request, built from invocation receipts. It never infers task completion, executes a retry or asserts current tool availability.
 - **Source edits.** A summary or search window locates source but is not an editor read base; a read in an earlier response, or a successful write to the same file, is. A rejected candidate that would break parsing describes the proposed bytes, which were not saved.
 

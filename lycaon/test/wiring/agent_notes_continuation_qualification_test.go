@@ -1100,9 +1100,8 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 	}
 
 	// --- Phase 4: Full-summary eviction + evicted page sources marked `reference` ---
-	// Seed enough exchanges to span >= 3 pages of 8 facts (>= 24 facts total,
-	// exceeding the 16-fact cap) with empty completed/reacquire arrays so evicted
-	// pages keep zero surviving items in any array.
+	// Seed more pages than the record has room for long facts, with empty
+	// completed/reacquire arrays so evicted pages keep no surviving item.
 	evictWorkspace, err := filepath.EvalSymlinks(t.TempDir())
 	testutil.FailErr(t, "eval eviction workspace symlinks", err)
 	evictSess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{
@@ -1130,7 +1129,7 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 					Tool:           "command",
 					Outcome:        wire.ToolResultOutcomeCompleted,
 					Content:        fmt.Sprintf("evict-step-%02d output: %s", i, strings.Repeat("measurement-data ", 160)),
-					Invocation:     &wire.InvocationReceipt{ID: fmt.Sprintf("evict-rcpt-%02d", i), ToolCallID: callID, Tool: "command", Invoked: true, Status: "completed", SourceVerdict: "passed"},
+					Invocation:     &wire.InvocationReceipt{ID: fmt.Sprintf("evict-rcpt-%02d", i), ToolCallID: callID, Tool: "command", Invoked: new(true), Status: "completed", SourceVerdict: "passed"},
 					CommandProgram: &wire.CommandProgramReceipt{ID: fmt.Sprintf("evict-prog-%02d", i), ParentReceiptID: fmt.Sprintf("evict-rcpt-%02d", i), State: "completed", StatusCode: &exitZero},
 				},
 			},
@@ -1143,9 +1142,9 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 	evictCfg.SummaryInputTokens = 1100
 	evictCfg.SummaryRetryInputTokens = 900
 	evictCfg.SummaryMessageTokens = 550
-	evictCfg.ChunkMaxPerPass = 12
+	// Enough pages to read every row to its end.
+	evictCfg.ChunkMaxPerPass = 60
 	var evictMu sync.Mutex
-	var allEvictFacts []string
 	var evictPageInputs []string
 	var evictCallCount atomic.Int32
 	evictSummarizer := &controlledQualSummarizer{
@@ -1154,10 +1153,9 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 			evictCallCount.Add(1)
 			facts := make([]string, 8)
 			for j := range 8 {
-				facts[j] = fmt.Sprintf("Eviction page %d fact %d", callIdx+1, j+1)
+				facts[j] = fmt.Sprintf("Eviction page %d fact %d %s", callIdx+1, j+1, strings.Repeat("f", 120))
 			}
 			evictMu.Lock()
-			allEvictFacts = append(allEvictFacts, facts...)
 			evictPageInputs = append(evictPageInputs, input)
 			evictMu.Unlock()
 			raw, err := json.Marshal(map[string][]string{
@@ -1178,24 +1176,24 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 	}
 	evictPages := int(evictCallCount.Load())
 	if evictPages < 3 {
-		t.Fatalf("eviction pass used %d pages, want >= 3 to exceed the 16-fact cap", evictPages)
+		t.Fatalf("eviction pass used %d pages, want >= 3", evictPages)
 	}
-	wantRetainedEvictFacts := allEvictFacts[len(allEvictFacts)-16:]
-	gotEvictFacts := make([]string, 0, len(evictView.Continuation.Summary.Facts))
+	survivingPages := map[int]bool{}
 	for _, it := range evictView.Continuation.Summary.Facts {
-		gotEvictFacts = append(gotEvictFacts, it.Text)
+		var page, fact int
+		_, err := fmt.Sscanf(it.Text, "Eviction page %d fact %d", &page, &fact)
+		testutil.FailErr(t, "read the page of a surviving fact", err)
+		survivingPages[page-1] = true
 	}
-	if !slices.Equal(gotEvictFacts, wantRetainedEvictFacts) {
-		t.Fatalf("after full-summary merge, facts = %v, want retained tail %v", gotEvictFacts, wantRetainedEvictFacts)
+	if !survivingPages[0] || !survivingPages[evictPages-1] || len(survivingPages) == evictPages {
+		t.Fatalf("pages with a fact = %v of %d, want both ends and not every page", survivingPages, evictPages)
 	}
-	// Pages [0 .. evictPages-3] had all 8 of their facts evicted; pages [evictPages-2 .. evictPages-1] survive.
-	firstSurvivingPage := evictPages - 2
 	var sawEvictedReference, sawSurvivingSummary bool
 	for _, src := range evictView.Continuation.Sources {
 		inEvicted, inSurviving := false, false
 		for pageIdx, pageText := range evictPageInputs {
 			if strings.Contains(pageText, src.MessageID) {
-				if pageIdx < firstSurvivingPage {
+				if !survivingPages[pageIdx] {
 					inEvicted = true
 				} else {
 					inSurviving = true
@@ -1381,8 +1379,9 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 		t.Fatalf("incomplete reopened source reconciliation: sources=%d handles=%d files=%v", recordedSources, handleChecks, readFiles)
 	}
 
-	// The reopened eviction record renders at compact level with its newest
-	// facts and at most four recovery sources, each handle advertised once.
+	// The reopened eviction record renders at compact level with facts of its
+	// oldest and newest page and at most four recovery sources, each handle
+	// advertised once.
 	reopenedEvictView, ok, err := reopened.Store.Compaction.GetCompactionView(reopenCtx, evictSess.ID)
 	testutil.FailErr(t, "get eviction view after reopen", err)
 	if !ok || reopenedEvictView.Continuation == nil {
@@ -1396,14 +1395,10 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 	if compactRec.Level != "compact" {
 		t.Fatalf("compact continuation level = %q, want compact", compactRec.Level)
 	}
-	newest2Facts := wantRetainedEvictFacts[len(wantRetainedEvictFacts)-2:]
-	for _, wantFact := range newest2Facts {
-		if !strings.Contains(compactRendered, wantFact) {
-			t.Fatalf("compact continuation missing newest tail fact %q:\n%s", wantFact, compactRendered)
+	for _, page := range []int{1, evictPages} {
+		if !strings.Contains(compactRendered, fmt.Sprintf("Eviction page %d fact", page)) {
+			t.Fatalf("compact continuation shows nothing of page %d:\n%s", page, compactRendered)
 		}
-	}
-	if strings.Contains(compactRendered, allEvictFacts[0]) || strings.Contains(compactRendered, wantRetainedEvictFacts[0]) {
-		t.Fatalf("compact continuation retained older fact:\n%s", compactRendered)
 	}
 	// Advertised sources are identified by the recorded handles they
 	// list; descriptions by the recorded command each source carries.
@@ -1437,6 +1432,16 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 	compactSources := advertisedSources("compact", compactRendered)
 	if len(compactSources) == 0 || len(compactSources) > 4 {
 		t.Fatalf("compact continuation advertised %d sources, want 1..4:\n%s", len(compactSources), compactRendered)
+	}
+	// One fact leaves room for the descriptions.
+	compactRec.Summary.Facts = compactRec.Summary.Facts[:1]
+	compactRendered, err = compaction.RenderContinuation(recordsCtx, &compactRec, 0)
+	testutil.FailErr(t, "render compact continuation with one fact", err)
+	compactSources = advertisedSources("one-fact", compactRendered)
+	if compactRec.Level != "compact" || !slices.ContainsFunc(compactSources, func(src messageview.ContinuationSource) bool {
+		return src.Command != "" && strings.Contains(compactRendered, strconv.Quote(src.Command))
+	}) {
+		t.Fatalf("level %q describes no command:\n%s", compactRec.Level, compactRendered)
 	}
 	// One token short of the compact record forces description drops while the
 	// compact level still fits: oldest descriptions drop before any source does.

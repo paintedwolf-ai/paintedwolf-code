@@ -229,10 +229,13 @@ func (w *executionWaits) publish(ctx context.Context) error {
 			if !fact.Until.IsZero() && (state.Until.IsZero() || fact.Until.Before(state.Until) || fact.Until.Equal(state.Until) && fact.Statement < state.Statement) {
 				state.Until, state.Statement = fact.Until, fact.Statement
 			}
-			if activity == w.foreground && len(fact.Jobs) > 0 {
+			state.Records = state.Records || fact.Records
+			state.Workers = state.Workers || fact.Workers
+			events := len(fact.Jobs) > 0 || fact.Records
+			if activity == w.foreground && events {
 				foregroundReason = fact.Statement
 			}
-			if state.Statement == "" && len(fact.Jobs) > 0 {
+			if state.Statement == "" && events {
 				state.Statement = fact.Statement
 			}
 			for _, job := range fact.Jobs {
@@ -243,7 +246,7 @@ func (w *executionWaits) publish(ctx context.Context) error {
 	if foregroundReason != "" {
 		state.Statement = foregroundReason
 	}
-	if state.Until.IsZero() && len(jobs) == 0 {
+	if state.Until.IsZero() && len(jobs) == 0 && !state.Records {
 		return nil
 	}
 	for job := range jobs {

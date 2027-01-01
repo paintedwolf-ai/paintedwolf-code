@@ -562,8 +562,8 @@ func TestSkillsReadUsesCallerAgentProfile(t *testing.T) {
 			turn: prompts.TurnProjection{
 				ProfileID: prompts.CoordinatorProfileID,
 				SurfaceID: "implement_routing",
-				Plan:      routingPlan.Promote("command", "task", "ask_user"),
-				Offered:   routingPlan.Promote("command", "task", "ask_user").ImmediateNames(),
+				Plan:      routingPlan.Promote("command", "task"),
+				Offered:   routingPlan.Promote("command", "task").ImmediateNames(),
 			},
 			want: "caller:coord spawn:yes branch:shared git:yes",
 		},

@@ -11,13 +11,14 @@ import (
 	"strings"
 	"time"
 
+	"modernc.org/sqlite"
+
 	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
-	"modernc.org/sqlite"
 )
 
 func finalizeRunResult(ctx context.Context, stderr io.Writer, result Result, err error) (Result, error) {
@@ -120,7 +121,11 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 	if err := s.store.leases["main"].Validate(ctx); err != nil {
 		return err
 	}
-	err := s.meter(ctx, func(ctx context.Context) error {
+	text, toks, secret, err := s.storedText(text, toks)
+	if err != nil {
+		return err
+	}
+	err = s.meter(ctx, func(ctx context.Context) error {
 		switch admit.Fold(toks[0]) {
 		case "attach", "detach":
 			req, err := s.admitAttach(toks)
@@ -144,6 +149,9 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 				return s.wrapFailedDatabase(prepareError(toks, err), ref.Database)
 			}
 			return prepareError(toks, err)
+		}
+		if secret && !p.HasRequestWrites() {
+			return s.misplacedSecret()
 		}
 		return s.executePlan(ctx, p)
 	})
@@ -193,6 +201,13 @@ func (s *session) executePlan(ctx context.Context, p *admit.Plan) error {
 // executeBound runs one statement whose parameters are bound, also each time a
 // program repeats it with others.
 func (s *session) executeBound(ctx context.Context, p *admit.Plan, read *api.CommandDatabaseStatement) (deps proof, left omissions, err error) {
+	// A change to records goes on to the store, which takes back both rows when
+	// it is a second one that ends or parks the turn.
+	if s.store.in.Records != nil && !p.HasRequestWrites() {
+		if err := s.store.in.Records.call.AfterTurnEnd(); err != nil {
+			return nil, left, recordFailure(err)
+		}
+	}
 	s.module.Begin(ctx)
 	defer s.module.End()
 	s.records.BeginStatement(ctx, s.statements)
@@ -489,6 +504,7 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof, read *
 	}
 	s.countRows(out.rows)
 	s.empty = out.rows == 0 && !out.truncated
+	s.noteShownEnds(plans, out.rows)
 	if read != nil {
 		read.Rows = out.rows
 		read.Totals = credit.tally.totals()

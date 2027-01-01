@@ -69,6 +69,8 @@ type WorkerSeed struct {
 	TempState                TempState
 	MCPState                 MCPState
 	PythonHostClass          PythonHostClass
+	// HoldsReview marks a worker that the host has given a review.
+	HoldsReview bool
 }
 
 var (

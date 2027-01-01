@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 
@@ -65,7 +66,10 @@ func assessPromotePath3Way(ctx context.Context, promote *PromoteResult, rel stri
 	}
 	identity, err := promote.locateIdentity(promote.task, rel)
 	if err != nil {
-		return unreadableMerge(rel, sideProject)
+		slog.WarnContext(ctx, "path of a worker change has no place in the project", "path", rel, "err", err)
+		verdict := unreadableMerge(rel, "")
+		verdict.conflict.why = []conflictWhy{{Cause: CauseFolderUnknown}}
+		return verdict
 	}
 	rel = projectroot.BaselineDisplayPath(promote.Roots, identity.RootID, identity.ScopeRel)
 	project, err := promote.observeProject(promote.task, identity)

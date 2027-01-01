@@ -89,7 +89,9 @@ type SandboxReadPathAsk struct {
 	SessionScratchRoot string
 	SessionOutputRoot  string
 	// ReadDenyPaths are additional host-resolved exclusions for this action.
-	ReadDenyPaths     []string
+	ReadDenyPaths []string
+	// PersonalPlaces are the person's own folders closed to this action.
+	PersonalPlaces    []string
 	ControlPlaneScope confine.ControlPlaneAccessScope
 }
 

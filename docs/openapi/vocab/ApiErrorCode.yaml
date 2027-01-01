@@ -12,6 +12,7 @@ groups:
   home_prompt_refresh: Read the current launch state before retrying a first prompt.
   home_replacement_refresh: Read the current launch state after a first prompt replacement races admission.
   mode_upgrade_refusal: The host refused a session mode upgrade definitively.
+  no_editable_file: No file that can be edited is at the requested path.
   notice_rail_suppressed: API error codes handled inline rather than published to the notice rail.
   project_removal_unconfirmed: The host may have removed the project despite the failed response.
   provider_transient: Transient provider availability errors eligible for benchmark retry or classification.
@@ -794,6 +795,7 @@ values:
     status: 403
     comment: >-
       path is outside the project sandbox
+    groups: [no_editable_file]
   - id: source_path_protected
     status: 403
     comment: >-
@@ -819,7 +821,7 @@ values:
     status: 404
     comment: >-
       file not found under project or worker workspace roots
-    groups: [file_changed]
+    groups: [file_changed, no_editable_file]
   - id: source_binary_denied
     status: 415
     comment: >-
@@ -833,7 +835,7 @@ values:
     status: 415
     comment: >-
       editor document requires editable text
-    groups: [source_only_document]
+    groups: [no_editable_file, source_only_document]
   - id: unsupported_encoding
     status: 415
     comment: >-
@@ -1429,7 +1431,7 @@ values:
     status: 413
     comment: >-
       source content exceeds the editor's open and save cap
-    groups: [document_too_large, document_update_refusal, source_only_document]
+    groups: [document_too_large, document_update_refusal, no_editable_file, source_only_document]
   - id: source_version_changed
     status: 409
     comment: >-
@@ -1576,7 +1578,7 @@ values:
     status: 404
     comment: >-
       editor document id not found
-    groups: [document_update_refusal, source_only_document]
+    groups: [document_update_refusal, no_editable_file, source_only_document]
   - id: file_operation_not_found
     status: 404
     comment: >-

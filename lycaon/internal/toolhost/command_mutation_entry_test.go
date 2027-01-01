@@ -814,11 +814,11 @@ func TestAReplacedFileKeepsItsTextInTheRecord(t *testing.T) {
 }
 
 // Text that the person types in an open document counts like a save: a whole
-// replacement stops until the session has seen it. A copy or a removal changes
-// the file only, so the text stays in the document.
+// replacement, a removal and a move over it stop until the session has seen it. A
+// copy changes the file only, so the text stays in the document.
 func TestTypedTextInAnOpenDocumentIsNotTakenAway(t *testing.T) {
 	for name, source := range map[string]string{
-		"redirect": takingCommands["redirect"], "cp": takingCommands["cp"], "rm": takingCommands["rm"],
+		"redirect": takingCommands["redirect"], "cp": takingCommands["cp"], "rm": takingCommands["rm"], "mv": takingCommands["mv"],
 	} {
 		t.Run(name, func(t *testing.T) {
 			u := newUnreadChange(t)
@@ -830,7 +830,7 @@ func TestTypedTextInAnOpenDocumentIsNotTakenAway(t *testing.T) {
 			typed := u.docs.docs["r1/notes.txt"]
 			typed.Text, typed.SHA256, typed.Revision, typed.IsItsFile = personText, textfile.SHA256([]byte(personText)), typed.Revision+1, false
 			out := u.run(t, source)
-			if name != "redirect" {
+			if name == "cp" {
 				if !ran(out) || !strings.Contains(u.docs.docByPath("r1", "notes.txt").Text, "PERSON") {
 					t.Fatalf("outcome %+v %+v, document %q", out, out.Refusal, u.docs.docByPath("r1", "notes.txt").Text)
 				}

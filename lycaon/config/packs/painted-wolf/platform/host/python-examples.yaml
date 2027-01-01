@@ -197,6 +197,7 @@ examples:
       - "repeatRows"
       - "generate PDF"
       - "lay out a PDF report"
+      - "make a PDF report that flows over pages"
     remark: {with: pypdf, text: "Use `pypdf.PdfReader` to verify written pages."}
     snippet: |-
       from xml.sax.saxutils import escape

@@ -23,4 +23,4 @@ x-paintedwolf-scenarios:
       scope_mode: write
       scope_paths:
         - docs/report.md
-      tool: task
+      tool: command

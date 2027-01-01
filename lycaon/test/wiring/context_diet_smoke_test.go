@@ -19,10 +19,7 @@ func TestContextDietRoutingToTaskDispatch(t *testing.T) {
 			if stage.Load() == 0 {
 				stage.Store(1)
 				return modelcall.Completion{
-					ToolCalls: []wire.ToolCall{{
-						ID: "t-route", Name: "task",
-						Args: TaskToolArgs("implementer", "Map the repo layout into docs/layout.md."),
-					}},
+					ToolCalls: []wire.ToolCall{WorkerStart("t-route", TaskToolArgs("implementer", "Map the repo layout into docs/layout.md."))},
 				}
 			}
 			return modelcall.Completion{Content: "Done."}

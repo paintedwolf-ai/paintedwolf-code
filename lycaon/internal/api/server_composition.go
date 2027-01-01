@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+
 	"github.com/lycaon/lycaon/internal/api/capabilityadmin"
 	"github.com/lycaon/lycaon/internal/api/extensionadmin"
 	"github.com/lycaon/lycaon/internal/api/gitadmin"
@@ -164,6 +165,7 @@ func NewServer(deps Dependencies, logger *slog.Logger, token string) *Server {
 	s.Admin.Settings = settingsadmin.New(&s.responses, settingsadmin.Deps{
 		Pricing: deps.Host.Pricing, Power: deps.Host.HostPower, Events: deps.Host.Events, Projects: deps.Core.Projects,
 		Sessions: deps.Core.Sessions, Service: deps.Core.Settings, Sources: &s.Sources,
+		ReviewSkips: deps.Approvals.ReviewSkips,
 	})
 	s.Admin.Models = modeladmin.New(deps.Providers.LLM, deps.Core.Projects, deps.Host.Events, &s.responses)
 	s.Admin.historyAdmin = historyadmin.New(deps.External.HistoryStorage, &s.responses)

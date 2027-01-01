@@ -17,12 +17,8 @@ import (
 func TestInvestigateTaskFanOutBlocksInvestigateUntilWorkersIdle(t *testing.T) {
 	mock := llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{
 		{
-			Pattern: "parallel modules",
-			ToolCalls: []llm.MockToolCall{{
-				ID:   "t1",
-				Name: "task",
-				Args: wiring.TaskToolArgs("implementer", "Add module scaffold under pkg/a", "pkg/a/**"),
-			}},
+			Pattern:      "parallel modules",
+			ToolCalls:    []llm.MockToolCall{wiring.MockWorkerStart("t1", wiring.TaskToolArgs("implementer", "Add module scaffold under pkg/a", "pkg/a/**"))},
 			FollowUpText: "Dispatched implementer for module A.",
 		},
 	}})
@@ -68,12 +64,8 @@ func TestInvestigateTaskFanOutBlocksInvestigateUntilWorkersIdle(t *testing.T) {
 func TestInvestigateReturnsAfterWorkersCompleteAndNoQueuedPromotion(t *testing.T) {
 	mock := llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{
 		{
-			Pattern: "TODO comment",
-			ToolCalls: []llm.MockToolCall{{
-				ID:   "t1",
-				Name: "task",
-				Args: wiring.TaskToolArgs("implementer", "Add a // TODO: review here comment at the top of main.go"),
-			}},
+			Pattern:      "TODO comment",
+			ToolCalls:    []llm.MockToolCall{wiring.MockWorkerStart("t1", wiring.TaskToolArgs("implementer", "Add a // TODO: review here comment at the top of main.go"))},
 			FollowUpText: "Queued implementer.",
 		},
 		{
@@ -116,7 +108,7 @@ func TestInvestigateReturnsAfterWorkersCompleteAndNoQueuedPromotion(t *testing.T
 	if len(state.PendingOverlayIDs) == 0 {
 		t.Fatalf("expected pending overlay promote after write worker drain, PendingOverlayIDs=%v", state.PendingOverlayIDs)
 	}
-	if err := wiring.PromotePendingWriteOverlays(ctx, h, sess.ProjectID, sess.ID); err != nil {
+	if err := wiring.PromotePendingWriteOverlays(t, ctx, h, sess.ProjectID, sess.ID); err != nil {
 		testutil.FailErr(t, "PromotePendingWriteOverlays", err)
 	}
 	msgs, err = h.Sessions.Manager.Runner.Transcript.GetMessages(ctx, sess.ID)

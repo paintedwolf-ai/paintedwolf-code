@@ -25,7 +25,7 @@ type HeldGitState struct {
 	repo         *openedRepo
 	checkpointID string
 	state        checkpointedRepo
-	tips         []string
+	named        namedObjects
 }
 
 // ReadCheckpointGitState reads HEAD, refs, deleted refs, tags and stashes of a view's repository at repoRel. A caller
@@ -48,25 +48,22 @@ func (m *Manager) ReadCheckpointGitState(ctx context.Context, viewID, repoRel, c
 			return nil, bErr
 		}
 	}
-	if err := ensureViewRepoInitialized(ctx, m, view, repoRel); err != nil {
-		return nil, err
-	}
 	if err := syncViewGitOverlay(view); err != nil {
 		return nil, err
 	}
-
-	view.mu.Lock()
-	repo := view.repos[repoRel]
-	workerID := view.workerID
-	view.mu.Unlock()
-	if repo == nil {
+	ready, err := view.readyRepositories()
+	if err != nil {
+		return nil, err
+	}
+	repo, found := ready[repoRel]
+	if !found {
 		return nil, layeredfs.ErrGitPending
 	}
 	opened, err := openViewRepo(m, view, repo.privateGitDir)
 	if err != nil {
 		return nil, err
 	}
-	state, tips, err := opened.checkpointState(ctx, m.store.ObjectsDir())
+	state, named, err := opened.checkpointState()
 	if err != nil {
 		opened.close()
 		return nil, err
@@ -78,8 +75,8 @@ func (m *Manager) ReadCheckpointGitState(ctx context.Context, viewID, repoRel, c
 	}
 	sort.Strings(state.DeletedRefs)
 	state.InitialRefs = maps.Clone(repo.initialRefs)
-	state.ViewID, state.RepoRel, state.WorkerID, state.CheckpointID = viewID, repoRel, workerID, checkpointID
-	return &HeldGitState{m: m, repo: opened, checkpointID: checkpointID, state: state, tips: tips}, nil
+	state.ViewID, state.RepoRel, state.WorkerID, state.CheckpointID = viewID, repoRel, view.workerID, checkpointID
+	return &HeldGitState{m: m, repo: opened, checkpointID: checkpointID, state: state, named: named}, nil
 }
 
 // Close gives up the repository. It may follow Retain.
@@ -92,7 +89,11 @@ func (h *HeldGitState) Retain(ctx context.Context) (*CheckpointGitState, error) 
 			return nil, fmt.Errorf("%w: %w", ErrCorruptObjectStore, err)
 		}
 	}
-	reachable, err := h.repo.retain(ctx, h.m.store, h.tips)
+	tips, err := h.named.tips(ctx, h.m.store.ObjectsDir())
+	if err != nil {
+		return nil, err
+	}
+	reachable, err := h.repo.retain(ctx, h.m.store, tips)
 	if err != nil {
 		return nil, err
 	}
@@ -109,6 +110,13 @@ func (h *HeldGitState) Retain(ctx context.Context) (*CheckpointGitState, error) 
 
 // CaptureCheckpointGitState reads the repository of a view's root and keeps the objects it names.
 func (m *Manager) CaptureCheckpointGitState(ctx context.Context, viewID, checkpointID string) (*CheckpointGitState, error) {
+	view, err := getManagedView(m, viewID)
+	if err != nil {
+		return nil, err
+	}
+	if err := ensureViewRepoInitialized(ctx, m, view, "."); err != nil {
+		return nil, err
+	}
 	held, err := m.ReadCheckpointGitState(ctx, viewID, ".", checkpointID)
 	if err != nil {
 		return nil, err
@@ -162,22 +170,19 @@ type checkpointedRepo struct {
 	refs map[string]string
 }
 
-// checkpointState reads the repository and every object it names.
-func (r *openedRepo) checkpointState(ctx context.Context, objectsDir string) (checkpointedRepo, []string, error) {
-	head, err := r.head()
+// checkpointState reads the repository without starting a process.
+func (r *openedRepo) checkpointState() (checkpointedRepo, namedObjects, error) {
+	named, err := r.namedObjects()
 	if err != nil {
-		return checkpointedRepo{}, nil, err
+		return checkpointedRepo{}, namedObjects{}, err
 	}
-	tips, refs, err := r.tips(ctx, objectsDir)
-	if err != nil {
-		return checkpointedRepo{}, nil, err
-	}
+	refs, head := named.refs, named.head
 	stashes, err := r.stashEntries(refs)
 	if err != nil {
-		return checkpointedRepo{}, nil, err
+		return checkpointedRepo{}, namedObjects{}, err
 	}
 	for _, stash := range stashes {
-		tips = append(tips, stash.OID)
+		named.stashes = append(named.stashes, stash.OID)
 	}
 	state := checkpointedRepo{refs: refs, CheckpointGitState: CheckpointGitState{
 		HeadSymbolic: head.symbolic, HeadOID: head.oid, DetachedHead: head.symbolic == "",
@@ -191,7 +196,7 @@ func (r *openedRepo) checkpointState(ctx context.Context, objectsDir string) (ch
 			state.Refs[ref] = oid
 		}
 	}
-	return state, tips, nil
+	return state, named, nil
 }
 
 // repoHead is a repository's HEAD: the commit it reaches, and the branch it names unless detached.

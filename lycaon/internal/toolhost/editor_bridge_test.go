@@ -509,8 +509,8 @@ func TestEditorBridgeReplayUsesOriginalRevisionAndRecordsSingleFileEdit(t *testi
 	if !handled || rev1.Version != 2 {
 		t.Fatalf("initial rev = %+v (handled=%t), want rev 2", rev1, handled)
 	}
-	if len(out.FileEdits) != 1 {
-		t.Fatalf("initial FileEdits = %d, want 1", len(out.FileEdits))
+	if len(out.FileEdits) != 1 || !out.FilesChanged() {
+		t.Fatalf("initial FileEdits = %d, changed %t; want 1 that counts", len(out.FileEdits), out.FilesChanged())
 	}
 
 	// Simulate an intervening edit advancing the live document to revision 3.
@@ -794,4 +794,14 @@ func TestEditorBridgeMergedEditReportsSavedBaseSHA256(t *testing.T) {
 	if !handled || !rev3.UnsavedDraft || rev3.DiskSHA256 != "" {
 		t.Fatalf("unsaved rev3 = %+v, want UnsavedDraft=true and empty DiskSHA256", rev3)
 	}
+}
+
+// ReviewPythonFilesForTest exposes reviewPythonFiles to package toolhost_test.
+func ReviewPythonFilesForTest(ctx context.Context, tc tools.ToolContext, door *native.PythonMutationDoor, bridge pythondocuments.EditorBridge, changes []pythondocuments.StagedFileMutation) error {
+	eb, _ := bridge.(*editorDocumentsBridge)
+	review, err := reviewPythonFiles(tc, door, eb, newPythonProtectedPaths(tc))(ctx, changes)
+	if err != nil {
+		return err
+	}
+	return review.Admit(ctx)
 }

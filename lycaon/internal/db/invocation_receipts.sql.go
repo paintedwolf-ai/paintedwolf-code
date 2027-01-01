@@ -107,7 +107,7 @@ func (q *Queries) GetInvocationReceipt(ctx context.Context, id string) (Invocati
 const interruptRunningInvocationReceipts = `-- name: InterruptRunningInvocationReceipts :execrows
 UPDATE invocation_receipts
 SET status = 'interrupted', evidence_kind = 'recovery', failure_code = 'TOOL_OWNER_INTERRUPTED',
-	failure_class = 'interrupted', failure_retryable = 1, failure_owner_ref = owner, settled_at = ?
+	failure_class = 'interrupted', failure_retryable = CASE WHEN invoked = 0 THEN 1 ELSE 0 END, failure_owner_ref = owner, settled_at = ?
 WHERE status = 'running'
 `
 
@@ -122,7 +122,7 @@ func (q *Queries) InterruptRunningInvocationReceipts(ctx context.Context, settle
 const interruptRunningSessionInvocationReceipts = `-- name: InterruptRunningSessionInvocationReceipts :execrows
 UPDATE invocation_receipts
 SET status = 'interrupted', evidence_kind = 'user_stop', failure_code = 'TOOL_OWNER_INTERRUPTED',
-	failure_class = 'interrupted', failure_retryable = 1, failure_owner_ref = owner, settled_at = ?
+	failure_class = 'interrupted', failure_retryable = CASE WHEN invoked = 0 THEN 1 ELSE 0 END, failure_owner_ref = owner, settled_at = ?
 WHERE session_id = ? AND status = 'running'
 `
 
@@ -450,23 +450,15 @@ func (q *Queries) ListSessionSettledInvocationReceiptsWithoutResult(ctx context.
 	return items, nil
 }
 
-const listSettledInvocationReceiptsWithoutResult = `-- name: ListSettledInvocationReceiptsWithoutResult :many
-SELECT
-    receipt.id, receipt.project_id, receipt.session_id, receipt.assistant_message_id,
-    receipt.tool_call_id, receipt.tool_name, receipt.contract_digest, receipt.args_digest,
-    receipt.owner, receipt.lifecycle, receipt.reversibility, receipt.evidence_policy,
-    receipt.recovery_policy, receipt.status, receipt.invoked, receipt.evidence_kind,
-    receipt.evidence_ref, receipt.owner_ref, receipt.source_revision,
-    receipt.source_root_digest, receipt.source_verdict, receipt.isolation_code,
-    receipt.isolation_disposition, receipt.failure_code,
-    receipt.failure_class, receipt.failure_retryable, receipt.failure_owner_ref,
-    receipt.started_at, receipt.settled_at
+const listSessionsWithUnansweredReceipts = `-- name: ListSessionsWithUnansweredReceipts :many
+SELECT DISTINCT receipt.session_id
 FROM invocation_receipts receipt
-WHERE receipt.status IN (
-    -- codegen:InvocationStatus.terminal:start
-    'completed', 'rejected', 'error', 'interrupted'
-    -- codegen:InvocationStatus.terminal:end
-)
+WHERE receipt.session_id > ?1
+  AND receipt.status IN (
+      -- codegen:InvocationStatus.terminal:start
+      'completed', 'rejected', 'error', 'interrupted'
+      -- codegen:InvocationStatus.terminal:end
+  )
   AND NOT EXISTS (
       SELECT 1 FROM messages
       WHERE messages.session_id = receipt.session_id
@@ -485,53 +477,28 @@ WHERE receipt.status IN (
         AND assistant.tool_calls_json <> ''
         AND json_extract(call.value, '$.id') = receipt.tool_call_id
   )
-ORDER BY receipt.settled_at, receipt.id
-LIMIT 256
+ORDER BY receipt.session_id
+LIMIT ?2
 `
 
-func (q *Queries) ListSettledInvocationReceiptsWithoutResult(ctx context.Context) ([]InvocationReceipts, error) {
-	rows, err := q.db.QueryContext(ctx, listSettledInvocationReceiptsWithoutResult)
+type ListSessionsWithUnansweredReceiptsParams struct {
+	After    string `json:"after"`
+	PageSize int64  `json:"page_size"`
+}
+
+func (q *Queries) ListSessionsWithUnansweredReceipts(ctx context.Context, arg ListSessionsWithUnansweredReceiptsParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listSessionsWithUnansweredReceipts, arg.After, arg.PageSize)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []InvocationReceipts
+	var items []string
 	for rows.Next() {
-		var i InvocationReceipts
-		if err := rows.Scan(
-			&i.ID,
-			&i.ProjectID,
-			&i.SessionID,
-			&i.AssistantMessageID,
-			&i.ToolCallID,
-			&i.ToolName,
-			&i.ContractDigest,
-			&i.ArgsDigest,
-			&i.Owner,
-			&i.Lifecycle,
-			&i.Reversibility,
-			&i.EvidencePolicy,
-			&i.RecoveryPolicy,
-			&i.Status,
-			&i.Invoked,
-			&i.EvidenceKind,
-			&i.EvidenceRef,
-			&i.OwnerRef,
-			&i.SourceRevision,
-			&i.SourceRootDigest,
-			&i.SourceVerdict,
-			&i.IsolationCode,
-			&i.IsolationDisposition,
-			&i.FailureCode,
-			&i.FailureClass,
-			&i.FailureRetryable,
-			&i.FailureOwnerRef,
-			&i.StartedAt,
-			&i.SettledAt,
-		); err != nil {
+		var session_id string
+		if err := rows.Scan(&session_id); err != nil {
 			return nil, err
 		}
-		items = append(items, i)
+		items = append(items, session_id)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -540,6 +507,18 @@ func (q *Queries) ListSettledInvocationReceiptsWithoutResult(ctx context.Context
 		return nil, err
 	}
 	return items, nil
+}
+
+const markInvocationReceiptStarted = `-- name: MarkInvocationReceiptStarted :execrows
+UPDATE invocation_receipts SET invoked = NULL WHERE id = ? AND status = 'running'
+`
+
+func (q *Queries) MarkInvocationReceiptStarted(ctx context.Context, id string) (int64, error) {
+	result, err := q.db.ExecContext(ctx, markInvocationReceiptStarted, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const settleInvocationReceipt = `-- name: SettleInvocationReceipt :execrows
@@ -553,7 +532,7 @@ WHERE id = ? AND status = 'running'
 
 type SettleInvocationReceiptParams struct {
 	Status               string         `json:"status"`
-	Invoked              int64          `json:"invoked"`
+	Invoked              sql.NullInt64  `json:"invoked"`
 	EvidenceKind         string         `json:"evidence_kind"`
 	EvidenceRef          string         `json:"evidence_ref"`
 	OwnerRef             string         `json:"owner_ref"`

@@ -25,18 +25,18 @@ import (
 
 func TestAskFinalPlanClampsLoadedAndImpliedCalls(t *testing.T) {
 	metas := []tools.ToolMeta{
-		{Name: "command"}, {Name: "command_output"}, {Name: "request_tools"},
-		{Name: "terminal_open"}, {Name: "restore_version"}, {Name: "promote_overlay"},
+		{Name: "command"}, {Name: "request_tools"},
+		{Name: "terminal_open"}, {Name: "restore_version"},
 		{Name: "mcp_doc_lookup", Source: tools.ToolSourceMCP, SourceID: "docs", ReadOnlyHint: true},
 		{Name: "mcp_doc_update", Source: tools.ToolSourceMCP, SourceID: "docs"},
-		{Name: "workflow_advance"}, {Name: "unknown_dynamic"},
+		{Name: "unknown_dynamic"},
 	}
 	loop := NewPromptLoopForTest(PromptLoopDeps{Context: ContextDeps{
 		Policy:             registryTestPolicy{metas: metas},
 		ContextSurfaceDeps: ContextSurfaceDeps{MCPAlwaysLoad: func(context.Context, *api.Session) map[string]bool { return map[string]bool{"docs": false} }},
 		LoadedTools: func(string) map[string]bool {
 			return map[string]bool{
-				"terminal_open": true, "restore_version": true, "promote_overlay": true,
+				"terminal_open": true, "restore_version": true,
 				"mcp_doc_lookup": true, "mcp_doc_update": true, "unknown_dynamic": true,
 			}
 		},
@@ -48,12 +48,12 @@ func TestAskFinalPlanClampsLoadedAndImpliedCalls(t *testing.T) {
 		sess := &api.Session{ID: "session", Mode: api.SessionModeAsk, Posture: posture, WorkspacePath: "/project", AgentType: "coordinator"}
 		frame := inject.CoordinatorTurnFrame{RunContext: api.CoordinatorRunContext{AdvanceWhenGateMet: "coordinator"}}
 		meta, plan := mustCoordinatorToolsForTurn(t, loop, sess, frame)
-		for _, name := range []string{"command", "command_output", "mcp_doc_lookup", "request_tools", "workflow_advance"} {
+		for _, name := range []string{"command", "mcp_doc_lookup", "request_tools"} {
 			if !containsMeta(meta, name) {
 				t.Errorf("%s: missing %s", posture, name)
 			}
 		}
-		for _, name := range []string{"terminal_open", "restore_version", "promote_overlay", "mcp_doc_update", "unknown_dynamic"} {
+		for _, name := range []string{"terminal_open", "restore_version", "mcp_doc_update", "unknown_dynamic"} {
 			if plan.Addressable(name) {
 				t.Errorf("%s: prohibited %s is addressable", posture, name)
 			}
@@ -199,46 +199,11 @@ func TestBetweenTurnUpgradeNoticeSurvivesSQLReopenAndFailedAppendRetry(t *testin
 	var requests [][]api.Message
 	failNoticeAppend := true
 	appendErr := errors.New("simulated transient append failure")
-	loop := NewPromptLoopForTest(PromptLoopDeps{
-		Context: ContextDeps{
-			ResolveEffectiveMode: st2.Sessions.ResolveEffectiveMode,
-			Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
-				return settings.DefaultSessionLimits(), nil
-			},
-			BuildMessages: func(_ context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
-				return append([]api.Message(nil), history...), nil
-			},
-			ProjectRootCount: func(context.Context, *api.Session) (int, error) { return 1, nil },
-		},
-		Model: ModelDeps{
-			LLM: &askModeTestLLMClient{requests: &requests},
-			CompactAfterContextOverflow: func(_ context.Context, _ *api.Session, history []api.Message, _ int) ([]api.Message, error) {
-				var out []api.Message
-				for _, m := range history {
-					if m.HostSignalID != anchor.SessionAgentEnabled.String() {
-						out = append(out, m)
-					}
-				}
-				return out, nil
-			},
-		},
-		Closeout: CloseoutDeps{
-			CloseoutTrackingDeps: CloseoutTrackingDeps{
-				RenderHostKick: func(_ context.Context, _ prompts.Reader, kickID string, _ map[string]any) (string, error) {
-					return "[host:" + kickID + "]\nAgent mode is now active.", nil
-				},
-			},
-		},
-		Projection: ProjectionDeps{
-			AppendMessages: func(ctx context.Context, sessionID string, msgs ...api.Message) error {
-				for _, m := range msgs {
-					if m.HostSignalID == anchor.SessionAgentEnabled.String() && failNoticeAppend {
-						return appendErr
-					}
-				}
-				return st2.Transcript.AppendMessages(ctx, sessionID, msgs...)
-			},
-		},
+	loop := newAgentNoticeLoop(st2, &requests, func() error {
+		if failNoticeAppend {
+			return appendErr
+		}
+		return nil
 	})
 
 	// 3. First attempt after reopen fails when appending session.mode.agent_enabled.
@@ -350,6 +315,55 @@ func TestBetweenTurnUpgradeNoticeSurvivesSQLReopenAndFailedAppendRetry(t *testin
 	if got := countAgentEnabledSignals(ordinaryMsgs); got != 0 {
 		t.Fatalf("ordinary Agent session notices = %d, want 0", got)
 	}
+}
+
+// newAgentNoticeLoop runs turns over st. noticeAppend decides whether the notice
+// that a session is in Agent mode can be stored, and a compaction drops it.
+func newAgentNoticeLoop(st *store.Repositories, requests *[][]api.Message, noticeAppend func() error) *PromptLoop {
+	return NewPromptLoopForTest(PromptLoopDeps{
+		Context: ContextDeps{
+			ResolveEffectiveMode: st.Sessions.ResolveEffectiveMode,
+			Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+				return settings.DefaultSessionLimits(), nil
+			},
+			BuildMessages: func(_ context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
+				return append([]api.Message(nil), history...), nil
+			},
+			ProjectRootCount: func(context.Context, *api.Session) (int, error) { return 1, nil },
+		},
+		Model: ModelDeps{
+			LLM: &askModeTestLLMClient{requests: requests},
+			CompactAfterContextOverflow: func(_ context.Context, _ *api.Session, history []api.Message, _ int) ([]api.Message, error) {
+				var out []api.Message
+				for _, m := range history {
+					if m.HostSignalID != anchor.SessionAgentEnabled.String() {
+						out = append(out, m)
+					}
+				}
+				return out, nil
+			},
+		},
+		Closeout: CloseoutDeps{
+			CloseoutTrackingDeps: CloseoutTrackingDeps{
+				RenderHostKick: func(_ context.Context, _ prompts.Reader, kickID string, _ map[string]any) (string, error) {
+					return "[host:" + kickID + "]\nAgent mode is now active.", nil
+				},
+			},
+		},
+		Projection: ProjectionDeps{
+			AppendMessages: func(ctx context.Context, sessionID string, msgs ...api.Message) error {
+				for _, m := range msgs {
+					if m.HostSignalID != anchor.SessionAgentEnabled.String() {
+						continue
+					}
+					if err := noticeAppend(); err != nil {
+						return err
+					}
+				}
+				return st.Transcript.AppendMessages(ctx, sessionID, msgs...)
+			},
+		},
+	})
 }
 
 func countAgentEnabledSignals(msgs []api.Message) int {

@@ -1,0 +1,1 @@
+{% if wait_all %}`wait {{ coordination_records }} "SELECT state, reason FROM requirements WHERE kind = 'workers_idle' AND state IN ('met', 'blocked')"`{% else %}`wait {{ coordination_records }} "SELECT reason, subject FROM requirements WHERE kind = 'workers_idle' AND reason <> 'workers_running'"`{% endif %}

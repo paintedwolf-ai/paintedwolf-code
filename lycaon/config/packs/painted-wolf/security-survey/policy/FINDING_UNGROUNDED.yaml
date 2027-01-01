@@ -3,18 +3,19 @@ id: FINDING_UNGROUNDED
 kind: policy
 on: tool.rejected
 selector:
-  tools:
-    - record_finding
-requires_facts: [paintedwolf.grounding_escalated, paintedwolf.next_steps, paintedwolf.observed_handles_sample, paintedwolf.offenders_sample, paintedwolf.reference_required, paintedwolf.rejection_code]
+  x-paintedwolf-tools:
+    - {class: program_execution}
+    - {class: python_execution}
+requires_facts: [paintedwolf.citation_file, paintedwolf.grounding_escalated, paintedwolf.next_steps, paintedwolf.observed_handles_sample, paintedwolf.offenders_sample, paintedwolf.reference_required, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "FINDING_UNGROUNDED"
 effect: block
 x-paintedwolf-category: recoverable
-x-paintedwolf-emit: guard:record_finding
-what: '{% if paintedwolf.reference_required %}record_finding requires a reference for this note.{% else %}{% if paintedwolf.grounding_escalated %}Finding submission is paused after repeated grounding failures.{% else %}The record_finding reference did not match observed evidence{% if paintedwolf.offenders_sample %}: {{ paintedwolf.offenders_sample }}{% endif %}.{% endif %}{% endif %}'
-cause: '{% if paintedwolf.reference_required %}No ref was supplied.{% else %}{% if paintedwolf.grounding_escalated %}The host’s grounding circuit breaker is active.{% else %}Typed path/line, handle, or URL citations must resolve against this session’s evidence ledger.{% endif %}{% endif %}'
-why: Peer findings need a reference that the next worker can inspect; a typed citation must describe evidence actually observed.
-fix: '{% if paintedwolf.grounding_escalated %}Resolve the outstanding grounding failure before retrying; changing the reference alone may not clear the host state.{% else %}Supply the note''s actual path, page, or observed evidence handle in ref. For a typed citation, use the matching read/grep result or observed URL; acquire missing evidence through an available tool before citing it. {{ paintedwolf.next_steps }}{% if paintedwolf.observed_handles_sample %} Observed handles: {{ paintedwolf.observed_handles_sample }}.{% endif %}{% endif %}'
-instead: Preserve the finding’s intent and correct its evidence reference; do not invent a handle or re-record an already accepted note.
+x-paintedwolf-emit: guard:command_composition_redirect
+what: '{% if paintedwolf.reference_required %}The finding was not saved: it names no source in `ref`.{% else %}{% if paintedwolf.grounding_escalated %}The finding was not saved: findings are paused after several whose source this session had not read.{% else %}The finding was not saved: this session has not read {% if paintedwolf.offenders_sample %}{{ paintedwolf.offenders_sample }}{% else %}the source in `ref`{% endif %}.{% endif %}{% endif %}'
+cause: '{% if paintedwolf.reference_required %}`ref` was empty.{% else %}{% if paintedwolf.grounding_escalated %}Too many findings in this session named a source that it had not read.{% else %}`ref` takes the path of a file that was read, with a line if you like, the handle of a result, or the address of a page that was opened. Several are separated by commas.{% endif %}{% endif %}'
+why: The next worker goes back to the source, so it must be one that was seen.
+fix: '{% if paintedwolf.grounding_escalated %}Put what you found in your result instead.{% else %}Name the source you read in `ref`. {{ paintedwolf.next_steps }}{% if paintedwolf.observed_handles_sample %} Observed handles: {{ paintedwolf.observed_handles_sample }}.{% endif %}{% endif %}'
+instead: Keep the finding as it is and correct only `ref`. Never invent a handle.
 x-paintedwolf-scenarios:
   - id: ungrounded_handle
     vars:
@@ -22,3 +23,10 @@ x-paintedwolf-scenarios:
   - id: missing_reference
     vars:
       reason: reference_required
+  - id: unread_file
+    vars:
+      offenders_sample: docs/setup.md
+      citation_file: '"$project/docs/setup.md"'
+  - id: escalated
+    vars:
+      grounding_escalated: true

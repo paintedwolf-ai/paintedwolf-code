@@ -1621,6 +1621,21 @@ func ApiErrorCodeModeUpgradeRefusalValues() []ApiErrorCode {
 	return []ApiErrorCode{ApiErrorCodeUnsupportedMediaType, ApiErrorCodeBodyTooLarge, ApiErrorCodeInvalidJson, ApiErrorCodeInvalidRequest, ApiErrorCodeRateLimited, ApiErrorCodeSessionModeLocked, ApiErrorCodeSessionNotFound, ApiErrorCodeUnauthorized, ApiErrorCodeForbidden}
 }
 
+// IsNoEditableFile reports whether the value is in the no_editable_file group:
+// No file that can be edited is at the requested path.
+func (v ApiErrorCode) IsNoEditableFile() bool {
+	switch v {
+	case ApiErrorCodeSourcePathDenied, ApiErrorCodeSourceNotFound, ApiErrorCodeSourceBinary, ApiErrorCodeSourceContentTooLarge, ApiErrorCodeEditorDocumentNotFound:
+		return true
+	}
+	return false
+}
+
+// ApiErrorCodeNoEditableFileValues returns the no_editable_file group in vocab order.
+func ApiErrorCodeNoEditableFileValues() []ApiErrorCode {
+	return []ApiErrorCode{ApiErrorCodeSourcePathDenied, ApiErrorCodeSourceNotFound, ApiErrorCodeSourceBinary, ApiErrorCodeSourceContentTooLarge, ApiErrorCodeEditorDocumentNotFound}
+}
+
 // IsNoticeRailSuppressed reports whether the value is in the
 // notice_rail_suppressed group: API error codes handled inline rather than
 // published to the notice rail.

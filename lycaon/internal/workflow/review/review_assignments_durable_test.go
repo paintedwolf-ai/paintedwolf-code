@@ -3,19 +3,17 @@ package review_test
 import (
 	context "context"
 	json "encoding/json"
+	testing "testing"
+
 	db "github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/policycode"
 	reviewcoverage "github.com/lycaon/lycaon/internal/reviewcoverage"
 	testutil "github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	toolrejection "github.com/lycaon/lycaon/internal/toolrejection"
-	tools "github.com/lycaon/lycaon/internal/tools"
 	workflow "github.com/lycaon/lycaon/internal/workflow"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
-	workflowreview "github.com/lycaon/lycaon/internal/workflow/review"
 	runstate "github.com/lycaon/lycaon/internal/workflow/runstate"
 	api "github.com/lycaon/lycaon/pkg/api"
-	testing "testing"
 )
 
 func reviewAssignmentFixture(t *testing.T) (*workflow.RunManager, *api.WorkflowRun, workflowdef.Manifest) {
@@ -26,12 +24,10 @@ func reviewAssignmentFixture(t *testing.T) (*workflow.RunManager, *api.WorkflowR
 
 func assertReviewApplicable(t *testing.T, mgr *workflow.RunManager, run *api.WorkflowRun) {
 	t.Helper()
-	raw, err := mgr.Assignments.View(t.Context(), map[string]any{"view": "summary"}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: run.SessionID}})
-	testutil.FailErr(t, "read public review applicability", err)
-	var view map[string]json.RawMessage
-	testutil.FailErr(t, "decode public applicability", json.Unmarshal([]byte(raw), &view))
-	if value, exists := view["review_prerequisite"]; !exists || string(value) != "null" {
-		t.Fatalf("review applicability refused: %s", raw)
+	summary, err := mgr.Assignments.Summary(t.Context(), run)
+	testutil.FailErr(t, "read review applicability", err)
+	if summary == nil || summary.ReviewPrerequisite != nil {
+		t.Fatalf("review applicability refused: %+v", summary)
 	}
 }
 
@@ -138,56 +134,6 @@ func TestReviewBindingIdentityCannotBeReusedForChangedInputs(t *testing.T) {
 
 }
 
-func TestReviewAssignmentViewsFenceChildrenAndPageCandidate(t *testing.T) {
-	mgr, run, _, database := reviewAssignmentDatabaseFixture(t)
-	subject := reviewcoverage.Assignment{Facts: reviewcoverage.Facts{Revision: "sealed"}, Candidate: api.CoverageReview{Revision: "candidate"}}
-	for i := 0; i < 51; i++ {
-		id := string(rune('A' + i))
-		subject.Facts.Obligations = append(subject.Facts.Obligations, reviewcoverage.Fact{ID: id})
-		subject.Candidate.Assessments = append(subject.Candidate.Assessments, api.CoverageAssessment{ID: id})
-	}
-	binding := reviewcoverage.Binding{ID: "job", RunID: run.ID, Phase: run.CurrentPhase, Agent: "auditor", Purpose: reviewcoverage.IndependentReview, Subject: subject}
-	testutil.FailErr(t, "record paged assignment", recordReview(t, mgr, database, run, binding))
-	setReviewWorkerTasks(mgr, func(context.Context, string) ([]api.WorkerTask, error) {
-		return []api.WorkerTask{{ID: "job", ChildSessionID: "child"}}, nil
-	})
-	args := map[string]any{"view": "subject", "assignment_id": "job"}
-	child := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "child", ParentSessionID: run.SessionID, WorkerJobID: "job"}}
-	raw, err := mgr.Assignments.View(t.Context(), args, child)
-	testutil.FailErr(t, "read child subject", err)
-	var page struct {
-		Facts     []reviewcoverage.Fact `json:"facts"`
-		Candidate api.CoverageReview    `json:"candidate"`
-		Cursor    string                `json:"next_cursor"`
-	}
-	testutil.FailErr(t, "decode subject page", json.Unmarshal([]byte(raw), &page))
-	if len(page.Facts) != 50 || len(page.Candidate.Assessments) != 50 || page.Cursor != "50" {
-		t.Fatalf("unbounded page: %+v", page)
-	}
-	args["cursor"] = page.Cursor
-	raw, err = mgr.Assignments.View(t.Context(), args, child)
-	testutil.FailErr(t, "read final page", err)
-	testutil.FailErr(t, "decode final page", json.Unmarshal([]byte(raw), &page))
-	if len(page.Facts) != 1 || len(page.Candidate.Assessments) != 1 || page.Cursor != "" {
-		t.Fatalf("bad final page: %+v", page)
-	}
-	child.Identity.SessionID = "another-child"
-	if _, err := mgr.Assignments.View(t.Context(), args, child); err == nil {
-		t.Fatal("another child read the assignment")
-	}
-	// Summary view with valid selector is accepted for the coordinator, then
-	// refused for a worker independently of selector validity.
-	summaryArgs := map[string]any{"view": "summary"}
-	coord := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: run.SessionID}}
-	if _, err := mgr.Assignments.View(t.Context(), summaryArgs, coord); err != nil {
-		t.Fatalf("coordinator summary view failed: %v", err)
-	}
-	child.Identity.SessionID = "child"
-	if _, err := mgr.Assignments.View(t.Context(), summaryArgs, child); err == nil {
-		t.Fatal("worker read coordinator review summary with valid selector")
-	}
-}
-
 func TestReviewAssignmentDuplicateActiveAndTerminalReplacement(t *testing.T) {
 	mgr, run, _ := reviewAssignmentFixture(t)
 	prior := api.WorkerTask{ID: "first", WorkflowPhase: run.CurrentPhase, WorkflowWorkID: "review/auditor", AgentType: "auditor", Status: api.WorkerStatusRunning}
@@ -249,51 +195,8 @@ func TestAdHocWorkersDoNotAcquireReviewDedupe(t *testing.T) {
 	testutil.FailErr(t, "allow independent ad hoc worker", mgr.Fanout.AssertWorkerTask(t.Context(), &next))
 }
 
-func TestReviewViewValidatesSelectorsAndMarksReservations(t *testing.T) {
+func TestPriorRoundCoverageCarriesForward(t *testing.T) {
 	mgr, run, _, database := reviewAssignmentDatabaseFixture(t)
-	task := api.WorkerTask{ID: "reserved", WorkflowRunID: run.ID, WorkflowPhase: run.CurrentPhase, AgentType: "auditor"}
-	bindReview(t, mgr, database, run, &task)
-	tctx := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: run.SessionID}}
-	raw, err := mgr.Assignments.View(t.Context(), map[string]any{"view": "assignments"}, tctx)
-	testutil.FailErr(t, "list reservations", err)
-	var page struct {
-		Assignments []struct {
-			Status string `json:"job_status"`
-		} `json:"assignments"`
-	}
-	testutil.FailErr(t, "decode assignments", json.Unmarshal([]byte(raw), &page))
-	if len(page.Assignments) != 1 || page.Assignments[0].Status != "reserved" {
-		t.Fatalf("orphan reservation shown as job: %s", raw)
-	}
-	for _, args := range []map[string]any{{"cursor": "50"}, {"view": "subject"}, {"view": "summary", "assignment_id": "reserved"}, {"view": "summary", "cursor": "50"}, {"view": "subject", "assignment_id": "reserved", "cursor": "999"}, {"view": "assignments", "finding_id": 1}} {
-		_, err := mgr.Assignments.View(t.Context(), args, tctx)
-		if rejected := toolrejection.AsToolReject(err); rejected == nil || rejected.Code != policycode.ReadReviewInvalid {
-			t.Fatalf("selector refusal not registered: %v", err)
-		}
-	}
-	mgr.Assignments.WorkerTasks = nil
-	_, err = mgr.Assignments.View(t.Context(), map[string]any{"view": "summary"}, tctx)
-	if toolrejection.AsToolReject(err) == nil {
-		t.Fatalf("missing ledger not refused: %v", err)
-	}
-}
-
-func TestRegisterReadReviewToolAndPriorRoundCoverageCarryForward(t *testing.T) {
-	testutil.FailErr(t, "nil registry", workflowreview.RegisterReadReviewTool(nil, nil))
-	reg := tools.NewDefaultRegistry()
-	testutil.FailErr(t, "register unavailable view", workflowreview.RegisterReadReviewTool(reg, nil))
-	_, err := reg.Run(t.Context(), workflowreview.ReadReviewTool, map[string]any{"view": "summary"}, tools.ToolContext{})
-	if rej := toolrejection.AsToolReject(err); rej == nil || rej.Code != policycode.ReadReviewInvalid {
-		t.Fatalf("nil view not rejected: %v", err)
-	}
-
-	mgr, run, _, database := reviewAssignmentDatabaseFixture(t)
-	reg = tools.NewDefaultRegistry()
-	testutil.FailErr(t, "register view", workflowreview.RegisterReadReviewTool(reg, mgr.Assignments.View))
-	if _, err := reg.Run(t.Context(), workflowreview.ReadReviewTool, map[string]any{"view": "summary"}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "no-active-run"}}); toolrejection.AsToolReject(err) == nil {
-		t.Fatal("missing active run accepted")
-	}
-
 	unbound := api.WorkerTask{ID: "unbound-auditor", WorkflowRunID: run.ID, WorkflowPhase: run.CurrentPhase, AgentType: "auditor"}
 	if err := mgr.Assignments.ValidateCoverageCompletion(t.Context(), &unbound, nil); toolrejection.AsToolReject(err) == nil {
 		t.Fatal("unbound coverage reviewer accepted without assignment")

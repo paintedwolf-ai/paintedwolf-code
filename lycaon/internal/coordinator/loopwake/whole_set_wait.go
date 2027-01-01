@@ -8,7 +8,6 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
-	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 const (
@@ -39,10 +38,14 @@ func workerSubscription(triggers []WaitTrigger, handles []string) workerWait {
 	return workerWait{next: waitSubscribesNextWorkerDone(triggers), all: waitSubscribesAllWorkersIdle(triggers), handles: handles}
 }
 
-// A held notice can outlive its round. Match it against the job in the
-// reading whose generation guards the wait's settlement.
+// aboutRunningRound matches a notice against the job in the reading whose
+// generation guards the wait's settlement: a held notice can outlive its round.
+func (in waitMatchInput) aboutRunningRound() bool {
+	return in.hasGeneration && !in.nameUnread && in.WholeSet.UnsettledJob(in.Worker, in.Subject)
+}
+
 func (w workerWait) notice(in waitMatchInput) (awaitstore.Condition, bool) {
-	if !in.hasGeneration || in.nameUnread || !in.WholeSet.UnsettledJob(in.Worker, in.Subject) {
+	if !in.aboutRunningRound() {
 		return awaitstore.Condition{}, false
 	}
 	handle := in.workerHandle(in.Subject)
@@ -123,51 +126,6 @@ func conditionDependsOnWorkerGeneration(cond awaitstore.Condition) bool {
 	return cond.Kind == string(WaitTriggerNextWorkerDone) || cond.Kind == string(WaitTriggerAllWorkersIdle) || cond.Kind == workerDecisionNeededKind || workeroutcomes.WaitInterruptReason(cond.Kind).Interrupts()
 }
 
-func wholeSetDirectOutcome(
-	ctx context.Context,
-	loop *WaitSubscriptions,
-	sessionID string,
-	triggers []WaitTrigger,
-	request waitRequest,
-) (*awaitstore.Condition, *awaitstore.ParentGenerationGuard, error) {
-	sub := workerSubscription(triggers, request.WorkerHandles)
-	sub.holdIdle = request.workflow.holdIdle(sub.all && request.ExplicitConditions)
-	if request.workflow.mustPark() || (!sub.next && !sub.all) {
-		return nil, nil, nil
-	}
-
-	proj, hasGen, readErr := loop.Cycles.WholeSetWait(ctx, sessionID, "")
-	if readErr != nil || !proj.Known {
-		return nil, nil, unknownReadError(readErr, proj.Unknown, sessionID, "worker state unknown during wait admission")
-	}
-	var guard *awaitstore.ParentGenerationGuard
-	if hasGen {
-		guard = &awaitstore.ParentGenerationGuard{
-			ParentSessionID: sessionID,
-			Expected:        proj.Generation,
-		}
-	}
-	if cond, ok := sub.condition(proj, loop.waitReports, nil); ok {
-		return &cond, guard, nil
-	}
-	return nil, guard, nil
-}
-
-func waitImmediateCondition(winner awaitstore.Condition, triggerNames []string) (string, error) {
-	if winner.Kind == string(WaitTriggerAllWorkersIdle) || (winner.Kind == string(WaitTriggerNextWorkerDone) && len(winner.Handles) == 0) {
-		return waitAlreadySatisfied(winner.Kind, winner.Report, triggerNames)
-	}
-	out, err := literaljson.Marshal(WaitToolResult{
-		Status:     winner.Kind,
-		Reason:     winner.Report,
-		Conditions: []awaitstore.Condition{winner},
-	})
-	if err != nil {
-		return "", err
-	}
-	return string(out), nil
-}
-
 func generationMismatchReadUnknown(sessionID, detail string) *workeroutcomes.ReadUnknownError {
 	return &workeroutcomes.ReadUnknownError{
 		Kind:      workeroutcomes.ReadUnknownReadFailed,
@@ -245,7 +203,7 @@ func reconcileRecoveredWholeSetLease(
 			return recoveredWholeSetNeedsRecheck, settleErr
 		}
 		if won {
-			loop.resumeResolvedLease(ctx, lease, winner)
+			loop.resumeResolvedLease(ctx, lease, winner, nil)
 		}
 		// Whether this call won or another winner already settled the lease,
 		// do not reinstall sleep over a settled lease.

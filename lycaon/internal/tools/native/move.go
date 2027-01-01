@@ -31,10 +31,11 @@ type MoveTool struct {
 // sources, renamed whole within one root onto an absent destination; the
 // rename is journaled like a file rename, so Files history can undo it.
 type MoveInput struct {
-	Memory      *toolcontract.ProgramMemory `json:"-"`
-	Pairs       []FilePair
-	NoClobber   bool
-	Directories bool
+	Memory                *toolcontract.ProgramMemory `json:"-"`
+	Pairs                 []FilePair
+	NoClobber             bool
+	Directories           bool
+	SaveDraftsAfterReview bool
 }
 
 // MoveResult lists completed and skipped pairs in order.
@@ -84,22 +85,19 @@ func (t *MoveTool) Move(ctx context.Context, in MoveInput, tctx tools.ToolContex
 				continue
 			}
 		}
-		// The caller of several moves settled all of them before the first. A move by
-		// copy and delete asks about a folder here once.
 		tctx := tctx
-		if info, statErr := os.Lstat(srcResolved.Abs); statErr == nil && info.IsDir() {
-			if tctx, err = reviewRuledTree(ctx, tctx, in.Memory, api.SourceChangeOpRename, srcResolved, dstResolved.Abs); err != nil {
+		if crossRoot && !canRenameOutsideFile(tctx, srcResolved.Abs, dstResolved.Abs) {
+			// The copy and the removal are one move to a person.
+			if tctx, err = ReviewRuledChanges(ctx, tctx, in.Memory, []RuledChange{{Op: api.SourceChangeOpRename, From: srcResolved, To: dstResolved.Abs, Whole: in.Directories}}); err != nil {
 				return result, err
 			}
-		}
-		if crossRoot && !canRenameOutsideFile(tctx, srcResolved.Abs, dstResolved.Abs) {
 			if err := checkCopiedMove(ctx, tctx, srcResolved, dstResolved); err != nil {
 				return result, fmt.Errorf("move %s -> %s: %w", pair.From, pair.To, err)
 			}
 			// The copy operation stages and reviews the destination before publication.
 			// Remove the source only after that publication succeeds.
 			copyOperation, err := (&CopyTool{Boundary: t.Boundary}).Begin(CopyInput{
-				Pairs: []FilePair{pair}, Recursive: in.Directories, NoClobber: in.NoClobber,
+				Pairs: []FilePair{pair}, Recursive: in.Directories, NoClobber: in.NoClobber, Moves: true,
 			}, in.Memory)
 			if err != nil {
 				return result, err
@@ -127,10 +125,10 @@ func (t *MoveTool) Move(ctx context.Context, in MoveInput, tctx tools.ToolContex
 		}
 		var summary deleteTreeSummary
 		srcInfo, err := os.Lstat(srcResolved.Abs)
-		if err != nil {
-			return result, fmt.Errorf("move %s -> %s: %w", pair.From, pair.To, err)
+		if err != nil && (!os.IsNotExist(err) || !in.SaveDraftsAfterReview) {
+			return result, err
 		}
-		if srcInfo.IsDir() {
+		if err == nil && srcInfo.IsDir() {
 			dstInfo, statErr := os.Lstat(dstResolved.Abs)
 			if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
 				return result, fmt.Errorf("move %s -> %s: %w", pair.From, pair.To, statErr)
@@ -143,18 +141,24 @@ func (t *MoveTool) Move(ctx context.Context, in MoveInput, tctx tools.ToolContex
 			}
 		}
 		destination := resolvedMutationTarget(dstResolved)
+		if srcInfo != nil && srcInfo.IsDir() {
+			if tctx, destination.Inside, err = openRuledTree(ctx, tctx, in.Memory, api.SourceChangeOpRename, srcResolved, dstResolved.Abs); err != nil {
+				return result, err
+			}
+		}
 		if in.NoClobber {
 			destination.noReplace = true
 		}
-		taken, err := checkTaken(ctx, tctx, in.Memory, false, destination)
+		taken, err := checkTaken(ctx, tctx, in.Memory, taking{savesDrafts: true}, destination)
 		if err != nil {
 			return result, err
 		}
 		var replaced syntaxhealth.Before
-		if !srcInfo.IsDir() {
+		if srcInfo == nil || !srcInfo.IsDir() {
 			replaced = textBeforeMove(ctx, destination, in.Memory)
 		}
-		if err := moveAgentEntry(ctx, tctx, resolvedMutationTarget(srcResolved), destination, srcInfo.IsDir(), summary, in.Memory); err != nil {
+		revisions := ExecutionRevisions{Boundary: t.Boundary, Memory: in.Memory}
+		if err := moveAgentEntryWithDrafts(ctx, tctx, resolvedMutationTarget(srcResolved), destination, srcInfo != nil && srcInfo.IsDir(), summary, in.Memory, revisions, srcResolved, dstResolved, in.SaveDraftsAfterReview); err != nil {
 			return result, fmt.Errorf("move %s -> %s: %w", pair.From, pair.To, err)
 		}
 		captureReplacement(ctx, tctx, dstResolved, replaced, in.Memory)
@@ -167,6 +171,10 @@ func (t *MoveTool) Move(ctx context.Context, in MoveInput, tctx tools.ToolContex
 
 // moveAgentEntry renames a file or folder, and reports what became of it.
 func moveAgentEntry(ctx context.Context, tctx tools.ToolContext, from, to mutationTarget, folder bool, summary deleteTreeSummary, memory *toolcontract.ProgramMemory) error {
+	return moveAgentEntryWithDrafts(ctx, tctx, from, to, folder, summary, memory, ExecutionRevisions{}, projectpaths.Resolved{}, projectpaths.Resolved{}, false)
+}
+
+func moveAgentEntryWithDrafts(ctx context.Context, tctx tools.ToolContext, from, to mutationTarget, folder bool, summary deleteTreeSummary, memory *toolcontract.ProgramMemory, revisions ExecutionRevisions, srcResolved, dstResolved projectpaths.Resolved, saveAfterReview bool) error {
 	change := evidence.FileChange{Kind: evidence.FileMoved, Path: to.Abs, From: []string{from.Abs}, Folder: folder}
 	recordOrigins, err := evidence.BeginFileChanges(ctx, change)
 	if err != nil {
@@ -176,7 +184,7 @@ func moveAgentEntry(ctx context.Context, tctx tools.ToolContext, from, to mutati
 	if !folder {
 		moved, replaced = textBeforeMove(ctx, from, memory), textBeforeMove(ctx, to, memory)
 	}
-	done, err := renameAgentEntry(ctx, tctx, from, to, summary, memory)
+	done, err := renameAgentEntryWithDrafts(ctx, tctx, from, to, summary, memory, revisions, srcResolved, dstResolved, saveAfterReview)
 	switch {
 	case done.moved == fseffect.Made:
 		recordOrigins(change)
@@ -226,6 +234,15 @@ func (t *MoveTool) moveSource(ctx context.Context, tctx tools.ToolContext, from 
 	info, statErr := os.Lstat(entry.Abs)
 	if statErr == nil && info.IsDir() && directories {
 		return entry, nil
+	}
+	if os.IsNotExist(statErr) {
+		unsaved, unsavedErr := sourceview.HoldsUnsavedText(ctx, tctx, entry)
+		if unsavedErr != nil {
+			return projectpaths.Resolved{}, unsavedErr
+		}
+		if unsaved {
+			return entry, nil
+		}
 	}
 	resolved, err := assertMutationFileSource(ctx, t.Boundary, tctx, from, prof, "move", policycode.MoveNotFound, policycode.MoveIsDirectory, policycode.MoveSymlinkEscape, assertMoveWritePath)
 	if err != nil {

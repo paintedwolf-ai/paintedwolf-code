@@ -10,10 +10,11 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/syntax"
+
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // ParseOptions identifies one submitted or captured source unit. Sourced units
@@ -195,6 +196,12 @@ func parserPosition(pos syntax.Pos, length int) toolcontract.SourceSpan {
 	return toolcontract.SourceSpan{StartByte: start, EndByte: min(start+1, length), Line: int(pos.Line()), Column: int(pos.Col())}
 }
 
+// trapUnit is a parsed handler; its nodes index the handler's own text.
+type trapUnit struct {
+	file   *syntax.File
+	source []byte
+}
+
 type programCompiler struct {
 	catalog           toolcontract.LanguageCatalog
 	source            []byte
@@ -204,7 +211,7 @@ type programCompiler struct {
 	braces            braceContexts
 	arithmeticIndexes map[*syntax.ParamExp]bool
 	staticProof       map[*syntax.Word]bool
-	traps             map[*syntax.CallExpr]*syntax.File
+	traps             map[*syntax.CallExpr]trapUnit
 	trapSpans         map[*syntax.CallExpr]nestedText
 	spanOverride      *toolcontract.SourceSpan
 	braceWord         *braceWord
@@ -272,8 +279,12 @@ func nodeSpan(n syntax.Node) toolcontract.SourceSpan {
 	return toolcontract.SourceSpan{StartByte: int(n.Pos().Offset()), EndByte: int(n.End().Offset()), Line: int(n.Pos().Line()), Column: int(n.Pos().Col())}
 }
 func (c *programCompiler) unsupported(n syntax.Node, expected string) {
+	c.unsupportedAs(n, "unsupported_form", expected)
+}
+
+func (c *programCompiler) unsupportedAs(n syntax.Node, kind, expected string) {
 	if c.err == nil {
-		c.err = &SyntaxDiagnostic{Code: policycode.CommandSyntaxUnsupported, Span: c.span(n), Expected: expected, Parser: &toolcontract.ParserDiagnostic{Kind: "unsupported_form", Message: expected}}
+		c.err = &SyntaxDiagnostic{Code: policycode.CommandSyntaxUnsupported, Span: c.span(n), Expected: expected, Parser: &toolcontract.ParserDiagnostic{Kind: kind, Message: expected}}
 	}
 }
 func (c *programCompiler) limit(n syntax.Node, id string, observed int64) {

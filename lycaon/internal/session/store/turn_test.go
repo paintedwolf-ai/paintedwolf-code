@@ -114,7 +114,7 @@ func TestSettledModelOutputRepairsProjection(t *testing.T) {
 		Iteration: 1, MessageID: outputID, Content: "complete", FinishReason: "stop",
 	})
 	testutil.FailErr(t, "settle output", err)
-	pending, err := st.Turns.ListPendingModelOutputProjections(ctx)
+	pending, err := st.Turns.ListPendingModelOutputProjectionsForSession(ctx, sess.ID)
 	testutil.FailErr(t, "list pending projections", err)
 	if len(pending) != 1 || pending[0].Output.Content != settled.Content {
 		t.Fatalf("pending = %+v", pending)
@@ -124,7 +124,7 @@ func TestSettledModelOutputRepairsProjection(t *testing.T) {
 		Origin: api.MessageOriginModel, Authority: api.ContentAuthorityNone,
 	}))
 	testutil.FailErr(t, "ack projection", st.Turns.MarkModelOutputProjected(ctx, outputID))
-	pending, err = st.Turns.ListPendingModelOutputProjections(ctx)
+	pending, err = st.Turns.ListPendingModelOutputProjectionsForSession(ctx, sess.ID)
 	testutil.FailErr(t, "list repaired projections", err)
 	if len(pending) != 0 {
 		t.Fatalf("pending after ack = %+v", pending)

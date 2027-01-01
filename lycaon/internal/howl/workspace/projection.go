@@ -39,6 +39,21 @@ func (f *Frame) RecordsOperand() string {
 	return f.operand(f.records)
 }
 
+// RootOperands are the command words for the databases of the folders that can be
+// opened, by root id.
+func (f *Frame) RootOperands() map[string]string {
+	out := map[string]string{}
+	if f == nil {
+		return out
+	}
+	for _, e := range f.entries {
+		if operand := f.operand(e); operand != "" && e.root.ID != "" {
+			out[e.root.ID] = operand
+		}
+	}
+	return out
+}
+
 // Served returns the database that a lease's key names, and the command word
 // that opens it, or no word while the database cannot be opened.
 func (f *Frame) Served(key string) (entry Entry, operand string, ok bool) {

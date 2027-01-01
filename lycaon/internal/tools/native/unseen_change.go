@@ -13,15 +13,22 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
+// taking says how an operation takes the content of a file away.
+type taking struct {
+	removes bool
+	// savesDrafts is set when unsaved text is saved first, so that it goes too.
+	// Otherwise it stays in its open document.
+	savesDrafts bool
+}
+
 // checkTaken checks the files that a command is about to remove or to write
 // over. A folder stands for the files in it that the session knows.
-func checkTaken(ctx context.Context, tctx tools.ToolContext, memory *toolcontract.ProgramMemory, removes bool, target mutationTarget) ([]sourceview.UnseenChange, error) {
-	info, err := os.Lstat(target.Abs)
-	if err != nil || tctx.Source.History.Reads == nil {
+func checkTaken(ctx context.Context, tctx tools.ToolContext, memory *toolcontract.ProgramMemory, take taking, target mutationTarget) ([]sourceview.UnseenChange, error) {
+	if tctx.Source.History.Reads == nil {
 		return nil, nil
 	}
 	targets := []mutationTarget{target}
-	if info.IsDir() {
+	if info, err := os.Lstat(target.Abs); err == nil && info.IsDir() {
 		targets = nil
 		for _, abs := range sourceview.KnownFilesUnder(ctx, tctx, target.Abs) {
 			rel, err := filepath.Rel(target.Abs, abs)
@@ -33,6 +40,16 @@ func checkTaken(ctx context.Context, tctx tools.ToolContext, memory *toolcontrac
 	}
 	var files []sourceview.Replaced
 	for _, target := range targets {
+		if take.savesDrafts {
+			draft, err := sourceview.UnsavedDocument(ctx, tctx, target.Abs)
+			if err != nil {
+				return nil, err
+			}
+			if draft != nil {
+				files = append(files, sourceview.Replaced{Abs: target.Abs, Removes: take.removes, SHA256: draft.BaseSHA256, Document: draft})
+				continue
+			}
+		}
 		info, err := os.Lstat(target.Abs)
 		if err != nil || !info.Mode().IsRegular() {
 			continue
@@ -45,7 +62,7 @@ func checkTaken(ctx context.Context, tctx tools.ToolContext, memory *toolcontrac
 			return nil, err
 		}
 		if held.exists {
-			files = append(files, sourceview.Replaced{Abs: target.Abs, Removes: removes, SHA256: held.sha256, Content: held.content})
+			files = append(files, sourceview.Replaced{Abs: target.Abs, Removes: take.removes, SHA256: held.sha256, Content: held.content})
 		}
 	}
 	return sourceview.CheckReplaced(ctx, tctx, files...)

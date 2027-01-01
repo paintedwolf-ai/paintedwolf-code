@@ -1,4 +1,5 @@
 steps:
-  - tool: "ask_user"
+  - record: "user_questions"
+    set: {question: "YOUR QUESTION"}
     say: "Ask the user with {% if load %}{{ load }}, then {% endif %}{{ call }}."
     otherwise: "State the options in your answer."

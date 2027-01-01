@@ -107,9 +107,14 @@ func planTally(rel recordrelations.Relation, columns map[string]int) *recordTall
 	return &recordTally{sum: sum, level: level, whole: whole, counts: map[string]int64{}}
 }
 
-// tallyRow adds one delivered row to the statement's total, when it has one.
+// tallyRow adds one delivered row to the statement's total, when it has one, and
+// keeps the finished work that the row names.
 func (r *rowPlans) tallyRow(values []any) {
-	if r == nil || r.credit.tally == nil {
+	if r == nil {
+		return
+	}
+	r.noteEnds(values)
+	if r.credit.tally == nil {
 		return
 	}
 	t := r.credit.tally

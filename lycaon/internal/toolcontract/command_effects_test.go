@@ -1,6 +1,9 @@
 package toolcontract
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 func TestCatalogEffectModesHaveClosedAdmissionClasses(t *testing.T) {
 	catalog, err := LanguageV1()
@@ -113,15 +116,23 @@ func TestReachMarksRoundTripTheEffectSet(t *testing.T) {
 // Holding command or python is a way to change files exactly when the reader's
 // commands may change them.
 func TestCanChangeFilesFollowsToolsAndEffects(t *testing.T) {
-	read := commandEffectBit(CommandReadOnly)
-	for _, command := range []bool{false, true} {
-		for _, python := range []bool{false, true} {
-			held := map[string]bool{ToolCommand: command, ToolPython: python, ToolRead: true}
-			for effects, mutates := range map[CommandEffects]bool{read: false, read | commandEffectBit(CommandMutation): true} {
-				want := mutates && (command || python)
-				if got := CanChangeFiles(func(tool string) bool { return held[tool] }, effects); got != want {
-					t.Errorf("command %t, python %t, mutation %t: can change files = %t, want %t", command, python, mutates, got, want)
-				}
+	needs := map[string]CommandEffectClass{
+		ToolCommand: CommandMutation, ToolPython: CommandMutation, ToolTerminalOpen: CommandExternalExec,
+	}
+	tools := []string{ToolCommand, ToolPython, ToolTerminalOpen, ToolRead}
+	for held := range 1 << len(tools) {
+		holds := func(tool string) bool { return held&(1<<slices.Index(tools, tool)) != 0 }
+		for _, granted := range [][]CommandEffectClass{{}, {CommandMutation}, {CommandExternalExec}, {CommandMutation, CommandExternalExec}} {
+			effects := commandEffectBit(CommandReadOnly)
+			for _, class := range granted {
+				effects |= commandEffectBit(class)
+			}
+			want := false
+			for tool, class := range needs {
+				want = want || holds(tool) && slices.Contains(granted, class)
+			}
+			if got := CanChangeFiles(func(tool string) bool { return slices.Contains(tools, tool) && holds(tool) }, effects); got != want {
+				t.Errorf("held %b with %v: can change files = %t, want %t", held, granted, got, want)
 			}
 		}
 	}

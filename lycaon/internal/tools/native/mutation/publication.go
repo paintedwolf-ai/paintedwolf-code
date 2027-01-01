@@ -87,7 +87,9 @@ func (p *Publication) Open(ctx context.Context, destination commandprogram.Outpu
 	if p.Admission.Begin == nil {
 		return nil, errors.New("redirect publication admission required")
 	}
-	admission, err := p.Admission.Begin(ctx, destination, outputTarget(destination, bound))
+	admitted := outputTarget(destination, bound)
+	admitted.Approved, admitted.Approval = tc.Files.ApprovedFileAccess, tc.Files.OutputApproval
+	admission, err := p.Admission.Begin(ctx, destination, admitted)
 	if err != nil {
 		return nil, err
 	}
@@ -119,7 +121,7 @@ func (p *Publication) Open(ctx context.Context, destination commandprogram.Outpu
 		err = errors.Join(err, admission.Abandon(ctx, err))
 		return nil, redirectError(destination.Redirect.Operator, destination.Target, err)
 	}
-	return &fileStage{owners: p.Owners, direct: p.Direct, edits: destination.Edits, target: target, admission: admission, operator: destination.Redirect.Operator, field: destination.Target, secretIDs: destination.SecretIDs, tools: tc,
+	return &fileStage{owners: p.Owners, direct: p.Direct, edits: destination.Edits, target: target, admission: admission, operator: destination.Redirect.Operator, field: destination.Target, marks: destination.Marks, tools: tc,
 		spool: spool, ctx: ctx, maximum: maximum, room: tooloutput.NewSpillRoom(ctx, p.Owners.Admission), releaseState: releaseState}, nil
 }
 
@@ -129,7 +131,14 @@ func (p *Publication) OpenInput(ctx context.Context, destination commandprogram.
 	if err := projectpaths.RequireDevicePath(p.Program.Paths, projectpaths.PhysicalTarget(destination.Target, false)); err != nil {
 		return nil, redirectError(destination.Redirect.Operator, destination.Target, err)
 	}
-	bound, tc, err := p.bindInput(ctx, destination.Redirect.Operator, destination.Target.Value)
+	var bound projectpaths.BoundPath
+	var tc tools.ToolContext
+	var err error
+	if files, ok := tools.ReviewedInput(ctx, destination.Statement, destination.Target.Value); ok {
+		bound, tc, err = p.bindReviewedInput(ctx, files, destination.Target.Value)
+	} else {
+		bound, tc, err = p.bindInput(ctx, destination.Redirect.Operator, destination.Target.Value, destination.Invocation.SourceUnitID+"/"+string(destination.Statement), destination.Use)
+	}
 	if err != nil {
 		return nil, redirectError(destination.Redirect.Operator, destination.Target, err)
 	}
@@ -152,7 +161,7 @@ func (p *Publication) Capture(ctx context.Context, inv toolcontract.OperationInv
 	if err := projectpaths.RequireDevicePath(p.Program.Paths, projectpaths.PhysicalTarget(request.Path, false)); err != nil {
 		return commandprogram.CapturedSource{}, wrapPathError("source", err)
 	}
-	bound, tc, err := p.bindInput(ctx, "source", request.Path.Value)
+	bound, tc, err := p.bindInput(ctx, "source", request.Path.Value, "", toolcontract.ReadUse{})
 	if err != nil {
 		return commandprogram.CapturedSource{}, wrapPathError("source", err)
 	}
@@ -311,8 +320,8 @@ func (o *Owners) applyWrite(ctx context.Context, tc tools.ToolContext, input nat
 type fileStage struct {
 	direct bool
 	edits  bool
-	// secretIDs names the secrets whose references in the text become values.
-	secretIDs []string
+	// marks stand for the secrets whose values the text receives.
+	marks     *commandprogram.SecretMarks
 	tools     tools.ToolContext
 	owners    *Owners
 	target    pinnedTarget
@@ -363,9 +372,13 @@ func (s *fileStage) Publish(ctx context.Context) (commandprogram.OutputPublished
 	if err != nil {
 		return commandprogram.OutputPublished{}, errors.Join(err, s.admission.Abandon(ctx, err))
 	}
-	if len(s.secretIDs) > 0 && s.admission.PublishText != nil {
-		published, held, err := s.publishSecretText(ctx, reader)
-		if held || err != nil {
+	if s.marks.Used() {
+		held, err := s.marks.Held(reader)
+		if err != nil {
+			return commandprogram.OutputPublished{}, errors.Join(err, s.admission.Abandon(ctx, err))
+		}
+		if held {
+			published, err := s.publishSecretText(ctx)
 			return published, redirectError(s.operator, s.field, err)
 		}
 		if reader, err = s.spool.Reader(); err != nil {

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"os"
-	"slices"
 	"strconv"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
@@ -21,37 +20,40 @@ import (
 // secretFileMode keeps a new file that holds a secret to the person it is for.
 const secretFileMode os.FileMode = 0o600
 
-// publishSecretText publishes a staged text that names secrets. held is false
-// when the text names none.
-func (s *fileStage) publishSecretText(ctx context.Context, reader io.Reader) (published commandprogram.OutputPublished, held bool, err error) {
+// publishSecretText publishes a staged text that holds marks with the values
+// in their places.
+func (s *fileStage) publishSecretText(ctx context.Context) (published commandprogram.OutputPublished, err error) {
+	refuse := func(err error) (commandprogram.OutputPublished, error) {
+		return published, errors.Join(err, s.admission.Abandon(ctx, err))
+	}
+	reader, err := s.spool.Reader()
+	if err != nil {
+		return refuse(err)
+	}
 	staged, err := io.ReadAll(reader)
 	if err != nil {
-		return published, false, errors.Join(err, s.admission.Abandon(ctx, err))
+		return refuse(err)
 	}
-	text := string(staged)
-	named := secretmatch.ReferenceIDs(text)
-	if len(named) == 0 {
-		return published, false, nil
+	if s.admission.PublishText == nil {
+		return refuse(&toolrejection.ToolReject{Code: policycode.SecretValueOpaque, Data: map[string]any{"opaque_operation": s.operator}})
 	}
-	for _, id := range named {
-		if !slices.Contains(s.secretIDs, id) {
-			// Formatting joined a reference that no word held.
-			err := &toolrejection.ToolReject{Code: policycode.SecretReferenceOutsideSink, Data: map[string]any{"field": s.operator, "secret_place": "found_text"}}
-			return published, true, errors.Join(err, s.admission.Abandon(ctx, err))
-		}
+	if secretmatch.ContainsReferenceToken(string(staged)) {
+		// The program read this reference; only what it states becomes a value.
+		return refuse(&toolrejection.ToolReject{Code: policycode.SecretReferenceOutsideSink, Data: map[string]any{"field": s.operator, "secret_place": "found_text"}})
 	}
+	text := s.marks.Public(string(staged))
 	appends := s.target.append && s.target.pin.Mode != toolcontract.AbsentRevision
 	place := secretcap.WholeText
 	if appends {
 		open, err := s.owners.Revisions.EndsInsideLine(ctx, s.tools, s.target.abs, s.target.pin)
 		if err != nil {
-			return published, true, errors.Join(err, s.admission.Abandon(ctx, err))
+			return refuse(err)
 		}
 		if open {
 			place = secretcap.TextAfterOpenLine
 		}
 	}
-	published, err = s.admission.PublishText(ctx, tools.CommandOutputText{Text: text, Place: place}, func(ctx context.Context, tc tools.ToolContext, resolved string) (commandprogram.OutputPublished, error) {
+	return s.admission.PublishText(ctx, tools.CommandOutputText{Text: text, Place: place}, func(ctx context.Context, tc tools.ToolContext, resolved string) (commandprogram.OutputPublished, error) {
 		result, err := s.owners.applyWrite(ctx, tc, native.WriteInput{Path: s.target.abs, Exact: true, Replaces: !appends && !s.edits, Bytes: []byte(resolved), Append: appends, Memory: s.owners.Revisions.Memory, Admission: native.WriteExecutionPinned, Destination: s.target.pin, Mode: secretFileMode}, nil)
 		saved := commandprogram.OutputPublished{PublishedRevision: result.PublishedSHA256}
 		if result.AcceptedRevision > 0 {
@@ -60,5 +62,4 @@ func (s *fileStage) publishSecretText(ctx context.Context, reader io.Reader) (pu
 		saved.Appended = appends && (err == nil || saved != commandprogram.OutputPublished{})
 		return saved, err
 	})
-	return published, true, err
 }

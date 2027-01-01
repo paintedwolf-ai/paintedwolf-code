@@ -16,18 +16,9 @@ func TestBundledFamiliesValid(t *testing.T) {
 	if err := cfg.ValidateFamilies(); err != nil {
 		t.Fatalf("ValidateFamilies: %v", err)
 	}
-	for _, want := range []string{"processes", "terminal", "page"} {
+	for _, want := range []string{"terminal", "page"} {
 		if len(cfg.FamilyMembers(want)) == 0 {
 			t.Fatalf("missing family %s", want)
-		}
-	}
-	implied := cfg.ResourceImpliedTools(nativemanifest.ResourceFactCommandJobs)
-	if len(implied) == 0 {
-		t.Fatal("command_jobs has no implied tools")
-	}
-	for _, name := range implied {
-		if name == "command" {
-			t.Fatal("command_jobs must not imply command")
 		}
 	}
 }
@@ -88,7 +79,7 @@ func TestImpliedControlsBelongToOneResourceFamily(t *testing.T) {
 }
 
 func TestValidateFamiliesRejectsLauncherInControlFamily(t *testing.T) {
-	tools := []string{"terminal_open", "terminal_send", "terminal_close", "wait", "command", "command_output"}
+	tools := []string{"terminal_open", "terminal_send", "terminal_close", "wait", "page_open", "page_act"}
 	tiers := map[string]string{}
 	for _, name := range tools {
 		tiers[name] = nativemanifest.TierReversible
@@ -96,32 +87,32 @@ func TestValidateFamiliesRejectsLauncherInControlFamily(t *testing.T) {
 	valid := nativemanifest.Config{
 		ApprovalReversibility: tiers,
 		Families: map[string][]string{
-			"terminal":    {"terminal_send", "terminal_close"},
-			"command_job": {"command_output"},
+			"terminal": {"terminal_send", "terminal_close"},
+			"page":     {"page_act"},
 		},
 		ResourceImplied: map[string][]string{
-			nativemanifest.ResourceFactTerminals:   {"terminal_send", "terminal_close", "wait"},
-			nativemanifest.ResourceFactCommandJobs: {"command_output", "wait"},
+			nativemanifest.ResourceFactTerminals: {"terminal_send", "terminal_close", "wait"},
+			nativemanifest.ResourceFactPages:     {"page_act", "wait"},
 		},
 		LaunchersByResource: map[string][]string{
-			nativemanifest.ResourceFactTerminals:   {"terminal_open"},
-			nativemanifest.ResourceFactCommandJobs: {"command"},
+			nativemanifest.ResourceFactTerminals: {"terminal_open"},
+			nativemanifest.ResourceFactPages:     {"page_open"},
 		},
 	}
 	testutil.FailErr(t, "controls in one family", valid.ValidateFamilies())
 
 	withLauncher := valid
 	withLauncher.Families = map[string][]string{
-		"terminal":    {"terminal_open", "terminal_send", "terminal_close"},
-		"command_job": {"command_output"},
+		"terminal": {"terminal_open", "terminal_send", "terminal_close"},
+		"page":     {"page_act"},
 	}
 	split := valid
 	split.Families = map[string][]string{
-		"terminal":    {"terminal_send"},
-		"command_job": {"command_output"},
+		"terminal": {"terminal_send"},
+		"page":     {"page_act"},
 	}
 	unstarted := valid
-	unstarted.LaunchersByResource = map[string][]string{nativemanifest.ResourceFactCommandJobs: {"command"}}
+	unstarted.LaunchersByResource = map[string][]string{nativemanifest.ResourceFactPages: {"page_open"}}
 	for name, cfg := range map[string]nativemanifest.Config{"launcher in family": withLauncher, "controls split": split, "no launcher": unstarted} {
 		err := cfg.ValidateFamilies()
 		if err == nil || !strings.Contains(err.Error(), nativemanifest.ResourceFactTerminals) {

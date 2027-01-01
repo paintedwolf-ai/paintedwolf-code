@@ -85,7 +85,6 @@ func warmCatalogForEnv(t *testing.T, cat *sourcecatalog.Catalog, env *pipeSemant
 }
 
 func TestIndexedRgFzfPipelineParityAndPlanSelection(t *testing.T) {
-	t.Parallel()
 	var observed pipelinePlans
 	recordPlan := observed.record
 
@@ -317,7 +316,6 @@ func TestIndexedReadtagsFzfFieldPushdownAndParity(t *testing.T) {
 }
 
 func TestIndexedPipelineNoFalseNegativesUnicodeSmartCaseAndCustomDelimiter(t *testing.T) {
-	t.Parallel()
 	envOn, catOn := newIndexedPipelineEnv(t, search.PlanModeForceOn, 0, nil)
 	envOff, _ := newIndexedPipelineEnv(t, search.PlanModeForceOff, 0, nil)
 
@@ -379,6 +377,7 @@ func TestIndexedPipelineForcedQuotaCrossingEquivalenceA14(t *testing.T) {
 		{name: "readtags_fzf", cmd: `readtags --project-tags -l -e -n | fzf --nth=1 -f '^SearchSource'`},
 	} {
 		t.Run(shape.name, func(t *testing.T) {
+			t.Parallel()
 			envOn, catOn := newIndexedPipelineEnv(t, search.PlanModeForceOn, 512, nil)
 			envOff, _ := newIndexedPipelineEnv(t, search.PlanModeForceOff, 512, nil)
 
@@ -417,7 +416,6 @@ func TestIndexedPipelineForcedQuotaCrossingEquivalenceA14(t *testing.T) {
 }
 
 func TestIndexedPipelineAutoModeSelection(t *testing.T) {
-	t.Parallel()
 	var observed pipelinePlans
 	recordPlan := observed.record
 
@@ -461,7 +459,6 @@ func TestIndexedPipelineAutoModeSelection(t *testing.T) {
 }
 
 func TestIndexedPipelineMixedSmartCaseOrientationsAndOverrides(t *testing.T) {
-	t.Parallel()
 	envOn, catOn := newIndexedPipelineEnv(t, search.PlanModeForceOn, 0, nil)
 	envOff, _ := newIndexedPipelineEnv(t, search.PlanModeForceOff, 0, nil)
 
@@ -587,7 +584,6 @@ func TestIndexedReadtagsPreloadLateInvalidationCrossingLimit(t *testing.T) {
 }
 
 func TestIndexedPipeline100kParityAndWork(t *testing.T) {
-	t.Parallel()
 	dirs, filesPerDir := 1000, 100
 	wantCrossbar, wantDecls := 10, 250
 	warmups, repetitions := 2, 5

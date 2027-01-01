@@ -48,7 +48,7 @@ func (c *GitWorkspaceChangeChecker) HasChanges(ctx context.Context, projectDir, 
 	if c == nil || c.Git == nil || projectDir == "" {
 		return false, ErrWorkspaceCheckerUnavailable
 	}
-	// complete_leg evaluates inside the worker's tool-call agent context; mark
+	// A delivery is checked inside the worker's tool-call agent context; mark
 	// this host-side workspace probe with a named host purpose so gitexec allows
 	// the read-only Status and Compare checks.
 	ctx = gitexec.WithHostPurpose(ctx, "worker_artifact_probe")
@@ -94,10 +94,14 @@ func childHadImplementerArtifact(ctx context.Context, projectDir, baseRevision s
 		}
 		return artifactAbsent
 	}
+	unknown := slices.ContainsFunc(msgs, func(msg api.Message) bool { return msg.ToolResult.MayHaveChangedFiles() })
 	if wc == nil || strings.TrimSpace(projectDir) == "" {
+		if unknown {
+			return artifactUndetermined
+		}
 		return artifactAbsent
 	}
-	if !childHadAnySuccessfulTool(msgs) {
+	if !unknown && !childHadAnySuccessfulTool(msgs) {
 		return artifactAbsent
 	}
 	changed, err := wc.HasChanges(ctx, projectDir, baseRevision)

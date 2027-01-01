@@ -2,6 +2,7 @@ package promptsource
 
 import (
 	"context"
+	"log/slog"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/catalogview"
@@ -107,6 +108,7 @@ func (m *Assembly) Build() assembly.AssemblyDeps {
 		WorkspaceRoots: func(ctx context.Context, sess *api.Session) ([]map[string]any, int, string, int) {
 			roots, count, activePath, omitted, err := m.Workspace.PromptRootRows(ctx, sess)
 			if err != nil {
+				slog.WarnContext(ctx, "project folders unread", "session_id", sess.ID, "error", err)
 				return nil, -1, "", 0
 			}
 			return roots, count, activePath, omitted

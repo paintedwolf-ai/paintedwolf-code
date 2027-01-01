@@ -18,7 +18,7 @@ fix: '{{ paintedwolf.reason_fix }}'
 instead: Do not wait on {{ paintedwolf.handle }} again
 x-paintedwolf-reasons:
   fact: paintedwolf.watch_end
-  values: [completed, expired, canceled, authority_lost, definition_changed, relation_removed, budget, sql_error, session_stopped, stored_state_unreadable] # codegen:WatchQueryEnd
+  values: [completed, expired, canceled, authority_lost, definition_changed, relation_removed, budget, sql_error, source_ended, session_stopped, stored_state_unreadable] # codegen:WatchQueryEnd
   words:
     completed:
       cause: 'It told what it was asked for.'
@@ -43,6 +43,8 @@ x-paintedwolf-reasons:
     sql_error:
       cause: 'Its query fails on the records as they are.'
       fix: 'Correct the query, and run it again.'
+    source_ended:
+      cause: 'The command that its query reads had ended, so the query could answer nothing else.'
     session_stopped:
       cause: 'A person stopped this session.'
       fix: 'If it is still needed, run the query again.'
@@ -96,6 +98,12 @@ x-paintedwolf-scenarios:
     vars:
       handle: w_0b6c1f
       watch_end: sql_error
+      profile: coordinator
+      tool: command
+  - id: source_ended
+    vars:
+      handle: w_0b6c1f
+      watch_end: source_ended
       profile: coordinator
       tool: command
   - id: session_stopped

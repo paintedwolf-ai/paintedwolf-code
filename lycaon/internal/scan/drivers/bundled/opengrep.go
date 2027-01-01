@@ -32,6 +32,13 @@ type OpenGrepScanner struct {
 	runtimePolicy   scancatalog.RuntimePolicy
 }
 
+// opengrepPolicy is what every engine invocation of one scan shares.
+type opengrepPolicy struct {
+	analysis    opengrep.Analysis
+	excludes    []string
+	fileTimeout time.Duration
+}
+
 type OpenGrepOptions struct {
 	ID      string
 	HomeDir string
@@ -100,7 +107,7 @@ func (o *OpenGrepScanner) Run(ctx context.Context, req scan.ScanRequest) (*scano
 		return nil, fmt.Errorf("opengrep path excludes: %w", err)
 	}
 
-	return o.runWithPolicy(ctx, projectDir, bin, targets, excludes.Patterns(), gates.Analysis, func(runCtx context.Context) (opengrepRunFiles, func(), []string, error) {
+	return o.runWithPolicy(ctx, projectDir, bin, targets, opengrepPolicy{analysis: gates.Analysis, excludes: excludes.Patterns(), fileTimeout: req.FileTimeout}, func(runCtx context.Context) (opengrepRunFiles, func(), []string, error) {
 		runFiles, cleanup, err := newOpengrepRunFiles()
 		if err != nil {
 			return opengrepRunFiles{}, nil, nil, err
@@ -163,8 +170,8 @@ func classifyRunError(ctx context.Context, started time.Time, err error) error {
 func (o *OpenGrepScanner) runWithPolicy(
 	ctx context.Context,
 	projectDir, bin string,
-	targets, excludes []string,
-	analysis opengrep.Analysis,
+	targets []string,
+	policy opengrepPolicy,
 	prepare func(context.Context) (opengrepRunFiles, func(), []string, error),
 ) (result *scanoutput.Result, err error) {
 	started := time.Now()
@@ -183,7 +190,7 @@ func (o *OpenGrepScanner) runWithPolicy(
 		return nil, err
 	}
 	defer cleanup()
-	parsed, err := o.scanTargets(ctx, projectDir, bin, rulePaths, targets, excludes, analysis, runFiles)
+	parsed, err := o.scanTargets(ctx, projectDir, bin, rulePaths, targets, policy, runFiles)
 	if err != nil {
 		return nil, err
 	}
@@ -198,7 +205,9 @@ func (o *OpenGrepScanner) runWithPolicy(
 	if len(origins) > 0 {
 		embeddedFiles := runFiles
 		embeddedFiles.jsonPath = filepath.Join(runFiles.dir(), "embedded.json")
-		extra, err := o.scanTargets(ctx, projectDir, bin, rulePaths, []string{projectionDir}, nil, analysis, embeddedFiles)
+		embeddedPolicy := policy
+		embeddedPolicy.excludes = nil
+		extra, err := o.scanTargets(ctx, projectDir, bin, rulePaths, []string{projectionDir}, embeddedPolicy, embeddedFiles)
 		if err != nil {
 			return nil, err
 		}
@@ -222,18 +231,18 @@ func (o *OpenGrepScanner) runWithPolicy(
 	return parsed, nil
 }
 
-func (o *OpenGrepScanner) scanTargets(ctx context.Context, projectDir, bin string, rulePaths, targets, excludes []string, analysis opengrep.Analysis, runFiles opengrepRunFiles) (*scanoutput.Result, error) {
+func (o *OpenGrepScanner) scanTargets(ctx context.Context, projectDir, bin string, rulePaths, targets []string, policy opengrepPolicy, runFiles opengrepRunFiles) (*scanoutput.Result, error) {
 	return scanOpengrepTargetBatches(ctx, targets, func(batch []string) (*scanoutput.Result, error) {
-		return o.scanTargetBatch(ctx, projectDir, bin, rulePaths, batch, excludes, analysis, runFiles)
+		return o.scanTargetBatch(ctx, projectDir, bin, rulePaths, batch, policy, runFiles)
 	})
 }
 
-func (o *OpenGrepScanner) scanTargetBatch(ctx context.Context, projectDir, bin string, rulePaths, targets, excludes []string, analysis opengrep.Analysis, runFiles opengrepRunFiles) (*scanoutput.Result, error) {
+func (o *OpenGrepScanner) scanTargetBatch(ctx context.Context, projectDir, bin string, rulePaths, targets []string, policy opengrepPolicy, runFiles opengrepRunFiles) (*scanoutput.Result, error) {
 	targets, err := opengrepRelativeTargets(projectDir, targets)
 	if err != nil {
 		return nil, err
 	}
-	args, err := (opengrep.Invocation{Analysis: analysis, Output: runFiles.jsonPath, Rules: rulePaths, Targets: targets, Jobs: o.jobs, Excludes: excludes}).Args()
+	args, err := (opengrep.Invocation{Analysis: policy.analysis, Output: runFiles.jsonPath, Rules: rulePaths, Targets: targets, Jobs: o.jobs, Excludes: policy.excludes, FileTimeout: policy.fileTimeout}).Args()
 	if err != nil {
 		return nil, err
 	}

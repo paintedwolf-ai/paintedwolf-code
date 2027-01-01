@@ -163,7 +163,7 @@ func TestSessionToolListProfileSnapshot(t *testing.T) {
 
 func (f *listingFixture) compareProjectRules(t *testing.T, sess *api.Session, dir string) {
 	t.Helper()
-	const tool = "answer_decision"
+	const tool = "skills_read"
 	meta, ok := f.host.h.ToolRegistry.Meta(tool)
 	if !ok {
 		t.Fatalf("missing registered tool %s", tool)

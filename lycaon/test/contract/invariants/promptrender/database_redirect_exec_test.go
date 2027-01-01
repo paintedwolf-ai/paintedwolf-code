@@ -243,7 +243,7 @@ func (h *redirectExecHarness) invokeWithOfferCheck(t *testing.T, exec DatabaseRe
 	if exec.Role == "worker" {
 		tc.Identity.ParentSessionID = "coord-parent-" + h.fixture.Session
 	}
-	tc.Invocation.ID = parent.ID
+	tc.Invocation = tools.RecordedInvocation(parent, h.fixture.Recorder, testdbseed.DefaultProjectID, h.fixture.Session, "", callID, exec.Tool, parent.ArgsDigest, contract)
 	tc.Host.SessionScratchDir, tc.Host.SessionOutputDir = h.fixture.ScratchDir, h.fixture.OutputDir
 	tc.Host.Databases = frame
 	tc.Turn.TurnSurfaceID = exec.SurfaceID
@@ -486,7 +486,7 @@ func TestDatabaseRedirectAuthorityEscalationFailsExecution(t *testing.T) {
 		if e.Tool != toolreach.LoaderTool {
 			continue
 		}
-		for _, cand := range []string{"web_search", "fetch_url", "python", "task", "write"} {
+		for _, cand := range []string{"web_search", "fetch_url", "python", "write"} {
 			if !s.Auth.Plan.Deferred(cand) && !slices.Contains(s.Auth.Offered, cand) {
 				loaderCell, loaderSpec, missingNeed = e, s, cand
 				break

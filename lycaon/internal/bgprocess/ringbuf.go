@@ -43,6 +43,9 @@ type RingBuffer struct {
 	// screened is the end of the last window screening saw. The buffer keeps
 	// everything until screening has seen it.
 	screened int64
+	// settled is where the chunks that may be dropped end. By the last screening,
+	// no value that starts before it reaches past what screening saw.
+	settled  int64
 	sequence *outputSequence
 	mono     func() time.Duration
 	// lastWrite is when the program last wrote, and nil before it has. Text the
@@ -204,15 +207,21 @@ func (b *RingBuffer) Overflowing() bool {
 	return b.totalBytes > b.maxBytes
 }
 
-func (b *RingBuffer) markScreened(through int64) {
+// markScreened records that screening saw everything before through, and that one
+// value can cover longest bytes. Up to its own size the buffer keeps that much.
+func (b *RingBuffer) markScreened(through, longest int64) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.screened = max(b.screened, through)
+	b.settled = through - min(longest, int64(b.maxBytes))
 }
 
 func (b *RingBuffer) evictLocked() {
 	for b.totalBytes > b.maxBytes && len(b.chunks) > 0 {
 		drop := b.chunks[0]
+		if drop.Cursor+int64(len(drop.Text)) > b.settled {
+			return
+		}
 		b.chunks = b.chunks[1:]
 		b.totalBytes -= len(drop.Text)
 		b.truncated, b.evicted = true, drop.Seq

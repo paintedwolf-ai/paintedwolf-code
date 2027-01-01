@@ -19,8 +19,10 @@ type ModeCondition struct {
 	MaxOperands          *int     `json:"max_operands,omitempty"`
 	FirstOperand         []string `json:"first_operand,omitempty"`
 	NonAssignmentOperand bool     `json:"non_assignment_operand,omitempty"`
-	Pathspec             bool     `json:"pathspec,omitempty"`
-	ReadOnlyAuthority    bool     `json:"read_only_authority,omitempty"`
+	// NoOperandWith holds when no operand contains the text.
+	NoOperandWith     string `json:"no_operand_with,omitempty"`
+	Pathspec          bool   `json:"pathspec,omitempty"`
+	ReadOnlyAuthority bool   `json:"read_only_authority,omitempty"`
 }
 
 // ModeFacts are the facts a bound invocation offers mode conditions.
@@ -50,6 +52,9 @@ func (c ModeCondition) Holds(f ModeFacts) bool {
 	if c.NonAssignmentOperand && !slices.ContainsFunc(f.Operands, func(op string) bool { return strings.IndexByte(op, '=') <= 0 }) {
 		return false
 	}
+	if c.NoOperandWith != "" && slices.ContainsFunc(f.Operands, func(op string) bool { return strings.Contains(op, c.NoOperandWith) }) {
+		return false
+	}
 	if c.Pathspec && !f.Pathspec {
 		return false
 	}
@@ -66,6 +71,7 @@ const (
 	ModeSelectorSedScript     = "sed-script"
 	ModeSelectorCurlTransfer  = "curl-transfer"
 	ModeSelectorFzfInvocation = "fzf-invocation"
+	ModeSelectorWait          = "wait-condition"
 )
 
 // EffectAlternative declares the read-only form offered when a mutating mode
@@ -315,7 +321,7 @@ func (c CommandSpecification) validateDeclarations() error {
 			if defaults != 1 {
 				return fmt.Errorf("command %q declares %d unconditional modes among %d; want exactly one", c.Name, defaults, len(c.Effects))
 			}
-		case ModeSelectorSedScript, ModeSelectorCurlTransfer, ModeSelectorFzfInvocation:
+		case ModeSelectorSedScript, ModeSelectorCurlTransfer, ModeSelectorFzfInvocation, ModeSelectorWait:
 		default:
 			return fmt.Errorf("command %q declares unknown mode selector %q", c.Name, c.ModeSelector)
 		}
@@ -511,6 +517,23 @@ func ExternalLaunchForm() string {
 		return ""
 	}
 	return lang.ProgramSelector()
+}
+
+// ExternalLaunchEffects are the effects of starting an installed program, as
+// the catalog declares them for the external launch form.
+func ExternalLaunchEffects() (CommandEffects, error) {
+	catalog, err := ReadOnlyLanguageV1()
+	if err != nil {
+		return 0, err
+	}
+	spec, found, err := catalog.ProgramSelector()
+	if err != nil {
+		return 0, err
+	}
+	if !found || len(spec.Effects) == 0 {
+		return 0, fmt.Errorf("the command catalog declares no form that starts installed programs")
+	}
+	return spec.Effects[0].CommandEffects(nil)
 }
 
 // IsExternalLaunchForm reports whether name is the external launch form.

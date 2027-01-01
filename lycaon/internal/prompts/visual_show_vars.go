@@ -68,3 +68,12 @@ func toolNameSet(names []string) map[string]bool {
 	}
 	return out
 }
+
+func anyPresent(names []string, set map[string]bool) bool {
+	for _, name := range names {
+		if set[name] {
+			return true
+		}
+	}
+	return false
+}

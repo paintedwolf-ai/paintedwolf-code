@@ -3,14 +3,12 @@ package repochange
 import (
 	"cmp"
 	"context"
-	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/descriptors"
@@ -34,7 +32,10 @@ type watcherRegistry struct {
 	// closed paths never accumulate in memory.
 	fences      map[string]map[*watchFence]struct{}
 	attachments *attachmentRegistry
-	maxDirs     int
+	// openings holds the watch each root is opening now. The platform opens it
+	// without mu held, and callers of that root wait for it or leave.
+	openings map[string]*openingWatch
+	maxDirs  int
 	// budget is process-wide: one descriptor pool for every worktree watcher.
 	budget         *descriptors.WatchRegistrations
 	repositories   *repositoryWatches
@@ -53,6 +54,7 @@ func newWatcherRegistryWithAttachments(attachments *attachmentRegistry) *watcher
 	return &watcherRegistry{
 		byDir:       map[string]*worktreeWatcher{},
 		fences:      map[string]map[*watchFence]struct{}{},
+		openings:    map[string]*openingWatch{},
 		attachments: attachments,
 		maxDirs:     descriptors.MaxWatchDirectories,
 		budget:      descriptors.NewWatchRegistrations(descriptors.MaxWatchDirectories),
@@ -90,6 +92,7 @@ func (r *watcherRegistry) retireFencesLocked(key string) {
 		fence.retired = true
 	}
 	delete(r.fences, key)
+	delete(r.openings, key)
 }
 
 // WatchDirectory is a catalog-discovered directory and its immediate width.
@@ -278,10 +281,16 @@ func (r *watcherRegistry) Ensure(ctx context.Context, projectDir string) {
 	}
 }
 
-// ensure fails only when it could not tell whether the root is attached.
+// ensure fails when it could not tell whether the root is attached, and when
+// ctx ends first. A watch that is opening by then opens for the next caller.
+// A root that the platform cannot watch is no failure, for the caller that opened
+// it or for one that joined: its coverage says so, and readers walk it instead.
 func (r *watcherRegistry) ensure(ctx context.Context, projectDir string, requireAttached bool) error {
 	if r == nil {
 		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	key, ok := watchableRoot(projectDir)
 	if !ok {
@@ -292,46 +301,43 @@ func (r *watcherRegistry) ensure(ctx context.Context, projectDir string, require
 		r.mu.Unlock()
 		return nil
 	}
-	if existing, ok := r.byDir[key]; ok {
-		r.mu.Unlock()
-		existing.waitOpeningReservation(ctx)
-		if !existing.needsRebind() {
-			return nil
+	existing := r.byDir[key]
+	if existing != nil || r.openings[key] != nil {
+		if err := r.joinWatchLocked(ctx, key); err != nil || !existing.needsRebind() {
+			return err
 		}
 		r.mu.Lock()
-		if r.closed || r.byDir[key] != existing {
-			r.mu.Unlock()
-			return nil
-		}
-		delete(r.byDir, key)
-		fence := r.addFenceLocked(key)
-		r.mu.Unlock()
-		existing.close()
-		r.mu.Lock()
-		r.removeFenceLocked(key, fence)
-		// A concurrent CloseRoot retires fence, invalidating this replacement.
-		if r.closed || fence.retired || r.byDir[key] != nil {
-			r.yieldToConcurrentWatchLocked(ctx, key)
-			return nil
-		}
 	}
+	var attached error
+	allowed, retired := true, false
 	if requireAttached || r.attachments.isReleased(key) {
 		fence := r.addFenceLocked(key)
 		r.mu.Unlock()
-		allowed, err := attachedByAny(ctx, r.attachments.snapshot(), key)
+		allowed, attached = attachedByAny(ctx, r.attachments.snapshot(), key)
 		r.mu.Lock()
 		r.removeFenceLocked(key, fence)
-		if !allowed || r.closed || fence.retired || r.byDir[key] != nil {
-			if r.closed || r.byDir[key] != nil {
-				err = nil
-			}
-			r.yieldToConcurrentWatchLocked(ctx, key)
-			return err
-		}
-		r.attachments.clearReleased(key)
+		retired = fence.retired
 	}
-	r.openWatchLocked(ctx, key)
-	return nil
+	if r.closed || r.byDir[key] != existing || r.openings[key] != nil {
+		// Another caller replaced, opened or closed the watch meanwhile.
+		return r.joinWatchLocked(ctx, key)
+	}
+	if !allowed {
+		delete(r.byDir, key)
+		r.mu.Unlock()
+		if existing != nil {
+			existing.close()
+		}
+		return attached
+	}
+	if retired {
+		r.mu.Unlock()
+		return nil
+	}
+	r.attachments.clearReleased(key)
+	opening := r.openLocked(ctx, key, existing)
+	r.mu.Unlock()
+	return opening.wait(ctx)
 }
 
 // watchableRoot resolves projectDir to the folder a watch would observe.
@@ -345,82 +351,6 @@ func watchableRoot(projectDir string) (string, bool) {
 		return "", false
 	}
 	return key, true
-}
-
-// openWatchLocked starts the watch of key and releases r.mu. When
-// it cannot start, the next caller tries again.
-func (r *watcherRegistry) openWatchLocked(ctx context.Context, key string) {
-	if r.repositories == nil {
-		r.repositories = newRepositoryWatches(r.maxDirs, r.budget, &r.work)
-	}
-	w, err := newWorktreeWatcher(key, r.maxDirs, r.budget, r.repositories)
-	if err != nil {
-		r.mu.Unlock()
-		if !errors.Is(err, descriptors.ErrCapacity) && !errors.Is(err, syscall.ENOSPC) {
-			slog.WarnContext(ctx, "worktree watch could not start", "root_hash", observability.OpaqueRootHash(key), "error_class", watchErrorClass(err))
-		}
-		return
-	}
-	w.startup.begin()
-	r.incarnationSeq++
-	w.incarnation = r.incarnationSeq
-	if r.debounce == nil {
-		r.debounce = newDebouncer(DefaultDebounce)
-	}
-	w.debounce = r.debounce
-	loopCtx, finish, err := r.work.Begin(context.WithoutCancel(ctx))
-	if err != nil {
-		w.close()
-		r.mu.Unlock()
-		return
-	}
-	w.loopContext = loopCtx
-	r.byDir[key] = w
-	r.mu.Unlock()
-	// Observers ask the registry about the watch, and callers may hold locks that
-	// observers take, so the root's loop delivers what joining found.
-	changes := w.refs.follow(loopCtx)
-	// Reserve the exact opening epoch before returning so concurrent callers
-	// never sample a later CurrentEpoch or take a cut before the opening cut.
-	initial, reserved := w.debounce.NotifyOpeningResync(loopCtx, key, w.incarnation)
-	w.mu.Lock()
-	if !w.closed && reserved.Value != 0 {
-		w.opened = reserved
-	} else if !w.closed {
-		w.faulted = true
-	}
-	openingReady := w.startup.finishOpening()
-	var earlyReady chan struct{}
-	if initial == nil {
-		earlyReady = w.startup.finish()
-	}
-	w.mu.Unlock()
-	if openingReady != nil {
-		close(openingReady)
-	}
-	if earlyReady != nil {
-		close(earlyReady)
-	}
-	coverage := w.coverage()
-	slog.InfoContext(ctx, "worktree watch bound",
-		"root_hash", observability.OpaqueRootHash(key), "recursive", coverage.Recursive, "complete", coverage.Complete)
-	go func() {
-		defer finish()
-		deliver(loopCtx, changes)
-		if initial != nil {
-			w.loop(loopCtx, initial)
-		}
-	}()
-}
-
-// yieldToConcurrentWatchLocked releases r.mu and, when another caller opened
-// key meanwhile, waits for that watch's opening like any later caller.
-func (r *watcherRegistry) yieldToConcurrentWatchLocked(ctx context.Context, key string) {
-	opened := r.byDir[key]
-	r.mu.Unlock()
-	if opened != nil {
-		opened.waitOpeningReservation(ctx)
-	}
 }
 
 // SeedExisting extends an already-active root watcher without creating one if
@@ -540,11 +470,22 @@ func pathDepth(relSlash string) int {
 
 // CloseAll releases every watcher.
 func (r *watcherRegistry) CloseAll() {
-	if r == nil {
-		return
+	if r != nil {
+		<-r.retire()
 	}
+}
+
+// retire admits no further watch and closes the open ones as registry work, so
+// that the caller can stop waiting for the platform. The result closes with the
+// last of them.
+func (r *watcherRegistry) retire() <-chan struct{} {
+	closed := make(chan struct{})
 	r.mu.Lock()
 	r.closed = true
+	_, finish, err := r.work.Begin(context.Background())
+	if err != nil {
+		finish = func() {}
+	}
 	r.work.Seal()
 	for k := range r.fences {
 		r.retireFencesLocked(k)
@@ -552,9 +493,14 @@ func (r *watcherRegistry) CloseAll() {
 	open := r.byDir
 	r.byDir = map[string]*worktreeWatcher{}
 	r.mu.Unlock()
-	for _, w := range open {
-		w.close()
-	}
+	go func() {
+		defer close(closed)
+		defer finish()
+		for _, w := range open {
+			w.close()
+		}
+	}()
+	return closed
 }
 
 // CloseRoot releases one root's watcher and descriptor budget.

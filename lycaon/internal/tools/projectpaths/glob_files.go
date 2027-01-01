@@ -21,7 +21,8 @@ import (
 // Directories list through the held-root confined walk, and a candidate is a
 // match only when an ordinary read operand of it would be admitted. Symbolic
 // links are entries, never directories, so a walk never traverses one, except
-// along an attached root's own parent chain.
+// along an attached root's own parent chain and, where the pattern writes the
+// link, into a place outside that a person opened.
 type GlobFiles struct {
 	Paths     *ProgramPaths
 	CheckRead func(context.Context, string) error
@@ -133,7 +134,11 @@ func (g GlobFiles) Entry(ctx context.Context, path string) (commandsurface.GlobE
 		return commandsurface.GlobEntry{}, false, globRefusal(path, err)
 	}
 	link := stat.Mode&os.ModeSymlink != 0
-	return commandsurface.GlobEntry{Dir: stat.Mode.IsDir() && !link, Link: link}, true, nil
+	found := commandsurface.GlobEntry{Dir: stat.Mode.IsDir() && !link, Link: link}
+	if place := g.Paths.Place(path, false); link && g.Review != nil && filepath.IsAbs(place) && place != g.Paths.Absolute(path) {
+		found.Refused = globRefusal(path, surveyPathEscapeReject(g.Paths.context, path))
+	}
+	return found, true, nil
 }
 
 // Admit applies the invocation's read authority, with its boundary, to the

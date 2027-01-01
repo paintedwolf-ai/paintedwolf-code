@@ -66,6 +66,7 @@ func TestFolderVariablesPartialsRenderMatrix(t *testing.T) {
 				"has_workspace_roots":           len(tc.roots) > 0,
 				"session_scratch_dir":           tc.scratchDir,
 				"profile_has_command":           true,
+				"command_runs_programs":         true,
 				"profile_command_mutation":      true,
 				"profile_command_external_exec": true,
 				"reviews_confined_writes":       true,

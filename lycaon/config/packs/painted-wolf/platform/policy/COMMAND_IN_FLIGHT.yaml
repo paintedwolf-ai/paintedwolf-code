@@ -22,4 +22,3 @@ x-paintedwolf-scenarios:
       live_command_handles:
         - command-1
       handles_text: command-1
-      can_command_output: true

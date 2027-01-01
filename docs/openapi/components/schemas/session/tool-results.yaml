@@ -145,7 +145,7 @@ components:
         instruction:
           x-go-pointer: true
           $ref: "#/components/schemas/WorkerInstructReceipt"
-          description: What an instruct_worker call did.
+          description: What an instruction to a worker did.
         completion:
           x-go-pointer: true
           $ref: "#/components/schemas/ToolCompletion"
@@ -154,6 +154,10 @@ components:
           x-go-pointer: true
           $ref: worker-report-acceptance.yaml#/components/schemas/WorkerReportAcceptance
           description: Report accepted against this worker job's observations and policy.
+        turn_effect:
+          x-go-pointer: true
+          $ref: turn-effect.yaml#/components/schemas/TurnEffect
+          description: The applied record row that ended or parked the turn of this call. Absent when the turn goes on.
         file_edit_previews:
           type: array
           description: Transcript reads carry one summary and reference per recorded file edit, in order, in place of the edits' text.
@@ -164,7 +168,14 @@ components:
         files_changed:
           x-go-pointer: true
           type: boolean
-          description: True when the call created, changed, moved or removed a file or folder, also when file_edits has no text change to show for it. Absent on a result stored before the host recorded it; file_edits and file_edits_omitted are then the only sign.
+          description: True when the call created, changed, moved or removed a file or folder, also when file_edits has no text change to show for it. Changes in the chat's scratch folder do not count, so file_edits can list one while this is false. Absent when the host did not record it; file_edits and file_edits_omitted are then the only sign, unless files_changed_unknown is set.
+        files_changed_unknown:
+          type: boolean
+          description: True when the call may have changed files and its own record of that is lost, such as after a stop of the host. Absent otherwise.
+        records_changed:
+          type: array
+          items: {type: string}
+          description: Relations of the records database in which the call changed a record, such as plan. Absent when it changed none, and for a result stored before the host recorded it.
         file_edits:
           type: array
           maxItems: 64
@@ -304,7 +315,10 @@ components:
         status:
           $ref: "#/components/schemas/InvocationStatus"
         invoked:
-          type: boolean
+          type: [boolean, "null"]
+          description: >-
+            Whether the tool ran. Null means the host does not know, because the
+            call was interrupted after it was given to the tool.
         evidence:
           $ref: "#/components/schemas/InvocationEvidence"
         failure:

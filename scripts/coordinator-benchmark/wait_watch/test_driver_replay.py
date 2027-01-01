@@ -177,17 +177,14 @@ class _FakeApp:
             call = calls[0]
             cid, name, args = call["id"], call["name"], call.get("args") or {}
             if name == "command":
-                if "progress_update" in args:
-                    patch = args["progress_update"]
-                    if set(patch) != {"replace"} or len(patch["replace"]) != 1 or not patch["replace"][0].get("label"):
-                        raise AssertionError("expected a native command progress replacement with one open step")
+                program = args["command"].rpartition("\nSQL\n")[2]
                 with sqlite3.connect(self._db_path) as db:
                     db.execute(
                         "INSERT INTO invocation_receipts(id, session_id, tool_call_id, tool_name, status) VALUES (?, 'sess-fake', ?, 'command', 'running')",
                         ("rcpt-1", cid),
                     )
                 self._child_thread = threading.Thread(
-                    target=self._run_child, args=(args["command"], "rcpt-1"), daemon=True
+                    target=self._run_child, args=(program, "rcpt-1"), daemon=True
                 )
                 self._child_thread.start()
                 self._record_tool_result(

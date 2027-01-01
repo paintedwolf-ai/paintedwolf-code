@@ -54,7 +54,7 @@ func (o *evaluatorOperation) invokeHost(ctx context.Context) (signal, error) {
 	if f.start != nil || f.io.scope != nil {
 		prep = f.streamsFor(s)
 	}
-	request := OperationRequest{Invocation: child.inv, Statement: s, OperationID: name, Argv: fields, StreamPreparation: prep, Check: f.judged}
+	request := OperationRequest{Invocation: child.inv, Statement: s, OperationID: name, Argv: fields, StreamPreparation: prep, Pipeline: f.pipelinePosition, Check: f.judged, Marks: f.e.ports.SecretMarks}
 	var sig signal
 	result, err := f.state.dispatch.InvokeEvaluator(ctx, request, f.io.streams, func(ctx context.Context, streams Streams) (toolcontract.ProducerResult, error) {
 		savedStreams, savedActiveHost := f.io.streams, f.activeHost

@@ -207,7 +207,7 @@ func watchTimerAnchor(reg Registration, fallback time.Time) time.Time {
 }
 
 func scheduleWatchTimer(s *Store, reg Registration) {
-	if s == nil || reg.Lifecycle.State != StateLive {
+	if s == nil || reg.Lifecycle.State != StateLive || reg.isProposal() {
 		return
 	}
 	_, earliest := earliestWatchTimer(reg, s.clock.Now())

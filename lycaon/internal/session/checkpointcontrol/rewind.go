@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	sessioncheckpoint "github.com/lycaon/lycaon/internal/session/checkpoint"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/checkpointrefs"
@@ -254,12 +255,7 @@ func (m *Rewinds) RecoverRewinds(ctx context.Context) error {
 	if m == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.rewindStore == nil) {
 		return fmt.Errorf("session manager not configured")
 	}
-	operations, err := m.rewindStore.RewindOperationsForRecovery(ctx)
-	if err != nil {
-		return err
-	}
-	recoveryErr := m.resolveRewindOperations(ctx, operations)
-	return errors.Join(recoveryErr, m.sweepCommittedRewinds(ctx))
+	return errors.Join(m.resolveRewindOperations(ctx, m.rewindStore.RewindOperationsForRecovery), m.sweepCommittedRewinds(ctx))
 }
 
 // RecoverRewindsForSession resolves one session's interrupted rewinds.
@@ -268,23 +264,20 @@ func (m *Rewinds) RecoverRewindsForSession(ctx context.Context, sessionID string
 	if m == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.rewindStore == nil) || strings.TrimSpace(sessionID) == "" {
 		return nil
 	}
-	operations, err := m.rewindStore.RewindOperationsForRecoverySession(ctx, sessionID)
-	if err != nil {
-		return err
-	}
-	return m.resolveRewindOperations(ctx, operations)
+	return m.resolveRewindOperations(ctx, func(ctx context.Context) ([]store.RewindOperation, error) {
+		return m.rewindStore.RewindOperationsForRecoverySession(ctx, sessionID)
+	})
 }
 
-func (m *Rewinds) resolveRewindOperations(ctx context.Context, operations []store.RewindOperation) error {
-	// Missing recovery storage leaves operation receipts unchanged.
-	if len(operations) > 0 && strings.TrimSpace(m.captures.dataDir) == "" {
-		return fmt.Errorf("recover rewinds: %w", ErrCheckpointRootUnset)
-	}
-	var recoveryErr error
-	for _, op := range operations {
-		recoveryErr = errors.Join(recoveryErr, m.resolveOneRewindOperation(ctx, op))
-	}
-	return recoveryErr
+func (m *Rewinds) resolveRewindOperations(ctx context.Context, list func(context.Context) ([]store.RewindOperation, error)) error {
+	return bootrecovery.EachListed(ctx, "rewind", func(ctx context.Context) ([]store.RewindOperation, error) {
+		operations, err := list(ctx)
+		// Missing recovery storage leaves operation receipts unchanged.
+		if len(operations) > 0 && strings.TrimSpace(m.captures.dataDir) == "" {
+			return nil, errors.Join(err, fmt.Errorf("recover rewinds: %w", ErrCheckpointRootUnset))
+		}
+		return operations, err
+	}, func(op store.RewindOperation) string { return op.ID }, m.resolveOneRewindOperation)
 }
 
 // Applied files recover forward; earlier phases roll back.
@@ -356,35 +349,32 @@ func (m *Rewinds) sweepCommittedRewinds(ctx context.Context) error {
 	if m == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.rewindStore == nil) {
 		return nil
 	}
-	rows, err := m.rewindStore.CommittedRewindOperationsForSweep(ctx)
-	if err != nil {
-		return err
-	}
 	cutoff := time.Now().UTC().Add(-rewindCommittedRetention)
+	return bootrecovery.EachListed(ctx, "rewind", m.rewindStore.CommittedRewindOperationsForSweep,
+		func(row store.RewindOperationSweepItem) string { return row.ID }, func(ctx context.Context, row store.RewindOperationSweepItem) error {
+			return m.sweepCommittedRewind(ctx, row, cutoff)
+		})
+}
+
+func (m *Rewinds) sweepCommittedRewind(ctx context.Context, row store.RewindOperationSweepItem, cutoff time.Time) error {
 	var sweepErr error
-	for _, row := range rows {
-		checkpoint := sessioncheckpoint.New(m.captures.dataDir, row.ProjectDir, m.captures.references)
-		if checkpoint != nil {
-			if journal, loadErr := sessioncheckpoint.LoadOperationJournal(m.captures.dataDir, store.RewindOperation{ID: row.ID, SessionID: row.SessionID, AnchorMessageID: row.AnchorMessageID, ProjectDir: row.ProjectDir}); loadErr == nil {
-				sweepErr = errors.Join(sweepErr, journal.Cleanup(checkpoint))
-			} else if !errors.Is(loadErr, os.ErrNotExist) {
-				sweepErr = errors.Join(sweepErr, fmt.Errorf("sweep rewind %s journal: %w", row.ID, loadErr))
-			}
-			rootID, readErr := sessiontree.RootOf(ctx, m.sessionStore, row.SessionID)
-			if readErr != nil {
-				sweepErr = errors.Join(sweepErr, readErr)
-				continue
-			}
-			m.captures.Capture.DropAnchors(ctx, checkpoint, rootID, row.CheckpointAnchorIDs)
+	checkpoint := sessioncheckpoint.New(m.captures.dataDir, row.ProjectDir, m.captures.references)
+	if checkpoint != nil {
+		if journal, loadErr := sessioncheckpoint.LoadOperationJournal(m.captures.dataDir, store.RewindOperation{ID: row.ID, SessionID: row.SessionID, AnchorMessageID: row.AnchorMessageID, ProjectDir: row.ProjectDir}); loadErr == nil {
+			sweepErr = journal.Cleanup(checkpoint)
+		} else if !errors.Is(loadErr, os.ErrNotExist) {
+			sweepErr = fmt.Errorf("read its journal: %w", loadErr)
 		}
-		if row.CreatedAt.After(cutoff) {
-			continue
+		rootID, err := sessiontree.RootOf(ctx, m.sessionStore, row.SessionID)
+		if err != nil {
+			return errors.Join(sweepErr, err)
 		}
-		if err := m.rewindStore.DeleteRewindOperation(ctx, row.ID, cutoff); err != nil {
-			sweepErr = errors.Join(sweepErr, fmt.Errorf("delete swept rewind %s: %w", row.ID, err))
-		}
+		m.captures.Capture.DropAnchors(ctx, checkpoint, rootID, row.CheckpointAnchorIDs)
 	}
-	return sweepErr
+	if row.CreatedAt.After(cutoff) {
+		return sweepErr
+	}
+	return errors.Join(sweepErr, m.rewindStore.DeleteRewindOperation(ctx, row.ID, cutoff))
 }
 
 func (m *Rewinds) rewindRecoveryResponse(ctx context.Context, op store.RewindOperation, journal *sessioncheckpoint.Journal) (api.RewindSessionResponse, error) {

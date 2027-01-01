@@ -1,13 +1,11 @@
 package workers
 
 import (
-	"encoding/json"
 	"testing"
 
 	"github.com/lycaon/lycaon/test/wiring"
 
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -22,7 +20,7 @@ func TestFlowFailedRoundKeepsItsWorkAndHistoryReadsQuietly(t *testing.T) {
 	const kept = "package long\n\nvar Kept = true\n"
 
 	f.scripts.Push("implementer", writes("long.go", kept),
-		api.ToolCall{ID: "note", Name: "message_coordinator", Args: map[string]any{"text": "The migration is larger than the brief says."}})
+		runsOnRecords("INSERT INTO notes(text) VALUES ('The migration is larger than the brief says.')"))
 	f.start("long-runner", "implementer", "Run the long edit.", "long.go")
 	f.drain()
 	failed := f.wantState("long-runner", api.WorkerStateFailed, workerstate.ReasonNoReport)
@@ -41,19 +39,19 @@ func TestFlowFailedRoundKeepsItsWorkAndHistoryReadsQuietly(t *testing.T) {
 	if before != 1 {
 		t.Fatalf("unread messages from the worker = %d, want its one note", before)
 	}
-	f.run("worker_history", map[string]any{"worker": "long-runner"})
+	_, err := f.h.ToolRegistry.Run(f.ctx, "command", wiring.RowsCommand("SELECT * FROM worker_rounds WHERE worker = 'long-runner'"), f.newCall())
+	testutil.FailErr(t, "read the worker's rounds", err)
 	if after := unread(); after != before {
 		t.Fatalf("reading history left %d unread messages, want %d", after, before)
 	}
 
-	var preview tooloutput.OverlayToolResult
-	testutil.FailErr(t, "decode preview", json.Unmarshal([]byte(f.run("preview_overlay", map[string]any{"overlay_id": round.ResultID})), &preview))
+	preview := f.changes(round.ResultID)
 	if preview.StatusCounts[api.WorkerPromotePathOutcomeConflict] != 0 || len(preview.NotClean) != 0 {
 		t.Fatalf("kept work previews as not clean %+v (counts %v)", preview.NotClean, preview.StatusCounts)
 	}
-	f.run("shelve_overlay", map[string]any{"overlay_id": round.ResultID, "reason": "Hold what the failed round kept."})
+	f.shelve(round.ResultID, "Hold what the failed round kept.")
 	f.wantChange("long-runner", round.ResultID, workerrecords.ChangeShelved)
-	f.run("promote_overlay", map[string]any{"overlay_id": round.ResultID})
+	f.land(round.ResultID, nil)
 	f.wantPrimary("long.go", kept)
 }
 
@@ -74,7 +72,7 @@ func TestFlowShelvedChangesWaitForALaterLanding(t *testing.T) {
 	if pending := closure.Reconciliation(f.sess.ID); pending == nil || len(pending.Jobs) != 1 || pending.Jobs[0] != r1.JobID {
 		t.Fatalf("expected pending result before shelving, got %+v", pending)
 	}
-	f.run("shelve_overlay", map[string]any{"overlay_id": r1.ResultID, "reason": reason})
+	f.shelve(r1.ResultID, reason)
 	if pending := closure.Reconciliation(f.sess.ID); pending != nil {
 		t.Fatalf("shelved result still pending on its parent: %+v", pending)
 	}
@@ -86,13 +84,13 @@ func TestFlowShelvedChangesWaitForALaterLanding(t *testing.T) {
 	f.wantState("parser-fix", api.WorkerStateIdle, workerstate.ReasonNone)
 	f.wantPrimary("fix.go", "package fix\n")
 
-	var board api.BoardView
-	testutil.FailErr(t, "decode board", json.Unmarshal([]byte(f.run("pack_board", map[string]any{"detail_level": "compact"})), &board))
+	board, err := f.h.Boards.Snapshot.BuildView(f.ctx, f.sess.ProjectID, f.sess.WorkspacePath, f.sess.ID, api.BoardDetailLevelCompact)
+	testutil.FailErr(t, "build board", err)
 	if len(board.Workers) != 1 || board.Workers[0].Name != "parser-fix" || board.Workers[0].ShelveReason != reason {
 		t.Fatalf("roster = %+v, want the shelved worker with its reason", board.Workers)
 	}
 
-	f.run("promote_overlay", map[string]any{"overlay_id": r1.ResultID})
+	f.land(r1.ResultID, nil)
 	f.wantPrimary("fix.go", ready)
 	f.wantChange("parser-fix", r1.ResultID, workerrecords.ChangeLanded)
 	if rounds := f.worker("parser-fix").Rounds; len(rounds) != 1 {
@@ -130,7 +128,7 @@ func TestFlowReviewerReadsTheSealedResult(t *testing.T) {
 	readV1 := reads("handler.go")
 	tamper := writes("handler.go", "package h\n\nvar Tampered = true\n")
 	f.scripts.Push("code-reviewer", readV1, tamper, delivers("complete", "Version should be 2."))
-	f.run("task", map[string]any{
+	f.starts(map[string]any{
 		"name": "reviewer", "agent_type": "code-reviewer", "review_of": r1.ResultID,
 		"scope": map[string]any{"mode": "read"},
 		"brief": map[string]any{"goal": "Review the handler.", "done_when": []any{"The handler is inspected."}},
@@ -141,7 +139,7 @@ func TestFlowReviewerReadsTheSealedResult(t *testing.T) {
 
 	// The implementer is sent back while the review is still queued.
 	f.scripts.Push("implementer", writes("handler.go", v2), delivers("complete", "Set version 2."))
-	f.run("instruct_worker", map[string]any{"worker": "impl", "instructions": "Set Version to 2."})
+	f.instruct("impl", "Set Version to 2.")
 	f.drain()
 
 	review := f.wantState("reviewer", api.WorkerStateDelivered, workerstate.ReasonUnaccounted)
@@ -165,7 +163,7 @@ func TestFlowReviewerReadsTheSealedResult(t *testing.T) {
 	r2 := f.result("impl", 2)
 	readAfterV2 := reads("handler.go")
 	f.scripts.Push("code-reviewer", readAfterV2, delivers("complete", "Sealed result still holds version 1."))
-	f.run("task", map[string]any{
+	f.starts(map[string]any{
 		"name": "reviewer-after-v2", "agent_type": "code-reviewer", "review_of": r1.ResultID,
 		"scope": map[string]any{"mode": "read"},
 		"brief": map[string]any{"goal": "Re-read the sealed handler.", "done_when": []any{"The sealed handler is inspected."}},
@@ -181,7 +179,7 @@ func TestFlowReviewerReadsTheSealedResult(t *testing.T) {
 	}
 
 	// Both results still hold exactly what their rounds wrote.
-	f.run("promote_overlay", map[string]any{"overlay_id": r2.ResultID})
+	f.land(r2.ResultID, nil)
 	f.wantPrimary("handler.go", v2)
 	f.wantChange("impl", r1.ResultID, workerrecords.ChangeLanded)
 }
@@ -202,7 +200,7 @@ func TestFlowToolLessRoundFailsAndAnInstructionRecoversIt(t *testing.T) {
 	}
 
 	f.scripts.Push("path-explorer", reads("rec.go"), delivers("complete", "Read rec.go."))
-	f.run("instruct_worker", map[string]any{"worker": "silent", "instructions": "Deliver your report."})
+	f.instruct("silent", "Deliver your report.")
 	f.drain()
 	recovered := f.wantState("silent", api.WorkerStateDelivered, workerstate.ReasonUnaccounted)
 	if len(recovered.Rounds) != 2 || recovered.Worker.ChildSessionID != failed.Worker.ChildSessionID {
@@ -229,12 +227,11 @@ func TestFlowSurveyorIsReusedAsImplementer(t *testing.T) {
 	}
 
 	f.scripts.Push("implementer", writes("token.go", fixed), delivers("complete", "Fixed the race."))
-	f.run("instruct_worker", map[string]any{
-		"worker": "token", "agent_type": "implementer",
-		"scope":        map[string]any{"mode": "write", "paths": []any{"token.go"}},
-		"brief":        "Fix the refresh race in token.go.",
-		"instructions": "Apply the fix you identified.",
+	_, err := f.h.InstructWorker(t, f.newCall(), map[string]any{
+		"worker_id": "token", "agent_type": "implementer",
+		"goal": "Fix the refresh race in token.go.", "text": "Apply the fix you identified.",
 	})
+	testutil.FailErr(t, "reuse the surveyor", err)
 	f.drain()
 	implementer := f.wantState("token", api.WorkerStateDelivered, workerstate.ReasonUnaccounted)
 	if implementer.Worker.ID != surveyor.Worker.ID || implementer.Worker.ChildSessionID != surveyor.Worker.ChildSessionID ||
@@ -244,7 +241,7 @@ func TestFlowSurveyorIsReusedAsImplementer(t *testing.T) {
 	if f.workerCount() != 1 {
 		t.Fatalf("reuse created another worker: %d workers", f.workerCount())
 	}
-	f.run("promote_overlay", map[string]any{"overlay_id": f.result("token", 2).ResultID})
+	f.land(f.result("token", 2).ResultID, nil)
 	f.wantPrimary("token.go", fixed)
 }
 
@@ -256,7 +253,7 @@ func TestFlowSmallEditNeedsNoWorker(t *testing.T) {
 	wiring.AttachDefaultAmbient(t, f.h, f.ctx, f.sess.ID)
 	f.scripts.SetCoordinatorReply("Set Direct in direct.go. [command#1]\n[verify: inspection - edit applied]")
 	f.scripts.Push("coordinator", writes("direct.go", edited),
-		api.ToolCall{ID: "progress", Name: "update_progress", Args: f.h.ProgressUpdateArgs(t, f.ctx, f.sess.ID, "## Progress\n- [x] direct edit\n")})
+		api.ToolCall{ID: "progress", Name: "command", Args: f.h.PlanCommand(t, f.ctx, f.sess.ID, "## Progress\n- [x] direct edit\n")})
 	_, err := f.h.Sessions.Manager.Submissions.Prompt(f.ctx, f.sess.ID, "Set Direct to 1 in direct.go.")
 	testutil.FailErr(t, "coordinator turn", err)
 
@@ -266,10 +263,10 @@ func TestFlowSmallEditNeedsNoWorker(t *testing.T) {
 	}
 }
 
-// Flow 15, long wait. The worker delivers what it can; the coordinator
-// shelves it and waits on a timer. The wait starts no round, and one
-// instruction afterwards starts exactly one.
-func TestFlowWaitingOutsideTheHostStartsNothingByItself(t *testing.T) {
+// Flow 15, outside wait. The worker delivers what it can and the coordinator
+// shelves it. Nothing starts a round by itself, and one instruction afterwards
+// starts exactly one.
+func TestFlowAShelvedResultStartsNothingByItself(t *testing.T) {
 	f := newWorkerFlow(t, "flow-outside-wait")
 	f.seed("deploy.go", "package deploy\n")
 	const staged = "package deploy\n\nvar Staged = true\n"
@@ -278,20 +275,18 @@ func TestFlowWaitingOutsideTheHostStartsNothingByItself(t *testing.T) {
 	f.start("deployer", "implementer", "Stage the deploy change.", "deploy.go")
 	f.drain()
 	r1 := f.result("deployer", 1)
-	f.run("shelve_overlay", map[string]any{"overlay_id": r1.ResultID, "reason": "Waiting on the external check."})
-
-	f.run("wait", map[string]any{"timeout_ms": float64(1000), "reason": "External check."})
+	f.shelve(r1.ResultID, "Waiting on the external check.")
 	f.drain()
-	if waited := f.wantState("deployer", api.WorkerStateIdle, workerstate.ReasonNone); len(waited.Rounds) != 1 {
-		t.Fatalf("the wait started a round: %d rounds", len(waited.Rounds))
+	if shelved := f.wantState("deployer", api.WorkerStateIdle, workerstate.ReasonNone); len(shelved.Rounds) != 1 {
+		t.Fatalf("shelving started a round: %d rounds", len(shelved.Rounds))
 	}
 
 	f.scripts.Push("implementer", delivers("complete", "The external check passed."))
-	f.run("instruct_worker", map[string]any{"worker": "deployer", "instructions": "The check passed; finish."})
+	f.instruct("deployer", "The check passed; finish.")
 	f.drain()
 	if finished := f.worker("deployer"); len(finished.Rounds) != 2 {
 		t.Fatalf("one instruction started %d rounds, want 1 more", len(finished.Rounds)-1)
 	}
-	f.run("promote_overlay", map[string]any{"overlay_id": r1.ResultID})
+	f.land(r1.ResultID, nil)
 	f.wantPrimary("deploy.go", staged)
 }

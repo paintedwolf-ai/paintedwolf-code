@@ -235,8 +235,7 @@ func observeLiveLanding(ctx context.Context, p PromoteRoots, id promoteIdentity,
 		return nil, err
 	}
 	if !found || base.Deleted || !os.FileMode(base.Mode).IsRegular() {
-		// With no earlier permissions to compare, those of the version that lands count.
-		result.mode = worker.mode
+		result.mode, result.overlap = checkpoint.AddedMode(worker.mode, project.mode, choice)
 		return result, nil
 	}
 	result.mode, result.overlap = checkpoint.LandingMode(os.FileMode(base.Mode), worker.mode, project.mode, choice)

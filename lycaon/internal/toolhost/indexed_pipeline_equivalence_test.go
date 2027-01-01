@@ -123,7 +123,6 @@ func setupRgFzfEquivalenceFixture(t *testing.T) *rgFzfEquivalenceFixture {
 }
 
 func TestIndexedRgFzfSelectionTypesGlobsDecoysAndUnknownKind(t *testing.T) {
-	t.Parallel()
 	f := setupRgFzfEquivalenceFixture(t)
 	cfgOn, envOn, envOff, catOn, recordPlan := f.cfgOn, f.envOn, f.envOff, f.catOn, f.observed.record
 
@@ -280,7 +279,6 @@ func TestIndexedRgFzfSelectionTypesGlobsDecoysAndUnknownKind(t *testing.T) {
 }
 
 func TestIndexedReadtagsFzfAcceptNthOrdinalsAndWarmPruning(t *testing.T) {
-	t.Parallel()
 	var observed pipelinePlans
 	recordPlan := observed.record
 
@@ -536,7 +534,6 @@ func assertSSOTPlanPruning(t *testing.T, tc ssotParityCase, gotPlans []commandpr
 }
 
 func TestIndexedPipelineSSOTCanonicalModeAndQueryParity(t *testing.T) {
-	t.Parallel()
 	fx := newSSOTParityFixture(t)
 	fx.runCases(t, []ssotParityCase{
 		{
@@ -622,7 +619,6 @@ func TestIndexedPipelineSSOTCanonicalModeAndQueryParity(t *testing.T) {
 }
 
 func TestIndexedPipelineSSOTOptionSourceParity(t *testing.T) {
-	t.Parallel()
 	fx := newSSOTParityFixture(t)
 	fx.runCases(t, []ssotParityCase{
 		{
@@ -656,7 +652,6 @@ func TestIndexedPipelineSSOTOptionSourceParity(t *testing.T) {
 }
 
 func TestIndexedPipelineSSOTWithNthTransformParity(t *testing.T) {
-	t.Parallel()
 	fx := newSSOTParityFixture(t)
 	fx.runCases(t, []ssotParityCase{
 		{

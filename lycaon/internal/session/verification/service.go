@@ -14,6 +14,7 @@ import (
 	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
 	"github.com/lycaon/lycaon/internal/session/transcript"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
+	"github.com/lycaon/lycaon/internal/session/workerdeliveries"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -61,6 +62,7 @@ type Service struct {
 	progressStore      progress.Store
 	settlements        SettlementReader
 	verifyConfig       VerifyConfigResolver
+	deliveries         workerdeliveries.Reader
 	sourceObservations *sourceledger.Inventory
 	verificationSource func(context.Context, string) (string, string)
 	onSourceRun        func(ctx context.Context, sess *api.Session, producer string, run tools.SourceRunCapture)
@@ -73,8 +75,11 @@ func New(sessionStore Sessions, transcriptStore Transcript, workspace *sessionsc
 func (m *Service) SetDataDir(dir string)                       { m.dataDir = strings.TrimSpace(dir) }
 func (m *Service) SetProgressStore(store progress.Store)       { m.progressStore = store }
 func (m *Service) SetSettlementReader(reader SettlementReader) { m.settlements = reader }
-func (m *Service) SetWorkers(workers Workers)                  { m.workerQueue = workers }
-func (m *Service) SetWorkflow(workflow Workflow)               { m.workflows = workflow }
+
+// SetDeliveries binds the reader of what worker jobs delivered.
+func (m *Service) SetDeliveries(reader workerdeliveries.Reader) { m.deliveries = reader }
+func (m *Service) SetWorkers(workers Workers)                   { m.workerQueue = workers }
+func (m *Service) SetWorkflow(workflow Workflow)                { m.workflows = workflow }
 func (m *Service) SetSourceObservations(source *sourceledger.Inventory) {
 	m.sourceObservations = source
 }

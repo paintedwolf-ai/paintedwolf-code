@@ -43,7 +43,7 @@ export function isActionResultOutcomeUnsuccessful(value: string | undefined): bo
   return isActionResultOutcome(value) && (ACTION_RESULT_OUTCOME_GROUPS[value] as readonly ActionResultOutcomeGroup[]).includes("unsuccessful");
 }
 
-export type ApiErrorCodeGroup = "attachment_refusal" | "document_command_unsettled" | "document_too_large" | "document_update_refusal" | "feedback_closed" | "file_changed" | "home_prompt_refresh" | "home_replacement_refresh" | "mode_upgrade_refusal" | "notice_rail_suppressed" | "project_removal_unconfirmed" | "provider_transient" | "refused_before_write" | "search_query_lint" | "socket_resolution" | "source_analysis_degraded" | "source_history_conflict" | "source_interest_backoff" | "source_observation_missing" | "source_only_document" | "source_presentation_history_stale" | "source_presentation_stale" | "source_view_moved" | "source_view_reopen" | "source_view_retryable" | "source_write_conflict" | "stale_review" | "workflow_changed" | "workflow_exit_stale" | "worktree_missing";
+export type ApiErrorCodeGroup = "attachment_refusal" | "document_command_unsettled" | "document_too_large" | "document_update_refusal" | "feedback_closed" | "file_changed" | "home_prompt_refresh" | "home_replacement_refresh" | "mode_upgrade_refusal" | "no_editable_file" | "notice_rail_suppressed" | "project_removal_unconfirmed" | "provider_transient" | "refused_before_write" | "search_query_lint" | "socket_resolution" | "source_analysis_degraded" | "source_history_conflict" | "source_interest_backoff" | "source_observation_missing" | "source_only_document" | "source_presentation_history_stale" | "source_presentation_stale" | "source_view_moved" | "source_view_reopen" | "source_view_retryable" | "source_write_conflict" | "stale_review" | "workflow_changed" | "workflow_exit_stale" | "worktree_missing";
 
 /** The groups each ApiErrorCode value belongs to. */
 export const API_ERROR_CODE_GROUPS = {
@@ -220,16 +220,16 @@ export const API_ERROR_CODE_GROUPS = {
   reference_out_of_jail: [],
   attachment_scanned_no_text: [],
   no_project_root: [],
-  source_path_denied: [],
+  source_path_denied: ["no_editable_file"],
   source_path_protected: [],
   source_move_incomplete: [],
   source_path_busy: ["file_changed"],
   source_trash_recovery_unavailable: [],
   source_recovery_failed: [],
-  source_not_found: ["file_changed"],
+  source_not_found: ["file_changed", "no_editable_file"],
   source_binary_denied: [],
   source_read_only: ["source_only_document"],
-  source_binary: ["source_only_document"],
+  source_binary: ["no_editable_file", "source_only_document"],
   unsupported_encoding: [],
   source_raw_not_image: [],
   source_raw_too_large: [],
@@ -369,7 +369,7 @@ export const API_ERROR_CODE_GROUPS = {
   auth_unavailable: [],
   recovery_snapshot_invalid: [],
   source_text_too_large: ["document_too_large", "document_update_refusal"],
-  source_content_too_large: ["document_too_large", "document_update_refusal", "source_only_document"],
+  source_content_too_large: ["document_too_large", "document_update_refusal", "no_editable_file", "source_only_document"],
   source_version_changed: ["file_changed"],
   source_path_ambiguous: [],
   file_operation_unavailable: [],
@@ -402,7 +402,7 @@ export const API_ERROR_CODE_GROUPS = {
   source_commit_not_found: [],
   source_file_not_found: ["file_changed"],
   git_movement_not_found: [],
-  editor_document_not_found: ["document_update_refusal", "source_only_document"],
+  editor_document_not_found: ["document_update_refusal", "no_editable_file", "source_only_document"],
   file_operation_not_found: [],
   research_provider_not_found: [],
   research_credential_not_found: [],
@@ -510,6 +510,13 @@ export function isApiErrorCodeHomeReplacementRefresh(value: string | undefined):
  */
 export function isApiErrorCodeModeUpgradeRefusal(value: string | undefined): boolean {
   return isApiErrorCode(value) && (API_ERROR_CODE_GROUPS[value] as readonly ApiErrorCodeGroup[]).includes("mode_upgrade_refusal");
+}
+
+/**
+ * no_editable_file: No file that can be edited is at the requested path.
+ */
+export function isApiErrorCodeNoEditableFile(value: string | undefined): boolean {
+  return isApiErrorCode(value) && (API_ERROR_CODE_GROUPS[value] as readonly ApiErrorCodeGroup[]).includes("no_editable_file");
 }
 
 /**

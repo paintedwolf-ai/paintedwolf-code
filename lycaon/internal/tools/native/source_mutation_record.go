@@ -120,6 +120,10 @@ func finishAgentMutation(ctx context.Context, tctx tools.ToolContext, mutation a
 	}
 	if applied && !mutation.IsDir && !mutation.IsLink && mutation.Op != api.SourceChangeOpDelete {
 		tctx.RecordModelAuthoredCredentials(ctx, mutation.AbsPath, mutation.After)
+		tools.RecordOwnRevision(ctx, mutation.AbsPath, mutation.AfterSHA256)
+		if mutation.FromAbsPath == "" {
+			tctx.Files.ProgramReads.Rewritten(mutation.AbsPath)
+		}
 	}
 	if applied {
 		activityID := tctx.Identity.ToolCallID
@@ -152,29 +156,33 @@ func finishAgentMutation(ctx context.Context, tctx tools.ToolContext, mutation a
 
 type agentMutation struct {
 	// Begin, when set, is called immediately before the first change on disk.
-	Begin          func()
-	Memory         *toolcontract.ProgramMemory
-	MetadataChange string
-	ChangeClass    string
-	Op             api.SourceChangeOp
-	AbsPath        string
-	FromAbsPath    string
-	MovedToAbsPath string
-	After          []byte
-	Before         []byte
-	BeforeSHA256   string
-	AfterSHA256    string
-	BeforeSize     int64
-	AfterSize      int64
-	IsDir          bool
-	IsLink         bool
-	Recursive      bool
-	Unrecoverable  bool
+	Begin           func()
+	Memory          *toolcontract.ProgramMemory
+	MetadataChange  string
+	ChangeClass     string
+	Op              api.SourceChangeOp
+	AbsPath         string
+	FromAbsPath     string
+	MovedToAbsPath  string
+	After           []byte
+	Before          []byte
+	BeforeSHA256    string
+	AfterSHA256     string
+	BeforeSize      int64
+	AfterSize       int64
+	BeforeFromDraft bool
+	AfterFromDraft  bool
+	IsDir           bool
+	IsLink          bool
+	Recursive       bool
+	Unrecoverable   bool
 	// Replaces is set when After is no edit of Before.
 	Replaces        bool
 	RemovalSnapshot *sourceeffect.RemovalSnapshot
 	RemovalIdentity string
 	ReviewedFiles   []sourceeffect.ReviewedFile
+	// Inside are files of the changed folder that the same review shows.
+	Inside []tools.FileChange
 }
 
 type agentFileEvidence struct {

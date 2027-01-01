@@ -16,6 +16,7 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/portablepython"
@@ -341,7 +342,7 @@ func (c *changedChat) start(t *testing.T, at *interruption) *changedEngine {
 		Settlement:   portablepython.SettlementOptions{ProjectID: "project", Call: portablepython.SettlementCall{ToolCallID: stopsProgram}},
 	}
 	e.useEditor()
-	if c.change.databases > 0 {
+	if c.databases > 0 {
 		e.openDatabases(t)
 	}
 	e.store.SetPlaces(portablepython.SettlementPlaces{
@@ -436,7 +437,7 @@ func (e *changedEngine) runChange(t *testing.T) (*portablepython.ToolResponse, e
     db.execute("INSERT INTO notes VALUES('program')")
     db.commit()
     db.close()
-`+e.change.files+"\n")
+`+e.files+"\n")
 }
 
 // saved lists the databases that hold the program's row, as their next reader
@@ -593,6 +594,7 @@ func TestAStoppedSettlementArrivesWholeOrNotAtAll(t *testing.T) {
 // A command that opens a database first sees what the program saved, without a
 // start of the engine that finished it.
 func TestAStoppedDatabaseIsWholeBeforeItIsRead(t *testing.T) {
+	t.Parallel()
 	shapes := slices.DeleteFunc(changeShapes(), func(c change) bool { return c.databases == 0 })
 	eachStepOf(t, shapes, func(t *testing.T, svc *portablepython.Service, shape change, step int) {
 		chat := newChangedChat(t, svc, shape)
@@ -911,7 +913,9 @@ func TestDamagedSettlementRecordOnlyBlocksItsOwnChat(t *testing.T) {
 	// Starting up resumes healthy records without failing app start.
 	again := chat.start(t, &interruption{})
 	defer again.stop(t)
-	testutil.FailErr(t, "startup resume with damaged record", again.store.Resume(t.Context(), ""))
+	if items, fault := bootrecovery.SplitItems(again.store.Resume(t.Context(), "")); fault != nil || len(items) != 1 || items[0].ID != "damaged-record" {
+		t.Fatalf("unsettled = %v, fault = %v, want the damaged record alone", items, fault)
+	}
 
 	// The healthy chat finished its file & database changes and its databases open cleanly.
 	if got := again.saved(t); !slices.Equal(got, []bool{true}) {

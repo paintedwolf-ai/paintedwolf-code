@@ -254,10 +254,8 @@ func reviewedExtractions() []invariants.Exemption {
 		"nullif (scaffold . vars_json , '')", "cast (sqlc . arg (marker_path) as text)")
 	add("session/store/turn_sql_recovery.go checks completed attempts", "turn_recovery.sql:ListUnpublishedTurnAttempts",
 		"a . checkpoint_json", "'$.provider_completed_attempt_id'", "'$.provider_completed_output_id'", "'$.provider_completed_output_id'", "'$.provider_completed_output_id'")
-	for _, q := range []string{"turn_recovery.sql:CompleteFinalizingTurnsForSession", "turns.sql:CompleteFinalizingTurns"} {
-		add("session/store/turn_sql_recovery.go finalizes from active checkpoints", q,
-			"(select checkpoint_json from turn_attempts where turn_attempts . id = turns . active_attempt_id)", "'$.final_output_id'", "'$.result'")
-	}
+	add("session/store/turn_sql_recovery.go finalizes from active checkpoints", "turn_recovery.sql:CompleteFinalizingTurnsForSession",
+		"(select checkpoint_json from turn_attempts where turn_attempts . id = turns . active_attempt_id)", "'$.final_output_id'", "'$.result'")
 	add("session/store/sql_transcript_write.go updates only rows selected by a guarded message ID", "recovery_rescreen.sql:RescreenPendingMessageEvents",
 		"data_json", "'$.seq'")
 	add("session/store/program_observation.go refuses unreadable custody records", "evidence_records.sql:MaxCustodySeq",

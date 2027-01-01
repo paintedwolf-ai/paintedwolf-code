@@ -11,9 +11,6 @@ func TestCodegenMappersRefuseUnknownValues(t *testing.T) {
 	if _, err := reversibilityConstant("unknown"); err == nil {
 		t.Fatal("reversibilityConstant accepted unknown value")
 	}
-	if _, err := turnOrderConstant("unknown"); err == nil {
-		t.Fatal("turnOrderConstant accepted unknown value")
-	}
 	if _, err := batchConstant("unknown"); err == nil {
 		t.Fatal("batchConstant accepted unknown value")
 	}

@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/rejectinventory"
 )
@@ -28,6 +29,10 @@ import (
 type batch6StubApprovalGate struct {
 	hitl.ApprovalGate
 	result *hitl.ApprovalResult
+}
+
+func (batch6StubApprovalGate) ReadHolds(context.Context, hitl.ProposedAction) *hitl.ReadHolds {
+	return nil
 }
 
 func (g batch6StubApprovalGate) Evaluate(context.Context, hitl.ProposedAction) (*hitl.ApprovalResult, error) {
@@ -82,7 +87,7 @@ func newBatch6Executor(t *testing.T, handler tools.ToolHandler) *toolexecution.E
 	if err := reg.Register("command", handler); err != nil {
 		t.Fatalf("register command: %v", err)
 	}
-	return toolexecution.NewExecutor(nil, reg, "implement")
+	return toolexecution.NewExecutor(toolstest.OpenPolicy{}, reg, "implement")
 }
 
 func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
@@ -301,7 +306,7 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		err,
 		policycode.ApprovalRuleDenied.String(),
 		"(github.com/lycaon/lycaon/internal/hitl.ApprovalGate).Evaluate",
-		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.Boundary)(nil), "fileChangeReviewer"), Target: rejectCarrier},
+		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.Boundary)(nil), "fileChangeReviews"), Target: rejectCarrier},
 	)
 
 	// Witness for toolrejection.AsToolReject(*hitl.CreationError) -> SYSTEM_PATH_UNAVAILABLE.

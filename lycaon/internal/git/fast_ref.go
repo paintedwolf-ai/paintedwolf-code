@@ -398,12 +398,12 @@ func (e *linkError) Error() string {
 func (e *linkError) Unwrap() []error {
 	paths := []string{".git/" + filepath.ToSlash(e.path)}
 	if e.missing {
-		return []error{ErrUnsafeGitStorage, operationRefusal("linked_storage_missing", paths...)}
+		return []error{ErrUnsafeGitStorage, operationRefusal(RefusedLinkedStorageMissing, paths...)}
 	}
 	for _, name := range e.others {
 		paths = append(paths, ".git/"+name)
 	}
-	return []error{ErrUnsafeGitStorage, operationRefusal("storage_link_not_followed", paths...)}
+	return []error{ErrUnsafeGitStorage, operationRefusal(RefusedStorageLinkNotFollowed, paths...)}
 }
 
 // noSuchFile also covers a path below a file: beside the branch docs there can be

@@ -100,6 +100,16 @@ func (t *WriteTool) Apply(ctx context.Context, input WriteInput, tctx tools.Tool
 	if err != nil {
 		return WriteResult{}, err
 	}
+	defer func() {
+		if err == nil && result.Saved {
+			tools.RecordOwnRevision(ctx, resolved.Abs, result.PublishedSHA256)
+			tctx.Files.ProgramReads.Rewritten(resolved.Abs)
+		}
+	}()
+	review, err := prepareContentReview(ctx, t.ContentApply, toolcontract.ToolWrite, resolved, tctx)
+	if err != nil {
+		return WriteResult{}, err
+	}
 	if input.Admission == WriteExecutionPinned {
 		defer func() {
 			result, err = requirePublished(result, err)
@@ -117,9 +127,9 @@ func (t *WriteTool) Apply(ctx context.Context, input WriteInput, tctx tools.Tool
 		}()
 
 		if input.Exact {
-			return t.applyPinnedBytes(ctx, input, tctx, resolved)
+			return t.applyPinnedBytes(ctx, input, tctx, resolved, review)
 		}
-		return t.applyPinned(ctx, input, tctx, resolved)
+		return t.applyPinned(ctx, input, tctx, resolved, review)
 	}
 	if input.Exact {
 		return WriteResult{}, unsupportedWriteAdmission()
@@ -146,7 +156,7 @@ func (t *WriteTool) Apply(ctx context.Context, input WriteInput, tctx tools.Tool
 				return WriteResult{}, err
 			}
 		}
-		return t.writeText(ctx, tctx, resolved, st, before, input, func(final string) (landing, error) {
+		return t.writeText(ctx, tctx, resolved, st, before, input, review, func(final string) (landing, error) {
 			authored := input.Content
 			if input.Append && before != nil {
 				authored = *before + input.Content
@@ -157,7 +167,7 @@ func (t *WriteTool) Apply(ctx context.Context, input WriteInput, tctx tools.Tool
 }
 
 // writeText runs the gates both admissions share, then lands the final text.
-func (t *WriteTool) writeText(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved, st sourceview.Text, before *string, input WriteInput, land func(string) (landing, error)) (WriteResult, error) {
+func (t *WriteTool) writeText(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved, st sourceview.Text, before *string, input WriteInput, review ContentReview, land func(string) (landing, error)) (WriteResult, error) {
 	path := resolved.DisplayPath
 	proposed := input.Content
 	if input.Append {
@@ -171,9 +181,9 @@ func (t *WriteTool) writeText(ctx context.Context, tctx tools.ToolContext, resol
 	}
 	finalContent := proposed
 	reportTextIntent(tctx, resolved, st, before != nil, proposed)
-	if t.ContentApply != nil {
+	if review != nil {
 		var err error
-		finalContent, err = t.ContentApply.GateApply(ctx, toolcontract.ToolWrite, path, before, proposed, tctx)
+		finalContent, err = review.ApproveText(ctx, before, proposed, tctx)
 		if err != nil {
 			return WriteResult{}, err
 		}

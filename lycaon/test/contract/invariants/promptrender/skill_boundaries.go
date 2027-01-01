@@ -124,7 +124,7 @@ func skillBoundaryAuthorities(stock *Stock, coordPairs []coordRep, loaded []skil
 		visible := append(slices.Clone(sortedOff), deferred...)
 		r, rErr := prompts.NewReader(prompts.HostFacts{
 			SessionMode:       string(api.SessionModeAgent),
-			Profiles:          profiles,
+			Profiles:          sandbox.ProfilesFor(profiles, rootCount > 0),
 			Schemas:           stock.Schemas,
 			RootCount:         rootCount,
 			HasGit:            hasGit,
@@ -204,16 +204,14 @@ func skillBoundaryAuthorities(stock *Stock, coordPairs []coordRep, loaded []skil
 		// A worker profile may defer command (tools: command: true); the matrix
 		// covers deferred command, leaving only schema
 		// overrides and all-runners-deferred here.
-		{"command-only", prompts.CoordinatorProfileID, api.SessionPostureBuild, stock.Profiles, []string{"command", "recall"}, nil, nil, skillsByName("prepare-a-release"), 1, true, false, false, ""},
-		{"readonly-worker-branch", "implement", api.SessionPostureSpec, roProfiles, []string{"command", "recall", "complete_leg"}, nil, map[string]map[string]any{"command": narrowRoCmd}, nil, 1, true, true, false, ""},
-		{"web-search-without-fetch", prompts.CoordinatorProfileID, api.SessionPostureBuild, stock.Profiles, []string{"web_search", "recall"}, nil, nil, nil, 1, true, false, true, ""},
-		{"scan-summary-without-query", prompts.CoordinatorProfileID, api.SessionPostureBuild, stock.Profiles, []string{"scan_summary", "recall"}, nil, nil, nil, 1, true, false, false, ""},
-		{"terminal-open-without-command", prompts.CoordinatorProfileID, api.SessionPostureBuild, stock.Profiles, []string{"terminal_open", "secret_generate", "secret_list", "ask_user"}, nil, nil, skillsByName("use-secrets-without-reading-them"), 1, true, false, false, ""},
-		{"browser-without-command-stop", prompts.CoordinatorProfileID, api.SessionPostureBuild, stock.Profiles, []string{"command", "page_open", "page_snapshot", "page_act", "page_close", "capture_page", "measure_page", "render_view", "view_image", "view_video", "wait"}, nil, nil, nil, 1, true, false, false, ""},
-		{"container-cmd-no-socks-or-writeroot", prompts.CoordinatorProfileID, api.SessionPostureBuild, stock.Profiles, []string{"command", "recall"}, nil, map[string]map[string]any{"command": narrowContainerCmd}, skillsByName("work-with-containers", "inspect-a-kafka-topic"), 1, true, false, false, ""},
-		{"task-without-instruct-worker", prompts.CoordinatorProfileID, api.SessionPostureBuild, stock.Profiles, []string{"task", "recall", "update_progress"}, []string{"instruct_worker"}, nil, nil, 1, true, false, false, ""},
-		{"deferred-command-terminal-without-local-services", "implement", api.SessionPostureBuild, stock.Profiles, []string{"request_tools", "terminal_open", "recall", "skills_read"}, []string{"command"}, map[string]map[string]any{"terminal_open": withoutFields(terminalMeta.ArgsSchema, "capability_request.local_listen", "capability_request.loopback_connect")}, skillsByName("query-local-observability", "run-a-local-model", "test-stripe-webhooks"), 1, true, false, false, ""},
-		{"deferred-runners", "implement", api.SessionPostureBuild, stock.Profiles, []string{"request_tools", "recall", "skills_read", "wait"}, []string{"command", "terminal_open", "render_view", "capture_page"}, nil, skillsByName("reach-a-network-service"), 1, true, false, false, ""},
+		{"command-only", prompts.CoordinatorProfileID, api.SessionPostureBuild, stock.Profiles, []string{"command"}, nil, nil, skillsByName("prepare-a-release"), 1, true, false, false, ""},
+		{"readonly-worker-branch", "implement", api.SessionPostureSpec, roProfiles, []string{"command"}, nil, map[string]map[string]any{"command": narrowRoCmd}, nil, 1, true, true, false, ""},
+		{"web-search-without-fetch", prompts.CoordinatorProfileID, api.SessionPostureBuild, stock.Profiles, []string{"web_search"}, nil, nil, nil, 1, true, false, true, ""},
+		{"terminal-open-without-command", prompts.CoordinatorProfileID, api.SessionPostureBuild, stock.Profiles, []string{"terminal_open", "secret_generate", "secret_list"}, nil, nil, skillsByName("use-secrets-without-reading-them"), 1, true, false, false, ""},
+		{"browser-without-command-stop", prompts.CoordinatorProfileID, api.SessionPostureBuild, stock.Profiles, []string{"command", "page_open", "page_snapshot", "page_act", "page_close", "capture_page", "measure_page", "render_view", "view_image", "view_video"}, nil, nil, nil, 1, true, false, false, ""},
+		{"container-cmd-no-socks-or-writeroot", prompts.CoordinatorProfileID, api.SessionPostureBuild, stock.Profiles, []string{"command"}, nil, map[string]map[string]any{"command": narrowContainerCmd}, skillsByName("work-with-containers", "inspect-a-kafka-topic"), 1, true, false, false, ""},
+		{"deferred-command-terminal-without-local-services", "implement", api.SessionPostureBuild, stock.Profiles, []string{"request_tools", "terminal_open", "skills_read"}, []string{"command"}, map[string]map[string]any{"terminal_open": withoutFields(terminalMeta.ArgsSchema, "capability_request.local_listen", "capability_request.loopback_connect")}, skillsByName("query-local-observability", "run-a-local-model", "test-stripe-webhooks"), 1, true, false, false, ""},
+		{"deferred-runners", "implement", api.SessionPostureBuild, stock.Profiles, []string{"request_tools", "skills_read"}, []string{"command", "terminal_open", "render_view", "capture_page"}, nil, skillsByName("reach-a-network-service"), 1, true, false, false, ""},
 	}
 	for _, sp := range specs {
 		sb, bErr := makeAuth(sp.label, sp.profileID, sp.posture, sp.profiles, sp.offered, sp.deferred, sp.overrides, sp.onlySkills, sp.roots, sp.git, sp.git, sp.workerBranch, sp.web, sp.scratch)
@@ -224,7 +222,7 @@ func skillBoundaryAuthorities(stock *Stock, coordPairs []coordRep, loaded []skil
 	}
 	secondaryGit, err := makeAuth(
 		"secondary-git-without-command", prompts.CoordinatorProfileID, api.SessionPostureBuild, stock.Profiles,
-		[]string{"source_history", "read", "recall"}, nil, nil, skillsByName("investigate-code-history"),
+		[]string{"read"}, nil, nil, skillsByName("investigate-code-history"),
 		2, false, true, false, false, "",
 	)
 	if err != nil {

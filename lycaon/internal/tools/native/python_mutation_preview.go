@@ -26,7 +26,7 @@ func (d *PythonMutationDoor) Preview(ctx context.Context, change pythondocuments
 		if change.Source != nil && sameEntry(d.mutationTargetFor(root, change.Source.RelPath).Abs, target.Abs) {
 			break
 		}
-		taken, err := checkTaken(ctx, d.tctx, nil, change.Operation == pythonruntime.WorkspaceDelete, target)
+		taken, err := checkTaken(ctx, d.tctx, nil, taking{removes: change.Operation == pythonruntime.WorkspaceDelete}, target)
 		if err != nil {
 			return nil, err
 		}
@@ -66,7 +66,7 @@ func (d *PythonMutationDoor) describe(m agentMutation, target, from fseffect.Loc
 	if metadata {
 		preview.PreviewNote = m.MetadataChange
 	}
-	return mutationFileChange(m, preview)
+	return m.fileChange(preview, metadata)
 }
 
 // previewWrite describes data at target.

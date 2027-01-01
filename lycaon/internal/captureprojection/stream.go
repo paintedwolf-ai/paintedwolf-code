@@ -23,6 +23,7 @@ type StreamOptions struct {
 // Complete is true only after EOF and the final generation/revision checks pass.
 type StreamMetadata struct {
 	RawBytes, EmittedBytes                 int64
+	LongestMatch                           int64
 	RawSHA256, EmittedSHA256               string
 	Redacted, Complete                     bool
 	CatalogVersion, ClassificationRevision string
@@ -59,6 +60,7 @@ func (p *Projector) ScreenStream(ctx context.Context, scope Scope, label string,
 	result, err := p.matcher.ScreenBytes(ctx, io.TeeReader(src, raw), streamHashWriter{dst, emitted}, label, options.Policy, options.Bounds, options.WorkingMemory, check, options.Observe)
 	metadata.RawBytes = result.InputBytes
 	metadata.EmittedBytes = result.OutputBytes
+	metadata.LongestMatch = result.LongestMatch
 	metadata.Redacted = result.Redacted
 	metadata.ClassificationRevision = result.ClassificationRevision
 	metadata.RawSHA256 = hex.EncodeToString(raw.Sum(nil))

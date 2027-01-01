@@ -15,18 +15,12 @@ import (
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
-	"github.com/lycaon/lycaon/internal/coordinator/surface"
-	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/projectroot"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -39,275 +33,6 @@ func openWW04ManualStore(t *testing.T, start time.Time) (*Store, *ww02ManualCloc
 	store := NewStore(database, clk, ProjectRootAuthority(database))
 	owner := Owner{Kind: OwnerSession, ProjectID: testdbseed.DefaultProjectID, SessionID: "session-1"}
 	return store, clk, owner
-}
-
-func newWW04ToolRegistry(t *testing.T, store *Store) (*tools.DefaultRegistry, string) {
-	t.Helper()
-	schemas, err := toolschema.LoadSchemaDir(filepath.Join("..", "..", "config", "packs", "painted-wolf", "platform", "tools", "schemas"))
-	testutil.FailErr(t, "LoadSchemaDir", err)
-	reg, err := tools.NewCatalogRegistry(schemas)
-	testutil.FailErr(t, "NewCatalogRegistry", err)
-
-	rootDir := t.TempDir()
-	testdbseed.InsertProjectRootWithID(t, store.db, testdbseed.DefaultProjectID, "repo", rootDir)
-	testutil.FailErr(t, "mkdir .git", os.MkdirAll(filepath.Join(rootDir, ".git", "refs", "heads"), 0o755))
-	testutil.FailErr(t, "write .git/HEAD", os.WriteFile(filepath.Join(rootDir, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0o644))
-
-	testutil.FailErr(t, "RegisterWatchTools", RegisterWatchTools(reg, ToolDeps{
-		Store: store,
-		ProfileConditions: map[string]map[string]bool{
-			"coordinator": {
-				"next_worker_done": true, "all_workers_idle": true, "overlay_promote_pending": true,
-				"worker_decision_needed": true, "worker_failed": true, "scan_done": true,
-				"process_done": true, "process_output": true, "http_ready": true, "port_ready": true,
-				"file_change": true, "git_ref": true, "timer": true,
-			},
-			"implement": {
-				"process_done": true, "process_output": true, "http_ready": true, "port_ready": true,
-				"file_change": true, "git_ref": true, "timer": true,
-			},
-			"web_research": {
-				"http_ready": true, "port_ready": true, "timer": true,
-			},
-		},
-		WorkerKnown: func(_ context.Context, _, h string) (bool, error) {
-			return h == "scout" || h == "reviewer" || h == "implementer", nil
-		},
-		ProcessKnown: func(_, h string) bool { return strings.HasPrefix(h, "cmd-") },
-		ProjectChat:  func(_ context.Context, projectID string) bool { return projectID == testdbseed.DefaultProjectID },
-	}))
-	return reg, rootDir
-}
-
-func callWW04Tool(t *testing.T, reg *tools.DefaultRegistry, name string, args map[string]any, tctx tools.ToolContext) (map[string]any, *toolrejection.ToolReject) {
-	t.Helper()
-	def, ok := reg.Definition(name)
-	if !ok {
-		t.Fatalf("missing tool %s", name)
-	}
-	res, err := def.Handler(t.Context(), args, tctx)
-	if err != nil {
-		var rej *toolrejection.ToolReject
-		if errors.As(err, &rej) {
-			return nil, rej
-		}
-		t.Fatalf("unexpected non-reject error from %s: %v", name, err)
-	}
-	var decoded map[string]any
-	testutil.FailErr(t, "decode tool json", json.Unmarshal([]byte(res), &decoded))
-	return decoded, nil
-}
-
-// TestWW04_C07_SurfacesCoordinatorAndWorker covers ledger slots C07-surfaces-coordinator and C07-surfaces-worker:
-// offered tool surfaces, actionable watch promotion/pruning, role & capacity validation, verbatim watch_match
-// round-trip, worker wake rejection (WATCH_WAKE_NOT_ALLOWED), and web_research profile restrictions.
-func TestWW04_C07_SurfacesCoordinatorAndWorker(t *testing.T) {
-	base := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
-	store, _, owner := openWW04ManualStore(t, base)
-	reg, rootDir := newWW04ToolRegistry(t, store)
-
-	checkWW04CoordinatorWatchSurface(t)
-
-	coordCtx := func(callID string) tools.ToolContext {
-		return tools.ToolContext{
-			Identity: tools.InvocationIdentity{
-				ProjectID:  owner.ProjectID,
-				SessionID:  owner.SessionID,
-				ToolCallID: callID,
-				Agent:      "coordinator",
-			},
-			Source: tools.InvocationSource{
-				ActiveRootID: "repo",
-				Roots:        []projectroot.RootRef{{ID: "repo", Label: "repo", Path: rootDir, IsPrimary: true}},
-			},
-			Local: tools.InvocationLocal{
-				LoopbackConnectGranted: true,
-				LoopbackConnectPorts:   []uint16{8080},
-			},
-		}
-	}
-
-	// 2. Idle -> live -> terminal-pending -> drained actionable watch presence transitions.
-	actionable, err := HasActionableWatches(t.Context(), store, owner)
-	testutil.FailErr(t, "HasActionableWatches idle", err)
-	if actionable {
-		t.Fatal("expected HasActionableWatches=false when no watches exist")
-	}
-
-	receipt, rej := callWW04Tool(t, reg, "watch", map[string]any{
-		"conditions": []any{map[string]any{"kind": "process_done", "handles": []any{"cmd-101"}}},
-	}, coordCtx("c07-reg-1"))
-	if rej != nil {
-		t.Fatalf("coordinator watch registration rejected: %+v", rej)
-	}
-	handle := receipt["handle"].(string)
-	actionable, err = HasActionableWatches(t.Context(), store, owner)
-	testutil.FailErr(t, "HasActionableWatches live", err)
-	if !actionable {
-		t.Fatal("expected HasActionableWatches=true when live watch exists")
-	}
-
-	// 3. Verbatim watch_match round-trip from watch receipt into SelectOrPark.
-	wcMap, ok := receipt["wait_condition"].(map[string]any)
-	if !ok || wcMap["kind"] != ConditionWatchMatch {
-		t.Fatalf("unexpected wait_condition: %+v", receipt["wait_condition"])
-	}
-	rawWC, err := json.Marshal(wcMap)
-	testutil.FailErr(t, "marshal wait_condition", err)
-	var verbatimCond awaitstore.Condition
-	testutil.FailErr(t, "unmarshal verbatim wait_condition", json.Unmarshal(rawWC, &verbatimCond))
-	if verbatimCond.Kind != ConditionWatchMatch || len(verbatimCond.Handles) != 1 || verbatimCond.Handles[0] != handle {
-		t.Fatalf("verbatim wait_condition mismatch: %+v", verbatimCond)
-	}
-
-	// Record terminal match so watch transitions to terminal with pending evidence.
-	_, inserted, err := store.RecordMatch(t.Context(), receipt["watch_id"].(string), MatchInput{
-		SourceKind:   ConditionProcessDone,
-		OccurrenceID: "occ-c07-101",
-		Outcome:      "satisfied",
-		Evidence:     map[string]any{"handle": "cmd-101", "exit_code": 0},
-	}, nil)
-	testutil.FailErr(t, "record c07 match", err)
-	if !inserted {
-		t.Fatal("expected match insertion")
-	}
-	actionable, err = HasActionableWatches(t.Context(), store, owner)
-	testutil.FailErr(t, "HasActionableWatches terminal pending", err)
-	if !actionable {
-		t.Fatal("expected HasActionableWatches=true when terminal watch still has pending evidence")
-	}
-
-	// Submit verbatim watch_match handles to SelectOrPark; must deliver immediately and drain pending evidence.
-	sel, err := store.SelectOrPark(t.Context(), SelectRequest{
-		Owner:     owner,
-		Handles:   verbatimCond.Handles,
-		AllowPark: false,
-	})
-	testutil.FailErr(t, "SelectOrPark verbatim watch_match", err)
-	if sel.Parked || len(sel.Matches) != 1 || sel.Matches[0].Handle != handle {
-		t.Fatalf("verbatim watch_match selection failed: %+v", sel)
-	}
-	actionable, err = HasActionableWatches(t.Context(), store, owner)
-	testutil.FailErr(t, "HasActionableWatches drained", err)
-	if actionable {
-		t.Fatal("expected HasActionableWatches=false after terminal pending evidence drained")
-	}
-
-	// 4. Worker profile validation: wake rejected with WATCH_WAKE_NOT_ALLOWED on watch & watch_control,
-	// coordinator-only conditions rejected with WAIT_CONDITION_NOT_ALLOWED, collect allowed with destination="job".
-	_, err = store.Database().ExecContext(t.Context(), `INSERT INTO worker_jobs
-		(id, project_id, parent_session_id, child_session_id, agent_type, prompt, brief, status, created_at)
-		VALUES ('worker-job-c07', ?, ?, ?, 'implementer', 'work', 'work', 'running', '2026-11-27T12:00:00Z')`,
-		owner.ProjectID, owner.SessionID, owner.SessionID)
-	testutil.FailErr(t, "insert worker-job-c07", err)
-	workerCtx := coordCtx("c07-worker-wake")
-	workerCtx.Identity.Agent = "implement"
-	workerCtx.Identity.WorkerJobID = "worker-job-c07"
-
-	_, rej = callWW04Tool(t, reg, "watch", map[string]any{
-		"conditions": []any{map[string]any{"kind": "process_done", "handles": []any{"cmd-201"}}},
-		"delivery":   "wake",
-	}, workerCtx)
-	if rej == nil || rej.Code != policycode.WatchWakeNotAllowed {
-		t.Fatalf("worker wake registration got %+v, want WATCH_WAKE_NOT_ALLOWED", rej)
-	}
-
-	workerCtx.Identity.ToolCallID = "c07-worker-coord-cond"
-	_, rej = callWW04Tool(t, reg, "watch", map[string]any{
-		"conditions": []any{map[string]any{"kind": "next_worker_done"}},
-	}, workerCtx)
-	if rej == nil || rej.Code != policycode.WaitConditionNotAllowed {
-		t.Fatalf("worker coordinator condition got %+v, want WAIT_CONDITION_NOT_ALLOWED", rej)
-	}
-
-	workerCtx.Identity.ToolCallID = "c07-worker-collect"
-	wReceipt, rej := callWW04Tool(t, reg, "watch", map[string]any{
-		"conditions": []any{map[string]any{"kind": "process_done", "handles": []any{"cmd-202"}}},
-		"delivery":   "collect",
-	}, workerCtx)
-	if rej != nil {
-		t.Fatalf("worker collect watch rejected: %+v", rej)
-	}
-	if wReceipt["destination"] != "job" || wReceipt["delivery"] != "collect" {
-		t.Fatalf("worker receipt = %+v, want destination=job delivery=collect", wReceipt)
-	}
-
-	workerCtx.Identity.ToolCallID = "c07-worker-set-wake"
-	_, rej = callWW04Tool(t, reg, "watch_control", map[string]any{
-		"handle":    wReceipt["handle"],
-		"operation": "set_delivery",
-		"delivery":  "wake",
-	}, workerCtx)
-	if rej == nil || rej.Code != policycode.WatchWakeNotAllowed {
-		t.Fatalf("worker set_delivery=wake got %+v, want WATCH_WAKE_NOT_ALLOWED", rej)
-	}
-
-	// 5. web_research profile: cannot watch workspace/process/worker conditions.
-	webCtx := coordCtx("c07-web-research")
-	webCtx.Identity.Agent = "web_research"
-	webCtx.Identity.WorkerJobID = "web-job-c07"
-	for _, disallowed := range []map[string]any{
-		{"kind": "process_done", "handles": []any{"cmd-301"}},
-		{"kind": "file_change", "root": "repo", "path": "README.md"},
-		{"kind": "git_ref", "root": "repo", "ref": "refs/heads/main"},
-	} {
-		_, rej = callWW04Tool(t, reg, "watch", map[string]any{"conditions": []any{disallowed}}, webCtx)
-		if rej == nil || rej.Code != policycode.WaitConditionNotAllowed {
-			t.Fatalf("web_research condition %+v got %+v, want WAIT_CONDITION_NOT_ALLOWED", disallowed, rej)
-		}
-	}
-
-	checkWW04ExplicitWatchCapacity(t, reg, coordCtx)
-
-}
-
-func checkWW04ExplicitWatchCapacity(t *testing.T, reg *tools.DefaultRegistry, coordCtx func(string) tools.ToolContext) {
-	t.Helper()
-	// 6. Capacity validation: 8 live explicit watches succeed, 9th rejected with WATCH_CAPACITY_REACHED and
-	// reclaimable handles.
-	for i := range MaxLiveExplicitWatches {
-		_, r := callWW04Tool(t, reg, "watch", map[string]any{
-			"conditions": []any{map[string]any{"kind": "timer", "delay_ms": 60000}},
-		}, coordCtx(fmt.Sprintf("c07-cap-%d", i)))
-		if r != nil {
-			t.Fatalf("capacity slot %d failed: %+v", i, r)
-		}
-	}
-	_, rej := callWW04Tool(t, reg, "watch", map[string]any{
-		"conditions": []any{map[string]any{"kind": "timer", "delay_ms": 60000}},
-	}, coordCtx("c07-cap-overflow"))
-	if rej == nil || rej.Code != policycode.WatchCapacityReached {
-		t.Fatalf("9th live explicit watch got %+v, want WATCH_CAPACITY_REACHED", rej)
-	}
-	reclaimable, _ := rej.Data["watch_reclaimable_handles"].([]string)
-	if len(reclaimable) != MaxLiveExplicitWatches {
-		t.Fatalf("reclaimable handles len = %d, want %d", len(reclaimable), MaxLiveExplicitWatches)
-	}
-}
-
-func checkWW04CoordinatorWatchSurface(t *testing.T) {
-	t.Helper()
-	// 1. Coordinator surface catalog matrix: verify watch/watch_control placement rules across surfaces.
-	cat, err := surfacecatalog.Load()
-	testutil.FailErr(t, "surfacecatalog.Load", err)
-	if len(cat.SurfaceIDs()) == 0 {
-		t.Fatal("expected non-empty coordinator surface catalog")
-	}
-	floorWatchCount := 0
-	for _, surfaceID := range cat.SurfaceIDs() {
-		plan, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: surfaceID}, 1)
-		testutil.FailErr(t, "CompileToolPlan "+surfaceID, err)
-		if !plan.Immediate("watch") {
-			continue
-		}
-		floorWatchCount++
-		if !plan.Immediate("watch_control") {
-			t.Fatalf("surface %s starts watches and does not offer watch_control", surfaceID)
-		}
-	}
-	if floorWatchCount == 0 {
-		t.Fatal("no coordinator surface offers watch")
-	}
 }
 
 // TestWW04_C08_RaceCollectWaitWake covers ledger slot C08-race-collect-wait-wake:
@@ -416,7 +141,7 @@ func TestWW04_C08_RaceCollectWaitWake(t *testing.T) {
 				waitTimedOut.Store(true)
 				return
 			}
-			selRes, sErr := trialStore.SelectOrPark(t.Context(), SelectRequest{
+			selRes, sErr := SelectOrPark(t.Context(), t, trialStore, SelectRequest{
 				Owner:     trialOwner,
 				Handles:   []string{rec.Handle},
 				AllowPark: false,
@@ -687,7 +412,7 @@ func TestWW04_C10_ExpiryCancelRace(t *testing.T) {
 	testutil.FailErr(t, "register long-expiry watch", err)
 
 	// 1. Wait timeout BEFORE either watch expires (deadline at +1m < short expiry +2m).
-	parkTimeout, err := store.SelectOrPark(t.Context(), SelectRequest{
+	parkTimeout, err := SelectOrPark(t.Context(), t, store, SelectRequest{
 		Owner:     owner,
 		Handles:   []string{wShort.Handle, wLong.Handle},
 		AllowPark: true,
@@ -719,7 +444,7 @@ func TestWW04_C10_ExpiryCancelRace(t *testing.T) {
 	wokeMu.Unlock()
 
 	// 2. Expiry BEFORE wait deadline (park deadline at +5m, short watch expires at +2m).
-	parkExpiry, err := store.SelectOrPark(t.Context(), SelectRequest{
+	parkExpiry, err := SelectOrPark(t.Context(), t, store, SelectRequest{
 		Owner:     owner,
 		Handles:   []string{wShort.Handle, wLong.Handle},
 		AllowPark: true,
@@ -1028,18 +753,10 @@ func checkWW04BashCommandWatchHandoff(t *testing.T, base time.Time) {
 	auth := Authority{RootSessionID: owner.SessionID}
 
 	// A derived and an explicit watch on one command deliver its end once.
-	derived, err := store.HandoffDerivedCommand(t.Context(), owner, auth, "cmd-bg-1", 42)
+	derived, err := store.WatchDerivedCommand(t.Context(), owner, auth, "cmd-bg-1")
 	testutil.FailErr(t, "handoff derived command", err)
-	if derived.WatchHandle == "" || derived.WaitCondition.Kind != ConditionWatchMatch || derived.OutputCursor != 42 {
+	if derived.Handle == "" {
 		t.Fatalf("unexpected derived handoff: %+v", derived)
-	}
-	bound := DerivedCommandHandoffBound("cmd-bg-1", 42)
-	boundJSON, err := json.Marshal(bound)
-	testutil.FailErr(t, "marshal handoff bound", err)
-	derivedJSON, err := json.Marshal(derived)
-	testutil.FailErr(t, "marshal derived handoff", err)
-	if len(boundJSON) < len(derivedJSON) || bound.WaitCondition.Kind != derived.WaitCondition.Kind || bound.Handle != derived.Handle {
-		t.Fatalf("handoff bound %s does not cover registered handoff %s", boundJSON, derivedJSON)
 	}
 	explicit, err := store.Register(t.Context(), RegisterRequest{
 		Owner:      owner,
@@ -1055,7 +772,7 @@ func checkWW04BashCommandWatchHandoff(t *testing.T, base time.Time) {
 	if len(matches) != 2 {
 		t.Fatalf("completion matched %d watches, want both", len(matches))
 	}
-	selected, err := store.SelectOrPark(t.Context(), SelectRequest{Owner: owner, Handles: []string{derived.WatchHandle}})
+	selected, err := SelectOrPark(t.Context(), t, store, SelectRequest{Owner: owner, Handles: []string{derived.Handle}})
 	testutil.FailErr(t, "wait on derived watch", err)
 	if len(selected.Matches) != 1 {
 		t.Fatalf("wait on derived watch returned %+v", selected)
@@ -1070,11 +787,11 @@ func checkWW04BashCommandWatchHandoff(t *testing.T, base time.Time) {
 		h1Wakes.Add(1)
 	})
 	// H1: park on derived watch, then exit.
-	h1, err := store.HandoffDerivedCommand(t.Context(), owner, auth, "cmd-h1", 0)
+	h1, err := store.WatchDerivedCommand(t.Context(), owner, auth, "cmd-h1")
 	testutil.FailErr(t, "handoff h1", err)
-	parkedH1, err := store.SelectOrPark(t.Context(), SelectRequest{
+	parkedH1, err := SelectOrPark(t.Context(), t, store, SelectRequest{
 		Owner:     owner,
-		Handles:   []string{h1.WatchHandle},
+		Handles:   []string{h1.Handle},
 		AllowPark: true,
 		ParkLease: awaitstore.Lease{SessionID: owner.SessionID, ProjectID: owner.ProjectID, Deadline: clk.Now().Add(5 * time.Minute)},
 	})
@@ -1091,15 +808,15 @@ func checkWW04BashCommandWatchHandoff(t *testing.T, base time.Time) {
 	}
 
 	// H2: exit before select -> immediate in-turn delivery, no duplicate collect.
-	h2, err := store.HandoffDerivedCommand(t.Context(), owner, auth, "cmd-h2", 0)
+	h2, err := store.WatchDerivedCommand(t.Context(), owner, auth, "cmd-h2")
 	testutil.FailErr(t, "handoff h2", err)
 	_, err = store.RecordProcessDone(t.Context(), owner.SessionID, ProcessCompletionFact{
 		OccurrenceID: "h2:exit:128", Handle: "cmd-h2", Outcome: "satisfied", Report: "exit_code=128",
 	})
 	testutil.FailErr(t, "complete h2", err)
-	selH2, err := store.SelectOrPark(t.Context(), SelectRequest{
+	selH2, err := SelectOrPark(t.Context(), t, store, SelectRequest{
 		Owner:     owner,
-		Handles:   []string{h2.WatchHandle},
+		Handles:   []string{h2.Handle},
 		AllowPark: true,
 	})
 	testutil.FailErr(t, "select h2", err)
@@ -1108,7 +825,7 @@ func checkWW04BashCommandWatchHandoff(t *testing.T, base time.Time) {
 	}
 
 	// H3: quiet derived collection without explicit wait.
-	h3, err := store.HandoffDerivedCommand(t.Context(), owner, auth, "cmd-h3", 0)
+	h3, err := store.WatchDerivedCommand(t.Context(), owner, auth, "cmd-h3")
 	testutil.FailErr(t, "handoff h3", err)
 	_, err = store.RecordProcessDone(t.Context(), owner.SessionID, ProcessCompletionFact{
 		OccurrenceID: "h3:exit:0", Handle: "cmd-h3", Outcome: "satisfied", Report: "exit_code=0",

@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlsplit
 
+import plan_rows
 from capture_storage import ledger_path
 from git_fixture import fixture_git
 from host_route_stub import host_route
@@ -195,12 +196,11 @@ class TestTB06SidecarRestores(unittest.TestCase):
 
                 def tool(_app, session_id, name, args):
                     self.assertEqual(session_id, "session")
-                    if name == "command":
+                    self.assertEqual(name, "command")
+                    if not plan_rows.changes_plan(args):
                         raw = re.search(r"fromhex\('([a-f0-9]+)'\)", args["command"])
                         self.assertIsNotNone(raw)
                         original_path.write_bytes(bytes.fromhex(raw.group(1)))
-                    else:
-                        self.assertEqual(name, "update_progress")
                     return "tool", {"outcome": "completed"}, {}
 
                 slot = next(slot for slot in tb06.TB06_SIDECAR_SLOTS if slot.variant == variant)

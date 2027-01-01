@@ -153,7 +153,7 @@ func (s *checkSources) version() (identity commandSourceIdentity, start tools.Ve
 }
 
 func settledCheckSource(ctx context.Context, tc tools.ToolContext) commandSourceIdentity {
-	revision, root := sourceledger.SettledVerificationState(ctx, tc.Source.Observations, tools.HostWriteRoot(tc))
+	revision, root := sourceledger.VerificationState(ctx, tc.Source.Observations, tools.HostWriteRoot(tc))
 	return commandSourceIdentity{Revision: revision, Root: root}
 }
 

@@ -94,7 +94,7 @@ func TestCommandGuidanceFactsMatchExecutionSurface(t *testing.T) {
 			}
 			prompts.MergeWorkspaceRootsVars(vars, tc.roots, activeRootID)
 			host := prompts.HostFacts{
-				Profiles:              profiles,
+				Profiles:              sandbox.ProfilesFor(profiles, len(tc.roots) > 0),
 				RootCount:             len(tc.roots),
 				HasGit:                len(tc.roots) > 0,
 				HasAnyGitRoot:         len(tc.roots) > 0,

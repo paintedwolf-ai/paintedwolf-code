@@ -545,6 +545,13 @@
           "unauthorized",
           "forbidden"
         ],
+        "no_editable_file": [
+          "source_path_denied",
+          "source_not_found",
+          "source_binary",
+          "source_content_too_large",
+          "editor_document_not_found"
+        ],
         "notice_rail_suppressed": [
           "source_view_not_found",
           "source_workspace_mismatch",
@@ -712,7 +719,8 @@
         "visual_perception",
         "command",
         "terminal",
-        "file"
+        "file",
+        "comparison"
       ]
     },
     "ApprovalTargetKind": {
@@ -1236,6 +1244,12 @@
         ]
       }
     },
+    "ContentReviewSkipDuration": {
+      "values": [
+        "day",
+        "always"
+      ]
+    },
     "ContentTrustTier": {
       "values": [
         "trusted",
@@ -1385,7 +1399,8 @@
         "records_coded",
         "database_host_owned",
         "plan_invalid",
-        "records_held"
+        "records_held",
+        "records_failed"
       ],
       "groups": {
         "recovery_safe": [
@@ -1430,7 +1445,8 @@
           "interrupted",
           "budget_exceeded",
           "filling",
-          "records_held"
+          "records_held",
+          "records_failed"
         ],
         "undecided": [
           "recovery",
@@ -1820,6 +1836,43 @@
         "branch",
         "remote",
         "tag"
+      ]
+    },
+    "GitRefusalReason": {
+      "values": [
+        "branch_exists",
+        "branch_missing",
+        "revision_required",
+        "single_upstream_required",
+        "paths_required",
+        "path_limit",
+        "path_outside_repository",
+        "path_parent_not_folder",
+        "unsupported_file_kind",
+        "operation_unsupported",
+        "operation_in_progress",
+        "nothing_in_progress",
+        "unresolved_conflicts",
+        "marks_of_another_bisect",
+        "ignored_files_in_the_way",
+        "repository_changed",
+        "index_entry_invalid",
+        "stash_missing",
+        "stash_invalid",
+        "stash_ambiguous",
+        "repository_too_large",
+        "copy_limit",
+        "lfs_change_unsupported",
+        "submodule_change_unsupported",
+        "nested_repository_unavailable",
+        "sparse_checkout_unsupported",
+        "replacement_history_unsupported",
+        "repository_root_required",
+        "linked_storage_missing",
+        "storage_link_not_followed",
+        "fetch_head_malformed",
+        "git_view_unavailable",
+        "git_command_failed"
       ]
     },
     "GraphEdgeKind": {
@@ -3503,6 +3556,12 @@
         "shutdown"
       ]
     },
+    "TurnEffectKind": {
+      "values": [
+        "ends",
+        "parks"
+      ]
+    },
     "TurnOrigin": {
       "values": [
         "user",
@@ -3767,6 +3826,7 @@
         "relation_removed",
         "budget",
         "sql_error",
+        "source_ended",
         "session_stopped",
         "stored_state_unreadable"
       ]

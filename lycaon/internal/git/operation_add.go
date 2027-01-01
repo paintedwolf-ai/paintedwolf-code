@@ -44,7 +44,7 @@ func (p *preparedOperation) copyNestedRepo(effect gitstate.Effect, root, scratch
 		return err
 	}
 	if err != nil || nested.Root != source {
-		return operationRefusal("unsupported_file_kind", clean)
+		return operationRefusal(RefusedUnsupportedFileKind, clean)
 	}
 	head, err := ResolveOptionalObject(effect, source, "HEAD^{commit}")
 	if err != nil {
@@ -52,7 +52,7 @@ func (p *preparedOperation) copyNestedRepo(effect gitstate.Effect, root, scratch
 	}
 	p.nestedHeads[clean] = head
 	if _, err := changeGit(effect, p.scratch, p.opts, "clone", "--shared", "--no-checkout", "--no-hardlinks", "--", source, filepath.Join(scratch, clean)); err != nil {
-		return operationRefusal("nested_repository_unavailable", clean)
+		return operationRefusal(RefusedNestedRepositoryUnavailable, clean)
 	}
 	return nil
 }
@@ -81,10 +81,10 @@ func (p *preparedOperation) indexContent(ctx context.Context, scratch, path stri
 	}
 	if entry.mode.IsDir() {
 		if p.request.Kind != "add" {
-			return RestoreContent{}, operationRefusal("submodule_change_unsupported", path)
+			return RestoreContent{}, operationRefusal(RefusedSubmoduleChangeUnsupported, path)
 		}
 		if _, nested := p.nestedHeads[path]; !nested {
-			return RestoreContent{}, operationRefusal("submodule_change_unsupported", path)
+			return RestoreContent{}, operationRefusal(RefusedSubmoduleChangeUnsupported, path)
 		}
 		content := []byte(entry.oid + "\n")
 		sum := sha256.Sum256(content)

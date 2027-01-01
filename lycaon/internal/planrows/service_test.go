@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/planrows"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
@@ -22,28 +23,28 @@ import (
 const (
 	planService = "plan"
 	session     = "coordinator"
-	toolSession = "tool"
 )
 
 type fixture struct {
 	t       *testing.T
 	bench   *recordcommitstest.Bench
-	plans   *progress.SQLStore
+	plans   *progresstest.Store
 	session string
 	turn    string
 	surface string
+	content progress.ContentNow
 	ops     int
 }
 
 func newFixture(t *testing.T, more ...string) *fixture {
 	t.Helper()
-	sessions := append([]string{session, toolSession}, more...)
+	sessions := append([]string{session}, more...)
 	b := recordcommitstest.New(t, sessions...)
 	for _, id := range sessions {
 		testdbseed.InsertWorkflowRun(t, b.DB(), "run-"+id, id, testdbseed.DefaultProjectID)
 	}
-	f := &fixture{t: t, bench: b, session: session, turn: "turn-1", plans: progress.NewSQLStore(b.DB(), sessionstore.NewSQL(b.DB()))}
-	b.Services = map[string]recordcommits.Service{planService: &planrows.Service{Plans: f.plans}}
+	f := &fixture{t: t, bench: b, session: session, turn: "turn-1", plans: progresstest.Over(b.DB(), progress.NewSQLStore(b.DB(), sessionstore.NewSQL(b.DB())))}
+	b.Services = map[string]recordcommits.Service{planService: &planrows.Service{Plans: f.plans.SQLStore}}
 	b.Open()
 	return f
 }
@@ -100,12 +101,19 @@ func (f *fixture) update(at int, set map[string]any) recordrelations.WriteReques
 	return r
 }
 
+// remove is a DELETE of the item as it is now.
+func (f *fixture) remove(at int) recordrelations.WriteRequest {
+	r := f.update(at, nil)
+	r.Op, r.Values = recordrelations.RequestDelete, nil
+	return r
+}
+
 func (f *fixture) propose(requests ...recordrelations.WriteRequest) (*recordcommits.Call, *recordcommits.Proposal) {
 	f.t.Helper()
 	f.ops++
 	op := fmt.Sprintf("op-%d", f.ops)
 	call := f.bench.Store.Begin(f.session, "call-"+op, f.session)
-	p, err := call.Propose(f.t.Context(), op, requests, recordcommitstest.Admit(map[string]recordcommits.Preparer{planService: planrows.Preparer{TurnID: f.turn, ReportTurn: progress.OnReportTurn(f.surface)}}))
+	p, err := call.Propose(f.t.Context(), op, requests, recordcommitstest.Admit(map[string]recordcommits.Preparer{planService: planrows.Preparer{TurnID: f.turn, ReportTurn: progress.OnReportTurn(f.surface), Content: f.content}}))
 	testutil.FailErr(f.t, "propose", err)
 	return call, p
 }
@@ -144,70 +152,103 @@ func reason(err error) string {
 	return ""
 }
 
-// The same edits through rows and through update_progress leave the same plan
-// and tell the chat the same.
-func TestRowsAndTheToolLeaveOnePlan(t *testing.T) {
+// Edits of one commit leave the plan that their order says, and the chat shows each
+// commit once.
+func TestRowsEditThePlan(t *testing.T) {
 	f := newFixture(t)
-	text := func(s string) *string { return &s }
-	tool := func(m progress.Mutation) {
-		t.Helper()
-		_, err := f.plans.Apply(t.Context(), toolSession, m, progress.ApplyOptions{TurnID: "turn-1"})
-		testutil.FailErr(t, "update_progress", err)
-	}
 	for _, step := range []struct {
-		tool progress.Mutation
 		rows func() []recordrelations.WriteRequest
+		want []string
 	}{
-		{
-			progress.Mutation{Replace: []progress.RowSpec{{Label: "survey"}, {Label: "build"}, {Label: "polish", State: "optional"}}},
-			func() []recordrelations.WriteRequest {
-				return []recordrelations.WriteRequest{f.item("survey", "pending", nil), f.item("build", "pending", nil), f.item("polish", "optional", nil)}
-			},
-		},
-		{
-			progress.Mutation{Add: []progress.AddRowSpec{{Label: "review"}}},
-			func() []recordrelations.WriteRequest {
-				return []recordrelations.WriteRequest{f.item("review", "pending", nil)}
-			},
-		},
-		{
-			progress.Mutation{Add: []progress.AddRowSpec{{Label: "first", AfterID: "start"}}},
-			func() []recordrelations.WriteRequest {
-				return []recordrelations.WriteRequest{f.item("first", "pending", int64(1))}
-			},
-		},
-		{
-			progress.Mutation{Update: []progress.UpdateRowSpec{{ID: "p1", State: text("done")}, {ID: "p2", Label: text("build it")}}},
-			func() []recordrelations.WriteRequest {
-				return []recordrelations.WriteRequest{f.update(1, map[string]any{"state": "done"}), f.update(2, map[string]any{"label": " build it "})}
-			},
-		},
-		{
-			progress.Mutation{Update: []progress.UpdateRowSpec{{ID: "p2", State: text("na")}, {ID: "p4", State: text("done")}, {ID: "p5", State: text("done")}}},
-			func() []recordrelations.WriteRequest {
-				return []recordrelations.WriteRequest{f.update(0, map[string]any{"state": "done"}), f.update(2, map[string]any{"state": "na"}), f.update(3, map[string]any{"state": "done"})}
-			},
-		},
+		{func() []recordrelations.WriteRequest {
+			return []recordrelations.WriteRequest{f.item("survey", "pending", nil), f.item("build", "pending", nil), f.item("polish", "optional", nil)}
+		}, []string{"p1 pending:survey", "p2 pending:build", "p3 optional:polish"}},
+		{func() []recordrelations.WriteRequest {
+			return []recordrelations.WriteRequest{f.item("review", "pending", nil)}
+		}, []string{"p1 pending:survey", "p2 pending:build", "p4 pending:review", "p3 optional:polish"}},
+		{func() []recordrelations.WriteRequest {
+			return []recordrelations.WriteRequest{f.item("first", "pending", int64(1))}
+		}, []string{"p5 pending:first", "p1 pending:survey", "p2 pending:build", "p4 pending:review", "p3 optional:polish"}},
+		{func() []recordrelations.WriteRequest {
+			return []recordrelations.WriteRequest{f.update(1, map[string]any{"state": "done"}), f.update(2, map[string]any{"label": " build it "})}
+		}, []string{"p5 pending:first", "p1 done:survey", "p2 pending:build it", "p4 pending:review", "p3 optional:polish"}},
+		{func() []recordrelations.WriteRequest {
+			return []recordrelations.WriteRequest{f.remove(1), f.update(0, map[string]any{"state": "done"}), f.remove(3)}
+		}, []string{"p5 done:first", "p2 pending:build it", "p3 optional:polish"}},
+		{func() []recordrelations.WriteRequest {
+			return []recordrelations.WriteRequest{f.remove(0), f.remove(1), f.remove(2), f.item("next request", "pending", nil)}
+		}, []string{"p6 pending:next request"}},
 	} {
-		tool(step.tool)
 		f.must(step.rows()...)
-		want, err := f.plans.Snapshot(t.Context(), toolSession)
-		testutil.FailErr(t, "read tool plan", err)
-		got := f.snapshot()
-		if !slices.EqualFunc(got.Rows, want.Rows, func(a, b progress.Row) bool { return a.ID == b.ID && a.Label == b.Label && a.State == b.State }) {
-			t.Fatalf("rows left %v, the tool %v", got.Rows, want.Rows)
+		var got []string
+		for _, r := range f.snapshot().Rows {
+			got = append(got, r.ID+" "+r.State+":"+r.Label)
+		}
+		if !slices.Equal(got, step.want) {
+			t.Fatalf("rows left %v, want %v", got, step.want)
 		}
 	}
-	kinds := func(id string) (out []api.MessageKind) {
-		messages, err := sessionstore.NewSQL(f.bench.DB()).GetMessages(t.Context(), id)
-		testutil.FailErr(t, "read messages", err)
-		for _, m := range messages {
-			out = append(out, m.Kind)
-		}
-		return out
+	messages, err := sessionstore.NewSQL(f.bench.DB()).GetMessages(t.Context(), session)
+	testutil.FailErr(t, "read messages", err)
+	var kinds []api.MessageKind
+	for _, m := range messages {
+		kinds = append(kinds, m.Kind)
 	}
-	if rows, tool := kinds(session), kinds(toolSession); len(tool) == 0 || !slices.Equal(rows, tool) {
-		t.Fatalf("rows told the chat %v, the tool %v", rows, tool)
+	if want := slices.Repeat([]api.MessageKind{api.MessageKindProgressUpdate}, 6); !slices.Equal(kinds, want) {
+		t.Fatalf("the chat shows %v, want %v", kinds, want)
+	}
+}
+
+// A check that names no artifact is about the source tree as it is when the row is
+// written. Nothing else makes the host look at the tree.
+func TestACheckWithoutAnArtifactIsAboutTheTreeAsItIs(t *testing.T) {
+	bare := func(change ...func(map[string]any)) func(map[string]any) {
+		return func(row map[string]any) {
+			for _, column := range []string{"artifact_kind", "artifact_identity", "artifact_version"} {
+				delete(row, column)
+			}
+			for _, c := range change {
+				c(row)
+			}
+		}
+	}
+	tree := progress.VerificationArtifact{Kind: progress.VerificationArtifactSourceTree, Identity: "root", Version: "now"}
+	for _, c := range []struct {
+		name   string
+		known  bool
+		row    func(map[string]any)
+		want   progress.VerificationArtifact
+		reads  int
+		reason progress.WriteRefusalReason
+	}{
+		{name: "nothing named", known: true, row: bare(), want: tree, reads: 1},
+		{name: "the kind alone", known: true, row: bare(func(row map[string]any) { row["artifact_kind"] = "source_tree" }), want: tree, reads: 1},
+		{name: "a named tree", known: true, row: func(map[string]any) {}, want: progress.VerificationArtifact{Kind: progress.VerificationArtifactSourceTree, Identity: "tree", Version: "1"}},
+		{name: "a file without a version", known: true, row: bare(func(row map[string]any) { row["artifact_kind"], row["artifact_identity"] = "file", "a.pdf" }), reason: progress.WriteCheckInvalid},
+		{name: "a tree that cannot be read", row: bare(), reads: 1, reason: progress.WriteCheckInvalid},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, reads := newFixture(t), 0
+			f.content = func(context.Context, progress.VerificationArtifact) (progress.VerificationArtifact, bool, error) {
+				reads++
+				return tree, c.known, nil
+			}
+			f.must(f.item("work", "pending", nil))
+			f.must(f.update(0, map[string]any{"label": "the work"}))
+			if reads != 0 {
+				t.Fatalf("an item read the tree %d times", reads)
+			}
+			err := f.commit(f.check(1, c.row))
+			if reason(err) != string(c.reason) || c.reason == "" && err != nil {
+				t.Fatalf("commit: %v, want %q", err, c.reason)
+			}
+			if reads != c.reads {
+				t.Errorf("the check read the tree %d times, want %d", reads, c.reads)
+			}
+			if check := f.snapshot().Rows[0].Verification; c.reason == "" && check.Objective.Artifact != c.want {
+				t.Errorf("the check is about %+v, want %+v", check.Objective.Artifact, c.want)
+			}
+		})
 	}
 }
 
@@ -242,7 +283,7 @@ func TestAPlanCommitAppliesWholeOrNotAtAll(t *testing.T) {
 			return []recordrelations.WriteRequest{f.check(number(f, 0), set("expected", "perhaps"))}
 		},
 		progress.WriteStaleBasis: func(f *fixture) []recordrelations.WriteRequest {
-			stale := f.update(0, map[string]any{"state": "done"})
+			stale := f.remove(0)
 			stale.Before["label"] = "another text"
 			return []recordrelations.WriteRequest{stale}
 		},
@@ -302,8 +343,8 @@ func TestAPlanCommitIsJudgedAsAWhole(t *testing.T) {
 func TestCompetingWritersRefuseAnApprovedCommitWhole(t *testing.T) {
 	done := "done"
 	for name, compete := range map[string]func(*fixture) error{
-		"update_progress": func(f *fixture) error {
-			_, err := f.plans.Apply(f.t.Context(), session, progress.Mutation{Update: []progress.UpdateRowSpec{{ID: "p1", State: &done}}}, progress.ApplyOptions{})
+		"a host check": func(f *fixture) error {
+			_, err := f.plans.Apply(f.t.Context(), session, progresstest.Edit{Update: []progresstest.Change{{ID: "p1", State: &done}}}, progresstest.Turn{})
 			return err
 		},
 		"another commit": func(f *fixture) error { return f.commit(f.update(0, map[string]any{"label": "renamed"})) },
@@ -376,7 +417,7 @@ func TestAReplacementCheckKnowsWhatItReplaces(t *testing.T) {
 	}
 }
 
-// A receipt decides a check that a row declared as it decides the tool's.
+// A receipt decides a check that a row declared.
 func TestAReceiptDecidesARowsCheck(t *testing.T) {
 	f := newFixture(t)
 	item := f.item("work", "pending", nil)
@@ -385,12 +426,9 @@ func TestAReceiptDecidesARowsCheck(t *testing.T) {
 	if record.Decision.Status != api.VerificationDecisionUnverified || record.Objective.TurnID != f.turn {
 		t.Fatalf("declared %+v", record)
 	}
-	_, err := f.plans.Apply(t.Context(), session, progress.Mutation{}, progress.ApplyOptions{
-		CurrentArtifact: record.Objective.Artifact,
-		Observation: &progress.VerificationObservation{
-			CheckID: record.CheckID, ReceiptID: "receipt", Objective: record.Objective, Method: progress.VerificationMethodTestSuite, Selector: "./...", Observed: "pass", Count: 3, Executed: true,
-		},
-	})
+	_, err := f.plans.See(t.Context(), session, progress.Observed{Artifact: record.Objective.Artifact, Observation: progress.VerificationObservation{
+		CheckID: record.CheckID, ReceiptID: "receipt", Objective: record.Objective, Method: progress.VerificationMethodTestSuite, Selector: "./...", Observed: "pass", Count: 3, Executed: true,
+	}})
 	testutil.FailErr(t, "observe", err)
 	var readers recordrelations.Readers
 	planrows.Bind(&readers, f.plans, session, func(_ context.Context, declared progress.VerificationArtifact) (progress.VerificationArtifact, bool, error) {
@@ -423,18 +461,18 @@ func TestNumbersAreNeverGivenOutAgain(t *testing.T) {
 	items[item.ID.(int64)], checks[check.ID.(int64)] = true, true
 	f.must(item, check)
 	take("a commit")
-	_, err := f.plans.Apply(t.Context(), session, progress.Mutation{Replace: []progress.RowSpec{{Label: "replaced"}}}, progress.ApplyOptions{TurnID: "turn-1"})
-	testutil.FailErr(t, "update_progress", err)
+	_, err := f.plans.Apply(t.Context(), session, progresstest.Edit{Replace: []progresstest.Item{{Label: "replaced"}}}, progresstest.Turn{ID: "turn-1"})
+	testutil.FailErr(t, "replace the plan", err)
 	n, err := progress.ItemNumber(f.snapshot().Rows[0].ID)
 	testutil.FailErr(t, "item number", err)
 	if items[int64(n)] {
-		t.Fatal("update_progress took a number that was given out")
+		t.Fatal("the new plan took a number that was given out")
 	}
 	items[int64(n)] = true
-	take("update_progress")
+	take("a replaced plan")
 	testutil.FailErr(t, "clear", f.plans.Clear(t.Context(), session))
 	take("a rewind")
-	f.plans = progress.NewSQLStore(f.bench.DB(), sessionstore.NewSQL(f.bench.DB()))
+	f.plans = progresstest.Over(f.bench.DB(), progress.NewSQLStore(f.bench.DB(), sessionstore.NewSQL(f.bench.DB())))
 	take("a restart")
 }
 

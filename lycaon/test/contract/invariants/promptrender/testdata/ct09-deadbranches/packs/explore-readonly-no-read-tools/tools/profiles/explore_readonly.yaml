@@ -1,17 +1,11 @@
 id: explore_readonly
 description: Readonly reviewer without command
 command_effects: [read_only]
+record_write_operations:
+  - notes.insert
+  - deliveries.insert
+  - shared_findings.insert
 tools:
-  recall: sticky
-  record_finding: sticky
-  pack_board: sticky
-  read_findings: sticky
-  read_review: sticky
-  request_decision: sticky
-  message_coordinator: sticky
-  complete_leg: sticky
   skills_read: sticky
-  wait: sticky
 deny_tools:
   - command
-wait_conditions: [http_ready, port_ready]

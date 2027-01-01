@@ -186,7 +186,7 @@ func checkWW06RestartAtMatchCommit(t *testing.T, base time.Time) {
 	}
 
 	// Claim via SelectOrPark delivers exactly once.
-	sel, err := store.SelectOrPark(t.Context(), SelectRequest{
+	sel, err := SelectOrPark(t.Context(), t, store, SelectRequest{
 		Owner:     owner,
 		Handles:   []string{rec.Handle},
 		AllowPark: false,
@@ -197,7 +197,7 @@ func checkWW06RestartAtMatchCommit(t *testing.T, base time.Time) {
 		t.Fatalf("expected single delivery on select, got %+v", sel)
 	}
 	// Replaying same ToolCallID returns identical delivery receipt without duplicate delivery.
-	selReplay, err := store.SelectOrPark(t.Context(), SelectRequest{
+	selReplay, err := SelectOrPark(t.Context(), t, store, SelectRequest{
 		Owner:     owner,
 		Handles:   []string{rec.Handle},
 		AllowPark: false,
@@ -581,7 +581,7 @@ func checkWW06StopWhileRootAndWorkerWatchesPark(t *testing.T, base time.Time) {
 	})
 	testutil.FailErr(t, "register worker watch", err)
 
-	parked, err := store.SelectOrPark(t.Context(), SelectRequest{
+	parked, err := SelectOrPark(t.Context(), t, store, SelectRequest{
 		Owner:     owner,
 		Handles:   []string{rootRec.Handle},
 		AllowPark: true,
@@ -1297,7 +1297,7 @@ func runWW06History(t *testing.T, seed int64, ops []ww06Op, injectFault func(ste
 				continue
 			}
 			w := sess.Watches[op.WatchSlot%len(sess.Watches)]
-			res, err := store.SelectOrPark(ctx, SelectRequest{
+			res, err := SelectOrPark(ctx, t, store, SelectRequest{
 				Owner:     owner,
 				Handles:   []string{w.Handle},
 				AllowPark: op.AllowPark,

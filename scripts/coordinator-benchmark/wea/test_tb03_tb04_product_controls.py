@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
+import plan_rows
 from wea import tb03_tb04_sidecar_runner as workers, tb06_sidecar_runner as edits
 
 
@@ -29,7 +30,7 @@ class TestWorkerSidecarProductControls(unittest.TestCase):
                         self.assertEqual(workers._open_coordinator(app, Path("sample"), "dispatch"), ("sid", "project", "root"))
                         close.assert_not_called()
                 self.assertEqual(tool.call_args.args[2:], (
-                    "update_progress", {"replace": [{"label": "Execute worker slot"}, {"label": "Verify outcome"}]},
+                    "command", plan_rows.add("Execute worker slot", "Verify outcome"),
                 ))
                 self.assertEqual(app.request.call_args.args[0], "/v1/sessions/sid/prompts")
                 self.assertEqual(app.request.call_args.args[1]["text"], "dispatch")

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -149,21 +150,25 @@ func (s *SQLStore) rollbackApprovalOperation(ctx context.Context, checkpointID s
 }
 
 func (s *SQLStore) eachPreparedApprovalOperation(ctx context.Context, state toolcontract.ReviewStateAdmission, visit func(preparedApprovalOperation) error) error {
-	return s.withAuthoritySnapshot(ctx, func(snapshot authoritySnapshot) error {
+	operations := bootrecovery.Items{Kind: "approval"}
+	err := s.withAuthoritySnapshot(ctx, func(snapshot authoritySnapshot) error {
 		return snapshot.queries.ScanPreparedApprovalOperations(ctx, func(row db.ListPreparedApprovalOperationsRow) error {
-			op := preparedApprovalOperation{CheckpointID: row.CheckpointID, SessionID: row.SessionID, authorityFormat: row.AuthorityFormat}
-			if err := json.Unmarshal([]byte(row.OptionJson), &op.Option); err != nil {
-				return fmt.Errorf("decode approval operation %s: %w", op.CheckpointID, err)
-			}
-			if op.authorityFormat != "" {
-				option, release, err := snapshot.approvedOption(ctx, state, operationAuthoritySource(op.CheckpointID), op.Option)
-				if err != nil {
-					return err
+			return operations.Settle(ctx, row.CheckpointID, func(ctx context.Context) error {
+				op := preparedApprovalOperation{CheckpointID: row.CheckpointID, SessionID: row.SessionID, authorityFormat: row.AuthorityFormat}
+				if err := json.Unmarshal([]byte(row.OptionJson), &op.Option); err != nil {
+					return fmt.Errorf("decode approval operation %s: %w", op.CheckpointID, err)
 				}
-				defer release()
-				op.Option = option
-			}
-			return visit(op)
+				if op.authorityFormat != "" {
+					option, release, err := snapshot.approvedOption(ctx, state, operationAuthoritySource(op.CheckpointID), op.Option)
+					if err != nil {
+						return err
+					}
+					defer release()
+					op.Option = option
+				}
+				return visit(op)
+			})
 		})
 	})
+	return errors.Join(operations.Err(), err)
 }

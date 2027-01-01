@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/indexwatch"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/rowsecrets"
 	"github.com/lycaon/lycaon/internal/secretharvest"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
@@ -85,7 +86,7 @@ func observeRefusedPrograms(gc *oar.GuardContext, obs confine.Observation) {
 	if execution.SandboxAdviceApplies() {
 		refusals = obs.RefusedFailed.Refusals()
 	}
-	observeSandboxRefusals(gc, refusals)
+	observeSandboxRefusals(gc, obs.Unanswered(refusals))
 }
 
 func refusedOperations(programs confine.RefusedPrograms) []string {
@@ -184,6 +185,40 @@ func observeGitTransport(gc *oar.GuardContext, transports []confine.GitTransport
 		data["git_transport_exit_code"] = gc.Execution.GitTransportExitCode
 		return
 	}
+}
+
+// observeAccessReviews publishes the answers people gave about refused paths,
+// and any reviews still awaiting an answer.
+func observeAccessReviews(gc *oar.GuardContext, reviews []confine.AccessReview) {
+	guidance := ""
+	for _, review := range reviews {
+		var paths *[]string
+		switch {
+		case review.Answer == confine.AccessApproved && review.Access == confine.AccessWrite:
+			paths = &gc.Refusals.ApprovedWritePaths
+		case review.Answer == confine.AccessApproved:
+			paths = &gc.Refusals.ApprovedReadPaths
+		case review.Answer == confine.AccessPending && review.Access == confine.AccessWrite:
+			paths = &gc.Refusals.PendingWritePaths
+		case review.Answer == confine.AccessPending:
+			paths = &gc.Refusals.PendingReadPaths
+		case review.Access == confine.AccessWrite:
+			paths = &gc.Refusals.DeclinedWritePaths
+		default:
+			paths = &gc.Refusals.DeclinedReadPaths
+		}
+		*paths = appendUnique(*paths, review.Path)
+		if review.Guidance != "" {
+			guidance = review.Guidance
+		}
+	}
+	data := map[string]any{"tool": gc.Invocation.Tool}
+	if guidance != "" {
+		data["user_guidance"] = guidance
+	}
+	gc.PutRejectData(policycode.SandboxAccessApproved.String(), data)
+	gc.PutRejectData(policycode.SandboxAccessDeclined.String(), data)
+	gc.PutRejectData(policycode.SandboxAccessPending.String(), data)
 }
 
 // observeSandboxRefusals publishes what the kernel refused, grouped by the
@@ -435,13 +470,14 @@ func ObserveEditorConfigMismatch(gc *oar.GuardContext, raised guidance.ToolResul
 }
 
 // ObserveGitNoRepositoryOnWriteLeg publishes a program's write-leg Git miss and
-// whether the profile holds its answer to post-tool policy.
+// the query that tells what changed in the folder.
 func ObserveGitNoRepositoryOnWriteLeg(gc *oar.GuardContext, raised guidance.ToolResultFacts) {
 	if gc == nil || !raised.HasCode(policycode.GitNoRepositoryOnWriteLeg) {
 		return
 	}
 	gc.Source.GitNoRepositoryOnWriteLeg = true
-	gc.PutRejectData(policycode.GitNoRepositoryOnWriteLeg.String(), raised.FeedbackFor(policycode.GitNoRepositoryOnWriteLeg).Details)
+	rootID, _ := raised.FeedbackFor(policycode.GitNoRepositoryOnWriteLeg).Details["root_id"].(string)
+	gc.ObserveFileHistory(rootID, "")
 }
 
 // ObserveGitStashUnfinished publishes what an unfinished stash command did.
@@ -515,6 +551,17 @@ func ObserveLostVersion(gc *oar.GuardContext, lost *guidance.LostVersion) {
 	})
 }
 
+// ObserveRowSecrets publishes the columns in which the host replaced a secret
+// value to post-tool policy.
+func ObserveRowSecrets(gc *oar.GuardContext, found rowsecrets.Found) {
+	if gc == nil || len(found.References)+len(found.Masked) == 0 {
+		return
+	}
+	gc.PutRejectData(policycode.RowSecretReplaced.String(), map[string]any{
+		"row_secret_references": found.References, "row_secret_masks": found.Masked,
+	})
+}
+
 // ObserveDatabaseLimitedFiles publishes the files a program's database
 // statements left out at the resource limit to post-tool policy.
 func ObserveDatabaseLimitedFiles(gc *oar.GuardContext, raised guidance.ToolResultFacts) {
@@ -522,6 +569,15 @@ func ObserveDatabaseLimitedFiles(gc *oar.GuardContext, raised guidance.ToolResul
 		return
 	}
 	gc.PutRejectData(policycode.CommandDatabaseLimitedFiles.String(), raised.FeedbackFor(policycode.CommandDatabaseLimitedFiles).Details)
+}
+
+// ObserveCommandEndedWithTurn publishes the statements that did not run after
+// the row that ends or parks the turn.
+func ObserveCommandEndedWithTurn(gc *oar.GuardContext, raised guidance.ToolResultFacts) {
+	if gc == nil || !raised.HasCode(policycode.CommandEndedWithTurn) {
+		return
+	}
+	gc.PutRejectData(policycode.CommandEndedWithTurn.String(), raised.FeedbackFor(policycode.CommandEndedWithTurn).Details)
 }
 
 // UnlistedValueObservations returns every distinct (relation, column)

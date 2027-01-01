@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
@@ -441,7 +442,7 @@ func (m *Service) executePromptRun(
 	}
 	execution.FinalOutputID = result.LastOutputID
 	if err := m.PostTurn.After(toolreach.WithRequest(ctx, result.Reach), postturn.Ended{
-		SessionID: sessionID, ProfileID: assembly.ProfileID, AnswerID: result.LastAssistantID, Tools: result.TurnTools,
+		SessionID: sessionID, ProfileID: assembly.ProfileID, AnswerID: result.LastAssistantID, Tools: result.TurnTools, Parked: result.Parked,
 	}); err != nil {
 		return execution, err
 	}

@@ -1,6 +1,7 @@
 package planrows_test
 
 import (
+	"context"
 	"fmt"
 	"reflect"
 	"slices"
@@ -68,15 +69,11 @@ func (h *checkHistory) observe(receipt, result string) {
 	if was == nil {
 		return
 	}
-	out, err := h.plans.Apply(h.t.Context(), session, progress.Mutation{}, progress.ApplyOptions{
-		CurrentArtifact: was.Objective.Artifact,
-		Observation: &progress.VerificationObservation{
-			CheckID: was.CheckID, ReceiptID: receipt, Objective: was.Objective, Method: progress.VerificationMethodTestSuite,
-			Selector: "./...", Observed: result, Count: 3, Executed: true,
-		},
-	})
+	now, err := h.plans.Observe(h.t.Context(), session, progress.Observed{Artifact: was.Objective.Artifact, Observation: progress.VerificationObservation{
+		CheckID: was.CheckID, ReceiptID: receipt, Objective: was.Objective, Method: progress.VerificationMethodTestSuite,
+		Selector: "./...", Observed: result, Count: 3, Executed: true,
+	}})
 	testutil.FailErr(h.t, "observe "+receipt, err)
-	now := out.ObservedCheck
 	if now.Record.CheckID != was.CheckID || now.Record.Decision.ReceiptID != receipt {
 		h.t.Fatalf("receipt %s of check %d left %+v", receipt, was.CheckID, now.Record)
 	}
@@ -151,6 +148,34 @@ func TestEachCheckKeepsItsOwnDecisionInEveryOrder(t *testing.T) {
 			if got := h.read(); len(got) != len(h.want) || len(got) > 0 && !reflect.DeepEqual(got, h.want) {
 				t.Fatalf("order %d step %d: checks %+v, want %+v", order, i, got, h.want)
 			}
+		}
+	}
+}
+
+// A change of the plan reads the project's files only for a check that is about
+// them as they are now, and once for all of a commit's checks.
+func TestOnlyACheckOfTheFilesAsTheyAreReadsThem(t *testing.T) {
+	f := newFixture(t)
+	now := progress.VerificationArtifact{Kind: progress.VerificationArtifactSourceTree, Identity: "digest", Version: "rev"}
+	readings := 0
+	f.content = func(context.Context, progress.VerificationArtifact) (progress.VerificationArtifact, bool, error) {
+		readings++
+		return now, true, nil
+	}
+	testutil.FailErr(t, "plan", f.commit(f.item("first", "pending", nil), f.item("second", "pending", nil), f.item("third", "pending", nil)))
+	testutil.FailErr(t, "tick", f.commit(f.update(0, map[string]any{"state": "done"})))
+	testutil.FailErr(t, "check of a stated version", f.commit(f.check(2)))
+	if readings != 0 {
+		t.Fatalf("read the files %d times without a check of them", readings)
+	}
+	current := func(values map[string]any) { values["artifact_identity"], values["artifact_version"] = nil, nil }
+	testutil.FailErr(t, "checks of the files as they are", f.commit(f.check(2, current), f.check(3, current)))
+	if readings != 1 {
+		t.Errorf("read the files %d times for one commit, want once", readings)
+	}
+	for _, row := range f.snapshot().Rows[1:] {
+		if row.Verification == nil || row.Verification.Objective.Artifact != now {
+			t.Errorf("item %s is checked against %+v, want %+v", row.ID, row.Verification, now)
 		}
 	}
 }

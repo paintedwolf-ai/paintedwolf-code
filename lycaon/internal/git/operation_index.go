@@ -109,7 +109,7 @@ func readOperationIndexWithLimit(ctx context.Context, dir string, opts gitexec.O
 		fileMode := indexModeToFileMode(uint32(mode))
 		entries[operationIndexKey{path, stage}] = operationIndexEntry{fields[1], fileMode}
 		if len(entries) > maxEntries {
-			return operationRefusal("repository_entry_limit")
+			return operationRefusal(RefusedRepositoryTooLarge)
 		}
 		return nil
 	})
@@ -333,7 +333,7 @@ func readOperationBlob(ctx context.Context, dir string, entry operationIndexEntr
 		return RestoreContent{}, nil
 	}
 	if entry.mode.IsDir() {
-		return RestoreContent{}, operationRefusal("submodule_change_unsupported")
+		return RestoreContent{}, operationRefusal(RefusedSubmoduleChangeUnsupported)
 	}
 	if validObjectID(entry.oid) && ctx.Err() == nil {
 		if cached, ok := operationBlobCache.Load(entry.oid); ok {

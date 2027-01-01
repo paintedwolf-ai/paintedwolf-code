@@ -6,12 +6,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/textfile"
@@ -26,7 +28,7 @@ import (
 // applyPinned publishes a program's prepared bytes at the destination and
 // source revisions it captured. It needs no conversational read and never
 // advances one; a moved revision is a conflict and nothing is retried.
-func (t *WriteTool) applyPinned(ctx context.Context, input WriteInput, tctx tools.ToolContext, resolved projectpaths.Resolved) (WriteResult, error) {
+func (t *WriteTool) applyPinned(ctx context.Context, input WriteInput, tctx tools.ToolContext, resolved projectpaths.Resolved, review ContentReview) (WriteResult, error) {
 	if !capturedPin(input.Destination, toolcontract.DestinationRevision) || !sameLocation(resolved, input.Destination) {
 		return WriteResult{}, unsupportedWriteAdmission()
 	}
@@ -56,7 +58,7 @@ func (t *WriteTool) applyPinned(ctx context.Context, input WriteInput, tctx tool
 		text := st.Content
 		before = &text
 	}
-	return t.writeText(ctx, tctx, resolved, st, before, input, func(final string) (landing, error) {
+	return t.writeText(ctx, tctx, resolved, st, before, input, review, func(final string) (landing, error) {
 		landed, err := landPinnedText(ctx, tctx, resolved, st, input, final, "", func() error { return revisions.Verify(ctx, tctx, input.Sources...) })
 		if conflictsWithPin(err) {
 			return landing{}, &ExecutionRevisionConflict{Path: resolved.DisplayPath, Pinned: input.Destination, Cause: err}
@@ -136,7 +138,7 @@ func landPinnedText(ctx context.Context, tctx tools.ToolContext, resolved projec
 // stream door. Either way the file holds the bytes as given. Text output keeps
 // the write gates (content review, syntax health); binary output is reviewed
 // by size and hash, never by its raw bytes.
-func (t *WriteTool) applyPinnedBytes(ctx context.Context, input WriteInput, tctx tools.ToolContext, resolved projectpaths.Resolved) (written WriteResult, _ error) {
+func (t *WriteTool) applyPinnedBytes(ctx context.Context, input WriteInput, tctx tools.ToolContext, resolved projectpaths.Resolved, review ContentReview) (written WriteResult, _ error) {
 	if !capturedPin(input.Destination, toolcontract.DestinationRevision) || !sameLocation(resolved, input.Destination) {
 		return WriteResult{}, unsupportedWriteAdmission()
 	}
@@ -153,7 +155,7 @@ func (t *WriteTool) applyPinnedBytes(ctx context.Context, input WriteInput, tctx
 	defer releaseMetadata()
 	if input.Source != nil {
 		if input.SourceBytes > readcaps.MaxMutationBytes {
-			return t.applyPinnedStream(ctx, input, tctx, resolved, revisions)
+			return t.applyPinnedStream(ctx, input, tctx, resolved, revisions, review)
 		}
 		releaseBytes, err := revisions.reserveWorking(ctx, 2*input.SourceBytes)
 		if err != nil {
@@ -205,7 +207,7 @@ func (t *WriteTool) applyPinnedBytes(ctx context.Context, input WriteInput, tctx
 		// The review compares text with text; the program's line endings return
 		// to what it leaves.
 		before, text := st.Content, strings.ReplaceAll(content, "\r\n", "\n")
-		return t.writeText(ctx, tctx, resolved, st, &before, WriteInput{Path: input.Path, Content: text, Destination: input.Destination}, func(final string) (landing, error) {
+		return t.writeText(ctx, tctx, resolved, st, &before, WriteInput{Path: input.Path, Content: text, Destination: input.Destination}, review, func(final string) (landing, error) {
 			finished, _ := textfile.WithLineEndingsOf(content, final)
 			landed, err := landPinnedText(ctx, tctx, resolved, st, input, finished, encoding, admitSources)
 			if conflictsWithPin(err) {
@@ -215,6 +217,13 @@ func (t *WriteTool) applyPinnedBytes(ctx context.Context, input WriteInput, tctx
 		})
 	}
 	if input.Append && exists && (st.Disk == nil || int64(len(st.Content))+int64(len(input.Bytes)) > readcaps.MaxMutationBytes) {
+		if review != nil {
+			beforeSummary := revisionBinarySummary(current)
+			afterSummary := fmt.Sprintf("Append %d bytes (total %d bytes)", len(input.Bytes), current.ContentBytes+int64(len(input.Bytes)))
+			if err := review.ApproveBinary(ctx, beforeSummary, afterSummary, tctx); err != nil {
+				return WriteResult{}, err
+			}
+		}
 		result, err := landPinnedAppend(ctx, tctx, resolved, input.Destination, bytes.NewReader(input.Bytes), int64(len(input.Bytes)), admitSources)
 		if err != nil {
 			return WriteResult{}, err
@@ -245,9 +254,16 @@ func (t *WriteTool) applyPinnedBytes(ctx context.Context, input WriteInput, tctx
 			text := st.Content
 			before = &text
 		}
-		return t.writeText(ctx, tctx, resolved, st, before, WriteInput{Path: input.Path, Content: string(proposed), Destination: input.Destination}, func(final string) (landing, error) {
+		return t.writeText(ctx, tctx, resolved, st, before, WriteInput{Path: input.Path, Content: string(proposed), Destination: input.Destination}, review, func(final string) (landing, error) {
 			return land([]byte(final))
 		})
+	}
+	if review != nil {
+		beforeSummary := revisionBinarySummary(current)
+		afterSummary := fmt.Sprintf("Binary or non-text content (%d bytes, sha256 %s)", len(proposed), textfile.SHA256(proposed))
+		if err := review.ApproveBinary(ctx, beforeSummary, afterSummary, tctx); err != nil {
+			return WriteResult{}, err
+		}
 	}
 	landed, err := land(proposed)
 	if err != nil {

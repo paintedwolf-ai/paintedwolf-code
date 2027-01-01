@@ -1,6 +1,7 @@
 package invariants_test
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"testing"
@@ -188,6 +189,7 @@ func TestRecordWriteDeclarationLawsRejectInvalidCatalogs(t *testing.T) {
           settles: commit
           service: github.com/lycaon/lycaon/internal/findings.(*SQLStore).Append
           effect: host_state
+          approval: { unjudged: a fixture }
 `)
 		if _, err := recordrelations.Parse(raw); err == nil {
 			t.Fatal("Parse accepted authority column session_id as agent")
@@ -217,6 +219,7 @@ func TestRecordWriteDeclarationLawsRejectInvalidCatalogs(t *testing.T) {
           settles: commit
           service: github.com/lycaon/lycaon/internal/findings.(*SQLStore).Append
           effect: host_state
+          approval: { unjudged: a fixture }
 `)
 			if _, err := recordrelations.Parse(raw); err == nil {
 				t.Fatalf("Parse accepted owner %q past ownership", badOwner)
@@ -247,12 +250,14 @@ func TestRecordWriteDeclarationLawsRejectInvalidCatalogs(t *testing.T) {
           settles: commit
           service: github.com/lycaon/lycaon/internal/findings.(*SQLStore).Append
           effect: host_state
+          approval: { unjudged: a fixture }
         - id: bad_rel.b
           owner: [{ role: worker_leg }]
           forms: [insert]
           settles: commit
           service: github.com/lycaon/lycaon/internal/findings.(*SQLStore).Append
           effect: host_state
+          approval: { unjudged: a fixture }
 `)
 		if _, err := recordrelations.Parse(raw); err == nil || !strings.Contains(err.Error(), "overlap") {
 			t.Fatalf("Parse overlapping operations err = %v, want overlap error", err)
@@ -268,12 +273,13 @@ func TestRecordWriteDeclarationLawsRejectInvalidCatalogs(t *testing.T) {
 						"payload": {Authority: recordrelations.ColumnAgent, Shape: recordrelations.ShapeText},
 					},
 					Operations: []recordrelations.WriteOperation{{
-						ID:      "rel_a.insert",
-						Owner:   []recordrelations.WriteOwnerRule{{Role: recordrelations.OwnerWorkerLeg}},
-						Forms:   []recordrelations.WriteFormSpec{{Kind: recordrelations.WriteFormInsert}},
-						Settles: recordrelations.SettleCommit,
-						Service: "github.com/lycaon/lycaon/internal/findings.(*SQLStore).Append",
-						Effect:  recordrelations.EffectHostState,
+						Approval: recordrelations.RowApproval{Unjudged: "a fixture"},
+						ID:       "rel_a.insert",
+						Owner:    []recordrelations.WriteOwnerRule{{Role: recordrelations.OwnerWorkerLeg}},
+						Forms:    []recordrelations.WriteFormSpec{{Kind: recordrelations.WriteFormInsert}},
+						Settles:  recordrelations.SettleCommit,
+						Service:  "github.com/lycaon/lycaon/internal/findings.(*SQLStore).Append",
+						Effect:   recordrelations.EffectHostState,
 					}},
 				}),
 				"rel_b": baseEntry(&recordrelations.WriteSpec{
@@ -281,12 +287,13 @@ func TestRecordWriteDeclarationLawsRejectInvalidCatalogs(t *testing.T) {
 						"payload": {Authority: recordrelations.ColumnAgent, Shape: recordrelations.ShapeJSON},
 					},
 					Operations: []recordrelations.WriteOperation{{
-						ID:      "rel_b.insert",
-						Owner:   []recordrelations.WriteOwnerRule{{Role: recordrelations.OwnerWorkerLeg}},
-						Forms:   []recordrelations.WriteFormSpec{{Kind: recordrelations.WriteFormInsert}},
-						Settles: recordrelations.SettleCommit,
-						Service: "github.com/lycaon/lycaon/internal/findings.(*SQLStore).Append",
-						Effect:  recordrelations.EffectHostState,
+						Approval: recordrelations.RowApproval{Unjudged: "a fixture"},
+						ID:       "rel_b.insert",
+						Owner:    []recordrelations.WriteOwnerRule{{Role: recordrelations.OwnerWorkerLeg}},
+						Forms:    []recordrelations.WriteFormSpec{{Kind: recordrelations.WriteFormInsert}},
+						Settles:  recordrelations.SettleCommit,
+						Service:  "github.com/lycaon/lycaon/internal/findings.(*SQLStore).Append",
+						Effect:   recordrelations.EffectHostState,
 					}},
 				}),
 			},
@@ -323,6 +330,7 @@ func TestRecordWriteDeclarationLawsRejectInvalidCatalogs(t *testing.T) {
           settles: commit
           service: github.com/lycaon/lycaon/internal/findings.(*SQLStore).Append
           effect: host_state
+          approval: { unjudged: a fixture }
 `)
 		if _, err := recordrelations.Parse(raw); err == nil {
 			t.Fatal("Parse accepted profiles field inside write block")
@@ -330,4 +338,23 @@ func TestRecordWriteDeclarationLawsRejectInvalidCatalogs(t *testing.T) {
 	})
 
 	_ = slices.Contains([]string{}, "")
+}
+
+func TestRecordWritePolicyAndReleasedDenials(t *testing.T) {
+	bundled, err := sandbox.LoadToolProfiles()
+	contractcheck.FailErr(t, "load profiles", err)
+	i := slices.IndexFunc(bundled, func(p sandbox.ToolProfile) bool { return p.ID == "coordinator" })
+	if i < 0 {
+		t.Fatal("missing coordinator")
+	}
+	p := bundled[i]
+	p.DenyTools = []string{"task"}
+	p.DenyRecordWriteOperations, err = sandbox.TranslateReleasedSelectors(p.DenyTools, nil, nil, nil)
+	contractcheck.FailErr(t, "translate denials", err)
+	p.RecordWriteOperations = append(slices.Clone(p.RecordWriteOperations), "workers.insert")
+	boundary := sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{p})
+	reach, ok := boundary.ProfileRecordsReach(context.Background(), "session", p.ID, recordrelations.Topology{SessionID: "session"})
+	if !ok || reach.WriteOperations["workers.insert"] || !reach.WriteOperations["workers.results_ahead"] || !reach.WriteOperations["workers.stop"] {
+		t.Fatalf("profile writes after task denial: %v", reach.WriteOperations)
+	}
 }

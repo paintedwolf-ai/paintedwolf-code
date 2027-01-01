@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/programtest"
+	"github.com/lycaon/lycaon/internal/session/processcontrol"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -173,6 +174,34 @@ func TestStopReachesTheProgramItsCardNamed(t *testing.T) {
 			}
 			f.wantCards(t, []string{"sleep 60"})
 			f.wantRunning(t, "sleep 61")
+		})
+	}
+}
+
+// A kill names what it signaled and leaves nothing uncertain. The end it asked
+// for is then told as a stop of the agent, not as a refusal.
+func TestAKillNamesItsTargetAndItsEndIsNoFailure(t *testing.T) {
+	for _, stop := range []string{"kill HANDLE", "kill -s INT HANDLE", "pkill -f 'sleep 6'"} {
+		t.Run(stop, func(t *testing.T) {
+			f := newStopFixture(t, "")
+			handle := f.start(t, "sleep 60")
+			out := f.run(t, strings.Replace(stop, "HANDLE", handle, 1))
+			signal := "TERM"
+			if strings.Contains(stop, "INT") {
+				signal = "INT"
+			}
+			want := []tools.SignaledProgram{{Handle: handle, Command: "sleep 60 &", Signal: signal}}
+			if out.Status != 0 || out.UncertainEffects != 0 || out.CompletedEffects != 1 || !slices.Equal(out.Signaled, want) || out.OmittedSignaled != 0 {
+				t.Fatalf("stop = %+v, want signaled %+v and no uncertain effect", out, want)
+			}
+			_, _, err := f.Background.Lifecycle.Wait(t.Context(), f.Session, handle)
+			testutil.FailErr(t, "wait for the stopped job", err)
+			var end bgprocess.Completion
+			testutil.WaitFor(t, "the end of "+handle, func() (ok bool) { end, ok = f.Completion(handle); return ok })
+			report := processcontrol.CommandCompletionDigest(end)
+			if !strings.Contains(report, "termination=stopped_by_agent") || strings.Contains(report, "TOOL_OWNER_INTERRUPTED") || strings.Contains(report, "Rejected") || strings.Contains(report, "exec_failure") {
+				t.Fatalf("end of the stopped job: %s", report)
+			}
 		})
 	}
 }

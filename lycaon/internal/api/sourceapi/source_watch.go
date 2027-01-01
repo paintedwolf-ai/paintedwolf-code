@@ -473,8 +473,8 @@ func (s *Watch) seedSourceWatch(ctx context.Context, p *project.Project, attempt
 
 // observeWorkspaceChanges reconciles a batch before the watcher publishes it:
 // the ledger records the named paths, then open documents fold in the bytes.
-// A window the watcher could not name needs the full inventory pass, which
-// runs on its own.
+// A window the watcher could not name, or a checkout at another Git position,
+// needs the full inventory pass, which runs on its own.
 func (s *Watch) observeWorkspaceChanges(ctx context.Context, p *project.Project, batch sourcefeed.ExternalBatch) {
 	if s.Git != nil && (batch.Resync || batch.GitChanged()) {
 		s.Git.ScheduleWorktreeRefresh(ctx, p.ID)
@@ -482,12 +482,16 @@ func (s *Watch) observeWorkspaceChanges(ctx context.Context, p *project.Project,
 	if batch.LeavesTree() {
 		return
 	}
-	if batch.Resync || batch.HeadMoved || len(batch.Changes) == 0 {
+	if batch.Resync || batch.HeadMoved && s.headMovedSincePass(ctx, p) {
 		s.scheduleWorkspaceInventory(ctx, p)
 	} else {
 		s.observeLedgerPaths(ctx, p, batch)
 	}
 	s.RevalidateEditorDocuments(ctx, p, batch)
+}
+
+func (s *Watch) headMovedSincePass(ctx context.Context, p *project.Project) bool {
+	return s.SourceInventory == nil || s.SourceInventory.HeadMovedSincePass(ctx, p.ID, sourceInventoryRequest(p).Roots)
 }
 
 func (s *Watch) observeLedgerPaths(ctx context.Context, p *project.Project, batch sourcefeed.ExternalBatch) {

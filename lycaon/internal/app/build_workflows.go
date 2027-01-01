@@ -17,7 +17,6 @@ import (
 	"github.com/lycaon/lycaon/internal/session/coordinatorcontrol"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/worker"
-	"github.com/lycaon/lycaon/internal/workflow"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -63,10 +62,10 @@ func (b *serveBuilder) wireWorkflowScanServices() error {
 	}
 	b.git.status = git.NewStatusCache(b.git.mgr)
 	releaseGitStatus := b.git.status.RegisterRepochangeObserver()
-	b.startup.resources.Track("git-status-observer", 22, func(context.Context) error { releaseGitStatus(); return nil })
+	b.startup.resources.TrackInput("git-status-observer", 22, func(context.Context) error { releaseGitStatus(); return nil })
 	b.git.repoSets = git.NewRepoSetCache(git.DefaultStatusCacheTTL)
 	releaseRepoSets := b.git.repoSets.RegisterRepochangeObserver()
-	b.startup.resources.Track("git-repo-set-observer", 22, func(context.Context) error { releaseRepoSets(); return nil })
+	b.startup.resources.TrackInput("git-repo-set-observer", 22, func(context.Context) error { releaseRepoSets(); return nil })
 
 	snapshotStore := b.storage.SourceLedger.Snapshots
 
@@ -198,13 +197,15 @@ func (b *serveBuilder) wireWorkflowConditions() error {
 
 	if b.settings.Service != nil && b.settings.Service.Review != nil {
 		contentApply := &toolhost.ContentApplyService{
-			Mgr:    b.sessions.Checkpoints,
-			Review: b.settings.Service.Review,
-			PhaseSrc: &workflow.PhaseContentReviewSource{
-				Runs: b.workflows.Manager.Policy,
-			},
+			Mgr:      b.sessions.Checkpoints,
+			Review:   b.settings.Service.Review,
+			Skips:    b.sessions.ReviewSkips,
+			Workflow: b.workflows.Manager.Policy,
 		}
 		b.execution.Host.Mutations.SetContentApply(contentApply)
+		if b.execution.Host.Executor != nil && b.execution.Host.Executor.Approvals != nil {
+			b.execution.Host.Executor.Approvals.SetContentReview(contentApply)
+		}
 	}
 	if b.execution.Host != nil && b.workflows.Manager != nil {
 		releaseBlueprintObserver := b.execution.Host.Mutations.SetBlueprintWriteObserver(b.workflows.Manager.Blueprints)

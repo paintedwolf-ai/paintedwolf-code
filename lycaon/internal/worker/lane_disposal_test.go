@@ -119,7 +119,7 @@ func TestShelvingCarriesEarlierPendingChanges(t *testing.T) {
 	f.deliverWith(t, "job-1", "checkpoint-1")
 	f.deliverWith(t, "job-2", "")
 	f.deliverWith(t, "job-3", "checkpoint-3")
-	_, err := f.run(t, ShelveOverlayTool, "call-shelve", map[string]any{"overlay_id": "result-job-3", "reason": "later"})
+	_, err := f.shelve(t, "call-shelve", "result-job-3", "later")
 	testutil.FailErr(t, "shelve", err)
 	states := f.changeStates(t)
 	for _, id := range []string{"result-job-1", "result-job-3"} {
@@ -164,7 +164,7 @@ func TestEndedRoundsKeepTheirChanges(t *testing.T) {
 	}
 	var resultID string
 	testutil.FailErr(t, "read result", f.db.QueryRowContext(t.Context(), `SELECT id FROM worker_results WHERE worker_job_id = 'job-1'`).Scan(&resultID))
-	_, err = f.run(t, ShelveOverlayTool, "call-shelve", map[string]any{"overlay_id": resultID, "reason": "later"})
+	_, err = f.shelve(t, "call-shelve", resultID, "later")
 	testutil.FailErr(t, "shelve the failed round's changes", err)
 	testutil.FailErr(t, "deliver job-1 outcome", f.queue.MarkOutcomeDelivered(t.Context(), "job-1"))
 
@@ -275,7 +275,7 @@ func TestSettlementKeepsUnpublishedWorkAndUnreadableLanes(t *testing.T) {
 					if fault == "missing" {
 						testdbseed.InsertSession(t, f.db, "child", testdbseed.DefaultProjectID)
 						testutil.FailErr(t, "bind child", q.SetChildSessionID(ctx, task.ID, "child"))
-						acceptReport(t, q, task.ID, "child")
+						acceptReport(t, q, task.ID)
 					}
 					won, err := q.Complete(ctx, task, api.WorkerResult{Status: "complete"})
 					if saveFails {

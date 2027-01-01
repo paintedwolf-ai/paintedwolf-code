@@ -240,6 +240,12 @@ func (s *Service) screenResponseOutput(ctx context.Context, req ToolRequest, res
 	}
 	resp.InlineBudgetBytes = budget
 
+	if resp.StdoutCut {
+		resp.Stdout = resp.Stdout[:scr.ScreenableEnd(resp.Stdout, len(resp.Stdout))]
+	}
+	if resp.StderrCut {
+		resp.Stderr = resp.Stderr[:scr.ScreenableEnd(resp.Stderr, len(resp.Stderr))]
+	}
 	screenedStdout, redStdout := pythonevidence.ScreenText(scr, resp.Stdout)
 	screenedStderr, redStderr := pythonevidence.ScreenText(scr, resp.Stderr)
 	resp.UnresolvedPlaces = unresolvedPlaces(screenedStdout, screenedStderr, docs, scr)
@@ -343,21 +349,45 @@ func (s *Service) executionScreener(ctx context.Context, echo *secretcap.EchoScr
 		scr = active.ForExecution(context.WithoutCancel(ctx))
 	}
 	if echo != nil {
-		scr = runEvidenceScreen{echo, scr}
+		scr = runEvidenceScreen{echoScreener{echo}, scr}
 	}
 	return scr
 }
 
-type runEvidenceScreen struct {
-	echo    *secretcap.EchoScreen
-	durable pythonevidence.SecretScreener
+// echoScreener counts a text that a run's echo screen rewrote as one redaction.
+type echoScreener struct{ *secretcap.EchoScreen }
+
+func (s echoScreener) ScreenText(text string) (string, int) {
+	projected := s.ReferenceEchoes(text)
+	if projected == text {
+		return text, 0
+	}
+	return projected, 1
 }
 
+// runEvidenceScreen applies every screen of a run in order.
+type runEvidenceScreen []pythonevidence.SecretScreener
+
 func (s runEvidenceScreen) ScreenText(text string) (string, int) {
-	projected := s.echo.ReferenceEchoes(text)
-	out, count := s.durable.ScreenText(projected)
-	if text != projected {
-		count++
+	total := 0
+	for _, screen := range s {
+		var count int
+		text, count = screen.ScreenText(text)
+		total += count
 	}
-	return out, count
+	return text, total
+}
+
+// ScreenableEnd returns an end that suits every screen, since where one stops can
+// split what another finds.
+func (s runEvidenceScreen) ScreenableEnd(text string, end int) int {
+	for {
+		before := end
+		for _, screen := range s {
+			end = screen.ScreenableEnd(text, end)
+		}
+		if end == before {
+			return end
+		}
+	}
 }

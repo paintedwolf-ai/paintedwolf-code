@@ -58,7 +58,6 @@ func TestTryAutoAdvanceCoordinatorPolicyParks(t *testing.T) {
 
 func TestPlanResearchCoordinatorAdvanceRecipe(t *testing.T) {
 	mgr, _, blueprintMgr, projectDir := testManagerWithRegistry(t)
-	reg := registerAdvanceToolTestRegistry(t, mgr)
 	ctx := context.Background()
 
 	run, err := startRun(ctx, mgr, "sess-1", "plan", "1.0.1")
@@ -75,7 +74,7 @@ func TestPlanResearchCoordinatorAdvanceRecipe(t *testing.T) {
 		t.Fatalf("TryAutoAdvance must not leave research; phase = %q", advanced.CurrentPhase)
 	}
 
-	// research_satisfied is coordinator-controlled; stamp then workflow_advance leaves.
+	// research_satisfied is coordinator-controlled; stamp then a phase exit leaves.
 	vars, err := mgr.Store.Runs.GetScaffoldVars(ctx, run.ID)
 	testutil.FailErr(t, "GetScaffoldVars", err)
 	vars["research_satisfied"] = true
@@ -83,11 +82,9 @@ func TestPlanResearchCoordinatorAdvanceRecipe(t *testing.T) {
 		testutil.FailErr(t, "UpdateVars research_satisfied", err)
 	}
 
-	result := runAdvanceTool(t, reg, projectDir)
-	if result.Error != "" {
-		t.Fatalf("workflow_advance on coordinator research: error=%q result=%+v", result.Error, result)
-	}
-	if result.Run == nil || result.Run.CurrentPhase != "expand" {
-		t.Fatalf("workflow_advance should advance research→expand; run=%+v", result.Run)
+	left, err := leavePhase(t, rowsOf(t, mgr), "sess-1", "")
+	testutil.FailErr(t, "leave research", err)
+	if left.Other != "expand" {
+		t.Fatalf("result = %+v, want expand", left)
 	}
 }

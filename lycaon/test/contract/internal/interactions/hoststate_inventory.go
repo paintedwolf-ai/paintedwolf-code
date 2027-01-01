@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 )
 
@@ -110,6 +111,7 @@ type stateObservation struct {
 	PythonResolvesSecrets    bool
 	SecretProcessEnvAdmitted bool
 	CanNameSecretVariable    bool
+	QueriesReviews           bool
 	Activated                []string
 	Remaining                []string
 }
@@ -127,6 +129,7 @@ func observe(loaded map[string]bool, auth hoststate.TurnAuthority) stateObservat
 		PythonResolvesSecrets:    flag("python_resolves_secrets"),
 		SecretProcessEnvAdmitted: flag("secret_process_env_admitted"),
 		CanNameSecretVariable:    flag("can_name_secret_variable"),
+		QueriesReviews:           auth.Reader.CanQueryTable(string(recordrelations.ReviewSubjects)),
 		Remaining:                auth.Reader.Requestable(),
 	}
 	for _, meta := range auth.Metas {

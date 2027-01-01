@@ -117,10 +117,11 @@ func (l *landingPreview) evaluate(entry ManifestEntry) error {
 	entry.Final = final
 	var change PlannedChange
 	var conflict *PromotionConflict
-	mergeRegular := resolution.Choice == ResolutionApplyWorker && !respelled && !entry.Deleted && !entry.DirectoryReplaced &&
-		(entry.Final.SHA256 != origin.Base.SHA256 || entry.Final.Mode.Perm() != origin.Base.Mode.Perm() || !sameAttributes(entry.Final.Xattrs, origin.Base.Xattrs)) &&
-		entry.Kind == layeredfs.EntryRegular && cur.Kind == entry.Kind && origin.Base.Kind == entry.Kind && len(origin.CandidateBases) == 0 && origin.Base.SHA256 != ""
-	if !resolved || mergeRegular {
+	// A choice settles what both changed. What the worker left as it was stays the project's.
+	sameKind := !entry.Deleted && !entry.DirectoryReplaced && cur.Kind == entry.Kind && origin.Base.Kind == entry.Kind && len(origin.CandidateBases) == 0
+	joins := resolution.Choice == ResolutionApplyWorker && sameKind &&
+		(entry.Kind == layeredfs.EntrySymlink || entry.Kind == layeredfs.EntryRegular && origin.Base.SHA256 != "")
+	if !resolved || joins {
 		var merged bool
 		change, conflict, merged, err = l.pr.evaluateLanding(entry, origin, cur)
 		if err != nil {
@@ -131,7 +132,7 @@ func (l *landingPreview) evaluate(entry ManifestEntry) error {
 	if resolved {
 		l.verify = true
 		// Text that does not join leaves only the whole version, whatever the worker started from.
-		if !mergeRegular || conflict != nil {
+		if !joins || conflict != nil {
 			change, err = resolvedChange(entry, cur, resolution)
 			if err != nil {
 				return err
@@ -168,6 +169,9 @@ func (l *landingPreview) evaluate(entry ManifestEntry) error {
 	switch {
 	case respelled:
 		return l.land(PlannedChange{Path: origin.Path, Action: ActionDelete}, change)
+	case change.Action == ActionNoop && cur.Kind != entry.Kind && !entry.Deleted,
+		change.Action == ActionNoop && leavesLink(entry):
+		return l.plan.place(change)
 	case change.Action == ActionNoop:
 		return l.plan.place(keptChange(entry))
 	default:

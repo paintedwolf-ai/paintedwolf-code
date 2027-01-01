@@ -2868,6 +2868,11 @@ func (q *Queries) ListSourceEffectsByIDs(ctx context.Context, arg ListSourceEffe
 }
 
 const listSourceEffectsForBriefClass = `-- name: ListSourceEffectsForBriefClass :many
+WITH engine_input AS (SELECT CAST(?7 AS TEXT) AS folders, CAST(?8 AS TEXT) AS workspaces), engine_folders AS (
+ SELECT CAST(f.value AS TEXT) AS folder FROM engine_input, json_each(folders) f
+), engine_workspaces AS (
+ SELECT CAST(w.value AS TEXT) AS folder FROM engine_input, json_each(workspaces) w
+)
 SELECT e.id AS effect_id, e.project_id, e.operation_id, e.file_id,
        COALESCE(e.before_version_id, '') AS before_version_id,
        e.after_version_id, e.root_id, e.path, e.from_root_id, e.from_path,
@@ -2883,16 +2888,21 @@ WHERE e.project_id = ?1 AND e.ordinal > ?2
   AND (o.branch_id = '' OR substr(o.branch_id, 1, 9) = 'worktree:')
   AND (o.origin != 'agent' OR o.session_id != ?4)
   AND (COALESCE(o.command_window_id, '') != '' AND o.session_id = ?4) = CAST(?5 AS INTEGER)
+  AND NOT (e.root_id IN (SELECT r.id FROM project_roots r WHERE r.project_id = e.project_id AND r.kind = 'outside')
+    AND EXISTS (SELECT 1 FROM engine_folders f WHERE e.path = f.folder OR substr(e.path, 1, length(f.folder) + 1) = f.folder || '/')
+    AND NOT EXISTS (SELECT 1 FROM engine_workspaces w WHERE e.path = w.folder OR substr(e.path, 1, length(w.folder) + 1) = w.folder || '/'))
 ORDER BY e.ordinal DESC LIMIT ?6
 `
 
 type ListSourceEffectsForBriefClassParams struct {
-	ProjectID       string `json:"project_id"`
-	Ordinal         int64  `json:"ordinal"`
-	ThroughOrdinal  int64  `json:"through_ordinal"`
-	ViewerSessionID string `json:"viewer_session_id"`
-	DuringCommand   int64  `json:"during_command"`
-	PageLimit       int64  `json:"page_limit"`
+	ProjectID        string `json:"project_id"`
+	Ordinal          int64  `json:"ordinal"`
+	ThroughOrdinal   int64  `json:"through_ordinal"`
+	ViewerSessionID  string `json:"viewer_session_id"`
+	DuringCommand    int64  `json:"during_command"`
+	PageLimit        int64  `json:"page_limit"`
+	EngineFolders    string `json:"engine_folders"`
+	EngineWorkspaces string `json:"engine_workspaces"`
 }
 
 type ListSourceEffectsForBriefClassRow struct {
@@ -2927,7 +2937,8 @@ type ListSourceEffectsForBriefClassRow struct {
 
 // One class of what a session's turn brief reads, so one class cannot fill the
 // other's page: the viewer's own command windows, or every other actor. Worker
-// branches and the viewer's own writes are in neither.
+// branches, the viewer's own writes and files in the engine's own folders, such
+// as a chat's scratch, are in neither.
 func (q *Queries) ListSourceEffectsForBriefClass(ctx context.Context, arg ListSourceEffectsForBriefClassParams) ([]ListSourceEffectsForBriefClassRow, error) {
 	rows, err := q.db.QueryContext(ctx, listSourceEffectsForBriefClass,
 		arg.ProjectID,
@@ -2936,6 +2947,8 @@ func (q *Queries) ListSourceEffectsForBriefClass(ctx context.Context, arg ListSo
 		arg.ViewerSessionID,
 		arg.DuringCommand,
 		arg.PageLimit,
+		arg.EngineFolders,
+		arg.EngineWorkspaces,
 	)
 	if err != nil {
 		return nil, err

@@ -1,15 +1,19 @@
 package workflowvalidate_test
 
 import (
-	"github.com/lycaon/lycaon/internal/configlayout"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/configlayout"
+
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/testutil"
+	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	workflowvalidation "github.com/lycaon/lycaon/internal/workflow/validation"
 	"github.com/lycaon/lycaon/internal/workflowdiag"
 	"github.com/lycaon/lycaon/internal/workflowvalidate"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // failClosedClass is one host stuckness class that ValidateCatalog (or an
@@ -144,101 +148,57 @@ phases:
 	}
 }
 
+// requireMissingWrite checks a phase whose coordinator can write no row, as no
+// shipped one is.
+func requireMissingWrite(t *testing.T, phase workflowdef.PhaseDef, want workflowdiag.Code) {
+	t.Helper()
+	for _, d := range workflowvalidation.ValidateSurfaceExit(workflowdef.Manifest{ID: "inv"}, phase, "fixture", nil) {
+		if d.Code == string(want) {
+			return
+		}
+	}
+	t.Fatalf("a coordinator without the row did not report %s", want)
+}
+
 // failClosedRequiredToolClasses covers phase policies that oblige a phase to
 // declare a tool: advance, review verdict, ask-user wait, progress update.
 func failClosedRequiredToolClasses() []failClosedClass {
 	return []failClosedClass{
 		{
-			Name: "coordinator_advance_needs_workflow_advance",
+			Name: "coordinator_advance_needs_its_row",
 			Code: workflowdiag.MustCode("missing_tool_for_advance_policy"),
-			YAML: `id: inv-advance
-version: 1.0.0
-agents: [{ id: implementer, tools: profile }]
-phases:
-  - id: stub
-    activity_label: Drafting the stub
-    coordinator_surface: plan_stub
-    surface_template: agents/coordinator-surface-plan.md
-    mode_refs: [plan-stub]
-    complete_when: gates_satisfied
-    gates: [human_approval]
-    advance: { when_gate_met: coordinator }
-    next: done
-  - id: done
-    activity_label: Wrapping up
-    coordinator_surface: await_user
-    surface_template: agents/coordinator-surface-plan.md
-    mode_refs: [await-user-input]
-    terminal: true
-    complete_when: orchestration_complete
-`,
+			Probe: func(t *testing.T) {
+				requireMissingWrite(t, workflowdef.PhaseDef{ID: "stub", AdvanceWhenGateMet: api.AdvanceWhenGateMetCoordinator},
+					workflowdiag.MustCode("missing_tool_for_advance_policy"))
+			},
 		},
 		{
-			Name: "review_loop_needs_submit_verdict",
+			Name: "review_loop_needs_its_row",
 			Code: workflowdiag.MustCode("missing_review_verdict_tool"),
-			YAML: `id: inv-review-verdict
-version: 1.0.0
-agents: [{ id: implementer, tools: profile }]
-phases:
-  - id: judge
-    activity_label: Judge
-    coordinator_surface: plan_stub
-    surface_template: agents/coordinator-surface-plan.md
-    mode_refs: [plan-stub]
-    review_loop:
-      evidence_key: inv_judge
-      iteration_cap: 2
-      verdict_schema:
-        verdict: APPROVED|NEEDS_REVISION
-        bullets: string
-    complete_when: gates_satisfied
-    gates: ["evidence_passed:inv_judge"]
-    next: done
-  - id: done
-    activity_label: Wrapping up
-    coordinator_surface: await_user
-    surface_template: agents/coordinator-surface-plan.md
-    mode_refs: [await-user-input]
-    terminal: true
-    complete_when: orchestration_complete
-`,
+			Probe: func(t *testing.T) {
+				requireMissingWrite(t, workflowdef.PhaseDef{ID: "judge", ReviewLoop: &workflowdef.ReviewLoopDef{EvidenceKey: "inv_judge", IterationCap: 2}},
+					workflowdiag.MustCode("missing_review_verdict_tool"))
+			},
 		},
 		{
-			Name: "hitl_facts_need_ask_user_wait",
+			Name: "question_gate_needs_its_row",
 			Code: workflowdiag.MustCode("missing_hitl_tools"),
-			YAML: `id: inv-hitl
-version: 1.0.0
-agents: [{ id: implementer, tools: profile }]
-phases:
-  - id: intake
-    activity_label: Understanding the request
-    coordinator_surface: plan_stub
-    surface_template: agents/coordinator-surface-plan.md
-    mode_refs: [plan-stub]
-    complete_when: gates_satisfied
-    gates: [hitl_consulted:intake]
-    advance: { when_gate_met: coordinator }
-    next: done
-  - id: done
-    activity_label: Wrapping up
-    coordinator_surface: await_user
-    surface_template: agents/coordinator-surface-plan.md
-    mode_refs: [await-user-input]
-    terminal: true
-    complete_when: orchestration_complete
-`,
+			Probe: func(t *testing.T) {
+				requireMissingWrite(t, workflowdef.PhaseDef{ID: "intake", Gates: []string{"hitl_consulted:intake"}},
+					workflowdiag.MustCode("missing_hitl_tools"))
+			},
 		},
 		{
-			Name: "progress_gated_needs_update_progress",
-			Code: workflowdiag.MustCode("surface_missing_update_progress"),
+			Name: "progress_gated_needs_command",
+			Code: workflowdiag.MustCode("surface_gated_without_plan"),
 			Probe: func(t *testing.T) {
 				// TestModePathsDoesNotAppendBundledSurfaceCatalogErrors gives the
 				// producer a violating surface; here the shipped ones stay clean.
-				if !progress.SurfaceMissingUpdateProgress([]string{"write", "read"}) {
-					t.Fatal("predicate must flag gated tools without update_progress")
+				if !progress.GatedWithoutPlan([]string{"write", "read"}) {
+					t.Fatal("predicate must flag gated tools without command")
 				}
-				if progress.SurfaceMissingUpdateProgress([]string{"write", "update_progress"}) {
-					t.Fatal("predicate must accept gated tools paired with update_progress")
+				if progress.GatedWithoutPlan([]string{"write", "command"}) {
+					t.Fatal("predicate must accept gated tools paired with command")
 				}
 				diags, err := workflowvalidate.ValidateCatalog(t.Context(), workflowvalidate.CatalogValidateOptions{
 					ConfigRoot: configlayout.FindModuleRoot(),
@@ -246,7 +206,7 @@ phases:
 				})
 				testutil.FailErr(t, "ValidateCatalog bundled", err)
 				for _, d := range diags {
-					if d.Code == string(workflowdiag.MustCode("surface_missing_update_progress")) {
+					if d.Code == string(workflowdiag.MustCode("surface_gated_without_plan")) {
 						t.Fatalf("bundled surfaces violate progress SSOT: %v", d)
 					}
 				}

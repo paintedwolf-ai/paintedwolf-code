@@ -560,7 +560,7 @@ func TestOllamaHTTPServerInterruptedAndEmptyResponses(t *testing.T) {
 }
 
 func TestOllamaErrorsDoNotManufactureToolCalls(t *testing.T) {
-	ask := tools.ToolMeta{Name: "ask_user", ArgsSchema: map[string]any{"type": "object"}}
+	ask := tools.ToolMeta{Name: "recall", ArgsSchema: map[string]any{"type": "object"}}
 	write := tools.ToolMeta{Name: "write", ArgsSchema: map[string]any{"type": "object"}}
 	cases := []struct {
 		name      string

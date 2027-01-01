@@ -30,7 +30,7 @@ flowchart LR
     V -->|delivered| T[Commit immutable result handle]
     T --> P[Project onto the round-starting row]
     V -->|asking| H[Hold round with decision request]
-    P --> S[Promote, reject, shelve, review, or instruct next round]
+    P --> S[Land, reject, shelve, review, or instruct next round]
 ```
 
 Worker identity is committed before the first round. The worker's messages and tool calls stay in the child session.
@@ -43,7 +43,7 @@ The **Workers** tab lists the whole session family, nested workers included, fro
 
 After the row is rewritten, a separate event wakes the coordinator. The wake is a scheduling signal; the committed result is the record. Whether a completion still wakes or kicks, and what the kick says, is decided at delivery, not when the worker finished ([Coordination](coordination.md#progress-and-waves)).
 
-`request_decision` is not a terminal result. It holds the round in `asking` and delivers a parent checkpoint; the answer resumes the same round. Only settlement (`complete_leg`, failure or cancellation) mints a result handle.
+A decision request is not a terminal result. It holds the round in `asking` and delivers a parent checkpoint; the answer resumes the same round. Only settlement (a delivery, failure or cancellation) mints a result handle.
 
 ## Cancellation and retry
 
@@ -69,7 +69,7 @@ Nothing a summary omits is lost. A preview naming a folder selects every changed
 
 The board groups open changes under each worker's newest open result. A preview compares the selected paths with other workers' open changes, including earlier rounds. It distinguishes a known overlap from a result it could not inspect. After landing one result, preview the others against the updated project.
 
-Promotion commits the whole changeset atomically. That includes the unlanded results it [was built on](coordination.md#what-a-result-carries). Compatible edits merge; overlapping edits and opaque files need explicit resolution. The host neither prefers the worker's bytes over conflicting project changes nor silently drops a worker change: each path is applied, reported as a conflict, or dropped because the coordinator said so. A dropped path reports `dropped`, is not counted as applied, and keeps exactly what the project had; no directory is created or removed for it. A syntax refusal offers both moves: send the file back to the worker, or drop it.
+Promotion commits the whole changeset atomically. That includes the unlanded results it [was built on](coordination.md#what-a-result-carries). Compatible edits merge; overlapping edits and opaque files need explicit resolution. The host neither prefers the worker's bytes over conflicting project changes nor silently drops a worker change: each path is applied, reported as a conflict, or dropped because the coordinator said so. A dropped path reports `dropped`, is not counted as applied, and keeps exactly what the project had; no directory is created or removed for it. A landing is never refused for the [syntax](supported-languages.md#syntax-health-boundary) of a file; what the host's grammar reports goes to the coordinator with the outcome.
 
 Open editor documents at promoted paths join the same commit, keeping job attribution. If a landing fails, the host restores the project before releasing the claim. If recovery cannot identify a single journal or safely restore the files, the claim stays open for recovery. Landed text is recorded like any file edit: an edit over 512 KiB shows as an omitted-edit count rather than an inline diff, and every version stays in source history.
 
@@ -79,7 +79,7 @@ A source change creates a verification obligation, satisfied only by a host rece
 
 ## Completion path
 
-Workers finish through `complete_leg`. Submission validates the report against the current job and stores an acceptance receipt, which is the completion record. An oversized report is refused with `WORKER_SUMMARY_TOO_LONG` for repair, never truncated; identity, leg status, proof, obligations and decision state are always delivered.
+Workers finish by writing a row into `deliveries`. Committing it validates the report against the current job; a refusal leaves the round open. The accepted report is recorded when the command that wrote it ends, which ends the round, and that record is the completion. An oversized report is refused with `WORKER_SUMMARY_TOO_LONG` for repair, never truncated; identity, leg status, proof, obligations and decision state are always delivered.
 
 Before acknowledging, the host resolves every citation, finding path, line and excerpt against evidence delivered to this job. An unobserved path blocks its finding; a mismatched excerpt rejects the submission for repair. A later round may cite the worker's own earlier results as provenance, never as an observation of current source.
 

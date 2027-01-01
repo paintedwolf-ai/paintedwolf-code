@@ -7,7 +7,7 @@ import (
 )
 
 func TestProcessSpawningFactComesFromManifest(t *testing.T) {
-	for _, tool := range []string{"command", "terminal_open", "scan_pack", "render_view", "capture_page", "measure_page", "page_open"} {
+	for _, tool := range []string{"command", "terminal_open", "render_view", "capture_page", "measure_page", "page_open"} {
 		if !containmentFor(hitl.ProposedAction{
 			Invocation: hitl.ActionInvocation{
 				Tool: tool,

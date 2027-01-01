@@ -15,11 +15,11 @@ import (
 // compared with an empty file or directory on the other; an absent side
 // lists nothing.
 func (inv *invocation) diffDirectories(left, right diffSide, opts diffOptions) error {
-	leftNames, ok, err := inv.directoryNames(left)
+	leftNames, ok, err := inv.directoryNames(left, opts)
 	if err != nil || !ok {
 		return err
 	}
-	rightNames, ok, err := inv.directoryNames(right)
+	rightNames, ok, err := inv.directoryNames(right, opts)
 	if err != nil || !ok {
 		return err
 	}
@@ -28,9 +28,6 @@ func (inv *invocation) diffDirectories(left, right diffSide, opts diffOptions) e
 	names = slices.Compact(names)
 	visits := inv.owners.limit("traversal_visits")
 	for _, name := range names {
-		if opts.excluded(name) {
-			continue
-		}
 		inv.diffVisits++
 		if visits > 0 && inv.diffVisits > visits {
 			return tools.CommandLimitExceeded("traversal_visits", visits, inv.diffVisits)
@@ -108,15 +105,16 @@ func (inv *invocation) diffOneSided(leftDir, rightDir, name string, inLeft bool,
 	return inv.diffFiles(left, right, opts, true)
 }
 
-// directoryNames lists a directory's entries; an absent side has none.
-func (inv *invocation) directoryNames(side diffSide) ([]string, bool, error) {
+// directoryNames lists the entries of a directory that no exclusion matches; an
+// absent side has none.
+func (inv *invocation) directoryNames(side diffSide, opts diffOptions) ([]string, bool, error) {
 	if side.absent {
 		return nil, true, nil
 	}
 	bound, err := inv.paths.Bind(inv.ctx, side.label, false)
 	if err == nil {
 		var names []string
-		if names, err = bound.ReadDir(); err == nil {
+		if names, err = bound.ReadDirFollowed(opts.excluded); err == nil {
 			return names, true, nil
 		}
 	}

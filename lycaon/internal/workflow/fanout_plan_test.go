@@ -2,10 +2,13 @@ package workflow
 
 import (
 	"context"
-	runstate "github.com/lycaon/lycaon/internal/workflow/runstate"
-	workflowruntime "github.com/lycaon/lycaon/internal/workflow/runtime"
 	"strings"
 	"testing"
+
+	runstate "github.com/lycaon/lycaon/internal/workflow/runstate"
+	workflowruntime "github.com/lycaon/lycaon/internal/workflow/runtime"
+
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/spawn"
@@ -15,48 +18,61 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestValidateFanoutPlan(t *testing.T) {
-	plan := runstate.FanoutPlan{Legs: []runstate.FanoutPlanLeg{
-		{AgentType: "path-explorer", Prompt: "Map src layout"},
-		{AgentType: "repo-researcher", Prompt: "Find CI entrypoints"},
-	}}
-	if err := validateFanoutPlan(plan, []string{"coordinator", "path-explorer", "repo-researcher"}, nil, 4, false); err != nil {
-		t.Fatalf("validate: %v", err)
+// A refused plan names the leg and column at fault, and what would be accepted.
+func TestAPlanIsRefusedByItsFirstFault(t *testing.T) {
+	leg := func(change func(*runstate.FanoutPlanLeg)) []runstate.FanoutPlanLeg {
+		out := []runstate.FanoutPlanLeg{{AgentType: "path-explorer", Subject: "Layout", Prompt: "Map the source"}, {AgentType: "path-explorer", Subject: "Entry", Prompt: "Find the entry points"}}
+		if change != nil {
+			change(&out[1])
+		}
+		return out
 	}
-	plan.Legs = append(plan.Legs, runstate.FanoutPlanLeg{AgentType: "path-explorer", Prompt: "extra"})
-	if err := validateFanoutPlan(plan, []string{"path-explorer", "repo-researcher"}, nil, 2, false); err == nil || !strings.Contains(err.Error(), "2") {
-		t.Fatalf("expected leg cap error, got %v", err)
-	}
-	if err := validateFanoutPlan(runstate.FanoutPlan{Legs: []runstate.FanoutPlanLeg{
-		{AgentType: "implementer", Prompt: "write stuff", Scope: &api.TaskScope{Mode: "write"}},
-	}}, []string{"implementer"}, nil, 3, false); err == nil {
-		t.Fatal("expected write scope reject")
-	}
-}
-
-func TestValidateFanoutPlanRejectsReviewLoopReviewers(t *testing.T) {
-	plan := runstate.FanoutPlan{Legs: []runstate.FanoutPlanLeg{
-		{AgentType: "skeptic", Prompt: "Argue against the user ask"},
-	}}
-	err := validateFanoutPlan(plan, []string{"skeptic", "security-reviewer"}, []string{"skeptic"}, 5, false)
-	if err == nil || !strings.Contains(err.Error(), "review_loop reviewer") {
-		t.Fatalf("err = %v want review_loop reviewer reject", err)
-	}
-}
-
-func TestValidateFanoutPlanRequiresThreatModel(t *testing.T) {
-	plan := runstate.FanoutPlan{Legs: []runstate.FanoutPlanLeg{
-		{AgentType: "security-reviewer", Prompt: "Map auth entry points"},
-	}}
-	if err := validateFanoutPlan(plan, []string{"security-reviewer"}, nil, 5, true); err == nil {
-		t.Fatal("expected empty threat_model reject")
-	}
-	plan.ThreatModel = "desktop app; same-user local attacker; OS login is the boundary"
-	if err := validateFanoutPlan(plan, []string{"security-reviewer"}, nil, 5, true); err != nil {
-		t.Fatalf("validate with threat_model: %v", err)
-	}
-	if err := validateFanoutPlan(plan, []string{"security-reviewer"}, nil, 5, false); err != nil {
-		t.Fatalf("optional threat_model still valid: %v", err)
+	limits := legLimits{allowed: []string{"coordinator", "path-explorer", "skeptic"}, reviewers: []string{"skeptic"}, max: 2}
+	for _, tt := range []struct {
+		name          string
+		legs          []runstate.FanoutPlanLeg
+		limits        func(*legLimits)
+		leg           any
+		field, reason string
+	}{
+		{name: "accepted", legs: leg(nil)},
+		{name: "no prompt", legs: leg(func(l *runstate.FanoutPlanLeg) { l.Prompt = " " }), leg: 2, field: "prompt", reason: "required"},
+		{name: "long subject", legs: leg(func(l *runstate.FanoutPlanLeg) { l.Subject = strings.Repeat("s", maxLegSubjectRunes+1) }), leg: 2, field: "subject", reason: "too_long"},
+		{name: "many criteria", legs: leg(func(l *runstate.FanoutPlanLeg) {
+			l.DoneWhen = slices.Repeat([]string{"c"}, spawn.MaxTaskCharterItems+1)
+		}), leg: 2, field: "done_when", reason: "too_many"},
+		{name: "writing leg", legs: leg(func(l *runstate.FanoutPlanLeg) { l.Scope = &api.TaskScope{Mode: api.TaskScopeModeWrite} }), leg: 2, field: "scope", reason: "read_only"},
+		{name: "reviewer", legs: leg(func(l *runstate.FanoutPlanLeg) { l.AgentType = "skeptic" }), leg: 2, field: "agent_type", reason: "reviewer"},
+		{name: "coordinator", legs: leg(func(l *runstate.FanoutPlanLeg) { l.AgentType = "coordinator" }), leg: 2, field: "agent_type", reason: "not_allowed"},
+		{name: "too many legs", legs: leg(nil), limits: func(l *legLimits) { l.max = 1 }, field: "", reason: "too_many_legs"},
+		{name: "no threat model", legs: leg(nil), limits: func(l *legLimits) { l.threatModel = true }, field: "threat_model", reason: "required"},
+		{name: "no criteria", legs: leg(nil), limits: func(l *legLimits) { l.doneWhen = true }, leg: 1, field: "done_when", reason: "required"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			limits := limits
+			if tt.limits != nil {
+				tt.limits(&limits)
+			}
+			plan, err := runstate.FanoutPlan{Legs: tt.legs}, error(nil)
+			for i := range plan.Legs {
+				if err == nil {
+					plan.Legs[i], err = completeLeg(i, plan.Legs[i])
+				}
+			}
+			if err == nil {
+				err = limits.check(plan)
+			}
+			reject := toolrejection.AsToolReject(err)
+			if tt.reason == "" {
+				if err != nil {
+					t.Fatalf("refused: %v", err)
+				}
+				return
+			}
+			if reject == nil || reject.Code != policycode.WorkflowFanoutInvalid || reject.Data["leg"] != tt.leg || reject.Data["field"] != tt.field || reject.Data["reason"] != tt.reason {
+				t.Fatalf("refusal = %+v, want leg %v field %q reason %q", reject, tt.leg, tt.field, tt.reason)
+			}
+		})
 	}
 }
 
@@ -73,36 +89,6 @@ func TestFanoutPlanRoundTrip(t *testing.T) {
 	}
 	if plan.ThreatModel != "library; caller process; no network listener" {
 		t.Fatalf("threat_model = %q", plan.ThreatModel)
-	}
-}
-
-func TestParseFanoutPlanArgsThreatModel(t *testing.T) {
-	plan, err := parseFanoutPlanArgs(map[string]any{
-		"threat_model": "CLI; local user; no auth",
-		"rationale":    "one surface",
-		"legs": []any{
-			map[string]any{"agent_type": "security-reviewer", "subject": "Input parsing", "prompt": "Map stdin parsers"},
-		},
-	})
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
-	if plan.ThreatModel != "CLI; local user; no auth" || plan.Rationale != "one surface" {
-		t.Fatalf("plan = %+v", plan)
-	}
-
-	tooMany := make([]any, spawn.MaxTaskCharterItems+1)
-	for i := range tooMany {
-		tooMany[i] = "c"
-	}
-	_, err = parseFanoutPlanArgs(map[string]any{
-		"legs": []any{
-			map[string]any{"agent_type": "security-reviewer", "subject": "Input", "prompt": "Map", "done_when": tooMany},
-		},
-	})
-	reject := toolrejection.AsToolReject(err)
-	if reject == nil || reject.Code != policycode.ToolArgsInvalid || reject.Data["field"] != "legs[0].done_when" || reject.Data["max_items"] != spawn.MaxTaskCharterItems {
-		t.Fatalf("err = %v want brief_list_too_long naming legs[0].done_when and max_items", err)
 	}
 }
 

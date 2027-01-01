@@ -215,6 +215,10 @@ func MaterializeVersionFile(
 		return "", VersionMeta{}, fmt.Errorf("version %s digest mismatch: got %s want %s", ver.ID, gotSHA, ver.SHA256)
 	}
 
+	if err := tctx.ObserveRootFileDelivery(ctx, root.ID, ref.RelPath, string(ver.Content)); err != nil {
+		return "", VersionMeta{}, fmt.Errorf("record the text of a file version: %w", err)
+	}
+
 	cleanOutput := filepath.Clean(outputDir)
 	relSlash := filepath.FromSlash(outputRel)
 	absTarget := filepath.Join(cleanOutput, relSlash)
@@ -395,20 +399,6 @@ func StageExternalVersionArgs(
 		return argv, noop, nil
 	}
 	return rewritten, cleanupStage, nil
-}
-
-// VersionSource names the source file whose version is at abs.
-func VersionSource(tctx tools.ToolContext, abs string) (root projectroot.RootRef, relPath string, ok bool) {
-	rel, stored := StoredVersionRel(tctx.Host.SessionOutputDir, abs)
-	if !stored {
-		return projectroot.RootRef{}, "", false
-	}
-	ref, ok := ParseVersionPath(rel)
-	if !ok {
-		return projectroot.RootRef{}, "", false
-	}
-	root, ok = findVisibleRootByLabel(tctx.Source.Roots, ref.Label)
-	return root, ref.RelPath, ok
 }
 
 // findVisibleRootByLabel finds the root a version path names, spelled as

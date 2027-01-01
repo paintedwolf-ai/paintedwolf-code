@@ -1,6 +1,7 @@
 package projectpaths
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"syscall"
@@ -29,14 +30,22 @@ func (e *PathRuleError) Unwrap() error {
 // file's text asks it, also the one that serves unsaved text without opening
 // the file.
 func AdmitRuledRead(tc tools.ToolContext, actual string) error {
-	return admitRead(tc.Files.ClosedPlaces, actual)
-}
-
-func admitRead(closed *pathrule.Closed, actual string) error {
-	if rule, held := closed.At(actual, pathrule.Read); held {
+	if rule, held := tc.Files.ClosedPlaces.At(actual, pathrule.Read); held {
 		return &PathRuleError{Path: actual, Rule: rule}
 	}
 	return nil
+}
+
+// AdmitAskedRead is AdmitRuledRead for a door that asks the person about the
+// file before it is read. Only a rule that denies, or one that nobody can be
+// asked about, closes the file here.
+func AdmitAskedRead(tc tools.ToolContext, actual string) error {
+	err := AdmitRuledRead(tc, actual)
+	var ruled *PathRuleError
+	if tc.Files.FileReadReview != nil && errors.As(err, &ruled) && ruled.Rule.Asks {
+		return nil
+	}
+	return err
 }
 
 // RecordLeftOut puts a file that a path rule kept closed on the call's result.

@@ -19,7 +19,6 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourceref"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -63,8 +62,8 @@ func (l *toolBatch) publishMidTurnText(
 	if audit.Outcome == guidance.MidTurnWithhold && guidance.MidTurnNoteChargesFriction(audit.Code) && l.Closeout.Deps.RecordGroundingFriction != nil {
 		_, _ = l.Closeout.Deps.RecordGroundingFriction(ctx, sessionID)
 	}
-	hasWait := slices.ContainsFunc(starting, func(call api.ToolCall) bool { return call.Name == toolcontract.ToolWait })
-	if hasWait && guard.DeriveWaitVisibility(history).NeedsFallback() {
+	hasWait := slices.ContainsFunc(starting, func(call api.ToolCall) bool { return guard.MayParkOnHostCondition(ctx, call.Name, call.Args) })
+	if hasWait && guard.DeriveWaitVisibility(ctx, history).NeedsFallback() {
 		return l.settleExhaustedVisibility(ctx, sess, sessionID, history, carrierID, surfaceID, lastToolTS, st, audit)
 	}
 	if audit.Outcome == guidance.MidTurnWithhold {
@@ -76,6 +75,7 @@ func (l *toolBatch) publishMidTurnText(
 			roots := l.Context.citationRoots(ctx, sess)
 			audit.Data = attachUncreditedCitationFacts(sessionID, currentUserTurn(sess, history), audit.Offenders, reach, roots.VisibleRootIDs(), audit.Data)
 		}
+		audit.UncitedTold = guidance.UncitedTextTold(history)
 		l.notifyMidTurnWithheld(ctx, sess, sessionID, surfaceID, audit)
 	}
 	return history, nil
@@ -232,6 +232,7 @@ func (l *toolBatch) notifyMidTurnWithheld(ctx context.Context, sess *api.Session
 	gc.Session.Surface = strings.TrimSpace(surfaceID)
 	gc.Session.MidTurnCitationsRequired = audit.CitationsRequired
 	gc.Session.MidTurnCitationAttempted = audit.Attempted
+	gc.Session.MidTurnUncitedTold = audit.UncitedTold
 	gc.Session.MidTurnRepairMoot = audit.RepairMoot
 	gc.Session.MidTurnEvidenceUnreadable = audit.EvidenceUnreadable
 	gc.Rejection.RejectObservation = guidance.MidTurnObservation(audit.Code)

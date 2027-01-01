@@ -70,10 +70,12 @@ type capturePageResult struct {
 	ActionResults []json.RawMessage `json:"action_results,omitempty"`
 	Capture       string            `json:"capture,omitempty"`
 	// Coverage tells the reader whether the frame's text was fully screened.
-	Coverage  *browser.MaskCoverage    `json:"coverage,omitempty"`
-	Frames    []capturePageFrame       `json:"frames,omitempty"`
-	Timeline  *timelinearchive.Report  `json:"timeline,omitempty"`
-	Downloads []browser.DownloadRecord `json:"downloads,omitempty"`
+	Coverage  *browser.MaskCoverage   `json:"coverage,omitempty"`
+	Frames    []capturePageFrame      `json:"frames,omitempty"`
+	Timeline  *timelinearchive.Report `json:"timeline,omitempty"`
+	Downloads []capturedDownload      `json:"downloads,omitempty"`
+	// Hint says what a refused attachment means for the capture.
+	Hint string `json:"hint,omitempty"`
 }
 
 type pageCapturer interface {
@@ -136,7 +138,7 @@ func captureHandlerWith(cap pageCapturer, bg *bgprocess.Registry, live LivePrevi
 			Loopback:       loopbackPolicy(tctx),
 			AdmitFile:      admitFile(tctx),
 			DownloadDir:    downloadDir.Abs,
-			RecordDownload: downloadRecorder(ctx, tctx, downloadDir),
+			AdmitDownloads: downloadAdmission(tctx, downloadDir),
 		}
 		if in.Record != nil {
 			req.Record = *in.Record
@@ -171,7 +173,7 @@ func captureHandlerWith(cap pageCapturer, bg *bgprocess.Registry, live LivePrevi
 		}
 		out, err := cap.Capture(ctx, req)
 		if err != nil {
-			return "", recordedFailure(tctx, out, err)
+			return "", recordedFailure(ctx, tctx, out, err)
 		}
 		attachPageVisual(tctx, out)
 		notePendingNavigation(tctx, out.PageEvidence)
@@ -197,7 +199,8 @@ func captureHandlerWith(cap pageCapturer, bg *bgprocess.Registry, live LivePrevi
 			Coverage:      out.Coverage,
 			Frames:        frames,
 			Timeline:      out.Timeline,
-			Downloads:     out.Downloads,
+			Downloads:     capturedDownloads(ctx, out.Downloads),
+			Hint:          refusedDownloadHint(ctx, out.Downloads),
 		})
 		return string(payload), nil
 	}

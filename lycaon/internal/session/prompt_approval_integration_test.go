@@ -107,7 +107,7 @@ func TestPromptAskWriteApproveRunsTool(t *testing.T) {
 	mgr.Coordinator.Guards.SetToolMetadata(exec.Metadata)
 	wirePromptApprovalRejectFmt(t, mgr, root)
 	mgr.Profiles.SetPostureRegistry(postureRegistry)
-	prog := progress.NewSQLStore(sqlDB, store)
+	prog := progresstest.Over(sqlDB, progress.NewSQLStore(sqlDB, store))
 	mgr.SetProgressStore(prog)
 	sess, err := store.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session in store", err)
@@ -115,8 +115,8 @@ func TestPromptAskWriteApproveRunsTool(t *testing.T) {
 	recordRequestedLoad(t, store, sess.ID, "command")
 	mgr.Coordinator.Loading.SetLedger(turnload.NewLedger())
 	// Keep progress terminal so the write runs once.
-	seeded := progresstest.SeedRows(t, prog, sess.ID, progress.RowSpec{Label: "write blueprint stub"})
-	progresstest.UpdateRows(t, prog, sess.ID, progress.UpdateRowSpec{ID: seeded.Rows[0].ID, State: progresstest.State("done")})
+	seeded := progresstest.SeedRows(t, prog, sess.ID, progresstest.Item{Label: "write blueprint stub"})
+	progresstest.UpdateRows(t, prog, sess.ID, progresstest.Change{ID: seeded.Rows[0].ID, State: progresstest.State("done")})
 
 	done := make(chan error, 1)
 	go func() {
@@ -236,7 +236,7 @@ func TestPromptAskWriteRejectSurfacesApprovalDenied(t *testing.T) {
 	mgr.Coordinator.Guards.SetToolMetadata(exec.Metadata)
 	wirePromptApprovalRejectFmt(t, mgr, root)
 	mgr.Profiles.SetPostureRegistry(postureRegistry)
-	prog := progress.NewSQLStore(sqlDB, store)
+	prog := progresstest.Over(sqlDB, progress.NewSQLStore(sqlDB, store))
 	mgr.SetProgressStore(prog)
 	sess, err := store.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session in store", err)
@@ -244,8 +244,8 @@ func TestPromptAskWriteRejectSurfacesApprovalDenied(t *testing.T) {
 	recordRequestedLoad(t, store, sess.ID, "command")
 	mgr.Coordinator.Loading.SetLedger(turnload.NewLedger())
 	// Keep progress terminal so the write runs once.
-	seeded := progresstest.SeedRows(t, prog, sess.ID, progress.RowSpec{Label: "write blueprint stub"})
-	progresstest.UpdateRows(t, prog, sess.ID, progress.UpdateRowSpec{ID: seeded.Rows[0].ID, State: progresstest.State("done")})
+	seeded := progresstest.SeedRows(t, prog, sess.ID, progresstest.Item{Label: "write blueprint stub"})
+	progresstest.UpdateRows(t, prog, sess.ID, progresstest.Change{ID: seeded.Rows[0].ID, State: progresstest.State("done")})
 
 	done := make(chan error, 1)
 	go func() {

@@ -12368,32 +12368,29 @@ paths:
           $ref: '#/components/responses/TooManyRequests'
         default:
           $ref: '#/components/responses/Error'
-  /v1/settings/review/skip-path:
-    post:
+  /v1/settings/review/skips/{skip_id}:
+    delete:
       tags:
         - settings
-      operationId: skipReviewPath
+      operationId: deleteReviewSkip
       x-person-action: record
-      summary: Narrowly pause or remove exact-path edit review rules for one path
+      summary: Let edits of a skipped file ask for review again
       parameters:
-        - name: project_id
-          in: query
+        - name: skip_id
+          in: path
+          required: true
           schema:
             type: string
             format: uuid
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/SkipReviewPathRequest'
+        - name: project_id
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
       responses:
-        '200':
-          description: Updated edit review settings
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ReviewSettingsResponse'
+        '204':
+          description: Skip removed
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -12402,10 +12399,6 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
-        '413':
-          $ref: '#/components/responses/ContentTooLarge'
-        '415':
-          $ref: '#/components/responses/UnsupportedMediaType'
         '429':
           $ref: '#/components/responses/TooManyRequests'
         default:
@@ -20130,6 +20123,7 @@ components:
         - last_activity_at
         - last_opened_at
         - created_at
+        - fault
       type: object
       required:
         - id
@@ -20222,6 +20216,9 @@ components:
             - 'null'
           format: date-time
           description: When the product-render cover was last designated.
+        fault:
+          type: string
+          description: Why the stored project cannot be opened. Only the project list returns such a project, so that it does not hide the others.
     FileBriefingRequest:
       x-go-generate: true
       type: object
@@ -21110,6 +21107,12 @@ components:
         - rejected
         - expired
         - canceled
+    ContentReviewSkipDuration:
+      type: string
+      description: How long the file on an edit card is left out of the edit review settings.
+      enum:
+        - day
+        - always
     ContentApplyDecision:
       type: string
       enum:
@@ -21164,6 +21167,12 @@ components:
           type: string
         after:
           type: string
+        workflow:
+          type: string
+          description: Name of the workflow whose content review asks. Absent when a review rule asks.
+        whole_only:
+          type: boolean
+          description: True when this change can only be approved or rejected as a whole, such as a removal or binary change.
         hunks:
           type: array
           minItems: 1
@@ -21192,6 +21201,10 @@ components:
           items:
             type: string
             pattern: ^[A-Za-z0-9_.:-]+$
+        skip_review:
+          description: |
+            Leaves the file of this checkpoint out of later reviews. Only valid with decision approve.
+          $ref: '#/components/schemas/ContentReviewSkipDuration'
         guidance:
           type: string
           description: |
@@ -24579,7 +24592,7 @@ components:
         instruction:
           x-go-pointer: true
           $ref: '#/components/schemas/WorkerInstructReceipt'
-          description: What an instruct_worker call did.
+          description: What an instruction to a worker did.
         completion:
           x-go-pointer: true
           $ref: '#/components/schemas/ToolCompletion'
@@ -24588,6 +24601,10 @@ components:
           x-go-pointer: true
           $ref: '#/components/schemas/WorkerReportAcceptance'
           description: Report accepted against this worker job's observations and policy.
+        turn_effect:
+          x-go-pointer: true
+          $ref: '#/components/schemas/TurnEffect'
+          description: The applied record row that ended or parked the turn of this call. Absent when the turn goes on.
         file_edit_previews:
           type: array
           description: Transcript reads carry one summary and reference per recorded file edit, in order, in place of the edits' text.
@@ -24600,7 +24617,15 @@ components:
         files_changed:
           x-go-pointer: true
           type: boolean
-          description: True when the call created, changed, moved or removed a file or folder, also when file_edits has no text change to show for it. Absent on a result stored before the host recorded it; file_edits and file_edits_omitted are then the only sign.
+          description: True when the call created, changed, moved or removed a file or folder, also when file_edits has no text change to show for it. Changes in the chat's scratch folder do not count, so file_edits can list one while this is false. Absent when the host did not record it; file_edits and file_edits_omitted are then the only sign, unless files_changed_unknown is set.
+        files_changed_unknown:
+          type: boolean
+          description: True when the call may have changed files and its own record of that is lost, such as after a stop of the host. Absent otherwise.
+        records_changed:
+          type: array
+          items:
+            type: string
+          description: Relations of the records database in which the call changed a record, such as plan. Absent when it changed none, and for a result stored before the host recorded it.
         file_edits:
           type: array
           maxItems: 64
@@ -25359,7 +25384,7 @@ components:
         - needs_decision
     WorkerBlockerClass:
       type: string
-      description: Machine class on worker request_decision — never inferred from stderr prose
+      description: Machine class on a worker's question — never inferred from stderr prose
       enum:
         - decision
         - checkpoint
@@ -28188,7 +28213,39 @@ components:
           x-go-pointer: true
           type: string
           format: date-time
-          description: Optional pause on this rule. While this instant is in the future, edits matching the rule apply without content review; afterwards the rule asks again. Set by the edit-review card's time-boxed skip.
+          description: Optional pause on this rule. While this instant is in the future, edits matching the rule apply without content review; afterwards the rule asks again.
+    InheritedContentReviewRule:
+      x-go-generate: true
+      type: object
+      required:
+        - rule
+        - origin
+      additionalProperties: false
+      properties:
+        rule:
+          $ref: '#/components/schemas/ContentReviewRule'
+        origin:
+          type: string
+          enum:
+            - bundled
+            - global
+          description: The settings layer that holds the rule.
+        file:
+          type: string
+          description: Host path of the file that holds a global rule.
+    ContentReviewSkip:
+      x-go-generate: true
+      type: object
+      required:
+        - id
+        - path
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        path:
+          type: string
     ReviewSettingsResponse:
       x-go-generate: true
       type: object
@@ -28197,6 +28254,7 @@ components:
         - review_paths
         - owned_review_paths
         - inherited_review_paths
+        - skips
         - merged_from
       additionalProperties: false
       properties:
@@ -28204,18 +28262,25 @@ components:
           $ref: '#/components/schemas/SettingsScope'
         review_paths:
           type: array
+          description: Effective review rules for this scope.
           items:
             $ref: '#/components/schemas/ContentReviewRule'
         owned_review_paths:
           type: array
+          description: Rules owned directly by the requested scope (editable layer).
           items:
             $ref: '#/components/schemas/ContentReviewRule'
-          description: Rules owned directly by the requested scope (editable layer).
         inherited_review_paths:
           type: array
+          description: Rules of the layers below, which also apply.
           items:
-            $ref: '#/components/schemas/ContentReviewRule'
-          description: Read-only rules inherited from lower layers (bundled or global).
+            $ref: '#/components/schemas/InheritedContentReviewRule'
+        skips:
+          type: array
+          description: |
+            Files a person left out of review from an edit's card. Empty on global scope.
+          items:
+            $ref: '#/components/schemas/ContentReviewSkip'
         revision:
           type: string
           description: Canonical digest of owned_review_paths for optimistic concurrency on PATCH.
@@ -28241,23 +28306,6 @@ components:
         expected_revision:
           type: string
           description: Optional revision from the prior snapshot; when supplied, PATCH fails with 409 if the layer changed concurrently.
-    SkipReviewPathRequest:
-      x-go-generate: true
-      type: object
-      required:
-        - path
-        - mode
-      additionalProperties: false
-      properties:
-        path:
-          type: string
-        tool:
-          type: string
-        mode:
-          type: string
-          enum:
-            - day
-            - always
     VerifySettingsResponse:
       x-go-generate: true
       type: object
@@ -29174,8 +29222,8 @@ components:
     WorkerPromoteConflictTier:
       type: string
       description: |
-        Language-agnostic conflict classification on preview_overlay /
-        promote_overlay path_status and conflict_digest. line_shift — high
+        Language-agnostic conflict classification on
+        path_status and conflict_digest. line_shift — high
         hunk_count from offset drift after siblings landed. overlapping_edit —
         few hunks with distinct primary vs branch bodies. artifact — binary or
         opaque bytes; host proposes drop.
@@ -29186,7 +29234,7 @@ components:
     WorkerPromoteResolutionAction:
       type: string
       description: |
-        Host-resolved merge intent for promote_overlay resolutions and
+        Host-resolved merge intent for the resolutions of a landing and
         ready_resolutions entries.
       enum:
         - drop
@@ -29313,7 +29361,7 @@ components:
     WorkerOverlayIntent:
       type: object
       additionalProperties: false
-      description: Compact worker goal excerpt returned by preview_overlay.
+      description: Compact worker goal excerpt beside the changes of a result.
       properties:
         summary:
           type: string
@@ -29341,9 +29389,8 @@ components:
             type: string
     WorkerMergeResult:
       x-tool-output:
-        - promote_overlay
-        - preview_overlay
-      description: The promote_overlay and preview_overlay tool result.
+        - command
+      description: What landing a result did or would do.
       type: object
       required:
         - result_handle
@@ -30152,7 +30199,7 @@ components:
           description: Route key and stable identity for the pending input.
         prompt:
           type: string
-          description: Card question (ask_user one decision; markdown OK; host-capped at 800 code points so the prompt fits the 12rem composer-dock prompt area).
+          description: Card question (one decision; markdown OK; host-capped at 800 code points so the prompt fits the 12rem composer-dock prompt area).
         response_type:
           $ref: '#/components/schemas/FeedbackResponseType'
         options:
@@ -33523,7 +33570,7 @@ components:
           description: The workflow phase that asked; absent for a worker's decision
         prompt:
           type: string
-          description: 'Card question shown to the user. ask_user: one decision (prefer choice options); markdown OK for brief context; host-capped at 800 Unicode code points so the prompt fits the 12rem composer-dock prompt area without scrolling.'
+          description: 'Card question shown to the user: one decision (prefer choice options); markdown OK for brief context; host-capped at 800 Unicode code points so the prompt fits the 12rem composer-dock prompt area without scrolling.'
         response_type:
           $ref: '#/components/schemas/FeedbackResponseType'
         options:
@@ -34270,7 +34317,10 @@ components:
         status:
           $ref: '#/components/schemas/InvocationStatus'
         invoked:
-          type: boolean
+          type:
+            - boolean
+            - 'null'
+          description: Whether the tool ran. Null means the host does not know, because the call was interrupted after it was given to the tool.
         evidence:
           $ref: '#/components/schemas/InvocationEvidence'
         failure:
@@ -34720,6 +34770,32 @@ components:
           x-go-pointer: true
           $ref: '#/components/schemas/CitationGrounding'
       description: Host-accepted worker report retained with its successful submitting invocation.
+    TurnEffectKind:
+      type: string
+      description: What an applied record row did to the turn of the call that wrote it.
+      enum:
+        - ends
+        - parks
+    TurnEffect:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required:
+        - kind
+        - operation
+      properties:
+        kind:
+          $ref: '#/components/schemas/TurnEffectKind'
+        operation:
+          type: string
+          description: Declared record operation that wrote the row.
+        row_id:
+          type: string
+          description: ID of the row.
+        job_id:
+          type: string
+          description: Worker job whose round the row ended or parked. Absent for the coordinator's own turn.
+      description: What an applied record row did to the turn of the call that wrote it.
     FileEditCheckout:
       x-go-generate: true
       type: object
@@ -35266,7 +35342,7 @@ components:
         worker_name:
           type: string
           minLength: 1
-          description: Worker session name (the board name, matching instruct_worker).
+          description: Worker session name (the board name, as its instructions name it).
         root_id:
           type: string
           format: uuid
@@ -36046,6 +36122,7 @@ components:
         - command
         - terminal
         - file
+        - comparison
     ApprovalSecretDestinationKind:
       type: string
       enum:
@@ -36053,8 +36130,9 @@ components:
         - service
         - process
         - file
+        - comparison
       description: |
-        Who receives the value. `model_provider` is the configured AI provider and the model reads the send; `service` is an external destination the host addresses by URL; `process` is a local process whose onward destinations this app does not observe; `file` is a local file on disk.
+        Who receives the value. `model_provider` is the configured AI provider and the model reads the send; `service` is an external destination the host addresses by URL; `process` is a local process whose onward destinations this app does not observe; `file` is a local file on disk; `comparison` is nobody: the host compares the value and the command gets only the answer.
     ApprovalSecretRecipient:
       x-go-generate: true
       type: object
@@ -36549,7 +36627,9 @@ components:
         - ready
         - cleared
         - gone
-      description: Lifecycle state of a worker's own copy of the project in a session family.
+        - none
+      description: |
+        Lifecycle state of a worker's own copy of the project in a session family. A worker in state none has no copy; its row holds only its scratch folder.
     WorkerWorkspaceRoot:
       x-go-generate: true
       type: object
@@ -39560,6 +39640,10 @@ components:
           type: string
           format: uuid
           description: The root chat the location belongs to.
+        workspace_key:
+          type: string
+          format: uuid
+          description: The worker whose row under Workers holds this location. Absent for a location in the outside section.
         root_id:
           type: string
           format: uuid
@@ -44141,7 +44225,7 @@ components:
       additionalProperties: false
       description: |
         Files a worker job has changed on its own overlay. These have not landed
-        on the project roots — the coordinator lands them with promote_overlay,
+        on the project roots — the coordinator lands them,
         and only then do they appear on the project's change lens.
       properties:
         files:
@@ -44892,7 +44976,7 @@ components:
         - finished
         - running
         - error
-      description: 'What a session is asking of the human, worst first. `needs_you` means the session is parked on a human answer — a pending checkpoint or an open ask latch — and cannot advance without one. A worker escalation is not in this class: `request_decision` is answered by the coordinator, so it is work in flight, not work waiting on a person. `finished` means an idle session whose newest turn completed after the person last read it: nothing is blocked, but a result is waiting. `running` means a turn is in flight. `error` means the last turn ended in a host failure. Sessions in none of these states are absent from the view — the idle majority is not attention.'
+      description: 'What a session is asking of the human, worst first. `needs_you` means the session is parked on a human answer — a pending checkpoint or an open ask latch — and cannot advance without one. A worker escalation is not in this class: a worker''s question is answered by the coordinator, so it is work in flight, not work waiting on a person. `finished` means an idle session whose newest turn completed after the person last read it: nothing is blocked, but a result is waiting. `running` means a turn is in flight. `error` means the last turn ended in a host failure. Sessions in none of these states are absent from the view — the idle majority is not attention.'
     AttentionReason:
       type: string
       enum:

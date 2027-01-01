@@ -40,7 +40,7 @@ var ErrPatchTargetMissing = errors.New("no such file")
 func (o *Owners) CapturePatchTarget(ctx context.Context, tc tools.ToolContext, executionID, oldAbs, newAbs string) (PatchTarget, error) {
 	target := PatchTarget{OldAbs: oldAbs, NewAbs: newAbs}
 	if oldAbs != "" {
-		captured, err := o.Revisions.CaptureBytes(ctx, tc, oldAbs, o.limit("stream_bytes"))
+		captured, err := o.Revisions.CaptureBytes(ctx, tc.ReadingToChange(oldAbs, newAbs), oldAbs, o.limit("stream_bytes"))
 		if err != nil {
 			if _, ok := ordinary(err); ok {
 				return target, errors.Join(ErrPatchTargetMissing, err)

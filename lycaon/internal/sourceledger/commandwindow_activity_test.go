@@ -20,7 +20,7 @@ func forceTestPass(t *testing.T, store *Store, ctx context.Context, root string)
 	t.Helper()
 	req, err := store.Commands.windowInventoryRequest(ctx, "p1", onDiskRoots(root))
 	testutil.FailErr(t, "inventory request", err)
-	req.Force, req.Wait = true, true
+	req.Force = true
 	testutil.FailErr(t, "force inventory pass", store.Inventory.EnsureInventory(ctx, req))
 }
 

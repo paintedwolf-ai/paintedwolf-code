@@ -120,9 +120,10 @@ func TestOpenedOutsideFileStaysOutOfEngineState(t *testing.T) {
 	if len(recorded) != 1 || recorded[0].Anchor != anchor {
 		t.Fatalf("expected an uncovered program temp location, got %+v", recorded)
 	}
-	proj, err := server.Trees.chatLocations(ctx, pagedview.Scope{Person: parent.OwnerPersonID, Project: p.ID}, p, other)
+	proj, err := server.Trees.chatLocations(ctx, pagedview.Scope{Person: parent.OwnerPersonID, Project: p.ID}, p, other, nil)
 	testutil.FailErr(t, "project chat locations", err)
-	if len(proj.details) != 0 || len(proj.roots) != 0 {
-		t.Fatalf("program temp surfaced in chat locations: %+v", proj)
+	own := enginepaths.SessionScratchUnder(state, nameFor(other))
+	if len(proj.details) != 1 || proj.details[0].Path != own || len(proj.roots) != 1 || proj.roots[0].Hide != enginepaths.ProgramTempDirName {
+		t.Fatalf("chat locations = %+v, want only its own scratch without program temp", proj)
 	}
 }

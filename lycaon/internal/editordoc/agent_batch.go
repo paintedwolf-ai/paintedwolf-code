@@ -145,7 +145,7 @@ func (b agentBatchPlanner) planAgentBatch(ctx context.Context, inputs []AgentEdi
 			return nil, false, err
 		}
 		if item.input.ReviewedRevision != 0 && item.input.ReviewedRevision != item.document.Revision {
-			return nil, false, ErrRevisionConflict
+			return nil, false, revisionConflict(item.document, item.input.ReviewedRevision)
 		}
 		plan, err := s.planAgentEdit(ctx, item.document, item.input)
 		if err != nil {

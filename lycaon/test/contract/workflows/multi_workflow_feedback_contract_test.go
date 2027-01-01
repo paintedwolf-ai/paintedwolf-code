@@ -59,20 +59,6 @@ func TestMultiWorkflowEnrichCitesPhaseAndStructuredGateFeedback(t *testing.T) {
 		}
 	})
 
-	t.Run("plan_approve_human_approval_blocks_advance", func(t *testing.T) {
-		t.Parallel()
-		out := enricher.Enrich(t.Context(), guidance.EnrichInput{
-			SessionID: "s-plan-adv",
-			Session:   &api.Session{ID: "s-plan-adv", Posture: api.SessionPostureSpec},
-			Tool:      "workflow_advance",
-			Output:    `{"ok":true}`,
-			Workflow: feedback.WorkflowEvaluationContext{
-				WorkflowID: "plan", CurrentPhase: "approve", FailedLeaves: []string{"human_approval"}, RunActive: true,
-			},
-		}).Facts.HostNote
-		assertContainsAll(t, out, "phase=approve", "blocked=human_approval", "Gate blocked: human_approval", "WORKFLOW_GATE_BLOCKED")
-	})
-
 	t.Run("bugbash_parallel_stage_feedback", func(t *testing.T) {
 		t.Parallel()
 		got := enricher.Enrich(t.Context(), guidance.EnrichInput{

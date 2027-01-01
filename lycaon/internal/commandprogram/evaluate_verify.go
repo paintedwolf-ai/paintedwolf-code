@@ -191,6 +191,8 @@ func (v verifyCommand) execute(ctx context.Context) error {
 		result = stop.Result
 	} else if err != nil {
 		result = ownerResult(err)
+	} else if check.Piped && !stopped {
+		result.Evidence = toolcontract.OperationEvidence{Kind: toolcontract.JudgedPipeline, EvidenceRef: run.inv.Identity.ParentExecutionID}
 	}
 	return f.settle(ctx, run, CallOutcome{Producer: result}, err)
 }

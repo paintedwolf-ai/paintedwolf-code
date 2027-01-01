@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -395,7 +396,9 @@ func TestLoopbackRuntimeIsIndependentFromListenRuntime(t *testing.T) {
 		t.Fatal("connection revocation removed listener authority")
 	}
 
-	if begin, _ := listen.Begin("chat", "8123", "listen-call"); begin != approvalstate.SandboxAskMint {
+	portKey, err := approvalstate.PortAskKey("8123")
+	testutil.FailErr(t, "PortAskKey", err)
+	if begin, _ := listen.Begin("chat", portKey, "listen-call"); begin != approvalstate.SandboxAskMint {
 		t.Fatalf("connection denial blocked listener review: %v", begin)
 	}
 }

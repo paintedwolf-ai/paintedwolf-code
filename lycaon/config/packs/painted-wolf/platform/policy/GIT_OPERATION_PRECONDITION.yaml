@@ -3,145 +3,126 @@ id: GIT_OPERATION_PRECONDITION
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.git_command_failed, paintedwolf.git_ignored_files_in_the_way, paintedwolf.git_linked_storage_missing, paintedwolf.git_marks_of_another_bisect, paintedwolf.git_storage_link_not_followed, paintedwolf.git_view_unavailable, paintedwolf.path, paintedwolf.reason_cause, paintedwolf.rejection_code, paintedwolf.rejection_reason]
+requires_facts: [paintedwolf.git_operation, paintedwolf.git_ref, paintedwolf.path, paintedwolf.reason_cause, paintedwolf.reason_fix, paintedwolf.rejection_code, paintedwolf.rejection_reason]
 when: paintedwolf.rejection_code == "GIT_OPERATION_PRECONDITION"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:git_operation_precondition
 message: Git operation precondition failed
-what: '{% if paintedwolf.git_view_unavailable %}The worker could not open its private Git repository.{% else %}{% if paintedwolf.git_command_failed %}The host could not complete the Git command.{% else %}{% if paintedwolf.git_ignored_files_in_the_way %}This would replace files that only this folder holds. Nothing was changed.{% else %}{% if paintedwolf.git_linked_storage_missing %}This repository’s Git storage links to another Git directory that is missing or not a Git directory, so nothing was done.{% else %}{% if paintedwolf.git_storage_link_not_followed %}This repository’s Git storage contains a link that is not followed, so nothing was done. The cause names the link, then any parts that would have to link to the same Git directory as it does.{% else %}{% if paintedwolf.git_marks_of_another_bisect %}This checkout holds marks of a bisect that was not started here. A new bisect would overwrite them, so nothing was done.{% else %}The repository does not satisfy this Git operation’s preconditions.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}'
-cause: '{% if paintedwolf.git_ignored_files_in_the_way %}In the way: {{ paintedwolf.path }}{% else %}{% if paintedwolf.reason_cause %}{{ paintedwolf.reason_cause }}{% else %}{{ paintedwolf.rejection_reason }}{% endif %}{% if paintedwolf.path %} — {{ paintedwolf.path }}{% endif %}{% endif %}'
-why: '{% if paintedwolf.git_ignored_files_in_the_way %}Git ignores these files, so no commit holds their content.{% else %}Repository state and reviewed file contents must still match before Git changes them.{% endif %}'
-fix: '{% if paintedwolf.git_view_unavailable %}Report the unavailable repository to the coordinator. Do not use another worker’s folder.{% else %}{% if paintedwolf.git_command_failed %}Check the repository and report the failed command with its status.{% else %}{% if paintedwolf.git_ignored_files_in_the_way %}Compare each one with the version Git would write. To go on, move it to a new name that Git ignores as well, which `git check-ignore` shows, run the command again, and carry over what the project still needs.{% else %}{% if paintedwolf.git_linked_storage_missing %}Leave the storage as it is and report that the linked Git directory is missing. Files can still be read and edited here. Restore or mount the source repository, or use a checkout made with `git worktree add`.{% else %}{% if paintedwolf.git_storage_link_not_followed %}Leave the storage as it is and report the paths. Files can still be read and edited here. If the link leads to another repository, a checkout made there with `git worktree add` shares its branches without such links, and Git works in it.{% else %}{% if paintedwolf.git_marks_of_another_bisect %}Bisect in a checkout made with `git worktree add`, which has marks of its own. Or clear these marks with `git bisect reset` and start again, if no other bisect needs them any more.{% else %}Inspect the repository status and reported details, resolve the named condition within the task’s authority, and make a fresh request.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}'
-instead: Keep the current repository state until the precondition is resolved.
+what: This Git operation was refused.
+cause: '{{ paintedwolf.reason_cause }}'
+why: ''
+fix: '{{ paintedwolf.reason_fix }}'
+instead: ''
 x-paintedwolf-reasons:
   fact: paintedwolf.rejection_reason
-  values: [ambiguous_stash_identity, branch_exists, branch_missing, branch_required, duplicate_repository_paths, expected_index_required, explicit_path_limit, explicit_paths_required, explicit_repository_paths_required, git_command_failed, git_view_unavailable, ignored_files_in_the_way, index_changed, invalid_add_action, invalid_add_mode, invalid_checkout_action, invalid_clean_action, invalid_clean_mode, invalid_expected_index, invalid_index_mode, invalid_index_object, invalid_merge_action, invalid_merge_mode, invalid_repository_path, invalid_reset_action, invalid_reset_mode, invalid_stage_action, invalid_stash, invalid_stash_action, invalid_stash_page, lfs_change_unsupported, linked_storage_missing, marks_of_another_bisect, merge_in_progress, nested_repository_unavailable, no_cherry_pick_in_progress, no_merge_in_progress, no_rebase_in_progress, no_revert_in_progress, operation_copy_limit, operation_in_progress, operation_parent_not_directory, pull_fetch_head_malformed, ref_required, rehearsal_tree_limit, replacement_history_unsupported, repository_changed_during_review, repository_entry_limit, repository_root_required, single_upstream_required, sparse_checkout_unsupported, stash_changed_during_review, stash_not_in_reflog, stash_ref_required, storage_link_not_followed, submodule_change_unsupported, unknown_operation, unresolved_conflicts, unsupported_file_kind]
+  values: [branch_exists, branch_missing, revision_required, single_upstream_required, paths_required, path_limit, path_outside_repository, path_parent_not_folder, unsupported_file_kind, operation_unsupported, operation_in_progress, nothing_in_progress, unresolved_conflicts, marks_of_another_bisect, ignored_files_in_the_way, repository_changed, index_entry_invalid, stash_missing, stash_invalid, stash_ambiguous, repository_too_large, copy_limit, lfs_change_unsupported, submodule_change_unsupported, nested_repository_unavailable, sparse_checkout_unsupported, replacement_history_unsupported, repository_root_required, linked_storage_missing, storage_link_not_followed, fetch_head_malformed, git_view_unavailable, git_command_failed] # codegen:GitRefusalReason
   words:
-    ambiguous_stash_identity:
-      cause: More than one stash entry holds this commit, so the entry to use is not clear.
     branch_exists:
-      cause: The branch to create already exists.
+      cause: 'The branch {{ paintedwolf.git_ref }} already exists.'
+      fix: 'Use another name, or switch to the branch that is there.'
     branch_missing:
-      cause: The branch does not exist.
-    branch_required:
-      cause: No branch was named.
-    duplicate_repository_paths:
-      cause: A path is listed more than once.
-    expected_index_required:
-      cause: The index entries expected before the change were not given.
-    explicit_path_limit:
-      cause: More paths were given than one operation takes.
-    explicit_paths_required:
-      cause: No paths were given.
-    explicit_repository_paths_required:
-      cause: A path must name a file or folder inside the repository, relative to its root.
-    git_command_failed:
-      cause: The Git command did not complete.
-    git_view_unavailable:
-      cause: The worker's private repository could not be opened.
-    ignored_files_in_the_way:
-      cause: Ignored files in the working tree would be overwritten.
-    index_changed:
-      cause: The Git index changed before this operation could write it.
-    invalid_add_action:
-      cause: This action of add is not supported.
-    invalid_add_mode:
-      cause: This mode of add is not supported.
-    invalid_checkout_action:
-      cause: This action of checkout is not supported.
-    invalid_clean_action:
-      cause: This action of clean is not supported.
-    invalid_clean_mode:
-      cause: This mode of clean is not supported.
-    invalid_expected_index:
-      cause: An expected index entry has an invalid stage number.
-    invalid_index_mode:
-      cause: An index entry has an unsupported file mode.
-    invalid_index_object:
-      cause: An index entry has an invalid object ID, or an object ID together with other content.
-    invalid_merge_action:
-      cause: This action of merge is not supported.
-    invalid_merge_mode:
-      cause: This mode of merge is not supported.
-    invalid_repository_path:
-      cause: A path is invalid or lies outside the repository.
-    invalid_reset_action:
-      cause: This action of reset is not supported.
-    invalid_reset_mode:
-      cause: This mode of reset is not supported here.
-    invalid_stage_action:
-      cause: This action of stage is not supported.
-    invalid_stash:
-      cause: The named commit is not a stash entry.
-    invalid_stash_action:
-      cause: This action of stash is not supported.
-    invalid_stash_page:
-      cause: The offset or limit of the stash list is out of range.
-    lfs_change_unsupported:
-      cause: The operation would change a file that Git LFS stores, which is not supported here.
-    linked_storage_missing:
-      cause: The linked Git directory is missing or not a valid Git directory.
-    marks_of_another_bisect:
-      cause: Marks from another bisect session are present in this checkout.
-    merge_in_progress:
-      cause: A merge is already in progress.
-    nested_repository_unavailable:
-      cause: The nested repository could not be read.
-    no_cherry_pick_in_progress:
-      cause: No cherry-pick is in progress.
-    no_merge_in_progress:
-      cause: No merge is in progress.
-    no_rebase_in_progress:
-      cause: No rebase is in progress.
-    no_revert_in_progress:
-      cause: No revert is in progress.
-    operation_copy_limit:
-      cause: The files to copy for this operation exceed the size limit.
-    operation_in_progress:
-      cause: Another Git operation is in progress and must be finished or aborted first.
-    operation_parent_not_directory:
-      cause: A parent of the path is a link or a file, not a folder.
-    pull_fetch_head_malformed:
-      cause: The record of the last fetch could not be read.
-    ref_required:
-      cause: No commit or branch was named.
-    rehearsal_tree_limit:
-      cause: The commits involved hold more files or data than this operation can check.
-    replacement_history_unsupported:
-      cause: The repository replaces parts of its history, which is not supported here.
-    repository_changed_during_review:
-      cause: The repository changed between review and execution.
-    repository_entry_limit:
-      cause: The repository has more index entries than this operation can check.
-    repository_root_required:
-      cause: The operation must start at the root of the repository.
+      cause: 'There is no branch {{ paintedwolf.git_ref }} here.'
+      fix: 'Check the name with `git branch`, or create the branch first.'
+    revision_required:
+      cause: 'The command names no branch, commit or stash entry to work on.'
+      fix: 'Name one.'
     single_upstream_required:
-      cause: A rebase takes exactly one upstream.
-    sparse_checkout_unsupported:
-      cause: The checkout is sparse, which is not supported here.
-    stash_changed_during_review:
-      cause: The stash list changed between review and execution.
-    stash_not_in_reflog:
-      cause: The stash entry is no longer in the stash list.
-    stash_ref_required:
-      cause: No stash entry was named.
-    storage_link_not_followed:
-      cause: A symbolic link in the Git storage is not followed.
-    submodule_change_unsupported:
-      cause: The operation would change a submodule, which is not supported here.
-    unknown_operation:
-      cause: This Git operation is not supported.
-    unresolved_conflicts:
-      cause: Files still have unresolved conflicts.
+      cause: 'A rebase takes exactly one commit or branch to go on top of.'
+      fix: 'Name only that one.'
+    paths_required:
+      cause: 'The command names no files to work on.'
+      fix: 'Name the files or folders.'
+    path_limit:
+      cause: 'The command names more paths than one Git operation takes here.'
+      fix: 'Name the folders that hold them, or split the paths over several commands.'
+    path_outside_repository:
+      cause: 'This path is empty or lies outside the repository{% if paintedwolf.path %}: {{ paintedwolf.path }}{% endif %}.'
+      fix: 'Name a file or folder inside the repository.'
+    path_parent_not_folder:
+      cause: 'A folder in the path is really a link or a file{% if paintedwolf.path %}: {{ paintedwolf.path }}{% endif %}.'
+      fix: 'If it is a link, use the path that it leads to. If it is a file, check the path.'
     unsupported_file_kind:
-      cause: The path is not a regular file or a link.
+      cause: 'This is neither an ordinary file nor a link{% if paintedwolf.path %}: {{ paintedwolf.path }}{% endif %}.'
+      fix: 'Leave it out of the command.'
+    operation_unsupported:
+      cause: 'Git does not run this form of the operation here.'
+      fix: 'Use another form of the command. If none fits, report what is missing.'
+    operation_in_progress:
+      cause: 'A {{ paintedwolf.git_operation }} is still in progress in this checkout.'
+      fix: 'Finish it with `git {{ paintedwolf.git_operation }} --continue`, or undo it with `git {{ paintedwolf.git_operation }} --abort`. Then run the command again.'
+    nothing_in_progress:
+      cause: 'No {{ paintedwolf.git_operation }} is in progress in this checkout, so there is none to go on with or to undo.'
+      fix: 'Check `git status` for what is in progress.'
+    unresolved_conflicts:
+      cause: 'These files still have conflicts{% if paintedwolf.path %}: {{ paintedwolf.path }}{% endif %}.'
+      fix: 'Resolve each one and stage it with `git add`. Then finish what caused the conflicts before you run the command again.'
+    marks_of_another_bisect:
+      cause: 'This checkout holds marks of a bisect that was not started here, and a new bisect would overwrite them{% if paintedwolf.path %}: {{ paintedwolf.path }}{% endif %}.'
+      fix: 'Bisect in a separate worktree, which has marks of its own. Or clear these marks with `git bisect reset` and start again, if no other bisect needs them any more.'
+    ignored_files_in_the_way:
+      cause: 'This would replace files that only this folder holds. Git ignores them, so no commit has their content{% if paintedwolf.path %}: {{ paintedwolf.path }}{% endif %}.'
+      fix: 'Compare each one with the version Git would write. To go on, move it to a new name that Git ignores as well, which `git check-ignore` shows, run the command again, and carry over what the project still needs.'
+    repository_changed:
+      cause: 'Something else changed the repository or its files while this command was being prepared{% if paintedwolf.path %}: {{ paintedwolf.path }}{% endif %}.'
+      fix: 'Look at the state with `git status`. If the command is still right, run it again.'
+    index_entry_invalid:
+      cause: 'An entry that the command would write to the index is incomplete, malformed or listed twice{% if paintedwolf.path %}: {{ paintedwolf.path }}{% endif %}.'
+      fix: 'Check the paths and file modes that the command names, then run it again.'
+    stash_missing:
+      cause: 'The stash entry {{ paintedwolf.git_ref }} is not in the list of stashes.'
+      fix: 'Choose an entry that `git stash list` shows.'
+    stash_invalid:
+      cause: '{{ paintedwolf.git_ref }} is a commit, but not a stash entry.'
+      fix: 'Choose an entry that `git stash list` shows.'
+    stash_ambiguous:
+      cause: 'Several stash entries hold the commit of {{ paintedwolf.git_ref }}, so it is not clear which one is meant.'
+      fix: 'Name the entry by its position, as `git stash list` shows it.'
+    repository_too_large:
+      cause: 'The repository holds more files or data than can be checked before this operation.'
+      fix: 'Running it again does not help. Files can still be read and edited here. Report that this operation has to be run in a terminal outside the app.'
+    copy_limit:
+      cause: 'The files this operation touches hold more data than can be checked before it runs.'
+      fix: 'Run it for fewer or smaller files, if the operation takes paths. Otherwise report that it has to be run in a terminal outside the app.'
+    lfs_change_unsupported:
+      cause: 'This operation would change a file that Git LFS stores, which does not work here{% if paintedwolf.path %}: {{ paintedwolf.path }}{% endif %}.'
+      fix: 'Leave the file out if the task allows it. Otherwise report that this operation has to be run in a terminal outside the app.'
+    submodule_change_unsupported:
+      cause: 'This operation would change a submodule, which does not work here{% if paintedwolf.path %}: {{ paintedwolf.path }}{% endif %}.'
+      fix: 'Leave the submodule out if the task allows it. Otherwise report that this operation has to be run in a terminal outside the app.'
+    nested_repository_unavailable:
+      cause: 'The repository inside this folder could not be read{% if paintedwolf.path %}: {{ paintedwolf.path }}{% endif %}.'
+      fix: 'Check that repository with `git status` in its folder, or leave it out of the command.'
+    sparse_checkout_unsupported:
+      cause: 'This is a sparse checkout, which holds only part of the files, and this operation does not work in one.'
+      fix: 'Files can still be read and edited here. Report that this operation has to be run in a terminal outside the app.'
+    replacement_history_unsupported:
+      cause: 'The repository replaces parts of its history with other commits, and this operation does not work with that.'
+      fix: 'Files can still be read and edited here. Report that the repository has replacement refs or grafts, and that this operation has to be run in a terminal outside the app.'
+    repository_root_required:
+      cause: 'The folder is not the top folder of a repository.'
+      fix: 'Run the command in the repository''s top folder.'
+    linked_storage_missing:
+      cause: 'This repository’s Git storage links to another Git directory that is missing or not a Git directory{% if paintedwolf.path %}: {{ paintedwolf.path }}{% endif %}.'
+      fix: 'Leave the storage as it is and report that the linked Git directory is missing. Only Git is affected, not the files here. Git works again once that directory is restored or mounted. If the source repository still exists elsewhere, Git also works in a worktree of it.'
+    storage_link_not_followed:
+      cause: 'This repository’s Git storage contains a link that is not followed. The link comes first, then any parts that would have to link to the same Git directory as it does{% if paintedwolf.path %}: {{ paintedwolf.path }}{% endif %}.'
+      fix: 'Leave the storage as it is and report the paths. Only Git is affected, not the files here. If the link leads to another repository, a worktree of that repository shares its branches without such links, and Git works in it.'
+    fetch_head_malformed:
+      cause: 'Git''s record of what the last fetch brought could not be read.'
+      fix: 'Fetch again, then merge or rebase onto the branch that was fetched.'
+    git_view_unavailable:
+      cause: 'Your private Git repository could not be opened.'
+      fix: 'Report this to the coordinator. Do not use another worker’s folder.'
+    git_command_failed:
+      cause: 'The host could not complete the Git command.'
+      fix: 'Check the repository with `git status`, and report the command if it fails again.'
 x-paintedwolf-scenarios:
   - id: stale
     vars:
       tool: git_checkout
       profile: coordinator
-      reason: repository_changed_during_review
+      reason: repository_changed
       path: README.md
   - id: link
     vars:
@@ -166,15 +147,24 @@ x-paintedwolf-scenarios:
       tool: git_checkout
       profile: coordinator
       reason: ignored_files_in_the_way
-      git_ignored_files_in_the_way: true
       path: .env
+  - id: in_progress
+    vars:
+      tool: command
+      profile: coordinator
+      reason: operation_in_progress
+      git_operation: rebase
+  - id: branch_exists
+    vars:
+      tool: command
+      profile: coordinator
+      reason: branch_exists
+      git_ref: feature
   - id: git_view_unavailable
     vars:
       tool: command
       reason: git_view_unavailable
-      git_view_unavailable: true
   - id: git_command_failed
     vars:
       tool: command
       reason: git_command_failed
-      git_command_failed: true

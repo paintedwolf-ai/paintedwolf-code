@@ -375,6 +375,9 @@
       "paintedwolf.can_command_stop": [
         "paintedwolf.next_steps"
       ],
+      "paintedwolf.cited_handle_ranges": [
+        "paintedwolf.citation_faults"
+      ],
       "paintedwolf.can_edit": [
         "paintedwolf.can_command"
       ],
@@ -382,9 +385,6 @@
         "paintedwolf.next_steps"
       ],
       "paintedwolf.replacement_calls_available": [
-        "paintedwolf.next_steps"
-      ],
-      "paintedwolf.source_history_offered": [
         "paintedwolf.next_steps"
       ],
       "paintedwolf.task_loadable": [
@@ -903,9 +903,24 @@
       "paintedwolf.git_addressed_session_required": {
         "content_contract": "paintedwolf.git_addressed_session_required",
         "version": 1
-      }
+      },
+      "paintedwolf.wait_allowed_conditions": [
+        "paintedwolf.next_steps"
+      ],
+      "paintedwolf.can_command_output": [
+        "paintedwolf.next_steps"
+      ]
     },
     "tools": {
+      "task": [
+        "command"
+      ],
+      "worker_cancel": [
+        "command"
+      ],
+      "source_history": [
+        "command"
+      ],
       "chmod": [
         "command"
       ],
@@ -1025,40 +1040,37 @@
         "command"
       ],
       "request_budget": [
-        "complete_leg"
+        "command"
       ],
       "extend_worker_budget": [
-        "worker_cancel"
+        "command"
       ],
       "decline_worker_budget": [
-        "worker_cancel"
+        "command"
       ],
       "delegate_init": [
-        "plan_from_blueprint"
+        "command"
       ],
       "delegate_decompose": [
-        "plan_from_blueprint",
-        "fanout_plan"
+        "command"
       ],
       "delegate_dispatch": [
-        "task"
+        "command"
       ],
       "delegate_status": [
-        "pack_board"
+        "command"
       ],
       "parse_decomposition": [
-        "plan_from_blueprint",
-        "fanout_plan"
+        "command"
       ],
       "parse_delegation_plan": [
-        "plan_from_blueprint",
-        "fanout_plan"
+        "command"
       ],
       "handoff_init": [
         "command"
       ],
       "handoff_health": [
-        "pack_board"
+        "command"
       ],
       "parse_extract_json": {
         "content_contract": "paintedwolf.command_json_programs",
@@ -1073,7 +1085,7 @@
         "version": 1
       },
       "plan_append_review_evidence": [
-        "submit_verdict"
+        "command"
       ],
       "state_query": {
         "content_contract": "paintedwolf.workflow_run_context",
@@ -1084,8 +1096,7 @@
         "version": 1
       },
       "state_update": [
-        "workflow_advance",
-        "workflow_transition"
+        "command"
       ],
       "workflow_user_feedback": {
         "content_contract": "paintedwolf.workflow_run_context",
@@ -1107,6 +1118,27 @@
       "held_stop": [
         "command"
       ],
+      "complete_leg": [
+        "command"
+      ],
+      "ask_user": [
+        "command"
+      ],
+      "request_decision": [
+        "command"
+      ],
+      "answer_decision": [
+        "command"
+      ],
+      "preview_overlay": [
+        "command"
+      ],
+      "promote_overlay": [
+        "command"
+      ],
+      "reject_overlay": [
+        "command"
+      ],
       "handoff_reserve": [
         "command"
       ],
@@ -1114,6 +1146,66 @@
         "command"
       ],
       "handoff_release_all": [
+        "command"
+      ],
+      "update_progress": [
+        "command"
+      ],
+      "record_finding": [
+        "command"
+      ],
+      "command_output": [
+        "command"
+      ],
+      "wait": [
+        "command"
+      ],
+      "recall": [
+        "command"
+      ],
+      "pack_board": [
+        "command"
+      ],
+      "scan_pack": [
+        "command"
+      ],
+      "scan_list": [
+        "command"
+      ],
+      "scan_query": [
+        "command"
+      ],
+      "scan_summary": [
+        "command"
+      ],
+      "scan_compare": [
+        "command"
+      ],
+      "fanout_plan": [
+        "command"
+      ],
+      "submit_verdict": [
+        "command"
+      ],
+      "workflow_advance": [
+        "command"
+      ],
+      "workflow_transition": [
+        "command"
+      ],
+      "workflow_compose": [
+        "command"
+      ],
+      "workflow_compose_from_template": [
+        "command"
+      ],
+      "workflow_persist": [
+        "command"
+      ],
+      "state_start": [
+        "command"
+      ],
+      "workflow_catalog_summaries": [
         "command"
       ]
     },

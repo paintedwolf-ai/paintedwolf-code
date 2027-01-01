@@ -166,6 +166,23 @@ func TestChoiceNeedsNoTextOfTheStart(t *testing.T) {
 	}
 }
 
+// A worker that changed only the permissions leaves the project's own content in place, also when its
+// version is chosen.
+func TestPermissionsLandOnTheProjectsContent(t *testing.T) {
+	chosen := api.WorkerPromoteResolution{Path: "a.txt", Action: api.WorkerPromoteResolutionActionKeepTheirs}
+	for _, kind := range []string{"checkpoint", "live"} {
+		for name, project := range map[string]string{"text": "project\n", "not text": "\x89PNG\x00\nproject", "large": strings.Repeat("project\n", checkpoint.MaxMergeBytes/8+1)} {
+			for choice, choices := range map[string][]api.WorkerPromoteResolution{"no choice": nil, "worker chosen": {chosen}} {
+				t.Run(kind+"/"+name+"/"+choice, func(t *testing.T) {
+					svc, id, path := workerVersion(t, kind, "a.txt", "start\n", "start\n", 0750)
+					testutil.FailErr(t, "project", os.WriteFile(path, []byte(project), 0644))
+					assertLanded(t, svc, id, path, project, 0750, choices...)
+				})
+			}
+		}
+	}
+}
+
 // A conflict names the text and the permissions when both sides changed both.
 func TestConflictNamesTextAndPermissions(t *testing.T) {
 	for _, kind := range []string{"checkpoint", "live"} {
@@ -182,20 +199,31 @@ func TestConflictNamesTextAndPermissions(t *testing.T) {
 	}
 }
 
-// A file that both sides added keeps the permissions of the version that lands.
-func TestAddedFileLandsWithItsPermissions(t *testing.T) {
+// A file that both sides added with different permissions lands neither of them unasked, and a choice
+// gives the file those of the chosen side.
+func TestDifferentPermissionsOfAnAddedFileAreAChoice(t *testing.T) {
 	const rel, script = "run.sh", "#!/bin/sh\n"
+	modes := map[api.WorkerPromoteResolutionAction]os.FileMode{
+		api.WorkerPromoteResolutionActionKeepTheirs: 0755,
+		api.WorkerPromoteResolutionActionKeepOurs:   0600,
+	}
 	for _, kind := range []string{"checkpoint", "live"} {
-		for name, project := range map[string]string{"empty": "", "same": script} {
-			t.Run(kind+"/"+name, func(t *testing.T) {
+		for action, mode := range modes {
+			t.Run(kind+"/"+string(action), func(t *testing.T) {
 				svc, id, path := workerVersion(t, kind, rel, "", script, 0755)
-				testutil.FailErr(t, "project", os.WriteFile(path, []byte(project), 0644))
-				testutil.FailErr(t, "project mode", os.Chmod(path, 0644))
-				var choices []api.WorkerPromoteResolution
-				if kind == "checkpoint" && project != script {
-					choices = append(choices, api.WorkerPromoteResolution{Path: rel, Action: api.WorkerPromoteResolutionActionKeepTheirs})
+				testutil.FailErr(t, "project", os.WriteFile(path, []byte(script), 0600))
+				testutil.FailErr(t, "project mode", os.Chmod(path, 0600))
+				preview, err := svc.PreviewForSession(t.Context(), "", id, PromoteDetailHunks, nil)
+				testutil.FailErr(t, "preview", err)
+				if len(preview.Conflicts) != 1 {
+					t.Fatalf("conflicts %+v, want the permissions", preview.Conflicts)
 				}
-				assertLanded(t, svc, id, path, script, 0755, choices...)
+				want, err := conflictWhy{Cause: checkpoint.CauseAttributesOverlap}.text(t.Context())
+				testutil.FailErr(t, "cause", err)
+				if got := preview.Conflicts[0].Summary; !slices.Equal(got, []string{want}) {
+					t.Errorf("causes %q, want %q", got, want)
+				}
+				assertLanded(t, svc, id, path, script, mode, api.WorkerPromoteResolution{Path: rel, Action: action})
 			})
 		}
 	}

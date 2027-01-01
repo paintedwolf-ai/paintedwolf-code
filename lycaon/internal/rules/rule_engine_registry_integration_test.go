@@ -20,7 +20,7 @@ func TestBundledRulesResolveViaRegistry(t *testing.T) {
 		testutil.FailErr(t, "RegisterRuleConditions failed", err)
 	}
 	read := EvalContext{EvalContext: conditions.EvalContext{SessionPosture: api.SessionPostureSpec, ToolName: "read"}}
-	delegate := EvalContext{EvalContext: conditions.EvalContext{SessionPosture: api.SessionPostureSpec, ToolName: "plan_from_blueprint"}}
+	delegate := EvalContext{EvalContext: conditions.EvalContext{SessionPosture: api.SessionPostureSpec, ToolName: "blueprint_plans.insert"}}
 	for _, cfg := range configs {
 		for _, rule := range cfg.Rules {
 			if _, err := MatchWhen(reg, rule.When, read); err != nil {
@@ -39,7 +39,7 @@ func TestSpecRulesDenyDelegationViaRegistryEngine(t *testing.T) {
 	if err := RegisterRuleConditions(reg); err != nil {
 		testutil.FailErr(t, "RegisterRuleConditions failed", err)
 	}
-	out, err := evaluateOrderedRules(t.Context(), reg, cfg.Rules, EvalContext{EvalContext: conditions.EvalContext{SessionPosture: api.SessionPostureSpec, ToolName: "plan_from_blueprint"}})
+	out, err := evaluateOrderedRules(t.Context(), reg, cfg.Rules, EvalContext{EvalContext: conditions.EvalContext{SessionPosture: api.SessionPostureSpec, ToolName: "blueprint_plans.insert"}})
 	testutil.FailErr(t, "engine.Evaluate failed", err)
 	if out.Allowed {
 		t.Fatal("expected deny")

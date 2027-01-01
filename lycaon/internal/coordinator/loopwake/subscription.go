@@ -1,7 +1,6 @@
 package loopwake
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -12,7 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 )
 
-// WaitTrigger names a host wake source an agent subscribed to in wait().
+// WaitTrigger names what a wait can end on.
 type WaitTrigger string
 
 const (
@@ -25,8 +24,7 @@ const (
 	WaitTriggerWatchMatch     WaitTrigger = "watch_match"
 	WaitTriggerHTTPReady      WaitTrigger = "http_ready"
 	WaitTriggerPortReady      WaitTrigger = "port_ready"
-	// WaitTriggerProgramDone ends a parked command call's wait. Only the host
-	// arms it; a wait call cannot subscribe to it.
+	// WaitTriggerProgramDone ends the wait of a parked command.
 	WaitTriggerProgramDone WaitTrigger = awaitstore.ConditionProgramDone
 )
 
@@ -68,18 +66,6 @@ func HostObligationWaitTriggers(overlayPromoteDue bool) []WaitTrigger {
 	return []WaitTrigger{}
 }
 
-var validWaitTriggers = map[WaitTrigger]struct{}{
-	WaitTriggerTimer:          {},
-	WaitTriggerNextWorkerDone: {},
-	WaitTriggerAllWorkersIdle: {},
-	WaitTriggerOverlayPromote: {},
-	WaitTriggerScanDone:       {},
-	WaitTriggerProcessDone:    {},
-	WaitTriggerWatchMatch:     {},
-	WaitTriggerHTTPReady:      {},
-	WaitTriggerPortReady:      {},
-}
-
 func removeWaitTrigger(triggers []WaitTrigger, remove WaitTrigger) []WaitTrigger {
 	out := make([]WaitTrigger, 0, len(triggers))
 	for _, trigger := range triggers {
@@ -88,30 +74,6 @@ func removeWaitTrigger(triggers []WaitTrigger, remove WaitTrigger) []WaitTrigger
 		}
 	}
 	return out
-}
-
-// ResolveProcessHandlesArgs normalizes the optional exact command selection for
-// wait(process_done). Omitted or empty means any command job in the session.
-func ResolveProcessHandlesArgs(raw any) ([]string, error) {
-	if raw == nil {
-		return nil, nil
-	}
-	var handles []string
-	switch values := raw.(type) {
-	case []string:
-		handles = values
-	case []any:
-		for _, value := range values {
-			handle, ok := value.(string)
-			if !ok {
-				return nil, fmt.Errorf("handles entries must be strings")
-			}
-			handles = append(handles, handle)
-		}
-	default:
-		return nil, fmt.Errorf("handles must be an array of command handles")
-	}
-	return normalizeProcessHandles(handles), nil
 }
 
 func dedupeWaitTriggers(in []WaitTrigger) []WaitTrigger {
@@ -137,11 +99,6 @@ func waitSubscribesAllWorkersIdle(triggers []WaitTrigger) bool {
 
 func waitSubscribesNextWorkerDone(triggers []WaitTrigger) bool {
 	_, ok := waitTriggerSet(triggers)[WaitTriggerNextWorkerDone]
-	return ok
-}
-
-func waitSubscribesScanDone(triggers []WaitTrigger) bool {
-	_, ok := waitTriggerSet(triggers)[WaitTriggerScanDone]
 	return ok
 }
 

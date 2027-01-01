@@ -1,0 +1,21 @@
+spec_version: "1.0"
+id: SPEND_LIMIT_HOLDS_WORKERS
+kind: policy
+on: tool.rejected
+selector: {}
+requires_facts: [paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "SPEND_LIMIT_HOLDS_WORKERS"
+effect: block
+x-paintedwolf-category: policy
+x-paintedwolf-emit: guard:tool
+message: The chat has reached its spend limit, so no worker gets new work.
+what: The chat has reached its spend limit, so no worker gets new work. Nothing was started or sent.
+cause: The person's spend limit for this chat is reached, and this is its last round with tools.
+why: New work would spend beyond the limit.
+fix: Settle the results that workers kept or give the best result you have now, and name what remains.
+instead: Do not start or instruct a worker in this round
+x-paintedwolf-scenarios:
+  - id: default
+    vars:
+      session_role: coordinator
+      tool: command

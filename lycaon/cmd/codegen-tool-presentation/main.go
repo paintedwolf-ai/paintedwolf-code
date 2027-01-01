@@ -59,7 +59,7 @@ func main() {
 	if err != nil {
 		fatal(err)
 	}
-	workerDispatchTools, err := cfg.ValidateWorkerDispatchTools(manifest.ToolClasses["task_dispatch"])
+	workerDispatchTools, err := cfg.WorkerDispatchTools(manifest.RetiredToolClasses)
 	if err != nil {
 		fatal(err)
 	}
@@ -484,6 +484,7 @@ func renderGo(cfg Config, retirements map[string]toolRetirement) []byte {
 	}
 	b.WriteString("}\n")
 	renderWaitGo(&b, cfg.WaitConditions)
+	cfg.ProgramWaits.renderGo(&b)
 	b.WriteString("var retiredPresentedAs = map[string]string{\n")
 	retiredSuccessors := cfg.RetiredSuccessors(retirements)
 	for _, name := range sortedKeys(retiredSuccessors) {

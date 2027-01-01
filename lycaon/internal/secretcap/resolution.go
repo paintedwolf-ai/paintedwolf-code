@@ -41,6 +41,10 @@ func quotesTerminalInput(tool string) bool {
 type Resolution struct {
 	Arguments map[string]any `json:"-"`
 	values    map[string]resolvedValue
+	// derived are, by reference, the texts that the program made from values.
+	derived map[string]string
+	// madeFrom names the secrets in each such text, by the text's fingerprint.
+	madeFrom map[secretmatch.SecretFingerprint][]string
 	// spellings are texts that stand for a value in the file being changed,
 	// as the host found them by their place.
 	spellings       map[string][]string
@@ -75,6 +79,9 @@ func (r *Resolution) Substitute(text string) (string, error) {
 	}
 	var missing bool
 	out := secretmatch.ReplaceReferenceTokens(text, func(id string) string {
+		if text, ok := r.derived[id]; ok {
+			return text
+		}
 		value, ok := r.values[id]
 		if !ok {
 			missing = true
@@ -128,6 +135,9 @@ func (r *Resolution) UnattributedMatches(text string, matches []secretmatch.Matc
 	for id := range r.selectedIDs(included) {
 		protected = append(protected, r.values[id].value)
 	}
+	for _, text := range r.derived {
+		protected = append(protected, text)
+	}
 	return secretmatch.OutsideProtected(text, matches, protected)
 }
 
@@ -164,6 +174,9 @@ func (r *Resolution) RedactKnown(value any) any {
 		if quotesTerminalInput(r.access.ToolName) {
 			secrets = append(secrets, ptyinput.QuoteLiteral(v.value))
 		}
+	}
+	for _, text := range r.derived {
+		secrets = append(secrets, text)
 	}
 	sort.Slice(secrets, func(i, j int) bool { return len(secrets[i]) > len(secrets[j]) })
 	return redactKnown(value, secrets)

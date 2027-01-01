@@ -35,7 +35,7 @@ type runtimeResources struct {
 func newRuntimeResources(ctx context.Context) *runtimeResources {
 	resources := &runtimeResources{lifecycle: resourcelifecycle.New(), closeCtx: context.WithoutCancel(ctx)}
 	releaseWatchers := repochange.AcquireWatcherLifetime()
-	resources.Track("source-watchers", 85, releaseWatchers)
+	resources.TrackInput("source-watchers", 85, releaseWatchers)
 	resources.Track("debug-captures", 150, func(context.Context) error { observability.CloseDebugCaptures(); return nil })
 	return resources
 }
@@ -44,11 +44,23 @@ func (r *runtimeResources) Track(name string, order int, cleanup func(context.Co
 	r.track(name, order, cleanup)
 }
 
+// TrackInput tracks an observer or a watch of something outside this engine.
+// disconnect releases it even when the engine cannot close.
+func (r *runtimeResources) TrackInput(name string, order int, cleanup func(context.Context) error) {
+	if r != nil && r.lifecycle != nil {
+		r.trackWith(r.lifecycle.TrackInput, name, order, cleanup)
+	}
+}
+
 func (r *runtimeResources) track(name string, order int, cleanup func(context.Context) error) bool {
-	if r == nil || r.lifecycle == nil || cleanup == nil {
+	return r != nil && r.lifecycle != nil && r.trackWith(r.lifecycle.Track, name, order, cleanup)
+}
+
+func (r *runtimeResources) trackWith(track func(resourcelifecycle.Scope, string, int, resourcelifecycle.Cleanup) error, name string, order int, cleanup func(context.Context) error) bool {
+	if cleanup == nil {
 		return false
 	}
-	if err := r.lifecycle.Track(resourcelifecycle.DeviceScope(), name, order, func(ctx context.Context, _ resourcelifecycle.Scope) error {
+	if err := track(resourcelifecycle.DeviceScope(), name, order, func(ctx context.Context, _ resourcelifecycle.Scope) error {
 		return cleanup(ctx)
 	}); err != nil {
 		slog.Error("register runtime resource cleanup failed", "resource", name, "error", err)
@@ -148,6 +160,15 @@ func (r *runtimeResources) Close(ctx context.Context) error {
 	return r.lifecycle.Dispose(ctx, resourcelifecycle.DeviceScope())
 }
 
+// disconnect releases the observers and watches that still bring this engine
+// events from outside, and nothing that its remaining work may need.
+func (r *runtimeResources) disconnect(ctx context.Context) error {
+	if r == nil || r.lifecycle == nil {
+		return nil
+	}
+	return r.lifecycle.Disconnect(ctx, resourcelifecycle.DeviceScope())
+}
+
 func (r *runtimeResources) performanceGauges() map[string]int64 {
 	if r == nil || r.db == nil {
 		return nil
@@ -174,6 +195,9 @@ func (r *runtimeResources) performanceGauges() map[string]int64 {
 	}
 	for name, value := range db.ProcessWork().Counters() {
 		gauges["store_"+name] = value
+	}
+	for table, held := range db.LongHolds() {
+		gauges["db_writer_long_hold_ns."+table] = held.Nanoseconds()
 	}
 	for name, value := range r.db.MaintenanceWork() {
 		gauges["store_"+name] = value

@@ -4,6 +4,7 @@ import (
 	"context"
 	"io/fs"
 	"path"
+	"slices"
 	"sort"
 	"time"
 
@@ -36,6 +37,12 @@ func (a *OverlayAdapter) Open(ctx context.Context, req pythonruntime.OpenRequest
 			modTime: a.now().UTC(),
 		}
 		return &overlayFile{adapter: a, node: node, flags: req.Flags, parentOpID: pythonruntime.ParentOperationID(ctx), writeOriginFrame: req.OriginFrame}, pythonruntime.ErrnoSuccess
+	}
+
+	if req.Flags.ReadsExistingContent() {
+		ctx = withPathUse(ctx, PathContent)
+	} else {
+		ctx = withPathUse(ctx, PathReplace)
 	}
 
 	a.mu.Lock()
@@ -230,7 +237,9 @@ func (a *OverlayAdapter) openExistingOverlayNodeLocked(ctx context.Context, pare
 		a.releaseTextLocked(oldText)
 	}
 	if req.Flags.ReadsExistingContent() && ov.hostPath != "" && ov.keptHostContent {
-		evidence.ReportContentRead(ctx, ov.hostPath)
+		if errno := a.hostContent.open(ctx, a.hostPathOf(req.Path), ov.hostPath); errno != pythonruntime.ErrnoSuccess {
+			return nil, errno
+		}
 	}
 	if req.Flags&pythonruntime.OpenTruncate != 0 {
 		ov.mu.Lock()
@@ -355,7 +364,10 @@ func openHostSnapshotLocked(ctx context.Context, a *OverlayAdapter, parentOpID s
 	}
 	var readOpID string
 	if req.Flags.ReadsExistingContent() {
-		evidence.ReportContentRead(ctx, snap.HostPath)
+		if errno := a.hostContent.open(ctx, a.hostPathOf(req.Path), snap.HostPath); errno != pythonruntime.ErrnoSuccess {
+			_ = snap.Text.Close()
+			return nil, errno
+		}
 		readOpID = a.recordDocumentReadWitnessLocked(ctx, parentOpID, snap, req.OriginFrame)
 	}
 	if !isWrite {
@@ -518,7 +530,22 @@ func (a *OverlayAdapter) ReadDir(ctx context.Context, rawPath string) ([]pythonr
 	if symErrno != pythonruntime.ErrnoSuccess {
 		return nil, symErrno
 	}
-	return a.readDirLocked(ctx, resolved)
+	entries, errno := a.readDirLocked(ctx, resolved)
+	if errno != pythonruntime.ErrnoSuccess || resolved.Namespace != pythonruntime.NamespaceWorkspace {
+		return entries, errno
+	}
+	return slices.DeleteFunc(entries, func(entry pythonruntime.DirEntry) bool {
+		child := resolved
+		child.RelPath = path.Join(cleanRelPath(resolved.RelPath), entry.Name)
+		if node, inOverlay := a.overlay[a.mounts.canonicalKey(child)]; inOverlay {
+			untouched := node.untouched()
+			if untouched == nil {
+				return false
+			}
+			child = *untouched
+		}
+		return a.hostContent.hides(a.mounts.root(child.RootID, child.Branch).hostPath(child.RelPath))
+	}), errno
 }
 
 func (a *OverlayAdapter) readDirLocked(ctx context.Context, target pythonruntime.CanonicalTarget) ([]pythonruntime.DirEntry, pythonruntime.Errno) {
@@ -605,6 +632,7 @@ func (a *OverlayAdapter) readDirLocked(ctx context.Context, target pythonruntime
 }
 
 func (a *OverlayAdapter) Mkdir(ctx context.Context, rawPath string, perm fs.FileMode) pythonruntime.Errno {
+	ctx = withPathUse(ctx, PathReplace)
 	target, errno := a.mounts.resolvePath(rawPath)
 	if errno != pythonruntime.ErrnoSuccess {
 		return errno
@@ -662,6 +690,7 @@ func (a *OverlayAdapter) Mkdir(ctx context.Context, rawPath string, perm fs.File
 }
 
 func (a *OverlayAdapter) Unlink(ctx context.Context, rawPath string) pythonruntime.Errno {
+	ctx = withPathUse(ctx, PathReplace)
 	target, errno := a.mounts.resolvePath(rawPath)
 	if errno != pythonruntime.ErrnoSuccess {
 		return errno
@@ -758,6 +787,7 @@ func snapshotKind(snap DocumentSnapshot) nodeKind {
 }
 
 func (a *OverlayAdapter) Rmdir(ctx context.Context, rawPath string) pythonruntime.Errno {
+	ctx = withPathUse(ctx, PathReplace)
 	target, errno := a.mounts.resolvePath(rawPath)
 	if errno != pythonruntime.ErrnoSuccess {
 		return errno

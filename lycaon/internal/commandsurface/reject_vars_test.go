@@ -111,20 +111,3 @@ func TestCommandRejectVarsBackgroundOperatorReissues(t *testing.T) {
 		t.Fatalf("expected the reissue-elsewhere branch: %#v", vars)
 	}
 }
-
-func TestCommandRejectVarsScratchDir(t *testing.T) {
-	_, _, _, err := argv.SplitCommandLine("cat $SCRATCH_DIR/foo")
-	if err == nil {
-		t.Fatal("expected SplitCommandLine to reject unquoted $SCRATCH_DIR")
-	}
-	vars := commandsurface.CommandRejectVars("implement", "cat $SCRATCH_DIR/foo", "cat $SCRATCH_DIR/foo", err)
-	if vars["scratch_var"] != true {
-		t.Fatalf("expected scratch_var=true: %#v", vars)
-	}
-
-	_, _, _, errOther := argv.SplitCommandLine("cat $FOO/bar")
-	varsOther := commandsurface.CommandRejectVars("implement", "cat $FOO/bar", "cat $FOO/bar", errOther)
-	if varsOther["scratch_var"] != false {
-		t.Fatalf("expected scratch_var=false for $FOO: %#v", varsOther)
-	}
-}
