@@ -2,6 +2,7 @@ package promptloop
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -9,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -22,15 +24,19 @@ import (
 // so nothing is published and the model is told. Words beside it stay an update.
 func TestADirectiveBesideToolCallsRepairsTheKeptAnswer(t *testing.T) {
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
+	errStillOpen := errors.New("still open")
 	const repaired = "It retries twice [internal/retry.go:7](internal/retry.go#L7)."
 	for _, tc := range []struct {
 		name, tool, beside, want string
 		awaiting, lastBlock      bool
 		notices                  int
+		refuse                   error
 	}{
 		{name: "read", tool: "read", want: repaired},
 		{name: "words beside it", tool: "read", beside: "Checking the retry code.\n\n- ", want: repaired},
 		{name: "a batch that ends the cycle", tool: "read", awaiting: true, want: repaired},
+		{name: "a repair still open when the batch ends the cycle", tool: "read", awaiting: true, refuse: errStillOpen},
+		{name: "a repair exhausted when the batch ends the cycle", tool: "read", awaiting: true, refuse: guidance.ErrCloseoutStopped},
 		{name: "a refused question that ends the run", tool: "ask_user", lastBlock: true, want: repaired},
 		{name: "a command with effects", tool: "command", notices: 1},
 		{name: "write", tool: "write", beside: "Changing the retry count.\n\n- ", notices: 1},
@@ -66,7 +72,15 @@ func TestADirectiveBesideToolCallsRepairsTheKeptAnswer(t *testing.T) {
 						}
 						return nil
 					},
-					CloseoutTrackingDeps: CloseoutTrackingDeps{ResumeCloseoutWork: func(context.Context, string) { retained = guidance.RetainedCloseout{} }},
+					CloseoutTrackingDeps: CloseoutTrackingDeps{
+						ResumeCloseoutWork: func(context.Context, string) { retained = guidance.RetainedCloseout{} },
+						BeforeFinishNoToolTurn: func(context.Context, *api.Session, []api.Message, string, guidance.CloseoutDraft, string, bool, []string, bool) (*guidance.Refusal, bool) {
+							if tc.refuse == nil {
+								return nil, false
+							}
+							return guidance.NewRefusal(policycode.InvestHandleNotObserved, "c1 is open").WithCause(tc.refuse), true
+						},
+					},
 				},
 				Projection: ProjectionDeps{
 					AppendMessages: func(_ context.Context, _ string, msgs ...api.Message) error {
@@ -100,8 +114,11 @@ func TestADirectiveBesideToolCallsRepairsTheKeptAnswer(t *testing.T) {
 			sess := &api.Session{ID: "s", WorkspacePath: t.TempDir()}
 			out, err := loop.processPromptLoopAssistantTurn(t.Context(), sess, sess.ID, PromptRunInput{}, 0, 20, "implement_investigate", "inspect", st, carrier, &modelcall.Completion{ToolCalls: carrier.ToolCalls})
 			testutil.FailErr(t, "process the turn", err)
-			if published != tc.want || out.breakLoop != (tc.want != "") {
+			if published != tc.want || out.breakLoop != (tc.want != "" || tc.awaiting) {
 				t.Fatalf("published %q, want %q; outcome %+v", published, tc.want, out)
+			}
+			if tc.refuse != nil && (out.exit != loopExitToolBoundary || st.lastAssistantID != carrier.ID || !retained.Active) {
+				t.Fatalf("exit %v on %q, kept answer %+v", out.exit, st.lastAssistantID, retained)
 			}
 			if notices != tc.notices {
 				t.Fatalf("%d notices, want %d", notices, tc.notices)

@@ -46,10 +46,12 @@ func (l *PromptLoop) settleRepairBesideTools(ctx context.Context, sess *api.Sess
 	st.closeCoordinatorDraftSlot(carrier.ID)
 	lastID, lastContent := st.lastAssistantID, st.lastAssistantContent
 	repaired, err := l.applyRepairBesideTools(ctx, sess, sessionID, surfaceID, st, carrier, lastTurn)
-	if err != nil || st.proseFinishDelivered || (!ended.breakLoop && endErr == nil) {
+	batchEnds := ended.breakLoop || endErr != nil
+	if !batchEnds || (err != nil && !errors.Is(err, guidance.ErrCloseoutStopped)) || (err == nil && st.proseFinishDelivered) {
 		return repaired, err
 	}
 	// The report is still open and its row withdrawn, so the run ends on the carrier.
+	// An exhausted repair does not settle a run that its batch left waiting.
 	st.lastAssistantID, st.lastAssistantContent = lastID, lastContent
 	return ended, endErr
 }
