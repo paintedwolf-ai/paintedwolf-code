@@ -65,17 +65,12 @@ func (s scannedSession) runs(t *testing.T, id, program string) string {
 // what a later scan changed.
 func TestARowStartsAScanThatItsRecordsFollow(t *testing.T) {
 	s := scannedProject(t, askForScan)
-	start := func() {
-		t.Helper()
-		before := len(s.column(t, boundScans))
-		checkpoint, done := s.promptUntilApproval(t)
-		if got := len(s.column(t, boundScans)); got != before {
-			t.Errorf("%d scans run before the approval", got-before)
-		}
-		approveCard(t, s.commandProgramSession, checkpoint)
-		testutil.FailErr(t, "prompt", <-done)
+	checkpoint, done := s.promptUntilApproval(t)
+	if got := s.column(t, boundScans); len(got) != 0 {
+		t.Errorf("scans %v run before the approval", got)
 	}
-	start()
+	approveCard(t, s.commandProgramSession, checkpoint)
+	testutil.FailErr(t, "prompt", <-done)
 
 	folder := ""
 	for _, name := range strings.Fields(s.runs(t, "databases", `ls "$db"`)) {
@@ -117,8 +112,8 @@ func TestARowStartsAScanThatItsRecordsFollow(t *testing.T) {
 	testutil.FailErr(t, "remove the secret", os.WriteFile(secrets, []byte("# remediated\n"), 0o600))
 	gittest.CommitAll(t, s.dir, "remove the secret")
 	repochange.Notify(t.Context(), repochange.Event{ProjectDir: s.dir, Kind: repochange.WorktreeChanged, Paths: []string{secrets}, Source: repochange.SourceMutation})
-	s.models.use(s.session, programModelCall("program-2", map[string]any{"command": recordsProgram(startsSecrets)}))
-	start()
+	// The card's recommended approval holds for the chat.
+	s.runs(t, "another", recordsProgram(startsSecrets))
 	second := scan(t, "second")
 	if got := s.runs(t, "comparison", folder+`"SELECT DISTINCT change_kind FROM scan_comparison('`+second+`') WHERE path = 'secrets.env'"`); second == first || got != "resolved" {
 		t.Errorf("the scan after the fix calls the secret %q", got)
