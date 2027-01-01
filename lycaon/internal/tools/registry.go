@@ -160,7 +160,8 @@ type ToolInvocationOut struct {
 type WorkerWriteCoordinator interface {
 	// CheckWorkerScope refuses a change of path when the round only reads.
 	CheckWorkerScope(ctx context.Context, tctx ToolContext, path string) error
-	// BeforeWorkerWrite reserves the targets of an approved change.
+	// BeforeWorkerWrite reserves the targets of an approved change. EndWorkerCall
+	// releases each one that no AfterWorkerWrite or UnconfirmedWorkerWrite named.
 	BeforeWorkerWrite(ctx context.Context, tctx ToolContext, targets ...WorkerWriteTarget) error
 	// UnconfirmedWorkerWrite keeps the reservation of a change that may have landed.
 	UnconfirmedWorkerWrite(jobID, rootID, relPath string)
@@ -178,8 +179,6 @@ type WorkerWriteCoordinator interface {
 // folder, which several workers can make.
 type WorkerWriteTarget struct {
 	RootID, Path string
-	// ReportsEnd is the FileChange fact of the same name.
-	ReportsEnd bool
 }
 
 // WorkerFileObservationFacts carries structured file identity, layer, and digest

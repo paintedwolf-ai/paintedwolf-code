@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/call"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	sessioncheckpoint "github.com/lycaon/lycaon/internal/session/checkpoint"
@@ -22,12 +23,6 @@ type TouchLedger struct {
 	byJob map[string]*roundTouches
 }
 
-// Outcomes of a write's own reservation that path_reservations has notices for.
-const (
-	reservationBlocked = "blocked"
-	reservationOverlap = "overlap_reserved"
-)
-
 type overlap struct {
 	job  string
 	path layeredfs.QualifiedPath
@@ -35,8 +30,9 @@ type overlap struct {
 
 // hold is one reservation of a write under way.
 type hold struct {
-	// holder is the job that holds the file against this one.
-	holder string
+	// holder is the job that holds the file against this one. nested is the
+	// path it holds when that is a folder above the file or something below it.
+	holder, nested string
 	// spelling is the path as it was reserved.
 	spelling string
 	// added marks a stored reservation that these writes made.
@@ -152,8 +148,7 @@ func (l *TouchLedger) endCall(jobID, callID string) []string {
 }
 
 // reserve notes the reservation that a write under way was given. The file is a
-// change of the round only once the write commits. callID is empty when nothing
-// reports the end of the write; its reservation then stays with the round.
+// change of the round only once the write commits.
 func (l *TouchLedger) reserve(jobID, workerID string, path layeredfs.QualifiedPath, given hold, callID string) {
 	jobID = strings.TrimSpace(jobID)
 	if l == nil || jobID == "" {
@@ -171,11 +166,7 @@ func (l *TouchLedger) reserve(jobID, workerID string, path layeredfs.QualifiedPa
 		h = &hold{}
 		r.holds[path] = h
 	}
-	h.holder, h.spelling, h.added = given.holder, given.spelling, h.added || given.added
-	if callID == "" {
-		h.added = false
-		return
-	}
+	h.holder, h.nested, h.spelling, h.added = given.holder, given.nested, given.spelling, h.added || given.added
 	if h.calls == nil {
 		h.calls = map[string]bool{}
 	}
@@ -183,50 +174,59 @@ func (l *TouchLedger) reserve(jobID, workerID string, path layeredfs.QualifiedPa
 }
 
 // overlap reports, once per other round and file, that another worker holds or
-// has changed the file this round just recorded. Because every round records
-// before it asks, of two concurrent writers at least one is told.
-func (l *TouchLedger) overlap(jobID string, path layeredfs.QualifiedPath) (display, outcome string) {
+// has changed the file this round just recorded, a folder above it or something
+// below it. conflict is nil when nobody does. Because every
+// round records before it asks, of two concurrent writers at least one is told.
+func (l *TouchLedger) overlap(jobID string, path layeredfs.QualifiedPath) (display string, conflict *call.Conflict) {
 	jobID = strings.TrimSpace(jobID)
 	if l == nil {
-		return "", ""
+		return "", nil
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	r := l.byJob[jobID]
 	if r == nil {
-		return "", ""
+		return "", nil
 	}
 	h := r.holds[path]
 	if h == nil {
-		return "", ""
+		return "", nil
 	}
 	delete(r.holds, path)
-	for id, other := range l.byJob {
-		if id == jobID || (r.workerID != "" && other.workerID == r.workerID) {
+	display = r.paths[path]
+	var changed []string
+	for id, round := range l.byJob {
+		if id == jobID || (r.workerID != "" && round.workerID == r.workerID) {
 			continue
 		}
-		if other.changed(path) && r.tell(id, path) {
-			outcome = reservationOverlap
+		if rel, ok := round.changed(path); ok && r.tell(id, path) {
+			changed = append(changed, projectroot.DisplayOverlapping(display, path.Rel, rel))
 		}
 	}
-	if h.holder != "" && (r.tell(h.holder, path) || outcome != "") {
-		outcome = reservationBlocked
+	if h.holder != "" && (r.tell(h.holder, path) || len(changed) > 0) {
+		return display, &call.Conflict{Held: true, Nested: h.nested}
 	}
-	return r.paths[path], outcome
+	if slices.Contains(changed, display) {
+		return display, &call.Conflict{}
+	}
+	if len(changed) > 0 {
+		return display, &call.Conflict{Nested: slices.Min(changed)}
+	}
+	return display, nil
 }
 
-// changed reports whether the round changed the path, a folder above it or
-// anything below it.
-func (r *roundTouches) changed(path layeredfs.QualifiedPath) bool {
-	if _, ok := r.paths[path]; ok {
-		return true
+// changed returns what the round changed of the path: the path itself, or else
+// a folder above it or something below it.
+func (r *roundTouches) changed(path layeredfs.QualifiedPath) (rel string, ok bool) {
+	if _, same := r.paths[path]; same {
+		return path.Rel, true
 	}
 	for own := range r.claimed {
-		if own.RootID == path.RootID && (strings.HasPrefix(own.Rel, path.Rel+"/") || strings.HasPrefix(path.Rel, own.Rel+"/")) {
-			return true
+		if own.RootID == path.RootID && projectroot.PathsOverlap(own.Rel, path.Rel) && (!ok || own.Rel < rel) {
+			rel, ok = own.Rel, true
 		}
 	}
-	return false
+	return rel, ok
 }
 
 // tell marks another round's claim on a file and reports whether it is new.

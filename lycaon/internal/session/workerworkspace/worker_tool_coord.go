@@ -218,16 +218,15 @@ func (m *Service) BeforeWorkerWrite(ctx context.Context, tctx tools.ToolContext,
 	if m == nil || strings.TrimSpace(tctx.Identity.WorkerJobID) == "" {
 		return nil
 	}
-	var shared []tools.WorkerWriteTarget
 	var paths []string
 	for _, target := range targets {
 		if target.RootID != "" {
-			shared, paths = append(shared, target), append(paths, target.Path)
+			paths = append(paths, target.Path)
 		}
 	}
 	sessionID := strings.TrimSpace(tctx.Identity.HandoffSessionID)
 	agent := strings.TrimSpace(tctx.Identity.HandoffAgentID)
-	if len(shared) == 0 || sessionID == "" || agent == "" || m.calls == nil {
+	if len(paths) == 0 || sessionID == "" || agent == "" || m.calls == nil {
 		return nil
 	}
 	m.Touches.reserving.Lock()
@@ -237,12 +236,8 @@ func (m *Service) BeforeWorkerWrite(ctx context.Context, tctx tools.ToolContext,
 		return err
 	}
 	for i, file := range res.Files {
-		callID := ""
-		if shared[i].ReportsEnd {
-			callID = tctx.Identity.ToolCallID
-		}
 		m.Touches.reserve(tctx.Identity.WorkerJobID, tctx.Identity.WorkerRecordID, layeredfs.QualifiedPath{RootID: file.RootID, Rel: file.Path},
-			hold{holder: file.Holder, added: file.Added, spelling: paths[i]}, callID)
+			hold{holder: file.Holder, nested: file.Nested, added: file.Added, spelling: paths[i]}, tctx.Identity.ToolCallID)
 	}
 	return nil
 }
@@ -282,10 +277,10 @@ func (m *Service) AfterWorkerWrite(ctx context.Context, tctx tools.ToolContext, 
 	path := layeredfs.QualifiedPath{RootID: facts.RootID, Rel: facts.RelPath}
 	m.Touches.RecordTouch(job, path, tctx.Source.Roots, tctx.Source.ActiveRootID)
 	if tctx.Effects.Out != nil {
-		if display, outcome := m.Touches.overlap(job, path); outcome != "" {
+		if display, conflict := m.Touches.overlap(job, path); conflict != nil {
 			tctx.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) {
 				out.Facts = out.Facts.WithRecordOutcomeNotices(guidance.RecordOutcomeNotice{
-					Relation: recordrelations.PathReservations, RowID: display, Outcome: outcome,
+					Relation: recordrelations.PathReservations, RowID: display, Outcome: conflict.Outcome(), Other: conflict.Nested,
 				})
 			})
 		}

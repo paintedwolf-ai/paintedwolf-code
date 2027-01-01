@@ -317,6 +317,9 @@ func TestAFolderAndWhatIsBelowItHoldAgainstEachOther(t *testing.T) {
 			if len(own.Blocked) != 0 || (len(other.Blocked) == 1) != tc.blocked {
 				t.Fatalf("holder %+v, another %+v", own, other)
 			}
+			if want := map[bool]string{true: tc.held}[tc.blocked]; other.Files[0].Nested != want {
+				t.Fatalf("named %q as held, want %q", other.Files[0].Nested, want)
+			}
 		})
 	}
 }

@@ -26,12 +26,9 @@ type FileChange struct {
 	Removes bool
 	// MakesFolder marks a change that only creates a folder.
 	MakesFolder bool
-	// ReportsEnd marks a change whose writer reports every landing to the
-	// worker's coordinator, so silence means that nothing changed.
-	ReportsEnd bool
-	Preview    api.ApprovalFileChange
-	Path       string
-	FromPath   string
+	Preview     api.ApprovalFileChange
+	Path        string
+	FromPath    string
 }
 
 // FileChangeReviewer runs the ordinary approval gate with prepared file evidence.
@@ -87,7 +84,7 @@ func (tc ToolContext) workerWriteTargets(changes []FileChange) []WorkerWriteTarg
 			}
 			target := WorkerWriteTarget{Path: path}
 			if ok && rel != "" && rel != "." && !change.MakesFolder {
-				target = WorkerWriteTarget{RootID: root.ID, Path: projectroot.DisplayPath(tc.Source.Roots, tc.Source.ActiveRootID, root.ID, rel), ReportsEnd: change.ReportsEnd}
+				target = WorkerWriteTarget{RootID: root.ID, Path: projectroot.DisplayPath(tc.Source.Roots, tc.Source.ActiveRootID, root.ID, rel)}
 			}
 			targets = append(targets, target)
 		}

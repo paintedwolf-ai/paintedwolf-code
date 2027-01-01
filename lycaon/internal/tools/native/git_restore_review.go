@@ -16,7 +16,27 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func reviewGitFiles(ctx context.Context, tc tools.ToolContext, boundary *sandbox.Boundary, tool string, files []git.RestoreFile) error {
+// gitReview reviews the files that one Git change writes and keeps where each
+// of them is.
+type gitReview struct {
+	tc       tools.ToolContext
+	boundary *sandbox.Boundary
+	tool     string
+	paths    map[string]string
+}
+
+// keepReservations keeps the files reserved that Git changed.
+func (r *gitReview) keepReservations(result git.OperationResult) {
+	for _, file := range result.Changed {
+		keepWorkerReservation(r.tc, r.paths[file.Path])
+	}
+}
+
+func (r *gitReview) review(ctx context.Context, files []git.RestoreFile) error {
+	tc, boundary, tool := r.tc, r.boundary, r.tool
+	if r.paths == nil {
+		r.paths = make(map[string]string, len(files))
+	}
 	changes := make([]tools.FileChange, 0, len(files))
 	for _, file := range files {
 		resolved, err := resolveGitReviewTarget(ctx, tc, boundary, tool, file)
@@ -53,6 +73,7 @@ func reviewGitFiles(ctx context.Context, tc tools.ToolContext, boundary *sandbox
 		if file.Before.Exists && file.After.Exists && file.Before.SHA256 == file.After.SHA256 && file.Before.Mode != file.After.Mode {
 			preview.PreviewNote = fmt.Sprintf("File mode changes from %s to %s.", file.Before.Mode, file.After.Mode)
 		}
+		r.paths[file.Path] = resolved.Abs
 		changes = append(changes, tools.FileChange{Path: resolved.Abs, Preview: preview, Removes: op == api.SourceChangeOpDelete})
 	}
 	return tc.ReviewFileChanges(ctx, changes...)

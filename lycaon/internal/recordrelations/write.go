@@ -268,17 +268,19 @@ type WriteSpec struct {
 	JobColumn string `yaml:"job_column,omitempty"`
 	// OutcomeNotices maps committed RowResult.Outcome values that did not carry
 	// out what the caller asked for to the notice written to the command output.
+	// {other} stands for the row of somebody else that caused the outcome.
 	OutcomeNotices map[string]string `yaml:"outcome_notices,omitempty"`
 	Operations     []WriteOperation  `yaml:"operations"`
 }
 
 // OutcomeNotice returns the caller-facing notice for a committed row outcome,
-// or empty when that outcome needs no extra note.
-func (w *WriteSpec) OutcomeNotice(outcome string) string {
+// or empty when that outcome needs no extra note. other is the row that its
+// {other} names.
+func (w *WriteSpec) OutcomeNotice(outcome, other string) string {
 	if w == nil || outcome == "" {
 		return ""
 	}
-	return w.OutcomeNotices[outcome]
+	return strings.ReplaceAll(w.OutcomeNotices[outcome], "{other}", other)
 }
 
 // IsRowidAlias reports whether col is one of SQLite's built-in rowid aliases.

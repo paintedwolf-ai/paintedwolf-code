@@ -7,7 +7,7 @@ ON CONFLICT(root_id, path, agent) DO NOTHING;
 
 -- name: GetCallReservationHolder :one
 -- A folder and everything below it hold against each other.
-SELECT r.agent
+SELECT r.agent, r.path, CAST(r.path = sqlc.arg(path) AS INTEGER) AS same_path
 FROM call_reservations r
 WHERE r.root_id = sqlc.arg(root_id) AND r.agent != sqlc.arg(except_agent)
   AND (r.path = sqlc.arg(path)
@@ -17,6 +17,7 @@ WHERE r.root_id = sqlc.arg(root_id) AND r.agent != sqlc.arg(except_agent)
   AND r.agent NOT IN (SELECT mine.job_id FROM worker_rounds mine
     JOIN worker_rounds own ON own.worker_id = mine.worker_id
     WHERE own.job_id = sqlc.arg(except_agent))
+ORDER BY same_path DESC, r.path, r.agent
 LIMIT 1;
 
 -- name: DeleteCallReservation :execrows

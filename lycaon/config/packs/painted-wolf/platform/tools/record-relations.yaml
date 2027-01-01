@@ -38,7 +38,8 @@
 #               fields below it are still accounted), or dropped with the reason
 #               derived | echo | paging | prose | receipt | related | unhomed
 # outcome_notices
-#               what a caller is told of an outcome that did not give it the record alone
+#               what a caller is told of an outcome that did not give it the record alone;
+#               {other} is the row of somebody else that caused it
 # reader        none: no current tool reads the relation
 # write         optional write block declaring owner rules, admitted forms,
 #               column authority (agent | host) and optional shape, settle point
@@ -509,7 +510,9 @@ relations:
       outcome_notices:
         blocked: "held by another worker; not reserved"
         reserved_normalized: "stored under normalized path"
-        overlap_reserved: "reserved for you; another worker has changed this file in its own copy"
+        blocked_nested: "another worker holds {other}; not reserved"
+        overlap_reserved: "reserved for you; another worker has changed this path in its own copy"
+        overlap_nested: "reserved for you; another worker has changed {other} in its own copy"
       columns:
         path: agent
         root_id: host

@@ -42,20 +42,20 @@ func (s *SQLStore) InsertReservation(ctx context.Context, sessionID, agent, root
 }
 
 // ReservationHolder returns another agent that holds the path in this root, a
-// folder above it or anything below it.
-func (s *SQLStore) ReservationHolder(ctx context.Context, rootID, path, exceptAgent string) (string, error) {
+// folder above it or anything below it, and the path that it holds.
+func (s *SQLStore) ReservationHolder(ctx context.Context, rootID, path, exceptAgent string) (agent, held string, err error) {
 	holder, err := s.queries.GetCallReservationHolder(ctx, db.GetCallReservationHolderParams{
 		Path:        path,
 		ExceptAgent: exceptAgent,
 		RootID:      rootID,
 	})
 	if db.IsNoRows(err) {
-		return "", nil
+		return "", "", nil
 	}
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	return strings.TrimSpace(holder), nil
+	return strings.TrimSpace(holder.Agent), holder.Path, nil
 }
 
 // DeleteReservation removes one reservation row and reports whether it was there.

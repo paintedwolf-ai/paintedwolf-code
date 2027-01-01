@@ -78,14 +78,30 @@ func TestGitRestoreReviewMultiRootWorkerSecondFolder(t *testing.T) {
 		t.Fatalf("restore succeeded under doubled-only profile %q; expected denial", doubledScope)
 	}
 
+	spy := &workerCoordSpy{}
+	restoring := func(review func(context.Context, []tools.FileChange) error) tools.ToolContext {
+		tc := makeTC("exact-second", review)
+		tc.Source.WorkerCoord = spy
+		return tc
+	}
+	// The file moves on during the review, so Git changes nothing.
+	dirty, err := os.ReadFile(target)
+	testutil.FailErr(t, "read dirty file", err)
+	if _, err := mutations.Restore(t.Context(), restoring(func(context.Context, []tools.FileChange) error {
+		return os.WriteFile(target, []byte("package second // newer\n"), 0o644)
+	}), git.GitRestoreOpts{Paths: []string{wantScopeRel}, Worktree: true}); err == nil || len(spy.targets) != 1 || len(spy.kept) != 0 {
+		t.Fatalf("a restore that changed nothing kept %q of %+v: %v", spy.kept, spy.targets, err)
+	}
+	testutil.FailErr(t, "write dirty file again", os.WriteFile(target, dirty, 0o644))
+
 	var reviewed []tools.FileChange
-	_, err = mutations.Restore(t.Context(), makeTC("exact-second", func(_ context.Context, changes []tools.FileChange) error {
+	_, err = mutations.Restore(t.Context(), restoring(func(_ context.Context, changes []tools.FileChange) error {
 		reviewed = append(reviewed, changes...)
 		return nil
 	}), git.GitRestoreOpts{Paths: []string{wantScopeRel}, Worktree: true})
 	testutil.FailErr(t, "restore under exact-second profile", err)
-	if len(reviewed) != 1 {
-		t.Fatalf("reviewed %d changes, want 1: %+v", len(reviewed), reviewed)
+	if len(reviewed) != 1 || len(spy.kept) != 1 {
+		t.Fatalf("reviewed %d changes and kept %q, want 1 each: %+v", len(reviewed), spy.kept, reviewed)
 	}
 	if reviewed[0].Path != wantAbs || reviewed[0].Preview.Path != wantAbs {
 		t.Fatalf("approval path = (%q, preview %q), want %q", reviewed[0].Path, reviewed[0].Preview.Path, wantAbs)
@@ -206,15 +222,14 @@ func TestGitRestoreReviewSymlinksAndEscapingParent(t *testing.T) {
 
 	// 3. A linked parent folder that leads outside the project is still refused.
 	testutil.FailErr(t, "create escaping parent link", os.Symlink(outside, filepath.Join(branch, "escape-dir")))
-	err = reviewGitFiles(t.Context(), makeTC("all", func(context.Context, []tools.FileChange) error {
-		return nil
-	}), boundary, "git_restore", []git.RestoreFile{{
+	review := gitReview{tc: makeTC("all", func(context.Context, []tools.FileChange) error { return nil }), boundary: boundary, tool: "git_restore"}
+	err = review.review(t.Context(), []git.RestoreFile{{
 		Path:   "escape-dir/file.txt",
 		Before: git.RestoreContent{Exists: true, Bytes: []byte("before\n")},
 		After:  git.RestoreContent{Exists: true, Bytes: []byte("after\n")},
 	}})
 	if err == nil {
-		t.Fatal("reviewGitFiles succeeded through a symlinked parent leading outside the project; expected refusal")
+		t.Fatal("review succeeded through a symlinked parent leading outside the project; expected refusal")
 	}
 }
 
