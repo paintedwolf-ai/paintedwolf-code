@@ -473,12 +473,6 @@ tools:
     path_entry: file
     activity: {headline: "reading files", salience: supporting, role: investigation}
     noun: path
-  read_review:
-    label: "Read review"
-    title_keys: [assignment_id]
-    title_fallback: "Review status"
-    visibility: coordinator_internal
-    activity: {headline: "recording review", salience: supporting, role: coordination}
   reject_overlay:
     label: "Worker changes"
     running_label: "Dropping worker changes…"

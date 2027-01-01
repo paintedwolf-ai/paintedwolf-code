@@ -45,7 +45,6 @@ grant_target_scope:
 multi_root:
   path:
     - restore_version
-    - scan_pack
     - pack_board
     - source_history
     - view_image
@@ -77,7 +76,6 @@ multi_root:
     - fanout_plan
     - submit_verdict
     - plan_from_blueprint
-    - read_review
     - state_start
     - web_search
     - fetch_url
@@ -92,10 +90,6 @@ multi_root:
     - instruct_worker
     - shelve_overlay
     - worker_history
-    - scan_list
-    - scan_summary
-    - scan_query
-    - scan_compare
     - render_view
     - capture_page
     - measure_page
@@ -162,7 +156,6 @@ secret_reference_surface:
 spawns_process:
   - command
   - terminal_open
-  - scan_pack
   - render_view
   - view_image
   - view_video
@@ -276,9 +269,6 @@ grant_identity_neutral_args:
   source_history:
     - limit
     - before_ordinal
-  scan_pack:
-    - completion
-    - timeout_ms
   view_image:
     - scale
     - viewport
@@ -360,11 +350,6 @@ tool_classes:
     - workflow_advance
     - workflow_transition
     - submit_verdict
-  # Drills into a stored scan's results.
-  scan_drilldown:
-    - scan_list
-    - scan_summary
-    - scan_query
   # Shows a rendered page.
   page_view:
     - capture_page
@@ -505,7 +490,6 @@ approval_reversibility:
   plan_from_blueprint: reversible
   promote_overlay: reversible
   python: recoverable
-  read_review: reversible
   recall: reversible
   message_coordinator: reversible
   reject_overlay: reversible
@@ -516,11 +500,6 @@ approval_reversibility:
   secret_generate: reversible
   secret_list: reversible
   secret_revoke: irreversible
-  scan_compare: reversible
-  scan_list: reversible
-  scan_pack: reversible
-  scan_query: reversible
-  scan_summary: reversible
   shelve_overlay: reversible
   state_start: reversible
   submit_verdict: reversible
@@ -568,7 +547,6 @@ owner:
   preview_overlay: worker_merge
   promote_overlay: worker_merge
   python: processes
-  read_review: board
   recall: sessions
   message_coordinator: workers
   reject_overlay: worker_merge
@@ -579,11 +557,6 @@ owner:
   secret_generate: secrets
   secret_list: secrets
   secret_revoke: secrets
-  scan_compare: scans
-  scan_list: scans
-  scan_pack: scans
-  scan_query: scans
-  scan_summary: scans
   shelve_overlay: worker_merge
   skills_read: skills
   source_history: source_ledger
@@ -631,7 +604,6 @@ batch_policy:
   plan_from_blueprint: serial
   promote_overlay: serial
   python: serial
-  read_review: shared
   recall: shared
   message_coordinator: serial
   reject_overlay: serial
@@ -642,11 +614,6 @@ batch_policy:
   secret_generate: serial
   secret_list: shared
   secret_revoke: serial
-  scan_compare: shared
-  scan_list: shared
-  scan_pack: serial
-  scan_query: shared
-  scan_summary: shared
   shelve_overlay: serial
   state_start: serial
   submit_verdict: serial
@@ -705,7 +672,6 @@ lifecycle:
   plan_from_blueprint: db_transaction
   promote_overlay: journaled_mutation
   python: effect_attempt
-  read_review: read_only
   recall: read_only
   message_coordinator: db_transaction
   reject_overlay: effect_attempt
@@ -716,11 +682,6 @@ lifecycle:
   secret_generate: db_transaction
   secret_list: read_only
   secret_revoke: db_transaction
-  scan_compare: read_only
-  scan_list: read_only
-  scan_pack: durable_job
-  scan_query: read_only
-  scan_summary: read_only
   shelve_overlay: db_transaction
   state_start: db_transaction
   submit_verdict: db_transaction
@@ -760,14 +721,9 @@ ask_allowed:
   - message_coordinator
   - pack_board
   - python
-  - read_review
   - recall
   - request_decision
   - request_tools
-  - scan_compare
-  - scan_list
-  - scan_query
-  - scan_summary
   - secret_list
   - skills_read
   - source_history

@@ -922,8 +922,6 @@ relations:
     completeness: delivery_only
     subject: reviews
     fields:
-      - { field: review.reviewAssignmentsResult.assignments, column: assignment_id }
-      - { field: review.reviewAssignmentsResult.next_cursor, drop: paging }
     watch:
       kind: state
       revision_scope: project
@@ -945,7 +943,6 @@ relations:
     completeness: retained_body
     subject: reviews
     fields:
-      - { field: review.reviewSubjectResult.next_cursor, drop: paging }
   scan_passes:
     database: root
     kind: root
@@ -965,11 +962,6 @@ relations:
     completeness: retained_body
     presentation: { tool: scan_list }
     fields:
-      - { field: toolapi.ListScansResponse.scans, column: scan_id }
-      - { field: toolapi.ListScansResponse.count, drop: derived }
-      - { field: toolapi.ListScansResponse.truncated, drop: paging }
-      - { field: toolapi.ListScansResponse.hint_code, drop: prose }
-      - { field: toolapi.ListScansResponse.hint, drop: prose }
       - { field: api.CodeScan.id, column: scan_id }
       - { field: api.CodeScan.scanner_id, column: scanner }
       - { field: api.CodeScan.runtime, drop: derived }
@@ -992,9 +984,6 @@ relations:
       - { field: api.CodeScan.warning_summary, drop: derived }
       - { field: api.CodeScan.result, drop: related }
       - { field: api.CodeScan.details_unavailable, drop: derived }
-      - { field: toolapi.ScanPackPerScan.coverage_status, column: coverage_state }
-      - { field: toolapi.ScanPackPerScan.error, column: error }
-      - { field: toolapi.ScanPackToolResult.error, column: error }
     watch:
       kind: state
       revision_scope: project
@@ -1103,15 +1092,6 @@ relations:
     completeness: retained_body
     presentation: { tool: scan_query }
     fields:
-      - { field: toolapi.ScanGroupsQueryResult.page_contract, drop: paging }
-      - { field: toolapi.ScanGroupsQueryResult.scan_ids, column: scan_id }
-      - { field: toolapi.ScanGroupsQueryResult.groups, column: group_id }
-      - { field: toolapi.ScanGroupsQueryResult.fixed_findings, drop: related }
-      - { field: toolapi.ScanGroupsQueryResult.total_match, drop: derived }
-      - { field: toolapi.ScanGroupsQueryResult.offset, drop: paging }
-      - { field: toolapi.ScanGroupsQueryResult.next_offset, drop: paging }
-      - { field: toolapi.ScanGroupsQueryResult.truncated, drop: paging }
-      - { field: toolapi.ScanGroupsQueryResult.details_unavailable, drop: derived }
       - { field: findings.FindingGroup.id, column: group_id }
       - { field: findings.FindingGroup.root_id, drop: related }
       - { field: findings.FindingGroup.count, column: finding_count }
@@ -1143,17 +1123,6 @@ relations:
     completeness: retained_body
     presentation: { tool: scan_query }
     fields:
-      - { field: toolapi.ScanCoverageQueryResult.scan_ids, column: scan_id }
-      - { field: toolapi.ScanCoverageQueryResult.scope, drop: derived }
-      - { field: toolapi.ScanCoverageQueryResult.locations, column: path }
-      - { field: toolapi.ScanCoverageQueryResult.total_match, drop: derived }
-      - { field: toolapi.ScanCoverageQueryResult.offset, drop: paging }
-      - { field: toolapi.ScanCoverageQueryResult.next_offset, drop: paging }
-      - { field: toolapi.ScanCoverageQueryResult.truncated, drop: paging }
-      - { field: toolapi.CoverageLocation.message, column: detail }
-      - { field: toolapi.CoverageLocation.message_truncated, drop: paging }
-      - { field: toolapi.CoverageLocation.kind, column: warning_kind }
-      - { field: toolapi.CoverageLocation.column, column: start_column }
     watch:
       kind: state
       revision_scope: project
@@ -1180,20 +1149,6 @@ relations:
     fields:
       - { field: api.CodeScan.findings_count, column: finding_count }
       - { field: api.CodeScan.findings_by_level, column: severity }
-      - { field: toolapi.ScanPackPerScan.scanner_id, column: scanner }
-      - { field: toolapi.ScanPackPerScan.root_id, drop: related }
-      - { field: toolapi.ScanPackPerScan.categories, drop: related }
-      - { field: toolapi.ScanPackPerScan.status, column: state }
-      - { field: toolapi.ScanPackPerScan.findings_count, column: finding_count }
-      - { field: toolapi.ScanPackPerScan.findings_by_level, column: severity }
-      - { field: toolapi.ScanPackPerScan.scan_scope, drop: related }
-      - { field: toolapi.ScanPackPerScan.supported_query_filters, drop: prose }
-      - { field: toolapi.ScanPackPerScan.warnings, drop: related }
-      - { field: toolapi.ScanPackPerScan.warning_summary, drop: derived }
-      - { field: toolapi.ScanPackPerScan.progress, drop: derived }
-      - { field: toolapi.ScanPackPerScan.delta, drop: derived }
-      - { field: toolapi.ScanPackPerScan.details_unavailable, drop: derived }
-      - { field: toolapi.ScanPackPerScan.guidance_preview, drop: prose }
   scan_totals_for_pass:
     database: root
     kind: root
@@ -1206,19 +1161,6 @@ relations:
     requires:
       - { column: pass_id, from: { relation: scan_runs, column: pass_id, order: created_at } }
     fields:
-      - { field: toolapi.ScanPackToolResult.scan_ids, column: scan_id }
-      - { field: toolapi.ScanPackToolResult.per_scan, column: scanner }
-      - { field: toolapi.ScanPackToolResult.status, drop: derived }
-      - { field: toolapi.ScanPackToolResult.coverage_status, drop: derived }
-      - { field: toolapi.ScanPackToolResult.uncovered_roots, drop: related }
-      - { field: toolapi.ScanPackToolResult.findings_count, column: finding_count }
-      - { field: toolapi.ScanPackToolResult.guidance_preview, drop: prose }
-      - { field: toolapi.ScanPackToolResult.findings_stored, drop: derived }
-      - { field: toolapi.ScanPackToolResult.findings, drop: related }
-      - { field: toolapi.ScanPackToolResult.details_unavailable, drop: derived }
-      - { field: toolapi.ScanPackToolResult.message, drop: prose }
-      - { field: toolapi.ScanPackToolResult.wait_timed_out, drop: paging }
-      - { field: toolapi.ScanPackToolResult.selection_unread_reason, drop: prose }
   scan_comparison:
     database: root
     kind: root
@@ -1270,22 +1212,7 @@ relations:
       - { column: selector, from: { relation: scan_groups, column: group_id, order: group_id } }
       - { column: inventory_revision, from: { relation: scan_groups, column: inventory_revision, order: group_id } }
     fields:
-      - { field: workflow.InventoryAccountingResult.scan_ids, drop: related }
-      - { field: workflow.InventoryAccountingResult.total_groups, drop: derived }
-      - { field: workflow.InventoryAccountingResult.candidate_state, drop: derived }
-      - { field: workflow.InventoryAccountingResult.candidate_groups, drop: derived }
-      - { field: workflow.InventoryAccountingResult.mixed_location_groups, drop: derived }
-      - { field: workflow.InventoryAccountingResult.accepted_claim_groups, drop: derived }
-      - { field: workflow.InventoryAccountingResult.accepted_set_aside_groups, drop: derived }
-      - { field: workflow.InventoryAccountingResult.unaccounted_groups, drop: derived }
-      - { field: workflow.InventoryAccountingResult.selected_groups, drop: derived }
-      - { field: workflow.InventoryAccountingResult.locationless_groups, drop: derived }
-      - { field: workflow.InventoryAccountingResult.groups, column: group_id }
-      - { field: workflow.InventoryAccountingResult.offset, drop: paging }
-      - { field: workflow.InventoryAccountingResult.next_offset, drop: paging }
-      - { field: workflow.InventoryAccountingResult.truncated, drop: paging }
-      - { field: workflow.InventoryAccountingResult.page_contract, drop: paging }
-      - { field: workflow.InventoryAccountRow.id, column: group_id }
+      - { field: workflow.InventoryAccountRow.ID, column: group_id }
     watch:
       unwatchable_reason: host_operation
   scan_status:

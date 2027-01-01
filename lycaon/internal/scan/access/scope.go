@@ -1,4 +1,5 @@
-package toolapi
+// Package access decides which scans one tool call may read, and what of them.
+package access
 
 import (
 	"context"
@@ -7,7 +8,6 @@ import (
 
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
-	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -20,31 +20,15 @@ type AuthorizedFolder struct {
 	Inventory     scanfindings.InventoryScope
 }
 
-// CallerScope is the invocation's authorized folders and compiled path
-// policies for scan tool reads, resolved from the same root and path
-// authority as SQL record relations.
+// CallerScope is what one call may read: its folders with their path rules, and
+// who asks. Its zero value reads nothing.
 type CallerScope struct {
-	Enforced  bool
 	ProjectID string
 	Folders   []AuthorizedFolder
-	workerID  string
-	parentID  string
-	sessionID string
-}
-
-func (v ResultViews) resolveCallerScope(ctx context.Context, tctx tools.ToolContext) (CallerScope, error) {
-	if v.ResolveScope == nil {
-		return CallerScope{}, nil
-	}
-	scope, err := v.ResolveScope(ctx, tctx)
-	if err != nil {
-		return CallerScope{}, err
-	}
-	scope.Enforced = true
-	scope.workerID = tctx.Identity.WorkerRecordID
-	scope.parentID = tctx.Identity.ParentSessionID
-	scope.sessionID = tctx.Identity.SessionID
-	return scope, nil
+	// WorkerID and ParentID are empty outside a worker.
+	WorkerID  string
+	ParentID  string
+	SessionID string
 }
 
 func normalizeScopePath(p string) string {
@@ -78,12 +62,9 @@ func (s CallerScope) AuthorizeScan(ctx context.Context, passes *scanbase.FullPas
 			return AuthorizedFolder{}, false, err
 		}
 		if worker != nil {
-			folder, ok := s.workerFolder(worker)
+			folder, ok := s.WorkerFolder(worker)
 			return folder, ok, nil
 		}
-	}
-	if !s.Enforced {
-		return AuthorizedFolder{}, rec != nil, nil
 	}
 	if rec == nil {
 		return AuthorizedFolder{}, false, nil
@@ -117,9 +98,6 @@ func (s CallerScope) AuthorizeScan(ctx context.Context, passes *scanbase.FullPas
 // narrowing findings, counts, paths, warnings, guidance, and ignored entries.
 // Unrestricted profiles keep stored totals when details are pruned.
 func (s CallerScope) NarrowScan(rec api.CodeScan, folder AuthorizedFolder) (api.CodeScan, scanfindings.ScanCounts, bool) {
-	if !s.Enforced {
-		return rec, scanfindings.ScanCounts{}, false
-	}
 	scoped, counts := folder.Inventory.ViewScan(rec)
 	withheld := counts.Withheld
 
@@ -243,21 +221,6 @@ func (s CallerScope) NarrowScan(rec api.CodeScan, folder AuthorizedFolder) (api.
 	return scoped, counts, withheld
 }
 
-// NarrowFixedFindings applies folder's compiled path policy to resolved
-// findings so restricted callers never see fixed findings outside readable paths.
-func (s CallerScope) NarrowFixedFindings(fixed []api.SecurityFinding, folder AuthorizedFolder) []api.SecurityFinding {
-	if !s.Enforced || len(fixed) == 0 {
-		return fixed
-	}
-	if folder.Inventory.Readable != nil {
-		return folder.Inventory.Findings(fixed)
-	}
-	if folder.Inventory.Limited() {
-		return nil
-	}
-	return fixed
-}
-
 func narrowGuidance(guidance []api.ScanGuidanceSummary, visibleFindings []api.SecurityFinding, inv scanfindings.InventoryScope, hadFindings bool) ([]api.ScanGuidanceSummary, bool) {
 	visibleRules := make(map[string]bool, len(visibleFindings))
 	for _, f := range visibleFindings {
@@ -286,9 +249,6 @@ func narrowGuidance(guidance []api.ScanGuidanceSummary, visibleFindings []api.Se
 // (including legacy passes with no frozen roots). omitted is true when any root
 // or member lies outside the scope.
 func (s CallerScope) ScopeFullPass(pass scanbase.FullPass) (scanbase.FullPass, bool, map[string]AuthorizedFolder) {
-	if !s.Enforced {
-		return pass, false, nil
-	}
 	scoped := pass
 	scoped.RequiredRoots = nil
 	scoped.Members = nil
@@ -326,38 +286,21 @@ func (s CallerScope) ScopeFullPass(pass scanbase.FullPass) (scanbase.FullPass, b
 	return scoped, omitted, acceptedByPath
 }
 
-func coverageOfScopedScans(records []*api.CodeScan, requiredRoots []scanbase.RequiredRoot, omitted bool) api.ScanCoverageStatus {
-	if omitted {
-		return api.ScanCoveragePartial
+// WorkerFolder returns the project folder of a private scan for its worker and the
+// worker's coordinator. A private scan belongs to one worker across its rounds. Reading it after
+// promotion still requires the original project folder and incarnation.
+func (s CallerScope) WorkerFolder(source *scanbase.WorkerSource) (AuthorizedFolder, bool) {
+	if source.ProjectID == "" || source.ProjectRoot == "" || source.ProjectID != s.ProjectID || source.ParentSessionID == "" ||
+		source.WorkerID == "" || source.JobID == "" || source.RootID == "" || source.Incarnation == "" {
+		return AuthorizedFolder{}, false
 	}
-	for _, r := range requiredRoots {
-		if len(r.MissingCategories) > 0 {
-			return api.ScanCoveragePartial
+	if s.WorkerID != "" {
+		if s.WorkerID != source.WorkerID || s.ParentID != source.ParentSessionID {
+			return AuthorizedFolder{}, false
 		}
+	} else if s.ParentID != "" || s.SessionID != source.ParentSessionID {
+		return AuthorizedFolder{}, false
 	}
-	if len(records) == 0 {
-		return ""
-	}
-	partial, bounded := false, false
-	for _, rec := range records {
-		if rec == nil {
-			continue
-		}
-		switch rec.CoverageStatus {
-		case api.ScanCoverageComplete:
-		case api.ScanCoverageUnavailable:
-			return api.ScanCoverageUnavailable
-		case api.ScanCoveragePartial, "":
-			partial = true
-		case api.ScanCoverageBounded:
-			bounded = true
-		}
-	}
-	switch {
-	case partial:
-		return api.ScanCoveragePartial
-	case bounded:
-		return api.ScanCoverageBounded
-	}
-	return api.ScanCoverageComplete
+	folder, ok := s.FolderForPath(source.ProjectRoot)
+	return folder, ok && folder.RootID == source.RootID && folder.Incarnation == source.Incarnation
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	scanrequests "github.com/lycaon/lycaon/internal/scan/requests"
 	"github.com/lycaon/lycaon/internal/session/decisions"
 	"github.com/lycaon/lycaon/internal/session/progressclosure"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -60,6 +61,9 @@ func (b *serveBuilder) bindRecordWrites(workers *worker.WorkerRows) error {
 		{relation: recordrelations.DecisionAnswers, service: answers, preparer: func(tools.ToolContext) recordcommits.Preparer { return answers }},
 		{relation: recordrelations.UserQuestions, service: &workflowinputs.QuestionRows{Asks: asks, Deliver: b.events.Outbox.Notify}, preparer: func(tc tools.ToolContext) recordcommits.Preparer {
 			return workflowinputs.QuestionPreparer{Asks: asks, Boundary: b.execution.Host.Boundary, Tool: tc}
+		}},
+		{relation: recordrelations.ScanRequests, service: b.scanning.Requests, preparer: func(tc tools.ToolContext) recordcommits.Preparer {
+			return scanrequests.Preparer{Rows: b.scanning.Requests, Tool: tc, Scope: b.scanning.ScopeOf}
 		}},
 		{relation: recordrelations.SharedFindings, service: &findings.RowService{Store: b.boards.Findings}, preparer: b.findingRowPreparer},
 	}

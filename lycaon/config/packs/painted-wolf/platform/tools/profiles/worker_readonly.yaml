@@ -14,7 +14,6 @@ tools:
   view_image: sticky
   view_video: sticky
   pack_board: sticky
-  read_review: sticky
   source_history: sticky
   wait: sticky
   watch: sticky

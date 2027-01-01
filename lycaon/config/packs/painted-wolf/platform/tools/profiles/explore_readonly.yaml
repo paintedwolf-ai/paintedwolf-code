@@ -10,15 +10,10 @@ tools:
   command_output: sticky
   recall: sticky
   pack_board: sticky
-  read_review: sticky
   request_decision: sticky
   message_coordinator: sticky
   complete_leg: sticky
   source_history: true
-  scan_list: true
-  scan_summary: true
-  scan_query: true
-  scan_compare: true
   render_view: true
   view_image: true
   view_video: true

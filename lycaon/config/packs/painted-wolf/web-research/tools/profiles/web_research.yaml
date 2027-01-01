@@ -10,13 +10,11 @@ tools:
   command: sticky
   recall: sticky
   pack_board: sticky
-  read_review: sticky
   request_decision: sticky
   message_coordinator: sticky
   complete_leg: sticky
   web_search: sticky
   fetch_url: sticky
-  scan_query: sticky
   skills_read: sticky
   wait: sticky
 deny_tools:
