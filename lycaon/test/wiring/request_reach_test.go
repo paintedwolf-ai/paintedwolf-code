@@ -236,7 +236,7 @@ func reachResponses() []llm.MockResponseEntry {
 		{Pattern: "what is here", FollowUpText: "A small Go module."},
 		{
 			Pattern:      "parallel modules",
-			ToolCalls:    []llm.MockToolCall{{ID: "dispatch", Name: "task", Args: TaskToolArgs("implementer", "Add module scaffold under pkg/a", "pkg/a/**")}},
+			ToolCalls:    []llm.MockToolCall{MockWorkerStart("dispatch", TaskToolArgs("implementer", "Add module scaffold under pkg/a", "pkg/a/**"))},
 			FollowUpText: "Dispatched implementer for module A.",
 		},
 		{
