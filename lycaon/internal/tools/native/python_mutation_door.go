@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/syntaxhealth"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -31,12 +32,18 @@ type PythonMutationDoor struct {
 	tctx  tools.ToolContext
 	roots map[pythonRootKey]pythondocuments.HostRootConfig
 	ops   pythondocuments.OperationLedger
+	// taken holds what the reviewed changes take away until they are published.
+	taken sourceview.PendingReports
 }
 
 type pythonRootKey struct {
 	id     string
 	branch string
 }
+
+// Taken holds what the changes of the program take away from files that the
+// session has not read as they are.
+func (d *PythonMutationDoor) Taken() *sourceview.PendingReports { return &d.taken }
 
 var _ pythondocuments.MutationDoor = (*PythonMutationDoor)(nil)
 
@@ -140,6 +147,7 @@ func (d *PythonMutationDoor) applyFile(ctx context.Context, req pythondocuments.
 			Target:      target,
 			Source:      bytes.NewReader(req.Bytes),
 			KnownAbsent: req.Create,
+			Replaces:    true,
 			BeforeCommit: func(current fseffect.Target, _ fseffect.Result) error {
 				if c := checkHeldTargetRevision(ctx, current, req.Target, req.BaseRevision); c != nil {
 					conflict = c
@@ -170,6 +178,7 @@ func (d *PythonMutationDoor) applyFile(ctx context.Context, req pythondocuments.
 			return pythondocuments.PublishResult{Conflict: conflict}, err
 		}
 		d.recordWriteEdit(req.Target, target, created, beforeRaw, req.Bytes)
+		d.taken.Report(ctx, d.tctx, target.Abs)
 		var replaced syntaxhealth.Before
 		if !created {
 			text, ok := DecodeEditableText(beforeRaw)
@@ -224,6 +233,7 @@ func (d *PythonMutationDoor) RemovePath(ctx context.Context, req pythondocuments
 		if err != nil {
 			return pythondocuments.PublishResult{}, err
 		}
+		d.taken.Report(ctx, d.tctx, target.Abs)
 		return removedEntry(req.Target), nil
 	})
 }
@@ -413,6 +423,7 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 		if err := moveAgentEntry(ctx, d.decided(req.Unrecoverable), from, to, req.Mode.IsDir(), deleteTreeSummary{}, nil); err != nil {
 			return pythondocuments.PublishResult{}, err
 		}
+		d.taken.Report(ctx, d.tctx, to.Abs)
 		if req.Mode.IsDir() {
 			return pythondocuments.PublishResult{
 				CommittedRevision: landedRevision(root, req.Target, ""),

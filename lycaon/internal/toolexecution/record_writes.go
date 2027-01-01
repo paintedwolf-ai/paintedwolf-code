@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
 	"strings"
@@ -33,6 +34,9 @@ type RecordWrites struct {
 	// Minters allocate the IDs of the relations whose service numbers its own
 	// rows. The others get a UUID.
 	Minters map[recordrelations.Name]func(ctx context.Context, sessionID string) (int64, error)
+	// Existing name the rows that a session has in a relation, for a statement
+	// that found none to change.
+	Existing map[recordrelations.Name]func(ctx context.Context, sessionID string) (string, error)
 	// Profiles says what the call's profile may write.
 	Profiles recordaccess.Profiles
 	// Current brings a tool call's context to the folders that its project has now.
@@ -81,8 +85,12 @@ func (r *Records) requests(tc tools.ToolContext) *shell.RecordRequestHost {
 		},
 		Applied: func(record recordcommits.Record) { noteWrites(tc.Effects.Out, record) },
 		Ended:   func(record recordcommits.Record) { noteEnd(tc.Effects.Out, record) },
-		Unmatched: func(id string, relation recordrelations.Name, form recordrelations.WriteFormKind) {
-			noteRowWrites(tc.Effects.Out, guidance.RowWrites{Relation: relation, Write: id, Unmatched: form})
+		Unmatched: func(ctx context.Context, w shell.UnmatchedWrite) {
+			writes := guidance.RowWrites{Relation: w.Relation, Write: w.ID, Unmatched: w.Form}
+			if !w.Staged {
+				writes.Existing = r.existing(ctx, w.Relation, session)
+			}
+			noteRowWrites(tc.Effects.Out, writes)
 		},
 		OnOutcomeNotices: func(res recordcommits.CallOutcomeNoticesResult) {
 			attachOutcomeNotices(tc, res)
@@ -94,6 +102,21 @@ func (r *Records) requests(tc tools.ToolContext) *shell.RecordRequestHost {
 		}
 	}
 	return host
+}
+
+// existing names the rows of a relation. The query for them, which is always
+// stated, is enough when they cannot be read.
+func (r *Records) existing(ctx context.Context, relation recordrelations.Name, session string) string {
+	read := r.writes.Existing[relation]
+	if read == nil {
+		return ""
+	}
+	rows, err := read(ctx, session)
+	if err != nil {
+		slog.WarnContext(ctx, "rows for an unmatched write were not read", "component", "record_writes", "relation", string(relation), "error", err)
+		return ""
+	}
+	return rows
 }
 
 // noteWrites states which relations a commit wrote in and what it did for the

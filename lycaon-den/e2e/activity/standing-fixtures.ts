@@ -62,20 +62,19 @@ export async function clearStandingWatches(request: APIRequestContext, projectId
   }
 }
 
-export async function proposeTimer(request: APIRequestContext, sessionId: string, name: string, replaces?: string) {
+export async function proposeTimer(request: APIRequestContext, projectId: string, sessionId: string, name: string, replaces?: string) {
   await apiJson(request, "POST", "/harness/llm/auto", { enabled: false });
   try {
     const response = await apiPostPrompt(request, sessionId, { text: "Schedule checks of this synthetic project." });
     expect(response.ok(), await response.text()).toBe(true);
     const driver = manualHarnessTools(request, sessionId);
-    const id = await driver.invoke("watch", {
-      conditions: [{ kind: "timer", delay_ms: 3_600_000 }],
-      repeat: true, delivery: "collect",
-      standing: { name, prompt: "Report the latest fixture status.", replaces },
+    await driver.insert("standing_watches", {
+      name, prompt: "Report the latest fixture status.", conditions: [{ kind: "timer", every_minutes: 60 }],
+      ...(replaces ? { replaces } : {}),
     });
-    const content = await driver.completed(id);
-    const result = JSON.parse(content.slice(content.indexOf("{"))) as { handle: string };
-    expect(result.handle).toBeTruthy();
+    const { watches } = await readWatches(request, projectId);
+    const handle = watches.find(row => row.agent_watch?.standing_draft?.name === name)?.handle;
+    expect(handle).toBeTruthy();
     const pending = await apiJson<{ pending: boolean; id: string }>(
       request, "GET", `/harness/llm/pending?wait=30000&session_id=${sessionId}`,
     );
@@ -83,7 +82,7 @@ export async function proposeTimer(request: APIRequestContext, sessionId: string
     await apiJson(request, "POST", "/harness/llm/respond", {
       id: pending.id, content: "The proposed schedule is ready for review.", tool_calls: [],
     });
-    return result.handle;
+    return handle!;
   } finally {
     await apiJson(request, "POST", "/harness/llm/auto", { enabled: true, text: "Done." });
   }

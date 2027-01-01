@@ -62,7 +62,6 @@ func trimCoordinatorToolMetasForPlan(
 	surfaceID string,
 	all []tools.ToolMeta,
 	unprojected func(string) (tools.ToolMeta, bool),
-	taskAllowlist []string,
 ) []tools.ToolMeta {
 	out := make([]tools.ToolMeta, 0, len(all))
 	for _, meta := range all {
@@ -75,7 +74,7 @@ func trimCoordinatorToolMetasForPlan(
 				input = raw
 			}
 		}
-		outMeta, schema, option := projectCoordinatorOffer(surfaceID, meta, taskAllowlist)
+		outMeta, schema, option := projectCoordinatorOffer(surfaceID, meta)
 		selection.offer(input, outMeta, schema, option, unprojected)
 		out = append(out, outMeta)
 	}
@@ -83,7 +82,7 @@ func trimCoordinatorToolMetasForPlan(
 }
 
 // Immediate and deferred offers share the same schema authority.
-func projectCoordinatorOffer(surfaceID string, meta tools.ToolMeta, taskAllowlist []string) (tools.ToolMeta, modelcall.ToolAuthority, any) {
+func projectCoordinatorOffer(surfaceID string, meta tools.ToolMeta) (tools.ToolMeta, modelcall.ToolAuthority, any) {
 	var schema modelcall.ToolAuthority
 	var option any
 	outMeta := tools.ProjectProviderToolMeta(meta)

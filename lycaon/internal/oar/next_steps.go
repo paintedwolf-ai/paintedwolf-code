@@ -76,8 +76,8 @@ type NextStep struct {
 	// word the host already quoted, such as a database operand; it is shown
 	// verbatim so its variable expands.
 	Operands []int `yaml:"operands,omitempty"`
-	// Pick maps dotted argument paths, or a Program's word positions, to list
-	// facts; the reader needs one entry.
+	// Pick maps dotted argument paths, a Program's word positions or a Record's
+	// columns to list facts; the reader needs one entry.
 	Pick map[string]string `yaml:"pick,omitempty"`
 	// Complete says Args is the whole call rather than a shape to finish.
 	Complete bool `yaml:"complete,omitempty"`
@@ -231,24 +231,33 @@ func (step NextStep) validateRecord() error {
 		}
 		return nil
 	}
-	if step.Tool != "" || len(step.Args) > 0 || len(step.Pick) > 0 || len(step.Program) > 0 || len(step.Probe) > 0 {
-		return errors.New("record stands alone; it cannot combine with tool, args, pick, program or probe")
+	if step.Tool != "" || len(step.Args) > 0 || len(step.Program) > 0 || len(step.Probe) > 0 {
+		return errors.New("record stands alone; it cannot combine with tool, args, program or probe")
+	}
+	for column := range step.Pick {
+		if _, dup := step.Where[column]; dup {
+			return fmt.Errorf("%s is set by both where and pick", column)
+		}
 	}
 	if len(step.Set) > 0 && len(step.Columns) > 0 {
 		return errors.New("a record step that writes reads no columns")
 	}
-	if len(step.Set) > 0 {
-		if _, _, ok := recordrelations.RowStatement(recordrelations.Name(step.Record), step.Set, anyValues(step.Where)); !ok {
-			return fmt.Errorf("no operation of %s writes %v where %v", step.Record, slices.Sorted(maps.Keys(step.Set)), slices.Sorted(maps.Keys(step.Where)))
-		}
-		return nil
-	}
-	sample := make(map[string]string, len(step.Where))
+	sample := make(map[string]string, len(step.Where)+len(step.Pick))
 	for column := range step.Where {
 		sample[column] = "1"
 	}
+	for column := range step.Pick {
+		sample[column] = "1"
+	}
+	columns := slices.Sorted(maps.Keys(sample))
+	if len(step.Set) > 0 {
+		if _, _, ok := recordrelations.RowStatement(recordrelations.Name(step.Record), step.Set, anyValues(sample)); !ok {
+			return fmt.Errorf("no operation of %s writes %v where %v", step.Record, slices.Sorted(maps.Keys(step.Set)), columns)
+		}
+		return nil
+	}
 	if rel, ok := recordrelations.Lookup(step.Record); !ok || rel.Database != recordrelations.RecordsDatabase || schema.RecordRead(rel.Name, sample, step.Columns...) == "" {
-		return fmt.Errorf("no session record %s is read by %v", step.Record, slices.Sorted(maps.Keys(step.Where)))
+		return fmt.Errorf("no session record %s is read by %v", step.Record, columns)
 	}
 	return nil
 }
@@ -276,7 +285,7 @@ func checkStepSayBindings(say, where string) error {
 // tool that will receive it. Schemas the host did not load skip the check; the
 // production catalog view always loads them.
 func (l *Loader) checkStepArgPaths(step NextStep, selectors []string, where string) error {
-	if l.toolSchemas == nil || len(step.Program) > 0 {
+	if l.toolSchemas == nil || len(step.Program) > 0 || step.Record != "" {
 		return nil
 	}
 	paths := make([]string, 0, len(step.Args)+len(step.Pick))
@@ -744,11 +753,18 @@ func anyValues(in map[string]string) map[string]any {
 
 // recordCall reads or writes the step's record in the database this turn addresses.
 func recordCall(step NextStep, gc *GuardContext, facts map[string]any) (toolreach.Call, bool) {
-	where := make(map[string]string, len(step.Where))
+	where := make(map[string]string, len(step.Where)+len(step.Pick))
 	for column, source := range step.Where {
 		if where[column] = oarcore.RenderCopy(source, facts); where[column] == "" {
 			return toolreach.Call{}, false
 		}
+	}
+	for column, fact := range step.Pick {
+		value, ok := firstListValue(facts[fact])
+		if !ok || value == nil || strings.TrimSpace(fmt.Sprint(value)) == "" {
+			return toolreach.Call{}, false
+		}
+		where[column] = fmt.Sprint(value)
 	}
 	if len(step.Set) > 0 {
 		set := make(map[string]any, len(step.Set))

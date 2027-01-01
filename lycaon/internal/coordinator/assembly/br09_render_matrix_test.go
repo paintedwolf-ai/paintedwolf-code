@@ -204,7 +204,7 @@ func renderBR09RefusalMatrix(t *testing.T, pe prompts.PromptTemplateEngine, matr
 						if canTask {
 							nextSteps = "If this belongs to a running worker's job, send it with `instruct_worker`. If it is separate work, dispatch it with `task`."
 						}
-						block, err := fmtReject.Format("COORDINATOR_ORCHESTRATE_WRITE_DENIED", map[string]any{
+						block, err := fmtReject.Format(t.Context(), "COORDINATOR_ORCHESTRATE_WRITE_DENIED", map[string]any{
 							"tool":                r.tool,
 							"turn_surface":        r.surf,
 							"can_task":            canTask,

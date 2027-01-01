@@ -1,12 +1,13 @@
 package invariants_test
 
 import (
-	"github.com/lycaon/lycaon/test/contract/invariants/invariantstest"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/test/contract/invariants/invariantstest"
 
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/invariants"

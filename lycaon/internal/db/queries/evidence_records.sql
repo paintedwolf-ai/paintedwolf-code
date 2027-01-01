@@ -69,3 +69,13 @@ WHERE session_id = ? AND path = ? AND root_id = ?
   AND json_type(line_ranges, '$.source_delivery') = 'object'
 ORDER BY ordinal DESC
 LIMIT 1;
+
+-- ListSourceDeliveryPathsUnder names the files in one folder of which the
+-- session read a source window. An empty folder is the whole root.
+-- name: ListSourceDeliveryPathsUnder :many
+SELECT DISTINCT path
+FROM evidence_records
+WHERE session_id = sqlc.arg(session_id) AND root_id = sqlc.arg(root_id)
+  AND (sqlc.arg(folder) = '' OR substr(path, 1, length(sqlc.arg(folder)) + 1) = sqlc.arg(folder) || '/')
+  AND json_type(line_ranges, '$.source_delivery') = 'object'
+ORDER BY path;

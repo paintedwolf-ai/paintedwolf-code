@@ -42,12 +42,12 @@ func (m *Service) PolicyDependencies() toolpolicy.EngineDeps {
 	}
 }
 
-func (m *Service) BeforeInvoke(_ context.Context, sess *api.Session, toolName string, args map[string]any) error {
+func (m *Service) BeforeInvoke(ctx context.Context, sess *api.Session, toolName string, args map[string]any) error {
 	if m == nil || sess == nil {
 		return nil
 	}
 	if m.profileRuntimeRules != nil {
-		if err := m.profileRuntimeRules.EvaluateCoordinator(sess, toolName, args, m.Rejects); err != nil {
+		if err := m.profileRuntimeRules.EvaluateCoordinator(ctx, sess, toolName, args, m.Rejects); err != nil {
 			return err
 		}
 	}

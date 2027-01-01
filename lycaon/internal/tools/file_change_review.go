@@ -228,6 +228,9 @@ func (tc ToolContext) ReviewRuledFiles(ctx context.Context, changes []FileChange
 }
 
 func reviewFileChanges(ctx context.Context, tc ToolContext, changes []FileChange) error {
+	if err := tc.checkProjectChangeRule(ctx, changes); err != nil {
+		return err
+	}
 	if err := tc.checkChangeTargets(ctx, changes...); err != nil {
 		return err
 	}
@@ -279,7 +282,10 @@ func (tc ToolContext) ReviewSeparateFileChanges(ctx context.Context, changes []F
 	var positions []int
 	for i, change := range changes {
 		if tc.Files.FileChangeAsks != nil {
-			err := tc.checkChangeTargets(ctx, change)
+			err := tc.checkProjectChangeRule(ctx, []FileChange{change})
+			if err == nil {
+				err = tc.checkChangeTargets(ctx, change)
+			}
 			asks := false
 			if err == nil {
 				asks, err = tc.Files.FileChangeAsks(ctx, change)

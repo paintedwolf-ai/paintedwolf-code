@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerroster"
@@ -22,7 +23,7 @@ func TestTurnStateNamesEachWorkerForItsAdmittedActions(t *testing.T) {
 	testutil.FailErr(t, "LoadToolProfiles", err)
 	rows := rowsPerWorkerState()
 	for _, mode := range api.AllSessionModeValues() {
-		reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, RootCount: 1, SessionMode: string(mode)}, prompts.TurnProjection{
+		reader, err := prompts.NewReader(promptstest.WithRecords(prompts.HostFacts{Profiles: profiles, RootCount: 1, SessionMode: string(mode)}), prompts.TurnProjection{
 			ProfileID: prompts.CoordinatorProfileID, Declared: true,
 		})
 		testutil.FailErr(t, "NewReader", err)

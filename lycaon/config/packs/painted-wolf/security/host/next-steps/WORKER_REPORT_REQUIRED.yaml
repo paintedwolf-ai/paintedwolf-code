@@ -1,7 +1,7 @@
 steps:
   - record: "deliveries"
-    set: {leg_status: "complete", summary: "WHAT YOU FOUND OR CHANGED"}
-    say: 'When ready to deliver, write {% if load %}{{ load }}, then {% endif %}{{ call }} with the actual status (complete, partial or blocked) and the observed evidence in `findings`.'
+    set: {leg_status: "complete", summary: "THE RESULT ITSELF"}
+    say: 'When ready to deliver, write {% if load %}{{ load }}, then {% endif %}{{ call }} with the actual status (complete, partial or blocked) and the observed evidence in `findings`. The coordinator receives the row, not the text of your replies, so `summary` repeats the result itself, whole, and does not describe it.'
     otherwise: 'Retain the observations and report what remains incomplete.'
   - record: "decision_requests"
     set: {question: "WHAT YOU NEED DECIDED"}

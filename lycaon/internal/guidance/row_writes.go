@@ -16,6 +16,9 @@ type RowWrites struct {
 	Changed, Same int
 	// Unmatched is the form of a statement that succeeded and wrote no row.
 	Unmatched recordrelations.WriteFormKind
+	// Existing names the rows that an unmatched UPDATE or DELETE could have
+	// meant, when the relation's service can.
+	Existing string
 }
 
 // WithRowWrites adds what writes did in record relations.
@@ -50,7 +53,7 @@ func RenderRowWrites(writes []RowWrites) []string {
 	}
 	for _, w := range writes {
 		if rel, ok := recordrelations.Lookup(string(w.Relation)); ok && w.Unmatched != "" {
-			add(unmatchedWrite(rel, w.Unmatched))
+			add(unmatchedWrite(rel, w.Unmatched, w.Existing))
 		}
 	}
 	return lines
@@ -72,16 +75,20 @@ func rowsChanged(name recordrelations.Name, changed, same int) string {
 }
 
 // unmatchedWrite says that a statement of form succeeded on a relation and wrote no
-// row, with the query for the rows that an UPDATE or DELETE could have meant.
-func unmatchedWrite(rel recordrelations.Relation, form recordrelations.WriteFormKind) string {
+// row, with the rows that an UPDATE or DELETE could have meant and the query for
+// them.
+func unmatchedWrite(rel recordrelations.Relation, form recordrelations.WriteFormKind, existing string) string {
 	text, verb := recordrelations.UnmatchedRows.Change, "UPDATE"
 	switch form {
 	case recordrelations.WriteFormInsert, recordrelations.WriteFormInsertSelect:
-		text = recordrelations.UnmatchedRows.Add
+		text, existing = recordrelations.UnmatchedRows.Add, ""
 	case recordrelations.WriteFormDelete:
 		verb = "DELETE FROM"
 	case recordrelations.WriteFormUpdate:
 	}
+	if existing != "" {
+		text += " " + recordrelations.UnmatchedRows.Rows
+	}
 	query := `sqlite3 "$db/` + recordrelations.RecordsName + `" "SELECT * FROM ` + string(rel.Name) + ` LIMIT 20"`
-	return strings.NewReplacer("{form}", verb, "{relation}", string(rel.Name), "{query}", query).Replace(text)
+	return strings.NewReplacer("{form}", verb, "{relation}", string(rel.Name), "{query}", query, "{rows}", existing).Replace(text)
 }

@@ -205,7 +205,7 @@ func TestTutorialPackRuleCopyRenders(t *testing.T) {
 		t.Fatal("tutorial rule ships no scenarios — the tutorial teaches writing them")
 	}
 	for _, sc := range entry.Scenarios {
-		_, err := formatter.Format("TRIAGE_LITE_WRITE_FORBIDDEN", guidance.ScenarioVars(entry, sc))
+		_, err := formatter.Format(t.Context(), "TRIAGE_LITE_WRITE_FORBIDDEN", guidance.ScenarioVars(entry, sc))
 		contractcheck.FailErr(t, "format reject", err)
 	}
 }

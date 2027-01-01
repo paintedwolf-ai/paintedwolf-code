@@ -87,7 +87,7 @@ func (l *toolInvocations) withholdOutput(ctx context.Context, run toolInvocation
 	parts := []string{said.content, l.callRecordText(ctx, run)}
 	if run.interruption != nil {
 		code := policycode.ToolOwnerInterrupted
-		parts = slices.Insert(parts, 0, l.toolReject(code, run.interruption).Body)
+		parts = slices.Insert(parts, 0, l.toolReject(ctx, code, run.interruption).Body)
 		aboutOutput := run.facts
 		aboutOutput.Outcome = ""
 		run.facts = guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeError}.WithFeedback(code, run.interruption, nil).Merge(aboutOutput)

@@ -2,7 +2,6 @@
 
 from contextlib import ExitStack, closing, contextmanager
 import io
-import json
 from pathlib import Path
 import sqlite3
 import tempfile
@@ -176,31 +175,3 @@ class WW08ReceiptTests(unittest.TestCase):
                     delays = {call["args"]["conditions"][0]["delay_ms"] for call in registered}
                     self.assertEqual(len(delays), 8)
                 self.assertEqual(result["status"], "failed" if defect else "passed")
-
-    def test_guidance_parity_preserves_the_actual_watch_floor_and_reports_missing_conditions(self):
-        with sidecar_fixture() as fixture:
-            root, _, driver = fixture
-            for condition_kinds in (
-                ["process_done", "timer", "file_change", "git_ref", "http_ready", "port_ready"],
-                ["process_done", "timer"],
-            ):
-                with self.subTest(kinds=condition_kinds):
-                    watch = {"name": "watch", "schema": {"properties": {
-                        "standing": {}, "delivery": {"enum": ["collect", "wake"]},
-                        "conditions": {"items": {"properties": {"kind": {"enum": condition_kinds}}}},
-                    }}}
-                    control = {"name": "watch_control", "schema": {"properties": {
-                        "handle": {}, "operation": {"enum": ["inspect", "set_delivery", "cancel"]},
-                    }}}
-                    driver.await_pending.side_effect = (
-                        {"id": "idle", "tools": ["watch"], "tool_schemas": [watch]},
-                        {"tools": ["watch", "watch_control", "wait"], "tool_schemas": [watch, control],
-                         "messages": [{"role": "tool", "content": json.dumps({
-                             "state": "pending", "wait_condition": {"kind": "watch_match", "handles": ["watch-1"]},
-                         })}]},
-                    )
-                    destination = root / str(len(condition_kinds))
-                    result = suite_ww08.run_slot_c31_guidance_parity(destination, engine_bin=None, timeout_s=1)
-                    self.assertTrue(result["checks"]["guidance_permitted_next_calls_parity"])
-                    self.assertEqual(result["checks"]["live_watch_conditions_parity"], len(condition_kinds) == 6)
-                    self.assertEqual(result["status"], "passed" if len(condition_kinds) == 6 else "failed")

@@ -39,6 +39,7 @@ templates:
   utility/reserved-paths-unread: structural_guidance
   utility/source-remove-permanent: structural_guidance
   utility/worker-decision-answer: structural_guidance
+  utility/worker-decision-request: structural_guidance
   agents-md: structural_inject
   blueprint: structural_inject
   execution-state: structural_inject

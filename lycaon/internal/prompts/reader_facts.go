@@ -364,7 +364,7 @@ func publishTurnReaderScalars(
 		host, rawCanRequest["command"], canGitRead, canGitCommit, canGitBisect, loadableHeld,
 	)
 	runnerSecretVariableTools, canNameSecretVariableContributors, secretProcessEnvAdmitted := secretVariableReaderFacts(
-		offered, offeredSet, effectiveSchemas, writable, command.externalExec,
+		offered, offeredSet, reachHeld, effectiveSchemas, writable, command.externalExec,
 	)
 	projectFileTools := offeredProjectFileTools(offeredSet)
 	orientTools := orderedEnabledTools([]string{"list_dir"}, offeredSet)
@@ -549,14 +549,14 @@ func publishRoleReaderScalars(
 
 func secretVariableReaderFacts(
 	offered []string,
-	offeredSet map[string]bool,
+	offeredSet, reachHeld map[string]bool,
 	effectiveSchemas map[string]map[string]any,
 	writable []string,
 	externalExec bool,
 ) ([]string, []string, bool) {
 	runnerSecretVariableTools := make([]string, 0, 2)
 	for _, tool := range offered {
-		if contract, ok := toolcontract.Lookup(tool); ok && contract.SecretReferenceSurface == toolcontract.SecretSurfaceCommand {
+		if contract, ok := toolcontract.Lookup(tool); ok && contract.SecretReferenceSurface == toolcontract.SecretSurfaceCommand && toolcontract.HoldsTool(tool, reachHeld) {
 			runnerSecretVariableTools = append(runnerSecretVariableTools, tool)
 		}
 	}

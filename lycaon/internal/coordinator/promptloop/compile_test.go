@@ -177,7 +177,7 @@ func TestEveryCoordinatorSurfaceProjectsItsCompiledImmediateSet(t *testing.T) {
 			for _, name := range plan.AddressableNames() {
 				metas = append(metas, tools.ToolMeta{Name: name, Deferred: true})
 			}
-			offered := trimCoordinatorToolMetasForPlan(newOfferSelection(), plan, surfaceID, metas, nil, nil)
+			offered := trimCoordinatorToolMetasForPlan(newOfferSelection(), plan, surfaceID, metas, nil)
 			for _, name := range plan.ImmediateNames() {
 				if !containsMeta(offered, name) {
 					t.Fatalf("immediate tool %q omitted when profile metadata marks it deferred", name)
@@ -188,38 +188,7 @@ func TestEveryCoordinatorSurfaceProjectsItsCompiledImmediateSet(t *testing.T) {
 					t.Fatalf("deferred tool %q was offered before activation", name)
 				}
 			}
-			if plan.Addressable("task") {
-				assertSpawnWithdrawal(t, plan, metas)
-			}
 		})
-	}
-}
-
-func assertSpawnWithdrawal(t *testing.T, floor toolsurface.Plan, metas []tools.ToolMeta) {
-	t.Helper()
-	project := func(allowed []string) *modelcall.PromptProvenance {
-		selection := newOfferSelection()
-		plan := selection.promote(floor, modelcall.ToolActivation, "task")
-		selection.withhold(plan, metas)
-		plan = filterToolPlanForPermitted(plan, metas, allowed, selection.decisions)
-		offered := trimCoordinatorToolMetasForPlan(selection, plan, "", metas, nil, allowed)
-		if containsMeta(offered, "task") != (len(allowed) > 0) || plan.Addressable("task") != (len(allowed) > 0) {
-			t.Fatalf("spawn availability and projection disagree with roster %v", allowed)
-		}
-		prov := modelcall.BuildPromptProvenance(nil, offered, "session", "agent", "same")
-		prov.ToolSelection = selection.decisions
-		return prov
-	}
-	open, closed := project([]string{"observer"}), project([]string{})
-	before := make(map[string]modelcall.PromptSourceEntry)
-	for _, src := range open.Sources {
-		before[src.SourceID] = src
-	}
-	changes := closed.ToolSelection.TransitionReceipts(open.ToolSelection, before, closed.Sources)
-	if !slices.ContainsFunc(changes, func(r modelcall.PromptChangeReceipt) bool {
-		return r.CoversRemoval(before["tool:task"], "same") && r.Reason == string(modelcall.ToolSpawnScope)
-	}) {
-		t.Fatalf("missing spawn withdrawal: %v", changes)
 	}
 }
 
@@ -243,7 +212,7 @@ func TestCommandSurfaceEffectsTransitionUsesUnprojectedInput(t *testing.T) {
 			{Name: "command", Description: projectedDesc, ArgsSchema: unprojected.ArgsSchema},
 			{Name: "update_progress", Description: "Update progress.", ArgsSchema: map[string]any{"type": "object"}},
 		}
-		offered := trimCoordinatorToolMetasForPlan(selection, plan, surfaceID, all, rawLookup, nil)
+		offered := trimCoordinatorToolMetasForPlan(selection, plan, surfaceID, all, rawLookup)
 		prov := modelcall.BuildPromptProvenance(nil, offered, "session", "coordinator", "same")
 		prov.ToolSelection = selection.decisions
 		return prov

@@ -57,7 +57,6 @@ func RegisterRecoveryFacts(ctx context.Context, gc *oar.GuardContext) {
 	oar.RegisterRecoveryProvider(gc, oar.KeyCommandExternalReachable, func(*oar.GuardContext) bool {
 		return request.Known() && request.ProgramMode("external", "dispatch")
 	})
-	oar.RegisterRecoveryProvider(gc, oar.KeyTaskCallable, func(*oar.GuardContext) bool { return request.WritesRecord("workers.insert") })
 	oar.RegisterRecoveryProvider(gc, oar.KeySurfaceSnapshotHandles, func(*oar.GuardContext) []string { return mintableSurfaceSnapshotHandles(request) })
 	registerCommandFormRecoveryFacts(ctx, gc, request)
 	for _, fact := range oar.CanCallFacts() {

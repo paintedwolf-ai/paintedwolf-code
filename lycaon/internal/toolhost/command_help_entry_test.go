@@ -75,7 +75,7 @@ func TestMultiModeCommandsPrintTheirCatalogHelp(t *testing.T) {
 	if redirectHelp.Command() != "find" || redirectHelp.Invocation() != inv || redirectHelp.Definition().Digest() != def.Digest() || redirectHelp.Mode() != toolcontract.HelpEffectMode || redirectHelp.Effects() != mutation {
 		t.Fatalf("redirected help binding = %+v, want find/help/mutation", redirectHelp)
 	}
-	for _, bad := range []toolcontract.CommandEffects{0, toolcontract.CommandEffects(1 << 5)} {
+	for _, bad := range []toolcontract.CommandEffects{0, ^(toolcontract.AllCommandEffects() | toolcontract.AllCommandTokens())} {
 		b := bad
 		if _, err := toolcontract.BindHelp(def, inv, "find", &b); err == nil {
 			t.Fatalf("BindHelp accepted invalid child effect bits %v", bad)

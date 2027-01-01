@@ -59,8 +59,8 @@ func capturePolicyFacts(ctx context.Context, deps EngineDeps, sess *api.Session)
 			}
 		}
 	}
-	if agents, ok := TaskSpawnAllowlistFromContext(ctx); ok {
-		facts.workflow.AllowedAgents = agents
+	if roster := AgentRosterFromContext(ctx); roster != nil {
+		facts.workflow.AllowedAgents = append([]string{}, roster.Declared...)
 	}
 	facts.workflow.AllowedAgents = slices.Clone(facts.workflow.AllowedAgents)
 	facts.workflow.ManifestRules = slices.Clone(facts.workflow.ManifestRules)
@@ -102,7 +102,7 @@ func policyFactsFromFrame(frame *inject.CoordinatorTurnFrame) policyFacts {
 		PhaseHumanApproval: frame.Runtime.PhaseHumanApproval,
 	}
 	if frame.Roster != nil {
-		state.AllowedAgents = frame.Roster.Offered()
+		state.AllowedAgents = append([]string{}, frame.Roster.Declared...)
 	}
 	if frame.Runtime.Blueprint != nil {
 		state.BlueprintPath = frame.Runtime.Blueprint.Path

@@ -2,4 +2,4 @@ Stop surveying. This is the last request of the round: a command can now only re
 
 {% include "partials/act-deliver.md" %}
 
-Keep the summary short and give the strongest findings. Do not paste file contents.
+Keep the result whole and everything around it short: give the strongest findings, and do not paste file contents.

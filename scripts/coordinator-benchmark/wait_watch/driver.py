@@ -23,6 +23,7 @@ if str(BENCHMARK_DIR) not in sys.path:
 
 from harness_requests import tool_call
 import plan_rows  # noqa: E402
+import record_rows  # noqa: E402
 import smoke  # noqa: E402
 import smoke_workers  # noqa: E402
 from capture_storage import checkpoint_closed_store, ledger_path  # noqa: E402
@@ -189,7 +190,7 @@ def _extract_report_from_wait_result(wait_result: dict[str, Any]) -> tuple[str, 
     return "", None, ""
 
 
-def _observe_product_identities(storage_snap: dict[str, Any]) -> tuple[dict[str, Any], dict[str, str], list[str]]:
+def _observe_product_identities(storage_snap: dict[str, Any], wait_call_id: str = "") -> tuple[dict[str, Any], dict[str, str], list[str]]:
     """Correlate actual product-exposed IDs from SQLite records (never fabricate expected IDs)."""
     tables = storage_snap.get("tables") or {}
     ids: dict[str, Any] = {
@@ -224,17 +225,13 @@ def _observe_product_identities(storage_snap: dict[str, Any]) -> tuple[dict[str,
             refs["invocation_id"] = f"storage:wait_leases:{lease.get('id', '')}.tool_call_id"
 
     if not ids["invocation_id"]:
-        receipts = [r for r in (tables.get("invocation_receipts") or []) if r.get("tool_name") == "wait"]
+        receipts = [r for r in (tables.get("invocation_receipts") or []) if wait_call_id and r.get("tool_call_id") == wait_call_id]
         if receipts and receipts[-1].get("tool_call_id"):
             ids["invocation_id"] = str(receipts[-1]["tool_call_id"])
             refs["invocation_id"] = f"storage:invocation_receipts:{receipts[-1].get('id', '')}.tool_call_id"
 
-    matches = tables.get("watch_matches") or []
-    if matches and matches[-1].get("source_occurrence_id"):
-        ids["occurrence_id"] = str(matches[-1]["source_occurrence_id"])
-        refs["occurrence_id"] = f"storage:watch_matches:{matches[-1].get('match_id', '')}.source_occurrence_id"
-    elif ids["program_id"]:
-        # Direct wait(process_done) without a watch registration uses the program record as occurrence anchor.
+    if ids["program_id"]:
+        # A wait on a command's handle uses the program record as occurrence anchor.
         ids["occurrence_id"] = ids["program_id"]
         refs["occurrence_id"] = f"storage:invocation_programs:{ids['program_id']}"
     else:
@@ -283,7 +280,7 @@ def _observe_report_publication(
 
 
 class WaitWatchDriver:
-    """Drives command, wait, watch, and watch_control tool calls while recording all 5 observers."""
+    """Drives commands, waits and subscriptions while recording all 5 observers."""
 
     def __init__(
         self,
@@ -394,33 +391,28 @@ class WaitWatchDriver:
         cid, res = results[0]
         return cid, res, _extract_handle(res)
 
-    def call_wait(
-        self,
-        conditions: list[dict[str, Any]],
-        *,
-        until_complete: bool = True,
-        timeout_ms: int = 30000,
-        reason: str = "Wait for fixture condition",
-    ) -> tuple[str, dict[str, Any], dict[str, Any]]:
-        args: dict[str, Any] = {
-            "conditions": conditions,
-            "until_complete": until_complete,
-            "timeout_ms": timeout_ms,
-            "reason": reason,
-        }
-        _, results = self.send_calls([{"name": "wait", "args": args}], phase="wait")
-        cid, res = results[0]
+    def call_wait(self, wait: str, *, timeout_ms: int = 30000) -> tuple[str, dict[str, Any], dict[str, Any]]:
+        """Run one wait program, such as ``wait HANDLE``, with a time limit."""
+        cid, res, _ = self.call_command(record_rows.wait(wait, max(1, round(timeout_ms / 1000)))["command"])
         return cid, res, parse_content_json(res)
 
-    def call_watch(self, args: dict[str, Any]) -> tuple[str, dict[str, Any], dict[str, Any]]:
-        _, results = self.send_calls([{"name": "watch", "args": args}], phase="watch")
-        cid, res = results[0]
-        return cid, res, parse_content_json(res)
+    def call_subscribe(self, arguments: str) -> tuple[str, dict[str, Any], str]:
+        """Register a subscription. It prints its handle on the first line."""
+        cid, res, _ = self.call_command(f"subscribe {arguments}")
+        return cid, res, str(parse_content_json(res).get("stdout") or "").partition("\n")[0].strip()
 
-    def call_watch_control(self, args: dict[str, Any]) -> tuple[str, dict[str, Any], dict[str, Any]]:
-        _, results = self.send_calls([{"name": "watch_control", "args": args}], phase="watch_control")
-        cid, res = results[0]
-        return cid, res, parse_content_json(res)
+    def propose_standing_watch(self, name: str, prompt: str, conditions: list[dict[str, Any]]) -> dict[str, Any]:
+        """Propose a standing watch to the person and return its record from the API."""
+        name_sql, prompt_sql, conditions_sql = (
+            value.replace("'", "''") for value in (name, prompt, json.dumps(conditions))
+        )
+        self.call_command(
+            "sqlite3 \"$db/records.db\" <<'SQL'\n"
+            f"INSERT INTO standing_watches(name, prompt, conditions) VALUES ('{name_sql}', '{prompt_sql}', '{conditions_sql}');\n"
+            "SQL"
+        )
+        watches = self.app.request(f"/v1/sessions/{self.session_id}/watches", method="GET").get("watches") or []
+        return next((w for w in watches if (w.get("standing_draft") or {}).get("name") == name), {})
 
     def finish_turn(self, pending_req: dict[str, Any], text: str = "Observed terminal receipt.") -> None:
         self.app.request("/harness/llm/respond", {"id": pending_req["id"], "content": text})
@@ -595,19 +587,14 @@ def run_case(
                 instrumentation_gaps.append("missing_report_publication_after_release")
 
             # Call wait after process already exited.
-            wait_call_id, wait_res, wait_parsed = driver.call_wait(
-                [{"kind": "process_done", "handles": [handle]}],
-                until_complete=True,
-                timeout_ms=int(timeout_s * 1000),
-                reason="C01 fast-exit control",
-            )
+            wait_call_id, wait_res, wait_parsed = driver.call_wait(f"wait {handle}", timeout_ms=int(timeout_s * 1000))
             # Capture the next pending model turn (which carries the in-turn wait tool result).
             next_req = driver.await_pending("c01-fast-exit:post_wait_pending")
             report_text, observed_exit, observed_handle = _extract_report_from_pending(next_req, expected_handle=handle)
             report_ref = "rendered_input:pending.messages"
 
             storage_now = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id)
-            prod_ids, prod_refs, prod_lims = _observe_product_identities(storage_now)
+            prod_ids, prod_refs, prod_lims = _observe_product_identities(storage_now, wait_call_id)
             identity_limitations.extend(prod_lims)
             ev_refs = {
                 "session_id": "rendered_input:pending.session_id",
@@ -635,12 +622,7 @@ def run_case(
 
         elif case_id == "c01-parked-exit":
             # Parked-exit: call wait BEFORE releasing gate.
-            wait_call_id, wait_res, wait_parsed = driver.call_wait(
-                [{"kind": "process_done", "handles": [handle]}],
-                until_complete=True,
-                timeout_ms=int(timeout_s * 1000),
-                reason="C01 parked-exit control",
-            )
+            wait_call_id, wait_res, wait_parsed = driver.call_wait(f"wait {handle}", timeout_ms=int(timeout_s * 1000))
             source_obs.record_event(
                 "wait_called",
                 handle=handle,
@@ -671,7 +653,7 @@ def run_case(
             else:
                 instrumentation_gaps.append("missing_report_publication_after_release")
 
-            prod_ids, prod_refs, prod_lims = _observe_product_identities(storage_now)
+            prod_ids, prod_refs, prod_lims = _observe_product_identities(storage_now, wait_call_id)
             identity_limitations.extend(prod_lims)
             ev_refs = {
                 "session_id": "rendered_input:pending.session_id",
@@ -718,7 +700,7 @@ def run_case(
     scoped_phases = admission_obs.load_phase_records(app_dir / "sidecar.log", session_id=session_id or None)
 
     storage_snap = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id or None)
-    final_prod_ids, final_prod_refs, _ = _observe_product_identities(storage_snap)
+    final_prod_ids, final_prod_refs, _ = _observe_product_identities(storage_snap, wait_call_id)
     source_facts = {
         **barrier.source_facts(),
         "report_publication": report_pub_fact,

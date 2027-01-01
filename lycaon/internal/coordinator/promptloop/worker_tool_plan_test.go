@@ -63,24 +63,6 @@ func TestWorkerPlanDoesNotRestoreDisabledResearch(t *testing.T) {
 	}
 }
 
-// The schema names every agent the surface declares while the project is empty:
-// the first file changes what a dispatch answers, not the offered tools.
-func TestTaskSpawnAllowlistForTurnKeepsAgentsOfAnEmptyProject(t *testing.T) {
-	if got := taskSpawnAllowlistForTurn(inject.CoordinatorTurnFrame{}); got != nil {
-		t.Fatalf("no roster must yield nil, got %#v", got)
-	}
-	declared := []string{"implementer", "repo-researcher"}
-	empty := taskSpawnAllowlistForTurn(inject.CoordinatorTurnFrame{Roster: &inject.AgentRoster{
-		Declared:  declared,
-		Effective: []string{"implementer"},
-		Excluded:  []inject.ExcludedAgent{{Name: "repo-researcher", Code: policycode.RepoEmptyReadOnlyWorker.String()}},
-	}})
-	filled := taskSpawnAllowlistForTurn(inject.CoordinatorTurnFrame{Roster: &inject.AgentRoster{Declared: declared, Effective: declared}})
-	if !slices.Equal(empty, filled) || !slices.Equal(filled, declared) {
-		t.Fatalf("the first file changed the agents of the schema: %v, then %v", empty, filled)
-	}
-}
-
 func TestStartedWorkerNeedsARowThatStartsOne(t *testing.T) {
 	for _, tc := range []struct {
 		operations []string
@@ -547,7 +529,7 @@ func TestBR09RefreshPreservesWrapupAndSynthesisRoutingState(t *testing.T) {
 func linesForDirectWork(t *testing.T, rejects *guidance.StaticRejectFormatter, returns bool) []string {
 	t.Helper()
 	render := func(returns bool) []string {
-		block, err := rejects.Format(policycode.CoordinatorOrchestrateWriteDenied.String(), map[string]any{
+		block, err := rejects.Format(t.Context(), policycode.CoordinatorOrchestrateWriteDenied.String(), map[string]any{
 			"workers_in_flight": 1, "results_pending": 0, "direct_work_returns": returns,
 		})
 		testutil.FailErr(t, "Format", err)

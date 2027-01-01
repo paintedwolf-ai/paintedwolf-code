@@ -280,7 +280,7 @@ func TestCommandSettlementCannotDropAnActiveObservationWindow(t *testing.T) {
 	if row.State != "running" {
 		t.Fatalf("observation window was finalized: %+v", row)
 	}
-	if claimant := store.Commands.attributionWindow("p1", onDiskRoots(root)); claimant != nil {
+	if claimant, _ := store.Commands.attributionWindow("p1", onDiskRoots(root)); claimant != nil {
 		t.Fatalf("failed settlement left window %s attributing future changes", claimant.id)
 	}
 	if listed := store.Commands.OpenSessionWindows("p1", "s1"); len(listed) != 1 || !listed[0].Incomplete {
