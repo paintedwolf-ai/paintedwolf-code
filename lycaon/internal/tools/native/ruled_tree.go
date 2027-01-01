@@ -275,7 +275,10 @@ func (r *ruledReview) walk(ctx context.Context, location fseffect.Location, fold
 		}
 		return r.show(ctx, from, target, info)
 	}
-	return walkMutationTree(ctx, root, location.Rel, ".", nil, nil, visit, nil, r.memory)
+	// A file that the host cannot reach steers no agent, and a rename needs no
+	// access to it. A path rule inside has to be settled all the same.
+	unread := func(string) bool { return !inside && !follows }
+	return walkMutationTree(ctx, root, location.Rel, ".", nil, nil, unread, visit, nil, r.memory)
 }
 
 // settle asks about the collected files and opens what was approved.
