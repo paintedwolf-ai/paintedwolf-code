@@ -2100,6 +2100,11 @@
       "emit": "guard:command_composition_redirect",
       "summary": "{% if paintedwolf.database_line %}The statement at line {{ paintedwolf.database_line }}{% else %}The statement{% endif %} came after this call had put a row into {{ paintedwolf.database_other_relation }}, and it did not run."
     },
+    "RECORD_CHANGE_NOT_ALONE": {
+      "category": "recoverable",
+      "emit": "guard:command_composition_redirect",
+      "summary": "{% if paintedwolf.database_line %}The statement at line {{ paintedwolf.database_line }}{% else %}The statement{% endif %} put a row into {{ paintedwolf.database_relation }} in one transaction with a change to {{ paintedwolf.database_other_relation }}, and none of it was saved."
+    },
     "RECORD_TURN_END_NOT_ALONE": {
       "category": "recoverable",
       "emit": "guard:command_composition_redirect",

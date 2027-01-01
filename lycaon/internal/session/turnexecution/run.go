@@ -441,7 +441,7 @@ func (m *Service) executePromptRun(
 	}
 	execution.FinalOutputID = result.LastOutputID
 	if err := m.PostTurn.After(toolreach.WithRequest(ctx, result.Reach), postturn.Ended{
-		SessionID: sessionID, ProfileID: assembly.ProfileID, AnswerID: result.LastAssistantID, Tools: result.TurnTools,
+		SessionID: sessionID, ProfileID: assembly.ProfileID, AnswerID: result.LastAssistantID, Tools: result.TurnTools, Parked: result.Parked,
 	}); err != nil {
 		return execution, err
 	}

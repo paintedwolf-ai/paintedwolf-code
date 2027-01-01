@@ -133,6 +133,27 @@ func (t NativePathTarget) And(next NativePathTarget) NativePathTarget {
 	return t
 }
 
+// addFiles takes over the files of another action with all that is known of them.
+func (inv *ActionInvocation) addFiles(from ProposedAction) {
+	known := func(paths []string, i int) string {
+		if i < len(paths) {
+			return paths[i]
+		}
+		return ""
+	}
+	for i, target := range from.FileTargets() {
+		var places projectroot.FilePlaces
+		if i < len(from.Invocation.Places) {
+			places = from.Invocation.Places[i]
+		}
+		inv.NativePathTargets = append(inv.NativePathTargets, target)
+		inv.Files = append(inv.Files, target.Path)
+		inv.EntryFiles = append(inv.EntryFiles, known(from.Invocation.EntryFiles, i))
+		inv.ResolvedFiles = append(inv.ResolvedFiles, known(from.Invocation.ResolvedFiles, i))
+		inv.Places = append(inv.Places, places)
+	}
+}
+
 // OnTargets returns the action on those of its file operands that keep accepts.
 func (a ProposedAction) OnTargets(keep func(NativePathTarget) bool) ProposedAction {
 	inv := a.Invocation

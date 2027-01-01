@@ -147,8 +147,8 @@ func TestARefusedRequestStoresAndStartsNothing(t *testing.T) {
 		"no list":       {"file.go", policycode.ToolArgsInvalid, none},
 		"empty path":    {list(""), policycode.ToolArgsInvalid, none},
 		"a number":      {list("file.go", 7), policycode.ToolArgsInvalid, none},
-		"inexact path":  {list("file.go", "@other/file.go "), "", none},
-		"missing file":  {list("file.go", "@other/missing.go"), "", none},
+		"inexact path":  {list("file.go", "@other/file.go "), policycode.Code{}, none},
+		"missing file":  {list("file.go", "@other/missing.go"), policycode.Code{}, none},
 		"closed folder": {list("file.go", "@other/file.go"), policycode.SandboxReadPathDenied, func(b *bench) { b.scope.Folders = b.scope.Folders[:1] }},
 		"withheld file": {list("file.go", "@other/file.go"), policycode.SandboxReadPathDenied, func(b *bench) {
 			b.scope.Folders[1].Inventory.Readable = func(string) bool { return false }
@@ -159,13 +159,13 @@ func TestARefusedRequestStoresAndStartsNothing(t *testing.T) {
 			b := newBench(t)
 			c.given(b)
 			_, err := b.commit(t, b.service(), map[string]any{"categories": list("sast"), "paths": c.paths})
-			code := policycode.Code("")
+			code := policycode.Code{}
 			if refused := new(recordrelations.RequestRefusedError); errors.As(err, &refused) {
 				code = refused.Code
 			} else if reject := toolrejection.AsToolReject(err); reject != nil {
 				code = reject.Code
 			}
-			if err == nil || c.code != "" && code != c.code {
+			if err == nil || !c.code.IsZero() && code != c.code {
 				t.Errorf("refusal %v, want %s", err, c.code)
 			}
 			if got := b.column(t, "SELECT id FROM scan_requests UNION ALL SELECT id FROM code_scans"); len(got) != 0 {

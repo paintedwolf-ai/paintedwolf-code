@@ -372,6 +372,7 @@ var (
 	RecallLiveCodeNotInScope                    = Code{"RECALL_LIVE_CODE_NOT_IN_SCOPE", api.ToolResultUiVisibilityBenign}
 	RecallQueryInvalid                          = Code{"RECALL_QUERY_INVALID", api.ToolResultUiVisibilityBenign}
 	RecordAfterTurnEnd                          = Code{"RECORD_AFTER_TURN_END", api.ToolResultUiVisibilityBenign}
+	RecordChangeNotAlone                        = Code{"RECORD_CHANGE_NOT_ALONE", api.ToolResultUiVisibilityBenign}
 	RecordTurnEndNotAlone                       = Code{"RECORD_TURN_END_NOT_ALONE", api.ToolResultUiVisibilityBenign}
 	RecordTurnEndRepeated                       = Code{"RECORD_TURN_END_REPEATED", api.ToolResultUiVisibilityBenign}
 	RecordsValueUnknown                         = Code{"RECORDS_VALUE_UNKNOWN", api.ToolResultUiVisibilityBenign}
