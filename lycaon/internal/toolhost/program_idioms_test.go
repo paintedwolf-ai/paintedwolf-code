@@ -196,3 +196,11 @@ func TestComposedProgramReadsDiscoveryAndGitInspection(t *testing.T) {
 		}
 	})
 }
+
+// A device that never ends gives a count of bytes and no more.
+func TestHeadReadsOnlyItsCountFromADevice(t *testing.T) {
+	f := newComposedProgramFixture(t)
+	if got := callComposedProgram(t, f, `head -c 70000 /dev/zero | wc -c; head -c 0 /dev/zero; head -q -c 3 /dev/zero /dev/null | od -An -tx1`); got.Status != 0 || strings.Join(strings.Fields(got.Stdout), " ") != "70000 00 00 00" {
+		t.Fatalf("outcome %+v", got)
+	}
+}
