@@ -63,24 +63,6 @@ func TestWorkerPlanDoesNotRestoreDisabledResearch(t *testing.T) {
 	}
 }
 
-// The schema names every agent the surface declares while the project is empty:
-// the first file changes what a dispatch answers, not the offered tools.
-func TestTaskSpawnAllowlistForTurnKeepsAgentsOfAnEmptyProject(t *testing.T) {
-	if got := taskSpawnAllowlistForTurn(inject.CoordinatorTurnFrame{}); got != nil {
-		t.Fatalf("no roster must yield nil, got %#v", got)
-	}
-	declared := []string{"implementer", "repo-researcher"}
-	empty := taskSpawnAllowlistForTurn(inject.CoordinatorTurnFrame{Roster: &inject.AgentRoster{
-		Declared:  declared,
-		Effective: []string{"implementer"},
-		Excluded:  []inject.ExcludedAgent{{Name: "repo-researcher", Code: policycode.RepoEmptyReadOnlyWorker.String()}},
-	}})
-	filled := taskSpawnAllowlistForTurn(inject.CoordinatorTurnFrame{Roster: &inject.AgentRoster{Declared: declared, Effective: declared}})
-	if !slices.Equal(empty, filled) || !slices.Equal(filled, declared) {
-		t.Fatalf("the first file changed the agents of the schema: %v, then %v", empty, filled)
-	}
-}
-
 func TestStartedWorkerNeedsARowThatStartsOne(t *testing.T) {
 	for _, tc := range []struct {
 		operations []string

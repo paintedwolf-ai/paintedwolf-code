@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/agentpresence"
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/invocation"
@@ -198,16 +199,13 @@ func (l *toolInvocations) executeToolCall(
 	history []api.Message,
 	tc api.ToolCall,
 	toolCtx tools.ToolContext,
-	taskAllowlist []string,
+	roster *inject.AgentRoster,
 	doomPreCount int,
 	assistantMessageID string,
 	_ api.CoordinatorRunContext,
 ) toolInvocation {
 	ctx = toolreach.WithRequest(ctx, tools.TurnReach(toolCtx))
-	// A non-nil roster constrains task spawning.
-	if taskAllowlist != nil {
-		ctx = toolpolicy.WithTaskSpawnAllowlist(ctx, taskAllowlist)
-	}
+	ctx = toolpolicy.WithAgentRoster(ctx, roster)
 	ctx = curationctx.WithTaskHint(ctx, userPrompt)
 	ctx = curationctx.WithSession(ctx, curationctx.Session{
 		SessionID:       sessionID,

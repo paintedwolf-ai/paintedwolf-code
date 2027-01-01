@@ -169,6 +169,10 @@ func refusalProfile(ctx context.Context, sess *api.Session) string {
 
 // Host workflow requirements are intrinsic refusals; OAR owns their selected copy.
 func (e *engine) rejectRuleOutcome(ctx context.Context, sess *api.Session, tool string, args map[string]any, eval rules.EvalContext, outcome rules.RuleOutcome) error {
+	startable := eval.AllowedAgents
+	if roster := AgentRosterFromContext(ctx); roster != nil {
+		startable = roster.Effective
+	}
 	tr := &toolrejection.ToolReject{Code: outcome.Code, FailureClass: api.FailureClassPolicyRejection, Data: map[string]any{
 		"tool":                    tool,
 		"reason":                  outcome.Message,
@@ -178,13 +182,9 @@ func (e *engine) rejectRuleOutcome(ctx context.Context, sess *api.Session, tool 
 		"max_playbook":            outcome.MaxPlaybook,
 		"next_action":             eval.PlanProgress.NextAction,
 		"progress":                eval.PlanProgress.ProgressChecklist,
-		"workflow_allowed_agents": append([]string{}, eval.AllowedAgents...),
+		"workflow_allowed_agents": append([]string{}, startable...),
 	}}
-	profile := refusalProfile(ctx, sess)
-	err := e.deps.BlockPlane.RejectObservation(ctx, tool, profile, args, tr)
-	if err == nil {
-		err = toolrejection.RenderReject(tr, nil)
-	}
+	err := e.reject(ctx, sess, tool, args, tr)
 	refusal, ok := guidance.RefusalFromError(err)
 	if !ok || outcome.PhaseRequiredName == "" || e.deps.RejectFormatter == nil || refusal.Copy == nil {
 		return err
@@ -195,6 +195,14 @@ func (e *engine) rejectRuleOutcome(ctx context.Context, sess *api.Session, tool 
 	}
 	refusal.Body = block
 	return refusal
+}
+
+// reject renders a refusal for the session's profile.
+func (e *engine) reject(ctx context.Context, sess *api.Session, tool string, args map[string]any, tr *toolrejection.ToolReject) error {
+	if err := e.deps.BlockPlane.RejectObservation(ctx, tool, refusalProfile(ctx, sess), args, tr); err != nil {
+		return err
+	}
+	return toolrejection.RenderReject(tr, nil)
 }
 
 func (e *engine) evaluatePreInvoke(ctx context.Context, sess *api.Session, toolName string, args map[string]any) error {
