@@ -6,7 +6,6 @@ import (
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/workerrecords"
-	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -84,7 +83,7 @@ func staleRound(worker string, err error) error {
 // coordinator session's current workers, plus the latest observed round ordinal
 // per non-closed worker for invocation-time round revalidation.
 type SessionAffordances struct {
-	Wait           bool
+	Wait bool
 	// ObservedRounds maps each non-closed worker name to its latest observed
 	// round ordinal when this snapshot was taken.
 	ObservedRounds map[string]int64
