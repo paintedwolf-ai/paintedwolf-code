@@ -151,7 +151,7 @@ func (r *Rule) EvaluateCondition(facts map[string]any, functions map[string]func
 }
 
 func (r *Rule) evalContext(facts map[string]any, functions map[string]func(any) (any, error)) (*evalContext, error) {
-	ctx := &evalContext{facts: map[string]value{}, functions: map[string]func(value) (value, error){}}
+	ctx := &evalContext{facts: make(map[string]value, len(r.Refs))}
 	for name := range r.Refs {
 		if decl, ok := r.environment.Facts[name]; ok {
 			v := zeroValue(decl.Type)
@@ -166,6 +166,9 @@ func (r *Rule) evalContext(facts map[string]any, functions map[string]func(any) 
 		}
 		if decl, ok := r.environment.Functions[name]; ok {
 			fn := functions[name]
+			if ctx.functions == nil {
+				ctx.functions = map[string]func(value) (value, error){}
+			}
 			ctx.functions[name] = func(arg value) (value, error) {
 				if fn == nil {
 					if raw, present := facts[name]; present {

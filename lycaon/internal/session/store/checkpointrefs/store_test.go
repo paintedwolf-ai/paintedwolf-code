@@ -26,7 +26,7 @@ func TestCheckpointBodiesShareContentUntilLastOwnerReleases(t *testing.T) {
 	ref := checkpointrefs.Object{Path: "file.go", SHA256: sha, Rel: rel, GitSHA1: oids.SHA1, GitSHA256: oids.SHA256, Size: int64(len(body)), StoredSize: stored, Mode: 0o644}
 	s := checkpointrefs.New(database)
 	for _, id := range []string{"first", "second"} {
-		testutil.FailErr(t, "publish checkpoint "+id, s.PutCheckpoint(t.Context(), "root", id, "anchor", "2020-01-01T00:00:00Z", "{}", []checkpointrefs.Object{ref}))
+		testutil.FailErr(t, "publish checkpoint "+id, s.PutCheckpoint(t.Context(), "root", "", id, "anchor", "2020-01-01T00:00:00Z", "{}", []checkpointrefs.Object{ref}))
 	}
 	var count int
 	testutil.FailErr(t, "count deduplicated objects", database.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM source_blob_objects`).Scan(&count))
@@ -54,33 +54,39 @@ func TestCheckpointRootBindingAndScopedDetach(t *testing.T) {
 	testdbseed.InsertSession(t, database, "other-session", "other-project")
 	s := checkpointrefs.New(database)
 	for _, sessionID := range []string{"session", "other-session"} {
-		testutil.FailErr(t, "publish root-bound checkpoint", s.PutCheckpoint(t.Context(), "first-root", sessionID, "anchor", "2020-01-01T00:00:00Z", "{}", nil))
+		testutil.FailErr(t, "publish root-bound checkpoint", s.PutCheckpoint(t.Context(), "first-root", "", sessionID, "anchor", "2020-01-01T00:00:00Z", "{}", nil))
 	}
 	if _, err := s.ReadCheckpoint(t.Context(), "second-root", "session", "anchor"); !errors.Is(err, checkpointrefs.ErrMissing) {
 		t.Fatalf("another workspace could read checkpoint: %v", err)
 	}
-	if err := s.PutCheckpoint(t.Context(), "second-root", "session", "anchor", "2020-01-01T00:00:00Z", "{}", nil); err == nil {
+	if err := s.PutCheckpoint(t.Context(), "second-root", "", "session", "anchor", "2020-01-01T00:00:00Z", "{}", nil); err == nil {
 		t.Fatal("another workspace could replace checkpoint")
+	}
+	testutil.FailErr(t, "update checkpoint under prior root key", s.PutCheckpoint(t.Context(), "moved-root", "first-root", "session", "anchor", "2020-01-01T00:00:00Z", `{"updated":true}`, nil))
+	updated, err := s.ReadCheckpoint(t.Context(), "first-root", "session", "anchor")
+	testutil.FailErr(t, "read updated checkpoint under prior root key", err)
+	if updated != `{"updated":true}` {
+		t.Fatalf("updated manifest = %q, want {\"updated\":true}", updated)
 	}
 	testutil.FailErr(t, "detach one project's root", s.DropRootCheckpoints(t.Context(), testdbseed.DefaultProjectID, "first-root"))
 	if _, err := s.ReadCheckpoint(t.Context(), "first-root", "session", "anchor"); !errors.Is(err, checkpointrefs.ErrMissing) {
 		t.Fatalf("detached root retained checkpoint: %v", err)
 	}
-	_, err := s.ReadCheckpoint(t.Context(), "first-root", "other-session", "anchor")
+	_, err = s.ReadCheckpoint(t.Context(), "first-root", "other-session", "anchor")
 	testutil.FailErr(t, "retain another project's checkpoint at the same path", err)
 }
 
 func TestCheckpointCannotPublishForMissingOrPrunedOwner(t *testing.T) {
 	database := testdbfixture.Open(t, "store.db")
 	s := checkpointrefs.New(database)
-	if err := s.PutCheckpoint(t.Context(), "root", "missing", "anchor", "2020-01-01T00:00:00Z", "{}", nil); err == nil {
+	if err := s.PutCheckpoint(t.Context(), "root", "", "missing", "anchor", "2020-01-01T00:00:00Z", "{}", nil); err == nil {
 		t.Fatal("missing session accepted checkpoint")
 	}
 	testdbseed.InsertSession(t, database, "session", testdbseed.DefaultProjectID)
-	testutil.FailErr(t, "publish empty checkpoint", s.PutCheckpoint(t.Context(), "root", "session", "anchor", "2020-01-01T00:00:00Z", "{}", nil))
+	testutil.FailErr(t, "publish empty checkpoint", s.PutCheckpoint(t.Context(), "root", "", "session", "anchor", "2020-01-01T00:00:00Z", "{}", nil))
 	_, err := database.ExecContext(t.Context(), `UPDATE checkpoint_anchors SET pruned_at='2020-01-02T00:00:00Z' WHERE session_id='session'`)
 	testutil.FailErr(t, "mark checkpoint pruned", err)
-	if err := s.PutCheckpoint(t.Context(), "root", "session", "anchor", "2020-01-01T00:00:00Z", "{}", nil); err == nil {
+	if err := s.PutCheckpoint(t.Context(), "root", "", "session", "anchor", "2020-01-01T00:00:00Z", "{}", nil); err == nil {
 		t.Fatal("pruned checkpoint revived")
 	}
 }

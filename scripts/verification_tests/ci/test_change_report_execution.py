@@ -401,6 +401,20 @@ class ChangedCoverageTests(unittest.TestCase):
             # Each measurement removes its own directory, so a concurrent one cannot read it.
             self.assertEqual(list((root / "coverage").iterdir()), [])
 
+    def test_go_run_starts_packages_with_the_largest_tests_first(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name, size in (("a", 1), ("b", 3), ("c", 2), ("d", 2)):
+                (root / name).mkdir()
+                (root / name / "x_test.go").write_text("x" * size)
+                (root / name / "x.go").write_text("x" * (10 - size))
+            tested = {f"example.com/m/{name}" for name in "abcd"}
+            with patch.object(coverage_changes, "artifact_root", return_value=root), \
+                    patch.object(coverage_changes, "GO_DIR", root), \
+                    patch.object(coverage_changes.subprocess, "call", return_value=1) as call:
+                self.assertIsNone(coverage_changes.measure_go("probe", tested, tested, "example.com/m"))
+            self.assertEqual(call.call_args.args[0][-4:], [f"example.com/m/{name}" for name in "bcda"])
+
     def test_go_child_conversion_failure_remains_a_measurement_error(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
