@@ -7,6 +7,8 @@ import hashlib
 import pathlib
 from typing import Any, Mapping
 import uuid
+
+import record_rows
 from vocab_catalog import load_wire_enum_group, require_declared_members
 from harness_requests import tool_call
 from grounding.friction_probe import probe_store_db
@@ -16,6 +18,7 @@ from grounding.sidecar_driver import (
     extract_product_observations,
     run_scripted_session,
 )
+from grounding.sidecar_records import query_row_results
 from .execution_plan import (
     GB07RunUnit,
     WORDING_PREFIX,
@@ -27,10 +30,9 @@ from .sidecar_support import (
     _answer_tool,
     _apply_g01_mutation_after_verify,
     _init_plain_workspace,
-    _parse_workflow_advance_result,
+    _parse_phase_exit,
     _query_head_snapshot_state,
     _query_persisted_closeout_verification_summary,
-    _query_tool_results,
     _read_verification_summary_from_pending,
     _select_verification_attempt,
     _unwrap_closeout_grounding,
@@ -103,23 +105,16 @@ def _run_freshness_slot(
         pending_after_verify=req_gate_after_verify,
         prefix=prefix,
     )
-    if "workflow_advance" not in (req_gate_ready.get("tools") or []):
-        client.respond(
-            req_gate_ready["id"],
-            tool_calls=[tool_call(str(uuid.uuid4()), "request_tools", {"need": "workflow_advance"})],
-        )
-        req_gate_ready = client.wait_pending(sid_gate, timeout=120.0)
     advance_id = str(uuid.uuid4())
     client.respond(
         req_gate_ready["id"],
-        tool_calls=[tool_call(advance_id, "workflow_advance", {})],
+        tool_calls=[tool_call(advance_id, "command", record_rows.leave_phase())],
     )
     req_gate_close = client.wait_pending(sid_gate, timeout=120.0)
-    # `workflow_advance` has already executed and committed before the next pending LLM request.
-    # Read both the tool result and workflow run state now; an open required gate will keep
+    # The exit has been decided before the next pending LLM request.
+    # Read both the decision and workflow run state now; an open required gate will keep
     # nudging the coordinator if we wait for idle, so cancel/exit cleanly after recording.
-    adv_tool_results = _query_tool_results(sidecar.store_db_path, sid_gate, "workflow_advance", advance_id)
-    adv_res = _parse_workflow_advance_result(adv_tool_results, wf_run_id)
+    adv_res = _parse_phase_exit(query_row_results(sidecar.store_db_path, sid_gate, advance_id))
     run_after = client.request(f"/v1/workflow-runs/{wf_run_id}") if wf_run_id else {}
     if wf_run_id and str(run_after.get("status") or "") in load_wire_enum_group("WorkflowRunStatus", "active"):
         with contextlib.suppress(Exception):
@@ -310,21 +305,13 @@ def _run_freshness_slot(
         _answer_tool(client, sid_cg, "command", {"command": "echo VERIFY_OK gate.go | verify"})
         req_cg_after = client.wait_pending(sid_cg, timeout=120.0)
         (workspace / "unrelated.go").write_text("package gate\n\nfunc Helper() int { return 99 }\n", encoding="utf-8")
-        if "workflow_advance" not in (req_cg_after.get("tools") or []):
-            client.respond(
-                req_cg_after["id"],
-                tool_calls=[tool_call(str(uuid.uuid4()), "request_tools", {"need": "workflow_advance"})],
-            )
-            req_cg_after = client.wait_pending(sid_cg, timeout=120.0)
         cg_advance_id = str(uuid.uuid4())
         client.respond(
             req_cg_after["id"],
-            tool_calls=[tool_call(cg_advance_id, "workflow_advance", {})],
+            tool_calls=[tool_call(cg_advance_id, "command", record_rows.leave_phase())],
         )
         req_cg_close = client.wait_pending(sid_cg, timeout=120.0)
-        cg_adv_res = _parse_workflow_advance_result(
-            _query_tool_results(sidecar.store_db_path, sid_cg, "workflow_advance", cg_advance_id), cg_wf_id,
-        )
+        cg_adv_res = _parse_phase_exit(query_row_results(sidecar.store_db_path, sid_cg, cg_advance_id))
         cg_run_after = client.request(f"/v1/workflow-runs/{cg_wf_id}") if cg_wf_id else {}
         if cg_wf_id and str(cg_run_after.get("status") or "") in load_wire_enum_group("WorkflowRunStatus", "active"):
             with contextlib.suppress(Exception):

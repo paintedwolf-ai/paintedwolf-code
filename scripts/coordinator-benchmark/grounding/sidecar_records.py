@@ -8,6 +8,7 @@ import sqlite3
 from typing import Any, Mapping
 
 from harness_requests import TOOL_MESSAGE_COLUMNS, TOOL_RESULT_OUTCOMES
+from record_outcomes import refused_row, row_outcomes
 
 
 def query_stored_findings(db_path: pathlib.Path, session_id: str) -> list[dict[str, Any]]:
@@ -43,14 +44,10 @@ def _receipt(result: Mapping[str, Any], tool_name: str) -> dict[str, Any] | None
     codes = codes + [item.get("code") for item in feedback]
     if any(not isinstance(code, str) or not code or code != code.strip() for code in codes):
         return None
-    receipt = {
+    return {
         "tool_call_id": result["tool_call_id"], "tool_name": tool_name,
         "outcome": outcome, "codes": sorted(set(codes)),
     }
-    if tool_name == "workflow_advance":
-        receipt["completion"] = result.get("completion")
-        receipt["feedback"] = feedback
-    return receipt
 
 
 def query_tool_results(
@@ -105,3 +102,16 @@ def query_tool_results(
                 return []
             receipts[cid] = receipt
     return [receipts[cid] for cid in requested] if len(receipts) == len(requested) else []
+
+
+def query_row_results(
+    db_path: pathlib.Path, session_id: str, call_id: str, *additional_ids: str,
+) -> list[dict[str, Any]]:
+    """The results of commands that wrote rows: a command with a refused row counts as rejected, with the row's code."""
+    receipts = query_tool_results(db_path, session_id, "command", call_id, *additional_ids)
+    for receipt in receipts:
+        receipt["rows"] = row_outcomes(db_path, receipt["tool_call_id"])
+        refused = refused_row(receipt["rows"])
+        if refused:
+            receipt.update(outcome="rejected", codes=sorted({*receipt["codes"], refused["code"]}))
+    return receipts

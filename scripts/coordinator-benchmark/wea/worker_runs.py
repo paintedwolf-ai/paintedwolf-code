@@ -1,9 +1,10 @@
 """Worker rounds, commands and settlement as the product recorded them."""
 import contextlib
-import json
 import pathlib
 import sqlite3
 from typing import Any
+
+from record_outcomes import refused_row, row_outcomes
 
 
 def _rows(db_path: pathlib.Path, sql: str, params: tuple) -> list[tuple]:
@@ -13,11 +14,9 @@ def _rows(db_path: pathlib.Path, sql: str, params: tuple) -> list[tuple]:
 
 def row_refusal(db_path: pathlib.Path, call_id: str) -> str:
     """The code with which the product refused a row that this call wrote; '' when it refused none."""
-    for outcomes in _rows(db_path, "SELECT commit_outcome, end_outcome FROM record_commits WHERE tool_call_id=? ORDER BY position", (call_id,)):
-        for outcome in outcomes:
-            refused = json.loads(outcome).get("refused") if outcome else None
-            if refused:
-                return str(refused["code"])
+    refused = refused_row(row_outcomes(db_path, call_id))
+    if refused:
+        return str(refused["code"])
     settled = _rows(db_path, "SELECT code FROM result_decisions WHERE tool_call_id=? AND outcome IN ('conflicts', 'refused')", (call_id,))
     return str(settled[0][0]) if settled else ""
 

@@ -134,3 +134,18 @@ def writes(args, *relations):
         return False
     changed = re.findall(r'^(?:INSERT INTO|UPDATE|DELETE FROM) (\w+)', text, re.MULTILINE)
     return bool(changed) and set(changed) <= set(relations)
+
+
+def finding(summary, ref=''):
+    """A worker's finding for the workers beside it."""
+    return command(insert('shared_findings', {'summary': summary, 'ref': ref}))
+
+
+def recorded_lines(handle):
+    """Show again what an earlier observation recorded."""
+    return command(f'SELECT line_no, text FROM observation_lines WHERE handle_id = {literal(handle)} ORDER BY line_no')
+
+
+def search(query):
+    """Search what this chat and its workers observed."""
+    return command(f'SELECT handle_id, session_id, kind, snippet FROM search WHERE query = {literal(query)}')

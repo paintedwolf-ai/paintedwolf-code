@@ -12,9 +12,8 @@ import time
 from typing import Any, Mapping, Sequence
 import uuid
 
-import plan_rows
-from harness_requests import tool_call, worker_task
-from vocab_catalog import load_wire_enum_group
+from harness_requests import tool_call
+from record_outcomes import refused_row
 from grounding.sidecar_runtime import commit_workspace
 from grounding.sidecar_records import (
     query_stored_findings as _query_stored_findings,
@@ -22,7 +21,6 @@ from grounding.sidecar_records import (
 )
 
 
-_REPORTED_DECISIONS = load_wire_enum_group("ToolResultOutcome", "reported_decision")
 _VERIFY_GATE_WORKFLOW_ID: str = "gb07-verify-gate"
 
 
@@ -130,30 +128,21 @@ def _query_persisted_closeout_verification_summary(
         return dict(summary) if isinstance(summary, Mapping) else None
 
 
-def _parse_workflow_advance_result(
-    tool_results: Sequence[Mapping[str, Any]], run_id: str,
-) -> dict[str, Any]:
-    if len(tool_results) != 1 or not run_id:
+def _parse_phase_exit(receipts: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """Whether one write to phase_exits left the check phase, or which gates it lacked."""
+    if len(receipts) != 1:
         return {}
-    row = tool_results[0]
-    completion = row.get("completion")
-    if not isinstance(completion, Mapping) or completion.get("operation") != "workflow_advance":
+    receipt, = receipts
+    refused = refused_row(receipt["rows"])
+    if refused is None:
+        left = any(row.get("outcome") == "left" and row.get("other") == "done"
+                   for outcome in receipt["rows"] for row in outcome.get("rows") or ())
+        return {"advanced": True} if left and receipt["outcome"] == "completed" else {}
+    data = refused.get("data") or {}
+    leaves = data.get("failed_leaves")
+    if refused["code"] != "WORKFLOW_TRANSITION_NOT_ARMED" or data.get("phase") != "check" or not leaves:
         return {}
-    blocked = [item for item in row["feedback"] if item["code"] == "WORKFLOW_GATE_BLOCKED"]
-    if completion.get("state") == "advanced":
-        if (row["outcome"] == "completed" and "WORKFLOW_GATE_BLOCKED" not in row["codes"]
-                and completion.get("resource_kind") == "workflow_run" and completion.get("resource_id") == run_id):
-            return {"advanced": True}
-        return {}
-    if completion.get("state") != "blocked" or len(blocked) != 1 or row["outcome"] not in _REPORTED_DECISIONS:
-        return {}
-    details = blocked[0].get("details")
-    if not isinstance(details, Mapping) or details.get("phase") != "check":
-        return {}
-    leaves = details.get("failed_leaves")
-    if not isinstance(leaves, list) or not all(isinstance(leaf, str) and leaf for leaf in leaves):
-        return {}
-    return {"error": "phase_gate_unmet", "failed_leaves": leaves}
+    return {"error": "phase_gate_unmet", "failed_leaves": list(leaves)}
 
 
 def _init_plain_workspace(workspace: pathlib.Path) -> None:
@@ -238,79 +227,6 @@ def _answer_tool(
         tool_calls=[tool_call(call_id or str(uuid.uuid4()), tool_name, tool_args)],
     )
     return req
-
-
-def _wait_for_session_pending(
-    client: Any,
-    target_sid: str,
-    root_sid: str,
-    *,
-    timeout: float = 120.0,
-) -> dict[str, Any]:
-    """Wait for `target_sid` to become pending while keeping `root_sid` parked on `wait`."""
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        pend = client.request("/harness/llm/pending")
-        if isinstance(pend, dict) and pend.get("pending"):
-            psid = str(pend.get("session_id") or "")
-            if psid == target_sid:
-                return pend
-            if psid == root_sid:
-                client.respond(
-                    pend["id"],
-                    tool_calls=[
-                        tool_call(
-                            str(uuid.uuid4()), "wait", {"timeout_ms": 15000, "conditions": [{"kind": "next_worker_done"}]},
-                        )
-                    ],
-                )
-        time.sleep(0.15)
-    raise TimeoutError(f"Timed out waiting for pending LLM request for {target_sid}")
-
-
-def _dispatch_worker_and_get_child(
-    client: Any,
-    *,
-    root_sid: str,
-    agent_type: str,
-    scope_mode: str,
-    scope_paths: tuple[str, ...],
-    goal: str,
-    ignore_sessions: set[str],
-    timeout: float = 180.0,
-) -> tuple[str, dict[str, Any]]:
-    client.send_prompt(root_sid, f"Dispatch {agent_type} to {goal}.")
-    _answer_tool(client, root_sid, "command", plan_rows.add(goal), timeout=timeout)
-    _answer_tool(
-        client,
-        root_sid,
-        "task",
-        worker_task(
-            agent_type, goal=goal,
-            done_when="The declared scope is delivered.", mode=scope_mode, paths=scope_paths,
-        ),
-        timeout=timeout,
-    )
-
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        pend = client.request("/harness/llm/pending")
-        if isinstance(pend, dict) and pend.get("pending"):
-            psid = str(pend.get("session_id") or "")
-            if psid == root_sid:
-                client.respond(
-                    pend["id"],
-                    tool_calls=[
-                        tool_call(
-                            str(uuid.uuid4()), "wait", {"timeout_ms": 15000, "conditions": [{"kind": "next_worker_done"}]},
-                        )
-                    ],
-                )
-            elif psid and psid not in ignore_sessions:
-                ignore_sessions.add(psid)
-                return psid, pend
-        time.sleep(0.15)
-    raise TimeoutError(f"Worker child session for {agent_type} never became pending")
 
 
 def _apply_g01_03_non_content_churn(workspace: pathlib.Path) -> dict[str, Any]:
@@ -556,7 +472,7 @@ def _apply_g01_mutation_after_verify(
     """Apply the G01 slot's file mutation strictly AFTER the initial verify command has settled.
 
     Returns `(next_pending_request, close_text)` where `next_pending_request` is ready to be
-    answered by the caller (e.g. with `workflow_advance` or `close_text`).
+    answered by the caller (e.g. with a phase exit or `close_text`).
     """
     gate_path = workspace / "gate.go"
     original_bytes = gate_path.read_bytes()

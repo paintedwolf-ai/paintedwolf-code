@@ -45,6 +45,9 @@ import re
 import sqlite3
 from typing import Any, Iterable, Mapping
 
+import record_rows
+from record_outcomes import refused_row, row_outcomes
+
 from .checker import VALID_MID_TURN_NOTE_CODES
 from .delivery_log import FrictionCounters
 
@@ -262,15 +265,22 @@ class WorkerReportRefusalSummary:
         }
 
 
+def _call_args(call: Mapping[str, Any]) -> Mapping[str, Any]:
+    args = call.get("args") or call.get("arguments")
+    if isinstance(args, str):
+        try:
+            args = json.loads(args)
+        except ValueError:
+            return {}
+    return args if isinstance(args, Mapping) else {}
+
+
 def probe_worker_report_refusals(
     db_path: str | pathlib.Path,
     session_id: str,
-    *,
-    include_legacy_text: bool = True,
 ) -> WorkerReportRefusalSummary:
-    """Count `complete_leg` report submissions refused with a typed grounding code in `store.db`.
+    """Count a worker's results that were refused with a typed grounding code in `store.db`.
 
-    Counts persisted typed rejection data. Older receipts may opt into their framed code recovery.
     Separate from `friction_units`, which stays 0 for worker
     children on D1 per Decision 040.
     """
@@ -278,7 +288,7 @@ def probe_worker_report_refusals(
     if not db_file.is_file():
         return WorkerReportRefusalSummary(session_id, 0, (), False, 0)
 
-    complete_leg_call_ids: set[str] = set()
+    delivery_call_ids: set[str] = set()
     refusal_codes: list[str] = []
     total_submissions = 0
     finally_accepted = False
@@ -303,10 +313,10 @@ def probe_worker_report_refusals(
                     tcs = []
                 if isinstance(tcs, list):
                     for tc in tcs:
-                        if isinstance(tc, Mapping) and str(tc.get("name") or "") == "complete_leg":
+                        if isinstance(tc, Mapping) and record_rows.writes(_call_args(tc), "deliveries"):
                             cid = str(tc.get("id") or "")
                             if cid:
-                                complete_leg_call_ids.add(cid)
+                                delivery_call_ids.add(cid)
 
         for row in rows:
             tr_raw = row["tool_result_json"]
@@ -319,18 +329,20 @@ def probe_worker_report_refusals(
             if not isinstance(tr, Mapping):
                 continue
             call_id = str(tr.get("tool_call_id") or "")
-            tool_name = str(tr.get("tool_name") or "")
-            if tool_name != "complete_leg" and call_id not in complete_leg_call_ids:
+            if call_id not in delivery_call_ids:
                 continue
 
             total_submissions += 1
             outcome = str(tr.get("outcome") or "").lower()
-            if outcome == "completed":
+            refused = refused_row(row_outcomes(db_file, call_id))
+            if outcome == "completed" and not refused:
                 finally_accepted = True
                 continue
 
             # Extract typed rejection Code from structured fields only (never prose)
             codes = {code for code in (tr.get("codes") or ()) if isinstance(code, str)}
+            if refused:
+                codes.add(refused["code"])
             codes |= _extract_codes_from_json(tr_raw)
             codes |= _extract_codes_from_json(row["workflow_feedback_json"])
             codes |= _extract_codes_from_json(row["grounding_json"])

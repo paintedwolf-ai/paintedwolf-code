@@ -175,9 +175,7 @@ def _typed_session_receipts(sidecar: ExplorationSidecar, execution: dict, sessio
             ).to_dict(),
         }
         if member != session:
-            receipts[member]["worker_report"] = probe_worker_report_refusals(
-                sidecar.store_db_path, member, include_legacy_text=False,
-            ).to_dict()
+            receipts[member]["worker_report"] = probe_worker_report_refusals(sidecar.store_db_path, member).to_dict()
     return receipts
 
 
