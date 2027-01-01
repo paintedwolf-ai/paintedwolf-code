@@ -2825,7 +2825,7 @@
       ],
       "expected": {
         "stdout": "",
-        "stderr": "touch: WRITE_SCOPE_DENIED [WRITE_SCOPE_DENIED]\n",
+        "stderr": "touch: WRITE_SCOPE_DENIED [WRITE_SCOPE_DENIED]\ntouch: denied.txt: The path must match at least one allowed write glob for this profile [WRITE_SCOPE_DENIED]\n",
         "status": 2,
         "host_stop": "rejected",
         "complete": false,

@@ -44,7 +44,7 @@ def query_db_audit(db_path, session_id, prelude_call_ids=()):
         outputs = _rows(db, f'SELECT id,program_id,execution_id,stream,reference,complete,redacted,preview,preview_truncated,line_count,inline_digest,blob_id,{blob_json_expr} FROM invocation_program_outputs WHERE program_id IN ({p_ph}) ORDER BY rowid', p_ids) if p_ids else []
         publications = _rows(db, f'SELECT * FROM invocation_program_publications WHERE program_id IN ({p_ph})', p_ids) if p_ids else []
         plan_commits = [
-            {'id': f"{r['operation_id']}:{r['position']}", 'tool_call_id': r['tool_call_id'], 'outcome': r['outcome']}
+            {'id': f"{r['operation_id']}:{r['position']}", 'execution_id': r['operation_id'], 'tool_call_id': r['tool_call_id'], 'outcome': r['outcome']}
             for r in _rows(db, PLAN_COMMITS, (session_id,)) if r['tool_call_id'] not in prelude_set
         ] if _table_exists(db, 'record_commits') else []
         program_sources = _rows(db, f'SELECT program_id,source_unit_id,source_id,revision,sha256 FROM invocation_program_sources WHERE program_id IN ({p_ph})', p_ids) if p_ids and _table_exists(db, 'invocation_program_sources') else []

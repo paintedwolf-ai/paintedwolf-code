@@ -113,21 +113,24 @@ def has_structured_span(details):
     return isinstance(details.get('source_start_byte'), int) and isinstance(details.get('source_end_byte'), int)
 
 
-def _scope_denial_without_effects(payload, details, children):
-    """Verify a reached write denial against its settled owner executions."""
+def _scope_denial_without_effects(payload, details, audit):
+    """Verify that a reached write denial left nothing but the plan changes committed before it."""
+    children = audit['invocation_program_executions']
+    planned = {c['execution_id'] for c in audit.get('plan_commits') or () if c['outcome'] == 'applied'}
+    others = [row for row in children if row.get('id') not in planned]
     program = payload.get('program_id')
     execution = details.get('execution_id')
     if (not program or details.get('program_id') != program or not execution
             or details.get('command_execution') != 'observed'
             or payload.get('executed_children') != len(children)
-            or payload.get('completed_effects') != 0 or payload.get('uncertain_effects') != 0):
+            or payload.get('completed_effects') != len(children) - len(others) or payload.get('uncertain_effects') != 0):
         return False
     allowed_states = require_declared_members('InvocationExecutionState', ('completed', 'refused'))
     if not all(row.get('program_id') == program and row.get('settled_at')
                and row.get('effect_certainty') == 'none'
-               and row.get('state') in allowed_states for row in children):
+               and row.get('state') in allowed_states for row in others):
         return False
-    stopped = [row for row in children if row.get('id') == execution]
+    stopped = [row for row in others if row.get('id') == execution]
     return (len(stopped) == 1 and stopped[0].get('state') == 'refused'
             and stopped[0].get('stop_code') == 'WRITE_SCOPE_DENIED'
             and stopped[0].get('owner_invoked') == 1)
@@ -154,7 +157,7 @@ def extract_recovery(case_id, payload, raw_result, audit, unexpected_cmd):
         and details.get('command_execution') in {None, 'not_started'}
     )
     zero_effects = pre_execution or (code == 'WRITE_SCOPE_DENIED' and _scope_denial_without_effects(
-        payload, details, audit['invocation_program_executions']))
+        payload, details, audit))
     inv_failure = (raw_result.get('invocation') or {}).get('failure') or {}
     replay_fact = details.get('program_replay_available')
     retry_fact = details.get('retryable') if isinstance(details.get('retryable'), bool) else inv_failure.get('retryable')

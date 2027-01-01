@@ -29,7 +29,8 @@ def parse_tool_result(message_row):
             text = text.split('\n', 1)[1].strip()
         if text.startswith('{'):
             try:
-                return raw, json.loads(text)
+                # What a program's row changes came to follows its result as text.
+                return raw, json.JSONDecoder().raw_decode(text)[0]
             except json.JSONDecodeError:
                 return raw, {}
         return raw, {}
