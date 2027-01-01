@@ -1,6 +1,8 @@
 package invariants_test
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -18,7 +20,6 @@ func TestRecordWriteServiceEffectClassConfinement(t *testing.T) {
 		body   string
 		effect recordrelations.EffectClass
 		want   invariantstest.Outcome
-		routes int // ways to reach the fault, when more than one
 	}{
 		"host_state_clean": {
 			body:   "package fx\n\nfunc Apply() error { return nil }\n",
@@ -114,7 +115,11 @@ func TestRecordWriteServiceEffectClassConfinement(t *testing.T) {
 			body:   "package fx\n\nimport \"os\"\n\nfunc walk(depth int, visit func() error) error { if depth == 0 { return visit() }; return walk(depth-1, func() error { return visit() }) }\nfunc clean() error { return nil }\nfunc writer() error { return os.WriteFile(\"x\", nil, 0o600) }\nfunc Apply() error { if err := walk(3, clean); err != nil { return err }; return walk(3, writer) }\n",
 			effect: recordrelations.EffectHostState,
 			want:   invariantstest.Violates,
-			routes: 2,
+		},
+		"host_state_reaches_workspace_behind_callbacks_wrapped_in_every_combination": {
+			body:   wrappedInEveryCombination(40),
+			effect: recordrelations.EffectHostState,
+			want:   invariantstest.Violates,
 		},
 		"host_state_follows_a_copied_function_field": {
 			body:   "package fx\n\ntype svc struct { now func() int }\nfunc open() svc { now := func() int { return 1 }; return svc{now: now} }\nfunc (s svc) bound() svc { return svc{now: s.now} }\nfunc Apply() error { _ = open().bound().now(); return nil }\n",
@@ -135,7 +140,6 @@ func TestRecordWriteServiceEffectClassConfinement(t *testing.T) {
 			body:   "package fx\n\nimport \"os\"\n\ntype hooks struct { insert func() error }\nfunc open(write bool) hooks { record := func() error { return nil }; if write { record = func() error { return os.WriteFile(\"x\", nil, 0o600) } }; return hooks{insert: func() error { return record() }} }\nfunc Apply() error { return open(true).insert() }\n",
 			effect: recordrelations.EffectHostState,
 			want:   invariantstest.Violates,
-			routes: 3,
 		},
 		"host_state_rejects_a_parameter_captured_by_a_field_literal": {
 			body:   "package fx\n\ntype hooks struct { insert func() error }\nfunc open(record func() error) hooks { if record == nil { record = func() error { return nil } }; return hooks{insert: func() error { return record() }} }\nfunc Apply() error { return open(nil).insert() }\n",
@@ -180,11 +184,23 @@ func TestRecordWriteServiceEffectClassConfinement(t *testing.T) {
 			}
 			wantCount := 0
 			if tc.want == invariantstest.Violates {
-				wantCount = max(1, tc.routes)
+				wantCount = 1
 			}
 			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), tc.want, wantCount)
 		})
 	}
+}
+
+// wrappedInEveryCombination passes two callbacks down through functions that each
+// wrap one or the other, so the pairs that arrive double with every level.
+func wrappedInEveryCombination(levels int) string {
+	var body strings.Builder
+	body.WriteString("package fx\n\nimport \"os\"\n\nfunc clean() error { return nil }\nfunc writer() error { return os.WriteFile(\"x\", nil, 0o600) }\nfunc Apply() error { return level0(clean, writer) }\n")
+	for i := range levels {
+		fmt.Fprintf(&body, "func level%d(a, b func() error) error { if a == nil { return level%d(func() error { return a() }, b) }; return level%d(a, func() error { return b() }) }\n", i, i+1, i+1)
+	}
+	fmt.Fprintf(&body, "func level%d(a, b func() error) error { if err := a(); err != nil { return err }; return b() }\n", levels)
+	return body.String()
 }
 
 // An implementation counts for a service unless only tests can link it.
