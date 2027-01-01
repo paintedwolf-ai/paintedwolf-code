@@ -314,7 +314,7 @@ func (p *ProgramPaths) bind(ctx context.Context, operand string, write bool, obs
 	}
 	if err != nil {
 		if inCommand {
-			err = markCommandAddressReject(err)
+			err = p.commandAddressReject(err, operand, write)
 		}
 		return BoundPath{}, err
 	}
@@ -359,7 +359,7 @@ func (p *ProgramPaths) bindAuthority(ctx context.Context, bound BoundPath, write
 	canonicalRoot := fspath.CanonicalPath(resolved.Root.Path)
 	bound.protectLink = storageProtection(ctx, p.context, p.boundary, resolved)
 	bound.attached = func() error {
-		return markCommandAddressReject(currentRootReject(p.context, resolved.Root, resolved.Abs))
+		return p.commandAddressReject(currentRootReject(p.context, resolved.Root, resolved.Abs), resolved.Abs, write)
 	}
 	bound.admitRead = func(actual string) error {
 		if err := ctx.Err(); err != nil {

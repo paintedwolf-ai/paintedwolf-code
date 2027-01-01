@@ -205,7 +205,7 @@ func (e *Capabilities) preflightSocketCapability(
 		if !capabilitygrants.GrantAuthorized(grant, authorized) {
 			return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, &toolrejection.ToolReject{
 				Code: policycode.SandboxSocketPathChanged,
-				Data: map[string]any{"reason": "approval did not install current-call socket authority"},
+				Data: map[string]any{"path": grant.ApprovedPath, "reason": "approval did not install current-call socket authority"},
 			})
 		}
 	}
