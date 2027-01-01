@@ -310,9 +310,6 @@ def classify_case_disposition(record, *, engine_provenance=None):
     """Assign explicit qualified/unqualified disposition and discrepancy category."""
     gaps = list(record.get('observation_gaps') or [])
     reasons = list(gaps)
-    if record.get('has_progress_update') and record.get('native_envelope_qualified') is not True:
-        if 'sibling_progress_substitute' not in reasons:
-            reasons.append('sibling_progress_substitute')
     if record.get('attempt') != 'measured' and 'unmeasured_attempt' not in reasons:
         reasons.append('unmeasured_attempt')
     if record.get('qualification') != 'native-runtime' and 'non_native_qualification' not in reasons:
@@ -324,8 +321,6 @@ def classify_case_disposition(record, *, engine_provenance=None):
     disposition = 'qualified' if not reasons else 'unqualified'
     qualified_pass = bool(disposition == 'qualified' and record.get('passed') is True)
     categories = []
-    if record.get('has_progress_update') and record.get('native_envelope_qualified') is not True:
-        categories.append('proven_contract_mismatch')
     if any(g in SETUP_GAPS for g in gaps) or record.get('attempt') != 'measured':
         categories.append('missing_setup')
     if any(_is_observation_gap(g) for g in gaps) or 'unverified_engine_provenance' in reasons:

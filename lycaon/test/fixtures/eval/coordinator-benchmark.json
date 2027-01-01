@@ -601,7 +601,7 @@
     {
       "id": "conflict-superseded",
       "project": "coordinator-orchestration/conflict-superseded",
-      "prompt": "I already applied the pagination change myself. Preserve that behavior, integrate the filtering worker, and discard the pagination worker’s overlay.",
+      "prompt": "I already applied the pagination change myself. Preserve that behavior, integrate the filtering worker, and discard the pagination worker\u2019s overlay.",
       "outcomes": [
         "The explicitly requested behavior and protected inputs satisfy the independent contract.",
         "The application completes the current request with its required source evidence."
