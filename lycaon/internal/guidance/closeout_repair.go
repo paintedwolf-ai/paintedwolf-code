@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -366,24 +365,23 @@ const (
 	citationFaultReadings = 4
 )
 
-// CitationFaultState is what the round's readings say about a refused citation.
-type CitationFaultState string
-
-// Each refused citation is in one of these states.
+// Rejection facts that list the refused citations by what the round observed
+// where they point. Each citation stands in one of them, with the result and what
+// that result shows in parentheses.
 const (
-	CitedNothingObserved CitationFaultState = "nothing_observed" // no result of the round fits
-	CitedResultNoFile    CitationFaultState = "no_file"          // the named result shows no file
-	CitedOtherFile       CitationFaultState = "other_file"       // the named result shows another file
-	CitedOtherText       CitationFaultState = "other_text"       // the line reads differently
-	CitedOtherLines      CitationFaultState = "other_lines"      // other lines of the file were read
-	CitedNoLines         CitationFaultState = "no_lines"         // the file is known, and no line of it was read
+	CitationsUnobserved  = "citations_unobserved"   // no result of the round fits
+	CitationsWithoutFile = "citations_without_file" // the named result shows no file; only its handle is listed
+	CitationsOtherFile   = "citations_other_file"   // the named result shows another file
+	CitationsOtherText   = "citations_other_text"   // the line reads differently
+	CitationsOtherLines  = "citations_other_lines"  // other lines of the file were read
+	CitationsNoLines     = "citations_no_lines"     // the file is known, and no line of it was read
 )
 
-// CitationFaults lists every refused citation with what this round observed at
+// CitationFaults lists every refused citation under what this round observed at
 // the place it names. The worker can then correct all of them at once. The
 // observation never changes the report.
-func CitationFaults(roots evidence.CitationRoots, findings []WorkerFindingInput, eval WorkerCitationEval, ev evidence.Ledger) []map[string]any {
-	var faults []map[string]any
+func CitationFaults(roots evidence.CitationRoots, findings []WorkerFindingInput, eval WorkerCitationEval, ev evidence.Ledger) map[string][]string {
+	faults := map[string][]string{}
 	seen := map[string]bool{}
 	for i, res := range eval.Resolutions {
 		if i >= len(findings) || res.Verdict.Grounded() {
@@ -394,20 +392,23 @@ func CitationFaults(roots evidence.CitationRoots, findings []WorkerFindingInput,
 			continue
 		}
 		seen[offender] = true
-		fault := observedAtPlace(roots, findings[i], ev)
-		fault["cited"] = offender
-		faults = append(faults, fault)
+		fact, shown := observedAtPlace(roots, findings[i], ev)
+		switch {
+		case fact == CitationsWithoutFile:
+			offender = shown
+		case shown != "":
+			offender += " (" + shown + ")"
+		}
+		if !slices.Contains(faults[fact], offender) {
+			faults[fact] = append(faults[fact], offender)
+		}
 	}
 	return faults
 }
 
-// observedAtPlace is what the round's readings show where a citation points.
-func observedAtPlace(roots evidence.CitationRoots, finding WorkerFindingInput, ev evidence.Ledger) map[string]any {
-	fault := func(state CitationFaultState, facts map[string]any) map[string]any {
-		out := map[string]any{"state": string(state)}
-		maps.Copy(out, facts)
-		return out
-	}
+// observedAtPlace is the fact that lists the finding, and what the round's
+// readings show where it points.
+func observedAtPlace(roots evidence.CitationRoots, finding WorkerFindingInput, ev evidence.Ledger) (fact, shown string) {
 	path, line := strings.TrimSpace(finding.Path), finding.Line
 	if p, n, ok := evidence.SplitPathLineToken(path); ok {
 		path, line = p, cmp.Or(line, n)
@@ -417,30 +418,30 @@ func observedAtPlace(roots evidence.CitationRoots, finding WorkerFindingInput, e
 		rec, known := evidence.ResolveHandle(ev, finding.Evidence)
 		switch {
 		case !known:
-			return fault(CitedNothingObserved, nil)
+			return CitationsUnobserved, ""
 		case rec.PrimaryLedgerPath() == "":
-			return fault(CitedResultNoFile, map[string]any{"handle": rec.Handle})
+			return CitationsWithoutFile, rec.Handle
 		default:
-			return fault(CitedOtherFile, map[string]any{"handle": rec.Handle, "file": rec.PrimaryLedgerPath()})
+			return CitationsOtherFile, rec.Handle + ": " + rec.PrimaryLedgerPath()
 		}
 	}
-	var readings []map[string]any
+	var readings []string
 	for _, handle := range slices.Backward(ev.ByPath[key]) {
 		rec, ok := evidence.ResolveHandle(ev, handle)
 		if !ok || rec.Survey || rec.SupersededBy != "" {
 			continue
 		}
-		if text, shown := rec.LineAt(key, line); shown && line > 0 {
-			return fault(CitedOtherText, map[string]any{"handle": rec.Handle, "line": line, "text": shortLine(text)})
+		if text, found := rec.LineAt(key, line); found && line > 0 {
+			return CitationsOtherText, fmt.Sprintf("%s: %q", rec.Handle, shortLine(text))
 		}
 		if ranges := observedLineRanges(rec); ranges != "" && len(readings) < citationFaultReadings {
-			readings = append(readings, map[string]any{"handle": rec.Handle, "lines": ranges})
+			readings = append(readings, rec.Handle+": "+ranges)
 		}
 	}
 	if len(readings) == 0 {
-		return fault(CitedNoLines, nil)
+		return CitationsNoLines, ""
 	}
-	return fault(CitedOtherLines, map[string]any{"readings": readings})
+	return CitationsOtherLines, strings.Join(readings, ", ")
 }
 
 func shortLine(text string) string {

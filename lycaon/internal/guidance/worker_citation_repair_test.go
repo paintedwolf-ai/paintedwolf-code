@@ -2,7 +2,8 @@ package guidance
 
 import (
 	"fmt"
-	"reflect"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/evidence"
@@ -71,18 +72,23 @@ func TestEveryRefusedCitationIsNamedWithWhatWasObserved(t *testing.T) {
 	}
 	eval := EvaluateWorkerCitations(evidence.CitationRoots{}, findings, nil, WorkerNarrativeInput{}, ev)
 	faults := CitationFaults(evidence.CitationRoots{}, findings, eval, ev)
-	if len(faults) != len(findings)-1 {
-		t.Fatalf("%d of %d refused citations named: %v", len(faults), len(findings)-1, faults)
+	named := 0
+	for _, citations := range faults {
+		named += len(citations)
 	}
-	for i, want := range []map[string]any{
-		{"state": string(CitedOtherText), "handle": "read#1", "line": 7, "text": "return err"},
-		{"state": string(CitedOtherLines), "readings": []map[string]any{{"handle": "read#2", "lines": "1-1"}}},
-		{"state": string(CitedResultNoFile), "handle": "scan#3"},
-		{"state": string(CitedOtherFile), "handle": "read#1", "file": "a.go"},
+	if named != len(findings)-1 {
+		t.Fatalf("%d of %d refused citations named: %v", named, len(findings)-1, faults)
+	}
+	for fact, want := range map[string][]string{
+		CitationsOtherText:   {`a.go:7 ("return nil, nil") (read#1: "return err")`},
+		CitationsOtherLines:  {`b.go:40 ("func Missing() error") (read#2: 1-1)`},
+		CitationsWithoutFile: {"scan#3"},
 	} {
-		delete(faults[i], "cited")
-		if !reflect.DeepEqual(faults[i], want) {
-			t.Errorf("fault %d is %v, want %v", i, faults[i], want)
+		if !slices.Equal(faults[fact], want) {
+			t.Errorf("%s is %v, want %v", fact, faults[fact], want)
 		}
+	}
+	if got := faults[CitationsOtherFile]; len(got) != 20 || !strings.HasSuffix(got[0], "(read#1: a.go)") {
+		t.Errorf("%s is %v", CitationsOtherFile, got)
 	}
 }
