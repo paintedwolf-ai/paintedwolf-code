@@ -183,7 +183,7 @@ type switchingModel struct{ modelcall.LLMClient }
 // A run on a sealed definition reads instructions that name removed tools. Each
 // such call is refused with the statement that does its work, and the run goes
 // on with that statement as it is offered.
-func TestARunOnASealedDefinitionGoesOnWithTheOfferedStatements(t *testing.T) {
+func TestWorkflowRunOnASealedDefinitionGoesOnWithTheOfferedStatements(t *testing.T) {
 	model := &switchingModel{}
 	p := newProgramHost(t)
 	s := p.withClient(t, model, wire.CreateSessionRequest{Posture: wire.SessionPostureOrchestrate}, "")
