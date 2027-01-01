@@ -14,7 +14,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 | OAR standard profile facts | 18 |
 | OAR host facts | 1079 |
 | OAR observation functions | 7 |
-| Reader scalar facts | 89 |
+| Reader scalar facts | 90 |
 | Reader fact families | 7 |
 | Reader family domains | 6 |
 
@@ -1218,6 +1218,7 @@ Each Reader family key domain is listed once below and referenced by the familie
 | `can_spawn_workers` | `bool` | At least one worker agent is spawnable in the active roster. | `internal/prompts.buildReaderFacts` (`lycaon/internal/prompts/reader_facts.go`, `pure_derivation`) | all roles | `request_snapshot` · `zero_default` · `derived` | `shared/units/investigate-delegation` |
 | `caps.vision` | `bool` | The active model accepts image inputs. | `internal/prompts.publishReaderVision` (`lycaon/internal/prompts/reader_fact_publish.go`, `session_observation`) | all roles | `request_snapshot` · `zero_default` · `session` | `shared/units/claim-evidence` |
 | `card_may_dispatch` | `bool` | The surface card can dispatch worker tasks. | `internal/prompts.publishCoordinatorReaderFacts` (`lycaon/internal/prompts/reader_facts.go`, `surface_definition`); `internal/prompts.publishWorkerReaderFacts` (`lycaon/internal/prompts/reader_facts.go`, `pure_derivation`) | `coordinator`; `worker` | `request_snapshot` · `zero_default` · `derived`; `request_snapshot` · `zero_default` · `derived` | `shared/partials/coordinator-surface-card` |
+| `closed_personal_places` | `[]string` | The person's own folders on this computer that sandboxed programs of the session cannot read, apart from attached folders inside them and what the person approved. | `internal/session/readerfacts.Derive` (`lycaon/internal/session/readerfacts/resolver.go`, `session_observation`) | all roles | `request_snapshot` · `zero_default` · `session` | `shared/partials/command-surface` |
 | `command_external_hidden` | `bool` | The explicit external selector on command is hidden for this session. | `internal/session/readerfacts.Derive` (`lycaon/internal/session/readerfacts/resolver.go`, `session_observation`) | all roles | `request_snapshot` · `zero_default` · `session` | `shared/partials/command-surface` |
 | `command_external_shown` | `bool` | The explicit external selector on command is visible for this session. | `internal/prompts.buildReaderFacts` (`lycaon/internal/prompts/reader_facts.go`, `pure_derivation`) | all roles | `request_snapshot` · `zero_default` · `derived` | `guidance/coordinator-posture-changed` |
 | `command_on_floor` | `bool` | Command is immediately offered on the floor without request_tools. | `internal/prompts.buildReaderFacts` (`lycaon/internal/prompts/reader_facts.go`, `pure_derivation`) | all roles | `request_snapshot` · `zero_default` · `derived` | `shared/partials/coordinator-text-and-citations` |
