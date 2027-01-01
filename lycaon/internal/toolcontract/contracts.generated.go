@@ -72,7 +72,6 @@ var compiledContracts = map[string]Contract{
 	"secret_revoke":                  {Owner: "secrets", Reversibility: ReversibilityIrreversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: 0},
 	"shelve_overlay":                 {Owner: "worker_merge", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: 0},
 	"skills_read":                    {Owner: "skills", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, AskAllowed: true},
-	"source_history":                 {Owner: "source_ledger", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, AskAllowed: true},
 	"stat":                           {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true},
 	"state_start":                    {Owner: "workflow_state", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: 0},
 	"submit_verdict":                 {Owner: "workflow_verdicts", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: 0},
@@ -172,7 +171,6 @@ const (
 	ToolSecretRevoke                = "secret_revoke"
 	ToolShelveOverlay               = "shelve_overlay"
 	ToolSkillsRead                  = "skills_read"
-	ToolSourceHistory               = "source_history"
 	ToolStat                        = "stat"
 	ToolStateStart                  = "state_start"
 	ToolSubmitVerdict               = "submit_verdict"
@@ -218,7 +216,6 @@ const (
 	OwnerSecrets          = "secrets"
 	OwnerSessions         = "sessions"
 	OwnerSkills           = "skills"
-	OwnerSourceLedger     = "source_ledger"
 	OwnerTerminals        = "terminals"
 	OwnerToolSurface      = "tool_surface"
 	OwnerVisual           = "visual"
@@ -258,7 +255,6 @@ const (
 	ClassPythonExecution
 	ClassResumesWorker
 	ClassScanDrilldown
-	ClassSourceExcerptProjection
 	ClassStartsWorkerRound
 	ClassStaticPageTarget
 	ClassTaskDispatch
@@ -282,7 +278,6 @@ var compiledClasses = map[string]Class{
 	"process_list":        ClassProcessControl,
 	"promote_overlay":     ClassOverlayPromote | ClassWorkerLifecycle,
 	"python":              ClassPythonExecution,
-	"recall":              ClassSourceExcerptProjection,
 	"reject_overlay":      ClassOverlayPromote | ClassWorkerLifecycle,
 	"render_view":         ClassProducesVisual,
 	"request_decision":    ClassEndsWorkerCycle,
@@ -290,7 +285,6 @@ var compiledClasses = map[string]Class{
 	"scan_query":          ClassScanDrilldown,
 	"scan_summary":        ClassScanDrilldown,
 	"shelve_overlay":      ClassWorkerLifecycle,
-	"source_history":      ClassSourceExcerptProjection,
 	"submit_verdict":      ClassDefersPhaseExit,
 	"task":                ClassStartsWorkerRound | ClassTaskDispatch,
 	"terminal_open":       ClassCommandSurface | ClassExecutionReceipt | ClassHeldTerminalView | ClassProducesVisual | ClassTerminalProgram,
@@ -310,30 +304,29 @@ var compiledClasses = map[string]Class{
 }
 
 var compiledClassMembers = map[Class][]string{
-	ClassAskReadOnlySurface:      {"command"},
-	ClassCommandSurface:          {"command", "terminal_open"},
-	ClassDefersPhaseExit:         {"ask_user", "workflow_advance", "workflow_transition", "submit_verdict"},
-	ClassDelegation:              {"plan_from_blueprint", "instruct_worker"},
-	ClassEndsWorkerCycle:         {"complete_leg", "request_decision"},
-	ClassExecutionReceipt:        {"command", "terminal_open", "command_output", "terminal_read"},
-	ClassHeldTerminalView:        {"terminal_open", "terminal_snapshot"},
-	ClassInlineSurvey:            {"command", "pack_board"},
-	ClassOverlayPromote:          {"preview_overlay", "promote_overlay", "reject_overlay"},
-	ClassPageView:                {"capture_page", "page_open"},
-	ClassPartialFileChange:       {},
-	ClassPollsWork:               {"command_output", "terminal_read", "terminal_snapshot", "wait"},
-	ClassProcessControl:          {"process_list"},
-	ClassProducesVisual:          {"render_view", "capture_page", "terminal_open", "terminal_snapshot"},
-	ClassProgramExecution:        {"command"},
-	ClassPythonExecution:         {"python"},
-	ClassResumesWorker:           {"answer_decision"},
-	ClassScanDrilldown:           {"scan_list", "scan_summary", "scan_query"},
-	ClassSourceExcerptProjection: {"recall", "source_history"},
-	ClassStartsWorkerRound:       {"task", "instruct_worker"},
-	ClassStaticPageTarget:        {"page_open", "measure_page"},
-	ClassTaskDispatch:            {"task"},
-	ClassTerminalProgram:         {"terminal_open", "terminal_send"},
-	ClassWorkerLifecycle:         {"preview_overlay", "promote_overlay", "reject_overlay", "shelve_overlay", "wait", "answer_decision", "pack_board", "worker_history"},
+	ClassAskReadOnlySurface: {"command"},
+	ClassCommandSurface:     {"command", "terminal_open"},
+	ClassDefersPhaseExit:    {"ask_user", "workflow_advance", "workflow_transition", "submit_verdict"},
+	ClassDelegation:         {"plan_from_blueprint", "instruct_worker"},
+	ClassEndsWorkerCycle:    {"complete_leg", "request_decision"},
+	ClassExecutionReceipt:   {"command", "terminal_open", "command_output", "terminal_read"},
+	ClassHeldTerminalView:   {"terminal_open", "terminal_snapshot"},
+	ClassInlineSurvey:       {"command", "pack_board"},
+	ClassOverlayPromote:     {"preview_overlay", "promote_overlay", "reject_overlay"},
+	ClassPageView:           {"capture_page", "page_open"},
+	ClassPartialFileChange:  {},
+	ClassPollsWork:          {"command_output", "terminal_read", "terminal_snapshot", "wait"},
+	ClassProcessControl:     {"process_list"},
+	ClassProducesVisual:     {"render_view", "capture_page", "terminal_open", "terminal_snapshot"},
+	ClassProgramExecution:   {"command"},
+	ClassPythonExecution:    {"python"},
+	ClassResumesWorker:      {"answer_decision"},
+	ClassScanDrilldown:      {"scan_list", "scan_summary", "scan_query"},
+	ClassStartsWorkerRound:  {"task", "instruct_worker"},
+	ClassStaticPageTarget:   {"page_open", "measure_page"},
+	ClassTaskDispatch:       {"task"},
+	ClassTerminalProgram:    {"terminal_open", "terminal_send"},
+	ClassWorkerLifecycle:    {"preview_overlay", "promote_overlay", "reject_overlay", "shelve_overlay", "wait", "answer_decision", "pack_board", "worker_history"},
 }
 
 var compiledFamilies = map[string][]string{
@@ -387,10 +380,6 @@ var compiledGrantIdentityNeutralArgs = map[string][]string{
 	"scan_pack": {
 		"completion",
 		"timeout_ms",
-	},
-	"source_history": {
-		"before_ordinal",
-		"limit",
 	},
 	"view_image": {
 		"scale",
@@ -544,7 +533,6 @@ var compiledMultiRoot = map[string]MultiRootCapability{
 	"secret_revoke":                  MultiRootNone,
 	"shelve_overlay":                 MultiRootNone,
 	"skills_read":                    MultiRootNone,
-	"source_history":                 MultiRootPathConsume,
 	"stat":                           MultiRootPathConsume,
 	"state_start":                    MultiRootNone,
 	"submit_verdict":                 MultiRootNone,
@@ -641,6 +629,7 @@ var compiledRetirements = map[string]Retirement{
 	"read":                        {Successors: []string{"command"}},
 	"replace_lines":               {Successors: []string{"command"}},
 	"request_budget":              {Successors: []string{"complete_leg"}},
+	"source_history":              {Successors: []string{"command"}},
 	"stat":                        {Successors: []string{"command"}},
 	"state_close":                 {ContentContract: "paintedwolf.workflow_run_exit"},
 	"state_query":                 {ContentContract: "paintedwolf.workflow_run_context"},

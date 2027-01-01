@@ -32,6 +32,7 @@ templates:
   enrich/worker-repositories: structural_guidance
   reject/_reject: structural_guidance
   reject/spec-posture-block: structural_guidance
+  utility/background-output-unchecked: structural_guidance
   utility/call-record: structural_guidance
   utility/call-result-missing: structural_guidance
   utility/catalog-discovery: structural_guidance

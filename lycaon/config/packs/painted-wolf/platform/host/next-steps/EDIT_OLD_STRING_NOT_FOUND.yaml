@@ -1,5 +1,5 @@
 steps:
-  - tool: "source_history"
-    args:
-      path: "{{ paintedwolf.path }}"
-    say: "Only when attribution is needed, {% if load %}call {{ load }}, then {% endif %}inspect {{ call }}, or the same call without a path for everything changed this session."
+  - program: ["sqlite3", "-readonly", "{{ paintedwolf.file_history_database }}", "{{ paintedwolf.file_history_query }}"]
+    operands: [2]
+    complete: true
+    say: "Only when you need to know who changed the file, {% if load %}call {{ load }}, then {% endif %}list its recorded changes with {{ call }}."

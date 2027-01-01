@@ -44,7 +44,7 @@ func TestReductionMemoDependsOnSelectedSourcesNotUntouchedSuffix(t *testing.T) {
 	c.cfg.SessionMinSavingsTokens = 1
 	info := SessionInfo{ID: "session", Attempts: &attemptFixture{}}
 	rows := []ContextMessage{
-		{ID: "old", Role: "assistant", Content: strings.Repeat("previous ", 60)},
+		{ID: "old", Role: "assistant", Content: strings.Repeat("previous ", 60), EvidenceHandles: bulkyHandle()},
 		{ID: "protected", Role: "user", Content: "Keep this scope.", ContextPinned: true},
 		{ID: "tail", Role: "assistant", Content: "Working."},
 	}

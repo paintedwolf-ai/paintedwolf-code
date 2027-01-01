@@ -142,18 +142,26 @@ func (p productInsert) hostKey() (string, bool) {
 	return p.op.StableKey[at], true
 }
 
-const readableTask = "task-1"
+const (
+	readableTask = "task-1"
+	ownWorker    = "w"
+)
 
 // statement inserts one row, with a value in every column its author may write.
 func (p productInsert) statement() string {
 	var columns, values []string
 	for _, col := range p.relation.Columns {
 		spec := p.relation.Write.Columns[col]
-		if spec.Authority != recordrelations.ColumnAgent || slices.Contains(p.op.Owner[0].ForbiddenColumns, col) {
+		owner := p.op.Owner[0]
+		if spec.Authority != recordrelations.ColumnAgent || slices.Contains(owner.ForbiddenColumns, col) || slices.Contains(owner.HostColumns, col) {
 			continue
 		}
 		value := "'text'"
-		switch {
+		switch d := p.op.Discriminator; {
+		case d != nil && d.Column == col:
+			value = "'" + d.Values[0] + "'"
+		case col == "worker_id":
+			value = "'" + ownWorker + "'"
 		case spec.References != nil && spec.References.Relation == recordrelations.Tasks:
 			value = "'" + readableTask + "'"
 		case len(spec.Values) > 0:
@@ -185,6 +193,12 @@ func (p productInsert) host(t *testing.T) *writableRecordsHost {
 		r.ResultAcknowledgements = func(context.Context, recordrelations.Request) ([]recordrelations.ResultAcknowledgementsRow, []recordrelations.Incomplete, error) {
 			return nil, nil, nil
 		}
+		r.DecisionRequests = func(context.Context, recordrelations.Request) ([]recordrelations.DecisionRequestsRow, []recordrelations.Incomplete, error) {
+			return []recordrelations.DecisionRequestsRow{{RequestId: "text"}}, nil, nil
+		}
+		r.UserQuestions = func(context.Context, recordrelations.Request) ([]recordrelations.UserQuestionsRow, []recordrelations.Incomplete, error) {
+			return []recordrelations.UserQuestionsRow{{QuestionId: "text"}}, nil, nil
+		}
 		r.Tasks = func(context.Context, recordrelations.Request) ([]recordrelations.TasksRow, []recordrelations.Incomplete, error) {
 			return []recordrelations.TasksRow{{Id: readableTask}}, nil, nil
 		}
@@ -195,7 +209,10 @@ func (p productInsert) host(t *testing.T) *writableRecordsHost {
 func (p productInsert) authorize(h *writableRecordsHost) {
 	h.reach.WriteOperations = map[string]bool{p.op.ID: true}
 	if p.op.Owner[0].Role == recordrelations.OwnerWorkerLeg {
-		h.reach.Topology = recordrelations.Topology{SessionID: "s", RootSessionID: "root", WorkerID: "w", LegID: "leg", IsWorker: true}
+		h.reach.Topology = recordrelations.Topology{SessionID: "s", RootSessionID: "root", WorkerID: ownWorker, LegID: "leg", IsWorker: true}
+	}
+	if p.op.Owner[0].Role == recordrelations.OwnerCoordinatorWorkers {
+		h.reach.Topology.ChildWorkerSessions = map[string]string{ownWorker: "child"}
 	}
 }
 

@@ -509,6 +509,7 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell, emit fu
 		h.runUnmatchedEdits(cctx, sess, cell, emit)
 		h.runSyntaxFindings(cctx, sess, cell, emit)
 		h.runLeftOutFiles(cctx, sess, cell, emit)
+		h.runRowSecrets(cctx, sess, cell, emit)
 		if slices.Contains(cell.Auth.Offered, "python") || hasCmd || cell.IsBoundary {
 			_ = h.takeAdvisories()
 			outsideFacts := guidance.ToolResultFacts{}.WithPythonOutsidePaths(&guidance.PythonOutsidePaths{

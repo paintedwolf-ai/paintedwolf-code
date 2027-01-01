@@ -9,6 +9,10 @@ import (
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
+// ReleasedSourceHistory is the released tool whose stored results hold versions
+// of files. No current tool has the name.
+const ReleasedSourceHistory = "source_history"
+
 // SourceVersion carries the source window and metadata visible in the provider request.
 type SourceVersion struct {
 	Metadata                    []byte
@@ -30,7 +34,7 @@ func ProjectSourceHistoryVersion(content string) (SourceVersion, bool) {
 		Tool string `json:"tool"`
 	}
 	var mode string
-	if json.Unmarshal(metadata["receipt"], &receipt) != nil || receipt.Tool != "source_history" ||
+	if json.Unmarshal(metadata["receipt"], &receipt) != nil || receipt.Tool != ReleasedSourceHistory ||
 		json.Unmarshal(metadata["mode"], &mode) != nil || mode != "version" {
 		return SourceVersion{}, false
 	}

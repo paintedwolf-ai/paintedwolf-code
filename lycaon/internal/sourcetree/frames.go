@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"slices"
 	"sort"
 	"strings"
 
@@ -46,11 +47,11 @@ type snapshot struct {
 }
 
 type workerSnapInput struct {
-	ws       WorkerWorkspace
-	expanded bool
-	mounted  bool
-	roots    []mountedWorkerRoot
-	marks    *workerworkspace.ChangeMarks
+	ws      WorkerWorkspace
+	open    bool
+	mounted bool
+	roots   []mountedWorkerRoot
+	marks   *workerworkspace.ChangeMarks
 }
 
 func (v *View) snapshot(ctx context.Context) (*snapshot, error) {
@@ -70,11 +71,9 @@ func (v *View) snapshot(ctx context.Context) (*snapshot, error) {
 	workerOrder := append([]WorkerWorkspace(nil), v.workerOrder...)
 	workerInputs := make([]workerSnapInput, 0, len(workerOrder))
 	for _, ws := range workerOrder {
-		wsOpen := rules.At(Address{WorkspaceKey: ws.WorkspaceKey, Root: ws.WorkspaceKey, Path: "."}).Open
-		in := workerSnapInput{ws: ws}
-		if ws.State == workerworkspace.StateReady && wsOpen {
+		in := workerSnapInput{ws: ws, open: rules.At(workerRowAddress(ws.WorkspaceKey)).Open}
+		if ws.State == workerworkspace.StateReady && in.open {
 			if mount := v.workerMounts[ws.WorkspaceKey]; mount != nil {
-				in.expanded = true
 				in.mounted = true
 				in.roots = append([]mountedWorkerRoot(nil), mount.roots...)
 				in.marks = mount.marks
@@ -165,6 +164,8 @@ func (v *View) snapshot(ctx context.Context) (*snapshot, error) {
 		identity.WriteByte(0)
 		identity.WriteString(root.root.ID)
 		identity.WriteByte(0)
+		identity.WriteString(root.root.Worker)
+		identity.WriteByte(0)
 		identity.WriteString(projectionRevision)
 	}
 	positions := make(map[string]int, len(rootOrder))
@@ -177,6 +178,7 @@ func (v *View) snapshot(ctx context.Context) (*snapshot, error) {
 		frame.Close()
 		return nil, err
 	}
+	frame.nestWorkerFolders()
 
 	digest := sha256.Sum256([]byte(identity.String()))
 	frame.revision.Projection = hex.EncodeToString(digest[:])
@@ -188,10 +190,9 @@ func (v *View) snapshotWorkerWorkspaces(ctx context.Context, frame *snapshot, ru
 	for _, wi := range workerInputs {
 		wp := workerWorkspaceProjection{
 			workspace: wi.ws,
-			expanded:  wi.expanded,
+			open:      wi.open,
 			mounted:   wi.mounted,
 			marks:     wi.marks,
-			rows:      1,
 		}
 		identity.WriteByte(0)
 		identity.WriteString("w:")
@@ -203,7 +204,7 @@ func (v *View) snapshotWorkerWorkspaces(ctx context.Context, frame *snapshot, ru
 		identity.WriteByte(':')
 		identity.WriteString(workerMarksRevision(wi.marks))
 
-		if wi.expanded && wi.mounted && len(wi.roots) > 0 {
+		if wi.mounted && len(wi.roots) > 0 {
 			singleRoot := len(wi.roots) == 1
 			sortedRoots := append([]mountedWorkerRoot(nil), wi.roots...)
 			sortMountedRoots(sortedRoots)
@@ -261,31 +262,68 @@ func (v *View) snapshotWorkerWorkspaces(ctx context.Context, frame *snapshot, ru
 			}
 			// Restore captured root display order.
 			for _, mr := range wi.roots {
-				rp := bySurrogate[mr.surrogate.ID]
-				wp.roots = append(wp.roots, rp)
-				if singleRoot {
-					// Single-root merges root "." into the workspace row.
-					wp.rows = rp.rows
-				} else {
-					wp.rows += rp.rows
-				}
+				wp.roots = append(wp.roots, bySurrogate[mr.surrogate.ID])
 			}
 		}
 		frame.workers = append(frame.workers, wp)
 	}
 	return nil
 }
+
+// nestWorkerFolders moves each worker's own folders from the top level to its
+// row. A folder whose worker the view no longer shows has no row.
+func (s *snapshot) nestWorkerFolders() {
+	top := make([]rootProjection, 0, len(s.roots))
+	for i := range s.roots {
+		root := s.roots[i]
+		if root.root.Worker == "" {
+			top = append(top, root)
+			continue
+		}
+		at := slices.IndexFunc(s.workers, func(w workerWorkspaceProjection) bool { return w.workspace.WorkspaceKey == root.root.Worker })
+		if at < 0 {
+			root.close()
+			continue
+		}
+		s.workers[at].folders = append(s.workers[at].folders, root)
+	}
+	s.roots = top
+	for i := range s.workers {
+		s.workers[i].layout()
+	}
+}
+
+// folderRoots yields every root outside a worker's copy of the project.
+func (s *snapshot) folderRoots(yield func(*rootProjection) bool) {
+	for i := range s.roots {
+		if !yield(&s.roots[i]) {
+			return
+		}
+	}
+	for i := range s.workers {
+		for j := range s.workers[i].folders {
+			if !yield(&s.workers[i].folders[j]) {
+				return
+			}
+		}
+	}
+}
+
+func (r *rootProjection) close() {
+	if r.projection.Navigation != nil {
+		_ = r.projection.Navigation.Close()
+	}
+	if r.releaseReview != nil {
+		r.releaseReview()
+	}
+}
+
 func (s *snapshot) Close() {
 	if s.releaseReview != nil {
 		defer s.releaseReview()
 	}
-	for _, root := range s.roots {
-		if root.projection.Navigation != nil {
-			_ = root.projection.Navigation.Close()
-		}
-		if root.releaseReview != nil {
-			root.releaseReview()
-		}
+	for root := range s.folderRoots {
+		root.close()
 	}
 	for _, w := range s.workers {
 		for _, rp := range w.roots {
@@ -357,6 +395,15 @@ func (s *snapshot) locate(ctx context.Context, address Address) (Location, error
 			return location, err
 		}
 		offset += root.rows
+	}
+	for i := range s.workers {
+		w := &s.workers[i]
+		if slices.ContainsFunc(w.folders, func(folder rootProjection) bool { return folder.root.ID == address.Root }) {
+			location, err := w.locateSegment(ctx, address)
+			location.Index += offset
+			return location, err
+		}
+		offset += w.rows
 	}
 	return Location{}, ErrUnknownRoot
 }

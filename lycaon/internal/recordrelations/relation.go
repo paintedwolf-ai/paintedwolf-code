@@ -123,8 +123,10 @@ type Relation struct {
 	Evidence            Evidence
 	ReadColumns         ReadColumns
 	Untrusted           []string
-	Persistable         bool
-	Completeness        Completeness
+	// FileText are the columns with text of files.
+	FileText     []string
+	Persistable  bool
+	Completeness Completeness
 	// Subject is the word a list of databases uses for what the relation holds,
 	// or empty for a root relation and for one that only qualifies others.
 	Subject       string
@@ -246,6 +248,8 @@ type Request struct {
 	// First is set when the statement needs only the first rows of an order.
 	// SQLite still orders and limits the rows, so a reader may ignore it.
 	First *First
+	// fileTexts collects what ShowsFileText names.
+	fileTexts *[]FileText
 }
 
 // States reports whether the statement itself contains a column's value.
@@ -400,7 +404,17 @@ func (r *Readers) ReadRows(ctx context.Context, name Name, req Request) ([]ReadR
 		}
 		return nil, nil, denied
 	}
-	return r.reader(name)(ctx, req)
+	req.fileTexts = &[]FileText{}
+	rows, coverage, err := r.reader(name)(ctx, req)
+	if err != nil {
+		return nil, nil, err
+	}
+	if rel, ok := Lookup(string(name)); ok {
+		if err := r.recordFileText(ctx, rel, req, len(rows)); err != nil {
+			return nil, nil, err
+		}
+	}
+	return rows, coverage, nil
 }
 
 // Read calls the reader bound for a relation once and returns its rows as
