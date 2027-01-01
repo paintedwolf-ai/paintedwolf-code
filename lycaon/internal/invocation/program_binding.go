@@ -3,7 +3,6 @@ package invocation
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/db"
