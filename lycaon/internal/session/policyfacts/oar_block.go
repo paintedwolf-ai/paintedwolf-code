@@ -248,6 +248,7 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 	ObserveCommandEndedWithTurn(gc, raised)
 	ObserveGitStashUnfinished(gc, raised)
 	ObserveUnlistedValue(gc, raised)
+	ObserveRowSecrets(gc, raised.RowSecrets)
 	var publication pythonPublication
 	if len(raised.PythonUnresolvedPlaces) > 0 {
 		publication.places, publication.display, publication.total = projectPythonReferencePlaces(raised.PythonUnresolvedPlaces)

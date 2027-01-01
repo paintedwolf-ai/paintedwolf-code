@@ -47,7 +47,7 @@ func TestRetainScreenedOutputFailureReleasesQuotaAndClaim(t *testing.T) {
 	spill, _, err := runtime.retainScreenedOutput(
 		t.Context(), run,
 		&failAfterReader{data: payload, err: readFault},
-		"stdout", 1<<20, captureprojection.Scope{SessionID: "session"}, nil,
+		false, "stdout", 1<<20, captureprojection.Scope{SessionID: "session"}, nil,
 	)
 	if spill != nil {
 		_ = spill.Close()
@@ -63,7 +63,7 @@ func TestRetainScreenedOutputFailureReleasesQuotaAndClaim(t *testing.T) {
 	cleanSpill, _, err := runtime.retainScreenedOutput(
 		t.Context(), run,
 		bytes.NewReader(payload),
-		"stdout", 1<<20, captureprojection.Scope{SessionID: "session"}, nil,
+		false, "stdout", 1<<20, captureprojection.Scope{SessionID: "session"}, nil,
 	)
 	testutil.FailErr(t, "retain clean stream", err)
 	if cleanSpill == nil {

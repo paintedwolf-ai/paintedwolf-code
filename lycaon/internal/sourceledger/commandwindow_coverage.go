@@ -179,22 +179,29 @@ func projectSignalRoots(ctx context.Context, q *db.Queries, w *openCommandWindow
 	if len(w.roots) > 0 {
 		return rootRefsOf(w.roots)
 	}
-	if rows, err := q.ListProjectRoots(ctx, w.projectID); err == nil {
-		refs := make([]projectroot.RootRef, 0, len(rows))
-		for _, row := range rows {
-			if row.Kind == "outside" || row.ID == "" {
-				continue
-			}
-			refs = append(refs, projectroot.RootRef{ID: row.ID, Path: row.Path})
-		}
-		if len(refs) > 0 {
-			return refs
-		}
+	if refs, err := attachedRootRefs(ctx, q, w.projectID); err == nil && len(refs) > 0 {
+		return refs
 	}
 	if w.outside != nil && w.outside.rootID != "" {
 		return []projectroot.RootRef{projectroot.OutsideRef(w.outside.rootID)}
 	}
 	return nil
+}
+
+// attachedRootRefs reads the project's folders without its outside namespace.
+func attachedRootRefs(ctx context.Context, q *db.Queries, projectID string) ([]projectroot.RootRef, error) {
+	rows, err := q.ListProjectRoots(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	refs := make([]projectroot.RootRef, 0, len(rows))
+	for _, row := range rows {
+		if row.Kind == "outside" || row.ID == "" {
+			continue
+		}
+		refs = append(refs, projectroot.RootRef{ID: row.ID, Path: row.Path})
+	}
+	return refs, nil
 }
 
 // storeWindowCoverage writes coverage decided before the window's row ends.
