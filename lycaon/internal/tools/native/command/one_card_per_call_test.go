@@ -927,7 +927,7 @@ func TestAnAnswerDoesNotCoverACommandAnotherRuleAsksAbout(t *testing.T) {
 		rules []string
 		cards int
 	}{
-		{known, []string{"git status", "git push"}, 1},
+		{known, []string{"git status", "git push"}, 2},
 		{known, []string{"git status", "git *"}, 1},
 		{known, []string{"git status", "command"}, 1},
 		{further, []string{"git status", "git push"}, 1},
