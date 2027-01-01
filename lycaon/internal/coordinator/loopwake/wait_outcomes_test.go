@@ -4,7 +4,6 @@ package loopwake_test
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
@@ -22,7 +21,6 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -283,41 +281,6 @@ func (f *endingFixture) outcome(leaseID string) waitOutcome {
 		got.job = job.Status
 	}
 	return got
-}
-
-// takeUp starts an engine that takes up the stored waits. One that cannot read
-// them does not serve, and is started again.
-func (f *endingFixture) takeUp() {
-	f.t.Helper()
-	for range 3 {
-		if f.stop != nil {
-			// Nothing of an engine outlives it, so what it started ends first.
-			f.join()
-			f.stop()
-			f.join()
-		}
-		ctx, stop := context.WithCancel(f.t.Context())
-		f.stop = stop
-		f.visible.Store(0)
-		f.start()
-		f.loop.Subscriptions.SetLostProgramResult(func(ctx context.Context, _, _ string, _ json.RawMessage) (tools.ProgramReceipt, error) {
-			return tools.ProgramReceipt{State: api.CommandProgramStateCompleted, Result: endingResult}, f.ask(ctx)
-		})
-		if f.probed {
-			f.loop.Subscriptions.SetClock(hurriedClock{commandprogram.SystemClock()})
-		}
-		if loopwake.RecoverWaitLeases(ctx, f.loop.Subscriptions, f.waits) == nil {
-			return
-		}
-	}
-	f.t.Fatal("the engine does not take up its waits")
-}
-
-// hurriedClock repeats a probe at once.
-type hurriedClock struct{ commandprogram.Clock }
-
-func (c hurriedClock) AfterFunc(_ time.Duration, f func()) func() bool {
-	return c.Clock.AfterFunc(time.Millisecond, f)
 }
 
 // heldClock never fires a timer. It tells when one was armed and whether it was stopped.

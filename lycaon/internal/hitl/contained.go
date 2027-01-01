@@ -155,23 +155,27 @@ func ActionConfineRequest(in ActionConfineInputs) confine.Request {
 		View:                 in.View,
 		ReadRoots:            append([]string(nil), in.ReadRoots...),
 		SocksProxyEnv:        in.SocksProxyEnv,
+		DirectIPDeclared:     append([]string(nil), in.DirectIPDeclared...),
+		LocalListen:          in.LocalListen,
+		LocalListenPorts:     append([]uint16(nil), in.LocalListenPorts...),
+		LoopbackConnect:      in.LoopbackConnect,
+		LoopbackConnectPorts: append([]uint16(nil), in.LoopbackConnectPorts...),
+		PathRules:            openedPathRules(in),
 	}
 	if in.DirectIP {
 		req.Egress = confine.EgressDirectIP
-		req.DirectIPDeclared = append([]string(nil), in.DirectIPDeclared...)
 		// Direct IP strips mediation env; SOCKS injection would be a no-op at best.
 		req.SocksProxyEnv = false
+	} else {
+		req.DirectIPDeclared = nil
 	}
-	if in.LocalListen {
-		req.LocalListen = true
-		req.LocalListenPorts = append([]uint16(nil), in.LocalListenPorts...)
+	if !in.LocalListen {
+		req.LocalListenPorts = nil
 	}
-	if in.LoopbackConnect {
-		req.LoopbackConnect = true
-		req.LoopbackConnectPorts = append([]uint16(nil), in.LoopbackConnectPorts...)
+	if !in.LoopbackConnect {
+		req.LoopbackConnectPorts = nil
 	}
 	applyPathGrantsToRequest(&req, slices.Concat(in.PathGrants, in.ApprovedAccess))
-	req.PathRules = openedPathRules(in)
 	return req
 }
 

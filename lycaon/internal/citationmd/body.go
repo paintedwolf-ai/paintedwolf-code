@@ -220,7 +220,7 @@ func (r *memberReader) member() (*Citation, IssueCode) {
 			}
 			return r.afterHandle(c)
 		}
-		if match := handleWithPath.FindStringSubmatch(lexeme); match != nil && (r.gate == nil || r.gate.opts.claimsHandle(terminalKind(match[1]))) {
+		if match := handleWithPath.FindStringSubmatch(lexeme); len(match) > 1 && (r.gate == nil || r.gate.opts.claimsHandle(terminalKind(match[1]))) {
 			c.Handle = match[1]
 			r.at = saved + len(match[0])
 			return r.afterHandle(c)

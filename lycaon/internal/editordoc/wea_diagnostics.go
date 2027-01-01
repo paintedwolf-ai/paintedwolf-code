@@ -210,7 +210,8 @@ func retainedEditVersionFacts(ctx context.Context, history *sourceledger.History
 // version the program opened, any other edit rests on the chat's read. Such an
 // edit replaces the whole text, so having read a part of it does not qualify.
 func (a *AgentService) editReadBasis(in AgentEdit, documentID string) (cmddiag.WEAReadBasisFact, bool) {
-	owner, revision, qualifying := "execution_pin", int64(0), true
+	var revision int64
+	owner, qualifying := "execution_pin", true
 	if in.Pin != nil {
 		revision = in.Pin.Revision
 	} else {

@@ -13,7 +13,10 @@ import (
 func Publish(ctx context.Context, overlay *pythondocuments.OverlayAdapter) (*pythonruntime.SettlementReport, error) {
 	report := &pythonruntime.SettlementReport{CleanCompletion: true}
 	defer overlay.ClearOverlay()
-	changes := overlay.SnapshotMutations()
+	changes, err := overlay.SnapshotMutations(ctx)
+	if err != nil {
+		return report, err
+	}
 	expected := pythondocuments.ExpectRevisions(overlay.Store(), overlay, changes, nil)
 	for _, change := range changes {
 		change, landing := expected.Begin(ctx, change)

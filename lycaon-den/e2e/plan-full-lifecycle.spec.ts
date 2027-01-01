@@ -17,6 +17,7 @@ import {
   openNewChatSession,
   webE2e,
 } from "./helpers.ts";
+import type { Blueprint } from "../src/api/types.ts";
 
 import { manualHarnessTools, shellWord } from "./manual-harness-tools.ts";
 
@@ -105,7 +106,9 @@ webE2e.describe("plan full lifecycle", () => {
         // The first successful read is stale. Let the host reject its digest.
         if (submissions.length) return route.continue();
         const response = await route.fetch();
-        return route.fulfill({ response, json: { ...await response.json(), content: draft } });
+        const current = await response.json() as Blueprint;
+        return route.fulfill({ response, json: { ...current, content: draft, content_digest: digest(draft),
+          display_content: current.display_content?.replace("Bravo endpoint", "Alpha endpoint") } });
       }
       heldReads++;
       await hold;

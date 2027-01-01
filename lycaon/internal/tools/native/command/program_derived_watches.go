@@ -66,7 +66,7 @@ func reserveBackgroundJobs(ctx context.Context, supervisor *ProgramSupervisor, r
 		return nil
 	}
 	var reserved []ProgramBackgroundJob
-	for _, handle := range supervisor.Jobs(e.callTC.Identity.SessionID, e.callTC.Identity.ProjectID).UnjoinedFromCall(e.ctx) {
+	for _, handle := range supervisor.Jobs(e.callTC.Identity.SessionID, e.callTC.Identity.ProjectID).UnjoinedFromCall(e.ctx) { //nolint:contextcheck // Identifies the evaluated call's bare-wait set.
 		job := backgroundJob(handle, registrar.HandoffBound(handle, 0))
 		job.NextCalls = jobControls(ctx, supervisor, e.callTC, handle)
 		reserved = append(reserved, job)

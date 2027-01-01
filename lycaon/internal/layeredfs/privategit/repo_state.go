@@ -259,26 +259,23 @@ func discoverPriorPrivateStateEvidence(mgr *Manager, view *managedView, viewID, 
 }
 
 // hasObject reports whether the repository's own objects include oid.
-func (r *openedRepo) hasObject(store *RetainedObjectStore, oid string) bool {
-	if len(oid) != 40 || !isHexString(oid) {
-		return false
-	}
+func (r *openedRepo) hasObject(ctx context.Context, store *RetainedObjectStore, oid string) (bool, error) {
 	objRoot, err := openFolderIn(r.root, "objects")
 	if err != nil {
-		return false
+		return false, nil
 	}
 	defer func() { _ = objRoot.Close() }()
 	if info, err := objRoot.Lstat(filepath.Join(oid[:2], oid[2:])); err == nil && info.Mode().IsRegular() {
-		return true
+		return true, nil
 	}
 	packs, err := openFolderIn(objRoot, "pack")
 	if err != nil {
-		return false
+		return false, nil
 	}
 	defer func() { _ = packs.Close() }()
 	entries, err := (&entryBudget{of: EntriesPackFiles, limit: maxPackEntries}).list(packs)
 	if err != nil {
-		return false
+		return false, nil
 	}
 	for _, de := range entries {
 		if de.IsDir() || !strings.HasSuffix(de.Name(), ".idx") {
@@ -288,18 +285,37 @@ func (r *openedRepo) hasObject(store *RetainedObjectStore, oid string) bool {
 		if _, err := objRoot.Lstat(filepath.Join("pack", base+".pack")); err != nil {
 			continue
 		}
-		members, comp, err := parsePackIndexOIDsFromRoot(context.Background(), store.rootDir, objRoot, filepath.Join("pack", de.Name()))
+		members, comp, err := parsePackIndexOIDsFromRoot(ctx, store.rootDir, objRoot, filepath.Join("pack", de.Name()))
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
 		if err != nil {
 			continue
 		}
 		if comp != nil && comp.containsHex(oid) {
-			return true
+			return true, nil
 		}
 		if _, ok := members[oid]; ok {
-			return true
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
+}
+
+// requireObject refuses an object that neither the store nor the repository
+// holds. A canceled search says nothing about the repository.
+func (r *openedRepo) requireObject(ctx context.Context, store *RetainedObjectStore, oid, what string) error {
+	if len(oid) != 40 || !isHexString(oid) || storeHasObjectOnDisk(store, oid) {
+		return nil
+	}
+	held, err := r.hasObject(ctx, store, oid)
+	if err != nil {
+		return fmt.Errorf("%w: look for %s %s: %w", layeredfs.ErrGitPending, what, oid, err)
+	}
+	if !held {
+		return fmt.Errorf("%w: %w: %s %s missing from retained and private object stores", layeredfs.ErrGitPending, ErrCorruptObjectStore, what, oid)
+	}
+	return nil
 }
 
 func verifyEstablishedPrivateRepo(
@@ -379,22 +395,16 @@ func verifyEstablishedPrivateRepo(
 			headOID = head.oid
 		}
 	}
-	if len(headOID) == 40 && isHexString(headOID) {
-		if !storeHasObjectOnDisk(mgr.store, headOID) &&
-			!opened.hasObject(mgr.store, headOID) {
-			return "", "", "", fmt.Errorf("%w: %w: initial HEAD object %s missing from retained and private object stores", layeredfs.ErrGitPending, ErrCorruptObjectStore, headOID)
-		}
+	if err := opened.requireObject(ctx, mgr.store, headOID, "initial HEAD object"); err != nil {
+		return "", "", "", err
 	}
 	tipOIDs, _, rErr := opened.tips(ctx, mgr.store.ObjectsDir())
 	if rErr != nil {
 		return "", "", "", fmt.Errorf("%w: %w: inspect established private repository refs/index: %w", layeredfs.ErrGitPending, ErrCorruptObjectStore, rErr)
 	}
 	for _, refOID := range tipOIDs {
-		if len(refOID) == 40 && isHexString(refOID) {
-			if !storeHasObjectOnDisk(mgr.store, refOID) &&
-				!opened.hasObject(mgr.store, refOID) {
-				return "", "", "", fmt.Errorf("%w: %w: ref object %s missing from retained and private object stores", layeredfs.ErrGitPending, ErrCorruptObjectStore, refOID)
-			}
+		if err := opened.requireObject(ctx, mgr.store, refOID, "ref object"); err != nil {
+			return "", "", "", err
 		}
 	}
 	return gitDir, leaseID, headOID, nil

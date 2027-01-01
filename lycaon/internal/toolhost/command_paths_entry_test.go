@@ -359,7 +359,7 @@ func TestWorkerWritesScratchThroughEveryWriteForm(t *testing.T) {
 				}
 				folder := map[string]string{"$scratch": f.scratch, "$TMPDIR": enginepaths.ProgramTempUnder(f.scratch), "$api": f.api.Path}[dir]
 				if _, err := os.Stat(filepath.Join(folder, "game.js")); err != nil {
-					t.Fatal(err)
+					testutil.FailErr(t, "stat path", err)
 				}
 			})
 		}

@@ -66,6 +66,7 @@ func goImportRow(o origins, file File, importPath, name string, edge func(string
 		r.gap = "missing_manifest"
 	case placeUnread:
 		r.gap = "unread_manifest"
+	case placeElsewhere:
 	}
 	return r
 }

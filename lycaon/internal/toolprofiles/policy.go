@@ -75,7 +75,7 @@ func (p *ProfilePolicyEngine) Evaluate(ctx context.Context, eval platform.Policy
 			return &platform.PolicyDecision{Allowed: true}, nil
 		}
 		reject := policyBlockObservation(eval)
-		return &platform.PolicyDecision{ //nolint:nilerr // the profile refusal is the decision
+		return &platform.PolicyDecision{
 			Blocked:     true,
 			RejectCode:  reject.Code,
 			RejectData:  reject.Data,

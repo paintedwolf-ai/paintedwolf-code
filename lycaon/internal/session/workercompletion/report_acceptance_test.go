@@ -6,7 +6,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -14,7 +13,6 @@ import (
 )
 
 func TestWorkerReportSubmissionAcceptsOnlyValidatedReports(t *testing.T) {
-	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})))
 	for _, tc := range []struct {
 		name, brief, code string
 		max               int
@@ -67,7 +65,6 @@ func TestWorkerReportSubmissionPreservesOperationalFailure(t *testing.T) {
 }
 
 func TestPartialWorkerReportDoesNotRequireCompletedImplementation(t *testing.T) {
-	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})))
 	for _, status := range []string{"partial", "blocked", "complete"} {
 		t.Run(status, func(t *testing.T) {
 			input := workerSummaryEval(t, workercompletion.WorkerSummaryEvalInput{AgentType: "implementer", ChildSessionID: t.Name(), Report: workercompletion.WorkerCompletionReport{LegStatus: status, Brief: "No implementation was applied", RemainingRisk: []string{"Assigned change remains incomplete"}}})

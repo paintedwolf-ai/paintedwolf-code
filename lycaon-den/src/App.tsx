@@ -1,7 +1,7 @@
 import { startDocumentOutboxRelay } from "./files/documents/document-outbox-relay.ts";
 import { documentResidency, windowDocumentBudget } from "./files/documents/document-residency.ts";
 import { itemWindowViews } from "./platform/windows/item-windows.ts";
-import { editorReplica } from "./files/documents/editor-document.ts";
+import { editorReplica, editorReplicaAt } from "./files/documents/editor-document.ts";
 import { applyFilesBufferDocumentStatus } from "./files/documents/files-buffer-state.ts";
 import { Show, createEffect, getOwner, runWithOwner, untrack } from "solid-js";
 import { Shell } from "./components/shell/Shell.tsx";
@@ -98,7 +98,7 @@ function App() {
     });
     const stopDocumentDelivery = startDocumentOutboxRelay(
       () => untrack(getLycaonClient),
-      id => !!editorReplica(id),
+      { replica: editorReplica, at: editorReplicaAt },
       document => applyFilesBufferDocumentStatus(document.project_id, document, true),
     );
     const stopComposerDocumentMirror = startComposerDocumentMirror();
