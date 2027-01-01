@@ -645,10 +645,10 @@ func TestACommandDoesNotWaitForAnotherInterruptedFolder(t *testing.T) {
 	stopped := openOutsideWindow(t, store, ctx, root, slow)
 
 	restarted := New(ledger.sqlDB, ledger.contentDir, Timing{})
-	reached, release := make(chan struct{}), make(chan struct{})
+	reached, release := make(chan struct{}, 1), make(chan struct{})
 	installSnapshots(restarted, &faultySnapshots{fail: func(_ int, folder string) (sourcesnapshot.Snapshot, error, bool) {
 		if folder == slow {
-			close(reached)
+			reached <- struct{}{}
 			<-release
 		}
 		return sourcesnapshot.Snapshot{}, nil, false
