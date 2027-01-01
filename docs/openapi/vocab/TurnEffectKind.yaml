@@ -1,0 +1,8 @@
+name: TurnEffectKind
+go_const_prefix: TurnEffectKind
+description: What an applied record row did to the turn of the call that wrote it.
+values:
+  - id: ends
+    comment: "means the turn is over."
+  - id: parks
+    comment: "means the turn waits for an answer."
