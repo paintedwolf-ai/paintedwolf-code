@@ -79,12 +79,6 @@
       "emit": "guard:ask_user",
       "summary": "The host has no active workflow run in which to store this decision."
     },
-    "ASK_USER_OPERATION_CONFLICT": {
-      "branch_instruction": "Do not edit a pending ask by resending it.",
-      "category": "recoverable",
-      "emit": "guard:ask_user",
-      "summary": "This ask_user call reuses a tool call id whose pending ask has different content."
-    },
     "ASK_USER_OPTIONS_FORBIDDEN": {
       "branch_instruction": "Remove the incompatible choices without downgrading protected input",
       "category": "recoverable",
@@ -717,7 +711,7 @@
       "branch_instruction": "Keep directing.",
       "category": "recoverable",
       "emit": "guard:coordinator",
-      "summary": "This did not run. While workers hold the changes, this session reads and directs.{% if paintedwolf.open_handles %} Still running in this session: {{ paintedwolf.open_handles }}. An open terminal takes no input here.{% endif %}"
+      "summary": "This did not run. While workers hold the changes, this session does not edit the project’s files.{% if paintedwolf.open_handles %} Still running in this session: {{ paintedwolf.open_handles }}. An open terminal takes no input here.{% endif %}"
     },
     "COORDINATOR_OVERLAY_PATH_READ_FORBIDDEN": {
       "branch_instruction": "Preserve the worker name and result handle. Do not read private worker paths, guess another filesystem route, or restart work merely to inspect changes.",

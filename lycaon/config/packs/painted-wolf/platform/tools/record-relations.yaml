@@ -2024,9 +2024,8 @@ relations:
         round: host
         question: agent
         options: { authority: agent, shape: json }
-        blocker_class: agent
-        artifact_id: agent
-        artifact_ids: { authority: agent, shape: json }
+        blocker_class: { authority: agent, values: [decision, checkpoint, sandbox] }
+        artifacts: { authority: agent, shape: json }
         retry_of: host
         state: host
         created_at: host
@@ -2053,6 +2052,8 @@ relations:
               Question: {question}
               Options: {options}
           released_tools: [request_decision]
+          released_calls:
+            request_decision: { columns: { artifacts: artifact_ids } }
   decision_answers:
     database: records
     kind: coordination
@@ -2106,7 +2107,7 @@ relations:
       own_rows: true
       columns:
         question_id: host
-        prompt: agent
+        question: agent
         options: { authority: agent, shape: json }
         response_type: agent
         purpose: agent
@@ -2136,11 +2137,11 @@ relations:
             tier: reversible
             title: Ask you a question
             text: |-
-              Question: {prompt}
+              Question: {question}
               Options: {options}
           released_tools: [ask_user]
           released_calls:
-            ask_user: {}
+            ask_user: { columns: { question: prompt } }
         - id: user_questions.insert_secret
           owner:
             - role: coordinator_session
@@ -2158,8 +2159,9 @@ relations:
             tier: reversible
             title: Ask you for a secret
             text: |-
-              Question: {prompt}
+              Question: {question}
               Secret: {secret}
+            if_wrong: You are asked for a secret that is not needed. Nothing is stored until you enter one.
           released_tools: [ask_user]
   elapsed:
     database: records
