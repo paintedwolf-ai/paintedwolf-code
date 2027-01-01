@@ -161,7 +161,15 @@ type ToolInvocationOut struct {
 
 // WorkerWriteCoordinator coordinates isolated worker writes.
 type WorkerWriteCoordinator interface {
-	BeforeWorkerWrite(ctx context.Context, tctx ToolContext, target WorkerWriteTarget) error
+	// CheckWorkerScope refuses a change of path when the round only reads.
+	CheckWorkerScope(ctx context.Context, tctx ToolContext, path string) error
+	// BeforeWorkerWrite reserves the targets of an approved change. EndWorkerCall
+	// releases each one that no AfterWorkerWrite or UnconfirmedWorkerWrite named.
+	BeforeWorkerWrite(ctx context.Context, tctx ToolContext, targets ...WorkerWriteTarget) error
+	// UnconfirmedWorkerWrite keeps the reservation of a change that may have landed.
+	UnconfirmedWorkerWrite(jobID, rootID, relPath string)
+	// EndWorkerCall releases what the call reserved and did not change.
+	EndWorkerCall(ctx context.Context, tctx ToolContext)
 	AfterWorkerWrite(ctx context.Context, tctx ToolContext, facts WorkerFileObservationFacts)
 	BeginWorkerEffect(jobID string) func(untracked bool)
 	ReleaseReservations(ctx context.Context, parentSessionID, jobID string) error
@@ -169,8 +177,9 @@ type WorkerWriteCoordinator interface {
 	EnsureBranch(ctx context.Context, tctx ToolContext) (ToolContext, error)
 }
 
-// WorkerWriteTarget is the file a worker is about to write. RootID is empty for
-// scratch and other files outside the attached folders, which workers do not share.
+// WorkerWriteTarget is the file a worker is about to change. RootID is empty for
+// one that workers do not share: a file outside the attached folders, or a new
+// folder, which several workers can make.
 type WorkerWriteTarget struct {
 	RootID, Path string
 }
@@ -454,6 +463,8 @@ type InvocationFiles struct {
 	ExplicitWriteTargets []ExplicitWriteTarget
 	// PathGrants holds active session and project path grants from the gate.
 	PathGrants []pathgrant.Path
+	// AnsweredPaths are the path grants among PathGrants that a person gave.
+	AnsweredPaths []pathgrant.Path
 	// PathGrantsSource queries live path grants for this invocation's session and project.
 	PathGrantsSource    func(session, project string) []pathgrant.Path `json:"-"`
 	PolicyWriteGrants   []confine.ProtectedPathGrant
@@ -483,8 +494,8 @@ type InvocationHost struct {
 	RootRecordReaders func(rootID, incarnation string) *recordrelations.Readers `json:"-"`
 	RecordRequests    *shell.RecordRequestHost                                  `json:"-"`
 	// BindRecordReadersForReach adds the relations whose rows depend on the
-	// reach of the connection that reads them.
-	BindRecordReadersForReach func(*recordrelations.Reach, *recordrelations.Readers) `json:"-"`
+	// reach of the connection that reads them, and on what that invocation can read.
+	BindRecordReadersForReach func(ToolContext, *recordrelations.Reach, *recordrelations.Readers) `json:"-"`
 	// HostDataDir contains readable project-scoped host data.
 	HostDataDir string
 	// SessionScratchDir contains writable session-scoped scratch data.

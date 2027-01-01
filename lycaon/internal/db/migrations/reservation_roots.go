@@ -19,8 +19,8 @@ func ReservationRoots() Part {
 	return Part{Source: slices.Concat(reservationRootsSQL, reservationRootsSource), Apply: migrateReservationRoots, Writes: reservationRootWrites}
 }
 
-// Reservations are the cache of holds for live calls. Without a session and
-// its attached folder there can be no live call to own a hold. Preserve each
+// A hold without a session and its attached folder belongs to nobody, and one
+// of an ended job whose changes cannot land holds nothing. Preserve each
 // remaining hold in its session's spelling, including spaces in file names.
 func migrateReservationRoots(ctx context.Context, tx *sql.Tx) (err error) {
 	projects, err := loadEvidenceProjectRoots(ctx, tx)
@@ -39,7 +39,9 @@ func migrateReservationRoots(ctx context.Context, tx *sql.Tx) (err error) {
 
 func copyReservationRoots(ctx context.Context, tx *sql.Tx, projects map[string]evidenceProjectRoots) (err error) {
 	rows, err := tx.QueryContext(ctx, `SELECT r.path,r.agent,s.id,r.created_at,s.project_id,coalesce(w.workspace_root_id,s.workspace_root_id,'')
- FROM unqualified_reservations r JOIN sessions s ON r.session_id=s.id LEFT JOIN worker_jobs w ON w.id=r.agent ORDER BY r.created_at, r.path,r.agent`)
+ FROM unqualified_reservations r JOIN sessions s ON r.session_id=s.id LEFT JOIN worker_jobs w ON w.id=r.agent
+ WHERE w.id IS NULL OR w.status NOT IN ('complete','failed','canceled') OR w.merge_status IN ('pending','applying','rebasing')
+ ORDER BY r.created_at, r.path,r.agent`)
 	if err != nil {
 		return err
 	}

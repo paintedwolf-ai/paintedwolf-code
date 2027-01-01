@@ -382,8 +382,8 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 			}
 		}
 		if request.Gap != nil {
-			if forms := d.nativeForms(ctx, request.Gap); forms != "" {
-				reject.Data["expected_form"] = forms
+			if forms := d.nativeForms(ctx, request.Gap); len(forms) > 0 {
+				reject.Data["expected_form"] = strings.Join(forms, ", ")
 			}
 		}
 		reject = enrichProgramReject(reject, command, request.Invocation.Span)

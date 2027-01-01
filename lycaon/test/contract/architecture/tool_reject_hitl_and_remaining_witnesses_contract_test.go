@@ -209,7 +209,7 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		err,
 		policycode.SandboxApprovalUnavailable.String(),
 		"(*github.com/lycaon/lycaon/internal/toolexecution.Approvals).evaluatePreSpawn",
-		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.ProcessAuthority)(nil), "reviewExecutionCapabilities"), Target: rejectCarrier},
+		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.ProcessAuthority)(nil), "reviewLaunch"), Target: rejectCarrier},
 	)
 
 	hostDecision := &gate.Decision{

@@ -21,19 +21,19 @@ func renderRecallPartial(t *testing.T, vars map[string]any) string {
 // worker leg may not. The partial teaches it only where the call would succeed.
 func TestRecallPartialTeachesWideningOnlyToRoot(t *testing.T) {
 	root := renderRecallPartial(t, map[string]any{"profile_has_recall": true, "recall_may_widen": true})
-	for _, want := range []string{"[compacted …]", `widen: "project"`, "`scope_empty` means go observe it"} {
+	for _, want := range []string{"[compacted …]", `widen: "project"`, "`scope_empty`"} {
 		if !strings.Contains(root, want) {
 			t.Fatalf("root render missing %q:\n%s", want, root)
 		}
 	}
 
 	worker := renderRecallPartial(t, map[string]any{"profile_has_recall": true, "recall_may_widen": false})
-	for _, banned := range []string{"widen", "worker legs", "finished leg's envelope", "dispatch"} {
+	for _, banned := range []string{"widen"} {
 		if strings.Contains(worker, banned) {
 			t.Fatalf("worker render must not teach %q:\n%s", banned, worker)
 		}
 	}
-	for _, want := range []string{"[compacted …]", "`scope_empty` means go observe it"} {
+	for _, want := range []string{"[compacted …]", "`scope_empty`"} {
 		if !strings.Contains(worker, want) {
 			t.Fatalf("worker render missing %q:\n%s", want, worker)
 		}

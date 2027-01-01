@@ -29,6 +29,7 @@ type Branches interface {
 }
 type Calls interface {
 	Reserve(context.Context, string, []string, string) (*call.ReservationResult, error)
+	Release(context.Context, string, []string, string) error
 	ReleaseAll(context.Context, string, string) error
 	ListActiveReservations(context.Context, string) ([]call.ActiveReservation, error)
 }

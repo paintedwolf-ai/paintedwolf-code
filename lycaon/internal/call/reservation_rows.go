@@ -13,7 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/agentpresence"
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -47,9 +46,7 @@ const (
 	// pathReservedNormalized answers a reserved row whose stored path differs
 	// from the spelling the caller wrote.
 	pathReservedNormalized = "reserved_normalized"
-	// pathBlocked answers a row whose path another worker holds.
-	pathBlocked  = "blocked"
-	pathReleased = "released"
+	pathReleased           = "released"
 )
 
 // ReservationRowPreparer gives the rows of one tool call the worker job that
@@ -87,7 +84,7 @@ func (p ReservationRowPreparer) Prepare(ctx context.Context, _ recordcommits.Com
 	session := handoffSessionID(nil, p.Tool)
 	scope, err := p.Rows.calls.folders(ctx, session, job)
 	if err != nil {
-		return nil, reservationRefusal(requests[0], err)
+		return nil, err
 	}
 	out := make([]json.RawMessage, len(requests))
 	for i, r := range requests {
@@ -128,14 +125,11 @@ func notOwnReservation(r recordrelations.WriteRequest) error {
 	return &recordrelations.RequestInvalidError{Table: string(r.Relation), Reason: string(recordrelations.ReasonNotOwnWorker), RowID: requestedPath(r)}
 }
 
-// reservationRefusal makes a decision of the reservations one about its row,
-// under the code that the handoff tools give it. An error that decides nothing
-// stays as it is.
+// reservationRefusal makes a refused path a decision about its row. An error
+// that decides nothing stays as it is.
 func reservationRefusal(r recordrelations.WriteRequest, err error) error {
-	for _, decided := range []error{ErrPathEscape, ErrSessionNotFound} {
-		if errors.Is(err, decided) {
-			return &recordrelations.RequestInvalidError{Table: string(r.Relation), Reason: decided.Error(), RowID: requestedPath(r)}
-		}
+	if errors.Is(err, ErrPathEscape) {
+		return &recordrelations.RequestInvalidError{Table: string(r.Relation), Reason: string(recordrelations.ReasonPathOutsideFolders), RowID: requestedPath(r)}
 	}
 	return err
 }
@@ -162,7 +156,7 @@ func (s *ReservationRows) Apply(ctx context.Context, tx *sql.Tx, _ recordcommits
 		result := recordcommits.RowResult{RowID: p.Path, JobID: p.JobID}
 		switch r.Op {
 		case recordrelations.RequestInsert:
-			result.Outcome, result.Changed, err = s.reserve(ctx, tx, p)
+			result.Outcome, result.Other, result.Changed, err = s.reserve(ctx, tx, p)
 		case recordrelations.RequestDelete:
 			var released int
 			released, err = s.calls.release(ctx, tx, p.SessionID, p.JobID, []reservedFile{p.file()})
@@ -181,19 +175,20 @@ func (s *ReservationRows) Apply(ctx context.Context, tx *sql.Tx, _ recordcommits
 	return out, nil
 }
 
-func (s *ReservationRows) reserve(ctx context.Context, tx *sql.Tx, p preparedReservation) (outcome string, changed bool, err error) {
+func (s *ReservationRows) reserve(ctx context.Context, tx *sql.Tx, p preparedReservation) (outcome, held string, changed bool, err error) {
 	result, err := s.calls.reserve(ctx, tx, p.SessionID, p.JobID, []reservedFile{p.file()})
 	if err != nil {
-		return "", false, err
+		return "", "", false, err
 	}
 	if len(result.Blocked) > 0 {
-		return pathBlocked, false, nil
+		held = result.Files[0].Nested
+		return Conflict{Held: true, Nested: held}.Outcome(), held, false, nil
 	}
 	outcome = pathReserved
 	if p.RawPath != "" && p.RawPath != p.Path {
 		outcome = pathReservedNormalized
 	}
-	return outcome, result.Files[0].Added, nil
+	return outcome, "", result.Files[0].Added, nil
 }
 
 func (p preparedReservation) file() reservedFile { return reservedFile{p.RootID, p.Rel, p.Path} }
@@ -238,15 +233,7 @@ func (s *ReservationRows) Committed(ctx context.Context, c recordcommits.Commit,
 	}
 }
 
-// Act subjects each path to the approval rule for its operation.
-func (*ReservationRows) Act(r recordrelations.WriteRequest) (string, map[string]any, error) {
-	args := map[string]any{"paths": []any{requestedPath(r)}}
-	switch r.Operation {
-	case "path_reservations.reserve":
-		return toolcontract.ToolHandoffReserve, args, nil
-	case "path_reservations.release":
-		return toolcontract.ToolHandoffRelease, args, nil
-	default:
-		return "", nil, &recordrelations.RequestInvalidError{Table: string(r.Relation), Reason: string(recordrelations.ReasonUnknownOperation)}
-	}
+// Act states the call of the handoff tool that changes the same path.
+func (*ReservationRows) Act(r recordrelations.WriteRequest) (recordcommits.Act, error) {
+	return recordcommits.Act{Args: map[string]any{"paths": []any{requestedPath(r)}}}, nil
 }

@@ -61,6 +61,13 @@ func ReadRequirements(ctx context.Context, rc ReaderContext, req recordrelations
 		}
 		out, unreadable = append(out, rows...), gaps
 	}
+	if kinds := shownPlanKinds(shown); len(kinds) > 0 && asksForPlan(sessionID, idFilter) {
+		rows, err := readPlanRequirements(ctx, rc, sessionID, kinds, idFilter)
+		if err != nil {
+			return nil, nil, err
+		}
+		out = append(out, rows...)
+	}
 	return out, gapsOfRead(withheld, unreadable, idFilter, len(out)), nil
 }
 

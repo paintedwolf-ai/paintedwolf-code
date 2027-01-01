@@ -432,6 +432,7 @@ func TestLaterProgramJoinsAContinuedCall(t *testing.T) {
 	if !strings.Contains(got.content, "joined=7") {
 		t.Fatalf("join lost the exit status: %s", got.content)
 	}
+	showCommandEnd(t, f, running.Handle)
 	owner := watch.Owner{Kind: watch.OwnerSession, ProjectID: testdbseed.DefaultProjectID, SessionID: f.Session}
 	_, has, err := watch.ReserveCollectBatch(t.Context(), store, owner, inject.WatchDestination{Key: "req:joined:1"})
 	testutil.FailErr(t, "collect after explicit join", err)

@@ -1,0 +1,90 @@
+package commandsurface
+
+import (
+	"context"
+	"strings"
+
+	"mvdan.cc/sh/v3/expand"
+	"mvdan.cc/sh/v3/pattern"
+
+	"github.com/lycaon/lycaon/internal/exec"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+)
+
+// WrittenCommands are the simple commands of a program's text, those inside its
+// control flow and substitutions included. A word that expands a value stays as
+// it is written; a command whose name does is left out.
+func WrittenCommands(ctx context.Context, text string) ([]exec.Stage, error) {
+	limits, err := toolcontract.CatalogProgramMemoryLimits()
+	if err != nil {
+		return nil, err
+	}
+	memory, err := toolcontract.NewProgramMemory(limits)
+	if err != nil {
+		return nil, err
+	}
+	parsed, err := ParseAdmitted(ctx, memory, []byte(text), ParseOptions{SourceName: "written"})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = parsed.Close() }()
+	snapshot, err := parsed.SnapshotWithMemory(ctx, memory)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = snapshot.Close() }()
+	var stages []exec.Stage
+	WalkSimpleCommands(snapshot.Plan.Statements, func(command SimpleCommand) {
+		words := make([]string, len(command.Words))
+		for i, word := range command.Words {
+			written, static, _ := WrittenWord(word)
+			if !static {
+				if i == 0 {
+					return
+				}
+				written = text[word.Span.StartByte:word.Span.EndByte]
+			}
+			words[i] = written
+		}
+		if len(words) > 0 {
+			stages = append(stages, exec.Stage{Name: words[0], Args: words[1:]})
+		}
+	})
+	return stages, nil
+}
+
+// WrittenWord is a word's text after quote removal, as expansion removes
+// quotes. static is false for a word that expands a value. fixed is false when
+// the word can still become other text: it names the home directory or is a
+// pathname pattern.
+func WrittenWord(word DeferredWord) (text string, static, fixed bool) {
+	if _, ok := StaticWordText(word); !ok {
+		return "", false, false
+	}
+	var b strings.Builder
+	fixed = true
+	literal := func(value string, quote expand.QuoteContext) {
+		expand.RemoveQuotes(value, quote, func(piece string, escaped bool) {
+			b.WriteString(piece)
+			if quote == expand.UnquotedText && !escaped && pattern.HasMeta(piece, 0) {
+				fixed = false
+			}
+		})
+	}
+	for i, part := range word.Parts {
+		switch part := part.(type) {
+		case LiteralPart:
+			fixed = fixed && (i > 0 || !strings.HasPrefix(part.Value, "~"))
+			literal(part.Value, expand.UnquotedText)
+		case SingleQuotedPart:
+			b.WriteString(part.Value)
+		case DoubleQuotedPart:
+			for _, inner := range part.Parts {
+				if text, ok := inner.(LiteralPart); ok {
+					literal(text.Value, expand.DoubleQuotedText)
+				}
+			}
+		}
+	}
+	return b.String(), true, fixed
+}

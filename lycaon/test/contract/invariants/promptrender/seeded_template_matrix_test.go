@@ -32,6 +32,7 @@ func TestPromptRenderReachFailsOnASeededTemplate(t *testing.T) {
 	// attributed.
 	staleArg := string(stockKick) + "\nAsk again with `ask_user(prompt=…, wait_ms=500)`.\n"
 	ownArg := string(stockKick) + "{% if profile_has_ask_user %}\nAsk again with `ask_user(prompt=…)`.\n{% endif %}"
+	recipients := holdCoordinatorRecipients(t)
 	for name, tc := range map[string]struct {
 		overlay string
 		want    invariantstest.Outcome
@@ -51,7 +52,7 @@ func TestPromptRenderReachFailsOnASeededTemplate(t *testing.T) {
 			requireRender(t, err)
 			stock.Site = corpus.Path("lycaon/" + protectedpath.PromptFilesDirName)
 			var violations []string
-			checkCoordinatorKicks(t, stock, func(v string) { violations = append(violations, v) })
+			checkCoordinatorKicks(t, stock, recipients, func(v string) { violations = append(violations, v) })
 			if (len(violations) > 0) != (tc.want == invariantstest.Violates) {
 				t.Fatalf("unexpected violations: %v", violations)
 			}

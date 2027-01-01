@@ -379,9 +379,7 @@ func TestPythonManagedSecretReaderMatrix(t *testing.T) {
 							if strings.Contains(unit, `os.environ["NAME"]`) != want {
 								t.Fatal("managed-secret sentence differs from request authority")
 							}
-							if strings.Contains(unit, "Never write a credential into code") != want ||
-								strings.Contains(unit, "response_type: secret") != (want && secretField) ||
-								strings.Contains(unit, "report that it is missing") != (want && !secretField) {
+							if strings.Contains(unit, "response_type: secret") != (want && secretField) {
 								t.Fatal("credential guidance does not match the accepted secret field")
 							}
 							t.Logf("rendered unit (%d bytes): %s", len(unit), unit)

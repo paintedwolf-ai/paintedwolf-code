@@ -32,7 +32,9 @@ func ProgressHandler(store progress.Store, reconciliation progress.TxReconciler)
 				BeforeEffect: true,
 			}
 		}
-		result, err := store.Apply(ctx, root, mutation, progress.ApplyOptions{TurnID: tctx.Turn.UserIntentID,
+		result, err := store.Apply(ctx, root, mutation, progress.ApplyOptions{
+			TurnID:      tctx.Turn.UserIntentID,
+			ReportTurn:  progress.OnReportTurn(tctx.Turn.TurnSurfaceID),
 			PrincipalID: root,
 			Reconciler:  reconciliation,
 		})
@@ -64,7 +66,7 @@ func ProgressHandler(store progress.Store, reconciliation progress.TxReconciler)
 		var sourceArtifact *progress.VerificationArtifact
 		if rev, digest := sourceledger.VerificationState(ctx, tctx.Source.Observations, tools.HostWriteRoot(tctx)); rev != "" && digest != "" {
 			sourceArtifact = &progress.VerificationArtifact{
-				Kind:     "source_tree",
+				Kind:     progress.VerificationArtifactSourceTree,
 				Identity: digest,
 				Version:  rev,
 			}

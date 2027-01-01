@@ -49,9 +49,8 @@ func (m GitMutations) Operate(ctx context.Context, tc tools.ToolContext, req git
 			return git.OperationResult{}, err
 		}
 	}
-	req.Review = func(ctx context.Context, files []git.RestoreFile) error {
-		return reviewGitFiles(ctx, tc, m.Boundary, tool, files)
-	}
+	review := gitReview{tc: tc, boundary: m.Boundary, tool: tool}
+	req.Review = review.review
 	ctx, historyErr := tools.GitHistoryContext(ctx, tc, cwd)
 	if historyErr != nil {
 		return git.OperationResult{}, historyErr
@@ -62,6 +61,7 @@ func (m GitMutations) Operate(ctx context.Context, tc tools.ToolContext, req git
 	}
 	req.BeforeWorktree = m.BeforeWorktree
 	result, err = m.Git.Operate(ctx, target, req)
+	review.keepReservations(result)
 	if err != nil && !result.Attempted {
 		return result, preconditionReject(err, tool)
 	}
