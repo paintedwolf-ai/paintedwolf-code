@@ -216,12 +216,9 @@ func runRestore(ctx context.Context, p Prepared, tc tools.ToolContext, dir strin
 	source, _ := optionValue(p.Argv, "-s")
 	staged := has(p.Argv, "-S")
 	worktree := has(p.Argv, "-W")
-	paths, err := expandRestorePaths(ctx, p, dir, repo.Root, p.Argv.Operands().Values(), source)
+	paths, err := repoRelPaths(ctx, p, dir, repo.Root, p.Argv.Operands().Values())
 	if err != nil {
 		return settleRestoreError(err, stderr)
-	}
-	if len(paths) == 0 {
-		return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone}, nil
 	}
 	mut := p.mutations()
 	restored, err := mut.Restore(ctx, tc, git.GitRestoreOpts{Paths: paths, Source: source, Staged: staged, Worktree: worktree})
@@ -229,9 +226,13 @@ func runRestore(ctx context.Context, p Prepared, tc tools.ToolContext, dir strin
 		return settleRestoreError(err, stderr)
 	}
 	if staged {
-		unstageRecorded(p.owners, tc.ChatSessionID(), repo.Root, restored)
+		unstageRecorded(p.owners, tc.ChatSessionID(), repo.Root, paths)
 	}
-	return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectCompleted}, nil
+	certainty := toolcontract.EffectCompleted
+	if len(restored) == 0 {
+		certainty = toolcontract.EffectNone
+	}
+	return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: certainty}, nil
 }
 
 func runCheckout(ctx context.Context, p Prepared, tc tools.ToolContext, dir string, repo gitrepo.Repo, out *meteredOutput, stderr io.Writer) (toolcontract.ProducerResult, error) {

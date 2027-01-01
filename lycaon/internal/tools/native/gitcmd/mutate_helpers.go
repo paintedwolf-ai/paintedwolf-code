@@ -127,12 +127,11 @@ func unstageRecorded(o *Owners, sessionID, repoRoot string, paths []string) {
 		return
 	}
 	for _, p := range paths {
-		p = filepath.ToSlash(p)
-		if p == "." {
-			clear(set)
-			return
+		for recorded := range set {
+			if matchesDirPrefix(recorded, p) {
+				delete(set, recorded)
+			}
 		}
-		delete(set, p)
 	}
 }
 

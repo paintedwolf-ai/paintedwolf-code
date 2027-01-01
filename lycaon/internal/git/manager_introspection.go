@@ -136,44 +136,39 @@ func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, o
 			return err
 		}
 	}
+	prepared, err := prepareRestoreReview(ctx, dir, source, staged, worktree, opts.Paths)
+	if err != nil {
+		return err
+	}
+	defer prepared.close()
+	if len(prepared.files) == 0 {
+		return nil
+	}
 	if opts.Review != nil {
-		prepared, err := prepareRestoreReview(ctx, dir, source, staged, worktree, opts.Paths)
-		if err != nil {
-			return err
-		}
-		defer prepared.close()
 		if err := opts.Review(ctx, prepared.files); err != nil {
 			return err
 		}
-		release, err := gitlease.Repository(ctx, dir)
-		if err != nil {
-			return err
-		}
-		defer release()
-		if err := prepared.validate(ctx, dir); err != nil {
-			return err
-		}
-		source = prepared.source
-	} else {
-		release, err := gitlease.Repository(ctx, dir)
-		if err != nil {
-			return err
-		}
-		defer release()
 	}
-	args := []string{"--literal-pathspecs", "restore"}
-	if source != "" {
-		args = append(args, "--source="+source)
+	release, err := gitlease.Repository(ctx, dir)
+	if err != nil {
+		return err
 	}
+	defer release()
+	if err := prepared.validate(ctx, dir); err != nil {
+		return err
+	}
+	args := []string{"--literal-pathspecs", "restore", "--source=" + prepared.source, "--pathspec-from-file=-", "--pathspec-file-nul"}
 	if staged {
 		args = append(args, "--staged")
 	}
 	if worktree {
 		args = append(args, "--worktree")
 	}
-	args = append(args, "--")
-	args = append(args, opts.Paths...)
-	out, code, err := gitexec.Run(ctx, dir, args, hermeticOpts(0))
+	// Git gets the compared files, not the folders: it cannot reach a file the
+	// review did not show.
+	run := hermeticOpts(0)
+	run.Input = []byte(strings.Join(prepared.changedPaths(), "\x00"))
+	out, code, err := gitexec.Run(ctx, dir, args, run)
 	if err != nil {
 		return err
 	}
@@ -182,24 +177,6 @@ func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, o
 	}
 	notifyRepoChange(ctx, dir, repochange.WorktreeChanged)
 	return nil
-}
-
-// PathsDifferingFrom lists the paths at or below path whose worktree or index
-// entry differs from source. Both names of a renamed file are listed.
-func PathsDifferingFrom(ctx context.Context, dir, source, path string) ([]string, error) {
-	if err := validateGitRef(source, "restore source"); err != nil {
-		return nil, err
-	}
-	var out []string
-	for _, side := range [][]string{nil, {"--cached"}} {
-		args := append([]string{"--literal-pathspecs", "diff", "--name-only", "--no-renames", "-z"}, side...)
-		paths, err := gitPaths(ctx, dir, append(args, source, "--", path)...)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, paths...)
-	}
-	return out, nil
 }
 
 // RevParse resolves refs to SHAs (peeled for annotated tags).
