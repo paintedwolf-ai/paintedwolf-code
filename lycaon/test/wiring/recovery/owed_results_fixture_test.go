@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/owedresults"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/scan"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
@@ -190,9 +191,10 @@ func (m *owedModel) worker(ctx context.Context, req modelcall.CompletionRequest)
 	if err := m.work.pass(ctx); err != nil {
 		return nil, err
 	}
-	// A scout's report is accepted only once it has read something.
-	if !calledTool(req.Messages, "command") {
-		return toolCall("read-1", "command", map[string]any{"command": "cat main.go"}), nil
+	// A scout's report is accepted only once it has read something. A process can
+	// end during the read, and the refused report then says to read again.
+	if !calledTool(req.Messages, "command") || lastResultCode(req.Messages) == policycode.WorkerScoutNoSurveyEvidence.String() {
+		return toolCall(uuid.NewString(), "command", map[string]any{"command": "cat main.go"}), nil
 	}
 	// A process can end before it stored the question, so only an answer ends
 	// the asking.
@@ -203,6 +205,15 @@ func (m *owedModel) worker(ctx context.Context, req modelcall.CompletionRequest)
 		return owedReport("partial", "Read half of main.go.", "The other half is unread."), nil
 	}
 	return owedReport("complete", "Read main.go."), nil
+}
+
+func lastResultCode(messages []wire.Message) string {
+	for _, msg := range slices.Backward(messages) {
+		if msg.ToolResult != nil {
+			return msg.ToolResult.PrimaryCode()
+		}
+	}
+	return ""
 }
 
 func answersWorker(msg wire.Message) bool {

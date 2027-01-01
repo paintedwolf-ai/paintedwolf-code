@@ -54,10 +54,18 @@ func writesTo(point string, tables ...string) bool {
 	})
 }
 
+// claimRenewal is the commit that extends a worker's claim. It comes by the
+// clock, and a kill at it leaves the same facts as one at the commit before it,
+// so it is never a planned kill.
+const claimRenewal = "history_storage_clock:update worker_jobs:update"
+
 // owedPoints are the commits between which a finish is on its way: from the
 // one before the session is owed it to the one after it was shown.
 func owedPoints(points []string, kind owedKind) []string {
-	carrying := slices.DeleteFunc(points, func(point string) bool { return !writesTo(point, owedTables...) })
+	carrying := slices.DeleteFunc(slices.Clone(points), func(point string) bool {
+		label, _, _ := strings.Cut(point, " #")
+		return label == claimRenewal || !writesTo(point, owedTables...)
+	})
 	isRow := func(point string) bool { return writesTo(point, "owed_results") }
 	opened := slices.IndexFunc(carrying, isRow)
 	if opened < 0 {
@@ -73,6 +81,26 @@ func owedPoints(points []string, kind owedKind) []string {
 		}
 	}
 	return carrying[max(opened-1, 0):min(shown+2, len(carrying))]
+}
+
+// callPoints are the steps of the worker's calls before its finish is owed: each
+// call starts, settles, and has its result stored.
+func callPoints(points []string) []string {
+	var steps []string
+	settled := false
+	for _, point := range points {
+		switch {
+		case writesTo(point, "owed_results"):
+			return steps
+		case writesTo(point, "invocation_receipts"):
+			settled = strings.Contains(point, "invocation_receipts:update")
+			steps = append(steps, point)
+		case settled && strings.Contains(point, "messages:insert"):
+			settled = false
+			steps = append(steps, point)
+		}
+	}
+	return nil
 }
 
 // killed is whether the sweep kills the scenario. What the session does decides
@@ -149,7 +177,16 @@ func TestFinishReachesItsSessionOnceAcrossKills(t *testing.T) {
 		if !r.scenario.killed() {
 			continue
 		}
-		for _, point := range owedPoints(readCommitPoints(t, r.dir), r.scenario.kind) {
+		points := readCommitPoints(t, r.dir)
+		planned := owedPoints(points, r.scenario.kind)
+		if r.scenario == (owedScenario{owedWorker, owedIdle, false}) {
+			calls := callPoints(points)
+			if len(calls) < 6 {
+				t.Errorf("the worker's read and its report have %d steps: %v", len(calls), calls)
+			}
+			planned = append(calls, planned...)
+		}
+		for _, point := range planned {
 			killed = append(killed, &run{scenario: r.scenario, point: point})
 		}
 	}
