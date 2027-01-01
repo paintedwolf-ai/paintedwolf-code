@@ -704,8 +704,8 @@ func TestNothingRunsAfterTheRowThatDecidesTheTurn(t *testing.T) {
 	const row = "INSERT INTO host_resources(name) VALUES ('asked')"
 	for _, c := range []struct {
 		name, after string
-		code              policycode.Code
-		applied           []string
+		code        policycode.Code
+		applied     []string
 	}{
 		{"nothing", "", policycode.Code{}, []string{"asked"}},
 		{"a read", "SELECT finding_id FROM shared_findings", policycode.RecordAfterTurnEnd, []string{"asked"}},
