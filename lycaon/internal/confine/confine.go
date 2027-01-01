@@ -396,8 +396,8 @@ func renderSeatbeltProfile(c Confinement, sockets socketref.Adapter) (string, er
 		return "", err
 	}
 	var b strings.Builder
-	deny := denyReport(c.refusalTag, "")
-	denyDir := denyReport(c.refusalTag, " "+refusalDirectoryMarker)
+	deny := ruleMessage(c.refusalTag, "")
+	denyDir := ruleMessage(c.refusalTag, " "+refusalDirectoryMarker)
 	b.WriteString("(version 1)\n")
 	b.WriteString("(deny default" + deny + ")\n")
 	writeProcessAllows(&b, c.ProcessControl)
@@ -415,9 +415,9 @@ func renderSeatbeltProfile(c Confinement, sockets socketref.Adapter) (string, er
 	return b.String(), nil
 }
 
-// denyReport is the modifier a deny rule carries so the kernel's report of
-// what it refused names the action (and optional marker); empty when unbound.
-func denyReport(tag, suffix string) string {
+// ruleMessage is the modifier a rule carries so the kernel's report of it names
+// the action (and optional marker); empty when unbound.
+func ruleMessage(tag, suffix string) string {
 	if tag == "" {
 		return ""
 	}
@@ -572,7 +572,7 @@ func filesystemRules(c Confinement) (FilesystemRules, error) {
 	rules.add(denySpecRule(specs, FloorAgentPolicy))
 	rules.add(protectedGrantRule(c.PolicyWriteGrants))
 	addPolicyLookups(&rules, agentPolicyLookups(c.Roots, writeRoots), c.PolicyWriteGrants)
-	rules.add(denySpecRule(specs, FloorControlPlane))
+	rules.add(denySpecRule(specs, FloorControlPlane, FloorRecoveryStore))
 	// Raw disk devices stay unwritable under every grant.
 	rules.add(fsRule{op: opWrite, matches: []fsMatch{
 		{regex: "^/dev/disk", layer: FloorControlPlane},
@@ -587,6 +587,7 @@ func filesystemRules(c Confinement) (FilesystemRules, error) {
 	// An ordinary directory grant must not move a control-plane parent.
 	pins := controlPlaneAncestorPins(writeRoots, controlPlaneReadDenyRootsResolved())
 	rules.add(fsRule{op: opUnlink, matches: literalMatches(pins, FloorControlPlane)})
+	rules.add(fsRule{op: opUnlink, matches: heldOverlays(c.Roots, writeRoots, c.PolicyWriteGrants)})
 	if err := rules.checkStringLengths(); err != nil {
 		return rules, err
 	}

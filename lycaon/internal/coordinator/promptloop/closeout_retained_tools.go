@@ -86,7 +86,7 @@ func commandsHadEffects(history []api.Message, assistantMessageID string, comman
 // commandHadEffects reads the host's own record. A command the host never started had
 // none; one that did not settle, or whose outcome cannot be read, may have had some.
 func commandHadEffects(result *api.ToolResult) bool {
-	if refused := result.Invocation; leftUnstarted(result) || refused != nil && refused.Status == api.InvocationStatusRejected && !refused.Invoked {
+	if receipt := result.Invocation; leftUnstarted(result) || receipt != nil && receipt.NotInvoked() {
 		return false
 	}
 	var outcome struct {

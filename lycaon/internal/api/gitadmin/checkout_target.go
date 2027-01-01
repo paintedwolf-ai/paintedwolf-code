@@ -357,7 +357,7 @@ func buildLockedMutationContext(
 // change would have replaced.
 func ignoredInTheWay(err error) []string {
 	var refused *git.OperationError
-	if errors.As(err, &refused) && refused.Reason == git.ReasonIgnoredFilesInTheWay {
+	if errors.As(err, &refused) && refused.Reason == git.RefusedIgnoredFilesInTheWay {
 		return refused.Paths
 	}
 	return nil

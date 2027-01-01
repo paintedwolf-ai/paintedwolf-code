@@ -161,7 +161,7 @@ func collectRequestTimeAuthorityWitnesses(t *testing.T) []rejectinventory.Witnes
 	recordReject(
 		"validate_operation_effect_denied",
 		"COMMAND_EFFECT_NOT_ALLOWED",
-		rejectinventory.MethodIdentity(toolcontract.CommandEffects(0), "Allows"),
+		"(github.com/lycaon/lycaon/internal/toolexecution.ProgramSurface).admitEffects",
 		readOnlyImplSurface.ValidateOperation(writeBound),
 		rejectinventory.Source{Function: "(github.com/lycaon/lycaon/internal/toolexecution.ProgramSurface).ValidateOperation", Target: "(github.com/lycaon/lycaon/internal/toolexecution.ProgramSurface).boundEffectReject"},
 	)

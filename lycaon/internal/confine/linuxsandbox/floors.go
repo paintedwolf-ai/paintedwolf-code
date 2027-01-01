@@ -51,7 +51,7 @@ func newCreationFloors(fs Filesystem) creationFloors {
 		writeFiles: fs.WriteFiles,
 		hidden:     fs.Hidden,
 		restored:   fs.Restored,
-		pinned:     fs.PinnedAncestors,
+		pinned:     slices.Concat(fs.PinnedAncestors, fs.HeldEntries),
 		rules:      compilePathRules(fs.PathRules),
 		protected:  map[string]bool{},
 		above:      map[string]bool{},

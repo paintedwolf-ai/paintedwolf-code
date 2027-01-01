@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -106,21 +108,36 @@ type programEnding struct {
 	encodeErr  error
 	shownOnce  sync.Once
 	shown      []api.ShownEnd
+	// fires are the subscription fires that the result of a program that left its
+	// call shows, still held from other waits.
+	fires []tools.ShownFire
 	// feedback is what the program raised and its call's result did not tell.
 	feedback guidance.ToolResultFacts
 	// told is the part of feedback that the result of a promotion tells.
 	told []api.ToolFeedback
 }
 
+// takeFires returns the subscription fires that the program's output still shows,
+// and ends the reservations of those in an output that was cut or withheld.
+func (e *programEnding) takeFires(run *programRun) []tools.ShownFire {
+	fires := run.tc.Effects.Out.TakeShownFires()
+	if len(owedresults.StillShown(tools.FireEnds(fires), e.settlement.outcome.loss())) == 0 {
+		tools.ReleaseFires(fires)
+		return nil
+	}
+	return fires
+}
+
 // shownEnds names the finished work whose end the program's result shows, after
-// what the program cut or withheld of its own output. It stays owed until a message with the result is stored, so a program without a
-// result, or a result that is never stored, loses nothing.
+// what the program cut or withheld of its own output. It stays owed until a
+// message with the result is stored, so a program without a result, or a result that is never stored, loses nothing.
 func (e *programEnding) shownEnds(run *programRun) []api.ShownEnd {
 	if _, err := e.content(); err != nil {
 		return nil
 	}
 	e.shownOnce.Do(func() {
-		e.shown = owedresults.StillShown(run.tc.Effects.Out.TakeShownEnds(), e.settlement.outcome.loss())
+		shown := owedresults.StillShown(run.tc.Effects.Out.TakeShownEnds(), e.settlement.outcome.loss())
+		e.shown = append(shown, tools.FireEnds(e.fires)...)
 	})
 	return e.shown
 }
@@ -150,7 +167,7 @@ func (e *programEnding) releaseNotices() {
 }
 
 // attend returns completion, parks an explicit wait, or exposes a running
-// program after the foreground budget.
+// program once it listens on its approved ports or the foreground budget ends.
 func (r *ProgramRuntime) attend(callCtx context.Context, e *programEvaluation) (string, error) {
 	ending := &programEnding{done: make(chan struct{})}
 	ending.jobs = sync.OnceValue(func() []ProgramBackgroundJob {
@@ -164,10 +181,13 @@ func (r *ProgramRuntime) attend(callCtx context.Context, e *programEvaluation) (
 	defer budget.Close()
 	expired := budget.Expired()
 	e.waits = &programWaits{clock: e.ports.Clock, budget: budget}
-	e.stages = &programstages.Tracker{}
+	e.stages = programstages.New()
 	e.park.wentOn = e.stages.WentOn
 	e.park.personWait = e.waits.personWait
 	e.ctx = programstages.WithTracker(personwait.WithObserver(e.ctx, e.waits), e.stages)
+	//nolint:contextcheck // A look serves the evaluation, which outlives a parked call.
+	wrote := func() { e.stages.Wrote(e.ctx) }
+	e.stdout.wrote, e.stderr.wrote = wrote, wrote
 	//nolint:contextcheck // Detached evaluation outlives a parked call.
 	go func() {
 		ending.settlement, ending.err = r.finish(e)
@@ -175,10 +195,18 @@ func (r *ProgramRuntime) attend(callCtx context.Context, e *programEvaluation) (
 		ending.personWait = e.waits.personWait(ending.finishedAt)
 		close(ending.done)
 	}()
+	ready := e.stages.Ready()
+	if e.untilComplete {
+		ready = nil // The agent asked for the end.
+	}
 	for waiting := true; waiting; {
 		select {
 		case <-ending.done:
 			waiting = false
+		case <-ready:
+			if callCtx.Err() == nil && e.stages.ListensEverywhere() {
+				return r.handOver(callCtx, e, ending, startedAt)
+			}
 		case <-expired:
 			select {
 			case <-ending.done:
@@ -198,11 +226,8 @@ func (r *ProgramRuntime) attend(callCtx context.Context, e *programEvaluation) (
 						continue
 					}
 				}
-				res, err := r.continueProgram(callCtx, e, ending, startedAt)
-				if err == nil {
-					stateProgramFeedback(e)
-				}
-				return res, err
+				e.stages.Look(callCtx)
+				return r.handOver(callCtx, e, ending, startedAt)
 			}
 		case blocked := <-e.park.parks:
 			if parked, ok, _ := r.parkProgram(callCtx, e, ending, blocked); ok {
@@ -214,6 +239,9 @@ func (r *ProgramRuntime) attend(callCtx context.Context, e *programEvaluation) (
 	if out := e.callTC.Effects.Out; out != nil {
 		program := e.run.tc.Effects.Out
 		e.run.reported.Store(true)
+		for _, fire := range ending.takeFires(e.run) {
+			out.AddShownFire(fire)
+		}
 		out.MergeChild(context.WithoutCancel(callCtx), program, tools.MergeProgram)
 		out.CommandProgram, out.SourceRun = program.CommandProgram, program.SourceRun
 		out.ProgramRefusal = program.ProgramRefusal
@@ -226,6 +254,15 @@ func (r *ProgramRuntime) attend(callCtx context.Context, e *programEvaluation) (
 		e.callTC.Effects.Out.AddShownEnd(end)
 	}
 	return ending.content()
+}
+
+// handOver ends the call with the running program's job.
+func (r *ProgramRuntime) handOver(ctx context.Context, e *programEvaluation, ending *programEnding, startedAt time.Time) (string, error) {
+	result, err := r.continueProgram(ctx, e, ending, startedAt)
+	if err == nil {
+		stateProgramFeedback(e)
+	}
+	return result, err
 }
 
 // stateProgramFeedback puts what the program's children observed for the
@@ -400,6 +437,7 @@ func (r *ProgramRuntime) recordDetachedSettlement(ctx context.Context, run *prog
 		r.recordParkedRun(ctx, run)
 		run.reported.Store(true)
 		ending.feedback = recordDetachedEffects(ctx, r.Effects, run, observationFact(run.window.fact()))
+		ending.fires = ending.takeFires(run)
 		reviewProgramPathRefusals(ctx, r, run)
 	})
 }
@@ -427,15 +465,14 @@ func recordDetachedRun(ctx context.Context, sourceRuns SourceRunRecorder, sessio
 func recordDetachedEffects(ctx context.Context, effects tools.ProgramEffectSink, run *programRun, observed *api.ActionFact) guidance.ToolResultFacts {
 	run.tc.StateSyntaxFindings(ctx)
 	raised := run.tc.Effects.Out.TakeFeedback()
-	late := run.tc.Effects.Out.TakeCommitted()
-	nothing := !late.FilesChanged() && len(late.FileEdits) == 0 && late.FileEditsOmitted == 0 && late.SourceContext == nil && observed == nil
-	if effects == nil || nothing {
-		return raised
+	committed := run.tc.Effects.Out.TakeCommitted()
+	late := tools.ProgramEffects{
+		FilesChanged: committed.FilesChanged(), FileEdits: committed.FileEdits, OmittedEdits: committed.OmittedEdits,
+		SourceContext: committed.SourceContext, Observation: observed,
 	}
-	effects.AppendProgramEffects(ctx, run.tc.Identity.SessionID, run.tc.Identity.ToolCallID, tools.ProgramEffects{
-		FilesChanged: late.FilesChanged(), FileEdits: late.FileEdits, Omitted: late.FileEditsOmitted, OmittedEdits: late.OmittedFileEdits(),
-		SourceContext: late.SourceContext, Observation: observed,
-	})
+	if effects != nil && !late.Empty() {
+		effects.AppendProgramEffects(ctx, run.tc.Identity.SessionID, run.tc.Identity.ToolCallID, late)
+	}
 	return raised
 }
 
@@ -447,7 +484,7 @@ func storeLateEdits(ctx context.Context, effects tools.ProgramEffectSink, run *p
 	}
 	run.tc.Effects.Out.StoreEditsWith(ctx, func(ctx context.Context, edits *tools.ToolInvocationOut) {
 		effects.AppendProgramEffects(ctx, run.tc.Identity.SessionID, run.tc.Identity.ToolCallID, tools.ProgramEffects{
-			FilesChanged: edits.FilesChanged(), FileEdits: edits.FileEdits, Omitted: edits.FileEditsOmitted, OmittedEdits: edits.OmittedFileEdits(), SourceContext: edits.SourceContext,
+			FilesChanged: edits.FilesChanged(), FileEdits: edits.FileEdits, OmittedEdits: edits.OmittedEdits, SourceContext: edits.SourceContext,
 		})
 	})
 }
@@ -566,7 +603,8 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 		checked(context.WithoutCancel(ctx))
 		invocationErr := e.invokeSettlement(ctx)
 		settlement, err := settleProgram(ctx, r.Recorder, run, result, evaluated, stopped)
-		settled <- errors.Join(invocationErr, err)
+		err = errors.Join(invocationErr, err)
+		settled <- err
 		delayed.onAfterJobs(ctx, settlement, err)
 		lifetime.settled()
 	})
@@ -582,6 +620,13 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 	if errors.Is(evalErr, ErrProgramInterrupted) {
 		// The interruption canceled the program; its refusal still renders.
 		feedbackCtx = context.WithoutCancel(ctx)
+		ran, err := r.Recorder.InterruptedCallRan(feedbackCtx, run.tc.Invocation.ID)
+		if err != nil {
+			return programSettlement{}, errors.Join(evalErr, settleErr, err)
+		}
+		if reject := toolrejection.AsToolReject(evalErr); reject != nil && reject.Code == policycode.ToolOwnerInterrupted {
+			maps.Copy(reject.Data, invocation.InterruptedCallFacts(run.tool, ran))
+		}
 	}
 	var missing *commandprogram.ResultNotRecorded
 	if errors.As(evalErr, &missing) {
@@ -617,6 +662,10 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 		verified:       run.tc.Execution.VerificationCheck,
 		checks:         e.checks,
 		backgroundJobs: reserveBackgroundJobs(ctx, r.Supervisor, r.DerivedWatches, e),
+	}
+	if out := run.tc.Effects.Out; out != nil {
+		out.WithLock(func(out *tools.ToolInvocationOut) { facts.signaled = slices.Clone(out.Command.Signaled) })
+		screenSignaled(context.WithoutCancel(ctx), r.Projector, run, facts.signaled)
 	}
 	if run.window.launchedExternal() {
 		facts.unlisted = []string{UnlistedExternalProcessWrites}

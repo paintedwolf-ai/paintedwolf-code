@@ -9212,8 +9212,10 @@ export interface components {
             /** @description Transcript reads carry one summary and reference per recorded file edit, in order, in place of the edits' text. */
             file_edit_previews?: components["schemas"]["FileEditPreview"][];
             promotion_previews?: components["schemas"]["FileEditPreview"][];
-            /** @description True when the call created, changed, moved or removed a file or folder, also when file_edits has no text change to show for it. Absent on a result stored before the host recorded it; file_edits and file_edits_omitted are then the only sign. */
+            /** @description True when the call created, changed, moved or removed a file or folder, also when file_edits has no text change to show for it. Changes in the chat's scratch folder do not count, so file_edits can list one while this is false. Absent when the host did not record it; file_edits and file_edits_omitted are then the only sign, unless files_changed_unknown is set. */
             files_changed?: boolean;
+            /** @description True when the call may have changed files and its own record of that is lost, such as after a stop of the host. Absent otherwise. */
+            files_changed_unknown?: boolean;
             /** @description Text changes the call made, one per file, from the text before its first write to the text after its last, in the order the files were first written. */
             file_edits?: components["schemas"]["FileEditSnapshot"][];
             /** @description Further text changes the call made that file_edits does not hold because the result reached its bound. Source history holds them. */
@@ -10719,7 +10721,7 @@ export interface components {
             llm_turn_timeout_ms?: number | null;
             /** @description Wall-clock cap (milliseconds) for one host-initiated coordinator prompt turn, in whole seconds. */
             coordinator_host_turn_timeout_ms?: number | null;
-            /** @description Maximum wait() sleep duration (milliseconds) for the coordinator loop, in whole seconds. */
+            /** @description Longest time one sleep or wait may stay parked, in milliseconds (whole seconds). */
             coordinator_max_sleep_ms?: number | null;
             /** @description Wall-clock cap (milliseconds) blocking until parent-session workers finish, in whole seconds. */
             await_parent_workers_timeout_ms?: number | null;
@@ -10752,7 +10754,7 @@ export interface components {
             llm_turn_timeout_ms: number;
             /** @description Wall-clock cap (milliseconds) for one host-initiated coordinator prompt turn, in whole seconds. */
             coordinator_host_turn_timeout_ms: number;
-            /** @description Maximum wait() sleep duration (milliseconds) for the coordinator loop, in whole seconds. */
+            /** @description Longest time one sleep or wait may stay parked, in milliseconds (whole seconds). */
             coordinator_max_sleep_ms: number;
             /** @description Wall-clock cap (milliseconds) blocking until parent-session workers finish, in whole seconds. */
             await_parent_workers_timeout_ms: number;
@@ -13127,7 +13129,8 @@ export interface components {
             evidence_policy: components["schemas"]["InvocationEvidencePolicy"];
             recovery_policy: components["schemas"]["InvocationRecoveryPolicy"];
             status: components["schemas"]["InvocationStatus"];
-            invoked: boolean;
+            /** @description Whether the tool ran. Null means the host does not know, because the call was interrupted after it was given to the tool. */
+            invoked: boolean | null;
             evidence: components["schemas"]["InvocationEvidence"];
             failure?: components["schemas"]["InvocationFailure"];
             isolation?: components["schemas"]["InvocationIsolation"];
@@ -13610,7 +13613,7 @@ export interface components {
          * @description Why a next round called for at settlement was not admitted.
          * @enum {string}
          */
-        WorkerRoundNextRefused: "spend_limit" | "workflow_stopped" | "approval_withdrawn" | "results_waiting" | "result_unsealed" | "write_overlap" | "instructions_unreadable";
+        WorkerRoundNextRefused: "spend_limit" | "workflow_stopped" | "approval_withdrawn" | "results_waiting" | "result_unsealed" | "write_overlap" | "coordination_profile_required" | "instructions_unreadable";
         /** @enum {string} */
         NavigationStatus: "pending" | "resolved" | "ambiguous" | "missing" | "unavailable";
         /**

@@ -151,14 +151,10 @@ func OCREngineLaunch(confinement *confine.Confinement) LaunchPlan {
 	return LaunchPlan{Kind: LaunchOCREngine, Subject: "ocr_engine", Confinement: confinement}
 }
 
-// ScratchDirEnv names the session scratch folder in an agent process's environment.
-const ScratchDirEnv = "SCRATCH_DIR"
-
-// ScratchEnv names a session's scratch folder and gives programs its private
-// temporary folder.
+// ScratchEnv gives programs the private temporary folder of a session.
 func ScratchEnv(sessionScratch string) []string {
 	temp := enginepaths.ProgramTempUnder(sessionScratch)
-	return []string{ScratchDirEnv + "=" + sessionScratch, "TMPDIR=" + temp, "TMP=" + temp, "TEMP=" + temp}
+	return []string{"TMPDIR=" + temp, "TMP=" + temp, "TEMP=" + temp}
 }
 
 // configuredCache keeps the person's own cache variable when it names a path

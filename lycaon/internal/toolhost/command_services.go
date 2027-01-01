@@ -4,31 +4,32 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/progress"
 	"slices"
+	"time"
 
+	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/blobstore"
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/pathgrant"
-	"github.com/lycaon/lycaon/internal/sshproxy"
-	"github.com/lycaon/lycaon/internal/toolexecution"
-	"github.com/lycaon/lycaon/internal/tools/native/command"
-	"github.com/lycaon/lycaon/internal/tools/native/command/messagereads"
-
-	"github.com/lycaon/lycaon/internal/bgprocess"
-	"github.com/lycaon/lycaon/internal/commandsurface"
-	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
+	"github.com/lycaon/lycaon/internal/sshproxy"
+	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
+	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/tools/native/command/messagereads"
+	"github.com/lycaon/lycaon/internal/tools/native/watchcommand"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -126,6 +127,9 @@ func (r *CommandServices) SetBackgroundRegistry(reg *bgprocess.Registry) {
 	}
 	if programs := r.programs(); programs != nil {
 		programs.Supervisor.Background = reg
+		if programs.Executor != nil {
+			programs.Executor.Metadata.SetOpenTerminals(reg.LivePTYs)
+		}
 		if r.reviews != nil {
 			r.reviews.SetStoppedJobsResolver(programs.Supervisor.HeldJobs)
 		}
@@ -306,6 +310,21 @@ func (r *CommandServices) SetProgramEffects(effects tools.ProgramEffectSink) {
 func (r *CommandServices) SetDerivedWatches(registrar command.DerivedWatchRegistrar) {
 	if programs := r.programs(); programs != nil {
 		programs.SetDerivedWatches(registrar)
+	}
+}
+
+// SetWatchBuiltins binds the query subscription runtime for `wait` and `subscribe` builtins.
+func (r *CommandServices) SetWatchBuiltins(fn func(tools.ToolContext) watchcommand.Port) {
+	if programs := r.programs(); programs != nil {
+		programs.WatchBuiltins = fn
+	}
+}
+
+// SetProgramMaxSleep binds the session's coordinator_max_sleep_ms ceiling for
+// `sleep` and blocking `wait` builtins in command programs.
+func (r *CommandServices) SetProgramMaxSleep(fn func(context.Context, string) time.Duration) {
+	if programs := r.programs(); programs != nil {
+		programs.MaxSleep = fn
 	}
 }
 

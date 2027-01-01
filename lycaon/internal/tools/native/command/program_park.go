@@ -12,7 +12,9 @@ import (
 
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
@@ -240,17 +242,34 @@ func screenResume(ctx context.Context, projector *captureprojection.Projector, r
 	if resume == nil || resume.Command == "" {
 		return resume
 	}
-	screening := run.capture.Screening
-	screening.Policy = secretmatch.StreamPolicy{ManagedEchoes: true}
 	text := resume.Command
 	if resume.Cwd != "" {
 		text += "\n" + resume.Cwd
 	}
-	screened, err := projector.ScreenStream(ctx, run.capture.Scope, "capture.native", strings.NewReader(text), io.Discard, screening)
-	if err != nil || screened.Redacted {
+	if carriesSecret(ctx, projector, run, text) {
 		return &commandprogram.Resume{Unavailable: commandprogram.ResumeGapWithheld}
 	}
 	return resume
+}
+
+// screenSignaled fits the command lines of signaled programs for the receipt
+// and leaves out those that carry such text.
+func screenSignaled(ctx context.Context, projector *captureprojection.Projector, run *programRun, signaled []tools.SignaledProgram) {
+	for i := range signaled[:min(len(signaled), receiptSignaledPrograms)] {
+		line := strings.TrimSpace(signaled[i].Command)
+		if line != "" && carriesSecret(ctx, projector, run, line) {
+			line = ""
+		}
+		signaled[i].Command = runeclamp.FitBytes(line, signaledCommandBytes)
+	}
+}
+
+// carriesSecret reports text that output screening would redact or cannot screen.
+func carriesSecret(ctx context.Context, projector *captureprojection.Projector, run *programRun, text string) bool {
+	screening := run.capture.Screening
+	screening.Policy = secretmatch.StreamPolicy{ManagedEchoes: true}
+	screened, err := projector.ScreenStream(ctx, run.capture.Scope, "capture.native", strings.NewReader(text), io.Discard, screening)
+	return err != nil || screened.Redacted
 }
 
 // storedResume is the record a parked program's lease keeps of how to continue

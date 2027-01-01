@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/sourceref"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -109,7 +111,7 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 	for _, edit := range edits.FileEdits {
 		o.RecordFileEdit(edit)
 	}
-	o.FileEdits, o.FileEditsOmitted = o.omittedFileEdits.Merge(o.FileEdits, o.FileEditsOmitted, &edits.omittedFileEdits, edits.FileEditsOmitted)
+	o.FileEdits, o.OmittedEdits.Count = o.OmittedEdits.Files.Merge(o.FileEdits, o.OmittedEdits.Count, &edits.OmittedEdits.Files, edits.OmittedEdits.Count)
 	o.written.Merge(child.written.Take())
 	// The child keeps them: a job it started can still quote a file it wrote.
 	o.writtenSecrets = append(o.writtenSecrets, child.writtenSecrets...)
@@ -144,6 +146,12 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 		o.ChangedFiles.Omitted += child.ChangedFiles.Omitted
 		o.truncateSourceContext()
 	}
+	for _, name := range child.changedDatabases {
+		o.changedDatabases = appendNew(o.changedDatabases, name)
+	}
+	for _, name := range child.recordsWritten {
+		o.recordsWritten = appendNew(o.recordsWritten, name)
+	}
 	o.SourceReads = append(o.SourceReads, child.SourceReads...)
 	for _, tag := range child.SourceDeliveries {
 		o.addSourceDelivery(tag)
@@ -163,6 +171,8 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 	if child.PlanItemCompleted() {
 		o.MarkPlanItemCompleted()
 	}
+	o.Command.Signaled = append(o.Command.Signaled, child.Command.Signaled...)
+	child.Command.Signaled = nil
 	switch scope {
 	case MergeStageOK:
 		for _, item := range child.Facts.Feedback {
@@ -186,10 +196,9 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 	case MergeProgram:
 		o.Facts = o.Facts.Merge(child.Facts)
 		child.Facts.Codes, child.Facts.Feedback = nil, nil
-		o.CommandStarted = o.CommandStarted || child.CommandStarted
-		if child.CommandDeliveryReject != nil {
-			o.CommandDeliveryReject = child.CommandDeliveryReject
-		}
+		o.Command.Started = o.Command.Started || child.Command.Started
+		o.ShownFires = append(o.ShownFires, child.ShownFires...)
+		child.ShownFires = nil
 	}
 }
 
@@ -209,6 +218,8 @@ func (o *ToolInvocationOut) TakeCommitted() *ToolInvocationOut {
 	taken.writtenSecrets = slices.Clone(o.writtenSecrets)
 	taken.ChangedFiles = o.ChangedFiles
 	o.ChangedFiles = ChangedFilesState{}
+	taken.changedDatabases, o.changedDatabases = o.changedDatabases, nil
+	taken.recordsWritten, o.recordsWritten = o.recordsWritten, nil
 	taken.SourceReads, o.SourceReads = o.SourceReads, nil
 	taken.SourceDeliveries, o.SourceDeliveries = o.SourceDeliveries, nil
 	taken.RecordDeliveries, o.RecordDeliveries = o.RecordDeliveries, RecordDeliveries{}
@@ -220,12 +231,90 @@ func (o *ToolInvocationOut) TakeCommitted() *ToolInvocationOut {
 	return taken
 }
 
+// CommandOutcome says what a program that was evaluated did.
+type CommandOutcome struct {
+	// Started records whether any operation started.
+	Started bool
+	// Signaled lists the programs that kill and pkill signaled, in order.
+	Signaled []SignaledProgram
+}
+
+// SignaledProgram is one running program that got a signal. Handle names a job
+// of the session and PID a process under one. The signal is no proof of its end.
+type SignaledProgram struct {
+	Handle  string `json:"handle,omitempty"`
+	PID     int    `json:"pid,omitempty"`
+	Command string `json:"command,omitempty"`
+	Signal  string `json:"signal"`
+}
+
+// ShownFire is a subscription fire that a program printed.
+type ShownFire struct {
+	ID string
+	// Release ends its reservation once the result is stored or will not be.
+	Release func()
+	// LeaveWithJob records that the fire is in the output of a job, so the
+	// message that tells the job's end shows it.
+	LeaveWithJob func(ctx context.Context, handle string) error
+}
+
+// FireEnds names fires for the message that shows them.
+func FireEnds(fires []ShownFire) []api.ShownEnd {
+	ends := make([]api.ShownEnd, 0, len(fires))
+	for _, fire := range fires {
+		ends = append(ends, owedresults.KindWatchFire.End(fire.ID))
+	}
+	return ends
+}
+
+// LeaveFiresWithJob leaves fires with the job that printed them and ends their
+// reservations. One that cannot be recorded is told again.
+func LeaveFiresWithJob(ctx context.Context, handle string, fires []ShownFire) {
+	for _, fire := range fires {
+		if fire.LeaveWithJob == nil || handle == "" {
+			continue
+		}
+		if err := fire.LeaveWithJob(ctx, handle); err != nil {
+			slog.WarnContext(ctx, "a subscription's result is told again after the job that printed it", "handle", handle, "error", err)
+		}
+	}
+	ReleaseFires(fires)
+}
+
+// ReleaseFires ends the reservations of fires.
+func ReleaseFires(fires []ShownFire) {
+	for _, fire := range fires {
+		if fire.Release != nil {
+			fire.Release()
+		}
+	}
+}
+
+// AddShownFire records that the result shows a subscription's fire. Storing the
+// result closes the fire.
+func (o *ToolInvocationOut) AddShownFire(fire ShownFire) {
+	o.WithLock(func(o *ToolInvocationOut) { o.ShownFires = append(o.ShownFires, fire) })
+}
+
+// TakeShownFires drains the fires recorded so far. TakeCommitted leaves them:
+// a result that says only that the program still runs shows none.
+func (o *ToolInvocationOut) TakeShownFires() []ShownFire {
+	if o == nil {
+		return nil
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	taken := o.ShownFires
+	o.ShownFires = nil
+	return taken
+}
+
 // moveEditsLocked leaves each file edit with one holder. The omitted files stay known to o, so
 // that a later edit of one is counted as a change of the same file.
 func (o *ToolInvocationOut) moveEditsLocked(taken *ToolInvocationOut) {
 	taken.FileEdits, o.FileEdits = o.FileEdits, nil
-	taken.FileEditsOmitted, o.FileEditsOmitted = o.FileEditsOmitted, 0
-	taken.omittedFileEdits = o.omittedFileEdits.TakeCommitted()
+	taken.OmittedEdits = OmittedFileEdits{Count: o.OmittedEdits.Count, Files: o.OmittedEdits.Files.TakeCommitted()}
+	o.OmittedEdits.Count = 0
 	taken.filesChanged, o.filesChanged = o.filesChanged, false
 	taken.SourceContext, o.SourceContext = o.SourceContext, nil
 	taken.sourceLocations, o.sourceLocations = o.sourceLocations, nil
@@ -238,11 +327,11 @@ func (o *ToolInvocationOut) StoreEditsWith(ctx context.Context, store func(ctx c
 	run := func(ctx context.Context) {
 		edits := &ToolInvocationOut{}
 		o.WithLock(func(o *ToolInvocationOut) {
-			if o.filesChanged || len(o.FileEdits) > 0 || o.FileEditsOmitted != 0 {
+			if o.filesChanged || len(o.FileEdits) > 0 || o.OmittedEdits.Count != 0 {
 				o.moveEditsLocked(edits)
 			}
 		})
-		if edits.filesChanged || len(edits.FileEdits) > 0 || edits.FileEditsOmitted != 0 {
+		if edits.filesChanged || len(edits.FileEdits) > 0 || edits.OmittedEdits.Count != 0 {
 			store(ctx, edits)
 		}
 	}
@@ -462,14 +551,33 @@ func (o *ToolInvocationOut) spillChangedFile(ctx context.Context, absPath string
 	}
 }
 
+// RecordChangedDatabase names a database that the call changed.
+func (o *ToolInvocationOut) RecordChangedDatabase(name string) {
+	o.WithLock(func(o *ToolInvocationOut) { o.changedDatabases = appendNew(o.changedDatabases, name) })
+}
+
+// RecordWritten names a relation in which the call changed a record.
+func (o *ToolInvocationOut) RecordWritten(relation string) {
+	o.WithLock(func(o *ToolInvocationOut) { o.recordsWritten = appendNew(o.recordsWritten, relation) })
+}
+
+func appendNew(names []string, name string) []string {
+	if name == "" || slices.Contains(names, name) {
+		return names
+	}
+	return append(names, name)
+}
+
 // NoteFilesChanged states that the call changed a file beyond the chat's scratch folder.
 func (o *ToolInvocationOut) NoteFilesChanged() {
 	o.WithLock(func(o *ToolInvocationOut) { o.filesChanged = true })
 }
 
-// FilesChanged reports whether the call changed a file beyond the chat's scratch folder.
+// FilesChanged reports whether the call changed a file beyond the chat's scratch
+// folder. A promotion lands only in the project. FileEdits alone do not tell:
+// they can lie in the scratch folder.
 func (o *ToolInvocationOut) FilesChanged() (changed bool) {
-	o.WithLock(func(o *ToolInvocationOut) { changed = o.filesChanged })
+	o.WithLock(func(o *ToolInvocationOut) { changed = o.filesChanged || o.OverlayPromotion != nil })
 	return changed
 }
 

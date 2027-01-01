@@ -252,6 +252,10 @@ func TestPromoteOverlayStoredTranscriptRowBoundedEndToEnd(t *testing.T) {
 			t.Fatalf("promote_overlay content did not come from real formatter: %q", content)
 		}
 
+		if len(invOut.ChangedFiles.Paths) != count || !invOut.FilesChanged() {
+			t.Fatalf("the call changed %v, want %d files", invOut.ChangedFiles.Paths, count)
+		}
+
 		repos := sessionstore.NewSQL(h.sqlDB)
 		transcriptSvc := transcript.New(repos.Sessions, repos.Transcript, repos.Turns, repos.People, nil)
 		msg := api.Message{
@@ -272,7 +276,7 @@ func TestPromoteOverlayStoredTranscriptRowBoundedEndToEnd(t *testing.T) {
 				Completion:       invOut.Completion,
 				OverlayPromotion: invOut.OverlayPromotion,
 				FileEdits:        invOut.FileEdits,
-				FileEditsOmitted: invOut.FileEditsOmitted,
+				FileEditsOmitted: invOut.OmittedEdits.Count,
 			},
 		}
 		testutil.FailErr(t, "append transcript row", transcriptSvc.Append(ctx, h.parent, msg))

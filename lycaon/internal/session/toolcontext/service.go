@@ -47,6 +47,7 @@ type Service struct {
 	execution             *execution.Lifetime
 	projects              Projects
 	workers               Workers
+	workerCycleIdle       func(context.Context, *api.Session, string) (bool, error)
 	loopbackProv          tools.LoopbackEndpointObserver
 	SourceLedger          sourceledger.Recorder
 	outsideReads          sourceledger.ChatFileRecorder
@@ -69,7 +70,9 @@ func New(sessionStore Sessions, transcriptStore Transcript, workspace *sessionsc
 	return &Service{sessionStore: sessionStore, transcriptStore: transcriptStore, workspace: workspace, limits: limits, profiles: profiles, captures: captures, execution: execution}
 }
 func (m *Service) SetProjects(projects Projects) { m.projects = projects }
-func (m *Service) SetWorkers(workers Workers)    { m.workers = workers }
+func (m *Service) SetWorkers(workers Workers, idle func(context.Context, *api.Session, string) (bool, error)) {
+	m.workers, m.workerCycleIdle = workers, idle
+}
 
 // ScratchDir is the session's scratch folder, as tool contexts carry it.
 func (m *Service) ScratchDir(ctx context.Context, sess *api.Session) string {

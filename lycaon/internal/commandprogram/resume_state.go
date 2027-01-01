@@ -28,6 +28,20 @@ func (r OperationRequest) HoldDuration(words Fields, until func() time.Time, uni
 	return r.Wait.holdDuration(r.Invocation.SourceUnitID, words, until, unit)
 }
 
+// HoldCutSleep marks a sleep that ends at until, before the time it asks for.
+// Resumed, it ends then too, with the same status.
+func (r OperationRequest) HoldCutSleep(until time.Time) func() {
+	if len(r.Argv) == 0 {
+		return func() {}
+	}
+	return r.Wait.hold(&heldWords{
+		unit:   r.Invocation.SourceUnitID,
+		fields: r.Argv[:1],
+		texts:  []ResumePart{{Text: "timeout ", Unit: "s sleep"}},
+		until:  func() time.Time { return until },
+	})
+}
+
 // HoldJobs marks words that name the jobs with these handles.
 func (r OperationRequest) HoldJobs(words Fields, handles []string) func() {
 	texts := make([]ResumePart, len(handles))

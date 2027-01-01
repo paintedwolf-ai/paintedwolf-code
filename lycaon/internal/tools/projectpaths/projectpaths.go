@@ -557,7 +557,7 @@ func QualifyAbs(tctx tools.ToolContext, root projectroot.RootRef, abs string) st
 	return projectroot.Qualify(tctx.Source.Roots, tctx.Source.ActiveRootID, root, abs)
 }
 
-// FolderVariables returns the shell variable bindings for the caller's
+// FolderVariables returns the environment variables that name the caller's
 // attached/draft folders plus scratch and output. Each value follows the
 // caller's own resolution (workers with a branch receive their branch
 // directories) via tools.CallerRootDir. The outside namespace receives no
@@ -787,11 +787,7 @@ func sessionRel(tc tools.ToolContext, path string) (area, rel, dir string, ok bo
 	if !filepath.IsAbs(path) {
 		return "", "", "", false
 	}
-	areas := projectroot.SessionAreas{
-		Scratch: canonicalSessionDir(tc.Host.SessionScratchDir),
-		Output:  canonicalSessionDir(tc.Host.SessionOutputDir),
-	}
-	display, matched := areas.DisplayAbs(fspath.CanonicalPath(path), "@")
+	display, matched := tc.SessionAreas().DisplayAbs(fspath.CanonicalPath(path), "@")
 	if !matched {
 		return "", "", "", false
 	}
@@ -803,12 +799,4 @@ func sessionRel(tc tools.ToolContext, path string) (area, rel, dir string, ok bo
 		return area, rel, tc.Host.SessionOutputDir, true
 	}
 	return area, rel, tc.Host.SessionScratchDir, true
-}
-
-func canonicalSessionDir(dir string) string {
-	trimmed := strings.TrimSpace(dir)
-	if trimmed == "" {
-		return ""
-	}
-	return fspath.CanonicalPath(trimmed)
 }

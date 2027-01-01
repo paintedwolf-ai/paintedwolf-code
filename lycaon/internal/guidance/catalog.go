@@ -40,12 +40,14 @@ type CommandOutputOmission struct {
 	// breaks off in and the one the end begins in.
 	CutLines   []int
 	OutputPath string
-	// Complete is false when the capture ended before the stream did.
-	Complete   bool
-	TotalLines int
-	TotalBytes int64
+	// Complete is false when the capture ended before the stream did, and
+	// Unchecked is true when that was because its screening reached a limit.
+	Complete, Unchecked bool
+	TotalLines          int
+	TotalBytes          int64
 	// NextLine to EndLine and, where a line is cut, ReadBytes from NextByte
-	// name what to read next. Both count from 1.
+	// name what to read next. Both count from 1; a NextLine of zero means that
+	// everything saved is shown.
 	NextLine, EndLine   int
 	NextByte, ReadBytes int64
 	// ReadCommand reads a message the omission cuts; empty when it cuts none.
@@ -60,6 +62,7 @@ func RenderCommandOutputOmitted(ctx context.Context, reach toolreach.Request, om
 		"cut_lines":          omission.CutLines,
 		"only_cut_lines":     omission.Lines == 0 && len(omission.CutLines) > 0,
 		"complete":           omission.Complete,
+		"unchecked":          omission.Unchecked,
 		"total_lines":        omission.TotalLines,
 		"total_bytes":        omission.TotalBytes,
 		"output_path":        omission.OutputPath,

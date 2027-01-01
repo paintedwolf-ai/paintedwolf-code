@@ -1579,6 +1579,7 @@ func runCompactionTwoTurnFuzzCheck(
 			ref:  "compaction/continuation-record",
 			occ: map[string]any{
 				"level": "summary", "summary_through_ord": 8, "through_ord": 10,
+				"unsummarized_from_ord": 9, "unsummarized_through_ord": 10,
 				"facts":     []string{"inspected main.go"},
 				"completed": []string{"read package"},
 				"reacquire": []string{"main.go (read#1)"},

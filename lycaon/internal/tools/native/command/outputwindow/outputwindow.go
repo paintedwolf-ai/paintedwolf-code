@@ -73,6 +73,8 @@ type Stream struct {
 	Name, Ref, Path string
 	// Complete is false when the capture ended before the stream did.
 	Complete bool
+	// Unchecked is true when the stream went on past what its screening reached.
+	Unchecked bool
 	// ReadCommand reads a message the window cuts; empty when it cuts none.
 	ReadCommand string
 }
@@ -161,7 +163,7 @@ func (s Sample) Window(ctx context.Context, reach toolreach.Request, stream Stre
 		// The capture ended before the stream did: deliver the prefix with the
 		// incomplete notice instead of presenting it as the full stream.
 		notice, err := guidance.RenderCommandOutputOmitted(ctx, reach, guidance.CommandOutputOmission{
-			OutputPath: stream.Path, TotalLines: s.lines, TotalBytes: s.total, NextLine: s.lines + 1, EndLine: s.lines + 1,
+			OutputPath: stream.Path, Unchecked: stream.Unchecked, TotalLines: s.lines, TotalBytes: s.total,
 		})
 		if err != nil {
 			return "", window, nil, err
@@ -177,7 +179,7 @@ func (s Sample) Window(ctx context.Context, reach toolreach.Request, stream Stre
 	headLines, tailLines := textfile.CountLines(head.WholeLines().Data), textfile.CountLines(tail.WholeLines().Data)
 	notWhole := s.lines - headLines - tailLines
 	omission := guidance.CommandOutputOmission{
-		Bytes: omitted, OutputPath: stream.Path, Complete: stream.Complete, TotalLines: s.lines, TotalBytes: s.total,
+		Bytes: omitted, OutputPath: stream.Path, Complete: stream.Complete, Unchecked: stream.Unchecked, TotalLines: s.lines, TotalBytes: s.total,
 		NextLine: headLines + 1, EndLine: headLines + min(notWhole, 150),
 		NextByte: headEnd + 1, ReadBytes: min(omitted, int64(s.budget)), ReadCommand: stream.ReadCommand,
 	}

@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/rejectinventory"
 )
@@ -82,7 +83,7 @@ func newBatch6Executor(t *testing.T, handler tools.ToolHandler) *toolexecution.E
 	if err := reg.Register("command", handler); err != nil {
 		t.Fatalf("register command: %v", err)
 	}
-	return toolexecution.NewExecutor(nil, reg, "implement")
+	return toolexecution.NewExecutor(toolstest.OpenPolicy{}, reg, "implement")
 }
 
 func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {

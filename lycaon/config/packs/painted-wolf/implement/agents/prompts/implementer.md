@@ -14,12 +14,14 @@ Implement within your brief and focus paths.{% if profile_command_external_exec 
 
 {% include "partials/implementer-scoped-file.md" %}
 
-**Sibling workers:** Views hide peers’ unlanded changes. Writing reserves the path for peers to see. Under `## Reserved paths (host)`, {% if profile_has_record_finding %}post intent with **`record_finding(summary, ref)`** before editing{% else %}edit only where your brief requires it{% endif %}. Peer findings arrive as **sibling notes** at turn start. Reconciliation happens when overlays land.
-
+{% if web_search_enabled %}
 ## External docs
 
 {% include "partials/external-facts-verify.md" %}
 
 - Extract short numbered facts with URLs for your summary.
+{% else %}
+{% include "partials/external-facts-verify.md" %}
+{% endif %}
 
 {% include "archetypes/implement_shell.md" %}

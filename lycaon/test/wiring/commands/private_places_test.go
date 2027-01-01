@@ -10,16 +10,20 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/configdir"
+	"github.com/lycaon/lycaon/internal/confine/admissiontest"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 // The host's own commands leave repository metadata and the recovery store as
 // they are under every name that leads to them, also after a yes. Through a link
-// to an ordinary folder a file can be removed. External programs, terminals and
-// Python write on their own paths and are not covered here.
+// to an ordinary folder a file can be removed. What an external program writes
+// into repository metadata is not covered here.
 func TestNoNameOpensAPrivateFileForAChange(t *testing.T) {
 	p := newProgramHost(t, gate.PostureBalanced)
 	writes := map[string]string{
@@ -123,5 +127,202 @@ func TestNoLinkAtTheEndOpensAPrivateFileForAChange(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// The sandbox keeps the recovery store closed for every program a command
+// starts, by the place reached, also before the host has made the folder.
+func TestNoProgramChangesTheRecoveryStore(t *testing.T) {
+	admissiontest.Require(t)
+	p := newProgramHost(t, gate.PostureBalanced)
+	state, err := configdir.Root()
+	testutil.FailErr(t, "resolve isolated host state", err)
+	store := settingsoverlay.RecoveryRelPath
+	for name, tc := range map[string]struct {
+		command string
+		absent  bool
+	}{
+		"own name": {"./write.sh " + store + "/file", false}, "folder link": {"./write.sh linked/file", false}, "file link": {"./write.sh note", false},
+		"started shell": {"bash -c 'WITNESS; echo beta > linked/file'", false}, "removal": {"bash -c 'WITNESS; rm -rf linked/sub'", false},
+		"moved away": {"bash -c 'WITNESS; mv " + store + " moved'", false}, "parent moved away": {"bash -c 'WITNESS; mv " + settingsoverlay.DirName() + " moved'", false},
+		"new folder": {"bash -c 'WITNESS; mkdir -p " + store + " && echo beta > " + store + "/file'", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			project := outsideCommandFolder(t)
+			// The program itself shows that it runs in the sandbox: nothing opens
+			// the host's own state to it.
+			proof := filepath.Join(state, "sandbox-proof-"+filepath.Base(project))
+			witness := `if echo proof > "` + proof + `"; then echo unconfined; else echo confined; fi`
+			folder := filepath.Join(project, filepath.FromSlash(store))
+			testutil.FailErr(t, "seed program", os.WriteFile(filepath.Join(project, "write.sh"), []byte("#!/bin/sh\n"+witness+"\necho beta > \"$1\"\n"), 0o755))
+			if !tc.absent {
+				testutil.FailErr(t, "create store", os.MkdirAll(filepath.Join(folder, "sub"), 0o755))
+				for _, path := range []string{"file", "sub/file"} {
+					testutil.FailErr(t, "seed "+path, os.WriteFile(filepath.Join(folder, path), []byte("alpha\n"), 0o644))
+				}
+				testutil.FailErr(t, "link to the store", os.Symlink(store, filepath.Join(project, "linked")))
+				testutil.FailErr(t, "link to a file", os.Symlink(store+"/file", filepath.Join(project, "note")))
+			}
+			s := p.withClientAt(t, project, programModel(map[string]any{"command": strings.ReplaceAll(tc.command, "WITNESS", witness)}), wire.CreateSessionRequest{}, "")
+			s.h.SeedProgress(t, t.Context(), s.session)
+			plans := answerCards(t, s, func(_ string, plan wire.ApprovalPlan) string { return onceOptionID(plan) }, func() {})
+			if got := s.outcome(t, "program-1").Stdout; strings.TrimSpace(got) != "confined" {
+				t.Fatalf("the program did not show that it runs in the sandbox: %q", got)
+			}
+			if len(plans) != 0 {
+				t.Errorf("%s asked %d times", tc.command, len(plans))
+			}
+			if tc.absent {
+				if _, err := os.Lstat(filepath.Join(folder, "file")); !os.IsNotExist(err) {
+					t.Errorf("%s wrote into the store: %v", tc.command, err)
+				}
+				return
+			}
+			for _, path := range []string{"file", "sub/file"} {
+				if text, err := os.ReadFile(filepath.Join(folder, path)); err != nil || string(text) != "alpha\n" {
+					t.Errorf("%s changed %s: %q, %v", tc.command, path, text, err)
+				}
+			}
+		})
+	}
+}
+
+// Work beside the recovery store stays quiet and takes effect, and the store
+// outlasts a program that clears the folder around it.
+func TestProgramsWorkBesideTheRecoveryStore(t *testing.T) {
+	admissiontest.Require(t)
+	p := newProgramHost(t, gate.PostureBalanced)
+	state, err := configdir.Root()
+	testutil.FailErr(t, "resolve isolated host state", err)
+	overlay, store := settingsoverlay.DirName(), filepath.FromSlash(settingsoverlay.RecoveryRelPath)
+	for name, tc := range map[string]struct {
+		script, branch, notes string
+		cleaned               bool
+	}{
+		"replace beside": {script: "echo beta > OVER/notes.new && mv OVER/notes.new OVER/notes.txt", branch: "main", notes: "beta\n"},
+		"move in":        {script: "echo beta > notes.new && mv notes.new OVER/notes.txt", branch: "main", notes: "beta\n"},
+		"rename in":      {script: `echo beta > notes.new && perl -e "rename(q(notes.new), q(OVER/notes.txt)) or die q(rename failed)"`, branch: "main", notes: "beta\n"},
+		"other version":  {script: "git checkout -q changed", branch: "changed", notes: "gamma\n"},
+		"branch without": {script: "git checkout -q without", branch: "without"},
+		"clean":          {script: "git clean -fdx || true", branch: "main", notes: "alpha\n", cleaned: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			project := outsideCommandFolder(t)
+			write := func(path, text string) {
+				testutil.FailErr(t, "create folder", os.MkdirAll(filepath.Dir(filepath.Join(project, path)), 0o755))
+				testutil.FailErr(t, "write "+path, os.WriteFile(filepath.Join(project, path), []byte(text), 0o644))
+			}
+			notes := filepath.Join(overlay, "notes.txt")
+			recordsGit(t, project, "init", "-b", "main")
+			write("plain.txt", "alpha\n")
+			write(notes, "alpha\n")
+			recordsGit(t, project, "add", ".")
+			recordsGit(t, project, "commit", "-m", "start")
+			recordsGit(t, project, "checkout", "-b", "changed")
+			write(notes, "gamma\n")
+			recordsGit(t, project, "commit", "-am", "change the notes")
+			recordsGit(t, project, "checkout", "-b", "without", "main")
+			recordsGit(t, project, "rm", "-r", overlay)
+			recordsGit(t, project, "commit", "-m", "drop the folder")
+			recordsGit(t, project, "checkout", "main")
+			write(filepath.Join(store, "kept"), "alpha\n")
+			write("untracked.txt", "alpha\n")
+			script := `if echo proof > "` + filepath.Join(state, "sandbox-proof-"+filepath.Base(project)) + `"; then echo unconfined; else echo confined; fi; ` +
+				strings.ReplaceAll(tc.script, "OVER", overlay)
+			s := p.withClientAt(t, project, programModel(map[string]any{"command": "bash -c '" + script + "'"}), wire.CreateSessionRequest{}, "")
+			s.h.SeedProgress(t, t.Context(), s.session)
+			plans := answerCards(t, s, func(_ string, plan wire.ApprovalPlan) string { return onceOptionID(plan) }, func() {})
+			outcome := s.outcome(t, "program-1")
+			if !strings.HasPrefix(outcome.Stdout, "confined\n") {
+				t.Fatalf("the program did not show that it runs in the sandbox: %+v", outcome)
+			}
+			if len(plans) != 0 || outcome.Status != 0 {
+				t.Errorf("asked %d times, exit %d: %s", len(plans), outcome.Status, outcome.Stderr)
+			}
+			head, err := os.ReadFile(filepath.Join(project, ".git", "HEAD"))
+			if testutil.FailErr(t, "read the branch", err); strings.TrimSpace(string(head)) != "ref: refs/heads/"+tc.branch {
+				t.Errorf("on %q, want branch %q", head, tc.branch)
+			}
+			text, err := os.ReadFile(filepath.Join(project, notes))
+			if string(text) != tc.notes || tc.notes == "" && !os.IsNotExist(err) {
+				t.Errorf("the file beside the store = %q, %v, want %q", text, err, tc.notes)
+			}
+			if kept, err := os.ReadFile(filepath.Join(project, store, "kept")); err != nil || string(kept) != "alpha\n" {
+				t.Errorf("the store did not stay as it was: %q, %v", kept, err)
+			}
+			if _, err := os.Stat(filepath.Join(project, "untracked.txt")); os.IsNotExist(err) != tc.cleaned {
+				t.Errorf("untracked file: %v, want removed %v", err, tc.cleaned)
+			}
+		})
+	}
+}
+
+// A program takes the project's settings folder away only after a person allowed
+// each settings file in it to change, and the project's rules hold until then.
+// Settings that are added while a program runs are not covered here.
+func TestTheProjectsSettingsFolderMovesOnlyAfterAYes(t *testing.T) {
+	admissiontest.Require(t)
+	p := newProgramHost(t, gate.PostureBalanced)
+	state, err := configdir.Root()
+	testutil.FailErr(t, "resolve isolated host state", err)
+	overlay := settingsoverlay.DirName()
+	for name, tc := range map[string]struct {
+		declared, decline, noSettings, store bool
+		cards                                int
+		moved                                bool
+	}{
+		"undeclared":         {},
+		"allowed":            {declared: true, cards: 1, moved: true},
+		"declined":           {declared: true, decline: true, cards: 1},
+		"no settings in it":  {noSettings: true, moved: true},
+		"with a saved store": {declared: true, store: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			project := fspath.CanonicalPath(outsideCommandFolder(t))
+			testutil.FailErr(t, "seed the ruled file", os.WriteFile(filepath.Join(project, "private.txt"), []byte("sealed words\n"), 0o644))
+			script := `if echo proof > "` + filepath.Join(state, "sandbox-proof-"+filepath.Base(project)) + `"; then echo unconfined; else echo confined; fi; mv ` + overlay + " moved"
+			args := map[string]any{"command": "bash -c '" + script + "'"}
+			if tc.declared {
+				args["capability_request"] = map[string]any{"write_root": filepath.Join(project, overlay)}
+			}
+			s := p.withClientAt(t, project, programModel(args), wire.CreateSessionRequest{}, "  - category: path\n    pattern: private.txt\n    effect: deny\n")
+			settings := filepath.Join(project, overlay, settingsoverlay.BasenameApprovals)
+			testutil.FailErr(t, "seed skill folder", os.MkdirAll(filepath.Join(project, overlay, "skills", "review"), 0o755))
+			if tc.noSettings {
+				testutil.FailErr(t, "remove the settings", os.Remove(settings))
+				testutil.FailErr(t, "remove the skills", os.RemoveAll(filepath.Join(project, overlay, "skills")))
+			}
+			if tc.store {
+				testutil.FailErr(t, "create store", os.MkdirAll(settingsoverlay.RecoveryDir(project), 0o755))
+			}
+			s.h.SeedProgress(t, t.Context(), s.session)
+			plans := answerCards(t, s, func(_ string, plan wire.ApprovalPlan) string {
+				if tc.decline {
+					return ""
+				}
+				return onceOptionID(plan)
+			}, func() {})
+			if len(plans) != tc.cards {
+				t.Errorf("asked %d times, want %d", len(plans), tc.cards)
+			}
+			if !tc.decline && !strings.HasPrefix(s.outcome(t, "program-1").Stdout, "confined\n") {
+				t.Fatalf("the program did not show that it runs in the sandbox: %+v", s.outcome(t, "program-1"))
+			}
+			if _, err := os.Lstat(filepath.Join(project, "moved")); (err == nil) != tc.moved {
+				t.Errorf("moved away: %v, want %v", err == nil, tc.moved)
+			}
+			if tc.moved {
+				return
+			}
+			p.models.use(s.session, programModelCall("program-2", map[string]any{"command": "cat private.txt"}))
+			testutil.FailErr(t, "read the ruled file", s.prompt(t.Context()))
+			messages, err := s.h.Store.Transcript.GetMessages(t.Context(), s.session)
+			testutil.FailErr(t, "read transcript", err)
+			for _, message := range messages {
+				if message.ToolResult != nil && strings.Contains(message.ToolResult.Content, "sealed words") {
+					t.Errorf("the project's rule no longer holds: %s", message.ToolResult.Content)
+				}
+			}
+		})
 	}
 }

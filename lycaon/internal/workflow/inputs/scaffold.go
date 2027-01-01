@@ -15,9 +15,6 @@ import (
 
 // NoteWorkflowStartProposal records the catalog workflow the coordinator recommended.
 func (m *Scaffold) NoteWorkflowStartProposal(ctx context.Context, sessionID, workflowID, version string) error {
-	if m == nil || m.Store == nil {
-		return nil
-	}
 	workflowID = strings.TrimSpace(workflowID)
 	version = strings.TrimSpace(version)
 	if workflowID == "" || version == "" {

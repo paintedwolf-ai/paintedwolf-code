@@ -19,7 +19,7 @@ func TestBuildDetectionObservationBeforeSettingsAndAcrossReloads(t *testing.T) {
 	t.Setenv("LYCAON_API_TOKEN", "test-token")
 	app, err := Build(t.Context(), testBuildConfig(t, configlayout.FindModuleRoot()))
 	testutil.FailErr(t, "build app", err)
-	t.Cleanup(func() { _ = app.Close() })
+	closeApp(t, app)
 	testdbseed.InsertProjectRoot(t, app.DB, testdbseed.DefaultProjectID, t.TempDir())
 	sess, err := app.Sessions.Store.Sessions.Create(t.Context(), wire.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID, Posture: wire.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create observation session", err)

@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -511,8 +512,8 @@ func TestApplyIndexRefusesClobberingConcurrentlyStagedEntry(t *testing.T) {
 		r := h.exec("git", "apply", "--index")
 		h.stdin = ""
 		reject := toolrejection.AsToolReject(r.err)
-		if reject == nil || reject.Code != policycode.GitOperationPrecondition || reject.Data["reason"] != "repository_changed_during_review" {
-			t.Fatalf("want repository_changed_during_review refusal, got status=%d err=%v stderr=%q", r.result.Status, r.err, r.stderr)
+		if reject == nil || reject.Code != policycode.GitOperationPrecondition || reject.Data["reason"] != string(git.RefusedRepositoryChanged) {
+			t.Fatalf("want a repository change refusal, got status=%d err=%v stderr=%q", r.result.Status, r.err, r.stderr)
 		}
 		if got := h.read("c.txt"); got != "base\n" {
 			t.Fatalf("worktree file modified despite pre-write index conflict: got %q, want %q", got, "base\n")
@@ -545,8 +546,8 @@ func TestApplyIndexRefusesClobberingConcurrentlyStagedEntry(t *testing.T) {
 		r := h.exec("git", "apply", "--index")
 		h.stdin = ""
 		reject := toolrejection.AsToolReject(r.err)
-		if reject == nil || reject.Code != policycode.GitOperationPrecondition || reject.Data["reason"] != "repository_changed_during_review" {
-			t.Fatalf("want repository_changed_during_review refusal, got status=%d err=%v stderr=%q", r.result.Status, r.err, r.stderr)
+		if reject == nil || reject.Code != policycode.GitOperationPrecondition || reject.Data["reason"] != string(git.RefusedRepositoryChanged) {
+			t.Fatalf("want a repository change refusal, got status=%d err=%v stderr=%q", r.result.Status, r.err, r.stderr)
 		}
 		if !strings.Contains(r.stderr, "working tree files were written, but the index was not updated") {
 			t.Fatalf("stderr %q does not state that working tree files were written while the index was not updated", r.stderr)
@@ -578,8 +579,8 @@ func TestApplyIndexRefusesClobberingConcurrentlyStagedEntry(t *testing.T) {
 		r := h.exec("git", "apply", "--index")
 		h.stdin = ""
 		reject := toolrejection.AsToolReject(r.err)
-		if reject == nil || reject.Code != policycode.GitOperationPrecondition || reject.Data["reason"] != "repository_changed_during_review" {
-			t.Fatalf("want repository_changed_during_review refusal for rename target, got status=%d err=%v stderr=%q", r.result.Status, r.err, r.stderr)
+		if reject == nil || reject.Code != policycode.GitOperationPrecondition || reject.Data["reason"] != string(git.RefusedRepositoryChanged) {
+			t.Fatalf("want a repository change refusal for rename target, got status=%d err=%v stderr=%q", r.result.Status, r.err, r.stderr)
 		}
 		out, code, err := gitexec.Run(t.Context(), h.root, []string{"show", ":renamed.txt"}, gitexec.Opts{})
 		testutil.FailErr(t, "git show :renamed.txt", err)
@@ -610,8 +611,8 @@ func TestApplyIndexRefusesClobberingConcurrentlyStagedEntry(t *testing.T) {
 		r := h.exec("git", "apply", "--index")
 		h.stdin = ""
 		reject := toolrejection.AsToolReject(r.err)
-		if reject == nil || reject.Code != policycode.GitOperationPrecondition || reject.Data["reason"] != "repository_changed_during_review" {
-			t.Fatalf("want repository_changed_during_review refusal on second file, got status=%d err=%v stderr=%q", r.result.Status, r.err, r.stderr)
+		if reject == nil || reject.Code != policycode.GitOperationPrecondition || reject.Data["reason"] != string(git.RefusedRepositoryChanged) {
+			t.Fatalf("want a repository change refusal on second file, got status=%d err=%v stderr=%q", r.result.Status, r.err, r.stderr)
 		}
 		if !strings.Contains(r.stderr, "working tree files were written, but the index was not updated") {
 			t.Fatalf("stderr %q does not state that working tree files were written while the index was not updated", r.stderr)

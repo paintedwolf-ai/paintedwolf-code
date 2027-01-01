@@ -2,18 +2,23 @@ package workspace
 
 import (
 	"context"
+	"io"
 	"maps"
 
+	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 )
 
-// gitHold is what one checkpoint read of a view's repositories. finish keeps the objects their refs add
+// gitHold is what one checkpoint read of a view's repositories. Finish keeps the objects their refs add
 // and exports those of the project's repositories beside the checkpoint's manifest, so that promotion
 // needs neither the private repositories nor the view.
 type gitHold struct {
 	mgr                            *privategit.Manager
 	viewID, checkpointID, storeDir string
+	// core has the files of a mounted view. It is nil for a copied folder, which nothing holds.
+	core *layeredfs.Core
 
 	projects []projectRepository
 	made     []*privategit.MadeRepository
@@ -23,6 +28,39 @@ type gitHold struct {
 type projectRepository struct {
 	key, viewID string
 	git         *privategit.HeldGitState
+}
+
+// BeforeHold establishes the repositories, and reads the project's ones of a copied folder. With them read
+// before the files, a program that still runs can leave files newer than its last commit, but no commit
+// without its files.
+func (h *gitHold) BeforeHold(ctx context.Context) error {
+	for _, id := range h.views() {
+		if err := h.mgr.EstablishRepositories(ctx, id); err != nil {
+			return err
+		}
+	}
+	if h.core != nil {
+		return nil
+	}
+	return h.readProjects(ctx)
+}
+
+// Hold reads the rest. It starts no process: their number would decide how long writes are held.
+func (h *gitHold) Hold(ctx context.Context, left []layeredfs.ChangeEntry) error {
+	if h.core == nil {
+		return h.readMade(ctx, privategit.MadeSource{Copied: adapter.CapturedRepositories(h.viewID)})
+	}
+	if err := h.readProjects(ctx); err != nil {
+		return err
+	}
+	return h.readMade(ctx, heldRepositories(h.core, left))
+}
+
+// heldRepositories gives the files below .git that a mounted view changed.
+func heldRepositories(core *layeredfs.Core, changes []layeredfs.ChangeEntry) privategit.MadeSource {
+	return privategit.MadeSource{Held: changes, Open: func(entry layeredfs.ChangeEntry) (io.ReadCloser, error) {
+		return core.OpenBackingReader(entry.NodeID, entry.Generation)
+	}}
 }
 
 func (h *gitHold) close() {
@@ -42,7 +80,7 @@ func (h *gitHold) views() []string {
 // readProjects reads the repositories that the project has too.
 func (h *gitHold) readProjects(ctx context.Context) error {
 	for _, id := range h.views() {
-		found, err := h.mgr.CheckpointRepositories(ctx, id)
+		found, err := h.mgr.CheckpointRepositories(id)
 		if err != nil {
 			return err
 		}
@@ -78,7 +116,8 @@ func (h *gitHold) readMade(ctx context.Context, source privategit.MadeSource) er
 	return nil
 }
 
-func (h *gitHold) finish(ctx context.Context, keep bool) (checkpoint.PrivateGitSnapshot, error) {
+// Finish gives the repositories up.
+func (h *gitHold) Finish(ctx context.Context, keep bool) (checkpoint.PrivateGitSnapshot, error) {
 	defer h.close()
 	snapshot := checkpoint.PrivateGitSnapshot{}
 	if !keep {

@@ -64,25 +64,28 @@ type SessionFacts struct {
 	MidTurnRepairMoot bool
 	// MidTurnCitationAttempted holds when the latest unpublished text tried to cite.
 	MidTurnCitationAttempted bool
-	LastAssistant            string
-	TurnTools                []string
-	ProjectID                string
-	SessionID                string
-	SessionPosture           string
-	SessionMode              string
-	Surface                  string
-	Phase                    string
-	WorkerLeg                bool
-	SurfaceMayFinish         bool
-	IsHostCycleTurn          bool
-	CloseoutSurface          bool
-	PendingUserInput         bool
-	StubValid                bool
-	PermissionProfile        string
-	Principal                string
-	PrincipalRoles           []string
-	RecentToolNames          []string
-	ScratchAvailable         bool
+	// MidTurnUncitedTold holds when this intent already told the model that uncited
+	// text stays hidden, and the model has published no update since.
+	MidTurnUncitedTold bool
+	LastAssistant      string
+	TurnTools          []string
+	ProjectID          string
+	SessionID          string
+	SessionPosture     string
+	SessionMode        string
+	Surface            string
+	Phase              string
+	WorkerLeg          bool
+	SurfaceMayFinish   bool
+	IsHostCycleTurn    bool
+	CloseoutSurface    bool
+	PendingUserInput   bool
+	StubValid          bool
+	PermissionProfile  string
+	Principal          string
+	PrincipalRoles     []string
+	RecentToolNames    []string
+	ScratchAvailable   bool
 }
 
 type ProgressFacts struct {
@@ -212,6 +215,8 @@ type RefusalsFacts struct {
 	RefusedCredentialStorePaths []string
 	RefusedTerminalReadPaths    []string
 	RefusedTerminalWritePaths   []string
+	// RefusedRecoveryPaths are writes to what the host keeps to restore a project.
+	RefusedRecoveryPaths []string
 	// RefusedRulePaths are paths a path rule denies, and RefusedPathRules the
 	// patterns of those rules.
 	RefusedRulePaths []string

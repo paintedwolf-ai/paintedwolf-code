@@ -275,19 +275,29 @@ func TestCoverageLagKeepsGapOrNamesOmissionAC_KV_05(t *testing.T) {
 		}
 	})
 
-	t.Run("stale source identity discards the view", func(t *testing.T) {
+	t.Run("an edited row outdates only what was read from it", func(t *testing.T) {
 		cfg := compaction.DefaultCompactionConfig()
 		svc, sqlStore, sess := newTurnSession(t, cfg)
 		canonical := seedTurn(t, sqlStore, sess.ID, 100, "recorded observation")
 		publishCoverage(t, svc, sqlStore, sess, canonical, 40, 20)
-		edited := canonical[5]
-		edited.Content = "edited observation"
-		_, err := sqlStore.Transcript.UpdateMessage(t.Context(), sess.ID, edited.ID, edited)
-		testutil.FailErr(t, "edit covered row", err)
-		projected := loadProjected(t, svc, sess)
-		if countID(projected, "summary") != 0 || countID(projected, edited.ID) != 1 {
-			t.Fatal("stale view still supplied coverage")
+		summarized, retained := canonical[5], canonical[30]
+		for _, row := range []*api.Message{&summarized, &retained} {
+			row.Content = "edited observation"
+			_, err := sqlStore.Transcript.UpdateMessage(t.Context(), sess.ID, row.ID, *row)
+			testutil.FailErr(t, "edit covered row", err)
 		}
+		projected := loadProjected(t, svc, sess)
+		if countID(projected, "summary") != 1 || countID(projected, retained.ID) != 1 || projected[indexOfID(projected, retained.ID)].Content != retained.Content {
+			t.Fatal("the request lacks the record or the edited row it retains")
+		}
+		view, _, err := sqlStore.Compaction.GetCompactionView(t.Context(), sess.ID)
+		testutil.FailErr(t, "read repaired view", err)
+		for _, source := range view.Continuation.Sources {
+			if source.MessageID == summarized.ID && source.IsPendingReference() {
+				return
+			}
+		}
+		t.Fatalf("the edited row does not wait for a new summary: %+v", view.Continuation.Sources)
 	})
 }
 

@@ -75,6 +75,16 @@ type programTableKey struct {
 	surfaceID string
 	rootCount int
 	writeMode recordrelations.WriteMode
+	worker    bool
+	reviewer  bool
+}
+
+// tableKey names every part of filter that decides a program table here.
+func tableKey(filter platform.ToolFilter) programTableKey {
+	return programTableKey{
+		profileID: filter.ProfileID, surfaceID: filter.SurfaceID, rootCount: filter.ProjectRootCount, writeMode: filter.RecordWriteMode,
+		worker: filter.RecordTopology.IsWorker, reviewer: len(filter.RecordTopology.ReviewAssignments) > 0,
+	}
 }
 
 type executorBundle struct {
@@ -351,7 +361,7 @@ func executorBundleForOverlayWithStore(
 }
 
 func (b executorBundle) programReach(ctx context.Context, filter platform.ToolFilter) (toolreach.Programs, error) {
-	key := programTableKey{profileID: filter.ProfileID, surfaceID: filter.SurfaceID, rootCount: filter.ProjectRootCount, writeMode: filter.RecordWriteMode}
+	key := tableKey(filter)
 	b.tablesMu.Lock()
 	if cached, ok := b.reaches[key]; ok {
 		b.tablesMu.Unlock()
@@ -369,7 +379,7 @@ func (b executorBundle) programReach(ctx context.Context, filter platform.ToolFi
 }
 
 func (b executorBundle) programTable(ctx context.Context, filter platform.ToolFilter) (*toolreach.ProgramTable, error) {
-	key := programTableKey{profileID: filter.ProfileID, surfaceID: filter.SurfaceID, rootCount: filter.ProjectRootCount, writeMode: filter.RecordWriteMode}
+	key := tableKey(filter)
 	b.tablesMu.Lock()
 	if cached, ok := b.tables[key]; ok {
 		b.tablesMu.Unlock()

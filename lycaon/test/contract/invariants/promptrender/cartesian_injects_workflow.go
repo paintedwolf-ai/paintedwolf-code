@@ -334,10 +334,6 @@ func renderStructuralInjectVariants(
 		{"agents-md", map[string]any{"mode": "none"}},
 		{"blueprint", map[string]any{"blueprint_path": "plan.md", "frontmatter": []map[string]any{{"key": "goal", "value": "ship"}}, "body": "## Goal\nShip."}},
 		{"blueprint", map[string]any{"body": "Plain blueprint."}},
-		{"execution-state", executionStateRich("instructions")},
-		{"execution-state", executionStateRich("observations")},
-		{"execution-state", map[string]any{"view": "instructions", "executions": []map[string]any{{"tool": "command", "call_id": "c-3", "status": "failed"}}}},
-		{"execution-state", map[string]any{"view": "observations", "executions": []map[string]any{{"tool": "command", "call_id": "c-3", "status": "failed"}}}},
 		{"scan-guidance-ephemeral", map[string]any{"summaries": []map[string]any{{"rule": "R1", "fix": "Validate input.", "count": 2}, {"rule": "R2", "count": 1}}}},
 		{"synthesis-evidence", map[string]any{"execution_observations": "1 test run passed."}},
 		{"synthesis-evidence", map[string]any{}},
@@ -359,6 +355,16 @@ func renderStructuralInjectVariants(
 		if strings.TrimSpace(out) != "" {
 			viols := checkClaimsOnce(s, fmt.Sprintf("structural-inject/%s[%d]", tc.ref, i), out, zeroAuth, "", "", toolvocabtest.SubjectSelfNow(), nil, nil, nil, false)
 			sum.Violations = append(sum.Violations, viols...)
+		}
+	}
+	for i, tc := range executionStateVariants() {
+		msg := inject.RenderExecutionStateMessage(ctx, injRenderer, "sess-exec", tc.window, inject.ExecutionStateScope{Check: tc.declared})
+		sum.InjectAndGuidanceCount += len(msg.ContentParts)
+		for pIdx, part := range msg.ContentParts {
+			if strings.TrimSpace(part.Content) != "" {
+				viols := checkClaimsOnce(s, fmt.Sprintf("structural-inject/execution-state[%d][%d]", i, pIdx), part.Content, zeroAuth, "", "", toolvocabtest.SubjectSelfNow(), nil, nil, nil, false)
+				sum.Violations = append(sum.Violations, viols...)
+			}
 		}
 	}
 	for i, view := range viewContextVariants() {
@@ -406,22 +412,71 @@ func viewContextVariants() []api.ViewContext {
 	}
 }
 
-// executionStateRich is execution-state data in the row shape
-// inject.RenderExecutionStateMessage projects, for one of the two views it
-// renders: a fully populated row and a sparse row in each list.
-func executionStateRich(view string) map[string]any {
-	return map[string]any{
-		"view": view, "declared_command": "./task test:digest",
-		"operations": []map[string]any{
-			{"tool": "command", "call_id": "c-1", "path": "a.go", "command": "sed -i s/a/b/ a.go", "invoked": true, "code": "PATH_DENIED", "checklist_after": true, "tool_request_after": true},
-			{"tool": "write", "call_id": "c-2", "code": "PATH_DENIED"},
-		},
-		"operations_omitted": 1,
-		"executions": []map[string]any{
-			{"tool": "command", "call_id": "c-4", "status": "completed", "invoked": true, "code": "PASS", "command": "./task test:short", "cwd": "@primary", "resolvable": "task", "source_verdict": "clean", "source_revision": "abc", "source_root_digest": "def"},
-			{"tool": "command", "call_id": "c-5", "status": "failed"},
-		},
-		"executions_omitted": 1,
+type executionStateCase struct {
+	window   []api.Message
+	declared string
+}
+
+// executionStateVariants are histories whose rows the product projects itself:
+// rejected operations that ran and that did not, with and without the call that
+// clears them, and executions that ran, did not run, and whose run is unknown.
+func executionStateVariants() []executionStateCase {
+	msg := func(tool, callID, batch string, args map[string]any, receipt *api.InvocationReceipt, fb ...api.ToolFeedback) api.Message {
+		receipt.ID, receipt.Tool, receipt.ToolCallID = "inv-"+callID, tool, callID
+		receipt.ArgsDigest = "digest-" + callID
+		return api.Message{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{
+			Tool: tool, ToolCallID: callID, AssistantMessageID: batch,
+			ToolArgs: args, Invocation: receipt, Feedback: fb,
+		}}
+	}
+	rejected := func(ran bool, code string) *api.InvocationReceipt {
+		return &api.InvocationReceipt{Status: api.InvocationStatusRejected, Invoked: new(ran), Failure: &api.InvocationFailure{Code: code}}
+	}
+	interrupted := func(ran *bool) *api.InvocationReceipt {
+		return &api.InvocationReceipt{Status: api.InvocationStatusInterrupted, Invoked: ran,
+			Failure: &api.InvocationFailure{Code: "TOOL_OWNER_INTERRUPTED", Retryable: ran != nil && !*ran}}
+	}
+	completed := func() *api.InvocationReceipt {
+		return &api.InvocationReceipt{Status: api.InvocationStatusCompleted, Invoked: new(true)}
+	}
+	user := api.Message{ID: "u-1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Fix the build."}
+	// Four rows of each kind, so the oldest is omitted.
+	full := []api.Message{
+		user,
+		msg("write", "c-0", "b-1", map[string]any{"path": "old.go"}, rejected(false, "PATH_DENIED")),
+		msg("write", "c-1", "b-1", map[string]any{"path": "a.go"}, rejected(true, "MUTATION_BROKE_PARSE")),
+		msg("write", "c-2", "b-1", map[string]any{"path": "b.go"}, rejected(false, "PROGRESS_MISSING")),
+		msg("write", "c-3", "b-1", nil, rejected(false, "PATH_DENIED")),
+		msg("update_progress", "c-progress", "b-2", nil, completed()),
+		msg("request_tools", "c-request", "b-2", nil, completed()),
+		msg("command", "c-4", "b-2", map[string]any{"command": "echo 0"}, completed()),
+		msg("command", "c-5", "b-2", map[string]any{"command": "./task test:short", "cwd": "@primary"}, &api.InvocationReceipt{
+			Status: api.InvocationStatusError, Invoked: new(true), Failure: &api.InvocationFailure{Code: "COMMAND_NOT_FOUND"},
+			SourceVerdict: api.SourceVerdictFailed, SourceRevision: "abc", SourceRootDigest: "def",
+		}, api.ToolFeedback{Code: "COMMAND_NOT_FOUND", Details: map[string]any{"resolvable": "task"}}),
+		msg("command", "c-6", "b-2", map[string]any{"command": "make deploy"}, interrupted(nil)),
+		msg("command", "c-7", "b-2", map[string]any{"command": "make test"}, interrupted(new(false))),
+	}
+	stopped := msg("command", "c-10", "b-1", map[string]any{"command": "mkdir -p build"}, completed())
+	stopped.ToolResult.CommandProgram = &api.CommandProgramReceipt{
+		ID: "prog-1", ParentReceiptID: stopped.ToolResult.Invocation.ID,
+		State: api.CommandProgramStateRejected, StopCode: "PROGRESS_MISSING",
+	}
+	failedJob := completed()
+	failedJob.SourceVerdict = api.SourceVerdictFailed
+	// A command stopped before it ran, a change whose tool was not offered yet,
+	// and the failed result of a job, whose call names no command.
+	stoppedCommand := []api.Message{
+		user,
+		msg("write", "c-9", "b-1", map[string]any{"path": "c.go"}, rejected(false, "TOOL_NOT_OFFERED")),
+		stopped,
+		msg("request_tools", "c-request-2", "b-2", nil, completed()),
+		msg("command_output", "c-11", "b-2", map[string]any{"handle": "cmd-1"}, failedJob),
+	}
+	return []executionStateCase{
+		{window: full, declared: "./task test:digest"},
+		{window: stoppedCommand},
+		{window: []api.Message{user, msg("command", "c-8", "b-1", map[string]any{"command": "make"}, interrupted(new(true)))}},
 	}
 }
 

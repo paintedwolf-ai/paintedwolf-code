@@ -36,6 +36,7 @@ func (s *sqlTranscript) PatchMessageNavigation(ctx context.Context, sessionID, m
 	if !reflect.DeepEqual(msg.NavigationRefs, expected) || reflect.DeepEqual(msg.NavigationRefs, refs) {
 		return msg, nil
 	}
+	before := msg
 	msg.NavigationRefs = refs
 	projectForScreen, err := core.queries.GetSessionProjectID(ctx, sessionID)
 	if err != nil {
@@ -64,6 +65,9 @@ func (s *sqlTranscript) PatchMessageNavigation(ctx context.Context, sessionID, m
 	if err := qtx.PatchMessageNavigation(ctx, db.PatchMessageNavigationParams{
 		NavigationRefsJson: encoded, Seq: seq, SessionID: sessionID, ID: messageID,
 	}); err != nil {
+		return api.Message{}, err
+	}
+	if err := advanceCompactionSource(ctx, qtx, sessionID, before, msg.Seq); err != nil {
 		return api.Message{}, err
 	}
 	observer := messageview.TranscriptMessage(msg)

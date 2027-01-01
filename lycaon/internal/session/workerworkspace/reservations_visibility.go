@@ -91,6 +91,31 @@ func (m *Service) PeerReservations(ctx context.Context, childSessionID string) (
 	return out, nil
 }
 
+// OtherWorkers reports whether a worker's chat has other workers that have not
+// ended. A worker's own earlier rounds are not others.
+func (m *Service) OtherWorkers(ctx context.Context, childSessionID string) (inject.OtherWorkers, error) {
+	if m == nil || m.siblings == nil || m.store == nil {
+		return inject.OtherWorkersNone, nil
+	}
+	child, err := m.store.Get(ctx, strings.TrimSpace(childSessionID))
+	if err != nil {
+		return inject.OtherWorkersUnread, fmt.Errorf("worker session: %w", err)
+	}
+	if child == nil || strings.TrimSpace(child.ParentSessionID) == "" {
+		return inject.OtherWorkersNone, nil
+	}
+	jobs, err := m.siblings.ListBySession(ctx, child.ProjectID, child.ParentSessionID)
+	if err != nil {
+		return inject.OtherWorkersUnread, fmt.Errorf("workers of the chat: %w", err)
+	}
+	for _, job := range jobs {
+		if !job.Status.IsTerminal() && job.ChildSessionID != child.ID && job.ID != workercontext.Job(ctx) {
+			return inject.OtherWorkersOpen, nil
+		}
+	}
+	return inject.OtherWorkersNone, nil
+}
+
 func (m *Service) legLabel(jobID string) string {
 	if m == nil || m.tasks == nil {
 		return ""

@@ -2,10 +2,14 @@ package workerworkspace
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workspace"
@@ -39,7 +43,7 @@ func (m *Service) bindTaskBranch(ctx context.Context, tc *tools.ToolContext, tas
 	}
 	tc.Source.SourceWorkspaceKind = api.SourceWorkspaceKindWorker
 	tc.Source.WorkerSourceRoots = workerSourceRootPaths(layout.Roots)
-	tc.Source.Roots = layout.Roots
+	tc.Source.Roots = namedAsInProject(layout.Roots, tc.Source.Roots)
 	tc.Source.WorkerBranchRoot = root
 	tc.Source.WorkerBranchName = workspace.BranchName(root)
 	tc.Source.WorkerBranchID = string(enginepaths.BranchNameOf(root))
@@ -47,8 +51,45 @@ func (m *Service) bindTaskBranch(ctx context.Context, tc *tools.ToolContext, tas
 	tc.Source.WorkerViewBoundary = workspace.BranchViewBoundary(root)
 	tc.Source.WorkerBaselinePath = task.WorkspaceBaselinePath
 	tc.Source.BranchWorkspace = state
-	if !tc.Source.ReadOnly {
-		_, err = m.BindPreparedBranch(root, task.ID, child)
+	return nil
+}
+
+// namedAsInProject returns the folders of a branch under the names that the
+// project gives them now. The branch record says which folders it has.
+func namedAsInProject(branch, current []projectroot.RootRef) []projectroot.RootRef {
+	named := slices.Clone(branch)
+	for i := range named {
+		if root, ok := projectroot.RootRefByID(current, named[i].ID); ok {
+			named[i].Label, named[i].Variable = root.Label, root.Variable
+		}
 	}
-	return err
+	return named
+}
+
+// Folders returns those of the project's folders that the calls of a chat
+// reach. A worker with a branch has the folders that the branch was made from.
+func (m *Service) Folders(ctx context.Context, sess *api.Session, current []projectroot.RootRef) ([]projectroot.RootRef, error) {
+	jobID := workercontext.Job(ctx)
+	if m == nil || m.tasks == nil || jobID == "" || !sess.IsWorkerChild() {
+		return current, nil
+	}
+	task, err := m.readTask(ctx, jobID)
+	if err != nil {
+		return nil, err
+	}
+	root := strings.TrimSpace(task.WorkspaceRoot)
+	if root == "" {
+		return current, nil
+	}
+	layout, err := workspace.LoadBranchLayout(root)
+	if errors.Is(err, os.ErrNotExist) {
+		return current, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(slices.Clone(current), func(folder projectroot.RootRef) bool {
+		_, ok := projectroot.RootRefByID(layout.Roots, folder.ID)
+		return !ok
+	}), nil
 }

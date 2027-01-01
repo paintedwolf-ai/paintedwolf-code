@@ -227,7 +227,7 @@ cat "$q"
 cat "$scratch/.tmp/from-external"
 cd "$TMPDIR" && pwd
 basename "$p" > copy-name
-cat "$SCRATCH_DIR/.tmp/copy-name" | `+f.echo(`read /dev/stdin`))
+cat "$scratch/.tmp/copy-name" | `+f.echo(`read /dev/stdin`))
 	temp := enginepaths.ProgramTempUnder(f.scratch)
 	entries, err := os.ReadDir(temp)
 	testutil.FailErr(t, "list scratch", err)

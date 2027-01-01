@@ -24,7 +24,6 @@ import (
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/evidence"
-	"github.com/lycaon/lycaon/internal/fileedit"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/osprocess"
@@ -103,10 +102,17 @@ type ToolInvocationOut struct {
 	mu              sync.Mutex
 	sourceLocations map[string]struct{}
 	SourceContext   *api.SourceContext
+	// ShownFires lists the subscription fires the result shows. They cross to
+	// the call with the program's own result.
+	ShownFires []ShownFire
 	// ChangedFiles tracks observed completed file effect paths in effect order,
 	// capped in memory at MaxChangedFiles with overflow spilled to an anonymous spool.
 	ChangedFiles ChangedFilesState
 	filesChanged bool
+	// changedDatabases and recordsWritten name the databases the call changed and
+	// the relations it wrote records in.
+	changedDatabases []string
+	recordsWritten   []string
 	// OwnerInvoked is set at the handler boundary.
 	OwnerInvoked bool
 	// OwnerRef identifies a concrete resource of the selected subsystem.
@@ -122,10 +128,8 @@ type ToolInvocationOut struct {
 	Completion       *api.ToolCompletion
 	OverlayPromotion *api.OverlayPromotion
 	// FileEdits holds the call's text changes, one per file.
-	FileEdits []api.FileEditSnapshot
-	// FileEditsOmitted counts text changes past the bounds of FileEdits.
-	FileEditsOmitted int
-	omittedFileEdits fileedit.Omitted
+	FileEdits    []api.FileEditSnapshot
+	OmittedEdits OmittedFileEdits
 	// written follows the call's text files for the syntax check.
 	written syntaxhealth.Written
 	// writtenSecrets are the values that those texts were written with.
@@ -148,10 +152,8 @@ type ToolInvocationOut struct {
 	planItemCompleted        atomic.Bool
 	// storeEdits is set once the call of a program has returned.
 	storeEdits atomic.Pointer[func(context.Context)]
-	// CommandStarted records whether any operation started in the program.
-	CommandStarted bool
-	// CommandDeliveryReject records a refused output delivery after evaluation.
-	CommandDeliveryReject *toolrejection.ToolReject
+	// Command is what the evaluated program did beside its receipt.
+	Command CommandOutcome
 	// SourceDeliveries lists the source deliveries confirmed during the call.
 	SourceDeliveries []SourceDeliveryTag
 	// RecordDeliveries is what the call showed of the host's records.
@@ -551,6 +553,8 @@ type InvocationHost struct {
 	// ChildWorkerSessions maps each authoritative descendant worker ID to its paired
 	// child session ID (empty when no child session is bound).
 	ChildWorkerSessions map[string]string `json:"-"`
+	// CoordinationOpen reports outstanding work for this invocation's actor.
+	CoordinationOpen func(context.Context) (bool, error) `json:"-"`
 }
 
 // InvocationSocket carries socket permits.
@@ -874,6 +878,39 @@ type Invocation struct {
 	TextPlace secretcap.TextPlace
 	// SubmittedCommand is the whole command this operation is a step of.
 	SubmittedCommand string
+	// markStarted records on the receipt that the call reaches its handler.
+	markStarted func(context.Context) error
+}
+
+// StartMarker records that a begun receipt's call is being handed to its tool.
+type StartMarker interface {
+	MarkStarted(ctx context.Context, id string) error
+}
+
+// RecordedInvocation binds a begun receipt to its call. The registry marks the
+// receipt before the handler runs, so a receipt without the mark proves that
+// the tool did not run.
+func RecordedInvocation(
+	receipt *api.InvocationReceipt, marker StartMarker,
+	projectID, sessionID, messageID, toolCallID, toolName, argsDigest string,
+	contract toolcontract.Contract,
+) Invocation {
+	inv := Invocation{
+		ProjectID: projectID, SessionID: sessionID, MessageID: messageID,
+		ToolCallID: toolCallID, ToolName: toolName, ArgsDigest: argsDigest,
+		ContractDigest: contract.Digest(), Contract: contract,
+	}
+	if receipt == nil {
+		return inv
+	}
+	inv.ID = receipt.ID
+	inv.markStarted = func(ctx context.Context) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return marker.MarkStarted(context.WithoutCancel(ctx), receipt.ID)
+	}
+	return inv
 }
 
 // Definition is one atomically published registry entry.

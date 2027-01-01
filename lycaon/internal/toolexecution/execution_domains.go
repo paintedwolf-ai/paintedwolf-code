@@ -68,6 +68,8 @@ type Metadata struct {
 	listingProfile  func(context.Context, string) context.Context
 	// recordServes reports whether the host has bound a record write service.
 	recordServes func(service string) bool
+	// openTerminals lists a session's running terminals.
+	openTerminals func(sessionID string) []string
 	// externalHidden withdraws the command schema's external selector copy.
 	externalHidden bool
 }

@@ -66,6 +66,11 @@ type Continuation struct {
 	Reason             string               `json:"reason"`
 }
 
+// HasSummary reports whether any page's findings survive in the record.
+func (c *Continuation) HasSummary() bool {
+	return len(c.Summary.Facts)+len(c.Summary.Completed)+len(c.Summary.Reacquire) > 0
+}
+
 // ContinuationSummaryItem records one model-authored clue and the transcript
 // ordinal range and page identity of the page that produced it.
 type ContinuationSummaryItem struct {
@@ -157,7 +162,7 @@ type ContinuationExecution struct {
 	ReceiptID         string               `json:"receipt_id,omitempty"`
 	Outcome           string               `json:"outcome,omitempty"`
 	Status            string               `json:"status,omitempty"`
-	Invoked           bool                 `json:"invoked"`
+	Invoked           *bool                `json:"invoked"`
 	SourceRevision    string               `json:"source_revision,omitempty"`
 	SourceVerdict     string               `json:"source_verdict,omitempty"`
 	ProcessHandle     string               `json:"process_handle,omitempty"`

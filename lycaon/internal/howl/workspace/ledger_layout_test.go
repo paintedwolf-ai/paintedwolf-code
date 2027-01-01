@@ -173,7 +173,7 @@ func TestForeignLedgerRefusedUnchangedForTransfersAndUse(t *testing.T) {
 			b := &broker{frame: &Frame{area: area}, disk: true}
 			for _, ro := range []bool{true, false} {
 				lease := &shell.Lease{RootID: "some-key", ReadOnly: ro}
-				done, err := b.activate(ctx, lease)
+				done, err := b.activate(ctx, lease, Entry{Key: lease.RootID})
 				if err == nil {
 					done()
 				}

@@ -789,13 +789,20 @@ func (h *Harness) runCoordinatorMidTurnNoteHook(ctx context.Context, cells []Aut
 			h.EvalCount++
 			_ = h.takeAdvisories()
 		}
-		_ = h.takeAdvisories()
-		uncited := oar.NewGuardContext()
-		uncited.Rejection.RejectObservation = "mid_turn_note_ungrounded"
-		uncited.Session.MidTurnCitationsRequired = true
-		_ = h.Policy.MidTurnNoteFeedback(cctx, sess, uncited)
-		h.EvalCount++
-		h.drainAdvisoriesTo(emit, oar.AnchorCoordinatorMidTurnNote, "mid_turn_note/mid_turn_note_ungrounded", cell, len(cell.Auth.Offered) > 0)
+		for _, handles := range []string{"", "command#4, command#3"} {
+			for _, told := range []bool{false, true} {
+				_ = h.takeAdvisories()
+				uncited := oar.NewGuardContext()
+				uncited.Rejection.RejectObservation = "mid_turn_note_ungrounded"
+				uncited.Session.MidTurnCitationsRequired, uncited.Session.MidTurnUncitedTold = true, told
+				if handles != "" {
+					uncited.PutRejectData(policycode.MidTurnNoteUngrounded.String(), map[string]any{"observed_handles_sample": handles})
+				}
+				_ = h.Policy.MidTurnNoteFeedback(cctx, sess, uncited)
+				h.EvalCount++
+				h.drainAdvisoriesTo(emit, oar.AnchorCoordinatorMidTurnNote, fmt.Sprintf("mid_turn_note/mid_turn_note_ungrounded/handles=%t", handles != ""), cell, !told && len(cell.Auth.Offered) > 0)
+			}
+		}
 		// What kept the text beside an admitted wait from the user.
 		for _, withheld := range []string{"no_text", "uncited", "unresolved", "unreadable"} {
 			_ = h.takeAdvisories()

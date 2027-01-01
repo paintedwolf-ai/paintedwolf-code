@@ -124,6 +124,15 @@ func RenderRecordOutcomeNotices(notices []RecordOutcomeNotice) []string {
 	return lines
 }
 
+// shownNames bounds the names one sentence lists.
+const shownNames = 20
+
+// ShownNames returns the names a sentence lists and how many it leaves out.
+func ShownNames(names []string) (shown []string, more int) {
+	shown = names[:min(len(names), shownNames)]
+	return shown, len(names) - len(shown)
+}
+
 // RenderRecordOutcomeUnknown writes the catalog's notice for records whose
 // outcomes could not be read.
 func RenderRecordOutcomeUnknown(facts ToolResultFacts) string {
