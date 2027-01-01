@@ -52,6 +52,8 @@ type writtenFile struct {
 	before Before
 	after  string
 	report Report
+	// named is set when the file, as this write left it, has something to name.
+	named bool
 	// unheld is set when the texts were over the bound and dropped.
 	unheld bool
 }
@@ -66,6 +68,7 @@ func Check(ctx context.Context, path string, before Before, after string) Checke
 	file := writtenFile{path: path, report: report}
 	if report.Status == StatusBroken {
 		file.before, file.after = before, after
+		file.named = len(file.places(ctx)) > 0
 	}
 	return Checked{step{path: path, kind: stepWrote, file: file}}
 }
@@ -105,26 +108,39 @@ func (w *Written) add(item step) {
 		w.steps[last] = item
 		return
 	}
-	if item.kind == stepWrote && item.file.report.Status == StatusBroken && w.held() >= maxHeldFiles {
-		item.file = writtenFile{path: item.path, report: Report{Status: StatusBroken, Language: item.file.report.Language}, unheld: true}
+	if item.kind == stepWrote && item.file.report.Status == StatusBroken && w.full(item.path) {
+		report := Report{Status: StatusClean, Language: item.file.report.Language}
+		if item.file.named {
+			report.Status = StatusBroken
+		}
+		item.file = writtenFile{path: item.path, report: report, unheld: item.file.named}
 	}
 	w.steps = append(w.steps, item)
 }
 
-func (w *Written) held() int {
+// full reports whether the texts of path would be over the bound. Files that
+// were repaired or removed since are not held, and one that is held stays so.
+func (w *Written) full(path string) bool {
+	if len(w.steps) < maxHeldFiles {
+		return false
+	}
 	count := 0
-	for _, item := range w.steps {
-		if item.kind == stepWrote && item.file.report.Status == StatusBroken && !item.file.unheld {
+	for _, file := range w.left() {
+		if file.report.Status == StatusBroken && !file.unheld {
+			if file.path == path {
+				return false
+			}
 			count++
 		}
 	}
-	return count
+	return count >= maxHeldFiles
 }
 
 // continued joins two writes of one file: what the call changed runs from the
-// text before the first. A write that left no fault starts over.
+// text before the first. A write that left no fault starts over, and so does one
+// in another language.
 func continued(earlier, next writtenFile) writtenFile {
-	if earlier.report.Status == StatusBroken && next.report.Status == StatusBroken {
+	if earlier.report.Status == StatusBroken && next.report.Status == StatusBroken && earlier.report.Language == next.report.Language {
 		next.before, next.unheld = earlier.before, next.unheld || earlier.unheld
 	}
 	return next
