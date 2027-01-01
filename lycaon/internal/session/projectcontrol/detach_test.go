@@ -149,7 +149,7 @@ func TestACommandOfAMovedFolderIsListedAndStopped(t *testing.T) {
 			processes := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
 			t.Cleanup(func() { _ = processes.Lifecycle.Close(context.Background()) })
 			actions := &detachActions{}
-			s := New(&detachSessions{}, nil, actions, actions, nil, nil, nil, nil)
+			s := New(&detachSessions{Sessions: promotionSessions{}}, nil, actions, actions, nil, nil, nil, nil)
 			s.SetProjects(detachProjects{&project.Project{ID: "project", Roots: roots}})
 			s.SetProcesses(processes)
 			handle, err := processes.StartProgram(t.Context(), bgprocess.ProgramJobSpec{
