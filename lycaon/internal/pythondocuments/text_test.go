@@ -203,7 +203,7 @@ func TestProgramGivesUpTheFilesItRead(t *testing.T) {
 	if n, errno = changed.(pythonruntime.MeteredGuestFile).WriteMetered([]byte("y"), func(d int64) bool { charged += d; return true }); n != 1 || errno != pythonruntime.ErrnoSuccess || charged != 0 {
 		t.Fatalf("second in-place write %d, %v, charged=%d want 0", n, errno, charged)
 	}
-	for _, change := range overlay.SnapshotMutations() {
+	for _, change := range stagedChanges(t, overlay) {
 		if want := map[string]int{"target": 0, "changed": size}[change.Target.RelPath]; len(change.Data) != want {
 			t.Errorf("%s carries %d bytes, want %d", change.Target.RelPath, len(change.Data), want)
 		}
@@ -880,24 +880,24 @@ func TestUnreadableContentRefusesDeleteRenameAndReplaceWithoutMutation(t *testin
 	if errno := overlay.Unlink(ctx, "/work/bad.txt"); errno != pythonruntime.ErrnoEIO {
 		t.Fatalf("Unlink(bad.txt) = %v, want EIO", errno)
 	}
-	if len(overlay.SnapshotMutations()) != 0 {
-		t.Fatalf("expected 0 mutations after failed Unlink, got %+v", overlay.SnapshotMutations())
+	if len(stagedChanges(t, overlay)) != 0 {
+		t.Fatalf("expected 0 mutations after failed Unlink, got %+v", stagedChanges(t, overlay))
 	}
 
 	// Rename unreadable source -> EIO, state unchanged.
 	if errno := overlay.Rename(ctx, "/work/bad.txt", "/work/out.txt"); errno != pythonruntime.ErrnoEIO {
 		t.Fatalf("Rename(bad.txt->out.txt) = %v, want EIO", errno)
 	}
-	if len(overlay.SnapshotMutations()) != 0 {
-		t.Fatalf("expected 0 mutations after failed Rename source, got %+v", overlay.SnapshotMutations())
+	if len(stagedChanges(t, overlay)) != 0 {
+		t.Fatalf("expected 0 mutations after failed Rename source, got %+v", stagedChanges(t, overlay))
 	}
 
 	// Rename readable source onto unreadable existing target -> EIO, state unchanged.
 	if errno := overlay.Rename(ctx, "/work/good.txt", "/work/bad.txt"); errno != pythonruntime.ErrnoEIO {
 		t.Fatalf("Rename(good.txt->bad.txt) = %v, want EIO", errno)
 	}
-	if len(overlay.SnapshotMutations()) != 0 {
-		t.Fatalf("expected 0 mutations after failed Rename target, got %+v", overlay.SnapshotMutations())
+	if len(stagedChanges(t, overlay)) != 0 {
+		t.Fatalf("expected 0 mutations after failed Rename target, got %+v", stagedChanges(t, overlay))
 	}
 
 	// Replace unreadable file via Open(O_WRONLY|O_CREAT|O_TRUNC) -> EIO, state unchanged.
@@ -907,8 +907,8 @@ func TestUnreadableContentRefusesDeleteRenameAndReplaceWithoutMutation(t *testin
 	}); errno != pythonruntime.ErrnoEIO {
 		t.Fatalf("Open replace bad.txt = %v, want EIO", errno)
 	}
-	if len(overlay.SnapshotMutations()) != 0 {
-		t.Fatalf("expected 0 mutations after failed Replace, got %+v", overlay.SnapshotMutations())
+	if len(stagedChanges(t, overlay)) != 0 {
+		t.Fatalf("expected 0 mutations after failed Replace, got %+v", stagedChanges(t, overlay))
 	}
 
 	// pinnedBase must distinguish missing pin from absent file.
@@ -1523,7 +1523,7 @@ func TestTruncateLargeFileReservesAndReadsOnlyKeptPrefix(t *testing.T) {
 				t.Fatalf("close reader: %v", err)
 			}
 
-			mutations := overlay.SnapshotMutations()
+			mutations := stagedChanges(t, overlay)
 			if len(mutations) != 1 || mutations[0].Operation != "write" || !bytes.Equal(mutations[0].Data, content[:tc.cutTo]) {
 				t.Fatalf("mutations len=%d, want 1 write of %d bytes", len(mutations), tc.cutTo)
 			}
