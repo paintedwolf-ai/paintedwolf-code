@@ -1244,3 +1244,62 @@ func TestRepeatedWritesToOneFileMakeOneRecordAndOneLoad(t *testing.T) {
 		t.Fatalf("fallback records = %d, want 1", store.records)
 	}
 }
+
+// Other writes may be pending the whole time, and a worker has two records to ask.
+func TestTheStoreIsAskedOnceForAllTheFilesThatAWalkReads(t *testing.T) {
+	asked := func(files int) [2]int {
+		store := &countingCustodyStore{pending: map[string]int{"another write": 1}}
+		run := &programRun{custody: store, tc: tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "worker", RootSessionID: "chat"}}}
+		tracker := run.beginOpTracker()
+		ctx := run.observeSources(t.Context(), tracker)
+		for i := range files {
+			run.observeProvenanceFileRead(ctx, fmt.Sprintf("dir/%d.txt", i))
+		}
+		tracker.contentOrigins()
+		return [2]int{store.versions, store.loads}
+	}
+	if one, many := asked(1), asked(200); one != many {
+		t.Fatalf("versions and records asked for 200 files = %v, want %v as for one", many, one)
+	}
+}
+
+func TestAnOriginRecordedAfterTheReadStillMarksTheOutput(t *testing.T) {
+	store := newFakeProvenanceStore()
+	run := &programRun{custody: store, tc: tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "session"}}}
+	tracker := run.beginOpTracker()
+	ctx := run.observeSources(t.Context(), tracker)
+	budget, err := commandprogram.NewByteBudget("stream_throughput_bytes", 64)
+	testutil.FailErr(t, "create budget", err)
+	pipe, err := commandprogram.NewBytePipe(t.Context(), budget, nil)
+	testutil.FailErr(t, "create pipe", err)
+	out, _ := countProducerStream(pipe, pipe, tracker)
+	want := []string{}
+	for _, name := range []string{"first.txt", "second.txt"} {
+		run.observeProvenanceFileRead(ctx, name)
+		store.seed("session", name, "https://ext.example/"+name)
+		want = append(want, "https://ext.example/"+name)
+		written := make(chan error, 1)
+		go func() {
+			_, err := out.Write([]byte("line"))
+			written <- err
+		}()
+		_, err = io.ReadFull(pipe, make([]byte, 4))
+		testutil.FailErr(t, "read output", err)
+		testutil.FailErr(t, "write output", <-written)
+		if held, urls := pipe.Origins(); !held || !slices.Equal(urls, want) {
+			t.Fatalf("after %s the output carries held=%t %v, want %v", name, held, urls, want)
+		}
+	}
+}
+
+func TestAReadWithoutAReadableRecordCountsAsOutsideContent(t *testing.T) {
+	store := newFakeProvenanceStore()
+	run := &programRun{custody: store, tc: tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "session"}}}
+	tracker := run.beginOpTracker()
+	ctx := run.observeSources(t.Context(), tracker)
+	run.observeProvenanceFileRead(ctx, "a.txt")
+	store.custodyErr = errors.New("store unavailable")
+	if got := tracker.contentOrigins(); !got.Held {
+		t.Fatalf("origin = %+v, want outside content", got)
+	}
+}
