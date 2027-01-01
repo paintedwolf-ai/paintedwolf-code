@@ -26,7 +26,8 @@ func TestTheAnswerToACallHoldsForAllItsPrograms(t *testing.T) {
 		path hitl.ApprovalOptionRung
 		// meanwhile runs while the card about the file is open.
 		meanwhile func(t *testing.T, mgr *pipelineCheckpointMgr, chat, early, other string)
-		// asksAgain is set when the last program needs a new answer.
+		// asksAgain is set when a program in the sandbox needs a new answer.
+		// One outside it was allowed to reach everything.
 		asksAgain bool
 		want      []string
 	}{
@@ -95,7 +96,7 @@ func TestTheAnswerToACallHoldsForAllItsPrograms(t *testing.T) {
 					}
 					cards := mgr.cardsAbout(hitl.ApprovalSubjectKind(capability)) - asked
 					want := 1
-					if tc.asksAgain && call == 1 {
+					if tc.asksAgain && capability != "host_execution" {
 						want = 2
 					}
 					if cards != want {

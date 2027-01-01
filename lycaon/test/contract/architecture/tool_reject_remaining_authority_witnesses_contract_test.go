@@ -156,9 +156,7 @@ func collectBatch3AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	execMismatchCtx.Identity.SessionID = "sess-1"
 	execMismatchCtx.Identity.ToolCallID = "call-1"
 	execMismatchCtx.Invocation.ID = "inv-1"
-	execMismatchCtx.StampExecutionApproval(map[string]any{"command": "echo old"}, hitl.ProposedAction{
-		Execution: hitl.ActionExecution{ExecutionBoundaryDigest: "stale-boundary-digest"},
-	})
+	execMismatchCtx.StampExecutionApproval(map[string]any{"command": "echo old"}, confine.Request{HostExecution: true})
 	execMismatchCtx.Effects.CanonicalArgs = map[string]any{"command": "echo new"}
 	_, rej = tools.ConfineRequestForSpawn(t.Context(), execMismatchCtx, nil)
 	add("exec_capability_permit_mismatch", "command",

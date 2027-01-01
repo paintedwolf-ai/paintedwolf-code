@@ -454,6 +454,8 @@ type InvocationFiles struct {
 	ExplicitWriteTargets []ExplicitWriteTarget
 	// PathGrants holds active session and project path grants from the gate.
 	PathGrants []pathgrant.Path
+	// AnsweredPaths are the path grants among PathGrants that a person gave.
+	AnsweredPaths []pathgrant.Path
 	// PathGrantsSource queries live path grants for this invocation's session and project.
 	PathGrantsSource    func(session, project string) []pathgrant.Path `json:"-"`
 	PolicyWriteGrants   []confine.ProtectedPathGrant
