@@ -760,6 +760,7 @@ var (
 	KeyRecordsRequired                          = NewFactKey[string]("paintedwolf.records_required", oarcore.TypeString)
 	KeyRecordsSaveTarget                        = NewFactKey[string]("paintedwolf.records_save_target", oarcore.TypeString)
 	KeyRecordsScope                             = NewFactKey[string]("paintedwolf.records_scope", oarcore.TypeString)
+	KeyRecordsValuesUnseen                      = NewFactKey[bool]("paintedwolf.records_values_unseen", oarcore.TypeBool)
 	KeyRecordsVersion                           = NewFactKey[string]("paintedwolf.records_version", oarcore.TypeString)
 	KeyRecordsVersionLost                       = NewFactKey[bool]("paintedwolf.records_version_lost", oarcore.TypeBool)
 	KeyRecordsWithoutFolder                     = NewFactKey[bool]("paintedwolf.records_without_folder", oarcore.TypeBool)
