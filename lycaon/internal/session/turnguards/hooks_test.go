@@ -128,7 +128,7 @@ func preInvokeService(t *testing.T, state State) *Service {
 	policy.SetSources(nil, nil, nil, stubFeedback{}, nil)
 	policy.SetPipeline(pipeline)
 
-	svc := New(nil, policy, nil, nil, state, nil, nil, nil, nil, nil, nil, nil)
+	svc := New(nil, nil, policy, nil, nil, state, nil, nil, nil, nil, nil, nil, nil)
 	svc.SetSurface(stubSurface{})
 	return svc
 }

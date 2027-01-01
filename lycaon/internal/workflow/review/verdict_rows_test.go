@@ -2,12 +2,14 @@ package review_test
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	"github.com/lycaon/lycaon/internal/testutil/workflowrowstest"
@@ -177,4 +179,53 @@ func TestAVerdictRowAccountsForTheInventory(t *testing.T) {
 	if given[0].Outcome != "accepted" {
 		t.Fatalf("result = %+v", given[0])
 	}
+}
+
+// A verdict with three separate mistakes is refused for one after the other.
+// Each repair sends only its own part, and the last one settles the review.
+func TestEachMistakeOfAVerdictIsRepairedAlone(t *testing.T) {
+	mgr, blueprints, database := receiptManager(t)
+	setTestRegistry(t, mgr, blueprints, conditionstest.Dependencies())
+	run := startInventoryReviewOn(t, mgr)
+	mgr.Coverage.Inventory = fakeInventory{run: []api.CodeScan{{
+		ID: "scan", Status: api.CodeScanStatusComplete, ScannerID: "secrets", Findings: []api.SecurityFinding{secretFinding("src/a.go")},
+	}}}
+	const observed = "reviewer-1:read#1"
+	mgr.Verdicts.VerdictGrounding = func(_ context.Context, _ string, cited []api.CitationGroundingCitedEvidence, _, _ []string) (guidance.VerdictGroundingEval, error) {
+		for _, c := range cited {
+			if c.Handle != observed {
+				return guidance.VerdictGroundingEval{Code: policycode.SubmitVerdictCitationUngrounded, UngroundedCount: 1, UngroundedSample: []string{c.Handle}, ObservedHandles: []string{observed}}, nil
+			}
+		}
+		return guidance.VerdictGroundingEval{}, nil
+	}
+	rows := workflowrowstest.New(t, database, mgr)
+	claim := map[string]any{"id": "c1", "title": "Tokens stay local", "statement": "The reader's token is never sent", "status": "maybe", "scan_group_ids": []any{}}
+	verdict := func(claims, setAsides []any) map[string]any {
+		return map[string]any{"verdict": "SELECTED", "claims": claims, "set_asides": setAsides}
+	}
+	row := map[string]any{"verdict": verdict([]any{claim}, []any{}), "cited_evidence": []any{map[string]any{"handle": "reviewer-1:read#9"}}}
+	_, err := rows.Insert(t.Context(), "sess-1", runrows.GiveVerdict, row)
+
+	held := map[string]any{"id": "c1", "title": "Tokens stay local", "statement": "The reader's token is never sent", "status": "held", "scan_group_ids": []any{}}
+	aside := []any{map[string]any{"scanner": "secrets", "paths": []any{"src/**"}, "reason": "The value is a sample"}}
+	for _, step := range []struct {
+		refused policycode.Code
+		repair  map[string]any
+	}{
+		{policycode.SubmitVerdictInvalid, map[string]any{"verdict": verdict([]any{held}, []any{})}},
+		{policycode.SubmitVerdictInventoryUnaccounted, map[string]any{"verdict": verdict([]any{held}, aside)}},
+		{policycode.SubmitVerdictCitationUngrounded, map[string]any{"cited_evidence": []any{map[string]any{"handle": observed}}}},
+	} {
+		reject := workflowrowstest.RequireRefusal(t, err, step.refused)
+		requireRound(t, mgr, run, "judge", 0)
+		row["id"], _ = reject.Data["open_verdict"].(string)
+		var given []recordcommits.RowResult
+		given, err = rows.Update(t.Context(), "sess-1", runrows.RepairVerdict, row, step.repair)
+		maps.Copy(row, step.repair)
+		if err == nil && (len(given) != 1 || given[0].Outcome != "accepted") {
+			t.Fatalf("result = %+v", given)
+		}
+	}
+	testutil.FailErr(t, "repair the last mistake", err)
 }

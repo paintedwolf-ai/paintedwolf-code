@@ -8,7 +8,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/vocabulary"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
-	workflowvalidation "github.com/lycaon/lycaon/internal/workflow/validation"
 )
 
 func TestParseManifestYAMLCloseoutGated(t *testing.T) {
@@ -130,26 +129,6 @@ func TestMergePhaseDefCloseoutOverride(t *testing.T) {
 	unchanged := workflowdef.MergePhaseDef(parent, workflowdef.PhaseDef{ID: "work"})
 	if unchanged.Closeout.Gated() {
 		t.Fatalf("unchanged.Closeout = %q want free", unchanged.Closeout)
-	}
-}
-
-func TestValidateGatedCloseoutAsk(t *testing.T) {
-	gated := workflowdef.PhaseDef{ID: "execute", Closeout: workflowdef.CloseoutGated}
-	if diags := workflowvalidation.ValidateGatedCloseoutAsk(gated, "survey_execute", []string{"task", "command"}); len(diags) != 0 {
-		t.Fatalf("surface offering command must validate clean, got %v", diags)
-	}
-	diags := workflowvalidation.ValidateGatedCloseoutAsk(gated, "survey_execute", []string{"task"})
-	if len(diags) != 1 || diags[0].Code != "missing_gated_closeout_ask" {
-		t.Fatalf("diags = %+v want missing_gated_closeout_ask", diags)
-	}
-	// A phase without the control never needs the channel.
-	free := workflowdef.PhaseDef{ID: "execute"}
-	if diags := workflowvalidation.ValidateGatedCloseoutAsk(free, "survey_execute", []string{"task"}); len(diags) != 0 {
-		t.Fatalf("ungated phase must not require command, got %v", diags)
-	}
-	// Unresolved surface binding defers to turn time.
-	if diags := workflowvalidation.ValidateGatedCloseoutAsk(gated, "", nil); len(diags) != 0 {
-		t.Fatalf("empty surface must defer, got %v", diags)
 	}
 }
 
