@@ -195,7 +195,7 @@ func ValidateProfiles(c *Catalog, profiles []sandbox.ToolProfile) error {
 			}
 		}
 		for _, pattern := range p.DenyTools {
-			if !c.KnownPattern(pattern) && !namesOperation(c.operations, pattern) && !namesOperation(c.retiredOperations, pattern) {
+			if !c.KnownPattern(pattern) && !namesOperation(c.operations, pattern) && !namesOperation(c.retiredOperations, pattern) && !standsForRecords(pattern) {
 				problems = append(problems, fmt.Sprintf(
 					"profile %q denies %q, which matches no registered tool or operation — a deny that matches nothing grants",
 					p.ID, pattern))
