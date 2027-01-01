@@ -330,18 +330,7 @@ func (p Prepared) InvokeOwner(ctx context.Context, tc tools.ToolContext, streams
 	if _, mutates := mutateForms[p.command.spec.Name]; mutates && !p.readsOnly() {
 		defer func() {
 			if keepErr := finish(); keepErr != nil {
-				var kept *privategit.KeepError
-				if errors.As(keepErr, &kept) {
-					result, err = p.settleNotKept(result, err, keepErr)
-					return
-				}
-				result, err = settleMutationError(errors.Join(keepErr, err), toolcontract.EffectUnknown)
-			}
-		}()
-	} else {
-		defer func() {
-			if syncErr := finish(); syncErr != nil {
-				result, err = settleMutationError(errors.Join(syncErr, err), toolcontract.EffectUnknown)
+				result, err = p.settleNotKept(result, err, keepErr)
 			}
 		}()
 	}
