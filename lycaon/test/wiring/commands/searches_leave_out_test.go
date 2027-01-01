@@ -165,13 +165,15 @@ func searchesLeaveCoveredFilesOut(t *testing.T, reads []pathTemplate, must []pat
 			}
 			for _, read := range searches {
 				t.Run(read.covers, func(t *testing.T) {
-					result, cards := call(read)
+					raw, cards := call(read)
+					var outcome wire.ToolResult
+					testutil.FailErr(t, "decode the search result", json.Unmarshal([]byte(raw), &outcome))
+					// The feedback after the output names what was left out.
+					result, feedback, _ := strings.Cut(outcome.Content, "\n>>> Tool feedback")
 					if strings.Contains(result, canaryToken) || !strings.Contains(result, besideToken) || cards != 0 {
 						t.Errorf("shows the covered file = %v, the file beside it = %v, approvals = %d:\n%s",
 							strings.Contains(result, canaryToken), strings.Contains(result, besideToken), cards, result)
 					}
-					var outcome wire.ToolResult
-					testutil.FailErr(t, "decode the search result", json.Unmarshal([]byte(result), &outcome))
 					for _, fact := range outcome.Feedback {
 						if fact.Code != policycode.FilesLeftOut.String() {
 							continue
@@ -183,7 +185,9 @@ func searchesLeaveCoveredFilesOut(t *testing.T, reads []pathTemplate, must []pat
 						}
 						return
 					}
-					t.Errorf("missing omission facts: %s", result)
+					if !strings.Contains(feedback, policycode.PathRuleLeftOut.String()) || !strings.Contains(feedback, canaryToken) {
+						t.Errorf("does not say what it left out: %s", raw)
+					}
 				})
 			}
 			if shown["git log -p"] {

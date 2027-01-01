@@ -45,5 +45,8 @@ func (r *pythonReadRules) ReviewRead(ctx context.Context, named, reached string)
 			return fs.ErrPermission
 		}
 	}
-	return projectpaths.ReviewRead(ctx, r.tc, named, reached)
+	if err := projectpaths.ReviewRead(ctx, r.tc, named, reached); err != nil {
+		return err
+	}
+	return projectpaths.AdmitAskedRead(r.tc, reached)
 }
