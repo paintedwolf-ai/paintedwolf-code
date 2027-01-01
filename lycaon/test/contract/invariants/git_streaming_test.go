@@ -1,6 +1,7 @@
 package invariants_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
@@ -56,7 +57,8 @@ func ok() {
 			}
 			result := invariants.Evaluate(invariantstest.Fixture(t, bad), check)
 			invariantstest.Expect(t, result, invariantstest.Violates, 1)
-			invariantstest.ExpectSite(t, result.Violations, "internal/sample/bad.go", 4, "internal/sample/bad.go:bad")
+			site := invariants.ID{Call: "check", Finding: "violation", Key: "internal/sample/bad.go:bad"}
+			invariantstest.ExpectSite(t, result.Violations, "lycaon/internal/sample/bad.go", 4, 2+strings.Index(tc.body, "gitexec.Run"), site)
 		})
 	}
 }
