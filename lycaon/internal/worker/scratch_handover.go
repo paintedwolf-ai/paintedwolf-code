@@ -49,10 +49,17 @@ type handoverRefusal string
 const (
 	handoverNotCopyable handoverRefusal = "handover_not_copyable"
 	handoverMissing     handoverRefusal = "handover_missing"
-	handoverSameName    handoverRefusal = "handover_same_name"
 	handoverReview      handoverRefusal = "handover_review"
 	handoverNoSpace     handoverRefusal = "handover_no_space"
 )
+
+// refuseHandoverClash refuses two paths whose copies would share one name. Some
+// file systems do not tell upper from lower case.
+func refuseHandoverClash(earlier, named string) error {
+	return &toolrejection.ToolReject{Code: policycode.WorkerScratchHandoverRefused, Data: map[string]any{
+		"handover_clashes_with": earlier, "handover_path": named,
+	}}
+}
 
 func refuseHandover(refusal handoverRefusal, named string) error {
 	data := map[string]any{}
@@ -82,7 +89,8 @@ func HandedOver(files []string) []string {
 // selectHandover finds the coordinator's scratch paths among the files and
 // context references of a start, and points both at the worker's copies.
 func (s *WorkerStarts) selectHandover(ctx context.Context, tctx tools.ToolContext, charter *api.WorkerTaskCharter, p *PreparedStart) error {
-	placed := map[string]string{}
+	type placement struct{ source, named string }
+	placed := map[string]placement{}
 	rewrite := func(named []string) ([]string, error) {
 		out := slices.Clone(named)
 		for i, name := range named {
@@ -96,10 +104,11 @@ func (s *WorkerStarts) selectHandover(ctx context.Context, tctx tools.ToolContex
 			if p.Subject != nil || p.Review != nil {
 				return nil, refuseHandover(handoverReview, name)
 			}
-			if source, taken := placed[entry.Name]; taken && source != entry.Source {
-				return nil, refuseHandover(handoverSameName, name)
+			key := strings.ToLower(entry.Name)
+			if earlier, taken := placed[key]; taken && earlier.source != entry.Source {
+				return nil, refuseHandoverClash(earlier.named, name)
 			} else if !taken {
-				placed[entry.Name] = entry.Source
+				placed[key] = placement{source: entry.Source, named: name}
 				p.Handover = append(p.Handover, entry)
 			}
 			out[i] = workerScratchPrefix + entry.Name
@@ -216,7 +225,8 @@ func inspectHandover(scratchDir, rel string) (scratch.HandoverEntry, handoverRef
 		return scratch.HandoverEntry{}, handoverNotCopyable, nil
 	}
 	source = filepath.ToSlash(source)
-	if top, _, _ := strings.Cut(source, "/"); top == enginepaths.ProgramTempDirName {
+	// The worker has a temporary folder of its own.
+	if top, _, _ := strings.Cut(source, "/"); top == enginepaths.ProgramTempDirName || path.Base(source) == enginepaths.ProgramTempDirName {
 		return scratch.HandoverEntry{}, handoverNotCopyable, nil
 	}
 	info, err := os.Lstat(filepath.Join(base, filepath.FromSlash(source)))

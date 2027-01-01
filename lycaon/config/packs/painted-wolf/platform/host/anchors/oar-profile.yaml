@@ -2960,9 +2960,9 @@ host_facts:
    type: bool
    observation: The named scratch path holds no file, folder or link.
    diagnostic: true
- - name: paintedwolf.handover_same_name
-   type: bool
-   observation: Two named scratch paths end in the same name.
+ - name: paintedwolf.handover_clashes_with
+   type: string
+   observation: The earlier named scratch path whose last name is that of the refused one, apart from upper and lower case.
    diagnostic: true
  - name: paintedwolf.handover_review
    type: bool

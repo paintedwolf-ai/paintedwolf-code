@@ -60,7 +60,7 @@ func newHandoverFixture(t *testing.T, reviewer bool) *handoverFixture {
 	testutil.FailErr(t, "prepare the coordinator's scratch", err)
 	f.lead = dirs.Scratch
 	for path, text := range map[string]string{
-		"notes.md": "plan", "other/notes.md": "other plan", "reference/run.sh": "echo", "reference/sub/data.txt": "data",
+		"notes.md": "plan", "other/notes.md": "other plan", "other/.tmp/part": "part", "upper/Notes.MD": "upper plan", "reference/run.sh": "echo", "reference/sub/data.txt": "data",
 		".tmp/build.log": "log", "../someone-folder/private.md": "private",
 	} {
 		path = filepath.Join(f.lead, path)
@@ -200,24 +200,27 @@ func TestWorkerStartsWithCopiesFromTheCoordinatorsScratch(t *testing.T) {
 		blocked  bool
 		want     map[string]string
 		refusal  handoverRefusal
+		clash    string
 	}{
-		"file":                  {args: map[string]any{"files": []any{"$scratch/notes.md", "src/main.go"}}, want: map[string]string{"notes.md": "plan"}},
-		"folder with a link":    {args: map[string]any{"context_refs": []any{"$scratch/reference/"}}, want: reference},
-		"link":                  {args: map[string]any{"files": []any{"$scratch/reference/latest"}}, want: map[string]string{"latest": "-> sub/data.txt"}},
-		"absolute":              {args: map[string]any{"files": []any{"LEAD/notes.md"}}, want: map[string]string{"notes.md": "plan"}},
-		"named twice":           {args: map[string]any{"files": []any{"$scratch/notes.md"}, "context_refs": []any{"${scratch}/./notes.md"}}, want: map[string]string{"notes.md": "plan"}},
-		"project paths only":    {args: map[string]any{"files": []any{"notes.md"}, "context_refs": []any{"src/main.go", "/elsewhere/file"}}},
-		"missing":               {args: map[string]any{"files": []any{"$scratch/absent.md"}}, refusal: handoverMissing},
-		"same last name":        {args: map[string]any{"files": []any{"$scratch/notes.md", "$scratch/other/notes.md"}}, refusal: handoverSameName},
-		"whole scratch":         {args: map[string]any{"files": []any{"$scratch/"}}, refusal: handoverNotCopyable},
-		"above the scratch":     {args: map[string]any{"files": []any{"$scratch/../someone-folder/private.md"}}, refusal: handoverNotCopyable},
-		"another session":       {args: map[string]any{"files": []any{"LEAD/../someone-folder/private.md"}}, refusal: handoverNotCopyable},
-		"through a link":        {args: map[string]any{"files": []any{"$scratch/elsewhere/private.md"}}, refusal: handoverNotCopyable},
-		"output":                {args: map[string]any{"files": []any{"$output/program.stdout"}}, refusal: handoverNotCopyable},
-		"temporary":             {args: map[string]any{"files": []any{"$scratch/.tmp/build.log"}}, refusal: handoverNotCopyable},
-		"reviewer":              {args: map[string]any{"files": []any{"$scratch/notes.md"}}, reviewer: true, refusal: handoverReview},
-		"reviewer with project": {args: map[string]any{"files": []any{"notes.md"}}, reviewer: true},
-		"failed copy":           {args: map[string]any{"files": []any{"$scratch/notes.md"}}, blocked: true},
+		"file":                   {args: map[string]any{"files": []any{"$scratch/notes.md", "src/main.go"}}, want: map[string]string{"notes.md": "plan"}},
+		"folder with a link":     {args: map[string]any{"context_refs": []any{"$scratch/reference/"}}, want: reference},
+		"link":                   {args: map[string]any{"files": []any{"$scratch/reference/latest"}}, want: map[string]string{"latest": "-> sub/data.txt"}},
+		"absolute":               {args: map[string]any{"files": []any{"LEAD/notes.md"}}, want: map[string]string{"notes.md": "plan"}},
+		"named twice":            {args: map[string]any{"files": []any{"$scratch/notes.md"}, "context_refs": []any{"${scratch}/./notes.md"}}, want: map[string]string{"notes.md": "plan"}},
+		"project paths only":     {args: map[string]any{"files": []any{"notes.md"}, "context_refs": []any{"src/main.go", "/elsewhere/file"}}},
+		"missing":                {args: map[string]any{"files": []any{"$scratch/absent.md"}}, refusal: handoverMissing},
+		"same last name":         {args: map[string]any{"files": []any{"$scratch/notes.md", "$scratch/other/notes.md"}}, clash: "$scratch/notes.md"},
+		"same name but for case": {args: map[string]any{"files": []any{"$scratch/notes.md"}, "context_refs": []any{"$scratch/upper/Notes.MD"}}, clash: "$scratch/notes.md"},
+		"whole scratch":          {args: map[string]any{"files": []any{"$scratch/"}}, refusal: handoverNotCopyable},
+		"above the scratch":      {args: map[string]any{"files": []any{"$scratch/../someone-folder/private.md"}}, refusal: handoverNotCopyable},
+		"another session":        {args: map[string]any{"files": []any{"LEAD/../someone-folder/private.md"}}, refusal: handoverNotCopyable},
+		"through a link":         {args: map[string]any{"files": []any{"$scratch/elsewhere/private.md"}}, refusal: handoverNotCopyable},
+		"output":                 {args: map[string]any{"files": []any{"$output/program.stdout"}}, refusal: handoverNotCopyable},
+		"temporary":              {args: map[string]any{"files": []any{"$scratch/.tmp/build.log"}}, refusal: handoverNotCopyable},
+		"nested temporary":       {args: map[string]any{"files": []any{"$scratch/other/.tmp"}}, refusal: handoverNotCopyable},
+		"reviewer":               {args: map[string]any{"files": []any{"$scratch/notes.md"}}, reviewer: true, refusal: handoverReview},
+		"reviewer with project":  {args: map[string]any{"files": []any{"notes.md"}}, reviewer: true},
+		"failed copy":            {args: map[string]any{"files": []any{"$scratch/notes.md"}}, blocked: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newHandoverFixture(t, tc.reviewer)
@@ -226,10 +229,13 @@ func TestWorkerStartsWithCopiesFromTheCoordinatorsScratch(t *testing.T) {
 			}
 			before := tree(t, f.lead)
 			task, err := f.start(t, tc.args)
-			if tc.refusal != "" || tc.blocked {
+			if tc.refusal != "" || tc.clash != "" || tc.blocked {
 				var refused *recordrelations.RequestRefusedError
 				if !errors.As(err, &refused) || refused.Code != policycode.WorkerScratchHandoverRefused || (tc.refusal != "") != (refused.Data[string(tc.refusal)] == true) {
 					t.Fatalf("start = %v, want refusal %q", err, tc.refusal)
+				}
+				if got, _ := refused.Data["handover_clashes_with"].(string); got != tc.clash {
+					t.Fatalf("start names the other path %q, want %q", got, tc.clash)
 				}
 				if !tc.blocked && len(f.staged(t)) != 0 {
 					t.Fatalf("a refused start left %v", f.staged(t))
