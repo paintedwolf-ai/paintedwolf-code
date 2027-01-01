@@ -35,7 +35,7 @@ type Runtime struct {
 	Calls          *call.SQLManager
 	Grounding      *toolhost.GroundingService
 	RepoProvider   repoinfo.Provider
-	AnswerDecision *worker.AnswerDecisionService
+	DecisionAnswers *worker.DecisionAnswerRows
 	BrowserPool    *browser.Pool
 	BrowserRaster  *browser.Rasterizer
 	WebWarmer      *webresearch.Warmer

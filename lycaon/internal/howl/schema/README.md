@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 7e8950785d0d7cef2479943a91a7246610c7c8a43075c5a7144e6fe53c1ea5ea
+DDL SHA-256 ff1aefeb0a103bb0a6df3b95b05f23f8c4b85824742b997fcd19469c48da77d8
 
 Generated from [schema.sql](schema.sql). Run `./task codegen:workspace-schema` to regenerate this reference.
 
@@ -491,6 +491,18 @@ CREATE TABLE workers(worker_id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, ag
 CREATE TABLE worker_rounds(worker_id TEXT NOT NULL, round INTEGER, seq INTEGER, agent_type TEXT, scope_mode TEXT CHECK(scope_mode IN ('read', 'write')), from_actor TEXT, text TEXT, settled INTEGER, changed INTEGER, overlay_id TEXT, needs_reply INTEGER NOT NULL, reply_to TEXT /* JSON array of answered seq, NULL for none; answers 4: EXISTS (SELECT 1 FROM json_each(reply_to) WHERE value=4) */, reply_state TEXT CHECK(reply_state IN ('waiting', 'answered', 'ended')), unread INTEGER, read_at TEXT, read_state TEXT CHECK(read_state IN ('read', 'unread', 'blocked')), opened_round INTEGER, started_by TEXT CHECK(started_by IN ('dispatch', 'instruction', 'continuation')), next_round INTEGER, next_refused TEXT CHECK(next_refused IN ('spend_limit', 'workflow_stopped', 'approval_withdrawn', 'results_waiting', 'result_unsealed', 'write_overlap', 'coordination_profile_required', 'instructions_unreadable')), result_handle TEXT, created_at TEXT NOT NULL, PRIMARY KEY(worker_id,round,seq));
 ```
 
+## records.notes
+
+```sql
+CREATE TABLE notes(note_id TEXT NOT NULL PRIMARY KEY, worker_id TEXT NOT NULL, seq INTEGER, round INTEGER, text TEXT NOT NULL, needs_reply INTEGER NOT NULL CHECK(needs_reply IN (0,1)), reply_to TEXT /* JSON array of the numbers it answers */, created_at TEXT);
+```
+
+## records.instructions
+
+```sql
+CREATE TABLE instructions(instruction_id TEXT NOT NULL PRIMARY KEY, worker_id TEXT NOT NULL, text TEXT NOT NULL, goal TEXT /* a new standing goal, only when the goal changes */, agent_type TEXT /* another agent for the next round */, seq INTEGER, outcome TEXT CHECK(outcome IN ('started','queued')), round INTEGER, job_id TEXT, created_at TEXT);
+```
+
 ## records.worker_reports
 
 ```sql
@@ -692,7 +704,7 @@ CREATE TABLE verification_details(id TEXT NOT NULL PRIMARY KEY, check_id INTEGER
 ## records.decision_requests
 
 ```sql
-CREATE TABLE decision_requests(request_id TEXT NOT NULL PRIMARY KEY, worker_id TEXT, worker TEXT, round INTEGER, question TEXT NOT NULL, options TEXT /* JSON array of two or more texts; NULL asks an open question */, blocker_class TEXT CHECK(blocker_class IN ('decision', 'checkpoint', 'sandbox')) /* who must decide: checkpoint is for the user, sandbox is a boundary of this host; decision when left out */, artifact_id TEXT, artifact_ids TEXT /* JSON array of 2 to 4 images to choose between */, retry_of TEXT, state TEXT CHECK(state IN ('waiting', 'answered', 'withdrawn')), created_at TEXT, answered_at TEXT);
+CREATE TABLE decision_requests(request_id TEXT NOT NULL PRIMARY KEY, worker_id TEXT, worker TEXT, round INTEGER, question TEXT NOT NULL, options TEXT /* JSON array of two or more texts; NULL asks an open question */, blocker_class TEXT CHECK(blocker_class IN ('decision', 'checkpoint', 'sandbox')) /* who must decide: checkpoint is for the user, sandbox is a boundary of this host; decision when left out */, artifacts TEXT /* JSON array of up to 4 image UUIDs; two or more are choices */, retry_of TEXT, state TEXT CHECK(state IN ('waiting', 'answered', 'withdrawn')), created_at TEXT, answered_at TEXT);
 ```
 
 ## records.decision_answers
@@ -704,7 +716,7 @@ CREATE TABLE decision_answers(request_id TEXT NOT NULL PRIMARY KEY, answer TEXT 
 ## records.user_questions
 
 ```sql
-CREATE TABLE user_questions(question_id TEXT NOT NULL PRIMARY KEY, prompt TEXT NOT NULL, options TEXT /* JSON array of 2 to 6 texts, for a choice; the user can always answer in other words */, response_type TEXT CHECK(response_type IN ('text', 'single_choice', 'multi_choice', 'secret')), purpose TEXT CHECK(purpose IN ('clarify', 'review', 'compare')), artifacts TEXT /* JSON array of up to 4 images: visual UUIDs, evidence handles or paths */, secret TEXT /* JSON object for response_type secret: name, variable, purpose, scope, agent_use_ttl_seconds */, state TEXT CHECK(state IN ('waiting', 'answered', 'withdrawn')), answer TEXT, secret_variable TEXT, created_at TEXT, answered_at TEXT);
+CREATE TABLE user_questions(question_id TEXT NOT NULL PRIMARY KEY, question TEXT NOT NULL, options TEXT /* JSON array of 2 to 6 texts, for a choice; the user can always answer in other words */, response_type TEXT CHECK(response_type IN ('text', 'single_choice', 'multi_choice', 'secret')), purpose TEXT CHECK(purpose IN ('clarify', 'review', 'compare')), artifacts TEXT /* JSON array of up to 4 images: visual UUIDs, evidence handles or paths */, secret TEXT /* JSON object for response_type secret: name, variable, purpose, scope, agent_use_ttl_seconds */, state TEXT CHECK(state IN ('waiting', 'answered', 'withdrawn')), answer TEXT, secret_variable TEXT, created_at TEXT, answered_at TEXT);
 ```
 
 ## records.elapsed

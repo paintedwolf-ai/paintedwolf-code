@@ -91,7 +91,6 @@ var declaredReaderFactScalarNames = []string{
 	"visual_show_terminal",
 	"visual_show_terminal_needs_request",
 	"web_search_enabled",
-	"worker_check_ins",
 	"worker_leg",
 	"write_globs",
 }
@@ -183,7 +182,6 @@ var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
 	"visual_show_terminal":                {Name: "visual_show_terminal", Type: "bool", States: "Terminal session capture or command is offered on this turn."},
 	"visual_show_terminal_needs_request":  {Name: "visual_show_terminal_needs_request", Type: "bool", States: "Held terminal capture is loadable via request_tools alongside write reach."},
 	"web_search_enabled":                  {Name: "web_search_enabled", Type: "bool", States: "Web search and fetch are enabled for this session."},
-	"worker_check_ins":                    {Name: "worker_check_ins", Type: "[]map[string]any", States: "Worker tools, offered or loadable, that reach the coordinator, each with the chat item its presentation catalog entry declares (note or question); empty for coordinators."},
 	"worker_leg":                          {Name: "worker_leg", Type: "bool", States: "The session was started by a coordinator and reports to it."},
 	"write_globs":                         {Name: "write_globs", Type: "[]string", States: "Writable path globs for this reader scope."},
 }
@@ -307,7 +305,6 @@ var (
 	ReaderFactVisualShowTerminal              = ReaderScalarKey[bool]{Name: "visual_show_terminal", Type: "bool"}
 	ReaderFactVisualShowTerminalNeedsRequest  = ReaderScalarKey[bool]{Name: "visual_show_terminal_needs_request", Type: "bool"}
 	ReaderFactWebSearchEnabled                = ReaderScalarKey[bool]{Name: "web_search_enabled", Type: "bool"}
-	ReaderFactWorkerCheckIns                  = ReaderScalarKey[[]map[string]any]{Name: "worker_check_ins", Type: "[]map[string]any"}
 	ReaderFactWorkerLeg                       = ReaderScalarKey[bool]{Name: "worker_leg", Type: "bool"}
 	ReaderFactWriteGlobs                      = ReaderScalarKey[[]string]{Name: "write_globs", Type: "[]string"}
 )

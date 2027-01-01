@@ -189,10 +189,3 @@ func RegisterMessageCoordinatorTool(reg *tools.DefaultRegistry, deps workertools
 	}
 	return reg.Register(workertools.MessageCoordinatorTool, workertools.MessageCoordinatorHandler(deps))
 }
-
-func RegisterRequestDecisionTool(reg *tools.DefaultRegistry, deps workertools.RequestDecisionDeps) error {
-	if reg == nil {
-		return fmt.Errorf("registry required")
-	}
-	return reg.Register(workertools.RequestDecisionTool, workertools.DecisionHandler(deps))
-}

@@ -13,12 +13,14 @@ import (
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/session/decisions"
 	"github.com/lycaon/lycaon/internal/session/progressclosure"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
+	workflowinputs "github.com/lycaon/lycaon/internal/workflow/inputs"
 )
 
 // recordWriter is what one relation's writes run on: their service, and the
@@ -34,6 +36,13 @@ func (b *serveBuilder) bindRecordWrites(workers *worker.WorkerRows) error {
 	plan := &planrows.Service{Plans: b.boards.Progress, Deliver: b.events.Outbox.Notify}
 	closure := b.sessions.Manager.Coordinator.ProgressClosure
 	reservations := call.NewReservationRows(b.boards.Calls, b.events.Agents)
+	asks, answers := b.workflows.Manager.Asks, b.boards.DecisionAnswers
+	answers.UserAnswered = b.userAnswered
+	store, ok := b.sessions.Decisions.(*decisions.SQL)
+	if !ok {
+		return errors.New("worker questions need the durable decision store")
+	}
+	requests := &decisions.RequestRows{Store: store}
 	writers := []recordWriter{
 		{relation: recordrelations.Workers, service: workers, preparer: func(tc tools.ToolContext) recordcommits.Preparer {
 			return worker.WorkerRowPreparer{Rows: workers, Tool: tc}
@@ -44,6 +53,13 @@ func (b *serveBuilder) bindRecordWrites(workers *worker.WorkerRows) error {
 		{relation: recordrelations.Plan, service: plan, preparer: b.planRowPreparer},
 		{relation: recordrelations.ResultAcknowledgements, service: &progressclosure.AcknowledgementRows{Closure: closure}, preparer: func(tools.ToolContext) recordcommits.Preparer {
 			return progressclosure.AcknowledgementPreparer{Closure: closure, Database: b.storage.Database}
+		}},
+		{relation: recordrelations.DecisionRequests, service: requests, preparer: func(tc tools.ToolContext) recordcommits.Preparer {
+			return decisions.RequestPreparer{Artifacts: b.boards.Visual, Tool: tc}
+		}},
+		{relation: recordrelations.DecisionAnswers, service: answers, preparer: func(tools.ToolContext) recordcommits.Preparer { return answers }},
+		{relation: recordrelations.UserQuestions, service: &workflowinputs.QuestionRows{Asks: asks, Deliver: b.events.Outbox.Notify}, preparer: func(tc tools.ToolContext) recordcommits.Preparer {
+			return workflowinputs.QuestionPreparer{Asks: asks, Boundary: b.execution.Host.Boundary, Tool: tc}
 		}},
 		{relation: recordrelations.SharedFindings, service: &findings.RowService{Store: b.boards.Findings}, preparer: b.findingRowPreparer},
 	}

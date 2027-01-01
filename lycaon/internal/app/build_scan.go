@@ -119,7 +119,7 @@ func (b *serveBuilder) wireScan() error {
 	if err := b.scanning.RegisterTools(b.execution.Host.Registry, b.execution.Rejections, b.settings.Service, b.workflows.Manager.Inventory, views); err != nil {
 		return err
 	}
-	return b.workflows.RegisterTools(b.execution.Host.Registry, b.execution.Host.Boundary, b.storage.Sessions.Sessions, b.settings.ProjectSurfaceGate(projectcontrib.SurfaceScanConfig, b.storage.Projects))
+	return b.workflows.RegisterTools(b.execution.Host.Registry, b.storage.Sessions.Sessions, b.settings.ProjectSurfaceGate(projectcontrib.SurfaceScanConfig, b.storage.Projects))
 }
 
 // runningScans lists the unfinished scans a session asked for.
