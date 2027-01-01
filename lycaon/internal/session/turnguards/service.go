@@ -112,12 +112,16 @@ type Service struct {
 	resultJob           ResultJobs
 	jobNames            JobNames
 	planCloseout        PlanCloseoutChecker
+	messages            func(context.Context, string) ([]api.Message, error)
 }
 
 func New(store Sessions, policy *policyfacts.Service, verification *sessionverification.Service, feedback *policyfeedback.Service, state State, decisions Decisions, workspace Workspace, batch *batchcontrol.Service, closure *progressclosure.Service, closeouts *closeouts.Service, profiles *profiles.Service, limits *sessionlimits.Service) *Service {
 	return &Service{store: store, ToolPolicy: policy, Verification: verification, Feedback: feedback, state: state, decisions: decisions, Workspace: workspace, Batch: batch, ProgressClosure: closure, closeouts: closeouts, Profiles: profiles, Limits: limits}
 }
-func (m *Service) SetSurface(surface Surface)                    { m.surface = surface }
+func (m *Service) SetSurface(surface Surface) { m.surface = surface }
+func (m *Service) SetMessages(read func(context.Context, string) ([]api.Message, error)) {
+	m.messages = read
+}
 func (m *Service) SetWorkflow(workflow *WorkflowDomains)         { m.workflows = workflow }
 func (m *Service) SetPlanCloseout(checker PlanCloseoutChecker)   { m.planCloseout = checker }
 func (m *Service) SetWorkers(workers workeroutcomes.CycleLedger) { m.workerQueue = workers }

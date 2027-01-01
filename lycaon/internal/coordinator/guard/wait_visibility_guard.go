@@ -22,11 +22,20 @@ const waitHandleSampleSize = 6
 // ParksOnHostCondition reports whether a call waits for something of the host,
 // which leaves the user with what was last published.
 func ParksOnHostCondition(ctx context.Context, tool string, args map[string]any) bool {
+	return parks(tool, args, func(program string) bool { return commandmode.ParksOnHostCondition(ctx, program) })
+}
+
+// MayParkOnHostCondition counts also a wait whose form only the run decides.
+func MayParkOnHostCondition(ctx context.Context, tool string, args map[string]any) bool {
+	return parks(tool, args, func(program string) bool { return commandmode.MayParkOnHostCondition(ctx, program) })
+}
+
+func parks(tool string, args map[string]any, program func(string) bool) bool {
 	if tool != toolcontract.ToolCommand {
 		return tool == toolcontract.ToolWait
 	}
-	program, _ := args["command"].(string)
-	return commandmode.ParksOnHostCondition(ctx, program)
+	text, _ := args["command"].(string)
+	return program(text)
 }
 
 // WaitVisibility is the publication debt durable history holds in the current
@@ -80,7 +89,7 @@ func DeriveWaitVisibility(ctx context.Context, history []api.Message) WaitVisibi
 		case msg.Role == api.MessageRoleTool && msg.ToolResult != nil:
 			if refusedForVisibility(msg) {
 				out.RefusedWaits++
-			} else if out.NeedsFallback() && ParksOnHostCondition(ctx, msg.ToolResult.Tool, calls[msg.ToolResult.ToolCallID].Args) {
+			} else if out.NeedsFallback() && MayParkOnHostCondition(ctx, msg.ToolResult.Tool, calls[msg.ToolResult.ToolCallID].Args) {
 				out.FallbackSettled = true
 			}
 		}
@@ -104,9 +113,28 @@ func ObserveWaitVisibility(ctx context.Context, sess *api.Session, history []api
 		return
 	}
 	visibility := DeriveWaitVisibility(ctx, history)
-	if !visibility.Pending() || !ParksOnHostCondition(ctx, tool, args) {
-		return
+	if visibility.Pending() && ParksOnHostCondition(ctx, tool, args) {
+		holdWait(gc, visibility, history, tool)
 	}
+}
+
+// HoldsReachedWait reports whether a wait that a running command comes to, whose
+// form its text did not show, has to stay back. A command whose call has returned
+// keeps nobody waiting, so it goes on.
+func HoldsReachedWait(ctx context.Context, history []api.Message, callID string) bool {
+	returned := slices.ContainsFunc(history, func(msg api.Message) bool {
+		return msg.ToolResult != nil && msg.ToolResult.ToolCallID == callID
+	})
+	return !returned && DeriveWaitVisibility(ctx, history).Pending()
+}
+
+// ObserveReachedWait publishes the facts WAIT_HIDDEN_TEXT reads for such a wait.
+func ObserveReachedWait(ctx context.Context, history []api.Message, gc *oar.GuardContext) {
+	gc.Session.WaitReached = true
+	holdWait(gc, DeriveWaitVisibility(ctx, history), history, toolcontract.ToolCommand)
+}
+
+func holdWait(gc *oar.GuardContext, visibility WaitVisibility, history []api.Message, tool string) {
 	gc.Invocation.Tool = tool
 	gc.Session.UnpublishedToolTextPending = true
 	gc.Session.ParksOnHostCondition = true

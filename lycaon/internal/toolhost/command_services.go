@@ -320,6 +320,14 @@ func (r *CommandServices) SetWatchBuiltins(fn func(tools.ToolContext) watchcomma
 	}
 }
 
+// SetBeforeWait binds the check that a wait for something of the host passes
+// before it begins.
+func (r *CommandServices) SetBeforeWait(fn func(ctx context.Context, sessionID, callID string) error) {
+	if programs := r.programs(); programs != nil {
+		programs.BeforeWait = fn
+	}
+}
+
 // SetProgramMaxSleep binds the session's coordinator_max_sleep_ms ceiling for
 // `sleep` and blocking `wait` builtins in command programs.
 func (r *CommandServices) SetProgramMaxSleep(fn func(context.Context, string) time.Duration) {

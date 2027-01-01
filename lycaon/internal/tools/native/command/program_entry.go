@@ -95,6 +95,9 @@ type ProgramRuntime struct {
 	DerivedWatches  DerivedWatchRegistrar
 	// WatchBuiltins binds the watched questions of a call for `wait` and `subscribe`.
 	WatchBuiltins func(tools.ToolContext) watchcommand.Port
+	// BeforeWait refuses a wait for something of the host that a call may not
+	// begin now.
+	BeforeWait func(ctx context.Context, sessionID, callID string) error
 	// MaxSleep returns how long a session lets a command wait; zero sets no limit.
 	MaxSleep func(ctx context.Context, sessionID string) time.Duration
 	// PortablePython executes managed pytest and markdown-it
@@ -551,6 +554,11 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 	}
 	if r.WatchBuiltins != nil {
 		ports.watches.Port = r.WatchBuiltins(resultTC)
+	}
+	if r.BeforeWait != nil {
+		ports.watches.Before = func(ctx context.Context) error {
+			return r.BeforeWait(ctx, tc.Identity.SessionID, tc.Identity.ToolCallID)
+		}
 	}
 	if r.MaxSleep != nil {
 		ports.maxSleep = func(ctx context.Context) time.Duration { return r.MaxSleep(ctx, tc.Identity.SessionID) }

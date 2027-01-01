@@ -146,6 +146,9 @@ host_facts:
  - name: paintedwolf.parks_on_host_condition
    type: bool
    observation: True when this call would wait for something of the host while the user has not received the text before it.
+ - name: paintedwolf.wait_reached
+   type: bool
+   observation: True when the command had already begun and came to a wait that its text did not show.
  - name: paintedwolf.mid_turn_citations_required
    type: bool
  - name: paintedwolf.mid_turn_citation_attempted

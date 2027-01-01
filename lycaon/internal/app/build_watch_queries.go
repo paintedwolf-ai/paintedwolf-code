@@ -51,6 +51,7 @@ func (b *serveBuilder) wireWatchQueries(watches *watch.Store) {
 	}
 	if b.execution.Host != nil && b.execution.Host.Commands != nil {
 		b.execution.Host.Commands.SetWatchBuiltins(queries.Port)
+		b.execution.Host.Commands.SetBeforeWait(b.sessions.Manager.Coordinator.Guards.BeforeWait)
 		b.execution.Host.Commands.SetProgramMaxSleep(programMaxSleep(b.settings.SessionLimits, b.sessions.Manager, b.storage.Sessions.Sessions))
 	}
 	if b.sessions.Manager.Coordinator.Owed != nil {

@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -32,6 +33,35 @@ func (m *Service) BeforeTool(
 	args map[string]any,
 ) (string, bool, error) {
 	return m.beforeTool(ctx, sess, history, tool, args, nil)
+}
+
+// BeforeWait holds back a wait for something of the host that the running command
+// of a call comes to, as BeforeTool holds back a command whose text shows it.
+func (m *Service) BeforeWait(ctx context.Context, sessionID, callID string) error {
+	sess, err := m.store.Get(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	surfaceID := m.surface.PromptTurnSurfaceID(sessionID)
+	if sess.IsWorkerChild() || !surface.PublishesMidTurnText(surfaceID) {
+		return nil
+	}
+	history, err := m.messages(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	if !guard.HoldsReachedWait(ctx, history, callID) {
+		return nil
+	}
+	reject, blocked, err := m.ToolPolicy.Block(ctx, oar.AnchorCoordinatorPreInvoke, sess, toolcontract.ToolCommand, nil, func(gc *oar.GuardContext) error {
+		guard.ObserveReachedWait(ctx, history, gc)
+		gc.Session.MidTurnEvidenceUnreadable = m.midTurnEvidenceUnreadable(ctx, sessionID, history)
+		return nil
+	})
+	if blocked && reject != nil {
+		return reject.WithCause(&toolrejection.ToolReject{Code: reject.Code()})
+	}
+	return err
 }
 
 // BeforeWorkerRow applies to a row that starts a worker what BeforeTool applies

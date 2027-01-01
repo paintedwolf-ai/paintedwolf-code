@@ -50,18 +50,33 @@ func IsJobReference(operand string) bool {
 // something of the host, as opposed to time or a job. What only the run decides
 // is not counted.
 func ParksOnHostCondition(ctx context.Context, program string) bool {
+	return anyCommand(ctx, program, func(spec toolcontract.CommandSpecification, fields commandprogram.Fields) bool {
+		bound, ok := resolveSpec(ctx, spec, fields)
+		effect, declared := spec.Effect(bound.Mode)
+		return ok && declared && slices.Contains(effect.Requires, string(toolcontract.TokenAwaitHostCondition))
+	})
+}
+
+// MayParkOnHostCondition counts also a wait that names something only the run
+// supplies.
+func MayParkOnHostCondition(ctx context.Context, program string) bool {
+	return ParksOnHostCondition(ctx, program) || anyCommand(ctx, program, func(spec toolcontract.CommandSpecification, fields commandprogram.Fields) bool {
+		return spec.ModeSelector == toolcontract.ModeSelectorWait &&
+			slices.ContainsFunc(fields.Values(), func(word string) bool { return strings.Contains(word, commandprogram.UnknownValue) })
+	})
+}
+
+// anyCommand reports whether a command of a program, or one that such a command
+// runs, holds.
+func anyCommand(ctx context.Context, program string, holds func(toolcontract.CommandSpecification, commandprogram.Fields) bool) bool {
 	commands, err := commandprogram.WrittenCommands(ctx, program)
 	if err != nil {
 		return false
 	}
-	return slices.ContainsFunc(commands, func(words []string) bool {
-		return requiresToken(ctx, words, toolcontract.TokenAwaitHostCondition, 0)
-	})
+	return slices.ContainsFunc(commands, func(words []string) bool { return commandHolds(words, holds, 0) })
 }
 
-// requiresToken reports whether a command, or the command that it runs, needs
-// the token.
-func requiresToken(ctx context.Context, words []string, token toolcontract.CommandToken, depth int) bool {
+func commandHolds(words []string, holds func(toolcontract.CommandSpecification, commandprogram.Fields) bool, depth int) bool {
 	fields := make(commandprogram.Fields, len(words))
 	for i, word := range words {
 		fields[i] = commandprogram.Field{Value: word}
@@ -70,11 +85,9 @@ func requiresToken(ctx context.Context, words []string, token toolcontract.Comma
 	if err != nil || !ok || depth > maxScannedChildDepth {
 		return false
 	}
-	if bound, ok := resolveSpec(ctx, spec, fields); ok {
-		if effect, ok := spec.Effect(bound.Mode); ok && slices.Contains(effect.Requires, string(token)) {
-			return true
-		}
+	if holds(spec, fields) {
+		return true
 	}
 	child, dispatches := ChildArgv(commandprogram.CatalogBinder{}, spec, fields)
-	return dispatches && len(child) > 0 && requiresToken(ctx, child, token, depth+1)
+	return dispatches && len(child) > 0 && commandHolds(child, holds, depth+1)
 }
