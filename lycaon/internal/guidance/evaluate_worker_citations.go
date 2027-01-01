@@ -405,6 +405,21 @@ func resolveWorkerFindingCitation(
 	finding WorkerFindingInput,
 	ev evidence.Ledger,
 ) evidence.Resolution {
+	res := resolveCitationAsNamed(roots, finding, ev)
+	if res.Verdict.Grounded() {
+		return res
+	}
+	if quoted, ok := observationOfQuotedPlace(roots, finding, ev); ok {
+		return quoted
+	}
+	return res
+}
+
+func resolveCitationAsNamed(
+	roots evidence.CitationRoots,
+	finding WorkerFindingInput,
+	ev evidence.Ledger,
+) evidence.Resolution {
 	res := resolveWorkerFindingCitationExact(roots, finding, ev)
 	if _, known := evidence.ResolveHandle(ev, finding.Evidence); !known && res.Verdict == evidence.VerdictUnverifiable {
 		res = bindLooseCitation(roots, finding, ev, res)
@@ -413,6 +428,25 @@ func resolveWorkerFindingCitation(
 		res = applyCitationRange(finding, ev, res)
 	}
 	return countedCoordinate(finding, ev, res)
+}
+
+// observationOfQuotedPlace finds the record that holds a quoted place when the
+// citation names a different one. Path, line and quotation identify the place
+// without the handle, so the record that showed exactly that text there is the
+// source. A quotation found on another line does not count.
+func observationOfQuotedPlace(roots evidence.CitationRoots, finding WorkerFindingInput, ev evidence.Ledger) (evidence.Resolution, bool) {
+	if _, known := evidence.ResolveHandle(ev, finding.Evidence); !known || finding.Line <= 0 ||
+		strings.TrimSpace(finding.Path) == "" || strings.TrimSpace(finding.Excerpt) == "" {
+		return evidence.Resolution{}, false
+	}
+	finding.Evidence = ""
+	res := resolveCitationAsNamed(roots, finding, ev)
+	rec, ok := evidence.ResolveHandle(ev, res.Handle)
+	if !ok || rec.Survey || res.Verdict != evidence.VerdictMatched || res.LineCorrectedFrom != 0 {
+		return evidence.Resolution{}, false
+	}
+	res.Verdict = evidence.VerdictBound
+	return res, true
 }
 
 func resolveWorkerFindingCitationExact(
