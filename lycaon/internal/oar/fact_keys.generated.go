@@ -212,8 +212,6 @@ var (
 	KeyCommandRedirectOutcome                   = NewFactKey[string]("paintedwolf.command_redirect_outcome", oarcore.TypeString)
 	KeyCommandRefusalUnrecorded                 = NewFactKey[bool]("paintedwolf.command_refusal_unrecorded", oarcore.TypeBool)
 	KeyCommandSedReachable                      = NewFactKey[bool]("paintedwolf.command_sed_reachable", oarcore.TypeBool)
-	KeyCommandSurface                           = NewFactKey[bool]("paintedwolf.command_surface", oarcore.TypeBool)
-	KeyCommandTeeReachable                      = NewFactKey[bool]("paintedwolf.command_tee_reachable", oarcore.TypeBool)
 	KeyCommandTextFileReachable                 = NewFactKey[bool]("paintedwolf.command_text_file_reachable", oarcore.TypeBool)
 	KeyCommandYqEditReachable                   = NewFactKey[bool]("paintedwolf.command_yq_edit_reachable", oarcore.TypeBool)
 	KeyCompletedStages                          = NewFactKey[[]string]("paintedwolf.completed_stages", oarcore.TypeListString)
