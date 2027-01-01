@@ -152,13 +152,13 @@ func (p *process) read(stdout io.Reader, release func()) {
 		}
 		p.frames <- frame
 	}
-	waitErr := p.cmd.Wait()
+	state, waitErr := execpkg.WaitPrepared(p.cmd)
 	release()
 	select {
 	case <-p.stopping:
 		p.exitErr = ErrExited
 	default:
-		exitErr := &ExitError{Status: exitStatus(p.cmd.ProcessState, waitErr, readErr), Diagnostics: p.stderr.String()}
+		exitErr := &ExitError{Status: exitStatus(state, waitErr, readErr), Diagnostics: p.stderr.String()}
 		p.exitErr = exitErr
 		log.Warn("document core ended unexpectedly", "status", exitErr.Status, "stderr", p.stderr.String())
 	}

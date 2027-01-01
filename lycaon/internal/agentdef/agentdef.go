@@ -11,9 +11,10 @@ import (
 	"sync"
 	"weak"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/skills"
-	"gopkg.in/yaml.v3"
 )
 
 // UnitPrefix is the catalog unit namespace agent definitions load from.
@@ -32,19 +33,6 @@ func TopologyRoles() []string {
 	return []string{TopologyRoleCoordinator, TopologyRoleWorker, TopologyRoleGate}
 }
 
-// Dispatch lanes constrain coordinator dispatch.
-const (
-	DispatchLaneRead   = "read"
-	DispatchLaneWrite  = "write"
-	DispatchLaneReview = "review"
-	DispatchLanePlan   = "plan"
-)
-
-// DispatchLanes lists the closed lane vocabulary.
-func DispatchLanes() []string {
-	return []string{DispatchLaneRead, DispatchLaneWrite, DispatchLaneReview, DispatchLanePlan}
-}
-
 // Profile is a configurable agent role loaded from YAML. An agent names a
 // tool_profile, and that profile is the only statement of the tools it holds.
 type Profile struct {
@@ -55,7 +43,6 @@ type Profile struct {
 	Skills               skills.Selector
 	Capabilities         []string
 	TopologyRoles        []string
-	DispatchLanes        []string
 	SystemPromptTemplate string
 }
 
@@ -67,7 +54,6 @@ type agentFile struct {
 	Skills               skills.Selector `yaml:"skills"`
 	Capabilities         []string        `yaml:"capabilities"`
 	TopologyRoles        []string        `yaml:"topology_roles"`
-	DispatchLanes        []string        `yaml:"dispatch_lanes"`
 	SystemPromptTemplate string          `yaml:"system_prompt_template"`
 
 	retiredKeys `yaml:",inline"`
@@ -79,6 +65,9 @@ type retiredKeys struct {
 	ExecMode yaml.Node `yaml:"exec_mode"`
 	// Spawn named a code for a start that the host now refuses itself.
 	Spawn yaml.Node `yaml:"spawn"`
+	// DispatchLanes named the steps that could start the agent. A workflow's
+	// allowed agents say that now.
+	DispatchLanes yaml.Node `yaml:"dispatch_lanes"`
 }
 
 // Parse parses one agent YAML file. Decoding is strict: an unknown key fails
@@ -92,9 +81,6 @@ func Parse(data []byte) (Profile, error) {
 	}
 	if raw.ID == "" {
 		return Profile{}, fmt.Errorf("agent profile missing id")
-	}
-	if err := validateClosed(raw.ID, "dispatch_lanes", raw.DispatchLanes, DispatchLanes()); err != nil {
-		return Profile{}, err
 	}
 	if err := validateClosed(raw.ID, "capabilities", raw.Capabilities, Capabilities()); err != nil {
 		return Profile{}, err
@@ -110,7 +96,6 @@ func Parse(data []byte) (Profile, error) {
 		Skills:               raw.Skills,
 		Capabilities:         raw.Capabilities,
 		TopologyRoles:        raw.TopologyRoles,
-		DispatchLanes:        raw.DispatchLanes,
 		SystemPromptTemplate: raw.SystemPromptTemplate,
 	}, nil
 }
@@ -234,7 +219,6 @@ func cloneProfile(p Profile) Profile {
 	p.Skills.Names = slices.Clone(p.Skills.Names)
 	p.Capabilities = slices.Clone(p.Capabilities)
 	p.TopologyRoles = slices.Clone(p.TopologyRoles)
-	p.DispatchLanes = slices.Clone(p.DispatchLanes)
 	return p
 }
 
@@ -365,27 +349,6 @@ func DeclaresTopologyRole(agentID, role string) bool {
 		return false
 	}
 	return slices.Contains(p.TopologyRoles, role)
-}
-
-// LanesFor returns the dispatch lanes agentID declares, empty when it declares
-// none or the catalog does not know it.
-func LanesFor(agentID string) []string {
-	p, ok := lookup(agentID)
-	if !ok {
-		return nil
-	}
-	return append([]string(nil), p.DispatchLanes...)
-}
-
-// ServesLane reports whether agentID may be dispatched on a lane-gated surface.
-// An agent the catalog does not know, and one declaring no lane, serves every
-// lane.
-func ServesLane(agentID, lane string) bool {
-	p, ok := lookup(agentID)
-	if !ok || len(p.DispatchLanes) == 0 {
-		return true
-	}
-	return slices.Contains(p.DispatchLanes, strings.TrimSpace(lane))
 }
 
 // DeclaresAny reports whether agentID declares one of the given capabilities.

@@ -166,6 +166,7 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 	for _, pin := range child.RecordDeliveries.Emitted {
 		o.addEmittedRecordPin(pin)
 	}
+	o.RecordDeliveries.Ends = append(o.RecordDeliveries.Ends, child.RecordDeliveries.Ends...)
 	if child.WorkerReport != nil {
 		o.WorkerReport = child.WorkerReport
 	}

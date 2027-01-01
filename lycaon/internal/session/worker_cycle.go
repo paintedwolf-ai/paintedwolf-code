@@ -60,7 +60,6 @@ func (m *Host) SetWorkerQueue(tasks WorkerCycleTasks, progress promptsource.Work
 		m.Workers.Workspaces.SetSiblings(tasks)
 		m.Workers.Workspaces.SetBranches(branches)
 		m.Coordinator.Guidance.SetWorkers(tasks)
-		m.Coordinator.ProgressClosure.SetTasks(tasks)
 		m.Coordinator.Loading.SetWorkers(tasks)
 		m.Runner.Transcript.SetWorkers(tasks)
 	}
@@ -123,8 +122,7 @@ func (m *Host) SetJobNames(names turnguards.JobNames) {
 	}
 }
 
-// SetWorkerResults sets how a worker name resolves to its latest result for
-// the checklist latch.
+// SetWorkerResults sets how a worker name resolves to its latest result.
 func (m *Host) SetWorkerResults(results turnguards.LatestResultJobs) {
 	if m != nil && m.Coordinator.Guards != nil {
 		m.Coordinator.Guards.SetWorkerResults(results)

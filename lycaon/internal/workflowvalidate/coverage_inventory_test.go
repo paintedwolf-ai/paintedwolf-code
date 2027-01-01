@@ -217,39 +217,6 @@ func failClosedRequiredToolClasses() []failClosedClass {
 func failClosedReviewBindingClasses() []failClosedClass {
 	return []failClosedClass{
 		{
-			Name: "review_loop_needs_spawnable_required_agent",
-			Code: workflowdiag.MustCode("missing_review_spawn_agent"),
-			YAML: `id: inv-review-spawn
-version: 1.0.0
-agents:
-  - { id: implementer, tools: profile }
-  - { id: skeptic, tools: profile }
-phases:
-  - id: judge
-    activity_label: Judge
-    coordinator_surface: implement_dispatch
-    surface_template: agents/coordinator-surface-plan.md
-    mode_refs: [plan-stub]
-    review_loop:
-      evidence_key: inv_judge
-      iteration_cap: 2
-      required_agents: [skeptic]
-      verdict_schema:
-        verdict: APPROVED|NEEDS_REVISION
-        bullets: string
-    complete_when: gates_satisfied
-    gates: ["evidence_passed:inv_judge"]
-    next: done
-  - id: done
-    activity_label: Wrapping up
-    coordinator_surface: await_user
-    surface_template: agents/coordinator-surface-plan.md
-    mode_refs: [await-user-input]
-    terminal: true
-    complete_when: orchestration_complete
-`,
-		},
-		{
 			Name: "review_loop_required_agent_declared",
 			Code: workflowdiag.MustCode("review_agent_not_declared"),
 			YAML: `id: inv-review-undeclared

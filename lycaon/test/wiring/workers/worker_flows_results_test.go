@@ -5,6 +5,7 @@ import (
 
 	"github.com/lycaon/lycaon/test/wiring"
 
+	"github.com/lycaon/lycaon/internal/owedresults/owedtest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
@@ -69,11 +70,11 @@ func TestFlowShelvedChangesWaitForALaterLanding(t *testing.T) {
 	r1 := f.result("parser-fix", 1)
 
 	closure := f.h.Sessions.Manager.Coordinator.ProgressClosure
-	if pending := closure.Reconciliation(f.sess.ID); pending == nil || len(pending.Jobs) != 1 || pending.Jobs[0] != r1.JobID {
+	if pending := owedtest.Waiting(t, closure, f.sess.ID); len(pending) != 1 || pending[0].Handle != r1.ResultID {
 		t.Fatalf("expected pending result before shelving, got %+v", pending)
 	}
 	f.shelve(r1.ResultID, reason)
-	if pending := closure.Reconciliation(f.sess.ID); pending != nil {
+	if pending := owedtest.Waiting(t, closure, f.sess.ID); len(pending) != 0 {
 		t.Fatalf("shelved result still pending on its parent: %+v", pending)
 	}
 	shelved := f.disposition("parser-fix", r1.ResultID)

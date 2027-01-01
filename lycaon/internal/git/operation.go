@@ -49,6 +49,9 @@ type OperationRequest struct {
 	Approved func(ctx context.Context, reads, writes []string) (context.Context, error)
 	// BeforeWorktree prepares inputs after ref planning, outside the repository lease.
 	BeforeWorktree func(context.Context) error
+	// ReviewSaved checks the files again that lose content once BeforeWorktree
+	// has saved unsaved text over them after Review.
+	ReviewSaved func(context.Context, []RestoreFile) error
 }
 
 func (r OperationRequest) appliesStash() bool {
@@ -343,6 +346,11 @@ func (m *Manager) Operate(ctx context.Context, root string, req OperationRequest
 			Available: prepared.result.Available, Before: prepared.result.Before, Paths: prepared.result.Paths,
 			Status: OperationFailed, ExitCode: -1,
 		}
+		if req.ReviewSaved != nil {
+			if err := req.ReviewSaved(ctx, prepared.files); err != nil {
+				return result, err
+			}
+		}
 	}
 	return prepared.apply(ctx, changing, repo, result)
 }
@@ -579,6 +587,30 @@ func readRepositoryStateAndStatus(ctx context.Context, dir string) (RepositorySt
 		}
 	}
 	return state, string(raw), err
+}
+
+// UncommittedPaths returns the files below dir whose content on disk is in no
+// commit that HEAD holds, relative to dir. Ignored files are left out.
+func UncommittedPaths(ctx context.Context, dir string) (map[string]bool, error) {
+	head, err := resolveOptionalObjectWithGit(ctx, dir, "HEAD^{commit}")
+	if err != nil {
+		return nil, err
+	}
+	changed := []string{"ls-files", "--cached", "-z"}
+	if head != "" {
+		changed = []string{"--no-optional-locks", "diff", "--name-only", "--no-renames", "--relative", "-z", head, "--"}
+	}
+	out := map[string]bool{}
+	for _, args := range [][]string{changed, {"ls-files", "--others", "--exclude-standard", "-z"}} {
+		paths, err := gitPaths(ctx, dir, args...)
+		if err != nil {
+			return nil, err
+		}
+		for _, path := range paths {
+			out[path] = true
+		}
+	}
+	return out, nil
 }
 
 func gitPaths(ctx context.Context, dir string, args ...string) ([]string, error) {

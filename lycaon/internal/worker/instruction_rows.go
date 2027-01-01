@@ -224,7 +224,7 @@ func (w *WorkerRows) instructed(ctx context.Context, c recordcommits.Commit, row
 	if receipt.Outcome == api.WorkerInstructOutcomeStarted {
 		w.queue.PublishEnqueued(ctx, receipt.JobID)
 	}
-	w.rounds.Ops.Instructed(ctx, c.SessionID, receipt)
+	w.rounds.Ops.Instructed(ctx, receipt)
 }
 
 func rowDigest(args any, row string) (string, error) {
