@@ -89,7 +89,7 @@ func runRmdir(inv *invocation) error {
 	return inv.each(inv.operands(), func(operand string) (int, error) {
 		bound, err := inv.bindStructured(operand)
 		if err != nil {
-			return 0, selectionError(operand, err)
+			return 0, err
 		}
 		info, found, err := bound.Lookup(false)
 		if err != nil {
