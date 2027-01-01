@@ -987,6 +987,12 @@ host_facts:
  - name: paintedwolf.database_limit_filters
    type: list<string>
    diagnostic: true
+ - name: paintedwolf.database_columns_named
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_values_given
+   type: int
+   diagnostic: true
  - name: paintedwolf.database_calls_needed
    type: int
    diagnostic: true
@@ -1052,6 +1058,9 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.records_required
    type: string
+   diagnostic: true
+ - name: paintedwolf.records_values_unseen
+   type: bool
    diagnostic: true
  - name: paintedwolf.records_save_target
    type: string

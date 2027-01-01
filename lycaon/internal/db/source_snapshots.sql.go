@@ -202,6 +202,7 @@ WHERE id = ?1
   AND NOT EXISTS (SELECT 1 FROM source_inventory_state WHERE snapshot_id = source_snapshots.id AND snapshot_id != '')
   AND NOT EXISTS (SELECT 1 FROM code_scans WHERE source_snapshot_id = source_snapshots.id AND source_snapshot_id != '')
   AND NOT EXISTS (SELECT 1 FROM scan_series WHERE last_covered_snapshot_id = source_snapshots.id)
+  AND NOT EXISTS (SELECT 1 FROM source_command_window_starts WHERE snapshot_id = source_snapshots.id)
 `
 
 type DeleteUnreferencedSourceSnapshotParams struct {
@@ -237,6 +238,10 @@ WHERE id IN (
       AND NOT EXISTS (
         SELECT 1 FROM scan_series series
         WHERE series.last_covered_snapshot_id = snapshot.id
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM source_command_window_starts start
+        WHERE start.snapshot_id = snapshot.id
       )
     ORDER BY snapshot.created_ts, snapshot.id
     LIMIT ?2
@@ -707,7 +712,8 @@ func (q *Queries) ListSourceManifestChunkEntriesBetween(ctx context.Context, arg
 }
 
 const listSourceManifestHashedEntries = `-- name: ListSourceManifestHashedEntries :many
-SELECT e.path, e.sha256, e.git_oid, e.identity, e.size, e.mode, e.modified_ns
+SELECT e.path, e.sha256, e.git_oid, e.identity, e.size, e.mode, e.modified_ns,
+    CAST(EXISTS (SELECT 1 FROM source_blob_objects object WHERE object.sha256 = e.sha256) AS INTEGER) AS in_store
 FROM source_manifest_layout l
 CROSS JOIN source_manifest_chunks c ON c.id = l.chunk_id
 CROSS JOIN source_manifest_entries e ON e.chunk_id = l.chunk_id
@@ -731,6 +737,7 @@ type ListSourceManifestHashedEntriesRow struct {
 	Size       int64  `json:"size"`
 	Mode       int64  `json:"mode"`
 	ModifiedNs int64  `json:"modified_ns"`
+	InStore    int64  `json:"in_store"`
 }
 
 // Files the host read to identify, up to a size, in path order: the ones
@@ -753,6 +760,7 @@ func (q *Queries) ListSourceManifestHashedEntries(ctx context.Context, arg ListS
 			&i.Size,
 			&i.Mode,
 			&i.ModifiedNs,
+			&i.InStore,
 		); err != nil {
 			return nil, err
 		}
@@ -1133,7 +1141,8 @@ const listSourceSnapshotSweepCandidates = `-- name: ListSourceSnapshotSweepCandi
 SELECT s.id, s.created_ts,
     CAST(EXISTS (SELECT 1 FROM source_snapshot_heads h WHERE h.snapshot_id = s.id)
      OR EXISTS (SELECT 1 FROM source_inventory_state i WHERE i.snapshot_id = s.id AND i.snapshot_id != '')
-     OR EXISTS (SELECT 1 FROM code_scans c WHERE c.source_snapshot_id = s.id AND c.source_snapshot_id != '') AS INTEGER) AS referenced
+     OR EXISTS (SELECT 1 FROM code_scans c WHERE c.source_snapshot_id = s.id AND c.source_snapshot_id != '')
+     OR EXISTS (SELECT 1 FROM source_command_window_starts w WHERE w.snapshot_id = s.id) AS INTEGER) AS referenced
 FROM source_snapshots s
 WHERE s.created_ts < ?1
   AND (s.created_ts, s.id) > (?2, ?3)

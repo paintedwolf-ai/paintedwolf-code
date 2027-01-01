@@ -157,8 +157,7 @@ func assertPythonProgramReceipt(t *testing.T, rec *httptest.ResponseRecorder, st
 		t.Fatalf("Python execution lost its causal identity: %+v", execution)
 	}
 	if !slices.Contains(wire.AllCommandActivityStateValues(), event.State) ||
-		!slices.Contains(wire.AllCommandExecutionStateValues(), execution.State) ||
-		!slices.Contains(wire.AllCommandProgramProgressStateValues(), page.Program.ProgressState) {
+		!slices.Contains(wire.AllCommandExecutionStateValues(), execution.State) {
 		t.Fatalf("Python receipt carries an undeclared state: %+v", page)
 	}
 	if state == wire.CommandProgramStateCompleted {

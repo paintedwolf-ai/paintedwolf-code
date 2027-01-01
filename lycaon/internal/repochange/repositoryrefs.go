@@ -163,6 +163,8 @@ func (r *repositoryRefs) join(ctx context.Context, reader *refObserver) []refCha
 	}
 	changes := r.reopenLocked(ctx)
 	r.followOwn(reader)
+	// The files are read after it: a move in between is then a difference in both.
+	reader.position.note(reader.surfaces.position(r.watches.readFile))
 	reader.files = r.watches.files(reader.surfaces)
 	r.compareOwn(reader)
 	r.readers[reader] = struct{}{}

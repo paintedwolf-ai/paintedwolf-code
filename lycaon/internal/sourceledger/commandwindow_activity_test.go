@@ -193,18 +193,14 @@ func TestUnclaimedPassMovesStartsPastADeletion(t *testing.T) {
 	}
 }
 
-func windowPins(t *testing.T, store *Store, ctx context.Context, id string) map[string]bool {
+func windowPins(t *testing.T, store *Store, ctx context.Context, window *OpenCommandWindow) map[string]bool {
 	t.Helper()
-	rows, err := store.sqlDB.QueryContext(ctx, `SELECT sha256 FROM source_command_window_objects WHERE window_id = ?`, id)
-	testutil.FailErr(t, "read pins", err)
-	defer func() { _ = rows.Close() }()
 	out := map[string]bool{}
-	for rows.Next() {
-		var sha string
-		testutil.FailErr(t, "scan pin", rows.Scan(&sha))
+	for sha := range window.window.retained.shas {
+		_, err := store.queries.GetSourceBlobObject(ctx, sha)
+		testutil.FailErr(t, "read retained object", err)
 		out[sha] = true
 	}
-	testutil.FailErr(t, "read pin rows", rows.Err())
 	return out
 }
 
@@ -220,7 +216,7 @@ func TestReanchorRetainsTheNewStart(t *testing.T) {
 	deliverWrites(ctx, root, "gap.txt")
 	second, err := window.Hold(ctx)
 	testutil.FailErr(t, "hold after the gap", err)
-	if pins := windowPins(t, store, ctx, window.ID); !pins[sourceblob.ContentSHA([]byte("gap\n"))] {
+	if pins := windowPins(t, store, ctx, window); !pins[sourceblob.ContentSHA([]byte("gap\n"))] {
 		t.Fatalf("pins after the re-anchor = %v, want the gap's file", pins)
 	}
 	second()
@@ -493,7 +489,7 @@ func TestPartialRetentionLosesOnlyTheBeforeImage(t *testing.T) {
 	}
 	store.Commands.retention.files = 1
 	partial := openTestWindow(t, store, ctx, root, "make")
-	pins := windowPins(t, store, ctx, partial.ID)
+	pins := windowPins(t, store, ctx, partial)
 	if len(pins) != 1 {
 		t.Fatalf("pins with room for one = %d", len(pins))
 	}
@@ -540,7 +536,7 @@ func TestRetentionPinsStoredObjectsWithoutStoringThemAgain(t *testing.T) {
 	_, err := store.sqlDB.ExecContext(ctx, `UPDATE source_blob_objects SET stored_size = ? WHERE sha256 = ?`, marked, sha)
 	testutil.FailErr(t, "mark the stored object", err)
 	resumed := openTestWindow(t, store, ctx, root, "make again")
-	if pins := windowPins(t, store, ctx, resumed.ID); !pins[sha] {
+	if pins := windowPins(t, store, ctx, resumed); !pins[sha] {
 		t.Fatalf("resumed pins = %v, want the stored object", pins)
 	}
 	object, err := store.queries.GetSourceBlobObject(ctx, sha)

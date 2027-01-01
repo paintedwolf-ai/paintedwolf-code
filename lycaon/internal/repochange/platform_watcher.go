@@ -22,10 +22,10 @@ type PlatformWatcher interface {
 }
 
 // deliveryProven reports whether watcher misses no change without saying so. A
-// watcher can disclaim that on a platform whose own streams prove it.
+// watcher that answers for itself speaks for its own stream, as its barrier does.
 func deliveryProven(watcher PlatformWatcher) bool {
-	if w, ok := watcher.(interface{ DeliveryProven() bool }); ok && !w.DeliveryProven() {
-		return false
+	if w, ok := watcher.(interface{ DeliveryProven() bool }); ok {
+		return w.DeliveryProven()
 	}
 	return PlatformBarrierOrdered
 }

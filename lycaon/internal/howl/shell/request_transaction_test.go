@@ -367,24 +367,28 @@ func TestRecordsTransactionSharedRefusals(t *testing.T) {
 	}
 }
 
-func TestRecordsTransactionCopyRefusalDiscardsOpenTxPreservesPriorCommit(t *testing.T) {
-	h := newRecordsHost(t)
-	conn := h.session(t, "op", h.requests(recordcommitstest.Relations()).Begin("call"))
-	defer func() { testutil.FailErr(t, "close", conn.Close()) }()
-	for _, sql := range []string{
-		"INSERT INTO shared_findings(summary, body) VALUES ('before', 'b1')",
-		"BEGIN",
-		"INSERT INTO shared_findings(summary, body) VALUES ('uncommitted', 'b2')",
-		"SELECT body FROM messages",
+// Records may refer to and quote one another: whatever a call has read, and
+// whatever a statement takes from a record, it may write another record with it.
+func TestARecordMayBeWrittenFromOtherRecords(t *testing.T) {
+	for name, statements := range map[string][]string{
+		"own text after a read":       {"SELECT body FROM messages", "INSERT INTO shared_findings(summary, body) VALUES ('new', 'mine')"},
+		"text of another relation":    {"INSERT INTO shared_findings(summary, body) SELECT 'new', body FROM messages"},
+		"value of a subquery":         {"INSERT INTO shared_findings(summary, body) VALUES ('new', (SELECT body FROM messages LIMIT 1))"},
+		"through a TEMP table":        {"CREATE TEMP TABLE seen AS SELECT body FROM messages", "INSERT INTO shared_findings(summary, body) SELECT 'new', body FROM seen"},
+		"read and write in one batch": {"BEGIN", "SELECT body FROM messages", "INSERT INTO shared_findings(summary, body) VALUES ('new', 'mine')", "COMMIT"},
 	} {
-		_, err := executeAll(conn, sql)
-		testutil.FailErr(t, sql, err)
-	}
-	if _, err := executeAll(conn, "INSERT INTO shared_findings(summary, body) VALUES ('leaked', 'b3')"); Kind(err) != RecordsCopyRefused {
-		t.Fatalf("write after a protected read: %q %v", Kind(err), err)
-	}
-	if got := h.bench.Effects(recordcommitstest.Findings, ""); !slices.Equal(got, []string{"before"}) {
-		t.Fatalf("applied %v, want only the earlier commit", got)
+		t.Run(name, func(t *testing.T) {
+			h := newRecordsHost(t)
+			conn := h.session(t, "op", h.requests(recordcommitstest.Relations()).Begin("call"))
+			defer func() { testutil.FailErr(t, "close", conn.Close()) }()
+			for _, sql := range statements {
+				_, err := executeAll(conn, sql)
+				testutil.FailErr(t, sql, err)
+			}
+			if got := h.bench.Effects(recordcommitstest.Findings, ""); !slices.Equal(got, []string{"new"}) {
+				t.Fatalf("applied %v, want the new record", got)
+			}
+		})
 	}
 }
 

@@ -91,12 +91,12 @@ func TestBlockedLoopClosesOutInsteadOfSpinning(t *testing.T) {
 	deps.Context.Policy = &recordingToolPolicy{}
 	deps.Nudges.DoomLoop = guard
 	deps.Closeout.RejectFmt = fmttr
-	deps.Nudges.FormatDoomLoopReject = func(_ context.Context, _, tool string, _ map[string]any, count int, repeatedCode string) (*guidance.Refusal, error) {
+	deps.Nudges.FormatDoomLoopReject = func(ctx context.Context, _, tool string, _ map[string]any, count int, repeatedCode string) (*guidance.Refusal, error) {
 		data := map[string]any{"count": count, "tool": tool}
 		if repeatedCode != "" {
 			data["code"] = repeatedCode
 		}
-		block, err := fmttr.Format("DOOM_LOOP_REPEAT", data)
+		block, err := fmttr.Format(ctx, "DOOM_LOOP_REPEAT", data)
 		if err != nil {
 			return nil, err
 		}
@@ -175,8 +175,8 @@ func TestBlockedLoopFinalTurnToolCallIsReportedAsTheModelsMiss(t *testing.T) {
 	deps.Context.Policy = &recordingToolPolicy{}
 	deps.Nudges.DoomLoop = guard
 	deps.Closeout.RejectFmt = fmttr
-	deps.Nudges.FormatDoomLoopReject = func(_ context.Context, _, tool string, _ map[string]any, count int, repeatedCode string) (*guidance.Refusal, error) {
-		block, err := fmttr.Format("DOOM_LOOP_REPEAT", map[string]any{"count": count, "tool": tool, "code": repeatedCode})
+	deps.Nudges.FormatDoomLoopReject = func(ctx context.Context, _, tool string, _ map[string]any, count int, repeatedCode string) (*guidance.Refusal, error) {
+		block, err := fmttr.Format(ctx, "DOOM_LOOP_REPEAT", map[string]any{"count": count, "tool": tool, "code": repeatedCode})
 		if err != nil {
 			return nil, err
 		}
@@ -229,12 +229,12 @@ func TestBlockedLoopEarlyCloseoutAssemblesWhenFinishBlocked(t *testing.T) {
 	deps.Context.Policy = &recordingToolPolicy{}
 	deps.Nudges.DoomLoop = guard
 	deps.Closeout.RejectFmt = fmttr
-	deps.Nudges.FormatDoomLoopReject = func(_ context.Context, _, tool string, _ map[string]any, count int, repeatedCode string) (*guidance.Refusal, error) {
+	deps.Nudges.FormatDoomLoopReject = func(ctx context.Context, _, tool string, _ map[string]any, count int, repeatedCode string) (*guidance.Refusal, error) {
 		data := map[string]any{"count": count, "tool": tool}
 		if repeatedCode != "" {
 			data["code"] = repeatedCode
 		}
-		block, err := fmttr.Format("DOOM_LOOP_REPEAT", data)
+		block, err := fmttr.Format(ctx, "DOOM_LOOP_REPEAT", data)
 		if err != nil {
 			return nil, err
 		}

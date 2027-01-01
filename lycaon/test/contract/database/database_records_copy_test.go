@@ -9,7 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
-func TestOneCommandCannotSaveWhatItReadFromATranscript(t *testing.T) {
+func TestOneCommandSavesItsOwnTextButNotWhatItReadFromATranscript(t *testing.T) {
 	f, _, _, _ := recordsFixture(t, []string{"root"})
 	baseConfigure := f.Configure
 	f.Configure = func(tc *tools.ToolContext) {
@@ -23,32 +23,37 @@ func TestOneCommandCannotSaveWhatItReadFromATranscript(t *testing.T) {
 	records, root := `"$db/`+recordrelations.RecordsName+`"`, `"$db/root.db"`
 	read := `sqlite3 ` + records + ` 'SELECT body FROM messages'`
 	save := func(table string) string {
-		return `sqlite3 ` + root + ` "CREATE TABLE ` + table + `(x); INSERT INTO ` + table + ` VALUES ('private words')"`
+		return `sqlite3 ` + root + ` "CREATE TABLE ` + table + `(x); INSERT INTO ` + table + ` VALUES ('my own words')"`
 	}
 
-	got := callComposedProgram(t, f, read+`; `+save("copied"))
-	if got.Refusal == nil || got.Refusal.Code != policycode.CommandRecordsCopyRefused.String() {
-		t.Fatalf("save after a transcript read in one command: status=%d refusal=%+v, want COMMAND_RECORDS_COPY_REFUSED", got.Status, got.Refusal)
+	if got := callComposedProgram(t, f, `sqlite3 `+root+` "CREATE TABLE copied(x)"`); got.Status != 0 {
+		t.Fatalf("create: %+v", got)
 	}
-	got = callComposedProgram(t, f, `sqlite3 `+records+` "SELECT 'CREATE TABLE piped AS SELECT ''' || body || ''';' FROM messages" | sqlite3 `+root)
-	if got.Refusal == nil || got.Refusal.Code != policycode.CommandRecordsCopyRefused.String() {
-		t.Fatalf("save of a piped transcript read: status=%d refusal=%+v, want COMMAND_RECORDS_COPY_REFUSED", got.Status, got.Refusal)
-	}
-	got = callComposedProgram(t, f, `sqlite3 `+root+` "CREATE TABLE late(x)"; `+read+` & wait $!; sqlite3 `+root+` "INSERT INTO late VALUES ('private words')"`)
-	if got.Refusal == nil || got.Refusal.Code != policycode.CommandRecordsCopyRefused.String() {
-		t.Fatalf("save after a background transcript read: status=%d refusal=%+v, want COMMAND_RECORDS_COPY_REFUSED", got.Status, got.Refusal)
-	}
-	for _, script := range []string{read, save("kept")} {
-		if got := callComposedProgram(t, f, script); got.Status != 0 || got.Refusal != nil {
-			t.Fatalf("%s: status=%d refusal=%+v, want success", script, got.Status, got.Refusal)
+	for name, script := range map[string]string{
+		"select":          `sqlite3 ` + root + ` "ATTACH '$db/` + recordrelations.RecordsName + `' AS r; INSERT INTO copied SELECT body FROM r.messages"`,
+		"pipe":            `sqlite3 ` + records + ` "SELECT 'INSERT INTO copied VALUES ('|| quote(body) ||');' FROM messages" | sqlite3 ` + root,
+		"substitution":    `sqlite3 ` + root + ` "INSERT INTO copied VALUES ('$(` + read + `)')"`,
+		"variable":        `text=$(` + read + `); sqlite3 ` + root + ` "INSERT INTO copied VALUES ('$text')"`,
+		"here-document":   "text=$(" + read + "); sqlite3 " + root + " <<END\nINSERT INTO copied VALUES ('$text');\nEND\n",
+		"xargs":           `sqlite3 ` + records + ` "SELECT 'INSERT INTO copied VALUES (1)' FROM messages" | xargs -I{} sqlite3 ` + root + ` '{}'`,
+		"background read": `text=$(` + read + ` & wait $!); sqlite3 ` + root + ` "INSERT INTO copied VALUES ('$text')"`,
+	} {
+		got := callComposedProgram(t, f, script)
+		if got.Refusal == nil || got.Refusal.Code != policycode.CommandRecordsCopyRefused.String() {
+			t.Errorf("%s: status=%d refusal=%+v, want COMMAND_RECORDS_COPY_REFUSED", name, got.Status, got.Refusal)
 		}
 	}
-	list := callComposedProgram(t, f, `sqlite3 `+root+` "SELECT name FROM main.sqlite_schema WHERE name IN ('copied','piped','kept')"`)
-	if list.Status != 0 || list.Stdout != "kept\n" {
-		t.Fatalf("saved tables: status=%d stdout=%q refusal=%+v, want only kept", list.Status, list.Stdout, list.Refusal)
+	for _, script := range []string{
+		read + `; ` + save("argument"),
+		read + "; sqlite3 " + root + " <<'END'\nCREATE TABLE document(x); INSERT INTO document VALUES ('my own words');\nEND\n",
+		read + ` & wait $!; ` + save("background"),
+	} {
+		if got := callComposedProgram(t, f, script); got.Status != 0 || got.Refusal != nil {
+			t.Errorf("%s: status=%d refusal=%+v, want success", script, got.Status, got.Refusal)
+		}
 	}
-	late := callComposedProgram(t, f, `sqlite3 `+root+` "SELECT count(*) FROM late"`)
-	if late.Status != 0 || late.Stdout != "0\n" {
-		t.Fatalf("rows saved after a background read: status=%d stdout=%q refusal=%+v, want none", late.Status, late.Stdout, late.Refusal)
+	saved := callComposedProgram(t, f, `sqlite3 `+root+` "SELECT (SELECT count(*) FROM copied), (SELECT count(*) FROM argument), (SELECT count(*) FROM document), (SELECT count(*) FROM background)"`)
+	if saved.Status != 0 || saved.Stdout != "0|1|1|1\n" {
+		t.Fatalf("saved rows: status=%d stdout=%q refusal=%+v, want only the command's own text", saved.Status, saved.Stdout, saved.Refusal)
 	}
 }
