@@ -1,6 +1,7 @@
 package evidence
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -192,30 +193,28 @@ func showsLine(rec Record, claimPath string, line int) bool {
 // citation stands, on a reading by this session before one by a worker, and on the
 // last of those.
 func matchedHandleForPath(ev Ledger, path string, line int, excerpt string, handleHint string) string {
-	if handleHint != "" && ExcerptMatchesHandle(ev, handleHint, path, line, excerpt) {
+	matches := func(handle string) bool { return ExcerptMatchesHandle(ev, handle, path, line, excerpt) }
+	if handleHint != "" && matches(handleHint) {
 		return handleHint
 	}
 	handles := ev.byPathOrder[path]
 	if len(handles) == 0 {
 		handles = ev.ByPath[path]
 	}
-	best, bestRank := "", -1
-	for _, handle := range handles {
-		if !ExcerptMatchesHandle(ev, handle, path, line, excerpt) {
+	best, byWorker := "", false
+	for _, handle := range slices.Backward(handles) {
+		if best != "" && (!byWorker || IsLegNamespacedHandle(handle)) || !matches(handle) || !showsLine(ev.Handles[handle], path, line) {
 			continue
 		}
-		rank := 0
-		if !IsLegNamespacedHandle(handle) {
-			rank += 2
-		}
-		if showsLine(ev.Handles[handle], path, line) {
-			rank++
-		}
-		if rank >= bestRank {
-			best, bestRank = handle, rank
-		}
+		best, byWorker = handle, IsLegNamespacedHandle(handle)
 	}
-	return best
+	if best != "" {
+		return best
+	}
+	if i := slices.IndexFunc(ev.ByPath[path], matches); i >= 0 {
+		return ev.ByPath[path][i]
+	}
+	return ""
 }
 
 func excerptMatchesOtherPath(ev Ledger, citedPath string, line int, excerpt string) bool {

@@ -89,7 +89,7 @@ func readOf(session string, ordinal, line int, revision, text string) (string, e
 	return session, evidence.Record{
 		Handle: evidence.FormatHandle("read", ordinal), Kind: "read", Shape: evidence.ShapeFileRegion, Path: "src/board.go",
 		Body: []string{fmt.Sprintf("%d\t%s", line, text)}, LineRanges: []evidence.LineRange{{Start: line, End: line}},
-		SourceDelivery: &evidence.SourceDelivery{Source: toolcontract.SourcePin{SourceID: session + "/src/board.go", Revision: revision}, StartLine: line, EndLine: line, LineNumbered: true},
+		SourceDelivery: &evidence.SourceDelivery{ResponseID: "response", DeliveryID: "delivery", Source: toolcontract.SourcePin{SourceID: session + "/src/board.go", Revision: revision}, StartLine: line, EndLine: line, LineNumbered: true},
 	}
 }
 
@@ -115,6 +115,7 @@ func TestAnObservedLineSettlesAndEveryOfferIsAccepted(t *testing.T) {
 		"the worker's copies come first": {[]reading{worker, second, before, after}, "read#2"},
 		"two workers' copies":            {[]reading{worker, second}, "leg-b:read#1"},
 		"another line elsewhere":         {[]reading{after, elsewhere}, "read#2"},
+		"the chat read another line":     {[]reading{worker, {"", "r1", "describe", 1, 40}}, "leg-a:read#1"},
 		"only another line":              {[]reading{elsewhere}, ""},
 	} {
 		ledger := evidence.InitLedger()

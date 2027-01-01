@@ -14,7 +14,7 @@ import (
 	"github.com/flosch/pongo2/v6"
 	"github.com/google/uuid"
 
-	"github.com/lycaon/lycaon/internal/config"
+	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/howl/schema"
