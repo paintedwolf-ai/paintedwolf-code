@@ -9,9 +9,10 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/paintedwolf-ai/snib"
+
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/test/contract/invariants"
-	"github.com/paintedwolf-ai/snib"
 )
 
 const recordRelationCatalog = "lycaon/config/packs/painted-wolf/platform/tools/record-relations.yaml"
