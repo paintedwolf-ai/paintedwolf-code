@@ -86,7 +86,6 @@ var Family = invariants.Family{Name: "fail-closed", Invariants: []invariants.Inv
 			{Call: "check", Finding: "violation", Key: "internal/scan/metadata.go:scanMetadata", Reason: "pre-existing row reader tracked for follow-up outside PR #4132"},
 			{Call: "check", Finding: "violation", Key: "internal/scan/store_rows.go:codeScanFromRow", Reason: "pre-existing row reader tracked for follow-up outside PR #4132"},
 			{Call: "check", Finding: "violation", Key: "internal/session/store/sql_compaction.go:readCompactionView", Reason: "pre-existing row reader tracked for follow-up outside PR #4132"},
-			{Call: "check", Finding: "violation", Key: "internal/session/store/sql_transcript_write.go:updateMessageSQL", Reason: "pre-existing row reader tracked for follow-up outside PR #4132"},
 		},
 		Check: storedRowReadersKeepDecodeErrors,
 	}, {

@@ -2,6 +2,7 @@ package blueprints
 
 import (
 	"context"
+	"reflect"
 	"strings"
 	"time"
 
@@ -180,11 +181,9 @@ func (m *Service) SyncTranscriptForRun(ctx context.Context, active *api.Workflow
 			// A rewrite of a blueprint already offered for approval needs a fresh decision.
 			changed := written && msg.Blueprint != nil && msg.Blueprint.CanApprove
 			meta := buildBlueprintTranscriptMeta(active, phase, blueprint, awaiting, changed)
-			if msg.Content == blueprint.Content && msg.Kind == api.MessageKindBlueprint && msg.Blueprint != nil && *msg.Blueprint == meta {
-				return false, nil
-			}
+			before := *msg
 			msg.Content, msg.Blueprint, msg.Kind = blueprint.Content, &meta, api.MessageKindBlueprint
-			return true, nil
+			return !reflect.DeepEqual(before, *msg), nil
 		})
 	}
 
