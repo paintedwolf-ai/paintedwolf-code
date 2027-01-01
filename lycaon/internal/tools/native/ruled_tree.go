@@ -72,6 +72,25 @@ func ReviewRuledChanges(ctx context.Context, tc tools.ToolContext, memory *toolc
 	return r.settle(ctx)
 }
 
+// OpenForReview opens the places a command names where a rule asks about them,
+// so that it can work out the change a person is shown. A rule that denies one
+// refuses the command here. The caller settles every place with
+// ReviewRuledChanges before it changes any or says what it read.
+func OpenForReview(ctx context.Context, tc tools.ToolContext, memory *toolcontract.ProgramMemory, paths []string) (tools.ToolContext, error) {
+	rules := pathrule.Close(tc.Files.PathRules)
+	for _, path := range paths {
+		rule, held := rules.At(path, pathrule.Write)
+		if !held {
+			continue
+		}
+		if !rule.Asks {
+			return ReviewRuledChanges(ctx, tc, memory, []RuledChange{{Op: api.SourceChangeOpWrite, From: projectpaths.Resolved{Abs: path}}})
+		}
+		tc.Files.ClosedPlaces = tc.Files.ClosedPlaces.Open(path, pathrule.Write)
+	}
+	return tc, nil
+}
+
 // reviewRuledTree settles the path rules inside folder before a change takes it
 // as a whole. to is where its entries will lie, or "" when they are removed.
 func reviewRuledTree(ctx context.Context, tc tools.ToolContext, memory *toolcontract.ProgramMemory, op api.SourceChangeOp, folder projectpaths.Resolved, to string) (tools.ToolContext, error) {

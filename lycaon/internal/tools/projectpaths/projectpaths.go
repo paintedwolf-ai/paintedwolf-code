@@ -209,6 +209,21 @@ func ResolveReview(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolCont
 	return resolved, nil
 }
 
+// ResolveReviewEntry is ResolveReview for a place whose own entry counts, as in
+// the Git index. A symbolic link there is not followed, so it can lead nowhere.
+func ResolveReviewEntry(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolContext, modelPath string) (Resolved, error) {
+	folder, err := ResolveReview(ctx, b, tctx, filepath.Dir(modelPath))
+	if err == nil {
+		name := filepath.Base(modelPath)
+		if info, err := os.Lstat(filepath.Join(folder.Abs, name)); err == nil && info.Mode()&os.ModeSymlink != 0 {
+			if entry := ChildResolved(tctx, folder, name); !IsSpecialMutationRel(entry.ScopeRel) {
+				return entry, checkUnfollowedEntry(ctx, tctx, entry)
+			}
+		}
+	}
+	return ResolveReview(ctx, b, tctx, modelPath)
+}
+
 func resolveMutationScope(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolContext, modelPath string) (Resolved, error) {
 	if class, denied := repositoryMetadataClass(modelPath); denied {
 		return Resolved{}, gitInternalsWriteReject(modelPath, class)

@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -108,8 +109,23 @@ type PatchStep struct {
 	Change PatchResult
 }
 
+// OpenPatch opens the files of a patch for working out its result, which
+// ReviewPatch then settles.
+func (o *Owners) OpenPatch(ctx context.Context, tc tools.ToolContext, targets []PatchTarget) (tools.ToolContext, error) {
+	var paths []string
+	for _, target := range targets {
+		for _, path := range []string{target.OldAbs, target.NewAbs} {
+			if path != "" {
+				paths = append(paths, path)
+			}
+		}
+	}
+	return native.OpenForReview(ctx, tc, o.Revisions.Memory, paths)
+}
+
 // ReviewPatch settles the path rules for a whole patch before its first file
-// changes. The returned context has the approved places open.
+// changes. A file that the patch leaves as it is counts too: what did not apply
+// says what the file holds. The returned context has the approved places open.
 func (o *Owners) ReviewPatch(ctx context.Context, tc tools.ToolContext, steps []PatchStep) (tools.ToolContext, error) {
 	changes := make([]native.RuledChange, 0, len(steps))
 	for _, step := range steps {
@@ -126,6 +142,13 @@ func (o *Owners) ReviewPatch(ctx context.Context, tc tools.ToolContext, steps []
 			continue
 		}
 		changes = append(changes, change)
+	}
+	for _, step := range steps {
+		for _, path := range []string{step.Target.OldAbs, step.Target.NewAbs} {
+			if path != "" {
+				changes = append(changes, native.RuledChange{Op: api.SourceChangeOpWrite, From: projectpaths.Resolved{Abs: path}})
+			}
+		}
 	}
 	return native.ReviewRuledChanges(ctx, tc, o.Revisions.Memory, changes)
 }

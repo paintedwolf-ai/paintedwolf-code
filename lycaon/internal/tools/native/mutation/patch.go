@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -22,6 +23,8 @@ type patchSection struct {
 	from *patchSection
 	// skipped holds GNU's reason the whole section was ignored.
 	skipped string
+	// reversed is GNU's notice that the section is applied the other way round.
+	reversed string
 	// keepReason is set when a deletion left content behind.
 	keepReason string
 	// unmatched is set when a hunk found no place in the file.
@@ -85,6 +88,15 @@ func runPatch(inv *invocation) error {
 		}
 		sections = append(sections, section)
 	}
+	if !inv.flag("--dry-run") {
+		targets := make([]PatchTarget, 0, len(sections))
+		for _, section := range sections {
+			targets = append(targets, section.target)
+		}
+		if inv.tc, err = inv.owners.OpenPatch(inv.ctx, inv.tc, targets); err != nil {
+			return err
+		}
+	}
 	if err := inv.capturePatch(sections); err != nil {
 		return err
 	}
@@ -93,15 +105,15 @@ func runPatch(inv *invocation) error {
 		inv.computePatchSection(section, patchapply.Options{Fuzz: fuzz})
 		failures = append(failures, section.text.Failures(section.display)...)
 	}
-	if len(failures) > 0 {
-		inv.evidence = toolcontract.OperationEvidence{Kind: patchapply.EvidenceKind, EvidenceRef: patchapply.EvidenceRef(failures)}
-	}
-	inv.searchUnmatched(sections)
 	if !inv.flag("--dry-run") {
 		if err := inv.reviewPatch(sections); err != nil {
 			return err
 		}
 	}
+	if len(failures) > 0 {
+		inv.evidence = toolcontract.OperationEvidence{Kind: patchapply.EvidenceKind, EvidenceRef: patchapply.EvidenceRef(failures)}
+	}
+	inv.searchUnmatched(sections)
 	for _, section := range sections {
 		if err := inv.publishPatchSection(section); err != nil {
 			return err
@@ -269,7 +281,7 @@ func (inv *invocation) computePatchSection(section *patchSection, opts patchappl
 				section.text = ignoredHunks(file)
 				return
 			}
-			_, _ = fmt.Fprintf(inv.stderr, "%s (or previously applied) patch detected!  Assuming -R.\n", prefix)
+			section.reversed = prefix + " (or previously applied) patch detected!  Assuming -R.\n"
 			section.file = reversed
 			file = reversed
 			text, _ = file.Apply(target.Before, opts)
@@ -316,6 +328,7 @@ func (inv *invocation) publishPatchSection(section *patchSection) error {
 	if !quiet {
 		_, _ = fmt.Fprintf(inv.stdout, "%s file %s\n", verb, section.display)
 	}
+	_, _ = io.WriteString(inv.stderr, section.reversed)
 	text := section.text
 	hunks := len(text.Hunks)
 	if section.skipped != "" {
