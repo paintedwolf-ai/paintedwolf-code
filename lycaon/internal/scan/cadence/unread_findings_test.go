@@ -71,10 +71,13 @@ func TestFindingOfAnUnreadableFileStaysUntilTheFileIsSeenAgain(t *testing.T) {
 					write := func(rel, body string) {
 						testutil.FailErr(t, "write "+rel, os.WriteFile(filepath.Join(root, rel), []byte(body), 0o600))
 					}
-					scan := func(changed ...string) api.CodeScan {
-						testutil.FailErr(t, "note change", noteCadenceWrites(t.Context(), cadence, root, changed))
+					note := func(changed string) {
+						testutil.FailErr(t, "note change", noteCadenceWrites(t.Context(), cadence, root, []string{changed}))
 						clock.Advance(time.Minute)
 						cadence.Tick(t.Context())
+					}
+					scan := func(changed string) api.CodeScan {
+						note(changed)
 						return nextEnded(t, ended)
 					}
 					scanAll := func() api.CodeScan {
@@ -93,8 +96,9 @@ func TestFindingOfAnUnreadableFileStaysUntilTheFileIsSeenAgain(t *testing.T) {
 					testutil.FailErr(t, "stat target", err)
 					testutil.FailErr(t, "lock target", os.Chmod(target, 0))
 					t.Cleanup(func() { _ = os.Chmod(target, info.Mode()) })
+					note(locked) // The lock alone is not a deletion, so it must leave nothing to scan.
 					write("open.txt", "two\n")
-					hidden := scan(locked, "open.txt")
+					hidden := scan("open.txt")
 					if full {
 						hidden = scanAll()
 					}
@@ -110,6 +114,61 @@ func TestFindingOfAnUnreadableFileStaysUntilTheFileIsSeenAgain(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// A landed change lists its deletions before its scan's source is captured. What
+// the scan finds at a listed path decides, not the list.
+func TestListedDeletionFixesAFindingOnlyWhenTheFileIsGone(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every file")
+	}
+	const leak = "dir/leak.txt"
+	lock := func(t *testing.T, path string) error {
+		info, err := os.Stat(path)
+		if err != nil {
+			return err
+		}
+		t.Cleanup(func() { _ = os.Chmod(path, info.Mode()) })
+		return os.Chmod(path, 0)
+	}
+	for name, tc := range map[string]struct {
+		do   func(t *testing.T, path string) error
+		open bool
+	}{
+		"gone":          {func(_ *testing.T, path string) error { return os.Remove(path) }, false},
+		"back clean":    {func(_ *testing.T, path string) error { return os.WriteFile(path, []byte("clean\n"), 0o600) }, false},
+		"back":          {func(*testing.T, string) error { return nil }, true},
+		"unreadable":    {lock, true},
+		"folder locked": {func(t *testing.T, path string) error { return lock(t, filepath.Dir(path)) }, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cadence, store := newTestCadence(t, newTestClock())
+			cadence.Registry.(*scantest.MockRegistry).Scanners = []scanbase.CodeScanner{&leakScanner{}}
+			ended := runScans(t, cadence, store)
+			root := ledgerRoot(t)
+			path := filepath.Join(root, leak)
+			testutil.FailErr(t, "make folder", os.Mkdir(filepath.Dir(path), 0o700))
+			testutil.FailErr(t, "write leak", os.WriteFile(path, []byte("leak\n"), 0o600))
+			_, err := cadence.RequestFull(t.Context(), root, nil, api.ScanTriggerManual, scanbase.FullScanContext{})
+			testutil.FailErr(t, "request full scan", err)
+			full := nextEnded(t, ended)
+			requireLeak(t, store, root, true)
+
+			testutil.FailErr(t, name, tc.do(t, path))
+			testutil.FailErr(t, "note change", noteCadenceWrites(t.Context(), cadence, root, []string{leak}))
+			_, err = cadence.Coordinator.Enqueue(t.Context(), scanbase.EnqueueRequest{
+				ProjectDir: root, Categories: full.Categories, ScannerID: full.ScannerID,
+				DeletedPaths: []string{leak}, Trigger: api.ScanTriggerLandedChange,
+				ExecutionManifest: full.ExecutionManifest, ExecutionFingerprint: full.ExecutionFingerprint,
+			})
+			testutil.FailErr(t, "enqueue landed scan", err)
+			landed := nextEnded(t, ended)
+			requireLeak(t, store, root, tc.open)
+			if (len(landed.Findings) == 1) != tc.open {
+				t.Fatalf("landed scan holds %+v, want the finding %t", landed.Findings, tc.open)
+			}
+		})
 	}
 }
 

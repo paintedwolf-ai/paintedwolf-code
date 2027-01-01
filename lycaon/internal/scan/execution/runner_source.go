@@ -38,6 +38,12 @@ func (r *Runner) resolveScanSource(ctx context.Context, job *api.CodeScan, contr
 	}
 	root := snapshotRoot(snapshot, job.CanonicalPath)
 	if job.TargetKind == api.ScanTargetPaths {
+		returned, err := r.settleDeletions(ctx, job, snapshot, root)
+		if err != nil {
+			r.failTerminal(ctx, job, fmt.Errorf("check deleted scan targets: %w", err))
+			return scanSource{}, false
+		}
+		paths = append(paths, returned...)
 		targets, err := scanbase.ValidateSnapshotTargets(ctx, r.Snapshots, snapshot, paths)
 		if err != nil {
 			r.failWithCode(ctx, job, "SCAN_TARGET_SNAPSHOT_MISMATCH", err)
@@ -64,6 +70,28 @@ func (r *Runner) resolveScanSource(ctx context.Context, job *api.CodeScan, contr
 		return scanSource{}, false
 	}
 	return r.materializedScanSource(ctx, job, root, files, true)
+}
+
+// settleDeletions checks the job's deletions against its own snapshot, because a
+// landed change lists them before that snapshot exists. A file that is back is
+// returned as a target. One that could not be read is neither deleted nor scanned.
+func (r *Runner) settleDeletions(ctx context.Context, job *api.CodeScan, snapshot sourcesnapshot.Snapshot, root string) ([]string, error) {
+	gaps := snapshot.Gaps()
+	var gone, returned []string
+	for _, path := range job.DeletedPaths {
+		held, err := r.Snapshots.HasPath(ctx, snapshot.ID, root, path)
+		switch {
+		case err != nil:
+			return nil, err
+		case held:
+			returned = append(returned, path)
+		case !gaps.Unread(root, path):
+			gone = append(gone, path)
+		}
+	}
+	job.DeletedPaths = gone
+	job.TargetPaths = append(job.TargetPaths, returned...)
+	return returned, nil
 }
 
 func snapshotRoot(snapshot sourcesnapshot.Snapshot, canonicalPath string) string {

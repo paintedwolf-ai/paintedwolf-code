@@ -92,6 +92,7 @@ func (r *Runner) execute(ctx context.Context, job *api.CodeScan) {
 	}
 	job.Runtime = runtimePolicyAPI(policy)
 	job.StartedAt = &startedAt
+	listsDeletions := len(job.DeletedPaths) > 0
 	source, ok := r.resolveScanSource(ctx, job, contract, livePaths)
 	if !ok {
 		return
@@ -108,7 +109,7 @@ func (r *Runner) execute(ctx context.Context, job *api.CodeScan) {
 	defer stopScan()
 	var result *scanoutput.Result
 	engineRan := false
-	if job.TargetKind == api.ScanTargetPaths && len(livePaths) == 0 && len(job.DeletedPaths) > 0 {
+	if job.TargetKind == api.ScanTargetPaths && len(source.Paths) == 0 && listsDeletions {
 		result = &scanoutput.Result{Categories: append([]api.ScanCategory(nil), job.Categories...)}
 	} else {
 		result, err = r.runInChunks(scanCtx, job, req)
