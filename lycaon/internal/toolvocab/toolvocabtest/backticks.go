@@ -273,10 +273,7 @@ func (v *BacktickVocab) populateCatalogAndEnvelopeIDs(eff *extpacks.EffectiveCat
 			}
 		}
 	}
-	var baseVerdict map[string]any
-	if meta, ok := schemas.ToolMeta("submit_verdict"); ok {
-		baseVerdict = meta.ArgsSchema
-	}
+	verdicts, verdictsErr := verdictcall.Shipped()
 	if wfReg, err := workflowdef.RegistryFromDirs(""); err == nil {
 		for _, m := range wfReg.All() {
 			v.catalogIDs[m.ID] = true
@@ -302,8 +299,8 @@ func (v *BacktickVocab) populateCatalogAndEnvelopeIDs(eff *extpacks.EffectiveCat
 					for st := range ph.ReviewLoop.ClaimStatuses {
 						v.schemaItems[st] = true
 					}
-					if baseVerdict != nil {
-						if composed, cErr := verdictcall.Compose(baseVerdict, *ph.ReviewLoop, nil); cErr == nil {
+					if verdictsErr == nil {
+						if composed, cErr := verdicts.Compose(*ph.ReviewLoop, nil); cErr == nil {
 							indexSchemaVocabulary(composed, v.schemaItems)
 						}
 					}

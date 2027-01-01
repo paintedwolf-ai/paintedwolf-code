@@ -54,9 +54,8 @@ const (
 	// MessageKindWorkerContinuation tags the host's continuation entry that opens
 	// a worker round admitted at settlement.
 	MessageKindWorkerContinuation MessageKind = "worker_continuation"
-	// MessageKindWorkerDecisionAnswer tags the answer to a worker's
-	// request_decision; workflow_feedback carries the question, the answer and who
-	// gave it.
+	// MessageKindWorkerDecisionAnswer tags the answer to a worker's question;
+	// workflow_feedback carries the question, the answer and who gave it.
 	MessageKindWorkerDecisionAnswer MessageKind = "worker_decision_answer"
 	// MessageKindPersonDecision tags what a person answered or decided about a
 	// call whose result is already recorded; the tool row keeps its words.

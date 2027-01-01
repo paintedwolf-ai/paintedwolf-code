@@ -62,6 +62,9 @@ type NextStep struct {
 	// copy template, or a placeholder word the reader replaces.
 	Record string            `yaml:"record,omitempty"`
 	Where  map[string]string `yaml:"where,omitempty"`
+	// Set makes a Record step write instead: a new row with these columns, or
+	// the change of the row that Where names. Strings are copy templates.
+	Set map[string]any `yaml:"set,omitempty"`
 	// Probe is the invocation the host checks for reach when Program shows the
 	// reader placeholder words such as a line range. It names the same program.
 	Probe []string `yaml:"probe,omitempty"`
@@ -219,13 +222,19 @@ func (l *Loader) validateNextStep(step NextStep, known map[string]bool, selector
 
 func (step NextStep) validateRecord() error {
 	if step.Record == "" {
-		if len(step.Where) > 0 {
-			return errors.New("where names the rows of a record step")
+		if len(step.Where) > 0 || len(step.Set) > 0 {
+			return errors.New("where and set name the rows of a record step")
 		}
 		return nil
 	}
 	if step.Tool != "" || len(step.Args) > 0 || len(step.Pick) > 0 || len(step.Program) > 0 || len(step.Probe) > 0 {
 		return errors.New("record stands alone; it cannot combine with tool, args, pick, program or probe")
+	}
+	if len(step.Set) > 0 {
+		if _, ok := recordrelations.RowStatement(recordrelations.Name(step.Record), step.Set, anyValues(step.Where)); !ok {
+			return fmt.Errorf("no operation of %s writes %v where %v", step.Record, slices.Sorted(maps.Keys(step.Set)), slices.Sorted(maps.Keys(step.Where)))
+		}
+		return nil
 	}
 	sample := make(map[string]string, len(step.Where))
 	for column := range step.Where {
@@ -358,6 +367,9 @@ func (step NextStep) FactReferences() ([]string, error) {
 	templates = append(templates, step.Probe...)
 	templates = slices.AppendSeq(templates, maps.Values(step.Where))
 	for _, value := range step.Args {
+		templates = collectArgTemplates(templates, value)
+	}
+	for _, value := range step.Set {
 		templates = collectArgTemplates(templates, value)
 	}
 	for _, source := range templates {
@@ -715,13 +727,38 @@ func stepCall(step NextStep, gc *GuardContext, facts map[string]any) (toolreach.
 	return call, true
 }
 
-// recordCall reads the step's record in the database this turn addresses.
+func anyValues(in map[string]string) map[string]any {
+	out := make(map[string]any, len(in))
+	for name, value := range in {
+		out[name] = value
+	}
+	return out
+}
+
+// recordCall reads or writes the step's record in the database this turn addresses.
 func recordCall(step NextStep, gc *GuardContext, facts map[string]any) (toolreach.Call, bool) {
 	where := make(map[string]string, len(step.Where))
 	for column, source := range step.Where {
 		if where[column] = oarcore.RenderCopy(source, facts); where[column] == "" {
 			return toolreach.Call{}, false
 		}
+	}
+	if len(step.Set) > 0 {
+		set := make(map[string]any, len(step.Set))
+		for column, source := range step.Set {
+			value, ok := resolveStepArg(source, facts)
+			if !ok {
+				return toolreach.Call{}, false
+			}
+			set[column] = value
+		}
+		statement, ok := recordrelations.RowStatement(recordrelations.Name(step.Record), set, anyValues(where))
+		if !ok {
+			return toolreach.Call{}, false
+		}
+		call, ok := gc.Reach.RecordWrite(statement)
+		call.Partial = !step.Complete
+		return call, ok
 	}
 	return gc.Reach.RecordCall(schema.RecordRead(recordrelations.Name(step.Record), where))
 }

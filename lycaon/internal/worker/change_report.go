@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/session/workerdeliveries"
 	"github.com/lycaon/lycaon/internal/session/workerresults"
 	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -72,7 +73,7 @@ func hostCancellationResult(ctx context.Context, task api.WorkerTask, reason str
 	// happens only the receipts are known.
 	var report api.WorkerChangeReport
 	if inspect, err := needsRoundInspection(&task); err != nil || inspect {
-		proof := workercompletion.BuildWorkerCompletionProof(ctx, deps.messages(ctx, task.ChildSessionID), workercompletion.SourceRevision{})
+		proof := workercompletion.BuildWorkerCompletionProof(ctx, deps.messages(ctx, task.ChildSessionID), nil, workercompletion.SourceRevision{})
 		report = api.WorkerChangeReport{
 			SurveyTools:  proof.SurveyTools,
 			ReceiptCount: proof.ReceiptCount, WorkspaceDirty: true,
@@ -101,6 +102,7 @@ func BuildChangeReport(ctx context.Context, task api.WorkerTask, deps ChangeRepo
 	entries, inspectErr := session.InspectOverlayChangedEntries(ctx, &task, nil, "")
 	proof, summaryErr := workercompletion.BuildWorkerCompletionProofWithEntries(ctx,
 		childMessages,
+		nil,
 		entries,
 		workercompletion.SuggestedPaths(&task),
 		workercompletion.SourceRevision{},
@@ -129,6 +131,16 @@ type SourceEvidenceContext struct {
 	DeclaredCommand func(context.Context, *api.WorkerTask) string
 	JobMessages     func(context.Context, string, string) ([]api.Message, error)
 	SourceRuns      func(context.Context, string) ([]workercompletion.WorkerInvocationReceipt, error)
+	// Deliveries finds the report a job delivered. Without it no report counts
+	// as evidence.
+	Deliveries workerdeliveries.Reader
+}
+
+func (g SourceEvidenceContext) delivery(ctx context.Context, task *api.WorkerTask) (*workerdeliveries.Delivery, error) {
+	if g.Deliveries == nil {
+		return nil, nil
+	}
+	return workerdeliveries.Find(ctx, g.Deliveries, task.ID)
 }
 
 func (g SourceEvidenceContext) command(ctx context.Context, task *api.WorkerTask) string {

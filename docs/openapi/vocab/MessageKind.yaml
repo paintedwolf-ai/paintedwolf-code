@@ -107,7 +107,7 @@ values:
     den_presentation: hidden
     host_turn_origin: worker
   - id: worker_decision_answer
-    comment: "tags the answer to a worker's request_decision; workflow_feedback carries the question, the answer and who gave it."
+    comment: "tags the answer to a worker's question; workflow_feedback carries the question, the answer and who gave it."
     model_history: included
     den_presentation: workflow_feedback
   - id: person_decision

@@ -16,12 +16,14 @@ import (
 	scanrequests "github.com/lycaon/lycaon/internal/scan/requests"
 	"github.com/lycaon/lycaon/internal/session/decisions"
 	"github.com/lycaon/lycaon/internal/session/progressclosure"
+	"github.com/lycaon/lycaon/internal/session/workerdeliveries"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
 	workflowinputs "github.com/lycaon/lycaon/internal/workflow/inputs"
+	"github.com/lycaon/lycaon/internal/workflow/runrows"
 )
 
 // recordWriter is what one relation's writes run on: their service, and the
@@ -44,6 +46,7 @@ func (b *serveBuilder) bindRecordWrites(workers *worker.WorkerRows) error {
 		return errors.New("worker questions need the durable decision store")
 	}
 	requests := &decisions.RequestRows{Store: store}
+	runs := b.workflows.Manager
 	writers := []recordWriter{
 		{relation: recordrelations.Workers, service: workers, preparer: func(tc tools.ToolContext) recordcommits.Preparer {
 			return worker.WorkerRowPreparer{Rows: workers, Tool: tc}
@@ -55,6 +58,7 @@ func (b *serveBuilder) bindRecordWrites(workers *worker.WorkerRows) error {
 		{relation: recordrelations.ResultAcknowledgements, service: &progressclosure.AcknowledgementRows{Closure: closure}, preparer: func(tools.ToolContext) recordcommits.Preparer {
 			return progressclosure.AcknowledgementPreparer{Closure: closure, Database: b.storage.Database}
 		}},
+		{relation: recordrelations.Deliveries, service: workerdeliveries.NewRows(b.storage.Sessions.Deliveries), preparer: b.deliveryRowPreparer},
 		{relation: recordrelations.DecisionRequests, service: requests, preparer: func(tc tools.ToolContext) recordcommits.Preparer {
 			return decisions.RequestPreparer{Artifacts: b.boards.Visual, Tool: tc}
 		}},
@@ -65,12 +69,17 @@ func (b *serveBuilder) bindRecordWrites(workers *worker.WorkerRows) error {
 		{relation: recordrelations.ScanRequests, service: b.scanning.Requests, preparer: func(tc tools.ToolContext) recordcommits.Preparer {
 			return scanrequests.Preparer{Rows: b.scanning.Requests, Tool: tc, Scope: b.scanning.ScopeOf}
 		}},
+		{relation: recordrelations.FanoutLegs, service: &runrows.Service{Fanout: runs.Fanout, Phases: runs.Phases, Verdicts: runs.Verdicts}, preparer: func(tc tools.ToolContext) recordcommits.Preparer {
+			return runrows.Preparer{Runs: runs.Store.Runs, Ask: tc.Source.AskMode}
+		}},
 		{relation: recordrelations.SharedFindings, service: &findings.RowService{Store: b.boards.Findings}, preparer: b.findingRowPreparer},
 	}
 	writes := toolexecution.RecordWrites{
 		Store:     b.sessions.Records,
 		Profiles:  b.execution.Host.Boundary,
 		Current:   b.sessions.Manager.ToolContext.Current,
+		Settled:   b.reportDelivered,
+		Rules:     b.sessions.Manager.Coordinator.Guards.BeforeRow,
 		Preparers: map[string]func(tools.ToolContext) recordcommits.Preparer{},
 		Minters: map[recordrelations.Name]func(context.Context, string) (int64, error){
 			recordrelations.Plan:       b.boards.Progress.MintItem,

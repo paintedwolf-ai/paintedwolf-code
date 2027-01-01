@@ -9,13 +9,10 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workflow"
 	workflowcatalog "github.com/lycaon/lycaon/internal/workflow/catalog"
-	workflowinputs "github.com/lycaon/lycaon/internal/workflow/inputs"
-	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
-	workflowreview "github.com/lycaon/lycaon/internal/workflow/review"
 	workflowstatetools "github.com/lycaon/lycaon/internal/workflow/statetools"
 )
 
-// RegisterTools registers state_start, compose, advance, transition, fanout, and verdict tools.
+// RegisterTools registers the state_start and compose tools.
 func (r *Runtime) RegisterTools(reg *tools.DefaultRegistry, sessions sessionstore.SessionRepository, surfaceGate *settings.ProjectSurfaceGate) error {
 	if err := workflowstatetools.RegisterStateTools(reg, workflowstatetools.StateToolDeps{
 		Resolver: &r.Manager.Resolver,
@@ -46,18 +43,6 @@ func (r *Runtime) RegisterTools(reg *tools.DefaultRegistry, sessions sessionstor
 	}
 	if err := workflow.RegisterPersistTool(reg, r.Persister); err != nil {
 		return fmt.Errorf("workflow_persist tool: %w", err)
-	}
-	if err := workflowphases.RegisterAdvanceTool(reg, r.Manager.Phases); err != nil {
-		return fmt.Errorf("workflow_advance tool: %w", err)
-	}
-	if err := workflowphases.RegisterTransitionTool(reg, r.Manager.Phases); err != nil {
-		return fmt.Errorf("workflow_transition tool: %w", err)
-	}
-	if err := workflow.RegisterFanoutPlanTool(reg, r.Manager.Fanout); err != nil {
-		return fmt.Errorf("fanout_plan tool: %w", err)
-	}
-	if err := workflowreview.RegisterSubmitVerdictTool(reg, r.Manager.Verdicts); err != nil {
-		return fmt.Errorf("submit_verdict tool: %w", err)
 	}
 	return nil
 }

@@ -1,13 +1,14 @@
 steps:
   - when: "paintedwolf.worker_leg"
-    tool: "request_decision"
+    record: "decision_requests"
+    set: {question: "WHAT YOU NEED DECIDED"}
     say: "If an answer could unblock the work, use {% if load %}{{ load }}, then {% endif %}{{ call }} to suspend the same leg."
   - when: "paintedwolf.worker_leg"
-    tool: "complete_leg"
-    args:
-      leg_status: "blocked"
-    say: "Otherwise use {% if load %}{{ load }}, then {% endif %}{{ call }} with the observed constraint and the remaining risk."
+    record: "deliveries"
+    set: {leg_status: "blocked", summary: "THE OBSERVED CONSTRAINT AND THE REMAINING RISK"}
+    say: "Otherwise deliver what you have with {% if load %}{{ load }}, then {% endif %}{{ call }}."
     otherwise: "Report the observed constraint and remaining risk rather than repeating the rejected call."
   - when: "!paintedwolf.worker_leg"
-    tool: "ask_user"
+    record: "user_questions"
+    set: {question: "YOUR QUESTION"}
     say: "Use {% if load %}{{ load }}, then {% endif %}{{ call }} when human input or authority is required."

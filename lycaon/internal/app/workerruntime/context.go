@@ -89,10 +89,9 @@ func (r *Runtime) configureWorkflow(deps Dependencies) error {
 	deps.Sessions.Manager.SetCoordinatorTurnFrameSource(&workflowruntime.CoordinatorFrames{
 		Runs: deps.Workflows.Store.Runs, Resolver: &deps.Workflows.Manager.Resolver,
 		Snapshots: deps.Workflows.Manager.Snapshots, Policy: deps.Workflows.Manager.Policy,
-		Obligations:    deps.Workflows.Manager.Obligations,
-		SessionStore:   deps.Workflows.Drafts,
-		ConfigRoot:     deps.Catalog.ModuleRoot,
-		VerdictCatalog: r.SessionVerdictCatalog,
+		Obligations:  deps.Workflows.Manager.Obligations,
+		SessionStore: deps.Workflows.Drafts,
+		ConfigRoot:   deps.Catalog.ModuleRoot,
 	})
 	if deps.Providers.Curator != nil {
 		deps.Sessions.Manager.Coordinator.Closeout.SetSynthesisCurator(deps.Providers.Curator)

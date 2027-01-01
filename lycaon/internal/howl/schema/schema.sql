@@ -197,7 +197,7 @@ CREATE TABLE records.worker_rounds(worker_id TEXT NOT NULL, round INTEGER, seq I
 -- codegen:WorkerRoundNextRefused:start
 'spend_limit', 'workflow_stopped', 'approval_withdrawn', 'results_waiting', 'result_unsealed', 'write_overlap', 'coordination_profile_required', 'instructions_unreadable'
 -- codegen:WorkerRoundNextRefused:end
-)), result_handle TEXT, created_at TEXT NOT NULL, PRIMARY KEY(worker_id,round,seq));
+)), result_handle TEXT, decide_with TEXT /* JSON array of the relations that still take this result: landings, rejections, shelvings */, created_at TEXT NOT NULL, PRIMARY KEY(worker_id,round,seq));
 CREATE TABLE records.notes(note_id TEXT NOT NULL PRIMARY KEY, worker_id TEXT NOT NULL, seq INTEGER, round INTEGER, text TEXT NOT NULL, needs_reply INTEGER NOT NULL CHECK(needs_reply IN (0,1)), reply_to TEXT /* JSON array of the numbers it answers */, created_at TEXT);
 CREATE TABLE records.instructions(instruction_id TEXT NOT NULL PRIMARY KEY, worker_id TEXT NOT NULL, text TEXT NOT NULL, goal TEXT /* a new standing goal, only when the goal changes */, agent_type TEXT /* another agent for the next round */, seq INTEGER, outcome TEXT CHECK(outcome IN ('started','queued')), round INTEGER, job_id TEXT, created_at TEXT);
 CREATE TABLE records.worker_reports(task_id TEXT NOT NULL PRIMARY KEY, leg_status TEXT NOT NULL, declared_leg_status TEXT CHECK(declared_leg_status IN (
@@ -205,6 +205,7 @@ CREATE TABLE records.worker_reports(task_id TEXT NOT NULL PRIMARY KEY, leg_statu
 'complete', 'partial', 'blocked'
 -- codegen:CompletionLegStatus:end
 )), report_evaluated INTEGER NOT NULL, hint_code TEXT, brief TEXT, suggested_next_task TEXT, objectives_met TEXT, remaining_risk TEXT, findings TEXT, finding_dispositions TEXT, coverage_gaps TEXT, coverage_review TEXT, cited_urls TEXT, cited_results TEXT, evidence_obligations TEXT, verification TEXT, grounding TEXT, policy_feedback TEXT, workspace_dirty INTEGER, survey_tools TEXT, receipt_count INTEGER, failure TEXT, error TEXT);
+CREATE TABLE records.deliveries(task_id TEXT NOT NULL PRIMARY KEY, leg_status TEXT NOT NULL, summary TEXT NOT NULL, findings TEXT, coverage_gaps TEXT, coverage_review TEXT, verification TEXT, cited_urls TEXT, cited_results TEXT, objectives_met TEXT, remaining_risk TEXT, suggested_next_task TEXT, delivered_at TEXT NOT NULL);
 CREATE TABLE records.worker_paths(task_id TEXT NOT NULL, root_id TEXT, path TEXT NOT NULL /* Parent folders created along the way are not listed separately. */, kind TEXT NOT NULL CHECK(kind IN (
 -- codegen:WorkerPathKind:start
 'scope', 'file', 'read', 'touched', 'reported'
@@ -212,6 +213,10 @@ CREATE TABLE records.worker_paths(task_id TEXT NOT NULL, root_id TEXT, path TEXT
 )), PRIMARY KEY(task_id,root_id,path,kind));
 CREATE TABLE records.path_reservations(path TEXT NOT NULL, root_id TEXT, task_id TEXT NOT NULL, leg_label TEXT, PRIMARY KEY(path,task_id));
 CREATE TABLE records.overlay_paths(overlay_id TEXT NOT NULL, worker_id TEXT NOT NULL, root_id TEXT NOT NULL, path TEXT NOT NULL, change_kind TEXT NOT NULL, complete INTEGER NOT NULL, PRIMARY KEY(overlay_id,root_id,path));
+CREATE TABLE records.result_changes(overlay_id TEXT NOT NULL, path TEXT NOT NULL, status TEXT NOT NULL /* what landing would do with the path now; clean lands as it is */, reason TEXT, hunk_count INTEGER, conflict_tier TEXT, overlapping_results TEXT /* JSON array of the results that change it too */, worker_delta TEXT, project_delta TEXT, base TEXT, project TEXT, worker TEXT /* the three texts of a conflict */, resolution TEXT /* JSON, an element that landings.resolutions takes */, PRIMARY KEY(overlay_id,path));
+CREATE TABLE records.landings(landing_id TEXT NOT NULL PRIMARY KEY, overlay_id TEXT NOT NULL, resolutions TEXT, dropped_paths TEXT, outcome TEXT NOT NULL /* requested until the command ends, then landed, conflicts, refused or interrupted */, code TEXT, conflicting_paths TEXT /* JSON array; result_changes holds each conflict */, report TEXT /* JSON, what the landing did path by path */, requested_at TEXT NOT NULL, settled_at TEXT);
+CREATE TABLE records.rejections(rejection_id TEXT NOT NULL PRIMARY KEY, overlay_id TEXT NOT NULL, reason TEXT, outcome TEXT NOT NULL /* requested until the command ends, then rejected, refused or interrupted */, code TEXT, report TEXT /* JSON, with the results built on this one that went with it */, requested_at TEXT NOT NULL, settled_at TEXT);
+CREATE TABLE records.shelvings(shelving_id TEXT NOT NULL PRIMARY KEY, overlay_id TEXT NOT NULL, reason TEXT NOT NULL, outcome TEXT NOT NULL /* requested until the command ends, then shelved, refused or interrupted */, code TEXT, report TEXT /* JSON */, requested_at TEXT NOT NULL, settled_at TEXT);
 CREATE TABLE records.shared_findings(finding_id TEXT NOT NULL PRIMARY KEY, seq INTEGER NOT NULL, agent TEXT, summary TEXT NOT NULL, body TEXT, ref TEXT NOT NULL, created_at TEXT NOT NULL);
 CREATE TABLE records.review_runs(run_id TEXT NOT NULL PRIMARY KEY, phase TEXT NOT NULL, revision TEXT, work_ids TEXT, questions TEXT, review_prerequisite TEXT);
 CREATE TABLE records.review_assignments(assignment_id TEXT NOT NULL PRIMARY KEY, run_id TEXT NOT NULL, work_id TEXT, agent TEXT, purpose TEXT, job_status TEXT, revision TEXT, predecessor_job_ids TEXT);
@@ -247,6 +252,13 @@ CREATE TABLE records.cost_pricing(source TEXT NOT NULL PRIMARY KEY, priced_at TE
 CREATE TABLE records.workflows(id TEXT NOT NULL, source TEXT NOT NULL, version TEXT, name TEXT, summary TEXT, trigger TEXT, topology TEXT, initial_posture TEXT, requires_agent INTEGER, requires_repo INTEGER, supports_blueprints INTEGER, report_enabled INTEGER, phases TEXT, presets TEXT, request TEXT, parameters TEXT, PRIMARY KEY(source,id));
 CREATE TABLE records.workflow_run_details(id TEXT NOT NULL PRIMARY KEY, workflow_id TEXT NOT NULL, workflow_version TEXT NOT NULL, current_phase TEXT, parent_run_id TEXT, revision INTEGER NOT NULL, pause_reason TEXT, attach_policy TEXT, blueprint_path TEXT, start_message_id TEXT, end_message_id TEXT, failure_code TEXT, failure_phase TEXT, failure_stage TEXT, failure_retryable INTEGER, failure_message TEXT);
 CREATE TABLE records.workflow_phases(run_id TEXT NOT NULL, phase_id TEXT NOT NULL, ordinal INTEGER NOT NULL, is_current INTEGER NOT NULL, terminal INTEGER NOT NULL, next_phase TEXT, human_approval INTEGER NOT NULL, advances_automatically INTEGER NOT NULL, PRIMARY KEY(run_id,phase_id));
+CREATE TABLE records.fanout_legs(id TEXT NOT NULL PRIMARY KEY, run_id TEXT NOT NULL, phase_id TEXT NOT NULL, workflow_work_id TEXT NOT NULL, agent_type TEXT NOT NULL, subject TEXT NOT NULL, prompt TEXT NOT NULL, done_when TEXT, scope TEXT, rationale TEXT, threat_model TEXT);
+CREATE TABLE records.phase_exits(id TEXT NOT NULL PRIMARY KEY, transition_id TEXT);
+CREATE TABLE records.verdicts(id TEXT NOT NULL PRIMARY KEY, run_id TEXT NOT NULL, phase_id TEXT NOT NULL, verdict TEXT NOT NULL, cited_evidence TEXT, cited_urls TEXT, outcome TEXT, attempt INTEGER);
+CREATE TABLE records.workflow_compositions(id TEXT NOT NULL PRIMARY KEY, workflow_id TEXT NOT NULL, workflow_version TEXT NOT NULL, name TEXT, manifest TEXT, template_id TEXT, params TEXT, check_only INTEGER, effective_summary TEXT);
+CREATE TABLE records.workflow_saves(id TEXT NOT NULL PRIMARY KEY, workflow_id TEXT NOT NULL, workflow_version TEXT NOT NULL, trigger_label TEXT);
+CREATE TABLE records.workflow_proposals(id TEXT NOT NULL PRIMARY KEY, workflow_id TEXT NOT NULL, workflow_version TEXT NOT NULL, blueprint_path TEXT, blueprint_title TEXT);
+CREATE TABLE records.blueprint_plans(id TEXT NOT NULL PRIMARY KEY, blueprint_path TEXT NOT NULL);
 CREATE TABLE records.secrets(reference TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, variable TEXT, purpose TEXT, scope TEXT NOT NULL CHECK(scope IN (
 -- codegen:ManagedSecretScope:start
 'chat', 'project'

@@ -438,6 +438,8 @@ type InvocationTurn struct {
 	// TurnWorkerRoster freezes the scoped worker observation captured when the
 	// model turn was compiled, for invocation-time round revalidation.
 	TurnWorkerRoster TurnWorkerRoster
+	// Closing marks the call of a worker's last request: it may read and deliver.
+	Closing bool
 	// TurnPrograms freezes which native programs and modes this model turn admits.
 	TurnPrograms *toolreach.ProgramTable
 	// Reader projects the model request that carried the call; it is invalid

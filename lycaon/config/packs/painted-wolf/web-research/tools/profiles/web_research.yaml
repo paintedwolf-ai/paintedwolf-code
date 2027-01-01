@@ -5,14 +5,14 @@ records: [session, root, coordination, review]
 command_scope: records
 root_relations: [scans]
 record_write_operations:
+  - deliveries.insert
   - shared_findings.insert
+  - decision_requests.insert
 tools:
   command: sticky
   recall: sticky
   pack_board: sticky
-  request_decision: sticky
   message_coordinator: sticky
-  complete_leg: sticky
   web_search: sticky
   fetch_url: sticky
   skills_read: sticky
@@ -22,7 +22,6 @@ deny_tools:
   - grep
   - secret_*
   - git_*
-  - plan_from_blueprint
   - state_*
   - scan_pack
   - task

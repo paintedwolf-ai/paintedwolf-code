@@ -9571,7 +9571,7 @@ export interface components {
         /** @enum {string} */
         WorkerSummaryStatus: "complete" | "partial" | "failed" | "canceled" | "held" | "open" | "needs_decision";
         /**
-         * @description Machine class on worker request_decision — never inferred from stderr prose
+         * @description Machine class on a worker's question — never inferred from stderr prose
          * @enum {string}
          */
         WorkerBlockerClass: "decision" | "checkpoint" | "sandbox";
@@ -11585,7 +11585,7 @@ export interface components {
         PendingFeedback: {
             /** @description Route key and stable identity for the pending input. */
             phase_id: string;
-            /** @description Card question (ask_user one decision; markdown OK; host-capped at 800 code points so the prompt fits the 12rem composer-dock prompt area). */
+            /** @description Card question (one decision; markdown OK; host-capped at 800 code points so the prompt fits the 12rem composer-dock prompt area). */
             prompt: string;
             response_type?: components["schemas"]["FeedbackResponseType"];
             /** @description Choice options for single_choice/multi_choice asks. */
@@ -12793,7 +12793,7 @@ export interface components {
         WorkflowFeedbackMeta: {
             /** @description The workflow phase that asked; absent for a worker's decision */
             phase_id?: string;
-            /** @description Card question shown to the user. ask_user: one decision (prefer choice options); markdown OK for brief context; host-capped at 800 Unicode code points so the prompt fits the 12rem composer-dock prompt area without scrolling. */
+            /** @description Card question shown to the user: one decision (prefer choice options); markdown OK for brief context; host-capped at 800 Unicode code points so the prompt fits the 12rem composer-dock prompt area without scrolling. */
             prompt: string;
             response_type: components["schemas"]["FeedbackResponseType"];
             options?: string[];
@@ -17997,7 +17997,7 @@ export interface components {
             batch_id: string;
         };
         /**
-         * @description What a session is asking of the human, worst first. `needs_you` means the session is parked on a human answer — a pending checkpoint or an open ask latch — and cannot advance without one. A worker escalation is not in this class: `request_decision` is answered by the coordinator, so it is work in flight, not work waiting on a person. `finished` means an idle session whose newest turn completed after the person last read it: nothing is blocked, but a result is waiting. `running` means a turn is in flight. `error` means the last turn ended in a host failure. Sessions in none of these states are absent from the view — the idle majority is not attention.
+         * @description What a session is asking of the human, worst first. `needs_you` means the session is parked on a human answer — a pending checkpoint or an open ask latch — and cannot advance without one. A worker escalation is not in this class: a worker's question is answered by the coordinator, so it is work in flight, not work waiting on a person. `finished` means an idle session whose newest turn completed after the person last read it: nothing is blocked, but a result is waiting. `running` means a turn is in flight. `error` means the last turn ended in a host failure. Sessions in none of these states are absent from the view — the idle majority is not attention.
          * @enum {string}
          */
         AttentionClass: "needs_you" | "finished" | "running" | "error";

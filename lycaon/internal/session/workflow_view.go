@@ -34,11 +34,6 @@ type WorkflowDomains struct {
 	Reports    WorkflowReports
 	Recovery   WorkflowRecovery
 	Cleanup    WorkflowCleanup
-	Reviews    WorkflowReviews
-}
-
-type WorkflowReviews interface {
-	RecordReviewToolResult(context.Context, string, api.Message) error
 }
 
 type WorkflowRuns interface {

@@ -61,7 +61,7 @@ func TestProgressSurveysSourceOnlyForVerificationEvidence(t *testing.T) {
 		}
 	}
 
-	rev, digest := checks.SettledRevision(ctx, root)
+	rev, digest := checks.Revision(ctx, root)
 	if rev == "" || digest == "" || ledger.Snapshots.Metrics().Surveys == before.Surveys {
 		t.Fatal("explicit source capture did not survey the workspace")
 	}

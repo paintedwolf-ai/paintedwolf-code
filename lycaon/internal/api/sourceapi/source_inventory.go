@@ -14,6 +14,9 @@ type InventoryService interface {
 	EnsureInventory(context.Context, sourceledger.InventoryRequest) error
 	SuspendInventory(context.Context, string) (func(), error)
 	InventoryState(context.Context, string, sourcebranch.ID, int) (sourceledger.InventoryState, error)
+	// HeadMovedSincePass reports whether a root's own Git position differs from
+	// the one the last complete pass read.
+	HeadMovedSincePass(context.Context, string, []sourceledger.RootSpec) bool
 	// ObservePaths records drift for named paths without a pass.
 	ObservePaths(context.Context, string, []sourceledger.RootSpec, []sourceledger.PathRef) (int, error)
 }

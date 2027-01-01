@@ -66,6 +66,10 @@
 #               where say otherwise; each (or or_each) is the argument with one row
 #               per element, clear the one that replaces all rows, and prefix
 #               what stands before the number of a row that where finds
+#               facts are what a rule of a posture, a workflow or a project can
+#               be about: starts_worker, continues_worker, delegates,
+#               proposes_workflow, leaves_phase, changes_files, needs_folder.
+#               Every operation states them; [] says that it does none of these
 # Every entry states either fields or reader.
 
 owners: [findings, progress, scans]
@@ -548,6 +552,7 @@ relations:
           host_defaults: [name, results_ahead]
           permanent_rows: true
           opens_new_round: true
+          facts: [starts_worker]
           approval:
             tier: recoverable
             title: Start a worker
@@ -575,6 +580,7 @@ relations:
           ask: allowed
           stable_key: [worker_id]
           permanent_rows: true
+          facts: []
           approval:
             tier: reversible
             title: Stop a worker
@@ -593,6 +599,7 @@ relations:
           effect: host_state
           stable_key: [worker_id]
           permanent_rows: true
+          facts: []
           approval:
             unjudged: it only says how many results a running worker may be ahead of its reader
   worker_rounds:
@@ -637,6 +644,56 @@ relations:
     completeness: delivery_only
     subject: workers
     reader: none
+  deliveries:
+    database: records
+    kind: coordination
+    owner: workers
+    evidence: { kind: none }
+    untrusted: [summary, suggested_next_task, objectives_met, remaining_risk, findings, coverage_gaps]
+    persistable: false
+    completeness: delivery_only
+    subject: workers
+    reader: none
+    write:
+      own_rows: true
+      columns:
+        task_id: host
+        leg_status: agent
+        summary: agent
+        findings: { authority: agent, shape: json }
+        coverage_gaps: { authority: agent, shape: json }
+        coverage_review: { authority: agent, shape: json }
+        verification: { authority: agent, shape: json }
+        cited_urls: { authority: agent, shape: json }
+        cited_results: { authority: agent, shape: json }
+        objectives_met: { authority: agent, shape: json }
+        remaining_risk: { authority: agent, shape: json }
+        suggested_next_task: agent
+        delivered_at: host
+      operations:
+        - id: deliveries.insert
+          owner:
+            - role: worker_leg
+          forms: [insert]
+          settles: invocation_end
+          turn: ends
+          service: github.com/lycaon/lycaon/internal/session/workerdeliveries.(*Rows).Apply
+          effect: host_state
+          ask: allowed
+          stable_key: [task_id]
+          key_at_commit: true
+          permanent_rows: true
+          immutable_rows: true
+          facts: []
+          approval:
+            tier: reversible
+            title: Deliver a worker's result
+            text: |-
+              State: {leg_status}
+              {summary}
+          released_tools: [complete_leg]
+          released_calls:
+            complete_leg: { columns: { summary: brief } }
   worker_paths:
     database: records
     kind: coordination
@@ -695,6 +752,7 @@ relations:
           defaults: { needs_reply: 0 }
           permanent_rows: true
           immutable_rows: true
+          facts: []
           approval:
             tier: reversible
             title: Send a message
@@ -750,6 +808,7 @@ relations:
           permanent_rows: true
           immutable_rows: true
           opens_new_round: true
+          facts: [continues_worker, delegates]
           approval:
             tier: recoverable
             title: Direct a worker
@@ -794,6 +853,7 @@ relations:
           effect: host_state
           stable_key: [path, task_id]
           key_at_commit: true
+          facts: []
           approval:
             tier: reversible
             title: Reserve a path for a worker
@@ -810,6 +870,7 @@ relations:
           service: github.com/lycaon/lycaon/internal/call.(*ReservationRows).Apply
           effect: host_state
           stable_key: [path, task_id]
+          facts: []
           approval:
             tier: reversible
             title: Release a path that a worker reserved
@@ -828,6 +889,146 @@ relations:
     completeness: retained_body
     subject: workers
     reader: none
+  result_changes:
+    database: records
+    kind: coordination
+    owner: worker_merge
+    evidence: { kind: none }
+    untrusted: [path, worker_delta, project_delta, base, project, worker, resolution]
+    persistable: false
+    completeness: retained_body
+    requires:
+      - { column: overlay_id, from: { relation: worker_rounds, column: overlay_id, order: created_at } }
+    subject: workers
+    reader: none
+  landings:
+    database: records
+    kind: coordination
+    owner: worker_merge
+    evidence: { kind: none }
+    untrusted: [resolutions, dropped_paths, conflicting_paths, report]
+    persistable: false
+    completeness: retained_body
+    subject: workers
+    reader: none
+    write:
+      own_rows: true
+      columns:
+        landing_id: host
+        overlay_id: { authority: agent, references: { relation: worker_rounds, column: overlay_id } }
+        resolutions: { authority: agent, shape: json }
+        dropped_paths: { authority: agent, shape: json }
+        outcome: host
+        code: host
+        conflicting_paths: host
+        report: host
+        requested_at: host
+        settled_at: host
+      operations:
+        - id: landings.insert
+          owner:
+            - role: coordinator_session
+          forms: [insert]
+          settles: invocation_end
+          service: github.com/lycaon/lycaon/internal/worker.(*ResultDecisionRows).Apply
+          effect: workspace
+          stable_key: [landing_id]
+          id_column: landing_id
+          permanent_rows: true
+          immutable_rows: true
+          facts: [changes_files]
+          approval:
+            tier: reversible
+            title: Land a worker's result
+            text: |-
+              Result: {overlay_id}
+              Choices for conflicts: {resolutions}
+              Left as they are in the project: {dropped_paths}
+            if_wrong: The changes are in your project files. The checkpoint made before landing brings the files back.
+          released_tools: [promote_overlay]
+          released_calls:
+            promote_overlay: { columns: { dropped_paths: drop } }
+  rejections:
+    database: records
+    kind: coordination
+    owner: worker_merge
+    evidence: { kind: none }
+    untrusted: [reason, report]
+    persistable: false
+    completeness: retained_body
+    subject: workers
+    reader: none
+    write:
+      own_rows: true
+      columns:
+        rejection_id: host
+        overlay_id: { authority: agent, references: { relation: worker_rounds, column: overlay_id } }
+        reason: agent
+        outcome: host
+        code: host
+        report: host
+        requested_at: host
+        settled_at: host
+      operations:
+        - id: rejections.insert
+          owner:
+            - role: coordinator_session
+          forms: [insert]
+          settles: invocation_end
+          service: github.com/lycaon/lycaon/internal/worker.(*ResultDecisionRows).Apply
+          effect: host_state
+          stable_key: [rejection_id]
+          id_column: rejection_id
+          permanent_rows: true
+          immutable_rows: true
+          facts: []
+          approval:
+            tier: reversible
+            title: Reject a worker's result
+            text: |-
+              Result: {overlay_id}
+              Reason: {reason}
+          released_tools: [reject_overlay]
+  shelvings:
+    database: records
+    kind: coordination
+    owner: worker_merge
+    evidence: { kind: none }
+    untrusted: [reason, report]
+    persistable: false
+    completeness: retained_body
+    subject: workers
+    reader: none
+    write:
+      own_rows: true
+      columns:
+        shelving_id: host
+        overlay_id: { authority: agent, references: { relation: worker_rounds, column: overlay_id } }
+        reason: agent
+        outcome: host
+        code: host
+        report: host
+        requested_at: host
+        settled_at: host
+      operations:
+        - id: shelvings.insert
+          owner:
+            - role: coordinator_session
+          forms: [insert]
+          settles: invocation_end
+          service: github.com/lycaon/lycaon/internal/worker.(*ResultDecisionRows).Apply
+          effect: host_state
+          stable_key: [shelving_id]
+          id_column: shelving_id
+          permanent_rows: true
+          immutable_rows: true
+          facts: []
+          approval:
+            tier: reversible
+            title: Leave a worker's result unlanded
+            text: |-
+              Result: {overlay_id}
+              Reason: {reason}
   shared_findings:
     database: records
     kind: coordination
@@ -875,6 +1076,7 @@ relations:
           permanent_rows: true
           immutable_rows: true
           defaults: { ref: "" }
+          facts: []
           approval:
             tier: reversible
             title: Save a finding for the other workers
@@ -1401,6 +1603,326 @@ relations:
     completeness: delivery_only
     subject: workflows
     reader: none
+  fanout_legs:
+    database: records
+    kind: session
+    owner: workflows
+    evidence: { kind: none }
+    untrusted: [subject, prompt, done_when, scope, rationale, threat_model]
+    persistable: false
+    completeness: retained_body
+    subject: workflows
+    reader: none
+    write:
+      own_rows: true
+      columns:
+        id: host
+        run_id: host
+        phase_id: host
+        workflow_work_id: host
+        agent_type: agent
+        subject: agent
+        prompt: agent
+        done_when: { authority: agent, shape: json }
+        scope: { authority: agent, shape: json }
+        rationale: agent
+        threat_model: agent
+      operations:
+        - id: fanout_legs.insert
+          owner:
+            - role: coordinator_session
+          forms: [insert, insert_select]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/workflow/runrows.(*Service).Apply
+          effect: host_state
+          ask: read_scope
+          stable_key: [id]
+          id_column: id
+          permanent_rows: true
+          immutable_rows: true
+          released_tools: [fanout_plan]
+          released_calls:
+            fanout_plan: { each: legs }
+          facts: [needs_folder]
+          approval:
+            tier: reversible
+            title: Plan workers
+            text: |
+              {agent_type}: {subject}
+              {prompt}
+              Done when: {done_when}
+              Scope: {scope}
+              Reason: {rationale}
+              Threat model: {threat_model}
+            if_wrong: The workflow waits for workers that you did not want. None starts because of this alone.
+  phase_exits:
+    database: records
+    kind: session
+    owner: workflows
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    subject: workflows
+    reader: none
+    write:
+      own_rows: true
+      columns:
+        id: host
+        transition_id: agent
+      operations:
+        - id: phase_exits.insert
+          owner:
+            - role: coordinator_session
+          forms: [insert, insert_select]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/workflow/runrows.(*Service).Apply
+          effect: host_state
+          ask: allowed
+          stable_key: [id]
+          id_column: id
+          permanent_rows: true
+          immutable_rows: true
+          read_back_staged_only: true
+          released_tools: [workflow_advance, workflow_transition]
+          released_calls:
+            workflow_advance: { set: { transition_id: next } }
+            workflow_transition: { columns: { transition_id: transition_id } }
+          facts: [leaves_phase, needs_folder]
+          approval:
+            tier: reversible
+            title: Leave the workflow phase
+            text: |
+              Leave the current phase of the workflow.
+              Exit: {transition_id}
+            if_wrong: The workflow goes on to its next phase too early, and work of that phase can begin.
+  verdicts:
+    database: records
+    kind: session
+    owner: workflows
+    evidence: { kind: none }
+    untrusted: [verdict, cited_evidence, cited_urls]
+    persistable: false
+    completeness: retained_body
+    subject: workflows
+    reader: none
+    write:
+      own_rows: true
+      columns:
+        id: host
+        run_id: host
+        phase_id: host
+        verdict: { authority: agent, shape: json }
+        cited_evidence: { authority: agent, shape: json }
+        cited_urls: { authority: agent, shape: json }
+        outcome: host
+        attempt: host
+      operations:
+        - id: verdicts.insert
+          owner:
+            - role: coordinator_session
+          forms: [insert, insert_select]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/workflow/runrows.(*Service).Apply
+          effect: host_state
+          ask: allowed
+          stable_key: [id]
+          id_column: id
+          permanent_rows: true
+          released_tools: [submit_verdict]
+          released_calls:
+            submit_verdict: {}
+          facts: [needs_folder]
+          approval:
+            tier: reversible
+            title: Record a review verdict
+            text: |
+              Verdict: {verdict}
+              Evidence: {cited_evidence}
+              Links: {cited_urls}
+            if_wrong: The workflow goes by a judgement that you do not share.
+        # A refused verdict stays as an open row until one is accepted.
+        - id: verdicts.repair
+          owner:
+            - role: coordinator_session
+          forms: ["update(verdict,cited_evidence,cited_urls)"]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/workflow/runrows.(*Service).Apply
+          effect: host_state
+          ask: allowed
+          stable_key: [id]
+          permanent_rows: true
+          released_tools: [submit_verdict]
+          facts: [needs_folder]
+          approval:
+            tier: reversible
+            title: Record a review verdict
+            text: |-
+              Verdict: {verdict}
+              Evidence: {cited_evidence}
+              Links: {cited_urls}
+            if_wrong: The workflow goes by a judgement that you do not share.
+  workflow_compositions:
+    database: records
+    kind: session
+    owner: workflows
+    evidence: { kind: none }
+    untrusted: [manifest, params, effective_summary]
+    persistable: false
+    completeness: retained_body
+    subject: workflows
+    reader: none
+    write:
+      own_rows: true
+      columns:
+        id: host
+        workflow_id: host
+        workflow_version: host
+        name: host
+        manifest: agent
+        template_id: agent
+        params: { authority: agent, shape: json }
+        check_only: { authority: agent, shape: integer }
+        effective_summary: host
+      operations:
+        - id: workflow_compositions.insert
+          owner:
+            - role: coordinator_session
+          forms: [insert, insert_select]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/workflow/runrows.(*Service).Apply
+          effect: host_state
+          stable_key: [id]
+          id_column: id
+          permanent_rows: true
+          immutable_rows: true
+          released_tools: [workflow_compose, workflow_compose_from_template]
+          released_calls:
+            workflow_compose: { columns: { manifest: manifest_yaml, check_only: dry_run } }
+            workflow_compose_from_template: { columns: { check_only: dry_run } }
+          facts: [needs_folder]
+          approval:
+            tier: reversible
+            title: Write a workflow for this chat
+            text: |-
+              Template: {template_id}
+              Values: {params}
+              {manifest}
+  workflow_saves:
+    database: records
+    kind: session
+    owner: workflows
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    subject: workflows
+    reader: none
+    write:
+      own_rows: true
+      columns:
+        id: host
+        workflow_id: agent
+        workflow_version: agent
+        trigger_label: agent
+      operations:
+        - id: workflow_saves.insert
+          owner:
+            - role: coordinator_session
+          forms: [insert]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/workflow/runrows.(*Service).Apply
+          effect: workspace
+          stable_key: [id]
+          id_column: id
+          permanent_rows: true
+          immutable_rows: true
+          read_back_staged_only: true
+          released_tools: [workflow_persist]
+          released_calls:
+            workflow_persist: { columns: { workflow_version: version, trigger_label: trigger } }
+          facts: [changes_files]
+          approval:
+            tier: recoverable
+            title: Save a workflow in the project
+            text: |-
+              Workflow: {workflow_id} {workflow_version}
+              Started with: {trigger_label}
+            if_wrong: This project offers the workflow to everyone who works in it until its file is changed or removed.
+  workflow_proposals:
+    database: records
+    kind: session
+    owner: workflows
+    evidence: { kind: none }
+    untrusted: [blueprint_path, blueprint_title]
+    persistable: false
+    completeness: delivery_only
+    subject: workflows
+    reader: none
+    write:
+      own_rows: true
+      columns:
+        id: host
+        workflow_id: agent
+        workflow_version: agent
+        blueprint_path: agent
+        blueprint_title: agent
+      operations:
+        - id: workflow_proposals.insert
+          owner:
+            - role: coordinator_session
+          forms: [insert]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/workflow/runrows.(*Service).Apply
+          effect: host_state
+          stable_key: [id]
+          id_column: id
+          permanent_rows: true
+          immutable_rows: true
+          released_tools: [state_start]
+          facts: [proposes_workflow, needs_folder]
+          approval:
+            tier: reversible
+            title: Propose a workflow
+            text: |-
+              Workflow: {workflow_id} {workflow_version}
+              Blueprint: {blueprint_title} {blueprint_path}
+            if_wrong: A workflow that you did not want is suggested. It starts only if you start it.
+  blueprint_plans:
+    database: records
+    kind: session
+    owner: blueprints
+    evidence: { kind: none }
+    untrusted: [blueprint_path]
+    persistable: false
+    completeness: delivery_only
+    subject: workers
+    reader: none
+    write:
+      own_rows: true
+      columns:
+        id: host
+        blueprint_path: agent
+      operations:
+        - id: blueprint_plans.insert
+          owner:
+            - role: coordinator_session
+          forms: [insert]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/workerplan.(*Blueprints).Apply
+          effect: host_state
+          stable_key: [id]
+          id_column: id
+          permanent_rows: true
+          immutable_rows: true
+          read_back_staged_only: true
+          released_tools: []
+          facts: [delegates, needs_folder]
+          approval:
+            tier: reversible
+            title: Plan workers from a Blueprint
+            text: 'Blueprint: {blueprint_path}'
+            if_wrong: The plan of this chat gets items that you did not want.
   secrets:
     database: records
     kind: sandbox
@@ -1495,6 +2017,7 @@ relations:
           stable_key: [id]
           id_column: id
           defaults: { state: pending }
+          facts: []
           approval:
             tier: reversible
             title: Add an item to the plan
@@ -1514,6 +2037,7 @@ relations:
           effect: host_state
           ask: allowed
           stable_key: [id]
+          facts: []
           approval:
             tier: reversible
             title: Change an item of the plan
@@ -1533,6 +2057,7 @@ relations:
           effect: host_state
           ask: allowed
           stable_key: [id]
+          facts: []
           approval:
             tier: reversible
             title: Remove an item from the plan
@@ -1590,6 +2115,7 @@ relations:
           host_defaults: [artifact_kind, artifact_identity, artifact_version]
           permanent_rows: true
           immutable_rows: true
+          facts: []
           approval:
             tier: reversible
             title: Add a check to an item of the plan
@@ -1632,6 +2158,7 @@ relations:
           permanent_rows: true
           immutable_rows: true
           read_back_staged_only: true
+          facts: []
           approval:
             tier: reversible
             title: Note that a result was read
@@ -1872,6 +2399,7 @@ relations:
           permanent_rows: true
           immutable_rows: true
           defaults: { blocker_class: decision }
+          facts: []
           approval:
             tier: reversible
             title: Ask the coordinator for a decision
@@ -1910,6 +2438,7 @@ relations:
           permanent_rows: true
           immutable_rows: true
           read_back_staged_only: true
+          facts: []
           approval:
             tier: reversible
             title: Answer a worker's question
@@ -1960,6 +2489,7 @@ relations:
           id_column: question_id
           permanent_rows: true
           immutable_rows: true
+          facts: []
           approval:
             tier: reversible
             title: Ask you a question
@@ -1982,6 +2512,7 @@ relations:
           id_column: question_id
           permanent_rows: true
           immutable_rows: true
+          facts: []
           approval:
             tier: reversible
             title: Ask you for a secret

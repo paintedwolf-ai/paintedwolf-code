@@ -3,15 +3,15 @@ description: Plan markdown writes only under plan_write scope
 command_effects: [read_only, mutation]
 command_tokens: [session-owned-process-control]
 record_write_operations:
+  - deliveries.insert
   - shared_findings.insert
+  - decision_requests.insert
 tools:
   command: sticky
   python: sticky
   command_output: sticky
-  complete_leg: sticky
   recall: sticky
   pack_board: sticky
-  request_decision: sticky
   message_coordinator: sticky
   restore_version: sticky
   render_view: sticky
@@ -23,7 +23,6 @@ tools:
   secret_list: true
   secret_revoke: true
 deny_tools:
-  - plan_from_blueprint
   - state_*
 write_scope: plan_write
 wait_conditions: [process_done, watch_match, http_ready, port_ready]

@@ -176,6 +176,10 @@ type CostSource interface {
 type WorkflowRunSource interface {
 	Runs(ctx context.Context, sessionID string) ([]api.WorkflowRun, error)
 	Phases(ctx context.Context, runID string) ([]WorkflowPhaseRecord, error)
+	// Latest is the session's run that started last, also when it has ended, or nil.
+	Latest(ctx context.Context, sessionID string) (*api.WorkflowRun, error)
+	Plans(ctx context.Context, runID string) ([]runstate.FanoutPlan, error)
+	Verdicts(ctx context.Context, runID string) ([]runstate.VerdictReceipt, error)
 }
 
 // SecretListSource lists managed secret metadata for a project/chat.
@@ -202,9 +206,10 @@ type Deps struct {
 	VisibleRoots      map[string]bool
 	ReviewAssignments map[string]bool
 
-	Workers  WorkerRosterSource
-	Overlays OverlaySource
-	Findings findings.Store
+	Workers    WorkerRosterSource
+	Deliveries DeliverySource
+	Overlays   OverlaySource
+	Findings   findings.Store
 	// Plan is nil for a worker, which has no plan of its own.
 	Plan planrows.Source
 	// CheckContent reads what a check of the plan is about.
@@ -231,6 +236,9 @@ func Bind(target *recordrelations.Readers, deps Deps) {
 		target.WorkerPaths = deps.readWorkerPaths
 		target.PathReservations = deps.readPathReservations
 	}
+	if deps.Deliveries != nil {
+		target.Deliveries = recordrelations.CompleteReader(deps.readDeliveries)
+	}
 	if deps.Overlays != nil {
 		target.OverlayPaths = deps.readOverlayPaths
 	}
@@ -255,6 +263,12 @@ func Bind(target *recordrelations.Readers, deps Deps) {
 	if deps.WorkflowRuns != nil {
 		target.WorkflowRunDetails = deps.readWorkflowRunDetails
 		target.WorkflowPhases = deps.readWorkflowPhases
+		target.FanoutLegs = deps.readFanoutLegs
+		target.Verdicts = deps.readVerdicts
+		// An exit is read back from workflow_phases.
+		target.PhaseExits = func(context.Context, recordrelations.Request) ([]recordrelations.PhaseExitsRow, []recordrelations.Incomplete, error) {
+			return nil, nil, nil
+		}
 	}
 	if deps.Secrets != nil {
 		target.Secrets = deps.readSecrets

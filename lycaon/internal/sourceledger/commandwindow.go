@@ -265,7 +265,6 @@ func (s *Commands) anchorStart(ctx context.Context, projectID string, roots []Ro
 	} else {
 		req.Force = !sourcesnapshot.ChangeTokenTrusted(snapshotRoots(roots))
 	}
-	req.Wait = true
 	if err := s.inventory.EnsureInventory(ctx, req); err != nil {
 		return "", err
 	}
@@ -489,7 +488,7 @@ func (s *Commands) settleWindowObservations(ctx context.Context, w *openCommandW
 					}
 				}
 			}
-			req.Force, req.Wait = incomplete || !deliveryProven, true
+			req.Force = incomplete || !deliveryProven
 			passErr = s.inventory.EnsureInventory(ctx, req)
 		}
 	}

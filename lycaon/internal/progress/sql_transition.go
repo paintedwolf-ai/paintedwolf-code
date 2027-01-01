@@ -187,7 +187,6 @@ func (s *SQLStore) BindRun(ctx context.Context, sessionID, runID string, resetOn
 // SeedIfMissing populates initial rows for runID when no rows exist yet.
 func (s *SQLStore) SeedIfMissing(ctx context.Context, sessionID, runID string, specs []RowSpec) (Snapshot, error) {
 	key := normalizeKey(sessionID)
-	targetRun := strings.TrimSpace(runID)
 	if key == "" {
 		return Snapshot{}, fmt.Errorf("session id required")
 	}
@@ -197,30 +196,7 @@ func (s *SQLStore) SeedIfMissing(ctx context.Context, sessionID, runID string, s
 	var before, after Snapshot
 	err := s.exclusively(ctx, key, func(tx *sql.Tx) ([]api.Message, error) {
 		var txErr error
-		before, txErr = querySnapshot(ctx, tx, key)
-		after = before
-		if txErr != nil {
-			return nil, txErr
-		}
-		if before.RunID != "" && targetRun != "" && before.RunID != targetRun {
-			return nil, nil
-		}
-		next := before.plan()
-		if before.Missing() && len(specs) > 0 {
-			next.rows = make([]Row, 0, len(specs))
-			for _, spec := range specs {
-				label := strings.TrimSpace(spec.Label)
-				if label == "" {
-					continue
-				}
-				state := strings.TrimSpace(spec.State)
-				if !isValidState(state) {
-					state = ProgressStatePending
-				}
-				next.rows = append(next.rows, Row{ID: next.takeItemID(), State: state, Label: label})
-			}
-		}
-		after, txErr = writePlan(ctx, tx, key, before, next, targetRun)
+		before, after, txErr = seedTx(ctx, tx, key, runID, specs)
 		if txErr != nil {
 			return nil, txErr
 		}
@@ -233,6 +209,47 @@ func (s *SQLStore) SeedIfMissing(ctx context.Context, sessionID, runID string, s
 		NotifyWriteObservers(ctx, WriteEvent{SessionID: key, Before: before, After: after})
 	}
 	return after, nil
+}
+
+// SeedIfMissingTx is SeedIfMissing in the caller's transaction. It reads and
+// writes the plan in that transaction alone, so it needs no Hold. The caller calls
+// Announce once the transaction has committed.
+func (s *SQLStore) SeedIfMissingTx(ctx context.Context, tx *sql.Tx, sessionID, runID string, specs []RowSpec) error {
+	key := normalizeKey(sessionID)
+	before, after, err := seedTx(ctx, tx, key, runID, specs)
+	if err != nil {
+		return err
+	}
+	messages := transitionMessages(before, after)
+	if len(messages) == 0 {
+		return nil
+	}
+	return s.transcript.AppendMessagesTx(ctx, tx, key, messages...)
+}
+
+func seedTx(ctx context.Context, tx *sql.Tx, key, runID string, specs []RowSpec) (before, after Snapshot, err error) {
+	targetRun := strings.TrimSpace(runID)
+	before, err = querySnapshot(ctx, tx, key)
+	if err != nil || before.RunID != "" && targetRun != "" && before.RunID != targetRun {
+		return before, before, err
+	}
+	next := before.plan()
+	if before.Missing() && len(specs) > 0 {
+		next.rows = make([]Row, 0, len(specs))
+		for _, spec := range specs {
+			label := strings.TrimSpace(spec.Label)
+			if label == "" {
+				continue
+			}
+			state := strings.TrimSpace(spec.State)
+			if !isValidState(state) {
+				state = ProgressStatePending
+			}
+			next.rows = append(next.rows, Row{ID: next.takeItemID(), State: state, Label: label})
+		}
+	}
+	after, err = writePlan(ctx, tx, key, before, next, targetRun)
+	return before, after, err
 }
 
 // Clear removes visible items while preserving next_item_seq and notifies observers.

@@ -3,16 +3,16 @@ description: Read-only exploration — command in read-only mode and metadata to
 command_effects: [read_only]
 command_tokens: [session-owned-process-control]
 record_write_operations:
+  - deliveries.insert
   - shared_findings.insert
+  - decision_requests.insert
 tools:
   command: sticky
   python: sticky
   command_output: sticky
   recall: sticky
   pack_board: sticky
-  request_decision: sticky
   message_coordinator: sticky
-  complete_leg: sticky
   source_history: true
   render_view: true
   view_image: true
@@ -38,7 +38,6 @@ deny_tools:
   - git_merge
   - git_stash
   - secret_*
-  - plan_from_blueprint
   - state_*
 wait_conditions: [process_done, watch_match, http_ready, port_ready]
 watch_conditions: [process_done, process_output, http_ready, port_ready, file_change, git_ref, timer]

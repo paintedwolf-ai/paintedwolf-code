@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -96,7 +97,7 @@ func (s *DecisionAnswerRows) prepare(ctx context.Context, c recordcommits.Commit
 	}
 	job, unlock, err := s.Workers.Asking(ctx, rowActor(c), asked.Worker)
 	if err != nil {
-		return out, ToolRejectFromError("answer_decision", asked.Worker, "", err)
+		return out, ToolRejectFromError(toolcontract.ToolCommand, asked.Worker, "", err)
 	}
 	unlock()
 	var found bool

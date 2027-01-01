@@ -2,14 +2,12 @@ spec_version: "1.0"
 id: ASK_USER_NO_ACTIVE_RUN
 kind: schema
 on: tool.rejected
-selector:
-  tools:
-    - ask_user
+selector: {}
 requires_facts: [paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "ASK_USER_NO_ACTIVE_RUN"
 effect: block
 x-paintedwolf-category: recoverable
-x-paintedwolf-emit: guard:ask_user
+x-paintedwolf-emit: guard:tool
 message: no active workflow run
 what: The host has no active workflow run in which to store this decision.
 cause: The required run or its durable state is unavailable.
@@ -22,4 +20,4 @@ x-paintedwolf-scenarios:
       detail: stub
       path: src/main.go
       profile: coordinator
-      tool: ask_user
+      tool: command

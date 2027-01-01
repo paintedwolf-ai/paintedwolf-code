@@ -11,9 +11,9 @@ record_write_operations:
   - plan.remove
   - plan_checks.insert
   - result_acknowledgements.insert
+  - deliveries.insert
 tools:
   command: sticky
-  complete_leg: sticky
 deny_tools:
   - git_commit
   - git_restore

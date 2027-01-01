@@ -57,7 +57,6 @@ type Dependencies struct {
 	GitRepoSets              *git.RepoSetCache
 	WorkersCfg               worker.WorkersConfig
 	TestSecretMatcher        *secretmatch.Matcher
-	DecodeCompleteLeg        workertools.CompleteLegDecoder
 	EnsureSecretCapabilities func() error
 }
 

@@ -194,16 +194,6 @@ func (r Request) EnumValues(tool, field string) []string {
 	return values
 }
 
-// AskUserAcceptsSecret reports whether ask_user is reachable and its projected
-// schema can request a secret response.
-func (r Request) AskUserAcceptsSecret() bool {
-	if r.Status("ask_user") == Absent {
-		return false
-	}
-	schema, ok := r.ToolSchema("ask_user")
-	return ok && toolschema.AskUserAcceptsSecret(schema)
-}
-
 // Program reports whether a native program can enter the reader's next call.
 func (r Request) Program(name string) bool {
 	return r.Status(ProgramTool) != Absent && r.programs != nil && r.programs(name)
@@ -340,6 +330,19 @@ func (r Request) RecordCall(statement string) (Call, bool) {
 		return Call{}, false
 	}
 	return ProgramCallWithOperands([]string{"sqlite3", "-readonly", r.recordsDatabase, statement}, []int{2})
+}
+
+// RecordWrite is the call that runs one write of the session records, from a
+// quoted heredoc so that text in it stays as written.
+func (r Request) RecordWrite(statement string) (Call, bool) {
+	if statement == "" || r.recordsDatabase == "" {
+		return Call{}, false
+	}
+	call, ok := ProgramCallWithOperands([]string{"sqlite3", r.recordsDatabase, statement}, []int{1})
+	if ok {
+		call.Args = map[string]any{ProgramTool: recordrelations.SQLiteCommand(r.recordsDatabase, statement)}
+	}
+	return call, ok
 }
 
 var plainWord = regexp.MustCompile(`^[A-Za-z0-9_./:=@%+,-]+$`)

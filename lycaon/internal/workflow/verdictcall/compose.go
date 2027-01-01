@@ -1,45 +1,68 @@
-// Package verdictcall composes the submit_verdict call a review phase accepts
-// from the catalog schema's verdict member fragments.
+// Package verdictcall composes the verdict that a review phase accepts from the
+// catalog's verdict members.
 package verdictcall
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
+	"sync"
 
+	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/jsonvalue"
 	"github.com/lycaon/lycaon/internal/tools/argdiag"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 )
 
-// verdictFragmentsKey holds the catalog's verdict member fragments in the
-// submit_verdict schema, one per verdict_schema type word.
-const verdictFragmentsKey = "$defs"
-
-// Fragments for the decision member and for any type word the catalog does
-// not name, which verdict_schema treats as free text.
+// Members for the decision and for any type word the catalog does not name,
+// which verdict_schema treats as free text.
 const (
-	verdictFragmentDecision = "decision"
-	verdictFragmentText     = "text"
+	memberDecision = "decision"
+	memberText     = "text"
 )
 
-// Compose builds the submit_verdict arguments a review phase
-// accepts: the catalog call with `verdict` narrowed to the phase's declared
-// members. The catalog fragments carry the copy; the phase supplies the
-// decision values, claim statuses, rating questions, and follow-up policy.
-// Nested citations use the same entry contract as call-level citations.
-func Compose(base map[string]any, rl workflowdef.ReviewLoopDef, brief *workflowdef.Brief) (map[string]any, error) {
-	fragments, _ := base[verdictFragmentsKey].(map[string]any)
-	if len(fragments) == 0 {
-		return nil, fmt.Errorf("submit_verdict schema declares no verdict member fragments")
+// Catalog holds the schemas of the verdict members, one per type word of
+// verdict_schema, and that of a list of citations.
+type Catalog struct {
+	Citations map[string]any `yaml:"citations"`
+	Members   map[string]any `yaml:"members"`
+}
+
+var shipped = sync.OnceValues(func() (Catalog, error) {
+	data, err := config.Read(config.VerdictMembers)
+	if err != nil {
+		return Catalog{}, fmt.Errorf("read verdict members: %w", err)
 	}
-	out := jsonvalue.CloneMap(base)
-	delete(out, verdictFragmentsKey)
-	props, _ := out["properties"].(map[string]any)
-	if props == nil {
-		return nil, fmt.Errorf("submit_verdict schema declares no properties")
+	var c Catalog
+	if err := config.DecodeYAML(data, &c); err != nil {
+		return Catalog{}, fmt.Errorf("parse verdict members: %w", err)
 	}
+	return c, c.validate()
+})
+
+// Shipped is the catalog of the platform pack. Its maps are shared, and Compose
+// copies what it takes.
+func Shipped() (Catalog, error) { return shipped() }
+
+// validate refuses a catalog that cannot compose every type word.
+func (c Catalog) validate() error {
+	if len(c.Citations) == 0 {
+		return fmt.Errorf("verdict members declare no citations")
+	}
+	for _, name := range []string{memberDecision, memberText, workflowdef.VerdictClaimsType, workflowdef.VerdictSetAsidesType, workflowdef.VerdictCoverageType} {
+		if _, ok := c.Members[name].(map[string]any); !ok {
+			return fmt.Errorf("verdict members declare no %q", name)
+		}
+	}
+	return nil
+}
+
+// Compose builds the schema of the verdict that a review phase accepts. The
+// catalog carries the copy; the phase supplies the decision values, claim
+// statuses, rating questions, and follow-up policy.
+func (c Catalog) Compose(rl workflowdef.ReviewLoopDef, brief *workflowdef.Brief) (map[string]any, error) {
 	fields := make([]string, 0, len(rl.VerdictSchema))
 	for field := range rl.VerdictSchema {
 		fields = append(fields, field)
@@ -48,71 +71,76 @@ func Compose(base map[string]any, rl workflowdef.ReviewLoopDef, brief *workflowd
 	members := make(map[string]any, len(fields))
 	required := make([]any, 0, len(fields))
 	for _, field := range fields {
-		kind := strings.TrimSpace(rl.VerdictSchema[field])
-		name := verdictFragmentName(field, kind)
-		fragment, ok := fragments[name].(map[string]any)
+		name := memberName(field, strings.TrimSpace(rl.VerdictSchema[field]))
+		schema, ok := c.Members[name].(map[string]any)
 		if !ok {
-			return nil, fmt.Errorf("submit_verdict schema has no %q fragment for verdict member %q", name, field)
+			return nil, fmt.Errorf("verdict members have no %q for verdict member %q", name, field)
 		}
-		member := jsonvalue.CloneMap(fragment)
+		member := jsonvalue.CloneMap(schema)
 		switch name {
-		case verdictFragmentDecision:
+		case memberDecision:
 			member["enum"] = anySlice(rl.Decisions())
 		case workflowdef.VerdictClaimsType:
 			fillClaimsSchema(member, rl, brief)
 		}
-		bindCitations(member, props["cited_evidence"])
+		bindCitations(member, c.Citations)
 		members[field] = member
 		required = append(required, field)
 	}
-	props["verdict"] = map[string]any{
+	return map[string]any{
 		"type":                 "object",
 		"additionalProperties": false,
 		"required":             required,
 		"properties":           members,
-	}
-	return out, nil
+	}, nil
 }
 
-// CheckFragments refuses a catalog call schema that cannot compose
-// every verdict_schema type word.
-func CheckFragments(catalog map[string]any) error {
-	fragments, _ := catalog[verdictFragmentsKey].(map[string]any)
-	for _, name := range []string{verdictFragmentDecision, verdictFragmentText, workflowdef.VerdictClaimsType, workflowdef.VerdictSetAsidesType, workflowdef.VerdictCoverageType} {
-		if _, ok := fragments[name].(map[string]any); !ok {
-			return fmt.Errorf("submit_verdict catalog schema has no %q verdict member fragment", name)
+// Outline names the members of a composed verdict on one line.
+func Outline(verdict map[string]any) string { return argdiag.Outline(verdict) }
+
+// Attach gives a phase-exit view the composed verdict of its phase.
+func Attach(view *inject.PhaseExitView, verdict map[string]any) {
+	view.VerdictOutline = Outline(verdict)
+	view.VerdictMembers = describe(nil, verdict, 0)
+}
+
+// describe lists the members of schema and of the objects inside it, each after
+// the one that holds it.
+func describe(out []inject.VerdictMember, schema map[string]any, depth int) []inject.VerdictMember {
+	props, _ := schema["properties"].(map[string]any)
+	required, _ := schema["required"].([]any)
+	names := make([]string, 0, len(props))
+	for name := range props {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		prop, _ := props[name].(map[string]any)
+		m := inject.VerdictMember{Name: name, Depth: depth, Optional: !slices.Contains(required, any(name))}
+		m.About, _ = prop["description"].(string)
+		m.Limit, _ = prop["maxLength"].(int)
+		inner := prop
+		if prop["type"] == "array" {
+			m.List = true
+			inner, _ = prop["items"].(map[string]any)
 		}
+		values, _ := inner["enum"].([]any)
+		for _, v := range values {
+			m.Values = append(m.Values, fmt.Sprint(v))
+		}
+		out = describe(append(out, m), inner, depth+1)
 	}
-	return nil
+	return out
 }
 
-// Outline renders the verdict member of a composed call schema.
-func Outline(call map[string]any) string {
-	props, _ := call["properties"].(map[string]any)
-	verdict, _ := props["verdict"].(map[string]any)
-	return argdiag.Outline(verdict)
-}
-
-// Attach gives a phase-exit view the call its phase accepts and that call's
-// verdict outline.
-func Attach(view *inject.PhaseExitView, catalog map[string]any, rl workflowdef.ReviewLoopDef, brief *workflowdef.Brief) error {
-	call, err := Compose(catalog, rl, brief)
-	if err != nil {
-		return err
-	}
-	view.SubmitVerdictArgsSchema = call
-	view.VerdictOutline = Outline(call)
-	return nil
-}
-
-func verdictFragmentName(field, kind string) string {
+func memberName(field, kind string) string {
 	switch {
 	case field == workflowdef.VerdictDecisionKey:
-		return verdictFragmentDecision
+		return memberDecision
 	case kind == workflowdef.VerdictClaimsType, kind == workflowdef.VerdictSetAsidesType, kind == workflowdef.VerdictCoverageType:
 		return kind
 	default:
-		return verdictFragmentText
+		return memberText
 	}
 }
 
@@ -175,21 +203,19 @@ func anySlice(values []string) []any {
 	return out
 }
 
-// bindCitations expands the catalog citation contract at each declared channel.
-func bindCitations(node map[string]any, citation any) {
+// bindCitations expands the citation contract wherever a member cites evidence.
+func bindCitations(node, citations map[string]any) {
 	for key, value := range node {
 		child, ok := value.(map[string]any)
 		if !ok {
 			continue
 		}
 		if key == "cited_evidence" {
-			if schema, ok := citation.(map[string]any); ok {
-				replacement := jsonvalue.CloneMap(schema)
-				replacement["description"] = child["description"]
-				node[key] = replacement
-			}
+			bound := jsonvalue.CloneMap(citations)
+			bound["description"] = child["description"]
+			node[key] = bound
 		} else {
-			bindCitations(child, citation)
+			bindCitations(child, citations)
 		}
 	}
 }

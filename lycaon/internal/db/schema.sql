@@ -7329,3 +7329,13 @@ JOIN owed_results owed
   ON owed.session_id = fire.session_id AND owed.kind = 'watch_fire' AND owed.source_id = fire.presentation_id
 WHERE fire.owner_id = fire.session_id AND owed.starts_turn = 1 AND owed.closed_at IS NULL AND fire.offered_at IS NOT NULL AND fire.shown_at IS NULL
   AND fire.presentation_id NOT IN (SELECT presentation_id FROM watch_fires_with_job);
+-- The accepted report of each worker job. source_revision and source_root_digest
+-- name the workspace content when the job delivered; both are empty until read.
+CREATE TABLE IF NOT EXISTS worker_deliveries (
+    job_id TEXT PRIMARY KEY REFERENCES worker_jobs(id) ON DELETE CASCADE,
+    report_json TEXT NOT NULL CHECK (json_valid(report_json)),
+    tool_call_id TEXT NOT NULL,
+    source_revision TEXT NOT NULL DEFAULT '',
+    source_root_digest TEXT NOT NULL DEFAULT '',
+    accepted_at TEXT NOT NULL
+) STRICT, WITHOUT ROWID;

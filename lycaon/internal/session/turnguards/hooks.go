@@ -11,14 +11,15 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/closeouts"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
-	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -32,6 +33,16 @@ func (m *Service) BeforeTool(
 	args map[string]any,
 ) (string, bool, error) {
 	return m.beforeTool(ctx, sess, history, tool, args, nil)
+}
+
+// BeforeRow asks the rules of the posture, the workflow and the project about a
+// row that the session is about to write.
+func (m *Service) BeforeRow(ctx context.Context, sessionID string, op recordrelations.WriteOperation, row map[string]any) error {
+	sess, err := m.store.Get(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	return toolpolicy.NewOperationRules(m.PolicyDependencies()).EvaluateOperation(ctx, sess, op, row)
 }
 
 // BeforeWorkerRow applies to a row that starts a worker what BeforeTool applies
@@ -141,7 +152,14 @@ func (m *Service) BeforeFinish(
 	if sess.IsWorkerChild() {
 		return m.ToolPolicy.FinishBlock(ctx, sess, func(gc *oar.GuardContext) error {
 			if invokeAllowed {
-				if _, _, accepted := workercompletion.AcceptedWorkerReport(history, workercontext.Job(ctx)); workercontext.Job(ctx) == "" || !accepted {
+				delivered := false
+				if job := workercontext.Job(ctx); job != "" {
+					var err error
+					if _, delivered, err = m.deliveries.Get(ctx, job); err != nil {
+						return err
+					}
+				}
+				if !delivered {
 					gc.Rejection.RejectObservation = "worker_report_required"
 				}
 			}

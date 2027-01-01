@@ -292,7 +292,7 @@ func buildReaderFacts(
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	if err := publishTurnReaderScalars(buildPub, host, turn, profile, view.Mode, isCoordinator, offered, requestable, offeredSet, rawCanRequest, commandOnFloor, view.Effects, command, view.Held, effectiveSchemas, catalog, view.ReadableTables, deps); err != nil {
+	if err := publishTurnReaderScalars(buildPub, host, turn, profile, view.Mode, isCoordinator, offered, requestable, offeredSet, rawCanRequest, commandOnFloor, view.Effects, command, view.Held, effectiveSchemas, catalog, view.ReadableTables, view.RecordOperations, deps); err != nil {
 		return nil, nil, nil, err
 	}
 
@@ -319,7 +319,7 @@ func resolveReaderToolSchemas(
 			schemas = loadedSchemas
 		}
 	}
-	effectiveSchemas := resolveProjectedToolSchemas(turn.ProjectedSchemas, profile, offered, schemas, externalExec, host.SessionMode == string(api.SessionModeAsk))
+	effectiveSchemas := resolveProjectedToolSchemas(turn.ProjectedSchemas, profile, offered, schemas, externalExec)
 	return schemas, effectiveSchemas
 }
 
@@ -348,7 +348,7 @@ func publishTurnReaderScalars(
 	reachHeld map[string]bool,
 	effectiveSchemas map[string]map[string]any,
 	catalog *extpacks.EffectiveCatalog,
-	readable []string,
+	readable, writable []string,
 	deps *factToolRecorder,
 ) error {
 	loadableCommand := commandEffectFlags(rawCanRequest["command"], effects)
@@ -364,7 +364,7 @@ func publishTurnReaderScalars(
 		host, rawCanRequest["command"], canGitRead, canGitCommit, canGitBisect, loadableHeld,
 	)
 	runnerSecretVariableTools, canNameSecretVariableContributors, secretProcessEnvAdmitted := secretVariableReaderFacts(
-		offered, offeredSet, effectiveSchemas, command.externalExec,
+		offered, offeredSet, effectiveSchemas, writable, command.externalExec,
 	)
 	projectFileTools := offeredProjectFileTools(offeredSet)
 	orientTools := orderedEnabledTools([]string{"list_dir"}, offeredSet)
@@ -406,7 +406,6 @@ func publishTurnReaderScalars(
 		PublishReaderScalar(buildPub, ReaderFactHasFileTools, deps.bool("has_file_tools", host.RootCount > 0 && len(projectFileTools) > 0, projectFileTools...)),
 		PublishReaderScalar(buildPub, ReaderFactRecallMayWiden, isCoordinator),
 		PublishReaderScalar(buildPub, ReaderFactCanOrient, deps.bool("can_orient", len(orientTools) > 0, orientTools...)),
-		PublishReaderScalar(buildPub, ReaderFactCanAskUserSecret, deps.bool("can_ask_user_secret", offeredSet["ask_user"] && toolschema.AskUserAcceptsSecret(effectiveSchemas["ask_user"]), "ask_user")),
 		PublishReaderScalar(buildPub, ReaderFactCanNameSecretVariable, deps.bool("can_name_secret_variable", len(canNameSecretVariableContributors) > 0, canNameSecretVariableContributors...)),
 		PublishReaderScalar(buildPub, ReaderFactCanCommandExternalSelector, deps.bool("can_command_external_selector", reachHeld[toolcontract.ReachCommandExternalExecSelector], "command")),
 		PublishReaderScalar(buildPub, ReaderFactCanCommandVerify, deps.bool("can_command_verify", offeredSet["command"] && command.externalExec, "command")),
@@ -551,6 +550,7 @@ func secretVariableReaderFacts(
 	offered []string,
 	offeredSet map[string]bool,
 	effectiveSchemas map[string]map[string]any,
+	writable []string,
 	externalExec bool,
 ) ([]string, []string, bool) {
 	runnerSecretVariableTools := make([]string, 0, 2)
@@ -560,8 +560,8 @@ func secretVariableReaderFacts(
 		}
 	}
 	var canNameSecretVariableContributors []string
-	if offeredSet["ask_user"] && toolschema.AskUserAcceptsSecret(effectiveSchemas["ask_user"]) && toolschema.SchemaAcceptsField(effectiveSchemas["ask_user"], "secret.variable") {
-		canNameSecretVariableContributors = append(canNameSecretVariableContributors, "ask_user")
+	if slices.Contains(writable, "user_questions.insert_secret") {
+		canNameSecretVariableContributors = append(canNameSecretVariableContributors, toolcontract.ToolCommand)
 	}
 	if offeredSet["secret_generate"] && toolschema.SchemaAcceptsField(effectiveSchemas["secret_generate"], "variable") {
 		canNameSecretVariableContributors = append(canNameSecretVariableContributors, "secret_generate")

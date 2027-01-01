@@ -172,16 +172,6 @@ func RegisterTerminalSessionTools(reg *tools.DefaultRegistry, bg *bgprocess.Regi
 	return reg.Register(terminal.CloseToolName, terminal.CloseHandler(bg))
 }
 
-func RegisterCompleteLegTool(reg *tools.DefaultRegistry, decode workertools.CompleteLegDecoder) error {
-	if reg == nil {
-		return fmt.Errorf("registry required")
-	}
-	if decode == nil {
-		return fmt.Errorf("complete_leg decoder required")
-	}
-	return reg.Register(workertools.CompleteLegTool, workertools.CompleteLegHandler(decode))
-}
-
 // RegisterMessageCoordinatorTool registers message_coordinator.
 func RegisterMessageCoordinatorTool(reg *tools.DefaultRegistry, deps workertools.MessageCoordinatorDeps) error {
 	if reg == nil {

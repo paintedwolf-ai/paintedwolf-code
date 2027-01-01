@@ -343,9 +343,6 @@ func collectProjectedSnapshots(ctx context.Context, schemas *toolschema.Config, 
 					if listErr != nil {
 						return nil, listErr
 					}
-					if askClamp {
-						metas = promptloop.ProjectAskToolMetas(metas)
-					}
 					snaps = append(snaps, snapshotFromMetas(fmt.Sprintf("prof/%s/%s/%t/%t", prof.ID, posture.ID, askClamp, extHidden), metas))
 				}
 			}

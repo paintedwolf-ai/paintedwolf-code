@@ -21,10 +21,6 @@ func (l *turnCloseout) retireBeforeEffects(ctx context.Context, sessionID string
 		return
 	}
 	for _, call := range calls {
-		// Admission refuses a question while only citations are corrected.
-		if st.citationRepair && call.Name == toolcontract.ToolAskUser {
-			continue
-		}
 		contract, known := registryContract(l.Context.Deps.Tools, call.Name)
 		observes := contract.Lifecycle == toolcontract.LifecycleReadOnly || contract.SurveyNeutral || call.Name == toolcontract.ToolCommand
 		if !known || !observes {

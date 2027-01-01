@@ -81,9 +81,6 @@ func surfaceAllowsTool(plan toolsurface.Plan, surfaceID, toolName string) bool {
 
 func turnDenialCode(sess *api.Session, tc *tools.ToolContext, name string) policycode.Code {
 	turn := &tc.Turn
-	if turn.CitationRepair && name == toolcontract.ToolAskUser {
-		return policycode.AskUserDuringCitationRepair
-	}
 	allowed := surfaceAllowsTool(turn.TurnToolPlan, turn.TurnSurfaceID, name)
 	if !allowed && turn.TurnToolPlan.Compiled() && !sess.IsWorkerChild() &&
 		guard.IsCoordinatorProfile(tc.Identity.Agent) && toolcontract.MutatesContent(name) &&
@@ -234,16 +231,11 @@ func (l *promptContext) coordinatorToolsForTurnWithLoaded(
 	plan = filterToolPlanForRootCount(plan, rootCount)
 	if ask {
 		plan = clampAskMode(plan, all)
-		if frame.RunContext.RunID == "" {
-			plan = plan.Without("ask_user")
-		}
-		all = ProjectAskToolMetas(all)
 	}
 	selection.withhold(plan, all)
 	plan = filterToolPlanForPermitted(plan, all, taskAllowlist, selection.decisions)
-	verdict := phaseVerdictSchema(frame)
-	out.Metas, out.Plan = l.orderOffered(sess, trimCoordinatorToolMetasForPlan(selection, plan, surfaceID, all, unprojected, taskAllowlist, verdict), floor), plan
-	out.DeferredSchemas = deferredToolSchemas(plan, surfaceID, all, taskAllowlist, true, verdict)
+	out.Metas, out.Plan = l.orderOffered(sess, trimCoordinatorToolMetasForPlan(selection, plan, surfaceID, all, unprojected, taskAllowlist), floor), plan
+	out.DeferredSchemas = deferredToolSchemas(plan, surfaceID, all, taskAllowlist, true)
 	out.WorkerRoster = tools.TurnWorkerRoster{
 		Known:      workerAff.Roster.Known,
 		Unreadable: workerAff.Roster.Unreadable,
@@ -254,7 +246,7 @@ func (l *promptContext) coordinatorToolsForTurnWithLoaded(
 
 // deferredToolSchemas projects the provider schemas of the plan's deferred
 // tools as a load would offer them.
-func deferredToolSchemas(plan toolsurface.Plan, surfaceID string, all []tools.ToolMeta, taskAllowlist []string, coordinator bool, verdict map[string]any) map[string]map[string]any {
+func deferredToolSchemas(plan toolsurface.Plan, surfaceID string, all []tools.ToolMeta, taskAllowlist []string, coordinator bool) map[string]map[string]any {
 	if len(plan.DeferredNames()) == 0 {
 		return nil
 	}
@@ -265,7 +257,7 @@ func deferredToolSchemas(plan toolsurface.Plan, surfaceID string, all []tools.To
 		}
 		var proj tools.ToolMeta
 		if coordinator {
-			proj, _, _ = projectCoordinatorOffer(surfaceID, meta, taskAllowlist, verdict)
+			proj, _, _ = projectCoordinatorOffer(plan, surfaceID, meta, taskAllowlist)
 		} else {
 			proj = tools.ProjectProviderToolMeta(meta)
 		}
@@ -309,15 +301,6 @@ func filterToolPlanForPermitted(plan toolsurface.Plan, all []tools.ToolMeta, tas
 	return plan
 }
 
-// phaseVerdictSchema is the submit_verdict call the active review phase
-// accepts, or nil outside one.
-func phaseVerdictSchema(frame inject.CoordinatorTurnFrame) map[string]any {
-	if exit := frame.Runtime.PhaseExit; exit != nil {
-		return exit.SubmitVerdictArgsSchema
-	}
-	return nil
-}
-
 // orderOffered orders a request's tools for the provider's cached tools
 // prefix: on a first offer, the floor's tools by name precede joined tools by
 // name; on subsequent offers, OfferOrder preserves the relative order of all
@@ -359,9 +342,6 @@ func (l *promptContext) compileRuntimeToolPlan(
 	sess *api.Session,
 	derivedWorkerTools ...string,
 ) toolsurface.Plan {
-	if strings.TrimSpace(runCtx.AdvanceWhenGateMet) == string(api.AdvanceWhenGateMetCoordinator) {
-		plan = selection.promote(plan, modelcall.ToolWorkflow, "workflow_advance")
-	}
 	if !l.webSearchEnabled() {
 		plan = plan.Without(webresearch.SearchToolName, webresearch.FetchURLToolName)
 	}

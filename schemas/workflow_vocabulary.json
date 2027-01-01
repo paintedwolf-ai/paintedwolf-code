@@ -452,6 +452,15 @@
       "overlay": false
     },
     {
+      "id": "proposes_workflow",
+      "layer": "core",
+      "domain": "—",
+      "status": "shipped",
+      "parameterized": false,
+      "kind": "predicate",
+      "overlay": false
+    },
+    {
       "id": "recon_or_board_ready",
       "layer": "core",
       "domain": "—",
@@ -561,6 +570,15 @@
     },
     {
       "id": "session_is_agent_mode",
+      "layer": "core",
+      "domain": "—",
+      "status": "shipped",
+      "parameterized": false,
+      "kind": "predicate",
+      "overlay": false
+    },
+    {
+      "id": "starts_worker",
       "layer": "core",
       "domain": "—",
       "status": "shipped",
