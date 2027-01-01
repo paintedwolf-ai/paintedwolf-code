@@ -44,8 +44,23 @@ func TestAgentVocabularyRequiresStableSignaturesAndRetirementSuccessors(t *testi
 	if err := checkVocabulary("rejection code", map[string]codeSignature{}, map[string]codeSignature{}, map[string]retirementSuccessors{"OLD": {}}, sameSignature, nil); err == nil {
 		t.Fatal("retirement without successor passed")
 	}
-	if err := checkVocabulary("rejection code", map[string]codeSignature{"EXAMPLE": {Category: "gate", Emit: "reject"}}, map[string]codeSignature{"EXAMPLE": {Category: "gate", Emit: "kick"}}, map[string]retirementSuccessors{}, sameSignature, nil); err == nil || !strings.Contains(err.Error(), "signature") {
-		t.Fatalf("changed rejection code meaning passed: %v", err)
+}
+
+func TestReleasedCodeKeepsItsChannelNotItsSource(t *testing.T) {
+	released := map[string]codeSignature{"EXAMPLE": {Category: "gate", Emit: "guard:first"}}
+	for name, tc := range map[string]struct {
+		current codeSignature
+		keeps   bool
+	}{
+		"another source":   {codeSignature{Category: "gate", Emit: "guard:second"}, true},
+		"another channel":  {codeSignature{Category: "gate", Emit: "rule:first"}, false},
+		"another category": {codeSignature{Category: "other", Emit: "guard:first"}, false},
+		"another severity": {codeSignature{Category: "gate", Severity: "high", Emit: "guard:first"}, false},
+	} {
+		err := checkVocabulary("rejection code", released, map[string]codeSignature{"EXAMPLE": tc.current}, nil, keepsReleasedCode, nil)
+		if (err == nil) != tc.keeps {
+			t.Errorf("%s: %v, want kept=%t", name, err, tc.keeps)
+		}
 	}
 }
 

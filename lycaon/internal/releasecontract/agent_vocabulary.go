@@ -10,6 +10,7 @@ import (
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/oarcopy"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"gopkg.in/yaml.v3"
 )
 
@@ -27,6 +28,13 @@ func keepsReleasedFact(released, current factSignature) bool {
 		released.Observation = current.Observation
 	}
 	return released == current
+}
+
+// keepsReleasedCode leaves out the place that raised the code: only the emit
+// channel, the category and the severity decide how a result is shown.
+func keepsReleasedCode(released, current codeSignature) bool {
+	return released.Category == current.Category && released.Severity == current.Severity &&
+		released.metadata().EmitChannel() == current.metadata().EmitChannel()
 }
 
 func sameSignature[T any](released, current T) bool { return reflect.DeepEqual(released, current) }
@@ -53,6 +61,10 @@ type codeSignature struct {
 	Category string `json:"category"`
 	Emit     string `json:"emit"`
 	Severity string `json:"severity"`
+}
+
+func (s codeSignature) metadata() policycode.Metadata {
+	return policycode.Metadata{Category: s.Category, Severity: s.Severity, Emit: s.Emit}
 }
 
 func checkAgentVocabulary(ctx context.Context, release releaseSource, current releaseSource) error {
@@ -130,7 +142,7 @@ func checkAgentVocabulary(ctx context.Context, release releaseSource, current re
 		}
 	}
 	differences = append(differences,
-		checkVocabulary("rejection code", oldCodes, newCodes, retiredCodes, sameSignature, nil),
+		checkVocabulary("rejection code", oldCodes, newCodes, retiredCodes, keepsReleasedCode, nil),
 		checkPolicyReceipts(ctx, release, current, oldCodes, newCodes))
 	beforePublic, err := publicVocabularies(release)
 	if err != nil {
