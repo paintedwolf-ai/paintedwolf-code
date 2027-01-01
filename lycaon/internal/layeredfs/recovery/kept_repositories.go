@@ -26,7 +26,6 @@ func (c *Coordinator) KeepRepositories(ctx context.Context, m checkpoint.Manifes
 	}
 	// The round's own record is about work that did not land.
 	viewID := "landing-" + m.CheckpointID
-	var total int64
 	rec, err := preserveInQuarantine(c, InterruptedWorkingRecord{
 		WorkerID: m.WorkerID, RoundID: RoundID("landing-" + jobID), ViewID: viewID, BaseCheckpointID: m.CheckpointID,
 		InterruptedPhase: PhaseRefImport, Diagnostic: "repositories that the project does not have",
@@ -42,15 +41,13 @@ func (c *Coordinator) KeepRepositories(ctx context.Context, m checkpoint.Manifes
 			if err != nil {
 				return salvagedWork{}, err
 			}
-			written, err := copyWorkingTree(built, filepath.Join(staging, name))
+			_, err = copyWorkingTree(built, filepath.Join(staging, name))
 			done()
-			total += written
 			if err != nil {
 				return salvagedWork{}, err
 			}
 			work.paths = append(work.paths, at)
 		}
-		work.bytes = total
 		return work, nil
 	})
 	if err != nil {
