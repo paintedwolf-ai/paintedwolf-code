@@ -241,7 +241,16 @@ func observeSandboxRefusals(gc *oar.GuardContext, refusals confine.SandboxRefusa
 			// Filesystem layers and their grants are grouped below.
 		}
 	}
+	for _, path := range append(refusals.Paths(confine.AccessWrite), refusals.Paths(confine.AccessRead)...) {
+		if path.Layer == confine.FloorPathRule {
+			gc.Refusals.RefusedRulePaths = appendUnique(gc.Refusals.RefusedRulePaths, path.Path)
+			gc.Refusals.RefusedPathRules = appendUnique(gc.Refusals.RefusedPathRules, path.PathRule)
+		}
+	}
 	for _, path := range refusals.Paths(confine.AccessWrite) {
+		if path.Layer == confine.FloorPathRule {
+			continue
+		}
 		if path.Grant == "" && path.Layer.Recovery().Terminal() {
 			gc.Refusals.RefusedTerminalWritePaths = append(gc.Refusals.RefusedTerminalWritePaths, path.Path)
 			continue
@@ -250,6 +259,9 @@ func observeSandboxRefusals(gc *oar.GuardContext, refusals confine.SandboxRefusa
 		gc.Refusals.OrdinaryWritePaths = append(gc.Refusals.OrdinaryWritePaths, path.Path)
 	}
 	for _, path := range refusals.Paths(confine.AccessRead) {
+		if path.Layer == confine.FloorPathRule {
+			continue
+		}
 		if path.Layer == confine.FloorReadCredentialStore {
 			gc.Refusals.RefusedCredentialStorePaths = appendUnique(gc.Refusals.RefusedCredentialStorePaths, path.Path)
 			continue

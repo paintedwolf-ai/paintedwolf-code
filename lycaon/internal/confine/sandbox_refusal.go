@@ -23,6 +23,8 @@ type SandboxRefusal struct {
 	Grant string `json:"grant,omitempty"`
 	// Layer is the filesystem layer that refused a path.
 	Layer FloorLayer `json:"-"`
+	// PathRule is the person's path rule that decided, as they wrote it.
+	PathRule string `json:"-"`
 	// ControlPlaneSubject identifies an exact protected file that may be reviewed.
 	ControlPlaneSubject ControlPlaneSubject `json:"-"`
 	// CreatesDirectory records observed directory creation intent.
@@ -222,6 +224,7 @@ func (s SandboxRefusals) Paths(access FilesystemAccess) []BoundaryPath {
 			Path:       r.Target,
 			Access:     access,
 			Layer:      r.Layer,
+			PathRule:   r.PathRule,
 			Grant:      r.Grant,
 			Folder:     r.CreatesDirectory,
 			Operations: []string{r.Operation},
@@ -301,6 +304,8 @@ type BoundaryPath struct {
 	Path   string
 	Access FilesystemAccess
 	Layer  FloorLayer
+	// PathRule is the person's path rule that decided.
+	PathRule string
 	// Grant is the path the layer's recovery asks for; empty when terminal.
 	Grant      string
 	Folder     bool
@@ -314,7 +319,7 @@ func routeRefusal(rules FilesystemRules, operation, target string, truncated boo
 		r.Target += truncatedReportSuffix
 		switch r.Recovery {
 		case RecoverWriteRoot, RecoverReadPath, RecoverCredentialStore, RecoverSocketPath:
-			r.Recovery, r.Grant, r.Layer, r.ControlPlaneSubject = RecoverNone, "", "", ""
+			r.Recovery, r.Grant, r.Layer, r.PathRule, r.ControlPlaneSubject = RecoverNone, "", "", "", ""
 		case RecoverLocalListen, RecoverProcessControl, RecoverOutboundPort, RecoverHostExecution, RecoverNestedSandbox, RecoverNone:
 			// These recoveries do not grant a path from the truncated target.
 		}
@@ -362,7 +367,7 @@ func routeFilesystemRefusal(rules FilesystemRules, r SandboxRefusal, access File
 		// The rendered rules admit the path, so no grant would change the answer.
 		return r
 	}
-	r.Layer = verdict.Layer
+	r.Layer, r.PathRule = verdict.Layer, verdict.PathRule
 	recovery := verdict.Layer.Recovery()
 	if recovery.Terminal() {
 		return routeControlPlaneFileRefusal(r, access)

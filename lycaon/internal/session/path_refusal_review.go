@@ -145,7 +145,8 @@ func reviewedRefusalPath(refusal confine.SandboxRefusal) string {
 		return ""
 	}
 	switch refusal.Layer {
-	case confine.FloorReadConfigured, confine.FloorReadKeyMaterial, confine.FloorProtected:
+	case confine.FloorReadConfigured, confine.FloorReadKeyMaterial, confine.FloorProtected,
+		confine.FloorPathRuleRead, confine.FloorPathRuleWrite:
 		return refusal.Target
 	case confine.FloorOutsideWriteRoots, confine.FloorBaseline:
 		if refusal.ReviewsDirectoryCreation() {
