@@ -145,7 +145,7 @@ func TestChunkProjectionUpdatesToolResultBody(t *testing.T) {
 func TestProtectedChunksRemainIneligibleUnderForcedDiet(t *testing.T) {
 	for _, msg := range []ContextMessage{
 		{Role: "user", ContextPinned: true},
-		{Role: "assistant", ContextMessageCompaction: ContextMessageCompaction{Diet: &api.MessageDiet{Stamp: DietStampPreserveStructure, Source: api.MessageDietSourceWorkerEnvelope}}},
+		ContextMessageFromAPI(api.Message{Role: api.MessageRoleUser, Origin: api.MessageOriginHost, WorkerSummary: &api.WorkerSummaryMeta{}}),
 		{Role: "assistant", ContextMessageProvenance: ContextMessageProvenance{ModelReasoning: &api.ModelReasoning{Text: "trace"}}},
 		{Role: "user", ContextMessageCompaction: ContextMessageCompaction{CompactionCheckpoint: true}},
 	} {

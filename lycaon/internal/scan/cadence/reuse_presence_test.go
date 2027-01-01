@@ -21,7 +21,7 @@ func TestPresentFindingsKeepIgnoredRowsAndIsolateSeriesAcrossPages(t *testing.T)
 		findings[i] = findingstest.Finding(fmt.Sprintf("rule-%04d", i), api.FindingLevelHigh, "present", "a.go", i+1)
 	}
 	job := ledgerScan(t, store, "many", root, "sast", api.ScanTargetFull, api.ScanCoverageComplete, findings...)
-	testutil.FailErr(t, "record current findings", store.Findings.RecordFindingEvents(t.Context(), &job, findings, nil, time.Now().UTC()))
+	testutil.FailErr(t, "record current findings", store.Findings.RecordFindingHistory(t.Context(), &job, scanbase.FindingHistory{Introduced: findings}, time.Now().UTC()))
 	_, err := cadence.AddIgnore(t.Context(), root, api.FindingIgnoreEntry{Path: "a.go", Reason: "fixture material"})
 	testutil.FailErr(t, "ignore findings", err)
 	page, err := cadence.FindingLedger(t.Context(), root, api.FindingLedgerQueryRequest{Limit: 1})

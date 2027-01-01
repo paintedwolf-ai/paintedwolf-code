@@ -166,10 +166,13 @@ func NormalizeResolvePath(roots CitationRoots, raw string) string {
 	return CustodyKey(roots, token)
 }
 
-// placeSupport ranks how a record stands behind a cited place: 2 when it holds the
-// text there, 1 when it changed the file without reporting lines, 0 when it says
+// placeSupport ranks how a record stands behind a cited place: 3 when it holds the
+// quoted text at that line, 2 when it shows the line, 1 when it changed the file without reporting lines, 0 when it says
 // nothing about the place.
-func placeSupport(rec Record, path string, line int) int {
+func placeSupport(rec Record, path string, line int, excerpt string) int {
+	if HoldsTextAt(rec, path, line, excerpt) {
+		return 3
+	}
 	if line <= 0 {
 		return min(len(rec.Body), 1)
 	}
@@ -186,8 +189,8 @@ func placeSupport(rec Record, path string, line int) int {
 // matchedHandleForPath is the record behind a citation that names a place in a file.
 // Several current records can match it, even with different text at that place,
 // because the file changed between them or a worker read its own copy. The citation
-// stands on the one that says most about the place: a reading that shows the line,
-// then a change of the file, then any other match. Among equals it is the first in
+// stands on the one that says most about the place: one that holds the quotation at
+// that line, then a reading that shows the line, then a change of the file, then any other match. Among equals it is the first in
 // the order of HandlesForPath.
 func matchedHandleForPath(ev Ledger, path string, line int, excerpt string, handleHint string) string {
 	if handleHint != "" && ExcerptMatchesHandle(ev, handleHint, path, line, excerpt) {
@@ -198,7 +201,7 @@ func matchedHandleForPath(ev Ledger, path string, line int, excerpt string, hand
 		if !ExcerptMatchesHandle(ev, handle, path, line, excerpt) {
 			continue
 		}
-		if support := placeSupport(ev.Handles[handle], path, line); support > bestSupport {
+		if support := placeSupport(ev.Handles[handle], path, line, excerpt); support > bestSupport {
 			best, bestSupport = handle, support
 		}
 	}

@@ -7794,10 +7794,9 @@ export interface components {
             after: string;
             /** @description Name of the workflow whose content review asks. Absent when a review rule asks. */
             workflow?: string;
-            /** @description True when this change can only be approved or rejected as a whole, such as a removal or binary change. */
-            whole_only?: boolean;
-            /** @description Immutable host-authored selectable edits. Hunk ids are the only client-selectable input to partial composition. */
+            /** @description Immutable host-authored selectable edits. Hunk ids are the only client-selectable input to partial composition. Empty exactly when uncompared is present. */
             hunks: components["schemas"]["ContentApplyHunk"][];
+            uncompared?: components["schemas"]["ContentApplyUncompared"];
         };
         ContentApplyResolveBody: {
             /**
@@ -8017,10 +8016,10 @@ export interface components {
             start_column?: number;
         };
         /**
-         * @description Analysis diagnostics. target_unscanned is a coverage gap: the engine failed on a target (timeout, out of memory, an internal error) so that target was never analyzed, and its absence from the findings proves nothing. source_moved is a coverage gap: the file changed while the engine read the tree, so its findings describe neither the generation the scan is bound to nor the tree as it is now.
+         * @description Analysis diagnostics. target_unscanned is a coverage gap: the engine failed on a target (timeout, out of memory, an internal error) so that target was never analyzed, and its absence from the findings proves nothing. source_moved is a coverage gap: the file changed while the engine read the tree, so its findings describe neither the generation the scan is bound to nor the tree as it is now. run_unfinished is a coverage gap: the scanner ended before it was done, so only the findings it reported are evidence.
          * @enum {string}
          */
-        ScanWarningKind: "rule_parse_error" | "file_partial_parse" | "file_partial_semantics" | "target_unscanned" | "source_moved";
+        ScanWarningKind: "rule_parse_error" | "file_partial_parse" | "file_partial_semantics" | "target_unscanned" | "source_moved" | "run_unfinished";
         ScanGuidanceSummary: {
             code: string;
             message: string;
@@ -8115,7 +8114,8 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             file_count: number;
-            unobserved_directories: number;
+            /** @description Folders and files this generation could not observe. */
+            unobserved_paths: number;
         };
         /** @description One requested full pass. Every member reads every admitted file of the same source generation, so members start together once each scanner has finished earlier work. The pass is finished when no member is waiting and every started member's scan is terminal. */
         SecurityFullPass: {
@@ -9262,6 +9262,8 @@ export interface components {
             /** @description Fact kinds whose compact form makes the row's outcome text, in order. */
             row: components["schemas"]["ActionFactKind"][];
             preview?: components["schemas"]["ActionPreview"];
+            /** @description What the host says about the result, apart from the result's own text in the preview. */
+            host_note?: string;
             /** @description Records the action has, in the order Input, Output, Receipt; absent kinds are omitted. */
             links: components["schemas"]["ActionLink"][];
             opener?: components["schemas"]["ActionOpener"];
@@ -14152,6 +14154,19 @@ export interface components {
             subjects?: string[];
             subjects_truncated?: boolean;
             suppressed_count?: number;
+        };
+        /** @enum {string} */
+        ContentApplyUncomparedReason: "too_large" | "not_text" | "same_text";
+        /** @description A change that is decided as a whole, because its content has no comparison: too_large when either version exceeds the size of a comparison, not_text when the content is not plain text, same_text when only the encoding or the line endings change. */
+        ContentApplyUncompared: {
+            reason: components["schemas"]["ContentApplyUncomparedReason"];
+            /**
+             * Format: int64
+             * @description Size of the present file; absent when the change creates it.
+             */
+            before_bytes?: number;
+            /** Format: int64 */
+            after_bytes: number;
         };
         /** @description Held page identity for restoring a preview watch; frames are omitted */
         PreviewAttachment: {
@@ -36028,6 +36043,8 @@ export type ApprovalHeldSecret = components["schemas"]["ApprovalHeldSecret"];
 export type ApprovalHeldRelease = components["schemas"]["ApprovalHeldRelease"];
 export type ApprovalPlan = components["schemas"]["ApprovalPlan"];
 export type ApprovalRepeat = components["schemas"]["ApprovalRepeat"];
+export type ContentApplyUncomparedReason = components["schemas"]["ContentApplyUncomparedReason"];
+export type ContentApplyUncompared = components["schemas"]["ContentApplyUncompared"];
 export type PreviewAttachment = components["schemas"]["PreviewAttachment"];
 export type ResolveMessageNavigationRequest = components["schemas"]["ResolveMessageNavigationRequest"];
 export type MessageNavigationResponse = components["schemas"]["MessageNavigationResponse"];

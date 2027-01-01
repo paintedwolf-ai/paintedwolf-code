@@ -364,7 +364,12 @@ func TestPreExecutorRefusalsUseOneOccurrenceAndOfferedRecovery(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sess := &api.Session{ID: t.Name(), AgentType: "coordinator"}
-			reject := loop.Tools.rejectToolOccurrence(t.Context(), sess, api.ToolCall{Name: "command"}, tools.ToolContext{Identity: tools.InvocationIdentity{Agent: "coordinator"}, Turn: tools.InvocationTurn{TurnOfferedToolNames: tc.offered, TurnToolPlan: toolsurface.Compile(tc.offered, tc.deferred)}}, tc.code, nil)
+			programs := toolreach.TableFromPrograms(func(string) bool { return true }).
+				WithRecordsDatabase(`"$db/records.db"`).
+				WithRecordWrites(map[string]bool{"deliveries.insert": true}).
+				WithRecordRelations(func(string, string) bool { return true }).
+				WithDatabaseCommands(func(context.Context, []string) bool { return true })
+			reject := loop.Tools.rejectToolOccurrence(t.Context(), sess, api.ToolCall{Name: "command"}, tools.ToolContext{Identity: tools.InvocationIdentity{Agent: "coordinator"}, Turn: tools.InvocationTurn{TurnOfferedToolNames: tc.offered, TurnToolPlan: toolsurface.Compile(tc.offered, tc.deferred), TurnPrograms: programs}}, tc.code, nil)
 			if reject.Code().String() != tc.code.String() || reject.Copy == nil || toolrejection.AsToolReject(reject) == nil {
 				t.Fatalf("pre-executor refusal lost decision: %+v", reject)
 			}

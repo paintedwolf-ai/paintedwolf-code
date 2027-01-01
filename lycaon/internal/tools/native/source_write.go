@@ -184,6 +184,9 @@ type agentStreamRequest struct {
 	// Replaces is set when Source is no edit of what the file holds.
 	Replaces     bool
 	BeforeCommit func(fseffect.Target, fseffect.Result) error
+	// ReviewContent holds the staged content for the content rules; nil when the
+	// caller already reviewed it as text.
+	ReviewContent contentReviewer
 }
 
 func applyAgentStream(ctx context.Context, tctx tools.ToolContext, req agentStreamRequest) (fseffect.Result, error) {
@@ -268,7 +271,11 @@ func stageAgentStream(ctx context.Context, tctx tools.ToolContext, req agentStre
 				operation = api.AgentIntentOperationCreate
 			}
 			reportMutationIntent(tctx, *mutation, req.Target.Location, fseffect.Location{}, operation)
-			if err := reviewHeldAgentMutation(ctx, tctx, *mutation, req.Target.Location, target); err != nil {
+			err := req.ReviewContent.review(ctx, before, staged)
+			if err == nil {
+				err = reviewHeldAgentMutation(ctx, tctx, *mutation, req.Target.Location, target)
+			}
+			if err != nil {
 				tctx.WithholdFileDelivery(ctx)
 				return err
 			}

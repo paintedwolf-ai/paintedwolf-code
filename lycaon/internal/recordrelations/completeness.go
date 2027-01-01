@@ -26,8 +26,8 @@ const (
 	ReasonNotRetained IncompleteReason = "not_retained"
 	// ReasonUnreadable says that a stored record could not be parsed.
 	ReasonUnreadable IncompleteReason = "unreadable"
-	// ReasonNotCompleted says that the work behind an answer ended without a
-	// result.
+	// ReasonNotCompleted says that the work behind an answer ended before it was
+	// done, with or without part of a result.
 	ReasonNotCompleted IncompleteReason = "not_completed"
 	// ReasonNotStarted says that the work an answer needs was never done.
 	ReasonNotStarted IncompleteReason = "not_started"

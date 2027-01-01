@@ -77,18 +77,18 @@ func (t *ExtractArchiveTool) Extract(ctx context.Context, in ExtractInput, tctx 
 	if err != nil {
 		return ExtractResult{}, err
 	}
-	sink := extractSink{ctx: ctx, tctx: tctx, dest: resolvedMutationTarget(dest), archiveAbs: archive.Abs, strip: in.StripComponents, overwrite: in.Overwrite, selected: in.Select, flatten: in.Flatten}
-	if sink.tctx, err = reviewRuledEntries(sink, spec, archive, size, missing, in.Memory); err != nil {
+	folder := &extractFolder{missing: missing}
+	sink := extractSink{ctx: ctx, tctx: tctx, dest: resolvedMutationTarget(dest), folder: folder, archiveAbs: archive.Abs, strip: in.StripComponents, overwrite: in.Overwrite, selected: in.Select, flatten: in.Flatten}
+	if sink.tctx, err = reviewRuledEntries(sink, spec, archive, size, in.Memory); err != nil {
 		return ExtractResult{}, err
 	}
 	tctx = sink.tctx
 	relDest := filepath.ToSlash(in.Dest)
-	if missing {
-		if err := makeDest(ctx, tctx, dest, relDest, budget); err != nil {
-			return ExtractResult{}, err
-		}
-	}
+	folder.make = func() error { return makeDest(ctx, tctx, dest, relDest, budget) }
 	err = spec.extract(sink, archive.EffectLocation(), budget, protectedEntryGuard)
+	if err == nil {
+		err = folder.ensure() // for an archive that wrote no entry
+	}
 	if err != nil {
 		afterSuccessfulMutationResolved(ctx, tctx, dest)
 		return ExtractResult{}, extractionFailure(err, relArchive, relDest, budget)
@@ -230,7 +230,7 @@ func makeDest(ctx context.Context, tctx tools.ToolContext, dest projectpaths.Res
 // reviewRuledEntries settles the path rules for every entry before the first is
 // written. It reads the archive once more, within the same limits; what ends
 // that reading also ends the extraction, which reports it.
-func reviewRuledEntries(sink extractSink, spec archiveFormatEntry, archive projectpaths.Resolved, size int64, missing bool, memory *toolcontract.ProgramMemory) (tools.ToolContext, error) {
+func reviewRuledEntries(sink extractSink, spec archiveFormatEntry, archive projectpaths.Resolved, size int64, memory *toolcontract.ProgramMemory) (tools.ToolContext, error) {
 	closed := pathrule.Close(sink.tctx.Files.PathRules)
 	if _, held := closed.At(sink.dest.Abs, pathrule.Write); !held && !closed.Below(sink.dest.Abs) {
 		return sink.tctx, nil
@@ -239,8 +239,8 @@ func reviewRuledEntries(sink extractSink, spec archiveFormatEntry, archive proje
 	if err != nil {
 		return sink.tctx, err
 	}
-	sink.survey = &extractSurvey{newDest: missing, seen: map[string]bool{}}
-	if missing {
+	sink.survey = &extractSurvey{seen: map[string]bool{}}
+	if sink.folder.missing {
 		sink.survey.add(sink.dest)
 	}
 	if err := spec.extract(sink, archive.EffectLocation(), budget, protectedEntryGuard); err != nil && sink.ctx.Err() != nil {

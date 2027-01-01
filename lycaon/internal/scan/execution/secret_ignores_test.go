@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/projectignore"
 
+	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scanignore "github.com/lycaon/lycaon/internal/scan/ignores"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -26,7 +27,7 @@ func TestSecretLedgerReclassifiesWithoutLosingRawFindings(t *testing.T) {
 	finding.Properties.Lycaon.Kind = api.FindingKindSecret
 	first := ledgerScan(t, store, uuid.NewString(), root, "fixture-scanner", api.ScanTargetFull, api.ScanCoverageComplete, finding)
 	first.ExecutionFingerprint = "execution"
-	testutil.FailErr(t, "introduce", store.Findings.RecordFindingEvents(ctx, &first, []api.SecurityFinding{finding}, nil, time.Now().UTC()))
+	testutil.FailErr(t, "introduce", store.Findings.RecordFindingHistory(ctx, &first, scanbase.FindingHistory{Introduced: []api.SecurityFinding{finding}}, time.Now().UTC()))
 	result := &scanoutput.Result{Findings: []api.SecurityFinding{finding}, SecretIdentities: []scanoutput.SecretIdentity{{FindingIndex: 0, ValueFingerprint: "fixture-one"}}}
 	testutil.FailErr(t, "record identity", store.Ignores.SaveSecretIdentities(ctx, first.ID, result))
 	active := true

@@ -18,19 +18,19 @@ func TestRunnerConfirmsAbsenceOnlyWithSufficientCoverage(t *testing.T) {
 				t.Run(fmt.Sprintf("%s/%s/%s", prior, target, coverage), func(t *testing.T) {
 					root := ledgerRoot(t)
 					store := ledgerFixture(t, root, "sast", "execution-1")
-					runner := &Runner{reads: store.Reads, runs: store.Runs, findings: store.Findings, ignores: store.Ignores, database: store.DB()}
+					runner := &Runner{reads: store.Reads, runs: store.Runs, findings: store.Findings, ignores: store.Ignores}
 					finding := findingstest.Finding("rule-a", api.FindingLevelHigh, "a", "a.go", 1)
 					first := ledgerScan(t, store, "first", root, "sast", api.ScanTargetFull, api.ScanCoverageComplete, finding)
 					first.ExecutionFingerprint = "execution-1"
-					runner.recordFindingHistory(t.Context(), &first)
+					runner.recordFindingHistory(t.Context(), &first, nil)
 					absent := ledgerScan(t, store, "absent", root, "sast", api.ScanTargetFull, prior)
 					absent.ExecutionFingerprint = "execution-1"
-					runner.recordFindingHistory(t.Context(), &absent)
+					runner.recordFindingHistory(t.Context(), &absent, nil)
 					before := ledgerStates(t, store, root)["rule-a"]
 					clean := ledgerScan(t, store, "clean", root, "sast", target, coverage)
 					clean.ExecutionFingerprint = "execution-1"
-					runner.recordFindingHistory(t.Context(), &clean)
-					runner.recordFindingHistory(t.Context(), &clean)
+					runner.recordFindingHistory(t.Context(), &clean, nil)
+					runner.recordFindingHistory(t.Context(), &clean, nil)
 					want := before
 					if coverage == api.ScanCoverageComplete || (target == api.ScanTargetPaths && coverage == api.ScanCoverageBounded) {
 						want = api.FindingLedgerFixed
@@ -58,7 +58,7 @@ func TestRunnerConfirmationPreservesScopeAndReopening(t *testing.T) {
 		t.Run(fmt.Sprintf("empty_scope_%t", emptyScope), func(t *testing.T) {
 			root := ledgerRoot(t)
 			store := ledgerFixture(t, root, "sast", "execution-1")
-			runner := &Runner{reads: store.Reads, runs: store.Runs, findings: store.Findings, ignores: store.Ignores, database: store.DB()}
+			runner := &Runner{reads: store.Reads, runs: store.Runs, findings: store.Findings, ignores: store.Ignores}
 			findings := []api.SecurityFinding{
 				findingstest.Finding("returns", api.FindingLevelHigh, "returns", "a.go", 1),
 				findingstest.Finding("absent", api.FindingLevelHigh, "absent", "a.go", 2),
@@ -66,22 +66,22 @@ func TestRunnerConfirmationPreservesScopeAndReopening(t *testing.T) {
 			}
 			first := ledgerScan(t, store, "first", root, "sast", api.ScanTargetFull, api.ScanCoverageComplete, findings...)
 			first.ExecutionFingerprint = "execution-1"
-			runner.recordFindingHistory(t.Context(), &first)
+			runner.recordFindingHistory(t.Context(), &first, nil)
 			absent := ledgerScan(t, store, "absent", root, "sast", api.ScanTargetFull, api.ScanCoveragePartial)
 			absent.ExecutionFingerprint = "execution-1"
-			runner.recordFindingHistory(t.Context(), &absent)
+			runner.recordFindingHistory(t.Context(), &absent, nil)
 			clean := ledgerScan(t, store, "clean", root, "sast", api.ScanTargetPaths, api.ScanCoverageComplete, findings[0])
 			clean.ExecutionFingerprint = "execution-1"
 			if emptyScope {
 				clean.TargetPaths = nil
 			}
-			runner.recordFindingHistory(t.Context(), &clean)
+			runner.recordFindingHistory(t.Context(), &clean, nil)
 			states := ledgerStates(t, store, root)
 			wantAbsent := api.FindingLedgerFixed
 			if emptyScope {
 				wantAbsent = api.FindingLedgerNotObserved
 			}
-			if states["returns"] != api.FindingLedgerReopened || states["absent"] != wantAbsent || states["outside"] != api.FindingLedgerNotObserved {
+			if states["returns"] != api.FindingLedgerOpen || states["absent"] != wantAbsent || states["outside"] != api.FindingLedgerNotObserved {
 				t.Fatalf("states after scoped confirmation = %#v", states)
 			}
 		})
@@ -91,7 +91,7 @@ func TestRunnerConfirmationPreservesScopeAndReopening(t *testing.T) {
 func TestRunnerConfirmationTraversesLedgerPagesAndExecutionChanges(t *testing.T) {
 	root := ledgerRoot(t)
 	store := ledgerFixture(t, root, "sast", "execution-1")
-	runner := &Runner{reads: store.Reads, runs: store.Runs, findings: store.Findings, ignores: store.Ignores, database: store.DB()}
+	runner := &Runner{reads: store.Reads, runs: store.Runs, findings: store.Findings, ignores: store.Ignores}
 	findings := make([]api.SecurityFinding, scanbase.MaxLedgerPageSize+1)
 	for i := range findings {
 		findings[i] = findingstest.Finding(fmt.Sprintf("rule-%04d", i), api.FindingLevelHigh, "a", "a.go", i+1)
@@ -110,8 +110,8 @@ func TestRunnerConfirmationTraversesLedgerPagesAndExecutionChanges(t *testing.T)
 	} {
 		job := ledgerScan(t, store, step.id, root, "sast", api.ScanTargetFull, step.coverage, step.findings...)
 		job.ExecutionFingerprint = step.execution
-		runner.recordFindingHistory(t.Context(), &job)
-		runner.recordFindingHistory(t.Context(), &job)
+		runner.recordFindingHistory(t.Context(), &job, nil)
+		runner.recordFindingHistory(t.Context(), &job, nil)
 	}
 	// Confirmation uses the completing job before the series projection advances.
 	testutil.FailErr(t, "advance scanner identity", store.Series.UpsertSeries(t.Context(), scanbase.SeriesRow{
@@ -145,7 +145,7 @@ func TestFindingConfirmationSeparatesScannerAndRoot(t *testing.T) {
 	root := ledgerRoot(t)
 	otherRoot := ledgerRoot(t)
 	store := ledgerFixture(t, root, "sast", "execution-1")
-	runner := &Runner{reads: store.Reads, runs: store.Runs, findings: store.Findings, ignores: store.Ignores, database: store.DB()}
+	runner := &Runner{reads: store.Reads, runs: store.Runs, findings: store.Findings, ignores: store.Ignores}
 	for i, series := range []struct{ root, scanner string }{
 		{root, "sast"}, {root, "other-scanner"}, {otherRoot, "sast"},
 	} {
@@ -155,19 +155,19 @@ func TestFindingConfirmationSeparatesScannerAndRoot(t *testing.T) {
 		finding := findingstest.Finding(fmt.Sprintf("rule-%d", i), api.FindingLevelHigh, "a", "a.go", 1)
 		first := ledgerScan(t, store, fmt.Sprintf("first-%d", i), series.root, series.scanner, api.ScanTargetFull, api.ScanCoverageComplete, finding)
 		first.ExecutionFingerprint = "execution-1"
-		runner.recordFindingHistory(t.Context(), &first)
+		runner.recordFindingHistory(t.Context(), &first, nil)
 		absent := ledgerScan(t, store, fmt.Sprintf("absent-%d", i), series.root, series.scanner, api.ScanTargetFull, api.ScanCoveragePartial)
 		absent.ExecutionFingerprint = "execution-1"
-		runner.recordFindingHistory(t.Context(), &absent)
+		runner.recordFindingHistory(t.Context(), &absent, nil)
 	}
 	clean := ledgerScan(t, store, "clean", root, "sast", api.ScanTargetFull, api.ScanCoverageComplete)
 	clean.ExecutionFingerprint = ""
-	runner.recordFindingHistory(t.Context(), &clean)
+	runner.recordFindingHistory(t.Context(), &clean, nil)
 	if ledgerStates(t, store, root)["rule-0"] != api.FindingLedgerNotObserved {
 		t.Fatal("scan without execution identity confirmed an earlier absence")
 	}
 	clean.ExecutionFingerprint = "execution-1"
-	runner.recordFindingHistory(t.Context(), &clean)
+	runner.recordFindingHistory(t.Context(), &clean, nil)
 	states := ledgerStates(t, store, root)
 	if states["rule-0"] != api.FindingLedgerFixed || states["rule-1"] != api.FindingLedgerNotObserved {
 		t.Fatalf("scanner isolation = %#v", states)

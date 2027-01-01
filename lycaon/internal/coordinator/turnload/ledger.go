@@ -645,6 +645,13 @@ func (l *Ledger) Restore(sessionID string, recorded Standing, history []api.Mess
 	s.used = used
 }
 
+// ToolNotLoaded is a named tool that stays unavailable, with the code of the
+// refusal that says why.
+type ToolNotLoaded struct {
+	Tool string `json:"tool"`
+	Code string `json:"code"`
+}
+
 // RequestToolsResult is the request_tools payload the ledger replays.
 type RequestToolsResult struct {
 	FullCatalog   bool       `json:"full_catalog,omitempty"`
@@ -655,7 +662,9 @@ type RequestToolsResult struct {
 	// Nearest names the loaded tools that were the closest matches rather
 	// than confident ones; their descriptions decide whether they fit.
 	Nearest []string `json:"nearest,omitempty"`
-	Note    string   `json:"note,omitempty"`
+	// NotLoaded lists the tools the request named that the next request cannot offer.
+	NotLoaded []ToolNotLoaded `json:"not_loaded,omitempty"`
+	Note      string          `json:"note,omitempty"`
 }
 
 func replayLoads(history []api.Message) (requested map[string]string, used map[string]bool) {

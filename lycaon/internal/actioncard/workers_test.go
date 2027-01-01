@@ -365,3 +365,34 @@ func TestAnswerDecisionAndRefusedWorkerCalls(t *testing.T) {
 		})
 	}
 }
+
+// The card's preview holds the worker's words; what the host says about the
+// report stands apart from them.
+func TestWorkerCardKeepsTheHostsNoteApart(t *testing.T) {
+	for _, tool := range []string{"task", "instruct_worker"} {
+		for _, doc := range []workercompletionxml.Doc{
+			{Summary: "by-worker"},
+			{Summary: "by-worker", PolicyNotice: "by-host"},
+			{PolicyNotice: "by-host"},
+			{},
+		} {
+			doc.Worker, doc.AgentType, doc.State = "fixer", "implementer", string(api.WorkerSummaryStatusPartial)
+			envelope, err := xml.Marshal(doc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			card := ForResult(ResultInput{
+				Result:        api.ToolResult{Tool: tool, ToolCallID: "call-1", Dispatch: &api.WorkerDispatch{WorkerID: "job-1", AgentType: "implementer"}},
+				WorkerSummary: &api.WorkerSummaryMeta{WorkerID: "job-1", AgentType: "implementer", Status: api.WorkerSummaryStatusPartial, Envelope: string(envelope)},
+				CallOrigin:    api.MessageOriginModel, Label: taskCatalogLabelFixture,
+			})
+			var preview string
+			if card.Preview != nil {
+				preview = card.Preview.Lines[0].Text
+			}
+			if preview != string(doc.Summary) || card.HostNote != string(doc.PolicyNotice) {
+				t.Errorf("%s %+v: preview %q, note %q", tool, doc, preview, card.HostNote)
+			}
+		}
+	}
+}

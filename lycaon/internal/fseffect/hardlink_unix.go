@@ -15,12 +15,12 @@ import (
 // entry or follows a symlink. Unlike HardLink it flushes nothing: its caller flushes the staged
 // tree before publishing it, so linking many files costs one flush per directory.
 func LinkIntoStaging(from, to Location) error {
-	source, err := openParent(from, false, 0)
+	source, err := openParent(from, existingParent, 0)
 	if err != nil {
 		return err
 	}
 	defer source.close()
-	destination, err := openParent(to, true, 0o700)
+	destination, err := openParent(to, makeParent, 0o700)
 	if err != nil {
 		return err
 	}

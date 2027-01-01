@@ -54,7 +54,7 @@ func newRestartWorld(t *testing.T, h *wiring.Harness, base string, wholeProject 
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"other.txt"}},
 	})
 	testutil.FailErr(t, "enqueue a waiting worker", err)
-	keys, _ := checkpoint.RootKeys(dir)
+	keys := checkpoint.RootKeys(dir)
 	w.checkpoints = filepath.Join(enginepaths.SessionCheckpointsRootUnder(testbaseline.DataDir(t, h.Store.DB())), keys[0])
 	testutil.FailErr(t, "keep a checkpoint", os.MkdirAll(w.checkpoints, 0o700))
 	run, remove, tell, cleanUp := w.owner.Run, w.owner.Delete, w.owner.Tell, w.owner.CleanUp

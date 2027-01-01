@@ -17,7 +17,7 @@ import (
 
 // Remove deletes the entry at loc after proving it is still expected.
 func (r TreeRemoval) Remove(loc Location, expected string) error {
-	parent, err := openParent(loc, false, 0)
+	parent, err := openParent(loc, existingParent, 0)
 	if err != nil {
 		return err
 	}
