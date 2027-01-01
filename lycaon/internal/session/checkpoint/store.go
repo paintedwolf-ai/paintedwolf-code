@@ -12,6 +12,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/bloblifecycle"
@@ -477,7 +478,8 @@ func (s *Store) capturePathInDir(ctx context.Context, rootDir, rel string) (entr
 	defer func() { _ = root.Close() }()
 
 	linfo, statErr := root.Lstat(cleanRel)
-	if errors.Is(statErr, os.ErrNotExist) {
+	// Nothing exists below a file.
+	if errors.Is(statErr, os.ErrNotExist) || errors.Is(statErr, syscall.ENOTDIR) {
 		return PathEntry{Op: OpAbsent}, false, nil
 	}
 	if statErr != nil {

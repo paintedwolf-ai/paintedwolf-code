@@ -261,7 +261,7 @@ func runRestore(ctx context.Context, p Prepared, tc tools.ToolContext, dir strin
 	source, _ := optionValue(p.Argv, "-s")
 	staged := has(p.Argv, "-S")
 	worktree := has(p.Argv, "-W")
-	paths, err := repoRelPaths(ctx, p, dir, repo.Root, p.Argv.Operands().Values())
+	paths, err := restorePaths(ctx, p, dir, repo.Root, p.Argv.Operands().Values())
 	if err != nil {
 		return settleRestoreError(err, stderr)
 	}

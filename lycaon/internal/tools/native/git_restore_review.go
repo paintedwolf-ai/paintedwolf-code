@@ -59,8 +59,8 @@ func reviewGitFiles(ctx context.Context, tc tools.ToolContext, boundary *sandbox
 }
 
 func resolveGitReviewTarget(ctx context.Context, tc tools.ToolContext, boundary *sandbox.Boundary, tool string, file git.RestoreFile) (projectpaths.Resolved, error) {
-	allowBlockedParent := file.IndexOnly && !file.After.Exists
-	return resolveGitWriteTarget(ctx, tc, boundary, tool, file.Path, allowBlockedParent, func(path string) error {
+	blocked := projectpaths.BlockedParent{Replaced: file.Blocker, Allow: file.IndexOnly && !file.After.Exists}
+	return resolveGitWriteTarget(ctx, tc, boundary, tool, file.Path, blocked, func(path string) error {
 		return &toolrejection.ToolReject{Code: policycode.GitPathDenied, Data: map[string]any{"path": filepath.ToSlash(path), "tool": tool}}
 	})
 }
@@ -71,10 +71,10 @@ func resolveGitWriteTarget(
 	boundary *sandbox.Boundary,
 	tool string,
 	relPath string,
-	allowBlockedParent bool,
+	blocked projectpaths.BlockedParent,
 	deny func(string) error,
 ) (projectpaths.Resolved, error) {
-	resolved, err := projectpaths.ResolveWriteRootRelative(ctx, boundary, tc, relPath, allowBlockedParent, func(r projectpaths.Resolved) error {
+	resolved, err := projectpaths.ResolveWriteRootRelative(ctx, boundary, tc, relPath, blocked, func(r projectpaths.Resolved) error {
 		return assertResolvedProfileWriteGlobs(ctx, boundary, tc, r, r.ScopeRel, tool)
 	})
 	if err != nil {

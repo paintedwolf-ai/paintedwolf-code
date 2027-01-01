@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -50,6 +51,10 @@ func (m GitMutations) Restore(ctx context.Context, tctx tools.ToolContext, opts 
 			return nil, err
 		}
 	}
+	ctx, err = tools.GitHistoryContext(ctx, tctx)
+	if err != nil {
+		return nil, err
+	}
 	if err := m.Git.Restore(ctx, gitRoot, opts); err != nil {
 		var limitErr *git.RestorePathLimitError
 		if errors.As(err, &limitErr) {
@@ -78,7 +83,11 @@ func (m GitMutations) restoreOperand(ctx context.Context, tctx tools.ToolContext
 	// Only the files that change are recorded.
 	unrecorded := tctx
 	unrecorded.Source.MutationRecorder = nil
-	resolved, err := projectpaths.ResolveWriteRootRelative(ctx, m.Boundary, unrecorded, relPath, false, nil)
+	blocker, err := fspath.FolderBlocker(hostRoot, relPath)
+	if err != nil {
+		return "", err
+	}
+	resolved, err := projectpaths.ResolveWriteRootRelative(ctx, m.Boundary, unrecorded, relPath, projectpaths.BlockedParent{Replaced: blocker}, nil)
 	if err != nil {
 		return "", writePathReject(ctx, m.Boundary, tctx, filepath.ToSlash(relPath), tctx.ProfileID(), "git_restore", err, deny)
 	}

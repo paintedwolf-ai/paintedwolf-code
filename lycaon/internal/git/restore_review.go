@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"io"
@@ -37,9 +38,9 @@ type RestoreFile struct {
 	IndexOnly     bool
 	IndexStage    int
 	Before, After RestoreContent
-	// blocker names the link or file that stands where Path needs a folder,
+	// Blocker names the link or file that stands where Path needs a folder,
 	// relative to the project.
-	blocker string
+	Blocker string
 }
 
 type RestoreContent struct {
@@ -79,6 +80,17 @@ type restoreReview struct {
 	changed []string
 	// replaced is the last blocker listed; files are visited in order.
 	replaced string
+}
+
+// worktreePaths names each worktree file the restore writes or removes.
+func (r *restoreReview) worktreePaths() []string {
+	var paths []string
+	for _, file := range r.files {
+		if !file.IndexOnly {
+			paths = append(paths, file.Path)
+		}
+	}
+	return paths
 }
 
 func (r *restoreReview) close() { _ = os.RemoveAll(r.scratch) }
@@ -199,7 +211,11 @@ func (r *restoreReview) prepareFiles(ctx context.Context, dir string, mode resto
 			if err != nil {
 				return err
 			}
-			r.appendChange(RestoreFile{Path: filepath.ToSlash(rel), IndexOnly: true, Before: before, After: after})
+			blocker, err := fspath.FolderBlocker(canonicalDir, rel)
+			if err != nil {
+				return err
+			}
+			r.appendChange(RestoreFile{Path: filepath.ToSlash(rel), IndexOnly: true, Before: before, After: after, Blocker: blocker})
 		}
 	}
 	return checkRestoreLimit(len(r.changed))
@@ -234,7 +250,7 @@ func (r *restoreReview) worktreeChange(top, prefix, afterDir, path string, scope
 			return RestoreFile{}, err
 		}
 	}
-	file.blocker, err = filepath.Rel(prefix, blocker)
+	file.Blocker, err = filepath.Rel(prefix, blocker)
 	return file, err
 }
 
@@ -397,23 +413,11 @@ func (r *restoreReview) checkoutSource(ctx context.Context, top string, scope re
 // follow a linked parent folder, so nothing exists below one, or below a file;
 // blocker names it.
 func readRestoreWorktree(root, path string) (content RestoreContent, blocker string, err error) {
-	path = filepath.FromSlash(path)
-	for i, char := range path {
-		if char != filepath.Separator {
-			continue
-		}
-		info, err := os.Lstat(filepath.Join(root, path[:i]))
-		if os.IsNotExist(err) {
-			return RestoreContent{}, "", nil
-		}
-		if err != nil {
-			return RestoreContent{}, "", err
-		}
-		if !info.IsDir() {
-			return RestoreContent{}, path[:i], nil
-		}
+	blocker, err = fspath.FolderBlocker(root, path)
+	if err != nil || blocker != "" {
+		return RestoreContent{}, blocker, err
 	}
-	content, err = readOperationContent(root, path)
+	content, err = readOperationContent(root, filepath.FromSlash(path))
 	return content, "", err
 }
 
@@ -493,7 +497,7 @@ func (r *restoreReview) validate(ctx context.Context, dir string) error {
 		if err != nil {
 			return err
 		}
-		if blocker != file.blocker || current.Exists != file.Before.Exists || current.Mode != file.Before.Mode || current.SHA256 != file.Before.SHA256 {
+		if blocker != file.Blocker || current.Exists != file.Before.Exists || current.Mode != file.Before.Mode || current.SHA256 != file.Before.SHA256 {
 			return operationRefusal("repository_changed_during_review", file.Path)
 		}
 	}

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -108,6 +109,36 @@ func repoRelPaths(ctx context.Context, p Prepared, dir, repoRoot string, rawPath
 		rel, err := filepath.Rel(cleanRepo, bound.Resolved.Abs)
 		if err != nil || sandbox.HasParentTraversal(rel) {
 			return nil, &toolrejection.ToolReject{Code: policycode.GitPathDenied, Data: map[string]any{"path": raw, "tool": p.command.spec.Name}}
+		}
+		out = append(out, filepath.ToSlash(rel))
+	}
+	return out, nil
+}
+
+// restorePaths also accepts a file whose folder a file or link replaced: the
+// restore removes that entry, so the path is admitted through it.
+func restorePaths(ctx context.Context, p Prepared, dir, repoRoot string, rawPaths []string) ([]string, error) {
+	out := make([]string, 0, len(rawPaths))
+	for _, raw := range rawPaths {
+		named, err := repoRelPaths(ctx, p, dir, repoRoot, []string{raw})
+		if err == nil {
+			out = append(out, named...)
+			continue
+		}
+		target := raw
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(dir, target)
+		}
+		rel, relErr := filepath.Rel(repoRoot, target)
+		if relErr != nil || sandbox.HasParentTraversal(rel) {
+			return nil, err
+		}
+		blocker, blockerErr := fspath.FolderBlocker(repoRoot, rel)
+		if blockerErr != nil || blocker == "" {
+			return nil, err
+		}
+		if _, err := repoRelPaths(ctx, p, dir, repoRoot, []string{filepath.Join(repoRoot, blocker)}); err != nil {
+			return nil, err
 		}
 		out = append(out, filepath.ToSlash(rel))
 	}

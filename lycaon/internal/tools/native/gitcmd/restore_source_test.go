@@ -175,7 +175,12 @@ func TestRestoreReviewsWhatStandsInTheFoldersPlace(t *testing.T) {
 		argv              []string
 		back              string
 		operation, before string
+		// shallow leaves the folder with files of its own only.
+		shallow bool
 	}{
+		{name: "untracked over files", shallow: true, argv: []string{"restore", "sub"}, back: "sub/b.txt", operation: deleted, before: "typed\n"},
+		{name: "ignored over files", shallow: true, ignored: "/sub\n", argv: []string{"restore", "sub"}, back: "sub/b.txt", operation: deleted, before: "typed\n"},
+		{name: "link over files", shallow: true, argv: []string{"restore", "sub"}, back: "sub/b.txt", operation: unlinked, before: "a.txt"},
 		{name: "untracked", argv: []string{"restore", "sub"}, back: "sub/deep/c.txt", operation: deleted, before: "typed\n"},
 		{name: "one file", argv: []string{"restore", "sub/b.txt"}, back: "sub/b.txt", operation: deleted, before: "typed\n"},
 		{name: "everything", argv: []string{"restore", "-s", "HEAD", "."}, back: "sub/deep/c.txt", operation: deleted, before: "typed\n"},
@@ -187,9 +192,11 @@ func TestRestoreReviewsWhatStandsInTheFoldersPlace(t *testing.T) {
 			t.Parallel()
 			h := newHarness(t)
 			h.git("reset", "-q", "--hard")
-			h.write("sub/deep/c.txt", "sea\n")
-			h.git("add", "-A")
-			h.git("commit", "-q", "-m", "two folders")
+			if !tc.shallow {
+				h.write("sub/deep/c.txt", "sea\n")
+				h.git("add", "-A")
+				h.git("commit", "-q", "-m", "two folders")
+			}
 			h.git("mv", "sub", "elsewhere")
 			if tc.operation == unlinked {
 				testutil.FailErr(t, "link", os.Symlink("a.txt", filepath.Join(h.root, "sub")))

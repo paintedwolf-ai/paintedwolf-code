@@ -2,6 +2,8 @@ package wiring
 
 import (
 	"context"
+	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"sync/atomic"
@@ -16,8 +18,9 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// A restored folder replaces the file that took its place; a rewind brings that
-// file back.
+// A restored folder replaces the file that took its place. The rewind refuses
+// while the folder stands there, changes nothing, and brings the file back once
+// the folder has moved.
 func TestRewindBringsBackTheFileAGitRestoreReplaced(t *testing.T) {
 	typed := func(path string) error { return os.WriteFile(path, []byte("typed\n"), 0o600) }
 	for name, tc := range map[string]struct {
@@ -86,7 +89,25 @@ func TestRewindBringsBackTheFileAGitRestoreReplaced(t *testing.T) {
 
 			anchor := visibleUserMessageIDs(t, messages)[0]
 			WaitForSessionIdleGate(t, h, ctx, id)
-			_, err = h.Sessions.Manager.Chats.Rewinds.RewindToPrompt(ctx, uuid.NewString(), id, anchor, rewindDigest(t, h.Sessions.Manager, ctx, id, anchor))
+			rewinds := h.Sessions.Manager.Chats.Rewinds
+			preview, err := rewinds.PreviewRewind(ctx, id, anchor)
+			testutil.FailErr(t, "preview rewind", err)
+			if len(preview.Issues) != 1 || preview.Issues[0].Path != "sub" || preview.Issues[0].Code != "destination_occupied" {
+				t.Fatalf("issues = %+v, want the folder at sub", preview.Issues)
+			}
+			tree := folderContents(t, dir)
+			if _, err = rewinds.RewindToPrompt(ctx, uuid.NewString(), id, anchor, preview.PlanDigest); err == nil {
+				t.Fatal("rewind wrote over the folder")
+			}
+			if now := folderContents(t, dir); !maps.Equal(now, tree) {
+				t.Fatalf("refused rewind changed the project: %v, want %v", now, tree)
+			}
+			if kept, err := h.Store.Transcript.GetMessages(ctx, id); err != nil || len(kept) != len(messages) {
+				t.Fatalf("refused rewind left %d messages, want %d (%v)", len(kept), len(messages), err)
+			}
+
+			testutil.FailErr(t, "move the folder away", os.Rename(blocker, filepath.Join(dir, "moved")))
+			_, err = rewinds.RewindToPrompt(ctx, uuid.NewString(), id, anchor, rewindDigest(t, h.Sessions.Manager, ctx, id, anchor))
 			testutil.FailErr(t, "rewind", err)
 			after, err := os.Lstat(blocker)
 			testutil.FailErr(t, "find the replaced file", err)
@@ -97,4 +118,32 @@ func TestRewindBringsBackTheFileAGitRestoreReplaced(t *testing.T) {
 			}
 		})
 	}
+}
+
+// folderContents maps each entry outside .git to its mode and content.
+func folderContents(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	testutil.FailErr(t, "read project", filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.Name() == ".git" {
+			return filepath.SkipDir
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		out[path] = info.Mode().String()
+		if info.Mode().IsRegular() {
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			out[path] += string(raw)
+		}
+		return nil
+	}))
+	return out
 }
