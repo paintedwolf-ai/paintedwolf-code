@@ -106,9 +106,17 @@ func distinctReaderIndexes(n int, reader func(int) prompts.Reader) []int {
 }
 
 // kickOccurrenceProducible reports whether the host could deliver data to the
-// recipient: occurrence values naming tools or minted handles come from the
-// recipient's own offered tools and mints.
+// recipient: a finished scan has an id and an end state, and occurrence values
+// naming tools or minted handles come from the recipient's own offered tools
+// and mints.
 func kickOccurrenceProducible(kick string, data map[string]any, reader prompts.Reader, offered []string) bool {
+	if kick == "coordinator-scan-finished" {
+		id, _ := data["scan_id"].(string)
+		status, _ := data["scan_status"].(string)
+		if id == "" || status == "" {
+			return false
+		}
+	}
 	if tool, ok := data["tool"].(string); ok && kick == "coordinator-progress-missing" && tool != "" && !slices.Contains(offered, tool) {
 		return false
 	}
@@ -479,6 +487,7 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"tools":                             []string{"command", "recall"},
 		"scanner_id":                        "semgrep",
 		"scan_id":                           "scan-1",
+		"scan_status":                       "failed",
 		"introduced_by_edits_count":         2,
 		"introduced_by_edits":               []map[string]any{{"level": "high", "rule_id": "r1", "path": "a.go", "line": 10, "message": "issue"}, {"level": "low", "rule_id": "r2", "path": "b.go"}},
 		"introduced_by_edits_omitted_count": 1,
