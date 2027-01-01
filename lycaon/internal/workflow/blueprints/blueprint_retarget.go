@@ -69,7 +69,6 @@ func (m *Service) RebindBlueprintPath(ctx context.Context, projectID, from, to s
 				"error", err,
 			)
 		}
-		m.Scaffold.RebindPendingLaunchPath(ctx, sessionID, from, to)
 	}
 	if run, err := m.Runs.ActiveByProjectForBlueprint(ctx, projectID, to); err == nil && run != nil {
 		stamped, _ := m.Vars.Stamp(ctx, run.ID, func(_ context.Context, _ *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {

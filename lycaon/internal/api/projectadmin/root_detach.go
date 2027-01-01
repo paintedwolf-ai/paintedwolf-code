@@ -91,7 +91,6 @@ func (s *Roots) finishRootRemoval(ctx context.Context, change *project.RootChang
 	}
 	afterRoots := change.After.SourceRoots()
 	s.Sessions.ProjectControl.ReassignSessionsAfterRootDetach(ctx, id, detached.ID, afterRoots)
-	s.Sessions.ProjectControl.InvalidateSessionWorkspacePaths(ctx, id)
 	s.Sessions.ProjectControl.QueueFolderRemoval(ctx, id, change.Before.SourceRoots(), afterRoots)
 	if path := detached.Path; path != "" {
 		s.releaseUnattachedSourceRoots(ctx, []string{path})

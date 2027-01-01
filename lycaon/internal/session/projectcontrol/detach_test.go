@@ -41,14 +41,6 @@ func (s *detachSessions) ReassignSessionsWorkspaceRoot(_ context.Context, p, r, 
 	s.reassign = []string{p, r, replacement}
 	return nil
 }
-func (s *detachSessions) UpdateSession(_ context.Context, id string, fn func(*api.Session)) error {
-	for _, sess := range s.sessions {
-		if sess != nil && sess.ID == id {
-			fn(sess)
-		}
-	}
-	return nil
-}
 
 type detachActions struct {
 	sessions      *detachSessions
@@ -122,10 +114,6 @@ func TestProjectDeleteStopsDependenciesAndRetargetsDetachedSessions(t *testing.T
 	s.ReassignSessionsAfterRootDetach(t.Context(), "project", "one", []projectroot.RootRef{{ID: "two", Path: t.TempDir(), IsPrimary: true}})
 	if !reflect.DeepEqual(sessions.reassign, []string{"project", "one", "two"}) {
 		t.Fatalf("retarget=%v", sessions.reassign)
-	}
-	s.InvalidateSessionWorkspacePaths(t.Context(), "project")
-	if sessions.sessions[0].WorkspacePath != "" || sessions.sessions[2].WorkspacePath != "untouched" {
-		t.Fatal("workspace invalidation crossed project")
 	}
 }
 

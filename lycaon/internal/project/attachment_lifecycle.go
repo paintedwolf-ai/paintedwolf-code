@@ -141,3 +141,59 @@ func lockCreationRoots(ctx context.Context, id string, params CreateParams) (fun
 	}
 	return LockAttachmentPaths(ctx, paths...)
 }
+
+// TreeAttached reports whether any project has a root at path or inside it. It
+// reads every stored root, also of a project whose deletion is incomplete. An
+// error means that this is unknown.
+func TreeAttached(ctx context.Context, projects ProjectLister, path string) (bool, error) {
+	type pathReader interface {
+		RootPaths(context.Context) ([]string, error)
+	}
+	if reader, ok := projects.(pathReader); ok {
+		paths, err := reader.RootPaths(ctx)
+		if err != nil {
+			return false, err
+		}
+		return treeHoldsRoot(path, paths)
+	}
+	list, err := projects.List(ctx)
+	if err != nil {
+		return false, err
+	}
+	var roots []Root
+	for _, p := range list {
+		roots = append(roots, p.Roots...)
+	}
+	return TreeHasRoot(path, roots)
+}
+
+// TreeHasRoot reports whether one of roots is at path or inside it, however links
+// spell it.
+func TreeHasRoot(path string, roots []Root) (bool, error) {
+	paths := make([]string, 0, len(roots))
+	for _, root := range roots {
+		paths = append(paths, root.Path)
+	}
+	return treeHoldsRoot(path, paths)
+}
+
+func treeHoldsRoot(path string, roots []string) (bool, error) {
+	tree := fspath.NewRootMatcher(path)
+	var unknown string
+	for _, root := range roots {
+		if strings.TrimSpace(root) == "" {
+			continue
+		}
+		folder, ok := fspath.CanonicalPathOrMissing(root)
+		if tree.Contains(root, folder) {
+			return true, nil
+		}
+		if !ok {
+			unknown = root
+		}
+	}
+	if unknown != "" {
+		return false, fmt.Errorf("a project root cannot be resolved: %s", unknown)
+	}
+	return false, nil
+}

@@ -41,6 +41,14 @@ func (p *PromotionStore) ReleaseMergeApply(ctx context.Context, jobID, claimToke
 	return nil
 }
 
+// ExpireMergeApply ends the claim of a landing that stays interrupted.
+func (p *PromotionStore) ExpireMergeApply(ctx context.Context, jobID, claimToken string) error {
+	if p == nil || p.store == nil {
+		return fmt.Errorf("promotion store not configured")
+	}
+	return p.store.ExpireMergeApply(ctx, jobID, claimToken)
+}
+
 // ReclaimExpiredMergeApply takes over an orphaned applying row whose lease lapsed.
 func (p *PromotionStore) ReclaimExpiredMergeApply(ctx context.Context, jobID string) (string, bool, error) {
 	if p == nil || p.store == nil {
@@ -87,6 +95,14 @@ func (p *PromotionStore) SetMergeStatuses(ctx context.Context, updates []MergeSt
 		p.changes.byID(ctx, update.JobID)
 	}
 	return nil
+}
+
+// ReadableJob reads a job, a damaged one as far as it can be read.
+func (p *PromotionStore) ReadableJob(ctx context.Context, jobID string) (*api.WorkerTask, error) {
+	if p == nil || p.store == nil {
+		return nil, fmt.Errorf("promotion store not configured")
+	}
+	return p.store.ReadableJob(ctx, jobID)
 }
 
 // DiscardUnreadable gives up the changes of an ended job that cannot be read.

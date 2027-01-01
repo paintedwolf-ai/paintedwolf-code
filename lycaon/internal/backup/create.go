@@ -68,6 +68,9 @@ func Create(ctx context.Context, opts CreateOpts, destPath string) (Manifest, er
 	if err := captureOpenDirectories(ctx, opts.ConfigDir, tmpDir, nil); err != nil {
 		return Manifest{}, err
 	}
+	if err := publishMountedRounds(ctx, opts.ConfigDir, opts.SQLDB); err != nil {
+		return Manifest{}, fmt.Errorf("%w: %w", ErrCaptureIncomplete, err)
+	}
 	snapshotPath := filepath.Join(tmpDir, storeRelPath)
 	if err := db.CreateSnapshot(ctx, opts.SQLDB, snapshotPath); err != nil {
 		return Manifest{}, fmt.Errorf("backup: snapshot store: %w", err)
@@ -118,7 +121,7 @@ func Create(ctx context.Context, opts CreateOpts, destPath string) (Manifest, er
 
 	ctx, closeClosureSession := ensureGitClosureSession(ctx)
 	defer closeClosureSession()
-	if err := branches.selectUnsealed(ctx, files); err != nil {
+	if err := branches.selectUnsealed(ctx, opts.ConfigDir, files); err != nil {
 		return Manifest{}, fmt.Errorf("%w: %w", ErrCaptureIncomplete, err)
 	}
 	if err := branches.verifyPresent(opts.ConfigDir); err != nil {

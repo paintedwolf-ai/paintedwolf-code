@@ -696,14 +696,12 @@ type recordingTreeCanceler struct {
 func (r *recordingTreeCanceler) CancelActiveTree(
 	ctx context.Context,
 	target *wire.WorkflowRun,
-	reason string,
-	posture wire.SessionPosture,
-	teardowns map[string]*runstate.TeardownIntent,
+	exit runstate.TreeExit,
 ) ([]wire.WorkflowRun, error) {
 	if r.onEnter != nil {
 		r.onEnter(target)
 	}
-	return r.TreeCancellation.CancelActiveTree(ctx, target, reason, posture, teardowns)
+	return r.TreeCancellation.CancelActiveTree(ctx, target, exit)
 }
 
 type recordingStartActivator struct {
@@ -1269,7 +1267,7 @@ func testSessionLockReplacementRefusesDifferentActive(t *testing.T) {
 	}
 
 	// While holding the session lock, end run1 and activate a different run2.
-	_, err := wfMgr.Controls.Trees.CancelActiveTree(ctx, run1, "run1 ended", "", nil)
+	_, err := wfMgr.Controls.Trees.CancelActiveTree(ctx, run1, runstate.TreeExit{Reason: "run1 ended"})
 	testutil.FailErr(t, "CancelActiveTree run1", err)
 
 	now := time.Now().UTC()
