@@ -7,22 +7,14 @@ import (
 	"fmt"
 )
 
-// MaxRecordBytes bounds one NUL-delimited protocol record, not the stream.
+// MaxRecordBytes bounds one delimited protocol record, not the stream.
 const MaxRecordBytes = 1 << 20
 
 // RunRecords delivers NUL-delimited stdout records; stderr remains diagnostic.
 // Record slices expire after the callback; errors invalidate accumulated results.
 func RunRecords(ctx context.Context, dir string, args []string, opts Opts, consume func([]byte) error) error {
-	if consume == nil {
-		return errors.New("git record consumer is required")
-	}
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	w := &recordWriter{ctx: ctx, consume: consume, cancel: cancel}
-	diagnostics, code, err := productionExecution().run(ctx, dir, args, opts, w)
-	if w.err != nil {
-		return w.err
-	}
+	w := &recordWriter{consume: consume}
+	diagnostics, code, err := w.run(ctx, dir, args, opts)
 	if err != nil {
 		return err
 	}
@@ -35,22 +27,60 @@ func RunRecords(ctx context.Context, dir string, args []string, opts Opts, consu
 	return nil
 }
 
+// RunLines delivers stdout lines and returns stderr and the exit code.
+// Line slices expire after the callback; errors invalidate accumulated results.
+func RunLines(ctx context.Context, dir string, args []string, opts Opts, consume func([]byte) error) ([]byte, int, error) {
+	w := NewLineWriter(consume)
+	diagnostics, code, err := w.run(ctx, dir, args, opts)
+	if err == nil && code == 0 {
+		err = w.Flush()
+	}
+	return diagnostics, code, err
+}
+
+// LineWriter is a stdout sink that delivers lines without holding the stream.
+type LineWriter struct{ recordWriter }
+
+// NewLineWriter creates a sink for RunTo; Flush must follow the run.
+func NewLineWriter(consume func([]byte) error) *LineWriter {
+	return &LineWriter{recordWriter{consume: consume, delimiter: '\n'}}
+}
+
+// Flush delivers a last line without a newline and reports the first failure.
+func (w *LineWriter) Flush() error {
+	if w.err == nil && len(w.pending) != 0 {
+		w.err = w.consume(w.pending)
+		w.pending = nil
+	}
+	return w.err
+}
+
 type recordWriter struct {
-	ctx     context.Context
-	consume func([]byte) error
-	cancel  context.CancelFunc
-	pending []byte
-	err     error
+	consume   func([]byte) error
+	delimiter byte
+	cancel    context.CancelFunc
+	pending   []byte
+	err       error
+}
+
+func (w *recordWriter) run(ctx context.Context, dir string, args []string, opts Opts) ([]byte, int, error) {
+	if w.consume == nil {
+		return nil, -1, errors.New("git record consumer is required")
+	}
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	w.cancel = cancel
+	diagnostics, code, err := productionExecution().run(runCtx, dir, args, opts, w)
+	if w.err != nil {
+		err = w.err
+	}
+	return diagnostics, code, err
 }
 
 func (w *recordWriter) Write(p []byte) (int, error) {
 	n := len(p)
 	for len(p) > 0 && w.err == nil {
-		if err := w.ctx.Err(); err != nil {
-			w.fail(err)
-			break
-		}
-		end := bytes.IndexByte(p, 0)
+		end := bytes.IndexByte(p, w.delimiter)
 		chunk := len(p)
 		if end >= 0 {
 			chunk = end
@@ -75,5 +105,7 @@ func (w *recordWriter) Write(p []byte) (int, error) {
 
 func (w *recordWriter) fail(err error) {
 	w.err = err
-	w.cancel()
+	if w.cancel != nil {
+		w.cancel()
+	}
 }

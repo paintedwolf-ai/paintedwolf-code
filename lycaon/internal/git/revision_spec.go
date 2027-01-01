@@ -197,19 +197,26 @@ func localBranchTip(ctx context.Context, dir, name string) (string, bool, error)
 		return "", false, nil
 	}
 	ref := "refs/heads/" + name
-	out, code, err := gitexec.Run(ctx, dir, []string{"for-each-ref", "--format=%(objectname) %(refname)", ref}, hermeticOpts(0))
+	matched := false
+	_, code, err := gitexec.RunLines(ctx, dir, []string{"for-each-ref", "--format=%(objectname) %(refname)", ref}, hermeticOpts(0), func(line []byte) error {
+		if matched {
+			return nil
+		}
+		oid, refname, ok := strings.Cut(strings.TrimSpace(string(line)), " ")
+		if ok && refname == ref && validObjectID(oid) {
+			matched = true
+		}
+		return nil
+	})
 	if err != nil {
 		return "", false, err
 	}
 	if code != 0 {
 		return "", false, fmt.Errorf("git for-each-ref exited %d", code)
 	}
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		oid, refname, ok := strings.Cut(line, " ")
-		if ok && refname == ref && validObjectID(oid) {
-			// A branch can name a non-commit object; only commits compare.
-			return revisionCommit(ctx, dir, ref)
-		}
+	if matched {
+		// A branch can name a non-commit object; only commits compare.
+		return revisionCommit(ctx, dir, ref)
 	}
 	return "", false, nil
 }
