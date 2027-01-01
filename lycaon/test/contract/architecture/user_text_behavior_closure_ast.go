@@ -102,7 +102,6 @@ var coordinatorOccurrenceGates = map[string]bool{
 	"review_followup_attempts":         true,
 	"command_external_changed":         true,
 	// How a finished scan ended, what it changed against the scan before it, and the scans still running.
-	"scan_status":             true,
 	"scan_complete":           true,
 	"scan_partial":            true,
 	"scan_compared":           true,
