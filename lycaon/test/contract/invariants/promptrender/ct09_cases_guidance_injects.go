@@ -492,7 +492,7 @@ func continuationRecordCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceC
 			case 2:
 				source = map[string]any{"tool": "", "handles": []string(nil), "message_id": "m-4"}
 			}
-			data := map[string]any{"level": "summary", "through_ord": 12, "summary_through_ord": 8, "facts": []string{"Fact A"}, "compacted_sources": []map[string]any{source}, "sources_omitted": 2}
+			data := map[string]any{"level": "summary", "through_ord": 12, "summary_through_ord": 8, "unsummarized_from_ord": 9, "unsummarized_through_ord": 12, "facts": []string{"Fact A"}, "compacted_sources": []map[string]any{source}, "sources_omitted": 2}
 			switch knobValue[int](knobs, set, "record") {
 			case 1:
 				data = map[string]any{"level": "references", "through_ord": 12, "compacted_sources": []map[string]any{source}, "sources_omitted": 2}

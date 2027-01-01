@@ -163,7 +163,16 @@ func (e continuationEnrichment) checkSnapshot(ctx context.Context, info compacti
 	if provider != info.ProviderID || model != info.Model {
 		return synthesisModelChanged
 	}
-	current, err := e.compactions.CompactionViewCurrent(ctx, info.ID, snapshot.CoveredThroughOrd, snapshot.CoveredThroughID, snapshot.SourceSeq)
+	// The stored view follows writes that change nothing it reads, so it and not
+	// the snapshot says whether the source still holds.
+	view, ok, err := e.compactions.GetCompactionView(ctx, info.ID)
+	if err != nil {
+		return err
+	}
+	if !ok || view.Generation != snapshot.Generation {
+		return synthesisStale
+	}
+	current, err := e.compactions.CompactionViewCurrent(ctx, info.ID, view.CoveredThroughOrd, view.CoveredThroughID, view.SourceSeq)
 	if err == nil && !current {
 		return synthesisStale
 	}
@@ -187,47 +196,51 @@ func (e continuationEnrichment) publishWithRevision(ctx context.Context, info co
 	if view.Continuation.ThroughOrd != enriched.ThroughOrd || !continuationAdvanced(view.Continuation, enriched) {
 		return false, synthesisNoAdvance
 	}
-	if err := fitSynthesisProjection(ctx, info, view, enriched); err != nil {
+	// The stored view has followed writes that changed nothing it reads.
+	snapshot.SourceSeq = view.SourceSeq
+	// A record without findings gives a request nothing that is worth keeping its
+	// prefix for.
+	immediate := !view.Continuation.HasSummary() || !e.cutoffs.hasSession(info.ID)
+	if err := fitSynthesisProjection(ctx, view, enriched); err != nil {
 		return false, err
 	}
-	return e.pending.stage(ctx, e.compactions, !e.cutoffs.hasSession(info.ID), info, snapshot, view, chunkRevision)
+	return e.pending.stage(ctx, e.compactions, immediate, info, snapshot, view, chunkRevision)
 }
 
-// fitSynthesisProjection builds the replacement on a detached view.
-func fitSynthesisProjection(ctx context.Context, info compaction.SessionInfo, view *store.CompactionView, enriched *messageview.Continuation) error {
-	index := -1
-	for i, row := range view.Messages {
-		if messageview.IsCompactionSummary(row.ContentParts) {
-			index = i
-			break
-		}
-	}
-	if index < 0 {
+// fitSynthesisProjection builds the replacement on a detached view, within the
+// room that the cut reserved for the record.
+func fitSynthesisProjection(ctx context.Context, view *store.CompactionView, enriched *messageview.Continuation) error {
+	messages := append([]api.Message(nil), view.Messages...)
+	if compactionSummaryIndex(messages) < 0 {
 		return synthesisNoSummaryPart
 	}
-	messages := append([]api.Message(nil), view.Messages...)
-	row := messages[index]
-	budget := compaction.EstimateMessagesTokens(compaction.ContextMessagesFromAPI([]api.Message{row}))
-	enriched.RenderTokens = max(1, budget)
-	text, err := compaction.RenderContinuation(ctx, enriched, 0)
-	if err != nil {
+	if err := renderRecordInto(ctx, messages, enriched); err != nil {
 		return err
 	}
-	row.Content = text
-	row.ContentParts = append([]api.MessageContentPart(nil), row.ContentParts...)
-	row.ContentParts[0].Content = text
-	messages[index] = row
-	fits, err := compaction.ProjectionDoesNotGrow(info, view.Messages, messages)
-	if err != nil {
-		return err
-	}
-	if !fits || enriched.Level == messageview.ContinuationLevelReferences {
+	if enriched.Level == messageview.ContinuationLevelReferences {
 		return synthesisWouldGrow
 	}
 	view.Messages = messages
 	view.Continuation = enriched
 	view.Generation++
 	view.TokensAfter = compaction.EstimateMessagesTokens(compaction.ContextMessagesFromAPI(messages))
+	return nil
+}
+
+// renderRecordInto replaces the summary row's text with the rendered record.
+func renderRecordInto(ctx context.Context, messages []api.Message, record *messageview.Continuation) error {
+	index := compactionSummaryIndex(messages)
+	if index < 0 {
+		return nil
+	}
+	text, err := compaction.RenderContinuation(ctx, record, 0)
+	if err != nil {
+		return err
+	}
+	row := &messages[index]
+	row.Content = text
+	row.ContentParts = append([]api.MessageContentPart(nil), row.ContentParts...)
+	row.ContentParts[0].Content = text
 	return nil
 }
 

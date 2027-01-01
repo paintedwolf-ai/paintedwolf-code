@@ -207,7 +207,6 @@ func renderReachBoundGuidance(
 				{"tool": "command", "handles": nil, "message_id": "m-2", "conclusion": `"ok"`},
 				{"tool": "", "handles": nil, "message_id": "m-3"},
 			},
-			"reference_only":  true,
 			"sources_omitted": 2,
 		}},
 		{"compaction/continuation-record", map[string]any{
@@ -218,6 +217,7 @@ func renderReachBoundGuidance(
 		}},
 		{"compaction/continuation-record", map[string]any{
 			"level": "summary", "through_ord": 12, "summary_through_ord": 8,
+			"unsummarized_from_ord": 9, "unsummarized_through_ord": 12,
 			"facts": []string{"Fact A"}, "completed": []string{"Step 1"},
 			"reacquire": []string{"Re-read a.go"},
 			"compacted_sources": []map[string]any{
@@ -229,10 +229,13 @@ func renderReachBoundGuidance(
 			"sources_omitted": 3,
 		}},
 		{"compaction/continuation-record", map[string]any{
-			"level": "summary", "through_ord": 10, "summary_through_ord": 10, "reference_only": false,
+			"level": "summary", "through_ord": 10, "summary_through_ord": 9, "unsummarized_from_ord": 10, "unsummarized_through_ord": 10,
 		}},
 		{"compaction/continuation-record", map[string]any{
-			"level": "summary", "through_ord": 0, "summary_through_ord": 0, "reference_only": false,
+			"level": "summary", "through_ord": 10, "summary_through_ord": 10,
+		}},
+		{"compaction/continuation-record", map[string]any{
+			"level": "summary", "through_ord": 10, "summary_through_ord": 0, "unsummarized_from_ord": 1, "unsummarized_through_ord": 10,
 		}},
 		{"enrich/overlay-rebase-conflict", map[string]any{"overlay_id": "ov-1", "worker": "impl-1", "conflict_paths": []string{"a.go", "b.go"}}},
 		{"recall/body-missing", map[string]any{"handle": readHandle1, "message_id": "m-1", "after_ord": 1, "through_ord": 2}},
