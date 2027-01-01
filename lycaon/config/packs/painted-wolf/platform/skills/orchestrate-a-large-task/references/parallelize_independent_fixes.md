@@ -19,7 +19,7 @@ The dispatch steps below are coordinator-only: a worker applies the matching fix
 4. Pick each worker's `agent_type` from the spawn roster in your prompt, matching the roster entry's capability to the worker's effect.
 5. {% if can_write.workers_insert %}Put item ids and evidence into the brief's `known_facts`, boundaries into `constraints`, and completion checks into `done_when`.{% else %}Report item ids, evidence, boundaries, and completion checks for each item to the parent.{% endif %} Recommend a focused skill when one fits — `design-and-debug-tests`, `triage-security-findings`, or the applicable migration procedure.
 6. Require every worker to account for each assigned item as fixed, invalid, duplicate, blocked, or still failing. A green command without per-item accounting is an incomplete result, not a pass.
-7. Wait for all workers, integrate complete overlays deliberately, and send only the specific items a partial worker left unresolved back to that worker{% if profile_has_instruct_worker %} with `instruct_worker`{% endif %}.
+7. Wait for all workers, integrate complete overlays deliberately, and send only the specific items a partial worker left unresolved back to that worker{% if can_write.instructions_insert %} with an instruction{% endif %}.
 8. Run one combined verification after integration. Isolated workers cannot observe shared-state and ordering failures, so this run is the only evidence that the fixes compose.
 
 ## Stopping rule

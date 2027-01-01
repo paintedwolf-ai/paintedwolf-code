@@ -200,6 +200,13 @@ func (s *session) executePlan(ctx context.Context, p *admit.Plan) error {
 // executeBound runs one statement whose parameters are bound, also each time a
 // program repeats it with others.
 func (s *session) executeBound(ctx context.Context, p *admit.Plan, read *api.CommandDatabaseStatement) (deps proof, left omissions, err error) {
+	// A change to records goes on to the store, which takes back both rows when
+	// it is a second one that ends or parks the turn.
+	if s.store.in.Records != nil && !p.HasRequestWrites() {
+		if err := s.store.in.Records.call.AfterTurnEnd(); err != nil {
+			return nil, left, recordFailure(err)
+		}
+	}
 	s.module.Begin(ctx)
 	defer s.module.End()
 	s.records.BeginStatement(ctx, s.statements)

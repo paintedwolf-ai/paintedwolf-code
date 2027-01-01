@@ -130,6 +130,9 @@ func DiscoverCatalogInstructionsWithGraph(
 		if anyOf := sk.AnyOfRelations(); len(anyOf) > 0 {
 			sel = append(sel, "any_of_relations:"+strings.Join(anyOf, ", "))
 		}
+		if anyOf := sk.AnyOfOperations(); len(anyOf) > 0 {
+			sel = append(sel, "any_of_operations:"+strings.Join(anyOf, ", "))
+		}
 		packID := "stock"
 		if u, ok := eff.Loaded["skills/"+sk.Name]; ok && u.WinnerPackID != "" {
 			packID = u.WinnerPackID

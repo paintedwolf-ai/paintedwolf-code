@@ -79,6 +79,9 @@ func openFolderIn(parent *os.Root, name string) (*os.Root, error) {
 	if err != nil {
 		return nil, err
 	}
+	if info.Mode()&fs.ModeSymlink != 0 {
+		return nil, errNotFollowed
+	}
 	if !info.IsDir() {
 		return nil, ErrUnauthorizedGitTarget
 	}

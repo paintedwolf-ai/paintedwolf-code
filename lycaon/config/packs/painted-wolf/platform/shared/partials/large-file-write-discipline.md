@@ -1,2 +1,2 @@
-- If you have only an outline and most of the file changes, {% if profile_has_command %}use targeted patches through `command` or split modules with staged redirects; {% endif %}never regenerate a large file in one turn.
+- If you have only an outline and most of the file changes, {% if command_runs_programs %}use targeted patches through `command` or split modules with staged redirects; {% endif %}never regenerate a large file in one turn.
 - Rewrite through tool calls across turns so each change lands and can be verified. Keep file contents out of message prose.

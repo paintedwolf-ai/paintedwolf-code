@@ -15,8 +15,8 @@ func releasedCallRelations() []Relation {
 				"detail": {Authority: ColumnAgent, Shape: ShapeJSON},
 			},
 			Operations: []WriteOperation{
-				{ID: "things.insert", Forms: []WriteFormSpec{{Kind: WriteFormInsert}}, ReleasedTools: []string{"make", "edit"},
-					ReleasedCalls: map[string]ReleasedCall{"edit": {Each: "add"}}},
+				{ID: "things.insert", Forms: []WriteFormSpec{{Kind: WriteFormInsert}}, ReleasedTools: []string{"make", "edit", "tell"},
+					ReleasedCalls: map[string]ReleasedCall{"edit": {Each: "add"}, "tell": {Expressions: map[string]string{"label": "(SELECT id FROM others WHERE name = {who})"}}}},
 				{ID: "things.update", Forms: []WriteFormSpec{{Kind: WriteFormUpdate}}, ReleasedTools: []string{"halt", "edit"},
 					ReleasedCalls: map[string]ReleasedCall{
 						"halt": {Set: map[string]string{"state": "off"}, Columns: map[string]string{"note": "reason"}, Where: map[string]string{"id": "thing"}},
@@ -48,6 +48,9 @@ func TestACallOfAReleasedToolBecomesItsRows(t *testing.T) {
 			"change": []any{map[string]any{"id": "t1", "state": "on"}, map[string]any{"id": "t2", "mood": "x", "label": "b"}},
 			"remove": []any{"t3"},
 		}, "BEGIN;\nINSERT INTO things(label)\nVALUES ('a');\nUPDATE things SET state = 'on'\nWHERE id = 't1';\nUPDATE things SET label = 'b'\nWHERE id = 't2';\nDELETE FROM things\nWHERE id = 't3';\nCOMMIT;", []string{"change"}},
+		{"a value that is looked up", "tell", map[string]any{"who": "a'b", "note": "yes"},
+			"INSERT INTO things(label, note)\nVALUES ((SELECT id FROM others WHERE name = 'a''b'),\n  'yes');", nil},
+		{"a lookup without its argument", "tell", map[string]any{"note": "yes"}, "", nil},
 		{"another tool", "other", map[string]any{"label": "a"}, "", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

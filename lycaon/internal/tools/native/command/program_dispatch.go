@@ -105,9 +105,9 @@ type ProgramOwners struct {
 	ReviewRead    projectpaths.ReadReview
 	Builtins      func(BuiltinPorts) (builtins map[string]commandprogram.OperationDispatcher, release func(), err error)
 	DeclareLaunch func(ctx context.Context, tc tools.ToolContext, executionID, cwd string, argv []string) error
-	// SettleInvocation runs once at outer invocation end (after program
-	// evaluation and supervised jobs finish) so deferred request effects
-	// surface outcomes and errors through the command result.
+	// SettleInvocation runs once when the foreground has ended. Background jobs
+	// write no records, so nothing waits for them, and the command's result
+	// states what became of the requests.
 	SettleInvocation func(context.Context) error
 }
 

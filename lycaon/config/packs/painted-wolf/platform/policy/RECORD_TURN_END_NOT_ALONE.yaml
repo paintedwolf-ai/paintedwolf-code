@@ -1,0 +1,41 @@
+spec_version: "1.0"
+id: RECORD_TURN_END_NOT_ALONE
+kind: policy
+on: tool.rejected
+selector:
+  x-paintedwolf-tools:
+    - {class: program_execution}
+    - {class: python_execution}
+requires_facts: [paintedwolf.database_line, paintedwolf.database_other_relation, paintedwolf.database_relation, paintedwolf.next_steps, paintedwolf.program_completed_effects, paintedwolf.program_effects_final, paintedwolf.program_uncertain_effects, paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "RECORD_TURN_END_NOT_ALONE"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:command_composition_redirect
+message: This row needs a transaction of its own
+what: >-
+  {% if paintedwolf.database_line %}The statement at line {{ paintedwolf.database_line }}{% else %}The statement{% endif %} put a row into {{ paintedwolf.database_relation }} in one transaction with a change to {{ paintedwolf.database_other_relation }}, and none of it was saved.
+cause: >-
+  A row in {{ paintedwolf.database_relation }} ends the work of this call, so it is the only change to the host records in its transaction.
+why: >-
+  Nothing of this transaction was saved.{% if paintedwolf.program_effects_final %}{% if paintedwolf.program_completed_effects %} Completed program effects remain.{% endif %}{% if paintedwolf.program_uncertain_effects %} Uncertain program effects may remain.{% endif %}{% else %} Earlier program effects may remain.{% endif %}
+fix: >-
+  Save the other changes first. Then insert one row into {{ paintedwolf.database_relation }} as the last statement. {{ paintedwolf.next_steps }}
+instead: ''
+x-paintedwolf-scenarios:
+  - id: with-another-row
+    vars:
+      tool: command
+      database_line: 1
+      database_relation: user_questions
+      database_other_relation: plan
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
+  - id: two-rows-from-python
+    vars:
+      tool: python
+      database_relation: decision_requests
+      database_other_relation: decision_requests
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0

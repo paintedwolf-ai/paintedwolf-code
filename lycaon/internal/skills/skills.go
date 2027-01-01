@@ -190,6 +190,11 @@ func (s Skill) AnyOfTools() []string { return s.metadataList("paintedwolf.any_of
 // Empty when the skill depends on none.
 func (s Skill) AnyOfRelations() []string { return s.metadataList("paintedwolf.any_of_relations") }
 
+// AnyOfOperations returns the record changes from
+// `metadata.paintedwolf.any_of_operations`, of which the reader needs to be able
+// to ask for at least one. Empty when the skill depends on none.
+func (s Skill) AnyOfOperations() []string { return s.metadataList("paintedwolf.any_of_operations") }
+
 func (s Skill) metadataList(key string) []string {
 	var out []string
 	for field := range strings.SplitSeq(s.Metadata[key], ",") {

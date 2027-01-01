@@ -211,6 +211,11 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 	if err != nil {
 		return Reader{}, err
 	}
+	if profile.CommandScope == recordrelations.CommandScopeRecords {
+		if effects, err = toolcontract.NewCommandEffects(toolcontract.CommandReadOnly); err != nil {
+			return Reader{}, err
+		}
+	}
 	offered, requestable := projectReach(plan, offeredNames, host, profile)
 	commandOnFloor := plan.Immediate("command") && slices.Contains(offered, "command")
 	if hostKind == promptunit.HostWorker {
@@ -447,6 +452,12 @@ func readerProfileHeldSet(
 			held[mark] = true
 		}
 	}
+	if profile.CommandScope == recordrelations.CommandScopeRecords {
+		maps.Copy(held, toolcontract.NarrowedCommandMarks(held["command"], func(form string) bool {
+			_, ok := recordrelations.LookupRecordsCommandForm(form)
+			return ok
+		}))
+	}
 	if externalHidden {
 		delete(held, toolcontract.ReachCommandExternalExecSelector)
 	}
@@ -572,6 +583,12 @@ func (r Reader) CanWriteRecordRelation(name recordrelations.Name, form recordrel
 	return r.view.RecordReach.MayState(rel, form, columns, mode, func(service string) bool {
 		return slices.Contains(r.view.RecordServices, service)
 	})
+}
+
+// CanChangeRecord reports whether the reader can ask for the record change that
+// the operation id names.
+func (r Reader) CanChangeRecord(id string) bool {
+	return slices.Contains(r.view.RecordOperations, id)
 }
 
 func recordWriteMode(host HostFacts) recordrelations.WriteMode {

@@ -275,6 +275,7 @@ import type {
   TrustSurfaceGroup,
   TrustSurfaceId,
   TurnCancellationSource,
+  TurnEffectKind,
   TurnLoadCacheState,
   TurnLoadColdReason,
   TurnLoadMatchBy,
@@ -2870,6 +2871,11 @@ export const TURN_CANCELLATION_SOURCE = {
   HOST: "host",
   SHUTDOWN: "shutdown",
 } as const satisfies Record<string, TurnCancellationSource>;
+
+export const TURN_EFFECT_KIND = {
+  ENDS: "ends",
+  PARKS: "parks",
+} as const satisfies Record<string, TurnEffectKind>;
 
 export const TURN_LOAD_CACHE_STATE = {
   WARM: "warm",

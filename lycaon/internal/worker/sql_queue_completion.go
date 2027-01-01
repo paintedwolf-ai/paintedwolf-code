@@ -49,11 +49,7 @@ func (q *SQLQueue) completeAdmitted(ctx context.Context, claimed *api.WorkerTask
 	if jobComplete {
 		saved := checkpointID != "" || overlayPath != "" || task.WorkspaceOverlayPath != ""
 		result.ChangeReport = prepared.changes.report(result.ChangeReport, saved)
-		said, err := resultRepositories(ctx, task, checkpointID)
-		if err != nil {
-			return false, err
-		}
-		result.Summary = strings.TrimSpace(result.Summary + "\n\n" + said)
+		result.Summary = strings.TrimSpace(result.Summary + "\n\n" + resultRepositories(ctx, task, checkpointID))
 	}
 	jobID := claimed.ID
 	criteriaJSON := q.evaluateRoundCriteria(ctx, task, prepared.changes, jobComplete, result.Summary, result.ChangeReport)

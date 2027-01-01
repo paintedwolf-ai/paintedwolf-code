@@ -88,8 +88,8 @@ type PrivateGitSnapshot struct {
 	PriorLandedRefs map[string]string `json:"-"`
 }
 
-// UnsavedRepository is a repository of the worker's own that is only in the worker's folder, or a folder
-// with several. Reason is a privategit.UnsavedReason.
+// UnsavedRepository is a repository of the worker's own whose commits the checkpoint does not hold, or a
+// folder with several. Reason is a privategit.UnsavedReason.
 type UnsavedRepository struct {
 	Path   layeredfs.QualifiedPath `json:"path"`
 	Reason string                  `json:"reason"`
