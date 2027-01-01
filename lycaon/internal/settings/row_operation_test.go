@@ -49,7 +49,7 @@ func TestRulesAndAnswersReachEveryRowOperation(t *testing.T) {
 				store, err := NewApprovalStoreAt(filepath.Join(t.TempDir(), "global.yaml"))
 				testutil.FailErr(t, "create policy store", err)
 				testutil.FailErr(t, "set the rule", store.PutGlobal(ApprovalConfig{Rules: []ApprovalRule{{Category: ApprovalCategoryTool, Pattern: name, Effect: effect}}}))
-				rules := NewRuleApprovalGate(store, Sources{})
+				rules := NewRuleApprovalGate(store, emptySources())
 				result, err := rules.Evaluate(t.Context(), action)
 				testutil.FailErr(t, "judge the row", err)
 				if result.Denied != (effect == ApprovalEffectDeny) || !result.Denied && !result.Required() {
