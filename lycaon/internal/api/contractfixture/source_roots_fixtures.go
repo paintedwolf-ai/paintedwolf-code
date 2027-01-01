@@ -65,7 +65,7 @@ func SettleRemoval(ctx context.Context, host http.Handler, projectID string, rem
 	var result wire.ProjectRemovalResult
 	call := func(method, path string, body []byte, want int) error {
 		w := httptest.NewRecorder()
-		host.ServeHTTP(w, NewAuthedRequest(method, "/v1/projects/"+projectID+"/removals"+path, bytes.NewReader(body)).WithContext(ctx))
+		host.ServeHTTP(w, authedRequest(ctx, method, "/v1/projects/"+projectID+"/removals"+path, bytes.NewReader(body)))
 		if w.Code != want {
 			return fmt.Errorf("%s removal status = %d body = %s", method, w.Code, w.Body.String())
 		}
