@@ -97,11 +97,25 @@ func (s *supervisor) answer(listener int, n seccompNotif) {
 	_ = ioctlPtr(listener, unix.SECCOMP_IOCTL_NOTIF_SEND, unsafe.Pointer(&resp))
 }
 
+// namespaceInit reports whether the caller is the sandbox's PID 1, which is
+// always the helper.
+func namespaceInit(n seccompNotif) bool {
+	caller, err := callerFactsOf(int(n.PID))
+	return err == nil && caller.nsPid == 1
+}
+
 // perform returns the call's result or the errno to answer with, and whether
 // the supervisor could examine the call at all. A call that ended before it
 // was examined is not reported.
 func (s *supervisor) perform(listener int, n seccompNotif) (int64, unix.Errno, bool) {
+	start := slices.Contains(execSyscalls, uint32(n.Nr))
+	first := start && s.started.CompareAndSwap(false, true)
 	target, err := s.openTarget(listener, n)
+	if errors.Is(err, unix.EACCES) && (first || isPathCall(n.Nr) && namespaceInit(n)) {
+		// PID 1 closes its memory before it starts the target, which shares that
+		// memory until then. It asked for the target's file beforehand.
+		return 0, errMetadataContinue, true
+	}
 	if err != nil {
 		return 0, unix.EACCES, errors.Is(err, unix.ESRCH)
 	}
@@ -109,7 +123,7 @@ func (s *supervisor) perform(listener int, n seccompNotif) (int64, unix.Errno, b
 	if operand, ok := metadatacall.Decode(uint32(n.Nr), n.Args, target.read); ok {
 		return s.observeMetadata(target, operand)
 	}
-	if slices.Contains(execSyscalls, uint32(n.Nr)) {
+	if start {
 		return s.observeExec(target, n)
 	}
 	if restartsAnsweredCalls() && !holdCaller(target, n) {
