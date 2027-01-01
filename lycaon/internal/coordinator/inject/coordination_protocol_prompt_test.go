@@ -3,10 +3,11 @@ package inject
 import (
 	"context"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/configlayout"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/configlayout"
 
 	"github.com/lycaon/lycaon/internal/packboard"
 	"github.com/lycaon/lycaon/internal/prompts"

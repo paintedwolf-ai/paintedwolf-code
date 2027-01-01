@@ -3,8 +3,9 @@ package toolpolicy
 import (
 	"context"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/toolcontract"
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/guidance"
