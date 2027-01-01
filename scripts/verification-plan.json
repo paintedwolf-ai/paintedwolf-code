@@ -2249,6 +2249,26 @@
         "parser"
       ]
     },
+    "parser-snapshots": {
+      "targets": [
+        "test:digest"
+      ],
+      "arguments": [
+        "-run=^TestCorrectnessSnapshots$",
+        "github.com/odvcencio/gotreesitter/grammars"
+      ],
+      "minutes": 60,
+      "profiles": [
+        "integration",
+        "nightly",
+        "release"
+      ],
+      "suite": "behavior",
+      "setup": "verification",
+      "changes": [
+        "parser"
+      ]
+    },
     "race-changes": {
       "targets": [
         "test:race"
