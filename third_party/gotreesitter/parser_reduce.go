@@ -976,9 +976,10 @@ func (p *Parser) pushOrExtendErrorNode(s *glrStack, state StateID, tok Token, no
 	}
 	pushState := p.schemeErrorRecoveryState(state)
 	errNode.parseState = pushState
-	// As in C, an error in the same state is no child that a production counts.
-	// Counted, it alone was reduced to that state again without end.
-	errNode.setExtra(pushState == state)
+	// As in C, an error that leaves the state as it is is no child that a
+	// production counts. Counted, it alone was reduced to that state again
+	// without end.
+	errNode.setExtra(pushState == s.top().state)
 	p.pushStackNode(s, pushState, errNode, entryScratch, gssScratch)
 	if nodeCount != nil {
 		*nodeCount = *nodeCount + 1
