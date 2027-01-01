@@ -164,11 +164,18 @@ func (p WorkerRowPreparer) prepare(ctx context.Context, c recordcommits.Commit, 
 		req.resultsAhead = &n
 	}
 	start, err := p.Rows.starts.Prepare(ctx, req)
-	if err == nil && start.taken != nil {
+	if err != nil {
+		return start, err
+	}
+	if start.taken != nil {
 		// A stored start keeps no view, and a commit that already ran is not prepared again.
 		return PreparedStart{}, nameTaken(start.New.Name, start.taken)
 	}
-	return start, err
+	if text, _ := args["agent_type"].(string); strings.TrimSpace(text) == "" {
+		// The row named planned work, whose agent the rules have yet to judge.
+		return start, p.judge(ctx, c.SessionID, args, start.Task.AgentType, insertWorkerRow)
+	}
+	return start, nil
 }
 
 // workerRowText preserves NULL as absence. A blob must never become an

@@ -710,6 +710,7 @@ anchors:
     envelope:
       vars:
         progress_snapshot: { type: string }
+        open_plan_item: { type: int }
         progress_missing: { type: bool }
         verify_required: { type: bool }
         pending_overlays: { type: int }

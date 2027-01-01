@@ -36,7 +36,7 @@ func FormatFirstBlock(t *testing.T, facts *oar.GuardContext, formatter *guidance
 			continue
 		}
 		decision := block.Decision
-		formatted, err := formatter.Format(decision.Code.String(), decision.Data)
+		formatted, err := formatter.Format(t.Context(), decision.Code.String(), decision.Data)
 		testutil.FailErr(t, "format guard rejection", err)
 		return formatted, true
 	}

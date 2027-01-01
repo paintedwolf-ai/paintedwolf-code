@@ -556,7 +556,7 @@ func (r *renderSuite) rejectCopyNamesOnlySchemaFields(t *testing.T) {
 			for i, sc := range entry.Scenarios {
 				vars := guidance.ScenarioVars(entry, sc)
 				vars["tool"] = tool
-				rendered, err := formatter.Format(code, vars)
+				rendered, err := formatter.Format(t.Context(), code, vars)
 				if err != nil {
 					t.Errorf("%s scenario %d for %s failed to format: %v", code, i, tool, err)
 					continue

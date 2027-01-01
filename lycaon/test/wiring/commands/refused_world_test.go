@@ -243,6 +243,8 @@ type refusalMode struct {
 	name string
 	// rules are appended to the project's approval rules.
 	rules func(refusalWitness) string
+	// prepare changes the project after the setup and before the witness.
+	prepare func(t *testing.T, project string)
 	// readOnly binds the session to a read-only tool profile before the witness.
 	readOnly bool
 	// decide answers each approval card the witness raises.
@@ -519,6 +521,9 @@ func runWitness(t *testing.T, host *programHost, w refusalWitness, mode refusalM
 	if len(w.setup) > 0 {
 		config.Responses[0].ToolCalls = w.setup
 		promptDeciding(t, s, approveCard)
+	}
+	if mode.prepare != nil {
+		mode.prepare(t, project.project)
 	}
 	if mode.readOnly {
 		s.h.SetAgentType(t, s.session, "path-explorer")

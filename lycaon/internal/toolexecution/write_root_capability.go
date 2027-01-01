@@ -48,6 +48,9 @@ func (e *Boundary) preflightWriteRoot(ctx context.Context, tool string, args map
 }
 
 func (e *Boundary) preflightWriteRootTarget(ctx context.Context, tool string, args map[string]any, tc *tools.ToolContext, root string) (*pathgrant.Subject, error) {
+	if err := e.Approvals.refuseProjectChange(ctx, tool, args, *tc, "", []hitl.NativePathTarget{{Path: root, Write: true}}); err != nil {
+		return nil, err
+	}
 	roots := tools.ConfineRootsForAction(*tc)
 	settings := confine.OverlaySettings(root, roots...)
 	folder := len(settings) > 0

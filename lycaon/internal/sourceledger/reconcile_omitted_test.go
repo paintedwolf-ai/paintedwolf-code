@@ -28,7 +28,7 @@ func TestInventoryOmissionDoesNotEstablishTrackedFileDeletion(t *testing.T) {
 				if changed {
 					writeRootFile(t, root, rel, "after\n")
 				}
-				out, err := store.Inventory.reconcileSnapshot(ctx, "p1", snapshot, onDiskRoots(root), nil, nil)
+				out, err := store.Inventory.reconcileSnapshot(ctx, "p1", snapshot, onDiskRoots(root), nil, observationCause{})
 				testutil.FailErr(t, "reconcile omitted file", err)
 				want := 0
 				if changed {
@@ -44,7 +44,7 @@ func TestInventoryOmissionDoesNotEstablishTrackedFileDeletion(t *testing.T) {
 				}
 			}
 			testutil.FailErr(t, "delete tracked file", os.Remove(filepath.Join(root, filepath.FromSlash(rel))))
-			out, err := store.Inventory.reconcileSnapshot(ctx, "p1", snapshot, onDiskRoots(root), nil, nil)
+			out, err := store.Inventory.reconcileSnapshot(ctx, "p1", snapshot, onDiskRoots(root), nil, observationCause{})
 			testutil.FailErr(t, "reconcile true deletion", err)
 			deleted, err := store.queries.GetSourceBranchHeadByFile(ctx, db.GetSourceBranchHeadByFileParams{ProjectID: "p1", BranchID: sourcebranch.Trunk.String(), FileID: head.FileID})
 			testutil.FailErr(t, "read deleted identity", err)
@@ -67,7 +67,7 @@ func TestStaleInventoryManifestDoesNotRevertNewerHead(t *testing.T) {
 	head, err := store.queries.GetSourceBranchHeadByPath(ctx, db.GetSourceBranchHeadByPathParams{ProjectID: "p1", BranchID: sourcebranch.Trunk.String(), RootID: "r1", Path: "a.txt"})
 	testutil.FailErr(t, "read recorded head", err)
 
-	out, err := store.Inventory.reconcileSnapshot(ctx, "p1", snapshot, onDiskRoots(root), nil, nil)
+	out, err := store.Inventory.reconcileSnapshot(ctx, "p1", snapshot, onDiskRoots(root), nil, observationCause{})
 	testutil.FailErr(t, "reconcile stale manifest", err)
 	current, err := store.queries.GetSourceBranchHeadByFile(ctx, db.GetSourceBranchHeadByFileParams{ProjectID: "p1", BranchID: sourcebranch.Trunk.String(), FileID: head.FileID})
 	testutil.FailErr(t, "read head after stale reconcile", err)
@@ -76,7 +76,7 @@ func TestStaleInventoryManifestDoesNotRevertNewerHead(t *testing.T) {
 	}
 
 	writeRootFile(t, root, "a.txt", "outside\n")
-	out, err = store.Inventory.reconcileSnapshot(ctx, "p1", snapshot, onDiskRoots(root), nil, nil)
+	out, err = store.Inventory.reconcileSnapshot(ctx, "p1", snapshot, onDiskRoots(root), nil, observationCause{})
 	testutil.FailErr(t, "reconcile outside edit", err)
 	current, err = store.queries.GetSourceBranchHeadByFile(ctx, db.GetSourceBranchHeadByFileParams{ProjectID: "p1", BranchID: sourcebranch.Trunk.String(), FileID: head.FileID})
 	testutil.FailErr(t, "read head after outside edit", err)
@@ -98,7 +98,7 @@ func TestReconcileSnapshotSkipsTrackedDirectoryHeads(t *testing.T) {
 	snapshot, err := store.Snapshots.Ensure(ctx, sourcesnapshot.Request{Roots: snapshotRoots(onDiskRoots(root))})
 	testutil.FailErr(t, "capture manifest", err)
 
-	out, err := store.Inventory.reconcileSnapshot(ctx, "p1", snapshot, onDiskRoots(root), nil, nil)
+	out, err := store.Inventory.reconcileSnapshot(ctx, "p1", snapshot, onDiskRoots(root), nil, observationCause{})
 	testutil.FailErr(t, "reconcile snapshot with tracked directory", err)
 	if out.recorded != 0 {
 		t.Fatalf("recorded = %d, want 0 (directory head must not reconcile as deleted file)", out.recorded)

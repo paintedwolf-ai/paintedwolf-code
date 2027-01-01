@@ -33,9 +33,8 @@ type RecordRequestHost struct {
 	Admission func() recordcommits.Admission
 	// Applied is told of each commit that was settled.
 	Applied func(recordcommits.Record)
-	// Unmatched is told of each statement that succeeded and wrote no row. id
-	// stands for that one statement.
-	Unmatched func(id string, relation recordrelations.Name, form recordrelations.WriteFormKind)
+	// Unmatched is told of each statement that succeeded and wrote no row.
+	Unmatched func(context.Context, UnmatchedWrite)
 	// Settled hears what became of the work a call left for its end.
 	Settled func(context.Context, []recordcommits.Record) error
 	// Ended is told of each commit whose end part changed records.
@@ -43,6 +42,17 @@ type RecordRequestHost struct {
 	// OnOutcomeNotices receives declared outcome notices collected at the end
 	// of a writing tool call, together with records settled at invocation end.
 	OnOutcomeNotices func(recordcommits.CallOutcomeNoticesResult)
+}
+
+// UnmatchedWrite is a statement that succeeded and wrote no row.
+type UnmatchedWrite struct {
+	// ID stands for that one statement.
+	ID       string
+	Relation recordrelations.Name
+	Form     recordrelations.WriteFormKind
+	// Staged says that its transaction holds other rows, so the stored ones are
+	// not those that the statement saw.
+	Staged bool
 }
 
 // AdmitsWrites reports whether the session's mode and the kind of call allow
@@ -258,7 +268,10 @@ func (s *session) endRequests(ctx context.Context, p *admit.Plan, auto bool, fai
 		s.records.CommitStatementWrite()
 		if told := s.store.in.Records.host.Unmatched; told != nil && s.records.StatementRows() == 0 {
 			for o := range p.RequestWrites {
-				told(fmt.Sprintf("%s/%d", s.store.in.OperationID, s.statements), recordrelations.Name(o.Name), p.RequestForm)
+				told(ctx, UnmatchedWrite{
+					ID: fmt.Sprintf("%s/%d", s.store.in.OperationID, s.statements), Relation: recordrelations.Name(o.Name), Form: p.RequestForm,
+					Staged: len(s.records.StagedRequests()) > 0,
+				})
 			}
 		}
 	case auto:

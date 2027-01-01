@@ -549,7 +549,7 @@ func TestCommandProgramTeeAndRedirectShareTheProgressGate(t *testing.T) {
 			}
 			testutil.FailErr(t, "prompt", s.prompt(t.Context()))
 			result := s.result(t)
-			for _, want := range []string{`"stop_code": "PROGRESS_MISSING"`, `"completed_effects": 0`, c.stop, "[PROGRESS_MISSING]"} {
+			for _, want := range []string{`"stop_code": "PROGRESS_MISSING"`, `"completed_effects": 0`, c.stop, "[PROGRESS_MISSING]", "INSERT INTO plan"} {
 				if !strings.Contains(result, want) {
 					t.Fatalf("missing %q in result: %s", want, result)
 				}

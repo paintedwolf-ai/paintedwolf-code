@@ -10,7 +10,7 @@ from progress import save
 from snapshot import ROOT, file_hash
 from grounding.delivery_log import GROUNDED_VERDICTS
 
-VERSION = 1
+VERSION = 2
 
 
 def _boundary_reasons(source):
@@ -210,10 +210,33 @@ def _read_session(db, row, project_id):
                 'run_id': v['run_id'], 'phase': v['phase'], 'status': v['status'],
                 'submission': _json_or(v['evidence_json'], {}), 'outcome': _json_or(v['response_json'], {}),
             })
+    records = [
+        _record_row(r['tool_call_id'], r['created_at'], outcome, row)
+        for r in db.execute(
+            'SELECT tool_call_id, created_at, commit_outcome, end_outcome FROM record_commits '
+            'WHERE session_id = ? ORDER BY created_at, operation_id, position',
+            (sid,),
+        )
+        for outcome in (_json_or(r['commit_outcome'], {}), _json_or(r['end_outcome'], {}))
+        for row in outcome.get('rows') or ([outcome] if outcome.get('status') == 'refused' else [])
+    ]
+    waits = [
+        dict(w) for w in db.execute(
+            'SELECT id, tool_call_id, status, created_at FROM wait_leases WHERE session_id = ? ORDER BY created_at, id',
+            (sid,),
+        )
+    ]
     return {
         'id': sid, 'parent_id': row['parent_session_id'] or '', 'messages': messages,
         'invocations': invocations, 'checkpoints': checkpoints, 'verdicts': verdicts, 'workflows': workflows,
+        'records': records, 'waits': waits,
     }
+
+
+def _record_row(call, at, outcome, row):
+    return {'tool_call_id': call, 'created_at': at, 'status': outcome['status'],
+            'relation': row.get('relation', ''), 'outcome': row.get('outcome', ''),
+            'row_id': row.get('row_id', ''), 'job_id': row.get('job_id', ''), 'facts': row.get('facts') or {}}
 
 
 def snapshot_evidence(row, roots, matches_delivered):

@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/syntaxhealth"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
+	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 )
 
 // editorDocumentsBridge adapts Painted Wolf's live tools.EditorDocuments
@@ -30,6 +31,8 @@ type editorDocumentsBridge struct {
 	started map[string]int64
 	// startErr is why they could not be read.
 	startErr error
+	// taken reports what the reviewed changes take away once they are published.
+	taken *sourceview.PendingReports
 }
 
 type editorRootKey struct{ id, branch string }
@@ -183,6 +186,17 @@ func (b *editorDocumentsBridge) preview(ctx context.Context, at pythonruntime.Ca
 	if err != nil {
 		return tools.FileChange{}, err
 	}
+	open, ok, err := b.docs.OpenDocument(ctx, b.projectID, sourcebranch.ID(at.Branch), at.RootID, at.RelPath)
+	if err != nil {
+		return tools.FileChange{}, err
+	}
+	if ok && !open.Absent {
+		taken, err := sourceview.CheckReplaced(ctx, b.tc, sourceview.Replaced{Abs: target.Abs, SHA256: open.SHA256, Document: &open})
+		if err != nil {
+			return tools.FileChange{}, err
+		}
+		b.taken.Hold(target.Abs, taken)
+	}
 	return native.PreviewDocumentEdit(ctx, b.tc, b.docs, target, edit)
 }
 
@@ -267,6 +281,7 @@ func (b *editorDocumentsBridge) PublishDraft(
 			before = &doc.Text
 		}
 		native.RecordFileEdit(b.tc, rootID, relPath, before, res.Document.Text, false)
+		b.taken.Report(ctx, b.tc, target.Abs)
 		b.tc.WroteText(ctx, target.Abs, syntaxhealth.BeforeText(before), res.Document.Text)
 	}
 

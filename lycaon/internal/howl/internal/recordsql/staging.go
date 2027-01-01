@@ -305,14 +305,15 @@ func (t *table) authorize(rel recordrelations.Relation, a recordrelations.WriteA
 // checkRequired enforces NOT NULL on the columns this agent writes and names the
 // column that has no value. Columns in op.HostDefaults may be omitted on insert
 // so the service alone supplies their defaults; an explicit NULL is still
-// refused.
+// refused. An update answers only for the columns that it sets.
 func (t *table) checkRequired(rel recordrelations.Relation, dec recordrelations.WriteDecision, row recordrelations.WriteAttempt, position int) error {
 	insert := row.Form == recordrelations.WriteFormInsert || row.Form == recordrelations.WriteFormInsertSelect
 	for _, col := range t.rel.object.Columns {
 		if col.Hidden || !col.Required || rel.Write.IsHostColumn(col.Name) || dec.HostFills(col.Name) || row.Values[col.Name] != nil {
 			continue
 		}
-		if insert && slices.Contains(dec.Operation.HostDefaults, col.Name) && !slices.Contains(row.Columns, col.Name) {
+		written := slices.Contains(row.Columns, col.Name)
+		if !written && (!insert || slices.Contains(dec.Operation.HostDefaults, col.Name)) {
 			continue
 		}
 		return t.refuseValue(rel, position, map[string]any{"field": col.Name, "reason": "value_required"})

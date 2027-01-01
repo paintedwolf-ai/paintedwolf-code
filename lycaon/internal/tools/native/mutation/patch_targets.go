@@ -182,7 +182,7 @@ func (o *Owners) PublishPatchTarget(ctx context.Context, tc tools.ToolContext, t
 		if err := o.Revisions.Verify(ctx, tc, target.source); err != nil {
 			return effect, err
 		}
-		deleted, err := o.Operations.Delete.Delete(ctx, native.DeleteInput{Memory: o.Revisions.Memory, Paths: []string{target.OldAbs}, FilesOnly: true}, tc)
+		deleted, err := o.Operations.Delete.Delete(ctx, native.DeleteInput{Memory: o.Revisions.Memory, Paths: []string{target.OldAbs}, FilesOnly: true, Matched: true}, tc)
 		if err != nil {
 			return effect, err
 		}

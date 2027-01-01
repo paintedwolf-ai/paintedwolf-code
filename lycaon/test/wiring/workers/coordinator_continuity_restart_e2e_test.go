@@ -79,8 +79,8 @@ func runCompactionRestartScenario(t *testing.T, mode restartScenarioMode) {
 					for i := len(req.Messages) - 1; i >= 0; i-- {
 						if req.Messages[i].Role != api.MessageRoleSystem {
 							p := req.Messages[i].Content
-							if len(p) > 220 {
-								p = p[:220]
+							if len(p) > 3000 {
+								p = p[:3000]
 							}
 							t.Logf("  phase1 last non-sys[%d] role=%s content=%q", i, req.Messages[i].Role, p)
 							break
@@ -98,7 +98,7 @@ func runCompactionRestartScenario(t *testing.T, mode restartScenarioMode) {
 						return modelcall.Completion{ToolCalls: []api.ToolCall{runsOnRecords(
 							"INSERT INTO user_questions(question, response_type, options) VALUES ('Confirm target scope?', 'single_choice', json_array('Proceed', 'Stop'))")}}
 					}
-					return modelcall.Completion{ToolCalls: []api.ToolCall{waitsOnRecords(workersIdle)}}
+					return modelcall.Completion{ToolCalls: []api.ToolCall{{ID: uuid.NewString(), Name: "command", Args: wiring.WaitForWorkers()}}}
 				case 3:
 					if mode == restartCrashGapNoHold {
 						return modelcall.Completion{Content: "Waiting for worker w-recover to complete."}
@@ -141,6 +141,9 @@ func runCompactionRestartScenario(t *testing.T, mode restartScenarioMode) {
 		// Wait for Phase 1's prompt turn to dispatch w-recover and arm a wait or a question.
 		awaitStore1 := &await.Store{DB: h1.DB}
 		testutil.WaitFor(t, "phase 1 worker dispatched and wait or hold armed", func() bool {
+			if t.Failed() {
+				t.FailNow()
+			}
 			tks, listErr := h1.Workers.Tasks.ListBySession(ctx, sess.ProjectID, sess.ID)
 			if listErr != nil || len(tks) != 1 {
 				return false

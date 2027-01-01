@@ -25,6 +25,8 @@ func TestWatchKeysIdentifySiblingRows(t *testing.T) {
 		"shared_findings":    {SharedFindingsRow{FindingId: "1"}, SharedFindingsRow{FindingId: "2"}},
 		"review_runs":        {ReviewRunsRow{RunId: "1"}, ReviewRunsRow{RunId: "2"}},
 		"review_assignments": {ReviewAssignmentsRow{AssignmentId: "1"}, ReviewAssignmentsRow{AssignmentId: "2"}},
+		"scan_requests":      {ScanRequestsRow{RequestId: "1"}, ScanRequestsRow{RequestId: "2"}},
+		"process_details":    {ProcessDetailsRow{Id: "1"}, ProcessDetailsRow{Id: "2"}},
 		"scan_runs":          {ScanRunsRow{ScanId: "1"}, ScanRunsRow{ScanId: "2"}},
 		"scan_findings":      {ScanFindingsRow{ScanId: "1", Fingerprint: "1"}, ScanFindingsRow{ScanId: "2", Fingerprint: "1"}, ScanFindingsRow{ScanId: "1", Fingerprint: "2"}},
 		"scan_groups":        {ScanGroupsRow{GroupId: "1"}, ScanGroupsRow{GroupId: "2"}},
