@@ -25,7 +25,7 @@ func TestFloorTransitionPreservesRequestedAndExpiresFloorOnly(t *testing.T) {
 	l := NewLedger()
 
 	investigateFloor := []string{"ask_user", "command", "python", "recall", "request_tools", "update_progress"}
-	investigateLoadable := []string{"answer_decision", "instruct_worker", "secret_generate", "task", "verify", "wait", "web_search", "worker_cancel", "worker_history"}
+	investigateLoadable := []string{"answer_decision", "instruct_worker", "secret_generate", "task", "wait", "web_search", "worker_cancel", "worker_history"}
 	allAuthorized := append(append([]string(nil), investigateFloor...), append(investigateLoadable, "promote_overlay", "preview_overlay", "reject_overlay", "shelve_overlay")...)
 
 	// Receipt 5 equivalent: open investigate, predict secret_generate, request worker + web_search.
@@ -48,7 +48,7 @@ func TestFloorTransitionPreservesRequestedAndExpiresFloorOnly(t *testing.T) {
 	}
 
 	// Receipt 13 equivalent: move to implement_overlay_promote with worker + overlay tools on floor.
-	promoteFloor := []string{"answer_decision", "ask_user", "command", "instruct_worker", "preview_overlay", "promote_overlay", "python", "recall", "reject_overlay", "request_tools", "shelve_overlay", "task", "update_progress", "verify", "wait", "worker_cancel", "worker_history"}
+	promoteFloor := []string{"answer_decision", "ask_user", "command", "instruct_worker", "preview_overlay", "promote_overlay", "python", "recall", "reject_overlay", "request_tools", "shelve_overlay", "task", "update_progress", "wait", "worker_cancel", "worker_history"}
 	promoteLoadable := []string{"secret_generate", "web_search"}
 	promoteSurface := Surface{Immediate: promoteFloor, Loadable: promoteLoadable, Authorized: allAuthorized}
 
@@ -91,8 +91,8 @@ func TestFloorTransitionPreservesRequestedAndExpiresFloorOnly(t *testing.T) {
 	if got := sortedActive(restarted, "s1"); !slices.Equal(got, wantRestoredActive) {
 		t.Fatalf("return active = %v, want %v", got, wantRestoredActive)
 	}
-	// Floor-only tools from promote (promote_overlay, verify) must NOT leak into standing or active.
-	for _, floorOnly := range []string{"promote_overlay", "preview_overlay", "reject_overlay", "shelve_overlay", "verify"} {
+	// Floor-only tools from promote (promote_overlay) must NOT leak into standing or active.
+	for _, floorOnly := range []string{"promote_overlay", "preview_overlay", "reject_overlay", "shelve_overlay"} {
 		if restarted.Active("s1")[floorOnly] {
 			t.Fatalf("floor-only tool %s leaked into active after leaving promote", floorOnly)
 		}

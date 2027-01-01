@@ -3,7 +3,6 @@ package toolexecution
 import (
 	"context"
 	"errors"
-	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/authzledger"
@@ -89,17 +88,10 @@ func (e *Approvals) decisionQuieted(chat string, in toolApprovalRaise) bool {
 	if screen != nil && (screen.Contested || len(screen.Recipients) > 1) {
 		return false
 	}
-	quieted := func(key string) bool {
+	return hitl.DecisionFullyQuieted(in.Decision, screen, hitl.GrantKey(in.Action).String(), func(key string) bool {
 		_, ok := e.approvalGate.AskQuietLive(chat, key)
 		return ok
-	}
-	// The decision cites one rule; every rule that asks needs its own quiet.
-	if slices.Contains(in.Decision.Gates(), api.GateUserRule) && slices.ContainsFunc(in.ApprovalMatches, func(match hitl.ApprovalRuleMatch) bool {
-		return !quieted(gate.Reason{Gate: api.GateUserRule, Subject: match.Category + ":" + match.Pattern}.Segment())
-	}) {
-		return false
-	}
-	return hitl.DecisionFullyQuieted(in.Decision, screen, hitl.GrantKey(in.Action).String(), quieted)
+	})
 }
 
 func (e *Approvals) noteQuietSuppressed(chat string, in toolApprovalRaise) {

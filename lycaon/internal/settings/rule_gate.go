@@ -3,6 +3,7 @@ package settings
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
@@ -227,50 +228,67 @@ func patternSpecificity(pattern string) int {
 	return n
 }
 
-// matchCommandRules returns the winning rule and matching command unit.
-func matchCommandRules(rules []ApprovalRule, units []string) (ApprovalRule, string, bool) {
-	var matches []ApprovalRule
-	matchedBy := make(map[string]string, len(rules))
+// matchedRule is a rule that matches an action, and what of the action it matched.
+type matchedRule struct {
+	rule    ApprovalRule
+	subject string
+}
+
+// byPrecedence puts the rule that wins first.
+func byPrecedence(matches []matchedRule, less func(a, b ApprovalRule) bool) []matchedRule {
+	slices.SortStableFunc(matches, func(a, b matchedRule) int {
+		switch {
+		case less(b.rule, a.rule):
+			return -1
+		case less(a.rule, b.rule):
+			return 1
+		}
+		return 0
+	})
+	return matches
+}
+
+func matchingCommandRules(rules []ApprovalRule, units []string) []matchedRule {
+	var matches []matchedRule
 	for _, r := range rules {
 		if r.Category != ApprovalCategoryCommand {
 			continue
 		}
-		for _, unit := range units {
-			if !MatchCommandPattern(unit, r.Pattern) {
-				continue
-			}
-			matches = append(matches, r)
-			matchedBy[r.Pattern] = unit
-			break
+		if i := slices.IndexFunc(units, func(unit string) bool { return MatchCommandPattern(unit, r.Pattern) }); i >= 0 {
+			matches = append(matches, matchedRule{r, units[i]})
 		}
 	}
-	rule, ok := winningRule(matches)
-	if !ok {
-		return ApprovalRule{}, "", false
-	}
-	return rule, matchedBy[rule.Pattern], true
+	return byPrecedence(matches, rulePrecedenceLess)
 }
 
-func matchGeneralRules(rules []ApprovalRule, action hitl.ProposedAction) (ApprovalEffect, ApprovalRule, bool) {
-	var matches []ApprovalRule
+// matchCommandRules returns the winning rule and matching command unit.
+func matchCommandRules(rules []ApprovalRule, units []string) (ApprovalRule, string, bool) {
+	matches := matchingCommandRules(rules, units)
+	if len(matches) == 0 {
+		return ApprovalRule{}, "", false
+	}
+	return matches[0].rule, matches[0].subject, true
+}
+
+func matchingGeneralRules(rules []ApprovalRule, action hitl.ProposedAction) []matchedRule {
+	var matches []matchedRule
 	for _, r := range rules {
 		if r.Category == ApprovalCategoryCommand || r.Category == ApprovalCategoryHostResource {
 			continue
 		}
 		if ruleMatches(r, action) {
-			matches = append(matches, r)
+			matches = append(matches, matchedRule{r, generalRuleSubject(r, action)})
 		}
 	}
+	return byPrecedence(matches, func(a, b ApprovalRule) bool { return generalRulePrecedenceLess(a, b, action) })
+}
+
+func matchGeneralRules(rules []ApprovalRule, action hitl.ProposedAction) (ApprovalEffect, ApprovalRule, bool) {
+	matches := matchingGeneralRules(rules, action)
 	if len(matches) == 0 {
 		return "", ApprovalRule{}, false
 	}
-	best := matches[0]
-	for _, r := range matches[1:] {
-		if generalRulePrecedenceLess(best, r, action) {
-			best = r
-		}
-	}
-	return best.Effect, best, true
+	return matches[0].rule.Effect, matches[0].rule, true
 }
 
 // generalRulePrecedenceLess keeps deny first, then ranks exact tools above
@@ -313,25 +331,26 @@ func matchedEntryName(pattern string, invocation hitl.ActionInvocation) string {
 	return matchedToolName(pattern, hitl.ActionInvocation{Tool: invocation.EntryTool, ActionEntry: hitl.ActionEntry{Check: invocation.Check}})
 }
 
-// EvaluateHostResourceSubjects resolves policy across resource IDs and families.
-func EvaluateHostResourceSubjects(rules []ApprovalRule, subjects []string) (ApprovalEffect, ApprovalRule, bool) {
-	var matches []ApprovalRule
-	for _, rule := range rules {
-		if rule.Category != ApprovalCategoryHostResource {
+func matchingHostResourceRules(rules []ApprovalRule, subjects []string) []matchedRule {
+	var matches []matchedRule
+	for _, r := range rules {
+		if r.Category != ApprovalCategoryHostResource {
 			continue
 		}
-		for _, subject := range subjects {
-			if matchGlob(rule.Pattern, subject) {
-				matches = append(matches, rule)
-				break
-			}
+		if i := slices.IndexFunc(subjects, func(subject string) bool { return matchGlob(r.Pattern, subject) }); i >= 0 {
+			matches = append(matches, matchedRule{r, subjects[i]})
 		}
 	}
-	rule, ok := winningRule(matches)
-	if !ok {
+	return byPrecedence(matches, rulePrecedenceLess)
+}
+
+// EvaluateHostResourceSubjects resolves policy across resource IDs and families.
+func EvaluateHostResourceSubjects(rules []ApprovalRule, subjects []string) (ApprovalEffect, ApprovalRule, bool) {
+	matches := matchingHostResourceRules(rules, subjects)
+	if len(matches) == 0 {
 		return "", ApprovalRule{}, false
 	}
-	return rule.Effect, rule, true
+	return matches[0].rule.Effect, matches[0].rule, true
 }
 
 // ExactHostResourceRule returns the rule stored for one resource ID.
@@ -421,15 +440,6 @@ func matchedToolName(pattern string, invocation hitl.ActionInvocation) string {
 // commandIdentity is the tool a command runs as and the command's own name.
 type commandIdentity struct{ tool, command string }
 
-// launchCommands are the commands an action may run as: the one bound, or each
-// that the installed programs of an external launch may be.
-func launchCommands(invocation hitl.ActionInvocation) []commandIdentity {
-	if installed := installedIdentities(invocation); len(installed) > 0 {
-		return installed
-	}
-	return []commandIdentity{{strings.TrimSpace(invocation.Tool), invocation.NativeCommand}}
-}
-
 // installedIdentities are those of the host's own commands that the installed
 // programs of an external launch may run as. Any other program has none: its
 // name is not a host tool's, whatever it spells.
@@ -439,7 +449,7 @@ func installedIdentities(invocation hitl.ActionInvocation) []commandIdentity {
 	}
 	var identities []commandIdentity
 	for _, stage := range invocation.BoundStages {
-		for _, name := range commandprogram.InstalledCommands(stage.Argv) {
+		for _, name := range commandprogram.InstalledCommands(stage.Argv).Names {
 			tool, err := commandprogram.StageTool(name)
 			if err != nil || tool == "" {
 				tool = name
@@ -448,6 +458,33 @@ func installedIdentities(invocation hitl.ActionInvocation) []commandIdentity {
 		}
 	}
 	return identities
+}
+
+// unreadStart is the program of an external launch that starts a command which its
+// words do not name, where rules has one on a command.
+func unreadStart(rules []ApprovalRule, invocation hitl.ActionInvocation) string {
+	if !toolcontract.IsExternalLaunchForm(invocation.NativeCommand) || !slices.ContainsFunc(rules, isCommandRule) {
+		return ""
+	}
+	for _, stage := range invocation.BoundStages {
+		if program := commandprogram.InstalledCommands(stage.Argv).Unread; program != "" {
+			return program
+		}
+	}
+	return ""
+}
+
+// isCommandRule reports a rule on a command: on its words, or on the tool or the
+// name of one of the host's own commands.
+func isCommandRule(rule ApprovalRule) bool {
+	if rule.Category != ApprovalCategoryTool {
+		return rule.Category == ApprovalCategoryCommand
+	}
+	pattern := strings.TrimSpace(rule.Pattern)
+	return slices.ContainsFunc(commandprogram.CommandNames(), func(name string) bool {
+		tool, err := commandprogram.StageTool(name)
+		return pattern == name || matchGlob(pattern, name) || err == nil && tool != "" && (pattern == tool || matchGlob(pattern, tool))
+	})
 }
 
 // ToolClassWrite is the approval-rule pattern naming every tool that writes a

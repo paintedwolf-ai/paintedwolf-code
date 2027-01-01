@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"go/format"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -171,7 +173,6 @@ func validateNativeManifest(cfg nativemanifest.Config, retirements map[string]to
 		cfg.ValidateToolClasses,
 		cfg.ValidateBoundedInProcess,
 		cfg.ValidateChunkablePayload,
-		cfg.ValidateDetachAfterBudget,
 		cfg.ValidateSessionScope,
 		cfg.ValidateSocketArg,
 		cfg.ValidateCommandActivity,
@@ -181,7 +182,6 @@ func validateNativeManifest(cfg nativemanifest.Config, retirements map[string]to
 		cfg.ValidatePaginatedArguments,
 		cfg.ValidateKeystrokeArg,
 		cfg.ValidateDisplayOnlyArgs,
-		cfg.ValidateRootlessCallArgs,
 		cfg.ValidateMultiRoot,
 	} {
 		if err := check(known); err != nil {
@@ -300,9 +300,6 @@ func renderContractRow(b *bytes.Buffer, row nativemanifest.ToolContractRow) erro
 	if row.SurveyNeutral {
 		b.WriteString(", SurveyNeutral: true")
 	}
-	if row.DetachAfterBudget {
-		b.WriteString(", DetachAfterBudget: true")
-	}
 	if row.SessionScope != "" {
 		scope, err := sessionScopeConstant(row.SessionScope)
 		if err != nil {
@@ -382,7 +379,6 @@ func renderToolContracts(cfg nativemanifest.Config, retirements map[string]toolR
 	}
 	b.WriteString("}\n\n")
 	writeToolArgTable(&b, "compiledGrantIdentityNeutralArgs", cfg.GrantIdentityNeutralArgRows())
-	writeToolArgTable(&b, "compiledRootlessCallArgs", cfg.RootlessCallArgRows())
 	b.WriteString("var compiledResourceImplied = map[string][]string{\n")
 	for _, fact := range cfg.ResourceImpliedFacts() {
 		b.WriteString("\t")
@@ -440,6 +436,12 @@ func renderToolContracts(cfg nativemanifest.Config, retirements map[string]toolR
 	}
 	b.WriteString("}\n\n")
 	renderRetirements(&b, retirements)
+	b.WriteString("\n// Command operations nothing can run any more.\n")
+	b.WriteString("var compiledRetiredOperations = map[string]bool{\n")
+	for _, operation := range slices.Sorted(maps.Keys(cfg.CommandActivity.Retired.Operations)) {
+		b.WriteString("\t" + strconv.Quote(operation) + ": true,\n")
+	}
+	b.WriteString("}\n")
 	return b.Bytes(), nil
 }
 
@@ -526,8 +528,6 @@ func turnOrderConstant(value string) (string, error) {
 	switch value {
 	case "", nativemanifest.TurnOrderNormal:
 		return "TurnOrderNormal", nil
-	case nativemanifest.TurnOrderLate:
-		return "TurnOrderLate", nil
 	case nativemanifest.TurnOrderTerminal:
 		return "TurnOrderTerminal", nil
 	default:

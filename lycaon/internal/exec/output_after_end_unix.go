@@ -3,10 +3,12 @@
 package exec
 
 import (
+	"cmp"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
-	"sync/atomic"
+	"syscall"
 	"time"
 )
 
@@ -23,8 +25,10 @@ type keptOutput struct {
 type outputReader struct {
 	from *os.File
 	to   io.Writer
-	// ended is set once nobody waits for the command's output any more.
-	ended  atomic.Bool
+	// cut says that the copying ended at the wait's limit, before the output did.
+	cut bool
+	// rest is how much may still be read after that.
+	rest   int
 	copied chan error
 }
 
@@ -84,45 +88,102 @@ func (k *keptOutput) started() {
 	}
 }
 
+// next is the writer into a next stage's pipe, or nil.
+func (r *outputReader) next() *consumerWriter {
+	if to, ok := r.to.(*consumerWriter); ok && to.pipe != nil {
+		return to
+	}
+	return nil
+}
+
 func (r *outputReader) copy() {
 	defer func() { _ = r.from.Close() }()
 	_, err := io.Copy(r.to, r)
+	onward := r.cut
+	if r.next() != nil && errors.Is(err, os.ErrDeadlineExceeded) {
+		onward, err = true, nil // nobody reads the next stage's pipe
+	}
 	r.copied <- err
-	if r.ended.Load() {
-		_, _ = io.Copy(io.Discard, r.from)
+	for onward {
+		_, err := io.Copy(io.Discard, r.from)
+		onward = errors.Is(err, os.ErrDeadlineExceeded) // the limit for the reading above
+		_ = r.from.SetReadDeadline(time.Time{})
 	}
 }
 
 func (r *outputReader) Read(p []byte) (int, error) {
+	if r.cut {
+		return r.readRest(p)
+	}
 	n, err := r.from.Read(p)
-	if r.ended.Load() {
-		return 0, io.EOF
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		r.cut, r.rest = true, pipeCapacity
+		_ = r.from.SetReadDeadline(time.Time{}) // the reads that follow do not wait
+		return r.readRest(p)
 	}
 	return n, err
 }
 
+// pipeCapacity is the most that a pipe holds by default.
+const pipeCapacity = 64 << 10
+
+// readRest reads what was in the pipe at the limit: a command that ended long ago
+// has written it, though its reader comes to it only now.
+func (r *outputReader) readRest(p []byte) (int, error) {
+	if p = p[:min(len(p), r.rest)]; len(p) == 0 {
+		return 0, io.EOF
+	}
+	conn, err := r.from.SyscallConn()
+	if err != nil {
+		return 0, err
+	}
+	var n int
+	var readErr error
+	if err := conn.Read(func(fd uintptr) bool {
+		n, readErr = syscall.Read(int(fd), p)
+		return true
+	}); err != nil {
+		return 0, err
+	}
+	if n <= 0 {
+		r.cut = readErr != nil // otherwise the output ended by itself
+		return 0, io.EOF
+	}
+	r.rest -= n
+	return n, nil
+}
+
 // wait returns once the output has ended, or once the command has for the given
-// time, as exec.Cmd.Wait does with its WaitDelay.
+// time, as exec.Cmd.Wait does with its WaitDelay. Like that one it returns only
+// after the last write to the command's writers: at the limit it ends the reading,
+// which a program can hold up, and then waits for what was read to be written. Into
+// the pipe of a next stage that has ended too, a program can hold up the writing as
+// well, so that ends in the same way.
 func (k *keptOutput) wait(within time.Duration) error {
-	var late <-chan time.Time
 	if within > 0 {
-		timer := time.NewTimer(within)
-		defer timer.Stop()
-		late = timer.C
+		done := make(chan struct{})
+		defer close(done)
+		for _, reader := range k.readers {
+			if next := reader.next(); next != nil {
+				go next.limitWrites(within, done)
+			}
+		}
+		limit := time.AfterFunc(within, func() {
+			for _, reader := range k.readers {
+				_ = reader.from.SetReadDeadline(time.Now())
+			}
+		})
+		defer limit.Stop()
 	}
 	var first error
+	cut := false
 	for _, reader := range k.readers {
-		select {
-		case err := <-reader.copied:
-			if first == nil {
-				first = err
-			}
-		case <-late:
-			for _, open := range k.readers {
-				open.ended.Store(true)
-			}
-			return exec.ErrWaitDelay
-		}
+		err := <-reader.copied
+		first = cmp.Or(first, err)
+		cut = cut || reader.cut
+	}
+	if cut {
+		return exec.ErrWaitDelay
 	}
 	return first
 }

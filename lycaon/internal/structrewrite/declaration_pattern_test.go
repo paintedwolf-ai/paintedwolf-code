@@ -105,14 +105,6 @@ func TestResultLessFuncPatternDoesNotMatchClosure(t *testing.T) {
 	}
 }
 
-func TestResultLessFuncPatternDoesNotRewriteClosure(t *testing.T) {
-	res := run(t, Request{LangName: "go", Source: []byte(declSrc),
-		Pattern: `func Run($$$ARGS) { $$$BODY }`, Fix: `func Run($$$ARGS) { panic("x") }`})
-	if res.Changed {
-		t.Fatalf("pattern rewrote an unrelated node:\n%s", res.Rewritten)
-	}
-}
-
 func TestUnbalancedPatternIsRejected(t *testing.T) {
 	if _, err := Run(t.Context(), Request{LangName: "go", Source: []byte(declSrc),
 		Pattern: `func Run($$$ARGS) {`}); err == nil {

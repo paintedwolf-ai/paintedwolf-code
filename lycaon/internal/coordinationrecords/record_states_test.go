@@ -298,7 +298,7 @@ func (e emptySecrets) List(context.Context, string, string) ([]secretcap.Metadat
 // cannot be read: the first is an empty answer, the second fails.
 func TestEveryCoordinationRelationTellsUnreadFromEmpty(t *testing.T) {
 	const nothing, unread = "nothing recorded", "source unreadable"
-	owners := []string{"workers", "handoff", "worker_merge", "findings", "board", "workflows", "secrets"}
+	owners := []string{"workers", "worker_merge", "findings", "board", "workflows", "secrets"}
 	table := map[recordrelations.Name]map[string]recordtest.Answer{}
 	for _, rel := range recordrelations.All() {
 		sql := "SELECT * FROM " + string(rel.Name)

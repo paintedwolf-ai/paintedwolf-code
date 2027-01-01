@@ -15,7 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
-	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 )
 
 // openDocumentState brings the open a.txt, saved as "saved\n", into a state.
@@ -88,14 +87,6 @@ func TestCommandsAgreeOnAnOpenDocumentInEveryState(t *testing.T) {
 						t.Fatalf("read %q, want %q", read.Bytes, state.shown)
 					}
 					read.Close()
-				}
-				abs := filepath.Join(f.root, "a.txt")
-				searched, open := sourceview.DraftsFor(t.Context(), f.tctx).Lookup(abs)
-				if !open {
-					searched, _ = os.ReadFile(abs)
-				}
-				if string(searched) != string(state.shown) {
-					t.Errorf("a search reads %q, want %q", searched, state.shown)
 				}
 				current, err := f.service.ResolveSourceSnapshot(t.Context(), f.project, projectsource.SourceReadRequest{RootID: f.rootID, Path: "a.txt"}, editordoc.ObserveCurrent)
 				if (err == nil) != (state.shown != nil) && name != "diverged" {

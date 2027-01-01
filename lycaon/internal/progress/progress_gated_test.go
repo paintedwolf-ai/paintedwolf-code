@@ -16,8 +16,8 @@ func TestTurnHasProgressGatedTool(t *testing.T) {
 	if !TurnHasProgressGatedTool([]string{"read", "write"}) {
 		t.Fatal("write should be progress-gated")
 	}
-	if !IsProgressGatedTool("edit") || !IsProgressGatedTool("replace_lines") || !IsProgressGatedTool("restore_version") {
-		t.Fatal("edit, replace_lines, and restore_version should be progress-gated")
+	if !IsProgressGatedTool("restore_version") {
+		t.Fatal("restore_version should be progress-gated")
 	}
 }
 

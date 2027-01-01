@@ -6,7 +6,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// attachWorkerReservations gives each worker the handoff_reserve paths its
+// attachWorkerReservations gives each worker the reserved paths its
 // live round holds.
 func attachWorkerReservations(workers []api.BoardWorker, reservations []api.BoardReservationEntry) []api.BoardWorker {
 	if len(workers) == 0 || len(reservations) == 0 {

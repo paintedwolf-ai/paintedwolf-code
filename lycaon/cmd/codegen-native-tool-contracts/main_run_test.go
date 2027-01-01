@@ -130,13 +130,6 @@ func TestRunReturnsManifestValidationErrors(t *testing.T) {
 			want: "chunkable_payload",
 		},
 		{
-			name: "detach after budget",
-			mutate: func(cfg *nativemanifest.Config) {
-				cfg.DetachAfterBudget = append(cfg.DetachAfterBudget, "missing_tool")
-			},
-			want: "detach_after_budget",
-		},
-		{
 			name: "session scope",
 			mutate: func(cfg *nativemanifest.Config) {
 				cfg.SessionScope["missing_tool"] = "worker_child"
@@ -170,13 +163,6 @@ func TestRunReturnsManifestValidationErrors(t *testing.T) {
 				cfg.Properties.GrantIdentityNeutralArgs["missing_tool"] = []string{"path"}
 			},
 			want: "grant_identity_neutral_args",
-		},
-		{
-			name: "rootless call arguments",
-			mutate: func(cfg *nativemanifest.Config) {
-				cfg.Properties.RootlessCallArgs["missing_tool"] = []string{"content"}
-			},
-			want: "rootless_call_args",
 		},
 		{
 			name: "path mutations",

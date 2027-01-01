@@ -16,15 +16,14 @@ with vulnerable and safe examples for every rule in the
 | Capability | Tool | Coverage |
 |------------|------|----------|
 | Security findings | `scan_*` (OpenGrep rules) | Languages with a scan path |
-| Outline, structural search and rewrite, mutation syntax health | `read(symbol=…)`, `grep(structural: true)`, `code_rewrite`, `write` | Every listed language |
+| Outline and syntax health of a change | Den source viewer; `command` file writes | Every listed language |
 | Go to definition | Den editor | Every listed language: [what the name refers to](#what-a-name-refers-to), else the declarations with that name |
 | Syntax highlighting | Den source viewer and diff | Every listed language |
 | Package registry | Egress baseline and package-action review | [Package registries](#package-registries) |
 
 ## The list
 
-`Grammar` is the `lang` value for `grep` and `code_rewrite`; `—` means no
-security rules are selected. JSP is also scanned as an embedded format.
+`—` means no security rules are selected. JSP is also scanned as an embedded format.
 `filekind.Detect` decides which file gets which grammar: by its name, else by
 its first line, and for a single file also by its text.
 

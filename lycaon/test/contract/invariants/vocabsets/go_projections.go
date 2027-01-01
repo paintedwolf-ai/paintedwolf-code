@@ -7,8 +7,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/webresearch"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 	"github.com/paintedwolf-ai/snib"
@@ -54,29 +52,6 @@ func goTableValue(info *types.Info, lit *ast.CompositeLit, module string) string
 	return ""
 }
 
-// The form registry has a command builder for exactly the tools the catalog
-// gives a command form.
-func checkFormRegistry(r *invariants.Run) {
-	language, err := toolcontract.ReadOnlyLanguageV1()
-	if err != nil {
-		r.Fatalf("load command form catalog: %v", err)
-	}
-	var want, have []string
-	for _, item := range language.Tools {
-		if item.Disposition == toolcontract.DispositionToolAndCommandForm {
-			want = append(want, item.Tool)
-		}
-	}
-	for _, form := range toolreach.FormTools() {
-		have = append(have, form.Name)
-	}
-	slices.Sort(want)
-	slices.Sort(have)
-	if len(want) == 0 || !slices.Equal(have, want) {
-		r.ReportInput(snib.InputSite{File: "lycaon/internal/toolreach/form.go", Key: "=formRegistry"}, invariants.ID{Call: "check", Finding: "violation", Key: "=formRegistry"}, "command forms are registered for %q, want %q", have, want)
-	}
-}
-
 // Validate even the missing-table case: a removed or empty dispatch
 // cannot be mistaken for a successful search with no matching sets.
 func checkCatalogTables(r *invariants.Run, sets []LiteralSet) {
@@ -93,7 +68,6 @@ func checkCatalogTables(r *invariants.Run, sets []LiteralSet) {
 			shapes[strings.TrimSpace(entry.FamilyParams["shape"])] = true
 		}
 	}
-	checkFormRegistry(r)
 	for _, projection := range []struct{ file, binding, domain, group string }{
 		{"tools/native/command/program_child_output.go", "*programRun.childOutputs", "InvocationOutputStream", "process"},
 	} {

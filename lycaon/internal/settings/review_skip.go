@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/pathglob"
 	"gopkg.in/yaml.v3"
 )
@@ -56,7 +57,7 @@ func validateSkipTargetPath(rawPath string) (string, error) {
 
 func reviewRuleAppliesToTool(rule ContentReviewRule, tool string) bool {
 	ruleTool := strings.TrimSpace(rule.Tool)
-	return ruleTool == "" || ruleTool == tool
+	return ruleTool == "" || toolcontract.ReviewNameCovers(ruleTool, tool)
 }
 
 func reviewRuleIsActive(rule ContentReviewRule, now time.Time) bool {
@@ -64,7 +65,7 @@ func reviewRuleIsActive(rule ContentReviewRule, now time.Time) bool {
 }
 
 func reviewRuleIsExactForTarget(rule ContentReviewRule, tool, normalizedTarget string) bool {
-	if strings.TrimSpace(rule.Tool) != tool {
+	if strings.TrimSpace(rule.Tool) == "" || !reviewRuleAppliesToTool(rule, tool) {
 		return false
 	}
 	rawPattern := rule.Path

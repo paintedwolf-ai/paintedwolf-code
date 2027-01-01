@@ -86,7 +86,6 @@ const (
 	Review              = PlatformHost + "/review.yaml"
 	FileBriefing        = PlatformHost + "/file-briefing.yaml"
 	ReaderFreeTemplates = PlatformHost + "/reader-free-templates.yaml"
-	Summarize           = PlatformHost + "/summarize.yaml"
 	AnchorsDir          = PlatformHost + "/anchors"
 	AnchorCatalog       = AnchorsDir + "/catalog.yaml"
 	OARProfile          = AnchorsDir + "/oar-profile.yaml"
@@ -244,7 +243,6 @@ var consumedPackYAMLFiles = map[Rel]struct{}{
 	Review:                   {},
 	FileBriefing:             {},
 	ReaderFreeTemplates:      {},
-	Summarize:                {},
 	AnchorCatalog:            {},
 	OARProfile:               {},
 	SecurityApprovals:        {},

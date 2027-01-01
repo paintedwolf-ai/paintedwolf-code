@@ -1276,7 +1276,7 @@
           "expected_outcome": "completed"
         },
         {
-          "program": "edit --path ./input.txt --old-string beta --new-string gamma",
+          "program": "sed -i s/beta/gamma/ ./input.txt",
           "expected_outcome": "completed"
         }
       ],
@@ -1362,14 +1362,7 @@
           "expected_outcome": "completed"
         },
         {
-          "program": "code-rewrite --pattern beta --rewrite gamma --path input.txt --lang python",
-          "structured_tool": "code_rewrite",
-          "arguments": {
-            "path": "input.txt",
-            "lang": "python",
-            "pattern": "beta",
-            "rewrite": "gamma"
-          },
+          "program": "printf 'alpha\\ngamma\\n' | tee input.txt >/dev/null",
           "expected_outcome": "rejected",
           "expected_rejection": "EDITOR_DOCUMENT_READ_REQUIRED"
         },
@@ -1378,14 +1371,7 @@
           "expected_outcome": "completed"
         },
         {
-          "program": "code-rewrite --pattern beta --rewrite gamma --path input.txt --lang python",
-          "structured_tool": "code_rewrite",
-          "arguments": {
-            "path": "input.txt",
-            "lang": "python",
-            "pattern": "beta",
-            "rewrite": "gamma"
-          },
+          "program": "printf 'alpha\\ngamma\\n' | tee input.txt >/dev/null",
           "expected_outcome": "rejected",
           "expected_rejection": "EDITOR_DOCUMENT_READ_REQUIRED"
         },
@@ -1394,14 +1380,7 @@
           "expected_outcome": "completed"
         },
         {
-          "program": "code-rewrite --pattern beta --rewrite gamma --path input.txt --lang python",
-          "structured_tool": "code_rewrite",
-          "arguments": {
-            "path": "input.txt",
-            "lang": "python",
-            "pattern": "beta",
-            "rewrite": "gamma"
-          },
+          "program": "printf 'alpha\\ngamma\\n' | tee input.txt >/dev/null",
           "expected_outcome": "completed"
         }
       ],
@@ -1426,7 +1405,7 @@
             "outcome": "completed"
           },
           {
-            "operation": "code_rewrite",
+            "operation": "write",
             "outcome": "rejected"
           },
           {
@@ -1434,7 +1413,7 @@
             "outcome": "completed"
           },
           {
-            "operation": "code_rewrite",
+            "operation": "write",
             "outcome": "rejected"
           },
           {
@@ -1443,7 +1422,7 @@
             "input_revision": "draft-r1"
           },
           {
-            "operation": "code_rewrite",
+            "operation": "write",
             "outcome": "completed",
             "path": "input.txt",
             "accepted": true,
@@ -1452,7 +1431,7 @@
         ],
         "effects": [
           {
-            "operation": "code_rewrite",
+            "operation": "write",
             "outcome": "completed",
             "path": "input.txt",
             "accepted": true,
