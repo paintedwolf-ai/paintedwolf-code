@@ -187,7 +187,7 @@ func TestAccountingFollowsTheReadersInventory(t *testing.T) {
 // The scan lists that an inventory refusal points to show every group, also one
 // that the refusal had no room for.
 func TestTheScanListsShowEveryUnaccountedGroup(t *testing.T) {
-	mgr, run, dir := startInventoryReview(t)
+	mgr, run, _ := startInventoryReview(t)
 	const total = 65
 	findings := make([]api.SecurityFinding, 0, total)
 	for i := range total {
@@ -202,10 +202,9 @@ func TestTheScanListsShowEveryUnaccountedGroup(t *testing.T) {
 	ledger := workflowFakeInventory{run: scans}
 	mgr.Coverage.Inventory = ledger
 
-	groups := scanfindings.InventoryGroups(scanfindings.InventoryFindings(scans))
-	if len(groups) != total {
-		t.Fatalf("inventory groups = %d, want %d", len(groups), total)
+	preview, err := mgr.Inventory.PreviewAccounting(t.Context(), run.SessionID, scanfindings.InventoryScope{}, scanfindings.SetAside{}, "")
+	testutil.FailErr(t, "account for the scan", err)
+	if len(preview.Groups) != total {
+		t.Fatalf("accounted for %d groups, want %d", len(preview.Groups), total)
 	}
-	omittedGroup := groups[64]
-
 }

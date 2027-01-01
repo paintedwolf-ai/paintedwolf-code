@@ -67,7 +67,7 @@ func TestValidateResolvedSurfaceToolsHITL(t *testing.T) {
 		}},
 	})
 	p := m.PhaseDefs[0]
-	diags := workflowvalidation.ValidateResolvedSurfaceTools(m, p, "any_surface", []string{"read", "wait"})
+	diags := workflowvalidation.ValidateResolvedSurfaceTools(m, p, "any_surface", []string{"read"})
 	hasHITL := false
 	hasAdvance := false
 	for _, d := range diags {
@@ -88,7 +88,7 @@ func TestValidateResolvedSurfaceToolsHITL(t *testing.T) {
 		t.Fatalf("expected missing_tool_for_advance_policy; diags=%v", diags)
 	}
 	// No surface-name fork: complete tool set passes on an arbitrary surface id.
-	diags2 := workflowvalidation.ValidateResolvedSurfaceTools(m, p, "not_await_user", []string{"command", "wait"})
+	diags2 := workflowvalidation.ValidateResolvedSurfaceTools(m, p, "not_await_user", []string{"command"})
 	if len(diags2) != 0 {
 		t.Fatalf("complete tool set should pass on any surface id: %v", diags2)
 	}
@@ -131,7 +131,7 @@ func TestGatedWithoutPlanUsesHostSSOT(t *testing.T) {
 	if progress.GatedWithoutPlan([]string{"write", toolcontract.ToolCommand}) {
 		t.Fatal("command present should pass")
 	}
-	if progress.GatedWithoutPlan([]string{"read", "wait"}) {
+	if progress.GatedWithoutPlan([]string{"read"}) {
 		t.Fatal("no gated tools should pass")
 	}
 }
