@@ -17,6 +17,8 @@ type Root struct {
 	sourcecatalog.Root
 	Label       string
 	Unavailable bool
+	// Worker is the workspace key of the worker whose row holds this root.
+	Worker string
 }
 
 type View struct {
@@ -441,6 +443,12 @@ func (v *View) Reveal(ctx context.Context, address Address) error {
 			}
 		}
 		return v.Disclose(ctx, nil, parents...)
+	}
+	v.mu.Lock()
+	worker := v.roots[address.Root].Worker
+	v.mu.Unlock()
+	if worker != "" {
+		parents = append(parents, IntentEntry{Address: workerRowAddress(worker), Disclosure: Disclosure{Open: true}})
 	}
 	for dir := path.Dir(address.Path); ; dir = path.Dir(dir) {
 		parents = append(parents, IntentEntry{Address: Address{Root: address.Root, Path: dir}, Disclosure: Disclosure{Open: true}})
