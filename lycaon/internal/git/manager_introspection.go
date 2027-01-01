@@ -114,24 +114,6 @@ func (m *gitDiffStatusManager) Blame(ctx context.Context, projectDir string, opt
 	return parseBlamePorcelain(out)
 }
 
-// PathsDifferingFrom lists the files at or below path whose staged or working
-// version differs from source. A renamed file counts under both names.
-func PathsDifferingFrom(ctx context.Context, repoRoot, source, path string) ([]string, error) {
-	if err := validateGitRef(source, "restore source"); err != nil {
-		return nil, err
-	}
-	var out []string
-	for _, side := range [][]string{nil, {"--cached"}} {
-		args := append([]string{"--literal-pathspecs", "diff", "--name-only", "--no-renames", "-z"}, side...)
-		paths, err := gitPaths(ctx, repoRoot, append(args, source, "--", path)...)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, paths...)
-	}
-	return out, nil
-}
-
 // Restore applies Git's native restore modes to explicit paths.
 func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, opts GitRestoreOpts) error {
 	dir, err := repositoryProjectDir(projectDir)
@@ -154,49 +136,39 @@ func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, o
 			return err
 		}
 	}
+	prepared, err := prepareRestoreReview(ctx, dir, source, staged, worktree, opts.Paths)
+	if err != nil {
+		return err
+	}
+	defer prepared.close()
+	if len(prepared.files) == 0 {
+		return nil
+	}
 	if opts.Review != nil {
-		prepared, err := prepareRestoreReview(ctx, dir, source, staged, worktree, opts.Paths)
-		if err != nil {
-			return err
-		}
-		defer prepared.close()
 		if err := opts.Review(ctx, prepared.files); err != nil {
 			return err
 		}
-		release, err := gitlease.Repository(ctx, dir)
-		if err != nil {
-			return err
-		}
-		defer release()
-		if err := prepared.validate(ctx, dir); err != nil {
-			return err
-		}
-		source = prepared.source
-	} else {
-		release, err := gitlease.Repository(ctx, dir)
-		if err != nil {
-			return err
-		}
-		defer release()
-		frozenSource, err := checkRestoreTargetLimit(ctx, dir, source, opts.Paths)
-		if err != nil {
-			return err
-		}
-		source = frozenSource
 	}
-	args := []string{"--literal-pathspecs", "restore"}
-	if source != "" {
-		args = append(args, "--source="+source)
+	release, err := gitlease.Repository(ctx, dir)
+	if err != nil {
+		return err
 	}
+	defer release()
+	if err := prepared.validate(ctx, dir); err != nil {
+		return err
+	}
+	args := []string{"--literal-pathspecs", "restore", "--source=" + prepared.source, "--pathspec-from-file=-", "--pathspec-file-nul"}
 	if staged {
 		args = append(args, "--staged")
 	}
 	if worktree {
 		args = append(args, "--worktree")
 	}
-	args = append(args, "--")
-	args = append(args, opts.Paths...)
-	out, code, err := gitexec.Run(ctx, dir, args, hermeticOpts(0))
+	// Git gets the compared files, not the folders: it cannot reach a file the
+	// review did not show.
+	run := hermeticOpts(0)
+	run.Input = []byte(strings.Join(prepared.changed, "\x00"))
+	out, code, err := gitexec.Run(ctx, dir, args, run)
 	if err != nil {
 		return err
 	}
