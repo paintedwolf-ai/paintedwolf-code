@@ -36,7 +36,7 @@ func TestCaptureIntervalsRetainTheFirstPreimage(t *testing.T) {
 }
 
 func TestCapturedPromotionAndBlueprintRemainInCheckpoint(t *testing.T) {
-	rewinds, repository, _, sessionID, dir := newRewindControlFixture(t)
+	rewinds, _, _, sessionID, dir := newRewindControlFixture(t)
 	ctx := t.Context()
 	for _, name := range []string{"one.txt", "two.txt"} {
 		testutil.FailErr(t, "seed file", os.WriteFile(filepath.Join(dir, name), []byte(name), 0o600))

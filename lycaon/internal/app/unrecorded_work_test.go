@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/scan"
+	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -75,16 +76,20 @@ func TestReconcileKeepsWorkTheStoreHasNoRecordOf(t *testing.T) {
 			paths := []string{
 				filepath.Join(project.PathKeyedHostDataDir(root, detached), scan.ScanResultSpillDir, "newer-scan.json"),
 			}
+			var recorded []string
 			for _, dir := range []string{attached, detached} {
 				checkpoints := enginepaths.ProjectCheckpointDir(enginepaths.SessionCheckpointsRootUnder(root), dir)
 				paths = append(paths, filepath.Join(checkpoints, "anchors", "newer-chat", "message", "blob"))
 				for _, tree := range []string{"newer-job", "newer-worker.1", openWorker + ".2"} {
 					branch := enginepaths.JobBranchDir(workers.BranchRoot, dir, tree)
-					paths = append(paths, filepath.Join(branch, "work"), filepath.Join(enginepaths.MetaDirForBranchRoot(branch), "state"))
+					writeWork(t, []string{filepath.Join(branch, "work")})
+					testbaseline.SettledPreparation(t, dir, branch)
+					recorded = append(recorded, filepath.Join(branch, "work"), filepath.Join(enginepaths.MetaDirForBranchRoot(branch), "state.json"))
 				}
 				paths = append(paths, filepath.Join(enginepaths.MetaDirForBranchRoot(enginepaths.JobBranchDir(workers.BranchRoot, dir, "meta-only")), "state"))
 			}
 			writeWork(t, paths)
+			paths = append(paths, recorded...)
 
 			state.prepare(t, database, attached)
 			if err := reconcileStoreCoupledStorage(builder, t.Context()); (err != nil) != state.fails {
@@ -128,6 +133,9 @@ func TestReconcileRemovesWorkOfRemovedRecords(t *testing.T) {
 		filepath.Join(project.PathKeyedHostDataDir(root, dir), scan.ScanResultSpillDir, "scan.json"),
 	}
 	writeWork(t, paths)
+	for _, worker := range []string{"job", "lane"} {
+		testbaseline.SettledPreparation(t, dir, enginepaths.JobBranchDir(branchRoot, dir, worker))
+	}
 	testutil.FailErr(t, "reconcile while recorded", reconcileStoreCoupledStorage(builder, t.Context()))
 	for _, path := range paths {
 		if _, err := os.Stat(path); err != nil {
