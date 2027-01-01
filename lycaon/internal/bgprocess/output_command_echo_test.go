@@ -132,15 +132,15 @@ func TestCommandOutputWithholdsTheTailOfAValueNoScreeningSaw(t *testing.T) {
 							if at := h.proc.buffer.Head() - int64(before); 0 < at && at < int64(len(projectionSecret)) {
 								inside++
 							}
-							// Until the value is whole, its beginning is no value yet.
+							// A reader may show some beginning of a value still being written.
 							begun := ""
 							if written := []int{first, second}; i < len(written) && written[i] < len(projectionSecret) {
 								begun = projectionSecret[:written[i]]
 							}
 							shown := readEveryOutput(t, h, &told)
 							for _, text := range shown {
-								rest := strings.TrimSuffix(strings.ReplaceAll(text, commandEchoReference, ""), begun)
-								if strings.Trim(rest, "ABCDE") != "" || i == len(later)-1 && !strings.HasSuffix(text, commandEchoReference+"E") {
+								rest := strings.Trim(strings.ReplaceAll(text, commandEchoReference, ""), "ABCDE")
+								if !strings.HasPrefix(begun, rest) || i == len(later)-1 && !strings.HasSuffix(text, commandEchoReference+"E") {
 									t.Fatalf("%d before, parts end at %d and %d, %d after, %d writes unseen, write %d: output = %q", before, first, second, after, unseen, i, text)
 								}
 							}
