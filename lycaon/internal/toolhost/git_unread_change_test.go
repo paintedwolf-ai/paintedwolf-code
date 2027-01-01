@@ -4,6 +4,7 @@ package toolhost
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitstate"
 	"github.com/lycaon/lycaon/internal/policycode"
 	gittestsetup "github.com/lycaon/lycaon/internal/testsetup/git"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -51,12 +53,20 @@ func TestAGitCommandStopsBeforeItDiscardsAnUnreadChange(t *testing.T) {
 	for _, command := range []string{
 		"git reset --hard", "git checkout -- notes.txt", "git restore notes.txt",
 		"git restore --source=HEAD --staged --worktree notes.txt", "git clean -f",
+		"git checkout -f", "git checkout --force HEAD", "git checkout -f first",
+		"git switch --discard-changes first", "git switch -f first", "git clean -fx", "git clean -fX",
 	} {
 		t.Run(command, func(t *testing.T) {
 			u := newCommittedUnreadChange(t)
+			gittest.Run(t, u.Dir, "branch", "first")
 			name, before := "notes.txt", readText
-			if command == "git clean -f" {
+			if strings.HasPrefix(command, "git clean") {
 				name = "new.txt"
+				if command != "git clean -f" {
+					info := filepath.Join(u.Dir, ".git", "info")
+					testutil.FailErr(t, "create the folder", os.MkdirAll(info, 0o755))
+					testutil.FailErr(t, "ignore the file", os.WriteFile(filepath.Join(info, "exclude"), []byte(name+"\n"), 0o600))
+				}
 				u.record(t, name, api.SourceChangeOriginExternal, "", "", readText)
 			}
 			u.run(t, "cat "+name)
@@ -75,7 +85,7 @@ func TestAGitCommandStopsBeforeItDiscardsAnUnreadChange(t *testing.T) {
 // Text typed in an open document is saved before Git discards the file, so it
 // goes too.
 func TestAGitCommandStopsBeforeItDiscardsTypedText(t *testing.T) {
-	for _, command := range []string{"git reset --hard", "git checkout -- notes.txt", "git restore notes.txt"} {
+	for _, command := range []string{"git reset --hard", "git checkout -- notes.txt", "git restore notes.txt", "git checkout -f"} {
 		t.Run(command, func(t *testing.T) {
 			u := newCommittedUnreadChange(t)
 			u.docs = newStubEditorDocs()
