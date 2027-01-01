@@ -60,6 +60,7 @@ func TestRewindUndoesALandingForEveryReader(t *testing.T) {
 	f.scripts.Push("implementer", writes("kept.go", kept), delivers("complete", "Wrote kept"))
 	f.start("keeper", "implementer", "Write kept.go", "kept.go")
 	f.drain()
+	f.account("kept.go read")
 	f.scripts.Push("implementer", writes("undone.go", undone), delivers("complete", "Wrote undone"))
 	f.start("writer", "implementer", "Write undone.go", "undone.go", "after.go")
 	f.drain()

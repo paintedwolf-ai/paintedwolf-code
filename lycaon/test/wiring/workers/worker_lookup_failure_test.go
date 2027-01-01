@@ -43,6 +43,7 @@ func (r *failFirstWorkspaceTaskRead) ReadTask(ctx context.Context, id string) (*
 
 func TestWorkerTaskLookupFailureStopsReadScopedTurn(t *testing.T) {
 	f := newWorkerFlow(t, "worker-lookup-failure")
+	f.seed("main.go", "package main\n")
 	agent := orchestration.ProfileRepoResearcher
 	f.scripts.Push(agent, api.ToolCall{ID: "lookup-probe", Name: "command", Args: map[string]any{"command": "pwd"}})
 	f.start("reader", agent, "Inspect the project.")

@@ -312,6 +312,8 @@ func TestFlowDependentWorkerStartsWhenItsProducerLands(t *testing.T) {
 	r1 := f.result("schema", 1)
 	f.wantState("caller", api.WorkerStateWaiting, workerstate.ReasonPrerequisite)
 
+	f.account("first schema read")
+
 	// Stacked on the unlanded first result, this consumer does not wait.
 	stacked := wiring.TaskToolArgs("implementer", "Report on the new schema.", "report.go")
 	stacked["name"] = "report"

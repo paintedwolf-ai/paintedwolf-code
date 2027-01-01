@@ -98,7 +98,7 @@ func TestAWorkersQuestionHoldsItsRoundUntilOneAnswer(t *testing.T) {
 	if len(results) != 1 || results[0].TurnEffect == nil || results[0].TurnEffect.Kind != api.TurnEffectKindParks {
 		t.Fatalf("the round made %d calls, the last with %+v", len(results), results[len(results)-1].TurnEffect)
 	}
-	if !strings.Contains(results[0].Content, policycode.RecordAfterTurnEnd.String()) {
+	if !strings.Contains(results[0].Content, policycode.CommandEndedWithTurn.String()) {
 		t.Errorf("the result does not say what did not run: %s", results[0].Content)
 	}
 	request := f.asked(question)
@@ -135,6 +135,7 @@ func TestAWorkersQuestionHoldsItsRoundUntilOneAnswer(t *testing.T) {
 // same, and the statement works as it is offered.
 func TestCallsOfTheRemovedDecisionToolsLeadToTheirRows(t *testing.T) {
 	f := newWorkerFlow(t, "removed-decision-tools")
+	f.seed("main.go", "package main\n")
 	const question = "The parser's old path is still imported. Keep it?"
 	asks, asksNow, asksSQL := oldCall(t, "request_decision", map[string]any{"question": question, "options": []any{"Keep it", "Remove it; update the imports"}, "blocker_class": "decision"})
 	f.scripts.Push("path-explorer", asks, asksNow, delivers("complete", "Looked at the parser"))
@@ -159,6 +160,7 @@ func TestCallsOfTheRemovedDecisionToolsLeadToTheirRows(t *testing.T) {
 // also in one commit, and the round goes on.
 func TestAQuestionAndADeliveryInOneCommandAreBothRefused(t *testing.T) {
 	f := newWorkerFlow(t, "question-and-delivery")
+	f.seed("main.go", "package main\n")
 	question, result := questionInsert("Go on?", "NULL"), deliveryInsert("partial", "Refused")
 	for name, c := range map[string]struct{ sql, code string }{
 		"question first": {question + result, policycode.RecordTurnEndRepeated.String()},
@@ -178,6 +180,7 @@ func TestAQuestionAndADeliveryInOneCommandAreBothRefused(t *testing.T) {
 			if results := f.toolResults(worker); len(results) != 2 || !strings.Contains(results[0].Content, c.code) {
 				t.Errorf("the round made %d calls, the first with %s", len(results), results[0].Content)
 			}
+			f.account("result of " + worker + " read")
 		})
 	}
 }
@@ -186,6 +189,7 @@ func TestAQuestionAndADeliveryInOneCommandAreBothRefused(t *testing.T) {
 // round goes on.
 func TestARefusedQuestionLeavesTheRoundOpen(t *testing.T) {
 	f := newWorkerFlow(t, "refused-question")
+	f.seed("main.go", "package main\n")
 	image := uuid.NewString()
 	for name, c := range map[string]struct{ sql, code, names string }{
 		"empty":         {questionInsert("  ", "NULL"), policycode.ToolArgsInvalid.String(), "question"},
@@ -206,6 +210,7 @@ func TestARefusedQuestionLeavesTheRoundOpen(t *testing.T) {
 			if got := results[0].Content; !strings.Contains(got, c.code) || !strings.Contains(got, c.names) {
 				t.Errorf("the refusal is %s", got)
 			}
+			f.account("result of " + worker + " read")
 		})
 	}
 }

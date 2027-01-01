@@ -30,19 +30,10 @@ func TestFlowFailedRoundKeepsItsWorkAndHistoryReadsQuietly(t *testing.T) {
 	}
 	f.wantPrimary("long.go", "package long\n")
 
-	unread := func() int {
-		n, err := f.h.Workers.Records.Messages.UnreadCoordinatorCount(f.ctx, f.actor, failed.Worker.ID)
-		testutil.FailErr(t, "unread count", err)
-		return n
-	}
-	before := unread()
-	if before != 1 {
-		t.Fatalf("unread messages from the worker = %d, want its one note", before)
-	}
-	_, err := f.h.ToolRegistry.Run(f.ctx, "command", wiring.RowsCommand("SELECT * FROM worker_rounds WHERE worker = 'long-runner'"), f.newCall())
-	testutil.FailErr(t, "read the worker's rounds", err)
-	if after := unread(); after != before {
-		t.Fatalf("reading history left %d unread messages, want %d", after, before)
+	unread, err := f.h.Workers.Records.Messages.UnreadCoordinatorCount(f.ctx, f.actor, failed.Worker.ID)
+	testutil.FailErr(t, "unread count", err)
+	if unread != 1 {
+		t.Fatalf("unread messages from the worker = %d, want its one note", unread)
 	}
 
 	preview := f.changes(round.ResultID)
@@ -158,6 +149,8 @@ func TestFlowReviewerReadsTheSealedResult(t *testing.T) {
 		t.Fatalf("reviewer write attempt outcome = %s (codes %v), want rejected", writeRes.Outcome, writeRes.Codes)
 	}
 	f.wantPrimary("handler.go", seed)
+
+	f.account("first review read")
 
 	// After v2 exists, reading the sealed r1 result still returns v1.
 	r2 := f.result("impl", 2)

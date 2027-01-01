@@ -59,6 +59,7 @@ func TestEveryWorkerWritesItsOwnRows(t *testing.T) {
 		if canWrite(session, profile, recordrelations.Workers, "name", "agent_type", "brief") {
 			t.Errorf("%s is told that it can start workers", agent)
 		}
+		f.account("finding of " + agent + " read")
 	}
 
 	if canWrite(f.sess.ID, prompts.CoordinatorProfileID, recordrelations.SharedFindings, "summary") {
