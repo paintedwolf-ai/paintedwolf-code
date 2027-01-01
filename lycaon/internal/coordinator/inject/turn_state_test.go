@@ -180,6 +180,9 @@ func TestTurnStateRosterRendersEveryState(t *testing.T) {
 			"changed": []string{"changed/" + state}, "read": []string{"read/" + state},
 			"takes_instruction": slices.Contains(tools, "instruct_worker"), "has_conversation": true,
 		}
+		if state == "delivered" {
+			row["result_ops"] = []string{"preview", "promote", "reject", "shelve"}
+		}
 		for _, offered := range []bool{true, false} {
 			in := inject.TurnStateInjectInput{Workers: []map[string]any{row}, Reader: withoutStateTools}
 			if offered {

@@ -450,4 +450,7 @@ func (l *turnCloseout) completeCloseout(ctx context.Context, sessionID string, s
 	if l.Deps.ClearCloseoutStall != nil {
 		l.Deps.ClearCloseoutStall(ctx, sessionID)
 	}
+	if l.Deps.AnswerCommitted != nil {
+		l.Deps.AnswerCommitted(sessionID)
+	}
 }

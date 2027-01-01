@@ -1535,3 +1535,71 @@ func TestApprovalsOffPathRequestsBecomePersistedChatGrants(t *testing.T) {
 		t.Fatalf("SessionReadPaths = %v, want %s", got, readFile)
 	}
 }
+
+// A call's own folders need no approval, wherever the host keeps them; what is
+// protected inside them still does.
+func TestACallsOwnFoldersNeedNoApproval(t *testing.T) {
+	t.Setenv("LYCAON_CONFIG_DIR", pathgrant.Canonical(t.TempDir()))
+	branches := confine.WorkerReadDenyRoots(true)[0]
+	branch := filepath.Join(branches, "own")
+	testutil.FailErr(t, "make branch", os.MkdirAll(branch, 0o700))
+	project := pathgrant.Canonical(t.TempDir())
+	rt := approvalstate.NewSandboxPathGrantRuntime()
+	rt.SetPathGrantsSource(func(string, string) []pathgrant.Path { return nil }, pathgrant.AccessWrite)
+	broker := &WriteRootCheckpointBroker{Store: testutil.StandaloneChats{}, Checkpoints: unusedWriteRootCheckpoints{t: t}, Runtime: rt, ReadRuntime: rt}
+	scope := confine.ControlPlaneAccessScope{Roots: []string{branch}}
+
+	written, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
+		SessionID: "worker", ProjectDir: project, ProposedWriteRoot: filepath.Join(branch, "out"), ControlPlaneScope: scope,
+	})
+	testutil.FailErr(t, "write in the call's own folder", err)
+	if !written.Authorized || written.Raised {
+		t.Fatalf("own folder asked for a write: %+v", written)
+	}
+	read, err := broker.AuthorizeRead(t.Context(), command.SandboxReadPathAsk{
+		SessionID: "worker", ProjectDir: project, ProposedReadPath: filepath.Join(branch, "board.js"),
+		ReadDenyPaths: []string{branches}, ControlPlaneScope: scope,
+	})
+	testutil.FailErr(t, "read in the call's own folder", err)
+	if !read.Authorized || read.Raised {
+		t.Fatalf("own folder asked for a read: %+v", read)
+	}
+}
+
+// What a person protected or ruled on stays so inside the call's own folders.
+func TestAPersonsProtectionHoldsInTheCallsOwnFolders(t *testing.T) {
+	t.Setenv("LYCAON_CONFIG_DIR", pathgrant.Canonical(t.TempDir()))
+	branches := confine.WorkerReadDenyRoots(true)[0]
+	branch := filepath.Join(branches, "own")
+	project := pathgrant.Canonical(t.TempDir())
+	rt := approvalstate.NewSandboxPathGrantRuntime()
+	rt.SetPathGrantsSource(func(string, string) []pathgrant.Path { return nil }, pathgrant.AccessWrite)
+	broker := &WriteRootCheckpointBroker{}
+	guarded := filepath.Join(branch, "private")
+	for name, tc := range map[string]struct{ path, denied string }{
+		"another worker's folder":     {filepath.Join(branches, "other", "a"), branches},
+		"a guarded folder of its own": {filepath.Join(guarded, "a"), guarded},
+		"its guarded folder":          {filepath.Join(branch, "a"), branch},
+		"a guarded folder around it":  {filepath.Join(branch, "a"), filepath.Dir(branches)},
+	} {
+		if !broker.readPathNeedsApproval(tc.path, []string{tc.denied}, []string{branch}) {
+			t.Errorf("%s needs no approval", name)
+		}
+	}
+
+	own := pathgrant.Canonical(t.TempDir())
+	for effect, asked := range map[settings.ApprovalEffect]bool{settings.ApprovalEffectDeny: false, settings.ApprovalEffectAsk: true} {
+		ruled := &WriteRootCheckpointBroker{Store: testutil.StandaloneChats{}, Checkpoints: &cannedWriteRootCheckpoints{}, Runtime: rt, ReadRuntime: rt,
+			Rule: func(context.Context, string, string, string) (settings.ApprovalRule, bool) {
+				return settings.ApprovalRule{Category: settings.ApprovalCategoryPath, Pattern: own, Effect: effect}, true
+			}}
+		got, err := ruled.Authorize(t.Context(), command.SandboxWriteRootAsk{
+			SessionID: "chat", ProjectDir: project, ProposedWriteRoot: filepath.Join(own, "out"),
+			ControlPlaneScope: confine.ControlPlaneAccessScope{Roots: []string{own}},
+		})
+		testutil.FailErr(t, "write under a rule of the person", err)
+		if got.Authorized || got.Raised != asked {
+			t.Errorf("rule %s in an own folder: %+v", effect, got)
+		}
+	}
+}

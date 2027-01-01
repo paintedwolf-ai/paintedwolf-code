@@ -313,6 +313,21 @@ func (a *citationGroundingAudit) recordLineCorrections(count int) {
 	})
 }
 
+// recordUnobservedLines tells the reader which findings lost the line they named.
+func (a *citationGroundingAudit) recordUnobservedLines(cited []string) {
+	if len(cited) == 0 {
+		return
+	}
+	a.addCheck(api.CitationGroundingCheck{
+		ID:      "unobserved_lines",
+		Label:   "No line observed",
+		Status:  api.CitationGroundingCheckStatusAdvisory,
+		Kind:    api.CitationGroundingCheckKindCitation,
+		Summary: fmt.Sprintf("%d finding(s) name a line that was not observed; the source was", len(cited)),
+		Failed:  cited,
+	})
+}
+
 func (a *citationGroundingAudit) recordScoutSurveyCheck() (ok bool) {
 	if guidance.LedgerHasSurveyHandle(a.ev) {
 		a.passLifecycle("scout_survey", "Survey tool activity", "At least one successful survey handle in leg evidence")

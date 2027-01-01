@@ -129,7 +129,7 @@ func TestHardPageAndFrameBoundsCountFramingOverhead(t *testing.T) {
 	if !ok || len(frame.Instructions) != 1 || frame.Instructions[0].Seq != 1 {
 		t.Fatalf("frame instructions = %+v, want only seq 1 within hard budget", frame.Instructions)
 	}
-	frameBytes := len("Instructions this round:\n") + renderedPageBytes(frame.Instructions, "")
+	frameBytes := len("Instructions:\n") + renderedPageBytes(frame.Instructions, "")
 	if frameBytes > workerrecords.MaxFrameInstructionBytes {
 		t.Fatalf("frame bytes = %d > %d", frameBytes, workerrecords.MaxFrameInstructionBytes)
 	}

@@ -26,6 +26,8 @@ type WireSpillOutcome struct {
 	SpillBytes    int
 	RejectCode    policycode.Code
 	RejectData    map[string]any
+	// WriteErr is why the file could not be written.
+	WriteErr error
 }
 
 // HasTruncationReceipt reports whether tool JSON already admits partial output.
@@ -164,6 +166,7 @@ func writeSpill(ctx context.Context, out WireSpillOutcome, hostDataDir, body, pa
 	store := blobstore.Store{Root: hostDataDir}
 	bound := bytebound.Materialization(EffectiveMaxSpillFileBytes(maxSpillBytes))
 	if _, err := store.PutAt(ctx, relPath, strings.NewReader(spillPayload), bound); err != nil {
+		out.WriteErr = err
 		return out
 	}
 	out.SpillPath = relPath

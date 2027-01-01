@@ -2,11 +2,8 @@ package worker
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/json"
 	"fmt"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/observability"
@@ -21,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // TaskToolDeps wires the native task spawn tool.
@@ -189,27 +187,9 @@ func taskEnqueueOutput(tctx tools.ToolContext, scope project.ProjectScope, start
 	case api.WorkerWorkspaceKindUnreadable:
 		out["workspace_kind"] = "unreadable"
 	}
-	raw, err := json.Marshal(out)
+	raw, err := literaljson.Marshal(out)
 	if err != nil {
 		return "", fmt.Errorf("encode task result: %w", err)
 	}
 	return string(raw), nil
-}
-
-func taskToolArgsDigest(args map[string]any, tctx tools.ToolContext) (string, error) {
-	canonical := struct {
-		SessionID    string         `json:"session_id"`
-		ProjectID    string         `json:"project_id"`
-		ActiveRootID string         `json:"active_root_id"`
-		Args         map[string]any `json:"args"`
-	}{
-		SessionID: strings.TrimSpace(tctx.Identity.SessionID), ProjectID: strings.TrimSpace(tctx.Identity.ProjectID),
-		ActiveRootID: strings.TrimSpace(tctx.Source.ActiveRootID), Args: args,
-	}
-	raw, err := json.Marshal(canonical)
-	if err != nil {
-		return "", fmt.Errorf("encode task arguments: %w", err)
-	}
-	digest := sha256.Sum256(raw)
-	return fmt.Sprintf("%x", digest[:]), nil
 }

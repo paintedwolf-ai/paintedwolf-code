@@ -90,6 +90,14 @@ func projectionRows() map[string]evidenceProjectionRow {
 			forbidden: []string{"\"state\":"},
 			hidden:    []string{"output:program-source:", "program_id", "detail_ref"},
 		},
+		"python": {
+			payload: `{"execution_id":"e1","exit_code":1,"stdout":"printed \"hello\" twice\nand more","stderr":"a warning followed"}`,
+			quotes: map[string]string{
+				`printed "hello" twice and more`: `printed \"hello\" twice\nand more`,
+				"a warning followed":             "a warning followed",
+				`"exit_code":1`:                  `"exit_code":1`,
+			},
+		},
 		"recall": {
 			payload: `{"hits":[{"hit_id":"hidden-recall-hit-id","path":"fixture.go","body":["recall says \"hello\" today"]}]}`,
 			quotes:  map[string]string{"recall says \"hello\" today": "recall says \"hello\" today"},
@@ -136,11 +144,11 @@ func projectionRows() map[string]evidenceProjectionRow {
 	}
 	rows["command_output"] = auxiliaryProjectionRow(`{"handle":"job-1","cursor":"0","next_cursor":"1","chunks":[{"cursor":1,"stream":"stdout","text":"the background pipeline printed this line"}],"running":false,"exit_code":0}`, "the background pipeline printed this line")
 	rows["verify"] = auxiliaryProjectionRow(`{"program_id":"program-1","state":"completed","status":0,"stdout":"the selected tests passed","stderr":""}`, "the selected tests passed")
-	for _, tool := range strings.Fields(`task instruct_worker stat wc write edit replace_lines restore_version jq_edit delete
+	for _, tool := range strings.Fields(`task instruct_worker stat wc write edit replace_lines restore_version code_rewrite jq_edit delete
 preview_overlay promote_overlay reject_overlay shelve_overlay diff
 git_commit git_restore git_checkout git_merge git_stash git_branches git_ref git_compare git_stash_list git_status
 git_diff git_log git_show git_blame scan_pack scan_list scan_summary scan_query scan_compare
-survey_repo skills_read capture_page page_open page_snapshot measure_page secret_generate secret_list secret_revoke
+survey_repo skills_read capture_page page_open page_act page_snapshot page_close measure_page view_image view_video secret_generate secret_list secret_revoke
 http_request terminal_open terminal_send terminal_read terminal_snapshot terminal_close`) {
 		rows[tool] = text
 	}

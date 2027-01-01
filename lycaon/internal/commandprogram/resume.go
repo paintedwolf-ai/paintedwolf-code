@@ -271,7 +271,7 @@ func (e *evaluation) resumeWait(root *frame, tail *programTail, held []*heldWord
 			return nil, nil, ResumeGapPosition
 		}
 		prelude = append(prelude, ResumePart{Text: "sleep"})
-		for _, part := range sleep.texts {
+		for _, part := range sleep.parts() {
 			prelude = append(prelude, ResumePart{Text: " "}, part)
 		}
 		return nil, append(prelude, ResumePart{Text: "; "}), ""
@@ -374,7 +374,7 @@ func (e *evaluation) restateAll(held []*heldWords, stmt commandsurface.Statement
 			if _, dup := g.slots[idx]; dup {
 				return nil, ResumeGapWordForm
 			}
-			g.slots[idx] = wordSlot{option: option, text: entry.texts[i]}
+			g.slots[idx] = wordSlot{option: option, text: entry.parts()[i]}
 		}
 	}
 	edits := make([]sourceEdit, 0, len(order))

@@ -9,15 +9,16 @@ import (
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/session/workerresults"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-type stubSummaryLimits struct{}
+type stubSummaryLimits struct{ err error }
 
-func (stubSummaryLimits) WorkerSummaryMaxChars(context.Context, *api.Session) (int, error) {
-	return compaction.DefaultCompactionConfig().MaxWorkerSummaryChars, nil
+func (l stubSummaryLimits) WorkerSummaryMaxChars(context.Context, *api.Session) (int, error) {
+	return compaction.DefaultCompactionConfig().MaxWorkerSummaryChars, l.err
 }
 
 type stubSummaryResources struct{}
@@ -50,7 +51,7 @@ func (c *captureParentCards) Project(_ context.Context, _, _ string, meta *api.W
 	return nil
 }
 
-func (c *captureParentCards) ProjectOccurrence(ctx context.Context, parentID, jobID, _ string, meta *api.WorkerSummaryMeta) error {
+func (c *captureParentCards) ProjectOccurrence(ctx context.Context, parentID, jobID, _ string, meta *api.WorkerSummaryMeta, _ ...workerresults.ProjectOption) error {
 	return c.Project(ctx, parentID, jobID, meta)
 }
 
@@ -130,7 +131,7 @@ func TestSummariesAppendRetainsChildSessionAreasAndDropsUnrelatedPaths(t *testin
 		Resources:       stubSummaryResources{},
 		Delivery:        stubSummaryDelivery{},
 		Cards:           cards,
-		Digests:         NewDigests(),
+		Changed:         NewChangedSummaries(),
 		OverlayStatus: func(_ context.Context, status api.WorkerSummaryStatus, _ *api.WorkerTask) api.WorkerSummaryStatus {
 			return status
 		},

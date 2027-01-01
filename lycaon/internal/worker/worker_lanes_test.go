@@ -770,24 +770,6 @@ func TestOverlayStackCrossPRInteractions(t *testing.T) {
 		t.Fatalf("preview status = %s, want pending", prev.Status)
 	}
 
-	// Syntax refusal also applies to a result containing a large file;
-	// primary remains untouched and overlay stays pending.
-	_, err = svc.PromoteOverlay(t.Context(), "", completed.ID, api.PromoteOverlayInput{})
-	rej := toolrejection.AsToolReject(err)
-	if rej == nil || rej.Code != policycode.OverlayPromoteSyntaxUnhealthy {
-		t.Fatalf("promote without drop err = %v, want %s", err, policycode.OverlayPromoteSyntaxUnhealthy)
-	}
-	if rej.Data["unhealthy_count"] != 1 || rej.Data["unhealthy_in_scope_count"] != 0 || rej.Data["path"] != "build/broken.go" {
-		t.Fatalf("syntax refusal data = %+v, want unhealthy_count=1 unhealthy_in_scope_count=0 path=build/broken.go", rej.Data)
-	}
-	assertFileHolds(t, filepath.Join(f.source, "main.go"), "package main\n")
-	if _, err := os.Lstat(filepath.Join(f.source, "build")); !os.IsNotExist(err) {
-		t.Fatalf("build/ should not exist on primary after refusal: %v", err)
-	}
-	if _, err := os.Lstat(filepath.Join(f.source, "assets", "big.txt")); !os.IsNotExist(err) {
-		t.Fatalf("assets/big.txt should not exist on primary after refusal: %v", err)
-	}
-
 	// A replacement at the old address must not receive the worker's files.
 	testutil.FailErr(t, "remove workspace", os.RemoveAll(completed.WorkspaceRoot))
 	testutil.FailErr(t, "replace workspace", os.Mkdir(completed.WorkspaceRoot, 0o755))

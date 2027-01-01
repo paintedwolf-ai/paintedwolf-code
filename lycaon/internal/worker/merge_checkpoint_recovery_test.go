@@ -21,7 +21,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
@@ -366,16 +365,14 @@ func TestOnePreviewPerLandingRefusesMidLandingProjectEdits(t *testing.T) {
 				// Next attempt without mid-landing mutation sees the new project content.
 				svc.Captures = nil
 				res, err := svc.PromoteOverlay(ctx, "", task.ID, api.PromoteOverlayInput{})
-				if mode == "breaks_syntax" {
-					overlayRequireRejectCode(t, err, policycode.OverlayPromoteSyntaxUnhealthy.String())
-					assertFileHolds(t, filepath.Join(f.source, "main.go"), laterProject)
-					return
-				}
 				testutil.FailErr(t, "second attempt lands both", err)
 				if res.Status != api.WorkerMergeStatusMerged {
 					t.Fatalf("status = %v, want merged", res.Status)
 				}
 				want := strings.Replace(workerText, "b = 2", "b = 4", 1)
+				if mode == "breaks_syntax" {
+					want = strings.Replace(workerText, "middle", "*/ broken", 1)
+				}
 				assertFileHolds(t, filepath.Join(f.source, "main.go"), want)
 				if stacked {
 					assertFileHolds(t, filepath.Join(f.source, "parent.go"), "package main\nvar p = 1\n")
@@ -622,7 +619,7 @@ func TestCheckpointDistinguishesLiteralAndQualifiedPaths(t *testing.T) {
 	}
 }
 
-func TestKeepTheirsChecksTheSourceItLands(t *testing.T) {
+func TestKeepTheirsLandsTheSealedSource(t *testing.T) {
 	const original = "package app\n"
 	const valid = "package app\nfunc Ready() {}\n"
 	const broken = "package app\nfunc Ready( {\n"
@@ -683,12 +680,10 @@ func TestKeepTheirsChecksTheSourceItLands(t *testing.T) {
 						t.Fatalf("superseded result returned %v, status %s", err, out.Status)
 					}
 				case "broken":
-					want = original
-					if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.OverlayPromoteSyntaxUnhealthy {
-						t.Fatalf("invalid source returned %v, status %s", err, out.Status)
-					}
+					want = broken
+					fallthrough
 				default:
-					testutil.FailErr(t, "land valid source", err)
+					testutil.FailErr(t, "land source", err)
 				}
 				got, err := os.ReadFile(filepath.Join(f.primary, path))
 				testutil.FailErr(t, "read landed file", err)

@@ -371,11 +371,15 @@ SELECT
 FROM invocation_receipts receipt
 WHERE receipt.session_id = ?
   AND receipt.status IN (
-      -- codegen:InvocationStatus.unsuccessful:start
-      'rejected', 'error', 'interrupted'
-      -- codegen:InvocationStatus.unsuccessful:end
+      -- codegen:InvocationStatus.terminal:start
+      'completed', 'rejected', 'error', 'interrupted'
+      -- codegen:InvocationStatus.terminal:end
   )
-  AND receipt.failure_code <> ''
+  AND NOT EXISTS (
+      SELECT 1 FROM messages
+      WHERE messages.session_id = receipt.session_id
+        AND messages.tool_result_call_id = receipt.tool_call_id
+  )
   AND EXISTS (
       SELECT 1 FROM messages assistant, json_each(assistant.tool_calls_json) call
       WHERE assistant.session_id = receipt.session_id
@@ -388,11 +392,6 @@ WHERE receipt.session_id = ?
         )
         AND assistant.tool_calls_json <> ''
         AND json_extract(call.value, '$.id') = receipt.tool_call_id
-  )
-  AND NOT EXISTS (
-      SELECT 1 FROM messages
-      WHERE messages.session_id = receipt.session_id
-        AND messages.tool_result_call_id = receipt.tool_call_id
   )
 ORDER BY receipt.settled_at, receipt.id
 LIMIT 256
@@ -464,11 +463,15 @@ SELECT
     receipt.started_at, receipt.settled_at
 FROM invocation_receipts receipt
 WHERE receipt.status IN (
-    -- codegen:InvocationStatus.unsuccessful:start
-    'rejected', 'error', 'interrupted'
-    -- codegen:InvocationStatus.unsuccessful:end
+    -- codegen:InvocationStatus.terminal:start
+    'completed', 'rejected', 'error', 'interrupted'
+    -- codegen:InvocationStatus.terminal:end
 )
-  AND receipt.failure_code <> ''
+  AND NOT EXISTS (
+      SELECT 1 FROM messages
+      WHERE messages.session_id = receipt.session_id
+        AND messages.tool_result_call_id = receipt.tool_call_id
+  )
   AND EXISTS (
       SELECT 1 FROM messages assistant, json_each(assistant.tool_calls_json) call
       WHERE assistant.session_id = receipt.session_id
@@ -481,11 +484,6 @@ WHERE receipt.status IN (
         )
         AND assistant.tool_calls_json <> ''
         AND json_extract(call.value, '$.id') = receipt.tool_call_id
-  )
-  AND NOT EXISTS (
-      SELECT 1 FROM messages
-      WHERE messages.session_id = receipt.session_id
-        AND messages.tool_result_call_id = receipt.tool_call_id
   )
 ORDER BY receipt.settled_at, receipt.id
 LIMIT 256

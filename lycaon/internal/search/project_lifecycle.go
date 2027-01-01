@@ -223,7 +223,7 @@ func workerManifestEvidence(content string) (paths []string, findings []workerMa
 
 	if strings.Contains(content, "<task") {
 		if doc, ok := workercompletionxml.Unmarshal(content); ok {
-			findings = appendWorkerProofJSON(doc.ProofJSON, doc.ReportJSON, addPath, findings)
+			findings = appendWorkerProofJSON(string(doc.ProofJSON), string(doc.ReportJSON), addPath, findings)
 			if len(paths) > 0 || len(findings) > 0 {
 				return paths, findings
 			}

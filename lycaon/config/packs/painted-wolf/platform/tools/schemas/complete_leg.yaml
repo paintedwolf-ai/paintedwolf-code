@@ -94,7 +94,7 @@ schema:
     brief:
       type: string
       minLength: 1
-      description: Parent-visible narrative. No file dumps. Host-capped.
+      description: What the coordinator reads first, and whole. No file dumps. One too long for its context is refused with the limit.
     findings:
       type: array
       maxItems: 12

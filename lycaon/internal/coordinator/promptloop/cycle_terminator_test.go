@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -181,6 +183,70 @@ func TestUnreadHoldEndsTheBatchWithItsReason(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A call written before an instruction was read does not start, and the worker
+// goes on to read it. A report that stands alone still goes out.
+func TestWaitingInstructionKeepsOlderCallsFromStarting(t *testing.T) {
+	for name, tc := range map[string]struct {
+		arrivesAfter int
+		tools        []string
+		ran          int
+	}{
+		"before the first call":     {0, []string{"scan_list", "scan_list"}, 0},
+		"between two calls":         {1, []string{"command", "command"}, 1},
+		"after calls run together":  {1, []string{"scan_list", "scan_list", "command"}, 2},
+		"before a report":           {0, []string{toolcontract.ToolCompleteLeg}, 1},
+		"after work, with a report": {0, []string{"scan_list", toolcontract.ToolCompleteLeg}, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var started atomic.Int32
+			reg := toolstest.NewRegistry()
+			for _, tool := range []string{"scan_list", "command", toolcontract.ToolCompleteLeg} {
+				testutil.FailErr(t, "register "+tool, reg.Register(tool, func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+					started.Add(1)
+					return `{"recorded":true}`, nil
+				}))
+			}
+			loop := NewPromptLoopForTest(PromptLoopDeps{
+				Context:    ContextDeps{Tools: reg},
+				Projection: ProjectionDeps{AppendMessages: func(context.Context, string, ...api.Message) error { return nil }},
+				Control: ControlDeps{WorkerInstructionWaiting: func(_ context.Context, jobID string) (bool, error) {
+					return jobID == "job" && int(started.Load()) >= tc.arrivesAfter, nil
+				}},
+			})
+			var calls []api.ToolCall
+			for i, tool := range tc.tools {
+				calls = append(calls, api.ToolCall{ID: fmt.Sprintf("call-%d", i), Name: tool, Args: map[string]any{"n": i}})
+			}
+			sess := &api.Session{ID: "child", ParentSessionID: "parent"}
+			out, err := loop.Batch.executeToolCallsInTurn(
+				t.Context(), sess, sess.ID, calls, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sess.ID}},
+				[]api.Message{{ID: "assistant-1", Role: api.MessageRoleAssistant, ToolCalls: calls}}, "continue", "assistant-1", "",
+				&promptLoopTurnState{turnProvenanceState: turnProvenanceState{workerJobID: "job"}},
+			)
+			testutil.FailErr(t, "run batch", err)
+			if ran := int(started.Load()); ran != tc.ran {
+				t.Fatalf("%d calls ran, want %d", ran, tc.ran)
+			}
+			results, withheld := 0, 0
+			for _, msg := range out.history {
+				if msg.ToolResult == nil {
+					continue
+				}
+				results++
+				if slices.Contains(msg.ToolResult.Codes, policycode.ToolBatchNotRun.String()) {
+					withheld++
+				}
+			}
+			if results != len(calls) || withheld != len(calls)-tc.ran {
+				t.Fatalf("%d results, %d of them withheld, for %d calls of which %d ran", results, withheld, len(calls), tc.ran)
+			}
+			if withheld > 0 && out.breakToolLoop {
+				t.Fatal("the worker must go on to the request that carries the instruction")
+			}
+		})
 	}
 }
 

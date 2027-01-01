@@ -55,7 +55,7 @@ func settledBatches(prefix string, n int) []api.Message {
 }
 
 func rejectedWrite(call, path string) api.Message {
-	return receiptMessage(receiptSpec{batch: "batch-" + call, call: call, tool: "write", digest: "digest-" + call, code: "MUTATION_BROKE_PARSE", args: map[string]any{"path": path}})
+	return receiptMessage(receiptSpec{batch: "batch-" + call, call: call, tool: "write", digest: "digest-" + call, code: "EDIT_OLD_STRING_NOT_FOUND", args: map[string]any{"path": path}})
 }
 
 func rowCalls(rows []executionStateRow) []string {
@@ -170,9 +170,9 @@ func TestBatchCountsOnceAndPollsDoNotAge_ACEXEC03(t *testing.T) {
 }
 
 func TestRepeatedRejectionRefreshesItsOwnReminder_ACEXEC03(t *testing.T) {
-	first := receiptMessage(receiptSpec{batch: "one", call: "first", tool: "write", digest: "same", code: "MUTATION_BROKE_PARSE", args: map[string]any{"path": "a.go"}})
-	repeat := receiptMessage(receiptSpec{batch: "four", call: "repeat", tool: "write", digest: "same", code: "MUTATION_BROKE_PARSE", args: map[string]any{"path": "a.go"}})
-	older := receiptMessage(receiptSpec{batch: "one", call: "older", tool: "write", digest: "other", code: "MUTATION_BROKE_PARSE", args: map[string]any{"path": "b.go"}})
+	first := receiptMessage(receiptSpec{batch: "one", call: "first", tool: "write", digest: "same", code: "EDIT_OLD_STRING_NOT_FOUND", args: map[string]any{"path": "a.go"}})
+	repeat := receiptMessage(receiptSpec{batch: "four", call: "repeat", tool: "write", digest: "same", code: "EDIT_OLD_STRING_NOT_FOUND", args: map[string]any{"path": "a.go"}})
+	older := receiptMessage(receiptSpec{batch: "one", call: "older", tool: "write", digest: "other", code: "EDIT_OLD_STRING_NOT_FOUND", args: map[string]any{"path": "b.go"}})
 	history := append([]api.Message{older, first}, settledBatches("mid", 2)...)
 	history = append(history, repeat)
 	got := projectExecutionState(t.Context(), history, "")
@@ -193,7 +193,7 @@ func TestOmittedCountsLiveRowsOnly_PS06(t *testing.T) {
 	history = append(history, rejectedWrite("expired", "0.go"))
 	history = append(history, settledBatches("gap", 3)...)
 	for i := 1; i <= 5; i++ {
-		history = append(history, receiptMessage(receiptSpec{batch: "burst", call: fmt.Sprintf("live-%d", i), tool: "write", digest: fmt.Sprint(i), code: "MUTATION_BROKE_PARSE", args: map[string]any{"path": fmt.Sprintf("%d.go", i)}}))
+		history = append(history, receiptMessage(receiptSpec{batch: "burst", call: fmt.Sprintf("live-%d", i), tool: "write", digest: fmt.Sprint(i), code: "EDIT_OLD_STRING_NOT_FOUND", args: map[string]any{"path": fmt.Sprintf("%d.go", i)}}))
 	}
 	got := projectExecutionState(t.Context(), history, "")
 	if !sameCalls(got.Operations, "live-3", "live-4", "live-5") || got.OperationsOmitted != 2 {
@@ -206,7 +206,7 @@ func TestOmittedCountsLiveRowsOnly_PS06(t *testing.T) {
 
 func TestOnlyLinkedEvidenceResolves_ACEXEC01(t *testing.T) {
 	first, second := rejectedWrite("first", "a.go"), rejectedWrite("second", "b.go")
-	changed := receiptMessage(receiptSpec{batch: "fix", call: "fix", tool: "edit", digest: "different", args: map[string]any{"path": "a.go"}})
+	changed := receiptMessage(receiptSpec{batch: "fix", call: "fix", tool: "restore_version", digest: "different", args: map[string]any{"path": "a.go"}})
 	got := projectExecutionState(t.Context(), []api.Message{first, second, changed}, "")
 	if !sameCalls(got.Operations, "second") {
 		t.Fatalf("changed arguments on the linked path should resolve only that row: %v", rowCalls(got.Operations))

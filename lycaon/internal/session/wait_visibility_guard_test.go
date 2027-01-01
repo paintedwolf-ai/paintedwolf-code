@@ -85,7 +85,7 @@ func TestWithheldTextBecomesOneStructuredNotice(t *testing.T) {
 	gc.Session.SessionID = sess.ID
 	gc.Session.MidTurnCitationsRequired = true
 	gc.Rejection.RejectObservation = guidance.MidTurnObservation(policycode.MidTurnNoteUngrounded.String())
-	gc.PutRejectData(policycode.MidTurnNoteUngrounded.String(), map[string]any{"observed_handles_sample": "task#1"})
+	gc.PutRejectData(policycode.MidTurnNoteUngrounded.String(), nil)
 	testutil.FailErr(t, "evaluate", mgr.ToolPolicy.MidTurnNoteFeedback(context.Background(), sess, gc))
 	messages, err := mgr.Coordinator.Guidance.TakePolicy(context.Background(), sess.ID)
 	testutil.FailErr(t, "take notice", err)
@@ -93,10 +93,8 @@ func TestWithheldTextBecomesOneStructuredNotice(t *testing.T) {
 		t.Fatalf("notice rows = %+v", messages)
 	}
 	notice := messages[0]
-	for _, want := range []string{"MESSAGE WITHHELD FROM USER", "has not received", "task#1", "Publish a brief update", "Code: " + policycode.MidTurnNoteUngrounded.String()} {
-		if !strings.Contains(notice.Content, want) {
-			t.Fatalf("notice lacks %q: %s", want, notice.Content)
-		}
+	if want := "Code: " + policycode.MidTurnNoteUngrounded.String(); !strings.Contains(notice.Content, want) {
+		t.Fatalf("notice lacks %q: %s", want, notice.Content)
 	}
 	if strings.Contains(notice.Content, "Rejected:") {
 		t.Fatalf("a non-blocking notice must not read as a refusal: %s", notice.Content)

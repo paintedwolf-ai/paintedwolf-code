@@ -144,7 +144,11 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 			return true, true
 		}
 		if matched {
-			if report := processWakeReport(ctx, wake, env); report != "" {
+			report := processWakeReport(ctx, wake, env)
+			if report == "" && pending.dropTold() {
+				return true, true
+			}
+			if report != "" {
 				condition.Report = report
 			}
 		}
@@ -235,11 +239,21 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 	return false, false
 }
 
+// dropTold ends a wake for a refused program's failure that the agent has been
+// told of since, by the job's end or a look at it.
+func (p pendingLoopWake) dropTold() bool {
+	if p.wake != anchor.ProcessRefused || p.env.Observation == nil || !p.env.Observation.Observed() {
+		return false
+	}
+	p.ticket.Record(api.WakeStateSkipped, api.WakeReasonNonActionable, "", "")
+	return true
+}
+
 // observeRefusal records that a wait delivered a command's refusals, so its next
 // notice starts after them.
 func observeRefusal(wake anchor.ID, env anchor.Envelope) {
-	if wake == anchor.ProcessRefused && env.CommandExitObservation != nil {
-		env.CommandExitObservation.Observe()
+	if wake == anchor.ProcessRefused && env.Observation != nil {
+		env.Observation.Observe()
 	}
 }
 

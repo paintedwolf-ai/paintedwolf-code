@@ -3,10 +3,12 @@ package guidance
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/citationmd"
+	"github.com/lycaon/lycaon/internal/egress"
 	"github.com/lycaon/lycaon/internal/evidence"
 )
 
@@ -71,7 +73,7 @@ func (d CloseoutDraft) CitationCount() int {
 		switch occurrence.Kind {
 		case citationmd.KindCitation, citationmd.KindWorkspaceLink, citationmd.KindWebLink:
 			count++
-		case citationmd.KindArtifact, citationmd.KindRepair:
+		case citationmd.KindArtifact, citationmd.KindRepair, citationmd.KindReaderAddress:
 		}
 	}
 	return count
@@ -131,6 +133,7 @@ func (d *WorkflowRunReportDocument) normalize() {
 
 // ParseCloseoutDraft parses Markdown into a typed draft. See DraftParseOptions.
 func ParseCloseoutDraft(markdown string, opts citationmd.Options) CloseoutDraft {
+	opts.ReaderAddress = namesThisMachine
 	parsed := citationmd.Parse(markdown, opts)
 	draft := CloseoutDraft{Synthesis: markdown, Issues: parsed.Issues, Parsed: parsed}
 	var cited []CoordinatorCitedEvidence
@@ -147,7 +150,7 @@ func ParseCloseoutDraft(markdown string, opts citationmd.Options) CloseoutDraft 
 			urls = append(urls, occurrence.Link.Destination)
 		case citationmd.KindArtifact:
 			artifacts = append(artifacts, occurrence.Artifact)
-		case citationmd.KindRepair:
+		case citationmd.KindRepair, citationmd.KindReaderAddress:
 		}
 		draft.Occurrences = append(draft.Occurrences, item)
 	}
@@ -157,6 +160,13 @@ func ParseCloseoutDraft(markdown string, opts citationmd.Options) CloseoutDraft 
 	return draft
 }
 
+// namesThisMachine reports a web destination only the reader's own machine serves. It
+// tells the reader what to open and is no source for a claim.
+func namesThisMachine(destination string) bool {
+	u, err := url.Parse(strings.TrimSpace(destination))
+	return err == nil && egress.LocalTargetHost(u.Hostname())
+}
+
 func citedEvidenceFrom(c citationmd.Citation) CoordinatorCitedEvidence {
 	return CoordinatorCitedEvidence{Evidence: c.Handle, Path: c.Path, Line: c.Line, EndLine: c.EndLine, Excerpt: c.Excerpt}
 }
@@ -164,7 +174,7 @@ func citedEvidenceFrom(c citationmd.Citation) CoordinatorCitedEvidence {
 // DraftParseOptions are the parse facts a live ledger and its roots supply.
 func DraftParseOptions(roots evidence.CitationRoots, ev evidence.Ledger) citationmd.Options {
 	return citationmd.Options{
-		KnownPath: KnownLedgerPath(roots, ev), KnownHandleKind: KnownEvidenceKind(ev), SourceRoot: sourceRootPrefix(roots),
+		KnownPath: KnownLedgerPath(roots, ev), KnownHandleKind: KnownEvidenceKind(ev), KindNamesNoFile: kindNamesNoFile, SourceRoot: sourceRootPrefix(roots),
 		CanonicalPath: func(path string) string {
 			if resolved, candidates := resolveWrittenPath(roots, ev, path); len(candidates) == 0 {
 				return resolved
@@ -214,6 +224,11 @@ func KnownEvidenceKind(ev evidence.Ledger) func(string) bool {
 		}
 		return binding.KindShape(kind) != ""
 	}
+}
+
+// kindNamesNoFile holds for a kind whose records are events, such as a dispatch.
+func kindNamesNoFile(kind string) bool {
+	return evidence.ActiveBinding().KindShape(kind) == evidence.ShapeStructuredEvent
 }
 
 // KnownLedgerPath is the structured lookup that makes a bare bracket with no
