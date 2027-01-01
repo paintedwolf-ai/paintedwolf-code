@@ -277,6 +277,10 @@ func (t *table) beginRow() (recordrelations.Relation, []string, error) {
 	return rel, cols, nil
 }
 
+// StagedRowID reports whether id is one that a new record had only until its
+// transaction ended.
+func StagedRowID(id int64) bool { return id >= stagedRowIDBase }
+
 // refuse keeps a typed error that SQLite would reduce to text.
 func (t *table) refuse(err error) error {
 	t.m.failure = err

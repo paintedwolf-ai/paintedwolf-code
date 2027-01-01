@@ -51,12 +51,12 @@ func parseTaskCharter(args map[string]any) (api.WorkerTaskCharter, error) {
 			},
 		}
 	}
-	if spawn.TaskCharterRunes(charter) > spawn.MaxTaskCharterRunes {
+	if n := spawn.TaskCharterRunes(charter); n > spawn.MaxTaskCharterRunes {
 		return api.WorkerTaskCharter{}, &toolrejection.ToolReject{
 			Code: policycode.ToolArgsInvalid,
 			Data: map[string]any{
 				"field": "brief", "reason": "brief_too_long",
-				"max_runes": spawn.MaxTaskCharterRunes,
+				"brief_characters": n, "brief_limit": spawn.MaxTaskCharterRunes,
 			},
 		}
 	}

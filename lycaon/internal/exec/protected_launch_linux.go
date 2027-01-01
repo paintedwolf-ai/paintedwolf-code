@@ -188,7 +188,8 @@ func detectProtectedLaunch(read func() (userNamespaceFacts, error), named string
 
 // relayThroughBroker turns a command into its broker relay when this engine
 // runs inside the protected launch. The relay receives the broker as its last
-// descriptor; everything else is the command's or its supervisor's.
+// descriptor; everything else is the command's or its supervisor's. A service's
+// exit report follows it at the start.
 func relayThroughBroker(cmd *exec.Cmd) error { return relayThrough(cmd, protectedState()) }
 
 func relayThrough(cmd *exec.Cmd, state protectedLaunch) error {

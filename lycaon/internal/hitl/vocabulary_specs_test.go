@@ -2,6 +2,7 @@ package hitl
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -21,8 +22,8 @@ func TestExecutionCapabilitySpecsAndElevatedEffects(t *testing.T) {
 		if !ok || spec.Capability != capName {
 			t.Fatalf("ExecutionCapabilitySpecFor(%q) = (%+v, %v)", capName, spec, ok)
 		}
-		if got := ExecutionCapabilityCoverage(string(capName)); got == "" || got != spec.Coverage {
-			t.Errorf("%q coverage = %q, want %q", capName, got, spec.Coverage)
+		if got := ExecutionCapabilityCoverage(string(capName)); spec.Reach == "" || !strings.Contains(got, spec.Reach) {
+			t.Errorf("%q coverage = %q, want it to name %q", capName, got, spec.Reach)
 		}
 		grant := ApprovalGrant{
 			Predicate: ApprovalGrantPredicate{

@@ -116,7 +116,7 @@ func TestInstructBriefChangeAndMessageAreOneTransaction(t *testing.T) {
 	}, f.enqueue("job-2"))
 	testutil.FailErr(t, "start round 2", err)
 
-	replay, err := f.again(t, "instruct-atomic", nil)
+	replay, err := f.again(t, "instruct-atomic")
 	testutil.FailErr(t, "replay after round 2", err)
 	if replay != first {
 		t.Fatalf("replay = %+v, want %+v", replay, first)

@@ -12311,6 +12311,8 @@ type ToolResult struct {
 	FilesChangedUnknown bool `json:"files_changed_unknown,omitempty"`
 	// Relations of the records database in which the call changed a record, such as plan. Absent when it changed none, and for a result stored before the host recorded it.
 	RecordsChanged []string `json:"records_changed,omitempty"`
+	// Workers that records of the call gave a round, one per round, in the order of the records. Absent when it started none.
+	WorkerStarts []WorkerDispatch `json:"worker_starts,omitempty"`
 	// Text changes the call made, one per file, from the text before its first write to the text after its last, in the order the files were first written.
 	FileEdits []FileEditSnapshot `json:"file_edits,omitempty"`
 	// Further text changes the call made that file_edits does not hold because the result reached its bound. Source history holds them.

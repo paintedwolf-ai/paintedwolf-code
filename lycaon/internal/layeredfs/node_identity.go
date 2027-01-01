@@ -132,7 +132,7 @@ func (c *Core) SetAttrNode(nodeID NodeID, gen Generation, req SetAttrRequest) (E
 	}
 	qpath := anyNodePathLocked(node)
 	if req.Size != nil {
-		wf, oErr := openBackingFileRW(int(c.backing.workDirFile.Fd()), node.flags.backingName, node.flags.backingPath)
+		wf, oErr := c.backing.openWorkingFile(openBackingFileRW, node.flags.backingName, node.flags.backingPath)
 		if oErr != nil {
 			return EntryAttr{}, oErr
 		}

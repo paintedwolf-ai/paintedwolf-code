@@ -44,6 +44,10 @@ func canonicalDir(root string) string {
 	return filepath.Clean(abs)
 }
 
+// PhysicalRoot is the key under which the changes of root are counted: its folder
+// with links resolved.
+func PhysicalRoot(root string) string { return physicalDir(root) }
+
 func physicalDir(root string) string {
 	return fspath.CanonicalPath(canonicalDir(root))
 }

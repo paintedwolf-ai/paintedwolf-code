@@ -23391,6 +23391,7 @@ components:
         - host_secret_redaction_notice
         - user_continuation
         - worker_assignment
+        - worker_card
         - worker_continuation
         - worker_decision_answer
         - person_decision
@@ -24609,6 +24610,11 @@ components:
           items:
             type: string
           description: Relations of the records database in which the call changed a record, such as plan. Absent when it changed none, and for a result stored before the host recorded it.
+        worker_starts:
+          type: array
+          items:
+            $ref: '#/components/schemas/WorkerDispatch'
+          description: Workers that records of the call gave a round, one per round, in the order of the records. Absent when it started none.
         file_edits:
           type: array
           maxItems: 64

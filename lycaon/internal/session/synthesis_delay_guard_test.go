@@ -188,8 +188,8 @@ func TestCloseoutPendingProgressDoesNotArmWorkerCompletionLatch(t *testing.T) {
 		if len(snap.Rows) != 1 || snap.Rows[0].State != progress.ProgressStatePending {
 			t.Fatalf("closeout recovery changed unfinished work: %+v", snap.Rows)
 		}
-		if _, armed := mgr.Coordinator.ProgressClosure.Baseline(sess.ID); armed {
-			t.Fatal("pending work armed a worker-completion latch")
+		if waiting, err := mgr.Coordinator.ProgressClosure.Reconciliation(t.Context(), sess.ID); err != nil || waiting != nil {
+			t.Fatalf("pending work waits for worker results: %+v, %v", waiting, err)
 		}
 	}
 	progresstest.UpdateRows(t, plans, sess.ID, progresstest.Change{ID: "p1", State: progresstest.State("done")})

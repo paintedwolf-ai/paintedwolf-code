@@ -47,13 +47,6 @@ func (b *BranchService) decorateTask(task *api.WorkerTask) {
 	task.WorkspacePreparation = b.WorkspacePreparation(task.ID)
 }
 
-func (b *BranchService) rootRefs(ctx context.Context, task *api.WorkerTask) []projectroot.RootRef {
-	b.mu.Lock()
-	projects := b.projects
-	b.mu.Unlock()
-	return TaskRootRefs(ctx, task, projects)
-}
-
 // SetSettledChecks binds the verification reader used before releasing the branch.
 func (b *BranchService) SetSettledChecks(read func(context.Context, *api.WorkerTask) (workercompletion.SourceRevision, []string, error)) {
 	b.mu.Lock()
