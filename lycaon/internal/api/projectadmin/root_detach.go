@@ -37,6 +37,13 @@ func (s *Roots) HandleDetachProjectRoot(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	defer release()
+	if !force {
+		// A request such as a rewind ends by itself and must not lose its folder halfway.
+		if err := s.MutationGate.AwaitRequests(r.Context(), id); err != nil {
+			s.responses.FailReason(w, wire.ApiErrorCodeProjectBusy, fmt.Sprintf("could not wait for project work to finish: %v", err))
+			return
+		}
+	}
 	before, err := s.Registry.Get(r.Context(), id)
 	if err != nil {
 		s.responses.ProjectLookupError(w, r, err)
