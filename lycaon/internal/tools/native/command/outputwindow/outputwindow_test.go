@@ -341,10 +341,11 @@ func TestWindowsDescribeAResultCutAgain(t *testing.T) {
 						}
 						incomplete := ""
 						if !ended {
-							between := stdout[len(stream):]
+							from, to := int64(len(stream)), int64(len(stdout))
 							if window.OmittedBytes > 0 {
-								between = stdout[window.HeadEndByte : int64(len(stdout))-window.TotalBytes+window.TailStartByte]
+								from, to = window.HeadEndByte, to-window.TotalBytes+window.TailStartByte
 							}
+							between := stdout[from:to]
 							lines := strings.SplitAfter(strings.TrimSuffix(between, "\n"), "\n")
 							incomplete = lines[len(lines)-1] + "\n"
 						}
