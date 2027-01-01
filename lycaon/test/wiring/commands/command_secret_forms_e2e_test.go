@@ -83,6 +83,7 @@ func TestCommandSecretVariableForms(t *testing.T) {
 		{name: "present", command: `[ -n "$TK" ] && echo yes`, says: "yes"},
 		{name: "default", command: `Y="${TK:-none}"; [ -n "$Y" ] && echo yes`, says: "yes"},
 		{name: "wrong_guess", command: `[ "$TK" = guess ] && echo same || echo other`, says: "other", cards: 1},
+		{name: "case_of_every_word", command: `case "$TK" in *) echo same;; esac`, says: "same"},
 		{name: "itself", command: `[ "$TK" = "$TK" ] && echo same || echo other`, says: "same", cards: 1},
 		{name: "case_word", command: `case "$TK" in guess) echo same;; *) echo other;; esac`, says: "other", cards: 1},
 
