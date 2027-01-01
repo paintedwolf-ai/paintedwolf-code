@@ -51,22 +51,28 @@ type ModelPolicy struct {
 // PolicyStore merges bundled, global, and project policies.
 type PolicyStore struct {
 	mu           sync.RWMutex
-	globalPath   string
 	bundled      ModelPolicy
-	global       *ModelPolicy
+	global       *settingsoverlay.DeviceFile[ModelPolicy]
 	projectCache map[string]ModelPolicy
 }
 
 // NewPolicyStoreAt loads policy from an explicit global path.
 func NewPolicyStoreAt(globalPath string) (*PolicyStore, error) {
 	s := &PolicyStore{
-		globalPath:   globalPath,
 		projectCache: make(map[string]ModelPolicy),
 	}
 	if err := s.reloadBundled(); err != nil {
 		return nil, err
 	}
-	if err := s.reloadGlobal(); err != nil {
+	var err error
+	s.global, err = settingsoverlay.OpenDeviceFile(globalPath, func(data []byte) (ModelPolicy, error) {
+		p, err := decodePolicy(data, globalPath)
+		if err != nil {
+			return p, err
+		}
+		return normalizePolicy(p), nil
+	})
+	if err != nil {
 		return nil, err
 	}
 	return s, nil
@@ -113,15 +119,6 @@ func validatePolicyShape(p ModelPolicy) error {
 	return nil
 }
 
-// loadPolicyOverlay reads the device overlay.
-func loadPolicyOverlay(path string) (ModelPolicy, error) {
-	data, err := os.ReadFile(path) // #nosec G304 -- device settings path
-	if err != nil {
-		return ModelPolicy{}, err
-	}
-	return decodePolicy(data, path)
-}
-
 func (s *PolicyStore) reloadBundled() error {
 	data, err := config.Read(config.ModelPolicy)
 	if err != nil {
@@ -135,18 +132,13 @@ func (s *PolicyStore) reloadBundled() error {
 	return nil
 }
 
-func (s *PolicyStore) reloadGlobal() error {
-	p, err := loadPolicyOverlay(s.globalPath)
-	if err != nil {
-		if os.IsNotExist(err) {
-			s.global = nil
-			return nil
-		}
-		return err
+// device returns the bundled policy with the device overlay, which may be nil.
+func (s *PolicyStore) device(global *ModelPolicy) ModelPolicy {
+	p := cloneModelPolicy(s.bundled)
+	if global != nil {
+		p = mergePolicy(p, *global)
 	}
-	n := normalizePolicy(p)
-	s.global = &n
-	return nil
+	return p
 }
 
 func cloneModelPolicy(p ModelPolicy) ModelPolicy {
@@ -277,13 +269,7 @@ func (s *PolicyStore) Get(scope SettingsScope, projectDir string) (ModelPolicy, 
 	if scope == SettingsScopeProject && projectDir != "" {
 		return s.GetForProjectRoots([]string{projectDir})
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	p := cloneModelPolicy(s.bundled)
-	if s.global != nil {
-		p = mergePolicy(p, *s.global)
-	}
-	return p, nil
+	return s.device(s.global.Load()), nil
 }
 
 // GetForProjectRoots merges project policies in primary-then-active order.
@@ -291,12 +277,7 @@ func (s *PolicyStore) GetForProjectRoots(projectDirs []string) (ModelPolicy, err
 	if err := settingsoverlay.CheckFormats(projectDirs); err != nil {
 		return ModelPolicy{}, err
 	}
-	s.mu.RLock()
-	p := cloneModelPolicy(s.bundled)
-	if s.global != nil {
-		p = mergePolicy(p, *s.global)
-	}
-	s.mu.RUnlock()
+	p := s.device(s.global.Load())
 	seen := make(map[string]struct{}, len(projectDirs))
 	for _, projectDir := range projectDirs {
 		projectDir = strings.TrimSpace(projectDir)
@@ -334,10 +315,8 @@ func (s *PolicyStore) Overlay(scope SettingsScope, projectDir string) (ModelPoli
 		}
 		return ModelPolicy{}, nil
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if s.global != nil {
-		return cloneModelPolicy(*s.global), nil
+	if global := s.global.Load(); global != nil {
+		return cloneModelPolicy(*global), nil
 	}
 	return ModelPolicy{}, nil
 }
@@ -394,22 +373,28 @@ func applyPolicyPatch(base ModelPolicy, patch ModelPolicyPatch) ModelPolicy {
 
 // PutGlobal persists global user policy overlay fields.
 func (s *PolicyStore) PutGlobal(p ModelPolicy) error {
-	if err := validatePolicyShape(p); err != nil {
-		return err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	p = normalizePolicy(p)
-	data, err := yaml.Marshal(p)
-	if err != nil {
-		return err
-	}
-	if err := replacePolicyFile(s.globalPath, data); err != nil {
-		return err
-	}
-	n := p
-	s.global = &n
-	return nil
+	return s.updateGlobal(func(ModelPolicy, ModelPolicy) (ModelPolicy, bool) { return p, true })
+}
+
+// updateGlobal saves what change makes of the present device overlay and of the
+// policy it gives with the bundled one. It may run again when another program
+// saves the overlay meanwhile.
+func (s *PolicyStore) updateGlobal(change func(overlay, effective ModelPolicy) (ModelPolicy, bool)) error {
+	return s.global.Update(func(global *ModelPolicy) (*ModelPolicy, error) {
+		var overlay ModelPolicy
+		if global != nil {
+			overlay = cloneModelPolicy(*global)
+		}
+		next, save := change(overlay, s.device(global))
+		if !save {
+			return nil, nil
+		}
+		if err := validatePolicyShape(next); err != nil {
+			return nil, err
+		}
+		next = normalizePolicy(next)
+		return &next, nil
+	})
 }
 
 // PutProject removes empty overlays so they inherit parent values.

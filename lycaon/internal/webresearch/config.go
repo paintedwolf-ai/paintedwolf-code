@@ -1,21 +1,15 @@
 package webresearch
 
 import (
-	"bytes"
 	"fmt"
-	"os"
 	"path/filepath"
-	"sync"
 
 	"github.com/lycaon/lycaon/internal/configdir"
-	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"gopkg.in/yaml.v3"
 )
 
-const (
-	configFileMode    = 0o600
-	webResearchConfig = "web-research-config.yaml"
-)
+const webResearchConfig = "web-research-config.yaml"
 
 type configFile struct {
 	SearchEnabled     *bool                        `yaml:"search_enabled,omitempty"`
@@ -58,9 +52,7 @@ func defaultWarmCaps() WarmCaps {
 
 // ConfigStore persists web research preferences.
 type ConfigStore struct {
-	mu   sync.RWMutex
-	path string
-	raw  configFile
+	file *settingsoverlay.DeviceFile[configFile]
 }
 
 // OpenConfigStore loads preferences; an absent file uses defaults.
@@ -68,11 +60,39 @@ func OpenConfigStore(path string) (*ConfigStore, error) {
 	if path == "" {
 		return nil, fmt.Errorf("web research config path required")
 	}
-	s := &ConfigStore{path: path}
-	if err := s.load(); err != nil && !os.IsNotExist(err) {
+	file, err := settingsoverlay.OpenDeviceFile(path, func(data []byte) (configFile, error) {
+		var raw configFile
+		if err := yaml.Unmarshal(data, &raw); err != nil {
+			return raw, fmt.Errorf("parse web research config: %w", err)
+		}
+		return raw, nil
+	})
+	if err != nil {
 		return nil, err
 	}
-	return s, nil
+	return &ConfigStore{file: file}, nil
+}
+
+// stored returns the preferences in the file, which callers must not change.
+func (s *ConfigStore) stored() configFile {
+	if raw := s.file.Load(); raw != nil {
+		return *raw
+	}
+	return configFile{}
+}
+
+// update saves the preferences after change, which may run again when another
+// program saves them meanwhile.
+func (s *ConfigStore) update(change func(next *configFile)) error {
+	return s.file.Update(func(current *configFile) (*configFile, error) {
+		var next configFile
+		if current != nil {
+			next = *current
+		}
+		next = cloneConfigFile(next)
+		change(&next)
+		return &next, nil
+	})
 }
 
 func userConfigPath(name string) (string, error) {
@@ -81,36 +101,6 @@ func userConfigPath(name string) (string, error) {
 		return "", err
 	}
 	return filepath.Join(dir, name), nil
-}
-
-func (s *ConfigStore) load() error {
-	data, err := os.ReadFile(s.path)
-	if err != nil {
-		return err
-	}
-	var raw configFile
-	if err := yaml.Unmarshal(data, &raw); err != nil {
-		return fmt.Errorf("parse web research config: %w", err)
-	}
-	if raw.ProviderOverrides == nil {
-		raw.ProviderOverrides = make(map[string]map[string]string)
-	}
-	s.raw = raw
-	return nil
-}
-
-func (s *ConfigStore) save(raw configFile) error {
-	data, err := yaml.Marshal(raw)
-	if err != nil {
-		return err
-	}
-	_, err = fseffect.Replace(fseffect.ReplaceRequest{
-		Location: fseffect.PathLocation(s.path),
-		Source:   bytes.NewReader(data),
-		Mode:     configFileMode,
-		DirMode:  0o700,
-	})
-	return err
 }
 
 func cloneConfigFile(src configFile) configFile {
@@ -147,22 +137,20 @@ func (s *ConfigStore) ProviderSelection() ([]string, bool) {
 	if s == nil {
 		return nil, false
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if s.raw.EnabledProviders == nil {
+	raw := s.stored()
+	if raw.EnabledProviders == nil {
 		return nil, false
 	}
-	return append([]string(nil), (*s.raw.EnabledProviders)...), true
+	return append([]string(nil), (*raw.EnabledProviders)...), true
 }
 
 // ProviderConfig returns stored extra fields for one provider id.
 func (s *ConfigStore) ProviderConfig(id string) map[string]string {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if s.raw.ProviderOverrides == nil {
+	raw := s.stored()
+	if raw.ProviderOverrides == nil {
 		return nil
 	}
-	src := s.raw.ProviderOverrides[id]
+	src := raw.ProviderOverrides[id]
 	if len(src) == 0 {
 		return nil
 	}
@@ -178,12 +166,11 @@ func (s *ConfigStore) SearchEnabled() bool {
 	if s == nil {
 		return true
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if s.raw.SearchEnabled == nil {
+	raw := s.stored()
+	if raw.SearchEnabled == nil {
 		return true
 	}
-	return *s.raw.SearchEnabled
+	return *raw.SearchEnabled
 }
 
 // ApplyPrefs updates warming, guess-domains, search enablement, and/or
@@ -192,38 +179,32 @@ func (s *ConfigStore) ApplyPrefs(warming *bool, guessDomains *bool, searchEnable
 	if s == nil {
 		return fmt.Errorf("config store required")
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	next := cloneConfigFile(s.raw)
-	if warming != nil {
-		v := *warming
-		next.Warming = &v
-		if !v {
-			off := false
-			next.GuessDomains = &off
+	return s.update(func(next *configFile) {
+		if warming != nil {
+			v := *warming
+			next.Warming = &v
+			if !v {
+				off := false
+				next.GuessDomains = &off
+			}
 		}
-	}
-	if guessDomains != nil {
-		v := *guessDomains
-		next.GuessDomains = &v
-		if v {
-			on := true
-			next.Warming = &on
+		if guessDomains != nil {
+			v := *guessDomains
+			next.GuessDomains = &v
+			if v {
+				on := true
+				next.Warming = &on
+			}
 		}
-	}
-	if searchEnabled != nil {
-		enabledCopy := *searchEnabled
-		next.SearchEnabled = &enabledCopy
-	}
-	if enabled != nil {
-		providers := append([]string(nil), enabled...)
-		next.EnabledProviders = &providers
-	}
-	if err := s.save(next); err != nil {
-		return err
-	}
-	s.raw = next
-	return nil
+		if searchEnabled != nil {
+			enabledCopy := *searchEnabled
+			next.SearchEnabled = &enabledCopy
+		}
+		if enabled != nil {
+			providers := append([]string(nil), enabled...)
+			next.EnabledProviders = &providers
+		}
+	})
 }
 
 // WarmingEnabled defaults on for a loaded store and off for a nil store.
@@ -231,12 +212,11 @@ func (s *ConfigStore) WarmingEnabled() bool {
 	if s == nil {
 		return false
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if s.raw.Warming == nil {
+	raw := s.stored()
+	if raw.Warming == nil {
 		return true
 	}
-	return *s.raw.Warming
+	return *raw.Warming
 }
 
 // GuessDomains defaults on when warming is enabled.
@@ -244,12 +224,11 @@ func (s *ConfigStore) GuessDomains() bool {
 	if s == nil || !s.WarmingEnabled() {
 		return false
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if s.raw.GuessDomains == nil {
+	raw := s.stored()
+	if raw.GuessDomains == nil {
 		return true
 	}
-	return *s.raw.GuessDomains
+	return *raw.GuessDomains
 }
 
 // Warming returns the derived warmer gate for crawl vs model-seed paths.
@@ -269,9 +248,8 @@ func (s *ConfigStore) WarmingCaps() WarmCaps {
 	if s == nil {
 		return caps
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	f := s.raw.WarmingCaps
+	raw := s.stored()
+	f := raw.WarmingCaps
 	if f.SeedWarmsPerHour > 0 {
 		caps.SeedWarmsPerHour = f.SeedWarmsPerHour
 	}
@@ -295,28 +273,19 @@ func (s *ConfigStore) SetProviderConfig(id string, fields map[string]string) err
 	if s == nil {
 		return fmt.Errorf("config store required")
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	next := cloneConfigFile(s.raw)
-	if next.ProviderOverrides == nil {
-		next.ProviderOverrides = make(map[string]map[string]string)
-	}
-	if next.ProviderOverrides[id] == nil {
-		next.ProviderOverrides[id] = make(map[string]string)
-	}
-	for k, v := range fields {
-		if v == "" {
-			delete(next.ProviderOverrides[id], k)
-			continue
+	return s.update(func(next *configFile) {
+		if next.ProviderOverrides[id] == nil {
+			next.ProviderOverrides[id] = make(map[string]string)
 		}
-		next.ProviderOverrides[id][k] = v
-	}
-	if len(next.ProviderOverrides[id]) == 0 {
-		delete(next.ProviderOverrides, id)
-	}
-	if err := s.save(next); err != nil {
-		return err
-	}
-	s.raw = next
-	return nil
+		for k, v := range fields {
+			if v == "" {
+				delete(next.ProviderOverrides[id], k)
+				continue
+			}
+			next.ProviderOverrides[id][k] = v
+		}
+		if len(next.ProviderOverrides[id]) == 0 {
+			delete(next.ProviderOverrides, id)
+		}
+	})
 }
