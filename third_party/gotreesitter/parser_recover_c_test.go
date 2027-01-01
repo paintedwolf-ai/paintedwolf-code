@@ -261,7 +261,7 @@ func TestCRecoveryParseRetryPoolAndSnippetResetsClearState(t *testing.T) {
 
 	parser.mergeScratch = nil
 	parser.errorCostCompetition = false
-	parser.recoveryInitialOnly = true
+	parser.SetAdmissionCandidateRoute(false)
 	parser.crecoveryCostCompetitionRelevant = true
 	parser.crecoveryCostCompetitionWalkEnabled = true
 
@@ -276,7 +276,6 @@ func TestCRecoveryParseRetryPoolAndSnippetResetsClearState(t *testing.T) {
 		t.Fatalf("parse start retained recovery state relevant=%t walk=%t", parser.crecoveryCostCompetitionRelevant, parser.crecoveryCostCompetitionWalkEnabled)
 	}
 	parser.errorCostCompetition = true
-	parser.recoveryInitialOnly = false
 
 	parser.mergeScratch = scratch
 	parser.crecoveryCostCompetitionRelevant = true
@@ -3147,14 +3146,14 @@ func TestRecoveryMemoTelemetryPreservesAMD64HotLayouts(t *testing.T) {
 		t.Skip("amd64 layout ratchet")
 	}
 	// The internal range cursor adds one range slice and two indexes: 40 bytes.
-	if got, want := unsafe.Sizeof(Parser{}), uintptr(2224); got != want {
+	if got, want := unsafe.Sizeof(Parser{}), uintptr(2168); got != want {
 		t.Fatalf("Parser size = %d, want %d", got, want)
 	}
 	// Compact incremental results add 48 bytes of route, reuse, and work telemetry.
-	if got, want := unsafe.Sizeof(ParseRuntime{}), uintptr(3088); got != want {
+	if got, want := unsafe.Sizeof(ParseRuntime{}), uintptr(3032); got != want {
 		t.Fatalf("ParseRuntime size = %d, want %d", got, want)
 	}
-	if got, want := unsafe.Sizeof(Tree{}), uintptr(3288); got != want {
+	if got, want := unsafe.Sizeof(Tree{}), uintptr(3232); got != want {
 		t.Fatalf("Tree size = %d, want %d", got, want)
 	}
 	if got, want := unsafe.Offsetof(Parser{}.cNodeMemoPeakTier), unsafe.Offsetof(Parser{}.crecoveryCostCompetitionRelevant)+2; got != want {

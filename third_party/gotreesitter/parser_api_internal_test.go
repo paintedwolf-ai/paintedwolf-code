@@ -287,74 +287,6 @@ func TestDartConflictPolicyRepetitionShiftRejectsOtherRepeat(t *testing.T) {
 	}
 }
 
-func TestSwiftBraceTypeExpressionConflictChoiceAllowsHotRR(t *testing.T) {
-	lang := &Language{SymbolNames: []string{"end", "{", "_simple_user_type", "_expression"}}
-	actions := []ParseAction{
-		{Type: ParseActionReduce, Symbol: 2, ChildCount: 1},
-		{Type: ParseActionReduce, Symbol: 3, ChildCount: 1},
-	}
-
-	chosen, ok := swiftBraceTypeExpressionConflictChoice(lang, Token{Symbol: 1}, 2815, actions)
-	if !ok {
-		t.Fatal("swiftBraceTypeExpressionConflictChoice = false, want true")
-	}
-	if chosen.Type != ParseActionReduce || chosen.Symbol != 2 {
-		t.Fatalf("swiftBraceTypeExpressionConflictChoice picked %+v, want _simple_user_type reduce", chosen)
-	}
-}
-
-func TestSwiftBraceTypeExpressionConflictChoiceRejectsOtherState(t *testing.T) {
-	lang := &Language{SymbolNames: []string{"end", "{", "_simple_user_type", "_expression"}}
-	actions := []ParseAction{
-		{Type: ParseActionReduce, Symbol: 2, ChildCount: 1},
-		{Type: ParseActionReduce, Symbol: 3, ChildCount: 1},
-	}
-
-	if _, ok := swiftBraceTypeExpressionConflictChoice(lang, Token{Symbol: 1}, 2816, actions); ok {
-		t.Fatal("swiftBraceTypeExpressionConflictChoice = true, want false")
-	}
-}
-
-func TestSwiftBraceTypeExpressionConflictChoiceRejectsOtherReduce(t *testing.T) {
-	lang := &Language{SymbolNames: []string{"end", "{", "_simple_user_type", "other"}}
-	actions := []ParseAction{
-		{Type: ParseActionReduce, Symbol: 2, ChildCount: 1},
-		{Type: ParseActionReduce, Symbol: 3, ChildCount: 1},
-	}
-
-	if _, ok := swiftBraceTypeExpressionConflictChoice(lang, Token{Symbol: 1}, 2815, actions); ok {
-		t.Fatal("swiftBraceTypeExpressionConflictChoice = true, want false")
-	}
-}
-
-func TestSwiftBraceTypeExpressionConflictChoiceAllowsNavigableDotReduce(t *testing.T) {
-	lang := &Language{SymbolNames: []string{"end", ".", "_navigable_type_expression"}}
-	actions := []ParseAction{
-		{Type: ParseActionReduce, Symbol: 2, ChildCount: 1},
-		{Type: ParseActionShift, State: 201},
-	}
-
-	chosen, ok := swiftBraceTypeExpressionConflictChoice(lang, Token{Symbol: 1}, 72, actions)
-	if !ok {
-		t.Fatal("swiftBraceTypeExpressionConflictChoice(dot) = false, want true")
-	}
-	if chosen.Type != ParseActionReduce || chosen.Symbol != 2 {
-		t.Fatalf("swiftBraceTypeExpressionConflictChoice(dot) picked %+v, want _navigable_type_expression reduce", chosen)
-	}
-}
-
-func TestSwiftBraceTypeExpressionConflictChoiceRejectsOtherDotReduce(t *testing.T) {
-	lang := &Language{SymbolNames: []string{"end", ".", "_navigable_type_expression", "other"}}
-	actions := []ParseAction{
-		{Type: ParseActionReduce, Symbol: 3, ChildCount: 1},
-		{Type: ParseActionShift, State: 201},
-	}
-
-	if _, ok := swiftBraceTypeExpressionConflictChoice(lang, Token{Symbol: 1}, 72, actions); ok {
-		t.Fatal("swiftBraceTypeExpressionConflictChoice(dot) = true, want false")
-	}
-}
-
 func TestShouldRetryNodeLimitParse(t *testing.T) {
 	tree := &Tree{
 		parseRuntime: ParseRuntime{
@@ -2159,21 +2091,6 @@ func TestParseForRecoveryReusesRecoveryParser(t *testing.T) {
 	if parser.recoveryParser != first {
 		t.Fatal("parseForRecovery did not reuse recoveryParser instance")
 	}
-
-	tree, err = parser.parseForRecoveryInitialOnly([]byte("5+6"))
-	if err != nil {
-		t.Fatalf("initial-only parseForRecovery error: %v", err)
-	}
-	if tree == nil || tree.RootNode() == nil {
-		t.Fatal("initial-only parseForRecovery returned nil tree/root")
-	}
-	tree.Release()
-	if parser.recoveryParser != first {
-		t.Fatal("initial-only parseForRecovery did not reuse recoveryParser instance")
-	}
-	if parser.recoveryParser.recoveryInitialOnly {
-		t.Fatal("initial-only parseForRecovery left recoveryInitialOnly set")
-	}
 }
 
 func TestResetSnippetParserClearsTransientState(t *testing.T) {
@@ -2181,7 +2098,6 @@ func TestResetSnippetParserClearsTransientState(t *testing.T) {
 	parser.reparseFactory = func(source []byte) (TokenSource, error) { return nil, nil }
 	parser.recoveryParser = NewParser(buildArithmeticLanguage())
 	parser.skipRecoveryReparse = true
-	parser.recoveryInitialOnly = true
 	parser.fullArenaHint = 123
 	parser.compactFullArenaHint = 456
 	parser.included = []Range{{StartByte: 1, EndByte: 2}}
@@ -2209,9 +2125,6 @@ func TestResetSnippetParserClearsTransientState(t *testing.T) {
 	}
 	if parser.skipRecoveryReparse {
 		t.Fatal("resetSnippetParser did not clear skipRecoveryReparse")
-	}
-	if parser.recoveryInitialOnly {
-		t.Fatal("resetSnippetParser did not clear recoveryInitialOnly")
 	}
 	if parser.fullArenaHint != 0 {
 		t.Fatal("resetSnippetParser did not clear fullArenaHint")

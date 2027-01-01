@@ -384,10 +384,6 @@ func (p *Parser) deterministicConflictChoiceForDispatch(source []byte, s *glrSta
 		// block/declaration_list repetition shift that the designer-block
 		// boundedness tests were built around.
 		chosen, ok = csharpRepetitionShiftConflictChoice(p.language, tok, actions)
-	case "swift":
-		// Non-repetition: brace/type-expression and navigable-type reduce
-		// selection between distinct nonterminal interpretations.
-		chosen, ok = swiftBraceTypeExpressionConflictChoice(p.language, tok, currentState, actions)
 	case "kotlin":
 		// Non-repetition: suppresses the bundled table's spurious bodiless
 		// object_literal reduction (issue #93).
@@ -416,8 +412,9 @@ func swiftConflictChoice(lang *Language, source []byte, s *glrStack, tok Token, 
 }
 
 // swiftOwnershipWordChoice decides whether consume, copy or unsafe begins an
-// expression or is an ordinary name. It begins one when a word follows on the
-// line; before a bracket or an operator it is a name, as in copy(x).
+// expression or is an ordinary name. It begins one when a word follows; before a
+// bracket or an operator it is a name, as in copy(x). Behind unsafe and a space
+// any expression may follow, as in unsafe -x, but not a binary operator.
 func swiftOwnershipWordChoice(lang *Language, source []byte, s *glrStack, tok Token, actions []ParseAction) (ParseAction, bool) {
 	var shift, name ParseAction
 	shifts, names := 0, 0
@@ -440,7 +437,14 @@ func swiftOwnershipWordChoice(lang *Language, source []byte, s *glrStack, tok To
 	if !symbolHasName(lang, word, "consume") && !symbolHasName(lang, word, "copy") && !symbolHasName(lang, word, "unsafe") {
 		return ParseAction{}, false
 	}
-	first, _ := utf8.DecodeRune(source[min(int(tok.StartByte), len(source)):])
+	rest := source[min(int(tok.StartByte), len(source)):]
+	first, _ := utf8.DecodeRune(rest)
+	if symbolHasName(lang, word, "unsafe") && tok.StartByte > s.byteOffset {
+		operand := bytes.TrimLeft(rest, "/=-+!*%<>&|^~?")
+		if next, _ := utf8.DecodeRune(operand); !unicode.IsSpace(next) {
+			return shift, true
+		}
+	}
 	if first == '_' || first == '`' || first == '"' || first == '$' || unicode.IsLetter(first) || unicode.IsDigit(first) {
 		return shift, true
 	}
@@ -490,7 +494,7 @@ func swiftGenericTypeFollows(source []byte, start uint32) bool {
 		if r == '<' {
 			return true
 		}
-		if r != '.' && r != '_' && !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+		if r != '.' && !swiftNameRune(r) {
 			return false
 		}
 	}
@@ -530,19 +534,88 @@ func swiftTrailingClosureConflictChoice(lang *Language, source []byte, s *glrSta
 // swiftObserversFollow reports whether the block at start holds the observers of
 // a stored property, as in var x = a + b { didSet {} }.
 func swiftObserversFollow(source []byte, start uint32) bool {
-	rest := bytes.TrimLeftFunc(source[min(int(start), len(source)):], unicode.IsSpace)
-	return bytes.HasPrefix(rest, []byte("willSet")) || bytes.HasPrefix(rest, []byte("didSet"))
+	rest := source[min(int(start), len(source)):]
+	for {
+		rest = bytes.TrimLeftFunc(rest, unicode.IsSpace)
+		after, ok := swiftSkipComment(rest)
+		if !ok {
+			after, ok = swiftSkipAttribute(rest)
+		}
+		if !ok {
+			word := rest[:len(rest)-len(bytes.TrimLeftFunc(rest, swiftNameRune))]
+			return string(word) == "willSet" || string(word) == "didSet"
+		}
+		rest = after
+	}
+}
+
+// swiftSkipComment returns the text after the comment that text begins with.
+func swiftSkipComment(text []byte) ([]byte, bool) {
+	if bytes.HasPrefix(text, []byte("//")) {
+		_, rest, _ := bytes.Cut(text, []byte("\n"))
+		return rest, true
+	}
+	if !bytes.HasPrefix(text, []byte("/*")) {
+		return text, false
+	}
+	for depth, i := 1, 2; i+1 < len(text); i++ {
+		switch string(text[i : i+2]) {
+		case "/*":
+			depth++
+			i++
+		case "*/":
+			depth--
+			i++
+		}
+		if depth == 0 {
+			return text[i+1:], true
+		}
+	}
+	return nil, true
+}
+
+// swiftSkipAttribute returns the text after the attribute that text begins with,
+// its arguments included.
+func swiftSkipAttribute(text []byte) ([]byte, bool) {
+	if !bytes.HasPrefix(text, []byte("@")) {
+		return text, false
+	}
+	text = bytes.TrimLeftFunc(text[1:], func(r rune) bool { return r == '.' || swiftNameRune(r) })
+	if !bytes.HasPrefix(text, []byte("(")) {
+		return text, true
+	}
+	for depth, i := 0, 0; i < len(text); i++ {
+		switch text[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+		}
+		if depth == 0 {
+			return text[i+1:], true
+		}
+	}
+	return nil, true
+}
+
+func swiftNameRune(r rune) bool {
+	return r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r)
 }
 
 // swiftStackInStatementHeader reports whether the innermost unclosed token on
-// the stack is a keyword whose statement body follows its header.
+// the stack is a keyword whose statement body follows its header. The while that
+// ends a repeat follows the brace of its body and has none of its own.
 func swiftStackInStatementHeader(lang *Language, s *glrStack) bool {
 	header := false
 	visitStackSymbolNames(lang, s, func(name string) bool {
+		if header {
+			header = name != "}"
+			return false
+		}
 		switch name {
 		case "if", "while", "for", "switch", "catch_keyword":
 			header = true
-			return false
+			return name == "while"
 		case "{", "(", "[", "guard":
 			return false
 		}

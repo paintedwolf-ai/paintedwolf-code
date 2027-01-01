@@ -41,13 +41,15 @@ module to see them. `ParserRevision` in
 [`revision.go`](../lycaon/internal/tsparse/revision.go) holds a digest of the
 copy, and a test asks for the new value after each change to it.
 
-Swift recovery must inspect erroneous `if_statement` and `while_statement`
-parents even when those statement nodes exist. Otherwise, an optional-binding
-condition can absorb its body as a trailing closure and prevent recovery of the
-complete source. The existing recovery pass reparses with synthetic parentheses
-and remaps the tree to the original source coordinates. It also separates several
-conditions at their commas, leaves a statement alone whose parent is damaged, and
-repairs an `if` that recovery kept without its enclosing body.
+The Swift table is generated from
+[`swift_grammar.go`](gotreesitter/grammargen/swift_grammar.go), which departs
+from the upstream grammar where that misreads valid Swift: operator precedence
+follows the language, and a member, call or trailing closure belongs to the last
+operand. Where the table alone cannot decide, `conflict_policy.go` does from the
+open tokens: a brace in the header of a statement opens its body, elsewhere a
+closure. No pass rewrites a Swift condition or its source. Integer generic
+arguments, embedded feature flags in `#if`, and a modifier word as the operand of
+`consume`, `copy` or `unsafe` are still misread.
 
 The PowerShell grammar requires a statement in its program production, rejecting
 valid scripts containing only comments or whitespace. The local compatibility
