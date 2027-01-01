@@ -25,7 +25,7 @@ type folderRefusal struct {
 // that folder, the folder the chat uses now, and whether the work is named.
 func folderRefusals() []folderRefusal {
 	const recorded, used = "/work/web", "/work/copy/web"
-	promote := []string{"promote_overlay"}
+	promote := []string{"command"}
 	worker := []string{"task", "instruct_worker"}
 	var out []folderRefusal
 	for _, named := range []bool{true, false} {
@@ -87,7 +87,7 @@ func folderRefusals() []folderRefusal {
 func runFolderRefusals(ctx context.Context, s *Stock, h *oarproducers.Harness, cells []oarproducers.AuthCell, sum *CartesianSummary) error {
 	recipients := map[string][]oarproducers.AuthCell{}
 	var faults []error
-	for _, tool := range []string{"promote_overlay", "task", "instruct_worker"} {
+	for _, tool := range []string{"command", "task", "instruct_worker"} {
 		recipients[tool] = selectWorkerMessageLimitCells(cells, "coordinator", tool)
 		if len(recipients[tool]) == 0 {
 			faults = append(faults, fmt.Errorf("no coordinator can call %s", tool))

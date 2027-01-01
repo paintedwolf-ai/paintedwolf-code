@@ -306,7 +306,7 @@ func (h *Harness) waitAfterUnpublishedUpdate(ctx context.Context, emit func(Fire
 }
 
 func pickProgressGatedTool(cell AuthCell) string {
-	for _, cand := range []string{"task", "promote_overlay"} {
+	for _, cand := range []string{"task"} {
 		if slices.Contains(cell.Auth.Offered, cand) {
 			return cand
 		}
@@ -773,7 +773,7 @@ func (h *Harness) runWorkerReportHook(ctx context.Context, cells []AuthCell, emi
 		}
 		for _, wc := range workerChecks {
 			_ = h.takeAdvisories()
-			ref, _, _ := h.Policy.Block(cctx, oar.AnchorWorkerReportCheck, sess, "complete_leg", nil, func(gc *oar.GuardContext) error {
+			ref, _, _ := h.Policy.Block(cctx, oar.AnchorWorkerReportCheck, sess, "command", nil, func(gc *oar.GuardContext) error {
 				gc.ObserveWorkerSessionRole()
 				gc.Grounding.WorkerSummaryPresent = true
 				return wc.fn(gc)

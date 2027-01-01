@@ -281,7 +281,7 @@ func editorTurnReps(ctx context.Context, reps []workerRep) ([]workerRep, error) 
 func (k *kickSweep) workerKicks(ctx context.Context, anchorReg *anchor.Registry, kicks []string, allReps []workerRep) error {
 	var holding []workerRep
 	for _, wr := range allReps {
-		if wr.auth.Reader.Held()["complete_leg"] {
+		if writesRow(wr.auth.Reader, "deliveries_insert") {
 			holding = append(holding, wr)
 		}
 	}
@@ -351,16 +351,16 @@ func (k *kickSweep) workerKick(ctx context.Context, kick string, envBase map[str
 		if closeout {
 			var closeMetas []tools.ToolMeta
 			for _, m := range wr.auth.Metas {
-				if m.Name == "complete_leg" {
+				if m.Name == "command" {
 					closeMetas = append(closeMetas, m)
 				}
 			}
 			target.Metas = closeMetas
 			target.Schemas = map[string]map[string]any{}
 			if len(closeMetas) > 0 {
-				target.Schemas["complete_leg"] = closeMetas[0].ArgsSchema
+				target.Schemas["command"] = closeMetas[0].ArgsSchema
 			}
-			target.Offered = []string{"complete_leg"}
+			target.Offered = []string{"command"}
 		}
 		return checkClaimsOnce(k.s, label, text, target, wr.ws.ParentSessionMode, wr.ws.Posture, subj, followup, nil, nil, true)
 	})

@@ -452,29 +452,25 @@ func (h *midTurnHarness) recordEvidence() {
 func TestALandingAfterARefusedOneCanBeCited(t *testing.T) {
 	h := newMidTurnHarness(t, publishingSurface)
 	h.plan = func() toolsurface.Plan {
-		return toolsurface.Compile([]string{"preview_overlay", "promote_overlay", "recall"}, nil)
+		return toolsurface.Compile([]string{"command", "recall"}, nil)
 	}
-	testutil.FailErr(t, "register preview_overlay", h.reg.Register("preview_overlay", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
-		return `{"mode":"preview","merge_status":"pending"}`, nil
-	}))
 	refuse := true
-	testutil.FailErr(t, "register promote_overlay", h.reg.Register("promote_overlay", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+	testutil.FailErr(t, "register command", h.reg.Register("command", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
 		if refuse {
 			return "", guidance.NewRefusal(policycode.ToolArgsInvalid, "refused")
 		}
-		return `{"mode":"merge","merge_status":"merged"}`, nil
+		return "landed", nil
 	}))
 	h.recordEvidence()
-	history, _ := h.respond(t, []api.Message{midTurnUser()}, publishingSurface, "c0", "Looking at it.", "preview_overlay")
-	history, _ = h.respond(t, history, publishingSurface, "c1", "The preview is clean.", "promote_overlay")
+	history, _ := h.respond(t, []api.Message{midTurnUser()}, publishingSurface, "c1", "The changes are clean.", "command")
 	refuse = false
-	history, _ = h.respond(t, history, publishingSurface, "c2", "It was refused, trying again.", "promote_overlay")
+	history, _ = h.respond(t, history, publishingSurface, "c2", "It was refused, trying again.", "command")
 	if _, ok := noteFor(history, "c2"); ok {
 		t.Fatal("an update published on a refused call")
 	}
-	history, _ = h.respond(t, history, publishingSurface, "c3", "It has landed [overlay_receipt#2].", "recall")
+	history, _ = h.respond(t, history, publishingSurface, "c3", "It has landed [command_output#1].", "recall")
 	note, ok := noteFor(history, "c3")
-	if !ok || note.Grounding == nil || len(note.Grounding.CitedEvidence) != 1 || note.Grounding.CitedEvidence[0].Handle != "overlay_receipt#2" {
+	if !ok || note.Grounding == nil || len(note.Grounding.CitedEvidence) != 1 || note.Grounding.CitedEvidence[0].Handle != "command_output#1" {
 		t.Fatalf("update = %+v, notices %v", note, h.notices)
 	}
 }
