@@ -573,6 +573,12 @@ func (o *ToolInvocationOut) RecordWritten(relation string) {
 	o.WithLock(func(o *ToolInvocationOut) { o.recordsWritten = appendNew(o.recordsWritten, relation) })
 }
 
+// RecordsWritten lists the relations in which the call changed a record.
+func (o *ToolInvocationOut) RecordsWritten() (relations []string) {
+	o.WithLock(func(o *ToolInvocationOut) { relations = slices.Clone(o.recordsWritten) })
+	return relations
+}
+
 // TurnEffect is the applied record row that ends the turn of its call or parks it.
 type TurnEffect struct {
 	Kind recordrelations.TurnRule

@@ -10,13 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolsurface"
 )
 
-// commandOfferOption binds command schema projection to the surface's declared
-// command_effects and progress visibility.
-type commandOfferOption struct {
-	Effects  []toolcontract.CommandEffectClass `json:"effects,omitempty"`
-	Progress bool                              `json:"progress"`
-}
-
 // offerSelection follows plan promotion through the final schema projection.
 type offerSelection struct {
 	decisions modelcall.ToolSelection
@@ -83,7 +76,7 @@ func trimCoordinatorToolMetasForPlan(
 				input = raw
 			}
 		}
-		outMeta, schema, option := projectCoordinatorOffer(plan, surfaceID, meta, taskAllowlist, verdictSchema)
+		outMeta, schema, option := projectCoordinatorOffer(surfaceID, meta, taskAllowlist, verdictSchema)
 		selection.offer(input, outMeta, schema, option, unprojected)
 		out = append(out, outMeta)
 	}
@@ -91,7 +84,7 @@ func trimCoordinatorToolMetasForPlan(
 }
 
 // Immediate and deferred offers share the same schema authority.
-func projectCoordinatorOffer(plan toolsurface.Plan, surfaceID string, meta tools.ToolMeta, taskAllowlist []string, verdictSchema map[string]any) (tools.ToolMeta, modelcall.ToolAuthority, any) {
+func projectCoordinatorOffer(surfaceID string, meta tools.ToolMeta, taskAllowlist []string, verdictSchema map[string]any) (tools.ToolMeta, modelcall.ToolAuthority, any) {
 	var schema modelcall.ToolAuthority
 	var option any
 	if meta.Name == toolcontract.ToolSubmitVerdict {
@@ -103,20 +96,13 @@ func projectCoordinatorOffer(plan toolsurface.Plan, surfaceID string, meta tools
 	outMeta := tools.ProjectProviderToolMeta(meta)
 	switch meta.Name {
 	case toolcontract.ToolCommand:
-		outMeta = projectCoordinatorCommandProgress(outMeta, plan)
 		if strings.TrimSpace(surfaceID) != "" {
 			effects, err := surfacecatalog.CommandEffects(surfaceID)
 			if err != nil {
-				// Do not silently fall back to progress authority on a failed declared-surface lookup.
 				return outMeta, "", nil
 			}
 			schema = modelcall.ToolCommandEffects
-			option = commandOfferOption{
-				Effects:  effects.Classes(),
-				Progress: plan.Immediate(toolcontract.OwnerProgress),
-			}
-		} else {
-			schema, option = modelcall.ToolProgress, plan.Immediate(toolcontract.OwnerProgress)
+			option = effects.Classes()
 		}
 	}
 	return outMeta, schema, option

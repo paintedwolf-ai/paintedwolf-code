@@ -82,6 +82,10 @@ func (b fireBuilder) settle(sub *Subscription, snap EvalSnapshot, key []byte, un
 			sub.Pending.Eval = true
 		}
 	}
+	if snap.Final && sub.State != StateTerminal && !sub.Pending.Eval {
+		sub.end(TerminalSourceEnded)
+		fires = append(fires, b.terminalNotice(sub, TerminalSourceEnded))
+	}
 	if wasComplete && sub.undecided != nil && len(fires) == 0 {
 		fires = append(fires, b.fire(sub, snap, DeliveryIncomplete, nil, nil, nil))
 	}

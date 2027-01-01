@@ -156,6 +156,9 @@ func TranslateReleasedSelectors(
 			}
 			for _, succ := range ret.Successors {
 				if succ == "command" {
+					if _, noRow := recordrelations.CommandForms(matched); noRow {
+						continue
+					}
 					if _, isCmdForm := toolcontract.RetiredCommandForms(matched); isCmdForm || toolcontract.RetiredOperation(matched) {
 						continue
 					}
@@ -180,4 +183,27 @@ func TranslateReleasedSelectors(
 	}
 	sort.Strings(out)
 	return out, nil
+}
+
+// releasedCommandTokens carries what a profile says of the released wait tool
+// over to the tokens of command: one that lists it may wait for the host, and
+// one that denies it may not. The tools that waited or read a job's output
+// leave the profile's list.
+func releasedCommandTokens(raw toolProfileFile, effects, tokens toolcontract.CommandEffects) (toolcontract.CommandEffects, error) {
+	_, waits := raw.Tools["wait"]
+	delete(raw.Tools, "wait")
+	delete(raw.Tools, "command_output")
+	if slices.ContainsFunc(raw.DenyTools, func(pattern string) bool { return matchToolPattern(pattern, "wait") }) {
+		denied, err := toolcontract.NewCommandTokens(toolcontract.TokenAwaitHostCondition, toolcontract.TokenRegisterSubscription)
+		return tokens &^ denied, err
+	}
+	if !waits || effects == 0 {
+		return tokens, nil
+	}
+	granted := []toolcontract.CommandToken{toolcontract.TokenAwaitHostCondition}
+	if slices.Contains(raw.WaitConditions, "http_ready") || slices.Contains(raw.WaitConditions, "port_ready") {
+		granted = append(granted, toolcontract.TokenLoopbackProbe)
+	}
+	carried, err := toolcontract.NewCommandTokens(granted...)
+	return tokens | carried, err
 }

@@ -8,6 +8,7 @@
 # or an approval outcome also declares.
 
 retired_codes:
+  BACKGROUND_HANDLE_REQUIRED: {ui_visibility: benign, successors: [BACKGROUND_HANDLE_NOT_FOUND]}
   BANNER_OVERLAY_MERGE_PLAN: {ui_visibility: benign, successors: [OVERLAY_PROMOTE_CONFLICT]}
   BANNER_PROMOTE_CONFLICT_DIGEST: {ui_visibility: benign, successors: [OVERLAY_PROMOTE_CONFLICT]}
   BANNER_PROMOTE_HIGH_CONFLICT: {ui_visibility: benign, successors: [OVERLAY_PROMOTE_CONFLICT]}
@@ -129,6 +130,7 @@ retired_codes:
   USE_WC_NATIVE: {ui_visibility: benign, successors: [COMMAND_NATIVE_FORM_UNSUPPORTED]}
   USE_WRITE_NATIVE: {ui_visibility: benign, successors: [COMMAND_NATIVE_FORM_UNSUPPORTED]}
   VERIFY_DECLARED_COMMAND_OVERRIDE: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
+  WAIT_CONDITION_NOT_ALLOWED: {ui_visibility: benign, successors: [COMMAND_EFFECT_NOT_ALLOWED]}
   WORKER_BUDGET_DECLINE_NO_REQUEST: {ui_visibility: benign, successors: [WORKER_CANCEL_TERMINAL]}
   WORKER_BUDGET_DECLINE_SESSION_MISMATCH: {ui_visibility: benign, successors: [WORKER_CANCEL_SESSION_MISMATCH]}
   WORKER_BUDGET_EXHAUSTED: {ui_visibility: benign, successors: [WORKER_COMPLETION_REPORT_MISSING]}

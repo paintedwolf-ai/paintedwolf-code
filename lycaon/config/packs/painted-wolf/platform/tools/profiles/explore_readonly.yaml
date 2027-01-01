@@ -1,7 +1,7 @@
 id: explore_readonly
 description: Read-only exploration — command in read-only mode and metadata tools
 command_effects: [read_only]
-command_tokens: [session-owned-process-control]
+command_tokens: [session-owned-process-control, await-host-condition, loopback-probe, register-subscription]
 record_write_operations:
   - deliveries.insert
   - shared_findings.insert
@@ -10,11 +10,8 @@ record_write_operations:
 tools:
   command: sticky
   python: sticky
-  command_output: sticky
   recall: sticky
-  record_finding: sticky
   pack_board: sticky
-  read_findings: sticky
   read_review: sticky
   scan_list: true
   scan_summary: true
@@ -30,9 +27,6 @@ tools:
   page_snapshot: true
   page_close: true
   skills_read: sticky
-  wait: sticky
-  watch: sticky
-  watch_control: true
 deny_tools:
   - write
   - chmod
@@ -46,5 +40,3 @@ deny_tools:
   - secret_*
   - plan_from_blueprint
   - state_*
-wait_conditions: [process_done, watch_match, http_ready, port_ready]
-watch_conditions: [process_done, process_output, http_ready, port_ready, file_change, git_ref, timer]

@@ -157,7 +157,7 @@ func resolveProjectedToolSchemas(
 		}
 		return out
 	}
-	canPark := toolschema.CanParkCommand(profile.ID, toolNameSet(offered)[toolcontract.ToolWait], profile.WaitConditions)
+	canPark := toolschema.CanParkCommand(profile.CommandEffects)
 	for _, name := range offered {
 		if schemas == nil {
 			continue
@@ -167,10 +167,7 @@ func resolveProjectedToolSchemas(
 			continue
 		}
 		out[name] = toolschema.ProjectToolArgsSchema(name, meta.ArgsSchema, toolschema.ProjectOptions{
-			CommandReadOnly:     name == toolcontract.ToolCommand && !commandExternalExec,
-			CommandHideProgress: !slices.Contains(offered, toolcontract.ToolUpdateProgress),
-			PruneWaitConditions: name == toolcontract.ToolWait,
-			WaitConditions:      profile.WaitConditions,
+			CommandReadOnly: name == toolcontract.ToolCommand && !commandExternalExec,
 		})
 		if name == toolcontract.ToolCommand && !canPark {
 			out[name] = toolschema.PruneCommandParkSchema(out[name])

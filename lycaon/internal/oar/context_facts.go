@@ -51,6 +51,11 @@ func (f *InvocationFacts) ResolvedClasses() toolcontract.InvocationClasses {
 type SessionFacts struct {
 	// UnpublishedToolTextPending holds a carrier's text with no later note this intent.
 	UnpublishedToolTextPending bool
+	// ParksOnHostCondition holds while a call that waits for something of the host
+	// is held back over that text.
+	ParksOnHostCondition bool
+	// WaitReached holds when the command of that call had already begun.
+	WaitReached bool
 	// MidTurnEvidenceUnreadable means the host failed to read evidence, so pending
 	// text was never judged and no citation of its is at fault.
 	MidTurnEvidenceUnreadable bool

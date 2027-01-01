@@ -1,12 +1,8 @@
 steps:
   - when: "paintedwolf.handle != ''"
-    tool: "wait"
-    args:
-      conditions: [{"kind": "process_done", "handles": ["{{ paintedwolf.handle }}"]}]
-      reason: "waiting for command completion"
-      until_complete: true
+    program: ["wait", "{{ paintedwolf.handle }}"]
     complete: true
-    say: "Call {% if load %}{{ load }}, then {% endif %}{{ call }} now. The host will wake this session when the command finishes or becomes unavailable."
+    say: "Run {% if load %}{{ load }}, then {% endif %}{{ call }} now. The turn goes on when the command has ended."
   - when: "paintedwolf.handle == '' && paintedwolf.deferred_unactivated > 0"
     tool: "request_tools"
     say: "If the action you are trying to take needs a tool that is not in this turn's schema, no retry will surface it: call {% if load %}{{ load }}, then {% endif %}{{ call }} with that tool's name, then take the action."

@@ -76,8 +76,7 @@ func (g *SimpleAmbientGroundingGate) CheckTurn(_ context.Context, in AmbientGrou
 		}
 		return grounding.GroundingVerdict{OK: true}
 	}
-	if startedRound(in.LastTurnTools) ||
-		containsTool(in.LastTurnTools, "wait") {
+	if startedRound(in.LastTurnTools) {
 		return grounding.GroundingVerdict{OK: true}
 	}
 	if ambientLedgerSatisfied(in.Jobs, in.SummaryTags) {

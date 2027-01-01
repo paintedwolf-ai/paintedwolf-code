@@ -44,20 +44,6 @@ import (
 
 func (b *serveBuilder) wireCoordinatorRuntime() error {
 	b.server.Coordinator = b.sessions.Manager.Coordinator.Runtime
-	waitConditions := make(map[string]map[string]bool, len(b.agents.ToolProfiles))
-	watchConditions := make(map[string]map[string]bool, len(b.agents.ToolProfiles))
-	for _, profile := range b.agents.ToolProfiles {
-		allowed := make(map[string]bool, len(profile.WaitConditions))
-		for _, condition := range profile.WaitConditions {
-			allowed[condition] = true
-		}
-		waitConditions[profile.ID] = allowed
-		allowedWatch := make(map[string]bool, len(profile.WatchConditions))
-		for _, condition := range profile.WatchConditions {
-			allowedWatch[condition] = true
-		}
-		watchConditions[profile.ID] = allowedWatch
-	}
 	waitStore := &awaitstore.Store{DB: b.storage.Database}
 	subscriptions := b.server.Coordinator.CoordinatorLoop().Waits.Subscriptions
 	authority := func(ctx context.Context, reg watch.Registration) (bool, watch.AuthorityReason, error) {
@@ -80,46 +66,7 @@ func (b *serveBuilder) wireCoordinatorRuntime() error {
 		wireWatchProducers(b, watchStore)
 		wireStandingWatchHost(b, watchStore)
 	}
-	workerKnownFn := loopwake.WaitWorkerKnown(b.boards.WorkerRecords, b.workerRuntime.Tasks)
-	if err := loopwake.RegisterWaitTool(b.execution.Host.Registry, subscriptions, loopwake.WaitToolDeps{
-		Store: waitStore, Watches: watchStore, ProfileConditions: waitConditions,
-		SecretMatcher: b.security.Matcher, RuntimeContext: b.startup.ctx,
-		WorkerKnown: workerKnownFn,
-		WaitReports: b.worker.cfg.Wait,
-	}); err != nil {
-		return fmt.Errorf("wait tool: %w", err)
-	}
-	if err := watch.RegisterWatchTools(b.execution.Host.Registry, watch.ToolDeps{
-		Store:             watchStore,
-		ProfileConditions: watchConditions,
-		SecretMatcher:     b.security.Matcher,
-		WorkerKnown:       workerKnownFn,
-		ProcessKnown: func(sessionID, handle string) bool {
-			if b.sessions == nil || b.sessions.Manager == nil || b.sessions.Manager.Processes == nil || b.sessions.Manager.Processes.Background == nil {
-				return true
-			}
-			known, _ := b.sessions.Manager.Processes.Background.State(sessionID, handle)
-			return known
-		},
-		ProjectChat: func(ctx context.Context, projectID string) bool {
-			if b.storage.Projects == nil || projectID == "" {
-				return false
-			}
-			p, err := b.storage.Projects.Get(ctx, projectID)
-			return err == nil && p != nil && !p.IsDraft
-		},
-		StandingWatchExists: func(projectID, watchID string) bool {
-			return watchStore != nil && watchStore.Standing().Exists(b.startup.ctx, projectID, watchID)
-		},
-		OverlappingStanding: func(ctx context.Context, projectID string, conditions []awaitstore.Condition) []watch.OverlappingStandingWatch {
-			if watchStore == nil {
-				return []watch.OverlappingStandingWatch{}
-			}
-			return watchStore.Standing().Overlapping(ctx, projectID, conditions)
-		},
-	}); err != nil {
-		return fmt.Errorf("watch tools: %w", err)
-	}
+	subscriptions.Connect(loopwake.WaitDeps{WaitReports: b.worker.cfg.Wait, Store: waitStore, Watches: watchStore})
 	b.wireWatchQueries(watchStore)
 	if watchStore != nil && b.sessions.Manager.Stops != nil {
 		b.sessions.Manager.Stops.SetWatchStop(watchTreeStopAdapter{store: watchStore, queries: b.queryEngine()})
@@ -139,6 +86,16 @@ func (b *serveBuilder) wireCoordinatorRuntime() error {
 		return fmt.Errorf("serve wiring: %w", err)
 	}
 	return nil
+}
+
+// projectChat reports a chat of a project that keeps its settings, which a draft
+// does not.
+func (b *serveBuilder) projectChat(ctx context.Context, projectID string) bool {
+	if b.storage.Projects == nil || projectID == "" {
+		return false
+	}
+	p, err := b.storage.Projects.Get(ctx, projectID)
+	return err == nil && p != nil && !p.IsDraft
 }
 
 func newCoordinatorWatchStore(

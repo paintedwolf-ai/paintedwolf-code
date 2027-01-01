@@ -340,7 +340,7 @@ func TestCheckSavesDraftsOnlyWhenItRunsAndMayChangeFiles(t *testing.T) {
 			}
 			version := ""
 			if tc.name == "ordinary" {
-				version, _ = sourceledger.SettledVerificationState(t.Context(), ledger.Inventory, f.Dir)
+				version, _ = sourceledger.VerificationState(t.Context(), ledger.Inventory, f.Dir)
 			}
 			if run := f.out.SourceRun; run == nil || run.SourceRevision != version {
 				t.Errorf("run %+v, want version %q", run, version)
@@ -359,7 +359,7 @@ func (f *checkFixture) declareObjective(t *testing.T, ledger *sourceledger.Store
 	testutil.FailErr(t, "store the turn", store.NewSQL(f.Database).Transcript.AppendMessages(t.Context(), f.Session,
 		api.Message{ID: "intent", Role: api.MessageRoleUser, Content: "Check it"},
 		api.Message{ID: "assistant", Role: api.MessageRoleAssistant, Content: "Checking"}))
-	revision, root := sourceledger.SettledVerificationState(t.Context(), ledger.Inventory, f.Dir)
+	revision, root := sourceledger.VerificationState(t.Context(), ledger.Inventory, f.Dir)
 	mutation, err := progress.PrepareMutation(map[string]any{
 		"add": []any{map[string]any{"label": "Pass the check"}},
 		"objective": map[string]any{
@@ -439,7 +439,7 @@ func TestOnlyTheDeclaredCheckDecidesItsRow(t *testing.T) {
 			if f.out.Facts.HasCode(policycode.VerifyRunRelated) != c.related {
 				t.Errorf("facts %+v", f.out.Facts)
 			}
-			after, _ := sourceledger.SettledVerificationState(t.Context(), ledger.Inventory, f.Dir)
+			after, _ := sourceledger.VerificationState(t.Context(), ledger.Inventory, f.Dir)
 			if run := f.out.SourceRun; run == nil || (run.SourceRevision == "") != c.changed || (run.SourceRevision != after) != (c.changed || c.name == "files changed after it") {
 				t.Errorf("run %+v, files now %q", run, after)
 			}

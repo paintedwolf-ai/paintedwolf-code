@@ -203,6 +203,18 @@ func WriteOperations() []string {
 	return out
 }
 
+// AboutWorkers reports whether a query of the named relation, bound to kinds if
+// it is bound to any, looks at the session's workers.
+func AboutWorkers(name string, kinds []string) bool {
+	relation, ok := Lookup(name)
+	if !ok {
+		return false
+	}
+	return relation.Subject == "workers" || relation.Watch != nil && slices.ContainsFunc(relation.Watch.Kinds, func(part WatchKindEntry) bool {
+		return part.Kind == "worker" && (len(kinds) == 0 || slices.Contains(kinds, part.Kind))
+	})
+}
+
 // Lookup returns the compiled relation with this name.
 func Lookup(name string) (Relation, bool) {
 	for _, r := range compiled {

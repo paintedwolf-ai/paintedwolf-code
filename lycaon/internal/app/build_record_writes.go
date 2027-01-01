@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/call"
 	"github.com/lycaon/lycaon/internal/catalogview"
@@ -17,13 +18,13 @@ import (
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/native/reporting"
+	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/internal/worker"
 	workflowinputs "github.com/lycaon/lycaon/internal/workflow/inputs"
 )
 
-// recordWriter is what one relation's writes run on: the service of the tools
-// that do the same, and the preparer of a tool call when a row needs one.
+// recordWriter is what one relation's writes run on: their service, and the
+// preparer of a call when a row needs one.
 type recordWriter struct {
 	relation recordrelations.Name
 	service  recordcommits.Service
@@ -49,7 +50,7 @@ func (b *serveBuilder) bindRecordWrites(workers *worker.WorkerRows, decided *wor
 		{relation: recordrelations.PathReservations, service: reservations, preparer: func(tc tools.ToolContext) recordcommits.Preparer {
 			return call.ReservationRowPreparer{Rows: reservations, Tool: tc}
 		}},
-		{relation: recordrelations.Plan, service: plan, preparer: planRowPreparer},
+		{relation: recordrelations.Plan, service: plan, preparer: b.planRowPreparer},
 		{relation: recordrelations.ResultAcknowledgements, service: &progressclosure.AcknowledgementRows{Closure: closure}, preparer: func(tools.ToolContext) recordcommits.Preparer {
 			return progressclosure.AcknowledgementPreparer{Closure: closure, Database: b.storage.Database}
 		}},
@@ -65,6 +66,10 @@ func (b *serveBuilder) bindRecordWrites(workers *worker.WorkerRows, decided *wor
 		}},
 		{relation: recordrelations.SharedFindings, service: &findings.RowService{Store: b.boards.Findings}, preparer: b.findingRowPreparer},
 	}
+	proposals := &watch.ProposalRows{Store: b.watchStore()}
+	writers = append(writers, recordWriter{relation: recordrelations.StandingWatches, service: proposals, preparer: func(tc tools.ToolContext) recordcommits.Preparer {
+		return watch.ProposalPreparer{Rows: proposals, Tool: tc, ProjectChat: b.projectChat}
+	}})
 	writes := toolexecution.RecordWrites{
 		Store:    b.sessions.Records,
 		Profiles: b.execution.Host.Boundary,
@@ -114,15 +119,18 @@ func validateWorkerStart(view *catalogview.View, args map[string]any) error {
 	return nil
 }
 
-func planRowPreparer(tc tools.ToolContext) recordcommits.Preparer {
-	return planrows.Preparer{TurnID: tc.Turn.UserIntentID, ReportTurn: progress.OnReportTurn(tc.Turn.TurnSurfaceID)}
+func (b *serveBuilder) planRowPreparer(tc tools.ToolContext) recordcommits.Preparer {
+	return planrows.Preparer{
+		TurnID: tc.Turn.UserIntentID, ReportTurn: progress.OnReportTurn(tc.Turn.TurnSurfaceID),
+		Content: checkContent(b.execution.Host.Boundary, tc),
+	}
 }
 
 func (b *serveBuilder) findingRowPreparer(tc tools.ToolContext) recordcommits.Preparer {
 	return findings.RowPreparer{
-		RootSession: tc.ChatSessionID(), Author: reporting.FindingAuthor(tc),
+		RootSession: tc.ChatSessionID(), Author: findingAuthor(tc),
 		Ground: func(ctx context.Context, n findings.Note, again bool) error {
-			err := b.boards.Grounding.AuditFindingRow(ctx, n.Summary, n.Ref, again, tc)
+			err := b.boards.Grounding.AuditFinding(ctx, n.Summary, n.Ref, again, tc)
 			var reject *toolrejection.ToolReject
 			if errors.As(err, &reject) {
 				return &findings.InvalidError{Code: reject.Code, Data: reject.Data}
@@ -130,4 +138,12 @@ func (b *serveBuilder) findingRowPreparer(tc tools.ToolContext) recordcommits.Pr
 			return err
 		},
 	}
+}
+
+// findingAuthor names who records a finding: a worker's job, or the agent.
+func findingAuthor(tc tools.ToolContext) string {
+	if job := strings.TrimSpace(tc.Identity.WorkerJobID); job != "" {
+		return job
+	}
+	return strings.TrimSpace(tc.Identity.Agent)
 }

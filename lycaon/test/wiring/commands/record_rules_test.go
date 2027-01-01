@@ -51,7 +51,7 @@ var recordRows = map[string]recordRow{
 	"plan.insert":                    {sql: "INSERT INTO plan(label) VALUES ('check the notes')", changes: countsPlan},
 	"plan.update":                    {sql: "UPDATE plan SET state = 'done' WHERE id = 1", changes: countsPlan},
 	"plan_checks.insert":             {sql: "INSERT INTO plan_checks(plan_id, kind, artifact_kind, artifact_identity, artifact_version, selector, expected) VALUES (1, 'suite', 'source_tree', 'tree', '1', './...', 'pass')"},
-	"result_acknowledgements.insert": {sql: "INSERT INTO result_acknowledgements(task_id) SELECT id FROM tasks WHERE state = 'done' AND accounted = 0", changes: countsAccounts},
+	"result_acknowledgements.insert": {sql: "INSERT INTO result_acknowledgements(result_ref) SELECT result_ref FROM tasks WHERE state = 'done' AND accounted = 0", changes: countsAccounts},
 	"decision_requests.insert":       {sql: "INSERT INTO decision_requests(question) VALUES ('Keep the notes?')", changes: countsRequests},
 	"decision_answers.insert":        {sql: "INSERT INTO decision_answers(request_id, answer) SELECT request_id, 'Keep them.' FROM decision_requests WHERE state = 'waiting'", changes: countsAnswers},
 	"user_questions.insert":          {sql: "INSERT INTO user_questions(question) VALUES ('Keep the notes?')", changes: countsAsked},

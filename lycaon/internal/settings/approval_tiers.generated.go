@@ -5,14 +5,11 @@ package settings
 // Approval tiers come from platform/tools/native-tools.yaml.
 var (
 	reversibleTools = []string{
-		"command_output",
 		"fanout_plan",
 		"pack_board",
 		"plan_from_blueprint",
-		"read_findings",
 		"read_review",
 		"recall",
-		"record_finding",
 		"request_tools",
 		"restore_version",
 		"scan_compare",
@@ -25,12 +22,8 @@ var (
 		"skills_read",
 		"state_start",
 		"submit_verdict",
-		"update_progress",
 		"view_image",
 		"view_video",
-		"wait",
-		"watch",
-		"watch_control",
 		"workflow_advance",
 		"workflow_catalog_summaries",
 		"workflow_compose",

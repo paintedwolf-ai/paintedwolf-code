@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -62,6 +63,9 @@ func (r *Rejections) RenderProgramFailure(ctx context.Context, frame ProgramFram
 	}
 
 	ctx = invocationContext(ctx, tc)
+	if prepared.copy != nil {
+		return prepared.renderPolicyCopy(ctx)
+	}
 	renderClone := rejectWithReach(ctx, prepared.Rejection)
 	if r.blockPlane != nil {
 		var rejectErr error
@@ -75,6 +79,17 @@ func (r *Rejections) RenderProgramFailure(ctx context.Context, frame ProgramFram
 		}
 	}
 	return r.renderRejectWithCause(renderClone, prepared.Rejection)
+}
+
+// renderPolicyCopy keeps the words of the policy that refused, which read facts
+// that the refusal does not carry, and adds what the program did before.
+func (p *PreparedProgramFailure) renderPolicyCopy(ctx context.Context) error {
+	code, data := p.Rejection.Code, p.Rejection.Data
+	body, err := guidance.RenderPolicyCopy(ctx, code.String(), string(oarcore.EffectBlock), p.copy, data)
+	if err != nil {
+		return err
+	}
+	return guidance.NewRefusal(code, body).WithPolicyCopy(p.copy).WithDetails(data, nil).WithCause(p.Rejection)
 }
 
 // Attribution is immutable feedback provenance, not a new execution attempt.

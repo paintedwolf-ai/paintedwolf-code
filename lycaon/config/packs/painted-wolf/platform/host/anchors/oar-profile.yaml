@@ -143,6 +143,12 @@ host_facts:
    observation: True when the terminal-empty request requires structured output.
  - name: paintedwolf.unpublished_tool_text_pending
    type: bool
+ - name: paintedwolf.parks_on_host_condition
+   type: bool
+   observation: True when this call would wait for something of the host while the user has not received the text before it.
+ - name: paintedwolf.wait_reached
+   type: bool
+   observation: True when the command had already begun and came to a wait that its text did not show.
  - name: paintedwolf.mid_turn_citations_required
    type: bool
  - name: paintedwolf.mid_turn_citation_attempted
@@ -1230,9 +1236,6 @@ host_facts:
  - name: paintedwolf.period_min_year
    type: int
    diagnostic: true
- - name: paintedwolf.wait_allowed_conditions
-   type: list<string>
-   diagnostic: true
  - name: paintedwolf.watch_invalid_fields
    type: list<string>
    diagnostic: true
@@ -2001,8 +2004,6 @@ host_facts:
    type: bool
  - name: paintedwolf.can_terminal_read
    type: bool
- - name: paintedwolf.can_command_output
-   type: bool
  - name: paintedwolf.grounding_verdict
    type: string
    diagnostic: true
@@ -2185,10 +2186,6 @@ host_facts:
  - name: paintedwolf.can_render_view
    type: bool
  - name: paintedwolf.can_skills_read
-   type: bool
- - name: paintedwolf.can_wait
-   type: bool
- - name: paintedwolf.can_update_progress
    type: bool
  - name: paintedwolf.can_fetch_url
    type: bool

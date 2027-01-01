@@ -79,27 +79,15 @@ func staleRound(worker string, err error) error {
 	return err
 }
 
-// SessionAffordances summarizes transient worker-control tools justified by a
-// coordinator session's current workers, plus the latest observed round ordinal
-// per non-closed worker for invocation-time round revalidation.
+// SessionAffordances holds what a coordinator session's turn observed of its
+// current workers.
 type SessionAffordances struct {
-	Wait bool
 	// ObservedRounds maps each non-closed worker name to its latest observed
 	// round ordinal when this snapshot was taken.
 	ObservedRounds map[string]int64
 }
 
-// ToolNames returns the sorted tool names justified by these affordances.
-func (a SessionAffordances) ToolNames() []string {
-	var names []string
-	if a.Wait {
-		names = append(names, "wait")
-	}
-	return names
-}
-
-// SessionAffordances derives transient worker-control affordances and observed
-// worker round ordinals for actor's coordinator session.
+// SessionAffordances reads the latest round of each open worker for actor's coordinator session.
 func (r Reader) SessionAffordances(ctx context.Context, actor workerrecords.Actor) (SessionAffordances, error) {
 	if r.Records == nil {
 		return SessionAffordances{}, nil
@@ -122,7 +110,6 @@ func (r Reader) SessionAffordances(ctx context.Context, actor workerrecords.Acto
 			ordinal = latest.Ordinal
 		}
 		aff.ObservedRounds[w.Name] = ordinal
-		aff.Wait = aff.Wait || snap.View.State == api.WorkerStateWorking || snap.View.State == api.WorkerStateAsking
 	}
 	return aff, nil
 }

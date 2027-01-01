@@ -46,8 +46,8 @@
 #   (omitted) — not a command-program activity tool.
 #
 # discovery marks tools that browse the deferred tool or skill catalog.
-# output_read marks the tool that reads output from a running command handle.
-# wait_tool marks the tool that waits on host conditions.
+# output_read marks a stored call that read the output of a job.
+# wait_tool marks a stored call that waited on host conditions.
 # watch_role classifies watch-related tools (create | control | source).
 # status_from_action marks tools whose card status comes from result.action.
 # title_format selects a specialized argument-title formatter:
@@ -97,6 +97,32 @@ retired_tools:
     running_label: "Loading file history…"
     activity: {headline: "inspecting Git", salience: supporting, role: investigation}
     noun: path
+  command_output:
+    label: "Read command output"
+    title_keys: []
+    running_label: "Reading output…"
+    output_read: true
+    activity: {headline: "running commands", salience: primary, role: command}
+    title_fallback: "Output from a command"
+    noun: command
+  wait:
+    label: "Wait"
+    title_keys: [reason]
+    running_label: "Waiting…"
+    visibility: long_running
+    wait_tool: true
+    title_format: wait
+    activity: {headline: "waiting", salience: incidental, role: coordination}
+  update_progress:
+    label: "Update progress"
+    title_keys: [replace, add, update, remove, acknowledge_results]
+    title_fallback: "Update progress"
+    visibility: coordinator_internal
+    activity: {headline: "coordinating", salience: incidental, role: coordination}
+  record_finding:
+    label: "Record finding"
+    title_keys: [summary]
+    activity: {headline: "recording review", salience: incidental, role: coordination}
   answer_decision:
     label: "Answer decision"
     running_label: "Answering a worker…"
@@ -267,14 +293,6 @@ tools:
     watch_role: source
     title_format: command_pipeline
     activity: {headline: "running commands", salience: primary, role: command}
-    noun: command
-  command_output:
-    label: "Read command output"
-    title_keys: []
-    running_label: "Reading output…"
-    output_read: true
-    activity: {headline: "running commands", salience: primary, role: command}
-    title_fallback: "Output from a command"
     noun: command
   capture_page:
     label: "Capture page"
@@ -487,22 +505,12 @@ tools:
     path_entry: file
     activity: {headline: "reading files", salience: supporting, role: investigation}
     noun: path
-  read_findings:
-    label: "Read findings"
-    title_keys: []
-    title_fallback: "Shared findings"
-    visibility: coordinator_internal
-    activity: {headline: "coordinating", salience: incidental, role: coordination}
   read_review:
     label: "Read review"
     title_keys: [assignment_id]
     title_fallback: "Review status"
     visibility: coordinator_internal
     activity: {headline: "recording review", salience: supporting, role: coordination}
-  record_finding:
-    label: "Record finding"
-    title_keys: [summary]
-    activity: {headline: "recording review", salience: incidental, role: coordination}
   render_view:
     label: "Render view"
     # mime is a closed enum and cannot supply a useful title.
@@ -608,12 +616,6 @@ tools:
     activity: {headline: "running commands", salience: primary, role: command}
     noun: command
     session_step: snapshot
-  update_progress:
-    label: "Update progress"
-    title_keys: [replace, add, update, remove, acknowledge_results]
-    title_fallback: "Update progress"
-    visibility: coordinator_internal
-    activity: {headline: "coordinating", salience: incidental, role: coordination}
   view_image:
     label: "View image"
     title_keys: [path]
@@ -627,28 +629,6 @@ tools:
     running_label: "Viewing video…"
     activity: {headline: "viewing videos", salience: supporting, role: inspection}
     noun: path
-  wait:
-    label: "Wait"
-    title_keys: [reason]
-    running_label: "Waiting…"
-    visibility: long_running
-    wait_tool: true
-    title_format: wait
-    activity: {headline: "waiting", salience: incidental, role: coordination}
-  watch:
-    label: "Watch"
-    title_keys: []
-    title_fallback: "Watch conditions"
-    running_label: "Setting watch…"
-    watch_role: create
-    activity: {headline: "setting watches", salience: incidental, role: coordination}
-  watch_control:
-    label: "Watch control"
-    title_keys: [handle]
-    title_fallback: "Watch"
-    running_label: "Updating watch…"
-    watch_role: control
-    activity: {headline: "managing watches", salience: incidental, role: coordination}
   wc:
     label: "Count lines"
     running_label: "Counting lines…"

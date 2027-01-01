@@ -274,7 +274,7 @@ func harnessQuestionArgs(question string, req harnessAskUserReq, artifacts []str
 			"name": req.Secret.Name, "variable": req.Secret.Variable, "purpose": req.Secret.Purpose, "scope": req.Secret.Scope,
 		}
 	}
-	statement, ok := recordrelations.RowStatement(recordrelations.UserQuestions, row, nil)
+	statement, _, ok := recordrelations.RowStatement(recordrelations.UserQuestions, row, nil)
 	if !ok {
 		return nil, fmt.Errorf("no statement writes this question")
 	}

@@ -19,7 +19,7 @@ func (s pinnedSurface) PromptTurnSurfaceID(string) string { return string(s) }
 // AC-COMPAT-09: WAIT_HIDDEN_TEXT fires through the real guard and stock policy.
 func TestBeforeWaitReadsSurfaceAndDurableNotes(t *testing.T) {
 	mgr, sess, _ := newSynthesisDelayManager(t)
-	calls := []api.ToolCall{{ID: "wait-1", Name: "wait"}}
+	calls := []api.ToolCall{{ID: "wait-1", Name: "command"}}
 	for _, tc := range []struct {
 		name, surface string
 		noted         bool
@@ -36,7 +36,7 @@ func TestBeforeWaitReadsSurfaceAndDurableNotes(t *testing.T) {
 			if tc.noted {
 				history = append(history, api.Message{Role: api.MessageRoleAssistant, Kind: api.MessageKindAgentNote, Content: "Visible update"})
 			}
-			_, _, err := mgr.Coordinator.Guards.BeforeTool(context.Background(), sess, history, "wait", map[string]any{"timeout_ms": 60000})
+			_, _, err := mgr.Coordinator.Guards.BeforeTool(context.Background(), sess, history, "command", map[string]any{"command": `wait "SELECT id FROM tasks WHERE state = 'done'"`})
 			refusal, rejected := guidance.RefusalFromError(err)
 			if tc.blocked {
 				if !rejected || refusal.Code().String() != policycode.WaitHiddenText.String() {

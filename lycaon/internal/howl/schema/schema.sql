@@ -245,7 +245,7 @@ CREATE TABLE records.processes(pid INTEGER NOT NULL /* only what this session st
 CREATE TABLE records.listening_ports(port INTEGER NOT NULL /* only this session's, unless the call requests process_control; no row does not mean it is free */, protocol TEXT NOT NULL, address TEXT NOT NULL, pid INTEGER, incarnation TEXT, owned INTEGER, job_id TEXT, captured_at TEXT NOT NULL, PRIMARY KEY(port,protocol,address,pid));
 CREATE TABLE records.system_info(os TEXT NOT NULL, arch TEXT, os_version TEXT, cpu_count INTEGER, memory_bytes INTEGER);
 CREATE TABLE records.command_results(rerun_key TEXT NOT NULL PRIMARY KEY, command TEXT NOT NULL, exit_status INTEGER, stdout_digest TEXT, stderr_digest TEXT, run_outcome TEXT, runs INTEGER NOT NULL, observed_at TEXT);
-CREATE TABLE records.endpoint_readiness(target TEXT NOT NULL, protocol TEXT NOT NULL, method TEXT NOT NULL, probe_generation TEXT NOT NULL, ready INTEGER NOT NULL, status INTEGER, observed_at TEXT, PRIMARY KEY(target,protocol,method,probe_generation));
+CREATE TABLE records.endpoint_readiness(target TEXT NOT NULL /* an http or https URL, or HOST:PORT on this machine; it is asked only while a wait or subscribe names it with = */, protocol TEXT NOT NULL /* http or tcp */, method TEXT NOT NULL /* GET or HEAD, GET unless the query names one; empty for tcp */, probe_generation TEXT NOT NULL, ready INTEGER NOT NULL /* 1 when a connection was accepted, and for http when status is 200 to 399 */, status INTEGER, observed_at TEXT, PRIMARY KEY(target,protocol,method,probe_generation));
 CREATE TABLE records.coverage(relation TEXT NOT NULL, reason TEXT NOT NULL, subject TEXT, count INTEGER NOT NULL /* how much is missing; 1 when the number is not known */);
 CREATE TABLE records.costs(part TEXT NOT NULL PRIMARY KEY, estimated_nano_usd INTEGER NOT NULL, prompt_tokens INTEGER NOT NULL, completion_tokens INTEGER NOT NULL, cache_read_tokens INTEGER NOT NULL, cache_write_tokens INTEGER NOT NULL, cache_savings_nano_usd INTEGER, cache_unpriced_tokens INTEGER, task_count INTEGER, estimate_coverage TEXT, unpriced_tokens INTEGER, unknown_calls INTEGER, unknown_charged_calls INTEGER, host_measured_tokens INTEGER);
 CREATE TABLE records.cost_pricing(source TEXT NOT NULL PRIMARY KEY, priced_at TEXT);
@@ -286,7 +286,7 @@ CREATE TABLE records.plan_checks(id INTEGER NOT NULL PRIMARY KEY, plan_id INTEGE
 'verified', 'failed', 'unverified', 'skipped'
 -- codegen:VerificationDecision:end
 )), reason TEXT, receipt_id TEXT, same_content INTEGER);
-CREATE TABLE records.result_acknowledgements(task_id TEXT NOT NULL PRIMARY KEY);
+CREATE TABLE records.result_acknowledgements(result_ref TEXT NOT NULL PRIMARY KEY);
 CREATE TABLE records.worker_details(id TEXT NOT NULL PRIMARY KEY, worker_id TEXT NOT NULL, worker TEXT NOT NULL, round INTEGER, brief TEXT, review_of TEXT, root_id TEXT, workflow_run_id TEXT, workflow_phase TEXT, workflow_work_id TEXT, spawn_reason TEXT, execution_target TEXT CHECK(execution_target IN (
 -- codegen:ExecutionTarget:start
 'local', 'runner'
@@ -303,3 +303,4 @@ CREATE TABLE records.user_questions(question_id TEXT NOT NULL PRIMARY KEY, quest
 )), purpose TEXT CHECK(purpose IN ('clarify', 'review', 'compare')), artifacts TEXT /* JSON array of up to 4 images: visual UUIDs, evidence handles or paths */, secret TEXT /* JSON object for response_type secret: name, variable, purpose, scope, agent_use_ttl_seconds */, state TEXT CHECK(state IN ('waiting', 'answered', 'withdrawn')), answer TEXT, secret_variable TEXT, created_at TEXT, answered_at TEXT);
 CREATE TABLE records.elapsed(ms INTEGER NOT NULL);
 CREATE TABLE records.calendar(seq INTEGER NOT NULL, epoch TEXT NOT NULL, date TEXT NOT NULL, time TEXT NOT NULL, weekday TEXT NOT NULL, is_weekday INTEGER NOT NULL, at TEXT NOT NULL, zone TEXT NOT NULL);
+CREATE TABLE records.standing_watches(watch_id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, prompt TEXT NOT NULL /* what each run is asked to do */, conditions TEXT NOT NULL /* a JSON array of {"kind":"timer"} with one of every_minutes (from 15), at, delay_ms or calendar {days,times}, and time_zone for at and calendar; {"kind":"git_ref"} with root and ref; {"kind":"file_change"} with root and path or glob */, replaces TEXT, state TEXT NOT NULL /* proposed, kept, dismissed, expired or canceled for what this chat proposed; enabled, paused, disabled or completed for what the person keeps */, state_reason TEXT, last_outcome TEXT, created_at TEXT NOT NULL, ended_at TEXT);

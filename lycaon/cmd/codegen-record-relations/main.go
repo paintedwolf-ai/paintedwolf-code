@@ -473,7 +473,7 @@ func releasedCalls(calls map[string]recordrelations.ReleasedCall) string {
 	parts := make([]string, 0, len(calls))
 	for _, tool := range slices.Sorted(maps.Keys(calls)) {
 		c := calls[tool]
-		parts = append(parts, fmt.Sprintf("%q: {Each: %q, Set: %#v, Columns: %#v, Where: %#v, Expressions: %#v}", tool, c.Each, c.Set, c.Columns, c.Where, c.Expressions))
+		parts = append(parts, fmt.Sprintf("%q: {Each: %q, OrEach: %q, Clear: %q, Prefix: %q, Set: %#v, Columns: %#v, Where: %#v, Expressions: %#v}", tool, c.Each, c.OrEach, c.Clear, c.Prefix, c.Set, c.Columns, c.Where, c.Expressions))
 	}
 	return "map[string]ReleasedCall{" + strings.Join(parts, ", ") + "}"
 }

@@ -52,8 +52,8 @@
 #               folder. opens: the one selected column is the path of a file that
 #               holds the answer
 # outcome_notices
-#               what a caller is told of an outcome that did not give it the record alone;
-#               {other} is the row of somebody else that caused it
+#               what a caller is told of an outcome; {other} is what else the
+#               outcome names, such as the row of somebody else that caused it
 # reader        none: no current tool reads the relation
 # write         optional write block declaring owner rules, admitted forms,
 #               column authority (agent | host) and optional shape, closed
@@ -72,10 +72,14 @@
 #               retired tools whose rules and denials hold for the operation too.
 #               released_calls says how a call of one is written as the operation:
 #               each argument is the column of its name unless set, columns or
-#               where say otherwise; each is the argument with one row per element
+#               where say otherwise; each (or or_each) is the argument with one row
+#               per element, clear the one that replaces all rows, and prefix
+#               what stands before the number of a row that where finds
 # Every entry states either fields or reader.
 
 owners: [source_ledger]
+
+owners: [findings, progress, watches]
 
 outcome_notices_unknown: "row outcomes could not be read; inspect your rows before relying on them"
 
@@ -274,6 +278,15 @@ relations:
       - { field: command.commandOutputResult.exec_failure, column: failure }
       - { field: hostcmd.ExecFailure.kind, column: reason }
       - { field: hostcmd.ExecFailure.detail, column: failure }
+    watch:
+      kind: state
+      revision_scope: session
+      revision_inputs:
+        - { store: main, table: process_runs, contract: transactional }
+        - { store: process_registry, contract: snapshot }
+        - { store: clock, contract: clock, clock_column: quiet_ms }
+      keys:
+        - { columns: [id], stability: stable, disclosure: retained }
   output:
     database: records
     kind: session
@@ -283,6 +296,7 @@ relations:
     persistable: false
     completeness: retained_body
     subject: commands
+    reads_from: seq
     fields:
       - { field: command.commandOutput.handle, column: task_id }
       - { field: command.commandOutput.cursor, drop: paging }
@@ -291,6 +305,13 @@ relations:
       - { field: command.commandOutput.truncated, drop: derived }
       - { field: bgprocess.OutputChunk.cursor, column: offset }
       - { field: bgprocess.OutputChunk.stream, drop: unhomed }
+    watch:
+      kind: occurrence
+      revision_scope: session
+      occurrence_key: seq
+      epoch: epoch
+      revision_inputs:
+        - { store: command_output, contract: snapshot }
   network:
     database: records
     kind: session
@@ -1571,7 +1592,7 @@ relations:
       kind: state
       revision_scope: session
       revision_inputs:
-        - { store: process_registry, contract: observed }
+        - { store: process_registry, contract: snapshot }
       keys:
         - { columns: [rerun_key], stability: stable, disclosure: retained }
   endpoint_readiness:
@@ -1582,7 +1603,7 @@ relations:
     evidence: { kind: none }
     untrusted: [target]
     persistable: false
-    completeness: delivery_only
+    completeness: host_snapshot
     subject: ports
     reader: none
     watch:
@@ -1746,6 +1767,14 @@ relations:
           authority: agent
           values: [pending, done, na, optional]  # codegen:ProgressItemState
         position: agent
+      outcome_notices:
+        added: "added. Items still pending: {other}"
+        updated: "changed. Items still pending: {other}"
+        state_changed: "changed. Items still pending: {other}"
+        completed: "done. Items still pending: {other}"
+        accounted: "changed. Items still pending: {other}"
+        removed: "removed. Items still pending: {other}"
+        unchanged: "was already like this; nothing changed"
       operations:
         - id: plan.insert
           owner:
@@ -1758,7 +1787,6 @@ relations:
           stable_key: [id]
           id_column: id
           defaults: { state: pending }
-          permanent_rows: true
           approval:
             tier: reversible
             title: Add an item to the plan
@@ -1767,6 +1795,8 @@ relations:
               State: {state}
               Position: {position}
           released_tools: [update_progress]
+          released_calls:
+            update_progress: { each: replace, or_each: add }
         - id: plan.update
           owner:
             - role: coordinator_session
@@ -1776,7 +1806,6 @@ relations:
           effect: host_state
           ask: allowed
           stable_key: [id]
-          permanent_rows: true
           approval:
             tier: reversible
             title: Change an item of the plan
@@ -1785,6 +1814,25 @@ relations:
               State: {state}
               Position: {position}
           released_tools: [update_progress]
+          released_calls:
+            update_progress: { each: update, prefix: p, where: { id: id } }
+        - id: plan.remove
+          owner:
+            - role: coordinator_session
+          forms: [delete]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/planrows.(*Service).Apply
+          effect: host_state
+          ask: allowed
+          stable_key: [id]
+          approval:
+            tier: reversible
+            title: Remove an item from the plan
+            text: |-
+              Item: {label}
+          released_tools: [update_progress]
+          released_calls:
+            update_progress: { each: remove, clear: replace, prefix: p, where: { id: remove } }
   plan_checks:
     database: records
     kind: session
@@ -1831,6 +1879,7 @@ relations:
           stable_key: [id]
           id_column: id
           defaults: { decision: unverified, reason: awaiting_receipt }
+          host_defaults: [artifact_kind, artifact_identity, artifact_version]
           permanent_rows: true
           immutable_rows: true
           approval:
@@ -1861,7 +1910,7 @@ relations:
     write:
       own_rows: true
       columns:
-        task_id: { authority: agent, references: { relation: tasks, column: id } }
+        result_ref: { authority: agent, references: { relation: tasks, column: result_ref } }
       operations:
         - id: result_acknowledgements.insert
           owner:
@@ -1871,7 +1920,7 @@ relations:
           service: github.com/lycaon/lycaon/internal/session/progressclosure.(*AcknowledgementRows).Apply
           effect: host_state
           ask: allowed
-          stable_key: [task_id]
+          stable_key: [result_ref]
           permanent_rows: true
           immutable_rows: true
           read_back_staged_only: true
@@ -1879,8 +1928,10 @@ relations:
             tier: reversible
             title: Note that a result was read
             text: |-
-              Result: {task_id}
+              Result: {result_ref}
           released_tools: [update_progress]
+          released_calls:
+            update_progress: { each: acknowledge_results, columns: { result_ref: acknowledge_results } }
   events:
     database: records
     kind: session
@@ -2213,3 +2264,42 @@ relations:
       coalesce: newest
       revision_inputs:
         - { store: clock, contract: clock, generated: true }
+  # A person's watches of the project, and what this chat proposed to them.
+  standing_watches:
+    database: records
+    kind: coordination
+    owner: watches
+    worker_rows: none
+    evidence: { kind: none }
+    untrusted: [name, prompt, conditions]
+    persistable: false
+    completeness: retained_body
+    subject: standing watches
+    reader: none
+    write:
+      outcome_notices:
+        overlaps: "proposed; the person already has {other} on one of these conditions"
+      columns:
+        watch_id: host
+        name: agent
+        prompt: agent
+        conditions: { authority: agent, shape: json }
+        replaces: { authority: agent, references: { relation: standing_watches, column: watch_id } }
+        state: host
+        state_reason: host
+        last_outcome: host
+        created_at: host
+        ended_at: host
+      operations:
+        - id: standing_watches.propose
+          owner:
+            - role: coordinator_session
+          forms: [insert]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/watch.(*ProposalRows).Apply
+          effect: host_state
+          stable_key: [watch_id]
+          key_at_commit: true
+          permanent_rows: true
+          approval:
+            unjudged: nothing is watched until the person confirms the proposal

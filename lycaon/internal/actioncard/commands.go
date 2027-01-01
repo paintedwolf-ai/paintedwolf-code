@@ -19,7 +19,8 @@ func init() {
 			register(commandResult, name)
 		}
 	}
-	register(commandResult, toolcontract.FamilyMembers(toolcontract.FamilyCommandJob)...)
+	// A stored chat can hold calls that read a job's output.
+	register(commandResult, "command_output")
 }
 
 // commandResult describes a command call with no program, such as one the

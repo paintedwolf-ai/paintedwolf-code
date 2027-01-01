@@ -5,7 +5,6 @@ on: tool.post_invoke
 selector:
   x-paintedwolf-tools:
     - {class: program_execution}
-    - {family: command_job, class: polls_work}
     - {native: terminal}
 requires_facts: [paintedwolf.check_unverifiable, paintedwolf.confine_applied, paintedwolf.confine_signals, paintedwolf.destination, paintedwolf.git_transport_outside_sandbox, paintedwolf.refused_capability_families, paintedwolf.sandbox_advice_applies, paintedwolf.ssh_failure_outside_sandbox, paintedwolf.tool_is_program]
 when: >-
@@ -27,5 +26,5 @@ x-paintedwolf-scenarios:
       destination: service.example:8443
   - id: background_broker_denial
     vars:
-      tool: command_output
+      tool: command
       destination: service.example

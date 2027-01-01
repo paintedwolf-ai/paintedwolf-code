@@ -18,7 +18,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/internal/toolscope"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/internal/webresearch"
@@ -227,13 +226,10 @@ func (l *promptContext) coordinatorToolsForTurnWithLoaded(
 	openWorld := plan.Immediate("request_tools")
 	mcpPlan := tools.PlanMCPTools(all, activated)
 	workerAff := l.derivedWorkerAffordances(ctx, sess)
-	plan = l.compileRuntimeToolPlan(ctx, selection, plan, frame.RunContext, all, activated, mcpPlan, openWorld, sess, workerAff.Tools...)
+	plan = l.compileRuntimeToolPlan(ctx, selection, plan, frame.RunContext, all, activated, mcpPlan, openWorld, sess)
 	plan = filterToolPlanForRootCount(plan, rootCount)
 	if ask {
 		plan = clampAskMode(plan, all)
-		if frame.RunContext.RunID == "" {
-			plan = plan.Without(toolcontract.ToolUpdateProgress)
-		}
 	}
 	selection.withhold(plan, all)
 	plan = filterToolPlanForPermitted(plan, all, taskAllowlist, selection.decisions)
@@ -261,7 +257,7 @@ func deferredToolSchemas(plan toolsurface.Plan, surfaceID string, all []tools.To
 		}
 		var proj tools.ToolMeta
 		if coordinator {
-			proj, _, _ = projectCoordinatorOffer(plan, surfaceID, meta, taskAllowlist, verdict)
+			proj, _, _ = projectCoordinatorOffer(surfaceID, meta, taskAllowlist, verdict)
 		} else {
 			proj = tools.ProjectProviderToolMeta(meta)
 		}
@@ -349,7 +345,6 @@ func (l *promptContext) compileRuntimeToolPlan(
 	mcpPlan tools.MCPToolPlan,
 	openWorld bool,
 	sess *api.Session,
-	derivedWorkerTools ...string,
 ) toolsurface.Plan {
 	if strings.TrimSpace(runCtx.AdvanceWhenGateMet) == string(api.AdvanceWhenGateMetCoordinator) {
 		plan = selection.promote(plan, modelcall.ToolWorkflow, "workflow_advance")
@@ -363,8 +358,7 @@ func (l *promptContext) compileRuntimeToolPlan(
 	}
 	// A resource may come from a step whose tools could start it, or from a
 	// workflow: a step without the launcher still gets the controls.
-	controls := append(toolcontract.Implied(l.liveResources(ctx, sess)), derivedWorkerTools...)
-	for _, name := range l.joinedControls(sess, controls) {
+	for _, name := range l.joinedControls(sess, toolcontract.Implied(l.liveResources(ctx, sess))) {
 		if permitted[name] && (plan.Addressable(name) || toolcontract.ResourceControl(name)) {
 			plan = selection.promote(plan, modelcall.ToolResource, name)
 		}
@@ -509,13 +503,4 @@ func (l *promptContext) orchestrateSessionState(ctx context.Context, sess *api.S
 		return l.Deps.OrchestrateCounts(ctx, sess)
 	}
 	return l.implementSessionState(ctx, sess)
-}
-
-func projectCoordinatorCommandProgress(meta tools.ToolMeta, plan toolsurface.Plan) tools.ToolMeta {
-	if !plan.Immediate(toolcontract.ToolUpdateProgress) {
-		meta.ArgsSchema = toolschema.NarrowToolSchema(meta.Name, meta.ArgsSchema, toolschema.ProjectOptions{
-			CommandHideProgress: true,
-		})
-	}
-	return meta
 }

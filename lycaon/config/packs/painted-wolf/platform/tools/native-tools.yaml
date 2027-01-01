@@ -9,8 +9,6 @@ native:
     - secret_generate
     - secret_list
     - secret_revoke
-    - watch
-    - watch_control
   visual:
     - render_view
     - view_image
@@ -52,17 +50,11 @@ multi_root:
     - python
     - terminal_open
   none:
-    - command_output
     - request_tools
     - recall
-    - wait
-    - watch
-    - watch_control
     # skills_read addresses a host resource through the selected skill.
     - skills_read
     - workflow_transition
-    - record_finding
-    - update_progress
     - workflow_compose
     - workflow_compose_from_template
     - workflow_catalog_summaries
@@ -71,7 +63,6 @@ multi_root:
     - fanout_plan
     - submit_verdict
     - plan_from_blueprint
-    - read_findings
     - read_review
     - state_start
     - web_search
@@ -162,10 +153,6 @@ spawns_process:
 # schemas and prompt contracts are checked against this catalog.
 execution_capabilities:
   restore_version: [file_change]
-  wait:
-    - loopback_connect
-  watch:
-    - loopback_connect
   # A url-mode page target is a local service with http_request's reach, so it
   # takes the same port-narrowed grant. project_dir captures open no socket.
   capture_page:
@@ -211,8 +198,6 @@ families:
   web_research:
     - web_search
     - fetch_url
-  command_job:
-    - command_output
   terminal:
     - terminal_send
     - terminal_read
@@ -222,16 +207,8 @@ families:
     - page_act
     - page_snapshot
     - page_close
-  watch:
-    - watch_control
 
 resource_implied:
-  command_jobs:
-    - command_output
-    - wait
-  watches:
-    - watch_control
-    - wait
   terminals:
     - terminal_send
     - terminal_read
@@ -243,8 +220,6 @@ resource_implied:
     - page_close
 
 resource_launchers:
-  command_jobs: [command, python]
-  watches: [watch]
   terminals: [terminal_open]
   pages: [page_open]
 
@@ -274,7 +249,6 @@ grant_identity_neutral_args:
 # Codegen: ./task codegen:native-tool-contracts
 survey_neutral:
   - request_tools
-  - update_progress
 
 # Tool classes. Each list is the only definition of its class: codegen
 # compiles it into the tool contracts, and OAR facts, workflow conditions,
@@ -305,21 +279,17 @@ tool_classes:
   execution_receipt:
     - command
     - terminal_open
-    - command_output
     - terminal_read
   # Waits on or reads back work an earlier call started.
   polls_work:
-    - command_output
     - terminal_read
     - terminal_snapshot
-    - wait
   # Changes part of a file and keeps the rest, so the file's earlier custody
   # stays.
   partial_file_change: []
   # Settles or inspects worker results, in the order the progress procedure
   # names them.
   worker_lifecycle:
-    - wait
     - pack_board
   # A turn that calls one of these hands the workflow phase's exit to the
   # human or the workflow, so the host does not nudge it to leave.
@@ -445,7 +415,6 @@ host_produced_tools:
 # Approval class of each tool.
 approval_reversibility:
   command: recoverable
-  command_output: reversible
   capture_page: recoverable
   fetch_url: recoverable
   fanout_plan: reversible
@@ -457,10 +426,8 @@ approval_reversibility:
   page_snapshot: recoverable
   plan_from_blueprint: reversible
   python: recoverable
-  read_findings: reversible
   read_review: reversible
   recall: reversible
-  record_finding: reversible
   render_view: recoverable
   restore_version: reversible
   request_tools: reversible
@@ -480,12 +447,8 @@ approval_reversibility:
   terminal_read: recoverable
   terminal_send: recoverable
   terminal_snapshot: recoverable
-  update_progress: reversible
   view_image: reversible
   view_video: reversible
-  wait: reversible
-  watch: reversible
-  watch_control: reversible
   web_search: recoverable
   workflow_advance: reversible
   workflow_catalog_summaries: reversible
@@ -500,7 +463,6 @@ row_owners: [worker_merge, workers]
 # Subsystem owner for commit and recovery.
 owner:
   command: processes
-  command_output: processes
   capture_page: browser
   fanout_plan: blueprints
   fetch_url: web_research
@@ -512,10 +474,8 @@ owner:
   page_snapshot: browser
   plan_from_blueprint: blueprints
   python: processes
-  read_findings: findings
   read_review: board
   recall: sessions
-  record_finding: findings
   render_view: visual
   restore_version: filesystem
   request_tools: tool_surface
@@ -535,12 +495,8 @@ owner:
   terminal_read: terminals
   terminal_send: terminals
   terminal_snapshot: terminals
-  update_progress: progress
   view_image: visual
   view_video: visual
-  wait: loop_wake
-  watch: watches
-  watch_control: watches
   web_search: web_research
   workflow_advance: workflows
   workflow_catalog_summaries: workflows
@@ -552,7 +508,6 @@ owner:
 # Sibling execution policy for each tool.
 batch_policy:
   command: serial
-  command_output: serial
   capture_page: serial
   fetch_url: shared
   fanout_plan: serial
@@ -564,10 +519,8 @@ batch_policy:
   page_snapshot: serial
   plan_from_blueprint: serial
   python: serial
-  read_findings: shared
   read_review: shared
   recall: shared
-  record_finding: serial
   render_view: serial
   restore_version: serial
   request_tools: serial
@@ -587,12 +540,8 @@ batch_policy:
   terminal_read: serial
   terminal_send: serial
   terminal_snapshot: serial
-  update_progress: serial
   view_image: shared
   view_video: shared
-  wait: serial
-  watch: serial
-  watch_control: serial
   web_search: shared
   workflow_advance: serial
   workflow_catalog_summaries: shared
@@ -607,13 +556,11 @@ batch_concurrency_limit:
   web_search: 4
 
 # Execution-order exceptions for one assistant tool-call slice.
-turn_order:
-  wait: terminal
+turn_order: {}
 
 # Durability shape for each tool operation.
 lifecycle:
   command: effect_attempt
-  command_output: ephemeral_control
   capture_page: effect_attempt
   fetch_url: effect_attempt
   fanout_plan: db_transaction
@@ -625,10 +572,8 @@ lifecycle:
   page_snapshot: effect_attempt
   plan_from_blueprint: db_transaction
   python: effect_attempt
-  read_findings: read_only
   read_review: read_only
   recall: read_only
-  record_finding: db_transaction
   render_view: effect_attempt
   restore_version: effect_attempt
   request_tools: ephemeral_control
@@ -648,12 +593,8 @@ lifecycle:
   terminal_read: ephemeral_control
   terminal_send: ephemeral_control
   terminal_snapshot: ephemeral_control
-  update_progress: db_transaction
   view_image: read_only
   view_video: read_only
-  wait: db_transaction
-  watch: db_transaction
-  watch_control: db_transaction
   web_search: effect_attempt
   workflow_advance: db_transaction
   workflow_catalog_summaries: read_only
@@ -665,15 +606,12 @@ lifecycle:
 # Calls allowed in Ask. Worker and workflow calls check their resolved targets.
 ask_allowed:
   - command
-  - command_output
   - fanout_plan
   - fetch_url
   - pack_board
   - python
-  - read_findings
   - read_review
   - recall
-  - record_finding
   - request_tools
   - scan_compare
   - scan_list
@@ -681,10 +619,6 @@ ask_allowed:
   - scan_summary
   - secret_list
   - skills_read
-  - update_progress
-  - wait
-  - watch
-  - watch_control
   - web_search
   - workflow_advance
   - workflow_catalog_summaries

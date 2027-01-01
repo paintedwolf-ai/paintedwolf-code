@@ -218,6 +218,10 @@ type EvalSnapshot struct {
 	// RowsHold says that each row is one of the whole answer, also when the
 	// snapshot is not complete.
 	RowsHold bool
+	// Final says that the statement can never have other rows than these.
+	Final bool
+	// Unbound refuses a statement that names something that is not there.
+	Unbound *sqlshape.Refusal
 	// Gaps say why the snapshot is not complete.
 	Gaps                  []Gap
 	Position              PositionVector
@@ -284,6 +288,16 @@ type RouteContext struct {
 	RootID                string
 	BaselineID            string
 	IncludedResults       []string
+	// Call is what the registering call was approved for. It is not stored: after
+	// a restart only what the session itself may do holds.
+	Call CallAuthority
+}
+
+// CallAuthority is the permission of one call to connect to local ports.
+type CallAuthority struct {
+	ToolCallID       string
+	EveryLocalPort   bool
+	ListedLocalPorts []uint16
 }
 
 // SourceEvaluator is the Go interface bridging the subscription engine to
@@ -442,4 +456,7 @@ type AdvanceEvent struct {
 	Store StoreKey
 	// SessionID limits an observed advance to one session; empty reaches all.
 	ProjectID, SessionID string
+	// Rearms limits the advance to repeating conditions that were told and have
+	// not ended since.
+	Rearms bool
 }

@@ -5,8 +5,8 @@ post_turn:
   mode: warn
 closeout:
   mode: block
-# write.mode governs evidence grounding for findings (record_finding): blocks/warns on
-# ungrounded evidence-shaped typed citations. Prose leaks in a record_finding summary are
+# write.mode governs evidence grounding for shared findings: blocks/warns on
+# ungrounded evidence-shaped typed citations. Prose leaks in a finding's summary are
 # advisory only — same as worker/synthesis. When omitted, inherits post_turn.mode.
 write:
   mode: block

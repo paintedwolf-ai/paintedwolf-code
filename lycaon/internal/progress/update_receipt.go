@@ -9,18 +9,17 @@ type UpdateReceipt struct {
 	// Status is "updated" when the call changed the stored rows.
 	Status string `json:"status"`
 	// Message states the outcome in the pack's words.
-	Message                    string                `json:"message,omitempty"`
-	ChangedRows                []Row                 `json:"changed_rows,omitempty"`
-	RemovedItemIDs             []string              `json:"removed_item_ids,omitempty"`
-	OpenRows                   []Row                 `json:"open_rows"`
-	AcknowledgedResults        []string              `json:"acknowledged_results,omitempty"`
-	UnaccountedResults         []UnaccountedResult   `json:"unaccounted_results,omitempty"`
-	WorkersStoppedWithWorkLeft []string              `json:"workers_stopped_with_work_left,omitempty"`
-	SourceArtifact             *VerificationArtifact `json:"source_artifact,omitempty"`
+	Message                    string              `json:"message,omitempty"`
+	ChangedRows                []Row               `json:"changed_rows,omitempty"`
+	RemovedItemIDs             []string            `json:"removed_item_ids,omitempty"`
+	OpenRows                   []Row               `json:"open_rows"`
+	AcknowledgedResults        []string            `json:"acknowledged_results,omitempty"`
+	UnaccountedResults         []UnaccountedResult `json:"unaccounted_results,omitempty"`
+	WorkersStoppedWithWorkLeft []string            `json:"workers_stopped_with_work_left,omitempty"`
 }
 
 // NewUpdateReceipt projects a settled mutation.
-func NewUpdateReceipt(result MutationResult, source *VerificationArtifact) UpdateReceipt {
+func NewUpdateReceipt(result MutationResult) UpdateReceipt {
 	receipt := UpdateReceipt{
 		Status:                     "unchanged",
 		ChangedRows:                result.ChangedRows,
@@ -28,7 +27,6 @@ func NewUpdateReceipt(result MutationResult, source *VerificationArtifact) Updat
 		OpenRows:                   []Row{},
 		AcknowledgedResults:        result.AcknowledgedResults,
 		WorkersStoppedWithWorkLeft: result.StoppedWithWorkLeft,
-		SourceArtifact:             source,
 	}
 	if result.Updated {
 		receipt.Status = "updated"

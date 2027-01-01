@@ -1,7 +1,6 @@
 package toolfixture
 
 import (
-	"context"
 	"path/filepath"
 	"testing"
 
@@ -14,15 +13,12 @@ import (
 	"github.com/lycaon/lycaon/internal/browser/pagesession"
 	"github.com/lycaon/lycaon/internal/browser/renderhandle"
 	"github.com/lycaon/lycaon/internal/captureprojection"
-	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/credentialstore"
 	"github.com/lycaon/lycaon/internal/credentialstore/credentialstoretest"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/extpacks"
-	"github.com/lycaon/lycaon/internal/findings/findingstest"
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/invocation"
-	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/scan"
 	scancadence "github.com/lycaon/lycaon/internal/scan/cadence"
@@ -40,8 +36,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/page"
-	reporttools "github.com/lycaon/lycaon/internal/tools/native/reporting"
-	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/internal/webresearch"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerops"
@@ -86,15 +80,8 @@ func registerCatalogToolsOnto(t *testing.T, reg *tools.DefaultRegistry, sqlDB *d
 	if err := board.RegisterBoardTools(reg, board.ToolDeps{Builder: boardSnap}); err != nil {
 		contractcheck.FailErr(t, "board.RegisterBoardTools failed", err)
 	}
-	findingsScope := t.TempDir()
-	if err := native.RegisterRecordFindingTool(reg, reporttools.RecordFindingGates{}, findingstest.New(t, findingsScope)); err != nil {
-		contractcheck.FailErr(t, "native.RegisterRecordFindingTool failed", err)
-	}
 	if err := worker.RegisterWorkerTools(reg, worker.WorkerToolDeps{Ops: &workerops.Service{}}); err != nil {
 		contractcheck.FailErr(t, "worker.RegisterWorkerTools failed", err)
-	}
-	if err := native.RegisterUpdateProgressTool(reg, progress.NewSQLStore(sqlDB, store.NewSQL(sqlDB)), nil); err != nil {
-		contractcheck.FailErr(t, "native.RegisterUpdateProgressTool failed", err)
 	}
 	webRT, err := webresearch.WireRuntime(t.Context(), nil)
 	contractcheck.FailErr(t, "webresearch.WireRuntime", err)
@@ -173,16 +160,6 @@ func ContractServeBootRegistry(t *testing.T) *tools.DefaultRegistry {
 
 	if err := worker.RegisterWorkerTools(rt.Registry, worker.WorkerToolDeps{Ops: &workerops.Service{}}); err != nil {
 		contractcheck.FailErr(t, "worker.RegisterWorkerTools failed", err)
-	}
-	if err := loopwake.RegisterWaitTool(rt.Registry, loopwake.NewLoopEngine().Subscriptions, loopwake.WaitToolDeps{
-		WorkerKnown: func(context.Context, string, string) (bool, error) { return true, nil },
-	}); err != nil {
-		contractcheck.FailErr(t, "loopwake.RegisterWaitTool failed", err)
-	}
-	if err := watch.RegisterWatchTools(rt.Registry, watch.ToolDeps{
-		Store: watch.NewStore(sqlDB, nil, watch.ProjectRootAuthority(sqlDB)),
-	}); err != nil {
-		contractcheck.FailErr(t, "watch.RegisterWatchTools failed", err)
 	}
 	renderBudgets, err := browser.LoadRenderBudgets()
 	contractcheck.FailErr(t, "browser.LoadRenderBudgets failed", err)
