@@ -220,7 +220,7 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 	answers := func(granted pathgrant.Path) bool {
 		return !guarded || b.answersGuard(ctx, call, granted, approvalMatches, location)
 	}
-	if covering, ok := b.coveringWriteGrant(rootSessionID, in.ProjectID, proposed, subject.Kind, grants, answers); ok {
+	if covering, ok := b.coveringWriteGrant(rootSessionID, in.ProjectID, proposed, subject.Kind, answers); ok {
 		return command.SandboxWriteRootResult{Authorized: true, ProposedWriteRoot: covering}, nil
 	}
 	if subject.Kind == confine.WriteSubjectOrdinary && inRoots && !guarded {
@@ -343,10 +343,9 @@ func writeRootAskSubject(in command.SandboxWriteRootAsk) (pathgrant.Subject, com
 
 // coveringWriteGrant returns a granted path that already covers proposed and
 // answers what the person protects there.
-// A protected subject needs a grant that names protected authority; ordinary
-// paths may also use a covering chat write root.
-func (b *WriteRootCheckpointBroker) coveringWriteGrant(rootSessionID, projectID, proposed string, kind confine.WriteSubjectKind, chatRoots []string, answers func(granted pathgrant.Path) bool) (string, bool) {
-	for _, g := range b.gatePathGrants(rootSessionID, projectID) {
+// A protected subject needs a grant that names protected authority.
+func (b *WriteRootCheckpointBroker) coveringWriteGrant(rootSessionID, projectID, proposed string, kind confine.WriteSubjectKind, answers func(granted pathgrant.Path) bool) (string, bool) {
+	for _, g := range b.Runtime.PathGrants(rootSessionID, projectID) {
 		if !pathgrant.CoversCanonicalTarget(g, proposed, pathgrant.AccessWrite) || !answers(g) {
 			continue
 		}
@@ -354,15 +353,6 @@ func (b *WriteRootCheckpointBroker) coveringWriteGrant(rootSessionID, projectID,
 			continue
 		}
 		return g.Path, true
-	}
-	if kind != confine.WriteSubjectOrdinary {
-		return "", false
-	}
-	for _, root := range chatRoots {
-		granted := pathgrant.Path{Path: root, Access: pathgrant.AccessWrite, Tree: true}
-		if pathgrant.CoversCanonicalTarget(granted, proposed, pathgrant.AccessWrite) && answers(granted) {
-			return root, true
-		}
 	}
 	return "", false
 }
@@ -455,7 +445,7 @@ func (b *WriteRootCheckpointBroker) buildWriteRootCard(
 				ProjectID:         in.ProjectID,
 				Roots:             projectRoots(projectDir),
 				OverlayWriteRoots: b.Runtime.SessionWriteRoots(rootSessionID, in.ProjectID),
-				PathGrants:        b.gatePathGrants(rootSessionID, in.ProjectID),
+				PathGrants:        b.Runtime.PathGrants(rootSessionID, in.ProjectID),
 			}),
 		},
 	}
@@ -523,17 +513,6 @@ func resolvedUserGuidance(final *hitl.CheckpointResponse) string {
 		return ""
 	}
 	return strings.TrimSpace(final.Result.Comments)
-}
-
-// gatePathGrants returns the authority's active path grants for a chat and project.
-func (b *WriteRootCheckpointBroker) gatePathGrants(rootSessionID, projectID string) []pathgrant.Path {
-	provider, ok := b.Authority.(interface {
-		PathGrants(session, project string) []pathgrant.Path
-	})
-	if !ok {
-		return nil
-	}
-	return provider.PathGrants(rootSessionID, projectID)
 }
 
 func (b *WriteRootCheckpointBroker) persistAutoChatGrant(ctx context.Context, toolCallID string, grant hitl.ApprovalGrant) {
