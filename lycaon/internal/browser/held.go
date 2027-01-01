@@ -338,7 +338,7 @@ func (h *HeldPage) snapshotWith(
 		page,
 		CaptureRequest{Caption: caption, Selector: opts.Selector},
 		h, h.Width, h.Height,
-		evidence(h.Evidence), nil, h.Projector, h.CaptureScope,
+		evidence, nil, h.Projector, h.CaptureScope,
 	)
 	out.RoutesActive = h.drive.routes.len()
 	return out, err
@@ -517,6 +517,7 @@ func (h *HeldPage) timelineResult(ctx context.Context, req CaptureRequest, rec R
 	if err != nil {
 		return CaptureResult{}, err
 	}
+	rec.Evidence.PendingNavigation = h.Evidence.pendingNavigation()
 	finalURL, err := h.captureURL(page)
 	if err != nil {
 		return CaptureResult{}, err

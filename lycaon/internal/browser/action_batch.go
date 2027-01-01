@@ -59,12 +59,23 @@ func withCompleted(err error, actions []CaptureAction, results []json.RawMessage
 }
 
 func (h *HeldPage) runCaptureActions(page *rod.Page, actions []CaptureAction, idle bool, afterAction func(CaptureAction, json.RawMessage) error) ([]json.RawMessage, error) {
-	return runActionBatch(actions, func(act CaptureAction) (json.RawMessage, error) {
+	results, err := runActionBatch(actions, func(act CaptureAction) (json.RawMessage, error) {
 		if idle && act.Wait == "" {
 			act.Wait = DefaultWaitIdle
 		}
 		return h.runAction(page, act)
 	}, afterAction)
+	return results, h.withPendingNavigation(err)
+}
+
+// withPendingNavigation says of a failed step that the page was still on its way to another
+// document, where the step's target may be.
+func (h *HeldPage) withPendingNavigation(err error) error {
+	rej := &browserengine.RejectError{}
+	if errors.As(err, &rej) && rej.Code == policycode.CaptureActionFailed && h.Evidence.pendingNavigation() != nil {
+		rej.Data["navigation_pending"] = true
+	}
+	return err
 }
 
 // A rejected batch names its completed prefix.

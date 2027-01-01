@@ -455,6 +455,17 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell) []Fired
 				}
 			}
 		}
+		for _, tool := range []string{"page_act", "page_snapshot", "capture_page"} {
+			if !slices.Contains(cell.Auth.Offered, tool) {
+				continue
+			}
+			_ = h.takeAdvisories()
+			_, _ = h.Policy.AfterTool(cctx, sess, tool, map[string]any{}, "ok", 1, guidance.ToolResultFacts{}.WithFeedback(policycode.PageNavigationPending, map[string]any{
+				"navigation_pending": true, "navigation_method": "POST", "navigation_url": "http://127.0.0.1:3000/orders",
+			}, nil))
+			h.EvalCount++
+			h.drainAdvisoriesTo(&out, oar.AnchorToolPost, "tool.post_invoke/"+tool+" navigation pending", cell, true)
+		}
 		if hasCmd || cell.IsBoundary {
 			for _, code := range []policycode.Code{policycode.GitNoRepositoryOnWriteLeg, policycode.HttpRequestWebPage, policycode.GitChangeNotInHistory} {
 				_ = h.takeAdvisories()

@@ -85,6 +85,7 @@ func (h *HeldPage) Record(ctx context.Context, actions []CaptureAction, opts Rec
 		}
 		return nil
 	})
+	runErr = h.withPendingNavigation(runErr)
 	// The tail runs after a failed step too: what the page did next is part of the answer.
 	if err := pause(page, opts.tail()); err != nil && runErr == nil {
 		runErr = err

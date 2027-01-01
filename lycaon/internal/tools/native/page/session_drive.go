@@ -70,6 +70,7 @@ func ActHandler(pages *pagesession.Registry, live LivePreview, objectives ...pro
 			}
 			result.ActionResults, result.PageEvidence, result.RoutesActive = report.Results, report.Evidence, report.RoutesActive
 		}
+		notePendingNavigation(tctx, result.PageEvidence)
 		if objective != nil {
 			result.Verification, err = objective.finish(ctx)
 			if err != nil {
@@ -102,6 +103,7 @@ func SnapshotHandler(pages *pagesession.Registry, live LivePreview) tools.ToolHa
 			return "", mapBrowserReject(err)
 		}
 		attachPageVisual(tctx, out)
+		notePendingNavigation(tctx, out.PageEvidence)
 		result := universalResult(in.ID, out, in.Caption)
 		result.LivePages = pages.List(tctx.Identity.SessionID)
 		payload, _ := literaljson.Marshal(result)

@@ -210,3 +210,52 @@ func TestAStepOnAPageThatNeverBecomesIdleIsStillReported(t *testing.T) {
 		t.Fatalf("result = %s, want the click done and the page not idle", report.Results[0])
 	}
 }
+
+// While the server has not answered, the page still shows the document before, and the result
+// says which request it waits for.
+func TestAResultNamesTheDocumentThePageIsStillLoading(t *testing.T) {
+	if testing.Short() {
+		t.Skip("browser navigation")
+	}
+	browsertest.SkipIfNoBrowser(t)
+	pool := newCaptureTestPool("")
+	t.Cleanup(pool.Close)
+	answer := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		if r.URL.Path == "/orders" {
+			select {
+			case <-answer:
+			case <-r.Context().Done():
+			}
+			_, _ = fmt.Fprint(w, `<h1>Order placed</h1>`)
+			return
+		}
+		_, _ = fmt.Fprint(w, `<form action="/orders" method="post"><button id="send">Send</button></form>`)
+	}))
+	t.Cleanup(server.Close)
+	held, err := OpenHeld(t.Context(), pool, OpenOpts{URL: server.URL, Width: 400, Height: 300})
+	testutil.FailErr(t, "open page", err)
+	t.Cleanup(func() { _ = held.Close(t.Context()) })
+	waiting := &PendingNavigation{Method: "POST", URL: server.URL + "/orders"}
+	report, err := held.Act(t.Context(), []CaptureAction{{Type: "click", ActionLocator: ActionLocator{Selector: "#send"}}}, nil)
+	testutil.FailErr(t, "send the order", err)
+	before, err := held.Snapshot(t.Context(), SnapshotOpts{})
+	testutil.FailErr(t, "snapshot while the order is sent", err)
+	for _, got := range []*PendingNavigation{report.Evidence.PendingNavigation, before.PendingNavigation} {
+		if got == nil || *got != *waiting {
+			t.Fatalf("pending navigation = %+v, want %+v", got, waiting)
+		}
+	}
+	_, err = held.Act(t.Context(), []CaptureAction{{Type: "scroll", ActionLocator: ActionLocator{Selector: "#absent"}, By: &ActionOffset{Y: 10}}}, nil)
+	rej := &browserengine.RejectError{}
+	if !errors.As(err, &rej) || rej.Data["navigation_pending"] != true {
+		t.Fatalf("failure = %v, want it to say the next document was still loading", err)
+	}
+	close(answer)
+	report, err = held.Act(t.Context(), []CaptureAction{{Type: "wait_for", ActionLocator: ActionLocator{Text: "Order placed"}}}, nil)
+	testutil.FailErr(t, "wait for the order", err)
+	if report.Evidence.PendingNavigation != nil {
+		t.Fatalf("pending navigation = %+v after it arrived", report.Evidence.PendingNavigation)
+	}
+}

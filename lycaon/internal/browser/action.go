@@ -115,13 +115,7 @@ func dispatchAction(page *rod.Page, drive *pageDrive, act CaptureAction) (json.R
 	case "type":
 		return typeAction(page, drive, act)
 	case "select":
-		opts := act.driverArgs()
-		opts["value"] = act.Value
-		found, err := driverCall(page, "awaitSelect", withTimeout(opts, act.TimeoutMS))
-		if err != nil || !driverOK(found) {
-			return found, err
-		}
-		return driverAct(page, "select", opts)
+		return selectAction(page, act)
 	case "press":
 		return pressAction(page, act)
 	case "route":
@@ -133,6 +127,21 @@ func dispatchAction(page *rod.Page, drive *pageDrive, act CaptureAction) (json.R
 	default:
 		return nil, fmt.Errorf("unknown action type %q", act.Type)
 	}
+}
+
+func selectAction(page *rod.Page, act CaptureAction) (json.RawMessage, error) {
+	opts := withTimeout(act.driverArgs(), act.TimeoutMS)
+	opts["value"] = act.Value
+	var report json.RawMessage
+	document, found, err := findOnOneDocument(page, opts, func() (bool, error) {
+		var err error
+		report, err = driverCall(page, "awaitSelect", opts)
+		return err == nil && driverOK(report), err
+	})
+	if err != nil || !found {
+		return report, err
+	}
+	return driverAct(page, document, "select", opts)
 }
 
 func (act CaptureAction) waitForArgs() map[string]any {
