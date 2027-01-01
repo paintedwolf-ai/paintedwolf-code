@@ -57,9 +57,9 @@ func TestAnEndAToolResultShowsStartsNoTurn(t *testing.T) {
 				if settled := read.shows && ended; settled != (byRead == 1) || settled != (hostTurns == 0) {
 					var order string
 					testutil.FailErr(t, "read what came first", h.DB.QueryRowContext(t.Context(), `SELECT group_concat(line, char(10)) FROM (
-						SELECT m.created_at || ' ' || m.role || ' ' || m.host_signal_id || ' ' || m.tool_result_call_id ||
+						SELECT e.created_at || ' ' || m.role || ' ' || m.host_signal_id || ' ' || m.tool_result_call_id ||
 							iif(EXISTS (SELECT 1 FROM owed_results WHERE closed_ref = m.id), ' closes the result', '') AS line
-						FROM messages m WHERE m.session_id = ?1
+						FROM messages m JOIN session_entries e ON e.id = m.entry_id WHERE m.session_id = ?1
 						UNION ALL SELECT created_at || ' turn of ' || origin FROM turns WHERE session_id = ?1
 						UNION ALL SELECT opened_at || ' result owed' FROM owed_results WHERE session_id = ?1
 						ORDER BY line)`, session).Scan(&order))
