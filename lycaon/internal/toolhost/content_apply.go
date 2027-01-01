@@ -131,13 +131,51 @@ func (s *ContentApplyService) GateApply(ctx context.Context, tool, path string, 
 		}
 	}
 
-	payload := &hitl.ContentApplyPayload{
+	final, err := s.decide(ctx, &hitl.ContentApplyPayload{
 		Tool:       tool,
 		ToolCallID: tctx.Identity.ToolCallID,
 		Path:       path,
 		Before:     maskedBefore,
 		After:      maskedAfter,
+	}, tctx)
+	if err != nil {
+		return "", err
 	}
+	if reviewedPath != "" {
+		tctx.RecordContentApproval(reviewedPath, stringOrEmpty(maskedBefore), maskedAfter, final)
+	}
+	return tctx.Effects.Secrets.RestoreReviewed(final, stringOrEmpty(before), after)
+}
+
+// ReviewUncompared blocks until the user decides a change whose content has no
+// comparison. It returns nil only when these exact bytes may land. The same
+// bytes are asked about once in an invocation.
+func (s *ContentApplyService) ReviewUncompared(ctx context.Context, tool, path string, change hitl.UncomparedContent, tctx tools.ToolContext) error {
+	if change.BeforeSHA256 == change.AfterSHA256 {
+		return nil
+	}
+	review, err := s.RequiresReview(ctx, tctx.Identity.SessionID, tctx.ActiveRootPath(), tool, path)
+	if err != nil || !review {
+		return err
+	}
+	resolved, err := projectpaths.ResolveWrite(ctx, nil, tctx, path)
+	if err != nil {
+		return err
+	}
+	if tctx.UncomparedDecision(resolved.Abs, change.BeforeSHA256, change.AfterSHA256) {
+		return nil
+	}
+	if _, err := s.decide(ctx, &hitl.ContentApplyPayload{
+		Tool: tool, ToolCallID: tctx.Identity.ToolCallID, Path: path, Uncompared: &change,
+	}, tctx); err != nil {
+		return err
+	}
+	tctx.RecordUncomparedApproval(resolved.Abs, change.BeforeSHA256, change.AfterSHA256)
+	return nil
+}
+
+// decide asks the person and returns the final text of an approved change.
+func (s *ContentApplyService) decide(ctx context.Context, payload *hitl.ContentApplyPayload, tctx tools.ToolContext) (string, error) {
 	resp, err := s.Mgr.RequestCheckpoint(ctx, hitl.CheckpointRequest{
 		SessionID:    tctx.Identity.SessionID,
 		Kind:         api.CheckpointKindContentApply,
@@ -167,15 +205,12 @@ func (s *ContentApplyService) GateApply(ctx context.Context, tool, path string, 
 	case api.ContentApplyReject:
 		reject := &toolrejection.ToolReject{
 			Code: policycode.ContentApplyRejected,
-			Data: map[string]any{"path": filepath.ToSlash(strings.TrimSpace(path))},
+			Data: map[string]any{"path": filepath.ToSlash(strings.TrimSpace(payload.Path))},
 		}
 		reject = toolrejection.WithUserGuidance(reject, final.ContentResult.Guidance)
 		return "", reject
 	case api.ContentApplyApprove, api.ContentApplyApprovePartial:
-		if reviewedPath != "" {
-			tctx.RecordContentApproval(reviewedPath, stringOrEmpty(maskedBefore), maskedAfter, final.ContentResult.FinalAfter)
-		}
-		return tctx.Effects.Secrets.RestoreReviewed(final.ContentResult.FinalAfter, stringOrEmpty(before), after)
+		return final.ContentResult.FinalAfter, nil
 	default:
 		return "", fmt.Errorf("%s", hitl.ErrContentApplyUnresolved)
 	}

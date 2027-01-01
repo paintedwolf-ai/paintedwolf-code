@@ -2957,8 +2957,9 @@ type ContentApplyPayload struct {
 	Path       string  `json:"path"`
 	Before     *string `json:"before,omitempty"`
 	After      string  `json:"after"`
-	// Immutable host-authored selectable edits. Hunk ids are the only client-selectable input to partial composition.
-	Hunks []ContentApplyHunk `json:"hunks"`
+	// Immutable host-authored selectable edits. Hunk ids are the only client-selectable input to partial composition. Empty exactly when uncompared is present.
+	Hunks      []ContentApplyHunk      `json:"hunks"`
+	Uncompared *ContentApplyUncompared `json:"uncompared,omitempty"`
 }
 
 // MarshalJSON encodes each required array or map that is nil as empty.
@@ -2969,6 +2970,14 @@ func (v ContentApplyPayload) MarshalJSON() ([]byte, error) {
 		value.Hunks = []ContentApplyHunk{}
 	}
 	return literaljson.Marshal(value)
+}
+
+// ContentApplyUncompared A change that is decided as a whole, because its content has no comparison: too_large when either version exceeds the size of a comparison, not_text when the content is not plain text, same_text when only the encoding or the line endings change.
+type ContentApplyUncompared struct {
+	Reason ContentApplyUncomparedReason `json:"reason"`
+	// Size of the present file; absent when the change creates it.
+	BeforeBytes *int64 `json:"before_bytes,omitempty"`
+	AfterBytes  int64  `json:"after_bytes"`
 }
 
 // ContentReviewRule

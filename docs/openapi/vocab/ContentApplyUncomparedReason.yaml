@@ -1,0 +1,8 @@
+# Why a content change has no comparison. This file is the only definition: the
+# Go constants, the OpenAPI enum and Den's type derive from it.
+name: ContentApplyUncomparedReason
+go_const_prefix: ContentApplyUncompared
+values:
+  - id: too_large
+  - id: not_text
+  - id: same_text

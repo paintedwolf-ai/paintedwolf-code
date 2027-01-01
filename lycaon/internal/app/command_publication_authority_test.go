@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/editordoc"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -258,4 +259,12 @@ type publicationRaceGate struct{ change func(context.Context) error }
 
 func (g publicationRaceGate) GateApply(ctx context.Context, _, _ string, _ *string, proposed string, _ tools.ToolContext) (string, error) {
 	return proposed, g.change(ctx)
+}
+
+func (publicationReviewGate) ReviewUncompared(context.Context, string, string, hitl.UncomparedContent, tools.ToolContext) error {
+	return nil
+}
+
+func (publicationRaceGate) ReviewUncompared(context.Context, string, string, hitl.UncomparedContent, tools.ToolContext) error {
+	return nil
 }

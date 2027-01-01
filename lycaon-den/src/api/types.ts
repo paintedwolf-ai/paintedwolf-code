@@ -7785,8 +7785,9 @@ export interface components {
             path: string;
             before?: string;
             after: string;
-            /** @description Immutable host-authored selectable edits. Hunk ids are the only client-selectable input to partial composition. */
+            /** @description Immutable host-authored selectable edits. Hunk ids are the only client-selectable input to partial composition. Empty exactly when uncompared is present. */
             hunks: components["schemas"]["ContentApplyHunk"][];
+            uncompared?: components["schemas"]["ContentApplyUncompared"];
         };
         ContentApplyResolveBody: {
             /**
@@ -14115,6 +14116,19 @@ export interface components {
             subjects?: string[];
             subjects_truncated?: boolean;
             suppressed_count?: number;
+        };
+        /** @enum {string} */
+        ContentApplyUncomparedReason: "too_large" | "not_text" | "same_text";
+        /** @description A change that is decided as a whole, because its content has no comparison: too_large when either version exceeds the size of a comparison, not_text when the content is not plain text, same_text when only the encoding or the line endings change. */
+        ContentApplyUncompared: {
+            reason: components["schemas"]["ContentApplyUncomparedReason"];
+            /**
+             * Format: int64
+             * @description Size of the present file; absent when the change creates it.
+             */
+            before_bytes?: number;
+            /** Format: int64 */
+            after_bytes: number;
         };
         /** @description Held page identity for restoring a preview watch; frames are omitted */
         PreviewAttachment: {
@@ -36006,6 +36020,8 @@ export type ApprovalHeldSecret = components["schemas"]["ApprovalHeldSecret"];
 export type ApprovalHeldRelease = components["schemas"]["ApprovalHeldRelease"];
 export type ApprovalPlan = components["schemas"]["ApprovalPlan"];
 export type ApprovalRepeat = components["schemas"]["ApprovalRepeat"];
+export type ContentApplyUncomparedReason = components["schemas"]["ContentApplyUncomparedReason"];
+export type ContentApplyUncompared = components["schemas"]["ContentApplyUncompared"];
 export type PreviewAttachment = components["schemas"]["PreviewAttachment"];
 export type ResolveMessageNavigationRequest = components["schemas"]["ResolveMessageNavigationRequest"];
 export type MessageNavigationResponse = components["schemas"]["MessageNavigationResponse"];

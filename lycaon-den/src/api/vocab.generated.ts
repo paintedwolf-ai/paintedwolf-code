@@ -71,6 +71,7 @@ import type {
   ConsequenceBand,
   ConsequenceCode,
   ContentApplyDecision,
+  ContentApplyUncomparedReason,
   ContentAuthority,
   ContentTrustTier,
   ContinuationAction,
@@ -1296,6 +1297,12 @@ export const CONTENT_APPLY_DECISION = {
   REJECT: "reject",
   APPROVE_PARTIAL: "approve_partial",
 } as const satisfies Record<string, ContentApplyDecision>;
+
+export const CONTENT_APPLY_UNCOMPARED_REASON = {
+  TOO_LARGE: "too_large",
+  NOT_TEXT: "not_text",
+  SAME_TEXT: "same_text",
+} as const satisfies Record<string, ContentApplyUncomparedReason>;
 
 export const CONTENT_AUTHORITY = {
   SYSTEM: "system",

@@ -198,6 +198,7 @@ var generatedDTOs = map[string]any{
 	"ComposeWorkflowResponse":               api.ComposeWorkflowResponse{},
 	"ContentApplyHunk":                      api.ContentApplyHunk{},
 	"ContentApplyPayload":                   api.ContentApplyPayload{},
+	"ContentApplyUncompared":                api.ContentApplyUncompared{},
 	"ContentReviewRule":                     api.ContentReviewRule{},
 	"ContinuationNotice":                    api.ContinuationNotice{},
 	"ContributionAgentColors":               api.ContributionAgentColors{},

@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/BurntSushi/toml"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testsecret"
@@ -201,4 +202,8 @@ func (r *secretRun) seen(t *testing.T) string {
 		t.Fatal("nothing was recorded or shown")
 	}
 	return r.shown.String() + string(edits)
+}
+
+func (approvingGate) ReviewUncompared(context.Context, string, string, hitl.UncomparedContent, tools.ToolContext) error {
+	return nil
 }

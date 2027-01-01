@@ -33,3 +33,24 @@ func WaitForCard[T any](ctx context.Context, t testing.TB, h *Harness, sessionID
 	})
 	return card
 }
+
+// WaitForEnd returns what ended delivers. It fails when the session waits for a
+// card instead, because then nobody would answer it.
+func WaitForEnd[T any](ctx context.Context, t testing.TB, h *Harness, sessionID string, ended <-chan T) T {
+	t.Helper()
+	var result T
+	testutil.WaitFor(t, "the work ends", func() bool {
+		select {
+		case result = <-ended:
+			return true
+		default:
+		}
+		pending, err := h.Sessions.Checkpoints.ListPending(ctx, sessionID, nil)
+		testutil.FailErr(t, "list pending cards", err)
+		if len(pending) != 0 {
+			t.Fatalf("the work waits for another card: %+v", pending[0])
+		}
+		return false
+	})
+	return result
+}

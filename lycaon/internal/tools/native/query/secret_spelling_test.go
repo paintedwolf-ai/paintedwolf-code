@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/BurntSushi/toml"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/exposure"
@@ -184,4 +185,8 @@ func TestAMovedSecretLosesAnUnknownSpelling(t *testing.T) {
 			})
 		}
 	}
+}
+
+func (*surfaces) ReviewUncompared(context.Context, string, string, hitl.UncomparedContent, tools.ToolContext) error {
+	return nil
 }

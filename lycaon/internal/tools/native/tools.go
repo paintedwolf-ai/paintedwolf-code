@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/textfile"
@@ -29,6 +30,8 @@ type WriteTool struct {
 // ContentApplyGate holds a proposed write for review when policy requires it and returns the content to write.
 type ContentApplyGate interface {
 	GateApply(ctx context.Context, tool, path string, before *string, after string, tctx tools.ToolContext) (string, error)
+	// ReviewUncompared holds a change whose content has no comparison, and returns an error unless it may land as a whole.
+	ReviewUncompared(ctx context.Context, tool, path string, change hitl.UncomparedContent, tctx tools.ToolContext) error
 }
 
 // textEdit is one landed change to a file's text.

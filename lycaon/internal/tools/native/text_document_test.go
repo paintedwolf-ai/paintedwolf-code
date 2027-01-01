@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/textfile"
@@ -169,4 +170,8 @@ func TestNativeMutationRejectsChangeAfterOpenAndBeforeCommit(t *testing.T) {
 			}
 		})
 	}
+}
+
+func (racingContentApplyGate) ReviewUncompared(context.Context, string, string, hitl.UncomparedContent, tools.ToolContext) error {
+	return nil
 }
