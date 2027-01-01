@@ -213,8 +213,9 @@ func (c *callApprovals) runsIn(written, reached string) bool {
 
 // redirectApprovals returns the card's approvals as they hold for a file that a
 // redirect or a sourced script opens. The command's own part showed the files its
-// text redirects; a stage's part showed files for that stage alone.
-func (c *callApprovals) redirectApprovals() []*hitl.ApprovalResult {
+// text redirects; a stage's part showed files for that stage, which also answers
+// for reading the same file where the opening sends nothing.
+func (c *callApprovals) redirectApprovals(onlyReads bool) []*hitl.ApprovalResult {
 	var out []*hitl.ApprovalResult
 	for ; c != nil; c = c.outer {
 		c.mu.Lock()
@@ -225,7 +226,9 @@ func (c *callApprovals) redirectApprovals() []*hitl.ApprovalResult {
 			approval := *item.approval
 			approval.FileAccess = nil
 			if item.words != "" {
-				approval.Shown.Files = nil
+				approval.Shown.Files = slices.DeleteFunc(slices.Clone(approval.Shown.Files), func(file hitl.ShownFile) bool {
+					return !onlyReads || file.Change != hitl.FileRead
+				})
 			}
 			out = append(out, &approval)
 		}

@@ -135,7 +135,7 @@ func (e *Boundary) decideRedirect(ctx context.Context, tc *tools.ToolContext, ex
 	args := action.Invocation.Args
 	confReq := e.actionConfineRequest(ctx, *tc)
 	call, _ := ctx.Value(callApprovalsKey{}).(*callApprovals)
-	for _, approval := range call.redirectApprovals() {
+	for _, approval := range call.redirectApprovals(action.Invocation.OnlyReads) {
 		tc.RecordCurrentActionReview(args, confReq, action, approval)
 	}
 	if review := tc.CurrentActionReview(args, confReq); review != nil {
