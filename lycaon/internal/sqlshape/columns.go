@@ -91,8 +91,12 @@ func (s rowScope) follow(known map[ColumnRef]bool) {
 	}
 }
 
-// key returns a unique key of the table whose columns are all known.
+// key returns a unique key of the table whose columns are all known. One row needs
+// no columns to be told apart.
 func (s rowScope) key(tr TableRef, known map[ColumnRef]bool) (KeySpec, bool) {
+	if s.spec(tr).OneRow {
+		return KeySpec{}, true
+	}
 	for _, k := range s.spec(tr).Keys {
 		if len(k.Columns) > 0 && !slices.ContainsFunc(k.Columns, func(col string) bool {
 			return !known[ColumnRef{Table: tr.EffectiveName(), Column: strings.ToLower(col)}]
@@ -107,12 +111,21 @@ func (s rowScope) key(tr TableRef, known map[ColumnRef]bool) (KeySpec, bool) {
 // columns.
 func (s rowScope) ordersEveryRow(columns []ColumnRef) bool {
 	known := map[ColumnRef]bool{}
+	s.know(known, columns)
+	return s.identified(known)
+}
+
+func (s rowScope) know(known map[ColumnRef]bool, columns []ColumnRef) {
 	for _, c := range columns {
 		if c = s.resolve(c); c.Table != "" {
 			known[c] = true
 		}
 	}
 	s.follow(known)
+}
+
+// identified reports whether the known columns belong to one joined row at most.
+func (s rowScope) identified(known map[ColumnRef]bool) bool {
 	return len(s.tables) > 0 && !slices.ContainsFunc(s.tables, func(tr TableRef) bool {
 		_, ok := s.key(tr, known)
 		return !ok
@@ -134,14 +147,12 @@ func orderColumns(items []OrderItem) []ColumnRef {
 // group.
 func checkRowChoice(br *SelectBranch, aliases map[string]string, specs map[string]RelationSpec, rc *refusalCollector) {
 	scope := branchScope(br, specs)
-	grouped := len(br.GroupBy) > 0 || len(br.GroupExprs) > 0 || br.Having != nil
 	for _, e := range branchExprs(br) {
 		walk(e, func(node Expr) bool {
 			switch n := node.(type) {
 			case ExistsExpr, SubqueryExpr:
 				return false
 			case FuncCallExpr:
-				grouped = grouped || n.aggregates()
 				order, rows := n.OrderBy, false
 				if n.Over != nil {
 					order, rows = br.window(n.Over)
@@ -156,9 +167,26 @@ func checkRowChoice(br *SelectBranch, aliases map[string]string, specs map[strin
 			return true
 		})
 	}
-	if grouped {
+	if br.grouped() {
 		checkGroupedColumns(br, scope, rc)
 	}
+}
+
+// grouped reports whether each row of the result combines rows.
+func (br *SelectBranch) grouped() bool {
+	grouped := len(br.GroupBy) > 0 || len(br.GroupExprs) > 0 || br.Having != nil
+	for _, e := range branchExprs(br) {
+		walk(e, func(node Expr) bool {
+			switch n := node.(type) {
+			case ExistsExpr, SubqueryExpr:
+				return false
+			case FuncCallExpr:
+				grouped = grouped || n.aggregates()
+			}
+			return true
+		})
+	}
+	return grouped
 }
 
 // window returns the order of a window and whether its frame is counted in rows,
@@ -278,7 +306,7 @@ func checkGroupedColumns(br *SelectBranch, scope rowScope, rc *refusalCollector)
 	}
 	for i, item := range br.Columns {
 		if item.Star && !keyed(item.TableStar) {
-			rc.add(Refusal{Reason: RefusalOrderSensitive})
+			rc.add(starRefusal(scope, item.TableStar, known))
 		}
 		if !groupedItems[i] {
 			check(item.Expr, rowScope{})
@@ -295,6 +323,26 @@ func checkGroupedColumns(br *SelectBranch, scope rowScope, rc *refusalCollector)
 			check(item.Expr, rowScope{})
 		}
 	}
+}
+
+// starRefusal names the first column of a * that the known ones do not determine.
+func starRefusal(scope rowScope, table string, known map[ColumnRef]bool) Refusal {
+	out := Refusal{Reason: RefusalOrderSensitive}
+	for _, tr := range scope.tables {
+		if _, ok := scope.key(tr, known); ok || table != "" && !strings.EqualFold(table, tr.EffectiveName()) {
+			continue
+		}
+		for _, column := range scope.spec(tr).Columns {
+			if !known[ColumnRef{Table: tr.EffectiveName(), Column: column}] {
+				out.Column = column
+				if tr.Query == nil {
+					out.Relation = qualifiedReadKey(tr.Schema, tr.Name)
+				}
+				return out
+			}
+		}
+	}
+	return out
 }
 
 // orderIsTotal reports whether the ORDER BY that ends a statement tells all of its

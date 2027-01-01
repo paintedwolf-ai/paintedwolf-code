@@ -33,6 +33,7 @@ type SelectBranch struct {
 	GroupBy     []ColumnRef
 	GroupExprs  []Expr // the other terms of GROUP BY
 	Windows     map[string]*Window
+	values      bool // VALUES in place of SELECT
 	Having      Expr
 	RowOrder
 }
@@ -315,9 +316,7 @@ func (p *parser) parseSelectBranch() (*SelectBranch, error) {
 				if err != nil {
 					return nil, err
 				}
-				if err = b.groupTerm(e); err != nil {
-					return nil, err
-				}
+				b.groupTerm(e)
 				if !p.matchPunct(",") {
 					break
 				}
@@ -424,6 +423,13 @@ func (p *parser) parseSelectItem() (SelectItem, error) {
 func (p *parser) parseTableRef() (TableRef, error) {
 	tok := p.next()
 	var query *QueryAST
+	if p.full && tok.Raw == "(" && !p.startsQuery(p.pos) {
+		ref, err := p.parseTableRef()
+		if err != nil {
+			return TableRef{}, err
+		}
+		return ref, p.expect(")")
+	}
 	if p.full && tok.Raw == "(" {
 		var err error
 		if query, err = p.parseInnerQuery(); err != nil {

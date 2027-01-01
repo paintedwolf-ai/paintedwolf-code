@@ -514,7 +514,7 @@ func TestAResultMayNotDependOnWhichRowIsReadFirst(t *testing.T) {
 		"SELECT first_value(p.ended_at) OVER (ORDER BY f.id)" + same + " AND f.severity <> 'low'":                                          false,
 		"SELECT first_value(f.state) OVER (ORDER BY f.id) FROM scan_findings f, process_details p":                                         true,
 		"SELECT first_value(f.state) OVER (ORDER BY f.id, p.id) FROM scan_findings f, process_details p":                                   false,
-		"SELECT count(*) FROM (scan_findings)":                                                                                             true,
+		"SELECT count(*) FROM (scan_findings)":                                                                                             false,
 		"WITH x AS (SELECT id, severity FROM scan_findings GROUP BY id, severity) SELECT row_number() OVER (ORDER BY id) FROM x":           true,
 		"WITH x AS (SELECT id, severity FROM scan_findings GROUP BY id, severity) SELECT row_number() OVER (ORDER BY id, severity) FROM x": false,
 		"WITH x AS (SELECT state AS id, id FROM scan_findings) SELECT row_number() OVER (ORDER BY id) FROM x":                              true,
@@ -586,9 +586,28 @@ func TestAResultMayNotDependOnWhichRowIsReadFirst(t *testing.T) {
 		"SELECT state, count(*), (SELECT max(id) FROM process_details) FROM scan_findings":                                                                         true,
 		"SELECT max(state) FROM scan_findings UNION SELECT CASE WHEN 1 THEN severity END FROM scan_findings GROUP BY state":                                        true,
 
-		"SELECT id, max(line_no, 3) FROM scan_findings":                                                          false,
-		"SELECT count(*) FROM scan_findings f HAVING EXISTS (SELECT 1 FROM process_details p WHERE p.id = 'a')":  false,
-		"SELECT count(*) FROM scan_findings f HAVING EXISTS (SELECT 1 FROM process_details p WHERE p.id = f.id)": true,
+		// A query used as one value takes it from the first row.
+		"SELECT (SELECT state FROM scan_findings)":                                                                               true,
+		"SELECT (SELECT state FROM scan_findings WHERE severity = 'high')":                                                       true,
+		"SELECT (SELECT state FROM scan_findings WHERE id = 'a' OR id = 'b')":                                                    true,
+		"SELECT (SELECT state FROM scan_findings WHERE id = lower(severity))":                                                    true,
+		"SELECT (SELECT count(*) FROM scan_findings GROUP BY state)":                                                             true,
+		"SELECT (SELECT f.state FROM scan_findings f JOIN process_details p ON p.ended_at = f.state WHERE f.id = 'a')":           true,
+		"SELECT p.id FROM process_details p WHERE p.ended_at > (SELECT state FROM scan_findings UNION SELECT 'a')":               true,
+		"SELECT p.id FROM process_details p WHERE p.ended_at IN ((SELECT state FROM scan_findings))":                             true,
+		"SELECT p.id FROM process_details p WHERE p.ended_at IN (SELECT state FROM scan_findings)":                               false,
+		"SELECT p.id FROM process_details p WHERE NOT EXISTS (SELECT state FROM scan_findings) OR p.ended_at || '' = 'a'":        false,
+		"SELECT (SELECT state FROM scan_findings WHERE id = 'a' AND severity <> 'low')":                                          false,
+		"SELECT p.id, (SELECT f.state FROM scan_findings f WHERE f.id = p.id) FROM process_details p":                            false,
+		"SELECT (SELECT p.ended_at FROM scan_findings f JOIN process_details p ON p.id = f.id WHERE f.id = 'a')":                 false,
+		"SELECT p.id, (SELECT count(*) FROM scan_findings f WHERE f.state = p.ended_at GROUP BY f.state) FROM process_details p": false,
+		"SELECT (SELECT state FROM scan_findings ORDER BY id)":                                                                   false,
+		"SELECT (SELECT state FROM scan_findings ORDER BY severity)":                                                             true,
+		"SELECT (SELECT state FROM scan_findings WHERE state = 'open')":                                                          false,
+		"WITH c AS (SELECT count(*) AS n FROM scan_findings) SELECT id FROM scan_findings WHERE line_no > (SELECT n FROM c)":     false,
+		"SELECT id, max(line_no, 3) FROM scan_findings":                                                                          false,
+		"SELECT count(*) FROM scan_findings f HAVING EXISTS (SELECT 1 FROM process_details p WHERE p.id = 'a')":                  false,
+		"SELECT count(*) FROM scan_findings f HAVING EXISTS (SELECT 1 FROM process_details p WHERE p.id = f.id)":                 true,
 	} {
 		facts := AuthorizerFacts{Compiled: true, Reads: []AuthorizerRead{{Schema: "main", Relation: "scan_findings", Column: "id"}}}
 		if strings.Contains(statement, "process_details") {
@@ -597,6 +616,27 @@ func TestAResultMayNotDependOnWhichRowIsReadFirst(t *testing.T) {
 		_, ref := Analyze(AnalyzeRequest{SQL: statement, Mode: ModeSatisfied}, testCatalog(), facts)
 		if (ref != nil) != refused || ref != nil && ref.Reason != RefusalOrderSensitive {
 			t.Errorf("%s gives %+v, want refused=%t", statement, ref, refused)
+		}
+	}
+}
+
+// The refusal says what stands in the way.
+func TestAStatementOutsideTheStrictGrammarIsRefusedForItsOwnReason(t *testing.T) {
+	const with = "WITH f AS (SELECT * FROM scan_findings) "
+	for statement, want := range map[string]Refusal{
+		with + "SELECT id, random() FROM f":                                            {Reason: RefusalNondeterministic, Function: "random"},
+		with + "SELECT id FROM f ORDER BY changes()":                                   {Reason: RefusalNondeterministic, Function: "changes"},
+		with + "SELECT id FROM f WHERE state > date('now')":                            {Reason: RefusalClockDependent, Function: "date"},
+		with + "SELECT id FROM f WHERE id IN (SELECT id FROM f LIMIT date('now') > 1)": {Reason: RefusalClockDependent, Function: "date"},
+		"SELECT rank() OVER (ORDER BY state > date('now')) FROM scan_findings":         {Reason: RefusalClockDependent, Function: "date"},
+		"SELECT *, count(*) FROM scan_findings GROUP BY 1":                             {Reason: RefusalOrderSensitive, Relation: "scan_findings", Column: "id"},
+		"SELECT (SELECT state FROM scan_findings)":                                     {Reason: RefusalOrderSensitive, Column: "state"},
+		"SELECT count(*) FROM (scan_findings f JOIN scan_findings g ON g.id = f.id)":   {Reason: RefusalUnprovable, Function: "count"},
+	} {
+		_, ref := Analyze(AnalyzeRequest{SQL: statement, Mode: ModeSatisfied}, testCatalog(),
+			AuthorizerFacts{Compiled: true, Reads: []AuthorizerRead{{Schema: "main", Relation: "scan_findings", Column: "id"}}})
+		if ref == nil || *ref != want {
+			t.Errorf("%s gives %+v, want %+v", statement, ref, want)
 		}
 	}
 }
@@ -707,7 +747,7 @@ func TestAWatchThatDependsOnTheTimeIsRefusedWhereverItReadsIt(t *testing.T) {
 		sql    string
 		reason RefusalReason
 	}{
-		"a time function in a join":            {fmt.Sprintf(joined, "p.id = f.id AND datetime('now') > f.state"), RefusalUnprovable},
+		"a time function in a join":            {fmt.Sprintf(joined, "p.id = f.id AND datetime('now') > f.state"), RefusalClockDependent},
 		"a clock column in a join":             {fmt.Sprintf(joined, "p.quiet_ms = f.line_no"), RefusalTimeShape},
 		"a snapshot column in a join":          {"SELECT f.id FROM scan_findings f JOIN calls c ON c.site_id = f.id", RefusalSnapshotScopedID},
 		"a time function in the order":         {"SELECT id FROM scan_findings ORDER BY state > datetime('now')", RefusalClockDependent},
