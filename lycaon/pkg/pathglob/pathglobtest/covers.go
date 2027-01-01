@@ -74,3 +74,17 @@ var Covers = []Cover{
 // Wider are the rows a macOS expression closes although the pattern does not
 // cover them: it cannot tell one letter outside ASCII from two.
 var Wider = map[Cover]bool{{"/", "/p/??", "/p/é", false}: true}
+
+// AnyCase is the table where names ignore case.
+var AnyCase = []Cover{
+	{"/", "/p/notes.txt", "/p/NOTES.txt", true},
+	{"/", "/P/notes.txt", "/p/notes.txt/key", true},
+	{"/", ".env", "/p/.ENV", true},
+	{"/", "*.PEM", "/p/a.pem", true},
+	{"/", "/p/é", "/p/É", true},
+	{"/", "/p/ø", "/p/Ø", true},
+	{"/", "/p/[a-c]x", "/p/BX", true},
+	{"/", "/p/[^a-c]x", "/p/Bx", false},
+	{"/", "/p/[^a-c]x", "/p/Dx", true},
+	{"/", "/p/[A-C]x", "/p/dx", false},
+}

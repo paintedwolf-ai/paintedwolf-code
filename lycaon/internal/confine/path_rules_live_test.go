@@ -15,6 +15,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/confine/confinetest"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/pathrule"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/pathglob/pathglobtest"
@@ -44,7 +45,7 @@ def through(make):
     make(path, other)
     try: return text(os.open(other, os.O_RDONLY))
     finally:
-        os.rename(other, path) if not os.path.exists(path) else os.remove(other)
+        os.rename(other, path) if make is os.rename else os.remove(other)
 def below():
     folder = os.open(os.path.dirname(path), os.O_RDONLY)
     try: return text(os.open(os.path.basename(path), os.O_RDONLY, dir_fd=folder))
@@ -239,7 +240,11 @@ func refused(answer string) bool { return answer == "EACCES" || answer == "EPERM
 // The sandbox reads a pattern as the host does.
 func TestTheSandboxReadsPatternsAsTheHostDoes(t *testing.T) {
 	self := requireLiveBoundary(t)
-	for i, row := range pathglobtest.Covers {
+	rows := pathglobtest.Covers
+	if fspath.NamesIgnoreCase {
+		rows = slices.Concat(rows, pathglobtest.AnyCase)
+	}
+	for i, row := range rows {
 		base := filepath.Join(resolvedDir(t), strconv.Itoa(i))
 		below, pattern := filepath.Join(base, row.Below), row.Pattern
 		if strings.HasPrefix(pattern, "/") {

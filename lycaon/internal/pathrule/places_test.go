@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/pathrule"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -41,6 +42,9 @@ func TestAPatternCoversThePlaceHoweverItIsSpelled(t *testing.T) {
 		if !pathrule.Covers(filepath.Join(project, "closed"), folders["chat"], path) {
 			t.Errorf("the rule does not cover %s, which leads into the folder", path)
 		}
+	}
+	if got := pathrule.Covers("closed/key", folders["chat"], filepath.Join(project, "CLOSED", "Key")); got != fspath.NamesIgnoreCase {
+		t.Errorf("a rule covers a name in another case = %v, want %v as on this disk", got, fspath.NamesIgnoreCase)
 	}
 	if pathrule.Covers("closed/key", folders["chat"], filepath.Join(base, "elsewhere", "closed", "key")) {
 		t.Error("a place in the project covers a file elsewhere")

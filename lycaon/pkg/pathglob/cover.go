@@ -3,6 +3,7 @@ package pathglob
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"golang.org/x/text/unicode/norm"
@@ -19,6 +20,8 @@ type Cover struct {
 type coverSegment struct {
 	text    string
 	literal bool
+	// anyCase takes upper and lower case as one letter.
+	anyCase bool
 }
 
 // Progress is how far a path has come through a Cover. Two places with equal
@@ -69,6 +72,15 @@ func NewCover(below, pattern string) (Cover, error) {
 		return Cover{}, fmt.Errorf("path pattern %q names no place", pattern)
 	}
 	return c, nil
+}
+
+// IgnoringCase is c where names that differ only in upper and lower case are one.
+func (c Cover) IgnoringCase() Cover {
+	c.segments = slices.Clone(c.segments)
+	for i := range c.segments {
+		c.segments[i].anyCase = true
+	}
+	return c
 }
 
 // Exact is the one place the pattern names, or "" when it can name several.
@@ -163,9 +175,17 @@ func (c Cover) reach(open []byte, i int) {
 
 func (s coverSegment) matches(name string) bool {
 	if s.literal {
-		return s.text == name
+		return s.text == name || s.anyCase && strings.EqualFold(s.text, name)
 	}
-	ok, err := filepath.Match(s.text, name)
+	if s.anyCase && strings.Contains(s.text, "[^") {
+		// An excluded letter is excluded in both cases.
+		return matchesPattern(strings.ToLower(s.text), strings.ToLower(name))
+	}
+	return matchesPattern(s.text, name) || s.anyCase && matchesPattern(strings.ToLower(s.text), strings.ToLower(name))
+}
+
+func matchesPattern(pattern, name string) bool {
+	ok, err := filepath.Match(pattern, name)
 	return err == nil && ok
 }
 

@@ -19,7 +19,7 @@ const (
 // maxListedLetters bounds the letters of a range that an expression lists.
 const maxListedLetters = 64
 
-// Expression is c for the macOS sandbox. It matches every path c covers. Where a
+// Expression is c, ignoring case, for the macOS sandbox, which ignores it too. It matches every path c covers. Where a
 // "?" or a "[...]" meets a letter outside ASCII, it also matches the names in
 // which more such letters follow.
 func (c Cover) Expression() string {
@@ -137,6 +137,11 @@ func classExpression(text string) (string, string) {
 	}
 	text = strings.TrimPrefix(text, "]")
 	if negated {
+		for letter := 'a'; letter <= 'z'; letter++ {
+			upper := letter - 'a' + 'A'
+			excluded := ascii[letter] || ascii[upper]
+			ascii[letter], ascii[upper] = excluded, excluded
+		}
 		// A letter outside ASCII can start with an ASCII one.
 		excluded := asciiChoices(ascii)
 		for i := range ascii {

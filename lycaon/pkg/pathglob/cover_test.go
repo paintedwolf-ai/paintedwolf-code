@@ -2,6 +2,7 @@ package pathglob_test
 
 import (
 	"regexp"
+	"slices"
 	"testing"
 
 	"golang.org/x/text/unicode/norm"
@@ -27,6 +28,22 @@ func TestCoverFollowsTheSharedTable(t *testing.T) {
 	for _, pattern := range []string{"", "/", ".", "a/.."} {
 		if _, err := pathglob.NewCover("/", pattern); err == nil {
 			t.Errorf("NewCover accepted %q", pattern)
+		}
+	}
+}
+
+func TestCoverIgnoresCaseWhereNamesDo(t *testing.T) {
+	for _, tc := range slices.Concat(pathglobtest.Covers, pathglobtest.AnyCase) {
+		cover, err := pathglob.NewCover(tc.Below, tc.Pattern)
+		if err != nil {
+			t.Fatalf("NewCover(%q, %q): %v", tc.Below, tc.Pattern, err)
+		}
+		if got := cover.IgnoringCase().Covers(tc.Path); got != tc.Want {
+			t.Errorf("%q below %q covers %q = %v, want %v", tc.Pattern, tc.Below, tc.Path, got, tc.Want)
+		}
+		expression := regexp.MustCompile("(?is)" + cover.Expression())
+		if got := expression.MatchString(norm.NFD.String(tc.Path)); got != (tc.Want || pathglobtest.Wider[tc]) {
+			t.Errorf("expression %s matches %q = %v, want %v", expression, tc.Path, got, tc.Want)
 		}
 	}
 }

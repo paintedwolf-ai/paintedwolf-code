@@ -8,6 +8,7 @@ import (
 
 	"golang.org/x/text/unicode/norm"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/pkg/pathglob"
 )
 
@@ -45,6 +46,9 @@ type Compiled struct {
 // Compile reads the rule's pattern.
 func (r Rule) Compile() (Compiled, error) {
 	cover, err := pathglob.NewCover(r.Below, r.Pattern)
+	if err == nil && fspath.NamesIgnoreCase {
+		cover = cover.IgnoringCase()
+	}
 	return Compiled{cover: cover, reads: r.Reads, writes: r.Writes}, err
 }
 
@@ -87,8 +91,11 @@ func (c Compiled) Approved(access Access) []string {
 func (c Compiled) Opened(path string, access Access) bool {
 	path = norm.NFC.String(path)
 	opens := func(place string) bool {
-		place = norm.NFC.String(place)
-		return path == place || strings.HasPrefix(path, strings.TrimSuffix(place, "/")+"/")
+		place = strings.TrimSuffix(norm.NFC.String(place), "/")
+		if fspath.NamesIgnoreCase {
+			place, path = strings.ToLower(place), strings.ToLower(path)
+		}
+		return path == place || strings.HasPrefix(path, place+"/")
 	}
 	return slices.ContainsFunc(c.writes, opens) || access == Read && slices.ContainsFunc(c.reads, opens)
 }
