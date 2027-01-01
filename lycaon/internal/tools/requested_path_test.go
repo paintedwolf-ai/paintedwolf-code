@@ -53,6 +53,8 @@ func TestRequestedPathsAreThoseOfTheCallsFolder(t *testing.T) {
 		{"home", chat, "", "~/.config/tool", filepath.Join(home, ".config/tool")},
 		{"home variable", chat, "", "$HOME/.config/tool", filepath.Join(home, ".config/tool")},
 		{"file that starts with a tilde", chat, "", "~old", filepath.Join(app, "~old")},
+		{"folder named like a variable", chat, "", "./$id/page.js", filepath.Join(app, "$id/page.js")},
+		{"name inside the path", chat, "", "routes/$id", filepath.Join(app, "routes/$id")},
 		{"worker", worker, "", "lib/board.js", filepath.Join(branches[0], "lib/board.js")},
 		{"worker label", worker, "", "@docs/intro.md", filepath.Join(branches[1], "intro.md")},
 		{"chat without folders", noFolders, "", "out", filepath.Join(scratch, "out")},
@@ -85,6 +87,24 @@ func TestRequestedPathsAreThoseOfTheCallsFolder(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(app, "lib")); !os.IsNotExist(err) {
 		t.Fatal("reading a request made a folder")
+	}
+}
+
+// A name that stands for no folder is refused: taken for a file name it would
+// show one place while a shell opens another.
+func TestRequestedPathsRefuseNamesWithoutAFolder(t *testing.T) {
+	tc := tools.ToolContext{Source: tools.InvocationSource{ActiveRootID: "app", Roots: []projectroot.RootRef{
+		{ID: "app", Path: t.TempDir(), Label: "app", Variable: "app", IsPrimary: true},
+	}}}
+	place := func(entry string) (string, bool) { return tools.RequestedPath(tc, "", entry) }
+	for _, entry := range []string{"$BUILD_DIR/out", "${BUILD_DIR}/out", "$BUILD_DIR", "$scratch/out", "@scratch/out"} {
+		for _, field := range []string{"read_path", "write_root", "socket_paths"} {
+			args := map[string]any{"capability_request": map[string]any{field: []any{entry}}}
+			_, reject := capabilityrequest.ParseCapabilityRequest(capabilityrequest.CanonicalArguments(args, place))
+			if reject == nil || reject.Data["path_problem"] != "unknown_name" || reject.Data["requested_path"] != entry {
+				t.Errorf("%s %s: %+v", field, entry, reject)
+			}
+		}
 	}
 }
 

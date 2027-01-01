@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hostresources"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -320,23 +321,34 @@ func pathProblem(raw any) string {
 	case len(path) > maxCapabilityPathBytes:
 		return "too_long"
 	case !filepath.IsAbs(path):
+		if namedFolder(strings.TrimSpace(entry)) {
+			return "unknown_name"
+		}
 		return "no_folder"
 	}
 	return ""
+}
+
+// namedFolder reports an entry that starts with $name or a session folder. One
+// that is still relative stood for no folder, and a shell may open another.
+func namedFolder(entry string) bool {
+	_, _, variable := projectroot.ParseVariablePrefix(entry)
+	_, _, session := projectroot.SessionAddress(entry)
+	return variable || session
 }
 
 // pathProblemFacts name the field, the entry and what is wrong with it.
 func pathProblemFacts(field string, raw any, problem string) map[string]any {
 	data := map[string]any{"field": "capability_request." + field, "path_problem": problem}
 	switch problem {
-	case "not_text", "empty", "characters":
+	case "not_text", "empty", "characters", "unknown_name":
 		data["path_"+problem] = true
 	case "no_folder":
 		data["path_without_folder"] = true
 	case "too_long":
 		data["limit"] = maxCapabilityPathBytes
 	}
-	if problem == "characters" || problem == "no_folder" {
+	if problem == "characters" || problem == "no_folder" || problem == "unknown_name" {
 		data["requested_path"] = strings.ToValidUTF8(strings.ReplaceAll(raw.(string), "\x00", `\0`), "?")
 	}
 	return data

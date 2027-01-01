@@ -149,9 +149,9 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 		return command.SandboxWriteRootResult{}, err
 	}
 	projectDir := strings.TrimSpace(in.ProjectDir)
-	roots := slices.Clone(in.ControlPlaneScope.Roots)
+	roots := []string{}
 	if projectDir != "" {
-		roots = append(roots, projectDir)
+		roots = []string{projectDir}
 	}
 	grants := b.Runtime.SessionWriteRoots(rootSessionID, in.ProjectID)
 	writeRoots, err := confine.WriteRootsForBoundary(roots, grants, in.SessionScratchRoot)
@@ -186,6 +186,16 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 				Pattern:  rule.Pattern,
 				Subject:  proposed,
 			}}
+		}
+	}
+	// The call's other folders are open to it unless a rule of the person names the path.
+	if subject.Kind == confine.WriteSubjectOrdinary && len(userRules) == 0 {
+		own, err := confine.WriteRootsForBoundary(in.ControlPlaneScope.Roots, nil, "")
+		if err != nil {
+			return out, err
+		}
+		if confine.PathWithinRoots(proposed, own) {
+			return command.SandboxWriteRootResult{Authorized: true, ProposedWriteRoot: proposed}, nil
 		}
 	}
 	if in.CreateDirectory {

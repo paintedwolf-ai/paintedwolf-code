@@ -82,7 +82,7 @@ func ApprovalFilePath(tc ToolContext, path string) (string, error) {
 // names. A relative entry starts at the call's folder cwd, @label and $name at
 // the folder they name, and ~ or $HOME at the person's home. It judges no access: the
 // place may lie outside every folder of the call. It reports false when the
-// call has no folder to start from.
+// call has no folder to start from, or a leading $name stands for none.
 func RequestedPath(tc ToolContext, cwd, entry string) (string, bool) {
 	if filepath.IsAbs(entry) {
 		return entry, true
@@ -96,9 +96,9 @@ func RequestedPath(tc ToolContext, cwd, entry string) (string, bool) {
 		dir, err := os.UserHomeDir()
 		return filepath.Join(dir, rest), err == nil
 	}
-	address := entry
-	if expanded, matched, err := projectroot.ExpandVariableAddress(tc.Source.Roots, entry); matched && err == nil {
-		address = expanded
+	address, named, err := projectroot.ExpandVariableAddress(tc.Source.Roots, entry)
+	if err != nil {
+		return "", false
 	}
 	if filepath.IsAbs(address) {
 		return address, true
@@ -107,6 +107,9 @@ func RequestedPath(tc ToolContext, cwd, entry string) (string, bool) {
 		folder, rest, _ := strings.Cut(address, "/")
 		if dir, err := ApprovalFilePath(tc, folder); err == nil {
 			return filepath.Join(dir, rest), true
+		}
+		if _, _, session := projectroot.SessionAddress(folder); named || session {
+			return "", false
 		}
 	}
 	folder, ok := callFolder(tc, cwd)
