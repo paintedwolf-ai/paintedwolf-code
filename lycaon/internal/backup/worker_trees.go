@@ -28,8 +28,8 @@ type branchCapture struct {
 	// unfinished marks the roots with a round that has not completed. A published checkpoint of such a
 	// root can belong to an earlier round.
 	unfinished map[string]bool
-	placed      map[string]string
-	copies      map[string]bool
+	placed     map[string]string
+	copies     map[string]bool
 }
 
 func retainedBranches(ctx context.Context, database db.DBTX) (branchCapture, error) {

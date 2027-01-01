@@ -32,7 +32,7 @@ Startup checks schema and recorded health without scanning history; SQLite recov
 
 Confirmed damage writes a quarantine record bound to the physical database file, so it survives restart and a replaced store does not inherit it, and the app restarts into the recovery surface. The tradeoff is deliberate: the app serves before a whole-file audit completes, relying on SQLite's crash guarantees rather than treating a full scan as crash recovery.
 
-A missing database is damage too when the work it described is still there. If `store.db` is missing or empty while a store-coupled directory holds files, or a journal remains without its store, startup refuses to create a new database and opens the same recovery surface.
+A missing database is damage too. If `store.db` is missing or empty while a store-coupled directory holds files, or a journal remains without its store, startup creates no database and opens the same recovery surface.
 
 ## Schema
 
