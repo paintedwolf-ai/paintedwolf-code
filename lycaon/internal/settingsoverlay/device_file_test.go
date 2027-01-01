@@ -1,6 +1,7 @@
 package settingsoverlay_test
 
 import (
+	"bytes"
 	"errors"
 	"maps"
 	"os"
@@ -105,7 +106,7 @@ func TestAnUnreadableDeviceFileIsNotReplaced(t *testing.T) {
 			testutil.FailErr(t, "spoil", spoil(path))
 			before, _ := os.ReadFile(path)
 			err := file.Update(addWord("ours", "c", func() {}))
-			if refused, ok := errors.AsType[*settingsoverlay.DeviceFileRepairError](err); !ok || refused.Path != path {
+			if refused, ok := errors.AsType[*settingsoverlay.DeviceFileRepairError](err); !ok || refused.Path != path || refused.Reason() == "" {
 				t.Fatalf("save = %v", err)
 			}
 			if after, _ := os.ReadFile(path); string(after) != string(before) {
@@ -116,6 +117,36 @@ func TestAnUnreadableDeviceFileIsNotReplaced(t *testing.T) {
 			}
 			if _, err := settingsoverlay.OpenDeviceFile(path, decodeWords); err == nil {
 				t.Fatal("opening the file succeeded")
+			}
+			testutil.FailErr(t, "put the file right", errors.Join(os.RemoveAll(path), os.WriteFile(path, []byte("hand: b\n"), 0o600)))
+			testutil.FailErr(t, "save again", file.Update(addWord("ours", "c", func() {})))
+			if got := words(file); !maps.Equal(got, map[string]string{"hand": "b", "ours": "c"}) {
+				t.Fatalf("after the repair the settings are %v", got)
+			}
+		})
+	}
+}
+
+// A file that states nothing is no broken file: its settings are the defaults
+// and a save goes through.
+func TestADeviceFileWithoutSettingsTakesASave(t *testing.T) {
+	t.Parallel()
+	for name, text := range map[string]string{"empty": "", "blank": "\n\n", "comments": "# nothing yet\n"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "words.yaml")
+			testutil.FailErr(t, "write", os.WriteFile(path, []byte(text), 0o600))
+			strict := func(data []byte) (words map[string]string, err error) {
+				return words, yaml.NewDecoder(bytes.NewReader(data)).Decode(&words)
+			}
+			file, err := settingsoverlay.OpenDeviceFile(path, strict)
+			testutil.FailErr(t, "open", err)
+			if got := file.Load(); got != nil {
+				t.Fatalf("settings = %v", *got)
+			}
+			testutil.FailErr(t, "save", file.Update(addWord("ours", "c", func() {})))
+			if got := words(file); !maps.Equal(got, map[string]string{"ours": "c"}) {
+				t.Fatalf("after the save the settings are %v", got)
 			}
 		})
 	}
