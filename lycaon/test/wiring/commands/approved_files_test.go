@@ -188,15 +188,14 @@ func TestAnApprovalHoldsForWhatItShowed(t *testing.T) {
 	}
 }
 
-// A declined request leaves every file it named as it was. The files before it
-// that need no answer are handled as usual.
-func TestADeclinedBatchChangesNoNamedFile(t *testing.T) {
+// A declined request leaves every file of the command as it was, also those
+// before it that need no answer of their own.
+func TestADeclinedBatchChangesNothing(t *testing.T) {
 	p := newProgramHost(t, gate.PostureBalanced)
 	folder, s := savedFolder(t, p, "rm plain.txt saved/one saved/two", "")
 	installSavedFilesRules(t, s, map[string]string{savedFilesRule: "high"})
 	before := folderFiles(t, folder)
 	plans := answerEveryCard(t, s, true, func() {})
-	delete(before, "plain.txt")
 	if after := folderFiles(t, folder); len(plans) != 1 || !maps.Equal(before, after) {
 		t.Fatalf("%d approvals, files left: %v", len(plans), slices.Sorted(maps.Keys(after)))
 	}
