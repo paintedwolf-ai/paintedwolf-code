@@ -427,7 +427,8 @@ func TestPathReservationNoticesAcrossSQLiteJSONPipeAndPython(t *testing.T) {
 // TestPathReservationLeadingSpaceRoundTripThroughRecordsDB proves that paths
 // with leading spaces survive storage, fresh reads through records.db, and
 // release by the exact read-back spelling without colliding with the trimmed
-// neighbor.
+// neighbor. Each worker changes what it keeps, because a worker that ends without a
+// change that can land keeps no path.
 func TestPathReservationLeadingSpaceRoundTripThroughRecordsDB(t *testing.T) {
 	f := newWorkerFlow(t, "path-reservations-leading-space")
 	f.seed(" foo.go", "package main\n")
@@ -458,11 +459,12 @@ func TestPathReservationLeadingSpaceRoundTripThroughRecordsDB(t *testing.T) {
 
 	// Worker A inserts ' foo.go' and ' keep.go', reads them back fresh through
 	// records.db, and deletes ' foo.go' using the exact read-back spelling
-	// while keeping ' keep.go' held.
+	// while keeping ' keep.go', which it writes.
 	insertA := commandCall(uuid.NewString(), `sqlite3 "$db/records.db" "INSERT INTO path_reservations(path) VALUES (' foo.go'), (' keep.go')"`)
 	readA := commandCall(uuid.NewString(), `sqlite3 -json "$db/records.db" "SELECT path FROM path_reservations ORDER BY path"`)
 	deleteA := commandCall(uuid.NewString(), `p=$(sqlite3 "$db/records.db" "SELECT path FROM path_reservations WHERE path LIKE '%foo.go'"); sqlite3 "$db/records.db" "DELETE FROM path_reservations WHERE path = '$p'"`)
-	f.scripts.Push("implementer", insertA, readA, deleteA, delivers("complete", "Worker A reserved, read, and released ' foo.go'"))
+	writeA := commandCall(uuid.NewString(), `echo 'package main' > ' keep.go'`)
+	f.scripts.Push("implementer", insertA, readA, deleteA, writeA, delivers("complete", "Worker A reserved, read, and released ' foo.go'"))
 	f.start("worker-a", "implementer", "Reserve ' foo.go' and ' keep.go', read path_reservations, and release ' foo.go'")
 	f.drain()
 
@@ -486,7 +488,8 @@ func TestPathReservationLeadingSpaceRoundTripThroughRecordsDB(t *testing.T) {
 	// Worker B can now reserve ' foo.go' (released by A) and neighbor 'keep.go'
 	// (free while A still holds ' keep.go').
 	reserveB := commandCall(uuid.NewString(), `sqlite3 "$db/records.db" "INSERT INTO path_reservations(path) VALUES (' foo.go'), ('keep.go')"`)
-	f.scripts.Push("implementer", reserveB, delivers("complete", "Worker B reserved ' foo.go' and neighbor keep.go"))
+	writeB := commandCall(uuid.NewString(), `echo 'package b' > ' foo.go'; echo 'package b' > keep.go`)
+	f.scripts.Push("implementer", reserveB, writeB, delivers("complete", "Worker B reserved ' foo.go' and neighbor keep.go"))
 	f.start("worker-b", "implementer", "Reserve released ' foo.go' and neighbor keep.go")
 	f.drain()
 
