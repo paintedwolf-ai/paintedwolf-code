@@ -32,8 +32,9 @@ function liveWebHrefs(holder: HTMLElement): string[] {
     .filter((href) => /^\s*(https?:|\/\/)/i.test(href));
 }
 
-// The host presents each source with only the validated URLs observed. Nothing but
-// those and the addresses of the reader's machine may come out live, whatever the Markdown parser and sanitizer make of it.
+// The host presents each source with only the validated URLs observed. Only those
+// and the addresses of the reader's machine may come out live, whatever the Markdown
+// parser and sanitizer make of it.
 describe("accepted speech renders no unvalidated live link", () => {
   const validated = new Set([...corpus.validated, ...corpus.addresses]);
 
