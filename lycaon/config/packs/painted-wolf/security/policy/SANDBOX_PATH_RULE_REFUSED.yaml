@@ -16,9 +16,9 @@ x-paintedwolf-families: [isolation]
 message: a rule kept a file closed
 what: The sandbox kept {{ paintedwolf.refused_rule_paths }} closed.
 cause: >-
-  {% if paintedwolf.refused_path_rules %}The approval settings deny {{ paintedwolf.refused_path_rules }}.{% endif %}{% if paintedwolf.refused_path_rules and paintedwolf.refused_project_rule %} {% endif %}{% if paintedwolf.refused_project_rule %}The project's own rule `{{ paintedwolf.refused_project_rule }}` in `{{ paintedwolf.refused_project_rule_file }}` forbids changing the project's files{% if paintedwolf.refused_project_rule_message %}: "{{ paintedwolf.refused_project_rule_message }}"{% endif %}.{% endif %}
+  {% if paintedwolf.refused_path_rules %}The approval settings deny {{ paintedwolf.refused_path_rules }}.{% endif %}{% if paintedwolf.refused_path_rules %}{% if paintedwolf.refused_project_rule %} {% endif %}{% endif %}{% if paintedwolf.refused_project_rule %}The project's own rule `{{ paintedwolf.refused_project_rule }}` in `{{ paintedwolf.refused_project_rule_file }}` forbids changing the project's files{% if paintedwolf.refused_project_rule_message %}: "{{ paintedwolf.refused_project_rule_message }}"{% endif %}.{% endif %}
 why: >-
-  {% if paintedwolf.refused_path_rules %}A denied path is closed for reading and writing, however it is written.{% endif %}{% if paintedwolf.refused_path_rules and paintedwolf.refused_project_rule %} {% endif %}{% if paintedwolf.refused_project_rule %}The project's files can still be read.{% endif %}
+  {% if paintedwolf.refused_path_rules %}A denied path is closed for reading and writing, however it is written.{% endif %}{% if paintedwolf.refused_path_rules %}{% if paintedwolf.refused_project_rule %} {% endif %}{% endif %}{% if paintedwolf.refused_project_rule %}The project's files can still be read.{% endif %}
 fix: 'Continue without {% if paintedwolf.refused_path_rules %}these files{% else %}changing these files{% endif %}. If the task needs them, ask the user{% if paintedwolf.worker_leg %} through your coordinator{% endif %} to change the rule.'
 instead: Do not retry with another program, spelling, link or copy
 x-paintedwolf-scenarios:

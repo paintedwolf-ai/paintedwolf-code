@@ -1,10 +1,12 @@
 package confine
 
 import (
-	"github.com/lycaon/lycaon/internal/socketref"
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/pathrule"
+	"github.com/lycaon/lycaon/internal/socketref"
 )
 
 // SandboxRefusal is one operation the kernel refused a process of an action.

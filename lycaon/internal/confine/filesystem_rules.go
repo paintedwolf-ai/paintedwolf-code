@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/pathrule"
 )
 
 // FilesystemAccess names the operation a boundary verdict answers.
