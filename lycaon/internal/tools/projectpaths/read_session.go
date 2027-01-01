@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/pathrule"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/tooloutput"
@@ -38,7 +39,16 @@ func (s *ReadSession) Observe(observer ReadObserver) {
 	s.observe = observer
 }
 
-// NewReadSession admits tctx's attached roots for the reads of one call.
+// SetClosedPlaces replaces the path rules for later opens, after a review of
+// the call opened some of their places.
+func (s *ReadSession) SetClosedPlaces(closed *pathrule.Closed) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.tctx.Files.ClosedPlaces = closed
+}
+
+// NewReadSession admits tctx's attached roots for the reads of one call. Every
+// open through it obeys the call's path rules.
 func NewReadSession(b *sandbox.Boundary, tctx tools.ToolContext) *ReadSession {
 	admitted := strings.TrimSpace(tctx.Source.WorkerBranchRoot) == "" && len(tctx.Source.Roots) > 0 &&
 		tools.ValidateAttachedRootsForAction(actionRootPaths(tctx)) == nil
@@ -135,11 +145,11 @@ func (s *ReadSession) stat(resolved Resolved, follow bool) (fseffect.EntryStat, 
 // Open opens a path Resolve returned relative to its root's held descriptor,
 // exactly as fseffect.OpenRead would open it.
 func (s *ReadSession) Open(ctx context.Context, resolved Resolved) (*os.File, error) {
-	// Without a boundary the caller has had its sources reviewed.
-	if s.boundary != nil {
-		if err := AdmitRuledRead(s.tctx, resolved.Abs); err != nil {
-			return nil, err
-		}
+	s.mu.Lock()
+	closed := s.tctx.Files.ClosedPlaces
+	s.mu.Unlock()
+	if err := admitRead(closed, resolved.Abs); err != nil {
+		return nil, err
 	}
 	loc := resolved.EffectLocation()
 	root, err := s.heldRoot(loc.Root)

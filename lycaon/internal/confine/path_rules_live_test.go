@@ -213,11 +213,11 @@ func TestPathRulesHoldOnEveryWayToAFile(t *testing.T) {
 // An approved place opens for what was approved, and nothing beside it.
 func TestPathRulesOpenTheApprovedPlace(t *testing.T) {
 	f := pathRuleFixture{self: requireLiveBoundary(t), project: resolvedDir(t)}
-	files := []string{"asked/read", "asked/written", "asked/other"}
+	files := []string{"asked/read", "asked/written", "asked/other", "asked/alone", "asked/entry/below"}
 	for _, name := range files {
 		f.put(t, name)
 	}
-	rule := pathrule.Rule{Below: "/", Pattern: f.at("asked"), Reads: []string{f.at("asked/read")}, Writes: []string{f.at("asked/written")}}
+	rule := pathrule.Rule{Below: "/", Pattern: f.at("asked"), Reads: []string{f.at("asked/read")}, Writes: []string{f.at("asked/written")}, WriteEntries: []string{f.at("asked/alone"), f.at("asked/entry")}}
 	got := f.reach(t, []pathrule.Rule{rule}, files, nil, nil)
 	for _, tc := range []struct {
 		name            string
@@ -226,6 +226,8 @@ func TestPathRulesOpenTheApprovedPlace(t *testing.T) {
 		{"asked/read", true, false},
 		{"asked/written", true, true},
 		{"asked/other", false, false},
+		{"asked/alone", true, true},
+		{"asked/entry/below", false, false},
 	} {
 		if ways := got[f.at(tc.name)]; refused(ways["open"]) == tc.opened || refused(ways["written"]) == tc.written {
 			t.Errorf("%s: %q", tc.name, ways)

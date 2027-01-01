@@ -41,8 +41,8 @@ type Contained struct {
 	ProcessControl  bool
 	CredentialStore bool
 	HostExecution   bool
-	// UnheldPathRules are the deny rules on paths that a program outside the
-	// sandbox can pass, as the person wrote them.
+	// UnheldPathRules are the path rules that a program outside the sandbox can
+	// pass without an answer, as the person wrote them.
 	UnheldPathRules []string
 	// FSJailed reports whether the write jail is active.
 	FSJailed bool
@@ -191,8 +191,8 @@ func openedPathRules(in ActionConfineInputs) []pathrule.Rule {
 		if place == "" {
 			continue
 		}
-		// An opening covers what lies below it, which an approval of a folder
-		// alone does not.
+		// An approval of a folder alone is not one for the files in it, and
+		// without the folder's own names it opens nothing of use.
 		if info, err := os.Stat(place); !grant.Tree && err == nil && info.IsDir() {
 			continue
 		}
@@ -201,7 +201,11 @@ func openedPathRules(in ActionConfineInputs) []pathrule.Rule {
 			access = pathrule.Write
 		}
 		for i := range rules {
-			rules[i] = rules[i].Open(place, access)
+			if grant.Tree {
+				rules[i] = rules[i].Open(place, access)
+			} else {
+				rules[i] = rules[i].OpenEntry(place, access)
+			}
 		}
 	}
 	return rules
@@ -256,24 +260,19 @@ func ContainedForAction(in ActionConfineInputs) Contained {
 
 // ContainedForRequest derives the gate fact from applied confinement.
 func ContainedForRequest(req confine.Request) Contained {
-	return ContainedFromConfinement(confine.ConfinementFor(req, "policy"))
-}
-
-func unheldPathRules(rules []pathrule.Rule) []string {
-	var out []string
-	for _, rule := range rules {
-		if !rule.Asks {
-			out = append(out, rule.Named)
-		}
+	c, ok := confine.ConfinementFor(req, "policy")
+	contained := ContainedFromConfinement(c, ok)
+	if c == nil && confine.RequireApplied(false) == nil {
+		// The sandbox is switched off, so the program starts without one.
+		contained.UnheldPathRules = pathrule.Unheld(req.PathRules)
 	}
-	slices.Sort(out)
-	return slices.Compact(out)
+	return contained
 }
 
 // ContainedFromConfinement reuses an existing confinement result.
 func ContainedFromConfinement(c *confine.Confinement, ok bool) Contained {
 	if c != nil && c.HostExecution {
-		return Contained{HostExecution: true, UnheldPathRules: unheldPathRules(c.PathRules), Roots: append([]string(nil), c.Roots...), BoundaryPermits: []BoundaryPermit{{Kind: "execution.host", Digest: "enabled", Count: 1}}}
+		return Contained{HostExecution: true, UnheldPathRules: pathrule.Unheld(c.PathRules), Roots: append([]string(nil), c.Roots...), BoundaryPermits: []BoundaryPermit{{Kind: "execution.host", Digest: "enabled", Count: 1}}}
 	}
 	if !ok || c == nil {
 		return Contained{}

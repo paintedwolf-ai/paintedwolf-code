@@ -48,6 +48,7 @@ func (op *CopyOperation) copyTree(ctx context.Context, tc tools.ToolContext, sou
 	if tc, err = reviewRuledTree(ctx, tc, memory, api.SourceChangeOpCreate, source, destination.Abs); err != nil {
 		return err
 	}
+	op.reads.SetClosedPlaces(tc.Files.ClosedPlaces)
 	_, destStatErr := os.Lstat(destination.Abs)
 	destExisted := !os.IsNotExist(destStatErr)
 	fastResolve := canFastResolveCopyTree(ctx, t.Boundary, tc, source, destination)

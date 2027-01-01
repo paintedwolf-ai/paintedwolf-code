@@ -19,7 +19,7 @@ type LeftOutState struct {
 }
 
 // LeftOutTools are the calls that come to files they do not name.
-var LeftOutTools = []string{"command", "python", "capture_page", "measure_page", "page_open", "page_act", "page_snapshot"}
+var LeftOutTools = []string{"command", "python", "capture_page", "measure_page", "page_open", "page_act", "page_close", "page_snapshot"}
 
 // LeftOutStates crosses how many files a rule that denies and one that asks
 // kept out, and whether all are named.

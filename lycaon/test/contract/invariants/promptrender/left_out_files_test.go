@@ -1,9 +1,11 @@
 package promptrender
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
@@ -31,7 +33,7 @@ func TestResultsNameEveryFileThatPathRulesKeptOut(t *testing.T) {
 	for _, state := range oarproducers.LeftOutStates {
 		states[state.Name] = state
 	}
-	seen := map[string]map[string]bool{}
+	seen, offers := map[string]map[string]bool{}, map[bool]bool{}
 	outcomes, err := h.RunLifecycleHookProducers(ctx, writerCells(all, "command"))
 	contractcheck.FailErr(t, "raise left-out files", err)
 	for _, out := range outcomes {
@@ -49,9 +51,20 @@ func TestResultsNameEveryFileThatPathRulesKeptOut(t *testing.T) {
 				t.Errorf("%s (%s): the result does not name %s: %s / %s", out.EventLabel, out.Cell.Label, left.Path, out.WhatCopy, out.ActionCopy)
 			}
 		}
+		// The advice names a command only where the agent has one.
+		if asked := slices.ContainsFunc(states[name].Left, func(left guidance.LeftOutPath) bool { return left.Asks }); asked {
+			offered := slices.Contains(out.Cell.Auth.Offered, "command")
+			if told := strings.Contains(out.ActionCopy, "command"); told != offered {
+				t.Errorf("%s (%s): command offered %t, advised %t: %s", out.EventLabel, out.Cell.Label, offered, told, out.ActionCopy)
+			}
+			offers[offered] = true
+		}
 		if viols := checkClaimsOnce(stock, out.EventLabel, out.ActionCopy, out.Cell.Auth, out.Cell.Mode, out.Cell.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, nil, false); len(viols) > 0 {
 			t.Errorf("%s (%s): %v", out.EventLabel, out.Cell.Label, viols)
 		}
+	}
+	if len(offers) != 2 {
+		t.Errorf("states with and without a command: %v", offers)
 	}
 	for _, tool := range oarproducers.LeftOutTools {
 		if len(seen[tool]) != len(states) {

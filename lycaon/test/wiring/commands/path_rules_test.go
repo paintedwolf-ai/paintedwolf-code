@@ -5,9 +5,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -230,7 +233,11 @@ func TestPathRulesHoldForFilesThatAWorkersWalkComesTo(t *testing.T) {
 // A rule is about a file, not about the way a command writes its path or the
 // program that opens it. Without the rule each of these commands works.
 func TestAPathRuleHoldsForEverySpellingAndProgram(t *testing.T) {
+	testutil.RequireConfinement(t, confine.Available())
 	p := newProgramHost(t)
+	// The sandbox holds a rule for an installed program.
+	admissiontest.Enable(t)
+	t.Setenv("LYCAON_SANDBOX", "on")
 	service := p.h.Server.Admin.Settings.Service
 	save := func(t *testing.T, rules ...settings.ApprovalRule) {
 		t.Helper()
@@ -250,6 +257,9 @@ func TestAPathRuleHoldsForEverySpellingAndProgram(t *testing.T) {
 			{"through a link", "linked/private/key.txt"},
 		} {
 			for _, place := range []string{"chat", "worker"} {
+				if place == "worker" && spelling.name == "through a link" && (access.name == "built-in write" || access.name == "redirect") {
+					continue // A worker's own commands never write through a link.
+				}
 				for _, form := range []string{"no rule", "folder", "full path"} {
 					t.Run(strings.Join([]string{access.name, spelling.name, place, form}, "/"), func(t *testing.T) {
 						save(t)
@@ -292,4 +302,113 @@ func TestAPathRuleHoldsForEverySpellingAndProgram(t *testing.T) {
 			}
 		}
 	}
+}
+
+// A command that takes several files, or a folder with a link in it, is settled
+// as a whole before it changes anything.
+func TestPathRulesSettleAWholeCommandBeforeItsFirstChange(t *testing.T) {
+	p := newProgramHost(t)
+	files := map[string]string{
+		"one/open.txt": plainText + "\n", "two/open.txt": plainText + "\n", "two/key.txt": closedText + "\n",
+		"first.txt": plainText + "\n", "second.txt": closedText + "\n", "into/kept.txt": plainText + "\n",
+	}
+	links := map[string]string{"one/linked.txt": "../second.txt", "alias.txt": "first.txt"}
+	for _, tc := range []struct {
+		name, command, pattern string
+		// named are on the one card, and result is the file the command makes
+		// once it is allowed, with the text it then has.
+		named        []string
+		result, text string
+	}{
+		{"link in a copied folder", "cp -r one copied", "second.txt", []string{"linked.txt"}, "copied/linked.txt", closedText},
+		{"remove", "rm -r one two", "two", []string{"two"}, "", ""},
+		{"remove what is below", "rm -r one two", "two/key.txt", []string{"two/key.txt"}, "", ""},
+		{"remove both", "rm -r one two", "open.txt", []string{"one/open.txt", "two/open.txt"}, "", ""},
+		{"remove files", "rm first.txt second.txt", "second.txt", []string{"second.txt"}, "", ""},
+		{"move", "mv one two into", "two/key.txt", []string{"two/key.txt"}, "into/two/key.txt", closedText},
+		{"move files", "mv first.txt second.txt into", "second.txt", []string{"second.txt"}, "into/second.txt", closedText},
+		{"move to a closed place", "mv first.txt second.txt into", "into/second.txt", []string{"into/second.txt"}, "into/second.txt", closedText},
+		{"copy", "cp -r one two into", "two/key.txt", []string{"two/key.txt"}, "into/two/key.txt", closedText},
+		{"copy to a closed place", "cp first.txt second.txt into", "into/second.txt", []string{"into/second.txt"}, "into/second.txt", closedText},
+		{"copy two closed files", "cp one/open.txt two/key.txt into", "[ot][nw][eo]/*", []string{"one/open.txt", "two/key.txt"}, "into/key.txt", closedText},
+		{"link by its name", "cat alias.txt", "alias.txt", []string{"alias.txt"}, "", plainText},
+		{"link by its path", "cat ./alias.txt", "./alias.txt", []string{"alias.txt"}, "", plainText},
+		{"link by its full path", `cat "$PWD/alias.txt"`, "./alias.txt", []string{"alias.txt"}, "", plainText},
+	} {
+		for _, answer := range []string{"denied", "declined", "approved"} {
+			t.Run(tc.name+"/"+answer, func(t *testing.T) {
+				effect := "ask"
+				if answer == "denied" {
+					effect = "deny"
+				}
+				s := p.program(t, tc.command, pathRule(tc.pattern, effect))
+				s.add(t, files)
+				s.link(t, links)
+				c := ruledCall{s, func() error { return s.prompt(t.Context()) }}
+				before := s.entries(t)
+				var cards []string
+				done := c.cards(t, func(card wire.CheckpointEvent) bool {
+					raw, err := json.Marshal(card.ToolApproval)
+					testutil.FailErr(t, "encode the card", err)
+					cards = append(cards, string(raw))
+					if now := s.entries(t); !slices.Equal(now, before) {
+						t.Errorf("before the answer the project has %v, want %v", now, before)
+					}
+					c.answer(t, card, answer == "approved")
+					return true
+				})
+				testutil.FailErr(t, "run", <-done)
+				got := c.result(t)
+				wanted := 1
+				if answer == "denied" {
+					wanted = 0
+				}
+				if len(cards) != wanted {
+					t.Fatalf("%d cards, want %d: %v\nresult: %s", len(cards), wanted, cards, got)
+				}
+				for _, name := range tc.named {
+					if wanted == 1 && !strings.Contains(cards[0], name) {
+						t.Errorf("the card does not name %s: %s", name, cards[0])
+					}
+				}
+				now := s.entries(t)
+				if answer != "approved" {
+					if !slices.Equal(now, before) {
+						t.Errorf("the project has %v, want %v", now, before)
+					}
+					if answer == "denied" && !strings.Contains(got, policycode.ApprovalRuleDenied.String()) {
+						t.Errorf("the refusal is %s", got)
+					}
+					return
+				}
+				switch {
+				case tc.result != "":
+					if text, err := os.ReadFile(filepath.Join(c.dir, tc.result)); err != nil || string(text) != tc.text+"\n" {
+						t.Errorf("%s holds %q, %v: %s", tc.result, text, err, got)
+					}
+				case tc.text != "":
+					if !strings.Contains(got, tc.text) {
+						t.Errorf("the approved read gave %s", got)
+					}
+				case slices.Equal(now, before):
+					t.Errorf("the approved command changed nothing: %s", got)
+				}
+			})
+		}
+	}
+}
+
+// entries are the names in the project.
+func (s *commandProgramSession) entries(t *testing.T) []string {
+	t.Helper()
+	var out []string
+	testutil.FailErr(t, "list the project", filepath.WalkDir(s.dir, func(path string, entry os.DirEntry, err error) error {
+		if err == nil && entry.Name() == ".paintedwolf" {
+			return filepath.SkipDir
+		}
+		rel, _ := filepath.Rel(s.dir, path)
+		out = append(out, rel)
+		return err
+	}))
+	return out
 }

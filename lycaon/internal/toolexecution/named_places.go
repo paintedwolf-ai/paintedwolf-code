@@ -2,6 +2,7 @@ package toolexecution
 
 import (
 	"context"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/argv"
 	"github.com/lycaon/lycaon/internal/confine"
@@ -28,6 +29,8 @@ func (e *Boundary) openNamedPlaces(ctx context.Context, tool string, args map[st
 		}
 		return nil
 	}
+	// What one command only reads goes on one card.
+	var asked []string
 	changes := tc.Invocation.Contract.Supports(toolcontract.CapabilityFileChange)
 	for _, target := range targets {
 		path, err := tools.ApprovalFilePath(*tc, target.Path)
@@ -41,26 +44,27 @@ func (e *Boundary) openNamedPlaces(ctx context.Context, tool string, args map[st
 		// A change is reviewed with its content later; a file it only reads is
 		// asked about here.
 		if rule, closed := tc.Files.ClosedPlaces.At(path, access); changes && !target.Write && closed && rule.Asks {
-			if err := e.reviewNamedRead(ctx, tc, path); err != nil {
-				return err
-			}
+			asked = append(asked, path)
 		}
 		tc.Files.ClosedPlaces = tc.Files.ClosedPlaces.Open(path, access)
 	}
-	return nil
+	if len(asked) == 0 {
+		return nil
+	}
+	return e.reviewNamedReads(ctx, tc, asked)
 }
 
-// reviewNamedRead asks about one file that a changing command only reads. The
+// reviewNamedReads asks about the files that a changing command only reads. The
 // question is a read of its own, so it does not carry the command's reviewed
 // inputs, which stand for the change.
-func (e *Boundary) reviewNamedRead(ctx context.Context, tc *tools.ToolContext, path string) error {
+func (e *Boundary) reviewNamedReads(ctx context.Context, tc *tools.ToolContext, paths []string) error {
 	read := *tc
 	read.Invocation.NativeInputs = nil
-	command := path
+	command := strings.Join(paths, " ")
 	if stages := tc.Invocation.NativeStages; len(stages) == 1 && len(stages[0].Argv) > 0 {
 		command = argv.JoinCommandLine(nil, stages[0].Argv[0], stages[0].Argv[1:])
 	}
-	access, err := e.reviewOutsideRead(ctx, read, map[string]any{"command": command}, path)
+	access, err := e.reviewOutsideRead(ctx, read, map[string]any{"command": command}, paths...)
 	if err == nil {
 		tc.Files.ApprovedFileAccess = append([]pathgrant.Path(nil), append(tc.Files.ApprovedFileAccess, access...)...)
 	}

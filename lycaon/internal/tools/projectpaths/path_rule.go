@@ -29,7 +29,11 @@ func (e *PathRuleError) Unwrap() error {
 // file's text asks it, also the one that serves unsaved text without opening
 // the file.
 func AdmitRuledRead(tc tools.ToolContext, actual string) error {
-	if rule, held := tc.Files.ClosedPlaces.At(actual, pathrule.Read); held {
+	return admitRead(tc.Files.ClosedPlaces, actual)
+}
+
+func admitRead(closed *pathrule.Closed, actual string) error {
+	if rule, held := closed.At(actual, pathrule.Read); held {
 		return &PathRuleError{Path: actual, Rule: rule}
 	}
 	return nil

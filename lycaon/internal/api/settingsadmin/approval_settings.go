@@ -132,8 +132,11 @@ func (s *Handler) HandleUpdateApprovals(w http.ResponseWriter, r *http.Request) 
 			for i, rule := range rules {
 				if err := settings.ValidatePolicyRules([]settings.ApprovalRule{rule}); err != nil {
 					s.responses.Logger.DebugContext(r.Context(), "approval rule rejected", "index", i, "err", err)
-					s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": fmt.Sprintf("rules[%d]", i)},
-						"the approval rule has an unknown category or effect, or an invalid pattern")
+					message := "the approval rule has an unknown category or effect, or an invalid pattern"
+					if pattern := (*settings.PathPatternError)(nil); errors.As(err, &pattern) {
+						message = pattern.Error()
+					}
+					s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": fmt.Sprintf("rules[%d]", i)}, message)
 					return
 				}
 			}

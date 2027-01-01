@@ -66,8 +66,8 @@ func (r FilesystemRules) heldBy(access FilesystemAccess, path string) (FloorVerd
 func (r *FilesystemRules) closePathRules() {
 	for _, rule := range r.pathRules {
 		expression := rule.compiled.Expression()
-		reads := []fsMatch{{regex: expression, except: rule.compiled.Approved(pathrule.Read), layer: rule.layer(AccessRead)}}
-		writes := []fsMatch{{regex: expression, except: rule.compiled.Approved(pathrule.Write), layer: rule.layer(AccessWrite)}}
+		reads := []fsMatch{{regex: expression, except: rule.compiled.Approved(pathrule.Read), exceptEntries: rule.compiled.ApprovedEntries(pathrule.Read), layer: rule.layer(AccessRead)}}
+		writes := []fsMatch{{regex: expression, except: rule.compiled.Approved(pathrule.Write), exceptEntries: rule.compiled.ApprovedEntries(pathrule.Write), layer: rule.layer(AccessWrite)}}
 		r.add(fsRule{op: opRead, matches: reads})
 		r.add(fsRule{op: opStart, matches: reads})
 		for _, op := range []fsOperation{opWrite, opWriteData, opUnlink} {

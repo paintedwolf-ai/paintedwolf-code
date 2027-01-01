@@ -76,11 +76,13 @@ func (e *Boundary) fileChangeReviewer(tool string, args map[string]any, tc tools
 		files, policies := map[string]bool{}, map[string]bool{}
 		for _, change := range changes {
 			action.Mutations.RecoveryLoss = action.Mutations.RecoveryLoss || change.RecoveryLoss
+			// A copy only reads the file it comes from.
+			copies := change.Preview.Operation == string(api.SourceChangeOpCreate)
 			for _, path := range []string{change.Path, change.FromPath} {
 				if path != "" && !files[path] {
 					files[path] = true
 					action.Invocation.Files = append(action.Invocation.Files, path)
-					action.Invocation.NativePathTargets = append(action.Invocation.NativePathTargets, hitl.NativePathTarget{Path: path, Write: true})
+					action.Invocation.NativePathTargets = append(action.Invocation.NativePathTargets, hitl.NativePathTarget{Path: path, Write: path == change.Path || !copies})
 					action.Invocation.ResolvedFiles = append(action.Invocation.ResolvedFiles, fspath.CanonicalPath(path))
 				}
 				if change.Preview.Target == tools.FileChangeTargetIndex || policies[path] {

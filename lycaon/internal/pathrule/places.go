@@ -29,7 +29,8 @@ func FoldersIn(folders []Folder, projectDir string) []Folder {
 // For turns a person's pattern into the rules that hold for a call. A pattern
 // without "/" names an entry anywhere, one that starts at "/" or "~" a place on
 // this computer, and any other a place in each project folder. A file in a
-// worker's copy counts as the project file it stands for.
+// worker's copy counts as the project file it stands for. A pattern that names
+// no place gives a rule that does not compile, so the caller can say so.
 func For(pattern string, folders []Folder) []Rule {
 	named := strings.TrimSpace(pattern)
 	pattern = named
@@ -44,8 +45,7 @@ func For(pattern string, folders []Folder) []Rule {
 	var rules []Rule
 	add := func(below, pattern string) {
 		rule := Rule{Below: below, Pattern: pattern, Named: named}
-		if _, err := rule.Compile(); err == nil &&
-			!slices.ContainsFunc(rules, func(r Rule) bool { return r.Below == below && r.Pattern == pattern }) {
+		if !slices.ContainsFunc(rules, func(r Rule) bool { return r.Below == below && r.Pattern == pattern }) {
 			rules = append(rules, rule)
 		}
 	}

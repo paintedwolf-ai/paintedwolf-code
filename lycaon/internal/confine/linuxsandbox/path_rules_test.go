@@ -25,7 +25,7 @@ func TestPathRulesHoldWhatTheSharedTableCovers(t *testing.T) {
 func TestPathRulesOpenOnlyWhatWasApproved(t *testing.T) {
 	t.Parallel()
 	f := newCreationFloors(Filesystem{WriteRoots: []string{"/p"}, PathRules: []pathrule.Rule{
-		{Below: "/", Pattern: "/p/asked", Reads: []string{"/p/asked/read"}, Writes: []string{"/p/asked/written"}},
+		{Below: "/", Pattern: "/p/asked", Reads: []string{"/p/asked/read"}, Writes: []string{"/p/asked/written"}, WriteEntries: []string{"/p/asked/entry"}},
 		{Below: "/", Pattern: "/p/asked/written/denied"},
 	}})
 	for _, tc := range []struct {
@@ -36,6 +36,8 @@ func TestPathRulesOpenOnlyWhatWasApproved(t *testing.T) {
 		{"/p/asked/read", true, false},
 		{"/p/asked/reader", false, false},
 		{"/p/asked/written/below", true, true},
+		{"/p/asked/entry", true, true},
+		{"/p/asked/entry/below", false, false},
 		{"/p/asked/written/denied", false, false},
 		{"/p/free", true, true},
 	} {

@@ -35,26 +35,32 @@ func EvaluatePathRule(layers ApprovalRuleLayers, folders []pathrule.Folder, path
 	return winners[0], true
 }
 
-// actionFiles are the absolute places an action's files lead to.
+// actionFiles are the absolute places of an action's files: where each one
+// leads, and the entry it names, which can be a link.
 func actionFiles(action hitl.ProposedAction) []string {
-	files, resolved := action.Invocation.Files, action.Invocation.ResolvedFiles
+	inv := action.Invocation
 	folders := pathrule.FoldersIn(action.Scope.Folders, action.Scope.ProjectDir)
 	var out []string
-	for i, file := range files {
-		if len(resolved) == len(files) && filepath.IsAbs(resolved[i]) {
-			out = append(out, resolved[i])
+	add := func(place string) {
+		if filepath.IsAbs(place) && !slices.Contains(out, place) {
+			out = append(out, place)
+		}
+	}
+	for i, file := range inv.Files {
+		if len(inv.ResolvedFiles) == len(inv.Files) {
+			add(inv.ResolvedFiles[i])
 		}
 		switch {
-		case strings.TrimSpace(file) == "":
-		case filepath.IsAbs(file):
-			out = append(out, file)
-		case len(resolved) == len(files) && filepath.IsAbs(resolved[i]):
+		case len(inv.EntryFiles) == len(inv.Files) && inv.EntryFiles[i] != "":
+			add(inv.EntryFiles[i])
+		case strings.TrimSpace(file) == "" || filepath.IsAbs(file):
+			add(file)
 		case len(folders) > 0:
-			out = append(out, filepath.Join(folders[0].Here, file))
+			add(filepath.Join(folders[0].Here, file))
 		default:
 			// An action without a folder still has the entry's name and its
 			// parents, which a pattern can cover anywhere.
-			out = append(out, filepath.Join("/", file))
+			add(filepath.Join("/", file))
 		}
 	}
 	return out

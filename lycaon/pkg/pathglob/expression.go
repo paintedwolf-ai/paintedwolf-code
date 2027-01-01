@@ -103,26 +103,12 @@ func segmentExpression(text string) string {
 // classExpression reads a class after its "[", which NewCover found readable,
 // and returns what follows it.
 func classExpression(text string) (string, string) {
-	negated := strings.HasPrefix(text, "^")
-	text = strings.TrimPrefix(text, "^")
-	next := func() rune {
-		if text[0] == '\\' && len(text) > 1 {
-			text = text[1:]
-		}
-		letter, size := utf8.DecodeRuneInString(text)
-		text = text[size:]
-		return letter
-	}
+	class, text := readClass(text)
 	var ascii [utf8.RuneSelf]bool
 	var listed []string
 	unlisted := false
-	for first := true; len(text) > 0 && (first || text[0] != ']'); first = false {
-		low := next()
-		high := low
-		if strings.HasPrefix(text, "-") {
-			text = text[1:]
-			high = next()
-		}
+	for _, letters := range class.ranges {
+		low, high := letters[0], letters[1]
 		for letter := low; letter <= min(high, utf8.RuneSelf-1); letter++ {
 			ascii[letter] = true
 		}
@@ -135,8 +121,7 @@ func classExpression(text string) (string, string) {
 			listed = append(listed, quoteExpression(string(letter)))
 		}
 	}
-	text = strings.TrimPrefix(text, "]")
-	if negated {
+	if class.negated {
 		for letter := 'a'; letter <= 'z'; letter++ {
 			upper := letter - 'a' + 'A'
 			excluded := ascii[letter] || ascii[upper]

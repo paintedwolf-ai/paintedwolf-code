@@ -40,7 +40,7 @@ func (f creationFloors) ruleHolds(path string, access pathrule.Access) bool {
 	spelled, _, cut := strings.Cut(path+"/", "/"+unspelledFolder+"/")
 	return slices.ContainsFunc(f.rules, func(rule pathrule.Compiled) bool {
 		if cut {
-			return rule.At(spelled).Open() && !rule.Opened(spelled, access)
+			return rule.At(spelled).Open() && !rule.OpenedBelow(spelled, access)
 		}
 		return rule.Holds(path, access)
 	})

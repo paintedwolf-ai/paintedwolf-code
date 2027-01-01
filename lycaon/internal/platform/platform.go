@@ -30,7 +30,9 @@ type PolicyContext struct {
 	ToolName      string
 	ToolArgs      map[string]any
 	PathArguments []string
-	// ResolvedFiles holds physical path identities for the invocation.
+	// EntryFiles and ResolvedFiles are the absolute places of the call's files
+	// before and after links are followed.
+	EntryFiles         []string
 	ResolvedFiles      []string
 	NativePathTargets  []hitl.NativePathTarget
 	ApprovedFileAccess []pathgrant.Path

@@ -51,8 +51,12 @@ type ActionInvocation struct {
 	Tool          string
 	NativeCommand string // The bound form of Tool, independent of display arguments.
 	ActionEntry
-	Args          map[string]any
-	Files         []string
+	Args  map[string]any
+	Files []string
+	// EntryFiles and ResolvedFiles are the absolute places of Files, in the
+	// same order: the entry a file names, and where a link there leads. A
+	// place that is not known is empty.
+	EntryFiles    []string
 	ResolvedFiles []string
 	// NativePathTargets are the bound command owner's file operands. A present
 	// empty slice means the native form has no file operand.

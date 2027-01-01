@@ -167,6 +167,10 @@ func containmentFor(action hitl.ProposedAction) gate.Containment {
 		SocketCount:       action.Execution.Contained.SocketCount,
 		SocketPathsDigest: action.Execution.Contained.SocketPathsDigest,
 	}
+	if !c.HostExecution && action.Invocation.BoundStages != nil && action.Execution.PackageExecution == nil {
+		// The host opens the files of its own commands, and its rules hold there.
+		c.UnheldPathRules = nil
+	}
 	if action.Egress.AuthorizedDirectIP {
 		c.DirectIP = false
 	}

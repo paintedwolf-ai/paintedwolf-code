@@ -138,6 +138,8 @@ type fsMatch struct {
 	subpath string
 	regex   string
 	except  []string
+	// exceptEntries are left out of regex without what lies below them.
+	exceptEntries []string
 	// extension narrows regex to the files macOS has marked with it for the
 	// process that asks.
 	extension string
@@ -335,10 +337,13 @@ func (m fsMatch) render(b *strings.Builder, indent string) {
 	case m.regex != "" && m.subpath != "":
 		b.WriteString(indent + "(require-all\n" + indent + "  (subpath " + sbplString(m.subpath) + ")\n")
 		b.WriteString(indent + "  (regex " + sbplString(m.regex) + ")\n" + indent + ")\n")
-	case m.regex != "" && len(m.except) > 0:
+	case m.regex != "" && len(m.except)+len(m.exceptEntries) > 0:
 		b.WriteString(indent + "(require-all\n" + indent + "  (regex " + sbplString(m.regex) + ")\n")
 		for _, path := range m.except {
 			b.WriteString(indent + "  (require-not (subpath " + sbplString(path) + "))\n")
+		}
+		for _, path := range m.exceptEntries {
+			b.WriteString(indent + "  (require-not (literal " + sbplString(path) + "))\n")
 		}
 		b.WriteString(indent + ")\n")
 	case m.regex != "":
@@ -442,7 +447,7 @@ const maxSBPLStringBytes = 1023
 func (r FilesystemRules) checkStringLengths() error {
 	for _, rule := range r.rules {
 		for _, m := range rule.matches {
-			for _, s := range append([]string{m.literal, m.subpath, m.regex}, m.except...) {
+			for _, s := range slices.Concat([]string{m.literal, m.subpath, m.regex}, m.except, m.exceptEntries) {
 				if len(s) > maxSBPLStringBytes {
 					return fmt.Errorf("confine: filesystem rule %.64q... is %d bytes; the profile reader accepts at most %d",
 						s, len(s), maxSBPLStringBytes)

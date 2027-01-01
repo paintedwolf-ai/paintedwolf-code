@@ -88,7 +88,7 @@ func promptsDisabled(cfg ApprovalConfig) bool {
 // host-wide bypass asks nothing.
 func (g *RuleApprovalGate) evaluateUnheldPathRules(action hitl.ProposedAction, posture gate.Posture) *hitl.ApprovalResult {
 	res := &hitl.ApprovalResult{}
-	if confine.BypassEnabled() || len(action.Execution.Contained.UnheldPathRules) == 0 {
+	if confine.BypassEnabled() || len(containmentFor(action).UnheldPathRules) == 0 {
 		return res
 	}
 	verdict, decision := gate.Evaluate(gate.Facts{

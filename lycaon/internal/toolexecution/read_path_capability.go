@@ -65,15 +65,20 @@ func (e *Boundary) ReviewRedirectRead(ctx context.Context, tc tools.ToolContext,
 	return reviewed, nil
 }
 
-// reviewOutsideRead evaluates one outside file read through the action gate
+// reviewOutsideRead evaluates file reads through the action gate
 // and returns the exact access an approval installs for this invocation.
-func (e *Boundary) reviewOutsideRead(ctx context.Context, tc tools.ToolContext, args map[string]any, path string) ([]pathgrant.Path, error) {
+func (e *Boundary) reviewOutsideRead(ctx context.Context, tc tools.ToolContext, args map[string]any, paths ...string) ([]pathgrant.Path, error) {
 	if e.Approvals.approvalGate == nil {
 		return nil, e.Rejections.rejectBeforeInvoke(ctx, "command", tc.Identity.Agent, args, &toolrejection.ToolReject{
 			Code: policycode.SandboxApprovalUnavailable, Data: map[string]any{"reason": "file approval is not configured"},
 		})
 	}
 	confReq := e.actionConfineRequest(ctx, tc)
+	resolved := make([]string, len(paths))
+	targets := make([]hitl.NativePathTarget, len(paths))
+	for i, path := range paths {
+		resolved[i], targets[i] = fspath.CanonicalPath(path), hitl.NativePathTarget{Path: path}
+	}
 	action := hitl.ProposedAction{
 		Invocation: hitl.ActionInvocation{
 			NativeInputs:       tc.Invocation.NativeInputs,
@@ -81,9 +86,9 @@ func (e *Boundary) reviewOutsideRead(ctx context.Context, tc tools.ToolContext, 
 			Tool:               "command",
 			ActionEntry:        tc.Invocation.ActionEntry,
 			Args:               args,
-			Files:              []string{path},
-			ResolvedFiles:      []string{fspath.CanonicalPath(path)},
-			NativePathTargets:  []hitl.NativePathTarget{{Path: path}},
+			Files:              paths,
+			ResolvedFiles:      resolved,
+			NativePathTargets:  targets,
 			ApprovedFileAccess: append([]pathgrant.Path(nil), tc.Files.ApprovedFileAccess...),
 			ActionID:           tc.EffectActionID(),
 		},

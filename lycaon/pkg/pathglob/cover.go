@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/text/unicode/norm"
 )
@@ -39,13 +41,14 @@ func (p Progress) Open() bool { return p.Covered || strings.ContainsRune(p.open,
 // NewCover compiles pattern as it applies below the absolute folder below.
 func NewCover(below, pattern string) (Cover, error) {
 	pattern = norm.NFC.String(pattern)
+	written := pattern
 	var c Cover
 	for _, name := range names(below) {
 		c.segments = append(c.segments, coverSegment{text: name, literal: true})
 	}
 	pattern = strings.TrimSuffix(pattern, "/")
 	if pattern == "" {
-		return Cover{}, fmt.Errorf("path pattern is empty")
+		return Cover{}, namesNoPlace(written)
 	}
 	if !strings.Contains(pattern, "/") && pattern != "**" && pattern != "." && pattern != ".." {
 		c.segments = append(c.segments, coverSegment{text: "**"})
@@ -69,9 +72,13 @@ func NewCover(below, pattern string) (Cover, error) {
 		}
 	}
 	if len(c.segments) == 0 {
-		return Cover{}, fmt.Errorf("path pattern %q names no place", pattern)
+		return Cover{}, namesNoPlace(written)
 	}
 	return c, nil
+}
+
+func namesNoPlace(pattern string) error {
+	return fmt.Errorf("%q names no file or folder", pattern)
 }
 
 // IgnoringCase is c where names that differ only in upper and lower case are one.
@@ -177,16 +184,104 @@ func (s coverSegment) matches(name string) bool {
 	if s.literal {
 		return s.text == name || s.anyCase && strings.EqualFold(s.text, name)
 	}
-	if s.anyCase && strings.Contains(s.text, "[^") {
-		// An excluded letter is excluded in both cases.
-		return matchesPattern(strings.ToLower(s.text), strings.ToLower(name))
-	}
-	return matchesPattern(s.text, name) || s.anyCase && matchesPattern(strings.ToLower(s.text), strings.ToLower(name))
+	return matchesPattern(s.text, name, s.anyCase)
 }
 
-func matchesPattern(pattern, name string) bool {
-	ok, err := filepath.Match(pattern, name)
-	return err == nil && ok
+// matchesPattern reports whether the whole name matches a pattern that NewCover
+// found readable.
+func matchesPattern(pattern, name string, anyCase bool) bool {
+	// After a "*" is where to go on when the letters behind it do not match.
+	var afterStar, tail string
+	starred := false
+	for {
+		if strings.HasPrefix(pattern, "*") {
+			pattern = pattern[1:]
+			starred, afterStar, tail = true, pattern, name
+			continue
+		}
+		if pattern == "" && name == "" {
+			return true
+		}
+		if pattern != "" && name != "" {
+			letter, size := utf8.DecodeRuneInString(name)
+			if rest, ok := matchesLetter(pattern, letter, anyCase); ok {
+				pattern, name = rest, name[size:]
+				continue
+			}
+		}
+		if !starred || tail == "" {
+			return false
+		}
+		_, size := utf8.DecodeRuneInString(tail)
+		tail = tail[size:]
+		pattern, name = afterStar, tail
+	}
+}
+
+// matchesLetter compares letter with the first piece of pattern, which is no
+// "*", and returns the pattern after that piece.
+func matchesLetter(pattern string, letter rune, anyCase bool) (string, bool) {
+	switch pattern[0] {
+	case '?':
+		return pattern[1:], true
+	case '[':
+		class, rest := readClass(pattern[1:])
+		return rest, class.takes(letter, anyCase) != class.negated
+	}
+	want, rest := readLetter(pattern)
+	return rest, want == letter || anyCase && slices.Contains(otherCases(letter), want)
+}
+
+// letterClass is a "[...]" of a pattern.
+type letterClass struct {
+	negated bool
+	// ranges are the first and last letter of each range as it is written.
+	ranges [][2]rune
+}
+
+// takes reports whether a range has the letter, in either case with anyCase.
+func (c letterClass) takes(letter rune, anyCase bool) bool {
+	letters := []rune{letter}
+	if anyCase {
+		letters = append(letters, otherCases(letter)...)
+	}
+	return slices.ContainsFunc(c.ranges, func(r [2]rune) bool {
+		return slices.ContainsFunc(letters, func(letter rune) bool { return r[0] <= letter && letter <= r[1] })
+	})
+}
+
+// otherCases are the letters that differ from letter only in case.
+func otherCases(letter rune) []rune {
+	var out []rune
+	for other := unicode.SimpleFold(letter); other != letter; other = unicode.SimpleFold(other) {
+		out = append(out, other)
+	}
+	return out
+}
+
+// readClass reads a class after its "[" and returns what follows it.
+func readClass(text string) (letterClass, string) {
+	class := letterClass{negated: strings.HasPrefix(text, "^")}
+	text = strings.TrimPrefix(text, "^")
+	for first := true; text != "" && (first || text[0] != ']'); first = false {
+		var low, high rune
+		low, text = readLetter(text)
+		high = low
+		if len(text) > 1 && text[0] == '-' {
+			high, text = readLetter(text[1:])
+		}
+		class.ranges = append(class.ranges, [2]rune{low, high})
+	}
+	return class, strings.TrimPrefix(text, "]")
+}
+
+// readLetter reads one letter, which a backslash can precede.
+func readLetter(text string) (rune, string) {
+	if text[0] == '\\' && len(text) > 1 {
+		text = text[1:]
+	}
+	letter, size := utf8.DecodeRuneInString(text)
+	return letter, text[size:]
 }
 
 func names(path string) []string {
