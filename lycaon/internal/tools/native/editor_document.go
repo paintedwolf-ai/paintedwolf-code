@@ -38,9 +38,6 @@ func loadAgentSourceText(ctx context.Context, tool string, tctx tools.ToolContex
 	if err != nil && base.ID == "" {
 		return sourceview.Text{}, err
 	}
-	if !base.ReadWhole {
-		return sourceview.Text{}, &toolrejection.ToolReject{Code: policycode.EditorDocumentReadRequired, Data: map[string]any{"path": resolved.DisplayPath, "document_id": base.ID}}
-	}
 	return sourceview.Text{Content: base.Text, Editor: &base}, nil
 }
 
@@ -157,7 +154,6 @@ func landEditedText(ctx context.Context, tctx tools.ToolContext, tool string, re
 		return landing{}, err
 	}
 	delivery.Commit(ctx)
-	applied.Document.ReadWhole = true
 	readEdit := edit
 	readEdit.Content = proposal.Authored
 	documents.AdvanceAgentRead(tctx.Identity.ProjectID, tctx.Identity.SessionID, tctx.Source.EditorReadBases, readEdit, applied.Document)
