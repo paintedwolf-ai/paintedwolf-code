@@ -3,6 +3,8 @@ package checkpoint
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -343,7 +345,8 @@ func (txn *Transaction) mutateTargets(ctx context.Context, changes []PlannedChan
 		if err := context.Cause(ctx); err != nil {
 			return err
 		}
-		if err := txn.verifyRecorded(change); err != nil {
+		current, err := txn.verifyRecorded(change)
+		if err != nil {
 			return err
 		}
 		if idx, ok := txn.index[change.Path]; ok {
@@ -356,7 +359,7 @@ func (txn *Transaction) mutateTargets(ctx context.Context, changes []PlannedChan
 				}
 			}
 		}
-		if err := txn.targets.applyPlannedChange(change); err != nil {
+		if err := txn.targets.applyPlannedChange(change, current); err != nil {
 			return err
 		}
 		if err := txn.reach(StepTargetMutated, pathKey(change.Path)); err != nil {
@@ -381,24 +384,39 @@ func (txn *Transaction) mutateTargets(ctx context.Context, changes []PlannedChan
 	return txn.finishPermissions()
 }
 
-// verifyRecorded refuses a target another program changed after it was recorded. A directory an
-// earlier change made implicitly has no meaningful recorded state until its own change runs.
-func (txn *Transaction) verifyRecorded(change PlannedChange) error {
+// verifyRecorded returns what the target holds and refuses one that another program changed after
+// it was recorded. A directory an earlier change made implicitly has no meaningful recorded state
+// until its own change runs.
+func (txn *Transaction) verifyRecorded(change PlannedChange) (targetImage, error) {
 	if change.Action == ActionNoop || change.Action == ActionMkdir {
-		return nil
+		return targetImage{}, nil
 	}
 	current, err := txn.captureTarget(change.Path)
 	if err != nil {
-		return err
+		return current, err
 	}
 	idx, known := txn.index[change.Path]
 	if !known {
-		return fmt.Errorf("checkpoint: unrecorded target %s", pathKey(change.Path))
+		return current, fmt.Errorf("checkpoint: unrecorded target %s", pathKey(change.Path))
 	}
 	if !txn.journal.Targets[idx].holds(current) {
-		return fmt.Errorf("%w: path %s changed during promotion", ErrStalePreviewTargetChanged, pathKey(change.Path))
+		return current, fmt.Errorf("%w: path %s changed during promotion", ErrStalePreviewTargetChanged, pathKey(change.Path))
 	}
-	return nil
+	return current, nil
+}
+
+// occupant is the image as the publication of its replacement compares it.
+func (image targetImage) occupant() fseffect.Occupant {
+	switch image.Kind {
+	case layeredfs.EntryRegular:
+		return fseffect.Occupant{Exists: true, SHA256: image.SHA256}
+	case layeredfs.EntrySymlink:
+		digest := sha256.Sum256([]byte(image.LinkTarget))
+		return fseffect.Occupant{Exists: true, Type: os.ModeSymlink, SHA256: hex.EncodeToString(digest[:])}
+	case layeredfs.EntryDirectory:
+		return fseffect.Occupant{Exists: true, Type: os.ModeDir}
+	}
+	return fseffect.Occupant{}
 }
 
 func (target targetUndo) holds(current targetImage) bool {

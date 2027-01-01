@@ -227,7 +227,7 @@ func (txn *Transaction) restoreRegularTarget(target targetUndo) error {
 	if !safeComponent(before.SHA256) {
 		return ErrInvalidManifest
 	}
-	if err := txn.targets.applyPlannedChange(txn.originalContent(target.Path, before)); err != nil {
+	if err := txn.targets.applyPlannedChange(txn.originalContent(target.Path, before), current); err != nil {
 		return err
 	}
 	return restoreTargetFileMetadata(root, target.Path.Rel, before.Mode, before.Xattrs)
