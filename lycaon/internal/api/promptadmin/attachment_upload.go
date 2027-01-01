@@ -95,7 +95,7 @@ func (s *Attachments) AttachmentStore(ctx context.Context, projectID string) (bl
 	}
 	store := blobstore.Store{
 		Root: root, Dir: tooloutput.AttachmentSpillDir,
-		StagedTTL: promptattach.StagedTTL,
+		StagedTTL:        promptattach.StagedTTL,
 		MaintenanceLease: func() (func(), bool) { return bloblifecycle.TryReclaim(s.DataDir) },
 		Retained: func(blobID string) (bool, error) {
 			return s.AttachmentBlobs.PromptAttachmentBlobRetained(ctx, projectID, blobID)
