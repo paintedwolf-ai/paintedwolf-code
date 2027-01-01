@@ -170,7 +170,7 @@ func (p *operationPlan) checkoutPaths(ctx context.Context, dir string) error {
 	if err := validRepositoryPaths(r.Paths, true); err != nil {
 		return err
 	}
-	p.args = []string{"--literal-pathspecs", "checkout", "--no-recurse-submodules"}
+	p.args = append([]string{"--literal-pathspecs"}, p.checkoutArgs()...)
 	if r.Ref != "" {
 		oid, err := p.pin(ctx, dir, r.Ref)
 		if err != nil {
@@ -188,7 +188,7 @@ func (p *operationPlan) detach(ctx context.Context, dir string) error {
 	if err != nil {
 		return err
 	}
-	p.args = []string{"checkout", "--no-recurse-submodules", "--detach", oid, "--"}
+	p.args = p.checkoutArgs("--detach", oid, "--")
 	return nil
 }
 

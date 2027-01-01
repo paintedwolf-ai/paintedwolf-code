@@ -159,9 +159,16 @@ func runClean(ctx context.Context, p Prepared, tc tools.ToolContext, dir string,
 	if has(p.Argv, "-d") {
 		mode = "dirs"
 	}
-	paths, err := repoRelPaths(ctx, p, dir, repo.Root, p.Argv.Operands().Values())
+	operands := p.Argv.Operands().Values()
+	if len(operands) == 0 {
+		operands = []string{dir}
+	}
+	paths, err := repoRelPaths(ctx, p, dir, repo.Root, operands)
 	if err != nil {
 		return settleMutationError(err, toolcontract.EffectNone)
+	}
+	if has(p.Argv, "-x") || has(p.Argv, "-X") {
+		return cleanIgnored(ctx, p, tc, repo, paths, out, stderr)
 	}
 	mut := p.mutations()
 	res, err := mut.Operate(ctx, tc, git.OperationRequest{Kind: "clean", Mode: mode, Paths: paths})
