@@ -109,7 +109,9 @@ func (p *handlerErrorProgram) refusalPair(conversion *ssa.MakeInterface, fn *ssa
 		case stored[fact.field]:
 			pair.keys[fact.key] = true
 		case fact.required:
-			pair.unresolved[fmt.Sprintf("%s, which leaves out the required fact %s,", p.site(conversion, fn), fact.key)] = true
+			site := p.site(conversion, fn)
+			site.message = fmt.Sprintf("%s, which leaves out the required fact %s,", site.message, fact.key)
+			pair.unresolved[site] = true
 		}
 	}
 	return pair

@@ -14,6 +14,7 @@ import (
 	"testing/iotest"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/testbackup"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -138,7 +139,7 @@ func TestQuarantinedStoreExposesRecoveryAndRefusesRoutes(t *testing.T) {
 	if err := db.AuditIntegrity(t.Context(), store); !errors.Is(err, db.ErrStoreIncompatible) {
 		t.Fatalf("audit = %v", err)
 	}
-	server := &Server{Routes: routeHandlers{Storage: &Storage{database: store}}, router: chi.NewRouter()}
+	server := &Server{Routes: routeHandlers{Storage: &Storage{database: store}}, router: chi.NewRouter(), responses: httpio.Responder{Notices: testUserNotices(t)}}
 	server.router.Get("/health", server.handleHealth)
 	reached := false
 	server.router.Post("/v1/backup/restore", func(http.ResponseWriter, *http.Request) { reached = true })
