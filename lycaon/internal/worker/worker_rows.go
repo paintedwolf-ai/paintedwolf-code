@@ -127,9 +127,20 @@ func (p WorkerRowPreparer) Prepare(ctx context.Context, c recordcommits.Commit, 
 	return out, nil
 }
 
+// withinSpendLimit refuses new work in the last round before the spend limit.
+func (p WorkerRowPreparer) withinSpendLimit() error {
+	if p.Tool.Turn.SpendWindDown {
+		return &toolrejection.ToolReject{Code: policycode.SpendLimitHoldsWorkers}
+	}
+	return nil
+}
+
 func (p WorkerRowPreparer) prepare(ctx context.Context, c recordcommits.Commit, r recordrelations.WriteRequest, earlier []api.WorkerTask) (PreparedStart, error) {
 	args, err := startArgs(r)
 	if err != nil {
+		return PreparedStart{}, err
+	}
+	if err := p.withinSpendLimit(); err != nil {
 		return PreparedStart{}, err
 	}
 	if err := p.Rows.guard.Start(ctx, c.SessionID, args, earlier); err != nil {
@@ -242,7 +253,7 @@ func policyRefusal(err error) (policycode.Code, map[string]any) {
 	return policycode.Code{}, nil
 }
 
-// Act states the task or worker_cancel call that a request stands for. Changing
+// Act states the start or stop that a request stands for. Changing
 // how far a worker runs ahead stands for neither.
 func (w *WorkerRows) Act(r recordrelations.WriteRequest) (recordcommits.Act, error) {
 	switch r.Operation {

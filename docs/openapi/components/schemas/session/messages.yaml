@@ -108,7 +108,7 @@ components:
         worker_name:
           type: string
           minLength: 1
-          description: Worker session name (the board name, matching instruct_worker).
+          description: Worker session name (the board name, as its instructions name it).
         root_id:
           type: string
           format: uuid

@@ -48,7 +48,7 @@ type WorkerMessagesBlock struct {
 // RenderWorkerMessagesBlock renders a page for the coordinator or for a
 // worker, who also learns how many of its coordinator's notes it has yet to
 // read. An undeclared recipient renders nothing.
-func RenderWorkerMessagesBlock(ctx context.Context, renderer *prompts.InjectRenderer, sessionID string, recipient WorkerMessageRecipient, lines []WorkerMessageLine, more bool, notes int) (WorkerMessagesBlock, error) {
+func RenderWorkerMessagesBlock(ctx context.Context, renderer *prompts.InjectRenderer, reader prompts.Reader, sessionID string, recipient WorkerMessageRecipient, lines []WorkerMessageLine, more bool, notes int) (WorkerMessagesBlock, error) {
 	if len(lines) == 0 && notes == 0 || !recipient.Valid() {
 		return WorkerMessagesBlock{}, nil
 	}
@@ -59,7 +59,7 @@ func RenderWorkerMessagesBlock(ctx context.Context, renderer *prompts.InjectRend
 	for _, line := range lines {
 		needsReply = needsReply || line.NeedsReply
 	}
-	header, err := anchor.RenderInform(ctx, anchor.InjectWorkerMessages, anchor.MatchContext{Surface: string(recipient), SessionID: sessionID}, renderer, map[string]any{
+	header, err := anchor.RenderInformWithReader(ctx, anchor.InjectWorkerMessages, anchor.MatchContext{Surface: string(recipient), SessionID: sessionID}, renderer, reader, map[string]any{
 		"recipient": string(recipient), "message_count": len(lines), "has_needs_reply": needsReply, "more": more,
 		"note_count": notes, "read_notes": recordrelations.UnreadNotesCommand(),
 	})

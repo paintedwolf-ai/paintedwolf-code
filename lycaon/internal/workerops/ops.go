@@ -235,7 +235,7 @@ func (s *Service) Shelve(ctx context.Context, actor workerrecords.Actor, op work
 	return dispositions[len(dispositions)-1], nil
 }
 
-// MaxHistoryRounds bounds how many rounds one worker_history page carries.
+// MaxHistoryRounds bounds how many rounds one history page carries.
 const MaxHistoryRounds = workerrecords.MaxPageRounds
 
 // HistoryQuery selects a bounded page of rounds and messages.

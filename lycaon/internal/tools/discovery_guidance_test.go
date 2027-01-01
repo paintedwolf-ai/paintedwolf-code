@@ -13,7 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolsurface"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestDiscoveryGuidanceFollowsAvailableContinuation(t *testing.T) {
