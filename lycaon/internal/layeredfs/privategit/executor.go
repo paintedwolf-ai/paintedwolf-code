@@ -49,14 +49,7 @@ func executeViewGitCommand(
 		}
 	}
 	repoRel = cleanSlashRel(repoRel)
-	gitRel := ".git"
-	if repoRel != "." {
-		gitRel = repoRel + "/.git"
-	}
-	if _, err := interceptViewAccess(ctx, e.mgr, view, layeredfs.QualifiedPath{
-		RootID: view.rootID,
-		Rel:    gitRel,
-	}, true); err != nil {
+	if err := openForHost(ctx, e.mgr, view, repoRel); err != nil {
 		return "", err
 	}
 

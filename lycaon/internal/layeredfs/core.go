@@ -108,6 +108,7 @@ type rootTable struct {
 
 type statsCounters struct {
 	lowerDirReads atomic.Int64
+	gitWaiters    atomic.Int64
 	lowerLookups  atomic.Int64
 	// lowerContentReads counts lower files opened for their content, outside Git metadata.
 	lowerContentReads atomic.Int64

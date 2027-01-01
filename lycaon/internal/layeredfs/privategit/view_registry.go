@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
@@ -33,8 +34,8 @@ func registerActiveView(mgr *Manager, view *managedView) {
 	if view.workerID != "" {
 		activeViewsByWorker[view.workerID] = entry
 	}
-	if wt := canonicalCleanPath(view.worktreeDir); wt != "" {
-		activeViewsByWorktree[wt] = entry
+	if view.canonWorktreeDir != "" {
+		activeViewsByWorktree[view.canonWorktreeDir] = entry
 	}
 	activeViewsMu.Unlock()
 }
@@ -48,10 +49,8 @@ func unregisterActiveView(view *managedView) {
 	if cur, ok := activeViewsByWorker[view.workerID]; ok && cur.view == view {
 		delete(activeViewsByWorker, view.workerID)
 	}
-	if wt := canonicalCleanPath(view.worktreeDir); wt != "" {
-		if cur, ok := activeViewsByWorktree[wt]; ok && cur.view == view {
-			delete(activeViewsByWorktree, wt)
-		}
+	if cur, ok := activeViewsByWorktree[view.canonWorktreeDir]; ok && cur.view == view {
+		delete(activeViewsByWorktree, view.canonWorktreeDir)
 	}
 	activeViewsMu.Unlock()
 }
@@ -63,8 +62,7 @@ func viewMatchesBoundary(view *managedView, cleanDir string) bool {
 	if cleanDir == "" {
 		return true
 	}
-	return canonicalCleanPath(view.worktreeDir) == cleanDir || canonicalCleanPath(view.trunkDir) == cleanDir ||
-		(view.branchDir != "" && canonicalCleanPath(view.branchDir) == cleanDir)
+	return slices.Contains([]string{view.canonWorktreeDir, view.canonTrunkDir, view.canonBranchDir}, cleanDir)
 }
 
 func lookupActiveView(rootOrBranchDir, workerID string) (*Manager, *managedView, bool, error) {
@@ -233,10 +231,7 @@ func prepareManagedViewOperation(
 		}
 	}
 	ctx = gitexec.WithHostPurpose(ctx, "private_git_retention")
-	if _, err := interceptViewAccess(ctx, mgr, view, layeredfs.QualifiedPath{
-		RootID: view.rootID,
-		Rel:    ".git",
-	}, true); err != nil {
+	if err := openForHost(ctx, mgr, view, "."); err != nil {
 		return "", noop, true, err
 	}
 	if err := syncViewGitOverlay(view); err != nil {

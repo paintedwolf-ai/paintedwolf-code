@@ -28,12 +28,15 @@ type gitOverlaySyncer interface {
 }
 
 type managedView struct {
-	viewID           string
-	workerID         string
-	rootID           string
-	trunkDir         string
-	worktreeDir      string
+	viewID      string
+	workerID    string
+	rootID      string
+	trunkDir    string
+	worktreeDir string
+	// The canonical paths are resolved once, before a lock is taken to compare them.
 	canonWorktreeDir string
+	canonTrunkDir    string
+	canonBranchDir   string
 	// branchDir is the worker's folder: the primary root's worktree, or the folder that holds it.
 	branchDir string
 	// coreViewID is set on a non-primary root of a mounted view, whose Core that view holds.
@@ -47,6 +50,8 @@ type managedView struct {
 	mu           sync.Mutex
 	accessOrigin AccessOrigin
 	repos        map[string]*initializedRepo
+	start        *repoStart
+	released     bool
 }
 
 // Manager coordinates lazy mounted repository initialization, materialized seed
@@ -125,20 +130,30 @@ func (m *Manager) Store() *RetainedObjectStore {
 	return m.store
 }
 
-func registerManagedView(m *Manager, view *managedView) {
-	if !view.kernelMounted && view.worktreeDir != "" && view.canonWorktreeDir == "" {
-		view.canonWorktreeDir = canonicalCleanPath(view.worktreeDir)
+func (view *managedView) resolvePaths() {
+	if view.canonWorktreeDir == "" {
+		if view.kernelMounted {
+			view.canonWorktreeDir = canonicalMountPath(view.worktreeDir)
+		} else {
+			view.canonWorktreeDir = canonicalCleanPath(view.worktreeDir)
+		}
 	}
+	view.canonTrunkDir = canonicalCleanPath(view.trunkDir)
+	if view.branchDir == view.worktreeDir {
+		view.canonBranchDir = view.canonWorktreeDir
+	} else {
+		view.canonBranchDir = canonicalCleanPath(view.branchDir)
+	}
+}
+
+func registerManagedView(m *Manager, view *managedView) {
+	view.resolvePaths()
 	m.mu.Lock()
 	m.views[view.viewID] = view
 	if view.workerID != "" {
 		m.viewsByWorker[view.workerID] = view
 	}
-	wt := view.canonWorktreeDir
-	if wt == "" && view.worktreeDir != "" {
-		wt = canonicalCleanPath(view.worktreeDir)
-	}
-	if wt != "" {
+	if wt := view.canonWorktreeDir; wt != "" {
 		m.viewsByWorktree[wt] = view
 	}
 	m.mu.Unlock()
@@ -156,7 +171,13 @@ func (m *Manager) InterceptGitAccess(
 	if err != nil {
 		return layeredfs.GitInterceptOutcome{}, layeredfs.ErrGitPending
 	}
-	outcome, err := interceptViewAccess(context.Background(), m, view, qpath, writeIntent)
+	outcome, err := interceptViewAccess(m, view, qpath, writeIntent, func(repoRel string) error {
+		start, err := view.joinStart(context.Background(), m, repoRel, startForFolder)
+		if start == nil {
+			return err
+		}
+		return &layeredfs.GitPreparingError{Done: start.done}
+	})
 	if errors.Is(err, ErrNoSourceRepository) {
 		if writeIntent {
 			// Genuinely no source repository ever lived here, so what the worker creates is its own:
@@ -178,7 +199,8 @@ func viewServingRoot(m *Manager, viewID, rootID string) (*managedView, error) {
 	return getManagedView(m, SecondaryViewID(viewID, rootID))
 }
 
-func interceptViewAccess(ctx context.Context, m *Manager, view *managedView, qpath layeredfs.QualifiedPath, writeIntent bool) (layeredfs.GitInterceptOutcome, error) {
+// interceptViewAccess admits an access to .git once prepare has the repository ready.
+func interceptViewAccess(m *Manager, view *managedView, qpath layeredfs.QualifiedPath, writeIntent bool, prepare func(repoRel string) error) (layeredfs.GitInterceptOutcome, error) {
 	repoRel, _, isGit := splitGitRelPath(qpath.Rel)
 	if !isGit {
 		return layeredfs.GitInterceptOutcome{}, nil
@@ -196,10 +218,35 @@ func interceptViewAccess(ctx context.Context, m *Manager, view *managedView, qpa
 		}
 	}
 
-	if err := ensureViewRepoInitialized(ctx, m, view, repoRel); err != nil {
+	if err := prepare(cleanSlashRel(repoRel)); err != nil {
 		return layeredfs.GitInterceptOutcome{}, err
 	}
 	return layeredfs.GitInterceptOutcome{Intercepted: true}, nil
+}
+
+// openForHost readies the repository for an operation of the host, which may write to it.
+func openForHost(ctx context.Context, m *Manager, view *managedView, repoRel string) error {
+	rel := ".git"
+	if repoRel != "." {
+		rel = repoRel + "/.git"
+	}
+	_, err := interceptViewAccess(m, view, layeredfs.QualifiedPath{RootID: view.rootID, Rel: rel}, true, func(repoRel string) error {
+		return ensureViewRepoInitialized(ctx, m, view, repoRel)
+	})
+	return err
+}
+
+// GitReady reports whether the repository that holds qpath is ready. Asking starts nothing.
+func (m *Manager) GitReady(viewID string, qpath layeredfs.QualifiedPath) bool {
+	view, err := viewServingRoot(m, viewID, qpath.RootID)
+	if err != nil {
+		return false
+	}
+	repoRel, _, _ := splitGitRelPath(qpath.Rel)
+	view.mu.Lock()
+	defer view.mu.Unlock()
+	repo := view.repos[cleanSlashRel(repoRel)]
+	return repo != nil && repo.verified
 }
 
 // CheckNativeToolPath enforces the native file-tool restriction on direct .git mutations.
@@ -253,6 +300,7 @@ func (m *Manager) ReleaseView(viewID string) error {
 	if !ok {
 		return errors.Join(releaseErrs...)
 	}
+	view.endStart()
 	view.mu.Lock()
 	type repoLease struct {
 		repo    *initializedRepo
@@ -288,8 +336,8 @@ func (m *Manager) ReleaseView(viewID string) error {
 	if m.viewsByWorker[view.workerID] == view {
 		delete(m.viewsByWorker, view.workerID)
 	}
-	if wt := canonicalCleanPath(view.worktreeDir); wt != "" && m.viewsByWorktree[wt] == view {
-		delete(m.viewsByWorktree, wt)
+	if m.viewsByWorktree[view.canonWorktreeDir] == view {
+		delete(m.viewsByWorktree, view.canonWorktreeDir)
 	}
 	m.mu.Unlock()
 	return nil
@@ -311,29 +359,52 @@ func readyPrivateGitDir(ctx context.Context, m *Manager, viewID, repoRel string)
 		return "", layeredfs.ErrGitPending
 	}
 	repoRel = cleanSlashRel(repoRel)
-	view.mu.Lock()
-	defer view.mu.Unlock()
-	repo := view.repos[repoRel]
-	lookup, err := establishedRepoLocked(ctx, m, view, repoRel)
-	if err != nil {
+	gitDir, known, err := view.knownGitDir(m, repoRel)
+	if known || err != nil {
+		return gitDir, err
+	}
+	if err := startRepo(ctx, m, view, repoRel, startExisting); err != nil {
 		return "", err
 	}
-	if lookup.established {
-		return lookup.gitDir, nil
+	gitDir, known, err = view.knownGitDir(m, repoRel)
+	if !known && err == nil {
+		err = layeredfs.ErrGitPending
 	}
-	if (repo != nil && repo.noSourceRepo) || (lookup.hasDurable && lookup.durable.Status == repoStatusNoSourceRepo) {
-		return "", ErrNoSourceRepository
-	}
-	return "", layeredfs.ErrGitPending
+	return gitDir, err
 }
 
+// knownGitDir answers from memory. A caller can hold the folder's own lock, so a start under way is
+// pending for it and not waited for.
+func (view *managedView) knownGitDir(m *Manager, repoRel string) (gitDir string, known bool, err error) {
+	view.mu.Lock()
+	defer view.mu.Unlock()
+	if repo := view.repos[repoRel]; repo != nil {
+		ready, err := readyRepo(m, repo)
+		switch {
+		case err != nil:
+			return "", false, err
+		case ready:
+			return repo.privateGitDir, true, nil
+		case repo.noSourceRepo:
+			return "", false, ErrNoSourceRepository
+		case repo.failure != nil:
+			return "", false, repo.failure
+		}
+	}
+	if view.start != nil {
+		return "", false, layeredfs.ErrGitPending
+	}
+	return "", false, nil
+}
+
+// forbiddenTargetDirs are the canonical folders of the store and of every other view.
 func forbiddenTargetDirs(m *Manager, excludeViewID string) []string {
+	out := []string{canonicalCleanPath(m.store.RootDir()), canonicalCleanPath(filepath.Join(m.cfg.BackingDir, "views"))}
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	out := []string{m.store.RootDir(), filepath.Join(m.cfg.BackingDir, "views")}
 	for id, v := range m.views {
 		if id != excludeViewID {
-			out = append(out, filepath.Join(m.cfg.BackingDir, "views", id), v.worktreeDir)
+			out = append(out, v.canonWorktreeDir)
 		}
 	}
 	return out
