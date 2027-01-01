@@ -231,6 +231,8 @@ type Harness struct {
 	// ignoreCredentials answers the ignored-credential lookup for a
 	// generated case.
 	ignoreCredentials bool
+	deliveredMu       sync.Mutex
+	delivered         map[refusalDelivery]func() DeliveredRefusalObservation
 }
 
 // NewHarness constructs a production OAR hook harness for eff and schemas.

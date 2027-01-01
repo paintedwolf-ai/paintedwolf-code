@@ -20,6 +20,10 @@ import (
 // missing source authorship.
 func CheckCoverage(ctx context.Context, stateRoot string, repository References, p *project.Project, rootSession string, anchors []string, op *sourcerewind.Operation) error {
 	issues := []sourceledger.RewindIssue{}
+	projectDirs := make([]string, 0, len(p.Roots))
+	for _, root := range p.Roots {
+		projectDirs = append(projectDirs, root.Path)
+	}
 	for _, anchor := range anchors {
 		raw, err := repository.ReadCheckpointForRewind(ctx, rootSession, anchor)
 		if errors.Is(err, checkpointrefs.ErrMissing) {
@@ -28,7 +32,7 @@ func CheckCoverage(ctx context.Context, stateRoot string, repository References,
 		if err != nil {
 			return err
 		}
-		man, err := decodeManifestWithTruncatedMarker(raw, stateRoot, "", rootSession, anchor)
+		man, err := decodeManifestWithTruncatedMarker(raw, stateRoot, projectDirs, rootSession, anchor)
 		if err != nil {
 			return err
 		}

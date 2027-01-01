@@ -1,11 +1,13 @@
 package promptrender
 
 import (
+	"context"
 	"path"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/pongoplain"
+	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 	"github.com/lycaon/lycaon/test/contract/internal/interactions"
 )
@@ -155,6 +157,23 @@ func (r *renderInputs) collect(ref string, roots, visited map[string]bool) bool 
 		}
 	}
 	return true
+}
+
+// reusingRenderer renders each template of a prompt once for each distinct set
+// of the variables it reads. Prompts that differ in one template share the rest.
+type reusingRenderer struct {
+	engine   *prompts.FileTemplateEngine
+	inputs   *renderInputs
+	cache    *hoststate.RenderCache
+	revision string
+}
+
+func (r reusingRenderer) RenderUnit(ctx context.Context, ref string, vars map[string]any) (string, error) {
+	key := renderCacheKeyForVars("standing-part:"+ref, r.revision, nil, r.inputs.project(vars, ref))
+	text, _, err := r.cache.RenderOrReuse(key, func() (string, error) {
+		return r.engine.RenderUnit(ctx, ref, vars)
+	})
+	return text, err
 }
 
 func selectorRoot(selector string) string {
