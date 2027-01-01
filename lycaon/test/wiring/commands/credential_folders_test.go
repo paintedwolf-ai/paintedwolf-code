@@ -9,9 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/gate"
-	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/testutil"
-	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 // Taking away a whole credential folder takes away every file in it, so it asks
