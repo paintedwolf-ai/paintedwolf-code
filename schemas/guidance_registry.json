@@ -2491,6 +2491,12 @@
       "emit": "guard:sandbox_loopback_connect",
       "summary": "The local service connection request was invalid."
     },
+    "SANDBOX_PATH_RULE_REFUSED": {
+      "branch_instruction": "Do not retry with another program, spelling, link or copy",
+      "category": "control-plane",
+      "emit": "guard:sandbox",
+      "summary": "The sandbox kept {{ paintedwolf.refused_rule_paths }} closed."
+    },
     "SANDBOX_PATH_TOO_LONG": {
       "category": "recoverable",
       "emit": "guard:sandbox_capability",
