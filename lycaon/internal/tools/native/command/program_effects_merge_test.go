@@ -599,9 +599,10 @@ func TestAProgramTellsOnceWhatItRaisesWhileItsWaitEnds(t *testing.T) {
 			<-stored
 		}
 	}}
-	var told []api.ToolFeedback
+	// The results that are rendered, with what each tells; only the one that ends the wait is shown.
+	var rendered sync.Map
 	f.Runtime.PostTool = func(_ context.Context, _ *api.Session, _ string, _ map[string]any, output string, _ int, raised guidance.ToolResultFacts) string {
-		told = append(told, raised.Feedback...)
+		rendered.Store(output, raised.Feedback)
 		return output
 	}
 	done := make(chan callResult, 1)
@@ -619,6 +620,11 @@ func TestAProgramTellsOnceWhatItRaisesWhileItsWaitEnds(t *testing.T) {
 	testutil.FailErr(t, "end the wait", settled.err)
 	var running command.RunningProgramResult
 	testutil.FailErr(t, "decode the running command", json.Unmarshal([]byte(settled.result), &running))
+	shown, ok := rendered.Load(settled.result)
+	if !ok {
+		t.Fatal("the result that ended the wait was not rendered")
+	}
+	told, _ := shown.([]api.ToolFeedback)
 	close(finish)
 	_, _, err := f.Background.Lifecycle.Wait(t.Context(), f.Session, running.Handle)
 	testutil.FailErr(t, "the command finishes", err)
@@ -626,7 +632,7 @@ func TestAProgramTellsOnceWhatItRaisesWhileItsWaitEnds(t *testing.T) {
 	if !ok {
 		t.Fatal("the command's end was not reported")
 	}
-	if got := raisedFiles(append(told, completion.Feedback...))[policycode.EditDidNotMatch.String()]; !slices.Equal(got, []string{"late.go"}) {
+	if got := raisedFiles(slices.Concat(told, completion.Feedback))[policycode.EditDidNotMatch.String()]; !slices.Equal(got, []string{"late.go"}) {
 		t.Fatalf("told %v, want late.go once", got)
 	}
 }
