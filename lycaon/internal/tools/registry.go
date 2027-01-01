@@ -113,6 +113,10 @@ type ToolInvocationOut struct {
 	// the relations it wrote records in.
 	changedDatabases []string
 	recordsWritten   []string
+	// operations are the row operations the call carried out.
+	operations []string
+	// TurnEffect is what an applied record did to the turn of the call.
+	TurnEffect *TurnEffect
 	// OwnerInvoked is set at the handler boundary.
 	OwnerInvoked bool
 	// OwnerRef identifies a concrete resource of the selected subsystem.
@@ -863,6 +867,8 @@ type Invocation struct {
 	NativeInputs    *hitl.NativeActionInputs
 	NativeOperation *toolcontract.BoundOperation
 	NativeStages    []toolcontract.ExecutionStage
+	// Row is set where the invocation stands for a row change in the host's records.
+	Row *hitl.RowOperation
 	hitl.ActionEntry
 	ID                   string
 	ProjectID            string

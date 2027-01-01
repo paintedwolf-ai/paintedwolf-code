@@ -14,7 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/recordaccess"
@@ -60,6 +59,7 @@ func (r *Records) requests(tc tools.ToolContext) *shell.RecordRequestHost {
 			return recordcommits.Admission{Admit: c.admit, Approve: c.approve}
 		},
 		Applied: func(record recordcommits.Record) { noteWrites(tc.Effects.Out, record) },
+		Ended:   func(record recordcommits.Record) { noteEnd(tc.Effects.Out, record) },
 		OnOutcomeNotices: func(res recordcommits.CallOutcomeNoticesResult) {
 			attachOutcomeNotices(tc, res)
 		},
@@ -73,17 +73,40 @@ func noteWrites(out *tools.ToolInvocationOut, record recordcommits.Record) {
 	if out == nil {
 		return
 	}
-	for _, part := range []*recordcommits.Outcome{record.CommitOutcome, record.EndOutcome} {
-		if part == nil || part.Status != recordcommits.StatusApplied {
-			continue
-		}
-		for i := range part.Rows {
-			if part.Rows[i].Changed {
-				out.RecordWritten(string(part.Rows[i].Relation))
+	noteRows(out, record.CommitRequests, record.CommitOutcome)
+	notePlanProgress(out, record)
+}
+
+// noteRows states which relations one part of a commit wrote in, and by which
+// operations. Apply returns one result for each request, in order.
+func noteRows(out *tools.ToolInvocationOut, requests []recordrelations.WriteRequest, part *recordcommits.Outcome) {
+	if part == nil || part.Status != recordcommits.StatusApplied {
+		return
+	}
+	for i := range part.Rows {
+		if part.Rows[i].Changed {
+			out.RecordWritten(string(part.Rows[i].Relation))
+			if i < len(requests) {
+				out.RecordOperation(requests[i].Operation)
 			}
 		}
 	}
-	notePlanProgress(out, record)
+}
+
+// noteEnd states what the end part of a commit wrote and what it did to the turn.
+func noteEnd(out *tools.ToolInvocationOut, record recordcommits.Record) {
+	part := record.EndOutcome
+	if out == nil || part == nil || part.Status != recordcommits.StatusApplied {
+		return
+	}
+	noteRows(out, record.EndRequests, part)
+	for i, request := range record.EndRequests {
+		if request.Turn == recordrelations.TurnContinues || i >= len(part.Rows) {
+			continue
+		}
+		row := part.Rows[i]
+		out.SetTurnEffect(tools.TurnEffect{Kind: request.Turn, Operation: request.Operation, RowID: row.RowID, JobID: row.JobID})
+	}
 }
 
 // notePlanProgress states what a commit did for the plan, as update_progress
@@ -175,8 +198,7 @@ func (c *recordCommit) admit(ctx context.Context, requests []recordrelations.Wri
 	return preparers, nil
 }
 
-// approve applies the person's approval rules to each request as the tool call
-// it stands for. The requests of one commit that need a person are one card,
+// approve applies the person's approval rules to each request. The requests of one commit that need a person are one card,
 // which accepts or declines all of them.
 func (c *recordCommit) approve(ctx context.Context, requests []recordrelations.WriteRequest, answered func(context.Context, string) error) error {
 	r := c.r
@@ -209,20 +231,24 @@ func (c *recordCommit) approve(ctx context.Context, requests []recordrelations.W
 	})
 }
 
-// actsOf names the tool call that each request stands for, if any.
+// actsOf says what the rules judge of each request that they can be about.
 func (c *recordCommit) actsOf(requests []recordrelations.WriteRequest) error {
 	c.acts = []*policyAct{}
 	for _, request := range requests {
-		tool, args, err := c.r.writes.Store.Act(request)
+		spec, op, ok := recordrelations.OperationOf(c.r.writes.Relations, request)
+		if !ok {
+			return fmt.Errorf("record write names unknown operation %q", request.Operation)
+		}
+		if op.Approval.Unjudged != "" {
+			continue
+		}
+		act, err := c.r.writes.Store.Act(request)
 		if err != nil {
 			return err
 		}
-		if tool == "" {
-			continue
-		}
-		tc := requestContext(c.tc, tool)
+		tc := requestContext(c.tc, rowOperation(spec, op, request, act))
 		c.acts = append(c.acts, &policyAct{
-			recordOperation: request.Operation, tool: tool, profileID: tc.ProfileID(), args: args, tc: &tc,
+			tool: op.ID, profileID: tc.ProfileID(), args: act.Args, tc: &tc,
 			refused: func(err error) error { return refusedRequest(request, err) },
 			source:  func() tools.InvocationSource { return c.tc.Source },
 		})
@@ -230,14 +256,23 @@ func (c *recordCommit) actsOf(requests []recordrelations.WriteRequest) error {
 	return nil
 }
 
+// rowOperation is the declared operation filled with the values of the request.
+func rowOperation(spec *recordrelations.WriteSpec, op recordrelations.WriteOperation, request recordrelations.WriteRequest, act recordcommits.Act) *hitl.RowOperation {
+	row := &hitl.RowOperation{
+		Tier: op.Approval.Tier, Title: op.Approval.Title, Text: op.Approval.Describe(spec.Columns, request), IfWrong: op.Approval.IfWrong,
+		ReleasedTools: op.ReleasedTools,
+	}
+	for _, file := range act.Files {
+		row.Files = append(row.Files, hitl.NativePathTarget{Path: file.Path, Write: file.Write})
+	}
+	return row
+}
+
 // requestContext is the tool call's context without what belongs to the command
 // that ran the SQL.
-func requestContext(tc tools.ToolContext, tool string) tools.ToolContext {
-	entry := tools.Invocation{ActionEntry: tc.Invocation.ActionEntry}
-	tc.Invocation, tc.Execution = entry, tools.InvocationExecution{}
-	if contract, ok := toolcontract.Lookup(tool); ok {
-		tc.Invocation.Contract = contract
-	}
+func requestContext(tc tools.ToolContext, row *hitl.RowOperation) tools.ToolContext {
+	tc.Invocation = tools.Invocation{ActionEntry: tc.Invocation.ActionEntry, Row: row}
+	tc.Execution = tools.InvocationExecution{}
 	return tc
 }
 
@@ -274,9 +309,17 @@ func (r *Records) reviewCommit(ctx context.Context, tc tools.ToolContext, review
 		Scope:      first.Scope, Resources: first.Resources,
 	}
 	acts := make([]any, len(reviews))
+	var titles []string
 	for i, review := range reviews {
-		acts[i] = review.Request.ProposedAction.Invocation.Args
+		invocation := review.Request.ProposedAction.Invocation
+		acts[i] = invocation.Args
+		if !slices.Contains(titles, invocation.Row.Title) {
+			titles = append(titles, invocation.Row.Title)
+		}
 	}
+	row := *first.Invocation.Row
+	row.Title = strings.Join(titles, ", ")
+	action.Invocation.Row = &row
 	action.Invocation.Args = map[string]any{"requests": acts}
 	plan, decision, err := hitl.ComposeActionApprovals(action, reviews)
 	if err != nil {

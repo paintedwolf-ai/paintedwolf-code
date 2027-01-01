@@ -39,6 +39,13 @@ type DecisionRecord struct {
 	ArtifactIDsJSON string
 	RetryOf         string
 	LatestState     DecisionTransition
+	// WorkerID, Worker and Round name who asked, and are empty when the round is
+	// gone.
+	WorkerID, Worker string
+	Round            int64
+	// AskedAt and AnsweredAt are stored times. AnsweredAt is empty unless the
+	// decision was answered.
+	AskedAt, AnsweredAt string
 }
 
 // RecordDecisionOpenedTx records the immutable opening row in
@@ -172,8 +179,12 @@ func ClearDecisionsOfJobTx(ctx context.Context, tx *sql.Tx, jobID string, at tim
 const decisionLogSelect = `
 	SELECT o.decision_id, o.job_id,
 	       o.question, o.options_json, o.blocker_class, o.artifact_ids_json,
-	       COALESCE(o.retry_of, ''), latest.transition
+	       COALESCE(o.retry_of, ''), latest.transition,
+	       COALESCE(w.id, ''), COALESCE(w.name, ''), COALESCE(r.ordinal, 0), o.created_at,
+	       CASE latest.transition WHEN 'answered' THEN latest.created_at ELSE '' END
 	FROM worker_decision_log o
+	LEFT JOIN worker_rounds r ON r.job_id = o.job_id
+	LEFT JOIN workers w ON w.id = r.worker_id
 	JOIN worker_decision_log latest ON latest.decision_id = o.decision_id
 	 AND latest.transition = COALESCE(
 	       (SELECT 'answered' FROM worker_decision_log t WHERE t.decision_id = o.decision_id AND t.transition = 'answered'),
@@ -216,6 +227,7 @@ func ListDecisionsTx(ctx context.Context, tx *sql.Tx, sessionID string, isWorker
 			&r.DecisionID, &r.JobID,
 			&r.Question, &r.OptionsJSON, &r.BlockerClass, &r.ArtifactIDsJSON,
 			&r.RetryOf, &latest,
+			&r.WorkerID, &r.Worker, &r.Round, &r.AskedAt, &r.AnsweredAt,
 		); err != nil {
 			return nil, err
 		}

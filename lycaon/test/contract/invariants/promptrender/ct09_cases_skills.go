@@ -108,6 +108,7 @@ func atomRefs(atom string) []string {
 // commandFacts are reader facts that commandEffectFlags derives from the
 // offered command and the admitted command effects.
 var commandFacts = []string{
+	"command_runs_programs",
 	"profile_command_mutation", "profile_command_external_exec", "profile_command_network_egress",
 	"token_session_owned_process_control",
 	"can_command_verify", "can_request_command_verify", "can_command_external_selector",
@@ -636,9 +637,9 @@ func (p *skillCaseProducer) skillDerived(site interactions.ConditionSite, recipi
 	has := func(a string) bool { return slices.Contains(site.Atoms, a) }
 	if recipient == interactions.RecipientWorker {
 		for _, a := range rootAtoms {
-			if has("profile_has_command") && has(a) {
+			if has("command_runs_programs") && has(a) {
 				c.Implications = append(c.Implications, independence.Implication{
-					If: "profile_has_command", Then: a, Source: srcWorkerWorkspace,
+					If: "command_runs_programs", Then: a, Source: srcWorkerWorkspace,
 				})
 			}
 		}
@@ -654,7 +655,7 @@ func (p *skillCaseProducer) skillDerived(site interactions.ConditionSite, recipi
 	if recipient != interactions.RecipientCoordinator {
 		return c
 	}
-	for _, tool := range []string{"profile_has_command", "profile_has_command_output", "profile_has_render_view", "profile_has_skills_read"} {
+	for _, tool := range []string{"command_runs_programs", "profile_has_command_output", "profile_has_render_view", "profile_has_skills_read"} {
 		for _, root := range rootAtoms {
 			if has(tool) && has(root) {
 				c.Implications = append(c.Implications, independence.Implication{If: tool, Then: root, Source: srcCoordinatorNoFolder})

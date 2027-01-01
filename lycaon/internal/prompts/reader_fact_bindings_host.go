@@ -20,6 +20,7 @@ const (
 	readerSourceAgentHasSkill     = "github.com/lycaon/lycaon/internal/prompts.publishAgentHasSkillFamily"
 	readerSourceCanRun            = "github.com/lycaon/lycaon/internal/prompts.publishCanRunFamily"
 	readerSourceCanRead           = "github.com/lycaon/lycaon/internal/prompts.publishCanReadFamily"
+	readerSourceCanWrite          = "github.com/lycaon/lycaon/internal/prompts.publishCanWriteFamily"
 )
 
 var readerBindingSetCache pathCache[*ReaderBindingSet]
@@ -90,6 +91,7 @@ func turnCapabilityReaderRegistrations() []ReaderBindingRegistration {
 		NewReaderScalarBinding(ReaderFactRunnerInlineWaitSeconds, catalogSrc, allRoles, ReaderCaptureCatalogProjection, ReaderAbsenceZeroDefault, ReaderAuthorityCatalog),
 		NewReaderScalarBinding(ReaderFactRunnerParkSeconds, catalogSrc, allRoles, ReaderCaptureCatalogProjection, ReaderAbsenceZeroDefault, ReaderAuthorityCatalog),
 		NewReaderScalarBinding(ReaderFactPlanStubHeadings, catalogSrc, allRoles, ReaderCaptureCatalogProjection, ReaderAbsenceZeroDefault, ReaderAuthorityCatalog),
+		NewReaderScalarBinding(ReaderFactWorkerStartLimits, catalogSrc, allRoles, ReaderCaptureCatalogProjection, ReaderAbsenceZeroDefault, ReaderAuthorityCatalog),
 		NewReaderScalarBinding(ReaderFactPlanResearchDepths, catalogSrc, allRoles, ReaderCaptureCatalogProjection, ReaderAbsenceZeroDefault, ReaderAuthorityCatalog),
 		NewReaderScalarBinding(ReaderFactHasWorkspaceRoots, buildSrc, allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
 		NewReaderScalarBinding(ReaderFactMultiRoot, buildSrc, allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
@@ -125,6 +127,7 @@ func profileAndRunnerReaderRegistrations() []ReaderBindingRegistration {
 	allRoles := ReaderApplicability{AllRoles: true}
 	return []ReaderBindingRegistration{
 		NewReaderScalarBinding(ReaderFactProfileCommandMutation, buildSrc, allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
+		NewReaderScalarBinding(ReaderFactCommandRunsPrograms, buildSrc, allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
 		NewReaderScalarBinding(ReaderFactProfileCommandExternalExec, buildSrc, allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
 		NewReaderScalarBinding(ReaderFactProfileCommandNetworkEgress, buildSrc, allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
 		NewReaderScalarBinding(ReaderFactTokenSessionOwnedProcessControl, buildSrc, allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
@@ -207,8 +210,6 @@ func roleWorkerOutputRegistrations() []ReaderBindingRegistration {
 		NewReaderScalarBinding(ReaderFactStepWrites, workerSrc(ReaderSourceDerived), workerApp, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
 		NewReaderScalarBinding(ReaderFactCardMayDispatch, coordSrc(ReaderSourceSurface), coordApp, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
 		NewReaderScalarBinding(ReaderFactCardMayDispatch, workerSrc(ReaderSourceDerived), workerApp, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
-		NewReaderScalarBinding(ReaderFactWorkerCheckIns, coordSrc(ReaderSourceDerived), coordApp, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
-		NewReaderScalarBinding(ReaderFactWorkerCheckIns, workerSrc(ReaderSourceDerived), workerApp, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
 	}
 }
 
@@ -253,6 +254,10 @@ func familyReaderRegistrations() []ReaderBindingRegistration {
 		}, allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
 		NewReaderFamilyBinding(ReaderFamilyCanRead, ReaderFactSource{
 			Symbol: readerSourceCanRead,
+			Kind:   ReaderSourceDerived,
+		}, allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
+		NewReaderFamilyBinding(ReaderFamilyCanWrite, ReaderFactSource{
+			Symbol: readerSourceCanWrite,
 			Kind:   ReaderSourceDerived,
 		}, allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
 	}

@@ -877,6 +877,9 @@ host_facts:
  - name: paintedwolf.database_relation
    type: string
    diagnostic: true
+ - name: paintedwolf.database_other_relation
+   type: string
+   diagnostic: true
  - name: paintedwolf.database_column
    type: string
    diagnostic: true
@@ -938,6 +941,12 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.database_unresolved_calls
    type: int
+   diagnostic: true
+ - name: paintedwolf.program_unstarted
+   type: int
+   diagnostic: true
+ - name: paintedwolf.program_unstarted_first
+   type: string
    diagnostic: true
  - name: paintedwolf.database_limited_files
    type: int
@@ -2104,6 +2113,18 @@ host_facts:
    type: bool
    diagnostic: true
  - name: paintedwolf.tool_command_forms
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.tool_retired_to_records
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.tool_record_command
+   type: string
+   diagnostic: true
+ - name: paintedwolf.tool_record_schema
+   type: string
+   diagnostic: true
+ - name: paintedwolf.tool_record_unplaced
    type: list<string>
    diagnostic: true
  - name: paintedwolf.tool_discovery_available

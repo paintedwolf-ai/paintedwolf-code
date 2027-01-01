@@ -14,7 +14,7 @@ The dispatch guidance below is coordinator-only: a worker applies the matching g
 | Competing approaches | Independent alternatives against one frozen rubric | Reject losers and integrate one selected result |
 | Independent fix set | Partition by root cause and non-overlapping paths | Every finding maps to exactly one worker |
 | Integrated change needs confidence | Parallel read-only review and verification workers | Findings are resolved or reported as remaining risk |
-| Complementary facts from different roles | Role set in one wave (e.g. web + repo research, research + implement){% if profile_has_record_finding %}; brief `record_finding` sharing{% endif %} | Each role's questions have grounded notes or explicit unknowns |
+| Complementary facts from different roles | Role set in one wave (e.g. web + repo research, research + implement); brief them to share findings | Each role's questions have grounded notes or explicit unknowns |
 
 Do not mix read and write workers in one slice when the read workers are expected to discover write assignments. Do not parallelize stages whose outputs determine the next stage's interface or scope.
 
@@ -22,16 +22,16 @@ Do not mix read and write workers in one slice when the read workers are expecte
 
 Host sizing integers are in [the orchestration procedure](references/orchestrate_a_large_task.md) (**Sizing by shape**{% if profile_has_skills_read and root_count %}, rendered at `skills_read`{% endif %}). This file is topology-only.
 
-Every row above names what to count — components, root causes, configuration groups, areas, roles, approaches. That count is the wave. Prefer{% if profile_has_task %} another focused `task` over a kitchen-sink brief, and{% endif %} a role set{% if profile_has_record_finding %} with `record_finding` sibling notes{% endif %} when complementary agents should share facts mid-flight.
+Every row above names what to count — components, root causes, configuration groups, areas, roles, approaches. That count is the wave. Prefer one more focused worker over a brief that holds everything, and a role set when complementary agents should share facts mid-flight.
 
 ## Dependencies and shared agreements
 
-{% if profile_has_task %}Name dependencies in the dispatch fields rather than hoping waves line up:
+{% if can_write.workers_insert %}Name dependencies in the columns of the worker rather than hoping waves line up:
 
-- `after_workers` — the consumer worker starts only after each listed producer worker delivers a complete result and its write changes land. A producer sent back for corrections holds its consumers until it delivers again. Use it for stages that build on landed output, and do not combine it with `scope.base_overlay_id`.
-- `scope.base_overlay_id` — stacks a fresh write worker on a pending result handle so both workers edit the same line of work; the base result must still promote for the stack to land.
-{% if profile_has_instruct_worker %}- Follow-up for an existing worker goes through `instruct_worker`, not `task`: the worker keeps its conversation and workspace, so it is not a way to pick up a sibling's new edits before they land.{% endif %}
-- `shared_context` — up to 8192 bytes of interface agreements copied to each collaborating worker; give every collaborator the same text so their interfaces cannot diverge.{% else %}Report dependencies and shared interface agreements to the parent, which names them in the dispatch fields.{% endif %}
+- `after_workers` — the consumer worker starts only after each listed producer worker delivers a complete result and its write changes land. A producer sent back for corrections holds its consumers until it delivers again. Use it for stages that build on landed output, and do not combine it with `base_overlay_id`.
+- `base_overlay_id` in `scope` — stacks a fresh write worker on a pending result handle so both workers edit the same line of work; the base result must still promote for the stack to land.
+{% if can_write.instructions_insert %}- Follow-up for an existing worker goes through an instruction, not a new worker: the worker keeps its conversation and workspace, so it is not a way to pick up a sibling's new edits before they land.{% endif %}
+- `shared_context` — up to 8192 bytes of interface agreements copied to each collaborating worker; give every collaborator the same text so their interfaces cannot diverge.{% else %}Report dependencies and shared interface agreements to the parent, which names them when it starts the workers.{% endif %}
 
 ## Self-contained worker brief
 

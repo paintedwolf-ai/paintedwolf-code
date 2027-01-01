@@ -398,10 +398,9 @@ func reachedActionKey(eval platform.PolicyContext) string {
 	return "action\x00" + key + "\x00" + eval.NativeOperation.Invocation().Scope.Directory
 }
 
-// policyAct is one act that the policy judges: a tool call, or a record write
-// that stands for one. Its context keeps what a person has reviewed.
+// policyAct is one act that the policy judges: a tool call, or a record write,
+// whose tool is then the name of its operation. Its context keeps what a person has reviewed.
 type policyAct struct {
-	recordOperation           string
 	tool, profileID           string
 	args                      map[string]any
 	tc                        *tools.ToolContext
@@ -438,7 +437,6 @@ func (b *Boundary) judge(ctx context.Context, act *policyAct) error {
 		act.tc.Source = act.source()
 	}
 	act.eval = b.preInvokePolicyContext(act.tool, act.profileID, act.args, *act.tc, act.confine)
-	act.eval.RecordWriteOperation = act.recordOperation
 	act.eval.EntryTool = cmp.Or(act.eval.EntryTool, act.answered)
 	if act.settled != nil && *act.settled == hitl.ActionKeyForCurrentReview(proposedActionFromPolicy(act.eval)) {
 		return nil

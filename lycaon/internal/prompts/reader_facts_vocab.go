@@ -250,9 +250,24 @@ func (v ReaderFactVocabulary) memberInDomain(spec readerfactspec.Family, member 
 		return toolcontract.IsDeclaredCommandProgram(member)
 	case "database_tables":
 		return recordrelations.IsQueryTable(member)
+	case "record_operations":
+		return slices.Contains(RecordOperationFacts(), member)
 	default:
 		return false
 	}
+}
+
+// recordOperationFact is the can_write member of a record operation. A template
+// reads a dot as a step into a map.
+func recordOperationFact(id string) string { return strings.ReplaceAll(id, ".", "_") }
+
+// RecordOperationFacts lists the members of can_write.
+func RecordOperationFacts() []string {
+	ids := recordrelations.WriteOperations()
+	for i, id := range ids {
+		ids[i] = recordOperationFact(id)
+	}
+	return ids
 }
 
 // CheckTemplateVocabulary validates reserved-prefix variable references and

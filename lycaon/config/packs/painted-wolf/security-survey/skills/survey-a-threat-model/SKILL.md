@@ -16,4 +16,4 @@ For a scoped diff or code review, follow [review a change](references/review_a_c
    - `hardening` — real improvement; not exploitable under the stated model; omit `severity`
    - `accepted_residual` — only if this repo documented the residual; omit `severity`
 6. Adjudicate scan warnings from source without pre-classifying them as noise. Record only claims you grounded. Unreviewed areas and incomplete bound scans go in `remaining_risk`, not as issues. An empty vulnerability set is a successful closeout.
-7. Finish with citation triples plus the optional `claim` / `adversary` / `precondition` / `severity` fields. Do not treat the Findings plane{% if profile_has_record_finding %} (`record_finding` peer notes){% endif %} as the closeout.
+7. Finish with citation triples plus the optional `claim` / `adversary` / `precondition` / `severity` fields. Findings shared with other workers are not the result; deliver it.

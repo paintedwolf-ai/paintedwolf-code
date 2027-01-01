@@ -48,8 +48,21 @@
 # write         optional write block declaring owner rules, admitted forms,
 #               column authority (agent | host) and optional shape, closed
 #               values and referenced row, settle point
-#               (commit | invocation_end), qualified Go service function and
-#               effect class (host_state | workspace | egress | credential)
+#               (commit | invocation_end), turn (ends | parks) for a row that
+#               decides the turn of its call, qualified Go service function and
+#               effect class (host_state | workspace | egress | credential).
+#               An operation's id is its lasting name: a person's rules, answers
+#               and settings know it by that name. approval is what its card says:
+#               tier (reversible | recoverable | irreversible), title, and text
+#               with {column} for a value of the row; a line whose columns are
+#               all empty is left out. if_wrong says what a mistaken yes leads
+#               to; only a reversible change of host_state needs none.
+#               approval: { unjudged: reason } instead for
+#               an operation that no rule can be about. released_tools are the
+#               retired tools whose rules and denials hold for the operation too.
+#               released_calls says how a call of one is written as the operation:
+#               each argument is the column of its name unless set, columns or
+#               where say otherwise; each is the argument with one row per element
 # Every entry states either fields or reader.
 
 outcome_notices_unknown: "row outcomes could not be read; inspect your rows before relying on them"
@@ -530,6 +543,21 @@ relations:
           host_defaults: [name, results_ahead]
           permanent_rows: true
           opens_new_round: true
+          approval:
+            tier: recoverable
+            title: Start a worker
+            text: |-
+              Name: {name}
+              Role: {agent_type}
+              Work from the workflow: {workflow_work_id}
+              Reviews the result of: {review_of}
+              Brief: {brief}
+              Scope: {scope}
+              Files: {files}
+              Starts after: {after_workers}
+              Shared context: {shared_context}
+              Results it may run ahead of: {results_ahead}
+            if_wrong: The worker does work that you did not want. A worker that may write changes only its own copy until its result is taken over.
           released_tools: [task]
         - id: workers.stop
           owner:
@@ -542,7 +570,15 @@ relations:
           ask: allowed
           stable_key: [worker_id]
           permanent_rows: true
+          approval:
+            tier: reversible
+            title: Stop a worker
+            text: |-
+              Worker: {name}
+              Reason: {stop_reason}
           released_tools: [worker_cancel]
+          released_calls:
+            worker_cancel: { set: { stop: requested }, columns: { stop_reason: reason }, where: { name: worker } }
         - id: workers.results_ahead
           owner:
             - role: coordinator_workers
@@ -552,6 +588,8 @@ relations:
           effect: host_state
           stable_key: [worker_id]
           permanent_rows: true
+          approval:
+            unjudged: it only says how many results a running worker may be ahead of its reader
   worker_rounds:
     database: records
     kind: coordination
@@ -604,6 +642,118 @@ relations:
     completeness: retained_body
     subject: workers
     reader: none
+  notes:
+    database: records
+    kind: coordination
+    owner: workers
+    evidence: { kind: none }
+    untrusted: [text]
+    persistable: false
+    completeness: retained_body
+    subject: workers
+    reader: none
+    watch:
+      kind: state
+      revision_scope: session
+      revision_inputs:
+        - { store: main, table: worker_messages, contract: transactional }
+        - { store: main, table: worker_message_replies, contract: transactional }
+        - { store: main, table: worker_rounds, contract: transactional }
+        - { store: main, table: workers, contract: transactional }
+      keys:
+        - { columns: [note_id], stability: stable, disclosure: retained }
+    write:
+      columns:
+        note_id: host
+        worker_id: agent
+        seq: host
+        round: host
+        text: agent
+        needs_reply: agent
+        reply_to: { authority: agent, shape: json }
+        created_at: host
+      operations:
+        - id: notes.insert
+          owner:
+            - role: worker_leg
+              host_columns: [worker_id]
+            - role: coordinator_workers
+              required_columns: [worker_id]
+              forbidden_columns: [needs_reply]
+          forms: [insert, insert_select]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/worker.(*NoteRows).Apply
+          effect: host_state
+          ask: allowed
+          stable_key: [note_id]
+          id_column: note_id
+          defaults: { needs_reply: 0 }
+          permanent_rows: true
+          immutable_rows: true
+          approval:
+            tier: reversible
+            title: Send a message
+            text: |-
+              To the worker: {worker_id}
+              Message: {text}
+              Answers the messages: {reply_to}
+  instructions:
+    database: records
+    kind: coordination
+    owner: workers
+    worker_rows: none
+    evidence: { kind: none }
+    untrusted: [text, goal]
+    persistable: false
+    completeness: retained_body
+    subject: workers
+    reader: none
+    watch:
+      kind: state
+      revision_scope: session
+      revision_inputs:
+        - { store: main, table: worker_messages, contract: transactional }
+        - { store: main, table: worker_message_replies, contract: transactional }
+        - { store: main, table: worker_rounds, contract: transactional }
+        - { store: main, table: workers, contract: transactional }
+      keys:
+        - { columns: [instruction_id], stability: stable, disclosure: retained }
+    write:
+      columns:
+        instruction_id: host
+        worker_id: agent
+        text: agent
+        goal: agent
+        agent_type: agent
+        seq: host
+        outcome: host
+        round: host
+        job_id: host
+        created_at: host
+      operations:
+        - id: instructions.insert
+          owner:
+            - role: coordinator_workers
+              required_columns: [worker_id]
+          forms: [insert, insert_select]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/worker.(*InstructionRows).Apply
+          effect: host_state
+          ask: allowed
+          stable_key: [instruction_id]
+          id_column: instruction_id
+          permanent_rows: true
+          immutable_rows: true
+          opens_new_round: true
+          approval:
+            tier: recoverable
+            title: Direct a worker
+            text: |-
+              Worker: {worker_id}
+              Instructions: {text}
+              New goal: {goal}
+              New agent: {agent_type}
+            if_wrong: The worker does work that you did not want. A worker that may write changes only its own copy until its result is taken over.
   path_reservations:
     database: records
     kind: coordination
@@ -639,7 +789,14 @@ relations:
           effect: host_state
           stable_key: [path, task_id]
           key_at_commit: true
+          approval:
+            tier: reversible
+            title: Reserve a path for a worker
+            text: |-
+              Path: {path}
           released_tools: [handoff_reserve, handoff_init]
+          released_calls:
+            handoff_reserve: { each: paths, columns: { path: paths } }
         - id: path_reservations.release
           owner:
             - role: worker_leg
@@ -648,7 +805,14 @@ relations:
           service: github.com/lycaon/lycaon/internal/call.(*ReservationRows).Apply
           effect: host_state
           stable_key: [path, task_id]
+          approval:
+            tier: reversible
+            title: Release a path that a worker reserved
+            text: |-
+              Path: {path}
           released_tools: [handoff_release, handoff_release_all]
+          released_calls:
+            handoff_release: { each: paths, where: { path: paths } }
   overlay_paths:
     database: records
     kind: coordination
@@ -706,6 +870,13 @@ relations:
           permanent_rows: true
           immutable_rows: true
           defaults: { ref: "" }
+          approval:
+            tier: reversible
+            title: Save a finding for the other workers
+            text: |-
+              Summary: {summary}
+              Details: {body}
+              Reference: {ref}
           released_tools: [record_finding]
 
   review_runs:
@@ -1385,6 +1556,13 @@ relations:
           id_column: id
           defaults: { state: pending }
           permanent_rows: true
+          approval:
+            tier: reversible
+            title: Add an item to the plan
+            text: |-
+              Item: {label}
+              State: {state}
+              Position: {position}
           released_tools: [update_progress]
         - id: plan.update
           owner:
@@ -1396,6 +1574,13 @@ relations:
           ask: allowed
           stable_key: [id]
           permanent_rows: true
+          approval:
+            tier: reversible
+            title: Change an item of the plan
+            text: |-
+              Item: {label}
+              State: {state}
+              Position: {position}
           released_tools: [update_progress]
   plan_checks:
     database: records
@@ -1445,6 +1630,20 @@ relations:
           defaults: { decision: unverified, reason: awaiting_receipt }
           permanent_rows: true
           immutable_rows: true
+          approval:
+            tier: reversible
+            title: Add a check to an item of the plan
+            text: |-
+              Plan item: {plan_id}
+              Kind: {kind}
+              Checks: {artifact_kind} {artifact_identity}
+              Version: {artifact_version}
+              Selects: {selector}
+              Checked with: {checker}
+              Action: {action_selector}
+              Expected: {expected}
+              At least: {minimum}
+              At most: {maximum}
           released_tools: [update_progress]
   result_acknowledgements:
     database: records
@@ -1473,6 +1672,11 @@ relations:
           permanent_rows: true
           immutable_rows: true
           read_back_staged_only: true
+          approval:
+            tier: reversible
+            title: Note that a result was read
+            text: |-
+              Result: {task_id}
           released_tools: [update_progress]
   events:
     database: records
@@ -1609,7 +1813,7 @@ relations:
     completeness: delivery_only
     subject: none
     reader: none
-  decision_details:
+  decision_requests:
     database: records
     kind: coordination
     owner: workers
@@ -1625,7 +1829,153 @@ relations:
       revision_inputs:
         - { store: main, table: worker_decision_log, contract: transactional }
       keys:
-        - { columns: [id], stability: stable, disclosure: retained }
+        - { columns: [request_id], stability: stable, disclosure: retained }
+    write:
+      columns:
+        request_id: host
+        worker_id: host
+        worker: host
+        round: host
+        question: agent
+        options: { authority: agent, shape: json }
+        blocker_class: { authority: agent, values: [decision, checkpoint, sandbox] }
+        artifact_id: agent
+        artifact_ids: { authority: agent, shape: json }
+        retry_of: host
+        state: host
+        created_at: host
+        answered_at: host
+      operations:
+        - id: decision_requests.insert
+          owner:
+            - role: worker_leg
+          forms: [insert]
+          settles: invocation_end
+          turn: parks
+          service: github.com/lycaon/lycaon/internal/session/decisions.(*RequestRows).Apply
+          effect: host_state
+          ask: allowed
+          stable_key: [request_id]
+          id_column: request_id
+          permanent_rows: true
+          immutable_rows: true
+          defaults: { blocker_class: decision }
+          approval:
+            tier: reversible
+            title: Ask the coordinator for a decision
+            text: |-
+              Question: {question}
+              Options: {options}
+          released_tools: [request_decision]
+  decision_answers:
+    database: records
+    kind: coordination
+    owner: workers
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    subject: none
+    reader: none
+    write:
+      own_rows: true
+      columns:
+        request_id: { authority: agent, references: { relation: decision_requests, column: request_id } }
+        answer: agent
+        relayed_question_id: { authority: agent, references: { relation: user_questions, column: question_id } }
+      operations:
+        - id: decision_answers.insert
+          owner:
+            - role: coordinator_session
+          forms: [insert, insert_select]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/worker.(*DecisionAnswerRows).Apply
+          effect: host_state
+          ask: allowed
+          stable_key: [request_id]
+          permanent_rows: true
+          immutable_rows: true
+          read_back_staged_only: true
+          approval:
+            tier: reversible
+            title: Answer a worker's question
+            text: |-
+              Answer: {answer}
+          released_tools: [answer_decision]
+          released_calls:
+            answer_decision:
+              expressions:
+                request_id: "(SELECT request_id FROM decision_requests WHERE worker = {worker} AND state = 'waiting')"
+  user_questions:
+    database: records
+    kind: session
+    owner: workflows
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    subject: none
+    reader: none
+    write:
+      own_rows: true
+      columns:
+        question_id: host
+        prompt: agent
+        options: { authority: agent, shape: json }
+        response_type: agent
+        purpose: agent
+        artifacts: { authority: agent, shape: json }
+        secret: { authority: agent, shape: json }
+        state: host
+        answer: host
+        secret_variable: host
+        created_at: host
+        answered_at: host
+      operations:
+        - id: user_questions.insert
+          owner:
+            - role: coordinator_session
+          forms: [insert]
+          discriminator: { column: response_type, values: [text, single_choice, multi_choice], omitted: true }
+          settles: invocation_end
+          turn: parks
+          service: github.com/lycaon/lycaon/internal/workflow/inputs.(*QuestionRows).Apply
+          effect: host_state
+          ask: allowed
+          stable_key: [question_id]
+          id_column: question_id
+          permanent_rows: true
+          immutable_rows: true
+          approval:
+            tier: reversible
+            title: Ask you a question
+            text: |-
+              Question: {prompt}
+              Options: {options}
+          released_tools: [ask_user]
+          released_calls:
+            ask_user: {}
+        - id: user_questions.insert_secret
+          owner:
+            - role: coordinator_session
+          forms: [insert]
+          discriminator: { column: response_type, values: [secret] }
+          settles: invocation_end
+          turn: parks
+          service: github.com/lycaon/lycaon/internal/workflow/inputs.(*QuestionRows).Apply
+          effect: credential
+          stable_key: [question_id]
+          id_column: question_id
+          permanent_rows: true
+          immutable_rows: true
+          approval:
+            tier: reversible
+            title: Ask you for a secret
+            text: |-
+              Question: {prompt}
+              Secret: {secret}
+            if_wrong: You are asked for a secret that is not needed. Nothing is stored until you enter one.
+          released_tools: [ask_user]
   elapsed:
     database: records
     kind: session
