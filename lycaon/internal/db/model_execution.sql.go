@@ -129,16 +129,17 @@ func (q *Queries) SessionHasTurns(ctx context.Context, sessionID string) (int64,
 }
 
 const setSessionCloseoutHead = `-- name: SetSessionCloseoutHead :exec
-UPDATE session_turn_heads SET closeout_attempt_id=? WHERE session_id=?
+UPDATE session_turn_heads SET closeout_attempt_id=? WHERE session_id=? AND turn_id=?
 `
 
 type SetSessionCloseoutHeadParams struct {
 	CloseoutAttemptID sql.NullString `json:"closeout_attempt_id"`
 	SessionID         string         `json:"session_id"`
+	TurnID            string         `json:"turn_id"`
 }
 
 func (q *Queries) SetSessionCloseoutHead(ctx context.Context, arg SetSessionCloseoutHeadParams) error {
-	_, err := q.db.ExecContext(ctx, setSessionCloseoutHead, arg.CloseoutAttemptID, arg.SessionID)
+	_, err := q.db.ExecContext(ctx, setSessionCloseoutHead, arg.CloseoutAttemptID, arg.SessionID, arg.TurnID)
 	return err
 }
 
