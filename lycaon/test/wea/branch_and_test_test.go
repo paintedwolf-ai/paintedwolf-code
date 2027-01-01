@@ -14,11 +14,11 @@ import (
 
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
-	"github.com/lycaon/lycaon/internal/tools/native/reporting"
 )
 
 func TestBranchAndTestWorkflow(t *testing.T) {
@@ -62,22 +62,11 @@ func TestBranchAndTestWorkflow(t *testing.T) {
 	if got := run("external -- /bin/cat requirements.txt", 0).Stdout; !strings.Contains(got, "branch-test-api>=1,<2") {
 		t.Fatalf("survey missed the project constraint: %q", got)
 	}
-	rows := []progress.RowSpec{{Label: "Create branch", State: progress.ProgressStateDone}, {Label: "Survey dependencies", State: progress.ProgressStateDone},
+	rows := []progresstest.Item{{Label: "Create branch", State: progress.ProgressStateDone}, {Label: "Survey dependencies", State: progress.ProgressStateDone},
 		{Label: "Repair and verify tests", State: progress.ProgressStatePending}, {Label: "Verify staged bytes", State: progress.ProgressStatePending}}
 	saveProgress := func() {
 		t.Helper()
-		wireRows := make([]any, 0, len(rows))
-		for _, row := range rows {
-			wireRows = append(wireRows, map[string]any{"label": row.Label, "state": row.State})
-		}
-		owner := reporting.ProgressHandler(f.ProgressStore(), nil)
-		raw, err := f.Invoke(t, ctx, "update_progress", map[string]any{"replace": wireRows}, owner)
-		testutil.FailErr(t, "publish progress", err)
-		var outcome struct{ Status string }
-		testutil.FailErr(t, "decode progress result", json.Unmarshal([]byte(raw), &outcome))
-		if outcome.Status != "updated" {
-			t.Fatalf("progress update = %s", raw)
-		}
+		testutil.FailErr(t, "publish progress", f.ReplaceProgress(rows...))
 	}
 	saveProgress()
 	testutil.FailErr(t, "write generated tests", os.WriteFile(suite, original, 0o600))

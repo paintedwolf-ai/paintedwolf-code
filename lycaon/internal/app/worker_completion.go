@@ -40,6 +40,6 @@ func (b *serveBuilder) reportDelivered(ctx context.Context, tc tools.ToolContext
 	if tc.Effects.Out != nil {
 		tc.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) { out.WorkerReport = report })
 	}
-	revision, rootDigest := sourceledger.SettledVerificationState(ctx, tc.Source.Observations, tools.HostWriteRoot(tc))
+	revision, rootDigest := sourceledger.VerificationState(ctx, tc.Source.Observations, tools.HostWriteRoot(tc))
 	return deliveries.Seal(ctx, report.WorkerID, revision, rootDigest)
 }

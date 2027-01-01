@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolschema"
@@ -195,7 +196,7 @@ func CheckRules(c *Catalog, s Surfaces, rules *oar.RuleSet) (notes []string, err
 		}
 		for _, sc := range rule.Scenarios {
 			tool, _ := sc.Vars["tool"].(string)
-			if tool = strings.TrimSpace(tool); tool != "" && !c.KnownName(tool) && !c.operations[tool] && !refusesRetired(rule, tool) {
+			if tool = strings.TrimSpace(tool); tool != "" && !c.KnownName(tool) && !c.operations[tool] && !refusesRetired(rule, tool) && !answersRetiredCall(sc.Vars, tool) {
 				problems = append(problems, fmt.Sprintf(
 					"rule %q scenario %q: vars.tool is %q, which is not a registered tool or operation — the fixture would certify a name the host cannot produce",
 					rule.ID, sc.ID, tool))
@@ -395,4 +396,11 @@ func unreachableRemedies(c *Catalog, rule *oar.Rule, audience []string) (own, ot
 		}
 	}
 	return own, other
+}
+
+// answersRetiredCall reports a scenario that answers a call of a tool whose job
+// the records took over: the host still meets that name in a model's call.
+func answersRetiredCall(vars map[string]any, tool string) bool {
+	retired, _ := vars["tool_retired_to_records"].(bool)
+	return retired && toolcontract.RetiredToCommand(tool)
 }

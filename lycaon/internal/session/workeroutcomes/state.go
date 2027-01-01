@@ -77,10 +77,9 @@ type DeliveredWorkers func(ctx context.Context, sessionID string) (int, error)
 // delivered workers whose result awaits the coordinator.
 type DeliveredWorkerIDs func(ctx context.Context, sessionID string) ([]string, error)
 
-// AffordanceSnapshot is the per-turn worker-control tool set and observed
-// worker roster returned for a coordinator session.
+// AffordanceSnapshot is what a turn observed of a coordinator session's
+// workers.
 type AffordanceSnapshot struct {
-	Tools             []string
 	ObservedKnown     bool
 	ObservationFailed bool
 	ObservedRounds    map[string]int64

@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/test/wiring"
 
 	"github.com/google/uuid"
@@ -131,7 +133,7 @@ func TestRetirementsReplacementRoutesAndKeptTools(t *testing.T) {
 		}},
 		asks("How should empty input be handled?", "decision"),
 		api.ToolCall{ID: "w1", Name: "command", Args: map[string]any{"command": "printf 'package mod\\nvar V = 1\\n' > mod.go"}},
-		api.ToolCall{ID: "d1", Name: "complete_leg", Args: map[string]any{"leg_status": "complete", "brief": "Round 1 edit.", "objectives_met": []any{"Edited V=1"}}},
+		wiring.Delivery("d1", map[string]any{"leg_status": "complete", "summary": "Round 1 edit.", "objectives_met": []any{"Edited V=1"}}),
 	)
 	args := wiring.TaskToolArgs("implementer", "Fix mod.go.", "mod.go")
 	args["name"] = "mod-fixer"
@@ -204,16 +206,16 @@ func verifyOverlayHandlesAndWithdraw(
 	r1 := rounds[0].ResultID
 
 	call.Identity.ToolCallID = uuid.NewString()
-	_, err = h.ToolRegistry.Run(ctx, "preview_overlay", map[string]any{"overlay_id": r1}, call)
+	_, err = worker.PreviewResult(ctx, h.Workers.Merge, h.Workers.Ops, sess.ID, r1)
 	testutil.FailErr(t, "preview_overlay R1", err)
 
 	call.Identity.ToolCallID = uuid.NewString()
-	_, err = h.ToolRegistry.Run(ctx, "shelve_overlay", map[string]any{"overlay_id": r1, "reason": "Hold while checking round 2"}, call)
+	_, err = h.Decide(t, call, recordrelations.Shelvings, map[string]any{"overlay_id": r1, "reason": "Hold while checking round 2"})
 	testutil.FailErr(t, "shelve_overlay R1", err)
 
 	scripts.Push("implementer",
 		api.ToolCall{ID: "w2", Name: "command", Args: map[string]any{"command": "printf 'package mod\\nvar V = 999\\n' > mod.go"}},
-		api.ToolCall{ID: "d2", Name: "complete_leg", Args: map[string]any{"leg_status": "complete", "brief": "Round 2 experiment.", "objectives_met": []any{"Tried V=999"}}},
+		wiring.Delivery("d2", map[string]any{"leg_status": "complete", "summary": "Round 2 experiment.", "objectives_met": []any{"Tried V=999"}}),
 	)
 	call.Identity.ToolCallID = uuid.NewString()
 	call.Turn.TurnWorkerRoster = wiring.ObserveTurnWorkerRoster(t, ctx, h, sess.ID)
@@ -227,11 +229,11 @@ func verifyOverlayHandlesAndWithdraw(
 
 	// Rejecting R2 drops only R2 and restores R1's checkpoint for promotion.
 	call.Identity.ToolCallID = uuid.NewString()
-	_, err = h.ToolRegistry.Run(ctx, "reject_overlay", map[string]any{"overlay_id": r2, "reason": "Drop experiment"}, call)
+	_, err = h.Decide(t, call, recordrelations.Rejections, map[string]any{"overlay_id": r2, "reason": "Drop experiment"})
 	testutil.FailErr(t, "reject_overlay R2", err)
 
 	call.Identity.ToolCallID = uuid.NewString()
-	_, err = h.ToolRegistry.Run(ctx, "promote_overlay", map[string]any{"overlay_id": r1}, call)
+	_, err = h.Decide(t, call, recordrelations.Landings, map[string]any{"overlay_id": r1})
 	testutil.FailErr(t, "promote_overlay R1", err)
 	landed, err := os.ReadFile(filepath.Join(dir, "mod.go"))
 	testutil.FailErr(t, "read landed mod.go", err)
@@ -239,9 +241,7 @@ func verifyOverlayHandlesAndWithdraw(
 		t.Fatalf("landed mod.go = %q, want R1 content V = 1", string(landed))
 	}
 
-	call.Identity.ToolCallID = uuid.NewString()
-	_, err = h.ToolRegistry.Run(ctx, "update_progress", h.ProgressUpdateArgs(t, ctx, sess.ID, "## Progress\n- [x] mod-fixer landed\n"), call)
-	testutil.FailErr(t, "update_progress", err)
+	h.WritePlan(t, ctx, sess.ID, "## Progress\n- [x] mod-fixer landed\n")
 
 	run, err := h.Workflows.Manager.Store.Runs.ActiveBySession(ctx, sess.ID)
 	testutil.FailErr(t, "read session workflow run", err)
@@ -308,7 +308,7 @@ func TestRetirementsHistoricalTranscriptReadback(t *testing.T) {
 	if evRec.Kind != "" {
 		t.Fatalf("retired non-observation tool unexpectedly minted evidence kind %q", evRec.Kind)
 	}
-	for _, repl := range []string{"instruct_worker", "shelve_overlay"} {
+	for _, repl := range []string{"instruct_worker"} {
 		replRec := evidence.BuildEvidenceRecord(evidence.CitationRoots{ProjectDir: dir}, repl, map[string]any{}, evidence.ToolOutput{Body: `{"status":"ok"}`})
 		if replRec.Kind == "" || replRec.Fidelity != evidence.FidelityStructured {
 			t.Fatalf("replacement tool %q failed to build structured evidence record: %+v", repl, replRec)

@@ -78,7 +78,7 @@ func TestPassOnAnotherBranchDoesNotEndTheWindowsWait(t *testing.T) {
 	other := t.TempDir()
 	testutil.FailErr(t, "write other tree", os.WriteFile(filepath.Join(other, "other.txt"), []byte("other\n"), 0o600))
 	testutil.FailErr(t, "pass on another branch", store.Inventory.EnsureInventory(ctx, InventoryRequest{
-		ProjectID: "p1", Roots: []RootSpec{{ID: "r1", BranchID: sourcebranch.ID("worktree:other"), Path: other}}, Force: true, Wait: true,
+		ProjectID: "p1", Roots: []RootSpec{{ID: "r1", BranchID: sourcebranch.ID("worktree:other"), Path: other}}, Force: true,
 	}))
 	if window.IsSettled() {
 		t.Fatal("a pass on another branch ended the wait")

@@ -3,5 +3,4 @@ tools:
   - restore_version
   - workers.insert
   - instructions.insert
-  - plan_from_blueprint
   - write

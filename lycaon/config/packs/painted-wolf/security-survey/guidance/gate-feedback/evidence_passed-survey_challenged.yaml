@@ -9,4 +9,4 @@ missing_signals:
     fix: "Start every owed reviewer{% if context.review_agents %} ({{ context.review_agents }}){% endif %} on the stamped claims, wait for their envelopes, then submit CHALLENGED or NEEDS_INVESTIGATION — a terminal verdict needs a succeeded envelope from each."
 satisfy:
   - "Start every owed reviewer{% if context.review_agents %} ({{ context.review_agents }}){% endif %} together and wait for their results."
-  - "Then call `submit_verdict` with `verdict: CHALLENGED` or `NEEDS_INVESTIGATION` and one `challenges` entry per stamped claim id (`status` survives or refuted, the skeptic's statement, and its `path:line`)."
+  - "Then record the verdict in `verdicts` with `verdict: CHALLENGED` or `NEEDS_INVESTIGATION` and one `challenges` entry per stamped claim id (`status` survives or refuted, the skeptic's statement, and its `path:line`)."

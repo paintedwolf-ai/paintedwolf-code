@@ -159,6 +159,13 @@ func TestRecordsCommandScopeRealDispatcher(t *testing.T) {
 		t.Fatalf("allowed root_relations scan_runs query failed: status=%d stdout=%q stderr=%q refusal=%+v", got.Status, got.Stdout, got.Stderr, got.Refusal)
 	}
 
+	// The fixture watches no query, so a wait that this scope admits fails later.
+	for _, script := range []string{`wait "$db/records.db" 'SELECT 1'`, `subscribe 'SELECT 1'`} {
+		if got := callComposedProgram(t, f, script); got.Refusal != nil && got.Refusal.Code == policycode.CommandRecordsNotAvailable.String() {
+			t.Fatalf("records-scope %q: refusal=%+v", script, got.Refusal)
+		}
+	}
+
 	// Refused forms: ordinary attached root bearing the "skills" label (including input redirect),
 	// non-skill operands (including sed -n -e and cat -n), script-driven reads/writes,
 	// redirects, forbidden commands, and root source tables outside root_relations.
@@ -175,6 +182,8 @@ func TestRecordsCommandScopeRealDispatcher(t *testing.T) {
 		`cat "` + installedSkillFile + `" > out.txt`,
 		`ls .`,
 		`sqlite3 outside.db 'SELECT 1'`,
+		`wait outside.db 'SELECT 1'`,
+		`subscribe outside.db 'SELECT 1'`,
 		`sqlite3 -readonly "$db/root.db" 'SELECT COUNT(*) FROM files'`,
 		`sqlite3 -readonly "$db/root.db" 'SELECT * FROM definitions'`,
 	} {

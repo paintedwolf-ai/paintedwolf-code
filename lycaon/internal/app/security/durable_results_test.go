@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hostlock"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/recall"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/session"
@@ -251,17 +252,19 @@ func TestSweepLeavesNoStoredCopyOfALateSecret(t *testing.T) {
 		t.Error(where)
 	}
 	for _, handle := range []string{command, watch} {
-		answer, err := recall.NewService(r.store.DB().(db.ReadHandle), r.dataDir).Answer(ctx, recall.Request{
-			Query: "handle:" + handle, Caller: recall.Caller{SessionID: "root-1", ProjectID: testdbseed.DefaultProjectID},
+		readers := &recordrelations.Readers{}
+		recall.NewService(r.store.DB().(db.ReadHandle), r.dataDir).BindRelations(readers, recall.RelationCaller{
+			ProjectID: testdbseed.DefaultProjectID, Topology: recordrelations.Topology{SessionID: "root-1", RootSessionID: "root-1"},
 		})
-		testutil.FailErr(t, "recall "+handle, err)
+		lines, _, err := readers.ObservationLines(ctx, recordrelations.Request{Equal: map[string]any{"handle_id": handle}})
+		testutil.FailErr(t, "read "+handle, err)
 		// The worker's result of the same handle is in reach too.
 		var recalled string
-		for _, hit := range answer.Hits {
-			recalled += strings.Join(hit.Body, "\n") + "\n"
+		for _, line := range lines {
+			recalled += line.Text + "\n"
 		}
 		if strings.Contains(recalled, token) || !strings.Contains(recalled, reference) || !strings.Contains(recalled, "public closing") {
-			t.Errorf("recall of %s does not give the screened result", handle)
+			t.Errorf("%s does not read as the screened result", handle)
 		}
 	}
 	// A masked value that spanned lines leaves the lines after it in place.

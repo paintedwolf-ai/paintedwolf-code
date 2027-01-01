@@ -195,6 +195,8 @@ type Result struct {
 	UncreditedRecordReads []UncreditedRecordRead
 	// RecordPins lists the records whose rows were written to stdout.
 	RecordPins []RecordPin
+	// ShownEnds lists the work whose end the rows written to stdout showed.
+	ShownEnds []recordrelations.End
 	// UnlistedValues names the closed columns whose compared value left a
 	// completed statement without rows.
 	UnlistedValues []UnlistedValue

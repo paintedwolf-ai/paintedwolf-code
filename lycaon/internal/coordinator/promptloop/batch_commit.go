@@ -28,7 +28,6 @@ func (l *toolBatch) persistClassifiedToolOutcome(
 ) ([]api.Message, error) {
 	ctx = context.WithoutCancel(ctx)
 	stampCommitOrderTS(&out.toolMsg, lastToolTS)
-	bindReviewResult(&out.toolMsg, st)
 	stored, transient := l.Projection.storageSafeMessage(ctx, out.toolMsg)
 	st.noteDeliveryCoverage(out.deliveries)
 	if err := l.enrichToolRow(ctx, sessionID, sess, out.toolName, out.toolArgs, &stored, &transient, out.handleEligible, out.presentation, st); err != nil {
@@ -168,7 +167,6 @@ func (l *toolBatch) appendParallelOutcomeLocked(
 	} else {
 		stampCommitOrderTS(&out.toolMsg, commit.lastToolTS)
 	}
-	bindReviewResult(&out.toolMsg, commit.st)
 	stored, transient := l.Projection.storageSafeMessage(ctx, out.toolMsg)
 	// Handles mint as calls finish, so a parallel batch numbers them in
 	// completion order; the result is never stored untagged.
@@ -186,6 +184,7 @@ func (l *toolBatch) appendParallelOutcomeLocked(
 	out.persistedStored = rows
 	out.persistedTransient = transients
 	commit.turnTools = l.settleToolRow(ctx, commit.sess, commit.sessionID, out.toolName, out.operations, out.toolMsg.ToolResult, commit.turnTools, commit.st)
+	commit.turnTools = append(commit.turnTools, out.operations...)
 	if out.taskCommitted {
 		commit.taskEnqueuedThisTurn++
 	}

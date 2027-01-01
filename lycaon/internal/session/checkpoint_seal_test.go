@@ -396,8 +396,8 @@ func TestCloseoutPushCoversEveryReachableProseSurface(t *testing.T) {
 	for _, surfaceID := range implementSurfaceUniverse {
 		mgr, sess, _ := newSynthesisDelayManager(t)
 		progresstest.SeedRows(t, mgr.RewindRuntime.Progress, sess.ID,
-			progress.RowSpec{Label: "survey", State: "done"},
-			progress.RowSpec{Label: "review"},
+			progresstest.Item{Label: "survey", State: "done"},
+			progresstest.Item{Label: "review"},
 		)
 
 		_, block := rejectCloseout(t, mgr, sess, surfaceID)
@@ -416,11 +416,11 @@ func TestCloseoutPushCoversEveryReachableProseSurface(t *testing.T) {
 		// With all progress rows terminal, the open-plan closeout push must not fire.
 		mgrDone, sessDone, _ := newSynthesisDelayManager(t)
 		seeded := progresstest.SeedRows(t, mgrDone.RewindRuntime.Progress, sessDone.ID,
-			progress.RowSpec{Label: "survey", State: "done"},
-			progress.RowSpec{Label: "review"},
+			progresstest.Item{Label: "survey", State: "done"},
+			progresstest.Item{Label: "review"},
 		)
 		progresstest.UpdateRows(t, mgrDone.RewindRuntime.Progress, sessDone.ID,
-			progress.UpdateRowSpec{ID: seeded.Rows[1].ID, State: progresstest.State("done")})
+			progresstest.Change{ID: seeded.Rows[1].ID, State: progresstest.State("done")})
 		if _, terminalBlock := rejectCloseout(t, mgrDone, sessDone, surfaceID); terminalBlock {
 			t.Fatalf("surface %q (terminal plan): closeout push fired unexpectedly", surfaceID)
 		}

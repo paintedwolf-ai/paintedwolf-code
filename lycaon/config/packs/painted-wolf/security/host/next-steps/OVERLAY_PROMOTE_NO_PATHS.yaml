@@ -10,9 +10,8 @@ steps:
     say: "Use {% if load %}{{ load }}, then {% endif %}{{ call }} only when this empty result is no longer needed."
   - when: "size(paintedwolf.remaining_overlay_paths) == 0"
     record: "result_acknowledgements"
-    set: {task_id: "{{ paintedwolf.overlay_id }}"}
-    complete: true
-    say: "Or keep it and say that you reviewed it with {% if load %}{{ load }}, then {% endif %}{{ call }}."
+    set: {result_ref: "RESULT"}
+    say: "Then acknowledge the settled result with {% if load %}{{ load }}, then {% endif %}{{ call }}, putting its handle in place of RESULT."
   - when: "size(paintedwolf.remaining_overlay_paths) == 0"
     record: "workers"
     set: {name: "NAME", agent_type: "AGENT", scope: {mode: "write"}, brief: {goal: "GOAL", done_when: ["WHEN IT IS DONE"]}}

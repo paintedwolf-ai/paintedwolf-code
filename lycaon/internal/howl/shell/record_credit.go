@@ -43,6 +43,9 @@ type sourceMappingRecorder interface {
 type rowPlans struct {
 	credit rowCreditPlan
 	reads  rowCreditPlan
+	// endColumns name finished work, and ends is what the delivered rows named.
+	endColumns []endColumn
+	ends       []recordrelations.End
 }
 
 // planRows also records in statement, when there is one, what p reads.
@@ -55,6 +58,8 @@ func planRows(p *admit.Plan, cols []sqlite.ColumnInfo, servedBy func(name string
 	return rowPlans{
 		credit: planRowCredit(p, shape, relations, cols, servedBy, evidenceColumns),
 		reads:  planRowCredit(p, shape, relations, cols, servedBy, readColumns),
+
+		endColumns: planEnds(cols, servedBy),
 	}
 }
 

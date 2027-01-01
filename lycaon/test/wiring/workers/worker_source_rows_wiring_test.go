@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/workercontext"
 	"github.com/lycaon/lycaon/test/wiring"
 
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
@@ -29,8 +30,8 @@ type workerScriptMock struct {
 	results map[string]string
 }
 
-func (m *workerScriptMock) Complete(_ context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
-	if !wiring.SchemaHasTool(req.Tools, "complete_leg") {
+func (m *workerScriptMock) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
+	if workercontext.Job(ctx) == "" {
 		return &modelcall.Completion{Content: "Done."}, nil
 	}
 	m.mu.Lock()

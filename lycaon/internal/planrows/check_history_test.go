@@ -68,13 +68,10 @@ func (h *checkHistory) observe(receipt, result string) {
 	if was == nil {
 		return
 	}
-	out, err := h.plans.Apply(h.t.Context(), session, progress.Mutation{}, progress.ApplyOptions{
-		CurrentArtifact: was.Objective.Artifact,
-		Observation: &progress.VerificationObservation{
-			CheckID: was.CheckID, ReceiptID: receipt, Objective: was.Objective, Method: progress.VerificationMethodTestSuite,
-			Selector: "./...", Observed: result, Count: 3, Executed: true,
-		},
-	})
+	out, err := h.plans.See(h.t.Context(), session, progress.Observed{Artifact: was.Objective.Artifact, Observation: progress.VerificationObservation{
+		CheckID: was.CheckID, ReceiptID: receipt, Objective: was.Objective, Method: progress.VerificationMethodTestSuite,
+		Selector: "./...", Observed: result, Count: 3, Executed: true,
+	}})
 	testutil.FailErr(h.t, "observe "+receipt, err)
 	now := out.ObservedCheck
 	if now.Record.CheckID != was.CheckID || now.Record.Decision.ReceiptID != receipt {

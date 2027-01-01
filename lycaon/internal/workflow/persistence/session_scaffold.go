@@ -57,6 +57,15 @@ func (s *SessionScaffoldSQLStore) InsertVarsTx(ctx context.Context, tx *sql.Tx, 
 	return upsertSessionScaffold(ctx, s.queries.WithTx(tx), sessionID, vars)
 }
 
+func (s *SessionScaffoldSQLStore) UpdateVarsTx(ctx context.Context, tx *sql.Tx, sessionID string, change func(map[string]any) map[string]any) error {
+	within := &SessionScaffoldSQLStore{queries: s.queries.WithTx(tx)}
+	vars, err := within.GetVars(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	return within.UpsertVars(ctx, sessionID, change(vars))
+}
+
 func (s *SessionScaffoldSQLStore) UnfinishedBlueprintLaunches(ctx context.Context) ([]string, error) {
 	return s.queries.ListUnfinishedBlueprintLaunches(ctx, "$."+runstate.SessionVarBlueprintLaunching)
 }

@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
@@ -162,8 +163,8 @@ func TestArchivesCarryTheOriginOfTheirFiles(t *testing.T) {
 	for source, want := range map[string]map[string]string{
 		`tar -cf a.tar page.txt local.txt; mkdir out; tar -xf a.tar -C out`: {"a.tar": pageURL, "out/page.txt": pageURL, "out/local.txt": pageURL},
 		`zip -q a.zip page.txt other.txt; unzip -q a.zip -d out`:            {"a.zip": both, "out/page.txt": both},
-		`gzip page.txt`:                                                                                             {"page.txt": "", "page.txt.gz": pageURL},
-		`gzip page.txt; gunzip page.txt.gz`:                                                                         {"page.txt": pageURL, "page.txt.gz": ""},
+		`gzip page.txt`:                     {"page.txt": "", "page.txt.gz": pageURL},
+		`gzip page.txt; gunzip page.txt.gz`: {"page.txt": pageURL, "page.txt.gz": ""},
 		`tar -cf a.tar local.txt; mkdir out; tar -xf a.tar -C out`:                                                  {"a.tar": "", "out/local.txt": ""},
 		`tar -cf a.tar page.txt; tar -cf a.tar local.txt`:                                                           {"a.tar": ""},
 		`tar -cf a.tar local.txt; mv page.txt local.txt; tar -xf a.tar`:                                             {"local.txt": ""},
@@ -751,7 +752,7 @@ func TestAWorkerAndItsChatNameTheSameFileInEveryFolder(t *testing.T) {
 
 			f.Session = worker.ID
 			testdbseed.InsertWorkflowRun(t, f.Database, "worker-run", worker.ID, testdbseed.DefaultProjectID)
-			testutil.FailErr(t, "give the worker its progress", f.ReplaceProgress(progress.RowSpec{Label: "Save the pages", State: progress.ProgressStatePending}))
+			testutil.FailErr(t, "give the worker its progress", f.ReplaceProgress(progresstest.Item{Label: "Save the pages", State: progress.ProgressStatePending}))
 			f.Configure = func(tc *tools.ToolContext) {
 				tc.Source.Roots, tc.Source.ActiveRootID = refs, "vendor"
 				tc.Identity.ParentSessionID, tc.Identity.RootSessionID = chat.ID, chat.ID

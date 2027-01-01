@@ -287,17 +287,15 @@ func runCompactionRestartScenario(t *testing.T, mode restartScenarioMode) {
 				t.Logf("phase2 coord call=%d turn=%s", call, turnID)
 				switch call {
 				case 1:
-					args := h2.ProgressUpdateArgs(t, ctx2, sessID, "## Progress\n- [x] wiring test plan\n")
 					handles := ackHandles(t, ctx2, h2, projectID, sessID)
 					if len(handles) != 1 {
 						t.Errorf("restart phase2 call 1: durable unaccounted handles = %d, want 1", len(handles))
 					} else {
 						assertHandlesVisibleInRequest(t, "restart phase2 call 1", req, handles)
-						args["acknowledge_results"] = handles
 					}
 					return modelcall.Completion{ToolCalls: []api.ToolCall{
 						reads("doc.txt"),
-						{ID: uuid.NewString(), Name: "update_progress", Args: args},
+						{ID: uuid.NewString(), Name: "command", Args: h2.PlanCommand(t, ctx2, sessID, "## Progress\n- [x] wiring test plan\n", handles...)},
 					}}
 				case 2:
 					if rem := ackHandles(t, ctx2, h2, projectID, sessID); len(rem) != 0 {

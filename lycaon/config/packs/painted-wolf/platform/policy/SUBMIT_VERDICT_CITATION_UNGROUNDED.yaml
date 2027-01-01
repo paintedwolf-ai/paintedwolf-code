@@ -3,7 +3,7 @@ id: SUBMIT_VERDICT_CITATION_UNGROUNDED
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.citation_uncredited_columns, paintedwolf.citation_uncredited_database, paintedwolf.citation_uncredited_query, paintedwolf.citation_uncredited_reason, paintedwolf.citation_uncredited_relation, paintedwolf.next_steps, paintedwolf.rejection_code, paintedwolf.review_expected_call, paintedwolf.review_observed_handles, paintedwolf.review_ungrounded_sample]
+requires_facts: [paintedwolf.citation_uncredited_columns, paintedwolf.citation_uncredited_database, paintedwolf.citation_uncredited_query, paintedwolf.citation_uncredited_reason, paintedwolf.citation_uncredited_relation, paintedwolf.next_steps, paintedwolf.open_verdict, paintedwolf.rejection_code, paintedwolf.review_observed_handles, paintedwolf.review_ungrounded_sample, paintedwolf.verdict_kept_open]
 when: paintedwolf.rejection_code == "SUBMIT_VERDICT_CITATION_UNGROUNDED"
 effect: block
 x-paintedwolf-category: recoverable
@@ -14,11 +14,11 @@ message: One or more verdict citations were not observed in the session evidence
 what: "Some submitted citations do not resolve to the active review evidence union."
 cause: 'Unresolved sample: {{ paintedwolf.review_ungrounded_sample }}.{% if paintedwolf.citation_uncredited_relation %} A query read `{{ paintedwolf.citation_uncredited_relation }}` without earning evidence credit ({{ paintedwolf.citation_uncredited_reason }}). A row earns it when {{ paintedwolf.citation_uncredited_columns }} are selected and printed unchanged.{% endif %}'
 why: "A terminal verdict must resolve to observed coordinator and reviewer evidence for this review."
-fix: 'Correct the unresolved references using existing reviewer envelopes and the observed sample {{ paintedwolf.review_observed_handles }}. Preserve valid citations. {{ paintedwolf.next_steps }} Current call shape: {{ paintedwolf.review_expected_call }}.'
+fix: "Correct or remove the citations that do not resolve. Observed in this session, for example: {{ paintedwolf.review_observed_handles }}. {{ paintedwolf.next_steps }}\n\n{{ paintedwolf.verdict_kept_open }}"
 instead: "Report an evidence gap if no observed citation supports the claim; never invent a handle or rerun a completed review just to change a citation."
 x-paintedwolf-scenarios:
   - id: bad_handle
-    vars: {ungrounded_count: 1, review_ungrounded_sample: ['reviewer:read#99']}
+    vars: {open_verdict: 1c9e6679-7425-40de-944b-e07fc1f90ae7, ungrounded_count: 1, review_ungrounded_sample: ['reviewer:read#99']}
   - id: uncredited_transformed
     vars: {ungrounded_count: 1, review_ungrounded_sample: ['command#1'], citation_uncredited_reason: transformed, citation_uncredited_relation: messages, citation_uncredited_columns: [message_id, body]}
   - id: uncredited_aggregated

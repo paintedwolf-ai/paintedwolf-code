@@ -10,7 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/planrows"
-	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/progressclosure"
@@ -20,10 +20,10 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func acknowledgement(task string) recordrelations.WriteRequest {
+func acknowledgement(result string) recordrelations.WriteRequest {
 	return recordrelations.WriteRequest{
-		Relation: recordrelations.ResultAcknowledgements, Service: "acknowledgements", Op: recordrelations.RequestInsert, ID: task,
-		Values: map[string]any{"task_id": task}, Settles: recordrelations.SettleCommit,
+		Relation: recordrelations.ResultAcknowledgements, Service: "acknowledgements", Op: recordrelations.RequestInsert, ID: result,
+		Values: map[string]any{"result_ref": result}, Settles: recordrelations.SettleCommit,
 	}
 }
 
@@ -31,7 +31,7 @@ func (f *ackFixture) commitRows(t *testing.T, op string, requests ...recordrelat
 	t.Helper()
 	store := recordcommits.New(f.sqlDB, db.New(f.sqlDB), recordcommits.Options{Services: map[string]recordcommits.Service{
 		"acknowledgements": &progressclosure.AcknowledgementRows{Closure: f.closure},
-		"plan":             &planrows.Service{Plans: f.store},
+		"plan":             &planrows.Service{Plans: f.store.SQLStore},
 	}})
 	call := store.Begin("session", "call-"+op, "session")
 	p, err := call.Propose(t.Context(), op, requests, recordcommitstest.Admit(map[string]recordcommits.Preparer{
@@ -50,13 +50,13 @@ func (f *ackFixture) commitRows(t *testing.T, op string, requests ...recordrelat
 // and accounting for it again changes nothing.
 func TestAnAcknowledgementRowAccountsForAResultOnce(t *testing.T) {
 	f := newAckFixture(t)
-	f.seedRows(t, progress.RowSpec{Label: "Deliver"})
+	f.seedRows(t, progresstest.Item{Label: "Deliver"})
 	_, h1 := f.seedWorkerResult(t, "session", "fixer", "child-1", "job-1")
 	_, h2 := f.seedWorkerResult(t, "session", "docs", "child-2", "job-2")
 	f.closure.Arm(t.Context(), "session", "job-1")
 	f.closure.Arm(t.Context(), "session", "job-2")
 	for i, changed := range []bool{true, false} {
-		record, err := f.commitRows(t, fmt.Sprint("op", i), acknowledgement("job-1"))
+		record, err := f.commitRows(t, fmt.Sprint("op", i), acknowledgement("fixer#1"))
 		testutil.FailErr(t, "acknowledge", err)
 		if rows := record.CommitOutcome.Rows; len(rows) != 1 || rows[0].Changed != changed {
 			t.Fatalf("time %d: %+v", i+1, rows)
@@ -67,12 +67,12 @@ func TestAnAcknowledgementRowAccountsForAResultOnce(t *testing.T) {
 	}
 }
 
-// A task without a result, or another session's, refuses the whole commit.
+// A handle without a result, or one of another session's, refuses the whole commit.
 func TestAnUnknownResultRefusesTheWholeCommit(t *testing.T) {
-	for _, task := range []string{"job-nowhere", "job-foreign"} {
-		t.Run(task, func(t *testing.T) {
+	for _, result := range []string{"nowhere#1", "foreigner#1"} {
+		t.Run(result, func(t *testing.T) {
 			f := newAckFixture(t)
-			before := f.seedRows(t, progress.RowSpec{Label: "Deliver"})
+			before := f.seedRows(t, progresstest.Item{Label: "Deliver"})
 			_, handle := f.seedWorkerResult(t, "session", "fixer", "child-1", "job-1")
 			f.seedWorkerResult(t, "foreign", "foreigner", "child-foreign", "job-foreign")
 			f.closure.Arm(t.Context(), "session", "job-1")
@@ -82,9 +82,9 @@ func TestAnUnknownResultRefusesTheWholeCommit(t *testing.T) {
 				Relation: recordrelations.Plan, Service: "plan", Op: recordrelations.RequestInsert, ID: id,
 				Values: map[string]any{"id": id, "label": "must not stay", "state": "pending"}, Settles: recordrelations.SettleCommit,
 			}
-			_, err = f.commitRows(t, "op", acknowledgement("job-1"), item, acknowledgement(task))
+			_, err = f.commitRows(t, "op", acknowledgement("fixer#1"), item, acknowledgement(result))
 			var refused *recordrelations.RequestInvalidError
-			if !errors.As(err, &refused) || refused.RowID != task {
+			if !errors.As(err, &refused) || refused.RowID != result {
 				t.Fatalf("refused with %v", err)
 			}
 			after, err := f.store.Snapshot(t.Context(), "session")
@@ -96,11 +96,11 @@ func TestAnUnknownResultRefusesTheWholeCommit(t *testing.T) {
 	}
 }
 
-// Accounting for a result says that its worker stopped with work left, by row as
-// by the tool, and accounts for nothing when that cannot be read.
+// Accounting for a result says that its worker stopped with work left,
+// and accounts for nothing when that cannot be read.
 func TestAnAcknowledgementRowKeepsThatItsWorkerStopped(t *testing.T) {
 	f := newAckFixture(t)
-	f.seedRows(t, progress.RowSpec{Label: "Deliver"})
+	f.seedRows(t, progresstest.Item{Label: "Deliver"})
 	_, stopped := f.seedWorkerResult(t, "session", "fixer", "child-1", "job-1")
 	_, finished := f.seedWorkerResult(t, "session", "docs", "child-2", "job-2")
 	f.closure.Arm(t.Context(), "session", "job-1")
@@ -108,7 +108,7 @@ func TestAnAcknowledgementRowKeepsThatItsWorkerStopped(t *testing.T) {
 
 	unreadable := errors.New("the worker cannot be read")
 	f.closure.SetStoppedWithWorkLeft(func(context.Context, workerrecords.Actor, string) (string, bool, error) { return "", false, unreadable })
-	if _, err := f.commitRows(t, "unread", acknowledgement("job-1")); !errors.Is(err, unreadable) {
+	if _, err := f.commitRows(t, "unread", acknowledgement("fixer#1")); !errors.Is(err, unreadable) {
 		t.Fatalf("acknowledged with an unreadable worker: %v", err)
 	}
 	if got := unaccountedHandles(f.closure, "session"); len(got) != 2 {
@@ -121,7 +121,7 @@ func TestAnAcknowledgementRowKeepsThatItsWorkerStopped(t *testing.T) {
 		}
 		return map[string]string{stopped: "fixer", finished: "docs"}[handle], handle == stopped, nil
 	})
-	record, err := f.commitRows(t, "both", acknowledgement("job-1"), acknowledgement("job-2"))
+	record, err := f.commitRows(t, "both", acknowledgement("fixer#1"), acknowledgement("docs#1"))
 	testutil.FailErr(t, "acknowledge", err)
 	rows := record.CommitOutcome.Rows
 	var state api.ResultWorkerState

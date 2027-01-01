@@ -1,63 +1,32 @@
 package toolfixture
 
 import (
-	"context"
 	"path/filepath"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/blobstore"
-	"github.com/lycaon/lycaon/internal/blueprint"
-	"github.com/lycaon/lycaon/internal/blueprint/blueprinttest"
-	"github.com/lycaon/lycaon/internal/board"
 	"github.com/lycaon/lycaon/internal/browser"
 	"github.com/lycaon/lycaon/internal/browser/pagesession"
 	"github.com/lycaon/lycaon/internal/browser/renderhandle"
 	"github.com/lycaon/lycaon/internal/captureprojection"
-	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/credentialstore"
 	"github.com/lycaon/lycaon/internal/credentialstore/credentialstoretest"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/extpacks"
-	"github.com/lycaon/lycaon/internal/findings/findingstest"
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/invocation"
-	"github.com/lycaon/lycaon/internal/progress"
-	"github.com/lycaon/lycaon/internal/recall"
-	"github.com/lycaon/lycaon/internal/scan"
-	scancadence "github.com/lycaon/lycaon/internal/scan/cadence"
-	scancfg "github.com/lycaon/lycaon/internal/scan/configuration"
-	scannerfixture "github.com/lycaon/lycaon/internal/scan/scantest"
-	scantoolapi "github.com/lycaon/lycaon/internal/scan/toolapi"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
-	repotest "github.com/lycaon/lycaon/internal/testsetup/repoinfo"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
-	"github.com/lycaon/lycaon/internal/testutil/scantest"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/page"
-	reporttools "github.com/lycaon/lycaon/internal/tools/native/reporting"
-	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/internal/webresearch"
-	"github.com/lycaon/lycaon/internal/worker"
-	"github.com/lycaon/lycaon/internal/workerops"
-	"github.com/lycaon/lycaon/internal/workerplan"
-	"github.com/lycaon/lycaon/internal/workerplan/plantest"
-	"github.com/lycaon/lycaon/internal/workerrecords"
-	"github.com/lycaon/lycaon/internal/workflow"
-	workflowcatalog "github.com/lycaon/lycaon/internal/workflow/catalog"
-	workflowcomposition "github.com/lycaon/lycaon/internal/workflow/composition"
-	workflowdrafts "github.com/lycaon/lycaon/internal/workflow/drafts"
-	workflowpersistence "github.com/lycaon/lycaon/internal/workflow/persistence"
-	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
-	workflowreview "github.com/lycaon/lycaon/internal/workflow/review"
-	workflowstatetools "github.com/lycaon/lycaon/internal/workflow/statetools"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
-	"github.com/lycaon/lycaon/test/contract/internal/workflowfixture"
 )
 
 func contractRegistryStore(t *testing.T) *db.Store {
@@ -69,33 +38,6 @@ func contractRegistryStore(t *testing.T) *db.Store {
 
 func registerCatalogToolsOnto(t *testing.T, reg *tools.DefaultRegistry, sqlDB *db.Store) {
 	t.Helper()
-	repositories := store.NewSQL(sqlDB)
-	workflowMgr := workflow.NewManager(workflowpersistence.New(sqlDB), repositories, contractcheck.CatalogRegistry(t), nil)
-	workflowMgr.Blueprints.Scaffold.Store = workflowpersistence.NewSessionScaffoldSQLStore(sqlDB)
-	if err := workflowstatetools.RegisterStateTools(reg, workflowstatetools.StateToolDeps{Resolver: &workflowMgr.Resolver, Starts: workflowMgr.Starts, Scaffold: workflowMgr.Blueprints.Scaffold, Sessions: repositories.Sessions}); err != nil {
-		contractcheck.FailErr(t, "workflow.RegisterStateTools failed", err)
-	}
-	blueprintMgr := blueprint.NewManager(blueprinttest.NewFileStore(t.TempDir()))
-	planDeps := plantest.Deps(workerrecords.New(sqlDB))
-	planDeps.Plans, planDeps.Approvals = blueprintMgr, blueprintMgr
-	planSvc := plantest.New(t, planDeps)
-	if err := workerplan.RegisterPlanFromBlueprintTool(reg, planSvc); err != nil {
-		contractcheck.FailErr(t, "workerplan.RegisterPlanFromBlueprintTool failed", err)
-	}
-	boardSnap := &board.SnapshotBuilder{Repo: repotest.NewProvider(t)}
-	if err := board.RegisterBoardTools(reg, board.ToolDeps{Builder: boardSnap}); err != nil {
-		contractcheck.FailErr(t, "board.RegisterBoardTools failed", err)
-	}
-	findingsScope := t.TempDir()
-	if err := native.RegisterRecordFindingTool(reg, reporttools.RecordFindingGates{}, findingstest.New(t, findingsScope)); err != nil {
-		contractcheck.FailErr(t, "native.RegisterRecordFindingTool failed", err)
-	}
-	if err := worker.RegisterWorkerTools(reg, worker.WorkerToolDeps{Ops: &workerops.Service{}}); err != nil {
-		contractcheck.FailErr(t, "worker.RegisterWorkerTools failed", err)
-	}
-	if err := native.RegisterUpdateProgressTool(reg, progress.NewSQLStore(sqlDB, store.NewSQL(sqlDB)), nil); err != nil {
-		contractcheck.FailErr(t, "native.RegisterUpdateProgressTool failed", err)
-	}
 	webRT, err := webresearch.WireRuntime(t.Context(), nil)
 	contractcheck.FailErr(t, "webresearch.WireRuntime", err)
 	if err := webresearch.RegisterToolsWithFactory(reg, webresearch.ToolDeps{
@@ -105,42 +47,6 @@ func registerCatalogToolsOnto(t *testing.T, reg *tools.DefaultRegistry, sqlDB *d
 		Creds:       webRT.Creds, Config: webRT.Config, Catalog: webRT.Catalog, Registry: webRT.Registry,
 	}, nil); err != nil {
 		contractcheck.FailErr(t, "webresearch.RegisterToolsWithFactory failed", err)
-	}
-	templates, err := workflowcomposition.LoadTemplatesEffective(extpackstest.StockCatalog(t))
-	contractcheck.FailErr(t, "load workflow templates", err)
-	sessionWF := workflowdrafts.NewSQL(sqlDB)
-	resolver := workflowcatalog.Resolver{SessionStore: sessionWF}
-	if err := workflow.RegisterCatalogSummariesTool(reg, resolver, sessionWF, templates); err != nil {
-		contractcheck.FailErr(t, "workflow.RegisterCatalogSummariesTool failed", err)
-	}
-	if err := workflowphases.RegisterAdvanceTool(reg, workflowMgr.Phases); err != nil {
-		contractcheck.FailErr(t, "workflowphases.RegisterAdvanceTool failed", err)
-	}
-	if err := workflowphases.RegisterTransitionTool(reg, workflowMgr.Phases); err != nil {
-		contractcheck.FailErr(t, "workflowphases.RegisterTransitionTool failed", err)
-	}
-	if err := workflow.RegisterFanoutPlanTool(reg, workflowMgr.Fanout); err != nil {
-		contractcheck.FailErr(t, "workflow.RegisterFanoutPlanTool failed", err)
-	}
-	if err := workflowreview.RegisterSubmitVerdictTool(reg, workflowMgr.Verdicts); err != nil {
-		contractcheck.FailErr(t, "workflowreview.RegisterSubmitVerdictTool failed", err)
-	}
-	if err := workflowreview.RegisterReadReviewTool(reg, workflowMgr.Assignments.View); err != nil {
-		contractcheck.FailErr(t, "workflowreview.RegisterReadReviewTool failed", err)
-	}
-	c := workflowfixture.ContractWorkflowComposer(t)
-	c.Templates = templates
-	if err := workflow.RegisterComposeTool(reg, c); err != nil {
-		contractcheck.FailErr(t, "workflow.RegisterComposeTool failed", err)
-	}
-	if err := workflow.RegisterComposeFromTemplateTool(reg, c); err != nil {
-		contractcheck.FailErr(t, "workflow.RegisterComposeFromTemplateTool failed", err)
-	}
-	persister := &workflowcomposition.Persister{
-		SessionStore: sessionWF,
-	}
-	if err := workflow.RegisterPersistTool(reg, persister); err != nil {
-		contractcheck.FailErr(t, "workflow.RegisterPersistTool failed", err)
 	}
 }
 
@@ -154,11 +60,6 @@ func ContractServeBootRegistry(t *testing.T) *tools.DefaultRegistry {
 	applyStockToolSchemas(t, rt)
 	sqlDB := contractRegistryStore(t)
 	registerCatalogToolsOnto(t, rt.Registry, sqlDB)
-	scanStore := scan.NewSQLStore(sqlDB)
-	coord := scantest.Coordinator(t, scanStore, nil)
-	if err := scantoolapi.RegisterScanTools(rt.Registry, coord, scantoolapi.ResultViews{Reads: scanStore.Reads, FullPasses: scanStore.FullPasses}, &scannerfixture.MockRegistry{Scanner: &scannerfixture.MockScanner{}}, scancadence.New(scanStore, coord, &scannerfixture.MockRegistry{Scanner: &scannerfixture.MockScanner{}}, nil, scancfg.DefaultGatesConfig(), nil), nil, nil, nil); err != nil {
-		contractcheck.FailErr(t, "scan.RegisterScanTools failed", err)
-	}
 	secretValues := credentialstoretest.Open(t, credentialstore.Slot{
 		Path:      filepath.Join(t.TempDir(), credentialstore.VaultBasename),
 		Namespace: credentialstore.NamespaceManagedSecrets,
@@ -171,19 +72,6 @@ func ContractServeBootRegistry(t *testing.T) *tools.DefaultRegistry {
 		contractcheck.FailErr(t, "bind HTTP owner", err)
 	}
 
-	if err := worker.RegisterWorkerTools(rt.Registry, worker.WorkerToolDeps{Ops: &workerops.Service{}}); err != nil {
-		contractcheck.FailErr(t, "worker.RegisterWorkerTools failed", err)
-	}
-	if err := loopwake.RegisterWaitTool(rt.Registry, loopwake.NewLoopEngine().Subscriptions, loopwake.WaitToolDeps{
-		WorkerKnown: func(context.Context, string, string) (bool, error) { return true, nil },
-	}); err != nil {
-		contractcheck.FailErr(t, "loopwake.RegisterWaitTool failed", err)
-	}
-	if err := watch.RegisterWatchTools(rt.Registry, watch.ToolDeps{
-		Store: watch.NewStore(sqlDB, nil, watch.ProjectRootAuthority(sqlDB)),
-	}); err != nil {
-		contractcheck.FailErr(t, "watch.RegisterWatchTools failed", err)
-	}
 	renderBudgets, err := browser.LoadRenderBudgets()
 	contractcheck.FailErr(t, "browser.LoadRenderBudgets failed", err)
 	raster := browser.NewRasterizer("", renderBudgets)
@@ -217,9 +105,6 @@ func ContractServeBootRegistry(t *testing.T) *tools.DefaultRegistry {
 		contractcheck.FailErr(t, "native.RegisterTerminalSessionTools failed", err)
 	}
 	wireContractProgramServices(t, rt, sqlDB)
-	if err := native.RegisterRecallTool(rt.Registry, recall.NewService(sqlDB, t.TempDir())); err != nil {
-		contractcheck.FailErr(t, "native.RegisterRecallTool failed", err)
-	}
 	return rt.Registry
 }
 

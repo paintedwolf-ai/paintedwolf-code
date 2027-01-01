@@ -63,6 +63,13 @@ func WrittenWord(word DeferredWord) (text string, static, fixed bool) {
 	if _, ok := StaticWordText(word); !ok {
 		return "", false, false
 	}
+	text, fixed = WordText(word, "")
+	return text, true, fixed
+}
+
+// WordText is a word's text after quote removal, with unknown in the place of
+// every value that only the run supplies.
+func WordText(word DeferredWord, unknown string) (text string, fixed bool) {
 	var b strings.Builder
 	fixed = true
 	literal := func(value string, quote expand.QuoteContext) {
@@ -84,9 +91,13 @@ func WrittenWord(word DeferredWord) (text string, static, fixed bool) {
 			for _, inner := range part.Parts {
 				if text, ok := inner.(LiteralPart); ok {
 					literal(text.Value, expand.DoubleQuotedText)
+				} else {
+					b.WriteString(unknown)
 				}
 			}
+		default:
+			b.WriteString(unknown)
 		}
 	}
-	return b.String(), true, fixed
+	return b.String(), fixed
 }

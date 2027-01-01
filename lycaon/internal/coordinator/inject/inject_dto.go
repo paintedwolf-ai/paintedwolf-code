@@ -30,15 +30,26 @@ type PhaseExitView struct {
 	ReviewLoopKey       string
 	ReviewLoopCap       int
 	FollowupAttempts    int
-	// VerdictOutline renders the verdict member of SubmitVerdictArgsSchema,
-	// the submit_verdict call a review phase accepts.
-	VerdictOutline          string
-	SubmitVerdictArgsSchema map[string]any
+	// VerdictOutline and VerdictMembers describe the verdict that a review phase
+	// accepts, on one line and member by member.
+	VerdictOutline string
+	VerdictMembers []VerdictMember
 	// ReviewAgents is the verdict-owed reviewer roster for a review_loop phase.
 	ReviewAgents      []string
 	HumanApproval     bool
 	InvokeWorkflowID  string
 	ChoiceTransitions []PhaseExitChoiceArm
+}
+
+// VerdictMember is one member of a verdict, or of an object inside it.
+type VerdictMember struct {
+	Name     string
+	About    string
+	Depth    int
+	Optional bool
+	List     bool
+	Values   []string
+	Limit    int
 }
 
 // PhaseExitChoiceArm is one declared choice transition for inject teaching.
@@ -47,7 +58,7 @@ type PhaseExitChoiceArm struct {
 	Label  string
 	Actors []string
 	// CoordinatorMayFire reports whether the coordinator is a declared actor,
-	// so the template can tell it to call workflow_transition or to stand down.
+	// so the template can tell it to take the exit or to stand down.
 	CoordinatorMayFire bool
 }
 
@@ -444,6 +455,16 @@ func ActiveWorkflowInjectToMap(data ActiveWorkflowInjectData, hints *guidance.Hi
 			"review_agents":        append([]string(nil), data.PhaseExit.ReviewAgents...),
 			"human_approval":       data.PhaseExit.HumanApproval,
 			"invoke_workflow_id":   data.PhaseExit.InvokeWorkflowID,
+		}
+		if len(data.PhaseExit.VerdictMembers) > 0 {
+			members := make([]map[string]any, len(data.PhaseExit.VerdictMembers))
+			for i, m := range data.PhaseExit.VerdictMembers {
+				members[i] = map[string]any{
+					"name": m.Name, "about": m.About, "indent": strings.Repeat("  ", m.Depth),
+					"optional": m.Optional, "list": m.List, "values": m.Values, "limit": m.Limit,
+				}
+			}
+			pe["verdict_members"] = members
 		}
 		if len(data.PhaseExit.ChoiceTransitions) > 0 {
 			arms := make([]map[string]any, 0, len(data.PhaseExit.ChoiceTransitions))

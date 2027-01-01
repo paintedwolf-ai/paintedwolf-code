@@ -80,7 +80,6 @@ type toolSurfaceMeasurements struct {
 func measureToolSurfaces(t *testing.T) toolSurfaceMeasurements {
 	t.Helper()
 	reg := toolfixture.ContractServeBootRegistry(t)
-	registerContractWorkerSurfaceTools(t, reg)
 
 	sandboxCfg, err := sandbox.LoadConfig()
 	contractcheck.FailErr(t, "sandbox.LoadConfig", err)

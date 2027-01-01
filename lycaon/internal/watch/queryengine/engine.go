@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -338,6 +339,20 @@ func (e *Engine) Undecided(handle string) *Undecided {
 		return sub.undecided
 	}
 	return nil
+}
+
+// Reads names the relations that the query of a live subscription reads, each
+// with the kinds it is bound to, if any.
+func (e *Engine) Reads(handle string) map[string][]string {
+	reads := map[string][]string{}
+	e.live.mu.Lock()
+	defer e.live.mu.Unlock()
+	if sub := e.live.byHandle[handle]; sub != nil && sub.Analysis != nil {
+		for _, relation := range sub.Analysis.ReadRelations {
+			reads[relation] = slices.Clone(sub.Analysis.FixedKinds[relation])
+		}
+	}
+	return reads
 }
 
 // LiveHandles lists the live subscriptions of a session in the order they began.

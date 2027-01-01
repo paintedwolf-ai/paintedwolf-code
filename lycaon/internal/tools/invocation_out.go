@@ -198,6 +198,7 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 		o.Facts = o.Facts.WithLeftOut(child.Facts.LeftOut...)
 		o.Facts.LeftOutMore = o.Facts.LeftOutMore || child.Facts.LeftOutMore
 		o.Facts = o.Facts.WithRowSecrets(child.Facts.RowSecrets)
+		o.Facts = o.Facts.WithRowWrites(child.Facts.RowWrites...)
 		o.Facts = o.Facts.WithRecordOutcomeNotices(child.Facts.RecordOutcomeNotices...)
 		if child.Facts.RecordOutcomesUnknown {
 			o.Facts = o.Facts.WithRecordOutcomesUnknown(child.Facts.RecordOutcomeUnknownRelations...)
@@ -573,6 +574,12 @@ func (o *ToolInvocationOut) RecordWritten(relation string) {
 	o.WithLock(func(o *ToolInvocationOut) { o.recordsWritten = appendNew(o.recordsWritten, relation) })
 }
 
+// RecordsWritten lists the relations in which the call changed a record.
+func (o *ToolInvocationOut) RecordsWritten() (relations []string) {
+	o.WithLock(func(o *ToolInvocationOut) { relations = slices.Clone(o.recordsWritten) })
+	return relations
+}
+
 // TurnEffect is the applied record row that ends the turn of its call or parks it.
 type TurnEffect struct {
 	Kind recordrelations.TurnRule
@@ -681,12 +688,6 @@ func walkChangedFilesReader(r io.Reader, fn func(absPath string) error) error {
 		}
 	}
 	return scanner.Err()
-}
-
-// TruncateSourceContext marks the invocation's SourceContext as truncated so
-// incomplete lists cannot establish unique bare-name abbreviations.
-func (o *ToolInvocationOut) TruncateSourceContext() {
-	o.WithLock(func(o *ToolInvocationOut) { o.truncateSourceContext() })
 }
 
 func (o *ToolInvocationOut) truncateSourceContext() {

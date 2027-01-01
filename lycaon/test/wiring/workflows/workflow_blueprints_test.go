@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/blueprint"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -97,11 +98,11 @@ func TestBlueprintFlow11CriteriaReconcileAndBoardPlanFilter(t *testing.T) {
 	// Round 1 stops blocked without modifying app.go or running echo blueprint-ok.
 	scripts.Push("implementer",
 		api.ToolCall{ID: "r1-read", Name: "command", Args: map[string]any{"command": "cat app.go"}},
-		api.ToolCall{ID: "r1-done", Name: "complete_leg", Args: map[string]any{
+		wiring.Delivery("r1-done", map[string]any{
 			"leg_status":     "blocked",
-			"brief":          "Inspected app.go without editing.",
+			"summary":        "Inspected app.go without editing.",
 			"objectives_met": []any{"Inspected file"},
-		}},
+		}),
 	)
 	call.Identity.ToolCallID = uuid.NewString()
 	_, err = h.ToolRegistry.Run(ctx, "task", map[string]any{"workflow_work_id": "leg-core"}, call)
@@ -128,11 +129,11 @@ func TestBlueprintFlow11CriteriaReconcileAndBoardPlanFilter(t *testing.T) {
 	scripts.Push("implementer",
 		api.ToolCall{ID: "r2-write", Name: "command", Args: map[string]any{"command": "printf 'package app\\nvar Ready = true\\n' > app.go"}},
 		api.ToolCall{ID: "r2-test", Name: "command", Args: map[string]any{"command": "echo blueprint-ok | verify"}},
-		api.ToolCall{ID: "r2-done", Name: "complete_leg", Args: map[string]any{
+		wiring.Delivery("r2-done", map[string]any{
 			"leg_status":     "complete",
-			"brief":          "Updated app.go and verified.",
+			"summary":        "Updated app.go and verified.",
 			"objectives_met": []any{"Modified app.go and verified"},
-		}},
+		}),
 	)
 	call.Identity.ToolCallID = uuid.NewString()
 	call.Turn.TurnWorkerRoster = wiring.ObserveTurnWorkerRoster(t, ctx, h, sess.ID)
@@ -154,7 +155,7 @@ func TestBlueprintFlow11CriteriaReconcileAndBoardPlanFilter(t *testing.T) {
 		t.Fatalf("expected 2 settled rounds, got %+v", rounds)
 	}
 	call.Identity.ToolCallID = uuid.NewString()
-	_, err = h.ToolRegistry.Run(ctx, "promote_overlay", map[string]any{"overlay_id": rounds[1].ResultID}, call)
+	_, err = h.Decide(t, call, recordrelations.Landings, map[string]any{"overlay_id": rounds[1].ResultID})
 	testutil.FailErr(t, "promote R2", err)
 
 	// Mid-run Blueprint edit reconciles unstarted work without disturbing completed leg-core.
@@ -255,7 +256,7 @@ func TestSameRuntimeAmbientAndGatedWorkflowReviewVerifyDecision(t *testing.T) {
 
 		scripts.Push("implementer",
 			api.ToolCall{ID: "a-w1", Name: "command", Args: map[string]any{"command": "printf 'package svc\\nfunc V() int { return 1 }\\n' > svc.go"}},
-			api.ToolCall{ID: "a-d1", Name: "complete_leg", Args: map[string]any{"leg_status": "complete", "brief": "Draft V()", "objectives_met": []any{"Drafted V"}}},
+			wiring.Delivery("a-d1", map[string]any{"leg_status": "complete", "summary": "Draft V()", "objectives_met": []any{"Drafted V"}}),
 		)
 		call.Identity.ToolCallID = uuid.NewString()
 		_, err = h.ToolRegistry.Run(ctx, "task", wiring.TaskToolArgs("implementer", "Write V() in svc.go.", "svc.go"), call)
@@ -271,7 +272,7 @@ func TestSameRuntimeAmbientAndGatedWorkflowReviewVerifyDecision(t *testing.T) {
 
 		scripts.Push("code-reviewer",
 			api.ToolCall{ID: "rev-read", Name: "command", Args: map[string]any{"command": "cat svc.go"}},
-			api.ToolCall{ID: "rev-done", Name: "complete_leg", Args: map[string]any{"leg_status": "complete", "brief": "Return 2 instead of 1.", "objectives_met": []any{"Reviewed R1"}}},
+			wiring.Delivery("rev-done", map[string]any{"leg_status": "complete", "summary": "Return 2 instead of 1.", "objectives_met": []any{"Reviewed R1"}}),
 		)
 		call.Identity.ToolCallID = uuid.NewString()
 		_, err = h.ToolRegistry.Run(ctx, "task", map[string]any{
@@ -285,7 +286,7 @@ func TestSameRuntimeAmbientAndGatedWorkflowReviewVerifyDecision(t *testing.T) {
 
 		scripts.Push("implementer",
 			api.ToolCall{ID: "a-w2", Name: "command", Args: map[string]any{"command": "printf 'package svc\\nfunc V() int { return 2 }\\n' > svc.go"}},
-			api.ToolCall{ID: "a-d2", Name: "complete_leg", Args: map[string]any{"leg_status": "complete", "brief": "Updated V() to return 2.", "objectives_met": []any{"Updated V"}}},
+			wiring.Delivery("a-d2", map[string]any{"leg_status": "complete", "summary": "Updated V() to return 2.", "objectives_met": []any{"Updated V"}}),
 		)
 		call.Identity.ToolCallID = uuid.NewString()
 		call.Turn.TurnWorkerRoster = wiring.ObserveTurnWorkerRoster(t, ctx, h, sess.ID)
@@ -296,7 +297,7 @@ func TestSameRuntimeAmbientAndGatedWorkflowReviewVerifyDecision(t *testing.T) {
 		rounds, err = h.Workers.Records.Rounds(ctx, actor, implW.ID)
 		testutil.FailErr(t, "rounds R2", err)
 		call.Identity.ToolCallID = uuid.NewString()
-		_, err = h.ToolRegistry.Run(ctx, "promote_overlay", map[string]any{"overlay_id": rounds[1].ResultID}, call)
+		_, err = h.Decide(t, call, recordrelations.Landings, map[string]any{"overlay_id": rounds[1].ResultID})
 		testutil.FailErr(t, "promote ambient R2", err)
 		data, err := os.ReadFile(filepath.Join(dir, "svc.go"))
 		testutil.FailErr(t, "read landed svc.go", err)
@@ -337,7 +338,7 @@ func runGatedWorkflowSubtest(t *testing.T) {
 	// Same worker/job/result exchange on the gated workflow.
 	scripts.Push("implementer",
 		api.ToolCall{ID: "g-w1", Name: "command", Args: map[string]any{"command": "printf 'package svc\\nfunc V() int { return 2 }\\n' > svc.go"}},
-		api.ToolCall{ID: "g-d1", Name: "complete_leg", Args: map[string]any{"leg_status": "complete", "brief": "Wrote V().", "objectives_met": []any{"Wrote V"}}},
+		wiring.Delivery("g-d1", map[string]any{"leg_status": "complete", "summary": "Wrote V().", "objectives_met": []any{"Wrote V"}}),
 	)
 	call.Identity.ToolCallID = uuid.NewString()
 	_, err = h.ToolRegistry.Run(ctx, "task", wiring.TaskToolArgs("implementer", "Write V() in svc.go.", "svc.go"), call)
@@ -364,7 +365,7 @@ func runGatedWorkflowSubtest(t *testing.T) {
 
 	scripts.Push("skeptic",
 		api.ToolCall{ID: "u-read", Name: "command", Args: map[string]any{"command": "cat svc.go"}},
-		api.ToolCall{ID: "u-done", Name: "complete_leg", Args: map[string]any{"leg_status": "complete", "brief": "Unbound persona review.", "objectives_met": []any{"Checked"}, "findings": []any{map[string]any{"path": "svc.go", "line": 1, "excerpt": "package svc"}}}},
+		wiring.Delivery("u-done", map[string]any{"leg_status": "complete", "summary": "Unbound persona review.", "objectives_met": []any{"Checked"}, "findings": []any{map[string]any{"path": "svc.go", "line": 1, "excerpt": "package svc"}}}),
 	)
 	call.Identity.ToolCallID = uuid.NewString()
 	_, err = h.ToolRegistry.Run(ctx, "task", map[string]any{
@@ -377,11 +378,9 @@ func runGatedWorkflowSubtest(t *testing.T) {
 	testutil.FailErr(t, "drain unbound reviewer", wiring.DrainPendingWorkerJobs(ctx, h, sess.ProjectID, ""))
 
 	call.Identity.ToolCallID = uuid.NewString()
-	_, err = h.ToolRegistry.Run(ctx, "promote_overlay", map[string]any{"overlay_id": r1ID}, call)
+	_, err = h.Decide(t, call, recordrelations.Landings, map[string]any{"overlay_id": r1ID})
 	testutil.FailErr(t, "promote R1", err)
-	call.Identity.ToolCallID = uuid.NewString()
-	_, err = h.ToolRegistry.Run(ctx, "update_progress", h.ProgressUpdateArgs(t, ctx, sess.ID, "## Progress\n- [x] implemented\n"), call)
-	testutil.FailErr(t, "update_progress", err)
+	h.WritePlan(t, ctx, sess.ID, "## Progress\n- [x] implemented\n")
 
 	coverageArg := func(cite api.CitationGroundingCitedEvidence) map[string]any {
 		cur, gErr := h.Workflows.Manager.Store.Runs.Get(ctx, run.ID)
@@ -435,7 +434,7 @@ func runGatedWorkflowSubtest(t *testing.T) {
 	// Dispatch the workflow-assigned reviewer worker and satisfy review + verify + human decision.
 	scripts.Push("code-reviewer",
 		api.ToolCall{ID: "asgn-read", Name: "command", Args: map[string]any{"command": "cat svc.go"}},
-		api.ToolCall{ID: "asgn-done", Name: "complete_leg", Args: map[string]any{"leg_status": "complete", "brief": "Assigned review passed.", "objectives_met": []any{"Verified"}, "findings": []any{map[string]any{"path": "svc.go", "line": 1, "excerpt": "package svc"}}}},
+		wiring.Delivery("asgn-done", map[string]any{"leg_status": "complete", "summary": "Assigned review passed.", "objectives_met": []any{"Verified"}, "findings": []any{map[string]any{"path": "svc.go", "line": 1, "excerpt": "package svc"}}}),
 	)
 	call.Identity.ToolCallID = uuid.NewString()
 	_, err = h.ToolRegistry.Run(ctx, "task", map[string]any{

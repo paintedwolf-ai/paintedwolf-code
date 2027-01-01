@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workercontext"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
@@ -35,14 +36,14 @@ type recordTurns struct {
 }
 
 func (m *recordTurns) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
-	if wiring.SchemaHasTool(req.Tools, "complete_leg") {
+	if workercontext.Job(ctx) != "" {
 		return m.workerScriptMock.Complete(ctx, req)
 	}
 	return m.coordinator.Complete(ctx, req)
 }
 
 func (m *recordTurns) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
-	if wiring.SchemaHasTool(req.Tools, "complete_leg") {
+	if workercontext.Job(ctx) != "" {
 		return m.workerScriptMock.Stream(ctx, req)
 	}
 	return m.coordinator.Stream(ctx, req)

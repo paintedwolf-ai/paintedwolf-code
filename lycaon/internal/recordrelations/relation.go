@@ -122,6 +122,7 @@ type Relation struct {
 	WorkerRows          WorkerRows
 	Evidence            Evidence
 	ReadColumns         ReadColumns
+	ShowsEnd            ShowsEnd
 	Untrusted           []string
 	// FileText are the columns with text of files.
 	FileText     []string
@@ -201,6 +202,18 @@ func WriteOperations() []string {
 	}
 	slices.Sort(out)
 	return out
+}
+
+// AboutWorkers reports whether a query of the named relation, bound to kinds if
+// it is bound to any, looks at the session's workers.
+func AboutWorkers(name string, kinds []string) bool {
+	relation, ok := Lookup(name)
+	if !ok {
+		return false
+	}
+	return relation.Subject == "workers" || relation.Watch != nil && slices.ContainsFunc(relation.Watch.Kinds, func(part WatchKindEntry) bool {
+		return part.Kind == "worker" && (len(kinds) == 0 || slices.Contains(kinds, part.Kind))
+	})
 }
 
 // Lookup returns the compiled relation with this name.
@@ -324,7 +337,8 @@ type CodedError interface {
 func (r Relation) Pins() []Require { return slices.Concat(r.Requires, r.Disambiguates) }
 
 // Example is a query of the right shape for a relation that requires a value:
-// each value that names the record comes from the newest row of its declared source.
+// each value that names the record comes from the newest row of its declared source,
+// or is the declared example.
 // Names are catalog identifiers, never model text.
 func (r Relation) Example() string {
 	pins := r.Pins()
@@ -340,6 +354,10 @@ func (r Relation) Example() string {
 	var groups []*group
 	pin := make([]string, 0, len(pins))
 	for _, q := range pins {
+		if q.Example != "" {
+			pin = append(pin, fmt.Sprintf("r.%s = %s", q.Column, SQLText(q.Example)))
+			continue
+		}
 		var g *group
 		for _, candidate := range groups {
 			if candidate.source == q.From.Relation && candidate.order == q.From.Order {

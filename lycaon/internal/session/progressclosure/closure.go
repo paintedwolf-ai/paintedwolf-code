@@ -48,8 +48,6 @@ type Service struct {
 	baselines           scopedstore.LRU[guard.ProgressClosureBaseline]
 }
 
-var _ progress.TxReconciler = (*Service)(nil)
-
 func New(accounts Accounts) *Service {
 	if accounts == nil {
 		panic("progress closure requires worker accounting")

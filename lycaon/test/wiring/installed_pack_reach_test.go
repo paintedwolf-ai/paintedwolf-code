@@ -99,7 +99,7 @@ func TestInstalledPacksReachEngines(t *testing.T) {
 		testutil.FailErr(t, "declared reader for pack agent", err)
 		body, err := prompts.RenderPersona(ctx, engine, "example-docs-writer", reader, map[string]any{})
 		testutil.FailErr(t, "render pack agent persona", err)
-		for _, want := range []string{"complete_leg", "Example Docs Writer"} {
+		for _, want := range []string{"deliveries", "Example Docs Writer"} {
 			if !strings.Contains(body, want) {
 				t.Fatalf("rendered persona omits %q; pack agents get the worker protocol through their persona row", want)
 			}

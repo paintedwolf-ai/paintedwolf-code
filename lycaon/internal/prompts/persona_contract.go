@@ -72,7 +72,9 @@ func (m PersonaMustSubstring) Required(webSearch bool) string {
 
 // PersonaProcessVariant selects step copy when all declared capability guards hold.
 type PersonaProcessVariant struct {
-	Tools     []string `yaml:"tools,omitempty"`
+	Tools []string `yaml:"tools,omitempty"`
+	// Relations are tables the reader must be able to query.
+	Relations []string `yaml:"relations,omitempty"`
 	WebSearch *bool    `yaml:"web_search,omitempty"`
 	Text      string   `yaml:"text"`
 }
@@ -342,7 +344,7 @@ func resolveProcessStep(step PersonaProcessStep, reader Reader) string {
 		if v.WebSearch != nil && *v.WebSearch != webEnabled {
 			continue
 		}
-		allReachable := true
+		allReachable := !slices.ContainsFunc(v.Relations, func(name string) bool { return !reader.CanQueryTable(name) })
 		for _, tool := range v.Tools {
 			tool = strings.TrimSpace(tool)
 			if tool == "" {

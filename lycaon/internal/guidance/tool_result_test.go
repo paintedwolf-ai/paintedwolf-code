@@ -31,12 +31,12 @@ func TestComposeToolResultCompleted(t *testing.T) {
 func TestComposeToolResultCarriesEveryRaisedCode(t *testing.T) {
 	facts := ToolResultFacts{}.
 		WithCode(policycode.TuiNotDriven).
-		WithCode(policycode.ToolOutputTruncated)
+		WithCode(policycode.ToolOutputSpillCapped)
 	tr := ComposeToolResult("body", facts)
 	if len(tr.Codes) != 2 {
 		t.Fatalf("codes = %v want both raised codes", tr.Codes)
 	}
-	if tr.Codes[0] != policycode.TuiNotDriven.String() || tr.Codes[1] != policycode.ToolOutputTruncated.String() {
+	if tr.Codes[0] != policycode.TuiNotDriven.String() || tr.Codes[1] != policycode.ToolOutputSpillCapped.String() {
 		t.Fatalf("codes = %v want raise order preserved", tr.Codes)
 	}
 	if tr.PrimaryCode() != policycode.TuiNotDriven.String() {
@@ -98,7 +98,7 @@ func TestApplyInstructWorkerDispatchMetadata(t *testing.T) {
 		t.Fatalf("result = %+v", tr)
 	}
 	other := &api.ToolResult{}
-	ApplyTaskDispatchMetadata("reject_overlay", other, &api.WorkerDispatch{WorkerID: "x"})
+	ApplyTaskDispatchMetadata("shelve_overlay", other, &api.WorkerDispatch{WorkerID: "x"})
 	if other.Dispatch != nil {
 		t.Fatalf("a tool that starts no round took a dispatch: %+v", other)
 	}

@@ -84,6 +84,7 @@ func (r *Output) Promote(ctx context.Context, sessionID, handle string) error {
 	if emitStart && publishProject != nil {
 		publishProject(ctx, startEv)
 	}
+	r.notifyChanged(ctx, proc.SessionID, proc.Handle, true)
 	if running {
 		r.sweeper.onJobStarted() //nolint:contextcheck // The sweeper loop outlives this call and holds its own context.
 	}
@@ -465,7 +466,7 @@ func (r *Output) publishTerminal(ctx context.Context, proc *Process) confine.Obs
 	if emitEnd && publishProject != nil {
 		publishProject(ctx, endEv)
 	}
-	r.notifyWatchOutput(ctx, proc.SessionID, proc.Handle)
+	r.notifyChanged(ctx, proc.SessionID, proc.Handle, true)
 	stamped := confine.StampRefusal(originTool, sessionID, confinement.Boundary, confine.RefusalContext{
 		MediatedNetwork:        confinement.Network(),
 		RemotePackageExecution: confinement.Report.RemotePackageExecution,

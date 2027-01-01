@@ -164,15 +164,11 @@ func TestPeerWorkerRequestCarriesReservationAndCatchesMissingDeliveryFault(t *te
 	mockCfg := &llm.MockConfig{
 		Responses: []llm.MockResponseEntry{{
 			Pattern: "Parser leg",
-			ToolCalls: []llm.MockToolCall{{
-				ID:   "finish_peer",
-				Name: "complete_leg",
-				Args: map[string]any{
-					"leg_status":     "complete",
-					"brief":          "Verified parser boundary without touching reserved path.",
-					"objectives_met": []any{"Verified parser leg"},
-				},
-			}},
+			ToolCalls: []llm.MockToolCall{Delivery("finish_peer", map[string]any{
+				"leg_status":     "complete",
+				"summary":        "Verified parser boundary without touching reserved path.",
+				"objectives_met": []any{"Verified parser leg"},
+			})},
 			FollowUpText: MockWorkerCompletionJSON("complete", "Verified parser boundary.", []string{"pkg/a.go"}),
 		}},
 	}

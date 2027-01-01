@@ -44,7 +44,7 @@ func TestAProgramEditsThePlanInOneCommit(t *testing.T) {
 		{name: "rolled back", program: recordsProgram("BEGIN; " + editsPlan + "ROLLBACK; " + readsPlan), plan: []string{seededPlan}, stdout: "1|pending||\n"},
 		{
 			name: "with an unknown result", plan: []string{seededPlan}, code: policycode.CommandPlanInvalid.String(),
-			program: recordsProgram("BEGIN; " + editsPlan + "INSERT INTO result_acknowledgements(task_id) VALUES ('no-such-task'); COMMIT"),
+			program: recordsProgram("BEGIN; " + editsPlan + "INSERT INTO result_acknowledgements(result_ref) VALUES ('no-such-result'); COMMIT"),
 		},
 	} {
 		t.Run(c.name, func(t *testing.T) {

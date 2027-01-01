@@ -122,11 +122,11 @@ func runMidTurnAskUpgradeScenario(t *testing.T, oracle *reachOracle) {
 				}
 				return askRoundToolCall("read-before-refresh", "command", map[string]any{"command": "cat note.txt"})
 			case 3:
-				return askRoundToolCall("plan", "update_progress", h.ProgressUpdateArgs(t, ctx, sessID, "## Progress\n- [ ] write upgraded.txt\n"))
+				return askRoundToolCall("plan", "command", h.PlanCommand(t, ctx, sessID, "## Progress\n- [ ] write upgraded.txt\n"))
 			case 4:
 				return askRoundToolCall("cmd-write", "command", map[string]any{"command": "printf 'upgraded\\n' > upgraded.txt"})
 			case 5:
-				return askRoundToolCall("plan-done", "update_progress", h.ProgressUpdateArgs(t, ctx, sessID, "## Progress\n- [x] write upgraded.txt\n"))
+				return askRoundToolCall("plan-done", "command", h.PlanCommand(t, ctx, sessID, "## Progress\n- [x] write upgraded.txt\n"))
 			default:
 				return modelcall.Completion{Content: MockCoordinatorCloseoutMarkdown("Upgraded mid-turn and wrote upgraded.txt.", "")}
 			}
@@ -283,11 +283,11 @@ func runBetweenTurnAskUpgradeScenario(t *testing.T, oracle *reachOracle) {
 			case 2:
 				return modelcall.Completion{Content: "Ask turn recorded refusal."}
 			case 3:
-				return askRoundToolCall("agent-plan", "update_progress", h.ProgressUpdateArgs(t, ctx, sessID, "## Progress\n- [ ] write between.txt\n"))
+				return askRoundToolCall("agent-plan", "command", h.PlanCommand(t, ctx, sessID, "## Progress\n- [ ] write between.txt\n"))
 			case 4:
 				return askRoundToolCall("agent-cmd", "command", map[string]any{"command": "printf 'between\\n' > between.txt"})
 			case 5:
-				return askRoundToolCall("agent-done", "update_progress", h.ProgressUpdateArgs(t, ctx, sessID, "## Progress\n- [x] write between.txt\n"))
+				return askRoundToolCall("agent-done", "command", h.PlanCommand(t, ctx, sessID, "## Progress\n- [x] write between.txt\n"))
 			case 6:
 				return modelcall.Completion{Content: MockCoordinatorCloseoutMarkdown("Wrote between.txt after upgrade.", "")}
 			default:

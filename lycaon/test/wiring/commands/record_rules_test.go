@@ -51,7 +51,8 @@ var recordRows = map[string]recordRow{
 	"plan.insert":                    {sql: "INSERT INTO plan(label) VALUES ('check the notes')", changes: countsPlan},
 	"plan.update":                    {sql: "UPDATE plan SET state = 'done' WHERE id = 1", changes: countsPlan},
 	"plan_checks.insert":             {sql: "INSERT INTO plan_checks(plan_id, kind, artifact_kind, artifact_identity, artifact_version, selector, expected) VALUES (1, 'suite', 'source_tree', 'tree', '1', './...', 'pass')"},
-	"result_acknowledgements.insert": {sql: "INSERT INTO result_acknowledgements(task_id) SELECT id FROM tasks WHERE state = 'done' AND accounted = 0", changes: countsAccounts},
+	"scan_requests.insert":           {sql: "INSERT INTO scan_requests(categories) VALUES (json_array('security'))", changes: "SELECT count(*) FROM scan_requests WHERE session_id = ?1"},
+	"result_acknowledgements.insert": {sql: "INSERT INTO result_acknowledgements(result_ref) SELECT result_ref FROM tasks WHERE state = 'done' AND accounted = 0", changes: countsAccounts},
 	"decision_requests.insert":       {sql: "INSERT INTO decision_requests(question) VALUES ('Keep the notes?')", changes: countsRequests},
 	"decision_answers.insert":        {sql: "INSERT INTO decision_answers(request_id, answer) SELECT request_id, 'Keep them.' FROM decision_requests WHERE state = 'waiting'", changes: countsAnswers},
 	"user_questions.insert":          {sql: "INSERT INTO user_questions(question) VALUES ('Keep the notes?')", changes: countsAsked},
@@ -60,17 +61,15 @@ var recordRows = map[string]recordRow{
 
 // rowsOnly names the released tools that only their rows stand for now. Saved
 // rules for them still hold.
-var rowsOnly = []string{"handoff_reserve", "handoff_release", "request_decision", "answer_decision", "ask_user"}
+var rowsOnly = []string{"handoff_reserve", "handoff_release", "request_decision", "answer_decision", "ask_user", "update_progress", "record_finding", "scan_pack"}
 
 // toolCalls gives the calls that the rows stand for. It is no variable, because
 // this binary also runs as the SSH helper of a confined command, where preparing
 // a task call would write the configuration folder.
 func toolCalls() map[string]map[string]any {
 	return map[string]map[string]any{
-		toolcontract.ToolUpdateProgress: {"update": []any{map[string]any{"id": "p1", "state": "done"}}},
-		toolcontract.ToolRecordFinding:  {"summary": "The notes have two lines.", "ref": "notes.txt"},
-		toolcontract.ToolWorkerCancel:   {"worker": "helper"},
-		toolcontract.ToolTask:           wiring.TaskToolArgs("path-explorer", "Read the notes"),
+		toolcontract.ToolWorkerCancel: {"worker": "helper"},
+		toolcontract.ToolTask:         wiring.TaskToolArgs("path-explorer", "Read the notes"),
 	}
 }
 
@@ -238,10 +237,10 @@ func (p *programHost) inWorker(t *testing.T, a ruledAttempt, rules string) ruled
 	scripts.Push("implementer",
 		wire.ToolCall{ID: "read-1", Name: toolcontract.ToolCommand, Args: map[string]any{"command": "cat -n notes.txt"}},
 		wire.ToolCall{ID: "program-1", Name: a.calls, Args: a.args},
-		wire.ToolCall{ID: "complete-1", Name: toolcontract.ToolCompleteLeg, Args: map[string]any{
-			"leg_status": "partial", "brief": "Read the notes.",
+		wiring.Delivery("complete-1", map[string]any{
+			"leg_status": "partial", "summary": "Read the notes.",
 			"objectives_met": []any{"Read the notes."}, "remaining_risk": []any{"No edit was requested."},
-		}},
+		}),
 	)
 	ctx := s.h.OwnerCtx(t, t.Context())
 	sess, err := s.h.Store.Sessions.Get(ctx, s.session)

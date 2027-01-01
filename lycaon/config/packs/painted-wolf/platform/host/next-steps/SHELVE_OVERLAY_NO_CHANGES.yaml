@@ -1,6 +1,5 @@
 steps:
   - record: "result_acknowledgements"
-    set: {task_id: "{{ paintedwolf.overlay_id }}"}
-    complete: true
-    say: "Once you have reviewed the result, say so with {% if load %}{{ load }}, then {% endif %}{{ call }}."
+    set: {result_ref: "RESULT"}
+    say: "Acknowledge the result with {% if load %}{{ load }}, then {% endif %}{{ call }}, putting its handle in place of RESULT."
     otherwise: "There is nothing to shelve for this result."

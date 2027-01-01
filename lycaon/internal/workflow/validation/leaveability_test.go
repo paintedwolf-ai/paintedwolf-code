@@ -123,14 +123,14 @@ func TestValidateBlueprintWritePhasesRequiresDeclaredWriter(t *testing.T) {
 	}
 }
 
-func TestSurfaceMissingUpdateProgressUsesHostSSOT(t *testing.T) {
-	if !progress.SurfaceMissingUpdateProgress([]string{"write", "read"}) {
-		t.Fatal("write is progress-gated; missing update_progress should fail")
+func TestGatedWithoutPlanUsesHostSSOT(t *testing.T) {
+	if !progress.GatedWithoutPlan([]string{"write", "read"}) {
+		t.Fatal("write is progress-gated; a missing command should fail")
 	}
-	if progress.SurfaceMissingUpdateProgress([]string{"write", toolcontract.ToolUpdateProgress}) {
-		t.Fatal("update_progress present should pass")
+	if progress.GatedWithoutPlan([]string{"write", toolcontract.ToolCommand}) {
+		t.Fatal("command present should pass")
 	}
-	if progress.SurfaceMissingUpdateProgress([]string{"read", "wait"}) {
+	if progress.GatedWithoutPlan([]string{"read", "wait"}) {
 		t.Fatal("no gated tools should pass")
 	}
 }

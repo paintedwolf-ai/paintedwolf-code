@@ -17,11 +17,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
-	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/report"
 	"github.com/lycaon/lycaon/internal/scan"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
-	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
@@ -46,18 +44,7 @@ func TestSecuritySurveyCompletesWithFullCoverageWithoutRepeatingWork(t *testing.
 		mu.Unlock()
 		if jobID == "" {
 			if turn == 1 {
-				snap, snapErr := progress.NewSQLStore(h.DB, sessionstore.NewSQL(h.DB)).Snapshot(ctx, parentID)
-				if snapErr != nil {
-					t.Errorf("snapshot: %v", snapErr)
-					return modelcall.Completion{}
-				}
-				updates := make([]any, 0, len(snap.Rows))
-				for _, r := range snap.Rows {
-					if r.State == progress.ProgressStatePending {
-						updates = append(updates, map[string]any{"id": r.ID, "state": "done"})
-					}
-				}
-				return modelcall.Completion{ToolCalls: []api.ToolCall{{ID: uuid.NewString(), Name: "update_progress", Args: map[string]any{"update": updates}}}}
+				return modelcall.Completion{ToolCalls: []api.ToolCall{{ID: uuid.NewString(), Name: "command", Args: RowsCommand("UPDATE plan SET state = 'done' WHERE state = 'pending'")}}}
 			}
 			return modelcall.Completion{Content: body}
 		}
@@ -86,7 +73,7 @@ func TestSecuritySurveyCompletesWithFullCoverageWithoutRepeatingWork(t *testing.
 		if assignment != nil && assignment.CoverageRequired {
 			args["coverage_review"] = CompleteCoverageReview(assignment.Subject.Facts, api.CitationGroundingCitedEvidence{Path: "audit.go", Line: 1, Excerpt: "package audit"})
 		}
-		return modelcall.Completion{ToolCalls: []api.ToolCall{{ID: uuid.NewString(), Name: "complete_leg", Args: args}}}
+		return modelcall.Completion{ToolCalls: []api.ToolCall{Delivery(uuid.NewString(), args)}}
 	}})
 	h = BuildForTest(t, WithLLMClient(mock), WithoutCoordinatorLoop(), WithWebResearchExchange(surveyAdvisoryExchange))
 	ctx := h.OwnerCtx(t, t.Context())

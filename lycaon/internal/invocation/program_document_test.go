@@ -203,9 +203,6 @@ func TestReceiptRevisionCoversEveryVisibleChange(t *testing.T) {
 	advance("statement begun", func() {
 		testutil.FailErr(t, "begin statement", f.recorder.ReachNode(t.Context(), f.program, "untaken-node"))
 	})
-	advance("progress refusal", func() {
-		testutil.FailErr(t, "refuse progress", f.recorder.RecordProgressRefusal(t.Context(), f.program, "output:progress-refused"))
-	})
 	advance("restart interruption", func() {
 		_, err := f.recorder.InterruptPrograms(t.Context(), f.session, "output:host-loss")
 		testutil.FailErr(t, "interrupt programs", err)
