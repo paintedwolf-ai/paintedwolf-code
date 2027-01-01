@@ -108,13 +108,8 @@ webE2e("managed service setup approval covers live requests until revoked", asyn
     const prompt = await apiPostPrompt(request, sessionId, { text: "Configure the local test service and verify authenticated requests." });
     expect(prompt.ok(), await prompt.text()).toBeTruthy();
     const driver = manualHarnessTools(request, sessionId);
-    await driver.loadTools("secret_generate", "update_progress");
-    await driver.completed(await driver.invoke("update_progress", {
-      replace: [
-        { label: "Configure the service" },
-        { label: "Verify authenticated requests" },
-      ],
-    }));
+    await driver.loadTools("secret_generate");
+    await driver.insert("plan", { label: "Configure the service" }, { label: "Verify authenticated requests" });
     // A person-held value needs desktop presence; a project-scoped generated value asks through the ordinary card.
     await driver.completed(await driver.invoke("secret_generate", {
       name, purpose: "Live service verification", scope: "project", format: "alphanumeric",

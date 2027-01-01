@@ -13,7 +13,12 @@ import {
 
 import type { Message, WorkerTask } from "../src/api/types.ts";
 import { liveChatStage } from "./helpers.ts";
-import { manualHarnessTools } from "./manual-harness-tools.ts";
+import { insertCommand, manualHarnessTools } from "./manual-harness-tools.ts";
+
+const README_DELIVERY = insertCommand("deliveries", {
+  leg_status: "complete", summary: "Inspected the README without changes.",
+  verification: { method: "inspection", reason: "Read the fixture README." },
+});
 
 type Pending = { pending: boolean; id: string; session_id: string; tools: string[] };
 
@@ -59,15 +64,11 @@ webE2e("resume reconciles workers that finished while paused", async ({ page, re
       expect(pending.session_id).not.toBe(sessionId);
       expect(finished.has(pending.session_id)).toBe(false);
       const completing = read.has(pending.session_id);
-      const name = completing ? "complete_leg" : "command";
-      expect(pending.tools).toContain(name);
+      expect(pending.tools).toContain("command");
       await apiJson(request, "POST", "/harness/llm/respond", {
         id: pending.id, content: "", tool_calls: [{
-          id: crypto.randomUUID(), name,
-          args: completing ? {
-            leg_status: "complete", brief: "Inspected the README without changes.",
-            verification: { method: "inspection", reason: "Read the fixture README." },
-          } : { command: "cat README.md" },
+          id: crypto.randomUUID(), name: "command",
+          args: { command: completing ? README_DELIVERY : "cat README.md" },
         }],
       });
       if (completing) finished.add(pending.session_id);
@@ -128,13 +129,11 @@ webE2e("Keep going preserves completed workflow reviewers through accepted verdi
       expect(child.parent_session_id).toBe(sessionId);
       expect(finished.has(pending.session_id)).toBe(false);
       const completing = read.has(pending.session_id);
-      const name = completing ? "complete_leg" : "command";
-      expect(pending.tools).toContain(name);
+      expect(pending.tools).toContain("command");
       await apiJson(request, "POST", "/harness/llm/respond", {
-        id: pending.id, tool_calls: [{ id: crypto.randomUUID(), name, args: completing ? {
-          leg_status: "complete", brief: "Inspected the README.",
-          verification: { method: "inspection", reason: "Read the fixture README." },
-        } : { command: "cat README.md" } }],
+        id: pending.id, tool_calls: [{
+          id: crypto.randomUUID(), name: "command", args: { command: completing ? README_DELIVERY : "cat README.md" },
+        }],
       });
       if (completing) finished.add(pending.session_id);
       else read.add(pending.session_id);
@@ -146,23 +145,19 @@ webE2e("Keep going preserves completed workflow reviewers through accepted verdi
     await expect.poll(async () => (await apiGetActiveWorkflowRun(request, sessionId)).current_phase).toBe("judge");
 
     const coordinator = manualHarnessTools(request, sessionId);
-    await coordinator.completed(await coordinator.invoke("task", {
-      agent_type: "skeptic", scope: { mode: "read" },
+    const reviewer = await coordinator.startWorker(project.id, {
+      name: "readme-skeptic", agent_type: "skeptic", scope: { mode: "read" },
       brief: { goal: "Challenge the README organization decision.", done_when: ["Read README.md and report the evidence."] },
-    }));
-    let reviewer: WorkerTask | undefined;
-    await expect.poll(async () => {
-      reviewer = (await workers()).find((worker) => worker.agent_type === "skeptic" && worker.workflow_run_id === runId);
-      return reviewer?.child_session_id;
-    }).toBeTruthy();
-    const skeptic = manualHarnessTools(request, reviewer!.child_session_id!);
+    });
+    expect(reviewer.workflow_run_id).toBe(runId);
+    const skeptic = manualHarnessTools(request, reviewer.child_session_id!);
     await skeptic.completed(await skeptic.invoke("command", { command: "cat README.md" }));
-    await skeptic.completed(await skeptic.invoke("complete_leg", {
-      leg_status: "complete", brief: "The README describes a small standalone service fixture.",
+    await skeptic.insert("deliveries", {
+      leg_status: "complete", summary: "The README describes a small standalone service fixture.",
       findings: [{ path: "README.md", line: 1, excerpt }],
       verification: { method: "inspection", reason: "Read the fixture README." },
-    }));
-    await expect.poll(async () => (await workers()).find((worker) => worker.id === reviewer!.id)?.status).toBe("complete");
+    });
+    await expect.poll(async () => (await workers()).find((worker) => worker.id === reviewer.id)?.status).toBe("complete");
     const before = await workers();
     const ids = before.map((worker) => worker.id).sort();
     expect(before.filter((worker) => worker.agent_type === "skeptic")).toHaveLength(1);
@@ -183,14 +178,14 @@ webE2e("Keep going preserves completed workflow reviewers through accepted verdi
     await expect.poll(async () => (await messages()).filter((message) => message.kind === "user_continuation").length).toBe(1);
 
     // The parent has never read this file: verdict grounding must retain reviewer evidence.
-    await coordinator.completed(await coordinator.invoke("submit_verdict", {
+    await coordinator.insert("verdicts", {
       verdict: { verdict: "SELECTED", winner: "Keep the current organization", rationale: "The README already describes the service boundary." },
       cited_evidence: [{ path: "README.md", line: 1, excerpt }],
-    }));
+    });
     expect((await apiGetActiveWorkflowRun(request, sessionId)).id).toBe(runId);
     const after = await workers();
     expect(after.map((worker) => worker.id).sort()).toEqual(ids);
-    expect(after.find((worker) => worker.id === reviewer!.id)?.status).toBe("complete");
+    expect(after.find((worker) => worker.id === reviewer.id)?.status).toBe("complete");
   } catch (error) {
     failed = true;
     throw error;
