@@ -16,6 +16,8 @@ import (
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/textfile"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -36,7 +38,16 @@ type unreadChange struct {
 	ledger  *sourceledger.Store
 	out     *tools.ToolInvocationOut
 	windows openWindows
-	review  func([]tools.FileChange)
+	docs    *stubEditorDocs
+	// onRead runs when a command asks what the session last read of a file.
+	onRead func(path string)
+}
+
+func (u *unreadChange) LastDeliveredSource(ctx context.Context, session, root, path string) (toolcontract.SourcePin, bool, error) {
+	if u.onRead != nil {
+		u.onRead(path)
+	}
+	return u.Fixture.LastDeliveredSource(ctx, session, root, path)
 }
 
 type openWindows []sourceledger.SessionWindow
@@ -51,12 +62,9 @@ func newUnreadChange(t *testing.T) *unreadChange {
 	fixture.Configure = func(tc *tools.ToolContext) {
 		configure(tc)
 		u.out = &tools.ToolInvocationOut{}
-		tc.Effects.Out, tc.Source.History.Reads, tc.Source.History.Windows = u.out, fixture, u.windows
-		tc.Files.FileChangeReview = func(_ context.Context, changes []tools.FileChange) error {
-			if u.review != nil {
-				u.review(changes)
-			}
-			return nil
+		tc.Effects.Out, tc.Source.History.Reads, tc.Source.History.Windows = u.out, u, u.windows
+		if u.docs != nil {
+			tc.Source.EditorDocuments = u.docs
 		}
 	}
 	return u
@@ -240,19 +248,16 @@ func TestAReplacedUnreadChangeIsReported(t *testing.T) {
 func TestASaveBetweenTwoCommandsStopsTheSecond(t *testing.T) {
 	u := newUnreadChange(t)
 	u.record(t, "notes.txt", api.SourceChangeOriginExternal, "", "", readText)
+	u.record(t, "first.txt", api.SourceChangeOriginExternal, "", "", "first\n")
 	u.run(t, "cat notes.txt")
-	var reviewed []string
-	u.review = func(changes []tools.FileChange) {
-		for _, change := range changes {
-			reviewed = append(reviewed, change.Path)
-		}
-		if slices.ContainsFunc(changes, func(c tools.FileChange) bool { return filepath.Base(c.Path) == "first.txt" }) {
+	u.onRead = func(path string) {
+		if path == "first.txt" {
 			u.write(t, "notes.txt", personText)
 		}
 	}
 	out := u.run(t, "printf 'x\\n' > first.txt; printf 'agent\\n' > notes.txt")
 	if out.Refusal == nil || out.Refusal.Code != policycode.FileChangeNotRead.String() || u.text("notes.txt") != personText || u.text("first.txt") != "x\n" {
-		t.Fatalf("outcome %+v %+v, text %q, reviewed %v, notice %v", out, out.Refusal, u.text("notes.txt"), reviewed, u.notice())
+		t.Fatalf("outcome %+v %+v, text %q", out, out.Refusal, u.text("notes.txt"))
 	}
 }
 
@@ -286,6 +291,39 @@ func TestAReplacedFileKeepsItsTextInTheRecord(t *testing.T) {
 			}
 			if !slices.ContainsFunc(u.out.FileEdits, func(edit api.FileEditSnapshot) bool { return edit.Before != nil && *edit.Before == readText }) {
 				t.Fatalf("recorded edits %+v", u.out.FileEdits)
+			}
+		})
+	}
+}
+
+// Text that the person types in an open document counts like a save: an edit
+// keeps it, and a whole replacement stops until the session has seen it. A copy
+// or a removal changes the file only, so the text stays in the document.
+func TestTypedTextInAnOpenDocumentIsNotTakenAway(t *testing.T) {
+	for name, source := range map[string]string{
+		"edit": "sed -i s/one/uno/ notes.txt", "redirect": takingCommands["redirect"], "cp": takingCommands["cp"], "rm": takingCommands["rm"],
+	} {
+		t.Run(name, func(t *testing.T) {
+			u := newUnreadChange(t)
+			u.docs = newStubEditorDocs()
+			u.record(t, "notes.txt", api.SourceChangeOriginExternal, "", "", readText)
+			u.record(t, "other.txt", api.SourceChangeOriginExternal, "", "", "agent\n")
+			u.docs.addOpen("r1", "notes.txt", filepath.Join(u.Dir, "notes.txt"), "doc", readText)
+			u.run(t, "cat notes.txt")
+			typed := u.docs.docs["r1/notes.txt"]
+			typed.Text, typed.SHA256, typed.Revision = personText, textfile.SHA256([]byte(personText)), typed.Revision+1
+			out := u.run(t, source)
+			if name != "redirect" {
+				if !ran(out) || !strings.Contains(u.docs.docByPath("r1", "notes.txt").Text, "PERSON") {
+					t.Fatalf("outcome %+v %+v, document %q", out, out.Refusal, u.docs.docByPath("r1", "notes.txt").Text)
+				}
+				return
+			}
+			if out.Refusal == nil || out.Refusal.Code != policycode.FileChangeNotRead.String() || u.docs.docByPath("r1", "notes.txt").Text != personText {
+				t.Fatalf("outcome %+v %+v, document %q", out, out.Refusal, u.docs.docByPath("r1", "notes.txt").Text)
+			}
+			if again := u.run(t, source); !ran(again) {
+				t.Fatalf("the same command did not run after the text was shown: %+v %+v", again, again.Refusal)
 			}
 		})
 	}
