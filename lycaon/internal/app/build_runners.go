@@ -173,7 +173,7 @@ func reconcileStoreCoupledStorage(b *serveBuilder, ctx context.Context) error {
 			roots = append(roots, root.Path)
 		}
 	}
-	removedCheckpoints, checkpointErr := sessioncheckpoint.ReconcileRoots(b.storage.Directory, roots)
+	removedCheckpoints, checkpointErr := sessioncheckpoint.ReconcileRoots(ctx, b.storage.Directory, b.storage.Projects)
 	removedCatalogs, catalogErr := sourcecatalog.Process().Trees.ReconcileTreeStores(ctx, roots)
 	var removedSandboxes int
 	var sandboxErr error

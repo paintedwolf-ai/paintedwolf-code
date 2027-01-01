@@ -59,7 +59,12 @@ paths:
         '401':
           $ref: ../components/responses.yaml#/components/responses/Unauthorized
         '503':
-          $ref: ../components/responses.yaml#/components/responses/ServiceUnavailable
+          description: The durable store cannot be backed up (backup_unavailable) or required process confinement is unavailable (confinement_unavailable)
+          x-error-codes: [backup_unavailable, confinement_unavailable]
+          content:
+            application/json:
+              schema:
+                $ref: ../components/schemas/common.yaml#/components/schemas/Error
   /v1/backup/restore:
     post:
       tags:
