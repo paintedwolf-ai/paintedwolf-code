@@ -1384,7 +1384,6 @@ relations:
           stable_key: [id]
           id_column: id
           defaults: { state: pending }
-          permanent_rows: true
           released_tools: [update_progress]
         - id: plan.update
           owner:
@@ -1395,7 +1394,16 @@ relations:
           effect: host_state
           ask: allowed
           stable_key: [id]
-          permanent_rows: true
+          released_tools: [update_progress]
+        - id: plan.remove
+          owner:
+            - role: coordinator_session
+          forms: [delete]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/planrows.(*Service).Apply
+          effect: host_state
+          ask: allowed
+          stable_key: [id]
           released_tools: [update_progress]
   plan_checks:
     database: records
@@ -1443,6 +1451,7 @@ relations:
           stable_key: [id]
           id_column: id
           defaults: { decision: unverified, reason: awaiting_receipt }
+          host_defaults: [artifact_kind, artifact_identity, artifact_version]
           permanent_rows: true
           immutable_rows: true
           released_tools: [update_progress]

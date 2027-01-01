@@ -41,7 +41,7 @@ func (b *serveBuilder) bindRecordWrites(workers *worker.WorkerRows) error {
 		{relation: recordrelations.PathReservations, service: reservations, preparer: func(tc tools.ToolContext) recordcommits.Preparer {
 			return call.ReservationRowPreparer{Rows: reservations, Tool: tc}
 		}},
-		{relation: recordrelations.Plan, service: plan, preparer: planRowPreparer},
+		{relation: recordrelations.Plan, service: plan, preparer: b.planRowPreparer},
 		{relation: recordrelations.ResultAcknowledgements, service: &progressclosure.AcknowledgementRows{Closure: closure}, preparer: func(tools.ToolContext) recordcommits.Preparer {
 			return progressclosure.AcknowledgementPreparer{Closure: closure, Database: b.storage.Database}
 		}},
@@ -97,8 +97,11 @@ func validateWorkerRowTask(view *catalogview.View, args map[string]any) error {
 	return nil
 }
 
-func planRowPreparer(tc tools.ToolContext) recordcommits.Preparer {
-	return planrows.Preparer{TurnID: tc.Turn.UserIntentID, ReportTurn: progress.OnReportTurn(tc.Turn.TurnSurfaceID)}
+func (b *serveBuilder) planRowPreparer(tc tools.ToolContext) recordcommits.Preparer {
+	return planrows.Preparer{
+		TurnID: tc.Turn.UserIntentID, ReportTurn: progress.OnReportTurn(tc.Turn.TurnSurfaceID),
+		Content: checkContent(b.execution.Host.Boundary, tc),
+	}
 }
 
 func (b *serveBuilder) findingRowPreparer(tc tools.ToolContext) recordcommits.Preparer {
