@@ -18,11 +18,27 @@ type Settler func(confine.SandboxRefusals, []confine.EgressHost, ...confine.GitT
 // held here and handed to the job when it starts.
 type Tracker struct {
 	mu      sync.Mutex
-	attach  func(bgprocess.ProgramStage) Settler
+	job     *Job
 	held    []*heldStage
 	history bgprocess.ProgramHistory
 	// refused runs once when a held stage reports a refusal.
 	refused func()
+}
+
+// Job is the background job that carries a program.
+type Job struct {
+	enter  func(*bgprocess.ProgramStay) error
+	attach func(bgprocess.ProgramStage) Settler
+}
+
+// JobOf names a session's program job. Its stages report under ctx.
+func JobOf(ctx context.Context, registry *bgprocess.Registry, sessionID, handle string) *Job {
+	return &Job{
+		enter: func(stay *bgprocess.ProgramStay) error { return registry.EnterFolder(sessionID, handle, stay) },
+		attach: func(stage bgprocess.ProgramStage) Settler {
+			return registry.AttachProgramStage(ctx, sessionID, handle, stage)
+		},
+	}
 }
 
 type heldStage struct {
@@ -38,8 +54,26 @@ func WithTracker(ctx context.Context, tracker *Tracker) context.Context {
 }
 
 // Bound routes every stage straight to a running job.
-func Bound(attach func(bgprocess.ProgramStage) Settler) *Tracker {
-	return &Tracker{attach: attach}
+func Bound(job *Job) *Tracker {
+	return &Tracker{job: job}
+}
+
+// Enter admits a process that is about to start in folder to the job that
+// carries its program, if one does. The caller leaves when the process has
+// ended or did not start.
+func Enter(ctx context.Context, folder bgprocess.Folder) (leave func(), err error) {
+	stay := bgprocess.NewProgramStay(folder)
+	t, _ := ctx.Value(trackerKey{}).(*Tracker)
+	if t == nil {
+		return stay.End, nil
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.job != nil {
+		return stay.End, t.job.enter(stay)
+	}
+	t.history.Stays = append(slices.DeleteFunc(t.history.Stays, (*bgprocess.ProgramStay).Ended), stay)
+	return stay.End, nil
 }
 
 // Attach counts an external stage toward the tracker ctx carries, if any.
@@ -49,9 +83,9 @@ func Attach(ctx context.Context, stage bgprocess.ProgramStage) Settler {
 		return func(confine.SandboxRefusals, []confine.EgressHost, ...confine.GitTransportObservation) {}
 	}
 	t.mu.Lock()
-	if t.attach != nil {
+	if t.job != nil {
 		defer t.mu.Unlock()
-		return t.attach(stage)
+		return t.job.attach(stage)
 	}
 	held := &heldStage{stage: stage}
 	t.held = append(t.held, held)
@@ -74,7 +108,7 @@ func Attach(ctx context.Context, stage bgprocess.ProgramStage) Settler {
 // already reported.
 func (t *Tracker) OnHeldRefusal(fn func()) {
 	t.mu.Lock()
-	if t.attach != nil {
+	if t.job != nil {
 		t.mu.Unlock()
 		return
 	}
@@ -92,7 +126,7 @@ func (t *Tracker) OnHeldRefusal(fn func()) {
 func (t *Tracker) heldRefused() {
 	t.mu.Lock()
 	fn := t.refused
-	if t.attach != nil {
+	if t.job != nil {
 		fn = nil
 	}
 	t.refused = nil
@@ -123,12 +157,12 @@ func (t *Tracker) settleHeld(held *heldStage) Settler {
 	}
 }
 
-// Bind starts the program's job from what its stages gathered so far, then
-// hands running stages to it. Stages launching meanwhile wait on the lock and
-// attach to the job.
+// Bind starts the program's job from what its stages gathered so far and where
+// they work, then hands running stages to it. Stages launching meanwhile wait
+// on the lock and go to the job.
 func (t *Tracker) Bind(
 	start func(bgprocess.ProgramHistory, confine.SandboxRefusals) (string, error),
-	attach func(handle string) func(bgprocess.ProgramStage) Settler,
+	job func(handle string) *Job,
 ) (string, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -148,9 +182,9 @@ func (t *Tracker) Bind(
 	if err != nil {
 		return "", err
 	}
-	t.attach = attach(handle)
+	t.job = job(handle)
 	for _, held := range t.held {
-		held.settle = t.attach(held.stage)
+		held.settle = t.job.attach(held.stage)
 	}
 	t.held = nil
 	return handle, nil

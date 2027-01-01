@@ -390,8 +390,8 @@ func verifyPythonDrafts(t *testing.T, f *databaseFixture, run func(map[string]an
 	testutil.FailErr(t, "read saved fixture", err)
 	for rev, name := range []string{"Before", "After"} {
 		d.mu.Lock()
-		d.docs["root/source.go"] = &tools.EditorDocumentText{ID: "saved", Path: "source.go", RootID: "root", Revision: int64(rev + 1), Dirty: true, Text: "package src\nfunc " + name + "(){}\n"}
-		d.docs["root/new.go"] = &tools.EditorDocumentText{ID: "new", Path: "new.go", RootID: "root", Revision: int64(rev + 1), Dirty: true, Absent: true, Text: "package src\nfunc New" + name + "(){}\n"}
+		d.docs["root/source.go"] = &tools.EditorDocumentText{ID: "saved", Path: "source.go", RootID: "root", Revision: int64(rev + 1), Text: "package src\nfunc " + name + "(){}\n"}
+		d.docs["root/new.go"] = &tools.EditorDocumentText{ID: "new", Path: "new.go", RootID: "root", Revision: int64(rev + 1), Absent: true, Text: "package src\nfunc New" + name + "(){}\n"}
 		d.mu.Unlock()
 		cli := callComposedProgram(t, f, `sqlite3 "$db/root.db" "SELECT path,name FROM definitions WHERE kind='function' ORDER BY path"`)
 		want := "new.go|New" + name + "\nsource.go|" + name + "\n"

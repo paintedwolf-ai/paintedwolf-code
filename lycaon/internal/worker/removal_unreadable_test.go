@@ -42,7 +42,7 @@ func newRemovalFixture(t *testing.T) removalFixture {
 		ID: testdbseed.DefaultProjectID, Roots: []project.Root{{ID: "root-id", Path: f.source, IsPrimary: true}},
 	}})
 	control.SetWorkers(f.merge.Queue.(*TaskReads))
-	control.SetOverlayPromoter(f.merge)
+	control.SetOpenChanges(f.merge)
 	control.SetWorkerNames(f.records.NameByJob)
 	return removalFixture{retainedLaneFixture: f, control: control, jobID: job.ID}
 }
@@ -75,10 +75,13 @@ func (f removalFixture) dependents(t *testing.T, rootID string) projectcontrol.R
 
 func (f removalFixture) stopWork(t *testing.T, rootID string, confirmed projectcontrol.RootDependents) error {
 	t.Helper()
+	var err error
 	if rootID == "" {
-		return f.control.ForceCancelForProjectDelete(t.Context(), testdbseed.DefaultProjectID, confirmed)
+		_, err = f.control.ForceCancelForProjectDelete(t.Context(), testdbseed.DefaultProjectID, confirmed, projectcontrol.ForceCancelHooks{})
+	} else {
+		_, err = f.control.ForceCancelForRootDetach(t.Context(), testdbseed.DefaultProjectID, rootID, confirmed, projectcontrol.ForceCancelHooks{})
 	}
-	return f.control.ForceCancelForRootDetach(t.Context(), testdbseed.DefaultProjectID, rootID, confirmed, f.source)
+	return err
 }
 
 func TestConfirmedRemovalGivesUpTheUnreadableChangesItListed(t *testing.T) {
@@ -87,6 +90,7 @@ func TestConfirmedRemovalGivesUpTheUnreadableChangesItListed(t *testing.T) {
 			{"merge_status", "bogus"},
 			{"completed_at", "not-a-time"},
 			{"scope_json", `{"mode":123}`},
+			{"workspace_roots_json", "{}"},
 		} {
 			t.Run(removal.name+"/"+damage.column, func(t *testing.T) {
 				f := newRemovalFixture(t)
@@ -119,8 +123,8 @@ func TestRemovalStopsAtUnreadableChangesItDidNotList(t *testing.T) {
 			f.damage(t, "merge_status", "bogus")
 
 			err := f.stopWork(t, removal.rootID, confirmed)
-			var changed *projectcontrol.DependentsChangedError
-			if !errors.As(err, &changed) {
+			var changed *projectcontrol.StillInUseError
+			if !errors.As(err, &changed) || !changed.Unconfirmed {
 				t.Fatalf("removal = %v, want a changed list", err)
 			}
 			if got := changed.Dependents.UnreadableWorkers(); len(got) != 1 || got[0] != "fixer" {

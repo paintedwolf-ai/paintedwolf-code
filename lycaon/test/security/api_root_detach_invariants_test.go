@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/api/contractfixture"
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/hostcmd"
@@ -52,25 +53,14 @@ func TestI13ForcedDetachLeavesNoRootDependents(t *testing.T) {
 	})
 	testutil.FailErr(t, "enqueue worker", err)
 
-	// Forced detach without dependents_digest while dependents exist must fail closed.
-	missingDigestReq := AuthedRequest(t, http.MethodDelete, "/v1/projects/"+project.ID+"/roots/"+rootID+"?force=true", nil)
-	missingDigestW := httptest.NewRecorder()
-	h.Server.ServeHTTP(missingDigestW, missingDigestReq)
-	if missingDigestW.Code != http.StatusConflict {
-		t.Fatalf("force detach without digest status = %d want 409; body = %s", missingDigestW.Code, missingDigestW.Body.String())
+	// A forced removal ends only work that the caller has seen named.
+	missing, err := contractfixture.SettleRemoval(t.Context(), h.Server, project.ID, wire.ProjectRemovalRequest{RootID: rootID, Force: true})
+	testutil.FailErr(t, "force without digest", err)
+	if missing.RootState != "retained" || missing.FailureCode != string(wire.ApiErrorCodeRootBusy) || missing.DependentsDigest == "" {
+		t.Fatalf("force without digest = %+v", missing)
 	}
-	var busy wire.ErrorResponse
-	testutil.FailErr(t, "decode root_busy", json.Unmarshal(missingDigestW.Body.Bytes(), &busy))
-	digest, _ := busy.Details["dependents_digest"].(string)
-	if digest == "" {
-		t.Fatalf("missing dependents_digest in %+v", busy)
-	}
-
-	req := AuthedRequest(t, http.MethodDelete, "/v1/projects/"+project.ID+"/roots/"+rootID+"?force=true&dependents_digest="+digest, nil)
-	w := httptest.NewRecorder()
-	h.Server.ServeHTTP(w, req)
-	if w.Code != http.StatusNoContent {
-		t.Fatalf("force detach status = %d body = %s", w.Code, w.Body.String())
+	if removal := contractfixture.RemoveRoot(t, h.Server, project.ID, rootID, true); removal.RootState != "removed" {
+		t.Fatalf("force detach = %+v", removal)
 	}
 
 	got, ok := h.Workers.Tasks.Get("job-detach-i13")
@@ -80,7 +70,7 @@ func TestI13ForcedDetachLeavesNoRootDependents(t *testing.T) {
 	if got.Status != wire.WorkerStatusCanceled {
 		t.Fatalf("worker status = %q want canceled", got.Status)
 	}
-	inFlight, err := h.Workers.Tasks.List(ctx, project.ID, wire.WorkerStatusPending, wire.WorkerStatusRunning, wire.WorkerStatusHeld)
+	inFlight, err := h.Workers.Tasks.List(ctx, project.ID, wire.WorkerStatusUnsettledValues()...)
 	testutil.FailErr(t, "list in-flight workers", err)
 	if len(inFlight) != 0 {
 		t.Fatalf("in-flight workers after force detach = %+v want none", inFlight)
@@ -92,51 +82,62 @@ func TestI13ForcedDetachLeavesNoRootDependents(t *testing.T) {
 	}
 }
 
-func TestGuardedDetachReturnsRootBusy(t *testing.T) {
+// A folder stays, and the refusal counts the worker, until the worker has
+// settled. A forced detach stops it first.
+func TestDetachHeedsEveryUnsettledWorker(t *testing.T) {
 	h := wiring.BuildForTest(t)
 	httpSrv := httptest.NewServer(h.Server)
 	t.Cleanup(httpSrv.Close)
-	base := httpSrv.URL
-	ctx := t.Context()
 
-	dir := t.TempDir()
-	project := CreateAPIProjectAtPath(t, base, dir)
-	rootID := project.Roots[0].ID
+	for _, status := range wire.AllWorkerStatusValues() {
+		t.Run(string(status), func(t *testing.T) {
+			dir := t.TempDir()
+			project := CreateAPIProjectAtPath(t, httpSrv.URL, dir)
+			sess := OpenAPIPostJSON[wire.Session](t, httpSrv.URL, "/v1/sessions", nil,
+				`{"project_id":"`+project.ID+`","posture":"build"}`, http.StatusAccepted)
+			jobID := "job-" + string(status)
+			task := wire.WorkerTask{
+				Prompt:          "fixture",
+				Brief:           "fixture",
+				ID:              jobID,
+				ParentSessionID: sess.ID,
+				ProjectID:       project.ID,
+				WorkspaceRootID: project.Roots[0].ID,
+				WorkspacePath:   dir,
+				AgentType:       "implementer",
+				Status:          status,
+			}
+			if status == wire.WorkerStatusHeld {
+				task.HoldReason = "pause"
+			}
+			_, err := h.Workers.Queue.Enqueue(t.Context(), task)
+			testutil.FailErr(t, "enqueue", err)
+			detach := func(force bool) wire.ProjectRemovalResult {
+				return contractfixture.RemoveRoot(t, h.Server, project.ID, project.Roots[0].ID, force)
+			}
+			requireStatus := func(want wire.WorkerStatus) {
+				t.Helper()
+				if got, ok := h.Workers.Tasks.Get(jobID); !ok || got.Status != want {
+					t.Errorf("worker = %q, found %v; want %q", got.Status, ok, want)
+				}
+			}
 
-	sess := OpenAPIPostJSON[wire.Session](t, base, "/v1/sessions", nil,
-		`{"project_id":"`+project.ID+`","posture":"build"}`, http.StatusAccepted)
-
-	_, err := h.Workers.Queue.Enqueue(ctx, wire.WorkerTask{
-		Prompt:          "fixture",
-		Brief:           "fixture",
-		ID:              "job-busy",
-		ParentSessionID: sess.ID,
-		ProjectID:       project.ID,
-		WorkspaceRootID: rootID,
-		WorkspacePath:   dir,
-		AgentType:       "implementer",
-		Status:          wire.WorkerStatusRunning,
-	})
-	testutil.FailErr(t, "enqueue", err)
-
-	req := AuthedRequest(t, http.MethodDelete, "/v1/projects/"+project.ID+"/roots/"+rootID, nil)
-	w := httptest.NewRecorder()
-	h.Server.ServeHTTP(w, req)
-	if w.Code != http.StatusConflict {
-		t.Fatalf("status = %d want 409; body=%s", w.Code, w.Body.String())
-	}
-	var body struct {
-		Code string `json:"code"`
-	}
-	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
-		testutil.FailErr(t, "decode body", err)
-	}
-	if body.Code != "root_busy" {
-		t.Fatalf("code = %q want root_busy", body.Code)
-	}
-	got, ok := h.Workers.Tasks.Get("job-busy")
-	if !ok || got.Status != wire.WorkerStatusRunning {
-		t.Fatal("guarded detach must not cancel running worker")
+			guarded := detach(false)
+			requireStatus(status)
+			if !status.IsUnsettled() {
+				if guarded.RootState != "removed" {
+					t.Fatalf("removal = %+v; want the folder detached", guarded)
+				}
+				return
+			}
+			if guarded.RootState != "retained" || guarded.FailureCode != "root_busy" || guarded.Workers != 1 {
+				t.Errorf("removal = %+v; want root_busy that counts the worker", guarded)
+			}
+			if forced := detach(true); forced.RootState != "removed" {
+				t.Fatalf("forced removal = %+v", forced)
+			}
+			requireStatus(wire.WorkerStatusCanceled)
+		})
 	}
 }
 
@@ -208,27 +209,15 @@ func TestRootDetachDirectAPIStopsIdleAndArchivedBackgroundCommandsUnderDetachedR
 	})
 	testutil.FailErr(t, "start idleHandleB", err)
 
-	// Guarded detach without ?force=true returns 409 root_busy even with no busy turn, worker, or overlay.
-	guardedReq := AuthedRequest(t, http.MethodDelete, "/v1/projects/"+project.ID+"/roots/"+rootAID, nil)
-	guardedW := httptest.NewRecorder()
-	h.Server.ServeHTTP(guardedW, guardedReq)
-	if guardedW.Code != http.StatusConflict {
-		t.Fatalf("guarded detach status = %d want 409; body=%s", guardedW.Code, guardedW.Body.String())
-	}
-	var guardedBusy wire.ErrorResponse
-	testutil.FailErr(t, "decode guarded root_busy", json.Unmarshal(guardedW.Body.Bytes(), &guardedBusy))
-	guardedDigest, _ := guardedBusy.Details["dependents_digest"].(string)
-	if guardedDigest == "" {
-		t.Fatalf("guarded root_busy missing dependents_digest: %+v", guardedBusy)
+	// An unforced detach is refused as root_busy even with no busy turn, worker, or overlay.
+	guarded := contractfixture.RemoveRoot(t, h.Server, project.ID, rootAID, false)
+	if guarded.RootState != "retained" || guarded.FailureCode != "root_busy" || len(guarded.BackgroundProcesses) != 2 {
+		t.Fatalf("guarded detach = %+v; want the folder kept and its two commands named", guarded)
 	}
 
-	// Forced detach with the reviewed digest stops background commands under
-	// rootA in both idle and archived chats while preserving rootB.
-	forceReq := AuthedRequest(t, http.MethodDelete, "/v1/projects/"+project.ID+"/roots/"+rootAID+"?force=true&dependents_digest="+guardedDigest, nil)
-	forceW := httptest.NewRecorder()
-	h.Server.ServeHTTP(forceW, forceReq)
-	if forceW.Code != http.StatusNoContent {
-		t.Fatalf("forced detach status = %d want 204; body=%s", forceW.Code, forceW.Body.String())
+	// Forced detach stops background commands under rootA in both idle and archived chats while preserving rootB.
+	if forced := contractfixture.RemoveRoot(t, h.Server, project.ID, rootAID, true); forced.RootState != "removed" {
+		t.Fatalf("forced detach = %+v", forced)
 	}
 
 	for _, item := range []struct {
@@ -285,37 +274,28 @@ func TestForcedDetachDigestBindingRejectsChangedDependentsBeforeSideEffects(t *t
 	})
 	testutil.FailErr(t, "enqueue reviewed worker", err)
 
-	// Guarded detach returns 409 root_busy with a canonical dependents_digest.
-	guardedReq := AuthedRequest(t, http.MethodDelete, "/v1/projects/"+project.ID+"/roots/"+rootID, nil)
-	guardedW := httptest.NewRecorder()
-	h.Server.ServeHTTP(guardedW, guardedReq)
-	if guardedW.Code != http.StatusConflict {
-		t.Fatalf("guarded detach status = %d want 409; body=%s", guardedW.Code, guardedW.Body.String())
-	}
-	var busy1 struct {
-		Code    string         `json:"code"`
-		Details map[string]any `json:"details"`
-	}
-	testutil.FailErr(t, "decode first root_busy", json.Unmarshal(guardedW.Body.Bytes(), &busy1))
-	digest1, _ := busy1.Details["dependents_digest"].(string)
-	if busy1.Code != "root_busy" || digest1 == "" {
-		t.Fatalf("first root_busy = %+v want code=root_busy and non-empty dependents_digest", busy1)
+	// Guarded removal returns root_busy with a canonical dependents_digest.
+	guarded := contractfixture.RemoveRoot(t, h.Server, project.ID, rootID, false)
+	digest1 := guarded.DependentsDigest
+	if guarded.RootState != "retained" || guarded.FailureCode != "root_busy" || digest1 == "" {
+		t.Fatalf("first root_busy = %+v want retained, failure_code=root_busy and non-empty dependents_digest", guarded)
 	}
 
-	// Empty dependents_digest query parameter is rejected as 400 before any side effect.
-	emptyReq := AuthedRequest(t, http.MethodDelete, "/v1/projects/"+project.ID+"/roots/"+rootID+"?force=true&dependents_digest=", nil)
+	// Empty dependents_digest field is rejected as 400 before any side effect.
+	emptyBody := `{"operation_id":"11111111-1111-4111-8111-111111111111","root_id":"` + rootID + `","assessment_token":"","remove_extensions":[],"force":true,"dependents_digest":""}`
+	emptyReq := AuthedRequest(t, http.MethodPost, "/v1/projects/"+project.ID+"/removals", strings.NewReader(emptyBody))
+	emptyReq.Header.Set("Content-Type", "application/json")
 	emptyW := httptest.NewRecorder()
 	h.Server.ServeHTTP(emptyW, emptyReq)
 	if emptyW.Code != http.StatusBadRequest {
 		t.Fatalf("empty dependents_digest status = %d want 400; body=%s", emptyW.Code, emptyW.Body.String())
 	}
 
-	// Forced detach without dependents_digest while dependents exist fails closed with 409 root_busy.
-	noDigestReq := AuthedRequest(t, http.MethodDelete, "/v1/projects/"+project.ID+"/roots/"+rootID+"?force=true", nil)
-	noDigestW := httptest.NewRecorder()
-	h.Server.ServeHTTP(noDigestW, noDigestReq)
-	if noDigestW.Code != http.StatusConflict {
-		t.Fatalf("no-digest force detach status = %d want 409; body=%s", noDigestW.Code, noDigestW.Body.String())
+	// Forced removal without dependents_digest while dependents exist fails closed with root_busy.
+	noDigest, err := contractfixture.SettleRemoval(ctx, h.Server, project.ID, wire.ProjectRemovalRequest{RootID: rootID, Force: true})
+	testutil.FailErr(t, "removal without a digest", err)
+	if noDigest.RootState != "retained" || noDigest.FailureCode != "root_busy" || noDigest.DependentsDigest != digest1 {
+		t.Fatalf("no-digest forced removal = %+v want retained and root_busy", noDigest)
 	}
 	if got, ok := h.Workers.Tasks.Get("job-reviewed-1"); !ok || got.Status != wire.WorkerStatusRunning {
 		t.Fatalf("worker job-reviewed-1 status = %+v (ok=%v), want still running after no-digest force reject", got, ok)
@@ -336,21 +316,14 @@ func TestForcedDetachDigestBindingRejectsChangedDependentsBeforeSideEffects(t *t
 	})
 	testutil.FailErr(t, "enqueue second worker", err)
 
-	// Stale digest must fail closed with 409 root_busy and zero cancellations or detach.
-	staleReq := AuthedRequest(t, http.MethodDelete, "/v1/projects/"+project.ID+"/roots/"+rootID+"?force=true&dependents_digest="+digest1, nil)
-	staleW := httptest.NewRecorder()
-	h.Server.ServeHTTP(staleW, staleReq)
-	if staleW.Code != http.StatusConflict {
-		t.Fatalf("stale digest force detach status = %d want 409; body=%s", staleW.Code, staleW.Body.String())
-	}
-	var busy2 struct {
-		Code    string         `json:"code"`
-		Details map[string]any `json:"details"`
-	}
-	testutil.FailErr(t, "decode refreshed root_busy", json.Unmarshal(staleW.Body.Bytes(), &busy2))
-	digest2, _ := busy2.Details["dependents_digest"].(string)
-	if busy2.Code != "root_busy" || digest2 == "" || digest2 == digest1 {
-		t.Fatalf("refreshed root_busy = %+v want new dependents_digest != %q", busy2, digest1)
+	// Stale digest must fail closed with root_busy and zero cancellations or detach.
+	stale, err := contractfixture.SettleRemoval(ctx, h.Server, project.ID, wire.ProjectRemovalRequest{
+		RootID: rootID, Force: true, DependentsDigest: digest1,
+	})
+	testutil.FailErr(t, "stale digest removal", err)
+	digest2 := stale.DependentsDigest
+	if stale.RootState != "retained" || stale.FailureCode != "root_busy" || digest2 == "" || digest2 == digest1 {
+		t.Fatalf("refreshed root_busy = %+v want retained, root_busy, and new dependents_digest != %q", stale, digest1)
 	}
 	for _, id := range []string{"job-reviewed-1", "job-added-2"} {
 		got, ok := h.Workers.Tasks.Get(id)
@@ -365,11 +338,12 @@ func TestForcedDetachDigestBindingRejectsChangedDependentsBeforeSideEffects(t *t
 	}
 
 	// Re-submitting with the refreshed digest succeeds and cancels both reviewed workers.
-	freshReq := AuthedRequest(t, http.MethodDelete, "/v1/projects/"+project.ID+"/roots/"+rootID+"?force=true&dependents_digest="+digest2, nil)
-	freshW := httptest.NewRecorder()
-	h.Server.ServeHTTP(freshW, freshReq)
-	if freshW.Code != http.StatusNoContent {
-		t.Fatalf("fresh digest force detach status = %d want 204; body=%s", freshW.Code, freshW.Body.String())
+	fresh, err := contractfixture.SettleRemoval(ctx, h.Server, project.ID, wire.ProjectRemovalRequest{
+		RootID: rootID, Force: true, DependentsDigest: digest2,
+	})
+	testutil.FailErr(t, "fresh digest removal", err)
+	if fresh.RootState != "removed" {
+		t.Fatalf("fresh digest force detach = %+v want removed", fresh)
 	}
 	for _, id := range []string{"job-reviewed-1", "job-added-2"} {
 		got, ok := h.Workers.Tasks.Get(id)

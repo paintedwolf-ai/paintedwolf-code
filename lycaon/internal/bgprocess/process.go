@@ -26,6 +26,7 @@ type Process struct {
 	SessionID     string
 	ProjectID     string
 	RootSessionID string
+	rootID        string
 	Stages        []hostcmd.StageResult
 	kind          string
 	mode          JobMode

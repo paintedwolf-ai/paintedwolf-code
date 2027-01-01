@@ -32,7 +32,7 @@ func resolveUnderBranch(ctx context.Context, b *sandbox.Boundary, tctx tools.Too
 		if err != nil {
 			return Resolved{}, mapResolveErr(fmt.Errorf("%w: %q", projectroot.ErrPathEscape, modelPath), modelPath)
 		}
-		displayPath = workerBranchDisplayPath(tctx, branchRel)
+		displayPath = projectroot.BranchDisplayPath(tctx.Source.Roots, tctx.Source.ActiveRootID, branchRel)
 	} else {
 		var err error
 		branchRel, displayPath, err = projectroot.WorkerBranchRelative(tctx.Source.Roots, tctx.Source.ActiveRootID, modelPath)
@@ -90,49 +90,12 @@ func resolveUnderBranch(ctx context.Context, b *sandbox.Boundary, tctx tools.Too
 			}
 		}
 	}
-	display := displayPath
-	if display == "" {
-		display = scopeRel
-		if primary, err := projectroot.PrimaryRoot(tctx.Source.Roots); err == nil {
-			display = projectroot.Qualify(tctx.Source.Roots, primary.ID, root, abs)
-		}
-	}
 	return Resolved{
 		Abs:         abs,
-		DisplayPath: display,
+		DisplayPath: displayPath,
 		ScopeRel:    scopeRel,
 		Root:        root,
 	}, nil
-}
-
-func workerBranchDisplayPath(tctx tools.ToolContext, branchRel string) string {
-	rel := filepath.ToSlash(filepath.Clean(branchRel))
-	if len(tctx.Source.Roots) <= 1 {
-		return rel
-	}
-	activeID := ""
-	if active, err := projectroot.ActiveRoot(tctx.Source.Roots, tctx.Source.ActiveRootID); err == nil {
-		activeID = active.ID
-	} else if primary, err := projectroot.PrimaryRoot(tctx.Source.Roots); err == nil {
-		activeID = primary.ID
-	}
-	branchDir, rest, _ := strings.Cut(rel, "/")
-	for _, root := range tctx.Source.Roots {
-		dir, err := projectroot.BranchDirForID(root.ID)
-		if err == nil && dir == branchDir {
-			if root.ID == activeID {
-				if rest == "" {
-					return "."
-				}
-				return rest
-			}
-			if rest == "" {
-				return "@" + root.Label
-			}
-			return "@" + root.Label + "/" + rest
-		}
-	}
-	return rel
 }
 
 func relativeUnderBranch(branch, modelPath string) (string, error) {

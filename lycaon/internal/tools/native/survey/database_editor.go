@@ -96,8 +96,13 @@ func (v *DatabaseView) capture(ctx context.Context, name string, draft tools.Edi
 		if err != nil {
 			return databaseCapture{}, err
 		}
-		doc, open, err := sourceview.OpenPinnedDocument(ctx, v.Tools, resolved)
-		if err != nil || !open || doc.ID != draft.ID || doc.Revision != draft.Revision || doc.Path != name || doc.RootID != v.Root.ID || int64(len(doc.Text)) > draft.DraftBytes {
+		draftFile, open, err := sourceview.OpenPinnedDraft(ctx, v.Tools, resolved)
+		if err != nil {
+			release()
+			return databaseCapture{}, graph.ErrRevoked
+		}
+		doc := draftFile.Document
+		if !open || doc.ID != draft.ID || doc.Revision != draft.Revision || doc.Path != name || doc.RootID != v.Root.ID || int64(len(doc.Text)) > draft.DraftBytes {
 			release()
 			return databaseCapture{}, graph.ErrRevoked
 		}
@@ -117,8 +122,12 @@ func (v *DatabaseView) capture(ctx context.Context, name string, draft tools.Edi
 }
 
 func (v *DatabaseView) captureOversizedDraft(ctx context.Context, name string, draft tools.EditorDocumentState, resolved projectpaths.Resolved) (databaseCapture, error) {
-	doc, open, err := sourceview.OpenPinnedDocument(ctx, v.Tools, resolved)
-	if err != nil || !open || doc.ID != draft.ID || doc.Revision != draft.Revision || doc.Path != name || doc.RootID != v.Root.ID || int64(len(doc.Text)) > draft.DraftBytes {
+	draftFile, open, err := sourceview.OpenPinnedDraft(ctx, v.Tools, resolved)
+	if err != nil {
+		return databaseCapture{}, graph.ErrRevoked
+	}
+	doc := draftFile.Document
+	if !open || doc.ID != draft.ID || doc.Revision != draft.Revision || doc.Path != name || doc.RootID != v.Root.ID || int64(len(doc.Text)) > draft.DraftBytes {
 		return databaseCapture{}, graph.ErrRevoked
 	}
 	if int64(len(doc.Text)) <= graph.MaxFileBytes {

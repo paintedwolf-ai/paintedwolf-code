@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -140,5 +141,43 @@ func TestReadSessionDefersScratchToFullResolution(t *testing.T) {
 		if text != "note" {
 			t.Fatalf("scratch read %q", text)
 		}
+	}
+}
+
+// A session refuses what ResolveRead refuses while it is open: a folder that
+// left its place, and recovery data, with or without a boundary.
+func TestReadSessionRefusesLikeResolveRead(t *testing.T) {
+	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{{
+		ID: toolprofiles.DefaultToolProfileID, Tools: map[string]bool{"read": true},
+	}})
+	for name, b := range map[string]*sandbox.Boundary{"boundary": boundary, "no boundary": nil} {
+		t.Run(name, func(t *testing.T) {
+			tctx, ws := readSessionContext(t)
+			recovery := filepath.FromSlash(settingsoverlay.RecoveryRelPath)
+			testutil.FailErr(t, "mkdir recovery", os.MkdirAll(filepath.Join(ws, recovery), 0o755))
+			testutil.FailErr(t, "write recovery", os.WriteFile(filepath.Join(ws, recovery, "data"), []byte("kept\n"), 0o600))
+			var history projectroot.History
+			tctx.Identity.ProjectID = "project"
+			tctx.Source.RootHistory = history.View("project")
+			session := projectpaths.NewReadSession(b, tctx)
+			defer session.Close()
+			refused := func(path string) {
+				t.Helper()
+				_, sessionErr := session.Resolve(t.Context(), path)
+				_, resolveErr := projectpaths.ResolveRead(t.Context(), b, tctx, path)
+				if sessionErr == nil || resolveErr == nil || sessionErr.Error() != resolveErr.Error() {
+					t.Fatalf("%s: session %v, ResolveRead %v", path, sessionErr, resolveErr)
+				}
+			}
+			refused(filepath.Join(recovery, "data"))
+			refused(filepath.Dir(recovery))
+			_, err := session.Resolve(t.Context(), "a.go")
+			testutil.FailErr(t, "resolve in an attached folder", err)
+
+			moved := tctx.Source.Roots[0]
+			moved.Path = t.TempDir()
+			history.Record("project", tctx.Source.Roots, []projectroot.RootRef{moved})
+			refused("a.go")
+		})
 	}
 }

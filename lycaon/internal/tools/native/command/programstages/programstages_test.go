@@ -65,10 +65,8 @@ func continueAsJob(t *testing.T, registry *bgprocess.Registry, tracker *Tracker)
 				return bgprocess.ProgramJobResult{}, nil
 			},
 		})
-	}, func(handle string) func(bgprocess.ProgramStage) Settler {
-		return func(stage bgprocess.ProgramStage) Settler {
-			return registry.AttachProgramStage(context.WithoutCancel(t.Context()), "session", handle, stage)
-		}
+	}, func(handle string) *Job {
+		return JobOf(context.WithoutCancel(t.Context()), registry, "session", handle)
 	})
 	testutil.FailErr(t, "continue program as a job", err)
 	return handle

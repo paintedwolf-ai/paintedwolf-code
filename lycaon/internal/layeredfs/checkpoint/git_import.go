@@ -15,6 +15,8 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 )
 
 // GitRefImportRecord durably records checkpoint ref import intent and expected prior OIDs before ref mutation.
@@ -29,7 +31,7 @@ type GitRefImportRecord struct {
 // ResolveGitDirs resolves the worktree gitDir and shared commonGitDir for repoRoot,
 // rejecting symlinks and requiring external gitdir/commondir paths to reside under authorizedDirs.
 func ResolveGitDirs(repoRoot string, authorizedDirs ...string) (gitDir, commonGitDir string, err error) {
-	if repoRoot = filepath.Clean(strings.TrimSpace(repoRoot)); repoRoot == "" || repoRoot == "." {
+	if repoRoot = filepath.Clean(repoRoot); repoRoot == "" || repoRoot == "." {
 		return "", "", fmt.Errorf("checkpoint: repository root is required")
 	}
 	if err := validateResolvedGitDir(repoRoot); err != nil {
@@ -47,14 +49,13 @@ func ResolveGitDirs(repoRoot string, authorizedDirs ...string) (gitDir, commonGi
 		gitDir = dotGit
 	} else if st.Mode().IsRegular() {
 		raw, rErr := readBoundedFile(dotGit, 4096)
-		line := strings.TrimSpace(string(raw))
-		if rErr != nil || !strings.HasPrefix(line, "gitdir:") || strings.ContainsAny(line, "\r\n\x00") {
-			return "", "", fmt.Errorf("checkpoint: invalid .git file at %s", dotGit)
+		if rErr != nil {
+			return "", "", rErr
 		}
-		if gitDir = strings.TrimSpace(strings.TrimPrefix(line, "gitdir:")); !filepath.IsAbs(gitDir) {
-			gitDir = filepath.Join(repoRoot, gitDir)
+		gitDir, err = privategit.ParseGitdirPointer(repoRoot, string(raw))
+		if err != nil {
+			return "", "", fmt.Errorf("%w: invalid .git file at %s: %w", ErrUnauthorizedGitDir, dotGit, err)
 		}
-		gitDir = filepath.Clean(gitDir)
 		if err := validateResolvedGitDir(gitDir); err != nil {
 			return "", "", err
 		}
@@ -84,14 +85,9 @@ func resolveCommonGitDir(gitDir string) (string, error) {
 		if rErr != nil {
 			return "", rErr
 		}
-		if rel := strings.TrimSpace(string(rawCommon)); rel != "" {
-			if strings.ContainsAny(rel, "\r\n\x00") {
-				return "", fmt.Errorf("checkpoint: invalid commondir content at %s", commonFile)
-			}
-			if !filepath.IsAbs(rel) {
-				rel = filepath.Join(gitDir, rel)
-			}
-			commonGitDir = filepath.Clean(rel)
+		commonGitDir, err = privategit.ResolveMarker(gitDir, rawCommon)
+		if err != nil {
+			return "", fmt.Errorf("%w: invalid commondir content at %s: %w", ErrUnauthorizedGitDir, commonFile, err)
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return "", err
@@ -120,7 +116,7 @@ func isPathWithinAuthorized(target string, allowed []string) bool {
 		return false
 	}
 	for _, root := range allowed {
-		absRoot, aErr := filepath.Abs(strings.TrimSpace(root))
+		absRoot, aErr := filepath.Abs(root)
 		realRoot, eErr := filepath.EvalSymlinks(absRoot)
 		if strings.TrimSpace(root) != "" && aErr == nil && eErr == nil && (realTarget == realRoot || strings.HasPrefix(realTarget, realRoot+string(filepath.Separator))) {
 			return true
@@ -198,46 +194,90 @@ func ImportAndValidateCheckpointGitRefs(
 		storeDir: sources.StoreDir, retained: sources.Retained, checkpointID: cleanCheckpoint, workerID: cleanWorker,
 		objectCheckpoints: git.ObjectCheckpoints, authorizedGitDirs: authorizedGitDirs, resolveGitDirs: sources.resolveGitDirs,
 	}
-	imported := map[string]string{}
-	if len(git.Refs) > 0 {
-		primaryDir := strings.TrimSpace(targetRoots[primaryRoot])
-		if repositoryPresent(primaryDir) {
-			request.repoRoot, request.targetRootID, request.rootID, request.refs, request.priorLandedRefs = primaryDir, primaryRoot, "", git.Refs, git.PriorLandedRefs
-			planned, err := importRootRefs(ctx, request)
-			if err != nil {
-				return nil, err
-			}
-			maps.Copy(imported, planned)
-		}
+	targets, err := git.refTargets(ctx, targetRoots, primaryRoot)
+	if err != nil {
+		return nil, err
 	}
-	for _, rootID := range slices.Sorted(maps.Keys(git.Roots)) {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		dir := strings.TrimSpace(targetRoots[rootID])
-		if dir == "" || !safeComponent(rootID) {
-			return nil, fmt.Errorf("checkpoint: git refs name unknown root %q", rootID)
-		}
-		if len(git.Roots[rootID].Refs) == 0 || !repositoryPresent(dir) {
-			continue
-		}
-		request.repoRoot, request.targetRootID, request.rootID, request.refs, request.priorLandedRefs = dir, rootID, rootID, git.Roots[rootID].Refs, git.Roots[rootID].PriorLandedRefs
+	imported := map[string]string{}
+	for _, target := range targets {
+		request.gitRefTarget = target
 		planned, err := importRootRefs(ctx, request)
 		if err != nil {
 			return nil, err
 		}
+		prefix := ""
+		if target.rootID != "" {
+			prefix = target.rootID + ":"
+		}
 		for ref, oid := range planned {
-			imported[rootID+":"+ref] = oid
+			imported[prefix+ref] = oid
 		}
 	}
 	return imported, nil
 }
 
-// repositoryPresent reports whether a target root has any Git entry to resolve. Anything present
-// goes on to full validation; only a plain absence means there is no repository.
-func repositoryPresent(dir string) bool {
-	_, err := os.Lstat(filepath.Join(dir, ".git"))
-	return !errors.Is(err, os.ErrNotExist)
+type gitRefTarget struct {
+	repoRoot, targetRootID string
+	rootID                 string // Empty for the primary repository's checkpoint objects.
+	refs, priorLandedRefs  map[string]string
+}
+
+// Resolve every repository before importing any refs. Journal preparation and
+// import must agree about which roots need a target and which have no repository.
+func (g PrivateGitSnapshot) refTargets(ctx context.Context, roots map[string]string, primary string) ([]gitRefTarget, error) {
+	var targets []gitRefTarget
+	add := func(id, objectRoot string, named, prior map[string]string) error {
+		if len(named) == 0 {
+			return nil
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		dir := roots[id]
+		if dir == "" {
+			return fmt.Errorf("checkpoint: git refs name unknown root %q", id)
+		}
+		hasRepo, err := checkGitRepoDir(dir)
+		if err != nil {
+			return err
+		}
+		if hasRepo {
+			targets = append(targets, gitRefTarget{
+				repoRoot: dir, targetRootID: id, rootID: objectRoot, refs: named, priorLandedRefs: prior,
+			})
+		}
+		return nil
+	}
+	if err := add(primary, "", g.Refs, g.PriorLandedRefs); err != nil {
+		return nil, err
+	}
+	for _, id := range slices.Sorted(maps.Keys(g.Roots)) {
+		root := g.Roots[id]
+		if len(root.Refs) != 0 && (!safeComponent(id) || id == primary) {
+			return nil, fmt.Errorf("checkpoint: invalid secondary git root %q", id)
+		}
+		if err := add(id, id, root.Refs, root.PriorLandedRefs); err != nil {
+			return nil, err
+		}
+	}
+	return targets, nil
+}
+
+// checkGitRepoDir distinguishes a missing or inaccessible target folder (error)
+// from an existing directory that has no Git repository (false, nil).
+func checkGitRepoDir(dir string) (bool, error) {
+	st, err := os.Stat(dir)
+	if err != nil {
+		return false, err
+	}
+	if !st.IsDir() {
+		return false, fmt.Errorf("%w: %q is not a directory", layeredfs.ErrInvalidRoot, dir)
+	}
+	_, err = os.Lstat(filepath.Join(dir, ".git"))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 func ensureMinimalGitDirLayout(gitDir, commonGitDir string) error {
@@ -286,11 +326,9 @@ type GitObjectSources struct {
 }
 
 type rootRefImport struct {
+	gitRefTarget
 	storeDir, checkpointID, workerID string
 	retained                         []string
-	repoRoot, targetRootID, rootID   string
-	refs                             map[string]string
-	priorLandedRefs                  map[string]string
 	objectCheckpoints                []string
 	authorizedGitDirs                []string
 	resolveGitDirs                   func(rootID, repoRoot string) (string, string, error)

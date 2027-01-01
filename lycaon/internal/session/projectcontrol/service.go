@@ -54,11 +54,16 @@ type Transcript interface {
 type Anchors interface {
 	Emit(context.Context, string, anchor.ID, anchor.Envelope)
 }
-type OverlayPromoter interface {
-	RejectOverlay(context.Context, string, string, string) (api.OverlayRejectOutcome, error)
+
+// OpenChanges ends the changes of workers whose folder or project goes.
+type OpenChanges interface {
+	// leaves records files that stay changed before the change is closed.
+	GiveUpOverlay(ctx context.Context, overlayID, reason string, leaves func([]string) error) (api.OverlayRejectOutcome, error)
+	LeftByInterruptedMerge(ctx context.Context, overlayID string) ([]string, error)
 	// DiscardUnreadable gives up the changes of an ended job that cannot be read.
 	DiscardUnreadable(ctx context.Context, sessionID, jobID string) error
 }
+
 type Service struct {
 	sessionStore              Sessions
 	projects                  Projects
@@ -72,7 +77,9 @@ type Service struct {
 	instructions              Instructions
 	transcript                Transcript
 	anchors                   Anchors
-	overlayPromoter           OverlayPromoter
+	notices                   Notices
+	listsFolders              func(context.Context, *api.Session) (bool, error)
+	changes                   OpenChanges
 	rootHistory               *projectroot.History
 	pendingRootBaselines      sync.Map
 	reassignedFromRoot        sync.Map
