@@ -45,7 +45,6 @@ type boardToolForensicCompletionReport struct {
 type boardToolForensicChangeReport struct {
 	Changed         *api.ChangedPathSummary `json:"changed,omitempty"`
 	WorkspaceDirty  bool                    `json:"workspace_dirty,omitempty"`
-	MutationTools   []string                `json:"mutation_tools,omitempty"`
 	SurveyTools     []string                `json:"survey_tools,omitempty"`
 	ReceiptCount    int                     `json:"receipt_count,omitempty"`
 	DiffStat        []api.WorkerDiffStat    `json:"diff_stat,omitempty"`
@@ -112,7 +111,6 @@ func buildBoardToolForensicWorkers(in *api.BoardForensicWorkers, lookup ChangedS
 				chg = &boardToolForensicChangeReport{
 					Changed:         summary,
 					WorkspaceDirty:  cr.WorkspaceDirty,
-					MutationTools:   append([]string(nil), cr.MutationTools...),
 					SurveyTools:     append([]string(nil), cr.SurveyTools...),
 					ReceiptCount:    cr.ReceiptCount,
 					DiffStat:        diffStat,

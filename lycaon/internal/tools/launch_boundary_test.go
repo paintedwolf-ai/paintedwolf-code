@@ -2,7 +2,11 @@ package tools
 
 import (
 	"slices"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -61,6 +65,53 @@ func TestALaunchStaysWithinTheAnswers(t *testing.T) {
 		got := (&reviewedLaunch{boundary: reviewed}).exceeds(confine.Request{ProcessControl: true}, answered)
 		if !slices.Equal(got, []hitl.LaunchChange{{Kind: hitl.LaunchWritesProject}}) {
 			t.Fatalf("changes = %+v", got)
+		}
+	})
+}
+
+// Steps that start together and reach the same new folder ask once. A step
+// that reaches something else still asks for it, and a step within the answers
+// does not wait for an open question.
+func TestStepsThatStartTogetherAskOnceForTheSameChange(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		args := map[string]any{"argv": []string{"fixture"}}
+		call := ToolContext{
+			Identity:  InvocationIdentity{SessionID: "task", ToolCallID: "call"},
+			Execution: InvocationExecution{ProcessControl: true}, Effects: InvocationEffects{CanonicalArgs: args},
+		}
+		reviewed := confine.Request{ProcessControl: true, Roots: []string{"/project"}}
+		call.StampExecutionApproval(args, reviewed)
+		wider := reviewed
+		wider.GrantedReadRoots = []string{"/added"}
+		widest := wider
+		widest.GrantedReadRoots = []string{"/added", "/more"}
+		var questions atomic.Int32
+		answer := func(allowed confine.Request) func([]hitl.LaunchChange) (confine.Request, error) {
+			return func([]hitl.LaunchChange) (confine.Request, error) {
+				questions.Add(1)
+				time.Sleep(time.Minute)
+				return allowed, nil
+			}
+		}
+		var steps sync.WaitGroup
+		for range 8 {
+			steps.Go(func() {
+				if err := call.ReviewLaunch(t.Context(), wider, answer(wider)); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		synctest.Wait()
+		opened := time.Now()
+		if err := call.ReviewLaunch(t.Context(), reviewed, answer(reviewed)); err != nil || !time.Now().Equal(opened) {
+			t.Errorf("a step within the answers waited: %v", err)
+		}
+		steps.Wait()
+		if got := questions.Load(); got != 1 {
+			t.Fatalf("%d questions for one change, want 1", got)
+		}
+		if err := call.ReviewLaunch(t.Context(), widest, answer(widest)); err != nil || questions.Load() != 2 {
+			t.Fatalf("a further change asked %d questions in all, want 2: %v", questions.Load(), err)
 		}
 	})
 }

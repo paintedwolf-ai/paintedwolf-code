@@ -36,10 +36,15 @@ type toolPresentation struct {
 	note   string
 	source string
 	mcp    *evidence.MCPContent
+	// shownAgain says the visual is a stored one, which keeps its own handle.
+	shownAgain bool
 }
 
 func (run toolInvocation) presentation(origin api.MessageOrigin, tool string) toolPresentation {
 	view := toolPresentation{note: run.facts.HostNote, mcp: run.captures.mcpEvidence}
+	if visual := run.captures.visual; visual != nil {
+		view.shownAgain = visual.ArtifactID != ""
+	}
 	if origin.IsExternallyAuthored() {
 		view.source = retrievalSourceLabel(tool, run.captures.retrievedFrom)
 	}
@@ -97,6 +102,7 @@ func (l *toolInvocations) composeToolResultMessage(
 		Content:         content,
 		EvidenceHandles: deliveryHandles(run.captures.sourceDeliveries),
 		ShownEnds:       run.captures.shownEnds,
+		Loss:            run.captures.loss,
 		ToolResult:      result,
 	}
 }

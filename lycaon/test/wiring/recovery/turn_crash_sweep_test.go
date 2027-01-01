@@ -259,18 +259,40 @@ func crashNotes(t *testing.T, dump storeDump) map[string]string {
 	return notes
 }
 
+// checkCallsHaveResults holds a store to the rule that the model sees every call
+// that ended: its own call is left out of the history while it has no result.
+func checkCallsHaveResults(t *testing.T, dump storeDump) {
+	t.Helper()
+	type call struct{ session, id any }
+	shown := map[call]bool{}
+	withdrawn := map[any]bool{}
+	for _, msg := range rowsOf(t, dump, "messages") {
+		shown[call{msg["session_id"], msg["tool_result_call_id"]}] = true
+		withdrawn[msg["id"]] = msg["draft_status"] == string(wire.DraftStatusWithdrawn) || msg["draft_status"] == string(wire.DraftStatusRejected)
+	}
+	for _, receipt := range rowsOf(t, dump, "invocation_receipts") {
+		if receipt["status"] == string(wire.InvocationStatusRunning) || withdrawn[receipt["assistant_message_id"]] {
+			continue
+		}
+		if !shown[call{receipt["session_id"], receipt["tool_call_id"]}] {
+			t.Errorf("the %v call %v is %v and has no result", receipt["tool_name"], receipt["tool_call_id"], receipt["status"])
+		}
+	}
+}
+
 // checkCrashRun holds a crashed store to P1 against the uninterrupted reference.
 func checkCrashRun(t *testing.T, run, reference crashRun) {
 	t.Helper()
 	orphan := unpublishedCrashRows(t, run.crashed)
+	// The prompt that runs again can publish the same content anew.
+	left1, left2 := unpublishedRows(t, run.boot1), unpublishedRows(t, run.boot2)
 	for table, rows := range run.crashed {
 		if _, ok := reclaimedTables[table]; ok {
 			continue
 		}
 		for key := range rows {
 			if orphan[table][key] {
-				_, first := run.boot1[table][key]
-				_, second := run.boot2[table][key]
+				first, second := left1[table][key], left2[table][key]
 				if first || second {
 					t.Errorf("unpublished %s row %s remains after boot (first: %t, second: %t)", table, key, first, second)
 				}
@@ -295,16 +317,20 @@ func checkCrashRun(t *testing.T, run, reference crashRun) {
 			t.Errorf("%d committed events left unsettled after boot", queued)
 		}
 	}
+	checkCallsHaveResults(t, run.boot1)
+	checkCallsHaveResults(t, run.boot2)
 	notes := crashNotes(t, run.crashed)
 	for i, dump := range []storeDump{run.boot1, run.boot2} {
-		if persisted := crashNotes(t, dump); !maps.Equal(notes, persisted) {
+		persisted := crashNotes(t, dump)
+		maps.DeleteFunc(persisted, func(id, note string) bool { return notes[id] == "" && note == rerunNote })
+		if !maps.Equal(notes, persisted) {
 			t.Errorf("boot %d changed acknowledged agent notes: before %v, after %v", i+1, notes, persisted)
 		}
 	}
 	users := map[string]int{}
 	results := map[string]int{}
 	for _, msg := range rowsOf(t, run.boot2, "messages") {
-		if msg["role"] == "user" {
+		if msg["role"] == "user" && msg["authority"] == string(wire.ContentAuthorityUser) {
 			users[msg["content"].(string)]++
 		}
 		if id, _ := msg["tool_result_call_id"].(string); id != "" {
@@ -345,9 +371,42 @@ func checkCrashRun(t *testing.T, run, reference crashRun) {
 		t.Errorf("second boot changed the store:\n%s", strings.Join(changed, "\n"))
 	}
 	minPrompt := minRecoveredPromptLines(t, run.crashed)
-	if !promptSettledPrefix(run.prompt, reference.prompt, minPrompt) {
-		t.Errorf("prompt after recovery (len=%d, min=%d) is not the uninterrupted prompt up to its settled point:\n got %+v\nwant prefix of %+v", len(run.prompt), minPrompt, run.prompt, reference.prompt)
+	settled, rerun := splitRerun(run.prompt)
+	if !promptSettledPrefix(settled, reference.prompt, minPrompt, lostResults(t, run.crashed)) {
+		t.Errorf("prompt after recovery (len=%d, min=%d) is not the uninterrupted prompt up to its settled point:\n got %+v\nwant prefix of %+v", len(settled), minPrompt, settled, reference.prompt)
 	}
+	if len(rerun) > 0 && !slices.ContainsFunc(rerun, func(line promptLine) bool { return line.Content == rerunAnswer }) {
+		t.Errorf("the prompt ran again without an answer: %+v", rerun)
+	}
+}
+
+// splitRerun parts what the killed turn left from what the prompt added when
+// the host ran it again after the start.
+func splitRerun(prompt []promptLine) (settled, rerun []promptLine) {
+	for i, line := range prompt {
+		if line.Content == rerunNote || slices.ContainsFunc(line.ToolCalls, func(call wire.ToolCall) bool { return call.ID == rerunCall }) {
+			return prompt[:i], prompt[i:]
+		}
+	}
+	return prompt, nil
+}
+
+// lostResults names the calls that had completed at the cut while their result
+// was not stored. Recovery answers them with what it knows of the call.
+func lostResults(t *testing.T, crashed storeDump) map[string]bool {
+	t.Helper()
+	lost := map[string]bool{}
+	for _, receipt := range rowsOf(t, crashed, "invocation_receipts") {
+		if receipt["status"] == string(wire.InvocationStatusCompleted) {
+			lost[receipt["tool_call_id"].(string)] = true
+		}
+	}
+	for _, msg := range rowsOf(t, crashed, "messages") {
+		if id, _ := msg["tool_result_call_id"].(string); id != "" {
+			delete(lost, id)
+		}
+	}
+	return lost
 }
 
 // minRecoveredPromptLines counts provider-facing transcript messages already
@@ -382,9 +441,9 @@ func withoutVolatile(dump storeDump) storeDump {
 // promptSettledPrefix holds a recovered prompt to the uninterrupted one line
 // by line, requiring at least minLines messages to come back. Two departures
 // follow from an unsettled phase: a call no result answers yet is left out of
-// its assistant line, and a call whose effect was in flight is answered by the
-// host's interruption result.
-func promptSettledPrefix(got, want []promptLine, minLines int) bool {
+// its assistant line, and a call whose effect was in flight or whose result was
+// lost is answered by the host.
+func promptSettledPrefix(got, want []promptLine, minLines int, lost map[string]bool) bool {
 	if len(got) < minLines || len(got) > len(want) {
 		return false
 	}
@@ -402,7 +461,8 @@ func promptSettledPrefix(got, want []promptLine, minLines int) bool {
 				line.ToolCalls, expected.ToolCalls = nil, nil
 			}
 		}
-		if line.Role == "tool" && line.ToolCallID == expected.ToolCallID && slices.Contains(line.Codes, "TOOL_OWNER_INTERRUPTED") {
+		if line.Role == "tool" && line.ToolCallID == expected.ToolCallID &&
+			(lost[line.ToolCallID] || slices.Contains(line.Codes, "TOOL_OWNER_INTERRUPTED")) {
 			continue
 		}
 		a, _ := json.Marshal(line)
@@ -419,20 +479,20 @@ func TestPromptSettledPrefixRequiresStoredMinimum(t *testing.T) {
 		{Role: "user", Content: "first prompt"},
 		{Role: "assistant", Content: "first reply"},
 	}
-	if promptSettledPrefix(nil, want, 1) {
+	if promptSettledPrefix(nil, want, 1, nil) {
 		t.Fatal("empty recovered prompt accepted when 1 message was stored before crash")
 	}
-	if promptSettledPrefix(want[:1], want, 2) {
+	if promptSettledPrefix(want[:1], want, 2, nil) {
 		t.Fatal("truncated recovered prompt accepted when 2 messages were stored before crash")
 	}
-	if !promptSettledPrefix(want, want, 2) {
+	if !promptSettledPrefix(want, want, 2, nil) {
 		t.Fatal("complete recovered prompt rejected at stored minimum")
 	}
 }
 
 // Killed at any commit of a turn and booted twice, the store keeps every
-// acknowledged row, fences the turn, stays consistent, and the second boot
-// changes nothing (invariant P1).
+// acknowledged row, fences the turn, runs an unanswered prompt again to its
+// answer, stays consistent, and the second boot changes nothing (invariant P1).
 func TestTurnSurvivesKillAtEveryCommitPoint(t *testing.T) {
 	switch os.Getenv(crashModeEnv) {
 	case "turn":
@@ -509,11 +569,13 @@ func checkProviderCompletionCut(t *testing.T, run crashRun, priorOutputs int, ma
 		t.Fatalf("model outputs at the cut = %d, want %d", got, priorOutputs)
 	}
 	for _, dump := range []storeDump{run.boot1, run.boot2} {
-		if !maps.Equal(run.crashed["model_outputs"], dump["model_outputs"]) {
-			t.Error("recovery changed model outputs")
+		for key, output := range run.crashed["model_outputs"] {
+			if dump["model_outputs"][key] != output {
+				t.Error("recovery changed model outputs")
+			}
 		}
 		for _, message := range rowsOf(t, dump, "messages") {
-			if message["role"] != "assistant" {
+			if message["role"] != "assistant" || message["content"] == rerunNote || message["content"] == rerunAnswer {
 				continue
 			}
 			id, err := json.Marshal([]any{message["id"]})
@@ -551,7 +613,12 @@ func checkProviderCompletionCut(t *testing.T, run crashRun, priorOutputs int, ma
 	const reason = "The provider completed, but its output was not durably published."
 	for _, dump := range []storeDump{run.boot1, run.boot2} {
 		for _, table := range []string{"turns", "turn_attempts"} {
-			rows := rowsOf(t, dump, table)
+			rows := slices.DeleteFunc(rowsOf(t, dump, table), func(row map[string]any) bool {
+				id, err := json.Marshal([]any{row["id"]})
+				testutil.FailErr(t, "encode row identity", err)
+				_, atCut := run.crashed[table][string(id)]
+				return !atCut
+			})
 			if len(rows) != 1 || rows[0]["status"] != "interrupted" || rows[0]["error"] != reason {
 				t.Errorf("%s did not record the provider-completed unpublished interruption", table)
 			}
@@ -642,20 +709,33 @@ func (c *commitTracer) commit(label string) {
 	c.mu.Unlock()
 }
 
-const crashAssistantNote = "Reading the notes."
+const (
+	crashAssistantNote = "Reading the notes."
+	rerunNote          = "Reading the notes again."
+	rerunAnswer        = "Finished again."
+	rerunCall          = "call-again"
+)
 
 // crashTurnModel answers a turn with one tool call, then the closing answer.
-type crashTurnModel struct{ calls atomic.Int32 }
+// Its words after a restart are its own, so a check can tell them apart.
+type crashTurnModel struct {
+	calls     atomic.Int32
+	restarted bool
+}
 
 func (m *crashTurnModel) Complete(_ context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
 	if len(req.Tools) == 0 {
 		return &modelcall.Completion{Content: "Chat."}, nil
 	}
-	if m.calls.Add(1) > 1 {
-		return &modelcall.Completion{Content: "Finished."}, nil
+	id, note, answer := "call-1", crashAssistantNote, "Finished."
+	if m.restarted {
+		id, note, answer = rerunCall, rerunNote, rerunAnswer
 	}
-	out := toolCall("call-1", "command", map[string]any{"command": "cat notes.txt"})
-	out.Content = crashAssistantNote
+	if m.calls.Add(1) > 1 {
+		return &modelcall.Completion{Content: answer}, nil
+	}
+	out := toolCall(id, "command", map[string]any{"command": "cat notes.txt"})
+	out.Content = note
 	return out, nil
 }
 
@@ -734,7 +814,7 @@ func runBootChild(t *testing.T, dir string) {
 	t.Setenv("LYCAON_STORE_RETENTION", "0")
 	boot := func(name, dump string) {
 		t.Run(name, func(t *testing.T) {
-			opts := []wiring.Option{wiring.WithLLMClient(&crashTurnModel{})}
+			opts := []wiring.Option{wiring.WithLLMClient(&crashTurnModel{restarted: true})}
 			var stagingDeletes chan struct{}
 			if dump == crashBoot1 && len(staging) > 0 {
 				// The crashed turn's staging belongs to the background snapshot sweep.
@@ -743,7 +823,8 @@ func runBootChild(t *testing.T, dir string) {
 			}
 			h := wiring.BuildForTestAt(t, dir, opts...)
 			h.Start(t)
-			waitForOutboxDrained(t, h)
+			// At rest, recovery has ended and an unanswered prompt has run again.
+			testutil.FailErr(t, "let the host come to rest", h.Server.WaitForBackground(t.Context()))
 			if stagingDeletes != nil {
 				waitForCrashStaging(t, h, staging, stagingDeletes)
 			}

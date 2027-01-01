@@ -20,7 +20,7 @@ func applyCitationRange(finding WorkerFindingInput, ev evidence.Ledger, res evid
 	refused := res
 	refused.Line, refused.LineCorrectedFrom, refused.Verdict = finding.Line, 0, evidence.VerdictUnverifiable
 	excerpt := strings.TrimSpace(finding.Excerpt)
-	// A record that observed the lines outranks one that only changed the path.
+	// A record that showed the lines outranks one that only changed the path.
 	var fallback *evidence.Resolution
 	for _, handle := range rangeCandidates(finding, ev, res) {
 		rec, ok := evidence.ResolveHandle(ev, handle)
@@ -51,8 +51,11 @@ func applyCitationRange(finding WorkerFindingInput, ev evidence.Ledger, res evid
 		if support == evidence.CoordinateObserved {
 			return bound
 		}
+		bound.Verdict = evidence.VerdictTraced
+		if support == evidence.CoordinateDelivered {
+			return bound
+		}
 		if fallback == nil {
-			bound.Verdict = evidence.VerdictTraced
 			fallback = &bound
 		}
 	}
@@ -108,7 +111,11 @@ func countedCoordinate(finding WorkerFindingInput, ev evidence.Ledger, res evide
 		return res
 	}
 	support := evidence.CoordinateSupport(rec, res.Path, finding.Line, finding.Line)
-	if support == evidence.CoordinateObserved {
+	switch support {
+	case evidence.CoordinateObserved:
+		return res
+	case evidence.CoordinateDelivered:
+		res.Verdict = evidence.VerdictTraced
 		return res
 	}
 	if _, known := evidence.ResolveHandle(ev, finding.Evidence); !known {
@@ -121,8 +128,7 @@ func countedCoordinate(finding WorkerFindingInput, ev evidence.Ledger, res evide
 		}
 	}
 	res.Verdict = evidence.VerdictUnverifiable
-	if support == evidence.CoordinateDelivered ||
-		citesFullDeliveryCoverage(finding, res.Handle, rec, res.Path) {
+	if citesFullDeliveryCoverage(finding, res.Handle, rec, res.Path) {
 		res.Verdict = evidence.VerdictTraced
 	}
 	return res

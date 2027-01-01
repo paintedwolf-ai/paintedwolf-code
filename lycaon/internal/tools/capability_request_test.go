@@ -293,11 +293,13 @@ func TestParseCapabilityRequestAcceptsCatalogFields(t *testing.T) {
 	}
 }
 
+func samePlace(entry string) (string, bool) { return entry, true }
+
 // Host execution replaces every sandbox capability: accompanying fields are
 // checked for shape and then carry nothing into the request or its identity.
 func TestHostExecutionReplacesAccompanyingCapabilities(t *testing.T) {
 	alone := map[string]any{"command": "docker build .", "capability_request": map[string]any{"host_execution": true}}
-	aloneKey := hitl.GrantKey(hitl.ProposedAction{Invocation: hitl.ActionInvocation{Tool: "command", Args: capabilityrequest.CanonicalArguments(alone)}}).String()
+	aloneKey := hitl.GrantKey(hitl.ProposedAction{Invocation: hitl.ActionInvocation{Tool: "command", Args: capabilityrequest.CanonicalArguments(alone, samePlace)}}).String()
 	accompanying := map[string]any{
 		"host_resources":   []any{"docker"},
 		"process_control":  true,
@@ -318,7 +320,7 @@ func TestHostExecutionReplacesAccompanyingCapabilities(t *testing.T) {
 			if reject != nil || parsed == nil || !reflect.DeepEqual(*parsed, capabilityrequest.CapabilityRequest{HostExecution: true}) {
 				t.Fatalf("%s: parsed (%+v, %+v), want host execution alone", name, parsed, reject)
 			}
-			canonical := capabilityrequest.CanonicalArguments(args)
+			canonical := capabilityrequest.CanonicalArguments(args, samePlace)
 			if key := hitl.GrantKey(hitl.ProposedAction{Invocation: hitl.ActionInvocation{Tool: "command", Args: canonical}}).String(); key != aloneKey {
 				t.Fatalf("%s: grant identity differs from host execution alone", name)
 			}
@@ -336,7 +338,7 @@ func TestHostExecutionReplacesAccompanyingCapabilities(t *testing.T) {
 		t.Fatal("socks_proxy with host_execution accepted")
 	}
 	untouched := map[string]any{"capability_request": map[string]any{"host_resources": []any{"docker"}, "local_listen": map[string]any{}}}
-	if got := capabilityrequest.CanonicalArguments(untouched); !reflect.DeepEqual(got, untouched) {
+	if got := capabilityrequest.CanonicalArguments(untouched, samePlace); !reflect.DeepEqual(got, untouched) {
 		t.Fatalf("sandbox request rewritten: %+v", got)
 	}
 }

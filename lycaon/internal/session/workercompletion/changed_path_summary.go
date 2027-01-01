@@ -2,13 +2,13 @@ package workercompletion
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"slices"
 	"sort"
 	"strings"
 
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 	"github.com/lycaon/lycaon/pkg/pathglob"
 )
 
@@ -64,7 +64,7 @@ func WithPathsRef(s api.ChangedPathSummary, pathsRef string) api.ChangedPathSumm
 	cp := *s.Clone()
 	cp.PathsRef = pathsRef
 	fits := func(c api.ChangedPathSummary) bool {
-		raw, err := json.Marshal(c)
+		raw, err := literaljson.Marshal(c)
 		return err == nil && len(raw) <= MaxChangedPathSummaryBytes
 	}
 	if fits(cp) {
@@ -205,7 +205,7 @@ func summarizeEntries(cleaned []ChangedEntry, suggested []string, folderPrefix s
 			InScope: acc.inScope,
 		}
 		candGroups := slices.Concat(summary.Groups, []api.ChangedPathGroup{g})
-		rawGroups, err := json.Marshal(candGroups)
+		rawGroups, err := literaljson.Marshal(candGroups)
 		if err != nil || len(rawGroups) > groupBudget {
 			break
 		}
@@ -213,7 +213,7 @@ func summarizeEntries(cleaned []ChangedEntry, suggested []string, folderPrefix s
 		cand.Groups = candGroups
 		cand.GroupsOmitted = len(groupList) - len(candGroups)
 		cand.GroupsOmittedFiles -= g.Files
-		raw, err := json.Marshal(cand)
+		raw, err := literaljson.Marshal(cand)
 		if err != nil || len(raw) > MaxChangedPathSummaryBytes {
 			break
 		}
@@ -234,7 +234,7 @@ func summarizeEntries(cleaned []ChangedEntry, suggested []string, folderPrefix s
 	}
 
 	curBytes := 2
-	if curRaw, err := json.Marshal(summary); err == nil {
+	if curRaw, err := literaljson.Marshal(summary); err == nil {
 		curBytes = len(curRaw)
 	}
 	for _, p := range candidates {
@@ -248,7 +248,7 @@ func summarizeEntries(cleaned []ChangedEntry, suggested []string, folderPrefix s
 		cand := summary
 		cand.Sample = slices.Concat(summary.Sample, []string{p})
 		cand.Omitted = totalKept - len(cand.Sample)
-		raw, err := json.Marshal(cand)
+		raw, err := literaljson.Marshal(cand)
 		if err != nil || len(raw) > MaxChangedPathSummaryBytes {
 			continue
 		}
@@ -368,36 +368,6 @@ func (p WorkerCompletionProof) EffectiveChangedSummary() *api.ChangedPathSummary
 	return nil
 }
 
-// FormatChangedPathSummaryLines renders totals, groups, and sample lines for the host digest.
-func FormatChangedPathSummaryLines(s api.ChangedPathSummary) []string {
-	if s.Empty() {
-		return nil
-	}
-	lines := []string{
-		fmt.Sprintf("- Changed: %d files, %d deleted, %d directories", s.Files, s.Deleted, s.Directories),
-	}
-	if len(s.Groups) > 0 || s.GroupsOmitted > 0 {
-		parts := make([]string, 0, len(s.Groups)+1)
-		for _, g := range s.Groups {
-			parts = append(parts, fmt.Sprintf("%s (%d, %d in scope)", g.Segment, g.Files, g.InScope))
-		}
-		if s.GroupsOmitted > 0 {
-			parts = append(parts, fmt.Sprintf("+%d more groups (%d files)", s.GroupsOmitted, s.GroupsOmittedFiles))
-		}
-		lines = append(lines, "- Changed groups: "+strings.Join(parts, ", "))
-	}
-	if len(s.Sample) > 0 {
-		line := "- Changed sample: " + strings.Join(s.Sample, ", ")
-		if s.Omitted > 0 {
-			line += fmt.Sprintf(" (+%d more)", s.Omitted)
-		}
-		lines = append(lines, line)
-	} else if s.Omitted > 0 {
-		lines = append(lines, fmt.Sprintf("- Changed sample: (%d omitted)", s.Omitted))
-	}
-	return lines
-}
-
 // FormatChangedPathSummaryInline renders a single-line bounded summary for board orientation.
 func FormatChangedPathSummaryInline(s api.ChangedPathSummary) string {
 	if s.Empty() {
@@ -458,7 +428,7 @@ func BoundReportFilesModified(paths []string, priorOmitted int) ([]string, int) 
 		}
 		candKept := slices.Concat(kept, []string{p})
 		candOmitted := priorOmitted + (len(unique) - len(candKept))
-		raw, err := json.Marshal(wire{
+		raw, err := literaljson.Marshal(wire{
 			FilesModified:        candKept,
 			FilesModifiedOmitted: candOmitted,
 		})

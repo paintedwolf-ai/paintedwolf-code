@@ -14,10 +14,12 @@ import (
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/session/decisions"
 	"github.com/lycaon/lycaon/internal/session/decisions/decisionstest"
 	"github.com/lycaon/lycaon/internal/session/spendguard"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/session/verification"
+	"github.com/lycaon/lycaon/internal/session/workercloseout"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
@@ -177,6 +179,48 @@ func TestWorkerDecisionPauseAllowsHandoff(t *testing.T) {
 	reject, blocked := mgr.Coordinator.Guards.BeforeFinish(ctx, child, history, "Waiting for a decision", guidance.CloseoutDraft{}, "", true, []string{"request_decision"}, true)
 	if blocked || reject != nil {
 		t.Fatalf("accepted decision forced worker closeout: blocked=%v reject=%v", blocked, reject)
+	}
+}
+
+// unreadableDecisions fails its read number failing.
+type unreadableDecisions struct {
+	*decisions.SQL
+	failing, reads int
+}
+
+func (d *unreadableDecisions) Get(ctx context.Context, childSessionID string) (api.WorkerDecisionRequest, bool, error) {
+	if d.reads++; d.reads == d.failing {
+		return api.WorkerDecisionRequest{}, false, errors.New("unreadable")
+	}
+	return d.SQL.Get(ctx, childSessionID)
+}
+
+// A question that cannot be read is not a missing one: no turn asks the worker
+// for a report over it, the round gets no outcome, and the question stays.
+func TestUnreadableWorkerDecisionStopsTheAttempt(t *testing.T) {
+	mgr, child, task, history := workerSourceEvidenceCloseoutHarness(t)
+	ctx := workercontext.WithJob(t.Context(), task.ID)
+	stored := decisionstest.New(t, decisionstest.Job{ID: task.ID, Child: child.ID})
+	_, err := stored.Put(ctx, api.WorkerDecisionRequest{ChildSessionID: child.ID, WorkerID: task.ID, Question: "Choose the contract", Options: []string{"A", "B"}})
+	testutil.FailErr(t, "record worker decision", err)
+
+	mgr.SetDecisionStore(&unreadableDecisions{SQL: stored, failing: 1})
+	reject, blocked := mgr.Coordinator.Guards.BeforeFinish(ctx, child, history, "Waiting for a decision", guidance.CloseoutDraft{}, "", true, []string{"request_decision"}, true)
+	if !blocked || !errors.Is(reject, guidance.ErrCloseoutStopped) {
+		t.Fatalf("finish: blocked = %v, reject = %v, want the turn stopped", blocked, reject)
+	}
+	// Finalization reads before it looks at the report and again at its end.
+	for _, failing := range []int{1, 2} {
+		mgr.SetDecisionStore(&unreadableDecisions{SQL: stored, failing: failing})
+		// With no turn runner, a started turn would panic.
+		out, err := workercloseout.FinalizeWorkerSummaryForChild(ctx, nil, nil, child.ID, "implementer",
+			workercloseout.WorkerSummaryFinalizeOpts{WorkerJobID: task.ID, DecisionPending: mgr.Workers.DecisionPending})
+		if err == nil || out.Status != "" {
+			t.Fatalf("read %d failed: outcome = %+v, error = %v", failing, out, err)
+		}
+	}
+	if _, open, err := stored.GetByJob(ctx, task.ID); err != nil || !open {
+		t.Fatalf("question open = %v, error = %v", open, err)
 	}
 }
 

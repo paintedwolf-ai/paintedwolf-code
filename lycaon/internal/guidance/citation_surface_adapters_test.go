@@ -29,7 +29,7 @@ func coordinatorCloseoutCitationSurface() citationSurface {
 			if guidance.IsBareJSONResponse(raw) {
 				return rawClaimOutcome{RefusalCode: policycode.CitationSyntaxInvalid.String()}
 			}
-			read := guidance.ReadCloseoutReport(raw, guidance.RetainedCloseout{}, false, opts)
+			read := guidance.ReadCloseoutReport(raw, guidance.RetainedCloseout{}, false, opts, nil)
 			if len(read.RepairDefects) > 0 {
 				return rawClaimOutcome{RefusalCode: policycode.CitationRepairInvalid.String()}
 			}
@@ -211,7 +211,7 @@ func workflowRunReportCitationSurface() citationSurface {
 			}
 			raw := "Workflow narrative.\n\n```json\n" + string(payload) + "\n```"
 			opts := guidance.DraftParseOptions(roots, ev)
-			read := guidance.ReadCloseoutReport(raw, guidance.RetainedCloseout{}, true, opts)
+			read := guidance.ReadCloseoutReport(raw, guidance.RetainedCloseout{}, true, opts, nil)
 			if issue, ok := guidance.ReportFenceUnreadable(read.Unread); ok {
 				return surfaceVerdict{Applicable: true, Grounded: false, Code: issue.Code.String()}
 			}
@@ -221,7 +221,7 @@ func workflowRunReportCitationSurface() citationSurface {
 		},
 		EvalRawInput: func(roots evidence.CitationRoots, ev evidence.Ledger, raw string) rawClaimOutcome {
 			opts := guidance.DraftParseOptions(roots, ev)
-			read := guidance.ReadCloseoutReport(raw, guidance.RetainedCloseout{}, true, opts)
+			read := guidance.ReadCloseoutReport(raw, guidance.RetainedCloseout{}, true, opts, nil)
 			if issue, ok := guidance.ReportFenceUnreadable(read.Unread); ok {
 				return rawClaimOutcome{RefusalCode: issue.Code.String()}
 			}
@@ -255,7 +255,7 @@ func repairDirectiveCitationSurface() citationSurface {
 			}
 			tok := strings.TrimSuffix(strings.TrimPrefix(formatMarkdownCitation(c), "["), "]")
 			repairInput := "[cite: c1 => " + tok + "]"
-			read := guidance.ReadCloseoutReport(repairInput, retained, false, opts)
+			read := guidance.ReadCloseoutReport(repairInput, retained, false, opts, nil)
 			if len(read.RepairDefects) > 0 {
 				return surfaceVerdict{Applicable: true, Grounded: false, Code: policycode.CitationRepairInvalid.String()}
 			}
@@ -274,7 +274,7 @@ func repairDirectiveCitationSurface() citationSurface {
 				Draft:     initial,
 				RepairIDs: map[string]int{"c1": 1},
 			}
-			read := guidance.ReadCloseoutReport(raw, retained, false, opts)
+			read := guidance.ReadCloseoutReport(raw, retained, false, opts, nil)
 			if len(read.RepairDefects) > 0 {
 				return rawClaimOutcome{RefusalCode: policycode.CitationRepairInvalid.String()}
 			}

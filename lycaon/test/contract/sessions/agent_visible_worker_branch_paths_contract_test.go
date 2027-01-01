@@ -34,7 +34,6 @@ func TestAgentVisibleWorkerCompletionEnvelope_omitsHostLedger(t *testing.T) {
 		State:   "complete",
 		Summary: "surveyed",
 		Body:    "surveyed",
-		Digest:  "Host worker digest",
 		Proof: workercompletion.WorkerCompletionProof{
 			ChangedPaths: []string{"src/a.go"},
 			ReceiptCount: 12,

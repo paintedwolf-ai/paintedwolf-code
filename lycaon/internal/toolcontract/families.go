@@ -234,21 +234,28 @@ func InvocationClassesOf(name string) InvocationClasses {
 }
 
 // CanChangeFiles reports whether a reader that holds these tools can change
-// project files. command and python do so only with the mutation effect.
+// project files.
 func CanChangeFiles(holds func(tool string) bool, effects CommandEffects) bool {
-	for _, tool := range fileChangingTools() {
+	return len(FileChangingTools(holds, effects)) > 0
+}
+
+// FileChangingTools are the held tools that can change project files. command
+// and python do so only with the mutation effect.
+func FileChangingTools(holds func(tool string) bool, effects CommandEffects) []string {
+	var out []string
+	for _, tool := range workerBranchTools() {
 		if (tool == ToolCommand || tool == ToolPython) && !effects.Allows(commandEffectBit(CommandMutation)) {
 			continue
 		}
 		if holds(tool) {
-			return true
+			out = append(out, tool)
 		}
 	}
-	return false
+	return out
 }
 
-// fileChangingTools are the tools that need a private branch in a worker.
-var fileChangingTools = sync.OnceValue(func() []string {
+// workerBranchTools are the tools that need a private branch in a worker.
+var workerBranchTools = sync.OnceValue(func() []string {
 	cfg, err := nativemanifest.Load()
 	if err != nil {
 		return nil

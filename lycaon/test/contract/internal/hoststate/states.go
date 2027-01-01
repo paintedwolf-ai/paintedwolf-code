@@ -111,7 +111,7 @@ func AllPythonHostClasses() []PythonHostClass {
 // writableRelations are the record relations whose service the host binds. The
 // request Reader tests compare this with the assembled host.
 var writableRelations = []recordrelations.Name{
-	recordrelations.Workers, recordrelations.Plan, recordrelations.ResultAcknowledgements, recordrelations.SharedFindings,
+	recordrelations.Workers, recordrelations.PathReservations, recordrelations.Plan, recordrelations.ResultAcknowledgements, recordrelations.SharedFindings,
 }
 
 func boundRecordServices() []string {

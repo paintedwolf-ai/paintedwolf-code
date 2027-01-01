@@ -1,4 +1,8 @@
 {
+ "addresses": [
+  "http://localhost:8080",
+  "http://localhost:8080/x"
+ ],
  "cases": [
   {
    "present": "> ```\n> code\n`a` see",
@@ -645,7 +649,7 @@
    "source": "- [a](b)\n- `c`\n- <d>\n- https://x.test/y\n\n[read#9]"
   },
   {
-   "present": "http\\://localhost:8080 is up",
+   "present": "http://localhost:8080 is up",
    "source": "http://localhost:8080 is up"
   },
   {
@@ -1161,11 +1165,11 @@
    "source": "ftp://unobs.test/a"
   },
   {
-   "present": "http\\://localhost:8080",
+   "present": "http://localhost:8080",
    "source": "http://localhost:8080"
   },
   {
-   "present": "http\\://localhost:8080/x.",
+   "present": "http://localhost:8080/x.",
    "source": "http://localhost:8080/x."
   },
   {

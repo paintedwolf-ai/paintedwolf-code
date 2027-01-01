@@ -445,9 +445,8 @@ func TestOARRecoveryAndNextStepsProducerToEvaluator(t *testing.T) {
 		rule := compileJSONRule(
 			t, loader, "INVOCATION_RECOVERY_RULE",
 			oar.AnchorToolRejected,
-			`paintedwolf.command_surface == true && paintedwolf.capability_contract_known == true && paintedwolf.supports_local_listen == true && paintedwolf.supports_loopback_connect == false && paintedwolf.supports_socket_paths == false`,
+			`paintedwolf.capability_contract_known == true && paintedwolf.supports_local_listen == true && paintedwolf.supports_loopback_connect == false && paintedwolf.supports_socket_paths == false`,
 			[]string{
-				"paintedwolf.command_surface",
 				"paintedwolf.capability_contract_known",
 				"paintedwolf.supports_local_listen",
 				"paintedwolf.supports_loopback_connect",

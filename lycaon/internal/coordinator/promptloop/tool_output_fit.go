@@ -199,6 +199,7 @@ func (l *toolBatch) fitMeasuredToolOutput(
 		}
 		if rawContent != projected.content {
 			run.captures.mcpEvidence = nil
+			run.captures.loss = max(run.captures.loss, api.ResultCut)
 		}
 		run.content = projected.content
 		run.facts = rawFacts.Merge(projected.facts)
@@ -296,6 +297,7 @@ func enforceCommittedToolWireCap(effectiveMaxBytes int, stored *api.Message, hos
 			break
 		}
 		body = prefix.String() + trimmedBody
+		stored.Loss = max(stored.Loss, api.ResultCut)
 	}
 	return refuseOversizedRow(stored, effectiveMaxBytes)
 }
@@ -303,6 +305,7 @@ func enforceCommittedToolWireCap(effectiveMaxBytes int, stored *api.Message, hos
 func refuseOversizedRow(stored *api.Message, effectiveMaxBytes int) error {
 	refusal := fitCompactTruncationIndicator(policycode.ToolResultTooLarge.String(), effectiveMaxBytes)
 	stored.Content = refusal
+	stored.Loss = api.ResultWithheld
 	if stored.ToolResult != nil {
 		stored.ToolResult.Outcome = api.ToolResultOutcomeRejected
 		stored.ToolResult.Content = refusal
@@ -347,6 +350,7 @@ func enforceTransientToolWireCap(
 		*transient = nil
 		return err
 	}
+	stored.Loss = candidate.Loss
 	if candidate.ToolResult != nil && candidate.ToolResult.Outcome == api.ToolResultOutcomeRejected {
 		// Transient raw bytes could not fit within the wire cap; propagate the
 		// bounded refusal (which carries no raw secret) to stored and drop transient.

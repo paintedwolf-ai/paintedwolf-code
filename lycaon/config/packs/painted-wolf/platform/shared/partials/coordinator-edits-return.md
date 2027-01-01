@@ -1,0 +1,1 @@
+{% if direct_work_returns %}You edit again when no worker is running and every result with changes is landed, rejected or shelved.{% else %}In this session workers make the changes.{% endif %}

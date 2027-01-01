@@ -82,8 +82,8 @@ func sourceDomainBindings() []domainFactBinding {
 			func(gc *GuardContext) bool { return gc.Source.EditorConfigMismatch }),
 		bindScalar(KeyGitNoRepositoryOnWriteLeg, srcEvent, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) bool { return gc.Source.GitNoRepositoryOnWriteLeg }),
-		bindScalar(KeySyntaxCheckOverridden, srcEvent, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
-			func(gc *GuardContext) bool { return gc.Source.SyntaxCheckOverridden }),
+		bindScalar(KeySyntaxCheckReported, srcEvent, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Source.SyntaxChecked }),
 		bindScalar(KeyEditUnmatched, srcEvent, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) bool { return gc.Source.EditUnmatched }),
 		bindScalar(KeyReproducedSourceLines, srcDeriv, allAnchorsApp, CaptureLazy, AbsenceZeroDefault, AuthorityAuthoritative,
@@ -342,8 +342,6 @@ func invocationRecoveryRegistrations() []BindingRegistration {
 	srcCat := FactSource{Symbol: InvocationRecoverySourceSymbol, Kind: SourceCatalogProperty}
 	srcDeriv := FactSource{Symbol: InvocationRecoverySourceSymbol, Kind: SourcePureDerivation}
 	out := []BindingRegistration{
-		ScalarBinding(KeyCommandSurface, srcDeriv, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative),
-		ScalarBinding(KeySyntaxOverrideCommands, srcCat, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative),
 		ScalarBinding(KeyArgumentSchemaMatchesTool, srcDeriv, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative),
 		ScalarBinding(KeyCapabilityContractKnown, srcCat, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative),
 		ScalarBinding(KeyCapabilityRequestFields, srcCat, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative),
@@ -442,8 +440,8 @@ func recoveryToolsDomainRegistrations() []BindingRegistration {
 		recoveryReg(KeyReadWindowCalls),
 		recoveryReg(KeyReadAddressingFormsLoadableWithoutSchema),
 		recoveryReg(KeyCommandYqEditReachable),
+		recoveryReg(KeyCommandTextFileReachable),
 		recoveryReg(KeyCommandGitConfigReachable),
-		recoveryReg(KeyCommandTeeReachable),
 		recoveryReg(KeyCommandSedReachable),
 		recoveryReg(KeyCommandGrepReachable),
 	}

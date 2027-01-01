@@ -32,7 +32,7 @@ func TestSecretOutsideSinkDiagnostics_Card02(t *testing.T) {
 		res := runSecretUseSteps(t, func(ref, _ string) []wiring.CitableStep {
 			return []wiring.CitableStep{{
 				Tool: "command",
-				Args: map[string]any{"command": "cat > out.txt <<EOF\nPASS=" + ref + "\nEOF"},
+				Args: map[string]any{"command": "cat <<EOF | tee out.txt\nPASS=" + ref + "\nEOF"},
 			}}
 		})
 		if len(res.toolText) != 1 || !strings.Contains(res.toolText[0], "SECRET_REFERENCE_OUTSIDE_SINK") {

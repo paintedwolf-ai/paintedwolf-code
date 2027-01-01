@@ -27,7 +27,7 @@ func TestReportSectionShowsTheFenceTheHostReads(t *testing.T) {
 	if len(fences) != 1 {
 		t.Fatalf("report section shows %d json fences:\n%s", len(fences), out)
 	}
-	read := guidance.ReadCloseoutReport("The answer.\n\n"+fences[0], guidance.RetainedCloseout{}, true, citationmd.Options{})
+	read := guidance.ReadCloseoutReport("The answer.\n\n"+fences[0], guidance.RetainedCloseout{}, true, citationmd.Options{}, nil)
 	if read.Draft.Document == nil || read.Draft.Synthesis != "The answer." {
 		t.Fatalf("the host does not read this fence as a report:\n%s", fences[0])
 	}

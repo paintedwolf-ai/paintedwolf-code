@@ -15,6 +15,7 @@ const (
 	WorkerStateReasonRecoveryRequired       WorkerStateReason = "recovery_required"
 	WorkerStateReasonInstructionsUnreadable WorkerStateReason = "instructions_unreadable"
 	WorkerStateReasonResultUnreadable       WorkerStateReason = "result_unreadable"
+	WorkerStateReasonRoundUnreadable        WorkerStateReason = "round_unreadable"
 	WorkerStateReasonWithdrawn              WorkerStateReason = "withdrawn"
 	WorkerStateReasonSessionUnusable        WorkerStateReason = "session_unusable"
 )

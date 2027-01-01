@@ -51,11 +51,5 @@ schema:
       type: string
       enum: [hunks, full]
       description: Conflict shape — hunks (default) omits full bodies; full includes them inline
-    syntax_override_reason:
-      type: string
-      minLength: 1
-      maxLength: 1024
-      pattern: '\S'
-      description: Reason to override final syntax validation for this call; other checks still apply.
   required: [overlay_id]
   additionalProperties: false

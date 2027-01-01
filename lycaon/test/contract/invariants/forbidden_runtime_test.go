@@ -93,7 +93,7 @@ func TestOutputBoundarySites(t *testing.T) {
 	t.Parallel()
 	t.Run("JSON", func(t *testing.T) {
 		t.Parallel()
-		files := policyPackages("tools/native", "scan", "repomap", "git", "webresearch", "coordinator/loopwake", "tooloutput")
+		files := policyPackages("tools/native", "scan", "repomap", "git", "webresearch", "coordinator/loopwake", "tooloutput", "worker", "session/workercompletion")
 		files["lycaon/pkg/literaljson/json.go"] = "package literaljson\nfunc Marshal(any) ([]byte, error) { return nil, nil }\n"
 		tc := argumentCase{
 			"model-context-json-uses-literaljson", "internal/browser/result.go",

@@ -19,7 +19,6 @@ import (
 var (
 	surveyToolDisplayOrder   = []string{toolcontract.ToolCommand}
 	nativeToolFamiliesOnce   sync.Once
-	nativeWriteTools         []string
 	nativeSecretTools        []string
 	nativeProgressGatedTools []string
 	nativeOperationSet       map[string]bool
@@ -35,9 +34,6 @@ func loadNativeToolFamilies() {
 		nativeOperationSet = make(map[string]bool, len(cfg.AllOperations()))
 		for _, name := range cfg.AllOperations() {
 			nativeOperationSet[name] = true
-		}
-		for _, name := range cfg.Group("filesystem") {
-			nativeWriteTools = append(nativeWriteTools, name)
 		}
 		for _, name := range cfg.AllTools() {
 			contract, ok := toolcontract.Lookup(name)

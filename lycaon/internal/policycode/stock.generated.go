@@ -648,6 +648,7 @@ var stock = map[string]Code{
 	"SURVEY_GLOB_INVALID":                              {"SURVEY_GLOB_INVALID", api.ToolResultUiVisibilityBenign},
 	"SURVEY_INVENTORY_WARMING":                         {"SURVEY_INVENTORY_WARMING", api.ToolResultUiVisibilityBenign},
 	"SURVEY_PATH_ESCAPE":                               {"SURVEY_PATH_ESCAPE", api.ToolResultUiVisibilityBenign},
+	"SYNTAX_CHECK_FINDINGS":                            {"SYNTAX_CHECK_FINDINGS", api.ToolResultUiVisibilityBenign},
 	"SYNTAX_CHECK_OVERRIDDEN":                          {"SYNTAX_CHECK_OVERRIDDEN", api.ToolResultUiVisibilityBenign},
 	"SYNTH_CITATIONS_REQUIRED":                         {"SYNTH_CITATIONS_REQUIRED", api.ToolResultUiVisibilityBenign},
 	"SYNTH_CITATION_UNVERIFIABLE":                      {"SYNTH_CITATION_UNVERIFIABLE", api.ToolResultUiVisibilityBenign},

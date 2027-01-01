@@ -46,6 +46,8 @@ The sheet shows the start, the end, the last change, the moment after each actio
 
 Every page result carries `network` (failures first, then requests by time, each with status, duration, and whether a fixture, the project tree, or the network served it) and `errors` (uncaught exceptions with source and stack). A drive's result covers only what that drive caused.
 
+A `page_snapshot` covers only the document the page shows now: after a reload or a move to another page, what the document before it did is gone from it. A drive or capture that loaded another document also returns what the earlier ones did: those requests and errors carry `earlier_document: true`, and `log_earlier_document_lines` says how many lines at the start of `log` are theirs. Each `at_ms` counts from the start of the document its entry belongs to.
+
 To see how a page handles a backend state, answer requests with `routes` on `page_open` or `capture_page`, or change them mid-drive with a `route` action. A rule matches a URL glob (`*` wildcards; a path alone matches any origin) and optionally a method, then answers with `status`, `body` or `body_path` (a project file), `headers`, and `delay_ms`, or fails the request with `fail` (`failed`, `aborted`, `timed_out`, `connection_refused`, `connection_reset`, `name_not_resolved`, `internet_disconnected`, `blocked`). `times` limits a rule to its first N matches, so a retry can see a different answer. Fixtures reproduce states without editing the app or its server.
 
 Each held page has its own cookies and storage, so two pages can hold two signed-in users.

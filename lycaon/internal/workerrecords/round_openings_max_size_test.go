@@ -86,7 +86,7 @@ func (f *fixture) openInstructionRound(t *testing.T, w workerrecords.WorkerRecei
 	if !ok || len(frame.Instructions) == 0 {
 		t.Fatalf("%s opened without an instruction", jobID)
 	}
-	frameBytes := len("Instructions this round:\n") + renderedPageBytes(frame.Instructions, "")
+	frameBytes := len("Instructions:\n") + renderedPageBytes(frame.Instructions, "")
 	if frameBytes > workerrecords.MaxFrameInstructionBytes {
 		t.Fatalf("%s opening = %d bytes, bound %d", jobID, frameBytes, workerrecords.MaxFrameInstructionBytes)
 	}

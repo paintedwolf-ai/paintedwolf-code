@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/lycaon/lycaon/config"
 	"github.com/odvcencio/gotreesitter"
 )
 
@@ -111,23 +110,6 @@ func (f *Failure) Final() bool {
 		return f.ResourceSource == "arena" || f.ResourceSource == "scratch"
 	default:
 		return false
-	}
-}
-
-// canceled reports a parse its caller or the parser itself canceled.
-func (f *Failure) canceled() bool {
-	return f.Reason == ReasonCanceled || f.Reason == ReasonDeadline || f.Reason == string(gotreesitter.ParseStopCancelled)
-}
-
-// Facts carries diagnostics to host feedback without embedding recovery prose.
-func (f *Failure) Facts(phase string) map[string]any {
-	return map[string]any{
-		"parse_timed_out": f.Reason == string(gotreesitter.ParseStopTimeout), "parse_canceled": f.canceled(),
-		"parse_reason": f.Reason, "parse_language": f.Language,
-		"parse_timeout_ms": f.TimeoutMS, "parse_elapsed_ms": f.ElapsedMS,
-		"parse_source_bytes": f.SourceBytes, "parse_reached_bytes": f.ParsedBytes,
-		"parse_phase": phase, "parse_failure": f.Error(),
-		"parse_config": "config/" + string(config.SourceParsing),
 	}
 }
 

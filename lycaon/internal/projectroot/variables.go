@@ -45,6 +45,13 @@ func ParseVariablePrefix(raw string) (name, rest string, ok bool) {
 	return candidate, after, true
 }
 
+// StartsWithExpansion reports whether a shell would replace the start of raw,
+// as in $name, $1, ${name:-x} or $(command).
+func StartsWithExpansion(raw string) bool {
+	rest, dollar := strings.CutPrefix(raw, "$")
+	return dollar && rest != "" && (strings.ContainsRune("{(@*#?-$!0123456789", rune(rest[0])) || isShellVarName(rest[:1]))
+}
+
 func isShellVarName(s string) bool {
 	if s == "" {
 		return false

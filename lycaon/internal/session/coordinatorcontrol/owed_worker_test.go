@@ -51,14 +51,14 @@ func TestAWorkerNoticeNamesItsStandingAndEarlierRounds(t *testing.T) {
 		"a leg":                 {ID: "job", Status: api.WorkerStatusComplete, LegID: "review"},
 		"a leg without a round": {ID: "job", Status: api.WorkerStatusComplete, LegID: "review", Round: 74},
 	} {
-		results := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Digests: workeroutcomes.NewDigests(), Tasks: settledJob{task: &task}})
+		results := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Tasks: settledJob{task: &task}})
 		results.SetResultNotices(func(context.Context, string) (*anchor.FinishedWorker, int, error) {
 			if task.Round != 0 {
 				return nil, 0, nil
 			}
 			return &anchor.FinishedWorker{Worker: "fixer", Round: 74, LegID: task.LegID, LegStatus: "complete"}, 1, nil
 		})
-		owed := &Owed{Results: results, Digests: workeroutcomes.NewDigests(), Task: func(context.Context, string) (*api.WorkerTask, bool, error) { return &task, true, nil }}
+		owed := &Owed{Results: results, Task: func(context.Context, string) (*api.WorkerTask, bool, error) { return &task, true, nil }}
 		for kind, standing := range map[owedresults.Kind]workerstate.ResultStanding{
 			owedresults.KindWorkerResult: workerstate.StandingComplete,
 			// The row of a question has no result to read a standing from.

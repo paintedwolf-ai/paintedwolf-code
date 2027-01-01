@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -708,6 +709,46 @@ func TestEvaluateWorkerSummaryRewritesCorrectedLines(t *testing.T) {
 	}
 }
 
+// A finding whose file was read keeps the file and loses the line it did not read,
+// which the reader is told; a file never read, or a quote it does not hold, goes back.
+func TestEvaluateWorkerSummaryDropsALineThatWasNotObserved(t *testing.T) {
+	readJSON := `{"path":"queue/run.go","content":"4|drain queue","offset":4,"end_line":4,"limit":1}`
+	msgs := []api.Message{
+		{Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: "tc1", Name: "read", Args: map[string]any{"path": "queue/run.go", "offset": 4, "limit": 1}}}},
+		{Role: api.MessageRoleTool, Content: readJSON, ToolResult: &api.ToolResult{Content: readJSON, Outcome: api.ToolResultOutcomeCompleted}},
+	}
+	shown := workercompletion.WorkerFinding{Path: "queue/run.go", Evidence: "read#1", Line: 4, Note: "It drains."}
+	for name, tc := range map[string]struct {
+		finding workercompletion.WorkerFinding
+		refused bool
+	}{
+		"line not shown, handle": {finding: workercompletion.WorkerFinding{Path: "queue/run.go", Evidence: "read#1", Line: 90, Note: "It stops."}},
+		"line not shown, path":   {finding: workercompletion.WorkerFinding{Path: "queue/run.go", Line: 90, Note: "It stops."}},
+		"file never read":        {finding: workercompletion.WorkerFinding{Path: "queue/stop.go", Line: 90, Note: "It stops."}, refused: true},
+		"quote not in the file":  {finding: workercompletion.WorkerFinding{Path: "queue/run.go", Evidence: "read#1", Line: 90, Excerpt: "stop the queue", Note: "It stops."}, refused: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			eval, err := workercompletion.EvaluateWorkerSummary(t.Context(), workerSummaryEval(t, workercompletion.WorkerSummaryEvalInput{
+				AgentType: orchestration.ProfilePathExplorer, ProjectDir: t.TempDir(), ChildMessages: msgs,
+				Report: workercompletion.WorkerCompletionReport{LegStatus: "complete", Brief: "Read the queue.", Findings: []workercompletion.WorkerFinding{shown, tc.finding}},
+			}))
+			testutil.FailErr(t, "evaluate worker summary", err)
+			told := slices.ContainsFunc(eval.Grounding.Checks, func(c api.CitationGroundingCheck) bool {
+				return c.ID == "unobserved_lines" && c.Status == api.CitationGroundingCheckStatusAdvisory && len(c.Failed) == 1
+			})
+			if tc.refused {
+				if eval.HintCode != policycode.WorkerEvidenceHandleUnknown || told || eval.Report.Findings[1].Line != 90 {
+					t.Fatalf("eval = %+v, want the finding refused as written", eval)
+				}
+				return
+			}
+			if eval.Status != "complete" || !told || eval.Report.Findings[0].Line != 4 || eval.Report.Findings[1].Line != 0 {
+				t.Fatalf("eval = %+v, want the report accepted without the unread line", eval)
+			}
+		})
+	}
+}
+
 func TestEvaluateWorkerSummaryNoBriefStillChecksCitations(t *testing.T) {
 	eval, err := workercompletion.EvaluateWorkerSummary(context.Background(), workerSummaryEval(t, workercompletion.WorkerSummaryEvalInput{
 		AgentType: orchestration.ProfilePathExplorer,
@@ -742,7 +783,7 @@ func TestParentReportCarriesTheHostCitation(t *testing.T) {
 		{Path: "a.go", Evidence: "output:program:p1:stdout", Line: 3, Cite: "[a.go:3]"},
 		{Note: "no source", Evidence: "read#1"},
 	}}
-	got := report.ParentReport().Findings
+	got := report.ParentReport("").Findings
 	if len(got) != 2 || got[0].Evidence != "" || got[0].Cite != "[a.go:3]" || got[1].Evidence != "read#1" {
 		t.Fatalf("findings = %+v", got)
 	}

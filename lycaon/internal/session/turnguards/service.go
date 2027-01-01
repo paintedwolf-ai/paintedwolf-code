@@ -45,7 +45,7 @@ type State interface {
 	ForSessionWithReading(context.Context, *api.Session) workeroutcomes.SessionReading
 }
 type Decisions interface {
-	DecisionPending(context.Context, string) bool
+	DecisionPending(context.Context, string) (bool, error)
 }
 type Surface interface{ PromptTurnSurfaceID(string) string }
 type Workspace interface {

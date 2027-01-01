@@ -1,7 +1,6 @@
 package workercompletion_test
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
@@ -182,26 +181,6 @@ func TestReportFromCompleteLegArgsAcceptsOnlyDeclaredStatuses(t *testing.T) {
 		if _, ok := workercompletion.ReportFromCompleteLegArgs(args); ok {
 			t.Fatalf("args %v must not decode", args)
 		}
-	}
-}
-
-func TestWorkerReportPreservesEvaluationInputAndBoundsOnlyParentProjection(t *testing.T) {
-	brief := strings.Repeat("é", 1300)
-	narrative := strings.Repeat("risk ", 80)
-	excerpt := strings.Repeat("x", 400)
-	report, ok := workercompletion.ParseWorkerCompletionReport(`{"leg_status":"complete","brief":"` + brief + `","objectives_met":["` + narrative + `"],"findings":[{"path":"a.go","line":1,"excerpt":"` + excerpt + `"}]}`)
-	if !ok {
-		t.Fatal("report failed to parse")
-	}
-	parent := report.ParentReport()
-	if report.Brief != brief || report.ObjectivesMet[0] != strings.TrimSpace(narrative) || report.Findings[0].Excerpt != excerpt {
-		t.Fatalf("presentation erased evaluation input: %+v", report)
-	}
-	if len([]rune(parent.Brief)) > 1200 || !strings.HasSuffix(parent.Brief, "…") || len([]rune(parent.ObjectivesMet[0])) > 200 {
-		t.Fatalf("parent presentation was not bounded: %+v", parent)
-	}
-	if parent.Findings[0].Excerpt != "" || parent.Findings[0].Path != "a.go" || parent.Findings[0].Line != 1 {
-		t.Fatalf("parent invented an excerpt or lost its location: %+v", parent.Findings)
 	}
 }
 

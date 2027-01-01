@@ -181,7 +181,7 @@ func workerRoundCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, er
 	knobs := []casegen.Knob{
 		repKnob([]string{casegen.AnyFact}, len(reps), func(i int) string { return reps[i].ws.ID }),
 		indexKnob("started_by", []string{"started_by"}, startedLabels),
-		indexKnob("brief", []string{"has_brief"}, []string{"brief", "none"}),
+		indexKnob("brief", []string{"has_brief", "brief_done_in"}, []string{"brief", "none", "completed"}),
 		indexKnob("instructions", []string{"instruction_count"}, []string{"two", "none"}),
 		indexKnob("omitted", []string{"instructions_omitted"}, []string{"zero", "two"}),
 		indexKnob("round", []string{"round", "workspace", "prior_change", "start_rejected", "earlier_results"}, roundLabels),
@@ -209,7 +209,13 @@ func workerRoundCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, er
 			if knobValue[int](knobs, set, "brief") == 0 {
 				frame.Charter = api.WorkerTaskCharter{Goal: "Fix the parser."}
 			}
-			if knobValue[int](knobs, set, "instructions") == 0 {
+			// A completed brief belongs to a later round that was told something else.
+			completed := knobValue[int](knobs, set, "brief") == 2
+			if completed {
+				frame.Charter = api.WorkerTaskCharter{Goal: "Fix the parser."}
+				frame.Ordinal, frame.BriefDoneIn = 2, 1
+			}
+			if completed || knobValue[int](knobs, set, "instructions") == 0 {
 				frame.Instructions = []inject.WorkerMessageLine{{Worker: "coordinator", Seq: 1, Body: "Start with tests."}, {Worker: "coordinator", Seq: 2, Body: "Keep the API."}}
 			}
 			if knobValue[int](knobs, set, "omitted") == 1 {

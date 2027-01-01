@@ -39,15 +39,15 @@ func TestMidTurnNoteNeighboursMatchStoredRowsProperty(t *testing.T) {
 		}
 
 		for _, cid := range publishedCarriers {
-			wantAudit := batch.auditCarrier(context.Background(), sess, sess.ID, stored, cid, publishingSurface)
+			wantAudit := batch.auditCarrier(context.Background(), sess, sess.ID, stored, cid, publishingSurface, false)
 			if wantAudit.Outcome != guidance.MidTurnSilent {
 				t.Fatalf("trial %d carrier %s: stored audit=%+v, want MidTurnSilent", trial, cid, wantAudit)
 			}
-			gotFiltered := batch.auditCarrier(context.Background(), sess, sess.ID, filtered, cid, publishingSurface)
+			gotFiltered := batch.auditCarrier(context.Background(), sess, sess.ID, filtered, cid, publishingSurface, false)
 			if gotFiltered.Outcome != guidance.MidTurnSilent {
 				t.Fatalf("trial %d carrier %s: filtered audit=%+v, want MidTurnSilent", trial, cid, gotFiltered)
 			}
-			gotAssembled := batch.auditCarrier(context.Background(), sess, sess.ID, assembled, cid, publishingSurface)
+			gotAssembled := batch.auditCarrier(context.Background(), sess, sess.ID, assembled, cid, publishingSurface, false)
 			if gotAssembled.Outcome != guidance.MidTurnSilent {
 				t.Fatalf("trial %d carrier %s: assembled audit=%+v, want MidTurnSilent", trial, cid, gotAssembled)
 			}

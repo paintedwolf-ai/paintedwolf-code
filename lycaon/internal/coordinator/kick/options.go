@@ -67,7 +67,6 @@ type KickOption func(*kickMeta)
 type kickMeta struct {
 	subject               string
 	completedAt           *time.Time
-	workerDigest          string
 	workerAttempt         int
 	evidenceDigest        string
 	commandCompletion     string
@@ -197,13 +196,6 @@ func WithMaxFanoutLegs(n int) KickOption {
 // WithWorkerAttempt identifies the job claim that produced this result.
 func WithWorkerAttempt(attempt int) KickOption {
 	return func(m *kickMeta) { m.workerAttempt = attempt }
-}
-
-// WithWorkerDigest passes host-compiled worker proof into coordinator kicks.
-func WithWorkerDigest(digest string) KickOption {
-	return func(m *kickMeta) {
-		m.workerDigest = strings.TrimSpace(digest)
-	}
 }
 
 // WorkerDecisionFacts projects a worker decision request once for every

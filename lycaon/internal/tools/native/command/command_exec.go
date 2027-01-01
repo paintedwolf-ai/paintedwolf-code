@@ -506,6 +506,7 @@ func bindCommandForegroundConfine(
 	if err != nil {
 		return commandForegroundConfine{}, err
 	}
+	lease.ReportPersonWaits(ctx)
 	bound.lease = lease
 	return bound, nil
 }

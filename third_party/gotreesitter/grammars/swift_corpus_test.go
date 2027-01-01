@@ -47,85 +47,31 @@ type swiftCorpusExpectation struct {
 // now parse cleanly.
 var swiftCorpusExpectations = map[string]swiftCorpusExpectation{
 	"stdlib_ASCII.swift": {
-		status: swiftCorpusKnownFailing,
-		// Tracks #574. Minimal repro: `let x = 1&<<7`. The
-		// masking left-shift operator `&<<` (and, presumably, the rest of
-		// the overflow-operator family `&+`, `&-`, `&*`, `&>>`) breaks the
-		// surrounding infix_expression, leaving an ERROR node in place of
-		// the right operand. See stdlib_ASCII.swift's `encode(_:)`:
-		// `guard source.value < (1&<<7) else { return nil }`.
-		issue: "#574",
+		status: swiftCorpusClean,
 	},
 	"stdlib_Collection.swift": {
 		status: swiftCorpusKnownFailing,
-		// Tracks #575. Minimal repro:
-		//   protocol P {
-		//     associatedtype Iterator
-		//     override __consuming func makeIterator() -> Iterator
-		//   }
-		// The `override` modifier combined with the `__consuming`
-		// parameter-passing modifier on a protocol function requirement
-		// produces an ERROR node covering `__consuming`. See
-		// stdlib_Collection.swift's Sequence protocol requirement
-		// `override __consuming func makeIterator() -> Iterator`.
+		// An embedded feature flag in a condition: #if !$Embedded.
 		issue: "#575",
 	},
 	"stdlib_CollectionAlgorithms.swift": {
-		status: swiftCorpusKnownFailing,
-		// Same root cause as stdlib_FloatingPointToString.swift: the
-		// focused minimal witness now matches locked C, but this full file
-		// still reports an error.
-		// `unsafe` expression-prefix keyword. Verified by bisection: the
-		// file parses clean through the `_halfStablePartition` function
-		// (byte 13232) and only starts failing once `partition(by:)`
-		// appears, which contains `try unsafe
-		// withContiguousMutableStorageIfAvailable { ... }`.
-		issue: "#576",
+		status: swiftCorpusClean,
 	},
 	"stdlib_FloatingPointToString.swift": {
 		status: swiftCorpusKnownFailing,
-		// Tracks #576. Minimal repro: `let x = unsafe bar()`.
-		// The focused 20-byte witness now matches locked C through generic
-		// recovery. This corpus file still reports an error.
-		// The `unsafe` keyword used as an expression prefix (Swift's
-		// strict-memory-safety opt-in, used throughout this file as
-		// `unsafe buffer.storeBytes(...)`, `let x = unsafe
-		// utf8Buffer.mutableBytes`, etc.) is not recognized; it leaves an
-		// ERROR node in place of the wrapped expression.
+		// An integer as a generic argument: _InlineArray<100, UInt16>.
 		issue: "#576",
 	},
 	"stdlib_Optional.swift": {
 		status: swiftCorpusKnownFailing,
-		// Tracks #577. Minimal repro:
-		//   struct S {
-		//     @lifetime(copy value)
-		//     public init(_ value: Int) {}
-		//   }
-		// The `@lifetime(copy value)` / `@lifetime(borrow x)` lifetime-
-		// dependency attribute argument is misparsed: HasError() is true
-		// with NO ERROR node anywhere in the tree, only a zero-width
-		// MISSING `integer_literal` inside the attribute's argument list
-		// (same "phantom failure" shape #559 documents for a different
-		// construct). See stdlib_Optional.swift's noncopyable-Optional
-		// initializer `@lifetime(copy value) public init(_ value:
-		// consuming Wrapped)`.
+		// A modifier word as the operand of consume: consume optional.
 		issue: "#577",
 	},
 	"stdlib_Repeat.swift": {
 		status: swiftCorpusClean,
 	},
 	"stdlib_Stride.swift": {
-		status: swiftCorpusKnownFailing,
-		// Tracks #578. Minimal repro:
-		//   protocol P {
-		//     associatedtype Stride: SignedNumeric, Comparable
-		//   }
-		// An associated type with more than one comma-separated
-		// conformance constraint produces an ERROR node spanning the
-		// first constraint and the comma. See stdlib_Stride.swift's
-		// `associatedtype Stride: SignedNumeric, Comparable` in the
-		// `Strideable` protocol.
-		issue: "#578",
+		status: swiftCorpusClean,
 	},
 	"swift-algorithms_AdjacentPairsTests.swift": {
 		status: swiftCorpusClean,
@@ -137,18 +83,12 @@ var swiftCorpusExpectations = map[string]swiftCorpusExpectation{
 	},
 	"swift-algorithms_Chunked.swift": {
 		status: swiftCorpusClean,
-		// Clean since parser_result_swift_conditions.go reparses a condition
-		// that had taken its body as a trailing closure.
 	},
 	"swift-algorithms_FlattenCollection.swift": {
 		status: swiftCorpusClean,
-		// Clean since parser_result_swift_conditions.go reparses a condition
-		// that had taken its body as a trailing closure.
 	},
 	"swift-algorithms_Stride.swift": {
 		status: swiftCorpusClean,
-		// Clean since parser_result_swift_conditions.go reparses a condition
-		// that had taken its body as a trailing closure.
 	},
 	"swift-algorithms_Windows.swift": {
 		status: swiftCorpusClean,

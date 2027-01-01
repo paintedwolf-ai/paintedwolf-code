@@ -3,6 +3,7 @@
 package grammars
 
 import (
+	"strings"
 	"unicode"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
@@ -48,39 +49,39 @@ const (
 
 // Concrete symbol IDs from the generated Swift grammar ExternalSymbols.
 const (
-	swtSymBlockComment              gotreesitter.Symbol = 190
-	swtSymRawStrPart                gotreesitter.Symbol = 191
-	swtSymRawStrContinuingIndicator gotreesitter.Symbol = 192
-	swtSymRawStrEndPart             gotreesitter.Symbol = 193
-	swtSymImplicitSemi              gotreesitter.Symbol = 194
-	swtSymExplicitSemi              gotreesitter.Symbol = 195
-	swtSymArrowOperator             gotreesitter.Symbol = 196
-	swtSymDotOperator               gotreesitter.Symbol = 197
-	swtSymConjunctionOperator       gotreesitter.Symbol = 198
-	swtSymDisjunctionOperator       gotreesitter.Symbol = 199
-	swtSymNilCoalescingOperator     gotreesitter.Symbol = 200
-	swtSymEqualSign                 gotreesitter.Symbol = 201
-	swtSymEqEq                      gotreesitter.Symbol = 202
-	swtSymPlusThenWs                gotreesitter.Symbol = 203
-	swtSymMinusThenWs               gotreesitter.Symbol = 204
-	swtSymBang                      gotreesitter.Symbol = 205
-	swtSymThrowsKeyword             gotreesitter.Symbol = 206
-	swtSymRethrowsKeyword           gotreesitter.Symbol = 207
-	swtSymDefaultKeyword            gotreesitter.Symbol = 208
-	swtSymWhereKeyword              gotreesitter.Symbol = 209
-	swtSymElseKeyword               gotreesitter.Symbol = 210
-	swtSymCatchKeyword              gotreesitter.Symbol = 211
-	swtSymAsKeyword                 gotreesitter.Symbol = 212
-	swtSymAsQuest                   gotreesitter.Symbol = 213
-	swtSymAsBang                    gotreesitter.Symbol = 214
-	swtSymAsyncKeyword              gotreesitter.Symbol = 215
-	swtSymCustomOperator            gotreesitter.Symbol = 216
-	swtSymHashSymbol                gotreesitter.Symbol = 217
-	swtSymDirectiveIf               gotreesitter.Symbol = 218
-	swtSymDirectiveElseif           gotreesitter.Symbol = 219
-	swtSymDirectiveElse             gotreesitter.Symbol = 220
-	swtSymDirectiveEndif            gotreesitter.Symbol = 221
-	swtSymFakeTryBang               gotreesitter.Symbol = 222
+	swtSymBlockComment              gotreesitter.Symbol = 195
+	swtSymRawStrPart                gotreesitter.Symbol = 196
+	swtSymRawStrContinuingIndicator gotreesitter.Symbol = 197
+	swtSymRawStrEndPart             gotreesitter.Symbol = 198
+	swtSymImplicitSemi              gotreesitter.Symbol = 199
+	swtSymExplicitSemi              gotreesitter.Symbol = 200
+	swtSymArrowOperator             gotreesitter.Symbol = 201
+	swtSymDotOperator               gotreesitter.Symbol = 202
+	swtSymConjunctionOperator       gotreesitter.Symbol = 203
+	swtSymDisjunctionOperator       gotreesitter.Symbol = 204
+	swtSymNilCoalescingOperator     gotreesitter.Symbol = 205
+	swtSymEqualSign                 gotreesitter.Symbol = 206
+	swtSymEqEq                      gotreesitter.Symbol = 207
+	swtSymPlusThenWs                gotreesitter.Symbol = 208
+	swtSymMinusThenWs               gotreesitter.Symbol = 209
+	swtSymBang                      gotreesitter.Symbol = 210
+	swtSymThrowsKeyword             gotreesitter.Symbol = 211
+	swtSymRethrowsKeyword           gotreesitter.Symbol = 212
+	swtSymDefaultKeyword            gotreesitter.Symbol = 213
+	swtSymWhereKeyword              gotreesitter.Symbol = 214
+	swtSymElseKeyword               gotreesitter.Symbol = 215
+	swtSymCatchKeyword              gotreesitter.Symbol = 216
+	swtSymAsKeyword                 gotreesitter.Symbol = 217
+	swtSymAsQuest                   gotreesitter.Symbol = 218
+	swtSymAsBang                    gotreesitter.Symbol = 219
+	swtSymAsyncKeyword              gotreesitter.Symbol = 220
+	swtSymCustomOperator            gotreesitter.Symbol = 221
+	swtSymHashSymbol                gotreesitter.Symbol = 222
+	swtSymDirectiveIf               gotreesitter.Symbol = 223
+	swtSymDirectiveElseif           gotreesitter.Symbol = 224
+	swtSymDirectiveElse             gotreesitter.Symbol = 225
+	swtSymDirectiveEndif            gotreesitter.Symbol = 226
+	swtSymFakeTryBang               gotreesitter.Symbol = 227
 )
 
 // swtDefaultSymTable maps token indexes to concrete ts2go symbol IDs.
@@ -583,6 +584,11 @@ func swtIsLegalCustomOperator(charIdx int, firstChar rune, curChar rune) bool {
 	}
 }
 
+// swtEndsOperand reports whether ch can be the last character of an operand.
+func swtEndsOperand(ch rune) bool {
+	return ch != 0 && !unicode.IsSpace(ch) && !strings.ContainsRune("([{,;:", ch)
+}
+
 // ---------- eat_operators ----------
 
 func swtEatOperators(
@@ -612,6 +618,11 @@ func swtEatOperators(
 		firstChar = lexer.Lookahead()
 	}
 	lastExaminedChar := firstChar
+	if firstChar == '?' && priorChar == 0 && swtEndsOperand(lexer.Previous()) {
+		// Directly behind an operand each ? is a postfix of its own, as in
+		// Int??.self. The operator ?? has a space before it.
+		return false, 0
+	}
 
 	strIdx := 0
 	if priorChar != 0 {
@@ -740,7 +751,11 @@ func swtEatOperators(
 	}
 
 	if possibleCustomOp && !swtAnyReservedOps(&reservedOps) {
-		if (lastExaminedChar != '<' || unicode.IsSpace(lexer.Lookahead())) && markEnd {
+		// The last < of an operator's declaration opens its type parameters, as
+		// in func &+<T>(). Behind an operand, where a line can end, it belongs
+		// to the operator: 1&<<7.
+		declared := !validSymbols[swtTokImplicitSemi]
+		if (!declared || lastExaminedChar != '<' || unicode.IsSpace(lexer.Lookahead())) && markEnd {
 			lexer.MarkEnd()
 		}
 		return true, swtTokCustomOperator
@@ -841,6 +856,7 @@ func swtEatWhitespace(
 			if semiIsValid {
 				wsDirective = swtStopParsingTokenFound
 				lexer.Advance(false)
+				lexer.MarkEnd()
 			}
 			break
 		}

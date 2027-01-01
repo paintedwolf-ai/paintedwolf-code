@@ -1,6 +1,7 @@
 package inject_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -13,13 +14,13 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// The turn state names a worker beside the instruction tool exactly when the
-// host would accept an instruction to it, whatever other workers are listed.
-func TestTurnStateOffersOnlyAdmittedInstructions(t *testing.T) {
+// The turn state names a worker beside a tool exactly when the host would
+// accept that tool for it, whatever other worker is listed.
+func TestTurnStateNamesEachWorkerForItsAdmittedActions(t *testing.T) {
 	renderer := prompts.NewInjectRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: testConfigRoot(t)}))
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "LoadToolProfiles", err)
-	rows := rowsBetweenRounds()
+	rows := rowsPerWorkerState()
 	for _, mode := range api.AllSessionModeValues() {
 		reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, RootCount: 1, SessionMode: string(mode)}, prompts.TurnProjection{
 			ProfileID: prompts.CoordinatorProfileID, Declared: true,
@@ -35,16 +36,27 @@ func TestTurnStateOffersOnlyAdmittedInstructions(t *testing.T) {
 					Reader: reader, Workers: workerroster.Roster{Rows: pair}.Vars(),
 				})
 				testutil.FailErr(t, "RenderTurnStateBlock", err)
-				var offers strings.Builder
-				for line := range strings.Lines(block) {
-					if strings.Contains(line, "`instruct_worker`") {
-						offers.WriteString(line)
+				for tool, admits := range map[string]func(workerroster.Row) bool{
+					"instruct_worker": func(row workerroster.Row) bool {
+						return row.TakesInstruction && (mode != api.SessionModeAsk || row.ScopeMode == string(api.TaskScopeModeRead))
+					},
+					"preview_overlay": func(row workerroster.Row) bool { return slices.Contains(row.ResultOps, workerstate.OpPreview) },
+					"promote_overlay": func(row workerroster.Row) bool { return slices.Contains(row.ResultOps, workerstate.OpPromote) },
+					"reject_overlay":  func(row workerroster.Row) bool { return slices.Contains(row.ResultOps, workerstate.OpReject) },
+					"shelve_overlay":  func(row workerroster.Row) bool { return slices.Contains(row.ResultOps, workerstate.OpShelve) },
+				} {
+					offered, _ := reader.Facts()["profile_has_"+tool].(bool)
+					var lines strings.Builder
+					for line := range strings.Lines(block) {
+						if strings.Contains(line, "`"+tool+"`") {
+							lines.WriteString(line)
+						}
 					}
-				}
-				for _, row := range pair {
-					admitted := row.TakesInstruction && (mode != api.SessionModeAsk || row.ScopeMode == string(api.TaskScopeModeRead))
-					if named := strings.Contains(offers.String(), "`"+row.Name+"`"); named != admitted {
-						t.Errorf("%s: %s beside %s and %s: named = %t, admitted = %t:\n%s", mode, row.Name, first.Name, second.Name, named, admitted, block)
+					for _, row := range pair {
+						admitted := offered && admits(row)
+						if named := strings.Contains(lines.String(), "`"+row.Name+"`"); named != admitted {
+							t.Errorf("%s: %s of %s beside %s: named = %t, admitted = %t:\n%s", mode, tool, row.Name, pairOther(pair, row), named, admitted, block)
+						}
 					}
 				}
 			}
@@ -52,20 +64,36 @@ func TestTurnStateOffersOnlyAdmittedInstructions(t *testing.T) {
 	}
 }
 
-func rowsBetweenRounds() []workerroster.Row {
+func pairOther(pair []workerroster.Row, row workerroster.Row) string {
+	if pair[0].Name == row.Name {
+		return pair[1].Name
+	}
+	return pair[0].Name
+}
+
+// rowsPerWorkerState has a worker for each set of operations a result admits and
+// for each state that decides about an instruction.
+func rowsPerWorkerState() []workerroster.Row {
 	settled := &workerstate.Round{Settled: true, Reported: true}
 	var rows []workerroster.Row
 	for _, state := range []struct {
-		name   string
-		facts  workerstate.Facts
-		change workerstate.ResultChange
+		name     string
+		facts    workerstate.Facts
+		change   workerstate.ResultChange
+		inFlight bool
 	}{
-		{"idle", workerstate.Facts{Latest: settled}, workerstate.ResultChangeNone},
-		{"changes", workerstate.Facts{Latest: settled, OpenChanges: true}, workerstate.ResultChangeOpen},
-		{"findings", workerstate.Facts{Latest: settled, UnaccountedComplete: true}, workerstate.ResultChangeNone},
-		{"failed", workerstate.Facts{Latest: &workerstate.Round{Settled: true}}, workerstate.ResultChangeNone},
-		{"damaged", workerstate.Facts{Latest: settled, ResultUnreadable: true}, workerstate.ResultChangeNone},
-		{"closed", workerstate.Facts{Latest: settled, Closed: true, ShelvedChanges: true}, workerstate.ResultChangeShelved},
+		{"idle", workerstate.Facts{Latest: settled}, workerstate.ResultChangeNone, false},
+		{"changes", workerstate.Facts{Latest: settled, OpenChanges: true}, workerstate.ResultChangeOpen, false},
+		{"landing", workerstate.Facts{Latest: settled, OpenChanges: true}, workerstate.ResultChangeOpen, true},
+		{"running", workerstate.Facts{Latest: &workerstate.Round{}}, workerstate.ResultChangeOpen, false},
+		{"queued", workerstate.Facts{Latest: &workerstate.Round{Queued: true}}, workerstate.ResultChangeNone, false},
+		{"parked", workerstate.Facts{Latest: &workerstate.Round{Parked: true}}, workerstate.ResultChangeNone, false},
+		{"asking", workerstate.Facts{Latest: &workerstate.Round{DecisionPending: true}}, workerstate.ResultChangeNone, false},
+		{"landed", workerstate.Facts{Latest: settled}, workerstate.ResultChangeLanded, false},
+		{"findings", workerstate.Facts{Latest: settled, UnaccountedComplete: true}, workerstate.ResultChangeNone, false},
+		{"failed", workerstate.Facts{Latest: &workerstate.Round{Settled: true}}, workerstate.ResultChangeNone, false},
+		{"damaged", workerstate.Facts{Latest: settled, ResultUnreadable: true}, workerstate.ResultChangeNone, false},
+		{"closed", workerstate.Facts{Latest: settled, Closed: true, ShelvedChanges: true}, workerstate.ResultChangeShelved, false},
 	} {
 		view := workerstate.Derive(state.facts)
 		for _, scope := range api.AllTaskScopeModeValues() {
@@ -75,7 +103,7 @@ func rowsBetweenRounds() []workerroster.Row {
 				TakesInstruction: view.Admits(workerstate.OpInstruct), ChildSessionID: "chat",
 				Result: &workerroster.Result{Handle: "result-" + name},
 				ResultOps: workerstate.DeriveResult(state.facts, workerstate.ResultFacts{
-					Settled: true, Change: state.change, Reviewable: state.change != workerstate.ResultChangeNone,
+					Settled: true, Change: state.change, Reviewable: state.change != workerstate.ResultChangeNone, PromotionInFlight: state.inFlight,
 				}),
 			})
 		}

@@ -2,7 +2,6 @@ package jq
 
 import (
 	"errors"
-	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -10,13 +9,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/safecmd"
 	"github.com/mikefarah/yq/v4/pkg/yqlib"
 )
-
-// ScalarPathStep identifies one literal key or index step in a structured document.
-type ScalarPathStep struct {
-	Key     string
-	Index   int
-	IsIndex bool
-}
 
 // Document is a parsed JSON, YAML or TOML text that is edited in place.
 type Document struct {
@@ -250,123 +242,4 @@ func (d *Document) Reject(err error) error {
 		return safecmd.Reject(policycode.JqEditLossy, data)
 	}
 	return safecmd.Reject(policycode.JqEditEncode, map[string]any{"path": d.path, "format": d.format, "detail": err.Error()})
-}
-
-// ValidateScalarTarget performs all value-independent path traversal, parent
-// type, array bounds, and scalar-leaf checks on a single-document file before
-// any secret resolution occurs. When hasOldGuard is true, an absent path,
-// incompatible parent, out-of-range index, or non-string leaf reports
-// matched=false with err=nil so the caller emits JQ_EDIT_EMPTY with zero
-// secret lookups. When hasOldGuard is false, new leaf key creation inside an
-// existing mapping is permitted.
-func (d *Document) ValidateScalarTarget(steps []ScalarPathStep, hasOldGuard bool) (matched bool, err error) {
-	if len(steps) == 0 {
-		return false, safecmd.Reject(policycode.JqQueryInvalid, map[string]any{"detail": "scalar assignment requires a non-empty field or index path"})
-	}
-	inputs := d.doc.Values()
-	if len(inputs) != 1 {
-		return false, safecmd.Reject(policycode.JqEditResultCount, map[string]any{"path": d.path, "count": len(inputs)})
-	}
-	trail, err := scalarTarget(inputs[0], steps)
-	if hasOldGuard {
-		return err == nil && guarded(trail), nil
-	}
-	if err != nil {
-		return false, d.Reject(err)
-	}
-	return true, nil
-}
-
-// scalarTarget follows steps to the scalar they name. It returns the values on
-// the way, outermost first; the last one is nil for a key that does not exist
-// yet.
-func scalarTarget(root *docedit.Value, steps []ScalarPathStep) ([]*docedit.Value, error) {
-	trail := []*docedit.Value{root}
-	for n, step := range steps {
-		at, last := trail[len(trail)-1], n == len(steps)-1
-		var next *docedit.Value
-		switch {
-		case step.IsIndex && at.Kind != docedit.Sequence:
-			return nil, fmt.Errorf("index [%d] requires an array", step.Index)
-		case step.IsIndex && (step.Index < 0 || step.Index >= len(at.Items)):
-			return nil, fmt.Errorf("index [%d] is out of range", step.Index)
-		case step.IsIndex:
-			next = at.Items[step.Index]
-		case at.Kind != docedit.Mapping:
-			return nil, fmt.Errorf("field %q requires an object", step.Key)
-		default:
-			found, ok := at.Member(step.Key)
-			if !ok && !last {
-				return nil, fmt.Errorf("parent field %q does not exist", step.Key)
-			}
-			next = found
-		}
-		if last && next != nil && (next.Kind == docedit.Mapping || next.Kind == docedit.Sequence || next.Kind == docedit.Alias) {
-			if step.IsIndex {
-				return nil, fmt.Errorf("target at index [%d] is not a scalar", step.Index)
-			}
-			return nil, fmt.Errorf("target field %q is not a scalar", step.Key)
-		}
-		trail = append(trail, next)
-	}
-	return trail, nil
-}
-
-// guarded reports whether a trail ends at an existing string.
-func guarded(trail []*docedit.Value) bool {
-	leaf := trail[len(trail)-1]
-	return leaf != nil && (leaf.Kind == docedit.String || leaf.Kind == docedit.Time)
-}
-
-// AssignScalar sets the scalar at steps in a single-document file to a string
-// and returns the edited text. When oldValue is non-nil, the existing scalar
-// must be a string equal to *oldValue; otherwise matched is false and no error
-// is returned so the caller can emit a value-free no-match diagnostic. quote
-// spells the texts that have to stay recognizable in the file, or is nil.
-func (d *Document) AssignScalar(steps []ScalarPathStep, newValue string, oldValue *string, quote docedit.Quoter) (text string, matched bool, err error) {
-	matched, err = d.ValidateScalarTarget(steps, oldValue != nil)
-	if err != nil || !matched {
-		return "", false, err
-	}
-	source := d.doc.Values()
-	trail, err := scalarTarget(source[0], steps)
-	if err != nil {
-		return "", false, d.Reject(err)
-	}
-	leaf := trail[len(trail)-1]
-	if oldValue != nil && leaf.Text != *oldValue {
-		return "", false, nil
-	}
-	now := &docedit.Value{Kind: docedit.String, Text: newValue, Stated: true}
-	if leaf != nil {
-		now.Meta, now.Origin = leaf.Meta, leaf.Origin
-		if leaf.Kind != docedit.String {
-			now.Meta.Style = docedit.AnyStyle
-		}
-	}
-	for n := len(steps) - 1; n >= 0; n-- {
-		now = replaced(trail[n], steps[n], now)
-	}
-	d.SpellWith(quote)
-	text, err = d.Edit("", source, []docedit.Result{{Value: now}}, d.CandidateValues)
-	return text, err == nil, err
-}
-
-// replaced copies a collection with one child set.
-func replaced(in *docedit.Value, step ScalarPathStep, child *docedit.Value) *docedit.Value {
-	out := *in
-	if step.IsIndex {
-		out.Items = append([]*docedit.Value(nil), in.Items...)
-		out.Items[step.Index] = child
-		return &out
-	}
-	out.Members = append([]docedit.Member(nil), in.Members...)
-	for i := range out.Members {
-		if out.Members[i].Key == step.Key {
-			out.Members[i].Value = child
-			return &out
-		}
-	}
-	out.Members = append(out.Members, docedit.Member{Key: step.Key, KeyKind: docedit.String, Value: child})
-	return &out
 }

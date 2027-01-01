@@ -296,7 +296,7 @@ func buildReaderFacts(
 		return nil, nil, nil, err
 	}
 
-	if err := publishRoleReaderScalars(pub, isCoordinator, host.Profiles, profile, surfaceID, offered, requestable, offeredSet, command, schemas, effectiveSchemas, turn.ProjectedSchemas != nil, deps); err != nil {
+	if err := publishRoleReaderScalars(pub, isCoordinator, host.Profiles, profile, surfaceID, offered, requestable, offeredSet, view.Effects, command, schemas, effectiveSchemas, turn.ProjectedSchemas != nil, deps); err != nil {
 		return nil, nil, nil, err
 	}
 	if err := publishAllReaderFamilies(pub, readerBindings.Vocabulary(), host.WebSearch, offeredSet, rawCanRequest, view.Held, view.ReadableTables, deps); err != nil {
@@ -437,14 +437,7 @@ func publishProfileAndRunnerScalars(
 	secretProcessEnvAdmitted bool,
 	deps *factToolRecorder,
 ) error {
-	writeTools := orderedEnabledTools(nativeWriteTools, offeredSet)
-	runnerMutates := commandEffectFlags(true, effects).mutation
-	if offeredSet[toolcontract.ToolPython] && runnerMutates {
-		writeTools = append([]string{toolcontract.ToolPython}, writeTools...)
-	}
-	if command.mutation {
-		writeTools = append([]string{toolcontract.ToolCommand}, writeTools...)
-	}
+	writeTools := toolcontract.FileChangingTools(func(name string) bool { return offeredSet[name] }, effects)
 	pageControlTools := enabledToolFamilyMembers(offeredSet, "page")
 	retrievalTools := offeredRetrievalTools(offeredSet)
 	scanDrilldownTools := scanDrilldownToolsForCheck(offeredSet)
@@ -520,6 +513,7 @@ func publishRoleReaderScalars(
 	surfaceID string,
 	offered, requestable []string,
 	offeredSet map[string]bool,
+	effects toolcontract.CommandEffects,
 	command commandFlags,
 	schemas *toolschema.Config,
 	effectiveSchemas map[string]map[string]any,
@@ -542,7 +536,7 @@ func publishRoleReaderScalars(
 		if err != nil {
 			return err
 		}
-		return publishCoordinatorReaderFacts(coordPub, profiles, surfaceID, offered, requestable, offeredSet, command.mutation, schemas, deps)
+		return publishCoordinatorReaderFacts(coordPub, profiles, surfaceID, offered, requestable, offeredSet, effects, command, schemas, deps)
 	}
 	workerPub, err := pub.ForSource(readerSourceWorkerFacts)
 	if err != nil {
@@ -602,7 +596,8 @@ func publishCoordinatorReaderFacts(
 	surfaceID string,
 	offered, requestable []string,
 	offeredSet map[string]bool,
-	commandMutates bool,
+	effects toolcontract.CommandEffects,
+	command commandFlags,
 	schemas *toolschema.Config,
 	deps *factToolRecorder,
 ) error {
@@ -624,7 +619,11 @@ func publishCoordinatorReaderFacts(
 		if err != nil {
 			return err
 		}
-		cv = CoordinatorSurfaceCardVars(card, offered, commandMutates)
+		cv = CoordinatorSurfaceCardVars(card, offered, SurfaceReach{
+			ChangesFiles: toolcontract.CanChangeFiles(func(name string) bool { return offeredSet[name] }, effects),
+			CommandRuns:  command.mutation || command.externalExec,
+			EveryPath:    toolcontract.SurfaceAdmitsProductWrites(surfaceID) || !sandbox.ScopeSet(scopeData.WriteGlobs),
+		})
 	}
 	return firstErr(
 		PublishReaderScalar(coordPub, ReaderFactReadGlobs, scopeData.ReadGlobs),

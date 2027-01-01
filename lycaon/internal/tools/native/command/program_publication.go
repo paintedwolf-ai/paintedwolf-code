@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -125,7 +126,7 @@ func (p *programPublication) publishDocument(ctx context.Context, parent toolcon
 	child.bound = bound
 	defer child.release()
 	var saved tools.EditorDocumentApplied
-	effect := toolexecution.NativeEffect{Operation: bound, Arguments: arguments, Inspection: p.run.capture,
+	effect := toolexecution.NativeEffect{Operation: bound, Arguments: arguments, Inspection: p.run.capture, TextPlace: secretcap.WholeText,
 		Stage: toolcontract.ExecutionStage{ExecutionID: invocationID.Identity.ExecutionID, OperationID: definition.Facts().Identity, Argv: []string{definition.Facts().Identity, publication.Path}},
 		PrepareReviewed: func(_ context.Context, values map[string]any, _ tools.ToolContext) (toolexecution.PreparedNativeEffect, error) {
 			if values["path"] != publication.Path || values["content"] != publication.Document.Text {

@@ -60,6 +60,7 @@ type toolCaptures struct {
 	commandStarted           bool
 	sourceDeliveries         []tools.SourceDeliveryTag
 	shownEnds                []api.ShownEnd
+	loss                     api.ResultLoss
 	sourceRun                *tools.SourceRunCapture
 	listener                 *api.LoopbackListenerFact
 	cardFacts                []api.ActionFact
@@ -128,6 +129,7 @@ func (t toolInvocation) refusedBy(reject *guidance.Refusal) toolInvocation {
 	}
 	t.content = reject.Body
 	t.captures.mcpEvidence = nil
+	t.captures.loss = api.ResultWithheld
 	t.facts.HostNote = ""
 	// The final refusal selects the card; earlier observations remain attached.
 	t.facts = reject.Facts.Merge(t.facts)
