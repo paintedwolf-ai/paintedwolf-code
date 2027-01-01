@@ -286,12 +286,13 @@ describe("checkout scope and stale completion guards", () => {
   );
 
   const openInEveryCheckout = (path: string) => {
-    openFilesBuffer("p1", { rootId: "r1", rootLabel: "repo", path, branchId: "", workspaceId: "ws-primary", intent: "permanent" });
-    for (const id of ["a", "b"]) {
-      openFilesBuffer("p1", {
-        rootId: "r1", rootLabel: "repo", path, worktreeId: `wt-${id}`, branchId: `worktree:wt-${id}`,
-        workspaceId: `ws-${id}`, intent: "permanent",
+    for (const id of [undefined, "a", "b"]) {
+      const workspaceId = `ws-${id ?? "primary"}`;
+      const key = openFilesBuffer("p1", {
+        rootId: "r1", rootLabel: "repo", path, worktreeId: id && `wt-${id}`, branchId: id ? `worktree:wt-${id}` : "",
+        workspaceId, intent: "permanent",
       });
+      applyFilesBufferLoad("p1", key, { ...loadedSource(path, "body"), workspace_id: workspaceId });
     }
   };
   const openPaths = () => Object.values(projectFilesState("p1").byKey)

@@ -3,7 +3,6 @@ import "../../test/document-outbox-fixture.ts";
 import { createRoot, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SourceWorkspace } from "../../api/types.ts";
-import { stubClient } from "../../test/client-fixture.ts";
 import { adoptFilesWorkspaceRoots } from "../source/adopt-files-workspace-roots.ts";
 import { retargetOpenFilesUnderPath } from "../commands/project-files-retarget.ts";
 import {
@@ -197,6 +196,9 @@ describe("project folder checkout scope with host worktree_id", () => {
       intent: "permanent",
     });
 
+    applyFilesBufferLoad(PROJECT_ID, projectKey, loadedSource("src/app.ts", "hello", PRIMARY_WS));
+    applyFilesBufferLoad(PROJECT_ID, linkedKey, loadedSource("src/app.ts", "hello", LINKED_WS));
+
     // Realistic host shape: project folder buffer carries the folder's worktreeId with empty branchId.
     expect(projectFilesState(PROJECT_ID).byKey[projectKey]?.worktreeId).toBe(PRIMARY_WT);
     expect(projectFilesState(PROJECT_ID).byKey[projectKey]?.branchId).toBe("");
@@ -244,6 +246,8 @@ describe("project folder checkout scope with host worktree_id", () => {
       workspaceId: LINKED_WS,
       intent: "permanent",
     });
+    applyFilesBufferLoad(PROJECT_ID, projectSharedKey, loadedSource("src/shared.ts", "hello", PRIMARY_WS));
+    applyFilesBufferLoad(PROJECT_ID, linkedSharedKey, loadedSource("src/shared.ts", "hello", LINKED_WS));
     const projectSharedView = attachFakeEditorHost(projectSharedKey, "src/shared.ts");
     const linkedSharedView = attachFakeEditorHost(linkedSharedKey, "src/shared.ts");
 
