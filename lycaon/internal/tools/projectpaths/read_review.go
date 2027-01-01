@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/pathgrant"
@@ -49,7 +50,7 @@ func (p *ProgramPaths) PreparedForChange(ctx context.Context, operand string, re
 // Reviewed gives the frame that a yes about the refused operand opens. It
 // returns the refusal when no answer could open the place.
 func (p *ProgramPaths) Reviewed(ctx context.Context, operand string, refusal error, review ReadReview) (*ProgramPaths, error) {
-	path := p.Absolute(operand)
+	path := p.Place(operand, false)
 	if review == nil || !Reviewable(p.context, refusal, path, false) {
 		return nil, refusal
 	}
@@ -58,6 +59,26 @@ func (p *ProgramPaths) Reviewed(ctx context.Context, operand string, refusal err
 		return nil, err
 	}
 	return p.Rebind(ctx, tc)
+}
+
+// Place is where an operand leads for a question about it: the file outside that
+// a link in the project reaches, else the operand's own absolute path.
+func (p *ProgramPaths) Place(operand string, write bool) string {
+	if strings.HasPrefix(operand, "@") {
+		return operand
+	}
+	return Place(p.context, p.Absolute(operand), write)
+}
+
+// Place names an absolute path by the file outside the attached folders that a
+// link in them reaches. Every other path, and a worker's, keeps its name.
+func Place(tc tools.ToolContext, abs string, write bool) string {
+	if tc.Source.WorkerBranchRoot == "" {
+		if reached := pathgrant.LeadsOutside(abs, workspaceRoots(tc), write); reached != "" {
+			return reached
+		}
+	}
+	return abs
 }
 
 // Absolute places an operand in the working directory without following links.

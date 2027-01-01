@@ -32,15 +32,15 @@ func (p *Publication) bindOutput(ctx context.Context, destination commandprogram
 		tc = withExplicitRedirectTarget(tc, bound.Resolved.Abs)
 		return bound, tc, nil
 	}
-	if err != nil && filepath.IsAbs(path) {
-		subject, subErr := pathgrant.OutputRedirectSubject(path)
+	if place := p.Program.Paths.Place(path, true); err != nil && filepath.IsAbs(place) {
+		subject, subErr := pathgrant.OutputRedirectSubject(place)
 		if pathgrant.IsPathTooLong(subErr) {
 			return bound, tc, &toolrejection.ToolReject{
 				Code: policycode.SandboxPathTooLong,
 				Data: map[string]any{"path": path, "operator": destination.Redirect.Operator},
 			}
 		}
-		if p.ReviewRoot == nil || !projectpaths.Reviewable(p.Tools, err, path, true) || subErr != nil {
+		if p.ReviewRoot == nil || !projectpaths.Reviewable(p.Tools, err, place, true) || subErr != nil {
 			return bound, tc, err
 		}
 		tc, err = p.ReviewRoot(ctx, tc, destination.Invocation.Identity.ExecutionID, destination.Redirect.Operator, subject)
@@ -85,15 +85,15 @@ func (p *Publication) bindReviewedInput(ctx context.Context, files tools.Invocat
 func (p *Publication) bindInput(ctx context.Context, operator, path, at string, use toolcontract.ReadUse) (projectpaths.BoundPath, tools.ToolContext, error) {
 	tc := p.Tools
 	bound, err := p.Program.Paths.Bind(ctx, path, false)
-	if err != nil && filepath.IsAbs(path) {
-		subject, subErr := pathgrant.InputRedirectSubject(path)
+	if place := p.Program.Paths.Place(path, false); err != nil && filepath.IsAbs(place) {
+		subject, subErr := pathgrant.InputRedirectSubject(place)
 		if pathgrant.IsPathTooLong(subErr) {
 			return bound, tc, &toolrejection.ToolReject{
 				Code: policycode.SandboxPathTooLong,
 				Data: map[string]any{"path": path, "operator": operator},
 			}
 		}
-		if p.ReviewRead == nil || !projectpaths.Reviewable(p.Tools, err, path, false) || subErr != nil {
+		if p.ReviewRead == nil || !projectpaths.Reviewable(p.Tools, err, place, false) || subErr != nil {
 			return bound, tc, err
 		}
 		tc, err = p.ReviewRead(ctx, tc, tools.RedirectRead{Operator: operator, Path: subject.Path, At: at, Closed: true, Use: use})
