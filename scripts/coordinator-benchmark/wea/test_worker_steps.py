@@ -27,7 +27,7 @@ class WorkerStepsTests(unittest.TestCase):
             CREATE TABLE workers (name TEXT, child_session_id TEXT);
             CREATE TABLE worker_jobs (id TEXT, parent_session_id TEXT, child_session_id TEXT, status TEXT, error TEXT, created_at TEXT);
             CREATE TABLE worker_results (id TEXT, worker_job_id TEXT, created_at TEXT);
-            CREATE TABLE record_commits (tool_call_id TEXT, position INTEGER, commit_outcome TEXT, end_outcome TEXT);
+            CREATE TABLE record_commits (tool_call_id TEXT, position INTEGER, commit_requests TEXT, commit_outcome TEXT, end_requests TEXT, end_outcome TEXT);
             CREATE TABLE result_decisions (tool_call_id TEXT, outcome TEXT, code TEXT);
             INSERT INTO workers VALUES ('editor', 'child'), ('editor', 'elsewhere');
             INSERT INTO worker_jobs VALUES ('first', 'parent', 'child', 'complete', '', '1'), ('second', 'parent', 'child', 'running', '', '2'),
@@ -40,7 +40,7 @@ class WorkerStepsTests(unittest.TestCase):
 
     def refuse(self, call_id, **outcomes):
         with contextlib.closing(sqlite3.connect(self.database)) as db, db:
-            db.execute("INSERT INTO record_commits VALUES (?, 1, ?, ?)", (call_id, *(
+            db.execute("INSERT INTO record_commits VALUES (?, 1, NULL, ?, NULL, ?)", (call_id, *(
                 json.dumps(outcomes[name]) if name in outcomes else None for name in ("commit", "end"))))
 
     def start(self, result=COMPLETED):

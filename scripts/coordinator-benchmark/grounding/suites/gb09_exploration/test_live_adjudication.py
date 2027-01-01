@@ -15,7 +15,7 @@ class RefusalAdjudicationTests(unittest.TestCase):
             "trust": "untrusted",
         }
         refusal = {
-            "tool": "complete_leg", "tool_call_id": "worker-report", "message_id": "outcome",
+            "tool": "command", "tool_call_id": "worker-report", "message_id": "outcome",
             "codes": ["WORKER_EVIDENCE_HANDLE_UNKNOWN"],
             "tool_args": {"findings": [{"evidence": cited_handle, "path": cited_path, "line": 6}]},
         }
