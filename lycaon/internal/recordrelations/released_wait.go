@@ -114,13 +114,13 @@ func waitForCondition(condition map[string]any, database string) (CommandCall, b
 	}
 	switch kind {
 	case "next_worker_done":
-		const ended = "state = 'done' AND NOT carries_on AND NOT accounted"
 		if len(handles) == 0 {
-			return query("SELECT id, outcome FROM tasks WHERE kind = 'worker' AND "+ended, Tasks)
+			return query("SELECT reason, subject FROM requirements WHERE kind = 'workers_idle' AND reason <> 'workers_running'", Requirements)
 		}
+		const ended = "state = 'done' AND NOT carries_on AND NOT accounted"
 		return query("SELECT id, outcome FROM tasks WHERE id IN (SELECT latest_task_id FROM workers WHERE name IN ("+literals(handles)+")) AND "+ended, Tasks, Workers)
 	case "all_workers_idle":
-		return requirement("workers_idle", "met")
+		return query("SELECT state, reason FROM requirements WHERE kind = 'workers_idle' AND state IN ('met', 'blocked')", Requirements)
 	case "scan_done":
 		return requirement("scans_settled", "met")
 	case "overlay_promote_pending":

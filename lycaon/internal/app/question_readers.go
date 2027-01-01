@@ -25,8 +25,8 @@ import (
 // contentFor reads what a check is about as an invocation finds it now.
 func newQuestionReadersBinder(database db.Handle, contentFor func(tools.ToolContext) progress.ContentNow) func(tools.ToolContext, *recordrelations.Reach, *recordrelations.Readers) {
 	guards := questionrelations.GuardFacts{
-		WorkerCycleIsIdle: func(ctx context.Context, tx *sql.Tx, sessionID string) (bool, error) {
-			return workerCycleIsIdle(ctx, db.HandleOnTx(database, tx), sessionID)
+		WorkerCycle: func(ctx context.Context, tx *sql.Tx, sessionID string) (questionrelations.WorkerCycle, error) {
+			return workerCycle(ctx, db.HandleOnTx(database, tx), sessionID)
 		},
 		ResultCarriesOn:     resultCarriesOn,
 		HasPendingUserInput: pendingUserInput,
@@ -47,12 +47,13 @@ func newQuestionReadersBinder(database db.Handle, contentFor func(tools.ToolCont
 	}
 }
 
-// workerCycleIsIdle applies the rule that wakes the coordinator to the records
+// workerCycle applies the rule that wakes the coordinator to the records
 // that snapshot holds.
-func workerCycleIsIdle(ctx context.Context, snapshot db.Handle, sessionID string) (bool, error) {
+func workerCycle(ctx context.Context, snapshot db.Handle, sessionID string) (questionrelations.WorkerCycle, error) {
+	var cycle questionrelations.WorkerCycle
 	sess, err := db.New(snapshot).GetSession(ctx, sessionID)
 	if err != nil {
-		return false, fmt.Errorf("read session %s: %w", sessionID, err)
+		return cycle, fmt.Errorf("read session %s: %w", sessionID, err)
 	}
 	tasks := worker.NewTaskReads(snapshot)
 	reader := workerops.NewReader(workerrecords.New(snapshot), tasks, decisions.NewSQL(snapshot), nil, nil)
@@ -69,12 +70,17 @@ func workerCycleIsIdle(ctx context.Context, snapshot db.Handle, sessionID string
 		},
 	})
 	if unknown, ok := workeroutcomes.IsReadUnknown(err); ok && unknown.Kind == workeroutcomes.ReadUnknownRecoveryRequired {
-		return false, fmt.Errorf("%w: %w", questionrelations.ErrGuardUndecided, err)
+		return cycle, fmt.Errorf("%w: %w", questionrelations.ErrGuardUndecided, err)
 	}
 	if err != nil {
-		return false, err
+		return cycle, err
 	}
-	return reading.WholeSetWait("").Satisfied, nil
+	whole := reading.WholeSetWait("")
+	cycle.Idle = whole.Satisfied
+	if whole.InterruptReason.Interrupts() {
+		cycle.Blocked = string(whole.InterruptReason)
+	}
+	return cycle, nil
 }
 
 // resultCarriesOn reports of each finished job whether its worker works on by

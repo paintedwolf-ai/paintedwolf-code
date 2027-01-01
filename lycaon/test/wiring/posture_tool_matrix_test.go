@@ -28,13 +28,13 @@ func TestFrozenPostureToolMatrix(t *testing.T) {
 		{
 			name:    "build",
 			posture: api.SessionPostureBuild,
-			include: []string{"task", "command"},
+			include: []string{"command"},
 		},
 		{
 			name:    "build+active_run",
 			posture: api.SessionPostureBuild,
 			withRun: true,
-			include: []string{"restore_version", "task", "command"},
+			include: []string{"restore_version", "command"},
 		},
 	} {
 		t.Run(row.name, func(t *testing.T) {

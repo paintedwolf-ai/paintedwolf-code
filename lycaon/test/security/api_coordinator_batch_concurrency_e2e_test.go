@@ -39,19 +39,19 @@ func TestHTTPCoordinatorBatchThreeTasksAndFollowUpE2E(t *testing.T) {
 	sess := createSessionHTTP(t, h.Server, dir)
 	h.SeedProgress(t, ctx, sess.ID)
 	acceptPromptHTTP(t, h.Server, sess.ID, "HTTP_BATCH_THREE")
-	waitTaskEnqueueCountHTTP(t, h.Server, sess.ID, 3)
+	waitStartedWorkersHTTP(t, h.Server, sess.ID, 3)
 	waitTranscriptContainsHTTP(t, h.Server, sess.ID, "The batch is dispatched.")
 
 	msgs, err := h.Store.Transcript.GetMessages(ctx, sess.ID)
 	testutil.FailErr(t, "GetMessages", err)
 	enqueued := 0
 	for _, msg := range msgs {
-		if taskMessageEnqueued(msg) {
+		if startedWorker(msg) {
 			enqueued++
 		}
 	}
 	if enqueued != 3 {
-		t.Fatalf("enqueued task tool messages = %d want 3", enqueued)
+		t.Fatalf("completed starts = %d want 3", enqueued)
 	}
 	if len(recording.AllRequests()) != 2 {
 		t.Fatalf("coordinator requests = %d want 2 (batch and follow-up)", len(recording.AllRequests()))
@@ -90,7 +90,7 @@ func TestHTTPCoordinatorBatchCapRejectE2E(t *testing.T) {
 	testutil.FailErr(t, "GetMessages", err)
 	enqueued := 0
 	for _, msg := range msgs {
-		if taskMessageEnqueued(msg) {
+		if startedWorker(msg) {
 			enqueued++
 		}
 	}
@@ -118,7 +118,7 @@ func TestHTTPCoordinatorBatchWorkersOnPackBoardE2E(t *testing.T) {
 	h.SeedProgress(t, ctx, sess.ID)
 
 	acceptPromptHTTP(t, h.Server, sess.ID, "HTTP_ROSTER")
-	waitTaskEnqueueCountHTTP(t, h.Server, sess.ID, 2)
+	waitStartedWorkersHTTP(t, h.Server, sess.ID, 2)
 
 	jobs, err := h.Workers.Tasks.ListBySession(ctx, sess.ProjectID, sess.ID, api.WorkerStatusPending, api.WorkerStatusRunning)
 	testutil.FailErr(t, "ListBySession", err)

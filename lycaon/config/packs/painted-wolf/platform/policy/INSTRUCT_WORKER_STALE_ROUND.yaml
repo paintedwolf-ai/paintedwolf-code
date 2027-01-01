@@ -10,14 +10,20 @@ x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
 message: The current worker round could not be confirmed.
 what: The instruction was not sent.
-cause: The worker is on round {{ paintedwolf.actual_round }}.{% if paintedwolf.expected_round %} This turn observed round {{ paintedwolf.expected_round }}.{% else %} This turn did not observe that round.{% endif %}
+cause: "{% if paintedwolf.expected_round %}{% if paintedwolf.expected_round == paintedwolf.actual_round %}Round {{ paintedwolf.actual_round }} ended before the instruction was stored.{% else %}The worker is on round {{ paintedwolf.actual_round }}. This turn observed round {{ paintedwolf.expected_round }}.{% endif %}{% else %}The worker is on round {{ paintedwolf.actual_round }}. This turn did not observe that round.{% endif %}"
 why: An instruction must apply to the round you reviewed.
-fix: Check the latest worker roster and results before deciding whether another instruction is needed.
-instead: Wait for a fresh roster before retrying.
+fix: "{% if paintedwolf.expected_round and paintedwolf.expected_round == paintedwolf.actual_round %}Read the result of that round. If the worker still has to do something, insert the instruction again; it then starts the next round.{% else %}Check the latest worker roster and results before deciding whether another instruction is needed.{% endif %}"
+instead: "{% if paintedwolf.expected_round and paintedwolf.expected_round == paintedwolf.actual_round %}Leave the worker as it is if its result is enough.{% else %}Wait for a fresh roster before retrying.{% endif %}"
 x-paintedwolf-scenarios:
   - id: default
     vars:
       expected_round: 1
       actual_round: 2
+      session_role: coordinator
+      tool: command
+  - id: round_ended
+    vars:
+      expected_round: 1
+      actual_round: 1
       session_role: coordinator
       tool: command

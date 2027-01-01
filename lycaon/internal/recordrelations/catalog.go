@@ -130,8 +130,12 @@ func (r ReadColumns) Declared() bool { return len(r.Content) > 0 }
 // Work is a kind of work whose end a session is owed, as the owed results name it.
 type Work string
 
-// ScanWork is one security scan.
-const ScanWork Work = "scan"
+const (
+	// ScanWork is one security scan.
+	ScanWork Work = "scan"
+	// WorkerWork is one round of a worker.
+	WorkerWork Work = "worker_result"
+)
 
 // ShowsEnd declares that a delivered row shows how a piece of work ended.
 type ShowsEnd struct {
@@ -397,7 +401,7 @@ func (e Entry) validate() error {
 	if e.ReadColumns.Declared() && e.Evidence.Kind != NoEvidence {
 		return errors.New("a relation declares evidence or read_columns, not both")
 	}
-	if end := e.ShowsEnd; end.Work != "" && end.Work != ScanWork || end.Declared() != (end.ID != "") || !end.Declared() && len(end.By) > 0 {
+	if end := e.ShowsEnd; !slices.Contains([]Work{"", ScanWork, WorkerWork}, end.Work) || end.Declared() != (end.ID != "") || !end.Declared() && len(end.By) > 0 {
 		return errors.New("shows_end needs a known work and the column that names it")
 	}
 	for _, r := range e.pins() {

@@ -37,6 +37,24 @@ func (a *watchApp) lease(t *testing.T, id string) (status string, winner awaitst
 	return status, winner
 }
 
+// seedWorking records a worker that has begun its first round.
+func (a *watchApp) seedWorking(t *testing.T, child, job string) {
+	t.Helper()
+	testdbseed.InsertChildSession(t, a.DB, child, a.session.ID)
+	_, err := a.DB.ExecContext(t.Context(), `INSERT INTO worker_jobs
+		(id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
+		VALUES (?, ?, ?, ?, 'implementer', 'running', 'work', 'work', '2026-05-01T10:00:00Z')`,
+		job, a.session.ProjectID, a.session.ID, child)
+	testutil.FailErr(t, "insert the job", err)
+	testdbseed.InsertWorkerRound(t, a.DB, job)
+}
+
+func (a *watchApp) finishWorker(t *testing.T, job string) {
+	t.Helper()
+	_, err := a.DB.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'complete' WHERE id = ?`, job)
+	testutil.FailErr(t, "finish the job", err)
+}
+
 // A query does not show what a running worker asks. So a wait on workers ends
 // for the question, and goes on with the command that its result gives. A wait
 // on anything else is left alone.
@@ -44,13 +62,7 @@ func TestAWorkersQuestionEndsAWaitOnWorkers(t *testing.T) {
 	const child, job = "asking-child", "asking-job"
 	a := newWatchApp(t)
 	ctx := t.Context()
-	testdbseed.InsertChildSession(t, a.DB, child, a.session.ID)
-	_, err := a.DB.ExecContext(ctx, `INSERT INTO worker_jobs
-		(id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
-		VALUES (?, ?, ?, ?, 'implementer', 'running', 'work', 'work', '2026-05-01T10:00:00Z')`,
-		job, a.session.ProjectID, a.session.ID, child)
-	testutil.FailErr(t, "insert the job", err)
-	testdbseed.InsertWorkerRound(t, a.DB, job)
+	a.seedWorking(t, child, job)
 	asks := func() { a.Sessions.Manager.Coordinator.Workers.MessageNeedsReply(ctx, a.session.ID, job) }
 
 	other := a.parkedWait(t, `wait "SELECT 1 FROM tasks WHERE kind = 'scan'"`)
@@ -60,7 +72,7 @@ func TestAWorkersQuestionEndsAWaitOnWorkers(t *testing.T) {
 	}
 	a.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Waits.InterruptSleep(ctx, a.session.ID)
 
-	wait := `wait "SELECT 1 FROM workers WHERE state NOT IN ('planned', 'waiting', 'working', 'asking')"`
+	const wait = waitForNextResult
 	first := a.parkedWait(t, "echo before; "+wait+"; echo after")
 	asks()
 	status, winner := a.lease(t, first)
@@ -74,8 +86,7 @@ func TestAWorkersQuestionEndsAWaitOnWorkers(t *testing.T) {
 	}
 
 	second := a.parkedWait(t, result.Resume.Command)
-	_, err = a.DB.ExecContext(ctx, `UPDATE worker_jobs SET status = 'complete' WHERE id = ?`, job)
-	testutil.FailErr(t, "finish the job", err)
+	a.finishWorker(t, job)
 	testutil.WaitFor(t, "the continued wait to end", func() bool {
 		status, winner = a.lease(t, second)
 		return status == "resolved"

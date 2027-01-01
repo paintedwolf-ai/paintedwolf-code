@@ -93,7 +93,7 @@ func TestBlueprintFlow11CriteriaReconcileAndBoardPlanFilter(t *testing.T) {
 	}
 
 	call.Identity.ToolCallID = uuid.NewString()
-	_, err = h.ToolRegistry.Run(ctx, "task", map[string]any{"workflow_work_id": "leg-ext"}, call)
+	_, err = h.StartWorker(t, call, map[string]any{"workflow_work_id": "leg-ext"})
 	if rej := toolrejection.AsToolReject(err); rej == nil || rej.Data["reason"] != "prerequisite_worker_not_started" {
 		t.Fatalf("expected prerequisite_worker_not_started, got %v", err)
 	}
@@ -108,7 +108,7 @@ func TestBlueprintFlow11CriteriaReconcileAndBoardPlanFilter(t *testing.T) {
 		}),
 	)
 	call.Identity.ToolCallID = uuid.NewString()
-	_, err = h.ToolRegistry.Run(ctx, "task", map[string]any{"workflow_work_id": "leg-core"}, call)
+	_, err = h.StartWorker(t, call, map[string]any{"workflow_work_id": "leg-core"})
 	testutil.FailErr(t, "start leg-core", err)
 	testutil.FailErr(t, "drain round 1", wiring.DrainPendingWorkerJobs(ctx, h, sess.ProjectID, ""))
 
@@ -140,10 +140,10 @@ func TestBlueprintFlow11CriteriaReconcileAndBoardPlanFilter(t *testing.T) {
 	)
 	call.Identity.ToolCallID = uuid.NewString()
 	call.Turn.TurnWorkerRoster = wiring.ObserveTurnWorkerRoster(t, ctx, h, sess.ID)
-	_, err = h.ToolRegistry.Run(ctx, "instruct_worker", map[string]any{
-		"worker":       "leg-core",
-		"instructions": "Update app.go and run verification.",
-	}, call)
+	_, err = h.InstructWorker(t, call, map[string]any{
+		"worker_id": "leg-core",
+		"text":      "Update app.go and run verification.",
+	})
 	testutil.FailErr(t, "instruct leg-core R2", err)
 	testutil.FailErr(t, "drain round 2", wiring.DrainPendingWorkerJobs(ctx, h, sess.ProjectID, ""))
 
@@ -252,7 +252,7 @@ func TestSameRuntimeAmbientAndGatedWorkflowReviewVerifyDecision(t *testing.T) {
 			wiring.Delivery("a-d1", map[string]any{"leg_status": "complete", "summary": "Draft V()", "objectives_met": []any{"Drafted V"}}),
 		)
 		call.Identity.ToolCallID = uuid.NewString()
-		_, err = h.ToolRegistry.Run(ctx, "task", wiring.TaskToolArgs("implementer", "Write V() in svc.go.", "svc.go"), call)
+		_, err = h.StartWorker(t, call, wiring.TaskToolArgs("implementer", "Write V() in svc.go.", "svc.go"))
 		testutil.FailErr(t, "dispatch ambient implementer", err)
 		testutil.FailErr(t, "drain R1", wiring.DrainPendingWorkerJobs(ctx, h, sess.ProjectID, ""))
 
@@ -268,12 +268,12 @@ func TestSameRuntimeAmbientAndGatedWorkflowReviewVerifyDecision(t *testing.T) {
 			wiring.Delivery("rev-done", map[string]any{"leg_status": "complete", "summary": "Return 2 instead of 1.", "objectives_met": []any{"Reviewed R1"}}),
 		)
 		call.Identity.ToolCallID = uuid.NewString()
-		_, err = h.ToolRegistry.Run(ctx, "task", map[string]any{
+		_, err = h.StartWorker(t, call, map[string]any{
 			"agent_type": "code-reviewer",
 			"review_of":  r1ID,
 			"scope":      map[string]any{"mode": "read"},
 			"brief":      map[string]any{"goal": "Review R1", "done_when": []any{"Review svc.go"}},
-		}, call)
+		})
 		testutil.FailErr(t, "dispatch reviewer", err)
 		testutil.FailErr(t, "drain reviewer", wiring.DrainPendingWorkerJobs(ctx, h, sess.ProjectID, ""))
 
@@ -283,7 +283,7 @@ func TestSameRuntimeAmbientAndGatedWorkflowReviewVerifyDecision(t *testing.T) {
 		)
 		call.Identity.ToolCallID = uuid.NewString()
 		call.Turn.TurnWorkerRoster = wiring.ObserveTurnWorkerRoster(t, ctx, h, sess.ID)
-		_, err = h.ToolRegistry.Run(ctx, "instruct_worker", map[string]any{"worker": implW.Name, "instructions": "Update V() to return 2."}, call)
+		_, err = h.InstructWorker(t, call, map[string]any{"worker_id": implW.Name, "text": "Update V() to return 2."})
 		testutil.FailErr(t, "instruct R2", err)
 		testutil.FailErr(t, "drain R2", wiring.DrainPendingWorkerJobs(ctx, h, sess.ProjectID, ""))
 
@@ -334,7 +334,7 @@ func runGatedWorkflowSubtest(t *testing.T) {
 		wiring.Delivery("g-d1", map[string]any{"leg_status": "complete", "summary": "Wrote V().", "objectives_met": []any{"Wrote V"}}),
 	)
 	call.Identity.ToolCallID = uuid.NewString()
-	_, err = h.ToolRegistry.Run(ctx, "task", wiring.TaskToolArgs("implementer", "Write V() in svc.go.", "svc.go"), call)
+	_, err = h.StartWorker(t, call, wiring.TaskToolArgs("implementer", "Write V() in svc.go.", "svc.go"))
 	testutil.FailErr(t, "dispatch implementer", err)
 	testutil.FailErr(t, "drain implementer", wiring.DrainPendingWorkerJobs(ctx, h, sess.ProjectID, ""))
 
@@ -346,12 +346,12 @@ func runGatedWorkflowSubtest(t *testing.T) {
 
 	// Unbound required reviewer is refused; undeclared reviews cannot satisfy workflow gates.
 	call.Identity.ToolCallID = uuid.NewString()
-	_, err = h.ToolRegistry.Run(ctx, "task", map[string]any{
+	_, err = h.StartWorker(t, call, map[string]any{
 		"agent_type": "code-reviewer",
 		"review_of":  r1ID,
 		"scope":      map[string]any{"mode": "read"},
 		"brief":      map[string]any{"goal": "Unbound required reviewer", "done_when": []any{"Check svc.go"}},
-	}, call)
+	})
 	if rej := toolrejection.AsToolReject(err); rej == nil || rej.Data["reason"] != "review_work_id_required" {
 		t.Fatalf("expected review_work_id_required on unbound code-reviewer, got %v", err)
 	}
@@ -361,12 +361,12 @@ func runGatedWorkflowSubtest(t *testing.T) {
 		wiring.Delivery("u-done", map[string]any{"leg_status": "complete", "summary": "Unbound persona review.", "objectives_met": []any{"Checked"}, "findings": []any{map[string]any{"path": "svc.go", "line": 1, "excerpt": "package svc"}}}),
 	)
 	call.Identity.ToolCallID = uuid.NewString()
-	_, err = h.ToolRegistry.Run(ctx, "task", map[string]any{
+	_, err = h.StartWorker(t, call, map[string]any{
 		"agent_type": "skeptic",
 		"review_of":  r1ID,
 		"scope":      map[string]any{"mode": "read"},
 		"brief":      map[string]any{"goal": "Unbound persona review", "done_when": []any{"Check svc.go"}},
-	}, call)
+	})
 	testutil.FailErr(t, "dispatch unbound reviewer", err)
 	testutil.FailErr(t, "drain unbound reviewer", wiring.DrainPendingWorkerJobs(ctx, h, sess.ProjectID, ""))
 
@@ -422,12 +422,12 @@ func runGatedWorkflowSubtest(t *testing.T) {
 		wiring.Delivery("asgn-done", map[string]any{"leg_status": "complete", "summary": "Assigned review passed.", "objectives_met": []any{"Verified"}, "findings": []any{map[string]any{"path": "svc.go", "line": 1, "excerpt": "package svc"}}}),
 	)
 	call.Identity.ToolCallID = uuid.NewString()
-	_, err = h.ToolRegistry.Run(ctx, "task", map[string]any{
+	_, err = h.StartWorker(t, call, map[string]any{
 		"workflow_work_id": "review/code-reviewer",
 		"agent_type":       "code-reviewer",
 		"scope":            map[string]any{"mode": "read"},
 		"brief":            map[string]any{"goal": "Assigned workflow review", "done_when": []any{"Review svc.go"}},
-	}, call)
+	})
 	testutil.FailErr(t, "dispatch assigned reviewer", err)
 	testutil.FailErr(t, "drain assigned reviewer", wiring.DrainPendingWorkerJobs(ctx, h, sess.ProjectID, ""))
 
