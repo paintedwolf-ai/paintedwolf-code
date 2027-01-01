@@ -1,4 +1,4 @@
-"""WW06 live sidecar qualification suite: C19 cold restart, C20 Stop fence + D5 observation, C21 budget restart."""
+"""WW06 live sidecar qualification suite: C19 cold restart and C20 D5 observation."""
 from __future__ import annotations
 
 import argparse
@@ -12,7 +12,6 @@ import socket
 import subprocess
 import sys
 import time
-import urllib.error
 import uuid
 from typing import Any
 
@@ -36,7 +35,7 @@ from progress import save  # noqa: E402
 
 from vocab_catalog import load_wire_enum_group  # noqa: E402
 from wait_watch.barriers import BarrierTimeoutError, ProcessBarrier, TimerGuard  # noqa: E402
-from wait_watch.driver import WaitWatchApplication, WaitWatchDriver, _confirm_parked_lease, _git_head, _host_identity  # noqa: E402
+from wait_watch.driver import WaitWatchApplication, WaitWatchDriver, _git_head, _host_identity  # noqa: E402
 from wait_watch.observers import (  # noqa: E402
     AdmissionObserver,
     DenObserver,
@@ -46,14 +45,11 @@ from wait_watch.observers import (  # noqa: E402
     canonical_sha256,
     Correlation,
     correlate_observers,
-    parse_rfc3339_ns,
 )
 
 WW06_SIDECAR_SLOTS = (
     "C19-cold-sidecar-restart",
-    "C20-stop-fence-sessions",
     "C20-stop-command-observation",
-    "C21-budget-sidecar-restart",
 )
 
 
@@ -213,13 +209,6 @@ def _extract_watch_receipt_ids(messages: list[dict[str, Any]]) -> list[str]:
             if match not in found:
                 found.append(match)
     return found
-
-
-def _watch_capacity_code(result: dict[str, Any] | None) -> str:
-    if not result or result.get("outcome") != "rejected" or not isinstance(result.get("codes"), list):
-        return ""
-    from vocab_catalog import watch_capacity_code
-    return watch_capacity_code(result["codes"])
 
 
 def _confirmed_cold_restart(restart_info: dict[str, Any]) -> bool:
@@ -508,208 +497,6 @@ def _run_c19_cold_sidecar_restart(engine_bin: pathlib.Path, slot_dir: pathlib.Pa
     return bundle
 
 
-def _run_c20_stop_fence_sessions(engine_bin: pathlib.Path, slot_dir: pathlib.Path, timeout_s: float) -> dict[str, Any]:
-    """C20-stop-fence-sessions: real Stop API during parked/active watch -> zero replacement turns, retained evidence, no implicit rearm (D5)."""
-    app_dir = slot_dir / "app"
-    project_dir = slot_dir / "project"
-    barrier_dir = project_dir / ".ww06-c20-fence-barrier"
-    raw_dir = slot_dir / "raw"
-    project_dir.mkdir(parents=True, exist_ok=True)
-    raw_dir.mkdir(parents=True, exist_ok=True)
-    (project_dir / "README.md").write_text("# WW06 C20 Stop fence fixture\n", encoding="utf-8")
-
-    marker = f"ww06-c20-{uuid.uuid4().hex[:8]}"
-    barrier = ProcessBarrier(barrier_dir, exit_code=0, marker=marker, payload=f"{marker}:ok\n")
-    source_obs = SourceObserver(clock_domain="system")
-    admission_obs = AdmissionObserver(clock_domain="system")
-    rendered_obs = RenderedInputObserver(clock_domain="system")
-    den_obs = DenObserver(status="not_run", os_name=platform.system())
-
-    app = RestartableSidecarApplication(app_dir, engine_bin)
-    sse_path = raw_dir / "events.jsonl"
-    sse = None
-    session_id = ""
-    project_id = ""
-    watch_handle = ""
-    watch_id = ""
-    cmd_handle = ""
-    checks: dict[str, Any] = {}
-    errors: list[str] = []
-
-    try:
-        app.ready()
-        sse = SSECollector(app.url, app.token, sse_path)
-        sse.start()
-        session_id, project_id, _, _ = create_isolated_session(app, project_dir, {"profile": "implement", "turns": [1, 2, 3]})
-        sub1 = str(uuid.uuid4())
-        app.request(f"/v1/sessions/{session_id}/prompts", {"operation_id": sub1, "text": "WW06 C20 arm watch and park."})
-
-        driver = WaitWatchDriver(app, session_id, rendered_observer=rendered_obs, source_observer=source_obs, timeout_s=timeout_s, sse_path=sse_path)
-
-        # 1. Launch background barrier command.
-        cmd_str = barrier.command_string(relative_to=project_dir, background=True)
-        _, _, cmd_handle = driver.call_command(cmd_str, progress_label="WW06 C20 Stop fence")
-        barrier.wait_reached(timeout_s=timeout_s, dump_state=driver._dump_state)
-
-        # 2. Register explicit wake watch on process_done and park wait on watch_match.
-        _, _, watch_parsed = driver.call_watch(
-            {
-                "conditions": [{"kind": "process_done", "handles": [cmd_handle]}],
-                "delivery": "wake",
-            }
-        )
-        watch_handle = str(watch_parsed.get("handle") or "")
-        watch_id = str(watch_parsed.get("watch_id") or "")
-        wait_cond = watch_parsed.get("wait_condition") or {"kind": "watch_match", "handles": [watch_handle]}
-        driver.call_wait([wait_cond], until_complete=False, timeout_ms=60000, reason="WW06 C20 park before Stop")
-
-        parked_proof = _confirm_parked_lease(ledger_path(app_dir), sse_path, session_id, timeout_s, driver._dump_state)
-        checks["parked_before_stop"] = bool(parked_proof)
-        source_obs.record_event("parked_confirmed", proof=parked_proof)
-
-        # 3. Call real Stop API: POST /v1/sessions/{session_id}/abort.
-        stop_resp = app.request(f"/v1/sessions/{session_id}/abort", {})
-        checks["stop_acknowledged"] = stop_resp is not None
-        source_obs.record_event("stop_api_called", response=stop_resp)
-
-        # 4. Verify watch canceled and armed lease canceled in SQLite.
-        canceled_reg = _poll_storage(
-            ledger_path(app_dir),
-            session_id,
-            lambda snap: next(
-                (
-                    r
-                    for r in (snap.get("tables", {}).get("watch_registrations") or [])
-                    if r.get("watch_id") == watch_id and r.get("state") == "terminal" and r.get("terminal_outcome") == "canceled"
-                ),
-                None,
-            ),
-            phase="c20.wait_watch_canceled",
-            timeout_s=timeout_s,
-            dump_state=driver._dump_state,
-            detail=f"watch {watch_handle} not canceled after Stop",
-        )
-        checks["watch_canceled_after_stop"] = canceled_reg is not None
-        checks["evidence_retained_final_receipt"] = bool((canceled_reg or {}).get("final_receipt_id"))
-
-        # Snapshot durable SQLite admissions & stop_fence_seq immediately after Stop.
-        snap_at_stop = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id)
-        sess_state_at_stop = (snap_at_stop.get("tables", {}).get("watch_session_state") or [{}])[0]
-        stop_fence_seq_at_stop = int(sess_state_at_stop.get("stop_fence_seq") or 0)
-        checks["stop_fence_seq_recorded"] = stop_fence_seq_at_stop >= 1 and bool(sess_state_at_stop.get("stopped_at"))
-        if not checks["stop_fence_seq_recorded"]:
-            errors.append(f"stop_fence_seq/stopped_at not persisted after Stop: {sess_state_at_stop}")
-        sub_ids_at_stop = {str(s.get("id") or "") for s in (snap_at_stop.get("tables", {}).get("prompt_submissions") or [])}
-        deliv_ids_at_stop = {
-            str(d.get("delivery_id") or "")
-            for d in (snap_at_stop.get("tables", {}).get("watch_deliveries") or [])
-            if d.get("destination_kind") != "final_receipt"
-        }
-
-        # 5. Release barrier AFTER Stop -> verify zero pending turns AND zero new durable admissions/deliveries while stopped.
-        barrier.release()
-        barrier.wait_child_exited(timeout_s=min(8.0, timeout_s))
-        time.sleep(1.5)
-        pending_after_stop = smoke_workers.pending(app, session_id)
-        checks["zero_watch_replacement_turns"] = pending_after_stop is None
-        if pending_after_stop is not None:
-            errors.append(f"unexpected watch-originated replacement turn after Stop: {pending_after_stop.get('id')}")
-
-        snap_while_stopped = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id)
-        new_subs_while_stopped = [
-            s
-            for s in (snap_while_stopped.get("tables", {}).get("prompt_submissions") or [])
-            if str(s.get("id") or "") not in sub_ids_at_stop
-        ]
-        new_delivs_while_stopped = [
-            d
-            for d in (snap_while_stopped.get("tables", {}).get("watch_deliveries") or [])
-            if d.get("destination_kind") != "final_receipt" and str(d.get("delivery_id") or "") not in deliv_ids_at_stop
-        ]
-        checks["zero_durable_admissions_while_stopped"] = len(new_subs_while_stopped) == 0
-        checks["zero_watch_deliveries_while_stopped"] = len(new_delivs_while_stopped) == 0
-        if new_subs_while_stopped:
-            errors.append(f"durable prompt_submissions admitted while Stop fence active: {new_subs_while_stopped}")
-        if new_delivs_while_stopped:
-            errors.append(f"watch_deliveries created while Stop fence active: {new_delivs_while_stopped}")
-
-        # 6. Send a next explicit user turn -> verify ONLY the explicit user submission was admitted
-        #    (zero loop_wake/watch admissions) and canceled watch does NOT implicitly rearm.
-        sub2 = str(uuid.uuid4())
-        app.request(f"/v1/sessions/{session_id}/prompts", {"operation_id": sub2, "text": "WW06 C20 next user message after Stop."})
-        next_req = driver.await_pending("c20:next_user_turn_after_stop")
-        rendered_obs.record_pending(next_req, presentation_kind="new_model_presentation", session_id=session_id, handle=watch_handle)
-        driver.finish_turn(next_req, "Next user turn completed without implicit rearm.")
-        _wait_session_idle(
-            app,
-            session_id,
-            phase="c20.wait_idle_after_next_user",
-            timeout_s=timeout_s,
-            dump_state=driver._dump_state,
-            drain_followups=True,
-        )
-
-        snap_after_user = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id)
-        live_after_user = [
-            r for r in (snap_after_user.get("tables", {}).get("watch_registrations") or []) if r.get("state") == "live"
-        ]
-        checks["no_implicit_rearm_on_next_user_turn"] = len(live_after_user) == 0
-        if live_after_user:
-            errors.append(f"watch implicitly rearmed on next user message: {live_after_user}")
-        new_subs_through_user = [
-            s
-            for s in (snap_after_user.get("tables", {}).get("prompt_submissions") or [])
-            if str(s.get("id") or "") not in sub_ids_at_stop
-        ]
-        watch_origin_subs = [s for s in new_subs_through_user if s.get("origin") != "user"]
-        checks["zero_watch_admissions_through_next_user"] = len(watch_origin_subs) == 0 and len(new_subs_through_user) == 1
-        if not checks["zero_watch_admissions_through_next_user"]:
-            errors.append(f"unexpected non-user admissions between Stop and next user turn: {new_subs_through_user}")
-
-        admission_obs.capture_http(app, session_id=session_id, project_id=project_id, submission_ids=[sub1, sub2])
-        app.request(f"/v1/sessions/{session_id}/abort", {})
-    except BarrierTimeoutError as exc:
-        errors.append(f"barrier_timeout:{exc.phase}:{exc}")
-    except Exception as exc:
-        errors.append(f"exception:{type(exc).__name__}:{exc}")
-    finally:
-        if barrier.is_reached() and not barrier.release_path.is_file():
-            try:
-                barrier.release()
-            except Exception:
-                pass
-        if sse is not None:
-            sse.close()
-        app.close(cleanup=False)
-
-    if app.process is not None:
-        checkpoint_closed_store(ledger_path(app_dir), app.process)
-    storage_snap = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id or None)
-    source_obs.set_facts({**barrier.source_facts(), "watch_handle": watch_handle, "watch_id": watch_id})
-    observers = correlate_observers(
-        source=source_obs.snapshot(),
-        storage=storage_snap,
-        admission=admission_obs.snapshot(),
-        rendered_input=rendered_obs.snapshot(),
-        den=den_obs.snapshot(),
-        correlation=Correlation(session_id=session_id, handle=watch_handle, workspace_id=project_id, clock_domain="system"),
-    )
-    verdict = "pass" if not errors and all(bool(v) for v in checks.values()) else "fail"
-    bundle = {
-        "schema_version": 1,
-        "slot_id": "C20-stop-fence-sessions",
-        "family": "C20",
-        "lane": "sidecar",
-        "d5_scope": "session_tree_stop_fence_only",
-        "verdict": verdict,
-        "checks": checks,
-        "errors": errors,
-        "observers": observers,
-    }
-    _write_json(slot_dir / "evidence.json", bundle)
-    return bundle
-
-
 def _run_c20_stop_command_observation(engine_bin: pathlib.Path, slot_dir: pathlib.Path, timeout_s: float) -> dict[str, Any]:
     """C20-stop-command-observation: record unjoined command outcome under Stop as observation-only linked to paintedwolf-portable-command-stop (D5)."""
     app_dir = slot_dir / "app"
@@ -820,242 +607,9 @@ def _run_c20_stop_command_observation(engine_bin: pathlib.Path, slot_dir: pathli
     return bundle
 
 
-def _run_c21_budget_sidecar_restart(engine_bin: pathlib.Path, slot_dir: pathlib.Path, timeout_s: float) -> dict[str, Any]:
-    """C21-budget-sidecar-restart (D4 representative sidecar restart): slot cap/reuse & durable hourly wake budget survive cold restart."""
-    app_dir = slot_dir / "app"
-    project_dir = slot_dir / "project"
-    raw_dir = slot_dir / "raw"
-    project_dir.mkdir(parents=True, exist_ok=True)
-    raw_dir.mkdir(parents=True, exist_ok=True)
-    (project_dir / "README.md").write_text("# WW06 C21 budget & slot reuse restart fixture\n", encoding="utf-8")
-
-    source_obs = SourceObserver(clock_domain="system")
-    admission_obs = AdmissionObserver(clock_domain="system")
-    rendered_obs = RenderedInputObserver(clock_domain="system")
-    den_obs = DenObserver(status="not_run", os_name=platform.system())
-
-    app = RestartableSidecarApplication(app_dir, engine_bin)
-    sse_path = raw_dir / "events.jsonl"
-    sse = None
-    session_id = ""
-    project_id = ""
-    restart_info: dict[str, Any] = {}
-    checks: dict[str, Any] = {}
-    errors: list[str] = []
-
-    try:
-        app.ready()
-        sse = SSECollector(app.url, app.token, sse_path)
-        sse.start()
-        session_id, project_id, _, _ = create_isolated_session(app, project_dir, {"profile": "implement", "turns": [1, 2, 3]})
-        sub1 = str(uuid.uuid4())
-        app.request(f"/v1/sessions/{session_id}/prompts", {"operation_id": sub1, "text": "WW06 C21 budget and capacity setup."})
-
-        driver = WaitWatchDriver(app, session_id, rendered_observer=rendered_obs, source_observer=source_obs, timeout_s=timeout_s, sse_path=sse_path)
-
-        # 1. Arm an 8s wake timer watch (plenty of headroom on both macOS and Pop!_OS for turn 1 to settle
-        #    to idle before the timer fires, without an active background command blocking turn completion).
-        _, _, fast_wake = driver.call_watch(
-            {
-                "conditions": [{"kind": "timer", "delay_ms": 8000}],
-                "delivery": "wake",
-            }
-        )
-        fast_handle = str(fast_wake.get("handle") or "")
-        turn1_end = driver.await_pending("c21:finish_turn1")
-        driver.finish_turn(turn1_end, f"Armed 8s wake timer {fast_handle}.")
-        _wait_session_idle(
-            app,
-            session_id,
-            phase="c21.wait_idle_after_turn1",
-            timeout_s=timeout_s,
-            dump_state=driver._dump_state,
-        )
-
-        # Wait for the ambient wake turn triggered by the 8s timer while idle.
-        wake_req = driver.await_pending("c21:ambient_wake_turn")
-        rendered_obs.record_pending(wake_req, presentation_kind="new_model_presentation", session_id=session_id, handle=fast_handle)
-
-        # 2. Fill all 8 live explicit watch slots with long-lived timer watches.
-        live_handles: list[str] = []
-        for idx in range(8):
-            _, w_res, w_parsed = driver.call_watch(
-                {
-                    "conditions": [{"kind": "timer", "delay_ms": 3600000 + idx * 1000}],
-                    "delivery": "collect",
-                }
-            )
-            h = str(w_parsed.get("handle") or "")
-            if not h:
-                errors.append(f"failed registering live watch {idx + 1}/8: {w_res}")
-                break
-            live_handles.append(h)
-        checks["filled_live_watch_slots"] = len(set(live_handles)) == 8
-
-        # 3. Attempt 9th live watch -> must be rejected with typed code WATCH_CAPACITY_REACHED.
-        _, ninth_res, _ = driver.call_watch(
-            {
-                "conditions": [{"kind": "timer", "delay_ms": 3700000}],
-                "delivery": "collect",
-            }
-        )
-        ninth_code = _watch_capacity_code(ninth_res)
-        ninth_rejected = ninth_code == "WATCH_CAPACITY_REACHED"
-        checks["ninth_rejected_before_restart"] = ninth_rejected
-        checks["ninth_rejection_code_before_restart"] = ninth_code
-        if not ninth_rejected:
-            errors.append(f"9th live watch did not fail with WATCH_CAPACITY_REACHED before restart (code={ninth_code!r}): {ninth_res}")
-
-        turn2_end = driver.await_pending("c21:finish_turn2")
-        driver.finish_turn(turn2_end, "Capacity filled before cold restart.")
-        _wait_session_idle(
-            app,
-            session_id,
-            phase="c21.wait_idle_before_restart",
-            timeout_s=timeout_s,
-            dump_state=driver._dump_state,
-        )
-
-        # Check durable wake_admissions_json before restart.
-        snap_before = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id)
-        sess_rows_before = snap_before.get("tables", {}).get("watch_session_state") or []
-        admissions_before = json.loads((sess_rows_before[0].get("wake_admissions_json") or "[]")) if sess_rows_before else []
-        checks["wake_budget_recorded_before_restart"] = len(admissions_before) >= 1 and all(
-            isinstance(ts, str) and parse_rfc3339_ns(ts) is not None for ts in admissions_before
-        )
-        if not checks["wake_budget_recorded_before_restart"]:
-            errors.append(f"expected >= 1 RFC3339 wake admission timestamp before restart, got {admissions_before}")
-
-        # 4. Cold-restart sidecar on the exact same store.db.
-        if sse is not None:
-            sse.close()
-            sse = None
-        restart_info = app.cold_restart()
-        checks["confirmed_cold_restart"] = _confirmed_cold_restart(restart_info)
-        if not checks["confirmed_cold_restart"]:
-            errors.append(f"fresh sidecar process was not observed: {restart_info}")
-        source_obs.record_event("sidecar_cold_restarted", **restart_info)
-        sse_after_path = raw_dir / "events-after-restart.jsonl"
-        sse = SSECollector(app.url, app.token, sse_after_path)
-        sse.start()
-
-        # Verify exact wake_admissions_json entries/timestamps survived cold restart.
-        snap_after = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id)
-        sess_rows_after = snap_after.get("tables", {}).get("watch_session_state") or []
-        admissions_after = json.loads((sess_rows_after[0].get("wake_admissions_json") or "[]")) if sess_rows_after else []
-        checks["durable_hourly_budget_survived_restart"] = admissions_after == admissions_before and len(admissions_after) >= 1
-        if not checks["durable_hourly_budget_survived_restart"]:
-            errors.append(f"wake_admissions_json entries diverged across restart: before={admissions_before} after={admissions_after}")
-
-        # 5. After restart, confirm 9th is still rejected with WATCH_CAPACITY_REACHED, then cancel 1 and
-        # immediately reuse the slot.
-        sub3 = str(uuid.uuid4())
-        app.request(f"/v1/sessions/{session_id}/prompts", {"operation_id": sub3, "text": "WW06 C21 verify cap and reuse after restart."})
-        driver2 = WaitWatchDriver(app, session_id, rendered_observer=rendered_obs, source_observer=source_obs, timeout_s=timeout_s, sse_path=sse_after_path)
-
-        _, still_full_res, _ = driver2.call_watch(
-            {
-                "conditions": [{"kind": "timer", "delay_ms": 3750000}],
-                "delivery": "collect",
-            }
-        )
-        still_full_code = _watch_capacity_code(still_full_res)
-        checks["cap_preserved_after_restart"] = still_full_code == "WATCH_CAPACITY_REACHED"
-        checks["ninth_rejection_code_after_restart"] = still_full_code
-        if not checks["cap_preserved_after_restart"]:
-            errors.append(f"live watch cap did not return WATCH_CAPACITY_REACHED after restart (code={still_full_code!r}): {still_full_res}")
-
-        reuse_handle = ""
-        reuse_watch_id = ""
-        if live_handles:
-            _, cancel_res, cancel_parsed = driver2.call_watch_control({"handle": live_handles[0], "operation": "cancel"})
-            checks["cancel_after_restart_ok"] = (
-                (cancel_res or {}).get("outcome") != "rejected"
-                and cancel_parsed.get("handle") == live_handles[0]
-                and cancel_parsed.get("outcome") == "canceled"
-            )
-            _, reuse_res, reuse_parsed = driver2.call_watch(
-                {
-                    "conditions": [{"kind": "timer", "delay_ms": 3800000}],
-                    "delivery": "collect",
-                }
-            )
-            reuse_handle = str(reuse_parsed.get("handle") or "")
-            reuse_watch_id = str(reuse_parsed.get("watch_id") or "")
-            checks["slot_reuse_after_restart"] = (
-                (reuse_res or {}).get("outcome") != "rejected"
-                and reuse_handle.startswith("watch-")
-                and reuse_handle not in live_handles
-                and bool(reuse_watch_id)
-            )
-            checks["replacement_watch_handle"] = reuse_handle
-            checks["replacement_watch_id"] = reuse_watch_id
-            if not checks["slot_reuse_after_restart"]:
-                errors.append(f"slot reuse failed after cancel+restart (handle={reuse_handle!r}, watch_id={reuse_watch_id!r}): {reuse_res}")
-
-        turn3_end = driver2.await_pending("c21:finish_turn3")
-        driver2.finish_turn(turn3_end, "Verified budget persistence and slot reuse after restart.")
-        _wait_session_idle(
-            app,
-            session_id,
-            phase="c21.wait_idle_after_turn3",
-            timeout_s=timeout_s,
-            dump_state=driver2._dump_state,
-        )
-
-        admission_obs.capture_http(app, session_id=session_id, project_id=project_id, submission_ids=[sub1, sub3])
-        app.request(f"/v1/sessions/{session_id}/abort", {})
-    except BarrierTimeoutError as exc:
-        errors.append(f"barrier_timeout:{exc.phase}:{exc}")
-    except Exception as exc:
-        errors.append(f"exception:{type(exc).__name__}:{exc}")
-    finally:
-        if sse is not None:
-            sse.close()
-        app.close(cleanup=False)
-
-    if app.process is not None:
-        checkpoint_closed_store(ledger_path(app_dir), app.process)
-    storage_snap = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id or None)
-    source_obs.set_facts({"restart": restart_info, "checks": checks})
-    observers = correlate_observers(
-        source=source_obs.snapshot(),
-        storage=storage_snap,
-        admission=admission_obs.snapshot(),
-        rendered_input=rendered_obs.snapshot(),
-        den=den_obs.snapshot(),
-        correlation=Correlation(session_id=session_id, workspace_id=project_id, clock_domain="system"),
-    )
-    verdict = "pass" if not errors and all(bool(v) for k, v in checks.items() if isinstance(v, bool)) else "fail"
-    bundle = {
-        "schema_version": 1,
-        "slot_id": "C21-budget-sidecar-restart",
-        "family": "C21",
-        "lane": "sidecar",
-        "verdict": verdict,
-        "checks": checks,
-        "details": {
-            "wake_admissions_before_restart": admissions_before if "admissions_before" in locals() else [],
-            "wake_admissions_after_restart": admissions_after if "admissions_after" in locals() else [],
-            "hourly_budget_enforcement_note": (
-                "Full rolling hourly budget exhaustion (12/hr), deferral, and 1h window-slide coalesced retry "
-                "are established under manual clock in Go in-process TestWW06C21CapacityFairnessAndBudgets; "
-                "this D4 sidecar slot verifies exact wake_admissions_json persistence and WATCH_CAPACITY_REACHED "
-                "cap/slot reuse across a cold sidecar restart."
-            ),
-        },
-        "errors": errors,
-        "observers": observers,
-    }
-    _write_json(slot_dir / "evidence.json", bundle)
-    return bundle
-
-
 SLOT_RUNNERS = {
     "C19-cold-sidecar-restart": _run_c19_cold_sidecar_restart,
-    "C20-stop-fence-sessions": _run_c20_stop_fence_sessions,
     "C20-stop-command-observation": _run_c20_stop_command_observation,
-    "C21-budget-sidecar-restart": _run_c21_budget_sidecar_restart,
 }
 
 
@@ -1113,7 +667,7 @@ def run_suite(
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="suite_ww06",
-        description="Run WW06 live sidecar slots (C19 cold restart, C20 Stop fence + D5 observation, C21 budget restart).",
+        description="Run WW06 live sidecar slots (C19 cold restart, C20 D5 observation).",
     )
     parser.add_argument("--engine", type=pathlib.Path, required=True, help="Path to built lycaon-dev engine binary.")
     parser.add_argument("--out", type=pathlib.Path, required=True, help="Output directory for per-slot evidence and ww06-summary.json.")

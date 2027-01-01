@@ -85,18 +85,3 @@ def _extract_refusal_from_pending(
         if obs_h:
             return content, obs_h
     return "", ""
-
-
-def _watch_and_armed_lease_survived(
-    watches_after: list[dict[str, Any]],
-    leases_after: list[dict[str, Any]],
-    *,
-    watch_id: str,
-    watch_handle: str,
-    armed_lease_ids: set[str],
-) -> bool:
-    return any(
-        row.get("watch_id") == watch_id and row.get("handle") == watch_handle for row in watches_after
-    ) and any(
-        row.get("id") in armed_lease_ids and row.get("status") == "armed" for row in leases_after
-    )

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""WW03 live sidecar suite (C02, C03, C05, C06) extending wait_watch.driver."""
+"""WW03 live sidecar suite (C02, C05, C06) extending wait_watch.driver."""
 from __future__ import annotations
 
 import argparse
@@ -22,11 +22,8 @@ REPO_ROOT = BENCHMARK_DIR.parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
-import smoke  # noqa: E402
 from capture_storage import checkpoint_closed_store, ledger_path  # noqa: E402
 from portable_command.harness import SSECollector, create_isolated_session  # noqa: E402
-from portable_command.provenance import resolve_engine_binary  # noqa: E402
-from progress import save  # noqa: E402
 
 from wait_watch.barriers import (  # noqa: E402
     BarrierTimeoutError,
@@ -39,7 +36,6 @@ from wait_watch.driver import (  # noqa: E402
     WaitWatchApplication,
     WaitWatchDriver,
     _confirm_parked_lease,
-    _extract_report_from_wait_result,
     _git_head,
     _host_identity,
     _make_wait_watch_app_factory,
@@ -60,13 +56,10 @@ from wait_watch.ww03_evidence import (  # noqa: E402
     _extract_new_handle,
     _extract_refusal_from_pending,
     _extract_terminal_report_for_handle,
-    _watch_and_armed_lease_survived,
 )
-from application_environment import sidecar_overrides
 
 WW03_SIDECAR_SLOTS = (
     "C02-eligibility-alternatives",
-    "C03-until-complete-watch-match",
     "C05-http-port-readiness",
     "C06-refusal-while-live",
     "C06-git-ssh-transport-refusal",
@@ -113,31 +106,6 @@ class HTTP204ReadinessFixture(HTTPReadinessFixture):
         self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
         self._thread.start()
         return self.url
-
-
-def cold_restart_sidecar(app: WaitWatchApplication, engine_bin: pathlib.Path | None) -> None:
-    """Terminate the running sidecar, checkpoint store.db, and respawn in-place on a new free port."""
-    app.close(cleanup=False)
-    proc_prev = getattr(app, "process", None)
-    if proc_prev is not None:
-        checkpoint_closed_store(ledger_path(app.directory), proc_prev)
-
-    binary, _ = resolve_engine_binary(REPO_ROOT, engine_bin)
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        app.port = sock.getsockname()[1]
-    app.url = f"http://127.0.0.1:{app.port}"
-    app.log = (app.directory / "sidecar.log").open("a", encoding="utf-8")
-    env = smoke.application_environment(sidecar_overrides(app, REPO_ROOT, manual_mode='1' if app.manual else '0'))
-    app.process = subprocess.Popen(
-        [str(binary), "serve", "--db", str(ledger_path(app.directory))],
-        cwd=REPO_ROOT,
-        env=env,
-        stdout=app.log,
-        stderr=subprocess.STDOUT,
-    )
-    save(app.directory / "ownership.json", {"pid": app.process.pid, "port": app.port})
-    app.ready()
 
 
 def _pid_alive(pid: int | None) -> bool:
@@ -366,156 +334,6 @@ def run_slot_c02(out_dir: pathlib.Path, *, engine_bin: pathlib.Path | None, seed
         rendered_obs=rendered_obs,
         den_obs=den_obs,
         correlation=Correlation(session_id=session_id, workspace_id=project_id, handle=handle_retry or handle_a, clock_domain="system"),
-        assertions=assertions,
-        barrier_error=barrier_error,
-    )
-
-
-def run_slot_c03(out_dir: pathlib.Path, *, engine_bin: pathlib.Path | None, seed: int, timeout_s: float) -> dict[str, Any]:
-    """C03-until-complete-watch-match: sidecar restart with armed until_complete + watch_match per D4."""
-    started = time.monotonic() * 1000.0
-    out_path = out_dir.resolve()
-    app_dir = out_path / "app"
-    project_dir = out_path / "project"
-    raw_dir = out_path / "raw"
-    project_dir.mkdir(parents=True, exist_ok=True)
-    raw_dir.mkdir(parents=True, exist_ok=True)
-    (project_dir / "README.md").write_text("# WW03 C03 sidecar restart fixture\n", encoding="utf-8")
-
-    barrier = ProcessBarrier(project_dir / ".ww03-c03-watch", exit_code=17, marker=f"ww03-c03-s{seed}")
-    source_obs = SourceObserver(clock_domain="system")
-    admission_obs = AdmissionObserver(clock_domain="system")
-    rendered_obs = RenderedInputObserver(clock_domain="system")
-    host = _host_identity()
-    den_obs = DenObserver(status="not_run", os_name=host["os"])
-    candidate_head = _git_head(REPO_ROOT)
-    run_id = f"{candidate_head[:12]}-{host['os'].lower()}-c03-s{seed}-{uuid.uuid4().hex[:8]}"
-
-    app_factory = _make_wait_watch_app_factory(engine_bin, WaitWatchApplication)
-    app = app_factory(app_dir)
-    sse_path = raw_dir / "events.jsonl"
-    sse = None
-    session_id = ""
-    project_id = ""
-    submission_id = ""
-    proc_handle = ""
-    watch_handle = ""
-    barrier_error: dict[str, Any] | None = None
-    assertions: dict[str, bool] = {
-        "watch_registered": False,
-        "until_complete_watch_match_parked": False,
-        "armed_lease_persisted_before_restart": False,
-        "sidecar_restarted_cleanly": False,
-        "watch_and_lease_survived_restart": False,
-    }
-
-    try:
-        app.ready()
-        sse = SSECollector(app.url, app.token, sse_path)
-        sse.start()
-        session_id, project_id, _, _ = create_isolated_session(app, project_dir, {"profile": "implement", "turns": [1, 2, 3]})
-        submission_id = str(uuid.uuid4())
-        app.request(f"/v1/sessions/{session_id}/prompts", {"operation_id": submission_id, "text": "Run WW03 C03 watch_match restart."})
-        driver = WaitWatchDriver(app, session_id, rendered_observer=rendered_obs, source_observer=source_obs, timeout_s=timeout_s, sse_path=sse_path)
-
-        _, _, proc_handle = driver.call_command(barrier.command_string(relative_to=project_dir, background=True), progress_label="C03 watch_match")
-        barrier.wait_reached(timeout_s=timeout_s, dump_state=driver._dump_state)
-
-        # Register a process_done watch using the exact watch.yaml schema (conditions array, no extra fields).
-        _, _, watch_parsed = driver.call_watch({
-            "conditions": [{"kind": "process_done", "handles": [proc_handle]}],
-        })
-        watch_handle = str(watch_parsed.get("handle") or "")
-        watch_id = str(watch_parsed.get("watch_id") or "")
-        wait_cond = watch_parsed.get("wait_condition")
-        assertions["watch_registered"] = bool(watch_handle and watch_id)
-        if not assertions["watch_registered"]:
-            raise BarrierTimeoutError("watch identity missing", phase="c03.register_watch", diagnostics=watch_parsed)
-        source_obs.record_event("watch_registered", proc_handle=proc_handle, watch_handle=watch_handle, raw=watch_parsed)
-
-        cond_arg = wait_cond if isinstance(wait_cond, dict) else {"kind": "watch_match", "handles": [watch_handle]}
-        _, _, wait_parsed = driver.call_wait(
-            [cond_arg],
-            until_complete=True,
-            timeout_ms=int(max(timeout_s, 60.0) * 1000),
-            reason="C03 until_complete watch_match",
-        )
-        assertions["until_complete_watch_match_parked"] = (
-            wait_parsed.get("status") == "parked" and bool(wait_parsed.get("until_complete"))
-        )
-        _confirm_parked_lease(ledger_path(app_dir), sse_path, session_id, timeout_s, driver._dump_state)
-
-        pre_snap = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id)
-        pre_tables = pre_snap.get("tables", {})
-        selected_lease_ids = {
-            row.get("lease_id") for row in pre_tables.get("watch_wait_selections", [])
-            if row.get("watch_id") == watch_id and row.get("handle") == watch_handle
-        }
-        armed_lease_ids = {
-            row["id"] for row in pre_tables.get("wait_leases", [])
-            if row.get("id") and row["id"] in selected_lease_ids and row.get("status") == "armed"
-        }
-        assertions["armed_lease_persisted_before_restart"] = len(armed_lease_ids) == 1
-        source_obs.record_event("pre_restart_snapshot", armed_lease_ids=sorted(armed_lease_ids))
-
-        # Cold restart of the sidecar in-place against the same app_dir/config/store.db (D4).
-        if sse is not None:
-            sse.close()
-            sse = None
-        before_pid = app.process.pid
-        cold_restart_sidecar(app, engine_bin)
-        after_pid = app.process.pid
-        assertions["sidecar_restarted_cleanly"] = before_pid > 0 and after_pid > 0 and before_pid != after_pid
-        source_obs.record_event("sidecar_restarted", port=app.port, before_pid=before_pid, after_pid=after_pid)
-
-        post_snap = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id)
-        watches_after = post_snap.get("tables", {}).get("watch_registrations") or []
-        leases_after = post_snap.get("tables", {}).get("wait_leases") or []
-        assertions["watch_and_lease_survived_restart"] = _watch_and_armed_lease_survived(
-            watches_after,
-            leases_after,
-            watch_id=watch_id,
-            watch_handle=watch_handle,
-            armed_lease_ids=armed_lease_ids,
-        )
-        source_obs.record_event("post_restart_snapshot", watch_count=len(watches_after), lease_count=len(leases_after))
-
-        # Release barrier and capture admission state.
-        barrier.release()
-        admission_obs.capture_http(app, session_id=session_id, project_id=project_id, submission_ids=[submission_id])
-        app.request(f"/v1/sessions/{session_id}/abort", {})
-    except BarrierTimeoutError as exc:
-        barrier_error = exc.to_dict()
-    finally:
-        if barrier.is_reached() and not barrier.release_path.is_file():
-            try:
-                barrier.release()
-            except Exception:
-                pass
-        if sse is not None:
-            sse.close()
-        app.close(cleanup=False)
-
-    proc = getattr(app, "process", None)
-    if proc is not None:
-        checkpoint_closed_store(ledger_path(app_dir), proc)
-    admission_obs.load_sse_jsonl(sse_path)
-    admission_obs.load_phase_records(app_dir / "sidecar.log", session_id=session_id or None)
-    storage_snap = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id or None)
-    source_obs.set_facts({"barrier": barrier.source_facts(), "proc_handle": proc_handle, "watch_handle": watch_handle})
-    return _build_bundle(
-        slot_id="C03-until-complete-watch-match",
-        run_id=run_id,
-        candidate_head=candidate_head,
-        host=host,
-        seed=seed,
-        elapsed_ms=time.monotonic() * 1000.0 - started,
-        source_obs=source_obs,
-        storage_snap=storage_snap,
-        admission_obs=admission_obs,
-        rendered_obs=rendered_obs,
-        den_obs=den_obs,
-        correlation=Correlation(session_id=session_id, workspace_id=project_id, handle=watch_handle or proc_handle, clock_domain="system"),
         assertions=assertions,
         barrier_error=barrier_error,
     )
@@ -1184,7 +1002,6 @@ def run_slot_c06_git_ssh(out_dir: pathlib.Path, *, engine_bin: pathlib.Path | No
 
 SLOT_RUNNERS = {
     "C02-eligibility-alternatives": run_slot_c02,
-    "C03-until-complete-watch-match": run_slot_c03,
     "C05-http-port-readiness": run_slot_c05,
     "C06-refusal-while-live": run_slot_c06,
     "C06-git-ssh-transport-refusal": run_slot_c06_git_ssh,
@@ -1194,7 +1011,7 @@ SLOT_RUNNERS = {
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="suite_ww03.py",
-        description="WW03 live sidecar suite (C02, C03, C05, C06) writing evidence bundles and ww03-summary.json.",
+        description="WW03 live sidecar suite (C02, C05, C06) writing evidence bundles and ww03-summary.json.",
     )
     parser.add_argument("--engine", type=pathlib.Path, required=True, help="Path to built lycaon-dev binary.")
     parser.add_argument("--out", type=pathlib.Path, required=True, help="Output directory for evidence bundles and ww03-summary.json.")

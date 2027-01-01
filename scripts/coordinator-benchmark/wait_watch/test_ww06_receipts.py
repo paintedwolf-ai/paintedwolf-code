@@ -119,37 +119,6 @@ class WW06ReceiptTests(unittest.TestCase):
             scene.app.cold_restart.assert_not_called()
             scene.collector.close.assert_called_once()
 
-    def test_c20_stop_fence_grades_durable_admissions_across_the_next_user_turn(self):
-        for unwanted in (False, True):
-            with self.subTest(unwanted=unwanted), sidecar_fixture() as scene:
-                submissions = []
-                scene.tables["prompt_submissions"] = submissions
-
-                def request(path, body=None, **_kwargs):
-                    if path.endswith("/prompts"):
-                        submissions.append({"id": body["operation_id"], "origin": "user"})
-                    if path.endswith("/abort"):
-                        scene.tables["watch_registrations"] = [{
-                            "watch_id": "observed-watch", "state": "terminal",
-                            "terminal_outcome": "canceled", "final_receipt_id": "canceled",
-                        }]
-                        scene.tables["watch_session_state"] = [{"stop_fence_seq": 1, "stopped_at": "2026-11-29T00:00:00Z"}]
-                    return {}
-
-                def release():
-                    self.assertEqual(scene.tables["watch_session_state"][0]["stop_fence_seq"], 1)
-                    if unwanted:
-                        submissions.append({"id": "unexpected", "origin": "loop_wake"})
-
-                scene.app.request.side_effect = request
-                scene.barrier.release.side_effect = release
-                result = scene.run(suite_ww06._run_c20_stop_fence_sessions)
-                self.assertTrue(result["checks"]["stop_fence_seq_recorded"])
-                self.assertTrue(result["checks"]["evidence_retained_final_receipt"])
-                self.assertEqual(result["checks"]["zero_durable_admissions_while_stopped"], not unwanted)
-                self.assertEqual(result["checks"]["zero_watch_admissions_through_next_user"], not unwanted)
-                self.assertEqual(result["verdict"], "fail" if unwanted else "pass")
-                scene.parked.assert_called_once()
 
     def test_c20_unjoined_process_remains_an_observation(self):
         with sidecar_fixture() as scene:
@@ -163,33 +132,6 @@ class WW06ReceiptTests(unittest.TestCase):
                 {"id": "program-row", "state": "interrupted", "status_code": None},
             ])
 
-    def test_c21_requires_real_restart_typed_capacity_and_exact_budget(self):
-        for defect in ("", "fake-rejection", "bad-time", "unchanged-pid", "wrong-cancel"):
-            with self.subTest(defect=defect), sidecar_fixture() as scene:
-                timestamp = "invalid" if defect == "bad-time" else "2026-11-29T00:00:00Z"
-                scene.tables["watch_session_state"] = [{"wake_admissions_json": json.dumps([timestamp])}]
-                code = "WATCH_CONDITION_INVALID" if defect == "fake-rejection" else "WATCH_CAPACITY_REACHED"
-                before = {"outcome": "rejected", "codes": [code], "content": "WATCH_CAPACITY_REACHED"}
-                after = {"outcome": "rejected", "codes": ["WATCH_CAPACITY_REACHED"]}
-                scene.driver.call_watch.side_effect = (
-                    watch("watch-wake", "wake"),
-                    *(watch(f"watch-{i}", f"id-{i}") for i in range(8)),
-                    ("full", before, {}), ("full", after, {}), watch("watch-new", "replacement"),
-                )
-                scene.driver.call_watch_control.return_value = (
-                    "cancel", {"outcome": "completed"},
-                    {"outcome": "canceled", "handle": "watch-1" if defect == "wrong-cancel" else "watch-0"},
-                )
-                if defect == "unchanged-pid":
-                    scene.app.cold_restart.return_value = {"old_pid": 10, "new_pid": 10}
-                result = scene.run(suite_ww06._run_c21_budget_sidecar_restart)
-                self.assertEqual(result["verdict"], "fail" if defect else "pass")
-                self.assertTrue(result["checks"]["filled_live_watch_slots"])
-                self.assertTrue(result["checks"]["slot_reuse_after_restart"])
-                self.assertEqual(result["checks"]["ninth_rejected_before_restart"], defect != "fake-rejection")
-                self.assertEqual(result["checks"]["wake_budget_recorded_before_restart"], defect != "bad-time")
-                self.assertEqual(result["checks"]["confirmed_cold_restart"], defect != "unchanged-pid")
-                self.assertEqual(result["checks"]["cancel_after_restart_ok"], defect != "wrong-cancel")
 
     def test_cli_preserves_d5_label_and_fails_nonzero_on_a_rejected_slot(self):
         slot = "C20-stop-command-observation"

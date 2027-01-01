@@ -429,12 +429,6 @@ def require_sqlite_columns(
     return present
 
 
-def watch_capacity_code(codes: Iterable[object]) -> str:
-    """Return the first declared WATCH_CAPACITY_* guidance code in ``codes``, or empty string."""
-    declared = guidance_codes_with_prefix("WATCH_CAPACITY_")
-    return next((c for c in codes if isinstance(c, str) and c in declared), "")
-
-
 @lru_cache(maxsize=1)
 def model_eligibility_roles() -> tuple[str, ...]:
     """Every eligible routing slot has a required property in the public model contract."""
