@@ -344,13 +344,16 @@ func TestGitRestoreThroughLinkLeavesRepositoryMetadata(t *testing.T) {
 	gittest.Run(t, dir, "config", "user.email", "test@example.com")
 	folder := filepath.Join(dir, "docs")
 	testutil.FailErr(t, "create folder", os.Mkdir(folder, 0o755))
-	for _, name := range []string{"config", "HEAD"} {
+	for _, name := range []string{"config", "info/exclude", "HEAD"} {
+		testutil.FailErr(t, "create parent of "+name, os.MkdirAll(filepath.Dir(filepath.Join(folder, name)), 0o755))
 		testutil.FailErr(t, "write "+name, os.WriteFile(filepath.Join(folder, name), []byte("tracked\n"), 0o600))
 		gittest.Run(t, dir, "add", "--", "docs/"+name)
 		gittest.Run(t, dir, "commit", "-m", name)
 	}
 	metadata := map[string]string{}
-	for _, name := range []string{"config", "HEAD"} {
+	testutil.FailErr(t, "create metadata folder", os.MkdirAll(filepath.Join(dir, ".git", "info"), 0o755))
+	testutil.FailErr(t, "write metadata", os.WriteFile(filepath.Join(dir, ".git", "info", "exclude"), []byte("local\n"), 0o600))
+	for _, name := range []string{"config", "info/exclude", "HEAD"} {
 		raw, err := os.ReadFile(filepath.Join(dir, ".git", name))
 		testutil.FailErr(t, "read metadata", err)
 		metadata[name] = string(raw)
@@ -369,7 +372,7 @@ func TestGitRestoreThroughLinkLeavesRepositoryMetadata(t *testing.T) {
 		Identity: tools.InvocationIdentity{Agent: "all"},
 		Files:    tools.InvocationFiles{FileChangeReview: func(context.Context, []tools.FileChange) error { return nil }},
 	}
-	// The first commit has docs/config only: one file is written, one removed.
+	// The commit before the last lacks docs/HEAD: two files are written, one removed.
 	_, restoreErr := GitMutations{Git: git.NewManager(), Boundary: boundary}.Restore(t.Context(), tc,
 		git.GitRestoreOpts{Paths: []string{"docs"}, Source: "HEAD~1", Worktree: true})
 	for name, want := range metadata {
@@ -381,9 +384,11 @@ func TestGitRestoreThroughLinkLeavesRepositoryMetadata(t *testing.T) {
 	testutil.FailErr(t, "restore linked folder", restoreErr)
 	info, err := os.Lstat(folder)
 	testutil.FailErr(t, "stat restored folder", err)
-	restored, err := os.ReadFile(filepath.Join(folder, "config"))
-	if err != nil || !info.IsDir() || string(restored) != "tracked\n" {
-		t.Fatalf("docs is %s, docs/config %q, %v", info.Mode(), restored, err)
+	for _, name := range []string{"config", "info/exclude"} {
+		restored, err := os.ReadFile(filepath.Join(folder, name))
+		if err != nil || !info.IsDir() || string(restored) != "tracked\n" {
+			t.Fatalf("docs is %s, docs/%s %q, %v", info.Mode(), name, restored, err)
+		}
 	}
 }
 

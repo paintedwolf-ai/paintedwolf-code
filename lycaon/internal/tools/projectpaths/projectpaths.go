@@ -82,7 +82,8 @@ func ResolveWrite(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolConte
 // ResolveWriteRootRelative resolves relPath relative to the call's HostWriteRoot
 // by resolving its parent folder with all write-scope checks, appending the
 // final path name without following it, naming the entry in that same root, and
-// running the optional profile-scope check on that exact path. When
+// running the optional profile-scope check on that exact path. A link on the way
+// is replaced by the write, so what it leads to is not judged. When
 // allowBlockedParent is true and direct resolution fails, it locates the
 // blocking regular-file (non-symlink, non-directory) ancestor first, checks and
 // records only that one, and derives the child under it.
@@ -126,7 +127,7 @@ func ResolveWriteRootRelative(
 		if parentRel != "." {
 			parentAbs = filepath.Join(writeRoot, filepath.FromSlash(parentRel))
 		}
-		if _, err := resolveMutationScope(ctx, b, tctx, parentAbs); err != nil {
+		if _, err := resolveWriteScope(ctx, b, tctx, parentAbs); err != nil {
 			return Resolved{}, err
 		}
 		child := unfollowedEntry(tctx, writeRoot, root, entryRel)
@@ -146,9 +147,6 @@ func ResolveWriteRootRelative(
 		}
 		if class, denied := repositoryMetadataClass(child.ScopeRel); denied {
 			return Resolved{}, gitInternalsWriteReject(child.DisplayPath, class)
-		}
-		if err := reachedEntryReject(child, relPath); err != nil {
-			return Resolved{}, err
 		}
 		if err := checkUnfollowedEntry(ctx, tctx, child); err != nil {
 			return Resolved{}, err
@@ -212,7 +210,19 @@ func ResolveReview(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolCont
 	return resolved, nil
 }
 
+// resolveMutationScope resolves a write that follows the links above the entry.
 func resolveMutationScope(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolContext, modelPath string) (Resolved, error) {
+	resolved, err := resolveWriteScope(ctx, b, tctx, modelPath)
+	if err != nil {
+		return Resolved{}, err
+	}
+	if err := reachedEntryReject(resolved, modelPath); err != nil {
+		return Resolved{}, err
+	}
+	return resolved, nil
+}
+
+func resolveWriteScope(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolContext, modelPath string) (Resolved, error) {
 	if class, denied := repositoryMetadataClass(modelPath); denied {
 		return Resolved{}, gitInternalsWriteReject(modelPath, class)
 	}
@@ -230,9 +240,6 @@ func resolveMutationScope(ctx context.Context, b *sandbox.Boundary, tctx tools.T
 	}
 	if class, denied := repositoryMetadataClass(place); denied {
 		return Resolved{}, gitInternalsWriteReject(resolved.DisplayPath, class)
-	}
-	if err := reachedEntryReject(resolved, modelPath); err != nil {
-		return Resolved{}, err
 	}
 	return resolved, nil
 }
