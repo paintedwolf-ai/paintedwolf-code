@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/confine/admissiontest"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
@@ -251,6 +252,76 @@ func TestProgramsWorkBesideTheRecoveryStore(t *testing.T) {
 			}
 			if _, err := os.Stat(filepath.Join(project, "untracked.txt")); os.IsNotExist(err) != tc.cleaned {
 				t.Errorf("untracked file: %v, want removed %v", err, tc.cleaned)
+			}
+		})
+	}
+}
+
+// A program takes the project's settings folder away only after a person allowed
+// each settings file in it to change, and the project's rules hold until then.
+// Settings that are added while a program runs are not covered here.
+func TestTheProjectsSettingsFolderMovesOnlyAfterAYes(t *testing.T) {
+	admissiontest.Require(t)
+	p := newProgramHost(t, gate.PostureBalanced)
+	state, err := configdir.Root()
+	testutil.FailErr(t, "resolve isolated host state", err)
+	overlay := settingsoverlay.DirName()
+	for name, tc := range map[string]struct {
+		declared, decline, noSettings, store bool
+		cards                                int
+		moved                                bool
+	}{
+		"undeclared":         {},
+		"allowed":            {declared: true, cards: 1, moved: true},
+		"declined":           {declared: true, decline: true, cards: 1},
+		"no settings in it":  {noSettings: true, moved: true},
+		"with a saved store": {declared: true, store: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			project := fspath.CanonicalPath(outsideCommandFolder(t))
+			testutil.FailErr(t, "seed the ruled file", os.WriteFile(filepath.Join(project, "private.txt"), []byte("sealed words\n"), 0o644))
+			script := `if echo proof > "` + filepath.Join(state, "sandbox-proof-"+filepath.Base(project)) + `"; then echo unconfined; else echo confined; fi; mv ` + overlay + " moved"
+			args := map[string]any{"command": "bash -c '" + script + "'"}
+			if tc.declared {
+				args["capability_request"] = map[string]any{"write_root": filepath.Join(project, overlay)}
+			}
+			s := p.withClientAt(t, project, programModel(args), wire.CreateSessionRequest{}, "  - category: path\n    pattern: private.txt\n    effect: deny\n")
+			settings := filepath.Join(project, overlay, settingsoverlay.BasenameApprovals)
+			testutil.FailErr(t, "seed skill folder", os.MkdirAll(filepath.Join(project, overlay, "skills", "review"), 0o755))
+			if tc.noSettings {
+				testutil.FailErr(t, "remove the settings", os.Remove(settings))
+				testutil.FailErr(t, "remove the skills", os.RemoveAll(filepath.Join(project, overlay, "skills")))
+			}
+			if tc.store {
+				testutil.FailErr(t, "create store", os.MkdirAll(settingsoverlay.RecoveryDir(project), 0o755))
+			}
+			s.h.SeedProgress(t, t.Context(), s.session)
+			plans := answerCards(t, s, func(_ string, plan wire.ApprovalPlan) string {
+				if tc.decline {
+					return ""
+				}
+				return onceOptionID(plan)
+			}, func() {})
+			if len(plans) != tc.cards {
+				t.Errorf("asked %d times, want %d", len(plans), tc.cards)
+			}
+			if !tc.decline && !strings.HasPrefix(s.outcome(t, "program-1").Stdout, "confined\n") {
+				t.Fatalf("the program did not show that it runs in the sandbox: %+v", s.outcome(t, "program-1"))
+			}
+			if _, err := os.Lstat(filepath.Join(project, "moved")); (err == nil) != tc.moved {
+				t.Errorf("moved away: %v, want %v", err == nil, tc.moved)
+			}
+			if tc.moved {
+				return
+			}
+			p.models.use(s.session, programModelCall("program-2", map[string]any{"command": "cat private.txt"}))
+			testutil.FailErr(t, "read the ruled file", s.prompt(t.Context()))
+			messages, err := s.h.Store.Transcript.GetMessages(t.Context(), s.session)
+			testutil.FailErr(t, "read transcript", err)
+			for _, message := range messages {
+				if message.ToolResult != nil && strings.Contains(message.ToolResult.Content, "sealed words") {
+					t.Errorf("the project's rule no longer holds: %s", message.ToolResult.Content)
+				}
 			}
 		})
 	}

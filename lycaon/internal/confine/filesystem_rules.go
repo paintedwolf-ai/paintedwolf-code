@@ -150,6 +150,9 @@ type fsMatch struct {
 	// newFolder leaves an opCreate denial open to a new folder, which leads to
 	// an approved path below it.
 	newFolder bool
+	// byName holds an opUnlink entry without a mount of its own on Linux, so
+	// that files can still be renamed into the folder.
+	byName bool
 }
 
 // fsRule is one SBPL filesystem block; later blocks override earlier ones.
