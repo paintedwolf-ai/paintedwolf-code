@@ -317,6 +317,7 @@ var (
 	KeyGitCheckTimedOut                         = NewFactKey[bool]("paintedwolf.git_check_timed_out", oarcore.TypeBool)
 	KeyGitCommandSucceeded                      = NewFactKey[bool]("paintedwolf.git_command_succeeded", oarcore.TypeBool)
 	KeyGitHead                                  = NewFactKey[string]("paintedwolf.git_head", oarcore.TypeString)
+	KeyGitLfsContentMissing                     = NewFactKey[bool]("paintedwolf.git_lfs_content_missing", oarcore.TypeBool)
 	KeyGitNoRepositoryOnWriteLeg                = NewFactKey[bool]("paintedwolf.git_no_repository_on_write_leg", oarcore.TypeBool)
 	KeyGitObjectsNotCopied                      = NewFactKey[bool]("paintedwolf.git_objects_not_copied", oarcore.TypeBool)
 	KeyGitRepository                            = NewFactKey[string]("paintedwolf.git_repository", oarcore.TypeString)

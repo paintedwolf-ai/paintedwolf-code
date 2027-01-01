@@ -2,13 +2,21 @@ package gitcmd
 
 import (
 	"context"
+	"crypto/sha256"
+	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/git"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestRestoreFolderFromSourceKeepsExactNames(t *testing.T) {
@@ -163,24 +171,60 @@ func TestRestoreBringsBackADeletedFolder(t *testing.T) {
 	}
 }
 
-// Git removes a file that stands where a restored folder belongs.
-func TestRestoreReviewsAnUntrackedFileInTheFoldersPlace(t *testing.T) {
+// Git removes a file or link that stands where a restored folder belongs.
+func TestRestoreReviewsWhatStandsInTheFoldersPlace(t *testing.T) {
 	t.Parallel()
-	for _, argv := range [][]string{{"restore", "sub"}, {"restore", "sub/b.txt"}, {"restore", "-s", "HEAD", "."}} {
-		t.Run(strings.Join(argv, " "), func(t *testing.T) {
+	const deleted, unlinked = string(api.SourceChangeOpDelete), "delete symbolic link"
+	for _, tc := range []struct {
+		name, ignored     string
+		argv              []string
+		back              string
+		operation, before string
+		// shallow leaves the folder with files of its own only.
+		shallow bool
+	}{
+		{name: "untracked over files", shallow: true, argv: []string{"restore", "sub"}, back: "sub/b.txt", operation: deleted, before: "typed\n"},
+		{name: "ignored over files", shallow: true, ignored: "/sub\n", argv: []string{"restore", "sub"}, back: "sub/b.txt", operation: deleted, before: "typed\n"},
+		{name: "link over files", shallow: true, argv: []string{"restore", "sub"}, back: "sub/b.txt", operation: unlinked, before: "a.txt"},
+		{name: "untracked", argv: []string{"restore", "sub"}, back: "sub/deep/c.txt", operation: deleted, before: "typed\n"},
+		{name: "one file", argv: []string{"restore", "sub/b.txt"}, back: "sub/b.txt", operation: deleted, before: "typed\n"},
+		{name: "everything", argv: []string{"restore", "-s", "HEAD", "."}, back: "sub/deep/c.txt", operation: deleted, before: "typed\n"},
+		{name: "ignored", ignored: "/sub\n", argv: []string{"restore", "sub"}, back: "sub/deep/c.txt", operation: deleted, before: "typed\n"},
+		{name: "link", argv: []string{"restore", "sub"}, back: "sub/deep/c.txt", operation: unlinked, before: "a.txt"},
+		{name: "folder below", argv: []string{"restore", "sub/deep"}, back: "sub/deep/c.txt", operation: deleted, before: "typed\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			h := newHarness(t)
 			h.git("reset", "-q", "--hard")
+			if !tc.shallow {
+				h.write("sub/deep/c.txt", "sea\n")
+				h.git("add", "-A")
+				h.git("commit", "-q", "-m", "two folders")
+			}
 			h.git("mv", "sub", "elsewhere")
-			h.write("sub", "typed\n")
+			if tc.operation == unlinked {
+				testutil.FailErr(t, "link", os.Symlink("a.txt", filepath.Join(h.root, "sub")))
+			} else {
+				h.write("sub", "typed\n")
+			}
 			h.git("reset", "-q")
-			reviewed := h.reviewed()
-			r := h.exec(append([]string{"git"}, argv...)...)
-			if r.err != nil || r.result.Status != 0 || h.read("sub/b.txt") != "bee\n" {
+			h.write(".gitignore", tc.ignored)
+			var shown []tools.FileChange
+			h.tc.Files.FileChangeReview = func(_ context.Context, changes []tools.FileChange) error {
+				for _, change := range changes {
+					if change.Path == filepath.Join(h.root, "sub") {
+						shown = append(shown, change)
+					}
+				}
+				return nil
+			}
+			r := h.exec(append([]string{"git"}, tc.argv...)...)
+			if r.err != nil || r.result.Status != 0 || h.absent(tc.back) {
 				t.Fatalf("restore: %+v err=%v stderr=%q", r.result, r.err, r.stderr)
 			}
-			if !slices.Contains(*reviewed, ":sub") {
-				t.Fatalf("the file was lost without a review: %q", *reviewed)
+			if len(shown) != 1 || shown[0].Preview.Operation != tc.operation || shown[0].Preview.Before != tc.before {
+				t.Fatalf("shown in the folder's place: %+v", shown)
 			}
 		})
 	}
@@ -284,5 +328,198 @@ func TestRestoreRefusesWhatGitCannotRestore(t *testing.T) {
 				t.Errorf("a refused restore reviewed %q, file = %q", *reviewed, h.read("sub/b.txt"))
 			}
 		})
+	}
+}
+
+// Checking out named paths replaces what stands there, as a restore does.
+func TestCheckoutPathsKeepsOrReviewsWhatItReplaces(t *testing.T) {
+	t.Parallel()
+	for _, recorded := range []bool{true, false} {
+		for _, kind := range []string{"untracked", "ignored", "link", "ignored link"} {
+			for _, place := range []string{"sub", "sub/b.txt"} {
+				for _, operand := range []string{"sub", "sub/b.txt", "."} {
+					args := []string{"checkout", "old", "--", operand}
+					name := strings.Join([]string{kind, place, strings.Join(args, " ")}, "|")
+					if recorded {
+						args = []string{"checkout", "--", operand}
+						name = "recorded|" + strings.Join([]string{kind, place, strings.Join(args, " ")}, "|")
+					}
+					t.Run(name, func(t *testing.T) {
+						t.Parallel()
+						h := newHarness(t)
+						h.git("reset", "-q", "--hard")
+						h.git("tag", "old")
+						if !recorded {
+							h.git("rm", "-q", "-r", "sub")
+							h.git("commit", "-q", "-m", "without the folder")
+						}
+						testutil.FailErr(t, "clear", os.RemoveAll(filepath.Join(h.root, "sub")))
+						if strings.HasPrefix(kind, "ignored") {
+							h.write(".git/info/exclude", "/"+place+"\n")
+						}
+						target := filepath.Join(h.root, filepath.FromSlash(place))
+						testutil.FailErr(t, "folder", os.MkdirAll(filepath.Dir(target), 0o755))
+						content := "typed\n"
+						if strings.HasSuffix(kind, "link") {
+							content = "a.txt"
+							testutil.FailErr(t, "link", os.Symlink(content, target))
+						} else {
+							testutil.FailErr(t, "write", os.WriteFile(target, []byte(content), 0o600))
+						}
+						shown := false
+						h.tc.Files.FileChangeReview = func(_ context.Context, changes []tools.FileChange) error {
+							for _, change := range changes {
+								shown = shown || change.Path == target && change.Preview.Target != tools.FileChangeTargetIndex && change.Preview.Before == content
+							}
+							return nil
+						}
+						r := h.exec(append([]string{"git"}, args...)...)
+						read := func(path string) (string, error) { raw, err := os.ReadFile(path); return string(raw), err }
+						if strings.HasSuffix(kind, "link") {
+							read = os.Readlink
+						}
+						after, err := read(target)
+						kept := err == nil && after == content
+						t.Logf("status %d, err %v, kept %v, shown %v", r.result.Status, r.err, kept, shown)
+						if !kept && !shown {
+							t.Fatal("removed or replaced without showing it")
+						}
+					})
+				}
+			}
+		}
+	}
+}
+
+// Restoring or checking out named paths leaves the index and the folder as Git does.
+func TestRestoringPathsMatchesGit(t *testing.T) {
+	t.Parallel()
+	setup := func(t *testing.T) *harness {
+		h := newHarness(t)
+		h.git("reset", "-q", "--hard")
+		for i := range git.DefaultGitRestoreMaxPaths + 5 {
+			h.write(fmt.Sprintf("many/%02d.txt", i), "old\n")
+		}
+		h.write("place", "a file\n")
+		h.git("add", "-A")
+		h.git("commit", "-q", "-m", "old")
+		h.git("tag", "old")
+		for i := range git.DefaultGitRestoreMaxPaths + 5 {
+			h.write(fmt.Sprintf("many/%02d.txt", i), "new\n")
+		}
+		h.write("many/added.txt", "added later\n")
+		h.git("rm", "-q", "place")
+		h.write("place/below.txt", "below\n")
+		h.git("add", "-A")
+		h.git("commit", "-q", "-m", "new")
+		testutil.FailErr(t, "remove folder", os.RemoveAll(filepath.Join(h.root, "place")))
+		h.write("many/00.txt", "edited\n")
+		h.write("many/untracked.txt", "untracked\n")
+		return h
+	}
+	state := func(t *testing.T, h *harness) string {
+		return h.git("ls-files", "--stage") + h.git("status", "--porcelain", "-uall") + h.read("many/00.txt") + h.read("many/01.txt")
+	}
+	for _, args := range [][]string{
+		{"checkout", "--", "many"}, {"checkout", "old", "--", "many"}, {"checkout", "old", "--", "place"}, {"checkout", "old", "--", "."},
+		{"restore", "-s", "old", "-S", "-W", "--", "place"}, {"restore", "-s", "old", "--", "place"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			t.Parallel()
+			want, got := setup(t), setup(t)
+			want.git(args...)
+			if r := got.exec(append([]string{"git"}, args...)...); r.err != nil || r.result.Status != 0 {
+				t.Fatalf("result: %+v, %v, %s", r.result, r.err, r.stderr)
+			}
+			if w, g := state(t, want), state(t, got); g != w {
+				t.Fatalf("state:\n%s\nwant:\n%s", g, w)
+			}
+		})
+	}
+}
+
+// Git LFS content that is not local, or a conflict, is refused before a change.
+func TestRestoringPathsRefusesWhatTheReviewCannotShow(t *testing.T) {
+	t.Parallel()
+	for reason, prepare := range map[string]func(h *harness){
+		"lfs_content_missing": func(h *harness) {
+			h.write(".gitattributes", "a.txt filter=lfs\n")
+			h.write("a.txt", lfsPointerText("content\n"))
+			h.git("add", "-A")
+			h.git("commit", "-q", "-m", "stored in LFS")
+		},
+		"unresolved_conflicts": func(h *harness) {
+			h.git("checkout", "-q", "-b", "other")
+			h.write("a.txt", "theirs\n")
+			h.git("commit", "-q", "-am", "theirs")
+			h.git("checkout", "-q", "-")
+			h.write("a.txt", "ours\n")
+			h.git("commit", "-q", "-am", "ours")
+			h.write(".git/MERGE_HEAD", h.git("rev-parse", "other"))
+			h.git("read-tree", "-m", "other~1", "HEAD", "other")
+		},
+	} {
+		for _, args := range [][]string{{"git", "restore", "a.txt"}, {"git", "checkout", "--", "a.txt"}, {"git", "checkout", "HEAD", "--", "a.txt"}} {
+			t.Run(reason+"|"+strings.Join(args, " "), func(t *testing.T) {
+				t.Parallel()
+				h := newHarness(t)
+				h.git("reset", "-q", "--hard")
+				prepare(h)
+				h.write("a.txt", "typed\n")
+				r := h.exec(args...)
+				reject := toolrejection.AsToolReject(r.err)
+				if reject == nil || reject.Code != policycode.GitOperationPrecondition || reject.Data["reason"] != reason {
+					t.Fatalf("result = %+v, %v, want %s", r.result, r.err, reason)
+				}
+				if got := h.read("a.txt"); got != "typed\n" {
+					t.Fatalf("a.txt = %q", got)
+				}
+			})
+		}
+	}
+}
+
+func lfsPointerText(content string) string {
+	return fmt.Sprintf("version https://git-lfs.github.com/spec/v1\noid sha256:%x\nsize %d\n", sha256.Sum256([]byte(content)), len(content))
+}
+
+// Git LFS content in the repository's own storage comes back as content; a
+// damaged copy of it does not.
+func TestRestoringPathsWritesLocalLFSContent(t *testing.T) {
+	t.Parallel()
+	for _, args := range [][]string{{"git", "restore", "a.txt"}, {"git", "checkout", "--", "a.txt"}, {"git", "checkout", "HEAD", "--", "a.txt"}} {
+		for stored, want := range map[string]string{"content\n": "content\n", "damaged\n": "typed\n"} {
+			t.Run(strings.Join(args, " ")+"|"+strings.TrimSpace(stored), func(t *testing.T) {
+				t.Parallel()
+				h := newHarness(t)
+				h.git("reset", "-q", "--hard")
+				pointer := lfsPointerText("content\n")
+				h.write("a.txt", pointer)
+				h.git("add", "-A")
+				h.git("commit", "-q", "-m", "stored in LFS")
+				h.write(".gitattributes", "a.txt filter=lfs\n")
+				oid := fmt.Sprintf("%x", sha256.Sum256([]byte("content\n")))
+				h.write(filepath.Join(".git/lfs/objects", oid[:2], oid[2:4], oid), stored)
+				h.write("a.txt", "typed\n")
+				var shown string
+				h.tc.Files.FileChangeReview = func(_ context.Context, changes []tools.FileChange) error {
+					for _, change := range changes {
+						if change.Preview.Target != tools.FileChangeTargetIndex {
+							shown = change.Preview.After
+						}
+					}
+					return nil
+				}
+				r := h.exec(args...)
+				if want == "typed\n" {
+					r.refused(t, "damaged content", policycode.GitOperationPrecondition.String())
+				} else if r.err != nil || r.result.Status != 0 || shown != want {
+					t.Fatalf("result = %+v, %v, %s; shown %q", r.result, r.err, r.stderr, shown)
+				}
+				if got := h.read("a.txt"); got != want {
+					t.Fatalf("a.txt = %q, want %q", got, want)
+				}
+			})
+		}
 	}
 }
