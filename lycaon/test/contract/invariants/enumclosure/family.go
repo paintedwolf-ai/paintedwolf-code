@@ -10,8 +10,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/lycaon/lycaon/test/contract/invariants"
 	"github.com/paintedwolf-ai/snib"
+
+	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
 // Family is the enum-closure rule table.

@@ -5,8 +5,9 @@ import (
 	"go/types"
 	"slices"
 
-	"github.com/lycaon/lycaon/test/contract/invariants"
 	"golang.org/x/tools/go/types/typeutil"
+
+	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
 const (

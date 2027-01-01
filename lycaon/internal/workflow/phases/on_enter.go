@@ -3,8 +3,9 @@ package phases
 import (
 	"context"
 	"fmt"
-	sessionposture "github.com/lycaon/lycaon/internal/session/posture"
 	"strings"
+
+	sessionposture "github.com/lycaon/lycaon/internal/session/posture"
 
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/vocabulary"

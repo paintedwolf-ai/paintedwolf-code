@@ -9,6 +9,7 @@ import (
 
 	"crypto/sha256"
 	"encoding/hex"
+
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
