@@ -146,6 +146,7 @@ func (s *Views) HandleGetSourceView(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpio.WriteJSON(w, http.StatusOK, state)
+	s.Trees.rereadUnread(view) //nolint:contextcheck // The reread outlives the request that shows it is wanted.
 }
 
 // HandleReleaseSourceView: the caller's person and project scope authorizes

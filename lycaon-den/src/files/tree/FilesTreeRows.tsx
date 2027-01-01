@@ -94,9 +94,9 @@ export function SwitchDisplayRow(props: { row: DisplayRow }) {
           Empty folder.
         </p>
       )}</Match>
-      <Match when={rowOfKind("error")}>{(row) => (
-        <p class="den-files-tree__hint--error den-files-tree__hint truncate" role="alert" data-tip={row().message}>
-          {row().message}
+      <Match when={rowOfKind("unavailable")}>{(row) => (
+        <p class="den-files-tree__hint" style={{ "padding-left": treeIndent(row().depth, ctx.fold()) }}>
+          Could not list files.
         </p>
       )}</Match>
       <Match when={props.row.kind === "outside-section"}>

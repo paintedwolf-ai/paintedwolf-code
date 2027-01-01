@@ -14,7 +14,7 @@ func TestCommandJournalRetainsEarlyRetriesPastFormerLimit(t *testing.T) {
 	t.Cleanup(commands.Close)
 	initial := commands.Revision()
 	calls := 0
-	commit := func(string) (int, error) { calls++; return calls, nil }
+	commit := func() (int, bool, error) { calls++; return calls, true, nil }
 	for i := range 4097 {
 		_, _, err := commands.Apply(t.Context(), fmt.Sprint(i), commands.Revision(), []byte("disclose"), commit)
 		testutil.FailErr(t, "apply retained command", err)
@@ -53,7 +53,7 @@ func TestCommandJournalRejectsOversizedReceiptWithoutReplayingMutation(t *testin
 	t.Cleanup(commands.Close)
 	initial := commands.Revision()
 	calls := 0
-	commit := func(string) ([]byte, error) { calls++; return make([]byte, receiptPayloadBytes), nil }
+	commit := func() ([]byte, bool, error) { calls++; return make([]byte, receiptPayloadBytes), true, nil }
 	for range 2 {
 		_, _, err := commands.Apply(t.Context(), "request", initial, []byte("intent"), commit)
 		if !errors.Is(err, ErrExpired) {
@@ -63,9 +63,9 @@ func TestCommandJournalRejectsOversizedReceiptWithoutReplayingMutation(t *testin
 	if calls != 1 {
 		t.Fatalf("uncertain mutation ran %d times", calls)
 	}
-	_, _, err := commands.Apply(t.Context(), "next", commands.Revision(), []byte("next intent"), func(string) ([]byte, error) {
+	_, _, err := commands.Apply(t.Context(), "next", commands.Revision(), []byte("next intent"), func() ([]byte, bool, error) {
 		calls++
-		return []byte("accepted"), nil
+		return []byte("accepted"), true, nil
 	})
 	testutil.FailErr(t, "continue after uncertain receipt", err)
 	if calls != 2 {
@@ -79,7 +79,7 @@ func TestAcceptedReceiptSurvivesRequestCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	initial := commands.Revision()
 	calls := 0
-	commit := func(string) (int, error) { calls++; cancel(); return calls, nil }
+	commit := func() (int, bool, error) { calls++; cancel(); return calls, true, nil }
 	result, _, err := commands.Apply(ctx, "accepted", initial, []byte("expand"), commit)
 	testutil.FailErr(t, "record canceled response", err)
 	retried, _, err := commands.Apply(t.Context(), "accepted", initial, []byte("expand"), commit)

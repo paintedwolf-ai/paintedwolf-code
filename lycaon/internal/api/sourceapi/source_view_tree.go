@@ -32,7 +32,7 @@ func (s *Trees) newTreeView(scope pagedview.Scope, p *project.Project, request w
 	view.navigation.workers = workers.details
 	view.navigation.workerBranchRoots = workers.branchRoots
 	view.navigation.workerFamilySessions = workers.familySessions
-	view.navigation.workersUnavailable = false
+	view.navigation.workersUnread = workers.unread
 	roots = append(roots, locations.roots...)
 	view.navigation.tree = sourcetree.New(ctx, scope, roots, sourcecatalog.Process(), func() { s.treeViewChanged(view) })
 	if request.Intent.IncludeWorkers && s.Views != nil && s.Views.Workspace != nil && s.Views.Workspace.WorkerWorkspaces != nil {
@@ -57,8 +57,13 @@ func (s *Trees) prepareTreeView(view *sourceView, release func()) {
 			return
 		}
 		view.navigation.treeInitialized = true
+		refreshChat := view.navigation.chatRefreshDue
+		view.navigation.chatRefreshDue = false
 		done := view.navigation.tree.Prepare()
 		view.intentMu.Unlock()
+		if refreshChat {
+			s.refreshTreeChat(ctx, view)
+		}
 		select {
 		case <-done:
 		case <-view.ctx.Done():

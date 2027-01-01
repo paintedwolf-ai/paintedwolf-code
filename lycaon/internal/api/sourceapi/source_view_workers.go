@@ -26,7 +26,11 @@ type workerWorkspaceProjection struct {
 	familySessions map[string]struct{}
 	// scratch names the worker row for each worker session's scratch.
 	scratch map[string]string
+	// unread means the workers could not be read right now.
+	unread bool
 }
+
+func (n sourceReadNavigation) workersUnavailable() bool { return n.workersUnread && len(n.workers) == 0 }
 
 // showing leaves out workers that have neither a copy of the project nor a
 // folder among the chat's locations.
@@ -61,7 +65,7 @@ func (s *Trees) chatWorkerWorkspaces(ctx context.Context, scope pagedview.Scope,
 	}
 	descriptors, err := s.Views.Workspace.WorkerWorkspaces.Workers(ctx, people.Person{ID: scope.Person}, scope.Project, chatID)
 	if err != nil {
-		return workerWorkspaceProjection{}, err
+		return workerWorkspaceProjection{unread: true}, ctx.Err()
 	}
 	out := workerWorkspaceProjection{
 		branchRoots:    make(map[string]struct{}, len(descriptors)),
@@ -119,12 +123,13 @@ func (r treeWorkerResolver) ResolveLive(ctx context.Context, scope pagedview.Sco
 
 // refreshTreeWorkers recomputes the view's worker workspace descriptors from
 // the selected chat family and updates the paged tree if anything changed.
-// Failures mark the view's worker section unavailable rather than failing silently.
+// Workers that cannot be read right now stay as they were and are read again later.
 func (s *Trees) refreshTreeWorkers(ctx context.Context, view *sourceView) {
 	view.mu.Lock()
 	chatID := view.navigation.treeIntent.ChatID
 	includeWorkers := view.navigation.treeIntent.IncludeWorkers
 	scope := view.scope
+	unread := view.navigation.workersUnread
 	view.mu.Unlock()
 
 	if !includeWorkers || chatID == "" || view.ctx.Err() != nil {
@@ -133,9 +138,17 @@ func (s *Trees) refreshTreeWorkers(ctx context.Context, view *sourceView) {
 	if s.Views == nil || s.Views.Workspace == nil || s.Views.Workspace.WorkerWorkspaces == nil {
 		return
 	}
+	if unread {
+		// The chat's places were left as they were while its workers could not be read.
+		s.refreshTreeChat(ctx, view)
+		return
+	}
 	proj, err := s.chatWorkerWorkspaces(ctx, scope, chatID, true)
 	if err != nil {
-		s.markTreeWorkersUnavailable(view, chatID)
+		return
+	}
+	if proj.unread {
+		s.markTreeWorkersUnread(view, chatID)
 		return
 	}
 	view.mu.Lock()
@@ -148,14 +161,14 @@ func (s *Trees) refreshTreeWorkers(ctx context.Context, view *sourceView) {
 	changed, err := tree.ReplaceWorkerWorkspaces(ctx, chatID, proj.tree)
 	if err != nil {
 		view.mu.Unlock()
-		s.markTreeWorkersUnavailable(view, chatID)
+		s.markTreeWorkersUnread(view, chatID)
 		return
 	}
-	detailsChanged := view.navigation.workersUnavailable || !workerDescriptorsEqual(view.navigation.workers, proj.details)
+	detailsChanged := view.navigation.workersUnread || !workerDescriptorsEqual(view.navigation.workers, proj.details)
 	view.navigation.workers = proj.details
 	view.navigation.workerBranchRoots = proj.branchRoots
 	view.navigation.workerFamilySessions = proj.familySessions
-	view.navigation.workersUnavailable = false
+	view.navigation.workersUnread = false
 	if detailsChanged {
 		view.projectionRevision = uuid.NewString()
 	}
@@ -169,20 +182,41 @@ func (s *Trees) refreshTreeWorkers(ctx context.Context, view *sourceView) {
 	}
 }
 
-func (s *Trees) markTreeWorkersUnavailable(view *sourceView, chatID string) {
+func (s *Trees) markTreeWorkersUnread(view *sourceView, chatID string) {
 	view.mu.Lock()
 	if view.ctx.Err() != nil || view.navigation.treeIntent.ChatID != chatID {
 		view.mu.Unlock()
 		return
 	}
-	alreadyUnavailable := view.navigation.workersUnavailable
-	view.navigation.workersUnavailable = true
-	if !alreadyUnavailable {
+	shown := view.markWorkersUnreadLocked()
+	view.mu.Unlock()
+	if shown && view.notifier != nil {
+		view.notifier.Notify(true)
+	}
+}
+
+// markWorkersUnreadLocked reports whether the view shows the difference.
+func (view *sourceView) markWorkersUnreadLocked() bool {
+	shown := !view.navigation.workersUnread && len(view.navigation.workers) == 0
+	view.navigation.workersUnread = true
+	if shown {
 		view.projectionRevision = uuid.NewString()
 	}
+	return shown
+}
+
+// rereadUnread asks again for what the tree could not read before.
+func (s *Trees) rereadUnread(view *sourceView) {
+	tree := view.navigation.tree
+	if tree == nil {
+		return
+	}
+	tree.RereadUnread()
+	view.mu.Lock()
+	workers := view.navigation.workersUnread
 	view.mu.Unlock()
-	if !alreadyUnavailable && view.notifier != nil {
-		view.notifier.Notify(true)
+	if workers {
+		s.background.Go(view.ctx, func(ctx context.Context) { s.refreshTreeChat(ctx, view) })
 	}
 }
 

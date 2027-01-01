@@ -99,9 +99,10 @@ func (m *workerMount) loadLocked(v *View, root mountedWorkerRoot, dir string) {
 func (m *workerMount) observe(v *View, address Address, root sourcecatalog.Root) {
 	defer v.workers.Done()
 	for {
-		_, _ = v.catalog.Directories.ObserveDirectory(v.ctx, v.scope.Project, root, address.Path,
+		listing, err := v.catalog.Directories.ObserveDirectory(v.ctx, v.scope.Project, root, address.Path,
 			sourcecatalog.DirectoryRead{Priority: backgroundwork.PriorityInteractive})
 		v.mu.Lock()
+		noteUnread(m.unread, address, listing, err)
 		again := m.loading[address] && v.workerMounts[m.workspaceKey] == m &&
 			v.isWorkerDirOpenLocked(m.workspaceKey, address.Root, address.Path, len(m.roots) == 1)
 		if again {

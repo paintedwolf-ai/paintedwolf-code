@@ -154,7 +154,7 @@ func checkCoverage(t *testing.T, g *structuralGeneration, sequence int64, comple
 	var paths []string
 	for _, row := range rows {
 		paths = append(paths, row.Value.Path)
-		if row.BaselineFingerprint != TreeRowFingerprint(row.Value.Path, "file", false, false, "") {
+		if row.BaselineFingerprint != TreeRowFingerprint(row.Value.Path, "file", false, false) {
 			t.Fatal("baseline changed across compaction")
 		}
 	}

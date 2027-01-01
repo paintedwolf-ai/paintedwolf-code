@@ -6,10 +6,10 @@ import (
 )
 
 type treeCursorLevel struct {
-	row             Row
-	next, end       int64
-	marker, message string
-	prepared        bool
+	row       Row
+	next, end int64
+	marker    string
+	prepared  bool
 }
 
 // frameRows seeks once, then retains its ancestor stack while advancing siblings.
@@ -34,7 +34,7 @@ func (p *Projection) frameRows(ctx context.Context, offset int64, limit int, tot
 		}
 		if !current.prepared {
 			var err error
-			current.marker, current.message, err = p.ancillary(ctx, current.row.Address.Path)
+			current.marker, err = p.ancillary(ctx, current.row.Address.Path)
 			if err != nil {
 				return nil, err
 			}
@@ -46,7 +46,6 @@ func (p *Projection) frameRows(ctx context.Context, offset int64, limit int, tot
 				row := current.row
 				row.Depth++
 				row.Kind = current.marker
-				row.Error = current.message
 				row.Expanded = false
 				rows = append(rows, row)
 				current.next++
