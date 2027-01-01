@@ -56,6 +56,9 @@ func reviewGitFiles(ctx context.Context, tc tools.ToolContext, boundary *sandbox
 		}
 		changes = append(changes, tools.FileChange{Path: resolved.Abs, Preview: preview, Removes: op == api.SourceChangeOpDelete})
 	}
+	if err := tc.AskAboutFolder(ctx, changes...); err != nil {
+		return err
+	}
 	return tc.ReviewFileChanges(ctx, changes...)
 }
 

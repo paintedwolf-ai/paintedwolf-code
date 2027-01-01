@@ -362,7 +362,8 @@ func TestAskedPathsRaiseOneApprovalPerOperation(t *testing.T) {
 				t.Run(call.covers, func(t *testing.T) {
 					s, changed, delivered, cards := call.run(t, host, template, coveredPlaces[0], "ask", answer.decide)
 					wantCards := 1
-					if answer.name == "approved" && (call.covers == "cd '{d}' && cat < target.json" || strings.Contains(call.covers, " -delete")) {
+					// gunzip reads a file that exists only after gzip was answered.
+					if answer.name == "approved" && (call.covers == "cd '{d}' && cat < target.json" || call.covers == "gzip -k '{f}' && gunzip -c '{f}.gz'" || strings.Contains(call.covers, " -delete")) {
 						wantCards = 2
 					}
 					if cards != wantCards {

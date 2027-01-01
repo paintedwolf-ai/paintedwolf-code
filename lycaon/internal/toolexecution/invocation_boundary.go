@@ -351,9 +351,13 @@ func (e *Executor) applyPreInvokePolicy(
 	// A file change is asked when it is prepared, with its content. What the
 	// action reads is opened before that, so such an action asks first.
 	asksToRead := decision.RequiresApproval && decision.Approval != nil && decision.Approval.Decision.ReadsFile()
-	if changesFiles && !asksToRead || e.Boundary.asksAboutUnlistedFiles(ctx, tool, args, *tc, decision.Approval) {
+	unlisted, state := e.Boundary.asksAboutUnlistedFiles(ctx, tool, args, *tc, decision.Approval)
+	if changesFiles && !asksToRead || unlisted {
 		if capture != nil && decision.RequiresApproval {
 			capture.change = decision.Approval
+		}
+		if state {
+			tc.Files.FolderQuestion = tools.NewFolderQuestion(e.Boundary.folderQuestion(tool, args, *tc, decision.Approval))
 		}
 		if decision.Approval != nil {
 			tc.Files.PreparedFileAccess = append([]pathgrant.Path(nil), decision.Approval.FileAccess...)
@@ -416,19 +420,20 @@ func (e *Executor) applyPreInvokePolicy(
 
 // asksAboutUnlistedFiles reports a question of path rules alone about folders
 // whose files the operation works out and asks about itself. A card for the
-// folder could not say which of its files change. A rule about the repository's
-// own state is still asked here, because no later question shows that state.
-func (e *Boundary) asksAboutUnlistedFiles(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext, approval *hitl.ApprovalResult) bool {
+// folder could not say which of its files change. state reports a rule that
+// also covers the repository's own state, which changes even when no file does.
+func (e *Boundary) asksAboutUnlistedFiles(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext, approval *hitl.ApprovalResult) (unlisted, state bool) {
 	op := tc.Invocation.NativeOperation
 	if op == nil || !op.ReviewsEachFile() || !approval.Required() || approval.Decision == nil || approval.Denied ||
 		slices.ContainsFunc(approval.Decision.Gates(), func(reason api.ApprovalGate) bool { return reason != api.GateUserRule }) ||
 		slices.ContainsFunc(approval.MatchedRules, func(match hitl.ApprovalRuleMatch) bool {
 			return match.Category != string(hitl.ApprovalGrantCategoryPath)
 		}) {
-		return false
+		return false, false
 	}
 	confReq := e.actionConfineRequest(ctx, tc)
 	holds := e.Approvals.approvalGate.ReadHolds(ctx, callAction(tool, args, tc, confReq))
+	placer := tools.NewFilePlacer(tc)
 	changes, folders := changedPaths(tool, args, tc), 0
 	for _, fact := range approval.Decision.Cited {
 		if fact.Key != gate.FactKeyFilePath {
@@ -436,19 +441,36 @@ func (e *Boundary) asksAboutUnlistedFiles(ctx context.Context, tool string, args
 		}
 		if fspath.Revision(fact.Value) != fspath.FolderRevision ||
 			!slices.ContainsFunc(changes, func(change string) bool { return confine.PathAtOrUnder(fact.Value, change) }) {
-			return false
+			return false, false
 		}
 		repo, err := gitrepo.Discover(fact.Value)
 		if err != nil {
-			return false
+			return false, false
 		}
-		state := filepath.Join(repo.GitDir, "HEAD")
-		if held, _ := holds.Of(hitl.FoundFile{Path: state, Named: state, Places: projectroot.FilePlaces{Own: tools.NewFilePlacer(tc).Of(state)}}); held.Rule != "" {
-			return false
+		// A rule about the state alone is another question than one about files.
+		ruled := func(dir string) string {
+			path := filepath.Join(dir, "HEAD")
+			held, _ := holds.Of(hitl.FoundFile{Path: path, Named: path, Places: projectroot.FilePlaces{Own: placer.Of(path)}})
+			return held.Rule
+		}
+		if rule := ruled(repo.GitDir); rule != "" {
+			if rule != ruled(repo.Root) {
+				return false, false
+			}
+			state = true
 		}
 		folders++
 	}
-	return folders > 0
+	return folders > 0, state
+}
+
+// folderQuestion asks what approval says about the folder a call changes.
+func (e *Boundary) folderQuestion(tool string, args map[string]any, tc tools.ToolContext, approval *hitl.ApprovalResult) func(context.Context) error {
+	return func(ctx context.Context) error {
+		action := callAction(tool, args, tc, e.actionConfineRequest(ctx, tc))
+		_, err := e.Approvals.awaitActionApproval(ctx, action, args, tc, approval)
+		return err
+	}
 }
 
 // reachedActionKey is the exact action of a program's stage in its directory.

@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func (r *fileMutation) remove() error {
@@ -88,12 +89,22 @@ func (r *fileMutation) remove() error {
 	}
 	if !has(r.p.Argv, "--cached") {
 		var present []trackedEntry
+		onDisk := map[string]bool{}
 		for _, entry := range entries {
 			if _, err := os.Lstat(entryAbs(r.repo.Root, entry.path)); err == nil {
 				present = append(present, entry)
+				onDisk[entry.path] = true
 			} else if !os.IsNotExist(err) {
 				return err
 			}
+		}
+		removals := make([]tools.FileChange, len(entries))
+		for i, entry := range entries {
+			path := entryAbs(r.repo.Root, entry.path)
+			removals[i] = tools.FileChange{Path: path, Removes: true, Preview: api.ApprovalFileChange{Path: path, Operation: string(api.SourceChangeOpDelete)}}
+		}
+		if err := r.tc.AskAboutFolder(r.ctx, removals...); err != nil {
+			return err
 		}
 		tc := native.ReviewBatch(r.ctx, r.tc, present, r.removeFile)
 		for _, entry := range present {
@@ -101,6 +112,7 @@ func (r *fileMutation) remove() error {
 				return err
 			}
 		}
+		r.followed = onDisk
 		if err := r.pruneEmptyParents(entries); err != nil {
 			return err
 		}

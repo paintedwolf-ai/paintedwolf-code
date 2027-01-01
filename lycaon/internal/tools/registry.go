@@ -465,6 +465,7 @@ type InvocationFiles struct {
 	ControlPlanePermits []*confine.ControlPlanePermit
 	FileChangeReview    FileChangeReviewer
 	FileChangeAsks      FileChangeAsks
+	FolderQuestion      *FolderQuestion
 	FileReadReview      FileReadReviewer
 	changesAfterRead    []string
 	FileAsks            FileAsks
