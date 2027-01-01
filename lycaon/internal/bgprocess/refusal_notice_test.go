@@ -3,8 +3,10 @@ package bgprocess
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestRefusalNoticePublishesOnlyUnshownRefusals(t *testing.T) {
@@ -169,5 +171,25 @@ func TestConfirmRefusalsDeliveredImmediatelyOffersRemainder(t *testing.T) {
 	gotNotice, ok := r.UnshownRefusalNotice(proc.SessionID, proc.Handle)
 	if !ok || gotNotice.Handle != proc.Handle || gotNotice.SessionID != proc.SessionID {
 		t.Fatalf("UnshownRefusalNotice = (%+v, %v), want running job notice", gotNotice, ok)
+	}
+}
+
+// A job's time is the same while it runs and at its end: neither counts what it
+// waited on a person.
+func TestARunningJobAndItsEndCountTheSameTime(t *testing.T) {
+	completions := make(chan Completion, 1)
+	r := NewRegistry(DefaultConfig(), Hooks{Complete: func(_ context.Context, completion Completion) { completions <- completion }})
+	handle, _ := runningProgram(t, r, ProgramHistory{})
+	proc, err := r.jobs.lookup("session", handle)
+	testutil.FailErr(t, "look up program job", err)
+	r.jobs.mu.Lock()
+	proc.startedAt, proc.personWaited = proc.startedAt.Add(-3*time.Hour), 2*time.Hour
+	r.jobs.mu.Unlock()
+	running := r.RunTime("session", handle)
+	_, err = r.Lifecycle.Stop("session", handle, TerminationStoppedByAgent)
+	testutil.FailErr(t, "stop program job", err)
+	ended := (<-completions).RunTime()
+	if running < time.Hour || running > ended || ended >= 2*time.Hour {
+		t.Errorf("the job ran %s, and %s at its end", running, ended)
 	}
 }
