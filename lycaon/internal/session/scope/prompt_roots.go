@@ -26,6 +26,11 @@ func (m *Service) PromptRootRows(ctx context.Context, sess *api.Session) ([]map[
 	if err != nil {
 		return nil, 0, "", 0, err
 	}
+	if m.folders != nil {
+		if refs, err = m.folders(ctx, sess, refs); err != nil {
+			return nil, 0, "", 0, err
+		}
+	}
 	rows, omitted := prompts.WorkspaceRootRows(refs, sess.WorkspaceRootID)
 	activePath := ""
 	if r, err := projectroot.ActiveRoot(refs, sess.WorkspaceRootID); err == nil {
