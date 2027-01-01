@@ -206,9 +206,9 @@ type Refusal struct {
 	Limit          string             `json:"limit,omitempty"`
 	SinceOptions   []Since            `json:"since_options,omitempty"`
 	// Until is the end of the time in which a generated relation has no row.
-	Until string `json:"until,omitempty"`
-	SQLError       string             `json:"sql_error,omitempty"`
-	Suggestion     string             `json:"suggestion,omitempty"`
+	Until      string `json:"until,omitempty"`
+	SQLError   string `json:"sql_error,omitempty"`
+	Suggestion string `json:"suggestion,omitempty"`
 }
 
 func (r *Refusal) Error() string {
