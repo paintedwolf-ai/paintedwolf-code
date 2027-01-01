@@ -4,9 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 	"github.com/lycaon/lycaon/test/contract/internal/oarproducers"
 )
@@ -46,31 +44,13 @@ func TestWorkerMessageBodyLimitCartesianMatrix(t *testing.T) {
 		t.Fatalf("coordinating read-only violations:\n%s", strings.Join(sum.CoordinatingReadOnlyViolations, "\n"))
 	}
 
-	sendTools, err := hoststate.DeriveMessageSendTools(harness.Rules, s.Schemas)
-	if err != nil {
-		t.Fatalf("DeriveMessageSendTools: %v", err)
-	}
-	for _, toolSpec := range sendTools {
-		roleCells := selectWorkerMessageLimitCells(cells, toolSpec.Role, toolSpec.Tool)
+	for _, row := range workerMessageRows {
 		seenWritable := map[bool]bool{}
-		for _, cell := range roleCells {
-			canWrite := tools.CanCallTool(cell.Reach, "write")
-			if seenWritable[canWrite] {
-				continue
-			}
-			seenWritable[canWrite] = true
-			rej := toolrejection.WorkerMessageTooLarge(toolSpec.Tool, toolSpec.Field, workerrecords.MaxMessageBodyBytes+1, workerrecords.MaxMessageBodyBytes)
-			obs := harness.ObserveRejectedTool(
-				ctx,
-				cell,
-				toolSpec.Tool,
-				map[string]any{toolSpec.Field: strings.Repeat("x", workerrecords.MaxMessageBodyBytes+1)},
-				rej,
-			)
-			t.Logf("rendered cell tool=%s role=%s field=%s can_write=%t label=%s:\n%s", toolSpec.Tool, toolSpec.Role, obs.RejectionField, canWrite, cell.Label, obs.HostActions)
+		for _, cell := range selectRowCells(cells, row.role, row.operation) {
+			seenWritable[tools.CanCallTool(cell.Reach, "write")] = true
 		}
 		if !seenWritable[true] || !seenWritable[false] {
-			t.Fatalf("tool=%s role=%s missing write polarity coverage: seen=%v", toolSpec.Tool, toolSpec.Role, seenWritable)
+			t.Fatalf("%s by a %s lacks a reader that can or cannot write files: seen=%v", row.operation, row.role, seenWritable)
 		}
 	}
 }

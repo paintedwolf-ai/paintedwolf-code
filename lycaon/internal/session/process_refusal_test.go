@@ -87,33 +87,30 @@ func (p *refusalPolicy) AfterToolMessage(ctx context.Context, sess *api.Session,
 	return out + result.HostNote
 }
 
-func assertJobControls(t *testing.T, handle string, facts guidance.ToolResultFacts, read, stop bool) {
+func assertJobControls(t *testing.T, handle string, facts guidance.ToolResultFacts, wait bool) {
 	t.Helper()
-	var reads, stops bool
+	var waits bool
 	for _, item := range facts.Feedback {
 		calls, _ := item.Details[api.ToolFeedbackNextCalls].([]toolreach.Call)
 		for _, call := range calls {
-			switch {
-			case call.Tool == "command_output":
-				reads = true
-				if call.Partial || call.Args["handle"] != handle || call.Args["cursor"] != 0 {
-					t.Errorf("invalid read: %+v", call)
+			switch call.Program {
+			case "wait":
+				waits = true
+				if call.Partial || call.Args["command"] != toolreach.ProgramCall("wait", handle).Args["command"] {
+					t.Errorf("invalid wait: %+v", call)
 				}
-			case call.Program == "kill":
-				stops = true
-				if call.Partial || call.Args["command"] != toolreach.ProgramCall("kill", handle).Args["command"] {
-					t.Errorf("invalid stop: %+v", call)
-				}
+			case "kill":
+				t.Errorf("the running job is advised to be stopped: %+v", call)
 			}
 		}
 	}
-	if reads != read || stops != stop {
-		t.Errorf("want read=%v stop=%v, got %+v", read, stop, facts.Feedback)
+	if waits != wait {
+		t.Errorf("want wait=%v, got %+v", wait, facts.Feedback)
 	}
 }
 
 func TestHandleCommandRefusalWakesWithDigest(t *testing.T) {
-	for _, offered := range [][]string{nil, {}, {"command_output"}, {"command"}, {"command_output", "command"}} {
+	for _, offered := range [][]string{nil, {}, {"command"}} {
 		t.Run(strings.Join(offered, "+"), func(t *testing.T) {
 			testHandleCommandRefusalWakesWithDigest(t, offered)
 		})
@@ -204,7 +201,7 @@ func testHandleCommandRefusalWakesWithDigest(t *testing.T, offered []string) {
 		[]loopwake.WaitTrigger{loopwake.WaitTriggerProcessDone}, []string{handle}, loopwake.SleepMoverHost, loopwake.SleepHoldExplicitWait)
 	ctx := t.Context()
 	if offered != nil {
-		ctx = toolreach.WithRequest(ctx, toolreach.Offered(offered).WithPrograms(func(name string) bool { return name == "kill" }))
+		ctx = toolreach.WithRequest(ctx, toolreach.Offered(offered).WithPrograms(func(name string) bool { return name == "wait" || name == "kill" }))
 	}
 	mgr.Processes.HandleCommandRefusal(ctx, bgprocess.RefusalNotice{
 		SessionID: sess.ID, Handle: handle, OriginTool: "command", Mode: bgprocess.JobModeBackground,
@@ -220,7 +217,7 @@ func testHandleCommandRefusalWakesWithDigest(t *testing.T, offered []string) {
 		}
 		digest := env.CommandRefusal(ctx)
 		assertRefusalDigest(t, handle, digest)
-		assertJobControls(t, handle, policy.result, tools.ToolOffered(ctx, "command_output"), false)
+		assertJobControls(t, handle, policy.result, tools.ToolOffered(ctx, "command"))
 		if !strings.Contains(digest, "state=running") || !policy.result.HasCode(policycode.SandboxRefusedProgramFailed) {
 			t.Fatalf("refusal lost running state: %s", digest)
 		}

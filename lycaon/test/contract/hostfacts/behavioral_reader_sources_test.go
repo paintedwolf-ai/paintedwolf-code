@@ -87,6 +87,8 @@ var readerScalarBehavioralFamily = map[string]string{
 	"surface_id":                      "catalog_and_runner",
 	"runner_inline_wait_seconds":      "catalog_and_runner",
 	"runner_park_seconds":             "catalog_and_runner",
+	"finding_summary_characters":      "catalog_and_runner",
+	"finding_body_bytes":              "catalog_and_runner",
 	"plan_research_depths":            "catalog_and_runner",
 	"worker_start_limits":             "catalog_and_runner",
 	"plan_stub_headings":              "catalog_and_runner",

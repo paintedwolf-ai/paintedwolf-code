@@ -20,7 +20,7 @@ schema:
           action:
             type: string
             enum: [keep_both, keep_theirs, keep_ours, drop]
-            description: keep_both=union · keep_theirs=the worker's side of the conflict; where text conflicts, its whole version · keep_ours or drop=leave project path as-is
+            description: keep_both=the union the host joined, never for overlapping edits · keep_theirs=the worker's side of the conflict; where text conflicts, its whole version · keep_ours or drop=leave project path as-is
           content:
             type: string
             description: Optional — your own merged file (overrides action)

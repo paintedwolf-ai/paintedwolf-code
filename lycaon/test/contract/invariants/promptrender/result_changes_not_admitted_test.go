@@ -48,14 +48,14 @@ func TestResultChangesNotAdmittedRoutesMatchAdmittedOperations(t *testing.T) {
 	var coordCell oarproducers.AuthCell
 	var foundCell bool
 	for _, c := range selectBoundedWorkerRejectionCells(cells) {
-		if c.Role == "coordinator" && slices.Contains(c.Auth.Offered, "worker_cancel") {
+		if c.Role == "coordinator" && writesRow(c.Auth.Reader, "workers_stop") {
 			coordCell = c
 			foundCell = true
 			break
 		}
 	}
 	if !foundCell {
-		t.Fatal("no coordinator AuthCell with worker_cancel")
+		t.Fatal("no coordinator that can stop a worker")
 	}
 
 	workerCases := []struct {
@@ -124,14 +124,14 @@ func TestResultChangesNotAdmittedRoutesMatchAdmittedOperations(t *testing.T) {
 						((op == workerstate.OpReject && (change == workerstate.ResultChangeOpen || change == workerstate.ResultChangeShelved)) ||
 							(op == workerstate.OpShelve && change == workerstate.ResultChangeOpen))
 
-					offersCancel := strings.Contains(obs.HostActions, "worker_cancel")
+					offersCancel := strings.Contains(obs.HostActions, "UPDATE workers")
 					offersAnswer := strings.Contains(obs.HostActions, "decision_answers")
 
 					if wantStop && !offersCancel {
-						t.Errorf("%s: expected worker_cancel route, got: %s", label, obs.HostActions)
+						t.Errorf("%s: expected the stop of the worker, got: %s", label, obs.HostActions)
 					}
 					if !wantStop && offersCancel {
-						t.Errorf("%s: unexpectedly offered worker_cancel for %s on %s result: %s", label, op, change, obs.HostActions)
+						t.Errorf("%s: unexpectedly offered the stop for %s on %s result: %s", label, op, change, obs.HostActions)
 					}
 					if offersAnswer {
 						t.Errorf("%s: unexpectedly offered an answer (answering never unblocks %s): %s", label, op, obs.HostActions)

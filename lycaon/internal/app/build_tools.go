@@ -388,6 +388,7 @@ func (b *serveBuilder) wireMCP() error {
 				Recorder: recorder, Blobs: blobstore.Store{Root: b.storage.Directory}, Projector: captureProjector,
 				Progress: b.sessions.Manager.Coordinator.Guards, Sessions: b.storage.Sessions.Sessions,
 				Provenance: b.storage.Sessions.Evidence, SourceObserver: b.storage.Sessions.Evidence,
+				RecordSources:  b.recordSources,
 				UnreadMessages: b.boards.WorkerMessages.Unread,
 				SourceRuns:     b.sessions.Manager.Verification, ExternalHidden: programSettings.ExternalHidden(),
 				Owed: func(ctx context.Context, sessionID string) ([]owedresults.Row, error) {

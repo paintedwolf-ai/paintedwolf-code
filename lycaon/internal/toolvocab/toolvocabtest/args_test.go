@@ -99,18 +99,18 @@ func TestAttributedClaimsComeFromCallsAndToolPaths(t *testing.T) {
 	}
 
 	readOnlyCommand := toolschema.PruneCommandReadOnlySchema(baseSchema("command"))
-	webWait := baseSchema("wait")
-	webWait["properties"].(map[string]any)["conditions"].(map[string]any)["items"].(map[string]any)["properties"].(map[string]any)["kind"].(map[string]any)["enum"] = []any{"http_ready", "port_ready"}
+	stillCapture := baseSchema("capture_page")
+	stillCapture["properties"].(map[string]any)["actions"].(map[string]any)["items"].(map[string]any)["properties"].(map[string]any)["type"].(map[string]any)["enum"] = []any{"click", "hover"}
 
 	projected := map[string]map[string]any{
 		"command":         readOnlyCommand,
 		"web_search":      baseSchema("web_search"),
-		"wait":            webWait,
+		"capture_page":    stillCapture,
 		"page_open":       baseSchema("page_open"),
 		"restore_version": baseSchema("restore_version"),
 	}
 	offered := map[string]bool{
-		"command": true, "web_search": true, "wait": true,
+		"command": true, "web_search": true, "capture_page": true,
 		"page_open": true, "restore_version": true,
 	}
 	lookup := func(tool string) (map[string]any, bool) {
@@ -123,12 +123,12 @@ func TestAttributedClaimsComeFromCallsAndToolPaths(t *testing.T) {
 		text string
 	}{
 		{
-			name: "nested wait enum narrowed in complete call",
-			text: "Park with `wait(until_complete=true, conditions=[{\"kind\":\"process_done\",\"handles\":[\"<handle>\"]}])`.",
+			name: "nested enum narrowed in complete call",
+			text: "Drive with `capture_page(url=\"http://127.0.0.1:3000\", actions=[{\"type\":\"drag\",\"selector\":\"#card\"}])`.",
 		},
 		{
-			name: "nested wait enum narrowed in partial call",
-			text: "Park with `wait(conditions=[{\"kind\":\"process_done\"}], …)`.",
+			name: "nested enum narrowed in partial call",
+			text: "Drive with `capture_page(actions=[{\"type\":\"drag\"}], …)`.",
 		},
 		{
 			name: "cross-tool capability_request attributed to page_open rejects local_listen",
@@ -177,8 +177,8 @@ func TestAttributedClaimsComeFromCallsAndToolPaths(t *testing.T) {
 		text string
 	}{
 		{
-			name: "admitted wait http_ready condition with placeholder",
-			text: "Park with `wait(timeout_ms=30000, conditions=[{\"kind\":\"http_ready\",\"url\":\"http://127.0.0.1:8080/health\"}])`.",
+			name: "admitted nested enum value with placeholder",
+			text: "Drive with `capture_page(url=\"http://127.0.0.1:8080/health\", actions=[{\"type\":\"click\",\"selector\":\"<selector>\"}])`.",
 		},
 		{
 			name: "complete call with its required field",

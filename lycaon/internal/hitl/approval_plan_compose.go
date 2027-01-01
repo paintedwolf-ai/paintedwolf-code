@@ -45,6 +45,8 @@ func ComposeRowApprovals(toolCallID string, reviews []*PreparedApproval) (Propos
 		rows[i], requests[i] = review.Request.ProposedAction.Invocation.Row, review.Request.ProposedAction.Invocation.Args
 		part := review.Request.ProposedAction.Mutations
 		content.FileChanges = append(content.FileChanges, part.FileChanges...)
+		content.AgentPolicy = append(content.AgentPolicy, part.AgentPolicy...)
+		content.RecoveryLoss = content.RecoveryLoss || part.RecoveryLoss
 		content.ContentReview = content.ContentReview || part.ContentReview
 		content.WorkflowReview = firstNonEmpty(content.WorkflowReview, part.WorkflowReview)
 		if plan := review.Request.ApprovalPlan; plan != nil {
@@ -59,6 +61,9 @@ func ComposeRowApprovals(toolCallID string, reviews []*PreparedApproval) (Propos
 		},
 		Mutations: content,
 		Scope:     first.Scope, Resources: first.Resources,
+	}
+	for _, review := range reviews {
+		action.Invocation.addFiles(*review.Request.ProposedAction)
 	}
 	plan, decision, err := composeApprovals(action, reviews, strings.Join(uniqueCopy(titles), ", "), strings.Join(uniqueCopy(actions), ", "))
 	return action, plan, decision, err
