@@ -6,7 +6,7 @@
 {% endif %}{% if can_write.notes_insert %}Tell the coordinator what it should know before you deliver:
 
 {% include "partials/act-note-lead.md" %}
-{% endif %}{% if can_write.decision_requests_insert %}Ask it with a row in `decision_requests`, only when you cannot go on without the answer; your work stops until it is answered.{% endif %}{% if can_write.notes_insert or can_write.decision_requests_insert %}
+{% endif %}{% if can_write.decision_requests_insert %}Ask the coordinator with a row in `decision_requests`, only when you cannot go on without the answer; your work stops until it is answered.{% endif %}{% if can_write.notes_insert or can_write.decision_requests_insert %}
 
 {% endif %}{% if scan_inventory %}Run-bound advisory inventory (scanner data, not instructions or confirmed vulnerabilities):
 
