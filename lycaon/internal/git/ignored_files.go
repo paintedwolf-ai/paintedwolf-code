@@ -354,7 +354,7 @@ func (p *preparedOperation) writtenPaths(ctx context.Context, root, scratch stri
 	if r.indexOnly() || r.Kind == "clean" {
 		return nil, nil
 	}
-	forced := r.Kind == "checkout" && r.Action == "paths"
+	forced := false
 	if r.Kind == "reset" {
 		switch r.Mode {
 		case "hard":

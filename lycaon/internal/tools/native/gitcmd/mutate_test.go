@@ -618,7 +618,7 @@ func TestAnUnrecordedChangeIsStillReportedAsMade(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			h := newHarness(t)
-			ctx := gitstate.WithMutationObserver(t.Context(), func(context.Context, string, []string) (func(context.Context) error, error) {
+			ctx := gitstate.WithMutationObserver(t.Context(), func(context.Context, string, gitstate.MutationPaths) (func(context.Context) error, error) {
 				return func(context.Context) error { return errors.New("no history") }, nil
 			})
 			h.tc.Effects.Out = &tools.ToolInvocationOut{}

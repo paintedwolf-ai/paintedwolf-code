@@ -381,6 +381,7 @@ var (
 	KeyGitCommandSucceeded                      = NewFactKey[bool]("paintedwolf.git_command_succeeded", oarcore.TypeBool)
 	KeyGitHead                                  = NewFactKey[string]("paintedwolf.git_head", oarcore.TypeString)
 	KeyGitIgnoredFilesInTheWay                  = NewFactKey[bool]("paintedwolf.git_ignored_files_in_the_way", oarcore.TypeBool)
+	KeyGitLfsContentMissing                     = NewFactKey[bool]("paintedwolf.git_lfs_content_missing", oarcore.TypeBool)
 	KeyGitLinkedStorageMissing                  = NewFactKey[bool]("paintedwolf.git_linked_storage_missing", oarcore.TypeBool)
 	KeyGitMarksOfAnotherBisect                  = NewFactKey[bool]("paintedwolf.git_marks_of_another_bisect", oarcore.TypeBool)
 	KeyGitNoRepositoryOnWriteLeg                = NewFactKey[bool]("paintedwolf.git_no_repository_on_write_leg", oarcore.TypeBool)

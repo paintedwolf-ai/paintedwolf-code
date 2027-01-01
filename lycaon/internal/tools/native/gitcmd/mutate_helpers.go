@@ -65,11 +65,11 @@ func attemptCertainty(res git.OperationResult) toolcontract.EffectCertainty {
 	return toolcontract.EffectNone
 }
 
-func settleRestoreError(err error, stderr io.Writer, certainty toolcontract.EffectCertainty) (toolcontract.ProducerResult, error) {
+func settleRestoreError(err error, stderr io.Writer, tool string, certainty toolcontract.EffectCertainty) (toolcontract.ProducerResult, error) {
 	var precondition *git.OperationError
 	if errors.As(err, &precondition) {
 		reject := preconditionReject(precondition)
-		reject.Data["tool"] = "git_restore"
+		reject.Data["tool"] = tool
 		return settleMutationError(reject, toolcontract.EffectNone)
 	}
 	return settleGitError(err, stderr, certainty)

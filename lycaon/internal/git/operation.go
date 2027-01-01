@@ -249,6 +249,7 @@ func (e *OperationError) Data() map[string]any {
 	return map[string]any{
 		"reason": e.Reason, "paths": e.Paths, "path": strings.Join(e.Paths[:min(len(e.Paths), 80)], ", "),
 		"git_ignored_files_in_the_way": e.Reason == ReasonIgnoredFilesInTheWay,
+		"git_lfs_content_missing":      e.Reason == ReasonLFSContentMissing,
 	}
 }
 
@@ -340,7 +341,7 @@ func (p *preparedOperation) apply(ctx context.Context, repo gitrepo.Repo, result
 	if err := refuseReplacingIgnored(ctx, repo.Root, p.folderWrites()); err != nil {
 		return result, err
 	}
-	effect, finish, err := gitstate.BeginMutation(ctx, repo.Root, result.Paths)
+	effect, finish, err := gitstate.BeginMutation(ctx, repo.Root, gitstate.MutationPaths{Known: result.Paths})
 	if err != nil {
 		return result, err
 	}

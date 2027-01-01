@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -18,67 +19,93 @@ import (
 // Restore restores active-root paths, folders included, in the index, the work
 // tree or both after host review. The result accompanies an error too.
 func (m GitMutations) Restore(ctx context.Context, tctx tools.ToolContext, opts git.GitRestoreOpts) (git.OperationResult, error) {
+	result, _, err := m.restore(ctx, tctx, "git_restore", opts)
+	return result, err
+}
+
+// CheckoutPaths restores paths as git checkout [REF] -- PATH does. It also
+// returns how many files it writes.
+func (m GitMutations) CheckoutPaths(ctx context.Context, tctx tools.ToolContext, ref string, paths []string) (git.OperationResult, int, error) {
+	return m.restore(ctx, tctx, "git_checkout", git.GitRestoreOpts{Paths: paths, Source: ref, Staged: ref != "", Worktree: true, Checkout: true})
+}
+
+func (m GitMutations) restore(ctx context.Context, tctx tools.ToolContext, tool string, opts git.GitRestoreOpts) (result git.OperationResult, written int, err error) {
 	gitRoot, err := m.View.MutationRoot(tctx)
 	if err != nil {
-		return git.OperationResult{}, err
+		return result, 0, err
 	}
 	gitPaths := make([]string, 0, len(opts.Paths))
 	for _, relPath := range opts.Paths {
-		gitPath, err := m.restoreOperand(ctx, tctx, gitRoot, relPath)
+		gitPath, err := m.restoreOperand(ctx, tctx, tool, gitRoot, relPath)
 		if err != nil {
-			return git.OperationResult{}, err
+			return result, 0, err
 		}
 		gitPaths = append(gitPaths, gitPath)
 	}
 	opts.Paths = gitPaths
-	review := gitReview{tc: tctx, boundary: m.Boundary, tool: "git_restore"}
+	review := gitReview{tc: tctx, boundary: m.Boundary, tool: tool}
 	var saved []string
 	opts.Review = func(ctx context.Context, files []git.RestoreFile) error {
 		for _, file := range files {
 			if !file.IndexOnly {
 				saved = append(saved, file.Path)
+				if file.After.Exists {
+					written++
+				}
 			}
 		}
 		return review.review(ctx, files)
 	}
 	if m.BeforeWorktree != nil {
 		if err := m.BeforeWorktree(ctx); err != nil {
-			return git.OperationResult{}, err
+			return result, 0, err
 		}
 	}
-	result, err := m.Git.Restore(ctx, gitRoot, opts)
+	ctx, err = tools.GitHistoryContext(ctx, tctx, gitRoot)
+	if err != nil {
+		return result, 0, err
+	}
+	result, err = m.Git.Restore(ctx, gitRoot, opts)
 	review.keepReservations(result)
 	if err != nil {
 		var limitErr *git.RestorePathLimitError
 		if errors.As(err, &limitErr) {
-			return result, &toolrejection.ToolReject{
+			return result, 0, &toolrejection.ToolReject{
 				Code: policycode.GitRestoreBulkDenied,
 				Data: map[string]any{"max_paths": limitErr.Max, "requested": limitErr.Count},
 			}
 		}
-		return result, err
+		return result, 0, err
 	}
 	for _, path := range saved {
 		tctx.RecordSourcePath(path, api.NavigationEntryKindFile)
 	}
-	return result, nil
+	return result, written, nil
 }
 
 // restoreOperand resolves a named file or folder without following its last
 // part. The write scope applies to each file below it, in the review.
-func (m GitMutations) restoreOperand(ctx context.Context, tctx tools.ToolContext, gitRoot, relPath string) (string, error) {
+func (m GitMutations) restoreOperand(ctx context.Context, tctx tools.ToolContext, tool, gitRoot, relPath string) (string, error) {
 	if filepath.Clean(relPath) == "." {
 		return ".", nil
 	}
 	deny := func(path string) error {
-		return &toolrejection.ToolReject{Code: policycode.GitRestorePathDenied, Data: map[string]any{"path": filepath.ToSlash(path)}}
+		code := policycode.GitRestorePathDenied
+		if tool != "git_restore" {
+			code = policycode.GitPathDenied
+		}
+		return &toolrejection.ToolReject{Code: code, Data: map[string]any{"path": filepath.ToSlash(path), "tool": tool}}
 	}
 	// Only the files that change are recorded.
 	unrecorded := tctx
 	unrecorded.Source.MutationRecorder = nil
-	resolved, err := projectpaths.ResolveWriteRootRelative(ctx, m.Boundary, unrecorded, relPath, false, nil)
+	blocker, err := fspath.FolderBlocker(gitRoot, relPath)
 	if err != nil {
-		return "", writePathReject(ctx, m.Boundary, tctx, filepath.ToSlash(relPath), tctx.ProfileID(), "git_restore", err, deny)
+		return "", err
+	}
+	resolved, err := resolveGitEntry(ctx, m.Boundary, unrecorded, relPath, projectpaths.BlockedParent{Replaced: blocker}, nil)
+	if err != nil {
+		return "", writePathReject(ctx, m.Boundary, tctx, filepath.ToSlash(relPath), tctx.ProfileID(), tool, err, deny)
 	}
 	gitPath, ok := gitRelativeWritePath(gitRoot, resolved.Abs)
 	if !ok {

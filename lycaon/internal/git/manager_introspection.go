@@ -152,12 +152,12 @@ func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, o
 	if err := refuseIgnored(); err != nil {
 		return result, err
 	}
-	prepared, err := prepareRestoreReview(ctx, dir, source, staged, worktree, opts.Paths)
+	prepared, err := prepareRestoreReview(ctx, dir, source, restoreMode{staged: staged, worktree: worktree, checkout: opts.Checkout}, opts.Paths)
 	if err != nil {
 		return result, err
 	}
 	defer prepared.close()
-	if len(prepared.files) == 0 {
+	if len(prepared.named) == 0 {
 		return result, nil
 	}
 	if opts.Review != nil {
@@ -177,7 +177,7 @@ func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, o
 	if err := refuseIgnored(); err != nil {
 		return result, err
 	}
-	effect, finish, err := gitstate.BeginMutation(ctx, dir, nil)
+	effect, finish, err := gitstate.BeginMutation(ctx, dir, gitstate.MutationPaths{Exact: prepared.worktreePaths()})
 	if err != nil {
 		return result, err
 	}
@@ -192,7 +192,7 @@ func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, o
 	// Git gets the compared files, not the folders: it cannot reach a file the
 	// review did not show.
 	run := hermeticOpts(0)
-	run.Input = []byte(strings.Join(prepared.changed, "\x00"))
+	run.Input = []byte(strings.Join(prepared.named, "\x00"))
 	result.Attempted, result.Paths = true, prepared.changed
 	out, code, err := gitexec.Change(effect, dir, args, run)
 	notifyRepoChange(effect, dir, repochange.WorktreeChanged)

@@ -6,9 +6,18 @@ import (
 	"time"
 )
 
+// MutationPaths names the worktree files a Git effect may change.
+type MutationPaths struct {
+	// Known files are recorded only when the history already follows them, so a
+	// branch switch does not take in the whole tree.
+	Known []string
+	// Exact lists each file the effect writes or removes; all are recorded.
+	Exact []string
+}
+
 // MutationObserver brackets a live Git effect while its repository lease is held.
 // Finishing records observations even when the effect failed.
-type MutationObserver func(context.Context, string, []string) (func(context.Context) error, error)
+type MutationObserver func(context.Context, string, MutationPaths) (func(context.Context) error, error)
 
 type (
 	mutationObserverKey struct{}
@@ -50,7 +59,7 @@ func Rehearse(ctx context.Context) Effect { return Effect{ctx} }
 // its own time limit.
 //
 // Defer finish; it records the change in the history.
-func BeginMutation(ctx context.Context, dir string, paths []string) (effect Effect, finish func(), err error) {
+func BeginMutation(ctx context.Context, dir string, paths MutationPaths) (effect Effect, finish func(), err error) {
 	if err := ctx.Err(); err != nil {
 		return Effect{}, nil, err
 	}
