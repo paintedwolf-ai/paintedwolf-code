@@ -119,7 +119,6 @@ func TestBriefStatesEveryReadThatFailed(t *testing.T) {
 	for i := range sourceChangeBriefFileCap + 1 {
 		l.person(fmt.Sprintf("edited-%02d.go", i))
 	}
-	l.ownCommand("built.go")
 	l.checkpoint(2)
 	store := briefWindowStore{turn: 2}
 	build := func(reads *failingReads) (unread, mayBeTouched bool) {
