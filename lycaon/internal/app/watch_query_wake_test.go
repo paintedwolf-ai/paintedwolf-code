@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
@@ -52,6 +53,11 @@ func newWatchAppWithRoots(t *testing.T, labels ...string) *watchApp {
 	t.Helper()
 	t.Setenv("LYCAON_LLM_MOCK", "1")
 	t.Setenv("LYCAON_API_TOKEN", "test-token")
+	// Programs start in the sandbox, as they do in the served host. Without it
+	// each process asks for approval.
+	admissiontest.Enable(t)
+	t.Setenv("LYCAON_SANDBOX", "on")
+	t.Setenv("LYCAON_BYPASS_APPROVALS", "0")
 	ctx := t.Context()
 	cfg := testBuildConfig(t, configlayout.FindModuleRoot())
 	app, err := Build(ctx, cfg)

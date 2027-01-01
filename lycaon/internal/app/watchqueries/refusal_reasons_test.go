@@ -72,8 +72,14 @@ func TestEveryQueryRefusalHasARealProducer(t *testing.T) {
 		t.Fatalf("questions for %v, want each of %v once", covered, every)
 	}
 	f := newWatchEngineFixture(t)
+	records := newWatchReadFixture(t, oneRowReaders(false, nil), everyRecordKind()...)
 	for reason, question := range questions {
-		_, refusal := f.register(t, queryengine.RegisterInput{WatchID: string(reason), Request: question.request})
+		var refusal *sqlshape.Refusal
+		if question.request.Database == "" {
+			_, refusal = f.register(t, queryengine.RegisterInput{WatchID: string(reason), Request: question.request})
+		} else {
+			_, refusal = records.admit(t, question.request)
+		}
 		rejection, ok := errors.AsType[*toolrejection.ToolReject](watchcommand.Refused(t.Context(), "wait", refusal, nil))
 		if !ok || rejection.Code != policycode.WatchQueryUnwatchable || rejection.Data["reason"] != string(reason) {
 			t.Errorf("%s: refused with %+v: %+v", reason, refusal, rejection)
