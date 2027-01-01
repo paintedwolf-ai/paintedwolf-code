@@ -106,7 +106,7 @@ func (c ChatFolders) refuseTargets(ctx context.Context, task *api.WorkerTask, ta
 			if _, recorded, now := workerlane.SameRootSet([]projectroot.RootRef{root}, current); recorded.ID != "" {
 				data["requested_path"] = now.Path
 			} else if root.ID != "" && len(current) > 0 {
-				data["requested_path"] = filepath.Clean(root.Path)
+				data["chat_uses_folder"] = true
 			}
 		}
 		return refuse(policycode.OverlayPromoteTargetUnavailable, root, data)
@@ -116,7 +116,7 @@ func (c ChatFolders) refuseTargets(ctx context.Context, task *api.WorkerTask, ta
 		return folderRefusal{}, err
 	}
 	if len(current) == 0 {
-		return refuse(policycode.OverlayPromoteTargetUnavailable, targets[0], map[string]any{"root_status": "unavailable"})
+		return refuse(policycode.OverlayPromoteTargetUnavailable, targets[0], map[string]any{"chat_folders_unread": true})
 	}
 	if equal, recorded, now := workerlane.SameRootSet(targets, current); !equal && recorded.ID != "" {
 		return refuse(policycode.OverlayPromoteTargetMismatch, recorded, map[string]any{"requested_path": now.Path})

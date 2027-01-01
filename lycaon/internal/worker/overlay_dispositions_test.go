@@ -1341,10 +1341,9 @@ func TestValidatePromoteTargetsAndWorkspaceRoots(t *testing.T) {
 		for name, service := range map[string]*MergeService{"used": {
 			SessionRoots: func(context.Context, string) ([]projectroot.RootRef, error) { return withGone, nil },
 		}, "detached": detached} {
-			want := map[string]string{"used": missingDir, "detached": ""}[name]
 			err = service.validatePromoteTargets(ctx, task.ID, task, withGone, checkpoint.Manifest{}, false, []string{"@foreign/file.go"})
 			rej = overlayRequireRejectCode(t, err, policycode.OverlayPromoteTargetUnavailable.String())
-			if rej.Data["requested_path"] != want {
+			if uses := rej.Data["chat_uses_folder"] == true; uses != (name == "used") || rej.Data["requested_path"] != nil && rej.Data["requested_path"] != "" {
 				t.Fatalf("missing folder that is %s: %+v", name, rej.Data)
 			}
 		}
@@ -1356,7 +1355,7 @@ func TestValidatePromoteTargetsAndWorkspaceRoots(t *testing.T) {
 		}
 		err = errored.validatePromoteTargets(ctx, task.ID, task, twoRoots, checkpoint.Manifest{}, false, []string{"primary.go"})
 		rej = overlayRequireRejectCode(t, err, policycode.OverlayPromoteTargetUnavailable.String())
-		if rej.Data["root_status"] != "unavailable" {
+		if rej.Data["chat_folders_unread"] != true {
 			t.Fatalf("session error data = %+v", rej.Data)
 		}
 
@@ -1367,7 +1366,7 @@ func TestValidatePromoteTargetsAndWorkspaceRoots(t *testing.T) {
 		}
 		err = empty.validatePromoteTargets(ctx, task.ID, task, twoRoots, checkpoint.Manifest{}, false, []string{"primary.go"})
 		rej = overlayRequireRejectCode(t, err, policycode.OverlayPromoteTargetUnavailable.String())
-		if rej.Data["root_status"] != "unavailable" {
+		if rej.Data["chat_folders_unread"] != true {
 			t.Fatalf("empty session roots data = %+v", rej.Data)
 		}
 

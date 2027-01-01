@@ -2523,6 +2523,14 @@ host_facts:
    type: bool
    observation: The refused folder is the place of this chat's worktree, also after that worktree was removed.
    diagnostic: true
+ - name: paintedwolf.chat_uses_folder
+   type: bool
+   observation: This chat still uses the refused folder at its recorded place.
+   diagnostic: true
+ - name: paintedwolf.chat_folders_unread
+   type: bool
+   observation: The folders this chat uses now could not be read.
+   diagnostic: true
  - name: paintedwolf.attached_folders
    type: list<string>
    diagnostic: true

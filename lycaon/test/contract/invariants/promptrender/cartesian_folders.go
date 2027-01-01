@@ -34,10 +34,21 @@ func folderRefusals() []folderRefusal {
 				if kind != "other" {
 					data[kind] = true
 				}
-				if status != "" {
+				switch status {
+				case "":
+				case "unread":
+					data["chat_folders_unread"] = true
+				case "inaccessible":
+					data["reason"] = "permission denied"
+					fallthrough
+				default:
 					data["root_status"] = status
 				}
-				if now != "" {
+				switch now {
+				case "":
+				case recorded:
+					data["chat_uses_folder"] = true
+				default:
 					data["requested_path"] = now
 				}
 				if named {
@@ -52,16 +63,10 @@ func folderRefusals() []folderRefusal {
 			}
 			for _, status := range []string{"missing", "inaccessible", "not a directory"} {
 				for _, now := range []string{recorded, used, ""} {
-					if status == "inaccessible" {
-						values := maps.Clone(result)
-						values["reason"] = "permission denied"
-						add(policycode.OverlayPromoteTargetUnavailable, promote, status, now, values)
-						continue
-					}
 					add(policycode.OverlayPromoteTargetUnavailable, promote, status, now, result)
 				}
 			}
-			add(policycode.OverlayPromoteTargetUnavailable, promote, "unavailable", "", result)
+			add(policycode.OverlayPromoteTargetUnavailable, promote, "unread", "", result)
 			add(policycode.WorkerLaneWorkspaceMismatch, worker, "", used, map[string]any{"worker": "parser-fix", "base_overlay_id": "result-1"})
 		}
 	}
