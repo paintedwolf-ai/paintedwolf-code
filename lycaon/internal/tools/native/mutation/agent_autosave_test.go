@@ -11,7 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -26,7 +25,7 @@ type heldOverOutsideChange struct {
 	held string
 }
 
-func (d heldOverOutsideChange) FreezeAgentReads(string, string) map[string]documentcore.ReadBasis {
+func (d heldOverOutsideChange) FreezeAgentReads(string, string) map[string]int64 {
 	return nil
 }
 

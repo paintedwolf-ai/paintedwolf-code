@@ -157,12 +157,10 @@ type launchDraftSaveStub struct {
 
 var _ tools.EditorDocuments = (*launchDraftSaveStub)(nil)
 
-func (*launchDraftSaveStub) FreezeAgentReads(string, string) map[string]documentcore.ReadBasis {
+func (*launchDraftSaveStub) FreezeAgentReads(string, string) map[string]int64 {
 	return nil
 }
 func (*launchDraftSaveStub) RememberAgentRead(string, string, tools.EditorDocumentText) {}
-func (*launchDraftSaveStub) RememberAgentReadSpans(string, string, tools.EditorDocumentText, []documentcore.LineSpan) {
-}
 func (*launchDraftSaveStub) RememberAgentReadBytes(string, string, tools.EditorDocumentText, documentcore.ReadSource, int64, int64) {
 }
 func (*launchDraftSaveStub) AdvanceAgentRead(string, string, *tools.AgentReadBases, tools.EditorDocumentEdit, tools.EditorDocumentText) {

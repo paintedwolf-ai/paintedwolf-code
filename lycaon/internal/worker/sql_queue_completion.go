@@ -49,6 +49,11 @@ func (q *SQLQueue) completeAdmitted(ctx context.Context, claimed *api.WorkerTask
 	if jobComplete {
 		saved := checkpointID != "" || overlayPath != "" || task.WorkspaceOverlayPath != ""
 		result.ChangeReport = prepared.changes.report(result.ChangeReport, saved)
+		said, err := resultRepositories(ctx, task, checkpointID)
+		if err != nil {
+			return false, err
+		}
+		result.Summary = strings.TrimSpace(result.Summary + "\n\n" + said)
 	}
 	jobID := claimed.ID
 	criteriaJSON := q.evaluateRoundCriteria(ctx, task, prepared.changes, jobComplete, result.Summary, result.ChangeReport)
@@ -129,21 +134,10 @@ func (q *SQLQueue) failAdmitted(ctx context.Context, claimed *api.WorkerTask, ru
 	// The mount goes after the failure is recorded, and what it held moves then. The notice is stored
 	// before that, so it must stay true if the move fails or the engine stops.
 	settles := !missing && kept.checkpointID == "" && kept.unsaved != nil && !kept.held && kept.recoveryFolder == "" && task.WorkspaceRoot != ""
-	folder, moves := task.WorkspaceRoot, false
-	if settles {
-		if to, mounted := q.Branches.mountedRecoveryFolder(task); mounted {
-			folder, moves = to, true
-		}
-	}
-	kept.describe(q.failureCatalog, folder, moves)
-	msg, failure, _ := executionFailure(q.failureCatalog, runErr)
-	if notice := kept.recoveryNotice(); notice != "" {
-		if missing {
-			msg, failure = notice, kept.notice
-		} else {
-			msg = strings.TrimSpace(msg + "\n\n" + notice)
-			failure.Message = strings.TrimSpace(failure.Message + "\n\n" + notice)
-		}
+	kept.describe(q.store.failureCatalog, q.Branches.workerFiles(task))
+	msg, failure, _ := executionFailure(q.store.failureCatalog, runErr)
+	if missing && kept.notice != nil {
+		msg, failure = kept.recoveryNotice(), kept.notice
 	}
 	report := kept.applyStorageLocations(kept.changes.report(nil, kept.checkpointID != ""))
 	criteriaJSON := q.evaluateRoundCriteria(ctx, task, kept.changes, false, "", report)
@@ -187,7 +181,7 @@ func (q *SQLQueue) retryAdmitted(ctx context.Context, claimed *api.WorkerTask, r
 	if claimed == nil || strings.TrimSpace(claimed.ID) == "" || strings.TrimSpace(claimed.ClaimToken) == "" {
 		return false, fmt.Errorf("claimed worker task required")
 	}
-	msg, failure, outage := executionFailure(q.failureCatalog, runErr)
+	msg, failure, outage := executionFailure(q.store.failureCatalog, runErr)
 	if outage {
 		spent, _, err := q.reads.AttemptsSpent(ctx, claimed.ID)
 		if err != nil {

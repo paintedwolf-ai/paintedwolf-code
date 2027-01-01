@@ -334,6 +334,17 @@ func (d *workspaceDrafts) OpenDocument(_ context.Context, _ string, _ sourcebran
 	return *doc, true, nil
 }
 
+func (d *workspaceDrafts) DraftFile(_ context.Context, _, documentID string, revision int64) (tools.EditorDraftFile, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, doc := range d.docs {
+		if doc.ID == documentID && (revision == 0 || revision == doc.Revision) {
+			return tools.EditorDraftFile{Document: *doc, Content: doc.Text, Bytes: []byte(doc.Text)}, nil
+		}
+	}
+	return tools.EditorDraftFile{}, tools.ErrEditorDocumentMoved
+}
+
 func (d *workspaceDrafts) VisitUnsavedDocuments(_ context.Context, _ string, _ sourcebranch.ID, root, path string, recursive bool, visit func(tools.EditorDocumentState) error) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()

@@ -139,7 +139,7 @@ var testInfrastructure = []invariants.Invariant{{
 	Exempt: directDatabaseScenarios(
 		"internal/api/recovery_snapshot_baseline_test.go",
 		"internal/app/recovery_boot_test.go",
-		"internal/app/recovery_failed_restore_test.go",
+		"internal/app/recovery_registration_test.go",
 		"internal/app/recovery_startup_protocol_test.go",
 		"internal/app/persistence/upgrade_recovery_test.go",
 		"internal/backup/backup_test.go",
@@ -234,64 +234,29 @@ func checkFixtureHelperNames(r *invariants.Run, f *invariants.GoFile) {
 }
 
 // neverConstant reports an expression that is no constant string whatever the
-// types are: it calls a function, or reads a variable of the function around it.
-// StringValue would type-check a whole test package to say the same, and the
-// program keeps what it learned about that package. string("git") is a conversion.
-func neverConstant(f *invariants.GoFile, expr ast.Expr) bool {
-	fn := f.EnclosingFunc(expr.Pos())
+// types are: it calls a function or reads a variable. StringValue would
+// type-check a whole test package to say the same, and the program keeps what it
+// learned about that package. string("git") is a conversion.
+func neverConstant(r *invariants.Run, f *invariants.GoFile, expr ast.Expr) bool {
 	found := false
 	ast.Inspect(expr, func(n ast.Node) bool {
 		switch n := n.(type) {
 		case *ast.CallExpr:
 			found = found || invariants.TypeName(n.Fun) != "string"
 		case *ast.SelectorExpr:
-			found = found || neverConstant(f, n.X)
+			found = found || neverConstant(r, f, n.X)
 			return false
 		case *ast.Ident:
-			found = found || fn != nil && declaresVariable(fn, n.Name)
+			found = found || namesOf(r, f).variables[r.Go().Fset.Position(n.Pos()).Offset]
 		}
 		return !found
 	})
 	return found
 }
 
-// declaresVariable reports whether name is only ever a variable or a parameter
-// where fn declares it.
-func declaresVariable(fn *ast.FuncDecl, name string) bool {
-	variable, constant := false, false
-	named := func(id *ast.Ident) bool { return id.Name == name }
-	isNamed := func(expr ast.Expr) bool {
-		id, ok := expr.(*ast.Ident)
-		return ok && named(id)
-	}
-	names := func(list *ast.FieldList) bool {
-		return list != nil && slices.ContainsFunc(list.List, func(field *ast.Field) bool { return slices.ContainsFunc(field.Names, named) })
-	}
-	variable = names(fn.Recv)
-	ast.Inspect(fn, func(n ast.Node) bool {
-		switch n := n.(type) {
-		case *ast.FuncType:
-			variable = variable || names(n.Params) || names(n.Results)
-		case *ast.AssignStmt:
-			variable = variable || n.Tok == token.DEFINE && slices.ContainsFunc(n.Lhs, isNamed)
-		case *ast.RangeStmt:
-			variable = variable || n.Tok == token.DEFINE && (isNamed(n.Key) || isNamed(n.Value))
-		case *ast.GenDecl:
-			for _, spec := range n.Specs {
-				if value, ok := spec.(*ast.ValueSpec); ok && slices.ContainsFunc(value.Names, named) {
-					variable = variable || n.Tok == token.VAR
-					constant = constant || n.Tok == token.CONST
-				}
-			}
-		}
-		return true
-	})
-	return variable && !constant
-}
-
 func initializesRepository(r *invariants.Run, f *invariants.GoFile, call *ast.CallExpr, first int) bool {
 	name := r.Argument(call, first)
-	if neverConstant(f, name) {
+	if neverConstant(r, f, name) {
 		return false
 	}
 	args := call.Args[first+1:]
@@ -310,7 +275,7 @@ func initializesRepository(r *invariants.Run, f *invariants.GoFile, call *ast.Ca
 	// a call that can pass init is worth.
 	if !slices.ContainsFunc(args, func(arg ast.Expr) bool {
 		value, literal := invariants.LiteralString(arg)
-		return !literal && !neverConstant(f, arg) || value == "init"
+		return !literal && !neverConstant(r, f, arg) || value == "init"
 	}) {
 		return false
 	}
@@ -320,7 +285,7 @@ func initializesRepository(r *invariants.Run, f *invariants.GoFile, call *ast.Ca
 		return false
 	}
 	for _, arg := range args {
-		if neverConstant(f, arg) {
+		if neverConstant(r, f, arg) {
 			continue
 		}
 		if value, _ := r.StringValue(f, arg, dynamic); value == "init" {

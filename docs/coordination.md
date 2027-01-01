@@ -142,15 +142,8 @@ Painted Wolf Code separates holds that require a person, waits that the host own
 
 ## Worker result boundary
 
-A worker returns one bounded result, never its transcript. The host commits the result and terminal job head in one transaction, publishes the job event, projects the result onto the parent's round-starting tool row, then acknowledges delivery and admits the wake. The last two steps are idempotent: if interrupted, startup resumes delivery from the committed result, and the worker is neither rerun nor marked failed. Details: [Worker result contract](worker-result-contract.md). Agents can [inspect the state of workers and scans](session.md#tasks-events-and-requirements).
+A worker returns one bounded result, never its transcript. The host commits the result and terminal job head in one transaction, publishes the job event, projects the result onto the parent's round-starting tool row, then acknowledges delivery and admits the wake. The last two steps are idempotent: if interrupted, startup resumes delivery from the committed result, and the worker is neither rerun nor marked failed. A parent row, wake or kick can lag a committed result; it never defines it, and it reflects the obligation current at delivery. Details: [Worker result contract](worker-result-contract.md). Agents can [inspect the state of workers and scans](session.md#tasks-events-and-requirements).
 
 ## Synthesis
 
 The batch closes only when no worker is working or asking, every write result is landed, rejected or shelved, every completed result is accounted for, and grounding and other closeout gates pass. Verification must pass for a successful closeout. A blocked report may leave a failed verification row open only when a host receipt confirms that failure on the current source. A child observation never becomes the parent's first-hand read. If no valid closeout comes after bounded repair, the host may assemble a conservative result from the ledger, so a formatting failure never erases work or leaves the batch open.
-
-## Invariants
-
-- One visible human request defines one batch and one synthesis.
-- Promotion is the integration boundary; while any worker runs, the coordinator neither writes nor executes.
-- Machine state selects coordinator surfaces; prose does not.
-- A parent row, wake or kick can lag a committed result; it never defines it, and it reflects the obligation current at delivery.

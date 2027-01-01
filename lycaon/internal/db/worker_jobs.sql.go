@@ -108,12 +108,12 @@ func (q *Queries) BeginWorkerJobMergeApply(ctx context.Context, arg BeginWorkerJ
 
 const cancelWorkerJob = `-- name: CancelWorkerJob :execrows
 UPDATE worker_jobs
-SET status = 'canceled', hold_reason = '', result_json = ?1, error = ?2, failure_json = NULL,
-    completed_at = COALESCE(completed_at, ?3),
+SET status = 'canceled', hold_reason = '', result_json = ?1, error = NULL, failure_json = NULL,
+    completed_at = COALESCE(completed_at, ?2),
     claim_token = NULL, heartbeat_at = NULL, lease_expires_at = NULL,
-    merge_status = CASE WHEN CAST(?4 AS TEXT) != '' THEN 'pending' ELSE 'aborted' END,
+    merge_status = CASE WHEN CAST(?3 AS TEXT) != '' THEN 'pending' ELSE 'aborted' END,
     merge_claim_token = NULL, merge_heartbeat_at = NULL, merge_lease_expires_at = NULL
-WHERE id = ?5 AND status NOT IN (
+WHERE id = ?4 AND status NOT IN (
     -- codegen:WorkerStatus.terminal:start
     'complete', 'failed', 'canceled'
     -- codegen:WorkerStatus.terminal:end
@@ -122,7 +122,6 @@ WHERE id = ?5 AND status NOT IN (
 
 type CancelWorkerJobParams struct {
 	ResultJson     sql.NullString `json:"result_json"`
-	RecoveryNotice sql.NullString `json:"recovery_notice"`
 	CompletedAt    sql.NullString `json:"completed_at"`
 	KeptCheckpoint string         `json:"kept_checkpoint"`
 	ID             string         `json:"id"`
@@ -132,7 +131,6 @@ type CancelWorkerJobParams struct {
 func (q *Queries) CancelWorkerJob(ctx context.Context, arg CancelWorkerJobParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, cancelWorkerJob,
 		arg.ResultJson,
-		arg.RecoveryNotice,
 		arg.CompletedAt,
 		arg.KeptCheckpoint,
 		arg.ID,

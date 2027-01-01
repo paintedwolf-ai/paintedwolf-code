@@ -53,19 +53,7 @@ func (r *Renderer) RenderExecuteFailure(err error) api.WorkerFailure {
 		context = map[string]any{"reason": "unreadable", "folder": unreadable.Root}
 	}
 	if retained, ok := errors.AsType[*worker.UnsavedChangesError](err); ok {
-		reason := "save_failed"
-		if retained.Recovered {
-			reason = "recovered"
-		} else if retained.Moving {
-			reason = "recovering"
-		} else if retained.Inspection {
-			if retained.FolderFound {
-				reason = "inspection_failed"
-			} else {
-				reason = "inspection_folder_unavailable"
-			}
-		}
-		context = map[string]any{"reason": reason, "folder": retained.Folder}
+		context = map[string]any{"reason": "unsaved", "place": string(retained.Files.Place), "folder": retained.Files.Folder, "continues": retained.Continues, "unlisted": retained.Inspection}
 	}
 	copy := r.catalog.RenderWire(code, context)
 	out.Title = copy.Title

@@ -99,8 +99,8 @@ func validateJournal(tx transactionJournal) error {
 	if !maps.EqualFunc(roots, tx.Roots, sameRoot) {
 		return fmt.Errorf("checkpoint: recovery target roots changed")
 	}
-	for id, gd := range tx.GitDirs {
-		if _, known := tx.Roots[id]; !known {
+	for key, gd := range tx.GitDirs {
+		if rootID, _, err := SplitRepositoryKey(key); err != nil || tx.Roots[rootID] == (rootIdentity{}) {
 			return ErrInvalidManifest
 		}
 		if !filepath.IsAbs(gd.GitDir) || !filepath.IsAbs(gd.CommonDir) || strings.TrimSpace(gd.GitIdentity) == "" || strings.TrimSpace(gd.CommonIdentity) == "" {
@@ -193,31 +193,32 @@ func validateJournalRefs(tx transactionJournal) error {
 	}
 	allowed := map[string]string{}
 	prior := map[string]string{}
-	addAllowed := func(rootID string, named, previous map[string]string) error {
+	addAllowed := func(repository string, named, previous map[string]string) error {
 		for name, oid := range named {
 			suffix, err := ValidateGitRefName(name)
 			if err != nil {
 				return err
 			}
 			clean := strings.ToLower(strings.TrimSpace(oid))
-			key := rootID + "\x00refs/lycaon/workers/" + m.WorkerID + "/" + suffix
+			key := repository + "\x00refs/lycaon/workers/" + m.WorkerID + "/" + suffix
 			allowed[key] = clean
 			prior[key] = previous[name]
-			allowed[rootID+"\x00refs/lycaon/checkpoints/"+m.CheckpointID+"/"+suffix] = clean
+			allowed[repository+"\x00refs/lycaon/checkpoints/"+m.CheckpointID+"/"+suffix] = clean
 		}
 		return nil
 	}
 	if err := addAllowed(primary, m.PrivateGit.Refs, m.PrivateGit.PriorLandedRefs); err != nil {
 		return err
 	}
-	for rootID, root := range m.PrivateGit.Roots {
-		if err := addAllowed(rootID, root.Refs, root.PriorLandedRefs); err != nil {
+	for repository, root := range m.PrivateGit.Roots {
+		if err := addAllowed(repository, root.Refs, root.PriorLandedRefs); err != nil {
 			return err
 		}
 	}
 	for _, ref := range tx.Refs {
 		key := ref.RootID + "\x00" + ref.Name
-		if _, known := tx.Roots[ref.RootID]; !known || allowed[key] != ref.After || !isHexOID(ref.After) || !validRefTransition(ref.Before, ref.After, prior[key]) {
+		rootID, _, err := SplitRepositoryKey(ref.RootID)
+		if _, known := tx.Roots[rootID]; err != nil || !known || allowed[key] != ref.After || !isHexOID(ref.After) || !validRefTransition(ref.Before, ref.After, prior[key]) {
 			return ErrInvalidManifest
 		}
 	}

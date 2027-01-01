@@ -285,15 +285,16 @@ func (s *Store) stageManifest(m Manifest, beforeSync func() error) error {
 	return err
 }
 
-// DiscardUnpublished removes what was written for a checkpoint that was never published.
-func (s *Store) DiscardUnpublished(checkpointID string) error {
+// discardUnpublished removes what was written for a checkpoint unless it is published.
+func (s *Store) discardUnpublished(checkpointID string) error {
 	if !isSafeStoreID(checkpointID) {
-		return fmt.Errorf("%w: invalid checkpoint id %q", ErrInvalidManifest, checkpointID)
+		return nil
 	}
 	dir := filepath.Join(s.checkpointsDir, checkpointID)
-	if _, err := os.Lstat(filepath.Join(dir, "manifest.json")); err == nil {
-		return fmt.Errorf("checkpoint %q is published", checkpointID)
-	} else if !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Lstat(filepath.Join(dir, "manifest.json")); !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := os.Remove(filepath.Join(s.retentionDir, checkpointID+".json")); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	return os.RemoveAll(dir)

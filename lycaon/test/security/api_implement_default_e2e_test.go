@@ -38,7 +38,11 @@ func TestImplementDefaultParitySmoke(t *testing.T) {
 		textStep("Delegated to implementer to update main.go."),
 	).on("default_parity_worker",
 		toolStep("", call("w1", "command", map[string]any{"command": "printf '// TODO: review here\\npackage main\\n\\nfunc main() {}\\n' > main.go"})),
-		textStep(wiring.MockWorkerCompletionJSON("complete", "Added the TODO comment at the top of main.go.", []string{"Added the TODO comment to main.go."})),
+		toolStep("", call("w2", "complete_leg", map[string]any{
+			"leg_status":     "complete",
+			"brief":          "Added the TODO comment at the top of main.go.",
+			"objectives_met": []any{"Added the TODO comment to main.go."},
+		})),
 	)
 	recording := llmtest.NewRecordingClient(mock)
 	h := wiring.BuildForTest(t, wiring.WithLLMClient(recording))

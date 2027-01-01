@@ -200,9 +200,10 @@ type StashEntry struct {
 	Message string `json:"message"`
 }
 
-// CheckpointGitState holds the immutable checkpointed Git state for a worker view.
+// CheckpointGitState holds the immutable checkpointed Git state of one of a worker view's repositories.
 type CheckpointGitState struct {
 	ViewID       string                 `json:"view_id"`
+	RepoRel      string                 `json:"repo_rel"`
 	WorkerID     string                 `json:"worker_id"`
 	CheckpointID string                 `json:"checkpoint_id"`
 	HeadSymbolic string                 `json:"head_symbolic"`

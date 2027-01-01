@@ -44,13 +44,26 @@ def download_comparison_base(module_root):
             run_go(["go", "mod", "download"], cwd=base_tree / module_path)
 
 
+def download_external_tests(module_root):
+    from ci_policy.hosted_plan import lanes
+
+    packages = sorted({argument for lane in lanes().values() if lane["targets"] == ["test:digest"]
+                       for argument in lane.get("arguments", ()) if not argument.startswith((".", "-"))})
+    # `go mod download` skips modules that only a dependency's own tests import.
+    if packages:
+        run_go(["go", "list", "-deps", "-test", "-f", "{{with .Error}}{{.Err}}{{end}}", *packages], cwd=module_root)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("module_root", type=Path)
     parser.add_argument("--comparison-base", action="store_true")
+    parser.add_argument("--external-tests", action="store_true")
     args = parser.parse_args()
     if args.comparison_base:
         download_comparison_base(args.module_root)
+    elif args.external_tests:
+        download_external_tests(args.module_root)
     else:
         run_go(["go", "mod", "download"], cwd=args.module_root)
 

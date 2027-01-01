@@ -2,8 +2,7 @@ spec_version: "1.0"
 id: PAGE_NAVIGATION_PENDING
 kind: policy
 on: tool.post_invoke
-selector:
-  tools: [page_act, page_snapshot, capture_page]
+selector: {}
 requires_facts: [paintedwolf.navigation_method, paintedwolf.navigation_pending, paintedwolf.navigation_url]
 when: paintedwolf.navigation_pending
 effect: warn
