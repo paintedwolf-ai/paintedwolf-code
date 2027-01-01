@@ -119,10 +119,14 @@ func ParseWorkerCompletionEnvelope(content string) (WorkerCompletionEnvelope, bo
 		}
 	}
 	if reportJSON := strings.TrimSpace(string(doc.ReportJSON)); reportJSON != "" {
-		if report, ok := ParseWorkerCompletionReport(reportJSON); ok {
-			// The block leaves out a brief that its summary shows.
-			report.Brief = cmp.Or(report.Brief, env.Summary)
-			env.Report = report
+		var report WorkerCompletionReport
+		if err := json.Unmarshal([]byte(reportJSON), &report); err == nil {
+			report.LegStatus = NormalizeReportLegStatus(report.LegStatus)
+			if report.LegStatus != "" {
+				// The block leaves out a brief that its summary shows.
+				report.Brief = cmp.Or(report.Brief, env.Summary)
+				env.Report = report
+			}
 		}
 	}
 	if decJSON := strings.TrimSpace(string(doc.DecisionRequestJSON)); decJSON != "" {
