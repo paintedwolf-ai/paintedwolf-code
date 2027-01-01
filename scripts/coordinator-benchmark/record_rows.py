@@ -58,10 +58,9 @@ def instruct(name, text, **columns):
     return command(insert('instructions', {'worker_id': name, 'text': text, **columns}))
 
 
-def answer(name, text):
-    """Answer the question that the worker waits on."""
-    request = f"(SELECT request_id FROM decision_requests WHERE worker = {literal(name)} AND state = 'waiting')"
-    return command(f'INSERT INTO decision_answers(request_id, answer) VALUES ({request}, {literal(text)})')
+def answer(request_id, text):
+    """Answer a worker's question."""
+    return command(insert('decision_answers', {'request_id': request_id, 'answer': text}))
 
 
 def land(result, resolutions=()):

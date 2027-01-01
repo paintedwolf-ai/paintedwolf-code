@@ -46,6 +46,7 @@ import sqlite3
 from typing import Any, Iterable, Mapping
 
 import record_rows
+from command_results import statement_refusal
 from record_outcomes import refused_row, row_outcomes
 
 from .checker import VALID_MID_TURN_NOTE_CODES
@@ -334,7 +335,7 @@ def probe_worker_report_refusals(
 
             total_submissions += 1
             outcome = str(tr.get("outcome") or "").lower()
-            refused = refused_row(row_outcomes(db_file, call_id))
+            refused = statement_refusal(tr) or (refused_row(row_outcomes(db_file, call_id)) or {}).get("code")
             if outcome == "completed" and not refused:
                 finally_accepted = True
                 continue
@@ -342,7 +343,7 @@ def probe_worker_report_refusals(
             # Extract typed rejection Code from structured fields only (never prose)
             codes = {code for code in (tr.get("codes") or ()) if isinstance(code, str)}
             if refused:
-                codes.add(refused["code"])
+                codes.add(refused)
             codes |= _extract_codes_from_json(tr_raw)
             codes |= _extract_codes_from_json(row["workflow_feedback_json"])
             codes |= _extract_codes_from_json(row["grounding_json"])

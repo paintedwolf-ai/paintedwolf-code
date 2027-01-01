@@ -12,7 +12,7 @@ import tempfile
 import threading
 import time
 
-from job_output import await_job
+from command_results import await_job
 
 from ..generators import BoundaryConfig, TreeGenOptions, generate_tree_spec, materialize_tree
 from ..live_controls import wait_catalog_settled

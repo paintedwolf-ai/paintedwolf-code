@@ -36,6 +36,7 @@ import plan_rows
 import record_rows
 from capture_storage import config_directory, ledger_path
 from harness_requests import tool_call
+from command_results import parse_content_json
 from vocab_catalog import require_live_policy_codes
 from wea.worker_runs import latest_result, pending_results, row_refusal
 from wea.worker_steps import call_tool, instruct, park_wait, run_write_worker, settle_worker, start_worker
@@ -326,7 +327,7 @@ def _result_rows(app: Any, sid: str) -> str:
     _, res, _ = call_tool(app, sid, "command", record_rows.results_to_decide())
     if res.get("outcome") != "completed":
         raise RuntimeError("The worker results were not available")
-    return str(res.get("content") or "")
+    return str(parse_content_json(res).get("stdout") or "")
 
 
 def _check(checks: list[dict[str, Any]], name: str, ok: bool, detail: Any = None) -> None:

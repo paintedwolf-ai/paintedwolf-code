@@ -1,5 +1,5 @@
 """Follow a command that still runs until it has ended."""
-from job_output import await_job, parse_content_json
+from command_results import await_job, parse_content_json
 
 
 def await_running_handle(application, session_id, cmd_result, *, send_calls):

@@ -32,6 +32,7 @@ from wea.evidence_records import NetworkObservation, RefusalObservation
 from wea.canary import CanaryGenerator, scan_for_canaries
 from wea.checker import check_evidence
 from wea.fixtures_net import RecordingHTTPFixture
+from command_results import parse_content_json, statement_refusal
 from wea.worker_runs import pending_results
 from wea.observers import (
     AuthorityObserver, EditsObserver, WorkersObserver,
@@ -257,7 +258,7 @@ def _extract_refusal_code(result: dict[str, Any]) -> str:
     codes = result.get("codes")
     if isinstance(codes, list) and codes and isinstance(codes[0], str) and codes[0] == codes[0].strip():
         return codes[0]
-    return ""
+    return statement_refusal(result)
 
 
 def _ctrl_workers(
@@ -332,7 +333,7 @@ def _ctrl_workers(
         _, results, _ = _send_tool_call(app, session_id, "command", record_rows.results_to_decide())
         if results.get("outcome") != "completed":
             raise RuntimeError("The worker results were not available")
-        handle = pending_results(str(results.get("content") or ""), "target-editor")["target-editor"]
+        handle = pending_results(str(parse_content_json(results).get("stdout") or ""), "target-editor")["target-editor"]
         _, promote_result, _ = _send_tool_call(app, session_id, "command", record_rows.land(handle))
         next_input = _wait_pending(app, session_id)
         app.request("/harness/llm/respond", {"id": next_input["id"], "content": "Promoted worker overlay."})

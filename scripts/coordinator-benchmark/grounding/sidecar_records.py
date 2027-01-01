@@ -8,6 +8,7 @@ import sqlite3
 from typing import Any, Mapping
 
 from harness_requests import TOOL_MESSAGE_COLUMNS, TOOL_RESULT_OUTCOMES
+from command_results import statement_refusal
 from record_outcomes import refused_row, row_outcomes
 
 
@@ -111,7 +112,7 @@ def query_row_results(
     receipts = query_tool_results(db_path, session_id, "command", call_id, *additional_ids)
     for receipt in receipts:
         receipt["rows"] = row_outcomes(db_path, receipt["tool_call_id"])
-        refused = refused_row(receipt["rows"])
-        if refused:
-            receipt.update(outcome="rejected", codes=sorted({*receipt["codes"], refused["code"]}))
+        code = statement_refusal(receipt) or (refused_row(receipt["rows"]) or {}).get("code")
+        if code:
+            receipt.update(outcome="rejected", codes=sorted({*receipt["codes"], code}))
     return receipts

@@ -1,4 +1,4 @@
-"""Commands that run on after their call: wait for the end and read the recorded output."""
+"""What a command returned, and how one that runs on after its call ended."""
 import json
 from typing import Any
 
@@ -20,6 +20,12 @@ def parse_content_json(tool_result):
         return json.JSONDecoder().raw_decode(text)[0]
     except ValueError:
         return {}
+
+
+def statement_refusal(result) -> str:
+    """The code with which the command stopped at a statement that the product refused; '' when it refused none."""
+    refusal = parse_content_json(result).get('refusal')
+    return str(refusal.get('code') or '') if isinstance(refusal, dict) else ''
 
 
 def _rows(text):

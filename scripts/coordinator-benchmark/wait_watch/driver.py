@@ -27,7 +27,7 @@ import record_rows  # noqa: E402
 import smoke  # noqa: E402
 import smoke_workers  # noqa: E402
 from capture_storage import checkpoint_closed_store, ledger_path  # noqa: E402
-from job_output import parse_content_json  # noqa: E402
+from command_results import parse_content_json  # noqa: E402
 from portable_command.harness import (  # noqa: E402
     SSECollector,
     create_isolated_session,

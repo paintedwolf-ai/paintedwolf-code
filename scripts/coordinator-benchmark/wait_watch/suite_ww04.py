@@ -26,7 +26,7 @@ if str(BENCHMARK_DIR) not in sys.path:
 
 from application_environment import application_environment, sidecar_overrides  # noqa: E402
 from capture_storage import checkpoint_closed_store, ledger_path  # noqa: E402
-from job_output import parse_content_json  # noqa: E402
+from command_results import parse_content_json  # noqa: E402
 from portable_command.harness import SSECollector, create_isolated_session  # noqa: E402
 from portable_command.provenance import resolve_engine_binary  # noqa: E402
 from progress import save  # noqa: E402

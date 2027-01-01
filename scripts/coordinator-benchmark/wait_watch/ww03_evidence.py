@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from job_output import parse_content_json
+from command_results import parse_content_json
 from wait_watch.driver import (
     _extract_exit_code_from_text,
     _extract_handle,

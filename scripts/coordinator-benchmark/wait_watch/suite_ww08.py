@@ -41,7 +41,7 @@ if str(BENCHMARK_DIR) not in sys.path:
 
 from bootstrap_policy import open_request  # noqa: E402
 from capture_storage import checkpoint_closed_store, ledger_path  # noqa: E402
-from job_output import parse_content_json  # noqa: E402
+from command_results import parse_content_json  # noqa: E402
 from portable_command.harness import create_isolated_session  # noqa: E402
 
 from wait_watch.barriers import TimerGuard  # noqa: E402
