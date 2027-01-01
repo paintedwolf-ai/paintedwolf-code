@@ -484,19 +484,11 @@ func matchedToolName(pattern string, invocation hitl.ActionInvocation) string {
 			return name
 		}
 	}
-	if pattern == ToolClassWrite && writesFile(invocation) {
+	// A row change states its own files.
+	if row := invocation.Row; row != nil && pattern == ToolClassWrite && slices.ContainsFunc(row.Files, func(file hitl.NativePathTarget) bool { return file.Write }) {
 		return invocation.Tool
 	}
 	return ""
-}
-
-// writesFile reports whether the action writes a file. A row change states its
-// own files.
-func writesFile(invocation hitl.ActionInvocation) bool {
-	if invocation.Row == nil {
-		return IsPathMutatingTool(invocation.Tool)
-	}
-	return slices.ContainsFunc(invocation.Row.Files, func(file hitl.NativePathTarget) bool { return file.Write })
 }
 
 // commandIdentity is the tool a command runs as and the command's own name.
