@@ -57,6 +57,23 @@ func TestWriteBoundaries(t *testing.T) {
 		}
 		tc.checkKey(t, forbiddencalls.Family, tc.file)
 	})
+	t.Run("renames-that-compare-nothing", func(t *testing.T) {
+		t.Parallel()
+		root := argumentCase{
+			"durable-writes-go-through-one-door", "internal/client/save.go",
+			"package client\nimport \"os\"\nfunc save(root *os.Root) { _ = root.$(\"staged\", \"settings\") }\n",
+			"Rename", "Link", 3, policyPackages("fseffect"),
+		}
+		root.checkKey(t, forbiddencalls.Family, root.file)
+		door := argumentCase{
+			"durable-writes-go-through-one-door", "internal/client/save.go",
+			"package client\nimport \"github.com/lycaon/lycaon/internal/fseffect\"\nfunc save() { _ = fseffect.$(\"root\", \"staged\", \"settings\") }\n",
+			"Rename", "RenameNoReplace", 3, map[string]string{
+				"lycaon/internal/fseffect/rename.go": "package fseffect\nfunc Rename(root, from, to string) error { return nil }\nfunc RenameNoReplace(root, from, to string) error { return nil }\n",
+			},
+		}
+		door.checkKey(t, forbiddencalls.Family, door.file)
+	})
 	t.Run("structured-cloud-exemption-allows-only-its-rename", func(t *testing.T) {
 		t.Parallel()
 		tc := argumentCase{

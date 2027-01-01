@@ -3,14 +3,16 @@ package forbiddencalls
 import (
 	"go/ast"
 	"go/token"
+	"path"
 	"slices"
+	"strings"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
 var writeDoor = []invariants.Invariant{{
 	Name:    "durable-writes-go-through-one-door",
-	Claim:   "Durable writes go through internal/fseffect, which stages a whole replacement and commits it atomically.",
+	Claim:   "Durable writes go through internal/fseffect, which stages a whole replacement, commits it atomically, and leaves a newer file that another program saved meanwhile. No other code renames over a file.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/fseffect")},
 	Exempt:  doorExemptions,
 	Check: func(r *invariants.Run) {
@@ -19,6 +21,12 @@ var writeDoor = []invariants.Invariant{{
 			{Pkg: "os", Name: "WriteFile"},
 			{Pkg: "os", Name: "Create"},
 			{Pkg: "os", Name: "OpenFile"},
+			{Pkg: "os", Recv: "Root", Name: "Rename"},
+			{Pkg: "golang.org/x/sys/unix", Name: "Renameat"},
+			{Pkg: "golang.org/x/sys/unix", Name: "Renameat2"},
+			{Pkg: "golang.org/x/sys/unix", Name: "RenameatxNp"},
+			// The door's own rename replaces without a comparison.
+			{Pkg: internalPath + "fseffect", Name: "Rename"},
 		}
 		for _, f := range r.GoFiles(invariants.Production, "internal", "cmd", "pkg", "config") {
 			type writeHit struct {
@@ -27,6 +35,9 @@ var writeDoor = []invariants.Invariant{{
 			}
 			var found []writeHit
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				if strings.HasPrefix(ref.Object.Name, "Rename") && path.Dir(f.Rel) == "internal/fseffect" {
+					return
+				}
 				if ref.Object.Name == "OpenFile" {
 					if ref.Use == invariants.RefCall && !openFileWrites(r, f, ref.Node.(*ast.CallExpr)) {
 						return
@@ -152,6 +163,22 @@ var doorExemptions = []invariants.Exemption{
 	{Call: "check", Finding: "violation", Key: "internal/scan/installed/verify.go", Reason: "ephemeral installed-scanner fixtures in an owned temporary directory removed before return"},
 	// Content-addressed stores determine the destination after streaming.
 	{Call: "check", Finding: "violation", Key: "internal/sourceblob/store.go", Reason: "stream-then-name: the object's destination is its digest"},
+
+	// The door's replacing rename and its equals below the os package.
+	{Call: "check", Finding: "violation", Key: "internal/modelstore/revisions.go", Reason: "directory promotion of a complete model revision"},
+	{Call: "check", Finding: "violation", Key: "internal/modelstore/partial.go", Reason: "names a verified download by its digest"},
+	{Call: "check", Finding: "violation", Key: "internal/modelstore/artifacts.go", Reason: "names a verified artifact by its digest"},
+	{Call: "check", Finding: "violation", Key: "internal/projectremoval/managed_files.go", Reason: "moves a managed folder that carries its removal marker aside to remove it"},
+	{Call: "check", Finding: "violation", Key: "internal/confine/linuxsandbox/perform_calls_linux.go", Reason: "performs the rename a confined program asked for"},
+	{Call: "check", Finding: "violation", Key: "internal/pythonruntime/native_wasi_host_fs.go", Reason: "performs the rename a Python program asked for"},
+	{Call: "check", Finding: "violation", Key: "internal/pythonruntime/temp_fs.go", Reason: "performs the rename a Python program asked for in its temporary files"},
+	{Call: "check", Finding: "violation", Key: "internal/pythonruntime/image_stage.go", Reason: "directory promotion of a runtime image with backup and rollback"},
+	{Call: "check", Finding: "violation", Key: "internal/blobstore/blobstore.go", Reason: "commits a digest-verified blob in the store that owns the name"},
+	{Call: "check", Finding: "violation", Key: "internal/scan/drivers/bundled/opengrep_runtime.go", Reason: "directory promotion of a prepared runtime in its own cache"},
+	{Call: "check", Finding: "violation", Key: "internal/layeredfs/checkpoint/store.go", Reason: "publishes and retires checkpoints by digest or ID in the store that owns the names"},
+	{Call: "check", Finding: "violation", Key: "internal/layeredfs/privategit/private_repo.go", Reason: "rewrites the object lookup of a worker's private repository, which only the view writes"},
+	{Call: "check", Finding: "violation", Key: "internal/backup/apply_publication.go", Reason: "installs restored files while the recovery transaction holds the originals"},
+	{Call: "check", Finding: "violation", Key: "internal/backup/upgrade_recovery.go", Reason: "publishes a recovery snapshot under its new random name"},
 
 	// Directory transactions promote and roll back whole trees.
 	{Call: "check", Finding: "violation", Key: "cmd/codegen-detection-packs/structured_cloud.go:generateStructuredCloudPacksWithCatalog:rename", Reason: "whole-directory exchange with backup and rollback of the replaced generated pack tree"},
