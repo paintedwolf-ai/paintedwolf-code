@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 
@@ -17,14 +18,19 @@ func commandEchoHarness(t *testing.T, size int) *projectionHarness {
 	t.Helper()
 	h := newProjectionHarness(t, size)
 	h.proc.originTool = "command"
+	h.reg.Output.SetCaptureProjector(commandEchoProjector(0, 0))
+	return h
+}
+
+func commandEchoProjector(window, overlap int) *captureprojection.Projector {
 	matcher := &secretmatch.Matcher{}
+	matcher.SetScreenWindow(window, overlap)
 	matcher.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {
 		return []secretmatch.HarvestedValue{{Secret: projectionSecret, RuleID: secretmatch.ManagedRuleID,
 			Title: secretmatch.ManagedRuleTitle, Source: secretmatch.SourceRememberedMatch,
 			NonDisclosable: true, Reference: commandEchoReference}}
 	})
-	h.reg.Output.SetCaptureProjector(captureprojection.New(matcher, nil))
-	return h
+	return captureprojection.New(matcher, nil)
 }
 
 func TestCommandOutputProjectsOneReferenceAcrossChunksAndRawCursors(t *testing.T) {
@@ -96,57 +102,44 @@ func TestCommandOutputWithholdsEvictedManagedTail(t *testing.T) {
 	}
 }
 
-// Output that could not be screened can leave the buffer with the beginning of a
-// value in it. Screening that works again must not show the rest, and shows what
-// was written later, a whole value included. Rows state the rest as lost.
+// Whatever part of a value reaches the buffer before screening works, and
+// wherever the buffer then begins, no reader gets the rest of the value.
 func TestCommandOutputWithholdsTheTailOfAValueNoScreeningSaw(t *testing.T) {
-	const size = 64
+	const size, longest = 64, 128
 	inside := 0
-	for after := range size {
-		for split := 1; split < len(projectionSecret); split++ {
-			h := commandEchoHarness(t, size)
-			projector := h.reg.Output.projector
-			h.reg.Output.SetCaptureProjector(nil)
-			for _, part := range []string{"AAAAA", projectionSecret[:split], projectionSecret[split:], strings.Repeat("B", after), strings.Repeat("C", 30)} {
-				h.write("stdout", part)
-			}
-			if h.proc.buffer.Head() == int64(len("AAAAA")+split) {
-				inside++
-			}
-			h.reg.Output.SetCaptureProjector(projector)
-			told := false
-			for _, later := range []string{"", "D", projectionSecret + "E"} {
-				if later != "" {
-					h.write("stdout", later)
-				}
-				snapshot, err := h.reg.Output.ReadCommandOutput(t.Context(), "s1", "h1", 0)
-				if err != nil {
-					t.Fatalf("read command output: %v", err)
-				}
-				view, err := h.reg.Output.ReadOutput(t.Context(), "s1", "h1")
-				if err != nil {
-					t.Fatalf("read output: %v", err)
-				}
-				got, err := h.reg.Output.Rows(t.Context(), "s1", OutputWindow{Last: math.MaxUint64})
-				if err != nil || len(got.Tasks) != 1 {
-					t.Fatalf("read rows: %v, tasks = %+v", err, got.Tasks)
-				}
-				at, rows := got.Tasks[0].Head, ""
-				for _, row := range got.Rows {
-					// A value shown by its reference leaves its later rows empty.
-					told = told || strings.Contains(row.Text, commandEchoReference)
-					if row.Offset != at || row.Text == "" && !told {
-						t.Fatalf("%d after, split at %d: row %+v passes over output from %d", after, split, row, at)
+	// The longer beginning makes one write larger than the whole buffer.
+	for _, before := range []int{5, size} {
+		for _, after := range []int{0, 20, 40, size} {
+			for first := range len(projectionSecret) {
+				for second := first; second <= len(projectionSecret); second++ {
+					writes := []string{
+						strings.Repeat("A", before) + projectionSecret[:first], projectionSecret[first:second],
+						projectionSecret[second:] + strings.Repeat("B", after), strings.Repeat("C", 30),
 					}
-					at, rows = row.EndOffset, rows+row.Text
-				}
-				if at != got.Tasks[0].Held {
-					t.Fatalf("%d after, split at %d: rows end at %d of %+v", after, split, at, got.Tasks[0])
-				}
-				for _, text := range []string{joinOutputChunks(snapshot.Output.Chunks), view.Chunks[0].Text, rows} {
-					rest := strings.ReplaceAll(text, commandEchoReference, "")
-					if strings.Trim(rest, "ABCDE") != "" || later != "" && !strings.HasSuffix(rest, later[len(later)-1:]) {
-						t.Fatalf("%d after, split at %d, then %q: output = %q", after, split, later, text)
+					for unseen := 1; unseen <= len(writes); unseen++ {
+						h := commandEchoHarness(t, size)
+						h.reg.Output.SetCaptureProjector(nil)
+						told := false
+						later := append(slices.Clone(writes), "D", strings.Repeat("D", longest+size), projectionSecret+"E")
+						for i, text := range later {
+							if text != "" {
+								h.write("stdout", text)
+							}
+							if i < unseen-1 {
+								continue
+							}
+							h.reg.Output.SetCaptureProjector(commandEchoProjector(2*longest, longest))
+							if at := h.proc.buffer.Head() - int64(before); 0 < at && at < int64(len(projectionSecret)) {
+								inside++
+							}
+							shown := readEveryOutput(t, h, &told)
+							for _, text := range shown {
+								rest := strings.ReplaceAll(text, commandEchoReference, "")
+								if strings.Trim(rest, "ABCDE") != "" || i == len(later)-1 && !strings.HasSuffix(text, commandEchoReference+"E") {
+									t.Fatalf("%d before, parts end at %d and %d, %d after, %d writes unseen, write %d: output = %q", before, first, second, after, unseen, i, text)
+								}
+							}
+						}
 					}
 				}
 			}
@@ -155,6 +148,41 @@ func TestCommandOutputWithholdsTheTailOfAValueNoScreeningSaw(t *testing.T) {
 	if inside == 0 {
 		t.Fatal("no buffer started inside the value")
 	}
+}
+
+// readEveryOutput returns what each reader of a job's output gets, and checks
+// that the rows say where they begin and pass over nothing. told is set once a
+// row has shown the value by its reference, which leaves its later rows empty.
+func readEveryOutput(t *testing.T, h *projectionHarness, told *bool) []string {
+	t.Helper()
+	snapshot, err := h.reg.Output.ReadCommandOutput(t.Context(), "s1", "h1", 0)
+	if err != nil {
+		t.Fatalf("read command output: %v", err)
+	}
+	view, err := h.reg.Output.ReadOutput(t.Context(), "s1", "h1")
+	if err != nil {
+		t.Fatalf("read output: %v", err)
+	}
+	got, err := h.reg.Output.Rows(t.Context(), "s1", OutputWindow{Last: math.MaxUint64})
+	if err != nil || len(got.Tasks) != 1 {
+		t.Fatalf("read rows: %v, tasks = %+v", err, got.Tasks)
+	}
+	at, rows := got.Tasks[0].Head, ""
+	for _, row := range got.Rows {
+		*told = *told || strings.Contains(row.Text, commandEchoReference)
+		if row.Offset != at || row.Text == "" && !*told {
+			t.Fatalf("row %+v passes over output from %d", row, at)
+		}
+		at, rows = row.EndOffset, rows+row.Text
+	}
+	if at != got.Tasks[0].Held {
+		t.Fatalf("rows end at %d of %+v", at, got.Tasks[0])
+	}
+	shown := []string{joinOutputChunks(snapshot.Output.Chunks), rows}
+	for _, chunk := range view.Chunks {
+		shown = append(shown, chunk.Text)
+	}
+	return shown
 }
 
 func TestCommandOutputNeverFallsBackToRawOnProjectionFailure(t *testing.T) {

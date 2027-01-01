@@ -44,12 +44,14 @@ func (r *Output) projectWindow(ctx context.Context, proc *Process, cursor int64)
 	}
 	head := chunks[0].Cursor
 	start := withheldThrough(proc.withheld, head)
-	// The buffer need not keep what screening did not reach. When it drops the
-	// beginning of that, the rest may be the end of a value and stays hidden.
-	hidden := withheldThrough(proc.unscreened, head)
+	// The buffer may drop output that no screening saw. What follows may then be
+	// the end of a value, as far as one value can reach.
+	if head > proc.screenedThrough {
+		proc.lostAt = head
+	}
 	through := head
 	defer func() {
-		proc.unscreened = stillUnscreened(head, hidden, through, next)
+		proc.screenedThrough = through
 		proc.buffer.markScreened(next)
 	}()
 	r.jobs.mu.Lock()
@@ -73,7 +75,7 @@ func (r *Output) projectWindow(ctx context.Context, proc *Process, cursor int64)
 	}
 	defer memory.ReleaseBytes(rawCharge)
 	raw := joinOutputChunks(chunks)[start-head:]
-	text, mappings, release, err := r.screenWindow(ctx, proc, projector, raw)
+	text, mappings, longest, release, err := r.screenWindow(ctx, proc, projector, raw)
 	defer release()
 	if err != nil {
 		out.Limit = captureprojection.ScreeningLimit(err)
@@ -89,6 +91,10 @@ func (r *Output) projectWindow(ctx context.Context, proc *Process, cursor int64)
 		spans[i] = captureprojection.Span{Start: int(span.InputStart), End: int(span.InputEnd)}
 	}
 	proc.withheld = recordWithheld(proc.withheld, head, out.Head, spans)
+	hidden := head
+	if proc.lostAt > 0 {
+		hidden = min(proc.lostAt+longest, next)
+	}
 	if hidden > start {
 		var drop int
 		drop, text, mappings = dropBeginning(int(hidden-start), text, mappings)
@@ -101,20 +107,6 @@ func (r *Output) projectWindow(ctx context.Context, proc *Process, cursor int64)
 	out.Chunks = projectedChunks(chunks, out.Head, cursor, raw, text, mappings)
 	out.Screened = true
 	through = next
-	return out
-}
-
-// stillUnscreened returns what stays hidden once the buffer has dropped its
-// beginning: the rest of a range that already lost it, and the window's end from
-// where its screening stopped.
-func stillUnscreened(head, hidden, through, next int64) []cursorRange {
-	var out []cursorRange
-	if hidden > head {
-		out = append(out, cursorRange{start: head - 1, end: hidden})
-	}
-	if through < next {
-		out = append(out, cursorRange{start: through, end: next})
-	}
 	return out
 }
 
