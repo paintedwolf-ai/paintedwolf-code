@@ -6,7 +6,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/nativemanifest"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
 
@@ -44,30 +43,6 @@ func TestCallsThatNameAFileDestinationAreWrites(t *testing.T) {
 			if got != call.want {
 				t.Errorf("%s with %v: tool_is_write = %t, want %t", tool, call.args, got, call.want)
 			}
-		}
-	}
-}
-
-// An offered tool that changes a path declares when it does so. A retired
-// operation runs as a command form, whose own effect the catalog declares.
-func TestPathMutatingToolsDeclareTheirWrites(t *testing.T) {
-	t.Parallel()
-	cfg, err := nativemanifest.Load()
-	contractcheck.FailErr(t, "load native manifest", err)
-	reg, err := conditions.NewDefaultRegistry(conditions.RegistryDeps{})
-	contractcheck.FailErr(t, "build conditions registry", err)
-	for _, tool := range append(cfg.PathMutatingTools(), cfg.FileChanges.LandsWorkerFiles...) {
-		if _, retired := toolcontract.Retired(tool); retired {
-			continue
-		}
-		args := map[string]any{}
-		if arg := cfg.FileChanges.WhenArg[tool]; arg != "" {
-			args[arg] = "saved"
-		}
-		writes, err := reg.Evaluate("tool_is_write", conditions.EvalContext{ToolName: tool, ToolArgs: args})
-		contractcheck.FailErr(t, "evaluate tool_is_write for "+tool, err)
-		if !writes {
-			t.Errorf("%q can change files, but no call of it is a write", tool)
 		}
 	}
 }

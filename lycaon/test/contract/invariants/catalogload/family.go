@@ -20,6 +20,7 @@ var Family = invariants.Family{Name: "catalog-load", Invariants: slices.Concat(
 	workflows,
 	phaseGraph,
 	rulesConfig,
+	toolConditions,
 	planRejections,
 	noticeClosure,
 	surfaces,
