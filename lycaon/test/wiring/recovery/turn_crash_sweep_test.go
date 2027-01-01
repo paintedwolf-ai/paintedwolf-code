@@ -390,6 +390,10 @@ func checkOneAnswer(t *testing.T, run crashRun, ranAgain bool) {
 		found := map[string]int{}
 		for _, msg := range rowsOf(t, dump, "messages") {
 			content, _ := msg["content"].(string)
+			// A reply the cut left unfinished on screen stays as a withdrawn draft.
+			if msg["draft_status"] == string(wire.DraftStatusWithdrawn) {
+				continue
+			}
 			if msg["role"] == string(wire.MessageRoleAssistant) && msg["visibility"] == string(wire.MessageVisibilityTranscript) &&
 				(content == turnAnswer || content == rerunAnswer) {
 				found[content]++
