@@ -341,7 +341,7 @@ func TestTheProjectsSettingsFolderMovesOnlyAfterAYes(t *testing.T) {
 				t.Fatalf("the program did not show that it runs in the sandbox: %+v", s.outcome(t, "program-1"))
 			}
 			if _, err := os.Lstat(filepath.Join(project, "moved")); (err == nil) != tc.moved {
-				t.Errorf("moved away: %v, want %v", err == nil, tc.moved)
+				t.Errorf("moved away: %v, want %v: %+v", err == nil, tc.moved, s.outcome(t, "program-1"))
 			}
 			if tc.moved {
 				return

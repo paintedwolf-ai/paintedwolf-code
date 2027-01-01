@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -86,7 +87,8 @@ func decodePolicy(data []byte, label string) (ModelPolicy, error) {
 	var p ModelPolicy
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	decoder.KnownFields(true)
-	if err := decoder.Decode(&p); err != nil {
+	// A file without any setting is a policy that changes nothing.
+	if err := decoder.Decode(&p); err != nil && !errors.Is(err, io.EOF) {
 		return ModelPolicy{}, fmt.Errorf("parse model policy %s: %w", label, err)
 	}
 	if err := validatePolicyShape(p); err != nil {
