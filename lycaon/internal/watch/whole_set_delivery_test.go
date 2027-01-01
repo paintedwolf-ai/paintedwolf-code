@@ -87,13 +87,13 @@ func TestWholeSetPresentationScopeCollectDecisionAndIdle(t *testing.T) {
 	}
 	testutil.FailErr(t, "CommitCollectBatch ep1", CommitCollectBatch(ctx, store, owner.SessionID, batch1.DeliveryID))
 
-	selDec1Again, err := store.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: []string{wDec1.Handle, wDec2.Handle}, AllowPark: false})
+	selDec1Again, err := SelectOrPark(ctx, t, store, SelectRequest{Owner: owner, Handles: []string{wDec1.Handle, wDec2.Handle}, AllowPark: false})
 	testutil.FailErr(t, "SelectOrPark explicit decision watches ep1 exhaustion", err)
 	if len(selDec1Again.Matches) != 0 {
 		t.Fatalf("explicit decision watches after commit = %+v, want 0 pending duplicates", selDec1Again.Matches)
 	}
 	testutil.FailErr(t, "replay admitted decision", store.RecordWorkerDecisions(ctx, owner.SessionID+":worker-a"))
-	selDec1Dup, err := store.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: []string{wDec1.Handle, wDec2.Handle}, AllowPark: false})
+	selDec1Dup, err := SelectOrPark(ctx, t, store, SelectRequest{Owner: owner, Handles: []string{wDec1.Handle, wDec2.Handle}, AllowPark: false})
 	testutil.FailErr(t, "SelectOrPark explicit decision watches after admitted duplicate", err)
 	if len(selDec1Dup.Matches) != 0 {
 		t.Fatalf("admitted decision re-appeared as pending = %+v, want 0", selDec1Dup.Matches)
@@ -112,14 +112,14 @@ func TestWholeSetPresentationScopeCollectDecisionAndIdle(t *testing.T) {
 	if !claimedInt1 {
 		t.Fatal("expected whole-set interrupt ep1 to record on idle watches")
 	}
-	selDecAfterLevel, err := store.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: []string{wDec1.Handle, wDec2.Handle}, AllowPark: false})
+	selDecAfterLevel, err := SelectOrPark(ctx, t, store, SelectRequest{Owner: owner, Handles: []string{wDec1.Handle, wDec2.Handle}, AllowPark: false})
 	testutil.FailErr(t, "SelectOrPark explicit decision watches after level interrupt", err)
 	if len(selDecAfterLevel.Matches) != 0 {
 		t.Fatalf("level interrupt leaked onto explicit decision watches: %+v", selDecAfterLevel.Matches)
 	}
-	selIdle1A, err := store.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: []string{wIdle1.Handle}, AllowPark: false})
+	selIdle1A, err := SelectOrPark(ctx, t, store, SelectRequest{Owner: owner, Handles: []string{wIdle1.Handle}, AllowPark: false})
 	testutil.FailErr(t, "SelectOrPark wIdle1 ep1", err)
-	selIdle1B, err := store.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: []string{wIdle2.Handle}, AllowPark: false})
+	selIdle1B, err := SelectOrPark(ctx, t, store, SelectRequest{Owner: owner, Handles: []string{wIdle2.Handle}, AllowPark: false})
 	testutil.FailErr(t, "SelectOrPark wIdle2 ep1", err)
 	if len(selIdle1A.Matches) != 1 || len(selIdle1B.Matches) != 1 {
 		t.Fatalf("independent idle watches ep1 = (%d, %d), want (1, 1)", len(selIdle1A.Matches), len(selIdle1B.Matches))
@@ -151,7 +151,7 @@ func TestWholeSetPresentationScopeCollectDecisionAndIdle(t *testing.T) {
 		t.Fatalf("PresentedMatches ep2 = %+v, want single distinct match for %q", presented2, wantOcc2)
 	}
 	testutil.FailErr(t, "CommitCollectBatch ep2", CommitCollectBatch(ctx, store, owner.SessionID, batch2.DeliveryID))
-	selDec2Again, err := store.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: []string{wDec1.Handle, wDec2.Handle}, AllowPark: false})
+	selDec2Again, err := SelectOrPark(ctx, t, store, SelectRequest{Owner: owner, Handles: []string{wDec1.Handle, wDec2.Handle}, AllowPark: false})
 	testutil.FailErr(t, "SelectOrPark explicit decision watches ep2 exhaustion", err)
 	if len(selDec2Again.Matches) != 0 {
 		t.Fatalf("explicit decision watches after ep2 commit = %+v, want 0 pending duplicates", selDec2Again.Matches)
@@ -170,9 +170,9 @@ func TestWholeSetPresentationScopeCollectDecisionAndIdle(t *testing.T) {
 	if !claimedInt2 {
 		t.Fatal("later distinct decision must not be suppressed on idle watches")
 	}
-	selIdle2A, err := store.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: []string{wIdle1.Handle}, AllowPark: false})
+	selIdle2A, err := SelectOrPark(ctx, t, store, SelectRequest{Owner: owner, Handles: []string{wIdle1.Handle}, AllowPark: false})
 	testutil.FailErr(t, "SelectOrPark wIdle1 ep2", err)
-	selIdle2B, err := store.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: []string{wIdle2.Handle}, AllowPark: false})
+	selIdle2B, err := SelectOrPark(ctx, t, store, SelectRequest{Owner: owner, Handles: []string{wIdle2.Handle}, AllowPark: false})
 	testutil.FailErr(t, "SelectOrPark wIdle2 ep2", err)
 	if len(selIdle2A.Matches) != 1 || len(selIdle2B.Matches) != 1 {
 		t.Fatalf("independent idle watches ep2 = (%d, %d), want (1, 1)", len(selIdle2A.Matches), len(selIdle2B.Matches))
@@ -398,12 +398,12 @@ func TestWholeSetPresentationScopeExplicitSelectionAcrossWatches(t *testing.T) {
 	// retires the duplicate with zero matches.
 	req1 := api.WorkerDecisionRequest{Question: "Approve select deploy?", Options: []string{"yes", "no"}}
 	occ1 := askDecision(t, sStore, sOwner.SessionID, "worker-s", "job-sel-1", req1)
-	sel1, err := sStore.SelectOrPark(sCtx, SelectRequest{Owner: sOwner, Handles: []string{sDec1.Handle}, AllowPark: false})
+	sel1, err := SelectOrPark(sCtx, t, sStore, SelectRequest{Owner: sOwner, Handles: []string{sDec1.Handle}, AllowPark: false})
 	testutil.FailErr(t, "SelectOrPark sDec1 ep1", err)
 	if len(sel1.Matches) != 1 || sel1.Matches[0].OccurrenceID != occ1 || !sel1.Matches[0].SharedPresentation {
 		t.Fatalf("SelectOrPark sDec1 ep1 = %+v, want single shared match %q", sel1.Matches, occ1)
 	}
-	sel2, err := sStore.SelectOrPark(sCtx, SelectRequest{Owner: sOwner, Handles: []string{sDec2.Handle}, AllowPark: false})
+	sel2, err := SelectOrPark(sCtx, t, sStore, SelectRequest{Owner: sOwner, Handles: []string{sDec2.Handle}, AllowPark: false})
 	testutil.FailErr(t, "SelectOrPark sDec2 ep1", err)
 	if len(sel2.Matches) != 0 {
 		t.Fatalf("SelectOrPark sDec2 ep1 after sDec1 admitted = %+v, want 0 duplicate matches", sel2.Matches)
@@ -418,9 +418,9 @@ func TestWholeSetPresentationScopeExplicitSelectionAcrossWatches(t *testing.T) {
 		HasParentGeneration: true,
 	})
 	testutil.FailErr(t, "RecordWorkerEvent select idle", err)
-	selIdleA, err := sStore.SelectOrPark(sCtx, SelectRequest{Owner: sOwner, Handles: []string{sIdle1.Handle}, AllowPark: false})
+	selIdleA, err := SelectOrPark(sCtx, t, sStore, SelectRequest{Owner: sOwner, Handles: []string{sIdle1.Handle}, AllowPark: false})
 	testutil.FailErr(t, "SelectOrPark sIdle1", err)
-	selIdleB, err := sStore.SelectOrPark(sCtx, SelectRequest{Owner: sOwner, Handles: []string{sIdle2.Handle}, AllowPark: false})
+	selIdleB, err := SelectOrPark(sCtx, t, sStore, SelectRequest{Owner: sOwner, Handles: []string{sIdle2.Handle}, AllowPark: false})
 	testutil.FailErr(t, "SelectOrPark sIdle2", err)
 	if len(selIdleA.Matches) != 1 || len(selIdleB.Matches) != 1 {
 		t.Fatalf("SelectOrPark independent idle watches = (%d, %d), want (1, 1)", len(selIdleA.Matches), len(selIdleB.Matches))
@@ -429,7 +429,7 @@ func TestWholeSetPresentationScopeExplicitSelectionAcrossWatches(t *testing.T) {
 	// A later distinct decision delivers cleanly on sDec2.
 	req2 := api.WorkerDecisionRequest{Question: "Approve select rollback?", Options: []string{"yes", "no"}}
 	occ2 := askDecision(t, sStore, sOwner.SessionID, "worker-s", "job-sel-2", req2)
-	selNext, err := sStore.SelectOrPark(sCtx, SelectRequest{Owner: sOwner, Handles: []string{sDec2.Handle}, AllowPark: false})
+	selNext, err := SelectOrPark(sCtx, t, sStore, SelectRequest{Owner: sOwner, Handles: []string{sDec2.Handle}, AllowPark: false})
 	testutil.FailErr(t, "SelectOrPark sDec2 ep2", err)
 	if len(selNext.Matches) != 1 || selNext.Matches[0].OccurrenceID != occ2 {
 		t.Fatalf("SelectOrPark sDec2 ep2 = %+v, want single match %q", selNext.Matches, occ2)
@@ -456,7 +456,7 @@ func TestWholeSetPresentationScopeSimultaneousTwoHandleSelection(t *testing.T) {
 	// Immediate simultaneous two-handle selection: durable matches keep both watches, while Winner.Report presents once.
 	req1 := api.WorkerDecisionRequest{Question: "Approve simultaneous deploy?", Options: []string{"yes", "no"}}
 	occ1 := askDecision(t, mStore, mOwner.SessionID, "worker-m", "job-sim-1", req1)
-	selImm, err := mStore.SelectOrPark(mCtx, SelectRequest{
+	selImm, err := SelectOrPark(mCtx, t, mStore, SelectRequest{
 		Owner:     mOwner,
 		Handles:   []string{d1.Handle, d2.Handle},
 		AllowPark: false,
@@ -482,7 +482,7 @@ func TestWholeSetPresentationScopeSimultaneousTwoHandleSelection(t *testing.T) {
 	setTestAuthority(mStore, func(context.Context, Registration) (bool, AuthorityReason, error) {
 		return false, AuthorityReasonOwnerAccessRevoked, nil
 	})
-	selReplay, err := mStore.SelectOrPark(mCtx, SelectRequest{
+	selReplay, err := SelectOrPark(mCtx, t, mStore, SelectRequest{
 		Owner:     mOwner,
 		Handles:   []string{d1.Handle, d2.Handle},
 		AllowPark: false,
@@ -505,7 +505,7 @@ func TestWholeSetPresentationScopeSimultaneousTwoHandleSelection(t *testing.T) {
 	setTestAuthority(mStore, ProjectRootAuthority(mStore.db))
 
 	// Exhaustion after simultaneous immediate selection.
-	selExhausted, err := mStore.SelectOrPark(mCtx, SelectRequest{Owner: mOwner, Handles: []string{d1.Handle, d2.Handle}, AllowPark: false})
+	selExhausted, err := SelectOrPark(mCtx, t, mStore, SelectRequest{Owner: mOwner, Handles: []string{d1.Handle, d2.Handle}, AllowPark: false})
 	testutil.FailErr(t, "SelectOrPark simultaneous exhaustion", err)
 	if len(selExhausted.Matches) != 0 {
 		t.Fatalf("simultaneous watches after selection = %+v, want 0 pending", selExhausted.Matches)
@@ -520,7 +520,7 @@ func TestWholeSetPresentationScopeSimultaneousTwoHandleSelection(t *testing.T) {
 		HasParentGeneration: true,
 	})
 	testutil.FailErr(t, "RecordWorkerEvent simultaneous idle", err)
-	selIdle, err := mStore.SelectOrPark(mCtx, SelectRequest{Owner: mOwner, Handles: []string{i1.Handle, i2.Handle}, AllowPark: false})
+	selIdle, err := SelectOrPark(mCtx, t, mStore, SelectRequest{Owner: mOwner, Handles: []string{i1.Handle, i2.Handle}, AllowPark: false})
 	testutil.FailErr(t, "SelectOrPark simultaneous idle", err)
 	var repIdle watchWinnerReport
 	testutil.FailErr(t, "unmarshal idle winner report", json.Unmarshal([]byte(selIdle.Winner.Report), &repIdle))
@@ -538,7 +538,7 @@ func TestWholeSetPresentationScopeSimultaneousTwoHandleSelection(t *testing.T) {
 		woke = true
 		wokeCond = cond
 	})
-	selPark, err := mStore.SelectOrPark(mCtx, SelectRequest{
+	selPark, err := SelectOrPark(mCtx, t, mStore, SelectRequest{
 		Owner:     mOwner,
 		Handles:   []string{d1.Handle, d2.Handle},
 		AllowPark: true,
@@ -561,7 +561,7 @@ func TestWholeSetPresentationScopeSimultaneousTwoHandleSelection(t *testing.T) {
 	if parkedHandles := wokeCond.ReceiptHandles; len(parkedHandles) != 1 || parkedHandles[0] != repParked.Matches[0].ReceiptHandle {
 		t.Fatalf("parked visible receipt handles = %v, want [%q]", parkedHandles, repParked.Matches[0].ReceiptHandle)
 	}
-	selParkedExhausted, err := mStore.SelectOrPark(mCtx, SelectRequest{Owner: mOwner, Handles: []string{d1.Handle, d2.Handle}, AllowPark: false})
+	selParkedExhausted, err := SelectOrPark(mCtx, t, mStore, SelectRequest{Owner: mOwner, Handles: []string{d1.Handle, d2.Handle}, AllowPark: false})
 	testutil.FailErr(t, "SelectOrPark parked exhaustion", err)
 	if len(selParkedExhausted.Matches) != 0 {
 		t.Fatalf("parked simultaneous watches after wake = %+v, want 0 pending", selParkedExhausted.Matches)

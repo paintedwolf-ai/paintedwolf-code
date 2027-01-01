@@ -203,7 +203,7 @@ func (j *SessionJobs) start(ctx context.Context, dir, commandLine string, rest *
 		CommandLine: commandLine, OriginTool: binding.origin.Tool, ToolCallID: binding.origin.ToolCallID,
 		OnSettlement: func(ctx context.Context, handle string, observation confine.Observation) {
 			review := binding.origin.reviewPathRefusals
-			reviewSettledPathRefusals(ctx, review, binding.origin.ToolContext, binding.origin.Tool, commandLine, handle, observation)
+			reviewSettledPathRefusals(ctx, review, binding.origin.ToolContext, binding.origin.Tool, commandLine, handle, observation, false)
 		},
 		Run: func(stopCtx context.Context, stdout, stderr io.Writer) (bgprocess.ProgramJobResult, error) {
 			defer close(done)

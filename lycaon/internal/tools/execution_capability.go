@@ -2,16 +2,18 @@ package tools
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"maps"
 	"slices"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
-
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -117,8 +119,8 @@ func (tc ToolContext) AuthorizedExecutionCapabilities(args map[string]any, req c
 	return out
 }
 
-// RecordCurrentActionReview binds the structured reasons approved by a human
-// checkpoint to this invocation's identity, arguments, and confine boundary.
+// RecordCurrentActionReview binds what a human checkpoint approved, as it was
+// shown, to this invocation's identity, arguments, and confine boundary.
 func (tc *ToolContext) RecordCurrentActionReview(
 	args map[string]any, req confine.Request, action hitl.ProposedAction, result *hitl.ApprovalResult,
 ) {
@@ -149,16 +151,19 @@ func (tc *ToolContext) RecordCurrentActionReview(
 		rawSegments = append(rawSegments, segment)
 	}
 	segments := uniqueCompactSlice(nil, rawSegments)
-	var detection *hitl.DetectionMatch
-	if result.DetectionCitation != nil {
-		cp := *result.DetectionCitation
-		cp.CorrelationID = ""
-		detection = &cp
+	var detections []hitl.DetectionMatch
+	for _, detection := range result.Detections {
+		detection.CorrelationID = ""
+		detections = append(detections, detection)
 	}
 	matchedRules := uniqueCompactSlice(nil, result.MatchedRules)
-	var agentPolicy []hitl.AgentPolicyTarget
-	if slices.Contains(result.Decision.Gates(), api.GateAgentPolicyChange) {
-		agentPolicy = uniqueCompactSlice(nil, action.Mutations.AgentPolicy)
+	var commandRules []hitl.ApprovalRuleMatch
+	if result.WholeCommand {
+		commandRules = slices.DeleteFunc(slices.Clone(matchedRules), func(match hitl.ApprovalRuleMatch) bool { return !match.CalledTool })
+	}
+	shown := result.Shown
+	if !slices.Contains(result.Decision.Gates(), api.GateAgentPolicyChange) {
+		shown.AgentPolicy = nil
 	}
 	launch, arguments, effectAction := newReviewedLaunch(req), executionArgumentsDigest(args), tc.EffectActionID()
 	if existing := tc.Execution.currentActionReview; existing != nil {
@@ -168,11 +173,11 @@ func (tc *ToolContext) RecordCurrentActionReview(
 			existing.launch, existing.review.ActionKey = launch, actionKey
 			existing.review.Cited = uniqueCompactSlice(existing.review.Cited, cited)
 			existing.review.ReasonSegments = uniqueCompactSlice(existing.review.ReasonSegments, segments)
-			if detection != nil {
-				existing.review.Detection = detection
-			}
+			existing.review.Detections = uniqueCompactSlice(existing.review.Detections, detections)
 			existing.review.MatchedRules = uniqueCompactSlice(existing.review.MatchedRules, matchedRules)
-			existing.review.AgentPolicy = uniqueCompactSlice(existing.review.AgentPolicy, agentPolicy)
+			existing.review.CommandRules = uniqueCompactSlice(existing.review.CommandRules, commandRules)
+			existing.review.Shown.AgentPolicy = uniqueCompactSlice(existing.review.Shown.AgentPolicy, shown.AgentPolicy)
+			existing.review.Shown.Files = uniqueCompactSlice(existing.review.Shown.Files, shown.Files)
 			existing.mu.Unlock()
 			return
 		}
@@ -184,8 +189,25 @@ func (tc *ToolContext) RecordCurrentActionReview(
 		review: hitl.CurrentActionReview{
 			SessionID: tc.Identity.SessionID, ToolCallID: tc.Identity.ToolCallID,
 			InvocationID: tc.Invocation.ID, ActionID: effectAction, ActionKey: actionKey,
-			Cited: cited, ReasonSegments: segments, Detection: detection,
-			MatchedRules: matchedRules, AgentPolicy: agentPolicy,
+			Cited: cited, ReasonSegments: segments, Detections: detections,
+			MatchedRules: matchedRules, CommandRules: slices.Clone(commandRules), Shown: hitl.ShownAction{Files: slices.Clone(shown.Files), AgentPolicy: slices.Clone(shown.AgentPolicy)},
+		},
+	}
+}
+
+// ShareActionReview lets the questions a call asks while it runs add to one
+// record, so that each answer is known to the next question.
+func (tc *ToolContext) ShareActionReview(args map[string]any) {
+	if tc.Execution.currentActionReview != nil {
+		return
+	}
+	action := tc.EffectActionID()
+	tc.Execution.currentActionReview = &currentActionReview{
+		session: tc.Identity.SessionID, call: tc.Identity.ToolCallID, action: tc.Invocation.ID,
+		effectAction: action, arguments: executionArgumentsDigest(args),
+		review: hitl.CurrentActionReview{
+			SessionID: tc.Identity.SessionID, ToolCallID: tc.Identity.ToolCallID,
+			InvocationID: tc.Invocation.ID, ActionID: action,
 		},
 	}
 }
@@ -217,20 +239,59 @@ func (tc ToolContext) CurrentActionReview(args map[string]any, req confine.Reque
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if !invocationMatches(tc, args, r.session, r.call, r.action, r.arguments) ||
+	// A shared record has no boundary until the first answer.
+	if r.launch == nil || !invocationMatches(tc, args, r.session, r.call, r.action, r.arguments) ||
 		r.effectAction != tc.EffectActionID() || len(r.launch.exceeds(req, tc.answeredPaths())) > 0 {
 		return nil
 	}
 	out := r.review
 	out.Cited = append([]gate.Fact(nil), r.review.Cited...)
 	out.ReasonSegments = append([]string(nil), r.review.ReasonSegments...)
-	if r.review.Detection != nil {
-		cp := *r.review.Detection
-		out.Detection = &cp
-	}
+	out.Detections = append([]hitl.DetectionMatch(nil), r.review.Detections...)
 	out.MatchedRules = append([]hitl.ApprovalRuleMatch(nil), r.review.MatchedRules...)
-	out.AgentPolicy = append([]hitl.AgentPolicyTarget(nil), r.review.AgentPolicy...)
+	out.CommandRules = slices.Clone(r.review.CommandRules)
+	out.Shown = hitl.ShownAction{Files: slices.Clone(r.review.Shown.Files), AgentPolicy: slices.Clone(r.review.Shown.AgentPolicy)}
 	return &out
+}
+
+type ownRevisionsKey struct{}
+
+// ownRevisions holds what one approved call last wrote to each file.
+type ownRevisions struct {
+	mu     sync.Mutex
+	byPath map[string]string
+}
+
+// WithOwnRevisions starts recording the content an approved call writes.
+func WithOwnRevisions(ctx context.Context) context.Context {
+	return context.WithValue(ctx, ownRevisionsKey{}, &ownRevisions{byPath: map[string]string{}})
+}
+
+// RecordOwnRevision records content the host wrote for the call.
+func RecordOwnRevision(ctx context.Context, path, sha string) {
+	own, ok := ctx.Value(ownRevisionsKey{}).(*ownRevisions)
+	if !ok || sha == "" {
+		return
+	}
+	own.mu.Lock()
+	defer own.mu.Unlock()
+	own.byPath[fspath.CanonicalPath(path)] = fspath.ContentRevision(sha)
+}
+
+// AcceptOwnRevisions lets the approved command go on from content it wrote
+// itself: a file it was shown to change keeps its approval at that revision.
+func (e InvocationExecution) AcceptOwnRevisions(ctx context.Context) {
+	r := e.currentActionReview
+	own, ok := ctx.Value(ownRevisionsKey{}).(*ownRevisions)
+	if r == nil || !ok {
+		return
+	}
+	own.mu.Lock()
+	written := maps.Clone(own.byPath)
+	own.mu.Unlock()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.review.Shown.Files = hitl.WithOwnRevisions(r.review.Shown.Files, written)
 }
 
 func ExecutionBoundaryDigest(req confine.Request) string {

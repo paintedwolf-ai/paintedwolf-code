@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/app/security"
 	appsessions "github.com/lycaon/lycaon/internal/app/sessions"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/endpointprobe"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -258,6 +259,20 @@ func routeFromToolContext(tc tools.ToolContext) queryengine.RouteContext {
 		Role:                  tc.ProfileID(),
 		VisibilityFingerprint: computeLiveVisibilityFingerprint(tc.Identity.ProjectID, tc.Identity.SessionID, "", ownerID, tc.ProfileID(), tc.Source.ActiveRootID, tc.ActiveRootPath(), "", rootParts, nil),
 		RootID:                tc.Source.ActiveRootID,
+		Call: queryengine.CallAuthority{
+			ToolCallID:       tc.Identity.ToolCallID,
+			EveryLocalPort:   tc.Local.LoopbackConnectGranted && len(tc.Local.LoopbackConnectPorts) == 0,
+			ListedLocalPorts: slices.Clone(tc.Local.LoopbackConnectPorts),
+		},
+	}
+}
+
+// endpointReader names who waits for an endpoint, and what its call was approved for.
+func endpointReader(tc tools.ToolContext, route queryengine.RouteContext) endpointprobe.Reader {
+	return endpointprobe.Reader{
+		SessionID: route.SessionID, RootSessionID: tc.ChatSessionID(), OwnerID: route.OwnerID,
+		ProjectID: route.ProjectID, ProjectDir: tc.ActiveRootPath(), ToolCallID: route.Call.ToolCallID,
+		Approved: endpointprobe.Ports{All: route.Call.EveryLocalPort, Listed: route.Call.ListedLocalPorts},
 	}
 }
 

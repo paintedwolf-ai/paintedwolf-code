@@ -128,16 +128,13 @@ func TestWhatIsApprovedIsWhatIsApplied(t *testing.T) {
 			call := b.Store.Begin("s", "call", "worker")
 			admission := preparedBy(&numbering{})
 			var shown []recordrelations.WriteRequest
-			admission.Approve = func(ctx context.Context, requests []recordrelations.WriteRequest, answered func(context.Context, string) error) error {
-				shown = requests
-				return answered(ctx, "approval-1")
+			admission.Approve = func(ctx context.Context, _ []recordrelations.WriteRequest, answered recordcommits.Answered) (err error) {
+				shown, err = answered(ctx, "approval-1")
+				return err
 			}
 			p, err := call.Propose(t.Context(), "op", slices.Concat(finding("one"), finding("two")), admission)
 			testutil.FailErr(t, "propose", err)
 			testutil.FailErr(t, name, route(t, b, call, p))
-			for i, prepared := range []string{"3", "4"} {
-				shown[i].Prepared = json.RawMessage(prepared)
-			}
 			if !reflect.DeepEqual(seen.applied, shown) {
 				t.Fatalf("applied %+v, want %+v", seen.applied, shown)
 			}

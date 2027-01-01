@@ -2,6 +2,7 @@ package toolhost
 
 import (
 	"errors"
+	"maps"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
@@ -142,7 +143,12 @@ func pythonRunRejection(resp *portablepython.ToolResponse, tc tools.ToolContext)
 		data["results_pending"] = tc.Turn.ResultsPending
 		data["direct_work_returns"] = tc.Turn.DirectWorkReturns
 	}
-	return &toolrejection.ToolReject{Code: code, Data: data}
+	reject := &toolrejection.ToolReject{Code: code, Data: data}
+	if refused := resp.ReadRefused; refused != nil {
+		maps.Copy(data, refused.Data)
+		reject.FailureClass, reject.OwnerRef = refused.FailureClass, refused.OwnerRef
+	}
+	return reject
 }
 
 func stoppedPythonAdmission(resp *portablepython.ToolResponse) pythonadmission.AdmissionRecord {

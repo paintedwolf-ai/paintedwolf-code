@@ -15,6 +15,7 @@ BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
+import plan_rows
 from capture_storage import ledger_path
 from wait_watch import suite_ww09_parity as suite  # noqa: E402
 from wait_watch.suite_ww09_parity import compare_parity_runs, extract_parity_metrics  # noqa: E402
@@ -177,9 +178,7 @@ class WatchBoundaryControls(unittest.TestCase):
                         )
 
                 driver.send_calls.assert_called_once_with(
-                    [{"name": "update_progress", "args": {
-                        "replace": [{"label": f"Run WW09 {case} watch parity check", "state": "done"}],
-                    }}],
+                    [{"name": "command", "args": plan_rows.finish(f"Run WW09 {case} watch parity check")}],
                     phase="ww09.wake.complete_progress",
                 )
                 app.close.assert_called_once_with(cleanup=False)

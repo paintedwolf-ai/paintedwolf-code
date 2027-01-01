@@ -49,7 +49,7 @@ type Results interface {
 }
 
 type Turns interface {
-	ListPendingModelOutputProjections(ctx context.Context) ([]store.PendingModelOutputProjection, error)
+	ListSessionsWithPendingModelOutputs(ctx context.Context, after string, limit int) ([]string, error)
 	ListPendingModelOutputProjectionsForSession(ctx context.Context, sessionID string) ([]store.PendingModelOutputProjection, error)
 	ListTurnLoadReceiptsForTurns(ctx context.Context, openingMessageIDs []string) ([]store.TurnLoadReceipt, error)
 	ListUnsettledLiveDrafts(ctx context.Context, sessionID string) ([]string, error)

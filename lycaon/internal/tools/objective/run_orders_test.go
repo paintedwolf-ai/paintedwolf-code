@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -19,7 +20,7 @@ import (
 type runWorld struct {
 	t        *testing.T
 	db       db.Handle
-	store    *progress.SQLStore
+	store    *progresstest.Store
 	bindings *invocation.VerificationBindingStore
 	binding  invocation.ProgramObjectiveBinding
 	started  bool
@@ -38,7 +39,7 @@ func (w *runWorld) begin() {
 		Artifact:  progress.VerificationArtifact{Kind: progress.VerificationArtifactSourceTree, Identity: "root", Version: "1"},
 		Predicate: progress.VerificationPredicate{Kind: progress.VerificationPredicateExitStatus, Checker: "make check", Selector: "all", Expected: "0"},
 	}
-	added, err := w.store.Apply(w.t.Context(), "sess-1", progress.Mutation{Add: []progress.AddRowSpec{{Label: "Check it", Objective: &spec}}}, progress.ApplyOptions{TurnID: "turn-1"})
+	added, err := w.store.Apply(w.t.Context(), "sess-1", progresstest.Edit{Add: []progresstest.Item{{Label: "Check it", Objective: &spec}}}, progresstest.Turn{ID: "turn-1"})
 	testutil.FailErr(w.t, "declare a check", err)
 	check := added.Snapshot.Rows[0].Verification
 	w.binding = invocation.ProgramObjectiveBinding{
@@ -63,13 +64,10 @@ func (w *runWorld) end(outcome string) {
 	switch outcome {
 	case "succeeded", "failed":
 		observed := map[string]string{"succeeded": "0", "failed": "1"}[outcome]
-		_, err = w.store.Apply(w.t.Context(), "sess-1", progress.Mutation{}, progress.ApplyOptions{
-			CurrentArtifact: w.binding.Objective.Artifact, Run: &end,
-			Observation: &progress.VerificationObservation{
-				CheckID: w.binding.CheckID, ReceiptID: "child-" + observed, Objective: w.binding.Objective,
-				Method: progress.VerificationMethodChildExit, Selector: "all", Observed: observed, Executed: true,
-			},
-		})
+		_, err = w.store.See(w.t.Context(), "sess-1", progress.Observed{Artifact: w.binding.Objective.Artifact, Run: &end, Observation: progress.VerificationObservation{
+			CheckID: w.binding.CheckID, ReceiptID: "child-" + observed, Objective: w.binding.Objective,
+			Method: progress.VerificationMethodChildExit, Selector: "all", Observed: observed, Executed: true,
+		}})
 	case "not_run":
 		end.ExecutionState, end.RefusalCode = api.VerificationExecutionStateUnstarted, "CAPABILITY_REFUSED"
 		err = w.bindings.EndRun(w.t.Context(), w.binding, end)
@@ -130,7 +128,7 @@ func TestARunSaysNoMoreThanItsProgramAndItsFirstRecordedEnd(t *testing.T) {
 	storeDB := testdbfixture.Open(t, "run-orders.db")
 	testdbseed.InsertWorkflowRun(t, storeDB, "run-1", "sess-1", testdbseed.DefaultProjectID)
 	seedMatchedChildForTest(t, storeDB, time.Now().UTC(), "make check", "prog", "rec", "call", "child")
-	w := &runWorld{t: t, db: storeDB, store: progress.NewSQLStore(storeDB), bindings: invocation.NewSQLRecorder(storeDB).VerificationBindings()}
+	w := &runWorld{t: t, db: storeDB, store: progresstest.Over(storeDB, progress.NewSQLStore(storeDB)), bindings: invocation.NewSQLRecorder(storeDB).VerificationBindings()}
 	decided := map[string]api.VerificationDecision{
 		"succeeded": api.VerificationDecisionVerified, "failed": api.VerificationDecisionFailed,
 	}

@@ -11,9 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -21,7 +19,7 @@ import (
 func TestExecuteToolCallsInTurnCommitsAssistantBeforeFirstTool(t *testing.T) {
 	var events []string
 	reg := toolstest.NewRegistry()
-	_ = reg.Register("answer_decision", func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
+	_ = reg.Register("instruct_worker", func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
 		events = append(events, "tool_run")
 		return `{"status":"resumed"}`, nil
 	})
@@ -37,9 +35,9 @@ func TestExecuteToolCallsInTurnCommitsAssistantBeforeFirstTool(t *testing.T) {
 		ID:         assistantID,
 		Role:       api.MessageRoleAssistant,
 		Visibility: api.MessageVisibilityInternal,
-		Content:    "Two workers need decisions.",
+		Content:    "Two workers need instructions.",
 		ToolCalls: []api.ToolCall{
-			{ID: "tc1", Name: "answer_decision", Args: map[string]any{"job_id": "job-1", "option": "1"}},
+			{ID: "tc1", Name: "instruct_worker", Args: map[string]any{"worker": "w-1"}},
 		},
 	}}
 
@@ -77,8 +75,8 @@ func TestExecuteToolCallsInTurnCommitsAssistantBeforeFirstTool(t *testing.T) {
 	)
 	turnTools := batchResult.turnTools
 	testutil.FailErr(t, "executeToolCallsInTurn", err)
-	if len(turnTools) != 1 || turnTools[0] != "answer_decision" {
-		t.Fatalf("turnTools = %v want [answer_decision]", turnTools)
+	if len(turnTools) != 1 || turnTools[0] != "instruct_worker" {
+		t.Fatalf("turnTools = %v want [instruct_worker]", turnTools)
 	}
 	if len(appended) != 1 || appended[0].Role != api.MessageRoleTool {
 		t.Fatalf("appended = %+v want one tool row", appended)
@@ -275,23 +273,4 @@ func TestDispatchRejectionsPreserveIndependentPeersAndHistory(t *testing.T) {
 			}
 		})
 	}
-}
-
-// An overlay promote result keeps its structure when its spill code was raised
-// or its payload carries conflicts, never because its text names the code.
-func TestOverlayPromoteDietStampFollowsRaisedCode(t *testing.T) {
-	conflict := `{"job_id":"j","conflict_digest":[{"path":"a.go"}]}`
-	for _, tool := range []string{"preview_overlay", "promote_overlay", "read"} {
-		for _, content := range []string{"spilled preview mentioning " + compaction.OverlayPromoteSpillCode, conflict} {
-			for _, codes := range [][]string{nil, {compaction.OverlayPromoteSpillCode}} {
-				msg := &api.Message{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Content: content, Codes: codes}}
-				stampDietFieldsOnCommit(tool, msg)
-				want := tooloutput.IsOverlayPromoteTool(tool) && (content == conflict || slices.Contains(codes, compaction.OverlayPromoteSpillCode))
-				if got := msg.Diet != nil && msg.Diet.Source == api.MessageDietSourceOverlayMerge; got != want {
-					t.Errorf("%s, codes %v, content %q: stamped %v, want %v", tool, codes, content, got, want)
-				}
-			}
-		}
-	}
-	stampDietFieldsOnCommit("preview_overlay", nil)
 }

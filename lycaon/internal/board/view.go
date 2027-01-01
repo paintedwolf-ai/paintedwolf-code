@@ -27,7 +27,7 @@ func (b *SnapshotBuilder) BuildView(ctx context.Context, projectID, workspacePat
 	return BuildBoardView(snap, sessionID, level, time.Now().UTC()), nil
 }
 
-// BuildBoardView formats an internal snapshot for HTTP, SSE, and pack_board consumers.
+// BuildBoardView formats an internal snapshot for HTTP and SSE consumers.
 func BuildBoardView(snapshot *api.BoardSnapshot, sessionID string, level api.BoardDetailLevel, now time.Time) api.BoardView {
 	if snapshot == nil {
 		return api.BoardView{}
@@ -72,7 +72,7 @@ func BuildBoardView(snapshot *api.BoardSnapshot, sessionID string, level api.Boa
 	if level == api.BoardDetailLevelForensic && len(tasks) > 0 {
 		forensic := workerresults.PublicTasks(tasks)
 		for i := range forensic {
-			forensic[i].WorkspaceRoot = "" // pack_board omits the absolute branch root
+			forensic[i].WorkspaceRoot = "" // the view omits the absolute branch root
 		}
 		view.ForensicWorkers = &api.BoardForensicWorkers{
 			Notice: api.BoardForensicNotice,

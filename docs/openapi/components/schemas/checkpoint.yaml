@@ -60,6 +60,12 @@ components:
           type: string
         after:
           type: string
+        workflow:
+          type: string
+          description: Name of the workflow whose content review asks. Absent when a review rule asks.
+        whole_only:
+          type: boolean
+          description: True when this change can only be approved or rejected as a whole, such as a removal or binary change.
         hunks:
           type: array
           minItems: 1
@@ -158,12 +164,14 @@ components:
       enum: [file, field]
     ApprovalSecretDestinationKind:
       type: string
-      enum: [model_provider, service, process, file]
+      enum: [model_provider, service, process, file, comparison]
       description: >
         Who receives the value. `model_provider` is the configured AI provider
         and the model reads the send; `service` is an external destination the
         host addresses by URL; `process` is a local process whose onward
-        destinations this app does not observe; `file` is a local file on disk.
+        destinations this app does not observe; `file` is a local file on disk;
+        `comparison` is nobody: the host compares the value and the command gets
+        only the answer.
     ApprovalSecretSurface:
       $ref: './approval-secret-surface.generated.yaml#/components/schemas/ApprovalSecretSurface'
     ApprovalSecretRecipient:
@@ -719,6 +727,11 @@ components:
           items:
             type: string
             pattern: '^[A-Za-z0-9_.:-]+$'
+        skip_review:
+          description: >
+            Leaves the file of this checkpoint out of later reviews. Only valid
+            with decision approve.
+          $ref: content-review-skip-duration.generated.yaml#/components/schemas/ContentReviewSkipDuration
         guidance:
           type: string
           description: >

@@ -32,7 +32,7 @@ schema:
       description: >-
         Existing folder for files the drive downloads: session folder, `@label/path`, or an
         approved write root. Omit to deny downloads. Saved files appear in downloads with
-        path, size and sha256.
+        path, size and sha256, a refused one with its path and refusal.
     actions:
       type: array
       description: >-

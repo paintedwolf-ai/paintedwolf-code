@@ -196,7 +196,7 @@ function WorkspaceEntryRow(props: {
   const state = () => descriptor()?.state ?? row().workspaceState ?? "ready";
   const restore = () => workerRestoreState(ctx.props.projectId, wsKey());
   const label = () => workerWorkspaceLabel(descriptor(), row().name);
-  const expandable = () => state() === "ready";
+  const expandable = () => state() === "ready" || row().holdsScratch === true;
   const expanded = () => expandable() && row().expanded === true;
   const isSelected = createMemo(
     () =>
@@ -297,7 +297,7 @@ function WorkspaceEntryRow(props: {
             Restoring…
           </span>
         </Show>
-        <Show when={!restore().restoring && state() !== "ready" && !restore().error && !hasActionButton()}>
+        <Show when={!restore().restoring && workerWorkspaceShortStateCopy(state()) && !restore().error && !hasActionButton()}>
           <span
             class="den-files-tree__worker-meta"
             data-testid="files-tree-workspace-state"

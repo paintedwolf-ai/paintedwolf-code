@@ -43,6 +43,7 @@ func (s *sqlTranscript) PatchMessageViewContext(ctx context.Context, sessionID, 
 	if hasView(msg) {
 		return msg, nil
 	}
+	before := msg
 	msg.SourceContext = withView(msg, view)
 	encoded, err := sourceref.EncodeMetadata(msg.NavigationRefs, msg.SourceContext)
 	if err != nil {
@@ -58,6 +59,9 @@ func (s *sqlTranscript) PatchMessageViewContext(ctx context.Context, sessionID, 
 	if err := qtx.PatchMessageNavigation(ctx, db.PatchMessageNavigationParams{
 		NavigationRefsJson: encoded, Seq: msg.Seq, SessionID: sessionID, ID: messageID,
 	}); err != nil {
+		return api.Message{}, err
+	}
+	if err := advanceCompactionSource(ctx, qtx, sessionID, before, msg.Seq); err != nil {
 		return api.Message{}, err
 	}
 	observer := messageview.TranscriptMessage(msg)

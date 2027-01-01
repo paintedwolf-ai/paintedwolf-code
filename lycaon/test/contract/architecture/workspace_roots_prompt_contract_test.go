@@ -160,7 +160,7 @@ func TestUnifiedFolderBlockGrammarAtEveryRootCount(t *testing.T) {
 				refs = r
 				activeID = active.ID
 			}
-			vars := map[string]any{"profile_has_command": true, "root_count": len(refs)}
+			vars := map[string]any{"command_runs_programs": true, "root_count": len(refs)}
 			prompts.MergeWorkspaceRootsVars(vars, refs, activeID)
 
 			block, err := engine.Render(ctx, "partials/workspace-roots.md", vars)
@@ -190,7 +190,7 @@ func TestUnifiedFolderBlockGrammarAtEveryRootCount(t *testing.T) {
 			profiles, err := sandbox.LoadToolProfiles()
 			contractcheck.FailErr(t, "LoadToolProfiles", err)
 			reader, err := prompts.NewReader(prompts.HostFacts{
-				Profiles:  profiles,
+				Profiles:  sandbox.ProfilesFor(profiles, len(refs) > 0),
 				RootCount: len(refs),
 				HasGit:    len(refs) > 0,
 				WebSearch: true,

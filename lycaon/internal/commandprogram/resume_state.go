@@ -66,6 +66,12 @@ func (r OperationRequest) HoldBareWait(waitWord Field, handles []string) func() 
 	})
 }
 
+// HoldRecords marks the command word of a wait on the host's records. They
+// outlive this host process, so the same words wait for the same again.
+func (r OperationRequest) HoldRecords(word Field) func() {
+	return r.Wait.hold(&heldWords{unit: r.Invocation.SourceUnitID, fields: Fields{word}, texts: []ResumePart{{Text: word.Value}}})
+}
+
 func (a *ExecutionWait) holdDuration(source string, words Fields, until func() time.Time, unit string) func() {
 	texts := make([]ResumePart, len(words))
 	for i := range texts {

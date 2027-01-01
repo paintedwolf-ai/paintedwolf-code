@@ -42,7 +42,7 @@ func (m *Service) CurrentFailedVerificationRowIDs(ctx context.Context, sess *api
 	if err != nil {
 		return nil, err
 	}
-	currentRev, currentRoot := m.SettledRevision(ctx, root)
+	currentRev, currentRoot := m.Revision(ctx, root)
 	if strings.TrimSpace(currentRev) == "" || strings.TrimSpace(currentRoot) == "" {
 		return nil, nil
 	}

@@ -1,12 +1,12 @@
 package workerops_test
 
 import (
-	"context"
 	"errors"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
@@ -19,6 +19,7 @@ import (
 // observedChain drives one worker through rounds that settlement admits after a
 // part, and rounds an instruction starts after a finished one.
 type observedChain struct {
+	db      *db.Store
 	queue   *worker.SQLQueue
 	tasks   *worker.TaskReads
 	records *workerrecords.Store
@@ -30,8 +31,8 @@ type observedChain struct {
 
 func newObservedChain(t *testing.T) *observedChain {
 	t.Helper()
-	_, services, records, svc, coord, child, workerID := newOrderedFixture(t)
-	c := &observedChain{queue: services.Queue, tasks: services.Tasks, records: records, svc: svc, coord: coord, child: child, worker: workerID}
+	database, services, records, svc, coord, child, workerID := newOrderedFixture(t)
+	c := &observedChain{db: database, queue: services.Queue, tasks: services.Tasks, records: records, svc: svc, coord: coord, child: child, worker: workerID}
 	c.admit(t, "job-1")
 	return c
 }
@@ -106,11 +107,16 @@ func (c *observedChain) complete(t *testing.T, claimed *api.WorkerTask, leg api.
 	testutil.FailErr(t, "deliver outcome", c.queue.MarkOutcomeDelivered(t.Context(), claimed.ID))
 }
 
-func (c *observedChain) instruct(ctx context.Context, observed int64, agent string, enqueue workerops.Enqueuer) (workerops.Receipt, error) {
-	return c.svc.Instruct(ctx, c.coord, workerrecords.Op{ID: "instruct"}, workerops.Instruction{
-		Worker: "surveyor", Instructions: "check the edge case", AskMode: agent != "", AgentType: agent,
-		RoundCheck: workerops.RoundCheckExact, ExpectedRound: observed,
-	}, enqueue)
+// plan decides on an instruction that a turn gives which observed the round.
+func (c *observedChain) plan(t *testing.T, observed int64, text string) (workerops.InstructionPlan, error) {
+	t.Helper()
+	plan, _, err := c.svc.PlanInstruction(t.Context(), c.coord, workerops.Instruction{Worker: "surveyor", Instructions: text, Observed: onRound(observed)})
+	return plan, err
+}
+
+func (c *observedChain) record(t *testing.T, plan workerops.InstructionPlan, job roundJob) (workerops.Receipt, error) {
+	t.Helper()
+	return record(t.Context(), c.db, c.svc, c.coord, op("instruct"), plan, job)
 }
 
 func (c *observedChain) stored(t *testing.T) []workerrecords.Message {
@@ -170,12 +176,14 @@ func TestInstructionFollowsOnlyRoundsSettlementAdmitted(t *testing.T) {
 				observed = 2
 			}
 			tc.drive(t, c)
-			receipt, err := c.instruct(t.Context(), observed, "", func(ctx context.Context, job workerops.RoundJob, write func(context.Context, string, string, workerops.JobTxHooks) error) (api.WorkerTask, error) {
-				if !tc.starts {
-					return api.WorkerTask{}, errors.New("no new round is expected")
+			plan, err := c.plan(t, observed, "check the edge case")
+			var receipt workerops.Receipt
+			if err == nil {
+				if plan.Starts != tc.starts {
+					t.Fatalf("plan = %+v, want a new round: %t", plan, tc.starts)
 				}
-				return orderedEnqueuer(c.queue, "next")(ctx, job, write)
-			})
+				receipt, err = c.record(t, plan, queuedJob(t, c.queue, "next"))
+			}
 			stored := c.stored(t)
 			if tc.admits {
 				testutil.FailErr(t, "instruct", err)
@@ -206,23 +214,16 @@ func TestInstructionFollowsOnlyRoundsSettlementAdmitted(t *testing.T) {
 // The round is checked in the transaction that sends, so a round another
 // instruction starts after the first check still refuses.
 func TestInstructionChecksTheObservedRoundWhereItCommits(t *testing.T) {
-	t.Run("running round", func(t *testing.T) {
-		c := newObservedChain(t)
-		moved := false
-		c.svc.Agents = func(string) (bool, bool) {
-			if !moved {
-				moved = true
-				c.settle(t, api.CompletionLegStatusComplete)
-				c.admit(t, "job-2")
-			}
-			return false, true
-		}
-		_, err := c.instruct(t.Context(), 1, "repo-researcher", nil)
-		var stale *workerops.StaleRoundError
-		if !moved || !errors.As(err, &stale) || stale.ActualRound != 2 || len(c.stored(t)) != 0 {
-			t.Fatalf("moved = %v, err = %v, stored = %+v", moved, err, c.stored(t))
-		}
-	})
+	c := newObservedChain(t)
+	plan, err := c.plan(t, 1, "check the edge case")
+	testutil.FailErr(t, "plan for the running round", err)
+	c.settle(t, api.CompletionLegStatusComplete)
+	c.admit(t, "job-2")
+	_, err = c.record(t, plan, nil)
+	var stale *workerops.StaleRoundError
+	if !errors.As(err, &stale) || stale.ActualRound != 2 || len(c.stored(t)) != 0 {
+		t.Fatalf("err = %v, stored = %+v", err, c.stored(t))
+	}
 }
 
 // Whatever refuses a new round after its job is queued, the job ends, stores no
@@ -254,12 +255,10 @@ func TestRefusedRoundEndsItsQueuedJob(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			c := newObservedChain(t)
 			c.settle(t, api.CompletionLegStatusComplete)
-			_, err := c.svc.Instruct(t.Context(), c.coord, workerrecords.Op{ID: "instruct"}, workerops.Instruction{
-				Worker: "surveyor", Instructions: tc.body, RoundCheck: workerops.RoundCheckExact, ExpectedRound: 1,
-			}, func(ctx context.Context, job workerops.RoundJob, write func(context.Context, string, string, workerops.JobTxHooks) error) (api.WorkerTask, error) {
-				tc.meantime(t, c)
-				return orderedEnqueuer(c.queue, "queued")(ctx, job, write)
-			})
+			plan, err := c.plan(t, 1, tc.body)
+			testutil.FailErr(t, "plan a new round", err)
+			tc.meantime(t, c)
+			_, err = c.record(t, plan, queuedJob(t, c.queue, "queued"))
 			job, ok := c.tasks.Get("queued")
 			if tc.refused == nil {
 				testutil.FailErr(t, "instruct", err)

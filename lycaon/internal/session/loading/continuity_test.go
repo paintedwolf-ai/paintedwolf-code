@@ -32,12 +32,12 @@ func (p staticPolicy) EvaluateInvoke(context.Context, *api.Session, string, map[
 
 func allCoordinatorTestMetas() []tools.ToolMeta {
 	names := []string{
-		"answer_decision", "ask_user", "command", "command_output",
-		"fetch_url", "instruct_worker", "pack_board", "preview_overlay", "promote_overlay",
-		"python", "read_findings", "read_review", "recall", "reject_overlay",
-		"request_tools", "secret_generate", "shelve_overlay", "skills_read", "source_history",
+		"command",
+		"fetch_url", "instruct_worker", "pack_board",
+		"python", "read_findings", "recall",
+		"request_tools", "secret_generate", "skills_read",
 		"task", "terminal_open", "update_progress",
-		"wait", "watch", "web_search", "worker_cancel", "worker_history",
+		"web_search", "worker_cancel", "worker_history",
 	}
 	out := make([]tools.ToolMeta, 0, len(names))
 	for _, n := range names {
@@ -48,7 +48,7 @@ func allCoordinatorTestMetas() []tools.ToolMeta {
 
 func TestTurnToolSetsPolicyFiltersFloorAndLoadableTogether(t *testing.T) {
 	t.Parallel()
-	// Policy omits promote_overlay and instruct_worker (revoked), includes MCP tool with source ID.
+	// Policy omits restore_version and instruct_worker (revoked), includes MCP tool with source ID.
 	metas := []tools.ToolMeta{
 		{Name: "command"},
 		{Name: "request_tools"},
@@ -67,8 +67,8 @@ func TestTurnToolSetsPolicyFiltersFloorAndLoadableTogether(t *testing.T) {
 	if !slices.Contains(surf.Immediate, "command") || !slices.Contains(surf.Immediate, "request_tools") || !slices.Contains(surf.Immediate, "mcp_always_tool") {
 		t.Fatalf("unexpected immediate set: %v", surf.Immediate)
 	}
-	if slices.Contains(surf.Immediate, "ask_user") {
-		t.Fatalf("unpermitted floor tool ask_user leaked into immediate: %v", surf.Immediate)
+	if slices.Contains(surf.Immediate, "pack_board") {
+		t.Fatalf("unpermitted floor tool pack_board leaked into immediate: %v", surf.Immediate)
 	}
 	if slices.Contains(surf.Loadable, "web_search") || slices.Contains(surf.Authorized, "web_search") {
 		t.Fatalf("disabled web_search leaked into surface: loadable=%v auth=%v", surf.Loadable, surf.Authorized)
@@ -150,8 +150,8 @@ func TestContinuationAcrossInvestigatePromoteParkPreservesRequestedReceipts(t *t
 			t.Fatalf("requested tool %s missing after investigate->promote->park->restart->investigate: active=%v", want, active)
 		}
 	}
-	if active["promote_overlay"] {
-		t.Fatalf("floor-only promote_overlay leaked into active: %v", active)
+	if active["restore_version"] {
+		t.Fatalf("floor-only restore_version leaked into active: %v", active)
 	}
 
 	// Observe/vet surface: web_search and pack_board are loadable; secret_generate is absent.

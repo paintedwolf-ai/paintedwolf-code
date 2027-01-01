@@ -21,7 +21,7 @@ actions:
 scenarios:
   - id: with_tool
     vars:
-      tool: submit_verdict
-      closeout_reason: "`submit_verdict` was refused 6 times in a row (SUBMIT_VERDICT_INVALID)"
+      tool: command
+      closeout_reason: "`command` was refused 6 times in a row (SUBMIT_VERDICT_INVALID)"
   - id: generic
     vars: {}

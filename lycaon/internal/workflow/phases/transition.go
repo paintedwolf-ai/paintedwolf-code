@@ -4,15 +4,22 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	sessionposture "github.com/lycaon/lycaon/internal/session/posture"
 	"strings"
 	"time"
+
+	sessionposture "github.com/lycaon/lycaon/internal/session/posture"
 
 	"github.com/lycaon/lycaon/internal/conditions"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+// transitionPayload identifies a choice in the command journal.
+type transitionPayload struct {
+	TransitionID string `json:"transition_id"`
+	Actor        string `json:"actor"`
+}
 
 // FireTransition applies an authenticated choice edge.
 func (m *Service) FireTransition(ctx context.Context, runID, transitionID, actor string) (*api.WorkflowRun, error) {
@@ -26,21 +33,24 @@ func (m *Service) FireTransition(ctx context.Context, runID, transitionID, actor
 	if transitionID == "" {
 		return nil, runstate.ErrTransitionUnknown
 	}
-	payload := struct {
-		TransitionID string `json:"transition_id"`
-		Actor        string `json:"actor"`
-	}{TransitionID: transitionID, Actor: actor}
+	payload := transitionPayload{TransitionID: transitionID, Actor: actor}
 	if replayed, ok, err := m.Journal.ReplayAndReconcile(ctx, runID, runstate.FireTransitionCommandKind, payload, nil); err != nil || ok {
 		return replayed, err
 	}
 
-	unlockVars := m.Vars.Lock(runID)
-	varsUnlocked := false
-	defer func() {
-		if !varsUnlocked {
-			unlockVars()
-		}
-	}()
+	unlockVars := m.Vars.LockOnce(runID)
+	defer unlockVars()
+	exit, err := m.decideTransition(ctx, runID, transitionID, actor)
+	if err != nil {
+		return nil, err
+	}
+	exit.release = unlockVars
+	return exit.take(ctx)
+}
+
+// decideTransition decides a declared choice out of the run's phase for actor.
+// The caller has locked the run's variables.
+func (m *Service) decideTransition(ctx context.Context, runID, transitionID, actor string) (*Exit, error) {
 	run, err := m.Runs.Get(ctx, runID)
 	if err != nil {
 		return nil, err
@@ -102,22 +112,19 @@ func (m *Service) FireTransition(ctx context.Context, runID, transitionID, actor
 			WakeOwed:      wakeOwed,
 		})
 	}
-	if err := m.Journal.CommitMessages(ctx, run, runstate.FireTransitionCommandKind, payload, vars, messages, posture, workerMutation, nil); err != nil {
-		return nil, err
-	}
-	followUpCtx := runstate.FollowUpContext(ctx)
-	m.Feedback.NotifyPending(followUpCtx, run.SessionID, vars)
-	unlockVars()
-	varsUnlocked = true
-	if runstate.RunHasBlueprint(run) {
-		_ = m.Plans.SyncTranscriptForRun(followUpCtx, run, false)
-	}
-	entered, err := m.finishPhaseEntry(followUpCtx, run, manifest, projectDir, prevPhase, next, vars, terminalSink, false, true, AdvanceOptions{})
+	command := runstate.CommandMeta{Kind: runstate.FireTransitionCommandKind, Payload: transitionPayload{TransitionID: transitionID, Actor: actor}}
+	exit, err := m.newExit(ctx, run, prevPhase, command, vars, messages, posture, workerMutation, 0, func(ctx context.Context) (*api.WorkflowRun, error) {
+		m.Feedback.NotifyPending(ctx, run.SessionID, vars)
+		if runstate.RunHasBlueprint(run) {
+			_ = m.Plans.SyncTranscriptForRun(ctx, run, false)
+		}
+		return m.finishPhaseEntry(ctx, run, manifest, projectDir, prevPhase, next, vars, terminalSink, false, true, AdvanceOptions{})
+	})
 	if err != nil {
 		return nil, err
 	}
-	converged, _, err := m.convergeEnteredPhases(followUpCtx, entered, manifest, AdvanceOptions{})
-	return converged, err
+	exit.convergeAfter(m, manifest)
+	return exit, nil
 }
 
 // prepareTopologyPhaseEntry clears prior completion marks for a topology-bound
@@ -141,7 +148,7 @@ func clearChoiceEntryProofs(vars map[string]any, target workflowdef.PhaseDef) ma
 		vars = runstate.SetGateSatisfied(vars, gate, false)
 	}
 	conditions.DeleteDotPath(vars, "phase_skipped."+target.ID)
-	vars = clearHostAutoAdvancedMarker(vars)
+	vars = runstate.SeenHostAdvance(vars)
 	vars = runstate.SetHostVar(vars, runstate.ReviewLoopAttemptPath(target.ID), "0")
 	return vars
 }

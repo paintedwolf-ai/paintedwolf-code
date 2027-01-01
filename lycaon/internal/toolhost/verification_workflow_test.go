@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -57,7 +58,7 @@ func TestFailedCheckerSupersededByBrowserForSameGameAndSource(t *testing.T) {
 	cmd := argv.JoinCommandLine(nil, "external", []string{"--", goBinary, "test", filepath.Join(f.ScratchDir, "game.py")})
 	spec := progress.ObjectiveSpec{Artifact: *opened.SourceArtifact, Predicate: progress.VerificationPredicate{Kind: "transition", ActionSelector: "#move", Selector: "#result", Expected: "Won", Checker: cmd}}
 	plans := f.ProgressStore()
-	added, err := plans.Apply(ctx, f.Session, progress.Mutation{Add: []progress.AddRowSpec{{Label: "Check game state", Objective: &spec}}}, progress.ApplyOptions{TurnID: "intent"})
+	added, err := plans.Apply(ctx, f.Session, progresstest.Edit{Add: []progresstest.Item{{Label: "Check game state", Objective: &spec}}}, progresstest.Turn{ID: "intent"})
 	testutil.FailErr(t, "create objective", err)
 	id := added.AddedItemIDs[0]
 	f.Runtime.ProgressStore = plans
@@ -108,7 +109,7 @@ func TestVerifyReportsExecutedGoSuiteOnCurrentSource(t *testing.T) {
 	testutil.FailErr(t, "locate Go test runner", err)
 	cmd := argv.JoinCommandLine(nil, "external", []string{"--", binary, "test", "-json", "-count=1", "."})
 	plans := f.ProgressStore()
-	added, err := plans.Apply(ctx, f.Session, progress.Mutation{Add: []progress.AddRowSpec{{Label: "Check suite", Objective: &progress.ObjectiveSpec{Artifact: progress.VerificationArtifact{Kind: "source_tree", Version: version, Identity: identity}, Predicate: progress.VerificationPredicate{Kind: "suite", Selector: "example.test/game::TestMove", Expected: "pass", Checker: cmd}}}}}, progress.ApplyOptions{TurnID: "intent"})
+	added, err := plans.Apply(ctx, f.Session, progresstest.Edit{Add: []progresstest.Item{{Label: "Check suite", Objective: &progress.ObjectiveSpec{Artifact: progress.VerificationArtifact{Kind: "source_tree", Version: version, Identity: identity}, Predicate: progress.VerificationPredicate{Kind: "suite", Selector: "example.test/game::TestMove", Expected: "pass", Checker: cmd}}}}}, progresstest.Turn{ID: "intent"})
 	testutil.FailErr(t, "adopt suite", err)
 	f.Runtime.ProgressStore = plans
 	out, err := f.Call(t, ctx, "verify "+added.AddedItemIDs[0]+" | tail -n 1")

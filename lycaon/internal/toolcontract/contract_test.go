@@ -7,12 +7,12 @@ import (
 )
 
 func TestCompiledBatchContracts(t *testing.T) {
-	for _, name := range []string{"read", "grep", "find", "list_dir", "git_status", "scan_query"} {
+	for _, name := range []string{"read", "grep", "find", "list_dir", "git_status"} {
 		if !mustContract(t, name).Concurrent() {
 			t.Fatalf("%q should be concurrent", name)
 		}
 	}
-	for _, name := range []string{"write", "command", "task", "workflow_advance", "scan_pack"} {
+	for _, name := range []string{"write", "command", "task"} {
 		if mustContract(t, name).Concurrent() {
 			t.Fatalf("%q should be serial", name)
 		}
@@ -39,21 +39,12 @@ func TestUnknownToolFailsConservative(t *testing.T) {
 	}
 }
 
-func TestCompiledOrderAndLifecycle(t *testing.T) {
-	if got := mustContract(t, "wait").Order; got != toolcontract.TurnOrderTerminal {
-		t.Fatalf("wait order = %v", got)
-	}
+func TestCompiledLifecycle(t *testing.T) {
 	if got := mustContract(t, "write").Lifecycle; got != toolcontract.LifecycleEffectAttempt {
 		t.Fatalf("write lifecycle = %v", got)
 	}
-	if got := mustContract(t, "scan_pack").Lifecycle; got != toolcontract.LifecycleDurableJob {
-		t.Fatalf("scan_pack lifecycle = %v", got)
-	}
 	if got := mustContract(t, "command").Lifecycle; got != toolcontract.LifecycleEffectAttempt {
 		t.Fatalf("command lifecycle = %v", got)
-	}
-	if got := mustContract(t, "promote_overlay").Lifecycle; got != toolcontract.LifecycleJournaledMutation {
-		t.Fatalf("promote_overlay lifecycle = %v", got)
 	}
 }
 
@@ -63,7 +54,7 @@ func TestCompiledBoundedInProcess(t *testing.T) {
 			t.Fatalf("%q should be bounded in process", name)
 		}
 	}
-	for _, name := range []string{"command", "terminal_open", "wait", "http_request"} {
+	for _, name := range []string{"command", "terminal_open", "http_request"} {
 		if mustContract(t, name).BoundedInProcess {
 			t.Fatalf("%q must not be marked bounded in process", name)
 		}

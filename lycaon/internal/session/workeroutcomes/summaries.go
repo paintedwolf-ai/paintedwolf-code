@@ -180,7 +180,10 @@ func (m *Summaries) completeWorkerSummary(
 		}
 		draft.status = string(api.WorkerSummaryStatusNeedsDecision)
 		draft.hintCode = ""
-		draft.summary, draft.body = FormatWorkerDecision(draft.input.AgentType, *decisionReq)
+		var err error
+		if draft.summary, draft.body, err = FormatWorkerDecision(ctx, draft.input.AgentType, *decisionReq); err != nil {
+			return "", err
+		}
 	}
 	proof := draft.proof
 	// The round's programs end before its record is written, which names what is left.

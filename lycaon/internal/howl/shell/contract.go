@@ -30,6 +30,8 @@ type Invocation struct {
 	// Records makes record relations writable for the tool call. Nil leaves
 	// every record relation read-only.
 	Records *RecordRequests
+	// Secrets knows the secrets that the script's text stands for. Nil means none.
+	Secrets SecretText
 }
 
 // Broker resolves operands by identity and supplies private, non-agent paths.
@@ -193,6 +195,8 @@ type Result struct {
 	UncreditedRecordReads []UncreditedRecordRead
 	// RecordPins lists the records whose rows were written to stdout.
 	RecordPins []RecordPin
+	// ShownEnds lists the work whose end the rows written to stdout showed.
+	ShownEnds []recordrelations.End
 	// UnlistedValues names the closed columns whose compared value left a
 	// completed statement without rows.
 	UnlistedValues []UnlistedValue

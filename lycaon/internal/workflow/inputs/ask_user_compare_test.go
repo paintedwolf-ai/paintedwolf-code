@@ -45,7 +45,7 @@ func TestAskUserComparePreference(t *testing.T) {
 	}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: fx.sess.ID,
 		Agent:      orchestration.ProfileCoordinator,
 		ToolCallID: "call_compare"}})
-	testutil.FailErr(t, "ask_user", err)
+	testutil.FailErr(t, "ask", err)
 	var body map[string]any
 	testutil.FailErr(t, "unmarshal", json.Unmarshal([]byte(out), &body))
 	phaseID, _ := body["phase_id"].(string)
@@ -54,7 +54,7 @@ func TestAskUserComparePreference(t *testing.T) {
 		Role:    wire.MessageRoleTool,
 		Content: out,
 		ToolResult: &wire.ToolResult{
-			Tool:       "ask_user",
+			Tool:       "command",
 			ToolCallID: "call_compare",
 			Content:    out,
 		},
@@ -124,7 +124,7 @@ func TestAskUserCompareOtherEscape(t *testing.T) {
 		"artifacts": []any{idA, idB},
 	}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: fx.sess.ID,
 		Agent: orchestration.ProfileCoordinator}})
-	testutil.FailErr(t, "ask_user", err)
+	testutil.FailErr(t, "ask", err)
 	var body map[string]any
 	testutil.FailErr(t, "unmarshal", json.Unmarshal([]byte(out), &body))
 	phaseID, _ := body["phase_id"].(string)
@@ -184,7 +184,7 @@ func TestAskUserCompareResolvesEvidenceHandles(t *testing.T) {
 	}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: fx.sess.ID,
 		Agent:      orchestration.ProfileCoordinator,
 		ToolCallID: "call_handles"}})
-	testutil.FailErr(t, "ask_user by handle", err)
+	testutil.FailErr(t, "ask by handle", err)
 	msgs, err := fx.repositories.Transcript.GetMessages(ctx, fx.sess.ID)
 	testutil.FailErr(t, "GetMessages", err)
 	for _, m := range msgs {

@@ -138,6 +138,7 @@ func (m *Service) promptSurface(ctx context.Context, sess *api.Session, loaded [
 			m.externalObserver(ctx, sess.ID, out.Posture, out.CommandExternalHidden)
 		}
 	}
+	out.ClosedPersonalPlaces = m.ClosedPersonalPlaces(ctx, sess)
 	out.Fingerprint = out.CacheFingerprint()
 	return out
 }

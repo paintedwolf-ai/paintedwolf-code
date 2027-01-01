@@ -21,6 +21,11 @@ type openAIToolCallSpec struct {
 	Args map[string]any
 }
 
+// rowCall sends a command that writes a record.
+func rowCall(call api.ToolCall) openAIToolCallSpec {
+	return openAIToolCallSpec{ID: call.ID, Name: call.Name, Args: call.Args}
+}
+
 func writeOpenAIMultiToolOrTextResponse(w http.ResponseWriter, rawReq []byte, id string, res *promptcachesim.SimResult, calls []openAIToolCallSpec, text string) {
 	isStream := strings.Contains(string(rawReq), `"stream":true`)
 	usage := map[string]any{
@@ -141,48 +146,51 @@ func lastRecallDiagnostic(msgs []api.Message) string {
 	return last
 }
 
-// resolveWorkerBriefFromUserMessages decodes the worker's outbound wire
-// request and inspects ONLY role="user" messages to identify the worker's
-// scoped assignment without matching filenames in shared parent context.
-func resolveWorkerBriefFromUserMessages(raw []byte) (jobID, filePath, anchor string, err error) {
+// resolveWorkerBrief finds the scripted assignment a worker request carries. The
+// brief stands in the host's round block, whose role differs by provider, so every
+// message text is read. Only the whole goal counts: shared context names files too.
+func resolveWorkerBrief(raw []byte) (jobID, filePath, anchor string, err error) {
 	var wire struct {
 		Messages []struct {
-			Role    string          `json:"role"`
 			Content json.RawMessage `json:"content"`
 		} `json:"messages"`
 	}
 	if uErr := json.Unmarshal(raw, &wire); uErr != nil {
 		return "", "", "", fmt.Errorf("decode worker wire request: %w", uErr)
 	}
-	var userBuf strings.Builder
+	var texts strings.Builder
 	for _, m := range wire.Messages {
-		if m.Role != "user" {
+		var text string
+		if json.Unmarshal(m.Content, &text) == nil {
+			texts.WriteString(text + "\n")
 			continue
 		}
-		var text string
-		if uErr := json.Unmarshal(m.Content, &text); uErr != nil {
-			text = string(m.Content)
+		var blocks []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
 		}
-		userBuf.WriteString(text)
-		userBuf.WriteByte('\n')
+		if uErr := json.Unmarshal(m.Content, &blocks); uErr != nil {
+			return "", "", "", fmt.Errorf("decode worker message content: %w", uErr)
+		}
+		for _, b := range blocks {
+			if b.Type == "text" {
+				texts.WriteString(b.Text + "\n")
+			}
+		}
 	}
-	userText := userBuf.String()
-	type spec struct {
-		jobID, filePath, anchor string
-	}
-	candidates := []spec{
-		{"worker_a", "worker_a.go", "WorkerAnchorA"},
-		{"worker_b", "worker_b.go", "WorkerAnchorB"},
-		{"worker_c", "worker_c.go", "WorkerAnchorC"},
-	}
+	type spec struct{ jobID, filePath, anchor, goal string }
 	var matched []spec
-	for _, c := range candidates {
-		if strings.Contains(userText, c.filePath) {
+	for _, c := range []spec{
+		{"worker_a", "worker_a.go", "WorkerAnchorA", "Inspect worker_a.go and report WorkerAnchorA."},
+		{"worker_b", "worker_b.go", "WorkerAnchorB", "Inspect worker_b.go and report WorkerAnchorB."},
+		{"worker_c", "worker_c.go", "WorkerAnchorC", "Inspect worker_c.go and report WorkerAnchorC."},
+	} {
+		if strings.Contains(texts.String(), c.goal) {
 			matched = append(matched, c)
 		}
 	}
 	if len(matched) != 1 {
-		return "", "", "", fmt.Errorf("ambiguous or missing scoped worker brief in user messages (matched=%d)", len(matched))
+		return "", "", "", fmt.Errorf("ambiguous or missing worker brief (matched=%d)", len(matched))
 	}
 	return matched[0].jobID, matched[0].filePath, matched[0].anchor, nil
 }

@@ -6,9 +6,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/watch"
@@ -574,6 +574,7 @@ func (s *SQLStore) LoadPendingDeliveries(ctx context.Context) ([]DeliveryEnvelop
 	return s.queryFires(ctx, `offered_at IS NULL`)
 }
 
+// queryFires returns the fires it could read, and an ItemError for each other one.
 func (s *SQLStore) queryFires(ctx context.Context, where string, args ...any) ([]DeliveryEnvelope, error) {
 	rows, err := s.db.QueryContext(ctx, `
 SELECT presentation_id, envelope_json, row_bytes FROM watch_query_deliveries WHERE `+where+` ORDER BY id`, args...)
@@ -582,6 +583,7 @@ SELECT presentation_id, envelope_json, row_bytes FROM watch_query_deliveries WHE
 	}
 	defer func() { _ = rows.Close() }()
 	var out []DeliveryEnvelope
+	unread := bootrecovery.Items{Kind: "watch delivery"}
 	for rows.Next() {
 		var id, stored string
 		var size int64
@@ -590,12 +592,13 @@ SELECT presentation_id, envelope_json, row_bytes FROM watch_query_deliveries WHE
 		}
 		var env DeliveryEnvelope
 		if err := json.Unmarshal([]byte(stored), &env); err != nil {
-			return nil, fmt.Errorf("malformed pending delivery envelope %s: %w", id, err)
+			unread.Fail(id, err)
+			continue
 		}
 		env.RowBytes = size
 		out = append(out, env)
 	}
-	return out, rows.Err()
+	return out, errors.Join(unread.Err(), rows.Err())
 }
 
 func (s *SQLStore) DrainWakeWork(ctx context.Context, limit int) ([]db.WakeWorkRow, error) {

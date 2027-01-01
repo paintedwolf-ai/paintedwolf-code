@@ -263,7 +263,7 @@ func (s briefWindowStore) LoadLedger(context.Context, string) (evidence.Ledger, 
 
 type briefRootList []projectroot.RootRef
 
-func (r briefRootList) Roots(context.Context, *api.Session) ([]projectroot.RootRef, error) {
+func (r briefRootList) HistoryRoots(context.Context, *api.Session) ([]projectroot.RootRef, error) {
 	return r, nil
 }
 

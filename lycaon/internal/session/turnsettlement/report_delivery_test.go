@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/session/workflowfacts"
@@ -33,7 +34,7 @@ func (g deliveryGate) AssertSessionCompletion(context.Context, string) error {
 type deliveryFixture struct {
 	*quiescenceHarness
 	t          *testing.T
-	plan       *progress.SQLStore
+	plan       *progresstest.Store
 	run        db.WorkflowRuns
 	report     api.Message
 	after      []api.Message
@@ -61,8 +62,8 @@ func (f *deliveryFixture) CheckReportEligibility(_ context.Context, _ *api.Sessi
 	return &f.candidate
 }
 
-func (f *deliveryFixture) replaceProgress(spec progress.RowSpec) progress.Snapshot {
-	got, err := f.plan.Apply(f.t.Context(), f.sess.ID, progress.Mutation{Replace: []progress.RowSpec{spec}}, progress.ApplyOptions{})
+func (f *deliveryFixture) replaceProgress(spec progresstest.Item) progress.Snapshot {
+	got, err := f.plan.Apply(f.t.Context(), f.sess.ID, progresstest.Edit{Replace: []progresstest.Item{spec}}, progresstest.Turn{})
 	if err != nil {
 		f.t.Errorf("update checklist: %v", err)
 	}
@@ -94,9 +95,9 @@ func newDeliveryFixture(t *testing.T) *deliveryFixture {
 	})
 	id := f.sess.ID
 	testdbseed.InsertWorkflowRun(t, f.store.DB(), "run-1", id, f.sess.ProjectID)
-	f.plan = progress.NewSQLStore(f.store.DB(), f.store)
+	f.plan = progresstest.Over(f.store.DB(), progress.NewSQLStore(f.store.DB(), f.store))
 	f.svc.SetProgress(f.plan)
-	snap := f.replaceProgress(progress.RowSpec{Label: "Verify"})
+	snap := f.replaceProgress(progresstest.Item{Label: "Verify"})
 	run, err := db.New(f.store.DB()).ActiveWorkflowRunBySession(t.Context(), id)
 	testutil.FailErr(t, "active workflow", err)
 	f.run = run
@@ -201,16 +202,16 @@ func TestBlockedDeliveryOwnership(t *testing.T) {
 			}
 		}},
 		{name: "new work at idle write", successor: true, rechecks: 1, atCheck: func(f *deliveryFixture) {
-			f.replaceProgress(progress.RowSpec{Label: "Repair"})
+			f.replaceProgress(progresstest.Item{Label: "Repair"})
 		}},
 		{name: "new work before finish", successor: true, before: func(f *deliveryFixture) {
-			f.replaceProgress(progress.RowSpec{Label: "Repair"})
+			f.replaceProgress(progresstest.Item{Label: "Repair"})
 		}},
 		{name: "progress resolved before finish", before: func(f *deliveryFixture) {
-			f.replaceProgress(progress.RowSpec{Label: "Verified", State: progress.ProgressStateDone})
+			f.replaceProgress(progresstest.Item{Label: "Verified", State: progress.ProgressStateDone})
 		}},
 		{name: "progress resolved at idle write", rechecks: 1, atCheck: func(f *deliveryFixture) {
-			f.replaceProgress(progress.RowSpec{Label: "Verified", State: progress.ProgressStateDone})
+			f.replaceProgress(progresstest.Item{Label: "Verified", State: progress.ProgressStateDone})
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

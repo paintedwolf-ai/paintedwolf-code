@@ -566,6 +566,29 @@ func TestEvaluateWorkerSummaryScoutCompleteWithoutSurveyIsPartial(t *testing.T) 
 	}
 }
 
+type fixedLedger struct{ ledger evidence.Ledger }
+
+func (f fixedLedger) LoadLedger(context.Context, string) (evidence.Ledger, error) {
+	return f.ledger, nil
+}
+
+func TestScoutThatReadTheProjectInAnEarlierRoundMayAnswerWithoutReading(t *testing.T) {
+	binding := evidence.ActiveBinding()
+	if binding == nil || !binding.IsSurveyKind("read") {
+		t.Fatal("reads are not survey evidence")
+	}
+	input := workerSummaryEval(t, workercompletion.WorkerSummaryEvalInput{
+		AgentType: orchestration.ProfilePathExplorer,
+		Report:    workercompletion.WorkerCompletionReport{LegStatus: "complete", Brief: "The handler stays in the main package."},
+	})
+	input.SessionLedger = fixedLedger{evidence.AssembleLedger([]evidence.Record{{Handle: "read#1", Kind: "read", Path: "main.go"}})}
+	eval, err := workercompletion.EvaluateWorkerSummary(t.Context(), input)
+	testutil.FailErr(t, "evaluate worker completion", err)
+	if eval.Status != "complete" {
+		t.Fatalf("eval = %+v", eval)
+	}
+}
+
 func TestEvaluateWorkerSummaryWebResearcherUngroundedURLIsPartial(t *testing.T) {
 	fetchBody := `{"url":"https://docs.example.com/a","content":"ok"}`
 	msgs := []api.Message{

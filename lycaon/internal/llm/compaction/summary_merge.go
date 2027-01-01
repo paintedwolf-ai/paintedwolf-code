@@ -34,50 +34,31 @@ func stampSummaryPage(summary compactionSummary, ordRange summaryOrdRange, pageI
 	return summary
 }
 
-func appendSummaryPage(summary, page compactionSummary) compactionSummary {
-	summary.Facts = appendSummaryItems(summary.Facts, page.Facts, 16)
-	summary.Completed = appendSummaryItems(summary.Completed, page.Completed, 10)
-	summary.Reacquire = appendSummaryItems(summary.Reacquire, page.Reacquire, 16)
+// appendSummaryPage adds a page's items and keeps the whole within tokens.
+func appendSummaryPage(summary, page compactionSummary, tokens int) compactionSummary {
+	summary.Facts = mergeSummaryItems(summary.Facts, page.Facts)
+	summary.Completed = mergeSummaryItems(summary.Completed, page.Completed)
+	summary.Reacquire = mergeSummaryItems(summary.Reacquire, page.Reacquire)
 	summary.SourceContext = sourceref.Merge(summary.SourceContext, page.SourceContext)
-	return summary
+	return boundSummary(summary, tokens)
 }
 
-// appendSummaryItems keeps the newest items up to limit. Duplicates keep their
-// newest position and page range.
-func appendSummaryItems(accepted, page []messageview.ContinuationSummaryItem, limit int) []messageview.ContinuationSummaryItem {
-	if limit <= 0 {
-		return nil
-	}
-	rev := make([]messageview.ContinuationSummaryItem, 0, min(limit, len(accepted)+len(page)))
-	seen := make(map[string]struct{}, min(limit, len(accepted)+len(page)))
-	for _, clues := range [][]messageview.ContinuationSummaryItem{page, accepted} {
-		for i := len(clues) - 1; i >= 0; i-- {
-			if len(rev) == limit {
-				break
-			}
-			item := clues[i]
-			if _, ok := seen[item.Text]; ok {
-				continue
-			}
-			seen[item.Text] = struct{}{}
-			rev = append(rev, item)
+// mergeSummaryItems appends a page. A repeated item keeps its newest position
+// and rests on every page that stated it.
+func mergeSummaryItems(accepted, page []messageview.ContinuationSummaryItem) []messageview.ContinuationSummaryItem {
+	all := append(append([]messageview.ContinuationSummaryItem(nil), accepted...), page...)
+	seen := make(map[string]int, len(all))
+	kept := all[:0:0]
+	for i := len(all) - 1; i >= 0; i-- {
+		if newest, ok := seen[all[i].Text]; ok {
+			kept[newest] = kept[newest].RestingAlsoOn(all[i].Pages())
+			continue
 		}
-		if len(rev) == limit {
-			break
-		}
+		seen[all[i].Text] = len(kept)
+		kept = append(kept, all[i])
 	}
-	slices.Reverse(rev)
-	return rev
-}
-
-func tailSummaryItems(items []messageview.ContinuationSummaryItem, limit int) []messageview.ContinuationSummaryItem {
-	if limit <= 0 || len(items) == 0 {
-		return nil
-	}
-	if len(items) <= limit {
-		return append([]messageview.ContinuationSummaryItem(nil), items...)
-	}
-	return append([]messageview.ContinuationSummaryItem(nil), items[len(items)-limit:]...)
+	slices.Reverse(kept)
+	return kept
 }
 
 type summaryCluePayload struct {
@@ -94,19 +75,16 @@ func summaryCluesJSON(summary messageview.ContinuationSummary) ([]byte, error) {
 	})
 }
 
-// synthesisContext preserves the page budget when a long accepted record is reused,
-// passing the newest items that fit.
+// synthesisContext passes the accepted items that fit the page's share of
+// earlier findings.
 func synthesisContext(record *messageview.Continuation, budget int) *messageview.Continuation {
 	if record == nil {
 		return nil
 	}
 	prior := priorSummary(record)
-	for limit := 16; limit > 0; limit-- {
-		clues := messageview.ContinuationSummary{
-			Facts:     tailSummaryItems(prior.Facts, limit),
-			Completed: tailSummaryItems(prior.Completed, limit),
-			Reacquire: tailSummaryItems(prior.Reacquire, limit),
-		}
+	order := summaryItemOrder(prior)
+	for count := len(order); count > 0; count-- {
+		clues := summaryRecord(withSummaryItems(prior, order[:count]))
 		raw, err := summaryCluesJSON(clues)
 		if err != nil {
 			continue
@@ -122,8 +100,10 @@ func survivingSummaryPageIDs(summary compactionSummary) map[uint64]struct{} {
 	pages := make(map[uint64]struct{})
 	for _, list := range [][]messageview.ContinuationSummaryItem{summary.Facts, summary.Completed, summary.Reacquire} {
 		for _, item := range list {
-			if item.PageID > 0 {
-				pages[item.PageID] = struct{}{}
+			for _, page := range item.Pages() {
+				if page.PageID > 0 {
+					pages[page.PageID] = struct{}{}
+				}
 			}
 		}
 	}
@@ -133,8 +113,10 @@ func survivingSummaryPageIDs(summary compactionSummary) map[uint64]struct{} {
 func ordCoveredBySummary(ord int64, summary compactionSummary) bool {
 	for _, list := range [][]messageview.ContinuationSummaryItem{summary.Facts, summary.Completed, summary.Reacquire} {
 		for _, item := range list {
-			if ord >= item.StartOrd && ord <= item.EndOrd {
-				return true
+			for _, page := range item.Pages() {
+				if ord >= page.StartOrd && ord <= page.EndOrd {
+					return true
+				}
 			}
 		}
 	}

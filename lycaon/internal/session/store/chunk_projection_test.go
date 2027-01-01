@@ -33,10 +33,10 @@ func TestChunkProjectionSurvivesUnrelatedViewInvalidation(t *testing.T) {
 	testutil.FailErr(t, "store reusable summary", projections.PutChunkProjection(t.Context(), sess.ID, "source", projection))
 	_, err = replaceMessage(t.Context(), transcript.Transcript, sess.ID, "unrelated", api.Message{Role: api.MessageRoleAssistant, Content: "new reply"})
 	testutil.FailErr(t, "edit unrelated source", err)
-	_, exists, err := transcript.Compaction.GetCompactionView(t.Context(), sess.ID)
-	testutil.FailErr(t, "check invalidated view", err)
-	if exists {
-		t.Fatal("covered edit did not invalidate the full view")
+	current, err := transcript.Compaction.CompactionViewCurrent(t.Context(), sess.ID, rows[1].Ord, rows[1].ID, rows[1].Seq)
+	testutil.FailErr(t, "check outdated view", err)
+	if current {
+		t.Fatal("covered edit left the full view current")
 	}
 	got, ok, err := projections.GetChunkProjection(t.Context(), sess.ID, "source")
 	testutil.FailErr(t, "read reusable summary", err)

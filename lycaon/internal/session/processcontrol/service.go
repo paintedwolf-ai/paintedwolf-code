@@ -76,24 +76,13 @@ func (s *Service) SetCommandEnded(fn func(ctx context.Context, projectID string)
 func (s *Service) SetLoop(waits Waits, nudges Nudges) { s.waits, s.nudges = waits, nudges }
 func (s *Service) SetWatches(watches *watch.Store)    { s.watches = watches }
 
-// LedgerJobs returns the session's running commands, those whose exit it has
-// not been shown, and any watch on them.
+// LedgerJobs returns the session's running commands and those whose exit it has
+// not been shown.
 func (s *Service) LedgerJobs(sessionID string) []bgprocess.JobSnapshot {
 	if s == nil || s.Background == nil {
 		return nil
 	}
-	jobs := s.unshownJobs(sessionID, s.Background.LedgerJobs(sessionID))
-	if len(jobs) == 0 || !s.watches.Configured() {
-		return jobs
-	}
-	watched := s.watches.WatchedCommandHandles(context.Background(), sessionID)
-	if len(watched) == 0 {
-		return jobs
-	}
-	for i := range jobs {
-		jobs[i].WatchHandle = watched[jobs[i].Handle]
-	}
-	return jobs
+	return s.unshownJobs(sessionID, s.Background.LedgerJobs(sessionID))
 }
 
 func (s *Service) unshownJobs(sessionID string, jobs []bgprocess.JobSnapshot) []bgprocess.JobSnapshot {

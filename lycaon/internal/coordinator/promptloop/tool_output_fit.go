@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/agentpresence"
 	"github.com/lycaon/lycaon/internal/datamark"
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -148,9 +149,6 @@ func (l *toolBatch) fitToolOutputToProjectedWire(
 ) (singleToolOutcome, bool) {
 	frameSource := run.presentation(toolOrigin, tc.Name).source
 	effectiveMaxBytes := limits.MaxToolResultBytes
-	if tooloutput.IsOverlayPromoteTool(tc.Name) {
-		effectiveMaxBytes = tooloutput.OverlayToolResultMaxBytes(effectiveMaxBytes)
-	}
 	framing := toolOutputFraming{
 		frameSource:     frameSource,
 		wireHeaderBytes: l.toolWireProjectionOverhead(ctx, sess, tc, toolOrigin, *run, toolCtx),
@@ -173,6 +171,9 @@ func (l *toolBatch) fitToolOutputToProjectedWire(
 	projected := l.fitMeasuredToolOutput(ctx, sess, tc, run, framing, effectiveMaxBytes, limits, measureProjected)
 	if projected.reject != nil {
 		*run = l.Tools.refuseOutputDelivery(ctx, sess, tc, toolCtx, *run, projected.reject.Code, projected.reject.Data)
+		if run.interruption != nil {
+			return singleToolOutcome{}, false
+		}
 	} else if run.facts.Resolution() != api.ToolResultOutcomeRejected {
 		return singleToolOutcome{}, false
 	}
@@ -227,14 +228,6 @@ func (l *toolBatch) fitMeasuredToolOutput(
 		measuredOverhead := actualWireBytes - len(run.content) - len(projected.facts.HostNote) - datamarkReserve
 		framing.wireHeaderBytes = max(framing.wireHeaderBytes+excess, measuredOverhead)
 	}
-}
-
-func deliveryLimit(limits settings.SessionLimits, toolName string) int {
-	effectiveMaxBytes := limits.MaxToolResultBytes
-	if tooloutput.IsOverlayPromoteTool(toolName) {
-		effectiveMaxBytes = tooloutput.OverlayToolResultMaxBytes(effectiveMaxBytes)
-	}
-	return effectiveMaxBytes
 }
 
 // enforceCommittedToolWireCap verifies a committed tool result still fits

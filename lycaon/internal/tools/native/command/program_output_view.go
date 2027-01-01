@@ -119,11 +119,15 @@ type trackedInputRedirection struct {
 	inner commandprogram.InputRedirection
 	paths *projectpaths.ProgramPaths
 	run   *programRun
+	use   func(context.Context, commandprogram.InputDestination) toolcontract.ReadUse
 }
 
 func (in *trackedInputRedirection) OpenInput(ctx context.Context, destination commandprogram.InputDestination) (io.ReadCloser, error) {
 	if err := in.run.checkFile(ctx, in.paths, "redirect", destination.Target.Value, false); err != nil {
 		return nil, err
+	}
+	if in.use != nil {
+		destination.Use = in.use(ctx, destination)
 	}
 	rc, err := in.inner.OpenInput(ctx, destination)
 	if err != nil || rc == nil {
@@ -165,11 +169,21 @@ func (p *programPublication) wrapOutput(pub commandprogram.OutputPublication, pa
 	return &trackedOutputPublication{inner: pub, paths: paths, run: p.run}
 }
 
-func (p *programPublication) wrapInput(in commandprogram.InputRedirection, paths *projectpaths.ProgramPaths) commandprogram.InputRedirection {
+func (p *programPublication) wrapInput(in commandprogram.InputRedirection, paths *projectpaths.ProgramPaths, use func(context.Context, commandprogram.InputDestination) toolcontract.ReadUse) commandprogram.InputRedirection {
 	if in == nil || p == nil || p.run == nil {
 		return in
 	}
-	return &trackedInputRedirection{inner: in, paths: paths, run: p.run}
+	return &trackedInputRedirection{inner: in, paths: paths, run: p.run, use: use}
+}
+
+// inputUse is what the command behind an input redirect does with it. Without
+// one known command it may do anything.
+func (d *ProgramDispatcher) inputUse(ctx context.Context, destination commandprogram.InputDestination) toolcontract.ReadUse {
+	if len(destination.Reader) == 0 {
+		return toolcontract.ReadUseOf(toolcontract.AllCommandEffects())
+	}
+	use := d.effects.commandsUse(ctx, [][]string{destination.Reader.Values()}, 0)
+	return toolcontract.ReadUseOf(use.effects | destination.ReaderStreams)
 }
 
 type scopedSource struct {

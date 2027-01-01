@@ -24,6 +24,7 @@ const (
 	NativeOperations    = PlatformTools + "/native-operations.yaml"
 	LycaonTools         = PlatformTools + "/lycaon-tools.yaml"
 	RecordRelations     = PlatformTools + "/record-relations.yaml"
+	ConditionKinds      = PlatformTools + "/condition-kinds.yaml"
 	ToolSchemasDir      = PlatformTools + "/schemas"
 	ToolProfilesDir     = PlatformTools + "/profiles"
 	PlatformShared      = Platform + "/shared"
@@ -54,6 +55,7 @@ const (
 	Compaction          = PlatformHost + "/compaction.yaml"
 	ComposePolicy       = PlatformHost + "/compose-policy.yaml"
 	CoordinatorFlow     = PlatformHost + "/coordinator-flow.yaml"
+	VerdictMembers      = PlatformHost + "/verdict-members.yaml"
 	ContentAuthority    = PlatformHost + "/content-authority.yaml"
 	DesignKitUsage      = PlatformHost + "/design-kit-usage.yaml"
 	SecretUsage         = PlatformHost + "/secret-usage.yaml"
@@ -213,6 +215,7 @@ var consumedPackYAMLFiles = map[Rel]struct{}{
 	Compaction:               {},
 	ComposePolicy:            {},
 	CoordinatorFlow:          {},
+	VerdictMembers:           {},
 	ContentAuthority:         {},
 	DesignKitUsage:           {},
 	SecretUsage:              {},

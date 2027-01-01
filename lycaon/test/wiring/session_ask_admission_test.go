@@ -68,20 +68,20 @@ func TestAskWorkerToolsRefuseMutatingDispatchAndContinuation(t *testing.T) {
 	tc.Source.Roots[0].ID = tc.Source.ActiveRootID
 	tc.Source.AskMode, tc.Source.ReadOnly = true, true
 	tc.Identity.ToolCallID = "deny-write"
-	_, err = h.ToolRegistry.Run(ctx, "task", TaskToolArgs(orchestration.ProfileImplementer, "Modify file.", "src/main.go"), tc)
+	_, err = h.StartWorker(t, tc, TaskToolArgs(orchestration.ProfileImplementer, "Modify file.", "src/main.go"))
 	requireAskRejection(t, err)
 	assertAskWorkers(t, h, sess, 0)
 
 	tc.Identity.ToolCallID = "start-reader"
 	reader := TaskToolArgs(orchestration.ProfileRepoResearcher, "Read the repository.")
 	reader["name"] = "reader"
-	_, err = h.ToolRegistry.Run(ctx, "task", reader, tc)
+	_, err = h.StartWorker(t, tc, reader)
 	testutil.FailErr(t, "start a read-scoped worker", err)
 	tc.Identity.ToolCallID = "deny-reader-to-writer"
 	tc.Turn.TurnWorkerRoster = ObserveTurnWorkerRoster(t, ctx, h, sess.ID)
-	_, err = h.ToolRegistry.Run(ctx, "instruct_worker", map[string]any{
-		"worker": "reader", "instructions": "Modify file.", "agent_type": orchestration.ProfileImplementer,
-	}, tc)
+	_, err = h.InstructWorker(t, tc, map[string]any{
+		"worker_id": "reader", "text": "Modify file.", "agent_type": orchestration.ProfileImplementer,
+	})
 	requireAskRejection(t, err)
 	assertAskWorkers(t, h, sess, 1)
 	var profile, scope string

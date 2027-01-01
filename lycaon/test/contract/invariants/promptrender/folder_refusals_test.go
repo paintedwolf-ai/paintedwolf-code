@@ -1,6 +1,7 @@
 package promptrender
 
 import (
+	"slices"
 	"testing"
 
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
@@ -22,7 +23,7 @@ func TestFolderRefusalsNameTheFoldersOfTheCase(t *testing.T) {
 	contractcheck.FailErr(t, "build harness", err)
 	var summary CartesianSummary
 	contractcheck.FailErr(t, "deliver folder refusals", runFolderRefusals(ctx, stock, h, cells, &summary))
-	if violations := append(summary.Violations, summary.CoordinatingReadOnlyViolations...); len(violations) > 0 {
+	if violations := slices.Concat(summary.Violations, summary.CoordinatingReadOnlyViolations); len(violations) > 0 {
 		t.Fatal(violations)
 	}
 }

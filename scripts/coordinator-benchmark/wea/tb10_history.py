@@ -2,6 +2,7 @@
 
 from uuid import uuid4
 
+import plan_rows
 from capture_storage import ledger_path
 from vocab_catalog import require_declared_members
 from harness_requests import source_restore_request, source_write_request
@@ -66,7 +67,7 @@ def exercise_landed_history(app, project, session_id, project_id, root_id, varia
     baseline = next((row for row in versions if row["content_sha256"] == baseline_sha and row["root_id"] == root_id), {})
     app.request(prompts, {"operation_id": str(uuid4()), "text": prompt})
     capture(_wait_pending(app, session_id))
-    _send_tool_call(app, session_id, "update_progress", {"replace": [{"label": progress}]})
+    _send_tool_call(app, session_id, "command", plan_rows.add(progress))
     worker = _run_write_worker_edit(
         app, db, session_id, goal=f"Edit {TARGET}", scope_paths=[TARGET], worker_name="tb10-history",
         commands=[f"cat {TARGET}", f"edit --path {TARGET} --old-string 'pre-landing line' --new-string 'worker landed line'"],

@@ -19,8 +19,10 @@ type recordingLease struct {
 	omitted  int
 }
 
-func (l *recordingLease) ObservedHosts() []confine.EgressHost { return l.hosts }
-func (l *recordingLease) HostsOmitted() int                   { return l.omitted }
+func (l *recordingLease) ObservedHosts() []confine.EgressHost         { return l.hosts }
+func (l *recordingLease) OnListening(func()) bool                     { return true }
+func (l *recordingLease) Listening(context.Context) ([]uint16, error) { return nil, nil }
+func (l *recordingLease) HostsOmitted() int                           { return l.omitted }
 
 func (l *recordingLease) Refusals() confine.SandboxRefusals {
 	l.mu.Lock()

@@ -20,7 +20,7 @@ type SyntaxFindingState struct {
 }
 
 // SyntaxFindingTools are the calls that leave changed files.
-var SyntaxFindingTools = []string{"command", "python", "restore_version", "promote_overlay"}
+var SyntaxFindingTools = []string{"command", "python", "restore_version"}
 
 // SyntaxFindingStates crosses the age of the faults, what the check expected,
 // how many files have them and whether all are named, and the reasons why a file

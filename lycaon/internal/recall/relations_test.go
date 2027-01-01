@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/recall"
@@ -160,7 +161,7 @@ func TestHandleNamesOneResultAcrossHistoryEdits(t *testing.T) {
 	}
 	var before []taken
 	for i := range 4 {
-		message, handle := tr.deliver(t, coordinatorSession, "command_output", fmt.Sprintf("result %d\nsecond line\n\nlast of %d\n", i, i))
+		message, handle := tr.deliver(t, coordinatorSession, "command", fmt.Sprintf("result %d\nsecond line\n\nlast of %d\n", i, i))
 		text, gaps := tr.lines(t, handle)
 		if len(text) != 4 || len(gaps) != 0 {
 			t.Fatalf("%s = %q with gaps %v, want its four lines", handle, text, gaps)
@@ -206,7 +207,7 @@ func TestHandleNamesOneResultAcrossHistoryEdits(t *testing.T) {
 
 	tr.rewind(t, before[2].message)
 	check("a rewind", 2)
-	_, next := tr.deliver(t, coordinatorSession, "command_output", "something else\n")
+	_, next := tr.deliver(t, coordinatorSession, "command", "something else\n")
 	if slices.ContainsFunc(before, func(was taken) bool { return was.handle == next }) {
 		t.Errorf("the next result took the earlier handle %s", next)
 	}
@@ -224,7 +225,7 @@ func TestHandleNamesOneResultAcrossHistoryEdits(t *testing.T) {
 // own first, when it reads which session each line is from, and is refused otherwise.
 func TestLinesNeverMixSessions(t *testing.T) {
 	tr := newTranscript(t)
-	_, own := tr.deliver(t, coordinatorSession, "command_output", "own\n")
+	_, own := tr.deliver(t, coordinatorSession, "command", "own\n")
 	if text, _ := tr.lines(t, own); !slices.Equal(text, []string{"own"}) {
 		t.Fatalf("own lines = %q", text)
 	}
@@ -232,7 +233,7 @@ func TestLinesNeverMixSessions(t *testing.T) {
 	if rows, _, err := tr.readers.ObservationLines(t.Context(), unpinned); err != nil || len(rows) != 1 {
 		t.Fatalf("a handle in one session = %v, %v, want its line", rows, err)
 	}
-	_, other := tr.deliver(t, workerSession, "command_output", "worker\n")
+	_, other := tr.deliver(t, workerSession, "command", "worker\n")
 	if other != own {
 		t.Fatalf("worker handle %s differs from %s; the case is not covered", other, own)
 	}
@@ -249,7 +250,7 @@ func TestLinesNeverMixSessions(t *testing.T) {
 		t.Fatalf("lines that do not say their session = %v, want session_id required", err)
 	}
 	// A result in a session this caller cannot reach makes nothing ambiguous.
-	tr.deliver(t, siblingSession, "command_output", "sibling\n")
+	tr.deliver(t, siblingSession, "command", "sibling\n")
 	worker := tr.bind(recordrelations.Topology{SessionID: workerSession, WorkerID: "w1", IsWorker: true})
 	rows, _, err = worker.ObservationLines(t.Context(), unpinned)
 	if err != nil || len(rows) != 1 || rows[0].Text != "worker" {
@@ -260,9 +261,9 @@ func TestLinesNeverMixSessions(t *testing.T) {
 // A body is stated incomplete when it was cut or its bytes are gone.
 func TestUnretainedBodyIsStated(t *testing.T) {
 	tr := newTranscript(t)
-	_, whole := tr.deliver(t, coordinatorSession, "command_output", "whole\n")
-	_, cut := tr.deliver(t, coordinatorSession, "command_output", strings.Repeat("line\n", evidence.EvidenceCaptureBodyCapBytes/5+10))
-	_, lost := tr.deliver(t, coordinatorSession, "command_output", "lost\n")
+	_, whole := tr.deliver(t, coordinatorSession, "command", "whole\n")
+	_, cut := tr.deliver(t, coordinatorSession, "command", strings.Repeat("line\n", evidence.EvidenceCaptureBodyCapBytes/5+10))
+	_, lost := tr.deliver(t, coordinatorSession, "command", "lost\n")
 	_, err := tr.db.ExecContext(t.Context(), `UPDATE evidence_records SET content_blob_sha256 = ? WHERE handle = ?`, strings.Repeat("0", 64), lost)
 	testutil.FailErr(t, "lose body", err)
 	const summary = "summary#1"
@@ -287,7 +288,7 @@ func TestOneStatementReadsTheChatOnce(t *testing.T) {
 	tr := newTranscript(t)
 	var handles []string
 	for i := range 5 {
-		_, handle := tr.deliver(t, coordinatorSession, "command_output", fmt.Sprintf("result %d\n", i))
+		_, handle := tr.deliver(t, coordinatorSession, "command", fmt.Sprintf("result %d\n", i))
 		handles = append(handles, handle)
 	}
 	readable := func(ctx context.Context, handle string) bool {
@@ -361,16 +362,15 @@ func deref(s *string) string {
 	return *s
 }
 
-// messages holds what recall's history returns, in the same order and with the
-// same bodies, and message_parts holds the calls and results of its record form.
-func TestMessagesMatchHistory(t *testing.T) {
+// messages holds the transcript in its order, and message_parts the calls and
+// results of each message.
+func TestMessagesHoldTheTranscript(t *testing.T) {
 	tr := newTranscript(t)
 	call := api.ToolCall{ID: "call-1", Name: "read", Args: map[string]any{"path": "notes.txt"}}
 	testutil.FailErr(t, "append turn", tr.st.Transcript.AppendMessages(t.Context(), coordinatorSession,
 		api.Message{ID: uuid.NewString(), Role: api.MessageRoleUser, Content: "read the notes"},
 		api.Message{ID: uuid.NewString(), Role: api.MessageRoleAssistant, Content: "reading", ToolCalls: []api.ToolCall{call}},
 	))
-	tr.deliver(t, coordinatorSession, "read", `{"path":"notes.txt","content":"first\nsecond"}`)
 	// An older chat can hold a call that was answered while it still ran.
 	running := &api.ToolResult{Tool: "grep", ToolCallID: "call-2", Content: "running", Outcome: api.ToolResultOutcomeCompleted,
 		Process: &api.ToolProcessHandle{Handle: "held-1", Running: true}}
@@ -378,95 +378,85 @@ func TestMessagesMatchHistory(t *testing.T) {
 		api.Message{ID: uuid.NewString(), Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: "call-2", Name: "grep", Args: map[string]any{"pattern": "x"}}}},
 		api.Message{ID: uuid.NewString(), Role: api.MessageRoleTool, Origin: api.MessageOriginTool, Content: "running", ToolResult: running},
 	))
-
-	history := func(request recall.HistoryRequest) []recall.HistoryEntry {
-		t.Helper()
-		result, err := tr.svc.Answer(t.Context(), recall.Request{Caller: recall.Caller{SessionID: coordinatorSession, ProjectID: projectID}, History: &request})
-		testutil.FailErr(t, "read history", err)
-		return result.History.Entries
-	}
 	rows, gaps, err := tr.readers.Messages(t.Context(), recordrelations.Request{})
 	testutil.FailErr(t, "read messages", err)
-	index := history(recall.HistoryRequest{ThroughOrd: rows[len(rows)-1].Ord})
-	if len(rows) != 5 || len(index) != len(rows) || len(gaps) != 0 {
-		t.Fatalf("messages %d, history %d, gaps %v", len(rows), len(index), gaps)
+	want := []struct{ role, body, part string }{
+		{"user", "read the notes", ""}, {"assistant", "reading", "read call-1"}, {"assistant", "", "grep call-2"}, {"tool", "running", "grep call-2"},
+	}
+	if len(rows) != len(want) || len(gaps) != 0 {
+		t.Fatalf("%d messages with gaps %v, want %d", len(rows), gaps, len(want))
 	}
 	for i, row := range rows {
-		if row.MessageId != index[i].MessageID || row.Ord != index[i].Ord || string(row.Role) != index[i].Role || row.SourceSeq != index[i].Seq {
-			t.Errorf("message %d = %+v, history %+v", i, row, index[i])
-		}
-		if text := history(recall.HistoryRequest{MessageID: row.MessageId}); len(text) != 1 || text[0].Content != row.Body {
-			t.Errorf("body of message %d = %q, history %+v", i, row.Body, text)
-		}
-		var record struct {
-			ToolCalls  []api.ToolCall  `json:"tool_calls"`
-			ToolResult *api.ToolResult `json:"tool_result"`
-		}
-		full := history(recall.HistoryRequest{MessageID: row.MessageId, Format: "record"})
-		testutil.FailErr(t, "decode record", json.Unmarshal([]byte(full[0].Content), &record))
-		var want, got []string
-		if record.ToolResult != nil {
-			want = append(want, record.ToolResult.Tool+" "+record.ToolResult.ToolCallID)
-		}
-		for _, call := range record.ToolCalls {
-			want = append(want, call.Name+" "+call.ID)
+		if string(row.Role) != want[i].role || row.Body != want[i].body || i > 0 && row.Ord <= rows[i-1].Ord {
+			t.Errorf("message %d = %+v, want %+v", i, row, want[i])
 		}
 		parts, _, err := tr.readers.MessageParts(t.Context(), recordrelations.Request{Equal: map[string]any{"message_id": row.MessageId}})
 		testutil.FailErr(t, "read parts", err)
+		got := ""
 		for _, part := range parts {
 			if part.ToolCallId != nil {
-				got = append(got, deref(part.Tool)+" "+*part.ToolCallId)
+				got += deref(part.Tool) + " " + *part.ToolCallId
 			}
 		}
-		if !slices.Equal(got, want) {
-			t.Errorf("parts of message %d = %q, history record %q", i, got, want)
+		if got != want[i].part {
+			t.Errorf("parts of message %d = %q, want %q", i, got, want[i].part)
 		}
 	}
 }
 
-// observations and observation_lines hold what recall answers for each handle
-// it indexes. It indexes web results by address alone.
-func TestObservationsMatchRecall(t *testing.T) {
+// Each recorded result has its place and its lines, and a search for its handle
+// answers with the same columns.
+func TestObservationsHoldWhatWasRecorded(t *testing.T) {
 	tr := newTranscript(t)
-	tr.deliver(t, coordinatorSession, "read", `{"path":"notes.txt","offset":4,"end_line":5,"content":"fourth\nfifth"}`)
-	tr.deliver(t, coordinatorSession, "command_output", "built\n\nin 3 seconds")
-	tr.deliver(t, workerSession, "git_log", "commit needle")
+	type place struct {
+		tool, path, text string
+		line, end        int64
+	}
+	want := map[string]place{}
+	record := func(session, tool, content string, p place) {
+		t.Helper()
+		_, handle := tr.deliver(t, session, tool, content)
+		p.tool = tool
+		want[session+"/"+handle] = p
+	}
+	record(coordinatorSession, "read", `{"path":"notes.txt","offset":4,"end_line":5,"content":"fourth\nfifth"}`, place{path: "notes.txt", text: "fourth\nfifth", line: 4, end: 5})
+	record(coordinatorSession, "command", "built\n\nin 3 seconds", place{text: "built\n\nin 3 seconds"})
+	record(workerSession, "git_log", "commit needle", place{text: "commit needle"})
+	number := func(n *int64) int64 {
+		if n == nil {
+			return 0
+		}
+		return *n
+	}
 	rows := tr.observations(t, nil)
-	if len(rows) != 3 {
-		t.Fatalf("observations = %v, want three", rows)
+	if len(rows) != len(want) {
+		t.Fatalf("observations = %v, want %d", rows, len(want))
 	}
 	for key, row := range rows {
-		result := tr.answer(t, coordinator(), "handle:"+row.HandleId, recall.WidenDefault)
-		i := slices.IndexFunc(result.Hits, func(hit recall.Hit) bool { return hit.SessionID == row.SessionId && hit.Handle == row.HandleId })
-		if i < 0 {
-			t.Errorf("recall has no %s: %+v", key, result)
-			continue
-		}
-		hit := result.Hits[i]
-		type fields struct {
-			kind, tool, path, url, agent, trust string
-			line, end                           int64
-			untrusted                           bool
-		}
-		number := func(n *int64) int64 {
-			if n == nil {
-				return 0
-			}
-			return *n
-		}
-		got := fields{row.Kind, row.Tool, deref(row.Path), deref(row.Url), deref(row.AgentType), deref(row.Trust), number(row.Line), number(row.EndLine), row.Untrusted != 0}
-		want := fields{hit.Kind, hit.Tool, hit.Path, hit.URL, hit.AgentType, hit.Trust, int64(hit.Line), int64(hit.EndLine), hit.Untrusted}
-		if got != want {
-			t.Errorf("%s = %+v, recall %+v", key, got, want)
-		}
 		lines, _, err := tr.readers.ObservationLines(t.Context(), recordrelations.Request{Equal: map[string]any{"handle_id": row.HandleId, "session_id": row.SessionId}})
 		testutil.FailErr(t, "read lines of "+key, err)
-		var text []string
-		for _, line := range lines {
-			text = append(text, line.Text)
+		text := make([]string, len(lines))
+		for i, line := range lines {
+			text[i] = line.Text
 		}
-		if strings.Join(text, "\n") != strings.Join(hit.Body, "\n") {
-			t.Errorf("%s reads %q, recall %q", key, text, hit.Body)
+		got := place{tool: row.Tool, path: deref(row.Path), text: strings.Join(text, "\n"), line: number(row.Line), end: number(row.EndLine)}
+		if want[key].path == "" {
+			got.path = ""
+		}
+		if got != want[key] {
+			t.Errorf("%s = %+v, want %+v", key, got, want[key])
+		}
+		matches, _, err := tr.search(t, coordinator(), map[string]any{"query": "handle:" + row.HandleId}, 0)
+		testutil.FailErr(t, "search "+key, err)
+		i := slices.IndexFunc(matches, func(m recordrelations.SearchRow) bool {
+			return m.SessionId == row.SessionId && deref(m.HandleId) == row.HandleId
+		})
+		if i < 0 {
+			t.Errorf("no search finds %s: %+v", key, matches)
+			continue
+		}
+		if m := matches[i]; m.Kind != row.Kind || deref(m.Tool) != row.Tool || deref(m.Path) != deref(row.Path) || deref(m.Url) != deref(row.Url) || m.RowUntrusted != (row.Untrusted != 0) || deref(m.MessageId) != deref(row.MessageId) {
+			t.Errorf("search for %s = %+v, observation %+v", key, m, row)
 		}
 	}
 }
@@ -509,18 +499,18 @@ func TestSideRecordsFollowTheirCall(t *testing.T) {
 // A result two messages list stays while one of them does.
 func TestRewindKeepsAResultAnEarlierMessageLists(t *testing.T) {
 	tr := newTranscript(t)
-	_, shared := tr.deliver(t, coordinatorSession, "command_output", "shared\n")
-	anchor := tr.deliverHandle(t, coordinatorSession, "command_output", "shown again", shared)
-	_, later := tr.deliver(t, coordinatorSession, "command_output", "later\n")
+	_, shared := tr.deliver(t, coordinatorSession, "command", "shared\n")
+	anchor := tr.deliverHandle(t, coordinatorSession, "command", "shown again", shared)
+	_, later := tr.deliver(t, coordinatorSession, "command", "later\n")
 	tr.rewind(t, anchor)
 	rows := tr.observations(t, nil)
 	for handle, want := range map[string]string{shared: "available", later: "removed"} {
 		if got := rows[coordinatorSession+"/"+handle].Resolution; got != want {
 			t.Errorf("%s = %q, want %q", handle, got, want)
 		}
-		hits := tr.answer(t, coordinator(), "handle:"+handle, recall.WidenDefault).Hits
+		hits := tr.found(t, coordinator(), "handle:"+handle)
 		if found := len(hits) > 0; found != (want == "available") {
-			t.Errorf("recall finds %s: %v, but it is %s", handle, found, want)
+			t.Errorf("a search finds %s: %v, but it is %s", handle, found, want)
 		}
 	}
 }
@@ -593,7 +583,7 @@ func TestAnswersSayWhatFoldersWithheld(t *testing.T) {
 	const open, closed = "folder-open", "folder-closed"
 	record := func(root, others string) string {
 		t.Helper()
-		_, handle := tr.deliver(t, coordinatorSession, "command_output", "a line\n")
+		_, handle := tr.deliver(t, coordinatorSession, "command", "a line\n")
 		_, err := tr.db.ExecContext(t.Context(), `UPDATE evidence_records SET root_id = ?, marks_untrusted = 1, line_ranges = json_set(line_ranges, '$.path_roots', json(?)) WHERE handle = ?`, root, others, handle)
 		testutil.FailErr(t, "place "+handle, err)
 		return handle
@@ -663,9 +653,10 @@ func TestProjectScopeWithoutAProjectStaysInTheChat(t *testing.T) {
 		tr.svc.BindRelations(readers, recall.RelationCaller{ProjectID: project, Topology: recordrelations.Topology{SessionID: coordinatorSession}})
 		rows, _, err := readers.Observations(t.Context(), recordrelations.Request{Equal: map[string]any{"scope": "project"}})
 		testutil.FailErr(t, "read observations", err)
-		hits := tr.answer(t, recall.Caller{SessionID: coordinatorSession, ProjectID: project}, "handle:read#1", recall.WidenProject).Hits
+		hits, _, err := readers.Search(t.Context(), recordrelations.Request{Equal: map[string]any{"query": "handle:read#1", "scope": "project"}})
+		testutil.FailErr(t, "search", err)
 		if len(rows) != want || len(hits) != want {
-			t.Errorf("project %q: %d observations and %d recalled, want %d", project, len(rows), len(hits), want)
+			t.Errorf("project %q: %d observations and %d matches, want %d", project, len(rows), len(hits), want)
 		}
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/lycaon/lycaon/internal/actionoutcome"
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/observability"
 	sessionexecution "github.com/lycaon/lycaon/internal/session/execution"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
@@ -136,33 +137,43 @@ func (s *Execution) RecoverPromptSubmissions(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	drainSessions := make([]string, 0, len(queued))
-	seen := make(map[string]struct{}, len(queued))
-	retentionsBySession := make(map[string][]promptAttachmentRetentionSet)
+	chats := make([]string, 0, len(queued))
+	promptsByChat := make(map[string][]string)
 	for _, prompt := range queued {
-		retentions, retentionErr := s.Attachments.capturePromptAttachmentRetentions(ctx, prompt.ID)
-		if retentionErr != nil {
-			return retentionErr
+		if _, seen := promptsByChat[prompt.SessionID]; !seen {
+			chats = append(chats, prompt.SessionID)
 		}
-		retentionsBySession[prompt.SessionID] = append(retentionsBySession[prompt.SessionID], retentions)
-		if _, ok := seen[prompt.SessionID]; !ok {
-			seen[prompt.SessionID] = struct{}{}
-			drainSessions = append(drainSessions, prompt.SessionID)
+		promptsByChat[prompt.SessionID] = append(promptsByChat[prompt.SessionID], prompt.ID)
+	}
+	return bootrecovery.Each(ctx, "chat", chats, bootrecovery.Self, func(ctx context.Context, sessionID string) error {
+		return s.drainRecoveredPrompts(ctx, sessionID, promptsByChat[sessionID])
+	})
+}
+
+// drainRecoveredPrompts runs the prompts of one chat. A prompt whose attachments
+// cannot be read ends as failed and keeps no other from running.
+func (s *Execution) drainRecoveredPrompts(ctx context.Context, sessionID string, promptIDs []string) error {
+	var failed error
+	retentionSets := make([]promptAttachmentRetentionSet, 0, len(promptIDs))
+	for _, promptID := range promptIDs {
+		retentions, err := s.Attachments.capturePromptAttachmentRetentions(ctx, promptID)
+		if err != nil {
+			// A prompt left queued would pend forever.
+			failed = errors.Join(failed, err, s.Sessions.Submissions.AbandonPromptSubmission(ctx, promptID, err))
+			continue
 		}
+		retentionSets = append(retentionSets, retentions)
 	}
-	for _, sessionID := range drainSessions {
-		retentionSets := retentionsBySession[sessionID]
-		s.background.Go(ctx, func(drainCtx context.Context) {
-			if err := s.Sessions.Submissions.DrainPromptSubmissions(drainCtx, sessionID); err != nil {
-				s.PublishTurnFailure(drainCtx, sessionID, err)
+	s.background.Go(ctx, func(drainCtx context.Context) {
+		if err := s.Sessions.Submissions.DrainPromptSubmissions(drainCtx, sessionID); err != nil {
+			s.PublishTurnFailure(drainCtx, sessionID, err)
+		}
+		cleanupCtx := context.WithoutCancel(drainCtx)
+		for _, retentions := range retentionSets {
+			if err := s.Attachments.reconcilePromptAttachmentRetentions(cleanupCtx, retentions); err != nil && s.responses.Logger != nil {
+				s.responses.Logger.WarnContext(cleanupCtx, "reconcile recovered prompt attachments", "operation_id", retentions.operationID, "error", err)
 			}
-			cleanupCtx := context.WithoutCancel(drainCtx)
-			for _, retentions := range retentionSets {
-				if err := s.Attachments.reconcilePromptAttachmentRetentions(cleanupCtx, retentions); err != nil && s.responses.Logger != nil {
-					s.responses.Logger.WarnContext(cleanupCtx, "reconcile recovered prompt attachments", "operation_id", retentions.operationID, "error", err)
-				}
-			}
-		})
-	}
-	return nil
+		}
+	})
+	return failed
 }

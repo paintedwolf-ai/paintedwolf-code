@@ -68,6 +68,8 @@ var vocabCopyExemptions = []invariants.Exemption{
 	{Call: "check", Finding: "violation", Key: copyIdentity("lycaon-den/src/settings/extensions/extensions-tab.ts", "DEFAULT_TAB", "typed-record", "EventTopic", []string{"project", "settings"}), Reason: "The two extension surfaces index tab choices, independent of event delivery."},
 	{Call: "check", Finding: "violation", Key: copyIdentity("lycaon-den/src/settings/extensions/extensions-tab.ts", "lastTabBySurface", "typed-record", "EventTopic", []string{"project", "settings"}), Reason: "Per-surface tab choices are local state indexed by ExtensionsSurface."},
 	{Call: "check", Finding: "violation", Key: copyIdentity("lycaon-den/src/platform/windows/window-chrome-layout.ts", "WINDOW_CHROME_SIDES", "array", "BrowserButton", []string{"left", "right"}), Reason: "Desktop control placement is independent of mouse input."},
+	{Call: "check", Finding: "violation", Key: copyIdentity("lycaon/internal/worker/promote_conflict.go", "=declaredCauses/CauseBaseTooLarge", "slice", "EventTopic", []string{"project", "worker"}), Reason: "The sides of a file conflict that a cause can name are typed conflictSide values, independent of event delivery."},
+	{Call: "check", Finding: "violation", Key: copyIdentity("lycaon/internal/worker/promote_conflict.go", "=declaredCauses/CauseBaseTooLarge", "slice", "SourceWorkspaceKind", []string{"project", "worker"}), Reason: "The sides of a file conflict that a cause can name are typed conflictSide values, independent of where a source change was recorded."},
 }
 
 // duplicateSetExemptions lists concrete, justified exemptions for identical
@@ -104,7 +106,7 @@ var duplicateSetExemptions = []invariants.Exemption{
 		participant(stockPacks+"platform/host/user-notices/approval_capacity_exceeded.yaml", "/context_schema/optional", "sequence"),
 		participant("lycaon/internal/tools/native/search/invocation.go", "patternRejection=data", "map"),
 	), Reason: "Approval capacity user notices and search pattern budget rejections independently report limit telemetry with the same three field names."},
-	{Call: "check", Finding: "violation", Key: yamlParticipants([]string{"chmod", "chown", "delete", "git_checkout", "git_commit", "git_merge", "git_restore", "git_stash", "plan_from_blueprint", "secret_*", "state_*", "write"},
+	{Call: "check", Finding: "violation", Key: yamlParticipants([]string{"chmod", "chown", "delete", "git_checkout", "git_commit", "git_merge", "git_restore", "git_stash", "secret_*", "write"},
 		stockPacks+"plan/tools/profiles/plan_review_readonly.yaml#/deny_tools",
 		stockPacks+"platform/tools/profiles/explore_readonly.yaml#/deny_tools",
 		stockPacks+"platform/tools/profiles/worker_readonly.yaml#/deny_tools",

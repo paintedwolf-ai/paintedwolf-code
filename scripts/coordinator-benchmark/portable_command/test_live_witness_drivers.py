@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from host_route_stub import host_route
+import plan_rows
 from portable_command import cancel_witness, lifecycle_oracles, live_witness_driver as live
 from portable_command.test_portable_command_harness import create_audit_db
 
@@ -211,7 +212,7 @@ class LiveWitnessDriverTests(unittest.TestCase):
 
             def send_calls(_, session, calls, *, surface):
                 self.assertEqual((session, surface), ('fresh', 'scripted'))
-                executed.extend(call['name'] for call in calls)
+                executed.extend(call['args'] for call in calls)
                 return [('recovery', {'outcome': 'completed', 'content': 'post-cancel-ok\n'})]
 
             app = SimpleNamespace(request=request, wait_for=wait_for)
@@ -225,7 +226,7 @@ class LiveWitnessDriverTests(unittest.TestCase):
             self.assertEqual((meta['exec_count_at_idle'], meta['exec_count_after_wait'], meta['unsettled_children']), (3, 3, 0))
             self.assertTrue(meta['recovery_ok'])
             self.assertEqual(len(prompts), 1)
-            self.assertEqual(executed, ['update_progress', 'command'])
+            self.assertEqual(executed, [plan_rows.add('Post-cancel recovery'), {'command': "printf 'post-cancel-ok\\n'"}])
 
     def test_job_probe_uses_live_handles_and_rejects_cross_session_access(self):
         with tempfile.TemporaryDirectory() as directory:

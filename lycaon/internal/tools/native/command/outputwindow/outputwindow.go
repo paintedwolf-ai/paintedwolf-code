@@ -86,6 +86,10 @@ type Stream struct {
 	Name, Ref, Path string
 	// Complete is false when the capture ended before the stream did.
 	Complete bool
+	// Cut is true when the program wrote more than the capture holds.
+	Cut bool
+	// Unchecked is true when the stream went on past what its screening reached.
+	Unchecked bool
 	// ReadCommand reads a message the window cuts; empty when it cuts none.
 	ReadCommand string
 }
@@ -172,7 +176,7 @@ func (s Sample) Window(ctx context.Context, reach toolreach.Request, stream Stre
 		}
 		// The capture ended before the stream did: deliver the prefix with the
 		// incomplete notice instead of presenting it as the full stream.
-		notice, err := guidance.RenderCommandOutputOmitted(ctx, reach, formatDecimalCommas(0), formatOmittedSize(0), stream.Path, s.lines+1, s.lines+1, s.lines, s.total, stream.Complete, "")
+		notice, err := guidance.RenderCommandOutputOmitted(ctx, reach, formatDecimalCommas(0), formatOmittedSize(0), stream.Path, 0, 0, s.lines, s.total, stream.Complete, stream.Cut, stream.Unchecked, "")
 		if err != nil {
 			return "", window, nil, err
 		}
@@ -187,7 +191,7 @@ func (s Sample) Window(ctx context.Context, reach toolreach.Request, stream Stre
 	omittedLines := s.lines - textfile.CountLines(head) - textfile.CountLines(tail)
 	nextLine := textfile.CountLines(head) + 1
 	endLine := min(nextLine+149, nextLine+omittedLines-1)
-	notice, err := guidance.RenderCommandOutputOmitted(ctx, reach, formatDecimalCommas(omittedLines), formatOmittedSize(start-headEnd), stream.Path, nextLine, max(nextLine, endLine), s.lines, s.total, stream.Complete, stream.ReadCommand)
+	notice, err := guidance.RenderCommandOutputOmitted(ctx, reach, formatDecimalCommas(omittedLines), formatOmittedSize(start-headEnd), stream.Path, nextLine, max(nextLine, endLine), s.lines, s.total, stream.Complete, stream.Cut, stream.Unchecked, stream.ReadCommand)
 	if err != nil {
 		return "", window, nil, err
 	}

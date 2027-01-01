@@ -14,8 +14,8 @@ import (
 
 func TestRecoveredWholeSetRecheckDeadlineCrossedDuringBlockedReadNeverSatisfies(t *testing.T) {
 	h := newWholeSetHarness(t, "parent-rec-deadline")
-	clock := newWW03ManualClock(time.Now().UTC())
-	h.loop.Subscriptions.SetClock(clock)
+	clock := testutil.NewFakeClock(time.Now().UTC())
+	h.loop.Subscriptions.SetClock(fakeProgramClock{clock})
 	gen := h.bumpGen()
 	unk := &workeroutcomes.ReadUnknownError{Kind: workeroutcomes.ReadUnknownReadFailed, SessionID: h.sessionID, Detail: "transient"}
 	h.setReading(workeroutcomes.ParentReading{Known: false, Unknown: unk}, unk)
@@ -92,8 +92,8 @@ func TestRecoveredWholeSetRecheckDeadlineCrossedDuringBlockedReadNeverSatisfies(
 
 func TestRecoveredWholeSetRecheckOtherWinnerPreserved(t *testing.T) {
 	h := newWholeSetHarness(t, "parent-rec-otherwin")
-	clock := newWW03ManualClock(time.Now().UTC())
-	h.loop.Subscriptions.SetClock(clock)
+	clock := testutil.NewFakeClock(time.Now().UTC())
+	h.loop.Subscriptions.SetClock(fakeProgramClock{clock})
 	unk := &workeroutcomes.ReadUnknownError{Kind: workeroutcomes.ReadUnknownReadFailed, SessionID: h.sessionID, Detail: "transient"}
 	h.setReading(workeroutcomes.ParentReading{Known: false, Unknown: unk}, unk)
 

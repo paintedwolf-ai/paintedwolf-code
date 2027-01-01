@@ -82,6 +82,24 @@ describe("ApprovalCard content plan", () => {
       (view.getByTestId("content-apply-approve") as HTMLButtonElement).disabled,
     ).toBe(true);
   });
+
+  it("names the workflow that asks and offers a skip only for reviews that rules ask for", () => {
+    const mount = (workflow?: string) => {
+      const value = contentCheckpoint();
+      value.content_apply = { ...value.content_apply!, workflow };
+      const view = render(() => (
+        <ApprovalCard checkpoint={value} onToolApproval={vi.fn()} onContentApply={vi.fn()} onSkipReviewPath={vi.fn()} />
+      ));
+      const found = {
+        workflow: view.queryByTestId("content-apply-workflow")?.textContent?.includes("Release checks") ?? false,
+        skip: view.queryByTestId("content-apply-skip-face") !== null,
+      };
+      view.unmount();
+      return found;
+    };
+    expect(mount("Release checks")).toEqual({ workflow: true, skip: false });
+    expect(mount()).toEqual({ workflow: false, skip: true });
+  });
 });
 
 describe("evidence on the card", () => {

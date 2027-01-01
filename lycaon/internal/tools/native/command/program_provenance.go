@@ -228,7 +228,7 @@ func (r *programRun) sessionFile(address string) evidence.OriginFile {
 func (r *programRun) sessionAreas() [2]projectroot.SessionAreas {
 	r.provenance.areasOnce.Do(func() {
 		given := projectroot.SessionAreas{Scratch: r.tc.Host.SessionScratchDir, Output: r.tc.Host.SessionOutputDir}
-		r.provenance.areas = [2]projectroot.SessionAreas{given, canonicalSessionAreas(r.tc)}
+		r.provenance.areas = [2]projectroot.SessionAreas{given, r.tc.SessionAreas()}
 	})
 	return r.provenance.areas
 }

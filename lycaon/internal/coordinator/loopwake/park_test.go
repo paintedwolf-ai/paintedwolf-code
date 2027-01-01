@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -38,6 +39,10 @@ type parkFixture struct {
 	resumed   chan WaitDelivery
 	mu        sync.Mutex
 	published []WaitLease
+	// workers are the session's workers, and onWorkers holds while a parked
+	// program waits for them.
+	workers   workeroutcomes.ParentReading
+	onWorkers bool
 }
 
 func newParkFixture(t *testing.T) *parkFixture {
@@ -58,6 +63,7 @@ func newParkFixtureOn(t *testing.T, database *db.Store) *parkFixture {
 	deps.GetSession = func(context.Context, string) (*api.Session, error) {
 		return &api.Session{ID: parkSession, Status: api.SessionStatusIdle}, nil
 	}
+	deps.ParentWorkerReading = func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) { return f.workers, nil }
 	deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) (api.WakeReason, error) { return "", nil }
 	deps.RunWaitResume = func(_ context.Context, _ string, delivery WaitDelivery) (*promptresult.Result, error) {
 		if err := delivery.Admitted(); err != nil {
@@ -90,7 +96,7 @@ func (f *parkFixture) park(t *testing.T, programID, result string) *parkedCall {
 		Effects:  tools.InvocationEffects{Out: call.out},
 	}
 	parked, err := ProgramParking{Subscriptions: f.loop.Subscriptions}.ParkProgram(t.Context(), tctx, tools.ProgramPark{
-		ProgramID: programID, Reason: "sleep 600", Claim: func() bool { return true },
+		ProgramID: programID, Reason: "sleep 600", Claim: func() bool { return true }, OnWorkers: func() bool { return f.onWorkers },
 		Interrupt: func(context.Context) tools.ProgramReceipt {
 			call.interrupted <- struct{}{}
 			return tools.ProgramReceipt{State: api.CommandProgramStateInterrupted, Result: result}
@@ -208,11 +214,7 @@ func TestParkedProgramInterruptions(t *testing.T) {
 			}
 		}},
 		{name: "replacement wait", end: func(t *testing.T, f *parkFixture) {
-			reg := tools.NewDefaultRegistry()
-			testutil.FailErr(t, "register wait", RegisterWaitTool(reg, f.loop.Subscriptions, WaitToolDeps{Store: f.store, WorkerKnown: func(context.Context, string, string) (bool, error) { return true, nil }}))
-			_, err := reg.Run(t.Context(), "wait", map[string]any{"timeout_ms": 60_000},
-				tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: parkSession, ProjectID: testdbseed.DefaultProjectID, ToolCallID: "wait-1", Agent: orchestration.ProfileCoordinator}})
-			testutil.FailErr(t, "replace the wait", err)
+			takeUpWait(t, f.loop, f.store, parkSession, waitOn(WaitTriggerTimer))
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -658,5 +660,49 @@ func TestParkedPhaseAdvancedLookupFailureRetriesAndOutdatedSkips(t *testing.T) {
 	}
 	if _, stillParked := f.loop.Subscriptions.parkedPrograms.Load(parkSession); stillParked {
 		t.Fatal("current PhaseAdvanced did not interrupt parked program")
+	}
+}
+
+// What a running worker asks ends a parked program that waits for workers, and
+// no other. The turn goes on with what the program did, also if the workers'
+// batch has closed or the turn that parked was told of the wake.
+func TestAWorkersQuestionEndsOnlyAProgramThatWaitsForWorkers(t *testing.T) {
+	const partial = `{"program_id":"program-1","state":"interrupted","status":130}`
+	late := map[string]func(*parkFixture){
+		"new": func(*parkFixture) {},
+		"closed batch": func(f *parkFixture) {
+			deps := loopDepsSnapshotForTest(f.loop)
+			deps.WorkflowSource = workflowFixturePorts(closedBatchLoopWF(3))
+			f.loop.SetDeps(deps)
+		},
+		"told": func(f *parkFixture) {
+			f.loop.Observations.promptWorkflow.Store(parkSession, observedWorkflow{sequence: 2})
+		},
+	}
+	for _, wake := range []anchor.ID{anchor.WorkerMessageReceived, anchor.WorkerRoundNotice, anchor.WorkerPrerequisiteBlocked} {
+		for _, onWorkers := range []bool{true, false} {
+			for _, running := range []string{"job-1", "job-2"} {
+				for state, arrange := range late {
+					f := newParkFixture(t)
+					f.workers, f.onWorkers = runningStandalone(running), onWorkers
+					call := f.park(t, "program-1", partial)
+					arrange(f)
+					f.loop.Nudges.deliverNudge(t.Context(), parkSession, pendingLoopWake{
+						wake: wake, legID: "job-1", seq: 1, env: anchor.Envelope{BatchSeq: 1, BatchSeqSet: true},
+					})
+					f.loop.Turns.WaitForAsyncTurns(t.Context())
+					status, winner := f.lease(t, call.parked.LeaseID())
+					if !onWorkers || running != "job-1" {
+						if status != "armed" || len(f.resumed) != 0 {
+							t.Errorf("%s, %s, on workers %t, running %s: lease %s, %d resumed", wake, state, onWorkers, running, status, len(f.resumed))
+						}
+						continue
+					}
+					if status != "resolved" || winner.Outcome != awaitstore.OutcomeInterrupted || winner.Report != partial || len(f.resumed) != 1 {
+						t.Errorf("%s, %s: lease %s winner %+v, %d resumed", wake, state, status, winner, len(f.resumed))
+					}
+				}
+			}
+		}
 	}
 }

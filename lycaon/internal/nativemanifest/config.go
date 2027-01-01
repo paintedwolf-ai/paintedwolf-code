@@ -12,10 +12,8 @@ import (
 )
 
 const (
-	BatchSerial       = "serial"
-	BatchShared       = "shared"
-	TurnOrderNormal   = "normal"
-	TurnOrderTerminal = "terminal"
+	BatchSerial = "serial"
+	BatchShared = "shared"
 )
 
 // Outbound screens a catalog tool may name in secret_reference_surface.
@@ -33,11 +31,15 @@ const (
 	ScopeTool    = "tool"
 
 	// Live resource facts that add control tools to a compiled surface.
-	ResourceFactCommandJobs = "command_jobs"
-	ResourceFactTerminals   = "terminals"
-	ResourceFactPages       = "pages"
-	ResourceFactWatches     = "watches"
+	ResourceFactTerminals = "terminals"
+	ResourceFactPages     = "pages"
 )
+
+// FileChangeDeclarations names calls that change files without a tool-wide capability.
+type FileChangeDeclarations struct {
+	// WhenArg names the argument whose presence makes a call change files.
+	WhenArg map[string]string `yaml:"when_arg"`
+}
 
 // Config holds native tools, the operations command reaches, and their contracts.
 type Config struct {
@@ -48,7 +50,6 @@ type Config struct {
 	Owner                 map[string]string   `yaml:"owner"`
 	BatchPolicy           map[string]string   `yaml:"batch_policy"`
 	BatchConcurrencyLimit map[string]int      `yaml:"batch_concurrency_limit"`
-	TurnOrder             map[string]string   `yaml:"turn_order"`
 	Lifecycle             map[string]string   `yaml:"lifecycle"`
 	AskAllowed            []string            `yaml:"ask_allowed"`
 	GrantTargetScope      map[string]string   `yaml:"grant_target_scope"`
@@ -60,17 +61,24 @@ type Config struct {
 	// LaunchersByResource names the tools that start each resource, except held
 	// calls, whose launchers are DetachAfterBudget. Read ResourceLaunchers.
 	LaunchersByResource map[string][]string `yaml:"resource_launchers"`
-	// WorkerControls names the tools a worker starter brings with it.
-	WorkerControls []string `yaml:"worker_controls"`
 	// SurveyNeutral names bookkeeping tools that neither observe nor act.
 	SurveyNeutral []string `yaml:"survey_neutral"`
 	// ToolClasses lists each tool class's members; ToolClassNames is the closed set.
 	ToolClasses map[string][]string `yaml:"tool_classes"`
+	// RowOperationClasses declares the classes of record write operations. Host
+	// code that judges a call by its class judges a row the same way.
+	RowOperationClasses map[string][]string `yaml:"row_operation_classes"`
+	// RowOwners are subsystem owners that act only through record rows.
+	RowOwners []string `yaml:"row_owners"`
 	// RetiredToolClasses declares the classes a retired tool held when a
 	// published build shipped it, so replayed rows keep their meaning.
 	RetiredToolClasses map[string][]string `yaml:"retired_tool_classes"`
+	// RecordOwners are subsystem owners whose records no native tool serves.
+	RecordOwners []string `yaml:"record_owners"`
 	// MutatesPath names tools that write a path their own arguments declare.
 	MutatesPath []string `yaml:"mutates_path"`
+	// FileChanges declares which calls change files, beside the file_change capability.
+	FileChanges FileChangeDeclarations `yaml:"file_changes"`
 	// MutatesContent names tools whose arguments carry authored file content.
 	MutatesContent []string `yaml:"mutates_content"`
 	// MultiRoot maps path-handling capabilities to tool ids.
@@ -313,7 +321,7 @@ func (c Config) ValidateApprovalReversibility() error {
 
 func validResourceFact(value string) bool {
 	switch value {
-	case ResourceFactCommandJobs, ResourceFactTerminals, ResourceFactPages, ResourceFactWatches:
+	case ResourceFactTerminals, ResourceFactPages:
 		return true
 	default:
 		return false
@@ -371,9 +379,6 @@ func (c Config) ValidateFamilies() error {
 		}
 	}
 	faults = append(faults, c.resourceLauncherFaults(known)...)
-	if err := validateToolList("worker_controls", c.WorkerControls, known); err != nil {
-		faults = append(faults, err.Error())
-	}
 	if len(faults) == 0 {
 		faults = resourceControlFaults(c.ResourceImplied, memberFamily, c.Families)
 	}
@@ -481,15 +486,6 @@ var executionCapabilities = map[string]struct{ protected bool }{
 func validExecutionCapability(value string) bool {
 	_, ok := executionCapabilities[value]
 	return ok
-}
-
-func validTurnOrder(value string) bool {
-	switch value {
-	case TurnOrderNormal, TurnOrderTerminal:
-		return true
-	default:
-		return false
-	}
 }
 
 func validBatchPolicy(value string) bool {

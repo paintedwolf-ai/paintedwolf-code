@@ -188,18 +188,15 @@ func TestSpawnChildMissingKickTemplateSoftFails(t *testing.T) {
 	}
 }
 
-func TestListToolsForPromptSpecOffersWorkersNotDelegation(t *testing.T) {
+func TestListToolsForPromptSpecOffersWorkers(t *testing.T) {
 	fix := setupContextualToolsFixture(t, api.SessionPostureSpec)
 	ctx := context.Background()
 	listed, err := fix.Mgr.Coordinator.Guards.Policy().ListForPrompt(ctx, fix.Sess, fix.ProfileID)
 	testutil.FailErr(t, "list tools", err)
-	if !hasTool(listed, "task") || hasTool(listed, "plan_from_blueprint") {
-		t.Fatalf("spec posture must offer research workers and hide delegation tools, got %v", toolNames(listed))
+	if !startsWorkers(t, fix.Mgr, fix.Sess, fix.ProfileID, "observe_plan") {
+		t.Fatalf("spec posture must offer research workers, got %v", toolNames(listed))
 	}
 	assertPromptCommand(t, listed)
-	if !hasTool(listed, "workflow_compose") {
-		t.Fatal("expected workflow_compose visible in spec posture")
-	}
 	surface, err := fix.Executor.Metadata.FreezeProgramSurface(ctx, platform.ToolFilter{ProfileID: fix.ProfileID, SurfaceID: "observe_plan"}, nil)
 	testutil.FailErr(t, "capture read-only planning surface", err)
 	for _, class := range []toolcontract.CommandEffectClass{toolcontract.CommandReadOnly, toolcontract.CommandMutation, toolcontract.CommandExternalExec, toolcontract.CommandNetworkEgress} {
@@ -211,29 +208,14 @@ func TestListToolsForPromptSpecOffersWorkersNotDelegation(t *testing.T) {
 	}
 }
 
-func TestListToolsForPromptBuildShowsDelegation(t *testing.T) {
-	fix := setupContextualToolsFixture(t, api.SessionPostureBuild)
-	ctx := context.Background()
-	listed, err := fix.Mgr.Coordinator.Guards.Policy().ListForPrompt(ctx, fix.Sess, fix.ProfileID)
-	testutil.FailErr(t, "list tools", err)
-	if !hasTool(listed, "plan_from_blueprint") {
-		t.Fatalf("build posture must show plan_from_blueprint, got %v", toolNames(listed))
-	}
-	if !hasTool(listed, "task") {
-		t.Fatal("expected task visible in build posture")
-	}
-}
-
 func TestListToolsForPromptCoordinatorCeiling(t *testing.T) {
 	fix := setupContextualToolsFixture(t, api.SessionPostureBuild)
 	ctx := context.Background()
 	listed, err := fix.Mgr.Coordinator.Guards.Policy().ListForPrompt(ctx, fix.Sess, fix.ProfileID)
 	testutil.FailErr(t, "list tools", err)
 	assertPromptCommand(t, listed)
-	for _, name := range []string{"plan_from_blueprint", "task"} {
-		if !hasTool(listed, name) {
-			t.Fatalf("coordinator profile should list %q", name)
-		}
+	if !startsWorkers(t, fix.Mgr, fix.Sess, fix.ProfileID, "implement_investigate") {
+		t.Fatal("the coordinator profile should start workers")
 	}
 	surface, err := fix.Executor.Metadata.FreezeProgramSurface(ctx, platform.ToolFilter{ProfileID: fix.ProfileID, SurfaceID: "implement_investigate"}, nil)
 	testutil.FailErr(t, "capture coordinator investigation surface", err)

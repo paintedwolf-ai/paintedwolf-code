@@ -27,7 +27,7 @@ func TestRingBufferReadPageReportsExactEvictionGap(t *testing.T) {
 	buf.Append("stdout", []byte("abc"))
 	buf.Append("stdout", []byte("def"))
 	// Once screening has seen the window, the next append releases the overflow.
-	buf.markScreened(buf.NextCursor())
+	buf.markScreened(buf.NextCursor(), 0)
 	buf.Append("stdout", []byte("g"))
 
 	text, next, available, evicted := buf.ReadPage(0, 5)
@@ -43,7 +43,7 @@ func TestRingBufferTruncation(t *testing.T) {
 	if _, _, truncated := buf.ReadSince(0); truncated {
 		t.Fatal("dropped output that screening has not seen")
 	}
-	buf.markScreened(buf.NextCursor())
+	buf.markScreened(buf.NextCursor(), 0)
 	buf.Append("stdout", []byte("!"))
 	_, _, truncated := buf.ReadSince(0)
 	if !truncated {

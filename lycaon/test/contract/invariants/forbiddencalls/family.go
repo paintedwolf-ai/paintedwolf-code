@@ -25,6 +25,7 @@ var Family = invariants.Family{Name: "forbidden-calls", Invariants: slices.Conca
 	commandDoors,
 	commandSettlement,
 	commandEffects,
+	secretMarks,
 	approvals,
 	concurrency,
 	debugCapture,
@@ -89,6 +90,7 @@ var Family = invariants.Family{Name: "forbidden-calls", Invariants: slices.Conca
 	prompts,
 	readerFacts,
 	reviewFacts,
+	reviewFileChangesCoverage,
 	promptInputs,
 	egressSeams,
 	downloadOwnership,
@@ -114,4 +116,5 @@ var Family = invariants.Family{Name: "forbidden-calls", Invariants: slices.Conca
 	recordWriteEffects,
 	storedMessageChanges,
 	closeoutObservations,
+	writeClassification,
 )}

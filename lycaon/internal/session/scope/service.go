@@ -3,6 +3,7 @@ package scope
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/git"
@@ -35,11 +36,18 @@ type Service struct {
 	trust         *settings.TrustSurfacesStore
 	// history records attachment changes; tool contexts capture its view.
 	history projectroot.History
+	// folders narrows a project's folders to those that a chat's calls reach.
+	folders func(context.Context, *api.Session, []projectroot.RootRef) ([]projectroot.RootRef, error)
 }
 
 func New(store Store) *Service                                 { return &Service{store: store} }
 func (m *Service) SetProjects(projects Projects)               { m.projects = projects }
 func (m *Service) SetTrust(trust *settings.TrustSurfacesStore) { m.trust = trust }
+
+// SetFolders sets what narrows the folders that a prompt lists.
+func (m *Service) SetFolders(folders func(context.Context, *api.Session, []projectroot.RootRef) ([]projectroot.RootRef, error)) {
+	m.folders = folders
+}
 
 // RootHistory is the engine's attachment change record shared by the
 // handlers that change roots and the tool contexts that resolve them.
@@ -144,6 +152,23 @@ func (m *Service) Roots(ctx context.Context, sess *api.Session) ([]projectroot.R
 		return nil, err
 	}
 	return m.checkedWorktreeRoots(ctx, sess, refs)
+}
+
+// HistoryRoots are the session's roots and the project's namespace for files
+// outside them, which recorded changes may name.
+func (m *Service) HistoryRoots(ctx context.Context, sess *api.Session) ([]projectroot.RootRef, error) {
+	roots, err := m.Roots(ctx, sess)
+	if err != nil || m == nil || sess == nil {
+		return roots, err
+	}
+	p, err := m.project(ctx, sess.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	if outside, ok := p.OutsideRef(); ok {
+		roots = append(slices.Clone(roots), outside)
+	}
+	return roots, nil
 }
 
 func (m *Service) checkedWorktreeRoots(ctx context.Context, sess *api.Session, refs []projectroot.RootRef) ([]projectroot.RootRef, error) {

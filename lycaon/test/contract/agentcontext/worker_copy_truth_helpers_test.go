@@ -145,14 +145,13 @@ func rosterMapForCell(cell workerStateMatrixCell, workerName, handle, workspace 
 	return row
 }
 
-var workerToolOps = map[string]workerstate.Operation{
-	"instruct_worker": workerstate.OpInstruct,
-	"answer_decision": workerstate.OpAnswer,
-	"preview_overlay": workerstate.OpPreview,
-	"promote_overlay": workerstate.OpPromote,
-	"reject_overlay":  workerstate.OpReject,
-	"shelve_overlay":  workerstate.OpShelve,
-	"worker_history":  workerstate.OpHistory,
+// workerActs maps the statement of each act to the operation it needs.
+var workerActs = map[string]workerstate.Operation{
+	"INTO instructions":   workerstate.OpInstruct,
+	"FROM result_changes": workerstate.OpPreview,
+	"INTO landings":       workerstate.OpPromote,
+	"INTO rejections":     workerstate.OpReject,
+	"INTO shelvings":      workerstate.OpShelve,
 }
 
 var volatilePromptVars = map[string]bool{
@@ -166,8 +165,8 @@ var volatilePromptVars = map[string]bool{
 	"quiet_minutes": true, "model_calls": true, "estimated_spend_usd": true,
 	"spend_under_cent": true, "latest_message_seq": true, "progress_snapshot": true,
 	"progress_closure_armed": true, "earlier_results": true, "instruction_count": true,
-	"prior_change": true, "workers_to_preview": true,
-	"workers_to_promote": true, "workers_to_reject": true, "workers_to_shelve": true,
+	"prior_change": true, "results_to_preview": true,
+	"results_to_promote": true, "results_to_reject": true, "results_to_shelve": true,
 }
 
 var (

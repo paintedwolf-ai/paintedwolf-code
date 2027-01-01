@@ -301,6 +301,7 @@ func TestWriteRootBrokerReadsScratchFromTheAsk(t *testing.T) {
 		testutil.FailErr(t, "create scratch "+dir, os.MkdirAll(dir, 0o700))
 	}
 	broker := &WriteRootCheckpointBroker{
+		Authority:   settings.BypassApprovalGate{},
 		Store:       testutil.StandaloneChats{},
 		Checkpoints: unusedWriteRootCheckpoints{t: t},
 		Runtime:     approvalstate.NewSandboxPathGrantRuntime(),
@@ -324,9 +325,7 @@ func TestWriteRootBrokerReadsScratchFromTheAsk(t *testing.T) {
 		t.Fatalf("scratch without the invocation's scratch root: %+v, want a silent refusal", got)
 	}
 
-	broker.Rules = func(context.Context, hitl.ActionScope, string) []settings.ApprovalRule {
-		return []settings.ApprovalRule{{Effect: settings.ApprovalEffectDeny}}
-	}
+	broker.Authority = settingstest.Gate(t, settings.ApprovalRule{Category: settings.ApprovalCategoryPath, Pattern: own, Effect: settings.ApprovalEffectDeny})
 	if got := ask(filepath.Join(own, "build"), own); got.Authorized || got.DenialCause != isolation.PathDenialApprovalRule {
 		t.Fatalf("own scratch under a deny rule: %+v, want the rule to refuse it", got)
 	}
@@ -337,22 +336,11 @@ func TestWriteRootBrokerReadsScratchFromTheAsk(t *testing.T) {
 func TestADenyRuleHoldsForReadsInTheChatsOwnFolders(t *testing.T) {
 	cfg := t.TempDir()
 	t.Setenv("LYCAON_CONFIG_DIR", cfg)
-	rule := settings.ApprovalRule{Category: settings.ApprovalCategoryPath, Pattern: "notes", Effect: settings.ApprovalEffectDeny}
-	rules := filepath.Join(t.TempDir(), "approvals.yaml")
-	testutil.FailErr(t, "write rules", os.WriteFile(rules, []byte("rules:\n  - {category: path, pattern: notes, effect: deny}\n"), 0o600))
-	store, err := settings.NewApprovalStoreAt(rules)
-	testutil.FailErr(t, "open approvals", err)
 	broker := &WriteRootCheckpointBroker{
 		Store:       testutil.StandaloneChats{},
 		Checkpoints: unusedWriteRootCheckpoints{t: t},
 		ReadRuntime: approvalstate.NewSandboxPathGrantRuntime(),
-		Authority:   settings.NewRuleApprovalGate(store, settingstest.EmptySources()),
-		Rules: func(_ context.Context, _ hitl.ActionScope, path string) []settings.ApprovalRule {
-			if filepath.Base(path) != rule.Pattern {
-				return nil
-			}
-			return []settings.ApprovalRule{rule}
-		},
+		Authority:   settingstest.Gate(t, settings.ApprovalRule{Category: settings.ApprovalCategoryPath, Pattern: "notes", Effect: settings.ApprovalEffectDeny}),
 	}
 	scratch, output := enginepaths.SessionScratchUnder(cfg, "chat-own"), filepath.Join(cfg, "outputs", "chat-own")
 	for _, folder := range []string{scratch, output} {
@@ -423,9 +411,9 @@ func TestWriteRootAndReadPathBrokerResults(t *testing.T) {
 	}
 
 	broker.ApprovalsDisabled = nil
-	broker.Rules = func(context.Context, hitl.ActionScope, string) []settings.ApprovalRule {
-		return []settings.ApprovalRule{{Effect: settings.ApprovalEffectDeny}}
-	}
+	broker.Authority = settingstest.Gate(t, settings.ApprovalRule{
+		Category: settings.ApprovalCategoryPath, Pattern: "/opt/paintedwolf-broker-test-nonexistent/denied", Effect: settings.ApprovalEffectDeny,
+	})
 	resDeny, err := broker.Authorize(ctx, command.SandboxWriteRootAsk{
 		SessionID: "sess", ProjectDir: projectDir, ProposedWriteRoot: "/opt/paintedwolf-broker-test-nonexistent/denied",
 	})
@@ -434,7 +422,7 @@ func TestWriteRootAndReadPathBrokerResults(t *testing.T) {
 		t.Fatalf("resDeny = %+v, want denied", resDeny)
 	}
 
-	broker.Rules = nil
+	broker.Authority = ruleGate
 	broker.ApprovalsDisabled = func(string) bool { return true }
 	readRes, err := broker.AuthorizeRead(ctx, command.SandboxReadPathAsk{
 		SessionID: "sess", ProjectDir: projectDir, ProposedReadPath: filepath.Join(t.TempDir(), "read_any"),

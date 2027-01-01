@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -234,8 +235,8 @@ func seedPublicationProgram(t *testing.T, st *Repositories, sessionID, programID
 	receiptID := "receipt-" + programID
 	_, err := st.DB().ExecContext(t.Context(), `INSERT INTO invocation_receipts
 		(id, project_id, session_id, tool_call_id, tool_name, contract_digest, args_digest, owner, lifecycle,
-		reversibility, evidence_policy, recovery_policy, status, started_at)
-		VALUES (?, ?, ?, ?, 'command', '', '', 'command', 'effect_attempt', 'irreversible', 'result', 'abandon', 'running', '')`,
+		reversibility, evidence_policy, recovery_policy, status, invoked, started_at)
+		VALUES (?, ?, ?, ?, 'command', '', '', 'command', 'effect_attempt', 'irreversible', 'result', 'abandon', 'running', 1, '')`,
 		receiptID, testdbseed.DefaultProjectID, sessionID, programID)
 	testutil.FailErr(t, "seed invocation receipt", err)
 	_, err = st.DB().ExecContext(t.Context(), `INSERT INTO invocation_programs
@@ -728,8 +729,10 @@ func TestRecoverDirectWritesSkipsDamagedRecordAndRecoversLaterChat(t *testing.T)
 		},
 	))
 
-	// Recovery must succeed overall, skip the damaged record, and recover the healthy chat.
-	testutil.FailErr(t, "RecoverDirectWrites", st.Evidence.RecoverDirectWrites(ctx))
+	// Recovery reports the damaged record alone and recovers the healthy chat.
+	if items, fault := bootrecovery.SplitItems(st.Evidence.RecoverDirectWrites(ctx)); fault != nil || len(items) != 1 || items[0].ID != "01-damaged-direct" {
+		t.Fatalf("unsettled = %v, fault = %v, want the damaged record alone", items, fault)
+	}
 
 	// Healthy chat recovered its origin.
 	healthyOrigins, err := st.Evidence.ExternalCustody(ctx, chatHealthy.ID, "")

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -281,24 +282,24 @@ func (m *Children) RecoverOpenRuns(ctx context.Context) error {
 			}
 		}
 	}
-	paused, err := m.Runs.ListPausedOnChild(ctx)
-	if err != nil {
-		return err
+	var unread error
+	for _, list := range []func(context.Context) ([]api.WorkflowRun, error){m.Runs.ListPausedOnChild, m.Runs.ListRunning} {
+		runs, err := list(ctx)
+		unread = errors.Join(unread, err)
+		if _, fault := bootrecovery.SplitItems(err); fault != nil {
+			return unread
+		}
+		reconcileList(runs)
 	}
-	reconcileList(paused)
-	running, err := m.Runs.ListRunning(ctx)
-	if err != nil {
-		return err
-	}
-	reconcileList(running)
 	if len(deferred) > 0 {
 		m.deferredRecoveryMu.Lock()
 		m.deferredRecovery = append(m.deferredRecovery, deferred...)
 		m.deferredRecoveryMu.Unlock()
 	}
 	pausedHolding, err := m.Runs.ListPausedHoldingWorkers(ctx)
-	if err != nil {
-		return err
+	unread = errors.Join(unread, err)
+	if _, fault := bootrecovery.SplitItems(err); fault != nil {
+		return unread
 	}
 	for i := range pausedHolding {
 		if _, dup := seen[pausedHolding[i].ID]; dup {
@@ -310,7 +311,7 @@ func (m *Children) RecoverOpenRuns(ctx context.Context) error {
 				"run_id", pausedHolding[i].ID, "error", err)
 		}
 	}
-	return nil
+	return unread
 }
 
 func (m *Children) holdUnrecoverableRun(ctx context.Context, run *api.WorkflowRun, cause error) {

@@ -1,12 +1,13 @@
 package invariants_test
 
 import (
-	"github.com/lycaon/lycaon/test/contract/invariants/invariantstest"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/test/contract/invariants/invariantstest"
 
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/invariants"
@@ -697,7 +698,7 @@ func TestACommandNamesTheFolderItWorksIn(t *testing.T) {
 	} {
 		t.Run(literal, func(t *testing.T) {
 			t.Parallel()
-			pkg := literal[:strings.Index(literal, ".")]
+			pkg, _, _ := strings.Cut(literal, ".")
 			result := invariants.Evaluate(invariantstest.Fixture(t, map[string]string{
 				"lycaon/internal/hostcmd/runner.go":        "package hostcmd\n\ntype Request struct {\n\tProjectDir string\n\tRootID string\n}\n",
 				"lycaon/internal/bgprocess/program_job.go": "package bgprocess\n\ntype Folder struct{}\n\ntype ProgramJobSpec struct {\n\tSessionID string\n\tFolder Folder\n}\n",

@@ -55,7 +55,7 @@ func (r *programRun) childOutputs(ctx context.Context, request commandprogram.Op
 		for i, name := range []string{"stdout", "stderr"} {
 			buffer := buffers[i]
 			if data := buffer.Bytes(); len(data) > 0 {
-				err = errors.Join(err, r.retainOutput(context.WithoutCancel(ctx), request.Invocation.Identity.ExecutionID, name, data, result.Complete && !buffer.truncated))
+				err = errors.Join(err, r.retainOutput(context.WithoutCancel(ctx), request.Invocation.Identity.ExecutionID, name, []byte(r.marks.Shown(string(data))), result.Complete && !buffer.truncated))
 			}
 		}
 		return err

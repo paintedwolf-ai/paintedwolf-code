@@ -22,7 +22,7 @@ func TestRequestAuthorityPreservesIndependentReasons(t *testing.T) {
 						want = append(want, api.GateUserRule)
 					}
 					if mask&2 != 0 {
-						facts.Detection = &Match{PackID: "fixture", RuleID: "independent-policy", Level: "critical", External: true, Unrecoverable: true}
+						facts.Detections = []Match{{PackID: "fixture", RuleID: "independent-policy", Level: "critical", External: true, Unrecoverable: true}}
 						want = append(want, api.GateAuthorityMisuse)
 					}
 					verdict, decision := Evaluate(facts, posture)

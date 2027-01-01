@@ -41,22 +41,11 @@ func TestUnpublishedTextRefusesAWaitBeforeItsLease(t *testing.T) {
 
 		var h *Harness
 		var sess *wire.Session
-		var bgHandle, watchHandle string
-		var waitKind, waitTarget string
+		var bgHandle string
 		var leasesAfterRefusal int
 		var parkedLeaseCount int
 		var parkedConditions string
 		var parkedOwnerCallID string
-
-		extractWaitTarget := func(req modelcall.CompletionRequest) {
-			bgHandle = extractJSONHandle(req)
-			watchHandle = extractWatchHandle(req)
-			if watchHandle != "" {
-				waitKind, waitTarget = "watch_match", watchHandle
-			} else {
-				waitKind, waitTarget = "process_done", bgHandle
-			}
-		}
 
 		script := &scriptedTurnLLM{steps: []scriptedTurnStep{
 			{
@@ -73,14 +62,11 @@ func TestUnpublishedTextRefusesAWaitBeforeItsLease(t *testing.T) {
 				// Wait beside a citation that does not resolve is refused before admission (WAIT_HIDDEN_TEXT) and creates 0 leases.
 				text: func(modelcall.CompletionRequest) string { return "Waiting after reading [notes.txt:900]." },
 				calls: func(req modelcall.CompletionRequest) []wire.ToolCall {
-					extractWaitTarget(req)
+					bgHandle = extractJSONHandle(req)
 					return []wire.ToolCall{{
 						ID:   "lease-wait-refused",
-						Name: "wait",
-						Args: map[string]any{
-							"until_complete": true,
-							"conditions":     []any{map[string]any{"kind": waitKind, "handles": []any{waitTarget}}},
-						},
+						Name: "command",
+						Args: map[string]any{"command": "wait " + bgHandle},
 					}}
 				},
 			},
@@ -93,11 +79,8 @@ func TestUnpublishedTextRefusesAWaitBeforeItsLease(t *testing.T) {
 				calls: func(modelcall.CompletionRequest) []wire.ToolCall {
 					return []wire.ToolCall{{
 						ID:   "lease-wait-admitted",
-						Name: "wait",
-						Args: map[string]any{
-							"until_complete": true,
-							"conditions":     []any{map[string]any{"kind": waitKind, "handles": []any{waitTarget}}},
-						},
+						Name: "command",
+						Args: map[string]any{"command": "wait " + bgHandle},
 					}}
 				},
 			},
@@ -130,15 +113,15 @@ func TestUnpublishedTextRefusesAWaitBeforeItsLease(t *testing.T) {
 
 		msgs, err := h.Store.Transcript.GetMessages(t.Context(), sess.ID)
 		testutil.FailErr(t, "get messages", err)
-		refused := toolResults(msgs, "wait", wire.ToolResultOutcomeRejected)
+		refused := callResults(msgs, wire.ToolResultOutcomeRejected, "lease-wait-refused", "lease-wait-admitted")
 		if len(refused) != 1 || !strings.Contains(refused[0].Content, "Code: WAIT_HIDDEN_TEXT") {
 			t.Fatalf("expected 1 WAIT_HIDDEN_TEXT refusal before admission, got %+v", refused)
 		}
 		if leasesAfterRefusal != 0 {
 			t.Fatalf("pre-admission refused wait created %d leases, want 0", leasesAfterRefusal)
 		}
-		if parkedLeaseCount != 1 || parkedOwnerCallID != "lease-wait-admitted" || !strings.Contains(parkedConditions, waitTarget) {
-			t.Fatalf("parked wait lease mismatch: count=%d owner=%q conditions=%q want target %q", parkedLeaseCount, parkedOwnerCallID, parkedConditions, waitTarget)
+		if parkedLeaseCount != 1 || parkedOwnerCallID != "lease-wait-admitted" || !strings.Contains(parkedConditions, "program_done") {
+			t.Fatalf("parked wait lease mismatch: count=%d owner=%q conditions=%q", parkedLeaseCount, parkedOwnerCallID, parkedConditions)
 		}
 		dbApprovals, dbCheckpoints, totalLeases := durableEffectCounts(t, h, sess.ID)
 		if totalLeases != 1 || dbApprovals != 0 || dbCheckpoints != 0 {
@@ -170,7 +153,7 @@ func runMixedReportReload(t *testing.T, drain bool) {
 	t.Run("integrated_run", func(t *testing.T) {
 		var h *Harness
 		script := &scriptedTurnLLM{steps: []scriptedTurnStep{
-			probeSourceStep("comb-probe"),
+			startPlanStep("comb-probe"),
 			bindObjectiveStep("comb-prog", "Run full gate", "sh full_gate.sh", "full"),
 			{
 				calls: func(modelcall.CompletionRequest) []wire.ToolCall {

@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
 	"pgregory.net/rapid"
@@ -238,7 +239,7 @@ func (r *convergeRun) step(rt *rapid.T) {
 		before := "one\n"
 		resp, err := r.world.checkpoints.RequestCheckpoint(ctx, hitl.CheckpointRequest{
 			SessionID: chat, Kind: wire.CheckpointKindContentApply,
-			ContentApply: &hitl.ContentApplyPayload{Tool: "edit", ToolCallID: uuid.NewString(), Path: "notes.txt", Before: &before, After: "two\n"},
+			ContentApply: &hitl.ContentApplyPayload{Tool: toolcontract.ToolWrite, ToolCallID: uuid.NewString(), Path: "notes.txt", Before: &before, After: "two\n"},
 		})
 		testutil.FailErr(t, "open checkpoint", err)
 		r.pending[chat] = append(r.pending[chat], resp.CheckpointID)

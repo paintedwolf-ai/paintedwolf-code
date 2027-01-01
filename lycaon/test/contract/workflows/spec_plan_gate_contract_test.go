@@ -10,7 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/rules/rulestest"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
@@ -43,9 +42,9 @@ func TestSpecPlanGateRejectCodesSubset(t *testing.T) {
 	allowed := []string{"plan-writer", "repo-researcher", "plan-reviewer", "implementer"}
 
 	cases := []specPlanGateCase{
-		{"delegation forbidden", "plan_from_blueprint", nil, stubComplete, nil, "", "SPEC_POSTURE_DELEGATION_FORBIDDEN", "4"},
-		{"state create stub invalid", toolcontract.ToolStateStart, nil, stubInvalid, nil, "", "SPEC_POSTURE_STATE_FORBIDDEN", "4"},
-		{"state create stub valid", toolcontract.ToolStateStart, nil, stubComplete, nil, "", "SPEC_POSTURE_STATE_FORBIDDEN", "4"},
+		{"delegation forbidden", "blueprint_plans.insert", nil, stubComplete, nil, "", "SPEC_POSTURE_DELEGATION_FORBIDDEN", "4"},
+		{"state create stub invalid", "workflow_proposals.insert", nil, stubInvalid, nil, "", "SPEC_POSTURE_STATE_FORBIDDEN", "4"},
+		{"state create stub valid", "workflow_proposals.insert", nil, stubComplete, nil, "", "SPEC_POSTURE_STATE_FORBIDDEN", "4"},
 		{"implementer forbidden", "task", map[string]any{"agent_type": "implementer"}, expandPlan, nil, "", "SPEC_POSTURE_IMPLEMENT_FORBIDDEN", "4"},
 		{"research phase skipped", "task", map[string]any{"agent_type": "repo-researcher"}, scopeBreaking, runstate.SetHostVar(nil, "phase_skipped.research", true), "", "SPEC_POSTURE_PHASE_SKIPPED", "2"},
 		{"stub required critic incomplete", "task", map[string]any{"agent_type": "plan-reviewer"}, "## Goal\n\nx\n", runstate.SetHostVar(nil, "phase_skipped.research", true), "", "SPEC_POSTURE_STUB_REQUIRED", "1"},
@@ -90,7 +89,7 @@ func TestSpecDelegateDenyCarriesPlanProgress(t *testing.T) {
 	plan := "---\nresearch_depth: none\n---\n## Goal\n\nx\n\n## Assumptions\n\nx\n"
 	progress, err := guidance.ComputePlanProgress(t.Context(), shippedPlanMilestones(t), plan, nil, guidance.DispatchSnapshot{})
 	contractcheck.FailErr(t, "guidance.ComputePlanProgress failed", err)
-	out, err := engine.Evaluate(context.Background(), rules.EvalContext{EvalContext: conditions.EvalContext{SessionPosture: api.SessionPostureSpec, ToolName: "plan_from_blueprint", PlanContent: plan}, PlanProgress: progress})
+	out, err := engine.Evaluate(context.Background(), rules.EvalContext{EvalContext: conditions.EvalContext{SessionPosture: api.SessionPostureSpec, ToolName: "blueprint_plans.insert", PlanContent: plan}, PlanProgress: progress})
 	contractcheck.FailErr(t, "engine.Evaluate failed", err)
 	if out.Allowed || out.Code != policycode.SpecPostureDelegationForbidden {
 		t.Fatalf("outcome = %+v", out)

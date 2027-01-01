@@ -38,7 +38,7 @@ func TestDefaultRegistryKeepsOperationsOutsideTheToolRoster(t *testing.T) {
 			t.Errorf("command-only operation %s has no binding", name)
 		}
 	}
-	for _, name := range []string{"restore_version", "skills_read", "source_history"} {
+	for _, name := range []string{"restore_version", "skills_read"} {
 		if definition, found := registry.Definition(name); !found || definition.Handler == nil {
 			t.Errorf("domain tool %s is unavailable", name)
 		}
@@ -61,8 +61,7 @@ func TestCommandEntryBindsRetiredOperationsWithoutCallableTools(t *testing.T) {
 func TestProcessOperationsAreNotCallableTools(t *testing.T) {
 	reg := tools.NewDefaultRegistry()
 	var cmd *command.CommandTool
-	var output *command.CommandOutputTool
-	testutil.FailErr(t, "register command tools", registerCommandTools(reg, nil, sandbox.NewBoundary(sandbox.Config{}, nil), &cmd, &output))
+	testutil.FailErr(t, "register command tools", registerCommandTools(reg, nil, sandbox.NewBoundary(sandbox.Config{}, nil), &cmd))
 	for _, name := range []string{"process_list", "process_signal"} {
 		if _, found := reg.Definition(name); found {
 			t.Fatalf("command operation %s is callable", name)
@@ -71,7 +70,7 @@ func TestProcessOperationsAreNotCallableTools(t *testing.T) {
 }
 
 func TestCommandRegistrationRefusesUndeclaredToolAtCatalogBoundary(t *testing.T) {
-	names := []string{"command", "python", "command_output"}
+	names := []string{"command", "python"}
 	for missing, name := range names {
 		t.Run(name, func(t *testing.T) {
 			entries := map[string]toolschema.Entry{}
@@ -83,8 +82,7 @@ func TestCommandRegistrationRefusesUndeclaredToolAtCatalogBoundary(t *testing.T)
 				testutil.FailErr(t, "build restricted metadata registry", err)
 			}
 			var cmd *command.CommandTool
-			var output *command.CommandOutputTool
-			if err := registerCommandTools(reg, nil, sandbox.NewBoundary(sandbox.Config{}, nil), &cmd, &output); err == nil {
+			if err := registerCommandTools(reg, nil, sandbox.NewBoundary(sandbox.Config{}, nil), &cmd); err == nil {
 				t.Fatal("undeclared command tool registered")
 			}
 			if len(reg.List()) != missing {
@@ -158,9 +156,8 @@ func registerCommandTools(
 	runner *hostcmd.Runner,
 	boundary *sandbox.Boundary,
 	commandTool **command.CommandTool,
-	commandOutputTool **command.CommandOutputTool,
 ) error {
 	var pyRunner *portablePythonRunner
 	var checkObserver *native.CheckObserver
-	return registerCommandToolsWithPython(reg, runner, boundary, nil, commandTool, &checkObserver, commandOutputTool, &pyRunner)
+	return registerCommandToolsWithPython(reg, runner, boundary, nil, commandTool, &checkObserver, &pyRunner)
 }

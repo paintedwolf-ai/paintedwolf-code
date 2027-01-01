@@ -9,6 +9,7 @@ import (
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -236,25 +237,26 @@ func commitRewindSQL(ctx context.Context, s *sqlCore, id, sessionID, anchorMessa
 	return int(removed), nil
 }
 
+func rewindOperationFromRow(row db.ListRewindOperationsForRecoveryRow) (RewindOperation, error) {
+	anchorIDs, err := decodeCheckpointAnchorIDs(row.CheckpointAnchorIdsJson)
+	if err != nil {
+		return RewindOperation{}, err
+	}
+	return RewindOperation{
+		ID: row.ID, SessionID: row.SessionID, AnchorMessageID: row.AnchorMessageID,
+		InputDigest: row.InputDigest, ProjectDir: row.ProjectDir,
+		Status: RewindStatus(row.Status), Error: row.Error, ResponseJSON: row.ResponseJson,
+		CheckpointAnchorIDs: anchorIDs,
+	}, nil
+}
+
+// RewindOperationsForRecovery lists the rewinds that an ended app left open.
 func (r *sqlRewind) RewindOperationsForRecovery(ctx context.Context) ([]RewindOperation, error) {
 	rows, err := r.core.queries.ListRewindOperationsForRecovery(ctx)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]RewindOperation, 0, len(rows))
-	for _, row := range rows {
-		anchorIDs, err := decodeCheckpointAnchorIDs(row.CheckpointAnchorIdsJson)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, RewindOperation{
-			ID: row.ID, SessionID: row.SessionID, AnchorMessageID: row.AnchorMessageID,
-			InputDigest: row.InputDigest, ProjectDir: row.ProjectDir,
-			Status: RewindStatus(row.Status), Error: row.Error, ResponseJSON: row.ResponseJson,
-			CheckpointAnchorIDs: anchorIDs,
-		})
-	}
-	return out, nil
+	return bootrecovery.Read("rewind", rows, func(row db.ListRewindOperationsForRecoveryRow) string { return row.ID }, rewindOperationFromRow)
 }
 
 // RewindOperationsForRecoverySession scopes RewindOperationsForRecovery to
@@ -264,20 +266,9 @@ func (r *sqlRewind) RewindOperationsForRecoverySession(ctx context.Context, sess
 	if err != nil {
 		return nil, err
 	}
-	out := make([]RewindOperation, 0, len(rows))
-	for _, row := range rows {
-		anchorIDs, err := decodeCheckpointAnchorIDs(row.CheckpointAnchorIdsJson)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, RewindOperation{
-			ID: row.ID, SessionID: row.SessionID, AnchorMessageID: row.AnchorMessageID,
-			InputDigest: row.InputDigest, ProjectDir: row.ProjectDir,
-			Status: RewindStatus(row.Status), Error: row.Error, ResponseJSON: row.ResponseJson,
-			CheckpointAnchorIDs: anchorIDs,
-		})
-	}
-	return out, nil
+	return bootrecovery.Read("rewind", rows, func(row db.ListRewindOperationsForRecoverySessionRow) string { return row.ID }, func(row db.ListRewindOperationsForRecoverySessionRow) (RewindOperation, error) {
+		return rewindOperationFromRow(db.ListRewindOperationsForRecoveryRow(row))
+	})
 }
 
 // CommittedRewindOperationsForSweep lists committed rewinds awaiting the
@@ -287,23 +278,21 @@ func (r *sqlRewind) CommittedRewindOperationsForSweep(ctx context.Context) ([]Re
 	if err != nil {
 		return nil, err
 	}
-	out := make([]RewindOperationSweepItem, 0, len(rows))
-	for _, row := range rows {
+	return bootrecovery.Read("rewind", rows, func(row db.ListCommittedRewindOperationsForSweepRow) string { return row.ID }, func(row db.ListCommittedRewindOperationsForSweepRow) (RewindOperationSweepItem, error) {
 		anchorIDs, err := decodeCheckpointAnchorIDs(row.CheckpointAnchorIdsJson)
 		if err != nil {
-			return nil, err
+			return RewindOperationSweepItem{}, err
 		}
 		createdAt, err := db.ParseTime(row.CreatedAt)
 		if err != nil {
-			return nil, err
+			return RewindOperationSweepItem{}, err
 		}
-		out = append(out, RewindOperationSweepItem{
+		return RewindOperationSweepItem{
 			ID: row.ID, SessionID: row.SessionID, AnchorMessageID: row.AnchorMessageID,
 			ProjectDir:          row.ProjectDir,
 			CheckpointAnchorIDs: anchorIDs, CreatedAt: createdAt,
-		})
-	}
-	return out, nil
+		}, nil
+	})
 }
 
 // DeleteRewindOperation removes one committed rewind row once its retention

@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/config/configtest"
 	"github.com/lycaon/lycaon/internal/configlayout"
@@ -23,7 +25,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	wire "github.com/lycaon/lycaon/pkg/api"
-	"gopkg.in/yaml.v3"
 )
 
 type capturingLLMClient struct {
@@ -75,7 +76,7 @@ func requestOffersTool(req modelcall.CompletionRequest, name string) bool {
 }
 
 // Stock coordinator wording when the managed Python request and secure ask are both available.
-const managedRequestParagraph = "In `python`, pass the reference from `os.environ[\"NAME\"]` to `requests`. Never write a credential into code, even a local or test one—read its variable, or ask for it with `ask_user` and `response_type: secret`."
+const managedRequestParagraph = "In `python`, pass the reference from `os.environ[\"NAME\"]` to `requests`. Never write a credential into code, even a local or test one—read its variable, or ask for it with a question for a secret."
 
 type variantPromptMetrics struct {
 	standingWithoutManagedRequests [sha256.Size]byte
@@ -179,7 +180,7 @@ func TestPortablePythonMatchedModelRequestDelta(t *testing.T) {
 			if !ok {
 				t.Fatalf("%s: no coordinator CompletionRequest captured", variant)
 			}
-			wantDescription := python.Description
+			wantDescription := python.Description + " " + strings.TrimSpace(python.DescriptionEffects["mutation"])
 			// The offered session has a writable project, the stock resolver and network authority.
 			hasManagedRequests := variant == "offered" && appInst.Commands.PortablePythonAvailable()
 			if hasManagedRequests {

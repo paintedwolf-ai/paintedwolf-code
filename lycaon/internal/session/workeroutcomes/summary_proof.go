@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/session/workerdeliveries"
 	"github.com/lycaon/lycaon/internal/verification"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -19,7 +20,7 @@ func (m *Summaries) LiveProof(ctx context.Context, task *api.WorkerTask, message
 	if m.inspectEntries != nil {
 		entries, err = m.inspectEntries(ctx, task, nil)
 	}
-	proof, summaryErr := workercompletion.BuildWorkerCompletionProofWithEntries(ctx, messages, entries, workercompletion.SuggestedPaths(task), workercompletion.SourceRevision{})
+	proof, summaryErr := workercompletion.BuildWorkerCompletionProofWithEntries(ctx, messages, nil, entries, workercompletion.SuggestedPaths(task), workercompletion.SourceRevision{})
 	if err = errors.Join(err, summaryErr); err != nil {
 		proof.WorkspaceDirty = true
 	}
@@ -30,11 +31,24 @@ func (m *Summaries) LiveProof(ctx context.Context, task *api.WorkerTask, message
 	return proof, observation
 }
 
+// delivered returns what the task's job delivered, or nothing.
+func (m *Summaries) delivered(ctx context.Context, task *api.WorkerTask) (*workerdeliveries.Delivery, error) {
+	if task == nil {
+		return nil, nil
+	}
+	return workerdeliveries.Find(ctx, m.deliveries, task.ID)
+}
+
 // A terminal worker's folder may already belong to a later round. Only
 // the committed observations can tie its receipts to the version checked.
 func (m *Summaries) committedProof(ctx context.Context, task *api.WorkerTask, messages []api.Message, projectDir string, report *api.WorkerChangeReport) (workercompletion.WorkerCompletionProof, workercompletion.WorkspaceChangeObservation) {
-	proof := workercompletion.BuildWorkerCompletionProof(ctx, messages, workercompletion.SourceRevision{})
-	var err error
+	delivery, err := m.delivered(ctx, task)
+	proof := workercompletion.BuildWorkerCompletionProof(ctx, messages, delivery, workercompletion.SourceRevision{})
+	if err != nil {
+		slog.WarnContext(ctx, "worker delivery unavailable", "error", err)
+		proof.Verification = &verification.Assessment{Method: verification.Blocked, Reason: "What the worker delivered could not be read."}
+		return proof, workercompletion.WorkspaceChangeObservation{Err: err}
+	}
 	if report == nil {
 		if !hasOwnFolder(task) {
 			// The worker could only read, so there are no changes to check.

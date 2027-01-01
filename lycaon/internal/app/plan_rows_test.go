@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/app/execution"
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -15,8 +17,9 @@ import (
 func TestAPlanRowCarriesItsTurnAndSurface(t *testing.T) {
 	var tc tools.ToolContext
 	tc.Turn.UserIntentID, tc.Turn.TurnSurfaceID = "turn", "implement_synthesis"
-	rows, err := planRowPreparer(tc).Prepare(t.Context(), recordcommits.Commit{}, []recordrelations.WriteRequest{
-		{Relation: recordrelations.Plan, Op: recordrelations.RequestUpdate}, {Relation: recordrelations.PlanChecks, Op: recordrelations.RequestInsert},
+	rows, err := (&serveBuilder{execution: execution.Runtime{Host: &toolhost.Runtime{}}}).planRowPreparer(tc).Prepare(t.Context(), recordcommits.Commit{}, []recordrelations.WriteRequest{
+		{Relation: recordrelations.Plan, Op: recordrelations.RequestUpdate},
+		{Relation: recordrelations.PlanChecks, Op: recordrelations.RequestInsert, Values: map[string]any{"artifact_kind": "file"}},
 	})
 	testutil.FailErr(t, "prepare", err)
 	if len(rows) != 2 {

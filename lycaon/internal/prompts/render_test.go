@@ -88,7 +88,7 @@ func TestModelFacingRenderEntryPointsRequireReader(t *testing.T) {
 			"board-orientation", "command-jobs", "source-changes",
 			"coordinator-iterations-low", "coordinator-spend-runway-low",
 			"utility/command-output-omitted", "compaction/continuation-record",
-			"recall/body-missing", "enrich/overlay-rebase-conflict",
+			"enrich/overlay-rebase-conflict",
 		} {
 			if _, err := gr.Render(ctx, ref, nil); err == nil {
 				t.Fatalf("GuidanceRenderer.Render accepted non-structural ref %q without Reader or toolreach.Request", ref)

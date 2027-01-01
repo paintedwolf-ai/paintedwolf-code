@@ -36,7 +36,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/native/page"
-	surveytools "github.com/lycaon/lycaon/internal/tools/native/survey"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/tools/sourcerelations"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -177,7 +176,6 @@ func TestVersionFileProfileAcrossAllSurfaces(t *testing.T) {
 		args                        map[string]any
 		run                         tools.ToolHandler
 	}{
-		{"source_history", "src/allowed/a.go", "src/secret.go", `"op":"create"`, map[string]any{"mode": "effects"}, (&surveytools.SourceHistoryTool{Boundary: boundary}).Run},
 		{"view_image", "src/allowed/view.png", "src/view.png", `"width":3`, map[string]any{}, page.ViewImageHandler(page.ViewImageDeps{Boundary: boundary})},
 	} {
 		open := func(version, rel string) (string, error) {

@@ -124,26 +124,6 @@ func TestValidateToolArgsHTTPRequestRequiresStructuredJSON(t *testing.T) {
 	}
 }
 
-func TestValidateToolArgsCommandOutputRequiresCursor(t *testing.T) {
-	cfg, err := toolschema.LoadSchemaDirWithOperations(filepath.Join("..", "..", "config", "packs", "painted-wolf", "platform", "tools", "schemas"))
-	if err != nil {
-		t.Fatalf("LoadSchemaDir: %v", err)
-	}
-	meta, ok := cfg.ToolMeta("command_output")
-	if !ok {
-		t.Fatal("command_output schema missing")
-	}
-	if err := tools.ValidateToolArgs(meta.ArgsSchema, map[string]any{"handle": "cmd-1"}); err == nil {
-		t.Fatal("command_output without cursor must be rejected")
-	}
-	if err := tools.ValidateToolArgs(meta.ArgsSchema, map[string]any{"handle": "cmd-1", "cursor": 0}); err != nil {
-		t.Fatalf("initial cursor must be accepted: %v", err)
-	}
-	if err := tools.ValidateToolArgs(meta.ArgsSchema, map[string]any{"handle": "cmd-1", "cursor": -1}); err == nil {
-		t.Fatal("negative cursor must be rejected")
-	}
-}
-
 func TestInvokeRejectsInvalidArgsBeforeHandler(t *testing.T) {
 	reg := tools.NewDefaultRegistry()
 	called := false

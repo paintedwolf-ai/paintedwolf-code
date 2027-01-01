@@ -42,3 +42,19 @@ func TestArtifactProofReadsAResultStoredBeforeTheField(t *testing.T) {
 		}
 	}
 }
+
+// Nothing proves that a worker made no change when the record of its call is lost.
+func TestArtifactProofKeepsALostRecordOpen(t *testing.T) {
+	for unknown, want := range map[bool]artifactProof{true: artifactUndetermined, false: artifactAbsent} {
+		messages := []api.Message{
+			{Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: "run-1", Name: "command"}}},
+			{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{ToolCallID: "run-1", Outcome: api.ToolResultOutcomeError, FilesChangedUnknown: unknown}},
+		}
+		if got := childHadImplementerArtifact(t.Context(), "", "", messages, nil, nil); got != want {
+			t.Errorf("changes unknown %t: proof = %v, want %v", unknown, got, want)
+		}
+		if got := childHadImplementerArtifact(t.Context(), "", "", messages, nil, &WorkspaceChangeObservation{}); got != artifactAbsent {
+			t.Errorf("changes unknown %t, compared tree without a change: proof = %v, want absent", unknown, got)
+		}
+	}
+}

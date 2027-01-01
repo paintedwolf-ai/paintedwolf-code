@@ -74,6 +74,9 @@ type Filesystem struct {
 	ReadOnly []string `json:"read_only"`
 	// Hidden are paths replaced by an empty read-only placeholder.
 	Hidden []string `json:"hidden"`
+	// Closed are hidden folders that refuse to be listed. The others list as
+	// empty, because programs look into them on their way to something else.
+	Closed []string `json:"closed,omitempty"`
 	// Restored re-exposes real paths below a hidden or read-only ancestor. The
 	// Landlock rules decide what the process may do there.
 	Restored []string `json:"restored"`
@@ -308,7 +311,7 @@ func (p Plan) Validate() error {
 
 // sorted orders every list so plans compare and apply deterministically.
 func (f Filesystem) sorted() Filesystem {
-	for _, list := range []*[]string{&f.WriteRoots, &f.WriteFiles, &f.ControlPlaneWriteFiles, &f.WriteOnlyFiles, &f.ReadOnly, &f.Hidden, &f.Restored, &f.PinnedAncestors, &f.HeldEntries, &f.HeldNames, &f.HeldFolders} {
+	for _, list := range []*[]string{&f.WriteRoots, &f.WriteFiles, &f.ControlPlaneWriteFiles, &f.WriteOnlyFiles, &f.ReadOnly, &f.Hidden, &f.Closed, &f.Restored, &f.PinnedAncestors, &f.HeldEntries, &f.HeldNames, &f.HeldFolders} {
 		*list = dedupeSorted(*list)
 	}
 	sort.Slice(f.ReadOnlyNames, func(i, j int) bool {

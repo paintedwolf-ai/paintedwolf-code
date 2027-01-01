@@ -1,6 +1,7 @@
 """Exercise real receiver observations and conservative journey grading."""
 
 from contextlib import nullcontext
+import plan_rows
 from hashlib import sha256
 import io
 import json
@@ -247,8 +248,8 @@ class AppJourneyTests(unittest.TestCase):
                 args = SimpleNamespace(engine=None, engine_manifest=None, engine_root=None)
 
                 def call(_app, session, tool, arguments, **options):
-                    if tool == "update_progress":
-                        self.assertEqual(arguments, {"replace": [{"label": "Check local presence policy"}]})
+                    if plan_rows.changes_plan(arguments):
+                        self.assertEqual(arguments, plan_rows.add("Check local presence policy"))
                         return "progress", {}, {}
                     self.assertEqual(session, "session")
                     self.assertEqual(options.get("checkpoint_policy"), "approve_once")

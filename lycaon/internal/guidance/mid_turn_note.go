@@ -3,6 +3,7 @@ package guidance
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -63,6 +64,9 @@ type MidTurnNoteAudit struct {
 	Attempted bool
 	// CitationsRequired echoes the requirement this audit applied.
 	CitationsRequired bool
+	// UncitedTold reports that the model was already told about uncited text and
+	// has published nothing since.
+	UncitedTold bool
 	// RepairMoot reports directives whose kept answer the calls beside them retired.
 	RepairMoot bool
 	// EvidenceUnreadable reports that the host could not check the text.
@@ -113,7 +117,7 @@ func AuditMidTurnNote(in MidTurnNoteInput) MidTurnNoteAudit {
 	}
 	cited := midTurnCitationCount(draft.Parsed) > 0
 	if !cited && in.CitationsRequired {
-		return audit.withhold(policycode.MidTurnNoteUngrounded.String(), nil)
+		return audit.withhold(policycode.MidTurnNoteUngrounded.String(), midTurnHandleData(map[string]any{}, in.RecentHandles))
 	}
 	content := strings.TrimSpace(PresentCloseoutMarkdown(draft, resolved))
 	if content == "" && len(draft.ArtifactIDs) == 0 {
@@ -224,6 +228,20 @@ func IntentWindowHasCitableObservations(history []api.Message) bool {
 	for _, msg := range intentWindow(history) {
 		if msg.Role == api.MessageRoleTool && len(msg.EvidenceHandles) > 0 {
 			return true
+		}
+	}
+	return false
+}
+
+// UncitedTextTold reports that the model already knows, in this intent, that
+// uncited text stays hidden. A published update of its own ends that.
+func UncitedTextTold(history []api.Message) bool {
+	for _, msg := range slices.Backward(intentWindow(history)) {
+		if api.PolicyFeedbackTells(msg, policycode.MidTurnNoteUngrounded.String()) {
+			return true
+		}
+		if api.IsAgentNoteMessage(msg) && msg.Origin != api.MessageOriginHost {
+			return false
 		}
 	}
 	return false

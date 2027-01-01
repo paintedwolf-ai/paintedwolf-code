@@ -3,13 +3,12 @@ package loading
 import (
 	"context"
 	"encoding/json"
-	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
 	"github.com/lycaon/lycaon/internal/observability"
@@ -21,29 +20,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-// neededForTurn marks recall needed once the session has compacted messages or a
-// compaction epoch, keeping the recall guide attached.
-func neededForTurn(loaded []string, history []api.Message, historyEpoch string) []string {
-	if slices.Contains(loaded, "recall") || !historyNeedsRecall(history, historyEpoch) {
-		return loaded
-	}
-	out := append(append([]string(nil), loaded...), "recall")
-	sort.Strings(out)
-	return out
-}
-
-func historyNeedsRecall(history []api.Message, historyEpoch string) bool {
-	if strings.TrimSpace(historyEpoch) != "" {
-		return true
-	}
-	for _, msg := range history {
-		if msg.CompactionCheckpoint || msg.CompactedChunk != nil {
-			return true
-		}
-	}
-	return false
-}
 
 // ResolveToolRequest ranks requestable schemas; the handler records the final activation.
 func (m *Service) ResolveToolRequest(ctx context.Context, tctx tools.ToolContext, need string, cards []turnload.ToolCard) turnload.RequestOutcome {

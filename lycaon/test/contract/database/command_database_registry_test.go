@@ -3,6 +3,12 @@ package database
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
@@ -19,11 +25,6 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolsurface"
-	"os"
-	"path/filepath"
-	"slices"
-	"strings"
-	"testing"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/project"
@@ -232,7 +233,7 @@ func (j *databaseJourney) render(t *testing.T, ctx context.Context, sess *api.Se
 		effective.CommandEffects = effects
 	}
 	if route == "hidden" {
-		offered = []string{"recall"}
+		offered = []string{"skills_read"}
 	}
 	plan := toolsurface.Compile(offered, nil)
 	frame, err := service.DatabaseFrame(ctx, sess, "fixture")

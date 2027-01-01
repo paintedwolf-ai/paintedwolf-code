@@ -1,6 +1,6 @@
 Scheduled wake — your **timer** trigger fired.
 
-{% if pending_overlays %}{{ pending_overlays }} result{% if pending_overlays != 1 %}s{% endif %} on the roster await{% if pending_overlays == 1 %}s{% endif %} your call: {% if profile_has_preview_overlay %}`preview_overlay` shows the changes, then land or reject them{% else %}decide their landing{% endif %}. Do not wait.
+{% if pending_overlays %}{{ pending_overlays }} result{% if pending_overlays != 1 %}s{% endif %} on the roster await{% if pending_overlays == 1 %}s{% endif %} your call: {% if can_read.result_changes %}`result_changes` of the session records shows the changes, then land or reject them{% else %}decide their landing{% endif %}. Do not wait.
 {% endif %}{% if gate_obligations %}Workflow **not finished** — these phase obligations are open; a delivered answer does not settle them. Continue now: dispatch needed workers, submit the required verdict, or wait on in-flight work.
 
 ### Phase obligations

@@ -131,7 +131,7 @@ func (c ToolContext) NoteFileChange(absPath string) {
 	}
 }
 
-// RecordSourceContext merges a recalled source context into the tool result.
+// RecordSourceContext adds the locations that recalled records come from.
 func (c ToolContext) RecordSourceContext(context *api.SourceContext) {
 	if context == nil || c.Effects.Out == nil {
 		return
@@ -140,6 +140,6 @@ func (c ToolContext) RecordSourceContext(context *api.SourceContext) {
 		c.RecordSourceLocation(target)
 	}
 	if context.Truncated {
-		c.Effects.Out.truncateSourceContext()
+		c.Effects.Out.WithLock(func(o *ToolInvocationOut) { o.truncateSourceContext() })
 	}
 }

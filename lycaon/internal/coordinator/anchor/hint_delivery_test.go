@@ -50,7 +50,7 @@ func TestStockLifecycleHintMappingsAndDelivery(t *testing.T) {
 		{anchor.ComposeDone, "coordinator-compose-done", "WORKFLOW_COMPOSE_SUCCEEDED", "coordinator", "paraphrase `coordinator_brief`"},
 		{anchor.FeedbackPending, "coordinator-feedback-pending", "WORKFLOW_FEEDBACK_CARD_PENDING", "coordinator", "**pending_feedback**"},
 		{anchor.FeedbackReceived, "coordinator-feedback-received", "WORKFLOW_FEEDBACK_ANSWER_RECEIVED", "coordinator", "Prose is not the answer."},
-		{anchor.ReviewLoopContinue, "coordinator-review-loop-continue", "WORKFLOW_REVIEW_ROUND_CONTINUES", "phase", "`submit_verdict`"},
+		{anchor.ReviewLoopContinue, "coordinator-review-loop-continue", "WORKFLOW_REVIEW_ROUND_CONTINUES", "phase", "`verdicts`"},
 		{anchor.ReviewLoopDecide, "coordinator-review-loop-decide", "WORKFLOW_REVIEW_CAP_REACHED", "phase", "terminal verdict"},
 		{anchor.TurnSpendSoftStop, "coordinator-spend-soft-stop", "COORDINATOR_SPEND_WIND_DOWN", "coordinator", "[host:coordinator-spend-soft-stop]"},
 	}

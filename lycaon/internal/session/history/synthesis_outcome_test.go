@@ -153,8 +153,9 @@ func testSynthesisOutcome(t *testing.T, state, reason string, calls int) {
 
 func synthesisTestBaseline(last api.Message, record *messageview.Continuation, state string) store.CompactionView {
 	text := strings.Repeat("Prior continuation content. ", 125)
+	record.RenderTokens = 900
 	if state == "no growth allowed" || state == "unchanged source" {
-		text = "short"
+		record.RenderTokens = 1
 	}
 	view := store.CompactionView{Generation: 1, CoveredThroughOrd: last.Ord, CoveredThroughID: last.ID, SourceSeq: last.Seq,
 		Continuation: record, Messages: []api.Message{{ID: "record", Role: api.MessageRoleAssistant, Content: text,

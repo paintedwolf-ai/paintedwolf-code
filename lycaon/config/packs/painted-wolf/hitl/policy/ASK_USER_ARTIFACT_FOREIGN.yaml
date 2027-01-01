@@ -2,14 +2,12 @@ spec_version: "1.0"
 id: ASK_USER_ARTIFACT_FOREIGN
 kind: schema
 on: tool.rejected
-selector:
-  tools:
-    - ask_user
+selector: {}
 requires_facts: [paintedwolf.ref, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "ASK_USER_ARTIFACT_FOREIGN"
 effect: block
 x-paintedwolf-category: recoverable
-x-paintedwolf-emit: guard:ask_user
+x-paintedwolf-emit: guard:tool
 message: artifacts entry is outside this session tree
 what: The artifact {{ paintedwolf.ref }} is outside this conversation’s session tree.
 cause: Tree-scoped lookup denied this reference; no foreign artifact details are exposed.
@@ -22,4 +20,4 @@ x-paintedwolf-scenarios:
       detail: stub
       path: src/main.go
       profile: coordinator
-      tool: ask_user
+      tool: command

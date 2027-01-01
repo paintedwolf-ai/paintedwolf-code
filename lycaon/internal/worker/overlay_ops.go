@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/gitexec"
@@ -13,18 +14,72 @@ import (
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/sourceworkspace"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // PromoteOverlay lands an overlay's changes.
 func (s *MergeService) PromoteOverlay(ctx context.Context, sessionID, overlayID string, in api.PromoteOverlayInput) (api.WorkerMergeResult, error) {
-	ctx = gitexec.WithHostPurpose(ctx, mergeHostPurpose)
-	out, err := s.promoteOverlay(ctx, sessionID, overlayID, in)
-	err = s.refuseUnreadableResult(ctx, overlayID, err)
-	return out, translateCheckpointError(ctx, s, overlayID, err)
+	return s.PromoteReviewedOverlay(ctx, sessionID, overlayID, in, nil)
 }
 
-func (s *MergeService) promoteOverlay(ctx context.Context, sessionID, overlayID string, in api.PromoteOverlayInput) (result api.WorkerMergeResult, resultErr error) {
+// AuthoredResolution is file content a caller supplied for one conflict. The
+// worker's own changes were reviewed where the worker made them; this was not.
+type AuthoredResolution struct {
+	Path   string
+	Before tools.FileBefore
+	After  []byte
+}
+
+// PromoteReviewer decides on authored resolutions before they reach the project.
+type PromoteReviewer func(ctx context.Context, resolutions []AuthoredResolution) error
+
+// PromoteReviewedOverlay lands an overlay's changes once review admits the
+// content its resolutions supply. A nil review is a person acting directly.
+func (s *MergeService) PromoteReviewedOverlay(ctx context.Context, sessionID, overlayID string, in api.PromoteOverlayInput, review PromoteReviewer) (api.WorkerMergeResult, error) {
+	ctx = gitexec.WithHostPurpose(ctx, mergeHostPurpose)
+	reviewed := false
+	var admitted []AuthoredResolution
+	for {
+		out, err := s.promoteOverlay(ctx, sessionID, overlayID, in, func(authored []AuthoredResolution) error {
+			if review == nil || (reviewed && reflect.DeepEqual(authored, admitted)) {
+				return nil
+			}
+			return &promoteReviewPending{authored: authored}
+		})
+		var pending *promoteReviewPending
+		if !errors.As(err, &pending) {
+			err = s.refuseUnreadableResult(ctx, overlayID, err)
+			return out, translateCheckpointError(ctx, s, overlayID, err)
+		}
+		// The review may wait for a person, so it runs without the promote lock.
+		// Content that moved meanwhile is reviewed again.
+		if err := review(ctx, pending.authored); err != nil {
+			return api.WorkerMergeResult{}, err
+		}
+		reviewed = true
+		admitted = pending.authored
+	}
+}
+
+// AuthoredResolutions are the files that a landing would write with content that
+// its caller supplies. Nothing lands.
+func (s *MergeService) AuthoredResolutions(ctx context.Context, sessionID, overlayID string, in api.PromoteOverlayInput) ([]AuthoredResolution, error) {
+	_, err := s.promoteOverlay(gitexec.WithHostPurpose(ctx, mergeHostPurpose), sessionID, overlayID, in, func(authored []AuthoredResolution) error {
+		return &promoteReviewPending{authored: authored}
+	})
+	var pending *promoteReviewPending
+	if errors.As(err, &pending) {
+		return pending.authored, nil
+	}
+	return nil, err
+}
+
+type promoteReviewPending struct{ authored []AuthoredResolution }
+
+func (*promoteReviewPending) Error() string { return "promotion waits for review" }
+
+func (s *MergeService) promoteOverlay(ctx context.Context, sessionID, overlayID string, in api.PromoteOverlayInput, admit func([]AuthoredResolution) error) (result api.WorkerMergeResult, resultErr error) {
 	overlayID = strings.TrimSpace(overlayID)
 	sessionID = strings.TrimSpace(sessionID)
 	if s == nil || s.Queue == nil {
@@ -52,6 +107,13 @@ func (s *MergeService) promoteOverlay(ctx context.Context, sessionID, overlayID 
 	plans, applied, conflictOut, err := s.preparePromoteOverlayPlans(ctx, work, in)
 	if err != nil {
 		return conflictOut, err
+	}
+	authored, err := authoredResolutions(work, plans.all)
+	if err != nil {
+		return api.WorkerMergeResult{}, err
+	}
+	if err := admit(authored); err != nil {
+		return api.WorkerMergeResult{}, err
 	}
 	targets, err := promotionTargets(work.task, work.roots, work.paths)
 	if err != nil {
@@ -222,6 +284,7 @@ func (s *MergeService) prepareCheckpointPromotePlans(
 	if err != nil {
 		return promotePlans{}, nil, api.WorkerMergeResult{}, err
 	}
+	markAuthored(mergePlans, resolutionPlans)
 	appliedValidated, droppedValidated := partitionPromoteResolutions(validated, resolutionByPath)
 	droppedSet := make(map[string]struct{}, len(droppedValidated))
 	for _, p := range droppedValidated {
@@ -324,6 +387,57 @@ func recordPendingReviewAssessment(ctx context.Context, s *MergeService, work pr
 	}
 	attachPromoteSpill(out.SpillHostDir, work.overlayID, &out, assessment)
 	return out, nil
+}
+
+// markAuthored carries over to the plans of a checkpoint's own merge which
+// paths hold content that the caller supplied.
+func markAuthored(plans, resolutions []promoteMutation) {
+	authored := make(map[string]bool, len(resolutions))
+	for _, resolution := range resolutions {
+		authored[resolution.path] = resolution.authored
+	}
+	for i := range plans {
+		plans[i].authored = authored[plans[i].path]
+	}
+}
+
+func authoredResolutions(work promoteWork, plans []promoteMutation) ([]AuthoredResolution, error) {
+	var out []AuthoredResolution
+	for _, plan := range plans {
+		if !plan.authored {
+			continue
+		}
+		identity, err := PromoteRootsForTask(work.task, work.roots).locateIdentity(work.task, plan.path)
+		if err != nil {
+			return nil, err
+		}
+		before, err := replacedFile(plan)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, AuthoredResolution{Path: identity.Primary, Before: before, After: plan.target.Body})
+	}
+	return out, nil
+}
+
+// replacedFile is the project file that plan replaces. A file too large to hold
+// has its size and hash alone.
+func replacedFile(plan promoteMutation) (tools.FileBefore, error) {
+	if !plan.original.Large {
+		return tools.FileBeforeBytes(plan.original.Body, plan.originalExists), nil
+	}
+	var size byteCount
+	if err := plan.original.Source(&size); err != nil {
+		return tools.FileBefore{}, err
+	}
+	return tools.FileBefore{Exists: true, Size: int64(size), SHA256: plan.original.SHA256}, nil
+}
+
+type byteCount int64
+
+func (c *byteCount) Write(p []byte) (int, error) {
+	*c += byteCount(len(p))
+	return len(p), nil
 }
 
 func (s *MergeService) assessPromoteOverlay(
@@ -458,6 +572,7 @@ func (s *MergeService) applyPromoteOverlayPlans(ctx context.Context, work promot
 	}
 	closeCommittedPromoteTransaction(ctx, tx, work.overlayID)
 	out.OverlayPromotion = facts.overlayPromotion()
+	out.LandedPaths = facts.landed
 	sayRepositories(ctx, &out, tx)
 	out.LandedTexts = landedTexts(plans.all)
 	s.reviews.replace(work.overlayID, nil, nil)

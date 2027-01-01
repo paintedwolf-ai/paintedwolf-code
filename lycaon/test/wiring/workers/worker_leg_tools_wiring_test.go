@@ -54,9 +54,6 @@ func TestWorkerLegToolsMatchListForPrompt(t *testing.T) {
 					schema = append(schema, name)
 				}
 			}
-			if !slices.Contains(schema, "watch") || !slices.Contains(schema, "watch_control") {
-				t.Fatalf("worker catalog must retain both Watch tools: %v", schema)
-			}
 			if (agentType == orchestration.ProfileImplementer || agentType == orchestration.ProfilePathExplorer) && !slices.Contains(schema, "command") {
 				t.Fatalf("%s LegTools missing command: %v", agentType, schema)
 			}
@@ -91,7 +88,7 @@ func TestWorkerLegToolsMatchListForPrompt(t *testing.T) {
 
 // implementerLegToolsWant is the isolated implementation profile.
 var implementerLegToolsWant = []string{
-	"capture_page", "command", "command_output", "complete_leg", "fetch_url", "measure_page", "message_coordinator", "pack_board", "page_act", "page_close", "page_open", "page_snapshot", "python", "read_findings", "read_review", "recall", "record_finding", "render_view", "request_decision", "request_tools", "restore_version", "scan_compare", "scan_list", "scan_pack", "scan_query", "scan_summary", "secret_generate", "secret_list", "secret_revoke", "skills_read", "source_history", "terminal_close", "terminal_open", "terminal_read", "terminal_send", "terminal_snapshot", "view_image", "view_video", "wait", "watch", "watch_control", "web_search",
+	"capture_page", "command", "fetch_url", "measure_page", "page_act", "page_close", "page_open", "page_snapshot", "python", "render_view", "request_tools", "restore_version", "secret_generate", "secret_list", "secret_revoke", "skills_read", "terminal_close", "terminal_open", "terminal_read", "terminal_send", "terminal_snapshot", "view_image", "view_video", "web_search",
 }
 
 func TestImplementerLegToolsMatchImplementProfile(t *testing.T) {

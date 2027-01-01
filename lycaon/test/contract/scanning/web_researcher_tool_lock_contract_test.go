@@ -9,10 +9,12 @@ import (
 	"strings"
 	"testing"
 
+	"gopkg.in/yaml.v3"
+
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/internal/toolfixture"
-	"gopkg.in/yaml.v3"
 )
 
 // TestWebResearcherToolLockContract locks the web researcher to retrieval plus
@@ -59,11 +61,16 @@ func TestWebResearcherToolLockContract(t *testing.T) {
 	}
 	sort.Strings(granted)
 	want := []string{
-		"complete_leg", "fetch_url", "message_coordinator", "pack_board", "read_findings", "read_review", "recall",
-		"record_finding", "request_decision", "scan_query", "skills_read", "wait", "web_search",
+		"command", "fetch_url", "skills_read", "web_search",
 	}
 	if !reflect.DeepEqual(granted, want) {
 		t.Fatalf("web_research profile grants %v want exactly %v", granted, want)
+	}
+
+	for _, prof := range profiles {
+		if prof.ID == p.ToolProfile && prof.CommandScope != recordrelations.CommandScopeRecords {
+			t.Fatalf("web_research command reaches %q, want the records only", prof.CommandScope)
+		}
 	}
 
 	// The resolved surface can narrow the grant, never widen it.
@@ -71,7 +78,7 @@ func TestWebResearcherToolLockContract(t *testing.T) {
 	for _, name := range toolfixture.SortedToolNames(context.Background(), exec.Metadata, p.ToolProfile) {
 		lower := strings.ToLower(strings.TrimSpace(name))
 		switch {
-		case lower == "write", lower == "edit", lower == "command",
+		case lower == "write", lower == "edit",
 			strings.HasPrefix(lower, "git_"),
 			strings.HasPrefix(lower, "delegate_"):
 			t.Fatalf("web_research profile resolved tool %q breaks Rule of Two", name)

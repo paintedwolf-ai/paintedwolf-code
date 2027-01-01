@@ -39,7 +39,7 @@ func ReadFormat(root string) (int, error) {
 	if root == "" {
 		return MaxFormat, nil
 	}
-	data, err := os.ReadFile(FormatPath(root))
+	data, err := ReadProjectFile(root, FormatFileName)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return 1, nil

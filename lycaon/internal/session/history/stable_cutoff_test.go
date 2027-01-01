@@ -11,7 +11,6 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/session/store"
-	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -522,21 +521,6 @@ func TestCutoffStateInvalidatesAndRebuildsAC_KV_08(t *testing.T) {
 		curPub := buildHistoryCutState(requestBuild{key: published, view: view, canonicalSource: rows}, rows, rows, false)
 		if facts, _ := curPub.Transition(curWider, true); facts.Change != cutoffViewChanged {
 			t.Fatalf("change = %q", facts.Change)
-		}
-	})
-	t.Run("a stale view stops supplying summary coverage", func(t *testing.T) {
-		svc, sqlStore, sess := newTurnSession(t, cfg)
-		canonical := seedTurn(t, sqlStore, sess.ID, 100, "recorded observation")
-		publishCoverage(t, svc, sqlStore, sess, canonical, 40, 20)
-		if countID(loadProjected(t, svc, sess), "summary") != 1 {
-			t.Fatal("fixture summary absent")
-		}
-		edited := canonical[5]
-		edited.Content = "edited observation"
-		_, err := storetest.ReplaceMessage(t.Context(), sqlStore.Transcript, sess.ID, edited.ID, edited)
-		testutil.FailErr(t, "edit covered row", err)
-		if countID(loadProjected(t, svc, sess), "summary") != 0 {
-			t.Fatal("summary survived its source being replaced")
 		}
 	})
 	t.Run("a small context inherits no recent-token floor", func(t *testing.T) {

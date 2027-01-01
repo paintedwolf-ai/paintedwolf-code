@@ -1,6 +1,4 @@
 steps:
-  - tool: "read_review"
-    args:
-      view: "summary"
-    complete: true
-    say: "{% if load %}Call {{ load }}, then read{% else %}Read{% endif %} {{ call }} for current review assignments and exact work identities."
+  - record: "review_runs"
+    say: "Read the reviews and their exact work ids with {% if load %}{{ load }}, then {% endif %}{{ call }}."
+    otherwise: "Take the exact work ids from the returned action."

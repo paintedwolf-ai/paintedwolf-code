@@ -285,7 +285,7 @@ func (p *kickCaseProducer) recipientReader(kick, recipient string, idx int, data
 		wr := p.workers[idx]
 		if kick == "worker-closeout" || kick == "worker-cancel-closeout" {
 			r, err := workerCloseoutReader(wr.ws)
-			return r, []string{"complete_leg"}, err == nil, err
+			return r, []string{"command"}, err == nil, err
 		}
 		return wr.auth.Reader, wr.auth.Offered, true, nil
 	}

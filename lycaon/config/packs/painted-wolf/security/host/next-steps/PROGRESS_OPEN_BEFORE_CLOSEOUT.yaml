@@ -1,3 +1,5 @@
 steps:
-  - tool: "update_progress"
-    say: 'If work is complete, call {% if load %}{{ load }}, then {% endif %}{{ call }} with `update` setting completed rows to `"done"` (or `"na"` when not pursued) first.'
+  - record: "plan"
+    set: {state: "done"}
+    where: {id: "ID"}
+    say: "If work is complete, first set each finished item with {% if load %}{{ load }}, then {% endif %}{{ call }}, with its number in place of ID and `na` for work you will not do."

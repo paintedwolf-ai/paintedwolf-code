@@ -6,7 +6,7 @@ The host keeps the facts of a session: messages, observations, source changes, w
 
 Every session has a reserved database, `records.db`, beside the databases of its folders. Its relations are the session's own records. A record that belongs to one folder, such as its changes, its Git history and its scans, is a relation of that folder's database. Statements can attach one to the other and join them.
 
-Neither holds the records. A relation is a view that the subsystem owning the facts answers when a statement reads it. There is nothing to refresh, repair or migrate, and a statement never sees more than its owner would give through any other surface. `records.db` cannot be written. A folder's database can be, but its record relations cannot.
+Neither holds the records. A relation is a view that the subsystem owning the facts answers when a statement reads it. There is nothing to refresh, repair or migrate, and a statement never sees more than its owner would give through any other surface. `records.db` takes rows only where its catalog names an operation, such as starting a worker or keeping the plan. The subsystem that owns the facts applies them with its own rules when the statement's transaction commits. A folder's database can be written, but its record relations cannot.
 
 Relations are declared in one catalog, [`record-relations.yaml`](../lycaon/config/packs/painted-wolf/platform/tools/record-relations.yaml), and their columns in the product schema, [`schema.sql`](../lycaon/internal/howl/schema/schema.sql). A declaration names the owner, the kind of record, the columns that can hold text the host did not write, the columns that identify and carry evidence, and what an answer may lack. The Go row types are generated from it, so a relation cannot exist without these answers.
 
@@ -33,6 +33,10 @@ A dependency finding keeps its scanned package. Only a lock file with the same b
 
 A NULL is a statement too. An unknown author is NULL and not a guess. So is the folder of a path that a worker holds or worked on when the host cannot tell it: the task is no longer recorded, its folder is no longer in the project, or the path lies in no folder of the project. A plain path whose task or folder is no longer recorded is shown to everyone who may read the relation, because nothing says that it is out of reach. A path that lies in no folder of the project is withheld from a reader limited to some folders. A path that a review took from a scan is in the scan's folder and shown only to a reader who may read the file. Where a relation lists the lines of a file, the lines without a recorded author are rows too, with the author `unknown`: they were written before the history began, or a change from outside the app replaced them. A removed line has no author, because the version compared does not contain it. Only a binary or empty file has no lines; text whose encoding the host cannot decode is a gap. A last line that only gained or lost its newline appears as removed and added with the same text.
 
+## An answer says what it changed
+
+A statement that matches no row is not an error in SQL, so a misspelled name would pass for work done. When the rows of a command are applied, its answer counts for each relation the rows that changed and those that already held the values, and it names each statement that matched none, with a query for the rows that exist. Every writable relation reports this from the one place where a commit's result is told.
+
 ## Command records
 
 Join `process_details.id` to `output.task_id` by the session’s job handle. Each statement reads the command records from one database snapshot. A later statement can see a newly finished job. For a shell job, `exit_code` is the status returned by `wait`. Only an observed signal belongs in `signal`. A stop with no known requester is recorded as `stopped`.
@@ -46,6 +50,8 @@ A row that reaches the model unchanged, with the columns that identify it, count
 Output is marked as untrusted when a statement reads a declared column whose row holds text that the host did not write.
 
 ## Workers and messages
+
+Every row that a statement writes is judged before any row of its commit takes effect, in one order: the reach of the session, the rules of the posture, the workflow and the project, what the service checks when it prepares the row, and then the approval rules, which may ask the person. After an answer all of it is judged again. The rules know a row by the lasting name of its operation, by the facts that the operation declares (it starts a worker, proposes a workflow, changes files) and by the row's own columns. An operation that declares no facts does not load, and a row that the rules cannot be asked about is not written.
 
 `INSERT INTO workers` starts a worker, and an update that sets `stop` stops one. The rows and the worker tools use one service with the same rules, and a session writes the rows only where its profile has the tool that does the same ([Authorization](authorization.md#approval-pipeline)). A worker, its job and its first round are one transaction, and a commit with several rows starts all of its workers or none.
 

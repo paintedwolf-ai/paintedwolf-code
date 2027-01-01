@@ -1,7 +1,6 @@
 package managedwrite
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"maps"
@@ -11,7 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
-	"github.com/lycaon/lycaon/internal/textsearch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -28,12 +26,6 @@ type PinRecorder interface {
 	AppendRevisionPin(ctx context.Context, executionID string, pin toolcontract.ExecutionRevision) error
 }
 
-// PosixRegexEngine compiles public sed regex patterns (never secret bytes).
-type PosixRegexEngine interface {
-	Compile(ctx context.Context, pattern string, extended bool) (textsearch.PosixRegex, error)
-	CompileFolded(ctx context.Context, pattern string, extended bool) (textsearch.PosixRegex, error)
-}
-
 // ExecuteDeps supplies the host services for the single managed file-write path.
 type ExecuteDeps struct {
 	Revisions    native.ExecutionRevisions
@@ -44,7 +36,6 @@ type ExecuteDeps struct {
 	MaxFileBytes int64
 	Program      ProgramLimits
 	ExecutionID  string
-	Regex        PosixRegexEngine
 	Resolver     Resolver
 }
 
@@ -54,10 +45,8 @@ type Result struct {
 }
 
 type prevalidatedTarget struct {
-	doc           *nativejq.Document
-	compiledRegex textsearch.PosixRegex
-	publicLines   []lineRecord
-	matchedLine   int
+	doc         *nativejq.Document
+	publicLines []lineRecord
 	// selected are the line numbers the script's address names.
 	selected map[int]bool
 }
@@ -96,16 +85,6 @@ func prevalidateTarget(ctx context.Context, deps ExecuteDeps, req *Request, disp
 		if state.selected, err = sedscript.SelectLines(ctx, deps.Memory, req.GuardedLine.Address, len(state.publicLines)); err != nil {
 			return state, tools.CommandResourceRejection(err)
 		}
-		if req.GuardedLine.GuardedOldID == "" {
-			state.compiledRegex, err = compilePublicSedRegex(ctx, deps.Regex, req.GuardedLine)
-			if err != nil {
-				return state, err
-			}
-			state.matchedLine, err = findUniquePublicRegexLine(ctx, state, displayPath, req.GuardedLine)
-			if err != nil {
-				return state, err
-			}
-		}
 	default:
 		return state, errors.New("unknown managed file write kind")
 	}
@@ -124,17 +103,12 @@ func selectResolver(deps ExecuteDeps, tc tools.ToolContext, req *Request) Resolv
 		for _, op := range rr.Operands {
 			ids = append(ids, op.ID)
 		}
-		legacyDenied, ok := req.LegacyDeniedTools()
-		if !ok {
-			return nil, outsideSinkReject(req.Command, "command", "managed_write")
-		}
 		return tc.Effects.ResolveFileSecretWrite(ctx, tc, tools.FileSecretWriteRequest{
 			Command:           rr.Command,
 			TargetDisplayPath: rr.TargetDisplayPath,
 			TargetAbsPath:     rr.TargetAbsPath,
 			ReferenceIDs:      ids,
 			LineOriented:      rr.LineOriented,
-			LegacyDeniedTools: legacyDenied,
 		})
 	})
 }
@@ -209,7 +183,7 @@ func Execute(ctx context.Context, deps ExecuteDeps, tc tools.ToolContext, req *R
 	case KindDocumentEdit:
 		newText, err = req.DocumentEdit.edit(ctx, validated.doc, source.Content, resolution, deps.Program)
 	case KindGuardedLineReplace:
-		newText, err = applyGuardedLineReplace(ctx, validated, displayPath, req.GuardedLine, resolution)
+		newText, err = applyGuardedLineReplace(validated, displayPath, req.GuardedLine, resolution)
 	}
 	if err != nil {
 		err = toolsecrets.ReferenceEchoesInError(resolution, explainUnmatched(ctx, tc, bound.Resolved.Abs, displayPath, source.Content, validated.searched(), err))
@@ -255,12 +229,11 @@ func explainUnmatched(ctx context.Context, tc tools.ToolContext, abs, displayPat
 	if reject == nil || reject.Code != policycode.EditOldStringNotFound {
 		return err
 	}
+	if _, rootID, rel, ok := sourceview.LedgerLocation(tc, abs); ok {
+		reject.History = &toolrejection.RecordedFile{RootID: rootID, Path: rel}
+	}
 	maps.Copy(reject.Data, sourceview.UnmatchedFacts(sourceview.SearchedText(ctx, tc, abs, displayPath, []byte(content), extent)))
 	return amended
-}
-
-func resolveOperandValue(resolution *secretcap.Resolution, id string) (string, error) {
-	return resolution.Substitute(secretmatch.ReferenceToken(id))
 }
 
 // replacedText is the part of before that differs in after.
@@ -308,70 +281,6 @@ func joinLinesPreserveEOF(lines []lineRecord) string {
 	return b.String()
 }
 
-func compilePublicSedRegex(ctx context.Context, engine PosixRegexEngine, spec *GuardedLineReplace) (textsearch.PosixRegex, error) {
-	if engine == nil {
-		return nil, toolrejection.RejectInvalidArguments(policycode.CommandPlatformUnavailable, map[string]any{
-			"command": "sed", "capability": "the shared POSIX regex engine",
-		})
-	}
-	if spec.Fold {
-		return engine.CompileFolded(ctx, spec.Pattern, spec.Extended)
-	}
-	return engine.Compile(ctx, spec.Pattern, spec.Extended)
-}
-
-func findUniquePublicRegexLine(ctx context.Context, target prevalidatedTarget, displayPath string, spec *GuardedLineReplace) (int, error) {
-	matchedIdx := -1
-	matches := 0
-	ordinal := max(spec.Ordinal, 1)
-	for i, line := range target.publicLines {
-		if !target.selected[i+1] {
-			continue
-		}
-		found, err := lineHasOrdinalMatch(ctx, target.compiledRegex, []byte(line.text), ordinal)
-		if err != nil {
-			return -1, err
-		}
-		if found {
-			matches++
-			matchedIdx = i
-		}
-	}
-	if err := checkUniqueLineMatch(displayPath, matches, len(target.publicLines)); err != nil {
-		return -1, err
-	}
-	return matchedIdx, nil
-}
-
-func lineHasOrdinalMatch(ctx context.Context, regex textsearch.PosixRegex, subject []byte, ordinal int) (bool, error) {
-	from, count, prevEnd := 0, 0, -1
-	for from <= len(subject) {
-		m, err := regex.Find(ctx, subject, from)
-		if err != nil {
-			return false, err
-		}
-		if m == nil {
-			return false, nil
-		}
-		start, end := m[0], m[1]
-		empty := start == end
-		if empty && start == prevEnd {
-			from = start + 1
-			continue
-		}
-		count++
-		if count >= ordinal {
-			return true, nil
-		}
-		prevEnd = end
-		from = end
-		if empty {
-			from = end + 1
-		}
-	}
-	return false, nil
-}
-
 func checkUniqueLineMatch(displayPath string, matches, totalLines int) error {
 	if matches == 0 {
 		return &toolrejection.ToolReject{
@@ -395,120 +304,23 @@ func checkUniqueLineMatch(displayPath string, matches, totalLines int) error {
 	return nil
 }
 
-func applyGuardedLineReplace(
-	ctx context.Context,
-	target prevalidatedTarget,
-	displayPath string,
-	spec *GuardedLineReplace,
-	resolution *secretcap.Resolution,
-) (string, error) {
-	out := slices.Clone(target.publicLines)
-	matchedIdx := target.matchedLine
-
-	if spec.GuardedOldID != "" {
-		oldBytes, err := resolveOperandValue(resolution, spec.GuardedOldID)
-		if err != nil {
-			return "", err
-		}
-		targetLine := spec.PublicPrefix + oldBytes + spec.PublicSuffix
-		matches := 0
-		matchedIdx = -1
-		for i, line := range out {
-			if !target.selected[i+1] {
-				continue
-			}
-			if line.text == targetLine {
-				matches++
-				matchedIdx = i
-			}
-		}
-		if err := checkUniqueLineMatch(displayPath, matches, len(out)); err != nil {
-			return "", err
-		}
-		rendered, err := renderReplacement(spec.Replacement, nil, nil, resolution)
-		if err != nil {
-			return "", err
-		}
-		out[matchedIdx].text = string(rendered)
-		return joinLinesPreserveEOF(out), nil
-	}
-
-	subject := []byte(out[matchedIdx].text)
-	substituted, err := substitutePublicRegexLine(ctx, target.compiledRegex, subject, spec, resolution)
+func applyGuardedLineReplace(target prevalidatedTarget, displayPath string, spec *GuardedLineReplace, resolution *secretcap.Resolution) (string, error) {
+	old, err := resolution.Substitute(spec.Prefix + secretmatch.ReferenceToken(spec.OldID) + spec.Suffix)
 	if err != nil {
 		return "", err
 	}
-	out[matchedIdx].text = string(substituted)
+	out := slices.Clone(target.publicLines)
+	matches, at := 0, -1
+	for i, line := range out {
+		if target.selected[i+1] && line.text == old {
+			matches, at = matches+1, i
+		}
+	}
+	if err := checkUniqueLineMatch(displayPath, matches, len(out)); err != nil {
+		return "", err
+	}
+	if out[at].text, err = resolution.Substitute(spec.Replacement); err != nil {
+		return "", err
+	}
 	return joinLinesPreserveEOF(out), nil
-}
-
-func substitutePublicRegexLine(
-	ctx context.Context,
-	regex textsearch.PosixRegex,
-	subject []byte,
-	spec *GuardedLineReplace,
-	resolution *secretcap.Resolution,
-) ([]byte, error) {
-	ordinal := max(spec.Ordinal, 1)
-	var out bytes.Buffer
-	copied, from, count, prevEnd := 0, 0, 0, -1
-	for from <= len(subject) {
-		m, err := regex.Find(ctx, subject, from)
-		if err != nil {
-			return nil, err
-		}
-		if m == nil {
-			break
-		}
-		start, end := m[0], m[1]
-		empty := start == end
-		if empty && start == prevEnd {
-			from = start + 1
-			continue
-		}
-		count++
-		if count >= ordinal && (spec.Global || count == ordinal) {
-			out.Write(subject[copied:start])
-			rendered, err := renderReplacement(spec.Replacement, subject, m, resolution)
-			if err != nil {
-				return nil, err
-			}
-			out.Write(rendered)
-			copied = end
-			if !spec.Global {
-				break
-			}
-		}
-		prevEnd = end
-		from = end
-		if empty {
-			from = end + 1
-		}
-	}
-	out.Write(subject[copied:])
-	return out.Bytes(), nil
-}
-
-func renderReplacement(pieces []ReplacementPiece, subject []byte, match []int, resolution *secretcap.Resolution) ([]byte, error) {
-	var b bytes.Buffer
-	for _, p := range pieces {
-		switch p.Kind {
-		case PieceLiteral:
-			b.Write(p.Literal)
-		case PieceSecretRef:
-			val, err := resolveOperandValue(resolution, p.SecretID)
-			if err != nil {
-				return nil, err
-			}
-			b.WriteString(val)
-		case PieceGroup:
-			if match != nil && 2*p.Group+1 < len(match) {
-				start, end := match[2*p.Group], match[2*p.Group+1]
-				if start >= 0 && end >= start {
-					b.Write(subject[start:end])
-				}
-			}
-		}
-	}
-	return b.Bytes(), nil
 }

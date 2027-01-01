@@ -31,6 +31,10 @@ type batch6StubApprovalGate struct {
 	result *hitl.ApprovalResult
 }
 
+func (batch6StubApprovalGate) ReadHolds(context.Context, hitl.ProposedAction) *hitl.ReadHolds {
+	return nil
+}
+
 func (g batch6StubApprovalGate) Evaluate(context.Context, hitl.ProposedAction) (*hitl.ApprovalResult, error) {
 	return g.result, nil
 }
@@ -302,7 +306,7 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		err,
 		policycode.ApprovalRuleDenied.String(),
 		"(github.com/lycaon/lycaon/internal/hitl.ApprovalGate).Evaluate",
-		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.Boundary)(nil), "fileChangeReviewer"), Target: rejectCarrier},
+		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.Boundary)(nil), "fileChangeReviews"), Target: rejectCarrier},
 	)
 
 	// Witness for toolrejection.AsToolReject(*hitl.CreationError) -> SYSTEM_PATH_UNAVAILABLE.

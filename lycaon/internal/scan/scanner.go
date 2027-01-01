@@ -18,9 +18,9 @@ type ScanRequest struct {
 	Categories []api.ScanCategory
 	ScannerID  string
 	Paths      []string
-	// FileTimeout bounds the time an engine that reads files one at a time
-	// spends on one of them; a file over it is reported as unscanned rather
-	// than stalling the invocation. Zero leaves the engine's own limits.
+	// FileTimeout bounds the time an engine spends on one file; a file over it
+	// is reported as unscanned rather than stalling the invocation. Zero sets
+	// no bound.
 	FileTimeout time.Duration
 }
 

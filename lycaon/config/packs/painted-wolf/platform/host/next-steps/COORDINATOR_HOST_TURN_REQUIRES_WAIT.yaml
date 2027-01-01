@@ -1,13 +1,21 @@
 steps:
   - when: "paintedwolf.closeout_worker_asking"
-    tool: "answer_decision"
-    say: "Answer with {% if load %}{{ load }}, then {% endif %}{{ call }}."
+    record: "decision_requests"
+    where: {state: "waiting"}
+    complete: true
+    say: "Answer the worker with the statement that came with its question. {% if load %}After {{ load }}, {% endif %}{{ call }} lists the questions that wait."
+    otherwise: "Answer the worker's question."
   - when: "paintedwolf.closeout_result_unaccounted"
-    tool: "update_progress"
-    say: "Account for the handle with {% if load %}{{ load }}, then {% endif %}{{ call }} (`acknowledge_results`)."
+    record: "result_acknowledgements"
+    set: {result_ref: "RESULT"}
+    say: "Acknowledge the result with {% if load %}{{ load }}, then {% endif %}{{ call }}, putting its handle in place of RESULT."
   - when: "paintedwolf.closeout_plan_open"
-    tool: "update_progress"
-    say: 'Record finished items with {% if load %}{{ load }}, then {% endif %}{{ call }} (`update`, state `"done"`, or `"na"` for work you will not do).'
+    record: "plan"
+    set: {state: "done"}
+    where: {id: "ID"}
+    say: "Record each finished item with {% if load %}{{ load }}, then {% endif %}{{ call }}, with its number in place of ID and `na` for work you will not do."
   - when: "paintedwolf.closeout_workers_active || paintedwolf.closeout_delivery_pending"
-    tool: "wait"
-    say: "Wait with {% if load %}{{ load }}, then {% endif %}{{ call }}."
+    program: ["wait", '"$db/records.db"', "SELECT reason, subject FROM requirements WHERE kind = 'workers_idle' AND reason <> 'workers_running'"]
+    operands: [1]
+    complete: true
+    say: "Wait for the next result with {% if load %}{{ load }}, then {% endif %}{{ call }}."

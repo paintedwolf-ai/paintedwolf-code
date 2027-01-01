@@ -16,12 +16,14 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/blobstore"
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/outputspace"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -801,9 +803,12 @@ func TestArchiveUnpackFallbackNonENOENTStatError(t *testing.T) {
 			t.Fatalf("expected AbandonProgramPublication error on unreadable dir, got nil")
 		}
 		restarted := &command.ProgramRuntime{Recorder: f.Recorder, Provenance: f.Runtime.Provenance, Blobs: f.Runtime.Blobs}
-		testutil.FailErr(t, "RecoverProgramPublications leaves pending", restarted.RecoverProgramPublications(ctx, func(context.Context, string) (string, error) {
+		items, fault := bootrecovery.SplitItems(restarted.RecoverProgramPublications(ctx, func(context.Context, string) (string, error) {
 			return f.OutputDir, nil
 		}))
+		if fault != nil || len(items) != 1 || items[0].ID != "prog-stat" {
+			t.Fatalf("unsettled = %v, fault = %v, want the unreadable output alone", items, fault)
+		}
 		var pubState string
 		var fbCount int
 		testutil.FailErr(t, "read pub state", f.Database.QueryRowContext(ctx,
@@ -973,15 +978,11 @@ func TestRecordBindingFailureInterruptsAndReclaimsSource(t *testing.T) {
 	f.Runtime.ProgressStore = f.ProgressStore()
 
 	// Seed a valid verification objective so BindAdmission produces a non-nil binding.
-	mutation, err := progress.PrepareMutation(map[string]any{
-		"add": []any{map[string]any{"label": "Check echo"}},
-		"objective": map[string]any{
-			"artifact":  map[string]any{"kind": "source_tree", "identity": "root-digest", "version": "rev-1"},
-			"predicate": map[string]any{"kind": "exit_status", "checker": "echo hi", "selector": "echo", "expected": "0"},
-		},
-	})
-	testutil.FailErr(t, "prepare objective mutation", err)
-	added, err := f.ProgressStore().Apply(ctx, f.Session, mutation, progress.ApplyOptions{TurnID: "turn-1"})
+	mutation := progresstest.Edit{Add: []progresstest.Item{{Label: "Check echo", Objective: &progress.ObjectiveSpec{
+		Artifact:  progress.VerificationArtifact{Kind: "source_tree", Identity: "root-digest", Version: "rev-1"},
+		Predicate: progress.VerificationPredicate{Kind: "exit_status", Checker: "echo hi", Selector: "echo", Expected: "0"},
+	}}}}
+	added, err := f.ProgressStore().Apply(ctx, f.Session, mutation, progresstest.Turn{ID: "turn-1"})
 	testutil.FailErr(t, "apply objective mutation", err)
 	objID := added.AddedItemIDs[0]
 	f.Configure = func(tc *tools.ToolContext) {
@@ -1497,7 +1498,10 @@ func TestRecoverProgramPublicationDamagedVsUnreadableOutputs(t *testing.T) {
 
 		resolver := func(_ context.Context, _ string) (string, error) { return f.OutputDir, nil }
 		restarted := &command.ProgramRuntime{Recorder: f.Recorder, Provenance: f.Runtime.Provenance, Blobs: f.Runtime.Blobs}
-		testutil.FailErr(t, "recovery with unreadable stdout", restarted.RecoverProgramPublications(ctx, resolver))
+		items, fault := bootrecovery.SplitItems(restarted.RecoverProgramPublications(ctx, resolver))
+		if fault != nil || len(items) != 1 || items[0].ID != programID {
+			t.Fatalf("unsettled = %v, fault = %v, want the unreadable output alone", items, fault)
+		}
 
 		stderrBody, err := os.ReadFile(filepath.Join(f.OutputDir, programID+".stderr"))
 		testutil.FailErr(t, "read sibling stderr", err)

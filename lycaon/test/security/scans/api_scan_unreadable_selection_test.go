@@ -56,13 +56,6 @@ func TestAPIUnreadableScannerSelection(t *testing.T) {
 	if w := scan(); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), file) {
 		t.Errorf("scan by hand = %d %s, want a conflict that names the file", w.Code, w.Body.String())
 	}
-	_, err := h.ToolRegistry.Run(t.Context(), "scan_pack", map[string]any{
-		"categories": []any{string(wire.ScanCategorySecret)},
-	}, security.SecurityToolContext("sess-1", projectDir, "coordinator"))
-	if err == nil || !strings.Contains(err.Error(), "SCAN_PACK_NO_HOST_ENGINE") || !strings.Contains(err.Error(), file) {
-		t.Errorf("scan_pack = %v, want a rejection that names the file", err)
-	}
-
 	write("scanners: []\n")
 	if w := scan(); w.Code != http.StatusAccepted {
 		t.Fatalf("scan by hand after the repair = %d %s", w.Code, w.Body.String())

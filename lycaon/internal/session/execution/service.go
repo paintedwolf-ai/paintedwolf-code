@@ -11,7 +11,7 @@ import (
 
 type Sessions interface {
 	Get(ctx context.Context, id string) (*api.Session, error)
-	ListBusySessionIDs(ctx context.Context, limit int) ([]string, error)
+	ListSessionsLeftBusy(ctx context.Context, after string, limit int) ([]string, error)
 	SetSessionIdle(ctx context.Context, id string, disposition api.SessionIdleDisposition) error
 }
 

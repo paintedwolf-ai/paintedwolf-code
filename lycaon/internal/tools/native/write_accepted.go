@@ -32,7 +32,11 @@ func (t *WriteTool) PublishAccepted(ctx context.Context, tc tools.ToolContext, m
 	if err != nil {
 		return result, err
 	}
-	disk, err := sourceview.ReadTextDocument("read", sourceview.AccessRead, resolved, tc.Host.MaxToolSpillBytes)
+	review, err := prepareContentReview(ctx, t.ContentApply, "write", resolved, tc)
+	if err != nil {
+		return result, err
+	}
+	disk, _, err := sourceview.ReadTextDocument(ctx, "write", sourceview.AccessMutate, tc, resolved)
 	st := sourceview.Text{}
 	var before *string
 	if err == nil {
@@ -41,7 +45,7 @@ func (t *WriteTool) PublishAccepted(ctx context.Context, tc tools.ToolContext, m
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return result, err
 	}
-	_, err = t.writeText(ctx, tc, resolved, st, before, WriteInput{Path: path, Content: doc.Text}, func(final string) (landing, error) {
+	_, err = t.writeText(ctx, tc, resolved, st, before, WriteInput{Path: path, Content: doc.Text}, review, func(final string) (landing, error) {
 		if final != doc.Text {
 			return landing{}, tools.ErrEditorDocumentMoved
 		}

@@ -100,20 +100,45 @@ func config(dir string) string { return filepath.Join(` + tc.args + `) }
 func TestAHeldViewStartsNoProcess(t *testing.T) {
 	t.Parallel()
 	rule := invariantstest.Rule(t, forbiddencalls.Family, "a-held-view-starts-no-process")
-	for step, want := range map[string]invariantstest.Outcome{"Files": invariantstest.Passes, "Index": invariantstest.Violates} {
+	for step, at := range map[string]struct {
+		file, owner string
+		line        int
+	}{
+		"Files":  {},
+		"Index":  {"internal/layeredfs/privategit/read.go", "list", 14},
+		"Shared": {"internal/gitrepo/read.go", "Read", 5},
+	} {
 		t.Run(step, func(t *testing.T) {
 			t.Parallel()
 			result := invariants.Evaluate(invariantstest.Fixture(t, map[string]string{
 				"lycaon/internal/gitexec/git.go": "package gitexec\n\nfunc Run() {}\n",
 				"lycaon/internal/layeredfs/privategit/read.go": `package privategit
 
-import "github.com/lycaon/lycaon/internal/gitexec"
+import (
+	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/gitrepo"
+)
 
 func Files() {}
+
+func Shared() { gitrepo.Read() }
 
 func Index() { list() }
 
 func list() { gitexec.Run() }
+`,
+				"lycaon/internal/gitrepo/read.go": "package gitrepo\n\nimport \"os\"\n\nfunc Read() { _, _ = os.StartProcess(\"git\", nil, nil) }\n",
+				"lycaon/internal/layeredfs/core.go": `package layeredfs
+
+type Core struct{}
+
+func (c *Core) BeginCheckpointBarrier() {}
+
+func (c *Core) CheckpointBarrierValid() {}
+
+func (c *Core) EndCheckpointBarrier() {}
+
+func (c *Core) SyncGitOverlayTo() {}
 `,
 				"lycaon/internal/layeredfs/checkpoint/publisher.go": `package checkpoint
 
@@ -140,11 +165,12 @@ func (h *gitHold) Hold() { privategit.` + step + `() }
 var _, _ = (*gitHold).BeforeHold, (*gitHold).Hold
 `,
 			}), rule)
-			invariantstest.Expect(t, result, want, 0)
-			if want == invariantstest.Violates {
-				const file = "internal/layeredfs/privategit/read.go"
-				invariantstest.ExpectSite(t, result.Violations, "lycaon/"+file, 9, result.Violations[0].Column, invariants.ID{Call: "check", Finding: "violation", Key: file + ":list"})
+			if at.file == "" {
+				invariantstest.Expect(t, result, invariantstest.Passes, 0)
+				return
 			}
+			invariantstest.Expect(t, result, invariantstest.Violates, 0)
+			invariantstest.ExpectSite(t, result.Violations, "lycaon/"+at.file, at.line, result.Violations[0].Column, invariants.ID{Call: "check", Finding: "violation", Key: at.file + ":" + at.owner})
 		})
 	}
 }

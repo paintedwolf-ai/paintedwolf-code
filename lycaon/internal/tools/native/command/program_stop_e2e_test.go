@@ -61,15 +61,11 @@ func killJob(t *testing.T, f *programtest.Fixture, handle string) {
 	}
 }
 
-func runCommandOutputTool(t *testing.T, reg *bgprocess.Registry, sessionID, handle string) map[string]any {
+func readJob(t *testing.T, reg *bgprocess.Registry, sessionID, handle string) bgprocess.OutputSnapshot {
 	t.Helper()
-	tool := &command.CommandOutputTool{Registry: reg}
-	tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sessionID}}
-	raw, err := tool.Run(t.Context(), map[string]any{"handle": handle}, tc)
-	testutil.FailErr(t, "run command_output", err)
-	var out map[string]any
-	testutil.FailErr(t, "decode command_output", json.Unmarshal([]byte(raw), &out))
-	return out
+	read, err := reg.Output.ReadCommandOutput(t.Context(), sessionID, handle, 0)
+	testutil.FailErr(t, "read the job's output", err)
+	return read
 }
 
 // TestProgramStopWinsAdmissionAndAllowsSubsequentCommand verifies that at the
@@ -650,12 +646,12 @@ func TestProgramStopExternalTreeAndNativeJob(t *testing.T) {
 				if !stopped {
 					t.Fatalf("handle %s did not settle as stopped", job.Handle)
 				}
-				out := runCommandOutputTool(t, registry, f.Session, job.Handle)
-				if out["running"] != false {
-					t.Fatalf("command_output for %s still running: %+v", job.Handle, out)
+				out := readJob(t, registry, f.Session, job.Handle)
+				if out.Output.Running {
+					t.Fatalf("job %s still running: %+v", job.Handle, out)
 				}
-				if out["termination_reason"] != string(wantReason) {
-					t.Fatalf("handle %s termination_reason = %v, want %q", job.Handle, out["termination_reason"], wantReason)
+				if out.TerminationReason != wantReason {
+					t.Fatalf("handle %s termination_reason = %v, want %q", job.Handle, out.TerminationReason, wantReason)
 				}
 			}
 
@@ -688,7 +684,7 @@ func TestProgramStopExternalTreeAndNativeJob(t *testing.T) {
 //   - An earlier committed file write and its receipt survive Stop.
 //   - A later statement's marker is prevented.
 //   - Immediate acknowledgment reports running while an admitted child is held at cleanup.
-//   - After cleanup finishes, terminal receipt, command_output, process exit event,
+//   - After cleanup finishes, terminal receipt, the job's output, process exit event,
 //     exit code, reason, and owner-reported EffectCertainty agree.
 func TestProgramStopEffectsAndCleanupSettlement(t *testing.T) {
 	completed := make(chan bgprocess.Completion, 2)
@@ -771,7 +767,7 @@ func TestProgramStopEffectsAndCleanupSettlement(t *testing.T) {
 		t.Fatalf("immediate ack = %+v, want stop_requested=true running=true stopped_by_user", ack)
 	}
 
-	// Release cleanup and verify settlement across receipt, command_output, and exit event.
+	// Release cleanup and verify settlement across receipt, the job's output, and exit event.
 	unlockCleanup()
 	exitCode, stopped, err := registry.Lifecycle.Wait(t.Context(), f.Session, running.Handle)
 	testutil.FailErr(t, "wait settled program", err)
@@ -784,9 +780,9 @@ func TestProgramStopEffectsAndCleanupSettlement(t *testing.T) {
 		t.Fatalf("completion reason=%q exit=%d", c.TerminationReason, c.ExitCode)
 	}
 
-	out := runCommandOutputTool(t, registry, f.Session, running.Handle)
-	if out["running"] != false || out["termination_reason"] != string(bgprocess.TerminationStoppedByUser) {
-		t.Fatalf("command_output = %+v", out)
+	out := readJob(t, registry, f.Session, running.Handle)
+	if out.Output.Running || out.TerminationReason != bgprocess.TerminationStoppedByUser {
+		t.Fatalf("job = %+v", out)
 	}
 
 	var sawExitEvent bool

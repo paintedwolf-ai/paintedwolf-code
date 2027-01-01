@@ -12,6 +12,8 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/findings"
+	"github.com/lycaon/lycaon/internal/findings/findingstest"
+	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -101,7 +103,9 @@ func TestAnAnswerNamesEveryMessageItAnswers(t *testing.T) {
 	if len(page.Lines) != 1 || !slices.Equal(page.Lines[0].ReplyTo, []int64{1, 2}) {
 		t.Fatalf("worker page = %+v", page)
 	}
-	block, err := inject.RenderWorkerMessagesBlock(t.Context(), promptstest.InjectRenderer(t), "child", page.Recipient, page.Lines, page.More)
+	reader, err := prompts.DeclaredReader(nil, "implementer")
+	testutil.FailErr(t, "reader", err)
+	block, err := inject.RenderWorkerMessagesBlock(t.Context(), promptstest.InjectRenderer(t), reader, "child", page.Recipient, page.Lines, page.More, page.Notes)
 	testutil.FailErr(t, "render", err)
 	line := page.Lines[0]
 	if want := workerrecords.FramedMessageBytes(workerrecords.Message{Seq: line.Seq, Body: line.Body, ReplyTo: line.ReplyTo}, ""); len(block.Messages) != want {
@@ -191,7 +195,7 @@ func TestMultiWorkerSaturationFairnessByteBoundsAndStreamCursorIndependence(t *t
 	}
 
 	// Findings store cursor is committed concurrently and must stay independent of worker messages.
-	fStore := findings.NewSQLStore(f.db)
+	fStore := findingstest.Over(f.db, findings.NewSQLStore(f.db))
 	for i := range 15 {
 		_, err := fStore.Append(t.Context(), "coord", "parser", fmt.Sprintf("finding %d", i), "a.go", "")
 		testutil.FailErr(t, "append finding", err)
@@ -286,8 +290,8 @@ func TestOversizedExceptionAllowedOncePerCoordinatorRequest(t *testing.T) {
 					err := db.New(f.db).InsertWorkerMessage(t.Context(), db.InsertWorkerMessageParams{
 						ID: id, WorkerID: w.id, Seq: int64(mi + 1),
 						SenderRole: string(w.actor.Role), SenderID: w.actor.PrincipalID,
-						RecipientRole: string(workerrecords.RoleCoordinator),
-						Body:          body, OperationID: id, CreatedAt: now,
+						RecipientRole: string(workerrecords.RoleCoordinator), Kind: string(workerrecords.MessageNote),
+						Body: body, OperationID: id, CreatedAt: now,
 					})
 					testutil.FailErr(t, "append "+prefix, err)
 					wantPerWorker[w.name] = append(wantPerWorker[w.name], body)

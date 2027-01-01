@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -218,7 +219,7 @@ func TestAFileShownByACommandCanBeEdited(t *testing.T) {
 					memory, err := toolcontract.NewProgramMemory(limits)
 					testutil.FailErr(t, "memory", err)
 					size := int64(len(shown))
-					tools.RememberCommandSourceDelivery(t.Context(), f.tctx, memory, toolcontract.StreamSourceMapping{Source: pin, SourceEndByte: size, OutputEndByte: size}, shown)
+					tools.RememberCommandSourceDeliveries(t.Context(), f.tctx, memory, []tools.CommandSourceRead{{Mapping: toolcontract.StreamSourceMapping{Source: pin, SourceEndByte: size, OutputEndByte: size}, Delivered: shown}})
 					edited := strings.ReplaceAll(strings.Replace(text, "one", "ONE", 1), "\r\n", "\n")
 					_, err = f.write.Apply(t.Context(), native.WriteInput{Path: "a.txt", Content: edited}, f.tctx)
 					testutil.FailErr(t, "edit what was shown", err)

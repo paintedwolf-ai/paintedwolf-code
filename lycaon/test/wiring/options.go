@@ -34,7 +34,6 @@ type options struct {
 	useBundledScanners      bool
 	scanRegistry            scan.CodeScannerRegistry
 	scanner                 scan.CodeScanner
-	maxToolResultBytes      int
 	coordinatorLoopDisabled bool
 	productionCostPricer    bool
 	secretMatcher           *secretmatch.Matcher
@@ -180,11 +179,6 @@ func WithFailingLegs() Option {
 	return func(o *options) {
 		o.failLegs = true
 	}
-}
-
-// WithMaxToolResultBytes lowers how long a tool result may be.
-func WithMaxToolResultBytes(limit int) Option {
-	return func(o *options) { o.maxToolResultBytes = limit }
 }
 
 // WithScanner replaces the harness's mock scanner.

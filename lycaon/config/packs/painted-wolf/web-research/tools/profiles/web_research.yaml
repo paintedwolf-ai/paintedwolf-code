@@ -1,31 +1,22 @@
 id: web_research
 description: External web research — search and URL fetch (no repo survey or writes)
 command_effects: [read_only, network_egress]
+command_tokens: [await-host-condition, loopback-probe]
 records: [session, root, coordination, review]
 command_scope: records
 root_relations: [scans]
+record_write_operations:
+  - deliveries.insert
+  - shared_findings.insert
+  - notes.insert
+  - decision_requests.insert
 tools:
-  recall: sticky
-  record_finding: sticky
-  pack_board: sticky
-  read_findings: sticky
-  read_review: sticky
-  request_decision: sticky
-  message_coordinator: sticky
-  complete_leg: sticky
+  command: sticky
   web_search: sticky
   fetch_url: sticky
-  scan_query: sticky
   skills_read: sticky
-  wait: sticky
 deny_tools:
   - write
   - grep
-  - command
   - secret_*
   - git_*
-  - plan_from_blueprint
-  - state_*
-  - scan_pack
-  - task
-wait_conditions: [http_ready, port_ready]

@@ -166,6 +166,3 @@ func (l *SessionFacts) sessionHasPendingUserInput(ctx context.Context, sessionID
 	}
 	return scaffoldvars.HasPendingUserInput(vars)
 }
-func (l *SessionFacts) pendingUserInputWaitDeadline(ctx context.Context, sessionID string) time.Time {
-	return time.Now().UTC().Add(l.sessionLimits(ctx, sessionID).CoordinatorMaxSleep())
-}

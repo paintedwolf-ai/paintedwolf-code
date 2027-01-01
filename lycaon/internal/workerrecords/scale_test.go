@@ -307,8 +307,8 @@ func TestRoundFrameInstructionsRespectSixteenKiBLimitAndRecordOmissions(t *testi
 		for i, body := range bodies {
 			id := fmt.Sprintf("%s-%d", name, i+1)
 			_, err := f.db.ExecContext(t.Context(), `INSERT INTO worker_messages
-				(id, worker_id, seq, sender_role, sender_id, recipient_role, round_ordinal, body, operation_id, created_at)
-				VALUES (?, ?, ?, 'coordinator', ?, 'worker', 1, ?, ?, ?)`, id, w.WorkerID, i+1, coordSession, body, id, stamp())
+				(id, worker_id, seq, sender_role, sender_id, recipient_role, kind, round_ordinal, body, operation_id, created_at)
+				VALUES (?, ?, ?, 'coordinator', ?, 'worker', 'instruction', 1, ?, ?, ?)`, id, w.WorkerID, i+1, coordSession, body, id, stamp())
 			testutil.FailErr(t, "insert stored instruction", err)
 			_, err = f.db.ExecContext(t.Context(), `INSERT INTO worker_round_openings(worker_id, round, seq) VALUES (?, 1, ?)`, w.WorkerID, i+1)
 			testutil.FailErr(t, "bind stored instruction", err)

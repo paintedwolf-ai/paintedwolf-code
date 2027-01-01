@@ -1,21 +1,13 @@
 id: implement
-description: Implementer that edits and checks without command or complete_leg, loading read_review on request
+description: Implementer that edits and checks without command and delivers no result
 command_effects: [read_only, mutation, external_exec, network_egress]
+record_write_operations:
+  - notes.insert
+  - shared_findings.insert
 tools:
   restore_version: sticky
-  scan_pack: true
-  scan_list: true
-  scan_summary: true
-  scan_query: true
-  scan_compare: true
-  record_finding: sticky
-  pack_board: sticky
-  read_review: true
-  request_decision: sticky
-  message_coordinator: sticky
   web_search: true
   fetch_url: true
-  source_history: sticky
   secret_generate: true
   secret_list: true
   secret_revoke: true
@@ -33,8 +25,5 @@ tools:
   terminal_read: true
   terminal_snapshot: true
   terminal_close: sticky
-  wait: sticky
 deny_tools:
-  - plan_from_blueprint
   - state_*
-wait_conditions: [process_done, http_ready, port_ready]

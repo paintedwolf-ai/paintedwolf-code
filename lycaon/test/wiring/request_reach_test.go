@@ -236,7 +236,7 @@ func reachResponses() []llm.MockResponseEntry {
 		{Pattern: "what is here", FollowUpText: "A small Go module."},
 		{
 			Pattern:      "parallel modules",
-			ToolCalls:    []llm.MockToolCall{{ID: "dispatch", Name: "task", Args: TaskToolArgs("implementer", "Add module scaffold under pkg/a", "pkg/a/**")}},
+			ToolCalls:    []llm.MockToolCall{MockWorkerStart("dispatch", TaskToolArgs("implementer", "Add module scaffold under pkg/a", "pkg/a/**"))},
 			FollowUpText: "Dispatched implementer for module A.",
 		},
 		{
@@ -246,7 +246,7 @@ func reachResponses() []llm.MockResponseEntry {
 		},
 		{Pattern: "write it directly", ToolCalls: []llm.MockToolCall{{ID: "unoffered", Name: "write", Args: map[string]any{"path": "notes.md", "content": "x"}}}, FollowUpText: "Tried."},
 		{Pattern: "run nothing", ToolCalls: []llm.MockToolCall{{ID: "noargs", Name: "command", Args: map[string]any{}}}, FollowUpText: "Tried."},
-		{Pattern: "count with a cap", ToolCalls: []llm.MockToolCall{{ID: "badarg", Name: "update_progress", Args: map[string]any{"max_results": 3}}}, FollowUpText: "Tried."},
+		{Pattern: "count with a cap", ToolCalls: []llm.MockToolCall{{ID: "badarg", Name: "command", Args: map[string]any{"max_results": 3}}}, FollowUpText: "Tried."},
 		{Pattern: "write a note", ToolCalls: []llm.MockToolCall{{ID: "mutate", Name: "command", Args: map[string]any{"command": "printf 'x\\n' > note.txt"}}}, FollowUpText: "Wrote it."},
 		loadResponse: {Pattern: "load what is missing", FollowUpText: "Loaded."},
 		useResponse:  {Pattern: "use what was loaded", FollowUpText: "Used it."},
@@ -538,15 +538,15 @@ func TestRequestReachFailsOnSeededRequests(t *testing.T) {
 	}
 	refused := func(text string) api.Message {
 		return api.Message{Role: api.MessageRoleTool, Origin: api.MessageOriginTool, Content: text,
-			ToolResult: &api.ToolResult{Tool: "update_progress", Outcome: api.ToolResultOutcomeRejected}}
+			ToolResult: &api.ToolResult{Tool: "command", Outcome: api.ToolResultOutcomeRejected}}
 	}
 	system := func(text string) api.Message {
 		return api.Message{Role: api.MessageRoleSystem, Origin: api.MessageOriginHost, Authority: api.ContentAuthoritySystem, Content: text}
 	}
 	// command's schema here is the one without timeout_ms, as after the
-	// parameter is dropped; wait's schema allows only http_ready and port_ready.
-	waitNarrowed := tools.ToolMeta{
-		Name: "wait",
+	// parameter is dropped; narrowed's schema allows only http_ready and port_ready.
+	narrowed := tools.ToolMeta{
+		Name: "narrowed",
 		ArgsSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -564,8 +564,8 @@ func TestRequestReachFailsOnSeededRequests(t *testing.T) {
 			},
 		},
 	}
-	askUserMeta := tools.ToolMeta{
-		Name: "ask_user",
+	asking := tools.ToolMeta{
+		Name: "ask_reviewer",
 		ArgsSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -574,28 +574,27 @@ func TestRequestReachFailsOnSeededRequests(t *testing.T) {
 		},
 	}
 	offered := []tools.ToolMeta{
-		tool("update_progress", "replace", "update", "acknowledge_results"),
-		askUserMeta,
+		asking,
 		tool("command", "command"),
-		waitNarrowed,
+		narrowed,
 	}
 	for name, tc := range map[string]struct {
 		message api.Message
 		want    int
 	}{
 		"guide names an unoffered tool":                  {message: system("Store the checklist, then call `promote_overlay`."), want: 1},
-		"guide reworded":                                 {message: system("Keep the checklist current with `update_progress`."), want: 0},
+		"guide reworded":                                 {message: system("Keep the checklist current with `command`."), want: 0},
 		"recovery names an unoffered tool":               {message: refused("Rejected: unknown row ID.\nFix: call `promote_overlay` first."), want: 1},
-		"recovery names an unknown argument":             {message: refused("Rejected: unknown row ID.\nFix: call `update_progress(path=…)`."), want: 1},
-		"recovery reworded":                              {message: refused("Rejected: unknown row ID.\nFix: call `update_progress(update=…)` using IDs from the snapshot."), want: 0},
+		"recovery names an unknown argument":             {message: refused("Rejected: unknown row ID.\nFix: call `command(path=…)`."), want: 1},
+		"recovery reworded":                              {message: refused("Rejected: unknown row ID.\nFix: call `command(command=…)` with an ID that the plan has."), want: 0},
 		"user text is not host text":                     {message: api.Message{Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "call `promote_overlay`"}, want: 0},
 		"guide gives command a dropped argument":         {message: system("Run it with `command(command=…, timeout_ms=60000)`."), want: 1},
 		"guide names a dropped dotted argument":          {message: system("Raise `command.timeout_ms` for slow builds."), want: 1},
 		"guide gives command an argument never schemaed": {message: system("Run it with `command(command=…, wait_ms=5)`."), want: 1},
 		"guide gives command its own argument":           {message: system("Run it with `command(command=…)`."), want: 0},
-		"guide call reworded":                            {message: system("Retry with `update_progress(update=…, acknowledge_results=…)`."), want: 0},
+		"guide call reworded":                            {message: system("Retry with `command(command=…)`."), want: 0},
 		"cross-tool questions attributed to command":     {message: system("Run `command(command=\"ls\", questions=[\"proceed?\"])`."), want: 1},
-		"cross-tool questions reworded":                  {message: system("Run `command(command=\"ls\")` and ask via `ask_user(questions=[…])`."), want: 0},
+		"cross-tool questions reworded":                  {message: system("Run `command(command=\"ls\")` and ask via `ask_reviewer(questions=[…])`."), want: 0},
 		"narrowed wait enum process_done":                {message: system("Await completion via `wait(timeout_ms=5000, conditions=[{\"kind\":\"process_done\"}])`."), want: 1},
 		"narrowed wait enum http_ready reworded":         {message: system("Await service via `wait(timeout_ms=5000, conditions=[{\"kind\":\"http_ready\",\"url\":\"http://127.0.0.1:8080\"}])`."), want: 0},
 	} {

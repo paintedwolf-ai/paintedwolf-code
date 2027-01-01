@@ -14,7 +14,7 @@ func checkAskFanoutPlan(plan runstate.FanoutPlan) error {
 			scope = *leg.Scope
 		}
 		writes, known := prompts.AgentMutationCapable(leg.AgentType)
-		if err := workeradmission.RequireAskReadScope("fanout_plan", writes, known, scope); err != nil {
+		if err := workeradmission.RequireAskReadScope(writes, known, scope); err != nil {
 			return err
 		}
 	}

@@ -8,6 +8,7 @@
 # or an approval outcome also declares.
 
 retired_codes:
+  BACKGROUND_HANDLE_REQUIRED: {ui_visibility: benign, successors: [BACKGROUND_HANDLE_NOT_FOUND]}
   BANNER_OVERLAY_MERGE_PLAN: {ui_visibility: benign, successors: [OVERLAY_PROMOTE_CONFLICT]}
   BANNER_PROMOTE_CONFLICT_DIGEST: {ui_visibility: benign, successors: [OVERLAY_PROMOTE_CONFLICT]}
   BANNER_PROMOTE_HIGH_CONFLICT: {ui_visibility: benign, successors: [OVERLAY_PROMOTE_CONFLICT]}
@@ -27,6 +28,8 @@ retired_codes:
   CODE_REWRITE_PATTERN_TOO_BROAD: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
   COMMAND_ARGV_CONFLICT: {ui_visibility: benign, successors: [TOOL_ARGS_INVALID]}
   COMMAND_OUTPUT_READ_UNAVAILABLE: {ui_visibility: benign, successors: [SESSION_OUTPUT_UNAVAILABLE]}
+  COMMAND_PWD_NOT_CWD: {ui_visibility: benign, successors: [TOOL_ARGS_INVALID]}
+  COORDINATOR_BATCH_WRONG_PHASE: {ui_visibility: benign, successors: [COORDINATOR_BATCH_ALREADY_CLOSED]}
   COORDINATOR_CLOSEOUT_ENVELOPE_ONLY: {ui_visibility: benign, successors: [COORDINATOR_CLOSEOUT_NO_ANSWER]}
   COORDINATOR_DELEGATE_DISPATCH_USE_TASK: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
   COPY_BULK_DENIED: {ui_visibility: benign, successors: [COMMAND_LIMIT_EXCEEDED]}
@@ -68,8 +71,11 @@ retired_codes:
   PROCESS_UNAVAILABLE: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
   PROCESS_UNSUPPORTED: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
   PROGRESS_NESTED_LINE: {ui_visibility: benign, successors: [TOOL_ARGS_INVALID]}
-  PROGRESS_TOO_MANY_LINES: {ui_visibility: benign, successors: [PROGRESS_TOO_MANY_ROWS]}
+  PROGRESS_TOO_MANY_LINES: {ui_visibility: benign, successors: [COMMAND_PLAN_INVALID]}
   READ_OFFSET_BEYOND_EOF: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.read_offset_beyond_eof, version: 1}}
+  RECALL_HISTORY_INVALID: {ui_visibility: benign, successors: [RECALL_QUERY_INVALID]}
+  RECALL_SCOPE_NOT_PERMITTED: {ui_visibility: benign, successors: [RECALL_QUERY_INVALID]}
+  RECALL_UNAVAILABLE: {ui_visibility: benign, successors: [RECALL_QUERY_INVALID]}
   REPLACE_LINES_BEYOND_EOF: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
   REPLACE_LINES_INDENT_MISMATCH: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
   REPLACE_LINES_INVALID_RANGE: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
@@ -77,9 +83,15 @@ retired_codes:
   REPO_MAP_NO_FILES: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.repo_map_no_files, version: 1}}
   REQUEST_BUDGET_ADDRESSED_SESSION: {ui_visibility: benign, successors: [COMPLETE_LEG_ADDRESSED_SESSION]}
   SANDBOX_REFUSAL_REPORT_SILENT: {ui_visibility: benign, successors: [SANDBOX_BOUNDARY_REFUSED]}
+  SCAN_INVENTORY_STALE: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
+  SCAN_LIST_EMPTY: {ui_visibility: normal, successors: [TOOL_NOT_OFFERED]}
+  SCAN_PROJECT_DIR_HOST: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
   SOURCE_ANALYSIS_UNAVAILABLE: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.source_analysis_unavailable, version: 1}}
+  SOURCE_HISTORY_MODE_INVALID: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
+  SOURCE_HISTORY_UNAVAILABLE: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
   SOURCE_PARSE_FAILED: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
   SOURCE_PARSE_INCOMPLETE: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
+  SOURCE_VERSION_REQUIRED: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
   SPEC_POSTURE_BREAKING_REQUIRED: {ui_visibility: normal, successors: [SPEC_POSTURE_STUB_REQUIRED]}
   SPEC_POSTURE_HANDOFF_FORBIDDEN: {ui_visibility: normal, successors: [SPEC_POSTURE_NOT_APPROVED]}
   SPEC_POSTURE_REVIEW_DEPTH_REQUIRED: {ui_visibility: normal, successors: [SPEC_POSTURE_STUB_REQUIRED]}
@@ -125,6 +137,7 @@ retired_codes:
   USE_WC_NATIVE: {ui_visibility: benign, successors: [COMMAND_NATIVE_FORM_UNSUPPORTED]}
   USE_WRITE_NATIVE: {ui_visibility: benign, successors: [COMMAND_NATIVE_FORM_UNSUPPORTED]}
   VERIFY_DECLARED_COMMAND_OVERRIDE: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
+  WAIT_CONDITION_NOT_ALLOWED: {ui_visibility: benign, successors: [COMMAND_EFFECT_NOT_ALLOWED]}
   WORKER_BUDGET_DECLINE_NO_REQUEST: {ui_visibility: benign, successors: [WORKER_CANCEL_TERMINAL]}
   WORKER_BUDGET_DECLINE_SESSION_MISMATCH: {ui_visibility: benign, successors: [WORKER_CANCEL_SESSION_MISMATCH]}
   WORKER_BUDGET_EXHAUSTED: {ui_visibility: benign, successors: [WORKER_COMPLETION_REPORT_MISSING]}
@@ -137,4 +150,6 @@ retired_codes:
   WORKER_RESUME_CHILD_UNKNOWN: {ui_visibility: benign, successors: [WORKER_NAME_UNKNOWN]}
   WORKER_RESUME_MISMATCH: {ui_visibility: benign, successors: [INSTRUCT_WORKER_AGENT_CHANGES_OPEN]}
   WORKER_RESUME_OVERLAY_DISCARDED: {ui_visibility: benign, successors: [OVERLAY_PROMOTE_NOT_PENDING]}
-  WORKFLOW_REVIEW_VIEW_INVALID: {ui_visibility: benign, successors: [READ_REVIEW_INVALID]}
+  WORKFLOW_ADVANCE_INACTIVE: {ui_visibility: benign, successors: [WORKFLOW_TRANSITION_INACTIVE]}
+  WORKFLOW_START_REQUIRES_HUMAN_APPROVAL: {ui_visibility: benign, successors: [WORKFLOW_COMPOSITION_INVALID]}
+  WORKFLOW_REVIEW_VIEW_INVALID: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}

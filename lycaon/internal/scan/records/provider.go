@@ -144,7 +144,9 @@ type AccountingPreview struct {
 	ScopeComplete bool
 	Withheld      bool
 	IsSubtotal    bool
-	Rows          []AccountingRow
+	// CandidateState is the state of a submitted verdict that was not accepted.
+	CandidateState string
+	Rows           []AccountingRow
 	// Scans are the run's ended scans of the root, as the reader sees them.
 	Scans []api.CodeScan
 }

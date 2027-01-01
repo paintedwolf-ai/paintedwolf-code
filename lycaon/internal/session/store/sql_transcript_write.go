@@ -320,9 +320,12 @@ func changeMessageSQL(ctx context.Context, s *sqlCore, sessionID, messageID stri
 	if err := visual.WriteRefsTx(ctx, qtx, visual.MessageRefs(projectID, sessionID, msg)); err != nil {
 		return api.Message{}, false, err
 	}
-	if err := qtx.InvalidateMessageCompactionView(ctx, db.InvalidateMessageCompactionViewParams{
-		SessionID: sessionID, MessageID: messageID,
-	}); err != nil {
+	// The change may have edited parts of stored in place.
+	before, err := messageFromRow(row)
+	if err != nil {
+		return api.Message{}, false, err
+	}
+	if err := settleCompactionSource(ctx, qtx, before, sessionID, seq, write.rescreen); err != nil {
 		return api.Message{}, false, err
 	}
 	observerMessage, err := observedRowWithOrigin(ctx, qtx, sessionID, msg, nil)

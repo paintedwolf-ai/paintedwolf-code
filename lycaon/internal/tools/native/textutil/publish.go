@@ -34,6 +34,7 @@ func (inv *invocation) openDestination(operand commandprogram.Field) (commandpro
 		Invocation: inv.request.Invocation,
 		Redirect:   commandsurface.ProgramRedirect{SyntaxLocation: commandsurface.SyntaxLocation{Span: operand.Span}, Operator: ">", Descriptor: -1},
 		Target:     operand,
+		Marks:      inv.request.Marks,
 	})
 	if err != nil {
 		return nil, pathRejection(err, operand)

@@ -66,6 +66,13 @@ func TestContentApplyResolveAcceptsOnlyHostHunkSelection(t *testing.T) {
 		{Kind: wire.CheckpointKindContentApply, Decision: string(wire.ContentApplyApprove), ApprovedHunks: []string{"host-hunk"}},
 		{Kind: wire.CheckpointKindContentApply, Decision: string(wire.ContentApplyReject), ApprovedHunks: []string{"host-hunk"}},
 	}
+	for _, duration := range wire.AllContentReviewSkipDurationValues() {
+		cases = append(cases,
+			wire.ResolveCheckpointRequest{Kind: wire.CheckpointKindContentApply, Decision: string(wire.ContentApplyReject), SkipReview: duration},
+			wire.ResolveCheckpointRequest{Kind: wire.CheckpointKindContentApply, Decision: string(wire.ContentApplyApprovePartial), ApprovedHunks: []string{"host-hunk"}, SkipReview: duration},
+			wire.ResolveCheckpointRequest{Kind: wire.CheckpointKindToolApproval, Action: wire.ApprovalActionApprove, SkipReview: duration},
+		)
+	}
 	for _, req := range cases {
 		if _, _, err := resolveFromRequest(req); err == nil {
 			t.Fatalf("malformed content_apply resolution was accepted: %+v", req)

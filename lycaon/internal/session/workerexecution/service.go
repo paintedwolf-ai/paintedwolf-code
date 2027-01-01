@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
+	"github.com/lycaon/lycaon/internal/session/workerdeliveries"
 	"github.com/lycaon/lycaon/internal/session/workerharness"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/session/workerresults"
@@ -68,6 +69,7 @@ type Service struct {
 	sessionStore   Sessions
 	evidenceStore  Evidence
 	workspace      Workspace
+	deliveries     workerdeliveries.Reader
 	gate           Admission
 	guidance       Guidance
 	router         *llm.StaticModelRouter
@@ -81,7 +83,7 @@ type Service struct {
 }
 
 func New(sessionStore Sessions, evidenceStore Evidence, workspace Workspace, gate Admission, guidance Guidance, limits Limits, router *llm.StaticModelRouter, peers PeerServices) *Service {
-	return &Service{Workspaces: peers.Workspaces, Cards: peers.Cards, Cancellations: peers.Cancellations, Delivery: peers.Delivery, Summaries: peers.Summaries, Results: peers.Results, Changed: peers.Changed, State: peers.State, Notes: peers.Notes, Rejections: peers.Rejections, sessionStore: sessionStore, evidenceStore: evidenceStore, workspace: workspace, gate: gate, guidance: guidance, limits: limits, router: router}
+	return &Service{deliveries: peers.Deliveries, Workspaces: peers.Workspaces, Cards: peers.Cards, Cancellations: peers.Cancellations, Delivery: peers.Delivery, Summaries: peers.Summaries, Results: peers.Results, Changed: peers.Changed, State: peers.State, Notes: peers.Notes, Rejections: peers.Rejections, sessionStore: sessionStore, evidenceStore: evidenceStore, workspace: workspace, gate: gate, guidance: guidance, limits: limits, router: router}
 }
 func (m *Service) SessionByID(ctx context.Context, id string) (*api.Session, error) {
 	sess, err := m.sessionStore.Get(ctx, id)
@@ -135,6 +137,7 @@ func (m *Service) SetEvaluation(check workercompletion.WorkspaceChangeChecker, h
 }
 
 type PeerServices struct {
+	Deliveries    workerdeliveries.Reader
 	Workspaces    *workerworkspace.Service
 	Cards         *workerresults.Cards
 	Cancellations *workeroutcomes.Cancellations

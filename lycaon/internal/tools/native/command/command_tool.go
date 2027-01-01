@@ -81,7 +81,7 @@ func (t *CommandTool) Run(ctx context.Context, args map[string]any, tctx tools.T
 	}
 	StampBoundaryRefusal(tctx, res)
 	if out := tctx.Effects.Out; out != nil && (outcome.Terminal == nil || !outcome.Terminal.TimedOut) {
-		reviewPathRefusals(ctx, t.Programs, tctx, "command", CanonicalCommandKey(tctx, args), out.Facts.Confine)
+		t.Programs.awaitPathRefusalReview(ctx, tctx, out, "command", CanonicalCommandKey(tctx, args))
 	}
 	StampIndexWatch(tctx, outcome.IndexWatch)
 	commandVerdict, _ := VerdictFor(res)
@@ -238,19 +238,7 @@ func VerdictFor(res *hostcmd.Result) (string, string) {
 	if res == nil {
 		return api.SourceVerdictUnverifiable, "boundary_refused"
 	}
-	if res.BoundaryRefusal != "" {
-		return api.SourceVerdictUnverifiable, "boundary_refused"
-	}
-	switch {
-	case res.TerminationReason == string(bgprocess.TerminationTimedOut):
-		return api.SourceVerdictUnverifiable, "host_deadline"
-	case bgprocess.TerminationReason(res.TerminationReason).IsStopped():
-		return api.SourceVerdictUnverifiable, "host_stopped"
-	}
-	if res.OK {
-		return api.SourceVerdictPassed, ""
-	}
-	return api.SourceVerdictFailed, ""
+	return bgprocess.TerminationReason(res.TerminationReason).Verdict(res.BoundaryRefusal, res.OK)
 }
 
 // StampSourceRun attaches terminal evidence to the invocation receipt.

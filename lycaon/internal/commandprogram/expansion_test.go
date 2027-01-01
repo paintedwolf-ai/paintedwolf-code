@@ -1,6 +1,7 @@
 package commandprogram
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -8,10 +9,11 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-const secretToken = "{{paintedwolf-secret:0f8fad5b-d9cb-469f-a165-70867728950e}}"
+const secretToken = "{{paintedwolf-marked:0f8fad5b-d9cb-469f-a165-70867728950e}}"
 
 func TestExpandFieldsQuotingSplittingAndParameters(t *testing.T) {
 	environment := []string{
@@ -78,11 +80,17 @@ func TestCustomIFSOnlySplitsUnquotedExpansion(t *testing.T) {
 	scope := testScope(t, memory, []string{"PARTS=a:b-c", "SECRET=" + secretToken})
 	testutil.FailErr(t, "set invocation IFS", scope.Assign(t.Context(), "IFS", ":-"))
 	expander, _ := fixtureExpander(t, commandsurface.OSGlobFiles{Dir: t.TempDir()}, memory)
-	words := parsedWords(t, `: admin:$SECRET plain:literal $PARTS ${UNSET:-d:e-f}`)[1:]
+	words := parsedWords(t, `: "admin:$SECRET" plain:literal $PARTS ${UNSET:-d:e-f}`)[1:]
 	got := fieldValues(t, expander, scope, words)
 	want := []string{"admin:" + secretToken, "plain:literal", "a", "b", "c", "d", "e", "f"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("fields = %q, want %q", got, want)
+	}
+	// The value may hold a separator, so its fields are unknown.
+	_, err := expander.ExpandFields(t.Context(), scope, parsedWords(t, `: admin:$SECRET`)[1])
+	var refusal *ExpansionError
+	if !errors.As(err, &refusal) || refusal.Code != policycode.SecretValueOpaque {
+		t.Fatalf("split secret = %v, want %v", err, policycode.SecretValueOpaque)
 	}
 }
 

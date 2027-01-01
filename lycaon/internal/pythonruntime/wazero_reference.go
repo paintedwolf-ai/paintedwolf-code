@@ -538,6 +538,8 @@ func (r *WazeroRuntime) Execute(ctx context.Context, inv Invocation) (*Execution
 		Backend:      r.Info().Backend,
 		OutsidePaths: outsideRecorder.Summary(),
 		GuestStderr:  stderrCapture.String(),
+		StdoutCut:    sealedStdout.DroppedBytes() > 0,
+		StderrCut:    sealedStderr.DroppedBytes() > 0,
 		Usage: ResourceUsage{
 			GuestWork:       meter.GuestWork(),
 			HostWork:        meter.HostWork(),

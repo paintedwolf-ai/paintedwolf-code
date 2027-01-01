@@ -78,6 +78,19 @@ func RecordsReach(t testing.TB, reach recordrelations.Reach, names ...string) to
 		map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}}))
 }
 
+// RecordsWriteReach is RecordsReach for a turn that reads every host record and
+// carries out operations.
+func RecordsWriteReach(t testing.TB, operations []string, names ...string) toolreach.Request {
+	t.Helper()
+	writes := make(map[string]bool, len(operations))
+	for _, operation := range operations {
+		writes[operation] = true
+	}
+	reach := recordrelations.Reach{WriteOperations: writes}
+	return StockToolReach(t, names...).WithProgramTable(DatabasePrograms(reach,
+		map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}}).WithRecordWrites(writes))
+}
+
 // GuidanceRenderer returns a renderer over the bundled guidance templates.
 func GuidanceRenderer(t testing.TB) *prompts.GuidanceRenderer {
 	t.Helper()

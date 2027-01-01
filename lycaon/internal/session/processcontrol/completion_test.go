@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/enumvalues"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -252,7 +253,7 @@ func TestACompletionIsReportedToASessionThatOutlivesIt(t *testing.T) {
 	}
 }
 
-func TestReportShowsTheInterruptionThenTheRefusalThenTheRemedy(t *testing.T) {
+func TestReportShowsTheStopThenTheRefusalThenTheRemedy(t *testing.T) {
 	service := newCompletionFixtureService(t, &completionFixture{})
 	service.HandleCommandCompletion(t.Context(), bgprocess.Completion{
 		SessionID: "session", Handle: "h-refused", Attempt: startRun(t, service, "h-refused"), OriginTool: "command", ExitCode: 130,
@@ -263,9 +264,49 @@ func TestReportShowsTheInterruptionThenTheRefusalThenTheRemedy(t *testing.T) {
 		}}},
 	})
 	report, _ := service.Report("session", "h-refused")
-	stop, refusal, remedy := strings.Index(report, "program_stop_code=TOOL_OWNER_INTERRUPTED"), strings.Index(report, "sandbox_refusals:"), strings.Index(report, "policy guidance")
+	stop, refusal, remedy := strings.Index(report, "termination=stopped_by_agent"), strings.Index(report, "sandbox_refusals:"), strings.Index(report, "policy guidance")
 	if stop < 0 || refusal < stop || remedy < refusal {
-		t.Fatalf("report does not show the interruption, then the refusal, then the remedy:\n%s", report)
+		t.Fatalf("report does not show the stop, then the refusal, then the remedy:\n%s", report)
+	}
+}
+
+// A stop that somebody asked for is no failure and no refusal, and its report
+// says who asked.
+func TestAStoppedCommandReportsWhoStoppedItAndNoFailure(t *testing.T) {
+	reasons, err := enumvalues.Of[bgprocess.TerminationReason]()
+	testutil.FailErr(t, "list the reasons a command ends", err)
+	service := newCompletionFixtureService(t, &completionFixture{})
+	stops := 0
+	for _, reason := range reasons {
+		if !reason.DeliversToSession() {
+			continue
+		}
+		handle := "ended-" + string(reason)
+		service.HandleCommandCompletion(t.Context(), bgprocess.Completion{
+			SessionID: "session", Handle: handle, Attempt: startRun(t, service, handle), OriginTool: "command", ExitCode: 130,
+			TerminationReason: reason, FinishedAt: time.Now(),
+			ProgramStop: bgprocess.ProgramStop{Code: "TOOL_OWNER_INTERRUPTED", Feedback: "refusal details", ChangesSaved: 2, JobsStopped: 3},
+		})
+		fact, found, err := service.ProcessCompletion(t.Context(), "session", handle)
+		testutil.FailErr(t, "read the stored end", err)
+		if !found || !strings.Contains(fact.Report, "termination="+string(reason)+" ") {
+			t.Fatalf("%s: report %q", reason, fact.Report)
+		}
+		refused := fact.Code != "" || strings.Contains(fact.Report, "refusal details")
+		if !reason.IsStopped() {
+			if fact.Outcome != awaitstore.OutcomeFailed || !refused {
+				t.Errorf("%s: outcome %q, code %q, report %q", reason, fact.Outcome, fact.Code, fact.Report)
+			}
+			continue
+		}
+		stops++
+		if fact.Outcome != awaitstore.OutcomeStopped || refused ||
+			!strings.Contains(fact.Report, "changes_saved=2") || !strings.Contains(fact.Report, "jobs_stopped=3") {
+			t.Errorf("%s: outcome %q, code %q, report %q", reason, fact.Outcome, fact.Code, fact.Report)
+		}
+	}
+	if stops < 3 {
+		t.Fatalf("%d kinds of stop are reported, want at least the agent's, the person's and the host's", stops)
 	}
 }
 
