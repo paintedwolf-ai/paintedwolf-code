@@ -1467,25 +1467,25 @@
       "branch_instruction": "Leave every other citation as it is.",
       "category": "recoverable",
       "emit": "guard:coordinator_investigate",
-      "summary": "Investigate supplied {{ paintedwolf.offender_count }} citation(s) whose location or excerpt does not match the recorded evidence."
+      "summary": "Your answer has {{ paintedwolf.offender_count }} citation(s) whose location or excerpt does not match the recorded evidence."
     },
     "INVEST_HANDLE_NOT_OBSERVED": {
       "branch_instruction": "Leave every other citation as it is.",
       "category": "recoverable",
       "emit": "guard:coordinator_investigate",
-      "summary": "Investigate cited {{ paintedwolf.offender_count }} evidence item(s) not seen in your tool results or worker results for this chat."
+      "summary": "Your answer cites {{ paintedwolf.offender_count }} evidence item(s) not seen in your tool results or worker results for this chat."
     },
     "INVEST_NO_NEW_EVIDENCE": {
       "branch_instruction": "Park until new worker results or a user instruction; the host will not assemble a duplicate report",
       "category": "recoverable",
       "emit": "guard:coordinator_investigate",
-      "summary": "Investigate repeated {{ paintedwolf.offender_count }} citation(s) already committed in an earlier report this turn — no new evidence."
+      "summary": "Your answer repeats {{ paintedwolf.offender_count }} citation(s) already committed in an earlier report this turn — no new evidence."
     },
     "INVEST_URL_NOT_OBSERVED": {
       "branch_instruction": "Leave every other citation as it is.",
       "category": "recoverable",
       "emit": "guard:coordinator_investigate",
-      "summary": "Investigate cited {{ paintedwolf.offender_count }} URL(s) absent from the coordinator and worker evidence available to this report."
+      "summary": "Your answer cites {{ paintedwolf.offender_count }} URL(s) absent from the coordinator and worker evidence available to this report."
     },
     "INVOCATION_SETTLEMENT_REFUSED": {
       "branch_instruction": "Continue with the task from the observed state. Do not repeat the call only to recover its withheld result.",
@@ -3128,25 +3128,25 @@
       "branch_instruction": "Leave every other citation as it is.",
       "category": "recoverable",
       "emit": "guard:coordinator_synthesis",
-      "summary": "Synthesis supplied {{ paintedwolf.offender_count }} citation(s) whose location or excerpt does not match the recorded evidence."
+      "summary": "Your answer has {{ paintedwolf.offender_count }} citation(s) whose location or excerpt does not match the recorded evidence."
     },
     "SYNTH_HANDLE_NOT_IN_LEGS": {
       "branch_instruction": "Leave every other citation as it is.",
       "category": "recoverable",
       "emit": "guard:coordinator_synthesis",
-      "summary": "Synthesis cited {{ paintedwolf.offender_count }} evidence item(s) not seen in your tool results or worker results for this chat."
+      "summary": "Your answer cites {{ paintedwolf.offender_count }} evidence item(s) not seen in your tool results or worker results for this chat."
     },
     "SYNTH_NO_NEW_EVIDENCE": {
       "branch_instruction": "Park until new worker results or a user instruction; the host will not assemble a duplicate report",
       "category": "recoverable",
       "emit": "guard:coordinator_synthesis",
-      "summary": "Synthesis repeated {{ paintedwolf.offender_count }} citation(s) already committed in an earlier report this turn — no new evidence."
+      "summary": "Your answer repeats {{ paintedwolf.offender_count }} citation(s) already committed in an earlier report this turn — no new evidence."
     },
     "SYNTH_URL_NOT_OBSERVED": {
       "branch_instruction": "Leave every other citation as it is.",
       "category": "recoverable",
       "emit": "guard:coordinator_synthesis",
-      "summary": "Synthesis cited {{ paintedwolf.offender_count }} URL(s) absent from the coordinator and worker evidence available to this report."
+      "summary": "Your answer cites {{ paintedwolf.offender_count }} URL(s) absent from the coordinator and worker evidence available to this report."
     },
     "SYSTEM_PATH_REFUSED": {
       "category": "recoverable",
