@@ -97,6 +97,10 @@ func seedHeldBaselineView(t *testing.T, h *durableHistoryHarness, rows int, labe
 			ContentParts: []api.MessageContentPart{{Content: text, Source: api.ContentSourceCompactionSummary}},
 		}},
 	}
+	if holdPrefix {
+		// Only a record with a finding is worth holding its prefix for.
+		baseline.Continuation.Summary.Facts = []messageview.ContinuationSummaryItem{{Text: "Earlier finding", StartOrd: canonical[0].Ord, EndOrd: canonical[0].Ord}}
+	}
 	testutil.FailErr(t, "publish gen 1 baseline", h.store.Compaction.PutCompactionView(t.Context(), sess.ID, baseline))
 	sess, err = h.store.Sessions.Get(t.Context(), sess.ID)
 	testutil.FailErr(t, "reload session", err)

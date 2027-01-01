@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -48,6 +49,8 @@ func seedEnrichmentFixture(t *testing.T, cfg compaction.CompactionConfig) (*Serv
 		ThroughOrd: last.Ord,
 		Sources:    sources,
 		Reason:     messageview.ContinuationReasonReferencesOnly,
+		// Only a record with a finding is worth holding its prefix for.
+		Summary: messageview.ContinuationSummary{Facts: []messageview.ContinuationSummaryItem{{Text: "earlier fact", StartOrd: canonical[0].Ord, EndOrd: canonical[0].Ord}}},
 	}
 	testutil.FailErr(t, "publish baseline", sqlStore.Compaction.PutCompactionView(t.Context(), sess.ID, store.CompactionView{
 		Generation:        1,
@@ -89,12 +92,7 @@ func TestPendingEnrichmentDiscretionaryOnceAndOverlappingEpisodes(t *testing.T) 
 		t.Fatal("baseline view missing")
 	}
 
-	// The active record already carries a finding, so its prefix is worth holding.
-	view1.Continuation.Summary.Facts = []messageview.ContinuationSummaryItem{{Text: "earlier fact", StartOrd: canonical[0].Ord, EndOrd: canonical[0].Ord}}
-	view1.Generation++
-	testutil.FailErr(t, "publish a record with findings", sqlStore.Compaction.PutCompactionView(ctx, sess.ID, *view1))
-
-	// First enrichment on that view: spends the single discretionary adoption.
+	// First enrichment on gen 1: spends the single discretionary adoption.
 	enriched1 := messageview.CloneContinuation(view1.Continuation)
 	enriched1.SummaryThroughOrd = canonical[2].Ord
 	enriched1.Summary.Facts = []messageview.ContinuationSummaryItem{{Text: "episode 1 fact", StartOrd: canonical[0].Ord, EndOrd: canonical[2].Ord}}
@@ -475,7 +473,7 @@ func TestRealSynthesisOutOfOrderSameWatermarkMonotonicRevision(t *testing.T) {
 	if !ok || stagedAfterB == nil || stagedAfterB.Continuation == nil {
 		t.Fatal("expected producer B to stage enrichment")
 	}
-	if len(stagedAfterB.Continuation.Summary.Facts) == 0 || stagedAfterB.Continuation.Summary.Facts[0].Text != "NEWER_PRODUCER_B_FACT" {
+	if !carriesFact(stagedAfterB.Continuation, "NEWER_PRODUCER_B_FACT") {
 		t.Fatalf("unexpected staged facts after B: %+v", stagedAfterB.Continuation.Summary.Facts)
 	}
 	revB := stagedAfterB.ChunkRevision
@@ -490,9 +488,13 @@ func TestRealSynthesisOutOfOrderSameWatermarkMonotonicRevision(t *testing.T) {
 	if stagedAfterA.ChunkRevision != revB {
 		t.Fatalf("late producer A changed chunk revision from %d to %d", revB, stagedAfterA.ChunkRevision)
 	}
-	if len(stagedAfterA.Continuation.Summary.Facts) == 0 || stagedAfterA.Continuation.Summary.Facts[0].Text != "NEWER_PRODUCER_B_FACT" {
+	if !carriesFact(stagedAfterA.Continuation, "NEWER_PRODUCER_B_FACT") {
 		t.Fatalf("late producer A overwrote newer same-watermark candidate: %+v", stagedAfterA.Continuation.Summary.Facts)
 	}
+}
+
+func carriesFact(record *messageview.Continuation, text string) bool {
+	return slices.ContainsFunc(record.Summary.Facts, func(item messageview.ContinuationSummaryItem) bool { return item.Text == text })
 }
 
 type failingGetPendingCompaction struct {
