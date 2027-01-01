@@ -136,7 +136,7 @@ func (m *Tools) shareCustodyWithChat(ctx context.Context, sessionID, projectDir,
 		return nil
 	}
 	refs, active := m.Workspace.DisplayRoots(ctx, sessionID)
-	rec := evidence.BuildEvidenceRecordRooted(evidence.CitationRoots{Roots: refs, ActiveRootID: active, ProjectDir: projectDir}, toolName, args, content)
+	rec := evidence.BuildEvidenceRecord(evidence.CitationRoots{Roots: refs, ActiveRootID: active, ProjectDir: projectDir}, toolName, args, content)
 	paths := evidence.DisplayPathsForRecord(rec)
 	if !rec.Custody.External || len(paths) == 0 {
 		return nil

@@ -27,7 +27,7 @@ func TestDeclaredNativeEvidenceToolsCaptureContent(t *testing.T) {
 		}
 		native++
 		t.Run(tool, func(t *testing.T) {
-			rec := evidence.BuildEvidenceRecord("", tool, args, content)
+			rec := evidence.BuildEvidenceRecord(evidence.CitationRoots{}, tool, args, content)
 			if rec.Kind == "" {
 				t.Fatal("declared tool built no record")
 			}
@@ -54,7 +54,7 @@ func TestDeclaredNativeEvidenceToolsHaveADispatchArm(t *testing.T) {
 		if ingestion.IsMCPToolName(tool) {
 			continue
 		}
-		rec := evidence.BuildEvidenceRecord("", tool, args, content)
+		rec := evidence.BuildEvidenceRecord(evidence.CitationRoots{}, tool, args, content)
 		if rec.Kind == "" {
 			continue
 		}
@@ -67,17 +67,17 @@ func TestDeclaredNativeEvidenceToolsHaveADispatchArm(t *testing.T) {
 	}
 
 	// jq_edit indexes distinct dest when set, and falls back to path when dest is absent.
-	jqDest := evidence.BuildEvidenceRecord("", "jq_edit", map[string]any{"path": "src/in.json", "dest": "out/dest.json"}, `{"ok":true}`)
+	jqDest := evidence.BuildEvidenceRecord(evidence.CitationRoots{}, "jq_edit", map[string]any{"path": "src/in.json", "dest": "out/dest.json"}, `{"ok":true}`)
 	if got := evidence.IndexedPathsForRecord(jqDest); !slices.Equal(got, []string{"out/dest.json"}) {
 		t.Fatalf("jq_edit with distinct dest indexed %v, want [out/dest.json]", got)
 	}
-	jqFallback := evidence.BuildEvidenceRecord("", "jq_edit", map[string]any{"path": "src/in.json"}, `{"ok":true}`)
+	jqFallback := evidence.BuildEvidenceRecord(evidence.CitationRoots{}, "jq_edit", map[string]any{"path": "src/in.json"}, `{"ok":true}`)
 	if got := evidence.IndexedPathsForRecord(jqFallback); !slices.Equal(got, []string{"src/in.json"}) {
 		t.Fatalf("jq_edit without dest indexed %v, want [src/in.json]", got)
 	}
 
 	// code_rewrite with multiple paths and no singular path indexes the full paths set.
-	rewrite := evidence.BuildEvidenceRecord("", "code_rewrite", map[string]any{"paths": []any{"pkg/a.go", "pkg/b.go", "pkg/c.go"}}, `{"ok":true}`)
+	rewrite := evidence.BuildEvidenceRecord(evidence.CitationRoots{}, "code_rewrite", map[string]any{"paths": []any{"pkg/a.go", "pkg/b.go", "pkg/c.go"}}, `{"ok":true}`)
 	gotRewrite := evidence.IndexedPathsForRecord(rewrite)
 	slices.Sort(gotRewrite)
 	if !slices.Equal(gotRewrite, []string{"pkg/a.go", "pkg/b.go", "pkg/c.go"}) {
