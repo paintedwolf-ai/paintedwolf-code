@@ -64,7 +64,11 @@ func unreadableGap(item scanbase.PassWithScans) []recordrelations.Incomplete {
 	if item.Damaged == nil {
 		return nil
 	}
-	return []recordrelations.Incomplete{{Reason: recordrelations.ReasonUnreadable, Subject: item.Pass.PassID, Count: 1}}
+	return []recordrelations.Incomplete{unreadablePass(item.Pass.PassID)}
+}
+
+func unreadablePass(passID string) recordrelations.Incomplete {
+	return recordrelations.Incomplete{Reason: recordrelations.ReasonUnreadable, Subject: passID, Count: 1}
 }
 
 func (p *Provider) readScanPasses(ctx context.Context, scope RootScope, _ recordrelations.Request) ([]recordrelations.ScanPassesRow, []recordrelations.Incomplete, error) {
@@ -187,6 +191,9 @@ func (p *Provider) readScanStatus(ctx context.Context, scope SessionSummaryScope
 		PassID:          reqString(req, "pass_id"),
 		HydrateFindings: req.Reads("open_count"),
 	}
+	for _, folder := range scope.Folders {
+		statusOpts.Folders = append(statusOpts.Folders, folder.RootPath)
+	}
 	if v, ok := req.Equal["current_assessment"].(int64); ok {
 		statusOpts.HasCurrent, statusOpts.WantCurrent = true, v != 0
 	}
@@ -211,13 +218,13 @@ func (p *Provider) readScanStatus(ctx context.Context, scope SessionSummaryScope
 		anyUnread := slices.ContainsFunc(passes, scanbase.PassWithScans.Unread)
 		var unrooted, unscanned int64
 		for _, folder := range scope.Folders {
-			ids, err := view.PassIDsWithoutRoots(ctx, folder.RootPath)
+			unplaced, err := view.UnplacedPasses(ctx, folder.RootPath)
 			if err != nil {
 				return err
 			}
-			unrooted += int64(len(ids))
-			// A pass recorded without its roots may have scanned the folder.
-			if len(ids) == 0 && !anyUnread && !inSomePass(folder, passes) {
+			unrooted += unrecordedPasses(unplaced)
+			// A pass that names no project may have scanned the folder.
+			if len(unplaced) == 0 && !anyUnread && !inSomePass(folder, passes) {
 				unscanned++
 			}
 		}

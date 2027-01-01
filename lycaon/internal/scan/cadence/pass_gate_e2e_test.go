@@ -244,6 +244,7 @@ func TestDamagedPassIsListedBesideReadableOnes(t *testing.T) {
 		{"wrong shape", `[` + root + `"incarnation":"inc-1","scanners":"lycaon-sast"}]`},
 		{"not a list", `{"not":"an-array"}`},
 		{"a list of no roots", `[1]`},
+		{"no project", `[{"root_id":"root-app","incarnation":"inc-1","scanners":["lycaon-sast"]}]`},
 		{"invalid JSON", `[{"root_id"`},
 		{"contradictory incarnations", `[` + root + `"incarnation":"inc-1","scanners":["lycaon-sast"]},` + root + `"incarnation":"inc-2","scanners":["lycaon-sast"]}]`},
 	} {

@@ -288,31 +288,50 @@ func TestADamagedPassLeavesTheOthersReadable(t *testing.T) {
 }
 
 // The newest pass does not say for which project it scanned the folder, so its
-// scans stay in view and every answer about them says that this is not known.
+// scans stay in view and every answer names it as unreadable. Another folder's
+// damaged pass is not mentioned.
 func TestPassWithUnreadableRootsStaysWithItsFolder(t *testing.T) {
-	store, scope := upgradedPassStore(t, earlierPass)
-	_, err := store.DB().ExecContext(t.Context(), `UPDATE security_full_passes SET required_roots_json = '{"not":"an-array"}' WHERE id = 'pass-1'`)
-	testutil.FailErr(t, "damage roots", err)
-	prov := &scanrecords.Provider{Coordinator: scanbase.NewCoordinator(store, nil, nil), Passes: store.FullPasses}
-	readers := &recordrelations.Readers{}
-	prov.BindRoot(readers, scope, "session")
-	prov.BindSession(readers, sessionScope(scanrecords.SessionSummaryScope{ProjectID: scope.ProjectID, SessionID: "session", Authorized: true, Folders: []scanfindings.InventoryScope{{RootPath: releasedFolder}}}))
-	for _, tc := range []struct {
-		query, rows string
-		reason      recordrelations.IncompleteReason
-	}{
-		{"SELECT pass_id FROM scan_passes", "pass-0", recordrelations.ReasonUnreadable},
-		{"SELECT pass_id FROM scan_latest_attempt", "", recordrelations.ReasonUnreadable},
-		{"SELECT group_concat(scan_id) FROM (SELECT scan_id FROM scan_runs ORDER BY 1)", "scan-0,scan-1", recordrelations.ReasonUnrecordedHistory},
-		{releasedStatusQuery, "1", recordrelations.ReasonUnrecordedHistory},
+	const latest = "SELECT count(DISTINCT pass_id) FROM scan_status WHERE latest_attempt = 1"
+	for _, tc := range []struct{ name, roots string }{
+		{"not a list", `{"not":"an-array"}`},
+		{"a list of no roots", `[1]`},
+		{"an empty list", `[ ]`},
+		{"no project", `[{}]`},
+		{"an empty project", `[{"root_id":"r","incarnation":"i","project_id":"","scanners":["opengrep"]}]`},
+		{"a project that is no name", `[{"root_id":"r","incarnation":"i","project_id":7,"scanners":["opengrep"]}]`},
 	} {
-		out, res, err := recordtest.Query(t.Context(), readers, tc.query == releasedStatusQuery, tc.query)
-		testutil.FailErr(t, tc.query, err)
-		if got := strings.TrimSpace(out); got != tc.rows {
-			t.Errorf("%s = %q, want %q", tc.query, got, tc.rows)
-		}
-		if len(res.Coverage) != 1 || res.Coverage[0].Reason != tc.reason || res.Coverage[0].Count != 1 {
-			t.Errorf("%s lacks %+v, want one pass: %s", tc.query, res.Coverage, tc.reason)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			store, scope := upgradedPassStore(t, earlierPass)
+			_, err := store.DB().ExecContext(t.Context(), `UPDATE security_full_passes SET required_roots_json = ? WHERE id = 'pass-1'`, tc.roots)
+			testutil.FailErr(t, "damage roots", err)
+			_, err = store.DB().ExecContext(t.Context(), `
+				INSERT INTO security_full_passes (id, canonical_path, scanners_json, trigger, requested_at, started_at, required_roots_json)
+				VALUES ('pass-elsewhere', '/repo/elsewhere', '["opengrep"]', 'manual', '2026-10-22T00:00:00Z', '2026-10-22T00:00:01Z', ?)`, tc.roots)
+			testutil.FailErr(t, "damage another folder's pass", err)
+			prov := &scanrecords.Provider{Coordinator: scanbase.NewCoordinator(store, nil, nil), Passes: store.FullPasses}
+			readers := &recordrelations.Readers{}
+			prov.BindRoot(readers, scope, "session")
+			prov.BindSession(readers, sessionScope(scanrecords.SessionSummaryScope{ProjectID: scope.ProjectID, SessionID: "session", Authorized: true, Folders: []scanfindings.InventoryScope{{RootPath: releasedFolder}}}))
+			for _, read := range []struct {
+				query, rows string
+				session     bool
+			}{
+				{query: "SELECT pass_id FROM scan_passes", rows: "pass-0"},
+				{query: "SELECT pass_id FROM scan_latest_attempt"},
+				{query: "SELECT group_concat(scan_id) FROM (SELECT scan_id FROM scan_runs ORDER BY 1)", rows: "scan-0,scan-1"},
+				{query: "SELECT group_concat(fingerprint) FROM (SELECT fingerprint FROM scan_findings ORDER BY 1)", rows: "fp-0,fp-1"},
+				{query: releasedStatusQuery, rows: "1", session: true},
+				{query: latest, rows: "0", session: true},
+			} {
+				out, res, err := recordtest.Query(t.Context(), readers, read.session, read.query)
+				testutil.FailErr(t, read.query, err)
+				if got := strings.TrimSpace(out); got != read.rows {
+					t.Errorf("%s = %q, want %q", read.query, got, read.rows)
+				}
+				if len(res.Coverage) != 1 || res.Coverage[0].Reason != recordrelations.ReasonUnreadable || res.Coverage[0].Subject != "pass-1" || res.Coverage[0].Count != 1 {
+					t.Errorf("%s lacks %+v, want only the unreadable pass", read.query, res.Coverage)
+				}
+			}
+		})
 	}
 }

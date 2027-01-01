@@ -79,8 +79,12 @@ func (v *PassReadView) PassesForScope(ctx context.Context, projectID, rootID, in
 	if err != nil {
 		return nil, err
 	}
+	folders, err := encodeFolders(canonicalPath)
+	if err != nil {
+		return nil, err
+	}
 	raw, err := qtx.ListFullPassesInOrder(ctx, db.ListFullPassesInOrderParams{
-		ProjectID: projectID, RootID: rootID, Incarnation: incarnation, CanonicalPath: canonicalPath,
+		ProjectID: projectID, RootID: rootID, Incarnation: incarnation, FoldersJson: folders,
 	})
 	if err != nil {
 		return nil, err
@@ -153,8 +157,8 @@ func (v *PassReadView) PassDetail(ctx context.Context, passID, fallbackCanonical
 }
 
 // PassesForProject returns eligible project passes (those bound to projectID
-// with frozen required roots) from the pinned snapshot, hydrating full scan
-// details only for passes selected by opts and leaving unrelated historical
+// with frozen required roots) and the damaged passes of its folders from the
+// pinned snapshot, hydrating full scan details only for passes selected by opts and leaving unrelated historical
 // passes as lightweight scalar summaries.
 func (v *PassReadView) PassesForProject(ctx context.Context, projectID string, opts PassStatusOptions) ([]PassWithScans, error) {
 	projectID = strings.TrimSpace(projectID)
@@ -167,7 +171,11 @@ func (v *PassReadView) PassesForProject(ctx context.Context, projectID string, o
 	if err != nil {
 		return nil, err
 	}
-	raw, err := qtx.ListFullPassesInOrder(ctx, db.ListFullPassesInOrderParams{ProjectID: projectID})
+	folders, err := encodeFolders(opts.Folders...)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := qtx.ListFullPassesInOrder(ctx, db.ListFullPassesInOrderParams{ProjectID: projectID, FoldersJson: folders})
 	if err != nil {
 		return nil, err
 	}
@@ -226,8 +234,12 @@ func (v *PassReadView) ScopedScans(ctx context.Context, projectID, rootID, incar
 	if err != nil {
 		return nil, false, err
 	}
+	folders, err := encodeFolders(canonicalPath)
+	if err != nil {
+		return nil, false, err
+	}
 	passes, err := qtx.ListFullPassesInOrder(ctx, db.ListFullPassesInOrderParams{
-		ProjectID: projectID, RootID: rootID, Incarnation: incarnation, CanonicalPath: canonicalPath,
+		ProjectID: projectID, RootID: rootID, Incarnation: incarnation, FoldersJson: folders,
 	})
 	if err != nil {
 		return nil, false, err
@@ -347,8 +359,12 @@ func (v *PassReadView) ResolveScanPass(ctx context.Context, projectID, rootID, i
 	if err != nil {
 		return "", false, err
 	}
+	folders, err := encodeFolders(canonicalPath)
+	if err != nil {
+		return "", false, err
+	}
 	passes, err := qtx.ListFullPassesInOrder(ctx, db.ListFullPassesInOrderParams{
-		ProjectID: projectID, RootID: rootID, Incarnation: incarnation, CanonicalPath: canonicalPath, ScanID: scanID,
+		ProjectID: projectID, RootID: rootID, Incarnation: incarnation, FoldersJson: folders, ScanID: scanID,
 	})
 	if err != nil {
 		return "", false, err
@@ -362,9 +378,9 @@ func (v *PassReadView) ResolveScanPass(ctx context.Context, projectID, rootID, i
 	return "", len(outside) > 0 && err == nil, err
 }
 
-// PassIDsWithoutRoots lists the passes on canonicalPath of which no project is
-// known, using the pinned snapshot.
-func (v *PassReadView) PassIDsWithoutRoots(ctx context.Context, canonicalPath string) ([]string, error) {
+// UnplacedPasses lists the passes requested for canonicalPath that name no
+// project, using the pinned snapshot.
+func (v *PassReadView) UnplacedPasses(ctx context.Context, canonicalPath string) ([]UnplacedPass, error) {
 	canonicalPath = strings.TrimSpace(canonicalPath)
 	if v == nil || canonicalPath == "" {
 		return nil, nil
@@ -375,13 +391,17 @@ func (v *PassReadView) PassIDsWithoutRoots(ctx context.Context, canonicalPath st
 	if err != nil {
 		return nil, err
 	}
-	passes, err := qtx.ListFullPassesInOrder(ctx, db.ListFullPassesInOrderParams{CanonicalPath: canonicalPath})
+	folders, err := encodeFolders(canonicalPath)
 	if err != nil {
 		return nil, err
 	}
-	ids := make([]string, 0, len(passes))
-	for _, pass := range passes {
-		ids = append(ids, pass.ID)
+	passes, err := qtx.ListFullPassesInOrder(ctx, db.ListFullPassesInOrderParams{FoldersJson: folders})
+	if err != nil {
+		return nil, err
 	}
-	return ids, nil
+	unplaced := make([]UnplacedPass, 0, len(passes))
+	for _, pass := range passes {
+		unplaced = append(unplaced, UnplacedPass{PassID: pass.ID, Damaged: pass.RootsState == passRootsUnreadable})
+	}
+	return unplaced, nil
 }

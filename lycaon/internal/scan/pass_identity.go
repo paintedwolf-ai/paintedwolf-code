@@ -447,7 +447,10 @@ func (p PassWithScans) OwesOnPath(canonicalPath string) bool {
 // PassStatusOptions bounds which passes hydrate findings during a project
 // pass status read.
 type PassStatusOptions struct {
-	PassID          string
+	PassID string
+	// Folders are the project's folders, for passes whose own roots do not say
+	// for which project they ran.
+	Folders         []string
 	HasCurrent      bool
 	WantCurrent     bool
 	HasLatest       bool
@@ -480,15 +483,24 @@ func (s *FullPassStore) ListPassesWithScansForProject(ctx context.Context, proje
 	return view.PassesForProject(ctx, projectID, opts)
 }
 
-// PassIDsWithoutRoots names the passes over a folder whose roots are not
-// recorded or not readable, so the project they were made for is not known.
-func (s *FullPassStore) PassIDsWithoutRoots(ctx context.Context, canonicalPath string) ([]string, error) {
+// passRootsUnreadable is what ListFullPassesInOrder says of damaged roots.
+const passRootsUnreadable = "unreadable"
+
+// UnplacedPass is a pass of which the project it ran for is not known: its roots
+// were never recorded, or they are damaged.
+type UnplacedPass struct {
+	PassID  string
+	Damaged bool
+}
+
+// UnplacedPasses lists the passes requested for a folder that name no project.
+func (s *FullPassStore) UnplacedPasses(ctx context.Context, canonicalPath string) ([]UnplacedPass, error) {
 	view, err := s.OpenReadView(ctx)
 	if err != nil || view == nil {
 		return nil, err
 	}
 	defer view.Close()
-	return view.PassIDsWithoutRoots(ctx, canonicalPath)
+	return view.UnplacedPasses(ctx, canonicalPath)
 }
 
 // ListScopedScans lists scans authorized for (projectID, rootID, incarnation,
@@ -501,6 +513,13 @@ func (s *FullPassStore) ListScopedScans(ctx context.Context, projectID, rootID, 
 	}
 	defer view.Close()
 	return view.ScopedScans(ctx, projectID, rootID, incarnation, canonicalPath, limit, hydrateFindings)
+}
+
+// encodeFolders hands ListFullPassesInOrder the folders that decide for a pass
+// without a known project.
+func encodeFolders(folders ...string) (string, error) {
+	encoded, err := literaljson.Marshal(uniqueNonEmpty(folders))
+	return string(encoded), err
 }
 
 // encodePassOrder hands ListScansWithPass the passes in their order.
@@ -555,6 +574,9 @@ func (s *FullPassStore) readPassSummaries(ctx context.Context, qtx *db.Queries, 
 	out := make([]passSummary, 0, len(raw))
 	for _, r := range raw {
 		sum, err := s.readPassSummary(ctx, qtx, r.ID, fallbackCanonicalPath, r.ScannersJson, r.RequiredRootsJson, r.EffectiveAt, r.StartOrder)
+		if err == nil && r.RootsState == passRootsUnreadable {
+			err = fmt.Errorf("%w: pass %s: a root names no project", ErrCorruptPassRoots, r.ID)
+		}
 		if _, dateErr := db.ParseTime(r.EffectiveAt); err == nil && dateErr != nil {
 			err = fmt.Errorf("full pass %s start: %w", r.ID, dateErr)
 		}

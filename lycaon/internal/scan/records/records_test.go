@@ -88,7 +88,7 @@ func (s *stubPassStore) ListPassesWithScansForProject(_ context.Context, project
 	return out, nil
 }
 
-func (s *stubPassStore) PassIDsWithoutRoots(context.Context, string) ([]string, error) {
+func (s *stubPassStore) UnplacedPasses(context.Context, string) ([]scanbase.UnplacedPass, error) {
 	return nil, nil
 }
 
@@ -214,8 +214,8 @@ func (r *stubPassReadSession) ResolveScanPass(ctx context.Context, projectID, ro
 	return r.store.ResolveScanPassForScope(ctx, projectID, rootID, incarnation, canonicalPath, scanID)
 }
 
-func (r *stubPassReadSession) PassIDsWithoutRoots(ctx context.Context, canonicalPath string) ([]string, error) {
-	return r.store.PassIDsWithoutRoots(ctx, canonicalPath)
+func (r *stubPassReadSession) UnplacedPasses(ctx context.Context, canonicalPath string) ([]scanbase.UnplacedPass, error) {
+	return r.store.UnplacedPasses(ctx, canonicalPath)
 }
 
 func (s *stubPassStore) ResolveScanPassForScope(_ context.Context, projectID, rootID, incarnation, _, scanID string) (string, bool, error) {
