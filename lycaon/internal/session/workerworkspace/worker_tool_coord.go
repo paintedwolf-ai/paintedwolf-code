@@ -81,7 +81,7 @@ func (m *Service) Enrich(ctx context.Context, sess *api.Session, tctx tools.Tool
 	if err != nil {
 		return tctx, err
 	}
-	if claims {
+	if claims || m.lacksRecordedFolder(ctx, task) {
 		if m.branches == nil {
 			return tctx, fmt.Errorf("worker branch claim not available")
 		}
@@ -140,6 +140,17 @@ func claimsBranch(task *api.WorkerTask) (bool, error) {
 	}
 	needsFolder := kind == api.WorkerWorkspaceKindOwnFolder || kind == api.WorkerWorkspaceKindReviewedState
 	return needsFolder && strings.TrimSpace(task.WorkspaceRoot) == "", nil
+}
+
+// lacksRecordedFolder reports an open write job whose recorded folder a restart or a returned disk
+// left without its contents. A folder that cannot be checked is left to the binding, which names why.
+func (m *Service) lacksRecordedFolder(ctx context.Context, task *api.WorkerTask) bool {
+	root := strings.TrimSpace(task.WorkspaceRoot)
+	if root == "" || task.Status.IsTerminal() || !task.EffectiveScope().IsWrite() || m.checkBranch(ctx, root) != nil {
+		return false
+	}
+	present, err := workspace.BranchTreePresent(root)
+	return err == nil && !present
 }
 
 // workerTask reads the job a worker session runs. It is nil outside a worker.

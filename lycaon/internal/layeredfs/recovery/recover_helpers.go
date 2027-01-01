@@ -254,14 +254,10 @@ func resumeWorkingView(ctx context.Context, c *Coordinator, req RecoverRequest, 
 		slog.InfoContext(ctx, "worker working storage not resumed", append([]any{"worker_id", req.WorkerID, "reason", reason}, attrs...)...)
 		return nil, false, nil
 	}
-	switch {
-	case prevViewID == "" || prevBacking == "":
-		return notResumed("no_recorded_view")
-	case j.BootID != c.cfg.CurrentBootID:
-		return notResumed("other_boot")
-	case j.ActivePhase != "" && j.ActivePhase != PhaseActiveMutation:
-		return notResumed("lifecycle_operation", "phase", j.ActivePhase)
-	case req.Adapter == nil || req.Adapter.Facts().PreparationKind != adapter.PreparationMounted:
+	if reason := c.unresumable(j, prevViewID, prevBacking); reason != "" {
+		return notResumed(reason, "phase", j.ActivePhase)
+	}
+	if req.Adapter == nil || req.Adapter.Facts().PreparationKind != adapter.PreparationMounted {
 		return notResumed("not_mounted")
 	}
 	prepReq := req.PrepareReq
@@ -271,4 +267,23 @@ func resumeWorkingView(ctx context.Context, c *Coordinator, req RecoverRequest, 
 		return notResumed("working_state_unusable", "error", err)
 	}
 	return view, err == nil, err
+}
+
+// unresumable names why the recorded state rules out reopening the view's working storage, or "".
+func (c *Coordinator) unresumable(j WorkerLifecycleJournal, viewID, backing string) string {
+	switch {
+	case viewID == "" || backing == "":
+		return "no_recorded_view"
+	case j.BootID != c.cfg.CurrentBootID:
+		return "other_boot"
+	case j.ActivePhase != "" && j.ActivePhase != PhaseActiveMutation:
+		return "lifecycle_operation"
+	}
+	return ""
+}
+
+// ResumesWorkingStorage reports whether a mounted view can try to reopen the worker's recorded
+// working storage. Only reopening shows whether its log is usable.
+func (c *Coordinator) ResumesWorkingStorage(j WorkerLifecycleJournal) bool {
+	return c.unresumable(j, j.ViewID, j.BackingDir) == ""
 }

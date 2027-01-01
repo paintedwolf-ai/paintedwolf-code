@@ -367,6 +367,38 @@ func TestEnsureBranchClaimsAndBindsWriteBranch(t *testing.T) {
 	}
 }
 
+func TestEnrichClaimsARecordedFolderThatLostItsContents(t *testing.T) {
+	folder := func(state workspace.JobMeta) string {
+		root := t.TempDir()
+		state.Roots = []workspace.JobMetaRoot{{ID: "root", Label: "root", Path: root, IsPrimary: true}}
+		meta := enginepaths.MetaDirForBranchRoot(root)
+		testutil.FailErr(t, "create branch metadata directory", os.MkdirAll(meta, 0o700))
+		testutil.FailErr(t, "persist branch state", workspace.WriteJobMeta(meta, state))
+		return root
+	}
+	complete := folder(workspace.JobMeta{SnapshotComplete: true})
+	task := func(root string) *api.WorkerTask {
+		return &api.WorkerTask{ID: "write-job", ParentSessionID: "parent", ChildSessionID: "child", WorkerFolders: api.WorkerFolders{WorkspaceRoot: root}, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}, WorkspaceKind: api.WorkerWorkspaceKindOwnFolder}
+	}
+	for _, row := range []struct {
+		root   string
+		claims int
+	}{
+		{complete, 0},
+		{folder(workspace.JobMeta{Settled: true}), 1},
+	} {
+		service := New(nil, nil, func(string) (tools.BranchWorkspace, error) { return &boundBranch{}, nil })
+		jobs := &enrichmentJobs{task: task(row.root), claimTask: task(complete)}
+		service.SetTasks(jobs)
+		service.SetBranches(jobs)
+		out, err := service.Enrich(t.Context(), &api.Session{ID: "child", ParentSessionID: "parent"}, tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: "write-job"}})
+		service.Close()
+		if err != nil || jobs.claims != row.claims || out.Source.WorkerBranchRoot != complete {
+			t.Fatalf("claims=%d want %d, folder %q: %v", jobs.claims, row.claims, out.Source.WorkerBranchRoot, err)
+		}
+	}
+}
+
 func TestWorkerBranchProviderRequiredBeforeMutation(t *testing.T) {
 	service := New(nil, nil, nil)
 	defer service.Close()

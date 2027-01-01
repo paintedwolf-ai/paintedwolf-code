@@ -256,6 +256,65 @@ func TestRestartWithoutCheckpointFailsWorkerWithTypedReasonAndKeepsWork(t *testi
 	}
 }
 
+func TestOpenRoundGoesOnWithItsWorkAfterItsMountIsLost(t *testing.T) {
+	published := map[string]func(*engineFixture, *api.WorkerTask, *adapter.PreparedView){
+		"before its first checkpoint": func(f *engineFixture, task *api.WorkerTask, _ *adapter.PreparedView) { journalFromBranch(f, task) },
+		"after a checkpoint": func(f *engineFixture, task *api.WorkerTask, view *adapter.PreparedView) {
+			f.publish(task, view, "cp-A")
+		},
+	}
+	back := map[string]func(*testing.T, *Runtime, *api.WorkerTask){
+		"engine start": func(t *testing.T, engine *Runtime, _ *api.WorkerTask) {
+			testutil.FailErr(t, "startup recovery", engine.RecoverWorkerViews(t.Context()))
+		},
+		// A disk that returns later settles the folder without the start of an engine.
+		"next claim": func(t *testing.T, engine *Runtime, task *api.WorkerTask) {
+			_, err := engine.Workspace.RecoverWorkerViews(t.Context())
+			testutil.FailErr(t, "settle views", err)
+			claimed, err := engine.Queue.Branches.ClaimWorkerBranch(t.Context(), task.ID)
+			testutil.FailErr(t, "claim recorded folder", err)
+			if claimed.WorkspaceRoot != task.WorkspaceRoot {
+				t.Fatalf("claimed %s, want %s", claimed.WorkspaceRoot, task.WorkspaceRoot)
+			}
+		},
+	}
+	for state, publish := range published {
+		for way, resume := range back {
+			t.Run(state+", "+way, func(t *testing.T) {
+				f := newEngineFixture(t)
+				task := f.claimMountedWorker()
+				view := f.liveView(task.WorkspaceRoot)
+				mutate(t, view, "earlier\n")
+				publish(f, task, view)
+				mutate(t, view, "only-copy\n")
+
+				f.selector = mountedSelector()
+				engine := f.boot()
+				resume(t, engine, task)
+
+				got, ok := engine.Tasks.Get(task.ID)
+				if !ok || got.Status.IsTerminal() {
+					t.Fatalf("open round after its mount was lost: %+v", got)
+				}
+				content, err := f.liveView(task.WorkspaceRoot).Core.ReadFile(primaryPath)
+				if err != nil || string(content) != "only-copy\n" {
+					t.Fatalf("round goes on with %q: %v", content, err)
+				}
+				id, err := workspace.PublishBranchCheckpoint(t.Context(), f.stateRoot, task.WorkspaceRoot)
+				testutil.FailErr(t, "publish after resuming", err)
+				if _, err := engine.Recovery.VerifyCheckpointReconstructible(t.Context(), id); err != nil {
+					t.Fatalf("checkpoint after resuming: %v", err)
+				}
+				records, err := engine.Recovery.ListInterruptedRecords(task.ID)
+				testutil.FailErr(t, "interrupted copies", err)
+				if len(records) != 0 {
+					t.Fatalf("copies of work the folder still holds: %+v", records)
+				}
+			})
+		}
+	}
+}
+
 func TestRestartWithUnresolvedConnectionRetainsDataAndRetries(t *testing.T) {
 	f := newEngineFixture(t)
 	task := f.claimMountedWorker()

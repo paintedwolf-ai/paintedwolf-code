@@ -63,8 +63,8 @@ func (s branchStorage) evictCheckpointStorage(ctx context.Context, clear func(Br
 	return err
 }
 
-// RebuildWorkerWorkspaceFromCheckpoint recreates an evicted branch tree at branchRoot and
-// reconstructs its state from the worker's last validated published checkpoint.
+// RebuildWorkerWorkspaceFromCheckpoint recreates a branch tree at branchRoot and brings its state
+// back from the worker's working storage or its last validated published checkpoint.
 func (m *Manager) RebuildWorkerWorkspaceFromCheckpoint(ctx context.Context, branchRoot string, coord *recovery.Coordinator, choice WorkspaceStrategySelection, req recovery.RecoverRequest) (*recovery.RecoveryResult, SandboxLayout, error) {
 	if coord == nil {
 		return nil, SandboxLayout{}, fmt.Errorf("rebuild checkpoint branch: coordinator is required")
@@ -85,18 +85,27 @@ func (m *Manager) RebuildWorkerWorkspaceFromCheckpoint(ctx context.Context, bran
 		return rErr
 	}, func(branchRoot string) error {
 		m.recordBranchViews(branchRoot, choice, recRes.PreparedView)
-		manifest, err := coord.CheckpointStore().LoadManifest(recRes.CurrentCheckpointID)
-		if err != nil {
-			return err
-		}
 		dir, err := openBranchMeta(m.placement.stateRoot, branchRoot)
 		if err != nil {
 			return err
 		}
 		defer func() { _ = dir.Close() }()
-		return recordBranchCheckpoint(dir, m.placement.stateRoot, coord.CheckpointStore(), manifest, func(meta *JobMeta) {
+		complete := func(meta *JobMeta) {
 			meta.markSnapshotCompleteWithClaim(choice, recRes.PreparedView, "", recRes.ParentCheckpointIDs, nil)
-		})
+		}
+		if recRes.CurrentCheckpointID == "" {
+			meta, err := loadHeldMeta(dir)
+			if err != nil {
+				return err
+			}
+			complete(&meta)
+			return writeHeldMeta(dir, meta, replaceRecord)
+		}
+		manifest, err := coord.CheckpointStore().LoadManifest(recRes.CurrentCheckpointID)
+		if err != nil {
+			return err
+		}
+		return recordBranchCheckpoint(dir, m.placement.stateRoot, coord.CheckpointStore(), manifest, complete)
 	})
 	return recRes, layout, err
 }

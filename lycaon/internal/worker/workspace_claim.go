@@ -92,6 +92,9 @@ func (b *BranchService) ClaimWorkerBranch(ctx context.Context, jobID string) (*a
 		if workspace.BranchHeld(task.WorkspaceRoot) {
 			return nil, fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, workspace.ErrBranchInUse)
 		}
+		if err := b.refillRecordedBranch(ctx, task); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)
+		}
 		return task, nil
 	}
 	claimCtx, stopPreparation := b.withWorkspacePreparation(ctx, task)
@@ -102,6 +105,24 @@ func (b *BranchService) ClaimWorkerBranch(ctx context.Context, jobID string) (*a
 	stopPreparation()
 	b.changes.board(ctx, *task, task.ProjectID)
 	return task, nil
+}
+
+// refillRecordedBranch brings back the contents of an open write job's folder. A job outlives the
+// mount that filled its folder, so a recorded folder alone does not show that the work is in it.
+func (b *BranchService) refillRecordedBranch(ctx context.Context, task *api.WorkerTask) error {
+	if task.Status.IsTerminal() || !task.EffectiveScope().IsWrite() {
+		return nil
+	}
+	// What cannot be told here is refused by the folder check before the first use.
+	if present, err := workspace.BranchTreePresent(task.WorkspaceRoot); err != nil || present {
+		return nil
+	}
+	_, lease, _, err := b.EnsureWorkerBranch(ctx, task.ID)
+	if err != nil {
+		return err
+	}
+	lease.Release()
+	return nil
 }
 
 // CheckFolder validates the installation's current placement before handing
