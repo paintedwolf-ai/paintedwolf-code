@@ -850,7 +850,7 @@ relations:
           permanent_rows: true
           immutable_rows: true
           opens_new_round: true
-          facts: [continues_worker, delegates]
+          facts: [continues_worker]
           approval:
             tier: recoverable
             title: Direct a worker
