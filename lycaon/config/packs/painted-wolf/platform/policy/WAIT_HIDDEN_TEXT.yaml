@@ -3,7 +3,7 @@ id: WAIT_HIDDEN_TEXT
 kind: policy
 on: coordinator.pre_invoke
 selector:
-  tools: [command, wait]
+  tools: [command]
 requires_facts: [paintedwolf.mid_turn_citation_attempted, paintedwolf.mid_turn_citations_required, paintedwolf.mid_turn_dispatch_observed, paintedwolf.mid_turn_evidence_unreadable, paintedwolf.observed_handles_sample, paintedwolf.parks_on_host_condition, paintedwolf.unpublished_tool_text_pending, paintedwolf.wait_reached]
 when: paintedwolf.parks_on_host_condition && paintedwolf.unpublished_tool_text_pending
 effect: block
