@@ -1113,6 +1113,28 @@ host_facts:
  - name: paintedwolf.rejection_field
    type: string
    diagnostic: true
+ - name: paintedwolf.path_characters
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.path_empty
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.path_not_text
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.path_no_session_folder
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.path_unknown_name
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.path_without_folder
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.path_problem
+   type: string
+   observation: Why an entry of a capability request cannot be read as a path — not_text, empty, characters, too_long, no_folder, no_session_folder or unknown_name.
+   diagnostic: true
  - name: paintedwolf.approval_refused_automatically
    type: bool
    observation: True when a host policy or system deny ended an approval request without a person's decision.

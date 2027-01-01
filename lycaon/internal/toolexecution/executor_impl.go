@@ -34,7 +34,10 @@ func (e *Executor) Invoke(ctx context.Context, qualifiedName string, args map[st
 	ctx = withAuthorityExecutionWitness(ctx)
 	ctx, socketScope := socketref.WithScope(ctx)
 	defer socketScope.Close()
-	args = capabilityrequest.CanonicalArguments(args)
+	args = capabilityrequest.CanonicalArguments(args, func(entry string) (string, bool) {
+		cwd, _ := args["cwd"].(string)
+		return tools.RequestedPath(tc, cwd, entry)
+	})
 	tc.BeginInvocation()
 	defer func() {
 		tc.StateSyntaxFindings(ctx)
