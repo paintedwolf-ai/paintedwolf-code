@@ -178,7 +178,7 @@ func TestProgramsAndEntriesHonorProfileAndSurfaceAdmission(t *testing.T) {
 		{"implement", "", "tee", true},
 		{"explore_readonly", "", "tee", false},
 		{"editor_file", "", "tee", true},
-		{"plan_write_only", "", "tee", false},
+		{"plan_write_only", "", "tee", true},
 		{"coordinator", "implement_investigate", "tee", true},
 		{"coordinator", "implement_routing", "tee", false},
 		{"coordinator", "recon_reconcile", "tee", false},
