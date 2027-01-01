@@ -895,6 +895,9 @@ host_facts:
  - name: paintedwolf.database_relation
    type: string
    diagnostic: true
+ - name: paintedwolf.database_other_relation
+   type: string
+   diagnostic: true
  - name: paintedwolf.database_column
    type: string
    diagnostic: true
@@ -956,6 +959,12 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.database_unresolved_calls
    type: int
+   diagnostic: true
+ - name: paintedwolf.program_unstarted
+   type: int
+   diagnostic: true
+ - name: paintedwolf.program_unstarted_first
+   type: string
    diagnostic: true
  - name: paintedwolf.database_limited_files
    type: int
@@ -1371,14 +1380,8 @@ host_facts:
  - name: paintedwolf.secret_place_path
    type: bool
    diagnostic: true
- - name: paintedwolf.secret_place_here_document
-   type: bool
-   diagnostic: true
  - name: paintedwolf.secret_place_found_text
    type: bool
-   diagnostic: true
- - name: paintedwolf.secret_text_part
-   type: string
    diagnostic: true
  - name: paintedwolf.secret_line
    type: int
@@ -1392,13 +1395,16 @@ host_facts:
  - name: paintedwolf.secret_after_open_line
    type: bool
    diagnostic: true
+ - name: paintedwolf.secret_comparison
+   type: bool
+   diagnostic: true
  - name: paintedwolf.secret_place_redirect
    type: bool
    diagnostic: true
- - name: paintedwolf.secret_place_non_sink_option
+ - name: paintedwolf.secret_place_replacement
    type: bool
    diagnostic: true
- - name: paintedwolf.secret_place_text_command
+ - name: paintedwolf.secret_place_non_sink_option
    type: bool
    diagnostic: true
  - name: paintedwolf.secret_sink_options
@@ -2138,6 +2144,24 @@ host_facts:
    type: bool
    diagnostic: true
  - name: paintedwolf.tool_command_forms
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.tool_retired_to_records
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.tool_record_command
+   type: string
+   diagnostic: true
+ - name: paintedwolf.tool_record_reads
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.tool_record_opens
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.tool_record_schema
+   type: string
+   diagnostic: true
+ - name: paintedwolf.tool_record_unplaced
    type: list<string>
    diagnostic: true
  - name: paintedwolf.tool_discovery_available

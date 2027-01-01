@@ -554,6 +554,15 @@ func ObserveDatabaseLimitedFiles(gc *oar.GuardContext, raised guidance.ToolResul
 	gc.PutRejectData(policycode.CommandDatabaseLimitedFiles.String(), raised.FeedbackFor(policycode.CommandDatabaseLimitedFiles).Details)
 }
 
+// ObserveCommandEndedWithTurn publishes the statements that did not run after
+// the row that ends or parks the turn.
+func ObserveCommandEndedWithTurn(gc *oar.GuardContext, raised guidance.ToolResultFacts) {
+	if gc == nil || !raised.HasCode(policycode.CommandEndedWithTurn) {
+		return
+	}
+	gc.PutRejectData(policycode.CommandEndedWithTurn.String(), raised.FeedbackFor(policycode.CommandEndedWithTurn).Details)
+}
+
 // UnlistedValueObservations returns every distinct (relation, column)
 // observation recorded for RECORDS_VALUE_UNKNOWN in raise order, keeping each
 // observation's relation, column, and allowed values grouped together.

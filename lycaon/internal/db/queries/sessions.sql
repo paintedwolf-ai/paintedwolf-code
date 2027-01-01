@@ -63,9 +63,9 @@ ORDER BY created_at, id;
 -- name: ListBusySessionIDs :many
 SELECT id
 FROM sessions
-WHERE status = 'busy'
+WHERE status = 'busy' AND id > sqlc.arg(after)
 ORDER BY id
-LIMIT ?;
+LIMIT sqlc.arg(page_size);
 
 -- name: GetSessionProjectID :one
 SELECT project_id FROM sessions WHERE id = ?;

@@ -189,7 +189,7 @@ func PathAccessPlan(subjects []pathgrant.Subject, action ProposedAction, opts ..
 	primaryGate, cited, reasons := pathAccessGateFacts(cfg.decision, wireSubjects)
 	tool := cfg.tool
 	if tool == "" {
-		tool = firstNonEmpty(action.Presentation.PresentationTool, action.Invocation.Tool)
+		tool = presentedTool(action)
 	}
 	command := cfg.command
 	if command == "" {

@@ -2,8 +2,10 @@ package sandbox
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -36,6 +38,45 @@ func (e *OverlayTranslationError) Error() string {
 		return fmt.Sprintf("deny_tools selector %q: %s: %s", e.Selector, e.Reason, e.Detail)
 	}
 	return fmt.Sprintf("deny_tools selector %q: %s", e.Selector, e.Reason)
+}
+
+var releasedToolOperations = sync.OnceValues(func() (map[string][]string, error) {
+	return recordrelations.ResolveReleasedToolOperations(recordrelations.All(), nil, nil)
+})
+
+// ReleasedOperations returns the record operations that stand for the released
+// tools a selector names, sorted.
+func ReleasedOperations(selector string) ([]string, error) {
+	byTool, err := releasedToolOperations()
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for tool, operations := range byTool {
+		if matchToolPattern(strings.TrimSpace(selector), tool) {
+			out = append(out, operations...)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out), nil
+}
+
+// grantReleasedOperations turns a profile's grants of released tools into the
+// operations that stand for them, and takes the retired names out of tools.
+func grantReleasedOperations(tools map[string]ToolMode, named []string) ([]string, error) {
+	granted := slices.Clone(named)
+	for name := range tools {
+		operations, err := ReleasedOperations(name)
+		if err != nil {
+			return nil, err
+		}
+		granted = append(granted, operations...)
+		if _, live := toolcontract.Lookup(name); !live && len(operations) > 0 && !strings.Contains(name, "*") {
+			delete(tools, name)
+		}
+	}
+	slices.Sort(granted)
+	return slices.Compact(granted), nil
 }
 
 // TranslateReleasedSelectors expands each released selector (including globs

@@ -35,6 +35,7 @@ import (
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/secretcap"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -113,6 +114,10 @@ type ToolInvocationOut struct {
 	// the relations it wrote records in.
 	changedDatabases []string
 	recordsWritten   []string
+	// operations are the row operations the call carried out.
+	operations []string
+	// TurnEffect is what an applied record did to the turn of the call.
+	TurnEffect *TurnEffect
 	// OwnerInvoked is set at the handler boundary.
 	OwnerInvoked bool
 	// OwnerRef identifies a concrete resource of the selected subsystem.
@@ -664,6 +669,10 @@ type InvocationEffects struct {
 	RequestedArgs          map[string]any
 	Secrets                *secretcap.Resolution
 	ResolveFileSecretWrite FileSecretWriteResolver
+	// DerivedTexts are the texts that the running program made from secrets.
+	DerivedTexts secretmatch.DerivedTexts
+	// ResolveInputSecrets puts secrets into a started program's input.
+	ResolveInputSecrets InputSecretResolver
 	// CredentialFiles receives credential-file reads and model-authored writes.
 	CredentialFiles CredentialFiles
 	Out             *ToolInvocationOut
@@ -888,6 +897,8 @@ type Invocation struct {
 	NativeInputs    *hitl.NativeActionInputs
 	NativeOperation *toolcontract.BoundOperation
 	NativeStages    []toolcontract.ExecutionStage
+	// Row is set where the invocation stands for a row change in the host's records.
+	Row *hitl.RowOperation
 	hitl.ActionEntry
 	ID                   string
 	ProjectID            string
@@ -899,6 +910,8 @@ type Invocation struct {
 	ContractDigest       string
 	Contract             toolcontract.Contract
 	DeferredManagedWrite *FileSecretWriteRequest
+	// PlacesSecrets says that the owner works with stand-ins of its secrets.
+	PlacesSecrets bool
 	// TextPlace is where the text a file write carries begins and ends.
 	TextPlace secretcap.TextPlace
 	// SubmittedCommand is the whole command this operation is a step of.

@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"go/format"
 	"io"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -314,6 +315,9 @@ func render(relations []recordrelations.Relation, tables map[recordrelations.Nam
 		if r.Pattern != "" {
 			pattern = fmt.Sprintf(", Pattern: %q", r.Pattern)
 		}
+		if len(r.ReleasedReads) > 0 {
+			pattern += ", ReleasedReads: " + releasedReads(r.ReleasedReads)
+		}
 		if r.Watch != nil {
 			watchSuffix = ", Watch: " + renderWatch(r.Watch)
 		}
@@ -456,6 +460,41 @@ func strs(list []string) string {
 	return "[]string{" + strings.Join(q, ", ") + "}"
 }
 
+func releasedCalls(calls map[string]recordrelations.ReleasedCall) string {
+	if len(calls) == 0 {
+		return "nil"
+	}
+	parts := make([]string, 0, len(calls))
+	for _, tool := range slices.Sorted(maps.Keys(calls)) {
+		c := calls[tool]
+		parts = append(parts, fmt.Sprintf("%q: {Each: %q, Set: %#v, Columns: %#v, Where: %#v, Expressions: %#v}", tool, c.Each, c.Set, c.Columns, c.Where, c.Expressions))
+	}
+	return "map[string]ReleasedCall{" + strings.Join(parts, ", ") + "}"
+}
+
+func releasedReads(reads map[string][]recordrelations.ReleasedRead) string {
+	parts := make([]string, 0, len(reads))
+	for _, tool := range slices.Sorted(maps.Keys(reads)) {
+		entries := make([]string, len(reads[tool]))
+		for i, r := range reads[tool] {
+			where := make([]string, len(r.Where))
+			for j, c := range r.Where {
+				is, from := "nil", "nil"
+				if c.Is != nil {
+					is = fmt.Sprintf("%#v", c.Is)
+				}
+				if c.From != nil {
+					from = fmt.Sprintf("&ReadLookup{Relation: %q, Column: %q, Key: %q, Argument: %q}", c.From.Relation, c.From.Column, c.From.Key, c.From.Argument)
+				}
+				where[j] = fmt.Sprintf("{Column: %q, Argument: %q, Is: %s, Compare: %q, File: %t, Optional: %t, Default: %q, From: %s}", c.Column, c.Argument, is, c.Compare, c.File, c.Optional, c.Default, from)
+			}
+			entries[i] = fmt.Sprintf("{Only: %#v, Select: %s, Distinct: %t, Where: []ReadCondition{%s}, Newest: %q, Oldest: %q, Limit: %q, Opens: %t}", r.Only, strs(r.Select), r.Distinct, strings.Join(where, ", "), r.Newest, r.Oldest, r.Limit, r.Opens)
+		}
+		parts = append(parts, fmt.Sprintf("%q: {%s}", tool, strings.Join(entries, ", ")))
+	}
+	return "map[string][]ReleasedRead{" + strings.Join(parts, ", ") + "}"
+}
+
 // presentation is empty for a relation that reads as a command.
 func presentation(p recordrelations.Presentation) string {
 	if p == (recordrelations.Presentation{}) {
@@ -582,7 +621,7 @@ func writeSpec(w *recordrelations.WriteSpec) string {
 		}
 		disc := "nil"
 		if op.Discriminator != nil {
-			disc = fmt.Sprintf("&WriteDiscriminator{Column: %q, Values: %s}", op.Discriminator.Column, strs(op.Discriminator.Values))
+			disc = fmt.Sprintf("&WriteDiscriminator{Column: %q, Values: %s, Omitted: %t}", op.Discriminator.Column, strs(op.Discriminator.Values), op.Discriminator.Omitted)
 		}
 		defaults := "nil"
 		if len(op.Defaults) > 0 {
@@ -597,9 +636,10 @@ func writeSpec(w *recordrelations.WriteSpec) string {
 			}
 			defaults = "map[string]any{" + strings.Join(defParts, ", ") + "}"
 		}
-		ops[i] = fmt.Sprintf("{ID: %q, Owner: []WriteOwnerRule{%s}, Forms: []WriteFormSpec{%s}, Discriminator: %s, Settles: %q, Service: %q, Effect: %q, Ask: %q, StableKey: %s, IDColumn: %q, KeyAtCommit: %t, Defaults: %s, HostDefaults: %s, PermanentRows: %t, ImmutableRows: %t, ReadBackStagedOnly: %t, OpensNewRound: %t, ReleasedTools: %s}",
-			op.ID, strings.Join(owners, ", "), strings.Join(forms, ", "), disc, op.Settles, op.Service, op.Effect, op.Ask,
-			strs(op.StableKey), op.IDColumn, op.KeyAtCommit, defaults, strs(op.HostDefaults), op.PermanentRows, op.ImmutableRows, op.ReadBackStagedOnly, op.OpensNewRound, strs(op.ReleasedTools))
+		ops[i] = fmt.Sprintf("{ID: %q, Owner: []WriteOwnerRule{%s}, Forms: []WriteFormSpec{%s}, Discriminator: %s, Settles: %q, Turn: %q, Service: %q, Effect: %q, Ask: %q, StableKey: %s, IDColumn: %q, KeyAtCommit: %t, Defaults: %s, HostDefaults: %s, PermanentRows: %t, ImmutableRows: %t, ReadBackStagedOnly: %t, OpensNewRound: %t, Approval: %s, ReleasedTools: %s, ReleasedCalls: %s}",
+			op.ID, strings.Join(owners, ", "), strings.Join(forms, ", "), disc, op.Settles, op.Turn, op.Service, op.Effect, op.Ask,
+			strs(op.StableKey), op.IDColumn, op.KeyAtCommit, defaults, strs(op.HostDefaults), op.PermanentRows, op.ImmutableRows, op.ReadBackStagedOnly, op.OpensNewRound,
+			fmt.Sprintf("RowApproval{Tier: %q, Title: %q, Text: %q, IfWrong: %q, Unjudged: %q}", op.Approval.Tier, op.Approval.Title, op.Approval.Text, op.Approval.IfWrong, op.Approval.Unjudged), strs(op.ReleasedTools), releasedCalls(op.ReleasedCalls))
 	}
 	notices := "nil"
 	if len(w.OutcomeNotices) > 0 {

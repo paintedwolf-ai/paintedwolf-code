@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordcommits"
@@ -204,6 +205,7 @@ func TestARecordCommitFollowsTheRulesOfItsToolUntilItIsApplied(t *testing.T) {
 					"nothing is asked":              {first: noRule, held: noRule},
 				} {
 					t.Run(op.ID+"/"+tool+"/"+name, func(t *testing.T) {
+						stageApprovals(t, settings.ApprovalEffectAsk)
 						w := newRuledCommit(t, tool)
 						w.rule(t, c.first)
 						release := func() {}
@@ -263,6 +265,7 @@ func TestARecordCommitFollowsTheRulesOfItsToolUntilItIsApplied(t *testing.T) {
 func TestAnApprovalOfARecordCommitStaysWithItsFolder(t *testing.T) {
 	for _, approved := range []bool{true, false} {
 		t.Run(fmt.Sprintf("second answer %t", approved), func(t *testing.T) {
+			stageApprovals(t, settings.ApprovalEffectAsk)
 			w := newRuledCommit(t, "task")
 			testutil.FailErr(t, "set the rule", w.rules.PutGlobal(settings.ApprovalConfig{Rules: []settings.ApprovalRule{
 				{Category: settings.ApprovalCategoryTool, Pattern: w.tool, Effect: settings.ApprovalEffectAsk},
@@ -289,17 +292,96 @@ func TestAnApprovalOfARecordCommitStaysWithItsFolder(t *testing.T) {
 	}
 }
 
+// withFiles is a service whose requests touch files.
+type withFiles struct {
+	recordcommits.Service
+	files func() []recordcommits.ActFile
+}
+
+func (s withFiles) Act(r recordrelations.WriteRequest) (recordcommits.Act, error) {
+	act, err := s.Service.Act(r)
+	act.Files = s.files()
+	return act, err
+}
+
+// The files of a row are judged as those of any other write: by the rules for
+// their place, and as agent policy. Nothing is applied before the answer, and no
+// saved approval opens what a rule denies.
+func TestTheFilesOfARecordCommitAreJudged(t *testing.T) {
+	kept := settings.ApprovalRule{Category: settings.ApprovalCategoryPath, Pattern: "kept", Effect: settings.ApprovalEffectAsk}
+	denied := settings.ApprovalRule{Category: settings.ApprovalCategoryPath, Pattern: "kept", Effect: settings.ApprovalEffectDeny}
+	for name, c := range map[string]struct {
+		file string
+		// moved is the file by the time the person answers the first card.
+		moved string
+		rules []settings.ApprovalRule
+		cards int
+		deny  bool
+		// writes is set when a rule asks about every tool that writes files.
+		writes bool
+	}{
+		"no rule":          {file: "other/a.txt", rules: []settings.ApprovalRule{kept}},
+		"a rule asks":      {file: "kept/a.txt", rules: []settings.ApprovalRule{kept}, cards: 1},
+		"another file":     {file: "kept/a.txt", moved: "kept/b.txt", rules: []settings.ApprovalRule{kept}, cards: 2},
+		"tools that write": {file: "other/a.txt", writes: true, cards: 1},
+		"a rule denies":    {file: "kept/a.txt", rules: []settings.ApprovalRule{denied}, deny: true},
+		"agent policy":     {file: "AGENTS.md", cards: 1},
+		"agent workflows":  {file: ".paintedwolf/workflows/review.yaml", cards: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if c.writes {
+				stageApprovals(t, settings.ApprovalEffectAsk)
+			}
+			w := newRuledCommit(t, "task")
+			w.file.Store(&c.file)
+			testutil.FailErr(t, "set the rules", w.rules.PutProject(w.root, settings.ApprovalConfig{Rules: c.rules}))
+			if c.deny {
+				_, err := w.approvals.ApplyGrant(hitl.ApprovalGrant{
+					ID: "folder", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "task",
+					Predicate: hitl.ApprovalGrantPredicate{
+						Category: hitl.ApprovalGrantCategoryPath, Pattern: w.root,
+						Path: &pathgrant.Path{Path: w.root, Access: pathgrant.AccessWrite, Tree: true, Rules: []string{"kept"}},
+					},
+				})
+				testutil.FailErr(t, "approve the folder", err)
+			}
+			done := w.commit(t)
+			for range c.cards {
+				w.awaitCard(t, done)
+				if c.moved != "" {
+					w.file.Store(&c.moved)
+				}
+				if applied := w.bench.Effects(recordcommitstest.Findings, "row"); len(applied) != 0 {
+					t.Fatalf("applied %v before the answer", applied)
+				}
+				w.manager.approve()
+			}
+			select {
+			case <-done:
+			case <-w.manager.requested:
+				t.Fatal("the person was asked again")
+			}
+			if applied := w.bench.Effects(recordcommitstest.Findings, "row"); (len(applied) != 1) != c.deny {
+				t.Fatalf("applied %v: %v", applied, w.outcome)
+			}
+		})
+	}
+}
+
 // ruledCommit is an executor whose one tool commits a row that stands for
 // another tool.
 type ruledCommit struct {
 	tool, root string
 	bench      *recordcommitstest.Bench
 	rules      *settings.ApprovalStore
+	approvals  hitl.ApprovalGate
 	manager    *separateReviewHITL
 	executor   *toolexecution.Executor
 	held       chan struct{}
 	// folder is where the project is now.
 	folder atomic.Pointer[string]
+	// file is what the row writes now, if it writes one.
+	file atomic.Pointer[string]
 	// outcome is what the commit told the tool, which reports it in its own words.
 	outcome error
 }
@@ -313,11 +395,18 @@ const (
 func newRuledCommit(t *testing.T, tool string) *ruledCommit {
 	t.Helper()
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "0")
-	stageApprovals(t, settings.ApprovalEffectAsk)
 	w := &ruledCommit{tool: tool, root: t.TempDir(), held: make(chan struct{}, 1)}
 	w.folder.Store(&w.root)
 	w.bench = recordcommitstest.New(t, "task")
 	w.bench.After = recordcommitstest.Never
+	w.bench.Serve = func(_ string, base recordcommits.Service) recordcommits.Service {
+		return withFiles{base, func() []recordcommits.ActFile {
+			if file := w.file.Load(); file != nil {
+				return []recordcommits.ActFile{{Path: *file, Write: true}}
+			}
+			return nil
+		}}
+	}
 	w.bench.Faults.OnRollback = func() {
 		select {
 		case w.held <- struct{}{}:
@@ -328,7 +417,7 @@ func newRuledCommit(t *testing.T, tool string) *ruledCommit {
 	var err error
 	w.rules, err = settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "global.yaml"))
 	testutil.FailErr(t, "create policy store", err)
-	approvals := settings.NewRuleApprovalGate(w.rules, settingstest.EmptySources())
+	w.approvals = settings.NewRuleApprovalGate(w.rules, settingstest.EmptySources())
 	boundary := sandbox.NewBoundary(fixtureSandboxConfig(), []sandbox.ToolProfile{{
 		ID: "implement", Tools: map[string]bool{committingTool: true, tool: true}, CommandEffects: toolcontract.AllCommandEffects(),
 		RecordWriteOperations: recordcommitstest.Operations(),
@@ -336,30 +425,39 @@ func newRuledCommit(t *testing.T, tool string) *ruledCommit {
 	registry := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register the committing tool", registry.Register(committingTool, func(ctx context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
 		call := w.bench.Store.Begin("task", "call", "task")
-		proposal, err := call.Propose(ctx, "row", findingRow("row", tool), tc.Host.RecordRequests.Admission())
+		proposal, err := call.Propose(ctx, "row", findingRow("row"), tc.Host.RecordRequests.Admission())
 		if err == nil {
 			_, err = call.Commit(ctx, proposal)
 		}
 		w.outcome = err
 		return "", err
 	}))
-	w.executor = toolexecution.NewExecutor(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), approvals), registry, "implement")
+	w.executor = toolexecution.NewExecutor(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), w.approvals), registry, "implement")
 	w.executor.Records.SetWrites(toolexecution.RecordWrites{
-		Store: w.bench.Store, Relations: recordcommitstest.Relations(), Profiles: boundary,
+		Store: w.bench.Store, Relations: standingFor(tool), Profiles: boundary,
 		Current: func(_ context.Context, tc tools.ToolContext) (tools.ToolContext, error) {
 			tc.Source.Roots = []projectroot.RootRef{{ID: "root", Path: *w.folder.Load(), IsPrimary: true}}
 			return tc, nil
 		},
 	})
 	w.manager = &separateReviewHITL{asyncHITL: asyncHITL{requested: make(chan struct{}, 4)}}
-	w.executor.Approvals.SetCheckpointManager(t.Context(), w.manager, approvals)
+	w.executor.Approvals.SetCheckpointManager(t.Context(), w.manager, w.approvals)
 	return w
 }
 
-func findingRow(name, tool string) []recordrelations.WriteRequest {
+// standingFor is the bench's catalog, whose findings stand for calls of tool.
+func standingFor(tool string) []recordrelations.Relation {
+	return recordcommitstest.Relations(func(specs map[recordrelations.Name]*recordrelations.WriteSpec) {
+		op := &specs[recordrelations.SharedFindings].Operations[0]
+		op.ReleasedTools = []string{tool}
+		op.Approval = recordrelations.RowApproval{Tier: recordrelations.TierReversible, Title: "Save a finding", Text: "{summary}"}
+	})
+}
+
+func findingRow(name string) []recordrelations.WriteRequest {
 	return []recordrelations.WriteRequest{{
 		Relation: recordrelations.SharedFindings, Service: recordcommitstest.Findings, Operation: "shared_findings.insert", Op: recordrelations.RequestInsert,
-		Columns: []string{"summary"}, Values: map[string]any{"finding_id": name, "summary": name}, ID: name, Settles: recordrelations.SettleCommit, Tool: tool,
+		Columns: []string{"summary"}, Values: map[string]any{"finding_id": name, "summary": name}, ID: name, Settles: recordrelations.SettleCommit,
 	}}
 }
 
@@ -376,7 +474,7 @@ func (w *ruledCommit) rule(t *testing.T, effect settings.ApprovalEffect) {
 func (w *ruledCommit) hold(t *testing.T) (release func()) {
 	t.Helper()
 	call := w.bench.Store.Begin("task", "earlier", "task")
-	proposal, err := call.Propose(t.Context(), "earlier", findingRow("earlier", w.tool), recordcommits.Admission{})
+	proposal, err := call.Propose(t.Context(), "earlier", findingRow("earlier"), recordcommits.Admission{})
 	testutil.FailErr(t, "propose the earlier commit", err)
 	pending, err := call.Prepare(t.Context(), proposal, "root", 1)
 	testutil.FailErr(t, "prepare the earlier commit", err)

@@ -68,6 +68,7 @@ export const APPROVALS_COPY = {
         process: "Programs this chat runs can keep or forward it.",
         service: "This service receives it.",
         model_provider: "The AI provider receives it.",
+        comparison: "Nobody receives it. The command learns whether it matches.",
       },
     },
     elevated: {
@@ -118,6 +119,7 @@ export const APPROVALS_COPY = {
       service: "service",
       process: "destinations not observed",
       file: "file",
+      comparison: "only the answer leaves",
     } as const satisfies Record<ApprovalSecretDestinationKind, string>,
     /** Host presentation.command when the subject is a path/host/secret, not the argv. */
     causedByLabel: "From",

@@ -4,11 +4,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
+	"github.com/lycaon/lycaon/internal/evidence"
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/actionenvelope"
@@ -791,6 +793,27 @@ func (h *Harness) runWorkerReportHook(ctx context.Context, cells []AuthCell, emi
 	}
 }
 
+// mintedKind returns an evidence kind that the offered tools mint, or none.
+func mintedKind(offered []string) string {
+	held := make(map[string]bool, len(offered))
+	for _, name := range offered {
+		held[name] = true
+	}
+	minted, err := evidence.ActiveBinding().MintedKinds(held)
+	if err != nil {
+		return ""
+	}
+	if minted["command"] {
+		return "command"
+	}
+	for _, kind := range slices.Sorted(maps.Keys(minted)) {
+		if minted[kind] {
+			return kind
+		}
+	}
+	return ""
+}
+
 func (h *Harness) runCoordinatorMidTurnNoteHook(ctx context.Context, cells []AuthCell, emit func(FiredOutcome)) {
 	for idx, cell := range cells {
 		if cell.Role == oar.SessionRoleWorker {
@@ -808,7 +831,11 @@ func (h *Harness) runCoordinatorMidTurnNoteHook(ctx context.Context, cells []Aut
 			h.EvalCount++
 			_ = h.takeAdvisories()
 		}
-		for _, handles := range []string{"", "command#4, command#3"} {
+		samples := []string{""}
+		if kind := mintedKind(cell.Auth.Offered); kind != "" {
+			samples = append(samples, kind+"#4, "+kind+"#3")
+		}
+		for _, handles := range samples {
 			for _, told := range []bool{false, true} {
 				_ = h.takeAdvisories()
 				uncited := oar.NewGuardContext()

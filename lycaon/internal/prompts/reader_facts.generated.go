@@ -26,6 +26,7 @@ var declaredReaderFactScalarNames = []string{
 	"command_external_hidden",
 	"command_external_shown",
 	"command_on_floor",
+	"command_runs_programs",
 	"coordination_records",
 	"execution_mode",
 	"has_any_git_root",
@@ -91,8 +92,8 @@ var declaredReaderFactScalarNames = []string{
 	"visual_show_terminal",
 	"visual_show_terminal_needs_request",
 	"web_search_enabled",
-	"worker_check_ins",
 	"worker_leg",
+	"worker_start_limits",
 	"write_globs",
 }
 
@@ -118,6 +119,7 @@ var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
 	"command_external_hidden":             {Name: "command_external_hidden", Type: "bool", States: "The explicit external selector on command is hidden for this session."},
 	"command_external_shown":              {Name: "command_external_shown", Type: "bool", States: "The explicit external selector on command is visible for this session."},
 	"command_on_floor":                    {Name: "command_on_floor", Type: "bool", States: "Command is immediately offered on the floor without request_tools."},
+	"command_runs_programs":               {Name: "command_runs_programs", Type: "bool", States: "The command tool runs programs on files, not only on the session records and skill files."},
 	"coordination_records":                {Name: "coordination_records", Type: "string", States: "Quoted sqlite3 operand of the session records when this reader can query worker and board relations there; empty otherwise."},
 	"execution_mode":                      {Name: "execution_mode", Type: "string", States: "Active coordinator execution mode family."},
 	"has_any_git_root":                    {Name: "has_any_git_root", Type: "bool", States: "At least one attached workspace root is a Git repository."},
@@ -183,8 +185,8 @@ var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
 	"visual_show_terminal":                {Name: "visual_show_terminal", Type: "bool", States: "Terminal session capture or command is offered on this turn."},
 	"visual_show_terminal_needs_request":  {Name: "visual_show_terminal_needs_request", Type: "bool", States: "Held terminal capture is loadable via request_tools alongside write reach."},
 	"web_search_enabled":                  {Name: "web_search_enabled", Type: "bool", States: "Web search and fetch are enabled for this session."},
-	"worker_check_ins":                    {Name: "worker_check_ins", Type: "[]map[string]any", States: "Worker tools, offered or loadable, that reach the coordinator, each with the chat item its presentation catalog entry declares (note or question); empty for coordinators."},
 	"worker_leg":                          {Name: "worker_leg", Type: "bool", States: "The session was started by a coordinator and reports to it."},
+	"worker_start_limits":                 {Name: "worker_start_limits", Type: "[]map[string]any", States: "Bounded fields of a worker's start, each with its most entries or characters."},
 	"write_globs":                         {Name: "write_globs", Type: "[]string", States: "Writable path globs for this reader scope."},
 }
 
@@ -196,6 +198,7 @@ var readerFactFamilies = []readerfactspec.Family{
 	{Pattern: "agent_has_skill_{skill}", Prefix: "agent_has_skill_", Nested: false, Over: "skills", Type: "bool", States: "Active skill roster includes the named stock skill."},
 	{Pattern: "can_run.{program}", Prefix: "can_run", Nested: true, Over: "command_programs", Type: "bool", States: "Reader can run the named program under command on this turn."},
 	{Pattern: "can_read.{table}", Prefix: "can_read", Nested: true, Over: "database_tables", Type: "bool", States: "Reader can query the named table with sqlite3 on this turn, in the session records or in at least one attached folder."},
+	{Pattern: "can_write.{operation}", Prefix: "can_write", Nested: true, Over: "record_operations", Type: "bool", States: "Reader can make the named change with sqlite3 or Python on this turn. The member is the operation's id in record-relations.yaml with an underscore for the dot, such as workers_insert."},
 }
 
 var reservedReaderFactPrefixes = []string{
@@ -210,6 +213,7 @@ var reservedReaderFactPrefixes = []string{
 	"can_spawn_",
 	"can_run",
 	"can_read",
+	"can_write",
 }
 
 var capabilityBindingPrefixes = []string{
@@ -240,6 +244,7 @@ var (
 	ReaderFactCommandExternalHidden           = ReaderScalarKey[bool]{Name: "command_external_hidden", Type: "bool"}
 	ReaderFactCommandExternalShown            = ReaderScalarKey[bool]{Name: "command_external_shown", Type: "bool"}
 	ReaderFactCommandOnFloor                  = ReaderScalarKey[bool]{Name: "command_on_floor", Type: "bool"}
+	ReaderFactCommandRunsPrograms             = ReaderScalarKey[bool]{Name: "command_runs_programs", Type: "bool"}
 	ReaderFactCoordinationRecords             = ReaderScalarKey[string]{Name: "coordination_records", Type: "string"}
 	ReaderFactExecutionMode                   = ReaderScalarKey[string]{Name: "execution_mode", Type: "string"}
 	ReaderFactHasAnyGitRoot                   = ReaderScalarKey[bool]{Name: "has_any_git_root", Type: "bool"}
@@ -305,8 +310,8 @@ var (
 	ReaderFactVisualShowTerminal              = ReaderScalarKey[bool]{Name: "visual_show_terminal", Type: "bool"}
 	ReaderFactVisualShowTerminalNeedsRequest  = ReaderScalarKey[bool]{Name: "visual_show_terminal_needs_request", Type: "bool"}
 	ReaderFactWebSearchEnabled                = ReaderScalarKey[bool]{Name: "web_search_enabled", Type: "bool"}
-	ReaderFactWorkerCheckIns                  = ReaderScalarKey[[]map[string]any]{Name: "worker_check_ins", Type: "[]map[string]any"}
 	ReaderFactWorkerLeg                       = ReaderScalarKey[bool]{Name: "worker_leg", Type: "bool"}
+	ReaderFactWorkerStartLimits               = ReaderScalarKey[[]map[string]any]{Name: "worker_start_limits", Type: "[]map[string]any"}
 	ReaderFactWriteGlobs                      = ReaderScalarKey[[]string]{Name: "write_globs", Type: "[]string"}
 )
 
@@ -319,4 +324,5 @@ var (
 	ReaderFamilyAgentHasSkill     = ReaderFamilyKey[bool]{Pattern: "agent_has_skill_{skill}", Prefix: "agent_has_skill_", Nested: false, Over: "skills", Type: "bool"}
 	ReaderFamilyCanRun            = ReaderFamilyKey[bool]{Pattern: "can_run.{program}", Prefix: "can_run", Nested: true, Over: "command_programs", Type: "bool"}
 	ReaderFamilyCanRead           = ReaderFamilyKey[bool]{Pattern: "can_read.{table}", Prefix: "can_read", Nested: true, Over: "database_tables", Type: "bool"}
+	ReaderFamilyCanWrite          = ReaderFamilyKey[bool]{Pattern: "can_write.{operation}", Prefix: "can_write", Nested: true, Over: "record_operations", Type: "bool"}
 )

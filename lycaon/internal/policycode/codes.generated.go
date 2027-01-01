@@ -92,6 +92,7 @@ var (
 	CommandDatabaseStopped                      = Code{"COMMAND_DATABASE_STOPPED", api.ToolResultUiVisibilityBenign}
 	CommandDuplicateRunning                     = Code{"COMMAND_DUPLICATE_RUNNING", api.ToolResultUiVisibilityBenign}
 	CommandEffectNotAllowed                     = Code{"COMMAND_EFFECT_NOT_ALLOWED", api.ToolResultUiVisibilityBenign}
+	CommandEndedWithTurn                        = Code{"COMMAND_ENDED_WITH_TURN", api.ToolResultUiVisibilityBenign}
 	CommandExecDenied                           = Code{"COMMAND_EXEC_DENIED", api.ToolResultUiVisibilityBenign}
 	CommandExternalHidden                       = Code{"COMMAND_EXTERNAL_HIDDEN", api.ToolResultUiVisibilityBenign}
 	CommandFailureLoop                          = Code{"COMMAND_FAILURE_LOOP", api.ToolResultUiVisibilityBenign}
@@ -390,6 +391,9 @@ var (
 	RecallQueryInvalid                          = Code{"RECALL_QUERY_INVALID", api.ToolResultUiVisibilityBenign}
 	RecallScopeNotPermitted                     = Code{"RECALL_SCOPE_NOT_PERMITTED", api.ToolResultUiVisibilityBenign}
 	RecallUnavailable                           = Code{"RECALL_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
+	RecordAfterTurnEnd                          = Code{"RECORD_AFTER_TURN_END", api.ToolResultUiVisibilityBenign}
+	RecordTurnEndNotAlone                       = Code{"RECORD_TURN_END_NOT_ALONE", api.ToolResultUiVisibilityBenign}
+	RecordTurnEndRepeated                       = Code{"RECORD_TURN_END_REPEATED", api.ToolResultUiVisibilityBenign}
 	RecordsValueUnknown                         = Code{"RECORDS_VALUE_UNKNOWN", api.ToolResultUiVisibilityBenign}
 	RemotePackageExecutionCapabilityDenied      = Code{"REMOTE_PACKAGE_EXECUTION_CAPABILITY_DENIED", api.ToolResultUiVisibilityBenign}
 	RemotePackageExecutionDestinationDenied     = Code{"REMOTE_PACKAGE_EXECUTION_DESTINATION_DENIED", api.ToolResultUiVisibilityBenign}

@@ -299,7 +299,7 @@ func buildReaderFacts(
 	if err := publishRoleReaderScalars(pub, isCoordinator, host.Profiles, profile, surfaceID, offered, requestable, offeredSet, view.Effects, command, schemas, deps); err != nil {
 		return nil, nil, nil, err
 	}
-	if err := publishAllReaderFamilies(pub, readerBindings.Vocabulary(), host.WebSearch, offeredSet, rawCanRequest, view.Held, view.ReadableTables, deps); err != nil {
+	if err := publishAllReaderFamilies(pub, readerBindings.Vocabulary(), host.WebSearch, offeredSet, rawCanRequest, view.Held, view.ReadableTables, view.RecordOperations, deps); err != nil {
 		return nil, nil, nil, err
 	}
 	return pub.Project(), deps.deps, readerBindings, nil
@@ -380,6 +380,10 @@ func publishTurnReaderScalars(
 	if slices.Contains(readable, string(recordrelations.Workers)) {
 		orientTools = append(orientTools, "command")
 	}
+	startLimits, err := workerStartLimits()
+	if err != nil {
+		return err
+	}
 	researchDepths, err := planResearchDepthRows()
 	if err != nil {
 		return err
@@ -391,6 +395,7 @@ func publishTurnReaderScalars(
 		PublishReaderScalar(buildPub, ReaderFactRunnerInlineWaitSeconds, int(toolcontract.ProgramInlineWait/time.Second)),
 		PublishReaderScalar(buildPub, ReaderFactRunnerParkSeconds, int(toolcontract.ProgramParkThreshold/time.Second)),
 		PublishReaderScalar(buildPub, ReaderFactPlanStubHeadings, conditions.PlanStubHeadings()),
+		PublishReaderScalar(buildPub, ReaderFactWorkerStartLimits, startLimits),
 		PublishReaderScalar(buildPub, ReaderFactPlanResearchDepths, researchDepths),
 		PublishReaderScalar(buildPub, ReaderFactHasWorkspaceRoots, host.RootCount > 0),
 		PublishReaderScalar(buildPub, ReaderFactMultiRoot, host.RootCount > 1),
@@ -455,6 +460,7 @@ func publishProfileAndRunnerScalars(
 
 	return firstErr(
 		PublishReaderScalar(buildPub, ReaderFactProfileCommandMutation, deps.bool("profile_command_mutation", command.mutation, "command")),
+		PublishReaderScalar(buildPub, ReaderFactCommandRunsPrograms, deps.bool("command_runs_programs", toolcontract.HoldsTool("command", reachHeld), "command")),
 		PublishReaderScalar(buildPub, ReaderFactProfileCommandExternalExec, deps.bool("profile_command_external_exec", command.externalExec, "command")),
 		PublishReaderScalar(buildPub, ReaderFactProfileCommandNetworkEgress, deps.bool("profile_command_network_egress", command.networkEgress, "command")),
 		PublishReaderScalar(buildPub, ReaderFactTokenSessionOwnedProcessControl, deps.bool("token_session_owned_process_control", command.stopsJobs, "command")),
@@ -610,7 +616,6 @@ func publishCoordinatorReaderFacts(
 		PublishReaderScalar(coordPub, ReaderFactSurfacePublishesText, cv.PublishesText),
 		PublishReaderScalar(coordPub, ReaderFactStepWrites, string(cv.Writes)),
 		PublishReaderScalar(coordPub, ReaderFactCardMayDispatch, cv.MayDispatch),
-		PublishReaderScalar(coordPub, ReaderFactWorkerCheckIns, []map[string]any(nil)),
 	)
 }
 
@@ -639,7 +644,6 @@ func publishWorkerReaderFacts(
 		PublishReaderScalar(workerPub, ReaderFactSurfacePublishesText, false),
 		PublishReaderScalar(workerPub, ReaderFactStepWrites, ""),
 		PublishReaderScalar(workerPub, ReaderFactCardMayDispatch, false),
-		PublishReaderScalar(workerPub, ReaderFactWorkerCheckIns, CheckInVars(CheckIns(slices.Concat(offered, requestable)))),
 	)
 }
 

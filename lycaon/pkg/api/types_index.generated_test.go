@@ -830,6 +830,7 @@ var generatedDTOs = map[string]any{
 	"TrustSurfaceSetting":                   api.TrustSurfaceSetting{},
 	"TurnClock":                             api.TurnClock{},
 	"TurnComparisonSource":                  api.TurnComparisonSource{},
+	"TurnEffect":                            api.TurnEffect{},
 	"TurnLoad":                              api.TurnLoad{},
 	"TurnLoadBoundary":                      api.TurnLoadBoundary{},
 	"TurnLoadEngine":                        api.TurnLoadEngine{},

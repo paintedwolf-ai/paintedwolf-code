@@ -98,9 +98,10 @@ func (e *Executor) applyPreInvokeBoundary(
 	inspectArgs = e.Boundary.inspectionArgsForFolderVariables(ctx, tool, args, tc)
 	// Capture one immutable version for both review and execution; cards retain references.
 	// Deferred managed-write sinks (sed / yq) resolve privately after admission, target,
-	// grant, revision, and sink validation all succeed.
+	// grant, revision, and sink validation all succeed. An owner that only places
+	// secrets never has their values: whatever takes its output resolves them.
 	var secrets *secretcap.Resolution
-	if tc.Invocation.DeferredManagedWrite != nil {
+	if tc.Invocation.DeferredManagedWrite != nil || tc.Invocation.PlacesSecrets {
 		secrets = &secretcap.Resolution{Arguments: inspectArgs}
 	} else {
 		var resolveErr error
@@ -496,10 +497,9 @@ func reachedActionKey(eval platform.PolicyContext) string {
 	return "action\x00" + key + "\x00" + eval.NativeOperation.Invocation().Scope.Directory
 }
 
-// policyAct is one act that the policy judges: a tool call, or a record write
-// that stands for one. Its context keeps what a person has reviewed.
+// policyAct is one act that the policy judges: a tool call, or a record write,
+// whose tool is then the name of its operation. Its context keeps what a person has reviewed.
 type policyAct struct {
-	recordOperation           string
 	tool, profileID           string
 	args                      map[string]any
 	tc                        *tools.ToolContext
@@ -511,9 +511,9 @@ type policyAct struct {
 	// answered names the command that ran the act, once a person's answer about
 	// that command holds for the act. A rule about both then counts as answered.
 	answered string
-	// source is where the act works now. It is nil for a tool call, whose folders
-	// stay the ones it was admitted with.
-	source func() tools.InvocationSource
+	// renew brings the act to what it would do now and where. It is nil for a tool
+	// call, whose arguments and folders stay the ones it was admitted with.
+	renew func(*policyAct) error
 
 	eval     platform.PolicyContext
 	decision *platform.PolicyDecision
@@ -532,11 +532,12 @@ func (a *policyAct) refuse(err error) error {
 // judge decides the act by the policy and the folders that hold now. What a
 // person has reviewed counts as answered for the action that the person saw.
 func (b *Boundary) judge(ctx context.Context, act *policyAct) error {
-	if act.source != nil {
-		act.tc.Source = act.source()
+	if act.renew != nil {
+		if err := act.renew(act); err != nil {
+			return err
+		}
 	}
 	act.eval = b.preInvokePolicyContext(act.tool, act.profileID, act.args, *act.tc, act.confine)
-	act.eval.RecordWriteOperation = act.recordOperation
 	act.eval.EntryTool = cmp.Or(act.eval.EntryTool, act.answered)
 	if act.settled != nil && *act.settled == hitl.ActionKeyForCurrentReview(proposedActionFromPolicy(act.eval)) {
 		return nil

@@ -49,6 +49,10 @@ func ClassifyTier(action hitl.ProposedAction) ReversibilityTier {
 		return TierIrreversible
 	}
 
+	if row := action.Invocation.Row; row != nil {
+		return tierOfRow(row.Tier)
+	}
+
 	tool := strings.TrimSpace(action.Invocation.Tool)
 
 	// Commands require both confinement boundaries to be recoverable.
@@ -90,26 +94,18 @@ func baseToolTier(tool string) (ReversibilityTier, bool) {
 	if ingestion.IsMCPToolName(tool) {
 		return TierRecoverable, true
 	}
-	if standsForHostRow(tool) {
-		return TierReversible, true
-	}
 	return 0, false
 }
 
-// standsForHostRow reports the name of a retired tool under which a row of the
-// host records is reviewed. Writing such a row can be undone.
-func standsForHostRow(tool string) bool {
-	for _, relation := range recordrelations.All() {
-		if relation.Write == nil {
-			continue
-		}
-		for _, op := range relation.Write.Operations {
-			if op.Effect == recordrelations.EffectHostState && slices.Contains(op.ReleasedTools, tool) {
-				return true
-			}
-		}
+func tierOfRow(tier recordrelations.ApprovalTier) ReversibilityTier {
+	switch tier {
+	case recordrelations.TierReversible:
+		return TierReversible
+	case recordrelations.TierRecoverable:
+		return TierRecoverable
+	case recordrelations.TierIrreversible:
 	}
-	return false
+	return TierIrreversible
 }
 
 // workspaceRoots combines confinement and project roots for escape checks.

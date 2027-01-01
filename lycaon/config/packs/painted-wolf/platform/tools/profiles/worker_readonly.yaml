@@ -4,6 +4,8 @@ description: >
   `coordinator_profile`.
 command_effects: [read_only]
 command_tokens: [session-owned-process-control]
+record_write_operations:
+  - shared_findings.insert
 tools:
   command: sticky
   python: sticky

@@ -1,7 +1,6 @@
 package settings
 
 import (
-	"cmp"
 	"slices"
 	"strings"
 
@@ -283,7 +282,13 @@ func detectionFact(m hitl.DetectionMatch) gate.Match {
 // that ran a stage asks about that tool, so one answer holds for its stages.
 func generalRuleSubject(rule ApprovalRule, action hitl.ProposedAction) string {
 	if rule.Category == ApprovalCategoryTool {
-		return cmp.Or(matchedEntryName(rule.Pattern, action.Invocation), matchedToolName(rule.Pattern, action.Invocation))
+		if entry := matchedEntryName(rule.Pattern, action.Invocation); entry != "" {
+			return entry
+		}
+		if action.Invocation.Row != nil {
+			return action.Invocation.Row.Title
+		}
+		return matchedToolName(rule.Pattern, action.Invocation)
 	}
 	return action.Invocation.Tool
 }

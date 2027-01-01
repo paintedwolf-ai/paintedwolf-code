@@ -480,6 +480,11 @@
       "emit": "guard:command_effect_admission",
       "summary": "{% if paintedwolf.python_invalid_prepared_url %}The bundled Python runtime rejected the prepared request URL.{% else %}{% if paintedwolf.python_http_request %}The requests call was refused under this invocation’s authority.{% else %}{% if paintedwolf.tool_is_python %}The bundled Python runtime refused {% if paintedwolf.command %}`{{ paintedwolf.command }}`{% else %}the requested effect{% endif %}.{% else %}{% if paintedwolf.tool_is_program %}{% if paintedwolf.redirect %}Output redirect{% if paintedwolf.operator %} `{{ paintedwolf.operator }}`{% endif %}{% else %}{% if paintedwolf.command %}`{{ paintedwolf.command }}`{% if paintedwolf.mode %} (`{{ paintedwolf.mode }}`){% endif %}{% else %}This operation{% endif %}{% endif %}{% if paintedwolf.source_line %} at {{ paintedwolf.source_line }}:{{ paintedwolf.source_column }}{% endif %}{% if paintedwolf.mode_denied %} was refused under launch-time Ask authority{% else %}{% if paintedwolf.session_mode %} is unavailable in Ask mode{% else %}{% if paintedwolf.denied_by_posture %} is not allowed in the **{{ paintedwolf.session_posture }}** posture{% else %}{% if paintedwolf.denied_by_step %} is not allowed in this step{% else %} is outside {% if paintedwolf.tool_profile %}profile **{{ paintedwolf.tool_profile }}**{% else %}the active permission profile{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}.{% else %}{% if paintedwolf.denied_external_exec %}`{{ tool }}` did not run{% if paintedwolf.denied_by_posture %}, because the **{{ paintedwolf.session_posture }}** posture allows no installed programs{% else %}{% if paintedwolf.denied_by_step %}, because this step allows no installed programs{% else %}, because profile **{{ paintedwolf.tool_profile }}** allows no installed programs{% endif %}{% endif %}.{% if paintedwolf.open_handles %} Still running in this session: {{ paintedwolf.open_handles }}. An open terminal takes no input here.{% endif %}{% else %}`{{ tool }}` refused the requested effect.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}"
     },
+    "COMMAND_ENDED_WITH_TURN": {
+      "category": "informational",
+      "emit": "guard:command_ended_with_turn",
+      "summary": "Statements of this command that did not run: {{ paintedwolf.program_unstarted }}.{% if paintedwolf.program_unstarted_first %} The first is `{{ paintedwolf.program_unstarted_first }}`.{% endif %}"
+    },
     "COMMAND_EXEC_DENIED": {
       "category": "recoverable",
       "emit": "guard:command_composition_redirect",
@@ -733,7 +738,7 @@
       "branch_instruction": "Keep directing.",
       "category": "recoverable",
       "emit": "guard:coordinator",
-      "summary": "This did not run. While workers hold the changes, this session reads and directs.{% if paintedwolf.open_handles %} Still running in this session: {{ paintedwolf.open_handles }}. An open terminal takes no input here.{% endif %}"
+      "summary": "This did not run. While workers hold the changes, this session does not edit the project’s files.{% if paintedwolf.open_handles %} Still running in this session: {{ paintedwolf.open_handles }}. An open terminal takes no input here.{% endif %}"
     },
     "COORDINATOR_OVERLAY_PATH_READ_FORBIDDEN": {
       "branch_instruction": "Preserve the worker name and result handle. Do not read private worker paths, guess another filesystem route, or restart work merely to inspect changes.",
@@ -1770,16 +1775,16 @@
       "summary": "This orchestrate session cannot start the plan writer."
     },
     "OUTBOUND_SECRET_DENIED": {
-      "branch_instruction": "{% if paintedwolf.python_http_request %}Report the blocked request and preserve completed effects.{% else %}Preserve the withheld value; use an authorized redacted request or report the blocked send{% endif %}",
+      "branch_instruction": "{% if paintedwolf.secret_comparison %}Do not compare the value in another way{% else %}{% if paintedwolf.python_http_request %}Report the blocked request and preserve completed effects.{% else %}Preserve the withheld value; use an authorized redacted request or report the blocked send{% endif %}{% endif %}",
       "category": "recoverable",
       "emit": "guard:outbound_secret",
-      "summary": "{% if paintedwolf.python_http_request %}The host withheld the requests payload{% if paintedwolf.host %} from {{ paintedwolf.host }}{% endif %}{% if paintedwolf.rule_id %} after matching {{ paintedwolf.rule_id }}{% endif %}.{% else %}A value matching a secret pattern ({{ paintedwolf.rule_id }}) was detected in outbound {{ paintedwolf.surface }} toward {{ paintedwolf.host }} ({{ paintedwolf.shape }}), so the host did not send it.{% endif %}"
+      "summary": "{% if paintedwolf.secret_comparison %}The command compares a protected value with a text, and the comparison was not allowed. The command stopped there without an answer.{% else %}{% if paintedwolf.python_http_request %}The host withheld the requests payload{% if paintedwolf.host %} from {{ paintedwolf.host }}{% endif %}{% if paintedwolf.rule_id %} after matching {{ paintedwolf.rule_id }}{% endif %}.{% else %}A value matching a secret pattern ({{ paintedwolf.rule_id }}) was detected in outbound {{ paintedwolf.surface }} toward {{ paintedwolf.host }} ({{ paintedwolf.shape }}), so the host did not send it.{% endif %}{% endif %}"
     },
     "OUTBOUND_SECRET_SCREEN_FAILED": {
-      "branch_instruction": "Report the screening fault and preserve the unsent action",
+      "branch_instruction": "{% if paintedwolf.secret_comparison %}Report the screening fault and do not compare the value in another way{% else %}Report the screening fault and preserve the unsent action{% endif %}",
       "category": "recoverable",
       "emit": "guard:outbound_secret",
-      "summary": "{% if paintedwolf.python_http_request %}The host could not screen and authorize the requests payload.{% else %}The outbound {{ paintedwolf.surface }} secret screen failed at {{ paintedwolf.fault_stage }}; the protected send did not proceed.{% endif %}"
+      "summary": "{% if paintedwolf.secret_comparison %}The command compares a protected value with a text, and the secret screen failed at {{ paintedwolf.fault_stage }}. The command stopped there without an answer.{% else %}{% if paintedwolf.python_http_request %}The host could not screen and authorize the requests payload.{% else %}The outbound {{ paintedwolf.surface }} secret screen failed at {{ paintedwolf.fault_stage }}; the protected send did not proceed.{% endif %}{% endif %}"
     },
     "OVERLAY_BASE_MISSING": {
       "branch_instruction": "Preserve the intended dependency; resolve the base or explicitly choose an independent worker on primary before retrying.",
@@ -2213,6 +2218,21 @@
       "category": "informational",
       "emit": "guard:records_value_unknown",
       "summary": "A query returned no rows because `{{ paintedwolf.database_column }}` in `{{ paintedwolf.database_relation }}` never holds the value it was compared with."
+    },
+    "RECORD_AFTER_TURN_END": {
+      "category": "recoverable",
+      "emit": "guard:command_composition_redirect",
+      "summary": "{% if paintedwolf.database_line %}The statement at line {{ paintedwolf.database_line }}{% else %}The statement{% endif %} came after this call had put a row into {{ paintedwolf.database_other_relation }}, and it did not run."
+    },
+    "RECORD_TURN_END_NOT_ALONE": {
+      "category": "recoverable",
+      "emit": "guard:command_composition_redirect",
+      "summary": "{% if paintedwolf.database_line %}The statement at line {{ paintedwolf.database_line }}{% else %}The statement{% endif %} put a row into {{ paintedwolf.database_relation }} in one transaction with a change to {{ paintedwolf.database_other_relation }}, and none of it was saved."
+    },
+    "RECORD_TURN_END_REPEATED": {
+      "category": "recoverable",
+      "emit": "guard:command_composition_redirect",
+      "summary": "{% if paintedwolf.database_line %}The statement at line {{ paintedwolf.database_line }}{% else %}The statement{% endif %} put a row into {{ paintedwolf.database_relation }} after the same call had put one into {{ paintedwolf.database_other_relation }}. Neither row was kept."
     },
     "REMOTE_PACKAGE_EXECUTION_CAPABILITY_DENIED": {
       "branch_instruction": "Separate package acquisition from the later local-tool action that needs the extra capability",
@@ -2870,10 +2890,10 @@
       "summary": "These places hold reference tokens, with the count for each place in parentheses: {{ paintedwolf.secret_unresolved_places_display }}."
     },
     "SECRET_REFERENCE_OUTSIDE_SINK": {
-      "branch_instruction": "{% if paintedwolf.python_http_request %}Keep the URL and field names free of credentials.{% else %}{% if paintedwolf.secret_place_found_text %}Do not copy a reference out of a file or another command's output{% else %}{% if paintedwolf.secret_place_here_document %}Do not feed a here-document that names a secret to another command or a pipe{% else %}Do not put a secret in a path, a redirect target, or a non-consuming builtin{% endif %}{% endif %}{% endif %}",
+      "branch_instruction": "{% if paintedwolf.python_http_request %}Keep the URL and field names free of credentials.{% else %}{% if paintedwolf.secret_place_found_text %}Do not copy a reference out of a file or another command's output{% else %}Do not put a secret in a path, a redirect target, or a command that computes with its text{% endif %}{% endif %}",
       "category": "recoverable",
       "emit": "guard:tool",
-      "summary": "{% if paintedwolf.python_http_request %}The requests call contains a managed reference {% if paintedwolf.secret_request_url %}in the request URL, its query, or its Host override{% else %}{% if paintedwolf.secret_request_header_name %}in a header name{% else %}{% if paintedwolf.secret_request_header %}in a malformed Basic authorization header{% else %}{% if paintedwolf.secret_request_json_key %}in a JSON key{% else %}{% if paintedwolf.secret_request_form_name %}in a form field name{% else %}{% if paintedwolf.secret_request_body %}in an unsupported body{% else %}at an unsupported request position{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}.{% else %}{% if paintedwolf.secret_variable %}Secret variable `${{ paintedwolf.secret_variable }}`{% else %}A managed secret reference{% endif %} reached {% if paintedwolf.secret_place_found_text %}a text to save{% if paintedwolf.secret_text_part %} through `{{ paintedwolf.secret_text_part }}`{% else %} from text that the command read{% endif %}{% else %}{% if paintedwolf.secret_place_here_document %}a here-document{% if paintedwolf.rejection_field %} (`{{ paintedwolf.rejection_field }}`){% endif %}{% else %}{% if paintedwolf.secret_place_redirect %}a redirect target{% if paintedwolf.rejection_field %} (`{{ paintedwolf.rejection_field }}`){% endif %}{% else %}{% if paintedwolf.secret_place_path %}a path argument{% if paintedwolf.rejection_field %} (`{{ paintedwolf.rejection_field }}`){% endif %}{% if paintedwolf.native_command %} on `{{ paintedwolf.native_command }}`{% endif %}{% else %}{% if paintedwolf.secret_place_builtin_argument %}an argument to `{% if paintedwolf.native_command %}{{ paintedwolf.native_command }}{% else %}{{ paintedwolf.rejection_field }}{% endif %}`{% else %}{% if paintedwolf.secret_place_non_sink_option %}a non-sink argument{% if paintedwolf.rejection_field %} (`{{ paintedwolf.rejection_field }}`){% endif %}{% if paintedwolf.native_command %} on `{{ paintedwolf.native_command }}`{% endif %}{% else %}an argument that does not resolve it{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}.{% endif %}"
+      "summary": "{% if paintedwolf.python_http_request %}The requests call contains a managed reference {% if paintedwolf.secret_request_url %}in the request URL, its query, or its Host override{% else %}{% if paintedwolf.secret_request_header_name %}in a header name{% else %}{% if paintedwolf.secret_request_header %}in a malformed Basic authorization header{% else %}{% if paintedwolf.secret_request_json_key %}in a JSON key{% else %}{% if paintedwolf.secret_request_form_name %}in a form field name{% else %}{% if paintedwolf.secret_request_body %}in an unsupported body{% else %}at an unsupported request position{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}.{% else %}{% if paintedwolf.secret_variable %}Secret variable `${{ paintedwolf.secret_variable }}`{% else %}A managed secret reference{% endif %} reached {% if paintedwolf.secret_place_found_text %}{% if paintedwolf.rejection_field %}`{{ paintedwolf.rejection_field }}`{% else %}a place for a secret{% endif %} from text that the command read{% else %}{% if paintedwolf.secret_place_replacement %}a `{{ paintedwolf.native_command }}` call that does more than place it{% else %}{% if paintedwolf.secret_place_redirect %}a redirect target{% if paintedwolf.rejection_field %} (`{{ paintedwolf.rejection_field }}`){% endif %}{% else %}{% if paintedwolf.secret_place_path %}a path argument{% if paintedwolf.rejection_field %} (`{{ paintedwolf.rejection_field }}`){% endif %}{% if paintedwolf.native_command %} on `{{ paintedwolf.native_command }}`{% endif %}{% else %}{% if paintedwolf.secret_place_builtin_argument %}an argument to `{% if paintedwolf.native_command %}{{ paintedwolf.native_command }}{% else %}{{ paintedwolf.rejection_field }}{% endif %}`{% else %}{% if paintedwolf.secret_place_non_sink_option %}a non-sink argument{% if paintedwolf.rejection_field %} (`{{ paintedwolf.rejection_field }}`){% endif %}{% if paintedwolf.native_command %} on `{{ paintedwolf.native_command }}`{% endif %}{% else %}an argument that does not resolve it{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}.{% endif %}"
     },
     "SECRET_REFERENCE_OUT_OF_SCOPE": {
       "branch_instruction": "Do not copy identifiers across chat or project boundaries",
@@ -2928,10 +2948,10 @@
       "summary": "This invocation declares secret_use but uses no secret variable or managed reference."
     },
     "SECRET_VALUE_OPAQUE": {
-      "branch_instruction": "{% if paintedwolf.secret_expression %}Do not measure, cut, match or sort a secret in the expression{% else %}Do not measure, slice, compare, or split a secret variable{% endif %}",
+      "branch_instruction": "{% if paintedwolf.secret_expression %}Do not measure, cut, match or sort a secret in the expression{% else %}Do not measure, slice, sort or split a secret variable{% endif %}",
       "category": "recoverable",
       "emit": "guard:secret",
-      "summary": "{% if paintedwolf.secret_expression %}The yq expression {% if paintedwolf.secret_expression_defines %}defines or imports a function: `{{ paintedwolf.secret_expression }}`.{% else %}{% if paintedwolf.secret_expression_key %}`{{ paintedwolf.secret_expression }}` uses a secret as a key, a position or a path.{% else %}{% if paintedwolf.secret_expression_encoding %}`{{ paintedwolf.secret_expression }}` rewrites a secret in a form that the host does not recognize afterwards.{% else %}{% if paintedwolf.secret_expression_structure %}`{{ paintedwolf.secret_expression }}` encodes a list or an object that holds a secret.{% else %}{% if paintedwolf.secret_expression_unused %}never uses the secret bound to `{{ paintedwolf.secret_expression }}`.{% else %}needs the text of a secret at `{{ paintedwolf.secret_expression }}`.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% else %}{% if paintedwolf.secret_variable %}Secret variable `${{ paintedwolf.secret_variable }}`{% else %}A secret value{% endif %} cannot be used in {% if paintedwolf.opaque_operation %}`{{ paintedwolf.opaque_operation }}`{% else %}an inspection or transformation operation{% endif %}.{% endif %}"
+      "summary": "{% if paintedwolf.secret_expression %}The `{{ paintedwolf.native_command }}` expression {% if paintedwolf.secret_expression_defines %}defines or imports a function: `{{ paintedwolf.secret_expression }}`.{% else %}{% if paintedwolf.secret_expression_key %}`{{ paintedwolf.secret_expression }}` uses a secret as a key, a position or a path.{% else %}{% if paintedwolf.secret_expression_encoding %}`{{ paintedwolf.secret_expression }}` rewrites a secret in a form that the host does not recognize afterwards.{% else %}{% if paintedwolf.secret_expression_structure %}`{{ paintedwolf.secret_expression }}` encodes a list or an object that holds a secret.{% else %}{% if paintedwolf.secret_expression_unused %}never uses the secret bound to `{{ paintedwolf.secret_expression }}`.{% else %}needs the text of a secret at `{{ paintedwolf.secret_expression }}`.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% else %}{% if paintedwolf.secret_variable %}Secret variable `${{ paintedwolf.secret_variable }}`{% else %}A secret value{% endif %} cannot be used in {% if paintedwolf.opaque_operation %}`{{ paintedwolf.opaque_operation }}`{% else %}an inspection or transformation operation{% endif %}.{% endif %}"
     },
     "SECRET_VARIABLE_INVALID": {
       "category": "recoverable",
@@ -3406,7 +3426,7 @@
       "branch_instruction": "{% if paintedwolf.tool_retired_to_content %}Write the update as text and keep your other tool calls{% else %}{% if paintedwolf.tool_loadable %}Retry only with the offered schema.{% else %}Do not repeat `{{ tool }}`; use what this request offers or report the constraint{% endif %}{% endif %}",
       "category": "recoverable",
       "emit": "guard:coordinator",
-      "summary": "{% if paintedwolf.tool_retired_to_command %}`{{ tool }}` no longer exists as a tool{% else %}{% if paintedwolf.tool_retired_to_content %}`{{ tool }}` no longer exists; updates are assistant text{% else %}{% if paintedwolf.tool_loadable %}`{{ tool }}` is available but its schema is not loaded{% else %}`{{ tool }}` is unavailable on this model call{% endif %}{% endif %}{% endif %}"
+      "summary": "{% if paintedwolf.tool_retired_to_command %}`{{ tool }}` no longer exists as a tool{% else %}{% if paintedwolf.tool_retired_to_records %}`{{ tool }}` no longer exists as a tool{% else %}{% if paintedwolf.tool_retired_to_content %}`{{ tool }}` no longer exists; updates are assistant text{% else %}{% if paintedwolf.tool_loadable %}`{{ tool }}` is available but its schema is not loaded{% else %}`{{ tool }}` is unavailable on this model call{% endif %}{% endif %}{% endif %}{% endif %}"
     },
     "TOOL_OUTPUT_SPILL_CAPPED": {
       "branch_instruction": "Preserve the operation outcome and distinguish retained evidence from the omitted suffix",

@@ -171,7 +171,7 @@ func (m *Service) ProgramTable(ctx context.Context, profileID, surfaceID string)
 			// The other programs stay known; no statement can be offered for records.
 			slog.WarnContext(ctx, "session databases not read for the program table", "session_id", sess.ID, "error", err)
 		}
-		filter.RecordsDatabase = databases.RecordsOperand()
+		filter.RecordsDatabase, filter.RootDatabases = databases.RecordsOperand(), databases.RootOperands()
 	}
 	table, err := source.ProgramTable(ctx, filter)
 	if err != nil {

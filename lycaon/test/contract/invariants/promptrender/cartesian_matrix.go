@@ -326,8 +326,9 @@ func registerExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 	tracker.ExpectZeroTemplateBranch("shared/partials/capability-request-grammar@L1:C627:if", hoststate.ExpectedZeroFalse, runnerReach)
 	tracker.ExpectZeroTemplateBranch("shared/partials/capability-request-grammar@L1:C215:if", hoststate.ExpectedZeroFalse,
 		"this grammar is shown for stock workspace runners, whose schemas accept a write root")
-	tracker.ExpectZeroTemplateBranch("shared/partials/coordinator-parallel-fanout-dispatch@L1:C418:if", hoststate.ExpectedZeroTrue,
-		"the stock implement_dispatch surface renders coordinator-mode-implement-dispatch; coordinator-surfaces.yaml exposes preview_overlay on the promotion floor only")
+	const stockCodeTables = "every stock profile that queries folder databases reads the code tables and runs rg; only a profile of the user's own denies either"
+	tracker.ExpectZeroTemplateBranch("shared/partials/workspace-folders@L2:C166:if", hoststate.ExpectedZeroTrue, stockCodeTables)
+	tracker.ExpectZeroTemplateBranch("shared/partials/workspace-folders@L3:C72:if", hoststate.ExpectedZeroFalse, stockCodeTables)
 	const stockLocalNetwork = "stock native process runners project local_listen and loopback_connect together"
 	for _, id := range []string{
 		"skills/build-and-test-mobile-apps/references/build_and_test_android.md@L3:C193:if",

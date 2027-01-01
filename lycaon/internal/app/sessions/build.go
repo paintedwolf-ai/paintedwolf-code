@@ -100,12 +100,7 @@ func Build(ctx context.Context, deps Dependencies) (_ *Runtime, buildErr error) 
 		// they settle before that result is written.
 		if err := deps.RegisterRecovery(bootrecovery.Entry{
 			Name: "record-commits", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,
-			Run: func(c context.Context) error {
-				if err := records.RecoverAll(c); err != nil {
-					slog.WarnContext(c, "record commits left for a later attempt", "error", err)
-				}
-				return nil
-			},
+			Run: records.RecoverAll,
 		}); err != nil {
 			return nil, err
 		}

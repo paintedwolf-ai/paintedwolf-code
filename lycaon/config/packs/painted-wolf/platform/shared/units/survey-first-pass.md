@@ -9,10 +9,10 @@ hosts: [coordinator, worker]
 ---
 **Choose the next read from the question and existing evidence.**
 
-{% if profile_has_command %}
+{% if command_runs_programs %}
 - **Locate an unfamiliar area** → `ls` or `find . -maxdepth 2 -type d` in `command` (`.` walks every attached folder), then scope the next read.
 {% endif %}
-{% if profile_has_command %}
+{% if command_runs_programs %}
 - **Path in hand is JSON or YAML and you need fields** → `jq '.field' file`{% if can_run.yq %} or `yq`{% endif %} in `command`; print raw lines only for a verbatim anchor.
 {% endif %}
 {% if profile_has_scan_drilldown %}

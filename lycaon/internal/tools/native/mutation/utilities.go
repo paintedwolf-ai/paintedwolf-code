@@ -2,6 +2,7 @@ package mutation
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/errornode"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/fseffect"
@@ -434,6 +436,7 @@ func (inv *invocation) capture(abs, operand string) (pinnedTarget, error) {
 func runTee(inv *invocation) error {
 	appendMode := inv.flag("-a")
 	var boundFiles, operands []string
+	var fields commandprogram.Fields
 	var streamWriters []io.WriteCloser
 	defer func() {
 		for _, w := range streamWriters {
@@ -456,6 +459,7 @@ func runTee(inv *invocation) error {
 			return err
 		}
 		boundFiles, operands = append(boundFiles, bound.Resolved.Abs), append(operands, operand.Value)
+		fields = append(fields, operand)
 	}
 	if err := inv.reviewRuledOperands(api.SourceChangeOpWrite, operands, false, inPlace); err != nil {
 		return err
@@ -517,6 +521,9 @@ func runTee(inv *invocation) error {
 		}
 	}
 	streamWriters = nil
+	if commandprogram.HoldsSecretMark(string(data)) {
+		return inv.saveSecretText(fields, appendMode, data)
+	}
 
 	if standaloneStructuredCandidate {
 		isTextPayload := utf8.Valid(data) && !bytes.ContainsRune(data, 0)
@@ -552,6 +559,38 @@ func runTee(inv *invocation) error {
 
 	for _, target := range targets {
 		if _, err := inv.owners.publish(inv.ctx, inv.tc, target, data, evidence.FileChange{Kind: evidence.FileWritten, Program: true}); err != nil {
+			return err
+		}
+		inv.effects++
+	}
+	return nil
+}
+
+// saveSecretText saves text with secrets through the shell's redirect, whose
+// approval names the secrets and the file.
+func (inv *invocation) saveSecretText(files commandprogram.Fields, appends bool, data []byte) error {
+	operator := ">"
+	if appends {
+		operator = ">>"
+	}
+	for _, file := range files {
+		if inv.redirects == nil {
+			return inv.usage(file.Value, "a text without secrets")
+		}
+		statement := inv.request.Statement
+		stage, err := inv.redirects.Open(inv.ctx, commandprogram.OutputDestination{
+			Invocation: commandprogram.NextExecution(inv.request.Invocation, string(statement.ID), statement.Span),
+			Redirect:   commandsurface.ProgramRedirect{SyntaxLocation: commandsurface.SyntaxLocation{ID: statement.ID, Span: file.Span}, Operator: operator, Descriptor: -1},
+			Target:     file, Check: inv.request.Check, Marks: inv.request.Marks,
+		})
+		if err != nil {
+			return err
+		}
+		if _, err := stage.Write(data); err != nil {
+			return errors.Join(err, stage.Abandon(context.WithoutCancel(inv.ctx)))
+		}
+		if _, err := stage.Publish(inv.ctx); err != nil {
+			inv.uncertain = true
 			return err
 		}
 		inv.effects++

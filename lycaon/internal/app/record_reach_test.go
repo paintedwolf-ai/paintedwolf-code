@@ -110,6 +110,41 @@ func checkProfileRecordReach(t *testing.T, app *ServeApp, sess *wire.Session, ho
 	if got := turn.ProgramInvocation(ctx, "sqlite3", "-readonly", host.RecordsDatabase, "SELECT name FROM secrets"); got != secrets {
 		t.Errorf("%s: a step may list secrets = %v, holds the secret tools = %v", profile.ID, got, secrets)
 	}
+	// A retired call comes back as a statement that runs where its operation is granted.
+	for _, released := range []struct {
+		tool, operation string
+		args            map[string]any
+	}{
+		{"task", "workers.insert", map[string]any{
+			"name": "w", "agent_type": "explore", "shared_context": "it's shared", "files": []any{"a.go"}, "after_workers": []any{"v"},
+			"brief": map[string]any{"goal": "a", "done_when": []any{"b"}}, "scope": map[string]any{"mode": "read"},
+		}},
+		{"worker_cancel", "workers.stop", map[string]any{"worker": "w", "reason": "done"}},
+	} {
+		call, ok := recordrelations.StatementForCall(released.tool, released.args, nil)
+		want := slices.Contains(profile.RecordWriteOperations, released.operation)
+		if got := turn.ProgramInvocation(ctx, "sqlite3", `"$db/records.db"`, call.SQL); !ok || len(call.Unplaced) > 0 || got != want {
+			t.Errorf("%s: may run %q = %v (without %v), want %v", profile.ID, call.SQL, got, call.Unplaced, want)
+		}
+	}
+	// A retired read comes back as a query that runs where its rows are granted.
+	folder := func(path string) (string, string, bool) { return `"$db/app.db"`, path, true }
+	for _, args := range []map[string]any{
+		{},
+		{"path": "a.go", "limit": float64(5), "before_ordinal": float64(9)},
+		{"mode": "mine"},
+		{"mode": "version", "path": "a.go", "version_id": "v2"},
+		{"mode": "lines", "path": "a.go", "start_line": float64(2), "end_line": float64(4)},
+		{"mode": "diff", "path": "a.go"},
+		{"mode": "diff", "path": "a.go", "version_id": "v2"},
+		{"mode": "diff", "path": "a.go", "version_id": "v2", "base_version_id": "current"},
+	} {
+		call, ok := recordrelations.StatementForCall("source_history", args, folder)
+		want := turn.RecordRelation(string(call.Relation), "root-1", nil)
+		if got := turn.ProgramInvocation(ctx, "sqlite3", call.Database, call.SQL); !ok || len(call.Unplaced) > 0 || got != want {
+			t.Errorf("%s: may run %q = %v (without %v), want %v", profile.ID, call.SQL, got, call.Unplaced, want)
+		}
+	}
 	// One withheld relation withholds the whole statement.
 	if (!turn.RecordRelation("messages", "", nil) || !turn.RecordRelation("workers", "", nil)) && turn.ProgramInvocation(ctx, "sqlite3", "-readonly", `"$db/records.db"`,
 		"SELECT m.message_id FROM messages m JOIN workers w ON w.worker_id = m.worker_id") {

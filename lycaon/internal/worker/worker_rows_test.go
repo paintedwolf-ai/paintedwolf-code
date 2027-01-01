@@ -97,9 +97,10 @@ func (f *rowsFixture) admission(call string) recordcommits.Admission {
 		return map[string]recordcommits.Preparer{workersService: WorkerRowPreparer{Rows: f.rows, Tool: f.toolContext(call)}}, nil
 	}}
 	if f.asked != nil {
-		admission.Approve = func(ctx context.Context, _ []recordrelations.WriteRequest, answered func(context.Context, string) error) error {
+		admission.Approve = func(ctx context.Context, _ []recordrelations.WriteRequest, answered recordcommits.Answered) error {
 			f.asked()
-			return answered(ctx, "approval")
+			_, err := answered(ctx, "approval")
+			return err
 		}
 	}
 	return admission
@@ -850,10 +851,10 @@ func TestRowStartAndTaskStartPrepareIdentically(t *testing.T) {
 			req := workerRequest(t, "workers.insert", recordrelations.WriteRequest{
 				Op: recordrelations.RequestInsert, Position: 1, Columns: tc.columns, Values: rowValues,
 			})
-			actTool, actArgs, err := f.store().Act(req)
+			act, err := f.store().Act(req)
 			testutil.FailErr(t, "Act", err)
-			if actTool != "task" || !reflect.DeepEqual(actArgs, tc.args) {
-				t.Fatalf("Act = (%q, %#v), want (task, %#v)", actTool, actArgs, tc.args)
+			if !reflect.DeepEqual(act.Args, tc.args) {
+				t.Fatalf("Act = %#v, want %#v", act.Args, tc.args)
 			}
 			preparer := WorkerRowPreparer{Rows: f.rows, Tool: tctx}
 			fromRow, err := preparer.prepare(t.Context(), recordcommits.Commit{SessionID: "coord", OperationID: "op", Position: 1}, req, nil)

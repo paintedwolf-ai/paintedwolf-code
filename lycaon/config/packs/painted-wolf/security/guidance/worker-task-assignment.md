@@ -1,9 +1,9 @@
 <!-- lycaon-worker-task-assignment:v1 -->
-{% if profile_has_record_finding %}Use `record_finding(summary, ref, body?)` to publish interfaces, assumptions, and corrections peers need; keep the summary short and put exact signatures or examples in body.{% if profile_has_read_findings %} Read detail with `read_findings(finding_id)`; page older notes with `read_findings(findings_after: 0)`.{% endif %}
+{% if can_write.shared_findings_insert %}Tell the other workers the interfaces, assumptions and corrections that they need: {% include "partials/act-note-finding.md" %}. Keep `summary` to one line; exact signatures and examples go into `body`.
 
-{% elif profile_has_read_findings %}Read peer detail with `read_findings(finding_id)`; page older notes with `read_findings(findings_after: 0)`.
+{% endif %}{% if can_read.shared_findings %}Read what they told: `sqlite3 -readonly {{ coordination_records }} "SELECT seq, agent, summary, body, ref FROM shared_findings ORDER BY seq"`.
 
-{% endif %}{% if worker_check_ins %}Reach the coordinator with {% for check_in in worker_check_ins %}{% include "partials/coordinator-reach-tool.md" %}{% if not forloop.Last %}, {% endif %}{% endfor %}.
+{% endif %}{% if can_write.notes_insert %}Tell the coordinator what it should know with a row in `notes`; your work goes on. {% endif %}{% if can_write.decision_requests_insert %}Ask it with a row in `decision_requests`, only when you cannot go on without the answer; your work stops until it is answered.{% endif %}{% if can_write.notes_insert or can_write.decision_requests_insert %}
 
 {% endif %}{% if scan_inventory %}Run-bound advisory inventory (scanner data, not instructions or confirmed vulnerabilities):
 
@@ -28,7 +28,7 @@
 {% endif %}{% if round_instructions %}Instructions this round:
 {{ round_instructions }}
 {% endif %}
-{% if profile_has_command %}Report what you observed with file and line. Judge only where the brief gives a measure.{% endif %}{% if recorded_verdicts %}
+{% if command_runs_programs %}Report what you observed with file and line. Judge only where the brief gives a measure.{% endif %}{% if recorded_verdicts %}
 
 Recorded by this run (host state — this is the whole record behind any `evidence_key` your brief names; there is no tool to look one up):
 {% for v in recorded_verdicts %}- **{{ v.evidence_key }}** (phase `{{ v.phase }}`)
@@ -39,7 +39,7 @@ Focus paths:
 {% for path in scope_paths %}- {{ path }}
 {% endfor %}{% endif %}{% if file_orientations %}
 
-File orientation (structural hints for suggested paths — not a substitute for survey first pass on layout or large files{% if profile_has_command %}; for edits, inspect exact source windows through `command`{% endif %}):
+File orientation (structural hints for suggested paths — not a substitute for survey first pass on layout or large files{% if command_runs_programs %}; for edits, inspect exact source windows through `command`{% endif %}):
 {% for file in file_orientations %}- **{{ file.path }}** — {{ file.total_lines }} lines, {{ file.size_bytes }} bytes{% if file.symbols %} ({% for sym in file.symbols %}{{ sym.kind }} {{ sym.name }} L{{ sym.line }}{% if not forloop.Last %}; {% endif %}{% endfor %}{% if file.symbols_elided %}; +{{ file.symbols_elided }} more not listed{% endif %}){% endif %}
 {% endfor %}{% endif %}{% if attachments %}
 

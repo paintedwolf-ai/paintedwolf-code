@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -261,5 +263,59 @@ func FailOnEndedWorker(t testing.TB, h *Harness, ctx context.Context, projectID 
 	testutil.FailErr(t, "list ended worker jobs", err)
 	for _, task := range ended {
 		t.Fatalf("worker job %s (%s) ended %s: %s", task.ID, task.AgentType, task.Status, task.Error)
+	}
+}
+
+// WaitForIntegrate waits until the worker batch of sess has changes to
+// integrate. It fails as soon as the batch went past that step, or settled
+// with nothing to integrate.
+func WaitForIntegrate(ctx context.Context, t testing.TB, h *Harness, sess *api.Session) {
+	t.Helper()
+	phases := batch.AllPhases()
+	testutil.WaitFor(t, "the batch reaches integrate", func() bool {
+		FailOnEndedWorker(t, h, ctx, sess.ProjectID)
+		reading := h.Sessions.Manager.Workers.State.ForSessionWithReading(ctx, sess)
+		state := reading.State
+		testutil.FailErr(t, "read the worker batch", errors.Join(state.WorkersUnread, state.WorkflowUnread))
+		if state.BatchPhase == batch.PhaseIntegrate {
+			return true
+		}
+		past := slices.Index(phases, state.BatchPhase) > slices.Index(phases, batch.PhaseIntegrate)
+		settled := len(reading.Parent.SettledWorkers()) > 0 && reading.Parent.WholeSetWait("").Satisfied
+		if past || settled && len(state.PendingOverlayIDs) == 0 {
+			t.Fatalf("the batch is in %s with nothing to integrate\n%s", state.BatchPhase, describeWorkers(ctx, h, sess.ProjectID))
+		}
+		return false
+	})
+}
+
+// describeWorkers tells how each worker job of the project ended.
+func describeWorkers(ctx context.Context, h *Harness, projectID string) string {
+	tasks, err := h.Workers.Tasks.List(ctx, projectID)
+	if err != nil {
+		return err.Error()
+	}
+	var out strings.Builder
+	for _, task := range tasks {
+		result, err := json.Marshal(task.Result)
+		fmt.Fprintf(&out, "job %s (%s): %s, merge %q, overlay %q, result %s %v\nlast tool result: %s\n",
+			task.ID, task.AgentType, task.Status, task.MergeStatus, task.OverlayID, result, err, lastToolResult(ctx, h, task.ChildSessionID))
+	}
+	return out.String()
+}
+
+// FailOnFruitlessWorker also fails t when a job completed with a failed result and no change
+// to land. It is for waits that need what the worker produced, not only the end of its round.
+func FailOnFruitlessWorker(t testing.TB, h *Harness, ctx context.Context, projectID string) {
+	t.Helper()
+	FailOnEndedWorker(t, h, ctx, projectID)
+	completed, err := h.Workers.Tasks.List(ctx, projectID, api.WorkerStatusComplete)
+	testutil.FailErr(t, "list completed worker jobs", err)
+	for _, task := range completed {
+		succeeded := task.Result != nil && api.WorkerSummaryStatus(task.Result.Status).IsSucceeded()
+		if !succeeded && !api.WorkerTaskOverlayOpen(&task) {
+			result, _ := json.Marshal(task.Result)
+			t.Fatalf("worker job %s (%s) completed with a failed result and no change to land: %s", task.ID, task.AgentType, result)
+		}
 	}
 }

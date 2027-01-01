@@ -204,6 +204,7 @@ func (r *ProgramRuntime) attend(callCtx context.Context, e *programEvaluation) (
 		case <-ending.done:
 			waiting = false
 		case <-ready:
+			e.stages.Look(callCtx)
 			if callCtx.Err() == nil && e.stages.ListensEverywhere() {
 				return r.handOver(callCtx, e, ending, startedAt)
 			}
@@ -283,6 +284,23 @@ func stateGitNoRepository(e *programEvaluation) {
 		return
 	}
 	out.Facts = out.Facts.WithFeedback(policycode.GitNoRepositoryOnWriteLeg, nil, nil)
+}
+
+// stateTurnDecided names the statements that did not run because the program had
+// written the row that ends or parks the turn. When the host refused that row at
+// the end of the call, the refusal names them.
+func stateTurnDecided(out *tools.ToolInvocationOut, evaluated commandprogram.ProgramOutcome, unstarted bgprocess.UnstartedStatements, settleErr error) {
+	if out == nil || !evaluated.TurnDecided || unstarted.Count == 0 {
+		return
+	}
+	data := map[string]any{"program_unstarted": unstarted.Count, "program_unstarted_first": unstarted.First}
+	if reject := toolrejection.AsToolReject(settleErr); reject != nil && reject.Data != nil {
+		maps.Copy(reject.Data, data)
+		return
+	}
+	out.WithLock(func(out *tools.ToolInvocationOut) {
+		out.Facts = out.Facts.WithFeedback(policycode.CommandEndedWithTurn, data, nil)
+	})
 }
 
 // stateDatabaseLimits puts the files the program's database statements left
@@ -596,6 +614,7 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 	// sessions' attribution or claim a person's edits for its whole life.
 	run.window.settle(ctx)
 	run.window.window.stateChanges(ctx, run.tc, r.Effects)
+	invocationErr := e.invokeSettlement(ctx)
 	settled := make(chan error, 1)
 	lifetime := &programLifetime{release: e.release}
 	defer lifetime.callerDone()
@@ -603,7 +622,6 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 	delayed := newDelayedVerificationHook(run, e, settler, r.SourceRuns, r.Sessions)
 	r.Supervisor.AfterJobs(run.root.Identity.ProgramID, func(stopped bool) {
 		checked(context.WithoutCancel(ctx))
-		invocationErr := e.invokeSettlement(ctx)
 		settlement, err := settleProgram(ctx, r.Recorder, run, result, evaluated, stopped)
 		err = errors.Join(invocationErr, err)
 		settled <- err
@@ -617,6 +635,7 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 		settledNow = true
 	default:
 		// & jobs still run under supervision; the program settles when they end.
+		settleErr = invocationErr
 	}
 	feedbackCtx := ctx
 	if errors.Is(evalErr, ErrProgramInterrupted) {
@@ -649,6 +668,7 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 	}
 	jobs := r.Supervisor.Jobs(run.root.SessionID, run.tc.Identity.ProjectID)
 	unstarted := run.unstartedStatements(evaluated.Starts.Unstarted(jobs.startedJobs(ctx)...))
+	stateTurnDecided(run.tc.Effects.Out, evaluated, unstarted, settleErr)
 	refusal, releaseFeedback, feedbackErr := r.feedback(feedbackCtx, run, e.dispatcher, e.stderr, unstarted, evalErr)
 	if feedbackErr != nil || settleErr != nil {
 		abandonErr := abandonProgramPublication(context.WithoutCancel(ctx), r, run)
@@ -725,8 +745,8 @@ func nameOwnerStop(tool string, evaluated *commandprogram.ProgramOutcome, err er
 	return toolrejection.OwnerFailure(tool, tool, errors.New("the host could not complete command evaluation"))
 }
 
-// invokeSettlement does the work left for the end of the call. After a
-// background job the call has already answered, so the log is the only report.
+// invokeSettlement does the work left for the end of the call. When the call has
+// already answered, the log is the only report.
 func (e *programEvaluation) invokeSettlement(ctx context.Context) error {
 	if e.settleInvocation == nil {
 		return nil

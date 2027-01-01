@@ -78,7 +78,8 @@ func (f *frame) readBuiltin(ctx context.Context, s commandsurface.Statement, fie
 		if readErr != nil {
 			return ownerResult(readErr), readErr
 		}
-		if toolcontract.SecretReferenceTokenPattern.MatchString(string(record.text)) {
+		_, delimited := bound.Last("-d")
+		if HoldsSecretMark(string(record.text)) && (!reader.raw || delimited || len(names) > 1) {
 			opaqueErr := opaqueSecretError(s.Span, "", "read")
 			return ownerResult(opaqueErr), f.expansionRefusal(ctx, s.SyntaxLocation, opaqueErr)
 		}

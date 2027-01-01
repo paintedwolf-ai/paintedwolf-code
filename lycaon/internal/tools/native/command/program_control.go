@@ -90,9 +90,13 @@ func (r *programRun) controlDefinitions() (map[string]toolcontract.OperationDefi
 // InvokeEvaluator admits the evaluator's local owner under its real execution
 // identity. It does not create a model tool call or grant child effects.
 func (d *ProgramDispatcher) InvokeEvaluator(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams, body func(context.Context, commandprogram.Streams) (toolcontract.ProducerResult, error)) (result commandprogram.CallOutcome, err error) {
+	request, refusal := publicRequest(request)
 	request, err = d.bindReachedDirectory(request)
 	if err != nil {
 		return commandprogram.Produced(refusedResult(policycode.CommandOperandInvalid), err)
+	}
+	if refusal != nil {
+		return commandprogram.Produced(d.refuseArgv(ctx, d.run.commands[request.OperationID], request, refusal, streams))
 	}
 	return d.invokeHost(ctx, request, streams, false, toolcontract.CommandPaths{}, func(ctx context.Context, _ tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 		return body(ctx, streams)
@@ -179,7 +183,7 @@ func (d *ProgramDispatcher) invokeHost(ctx context.Context, request commandprogr
 	if len(paths.Reads) > 0 || len(paths.Writes) > 0 || len(paths.Inputs) > 0 {
 		paths.Put(arguments)
 	}
-	if request.SecretText {
+	if commandprogram.CarriesSecretArguments(spec.Name) {
 		arguments["resolve_secret_references"] = false
 	}
 	if launches {
@@ -198,7 +202,7 @@ func (d *ProgramDispatcher) invokeHost(ctx context.Context, request commandprogr
 	}, PrepareReviewed: func(context.Context, map[string]any, tools.ToolContext) (toolexecution.PreparedNativeEffect, error) {
 		return toolexecution.PreparedNativeEffect{Operation: bound, InvokeOwner: func(ctx context.Context, tc tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 			return d.runProducer(ctx, request, tc, streams, tracker, func(ctx context.Context, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
-				return body(ctx, tc, streams)
+				return body(ctx, tc, guardInput(request, streams))
 			})
 		}}, nil
 	}}
@@ -296,6 +300,9 @@ func (d *ProgramDispatcher) runProducer(ctx context.Context, request commandprog
 
 // reportRefusal uses the same typed rejection owner as final command feedback.
 func (d *ProgramDispatcher) reportRefusal(ctx context.Context, w io.Writer, report commandprogram.RefusalReport) {
+	if d != nil && d.run != nil {
+		report.Operand = d.run.marks.Shown(report.Operand)
+	}
 	if report.Code.IsZero() {
 		writeUncodedFailure(ctx, w, report.Operation, report.Operand, report.Cause)
 		return

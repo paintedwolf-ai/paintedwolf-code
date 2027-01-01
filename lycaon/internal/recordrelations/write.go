@@ -211,6 +211,20 @@ const (
 
 var validSettlePoints = []SettlePoint{SettleCommit, SettleInvocationEnd}
 
+// TurnRule says what an applied row does to the turn of the call that wrote it.
+type TurnRule string
+
+const (
+	// TurnContinues leaves the turn alone.
+	TurnContinues TurnRule = ""
+	// TurnEnds ends the round of the worker that wrote the row.
+	TurnEnds TurnRule = "ends"
+	// TurnParks holds the turn until the row is answered.
+	TurnParks TurnRule = "parks"
+)
+
+var validTurnRules = []TurnRule{TurnContinues, TurnEnds, TurnParks}
+
 // EffectClass classifies the side-effect boundary of a write service.
 type EffectClass string
 
@@ -251,6 +265,8 @@ var validAskRules = []AskRule{AskNone, AskReadScope, AskAllowed}
 type WriteDiscriminator struct {
 	Column string   `yaml:"column"`
 	Values []string `yaml:"values,omitempty"`
+	// Omitted also selects the operation for a row without a value there.
+	Omitted bool `yaml:"omitted,omitempty"`
 }
 
 // WriteOperation is one typed operation variant in a relation's write block.
@@ -261,6 +277,7 @@ type WriteOperation struct {
 	Forms         []WriteFormSpec     `yaml:"forms"`
 	Discriminator *WriteDiscriminator `yaml:"discriminator,omitempty"`
 	Settles       SettlePoint         `yaml:"settles"`
+	Turn          TurnRule            `yaml:"turn,omitempty"`
 	Service       string              `yaml:"service"`
 	Effect        EffectClass         `yaml:"effect"`
 	Ask           AskRule             `yaml:"ask,omitempty"`
@@ -280,26 +297,22 @@ type WriteOperation struct {
 	ImmutableRows      bool `yaml:"immutable_rows,omitempty"`
 	ReadBackStagedOnly bool `yaml:"read_back_staged_only,omitempty"`
 	OpensNewRound      bool `yaml:"opens_new_round,omitempty"`
+	// Approval is what the gate and the card know the operation as.
+	Approval RowApproval `yaml:"approval"`
 	// ReleasedTools declares the proven shipped/retiring tool names whose
-	// write permission this catalog operation supersedes. Overlay translation
-	// joins released selectors directly to these validated operation IDs. The
-	// first is the tool whose call one row stands for.
+	// write permission this catalog operation supersedes, and whose rules hold
+	// for it. Overlay translation joins released selectors directly to these
+	// validated operation IDs. The first is the tool whose call one row stands for.
 	ReleasedTools []string `yaml:"released_tools,omitempty"`
-}
-
-// Tool is the tool whose call a row of the operation stands for, or empty when
-// the declaration names none.
-func (op WriteOperation) Tool() string {
-	if len(op.ReleasedTools) == 0 {
-		return ""
-	}
-	return op.ReleasedTools[0]
+	// ReleasedCalls describes how a call of a released tool is written as the
+	// operation, where its arguments are not the inserted columns.
+	ReleasedCalls map[string]ReleasedCall `yaml:"released_calls,omitempty"`
 }
 
 // Request completes r, a row of the relation, with what the operation declares.
 func (op WriteOperation) Request(relation Name, r WriteRequest) WriteRequest {
 	r.Relation, r.Operation = relation, op.ID
-	r.Service, r.Settles, r.Effect, r.Tool = op.Service, op.Settles, op.Effect, op.Tool()
+	r.Service, r.Settles, r.Turn, r.Effect = op.Service, op.Settles, op.Turn, op.Effect
 	return r
 }
 
@@ -412,6 +425,21 @@ func (w *WriteSpec) OperationByID(id string) (WriteOperation, bool) {
 		}
 	}
 	return WriteOperation{}, false
+}
+
+// OperationOf returns the declaration that r was admitted by. A nil relations
+// stands for the compiled catalog.
+func OperationOf(relations []Relation, r WriteRequest) (*WriteSpec, WriteOperation, bool) {
+	if relations == nil {
+		relations = compiled
+	}
+	for _, relation := range relations {
+		if relation.Name == r.Relation {
+			op, ok := relation.Write.OperationByID(r.Operation)
+			return relation.Write, op, ok
+		}
+	}
+	return nil, WriteOperation{}, false
 }
 
 // ResolveReleasedToolOperations validates every WriteOperation.ReleasedTools
@@ -610,6 +638,9 @@ func (w *WriteSpec) validate() error {
 		if err := validateWriteOperation(op, w.Columns); err != nil {
 			return err
 		}
+		if err := op.validateReleasedCalls(w); err != nil {
+			return err
+		}
 		if seenID[op.ID] {
 			return fmt.Errorf("write operation %q is declared twice", op.ID)
 		}
@@ -698,6 +729,12 @@ func validateWriteOperation(op *WriteOperation, cols map[string]WriteColumnSpec)
 	if !slices.Contains(validSettlePoints, op.Settles) {
 		return fmt.Errorf("write operation %q has unknown settle point %q", op.ID, op.Settles)
 	}
+	if !slices.Contains(validTurnRules, op.Turn) {
+		return fmt.Errorf("write operation %q has unknown turn rule %q", op.ID, op.Turn)
+	}
+	if op.Turn != TurnContinues && op.Settles != SettleInvocationEnd {
+		return fmt.Errorf("write operation %q has turn rule %q and must settle at %s", op.ID, op.Turn, SettleInvocationEnd)
+	}
 	if strings.TrimSpace(op.Service) == "" || !strings.Contains(op.Service, ".") {
 		return fmt.Errorf("write operation %q service %q must name a qualified host function", op.ID, op.Service)
 	}
@@ -752,6 +789,9 @@ func validateWriteOperation(op *WriteOperation, cols map[string]WriteColumnSpec)
 			return fmt.Errorf("write operation %q column %q cannot appear in both defaults and host_defaults", op.ID, col)
 		}
 	}
+	if err := op.Approval.validate(op.Effect, cols); err != nil {
+		return fmt.Errorf("write operation %q: %w", op.ID, err)
+	}
 	return nil
 }
 
@@ -796,7 +836,7 @@ func discriminatorsDisjoint(a, b *WriteDiscriminator) bool {
 	if a == nil || b == nil {
 		return false
 	}
-	if a.Column != b.Column {
+	if a.Column != b.Column || a.Omitted && b.Omitted {
 		return false
 	}
 	for _, va := range a.Values {

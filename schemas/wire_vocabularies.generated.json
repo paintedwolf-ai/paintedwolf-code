@@ -719,7 +719,8 @@
         "visual_perception",
         "command",
         "terminal",
-        "file"
+        "file",
+        "comparison"
       ]
     },
     "ApprovalTargetKind": {
@@ -3551,6 +3552,12 @@
         "user",
         "host",
         "shutdown"
+      ]
+    },
+    "TurnEffectKind": {
+      "values": [
+        "ends",
+        "parks"
       ]
     },
     "TurnOrigin": {

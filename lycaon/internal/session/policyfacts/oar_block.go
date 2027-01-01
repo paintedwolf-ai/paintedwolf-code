@@ -244,6 +244,7 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 	ObservePageNavigationPending(gc, raised)
 	ObserveRelatedCheck(gc, raised)
 	ObserveDatabaseLimitedFiles(gc, raised)
+	ObserveCommandEndedWithTurn(gc, raised)
 	ObserveGitStashUnfinished(gc, raised)
 	ObserveUnlistedValue(gc, raised)
 	var publication pythonPublication

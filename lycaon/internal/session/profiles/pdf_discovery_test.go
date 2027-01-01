@@ -379,14 +379,15 @@ func TestPDF01PromptBudgetDeltas(t *testing.T) {
 		return n
 	}
 
-	// 1. Provider-visible Python schema description stays approximately the same length.
+	// 1. The Python description may add only what tells a reader when to use it:
+	// that it is bundled and needs nothing installed, and what it is for.
 	pyBeforeO := count(o200k, basePythonDesc)
 	pyAfterO := count(o200k, pyEntry.Description)
 	pyDeltaO := pyAfterO - pyBeforeO
 	pyBeforeC := count(cl100k, basePythonDesc)
 	pyAfterC := count(cl100k, pyEntry.Description)
-	if pyDeltaO > 2 || pyDeltaO < -5 {
-		t.Fatalf("python schema description o200k_base delta = %d (before=%d after=%d), want approximately same length",
+	if pyDeltaO > 12 || pyDeltaO < -5 {
+		t.Fatalf("python schema description o200k_base delta = %d (before=%d after=%d), want at most 12 more",
 			pyDeltaO, pyBeforeO, pyAfterO)
 	}
 

@@ -424,9 +424,9 @@ type refusalFeed struct {
 	// lineage is the action's descendant lineage, once bound.
 	lineage string
 	// listening are the approved ports the action's processes began to listen
-	// on. onListen learns of each once.
+	// on, closed ones included. onListen runs at each report.
 	listening []uint16
-	onListen  func(port uint16)
+	onListen  func()
 }
 
 func newRefusalFeed(rules FilesystemRules) *refusalFeed {
@@ -468,29 +468,34 @@ func (f *refusalFeed) record(k kernelRefusal) {
 	f.ledger.add(refusal)
 }
 
-// listens records a port on which a process of the action now listens.
+// listens records that a process of the action began to listen on port.
 func (f *refusalFeed) listens(port uint16) {
 	f.mu.Lock()
-	known := slices.Contains(f.listening, port)
-	if !known {
+	if !slices.Contains(f.listening, port) {
 		f.listening = append(f.listening, port)
 	}
-	tell := f.onListen
+	changed := f.onListen
 	f.mu.Unlock()
-	if tell != nil && !known {
-		tell(port)
+	if changed != nil {
+		changed()
 	}
 }
 
-// tellListening tells of every port listened on, before and after the call.
-func (f *refusalFeed) tellListening(tell func(port uint16)) {
+// onListening calls changed at each report of a listener, and at once if one came before.
+func (f *refusalFeed) onListening(changed func()) {
 	f.mu.Lock()
-	before := slices.Clone(f.listening)
-	f.onListen = tell
+	f.onListen = changed
+	before := len(f.listening) > 0
 	f.mu.Unlock()
-	for _, port := range before {
-		tell(port)
+	if before {
+		changed()
 	}
+}
+
+func (f *refusalFeed) reportedListening(port uint16) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Contains(f.listening, port)
 }
 
 // awaitReports waits, within the settle bound, for every launch's report pipe

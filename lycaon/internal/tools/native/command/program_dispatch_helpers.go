@@ -82,8 +82,13 @@ func nestedRequest(parent commandprogram.OperationRequest, argv commandprogram.F
 	}
 	child := commandprogram.NextExecution(parent.Invocation, parent.Invocation.Identity.NodeID, parent.Invocation.Span)
 	child.Scope = parent.Invocation.Scope
+	// A prefix passes its marks on; another parent only knows what it stated.
+	stated := parent.StatedSecrets
+	if commandprogram.CarriesSecretArguments(parent.Argv[0].Value) {
+		stated = nil
+	}
 	return commandprogram.OperationRequest{Wait: parent.Wait, Invocation: child, OperationID: argv[0].Value, Statement: parent.Statement, Argv: argv,
-		Environment: entries, UnresolvedEnvironment: unresolved, Exported: parent.Exported, EffectMode: "", Pipeline: parent.Pipeline, Gap: nil, Nested: nil, StreamPreparation: nil, ReviewedInputs: parent.ReviewedInputs, Process: parent.Process, Check: parent.Check, SecretText: parent.SecretText}
+		Environment: entries, UnresolvedEnvironment: unresolved, Exported: parent.Exported, EffectMode: "", Pipeline: parent.Pipeline, Gap: nil, Nested: nil, StreamPreparation: nil, ReviewedInputs: parent.ReviewedInputs, Process: parent.Process, Check: parent.Check, Marks: parent.Marks, StatedSecrets: stated}
 }
 
 // stage is what admission, policy and detection read about one execution.

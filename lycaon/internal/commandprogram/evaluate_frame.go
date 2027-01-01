@@ -197,12 +197,15 @@ func (e *evaluation) rootVariables(ctx context.Context) (*Variables, error) {
 		return nil, err
 	}
 	if len(e.ports.SecretBindings) > 0 {
-		if err := vars.SeedSecrets(ctx, e.ports.SecretBindings); err != nil {
+		if err := vars.SeedSecrets(ctx, e.ports.SecretMarks.bindings(e.ports.SecretBindings)); err != nil {
 			vars.Close()
 			return nil, err
 		}
 	} else if e.ports.SecretBindingLoader != nil {
-		vars.SetSecretBindingLoader(e.ports.SecretBindingLoader)
+		vars.SetSecretBindingLoader(func() (map[string]string, error) {
+			loaded, err := e.ports.SecretBindingLoader()
+			return e.ports.SecretMarks.bindings(loaded), err
+		})
 	}
 	return vars, nil
 }

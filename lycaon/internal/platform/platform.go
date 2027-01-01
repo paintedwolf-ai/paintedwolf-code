@@ -18,12 +18,12 @@ import (
 
 // PolicyContext is input for unified pre-tool policy evaluation.
 type PolicyContext struct {
-	// RecordWriteOperation identifies a row evaluated under a released tool's
-	// approval rules. Direct tool calls leave it empty.
-	RecordWriteOperation string
-	NativeInputs         *hitl.NativeActionInputs
-	NativeOperation      *toolcontract.BoundOperation
-	BoundStages          []toolcontract.ExecutionStage
+	// Row is the operation of a row change in the host's records, whose lasting
+	// name is ToolName. A tool call has none.
+	Row             *hitl.RowOperation
+	NativeInputs    *hitl.NativeActionInputs
+	NativeOperation *toolcontract.BoundOperation
+	BoundStages     []toolcontract.ExecutionStage
 	hitl.ActionEntry
 	ProfileID     string
 	ToolAccess    sandbox.ToolAccess
@@ -137,6 +137,9 @@ type ToolFilter struct {
 	// RecordsDatabase is the quoted command word by which the turn addresses the
 	// session records, or empty when it cannot.
 	RecordsDatabase string
+	// RootDatabases are the quoted command words by which the turn addresses the
+	// database of each folder, by root id.
+	RootDatabases map[string]string
 	// RecordTopology is the turn's session position, which decides the record
 	// relations it can have rows of.
 	RecordTopology recordrelations.Topology

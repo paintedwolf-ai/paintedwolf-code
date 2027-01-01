@@ -240,9 +240,13 @@ func (p *programHost) inWorker(t *testing.T, a ruledAttempt, rules string) ruled
 	return ruledCall{s, func() error { return wiring.DrainPendingWorkerJobs(ctx, s.h, s.project, s.session) }}
 }
 
-// ruledAttempt is a call that a rule for tool judges, or no rule if tool is empty.
+// ruledAttempt is a call that the rules for its names judge, or no rule if it has
+// none. tool is the released tool that a row stands for, and title what its card
+// says.
 type ruledAttempt struct {
 	name, tool, calls, changes string
+	names                      []string
+	title                      string
 	args                       map[string]any
 	inWorker                   bool
 	// files, and links by what they point to, are in the project before the
@@ -279,6 +283,9 @@ func ruledAttempts(t *testing.T) (attempts []ruledAttempt, tools []string) {
 			if len(op.ReleasedTools) > 0 {
 				a.tool = op.ReleasedTools[0]
 			}
+			if op.Approval.Unjudged == "" {
+				a.names, a.title = append([]string{op.ID}, op.ReleasedTools...), op.Approval.Title
+			}
 			attempts = append(attempts, a)
 			if a.tool == "" || slices.Contains(tools, a.tool) {
 				continue
@@ -292,7 +299,7 @@ func ruledAttempts(t *testing.T) (attempts []ruledAttempt, tools []string) {
 				t.Errorf("%s has no call here", a.tool)
 				continue
 			}
-			attempts = append(attempts, ruledAttempt{name: a.tool, tool: a.tool, calls: a.tool, changes: a.changes, args: args, inWorker: a.inWorker})
+			attempts = append(attempts, ruledAttempt{name: a.tool, tool: a.tool, names: []string{a.tool}, title: a.tool, calls: a.tool, changes: a.changes, args: args, inWorker: a.inWorker})
 		}
 	}
 	return attempts, tools
@@ -311,26 +318,24 @@ func (c ruledCall) written(t *testing.T, a ruledAttempt, ended bool) []string {
 	return out
 }
 
-// A person's rule for a tool holds for every row that stands for its call: a
-// denied one writes nothing, and one that asks shows one card, as the tool's
-// own call does. A row that stands for no tool's call is judged by none.
+// A person's rule holds for a row by the lasting name of its operation and by
+// each released tool that it stands for: a denied one writes nothing, and one
+// that asks shows one card, which says the act and none of those names. A row
+// that no rule can be about is judged by none.
 func TestRulesForAToolHoldForItsRows(t *testing.T) {
 	p := newProgramHost(t)
 	attempts, tools := ruledAttempts(t)
 	for _, a := range attempts {
-		start := func(t *testing.T, effect string) ruledCall {
+		start := func(t *testing.T, effect string, names ...string) ruledCall {
 			var rules strings.Builder
-			for _, tool := range tools {
-				// The rule for task would stop the worker that makes the call.
-				if tool == a.tool || a.tool == "" {
-					fmt.Fprintf(&rules, "  - category: tool\n    pattern: %s\n    effect: %s\n", tool, effect)
-				}
+			for _, name := range names {
+				fmt.Fprintf(&rules, "  - category: tool\n    pattern: %s\n    effect: %s\n", name, effect)
 			}
 			return p.attempt(t, a, rules.String())
 		}
-		if a.tool == "" {
+		if len(a.names) == 0 {
 			t.Run(a.name+"/stands for no call", func(t *testing.T) {
-				c := start(t, "deny")
+				c := start(t, "deny", append(tools, a.name)...)
 				testutil.FailErr(t, "run", c.run())
 				if len(c.everywhere(t, recordCommits)) != 1 {
 					t.Errorf("nothing was written: %s", c.result(t))
@@ -347,23 +352,30 @@ func TestRulesForAToolHoldForItsRows(t *testing.T) {
 				}
 			}
 		}
-		t.Run(a.name+"/denied", func(t *testing.T) {
-			c := start(t, "deny")
-			unchanged := watch(t, c)
-			testutil.FailErr(t, "run", c.run())
-			unchanged("denied", true)
-			if got := c.result(t); !strings.Contains(got, policycode.ApprovalRuleDenied.String()) {
-				t.Errorf("the refusal is %s", got)
-			}
-		})
+		for _, name := range a.names {
+			t.Run(a.name+"/denied as "+name, func(t *testing.T) {
+				c := start(t, "deny", name)
+				unchanged := watch(t, c)
+				testutil.FailErr(t, "run", c.run())
+				unchanged("denied", true)
+				if got := c.result(t); !strings.Contains(got, policycode.ApprovalRuleDenied.String()) {
+					t.Errorf("the refusal is %s", got)
+				}
+			})
+		}
 		t.Run(a.name+"/asked", func(t *testing.T) {
-			c := start(t, "ask")
+			c := start(t, "ask", a.names[0])
 			unchanged := watch(t, c)
 			card, done := c.card(t)
 			pending, err := c.h.Sessions.Checkpoints.ListPending(t.Context(), card.SessionID, nil)
 			testutil.FailErr(t, "list pending approvals", err)
-			if len(pending) != 1 || card.ToolApproval.Plan.Presentation.Tool != a.tool {
+			if len(pending) != 1 || card.ToolApproval.Plan.Presentation.Tool != a.title {
 				t.Errorf("%d cards wait, the first about %+v", len(pending), card.ToolApproval.Plan.Presentation)
+			}
+			for _, target := range card.ToolApproval.Plan.Subject.Targets {
+				if a.name != a.tool && (target.Details != nil || slices.ContainsFunc(a.names, func(name string) bool { return strings.Contains(target.Label, name) })) {
+					t.Errorf("the card shows how the row is written: %+v", target)
+				}
 			}
 			unchanged("while the card waits", false)
 			c.decline(t, card)

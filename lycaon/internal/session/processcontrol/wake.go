@@ -100,7 +100,9 @@ func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgproc
 	})
 }
 
-// endOutcome says how a command ended. Who stopped one is its termination.
+// endOutcome says how a command ended. Who stopped one is its termination. An
+// end that came from outside the command, the host's own included, says nothing
+// about its work, so only the command's own end or its time limit can fail it.
 func endOutcome(completion bgprocess.Completion) awaitstore.Outcome {
 	switch {
 	case completion.TerminationReason.IsStopped():

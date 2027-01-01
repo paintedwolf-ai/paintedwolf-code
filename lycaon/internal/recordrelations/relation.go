@@ -137,6 +137,8 @@ type Relation struct {
 	// columns that carry table-valued arguments, after them.
 	Columns   []string
 	Arguments []string
+	// ReleasedReads are the calls of released tools that these rows answer.
+	ReleasedReads map[string][]ReleasedRead
 	// Watch carries compiled watchability metadata when declared in the catalog.
 	Watch *Watch
 	// Write declares how a relation may be written. Nil means read-only.
@@ -182,6 +184,21 @@ func ValidWriteOperation(id string) bool {
 	return slices.ContainsFunc(compiled, func(r Relation) bool {
 		return r.Write != nil && slices.ContainsFunc(r.Write.Operations, func(op WriteOperation) bool { return op.ID == id })
 	})
+}
+
+// WriteOperations lists the id of every declared write operation.
+func WriteOperations() []string {
+	var out []string
+	for _, r := range compiled {
+		if r.Write == nil {
+			continue
+		}
+		for _, op := range r.Write.Operations {
+			out = append(out, op.ID)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // Lookup returns the compiled relation with this name.

@@ -26,6 +26,7 @@ type ProcessSubstitution struct {
 	op     string
 	reader func() (io.ReadCloser, bool)
 	writer func() (ProcessSubstitutionWriter, bool)
+	guard  *markGuard
 }
 
 // NewProcessSubstitution constructs a typed process-substitution handle.
@@ -69,7 +70,11 @@ func (p *ProcessSubstitution) OpenReader() (io.ReadCloser, bool) {
 	if p == nil || p.reader == nil {
 		return nil, false
 	}
-	return p.reader()
+	input, ok := p.reader()
+	if ok && p.guard != nil {
+		return newGuardedFile(input, p.guard), true
+	}
+	return input, ok
 }
 
 // OpenWriter returns the producer end of an active >(list) stream.
@@ -237,9 +242,12 @@ type OperationRequest struct {
 	Process ChildProcess
 	// Check reports that a verify judges the command.
 	Check bool
-	// SecretText reports that the command only writes a text with secret
-	// references in it, which its output file turns into their values.
-	SecretText bool
+	// Marks are the program's; StatedSecrets names the secrets that the
+	// statement states, for the commands it runs in turn.
+	Marks         *SecretMarks
+	StatedSecrets []string
+	// Marked are the words with marks, once Argv and Environment are public.
+	Marked *MarkedWords
 }
 
 // CheckOutputAdmission checks inherited output prerequisites without opening streams.
@@ -362,9 +370,8 @@ type OutputDestination struct {
 	Target              Field
 	// Check reports that a verify judges the command that writes there.
 	Check bool
-	// SecretIDs names the secrets in a text that the program states whole.
-	// Their references are saved as the values; any other is refused.
-	SecretIDs []string
+	// Marks turns the program's marks in the staged text into their secrets.
+	Marks *SecretMarks
 }
 
 // OutputPublication opens a redirect destination through its owner. Bytes are

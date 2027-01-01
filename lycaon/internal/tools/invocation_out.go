@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/owedresults"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/sourceref"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -152,6 +153,7 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 	for _, name := range child.recordsWritten {
 		o.recordsWritten = appendNew(o.recordsWritten, name)
 	}
+	o.operations = append(o.operations, child.operations...)
 	o.SourceReads = append(o.SourceReads, child.SourceReads...)
 	for _, tag := range child.SourceDeliveries {
 		o.addSourceDelivery(tag)
@@ -167,6 +169,9 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 	}
 	if child.ExternalAccess != nil {
 		o.ExternalAccess = child.ExternalAccess
+	}
+	if o.TurnEffect == nil {
+		o.TurnEffect = child.TurnEffect
 	}
 	if child.PlanItemCompleted() {
 		o.MarkPlanItemCompleted()
@@ -220,11 +225,13 @@ func (o *ToolInvocationOut) TakeCommitted() *ToolInvocationOut {
 	o.ChangedFiles = ChangedFilesState{}
 	taken.changedDatabases, o.changedDatabases = o.changedDatabases, nil
 	taken.recordsWritten, o.recordsWritten = o.recordsWritten, nil
+	taken.operations, o.operations = o.operations, nil
 	taken.SourceReads, o.SourceReads = o.SourceReads, nil
 	taken.SourceDeliveries, o.SourceDeliveries = o.SourceDeliveries, nil
 	taken.RecordDeliveries, o.RecordDeliveries = o.RecordDeliveries, RecordDeliveries{}
 	taken.Listener, o.Listener = o.Listener, nil
 	taken.ExternalAccess, o.ExternalAccess = o.ExternalAccess, nil
+	taken.TurnEffect, o.TurnEffect = o.TurnEffect, nil
 	if o.planItemCompleted.Swap(false) {
 		taken.MarkPlanItemCompleted()
 	}
@@ -559,6 +566,34 @@ func (o *ToolInvocationOut) RecordChangedDatabase(name string) {
 // RecordWritten names a relation in which the call changed a record.
 func (o *ToolInvocationOut) RecordWritten(relation string) {
 	o.WithLock(func(o *ToolInvocationOut) { o.recordsWritten = appendNew(o.recordsWritten, relation) })
+}
+
+// TurnEffect is the applied record row that ends the turn of its call or parks it.
+type TurnEffect struct {
+	Kind recordrelations.TurnRule
+	// Operation is the declared write, RowID the row, and JobID the worker's job.
+	Operation, RowID, JobID string
+}
+
+// SetTurnEffect records the row that decides how the call's turn goes on. The
+// first one holds, because a call has at most one.
+func (o *ToolInvocationOut) SetTurnEffect(effect TurnEffect) {
+	o.WithLock(func(o *ToolInvocationOut) {
+		if o.TurnEffect == nil {
+			o.TurnEffect = &effect
+		}
+	})
+}
+
+// RecordOperation notes a row operation that the call carried out, once for each row.
+func (o *ToolInvocationOut) RecordOperation(id string) {
+	o.WithLock(func(o *ToolInvocationOut) { o.operations = append(o.operations, id) })
+}
+
+// Operations are the row operations that the call carried out, in order.
+func (o *ToolInvocationOut) Operations() (ids []string) {
+	o.WithLock(func(o *ToolInvocationOut) { ids = slices.Clone(o.operations) })
+	return ids
 }
 
 func appendNew(names []string, name string) []string {

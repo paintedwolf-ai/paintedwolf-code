@@ -76,6 +76,7 @@ func TestStockPromptRenders(t *testing.T) {
 		{"reject-copy-names-only-schema-fields", suite.rejectCopyNamesOnlySchemaFields},
 		{"phase-exits-are-callable-on-their-surface", suite.phaseExitsAreCallable},
 		{"host-state-matrix-names-only-offered", suite.checkHostStateMatrix},
+		{"record-changes-are-offered", func(t *testing.T) { requireCases(t, int(recordChanges.Load()), "offered record changes") }},
 		{"python-routing-follows-projected-authority", suite.checkPythonRouting},
 		{"stock-templates-and-oar-have-no-dead-or-vacuous-branches", suite.checkNoDeadOrVacuousBranches},
 		{"taught-calls-are-those-of-the-matrix", suite.checkTaughtCalls},

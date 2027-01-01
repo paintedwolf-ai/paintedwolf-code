@@ -24597,6 +24597,10 @@ components:
           x-go-pointer: true
           $ref: '#/components/schemas/WorkerReportAcceptance'
           description: Report accepted against this worker job's observations and policy.
+        turn_effect:
+          x-go-pointer: true
+          $ref: '#/components/schemas/TurnEffect'
+          description: The applied record row that ended or parked the turn of this call. Absent when the turn goes on.
         file_edit_previews:
           type: array
           description: Transcript reads carry one summary and reference per recorded file edit, in order, in place of the edits' text.
@@ -34758,6 +34762,32 @@ components:
           x-go-pointer: true
           $ref: '#/components/schemas/CitationGrounding'
       description: Host-accepted worker report retained with its successful submitting invocation.
+    TurnEffectKind:
+      type: string
+      description: What an applied record row did to the turn of the call that wrote it.
+      enum:
+        - ends
+        - parks
+    TurnEffect:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required:
+        - kind
+        - operation
+      properties:
+        kind:
+          $ref: '#/components/schemas/TurnEffectKind'
+        operation:
+          type: string
+          description: Declared record operation that wrote the row.
+        row_id:
+          type: string
+          description: ID of the row.
+        job_id:
+          type: string
+          description: Worker job whose round the row ended or parked. Absent for the coordinator's own turn.
+      description: What an applied record row did to the turn of the call that wrote it.
     FileEditCheckout:
       x-go-generate: true
       type: object
@@ -36084,6 +36114,7 @@ components:
         - command
         - terminal
         - file
+        - comparison
     ApprovalSecretDestinationKind:
       type: string
       enum:
@@ -36091,8 +36122,9 @@ components:
         - service
         - process
         - file
+        - comparison
       description: |
-        Who receives the value. `model_provider` is the configured AI provider and the model reads the send; `service` is an external destination the host addresses by URL; `process` is a local process whose onward destinations this app does not observe; `file` is a local file on disk.
+        Who receives the value. `model_provider` is the configured AI provider and the model reads the send; `service` is an external destination the host addresses by URL; `process` is a local process whose onward destinations this app does not observe; `file` is a local file on disk; `comparison` is nobody: the host compares the value and the command gets only the answer.
     ApprovalSecretRecipient:
       x-go-generate: true
       type: object

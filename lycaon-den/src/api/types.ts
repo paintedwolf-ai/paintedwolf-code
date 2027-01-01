@@ -9220,6 +9220,8 @@ export interface components {
             completion?: components["schemas"]["ToolCompletion"];
             /** @description Report accepted against this worker job's observations and policy. */
             worker_report?: components["schemas"]["WorkerReportAcceptance"];
+            /** @description The applied record row that ended or parked the turn of this call. Absent when the turn goes on. */
+            turn_effect?: components["schemas"]["TurnEffect"];
             /** @description Transcript reads carry one summary and reference per recorded file edit, in order, in place of the edits' text. */
             file_edit_previews?: components["schemas"]["FileEditPreview"][];
             promotion_previews?: components["schemas"]["FileEditPreview"][];
@@ -13351,6 +13353,21 @@ export interface components {
             report: components["schemas"]["WorkerCompletionReport"];
             grounding: components["schemas"]["CitationGrounding"];
         };
+        /**
+         * @description What an applied record row did to the turn of the call that wrote it.
+         * @enum {string}
+         */
+        TurnEffectKind: "ends" | "parks";
+        /** @description What an applied record row did to the turn of the call that wrote it. */
+        TurnEffect: {
+            kind: components["schemas"]["TurnEffectKind"];
+            /** @description Declared record operation that wrote the row. */
+            operation: string;
+            /** @description ID of the row. */
+            row_id?: string;
+            /** @description Worker job whose round the row ended or parked. Absent for the coordinator's own turn. */
+            job_id?: string;
+        };
         /** @description Registered Git checkout that holds an edit outside the attached folders, with the attached folder that checkout mirrors and the file's path within it. */
         FileEditCheckout: {
             /** Format: uuid */
@@ -13983,12 +14000,12 @@ export interface components {
          * @description Host-mediated outbound seam that raised the secret approval.
          * @enum {string}
          */
-        ApprovalSecretSurface: "web_search" | "fetch_url" | "http_request" | "mcp" | "model_request" | "visual_perception" | "command" | "terminal" | "file";
+        ApprovalSecretSurface: "web_search" | "fetch_url" | "http_request" | "mcp" | "model_request" | "visual_perception" | "command" | "terminal" | "file" | "comparison";
         /**
-         * @description Who receives the value. `model_provider` is the configured AI provider and the model reads the send; `service` is an external destination the host addresses by URL; `process` is a local process whose onward destinations this app does not observe; `file` is a local file on disk.
+         * @description Who receives the value. `model_provider` is the configured AI provider and the model reads the send; `service` is an external destination the host addresses by URL; `process` is a local process whose onward destinations this app does not observe; `file` is a local file on disk; `comparison` is nobody: the host compares the value and the command gets only the answer.
          * @enum {string}
          */
-        ApprovalSecretDestinationKind: "model_provider" | "service" | "process" | "file";
+        ApprovalSecretDestinationKind: "model_provider" | "service" | "process" | "file" | "comparison";
         /** @description Reviewed handoff identity. It does not assert onward delivery or authentication. */
         ApprovalSecretRecipient: {
             label: string;
@@ -35951,6 +35968,8 @@ export type WorkerCompletionReport = components["schemas"]["WorkerCompletionRepo
 export type CitationGroundingCheckStatus = components["schemas"]["CitationGroundingCheckStatus"];
 export type CitationGroundingFinding = components["schemas"]["CitationGroundingFinding"];
 export type WorkerReportAcceptance = components["schemas"]["WorkerReportAcceptance"];
+export type TurnEffectKind = components["schemas"]["TurnEffectKind"];
+export type TurnEffect = components["schemas"]["TurnEffect"];
 export type FileEditCheckout = components["schemas"]["FileEditCheckout"];
 export type FileEditSource = components["schemas"]["FileEditSource"];
 export type FileEditReference = components["schemas"]["FileEditReference"];
