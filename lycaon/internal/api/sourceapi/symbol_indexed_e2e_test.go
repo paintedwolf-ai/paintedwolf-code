@@ -134,6 +134,9 @@ func TestIndexedSymbolsSurviveUnusableFiles(t *testing.T) {
 	p, err := projecttest.CreateWithRoot(t.Context(), reg, root)
 	testutil.FailErr(t, "create project", err)
 	catalogRoot := sourcecatalog.Root{ID: p.Roots[0].ID, Path: p.Roots[0].Path}
+	t.Cleanup(func() {
+		testutil.FailErr(t, "release root", sourcecatalog.Process().Trees.ReleaseTreeRoot(context.Background(), catalogRoot.Path))
+	})
 	testutil.FailErr(t, "await index", catalogtest.AwaitIndex(t.Context(), sourcecatalog.Process(), p.ID, catalogRoot))
 
 	exec := NewSymbolExecutor(reg)
@@ -220,6 +223,9 @@ func TestSymbolInDamagedPartLeavesTheFileOpen(t *testing.T) {
 	p, err := projecttest.CreateWithRoot(t.Context(), reg, root)
 	testutil.FailErr(t, "create project", err)
 	catalogRoot := sourcecatalog.Root{ID: p.Roots[0].ID, Path: p.Roots[0].Path}
+	t.Cleanup(func() {
+		testutil.FailErr(t, "release root", sourcecatalog.Process().Trees.ReleaseTreeRoot(context.Background(), catalogRoot.Path))
+	})
 	testutil.FailErr(t, "await index", catalogtest.AwaitIndex(t.Context(), sourcecatalog.Process(), p.ID, catalogRoot))
 	exec := NewSymbolExecutor(reg)
 	ask := func(name string) search.ExecutorReport {
