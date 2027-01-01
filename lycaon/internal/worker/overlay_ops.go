@@ -272,6 +272,7 @@ func (s *MergeService) prepareCheckpointPromotePlans(
 	if err != nil {
 		return promotePlans{}, nil, api.WorkerMergeResult{}, err
 	}
+	markAuthored(mergePlans, resolutionPlans)
 	appliedValidated, droppedValidated := partitionPromoteResolutions(validated, resolutionByPath)
 	droppedSet := make(map[string]struct{}, len(droppedValidated))
 	for _, p := range droppedValidated {
@@ -374,6 +375,18 @@ func recordPendingReviewAssessment(ctx context.Context, s *MergeService, work pr
 	}
 	attachPromoteSpill(out.SpillHostDir, work.overlayID, &out, assessment)
 	return out, nil
+}
+
+// markAuthored carries over to the plans of a checkpoint's own merge which
+// paths hold content that the caller supplied.
+func markAuthored(plans, resolutions []promoteMutation) {
+	authored := make(map[string]bool, len(resolutions))
+	for _, resolution := range resolutions {
+		authored[resolution.path] = resolution.authored
+	}
+	for i := range plans {
+		plans[i].authored = authored[plans[i].path]
+	}
 }
 
 func authoredResolutions(work promoteWork, plans []promoteMutation) ([]AuthoredResolution, error) {
