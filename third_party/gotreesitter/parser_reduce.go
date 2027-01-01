@@ -3064,6 +3064,15 @@ func rawShapeForStackWalkEntry(arena *nodeArena, item rawStackWalkEntry) (*rawSh
 	return shape, ref, ok
 }
 
+// rawStackWalkChildCount counts the children that rawStackWalkChildAt gives. A
+// finished node has dropped its hidden children, so its own count is too low.
+func rawStackWalkChildCount(arena *nodeArena, item rawStackWalkEntry) int {
+	if shape, _, ok := rawShapeForStackWalkEntry(arena, item); ok {
+		return len(arena.rawShapeChildren(shape))
+	}
+	return stackEntryNodeChildCount(item.entry)
+}
+
 func rawStackWalkChildAt(arena *nodeArena, item rawStackWalkEntry, i int) (rawStackWalkEntry, bool) {
 	if shape, parentRef, ok := rawShapeForStackWalkEntry(arena, item); ok {
 		children := arena.rawShapeChildren(shape)
@@ -3110,7 +3119,7 @@ func (p *Parser) rawStackEntryErrorCost(arena *nodeArena, entry stackEntry) uint
 		if !stackEntryHasNode(item.entry) {
 			continue
 		}
-		childCount := stackEntryNodeChildCount(item.entry)
+		childCount := rawStackWalkChildCount(arena, item)
 		if stackEntryNodeIsMissing(item.entry) && childCount == 0 {
 			cost += cErrCostPerMissingTree + cErrCostPerRecovery
 			continue
@@ -3169,7 +3178,7 @@ func (p *Parser) rawStackWalkVisibleChildCount(arena *nodeArena, root rawStackWa
 			count++
 			continue
 		}
-		for i := stackEntryNodeChildCount(item.entry) - 1; i >= 0; i-- {
+		for i := rawStackWalkChildCount(arena, item) - 1; i >= 0; i-- {
 			child, ok := rawStackWalkChildAt(arena, item, i)
 			if ok {
 				pending = append(pending, child)

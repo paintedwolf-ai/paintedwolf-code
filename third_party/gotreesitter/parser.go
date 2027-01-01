@@ -5978,6 +5978,11 @@ func (p *Parser) parseInternal(source []byte, ts TokenSource, reuse *reuseCursor
 			// in the C error state dispatches through ts_parser__recover
 			// instead of the parse table, except for shiftable tokens.
 			if s.cRec != nil && p.errorCostCompetitionEnabled() {
+				if packedVersionOrder && p.errorVersionCannotRead(s, tok, ts) {
+					s.cPaused = true
+					p.markCRecoveryCostCompetitionRelevant()
+					continue
+				}
 				outcome, redispatch, reason := p.cRecoverDispatchInError(&stacks, si, source, tok, &nodeCount, arena, &scratch.entries, &scratch.gss, trackChildErrors)
 				if resultMaterializationShouldStop(reason) {
 					return finalize(stacks, reason)
@@ -6000,7 +6005,7 @@ func (p *Parser) parseInternal(source []byte, ts TokenSource, reuse *reuseCursor
 			if own, ok := p.ownReadingOfSharedToken(s, tok, ts); ok {
 				if p.glrTrace {
 					fmt.Printf("  stack[%d] OWN-READING: sym=%d -> sym=%d [%d-%d] lexed in state=%d\n",
-						si, tok.Symbol, own.Symbol, own.StartByte, own.EndByte, s.lexedInState)
+						si, tok.Symbol, own.Symbol, own.StartByte, own.EndByte, s.lexedInState-1)
 				}
 				stackTok.give(&tok, own)
 			}

@@ -13,7 +13,7 @@ func (p *Parser) recordLexedInStates(stacks []glrStack, tok Token) {
 	for i := range stacks {
 		stacks[i].lexedInState = 0
 		if differ && !stacks[i].dead {
-			stacks[i].lexedInState = stacks[i].top().state
+			stacks[i].lexedInState = stacks[i].top().state + 1
 		}
 	}
 }
@@ -59,7 +59,7 @@ func (p *Parser) ownReadingOfSharedToken(s *glrStack, tok Token, ts TokenSource)
 	if source == nil || source.lexer == nil {
 		return Token{}, false
 	}
-	own := source.readingInState(s.lexedInState, tok)
+	own := source.readingInState(s.lexedInState-1, tok)
 	if own.Symbol == tok.Symbol || !p.hasOrdinarySurface(own) ||
 		own.StartByte != tok.StartByte || own.EndByte != tok.EndByte ||
 		!p.stateHasActionForSymbol(s.top().state, own.Symbol) {
@@ -67,6 +67,21 @@ func (p *Parser) ownReadingOfSharedToken(s *glrStack, tok Token, ts TokenSource)
 	}
 	mergeTokenLookaheadFrontier(&own, tok)
 	return own, true
+}
+
+// errorVersionCannotRead reports whether s, a version in the error state, finds
+// no token where the other versions read tok. C pauses it, so that it ends when
+// another version goes on. An external scanner could read more than the lexer.
+func (p *Parser) errorVersionCannotRead(s *glrStack, tok Token, ts TokenSource) bool {
+	if s.lexedInState == 0 || !p.hasOrdinarySurface(tok) || p.language.ExternalScanner != nil {
+		return false
+	}
+	source := underlyingDFATokenSource(ts)
+	if source == nil || source.lexer == nil {
+		return false
+	}
+	own := source.readingInState(s.lexedInState-1, tok)
+	return own.Symbol == errorSymbol || own.StartByte != tok.StartByte
 }
 
 // stackToken keeps the shared token while one version is dispatched on its own
