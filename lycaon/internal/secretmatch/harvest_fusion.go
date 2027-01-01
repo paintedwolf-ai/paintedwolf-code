@@ -123,6 +123,22 @@ func WithScreeningValues(ctx context.Context, values []Remembered) context.Conte
 	return context.WithValue(ctx, screeningValuesKey{}, values)
 }
 
+// ScreenedWithin reports whether text holds a managed value in a spelling that
+// every screen finds, so the text needs no evidence of its own.
+func ScreenedWithin(text string, managed []Remembered) bool {
+	for _, value := range managed {
+		if !value.NonDisclosable {
+			continue
+		}
+		for _, n := range harvestNeedles(value.Secret, MinNeedleRunes(true)) {
+			if strings.Contains(text, n.text) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // needle is one spelling of protected bytes.
 type needle struct {
 	text string

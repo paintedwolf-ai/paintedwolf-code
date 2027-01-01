@@ -109,8 +109,8 @@ type ContainerRead struct {
 	// Container names the file as the read addressed it.
 	Container string
 	Content   []byte
-	// Held reports bytes already accounted for: model-authored or managed.
-	Held func(secretmatch.SecretFingerprint) bool
+	// Held reports a value already accounted for: model-authored or managed.
+	Held func(value string) bool
 }
 
 // Harvest records the bindings of a credential file read that no stronger
@@ -126,7 +126,7 @@ func (r *Runtime) Harvest(read ContainerRead) []Value {
 	r.BindSessionProject(read.RootSessionID, read.ProjectID)
 	values := make([]Value, 0, len(pairs))
 	for _, p := range pairs {
-		if read.Held != nil && r.fp != nil && read.Held(r.fp.Fingerprint(p.Value)) {
+		if read.Held != nil && read.Held(p.Value) {
 			continue
 		}
 		values = append(values, Value{

@@ -84,7 +84,7 @@ The reference is stable while values are versioned: replacing a value keeps the 
 
 ## Credential files
 
-Credential files (`.env`, keys, cloud and registry configuration) are indexed per root, and their values become exact screening evidence for the project. A value the model wrote into one from its own arguments, recorded at the write, is not harvested back, because a card would ask the person to approve the model's own output.
+Credential files (`.env`, keys, cloud and registry configuration) are indexed per root, and their values become exact screening evidence for the project. A value the model wrote into one from its own arguments, recorded at the write, is not harvested back, because a card would ask the person to approve the model's own output. A value built around a managed secret, such as a connection string, is not harvested either: the managed secret already stops it at every screen.
 
 - **Current as of the call.** Admission compares every folder it listed and every file it read with the disk ([`Evidence.Confirm`](../lycaon/internal/repochange/confirm.go)) and reads again only what differs. File events do not take part, because macOS can lose them silently. While files keep changing, a pass that began after the request is enough.
 - **File systems.** An unchanged file can be skipped only on file systems whose change times were measured and hold: APFS, Btrfs, ext4, tmpfs and XFS. On others each admission walks the project and reads its credential files again. That includes overlay, the usual root of a container, where a program can change a mapped file without moving its change time.
