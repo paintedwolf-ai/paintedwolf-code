@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -66,13 +67,38 @@ func (c RoundChanges) report(previous *api.WorkerChangeReport, saved bool) *api.
 	if previous != nil {
 		report = *previous
 	}
-	report.WorkspaceDirty = c.Err != nil || (!saved && (len(c.Paths) != 0 || c.gitOnly))
+	report.WorkspaceDirty = !saved && (len(c.Paths) != 0 || c.gitOnly)
 	report.ChangedPaths = slices.Clone(c.Paths)
 	report.Changed = c.changed
+	switch {
+	case c.Err != nil || c.partial:
+		markUnread(&report)
+	case c.changed == nil && (c.gitOnly || report.WorkspaceDirty):
+		// All that changed is known. Without files, only Git refs did.
+		report.Changed = summarizePaths(c.Paths)
+	}
 	report.DiffStat = nil
 	report.SettledCheckIds = c.checkIDs
 	report.SourceRevision, report.SourceRootDigest = c.source.Revision, c.source.RootDigest
 	return &report
+}
+
+// markUnread makes report one that workercompletion.ChangesUnread recognizes, whatever paths it names.
+func markUnread(report *api.WorkerChangeReport) {
+	report.WorkspaceDirty, report.Changed = true, nil
+}
+
+// summarizePaths summarizes changes of which only the paths were recorded.
+func summarizePaths(paths []string) *api.ChangedPathSummary {
+	entries := make([]workercompletion.ChangedEntry, len(paths))
+	for i, path := range paths {
+		entries[i] = workercompletion.ChangedEntry{Path: path, Kind: workercompletion.ChangedEntryKindFile}
+	}
+	summary, err := workercompletion.SummarizeChangedEntries(entries, nil)
+	if err != nil {
+		return nil
+	}
+	return &summary
 }
 
 func (k keptChanges) applyStorageLocations(report *api.WorkerChangeReport) *api.WorkerChangeReport {

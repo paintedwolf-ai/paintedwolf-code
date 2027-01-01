@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/branchgen"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/keylock"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
@@ -211,6 +212,7 @@ type Manager struct {
 	incarnations *branchgen.Registry
 	connections  startupConnections
 	views        branchViews
+	rebuilds     keylock.Group
 	privateGit   *privategit.Manager
 
 	layeredOnce sync.Once

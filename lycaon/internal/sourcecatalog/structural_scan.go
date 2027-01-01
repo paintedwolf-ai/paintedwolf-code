@@ -381,7 +381,7 @@ func structuralScanEpoch(options structuralScanOptions) repochange.Epoch {
 		return options.epoch
 	}
 	if options.store != nil {
-		return repochange.CurrentEpoch(options.store.root.Path)
+		return options.store.currentEpoch()
 	}
 	return repochange.Epoch{}
 }

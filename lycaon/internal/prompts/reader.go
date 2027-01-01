@@ -45,7 +45,7 @@ type HostFacts struct {
 	ClosedPersonalPlaces  []string
 	SessionScratchDir     string
 	// SpawnAllowlist is the declared dispatch roster; the reader applies the
-	// turn's lane, mode, root and web-search exclusions.
+	// turn's mode, root and web-search exclusions.
 	SpawnAllowlist []string
 	// RecordsUnreadable reports a failed read of the session database.
 	RecordsUnreadable bool

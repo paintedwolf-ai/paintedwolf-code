@@ -214,7 +214,6 @@ func TestAPlanServiceNeedsEveryCollaborator(t *testing.T) {
 		"Runs":          func(d *workerplan.Deps) { d.Runs = nil },
 		"ActiveRuns":    func(d *workerplan.Deps) { d.ActiveRuns = nil },
 		"HeadSHA":       func(d *workerplan.Deps) { d.HeadSHA = nil },
-		"GitDiff":       func(d *workerplan.Deps) { d.GitDiff = nil },
 		"Checks":        func(d *workerplan.Deps) { d.Checks = nil },
 		"Jobs":          func(d *workerplan.Deps) { d.Jobs = nil },
 		"Security":      func(d *workerplan.Deps) { d.Security = nil },

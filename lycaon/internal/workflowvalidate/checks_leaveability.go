@@ -32,15 +32,13 @@ func checkLeaveability(m workflowdef.Manifest) []api.ComposeValidationError {
 		return out
 	}
 	topoStages := map[string]map[string]struct{}{}
-	fanOutProfile := ""
 	if tid := strings.TrimSpace(m.Topology); tid != "" {
-		stages, profile, err := loadTopologyDispatch(tid)
+		stages, err := loadTopologyStages(tid)
 		if err != nil {
 			out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("topology_missing"), "topology",
 				map[string]any{"topology": tid}))
 		} else {
 			topoStages[tid] = stages
-			fanOutProfile = profile
 		}
 	}
 
@@ -55,7 +53,6 @@ func checkLeaveability(m workflowdef.Manifest) []api.ComposeValidationError {
 			writes = coordinatorWrites
 		}
 		out = append(out, workflowvalidation.ValidateSurfaceExit(m, p, surfID, writes)...)
-		out = append(out, workflowvalidation.ValidatePhaseSpawnRoster(m, p, surfID, fanOutProfile)...)
 
 		bind := strings.TrimSpace(p.BindTopologyStage)
 		if bind != "" {
@@ -100,15 +97,15 @@ func coordinatorRecordWrites() (map[string]bool, error) {
 	return nil, fmt.Errorf("no tool profile %q", orchestration.ProfileCoordinator)
 }
 
-// loadTopologyDispatch returns pipeline stages and the dispatched worker.
-func loadTopologyDispatch(topologyID string) (map[string]struct{}, string, error) {
+// loadTopologyStages returns the stages of a topology that is a pipeline.
+func loadTopologyStages(topologyID string) (map[string]struct{}, error) {
 	catalog, err := extpacks.CatalogForConsumers()
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	spec, err := orchestration.TopologySpecForID(catalog, topologyID)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	out := map[string]struct{}{}
 	if spec.Pipeline != nil {
@@ -118,9 +115,5 @@ func loadTopologyDispatch(topologyID string) (map[string]struct{}, string, error
 			}
 		}
 	}
-	profile := ""
-	if spec.FanOut != nil {
-		profile = strings.TrimSpace(spec.FanOut.ProfileID)
-	}
-	return out, profile, nil
+	return out, nil
 }

@@ -8,6 +8,7 @@
 # or an approval outcome also declares.
 
 retired_codes:
+  AGENT_LANE_MISMATCH: {ui_visibility: benign, successors: [DISALLOWED_AGENT]}
   BACKGROUND_HANDLE_REQUIRED: {ui_visibility: benign, successors: [BACKGROUND_HANDLE_NOT_FOUND]}
   BANNER_OVERLAY_MERGE_PLAN: {ui_visibility: benign, successors: [OVERLAY_PROMOTE_CONFLICT]}
   BANNER_PROMOTE_CONFLICT_DIGEST: {ui_visibility: benign, successors: [OVERLAY_PROMOTE_CONFLICT]}
