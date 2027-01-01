@@ -150,6 +150,7 @@ func renderAndCheckCoordinatorStandingPrompt(
 	if msg := checkDirectWorkReturnsInput(st.DirectWorkReturns, label, vars); msg != "" {
 		sum.CoordinatingReadOnlyViolations = append(sum.CoordinatingReadOnlyViolations, msg)
 	}
+	sum.Violations = append(sum.Violations, checkEditGrant(label, st.TurnProfile.SurfaceID, vars)...)
 	checkClaimsCached(cache, rKey, coordinatingROAuthKey(auth.Digest, st.CoordinatingReadOnly()), func(v string) { sum.Violations = append(sum.Violations, v) }, func() []string {
 		viols := checkClaimsOnce(s, label, promptText, auth, st.SessionMode, st.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, resolveNamed, true)
 		if roViols := checkCoordinatingReadOnlyRender(label, promptText, st, auth, viols); len(roViols) > 0 {

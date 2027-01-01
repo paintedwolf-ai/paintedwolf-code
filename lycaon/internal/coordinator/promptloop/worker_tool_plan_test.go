@@ -514,7 +514,7 @@ func TestBR09RefreshPreservesWrapupAndSynthesisRoutingState(t *testing.T) {
 			settled.DeliveredJobIDs = nil
 			settled.PendingOverlayIDs = nil
 			postProfile := surface.ResolveTurnProfile(tc.runCtx, sess, tc.history, settled)
-			postAdmits := surface.SurfaceAdmitsProductWrites(postProfile.SurfaceID)
+			postAdmits := toolcontract.SurfaceAdmitsProductWrites(postProfile.SurfaceID)
 			if postAdmits != tc.wantDWR {
 				t.Fatalf("independent post-settlement surface %q admits=%v, want %v", postProfile.SurfaceID, postAdmits, tc.wantDWR)
 			}

@@ -23,10 +23,10 @@ type CoordinatorPathScopeData struct {
 }
 
 // coordinatorPathScopes are the scopes the boundary enforces on a coordinator
-// turn: the profile's own, with product writes on implement_investigate.
+// turn: the profile's own, with product writes where the surface admits them.
 func coordinatorPathScopes(profiles []sandbox.ToolProfile, surfaceID string) (CoordinatorPathScopeData, error) {
 	scopes, err := CoordinatorPathScopesFromProfiles(profiles)
-	if err != nil || surfaceID != toolcontract.SurfaceImplementInvestigate {
+	if err != nil || !toolcontract.SurfaceAdmitsProductWrites(surfaceID) {
 		return scopes, err
 	}
 	reg, err := sandbox.LoadPathScopes()
