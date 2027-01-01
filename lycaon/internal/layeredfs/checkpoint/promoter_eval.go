@@ -63,7 +63,7 @@ func (pr *Promoter) evaluateLanding(
 	cur TargetObservation,
 ) (PlannedChange, *PromotionConflict, bool, error) {
 	if origin.Path == entry.Path {
-		if cur.Kind == layeredfs.EntryAbsent && leavesFile(entry) {
+		if leavesLink(entry) || cur.Kind != entry.Kind && leavesFile(entry) {
 			return PlannedChange{Path: entry.Path, Action: ActionNoop}, nil, false, nil
 		}
 		return pr.evaluateEntry(entry, cur)
@@ -199,18 +199,28 @@ func (pr *Promoter) evaluateSymlink(
 	entry ManifestEntry,
 	cur TargetObservation,
 ) (PlannedChange, *PromotionConflict, bool, error) {
-	if cur.Kind != layeredfs.EntryAbsent && !targetMatchesBase(cur, entry.Base) {
-		if cur.Kind == layeredfs.EntrySymlink && cur.LinkTarget == entry.Final.LinkTarget {
-			return PlannedChange{Path: entry.Path, Action: ActionNoop}, nil, false, nil
-		}
-		return PlannedChange{}, newConflict(entry, cur, ConflictTypeMismatch, CauseLinkPlaceChanged), false, nil
-	}
-	return PlannedChange{
+	change := PlannedChange{
 		Path:       entry.Path,
 		Action:     ActionSymlink,
 		Mode:       entry.Final.Mode,
 		LinkTarget: entry.Final.LinkTarget,
-	}, nil, false, nil
+	}
+	switch {
+	case targetMatchesBase(cur, entry.Base):
+		return change, nil, false, nil
+	case cur.Kind == layeredfs.EntryAbsent:
+		if entry.Base.Kind == layeredfs.EntrySymlink {
+			return PlannedChange{}, newConflict(entry, cur, ConflictModifyDelete, CauseProjectDeleted), false, nil
+		}
+		return change, nil, false, nil
+	case cur.Kind == layeredfs.EntrySymlink && cur.LinkTarget == entry.Final.LinkTarget:
+		return PlannedChange{Path: entry.Path, Action: ActionNoop}, nil, false, nil
+	case cur.Kind == layeredfs.EntrySymlink && keepsTarget(entry):
+		change.LinkTarget = cur.LinkTarget
+		return change, nil, true, nil
+	default:
+		return PlannedChange{}, newConflict(entry, cur, ConflictTypeMismatch, CauseLinkPlaceChanged), false, nil
+	}
 }
 
 func (pr *Promoter) evaluateRegular(
@@ -319,6 +329,16 @@ func leavesFile(entry ManifestEntry) bool {
 	return !entry.Deleted && len(entry.CandidateBases) == 0 && entry.Kind == layeredfs.EntryRegular && entry.Base.Kind == entry.Kind &&
 		entry.Base.SHA256 != "" && entry.Final.SHA256 == entry.Base.SHA256 &&
 		entry.Final.Mode.Perm() == entry.Base.Mode.Perm() && sameAttributes(entry.Final.Xattrs, entry.Base.Xattrs)
+}
+
+// leavesLink reports that the worker made the same link again.
+func leavesLink(entry ManifestEntry) bool {
+	return !entry.Deleted && len(entry.CandidateBases) == 0 && keepsTarget(entry)
+}
+
+// keepsTarget reports that the worker's link leads where the link it started from leads.
+func keepsTarget(entry ManifestEntry) bool {
+	return entry.Kind == layeredfs.EntrySymlink && entry.Base.Kind == entry.Kind && entry.Final.LinkTarget == entry.Base.LinkTarget
 }
 
 // mergeInputs reads the versions to join, each within MaxMergeBytes. An absent base has no content.
