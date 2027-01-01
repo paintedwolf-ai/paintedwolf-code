@@ -22,7 +22,7 @@ import { DocumentReplica, decodeDocumentState, retainedCheckpointIdentity, type 
 import { documentOutbox, recoveryBytes, readReservedRecovery, type ReplicaCheckpoint } from "./document-outbox.ts";
 import type { RetainedReplica } from "../../api/types.ts";
 import type * as Y from "yjs";
-import { wakeDocumentOutbox } from "./document-outbox-relay.ts";
+import { wakeDocumentOutbox, wakeEndedEdits } from "./document-outbox-relay.ts";
 import { BackendTransportError } from "../../platform/connection/request-connectivity.ts";
 import { SourceWorkspaceMismatchError } from "../source/source-workspace-identity.ts";
 
@@ -321,6 +321,7 @@ async function adoptOpenedReplica(projectId: string, client: LycaonClient, opene
     initializing.set(document.id, initialization);
   }
   await initializing.get(document.id);
+  wakeEndedEdits(replica.accepted);
   reservation?.identify(documentResourceKey(projectId, { documentId: replica.accepted.id }));
   const resident = replica;
   reservation?.retain(resident.estimatedBytes, () => suspendFileDocument(projectId, resident.accepted.root_id, resident.accepted.path, resident.accepted.id));

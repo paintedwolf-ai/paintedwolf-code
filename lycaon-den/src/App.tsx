@@ -98,7 +98,7 @@ function App() {
     });
     const stopDocumentDelivery = startDocumentOutboxRelay(
       () => untrack(getLycaonClient),
-      id => !!editorReplica(id),
+      editorReplica,
       document => applyFilesBufferDocumentStatus(document.project_id, document, true),
     );
     const stopComposerDocumentMirror = startComposerDocumentMirror();
