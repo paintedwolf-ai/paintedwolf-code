@@ -272,35 +272,3 @@ func MidTurnEvidence(ctx context.Context, reader CloseoutEvidenceReader, session
 	}
 	return UnionCloseoutEvidence(ctx, reader, sessionID, history)
 }
-
-// MidTurnWorkerFact is one worker's state as dispatch and result rows record it.
-type MidTurnWorkerFact struct {
-	AgentType string `json:"agent_type"`
-	Status    string `json:"status"`
-}
-
-// Worker states the host reports. A summary row's own status replaces started.
-const midTurnWorkerStarted = "started"
-
-// IntentWindowWorkerFacts lists this intent's workers from structured rows, in
-// dispatch order. No text from a worker or the model enters it.
-func IntentWindowWorkerFacts(history []api.Message) []MidTurnWorkerFact {
-	var facts []MidTurnWorkerFact
-	byWorker := map[string]int{}
-	for _, msg := range intentWindow(history) {
-		if msg.ToolResult != nil && msg.ToolResult.Dispatch != nil && strings.TrimSpace(msg.ToolResult.Dispatch.WorkerID) != "" {
-			dispatch := msg.ToolResult.Dispatch
-			byWorker[dispatch.WorkerID] = len(facts)
-			facts = append(facts, MidTurnWorkerFact{AgentType: dispatch.AgentType, Status: midTurnWorkerStarted})
-		}
-		if summary := msg.WorkerSummary; summary != nil {
-			if i, ok := byWorker[summary.WorkerID]; ok {
-				facts[i].Status = string(summary.Status)
-				continue
-			}
-			byWorker[summary.WorkerID] = len(facts)
-			facts = append(facts, MidTurnWorkerFact{AgentType: summary.AgentType, Status: string(summary.Status)})
-		}
-	}
-	return facts
-}

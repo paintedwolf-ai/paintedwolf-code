@@ -241,11 +241,11 @@ func TestLoopRejectsUnofferedToolCalls(t *testing.T) {
 	for _, withRead := range []bool{false, true} {
 		t.Run(fmt.Sprint(withRead), func(t *testing.T) {
 			readCalls := 0
-			progressCalls := 0
+			searches := 0
 			client := &sequentialLLMClient{completions: []*modelcall.Completion{
 				{ToolCalls: []api.ToolCall{
 					{ID: "tc1", Name: "read", Args: map[string]any{"path": "x.go"}},
-					{ID: "tc2", Name: "update_progress", Args: map[string]any{"replace": []any{map[string]any{"label": "x"}}}},
+					{ID: "tc2", Name: "web_search", Args: map[string]any{"query": "x"}},
 				}},
 				{Content: "done"},
 			}}
@@ -263,10 +263,10 @@ func TestLoopRejectsUnofferedToolCalls(t *testing.T) {
 				readCalls++
 				return "ok", nil
 			})
-			_ = reg.Register("update_progress", func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
-				progressCalls++
-				return `{"status":"updated"}`, nil
-			})
+			testutil.FailErr(t, "register web_search", reg.Register("web_search", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+				searches++
+				return `{"results":[]}`, nil
+			}))
 			deps := promptloop.StoreDeps(sessionStore)
 			deps.Model.LLM = client
 			deps.Context.Policy = &fixedToolPolicy{metas: []tools.ToolMeta{{Name: "read"}}}
@@ -286,8 +286,8 @@ func TestLoopRejectsUnofferedToolCalls(t *testing.T) {
 			if (readCalls == 1) != withRead {
 				t.Fatalf("read calls = %d withRead=%v", readCalls, withRead)
 			}
-			if progressCalls != 0 {
-				t.Fatalf("unoffered update_progress ran %d times", progressCalls)
+			if searches != 0 {
+				t.Fatalf("unoffered web_search ran %d times", searches)
 			}
 			if result.LastAssistantContent != "done" {
 				t.Fatalf("content = %q want done", result.LastAssistantContent)
