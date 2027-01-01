@@ -21,7 +21,8 @@ type openAIToolCallSpec struct {
 	Args map[string]any
 }
 
-func callSpec(call api.ToolCall) openAIToolCallSpec {
+// rowCall sends a command that writes a record.
+func rowCall(call api.ToolCall) openAIToolCallSpec {
 	return openAIToolCallSpec{ID: call.ID, Name: call.Name, Args: call.Args}
 }
 

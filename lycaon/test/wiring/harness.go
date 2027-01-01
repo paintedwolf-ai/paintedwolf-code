@@ -411,6 +411,12 @@ func RowsCommand(sql string) map[string]any {
 	return map[string]any{"command": `sqlite3 "$db/records.db" "` + sql + `"`}
 }
 
+// WaitForWorkers is the command that waits until none of the session's workers
+// has work left.
+func WaitForWorkers() map[string]any {
+	return map[string]any{"command": `wait "$db/records.db" "SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM workers WHERE state IN ('planned', 'waiting', 'working', 'asking'))"`}
+}
+
 func parseHarnessProgressLines(content string) []progresstest.Item {
 	var out []progresstest.Item
 	for _, raw := range strings.Split(content, "\n") {

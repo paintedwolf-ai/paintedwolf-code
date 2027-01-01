@@ -81,13 +81,19 @@ func TestTaskSpawnAllowlistForTurnKeepsAgentsOfAnEmptyProject(t *testing.T) {
 	}
 }
 
-func TestStartedWorkerNeedsATaskAndItsWorker(t *testing.T) {
-	started := toolInvocation{captures: toolCaptures{callRecord: callRecord{dispatch: &api.WorkerDispatch{WorkerID: "j"}}}}
-	if !started.startedWorker("task") {
-		t.Fatal("a task with a worker did not count as started")
-	}
-	if (toolInvocation{}).startedWorker("task") || started.startedWorker("read") {
-		t.Fatal("a worker was counted without a task that started it")
+func TestStartedWorkerNeedsARowThatStartsOne(t *testing.T) {
+	for _, tc := range []struct {
+		operations []string
+		want       bool
+	}{
+		{nil, false},
+		{[]string{"plan.insert"}, false},
+		{[]string{"plan.insert", "workers.insert"}, true},
+	} {
+		call := toolInvocation{captures: toolCaptures{callRecord: callRecord{operations: tc.operations}}}
+		if got := call.startedWorker(); got != tc.want {
+			t.Errorf("rows %v started a worker = %t, want %t", tc.operations, got, tc.want)
+		}
 	}
 }
 
