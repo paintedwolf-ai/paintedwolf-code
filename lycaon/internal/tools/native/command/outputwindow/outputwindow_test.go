@@ -182,7 +182,9 @@ func TestWindowStreamOutputQuotesPathAndFollowsConcreteSedReach(t *testing.T) {
 // offers a read that works inside a line.
 func TestOutputWindowShowsPartOfALongLine(t *testing.T) {
 	data := strings.Repeat("x", 20000) + "\nsummary\n"
-	reach := promptstest.StockToolReach(t, toolreach.ProgramTool)
+	reach := promptstest.StockToolReach(t, toolreach.ProgramTool).WithPrograms(func(name string) bool {
+		return name == "head" || name == "tail"
+	})
 	sample, err := Read(strings.NewReader(data), 12<<10)
 	testutil.FailErr(t, "sample long line", err)
 	rendered, window, parts, err := sample.Window(t.Context(), reach, Stream{Name: "stdout", Ref: "output:fixture", Path: "$output/fixture.stdout", Complete: false})
