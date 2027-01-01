@@ -78,7 +78,22 @@ type openedParent struct {
 	rel      string
 	shared   *sharedParentDir
 	made     []madeFolder
+	// missing reports that folders between this one and the target do not exist.
+	// The target then does not exist either, whatever this folder holds.
+	missing bool
 }
+
+// parentAccess says what openParent does where a folder is missing.
+type parentAccess uint8
+
+const (
+	// existingParent fails.
+	existingParent parentAccess = iota
+	// makeParent makes it.
+	makeParent
+	// nearestParent stops at the last folder that exists.
+	nearestParent
+)
 
 // madeFolder is a folder that openParent created on its way to the target.
 type madeFolder struct {
@@ -91,7 +106,7 @@ type madeFolder struct {
 func (p *openedParent) removeMade() {
 	for i := len(p.made) - 1; i >= 0; i-- {
 		folder := p.made[i]
-		above, err := openParent(Location{Root: p.rootPath, Rel: folder.rel}, false, 0)
+		above, err := openParent(Location{Root: p.rootPath, Rel: folder.rel}, existingParent, 0)
 		if err != nil {
 			return
 		}
@@ -211,7 +226,7 @@ func componentError(parentFD int, component string, openErr error) error {
 	return &fs.PathError{Op: "open effect directory", Path: component, Err: openErr}
 }
 
-func openParent(loc Location, create bool, mode os.FileMode) (*openedParent, error) {
+func openParent(loc Location, access parentAccess, mode os.FileMode) (*openedParent, error) {
 	clean, err := cleanLocation(loc)
 	if err != nil {
 		return nil, err
@@ -263,7 +278,11 @@ func openParent(loc Location, create bool, mode os.FileMode) (*openedParent, err
 		created := false
 		nextFD, openErr := unix.Openat(currentFD, component,
 			metadataOpenFlags(true)|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
-		if openErr != nil && create && errors.Is(openErr, unix.ENOENT) {
+		if access == nearestParent && errors.Is(openErr, unix.ENOENT) {
+			opened.missing = true
+			break
+		}
+		if access == makeParent && errors.Is(openErr, unix.ENOENT) {
 			mkdirErr := unix.Mkdirat(currentFD, component, uint32(mode.Perm()))
 			if mkdirErr == nil {
 				created = true
@@ -301,6 +320,10 @@ func openParent(loc Location, create bool, mode os.FileMode) (*openedParent, err
 		currentFD = nextFD
 		ownsCurrent = true
 	}
+	if !ownsCurrent {
+		opened.fd, opened.dev, opened.ino = root.fd, root.dev, root.ino
+		return opened, nil
+	}
 	root.close()
 	opened.fd, opened.rel = currentFD, parentRel
 	var st unix.Stat_t
@@ -337,6 +360,9 @@ func (p *openedParent) close() {
 }
 
 func (t targetAt) Open() (*os.File, error) {
+	if t.parent.missing {
+		return nil, &fs.PathError{Op: "open", Path: t.parent.name, Err: unix.ENOENT}
+	}
 	fd, err := openLeafReadAt(t.parent.fd, t.parent.name)
 	if err != nil {
 		if errors.Is(err, unix.ELOOP) {
@@ -348,6 +374,9 @@ func (t targetAt) Open() (*os.File, error) {
 }
 
 func (t targetAt) Lstat() (os.FileInfo, error) {
+	if t.parent.missing {
+		return nil, &fs.PathError{Op: "lstat", Path: t.parent.name, Err: unix.ENOENT}
+	}
 	var st unix.Stat_t
 	if err := unix.Fstatat(t.parent.fd, t.parent.name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 		return nil, err

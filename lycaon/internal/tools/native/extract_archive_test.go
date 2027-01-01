@@ -316,7 +316,7 @@ func TestExtractEntryLimitPrecedesCommit(t *testing.T) {
 			archive, _, _, err := tool.loadArchive(t.Context(), tctx, name)
 			testutil.FailErr(t, "load archive", err)
 			dest := newExtractDest(t, tool, tctx)
-			sink := extractSink{ctx: t.Context(), tctx: tctx, dest: resolvedMutationTarget(dest)}
+			sink := extractSink{ctx: t.Context(), tctx: tctx, dest: resolvedMutationTarget(dest), folder: &extractFolder{}}
 			budget := &extractBudget{entries: int(archiveLimit("archive_extract_entries")) - 1}
 			err = tc.extract(sink, archive.EffectLocation(), budget, protectedEntryGuard)
 			var reject *toolrejection.ToolReject

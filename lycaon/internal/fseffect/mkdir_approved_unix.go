@@ -15,7 +15,7 @@ func MkdirApproved(loc Location, expectedParent string, mode os.FileMode) (strin
 	if expectedParent == "" {
 		return "", nil, ErrInvalidPath
 	}
-	parent, err := openParent(loc, false, 0)
+	parent, err := openParent(loc, existingParent, 0)
 	if err != nil {
 		return "", nil, err
 	}
@@ -32,7 +32,7 @@ func MkdirApproved(loc Location, expectedParent string, mode os.FileMode) (strin
 		return "", nil, err
 	}
 	undo := func() {
-		live, err := openParent(loc, false, 0)
+		live, err := openParent(loc, existingParent, 0)
 		if err != nil {
 			return
 		}
@@ -86,7 +86,7 @@ func CreateApprovedFile(loc Location, expectedParent string, mode os.FileMode) (
 		return "", nil, closeErr
 	}
 	undo := func() {
-		live, err := openParent(loc, false, 0)
+		live, err := openParent(loc, existingParent, 0)
 		if err != nil {
 			return
 		}

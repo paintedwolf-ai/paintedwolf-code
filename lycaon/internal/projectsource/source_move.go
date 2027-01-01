@@ -44,13 +44,8 @@ func (s *SourceEffects) applySourceMove(ctx context.Context, row *sourceMutation
 	if sourceMutationPathExists(plan.ToAbs) {
 		return ErrSourceExists
 	}
-	parent := filepath.Dir(filepath.FromSlash(plan.ToPath))
-	if parent != "." {
-		if _, err := fseffect.MkdirAll(fseffect.Location{Root: plan.RootPath, Rel: parent}, sourceCreateDirMode); err != nil {
-			return err
-		}
-	}
-	same, err := s.sameFilesystem(plan.FromAbs, filepath.Dir(plan.ToAbs))
+	// The rename makes missing folders itself and takes them back if it fails.
+	same, err := s.sameFilesystem(plan.FromAbs, nearestExisting(filepath.Dir(plan.ToAbs)))
 	if err != nil {
 		return err
 	}

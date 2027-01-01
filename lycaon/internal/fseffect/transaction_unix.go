@@ -55,7 +55,7 @@ func (w fdWriter) Write(p []byte) (int, error) {
 
 // OpenWrite opens a target for command redirection without following symlinks.
 func OpenWrite(loc Location, appendMode bool, mode os.FileMode) (*os.File, error) {
-	parent, err := openParent(loc, true, 0o755)
+	parent, err := openParent(loc, makeParent, 0o755)
 	if err != nil {
 		return nil, err
 	}
@@ -77,8 +77,15 @@ func OpenWrite(loc Location, appendMode bool, mode os.FileMode) (*os.File, error
 	return os.NewFile(uintptr(fd), filepath.Join(parent.rootPath, parent.rel, parent.name)), nil
 }
 
+// openReplacementParent opens the folder that holds the staged text. Folders
+// missing above the target are left for publication, so text that waits for
+// review changes nothing that another command can see or use.
 func openReplacementParent(req ReplaceRequest) (*openedParent, error) {
-	parent, err := openParent(req.Location, req.ExpectedParentIdentity == "", req.dirMode())
+	access := nearestParent
+	if req.ExpectedParentIdentity != "" {
+		access = existingParent
+	}
+	parent, err := openParent(req.Location, access, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -90,6 +97,33 @@ func openReplacementParent(req ReplaceRequest) (*openedParent, error) {
 		}
 	}
 	return parent, nil
+}
+
+// commitReplacement makes the folders that are still missing above the target
+// and moves the staged file there. It returns the target's folder.
+func commitReplacement(req ReplaceRequest, staging, parent *openedParent, tmpName string) (*openedParent, error) {
+	if !parent.missing {
+		return parent, commitStagedFile(staging, parent, tmpName, req.NoReplace)
+	}
+	made, err := openParent(req.Location, makeParent, req.dirMode())
+	if err != nil {
+		return parent, err
+	}
+	// A target that was checked as absent is not replaced if it appeared since.
+	checked := req.NoReplace || req.BeforeCommit != nil || req.ReviewStaged != nil
+	err = commitStagedFile(staging, made, tmpName, checked)
+	if errors.Is(err, ErrUnsupported) && !req.NoReplace {
+		err = commitStagedFile(staging, made, tmpName, false)
+	}
+	if err == nil {
+		return made, nil
+	}
+	made.removeMade()
+	made.close()
+	if errors.Is(err, ErrDestinationExists) && !req.NoReplace {
+		err = ErrPredicateChanged
+	}
+	return parent, err
 }
 
 func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, Result, error) {
@@ -106,10 +140,10 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 	}
 	tmpName, tmpFD, held, err := createTempAt(parent, initialMode)
 	if err != nil {
-		parent.removeMade()
 		parent.close()
 		return nil, Result{}, err
 	}
+	staging := parent
 	closed := false
 	committed := false
 	cleanup := func() {
@@ -117,11 +151,13 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 			_ = unix.Close(tmpFD)
 		}
 		if !committed {
-			_ = unix.Unlinkat(parent.fd, tmpName, 0)
-			parent.removeMade()
+			_ = unix.Unlinkat(staging.fd, tmpName, 0)
 		}
 		held.retire()
-		parent.close()
+		if parent != staging {
+			parent.close()
+		}
+		staging.close()
 	}
 	ready := false
 	defer func() {
@@ -159,12 +195,20 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 		unlock := lockTarget(req.Location)
 		defer unlock()
 		if req.ReviewStaged != nil || req.ExpectedParentIdentity != "" {
-			if err := verifyReviewedParent(req.Location, parent); err != nil {
+			if err := verifyReviewedParent(req.Location, staging); err != nil {
 				if req.ExpectedParentIdentity != "" {
 					err = errors.Join(ErrPredicateChanged, err)
 				}
 				return result, err
 			}
+		}
+		if staging.missing {
+			// The folders may have been made since the text was staged.
+			current, err := openParent(req.Location, nearestParent, 0)
+			if err != nil {
+				return result, err
+			}
+			parent = current
 		}
 		mode, err := req.resolvedMode(targetAt{parent: parent})
 		if err != nil {
@@ -202,20 +246,25 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 		stagingUnchanged := false
 		if stagedStatOK {
 			var currentStat unix.Stat_t
-			if err := unix.Fstatat(parent.fd, tmpName, &currentStat, unix.AT_SYMLINK_NOFOLLOW); err == nil {
+			if err := unix.Fstatat(staging.fd, tmpName, &currentStat, unix.AT_SYMLINK_NOFOLLOW); err == nil {
 				stagingUnchanged = matchesStagedContent(&currentStat, &stagedStat, result.Bytes) &&
 					currentStat.Nlink == 1 && currentStat.Ctim == stagedStat.Ctim
 			}
 		}
 		if req.ReviewStaged != nil && !stagingUnchanged {
-			stagedParent := *parent
-			stagedParent.name = tmpName
+			stagedParent := *staging
+			stagedParent.name, stagedParent.missing = tmpName, false
 			if err := verifyTarget(targetAt{parent: &stagedParent}, result, req.CopyBuffer); err != nil {
 				return result, fmt.Errorf("reviewed staging changed: %w", err)
 			}
 		}
-		if err := commitStagedFile(parent, tmpName, req.NoReplace); err != nil {
+		folder, err := commitReplacement(req, staging, parent, tmpName)
+		if err != nil {
 			return result, err
+		}
+		if folder != parent {
+			parent.close()
+			parent = folder
 		}
 		committed = true
 		result.Publication = PublicationReplaced
@@ -223,6 +272,9 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 			return result, err
 		}
 		synced, err := fsyncFD(parent.fd)
+		if err == nil && parent != staging {
+			err = syncParentFD(staging.fd)
+		}
 		if err != nil {
 			return result, fmt.Errorf("sync replacement directory: %w", err)
 		}
@@ -257,9 +309,9 @@ func matchesStagedContent(current, staged *unix.Stat_t, size int64) bool {
 		current.Mode == staged.Mode && current.Size == size && current.Mtim == staged.Mtim
 }
 
-func commitStagedFile(parent *openedParent, tmpName string, noReplace bool) error {
+func commitStagedFile(staging, parent *openedParent, tmpName string, noReplace bool) error {
 	if noReplace {
-		if err := renameNoReplace(parent.fd, tmpName, parent.fd, parent.name); err != nil {
+		if err := renameNoReplace(staging.fd, tmpName, parent.fd, parent.name); err != nil {
 			if errors.Is(err, unix.EEXIST) || errors.Is(err, os.ErrExist) {
 				return ErrDestinationExists
 			}
@@ -267,7 +319,7 @@ func commitStagedFile(parent *openedParent, tmpName string, noReplace bool) erro
 		}
 		return nil
 	}
-	if err := unix.Renameat(parent.fd, tmpName, parent.fd, parent.name); err != nil {
+	if err := unix.Renameat(staging.fd, tmpName, parent.fd, parent.name); err != nil {
 		return fmt.Errorf("commit replacement: %w", err)
 	}
 	return nil
@@ -296,7 +348,7 @@ func verifyReviewedParent(location Location, held *openedParent) error {
 		}
 		return nil
 	}
-	current, err := openParent(location, false, 0)
+	current, err := openParent(Location{Root: held.rootPath, Rel: filepath.Join(held.rel, held.name)}, existingParent, 0)
 	if err != nil {
 		return fmt.Errorf("reviewed directory changed: %w", err)
 	}
@@ -476,31 +528,11 @@ func relocateEntry(source, destination Location, replace, syncParents bool, expe
 // relocateEntryWithSync moves an entry and makes both parents durable. A nil
 // sync leaves durability to the caller.
 func relocateEntryWithSync(source, destination Location, replace bool, expected string, sync func(int) error) error {
-	from, err := openParent(source, false, 0)
+	from, err := openParent(source, existingParent, 0)
 	if err != nil {
 		return err
 	}
 	defer from.close()
-	var to *openedParent
-	cleanSrc, srcErr := cleanLocation(source)
-	cleanDst, dstErr := cleanLocation(destination)
-	if srcErr == nil && dstErr == nil && cleanSrc.Root == cleanDst.Root && filepath.Dir(cleanSrc.Rel) == filepath.Dir(cleanDst.Rel) {
-		cp := *from
-		cp.name = filepath.Base(cleanDst.Rel)
-		to = &cp
-	} else {
-		to, err = openParent(destination, true, 0o755)
-		if err != nil {
-			return err
-		}
-		defer to.close()
-	}
-	moved := false
-	defer func() {
-		if !moved {
-			to.removeMade()
-		}
-	}()
 	var sourceStat unix.Stat_t
 	if err := unix.Fstatat(from.fd, from.name, &sourceStat, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 		return err
@@ -514,6 +546,26 @@ func relocateEntryWithSync(source, destination Location, replace bool, expected 
 			return ErrPostcondition
 		}
 	}
+	var to *openedParent
+	cleanSrc, srcErr := cleanLocation(source)
+	cleanDst, dstErr := cleanLocation(destination)
+	if srcErr == nil && dstErr == nil && cleanSrc.Root == cleanDst.Root && filepath.Dir(cleanSrc.Rel) == filepath.Dir(cleanDst.Rel) {
+		cp := *from
+		cp.name = filepath.Base(cleanDst.Rel)
+		to = &cp
+	} else {
+		to, err = openParent(destination, makeParent, 0o755)
+		if err != nil {
+			return err
+		}
+		defer to.close()
+	}
+	moved := false
+	defer func() {
+		if !moved {
+			to.removeMade()
+		}
+	}()
 	rename := unix.Renameat
 	if !replace {
 		rename = renameNoReplace
@@ -552,7 +604,7 @@ func openExisting(loc Location) (*openedParent, error) {
 		return nil, err
 	}
 	if clean.Rel != "." {
-		return openParent(clean, false, 0)
+		return openParent(clean, existingParent, 0)
 	}
 	root, err := openRoot(clean.Root)
 	if err != nil {
