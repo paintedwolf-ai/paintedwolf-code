@@ -20,14 +20,12 @@ import (
 
 func (l *promptContext) compilePlan(
 	plan toolsurface.Plan,
-	runCtx api.CoordinatorRunContext,
 	metas []tools.ToolMeta,
 	activated map[string]bool,
 	mcpPlan tools.MCPToolPlan,
-	openWorld bool,
 	sess *api.Session,
 ) toolsurface.Plan {
-	return l.compileRuntimeToolPlan(context.Background(), newOfferSelection(), plan, runCtx, metas, activated, mcpPlan, openWorld, sess)
+	return l.compileRuntimeToolPlan(context.Background(), newOfferSelection(), l.openWorldPlan(newOfferSelection(), plan, metas, mcpPlan), metas, activated, sess)
 }
 
 func TestCompiledSurfaceOffersCommandOnInvestigateFloor(t *testing.T) {
@@ -56,7 +54,7 @@ func TestCompiledTurnPlanAdmitsActivatedOpenWorld(t *testing.T) {
 	testutil.FailErr(t, "compile tool plan", err)
 	active := loop.Context.activeDeferredTools(sess)
 	permitted := []tools.ToolMeta{{Name: "mcp_github_create_pr", SourceID: "github"}}
-	plan = loop.Context.compileRuntimeToolPlan(t.Context(), newOfferSelection(), plan, api.CoordinatorRunContext{}, permitted, active, tools.MCPToolPlan{}, false, sess)
+	plan = loop.Context.compileRuntimeToolPlan(t.Context(), newOfferSelection(), plan, permitted, active, sess)
 	if !plan.Immediate("mcp_github_create_pr") {
 		t.Fatalf("activated MCP must bypass surface: %v", plan.ImmediateNames())
 	}
@@ -66,7 +64,7 @@ func TestCompiledTurnPlanAdmitsActivatedOpenWorld(t *testing.T) {
 
 	closed, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: "workflow_compose"}, 1)
 	testutil.FailErr(t, "compile workflow compose plan", err)
-	closed = loop.Context.compileRuntimeToolPlan(t.Context(), newOfferSelection(), closed, api.CoordinatorRunContext{}, permitted, active, tools.MCPToolPlan{}, false, sess)
+	closed = loop.Context.compileRuntimeToolPlan(t.Context(), newOfferSelection(), closed, permitted, active, sess)
 	if !closed.Immediate("mcp_github_create_pr") {
 		t.Fatalf("activated MCP must bypass workflow compose: %v", closed.ImmediateNames())
 	}
@@ -253,13 +251,13 @@ func TestCompiledTurnPlanIncludesMCPOnInvestigate(t *testing.T) {
 	testutil.FailErr(t, "compile investigate plan", err)
 	metas := reg.List()
 	mcpPlan := tools.PlanMCPTools(metas, nil)
-	plan = loop.Context.compilePlan(plan, api.CoordinatorRunContext{}, metas, nil, mcpPlan, true, sess)
+	plan = loop.Context.compilePlan(plan, metas, nil, mcpPlan, sess)
 	if !plan.Addressable("mcp_coropa_intel_search") {
 		t.Fatalf("investigate must allow MCP invoke without request_tools: %v", plan.AddressableNames())
 	}
 	park, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: "implement_park"}, 1)
 	testutil.FailErr(t, "compile park plan", err)
-	park = loop.Context.compilePlan(park, api.CoordinatorRunContext{}, metas, nil, mcpPlan, false, sess)
+	park = loop.Context.compilePlan(park, metas, nil, mcpPlan, sess)
 	if park.Addressable("mcp_coropa_intel_search") {
 		t.Fatalf("park must not allow MCP: %v", park.AddressableNames())
 	}
