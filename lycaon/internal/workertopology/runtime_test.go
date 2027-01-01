@@ -238,6 +238,7 @@ func TestDamagedWorkflowUnitLeavesPeerDispatchable(t *testing.T) {
 	queue := svc.Queue
 	queue.SetWorkflowDomains(&worker.WorkflowDomains{Runs: allowWorkflow{}, Tasks: allowWorkflow{}})
 	rt := workertopology.New(records, queue, svc.Tasks)
+	rt.Coordination = admissiontest.Allow()
 	batch, units, err := rt.CreateBatch(ctx, orchestration.TopologyBatch{
 		SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: t.TempDir(),
 		WorkflowRunID: runID, Pattern: orchestration.TopologyPipeline,
