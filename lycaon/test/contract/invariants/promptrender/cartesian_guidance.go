@@ -326,7 +326,8 @@ func stockWorkerOverlay(reps []workerRep) (hoststate.PackOverlay, error) {
 // editorTurnReader prefixes the name of a reader that is an editor turn.
 const editorTurnReader = "editor-turn:"
 
-// stockEditorRep is the reader of an editor turn that runs on profileID.
+// stockEditorRep is the reader of an editor turn that runs on profileID, which
+// offers all its tools from the first request.
 func stockEditorRep(ctx context.Context, overlay hoststate.PackOverlay, profileID string) (workerRep, error) {
 	ws, err := hoststate.BuildWorkerState(ctx, overlay, hoststate.WorkerAgent{
 		ID:          profileID,
@@ -335,7 +336,7 @@ func stockEditorRep(ctx context.Context, overlay hoststate.PackOverlay, profileI
 		Posture:           api.SessionPostureBuild,
 		BranchView:        hoststate.BranchMainGit,
 		RootCount:         1,
-		Loading:           hoststate.WorkerLoadingAllLoaded,
+		Loading:           hoststate.WorkerLoadingStickyOnly,
 		ParentSessionMode: api.SessionModeAgent,
 		WebSearch:         true,
 	})
