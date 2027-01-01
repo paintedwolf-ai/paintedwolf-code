@@ -1114,6 +1114,10 @@ host_facts:
  - name: paintedwolf.rejection_field
    type: string
    diagnostic: true
+ - name: paintedwolf.path_problem
+   type: string
+   observation: Why an entry of a capability request cannot be read as a path — not_text, empty, characters, too_long or no_folder.
+   diagnostic: true
  - name: paintedwolf.approval_refused_automatically
    type: bool
    observation: True when a host policy or system deny ended an approval request without a person's decision.

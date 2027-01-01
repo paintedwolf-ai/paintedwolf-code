@@ -2,6 +2,7 @@ package capabilityrequest
 
 import (
 	"errors"
+	"maps"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -187,7 +188,7 @@ func (p *fieldParser) LoopbackConnect(raw any) *toolrejection.ToolReject {
 }
 
 func (p *fieldParser) WriteRoot(raw any) *toolrejection.ToolReject {
-	roots, directories, reject := parsePathSet(raw, "write_root", MaxWriteRoots, "write_root must name between one and 32 absolute paths")
+	roots, directories, reject := parsePathSet(raw, "write_root", MaxWriteRoots, "write_root must name between one and 32 paths")
 	if reject != nil {
 		return reject
 	}
@@ -219,24 +220,64 @@ func parseTrueOrEmpty(raw any, name string, target *bool) *toolrejection.ToolRej
 	return nil
 }
 
-// CanonicalArguments reduces a host_execution request to itself, so every
-// reader of the arguments sees the request that takes effect. Arguments that
-// do not parse are left for the parser to refuse.
-func CanonicalArguments(args map[string]any) map[string]any {
+// pathFields are the request fields whose values name places on this machine.
+var pathFields = []string{"socket_paths", "write_root", "read_path"}
+
+// CanonicalArguments gives every reader of the arguments the request that takes
+// effect: place makes each path absolute, and a host_execution request is
+// reduced to itself. What does not parse is left for the parser to refuse.
+func CanonicalArguments(args map[string]any, place func(entry string) (string, bool)) map[string]any {
 	obj, _ := args["capability_request"].(map[string]any)
-	if len(obj) < 2 {
+	if len(obj) == 0 {
 		return args
 	}
-	request, reject := ParseCapabilityRequest(args)
-	if reject != nil || request == nil || !request.HostExecution {
-		return args
+	request := maps.Clone(obj)
+	for _, field := range pathFields {
+		if value, present := obj[field]; present {
+			request[field] = placed(value, place)
+		}
 	}
-	out := make(map[string]any, len(args))
-	for key, value := range args {
-		out[key] = value
+	out := maps.Clone(args)
+	out["capability_request"] = request
+	if len(request) > 1 {
+		if parsed, reject := ParseCapabilityRequest(out); reject == nil && parsed != nil && parsed.HostExecution {
+			out["capability_request"] = map[string]any{"host_execution": true}
+		}
 	}
-	out["capability_request"] = map[string]any{"host_execution": true}
 	return out
+}
+
+// placed makes the paths of one field absolute, keeping its shape and the
+// trailing slash that marks a folder.
+func placed(value any, place func(string) (string, bool)) any {
+	switch value := value.(type) {
+	case string:
+		entry := strings.TrimSpace(value)
+		if entry == "" || filepath.IsAbs(entry) || strings.ContainsRune(entry, 0) {
+			return value
+		}
+		path, ok := place(entry)
+		if !ok {
+			return value
+		}
+		if strings.HasSuffix(entry, "/") && !strings.HasSuffix(path, "/") {
+			path += "/"
+		}
+		return path
+	case []any:
+		out := make([]any, len(value))
+		for i, entry := range value {
+			out[i] = placed(entry, place)
+		}
+		return out
+	case []string:
+		out := make([]string, len(value))
+		for i, entry := range value {
+			out[i], _ = placed(entry, place).(string)
+		}
+		return out
+	}
+	return value
 }
 
 func parsePathSet(raw any, capability string, limit int, limitError string) ([]string, []string, *toolrejection.ToolReject) {
@@ -268,16 +309,48 @@ func parsePathSet(raw any, capability string, limit int, limitError string) ([]s
 	return paths, directories, nil
 }
 
+// maxCapabilityPathBytes bounds one path of a capability request.
+const maxCapabilityPathBytes = 1024
+
+// pathProblem says why an entry cannot be read as a path, or is empty.
+func pathProblem(raw any) string {
+	entry, text := raw.(string)
+	path := filepath.Clean(strings.TrimSpace(entry))
+	switch {
+	case !text:
+		return "not_text"
+	case strings.TrimSpace(entry) == "":
+		return "empty"
+	case strings.ContainsRune(entry, 0) || !utf8.ValidString(entry):
+		return "characters"
+	case len(path) > maxCapabilityPathBytes:
+		return "too_long"
+	case !filepath.IsAbs(path):
+		return "no_folder"
+	}
+	return ""
+}
+
+// pathProblemFacts name the field, the entry and what is wrong with it.
+func pathProblemFacts(field string, raw any, problem string) map[string]any {
+	data := map[string]any{"field": "capability_request." + field, "path_problem": problem}
+	switch problem {
+	case "too_long":
+		data["limit"] = maxCapabilityPathBytes
+	case "characters", "no_folder":
+		data["requested_path"] = strings.ToValidUTF8(strings.ReplaceAll(raw.(string), "\x00", `\0`), "?")
+	}
+	return data
+}
+
 // parseCapabilityPath validates syntax; authority requires the invocation scratch root.
 func parseCapabilityPath(raw any, capability string) (string, *toolrejection.ToolReject) {
-	path, ok := raw.(string)
-	path = filepath.Clean(strings.TrimSpace(path))
-	if !ok || !filepath.IsAbs(path) || strings.ContainsRune(path, 0) || !utf8.ValidString(path) || len(path) > 1024 {
-		return "", toolrejection.RejectInvalidArguments(policycode.SandboxCapabilityRequestInvalid, map[string]any{
-			"reason": capability + " must be one absolute path of at most 1024 bytes", "capability": capability,
-		})
+	if problem := pathProblem(raw); problem != "" {
+		data := pathProblemFacts(capability, raw, problem)
+		data["capability"] = capability
+		return "", toolrejection.RejectInvalidArguments(policycode.SandboxCapabilityRequestInvalid, data)
 	}
-	return path, nil
+	return filepath.Clean(strings.TrimSpace(raw.(string))), nil
 }
 
 // parseLoopbackConnect accepts {} (any local port) or {ports: [8000, …]}.
@@ -406,13 +479,10 @@ func parseSocketPaths(pathsRaw any) ([]string, *toolrejection.ToolReject) {
 	seen := map[string]struct{}{}
 	out := make([]string, 0, len(paths))
 	for _, p := range paths {
-		p = strings.TrimSpace(p)
-		if p == "" || strings.ContainsRune(p, 0) || !utf8.ValidString(p) {
-			return nil, toolrejection.RejectInvalidArguments(policycode.SandboxSocketPathInvalid, map[string]any{
-				"reason": "socket path must be non-empty valid UTF-8 without NUL",
-				"path":   p,
-			})
+		if problem := pathProblem(p); problem != "" {
+			return nil, toolrejection.RejectInvalidArguments(policycode.SandboxSocketPathInvalid, pathProblemFacts("socket_paths", p, problem))
 		}
+		p = strings.TrimSpace(p)
 		if _, dup := seen[p]; dup {
 			continue
 		}

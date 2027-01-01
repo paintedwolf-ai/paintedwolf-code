@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -148,9 +149,9 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 		return command.SandboxWriteRootResult{}, err
 	}
 	projectDir := strings.TrimSpace(in.ProjectDir)
-	roots := []string{}
+	roots := slices.Clone(in.ControlPlaneScope.Roots)
 	if projectDir != "" {
-		roots = []string{projectDir}
+		roots = append(roots, projectDir)
 	}
 	grants := b.Runtime.SessionWriteRoots(rootSessionID, in.ProjectID)
 	writeRoots, err := confine.WriteRootsForBoundary(roots, grants, in.SessionScratchRoot)

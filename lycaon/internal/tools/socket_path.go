@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -75,4 +76,52 @@ func ApprovalFilePath(tc ToolContext, path string) (string, error) {
 	}
 	abs, _, err := projectroot.ResolveAbs(roots, active, path)
 	return abs, err
+}
+
+// RequestedPath gives the absolute place an entry of a capability request
+// names. A relative entry starts at the call's folder cwd, @label and $name at
+// the folder they name, and ~ or $HOME at the person's home. It judges no access: the
+// place may lie outside every folder of the call. It reports false when the
+// call has no folder to start from.
+func RequestedPath(tc ToolContext, cwd, entry string) (string, bool) {
+	if filepath.IsAbs(entry) {
+		return entry, true
+	}
+	rest, home := strings.CutPrefix(entry, "~")
+	home = home && (rest == "" || rest[0] == '/')
+	if name, below, variable := projectroot.ParseVariablePrefix(entry); variable && name == "HOME" {
+		rest, home = below, true
+	}
+	if home {
+		dir, err := os.UserHomeDir()
+		return filepath.Join(dir, rest), err == nil
+	}
+	address := entry
+	if expanded, matched, err := projectroot.ExpandVariableAddress(tc.Source.Roots, entry); matched && err == nil {
+		address = expanded
+	}
+	if filepath.IsAbs(address) {
+		return address, true
+	}
+	if strings.HasPrefix(address, "@") {
+		folder, rest, _ := strings.Cut(address, "/")
+		if dir, err := ApprovalFilePath(tc, folder); err == nil {
+			return filepath.Join(dir, rest), true
+		}
+	}
+	folder, ok := callFolder(tc, cwd)
+	return filepath.Join(folder, entry), ok
+}
+
+// callFolder is where a call that names cwd starts: the active folder when it
+// names none, and the chat's scratch folder in a chat without folders.
+func callFolder(tc ToolContext, cwd string) (string, bool) {
+	if cwd = strings.TrimSpace(cwd); cwd == "" {
+		cwd = "."
+		if len(tc.Source.Roots) == 0 && strings.TrimSpace(tc.Source.WorkerBranchRoot) == "" {
+			cwd = "@" + projectroot.VirtualScratchLabel
+		}
+	}
+	dir, err := ApprovalFolderVariablePath(tc, cwd)
+	return dir, err == nil
 }

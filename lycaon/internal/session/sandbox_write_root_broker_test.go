@@ -1535,3 +1535,43 @@ func TestApprovalsOffPathRequestsBecomePersistedChatGrants(t *testing.T) {
 		t.Fatalf("SessionReadPaths = %v, want %s", got, readFile)
 	}
 }
+
+// A call's own folders need no approval, wherever the host keeps them; what is
+// protected inside them still does.
+func TestACallsOwnFoldersNeedNoApproval(t *testing.T) {
+	t.Parallel()
+	managed := pathgrant.Canonical(t.TempDir())
+	branch := filepath.Join(managed, "branches", "own")
+	testutil.FailErr(t, "make branch", os.MkdirAll(branch, 0o700))
+	project := pathgrant.Canonical(t.TempDir())
+	rt := approvalstate.NewSandboxPathGrantRuntime()
+	rt.SetPathGrantsSource(func(string, string) []pathgrant.Path { return nil }, pathgrant.AccessWrite)
+	broker := &WriteRootCheckpointBroker{Store: testutil.StandaloneChats{}, Checkpoints: unusedWriteRootCheckpoints{t: t}, Runtime: rt, ReadRuntime: rt}
+	scope := confine.ControlPlaneAccessScope{Roots: []string{branch}}
+
+	written, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
+		SessionID: "worker", ProjectDir: project, ProposedWriteRoot: filepath.Join(branch, "out"), ControlPlaneScope: scope,
+	})
+	testutil.FailErr(t, "write in the call's own folder", err)
+	if !written.Authorized || written.Raised {
+		t.Fatalf("own folder asked for a write: %+v", written)
+	}
+	read, err := broker.AuthorizeRead(t.Context(), command.SandboxReadPathAsk{
+		SessionID: "worker", ProjectDir: project, ProposedReadPath: filepath.Join(branch, "board.js"),
+		ReadDenyPaths: []string{filepath.Dir(branch)}, ControlPlaneScope: scope,
+	})
+	testutil.FailErr(t, "read in the call's own folder", err)
+	if !read.Authorized || read.Raised {
+		t.Fatalf("own folder asked for a read: %+v", read)
+	}
+
+	guarded := filepath.Join(branch, "private")
+	for name, tc := range map[string]struct{ path, denied string }{
+		"another worker's folder":     {filepath.Join(filepath.Dir(branch), "other", "a"), filepath.Dir(branch)},
+		"a guarded folder of its own": {filepath.Join(guarded, "a"), guarded},
+	} {
+		if !broker.readPathNeedsApproval(tc.path, []string{tc.denied}, scope.Roots) {
+			t.Errorf("%s needs no approval", name)
+		}
+	}
+}

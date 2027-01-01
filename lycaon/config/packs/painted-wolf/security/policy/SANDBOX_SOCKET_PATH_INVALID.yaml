@@ -3,17 +3,25 @@ id: SANDBOX_SOCKET_PATH_INVALID
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.rejection_code, paintedwolf.rejection_reason]
+requires_facts: [paintedwolf.limit, paintedwolf.path_problem, paintedwolf.rejection_code, paintedwolf.rejection_field, paintedwolf.rejection_reason, paintedwolf.requested_path]
 when: paintedwolf.rejection_code == "SANDBOX_SOCKET_PATH_INVALID"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:sandbox_socket
 x-paintedwolf-families: [isolation]
 message: the structured socket path request is invalid
-what: 'The requested socket (`capability_request.socket_paths` or a tool''s socket argument) was rejected before use because one or more paths failed host validation. Raw model paths never reach the sandbox profile.'
-cause: 'The structured path failed validation: {{ paintedwolf.rejection_reason }}.'
+what: '{% if paintedwolf.path_problem %}An entry of `{{ paintedwolf.rejection_field }}` is not a usable path{% if paintedwolf.requested_path %}: `{{ paintedwolf.requested_path }}`{% endif %}.{% else %}The requested socket (`capability_request.socket_paths` or a tool''s socket argument) was rejected before use because one or more paths failed host validation. Raw model paths never reach the sandbox profile.{% endif %}'
+cause: '{% if paintedwolf.path_problem == "not_text" %}Each path is written as text.{% elif paintedwolf.path_problem == "empty" %}The path is empty.{% elif paintedwolf.path_problem == "characters" %}The path contains a NUL character (shown as `\0`) or bytes that are not UTF-8 (shown as `?`).{% elif paintedwolf.path_problem == "too_long" %}The path is longer than {{ paintedwolf.limit }} bytes.{% elif paintedwolf.path_problem == "no_folder" %}The path is relative, and the working folder of this call could not be found.{% else %}The structured path failed validation: {{ paintedwolf.rejection_reason }}.{% endif %}'
 why: AF_UNIX grants must name exact absolute paths the host can validate before any process starts.
-fix: Use nonempty valid UTF-8 absolute paths without NUL, naming the intended service sockets. Correct the reported input and retain the requested service scope; do not infer socket paths by parsing stderr.
+fix: '{% if paintedwolf.path_problem == "no_folder" %}Write the path from `/`.{% elif paintedwolf.path_problem %}Correct that entry and send the call again.{% else %}Use nonempty valid UTF-8 absolute paths without NUL, naming the intended service sockets. Correct the reported input and retain the requested service scope; do not infer socket paths by parsing stderr.{% endif %}'
 x-paintedwolf-scenarios:
   - id: command_socket_path_invalid
     vars: {}
+  - id: socket_path_empty
+    vars: {tool: command, field: capability_request.socket_paths, path_problem: empty}
+  - id: socket_path_characters
+    vars: {tool: command, field: capability_request.socket_paths, path_problem: characters, requested_path: 'service\0.sock'}
+  - id: socket_path_too_long
+    vars: {tool: command, field: capability_request.socket_paths, path_problem: too_long, limit: 1024}
+  - id: socket_path_without_folder
+    vars: {tool: command, field: capability_request.socket_paths, path_problem: no_folder, requested_path: run/service.sock}

@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -74,7 +75,7 @@ func (b *WriteRootCheckpointBroker) authorizeReadPath(ctx context.Context, in co
 			}, nil
 		}
 	}
-	if !b.readPathNeedsApproval(proposed, in.ReadDenyPaths) {
+	if !b.readPathNeedsApproval(proposed, in.ReadDenyPaths, in.ControlPlaneScope.Roots) {
 		// No protection covers this read; the declaration needs no grant.
 		return command.SandboxReadPathResult{Authorized: true, ProposedReadPath: proposed}, nil
 	}
@@ -174,13 +175,18 @@ func readPathAskSubject(in command.SandboxReadPathAsk) (pathgrant.Subject, comma
 	return subject, command.SandboxReadPathResult{}, true
 }
 
-func (b *WriteRootCheckpointBroker) readPathNeedsApproval(path string, deniedPaths []string) bool {
+// readPathNeedsApproval reports whether path is protected from the call. own are
+// the folders the call works in: a denied folder around one of them leaves it open.
+func (b *WriteRootCheckpointBroker) readPathNeedsApproval(path string, deniedPaths, own []string) bool {
 	if confine.KeyMaterialPath(path) {
 		return true
 	}
 	for _, denied := range deniedPaths {
 		canonDenied := pathgrant.Canonical(denied)
-		if canonDenied == "" {
+		if canonDenied == "" || slices.ContainsFunc(own, func(root string) bool {
+			root = pathgrant.Canonical(root)
+			return root != "" && confine.PathAtOrUnder(path, root) && confine.PathAtOrUnder(root, canonDenied)
+		}) {
 			continue
 		}
 		if confine.PathAtOrUnder(path, canonDenied) || confine.PathAtOrUnder(canonDenied, path) {
