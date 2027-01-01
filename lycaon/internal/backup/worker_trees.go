@@ -3,6 +3,7 @@ package backup
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -13,8 +14,10 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/workerplacement"
 	"github.com/lycaon/lycaon/internal/workspace"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type branchCapture struct {
@@ -22,26 +25,36 @@ type branchCapture struct {
 	recordsOnly bool
 	pinned      bool
 	roots       map[string]bool
-	placed      map[string]string
-	copies      map[string]bool
+	// unfinished marks the roots with a round that has not completed. A published checkpoint of such a
+	// root can belong to an earlier round.
+	unfinished map[string]bool
+	placed     map[string]string
+	copies     map[string]bool
 }
 
 func retainedBranches(ctx context.Context, database db.DBTX) (branchCapture, error) {
-	selection := branchCapture{roots: map[string]bool{}}
-	rows, err := database.QueryContext(ctx, `SELECT DISTINCT workspace_relpath FROM worker_jobs WHERE workspace_relpath IS NOT NULL AND workspace_relpath != '' AND (workspace_overlay_id IS NULL OR workspace_overlay_id = '')`)
+	selection := branchCapture{roots: map[string]bool{}, unfinished: map[string]bool{}}
+	rows, err := database.QueryContext(ctx, `
+		SELECT workspace_relpath, MAX(status != ?) FROM worker_jobs
+		WHERE workspace_relpath IS NOT NULL AND workspace_relpath != '' AND (workspace_overlay_id IS NULL OR workspace_overlay_id = '')
+		GROUP BY workspace_relpath`, string(api.WorkerStatusComplete))
 	if err != nil {
 		return selection, err
 	}
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var root string
-		if err := rows.Scan(&root); err != nil {
+		var unfinished bool
+		if err := rows.Scan(&root, &unfinished); err != nil {
 			return selection, err
 		}
 		if branchTreeRoot(root) != root {
 			return selection, fmt.Errorf("invalid retained worker branch root")
 		}
 		selection.roots[root] = true
+		if unfinished {
+			selection.unfinished[root] = true
+		}
 	}
 	return selection, rows.Err()
 }
@@ -55,12 +68,41 @@ func unsealedBranchTrees(ctx context.Context, configDir string, database db.DBTX
 	}
 	visitState := make(map[string]uint8)
 	for root := range selection.roots {
-		if hasVerifiedPublishedCheckpointWithState(ctx, configDir, root, visitState) ||
-			!branchTreeExistsOnDisk(configDir, root) && branchDeclaresPublishedCheckpoint(configDir, root) {
+		sealed, err := hasVerifiedPublishedCheckpointWithState(ctx, configDir, root, visitState)
+		if err == nil && !sealed && !branchTreeExistsOnDisk(configDir, root) {
+			sealed, err = branchDeclaresPublishedCheckpoint(ctx, configDir, root)
+		}
+		if err != nil {
+			return selection, fmt.Errorf("verify published checkpoint for worker %s: %w", root, err)
+		}
+		if sealed {
 			delete(selection.roots, root)
 		}
 	}
 	return selection, nil
+}
+
+// publishMountedRounds brings the checkpoint of every mounted folder up to its unfinished round. The
+// folder's files are in no tree the archive could copy.
+func publishMountedRounds(ctx context.Context, dataDir string, database db.DBTX) error {
+	branches, err := retainedBranches(ctx, database)
+	if err != nil {
+		return err
+	}
+	for root := range branches.unfinished {
+		physical, err := workerplacement.PhysicalFromLogical(dataDir, root)
+		if err != nil {
+			return err
+		}
+		if _, published, err := workspace.ReadBranchCheckpoint(physical); err != nil || published == "" {
+			// pinBranchRecords reports a record it cannot read.
+			continue
+		}
+		if err := workspace.PublishServedMount(ctx, dataDir, physical); err != nil {
+			return fmt.Errorf("save the unfinished round of %s: %w", root, err)
+		}
+	}
+	return nil
 }
 
 // Pin the actual record, including a placed worker's publication, before
@@ -93,7 +135,9 @@ func pinBranchRecords(ctx context.Context, dataDir, tmpDir string, database db.D
 	return branches, nil
 }
 
-func (s branchCapture) selectUnsealed(ctx context.Context, files map[string]archiveSource) error {
+// selectUnsealed keeps the trees that hold what no published checkpoint does, with the base records
+// their changes are derived from.
+func (s branchCapture) selectUnsealed(ctx context.Context, dataDir string, files map[string]archiveSource) error {
 	visitState := sessionFileVisitState(ctx)
 	for root := range s.roots {
 		rel := root + enginepaths.JobMetaDirSuffix + "/" + enginepaths.WorkerRecord.Name()
@@ -113,12 +157,40 @@ func (s branchCapture) selectUnsealed(ctx context.Context, files map[string]arch
 			if err := verifyCheckpointChainInFiles(ctx, root, cid, files, visitState); err != nil {
 				return err
 			}
-			delete(s.roots, root)
-		} else if meta.RequiresCopyBase() {
+			newer, err := s.treeHoldsMore(dataDir, root, meta)
+			if err != nil {
+				return err
+			}
+			if !newer {
+				delete(s.roots, root)
+				continue
+			}
+		}
+		if meta.RequiresCopyBase() {
 			s.copies[root] = true
 		}
 	}
 	return nil
+}
+
+// treeHoldsMore reports a folder whose files can be newer than its published checkpoint. A mounted
+// folder's checkpoint is brought up to date first, and its work is saved when the mount goes.
+func (s branchCapture) treeHoldsMore(dataDir, root string, meta workspace.JobMeta) (bool, error) {
+	if !s.unfinished[root] || meta.PreparationKind == adapter.PreparationMounted {
+		return false, nil
+	}
+	_, err := os.Lstat(s.physical(dataDir, root))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func (s branchCapture) physical(dataDir, root string) string {
+	if placed := s.placed[root]; placed != "" {
+		return placed
+	}
+	return filepath.Join(dataDir, filepath.FromSlash(root))
 }
 
 func branchTreeRoot(rel string) string {
@@ -323,10 +395,7 @@ func (s branchCapture) collectPlaced(ctx context.Context, dataDir string, files 
 
 func (s branchCapture) verifyCopyRecords(dataDir string, files map[string]archiveSource) error {
 	for root := range s.copies {
-		physical := s.placed[root]
-		if physical == "" {
-			physical = filepath.Join(dataDir, filepath.FromSlash(root))
-		}
+		physical := s.physical(dataDir, root)
 		for _, dirRel := range requiredCopyDirs(root) {
 			name := strings.TrimPrefix(dirRel, root+enginepaths.JobMetaDirSuffix+"/")
 			info, err := os.Lstat(filepath.Join(enginepaths.MetaDirForBranchRoot(physical), name))
@@ -365,10 +434,7 @@ func (s branchCapture) withoutPlaced(dataDir string) (branchCapture, error) {
 
 func (s branchCapture) verifyPresent(dataDir string) error {
 	for root := range s.roots {
-		physical := s.placed[root]
-		if physical == "" {
-			physical = filepath.Join(dataDir, filepath.FromSlash(root))
-		}
+		physical := s.physical(dataDir, root)
 		if err := requireCaptureVolume(dataDir, physical); err != nil {
 			return err
 		}

@@ -123,6 +123,13 @@ func folderIsEmpty(folder *os.File) (bool, error) {
 	return fseffect.FinderMetadata(entries[0].Name(), info.Mode().IsRegular()), nil
 }
 
+// DraftFolders returns the two places a project's draft can be: its workspace, and
+// where a save to a folder moves it aside.
+func DraftFolders(dataDir, projectID string) []string {
+	draft := enginepaths.DraftWorkspaceUnder(dataDir, projectID)
+	return []string{draft, promotedDraftRemovalPath(draft)}
+}
+
 // leftoverDraft returns the folder where a save to a folder may have left files
 // of the person: the prepared copy of a stopped or canceling save, or after
 // commit the old draft path unless the folder there is known to be gone or
@@ -139,8 +146,7 @@ func leftoverDraft(ctx context.Context, p *Project) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("old draft workspace: %w", err)
 	}
-	draft := enginepaths.DraftWorkspaceUnder(base, p.ID)
-	for _, path := range []string{draft, promotedDraftRemovalPath(draft)} {
+	for _, path := range DraftFolders(base, p.ID) {
 		empty, err := dirIsEmpty(path)
 		if errors.Is(err, os.ErrNotExist) || (err == nil && empty) {
 			continue

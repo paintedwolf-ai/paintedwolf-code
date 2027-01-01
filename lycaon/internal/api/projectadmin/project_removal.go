@@ -24,7 +24,7 @@ func (s *Removal) InitProjectRemoval() {
 		Run: s.background.Go, Projects: s.Registry, Store: projectremoval.NewStore(s.Database),
 		Hold: s.hold, Delete: s.remove, Tell: s.tell, CleanUp: s.cleanUp,
 		Extensions: s.Extensions.Owner,
-		Managed:    projectremoval.ManagedFiles{DataDir: s.DataDir},
+		Managed:    projectremoval.ManagedFiles{DataDir: s.DataDir, Projects: s.Registry},
 		SuggestionsApply: func(p project.Project) bool {
 			return s.Settings.TrustSurfaces.Applies(projectcontrib.SurfaceExtensionSuggestions, p)
 		},

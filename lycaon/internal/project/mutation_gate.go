@@ -20,6 +20,8 @@ type MutationGate struct {
 	mu        sync.Mutex
 	mutations map[string]*mutationState
 	runtimes  map[string]int
+	// turns counts the runtimes that are turns; the others are requests.
+	turns map[string]int
 	// waiting holds per project what a refused mutation left to run once it is free.
 	waiting map[string]func()
 }
@@ -27,6 +29,8 @@ type MutationGate struct {
 type mutationState struct {
 	drained chan struct{}
 	closed  bool
+	// answered closes once no request is left.
+	answered chan struct{}
 	// turns wait for the end of the mutation; removing refuses them instead.
 	turns    []*waitingTurn
 	removing bool
@@ -43,6 +47,7 @@ func NewMutationGate() *MutationGate {
 	return &MutationGate{
 		mutations: make(map[string]*mutationState),
 		runtimes:  make(map[string]int),
+		turns:     make(map[string]int),
 		waiting:   make(map[string]func()),
 	}
 }
@@ -80,7 +85,7 @@ func (g *MutationGate) beginMutationLocked(projectID string) error {
 	if g.runtimes[projectID] > 0 {
 		return ErrProjectBusy
 	}
-	g.mutations[projectID] = newMutationState(true)
+	g.mutations[projectID] = newMutationState(0, 0)
 	return nil
 }
 
@@ -104,7 +109,7 @@ func (g *MutationGate) BeginDrainingMutation(projectID string) (func(context.Con
 	if _, ok := g.mutations[projectID]; ok {
 		return nil, ErrMutationInProgress
 	}
-	state := newMutationState(g.runtimes[projectID] == 0)
+	state := newMutationState(g.runtimes[projectID], g.turns[projectID])
 	g.mutations[projectID] = state
 	return func(ctx context.Context) error {
 		select {
@@ -116,11 +121,34 @@ func (g *MutationGate) BeginDrainingMutation(projectID string) (func(context.Con
 	}, nil
 }
 
-func newMutationState(drained bool) *mutationState {
-	state := &mutationState{drained: make(chan struct{})}
-	if drained {
+// AwaitRequests waits for the requests that the project's mutation found. They end by
+// themselves, unlike turns, which it does not wait for.
+func (g *MutationGate) AwaitRequests(ctx context.Context, projectID string) error {
+	if g == nil {
+		return nil
+	}
+	g.mu.Lock()
+	state := g.mutations[projectID]
+	g.mu.Unlock()
+	if state == nil {
+		return nil
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-state.answered:
+		return nil
+	}
+}
+
+func newMutationState(runtimes, turns int) *mutationState {
+	state := &mutationState{drained: make(chan struct{}), answered: make(chan struct{})}
+	if runtimes == 0 {
 		close(state.drained)
 		state.closed = true
+	}
+	if runtimes == turns {
+		close(state.answered)
 	}
 	return state
 }
@@ -134,7 +162,7 @@ func (g *MutationGate) EndMutation(projectID string) {
 	delete(g.mutations, projectID)
 	if state != nil {
 		for _, turn := range state.turns {
-			turn.release = g.admitLocked(projectID)
+			turn.release = g.admitLocked(projectID, true)
 			close(turn.settled)
 		}
 		state.turns = nil
@@ -185,7 +213,7 @@ func (g *MutationGate) BeginRuntime(projectID string) (func(), error) {
 	if _, ok := g.mutations[projectID]; ok {
 		return nil, ErrMutationInProgress
 	}
-	return g.admitLocked(projectID), nil
+	return g.admitLocked(projectID, false), nil
 }
 
 // AwaitTurn is BeginRuntime for a turn, whose message must not fail because the
@@ -202,7 +230,7 @@ func (g *MutationGate) AwaitTurn(ctx context.Context, projectID string, worker b
 	state := g.mutations[projectID]
 	if state == nil || (worker && !state.closed) {
 		defer g.mu.Unlock()
-		return g.admitLocked(projectID), nil
+		return g.admitLocked(projectID, true), nil
 	}
 	if state.removing {
 		g.mu.Unlock()
@@ -227,24 +255,42 @@ func (g *MutationGate) AwaitTurn(ctx context.Context, projectID string, worker b
 	return nil, context.Cause(ctx)
 }
 
-func (g *MutationGate) admitLocked(projectID string) (release func()) {
+func (g *MutationGate) admitLocked(projectID string, turn bool) (release func()) {
 	g.runtimes[projectID]++
+	if turn {
+		g.turns[projectID]++
+	}
 	var once sync.Once
 	return func() {
 		once.Do(func() {
 			g.mu.Lock()
-			if g.runtimes[projectID] <= 1 {
-				delete(g.runtimes, projectID)
-				if state := g.mutations[projectID]; state != nil && !state.closed {
-					close(state.drained)
-					state.closed = true
-				}
-			} else {
-				g.runtimes[projectID]--
-			}
+			g.releaseLocked(projectID, turn)
 			later := g.takeWaitingLocked(projectID)
 			g.mu.Unlock()
 			later()
 		})
+	}
+}
+
+func (g *MutationGate) releaseLocked(projectID string, turn bool) {
+	g.runtimes[projectID]--
+	if turn {
+		g.turns[projectID]--
+	}
+	runtimes, turns := g.runtimes[projectID], g.turns[projectID]
+	if state := g.mutations[projectID]; state != nil {
+		if runtimes == 0 && !state.closed {
+			close(state.drained)
+			state.closed = true
+		}
+		if runtimes == turns && !turn {
+			close(state.answered)
+		}
+	}
+	if runtimes == 0 {
+		delete(g.runtimes, projectID)
+	}
+	if turns == 0 {
+		delete(g.turns, projectID)
 	}
 }

@@ -566,8 +566,8 @@ func TestChildOwnBlueprintClearsPendingPathForNextStart(t *testing.T) {
 	if childRun == nil || childRun.BlueprintPath != seed.Path {
 		t.Fatalf("child run = %+v, want blueprint path %q", childRun, seed.Path)
 	}
-	if remaining := f.mgr.Blueprints.Scaffold.PendingBlueprintLaunchPath(ctx, f.sess.ID); remaining != "" {
-		t.Fatalf("pending blueprint launch path after child start = %q, want cleared", remaining)
+	if remaining, err := f.mgr.Blueprints.Scaffold.PendingBlueprintLaunchPath(ctx, f.sess.ID); err != nil || remaining != "" {
+		t.Fatalf("pending blueprint launch path after child start = %q, err = %v, want cleared", remaining, err)
 	}
 
 	// Mark the seed non-draft (simulating a plan already in use) and verify both:
@@ -585,11 +585,9 @@ func TestChildOwnBlueprintClearsPendingPathForNextStart(t *testing.T) {
 		t.Fatalf("normal start blueprint path = %q, want fresh path distinct from %q", nextRun.BlueprintPath, seed.Path)
 	}
 
-	// Re-arm stale pending path belonging to childRun and confirm ResolvePlanForStart passes over it.
+	// Re-arm stale pending path belonging to childRun and confirm that it no longer waits.
 	testutil.FailErr(t, "re-arm stale pending path", f.mgr.Blueprints.Scaffold.SetPendingBlueprintLaunchPath(ctx, f.sess.ID, seed.Path))
-	resolved, err := f.mgr.Blueprints.ResolvePlanForStart(ctx, api.StartWorkflowRunRequest{Request: "pass over owned"}, testdbseed.DefaultProjectID, "", normalManifest.ID, f.sess.ID, "")
-	testutil.FailErr(t, "ResolvePlanForStart over owned pending path", err)
-	if resolved == "" || resolved == seed.Path {
-		t.Fatalf("ResolvePlanForStart = %q, want fresh path skipping owned %q", resolved, seed.Path)
+	if waiting, err := f.mgr.Blueprints.WaitingPlan(ctx, testdbseed.DefaultProjectID, f.sess.ID); err != nil || waiting != "" {
+		t.Fatalf("waiting plan = %q, err = %v, want none", waiting, err)
 	}
 }

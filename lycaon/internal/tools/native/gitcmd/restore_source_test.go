@@ -1,44 +1,59 @@
 package gitcmd
 
 import (
-	"os"
-	"path/filepath"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
-func TestRestoreFolderFromSourceTakesEveryNamedFile(t *testing.T) {
+func TestRestoreFolderFromSourceKeepsExactNames(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	names := []string{"forms/plain.txt", "forms/trailing ", "forms/\u00e9.txt"}
+	h.git("reset", "-q", "--hard")
+	names := []string{" sub first.txt", "sub/line\nbreak.txt ", "sub/\"ü\".txt", "sub/plain.txt", "sub/[a].txt"}
 	for _, name := range names {
 		h.write(name, "old\n")
 	}
-	h.git("add", "--", "forms")
+	h.git("add", "-A")
 	h.git("commit", "-q", "-m", "old")
+	h.git("tag", "old")
+	h.git("mv", "sub/plain.txt", "sub/renamed.txt")
 	for _, name := range names {
-		h.write(name, "new\n")
+		if name != "sub/plain.txt" {
+			h.write(name, "new\n")
+		}
 	}
-	h.git("add", "--", "forms")
+	h.git("add", "-A")
 	h.git("commit", "-q", "-m", "new")
 
-	missing := h.exec("git", "restore", "--source", "no-such-ref", "--", "forms")
-	if missing.err == nil && missing.result.Status == 0 {
-		t.Fatalf("restoring from a ref that does not exist succeeded: %+v", missing.result)
+	if r := h.exec("git", "restore", "-s", "old", "sub"); r.err != nil || r.result.Status != 0 {
+		t.Fatalf("restore: %+v err=%v stderr=%q", r.result, r.err, r.stderr)
 	}
-
-	h.git("mv", "forms/plain.txt", "forms/moved.txt")
-
-	restored := h.exec("git", "restore", "--source", "HEAD~1", "--", "forms")
-	if restored.err != nil || restored.result.Status != 0 {
-		t.Fatalf("restore: %+v err=%v stderr=%q", restored.result, restored.err, restored.stderr)
-	}
-	for _, name := range names {
-		got, err := os.ReadFile(filepath.Join(h.root, filepath.FromSlash(name)))
-		testutil.FailErr(t, "read "+name, err)
-		if string(got) != "old\n" {
-			t.Errorf("%q holds %q, want the version of the source", name, got)
+	for _, name := range names[1:] {
+		if got := h.read(name); got != "old\n" {
+			t.Errorf("%q = %q after the restore", name, got)
 		}
+	}
+	if got := h.read(names[0]); got != "new\n" {
+		t.Errorf("the restore reached %q outside its folder: %q", names[0], got)
+	}
+	if !h.absent("sub/renamed.txt") {
+		t.Error("a file absent from the source stayed")
+	}
+	if r := h.exec("git", "restore", "-s", "old", "."); r.err != nil || r.result.Status != 0 {
+		t.Fatalf("restore everything: %+v err=%v stderr=%q", r.result, r.err, r.stderr)
+	}
+	if got := h.read(names[0]); got != "old\n" {
+		t.Errorf("%q = %q after the restore", names[0], got)
+	}
+}
+
+func TestRestoreFolderReportsAnUnknownSource(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.git("reset", "-q", "--hard")
+	r := h.exec("git", "restore", "-s", "no-such-commit", "sub")
+	if r.err != nil || r.result.Status != 128 || r.result.EffectCertainty != toolcontract.EffectNone {
+		t.Fatalf("restore: %+v err=%v stderr=%q", r.result, r.err, r.stderr)
 	}
 }

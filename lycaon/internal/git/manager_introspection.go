@@ -291,28 +291,29 @@ func (m *gitBranchManager) Branches(ctx context.Context, projectDir string, maxB
 	if curErr != nil {
 		current = ""
 	}
-	out, code, err := gitexec.Run(ctx, dir, []string{"for-each-ref",
+	var branches []GitBranchEntry
+	diag, code, err := gitexec.RunLines(ctx, dir, []string{"for-each-ref",
 		"--format=%(refname:short)",
 		"refs/heads/",
-	}, hermeticOpts(0))
-	if err != nil {
-		return nil, err
-	}
-	if code != 0 {
-		return nil, fmt.Errorf("git for-each-ref failed: %s", strings.TrimSpace(string(out)))
-	}
-	var branches []GitBranchEntry
-	for _, name := range strings.Split(string(out), "\n") {
+	}, hermeticOpts(0), func(line []byte) error {
+		if len(branches) >= maxBranches {
+			return nil
+		}
+		name := string(line)
 		if name == "" {
-			continue
+			return nil
 		}
 		branches = append(branches, GitBranchEntry{
 			Name:    name,
 			Current: name == current,
 		})
-		if len(branches) >= maxBranches {
-			break
-		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if code != 0 {
+		return nil, fmt.Errorf("git for-each-ref failed: %s", strings.TrimSpace(string(diag)))
 	}
 	return branches, nil
 }

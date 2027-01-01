@@ -164,7 +164,7 @@ func TestReconcileCheckpointRootsKeepsAttachedRoots(t *testing.T) {
 		store := New(stateRoot, projectDir, storetest.New(t, testdbseed.DefaultProjectID).Checkpoints)
 		testutil.FailErr(t, "seed checkpoint root", os.MkdirAll(store.root, 0o700))
 	}
-	removed, err := ReconcileRoots(stateRoot, []string{liveRoot})
+	removed, err := ReconcileRoots(t.Context(), stateRoot, heldRoots{liveRoot})
 	testutil.FailErr(t, "reconcile checkpoint roots", err)
 	if removed != 1 {
 		t.Fatalf("removed = %d, want 1", removed)
@@ -200,7 +200,7 @@ func TestReconcileCheckpointRootsKeepsWhatARootMayName(t *testing.T) {
 				trees[folder] = enginepaths.ProjectCheckpointDir(enginepaths.SessionCheckpointsRootUnder(stateRoot), folder)
 				testutil.FailErr(t, "seed checkpoints", os.MkdirAll(trees[folder], 0o700))
 			}
-			_, err := ReconcileRoots(stateRoot, []string{tc.live})
+			_, err := ReconcileRoots(t.Context(), stateRoot, heldRoots{tc.live})
 			testutil.FailErr(t, "reconcile checkpoint roots", err)
 			for folder, want := range kept {
 				if _, err := os.Stat(trees[folder]); (err == nil) != want {
@@ -218,7 +218,7 @@ func TestReconcileCheckpointRootsKeepsARootTypedInOtherLetters(t *testing.T) {
 	stored := testutil.FolderTypedInOtherLetters(t, base)
 	store := New(stateRoot, stored, storetest.New(t, testdbseed.DefaultProjectID).Checkpoints)
 	testutil.FailErr(t, "save checkpoints", os.MkdirAll(store.root, 0o700))
-	removed, err := ReconcileRoots(stateRoot, []string{stored})
+	removed, err := ReconcileRoots(t.Context(), stateRoot, heldRoots{stored})
 	testutil.FailErr(t, "reconcile checkpoint roots", err)
 	if _, statErr := os.Stat(store.root); statErr != nil || removed != 0 {
 		t.Fatalf("an attached root lost its checkpoints: removed %d, %v", removed, statErr)
@@ -254,7 +254,7 @@ func TestCheckpointsOutliveAMoveBehindALink(t *testing.T) {
 	if len(man.Paths) != 2 {
 		t.Errorf("the checkpoint holds %d files, want both", len(man.Paths))
 	}
-	removed, err := ReconcileRoots(store.stateRoot, []string{folder})
+	removed, err := ReconcileRoots(t.Context(), store.stateRoot, heldRoots{folder})
 	testutil.FailErr(t, "reconcile", err)
 	if removed != 0 {
 		t.Errorf("the clean-up removed %d trees of an attached root", removed)
@@ -286,7 +286,7 @@ func TestRewindOfAnEarlierVersionIsFoundAfterAMove(t *testing.T) {
 	testutil.FailErr(t, "keep it as an earlier version did", os.Rename(
 		filepath.Join(trees, enginepaths.SavedRootKey(link)), filepath.Join(trees, enginepaths.ProjectKey(link))))
 
-	_, err = ReconcileRoots(store.stateRoot, []string{link})
+	_, err = ReconcileRoots(t.Context(), store.stateRoot, heldRoots{link})
 	testutil.FailErr(t, "reconcile", err)
 	loaded, err := LoadOperationJournal(store.stateRoot, op)
 	testutil.FailErr(t, "find the interrupted rewind", err)

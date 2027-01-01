@@ -14,6 +14,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/eventoutbox"
 	"github.com/lycaon/lycaon/internal/events"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -39,10 +40,12 @@ func TestPromotionWritesCommitWithTheirEventAndOnlyInTheirState(t *testing.T) {
 	reg.SetEventOutbox(outbox)
 	p, err := reg.Create(ctx, project.CreateParams{Draft: true})
 	testutil.FailErr(t, "create draft", err)
-	_, err = reg.CreatePromotion(ctx, p.ID, t.TempDir(), false)
+	destination := t.TempDir()
+	_, err = reg.CreatePromotion(ctx, p.ID, destination, false)
 	testutil.FailErr(t, "create promotion", err)
 
-	const identity = "dev=42&ino=9001"
+	identity, err := fspath.EntryIdentity(destination)
+	testutil.FailErr(t, "identify the destination", err)
 	advance := func(from, to project.PromotionPhase) func() error {
 		return func() error {
 			_, err := reg.AdvancePromotion(ctx, p.ID, from, to, "source", "manifest", project.PromotionRecoveryNone)
@@ -222,5 +225,34 @@ func TestPatchAndSetCoverPreserveLeftoverDraftNotice(t *testing.T) {
 	testutil.FailErr(t, "set cover", err)
 	if covered.LeftoverDraft != wantLeftover {
 		t.Fatalf("SetCover LeftoverDraft = %q, want %q", covered.LeftoverDraft, wantLeftover)
+	}
+}
+
+// A save does not finish on a folder that went after its files were checked.
+func TestPromotionIsNotCommittedToAFolderThatIsGone(t *testing.T) {
+	t.Setenv("LYCAON_CONFIG_DIR", t.TempDir())
+	ctx := t.Context()
+	reg := project.NewSQLRegistry(testdbfixture.Open(t, "promotion.db"))
+	p, err := reg.Create(ctx, project.CreateParams{Draft: true})
+	testutil.FailErr(t, "create draft", err)
+	destination := filepath.Join(t.TempDir(), "destination")
+	testutil.FailErr(t, "create the destination", os.Mkdir(destination, 0o700))
+	_, err = reg.CreatePromotion(ctx, p.ID, destination, false)
+	testutil.FailErr(t, "create promotion", err)
+	for _, phases := range [][2]project.PromotionPhase{{project.PromotionQueued, project.PromotionStaged}, {project.PromotionStaged, project.PromotionInstalled}} {
+		_, err = reg.AdvancePromotion(ctx, p.ID, phases[0], phases[1], "source", "manifest", project.PromotionRecoveryNone)
+		testutil.FailErr(t, "advance promotion", err)
+	}
+	identity, err := fspath.EntryIdentity(destination)
+	testutil.FailErr(t, "identify the destination", err)
+	testutil.FailErr(t, "take the destination away", os.Rename(destination, destination+"-aside"))
+
+	if _, err := reg.CommitPromotion(ctx, p.ID, identity); err == nil {
+		t.Fatal("the save finished on a folder that is gone")
+	}
+	current, err := reg.Get(ctx, p.ID)
+	testutil.FailErr(t, "read project", err)
+	if !current.IsDraft || current.Promotion == nil || current.Promotion.Phase != project.PromotionInstalled {
+		t.Fatalf("project after the refused save = draft %v, promotion %+v", current.IsDraft, current.Promotion)
 	}
 }

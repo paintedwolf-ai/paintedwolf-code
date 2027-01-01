@@ -97,6 +97,11 @@ func (s *Handler) HandleApplySearchReplacement(w http.ResponseWriter, r *http.Re
 		s.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, "origin_project_id is required")
 		return
 	}
+	release := requestscope.BeginRuntime(s.mutationGate, s.responses, w, r, origin)
+	if release == nil {
+		return
+	}
+	defer release()
 	p, ok := requestscope.ProjectByID(s.projectRegistry, s.responses, w, r, origin)
 	if !ok {
 		return

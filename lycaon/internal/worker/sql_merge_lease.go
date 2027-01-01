@@ -51,6 +51,15 @@ func (s *SQLStore) RenewMergeApply(ctx context.Context, jobID, claimToken string
 	return n == 1, nil
 }
 
+// ExpireMergeApply ends the claim of a landing that stays interrupted, so that
+// the next attempt can take it over at once.
+func (s *SQLStore) ExpireMergeApply(ctx context.Context, jobID, claimToken string) error {
+	_, err := s.queries.RenewWorkerJobMergeClaim(ctx, db.RenewWorkerJobMergeClaimParams{
+		ID: jobID, ClaimToken: db.NullString(claimToken),
+	})
+	return err
+}
+
 // ReleaseMergeApply returns an applying branch to pending under its claim.
 func (s *SQLStore) ReleaseMergeApply(ctx context.Context, jobID, claimToken string) error {
 	jobID = strings.TrimSpace(jobID)
