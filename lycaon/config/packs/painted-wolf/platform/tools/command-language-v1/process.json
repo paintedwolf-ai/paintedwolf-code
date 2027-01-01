@@ -500,7 +500,7 @@
         "child_executions"
       ],
       "example": {
-        "program": "subscribe --preview \"$db/records.db\" \"SELECT task_id FROM tasks\"",
+        "program": "subscribe --preview \"$db/records.db\" \"SELECT id FROM tasks WHERE kind = 'worker'\"",
         "stdout": "",
         "status": 0,
         "kind": "documented-output-example; setup defined by fixture corpus; metadata/job identities synthetic",

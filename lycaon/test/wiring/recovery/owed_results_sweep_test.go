@@ -35,7 +35,7 @@ func (s owedScenario) String() string {
 
 func owedScenarios() []owedScenario {
 	var all []owedScenario
-	for _, kind := range []owedKind{owedWorker, owedQuestion, owedScan} {
+	for _, kind := range []owedKind{owedWorker, owedQuestion, owedScan, owedWatch} {
 		for _, state := range []owedState{owedIdle, owedBusy, owedWaiting} {
 			all = append(all, owedScenario{kind, state, false}, owedScenario{kind, state, true})
 		}
@@ -45,7 +45,7 @@ func owedScenarios() []owedScenario {
 
 // owedTables are the tables whose commits carry a finish to its session. A
 // kill at another commit leaves the same facts as one at its neighbour.
-var owedTables = []string{"owed_results", "worker_jobs", "worker_results", "worker_decisions", "code_scans", "wait_leases", "prompt_submissions", "turns", "session_entries"}
+var owedTables = []string{"owed_results", "worker_jobs", "worker_results", "worker_decisions", "code_scans", "wait_leases", "prompt_submissions", "turns", "session_entries", "watch_query_subscriptions", "watch_query_deliveries"}
 
 func writesTo(point string, tables ...string) bool {
 	return slices.ContainsFunc(strings.Fields(point), func(op string) bool {
@@ -56,7 +56,7 @@ func writesTo(point string, tables ...string) bool {
 
 // owedPoints are the commits between which a finish is on its way: from the
 // one before the session is owed it to the one after it was shown.
-func owedPoints(points []string) []string {
+func owedPoints(points []string, kind owedKind) []string {
 	carrying := slices.DeleteFunc(points, func(point string) bool { return !writesTo(point, owedTables...) })
 	isRow := func(point string) bool { return writesTo(point, "owed_results") }
 	opened := slices.IndexFunc(carrying, isRow)
@@ -64,6 +64,14 @@ func owedPoints(points []string) []string {
 		return nil
 	}
 	shown := opened + 1 + slices.IndexFunc(carrying[opened+1:], isRow)
+	if kind == owedWatch {
+		// The fire is owed after the worker's end, which may be shown before it.
+		for i, point := range carrying {
+			if isRow(point) {
+				shown = i
+			}
+		}
+	}
 	return carrying[max(opened-1, 0):min(shown+2, len(carrying))]
 }
 
@@ -141,7 +149,7 @@ func TestFinishReachesItsSessionOnceAcrossKills(t *testing.T) {
 		if !r.scenario.killed() {
 			continue
 		}
-		for _, point := range owedPoints(readCommitPoints(t, r.dir)) {
+		for _, point := range owedPoints(readCommitPoints(t, r.dir), r.scenario.kind) {
 			killed = append(killed, &run{scenario: r.scenario, point: point})
 		}
 	}
