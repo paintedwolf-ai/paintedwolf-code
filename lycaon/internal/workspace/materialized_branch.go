@@ -199,6 +199,11 @@ func settleMaterializedBranchView(ctx context.Context, view *branchLayeredView) 
 
 func (m *Manager) settleMaterializedRuntime(ctx context.Context, branchRoot string) error {
 	clean := filepath.Clean(branchRoot)
+	leave, err := holdFolder(ctx, clean, soleUse)
+	if err != nil {
+		return err
+	}
+	defer leave()
 	branchClaimsMu.RLock()
 	rec := branchClaimStates[clean]
 	branchClaimsMu.RUnlock()
@@ -322,23 +327,9 @@ func (m *Manager) offerMaterializedBranch(root, jobID string, meta JobMeta) {
 	branchClaimsMu.Lock()
 	defer branchClaimsMu.Unlock()
 	if _, known := branchClaimStates[root]; !known {
-		// Reopening clears the folder's working area, so one caller reopens it and the others get that view.
-		turn := make(chan struct{}, 1)
 		branchClaimStates[root] = branchClaimRecord{
 			state: snapshotFromJobMeta(root, meta),
 			reopen: func(ctx context.Context) (*branchLayeredView, error) {
-				select {
-				case turn <- struct{}{}:
-					defer func() { <-turn }()
-				case <-ctx.Done():
-					return nil, ctx.Err()
-				}
-				branchClaimsMu.RLock()
-				open := branchClaimStates[root].layered
-				branchClaimsMu.RUnlock()
-				if open != nil {
-					return open, nil
-				}
 				view, err := m.reopenMaterializedBranch(ctx, root, jobID)
 				return view, branchUnreadable(ctx, m.placement.stateRoot, root, err)
 			},
@@ -387,10 +378,11 @@ func (m *Manager) republishLostCheckpoint(ctx context.Context, branchRoot string
 
 // restoreCheckpoint publishes a lost checkpoint again under its own id, or fails with ErrContentChanged.
 func restoreCheckpoint(ctx context.Context, stateRoot, branchRoot string, meta JobMeta) error {
-	view, handled, err := branchCaptureView(ctx, stateRoot, branchRoot)
+	view, handled, leave, err := branchCaptureView(ctx, stateRoot, branchRoot)
 	if err != nil || !handled {
 		return err
 	}
+	defer leave()
 	_, err = publishLayeredCheckpoint(ctx, branchRoot, view, meta.LastPublishedCheckpointID, meta.LastPublishedCheckpointDigest, nil)
 	return err
 }
@@ -505,20 +497,29 @@ func (m *Manager) adoptRecoveredMaterializedView(ctx context.Context, branchRoot
 }
 
 // materializedViewOf finds a branch's materialized view: the live one, one an earlier process left
-// that recovery offered, or, for a read alone, one reopened just to list changes.
+// that recovery offered, or, for a read alone, one reopened just to list changes. The read holds the
+// folder until it is closed.
 func materializedViewOf(ctx context.Context, stateRoot, branchRoot string, storage *recovery.WorkingProof) (*branchRead, bool, error) {
-	clean := filepath.Clean(branchRoot)
-	branchClaimsMu.RLock()
-	rec, ok := branchClaimStates[clean]
-	branchClaimsMu.RUnlock()
-	if ok && rec.claimed != nil && rec.claimed.Prepared != nil {
-		return &branchRead{PreparedView: rec.claimed.Prepared}, rec.claimed.Prepared.Facts.PreparationKind == adapter.PreparationMaterialized, nil
+	rec, leave, err := enterFolder(ctx, branchRoot, sharedUse)
+	if err != nil {
+		return nil, true, err
 	}
-	if ok && rec.reopen != nil {
-		if _, err := rec.reopen(ctx); err != nil {
-			return nil, true, err
+	return materializedViewIn(ctx, stateRoot, branchRoot, storage, rec, leave)
+}
+
+// materializedViewIn is materializedViewOf in a folder that the caller holds and passes on.
+func materializedViewIn(ctx context.Context, stateRoot, branchRoot string, storage *recovery.WorkingProof, rec branchClaimRecord, leave func()) (read *branchRead, found bool, err error) {
+	defer func() {
+		if read == nil {
+			leave()
 		}
-		return materializedViewOf(ctx, stateRoot, clean, storage)
+	}()
+	clean := filepath.Clean(branchRoot)
+	if rec.claimed != nil && rec.claimed.Prepared != nil {
+		if rec.claimed.Prepared.Facts.PreparationKind != adapter.PreparationMaterialized {
+			return nil, false, nil
+		}
+		return &branchRead{PreparedView: rec.claimed.Prepared, leave: leave}, true, nil
 	}
 	manifest := enginepaths.StatManifestForBranchRoot(clean)
 	if _, err := os.Lstat(manifest); errors.Is(err, os.ErrNotExist) {
@@ -537,7 +538,7 @@ func materializedViewOf(ctx context.Context, stateRoot, branchRoot string, stora
 	if err != nil {
 		return nil, true, branchUnreadable(ctx, stateRoot, clean, err)
 	}
-	return &branchRead{PreparedView: view, temporary: true}, true, nil
+	return &branchRead{PreparedView: view, temporary: true, leave: leave}, true, nil
 }
 
 func reopenForRead(ctx context.Context, stateRoot, branchRoot, manifest string, storage *recovery.WorkingProof) (*adapter.PreparedView, error) {
