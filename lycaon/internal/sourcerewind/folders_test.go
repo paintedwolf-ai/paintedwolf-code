@@ -171,7 +171,8 @@ func TestFileAndFolderChangePlacesAfterEveryStop(t *testing.T) {
 				testutil.FailErr(t, "verify", whole.op.Verify())
 				after := whole.tree(t)
 				for _, file := range whole.op.Files {
-					_, there := after[file.Target.Path]
+					mode, there := after[file.Target.Path]
+					there = there && !strings.HasPrefix(mode, "d")
 					if there != (file.Target.State != api.SourceVersionStateAbsent) {
 						t.Fatalf("after the rewind = %v, want %s %s", after, file.Target.Path, file.Target.State)
 					}

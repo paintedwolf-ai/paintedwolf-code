@@ -2,6 +2,7 @@ package sourcerewind
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path"
@@ -74,24 +75,42 @@ func (f File) replacesFolder() bool {
 
 func (f File) folderAt(at string) bool {
 	info, err := os.Lstat(f.abs(at))
-	return err == nil && info.IsDir()
+	return err == nil && info.IsDir() && f.fileAbove(at) == ""
 }
 
 func (f File) abs(at string) string {
 	return filepath.Join(f.RootPath, filepath.FromSlash(at))
 }
 
-// fileAbove names the entry that stands where at needs a folder.
+// fileAbove names the file or link that stands where at needs a folder. A link
+// counts as such an entry: what it leads to is not below the name.
 func (f File) fileAbove(at string) string {
-	for above := path.Dir(at); above != "."; above = path.Dir(above) {
-		if info, err := os.Lstat(f.abs(above)); err == nil {
-			if info.IsDir() {
-				return ""
-			}
-			return above
+	for i, c := range at {
+		if c != '/' {
+			continue
+		}
+		info, err := os.Lstat(f.abs(at[:i]))
+		if err != nil {
+			return ""
+		}
+		if !info.IsDir() {
+			return at[:i]
 		}
 	}
 	return ""
+}
+
+// check reports how the disk differs from a version.
+func (f File) check(v sourceledger.RestorableVersion) error {
+	above := f.fileAbove(v.Path)
+	switch {
+	case above == "":
+		return endpoint(f.RootPath, v).Check()
+	case v.State == api.SourceVersionStateAbsent:
+		return nil
+	default:
+		return fmt.Errorf("%s is not a folder that holds %s", above, v.Path)
+	}
 }
 
 func below(folder, name string) bool { return strings.HasPrefix(name, folder+"/") }

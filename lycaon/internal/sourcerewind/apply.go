@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"slices"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/fseffect"
@@ -300,14 +299,7 @@ func (s *Service) applyFile(ctx context.Context, o *Operation, index int, revers
 
 // Verify confirms that every step is complete, including that old names are gone.
 func (o *Operation) Verify() error {
-	for i, f := range o.Files {
-		// The name of a file that left the folder now leads through the entry
-		// that took the folder's place.
-		if f.Target.State == api.SourceVersionStateAbsent && slices.ContainsFunc(o.Files[i+1:], func(above File) bool {
-			return above.RootPath == f.RootPath && len(above.Folders) > 0 && below(above.Target.Path, f.Target.Path)
-		}) {
-			continue
-		}
+	for _, f := range o.Files {
 		if err := f.step(false).require(fseffect.StepDone); err != nil {
 			return err
 		}

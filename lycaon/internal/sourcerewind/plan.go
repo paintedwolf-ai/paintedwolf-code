@@ -128,11 +128,11 @@ func (s *Service) Prepare(ctx context.Context, p *project.Project, sessionID str
 			continue
 		}
 		// Someone may already have put the file back, or moved it out of the way.
-		if file.Expected.Path == file.Target.Path && endpoint(root, file.Target).Check() == nil {
+		if file.Expected.Path == file.Target.Path && f.check(file.Target) == nil {
 			op.Settled = append(op.Settled, f)
 			continue
 		}
-		if err := endpoint(root, file.Expected).Check(); err != nil && !f.replacesFolder() {
+		if err := f.check(file.Expected); err != nil && !f.replacesFolder() {
 			if file.Expected.State == api.SourceVersionStateAbsent {
 				issue("destination_occupied")
 			} else {
