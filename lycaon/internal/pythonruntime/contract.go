@@ -197,7 +197,10 @@ type ExecutionResult struct {
 	Settlement      *SettlementReport   `json:"settlement,omitempty"`
 	OutsidePaths    *OutsidePathSummary `json:"-"`
 	GuestStderr     string              `json:"guest_stderr,omitempty"`
-	Diagnostics     []string            `json:"diagnostics,omitempty"`
+	// StdoutCut and StderrCut say the guest wrote more than was captured.
+	StdoutCut   bool     `json:"-"`
+	StderrCut   bool     `json:"-"`
+	Diagnostics []string `json:"diagnostics,omitempty"`
 }
 
 // Runtime executes isolated Portable Python invocations against a compiled

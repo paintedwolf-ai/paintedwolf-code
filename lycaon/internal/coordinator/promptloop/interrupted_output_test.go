@@ -197,6 +197,7 @@ func TestPromotionCountsAsChangedFiles(t *testing.T) {
 				reg := toolstest.NewRegistry()
 				testutil.FailErr(t, "register promote_overlay", reg.Register("promote_overlay", func(_ context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
 					tc.Effects.Out.OverlayPromotion = promotion
+					tc.Effects.Out.NoteFilesChanged()
 					return landed, nil
 				}))
 				deps := promptloop.StoreDeps(sessions)

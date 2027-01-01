@@ -109,15 +109,29 @@ func TestRewindOwesWhatItCutButStillKnowsOf(t *testing.T) {
 		testutil.FailErr(t, "rewind", err)
 		testutil.FailErr(t, "commit rewind", tx.Commit())
 	}
+	// A store reserves connection capacity until its test ends, so each one
+	// belongs to a test of its own.
+	stateAfter := func(t *testing.T, kind owedresults.Kind, shown bool, cuts ...int) owedRewindState {
+		t.Helper()
+		var state owedRewindState
+		if !t.Run(fmt.Sprintf("cuts=%v", cuts), func(t *testing.T) {
+			st, sess, occ := seedOwedRewindFixture(t, kind, shown)
+			for _, cut := range cuts {
+				rewindTo(t, st, sess.ID, cut)
+			}
+			state = readOwedRewindState(t, st.core.db, sess.ID, occ)
+		}) {
+			t.FailNow()
+		}
+		return state
+	}
 	for _, kind := range []owedresults.Kind{owedresults.KindWorkerResult, owedresults.KindWorkerQuestion, owedresults.KindScan, owedresults.KindProcess} {
 		for _, shown := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s/shown=%t", kind, shown), func(t *testing.T) {
 				t.Parallel()
 				direct := make([]owedRewindState, 4)
 				for cut := range 4 {
-					st, sess, occ := seedOwedRewindFixture(t, kind, shown)
-					rewindTo(t, st, sess.ID, cut)
-					got := readOwedRewindState(t, st.core.db, sess.ID, occ)
+					got := stateAfter(t, kind, shown, cut)
 					direct[cut] = got
 					var want owedRewindState
 					switch {
@@ -140,12 +154,11 @@ func TestRewindOwesWhatItCutButStillKnowsOf(t *testing.T) {
 				}
 				for first := range 4 {
 					for second := 0; second <= first; second++ {
-						st, sess, occ := seedOwedRewindFixture(t, kind, shown)
-						rewindTo(t, st, sess.ID, first)
+						cuts := []int{first}
 						if second < first {
-							rewindTo(t, st, sess.ID, second)
+							cuts = append(cuts, second)
 						}
-						got := readOwedRewindState(t, st.core.db, sess.ID, occ)
+						got := stateAfter(t, kind, shown, cuts...)
 						if got != direct[second] {
 							t.Fatalf("rewind %d -> %d: got %+v, want direct(%d) = %+v", first, second, got, second, direct[second])
 						}

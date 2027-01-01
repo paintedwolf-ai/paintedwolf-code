@@ -10114,6 +10114,8 @@ type SourceChatLocation struct {
 	ID string `json:"id"`
 	// The root chat the location belongs to.
 	SessionID string `json:"session_id"`
+	// The worker whose row under Workers holds this location. Absent for a location in the outside section.
+	WorkspaceKey string `json:"workspace_key,omitempty"`
 	// The project's outside namespace, which addresses the location's files in source history.
 	RootID string `json:"root_id"`
 	// The anchor's outside-namespace path, its host path without the leading slash.
@@ -12288,7 +12290,7 @@ type ToolResult struct {
 	UiVisibility ToolResultUiVisibility `json:"ui_visibility,omitempty"`
 	// Producer-stated worker dispatch identity.
 	Dispatch *WorkerDispatch `json:"dispatch,omitempty"`
-	// What an instruct_worker call did.
+	// What an instruction to a worker did.
 	Instruction *WorkerInstructReceipt `json:"instruction,omitempty"`
 	// Producer-stated asynchronous or lifecycle completion fact.
 	Completion *ToolCompletion `json:"completion,omitempty"`
@@ -12961,7 +12963,7 @@ type ViewSelection struct {
 type ViewWorkerFile struct {
 	// Worker workspace key addressing the worker workspace.
 	WorkspaceKey string `json:"workspace_key"`
-	// Worker session name (the board name, matching instruct_worker).
+	// Worker session name (the board name, as its instructions name it).
 	WorkerName string `json:"worker_name"`
 	RootID     string `json:"root_id"`
 	// Root-relative slash path.

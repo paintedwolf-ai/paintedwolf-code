@@ -24579,7 +24579,7 @@ components:
         instruction:
           x-go-pointer: true
           $ref: '#/components/schemas/WorkerInstructReceipt'
-          description: What an instruct_worker call did.
+          description: What an instruction to a worker did.
         completion:
           x-go-pointer: true
           $ref: '#/components/schemas/ToolCompletion'
@@ -35301,7 +35301,7 @@ components:
         worker_name:
           type: string
           minLength: 1
-          description: Worker session name (the board name, matching instruct_worker).
+          description: Worker session name (the board name, as its instructions name it).
         root_id:
           type: string
           format: uuid
@@ -36586,7 +36586,9 @@ components:
         - ready
         - cleared
         - gone
-      description: Lifecycle state of a worker's own copy of the project in a session family.
+        - none
+      description: |
+        Lifecycle state of a worker's own copy of the project in a session family. A worker in state none has no copy; its row holds only its scratch folder.
     WorkerWorkspaceRoot:
       x-go-generate: true
       type: object
@@ -39597,6 +39599,10 @@ components:
           type: string
           format: uuid
           description: The root chat the location belongs to.
+        workspace_key:
+          type: string
+          format: uuid
+          description: The worker whose row under Workers holds this location. Absent for a location in the outside section.
         root_id:
           type: string
           format: uuid

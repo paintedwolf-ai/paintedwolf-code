@@ -66,8 +66,8 @@ type OutputRow struct {
 	Text              string
 }
 
-// OutputTask bounds one job's rows. Bytes before Head are no longer retained,
-// the last of them in chunk Evicted. Bytes from Held to End are written but
+// OutputTask bounds one job's rows. Bytes before Head are no longer retained or
+// were never screened, the last of them in chunk Evicted. Bytes from Held to End are written but
 // kept back, the first of them in chunk HeldSeq.
 type OutputTask struct {
 	ID               string
@@ -246,6 +246,11 @@ func (r *Output) jobRows(ctx context.Context, proc *Process, last uint64, task *
 			return nil, err
 		}
 		pending -= int64(begun)
+	}
+	// Chunks that begin in output no screening saw are lost like dropped ones.
+	for len(retained) > 0 && retained[0].Cursor < projection.unseen {
+		task.Head, task.Evicted = retained[0].Cursor+int64(len(retained[0].Text)), retained[0].Seq
+		retained = retained[1:]
 	}
 	screened := make(map[uint64]string, len(projection.Chunks))
 	for _, chunk := range projection.Chunks {

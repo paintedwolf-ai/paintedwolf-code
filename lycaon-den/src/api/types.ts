@@ -9203,7 +9203,7 @@ export interface components {
             ui_visibility?: components["schemas"]["ToolResultUiVisibility"];
             /** @description Producer-stated worker dispatch identity. */
             dispatch?: components["schemas"]["WorkerDispatch"];
-            /** @description What an instruct_worker call did. */
+            /** @description What an instruction to a worker did. */
             instruction?: components["schemas"]["WorkerInstructReceipt"];
             /** @description Producer-stated asynchronous or lifecycle completion fact. */
             completion?: components["schemas"]["ToolCompletion"];
@@ -13610,7 +13610,7 @@ export interface components {
              * @description Worker workspace key addressing the worker workspace.
              */
             workspace_key: string;
-            /** @description Worker session name (the board name, matching instruct_worker). */
+            /** @description Worker session name (the board name, as its instructions name it). */
             worker_name: string;
             /** Format: uuid */
             root_id: string;
@@ -14169,10 +14169,10 @@ export interface components {
             references: components["schemas"]["NavigationReference"][];
         };
         /**
-         * @description Lifecycle state of a worker's own copy of the project in a session family.
+         * @description Lifecycle state of a worker's own copy of the project in a session family. A worker in state none has no copy; its row holds only its scratch folder.
          * @enum {string}
          */
-        WorkerWorkspaceState: "preparing" | "recovering" | "volume_unavailable" | "ready" | "cleared" | "gone";
+        WorkerWorkspaceState: "preparing" | "recovering" | "volume_unavailable" | "ready" | "cleared" | "gone" | "none";
         WorkerWorkspaceRoot: {
             /** Format: uuid */
             captured_root_id: string;
@@ -15561,6 +15561,11 @@ export interface components {
              * @description The root chat the location belongs to.
              */
             session_id: string;
+            /**
+             * Format: uuid
+             * @description The worker whose row under Workers holds this location. Absent for a location in the outside section.
+             */
+            workspace_key?: string;
             /**
              * Format: uuid
              * @description The project's outside namespace, which addresses the location's files in source history.

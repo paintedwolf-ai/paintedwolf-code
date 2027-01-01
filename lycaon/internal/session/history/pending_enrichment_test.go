@@ -674,5 +674,6 @@ func publishTestSynthesisOutcome(ctx context.Context, svc *Service, info compact
 	if err != nil {
 		return false, err
 	}
-	return svc.continuationEnricher().publishWithRevision(ctx, info, snapshot, enriched, chunkRevision)
+	sc := compaction.NewSimpleCompactor(compaction.DefaultCompactionConfig(), nil)
+	return svc.continuationEnricher().publishWithRevision(ctx, sc, info, snapshot, enriched, chunkRevision)
 }
