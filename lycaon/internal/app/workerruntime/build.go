@@ -128,7 +128,6 @@ func (r *Runtime) BuildWorkers(ctx context.Context, deps Dependencies) error {
 		Runs:          deps.Workflows.Manager.Policy,
 		ActiveRuns:    deps.Workflows.Store.Runs,
 		HeadSHA:       deps.Git,
-		GitDiff:       workerplan.NewGitDiffAdapter(deps.Git),
 		Checks:        deps.Sessions.Manager.Verification,
 		Jobs:          r.Tasks,
 		Security:      deps.Scanning.Closeout,

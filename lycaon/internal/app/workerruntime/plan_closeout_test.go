@@ -2,6 +2,8 @@ package workerruntime
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/app/workflows"
@@ -10,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerplan/plantest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -189,7 +192,7 @@ func TestDeliveringRoundRecordsItsCriteriaOutcomes(t *testing.T) {
 	testutil.FailErr(t, "admit round", err)
 
 	task := &api.WorkerTask{ID: jobID, ParentSessionID: "parent"}
-	got := runtime.roundCriteriaOutcomes(t.Context(), task, "", true, "", worker.RoundChanges{}, nil)
+	got := runtime.roundCriteriaOutcomes(t.Context(), task, true, "", worker.RoundChanges{}, nil)
 	want := workerrecords.EncodeCriteriaOutcomes([]workerrecords.CriterionOutcome{
 		{Criterion: "job:complete", Passed: true},
 		{Criterion: "summary:present", Detail: "summary_empty"},
@@ -197,7 +200,47 @@ func TestDeliveringRoundRecordsItsCriteriaOutcomes(t *testing.T) {
 	if got != want {
 		t.Fatalf("outcomes = %s, want %s", got, want)
 	}
-	if none := runtime.roundCriteriaOutcomes(t.Context(), &api.WorkerTask{ID: "no-such-job", ParentSessionID: "parent"}, "", true, "", worker.RoundChanges{}, nil); none != workerrecords.EncodeCriteriaOutcomes(nil) {
+	if none := runtime.roundCriteriaOutcomes(t.Context(), &api.WorkerTask{ID: "no-such-job", ParentSessionID: "parent"}, true, "", worker.RoundChanges{}, nil); none != workerrecords.EncodeCriteriaOutcomes(nil) {
 		t.Fatalf("a job of no worker produced outcomes %s", none)
+	}
+}
+
+// What a person edits in the project while a worker runs is not the worker's work.
+func TestAPersonsEditMeetsNoWorkersCriterion(t *testing.T) {
+	database := testdbfixture.Open(t, "round-person.db")
+	project := t.TempDir()
+	edited := filepath.Join(project, "edited.txt")
+	testutil.FailErr(t, "write the file", os.WriteFile(edited, []byte("before\n"), 0o600))
+	gittest.InitCommit(t, project, "baseline")
+	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, project)
+	testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
+	runtime := New(database, nil, worker.WorkersConfig{})
+	plan := plantest.Deps(runtime.Records)
+	plan.Jobs = runtime.Tasks
+	runtime.Plan = plantest.New(t, plan)
+	runtime.Queue.SetRoundDeliveryHooks(runtime.roundCriteriaOutcomes, runtime.NotifySettledPlanCloseout)
+	actor := workerrecords.Actor{SessionID: "parent", Role: workerrecords.RoleCoordinator, PrincipalID: "parent"}
+	created, err := runtime.Records.CreateWorker(t.Context(), actor, workerrecords.Op{ID: "create"}, workerrecords.WorkerSpec{
+		Name: "leg", AgentType: "implementer", ScopeMode: workerrecords.ScopeRead, Criteria: []string{"file:modified:edited.txt"},
+	})
+	testutil.FailErr(t, "create worker", err)
+	jobID, err := runtime.Queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
+		ParentSessionID: "parent", AgentType: "implementer", Prompt: "p", Brief: "b", ExecutionTarget: api.ExecutionTargetLocal, WorkspacePath: project,
+	})
+	testutil.FailErr(t, "enqueue", err)
+	_, err = runtime.Records.AdmitRound(t.Context(), actor, workerrecords.Op{ID: "round"}, created.WorkerID, workerrecords.RoundSpec{JobID: jobID, ExecutionTarget: "local"})
+	testutil.FailErr(t, "admit round", err)
+	claimed, err := runtime.Queue.ClaimNext(t.Context(), worker.ClaimRequest{ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
+	testutil.FailErr(t, "claim", err)
+	testutil.FailErr(t, "the person edits", os.WriteFile(edited, []byte("after\n"), 0o600))
+	won, err := runtime.Queue.Complete(t.Context(), claimed, api.WorkerResult{Status: string(api.WorkerSummaryStatusComplete), Summary: "done"})
+	testutil.FailErr(t, "complete", err)
+	if !won {
+		t.Fatal("completion lost its claim")
+	}
+	results, err := runtime.Records.Dispositions(t.Context(), actor, created.WorkerID)
+	testutil.FailErr(t, "read the result", err)
+	if len(results) != 1 || len(results[0].CriteriaOutcomes) != 1 || results[0].CriteriaOutcomes[0].Passed {
+		t.Fatalf("the worker was credited with the person's edit: %+v", results)
 	}
 }

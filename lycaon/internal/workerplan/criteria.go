@@ -2,12 +2,11 @@ package workerplan
 
 import (
 	"context"
-	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
-	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -33,40 +32,10 @@ const (
 	detailTargetEmpty     = "target_empty"
 )
 
-type gitDiffAdapter struct {
-	mgr *git.Manager
-}
-
-// NewGitDiffAdapter adapts mgr to GitDiffReader. A folder outside Git has no
-// diff: the round's own change report decides file criteria there.
-func NewGitDiffAdapter(mgr *git.Manager) GitDiffReader {
-	return gitDiffAdapter{mgr: mgr}
-}
-
-func (g gitDiffAdapter) HasUncommittedDiff(ctx context.Context, projectDir, path string) (bool, error) {
-	diff, err := g.mgr.Diff(ctx, projectDir, git.GitDiffOpts{Paths: []string{path}})
-	if errors.Is(err, git.ErrNotRepository) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return strings.TrimSpace(diff) != "", nil
-}
-
-func (g gitDiffAdapter) DiffFromRef(ctx context.Context, projectDir, baseSHA, path string) (bool, error) {
-	modified, err := g.mgr.DiffFromRef(ctx, projectDir, baseSHA, path)
-	if errors.Is(err, git.ErrNotRepository) {
-		return false, nil
-	}
-	return modified, err
-}
-
 // DeliveryInput is what a round delivered, for criteria evaluation.
 type DeliveryInput struct {
 	Worker        workerrecords.Worker
 	Job           *api.WorkerTask
-	ProjectDir    string
 	JobComplete   bool
 	Summary       string
 	ModifiedPaths []string
@@ -110,6 +79,7 @@ func (s *Service) EvaluateCriteria(ctx context.Context, in DeliveryInput) ([]wor
 	var checks []workercompletion.WorkerInvocationReceipt
 	var checkErr error
 	loaded := false
+	files := roundFiles{in: in, changed: changed}
 	out := make([]workerrecords.CriterionOutcome, 0, len(in.Worker.Criteria))
 	for _, criterion := range in.Worker.Criteria {
 		var detail string
@@ -131,7 +101,7 @@ func (s *Service) EvaluateCriteria(ctx context.Context, in DeliveryInput) ([]wor
 			continue
 		default:
 			var err error
-			detail, err = s.evaluateOne(ctx, criterion, in, changed)
+			detail, err = s.evaluateOne(ctx, criterion, &files)
 			if err != nil {
 				return nil, err
 			}
@@ -142,7 +112,8 @@ func (s *Service) EvaluateCriteria(ctx context.Context, in DeliveryInput) ([]wor
 }
 
 // evaluateOne returns why criterion did not pass, or "" when it passed.
-func (s *Service) evaluateOne(ctx context.Context, criterion string, in DeliveryInput, changed []string) (string, error) {
+func (s *Service) evaluateOne(ctx context.Context, criterion string, files *roundFiles) (string, error) {
+	in := files.in
 	switch {
 	case criterion == criterionJobComplete:
 		if !in.JobComplete {
@@ -153,43 +124,87 @@ func (s *Service) evaluateOne(ctx context.Context, criterion string, in Delivery
 			return detailSummaryEmpty, nil
 		}
 	case strings.HasPrefix(criterion, criterionFileModified):
-		return s.checkFileModified(ctx, strings.TrimPrefix(criterion, criterionFileModified), in, changed)
+		return s.checkFileModified(ctx, strings.TrimPrefix(criterion, criterionFileModified), files)
 	}
 	return "", nil
 }
 
-// checkFileModified passes when the round changed target, or the workspace
-// differs from the plan's base commit at target.
-func (s *Service) checkFileModified(ctx context.Context, target string, in DeliveryInput, changed []string) (string, error) {
+// roundFiles holds the paths that a worker changed itself. What else changed in
+// the project, or stood in its folder before it began, is no evidence of its work.
+type roundFiles struct {
+	in      DeliveryInput
+	changed []string
+	earlier []string
+	read    bool
+}
+
+// checkFileModified passes when this round changed target, or an earlier round of
+// the same worker did and that change still stands.
+func (s *Service) checkFileModified(ctx context.Context, target string, files *roundFiles) (string, error) {
 	cleaned := cleanPaths([]string{target})
 	if len(cleaned) == 0 {
 		return detailTargetEmpty, nil
 	}
-	want := cleaned[0]
-	for _, path := range changed {
-		if pathglob.Covers(want, path) {
-			return "", nil
-		}
+	covered := func(path string) bool { return pathglob.Covers(cleaned[0], path) }
+	if slices.ContainsFunc(files.changed, covered) {
+		return "", nil
 	}
-	if in.SurveyError != nil {
-		return "", in.SurveyError
-	}
-	if in.ProjectDir == "" {
-		return detailFileUnmodified, nil
-	}
-	modified, err := s.gitDiff.HasUncommittedDiff(ctx, in.ProjectDir, want)
-	if err != nil {
-		return "", err
-	}
-	if !modified && in.Worker.BaseSHA != "" {
-		if modified, err = s.gitDiff.DiffFromRef(ctx, in.ProjectDir, in.Worker.BaseSHA, want); err != nil {
+	if !files.read {
+		earlier, err := s.standingChanges(ctx, files.in)
+		if err != nil {
 			return "", err
 		}
+		files.earlier, files.read = earlier, true
 	}
-	if !modified {
-		return detailFileUnmodified, nil
+	if slices.ContainsFunc(files.earlier, covered) {
+		return "", nil
 	}
-	return "", nil
+	if files.in.SurveyError != nil {
+		return "", files.in.SurveyError
+	}
+	return detailFileUnmodified, nil
+}
+
+// standingChanges lists what the worker changed in the rounds before in.Job. A
+// survey starts where its round did, so it does not repeat them.
+func (s *Service) standingChanges(ctx context.Context, in DeliveryInput) ([]string, error) {
+	if in.Job == nil || in.Worker.ID == "" {
+		return nil, nil
+	}
+	actor := coordinator(in.Worker.SessionID)
+	rounds, err := s.records.Rounds(ctx, actor, in.Worker.ID)
+	if err != nil {
+		return nil, err
+	}
+	current := slices.IndexFunc(rounds, func(r workerrecords.Round) bool { return r.JobID == in.Job.ID })
+	if current <= 0 {
+		return nil, nil
+	}
+	dispositions, err := s.records.Dispositions(ctx, actor, in.Worker.ID)
+	if err != nil {
+		return nil, err
+	}
+	dropped := make(map[string]bool, len(dispositions))
+	for _, d := range dispositions {
+		switch d.Current() {
+		case workerrecords.ChangeShelved, workerrecords.ChangeRejected, workerrecords.ChangeUndone:
+			dropped[d.ResultID] = true
+		}
+	}
+	var paths []string
+	for _, round := range rounds[:current] {
+		if round.ResultID == "" || dropped[round.ResultID] {
+			continue
+		}
+		job, ok, err := s.jobs.ReadTask(ctx, round.JobID)
+		if err != nil {
+			return nil, err
+		}
+		if ok && job != nil && job.Result != nil {
+			paths = append(paths, collectModifiedPaths(nil, job.Result.ChangeReport)...)
+		}
+	}
+	return paths, nil
 }
 
 // The same receipt IDs and source identity must still support a pass at

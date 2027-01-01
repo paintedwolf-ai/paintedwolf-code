@@ -29,8 +29,6 @@ func receipt(id, command string, verdict evidence.GateVerdict) workercompletion.
 // that names what is missing.
 func TestEachCriterionIsDecidedByItsOwnEvidence(t *testing.T) {
 	env := newPlanEnv(t)
-	env.diff.uncommitted = map[string]bool{"pkg/uncommitted.go": true}
-	env.diff.sinceBase = map[string]bool{"pkg/committed.go": true}
 	env.source.runs = map[string][]workercompletion.WorkerInvocationReceipt{
 		"child": {
 			receipt("first", "go test ./flaky/...", evidence.GateVerdictFailed),
@@ -41,7 +39,6 @@ func TestEachCriterionIsDecidedByItsOwnEvidence(t *testing.T) {
 	}
 	delivered := workerplan.DeliveryInput{
 		Job:           &api.WorkerTask{ID: "job", ChildSessionID: "child"},
-		ProjectDir:    "/repo",
 		JobComplete:   true,
 		Summary:       "Implemented package changes.",
 		ModifiedPaths: []string{"pkg/diverged.go"},
@@ -55,8 +52,6 @@ func TestEachCriterionIsDecidedByItsOwnEvidence(t *testing.T) {
 	incomplete.JobComplete, incomplete.Summary = false, "   "
 	noSession := delivered
 	noSession.Job = &api.WorkerTask{ID: "job"}
-	noWorkspace := delivered
-	noWorkspace.ProjectDir = ""
 
 	for _, tc := range []struct {
 		criterion string
@@ -70,10 +65,7 @@ func TestEachCriterionIsDecidedByItsOwnEvidence(t *testing.T) {
 		{"file:modified:pkg/diverged.go", delivered, ""},
 		{"file:modified:pkg/reported.go", delivered, ""},
 		{"file:modified:pkg/stat.go", delivered, ""},
-		{"file:modified:pkg/uncommitted.go", delivered, ""},
-		{"file:modified:pkg/committed.go", delivered, ""},
 		{"file:modified:pkg/untouched.go", delivered, "file_unmodified"},
-		{"file:modified:pkg/uncommitted.go", noWorkspace, "file_unmodified"},
 		{"file:modified:", delivered, "target_empty"},
 		{"test:pass:go test ./flaky/...", delivered, ""},
 		{"test:pass:go test ./broken/...", delivered, "run_failed"},
@@ -119,6 +111,38 @@ func TestRoundDeliveryIsEvaluatedAgainstItsWorkersCriteria(t *testing.T) {
 		if outcomes != nil {
 			t.Fatalf("%s: outcomes = %+v, want none", jobID, outcomes)
 		}
+	}
+}
+
+// A survey starts where its round did, so what the worker changed before counts
+// until it is dropped. Other workers' changes never do.
+func TestFileCriterionCountsTheWorkersStandingChanges(t *testing.T) {
+	env := newPlanEnv(t)
+	w := env.worker(t, workerrecords.WorkerSpec{Name: "writer", Criteria: []string{"file:modified:first.go"}})
+	other := env.worker(t, workerrecords.WorkerSpec{Name: "other"})
+	deliver := func(worker workerrecords.Worker, job string, paths ...string) string {
+		t.Helper()
+		env.startRound(t, worker.ID, job)
+		env.jobs[job] = &api.WorkerTask{
+			ID: job, ParentSessionID: env.coord.SessionID, Status: api.WorkerStatusComplete,
+			Result: &api.WorkerResult{ChangeReport: &api.WorkerChangeReport{ChangedPaths: paths}},
+		}
+		return env.settleRound(t, job)
+	}
+	deliver(other, "others-round", "first.go")
+	deliver(w, "round-0", "zero.go")
+	if verdict := env.closeout(t); verdict.Gap != workerplan.GapCriteriaUnmet {
+		t.Fatalf("another worker's change was credited: %+v", verdict)
+	}
+	first := deliver(w, "round-1", "first.go")
+	deliver(w, "round-2", "second.go")
+	if verdict := env.closeout(t); !verdict.OK {
+		t.Fatalf("the worker's own earlier change was lost: %+v", verdict)
+	}
+	_, err := env.records.SetChange(t.Context(), env.coord, workerrecords.Op{ID: "reject"}, first, workerrecords.Change{State: workerrecords.ChangeRejected})
+	testutil.FailErr(t, "reject the earlier change", err)
+	if verdict := env.closeout(t); verdict.Gap != workerplan.GapCriteriaUnmet {
+		t.Fatalf("a rejected change was credited: %+v", verdict)
 	}
 }
 
@@ -326,7 +350,7 @@ func exerciseRoundCheck(t *testing.T, step, source string) {
 	}
 	if step == "closeout" {
 		history.fail = source
-		verdict, err := svc.CheckSessionCloseout(t.Context(), env.coord.SessionID, "/repo")
+		verdict, err := svc.CheckSessionCloseout(t.Context(), env.coord.SessionID)
 		testutil.FailErr(t, "close out during outage", err)
 		assertUnmet(verdict, "run_unreadable")
 	}

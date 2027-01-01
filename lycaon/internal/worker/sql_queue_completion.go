@@ -404,14 +404,7 @@ func (q *SQLQueue) evaluateRoundCriteria(
 	if eval == nil {
 		return ""
 	}
-
-	projectDir := strings.TrimSpace(task.WorkspacePath)
-	if projectDir == "" {
-		if refs := q.Branches.rootRefs(ctx, task); len(refs) > 0 {
-			projectDir = strings.TrimSpace(refs[0].Path)
-		}
-	}
-	return eval(ctx, task, projectDir, jobComplete, summary, changes, report)
+	return eval(ctx, task, jobComplete, summary, changes, report)
 }
 
 func notifyRoundSettled(ctx context.Context, q *SQLQueue, task *api.WorkerTask) {

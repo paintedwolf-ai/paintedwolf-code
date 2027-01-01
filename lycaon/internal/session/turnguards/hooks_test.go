@@ -312,7 +312,7 @@ type stubPlanCloseout struct {
 	err     error
 }
 
-func (s stubPlanCloseout) CheckSessionCloseout(context.Context, string, string) (workerplan.CloseoutVerdict, error) {
+func (s stubPlanCloseout) CheckSessionCloseout(context.Context, string) (workerplan.CloseoutVerdict, error) {
 	return s.verdict, s.err
 }
 

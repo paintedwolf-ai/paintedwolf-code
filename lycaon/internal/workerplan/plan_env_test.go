@@ -57,19 +57,6 @@ type fakeHead struct{ sha string }
 
 func (h *fakeHead) HeadSHA(context.Context, string) (string, error) { return h.sha, nil }
 
-type fakeDiff struct {
-	uncommitted map[string]bool
-	sinceBase   map[string]bool
-}
-
-func (d *fakeDiff) HasUncommittedDiff(_ context.Context, _, path string) (bool, error) {
-	return d.uncommitted[path], nil
-}
-
-func (d *fakeDiff) DiffFromRef(_ context.Context, _, _, path string) (bool, error) {
-	return d.sinceBase[path], nil
-}
-
 type fakeSourceRuns struct {
 	runs     map[string][]workercompletion.WorkerInvocationReceipt
 	declared string
@@ -94,7 +81,7 @@ type fakeSecurity struct{ err error }
 func (s *fakeSecurity) CheckSession(context.Context, string, string) error { return s.err }
 
 // planEnv is a plan service over a real store with every collaborator faked:
-// an approved, ready session with no workflow run, no diffs, no receipts and
+// an approved, ready session with no workflow run, no receipts and
 // a clear scan gate.
 type planEnv struct {
 	db        *db.Store
@@ -105,7 +92,6 @@ type planEnv struct {
 	ready     *fakeReady
 	runs      *fakeRuns
 	head      *fakeHead
-	diff      *fakeDiff
 	source    *fakeSourceRuns
 	jobs      fakeJobs
 	security  *fakeSecurity
@@ -115,7 +101,7 @@ type planEnv struct {
 func (e *planEnv) deps() workerplan.Deps {
 	return workerplan.Deps{
 		Records: e.records, Plans: e.plans, Approvals: e.approvals, WorkflowReady: e.ready,
-		Runs: e.runs, ActiveRuns: e.runs, HeadSHA: e.head, GitDiff: e.diff, Checks: e.source,
+		Runs: e.runs, ActiveRuns: e.runs, HeadSHA: e.head, Checks: e.source,
 		Jobs: e.jobs, Security: e.security,
 		HostDataDir: func(context.Context, string) (string, error) { return "/host", nil },
 	}
@@ -135,7 +121,6 @@ func newPlanEnv(t *testing.T) *planEnv {
 		ready:     &fakeReady{ready: true},
 		runs:      &fakeRuns{},
 		head:      &fakeHead{sha: "abc1234"},
-		diff:      &fakeDiff{},
 		source:    &fakeSourceRuns{},
 		jobs:      fakeJobs{},
 		security:  &fakeSecurity{},

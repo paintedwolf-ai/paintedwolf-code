@@ -109,11 +109,7 @@ func (m *Service) PlanCloseout(ctx context.Context, sess *api.Session, workersId
 	if m == nil || sess == nil || sess.IsWorkerChild() || m.planCloseout == nil || !workersIdle {
 		return nil, false
 	}
-	workspacePath := ""
-	if m.Workspace != nil {
-		workspacePath, _ = m.Workspace.ActivePath(ctx, sess)
-	}
-	verdict, err := m.planCloseout.CheckSessionCloseout(ctx, sess.ID, workspacePath)
+	verdict, err := m.planCloseout.CheckSessionCloseout(ctx, sess.ID)
 	if err != nil {
 		return refuseUnread(err)
 	}

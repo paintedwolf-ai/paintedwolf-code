@@ -584,7 +584,7 @@ func runSettledChangesAfterFolderChangesCase(t *testing.T, end api.WorkerStatus,
 		invoke("first")
 	}
 	var checkErr error
-	f.queue.SetRoundDeliveryHooks(func(_ context.Context, _ *api.WorkerTask, _ string, _ bool, _ string, changes RoundChanges, _ *api.WorkerChangeReport) string {
+	f.queue.SetRoundDeliveryHooks(func(_ context.Context, _ *api.WorkerTask, _ bool, _ string, changes RoundChanges, _ *api.WorkerChangeReport) string {
 		checkErr = changes.CheckErr
 		return ""
 	}, nil)

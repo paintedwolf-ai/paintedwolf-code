@@ -658,26 +658,6 @@ func (m *gitBranchManager) CreateBranch(ctx context.Context, projectDir string, 
 	return nil
 }
 
-// DiffFromRef reports whether path changed since baseRef.
-func (m *gitDiffStatusManager) DiffFromRef(ctx context.Context, projectDir, baseRef, path string) (bool, error) {
-	dir, err := repositoryProjectDir(projectDir)
-	if err != nil {
-		return false, err
-	}
-	if err := validateGitRef(baseRef, "base ref"); err != nil {
-		return false, err
-	}
-	args := []string{"diff", gitargv.EndOfOptions, baseRef, "--", path}
-	out, code, err := gitexec.Run(ctx, dir, args, hermeticOpts(0))
-	if err != nil {
-		return false, err
-	}
-	if code != 0 && code != 1 {
-		return false, fmt.Errorf("git diff failed: %s", strings.TrimSpace(string(out)))
-	}
-	return strings.TrimSpace(string(out)) != "", nil
-}
-
 // HeadSHA returns the current commit hash (in-process .git read; falls back to git).
 func (m *gitBranchManager) HeadSHA(ctx context.Context, projectDir string) (string, error) {
 	return headSHA(ctx, projectDir)
