@@ -17,10 +17,13 @@ import (
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/workflowrowstest"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/workerplan"
+	"github.com/lycaon/lycaon/internal/workerplan/plantest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workflow/runrows"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
@@ -73,18 +76,17 @@ func TestBlueprintFlow11CriteriaReconcileAndBoardPlanFilter(t *testing.T) {
 	testutil.FailErr(t, "mkdir draft bp", os.MkdirAll(filepath.Dir(absBP), 0o755))
 	testutil.FailErr(t, "write draft bp", os.WriteFile(absBP, []byte(bpV1), 0o600))
 
-	call.Identity.ToolCallID = uuid.NewString()
-	_, err = h.ToolRegistry.Run(ctx, "plan_from_blueprint", map[string]any{"blueprint_path": bpPath}, call)
+	plan := func() (workerplan.SeedResult, error) {
+		return plantest.Seed(t, h.DB, h.Workers.Plan, uuid.NewString(), workerplan.SeedRequest{Actor: actor, ProjectID: sess.ProjectID, WorkspacePath: dir, BlueprintPath: bpPath})
+	}
+	_, err = plan()
 	if rej := toolrejection.AsToolReject(err); rej == nil || rej.Data["reason"] != "plan_not_approved" {
 		t.Fatalf("expected plan_not_approved on draft blueprint, got %v", err)
 	}
 
 	approveBlueprintOnDisk(t, h, ctx, sess, dir, bpPath, bpV1)
-	call.Identity.ToolCallID = uuid.NewString()
-	seedRaw, err := h.ToolRegistry.Run(ctx, "plan_from_blueprint", map[string]any{"blueprint_path": bpPath}, call)
+	seeded, err := plan()
 	testutil.FailErr(t, "seed v1", err)
-	var seeded workerplan.SeedResult
-	testutil.FailErr(t, "decode seed v1", json.Unmarshal([]byte(seedRaw), &seeded))
 	if len(seeded.Legs) != 2 || len(seeded.Legs[0].Criteria) != 4 || seeded.Legs[1].AfterWorkers[0] != "leg-core" {
 		t.Fatalf("seeded v1 = %+v", seeded)
 	}
@@ -165,11 +167,8 @@ func TestBlueprintFlow11CriteriaReconcileAndBoardPlanFilter(t *testing.T) {
 		`  {"id":"leg-docs","title":"Docs","files":["README.md"]}` + "\n" +
 		"] -->\n"
 	approveBlueprintOnDisk(t, h, ctx, sess, dir, bpPath, bpV2)
-	call.Identity.ToolCallID = uuid.NewString()
-	seedV2Raw, err := h.ToolRegistry.Run(ctx, "plan_from_blueprint", map[string]any{"blueprint_path": bpPath}, call)
+	seededV2, err := plan()
 	testutil.FailErr(t, "seed v2", err)
-	var seededV2 workerplan.SeedResult
-	testutil.FailErr(t, "decode seed v2", json.Unmarshal([]byte(seedV2Raw), &seededV2))
 	if len(seededV2.Legs) != 3 || seededV2.Legs[0].State != "completed" || seededV2.Legs[0].Files[0] != "app.go" || seededV2.Legs[1].Files[0] != "ext2.go" {
 		t.Fatalf("reconciled v2 = %+v", seededV2)
 	}
@@ -406,18 +405,16 @@ func runGatedWorkflowSubtest(t *testing.T) {
 	if !strings.Contains(summaryRaw, "review/code-reviewer") {
 		t.Fatalf("the review misses review/code-reviewer: %s", summaryRaw)
 	}
-	call.Identity.ToolCallID = uuid.NewString()
-	_, err = h.ToolRegistry.Run(ctx, "submit_verdict", map[string]any{
+	verdicts := workflowrowstest.New(t, h.DB, h.Workflows.Manager)
+	_, err = verdicts.Insert(ctx, sess.ID, runrows.GiveVerdict, map[string]any{
 		"verdict": map[string]any{
 			"verdict":  "APPROVED",
 			"notes":    "Attempt before assigned review",
 			"coverage": coverageArg(api.CitationGroundingCitedEvidence{Path: "svc.go", Line: 1, Excerpt: "package svc"}),
 		},
 		"cited_evidence": []any{map[string]any{"path": "svc.go", "line": float64(1), "excerpt": "package svc"}},
-	}, call)
-	if rej := toolrejection.AsToolReject(err); rej == nil || rej.Code != policycode.SubmitVerdictReviewerMissing {
-		t.Fatalf("expected SUBMIT_VERDICT_REVIEWER_MISSING after unbound persona, got %v", err)
-	}
+	})
+	workflowrowstest.RequireRefusal(t, err, policycode.SubmitVerdictReviewerMissing)
 
 	blockedResp, err := h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Close out now.")
 	testutil.FailErr(t, "prompt blocked closeout", err)
@@ -467,19 +464,18 @@ func runGatedWorkflowSubtest(t *testing.T) {
 	testutil.FailErr(t, "get current run", err)
 	testutil.FailErr(t, "update verify gate", h.Workflows.Manager.Store.State.UpdateVars(ctx, curRun, dir, vars))
 
-	call.Identity.ToolCallID = uuid.NewString()
-	_, err = h.ToolRegistry.Run(ctx, "submit_verdict", map[string]any{
+	_, err = verdicts.Insert(ctx, sess.ID, runrows.GiveVerdict, map[string]any{
 		"verdict": map[string]any{
 			"verdict":  "APPROVED",
 			"notes":    "Independent review and verification complete.",
 			"coverage": coverageArg(revCite),
 		},
 		"cited_evidence": []any{map[string]any{"handle": revCite.Handle, "path": "svc.go", "excerpt": "package svc"}},
-	}, call)
-	if rej := toolrejection.AsToolReject(err); rej != nil {
-		t.Fatalf("submit_verdict after assigned review rejected: %s data=%+v tasks=%+v", rej.Code, rej.Data, runTasks)
+	})
+	if rej := workflowrowstest.Refusal(err); rej != nil {
+		t.Fatalf("verdict after assigned review rejected: %s data=%+v tasks=%+v", rej.Code, rej.Data, runTasks)
 	}
-	testutil.FailErr(t, "submit_verdict after assigned review", err)
+	testutil.FailErr(t, "verdict after assigned review", err)
 	_, _ = h.Workflows.Manager.Phases.TryAutoAdvance(ctx, run.ID)
 
 	wiring.WaitWorkflowPhase(t, ctx, h.Workflows.Manager, run.ID, "signoff")

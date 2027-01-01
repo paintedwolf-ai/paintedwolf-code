@@ -45,14 +45,14 @@ func TestCoreToolPredicates(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("high_risk_tool instruct_worker without an agent = %v err=%v", ok, err)
 	}
-	ec.ToolName = "plan_from_blueprint"
+	ec.ToolName = "blueprint_plans.insert"
 	ok, err = reg.Evaluate("high_risk_tool", ec)
 	if err != nil || !ok {
-		t.Fatalf("high_risk_tool plan_from_blueprint = %v err=%v", ok, err)
+		t.Fatalf("high_risk_tool blueprint_plans.insert = %v err=%v", ok, err)
 	}
 	ok, err = reg.Evaluate("tool_is_delegation", ec)
 	if err != nil || !ok {
-		t.Fatalf("tool_is_delegation plan_from_blueprint = %v err=%v", ok, err)
+		t.Fatalf("tool_is_delegation blueprint_plans.insert = %v err=%v", ok, err)
 	}
 	ec.ToolName = "delegate_dispatch"
 	ok, err = reg.Evaluate("tool_is_delegation", ec)

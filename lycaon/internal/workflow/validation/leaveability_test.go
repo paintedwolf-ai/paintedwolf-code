@@ -47,8 +47,8 @@ func TestRequiredSurfaceToolsFromAdvancePolicy(t *testing.T) {
 	})
 	p := m.PhaseDefs[0]
 	tools := workflowvalidation.RequiredSurfaceToolsForPhase(m, p)
-	if !containsStr(tools, toolcontract.ToolWorkflowAdvance) {
-		t.Fatalf("coordinator advance requires workflow_advance; got %v", tools)
+	if !containsStr(tools, toolcontract.ToolCommand) {
+		t.Fatalf("the exit row of a coordinator needs a command; got %v", tools)
 	}
 	if containsStr(tools, toolcontract.ToolCommand) {
 		t.Fatalf("human_approval alone must not require command; got %v", tools)

@@ -57,16 +57,16 @@ func TestMapWhenMatchesHintDSLAcrossContexts(t *testing.T) {
 		}}},
 		{"spec delegate", EvalContext{EvalContext: conditions.EvalContext{
 			SessionPosture: api.SessionPostureSpec,
-			ToolName:       "plan_from_blueprint",
+			ToolName:       "blueprint_plans.insert",
 			PlanContent:    validStubPlan,
 		}}},
 		{"unresolved high risk", EvalContext{EvalContext: conditions.EvalContext{
 			SessionPosture: "",
-			ToolName:       "plan_from_blueprint",
+			ToolName:       "blueprint_plans.insert",
 		}}},
 		{"build delegate ok", EvalContext{EvalContext: conditions.EvalContext{
 			SessionPosture: api.SessionPostureBuild,
-			ToolName:       "plan_from_blueprint",
+			ToolName:       "blueprint_plans.insert",
 			PlanContent:    validStubPlan,
 		}}},
 		{"spec task disallowed agent", EvalContext{EvalContext: conditions.EvalContext{
@@ -118,7 +118,7 @@ func TestMatchWhenRequiresRegistry(t *testing.T) {
 func TestEngineOrderingFirstMatchWins(t *testing.T) {
 	out, err := evaluateOrderedRules(t.Context(), ruleTestRegistry(t), loadSpecRules(t).Rules, EvalContext{EvalContext: conditions.EvalContext{
 		SessionPosture: api.SessionPostureSpec,
-		ToolName:       "plan_from_blueprint",
+		ToolName:       "blueprint_plans.insert",
 	}})
 	testutil.FailErr(t, "engine.Evaluate failed", err)
 	if out.Allowed || out.Code != policycode.SpecPostureDelegationForbidden {

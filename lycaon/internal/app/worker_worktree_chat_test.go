@@ -28,6 +28,7 @@ import (
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/worker/decisiontest"
 	"github.com/lycaon/lycaon/internal/workerplan"
+	"github.com/lycaon/lycaon/internal/workerplan/plantest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -1452,9 +1453,8 @@ func testWorktreeChatPlannedWorkerWithBaseKeepsBase(t *testing.T) {
 	testutil.FailErr(t, "approve blueprint", err)
 
 	actor := workerrecords.Actor{SessionID: f.sess.ID, Role: workerrecords.RoleCoordinator, PrincipalID: f.sess.ID}
-	seeded, err := f.app.Workers.Plan.PlanFromBlueprint(t.Context(), workerplan.SeedRequest{
+	seeded, err := plantest.Seed(t, f.app.DB, f.app.Workers.Plan, "plan-seed-1", workerplan.SeedRequest{
 		Actor:         actor,
-		OperationID:   "plan-seed-1",
 		ProjectID:     f.proj.ID,
 		WorkspacePath: f.wtPath,
 		BlueprintPath: bp.Path,

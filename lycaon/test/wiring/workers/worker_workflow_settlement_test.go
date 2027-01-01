@@ -10,8 +10,10 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/workflowrowstest"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workflow/runrows"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -33,15 +35,12 @@ func TestWorkerOutcomesAdvancePlannedWorkflow(t *testing.T) {
 			testutil.FailErr(t, "resolve project root", h.DB.QueryRowContext(ctx, "SELECT id FROM project_roots WHERE project_id = ? AND is_primary = 1", sess.ProjectID).Scan(&call.Source.ActiveRootID))
 			call.Source.Roots[0].ID = call.Source.ActiveRootID
 			call.Identity.ToolCallID = uuid.NewString()
-			legs := []any{}
+			legs := []map[string]any{}
 			for i := 1; i <= 5; i++ {
-				legs = append(legs, map[string]any{"agent_type": "security-reviewer", "subject": fmt.Sprintf("Boundary %d", i), "prompt": "Trace the assigned boundary and account for unexamined scope.", "done_when": []any{"Account for the assigned boundary"}})
+				legs = append(legs, map[string]any{"agent_type": "security-reviewer", "subject": fmt.Sprintf("Boundary %d", i), "prompt": "Trace the assigned boundary and account for unexamined scope.", "done_when": []any{"Account for the assigned boundary"}, "threat_model": "Local desktop application with untrusted project content and confined subprocesses."})
 			}
-			output, err := h.ToolRegistry.Run(ctx, "fanout_plan", map[string]any{"legs": legs, "threat_model": "Local desktop application with untrusted project content and confined subprocesses."}, call)
+			_, err = workflowrowstest.New(t, h.DB, h.Workflows.Manager).Insert(ctx, sess.ID, runrows.PlanLeg, legs...)
 			testutil.FailErr(t, "plan survey", err)
-			if output == "" {
-				t.Fatal("plan returned no result")
-			}
 			_, err = h.Workflows.Manager.Phases.Advance(ctx, run.ID)
 			testutil.FailErr(t, "enter execution", err)
 			for i := 1; i <= 5; i++ {
