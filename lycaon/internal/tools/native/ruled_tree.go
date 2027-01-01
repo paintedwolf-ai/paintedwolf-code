@@ -31,14 +31,19 @@ type RuledChange struct {
 	Before, After []byte
 }
 
+// ReviewsTogether reports whether a change of this kind can hold a file that
+// ReviewRuledChanges asks about.
+func ReviewsTogether(tc tools.ToolContext, op api.SourceChangeOp, whole bool) bool {
+	return len(tc.Files.PathRules) > 0 || op == api.SourceChangeOpRename && whole
+}
+
 // ReviewRuledChanges settles the path rules for every operand of one command
 // before the first of them changes. A rule that denies any file refuses the
 // whole command, and the files of rules that ask go on one card, with the files
 // of a moved folder that steer agents. The returned context has the approved
 // places open.
 func ReviewRuledChanges(ctx context.Context, tc tools.ToolContext, memory *toolcontract.ProgramMemory, changes []RuledChange) (tools.ToolContext, error) {
-	ruled := len(tc.Files.PathRules) > 0
-	if !ruled && !slices.ContainsFunc(changes, func(change RuledChange) bool { return change.Op == api.SourceChangeOpRename && change.Whole }) {
+	if !slices.ContainsFunc(changes, func(change RuledChange) bool { return ReviewsTogether(tc, change.Op, change.Whole) }) {
 		return tc, nil
 	}
 	// The places that the command names are open for its own steps, each of
@@ -285,7 +290,10 @@ func (r *ruledReview) walk(ctx context.Context, location fseffect.Location, fold
 		}
 		return r.show(ctx, from, target, info)
 	}
-	return walkMutationTree(ctx, root, location.Rel, ".", nil, nil, visit, nil, r.memory)
+	// A file that the host cannot reach steers no agent, and a rename needs no
+	// access to it. A path rule inside has to be settled all the same.
+	unread := func(string) bool { return !inside && !follows }
+	return walkMutationTree(ctx, root, location.Rel, ".", nil, nil, unread, visit, nil, r.memory)
 }
 
 // settle asks about the collected files and opens what was approved.

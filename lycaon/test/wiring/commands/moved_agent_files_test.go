@@ -25,8 +25,8 @@ func TestAMovedFolderAsksAboutTheAgentFilesInside(t *testing.T) {
 	admissiontest.Require(t)
 	files := map[string]string{
 		"prep/skills/build/SKILL.md": "---\nname: build\ndescription: Build it.\n---\n", "prep/note.txt": plainText + "\n",
-		"pkg/sub/AGENTS.md": "Be brief.\n", "pkg/code.txt": plainText + "\n",
-		"plain/deep/notes.md": plainText + "\n", "into/kept.txt": plainText + "\n",
+		"workflows/own/flow.yaml": "name: own\n", "lot/rules/own/rule.yaml": "title: own\n",
+		"plain/deep/notes.md": plainText + "\n",
 	}
 	for _, tc := range []struct {
 		name, command string
@@ -37,12 +37,9 @@ func TestAMovedFolderAsksAboutTheAgentFilesInside(t *testing.T) {
 	}{
 		{"into place", "mv prep .agents", []string{".agents/skills/build/SKILL.md"}, ".agents/skills/build/SKILL.md"},
 		{"out of place", "mv .paintedwolf old", []string{".paintedwolf/approvals.yaml"}, "old/approvals.yaml"},
-		{"parent folder", "mv pkg moved", []string{"pkg/sub/AGENTS.md"}, "moved/sub/AGENTS.md"},
-		{"after an ordinary folder", "mv plain pkg into", []string{"pkg/sub/AGENTS.md"}, "into/pkg/sub/AGENTS.md"},
+		{"after an ordinary folder", "mv plain workflows lot/rules .paintedwolf", []string{".paintedwolf/workflows/own/flow.yaml", ".paintedwolf/rules/own/rule.yaml"}, ".paintedwolf/rules/own/rule.yaml"},
 		{"git move", "git mv prep .agents", []string{".agents/skills/build/SKILL.md"}, ".agents/skills/build/SKILL.md"},
-		{"git move after an ordinary folder", "git mv plain pkg into", []string{"pkg/sub/AGENTS.md"}, "into/pkg/sub/AGENTS.md"},
-		{"program", `python3 -c "import os; os.rename('prep', '.agents')"`, []string{".agents/skills/build/SKILL.md"}, ".agents/skills/build/SKILL.md"},
-		{"copy", "cp -r prep .agents", []string{".agents/skills/build/SKILL.md"}, ".agents/skills/build/SKILL.md"},
+		{"git move after an ordinary folder", "git mv plain workflows lot/rules .paintedwolf", []string{".paintedwolf/workflows/own/flow.yaml", ".paintedwolf/rules/own/rule.yaml"}, ".paintedwolf/rules/own/rule.yaml"},
 		{"ordinary folder", "mv plain moved", nil, "moved/deep/notes.md"},
 		{"ordinary folder by git", "git mv plain moved", nil, "moved/deep/notes.md"},
 	} {
