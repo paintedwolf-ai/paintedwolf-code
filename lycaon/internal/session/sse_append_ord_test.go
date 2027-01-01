@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -160,7 +161,7 @@ func appendSSEOrdCases() []sseOrdCase {
 		case wire.MessageKindCompletionReport, wire.MessageKindIterationCapCloseout, wire.MessageKindHostKick,
 			wire.MessageKindCoordinatorGuidance, wire.MessageKindHostNudge, wire.MessageKindHostLoopWake,
 			wire.MessageKindHostSecretRedactionNotice, wire.MessageKindUserContinuation, wire.MessageKindStandingWatchPrompt,
-			wire.MessageKindWorkerAssignment, wire.MessageKindWorkerDecisionAnswer, wire.MessageKindPersonDecision,
+			wire.MessageKindWorkerAssignment, wire.MessageKindWorkerContinuation, wire.MessageKindWorkerDecisionAnswer, wire.MessageKindPersonDecision,
 			wire.MessageKindCloseoutBlocked, wire.MessageKindPromptNotRestored:
 		}
 		cases = append(cases, sseOrdCase{name: "kind_" + string(kind), msg: msg})

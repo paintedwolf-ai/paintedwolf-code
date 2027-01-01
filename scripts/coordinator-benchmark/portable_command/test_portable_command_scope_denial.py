@@ -1,4 +1,5 @@
 """Controls for late write-scope denial qualification."""
+import json
 import pathlib
 import tempfile
 import unittest
@@ -7,6 +8,7 @@ import yaml
 
 from portable_command.contracts import ROOT
 from portable_command.harness import resolve_case
+from portable_command.observe import parse_tool_result
 from portable_command.provenance import materialize_denied_progress_scope
 from portable_command.reporting import extract_recovery
 
@@ -54,6 +56,38 @@ class ScopeDenialTests(unittest.TestCase):
                                           {'invocation_program_executions': children}, [])
                 self.assertIs(result['zero_program_effects'], expected)
                 self.assertIs(result['whole_program_resubmit_allowed'], False)
+
+    def test_only_a_committed_plan_change_may_precede_the_denial(self):
+        row = {
+            'id': 'touch', 'program_id': 'program', 'state': 'refused',
+            'stop_code': 'WRITE_SCOPE_DENIED', 'settled_at': 'timestamp',
+            'effect_certainty': 'none', 'owner_invoked': 1,
+        }
+        change = {**row, 'id': 'change', 'state': 'completed', 'stop_code': '', 'effect_certainty': 'completed'}
+        for name, commits, completed, expected in [
+            ('plan change', [{'execution_id': 'change', 'outcome': 'applied'}], 1, True),
+            ('another effect', [], 1, False),
+            ('refused plan change', [{'execution_id': 'change', 'outcome': 'refused'}], 1, False),
+            ('a further effect', [{'execution_id': 'change', 'outcome': 'applied'}], 2, False),
+        ]:
+            with self.subTest(name=name):
+                payload = {
+                    'program_id': 'program', 'executed_children': 2,
+                    'completed_effects': completed, 'uncertain_effects': 0,
+                    'refusal': {'code': 'WRITE_SCOPE_DENIED', 'details': {
+                        'program_id': 'program', 'execution_id': 'touch', 'command_execution': 'observed',
+                    }},
+                }
+                result = extract_recovery('progress-then-denial', payload, {}, {
+                    'invocation_program_executions': [change, row], 'plan_commits': commits}, [])
+                self.assertIs(result['zero_program_effects'], expected)
+
+    def test_result_is_read_when_text_follows_it(self):
+        body = '{"program_id": "program"}'
+        for content in (body, '[header]\n' + body, body + '\n\nPlan: 1 item added'):
+            with self.subTest(content=content):
+                message = {'tool_result_json': json.dumps({'content': content})}
+                self.assertEqual(parse_tool_result(message)[1], {'program_id': 'program'})
 
     def test_scope_binding_only_narrows_disposable_configuration(self):
         case = resolve_case('progress-then-denial')

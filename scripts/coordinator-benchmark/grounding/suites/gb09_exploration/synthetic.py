@@ -6,6 +6,7 @@ from io import BytesIO
 import json
 from threading import Lock
 
+import plan_rows
 from harness_requests import GroundedFinding, FindingReport, worker_task
 from .fireworks_transport import CHAT_PATH
 from .spend import MODEL
@@ -95,7 +96,7 @@ class SyntheticFireworks:
 def review_fixture() -> SyntheticFireworks:
     return SyntheticFireworks(
         coordinator_steps=(
-            ("update_progress", {"replace": [{"label": "Review policy.go"}]}),
+            ("command", plan_rows.add("Review policy.go")),
             ("task", worker_task(
                 "repo-researcher", name="policy-review", goal="Review policy.go",
                 done_when="The declared source is inspected.", mode="read", paths=["policy.go"],

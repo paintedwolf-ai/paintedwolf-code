@@ -66,7 +66,7 @@ components:
           format: date-time
     Project:
       x-go-generate: true
-      x-go-field-order: ["id", "name", "roots", "outside_root_id", "roots_generation", "session_count", "starred", "is_draft", "promotion", "leftover_draft_path", "cover_artifact_id", "cover_root_session_id", "cover_source", "cover_updated_at", "last_activity_at", "last_opened_at", "created_at"]
+      x-go-field-order: ["id", "name", "roots", "outside_root_id", "roots_generation", "session_count", "starred", "is_draft", "promotion", "leftover_draft_path", "cover_artifact_id", "cover_root_session_id", "cover_source", "cover_updated_at", "last_activity_at", "last_opened_at", "created_at", "fault"]
       type: object
       required:
       - id
@@ -153,6 +153,9 @@ components:
           type: [string, "null"]
           format: date-time
           description: When the product-render cover was last designated.
+        fault:
+          type: string
+          description: Why the stored project cannot be opened. Only the project list returns such a project, so that it does not hide the others.
     CreateProjectRootInput:
       x-go-generate: true
       type: object

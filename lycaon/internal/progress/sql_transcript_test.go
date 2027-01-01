@@ -165,7 +165,7 @@ func TestDelayedNotificationsCannotReorderOrRelabelPlanRows(t *testing.T) {
 	releaseObserver := func() { releaseOnce.Do(func() { close(release) }) }
 	defer releaseObserver()
 	detach := progress.RegisterWriteObserver(func(_ context.Context, event progress.WriteEvent) {
-		if event.SessionID == "session" && event.After.DocumentVersion() == 1 {
+		if event.SessionID == "session" && len(event.After.Rows) == 1 && event.After.Rows[0].Label == "First" && event.After.Rows[0].State == progress.ProgressStatePending {
 			close(entered)
 			<-release
 		}

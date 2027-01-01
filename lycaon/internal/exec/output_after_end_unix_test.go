@@ -52,13 +52,14 @@ func waitWithOutput(t *testing.T, out io.Writer) {
 // slowWriter takes longer over each write than a command is waited for.
 type slowWriter struct {
 	returned <-chan struct{}
-	late     atomic.Bool
+	writing  atomic.Bool
 }
 
 func (w *slowWriter) Write(p []byte) (int, error) {
+	w.writing.Store(true)
+	defer w.writing.Store(false)
 	select {
 	case <-w.returned:
-		w.late.Store(true)
 	case <-time.After(6 * shortWait):
 	}
 	return len(p), nil
@@ -78,11 +79,10 @@ func TestNothingIsWrittenOnceAWaitHasReturned(t *testing.T) {
 	})
 	t.Run("a slow writer", func(t *testing.T) {
 		returned := make(chan struct{})
+		defer close(returned)
 		out := &slowWriter{returned: returned}
 		waitWithOutput(t, out)
-		close(returned)
-		time.Sleep(shortWait) // for a write that should not be there
-		if out.late.Load() {
+		if out.writing.Load() {
 			t.Error("a write was under way when the wait returned")
 		}
 	})

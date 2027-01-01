@@ -688,7 +688,6 @@ func TestHasDivergenceAfterCommitLandedAndRefreshed(t *testing.T) {
 // trunk cannot be read, ExportCheckpointObjects must not fall back to InitialRefs
 // (which includes the unlanded parent commit) and omit the parent's commits.
 func TestExportCheckpointObjectsIncludesParentCommitsWhenTrunkUnreadable(t *testing.T) {
-	t.Parallel()
 	ctx := t.Context()
 	srcDir := t.TempDir()
 	gittest.Init(t, srcDir)

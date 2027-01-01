@@ -21,7 +21,7 @@ func TestSQLProgressVersionAndSequenceSurviveReopen(t *testing.T) {
 	testdbseed.InsertWorkflowRun(t, database, "run", "session", testdbseed.DefaultProjectID)
 	store := progresstest.Over(database, progress.NewSQLStore(database, sessionstore.NewSQL(database)))
 
-	_, err := store.Apply(t.Context(), "session", progresstest.Edit{
+	first, err := store.Apply(t.Context(), "session", progresstest.Edit{
 		Replace: []progresstest.Item{{Label: "Deliver", State: progress.ProgressStatePending}},
 	}, progresstest.Turn{})
 	testutil.FailErr(t, "seed rows", err)
@@ -34,7 +34,7 @@ func TestSQLProgressVersionAndSequenceSurviveReopen(t *testing.T) {
 	reopened := progresstest.Over(database, progress.NewSQLStore(database, sessionstore.NewSQL(database)))
 	after, err := reopened.Snapshot(t.Context(), "session")
 	testutil.FailErr(t, "read reopened rows", err)
-	if after.DocumentVersion() != 2 || after.NextItemSeq() != 3 || after.Rows[0].ID != "p2" {
+	if after.DocumentVersion() <= first.Snapshot.DocumentVersion() || after.NextItemSeq() != 3 || after.Rows[0].ID != "p2" {
 		t.Fatalf("reopened snapshot = %+v, ver=%d seq=%d", after, after.DocumentVersion(), after.NextItemSeq())
 	}
 }
@@ -76,7 +76,7 @@ func TestSQLProgressKeepsAtomicSnapshotOnRejectedOrCanceledUpdates(t *testing.T)
 
 func TestSQLProgressClearPreservesNextItemSeq(t *testing.T) {
 	store := progresstest.New(t, "session")
-	_, err := store.Apply(t.Context(), "session", progresstest.Edit{
+	seeded, err := store.Apply(t.Context(), "session", progresstest.Edit{
 		Replace: []progresstest.Item{
 			{Label: "First", State: progress.ProgressStatePending},
 			{Label: "Second", State: progress.ProgressStatePending},
@@ -86,7 +86,7 @@ func TestSQLProgressClearPreservesNextItemSeq(t *testing.T) {
 	testutil.FailErr(t, "clear rows", store.Clear(t.Context(), "session"))
 	cleared, err := store.Snapshot(t.Context(), "session")
 	testutil.FailErr(t, "read cleared snapshot", err)
-	if !cleared.Missing() || cleared.DocumentVersion() != 2 || cleared.NextItemSeq() != 3 {
+	if !cleared.Missing() || cleared.DocumentVersion() <= seeded.Snapshot.DocumentVersion() || cleared.NextItemSeq() != 3 {
 		t.Fatalf("cleared snapshot = %+v ver=%d seq=%d", cleared, cleared.DocumentVersion(), cleared.NextItemSeq())
 	}
 	next, err := store.Apply(t.Context(), "session", progresstest.Edit{

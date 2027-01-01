@@ -364,6 +364,7 @@ func TestWriteOperationHostDefaultsValidation(t *testing.T) {
 		"with literal": base([]string{"name"}, map[string]any{"name": ""}),
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			if err := validateWriteOperation(op, cols); err == nil {
 				t.Fatalf("expected validation error for %s", name)
 			}

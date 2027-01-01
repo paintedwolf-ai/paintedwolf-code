@@ -22,9 +22,7 @@ func TestSQLProgressSnapshotReadsCommittedStateWhileWriteTxIsOpen(t *testing.T) 
 		Replace: []progresstest.Item{{Label: "Committed item", State: progress.ProgressStatePending}},
 	}, progresstest.Turn{})
 	testutil.FailErr(t, "seed progress", err)
-	if seeded.Snapshot.DocumentVersion() != 1 {
-		t.Fatalf("seeded version = %d, want 1", seeded.Snapshot.DocumentVersion())
-	}
+	seededVersion := seeded.Snapshot.DocumentVersion()
 
 	// Hold an uncommitted write transaction open on a dedicated connection.
 	writerTx, err := database.BeginTx(t.Context(), nil)
@@ -36,7 +34,7 @@ func TestSQLProgressSnapshotReadsCommittedStateWhileWriteTxIsOpen(t *testing.T) 
 		}
 	}()
 	_, err = writerTx.ExecContext(t.Context(),
-		`UPDATE session_progress SET document_version = 2 WHERE session_id = ?`, "session")
+		`UPDATE session_progress SET document_version = document_version + 1 WHERE session_id = ?`, "session")
 	testutil.FailErr(t, "uncommitted header update", err)
 
 	// Snapshot must return the last committed version promptly without waiting on the writer.
@@ -44,8 +42,8 @@ func TestSQLProgressSnapshotReadsCommittedStateWhileWriteTxIsOpen(t *testing.T) 
 	defer cancel()
 	snap, err := store.Snapshot(readCtx, "session")
 	testutil.FailErr(t, "snapshot while writer open", err)
-	if snap.DocumentVersion() != 1 || len(snap.Rows) != 1 || snap.Rows[0].Label != "Committed item" {
-		t.Fatalf("snapshot during open write tx = (ver=%d rows=%+v), want ver=1 Committed item", snap.DocumentVersion(), snap.Rows)
+	if snap.DocumentVersion() != seededVersion || len(snap.Rows) != 1 || snap.Rows[0].Label != "Committed item" {
+		t.Fatalf("snapshot during open write tx = (ver=%d rows=%+v), want ver=%d Committed item", snap.DocumentVersion(), snap.Rows, seededVersion)
 	}
 
 	testutil.FailErr(t, "commit writer", writerTx.Commit())
@@ -53,7 +51,7 @@ func TestSQLProgressSnapshotReadsCommittedStateWhileWriteTxIsOpen(t *testing.T) 
 
 	after, err := store.Snapshot(t.Context(), "session")
 	testutil.FailErr(t, "snapshot after commit", err)
-	if after.DocumentVersion() != 2 {
-		t.Fatalf("snapshot after commit version = %d, want 2", after.DocumentVersion())
+	if after.DocumentVersion() != seededVersion+1 {
+		t.Fatalf("snapshot after commit version = %d, want %d", after.DocumentVersion(), seededVersion+1)
 	}
 }

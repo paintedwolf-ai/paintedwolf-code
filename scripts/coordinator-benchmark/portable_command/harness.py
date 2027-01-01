@@ -8,6 +8,7 @@ import threading
 import urllib.parse
 import urllib.request
 import uuid
+import plan_rows
 import smoke
 import smoke_workers
 from harness_requests import tool_call
@@ -237,15 +238,13 @@ def run_case(case, out_dir, *, export_dir=None, engine_bin=None, engine_manifest
         if not session_surface.get('declared_profile_bound'):
             application.request(f'/v1/sessions/{session_id}/prompts', {'operation_id': str(uuid.uuid4()), 'text': f"Execute portable-command fixture {case['id']}."})
             if case['setup'].get('progress') == 'valid':
-                p_calls = send_tool_calls(application, session_id, [{'name': 'update_progress', 'args': {'replace': [{'label': f"Run fixture {case['id']}"}]}}], surface=session_surface)
+                p_calls = send_tool_calls(application, session_id, [{'name': 'command', 'args': plan_rows.add(f"Run fixture {case['id']}")}], surface=session_surface)
                 prelude_records.append(prelude_call('valid_progress', p_calls[0]))
         if case['id'] in WITNESS_CASE_IDS and app_factory is smoke.Application:
             witness = LiveWitnessContext(case, application, session_id, project_id, root_id, project_dir, out_dir, session_surface, send_tool_calls, prelude_records)
             witness.prepare()
         for turn in case['turns']:
-            if 'structured_tool' in turn: batch, envelope_mode = [{'name': turn['structured_tool'], 'args': dict(turn.get('arguments') or {})}], 'structured_tool'
-            elif 'progress_update' in turn: batch, envelope_mode = [{'name': 'command', 'args': {'command': turn['program'], 'progress_update': turn['progress_update']}}], 'native_command_envelope'
-            else: batch, envelope_mode = [{'name': 'command', 'args': {'command': turn['program']}}], 'command_only'
+            batch = [{'name': 'command', 'args': {'command': turn['program']}}]
             if witness is not None: batch = witness.rewrite_batch(batch)
             results, witness_meta = (
                 run_cancellation_turn(application, session_id, project_id, ledger_path(app_dir), session_surface, send_tool_calls, turn['program'])
@@ -259,7 +258,7 @@ def run_case(case, out_dir, *, export_dir=None, engine_bin=None, engine_manifest
             await_ids = ((await_meta['wait_call_ids'] + await_meta['output_call_ids']) if await_meta else []) + (job_probe['call_ids'] if job_probe else []) + verify_ids
             turn_records.append({
                 'program': turn['program'], 'command_call_id': call_ids[-1], 'call_ids': call_ids, 'await_call_ids': await_ids, 'check_call_ids': verify_ids,
-                'handle_await': await_meta, 'job_probe': job_probe, 'batch_plan': [c['name'] for c in batch], 'envelope_mode': envelope_mode,
+                'handle_await': await_meta, 'job_probe': job_probe, 'batch_plan': [c['name'] for c in batch],
                 'batch_outcomes': [{'call_id': cid, 'tool': c['name'], 'outcome': res.get('outcome')} for c, (cid, res) in zip(batch, results)],
             })
         if witness is not None: witness_meta = witness.finish()

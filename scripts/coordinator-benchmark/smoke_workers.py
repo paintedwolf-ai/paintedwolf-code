@@ -6,6 +6,7 @@ import re
 import shlex
 import sqlite3
 import uuid
+import plan_rows
 import vocab_catalog
 from harness_requests import tool_call, worker_task
 from orchestration_evidence import waves
@@ -48,143 +49,8 @@ def respond(application, session, calls):
         if any(name not in request['tools'] for name in tools):
             raise RuntimeError('coordinator tools were not loaded: ' + ','.join(missing))
     ids = [str(uuid.uuid4()) for _ in calls]
-    resolved_calls = [
-        {**c, 'args': progress_args(application, session, c.get('args') or {}, request=request)}
-        if c.get('name') == 'update_progress' else c
-        for c in calls
-    ]
-    application.request('/harness/llm/respond', {'id': request['id'], 'tool_calls': [{'id': i, **c} for i, c in zip(ids, resolved_calls)]})
+    application.request('/harness/llm/respond', {'id': request['id'], 'tool_calls': [{'id': i, **c} for i, c in zip(ids, calls)]})
     return [terminal(application, session, i) for i in ids]
-
-
-def _checklist_labels(content):
-    labels = []
-    for line in (content or '').splitlines():
-        match = re.match(r'^\s*-\s*\[[^\]]\]\s*(.+?)\s*$', line)
-        if match:
-            labels.append(match.group(1))
-    return labels
-
-
-def _request_texts(request):
-    if not isinstance(request, dict):
-        return []
-    texts = []
-    for key in ('system', 'system_prompt', 'prompt'):
-        val = request.get(key)
-        if isinstance(val, str):
-            texts.append(val)
-    for msg in request.get('messages') or ():
-        if not isinstance(msg, dict):
-            continue
-        content = msg.get('content')
-        if isinstance(content, str):
-            texts.append(content)
-        elif isinstance(content, list):
-            for part in content:
-                if isinstance(part, dict) and isinstance(part.get('text'), str):
-                    texts.append(part['text'])
-    return texts
-
-
-def _progress_snapshot_from_request(request):
-    decoder = json.JSONDecoder()
-    for text in reversed(_request_texts(request)):
-        for marker in ('"scope_session_id"', '"initialization_required"', '"revision"'):
-            pos = text.rfind(marker)
-            while pos != -1:
-                start = text.rfind('{', 0, pos)
-                while start != -1:
-                    try:
-                        obj, _ = decoder.raw_decode(text, start)
-                    except Exception:
-                        start = text.rfind('{', 0, start)
-                        continue
-                    if isinstance(obj, dict) and obj.get('revision') and ('content' in obj or 'item_ids' in obj):
-                        if obj.get('initialization_required') or not (obj.get('content') or '').strip():
-                            return None
-                        return obj
-                    break
-                pos = text.rfind(marker, 0, pos)
-    return None
-
-
-def _latest_progress_snapshot(application, session):
-    directory = getattr(application, 'directory', None)
-    if not isinstance(directory, (str, pathlib.Path)):
-        return None
-    store = ledger_path(directory)
-    if not store.is_file():
-        return None
-    with contextlib.closing(sqlite3.connect(store)) as db:
-        rows = db.execute(
-            'SELECT tool_result_json FROM messages WHERE session_id=? AND tool_result_json IS NOT NULL ORDER BY rowid DESC',
-            (session,),
-        ).fetchall()
-    for (raw,) in rows:
-        try:
-            result = json.loads(raw)
-        except Exception:
-            continue
-        if result.get('outcome') != 'completed':
-            continue
-        if ((result.get('invocation') or {}).get('tool') or '') != 'update_progress':
-            continue
-        try:
-            payload = json.loads(result.get('content') or '{}')
-        except Exception:
-            continue
-        snapshot = payload.get('snapshot') if isinstance(payload, dict) else None
-        if isinstance(snapshot, dict) and snapshot.get('revision'):
-            return snapshot
-    return None
-
-
-def _reconciliation_token_from_request(request):
-    patterns = (
-        re.compile(r'"reconciliation"\s*:\s*\{[^{}]*"token"\s*:\s*"([0-9a-f]{64})"'),
-        re.compile(r'"reconciliation_token"\s*:\s*"([0-9a-f]{64})"'),
-    )
-    for text in reversed(_request_texts(request)):
-        for pattern in patterns:
-            match = pattern.search(text)
-            if match:
-                return match.group(1)
-    return ''
-
-
-def progress_args(application, session, args, request=None):
-    updated = dict(args)
-    live_snapshot = _progress_snapshot_from_request(request)
-    if 'expected_revision' not in updated:
-        snapshot = live_snapshot or _latest_progress_snapshot(application, session)
-        if snapshot:
-            updated['expected_revision'] = snapshot['revision']
-            if 'item_ids' not in updated:
-                prev_labels = _checklist_labels(snapshot.get('content', ''))
-                prev_ids = list(snapshot.get('item_ids') or ())
-                by_label = {}
-                for label, item_id in zip(prev_labels, prev_ids):
-                    by_label.setdefault(label, []).append(item_id)
-                new_labels = _checklist_labels(updated.get('content', ''))
-                aligned = []
-                for idx, label in enumerate(new_labels):
-                    bucket = by_label.get(label)
-                    if bucket:
-                        aligned.append(bucket.pop(0))
-                    elif idx < len(prev_ids) and len(new_labels) == len(prev_labels):
-                        aligned.append(prev_ids[idx])
-                    else:
-                        aligned.append('')
-                updated['item_ids'] = aligned
-    if 'reconciliation_token' not in updated:
-        rec = (live_snapshot or {}).get('reconciliation')
-        token = rec.get('token', '') if isinstance(rec, dict) else ''
-        if not token:
-            token = _reconciliation_token_from_request(request)
-        if token:
-            updated['reconciliation_token'] = token
-    return updated
 
 
 def invoke(application, session, tool, args):
@@ -393,7 +259,7 @@ def intended_dispatches(application, session, project, dispatches, existing=None
         if existing:
             handles = unaccounted_handles(application, session)
             if handles:
-                invoke(application, session, 'update_progress', {'acknowledge_results': handles})
+                invoke(application, session, 'command', plan_rows.change([], handles))
             return
         reconcile_progress(application, session, states)
     if not existing:
@@ -495,19 +361,11 @@ def reconcile_progress(application, session, expected):
     current = progress_rows(application, session)
     handles = unaccounted_handles(application, session)
     if current and [label for _, _, label in current] == [label for label, _ in desired]:
-        updates = [{'id': item_id, 'state': want} for (item_id, cur, _), (_, want) in zip(current, desired) if cur != want]
-        args = {}
-        if updates:
-            args['update'] = updates
-        if handles:
-            args['acknowledge_results'] = handles
-        if args:
-            invoke(application, session, 'update_progress', args)
+        changes = [(item_id, want) for (item_id, cur, _), (_, want) in zip(current, desired) if cur != want]
+        if changes or handles:
+            invoke(application, session, 'command', plan_rows.change(changes, handles))
         return
-    args = {'replace': [{'label': label, 'state': want} for label, want in desired]}
-    if handles:
-        args['acknowledge_results'] = handles
-    invoke(application, session, 'update_progress', args)
+    invoke(application, session, 'command', plan_rows.replace(desired, handles))
 
 
 def unresolved_decision(application, spec, dispatch):

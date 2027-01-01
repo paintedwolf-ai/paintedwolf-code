@@ -7,11 +7,12 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/odvcencio/gotreesitter/grammars"
+
 	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 	"github.com/lycaon/lycaon/internal/tsparse/tsparsetest"
 	"github.com/lycaon/lycaon/internal/workcount"
-	"github.com/odvcencio/gotreesitter/grammars"
 )
 
 // scriptHosts are the files that hold scripts: each writes a script of the
@@ -52,7 +53,8 @@ func TestScriptsDeclareWhatTheirOwnFileWould(t *testing.T) {
 			for size, rest := range map[string]string{"small": "", "large": padding} {
 				t.Run(host+attribute+"/"+size, func(t *testing.T) {
 					page := fmt.Sprintf(form.format, attribute, code[file])
-					above := strings.Count(page[:strings.Index(page, code[file])], "\n")
+					before, _, _ := strings.Cut(page, code[file])
+					above := strings.Count(before, "\n")
 					_, want := declaredIn(t, file, code[file])
 					if len(want) == 0 {
 						t.Fatal("the script declares nothing")
