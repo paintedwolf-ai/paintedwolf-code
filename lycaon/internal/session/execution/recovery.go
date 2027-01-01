@@ -226,7 +226,7 @@ func changesUnknown(rec api.InvocationReceipt) bool {
 	case toolcontract.LifecycleReadOnly.String(), toolcontract.LifecycleDBTransaction.String(), toolcontract.LifecycleEphemeralControl.String():
 		return false
 	}
-	return rec.Invoked || rec.Status == api.InvocationStatusInterrupted
+	return !rec.NotInvoked()
 }
 
 func (m *Recovery) interruptedResult(ctx context.Context, sessionID string, rec api.InvocationReceipt) (*api.ToolResult, error) {

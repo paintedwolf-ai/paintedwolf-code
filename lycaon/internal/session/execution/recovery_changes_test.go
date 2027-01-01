@@ -17,11 +17,15 @@ func TestALostResultLeavesItsFileChangesOpen(t *testing.T) {
 	}
 	for lifecycle, canWrite := range writes {
 		for _, status := range settled {
-			for _, invoked := range []bool{true, false} {
-				want := canWrite && (invoked || status == api.InvocationStatusInterrupted)
-				rec := api.InvocationReceipt{Lifecycle: lifecycle.String(), Status: status, Invoked: invoked}
+			for _, ran := range []struct {
+				name    string
+				invoked *bool
+				open    bool
+			}{{"ran", new(true), true}, {"did not run", new(false), false}, {"not known", nil, true}} {
+				want := canWrite && ran.open
+				rec := api.InvocationReceipt{Lifecycle: lifecycle.String(), Status: status, Invoked: ran.invoked}
 				if got := changesUnknown(rec); got != want {
-					t.Errorf("%s call, %s, invoked %t: changes unknown = %t, want %t", lifecycle, status, invoked, got, want)
+					t.Errorf("%s call, %s, %s: changes unknown = %t, want %t", lifecycle, status, ran.name, got, want)
 				}
 			}
 		}
