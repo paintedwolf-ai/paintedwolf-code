@@ -418,8 +418,8 @@ type executionStateCase struct {
 }
 
 // executionStateVariants are histories whose rows the product projects itself:
-// rejected operations that ran and that did not, and executions that ran, did
-// not run, and whose run is unknown.
+// rejected operations that ran and that did not, with and without the call that
+// clears them, and executions that ran, did not run, and whose run is unknown.
 func executionStateVariants() []executionStateCase {
 	msg := func(tool, callID, batch string, args map[string]any, receipt *api.InvocationReceipt, fb ...api.ToolFeedback) api.Message {
 		receipt.ID, receipt.Tool, receipt.ToolCallID = "inv-"+callID, tool, callID
@@ -457,8 +457,25 @@ func executionStateVariants() []executionStateCase {
 		msg("command", "c-6", "b-2", map[string]any{"command": "make deploy"}, interrupted(nil)),
 		msg("command", "c-7", "b-2", map[string]any{"command": "make test"}, interrupted(new(false))),
 	}
+	stopped := msg("command", "c-10", "b-1", map[string]any{"command": "mkdir -p build"}, completed())
+	stopped.ToolResult.CommandProgram = &api.CommandProgramReceipt{
+		ID: "prog-1", ParentReceiptID: stopped.ToolResult.Invocation.ID,
+		State: api.CommandProgramStateRejected, StopCode: "PROGRESS_MISSING",
+	}
+	failedJob := completed()
+	failedJob.SourceVerdict = api.SourceVerdictFailed
+	// A command stopped before it ran, a change whose tool was not offered yet,
+	// and the failed result of a job, whose call names no command.
+	stoppedCommand := []api.Message{
+		user,
+		msg("write", "c-9", "b-1", map[string]any{"path": "c.go"}, rejected(false, "TOOL_NOT_OFFERED")),
+		stopped,
+		msg("request_tools", "c-request-2", "b-2", nil, completed()),
+		msg("command_output", "c-11", "b-2", map[string]any{"handle": "cmd-1"}, failedJob),
+	}
 	return []executionStateCase{
 		{window: full, declared: "./task test:digest"},
+		{window: stoppedCommand},
 		{window: []api.Message{user, msg("command", "c-8", "b-1", map[string]any{"command": "make"}, interrupted(new(true)))}},
 	}
 }
