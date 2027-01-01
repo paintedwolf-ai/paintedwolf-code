@@ -30,6 +30,15 @@ func TestDerivedRecordReadsPrepareOnlyForReadersWhoHoldTheKind(t *testing.T) {
 			if !CanRun(t.Context(), words, recordrelations.Reach{CommandExecution: true, LoopbackProbe: true}, TurnWrites{}) {
 				t.Errorf("a reader of every kind cannot run %q", words[3])
 			}
+			for role, actor := range map[string]recordrelations.Topology{
+				"worker":   {IsWorker: true, WorkerID: "w"},
+				"reviewer": {IsWorker: true, WorkerID: "w", ReviewAssignments: map[string]bool{"a": true}},
+			} {
+				reach := recordrelations.Reach{CommandExecution: true, LoopbackProbe: true, Topology: actor}
+				if got, want := CanRun(t.Context(), words, reach, TurnWrites{}), reach.CanRead(rel.Name); got != want {
+					t.Errorf("a %s can run %q = %t, and may read %s = %t", role, words[3], got, rel.Name, want)
+				}
+			}
 			withheld := recordrelations.Reach{CommandExecution: true, Kinds: map[recordrelations.Kind]bool{}}
 			if CanRun(t.Context(), words, withheld, TurnWrites{}) {
 				t.Errorf("a reader without %s records can run %q", rel.Kind, words[3])

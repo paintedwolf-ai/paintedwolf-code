@@ -33,6 +33,23 @@ func TestPythonEchoProjectionCountsNewlyScreenedReferences(t *testing.T) {
 	}
 }
 
+// The inline part of a long output ends at a whole character.
+func TestInlinePythonOutputEndsAtACharacter(t *testing.T) {
+	const budget = 8
+	s := Service{inlineBudget: budget}
+	for _, c := range []struct{ text, want string }{
+		{"1234567界 and more", "1234567"},
+		{"12345界 and more", "12345界"},
+		{"12345678", "12345678"},
+	} {
+		resp := ToolResponse{Stdout: c.text, Stderr: c.text}
+		s.screenResponseOutput(t.Context(), ToolRequest{}, &resp, pythonevidence.ViewerScope{}, "test", pythonevidence.TestSecretScreener{}, nil)
+		if resp.Stdout != c.want || resp.Stderr != c.want || resp.StdoutTruncated != (c.want != c.text) || resp.StderrTruncated != (c.want != c.text) {
+			t.Fatalf("%q shows stdout %q stderr %q, truncated %v %v", c.text, resp.Stdout, resp.Stderr, resp.StdoutTruncated, resp.StderrTruncated)
+		}
+	}
+}
+
 func TestExecuteToolScreensEchoedSecretInOutput(t *testing.T) {
 	svc, err := NewService(t.Context(), ServiceConfig{
 		ImageDir:    bundledpython.ImageDir(t),

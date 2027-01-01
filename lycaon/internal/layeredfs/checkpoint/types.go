@@ -76,18 +76,29 @@ type PrivateGitSnapshot struct {
 	IndexDigest         string            `json:"index_digest,omitempty"`
 	RetainedObjects     []string          `json:"retained_objects,omitempty"`
 	RetainedObjectBytes int64             `json:"retained_object_bytes,omitempty"`
-	// Roots holds the refs of each non-primary root's own private repository, by root ID.
+	// Roots holds the refs of every private repository but the primary root's own, by RepositoryKey.
 	Roots map[string]RootGitRefs `json:"roots,omitempty"`
 	// ObjectCheckpoints names further checkpoints whose exported objects these refs reach.
 	ObjectCheckpoints []string `json:"object_checkpoints,omitempty"`
+	// Unsaved names repositories of the worker's own whose commits this checkpoint does not hold.
+	Unsaved []UnsavedRepository `json:"unsaved,omitempty"`
 	// PriorLandedRefs maps ref names to the OID already landed by an earlier
 	// checkpoint of the same worker, allowing a later round to advance the
 	// worker ref via compare-and-swap.
 	PriorLandedRefs map[string]string `json:"-"`
 }
 
-// RootGitRefs records one non-primary root's private refs.
+// UnsavedRepository is a repository of the worker's own that is only in the worker's folder, or a folder
+// with several. Reason is a privategit.UnsavedReason.
+type UnsavedRepository struct {
+	Path   layeredfs.QualifiedPath `json:"path"`
+	Reason string                  `json:"reason"`
+}
+
+// RootGitRefs records the private refs of one repository.
 type RootGitRefs struct {
+	// Made is a repository the worker made. The project has none there, so its commits never land in one.
+	Made            bool              `json:"made,omitempty"`
 	HeadRef         string            `json:"head_ref,omitempty"`
 	Refs            map[string]string `json:"refs,omitempty"`
 	IndexDigest     string            `json:"index_digest,omitempty"`
@@ -121,8 +132,9 @@ func (m Manifest) AffectedRootIDs(primaryRoot string) []string {
 			seen[id] = struct{}{}
 		}
 	}
-	for rootID, rgit := range m.PrivateGit.Roots {
+	for key, rgit := range m.PrivateGit.Roots {
 		if len(rgit.Refs) > 0 {
+			rootID, _, _ := strings.Cut(key, "/")
 			if id := strings.TrimSpace(rootID); id != "" {
 				seen[id] = struct{}{}
 			}

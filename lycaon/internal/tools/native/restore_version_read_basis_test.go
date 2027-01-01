@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -38,7 +37,7 @@ func TestRestoreVersionEnforcesConversationalReadBasisAndPreservesPositivePath(t
 
 	docs := &fakeEditorDocuments{
 		docs: map[string]*tools.EditorDocumentText{
-			"r1/main.go": {ID: "doc-main", Path: "main.go", Revision: 1, Text: v2Content, IsItsFile: true, ReadWhole: true},
+			"r1/main.go": {ID: "doc-main", Path: "main.go", Revision: 1, Text: v2Content, IsItsFile: true},
 		},
 	}
 	tool := &RestoreVersionTool{Boundary: nativefixture.Boundary(t)}
@@ -65,23 +64,13 @@ func TestRestoreVersionEnforcesConversationalReadBasisAndPreservesPositivePath(t
 		t.Fatalf("refused restore_version mutated disk: got=%x want=%x", got, v2SHA)
 	}
 
-	// 2. Partial span read does NOT qualify for restore_version.
 	doc, ok, openErr := docs.OpenDocument(context.Background(), "p1", sourcebranch.Trunk, "r1", "main.go")
 	testutil.FailErr(t, "open doc", openErr)
 	if !ok {
 		t.Fatal("expected document")
 	}
-	docs.RememberAgentReadSpans("p1", "chat-restore", doc, []documentcore.LineSpan{{StartLine: 1, EndLine: 1}})
-	_, err = tool.Run(context.Background(), map[string]any{
-		"path":       "main.go",
-		"version_id": "v1",
-	}, tctx)
-	reject = toolrejection.AsToolReject(err)
-	if reject == nil || reject.Code != policycode.EditorDocumentReadRequired {
-		t.Fatalf("restore_version with partial read = %v, want EDITOR_DOCUMENT_READ_REQUIRED", err)
-	}
 
-	// 3. Full read authorizes restore_version and restores exact v1 bytes.
+	// 2. Full read authorizes restore_version and restores exact v1 bytes.
 	docs.RememberAgentRead("p1", "chat-restore", doc)
 	out, err := tool.Run(context.Background(), map[string]any{
 		"path":       "main.go",

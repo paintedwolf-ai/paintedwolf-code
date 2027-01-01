@@ -106,7 +106,7 @@ func (m *Manager) recoverHeldBranch(ctx context.Context, root string) (heldStop,
 	}
 	jobID := BranchName(root)
 	coord := m.recoveryCoordinator() //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
-	view, mounted, err := recordedViewForBranch(coord, m.stateRoot, jobID, root, adapter.LoadRecordedConnections)
+	view, mounted, err := recordedViewForBranch(coord, m.placement.stateRoot, jobID, root, adapter.LoadRecordedConnections)
 	if err != nil {
 		return stopped(heldAtRecord, err)
 	}
@@ -123,9 +123,9 @@ func (m *Manager) recoverHeldBranch(ctx context.Context, root string) (heldStop,
 		logWorkerRecovery(ctx, report)
 	}
 	if mounted {
-		return stopped(heldAtRebuild, markBranchNeedsRebuild(m.stateRoot, root))
+		return stopped(heldAtRebuild, markBranchNeedsRebuild(m.placement.stateRoot, root))
 	}
-	meta, err := ReadBranchMeta(m.stateRoot, root)
+	meta, err := ReadBranchMeta(m.placement.stateRoot, root)
 	if err != nil {
 		return stopped(heldAtBranchMeta, err)
 	}

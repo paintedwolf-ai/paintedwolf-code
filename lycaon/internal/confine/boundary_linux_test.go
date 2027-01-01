@@ -315,7 +315,6 @@ func TestCompileFilesystemPlanReadsMountedViewPolicyFilesFromItsInventory(t *tes
 		layeredfs.QualifiedPath{RootID: "proj", Rel: "renamed/" + protectedpath.AgentsMDFileName},
 	))
 	testutil.FailErr(t, "Unlink trunk-priv-unlink/AGENTS.md", core.Unlink(layeredfs.QualifiedPath{RootID: "proj", Rel: "trunk-priv-unlink/" + protectedpath.AgentsMDFileName}, false))
-	core.ResetStepStats()
 
 	mountSingle := filepath.Join(branchesBase, "wb-single", "mount")
 	testutil.FailErr(t, "mkdir mountSingle", os.MkdirAll(mountSingle, 0o755))
