@@ -24,7 +24,7 @@ func ReplaceChild(dir *os.Root, staged, name string, was Occupant) error {
 		}
 		published, err := exchangeExpected(parent, staged, was, nil)
 		if err == nil && !published || errors.Is(err, errStagedGone) {
-			return ErrPredicateChanged
+			return errors.Join(ErrPredicateChanged, err)
 		}
 		return err
 	})
@@ -32,7 +32,8 @@ func ReplaceChild(dir *os.Root, staged, name string, was Occupant) error {
 
 // RemoveChild removes name, where the caller last saw was, by way of the free
 // name aside. When name holds something else by then, that stays and the error is
-// ErrPredicateChanged. The caller makes the directory durable.
+// ErrPredicateChanged; when it is free by then, it is removed already. The caller
+// makes the directory durable.
 func RemoveChild(dir *os.Root, aside, name string, was Occupant) error {
 	return withHeldChild(dir, name, func(parent *openedParent) error {
 		if !fspath.DirectChild(aside) {
@@ -40,7 +41,7 @@ func RemoveChild(dir *os.Root, aside, name string, was Occupant) error {
 		}
 		err := renameNoReplace(parent.fd, name, parent.fd, aside)
 		if errors.Is(err, unix.ENOENT) {
-			return ErrPredicateChanged
+			return nil
 		}
 		if err != nil {
 			return err
@@ -126,8 +127,20 @@ func exchangeExpected(parent *openedParent, staged string, was Occupant, buffer 
 		return true, nil
 	}
 	if was.Type.IsDir() {
-		// A rename refuses to put a file over a folder; an exchange would do it.
-		return renameOver(parent, staged)
+		// An exchange would put a file over the folder. Only its name, once free,
+		// may be taken.
+		err := renameNoReplace(parent.fd, staged, parent.fd, parent.name)
+		if errors.Is(err, unix.EEXIST) {
+			now, lookErr := occupantAt(parent, parent.name, buffer)
+			if lookErr != nil || !now.Type.IsDir() {
+				return false, lookErr
+			}
+			err = unix.EISDIR
+		}
+		if err != nil {
+			return false, fmt.Errorf("commit replacement: %w", err)
+		}
+		return true, nil
 	}
 	ours, err := stampAt(parent.fd, staged)
 	if err != nil {
@@ -168,7 +181,8 @@ func renameOver(parent *openedParent, staged string) (bool, error) {
 
 // putBack returns another program's entry from staged to the name, where ours
 // lies. Each exchange shows what lay at the name. If that is not what was put
-// there last, the program saved again, and its latest save stays there.
+// there last, the program saved again: its latest save stays there, and the one
+// it superseded is removed.
 func putBack(parent *openedParent, staged string, ours string) error {
 	keep := func(err error) error { return keptAside(parent, staged, ours, err) }
 	atName := ours
@@ -195,6 +209,9 @@ func putBack(parent *openedParent, staged string, ours string) error {
 		case came == ours:
 			return nil
 		case came == atName:
+			if err := unix.Unlinkat(parent.fd, staged, 0); err != nil && !errors.Is(err, unix.ENOENT) {
+				return errors.Join(errStagedGone, fmt.Errorf("remove the superseded save: %w", err))
+			}
 			return errStagedGone
 		}
 		atName = newer

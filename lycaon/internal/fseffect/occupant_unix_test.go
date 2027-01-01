@@ -46,41 +46,54 @@ func holdsAlone(t *testing.T, path, want string) {
 func TestANameIsTakenOnlyFromWhatWasCompared(t *testing.T) {
 	t.Parallel()
 	conflict := errors.New("conflict")
-	compare := func(existed bool, save func()) func(Target) error {
+	const file, folder, free = "file", "folder", "free name"
+	compare := func(before string, save func()) func(Target) error {
 		return func(target Target) error {
 			defer save()
-			info, err := target.Lstat()
-			if exists := err == nil; exists != existed || exists && (!info.Mode().IsRegular() || info.Size() != int64(len("before"))) {
+			now := free
+			if info, err := target.Lstat(); err == nil && info.IsDir() {
+				now = folder
+			} else if err == nil && info.Mode().IsRegular() && info.Size() == int64(len("before")) {
+				now = file
+			} else if err == nil {
+				return conflict
+			}
+			if now != before {
 				return conflict
 			}
 			return nil
 		}
 	}
-	type attempt func(t *testing.T, path string, existed bool, save func()) error
+	type attempt func(t *testing.T, path, before string, save func()) error
 	child := func(act func(*os.Root, string, Occupant) error) attempt {
-		return func(t *testing.T, path string, existed bool, save func()) error {
+		return func(t *testing.T, path, before string, save func()) error {
 			root, err := os.OpenRoot(filepath.Dir(path))
 			testutil.FailErr(t, "open folder", err)
 			defer func() { _ = root.Close() }()
 			testutil.FailErr(t, "stage", root.WriteFile("staged", []byte("ours"), 0o600))
 			defer func() { _ = root.Remove("staged") }()
 			was := Occupant{}
-			if existed {
+			switch before {
+			case file:
 				was = Occupant{Exists: true, SHA256: digestOf("before")}
+			case folder:
+				info, err := root.Lstat(filepath.Base(path))
+				testutil.FailErr(t, "look at the folder", err)
+				was = Occupant{Exists: true, Type: info.Mode().Type()}
 			}
 			save()
 			return act(root, filepath.Base(path), was)
 		}
 	}
 	ways := map[string]attempt{
-		"replace": func(_ *testing.T, path string, existed bool, save func()) error {
-			check := compare(existed, save)
+		"replace": func(_ *testing.T, path, before string, save func()) error {
+			check := compare(before, save)
 			_, err := Replace(ReplaceRequest{Location: PathLocation(path), Source: strings.NewReader("ours"), Mode: 0o600,
 				BeforeCommit: func(target Target, _ Result) error { return check(target) }})
 			return err
 		},
-		"link": func(_ *testing.T, path string, existed bool, save func()) error {
-			_, err := Link(LinkRequest{Location: PathLocation(path), Target: "elsewhere", Replace: true, BeforeCommit: compare(existed, save)})
+		"link": func(_ *testing.T, path, before string, save func()) error {
+			_, err := Link(LinkRequest{Location: PathLocation(path), Target: "elsewhere", Replace: true, BeforeCommit: compare(before, save)})
 			return err
 		},
 		"replace child": child(func(root *os.Root, name string, was Occupant) error { return ReplaceChild(root, "staged", name, was) }),
@@ -88,24 +101,26 @@ func TestANameIsTakenOnlyFromWhatWasCompared(t *testing.T) {
 	}
 	for way, act := range ways {
 		for saving, save := range map[string]func(*testing.T, string, string){"renamed over": savedByRename, "written in place": savedInPlace} {
-			for _, existed := range []bool{true, false} {
-				if !existed && way == "remove child" {
+			for _, before := range []string{file, folder, free} {
+				if before == free && way == "remove child" {
 					continue
 				}
-				name := way + ", " + saving
-				if !existed {
-					name += ", new name"
-				}
-				t.Run(name, func(t *testing.T) {
+				t.Run(way+", "+saving+", "+before, func(t *testing.T) {
 					t.Parallel()
 					path := filepath.Join(t.TempDir(), "document.txt")
-					if existed {
+					switch before {
+					case file:
 						savedInPlace(t, path, "before")
+					case folder:
+						testutil.FailErr(t, "create folder", os.Mkdir(path, 0o700))
 					}
 					saved := false
-					err := act(t, path, existed, func() {
+					err := act(t, path, before, func() {
 						if !saved {
 							saved = true
+							if before == folder {
+								testutil.FailErr(t, "take the folder away", os.Remove(path))
+							}
 							save(t, path, "theirs, newer")
 						}
 					})
@@ -154,7 +169,9 @@ func TestTheLastSaveIsPutBack(t *testing.T) {
 				}
 				return nil
 			}))
-			_ = root.Remove("staged")
+			if !tc.stagedOut {
+				testutil.FailErr(t, "take ours away", root.Remove("staged"))
+			}
 			holdsAlone(t, path, tc.want)
 		})
 	}

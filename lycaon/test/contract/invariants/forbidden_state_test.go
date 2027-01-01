@@ -64,13 +64,19 @@ func TestWriteBoundaries(t *testing.T) {
 			"package client\nimport \"os\"\nfunc save(root *os.Root) { _ = root.$(\"staged\", \"settings\") }\n",
 			"Rename", "Link", 3, doorPackage,
 		}
-		root.checkKey(t, forbiddencalls.Family, root.file)
+		root.checkKey(t, forbiddencalls.Family, root.file+":save:rename")
 		door := argumentCase{
 			"durable-writes-go-through-one-door", "internal/client/save.go",
 			"package client\nimport \"github.com/lycaon/lycaon/internal/fseffect\"\nfunc save() { _ = fseffect.$(\"root\", \"staged\", \"settings\") }\n",
 			"Rename", "RenameNoReplace", 3, doorPackage,
 		}
-		door.checkKey(t, forbiddencalls.Family, door.file)
+		door.checkKey(t, forbiddencalls.Family, door.file+":save:rename")
+		kernel := argumentCase{
+			"durable-writes-go-through-one-door", "internal/client/save.go",
+			"package client\nimport \"syscall\"\nfunc save() { _ = syscall.$(\"staged\", \"settings\") }\n",
+			"Rename", "Link", 3, doorPackage,
+		}
+		kernel.checkKey(t, forbiddencalls.Family, kernel.file+":save:rename")
 	})
 	t.Run("structured-cloud-exemption-allows-only-its-rename", func(t *testing.T) {
 		t.Parallel()

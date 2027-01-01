@@ -56,3 +56,35 @@ func TestALandingKeepsWhatIsSavedMeanwhile(t *testing.T) {
 		}
 	}
 }
+
+// A landing that removes a name, going ahead or back, is done when another program removed it first.
+func TestALandingAcceptsThatANameIsGone(t *testing.T) {
+	for _, before := range []layeredfs.EntryKind{layeredfs.EntryRegular, layeredfs.EntrySymlink, layeredfs.EntryDirectory} {
+		for _, action := range []PlannedActionKind{ActionDelete, ActionReplaceWithDirectory} {
+			t.Run(string(action)+" over "+string(before), func(t *testing.T) {
+				primary := t.TempDir()
+				target := filepath.Join(primary, "target")
+				switch before {
+				case layeredfs.EntryRegular:
+					testutil.FailErr(t, "seed target", os.WriteFile(target, []byte("before"), 0o600))
+				case layeredfs.EntrySymlink:
+					testutil.FailErr(t, "seed target", os.Symlink("before", target))
+				case layeredfs.EntryDirectory:
+					testutil.FailErr(t, "seed target", os.Mkdir(target, 0o700))
+				}
+				txn, err := BeginTransaction(TransactionConfig{Dir: filepath.Join(t.TempDir(), "tx"), ID: "gone"})
+				testutil.FailErr(t, "begin", err)
+				testutil.FailErr(t, "add roots", txn.addRoots(map[string]string{"primary": primary}))
+				path := layeredfs.QualifiedPath{RootID: "primary", Rel: "target"}
+				was, err := txn.captureTarget(path)
+				testutil.FailErr(t, "look at target", err)
+				testutil.FailErr(t, "remove it meanwhile", os.Remove(target))
+				testutil.FailErr(t, "land", txn.targets.applyPlannedChange(PlannedChange{Path: path, Action: action, Mode: 0o700}, was))
+				info, err := os.Lstat(target)
+				if action == ActionDelete && !errors.Is(err, os.ErrNotExist) || action != ActionDelete && (err != nil || !info.IsDir()) {
+					t.Fatalf("after the landing the name holds %v, %v", info, err)
+				}
+			})
+		}
+	}
+}
