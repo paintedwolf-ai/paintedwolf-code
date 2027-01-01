@@ -60,10 +60,19 @@ FROM sessions
 WHERE status = 'preparing'
 ORDER BY created_at, id;
 
--- name: ListBusySessionIDs :many
+-- A turn or an attempt that still runs was not recovered, so its chat is not
+-- listed. A recovering turn runs again later and holds no chat until then.
+-- name: ListSessionsLeftBusy :many
 SELECT id
 FROM sessions
-WHERE status = 'busy' AND id > sqlc.arg(after)
+WHERE sessions.status = 'busy' AND sessions.id > sqlc.arg(after)
+  AND NOT EXISTS (
+      SELECT 1 FROM turns
+      WHERE turns.session_id = sessions.id AND (
+          turns.status = 'running'
+          OR EXISTS (SELECT 1 FROM turn_attempts WHERE turn_attempts.turn_id = turns.id AND turn_attempts.status = 'running')
+      )
+  )
 ORDER BY id
 LIMIT sqlc.arg(page_size);
 

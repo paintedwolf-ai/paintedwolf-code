@@ -325,7 +325,7 @@ func TestDamagedReviewLeavesOtherWorkersRunnable(t *testing.T) {
 				t.Fatalf("damaged job claim: %+v %v", next, err)
 			}
 			if name == "wrong shape" {
-				_, err = f.ops.Stop(ctx, f.coord, workerrecords.Op{ID: "stop"}, "surveyor", "stop", cancel)
+				_, err = f.stop(t, "stop", "surveyor", "stop")
 			} else {
 				err = cancel(ctx, "first")
 			}

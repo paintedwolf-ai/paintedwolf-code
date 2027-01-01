@@ -16,13 +16,6 @@ const (
 	surfaceImplementPark           = "implement_park"
 )
 
-// orchestrationLifecycleTools remain callable on pinned implement surfaces.
-var orchestrationLifecycleTools = []string{
-	"command",
-	"worker_cancel",
-	"wait",
-}
-
 func loadImplementSurfaces(t *testing.T) map[string][]string {
 	t.Helper()
 	plans, err := surface.CompileToolPlans(1)
