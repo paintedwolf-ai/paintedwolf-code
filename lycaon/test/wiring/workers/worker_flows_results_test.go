@@ -86,8 +86,8 @@ func TestFlowShelvedChangesWaitForALaterLanding(t *testing.T) {
 	f.wantState("parser-fix", api.WorkerStateIdle, workerstate.ReasonNone)
 	f.wantPrimary("fix.go", "package fix\n")
 
-	var board api.BoardView
-	testutil.FailErr(t, "decode board", json.Unmarshal([]byte(f.run("pack_board", map[string]any{"detail_level": "compact"})), &board))
+	board, err := f.h.Boards.Snapshot.BuildView(f.ctx, f.sess.ProjectID, f.sess.WorkspacePath, f.sess.ID, api.BoardDetailLevelCompact)
+	testutil.FailErr(t, "build board", err)
 	if len(board.Workers) != 1 || board.Workers[0].Name != "parser-fix" || board.Workers[0].ShelveReason != reason {
 		t.Fatalf("roster = %+v, want the shelved worker with its reason", board.Workers)
 	}

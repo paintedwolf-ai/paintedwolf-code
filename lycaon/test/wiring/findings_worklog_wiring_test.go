@@ -41,10 +41,7 @@ func TestRecordFindingPublishesFindingsSSE(t *testing.T) {
 		wire.ToolCall{ID: "observe-finding-source", Name: "command", Args: map[string]any{
 			"command": "cat -n " + ref,
 		}},
-		wire.ToolCall{ID: "record-observed-finding", Name: "record_finding", Args: map[string]any{
-			"summary": "peer-visible finding",
-			"ref":     ref,
-		}},
+		wire.ToolCall{ID: "record-observed-finding", Name: "command", Args: RowsCommand("INSERT INTO shared_findings(summary, ref) VALUES ('peer-visible finding', '" + ref + "')")},
 		wire.ToolCall{ID: "complete-finding-leg", Name: "complete_leg", Args: map[string]any{
 			"leg_status":     "partial",
 			"brief":          "Recorded the finding.",

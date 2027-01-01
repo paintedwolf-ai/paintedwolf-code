@@ -2,7 +2,6 @@ package security
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -132,19 +131,17 @@ func TestHTTPCoordinatorBatchWorkersOnPackBoardE2E(t *testing.T) {
 		wantJobs[job.ID] = job.AgentType
 	}
 
-	board, err := h.ToolRegistry.Run(ctx, "pack_board", map[string]any{"detail_level": "compact"}, SecurityToolContext(sess.ID, sess.WorkspacePath, "coordinator"))
-	testutil.FailErr(t, "pack_board", err)
-	var view api.BoardView
-	testutil.FailErr(t, "decode pack_board", json.Unmarshal([]byte(board), &view))
+	view, err := h.Boards.Snapshot.BuildView(ctx, sess.ProjectID, sess.WorkspacePath, sess.ID, api.BoardDetailLevelCompact)
+	testutil.FailErr(t, "build board", err)
 	gotAgents := map[string]bool{}
 	for _, w := range view.Workers {
 		gotAgents[w.AgentType] = true
 		if agent, ok := wantJobs[w.LatestJobID]; !ok || agent != w.AgentType {
-			t.Fatalf("pack_board worker %+v does not match an in-flight job %v", w, wantJobs)
+			t.Fatalf("board worker %+v does not match an in-flight job %v", w, wantJobs)
 		}
 	}
 	if len(view.Workers) != 2 || !gotAgents["repo-researcher"] || !gotAgents["path-explorer"] {
-		t.Fatalf("pack_board workers = %+v, want repo-researcher and path-explorer", view.Workers)
+		t.Fatalf("board workers = %+v, want repo-researcher and path-explorer", view.Workers)
 	}
 }
 

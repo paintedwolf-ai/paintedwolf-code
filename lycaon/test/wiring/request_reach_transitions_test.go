@@ -149,10 +149,10 @@ func runMidTurnAskUpgradeScenario(t *testing.T, oracle *reachOracle) {
 	bgTC.Source.Roots[0].ID = bgTC.Source.ActiveRootID
 	bgTC.Source.AskMode, bgTC.Source.ReadOnly = true, true
 	bgTC.Identity.ToolCallID = "ask-bg-job"
-	bgOut, bgErr := h.ToolRegistry.Run(ctx, "pack_board", map[string]any{"detail_level": "compact"}, bgTC)
+	bgOut, bgErr := h.ToolRegistry.Run(ctx, "command", RowsCommand("SELECT count(*) FROM workers"), bgTC)
 	testutil.FailErr(t, "run read-only Ask background context before upgrade", bgErr)
 	if strings.TrimSpace(bgOut) == "" {
-		t.Fatal("expected non-empty pack_board output from pre-upgrade read-only Ask context")
+		t.Fatal("expected the number of workers from pre-upgrade read-only Ask context")
 	}
 
 	bgTC.Identity.ToolCallID = "spawn-ask-scout"
@@ -199,7 +199,7 @@ func verifyPostUpgradeChildRetentionAndRequests(
 	t.Helper()
 	// Background context started in Ask retains read-only enforcement after root upgrade.
 	bgTC.Identity.ToolCallID = "ask-bg-read-after-upgrade"
-	if _, readErr := h.ToolRegistry.Run(ctx, "pack_board", map[string]any{"detail_level": "compact"}, bgTC); readErr != nil {
+	if _, readErr := h.ToolRegistry.Run(ctx, "command", RowsCommand("SELECT count(*) FROM workers"), bgTC); readErr != nil {
 		t.Fatalf("expected pre-upgrade read-only Ask ToolContext to retain read access: %v", readErr)
 	}
 	bgTC.Identity.ToolCallID = "ask-bg-mutate-after-upgrade"
