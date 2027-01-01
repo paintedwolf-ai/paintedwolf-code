@@ -32,6 +32,7 @@ func (e *Approvals) awaitApproval(
 	action := hitl.ProposedAction{
 		Mutations: hitl.ActionMutations{
 			AgentPolicy: agentPolicyTargets(confReq, tc.Invocation.Row, tc.ActiveRootPath()),
+			FileChanges: tc.Invocation.Row.FileChanges(),
 		},
 		Invocation: hitl.ActionInvocation{
 			Row:                tc.Invocation.Row,

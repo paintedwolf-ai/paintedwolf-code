@@ -347,7 +347,7 @@ func (c *recordCommit) actsOf() error {
 					return err
 				}
 				act.args, act.tc.Source = does.Args, c.tc.Source
-				act.tc.Invocation.Row = rowOperation(spec, op, request, does)
+				act.tc.Invocation.Row = rowOperation(*act.tc, spec, op, request, does)
 				return nil
 			},
 		}
@@ -360,13 +360,16 @@ func (c *recordCommit) actsOf() error {
 }
 
 // rowOperation is the declared operation filled with the values of the request.
-func rowOperation(spec *recordrelations.WriteSpec, op recordrelations.WriteOperation, request recordrelations.WriteRequest, act recordcommits.Act) *hitl.RowOperation {
+func rowOperation(tc tools.ToolContext, spec *recordrelations.WriteSpec, op recordrelations.WriteOperation, request recordrelations.WriteRequest, act recordcommits.Act) *hitl.RowOperation {
 	row := &hitl.RowOperation{
 		Tier: op.Approval.Tier, Title: op.Approval.Title, Text: op.Approval.Describe(spec.Columns, request), IfWrong: op.Approval.IfWrong,
 		ReleasedTools: op.ReleasedTools,
 	}
 	for _, file := range act.Files {
 		row.Files = append(row.Files, hitl.NativePathTarget{Path: file.Path, Write: file.Write})
+		if change := file.Change; change != nil {
+			row.Changes = append(row.Changes, tools.ContentChange(tc, file.Path, tools.FileBeforeBytes(change.Before, change.Exists), change.After).Preview)
+		}
 	}
 	return row
 }

@@ -18,6 +18,16 @@ type RowOperation struct {
 	// ReleasedTools are the tools whose rules and answers hold for the operation.
 	ReleasedTools []string
 	Files         []NativePathTarget
+	// Changes are the prepared contents of the files that the row writes.
+	Changes []api.ApprovalFileChange `json:"-"`
+}
+
+// FileChanges are the prepared contents that the row writes. A tool call has no row.
+func (r *RowOperation) FileChanges() []api.ApprovalFileChange {
+	if r == nil {
+		return nil
+	}
+	return slices.Clone(r.Changes)
 }
 
 // StandsFor reports whether the row stands for a call of the released tool.

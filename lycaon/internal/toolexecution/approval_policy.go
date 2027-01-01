@@ -296,6 +296,7 @@ func proposedActionFromPolicy(eval platform.PolicyContext) hitl.ProposedAction {
 	return hitl.ProposedAction{
 		Mutations: hitl.ActionMutations{
 			AgentPolicy: agentPolicyTargets(confReq, eval.Row, eval.ProjectDir),
+			FileChanges: eval.Row.FileChanges(),
 		},
 		Invocation: hitl.ActionInvocation{
 			Row:                 eval.Row,

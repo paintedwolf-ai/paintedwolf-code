@@ -66,6 +66,17 @@ type Act struct {
 type ActFile struct {
 	Path  string
 	Write bool
+	// Change is what a write does to the content, where the service has prepared
+	// it. The person sees it, and an answer holds for this content alone.
+	Change *ContentChange
+}
+
+// ContentChange is the whole content of a file before and after a write.
+type ContentChange struct {
+	Before []byte
+	// Exists tells an empty file from an absent one.
+	Exists bool
+	After  []byte
 }
 
 // Owed is what earlier commits of a session still ask of one service.
