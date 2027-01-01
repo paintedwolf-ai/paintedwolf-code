@@ -928,23 +928,6 @@ type InvocationProgramOutputs struct {
 	RetainedBytes     int64          `json:"retained_bytes"`
 }
 
-type InvocationProgramProgress struct {
-	ExecutionID             string         `json:"execution_id"`
-	ProgramID               string         `json:"program_id"`
-	ActorID                 string         `json:"actor_id"`
-	SessionID               string         `json:"session_id"`
-	RootSessionID           string         `json:"root_session_id"`
-	ScopeJson               string         `json:"scope_json"`
-	ArgumentsRepresentation string         `json:"arguments_representation"`
-	ArgumentsDigest         string         `json:"arguments_digest"`
-	ArgumentsRef            string         `json:"arguments_ref"`
-	State                   string         `json:"state"`
-	OwnerInvoked            int64          `json:"owner_invoked"`
-	DetailRef               string         `json:"detail_ref"`
-	StartedAt               string         `json:"started_at"`
-	SettledAt               sql.NullString `json:"settled_at"`
-}
-
 type InvocationProgramPublicationFallbacks struct {
 	WriteID        string         `json:"write_id"`
 	ProgramID      sql.NullString `json:"program_id"`
@@ -1030,8 +1013,6 @@ type InvocationPrograms struct {
 	StatusCode      sql.NullInt64  `json:"status_code"`
 	StopCode        string         `json:"stop_code"`
 	DetailRef       string         `json:"detail_ref"`
-	ProgressState   string         `json:"progress_state"`
-	ProgressRef     string         `json:"progress_ref"`
 	TraceEvents     int64          `json:"trace_events"`
 	TraceBytes      int64          `json:"trace_bytes"`
 	StartedAt       string         `json:"started_at"`
