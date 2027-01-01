@@ -9043,7 +9043,7 @@ func aliasedNodeInArena(arena *nodeArena, lang *Language, n *Node, alias Symbol)
 
 	if lang != nil {
 		if idx := int(n.symbol); idx < len(lang.SymbolMetadata) && !lang.SymbolMetadata[n.symbol].Visible {
-			if child := flattenedVisibleAliasTarget(n, lang.SymbolMetadata, nil, alias, int(lang.TokenCount)); child != nil {
+			if child := flattenedVisibleAliasTarget(n, lang.SymbolMetadata, alias, int(lang.TokenCount)); child != nil {
 				n = child
 			} else {
 				n = materializeHiddenNodeForAlias(arena, lang, n)
@@ -9150,13 +9150,14 @@ func materializeAnonymousLeafAliasWrapper(arena *nodeArena, lang *Language, n *N
 	return wrapper
 }
 
-func flattenedVisibleAliasTarget(n *Node, symbolMeta []SymbolMetadata, preservedHidden []bool, alias Symbol, tokenCount int) *Node {
+func flattenedVisibleAliasTarget(n *Node, symbolMeta []SymbolMetadata, alias Symbol, tokenCount int) *Node {
 	if n == nil || hiddenTreeHasFieldIDs(n) {
 		return nil
 	}
 	root := n
-	n, _ = loneStructuralDescendant(root, symbolMeta, preservedHidden)
-	if n == nil {
+	n, _ = loneStructuralDescendant(root, symbolMeta)
+	// A hidden missing token counts as a descendant but takes no alias.
+	if n == nil || !symbolStructuralForHiddenFlattening(n.symbol, symbolMeta, nil) {
 		return nil
 	}
 	// Rename-through is only sound when the lone visible descendant is a
@@ -9196,15 +9197,15 @@ func flattenedVisibleAliasTarget(n *Node, symbolMeta []SymbolMetadata, preserved
 
 // loneStructuralDescendant returns the only node that flattening n leaves. It
 // visits each node once: hidden repeats nest as deep as they are long.
-func loneStructuralDescendant(n *Node, symbolMeta []SymbolMetadata, preservedHidden []bool) (lone *Node, several bool) {
+func loneStructuralDescendant(n *Node, symbolMeta []SymbolMetadata) (lone *Node, several bool) {
 	if n == nil {
 		return nil, false
 	}
-	if symbolStructuralForHiddenFlattening(n.symbol, symbolMeta, preservedHidden) {
+	if nodeStructuralForHiddenFlattening(n, symbolMeta, nil) {
 		return n, false
 	}
 	for _, child := range n.children {
-		found, more := loneStructuralDescendant(child, symbolMeta, preservedHidden)
+		found, more := loneStructuralDescendant(child, symbolMeta)
 		if more || found != nil && lone != nil {
 			return nil, true
 		}

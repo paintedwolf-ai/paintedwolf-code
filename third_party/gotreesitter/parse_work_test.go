@@ -75,3 +75,70 @@ func TestSkippedRunsEqualReadOnes(t *testing.T) {
 		}
 	})
 }
+
+// stoppedTokenSource reaches a limit while it reads, and then ends the text.
+type stoppedTokenSource struct {
+	parser *Parser
+	tokens []Token
+	end    uint32
+}
+
+func (s *stoppedTokenSource) Next() Token {
+	if len(s.tokens) == 0 {
+		s.parser.markActiveParseStopped(ParseStopTimeout)
+		return Token{StartByte: s.end, EndByte: s.end}
+	}
+	tok := s.tokens[0]
+	s.tokens = s.tokens[1:]
+	return tok
+}
+
+// A limit that ends the text inside a step stays the reason, whether the parser
+// takes the shorter text or not.
+func TestAStopInsideAStepStaysTheReason(t *testing.T) {
+	number := Token{Symbol: 1, StartByte: 0, EndByte: 1}
+	plus := Token{Symbol: 2, StartByte: 1, EndByte: 2}
+	for source, tokens := range map[string][]Token{
+		"1":  {number},
+		"1+": {number, plus},
+		"+":  {{Symbol: 2, StartByte: 0, EndByte: 1}},
+	} {
+		parser := NewParser(buildArithmeticLanguage())
+		parser.SetTimeoutMicros(1 << 40)
+		tree, err := parser.ParseWithTokenSource([]byte(source), &stoppedTokenSource{parser: parser, tokens: tokens, end: uint32(len(source))})
+		if err != nil {
+			t.Fatalf("%q: %v", source, err)
+		}
+		if got := tree.ParseStopReason(); got != ParseStopTimeout {
+			t.Errorf("%q: the parse reports %q after a timeout", source, got)
+		}
+		tree.Release()
+	}
+}
+
+// A hidden token that is missing beside or instead of the visible one keeps the
+// wrapper: only a visible leaf that stands alone takes the alias itself.
+func TestOnlyALoneVisibleLeafTakesTheAlias(t *testing.T) {
+	meta := []SymbolMetadata{{Name: "EOF"}, {Name: "_hidden"}, {Name: "word", Visible: true}, {Name: "_end"}, {Name: "name", Visible: true, Named: true}}
+	leaf := func(symbol Symbol, missing bool) *Node {
+		n := &Node{symbol: symbol}
+		n.setMissing(missing)
+		return n
+	}
+	for name, c := range map[string]struct {
+		children []*Node
+		takes    bool
+	}{
+		"visible leaf":                       {[]*Node{leaf(2, false)}, true},
+		"visible leaf, hidden token":         {[]*Node{leaf(2, false), leaf(3, false)}, true},
+		"visible leaf, hidden missing token": {[]*Node{leaf(2, false), leaf(3, true)}, false},
+		"hidden missing token":               {[]*Node{leaf(3, true)}, false},
+		"hidden token":                       {[]*Node{leaf(3, false)}, false},
+		"two visible leaves":                 {[]*Node{leaf(2, false), leaf(2, false)}, false},
+	} {
+		wrapper := &Node{symbol: 1, children: []*Node{{symbol: 1, children: c.children}}}
+		if got := flattenedVisibleAliasTarget(wrapper, meta, 4, len(meta)); (got != nil) != c.takes || got != nil && got != c.children[0] {
+			t.Errorf("%s: %v takes the alias", name, got)
+		}
+	}
+}
