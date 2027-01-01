@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/testutil"
+	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 // scriptedCommand is a running background command that writes and ends when the
@@ -104,5 +105,64 @@ func TestWaitsFollowACommand(t *testing.T) {
 		if status, _, raw := a.execute(t, `wait "`+query+`"`); status == 0 || !strings.Contains(raw, "no row with the ID") {
 			t.Fatalf("%s: %s", query, raw)
 		}
+	}
+}
+
+const waitForAllWorkers = `wait "$db/records.db" "SELECT id, state, reason FROM requirements WHERE kind = 'workers_idle' AND state IN ('met', 'blocked')"`
+
+// A wait for all workers ends when one of them cannot go on without its lead,
+// before the wait or during it.
+func TestAWaitForAllWorkersEndsWhenOneIsBlocked(t *testing.T) {
+	const child, job = "blocked-child", "blocked-job"
+	a := newWatchApp(t)
+	a.seedWorking(t, child, job)
+	during := a.parkedWait(t, waitForAllWorkers)
+	_, err := a.Sessions.Decisions.Put(t.Context(), wire.WorkerDecisionRequest{ChildSessionID: child, WorkerID: job, Question: "Which one?", Options: []string{"one", "two"}})
+	testutil.FailErr(t, "ask for a decision", err)
+	for when, out := range map[string]string{"during the wait": a.resolvedReport(t, during), "before the wait": a.run(t, waitForAllWorkers)} {
+		if !strings.Contains(out, "blocked") || !strings.Contains(out, "decision_pending") {
+			t.Fatalf("a question %s: %s", when, out)
+		}
+	}
+}
+
+// Each way in which agents waited and read output is one command.
+func TestEachUsualWaitIsOneCommand(t *testing.T) {
+	a := newWatchApp(t)
+	a.seedWorking(t, "first-child", "first-job")
+	a.seedWorking(t, "second-child", "second-job")
+	const finished = `SELECT id FROM tasks WHERE kind = 'worker' AND state = 'done'`
+
+	named := a.parkedWait(t, `timeout 600 wait "$db/records.db" "`+finished+` AND id = 'second-job'"`)
+	a.finishWorker(t, "second-job")
+	if report := a.resolvedReport(t, named); !strings.Contains(report, "second-job") {
+		t.Fatalf("a wait for one worker: %s", report)
+	}
+	if out := a.run(t, `timeout 600 wait "$db/records.db" "`+finished+`"`); !strings.Contains(out, "second-job") || strings.Contains(out, "first-job") {
+		t.Fatalf("a wait for the next worker, when one has finished: %s", out)
+	}
+	expires := a.parkedWait(t, `timeout 0.2 `+waitForAllWorkers+`; echo "ended $?"`)
+	if report := a.resolvedReport(t, expires); !strings.Contains(report, "ended 124") {
+		t.Fatalf("a wait that reaches its limit: %s", report)
+	}
+	all := a.parkedWait(t, `timeout 600 `+waitForAllWorkers+` && echo all idle`)
+	a.finishWorker(t, "first-job")
+	if report := a.resolvedReport(t, all); !strings.Contains(report, "all idle") {
+		t.Fatalf("a wait for all workers: %s", report)
+	}
+
+	c := a.startScripted(t)
+	ended := a.parkedWait(t, `timeout 600 wait `+c.handle+`; echo "ended $?"`)
+	c.writes <- "one\n"
+	c.writes <- "two\n"
+	c.exit <- 3
+	if report := a.resolvedReport(t, ended); !strings.Contains(report, "ended 3") {
+		t.Fatalf("a wait for a job: %s", report)
+	}
+	read := func(from string) string {
+		return a.run(t, `sqlite3 -readonly "$db/records.db" "SELECT text FROM output WHERE task_id = '`+c.handle+`' AND end_offset > `+from+` ORDER BY seq"`)
+	}
+	if all, rest := read("0"), read("4"); !strings.Contains(all, "one") || !strings.Contains(all, "two") || strings.Contains(rest, "one") || !strings.Contains(rest, "two") {
+		t.Fatalf("output from the start: %q, and from an offset: %q", all, rest)
 	}
 }

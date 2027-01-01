@@ -120,7 +120,7 @@ func waitForCondition(condition map[string]any, database string) (CommandCall, b
 		}
 		return query("SELECT id, outcome FROM tasks WHERE id IN (SELECT latest_task_id FROM workers WHERE name IN ("+literals(handles)+")) AND "+ended, Tasks, Workers)
 	case "all_workers_idle":
-		return requirement("workers_idle", "met")
+		return query("SELECT id, state, reason FROM requirements WHERE kind = 'workers_idle' AND state IN ('met', 'blocked')", Requirements)
 	case "scan_done":
 		return requirement("scans_settled", "met")
 	case "overlay_promote_pending":
