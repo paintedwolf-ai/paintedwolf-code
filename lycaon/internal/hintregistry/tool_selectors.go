@@ -6,10 +6,11 @@ import (
 	"slices"
 	"sync"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/nativemanifest"
 	"github.com/lycaon/lycaon/internal/toolschema"
-	"gopkg.in/yaml.v3"
 )
 
 const selectorTerms = "x-paintedwolf-tools"

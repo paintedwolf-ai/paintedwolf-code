@@ -33,8 +33,8 @@ func (p staticPolicy) EvaluateInvoke(context.Context, *api.Session, string, map[
 func allCoordinatorTestMetas() []tools.ToolMeta {
 	names := []string{
 		"command", "command_output",
-		"fetch_url", "instruct_worker", "pack_board", 
-		"python", "read_findings", "recall", 
+		"fetch_url", "instruct_worker", "pack_board",
+		"python", "read_findings", "recall",
 		"request_tools", "secret_generate", "skills_read",
 		"task", "terminal_open", "update_progress",
 		"wait", "watch", "web_search", "worker_cancel", "worker_history",

@@ -2,6 +2,10 @@ package page
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+
 	"github.com/lycaon/lycaon/internal/browser"
 	"github.com/lycaon/lycaon/internal/browser/pagesession"
 	"github.com/lycaon/lycaon/internal/browserengine/browsertest"
@@ -13,9 +17,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
-	"os"
-	"path/filepath"
-	"testing"
 )
 
 func TestPageActionVerifiesOnlyTheDeclaredLiveDocumentTransition(t *testing.T) {

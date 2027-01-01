@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/contribution"
@@ -21,7 +23,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/usernotice"
 	workflowcatalog "github.com/lycaon/lycaon/internal/workflow/catalog"
-	"gopkg.in/yaml.v3"
 )
 
 var reachInstalledExamplePacks = []string{

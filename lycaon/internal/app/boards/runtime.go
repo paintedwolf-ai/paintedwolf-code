@@ -2,6 +2,7 @@ package boards
 
 import (
 	"context"
+
 	"github.com/lycaon/lycaon/internal/workerrecords"
 
 	"github.com/lycaon/lycaon/internal/board"

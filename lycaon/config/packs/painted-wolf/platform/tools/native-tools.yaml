@@ -264,9 +264,6 @@ tool_classes:
   # Changes part of a file and keeps the rest, so the file's earlier custody
   # stays.
   partial_file_change: []
-  # Settles or inspects worker results, in the order the progress procedure
-  # names them.
-  worker_lifecycle:
   # Shows a rendered page.
   page_view:
     - capture_page

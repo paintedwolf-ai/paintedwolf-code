@@ -8,9 +8,10 @@ import (
 	"strings"
 	"time"
 
+	"mvdan.cc/sh/v3/syntax"
+
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"mvdan.cc/sh/v3/syntax"
 )
 
 // ResumeGap is why an interrupted program has no resume command.

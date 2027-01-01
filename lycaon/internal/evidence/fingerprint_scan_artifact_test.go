@@ -3,8 +3,9 @@ package evidence_test
 import (
 	"context"
 	"encoding/json"
-	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance/ledgertest"

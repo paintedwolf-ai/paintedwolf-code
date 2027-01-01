@@ -3,9 +3,10 @@ package shell
 import (
 	"slices"
 
+	"modernc.org/sqlite"
+
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/recordrelations"
-	"modernc.org/sqlite"
 )
 
 // endColumn is an output column that names work whose end its row shows.

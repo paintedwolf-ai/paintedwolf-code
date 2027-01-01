@@ -2,10 +2,13 @@ package workflow
 
 import (
 	"context"
-	runstate "github.com/lycaon/lycaon/internal/workflow/runstate"
-	workflowruntime "github.com/lycaon/lycaon/internal/workflow/runtime"
 	"strings"
 	"testing"
+
+	runstate "github.com/lycaon/lycaon/internal/workflow/runstate"
+	workflowruntime "github.com/lycaon/lycaon/internal/workflow/runtime"
+
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/spawn"
@@ -13,7 +16,6 @@ import (
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
 	"github.com/lycaon/lycaon/pkg/api"
-	"slices"
 )
 
 // A refused plan names the leg and column at fault, and what would be accepted.
