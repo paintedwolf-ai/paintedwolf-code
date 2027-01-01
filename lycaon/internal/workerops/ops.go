@@ -184,14 +184,6 @@ func (s *Service) accounted(sessionID, jobID string) {
 	}
 }
 
-func (s *Service) resolve(ctx context.Context, actor workerrecords.Actor, name string) (Snapshot, error) {
-	w, err := s.Reader.Records.Resolve(ctx, actor, strings.TrimSpace(name))
-	if err != nil {
-		return Snapshot{}, err
-	}
-	return s.Reader.Read(ctx, actor, w)
-}
-
 func (s *Service) resolveIdentity(ctx context.Context, actor workerrecords.Actor, name string) (Snapshot, error) {
 	w, err := s.Reader.Records.ResolveIdentity(ctx, actor, strings.TrimSpace(name))
 	if err != nil {
