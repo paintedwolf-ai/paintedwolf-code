@@ -2,6 +2,7 @@ package promptloop_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -48,11 +49,13 @@ func TestRefusedOutputKeepsWhatTheCallDid(t *testing.T) {
 	stoppedCommand := func(tc tools.ToolContext) {
 		tc.Effects.Out.CommandProgram = &api.CommandProgramReceipt{
 			ID: "program", ParentReceiptID: tc.Invocation.ID, State: api.CommandProgramStateInterrupted, StopCode: policycode.ToolOwnerInterrupted.String(),
+			Outputs: []api.CommandProgramOutputWindow{{Stream: "stdout", OutputPath: "$output/program.stdout"}},
 		}
 	}
 	ranCommand := func(tc tools.ToolContext) {
 		tc.Effects.Out.CommandProgram = &api.CommandProgramReceipt{
 			ID: "program", ParentReceiptID: tc.Invocation.ID, State: api.CommandProgramStateCompleted, StatusCode: new(4711),
+			Outputs: []api.CommandProgramOutputWindow{{Stream: "stdout", OutputPath: "$output/program.stdout"}},
 		}
 	}
 	unscreened := func(command func(tools.ToolContext)) func(tools.ToolContext) {
@@ -87,11 +90,12 @@ func TestRefusedOutputKeepsWhatTheCallDid(t *testing.T) {
 		{name: "stopped command's output too large to keep", output: tooLarge, work: stoppedCommand, deps: unusableStore, reason: policycode.ToolOutputSpillUnavailable},
 		{name: "content policy blocks the output", output: partial, err: context.Canceled, deps: contentPolicy, reason: policycode.ToolArgsInvalid},
 		{name: "tool policy replaces the output", output: partial, err: context.Canceled, deps: toolPolicy, reason: policycode.ToolArgsInvalid},
-		{name: "stopped command's output could not be screened", work: unscreened(stoppedCommand), reason: policycode.CommandOutputScreenLimit},
+		{name: "stopped command's output could not be screened", output: partial, work: unscreened(stoppedCommand), reason: policycode.CommandOutputScreenLimit},
+		{name: "call cut off, output could not be screened", output: partial, err: context.Canceled, work: unscreened(func(tools.ToolContext) {}), reason: policycode.CommandOutputScreenLimit},
 		{name: "completed, output too large to keep", completed: true, output: tooLarge, work: ranCommand, deps: unusableStore, reason: policycode.ToolOutputSpillUnavailable},
 		{name: "completed, content policy blocks the output", completed: true, output: partial, work: ranCommand, deps: contentPolicy, reason: policycode.ToolArgsInvalid},
 		{name: "completed, tool policy replaces the output", completed: true, output: partial, work: ranCommand, deps: toolPolicy, reason: policycode.ToolArgsInvalid},
-		{name: "completed, output could not be screened", completed: true, work: unscreened(ranCommand), reason: policycode.CommandOutputScreenLimit},
+		{name: "completed, output could not be screened", completed: true, output: partial, work: unscreened(ranCommand), reason: policycode.CommandOutputScreenLimit},
 	} {
 		t.Run(way.name, func(t *testing.T) {
 			database := testdbfixture.Open(t, "interrupted-output.db")
@@ -165,8 +169,11 @@ func TestRefusedOutputKeepsWhatTheCallDid(t *testing.T) {
 				}) {
 					t.Fatalf("the policy's details are lost: %+v", result.Feedback)
 				}
-				if len(result.FileEdits) != 0 {
-					t.Fatalf("policy withheld the output and the row still carries text: %+v", result.FileEdits)
+			}
+			// Output that was only too large to keep puts no doubt on the other text.
+			if way.reason != policycode.ToolOutputSpillUnavailable {
+				if program := result.CommandProgram; len(result.FileEdits) != 0 || program != nil && len(program.Outputs) != 0 {
+					t.Fatalf("the output was withheld and the row still carries text: %+v %+v", result.FileEdits, program)
 				}
 			}
 			for _, want := range []string{said, "notes.txt", "sales.db", process} {
@@ -178,6 +185,55 @@ func TestRefusedOutputKeepsWhatTheCallDid(t *testing.T) {
 				t.Fatalf("refused output was delivered: %.200s", result.Content)
 			}
 		})
+	}
+}
+
+// Files that a worker's result landed are changed files, also once the row no
+// longer holds their text.
+func TestPromotionCountsAsChangedFiles(t *testing.T) {
+	const landed = "landed-file-text"
+	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})))
+	for _, promotion := range []*api.OverlayPromotion{
+		{Files: []api.FileEditSnapshot{{Path: "a.go", After: landed}}},
+		{FilesOmitted: 3},
+	} {
+		for _, withheld := range []bool{false, true} {
+			t.Run(fmt.Sprintf("files=%d/withheld=%t", len(promotion.Files), withheld), func(t *testing.T) {
+				database := testdbfixture.Open(t, "promotion.db")
+				testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
+				sessions := store.NewSQL(database)
+				sess, err := sessions.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+				testutil.FailErr(t, "create session", err)
+				reg := toolstest.NewRegistry()
+				testutil.FailErr(t, "register promote_overlay", reg.Register("promote_overlay", func(_ context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
+					tc.Effects.Out.OverlayPromotion = promotion
+					return landed, nil
+				}))
+				deps := promptloop.StoreDeps(sessions)
+				deps.Context.Limits = loopTestLimits(2)
+				deps.Context.Tools = reg
+				deps.Tools.Invocations = invocation.NewSQLRecorder(database)
+				deps.Model.LLM = llm.NewMockProvider(&llm.MockConfig{Responses: mockToolThenDone("run tool", []llm.MockToolCall{
+					{ID: "call", Name: "promote_overlay", Args: map[string]any{"overlay_id": "result-1"}},
+				})})
+				if withheld {
+					deps.Closeout.EvaluateContentAnchor = func(_ context.Context, _ *api.Session, anchor string, _ oar.ContentObservation, _ string, _ map[string]any) (*guidance.Refusal, bool) {
+						return guidance.NewRefusal(policycode.ToolArgsInvalid, "the output was withheld"), anchor == oar.AnchorContentToolResult
+					}
+				}
+				_, err = promptloop.NewPromptLoopForTest(deps).Run(t.Context(), promptloop.PromptRunInput{
+					SessionID: sess.ID, Session: sess, History: userHistory("run tool"), ProfileID: "implement",
+				})
+				testutil.FailErr(t, "run turn", err)
+				result := onlyToolResult(t, sessions, sess.ID)
+				if !result.ChangedFiles() {
+					t.Fatalf("the row says that no file changed: %+v", result)
+				}
+				if withheld && (strings.Contains(result.Content, landed) || len(result.OverlayPromotion.Files) != 0) {
+					t.Fatalf("withheld text was delivered: %s %+v", result.Content, result.OverlayPromotion)
+				}
+			})
+		}
 	}
 }
 
