@@ -18,6 +18,7 @@ func appendBoundaryNotes(toolName, sessionID string, outcome RunOutcome, res *ho
 		confine.RefusalContext{
 			MediatedNetwork:        res.Network,
 			RemotePackageExecution: res.RemotePackageExecution,
+			CommandLine:            hostcmd.CommandLine(res.Stages),
 			FailedStages:           hostcmd.FailedStages(res.Stages, res.ExitCode),
 			TerminationReason:      res.TerminationReason,
 			SettledProcesses:       outcome.SettledProcesses,

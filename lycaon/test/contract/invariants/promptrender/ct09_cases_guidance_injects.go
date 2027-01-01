@@ -11,8 +11,8 @@ import (
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/coordinator/kick"
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/heldcall"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/packboard"
 	"github.com/lycaon/lycaon/internal/pongoplain"
@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/scan"
 	scancfg "github.com/lycaon/lycaon/internal/scan/configuration"
+	"github.com/lycaon/lycaon/internal/session/coordinatorcontrol"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -270,6 +271,71 @@ func (s scanListStub) ListBySessionID(context.Context, string) ([]api.CodeScan, 
 	return s.scans, nil
 }
 
+// scanFinishedCases queue the scan-finished notice with the envelope
+// coordinatorcontrol.Owed makes for every way a scan ends, and render it on
+// stock coordinators through RenderPendingNudge.
+func scanFinishedCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
+	reps := coordinatorRepsBy(e.cReps, func(coordRep) bool { return true },
+		func(cr coordRep) string { return offers(cr.auth, "scan_compare", "wait") })
+	statuses := api.CodeScanStatusTerminalValues()
+	names := make([]string, len(statuses))
+	for i, status := range statuses {
+		names[i] = string(status)
+	}
+	coverage := api.AllScanCoverageStatusValues()
+	covered := make([]string, len(coverage))
+	for i, status := range coverage {
+		covered[i] = string(status)
+	}
+	running := [][]string{nil, {"scan-2"}, {"scan-2", "scan-3"}}
+	knobs := []casegen.Knob{
+		repKnob([]string{"profile_has_scan_compare", "profile_has_wait"}, len(reps), func(i int) string { return reps[i].state.ID }),
+		indexKnob("status", []string{"scan_status", "scan_complete"}, names),
+		indexKnob("coverage", []string{"scan_partial"}, covered),
+		indexKnob("found", []string{"scan_findings_count"}, []string{"none", "some"}),
+		indexKnob("compared", []string{"scan_compared", "scan_new_count", "scan_new_critical_count"}, []string{"no", "nothing_new", "new", "new_critical"}),
+		indexKnob("resolved", []string{"scan_resolved_count"}, []string{"none", "some"}),
+		indexKnob("running", []string{"scans_running"}, []string{"none", "one", "two"}),
+	}
+	return []guidanceCase{{
+		unit: "guidance/coordinator-scan-finished", recipient: interactions.RecipientCoordinator, knobs: knobs,
+		render: func(ctx context.Context, e *guidanceCaseEnv, set casegen.Setting) (guidanceRender, error) {
+			cr := reps[knobValue[int](knobs, set, "rep")]
+			finished := api.CodeScan{
+				ID: "scan-1", Categories: []api.ScanCategory{api.ScanCategorySecurity},
+				Status: statuses[knobValue[int](knobs, set, "status")], CoverageStatus: coverage[knobValue[int](knobs, set, "coverage")],
+				FindingsCount: 4 * knobValue[int](knobs, set, "found"),
+			}
+			owed := &coordinatorcontrol.Owed{
+				CompareScan: func(context.Context, string) (*coordinatorcontrol.ScanComparison, error) {
+					compared := knobValue[int](knobs, set, "compared")
+					// A scan that did not cover everything has no comparison.
+					if compared == 0 || !finished.CoverageStatus.IsEstablishesAbsence() {
+						return nil, nil
+					}
+					out := &coordinatorcontrol.ScanComparison{Resolved: knobValue[int](knobs, set, "resolved")}
+					if finished.FindingsCount > 0 && compared > 1 {
+						out.New, out.NewCritical = 3, compared-2
+					}
+					return out, nil
+				},
+				RunningScans: func(context.Context, string) ([]string, error) {
+					return running[knobValue[int](knobs, set, "running")], nil
+				},
+			}
+			engine := &kick.KickEngine{}
+			engine.SetPromptEngine(e.s.Engine())
+			engine.QueueDeferred("sess-scan", "coordinator-scan-finished", owed.ScanFinishedEnvelope(ctx, "sess-scan", finished).KickOptions()...)
+			engine.TakePendingKickIDUnless("sess-scan", nil)
+			text, _, _, err := engine.RenderPendingNudge(ctx, "sess-scan", kick.CoordinatorKickRenderContext{Reader: cr.auth.Reader})
+			if err != nil {
+				return guidanceRender{}, err
+			}
+			return coordinatorRender(text, cr), nil
+		},
+	}}, nil
+}
+
 // scanGuidanceCases renders scan guidance through scan.GuidanceProvider from
 // a completed security scan's guidance rows.
 func scanGuidanceCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase, error) {
@@ -378,18 +444,21 @@ func rejectCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase, error) 
 // which renders the summary level with no ordinal. Its reader has the session
 // records, only recall, or neither.
 func continuationRecordCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
-	var records, recall *coordRep
+	var records, recall *hoststate.TurnAuthority
 	for i, cr := range e.cReps {
-		switch {
-		case !cr.auth.Reader.Mints()["read"] || !cr.auth.Reach.ReadsHistory():
-		case records == nil && cr.auth.Reach.RecordsDatabase(recordrelations.Messages) != "":
-			records = &e.cReps[i]
-		case recall == nil && cr.auth.Reach.RecordsDatabase(recordrelations.Messages) == "":
-			recall = &e.cReps[i]
+		if cr.auth.Reader.Mints()["read"] && cr.auth.Reach.RecordsDatabase(recordrelations.Messages) != "" {
+			records = &e.cReps[i].auth
+			break
+		}
+	}
+	for i, wr := range e.wReps {
+		if wr.auth.Reach.ReadsHistory() && wr.auth.Reach.RecordsDatabase(recordrelations.Messages) == "" {
+			recall = &e.wReps[i].auth
+			break
 		}
 	}
 	if records == nil || recall == nil {
-		return nil, fmt.Errorf("no stock coordinator for records (%t) or for recall without records (%t)", records != nil, recall != nil)
+		return nil, fmt.Errorf("no coordinator for records (%t) or no worker for recall without records (%t)", records != nil, recall != nil)
 	}
 	knobs := []casegen.Knob{
 		repKnob([]string{"session_records", "can_read_history"}, 3, func(i int) string { return []string{"records", "recall", "none"}[i] }),
@@ -399,17 +468,21 @@ func continuationRecordCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceC
 	return []guidanceCase{{
 		unit: "guidance/compaction/continuation-record", recipient: unscopedRecipient, knobs: knobs,
 		render: func(ctx context.Context, e *guidanceCaseEnv, set casegen.Setting) (guidanceRender, error) {
-			reach, auth := records.auth.Reach, records.auth
+			reach, auth := records.Reach, *records
 			switch knobValue[int](knobs, set, "rep") {
 			case 1:
-				reach, auth = recall.auth.Reach, recall.auth
+				reach, auth = recall.Reach, *recall
 			case 2:
 				reach, auth = toolreach.Offered(nil), e.zeroAuth()
 			}
 			source := map[string]any{"tool": "command", "handles": []string(nil), "message_id": "m-3"}
 			switch knobValue[int](knobs, set, "source") {
 			case 1:
-				source = map[string]any{"tool": "command", "handles": []string{"read#1"}, "message_id": "m-1"}
+				handle := "read#1"
+				if mints := auth.Reader.Mints(); mints["web"] && !mints["read"] {
+					handle = "web#1"
+				}
+				source = map[string]any{"tool": "command", "handles": []string{handle}, "message_id": "m-1"}
 			case 2:
 				source = map[string]any{"tool": "", "handles": []string(nil), "message_id": "m-4"}
 			}
@@ -429,24 +502,19 @@ func continuationRecordCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceC
 	}}, nil
 }
 
-// sourceChangesCases renders inject.RenderSourceChangesBlock on stock
-// coordinators with folders, mutation-capable or not, over briefs
+// sourceChangesCases renders inject.RenderSourceChangesBlock over briefs
 // sourcebrief builds: a git move or a checkout from a detached head, with
 // or without itemized files, and either overflow class.
 func sourceChangesCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
 	reps := coordinatorRepsBy(e.cReps,
 		func(cr coordRep) bool { return cr.state.RootCount > 0 },
 		func(cr coordRep) string {
-			return fmt.Sprintf("%t|%s", readerFact(cr.auth.Reader, "profile_mutation_capable"), offers(cr.auth, "source_history"))
+			return ""
 		})
-	slices.SortStableFunc(reps, func(a, b coordRep) int {
-		return boolOrder(readerFact(b.auth.Reader, "profile_mutation_capable")) - boolOrder(readerFact(a.auth.Reader, "profile_mutation_capable"))
-	})
 	if len(reps) == 0 {
 		return nil, fmt.Errorf("no stock coordinator with folders")
 	}
 	knobs := []casegen.Knob{
-		repKnob([]string{"profile_mutation_capable", "profile_has_source_history"}, len(reps), func(i int) string { return reps[i].state.ID }),
 		indexKnob("git", []string{"g.from_ref", "g.from_ref != g.to_ref"}, []string{"move", "detached", "none"}),
 		indexKnob("files", []string{"files"}, []string{"one", "none"}),
 		indexKnob("overflow", []string{"truncated", "own_truncated"}, []string{"none", "foreign", "own", "both"}),
@@ -454,7 +522,7 @@ func sourceChangesCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, 
 	return []guidanceCase{{
 		unit: "guidance/source-changes", recipient: interactions.RecipientCoordinator, knobs: knobs,
 		render: func(ctx context.Context, e *guidanceCaseEnv, set casegen.Setting) (guidanceRender, error) {
-			cr := reps[knobValue[int](knobs, set, "rep")]
+			cr := reps[0]
 			var brief inject.SourceChangeBrief
 			switch knobValue[int](knobs, set, "git") {
 			case 0:
@@ -472,55 +540,42 @@ func sourceChangesCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, 
 	}}, nil
 }
 
-func boolOrder(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
-}
-
 // commandJobsCases renders inject.RenderCommandJobsBlock for each ledger
-// shape: running, exited and held rows alone, and running with held. A
-// coordinator's authority is projected with the live resources, which
+// shape: running and exited rows. A coordinator's authority is projected with the live resources, which
 // promote the resources' control tools.
 func commandJobsCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
-	shapes := []string{"running", "watched", "exited", "exited-refused", "exited-uncounted", "held", "running-held"}
-	jobsFor := func(shape string) ([]bgprocess.JobSnapshot, []heldcall.Running) {
+	shapes := []string{"running", "watched", "exited", "exited-refused", "exited-uncounted"}
+	jobsFor := func(shape string) []bgprocess.JobSnapshot {
 		running := bgprocess.JobSnapshot{Handle: "cmd-run", Mode: bgprocess.JobModeAwaited, OriginTool: "command", StartedAt: e.now.Add(-30 * time.Second), Timeout: 2 * time.Minute, Stages: []hostcmd.StageResult{{Command: "go test ./..."}}}
 		exited := bgprocess.JobSnapshot{Handle: "cmd-exit", Mode: bgprocess.JobModeBackground, OriginTool: "command", StartedAt: e.now.Add(-2 * time.Minute), Exited: true, ExitCode: 1, Refusals: new(0)}
-		held := []heldcall.Running{{Handle: "held-1", Tool: "command", Elapsed: 15 * time.Second}}
 		switch shape {
-		case "running":
-			return []bgprocess.JobSnapshot{running}, nil
 		case "watched":
 			running.WatchHandle = "watch-1"
 			running.Mode = bgprocess.JobModeBackground
 			running.Timeout = 0
-			return []bgprocess.JobSnapshot{running}, nil
+			return []bgprocess.JobSnapshot{running}
 		case "exited":
-			return []bgprocess.JobSnapshot{exited}, nil
+			return []bgprocess.JobSnapshot{exited}
 		case "exited-refused":
 			exited.Refusals = new(2)
-			return []bgprocess.JobSnapshot{exited}, nil
+			return []bgprocess.JobSnapshot{exited}
 		case "exited-uncounted":
 			exited.Refusals = nil
-			return []bgprocess.JobSnapshot{exited}, nil
-		case "held":
-			return nil, held
+			return []bgprocess.JobSnapshot{exited}
 		}
-		return []bgprocess.JobSnapshot{running}, held
+		return []bgprocess.JobSnapshot{running}
 	}
-	jobFacts := []string{"has_running", "has_exited", "has_held", "has_watched", "has_unwatched_wait", "jobs"}
+	jobFacts := []string{"has_running", "has_exited", "has_watched", "has_unwatched_wait", "jobs"}
 	repFacts := []string{"wait_process_done_allowed", "wait_watch_match_allowed", "watch_control_offered", casegen.AnyFact}
 
 	coords := coordinatorRepsBy(e.cReps,
 		func(cr coordRep) bool { return slices.Contains(cr.auth.Offered, "command") },
 		func(cr coordRep) string {
-			return offers(cr.auth, "wait", "command_output", "command_stop", "held_result", "held_stop")
+			return offers(cr.auth, "wait", "command_output")
 		})
 	type authKey struct {
-		rep                 int
-		jobs, held, watched bool
+		rep     int
+		watched bool
 	}
 	auths := map[authKey]hoststate.TurnAuthority{}
 	coordKnobs := []casegen.Knob{
@@ -530,7 +585,7 @@ func commandJobsCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, er
 	var workers []workerRep
 	seen := map[string]bool{}
 	for _, wr := range e.wReps {
-		key := offers(wr.auth, "wait", "command_output", "command_stop", "held_result", "held_stop")
+		key := offers(wr.auth, "wait", "command_output")
 		commandReachable := slices.Contains(wr.auth.Offered, "command") || slices.Contains(wr.auth.Reader.Requestable(), "command")
 		if commandReachable && !seen[key] {
 			seen[key] = true
@@ -546,12 +601,12 @@ func commandJobsCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, er
 			unit: "guidance/command-jobs", recipient: interactions.RecipientCoordinator, knobs: coordKnobs,
 			render: func(ctx context.Context, e *guidanceCaseEnv, set casegen.Setting) (guidanceRender, error) {
 				idx := knobValue[int](coordKnobs, set, "rep")
-				jobs, held := jobsFor(shapes[knobValue[int](coordKnobs, set, "jobs")])
+				jobs := jobsFor(shapes[knobValue[int](coordKnobs, set, "jobs")])
 				watched := slices.ContainsFunc(jobs, func(job bgprocess.JobSnapshot) bool { return job.WatchHandle != "" })
-				key := authKey{idx, len(jobs) > 0, len(held) > 0, watched}
+				key := authKey{idx, watched}
 				auth, ok := auths[key]
 				if !ok {
-					resources := toolcontract.ResourcePresence{CommandJobs: key.jobs, HeldCalls: key.held, Watches: key.watched}
+					resources := toolcontract.ResourcePresence{CommandJobs: true, Watches: key.watched}
 					a, err := hoststate.FreezeTurnAuthorityWithResources(ctx, coords[idx].state, resources)
 					if err != nil {
 						return guidanceRender{}, err
@@ -559,15 +614,15 @@ func commandJobsCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, er
 					auth, auths[key] = a, a
 				}
 				cr := coordRep{state: coords[idx].state, auth: auth}
-				return coordinatorRender(inject.RenderCommandJobsBlock(ctx, e.inj, auth.Reader, auth.Schemas["wait"], "sess-jobs", jobs, held, e.now, "coordinator"), cr), nil
+				return coordinatorRender(inject.RenderCommandJobsBlock(ctx, e.inj, auth.Reader, auth.Schemas["wait"], "sess-jobs", jobs, e.now, "coordinator"), cr), nil
 			},
 		},
 		{
 			unit: "guidance/command-jobs", recipient: interactions.RecipientWorker, knobs: workerKnobs,
 			render: func(ctx context.Context, e *guidanceCaseEnv, set casegen.Setting) (guidanceRender, error) {
 				wr := workers[knobValue[int](workerKnobs, set, "rep")]
-				jobs, held := jobsFor(shapes[knobValue[int](workerKnobs, set, "jobs")])
-				return workerRender(inject.RenderCommandJobsBlock(ctx, e.inj, wr.auth.Reader, wr.auth.Schemas["wait"], "wsess-jobs", jobs, held, e.now, "worker"), wr), nil
+				jobs := jobsFor(shapes[knobValue[int](workerKnobs, set, "jobs")])
+				return workerRender(inject.RenderCommandJobsBlock(ctx, e.inj, wr.auth.Reader, wr.auth.Schemas["wait"], "wsess-jobs", jobs, e.now, "worker"), wr), nil
 			},
 		},
 	}, nil
@@ -719,8 +774,8 @@ func workerTaskAssignmentCases(_ context.Context, e *guidanceCaseEnv) ([]guidanc
 		repKnob([]string{casegen.AnyFact}, len(reps), func(i int) string { return reps[i].ws.ID }),
 		indexKnob("mode", []string{"scope_mode", "scope_has_git", "linked_checkout", "view_kind"}, []string{"read", "write", "write-mounted"}),
 		indexKnob("coverage", []string{"coverage_assignment", "coverage_required"}, []string{"none", "required", "optional"}),
+		indexKnob("inventory", []string{"scan_inventory"}, []string{"none", "bound"}),
 		indexKnob("paths", []string{"file_orientations", "file.symbols_elided"}, []string{"none", "file"}),
-		indexKnob("charter", []string{"charter", "part.supplement"}, []string{"minimal", "full-supplement"}),
 		indexKnob("elisions", []string{"elisions", "note.list"}, []string{"none", "all"}),
 	}
 	return []guidanceCase{{
@@ -730,8 +785,7 @@ func workerTaskAssignmentCases(_ context.Context, e *guidanceCaseEnv) ([]guidanc
 			in := inject.WorkerTaskAssignmentInput{
 				Reader: wr.auth.Reader, SessionID: "wsess-assign", ProjectDir: ".", AgentType: wr.ws.AgentID,
 				WorkerName: "w-alpha", WorkerJobID: "job-1",
-				Charter: api.WorkerTaskCharter{Goal: "Complete the assigned slice.", DoneWhen: []string{"Verified"}},
-				Scope:   api.TaskScope{Mode: api.TaskScopeModeRead},
+				Scope: api.TaskScope{Mode: api.TaskScopeModeRead},
 			}
 			// A write leg goes to a mutation-capable worker; its overlay view is
 			// materialized by default or mounted.
@@ -747,15 +801,8 @@ func workerTaskAssignmentCases(_ context.Context, e *guidanceCaseEnv) ([]guidanc
 			if knobValue[int](knobs, set, "paths") == 1 {
 				in.Scope.Paths = []string{"overlay_skills.go"}
 			}
-			if knobValue[int](knobs, set, "charter") == 1 {
-				in.Charter = api.WorkerTaskCharter{
-					Goal: "Complete the assigned slice.", SharedContext: "Shared context.",
-					KnownFacts: []string{"Fact 1"}, Constraints: []string{"Stay in scope"},
-					DoneWhen: []string{"Verified"}, ContextRefs: []string{"AGENTS.md"},
-					Supplement: &api.WorkerTaskCharter{
-						Goal: "Extra focus.", DoneWhen: []string{"Edge cases covered"},
-					},
-				}
+			if knobValue[int](knobs, set, "inventory") == 1 {
+				in.ScanInventory = `{"scan_ids":["scan-1"],"next_offset":20}`
 			}
 			if knobValue[int](knobs, set, "elisions") == 1 {
 				over := func(n int, prefix string) []string {
@@ -828,9 +875,9 @@ func workerLegCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, erro
 			kind := api.WorkerWorkspaceKind(knobValue[string](knobs, set, "workspace_kind"))
 			lc := inject.WorkerLegContext{
 				LegID: "leg-1", AgentType: wr.ws.AgentID, WorkflowID: "implement", PhaseID: "execute",
-				WorkspaceKind:     kind,
-				RequiresIsolation: kind == api.WorkerWorkspaceKindOwnFolder,
-				LegTools:          wr.auth.Offered, ViewKind: knobValue[string](knobs, set, "view"),
+				WorkspaceKind:       kind,
+				RequiresIsolation:   kind == api.WorkerWorkspaceKindOwnFolder,
+				ViewKind:            knobValue[string](knobs, set, "view"),
 				ReservedPathsUnread: knobValue[int](knobs, set, "holds") == 1,
 			}
 			if knobValue[int](knobs, set, "review") == 1 {
@@ -853,13 +900,6 @@ func workerLegCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, erro
 				lc.CompletionCriteria = stringsOf("criterion")
 				lc.ScanDigest = stringsOf("finding")
 				lc.LayoutTopLevel = stringsOf("dir")
-				if len(wr.auth.Offered) > 0 {
-					tools := make([]string, over)
-					for i := range tools {
-						tools[i] = wr.auth.Offered[i%len(wr.auth.Offered)]
-					}
-					lc.LegTools = tools
-				}
 				lc.SiblingNotes = make([]inject.SiblingNote, over)
 				for i := range lc.SiblingNotes {
 					lc.SiblingNotes[i] = inject.SiblingNote{ID: int64(i + 1), Agent: "explorer", Summary: fmt.Sprintf("note %d", i)}

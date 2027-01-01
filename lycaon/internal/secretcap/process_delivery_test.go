@@ -75,7 +75,7 @@ func TestTerminalInputAcceptedPrefix(t *testing.T) {
 }
 
 func TestProcessUseSettlesOnlyConfirmedStages(t *testing.T) {
-	for _, tool := range []string{"command", "verify", "terminal_open"} {
+	for _, tool := range []string{"command", "terminal_open"} {
 		t.Run(tool, func(t *testing.T) {
 			r, refs, check := deliveryFixtures(t, tool)
 			release := r.HoldLaunchSettlement(t.Context())

@@ -16,7 +16,7 @@ what: 'That result handle names no result of this session''s workers.'
 cause: The handle is not one the host issued for a worker result in this session.
 why: A result handle names one worker result exactly, so it cannot be guessed or reused across sessions.
 fix: '{{ paintedwolf.next_steps }}'
-instead: Branch on Code RESULT_HANDLE_UNKNOWN; do not retry the same call
+instead: Do not retry the same call
 x-paintedwolf-scenarios:
   - id: default
     vars:

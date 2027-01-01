@@ -8,12 +8,14 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/hostzone"
+	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/questionrelations"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/scaffoldvars"
 	"github.com/lycaon/lycaon/internal/session/decisions"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -22,7 +24,8 @@ import (
 )
 
 // Bind the questions to the same reach and statement snapshot as other records.
-func newQuestionReadersBinder(database db.Handle) func(*recordrelations.Reach, *recordrelations.Readers) {
+// contentFor reads what a check is about as an invocation finds it now.
+func newQuestionReadersBinder(database db.Handle, contentFor func(tools.ToolContext) progress.ContentNow) func(tools.ToolContext, *recordrelations.Reach, *recordrelations.Readers) {
 	zone := hostzone.Name()
 	guards := questionrelations.GuardFacts{
 		WorkerCycleIsIdle: func(ctx context.Context, tx *sql.Tx, sessionID string) (bool, error) {
@@ -31,13 +34,15 @@ func newQuestionReadersBinder(database db.Handle) func(*recordrelations.Reach, *
 		ResultCarriesOn:     resultCarriesOn,
 		HasPendingUserInput: pendingUserInput,
 	}
-	return func(reach *recordrelations.Reach, readers *recordrelations.Readers) {
+	return func(tctx tools.ToolContext, reach *recordrelations.Reach, readers *recordrelations.Readers) {
+		content := contentFor(tctx)
 		questionrelations.BindReaders(readers, func(ctx context.Context, read func(questionrelations.ReaderContext) error) error {
 			return db.InReadSnapshot(ctx, database, func(tx *sql.Tx) error {
 				return read(questionrelations.ReaderContext{
 					Tx:          tx,
 					Reach:       *reach,
 					Guards:      guards,
+					Content:     content,
 					Now:         func() time.Time { return recordrelations.StatementTime(ctx) },
 					DefaultZone: zone,
 				})
@@ -61,9 +66,10 @@ func workerCycleIsIdle(ctx context.Context, snapshot db.Handle, sessionID string
 		WorkerEnabled:        true,
 		Ledger:               tasks,
 		Facts: workeroutcomes.WorkerFactsPort{
-			Records:   reader.Records,
-			Decisions: reader.Decisions,
-			Readiness: workeroutcomes.WorkerReadiness(reader.Readiness),
+			Records:      reader.Records,
+			Decisions:    reader.Decisions,
+			ApprovalWait: reader.ApprovalWait,
+			Readiness:    reader.Readiness,
 		},
 	})
 	if unknown, ok := workeroutcomes.IsReadUnknown(err); ok && unknown.Kind == workeroutcomes.ReadUnknownRecoveryRequired {

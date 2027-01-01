@@ -358,6 +358,16 @@ func Restate(cause, refusal error) error {
 
 func (r *restated) Unwrap() []error { return []error{r.refusal, r.error} }
 
+// SetOpenHandles states which resources of the refused handle's kind the
+// session has open, so the refusal can say that there is none.
+func (r *ToolReject) SetOpenHandles(open []string) {
+	if r.Data == nil {
+		r.Data = map[string]any{}
+	}
+	r.Data["none_open"] = len(open) == 0
+	r.Data["open_handles"] = append([]string{}, open...)
+}
+
 // AsToolReject retains the structured cause of a rendered refusal.
 func AsToolReject(err error) *ToolReject {
 	if err == nil {

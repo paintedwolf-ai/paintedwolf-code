@@ -22,19 +22,13 @@ func checkZipExpansion(raw []byte, bounds Bounds) (*zip.Reader, error) {
 	for _, f := range zr.File {
 		uncompressed += f.UncompressedSize64
 		if maxMember > 0 && f.UncompressedSize64 > maxMember {
-			return nil, attacherr.TooLarge("document member exceeds file byte cap")
+			return nil, attacherr.OverLimit(attacherr.Limit{Kind: attacherr.LimitPartBytes, Allowed: bounds.MaxBodyBytes, Found: int64(f.UncompressedSize64)}, "document member exceeds file byte cap")
 		}
 	}
 	if len(raw) > 0 && bounds.MaxExpansionRatio > 0 {
 		ratio := float64(uncompressed) / float64(len(raw))
 		if ratio > float64(bounds.MaxExpansionRatio) {
-			return nil, attacherr.TooLarge("document expansion ratio exceeds bound")
-		}
-	}
-	if maxMember > 0 && bounds.MaxExpansionRatio > 0 {
-		limit := maxMember * uint64(bounds.MaxExpansionRatio)
-		if uncompressed > limit {
-			return nil, attacherr.TooLarge("document uncompressed size exceeds bound")
+			return nil, attacherr.OverLimit(attacherr.Limit{Kind: attacherr.LimitExpansion, Allowed: int64(bounds.MaxExpansionRatio)}, "document expansion ratio exceeds bound")
 		}
 	}
 	return zr, nil

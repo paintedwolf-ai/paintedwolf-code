@@ -2,11 +2,13 @@ package toolexecution
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/capabilitygrants"
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -34,10 +36,42 @@ func (e *ProcessAuthority) reviewExecutionCapabilities(ctx context.Context, tool
 		return nil
 	}
 	tc.Execution.ProcessControl, tc.Execution.CredentialStore, tc.Execution.HostExecution = request.ProcessControl, request.CredentialStore, request.HostExecution
+	fullReq, errs := e.reviewLaunch(ctx, tool, args, tc, nil)
+	if len(errs) > 0 {
+		allPrepared := hitl.ApprovalPreparing(ctx) && !slices.ContainsFunc(errs, func(err error) bool { return !hitl.IsPreparedApproval(err) })
+		if allPrepared {
+			tc.StampExecutionApproval(args, fullReq)
+		}
+		return errs
+	}
+	tc.StampExecutionApproval(args, fullReq)
+	return nil
+}
+
+// reviewChangedLaunch asks again when a step of an allowed call would reach
+// more than the person has answered for. The new answer holds for the steps
+// that follow.
+func (e *ProcessAuthority) reviewChangedLaunch(ctx context.Context, tool string, args map[string]any, tc *tools.ToolContext) error {
+	changes := tc.LaunchChanges(e.Boundary.actionConfineRequest(ctx, *tc))
+	if len(changes) == 0 {
+		return nil
+	}
+	launch, errs := e.reviewLaunch(ctx, tool, args, tc, changes)
+	if len(errs) > 0 {
+		return errs[0]
+	}
+	tc.AcceptLaunch(launch)
+	return nil
+}
+
+// reviewLaunch asks for each execution capability that tc requests, against
+// the boundary it returns. changes is what came to differ since an earlier yes.
+func (e *ProcessAuthority) reviewLaunch(ctx context.Context, tool string, args map[string]any, tc *tools.ToolContext, changes []hitl.LaunchChange) (confine.Request, []error) {
+	request := tc.Execution
 	fullReq := e.Boundary.actionConfineRequest(ctx, *tc)
 	fullAction := e.executionCapabilityAction(ctx, tool, args, *tc)
 	if (request.ProcessControl || request.CredentialStore) && !fullAction.Execution.Contained.FSJailed {
-		return []error{&toolrejection.ToolReject{Code: policycode.SandboxExecutionBoundaryUnavailable}}
+		return fullReq, []error{&toolrejection.ToolReject{Code: policycode.SandboxExecutionBoundaryUnavailable}}
 	}
 	var errs []error
 	// Review each requested authority independently against the full boundary.
@@ -55,21 +89,22 @@ func (e *ProcessAuthority) reviewExecutionCapabilities(ctx context.Context, tool
 		subTC.Execution.CredentialStore = axis.credentials
 		action := e.executionCapabilityAction(ctx, tool, args, subTC)
 		action.Execution.ExecutionBoundaryDigest = fullAction.Execution.ExecutionBoundaryDigest
+		action.Execution.LaunchChanges = changes
 		result, err := e.Approvals.evaluatePreSpawn(ctx, action)
 		if err != nil {
-			return []error{err}
+			return fullReq, []error{err}
 		}
 		if result == nil {
-			return []error{&toolrejection.ToolReject{Code: policycode.SandboxApprovalUnavailable}}
+			return fullReq, []error{&toolrejection.ToolReject{Code: policycode.SandboxApprovalUnavailable}}
 		}
 		if result.Denied {
-			return []error{e.Approvals.rejectBoundaryPolicyDeny(ctx, tool, args, subTC, result)}
+			return fullReq, []error{e.Approvals.rejectBoundaryPolicyDeny(ctx, tool, args, subTC, result)}
 		}
 		if result.Required() {
 			if err := e.awaitExecutionCapability(ctx, action, subTC, result); err != nil {
 				errs = append(errs, err)
 				if !hitl.IsPreparedApproval(err) {
-					return errs
+					return fullReq, errs
 				}
 				tc.Files.ApprovedFileAccess = append(tc.Files.ApprovedFileAccess, result.FileAccess...)
 				tc.RecordCurrentActionReview(args, fullReq, fullAction, result)
@@ -79,23 +114,7 @@ func (e *ProcessAuthority) reviewExecutionCapabilities(ctx context.Context, tool
 			tc.RecordCurrentActionReview(args, fullReq, fullAction, result)
 		}
 	}
-	if len(errs) > 0 {
-		if hitl.ApprovalPreparing(ctx) {
-			allPrepared := true
-			for _, err := range errs {
-				if !hitl.IsPreparedApproval(err) {
-					allPrepared = false
-					break
-				}
-			}
-			if allPrepared {
-				tc.StampExecutionApproval(args, fullAction)
-			}
-		}
-		return errs
-	}
-	tc.StampExecutionApproval(args, fullAction)
-	return nil
+	return fullReq, errs
 }
 
 func (e *ProcessAuthority) executionCapabilityAction(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext) hitl.ProposedAction {
@@ -161,6 +180,9 @@ func (e *ProcessAuthority) awaitExecutionCapability(ctx context.Context, action 
 	once := hitl.CurrentActionOption()
 	if action.Execution.ProcessAccess == gate.ProcessAccessList {
 		once.Coverage, once.ReaskWhen = hitl.CoverageRestOfThisCall, hitl.ReaskWhenCallRunsAgain
+	}
+	if changed := hitl.LaunchChangeText(action.Execution.LaunchChanges); changed != "" {
+		impact = changed + " " + impact
 	}
 	options := []hitl.ApprovalOption{once}
 	offers, err := e.Approvals.grantOffers(action, result)

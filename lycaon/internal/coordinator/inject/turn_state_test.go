@@ -2,6 +2,7 @@ package inject_test
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -177,6 +178,7 @@ func TestTurnStateRosterRendersEveryState(t *testing.T) {
 			"about": "about-" + state, "question": "question-" + state,
 			"result_handle": "handle-" + state, "result_disposition": "open",
 			"changed": []string{"changed/" + state}, "read": []string{"read/" + state},
+			"takes_instruction": slices.Contains(tools, "instruct_worker"), "has_conversation": true,
 		}
 		for _, offered := range []bool{true, false} {
 			in := inject.TurnStateInjectInput{Workers: []map[string]any{row}, Reader: withoutStateTools}

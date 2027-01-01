@@ -39,9 +39,7 @@ func loadNativeToolFamilies() {
 		}
 		nativeMutationTools = cfg.WorkerBranchTools()
 		for _, name := range cfg.Group("filesystem") {
-			if !toolcontract.CommandFormTool(name) {
-				nativeWriteTools = append(nativeWriteTools, name)
-			}
+			nativeWriteTools = append(nativeWriteTools, name)
 		}
 		for _, name := range cfg.AllTools() {
 			contract, ok := toolcontract.Lookup(name)
@@ -315,7 +313,7 @@ func loadAgentSurfaceForCheckWithCatalog(catalog *extpacks.EffectiveCatalog, age
 	if err != nil {
 		return AgentToolSurfaceData{}, nil, profileID, false, err
 	}
-	surface, err := LoadAgentToolSurface(profileID, nil, nil, nil, nil, profiles)
+	surface, err := LoadAgentToolSurface(profileID, nil, nil, nil, profiles)
 	if err != nil {
 		return AgentToolSurfaceData{}, profiles, profileID, false, fmt.Errorf("load tool surface for agent %q (profile %q): %w", agentType, profileID, err)
 	}

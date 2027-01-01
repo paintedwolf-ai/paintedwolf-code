@@ -78,6 +78,7 @@ type address struct {
 	line  int
 	step  int
 	regex Regex
+	seen  coverage
 }
 
 // command is one parsed command. arg is the label of : b t T or the file of
@@ -111,6 +112,7 @@ type substitution struct {
 	print    bool
 	ordinal  int
 	file     string
+	seen     coverage
 }
 
 type pieceKind uint8

@@ -307,7 +307,7 @@ func renderTestImplementSpawn(t *testing.T, allowedAgents []string) string {
 
 func TestImplementSpawnInjectIncludesSpawnMatrix(t *testing.T) {
 	block := renderTestImplementSpawn(t, spawn.AmbientAllowedAgents())
-	for _, want := range []string{ImplementSpawnInjectSentinel, "`implementer`", "`repo-researcher`", "`path-explorer`", "`code-reviewer`", "DISALLOWED_AGENT", "plan-writer", "(command)", fmt.Sprintf("**%d** in-flight", spawn.MaxInFlightTaskWorkers)} {
+	for _, want := range []string{ImplementSpawnInjectSentinel, "`implementer`", "`repo-researcher`", "`path-explorer`", "`code-reviewer`", "DISALLOWED_AGENT", "plan-writer", fmt.Sprintf("**%d** in-flight", spawn.MaxInFlightTaskWorkers)} {
 		if !strings.Contains(block, want) {
 			t.Fatalf("missing %q in:\n%s", want, block)
 		}

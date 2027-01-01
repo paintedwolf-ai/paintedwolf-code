@@ -211,6 +211,9 @@ export function workerFactActivityLine(
       ? "The saved instructions are damaged. Open the worker’s history to review earlier rounds."
       : "The saved instructions are damaged.";
   }
+  if (boardWorker?.reason === WORKER_STATE_REASON.RESULT_UNREADABLE) {
+    return "A saved result is damaged and cannot be read.";
+  }
   if (pendingApproval) {
     return `Waiting for approval · ${pendingApproval.commandSummary}`;
   }

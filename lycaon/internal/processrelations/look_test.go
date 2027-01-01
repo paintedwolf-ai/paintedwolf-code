@@ -34,7 +34,6 @@ func (l *stageLease) ObservedHosts() []confine.EgressHost {
 }
 func (l *stageLease) HostsOmitted() int { return 0 }
 func (l *stageLease) LineageID() string { return "" }
-func (l *stageLease) OnRefusal(func())  {}
 func (l *stageLease) Refusals() confine.SandboxRefusals {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -135,7 +134,7 @@ func TestARunningCommandsNumberIsThatOfItsRows(t *testing.T) {
 	})
 	testutil.FailErr(t, "start program", err)
 	lease := &stageLease{refusals: refused(1)}
-	f.jobs.AttachProgramStage(t.Context(), "session", task, bgprocess.ProgramStage{
+	f.jobs.AttachProgramStage("session", task, bgprocess.ProgramStage{
 		Boundary: confine.Boundary{Applied: true}, Report: confine.Report{Confined: true}, Lease: lease,
 	})
 	source := f.source("session")
@@ -171,7 +170,7 @@ func (f fixture) commandThatEndsLate(t *testing.T) (end func()) {
 	})
 	testutil.FailErr(t, "start program", err)
 	lease := &stageLease{refusals: confine.SandboxRefusals{Witness: confine.WitnessKernel}}
-	settle := f.jobs.AttachProgramStage(t.Context(), "session", handle, bgprocess.ProgramStage{
+	settle := f.jobs.AttachProgramStage("session", handle, bgprocess.ProgramStage{
 		Boundary: confine.Boundary{Applied: true}, Report: confine.Report{Confined: true}, Lease: lease,
 	})
 	end = sync.OnceFunc(func() {
@@ -180,7 +179,7 @@ func (f fixture) commandThatEndsLate(t *testing.T) (end func()) {
 		lease.mu.Lock()
 		lease.hosts, lease.refusals = hosts, refusals
 		lease.mu.Unlock()
-		settle(refusals, hosts)
+		settle(bgprocess.StageEnd{Refusals: refusals, Network: hosts})
 		close(release)
 		_, _, err := f.jobs.Lifecycle.Wait(context.WithoutCancel(t.Context()), "session", handle)
 		testutil.FailErr(t, "wait", err)

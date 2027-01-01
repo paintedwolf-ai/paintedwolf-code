@@ -5,7 +5,7 @@ description_effects:
   mutation: >-
     File creation, edits, and redirects.
   external_exec: >-
-    `CHECK | verify` records the check's verdict; `verify --help` has other forms.
+    End a command that checks the work with `| verify`. It records whether the commands piped into it passed; `verify --help` has other forms.
     Bare python and python3 use the installed interpreter on the command PATH. Installed programs and `&` jobs cannot open `tool-output/...` paths. `"$(native_path -- PATH)"`
     prints a host path and grants nothing.
   external_exec_read: >-
@@ -115,7 +115,7 @@ schema:
             maxLength: 128
     cwd: {type: string, description: "Empty: session folder. Use $name[/sub], @label[/sub], or abs path."}
     terminal_capture: {type: object, additionalProperties: false, description: "One-shot PTY screen for one literal executable; no chains, pipes, redirects, or folder vars. Omit for text checks.", properties: {winsize: {type: object, additionalProperties: false, description: Dimensions., required: [cols, rows], properties: {cols: {type: integer, minimum: 1, maximum: 240, description: Columns.}, rows: {type: integer, minimum: 1, maximum: 120, description: Rows.}}}, caption: {type: string, maxLength: 240, description: Label.}}}
-    snapshot_capture: {type: object, additionalProperties: false, description: "Use {} with bare GUI executable; host sets APP_SNAPSHOT and attaches PNG on zero exit.", properties: {env_var: {type: string, default: APP_SNAPSHOT, description: Variable.}, view: {type: string, description: View.}, scale: {type: number, default: 2.0, description: Scale.}, caption: {type: string, maxLength: 240, description: Label.}}}
+    snapshot_capture: {type: object, additionalProperties: false, description: "Use {} with bare GUI executable whose own code writes a PNG to $APP_SNAPSHOT and exits 0; host sets the path and attaches the PNG.", properties: {env_var: {type: string, default: APP_SNAPSHOT, description: Variable.}, view: {type: string, description: View.}, scale: {type: number, default: 2.0, description: Scale.}, caption: {type: string, maxLength: 240, description: Label.}}}
     socks_proxy: {type: boolean, default: false, description: SOCKS5h proxy.}
     capability_request:
       minProperties: 1

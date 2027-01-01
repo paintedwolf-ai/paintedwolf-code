@@ -237,8 +237,6 @@ func TestRefusalWatchRoutesReportsToTheirAction(t *testing.T) {
 	rules, _ := projectRules(t)
 	feed := w.register(testTag, rules)
 	other := w.register("fedcba9876543210fedcba9876543210", rules)
-	heard := atomic.Int32{}
-	feed.listen(func() { heard.Add(1) })
 
 	source.refuse(testTag, "Sandbox: limactl(9) deny(1) network-bind /tmp/u.sock")
 	source.refuse(testTag, "2 duplicate reports for Sandbox: limactl(9) deny(1) network-bind /tmp/u.sock")
@@ -250,9 +248,6 @@ func TestRefusalWatchRoutesReportsToTheirAction(t *testing.T) {
 	}
 	if r := got.Refusals[0]; r.Count != 3 || r.Process != "limactl" || r.Recovery != RecoverHostExecution {
 		t.Fatalf("refusal = %+v", r)
-	}
-	if heard.Load() != 1 {
-		t.Fatalf("listener heard %d times, want once for one distinct refusal", heard.Load())
 	}
 	if len(other.snapshot().Refusals) != 0 {
 		t.Fatal("another action's feed received the report")
@@ -416,8 +411,6 @@ func TestShortenedTargetsAreNotCountedAsOne(t *testing.T) {
 
 func TestRefusalFeedSuppressesBenignSocketProbes(t *testing.T) {
 	feed := newRefusalFeed(FilesystemRules{})
-	heard := atomic.Int32{}
-	feed.listen(func() { heard.Add(1) })
 
 	for _, target := range []string{
 		"/var/run/mDNSResponder",
@@ -433,8 +426,8 @@ func TestRefusalFeedSuppressesBenignSocketProbes(t *testing.T) {
 			Count:     1,
 		})
 	}
-	if got := feed.snapshot(); len(got.Refusals) != 0 || heard.Load() != 0 {
-		t.Fatalf("benign socket probes recorded = %+v, heard = %d", got.Refusals, heard.Load())
+	if got := feed.snapshot(); len(got.Refusals) != 0 {
+		t.Fatalf("benign socket probes recorded = %+v", got.Refusals)
 	}
 
 	feed.record(kernelRefusal{
@@ -444,8 +437,8 @@ func TestRefusalFeedSuppressesBenignSocketProbes(t *testing.T) {
 		Count:     1,
 	})
 	got := feed.snapshot()
-	if len(got.Refusals) != 1 || got.Refusals[0].Recovery != RecoverSocketPath || heard.Load() != 1 {
-		t.Fatalf("actionable socket refusal = %+v, heard = %d", got.Refusals, heard.Load())
+	if len(got.Refusals) != 1 || got.Refusals[0].Recovery != RecoverSocketPath {
+		t.Fatalf("actionable socket refusal = %+v", got.Refusals)
 	}
 }
 

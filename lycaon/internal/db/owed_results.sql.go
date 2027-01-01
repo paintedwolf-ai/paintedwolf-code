@@ -12,14 +12,13 @@ import (
 
 const closeOwedResult = `-- name: CloseOwedResult :execrows
 UPDATE owed_results
-SET closed_at = ?1, closed_by = ?2, closed_ref = ?3
-WHERE session_id = ?4 AND kind = ?5 AND source_id = ?6
-  AND attempt = ?7 AND closed_at IS NULL
+SET closed_at = ?1, closed_ref = ?2
+WHERE session_id = ?3 AND kind = ?4 AND source_id = ?5
+  AND attempt = ?6 AND closed_at IS NULL
 `
 
 type CloseOwedResultParams struct {
 	ClosedAt  sql.NullString `json:"closed_at"`
-	ClosedBy  sql.NullString `json:"closed_by"`
 	ClosedRef sql.NullString `json:"closed_ref"`
 	SessionID string         `json:"session_id"`
 	Kind      string         `json:"kind"`
@@ -30,7 +29,6 @@ type CloseOwedResultParams struct {
 func (q *Queries) CloseOwedResult(ctx context.Context, arg CloseOwedResultParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, closeOwedResult,
 		arg.ClosedAt,
-		arg.ClosedBy,
 		arg.ClosedRef,
 		arg.SessionID,
 		arg.Kind,
@@ -238,7 +236,7 @@ const openOwedQuestion = `-- name: OpenOwedQuestion :exec
 INSERT INTO owed_results (session_id, kind, source_id, attempt, opened_at, starts_turn)
 VALUES (?1, 'worker_question', ?2, ?3, ?4, 1)
 ON CONFLICT (session_id, kind, source_id, attempt) DO UPDATE
-SET opened_at = excluded.opened_at, starts_turn = 1, closed_at = NULL, closed_by = NULL, closed_ref = NULL
+SET opened_at = excluded.opened_at, starts_turn = 1, closed_at = NULL, closed_ref = NULL
 `
 
 type OpenOwedQuestionParams struct {
@@ -358,7 +356,7 @@ func (q *Queries) OwedResultRefAt(ctx context.Context, arg OwedResultRefAtParams
 
 const reopenOwedResultsForRewind = `-- name: ReopenOwedResultsForRewind :exec
 UPDATE owed_results
-SET closed_at = NULL, closed_by = NULL, closed_ref = NULL, starts_turn = 0
+SET closed_at = NULL, closed_ref = NULL, starts_turn = 0
 WHERE owed_results.session_id = ?1
   AND owed_results.closed_ref IN (
       SELECT cut.id FROM session_entries cut

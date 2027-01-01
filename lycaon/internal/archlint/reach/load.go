@@ -146,7 +146,7 @@ func loadProgram(cfg Config, goos string) (*loadedProgram, error) {
 		tc := &types.Config{
 			Importer:         imp,
 			Sizes:            p.TypesSizes,
-			IgnoreFuncBodies: !inBuild,
+			IgnoreFuncBodies: !inBuild && !reported,
 		}
 		if p.Module != nil && p.Module.GoVersion != "" {
 			tc.GoVersion = "go" + p.Module.GoVersion

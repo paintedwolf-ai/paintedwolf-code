@@ -24,7 +24,7 @@ func extractRTF(ctx context.Context, req boundedRequest) (Result, error) {
 
 func extractRTFDirect(req boundedRequest) (Result, error) {
 	text := stripRTF(string(req.Bytes))
-	return Result{Text: strings.TrimSpace(text), UnitCount: 1}, nil
+	return Result{Text: strings.TrimSpace(text), UnitCount: 1, UnitsRead: 1}, nil
 }
 
 func stripRTF(s string) string {

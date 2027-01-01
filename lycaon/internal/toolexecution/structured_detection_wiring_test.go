@@ -80,9 +80,9 @@ func TestNativeTargetFilesReachProductionDetection(t *testing.T) {
 	}{
 		{"git restore", "git_restore", map[string]any{"paths": []string{"src/main.go"}}, "Discard local changes with Git restore"},
 		{"ssh access", "write", map[string]any{"path": "~/.ssh/authorized_keys", "content": "fixture"}, "Change SSH authorized keys"},
-		{"shell startup", "edit", map[string]any{"path": "~/.zshrc", "old_string": "before", "new_string": "after"}, "Change a shell startup file"},
+		{"shell startup", "write", map[string]any{"path": "~/.zshrc", "content": "fixture"}, "Change a shell startup file"},
 		{"service definition", "write", map[string]any{"path": "~/Library/LaunchAgents/example.plist", "content": "fixture"}, "Change an automatic service definition"},
-		{"security config", "edit", map[string]any{"path": "/etc/ssh/sshd_config", "old_string": "before", "new_string": "after"}, "Change a host access-control configuration"},
+		{"security config", "write", map[string]any{"path": "/etc/ssh/sshd_config", "content": "fixture"}, "Change a host access-control configuration"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

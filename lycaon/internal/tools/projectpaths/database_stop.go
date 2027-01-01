@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
@@ -16,30 +17,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
-
-// changeRefusals names the fact that explains each reason a change to host
-// records is refused for.
-var changeRefusals = map[recordrelations.WriteRefusalReason]string{
-	recordrelations.ReasonWriteKindWithheld:   "change_not_permitted",
-	recordrelations.ReasonOperationDenied:     "change_not_permitted",
-	recordrelations.ReasonReadOnlyRelation:    "change_not_permitted",
-	recordrelations.ReasonReadOnlyMode:        "change_in_ask_mode",
-	recordrelations.ReasonContextNotAllowed:   "change_in_background",
-	recordrelations.ReasonSchemaProtected:     "change_by_schema_object",
-	recordrelations.ReasonConflictClause:      "change_conflict_clause",
-	recordrelations.ReasonFormNotAllowed:      "change_form_refused",
-	recordrelations.ReasonRowsArePermanent:    "change_form_refused",
-	recordrelations.ReasonCheckImmutable:      "change_form_refused",
-	recordrelations.ReasonColumnNotAllowed:    "change_value_refused",
-	recordrelations.ReasonUnknownOperation:    "change_value_refused",
-	recordrelations.ReasonOperationAmbiguous:  "change_value_refused",
-	recordrelations.ReasonInvalidResultsAhead: "change_value_refused",
-	recordrelations.ReasonNotOwnWorker:        "change_row_unknown",
-	recordrelations.ReasonReferenceNotFound:   "change_row_unknown",
-	recordrelations.ReasonWorkerNotFound:      "change_row_unknown",
-	recordrelations.ReasonPathOutsideFolders:  "change_path_outside",
-	recordcommits.ReasonStopped:               "change_after_stop",
-}
 
 // DatabaseStop attributes only this invocation. No replay or target is
 // offered from historical state. The enclosing program owns other effects.
@@ -165,8 +142,14 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 			if len(invalid.Accepts) > 0 {
 				data["database_accepts"] = invalid.Accepts
 			}
-			if fact, ok := changeRefusals[recordrelations.WriteRefusalReason(invalid.Reason)]; ok {
-				data[fact] = true
+			explainChange(data, recordrelations.WriteRefusalReason(invalid.Reason))
+			switch progress.WriteRefusalReason(invalid.Reason) {
+			case progress.WriteLabelInvalid:
+				data["max_chars"] = progress.MaxAuthorLabelRunes
+			case progress.WriteTooManyRows:
+				data["max_rows"] = progress.MaxAuthorProgressRows
+			default:
+				// The other reasons state no bound.
 			}
 			if invalid.RowID != "" {
 				data["plan_row_id"] = invalid.RowID
@@ -198,6 +181,60 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 		// Handled by CommandDatabaseStopped or CommandDatabaseStateUnverified above.
 	}
 	return &toolrejection.ToolReject{Code: code, Data: data, NoFallback: true}
+}
+
+// explainChange states the fact that explains why a change to host records was
+// refused.
+func explainChange(data map[string]any, reason recordrelations.WriteRefusalReason) {
+	switch reason {
+	case recordrelations.ReasonWriteKindWithheld,
+		recordrelations.ReasonOperationDenied,
+		recordrelations.ReasonReadOnlyRelation:
+		data["change_not_permitted"] = true
+	case recordrelations.ReasonReadOnlyMode:
+		data["change_in_ask_mode"] = true
+	case recordrelations.ReasonContextNotAllowed:
+		data["change_in_background"] = true
+	case recordrelations.ReasonSchemaProtected:
+		data["change_by_schema_object"] = true
+	case recordrelations.ReasonConflictClause:
+		data["change_conflict_clause"] = true
+	case recordrelations.ReasonFormNotAllowed,
+		recordrelations.ReasonRowsArePermanent,
+		recordrelations.ReasonCheckImmutable:
+		data["change_form_refused"] = true
+	case recordrelations.ReasonColumnNotAllowed,
+		recordrelations.ReasonUnknownOperation,
+		recordrelations.ReasonOperationAmbiguous,
+		recordrelations.ReasonInvalidResultsAhead,
+		recordrelations.WriteRefusalReason(progress.WriteLabelInvalid),
+		recordrelations.WriteRefusalReason(progress.WriteCheckInvalid):
+		data["change_value_refused"] = true
+	case recordrelations.ReasonNotOwnWorker,
+		recordrelations.ReasonReferenceNotFound,
+		recordrelations.ReasonWorkerNotFound,
+		recordrelations.ReasonResultUnknown,
+		recordrelations.WriteRefusalReason(progress.WriteItemUnknown):
+		data["change_row_unknown"] = true
+	case recordrelations.ReasonPathOutsideFolders:
+		data["change_path_outside"] = true
+	case recordcommits.ReasonStopped:
+		data["change_after_stop"] = true
+	case recordrelations.WriteRefusalReason(progress.WriteTooManyRows):
+		data["change_too_many_items"] = true
+	case recordrelations.WriteRefusalReason(progress.WriteNoOpenItem):
+		data["change_without_open_item"] = true
+	case recordrelations.WriteRefusalReason(progress.WritePendingAfterOptional):
+		data["change_pending_after_optional"] = true
+	case recordrelations.WriteRefusalReason(progress.WriteStaleBasis):
+		data["change_from_old_rows"] = true
+	case recordrelations.WriteRefusalReason(progress.WriteNoWorkflow):
+		data["change_without_workflow"] = true
+	case recordrelations.WriteRefusalReason(progress.WriteReportTurn):
+		data["change_on_report_turn"] = true
+	default:
+		// A reason without a fact of its own is explained by the policy's general text.
+	}
 }
 
 // limitFacts states a bound of the host in the unit its policy text uses.

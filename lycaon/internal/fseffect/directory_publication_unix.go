@@ -83,10 +83,7 @@ func MkdirAll(loc Location, mode os.FileMode) (createdCount int, err error) {
 			return createdCount, syncParentFD(currentFD)
 		}
 		if openErr != nil {
-			if errors.Is(openErr, unix.ELOOP) || errors.Is(openErr, unix.ENOTDIR) {
-				return createdCount, fmt.Errorf("%w: %q", ErrSymlink, component)
-			}
-			return createdCount, openErr
+			return createdCount, componentError(currentFD, component, openErr)
 		}
 		if created {
 			anyCreated = true

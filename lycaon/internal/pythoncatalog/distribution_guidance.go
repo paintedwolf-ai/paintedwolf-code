@@ -56,6 +56,7 @@ type helpPages struct {
 	Inventory helpPage `yaml:"inventory"`
 	Summary   helpPage `yaml:"summary"`
 	NoMatch   helpPage `yaml:"no_match"`
+	Closest   helpPage `yaml:"closest"`
 	Packages  helpPage `yaml:"packages"`
 	Example   helpPage `yaml:"example"`
 }
@@ -123,7 +124,7 @@ func parseDistributionGuidance(data []byte) (distributionGuidance, error) {
 			out.substituteFor[name] = i
 		}
 	}
-	pages := []helpPage{out.Pages.Inventory, out.Pages.Summary, out.Pages.NoMatch, out.Pages.Packages, out.Pages.Example}
+	pages := []helpPage{out.Pages.Inventory, out.Pages.Summary, out.Pages.NoMatch, out.Pages.Closest, out.Pages.Packages, out.Pages.Example}
 	for _, page := range append(pages, out.Diagnostics.required()...) {
 		if page.template == nil {
 			return distributionGuidance{}, errors.New("distribution guidance: every help page and diagnostic needs a template")

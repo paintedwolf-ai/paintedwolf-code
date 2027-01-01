@@ -15,7 +15,7 @@ what: The worker is a planned leg that has not started.
 cause: Planned legs start with task and their work identity.
 why: 'A planned leg''s agent, scope and brief come from the plan.'
 fix: '{{ paintedwolf.next_steps }}'
-instead: Branch on Code INSTRUCT_WORKER_PLANNED; do not retry the same call
+instead: Do not retry the same call
 x-paintedwolf-scenarios:
   - id: default
     vars:

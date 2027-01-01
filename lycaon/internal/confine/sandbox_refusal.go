@@ -141,6 +141,9 @@ func (r SandboxRefusal) identity() refusalIdentity {
 	return refusalIdentity{r.Operation, r.Target, r.CreatesDirectory, r.PeerRefusal}
 }
 
+// Same reports whether both are the same refused operation on the same target.
+func (r SandboxRefusal) Same(other SandboxRefusal) bool { return r.identity() == other.identity() }
+
 // repeat counts n more reports of a refusal the ledger has, and returns nil for
 // one it does not have.
 func (l *refusalLedger) repeat(id refusalIdentity, n int) *SandboxRefusal {
@@ -157,8 +160,7 @@ func (l *refusalLedger) repeat(id refusalIdentity, n int) *SandboxRefusal {
 	return known
 }
 
-// add records r and reports whether it is newly listed.
-func (l *refusalLedger) add(r SandboxRefusal) (listed bool) {
+func (l *refusalLedger) add(r SandboxRefusal) {
 	if known := l.repeat(r.identity(), r.Count); known != nil {
 		if r.OwnSocketReferenceAvailable && !known.OwnSocketReferenceAvailable {
 			known.OwnSocketReferenceAvailable, known.OwnSocketReference = true, r.OwnSocketReference
@@ -167,22 +169,21 @@ func (l *refusalLedger) add(r SandboxRefusal) (listed bool) {
 			// Two targets can be cut to the same text.
 			l.SandboxRefusals = l.Losing(WitnessIncomplete)
 		}
-		return false
+		return
 	}
 	switch {
 	case len(l.Refusals) < maxActionRefusals:
-		l.Refusals, listed = append(l.Refusals, r), true
+		l.Refusals = append(l.Refusals, r)
 	case len(l.Omitted) < maxOmittedRefusals:
 		l.Omitted = append(l.Omitted, r)
 	default:
 		l.SandboxRefusals = l.Losing(WitnessIncomplete)
-		return false
+		return
 	}
 	if l.at == nil {
 		l.at = map[refusalIdentity]int{}
 	}
 	l.at[r.identity()] = len(l.at)
-	return listed
 }
 
 func mergeWitness(a, b RefusalWitness) RefusalWitness {

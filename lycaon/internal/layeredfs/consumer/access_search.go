@@ -20,64 +20,6 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 )
 
-// LookupPath resolves a named path directly through the worker mount even when the source index
-// has not observed it or holds stale metadata.
-func (e *Engine) LookupPath(_ context.Context, qpath layeredfs.QualifiedPath) (InventoryEntry, error) {
-	nq, err := normalizeQualifiedPath(qpath)
-	if err != nil {
-		return InventoryEntry{}, err
-	}
-	if _, ok := e.rootsByID[nq.RootID]; !ok {
-		return InventoryEntry{}, ErrUnknownRoot
-	}
-	if _, err := e.ResolveMountedPath(nq); err != nil && !errors.Is(err, ErrMountNotConfigured) {
-		return InventoryEntry{}, err
-	}
-	if e.core != nil {
-		var startBoot string
-		var startVal uint64
-		if e.tracker != nil {
-			startBoot, startVal = e.tracker.WatchEpochForRoot(nq.RootID)
-		}
-		attr, err := e.core.LstatAttrs(nq)
-		if e.tracker != nil {
-			e.tracker.ObserveLookupResultWithEpoch(nq, attr, err, startBoot, startVal, true)
-		}
-		if err != nil {
-			return InventoryEntry{}, err
-		}
-		return e.attrToInventoryEntry(nq, attr), nil
-	}
-	absPath, err := e.ResolveMountedPath(nq)
-	if err != nil {
-		return InventoryEntry{}, err
-	}
-	var startBoot string
-	var startVal uint64
-	if e.tracker != nil {
-		startBoot, startVal = e.tracker.WatchEpochForRoot(nq.RootID)
-	}
-	info, err := os.Lstat(absPath)
-	if err != nil {
-		if e.tracker != nil && errors.Is(err, fs.ErrNotExist) {
-			e.tracker.RecordNegativeLookup(nq)
-		}
-		return InventoryEntry{}, err
-	}
-	kind := layeredfs.KindFromMode(info.Mode())
-	if kind == "" {
-		return InventoryEntry{}, fmt.Errorf("unsupported entry mode %v at %q", info.Mode(), nq.Rel)
-	}
-	attr := layeredfs.EntryAttr{
-		Layer: layeredfs.LayerTrunk, Kind: kind,
-		Mode: info.Mode(), Size: info.Size(), ModTime: info.ModTime(),
-	}
-	if e.tracker != nil {
-		e.tracker.ObserveLookupResultWithEpoch(nq, attr, nil, startBoot, startVal, true)
-	}
-	return e.attrToInventoryEntry(nq, attr), nil
-}
-
 // ReadEvidence reads actual file content through the worker mount (enforcing the access boundary
 // guard against direct backing/lower reads), preserves private overrides, and records a structured
 // content observation on the view's observation.Tracker.

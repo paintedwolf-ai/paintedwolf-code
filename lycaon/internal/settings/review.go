@@ -207,7 +207,7 @@ func (s *ReviewStore) PutProject(projectDir string, cfg ReviewConfig) error {
 func (cfg ReviewConfig) MatchesReviewPath(tool, path string) bool {
 	now := time.Now()
 	for _, r := range cfg.ReviewPaths {
-		if r.Tool != "" && r.Tool != tool {
+		if !reviewRuleAppliesToTool(r, tool) {
 			continue
 		}
 		if r.DisabledUntil != nil && r.DisabledUntil.After(now) {

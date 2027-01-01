@@ -1,6 +1,7 @@
 package confine
 
 import (
+	"cmp"
 	"net"
 	"path/filepath"
 	"strconv"
@@ -20,9 +21,12 @@ type RefusalContext struct {
 	// MediatedNetwork includes allowed and denied broker observations.
 	MediatedNetwork        []EgressHost
 	RemotePackageExecution *RemotePackageExecutionBoundary
-	// FailedStages are the finished invocation's failed stage command lines;
-	// empty while it runs.
+	// FailedStages are the invocation's failed stage command lines.
 	FailedStages []string
+	// CommandLine is the whole command line of the invocation.
+	CommandLine string
+	// Program is the executable of an invocation that runs one program.
+	Program string
 	// FailedExecutable is the argv[0] of a single failed stage.
 	FailedExecutable string
 	// SucceededStages are the command lines of stages that completed with exit 0.
@@ -42,10 +46,42 @@ type RefusalContext struct {
 	OutputLeftOpen bool
 	// Refusals is what the kernel reported refusing the invocation.
 	Refusals SandboxRefusals
+	// Programs is set for a command that launched its programs one by one. A
+	// command without it is judged as one program by FailedStages and
+	// TerminationReason.
+	Programs *ProgramRefusals
 	// GitTransports carries host-evidenced transport outcomes for network Git executions.
 	GitTransports []GitTransportObservation
 	// SSHRecoveries carries evidenced SSH trust and signing observations per SSH stage.
 	SSHRecoveries []SSHRecoveryObservation
+}
+
+// ProgramRefusals are a command's refused programs by how they ended.
+type ProgramRefusals struct{ Failed, Stopped RefusedPrograms }
+
+// ProgramRefusals are the refused programs this observation tells of.
+func (o Observation) ProgramRefusals() ProgramRefusals {
+	return ProgramRefusals{Failed: o.RefusedFailed, Stopped: o.RefusedStopped}
+}
+
+// Merge joins more refused programs of the same command.
+func (p ProgramRefusals) Merge(other ProgramRefusals) ProgramRefusals {
+	return ProgramRefusals{Failed: p.Failed.Merge(other.Failed), Stopped: p.Stopped.Merge(other.Stopped)}
+}
+
+// programRefusals keeps what one program was refused if it failed or was stopped.
+func (c RefusalContext) programRefusals() ProgramRefusals {
+	switch {
+	case c.Programs != nil:
+		return *c.Programs
+	case c.Running:
+		return ProgramRefusals{}
+	case len(c.FailedStages) > 0:
+		return ProgramRefusals{Failed: refusedProgram(cmp.Or(c.Program, c.FailedExecutable), strings.Join(c.FailedStages, " | "), c.Refusals)}
+	case c.TerminationReason != "" && c.TerminationReason != TerminationExited:
+		return ProgramRefusals{Stopped: refusedProgram(c.Program, c.CommandLine, c.Refusals)}
+	}
+	return ProgramRefusals{}
 }
 
 // StampedRefusal combines denial guidance and observations.
@@ -84,6 +120,8 @@ func AttributeRefusal(b Boundary, context RefusalContext) StampedRefusal {
 	out.Observation.RunningHandle = context.RunningHandle
 	out.Observation.TerminationReason = context.TerminationReason
 	out.Observation.Refusals = context.Refusals
+	programs := context.programRefusals()
+	out.Observation.RefusedFailed, out.Observation.RefusedStopped = programs.Failed, programs.Stopped
 	if context.FailedExecutable != "" && len(context.FailedStages) == 1 && !context.Running {
 		reader := filepath.Base(context.FailedExecutable)
 		for _, refusal := range context.Refusals.Refusals {

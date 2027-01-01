@@ -15,7 +15,7 @@ what: The worker still has changes that are not landed or rejected.
 cause: Moving a write worker to a read agent would leave its changes without a workspace.
 why: 'Shelved changes count: they can still be landed or rejected.'
 fix: '{{ paintedwolf.next_steps }}'
-instead: Branch on Code INSTRUCT_WORKER_AGENT_CHANGES_OPEN; do not retry the same call
+instead: Do not retry the same call
 x-paintedwolf-scenarios:
   - id: default
     vars:

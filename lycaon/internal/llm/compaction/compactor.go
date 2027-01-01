@@ -248,7 +248,7 @@ func (c *SimpleCompactor) compactOversizedChunks(ctx context.Context, info Sessi
 	compacted := 0
 	attempted := 0
 	for _, ch := range candidates {
-		if ctx.Err() != nil || attempted >= c.cfg.ChunkMaxPerPass || (maxTokens >= 0 && EstimateMessagesTokens(messages) <= maxTokens) {
+		if ctx.Err() != nil || attempted >= c.cfg.ChunkMaxPerPass || EstimateMessagesTokens(messages) <= maxTokens {
 			break
 		}
 		minSavings := c.cfg.ChunkMinSavingsTokens
@@ -275,16 +275,6 @@ func (c *SimpleCompactor) compactOversizedChunks(ctx context.Context, info Sessi
 		compacted++
 	}
 	return messages, compacted
-}
-
-// CompactOversizedChunksOnly shrinks individual oversized messages without session summarization.
-func (c *SimpleCompactor) CompactOversizedChunksOnly(ctx context.Context, info SessionInfo, messages []ContextMessage) ([]ContextMessage, int) {
-	if !c.cfg.Enabled {
-		return messages, 0
-	}
-	ctx = withCompactionSession(ctx, info)
-	out := append([]ContextMessage(nil), messages...)
-	return c.compactOversizedChunks(ctx, info, out, -1)
 }
 
 func retryCompactionProviderError(err error) bool {

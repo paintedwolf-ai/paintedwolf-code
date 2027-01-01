@@ -32,7 +32,7 @@ The inherited Blueprint no longer matches the parent's approval. Do not mutate p
 {% if phases %}
 ### Workflow phases
 {% if phase_total %}
-You are at phase {{ phase_index }}/{{ phase_total }} — {{ current_phase }}{% if complete_when and not current_phase_gates %} (completes on `{{ complete_when }}`){% endif %}.
+You are at phase {{ phase_index }}/{{ phase_total }} — {{ current_phase }}{% if complete_when and not current_phase_gates and not phase_exit.repeats %} (completes on `{{ complete_when }}`){% endif %}.
 {% endif %}
 {% for phase in phases %}- {{ phase.id }}{% if phase.is_current %} (current){% endif %}{% if phase.terminal %} · terminal{% endif %}
 {% endfor %}{% if current_phase_gates %}
@@ -66,14 +66,16 @@ Wait for the child workflow `{{ phase_exit.invoke_workflow_id }}` to finish (`ch
 {% elif phase_exit.open_gates or phase_exit.dormant_gates or phase_exit.unread_gates %}{% if phase_exit.open_gates %}
 Satisfy {% if phase_exit.open_gates|length > 1 %}these gate leaves — none has passed yet{% else %}this gate leaf — it has not passed yet{% endif %}: {% for g in phase_exit.open_gates %}`{{ g }}`{% if not forloop.Last %}, {% endif %}{% endfor %}.
 {% endif %}{% if phase_exit.dormant_gates %}
-{% for g in phase_exit.dormant_gates %}`{{ g }}`{% if not forloop.Last %}, {% endif %}{% endfor %} {% if phase_exit.dormant_gates|length > 1 %}have not been activated yet and are not failing{% else %}has not been activated yet and is not failing{% endif %}. Doing the phase work activates {% if phase_exit.dormant_gates|length > 1 %}them{% else %}it{% endif %}.
+{% for g in phase_exit.dormant_gates %}`{{ g }}`{% if not forloop.Last %}, {% endif %}{% endfor %} {% if phase_exit.dormant_gates|length > 1 %}are{% else %}is{% endif %} checked when a round of a worker ends, and no round is waiting for that now.{% if phase_exit.repeats and not fanout_plan %} No worker is owed here: work that you do yourself needs none.{% endif %}
 {% endif %}{% if phase_exit.unread_gates %}
 {% for g in phase_exit.unread_gates %}`{{ g }}`{% if not forloop.Last %}, {% endif %}{% endfor %} could not be read just now, so {% if phase_exit.unread_gates|length > 1 %}they have{% else %}it has{% endif %} neither passed nor failed. The host reads {% if phase_exit.unread_gates|length > 1 %}them{% else %}it{% endif %} again; the phase stays open until then.
 {% endif %}{% elif phase_exit.complete_when %}
 This phase completes on `{{ phase_exit.complete_when }}`.
 {% else %}
 Every gate for this phase is satisfied.
-{% endif %}{% if phase_exit.advances_on_gates %}{% if phase_exit.coordinator_advances %}
+{% endif %}{% if phase_exit.repeats and not phase_exit.coordinator_advances %}
+The run stays in this phase, so there is nothing to advance.
+{% elif phase_exit.advances_on_gates %}{% if phase_exit.coordinator_advances %}
 Advancing is your call: when the gates pass, call `workflow_advance`.
 {% else %}
 The host advances on its own once the gates pass.

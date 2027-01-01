@@ -69,20 +69,20 @@ func (d *ProgramDispatcher) nameLaunchRefusal(ctx context.Context, request comma
 	reject.Data["command"] = request.Argv[0].Value
 	if request.Gap != nil {
 		reject.Data["mode"] = request.Gap.Form
-		if forms := d.nativeForms(ctx, request.Gap); len(forms) > 0 {
-			reject.Data["expected_form"] = strings.Join(forms, ", ")
+		if forms := d.nativeForms(ctx, request.Gap); forms != "" {
+			reject.Data["expected_form"] = forms
 		}
 	}
 	return amended
 }
 
-// nativeForms lists the forms of the gap's command that this program may use:
+// nativeForms states the forms of the gap's command that this program may use:
 // the command's own, or its subcommands when the subcommand is the gap.
-func (d *ProgramDispatcher) nativeForms(ctx context.Context, gap *toolcontract.NativeGap) []string {
+func (d *ProgramDispatcher) nativeForms(ctx context.Context, gap *toolcontract.NativeGap) string {
 	spec, ok := d.run.catalogCommand(gap.Command)
 	table, err := d.run.surface.ProgramTable(ctx)
 	if !ok || err != nil {
-		return nil
+		return ""
 	}
 	commands := []toolcontract.CommandSpecification{spec}
 	if spec.Child != nil && spec.Child.Source == toolcontract.ChildFromSubcommand {
@@ -94,8 +94,8 @@ func (d *ProgramDispatcher) nativeForms(ctx context.Context, gap *toolcontract.N
 			}
 		}
 	}
-	return toolexecution.AdmittedForms(commands, func(command toolcontract.CommandSpecification, effect toolcontract.EffectRequirement) bool {
+	return strings.Join(toolexecution.AdmittedForms(commands, func(command toolcontract.CommandSpecification, effect toolcontract.EffectRequirement) bool {
 		effects, err := effect.CommandEffects(nil)
 		return err == nil && d.run.surface.AllowsEffects(effects) && table.Mode(command.Name, effect.Mode)
-	})
+	}), ", ")
 }

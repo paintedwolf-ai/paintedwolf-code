@@ -2,6 +2,8 @@ package approvalstate
 
 import (
 	"errors"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -85,6 +87,30 @@ func (r *SocketCapabilityRuntime) AppliedGrants(rootSessionID string) []confine.
 		out = out[len(out)-confine.MaxSocketGrants:]
 	}
 	return out
+}
+
+// ReplacedSockets names the requested paths that the chat was allowed to use
+// while another socket stood there. An answer whose time ran out names none.
+func (r *SocketCapabilityRuntime) ReplacedSockets(rootSessionID string, requested []confine.SocketGrant) []string {
+	store := r.grantStore()
+	if store == nil || strings.TrimSpace(rootSessionID) == "" {
+		return nil
+	}
+	now := time.Now().UTC()
+	replaced := map[string]bool{}
+	for _, grant := range store.ListGrants(rootSessionID) {
+		if grant.Scope != hitl.ApprovalGrantScopeChat || !isSocketGrant(grant) || (grant.ExpiresAt != nil && !grant.ExpiresAt.After(now)) {
+			continue
+		}
+		for _, target := range grant.SocketTargets() {
+			for _, want := range requested {
+				if target.ApprovedPath == want.ApprovedPath && target.Binding.Mode() == socketref.RetainedObject && !target.Binding.SameObject(want.Binding) {
+					replaced[want.ApprovedPath] = true
+				}
+			}
+		}
+	}
+	return slices.Sorted(maps.Keys(replaced))
 }
 
 // IssuePermit mints an ephemeral scope=once socket grant in the gate store.

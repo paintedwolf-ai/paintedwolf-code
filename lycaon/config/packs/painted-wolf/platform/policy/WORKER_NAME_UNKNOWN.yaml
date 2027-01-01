@@ -20,7 +20,7 @@ what: No worker in this session has that name.
 cause: The name matches no worker this session started.
 why: Workers are addressed by the name their task call returned, within the session that started them.
 fix: '{{ paintedwolf.next_steps }}'
-instead: Branch on Code WORKER_NAME_UNKNOWN; do not retry the same call
+instead: Do not retry the same call
 x-paintedwolf-scenarios:
   - id: default
     vars:

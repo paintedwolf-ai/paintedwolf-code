@@ -183,9 +183,9 @@ func newWarmStandingHarness(t *testing.T) *warmStandingHarness {
 	metas := []tools.ToolMeta{
 		{Name: "command", Description: "Run command"},
 		{Name: "request_tools", Description: "Request deferred tools"},
-		{Name: "survey_repo", Deferred: true, Description: "Survey repository"},
-		{Name: "verify", Deferred: true, Description: "Run verification"},
-		{Name: "code_rewrite", Deferred: true, Description: "Rewrite code"},
+		{Name: "source_history", Deferred: true, Description: "Read source history"},
+		{Name: "scan_pack", Deferred: true, Description: "Scan files"},
+		{Name: "restore_version", Deferred: true, Description: "Restore a version"},
 		{Name: "web_search", Deferred: true, Description: "Web search"},
 		{Name: "mcp_alpha", Deferred: true, Source: tools.ToolSourceMCP, SourceID: "alpha", Description: "MCP alpha"},
 		{Name: "mcp_beta", Deferred: true, Source: tools.ToolSourceMCP, SourceID: "beta", Description: "MCP beta"},
@@ -222,19 +222,19 @@ func newWarmStandingHarness(t *testing.T) *warmStandingHarness {
 		},
 	})
 	sess := &api.Session{ID: "sess-e2e-warm", WorkspacePath: t.TempDir(), Mode: api.SessionModeAgent}
-	loadable := []string{"survey_repo", "verify", "code_rewrite", "web_search", "mcp_alpha", "mcp_beta"}
+	loadable := []string{"source_history", "scan_pack", "restore_version", "web_search", "mcp_alpha", "mcp_beta"}
 	ledger.BeginTurn(sess.ID, turnload.TurnOpening{
 		OpeningMessageID: "u1",
 		Identities:       map[string]string{"mcp_alpha": "mcp:alpha", "mcp_beta": "mcp:beta"},
 		Loadable:         loadable,
 		Boundary:         turnload.Boundary{Cache: turnload.CacheCold, Reason: turnload.ColdFirstTurn},
-	}, turnload.Decision{Tools: map[string]float64{"survey_repo": 0.9, "verify": 0.9, "mcp_alpha": 0.8, "mcp_beta": 0.8}})
+	}, turnload.Decision{Tools: map[string]float64{"source_history": 0.9, "scan_pack": 0.9, "mcp_alpha": 0.8, "mcp_beta": 0.8}})
 	ledger.BeginTurn(sess.ID, turnload.TurnOpening{
 		OpeningMessageID: "u2",
 		Identities:       map[string]string{"mcp_alpha": "mcp:alpha", "mcp_beta": "mcp:beta"},
 		Loadable:         loadable,
 		Boundary:         turnload.Boundary{Cache: turnload.CacheWarm},
-	}, turnload.Decision{Tools: map[string]float64{"code_rewrite": 0.9}})
+	}, turnload.Decision{Tools: map[string]float64{"restore_version": 0.9}})
 	return &warmStandingHarness{
 		ledger:  ledger,
 		reg:     reg,
@@ -360,7 +360,7 @@ func TestProviderRebindDeniesOldGrantAcrossTurnsUntilReauthorized(t *testing.T) 
 			h.ledger.BeginTurn(h.sess.ID, turnload.TurnOpening{
 				OpeningMessageID: "u3",
 				Identities:       map[string]string{toolName: "mcp:replacement", "mcp_beta": "mcp:beta"},
-				Loadable:         []string{"survey_repo", "verify", "code_rewrite", "web_search", toolName, "mcp_beta"},
+				Loadable:         []string{"source_history", "scan_pack", "restore_version", "web_search", toolName, "mcp_beta"},
 				Boundary:         turnload.Boundary{Cache: turnload.CacheWarm},
 			}, turnload.Decision{})
 			beforeReauth := buildForProfile(0, "next turn before reauthorization")
@@ -426,7 +426,7 @@ func TestCoordinatorWarmStandingWithdrawalAndExecutionDenial(t *testing.T) {
 	turn1 := h.buildTurn(t, 0, "buildTurnRequest 1")
 	raw1, err := json.Marshal(turn1.Req.Tools)
 	testutil.FailErr(t, "marshal tools 1", err)
-	for _, want := range []string{"command", "survey_repo", "verify", "code_rewrite", "mcp_alpha", "mcp_beta"} {
+	for _, want := range []string{"command", "source_history", "scan_pack", "restore_version", "mcp_alpha", "mcp_beta"} {
 		if !slices.Contains(offeredNames(turn1.Req.Tools), want) {
 			t.Fatalf("turn1 missing standing tool %q: %v", want, offeredNames(turn1.Req.Tools))
 		}
@@ -452,23 +452,23 @@ func TestCoordinatorWarmStandingWithdrawalAndExecutionDenial(t *testing.T) {
 	if turn4 := h.buildTurn(t, 3, "buildTurnRequest after mcp_beta unavailable"); slices.Contains(offeredNames(turn4.Req.Tools), "mcp_beta") {
 		t.Fatalf("unavailable mcp_beta still offered: %v", offeredNames(turn4.Req.Tools))
 	}
-	h.policy.revoke("verify")
-	turn5 := h.buildTurn(t, 4, "buildTurnRequest after verify policy revocation")
-	if slices.Contains(offeredNames(turn5.Req.Tools), "verify") {
-		t.Fatalf("policy-revoked verify still offered: %v", offeredNames(turn5.Req.Tools))
+	h.policy.revoke("scan_pack")
+	turn5 := h.buildTurn(t, 4, "buildTurnRequest after scan_pack policy revocation")
+	if slices.Contains(offeredNames(turn5.Req.Tools), "scan_pack") {
+		t.Fatalf("policy-revoked scan_pack still offered: %v", offeredNames(turn5.Req.Tools))
 	}
-	for _, denied := range []string{"verify", "mcp_alpha", "mcp_beta"} {
+	for _, denied := range []string{"scan_pack", "mcp_alpha", "mcp_beta"} {
 		h.assertToolDenied(t, turn5, "tc-"+denied, denied, "a1", 0)
 	}
 
-	// Explicit request_tools grant (web_search) takes effect immediately, while revoked verify is refused.
-	h.ledger.Activate(h.sess.ID, []string{"web_search", "verify"}, "need web lookup")
+	// Explicit request_tools grant (web_search) takes effect immediately, while revoked scan_pack is refused.
+	h.ledger.Activate(h.sess.ID, []string{"web_search", "scan_pack"}, "need web lookup")
 	turn6 := h.buildTurn(t, 5, "buildTurnRequest after request_tools")
 	if !slices.Contains(offeredNames(turn6.Req.Tools), "web_search") {
 		t.Fatalf("explicitly requested web_search must be offered on next send: %v", offeredNames(turn6.Req.Tools))
 	}
-	if slices.Contains(offeredNames(turn6.Req.Tools), "verify") {
-		t.Fatalf("policy-revoked verify must never be resurrected by request_tools: %v", offeredNames(turn6.Req.Tools))
+	if slices.Contains(offeredNames(turn6.Req.Tools), "scan_pack") {
+		t.Fatalf("policy-revoked scan_pack must never be resurrected by request_tools: %v", offeredNames(turn6.Req.Tools))
 	}
 	okRes := h.loop.Tools.executeToolCall(ctx, h.sess, h.sess.ID, "run", nil, api.ToolCall{ID: "tc-web", Name: "web_search", Args: map[string]any{}}, h.toolContext(turn6), nil, 0, "a2", api.CoordinatorRunContext{})
 	if !okRes.succeeded() || h.invoked["web_search"] != 1 {
@@ -477,11 +477,11 @@ func TestCoordinatorWarmStandingWithdrawalAndExecutionDenial(t *testing.T) {
 
 	// Revoking the LAST loadable tool keeps loadable set authoritatively empty, omits from offer,
 	// blocks Activate resurrection, and denies execution.
-	h.policy.revoke("survey_repo", "code_rewrite", "web_search")
+	h.policy.revoke("source_history", "restore_version", "web_search")
 	turn7 := h.buildTurn(t, 6, "buildTurnRequest after revoking last loadable tool")
 	h.ledger.Activate(h.sess.ID, []string{"web_search"}, "try resurrect last tool")
 	turn8 := h.buildTurn(t, 7, "buildTurnRequest after resurrect attempt")
-	for _, gone := range []string{"survey_repo", "code_rewrite", "web_search"} {
+	for _, gone := range []string{"source_history", "restore_version", "web_search"} {
 		if slices.Contains(offeredNames(turn7.Req.Tools), gone) || slices.Contains(offeredNames(turn8.Req.Tools), gone) {
 			t.Fatalf("revoked last loadable tool %q must stay absent from offered tools", gone)
 		}

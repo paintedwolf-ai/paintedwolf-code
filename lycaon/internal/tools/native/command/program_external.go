@@ -398,13 +398,17 @@ func (l ExternalStages) settleStageConfine(ctx context.Context, tctx tools.ToolC
 	if boundary.Applied {
 		refusals, sshRecoveries = evaluateDirectSSHStage(settleCtx, tctx, boundary, commandLine, launchArgv, stageEnv, exitCode, network, refusals)
 	}
-	settleJob(refusals, network)
+	end := bgprocess.StageEnd{Refusals: refusals, Network: network}
 	if !boundary.Applied && settledProcesses.Count == 0 && !outputOpen {
+		settleJob(end)
 		return
 	}
 	termination := string(bgprocess.TerminationExited)
 	var failed, succeeded []string
-	var failedExecutable string
+	var program, failedExecutable string
+	if len(launchArgv) > 0 {
+		program = launchArgv[0]
+	}
 	switch {
 	case run != nil && run.TimedOut:
 		termination = string(bgprocess.TerminationTimedOut)
@@ -415,9 +419,7 @@ func (l ExternalStages) settleStageConfine(ctx context.Context, tctx tools.ToolC
 	case len(run.Stages) == 1:
 		if run.Stages[0].Failed {
 			failed = []string{commandLine}
-			if len(launchArgv) > 0 {
-				failedExecutable = launchArgv[0]
-			}
+			failedExecutable = program
 		} else if commandLine != "" {
 			succeeded = []string{commandLine}
 		}
@@ -431,6 +433,8 @@ func (l ExternalStages) settleStageConfine(ctx context.Context, tctx tools.ToolC
 	stamped := confine.StampRefusal("command", tctx.Identity.SessionID, boundary, confine.RefusalContext{
 		MediatedNetwork:        network,
 		RemotePackageExecution: report.RemotePackageExecution,
+		CommandLine:            commandLine,
+		Program:                program,
 		FailedStages:           failed,
 		FailedExecutable:       failedExecutable,
 		SucceededStages:        succeeded,
@@ -440,6 +444,8 @@ func (l ExternalStages) settleStageConfine(ctx context.Context, tctx tools.ToolC
 		Refusals:               refusals,
 		SSHRecoveries:          sshRecoveries,
 	})
+	end.Programs = stamped.Observation.ProgramRefusals()
+	settleJob(end)
 	if l.ObserveStage != nil {
 		l.ObserveStage(tctx, stamped, network, bound.directIPApplied)
 		return

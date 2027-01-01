@@ -37,7 +37,7 @@ func TestRetiredToolsHoldNoToolTier(t *testing.T) {
 		}
 		// A successor list names tools; a content contract replaces a tool with no operation.
 		var successors []string
-		if json.Unmarshal(entry, &successors) == nil && slices.Equal(successors, []string{"command"}) && !operationDeclared && !toolcontract.IsRetiredJob(tool) && !onlyRunsCommands(t, tool) {
+		if json.Unmarshal(entry, &successors) == nil && slices.Equal(successors, []string{"command"}) && !operationDeclared && toolcontract.IsCommandOperation(tool) && !onlyRunsCommands(t, tool) {
 			t.Errorf("retired tool %s lost the operation tier command reaches", tool)
 		}
 	}

@@ -466,8 +466,8 @@ type Message struct {
 
 // ShownEnd names one piece of finished work by its kind and its own id.
 type ShownEnd struct {
-	Kind     string
-	SourceID string
+	Kind     string `json:"kind"`
+	SourceID string `json:"source_id"`
 }
 
 // ModelReasoning stores provider-specific replay state for one assistant turn.

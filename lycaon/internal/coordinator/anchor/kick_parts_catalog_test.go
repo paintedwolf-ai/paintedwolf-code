@@ -65,8 +65,8 @@ func TestCatalogKicksKeepInstructionAndWorkerDataApart(t *testing.T) {
 		}
 		t.Run(binding.Render, func(t *testing.T) {
 			raw, err := engine.RenderKick(t.Context(), reader, binding.Render, map[string]any{
-				"split_parts":   boundary,
-				"worker_result": completedResult(),
+				kick.SplitPartsVar: boundary,
+				"worker_result":    completedResult(),
 			})
 			testutil.FailErr(t, "render template", err)
 			declared := binding.Parts == kick.PartsInstructionThenWorkerData

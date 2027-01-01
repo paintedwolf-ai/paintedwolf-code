@@ -265,7 +265,7 @@ func TestAReplacedQuestionIsOwedAndARepeatedOneIsNot(t *testing.T) {
 		testutil.FailErr(t, "ask", err)
 		tx, err := database.BeginTx(ctx, nil)
 		testutil.FailErr(t, "begin", err)
-		closed, err := owedresults.CloseSourcesTx(ctx, tx, parent, owedresults.ClosedBySubscription, fmt.Sprintf("message-%d", i),
+		closed, err := owedresults.CloseSourcesTx(ctx, tx, parent, fmt.Sprintf("message-%d", i),
 			map[owedresults.Kind][]string{owedresults.KindWorkerQuestion: {claimed.ID}})
 		testutil.FailErr(t, "show what is owed", err)
 		testutil.FailErr(t, "commit", tx.Commit())

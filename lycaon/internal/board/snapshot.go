@@ -37,7 +37,7 @@ type WorkerTouchEnricher interface {
 	Paths(jobID string) []string
 }
 
-// ActiveReservationLister returns handoff_reserve holds for a coordinator session.
+// ActiveReservationLister returns worker path holds for a coordinator session.
 type ActiveReservationLister func(ctx context.Context, sessionID string) ([]api.BoardReservationEntry, error)
 
 type WorkflowRuns interface {

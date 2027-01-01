@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -105,6 +106,16 @@ func (s sourceDeliveries) CommitDeliveredSource(_ context.Context, _ string, obs
 	return fmt.Sprintf("read#%d", len(s.fixture.delivered)), nil
 }
 
+// LastDeliveredSource finds the newest confirmed delivery of a file.
+func (f *Fixture) LastDeliveredSource(_ context.Context, _, _, path string) (toolcontract.SourcePin, bool, error) {
+	for _, rec := range slices.Backward(f.Delivered()) {
+		if rec.Path == path && rec.SourceDelivery != nil {
+			return rec.SourceDelivery.Source, true, nil
+		}
+	}
+	return toolcontract.SourcePin{}, false, nil
+}
+
 // Delivered returns all confirmed source deliveries recorded in this fixture.
 func (f *Fixture) Delivered() []evidence.Record {
 	f.mu.Lock()
@@ -178,7 +189,7 @@ func New(t testing.TB, options Options) *Fixture {
 	}
 	classes, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly, toolcontract.CommandMutation, toolcontract.CommandExternalExec)
 	testutil.FailErr(t, "compile profile effects", err)
-	profileTools := map[string]bool{"command": true, "summarize": true, "survey_repo": true, "code_rewrite": true, "wait": true}
+	profileTools := map[string]bool{"command": true, "wait": true}
 	for _, name := range options.Tools {
 		profileTools[name] = true
 	}

@@ -52,10 +52,6 @@ type SurveyOptions struct {
 	MaxDepth int
 	// A false Admit result skips the entry and any descendants.
 	Admit func(rel, abs string, isDir bool) bool
-	// PruneNestedVCS skips descendants containing a .git entry.
-	PruneNestedVCS bool
-	// OnNestedRepoPruned receives each pruned repository root once.
-	OnNestedRepoPruned func(abs string)
 	// Budgets bound what the walk reads. Zero fields are unbounded.
 	Budgets SurveyBudgets
 	// OnReadError precedes OnBoundary for failed directory reads.
@@ -160,24 +156,12 @@ func SurveyWalkIn(ctx context.Context, root *os.Root, visit func(SurveyEntry) (S
 	return err
 }
 
-// WalkEntireTree visits everything below root in name order, without following symlinks. It leaves nothing
-// out, not even what the engine hides from surveys, and stops at a directory it cannot read.
-func WalkEntireTree(ctx context.Context, root string, visit func(SurveyEntry) (SurveyAction, error)) error {
-	w := &surveyWalker{ctx: ctx, opts: HumanFilesSurveyOptions(), entire: true, visit: visit, budget: NewWalkBudget(SurveyBudgets{})}
-	err := w.walkDir(".", root, 0)
-	if errors.Is(err, errSurveyStop) {
-		return nil
-	}
-	return err
-}
-
 var errSurveyBudgetSpent = errors.New("sandbox: survey walk budget spent")
 
 type surveyWalker struct {
 	root   *os.Root
 	ctx    context.Context
 	opts   SurveyOptions
-	entire bool
 	visit  func(SurveyEntry) (SurveyAction, error)
 	budget *WalkBudget
 }
@@ -237,13 +221,7 @@ func (w *surveyWalker) visitEntries(rel, abs string, depth, dirDepth int, entrie
 		isDir := d.IsDir()
 		isSymlink := d.Type()&fs.ModeSymlink != 0
 		if isDir {
-			if !w.entire && (surveySkipsDir(childRel, name, w.opts) || settingsoverlay.IsRecoveryOnlyDir(childAbs)) {
-				continue
-			}
-			if w.opts.PruneNestedVCS && gitrepo.IsRoot(childAbs) {
-				if w.opts.OnNestedRepoPruned != nil {
-					w.opts.OnNestedRepoPruned(childAbs)
-				}
+			if surveySkipsDir(childRel, name, w.opts) || settingsoverlay.IsRecoveryOnlyDir(childAbs) {
 				continue
 			}
 			if !w.opts.IncludeHidden && IsHiddenName(name) {

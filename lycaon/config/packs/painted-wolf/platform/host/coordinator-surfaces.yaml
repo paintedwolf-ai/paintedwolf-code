@@ -2,7 +2,9 @@
 # Each surface offers its floor on every model call. loadable names the tools
 # the turn may add: the turn decision loads the ones the request needs,
 # request_tools loads what the model describes, and loaded tools stand until
-# the prompt cache goes cold. Resource families load together. Whatever is
+# the prompt cache goes cold. Resource families load together. Listing a tool
+# that starts a job, watch, terminal or page lists its controls too: the
+# offered tools never follow a resource that starts or ends. Whatever is
 # loadable but not loaded stays requestable, so loadable surfaces carry
 # request_tools on the floor.
 # Overlay inspection belongs on promotion and synthesis surfaces.
@@ -32,9 +34,8 @@ implement_routing:
   exit: none
   prose_finish: true
   publishes_mid_turn_text: true
-  watch_management: true
-  floor: [recall, command, python, plan_from_blueprint, task, worker_cancel, answer_decision, instruct_worker, worker_history, update_progress, promote_overlay, shelve_overlay, pack_board, read_findings, read_review, web_search, fetch_url, wait, watch, scan_query, scan_summary, scan_list, scan_compare, ask_user, request_tools]
-  loadable: [command_output]
+  floor: [recall, command, python, plan_from_blueprint, task, worker_cancel, answer_decision, instruct_worker, worker_history, update_progress, promote_overlay, shelve_overlay, pack_board, read_findings, read_review, web_search, fetch_url, wait, watch, scan_query, scan_summary, scan_list, ask_user, request_tools]
+  loadable: [scan_compare]
 
 implement_dispatch:
   execution_mode: orchestrate
@@ -48,7 +49,6 @@ implement_dispatch:
     rule: No product writes this turn.
   exit: none
   publishes_mid_turn_text: true
-  watch_management: true
   floor: [recall, command, python, command_output, plan_from_blueprint, task, worker_cancel, answer_decision, instruct_worker, worker_history, update_progress, promote_overlay, reject_overlay, shelve_overlay, read_findings, read_review, wait, ask_user, submit_verdict]
 
 # Report assembly surface.
@@ -64,7 +64,7 @@ implement_synthesis:
     rule: One user report from receipts in this chat.
   exit: report
   prose_finish: true
-  floor: [recall, command, python, command_output, read_findings, scan_pack, web_search, fetch_url, render_view, view_image, view_video, update_progress, scan_query, scan_summary, scan_list, scan_compare, summarize, survey_repo]
+  floor: [recall, command, python, command_output, read_findings, scan_pack, web_search, fetch_url, render_view, view_image, view_video, update_progress, scan_query, scan_summary, scan_list, scan_compare]
 
 orchestrate_plan:
   command_effects: [read_only]
@@ -73,8 +73,7 @@ orchestrate_plan:
   turn_class: orchestration
   exit: plan
   publishes_mid_turn_text: true
-  floor: [recall, command, python, web_search, fetch_url, scan_pack, scan_query, scan_summary, scan_list, scan_compare, fanout_plan, workflow_advance, ask_user, request_tools, summarize, survey_repo]
-  loadable: [command_output]
+  floor: [recall, command, python, web_search, fetch_url, scan_pack, scan_query, scan_summary, scan_list, scan_compare, fanout_plan, workflow_advance, ask_user, request_tools]
 
 # Reconcile chooses report or deeper investigation.
 recon_reconcile:
@@ -84,7 +83,7 @@ recon_reconcile:
   turn_class: orchestration
   exit: none
   publishes_mid_turn_text: true
-  floor: [recall, command, python, command_output, pack_board, read_findings, read_review, workflow_transition, ask_user, summarize]
+  floor: [recall, command, python, command_output, pack_board, read_findings, read_review, workflow_transition, ask_user]
 
 # Pending overlays block new overlapping writes.
 implement_overlay_promote:
@@ -99,14 +98,12 @@ implement_overlay_promote:
     rule: Review pending results; instruct workers that need another round.
   exit: none
   publishes_mid_turn_text: true
-  watch_management: true
   # skills_read resolves a described need and opens one procedure.
-  # terminal_open stays beside command so a running program can be shown;
-  # its session controls arrive once a terminal is open.
-  floor: [recall, promote_overlay, reject_overlay, shelve_overlay, preview_overlay, worker_cancel, answer_decision, instruct_worker, worker_history, update_progress, task, pack_board, read_review, skills_read, command, python, terminal_open, wait, scan_query, scan_summary, scan_list, ask_user, request_tools, summarize, survey_repo]
-  # Web, visual, browser, terminal, and secret checks load when the landed
+  # terminal_open stays beside command so a running program can be shown.
+  floor: [recall, promote_overlay, reject_overlay, shelve_overlay, preview_overlay, worker_cancel, answer_decision, instruct_worker, worker_history, update_progress, task, pack_board, read_review, skills_read, command, python, terminal_open, wait, scan_query, scan_summary, scan_list, ask_user, request_tools]
+  # Web, visual, browser, and secret checks load when the landed
   # change needs them.
-  loadable: [read_findings, web_search, fetch_url, command_output, render_view, view_image, view_video, capture_page, measure_page, page_open, page_act, page_snapshot, page_close, terminal_send, terminal_read, terminal_snapshot, terminal_close, secret_generate, secret_list, secret_revoke]
+  loadable: [read_findings, web_search, fetch_url, render_view, view_image, view_video, capture_page, measure_page, page_open, secret_generate, secret_list, secret_revoke]
 
 # Review delivered results while other workers are still running.
 implement_overlay_review:
@@ -121,8 +118,7 @@ implement_overlay_review:
     rule: Review pending results; instruct workers that need another round.
   exit: none
   publishes_mid_turn_text: true
-  watch_management: true
-  floor: [recall, promote_overlay, reject_overlay, shelve_overlay, preview_overlay, worker_cancel, answer_decision, instruct_worker, worker_history, update_progress, task, pack_board, read_review, read_findings, skills_read, command, python, command_output, wait, ask_user, summarize]
+  floor: [recall, promote_overlay, reject_overlay, shelve_overlay, preview_overlay, worker_cancel, answer_decision, instruct_worker, worker_history, update_progress, task, pack_board, read_review, read_findings, skills_read, command, python, command_output, wait, ask_user]
 
 # The open-intent surface: read the project on the floor, load everything
 # else per turn.
@@ -138,35 +134,26 @@ implement_investigate:
   exit: report
   prose_finish: true
   publishes_mid_turn_text: true
-  watch_management: true
   floor:
     - recall
     - command
     - python
     - terminal_open
-    - summarize
     - source_history
     - skills_read
     - update_progress
     - task
     - worker_cancel
     - answer_decision
+    - instruct_worker
+    - worker_history
     - wait
     - watch
     - ask_user
     - request_tools
   loadable:
     # project utilities
-    - survey_repo
-    - code_rewrite
     - restore_version
-    # process and terminal
-    - command_output
-    - terminal_send
-    - terminal_read
-    - terminal_snapshot
-    - terminal_close
-    # git
     # visual and browser
     - render_view
     - view_image
@@ -174,9 +161,6 @@ implement_investigate:
     - capture_page
     - measure_page
     - page_open
-    - page_act
-    - page_snapshot
-    - page_close
     # secrets and http
     - secret_generate
     - secret_list
@@ -193,8 +177,6 @@ implement_investigate:
     # workers
     - pack_board
     - read_findings
-    - instruct_worker
-    - worker_history
 
 # Worker-wait surface. The wait loop re-enters on every worker event, so the
 # floor is closed except for reading: no request_tools, nothing loadable, no eager MCP.
@@ -208,7 +190,6 @@ implement_park:
     label: waiting on workers
   exit: none
   publishes_mid_turn_text: true
-  watch_management: true
   floor: [recall, command, python, command_output, task, pack_board, read_findings, wait, worker_cancel, answer_decision, instruct_worker, worker_history, update_progress, ask_user]
 
 workflow_compose:
@@ -244,8 +225,7 @@ plan_research:
   turn_class: orchestration
   exit: none
   publishes_mid_turn_text: true
-  watch_management: true
-  floor: [recall, command, python, command_output, restore_version, update_progress, skills_read, web_search, fetch_url, secret_generate, secret_list, secret_revoke, pack_board, read_findings, task, worker_cancel, answer_decision, instruct_worker, worker_history, wait, watch, workflow_advance, ask_user, summarize, survey_repo]
+  floor: [recall, command, python, command_output, restore_version, update_progress, skills_read, web_search, fetch_url, secret_generate, secret_list, secret_revoke, pack_board, read_findings, task, worker_cancel, answer_decision, instruct_worker, worker_history, wait, watch, workflow_advance, ask_user]
 
 # workflow_transition enters critique.
 plan_approve:
@@ -267,8 +247,7 @@ plan_review:
   turn_class: orchestration
   exit: verdict
   publishes_mid_turn_text: true
-  watch_management: true
-  floor: [recall, command, python, command_output, skills_read, restore_version, secret_generate, secret_list, secret_revoke, update_progress, pack_board, read_findings, read_review, task, worker_cancel, answer_decision, instruct_worker, worker_history, wait, watch, submit_verdict, ask_user, summarize, survey_repo]
+  floor: [recall, command, python, command_output, skills_read, restore_version, secret_generate, secret_list, secret_revoke, update_progress, pack_board, read_findings, read_review, task, worker_cancel, answer_decision, instruct_worker, worker_history, wait, watch, submit_verdict, ask_user]
 
 # Survey dispatch surface.
 survey_execute:
@@ -278,7 +257,6 @@ survey_execute:
   turn_class: orchestration
   exit: none
   publishes_mid_turn_text: true
-  watch_management: true
   floor: [recall, command, python, command_output, task, worker_cancel, answer_decision, instruct_worker, worker_history, update_progress, pack_board, read_findings, read_review, wait, watch, scan_query, scan_summary, scan_list, scan_compare, ask_user]
 
 # Review loop surface.
@@ -289,8 +267,7 @@ review_adjudicate:
   turn_class: orchestration
   exit: verdict
   publishes_mid_turn_text: true
-  watch_management: true
-  floor: [recall, command, python, command_output, scan_query, scan_summary, scan_list, pack_board, read_findings, read_review, task, worker_cancel, answer_decision, instruct_worker, worker_history, wait, watch, submit_verdict, update_progress, ask_user, summarize, survey_repo]
+  floor: [recall, command, python, command_output, scan_query, scan_summary, scan_list, pack_board, read_findings, read_review, task, worker_cancel, answer_decision, instruct_worker, worker_history, wait, watch, submit_verdict, update_progress, ask_user]
 
 # Decision review may write its blueprint.
 decision_adjudicate:
@@ -301,8 +278,7 @@ decision_adjudicate:
   turn_class: orchestration
   exit: verdict
   publishes_mid_turn_text: true
-  watch_management: true
-  floor: [recall, command, python, command_output, restore_version, secret_generate, secret_list, secret_revoke, skills_read, pack_board, read_findings, read_review, task, worker_cancel, answer_decision, instruct_worker, worker_history, wait, watch, submit_verdict, update_progress, ask_user, summarize, survey_repo]
+  floor: [recall, command, python, command_output, restore_version, secret_generate, secret_list, secret_revoke, skills_read, pack_board, read_findings, read_review, task, worker_cancel, answer_decision, instruct_worker, worker_history, wait, watch, submit_verdict, update_progress, ask_user]
 
 # Waiting surface permits questions and workflow resumption.
 await_user:
@@ -338,7 +314,6 @@ plan_execute:
   turn_class: orchestration
   exit: none
   publishes_mid_turn_text: true
-  watch_management: true
   floor: [recall, command, python, command_output, update_progress, skills_read, web_search, fetch_url, secret_generate, secret_list, secret_revoke, pack_board, read_findings, read_review, plan_from_blueprint, task, worker_cancel, wait, watch, answer_decision, instruct_worker, worker_history, ask_user]
 
 # Read-only coordinator surfaces. A read-only posture reaches these instead of
@@ -357,10 +332,7 @@ observe_investigate:
   exit: report
   prose_finish: true
   publishes_mid_turn_text: true
-  watch_management: true
   floor:
-    - summarize
-    - survey_repo
     - recall
     - command
     - python
@@ -381,7 +353,6 @@ observe_investigate:
     - task
     - pack_board
     - read_findings
-    - wait
     - worker_cancel
     - answer_decision
     - instruct_worker
@@ -394,7 +365,7 @@ observe_plan:
   turn_class: orchestration
   exit: plan
   publishes_mid_turn_text: true
-  floor: [recall, command, python, command_output, web_search, scan_pack, scan_query, scan_summary, scan_list, scan_compare, fanout_plan, workflow_advance, ask_user, request_tools, summarize, survey_repo]
+  floor: [recall, command, python, command_output, web_search, scan_pack, scan_query, scan_summary, scan_list, scan_compare, fanout_plan, workflow_advance, ask_user, request_tools]
 
 observe_synthesis:
   command_effects: [read_only]
@@ -406,9 +377,9 @@ observe_synthesis:
     rule: One user report from receipts in this chat.
   exit: report
   prose_finish: true
-  floor: [recall, command, python, command_output, read_findings, scan_pack, web_search, view_image, view_video, update_progress, scan_query, scan_summary, scan_list, scan_compare, summarize, survey_repo]
+  floor: [recall, command, python, command_output, read_findings, scan_pack, web_search, view_image, view_video, update_progress, scan_query, scan_summary, scan_list, scan_compare]
 
 # Rootless turns intersect this floor with their surface.
 no_folder_allowlist:
   publishes_mid_turn_text: true
-  floor: [recall, web_search, fetch_url, wait, watch, watch_control, update_progress, read_findings, answer_decision, instruct_worker, worker_history, task, worker_cancel, ask_user, summarize]
+  floor: [recall, web_search, fetch_url, wait, watch, update_progress, read_findings, answer_decision, instruct_worker, worker_history, task, worker_cancel, ask_user]

@@ -3,35 +3,26 @@ package safecmd
 
 import (
 	"context"
-	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
 	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/sandbox"
-	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
-	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/tools/surveyreceipt"
 )
 
 // Caps declares the shared resource bounds the envelope enforces.
 // Zero fields are unset (not enforced by the corresponding helper).
 type Caps struct {
-	InputBytes  int64
-	Timeout     time.Duration
-	ResultCount int
+	InputBytes int64
+	Timeout    time.Duration
 }
 
 // JQCaps returns jq envelope limits.
 func JQCaps() Caps {
-	return Caps{
-		InputBytes:  JQMaxInputBytes,
-		Timeout:     JQTimeout,
-		ResultCount: JQMaxResults,
-	}
+	return Caps{InputBytes: JQMaxInputBytes}
 }
 
 // MCPCaps returns MCP envelope limits.
@@ -44,43 +35,15 @@ func MCPCaps() Caps {
 
 // Tool-specific envelope limits.
 const (
-	JQMaxInputBytes     = 64 << 20
-	JQTimeout           = 5 * time.Second
-	JQMaxResults        = 2000
-	JQScanCap           = 20000
-	GrepMaxMatches      = 2000
-	GrepMaxPatternLen   = 512
-	GrepMaxContextLines = 5
-	MCPTimeout          = 60 * time.Second
-	MCPMaxOutputBytes   = 256 << 10
-	MCPZoomBytes        = 64 << 10
+	JQMaxInputBytes   = 64 << 20
+	MCPTimeout        = 60 * time.Second
+	MCPMaxOutputBytes = 256 << 10
+	MCPZoomBytes      = 64 << 10
 )
-
-// SurveyCatalogJoin bounds how long a survey tool waits for the source catalog
-// before answering from its last complete generation.
-const SurveyCatalogJoin = 2 * time.Second
 
 // Confine derives process confinement for an MCP server.
 func Confine(roots []string) (*confine.Confinement, bool) {
 	return confine.DefaultConfinement(confine.Request{Roots: roots})
-}
-
-// ResolvePath rejects parent traversal before resolving a project read path.
-func ResolvePath(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolContext, modelPath string) (projectpaths.Resolved, error) {
-	if err := RejectPathEscape(modelPath); err != nil {
-		return projectpaths.Resolved{}, err
-	}
-	return projectpaths.ResolveRead(ctx, b, tctx, modelPath)
-}
-
-// RejectPathEscape guards discovery paths that bypass ResolvePath.
-func RejectPathEscape(modelPath string) error {
-	if sandbox.HasParentTraversal(modelPath) {
-		return Reject(policycode.SurveyPathEscape, map[string]any{
-			"path": strings.TrimSpace(modelPath),
-		})
-	}
-	return nil
 }
 
 // Reject constructs a structured tool rejection.

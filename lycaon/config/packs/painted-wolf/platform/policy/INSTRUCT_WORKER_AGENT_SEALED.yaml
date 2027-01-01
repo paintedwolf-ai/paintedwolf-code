@@ -15,7 +15,7 @@ what: 'This worker''s agent cannot change.'
 cause: It is a reviewer or bound to a plan or workflow, so its role and agent are sealed.
 why: A sealed role keeps a review subject or plan leg exactly what was assigned.
 fix: '{{ paintedwolf.next_steps }}'
-instead: Branch on Code INSTRUCT_WORKER_AGENT_SEALED; do not retry the same call
+instead: Do not retry the same call
 x-paintedwolf-scenarios:
   - id: default
     vars:
