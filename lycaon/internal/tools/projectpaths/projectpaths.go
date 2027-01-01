@@ -507,6 +507,14 @@ func surveyPathEscapeReject(modelPath string) error {
 	}
 }
 
+// appStorageReject refuses a write to what the app keeps for its own recovery.
+func appStorageReject(modelPath string) error {
+	return &toolrejection.ToolReject{
+		Code: policycode.SurveyPathEscape,
+		Data: map[string]any{"path": modelPath, "app_storage": true, "reason": "path holds the app's recovery data"},
+	}
+}
+
 func noRootsReject() error {
 	return &toolrejection.ToolReject{Code: policycode.ProjectHasNoRoots, Data: map[string]any{}}
 }
