@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -24,7 +25,9 @@ func TestReviewEntryBelowFile(t *testing.T) {
 		os.WriteFile(filepath.Join(outside, "file"), nil, 0o600),
 		os.Symlink(filepath.Join(outside, "file"), filepath.Join(root, "away")),
 	))
-	boundary := sandbox.NewBoundary(sandbox.Config{RejectSymlinkEscape: true}, nil)
+	boundary := sandbox.NewBoundary(sandbox.Config{RejectSymlinkEscape: true}, []sandbox.ToolProfile{{
+		ID: toolprofiles.DefaultToolProfileID, ReadGlobs: []string{"**"},
+	}})
 	tc := tools.ToolContext{Source: tools.InvocationSource{
 		Roots: []projectroot.RootRef{{ID: "root", Path: root, IsPrimary: true}}, ActiveRootID: "root",
 	}}
