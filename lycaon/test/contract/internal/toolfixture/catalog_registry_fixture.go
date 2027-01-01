@@ -36,19 +36,12 @@ import (
 	"github.com/lycaon/lycaon/internal/webresearch"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerops"
-	"github.com/lycaon/lycaon/internal/workerplan"
 	"github.com/lycaon/lycaon/internal/workerplan/plantest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workflow"
-	workflowcatalog "github.com/lycaon/lycaon/internal/workflow/catalog"
-	workflowcomposition "github.com/lycaon/lycaon/internal/workflow/composition"
-	workflowdrafts "github.com/lycaon/lycaon/internal/workflow/drafts"
 	workflowpersistence "github.com/lycaon/lycaon/internal/workflow/persistence"
-	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
 	workflowreview "github.com/lycaon/lycaon/internal/workflow/review"
-	workflowstatetools "github.com/lycaon/lycaon/internal/workflow/statetools"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
-	"github.com/lycaon/lycaon/test/contract/internal/workflowfixture"
 )
 
 func contractRegistryStore(t *testing.T) *db.Store {
@@ -63,16 +56,10 @@ func registerCatalogToolsOnto(t *testing.T, reg *tools.DefaultRegistry, sqlDB *d
 	repositories := store.NewSQL(sqlDB)
 	workflowMgr := workflow.NewManager(workflowpersistence.New(sqlDB), repositories, contractcheck.CatalogRegistry(t), nil)
 	workflowMgr.Blueprints.Scaffold.Store = workflowpersistence.NewSessionScaffoldSQLStore(sqlDB)
-	if err := workflowstatetools.RegisterStateTools(reg, workflowstatetools.StateToolDeps{Resolver: &workflowMgr.Resolver, Starts: workflowMgr.Starts, Scaffold: workflowMgr.Blueprints.Scaffold, Sessions: repositories.Sessions}); err != nil {
-		contractcheck.FailErr(t, "workflow.RegisterStateTools failed", err)
-	}
 	blueprintMgr := blueprint.NewManager(blueprinttest.NewFileStore(t.TempDir()))
 	planDeps := plantest.Deps(workerrecords.New(sqlDB))
 	planDeps.Plans, planDeps.Approvals = blueprintMgr, blueprintMgr
 	planSvc := plantest.New(t, planDeps)
-	if err := workerplan.RegisterPlanFromBlueprintTool(reg, planSvc); err != nil {
-		contractcheck.FailErr(t, "workerplan.RegisterPlanFromBlueprintTool failed", err)
-	}
 		contractcheck.FailErr(t, "worker.RegisterWorkerTools failed", err)
 	}
 	webRT, err := webresearch.WireRuntime(t.Context(), nil)
@@ -85,41 +72,9 @@ func registerCatalogToolsOnto(t *testing.T, reg *tools.DefaultRegistry, sqlDB *d
 	}, nil); err != nil {
 		contractcheck.FailErr(t, "webresearch.RegisterToolsWithFactory failed", err)
 	}
-	templates, err := workflowcomposition.LoadTemplatesEffective(extpackstest.StockCatalog(t))
-	contractcheck.FailErr(t, "load workflow templates", err)
-	sessionWF := workflowdrafts.NewSQL(sqlDB)
-	resolver := workflowcatalog.Resolver{SessionStore: sessionWF}
-	if err := workflow.RegisterCatalogSummariesTool(reg, resolver, sessionWF, templates); err != nil {
-		contractcheck.FailErr(t, "workflow.RegisterCatalogSummariesTool failed", err)
-	}
-	if err := workflowphases.RegisterAdvanceTool(reg, workflowMgr.Phases); err != nil {
-		contractcheck.FailErr(t, "workflowphases.RegisterAdvanceTool failed", err)
-	}
-	if err := workflowphases.RegisterTransitionTool(reg, workflowMgr.Phases); err != nil {
-		contractcheck.FailErr(t, "workflowphases.RegisterTransitionTool failed", err)
-	}
-	if err := workflow.RegisterFanoutPlanTool(reg, workflowMgr.Fanout); err != nil {
-		contractcheck.FailErr(t, "workflow.RegisterFanoutPlanTool failed", err)
-	}
-	if err := workflowreview.RegisterSubmitVerdictTool(reg, workflowMgr.Verdicts); err != nil {
-		contractcheck.FailErr(t, "workflowreview.RegisterSubmitVerdictTool failed", err)
 	}
 	if err := workflowreview.RegisterReadReviewTool(reg, workflowMgr.Assignments.View); err != nil {
 		contractcheck.FailErr(t, "workflowreview.RegisterReadReviewTool failed", err)
-	}
-	c := workflowfixture.ContractWorkflowComposer(t)
-	c.Templates = templates
-	if err := workflow.RegisterComposeTool(reg, c); err != nil {
-		contractcheck.FailErr(t, "workflow.RegisterComposeTool failed", err)
-	}
-	if err := workflow.RegisterComposeFromTemplateTool(reg, c); err != nil {
-		contractcheck.FailErr(t, "workflow.RegisterComposeFromTemplateTool failed", err)
-	}
-	persister := &workflowcomposition.Persister{
-		SessionStore: sessionWF,
-	}
-	if err := workflow.RegisterPersistTool(reg, persister); err != nil {
-		contractcheck.FailErr(t, "workflow.RegisterPersistTool failed", err)
 	}
 }
 

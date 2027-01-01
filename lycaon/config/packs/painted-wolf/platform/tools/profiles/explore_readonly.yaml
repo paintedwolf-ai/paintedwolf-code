@@ -36,5 +36,3 @@ deny_tools:
   - git_merge
   - git_stash
   - secret_*
-  - plan_from_blueprint
-  - state_*

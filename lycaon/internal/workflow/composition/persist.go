@@ -53,8 +53,52 @@ type Persister struct {
 	Policy       *ComposePolicy
 }
 
+// Publication is a session draft that is checked and ready to be written into
+// the project.
+type Publication struct {
+	// Dir and Path are the folder and file, Path relative to the project.
+	Dir     string                `json:"dir"`
+	Path    string                `json:"path"`
+	YAML    string                `json:"yaml"`
+	Draft   workflowdrafts.Record `json:"draft"`
+	Summary api.WorkflowSummary   `json:"summary"`
+}
+
+// File is the absolute path that Write replaces.
+func (p Publication) File() string { return filepath.Join(p.Dir, config.WorkflowManifestName) }
+
+// Write puts the workflow into the project. Writing it again changes nothing.
+func (p Publication) Write() error {
+	if err := os.MkdirAll(p.Dir, 0o750); err != nil {
+		return err
+	}
+	_, err := fseffect.Replace(fseffect.ReplaceRequest{
+		Location: fseffect.Location{Root: p.Dir, Rel: config.WorkflowManifestName},
+		Source:   strings.NewReader(p.YAML),
+		Mode:     0o600,
+		DirMode:  0o750,
+	})
+	return err
+}
+
 // Persist validates and atomically writes a session workflow to the project overlay.
 func (p *Persister) Persist(ctx context.Context, req PersistRequest) (*PersistResult, error) {
+	publication, err := p.Plan(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	if err := publication.Write(); err != nil {
+		return nil, err
+	}
+	if err := p.SessionStore.DeletePublished(ctx, publication.Draft); err != nil {
+		return nil, err
+	}
+	return &PersistResult{Path: publication.Path, Summary: publication.Summary}, nil
+}
+
+// Plan checks that a session draft may become a workflow of the project, and
+// writes nothing.
+func (p *Persister) Plan(ctx context.Context, req PersistRequest) (*Publication, error) {
 	if p == nil || p.SessionStore == nil {
 		return nil, fmt.Errorf("persist not configured")
 	}
@@ -156,26 +200,11 @@ func (p *Persister) Persist(ctx context.Context, req PersistRequest) (*PersistRe
 	if len(issues) > 0 {
 		return nil, &ComposeValidationFailed{Errors: issues}
 	}
-	overlayDir := filepath.Join(projectDir, settingsoverlay.DirName(), "workflows", featureDir)
-	if err := os.MkdirAll(overlayDir, 0o750); err != nil {
-		return nil, err
-	}
-	if _, err := fseffect.Replace(fseffect.ReplaceRequest{
-		Location: fseffect.Location{Root: overlayDir, Rel: config.WorkflowManifestName},
-		Source:   strings.NewReader(yamlOut),
-		Mode:     0o600,
-		DirMode:  0o750,
-	}); err != nil {
-		return nil, err
-	}
-	if err := p.SessionStore.DeletePublished(ctx, *rec); err != nil {
-		return nil, err
-	}
 	summary := effective.Summary()
 	summary.Scope = api.WorkflowScopeProject
-	return &PersistResult{
-		Path:    path,
-		Summary: summary,
+	return &Publication{
+		Dir:  filepath.Join(projectDir, settingsoverlay.DirName(), "workflows", featureDir),
+		Path: path, YAML: yamlOut, Draft: *rec, Summary: summary,
 	}, nil
 }
 

@@ -297,6 +297,9 @@ type WriteOperation struct {
 	ImmutableRows      bool `yaml:"immutable_rows,omitempty"`
 	ReadBackStagedOnly bool `yaml:"read_back_staged_only,omitempty"`
 	OpensNewRound      bool `yaml:"opens_new_round,omitempty"`
+	// Facts are what rules of a workflow, a posture or a project can be about.
+	// Every operation states them, if only as an empty list.
+	Facts []OperationFact `yaml:"facts"`
 	// Approval is what the gate and the card know the operation as.
 	Approval RowApproval `yaml:"approval"`
 	// ReleasedTools declares the proven shipped/retiring tool names whose
@@ -793,6 +796,9 @@ func validateWriteOperation(op *WriteOperation, cols map[string]WriteColumnSpec)
 		if _, hasLiteral := op.Defaults[col]; hasLiteral {
 			return fmt.Errorf("write operation %q column %q cannot appear in both defaults and host_defaults", op.ID, col)
 		}
+	}
+	if err := op.validateFacts(cols); err != nil {
+		return fmt.Errorf("write operation %q: %w", op.ID, err)
 	}
 	if err := op.Approval.validate(op.Effect, cols); err != nil {
 		return fmt.Errorf("write operation %q: %w", op.ID, err)

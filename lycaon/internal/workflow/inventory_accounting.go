@@ -32,6 +32,11 @@ type InventoryAccounting struct {
 	Verdicts        *workflowreview.Verdicts
 }
 
+// reviewTranscript holds the refused verdicts of runs that an earlier version left.
+type reviewTranscript interface {
+	GetMessages(context.Context, string) ([]api.Message, error)
+}
+
 // InventoryAccountRow is one group's accounting status in a workflow run.
 type InventoryAccountRow struct {
 	ID             string `json:"id"`
@@ -245,7 +250,7 @@ func (m *InventoryAccounting) candidateInventory(ctx context.Context, run *api.W
 	if err != nil {
 		return empty, "", err
 	}
-	if repair == nil || repair.CandidateMessageID == "" || m.TranscriptStore == nil {
+	if repair == nil || repair.Candidate == nil && (repair.CandidateMessageID == "" || m.TranscriptStore == nil) {
 		return empty, "absent", nil
 	}
 	phase, err := manifest.CurrentPhase(run)
@@ -255,25 +260,29 @@ func (m *InventoryAccounting) candidateInventory(ctx context.Context, run *api.W
 	if phase.ReviewLoop == nil {
 		return empty, "absent", nil
 	}
-	messages, err := m.TranscriptStore.GetMessages(ctx, run.SessionID)
-	if err != nil {
-		return empty, "", err
-	}
-	for _, msg := range messages {
-		if msg.ID != repair.CandidateMessageID || msg.ToolResult == nil {
-			continue
-		}
-		account, err := m.candidateAccount(ctx, run, *phase.ReviewLoop, msg.ToolResult.ToolArgs, inventory.Groups)
-		if errors.Is(err, errCandidateInvalid) {
-			// A malformed candidate is a labeled draft state, not a read failure.
-			return empty, "invalid", nil
-		}
+	candidate := repair.Candidate
+	if candidate == nil {
+		messages, err := m.TranscriptStore.GetMessages(ctx, run.SessionID)
 		if err != nil {
 			return empty, "", err
 		}
-		return account, "draft", nil
+		i := slices.IndexFunc(messages, func(msg api.Message) bool {
+			return msg.ID == repair.CandidateMessageID && msg.ToolResult != nil
+		})
+		if i < 0 {
+			return empty, "unavailable", nil
+		}
+		candidate = messages[i].ToolResult.ToolArgs
 	}
-	return empty, "unavailable", nil
+	account, err := m.candidateAccount(ctx, run, *phase.ReviewLoop, candidate, inventory.Groups)
+	if errors.Is(err, errCandidateInvalid) {
+		// A malformed candidate is a labeled draft state, not a read failure.
+		return empty, "invalid", nil
+	}
+	if err != nil {
+		return empty, "", err
+	}
+	return account, "draft", nil
 }
 
 // errCandidateInvalid marks a defect in the model-authored candidate verdict.
@@ -284,7 +293,7 @@ var errCandidateInvalid = errors.New("candidate verdict invalid")
 // error is a host read failure.
 func (m *InventoryAccounting) candidateAccount(ctx context.Context, run *api.WorkflowRun, def workflowdef.ReviewLoopDef, args map[string]any, groups []scanfindings.InventoryGroup) (scanfindings.InventoryAccount, error) {
 	var none scanfindings.InventoryAccount
-	verdict, _, _, err := workflowreview.ParseSubmitVerdictArgs(def, args)
+	verdict, _, _, err := workflowreview.ParseSubmission(def, args)
 	if err != nil {
 		return none, fmt.Errorf("%w: %w", errCandidateInvalid, err)
 	}

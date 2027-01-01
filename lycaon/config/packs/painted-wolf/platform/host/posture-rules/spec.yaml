@@ -7,7 +7,7 @@ rules:
     when:
       session_is_agent_mode: true
       posture_is: spec
-      tool_is_state: true
+      proposes_workflow: true
     then:
       deny:
         code: SPEC_POSTURE_STATE_FORBIDDEN
@@ -44,19 +44,19 @@ rules:
       deny:
         code: SPEC_POSTURE_DELEGATION_FORBIDDEN
         plan_milestone: handoff
-        message: hand off the approved plan first; until then workers start only for research and critique
+        message: hand off the approved plan first; until then no planned work goes to workers
 
   - id: spec_posture_task_forbidden_awaiting_approval
     when:
       posture_is: spec
-      tool_is_task: true
+      starts_worker: true
       plan_awaiting_approval: true
     then:
       deny:
         code: SPEC_POSTURE_NOT_APPROVED
         plan_milestone: handoff
         min_required: obtain plan approval before dispatching workers
-        message: obtain plan approval before starting a worker — approval gate still open
+        message: the plan is not approved yet, so no worker starts
 
   - id: spec_posture_pack_runner_forbidden
     when:

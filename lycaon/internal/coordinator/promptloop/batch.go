@@ -141,6 +141,7 @@ type toolCallOutcome struct {
 	// endTurn is a host fault that ends the turn once toolMsg is durable.
 	endTurn           error
 	planItemCompleted bool
+	operations        []string
 }
 
 func partitionToolBatchRuns(reg tools.ToolRegistry, calls []api.ToolCall) [][]api.ToolCall {
@@ -508,6 +509,7 @@ func (l *toolBatch) executeSingleToolCallInBatch(
 		return true, err
 	}
 	result.turnTools = l.settleToolRow(ctx, sess, sessionID, out.toolName, out.operations, out.toolMsg.ToolResult, result.turnTools, st)
+	result.turnTools = append(result.turnTools, out.operations...)
 	if out.taskCommitted {
 		result.taskEnqueuedThisTurn++
 	}
@@ -664,6 +666,7 @@ func (l *toolBatch) runConcurrentToolBatch(
 				taskMessageID:     out.toolMsg.ID,
 				endTurn:           out.endTurn,
 				planItemCompleted: out.planItemCompleted,
+				operations:        out.operations,
 			}
 			l.appendParallelResult(ctx, commit, &outcomes[i])
 		}(idx, tc)
@@ -749,6 +752,7 @@ type singleToolOutcome struct {
 	// endTurn is a host fault that ends the turn once toolMsg is durable.
 	endTurn           error
 	planItemCompleted bool
+	operations        []string
 }
 
 func (l *toolBatch) executeOneToolCall(
@@ -844,6 +848,7 @@ func (l *toolBatch) executeOneToolCall(
 		handleEligible:    sess != nil && toolEvidenceEligible(run, tc.Name, tc.Args),
 		deliveries:        run.captures.sourceDeliveries,
 		planItemCompleted: run.captures.planItemCompleted,
+		operations:        run.captures.operations,
 	}
 }
 

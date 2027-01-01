@@ -21,6 +21,9 @@ import (
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/internal/worker"
 	workflowinputs "github.com/lycaon/lycaon/internal/workflow/inputs"
+	"github.com/lycaon/lycaon/internal/workerplan"
+	"github.com/lycaon/lycaon/internal/workflow/draftrows"
+	"github.com/lycaon/lycaon/internal/workflow/runrows"
 )
 
 // recordWriter is what one relation's writes run on: their service, and the
@@ -43,6 +46,10 @@ func (b *serveBuilder) bindRecordWrites(workers *worker.WorkerRows, decided *wor
 		return errors.New("worker questions need the durable decision store")
 	}
 	requests := &decisions.RequestRows{Store: store}
+	runs := b.workflows.Manager
+	compositions := &draftrows.Compositions{Composer: b.workflows.Composer, Drafts: b.workflows.Drafts}
+	saves := &draftrows.Saves{Persister: b.workflows.Persister, Drafts: b.workflows.Drafts}
+	proposals := &draftrows.Proposals{Resolver: &runs.Resolver, Scaffold: runs.Blueprints.Scaffold}
 	writers := []recordWriter{
 		{relation: recordrelations.Workers, service: workers, preparer: func(tc tools.ToolContext) recordcommits.Preparer {
 			return worker.WorkerRowPreparer{Rows: workers, Tool: tc}
@@ -64,11 +71,26 @@ func (b *serveBuilder) bindRecordWrites(workers *worker.WorkerRows, decided *wor
 		{relation: recordrelations.UserQuestions, service: &workflowinputs.QuestionRows{Asks: asks, Deliver: b.events.Outbox.Notify}, preparer: func(tc tools.ToolContext) recordcommits.Preparer {
 			return workflowinputs.QuestionPreparer{Asks: asks, Boundary: b.execution.Host.Boundary, Tool: tc}
 		}},
+		{relation: recordrelations.FanoutLegs, service: &runrows.Service{Fanout: runs.Fanout, Phases: runs.Phases, Verdicts: runs.Verdicts}, preparer: func(tc tools.ToolContext) recordcommits.Preparer {
+			return runrows.Preparer{Runs: runs.Store.Runs, Ask: tc.Source.AskMode}
+		}},
+		{relation: recordrelations.WorkflowCompositions, service: compositions, preparer: func(tc tools.ToolContext) recordcommits.Preparer {
+			return compositions.Preparer(tc.ActiveRootPath())
+		}},
+		{relation: recordrelations.WorkflowSaves, service: saves, preparer: func(tc tools.ToolContext) recordcommits.Preparer {
+			return saves.Preparer(tc.ActiveRootPath())
+		}},
+		{relation: recordrelations.WorkflowProposals, service: proposals, preparer: func(tc tools.ToolContext) recordcommits.Preparer {
+			return proposals.Preparer(tc.ActiveRootPath())
+		}},
+		{relation: recordrelations.BlueprintPlans, service: &workerplan.Blueprints{Plan: b.workerRuntime.Plan}, preparer: func(tc tools.ToolContext) recordcommits.Preparer {
+			return workerplan.BlueprintPreparer{Plan: b.workerRuntime.Plan, ProjectID: tc.Identity.ProjectID, WorkspacePath: tc.ActiveRootPath()}
+		}},
 		{relation: recordrelations.SharedFindings, service: &findings.RowService{Store: b.boards.Findings}, preparer: b.findingRowPreparer},
 	}
-	proposals := &watch.ProposalRows{Store: b.watchStore()}
-	writers = append(writers, recordWriter{relation: recordrelations.StandingWatches, service: proposals, preparer: func(tc tools.ToolContext) recordcommits.Preparer {
-		return watch.ProposalPreparer{Rows: proposals, Tool: tc, ProjectChat: b.projectChat}
+	watchProposals := &watch.ProposalRows{Store: b.watchStore()}
+	writers = append(writers, recordWriter{relation: recordrelations.StandingWatches, service: watchProposals, preparer: func(tc tools.ToolContext) recordcommits.Preparer {
+		return watch.ProposalPreparer{Rows: watchProposals, Tool: tc, ProjectChat: b.projectChat}
 	}})
 	writes := toolexecution.RecordWrites{
 		Store:    b.sessions.Records,
@@ -77,6 +99,7 @@ func (b *serveBuilder) bindRecordWrites(workers *worker.WorkerRows, decided *wor
 		Settled: func(ctx context.Context, tc tools.ToolContext, records []recordcommits.Record) error {
 			return errors.Join(b.reportDelivered(ctx, tc, records), decided.Settled(ctx, tc, records))
 		},
+		Rules:     b.sessions.Manager.Coordinator.Guards.BeforeRow,
 		Preparers: map[string]func(tools.ToolContext) recordcommits.Preparer{},
 		Minters: map[recordrelations.Name]func(context.Context, string) (int64, error){
 			recordrelations.Plan:       b.boards.Progress.MintItem,

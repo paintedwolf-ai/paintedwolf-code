@@ -23,5 +23,3 @@ deny_tools:
   - git_checkout
   - git_merge
   - git_stash
-  - plan_from_blueprint
-  - state_*

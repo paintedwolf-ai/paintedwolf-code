@@ -2135,6 +2135,15 @@ host_facts:
  - name: paintedwolf.tool_record_schema
    type: string
    diagnostic: true
+ - name: paintedwolf.open_transitions
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.next_phase_open
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.leg
+   type: int
+   diagnostic: true
  - name: paintedwolf.tool_record_unplaced
    type: list<string>
    diagnostic: true
@@ -2153,6 +2162,9 @@ host_facts:
    type: bool
  - name: paintedwolf.turn_surface
    type: string
+   diagnostic: true
+ - name: paintedwolf.composition_problems
+   type: list<string>
    diagnostic: true
  - name: paintedwolf.workflow_allowed_agents
    type: list<string>
@@ -2188,8 +2200,6 @@ host_facts:
  - name: paintedwolf.can_skills_read
    type: bool
  - name: paintedwolf.can_fetch_url
-   type: bool
- - name: paintedwolf.can_workflow_advance
    type: bool
  - name: paintedwolf.admitted_process_capability_fields
    type: list<string>
@@ -2613,18 +2623,23 @@ host_facts:
  - name: paintedwolf.earlier_results
    type: list<string>
    diagnostic: true
- - name: paintedwolf.unaccounted_group_ids
+ - name: paintedwolf.unaccounted_examples
    type: list<string>
    diagnostic: true
  - name: paintedwolf.unaccounted_omitted
    type: int
    diagnostic: true
- - name: paintedwolf.unaccounted_groups_omitted
-   type: int
-   diagnostic: true
  - name: paintedwolf.regressed_group_ids
    type: list<string>
    diagnostic: true
+ - name: paintedwolf.regressed_omitted
+   type: int
+   diagnostic: true
+ - name: paintedwolf.open_verdict
+   type: string
+   diagnostic: true
+ - name: paintedwolf.verdict_kept_open
+   type: string
  - name: paintedwolf.citation_faults
    type: string
    diagnostic: true
@@ -3215,10 +3230,6 @@ host_facts:
  - name: paintedwolf.later_round_unsettled
    type: bool
    observation: True when a later round of the worker has not settled.
-   diagnostic: true
- - name: paintedwolf.proposal_not_stored
-   type: bool
-   observation: True when the host could not store the workflow proposal that this call made.
    diagnostic: true
  - name: paintedwolf.promotion_in_flight
    type: bool

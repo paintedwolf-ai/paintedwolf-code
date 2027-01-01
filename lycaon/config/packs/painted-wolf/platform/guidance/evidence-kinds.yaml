@@ -123,15 +123,5 @@ tools:
   terminal_snapshot: { produces_evidence: { kind: terminal_session } }
   terminal_close:  { produces_evidence: { kind: terminal_session } }
   request_tools: { without_evidence: "Changes the host's own state, which its card shows." }
-  fanout_plan: { without_evidence: "Changes the host's own state, which its card shows." }
-  plan_from_blueprint: { without_evidence: "Changes the host's own state, which its card shows." }
-  state_start: { without_evidence: "Changes the host's own state, which its card shows." }
-  workflow_advance: { without_evidence: "Changes the host's own state, which its card shows." }
-  workflow_transition: { without_evidence: "Changes the host's own state, which its card shows." }
-  workflow_compose: { without_evidence: "Changes the host's own state, which its card shows." }
-  workflow_compose_from_template: { without_evidence: "Changes the host's own state, which its card shows." }
-  workflow_persist: { without_evidence: "Changes the host's own state, which its card shows." }
   read_review: { without_evidence: "Repeats what a worker or reviewer said; the sources it cites are the proof." }
-  submit_verdict: { without_evidence: "Repeats what a worker or reviewer said; the sources it cites are the proof." }
   pack_board: { without_evidence: "Lists the host's own records, which the interface shows." }
-  workflow_catalog_summaries: { without_evidence: "Lists the host's own records, which the interface shows." }

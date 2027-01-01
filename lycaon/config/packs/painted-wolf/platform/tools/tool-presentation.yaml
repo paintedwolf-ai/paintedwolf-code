@@ -233,6 +233,55 @@ retired_tools:
     label: "Reserve files"
     title_keys: [paths]
     activity: {headline: "coordinating", salience: incidental, role: coordination}
+  fanout_plan:
+    label: "Plan fan-out"
+    running_label: "Splitting up the work…"
+    # rationale supplies the card title; legs contains structured records.
+    title_keys: [rationale]
+    activity: {headline: "delegating work", salience: primary, role: coordination}
+  state_start:
+    label: "Workflow state"
+    title_keys: [workflow_id, blueprint_path]
+    activity: {headline: "coordinating", salience: incidental, role: coordination}
+  submit_verdict:
+    label: "Verdict"
+    running_label: "Recording the verdict…"
+    # verdict is an object; no key here can produce a display string.
+    title_keys: []
+    activity: {headline: "recording review", salience: primary, role: coordination}
+    noun: phase
+  workflow_advance:
+    label: "Workflow step"
+    running_label: "Moving to the next phase…"
+    title_keys: []
+    activity: {headline: "managing workflow", salience: primary, role: coordination}
+    noun: transition
+  workflow_catalog_summaries:
+    label: "Workflow catalog"
+    running_label: "Reading the workflow catalog…"
+    title_keys: []
+    activity: {headline: "managing workflow", salience: primary, role: coordination}
+  workflow_compose:
+    label: "Workflow"
+    running_label: "Composing the workflow…"
+    title_keys: []
+    activity: {headline: "managing workflow", salience: primary, role: coordination}
+    title_fallback: "Workflow definition"
+  workflow_compose_from_template:
+    label: "Workflow"
+    running_label: "Starting from a template…"
+    title_keys: [template_id]
+    activity: {headline: "managing workflow", salience: primary, role: coordination}
+  workflow_persist:
+    label: "Workflow"
+    running_label: "Saving the workflow…"
+    title_keys: [workflow_id, version]
+    activity: {headline: "managing workflow", salience: primary, role: coordination}
+  workflow_transition:
+    label: "Workflow step"
+    title_keys: [transition_id]
+    activity: {headline: "managing workflow", salience: primary, role: coordination}
+    noun: transition
   held_result:
     label: "Read held result"
     title_keys: []
@@ -371,12 +420,6 @@ tools:
     path_entry: file
     activity: {headline: "archiving files", salience: defining, role: mutation}
     noun: path
-  fanout_plan:
-    label: "Plan fan-out"
-    running_label: "Splitting up the work…"
-    # rationale supplies the card title; legs contains structured records.
-    title_keys: [rationale]
-    activity: {headline: "delegating work", salience: primary, role: coordination}
   fetch_url:
     label: "Fetch page"
     title_keys: [url]
@@ -509,11 +552,6 @@ tools:
     running_label: "Snapshotting page…"
     activity: {headline: "testing the interface", salience: defining, role: interface_test}
     session_step: snapshot
-  plan_from_blueprint:
-    label: "Plan workers"
-    running_label: "Seeding planned workers…"
-    title_keys: [blueprint_path]
-    activity: {headline: "delegating work", salience: primary, role: coordination}
   python:
     label: "Run Python"
     kind: command
@@ -577,17 +615,6 @@ tools:
     title_keys: [paths]
     activity: {headline: "checking file metadata", salience: supporting, role: investigation}
     noun: path
-  state_start:
-    label: "Workflow state"
-    title_keys: [workflow_id, blueprint_path]
-    activity: {headline: "coordinating", salience: incidental, role: coordination}
-  submit_verdict:
-    label: "Verdict"
-    running_label: "Recording the verdict…"
-    # verdict is an object; no key here can produce a display string.
-    title_keys: []
-    activity: {headline: "recording review", salience: primary, role: coordination}
-    noun: phase
   skills_read:
     label: "Load skill"
     kind: skill
@@ -674,38 +701,13 @@ tools:
     running_label: "Spawning worker…"
     visibility: long_running
     activity: {headline: "delegating work", salience: defining, role: coordination}
-  workflow_advance:
-    label: "Workflow step"
-    running_label: "Moving to the next phase…"
-    title_keys: []
-    activity: {headline: "managing workflow", salience: primary, role: coordination}
-    noun: transition
-  workflow_catalog_summaries:
-    label: "Workflow catalog"
-    running_label: "Reading the workflow catalog…"
-    title_keys: []
-    activity: {headline: "managing workflow", salience: primary, role: coordination}
-  workflow_compose:
-    label: "Workflow"
-    running_label: "Composing the workflow…"
-    title_keys: []
-    activity: {headline: "managing workflow", salience: primary, role: coordination}
-    title_fallback: "Workflow definition"
-  workflow_compose_from_template:
-    label: "Workflow"
-    running_label: "Starting from a template…"
-    title_keys: [template_id]
-    activity: {headline: "managing workflow", salience: primary, role: coordination}
-  workflow_persist:
-    label: "Workflow"
-    running_label: "Saving the workflow…"
-    title_keys: [workflow_id, version]
-    activity: {headline: "managing workflow", salience: primary, role: coordination}
-  workflow_transition:
-    label: "Workflow step"
-    title_keys: [transition_id]
-    activity: {headline: "managing workflow", salience: primary, role: coordination}
-    noun: transition
+  workers_insert:
+    label: "Start worker"
+    title_keys: [name]
+    title_fallback: "Worker"
+    running_label: "Spawning worker…"
+    visibility: long_running
+    activity: {headline: "delegating work", salience: defining, role: coordination}
   write:
     label: "Write file"
     kind: write

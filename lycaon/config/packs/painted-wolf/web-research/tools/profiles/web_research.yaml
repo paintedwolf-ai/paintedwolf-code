@@ -22,6 +22,4 @@ deny_tools:
   - grep
   - secret_*
   - git_*
-  - plan_from_blueprint
-  - state_*
   - scan_pack

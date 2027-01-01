@@ -51,17 +51,7 @@ multi_root:
     - request_tools
     # skills_read addresses a host resource through the selected skill.
     - skills_read
-    - workflow_transition
-    - workflow_compose
-    - workflow_compose_from_template
-    - workflow_catalog_summaries
-    - workflow_persist
-    - workflow_advance
-    - fanout_plan
-    - submit_verdict
-    - plan_from_blueprint
     - read_review
-    - state_start
     - web_search
     - fetch_url
     - secret_generate
@@ -257,7 +247,7 @@ tool_classes:
   task_dispatch: []
   # Hands planned work to workers (OAR tool_is_delegation).
   delegation:
-    - plan_from_blueprint
+  # Puts a workflow in front of the person (OAR tool_is_state).
   # The call's result is where a worker round it admits completes; its
   # agent_type argument names the worker's agent.
   starts_worker_round: []
@@ -290,9 +280,6 @@ tool_classes:
   # A turn that calls one of these hands the workflow phase's exit to the
   # human or the workflow, so the host does not nudge it to leave.
   defers_phase_exit:
-    - workflow_advance
-    - workflow_transition
-    - submit_verdict
   # Drills into a stored scan's results.
   scan_drilldown:
     - scan_list
@@ -372,6 +359,10 @@ retired_tool_classes:
   delegate_dispatch: [starts_worker_round]
   verify: [command_surface, execution_receipt, program_execution]
 
+# Subsystem owners whose records no native tool serves.
+# Codegen: ./task codegen:record-relations
+record_owners: [blueprints, workflows]
+
 # In-process tools execute synchronously within the caller's context deadline.
 # Codegen: ./task codegen:native-tool-contracts
 bounded_in_process:
@@ -412,13 +403,11 @@ approval_reversibility:
   command: recoverable
   capture_page: recoverable
   fetch_url: recoverable
-  fanout_plan: reversible
   measure_page: recoverable
   page_act: recoverable
   page_close: recoverable
   page_open: recoverable
   page_snapshot: recoverable
-  plan_from_blueprint: reversible
   python: recoverable
   read_review: reversible
   render_view: recoverable
@@ -432,8 +421,6 @@ approval_reversibility:
   scan_pack: reversible
   scan_query: reversible
   scan_summary: reversible
-  state_start: reversible
-  submit_verdict: reversible
   skills_read: reversible
   terminal_close: recoverable
   terminal_open: recoverable
@@ -443,12 +430,6 @@ approval_reversibility:
   view_image: reversible
   view_video: reversible
   web_search: recoverable
-  workflow_advance: reversible
-  workflow_catalog_summaries: reversible
-  workflow_compose: reversible
-  workflow_compose_from_template: reversible
-  workflow_persist: reversible
-  workflow_transition: reversible
 
 # Subsystem owners whose acts are record rows, not tools.
 row_owners: [worker_merge, workers]
@@ -457,14 +438,12 @@ row_owners: [worker_merge, workers]
 owner:
   command: processes
   capture_page: browser
-  fanout_plan: blueprints
   fetch_url: web_research
   measure_page: browser
   page_act: browser
   page_close: browser
   page_open: browser
   page_snapshot: browser
-  plan_from_blueprint: blueprints
   python: processes
   read_review: board
   render_view: visual
@@ -479,8 +458,6 @@ owner:
   scan_query: scans
   scan_summary: scans
   skills_read: skills
-  state_start: workflow_state
-  submit_verdict: workflow_verdicts
   terminal_close: terminals
   terminal_open: terminals
   terminal_read: terminals
@@ -489,25 +466,17 @@ owner:
   view_image: visual
   view_video: visual
   web_search: web_research
-  workflow_advance: workflows
-  workflow_catalog_summaries: workflows
-  workflow_compose: workflows
-  workflow_compose_from_template: workflows
-  workflow_persist: workflows
-  workflow_transition: workflows
 
 # Sibling execution policy for each tool.
 batch_policy:
   command: serial
   capture_page: serial
   fetch_url: shared
-  fanout_plan: serial
   measure_page: serial
   page_act: serial
   page_close: serial
   page_open: serial
   page_snapshot: serial
-  plan_from_blueprint: serial
   python: serial
   read_review: shared
   render_view: serial
@@ -521,8 +490,6 @@ batch_policy:
   scan_pack: serial
   scan_query: shared
   scan_summary: shared
-  state_start: serial
-  submit_verdict: serial
   skills_read: shared
   terminal_close: serial
   terminal_open: serial
@@ -532,12 +499,6 @@ batch_policy:
   view_image: shared
   view_video: shared
   web_search: shared
-  workflow_advance: serial
-  workflow_catalog_summaries: shared
-  workflow_compose: serial
-  workflow_compose_from_template: serial
-  workflow_persist: serial
-  workflow_transition: serial
 
 # Per-tool caps for concurrent batches. The host cap remains the ceiling.
 batch_concurrency_limit:
@@ -552,13 +513,11 @@ lifecycle:
   command: effect_attempt
   capture_page: effect_attempt
   fetch_url: effect_attempt
-  fanout_plan: db_transaction
   measure_page: effect_attempt
   page_act: effect_attempt
   page_close: ephemeral_control
   page_open: effect_attempt
   page_snapshot: effect_attempt
-  plan_from_blueprint: db_transaction
   python: effect_attempt
   read_review: read_only
   render_view: effect_attempt
@@ -572,8 +531,6 @@ lifecycle:
   scan_pack: durable_job
   scan_query: read_only
   scan_summary: read_only
-  state_start: db_transaction
-  submit_verdict: db_transaction
   skills_read: read_only
   terminal_close: ephemeral_control
   terminal_open: effect_attempt
@@ -583,17 +540,10 @@ lifecycle:
   view_image: read_only
   view_video: read_only
   web_search: effect_attempt
-  workflow_advance: db_transaction
-  workflow_catalog_summaries: read_only
-  workflow_compose: db_transaction
-  workflow_compose_from_template: db_transaction
-  workflow_persist: effect_attempt
-  workflow_transition: db_transaction
 
 # Calls allowed in Ask. Worker and workflow calls check their resolved targets.
 ask_allowed:
   - command
-  - fanout_plan
   - fetch_url
   - python
   - read_review
@@ -605,6 +555,3 @@ ask_allowed:
   - secret_list
   - skills_read
   - web_search
-  - workflow_advance
-  - workflow_catalog_summaries
-  - workflow_transition

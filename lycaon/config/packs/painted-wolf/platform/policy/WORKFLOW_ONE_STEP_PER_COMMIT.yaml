@@ -1,0 +1,19 @@
+spec_version: "1.0"
+id: WORKFLOW_ONE_STEP_PER_COMMIT
+kind: policy
+on: tool.rejected
+selector: {}
+requires_facts: [paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "WORKFLOW_ONE_STEP_PER_COMMIT"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:workflow
+message: 'One transaction can take only one step of a workflow.'
+what: 'One transaction can take only one step of a workflow.'
+cause: 'The transaction has more than one of these: a plan of workers, an exit, a verdict.'
+why: 'Each step changes the run that the next one is about.'
+fix: 'Write the first step in a transaction of its own, read its outcome, then write the next. All legs of one plan belong in one transaction.'
+instead: 'Nothing of this transaction was applied.'
+x-paintedwolf-scenarios:
+  - id: default
+    vars: {}

@@ -611,7 +611,7 @@ func (h *Harness) RunToolRejectedProducers(ctx context.Context, cells []AuthCell
 // depends on the reader, so no fixed occurrence sample can carry it.
 func (h *Harness) observeCitedRecordVerdict(ctx context.Context, cells []AuthCell, emit func(FiredOutcome)) {
 	for idx, cell := range cells {
-		if !slices.Contains(cell.Auth.Offered, toolcontract.ToolSubmitVerdict) && !cell.IsBoundary {
+		if !slices.Contains(cell.Auth.Offered, toolcontract.ToolCommand) && !cell.IsBoundary {
 			continue
 		}
 		sessID := fmt.Sprintf("verdict-cited-%d", idx)
@@ -620,7 +620,7 @@ func (h *Harness) observeCitedRecordVerdict(ctx context.Context, cells []AuthCel
 		data["ungrounded_sample"] = []string{uncreditedHandle}
 		_ = h.takeAdvisories()
 		h.resetExercisedEdges()
-		err := RejectObservation(cell.Context(ctx, sessID), h.BlockPlane, toolcontract.ToolSubmitVerdict, cell.ProfileID, sessID, nil,
+		err := RejectObservation(cell.Context(ctx, sessID), h.BlockPlane, toolcontract.ToolCommand, cell.ProfileID, sessID, nil,
 			&toolrejection.ToolReject{Code: policycode.SubmitVerdictCitationUngrounded, Data: data})
 		h.EvalCount++
 		if ref, ok := guidance.RefusalFromError(err); ok && ref != nil {

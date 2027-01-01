@@ -14,10 +14,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-type WorkflowReviews interface {
-	RecordReviewToolResult(ctx context.Context, sessionID string, msg api.Message) error
-}
-
 type Projection struct {
 	Events          *events.Publisher
 	Rejections      *workeroutcomes.PeerRejectionFeed
@@ -26,33 +22,13 @@ type Projection struct {
 	Stash           *toolpresentation.Stash
 	Transcript      *transcript.Service
 	Workflow        WorkflowAsks
-	Reviews         WorkflowReviews
-}
-
-func (m *Projection) append(ctx context.Context, sessionID string, msgs ...api.Message) error {
-	if err := m.Transcript.Append(ctx, sessionID, msgs...); err != nil {
-		return err
-	}
-	return m.recordReviews(ctx, sessionID, msgs)
-}
-
-func (m *Projection) recordReviews(ctx context.Context, sessionID string, msgs []api.Message) error {
-	if m.Reviews == nil {
-		return nil
-	}
-	for _, msg := range msgs {
-		if err := m.Reviews.RecordReviewToolResult(ctx, sessionID, msg); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func (m *Projection) Build() promptloop.ProjectionDeps {
 	deps := promptloop.ProjectionDeps{
 		Events:                  m.Events,
 		RedactMessageForStorage: m.Transcript.Redact,
-		AppendMessages:          m.append,
+		AppendMessages:          m.Transcript.Append,
 		Streams:                 m.Transcript.Streams,
 	}
 	deps.OnToolReject = func(ctx context.Context, sessionID, toolCallID, code, content string, facts guidance.ToolResultFacts) {

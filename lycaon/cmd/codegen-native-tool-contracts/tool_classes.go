@@ -76,8 +76,8 @@ func renderToolClasses(b *bytes.Buffer, cfg nativemanifest.Config, rows []native
 		b.WriteString(strings.Join(idents, " | "))
 		b.WriteString(",\n")
 	}
-	renderNamedClasses(b, cfg.RowOperationClasses, "row operation")
-	renderNamedClasses(b, cfg.RetiredToolClasses, "retired")
+	renderUnlistedClasses(b, cfg.RowOperationClasses, "row operation")
+	renderUnlistedClasses(b, cfg.RetiredToolClasses, "retired")
 	b.WriteString("}\n\n")
 	b.WriteString("var compiledClassMembers = map[Class][]string{\n")
 	for _, class := range classes {
@@ -95,11 +95,12 @@ func renderToolClasses(b *bytes.Buffer, cfg nativemanifest.Config, rows []native
 	b.WriteString("}\n\n")
 }
 
-// renderNamedClasses emits the class set of each name that has no contract row.
-func renderNamedClasses(b *bytes.Buffer, declared map[string][]string, note string) {
-	for _, name := range slices.Sorted(maps.Keys(declared)) {
-		idents := make([]string, 0, len(declared[name]))
-		for _, class := range slices.Sorted(slices.Values(declared[name])) {
+// renderUnlistedClasses emits the class sets of names that no class lists as a
+// member.
+func renderUnlistedClasses(b *bytes.Buffer, classes map[string][]string, note string) {
+	for _, name := range slices.Sorted(maps.Keys(classes)) {
+		idents := make([]string, 0, len(classes[name]))
+		for _, class := range slices.Sorted(slices.Values(classes[name])) {
 			idents = append(idents, classIdent(class))
 		}
 		b.WriteString("\t" + strconv.Quote(name) + ": " + strings.Join(idents, " | ") + ", // " + note + "\n")

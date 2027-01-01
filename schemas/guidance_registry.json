@@ -2824,7 +2824,7 @@
     "SESSION_ASK_MODE_WORKFLOW_REQUIRES_AGENT": {
       "category": "recoverable",
       "emit": "guard:coordinator",
-      "summary": "{% if paintedwolf.requested %}Workflow{% if paintedwolf.workflow_id %} `{{ paintedwolf.workflow_id }}`{% endif %} phase `{{ paintedwolf.requested }}` requires Agent mode.{% else %}Workflow{% if paintedwolf.workflow_id %} `{{ paintedwolf.workflow_id }}`{% endif %} requires Agent mode to advance via `{{ tool }}`.{% endif %}"
+      "summary": "{% if paintedwolf.requested %}Workflow{% if paintedwolf.workflow_id %} `{{ paintedwolf.workflow_id }}`{% endif %} phase `{{ paintedwolf.requested }}` requires Agent mode.{% else %}Workflow{% if paintedwolf.workflow_id %} `{{ paintedwolf.workflow_id }}`{% endif %} requires Agent mode.{% endif %}"
     },
     "SESSION_OUTPUT_UNAVAILABLE": {
       "branch_instruction": "Preserve earlier results",
@@ -2949,10 +2949,10 @@
       "summary": "Critic tasks are blocked until research is satisfied and you have left research."
     },
     "SPEC_POSTURE_STATE_FORBIDDEN": {
-      "branch_instruction": "Keep plan progress in the blueprint workflow; state tracking tools are build-only",
+      "branch_instruction": "Propose the next workflow once the Blueprint is approved.",
       "category": "recoverable",
       "emit": "rule:spec",
-      "summary": "State tracking tools are forbidden in spec posture"
+      "summary": "No workflow is proposed in spec posture"
     },
     "SPEC_POSTURE_STUB_REQUIRED": {
       "branch_instruction": "Complete the blueprint stub before critics; research workers can start without it",
@@ -3002,10 +3002,10 @@
       "summary": "The remote SSH server rejected public-key authentication{% if paintedwolf.ssh_stage %} in `{{ paintedwolf.ssh_stage }}`{% endif %}{% if paintedwolf.ssh_destination %} at `{{ paintedwolf.ssh_destination }}`{% endif %}."
     },
     "SUBMIT_VERDICT_CITATIONS_REQUIRED": {
-      "branch_instruction": "Add citations from retained review evidence and resubmit; do not invent tokens or repeat completed reviews merely to cite them.",
+      "branch_instruction": "Cite what the review has read; do not invent handles or repeat completed reviews merely to cite them.",
       "category": "recoverable",
       "emit": "guard:workflow",
-      "summary": "The terminal verdict carried no usable top-level citations."
+      "summary": "The terminal verdict cites nothing that can be checked."
     },
     "SUBMIT_VERDICT_CITATION_UNGROUNDED": {
       "branch_instruction": "Report an evidence gap if no observed citation supports the claim; never invent a handle or rerun a completed review just to change a citation.",
@@ -3014,7 +3014,7 @@
       "summary": "Some submitted citations do not resolve to the active review evidence union."
     },
     "SUBMIT_VERDICT_INVALID": {
-      "branch_instruction": "Correct the named fields using exact missing_claim_ids and expected_claim_ids when supplied, then resubmit the current expected call with observed citations.",
+      "branch_instruction": "Correct the named fields using exact missing_claim_ids and expected_claim_ids when supplied.",
       "category": "recoverable",
       "emit": "guard:workflow",
       "summary": "The verdict payload does not match the active review phase contract."
@@ -3023,7 +3023,7 @@
       "branch_instruction": "Do not re-page the scan to rediscover the listed ids, and do not clear a group merely because it was listed.",
       "category": "recoverable",
       "emit": "guard:workflow",
-      "summary": "{{ paintedwolf.rejection_reason }}{% if paintedwolf.unaccounted_group_ids %}: {{ paintedwolf.unaccounted_group_ids }}{% if paintedwolf.unaccounted_omitted %} and {{ paintedwolf.unaccounted_omitted }} more{% endif %}{% endif %}."
+      "summary": "{{ paintedwolf.rejection_reason }}{% if paintedwolf.unaccounted_examples %}, for example {{ paintedwolf.unaccounted_examples }}{% if paintedwolf.unaccounted_omitted %} and {{ paintedwolf.unaccounted_omitted }} more{% endif %}{% endif %}."
     },
     "SUBMIT_VERDICT_ITERATION_CAP": {
       "branch_instruction": "If the evidence cannot support a terminal ruling, report the unresolved issue and seek a user decision through the available channel. Do not invent approval or reset the review to evade the cap.",
@@ -3074,7 +3074,7 @@
       "summary": "The verdict accounts for scanner groups outside this run's inventory{% if paintedwolf.review_unknown_groups %}: it names {{ paintedwolf.review_unknown_groups }}{% endif %}{% if paintedwolf.review_scan_id_groups %}. {{ paintedwolf.review_scan_id_groups }}{% endif %}{% if paintedwolf.review_empty_set_asides %}. These set-asides select no group of the run's scans: {{ paintedwolf.review_empty_set_asides }}{% endif %}."
     },
     "SUBMIT_VERDICT_UNAVAILABLE": {
-      "branch_instruction": "Submit a verdict only when the active review_loop accepts it; do not start or replace a workflow merely to submit a verdict.",
+      "branch_instruction": "Record a verdict only while a review phase asks for it; do not start or replace a workflow only to record one.",
       "category": "recoverable",
       "emit": "guard:workflow",
       "summary": "The active session is not accepting a review verdict."
@@ -3680,28 +3680,39 @@
       "emit": "guard:worker_write",
       "summary": "Worker mutation on **{{ paintedwolf.path }}** blocked — no private write branch for this job."
     },
-    "WORKFLOW_ADVANCE_INACTIVE": {
-      "branch_instruction": "Follow the current workflow state and task intent",
-      "category": "expected_behavior",
-      "emit": "rule:coordinator",
-      "summary": "workflow_advance has no active running workflow to advance."
-    },
     "WORKFLOW_ADVANCE_NOT_COORDINATOR_MODE": {
-      "branch_instruction": "Do not call workflow_advance on host-auto phases",
+      "branch_instruction": "Go on with the work of the phase.",
       "category": "expected_behavior",
-      "emit": "banner",
-      "severity": "info",
-      "summary": "This workflow phase uses host auto-advance when gates pass"
+      "emit": "guard:workflow",
+      "summary": "Phase `{{ paintedwolf.phase }}` has no next step for you to take."
     },
     "WORKFLOW_COMPOSE_SUCCEEDED": {
       "category": "expected_behavior",
       "summary": "Compose succeeded — paraphrase `coordinator_brief` from host context, then start the workflow run."
+    },
+    "WORKFLOW_COMPOSITION_INVALID": {
+      "branch_instruction": "Nothing of this transaction was applied.",
+      "category": "recoverable",
+      "emit": "guard:workflow",
+      "summary": "The workflow was refused."
     },
     "WORKFLOW_DELEGATION_NOT_READY": {
       "branch_instruction": "Use the active workflow requirements before delegation",
       "category": "recoverable",
       "emit": "rule:coordinator",
       "summary": "The current workflow has not admitted this delegation."
+    },
+    "WORKFLOW_FANOUT_INVALID": {
+      "branch_instruction": "Keep the rows that were right.",
+      "category": "recoverable",
+      "emit": "guard:workflow",
+      "summary": "{% if paintedwolf.leg %}Row {{ paintedwolf.leg }} of the plan{% else %}The plan{% endif %} was refused{% if paintedwolf.rejection_field %} for `{{ paintedwolf.rejection_field }}`{% endif %}."
+    },
+    "WORKFLOW_FANOUT_UNAVAILABLE": {
+      "branch_instruction": "Do not start a workflow only to plan workers.",
+      "category": "expected_behavior",
+      "emit": "guard:workflow",
+      "summary": "No phase is waiting for a plan of workers."
     },
     "WORKFLOW_FEEDBACK_ANSWER_RECEIVED": {
       "category": "expected_behavior",
@@ -3743,6 +3754,12 @@
       "emit": "guard:coordinator",
       "summary": "Tried to start a worker while workflow phase `{{ paintedwolf.phase }}` has unsettled host obligations ({{ paintedwolf.phase_obligation_kinds }})."
     },
+    "WORKFLOW_ONE_STEP_PER_COMMIT": {
+      "branch_instruction": "Nothing of this transaction was applied.",
+      "category": "recoverable",
+      "emit": "guard:workflow",
+      "summary": "One transaction can take only one step of a workflow."
+    },
     "WORKFLOW_PHASE_EXIT_REQUIRED": {
       "branch_instruction": "Stop the current tool arc first.",
       "category": "recoverable",
@@ -3758,11 +3775,17 @@
     },
     "WORKFLOW_REVIEW_CAP_REACHED": {
       "category": "policy",
-      "summary": "At this phase's review cap, weigh the required reviewer envelopes and any extra completed reviews, then submit a terminal verdict with `submit_verdict`. Another non-terminal verdict is rejected at the cap. Follow the phase's remaining gates and advancement rules."
+      "summary": "At this phase's review cap, weigh the required reviewer envelopes and any extra completed reviews, then record a terminal verdict in `verdicts`. Another non-terminal verdict is rejected at the cap. Follow the phase's remaining gates and advancement rules."
     },
     "WORKFLOW_REVIEW_ROUND_CONTINUES": {
       "category": "expected_behavior",
-      "summary": "The review phase remains open. Continue its work and record the next verdict with `submit_verdict`."
+      "summary": "The review phase remains open. Continue its work and record the next verdict in `verdicts`."
+    },
+    "WORKFLOW_RUN_CHANGED": {
+      "branch_instruction": "Do not assume that the row took effect.",
+      "category": "recoverable",
+      "emit": "guard:workflow",
+      "summary": "The workflow changed while this row was being written, and the row was not applied."
     },
     "WORKFLOW_SESSION_COMPOSE_REQUIRED": {
       "branch_instruction": "Use the current workflow contract and explicit human start action; do not invent a start or composition API call.",
@@ -3771,35 +3794,29 @@
       "severity": "error",
       "summary": "The host cannot resolve a usable phase brief for the current workflow context."
     },
-    "WORKFLOW_START_REQUIRES_HUMAN_APPROVAL": {
-      "branch_instruction": "Propose the workflow, then wait for an explicit Start action.",
-      "category": "policy",
-      "emit": "guard:workflow",
-      "summary": "Catalog workflow start requires an explicit human action."
-    },
     "WORKFLOW_TRANSITION_ACTOR_DENIED": {
-      "branch_instruction": "Preserve the current phase and wait for the authorized actor when coordinator advancement is not permitted.",
+      "branch_instruction": "Do not take a different exit only to get past this.",
       "category": "recoverable",
       "emit": "guard:workflow",
-      "summary": "This choice leave does not list coordinator in actors"
+      "summary": "This exit of phase `{{ paintedwolf.phase }}` is not yours to take."
     },
     "WORKFLOW_TRANSITION_INACTIVE": {
-      "branch_instruction": "Preserve completed or paused workflow state and use the current task's available actions.",
+      "branch_instruction": "Go on with what the task needs now.",
       "category": "recoverable",
       "emit": "rule:coordinator",
-      "summary": "workflow_transition has no active running workflow to advance."
+      "summary": "{% if paintedwolf.requested %}The workflow is no longer in phase `{{ paintedwolf.requested }}`; it is in `{{ paintedwolf.phase }}`.{% else %}No workflow is running that this row could move.{% endif %}"
     },
     "WORKFLOW_TRANSITION_NOT_ARMED": {
-      "branch_instruction": "Wait when readiness depends on existing work or human input; do not recreate completed work or force a different transition.",
-      "category": "recoverable",
+      "branch_instruction": "Keep the accepted results; do not repeat completed work or take another exit only to leave.",
+      "category": "expected_behavior",
       "emit": "guard:workflow",
-      "summary": "The optional when: predicate on this edge evaluated false"
+      "summary": "The workflow stays in phase `{{ paintedwolf.phase }}`: this exit is not open yet."
     },
     "WORKFLOW_TRANSITION_UNKNOWN": {
-      "branch_instruction": "Use a transition_id listed in the active-workflow Phase exit section",
+      "branch_instruction": "Leave the phase as it is when no open exit fits the result.",
       "category": "recoverable",
       "emit": "guard:workflow",
-      "summary": "The transition_id is not declared on the current phase"
+      "summary": "Phase `{{ paintedwolf.phase }}` has no exit with this `transition_id`."
     },
     "WORKFLOW_VERSION_UNAVAILABLE": {
       "branch_instruction": "Follow the current workflow version and task intent",

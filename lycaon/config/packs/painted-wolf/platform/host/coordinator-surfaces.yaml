@@ -8,7 +8,6 @@
 # loadable but not loaded stays requestable, so loadable surfaces carry
 # request_tools on the floor.
 # Overlay inspection belongs on promotion and synthesis surfaces.
-# Approved blueprints seed planned workers via plan_from_blueprint; a row of workers starts one.
 # exit selects report, verdict, plan, or none. prose_finish lets a turn end
 # with grounded prose to the person.
 # publishes_mid_turn_text publishes valid assistant text that accompanies tool
@@ -33,7 +32,7 @@ implement_routing:
   exit: none
   prose_finish: true
   publishes_mid_turn_text: true
-  floor: [command, python, plan_from_blueprint, read_review, web_search, fetch_url, scan_query, scan_summary, scan_list, request_tools]
+  floor: [command, python, read_review, web_search, fetch_url, scan_query, scan_summary, scan_list, request_tools]
   loadable: [scan_compare]
 
 implement_dispatch:
@@ -47,7 +46,7 @@ implement_dispatch:
     label: orchestrate
   exit: none
   publishes_mid_turn_text: true
-  floor: [command, python, plan_from_blueprint, read_review, submit_verdict]
+  floor: [command, python, read_review]
 
 # Report assembly surface.
 implement_synthesis:
@@ -70,7 +69,7 @@ orchestrate_plan:
   turn_class: orchestration
   exit: plan
   publishes_mid_turn_text: true
-  floor: [command, python, web_search, fetch_url, scan_pack, scan_query, scan_summary, scan_list, scan_compare, fanout_plan, workflow_advance, request_tools]
+  floor: [command, python, web_search, fetch_url, scan_pack, scan_query, scan_summary, scan_list, scan_compare, request_tools]
 
 # Reconcile chooses report or deeper investigation.
 recon_reconcile:
@@ -80,7 +79,7 @@ recon_reconcile:
   turn_class: orchestration
   exit: none
   publishes_mid_turn_text: true
-  floor: [command, python, read_review, workflow_transition]
+  floor: [command, python, read_review]
 
 # Pending overlays block new overlapping writes.
 implement_overlay_promote:
@@ -188,7 +187,7 @@ workflow_compose:
     rule: Author the workflow.
   exit: plan
   publishes_mid_turn_text: true
-  floor: [command, workflow_compose, workflow_compose_from_template, workflow_catalog_summaries, workflow_persist, state_start]
+  floor: [command, command, python, command_output]
 
 plan_stub:
   requires_agent: true
@@ -209,9 +208,9 @@ plan_research:
   turn_class: orchestration
   exit: none
   publishes_mid_turn_text: true
-  floor: [command, python, restore_version, skills_read, web_search, fetch_url, secret_generate, secret_list, secret_revoke, workflow_advance]
+  floor: [command, python, restore_version, skills_read, web_search, fetch_url, secret_generate, secret_list, secret_revoke]
 
-# workflow_transition enters critique.
+# The critique is one of its phase exits.
 plan_approve:
   requires_agent: true
   command_effects: [read_only, mutation]
@@ -220,9 +219,9 @@ plan_approve:
   turn_class: orchestration
   exit: plan
   publishes_mid_turn_text: true
-  floor: [command, python, restore_version, skills_read, web_search, fetch_url, secret_generate, secret_list, secret_revoke, workflow_transition]
+  floor: [command, python, restore_version, skills_read, web_search, fetch_url, secret_generate, secret_list, secret_revoke]
 
-# submit_verdict leaves review; a question to the user parks it.
+# A verdict leaves review; a question to the user parks it.
 plan_review:
   requires_agent: true
   command_effects: [read_only, mutation]
@@ -231,7 +230,7 @@ plan_review:
   turn_class: orchestration
   exit: verdict
   publishes_mid_turn_text: true
-  floor: [command, python, skills_read, restore_version, secret_generate, secret_list, secret_revoke, read_review, submit_verdict]
+  floor: [command, python, skills_read, restore_version, secret_generate, secret_list, secret_revoke, read_review]
 
 # Survey dispatch surface.
 survey_execute:
@@ -251,7 +250,7 @@ review_adjudicate:
   turn_class: orchestration
   exit: verdict
   publishes_mid_turn_text: true
-  floor: [command, python, scan_query, scan_summary, scan_list, read_review, submit_verdict]
+  floor: [command, python, scan_query, scan_summary, scan_list, read_review]
 
 # Decision review may write its blueprint.
 decision_adjudicate:
@@ -262,7 +261,7 @@ decision_adjudicate:
   turn_class: orchestration
   exit: verdict
   publishes_mid_turn_text: true
-  floor: [command, python, restore_version, secret_generate, secret_list, secret_revoke, skills_read, read_review, submit_verdict]
+  floor: [command, python, restore_version, secret_generate, secret_list, secret_revoke, skills_read, read_review]
 
 # Waiting surface permits questions and workflow resumption.
 await_user:
@@ -274,7 +273,7 @@ await_user:
     label: waiting for the user's answer
   exit: none
   publishes_mid_turn_text: true
-  floor: [command, python, workflow_advance]
+  floor: [command, python]
 
 # Host-held phase surface. The host owns the phase's work and advances it; a
 # turn here answers the person, reading that work's status when asked.
@@ -298,7 +297,7 @@ plan_execute:
   turn_class: orchestration
   exit: none
   publishes_mid_turn_text: true
-  floor: [command, python, skills_read, web_search, fetch_url, secret_generate, secret_list, secret_revoke, read_review, plan_from_blueprint]
+  floor: [command, python, skills_read, web_search, fetch_url, secret_generate, secret_list, secret_revoke, read_review]
 
 # Read-only coordinator surfaces. A read-only posture reaches these instead of
 # their implement_/orchestrate_ counterparts, so no mutating tool is on the turn
@@ -335,7 +334,7 @@ observe_plan:
   turn_class: orchestration
   exit: plan
   publishes_mid_turn_text: true
-  floor: [command, python, web_search, scan_pack, scan_query, scan_summary, scan_list, scan_compare, fanout_plan, workflow_advance, request_tools]
+  floor: [command, python, web_search, scan_pack, scan_query, scan_summary, scan_list, scan_compare, request_tools]
 
 observe_synthesis:
   command_effects: [read_only]

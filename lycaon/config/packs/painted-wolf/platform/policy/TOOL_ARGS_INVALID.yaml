@@ -82,21 +82,19 @@ x-paintedwolf-scenarios:
       argument_schema_tool: http_request
   - id: malformed-json
     vars:
-      tool: submit_verdict
+      tool: command
       profile: coordinator
-      rejection_field: verdict
+      rejection_field: capability_request
       json_malformed: true
       json_open_paths:
-        - verdict
+        - capability_request
       expected_type: object
       misplaced_fields:
-        - set_asides
-        - threat_model
-        - verdict
-      found_under: verdict.coverage
-      belongs_under: verdict
-      close_before: set_asides
-      argument_schema_tool: submit_verdict
+        - host_resources
+      found_under: capability_request.network
+      belongs_under: capability_request
+      close_before: host_resources
+      argument_schema_tool: command
   - id: malformed-json-closed-early
     vars:
       tool: command

@@ -58,18 +58,11 @@ func (m *Service) checkAskPhase(ctx context.Context, run *api.WorkflowRun, manif
 	return nil
 }
 
-func askWorkflowToolError(err error, tool string) error {
-	if !errors.Is(err, runstate.ErrAskWorkflowRequiresAgent) {
-		return err
-	}
-	data := map[string]any{"tool": tool}
-	var blocked *askPhaseBlockedError
-	if errors.As(err, &blocked) {
+// askPhaseRefusal states that a phase needs more than Ask mode allows.
+func askPhaseRefusal(err error, data map[string]any) error {
+	if blocked, ok := errors.AsType[*askPhaseBlockedError](err); ok {
 		if blocked.WorkflowID != "" {
 			data["workflow_id"] = blocked.WorkflowID
-		}
-		if blocked.Phase != "" {
-			data["phase"] = blocked.Phase
 		}
 		if blocked.TargetPhase != "" {
 			data["requested"] = blocked.TargetPhase
