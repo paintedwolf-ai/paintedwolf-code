@@ -174,6 +174,7 @@ func captureHandlerWith(cap pageCapturer, bg *bgprocess.Registry, live LivePrevi
 			return "", recordedFailure(tctx, out, err)
 		}
 		attachPageVisual(tctx, out)
+		notePendingNavigation(tctx, out.PageEvidence)
 		frames := make([]capturePageFrame, 0, len(out.Frames))
 		for _, fr := range out.Frames {
 			frames = append(frames, capturePageFrame{

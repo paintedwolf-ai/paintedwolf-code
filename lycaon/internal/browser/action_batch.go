@@ -43,14 +43,7 @@ func withCompleted(err error, actions []CaptureAction, results []json.RawMessage
 	if err == nil || len(results) == 0 {
 		return err
 	}
-	rej := &browserengine.RejectError{}
-	if !errors.As(err, &rej) {
-		err = errors.Join(cdpUnavailable("after_actions", err), err)
-		_ = errors.As(err, &rej)
-	}
-	if rej.Data == nil {
-		rej.Data = map[string]any{}
-	}
+	rej, err := asReject("after_actions", err)
 	if _, named := rej.Data["completed_actions"]; !named {
 		rej.Data["completed_actions"] = completedActions(actions, results)
 		rej.Data["completed_action_count"] = len(results)
@@ -59,12 +52,38 @@ func withCompleted(err error, actions []CaptureAction, results []json.RawMessage
 }
 
 func (h *HeldPage) runCaptureActions(page *rod.Page, actions []CaptureAction, idle bool, afterAction func(CaptureAction, json.RawMessage) error) ([]json.RawMessage, error) {
-	return runActionBatch(actions, func(act CaptureAction) (json.RawMessage, error) {
+	results, err := runActionBatch(actions, func(act CaptureAction) (json.RawMessage, error) {
 		if idle && act.Wait == "" {
 			act.Wait = DefaultWaitIdle
 		}
 		return h.runAction(page, act)
 	}, afterAction)
+	return results, h.withPendingNavigation(err)
+}
+
+// withPendingNavigation says of a failure that the page was still loading its next document.
+// The browser answers no question about the page until that request ends.
+func (h *HeldPage) withPendingNavigation(err error) error {
+	if err == nil || h.Evidence.pendingNavigation() == nil {
+		return err
+	}
+	rej, err := asReject("navigation_pending", err)
+	rej.Data["navigation_pending"] = true
+	return err
+}
+
+// asReject finds the rejection in err, or adds one for a page the browser could not read,
+// keeping the cause.
+func asReject(reason string, err error) (*browserengine.RejectError, error) {
+	rej := &browserengine.RejectError{}
+	if !errors.As(err, &rej) {
+		err = errors.Join(cdpUnavailable(reason, err), err)
+		_ = errors.As(err, &rej)
+	}
+	if rej.Data == nil {
+		rej.Data = map[string]any{}
+	}
+	return rej, err
 }
 
 // A rejected batch names its completed prefix.
