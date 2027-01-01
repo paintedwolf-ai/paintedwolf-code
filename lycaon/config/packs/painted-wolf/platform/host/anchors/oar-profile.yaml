@@ -135,8 +135,6 @@ host_facts:
    type: string
  - name: paintedwolf.operation
    type: string
- - name: paintedwolf.command_form
-   type: string
  - name: paintedwolf.response_tools_callable
    type: bool
    observation: True when terminal-empty recovery may request an offered native tool on the frozen request.
@@ -326,6 +324,24 @@ host_facts:
  - name: paintedwolf.refused_terminal_write_paths
    type: list<string>
    observation: Kernel-observed write paths whose floor no approval opens.
+ - name: paintedwolf.refused_rule_paths
+   type: list<string>
+   observation: Paths the kernel refused the invocation's processes because a path rule in the approval settings denies them; empty when none.
+ - name: paintedwolf.refused_path_rules
+   type: list<string>
+   observation: The patterns of those rules, as written; empty when none.
+ - name: paintedwolf.left_out_denied
+   type: list<string>
+   observation: Files the invocation's built-in commands did not read because a path rule in the approval settings denies them; empty when none.
+ - name: paintedwolf.left_out_asked
+   type: list<string>
+   observation: Files the invocation's built-in commands came to but did not read because a path rule asks the user first; empty when none.
+ - name: paintedwolf.left_out_rules
+   type: list<string>
+   observation: The patterns of the rules behind left_out_denied and left_out_asked, as written; empty when none.
+ - name: paintedwolf.left_out_more
+   type: bool
+   observation: True when path rules kept more files out than left_out_denied and left_out_asked name.
  - name: paintedwolf.refused_project_folders
    type: list<string>
    observation: Names project skills or settings are read through where the sandbox refused what the invocation put there; empty when none.
@@ -1843,6 +1859,12 @@ host_facts:
  - name: paintedwolf.navigation_origin
    type: string
    diagnostic: true
+ - name: paintedwolf.navigation_pending
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.navigation_method
+   type: string
+   diagnostic: true
  - name: paintedwolf.navigation_url
    type: string
    diagnostic: true
@@ -2299,8 +2321,6 @@ host_facts:
    type: bool
  - name: paintedwolf.can_write
    type: bool
- - name: paintedwolf.can_edit
-   type: bool
  - name: paintedwolf.can_list_dir
    type: bool
  - name: paintedwolf.can_find
@@ -2742,9 +2762,6 @@ host_facts:
  - name: paintedwolf.redirection_issue
    type: string
    diagnostic: true
- - name: paintedwolf.redirection_conflict
-   type: bool
-   diagnostic: true
  - name: paintedwolf.redirection_pipe
    type: bool
    diagnostic: true
@@ -2975,6 +2992,12 @@ host_facts:
  - name: paintedwolf.limit_observation_known
    type: bool
  - name: paintedwolf.jobs_stopped
+   type: int
+   diagnostic: true
+ - name: paintedwolf.input_sent
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.completed_action_count
    type: int
    diagnostic: true
  - name: paintedwolf.step_timeout_ms

@@ -66,7 +66,7 @@ func (c *postTurnCalls) Emit(_ context.Context, _ string, id anchor.ID, _ anchor
 	c.lastID = id
 }
 func (c *postTurnCalls) QueueAdvisories(context.Context, string, []guidance.GuidanceNudge) {}
-func (c *postTurnCalls) TakePolicy(context.Context, string) ([]api.Message, error) {
+func (c *postTurnCalls) TakeTurnPolicy(context.Context, string, string) ([]api.Message, error) {
 	c.takes++
 	c.takeLast = c.audited
 	return nil, c.takeErr
@@ -98,7 +98,7 @@ func TestEveryPostTurnExitCommitsFeedbackWithTheEndedTurn(t *testing.T) {
 			if tc.phaseExit {
 				m.SetFrame(phaseExitFrameSource{})
 			}
-			err := m.After(t.Context(), "coordinator", "coordinator", nil)
+			err := m.After(t.Context(), Ended{SessionID: "coordinator", ProfileID: "coordinator"})
 			if !errors.Is(err, tc.wantErr) {
 				t.Fatalf("err = %v, want %v", err, tc.wantErr)
 			}
@@ -124,7 +124,7 @@ func TestEveryPostTurnExitCommitsFeedbackWithTheEndedTurn(t *testing.T) {
 // A worker's turn has no next user message, and its feedback stays for its own loop.
 func TestWorkerPostTurnLeavesFeedbackStaged(t *testing.T) {
 	calls := &postTurnCalls{worker: true}
-	testutil.FailErr(t, "after", New(calls, calls, calls).After(t.Context(), "worker", "implementer", nil))
+	testutil.FailErr(t, "after", New(calls, calls, calls).After(t.Context(), Ended{SessionID: "worker", ProfileID: "implementer"}))
 	if calls.takes != 0 {
 		t.Fatalf("feedback commits = %d, want 0", calls.takes)
 	}
@@ -180,7 +180,7 @@ func TestAfterLogsUnhandledGroundingError(t *testing.T) {
 	svc := New(calls, calls, calls)
 	svc.SetGrounding(calls)
 
-	if err := svc.After(t.Context(), "coordinator", "coordinator", nil); err != nil {
+	if err := svc.After(t.Context(), Ended{SessionID: "coordinator", ProfileID: "coordinator"}); err != nil {
 		t.Fatalf("After returned %v, want nil for non-escalation grounding error", err)
 	}
 

@@ -131,6 +131,7 @@ func (op *CopyOperation) CopyPair(ctx context.Context, pair FilePair, tctx tools
 		// Mutation scope still resolves every source; only its held read root is reused.
 		op.reads = projectpaths.NewReadSession(nil, tctx)
 	}
+	op.reads.SetClosedPlaces(tctx.Files.ClosedPlaces)
 	in, t := op.input, op.tool
 	if in.Recursive {
 		source, err := assertCopyWritePath(ctx, t.Boundary, tctx, pair.From, tctx.ProfileID())

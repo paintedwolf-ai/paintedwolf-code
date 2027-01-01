@@ -753,8 +753,8 @@ func TestPresenceAndAuthorityPrecedenceDistinguishesZeroValuesFromAbsent(t *test
 	gcAbsent.Anchor = AnchorToolPreInvoke
 	actAbsent, err := activationWithDeclaration(gcAbsent, decl)
 	testutil.FailErr(t, "absent activation", err)
-	if _, present := actAbsent["paintedwolf.command_form"]; present {
-		t.Fatal("command_form must be absent when producer leaves it unset")
+	if _, present := actAbsent["paintedwolf.python_outside_route_command"]; present {
+		t.Fatal("python_outside_route_command must be absent when producer leaves it unset")
 	}
 	if _, present := actAbsent["paintedwolf.mode_denied"]; present {
 		t.Fatal("mode_denied must be absent when producer leaves it unset")
@@ -764,14 +764,14 @@ func TestPresenceAndAuthorityPrecedenceDistinguishesZeroValuesFromAbsent(t *test
 	gcAbsentWithFixture.Anchor = AnchorToolPreInvoke
 	gcAbsentWithFixture.FromScenario = true
 	gcAbsentWithFixture.fixtureInputs = map[string]any{
-		"paintedwolf.command_form": "read_file",
+		"paintedwolf.python_outside_route_command": true,
 	}
 	pubAbsent, _, err := publishOccurrence(gcAbsentWithFixture, decl)
 	testutil.FailErr(t, "publishOccurrence absent with fixture", err)
-	if got := pubAbsent.writtenBy["paintedwolf.command_form"]; got != "oar.conformance.fixture" {
+	if got := pubAbsent.writtenBy["paintedwolf.python_outside_route_command"]; got != "oar.conformance.fixture" {
 		t.Fatalf("fixture source = %q, want oar.conformance.fixture (must not impersonate runtime source)", got)
 	}
-	resAbsent, err := compileRule("ABSENT_FILLED", "paintedwolf.command_form", `paintedwolf.command_form == "read_file"`).EvaluateBlock(context.Background(), AnchorToolPreInvoke, gcAbsentWithFixture)
+	resAbsent, err := compileRule("ABSENT_FILLED", "paintedwolf.python_outside_route_command", `paintedwolf.python_outside_route_command`).EvaluateBlock(context.Background(), AnchorToolPreInvoke, gcAbsentWithFixture)
 	testutil.FailErr(t, "absent filled by fixture", err)
 	if resAbsent.Decision == nil || resAbsent.Decision.Rule != "ABSENT_FILLED" {
 		t.Fatalf("absent optional fact should accept valid fixture input, got %+v", resAbsent.Decision)
@@ -780,11 +780,11 @@ func TestPresenceAndAuthorityPrecedenceDistinguishesZeroValuesFromAbsent(t *test
 	gcPresentWithFixture := NewGuardContext()
 	gcPresentWithFixture.Anchor = AnchorToolPreInvoke
 	gcPresentWithFixture.FromScenario = true
-	gcPresentWithFixture.Invocation.NativeOperation = "git_commit"
+	gcPresentWithFixture.Invocation.PythonOutsideReadRoute = PythonOutsideReadRouteCommand
 	gcPresentWithFixture.fixtureInputs = map[string]any{
-		"paintedwolf.command_form": "spoofed_form",
+		"paintedwolf.python_outside_route_command": false,
 	}
-	resPresent, err := compileRule("PRESENT_PROTECTED", "paintedwolf.command_form", `paintedwolf.command_form == "git commit"`).EvaluateBlock(context.Background(), AnchorToolPreInvoke, gcPresentWithFixture)
+	resPresent, err := compileRule("PRESENT_PROTECTED", "paintedwolf.python_outside_route_command", `paintedwolf.python_outside_route_command`).EvaluateBlock(context.Background(), AnchorToolPreInvoke, gcPresentWithFixture)
 	testutil.FailErr(t, "present protected from fixture", err)
 	if resPresent.Decision == nil || resPresent.Decision.Rule != "PRESENT_PROTECTED" {
 		t.Fatalf("present authoritative optional fact must not be overwritten by fixture, got %+v", resPresent.Decision)

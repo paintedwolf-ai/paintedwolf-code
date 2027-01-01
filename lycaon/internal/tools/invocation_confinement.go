@@ -57,6 +57,7 @@ func ActionConfineInputsForContext(tctx ToolContext, overlayWriteRoots []string)
 		SessionOutputRoot:    tctx.Host.SessionOutputDir,
 		OverlayWriteRoots:    overlayWriteRoots,
 		PathGrants:           append(slices.Clone(tctx.Files.PathGrants), tctx.Files.ApprovedFileAccess...),
+		PathRules:            tctx.Files.PathRules,
 		PolicyWriteGrants:    tctx.Files.PolicyWriteGrants,
 		ControlPlanePermits:  tctx.Files.ControlPlanePermits,
 		OverlayReadPaths:     overlayReadPaths,

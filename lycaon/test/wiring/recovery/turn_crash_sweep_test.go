@@ -378,6 +378,76 @@ func checkCrashRun(t *testing.T, run, reference crashRun) {
 	if len(rerun) > 0 && !slices.ContainsFunc(rerun, func(line promptLine) bool { return line.Content == rerunAnswer }) {
 		t.Errorf("the prompt ran again without an answer: %+v", rerun)
 	}
+	checkOneAnswer(t, run, len(rerun) > 0)
+}
+
+// checkOneAnswer holds a store to the rule that a stored answer ends its turn.
+// From its commit on the next start keeps that answer, runs nothing again and
+// closes the turn; before it the prompt runs again, unless the turn says why not.
+func checkOneAnswer(t *testing.T, run crashRun, ranAgain bool) {
+	t.Helper()
+	answers := func(dump storeDump) map[string]int {
+		found := map[string]int{}
+		for _, msg := range rowsOf(t, dump, "messages") {
+			content, _ := msg["content"].(string)
+			// A reply the cut left unfinished on screen stays as a withdrawn draft.
+			if msg["draft_status"] == string(wire.DraftStatusWithdrawn) {
+				continue
+			}
+			if msg["role"] == string(wire.MessageRoleAssistant) && msg["visibility"] == string(wire.MessageVisibilityTranscript) &&
+				(content == turnAnswer || content == rerunAnswer) {
+				found[content]++
+			}
+		}
+		return found
+	}
+	answered := answers(run.crashed)[turnAnswer] > 0
+	for i, dump := range []storeDump{run.boot1, run.boot2} {
+		got := answers(dump)
+		want := map[string]int{}
+		switch {
+		case answered:
+			want[turnAnswer] = 1
+		case ranAgain:
+			want[rerunAnswer] = 1
+		}
+		if !maps.Equal(got, want) {
+			t.Errorf("boot %d shows the answers %v, want %v", i+1, got, want)
+		}
+	}
+	if !answered {
+		if ranAgain || len(run.crashed["prompt_submissions"]) == 0 {
+			return
+		}
+		for _, turn := range rowsOf(t, run.boot2, "turns") {
+			if turn["status"] == "interrupted" && turn["error"] != "" {
+				return
+			}
+		}
+		t.Error("the prompt has no answer, did not run again, and its turn does not say why")
+		return
+	}
+	if ranAgain {
+		t.Error("the prompt ran again although its answer was stored")
+	}
+	if got, want := len(run.boot2["invocation_receipts"]), len(run.crashed["invocation_receipts"]); got != want {
+		t.Errorf("the turn has %d calls after its restart, want the %d before it", got, want)
+	}
+	for _, submission := range rowsOf(t, run.boot1, "prompt_submissions") {
+		if submission["status"] != "complete" {
+			t.Errorf("the answered prompt is %v after the start", submission["status"])
+		}
+	}
+	for _, turn := range rowsOf(t, run.boot1, "turns") {
+		if turn["status"] != "complete" {
+			t.Errorf("the answered turn is %v after the start", turn["status"])
+		}
+	}
+	for _, head := range rowsOf(t, run.boot1, "session_turn_heads") {
+		if head["closeout_attempt_id"] == nil {
+			t.Error("the answered turn has no closeout after the start")
+		}
+	}
 }
 
 // splitRerun parts what the killed turn left from what the prompt added when
@@ -492,7 +562,7 @@ func TestPromptSettledPrefixRequiresStoredMinimum(t *testing.T) {
 
 // Killed at any commit of a turn and booted twice, the store keeps every
 // acknowledged row, fences the turn, runs an unanswered prompt again to its
-// answer, stays consistent, and the second boot changes nothing (invariant P1).
+// answer and an answered one never, stays consistent, and the second boot changes nothing (invariant P1).
 func TestTurnSurvivesKillAtEveryCommitPoint(t *testing.T) {
 	switch os.Getenv(crashModeEnv) {
 	case "turn":
@@ -711,6 +781,7 @@ func (c *commitTracer) commit(label string) {
 
 const (
 	crashAssistantNote = "Reading the notes."
+	turnAnswer         = "Finished."
 	rerunNote          = "Reading the notes again."
 	rerunAnswer        = "Finished again."
 	rerunCall          = "call-again"
@@ -727,7 +798,7 @@ func (m *crashTurnModel) Complete(_ context.Context, req modelcall.CompletionReq
 	if len(req.Tools) == 0 {
 		return &modelcall.Completion{Content: "Chat."}, nil
 	}
-	id, note, answer := "call-1", crashAssistantNote, "Finished."
+	id, note, answer := "call-1", crashAssistantNote, turnAnswer
 	if m.restarted {
 		id, note, answer = rerunCall, rerunNote, rerunAnswer
 	}

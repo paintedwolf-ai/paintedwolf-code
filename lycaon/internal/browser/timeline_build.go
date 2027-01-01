@@ -85,6 +85,7 @@ func (h *HeldPage) Record(ctx context.Context, actions []CaptureAction, opts Rec
 		}
 		return nil
 	})
+	runErr = h.withPendingNavigation(runErr)
 	// The tail runs after a failed step too: what the page did next is part of the answer.
 	if err := pause(page, opts.tail()); err != nil && runErr == nil {
 		runErr = err
@@ -100,10 +101,10 @@ func (h *HeldPage) Record(ctx context.Context, actions []CaptureAction, opts Rec
 		Actions:   timed,
 	}
 	if err := ctx.Err(); err != nil {
-		return partial, errors.Join(runErr, err, reportErr)
+		return partial, withCompleted(errors.Join(runErr, err, reportErr), actions, results)
 	}
 	if reportErr != nil {
-		return partial, errors.Join(runErr, reportErr)
+		return partial, withCompleted(errors.Join(runErr, reportErr), actions, results)
 	}
 	console, network, errs := h.Evidence.recordedSince(mark)
 	built, err := buildTimeline(ctx, h, timelineInput{
@@ -111,7 +112,7 @@ func (h *HeldPage) Record(ctx context.Context, actions []CaptureAction, opts Rec
 		console: console, network: network, errors: errs, actions: timed, watch: opts.Watch,
 	})
 	if err != nil {
-		return partial, errors.Join(runErr, err)
+		return partial, withCompleted(errors.Join(runErr, err), actions, results)
 	}
 	built.ActReport = report
 	return built, runErr

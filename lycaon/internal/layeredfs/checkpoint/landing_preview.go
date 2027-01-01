@@ -106,7 +106,7 @@ func (l *landingPreview) evaluate(entry ManifestEntry) error {
 		l.verify = true
 		return nil
 	case cur.Unreadable:
-		conflict := newConflict(entry, cur, ConflictUnreadableTarget, "the project's permissions do not let this user read what is there")
+		conflict := newConflict(entry, cur, ConflictUnreadableTarget, CauseNotPermitted)
 		conflict.SupportedResolutions = []ResolutionChoice{ResolutionKeepTarget}
 		l.conflicts = append(l.conflicts, *conflict)
 		return nil
@@ -130,15 +130,20 @@ func (l *landingPreview) evaluate(entry ManifestEntry) error {
 	}
 	if resolved {
 		l.verify = true
-		if !mergeRegular || conflict != nil && conflict.Kind == ConflictContentOverlap {
+		// Text that does not join leaves only the whole version, whatever the worker started from.
+		if !mergeRegular || conflict != nil {
 			change, err = resolvedChange(entry, cur, resolution)
 			if err != nil {
 				return err
 			}
 			conflict = nil
 		}
-	} else if conflict == nil && overlap {
-		conflict = newConflict(raw, cur, ConflictContentOverlap, overlapMessage)
+	} else if overlap {
+		if conflict == nil {
+			conflict = newConflict(raw, cur, ConflictContentOverlap, CauseAttributesOverlap)
+		} else {
+			conflict.AttributesOverlap = true
+		}
 	}
 	if conflict != nil {
 		conflict.WorkerFinal = raw.Final
@@ -189,9 +194,9 @@ func (l *landingPreview) takeFolder(entry, origin ManifestEntry, cur TargetObser
 	if err != nil {
 		return nil, err
 	}
-	var message string
+	cause, other := CauseFolderHoldsMore, layeredfs.QualifiedPath{}
 	if kept, holds := l.kept.holds.find(l.plan, place); holds {
-		message = fmt.Sprintf("this takes away the folder that %s is in, which stays", kept.Rel)
+		cause, other = CauseTakesKeptFolder, kept
 	} else {
 		observed, err := l.observeRemovedDirectory(origin.Path)
 		if err != nil {
@@ -201,9 +206,9 @@ func (l *landingPreview) takeFolder(entry, origin ManifestEntry, cur TargetObser
 			maps.Copy(l.observed, observed)
 			return nil, nil
 		}
-		message = "directory contains target entries without matching deleted checkpoint bases"
 	}
-	conflict := newConflict(entry, cur, ConflictDirectoryReplaced, message)
+	conflict := newConflict(entry, cur, ConflictDirectoryReplaced, cause)
+	conflict.Other = other
 	conflict.SupportedResolutions = []ResolutionChoice{ResolutionKeepTarget}
 	return conflict, nil
 }
@@ -228,7 +233,8 @@ func (l *landingPreview) refuseTogether() error {
 		_, chosen := l.choices[placed.asked]
 		otherSpelling := respells(kept, placed.asked) && l.plan.names.samePlace(l.plan.rooted(kept), l.plan.rooted(placed.asked))
 		if isKept && kept != placed.asked && (!chosen || otherSpelling) {
-			conflict := newConflict(at.entry, at.current, ConflictSharedTarget, fmt.Sprintf("in the project this is the same place as %s, which is kept", kept.Rel))
+			conflict := newConflict(at.entry, at.current, ConflictSharedTarget, CauseSamePlaceKept)
+			conflict.Other = kept
 			conflict.SupportedResolutions = []ResolutionChoice{ResolutionKeepTarget, ResolutionApplyWorker}
 			refused = append(refused, *conflict)
 			continue
@@ -241,7 +247,8 @@ func (l *landingPreview) refuseTogether() error {
 			return err
 		}
 		if keptOut {
-			conflict := newConflict(at.entry, at.current, ConflictTypeMismatch, fmt.Sprintf("%s, which this is in, is kept as it is, and the project does not have it", absent.Rel))
+			conflict := newConflict(at.entry, at.current, ConflictTypeMismatch, CauseInAbsentFolder)
+			conflict.Other = absent
 			conflict.SupportedResolutions = []ResolutionChoice{ResolutionKeepTarget}
 			refused = append(refused, *conflict)
 			continue
@@ -251,7 +258,8 @@ func (l *landingPreview) refuseTogether() error {
 			return err
 		}
 		if blocked && !l.refusedAt(folder) {
-			conflict := newConflict(at.entry, at.current, ConflictTypeMismatch, fmt.Sprintf("%s, which this is in, is not a folder in the project", folder.Rel))
+			conflict := newConflict(at.entry, at.current, ConflictTypeMismatch, CauseInNoFolder)
+			conflict.Other = folder
 			conflict.SupportedResolutions = []ResolutionChoice{ResolutionKeepTarget}
 			refused = append(refused, *conflict)
 		}

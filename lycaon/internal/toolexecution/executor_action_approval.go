@@ -40,6 +40,7 @@ func (e *Approvals) awaitApproval(
 			ActionEntry:        tc.Invocation.ActionEntry,
 			Args:               args,
 			Files:              append(filesFromArgs(tool, args, tc.Invocation.PathArguments, tc.Invocation.NativeOperation), policyWritePaths(confReq)...),
+			EntryFiles:         append(EntryApprovalFiles(tool, args, tc), policyWritePaths(confReq)...),
 			ResolvedFiles:      append(ResolvedApprovalFiles(tool, args, tc), policyWritePaths(confReq)...),
 			NativePathTargets:  nativePathTargetsFromArgs(tool, args, tc.Invocation.NativeOperation),
 			ApprovedFileAccess: append([]pathgrant.Path(nil), tc.Files.ApprovedFileAccess...),

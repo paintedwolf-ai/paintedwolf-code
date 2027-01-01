@@ -466,8 +466,10 @@ func kotlinScanAutoSemicolon(lexer *gotreesitter.ExternalLexer, validSymbols []b
 
 	case '/':
 		lexer.Advance(true)
-		// Line or block comment after newline = ASI.
-		return lexer.Lookahead() == '/' || lexer.Lookahead() == '*'
+		if lexer.Lookahead() == '/' {
+			return !kotlinContinuesAfterLineComments(lexer)
+		}
+		return lexer.Lookahead() == '*'
 
 	case '+', '-':
 		return true
@@ -518,6 +520,31 @@ func kotlinScanAutoSemicolon(lexer *gotreesitter.ExternalLexer, validSymbols []b
 
 	default:
 		return true
+	}
+}
+
+// kotlinContinuesAfterLineComments starts at the second slash of a line comment
+// and reports whether the code after it and further line comments can only go on
+// with the expression before it, as in a call chain with a comment between calls.
+func kotlinContinuesAfterLineComments(lexer *gotreesitter.ExternalLexer) bool {
+	for {
+		for ch := lexer.Lookahead(); ch != 0 && ch != '\n' && ch != '\r'; ch = lexer.Lookahead() {
+			lexer.Advance(true)
+		}
+		for unicode.IsSpace(lexer.Lookahead()) {
+			lexer.Advance(true)
+		}
+		switch lexer.Lookahead() {
+		case ',', '.', '*', '%', '>', '<', '=', '?', '|', '&':
+			return true
+		case '/':
+			lexer.Advance(true)
+			if lexer.Lookahead() != '/' {
+				return false
+			}
+		default:
+			return false
+		}
 	}
 }
 

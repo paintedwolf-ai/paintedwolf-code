@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -30,19 +31,35 @@ func (m *Service) RepairPendingOutputsForSession(ctx context.Context, sessionID 
 	})
 }
 
+// repairPendingOutputPages keeps an output that cannot be repaired, and the later
+// ones of its chat, for a later attempt and goes on with the other chats.
 func (m *Service) repairPendingOutputPages(ctx context.Context, list func(context.Context) ([]store.PendingModelOutputProjection, error)) error {
+	chats := bootrecovery.Items{Kind: "chat"}
+	failed := map[string]bool{}
 	for {
 		pending, err := list(ctx)
 		if err != nil {
-			return fmt.Errorf("list pending model output projections: %w", err)
+			return errors.Join(chats.Err(), fmt.Errorf("list pending model output projections: %w", err))
 		}
+		repaired := 0
 		for _, item := range pending {
-			if err := m.repairModelOutputProjection(ctx, item); err != nil {
+			sessionID := item.Output.SessionID
+			if failed[sessionID] {
+				continue
+			}
+			if err := chats.Settle(ctx, sessionID, func(ctx context.Context) error {
+				err := m.repairModelOutputProjection(ctx, item)
+				failed[sessionID] = err != nil
 				return err
+			}); err != nil {
+				return errors.Join(chats.Err(), err)
+			}
+			if !failed[sessionID] {
+				repaired++
 			}
 		}
-		if len(pending) < 256 {
-			return nil
+		if len(pending) < 256 || repaired == 0 {
+			return chats.Err()
 		}
 	}
 }

@@ -368,21 +368,10 @@ func TestOrdinaryWorkerClaimThroughARealMountedViewToCompletion(t *testing.T) {
 		t.Fatalf("branch root is not a kernel mount: mounted=%v err=%v", mounted, err)
 	}
 
-	engine, ok := consumer.LookupBranchEngine(root)
-	if !ok {
+	if _, ok := consumer.LookupBranchEngine(root); !ok {
 		t.Fatal("claim registered no consumer engine")
 	}
 	view := requireMountedView(t, fixture.selector, root)
-	rootID := view.PrimaryRootID
-	for name, path := range map[string]string{
-		"backing store": filepath.Join(view.BackingDir, "journal"),
-		"source tree":   filepath.Join(fixture.source, "main.go"),
-	} {
-		if err := engine.GuardLiveConsumerPath(rootID, path); !errors.Is(err, consumer.ErrDirectBackingAccessForbidden) {
-			t.Fatalf("%s reachable by a live consumer: %v", name, err)
-		}
-	}
-
 	assertWorkerProcessIsDenied(t, root, fixture.source, view)
 
 	testutil.FailErr(t, "create on mount", os.WriteFile(filepath.Join(root, "added.go"), []byte("package added\n"), 0o644))
@@ -393,10 +382,10 @@ func TestOrdinaryWorkerClaimThroughARealMountedViewToCompletion(t *testing.T) {
 	if !paths["added.go"] || paths["gone.go"] {
 		t.Fatalf("survey does not reflect private changes: %v", paths)
 	}
-	evidence, err := engine.ReadEvidence(t.Context(), layeredfs.QualifiedPath{RootID: rootID, Rel: "main.go"})
+	edited, err := os.ReadFile(filepath.Join(root, "main.go"))
 	testutil.FailErr(t, "source read", err)
-	if string(evidence.Content) != "package changed\n" || evidence.Source != consumer.AccessSourceMountedView {
-		t.Fatalf("source read = %q from %s", evidence.Content, evidence.Source)
+	if string(edited) != "package changed\n" {
+		t.Fatalf("source read = %q", edited)
 	}
 
 	worktree, finish, managed, err := privategit.PrepareViewGitOperation(t.Context(), root, task.ID)

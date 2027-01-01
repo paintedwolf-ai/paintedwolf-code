@@ -24,13 +24,6 @@ type PromotionVersionGuard struct {
 	ProgressRootID   string
 }
 
-// GuardedMessagePromoter promotes a provisional message to the transcript only
-// if the observed worker parent generation and progress document version still
-// match inside the same immediate SQLite write transaction.
-type GuardedMessagePromoter interface {
-	PromoteMessageIfCurrent(ctx context.Context, sessionID, messageID string, msg api.Message, guard PromotionVersionGuard) (api.Message, error)
-}
-
 // TranscriptRepository persists canonical messages and their durable presentation metadata.
 type TranscriptRepository interface {
 	AppendDraftVersion(ctx context.Context, sessionID, slotID, body, outcomeCode string) (int, error)
@@ -59,6 +52,7 @@ type TranscriptRepository interface {
 	ReadSourceTurn(ctx context.Context, id string, number int) (messageview.SourceTurn, error)
 	ReplaceScreenedMessage(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error)
 	ReplaceScreenedMessageIfCurrent(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error)
+	StoreAnswer(ctx context.Context, sessionID, messageID string, msg api.Message, guard *PromotionVersionGuard) (api.Message, error)
 	StampMessageScreenGeneration(ctx context.Context, sessionID, messageID string, generation uint64) error
 	ToolResultMessageID(ctx context.Context, sessionID, toolCallID string) (string, error)
 	HoldsToolCall(ctx context.Context, sessionID, toolCallID string) (bool, error)

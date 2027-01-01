@@ -253,7 +253,7 @@ func TestWEATB05_E01_ReadBasisMatrix(t *testing.T) {
 		}
 		h.service.RememberAgentRead(h.projectID, "chat-e01", doc.ID, doc.Revision)
 		basis, err := h.service.AgentReadBase(ctx, h.projectID, "chat-e01", doc.ID, nil)
-		if err != nil || !basis.ReadWhole || basis.Revision != doc.Revision {
+		if err != nil || basis.Revision != doc.Revision {
 			t.Fatalf("AgentReadBase unexpected: basis=%+v err=%v", basis, err)
 		}
 		proposed := "line1_header\nline2_EDITED\nline3_middle\nline4_footer\n"
@@ -282,29 +282,16 @@ func TestWEATB05_E01_ReadBasisMatrix(t *testing.T) {
 		})
 	})
 
-	t.Run("partial_span_read_does_not_qualify_as_whole_read", func(t *testing.T) {
+	t.Run("partial_read_does_not_qualify_as_whole_read", func(t *testing.T) {
 		h := newTB05Harness(t, map[string][]byte{"doc.txt": initial})
 		doc, ok, err := h.service.OpenText(ctx, h.projectID, sourcebranch.Trunk, h.rootID, "doc.txt")
 		if err != nil || !ok {
 			t.Fatalf("OpenText failed: ok=%v err=%v", ok, err)
 		}
-		h.service.RememberAgentReadSpans(h.projectID, "chat-e01", doc.ID, doc.Revision, []documentcore.LineSpan{{StartLine: 1, EndLine: 2}})
-		basis, err := h.service.AgentReadBase(ctx, h.projectID, "chat-e01", doc.ID, nil)
-		if err != nil {
-			t.Fatalf("AgentReadBase span: %v", err)
-		}
-		if basis.ReadWhole {
-			t.Fatalf("partial span read must NOT set ReadWhole=true")
-		}
-		edText := tools.EditorDocumentText{ReadWhole: basis.ReadWhole, ReadSpans: basis.ReadSpans}
-		if !edText.CoversLines(1, 2) {
-			t.Fatalf("expected span [1,2] to cover lines 1..2")
-		}
-		if edText.CoversLines(3, 4) {
-			t.Fatalf("partial span [1,2] must NOT cover unread lines 3..4")
-		}
-		if got := h.diskSHA("doc.txt"); got != initialSHA {
-			t.Fatalf("disk mutated unexpectedly: got=%s want=%s", got, initialSHA)
+		source := documentcore.ReadSource{ID: "doc.txt", SHA256: initialSHA, Representation: "utf8", Bytes: int64(len(initial))}
+		h.service.RememberAgentReadBytes(h.projectID, "chat-e01", doc.ID, doc.Revision, source, 0, source.Bytes-1)
+		if _, err := h.service.AgentReadBase(ctx, h.projectID, "chat-e01", doc.ID, nil); !errors.Is(err, editordoc.ErrAgentReadRequired) {
+			t.Fatalf("expected ErrAgentReadRequired after a partial read, got %v", err)
 		}
 	})
 

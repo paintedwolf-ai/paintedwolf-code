@@ -166,7 +166,7 @@ func editorDocumentText(d *editordoc.Document) tools.EditorDocumentText {
 	}
 	return tools.EditorDocumentText{
 		ID: d.ID, FileID: d.FileID, RootID: d.RootID, Path: d.Path,
-		Revision: d.Revision, Text: d.Draft, BaseSHA256: base, Encoding: d.Encoding, EOL: d.EOL, Diverged: d.Diverged, Absent: d.Absent, IsItsFile: d.IsItsFile(), ReadWhole: true,
+		Revision: d.Revision, Text: d.Draft, BaseSHA256: base, Encoding: d.Encoding, EOL: d.EOL, Diverged: d.Diverged, Absent: d.Absent, IsItsFile: d.IsItsFile(),
 	}
 }
 
@@ -190,14 +190,6 @@ func (a editorDocumentsAdapter) PreviewAgentEdits(ctx context.Context, projectID
 
 func (a editorDocumentsAdapter) RememberAgentRead(projectID, sessionID string, document tools.EditorDocumentText) {
 	a.service.RememberAgentRead(projectID, sessionID, document.ID, document.Revision)
-}
-
-func (a editorDocumentsAdapter) RememberAgentReadSpans(projectID, sessionID string, document tools.EditorDocumentText, spans []documentcore.LineSpan) {
-	converted := make([]documentcore.LineSpan, len(spans))
-	for i, s := range spans {
-		converted[i] = documentcore.LineSpan{StartLine: s.StartLine, EndLine: s.EndLine}
-	}
-	a.service.RememberAgentReadSpans(projectID, sessionID, document.ID, document.Revision, converted)
 }
 
 func (a editorDocumentsAdapter) RememberAgentReadBytes(projectID, sessionID string, document tools.EditorDocumentText, source documentcore.ReadSource, start, end int64) {
@@ -234,29 +226,21 @@ func (a editorDocumentsAdapter) AgentReadBase(ctx context.Context, projectID, se
 	if err != nil {
 		return tools.EditorDocumentText{}, err
 	}
-	text := editorDocumentText(d.Document)
-	text.ReadWhole = d.ReadWhole
-	text.ReadSpans = append([]documentcore.LineSpan(nil), d.ReadSpans...)
-	return text, nil
+	return editorDocumentText(d), nil
 }
 
 // AdvanceAgentRead moves the basis to text the agent authored in full and
 // withdraws it when the accepted result carries anyone else's text.
 func (a editorDocumentsAdapter) AdvanceAgentRead(projectID, sessionID string, frozen *tools.AgentReadBases, edit tools.EditorDocumentEdit, document tools.EditorDocumentText) {
 	if document.Text == strings.ReplaceAll(edit.Content, "\r\n", "\n") {
-		if !document.ReadWhole {
-			a.service.DropAgentRead(projectID, sessionID, document.ID)
-			a.RememberAgentReadSpans(projectID, sessionID, document, document.ReadSpans)
-		} else {
-			a.service.RememberAgentRead(projectID, sessionID, document.ID, document.Revision)
-		}
-		frozen.AdvanceBasis(document.ID, documentcore.ReadBasis{Revision: document.Revision, Whole: document.ReadWhole, Spans: document.ReadSpans})
+		a.service.RememberAgentRead(projectID, sessionID, document.ID, document.Revision)
+		frozen.AdvanceBasis(document.ID, document.Revision)
 		return
 	}
 	a.service.DropAgentRead(projectID, sessionID, document.ID)
 	frozen.Forget(document.ID)
 }
 
-func (a editorDocumentsAdapter) FreezeAgentReads(projectID, sessionID string) map[string]documentcore.ReadBasis {
+func (a editorDocumentsAdapter) FreezeAgentReads(projectID, sessionID string) map[string]int64 {
 	return a.service.FreezeAgentReads(projectID, sessionID)
 }

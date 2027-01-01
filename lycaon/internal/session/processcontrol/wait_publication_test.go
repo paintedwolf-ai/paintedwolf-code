@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -14,7 +16,10 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/await/awaittest"
 	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -101,6 +106,34 @@ func TestHandlesRunningHoldsUntilTerminalReportPublishesAndEmitsValueFreePhase(t
 	testutil.FailErr(t, "marshal phases", mErr)
 	if strings.Contains(string(raw), secretOutput) {
 		t.Fatalf("phase record leaked command output: %s", string(raw))
+	}
+}
+
+// A terminal is not among the recorded runs, and its end is still found by
+// whoever asks after it.
+func TestTheEndOfATerminalIsFoundAfterwards(t *testing.T) {
+	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
+	f := &completionFixture{}
+	service := newCompletionFixtureService(t, f)
+	service.Background = bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{Runs: service.Runs, Complete: service.HandleCommandCompletion})
+	t.Cleanup(func() { _ = service.Background.Lifecycle.Close(context.Background()) })
+	dir := t.TempDir()
+	script := filepath.Join(dir, "once.sh")
+	testutil.FailErr(t, "write script", os.WriteFile(script, []byte("#!/bin/sh\nexit 0\n"), 0o755))
+	handle, err := service.Background.Terminal.StartPTY(t.Context(), "session", "", testdbseed.DefaultProjectID, hostcmd.Request{
+		Launch: exec.HostLaunch("terminal end test"), ProjectDir: dir, Stages: []exec.Stage{{Name: script}},
+	}, hostcmd.NewRunner(), exec.WinSize{}, confine.SpawnFacts{})
+	testutil.FailErr(t, "open terminal", err)
+	_, _, err = service.Background.Lifecycle.Wait(t.Context(), "session", handle)
+	testutil.FailErr(t, "wait for the terminal", err)
+
+	if service.HandlesRunning("session", []string{handle}) {
+		t.Error("an ended terminal still counts as running")
+	}
+	for name, reader := range map[string]*Service{"this process": service, "a later process": New(service.database, f, f, f, f)} {
+		if got, known, err := reader.ProcessCompletion(t.Context(), "session", handle); err != nil || !known || got.Handle != handle {
+			t.Errorf("%s reads %+v, known=%v, err=%v", name, got, known, err)
+		}
 	}
 }
 

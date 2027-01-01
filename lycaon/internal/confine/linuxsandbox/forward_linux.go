@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/linuxbus"
 
@@ -148,6 +149,8 @@ type supervisor struct {
 	// announce receives them before the target can start.
 	helpers  []int
 	announce func(helpers []int)
+	// started is set by the sandbox's first program start, which is its own.
+	started atomic.Bool
 	// targets keeps sandbox processes' handles across their calls.
 	targets *targetHandles
 	// beforeSocketConnect is an in-process synchronization seam; it is never

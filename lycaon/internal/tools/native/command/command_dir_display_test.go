@@ -79,21 +79,20 @@ func TestRejectPwdEnvMismatchNamesBothDirectoriesInDisplayForm(t *testing.T) {
 	cwd := filepath.Join(app, "src")
 	testutil.FailErr(t, "create cwd", os.MkdirAll(cwd, 0o755))
 
-	for _, args := range []map[string]any{
-		{},
-		{"env": map[string]any{"HOME": "/home/agent"}},
-		{"env": map[string]any{"PWD": ""}},
-		{"env": map[string]any{"PWD": 7}},
-		{"env": map[string]any{"PWD": cwd}},
-		{"env": map[string]any{"PWD": "."}},
+	for _, env := range []map[string]string{
+		nil,
+		{"HOME": "/home/agent"},
+		{"PWD": ""},
+		{"PWD": cwd},
+		{"PWD": "."},
 	} {
-		if reject := rejectPwdEnvMismatch(tctx, args, "make", cwd, "src"); reject != nil {
-			t.Fatalf("args %v rejected: %+v", args, reject)
+		if reject := rejectPwdEnvMismatch(tctx, env, "make", cwd, "src"); reject != nil {
+			t.Fatalf("env %v rejected: %+v", env, reject)
 		}
 	}
 
 	wantLibPkg := filepath.Join(lib, "pkg")
-	reject := rejectPwdEnvMismatch(tctx, map[string]any{"env": map[string]any{"PWD": wantLibPkg}}, "make", cwd, "src")
+	reject := rejectPwdEnvMismatch(tctx, map[string]string{"PWD": wantLibPkg}, "make", cwd, "src")
 	if reject == nil || reject.Code != policycode.CommandPwdNotCwd {
 		t.Fatalf("mismatched PWD = %+v, want COMMAND_PWD_NOT_CWD", reject)
 	}
@@ -102,7 +101,7 @@ func TestRejectPwdEnvMismatchNamesBothDirectoriesInDisplayForm(t *testing.T) {
 	}
 
 	wantOther := filepath.Join(app, "other")
-	relative := rejectPwdEnvMismatch(tctx, map[string]any{"env": map[string]any{"PWD": "../other"}}, "make", cwd, "src")
+	relative := rejectPwdEnvMismatch(tctx, map[string]string{"PWD": "../other"}, "make", cwd, "src")
 	if relative == nil || relative.Data["pwd"] != wantOther {
 		t.Fatalf("relative PWD rejection = %+v, want pwd resolved against cwd as %s", relative, wantOther)
 	}

@@ -33,7 +33,7 @@ var surfaceTools = map[string]toolExpectation{
 	},
 	"implement_synthesis": {
 		requires: []string{"command", "scan_pack", "scan_query", "render_view", "update_progress"},
-		forbids:  []string{"wait", "pack_board", "worker_cancel", "answer_decision", "promote_overlay", "reject_overlay", "preview_overlay"},
+		forbids:  []string{"pack_board", "worker_cancel", "answer_decision", "promote_overlay", "reject_overlay", "preview_overlay"},
 	},
 	"implement_park": {
 		// Every worker event re-enters this surface, so it stays closed.
@@ -60,7 +60,7 @@ var surfaceTools = map[string]toolExpectation{
 	"await_host":          {requires: []string{"worker_history", "ask_user"}, forbids: []string{"task", "workflow_advance", "workflow_transition"}},
 	"observe_investigate": {requires: []string{"command", "skills_read", "request_tools", "ask_user"}, forbids: []string{"terminal_open", "restore_version"}},
 	"observe_plan":        {requires: []string{"fanout_plan", "workflow_advance", "ask_user"}, forbids: []string{"task"}},
-	"observe_synthesis":   {requires: []string{"command", "read_findings", "update_progress"}, forbids: []string{"wait", "worker_cancel", "answer_decision", "render_view"}},
+	"observe_synthesis":   {requires: []string{"command", "read_findings", "update_progress"}, forbids: []string{"worker_cancel", "answer_decision", "render_view"}},
 }
 
 func TestCoordinatorSurfaceTools(t *testing.T) {
@@ -91,6 +91,10 @@ func TestCoordinatorSurfaceTools(t *testing.T) {
 			}
 			if slices.Contains(tools, "task") {
 				want.requires = append(slices.Clone(want.requires), "answer_decision", "worker_cancel", "wait")
+			}
+			// A command can leave a job running.
+			if slices.Contains(tools, "command") {
+				want.requires = append(slices.Clone(want.requires), "command_output", "wait")
 			}
 			for _, tool := range want.requires {
 				if !slices.Contains(tools, tool) {

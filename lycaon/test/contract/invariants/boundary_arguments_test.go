@@ -99,6 +99,30 @@ func probe() { args := []string{verb}; exec.Command(program, args...) }
 				"lycaon/internal/testutil/gittest/repo.go": "package gittest\n",
 			},
 		},
+		"repository beside a variable": {
+			"repository-fixtures-stay-centralized", "internal/app/fixture_test.go",
+			`package app
+import "os/exec"
+const program, verb = "git", "$"
+func probe(dir string) { exec.Command(program, "-C", dir, verb) }
+`, "init", "status", 4, map[string]string{
+				"lycaon/internal/configlayout/root.go":     "package configlayout\nfunc FindModuleRoot() {}\n",
+				"lycaon/internal/testutil/root.go":         "package testutil\nfunc CheckoutRoot() {}\n",
+				"lycaon/internal/testutil/gittest/repo.go": "package gittest\n",
+			},
+		},
+		"repository beside a variable of its name": {
+			"repository-fixtures-stay-centralized", "internal/app/fixture_test.go",
+			`package app
+import "os/exec"
+const program, verb = "git", "$"
+func probe() { exec.Command(program, verb); for _, verb := range []string{"log"} { _ = verb } }
+`, "init", "status", 4, map[string]string{
+				"lycaon/internal/configlayout/root.go":     "package configlayout\nfunc FindModuleRoot() {}\n",
+				"lycaon/internal/testutil/root.go":         "package testutil\nfunc CheckoutRoot() {}\n",
+				"lycaon/internal/testutil/gittest/repo.go": "package gittest\n",
+			},
+		},
 	} {
 		tc.run(t, name)
 	}

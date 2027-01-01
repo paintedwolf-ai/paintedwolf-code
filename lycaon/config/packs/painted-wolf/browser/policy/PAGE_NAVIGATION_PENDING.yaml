@@ -1,0 +1,19 @@
+spec_version: "1.0"
+id: PAGE_NAVIGATION_PENDING
+kind: policy
+on: tool.post_invoke
+selector: {}
+requires_facts: [paintedwolf.navigation_method, paintedwolf.navigation_pending, paintedwolf.navigation_url]
+when: paintedwolf.navigation_pending
+effect: warn
+x-paintedwolf-category: informational
+x-paintedwolf-emit: guard:visual_capture
+message: The page is still loading its next document
+what: 'The page has sent {{ paintedwolf.navigation_method }} {{ paintedwolf.navigation_url }} and is still loading it, so this result ends on the document before it. Repeating what started the request can send it twice.'
+x-paintedwolf-scenarios:
+  - id: order_form_sent
+    vars:
+      tool: page_act
+      navigation_pending: true
+      navigation_method: POST
+      navigation_url: http://127.0.0.1:3000/orders

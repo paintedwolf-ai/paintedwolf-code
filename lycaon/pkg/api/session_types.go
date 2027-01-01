@@ -739,16 +739,27 @@ func (t *ToolResult) PrimaryCode() string {
 	return t.Codes[0]
 }
 
+// ChangedFiles reports whether the call created, changed, moved or removed a
+// file or folder outside the chat's scratch folder.
+func (t *ToolResult) ChangedFiles() bool {
+	switch {
+	case t == nil:
+		return false
+	case t.FilesChanged != nil:
+		return *t.FilesChanged
+	}
+	return len(t.FileEdits) > 0 || t.FileEditsOmitted > 0
+}
+
 // HasDurableEffect reports whether the result records an effect that
 // outlives the call: a worker dispatch, an overlay promotion, a recorded
-// verdict, or file edits and their previews. Failed calls can still carry
+// verdict, or file changes and their previews. Failed calls can still carry
 // these. A field that records a new durable effect belongs here.
 func (t *ToolResult) HasDurableEffect() bool {
 	return t != nil && (t.Dispatch != nil ||
 		t.OverlayPromotion != nil ||
 		t.Verdict != nil ||
-		t.FileEditsOmitted > 0 ||
-		len(t.FileEdits) > 0 ||
+		t.ChangedFiles() || len(t.FileEdits) > 0 || t.FileEditsOmitted > 0 ||
 		len(t.FileEditPreviews) > 0 ||
 		len(t.PromotionPreviews) > 0)
 }

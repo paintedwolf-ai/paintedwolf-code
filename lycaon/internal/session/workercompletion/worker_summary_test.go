@@ -82,7 +82,7 @@ func TestEvaluateWorkerSummaryCompleteAfterWrite(t *testing.T) {
 				{ID: "tc1", Name: "write", Args: map[string]any{"path": "game.py"}},
 			},
 		},
-		{Role: api.MessageRoleTool, Content: "wrote game.py", ToolResult: &api.ToolResult{ToolCallID: "tc1", Outcome: api.ToolResultOutcomeCompleted}},
+		{Role: api.MessageRoleTool, Content: "wrote game.py", ToolResult: &api.ToolResult{ToolCallID: "tc1", Outcome: api.ToolResultOutcomeCompleted, FilesChanged: new(true)}},
 	}
 	eval, workerEvalErr := workercompletion.EvaluateWorkerSummary(context.Background(), workerSummaryEval(t, workercompletion.WorkerSummaryEvalInput{
 		AgentType: orchestration.ProfileImplementer,
@@ -268,7 +268,7 @@ func TestEvaluateWorkerSummaryImplementerWroteArtifactIsComplete(t *testing.T) {
 				{ID: "tc1", Name: "write", Args: map[string]any{"path": "src/a.go"}},
 			},
 		},
-		{Role: api.MessageRoleTool, Content: "wrote src/a.go", ToolResult: &api.ToolResult{ToolCallID: "tc1", Content: "wrote src/a.go", Outcome: api.ToolResultOutcomeCompleted}},
+		{Role: api.MessageRoleTool, Content: "wrote src/a.go", ToolResult: &api.ToolResult{ToolCallID: "tc1", Content: "wrote src/a.go", Outcome: api.ToolResultOutcomeCompleted, FilesChanged: new(true)}},
 	}
 	eval, workerEvalErr := workercompletion.EvaluateWorkerSummary(context.Background(), workerSummaryEval(t, workercompletion.WorkerSummaryEvalInput{
 		AgentType: orchestration.ProfileImplementer,
@@ -605,7 +605,7 @@ func implementerSummaryMessages() []api.Message {
 			},
 		},
 		{Role: api.MessageRoleTool, Content: readJSON, ToolResult: &api.ToolResult{ToolCallID: "tc1", Content: readJSON, Outcome: api.ToolResultOutcomeCompleted}},
-		{Role: api.MessageRoleTool, Content: "wrote f.go", ToolResult: &api.ToolResult{ToolCallID: "tc2", Content: "wrote f.go", Outcome: api.ToolResultOutcomeCompleted}},
+		{Role: api.MessageRoleTool, Content: "wrote f.go", ToolResult: &api.ToolResult{ToolCallID: "tc2", Content: "wrote f.go", Outcome: api.ToolResultOutcomeCompleted, FilesChanged: new(true)}},
 	}
 }
 

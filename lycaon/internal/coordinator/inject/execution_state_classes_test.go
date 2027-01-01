@@ -47,7 +47,7 @@ func TestPrerequisitesFollowPolicyDeclarations(t *testing.T) {
 		for _, tool := range []string{toolcontract.ToolUpdateProgress, toolcontract.ToolRequestTools} {
 			rejected := executionReceipt(toolcontract.ToolWrite, "rejected", api.InvocationStatusRejected, code)
 			later := executionReceipt(tool, "later", api.InvocationStatusCompleted, "")
-			ops := projectExecutionState(t.Context(), []api.Message{rejected, later}, "").Operations
+			ops := projectExecutionState(t.Context(), []api.Message{rejected, later}, ExecutionStateScope{}).Operations
 			noted := len(ops) > 0 && (ops[0].ChecklistAfter || ops[0].ToolRequestAfter)
 			if want := props.PrerequisiteTool == tool; noted != want {
 				t.Errorf("%s then %s: prerequisite noted = %v, declared %q", code, tool, noted, props.PrerequisiteTool)

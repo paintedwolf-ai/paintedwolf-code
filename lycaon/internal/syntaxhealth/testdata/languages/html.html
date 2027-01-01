@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Orders &amp; rows</title>
+  <style>@media (min-width: 30em) { .row > a:hover { color: red; } }</style>
+  <script>const keep = (a, b) => { if (a < b && b > 1) { return `<b>${a}</b>`; } };</script>
+</head>
+<body class=plain data-rows='{"a": [1, 2]}'>
+  <!-- rows -->
+  <ul><li>one<li>two</ul>
+  <table><tr><td colspan="2">a</td><td>b</td></tr></table>
+  <form action="/go?a=1&amp;b=2"><input type="text" disabled required value="x"><br>
+    <select><option selected>1<option>2</select><button onclick="keep(1, 2)">Go</button></form>
+  <svg viewBox="0 0 1 1"><path d="M0 0L1 1"/></svg>
+  <p>First<p>Second <em>nested <strong>text</strong></em>
+</body>
+</html>

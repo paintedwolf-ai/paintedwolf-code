@@ -437,8 +437,7 @@ func publishProfileAndRunnerScalars(
 	secretProcessEnvAdmitted bool,
 	deps *factToolRecorder,
 ) error {
-	writeTools := fileChangingTools(offeredSet, effects)
-	runnerMutates := commandEffectFlags(true, effects).mutation
+	writeTools := toolcontract.FileChangingTools(func(name string) bool { return offeredSet[name] }, effects)
 	pageControlTools := enabledToolFamilyMembers(offeredSet, "page")
 	retrievalTools := offeredRetrievalTools(offeredSet)
 	scanDrilldownTools := scanDrilldownToolsForCheck(offeredSet)
@@ -448,7 +447,7 @@ func publishProfileAndRunnerScalars(
 	}
 	deps.bool("private_tmp_programs", len(privateTmpPrograms) > 0, "command")
 	allReachable := toolNameSet(append(slices.Clone(offered), requestable...))
-	mutationCapable := toolSetMutationCapable(allReachable, runnerMutates)
+	mutationCapable := toolcontract.CanChangeFiles(func(name string) bool { return allReachable[name] }, effects)
 	connects := command.mutation && command.externalExec
 	localListenTools := runnerCapabilityTools(offered, effectiveSchemas, explicitProjected, toolcontract.CapabilityLocalListen, "capability_request.local_listen", connects)
 	loopbackConnectTools := runnerCapabilityTools(offered, effectiveSchemas, explicitProjected, toolcontract.CapabilityLoopbackConnect, "capability_request.loopback_connect", connects)
@@ -486,15 +485,6 @@ func publishProfileAndRunnerScalars(
 		PublishReaderScalar(buildPub, ReaderFactRunnerSocksProxyTools, deps.tools("runner_socks_proxy_tools", projectedSchemaTools(offered, effectiveSchemas, "socks_proxy", false))),
 		PublishReaderScalar(buildPub, ReaderFactRunnerWriteRootTools, deps.tools("runner_write_root_tools", runnerCapabilityTools(offered, effectiveSchemas, explicitProjected, toolcontract.CapabilityWriteRoot, "capability_request.write_root", command.mutation && command.externalExec))),
 	)
-}
-
-// fileChangingTools are the offered tools that may change files under effects.
-func fileChangingTools(offered map[string]bool, effects toolcontract.CommandEffects) []string {
-	order := nativeWriteTools
-	if commandEffectFlags(true, effects).mutation {
-		order = slices.Concat([]string{toolcontract.ToolCommand, toolcontract.ToolPython}, nativeWriteTools)
-	}
-	return orderedEnabledTools(order, offered)
 }
 
 func anyOfferedInClass(offered map[string]bool, class toolcontract.Class) bool {
@@ -546,7 +536,7 @@ func publishRoleReaderScalars(
 		if err != nil {
 			return err
 		}
-		return publishCoordinatorReaderFacts(coordPub, profiles, surfaceID, offered, requestable, offeredSet, effects, command, schemas, deps)
+		return publishCoordinatorReaderFacts(coordPub, profiles, surfaceID, offered, requestable, offeredSet, effects, schemas, deps)
 	}
 	workerPub, err := pub.ForSource(readerSourceWorkerFacts)
 	if err != nil {
@@ -607,7 +597,6 @@ func publishCoordinatorReaderFacts(
 	offered, requestable []string,
 	offeredSet map[string]bool,
 	effects toolcontract.CommandEffects,
-	command commandFlags,
 	schemas *toolschema.Config,
 	deps *factToolRecorder,
 ) error {
@@ -630,8 +619,7 @@ func publishCoordinatorReaderFacts(
 			return err
 		}
 		cv = CoordinatorSurfaceCardVars(card, offered, SurfaceReach{
-			ChangesFiles: len(fileChangingTools(offeredSet, effects)) > 0,
-			CommandRuns:  command.mutation || command.externalExec,
+			ChangesFiles: toolcontract.CanChangeFiles(func(name string) bool { return offeredSet[name] }, effects),
 			EveryPath:    toolcontract.SurfaceAdmitsProductWrites(surfaceID) || !sandbox.ScopeSet(scopeData.WriteGlobs),
 		})
 	}
@@ -639,17 +627,13 @@ func publishCoordinatorReaderFacts(
 		PublishReaderScalar(coordPub, ReaderFactReadGlobs, scopeData.ReadGlobs),
 		PublishReaderScalar(coordPub, ReaderFactWriteGlobs, scopeData.WriteGlobs),
 		PublishReaderScalar(coordPub, ReaderFactReadScopeSet, sandbox.ScopeSet(scopeData.ReadGlobs)),
-		PublishReaderScalar(coordPub, ReaderFactWriteScopeSet, sandbox.ScopeSet(scopeData.WriteGlobs)),
-		PublishReaderScalar(coordPub, ReaderFactLaneSSyncTools, deps.tools("lane_s_sync_tools", LaneSyncTools(offered))),
 		PublishReaderScalar(coordPub, ReaderFactVisualReviewCadence, "on_request"),
 		PublishReaderScalar(coordPub, ReaderFactRequestableCapabilities, reqCaps),
 		PublishReaderScalar(coordPub, ReaderFactSurfaceCardLabel, cv.Label),
 		PublishReaderScalar(coordPub, ReaderFactSurfaceCardRule, cv.Rule),
 		PublishReaderScalar(coordPub, ReaderFactSurfacePublishesText, cv.PublishesText),
-		PublishReaderScalar(coordPub, ReaderFactCardMayEdit, cv.MayEdit),
-		PublishReaderScalar(coordPub, ReaderFactCardMayRun, cv.MayRun),
+		PublishReaderScalar(coordPub, ReaderFactStepWrites, string(cv.Writes)),
 		PublishReaderScalar(coordPub, ReaderFactCardMayDispatch, cv.MayDispatch),
-		PublishReaderScalar(coordPub, ReaderFactCardOnlyTools, cv.OnlyTools),
 		PublishReaderScalar(coordPub, ReaderFactAgentTools, []map[string]any(nil)),
 		PublishReaderScalar(coordPub, ReaderFactWorkerCheckIns, []map[string]any(nil)),
 	)
@@ -681,17 +665,13 @@ func publishWorkerReaderFacts(
 		PublishReaderScalar(workerPub, ReaderFactReadGlobs, []string(nil)),
 		PublishReaderScalar(workerPub, ReaderFactWriteGlobs, slices.Clone(profile.WriteGlobs)),
 		PublishReaderScalar(workerPub, ReaderFactReadScopeSet, sandbox.ScopeSet(profile.ReadGlobs)),
-		PublishReaderScalar(workerPub, ReaderFactWriteScopeSet, sandbox.ScopeSet(profile.WriteGlobs)),
-		PublishReaderScalar(workerPub, ReaderFactLaneSSyncTools, []string(nil)),
 		PublishReaderScalar(workerPub, ReaderFactVisualReviewCadence, ""),
 		PublishReaderScalar(workerPub, ReaderFactRequestableCapabilities, reqCaps),
 		PublishReaderScalar(workerPub, ReaderFactSurfaceCardLabel, ""),
 		PublishReaderScalar(workerPub, ReaderFactSurfaceCardRule, ""),
 		PublishReaderScalar(workerPub, ReaderFactSurfacePublishesText, false),
-		PublishReaderScalar(workerPub, ReaderFactCardMayEdit, false),
-		PublishReaderScalar(workerPub, ReaderFactCardMayRun, false),
+		PublishReaderScalar(workerPub, ReaderFactStepWrites, ""),
 		PublishReaderScalar(workerPub, ReaderFactCardMayDispatch, false),
-		PublishReaderScalar(workerPub, ReaderFactCardOnlyTools, []string(nil)),
 		PublishReaderScalar(workerPub, ReaderFactAgentTools, toolsCtx),
 		PublishReaderScalar(workerPub, ReaderFactWorkerCheckIns, CheckInVars(CheckIns(slices.Concat(offered, requestable)))),
 	)

@@ -40,7 +40,10 @@ func reportTextIntent(tctx tools.ToolContext, resolved projectpaths.Resolved, st
 	tctx.Effects.Presence.Intents([]agentpresence.Intent{intent})
 }
 
-func recordLandedDocument(tctx tools.ToolContext, document tools.EditorDocumentText) {
+// recordLandedDocument records an edit that the open document of the file at
+// absPath took. Every way into an open document ends here.
+func recordLandedDocument(tctx tools.ToolContext, absPath string, document tools.EditorDocumentText) {
+	tctx.NoteFileChange(absPath)
 	if tctx.Effects.Presence != nil && document.ID != "" {
 		tctx.Effects.Presence.Landed([]agentpresence.Document{{ID: document.ID, Revision: document.Revision}})
 	}

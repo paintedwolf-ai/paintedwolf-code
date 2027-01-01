@@ -121,6 +121,7 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 			o.truncateSourceContext()
 		}
 	}
+	o.filesChanged = o.filesChanged || edits.filesChanged
 	if child.ChangedFiles.Incomplete {
 		o.ChangedFiles.Incomplete = true
 		o.truncateSourceContext()
@@ -176,6 +177,8 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 		o.Facts = o.Facts.WithPythonOutsidePaths(child.Facts.PythonOutsidePaths)
 		o.Facts = o.Facts.WithLostVersion(child.Facts.LostVersion)
 		o.Facts = o.Facts.WithSystemRefusal(child.Facts.SystemRefusal)
+		o.Facts = o.Facts.WithLeftOut(child.Facts.LeftOut...)
+		o.Facts.LeftOutMore = o.Facts.LeftOutMore || child.Facts.LeftOutMore
 		o.Facts = o.Facts.WithRecordOutcomeNotices(child.Facts.RecordOutcomeNotices...)
 		if child.Facts.RecordOutcomesUnknown {
 			o.Facts = o.Facts.WithRecordOutcomesUnknown(child.Facts.RecordOutcomeUnknownRelations...)
@@ -223,6 +226,7 @@ func (o *ToolInvocationOut) moveEditsLocked(taken *ToolInvocationOut) {
 	taken.FileEdits, o.FileEdits = o.FileEdits, nil
 	taken.FileEditsOmitted, o.FileEditsOmitted = o.FileEditsOmitted, 0
 	taken.omittedFileEdits = o.omittedFileEdits.TakeCommitted()
+	taken.filesChanged, o.filesChanged = o.filesChanged, false
 	taken.SourceContext, o.SourceContext = o.SourceContext, nil
 	taken.sourceLocations, o.sourceLocations = o.sourceLocations, nil
 }
@@ -234,11 +238,11 @@ func (o *ToolInvocationOut) StoreEditsWith(ctx context.Context, store func(ctx c
 	run := func(ctx context.Context) {
 		edits := &ToolInvocationOut{}
 		o.WithLock(func(o *ToolInvocationOut) {
-			if len(o.FileEdits) > 0 || o.FileEditsOmitted != 0 {
+			if o.filesChanged || len(o.FileEdits) > 0 || o.FileEditsOmitted != 0 {
 				o.moveEditsLocked(edits)
 			}
 		})
-		if len(edits.FileEdits) > 0 || edits.FileEditsOmitted != 0 {
+		if edits.filesChanged || len(edits.FileEdits) > 0 || edits.FileEditsOmitted != 0 {
 			store(ctx, edits)
 		}
 	}
@@ -456,6 +460,17 @@ func (o *ToolInvocationOut) spillChangedFile(ctx context.Context, absPath string
 	if _, err := o.ChangedFiles.spool.WriteContext(ctx, append(encoded, '\n')); err != nil {
 		o.ChangedFiles.Incomplete = true
 	}
+}
+
+// NoteFilesChanged states that the call changed a file beyond the chat's scratch folder.
+func (o *ToolInvocationOut) NoteFilesChanged() {
+	o.WithLock(func(o *ToolInvocationOut) { o.filesChanged = true })
+}
+
+// FilesChanged reports whether the call changed a file beyond the chat's scratch folder.
+func (o *ToolInvocationOut) FilesChanged() (changed bool) {
+	o.WithLock(func(o *ToolInvocationOut) { changed = o.filesChanged })
+	return changed
 }
 
 // WalkSpilledChangedFiles invokes fn only for entries spilled past

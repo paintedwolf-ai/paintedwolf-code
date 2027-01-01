@@ -109,6 +109,32 @@ func (q *Queries) CompleteFinalizingTurnsForSession(ctx context.Context, arg Com
 	return err
 }
 
+const getRunningTurnAttempt = `-- name: GetRunningTurnAttempt :one
+SELECT turn.id AS turn_id, attempt.id AS attempt_id,
+       CAST(COALESCE((
+           SELECT output.id FROM model_outputs output
+           WHERE output.turn_attempt_id = attempt.id
+           ORDER BY output.iteration DESC LIMIT 1
+       ), '') AS TEXT) AS output_id
+FROM session_turn_heads head
+JOIN turns turn ON turn.id = head.turn_id
+JOIN turn_attempts attempt ON attempt.id = turn.active_attempt_id
+WHERE head.session_id = ? AND turn.status = 'running' AND attempt.status = 'running'
+`
+
+type GetRunningTurnAttemptRow struct {
+	TurnID    string `json:"turn_id"`
+	AttemptID string `json:"attempt_id"`
+	OutputID  string `json:"output_id"`
+}
+
+func (q *Queries) GetRunningTurnAttempt(ctx context.Context, sessionID string) (GetRunningTurnAttemptRow, error) {
+	row := q.db.QueryRowContext(ctx, getRunningTurnAttempt, sessionID)
+	var i GetRunningTurnAttemptRow
+	err := row.Scan(&i.TurnID, &i.AttemptID, &i.OutputID)
+	return i, err
+}
+
 const interruptRunningTurnAttemptsForSession = `-- name: InterruptRunningTurnAttemptsForSession :exec
 UPDATE turn_attempts
 SET status = 'interrupted', error = 'host stopped during turn execution',
@@ -240,6 +266,58 @@ func (q *Queries) InterruptUnpublishedTurn(ctx context.Context, arg InterruptUnp
 	return result.RowsAffected()
 }
 
+const listAnsweredTurns = `-- name: ListAnsweredTurns :many
+SELECT turn.session_id, turn.id AS turn_id, attempt.id AS attempt_id,
+       CAST(COALESCE(CASE WHEN json_valid(attempt.checkpoint_json) THEN json_extract(attempt.checkpoint_json, '$.final_output_id') END, '') AS TEXT) AS output_id,
+       CAST(COALESCE(CASE WHEN json_valid(attempt.checkpoint_json) THEN json_extract(attempt.checkpoint_json, '$.result.MessageID') END, '') AS TEXT) AS message_id
+FROM session_turn_heads head
+JOIN turns turn ON turn.id = head.turn_id
+JOIN turn_attempts attempt ON attempt.id = turn.active_attempt_id
+WHERE (?1 = '' OR head.session_id = ?1)
+  AND attempt.status = 'complete'
+  AND CASE WHEN json_valid(attempt.checkpoint_json) THEN json_extract(attempt.checkpoint_json, '$.closeout_open') END = 1
+  AND NOT EXISTS (SELECT 1 FROM turn_attempt_closeouts closeout WHERE closeout.turn_attempt_id = attempt.id)
+ORDER BY turn.created_at, turn.id
+`
+
+type ListAnsweredTurnsRow struct {
+	SessionID string `json:"session_id"`
+	TurnID    string `json:"turn_id"`
+	AttemptID string `json:"attempt_id"`
+	OutputID  string `json:"output_id"`
+	MessageID string `json:"message_id"`
+}
+
+// Turns that ended with their stored answer and still lack their closeout.
+func (q *Queries) ListAnsweredTurns(ctx context.Context, sessionFilter interface{}) ([]ListAnsweredTurnsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listAnsweredTurns, sessionFilter)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAnsweredTurnsRow
+	for rows.Next() {
+		var i ListAnsweredTurnsRow
+		if err := rows.Scan(
+			&i.SessionID,
+			&i.TurnID,
+			&i.AttemptID,
+			&i.OutputID,
+			&i.MessageID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRecoveringTurnsForSession = `-- name: ListRecoveringTurnsForSession :many
 SELECT id, session_id, project_id, origin, input_json, status, revision,
        active_attempt_id, final_output_id, result_json, error,
@@ -282,6 +360,38 @@ func (q *Queries) ListRecoveringTurnsForSession(ctx context.Context, sessionID s
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTurnAttemptTools = `-- name: ListTurnAttemptTools :many
+SELECT receipt.tool_name
+FROM model_outputs output
+JOIN invocation_receipts receipt
+  ON receipt.session_id = output.session_id AND receipt.assistant_message_id = output.message_id
+WHERE output.turn_attempt_id = ?
+ORDER BY output.iteration, receipt.started_at, receipt.id
+`
+
+func (q *Queries) ListTurnAttemptTools(ctx context.Context, turnAttemptID string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listTurnAttemptTools, turnAttemptID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var tool_name string
+		if err := rows.Scan(&tool_name); err != nil {
+			return nil, err
+		}
+		items = append(items, tool_name)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -396,5 +506,25 @@ type RecoverRunningTurnsForSessionParams struct {
 
 func (q *Queries) RecoverRunningTurnsForSession(ctx context.Context, arg RecoverRunningTurnsForSessionParams) error {
 	_, err := q.db.ExecContext(ctx, recoverRunningTurnsForSession, arg.UpdatedAt, arg.CompletedAt, arg.SessionID)
+	return err
+}
+
+const reopenAnsweredTurn = `-- name: ReopenAnsweredTurn :exec
+UPDATE turn_attempts SET phase = 'model', checkpoint_json = '{}', updated_at = ?
+WHERE turn_attempts.status = 'running' AND turn_attempts.phase = 'finalizing' AND turn_attempts.id = (
+    SELECT turn.active_attempt_id
+    FROM session_turn_heads head JOIN turns turn ON turn.id = head.turn_id
+    WHERE head.session_id = ?
+)
+`
+
+type ReopenAnsweredTurnParams struct {
+	UpdatedAt string `json:"updated_at"`
+	SessionID string `json:"session_id"`
+}
+
+// A message taken into a turn that already stored its answer keeps the turn going.
+func (q *Queries) ReopenAnsweredTurn(ctx context.Context, arg ReopenAnsweredTurnParams) error {
+	_, err := q.db.ExecContext(ctx, reopenAnsweredTurn, arg.UpdatedAt, arg.SessionID)
 	return err
 }

@@ -328,15 +328,13 @@ type unrelated struct { inspectEntries func() }
 func (u unrelated) inspectRound() { u.inspectEntries() }
 `,
 	}
-	const deltaFile = "internal/layeredfs/consumer/delta.go"
+	const deltaFile = "internal/layeredfs/consumer/divergence.go"
 	const delta = "lycaon/" + deltaFile
 	files["lycaon/internal/layeredfs/core.go"] = "package layeredfs\ntype Core struct{}\nfunc (*Core) EnumerateChanges(bool){}"
 	files[delta] = `package consumer
 import fs "github.com/lycaon/lycaon/internal/layeredfs"
 type Engine struct{core *fs.Core}
-func(e *Engine) collectChangeDelta(){e.core.EnumerateChanges(false)}
-func(e *Engine) SurveyBranch(){e.collectChangeDelta()}
-func(e *Engine) ComputeDivergence(){e.core.EnumerateChanges(true)}
+func(e *Engine) Divergence(){e.core.EnumerateChanges(true)}
 `
 	const flushFile = "internal/layeredfs/adapter/eagercopy_sync.go"
 	files["lycaon/"+flushFile] = `package adapter
@@ -363,18 +361,16 @@ func (*statCapture) reconcileCoreEntries(core *fs.Core) { core.EnumerateChanges(
 e.core.EnumerateChanges(false)
 e.core.EnumerateChanges(flag)
 _=e.core.EnumerateChanges
-e.collectChangeDelta()
 }
 `
 	files["lycaon/"+flushFile] += "func (*statCapture) settle(core *fs.Core) { core.EnumerateChanges(false) }\n"
 	result = invariants.Evaluate(invariantstest.Fixture(t, files), rule)
-	invariantstest.Expect(t, result, invariantstest.Violates, 10)
+	invariantstest.Expect(t, result, invariantstest.Violates, 9)
 	invariantstest.ExpectSite(t, result.Violations, "lycaon/"+flushFile, 5, 50, invariants.ID{Call: "check", Finding: "violation", Key: flushFile + ":(*statCapture).settle:EnumerateChanges"})
-	for _, line := range []int{8, 9} {
+	for _, line := range []int{6, 7} {
 		invariantstest.ExpectSite(t, result.Violations, "lycaon/"+deltaFile, line, 8, invariants.ID{Call: "check", Finding: "violation", Key: deltaFile + ":(*Engine).report:EnumerateChanges"})
 	}
-	invariantstest.ExpectSite(t, result.Violations, "lycaon/"+deltaFile, 10, 10, invariants.ID{Call: "check", Finding: "violation", Key: deltaFile + ":(*Engine).report:EnumerateChanges"})
-	invariantstest.ExpectSite(t, result.Violations, "lycaon/"+deltaFile, 11, 3, invariants.ID{Call: "check", Finding: "violation", Key: deltaFile + ":(*Engine).report:collectChangeDelta"})
+	invariantstest.ExpectSite(t, result.Violations, "lycaon/"+deltaFile, 8, 10, invariants.ID{Call: "check", Finding: "violation", Key: deltaFile + ":(*Engine).report:EnumerateChanges"})
 	invariantstest.ExpectSite(t, result.Violations, "lycaon/"+workerFile, 11, 11, invariants.ID{Call: "check", Finding: "violation", Key: workerFile + ":replay:InspectBranch"})
 	invariantstest.ExpectSite(t, result.Violations, "lycaon/"+workerFile, 12, 4, invariants.ID{Call: "check", Finding: "violation", Key: workerFile + ":replay:inspectRound"})
 	invariantstest.ExpectSite(t, result.Violations, "lycaon/"+summaryFile, 8, 88, invariants.ID{Call: "check", Finding: "violation", Key: summaryFile + ":(*Summaries).Append:LiveProof"})

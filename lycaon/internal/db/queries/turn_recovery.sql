@@ -165,4 +165,45 @@ SELECT opening.submission_id FROM turn_submissions member
 JOIN turn_submissions opening ON opening.turn_id = member.turn_id
 WHERE member.submission_id = ? ORDER BY opening.position;
 
+-- name: GetRunningTurnAttempt :one
+SELECT turn.id AS turn_id, attempt.id AS attempt_id,
+       CAST(COALESCE((
+           SELECT output.id FROM model_outputs output
+           WHERE output.turn_attempt_id = attempt.id
+           ORDER BY output.iteration DESC LIMIT 1
+       ), '') AS TEXT) AS output_id
+FROM session_turn_heads head
+JOIN turns turn ON turn.id = head.turn_id
+JOIN turn_attempts attempt ON attempt.id = turn.active_attempt_id
+WHERE head.session_id = ? AND turn.status = 'running' AND attempt.status = 'running';
 
+-- A message taken into a turn that already stored its answer keeps the turn going.
+-- name: ReopenAnsweredTurn :exec
+UPDATE turn_attempts SET phase = 'model', checkpoint_json = '{}', updated_at = ?
+WHERE turn_attempts.status = 'running' AND turn_attempts.phase = 'finalizing' AND turn_attempts.id = (
+    SELECT turn.active_attempt_id
+    FROM session_turn_heads head JOIN turns turn ON turn.id = head.turn_id
+    WHERE head.session_id = ?
+);
+
+-- Turns that ended with their stored answer and still lack their closeout.
+-- name: ListAnsweredTurns :many
+SELECT turn.session_id, turn.id AS turn_id, attempt.id AS attempt_id,
+       CAST(COALESCE(CASE WHEN json_valid(attempt.checkpoint_json) THEN json_extract(attempt.checkpoint_json, '$.final_output_id') END, '') AS TEXT) AS output_id,
+       CAST(COALESCE(CASE WHEN json_valid(attempt.checkpoint_json) THEN json_extract(attempt.checkpoint_json, '$.result.MessageID') END, '') AS TEXT) AS message_id
+FROM session_turn_heads head
+JOIN turns turn ON turn.id = head.turn_id
+JOIN turn_attempts attempt ON attempt.id = turn.active_attempt_id
+WHERE (sqlc.arg(session_filter) = '' OR head.session_id = sqlc.arg(session_filter))
+  AND attempt.status = 'complete'
+  AND CASE WHEN json_valid(attempt.checkpoint_json) THEN json_extract(attempt.checkpoint_json, '$.closeout_open') END = 1
+  AND NOT EXISTS (SELECT 1 FROM turn_attempt_closeouts closeout WHERE closeout.turn_attempt_id = attempt.id)
+ORDER BY turn.created_at, turn.id;
+
+-- name: ListTurnAttemptTools :many
+SELECT receipt.tool_name
+FROM model_outputs output
+JOIN invocation_receipts receipt
+  ON receipt.session_id = output.session_id AND receipt.assistant_message_id = output.message_id
+WHERE output.turn_attempt_id = ?
+ORDER BY output.iteration, receipt.started_at, receipt.id;

@@ -158,6 +158,7 @@ func OpenHandler(pool *browser.Pool, pages *pagesession.Registry, bg *bgprocess.
 				Width: width, Height: height, Wait: in.Wait, Routes: in.Routes,
 				CaptureScope: captureScope(tctx),
 				Loopback:     loopbackPolicy(tctx),
+				AdmitFile:    admitFile(tctx),
 			})
 			if err != nil {
 				return "", mapBrowserReject(err)
@@ -210,7 +211,7 @@ func reopenHeld(ctx context.Context, pages *pagesession.Registry, tctx tools.Too
 	if err != nil || entry == nil || entry.Held == nil {
 		return nil, nil //nolint:nilerr // A page that stopped running is replaced by a fresh one.
 	}
-	entry.Held.SetLoopbackPolicy(loopbackPolicy(tctx))
+	limitToCall(entry.Held, tctx)
 	if err := entry.Held.Reload(ctx, width, height, in.Wait, in.Routes); err != nil {
 		return nil, mapBrowserReject(err)
 	}
@@ -276,6 +277,20 @@ func mapBrowserReject(err error) error {
 		return &toolrejection.ToolReject{Code: rej.Code, Data: rej.Data}
 	}
 	return err
+}
+
+// notePendingNavigation says that the page was still loading another document when the
+// result was taken.
+func notePendingNavigation(tctx tools.ToolContext, evidence browser.PageEvidence) {
+	pending := evidence.PendingNavigation
+	if pending == nil || tctx.Effects.Out == nil {
+		return
+	}
+	tctx.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) {
+		out.Facts = out.Facts.WithFeedback(policycode.PageNavigationPending, map[string]any{
+			"navigation_pending": true, "navigation_method": pending.Method, "navigation_url": pending.URL,
+		}, nil)
+	})
 }
 
 // recordedFailure carries a drive's rejection with any recording or completed

@@ -128,6 +128,7 @@ func (e *Boundary) ReviewRedirectRoot(ctx context.Context, tc tools.ToolContext,
 // the redirect write path.
 func (e *Boundary) redirectGranted(ctx context.Context, tc *tools.ToolContext, path string) bool {
 	e.readPathGrants(tc)
+	e.readPathRules(ctx, tc)
 	req := e.actionConfineRequest(ctx, *tc)
 	tc.Files.GrantedWriteRoots = req.GrantedWriteRoots
 	tc.Files.StandingWriteRoots = e.standingWriteRoots(ctx, *tc)

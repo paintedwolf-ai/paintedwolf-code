@@ -2,6 +2,7 @@ package browser
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"strings"
@@ -56,14 +57,14 @@ type aimResult struct {
 	Reach  json.RawMessage `json:"reach,omitempty"`
 	Target json.RawMessage `json:"target,omitempty"`
 	Rect   json.RawMessage `json:"rect,omitempty"`
+	// document is the one the target was found in.
+	document proto.NetworkLoaderID
 }
 
 // aim resolves a locator to the point trusted input should land on. A failed aim
 // returns the driver's report for the action result.
-func aim(page *rod.Page, loc ActionLocator, require string, timeoutMS int) (aimResult, json.RawMessage, error) {
-	opts := loc.driverArgs()
-	opts["require"] = require
-	raw, err := driverCall(page, "aim", withTimeout(opts, timeoutMS))
+func aim(page *rod.Page, method string, opts map[string]any) (aimResult, json.RawMessage, error) {
+	raw, err := driverCall(page, method, opts)
 	if err != nil || !driverOK(raw) {
 		return aimResult{}, raw, err
 	}
@@ -72,6 +73,26 @@ func aim(page *rod.Page, loc ActionLocator, require string, timeoutMS int) (aimR
 		return aimResult{}, nil, fmt.Errorf("decode aim: %w", err)
 	}
 	return out, raw, nil
+}
+
+// approach aims at a target and moves the pointer there. A page that moved to another
+// document meanwhile no longer has the target at that point, so it is aimed at again there.
+func approach(page *rod.Page, drive *pageDrive, method string, opts map[string]any, timeoutMS int) (aimResult, json.RawMessage, error) {
+	opts = withTimeout(opts, timeoutMS)
+	var aimed aimResult
+	var report json.RawMessage
+	document, found, err := findOnOneDocument(page, opts, func() (bool, error) {
+		var err error
+		if aimed, report, err = aim(page, method, opts); err != nil || !aimed.OK {
+			return false, err
+		}
+		return true, moveTo(page, drive, aimed.Point, pointerMoveSteps, "", 0)
+	})
+	if err != nil || !found {
+		return aimResult{}, report, err
+	}
+	aimed.document = document
+	return aimed, report, nil
 }
 
 func mouseButton(name string) (proto.InputMouseButton, error) {
@@ -159,6 +180,12 @@ func pointerResult(aimed aimResult, extra map[string]any) (json.RawMessage, erro
 	return literaljson.Marshal(out)
 }
 
+func (l ActionLocator) aimArgs(require string) map[string]any {
+	opts := l.driverArgs()
+	opts["require"] = require
+	return opts
+}
+
 func clickAction(page *rod.Page, drive *pageDrive, act CaptureAction) (json.RawMessage, error) {
 	button, err := mouseButton(act.Button)
 	if err != nil {
@@ -171,12 +198,9 @@ func clickAction(page *rod.Page, drive *pageDrive, act CaptureAction) (json.RawM
 	if count > maxClickCount {
 		return nil, fmt.Errorf("click count %d exceeds %d", count, maxClickCount)
 	}
-	aimed, report, err := aim(page, act.ActionLocator, "receive", act.TimeoutMS)
+	aimed, report, err := approach(page, drive, "aim", act.aimArgs("receive"), act.TimeoutMS)
 	if err != nil || !aimed.OK {
 		return report, err
-	}
-	if err := moveTo(page, drive, aimed.Point, pointerMoveSteps, "", 0); err != nil {
-		return nil, err
 	}
 	held, releases, err := holdModifiers(page, act.Modifiers)
 	if err != nil {
@@ -191,7 +215,7 @@ func clickAction(page *rod.Page, drive *pageDrive, act CaptureAction) (json.RawM
 				buttons = 0
 			}
 			if err := dispatchMouse(page, mouseEvent{kind: kind, at: aimed.Point, button: button, buttons: buttons, clicks: n, modifiers: held}); err != nil {
-				return nil, err
+				return nil, inputSent(err)
 			}
 		}
 	}
@@ -199,12 +223,9 @@ func clickAction(page *rod.Page, drive *pageDrive, act CaptureAction) (json.RawM
 }
 
 func hoverAction(page *rod.Page, drive *pageDrive, act CaptureAction) (json.RawMessage, error) {
-	aimed, report, err := aim(page, act.ActionLocator, "receive", act.TimeoutMS)
+	aimed, report, err := approach(page, drive, "aim", act.aimArgs("receive"), act.TimeoutMS)
 	if err != nil || !aimed.OK {
 		return report, err
-	}
-	if err := moveTo(page, drive, aimed.Point, pointerMoveSteps, "", 0); err != nil {
-		return nil, err
 	}
 	if err := pause(page, holdDuration(act.HoldMS)); err != nil {
 		return nil, err
@@ -216,23 +237,20 @@ func dragAction(page *rod.Page, drive *pageDrive, act CaptureAction) (json.RawMe
 	if (act.To == nil || act.To.empty()) == (act.By == nil) {
 		return nil, fmt.Errorf("drag requires exactly one of to or by")
 	}
-	from, report, err := aim(page, act.ActionLocator, "receive", act.TimeoutMS)
+	from, report, err := approach(page, drive, "aim", act.aimArgs("receive"), act.TimeoutMS)
 	if err != nil || !from.OK {
 		return report, err
 	}
-	if err := moveTo(page, drive, from.Point, pointerMoveSteps, "", 0); err != nil {
-		return nil, err
-	}
 	press := mouseEvent{kind: proto.InputDispatchMouseEventTypeMousePressed, at: from.Point, button: proto.InputMouseButtonLeft, buttons: 1, clicks: 1}
 	if err := dispatchMouse(page, press); err != nil {
-		return nil, err
+		return nil, inputSent(err)
 	}
 	release := func(at proto.Point) error {
 		return dispatchMouse(page, mouseEvent{kind: proto.InputDispatchMouseEventTypeMouseReleased, at: at, button: proto.InputMouseButtonLeft, clicks: 1})
 	}
 	if err := pause(page, holdDuration(act.HoldMS)); err != nil {
 		_ = release(from.Point)
-		return nil, err
+		return nil, inputSent(err)
 	}
 	var dest proto.Point
 	var dropTarget json.RawMessage
@@ -240,19 +258,23 @@ func dragAction(page *rod.Page, drive *pageDrive, act CaptureAction) (json.RawMe
 		dest = proto.Point{X: from.Point.X + act.By.X, Y: from.Point.Y + act.By.Y}
 	} else {
 		// The dragged element may cover its drop target, so the target only needs to be visible.
-		to, toReport, toErr := aim(page, *act.To, "visible", act.TimeoutMS)
+		to, toReport, toErr := aim(page, "aim", withTimeout(act.To.aimArgs("visible"), act.TimeoutMS))
 		if toErr != nil || !to.OK {
 			_ = release(drive.position())
-			return toReport, toErr
+			if toErr != nil {
+				return nil, inputSent(toErr)
+			}
+			return reportInputSent(toReport)
 		}
 		dest, dropTarget = to.Point, to.Target
 	}
 	if err := moveTo(page, drive, dest, dragSteps, proto.InputMouseButtonLeft, dragStepInterval); err != nil {
 		_ = release(drive.position())
-		return nil, err
+		return nil, inputSent(err)
 	}
-	if err := release(dest); err != nil {
-		return nil, err
+	moved := requireDocument(page, from.document)
+	if err := errors.Join(moved, release(dest)); err != nil {
+		return nil, inputSent(err)
 	}
 	extra := map[string]any{"drop_point": dest}
 	if len(dropTarget) > 0 {
@@ -270,26 +292,26 @@ func scrollAction(page *rod.Page, drive *pageDrive, act CaptureAction) (json.Raw
 		// Without a target the wheel turns over the middle of the viewport.
 		width, height := viewportOf(page)
 		aimed.Point = proto.Point{X: float64(width) / 2, Y: float64(height) / 2}
+		if err := moveTo(page, drive, aimed.Point, pointerMoveSteps, "", 0); err != nil {
+			return nil, err
+		}
 	} else {
 		var report json.RawMessage
 		var err error
 		// A wheel scrolls whatever sits under the pointer, so the target needs only to be visible.
-		aimed, report, err = aim(page, act.ActionLocator, "visible", act.TimeoutMS)
+		aimed, report, err = approach(page, drive, "aim", act.aimArgs("visible"), act.TimeoutMS)
 		if err != nil || !aimed.OK {
 			return report, err
 		}
-	}
-	if err := moveTo(page, drive, aimed.Point, pointerMoveSteps, "", 0); err != nil {
-		return nil, err
 	}
 	notches := int(math.Ceil(math.Max(math.Abs(act.By.X), math.Abs(act.By.Y)) / wheelNotchPx))
 	step := proto.Point{X: act.By.X / float64(notches), Y: act.By.Y / float64(notches)}
 	for i := 0; i < notches; i++ {
 		if err := dispatchMouse(page, mouseEvent{kind: proto.InputDispatchMouseEventTypeMouseWheel, at: aimed.Point, delta: step}); err != nil {
-			return nil, err
+			return nil, inputSent(err)
 		}
 		if err := pause(page, wheelNotchInterval); err != nil {
-			return nil, err
+			return nil, inputSent(err)
 		}
 	}
 	return pointerResult(aimed, map[string]any{"scrolled_by": act.By})
