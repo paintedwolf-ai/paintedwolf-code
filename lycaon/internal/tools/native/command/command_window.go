@@ -29,6 +29,35 @@ type commandWindow struct {
 	unobserved       []api.CommandFolderCoverage
 	fallbackGitRoots []gitrepo.AttachedRoot
 	fallbackOutside  []string
+	scratch          scratchListing
+}
+
+// scratchListing lists the session's scratch when a command that could fill it
+// has ended. A window does not state this: it may not open, and a worker's
+// leaves that worker's own scratch out.
+type scratchListing struct {
+	commands                sourceledger.CommandWindowOpener
+	projectID, session, dir string
+}
+
+func scratchListingFor(tctx tools.ToolContext) scratchListing {
+	return scratchListing{
+		commands: tctx.Source.Commands, projectID: tctx.Identity.ProjectID,
+		session: tctx.Identity.SessionID, dir: tctx.Host.SessionScratchDir,
+	}
+}
+
+func (l scratchListing) due() bool {
+	return l.commands != nil && l.projectID != "" && l.session != "" && l.dir != ""
+}
+
+func (l scratchListing) place(ctx context.Context) {
+	if !l.due() {
+		return
+	}
+	if err := l.commands.PlaceScratch(context.WithoutCancel(ctx), l.projectID, l.session, l.dir); err != nil {
+		slog.WarnContext(ctx, "scratch folder could not be listed", "session_id", l.session, "err", err)
+	}
 }
 
 // openCommandWindow opens the window for a primary-tree command, or an
@@ -44,6 +73,7 @@ func openCommandWindowWithOutside(ctx context.Context, tctx tools.ToolContext, t
 	fallback := commandWindow{
 		fallbackGitRoots: attachedGitRoots(tctx),
 		fallbackOutside:  outsidePaths(outside),
+		scratch:          scratchListingFor(tctx),
 	}
 	due, outsideOnly := commandWindowDue(tctx, outside)
 	if !due {
@@ -169,6 +199,7 @@ func commandWindowDue(tctx tools.ToolContext, outside []sourceledger.OutsideRoot
 // closeNow ends the window once the process has exited, detached from the
 // tool's cancellation so an interrupted call still lands its changes.
 func (w commandWindow) closeNow(ctx context.Context) {
+	w.scratch.place(ctx)
 	if w.open == nil {
 		invalidateUnobservedLinkedWriteRoots(w.fallbackGitRoots, w.fallbackOutside)
 		return
@@ -194,7 +225,7 @@ func (w commandWindow) fact() *hostcmd.SourceWindow {
 
 // closeOnExit ends the window when a promoted or background process exits.
 func (w commandWindow) closeOnExit(ctx context.Context, registry *bgprocess.Registry, sessionID, handle string) {
-	if w.open == nil && len(w.fallbackOutside) == 0 {
+	if w.open == nil && len(w.fallbackOutside) == 0 && !w.scratch.due() {
 		return
 	}
 	if registry == nil {

@@ -212,6 +212,25 @@ func TestUnrecordedScratchAppearsInAnOpenTreeAndOpens(t *testing.T) {
 	}
 }
 
+// Cleanup removes an idle chat's scratch, and the next use makes it again.
+func TestScratchMadeAgainOpens(t *testing.T) {
+	f := newScratchTree(t)
+	chat := f.chat(t)
+	file := f.write(t, chat.ID, "notes.md", "old\n")
+	view := f.open(t, chat.ID)
+	if len(view.OutsideLocations) != 1 {
+		t.Fatalf("locations = %+v", view.OutsideLocations)
+	}
+	kept := filepath.Dir(file) + "-kept" // Keeps its identity from being used again.
+	testutil.FailErr(t, "replace scratch folder", os.Rename(filepath.Dir(file), kept))
+	f.write(t, chat.ID, "notes.md", "new\n")
+	view = f.refresh(t, view, chat.ID)
+	if len(view.OutsideLocations) != 1 || !view.OutsideLocations[0].Available {
+		t.Fatalf("locations after the folder was made again = %+v", view.OutsideLocations)
+	}
+	readOpenedFile(t, callChatLocation(t, f.ctx, http.MethodPost, f.server.Workspace.HandleOpenChatLocationFile, f.project.ID, view.OutsideLocations[0].ID, wire.OpenChatLocationFileRequest{Path: "notes.md"}))
+}
+
 // worker starts a worker below parent and returns its job and session.
 func (f *scratchTree) worker(t *testing.T, parent *wire.Session, mode wire.TaskScopeMode) (string, *wire.Session) {
 	t.Helper()

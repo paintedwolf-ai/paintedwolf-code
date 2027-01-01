@@ -16,7 +16,7 @@ The tree has three sections: the project's roots, **Outside project**, and **Wor
 
 ### Outside the project
 
-The selected chat's outside locations follow the project roots, with its scratch folder first. A worker's scratch is under that worker instead. Scratch is listed once it holds a file, whether or not the change was recorded. A location lists only the folders the person expands, carries the identity of the folder it observed, and shows **Unavailable** if that folder is missing or replaced. **Open file outside the project…** adds a file to the selected chat. The person's editor access and the agent's approvals are independent. Outside versions are read-only in Review.
+The selected chat's outside locations follow the project roots, with its scratch folder first. A worker's scratch is under that worker instead. Scratch is listed once it holds a file, whether or not the change was recorded, and appears in an open tree when the command that filled it ends. A location lists only the folders the person expands, carries the identity of the folder it observed, and shows **Unavailable** if that folder is missing or replaced. **Open file outside the project…** adds a file to the selected chat. The person's editor access and the agent's approvals are independent. Outside versions are read-only in Review.
 
 ### Workers
 

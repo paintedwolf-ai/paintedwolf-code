@@ -12,10 +12,21 @@ webE2e("Files shows the chat's scratch and each worker's own", async ({ page, re
   await apiJson(request, "POST", "/harness/llm/auto", { enabled: false });
   try {
     await sendChatPrompt(page, "Start two workers that each write one scratch file.");
+    // Files stays open throughout: every row below has to appear by itself.
+    await page.getByTestId("project-files-entry").click();
+    const tree = page.getByTestId("files-tree");
+    await expect(tree).toBeVisible();
+    const openLabel = async (label: Locator) => {
+      if (await label.getAttribute("aria-expanded") !== "true") await label.click();
+      await expect(label).toHaveAttribute("aria-expanded", "true");
+    };
+    const folder = (name: string) => tree.locator(".den-files-tree__label--dir:not(.den-files-tree__label--workspace)").filter({ hasText: name });
+    const rowNames = () => tree.locator(".den-files-tree__label").evaluateAll((labels) => labels.map((label) => label.textContent?.trim() ?? ""));
     const coordinator = manualHarnessTools(request, sessionId);
     await coordinator.completed(await coordinator.invoke("command", {
       command: "mkdir -p $scratch/clone/src && echo lead > $scratch/clone/src/report.md",
     }));
+    await expect(folder("@scratch")).toHaveCount(1);
     await coordinator.completed(await coordinator.invoke("update_progress", { replace: [{ label: "Write scratch files" }] }));
     for (const name of WORKERS) {
       await coordinator.completed(await coordinator.invoke("task", {
@@ -30,16 +41,6 @@ webE2e("Files shows the chat's scratch and each worker's own", async ({ page, re
       const worker = manualHarnessTools(request, childSessionId!);
       await worker.completed(await worker.invoke("command", { command: `echo ${name} > $scratch/report.md` }));
     }
-
-    await page.getByTestId("project-files-entry").click();
-    const tree = page.getByTestId("files-tree");
-    await expect(tree).toBeVisible();
-    const openLabel = async (label: Locator) => {
-      if (await label.getAttribute("aria-expanded") !== "true") await label.click();
-      await expect(label).toHaveAttribute("aria-expanded", "true");
-    };
-    const folder = (name: string) => tree.locator(".den-files-tree__label--dir:not(.den-files-tree__label--workspace)").filter({ hasText: name });
-    const rowNames = () => tree.locator(".den-files-tree__label").evaluateAll((labels) => labels.map((label) => label.textContent?.trim() ?? ""));
 
     // Only the lead's scratch is outside the project; no worker row is open yet.
     await expect(folder("@scratch")).toHaveCount(1);

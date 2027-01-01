@@ -78,9 +78,9 @@ func (s *Trees) chatLocations(ctx context.Context, scope pagedview.Scope, p *pro
 	if s.SourceLedger == nil || p.Outside.ID == "" {
 		return chatLocationProjection{}, nil
 	}
-	s.Views.Workspace.placeScratch(ctx, chatID, chatID)
+	s.Views.Workspace.placeScratch(ctx, p.ID, chatID)
 	for worker := range workerRows {
-		s.Views.Workspace.placeScratch(ctx, chatID, worker)
+		s.Views.Workspace.placeScratch(ctx, p.ID, worker)
 	}
 	locations, err := s.SourceLedger.ChatLocations(ctx, chatID)
 	if err != nil {
@@ -123,30 +123,19 @@ func (s *Trees) chatLocations(ctx context.Context, scope pagedview.Scope, p *pro
 	return out, nil
 }
 
-// placeScratch lists the scratch of the chat or one of its workers once it
-// holds a file of its own. The folder is a host fact, so listing it does not
-// wait for a recorded change.
-func (s *Workspace) placeScratch(ctx context.Context, chatID, sessionID string) {
+// placeScratch lists what the scratch of the chat or one of its workers already
+// holds, for work that ended without a command's own listing.
+func (s *Workspace) placeScratch(ctx context.Context, projectID, sessionID string) {
 	if s == nil || s.ScratchFolders == nil || s.SourceLedger == nil {
 		return
 	}
 	dirs, err := s.ScratchFolders.DirectoriesFor(ctx, sessionID)
-	if err != nil || !holdsMoreThanProgramTemp(dirs.Scratch) {
+	if err != nil {
 		return
 	}
-	if err := s.SourceLedger.PlaceChatFolder(ctx, chatID, dirs.Scratch); err != nil {
+	if err := s.SourceLedger.Commands.PlaceScratch(ctx, projectID, sessionID, dirs.Scratch); err != nil {
 		slog.WarnContext(ctx, "Scratch folder could not be listed", "session_id", sessionID, "error", err)
 	}
-}
-
-func holdsMoreThanProgramTemp(dir string) bool {
-	folder, err := os.Open(dir) // #nosec G304 -- The host names its own session folder.
-	if err != nil {
-		return false
-	}
-	defer func() { _ = folder.Close() }()
-	names, _ := folder.Readdirnames(2)
-	return slices.ContainsFunc(names, func(name string) bool { return name != enginepaths.ProgramTempDirName })
 }
 
 // isProgramTempPath reports whether abs is a session's program temp dir or inside it.
