@@ -742,7 +742,7 @@ func TestParentReportCarriesTheHostCitation(t *testing.T) {
 		{Path: "a.go", Evidence: "output:program:p1:stdout", Line: 3, Cite: "[a.go:3]"},
 		{Note: "no source", Evidence: "read#1"},
 	}}
-	got := report.ParentReport().Findings
+	got := report.ParentReport("").Findings
 	if len(got) != 2 || got[0].Evidence != "" || got[0].Cite != "[a.go:3]" || got[1].Evidence != "read#1" {
 		t.Fatalf("findings = %+v", got)
 	}

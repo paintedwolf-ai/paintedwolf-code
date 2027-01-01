@@ -122,7 +122,7 @@ func newDeliveryFixture(t *testing.T, delivery workeroutcomes.SummaryDelivery) *
 		Resources:       res,
 		Delivery:        delivery,
 		Cards:           cards,
-		Digests:         workeroutcomes.NewDigests(),
+		Changed:         workeroutcomes.NewChangedSummaries(),
 		OverlayStatus: func(_ context.Context, status api.WorkerSummaryStatus, _ *api.WorkerTask) api.WorkerSummaryStatus {
 			return status
 		},

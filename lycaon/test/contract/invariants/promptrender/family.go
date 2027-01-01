@@ -101,7 +101,6 @@ func phaseExits(r *invariants.Run) {
 func KickFixture() map[string]any {
 	return map[string]any{
 		"batch_phase":                       "integrate",
-		"worker_digest":                     "ENV report: 2 files changed, build green.",
 		"topology_output":                   "Recon pack: 3 risks surfaced.",
 		"evidence_digest":                   "## Evidence digest (curated)\n[grep#1] main.go:1 — package main\nselected/total: 1/1",
 		"options_criterion":                 "Prefer minimal long-term surface area.",

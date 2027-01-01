@@ -190,8 +190,7 @@ func (m *Summaries) completeWorkerSummary(
 		if err != nil {
 			return "", err
 		}
-		// First, since a long list of risks is shown cut.
-		draft.report.RemainingRisk = slices.Insert(slices.Clone(draft.report.RemainingRisk), 0, risk)
+		draft.report.RemainingRisk = append(slices.Clone(draft.report.RemainingRisk), risk)
 	}
 	draft.report = workercompletion.EnrichWorkerCompletionReport(draft.report, proof, draft.status)
 	if decisionReq == nil {
@@ -200,12 +199,6 @@ func (m *Summaries) completeWorkerSummary(
 		))
 	}
 	worker := m.names.Name(ctx, draft.input.JobID)
-	digest := workercompletion.FormatWorkerDigest(
-		draft.input.AgentType, worker, draft.status, draft.summary, proof, draft.report,
-	)
-	if decisionReq != nil {
-		digest = workercompletion.AppendWorkerDecisionDigest(digest, *decisionReq)
-	}
 	nextRound := draft.input.NextRound
 	nextRefused := draft.input.NextRefused
 	if draft.task != nil && draft.task.Result != nil {
@@ -227,7 +220,6 @@ func (m *Summaries) completeWorkerSummary(
 		NextRefused:     string(nextRefused),
 		Summary:         draft.summary,
 		Body:            draft.body,
-		Digest:          digest,
 		Proof:           proof,
 		Report:          draft.report,
 		DecisionRequest: decisionReq,
@@ -244,18 +236,15 @@ func (m *Summaries) completeWorkerSummary(
 		return "", err
 	}
 	env = delivery.Envelope
-	draft.status, digest = env.State, env.Digest
+	draft.status = env.State
 	if delivery.Blocked {
 		draft.input.GroundingOut = nil
 		draft.childMessages = nil
 	}
 	envelope := workercompletion.FormatWorkerCompletionEnvelope(env)
 	if strings.TrimSpace(draft.input.JobID) != "" {
-		if strings.TrimSpace(digest) != "" {
-			m.digests.Put(draft.input.JobID, digest)
-		}
 		if summary := env.Proof.EffectiveChangedSummary(); summary != nil {
-			m.digests.PutChangedSummary(draft.input.JobID, *summary)
+			m.changed.Put(draft.input.JobID, *summary)
 		}
 	}
 	var childAreas projectroot.SessionAreas

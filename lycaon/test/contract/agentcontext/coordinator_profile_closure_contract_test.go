@@ -45,7 +45,7 @@ var coordinatorPromptlessAllowlist = map[string]string{
 	"terminal_snapshot":   "pty vt grid snapshot on investigate/overlay-promote; calling convention in tool schema",
 	"terminal_close":      "pty close on investigate/overlay-promote; calling convention in tool schema",
 	"held_stop":           "held-call cancellation primitive; surfaced by held-call continuation envelopes and tool schema",
-	"worker_cancel":       "cancellation primitive; convention in coordinator-worker-chain-kick partial and tool schema",
+	"worker_cancel":       "cancellation primitive; its tool schema teaches it",
 	"web_search":          "coordinator-core invariant 6; inline external lookup when on surface schema",
 	"fetch_url":           "coordinator-core invariant 6; inline external lookup when on surface schema",
 	"skills_read":         "skill activation on investigate and overlay-promote; roster and calling convention ship in the shared agent-skills partial, outside the coordinator corpus globs",

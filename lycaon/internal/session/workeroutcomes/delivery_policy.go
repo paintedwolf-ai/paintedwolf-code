@@ -98,14 +98,12 @@ func (m *DeliveryPolicy) Evaluate(ctx context.Context, env workercompletion.Work
 		out.Envelope.State = string(api.WorkerSummaryStatusPartial)
 		out.Envelope.HintCode = res.Decision.Code.String()
 		out.Envelope.Summary = text
-		out.Envelope.Digest = text
 		out.Envelope.Body = ""
 		out.Envelope.Proof = workercompletion.WorkerCompletionProof{}
 		out.Envelope.Report = workercompletion.WorkerCompletionReport{}
 		out.Envelope.DecisionRequest = nil
 	} else if res.Decision.Effect == oarcore.EffectWarn || res.Decision.Effect == oarcore.EffectNudge {
 		out.Envelope.Summary = strings.TrimSpace(env.Summary + "\n" + text)
-		out.Envelope.Digest = strings.TrimSpace(env.Digest + "\n" + text)
 	}
 	return out, nil
 }

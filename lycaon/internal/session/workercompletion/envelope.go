@@ -2,6 +2,7 @@ package workercompletion
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/workercompletionxml"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 type WorkerCompletionEnvelope struct {
@@ -25,7 +27,6 @@ type WorkerCompletionEnvelope struct {
 	NextRefused     string
 	Summary         string
 	Body            string
-	Digest          string
 	Proof           WorkerCompletionProof
 	Report          WorkerCompletionReport
 	DecisionRequest *api.WorkerDecisionRequest
@@ -44,9 +45,8 @@ func FormatWorkerCompletionEnvelope(env WorkerCompletionEnvelope) string {
 	}
 	reportJSON := ""
 	if !env.Report.Empty() {
-		reportJSON = marshalEnvelopeJSON(env.Report.ParentReport())
+		reportJSON = marshalEnvelopeJSON(env.Report.ParentReport(summary))
 	}
-	decisionJSON := marshalEnvelopeJSON(env.DecisionRequest)
 	doc := workercompletionxml.Doc{
 		Worker:              strings.TrimSpace(env.Worker),
 		AgentType:           strings.TrimSpace(env.AgentType),
@@ -55,19 +55,18 @@ func FormatWorkerCompletionEnvelope(env WorkerCompletionEnvelope) string {
 		HintCode:            strings.TrimSpace(env.HintCode),
 		NextRound:           env.NextRound,
 		NextRefused:         strings.TrimSpace(env.NextRefused),
-		Summary:             summary,
-		TaskResult:          parentTaskResult(summary, env.Body, !env.Report.Empty()),
-		Digest:              parentDigest(env.Digest, reportJSON != "" || decisionJSON != ""),
-		ProofJSON:           marshalEnvelopeJSON(ParentProofFrom(env.Proof)),
-		ReportJSON:          reportJSON,
-		DecisionRequestJSON: decisionJSON,
+		Summary:             workercompletionxml.Text(summary),
+		TaskResult:          workercompletionxml.Text(parentTaskResult(summary, env.Body, !env.Report.Empty())),
+		ProofJSON:           workercompletionxml.Text(marshalEnvelopeJSON(ParentProofFrom(env.Proof))),
+		ReportJSON:          workercompletionxml.Text(reportJSON),
+		DecisionRequestJSON: workercompletionxml.Text(marshalEnvelopeJSON(env.DecisionRequest)),
 	}
 	out, err := xml.MarshalIndent(doc, "", "  ")
 	if err != nil {
 		return ""
 	}
 	// Command tails and worker prose can embed the absolute branch root.
-	return enginepaths.RewriteWorkerBranchPaths(strings.ReplaceAll(string(out), "&#xA;", "\n"))
+	return enginepaths.RewriteWorkerBranchPaths(string(out))
 }
 
 func parentTaskResult(summary, body string, hasReport bool) string {
@@ -81,22 +80,15 @@ func parentTaskResult(summary, body string, hasReport bool) string {
 	return body
 }
 
-func parentDigest(digest string, hasStructured bool) string {
-	if hasStructured {
-		return ""
-	}
-	return strings.TrimSpace(digest)
-}
-
 func marshalEnvelopeJSON(v any) string {
 	if v == nil {
 		return ""
 	}
-	raw, err := json.MarshalIndent(v, "", "  ")
+	raw, err := literaljson.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return ""
 	}
-	s := string(raw)
+	s := strings.TrimSpace(string(raw))
 	if s == "" || s == "{}" || s == "null" {
 		return ""
 	}
@@ -118,21 +110,22 @@ func ParseWorkerCompletionEnvelope(content string) (WorkerCompletionEnvelope, bo
 		HintCode:    strings.TrimSpace(doc.HintCode),
 		NextRound:   doc.NextRound,
 		NextRefused: strings.TrimSpace(doc.NextRefused),
-		Summary:     strings.TrimSpace(doc.Summary),
-		Body:        strings.TrimSpace(doc.TaskResult),
-		Digest:      strings.TrimSpace(doc.Digest),
+		Summary:     strings.TrimSpace(string(doc.Summary)),
+		Body:        strings.TrimSpace(string(doc.TaskResult)),
 	}
-	if proofJSON := strings.TrimSpace(doc.ProofJSON); proofJSON != "" {
+	if proofJSON := strings.TrimSpace(string(doc.ProofJSON)); proofJSON != "" {
 		if proof, ok := parseParentProofJSON(proofJSON); ok {
 			env.Proof = proof
 		}
 	}
-	if reportJSON := strings.TrimSpace(doc.ReportJSON); reportJSON != "" {
+	if reportJSON := strings.TrimSpace(string(doc.ReportJSON)); reportJSON != "" {
 		if report, ok := ParseWorkerCompletionReport(reportJSON); ok {
+			// The block leaves out a brief that its summary shows.
+			report.Brief = cmp.Or(report.Brief, env.Summary)
 			env.Report = report
 		}
 	}
-	if decJSON := strings.TrimSpace(doc.DecisionRequestJSON); decJSON != "" {
+	if decJSON := strings.TrimSpace(string(doc.DecisionRequestJSON)); decJSON != "" {
 		var dec api.WorkerDecisionRequest
 		if err := json.Unmarshal([]byte(decJSON), &dec); err == nil && strings.TrimSpace(dec.Question) != "" {
 			env.DecisionRequest = &dec

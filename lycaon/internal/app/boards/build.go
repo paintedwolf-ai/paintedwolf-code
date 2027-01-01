@@ -108,7 +108,7 @@ func (r *Runtime) WireBoardAndResearch(ctx context.Context) error {
 	r.deps.Resources.Track("standing-flags", 80, r.Snapshot.Close)
 
 	r.deps.Sessions.Manager.Coordinator.ConfigureBoard(&board.InjectBuilder{SnapshotBuilder: r.Snapshot, Projects: r.deps.Storage.Projects}, board.DefaultInjectFormatter())
-	r.deps.Sessions.Manager.Coordinator.Runtime.Board().SetChangedSummary(r.deps.Sessions.Manager.Workers.Digests.ChangedSummary)
+	r.deps.Sessions.Manager.Coordinator.Runtime.Board().SetChangedSummary(r.deps.Sessions.Manager.Workers.Changed.Summary)
 	r.deps.Sessions.Manager.Coordinator.Runtime.SetIncludeScanLegend(func() bool {
 		if r.deps.Settings.Service == nil || r.deps.Settings.Service.SecurityScanners == nil {
 			return true
@@ -121,7 +121,7 @@ func (r *Runtime) WireBoardAndResearch(ctx context.Context) error {
 		PlanWorkers:        r.deps.Workers.Plan.PlanWorkers,
 		Findings:           func() findings.Store { return r.Findings },
 		ActiveReservations: r.deps.Sessions.Manager.Workers.Workspaces.Reservations,
-		ChangedSummary:     r.deps.Sessions.Manager.Workers.Digests.ChangedSummary,
+		ChangedSummary:     r.deps.Sessions.Manager.Workers.Changed.Summary,
 	}); err != nil {
 		return fmt.Errorf("board tools: %w", err)
 	}

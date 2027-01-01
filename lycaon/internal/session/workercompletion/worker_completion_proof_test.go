@@ -2,7 +2,6 @@ package workercompletion_test
 
 import (
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -12,7 +11,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestBuildWorkerCompletionProofIncludesReceiptsAndDigest(t *testing.T) {
+func TestBuildWorkerCompletionProofIncludesReceipts(t *testing.T) {
 	receiptOut := surveyreceipt.Attach(`[{"path":"a.go"}]`, surveyreceipt.New("grep", ".", 1, 32, false))
 	msgs := []api.Message{
 		{
@@ -24,10 +23,6 @@ func TestBuildWorkerCompletionProofIncludesReceiptsAndDigest(t *testing.T) {
 	proof := workercompletion.BuildWorkerCompletionProof(t.Context(), msgs, workercompletion.SourceRevision{})
 	if proof.ReceiptCount != 1 || len(proof.SurveyTools) != 1 {
 		t.Fatalf("proof = %+v", proof)
-	}
-	digest := workercompletion.FormatWorkerDigest("path-explorer", "job-1", "complete", "survey done", proof, workercompletion.WorkerCompletionReport{})
-	if !strings.Contains(digest, "Survey receipts: 1") {
-		t.Fatalf("digest = %q", digest)
 	}
 }
 
@@ -65,10 +60,6 @@ func TestCollectPresentableVisualArtifactIDsSkipsLiveRecording(t *testing.T) {
 	proof := workercompletion.BuildWorkerCompletionProof(t.Context(), msgs, workercompletion.SourceRevision{})
 	if len(proof.VisualArtifactIDs) != 2 {
 		t.Fatalf("proof.VisualArtifactIDs = %#v", proof.VisualArtifactIDs)
-	}
-	digest := workercompletion.FormatWorkerDigest("implementer", "job-v", "complete", "ui done", proof, workercompletion.WorkerCompletionReport{})
-	if !strings.Contains(digest, "still-1") {
-		t.Fatalf("digest missing visuals: %q", digest)
 	}
 }
 

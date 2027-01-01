@@ -130,7 +130,7 @@ func TestSummariesAppendRetainsChildSessionAreasAndDropsUnrelatedPaths(t *testin
 		Resources:       stubSummaryResources{},
 		Delivery:        stubSummaryDelivery{},
 		Cards:           cards,
-		Digests:         NewDigests(),
+		Changed:         NewChangedSummaries(),
 		OverlayStatus: func(_ context.Context, status api.WorkerSummaryStatus, _ *api.WorkerTask) api.WorkerSummaryStatus {
 			return status
 		},

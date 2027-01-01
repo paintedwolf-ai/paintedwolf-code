@@ -23,8 +23,8 @@ func TestBoardSummaryCoversOnlyTheSelectedChanges(t *testing.T) {
 	id := f.worker(t, "builder", "implementer")
 	reader := worker.NewSQLServices(f.db, 1).Tasks
 	f.source.Reader.Jobs = reader
-	digests := workeroutcomes.NewDigests()
-	f.source.ChangedSummary = digests.ChangedSummary
+	changedSummaries := workeroutcomes.NewChangedSummaries()
+	f.source.ChangedSummary = changedSummaries.Summary
 	f.admit(t, id, "first", api.WorkerStatusRunning)
 	settle := func(job string, entry workercompletion.ChangedEntry) {
 		t.Helper()
@@ -38,7 +38,7 @@ func TestBoardSummaryCoversOnlyTheSelectedChanges(t *testing.T) {
 		testutil.FailErr(t, "encode", err)
 		_, err = f.db.ExecContext(ctx, `UPDATE worker_jobs SET status='complete',merge_status='pending',result_json=?,completed_at=? WHERE id=?`, string(raw), now(), job)
 		testutil.FailErr(t, "complete", err)
-		digests.PutChangedSummary(job, summary)
+		changedSummaries.Put(job, summary)
 	}
 	settle("first", workercompletion.ChangedEntry{Kind: workercompletion.ChangedEntryKindDirectory, Path: "empty"})
 	_, err := f.records.AccountResult(ctx, f.coord, workerrecords.Op{ID: "read"}, "result-first")
@@ -51,7 +51,7 @@ func TestBoardSummaryCoversOnlyTheSelectedChanges(t *testing.T) {
 	settle("second", workercompletion.ChangedEntry{Kind: workercompletion.ChangedEntryKindFile, Path: "edit.go"})
 	builder := &board.SnapshotBuilder{Tasks: reader, Repo: repotest.NewProvider(t), NamedWorkers: f.source.Board, OverlayMergePlan: f.source.MergePlan}
 	reg := tools.NewDefaultRegistry()
-	testutil.FailErr(t, "register", board.RegisterBoardTools(reg, board.ToolDeps{Builder: builder, ChangedSummary: digests.ChangedSummary}))
+	testutil.FailErr(t, "register", board.RegisterBoardTools(reg, board.ToolDeps{Builder: builder, ChangedSummary: changedSummaries.Summary}))
 	dir := t.TempDir()
 	read := func(want string, n int) *api.ChangedPathSummary {
 		t.Helper()
@@ -92,7 +92,7 @@ func TestBoardSummaryCoversOnlyTheSelectedChanges(t *testing.T) {
 	if got := read("result-first", 1); got == nil || got.Directories != 1 || got.Files != 0 {
 		t.Errorf("first job has a stored directory summary, got %+v", got)
 	}
-	digests.Forget("first")
+	changedSummaries.Forget("first")
 	if got := read("result-first", 1); got != nil {
 		t.Errorf("summary invented after cache eviction: %+v", got)
 	}

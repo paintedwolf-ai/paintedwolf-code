@@ -78,7 +78,6 @@ var coordinatorOccurrenceGates = map[string]bool{
 	"fanout_plan":                      true,
 	"gate_obligations":                 true,
 	"completed_ago":                    true,
-	"worker_digest":                    true,
 	"primary_changed":                  true,
 	"changes":                          true, // projectroot.DiffRoots rows in RootsChangedKickData
 	"active_root":                      true, // projectroot.ActiveRoot in RootsChangedKickData

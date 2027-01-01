@@ -28,7 +28,6 @@ type Owed struct {
 	Guidance *guidancedelivery.Service
 	Runtime  *coordinator.Runtime
 	Results  *workeroutcomes.Results
-	Digests  *workeroutcomes.Digests
 	// Task reads the settled job.
 	Task func(ctx context.Context, jobID string) (*api.WorkerTask, bool, error)
 	Scan func(ctx context.Context, scanID string) (*api.CodeScan, error)
@@ -204,7 +203,6 @@ func (o *Owed) presentWorker(ctx context.Context, sessionID string, entry guidan
 	notice.WorkerJob, notice.DecisionPending = entry.SourceID, seen.Facts.DecisionPending
 	notice.Worker = &kick.WorkerObservation{Attempt: seen.Attempt, Decision: seen.Decision}
 	notice.ActionGroup = workerActionGroup(seen)
-	notice.Shown = func() { o.Digests.Forget(entry.SourceID) }
 	return notice, nil
 }
 
