@@ -662,6 +662,12 @@ tools:
     running_label: "Searching…"
     activity: {headline: "researching", salience: primary, role: research}
     noun: query
+  landings_insert:
+    label: "Worker changes"
+    running_label: "Landing worker changes…"
+    title_keys: []
+    title_fallback: "Worker changes"
+    activity: {headline: "landing worker changes", salience: defining, role: mutation}
   workers_insert:
     label: "Start worker"
     title_keys: [name]

@@ -540,6 +540,7 @@ var (
 	SpecPostureStateForbidden                   = Code{"SPEC_POSTURE_STATE_FORBIDDEN", api.ToolResultUiVisibilityNormal}
 	SpecPostureStubRequired                     = Code{"SPEC_POSTURE_STUB_REQUIRED", api.ToolResultUiVisibilityNormal}
 	SpecPostureUnresolved                       = Code{"SPEC_POSTURE_UNRESOLVED", api.ToolResultUiVisibilityNormal}
+	SpendLimitHoldsWorkers                      = Code{"SPEND_LIMIT_HOLDS_WORKERS", api.ToolResultUiVisibilityBenign}
 	SshAgentIdentitiesRequested                 = Code{"SSH_AGENT_IDENTITIES_REQUESTED", api.ToolResultUiVisibilityBenign}
 	SshAgentUnavailable                         = Code{"SSH_AGENT_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	SshHostKeyChanged                           = Code{"SSH_HOST_KEY_CHANGED", api.ToolResultUiVisibilityBenign}

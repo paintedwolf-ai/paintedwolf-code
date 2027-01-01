@@ -613,6 +613,7 @@ var stock = map[string]Code{
 	"SPEC_POSTURE_STATE_FORBIDDEN":                     {"SPEC_POSTURE_STATE_FORBIDDEN", api.ToolResultUiVisibilityNormal},
 	"SPEC_POSTURE_STUB_REQUIRED":                       {"SPEC_POSTURE_STUB_REQUIRED", api.ToolResultUiVisibilityNormal},
 	"SPEC_POSTURE_UNRESOLVED":                          {"SPEC_POSTURE_UNRESOLVED", api.ToolResultUiVisibilityNormal},
+	"SPEND_LIMIT_HOLDS_WORKERS":                        {"SPEND_LIMIT_HOLDS_WORKERS", api.ToolResultUiVisibilityBenign},
 	"SSH_AGENT_IDENTITIES_REQUESTED":                   {"SSH_AGENT_IDENTITIES_REQUESTED", api.ToolResultUiVisibilityBenign},
 	"SSH_AGENT_UNAVAILABLE":                            {"SSH_AGENT_UNAVAILABLE", api.ToolResultUiVisibilityBenign},
 	"SSH_HOST_KEY_CHANGED":                             {"SSH_HOST_KEY_CHANGED", api.ToolResultUiVisibilityBenign},

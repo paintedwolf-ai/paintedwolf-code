@@ -2,7 +2,6 @@ package worker
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"testing"
 
@@ -20,7 +19,7 @@ import (
 
 // decideByRow reads the changes of a result, or inserts one decision on it as a
 // command does and ends that command. It returns what the host reports.
-func decideByRow(t *testing.T, sqlDB *sql.DB, merge *MergeService, results *workerops.Service, tc tools.ToolContext, relation recordrelations.Name, values map[string]any) (string, error) {
+func decideByRow(t *testing.T, sqlDB *db.Store, merge *MergeService, results *workerops.Service, tc tools.ToolContext, relation recordrelations.Name, values map[string]any) (string, error) {
 	t.Helper()
 	ctx, session := t.Context(), tc.Identity.SessionID
 	if relation == recordrelations.ResultChanges {

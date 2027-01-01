@@ -225,7 +225,7 @@ func TestPromotionSourceFactsInvariantI5Property(t *testing.T) {
 }
 
 // End-to-end stored-row proof for BR05: runs a landing through the real
-// registered tool handler (MergeService + formatOverlayPromoteHostContent +
+// service of the landings relation (MergeService +
 // ToolInvocationOut), commits the actual api.Message row to SQLite via
 // transcript.Service.Append, reloads the persisted row from the transcript
 // store, and measures the reloaded row's serialized JSON with its real Content
