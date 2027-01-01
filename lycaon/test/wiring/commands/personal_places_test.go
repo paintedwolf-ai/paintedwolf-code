@@ -5,6 +5,7 @@ package commands
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -36,7 +37,9 @@ func TestProgramsLeavePersonalPlacesClosed(t *testing.T) {
 	shell := func(script string) (string, map[string]any) {
 		return "command", map[string]any{"command": "bash -c '" + script + "'"}
 	}
-	python := func(code string) (string, map[string]any) { return "python", map[string]any{"code": code} }
+	python := func(code string) (string, map[string]any) {
+		return "command", map[string]any{"command": "python3 - <<'PY'\n" + code + "PY"}
+	}
 	walk := `grep -rhs word "$HOME"; cat main.txt`
 	named := `try: print(open("` + filepath.Join(home, "Downloads", "table.csv") + `").read())
 except OSError as refused: print("refused", refused.errno)
@@ -58,7 +61,7 @@ except OSError as refused: print("refused", refused.errno)
 		"built-in search": {posture: gate.PostureBalanced, call: func() (string, map[string]any) {
 			return "command", map[string]any{"command": "grep -rs word . && rg word"}
 		}, shows: []string{own}},
-		"named file": {posture: gate.PostureBalanced, call: func() (string, map[string]any) { return python(named) }, hides: []string{table}},
+		"named file": {posture: gate.PostureBalanced, call: func() (string, map[string]any) { return python(named) }, shows: []string{"refused"}, hides: []string{table}, told: runtime.GOOS == "darwin"},
 		"requested folder": {posture: gate.PostureBalanced, call: func() (string, map[string]any) { return shell(walk) },
 			request: "Downloads", cards: 1, shows: []string{plain, own, table}, hides: []string{letter}, told: true},
 		"approved new file": {posture: gate.PostureBalanced, call: func() (string, map[string]any) {
@@ -78,9 +81,6 @@ except OSError as refused: print("refused", refused.errno)
 			}
 			p := newProgramHost(t, tc.posture)
 			tool, args := tc.call()
-			if tool == "python" {
-				requirePythonRuntime(t, p.h.Commands.PortablePython())
-			}
 			if tc.request != "" {
 				args["capability_request"] = map[string]any{"read_path": []any{filepath.Join(home, tc.request)}}
 			}
