@@ -77,7 +77,7 @@ func (p *parser) regexAddress(delimiter byte) (*address, error) {
 	if err != nil {
 		return nil, err
 	}
-	return p.newAddress(address{kind: addrRegex, regex: regex})
+	return p.newAddress(address{kind: addrRegex, regex: regex, source: pattern})
 }
 
 // compile returns nil for the empty regex, which reuses the last one applied.
@@ -152,7 +152,7 @@ func (p *parser) substitution() (*substitution, error) {
 	if err := p.reserve(substitutionStructBytes); err != nil {
 		return nil, err
 	}
-	sub := &substitution{}
+	sub := &substitution{source: pattern}
 	if err := p.replacement(sub, delimiter); err != nil {
 		return nil, err
 	}

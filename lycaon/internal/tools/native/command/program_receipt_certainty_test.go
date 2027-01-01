@@ -1,6 +1,7 @@
 package command
 
 import (
+	"context"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -87,7 +88,7 @@ func TestStaticFeedbackWordAndAnnotateOtherResolvingReferences(t *testing.T) {
 		"curl":  {Name: "curl", Forms: []toolcontract.OptionForm{{Spellings: []string{"-H"}, Arity: 1, ValueRole: "header"}}},
 		"store": {Name: "store", Forms: []toolcontract.OptionForm{{Spellings: []string{"-i"}, ValueRole: "none"}}},
 	}
-	natives := map[string]NativeOperation{"store": {WritesReference: func(bound commandprogram.BoundArgv, _ commandprogram.Fields) bool {
+	natives := map[string]NativeOperation{"store": {WritesReference: func(_ context.Context, bound commandprogram.BoundArgv, _ commandprogram.Fields) bool {
 		return len(bound.Options("-i")) > 0
 	}}}
 
@@ -109,7 +110,7 @@ func TestStaticFeedbackWordAndAnnotateOtherResolvingReferences(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			reject := &toolrejection.ToolReject{Code: policycode.SecretReferenceOutsideSink}
-			reject = annotateOtherResolvingReferences(reject, tc.source, tc.span, catalog, natives)
+			reject = annotateOtherResolvingReferences(t.Context(), reject, tc.source, tc.span, catalog, natives)
 			got, _ := reject.Data["secret_other_references_resolve"].(bool)
 			if got != tc.wantMark {
 				t.Fatalf("secret_other_references_resolve = %v, want %v", got, tc.wantMark)
@@ -117,8 +118,8 @@ func TestStaticFeedbackWordAndAnnotateOtherResolvingReferences(t *testing.T) {
 		})
 	}
 	already := &toolrejection.ToolReject{Code: policycode.SecretReferenceOutsideSink, Data: map[string]any{"secret_other_references_resolve": true}}
-	annotateOtherResolvingReferences(already, "echo hi", toolcontract.SourceSpan{}, catalog, natives)
-	annotateOtherResolvingReferences(&toolrejection.ToolReject{Code: policycode.WritePathDenied}, "echo "+ref, toolcontract.SourceSpan{}, catalog, natives)
+	annotateOtherResolvingReferences(t.Context(), already, "echo hi", toolcontract.SourceSpan{}, catalog, natives)
+	annotateOtherResolvingReferences(t.Context(), &toolrejection.ToolReject{Code: policycode.WritePathDenied}, "echo "+ref, toolcontract.SourceSpan{}, catalog, natives)
 }
 
 func TestAnnotateLiveSecretVariables(t *testing.T) {
