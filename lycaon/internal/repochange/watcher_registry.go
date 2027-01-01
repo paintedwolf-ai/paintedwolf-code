@@ -468,13 +468,6 @@ func pathDepth(relSlash string) int {
 	return strings.Count(relSlash, "/") + 1
 }
 
-// CloseAll releases every watcher.
-func (r *watcherRegistry) CloseAll() {
-	if r != nil {
-		<-r.retire()
-	}
-}
-
 // retire admits no further watch and closes the open ones as registry work, so
 // that the caller can stop waiting for the platform. The result closes with the
 // last of them.

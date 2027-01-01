@@ -10,24 +10,16 @@ import (
 
 // PathScope is a named read/write path allowlist.
 type PathScope struct {
-	Description string
-	Read        []string
-	Write       []string
-	Deny        []string
+	Read  []string `yaml:"read"`
+	Write []string `yaml:"write"`
+	Deny  []string `yaml:"deny"`
 }
 
 // PathScopeRegistry maps scope id → globs.
 type PathScopeRegistry map[string]PathScope
 
 type pathScopesFile struct {
-	Scopes map[string]pathScopeEntry `yaml:"scopes"`
-}
-
-type pathScopeEntry struct {
-	Description string   `yaml:"description"`
-	Read        []string `yaml:"read"`
-	Write       []string `yaml:"write"`
-	Deny        []string `yaml:"deny"`
+	Scopes map[string]PathScope `yaml:"scopes"`
 }
 
 // LoadPathScopes reads config/packs/painted-wolf/platform/host/path-scopes.yaml.
@@ -50,7 +42,7 @@ func LoadPathScopes() (PathScopeRegistry, error) {
 				patterns[i] = strings.TrimSpace(patterns[i])
 			}
 		}
-		out[id] = PathScope(entry)
+		out[id] = entry
 	}
 	return out, nil
 }

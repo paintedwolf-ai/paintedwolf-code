@@ -32,14 +32,14 @@ func whetherProgramRan(state api.CommandProgramState, commandBegan, progressBega
 // InterruptedCallFacts are the policy facts about a call that was cut off. A nil
 // ran means that the host cannot tell how much of it ran.
 func InterruptedCallFacts(tool string, ran *bool) map[string]any {
-	fact := "call_run_unknown"
-	if ran != nil {
-		fact = "call_did_not_run"
-		if *ran {
-			fact = "call_result_lost"
-		}
+	switch {
+	case ran == nil:
+		return map[string]any{"tool": tool, "call_run_unknown": true}
+	case *ran:
+		return map[string]any{"tool": tool, "call_result_lost": true}
+	default:
+		return map[string]any{"tool": tool, "call_did_not_run": true}
 	}
-	return map[string]any{"tool": tool, fact: true}
 }
 
 // InterruptedRun states whether a call that was cut off ran. handedOver is

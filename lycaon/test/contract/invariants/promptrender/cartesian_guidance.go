@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/catalogview"
@@ -338,11 +339,14 @@ func renderStructuralGuidanceVariants(
 		{"utility/source-remove-permanent", map[string]any{"files": 2, "recovery_known": true, "recovery_bytes": 50, "content_bytes": 100}},
 		{"utility/source-remove-permanent", map[string]any{"files": 2, "recovery_known": true, "recovery_bytes": 100, "content_bytes": 100}},
 	}
-	for _, data := range worker.ConflictCauseFacts("internal/auth/login.go", "utf-16le") {
-		cases = append(cases, struct {
-			ref  string
-			data map[string]any
-		}{"enrich/overlay-conflict-cause", data})
+	causes := worker.DeclaredConflictCauses()
+	for _, cause := range slices.Sorted(maps.Keys(causes)) {
+		for _, side := range causes[cause] {
+			cases = append(cases, struct {
+				ref  string
+				data map[string]any
+			}{"enrich/overlay-conflict-cause", worker.ConflictCauseFacts(cause, side, "internal/auth/login.go", "utf-16le")})
+		}
 	}
 	for _, data := range missingResultStates() {
 		cases = append(cases, struct {

@@ -141,7 +141,7 @@ func TestConflictMenuNamesWhatItCannotShow(t *testing.T) {
 				if hidden && got.Base+got.Primary+got.Branch != "" {
 					t.Errorf("%s: shows text beside a version it cannot show", state)
 				}
-				for side, sideState := range map[conflictSide]string{sideBase: baseState, sideProject: projectState, sideWorker: workerState} {
+				for side, sideState := range map[ConflictSide]string{sideBase: baseState, sideProject: projectState, sideWorker: workerState} {
 					for cause, wantState := range map[checkpoint.ConflictCause]string{CauseSideUnreadable: "unread", CauseSideTooLarge: "large", CauseSideNotText: "opaque"} {
 						if names := slices.Contains(got.why, conflictWhy{Cause: cause, Side: side}); names != (sideState == wantState) {
 							t.Errorf("%s: %s %s in %+v", state, side, cause, got.why)
@@ -173,15 +173,17 @@ func TestConflictMenuNamesWhatItCannotShow(t *testing.T) {
 // to. A cause that is not declared has none and is refused.
 func TestEveryDeclaredCauseHasItsOwnSentence(t *testing.T) {
 	fallback := map[string]bool{}
-	for _, facts := range ConflictCauseFacts("other.go", "utf-16le") {
-		text, err := guidance.RenderGuidance(t.Context(), "enrich/overlay-conflict-cause", facts)
-		testutil.FailErr(t, "render", err)
-		cause := facts["cause"].(string)
-		facts["cause"] = "undeclared"
-		other, err := guidance.RenderGuidance(t.Context(), "enrich/overlay-conflict-cause", facts)
-		testutil.FailErr(t, "render the fallback", err)
-		if text == other {
-			fallback[cause] = true
+	for cause, sides := range DeclaredConflictCauses() {
+		for _, side := range sides {
+			facts := ConflictCauseFacts(cause, side, "other.go", "utf-16le")
+			text, err := guidance.RenderGuidance(t.Context(), "enrich/overlay-conflict-cause", facts)
+			testutil.FailErr(t, "render", err)
+			facts["cause"] = "undeclared"
+			other, err := guidance.RenderGuidance(t.Context(), "enrich/overlay-conflict-cause", facts)
+			testutil.FailErr(t, "render the fallback", err)
+			if text == other {
+				fallback[string(cause)] = true
+			}
 		}
 	}
 	if len(fallback) > 1 {

@@ -11,6 +11,9 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
+// CloseAll releases every watcher and waits until the platform has let go of them.
+func (r *watcherRegistry) CloseAll() { <-r.retire() }
+
 func newWatcherRegistry() *watcherRegistry {
 	return newWatcherRegistryWithAttachments(&attachmentRegistry{})
 }

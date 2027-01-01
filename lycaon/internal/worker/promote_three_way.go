@@ -29,7 +29,7 @@ type promotePathVerdict struct {
 }
 
 // unreadableMerge names the version that was not read, or none when it is not known which.
-func unreadableMerge(rel string, side conflictSide) promotePathVerdict {
+func unreadableMerge(rel string, side ConflictSide) promotePathVerdict {
 	return promotePathVerdict{isConflict: true, conflict: PromoteConflict{
 		Path: rel, Reason: api.WorkerPromoteReasonUnreadable, why: []conflictWhy{{Cause: CauseSideUnreadable, Side: side}},
 	}}
@@ -212,7 +212,7 @@ func recordedVersion(ctx context.Context, baseline *workspacebaseline.Reader, re
 
 // sinceBase is the cause of a conflict over a file that was there at the start. A recorded version
 // without content does not tell who changed the file, only which side no longer has it.
-func sinceBase(base workspacebaseline.File, cause checkpoint.ConflictCause, gone conflictSide) conflictWhy {
+func sinceBase(base workspacebaseline.File, cause checkpoint.ConflictCause, gone ConflictSide) conflictWhy {
 	if base.Opaque && os.FileMode(base.Mode).IsRegular() {
 		return conflictWhy{Cause: CauseBaseTooLarge, Side: gone}
 	}
@@ -300,7 +300,7 @@ func entryConflict(rel string, cause checkpoint.ConflictCause) PromoteConflict {
 	return PromoteConflict{Path: rel, Reason: api.WorkerPromoteReasonArtifact, entryOnly: true, why: []conflictWhy{{Cause: cause}}}
 }
 
-func promoteReadConflict(rel string, side conflictSide, err error) promotePathVerdict {
+func promoteReadConflict(rel string, side ConflictSide, err error) promotePathVerdict {
 	if errors.Is(err, errNotRegular) {
 		return promotePathVerdict{isConflict: true, conflict: entryConflict(rel, CauseNotRegular)}
 	}

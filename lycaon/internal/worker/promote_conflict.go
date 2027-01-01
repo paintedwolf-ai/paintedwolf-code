@@ -3,7 +3,6 @@ package worker
 import (
 	"context"
 	"fmt"
-	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -140,86 +139,79 @@ const (
 	CauseFolderPermissions checkpoint.ConflictCause = "folder_permissions"
 )
 
-type conflictSide string
+// ConflictSide is the version that a conflict's cause names, empty for a cause that names none.
+type ConflictSide string
 
 const (
-	sideBase    conflictSide = "base"
-	sideProject conflictSide = "project"
-	sideWorker  conflictSide = "worker"
+	sideBase    ConflictSide = "base"
+	sideProject ConflictSide = "project"
+	sideWorker  ConflictSide = "worker"
 )
 
 // conflictWhy is one cause of a conflict with the facts that its sentence names.
 type conflictWhy struct {
 	Cause    checkpoint.ConflictCause
-	Side     conflictSide
+	Side     ConflictSide
 	Other    string
 	Encoding string
 }
 
 // mergeSides are the versions that a landing compares: the base, then the two that changed it.
-var mergeSides = []conflictSide{sideBase, sideProject, sideWorker}
+var mergeSides = []ConflictSide{sideBase, sideProject, sideWorker}
 
-// declaredCauses are the causes that have a sentence, with the sides that each can name.
-var declaredCauses = map[checkpoint.ConflictCause][]conflictSide{
-	checkpoint.CauseBothChanged:        {""},
-	checkpoint.CauseEditsOverlap:       {""},
-	checkpoint.CauseAttributesOverlap:  {""},
-	checkpoint.CauseLinkedFilesDiffer:  {""},
-	checkpoint.CauseWorkerDeleted:      {""},
-	checkpoint.CauseProjectDeleted:     {""},
-	checkpoint.CauseBothAdded:          {""},
-	checkpoint.CauseNoBase:             {""},
-	checkpoint.CauseSeveralBases:       {""},
-	checkpoint.CauseBaseUnreadable:     {""},
-	checkpoint.CauseBaseDamaged:        {""},
-	checkpoint.CauseUnsupportedKind:    {""},
-	checkpoint.CauseReplacedFolderGone: {""},
-	checkpoint.CauseWorkerFolderOnly:   {""},
-	checkpoint.CauseProjectNotFile:     {""},
-	checkpoint.CauseLinkPlaceChanged:   {""},
-	checkpoint.CauseNotPermitted:       {""},
-	checkpoint.CauseFolderHoldsMore:    {""},
-	checkpoint.CauseSamePlace:          {""},
-	checkpoint.CauseSamePlaceKept:      {""},
-	checkpoint.CauseTakesFolder:        {""},
-	checkpoint.CauseInTakenFolder:      {""},
-	checkpoint.CauseTakesKeptFolder:    {""},
-	checkpoint.CauseInAbsentFolder:     {""},
-	checkpoint.CauseInNoFolder:         {""},
-	CauseBaseTooLarge:                  slices.Concat([]conflictSide{""}, mergeSides[1:]),
-	CauseFolderUnknown:                 {""},
-	CauseNotRegular:                    {""},
-	CauseProjectFolderOnly:             {""},
-	CauseFolderPermissions:             {""},
-	CauseSideUnreadable:                slices.Concat([]conflictSide{""}, mergeSides),
-	CauseSideTooLarge:                  mergeSides,
-	CauseSideNotText:                   mergeSides,
-	CauseSideEncoding:                  mergeSides,
-}
-
-// ConflictCauseFacts are the facts of every declared cause, as its sentence gets them.
-func ConflictCauseFacts(other, encoding string) []map[string]any {
-	var out []map[string]any
-	for _, cause := range slices.Sorted(maps.Keys(declaredCauses)) {
-		for _, side := range declaredCauses[cause] {
-			out = append(out, conflictWhy{Cause: cause, Side: side, Other: other, Encoding: encoding}.facts())
-		}
+// DeclaredConflictCauses are the causes that have a sentence, with the sides that each can name.
+func DeclaredConflictCauses() map[checkpoint.ConflictCause][]ConflictSide {
+	return map[checkpoint.ConflictCause][]ConflictSide{
+		checkpoint.CauseBothChanged:        {""},
+		checkpoint.CauseEditsOverlap:       {""},
+		checkpoint.CauseAttributesOverlap:  {""},
+		checkpoint.CauseLinkedFilesDiffer:  {""},
+		checkpoint.CauseWorkerDeleted:      {""},
+		checkpoint.CauseProjectDeleted:     {""},
+		checkpoint.CauseBothAdded:          {""},
+		checkpoint.CauseNoBase:             {""},
+		checkpoint.CauseSeveralBases:       {""},
+		checkpoint.CauseBaseUnreadable:     {""},
+		checkpoint.CauseBaseDamaged:        {""},
+		checkpoint.CauseUnsupportedKind:    {""},
+		checkpoint.CauseReplacedFolderGone: {""},
+		checkpoint.CauseWorkerFolderOnly:   {""},
+		checkpoint.CauseProjectNotFile:     {""},
+		checkpoint.CauseLinkPlaceChanged:   {""},
+		checkpoint.CauseNotPermitted:       {""},
+		checkpoint.CauseFolderHoldsMore:    {""},
+		checkpoint.CauseSamePlace:          {""},
+		checkpoint.CauseSamePlaceKept:      {""},
+		checkpoint.CauseTakesFolder:        {""},
+		checkpoint.CauseInTakenFolder:      {""},
+		checkpoint.CauseTakesKeptFolder:    {""},
+		checkpoint.CauseInAbsentFolder:     {""},
+		checkpoint.CauseInNoFolder:         {""},
+		CauseBaseTooLarge:                  slices.Concat([]ConflictSide{""}, mergeSides[1:]),
+		CauseFolderUnknown:                 {""},
+		CauseNotRegular:                    {""},
+		CauseProjectFolderOnly:             {""},
+		CauseFolderPermissions:             {""},
+		CauseSideUnreadable:                slices.Concat([]ConflictSide{""}, mergeSides),
+		CauseSideTooLarge:                  mergeSides,
+		CauseSideNotText:                   mergeSides,
+		CauseSideEncoding:                  mergeSides,
 	}
-	return out
 }
 
-func (why conflictWhy) facts() map[string]any {
+// ConflictCauseFacts are the facts that a cause's sentence is written from.
+func ConflictCauseFacts(cause checkpoint.ConflictCause, side ConflictSide, other, encoding string) map[string]any {
 	return map[string]any{
-		"cause": string(why.Cause), "side": string(why.Side), "other": why.Other, "encoding": why.Encoding,
+		"cause": string(cause), "side": string(side), "other": other, "encoding": encoding,
 		"limit_mib": promoteConflictMaxFileBytes >> 20,
 	}
 }
 
 func (why conflictWhy) text(ctx context.Context) (string, error) {
-	if !slices.Contains(declaredCauses[why.Cause], why.Side) {
+	if !slices.Contains(DeclaredConflictCauses()[why.Cause], why.Side) {
 		return "", fmt.Errorf("conflict cause %q is not declared with side %q", why.Cause, why.Side)
 	}
-	text, err := guidance.RenderGuidance(ctx, "enrich/overlay-conflict-cause", why.facts())
+	text, err := guidance.RenderGuidance(ctx, "enrich/overlay-conflict-cause", ConflictCauseFacts(why.Cause, why.Side, why.Other, why.Encoding))
 	if err != nil {
 		return "", fmt.Errorf("render conflict cause %s: %w", why.Cause, err)
 	}
@@ -254,7 +246,7 @@ func versionOf(content checkpoint.Content) sideVersion {
 // and shows none, so that no version looks like an empty file.
 func (c *PromoteConflict) show(base, project, worker sideVersion) {
 	var unread, tooLarge, opaque, encoded []conflictWhy
-	text := func(side conflictSide, version sideVersion) string {
+	text := func(side ConflictSide, version sideVersion) string {
 		switch {
 		case !version.exists:
 		case version.dropped || len(version.body) > promoteConflictMaxFileBytes:
