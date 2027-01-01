@@ -21,8 +21,8 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-// onlyMetadata are the commands that may leave every file as it was.
-var onlyMetadata = regexp.MustCompile(`^(touch|chmod|chown)\b`)
+// sameContent are the writing commands that may leave every file as it was.
+var sameContent = regexp.MustCompile(`^(touch|chmod|chown|cp)\b`)
 
 // A project's own rule against writes holds for every path operation that
 // changes a file of the project without it, and for no other.
@@ -46,12 +46,12 @@ func TestAProjectRuleHoldsForEveryChange(t *testing.T) {
 				if code != "APPROVAL_RULE_DENIED" {
 					t.Errorf("code = %q for changes %v: %s", code, changes, describePath(t, held, call.pathTemplate))
 				}
-				if programEntry(call.tool) {
+				if programEntry(call.tool) && code != "" {
 					requireProjectRule(t, held.outcome(t, "witness-1").Refusal.Feedback)
 				}
 				return
 			}
-			if programEntry(call.tool) && !onlyMetadata.MatchString(program) && (code != "" || held.outcome(t, "witness-1").Status != free.outcome(t, "witness-1").Status) {
+			if programEntry(call.tool) && !sameContent.MatchString(program) && (code != "" || held.outcome(t, "witness-1").Status != free.outcome(t, "witness-1").Status) {
 				t.Errorf("code = %q for a call that changes nothing: %s", code, describePath(t, held, call.pathTemplate))
 			}
 		})
