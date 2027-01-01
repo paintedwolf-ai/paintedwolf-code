@@ -13,11 +13,14 @@ import (
 )
 
 const stockPacks = "lycaon/config/packs/painted-wolf/"
-const platformTools = stockPacks + "platform/tools/"
+const (
+	platformTools  = stockPacks + "platform/tools/"
+	verdictMembers = stockPacks + "platform/host/verdict-members.yaml"
+)
 const securityHost = stockPacks + "security/host/"
 const detectorRules = securityHost + "detection-packs/"
 
-// The verdict and worker tools accept different outer records. Both
+// A verdict and a worker report are different outer records. Both
 // assessments must use the fields the worker report actually requires.
 func assessmentFields(r *invariants.Run, sets []LiteralSet) {
 	var doc struct {
@@ -34,7 +37,7 @@ func assessmentFields(r *invariants.Run, sets []LiteralSet) {
 	for i := range sets {
 		s := &sets[i]
 		if s.File == platformTools+"schemas/complete_leg.yaml" && s.Location == "/schema/properties/coverage_review/properties/assessments/items/required" ||
-			s.File == platformTools+"schemas/submit_verdict.yaml" && s.Location == "/schema/$defs/coverage_review/properties/assessments/items/required" {
+			s.File == verdictMembers && s.Location == "/members/coverage_review/properties/assessments/items/required" {
 			if slices.Equal(s.Members, want) {
 				s.NonSet = "required wire assessment fields"
 			}

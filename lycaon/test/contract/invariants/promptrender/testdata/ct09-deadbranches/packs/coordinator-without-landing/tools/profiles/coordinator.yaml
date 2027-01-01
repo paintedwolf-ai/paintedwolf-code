@@ -2,13 +2,13 @@ id: coordinator
 description: Coordinator that restores files, reaches the network read-only and previews worker results; it never lands, instructs, dispatches, runs checks or opens terminals
 command_effects: [read_only, network_egress]
 command_tokens: [session-owned-process-control]
+record_write_operations: [fanout_legs.insert, phase_exits.insert, verdicts.insert, verdicts.repair, workflow_compositions.insert, workflow_saves.insert, workflow_proposals.insert, blueprint_plans.insert]
 tools:
   inspect_source: sticky
   recall: sticky
   pack_board: sticky
   read_findings: sticky
   read_review: sticky
-  plan_from_blueprint: sticky
   update_progress: sticky
   worker_cancel: sticky
   answer_decision: sticky
@@ -16,16 +16,7 @@ tools:
   reject_overlay: sticky
   preview_overlay: sticky
   shelve_overlay: sticky
-  workflow_compose: sticky
-  workflow_compose_from_template: sticky
-  workflow_catalog_summaries: sticky
-  workflow_persist: sticky
   ask_user: sticky
-  workflow_advance: sticky
-  workflow_transition: sticky
-  fanout_plan: sticky
-  submit_verdict: sticky
-  state_start: sticky
   source_history: sticky
   restore_version: true
   scan_pack: sticky

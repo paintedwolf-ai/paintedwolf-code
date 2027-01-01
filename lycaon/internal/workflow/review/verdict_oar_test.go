@@ -46,7 +46,7 @@ func TestWorkflowVerdictRefusalsRetainPolicyOccurrenceAndStructuredCause(t *test
 			ctx := curationctx.WithSession(t.Context(), curationctx.Session{SessionID: t.Name()})
 			out := &tools.ToolInvocationOut{}
 			details := map[string]any{
-				"reason": "invalid {{ literal }} field", "expected_call": "submit_verdict(current schema)",
+				"reason": "invalid {{ literal }} field", "expected_call": "current schema",
 				"attempt": 4, "iteration_cap": 4, "terminal_value": "DECIDED",
 				"missing_reviewers": []string{"reviewer-1"}, "uncited_reviewers": []string{"reviewer-2"},
 				"ungrounded_sample": []string{"missing#3"}, "observed_handles": []string{"observed#4"},
@@ -56,7 +56,7 @@ func TestWorkflowVerdictRefusalsRetainPolicyOccurrenceAndStructuredCause(t *test
 			if body != "" || reject == nil || reject.Code.String() != code {
 				t.Fatalf("verdict refusal: output=%q error=%v want %s", body, original, code)
 			}
-			failure := plane.RejectObservation(ctx, "submit_verdict", "coordinator", nil, reject)
+			failure := plane.RejectObservation(ctx, "command", "coordinator", nil, reject)
 			refusal, ok := guidance.RefusalFromError(failure)
 			if !ok || refusal.Code().String() != code || toolrejection.AsToolReject(failure) != reject || !carriesRuleCopy(refusal.Copy) {
 				t.Fatalf("lost evaluated refusal or original cause: %v", failure)

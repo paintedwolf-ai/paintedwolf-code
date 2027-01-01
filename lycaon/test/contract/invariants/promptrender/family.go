@@ -192,17 +192,17 @@ func phaseExitChannels(m workflowdef.Manifest, phase workflowdef.PhaseDef) []exi
 	}
 	var out []exitChannel
 	if workflowdef.EffectiveAdvancePolicy(m, phase) == api.AdvanceWhenGateMetCoordinator {
-		out = append(out, exitChannel{"workflow_advance", "advance.when_gate_met: coordinator"})
+		out = append(out, exitChannel{"command", "advance.when_gate_met: coordinator"})
 	}
 	if phase.ReviewLoop != nil {
-		out = append(out, exitChannel{"submit_verdict", "review_loop verdict"})
+		out = append(out, exitChannel{"command", "review_loop verdict"})
 	}
 	if slices.ContainsFunc(phase.Gates, func(g string) bool { return strings.HasPrefix(g, "hitl_consulted") }) {
 		out = append(out, exitChannel{"ask_user", "a hitl_consulted gate"})
 	}
 	for _, tr := range phase.Transitions {
 		if slices.Contains(tr.Actors, workflowdef.TransitionActorCoordinator) {
-			out = append(out, exitChannel{"workflow_transition", "coordinator transition " + tr.ID})
+			out = append(out, exitChannel{"command", "coordinator transition " + tr.ID})
 		}
 	}
 	return out

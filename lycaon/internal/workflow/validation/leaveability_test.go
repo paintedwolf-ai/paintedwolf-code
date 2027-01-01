@@ -87,7 +87,7 @@ func TestValidateResolvedSurfaceToolsHITL(t *testing.T) {
 		t.Fatalf("expected missing_tool_for_advance_policy; diags=%v", diags)
 	}
 	// No surface-name fork: complete tool set passes on an arbitrary surface id.
-	diags2 := workflowvalidation.ValidateResolvedSurfaceTools(m, p, "not_await_user", []string{"ask_user", "wait", "workflow_advance"})
+	diags2 := workflowvalidation.ValidateResolvedSurfaceTools(m, p, "not_await_user", []string{"ask_user", "wait", "command"})
 	if len(diags2) != 0 {
 		t.Fatalf("complete tool set should pass on any surface id: %v", diags2)
 	}

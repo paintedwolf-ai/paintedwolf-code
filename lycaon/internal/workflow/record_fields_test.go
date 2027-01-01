@@ -9,18 +9,13 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// Every field workflow_catalog_summaries returns is a workflows column or a recorded drop.
-func TestWorkflowCatalogSummariesIsAccountedByRecordRelations(t *testing.T) {
+// Every field the workflow catalog returns is a workflows column or a recorded drop.
+func TestWorkflowCatalogIsAccountedByRecordRelations(t *testing.T) {
 	recordtest.AccountFields(t,
-		[]reflect.Type{
-			reflect.TypeFor[workflowCatalogSummariesResult](),
-			reflect.TypeFor[api.WorkflowSummary](),
-			reflect.TypeFor[api.WorkflowTemplateSummary](),
-		},
+		[]reflect.Type{reflect.TypeFor[api.WorkflowSummary](), reflect.TypeFor[api.WorkflowTemplateSummary]()},
 		recordtest.Rows{
-			reflect.TypeFor[workflowCatalogSummariesResult](): recordrelations.Workflows,
-			reflect.TypeFor[api.WorkflowSummary]():            recordrelations.Workflows,
-			reflect.TypeFor[api.WorkflowTemplateSummary]():    recordrelations.Workflows,
+			reflect.TypeFor[api.WorkflowSummary]():         recordrelations.Workflows,
+			reflect.TypeFor[api.WorkflowTemplateSummary](): recordrelations.Workflows,
 		},
 		recordrelations.Workflows,
 	)

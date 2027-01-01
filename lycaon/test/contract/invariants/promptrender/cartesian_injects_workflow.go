@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowpresentation "github.com/lycaon/lycaon/internal/workflow/presentation"
+	"github.com/lycaon/lycaon/internal/workflow/runrows"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 )
@@ -114,14 +115,14 @@ func workflowFrameCompatibleWithAuthority(fr inject.CoordinatorTurnFrame, auth h
 	if pe == nil {
 		return true
 	}
-	if pe.Kind == "review_loop" && !auth.Plan.Addressable("submit_verdict") {
+	if pe.Kind == "review_loop" && !auth.Reader.CanChangeRecord(runrows.GiveVerdict) {
 		return false
 	}
-	if pe.CoordinatorAdvances && !auth.Plan.Addressable("workflow_advance") {
+	if pe.CoordinatorAdvances && !auth.Reader.CanChangeRecord(runrows.LeavePhase) {
 		return false
 	}
 	for _, arm := range pe.ChoiceTransitions {
-		if arm.CoordinatorMayFire && !auth.Plan.Addressable("workflow_transition") {
+		if arm.CoordinatorMayFire && !auth.Reader.CanChangeRecord(runrows.LeavePhase) {
 			return false
 		}
 	}

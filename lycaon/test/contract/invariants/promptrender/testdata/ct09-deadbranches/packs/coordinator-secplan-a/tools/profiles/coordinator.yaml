@@ -1,11 +1,10 @@
 id: coordinator
 description: Coordinator with scan_summary but no scan_query, scan_list or command
 command_effects: [read_only]
+record_write_operations: [fanout_legs.insert, phase_exits.insert]
 tools:
   recall: sticky
   scan_summary: sticky
-  fanout_plan: sticky
-  workflow_advance: sticky
   ask_user: sticky
 deny_tools:
   - command

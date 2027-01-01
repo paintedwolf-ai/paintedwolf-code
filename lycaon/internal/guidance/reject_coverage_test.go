@@ -460,7 +460,7 @@ func assertAskWorkflowRequiresAgent(t *testing.T, renderToolReject askRejectRend
 	wfRej := &toolrejection.ToolReject{
 		Code: policycode.SessionAskModeWorkflowRequiresAgent,
 		Data: map[string]any{
-			"tool":        "workflow_advance",
+			"tool":        "command",
 			"workflow_id": "feature-build",
 			"phase":       "plan",
 			"requested":   "implement",

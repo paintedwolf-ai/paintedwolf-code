@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	"github.com/lycaon/lycaon/internal/workflow/runrows"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/casegen"
@@ -41,13 +42,15 @@ func activeWorkflowCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase,
 		func(cr coordRep) bool {
 			return cr.state.TurnProfile.WorkflowActive || slices.Contains(cr.auth.Offered, "promote_overlay")
 		},
-		func(cr coordRep) string { return offers(cr.auth, "promote_overlay", "ask_user", "workflow_advance") })
+		func(cr coordRep) string {
+			return fmt.Sprintf("%s|%v", offers(cr.auth, "promote_overlay", "ask_user"), cr.auth.Reader.Facts()["can_write"])
+		})
 	if len(reps) == 0 {
 		return nil, fmt.Errorf("no stock coordinator on an active run")
 	}
 	gateStates := []string{"open", "failed", "satisfied", "dormant", "none", "open-two", "dormant-two", "failed-two", "failed-coordinator", "unread", "unread-two"}
 	knobs := []casegen.Knob{
-		repKnob([]string{"profile_has_promote_overlay", "profile_has_ask_user", "profile_has_workflow_advance", casegen.AnyFact}, len(reps), func(i int) string { return reps[i].state.ID }),
+		repKnob([]string{"profile_has_promote_overlay", "profile_has_ask_user", casegen.AnyFact}, len(reps), func(i int) string { return reps[i].state.ID }),
 		indexKnob("gates", []string{"unsatisfied_gate_leaves", "failed_leaves", "current_phase_gates", "phase_exit.open_gates", "phase_exit.dormant_gates", "phase_exit.unread_gates"}, gateStates),
 		indexKnob("complete_when", []string{"complete_when", "phase_exit.complete_when"}, []string{"none", "set"}),
 		indexKnob("blueprint", []string{"blueprint_approval", "blueprint_approval.status == \"approved\""}, []string{"none", "approved", "invalid"}),
@@ -95,7 +98,7 @@ func activeWorkflowCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase,
 				row.Gates = []inject.WorkflowGateState{{ID: "plan_stub_valid"}, {ID: "hitl_consulted:intake"}}
 				exit.OpenGates = []string{"plan_stub_valid", "hitl_consulted:intake"}
 			case "failed-coordinator":
-				if !slices.Contains(cr.auth.Offered, "workflow_advance") {
+				if !cr.auth.Reader.CanChangeRecord(runrows.LeavePhase) {
 					return guidanceRender{}, nil
 				}
 				row.Gates = []inject.WorkflowGateState{{ID: "plan_stub_valid"}}
@@ -117,9 +120,8 @@ func activeWorkflowCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase,
 				exit.DormantGates = []string{"evidence_passed:plan_review", "evidence_passed:survey_claims"}
 			}
 			if knobValue[int](knobs, set, "advance") == 1 {
-				// The coordinator advances only where workflow_advance is offered
-				// (compileRuntimeToolPlan promotes it for such a run).
-				if !slices.Contains(cr.auth.Offered, "workflow_advance") {
+				// The coordinator advances only where it can write a phase exit.
+				if !cr.auth.Reader.CanChangeRecord(runrows.LeavePhase) {
 					return guidanceRender{}, nil
 				}
 				runCtx.AdvanceWhenGateMet, exit.CoordinatorAdvances = "coordinator", true
@@ -183,7 +185,7 @@ func activeWorkflowCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase,
 			case 1:
 				exit.ChoiceTransitions = []inject.PhaseExitChoiceArm{{ID: "revise", Label: "Send back for revision", Actors: []string{"human"}}}
 			case 2:
-				if !slices.Contains(cr.auth.Offered, "workflow_transition") {
+				if !cr.auth.Reader.CanChangeRecord(runrows.LeavePhase) {
 					return guidanceRender{}, nil
 				}
 				exit.ChoiceTransitions = []inject.PhaseExitChoiceArm{{ID: "revise", Label: "Send back for revision", Actors: []string{"coordinator", "human"}, CoordinatorMayFire: true}}

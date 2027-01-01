@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolschema"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/validation"
+	"github.com/lycaon/lycaon/internal/workflow/verdictcall"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/internal/wirespec"
 )
@@ -49,8 +50,12 @@ func TestCoverageToolSchemaMatchesWireAndRejectsDecoderIncompatibleDrift(t *test
 	if !ok {
 		t.Fatal("complete_leg schema missing")
 	}
-	for name, args := range map[string]map[string]any{"complete_leg": completeMeta.ArgsSchema, verdictColumn: nil} {
-		if violations := compareCoverageToolSchemas(name, args, wire); len(violations) > 0 {
+	members, err := verdictcall.Shipped()
+	contractcheck.FailErr(t, "load verdict members", err)
+	verdictReview, err := composedCoverageReview(members)
+	contractcheck.FailErr(t, "compose a verdict with coverage", err)
+	for name, review := range map[string]map[string]any{"complete_leg": schemaChild(completeMeta.ArgsSchema, "coverage_review"), verdictColumn: verdictReview} {
+		if violations := compareCoverageSchemas(name, review, wire); len(violations) > 0 {
 			t.Fatalf("%s clean schema failed: %v", name, violations)
 		}
 	}
@@ -90,7 +95,7 @@ func TestCoverageToolSchemaMatchesWireAndRejectsDecoderIncompatibleDrift(t *test
 	); err == nil {
 		t.Fatalf("ParseVerdictCoverage unexpectedly accepted numeric revision")
 	}
-	violations := compareCoverageToolSchemas("complete_leg", driftedRevision, wire)
+	violations := compareCoverageSchemas("complete_leg", schemaChild(driftedRevision, "coverage_review"), wire)
 	assertViolationContains(t, violations, "complete_leg.coverage_review.revision")
 
 	// Drift 2: CoverageAssessment.obligations[] item type changed to integer.
@@ -129,7 +134,7 @@ func TestCoverageToolSchemaMatchesWireAndRejectsDecoderIncompatibleDrift(t *test
 	); err == nil {
 		t.Fatalf("ParseVerdictCoverage unexpectedly accepted integer obligations")
 	}
-	violations = compareCoverageToolSchemas("complete_leg", driftedObligations, wire)
+	violations = compareCoverageSchemas("complete_leg", schemaChild(driftedObligations, "coverage_review"), wire)
 	assertViolationContains(t, violations, "complete_leg.coverage_review.assessments[].obligations[]")
 }
 
@@ -177,7 +182,7 @@ func TestCoverageToolSchemaMissingOptionalAndNarrowingControls(t *testing.T) {
 	assessment := schemaChild(schemaChild(schemaChild(narrowed, "coverage_review"), "assessments"), "items")
 	schemaChild(assessment, "reason")["maxLength"] = 500
 	schemaChild(assessment, "cited_evidence")["maxItems"] = 4
-	if violations := compareCoverageToolSchemas("complete_leg", narrowed, wire); len(violations) > 0 {
+	if violations := compareCoverageSchemas("complete_leg", schemaChild(narrowed, "coverage_review"), wire); len(violations) > 0 {
 		t.Fatalf("legitimate narrowing should pass, got: %v", violations)
 	}
 }
@@ -194,7 +199,7 @@ func TestCoverageToolSchemaRejectsDisjunctionEnumRequiredAndRefErrors(t *testing
 			map[string]any{"required": []any{"handle"}},
 			map[string]any{"type": "integer"},
 		}
-		violations := compareCoverageToolSchemas("complete_leg", mut, wire)
+		violations := compareCoverageSchemas("complete_leg", schemaChild(mut, "coverage_review"), wire)
 		assertViolationContains(t, violations, "cited_evidence[].anyOf[1]")
 	})
 
@@ -202,14 +207,14 @@ func TestCoverageToolSchemaRejectsDisjunctionEnumRequiredAndRefErrors(t *testing
 		mut := jsonvalue.CloneMap(completeMeta.ArgsSchema)
 		assessment := schemaChild(schemaChild(schemaChild(mut, "coverage_review"), "assessments"), "items")
 		schemaChild(assessment, "disposition")["enum"] = []any{"satisfied", "covered"}
-		violations := compareCoverageToolSchemas("complete_leg", mut, wire)
+		violations := compareCoverageSchemas("complete_leg", schemaChild(mut, "coverage_review"), wire)
 		assertViolationContains(t, violations, "assessments[].disposition")
 	})
 
 	t.Run("malformed required entry rejected", func(t *testing.T) {
 		mut := jsonvalue.CloneMap(completeMeta.ArgsSchema)
 		schemaChild(mut, "coverage_review")["required"] = []any{"revision", 123}
-		violations := compareCoverageToolSchemas("complete_leg", mut, wire)
+		violations := compareCoverageSchemas("complete_leg", schemaChild(mut, "coverage_review"), wire)
 		assertViolationContains(t, violations, "required[1]")
 	})
 
@@ -218,7 +223,7 @@ func TestCoverageToolSchemaRejectsDisjunctionEnumRequiredAndRefErrors(t *testing
 		mutAssessment := jsonvalue.CloneMap(asMap(mutWire["CoverageAssessment"]))
 		schemaChild(mutAssessment, "disposition")["$ref"] = "#/components/schemas/MissingEnum"
 		mutWire["CoverageAssessment"] = mutAssessment
-		violations := compareCoverageToolSchemas("complete_leg", completeMeta.ArgsSchema, mutWire)
+		violations := compareCoverageSchemas("complete_leg", schemaChild(completeMeta.ArgsSchema, "coverage_review"), mutWire)
 		assertViolationContains(t, violations, "unresolved wire $ref")
 	})
 
@@ -229,7 +234,7 @@ func TestCoverageToolSchemaRejectsDisjunctionEnumRequiredAndRefErrors(t *testing
 		mutAssessment := jsonvalue.CloneMap(asMap(mutWire["CoverageAssessment"]))
 		schemaChild(mutAssessment, "disposition")["$ref"] = "#/components/schemas/LoopA"
 		mutWire["CoverageAssessment"] = mutAssessment
-		violations := compareCoverageToolSchemas("complete_leg", completeMeta.ArgsSchema, mutWire)
+		violations := compareCoverageSchemas("complete_leg", schemaChild(completeMeta.ArgsSchema, "coverage_review"), mutWire)
 		assertViolationContains(t, violations, "cyclic wire $ref")
 	})
 
@@ -243,7 +248,7 @@ func TestCoverageToolSchemaRejectsDisjunctionEnumRequiredAndRefErrors(t *testing
 		assessment := schemaChild(schemaChild(schemaChild(mutTool, "coverage_review"), "assessments"), "items")
 		schemaChild(assessment, "disposition")["enum"] = []any{"satisfied", "covered"}
 
-		violations := compareCoverageToolSchemas("complete_leg", mutTool, mutWire)
+		violations := compareCoverageSchemas("complete_leg", schemaChild(mutTool, "coverage_review"), mutWire)
 		assertViolationContains(t, violations, "does not match CoverageDisposition")
 	})
 
@@ -253,7 +258,7 @@ func TestCoverageToolSchemaRejectsDisjunctionEnumRequiredAndRefErrors(t *testing
 		asMap(mutReview["properties"])["revision"] = "not-a-schema-object"
 		mutWire["CoverageReview"] = mutReview
 
-		violations := compareCoverageToolSchemas("complete_leg", completeMeta.ArgsSchema, mutWire)
+		violations := compareCoverageSchemas("complete_leg", schemaChild(completeMeta.ArgsSchema, "coverage_review"), mutWire)
 		assertViolationContains(t, violations, "malformed wire property schema")
 	})
 }

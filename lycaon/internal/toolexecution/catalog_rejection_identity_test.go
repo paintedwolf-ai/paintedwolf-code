@@ -52,7 +52,7 @@ func TestCatalogIntrinsicRejectionsKeepTheirIdentity(t *testing.T) {
 		{"task", policycode.WorkerTypeUnavailable},
 		{"promote_overlay", policycode.OverlayPromoteNotFound},
 		{"read", policycode.ProjectHasNoRoots},
-		{"workflow_transition", policycode.WorkflowTransitionInactive},
+		{"command", policycode.WorkflowTransitionInactive},
 		{"read", policycode.ReadArgsConflict},
 		{"capture_page", policycode.CaptureActionsBounds},
 		{"page_act", policycode.CaptureActionsBounds},

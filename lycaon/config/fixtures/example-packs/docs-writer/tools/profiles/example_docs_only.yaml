@@ -13,5 +13,3 @@ deny_tools:
   - git_commit
   - git_restore
   - delete
-  - plan_from_blueprint
-  - state_*

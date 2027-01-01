@@ -12,7 +12,7 @@ func TestCompiledBatchContracts(t *testing.T) {
 			t.Fatalf("%q should be concurrent", name)
 		}
 	}
-	for _, name := range []string{"write", "command", "task", "workflow_advance", "scan_pack"} {
+	for _, name := range []string{"write", "command", "task", "scan_pack"} {
 		if mustContract(t, name).Concurrent() {
 			t.Fatalf("%q should be serial", name)
 		}

@@ -44,22 +44,22 @@ var surfaceTools = map[string]toolExpectation{
 		requires: []string{"command", "skills_read", "request_tools", "ask_user", "task"},
 		forbids:  []string{"capture_page"},
 	},
-	"orchestrate_plan":    {requires: []string{"fanout_plan", "workflow_advance", "ask_user"}, forbids: []string{"task"}},
-	"recon_reconcile":     {requires: []string{"workflow_transition"}, forbids: []string{"task", "fanout_plan", "workflow_advance"}},
-	"workflow_compose":    {requires: []string{"workflow_compose", "workflow_persist", "state_start"}, forbids: []string{"task"}},
-	"plan_stub":           {requires: []string{"ask_user", "update_progress"}, forbids: []string{"task", "workflow_advance"}},
-	"plan_research":       {requires: []string{"task", "workflow_advance"}},
-	"plan_approve":        {requires: []string{"workflow_transition"}, forbids: []string{"task"}},
-	"plan_execute":        {requires: []string{"plan_from_blueprint", "task"}},
+	"orchestrate_plan":    {requires: []string{"command", "ask_user"}, forbids: []string{"task"}},
+	"recon_reconcile":     {requires: []string{"command"}, forbids: []string{"task"}},
+	"workflow_compose":    {requires: []string{"command"}, forbids: []string{"task"}},
+	"plan_stub":           {requires: []string{"ask_user", "update_progress"}, forbids: []string{"task"}},
+	"plan_research":       {requires: []string{"command", "task"}},
+	"plan_approve":        {requires: []string{"command"}, forbids: []string{"task"}},
+	"plan_execute":        {requires: []string{"command", "task"}},
 	"plan_review":         {requires: []string{"read_review", "task"}},
-	"survey_execute":      {requires: []string{"task", "pack_board"}, forbids: []string{"workflow_advance"}},
+	"survey_execute":      {requires: []string{"task", "pack_board"}},
 	"review_adjudicate":   {requires: []string{"read_review", "task"}},
 	"decision_adjudicate": {requires: []string{"read_review", "task"}},
-	"await_user":          {requires: []string{"ask_user", "wait", "workflow_advance"}},
+	"await_user":          {requires: []string{"command", "ask_user", "wait"}},
 	// The host moves the phase on.
-	"await_host":          {requires: []string{"worker_history", "ask_user"}, forbids: []string{"task", "workflow_advance", "workflow_transition"}},
+	"await_host":          {requires: []string{"worker_history", "ask_user"}, forbids: []string{"task"}},
 	"observe_investigate": {requires: []string{"command", "skills_read", "request_tools", "ask_user"}, forbids: []string{"terminal_open", "restore_version"}},
-	"observe_plan":        {requires: []string{"fanout_plan", "workflow_advance", "ask_user"}, forbids: []string{"task"}},
+	"observe_plan":        {requires: []string{"command", "ask_user"}, forbids: []string{"task"}},
 	"observe_synthesis":   {requires: []string{"command", "read_findings", "update_progress"}, forbids: []string{"worker_cancel", "answer_decision", "render_view"}},
 }
 
@@ -87,7 +87,7 @@ func TestCoordinatorSurfaceTools(t *testing.T) {
 				want.forbids = append(slices.Clone(want.forbids), "task")
 			}
 			if row.Exit == surfacecatalog.ExitVerdict {
-				want.requires = append(slices.Clone(want.requires), "submit_verdict", "ask_user")
+				want.requires = append(slices.Clone(want.requires), "command", "ask_user")
 			}
 			if slices.Contains(tools, "task") {
 				want.requires = append(slices.Clone(want.requires), "answer_decision", "worker_cancel", "wait")
