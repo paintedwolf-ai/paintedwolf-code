@@ -138,7 +138,7 @@ func readWorkerTasks(ctx context.Context, rc ReaderContext, sessionID, jobIDFilt
 			State:      string(mapped.State),
 			SubState:   optString(mapped.SubState),
 			Outcome:    optString(string(mapped.Outcome)),
-			ResultRef:  optString(r.ResultRef),
+			ResultRef:  optString(r.ResultID),
 			Accounted:  &acc,
 			CarriesOn:  goesOn,
 			StartedSeq: startedSeq,

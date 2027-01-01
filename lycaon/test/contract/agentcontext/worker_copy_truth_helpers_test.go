@@ -165,8 +165,8 @@ var volatilePromptVars = map[string]bool{
 	"quiet_minutes": true, "model_calls": true, "estimated_spend_usd": true,
 	"spend_under_cent": true, "latest_message_seq": true, "progress_snapshot": true,
 	"progress_closure_armed": true, "earlier_results": true, "instruction_count": true,
-	"prior_change": true, "workers_to_preview": true,
-	"workers_to_promote": true, "workers_to_reject": true, "workers_to_shelve": true,
+	"prior_change": true, "results_to_preview": true,
+	"results_to_promote": true, "results_to_reject": true, "results_to_shelve": true,
 }
 
 var (
