@@ -84,8 +84,8 @@ func TestManagedCleanupPersistsAfterPartialRemoval(t *testing.T) {
 }
 
 func TestRemovalCleansTheFolderThatStoppedWorkCreated(t *testing.T) {
-	o, _, id := fixture(t)
-	m := ManagedFiles{DataDir: t.TempDir()}
+	o, reg, id := fixture(t)
+	m := ManagedFiles{DataDir: t.TempDir(), Projects: reg}
 	o.Managed = m
 	req := review(t, o, id)
 	original, _, err := m.paths(id, req.OperationID)
