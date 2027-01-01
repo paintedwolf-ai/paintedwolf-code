@@ -28,6 +28,8 @@ type pageSummarizer struct {
 	mu    sync.Mutex
 	paid  map[string]int
 	pages [][]string
+	// repeated is a finding that every page states again.
+	repeated string
 }
 
 func (m *pageSummarizer) Summarize(_ context.Context, _, page string, _ int) (string, error) {
@@ -47,6 +49,9 @@ func (m *pageSummarizer) Summarize(_ context.Context, _, page string, _ int) (st
 	for i := range 8 {
 		facts = append(facts, fmt.Sprintf("page %03d finding %d %s", len(m.pages), i, strings.Repeat("detail ", 15)))
 	}
+	if m.repeated != "" {
+		facts[len(facts)-1] = m.repeated
+	}
 	raw, err := json.Marshal(map[string][]string{"facts": facts, "completed": {}, "reacquire": {}})
 	return string(raw), err
 }
@@ -63,6 +68,8 @@ type summarizedChat struct {
 	id    string
 	model *pageSummarizer
 	next  int
+	// compactor is configured as the chat's own.
+	compactor *compaction.SimpleCompactor
 }
 
 func newSummarizedChat(t *testing.T) *summarizedChat {
@@ -74,8 +81,9 @@ func newSummarizedChat(t *testing.T) *summarizedChat {
 	svc, data, sess := newTurnSession(t, cfg)
 	svc.recordsReadable = func(context.Context, *api.Session) bool { return true }
 	model := &pageSummarizer{}
-	svc.SetCompactor(compaction.NewSimpleCompactor(cfg, model))
-	return &summarizedChat{svc: svc, store: data, id: sess.ID, model: model}
+	compactor := compaction.NewSimpleCompactor(cfg, model)
+	svc.SetCompactor(compactor)
+	return &summarizedChat{svc: svc, store: data, id: sess.ID, model: model, compactor: compactor}
 }
 
 func (c *summarizedChat) work(t *testing.T, exchanges int) {
@@ -172,6 +180,7 @@ func TestACorrectedRowOutdatesOnlyItsOwnPage(t *testing.T) {
 	for _, where := range []string{"summarized", "kept"} {
 		t.Run(where, func(t *testing.T) {
 			chat := newSummarizedChat(t)
+			chat.model.repeated = "a finding stated on every page"
 			chat.work(t, 60)
 			chat.shorten(t)
 			pages := len(chat.model.pages)
@@ -190,6 +199,9 @@ func TestACorrectedRowOutdatesOnlyItsOwnPage(t *testing.T) {
 			if stale := strings.Contains(text, "page 001 "); stale == (where == "summarized") {
 				t.Fatalf("facts of the first page shown = %t", stale)
 			}
+			if stale := strings.Contains(text, chat.model.repeated); stale == (where == "summarized") {
+				t.Fatalf("finding that also rests on the first page shown = %t", stale)
+			}
 			for page := 2; page <= pages; page++ {
 				if !strings.Contains(text, fmt.Sprintf("page %03d ", page)) {
 					t.Fatalf("correcting one row lost the facts of page %d", page)
@@ -204,6 +216,53 @@ func TestACorrectedRowOutdatesOnlyItsOwnPage(t *testing.T) {
 			}
 			if where == "summarized" && chat.model.paid["obs-900"] != 1 {
 				t.Errorf("corrected row was summarized %d times, want once", chat.model.paid["obs-900"])
+			}
+		})
+	}
+}
+
+// A record stored without its own room keeps to what its cut left, whichever
+// way a replacement is published.
+func TestEveryReplacementKeepsToTheRoomOfTheCut(t *testing.T) {
+	for _, way := range []string{"summary", "repair"} {
+		t.Run(way, func(t *testing.T) {
+			chat := newSummarizedChat(t)
+			chat.work(t, 120)
+			seed := *chat.shorten(t)
+			full := seed.TokensAfter
+			const room = 400
+			minimum := chat.compactor.Config().SessionMinSavingsTokens
+			seed.Continuation = messageview.CloneContinuation(seed.Continuation)
+			seed.Continuation.RenderTokens = 0
+			seed.Messages = slices.Clone(seed.Messages)
+			row := &seed.Messages[compactionSummaryIndex(seed.Messages)]
+			row.Content = "Earlier record."
+			row.ContentParts = []api.MessageContentPart{{Content: row.Content, Source: api.ContentSourceCompactionSummary}}
+			seed.TokensAfter = compaction.EstimateMessagesTokens(compaction.ContextMessagesFromAPI(seed.Messages))
+			seed.TokensBefore = seed.TokensAfter + minimum + room
+			if full <= seed.TokensAfter+room {
+				t.Fatalf("the whole record takes %d tokens and would fit anyway", full-seed.TokensAfter)
+			}
+			if way == "summary" {
+				testutil.FailErr(t, "fit summary", fitSynthesisProjection(t.Context(), chat.compactor, &seed, seed.Continuation))
+			} else {
+				seed.Generation++
+				testutil.FailErr(t, "publish stored view", chat.store.Compaction.PutCompactionView(t.Context(), chat.id, seed))
+				chat.rewrite(t, fmt.Sprintf("result-%d", chat.next-2), func(row *api.Message) {
+					result := *row.ToolResult
+					result.Content = "corrected"
+					row.Content, row.ToolResult = result.Content, &result
+				})
+				chat.record(t)
+				view, ok, err := chat.store.Compaction.GetCompactionView(t.Context(), chat.id)
+				testutil.FailErr(t, "read repaired view", err)
+				if !ok || view.Generation != seed.Generation+1 {
+					t.Fatalf("the view was not repaired: %+v", view)
+				}
+				seed = *view
+			}
+			if limit := seed.TokensBefore - minimum; seed.TokensAfter > limit {
+				t.Fatalf("the replacement takes %d tokens, the cut left room for %d", seed.TokensAfter, limit)
 			}
 		})
 	}
