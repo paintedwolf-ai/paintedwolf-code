@@ -36,11 +36,10 @@ func populatePythonRecord(rec *Record, content string) {
 	if !ok {
 		return
 	}
-	for _, stream := range []string{"stdout", "stderr"} {
-		if text, _ := obj[stream].(string); text != "" {
-			captureRecordBody(rec, text)
-		}
-	}
+	printed, _ := obj["stdout"].(string)
+	warned, _ := obj["stderr"].(string)
+	captureRecordBody(rec, printed)
+	captureRecordBody(rec, warned)
 }
 
 func isCommandResultPayload(obj map[string]any) bool {
