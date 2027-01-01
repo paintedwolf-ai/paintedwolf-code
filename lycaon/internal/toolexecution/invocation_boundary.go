@@ -426,10 +426,12 @@ func (e *Executor) applyPreInvokePolicy(
 	return act.args, nil
 }
 
-// asksAboutUnlistedFiles reports a question of path rules alone about folders
-// whose files the operation works out and asks about itself. A card for the
-// folder could not say which of its files change. state reports a rule that
-// also covers the repository's own state, which changes even when no file does.
+// asksAboutUnlistedFiles reports a question of path rules alone about an
+// operation that changes a folder, whose files it works out and asks about
+// itself. A card about the folder could not say which of its files change, and
+// one about files the command names could not say what the folder gets. state
+// reports a rule that also covers the repository's own state, which changes even
+// when no file does.
 func (e *Boundary) asksAboutUnlistedFiles(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext, approval *hitl.ApprovalResult) (unlisted, state bool) {
 	op := tc.Invocation.NativeOperation
 	if op == nil || !op.ReviewsEachFile() || !approval.Required() || approval.Decision == nil || approval.Denied ||
@@ -441,14 +443,17 @@ func (e *Boundary) asksAboutUnlistedFiles(ctx context.Context, tool string, args
 	}
 	confReq := e.actionConfineRequest(ctx, tc)
 	holds := e.Approvals.approvalGate.ReadHolds(ctx, callAction(tool, args, tc, confReq))
-	changes, folders := changedPaths(tool, args, tc), 0
+	changes := changedPaths(tool, args, tc)
+	folders := slices.ContainsFunc(changes, func(change string) bool { return fspath.Revision(change) == fspath.FolderRevision })
 	for _, fact := range approval.Decision.Cited {
 		if fact.Key != gate.FactKeyFilePath {
 			continue
 		}
-		if fspath.Revision(fact.Value) != fspath.FolderRevision ||
-			!slices.ContainsFunc(changes, func(change string) bool { return confine.PathAtOrUnder(fact.Value, change) }) {
+		if !slices.ContainsFunc(changes, func(change string) bool { return confine.PathAtOrUnder(fact.Value, change) }) {
 			return false, false
+		}
+		if fspath.Revision(fact.Value) != fspath.FolderRevision {
+			continue
 		}
 		repo, err := gitrepo.Discover(fact.Value)
 		if err != nil {
@@ -466,9 +471,8 @@ func (e *Boundary) asksAboutUnlistedFiles(ctx context.Context, tool string, args
 			}
 			state = true
 		}
-		folders++
 	}
-	return folders > 0, state
+	return folders, state && folders
 }
 
 // folderQuestion asks what approval says about the folder a call changes.
