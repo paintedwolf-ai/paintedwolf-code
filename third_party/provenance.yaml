@@ -44,7 +44,7 @@ vendors:
     upstream: https://github.com/odvcencio/gotreesitter
     ref: v0.52.0
     commit: "2295871057f860598a006d6068588a6303fefb02"
-    tree_sha256: "dd75b2733bf8f0d3f6e11ac9dddc123bf3b76e561bf81ca323aa954ddcf3ed49"
+    tree_sha256: "72c62543919cf017bc31054ada7fc4c422f8df6eb1205779d332f57e3cdcdf59"
     patches: [gotreesitter.patch]
   # pin.json holds the digest of every archive and patch in this folder.
   - id: mlx

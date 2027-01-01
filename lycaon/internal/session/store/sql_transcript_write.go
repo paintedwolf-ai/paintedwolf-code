@@ -143,8 +143,8 @@ func appendMessagesTx(ctx context.Context, s *sqlCore, tx *sql.Tx, id string, ms
 			}
 			return err
 		}
-		if len(msg.ShownEnds) > 0 {
-			if err := owedresults.CloseShownTx(ctx, tx, id, msg.ID, msg.ShownEnds); err != nil {
+		if shown := owedresults.StillShown(msg.ShownEnds, msg.Loss); len(shown) > 0 {
+			if err := owedresults.CloseShownTx(ctx, tx, id, msg.ID, shown); err != nil {
 				return err
 			}
 		}

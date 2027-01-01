@@ -213,6 +213,23 @@ func TestProgramDeliveryLimitRetainsExecutionOutcome(t *testing.T) {
 	}
 }
 
+// A program whose output is withheld shows no end that the output told of.
+func TestAProgramWithWithheldOutputShowsNoEnd(t *testing.T) {
+	for _, withheld := range []bool{false, true} {
+		child := &tools.ToolInvocationOut{}
+		child.AddShownEnd(api.ShownEnd{Kind: "process", SourceID: "job"})
+		run := &programRun{tc: tools.ToolContext{Effects: tools.InvocationEffects{Out: child}}}
+		out := ProgramOutcome{State: "completed"}
+		if withheld {
+			recordOutputScreenLimit(run.tc, &out, &out.Status, &captureprojection.LimitError{Resource: "screen_work_units", Maximum: 8, Observed: 9})
+		}
+		ending := &programEnding{settlement: programSettlement{outcome: out}, jobs: func() []ProgramBackgroundJob { return nil }}
+		if shown := ending.shownEnds(run); len(shown) == 0 != withheld {
+			t.Errorf("withheld output: %t, shown ends %v", withheld, shown)
+		}
+	}
+}
+
 func TestFitChangedFilesExactBoundaryAndEscapedBytes(t *testing.T) {
 	base := ProgramOutcome{
 		ProgramID:        "prog-budget",

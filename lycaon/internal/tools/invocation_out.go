@@ -259,10 +259,25 @@ func (o *ToolInvocationOut) addSourceDelivery(tag SourceDeliveryTag) {
 // the end itself names it; listing a record of the work does not.
 func (o *ToolInvocationOut) AddShownEnd(end api.ShownEnd) {
 	o.WithLock(func(o *ToolInvocationOut) {
-		if end.SourceID != "" && !slices.Contains(o.ShownEnds, end) {
-			o.ShownEnds = append(o.ShownEnds, end)
+		if end.SourceID == "" {
+			return
 		}
+		at := slices.IndexFunc(o.ShownEnds, func(seen api.ShownEnd) bool {
+			return seen.Kind == end.Kind && seen.SourceID == end.SourceID
+		})
+		if at < 0 {
+			o.ShownEnds = append(o.ShownEnds, end)
+			return
+		}
+		o.ShownEnds[at].Stays = o.ShownEnds[at].Stays || end.Stays
 	})
+}
+
+// AddLastingEnd records an end that a shortened result still shows, because
+// the result is one JSON object that states it in a value of its own.
+func (o *ToolInvocationOut) AddLastingEnd(end api.ShownEnd) {
+	end.Stays = true
+	o.AddShownEnd(end)
 }
 
 type resultKey struct{}
@@ -279,10 +294,14 @@ func ResultOf(ctx context.Context) *ToolInvocationOut {
 	return result
 }
 
-// TakeShownEnds drains the shown ends for the result that shows them.
+// TakeShownEnds drains the shown ends for the result that shows them. That
+// result can lose any of them when it is shortened.
 func (o *ToolInvocationOut) TakeShownEnds() []api.ShownEnd {
 	var taken []api.ShownEnd
 	o.WithLock(func(o *ToolInvocationOut) { taken, o.ShownEnds = o.ShownEnds, nil })
+	for i := range taken {
+		taken[i].Stays = false
+	}
 	return taken
 }
 

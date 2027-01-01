@@ -150,7 +150,7 @@ func renderAndCheckCoordinatorStandingPrompt(
 	if msg := checkDirectWorkReturnsInput(st.DirectWorkReturns, label, vars); msg != "" {
 		sum.CoordinatingReadOnlyViolations = append(sum.CoordinatingReadOnlyViolations, msg)
 	}
-	sum.Violations = append(sum.Violations, checkEditGrant(label, st.TurnProfile.SurfaceID, vars)...)
+	sum.Violations = append(sum.Violations, checkEditGrant(label, st.TurnProfile.SurfaceID, st.CommandEffects, auth.Offered, vars)...)
 	checkClaimsCached(cache, rKey, coordinatingROAuthKey(auth.Digest, st.CoordinatingReadOnly()), func(v string) { sum.Violations = append(sum.Violations, v) }, func() []string {
 		viols := checkClaimsOnce(s, label, promptText, auth, st.SessionMode, st.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, resolveNamed, true)
 		if roViols := checkCoordinatingReadOnlyRender(label, promptText, st, auth, viols); len(roViols) > 0 {
@@ -646,7 +646,7 @@ func runCoordinatorStandingBoundaryVariants(
 	restricted.PostLoadSchemas = nil
 	sum.Violations = append(sum.Violations, checkClaimsOnce(s, "standing-boundary/without worker messaging", text, restricted,
 		sample.SessionMode, sample.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, resolveNamed, true)...)
-	return nil
+	return renderCoordinatorEditGrants(ctx, s, sum)
 }
 
 // A schema override can independently withhold each local-service grant.
