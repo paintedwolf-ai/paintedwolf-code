@@ -96,3 +96,55 @@ func config(dir string) string { return filepath.Join(` + tc.args + `) }
 		})
 	}
 }
+
+func TestAHeldViewStartsNoProcess(t *testing.T) {
+	t.Parallel()
+	rule := invariantstest.Rule(t, forbiddencalls.Family, "a-held-view-starts-no-process")
+	for step, want := range map[string]invariantstest.Outcome{"Files": invariantstest.Passes, "Index": invariantstest.Violates} {
+		t.Run(step, func(t *testing.T) {
+			t.Parallel()
+			result := invariants.Evaluate(invariantstest.Fixture(t, map[string]string{
+				"lycaon/internal/gitexec/git.go": "package gitexec\n\nfunc Run() {}\n",
+				"lycaon/internal/layeredfs/privategit/read.go": `package privategit
+
+import "github.com/lycaon/lycaon/internal/gitexec"
+
+func Files() {}
+
+func Index() { list() }
+
+func list() { gitexec.Run() }
+`,
+				"lycaon/internal/layeredfs/checkpoint/publisher.go": `package checkpoint
+
+type GitReader interface{ Hold() }
+
+type Publisher struct{}
+
+func (p *Publisher) heldChanges() {}
+
+func (p *Publisher) captureView() {}
+
+var _ = []func(*Publisher){(*Publisher).heldChanges, (*Publisher).captureView}
+`,
+				"lycaon/internal/workspace/hold.go": `package workspace
+
+import "github.com/lycaon/lycaon/internal/layeredfs/privategit"
+
+type gitHold struct{}
+
+func (h *gitHold) BeforeHold() { privategit.Index() }
+
+func (h *gitHold) Hold() { privategit.` + step + `() }
+
+var _, _ = (*gitHold).BeforeHold, (*gitHold).Hold
+`,
+			}), rule)
+			invariantstest.Expect(t, result, want, 0)
+			if want == invariantstest.Violates {
+				const file = "internal/layeredfs/privategit/read.go"
+				invariantstest.ExpectSite(t, result.Violations, "lycaon/"+file, 9, result.Violations[0].Column, invariants.ID{Call: "check", Finding: "violation", Key: file + ":list"})
+			}
+		})
+	}
+}

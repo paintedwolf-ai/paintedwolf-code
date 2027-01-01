@@ -30,16 +30,22 @@ type projectRepository struct {
 	git         *privategit.HeldGitState
 }
 
-// BeforeHold reads the project's repositories of a copied folder. With them read before the files, a
-// program that still runs can leave files newer than its last commit, but no commit without its files.
+// BeforeHold establishes the repositories, and reads the project's ones of a copied folder. With them read
+// before the files, a program that still runs can leave files newer than its last commit, but no commit
+// without its files.
 func (h *gitHold) BeforeHold(ctx context.Context) error {
+	for _, id := range h.views() {
+		if err := h.mgr.EstablishRepositories(ctx, id); err != nil {
+			return err
+		}
+	}
 	if h.core != nil {
 		return nil
 	}
 	return h.readProjects(ctx)
 }
 
-// Hold reads the rest.
+// Hold reads the rest. It starts no process: their number would decide how long writes are held.
 func (h *gitHold) Hold(ctx context.Context, left []layeredfs.ChangeEntry) error {
 	if h.core == nil {
 		return h.readMade(ctx, privategit.MadeSource{Copied: adapter.CapturedRepositories(h.viewID)})
@@ -74,7 +80,7 @@ func (h *gitHold) views() []string {
 // readProjects reads the repositories that the project has too.
 func (h *gitHold) readProjects(ctx context.Context) error {
 	for _, id := range h.views() {
-		found, err := h.mgr.CheckpointRepositories(ctx, id)
+		found, err := h.mgr.CheckpointRepositories(id)
 		if err != nil {
 			return err
 		}
