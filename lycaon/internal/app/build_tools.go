@@ -262,7 +262,8 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 	}
 	rows := worker.NewWorkerRows(starts, stops, b.workerRuntime.Queue, rounds, guard)
 	rows.OnStart(b.sessions.Manager.Coordinator.Batch.TaskEnqueued)
-	if err := b.bindRecordWrites(rows, decided); err != nil {
+	b.workerRuntime.Rows = rows
+	if err := b.bindRecordWrites(decided); err != nil {
 		return err
 	}
 	b.sessions.Manager.ProjectControl.SetOpenChanges(workerMergeSvc)

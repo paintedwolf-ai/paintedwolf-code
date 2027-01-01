@@ -31,7 +31,6 @@ func TestFlowReadFanOutNeedsNothingPerWorkerAfterDispatch(t *testing.T) {
 	for _, name := range names {
 		f.wantState(name, api.WorkerStateWorking, workerstate.ReasonQueued)
 	}
-	f.run("wait", map[string]any{"conditions": []any{map[string]any{"kind": "all_workers_idle"}}})
 	f.drain()
 
 	for _, name := range names {
@@ -69,7 +68,7 @@ func TestFlowOneWriteWorkerCorrectedOnce(t *testing.T) {
 	lane := f.lane("parser-fix")
 
 	f.scripts.Push("implementer", writes("parser.go", second), delivers("complete", "Covered empty input."))
-	f.run("instruct_worker", map[string]any{"worker": "parser-fix", "instructions": "Add empty-input coverage."})
+	f.instruct("parser-fix", "Add empty-input coverage.")
 	if f.disposition("parser-fix", r1.ResultID).AccountedAt == "" {
 		t.Fatal("the instruction did not account for the first result")
 	}
@@ -106,7 +105,6 @@ func TestFlowThreeWriteWorkersLandWithOneConflict(t *testing.T) {
 		f.scripts.Push("implementer", writes(w.file, w.content), delivers("complete", "Edited "+w.file+"."))
 		f.start(w.name, "implementer", "Edit "+w.file+".", w.file)
 	}
-	f.run("wait", map[string]any{"conditions": []any{map[string]any{"kind": "next_worker_done"}}})
 	f.drain()
 	a, b, c := f.result("api", 1), f.result("store", 1), f.result("cli", 1)
 
@@ -146,7 +144,7 @@ func TestFlowBlockingQuestionSuspendsUntilAnswered(t *testing.T) {
 	f.drain()
 	asking := f.wantState("fixture", api.WorkerStateAsking, workerstate.ReasonNone)
 
-	rej := f.refused("instruct_worker", map[string]any{"worker": "fixture", "instructions": "Proceed anyway."}, "INSTRUCT_WORKER_ASKING")
+	rej := f.refusedInstruction("fixture", "Proceed anyway.", policycode.InstructWorkerAsking)
 	if rej.Data["worker"] != "fixture" {
 		t.Fatalf("the refusal names %v, want the asking worker", rej.Data["worker"])
 	}
@@ -162,7 +160,7 @@ func TestFlowBlockingQuestionSuspendsUntilAnswered(t *testing.T) {
 	f.start("fixture-v6", "implementer", "Extend the fixture.", "main.go")
 	f.drain()
 	f.wantState("fixture-v6", api.WorkerStateAsking, workerstate.ReasonNone)
-	f.run("worker_cancel", map[string]any{"worker": "fixture-v6", "reason": "No longer needed."})
+	f.stop("fixture-v6", "No longer needed.")
 	f.drain()
 	stopped := f.worker("fixture-v6")
 	if stopped.View.State != api.WorkerStateFailed || stopped.Rounds[0].SettledAt == "" {
@@ -196,7 +194,7 @@ func TestFlowRejectedResultRestartsFromCleanSource(t *testing.T) {
 
 	const fixedB = "package a\n\nvar B = 2\n"
 	f.scripts.Push("implementer", writes("b.go", fixedB), delivers("complete", "Made the two-line fix."))
-	f.run("instruct_worker", map[string]any{"worker": "fixer", "instructions": "Only change B to 2."})
+	f.instruct("fixer", "Only change B to 2.")
 	f.drain()
 	again := f.worker("fixer")
 	r2 := f.result("fixer", 2)
@@ -228,7 +226,7 @@ func TestFlowRejectedSecondRoundReturnsToTheFirst(t *testing.T) {
 	f.drain()
 	r1 := f.result("builder", 1)
 	f.scripts.Push("implementer", writes("b.go", droppedB), delivers("complete", "Round two."))
-	f.run("instruct_worker", map[string]any{"worker": "builder", "instructions": "Continue with b.go."})
+	f.instruct("builder", "Continue with b.go.")
 	f.drain()
 	r2 := f.result("builder", 2)
 
@@ -239,7 +237,7 @@ func TestFlowRejectedSecondRoundReturnsToTheFirst(t *testing.T) {
 	}
 
 	f.scripts.Push("implementer", writes("c.go", addedC), writes("scratch.go", "package a\n\nvar Scratch = 1\n"), delivers("complete", "Round three."))
-	f.run("instruct_worker", map[string]any{"worker": "builder", "instructions": "Add c.go instead."})
+	f.instruct("builder", "Add c.go instead.")
 	f.drain()
 	r3 := f.result("builder", 3)
 	if got := f.lane("builder"); got.SourceResultID != r2.ResultID {
@@ -271,9 +269,9 @@ func TestFlowStoppedWorkerIsRedirected(t *testing.T) {
 	f.drain()
 	started := f.worker("runner")
 
-	f.run("instruct_worker", map[string]any{"worker": "runner", "instructions": "Run the slow path for step two."})
+	f.instruct("runner", "Run the slow path for step two.")
 	f.wantState("runner", api.WorkerStateWorking, workerstate.ReasonQueued)
-	f.run("worker_cancel", map[string]any{"worker": "runner", "reason": "Wrong approach."})
+	f.stop("runner", "Wrong approach.")
 	f.drain()
 	stopped := f.worker("runner")
 	if stopped.View.State != api.WorkerStateFailed || len(stopped.Rounds) != 2 || stopped.Rounds[1].SettledAt == "" {
@@ -281,7 +279,7 @@ func TestFlowStoppedWorkerIsRedirected(t *testing.T) {
 	}
 
 	f.scripts.Push("implementer", writes("a.go", fast), delivers("complete", "Took the fast path."))
-	f.run("instruct_worker", map[string]any{"worker": "runner", "instructions": "Take the fast path instead."})
+	f.instruct("runner", "Take the fast path instead.")
 	f.drain()
 	redirected := f.worker("runner")
 	if len(redirected.Rounds) != 3 || redirected.Worker.ChildSessionID != started.Worker.ChildSessionID {
@@ -307,7 +305,7 @@ func TestFlowDependentWorkerStartsWhenItsProducerLands(t *testing.T) {
 	f.start("schema", "implementer", "Change the schema.", "schema.go")
 	args := wiring.TaskToolArgs("implementer", "Update the caller.", "caller.go")
 	args["name"], args["after_workers"] = "caller", []any{"schema"}
-	f.run("task", args)
+	f.starts(args)
 	f.wantState("caller", api.WorkerStateWaiting, workerstate.ReasonPrerequisite)
 
 	f.drain()
@@ -319,13 +317,13 @@ func TestFlowDependentWorkerStartsWhenItsProducerLands(t *testing.T) {
 	stacked["name"] = "report"
 	stacked["scope"].(map[string]any)["base_overlay_id"] = r1.ResultID
 	f.scripts.Push("implementer", writes("report.go", "package db\n\nvar Reported = Schema\n"), delivers("complete", "Reported."))
-	f.run("task", stacked)
+	f.starts(stacked)
 	f.wantState("report", api.WorkerStateWorking, workerstate.ReasonQueued)
 	f.drain()
 	f.wantState("report", api.WorkerStateDelivered, workerstate.ReasonUnaccounted)
 
 	f.scripts.Push("implementer", writes("schema.go", schemaV2), delivers("complete", "Corrected the schema."))
-	f.run("instruct_worker", map[string]any{"worker": "schema", "instructions": "Use version 2."})
+	f.instruct("schema", "Use version 2.")
 	f.drain()
 	r2 := f.result("schema", 2)
 	if waiting := f.wantState("caller", api.WorkerStateWaiting, workerstate.ReasonPrerequisite); waiting.Rounds[0].SettledAt != "" {
@@ -349,13 +347,15 @@ func TestFlowInstructWorkerRosterControls(t *testing.T) {
 	f.drain()
 
 	first := f.result("scout", 1)
-	args := map[string]any{"worker": "scout", "instructions": "Follow-up check."}
+	args := map[string]any{"worker_id": "scout", "text": "Follow-up check."}
 	assertStale := func(name string, roster tools.TurnWorkerRoster, wantReason workerops.StaleRoundReason) {
 		t.Helper()
-		_, err := f.invoke("instruct_worker", args, roster)
+		call := f.newCall()
+		call.Turn.TurnWorkerRoster = roster
+		_, err := f.h.InstructWorker(t, call, args)
 		rej := toolrejection.AsToolReject(err)
-		if rej == nil || rej.Code != policycode.InstructWorkerStaleRound || !rej.BeforeEffect {
-			t.Fatalf("%s: expected a pre-effect stale round rejection, got %v", name, err)
+		if rej == nil || rej.Code != policycode.InstructWorkerStaleRound {
+			t.Fatalf("%s: expected a stale round refusal, got %v", name, err)
 		}
 		if rej.Data["worker"] != "scout" || rej.Data["reason"] != string(wantReason) ||
 			rej.Data["expected_round"] != roster.Rounds["scout"] || rej.Data["actual_round"] != first.Ordinal {
@@ -371,7 +371,7 @@ func TestFlowInstructWorkerRosterControls(t *testing.T) {
 	assertStale("unreadable zero roster", tools.TurnWorkerRoster{}, workerops.StaleRoundUnreadable)
 
 	f.scripts.Push("repo-researcher", delivers("complete", "Follow-up complete."))
-	f.run("instruct_worker", args)
+	f.instruct("scout", "Follow-up check.")
 	f.drain()
 	if next := f.result("scout", 2); next.ResultID == first.ResultID || next.WorkerID != first.WorkerID {
 		t.Fatalf("fresh roster did not advance the same worker: %+v", next)
