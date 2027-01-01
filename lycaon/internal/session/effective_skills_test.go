@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -321,6 +322,13 @@ func TestWriteRootBrokerReadsScratchFromTheAsk(t *testing.T) {
 	}
 	if got := ask(filepath.Join(own, "build"), ""); got.Authorized || got.Raised {
 		t.Fatalf("scratch without the invocation's scratch root: %+v, want a silent refusal", got)
+	}
+
+	broker.Rule = func(context.Context, hitl.ActionScope, string) (settings.ApprovalRule, bool) {
+		return settings.ApprovalRule{Effect: settings.ApprovalEffectDeny}, true
+	}
+	if got := ask(filepath.Join(own, "build"), own); got.Authorized || got.DenialCause != isolation.PathDenialApprovalRule {
+		t.Fatalf("own scratch under a deny rule: %+v, want the rule to refuse it", got)
 	}
 }
 
