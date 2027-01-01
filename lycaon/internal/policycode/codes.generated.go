@@ -563,7 +563,7 @@ var (
 	SubmitVerdictUnavailable                    = Code{"SUBMIT_VERDICT_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	SurfaceClaimUngrounded                      = Code{"SURFACE_CLAIM_UNGROUNDED", api.ToolResultUiVisibilityBenign}
 	SurveyPathEscape                            = Code{"SURVEY_PATH_ESCAPE", api.ToolResultUiVisibilityBenign}
-	SyntaxCheckOverridden                       = Code{"SYNTAX_CHECK_OVERRIDDEN", api.ToolResultUiVisibilityBenign}
+	SyntaxCheckFindings                       = Code{"SYNTAX_CHECK_FINDINGS", api.ToolResultUiVisibilityBenign}
 	SynthCitationUnverifiable                   = Code{"SYNTH_CITATION_UNVERIFIABLE", api.ToolResultUiVisibilityBenign}
 	SynthCitationsRequired                      = Code{"SYNTH_CITATIONS_REQUIRED", api.ToolResultUiVisibilityBenign}
 	SynthHandleNotInLegs                        = Code{"SYNTH_HANDLE_NOT_IN_LEGS", api.ToolResultUiVisibilityBenign}

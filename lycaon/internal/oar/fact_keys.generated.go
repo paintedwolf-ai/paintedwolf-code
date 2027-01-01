@@ -958,7 +958,7 @@ var (
 	KeySurfaceMayFinish                         = NewFactKey[bool]("paintedwolf.surface_may_finish", oarcore.TypeBool)
 	KeySurfacePresentableIds                    = NewFactKey[[]string]("paintedwolf.surface_presentable_ids", oarcore.TypeListString)
 	KeySurfaceSnapshotHandles                   = NewFactKey[[]string]("paintedwolf.surface_snapshot_handles", oarcore.TypeListString)
-	KeySyntaxCheckOverridden                    = NewFactKey[bool]("paintedwolf.syntax_check_overridden", oarcore.TypeBool)
+	KeySyntaxCheckReported                    = NewFactKey[bool]("paintedwolf.syntax_check_reported", oarcore.TypeBool)
 	KeySyntaxDiagnosticsTruncated               = NewFactKey[bool]("paintedwolf.syntax_diagnostics_truncated", oarcore.TypeBool)
 	KeySyntaxOverrideCommands                   = NewFactKey[string]("paintedwolf.syntax_override_commands", oarcore.TypeString)
 	KeySyntaxOverrideReason                     = NewFactKey[string]("paintedwolf.syntax_override_reason", oarcore.TypeString)
