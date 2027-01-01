@@ -30,9 +30,7 @@ func (e *Approvals) awaitApproval(
 ) (map[string]any, error) {
 	tc := *tcPtr
 	action := hitl.ProposedAction{
-		Mutations: hitl.ActionMutations{
-			AgentPolicy: agentPolicyTargets(confReq, tc.Invocation.Row, tc.ActiveRootPath()),
-		},
+		Mutations: callMutations(confReq, tc.Invocation.Row, tc.ActiveRootPath()),
 		Invocation: hitl.ActionInvocation{
 			Row:                tc.Invocation.Row,
 			NativeInputs:       tc.Invocation.NativeInputs,

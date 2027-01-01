@@ -31,9 +31,9 @@ func TestWorkerPlanPromotesOnlyPermittedResourcesAndActivations(t *testing.T) {
 			},
 		},
 	})
-	metas := []tools.ToolMeta{{Name: "read"}, {Name: "request_tools"}, {Name: "page_open", Deferred: true}, {Name: "page_act", Deferred: true}, {Name: "page_close", Deferred: true}, {Name: "command_output", Deferred: true}, {Name: "terminal_read", Deferred: true}, {Name: "scan_query", Deferred: true}}
+	metas := []tools.ToolMeta{{Name: "read"}, {Name: "request_tools"}, {Name: "page_open", Deferred: true}, {Name: "page_act", Deferred: true}, {Name: "page_close", Deferred: true}, {Name: "terminal_read", Deferred: true}, {Name: "scan_query", Deferred: true}}
 	plan, _ := loop.Context.compileWorkerToolPlan(t.Context(), newOfferSelection(), &api.Session{ID: "worker"}, metas, map[string]bool{"scan_query": true, "git_commit": true})
-	for _, name := range []string{"read", "request_tools", "page_act", "page_close", "command_output", "terminal_read", "scan_query"} {
+	for _, name := range []string{"read", "request_tools", "page_act", "page_close", "terminal_read", "scan_query"} {
 		if !plan.Immediate(name) {
 			t.Fatalf("missing eligible tool %s", name)
 		}
@@ -665,7 +665,7 @@ func TestJoinedToolsExtendTheOfferedPrefix(t *testing.T) {
 	})
 	t.Run("worker", func(t *testing.T) {
 		metas := []tools.ToolMeta{{Name: "command"}, {Name: "restore_version"}}
-		for _, name := range []string{"alpha_lookup", "command_output", "git_commit", "scan_query", "web_search"} {
+		for _, name := range []string{"alpha_lookup", "git_commit", "scan_query", "web_search"} {
 			metas = append(metas, tools.ToolMeta{Name: name, Deferred: true})
 		}
 		assertJoinsAppend(t, &offerSequence{

@@ -183,7 +183,7 @@ func TestATurnRuleNeedsTheEndOfTheCall(t *testing.T) {
 		err := validateWriteOperation(&WriteOperation{
 			ID: "notes.write", Owner: []WriteOwnerRule{{Role: OwnerSelfSession}}, Forms: []WriteFormSpec{{Kind: WriteFormInsert}},
 			Settles: tc.settles, Turn: tc.turn, Service: "github.com/lycaon/lycaon/internal/findings.(*RowService).Apply", Effect: EffectHostState,
-			Approval: RowApproval{Tier: "reversible", Title: "Send a message", Text: "{text}"},
+			Approval: RowApproval{Tier: "reversible", Title: "Send a message", Text: "{text}"}, Facts: []OperationFact{},
 		}, map[string]WriteColumnSpec{"text": {Authority: ColumnAgent}})
 		if (err == nil) != tc.valid {
 			t.Errorf("turn %q settling at %s: %v", tc.turn, tc.settles, err)

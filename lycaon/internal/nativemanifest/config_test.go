@@ -30,9 +30,6 @@ func TestBundledToolContractsAreClosed(t *testing.T) {
 	if err := cfg.ValidateToolContracts(); err != nil {
 		t.Fatalf("ValidateToolContracts: %v", err)
 	}
-	if cfg.TurnOrder["wait"] != nativemanifest.TurnOrderTerminal {
-		t.Fatalf("turn_order = %+v", cfg.TurnOrder)
-	}
 	for _, tool := range []string{"fetch_url", "web_search"} {
 		if cfg.BatchPolicy[tool] != nativemanifest.BatchShared || cfg.BatchConcurrencyLimit[tool] != 4 {
 			t.Fatalf("%s batch contract = policy %q cap %d", tool, cfg.BatchPolicy[tool], cfg.BatchConcurrencyLimit[tool])

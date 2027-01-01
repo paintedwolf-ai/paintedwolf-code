@@ -38,12 +38,7 @@ func TestExecuteToolCallsInTurnRunsFullSerialTaskBatch(t *testing.T) {
 		}
 		return fmt.Sprintf(`{"job_id":"job-%d","status":"enqueued"}`, n), nil
 	})
-	_ = reg.Register("wait", func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
-		if tctx.Effects.Out != nil {
-			tctx.Effects.Out.Completion = &api.ToolCompletion{Operation: "wait", State: "parked", ResourceKind: "wait"}
-		}
-		return `{"status":"sleeping","wake_at":"2099-01-01T00:00:00Z"}`, nil
-	})
+	_ = reg.Register("command", parkingCommand(func() {}))
 
 	loop := NewPromptLoopForTest(PromptLoopDeps{
 		Context: ContextDeps{
@@ -68,7 +63,7 @@ func TestExecuteToolCallsInTurnRunsFullSerialTaskBatch(t *testing.T) {
 			{ID: "tc1", Name: "task", Args: taskArgsWithScope("a", "src/a/**")},
 			{ID: "tc2", Name: "task", Args: taskArgsWithScope("b", "src/b/**")},
 			{ID: "tc3", Name: "task", Args: taskArgsWithScope("c", "src/c/**")},
-			{ID: "tc4", Name: "wait", Args: map[string]any{"timeout_ms": 60_000}},
+			{ID: "tc4", Name: "command", Args: parkingArgs},
 		},
 	}}
 	var appended []api.Message
@@ -100,13 +95,13 @@ func TestExecuteToolCallsInTurnRunsFullSerialTaskBatch(t *testing.T) {
 		t.Fatalf("taskCount=%d want 3", taskCount)
 	}
 	if !breakLoop {
-		t.Fatal("expected wait() to end tool batch")
+		t.Fatal("a parked wait must end the tool batch")
 	}
 	if got := atomic.LoadInt32(&taskCalls); got != 3 {
 		t.Fatalf("task invocations = %d want 3", got)
 	}
-	if len(turnTools) != 4 || turnTools[3] != "wait" {
-		t.Fatalf("turnTools = %v want 3 tasks then wait", turnTools)
+	if len(turnTools) != 4 || turnTools[3] != "command" {
+		t.Fatalf("turnTools = %v want 3 tasks then the command that waits", turnTools)
 	}
 	toolResults := 0
 	for _, msg := range appended {
