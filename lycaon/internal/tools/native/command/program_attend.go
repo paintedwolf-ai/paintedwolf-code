@@ -625,6 +625,7 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 	e.park.settle()
 	// Attribution ends with evaluation: a detached job must not hold other
 	// sessions' attribution or claim a person's edits for its whole life.
+	run.window.reportSavesDuring(ctx, run.tc)
 	run.window.settle(ctx)
 	run.window.window.stateChanges(ctx, run.tc, r.Effects)
 	invocationErr := e.invokeSettlement(ctx)

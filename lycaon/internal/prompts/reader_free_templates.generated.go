@@ -18,6 +18,7 @@ var readerFreeTemplates = map[string]readerfactspec.ReaderFreeKind{
 	"enrich/overlay-ready-advisory":       readerfactspec.ReaderFreeKind("structural_guidance"),
 	"enrich/sqlite3-incomplete":           readerfactspec.ReaderFreeKind("structural_guidance"),
 	"enrich/worker-repositories":          readerfactspec.ReaderFreeKind("structural_guidance"),
+	"enrich/worker-repositories-unlisted": readerfactspec.ReaderFreeKind("structural_guidance"),
 	"execution-state":                     readerfactspec.ReaderFreeKind("structural_inject"),
 	"reject/_reject":                      readerfactspec.ReaderFreeKind("structural_guidance"),
 	"reject/spec-posture-block":           readerfactspec.ReaderFreeKind("structural_guidance"),

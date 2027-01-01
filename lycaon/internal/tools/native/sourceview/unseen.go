@@ -55,7 +55,9 @@ type UnseenChange struct {
 	sha                  string
 	person, outside      bool
 	unknown              bool
-	agents               []string
+	// duringRun is set when the change was saved while a program of the command ran.
+	duringRun bool
+	agents    []string
 	// known is the newest content that the session read or wrote itself.
 	known sourceledger.Version
 }
@@ -121,9 +123,12 @@ func ReportReplaced(ctx context.Context, tc tools.ToolContext, changes ...Unseen
 		}
 	}
 	for _, change := range changes {
-		if change.replaced.Removes {
+		switch {
+		case change.duringRun:
+			add("unread_saved_during_run", change.display)
+		case change.replaced.Removes:
 			add("unread_removed", change.display)
-		} else {
+		default:
 			add("unread_replaced", change.display)
 		}
 		if change.person {
