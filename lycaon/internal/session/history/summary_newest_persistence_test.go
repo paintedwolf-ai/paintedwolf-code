@@ -261,7 +261,7 @@ func TestSummaryOversizedSplitSourceDowngradesAcrossSQLiteReopen(t *testing.T) {
 
 	// One oversized row split across 3 actual pages (all with [1,1], distinct PageIDs 1, 2, 3).
 	testutil.FailErr(t, "append gen1 messages", st1.Transcript.AppendMessages(t.Context(), sess.ID,
-		api.Message{ID: "big-row", Role: api.MessageRoleAssistant, Content: strings.Repeat("x", 3000)},
+		api.Message{ID: "big-row", Role: api.MessageRoleAssistant, Content: strings.Repeat("x", 4000)},
 		api.Message{ID: "g1-tail", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Continue.", ContextPinned: true},
 	))
 	rows1, err := st1.Transcript.GetMessages(t.Context(), sess.ID)
