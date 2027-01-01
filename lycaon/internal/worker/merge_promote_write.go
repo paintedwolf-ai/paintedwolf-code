@@ -585,7 +585,15 @@ func applyTaskCheckpoint(ctx context.Context, tx *promoteTransaction, task *api.
 		return errors.Join(checkpoint.ErrStalePreviewCheckpointChanged, tx.txn.Rollback(context.WithoutCancel(ctx)))
 	}
 	if bound.stacked == nil {
-		return session.ApplyTaskCheckpoint(ctx, tx.txn, task, roots, bound.preview)
+		targetRoots, _, err := session.TargetRootsForTaskCheckpoint(task, roots, bound.manifest)
+		if err != nil {
+			return errors.Join(err, tx.txn.Rollback(context.WithoutCancel(ctx)))
+		}
+		record, err := session.ApplyTaskCheckpoint(ctx, tx.txn, task, roots, bound.preview)
+		if err != nil {
+			return err
+		}
+		return tx.keepRepositories(ctx, bound, task, targetRoots, record)
 	}
 	if err := session.RevalidateTaskCheckpointPreview(ctx, task, roots, bound.preview); err != nil {
 		return errors.Join(err, tx.txn.Rollback(context.WithoutCancel(ctx)))
@@ -602,9 +610,10 @@ func applyTaskCheckpoint(ctx context.Context, tx *promoteTransaction, task *api.
 		Plan:              bound.stacked,
 		ImportGitRefs:     true,
 	}
-	if _, err := bound.coordinator.PromoteStackedCheckpoint(ctx, request); err != nil {
+	record, err := bound.coordinator.PromoteStackedCheckpoint(ctx, request)
+	if err != nil {
 		return err
 	}
 	tx.afterCommit = func() error { return bound.coordinator.SettleStackedPromotion(bound.stacked.ChildCheckpointID) }
-	return nil
+	return tx.keepRepositories(ctx, bound, task, targetRoots, record)
 }

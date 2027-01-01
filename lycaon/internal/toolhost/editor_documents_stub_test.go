@@ -19,7 +19,6 @@ type stubEditorDocs struct {
 	reads           map[string]tools.EditorDocumentText
 	applyCalls      int
 	readWholeCalled int
-	readSpansCalled int
 }
 
 func newStubEditorDocs() *stubEditorDocs {
@@ -54,26 +53,15 @@ func (s *stubEditorDocs) docByPath(rootID, relPath string) tools.EditorDocumentT
 	return *s.docs[rootID+"/"+relPath]
 }
 
-func (s *stubEditorDocs) FreezeAgentReads(string, string) map[string]documentcore.ReadBasis {
+func (s *stubEditorDocs) FreezeAgentReads(string, string) map[string]int64 {
 	return nil
 }
 
 func (s *stubEditorDocs) RememberAgentRead(_ string, sessionID string, doc tools.EditorDocumentText) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	doc.ReadWhole = true
-	doc.ReadSpans = nil
 	s.reads[sessionID+"/"+doc.ID] = doc
 	s.readWholeCalled++
-}
-
-func (s *stubEditorDocs) RememberAgentReadSpans(_ string, sessionID string, doc tools.EditorDocumentText, spans []documentcore.LineSpan) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	doc.ReadWhole = false
-	doc.ReadSpans = append([]documentcore.LineSpan(nil), spans...)
-	s.reads[sessionID+"/"+doc.ID] = doc
-	s.readSpansCalled++
 }
 
 func (*stubEditorDocs) RememberAgentReadBytes(string, string, tools.EditorDocumentText, documentcore.ReadSource, int64, int64) {
@@ -82,7 +70,7 @@ func (*stubEditorDocs) RememberAgentReadBytes(string, string, tools.EditorDocume
 func (s *stubEditorDocs) AdvanceAgentRead(projectID, sessionID string, frozen *tools.AgentReadBases, edit tools.EditorDocumentEdit, doc tools.EditorDocumentText) {
 	if doc.Text == strings.ReplaceAll(edit.Content, "\r\n", "\n") {
 		s.RememberAgentRead(projectID, sessionID, doc)
-		frozen.AdvanceBasis(doc.ID, documentcore.ReadBasis{Revision: doc.Revision, Whole: doc.ReadWhole, Spans: doc.ReadSpans})
+		frozen.AdvanceBasis(doc.ID, doc.Revision)
 	}
 }
 

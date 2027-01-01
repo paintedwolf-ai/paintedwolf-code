@@ -36,10 +36,10 @@ func TestAnAnswerAboutAListedPathReachesAStartedProgram(t *testing.T) {
 			if !ok || launch == nil {
 				t.Fatal("no boundary for the program")
 			}
-			if len(launch.DroppedProtectedReadGrants) != 0 || !slices.ContainsFunc(launch.ProtectedReadGrants, func(grant confine.ProtectedPathGrant) bool {
+			if len(launch.Dropped.ProtectedReads) != 0 || !slices.ContainsFunc(launch.ProtectedReadGrants, func(grant confine.ProtectedPathGrant) bool {
 				return confine.PathEqual(grant.ApprovedPath, subject.Path)
 			}) {
-				t.Fatalf("the answer for %s does not reach the program: kept %+v, dropped %+v", listed, launch.ProtectedReadGrants, launch.DroppedProtectedReadGrants)
+				t.Fatalf("the answer for %s does not reach the program: kept %+v, dropped %+v", listed, launch.ProtectedReadGrants, launch.Dropped.ProtectedReads)
 			}
 		})
 	}

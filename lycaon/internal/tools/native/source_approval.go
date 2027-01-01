@@ -88,7 +88,7 @@ func agentMutationPreview(tc tools.ToolContext, m agentMutation, target, from fs
 	p := api.ApprovalFileChange{
 		Path: m.AbsPath, FromPath: m.FromAbsPath, Operation: string(m.Op),
 		BeforeSHA256: m.BeforeSHA256, AfterSHA256: m.AfterSHA256,
-		BeforeBytes: max(m.BeforeSize, int64(len(m.Before))), AfterBytes: max(m.AfterSize, int64(len(m.After))),
+		BeforeBytes: m.BeforeSize, AfterBytes: m.AfterSize,
 	}
 	for _, root := range tc.Source.Roots {
 		if root.Path == target.Root {
@@ -106,9 +106,19 @@ func agentMutationPreview(tc tools.ToolContext, m agentMutation, target, from fs
 		p.PreviewNote = "This changes a directory."
 		return p
 	}
+	showContents(&p, tc, m.Before, m.After)
+	if p.PreviewNote == "" && m.BeforeSHA256 != "" && m.AfterSHA256 != "" && m.BeforeSHA256 != m.AfterSHA256 && p.Before == p.After {
+		p.PreviewNote = "Encoded file bytes change; decoded text is unchanged."
+	}
+	return p
+}
+
+// showContents puts both contents of a file on its review.
+func showContents(p *api.ApprovalFileChange, tc tools.ToolContext, before, after []byte) {
+	p.BeforeBytes, p.AfterBytes = max(p.BeforeBytes, int64(len(before))), max(p.AfterBytes, int64(len(after)))
 	var beforeNote, afterNote string
-	p.Before, beforeNote = approvalText(m.Before, p.BeforeBytes)
-	p.After, afterNote = approvalText(m.After, p.AfterBytes)
+	p.Before, beforeNote = approvalText(before, p.BeforeBytes)
+	p.After, afterNote = approvalText(after, p.AfterBytes)
 	// The review carries the reference the call named, never the value it resolves.
 	p.Before, p.After = tc.Effects.Secrets.ReferenceEchoes(p.Before), tc.Effects.Secrets.ReferenceEchoes(p.After)
 	if beforeNote != "" {
@@ -117,10 +127,6 @@ func agentMutationPreview(tc tools.ToolContext, m agentMutation, target, from fs
 	if afterNote != "" {
 		p.PreviewNote = afterNote
 	}
-	if p.PreviewNote == "" && m.BeforeSHA256 != "" && m.AfterSHA256 != "" && m.BeforeSHA256 != m.AfterSHA256 && p.Before == p.After {
-		p.PreviewNote = "Encoded file bytes change; decoded text is unchanged."
-	}
-	return p
 }
 
 // PreviewTextOmitted stands for a text that a review has no room for.

@@ -117,6 +117,7 @@ func countedCoordinate(finding WorkerFindingInput, ev evidence.Ledger, res evide
 	case evidence.CoordinateDelivered:
 		res.Verdict = evidence.VerdictTraced
 		return res
+	case evidence.CoordinateUnsupported, evidence.CoordinateOnMutatedPath:
 	}
 	if _, known := evidence.ResolveHandle(ev, finding.Evidence); !known {
 		for _, handle := range evidence.HandlesForPath(ev, filepath.ToSlash(res.Path)) {

@@ -1048,6 +1048,27 @@ func TestPythonMutationDoorMoveCyclesAndPlaceVacatingOrder(t *testing.T) {
 		}
 	})
 
+	t.Run("swap_two_files_with_the_longest_names", func(t *testing.T) {
+		dir, _, _, _, overlay := newPythonEditCaptureHarness(t)
+		a, b := "a"+strings.Repeat("é", 127), "b"+strings.Repeat("é", 127)
+		testutil.FailErr(t, "seed a", os.WriteFile(filepath.Join(dir, a), []byte("content-A"), 0o644))
+		testutil.FailErr(t, "seed b", os.WriteFile(filepath.Join(dir, b), []byte("content-B"), 0o644))
+		for _, move := range [][2]string{{a, "tmp.txt"}, {b, a}, {"tmp.txt", b}} {
+			if errno := overlay.Rename(ctx, move[0], move[1]); errno != pythonruntime.ErrnoSuccess {
+				t.Fatalf("Rename: %v", errno)
+			}
+		}
+		_, err := documentstest.Publish(ctx, overlay)
+		testutil.FailErr(t, "settle the swap", err)
+		for name, want := range map[string]string{a: "content-B", b: "content-A"} {
+			got, err := os.ReadFile(filepath.Join(dir, name))
+			testutil.FailErr(t, "read a swapped file", err)
+			if string(got) != want {
+				t.Errorf("a swapped file holds %q, want %q", got, want)
+			}
+		}
+	})
+
 	t.Run("swap_two_folders", func(t *testing.T) {
 		dir, _, _, _, overlay := newPythonEditCaptureHarness(t)
 		testutil.FailErr(t, "mkdir dirA", os.MkdirAll(filepath.Join(dir, "dirA"), 0o750))

@@ -103,7 +103,7 @@ func syncGeneratedFile(target string, want []byte, check bool) error {
 	if err := os.MkdirAll(filepath.Dir(target), 0o750); err != nil {
 		return err
 	}
-	if err := os.WriteFile(target, want, 0o600); err != nil {
+	if err := os.WriteFile(target, want, 0o600); err != nil { //nolint:gosec // The developer names the file to generate.
 		return err
 	}
 	fmt.Println("wrote", target)

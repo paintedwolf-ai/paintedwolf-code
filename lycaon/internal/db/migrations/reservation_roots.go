@@ -30,7 +30,7 @@ func migrateReservationRoots(ctx context.Context, tx *sql.Tx) (err error) {
 	if _, err = tx.ExecContext(ctx, string(reservationRootsSQL)); err != nil {
 		return err
 	}
-	if err = copyReservationRoots(ctx, tx, projects); err != nil {
+	if err := copyReservationRoots(ctx, tx, projects); err != nil {
 		return err
 	}
 	_, err = tx.ExecContext(ctx, "DROP TABLE unqualified_reservations")
@@ -48,7 +48,7 @@ func copyReservationRoots(ctx context.Context, tx *sql.Tx, projects map[string]e
 	defer func() { err = errors.Join(err, rows.Close()) }()
 	for rows.Next() {
 		var path, agent, session, created, project, active string
-		if err = rows.Scan(&path, &agent, &session, &created, &project, &active); err != nil {
+		if err := rows.Scan(&path, &agent, &session, &created, &project, &active); err != nil {
 			return err
 		}
 		roots := projects[project]

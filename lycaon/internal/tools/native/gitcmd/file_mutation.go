@@ -13,9 +13,12 @@ import (
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 type fileMutation struct {
@@ -121,6 +124,19 @@ func runFileMutation(ctx context.Context, p Prepared, tc tools.ToolContext, dir 
 		return settleGitError(err, stderr, certainty)
 	}
 	return toolcontract.ProducerResult{Status: r.status, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: r.status == 0, EffectCertainty: certainty}, nil
+}
+
+// reviewRuled settles the path rules for all changes of the command before the
+// first of them, and opens what was approved for its steps.
+func (r *fileMutation) reviewRuled(changes []native.RuledChange) error {
+	tc, err := native.ReviewRuledChanges(r.ctx, r.tc, r.p.filesystem.Revisions.Memory, changes)
+	r.tc = tc
+	return err
+}
+
+// entry is a path of the repository as a place of the change.
+func (r *fileMutation) entry(rel string) projectpaths.Resolved {
+	return projectpaths.Resolved{Abs: entryAbs(r.repo.Root, rel), ScopeRel: rel, Root: projectroot.RootRef{Path: r.repo.Root}}
 }
 
 func (r *fileMutation) fail(code int, format string, args ...any) {

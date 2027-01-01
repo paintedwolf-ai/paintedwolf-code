@@ -124,7 +124,7 @@ func runUnzip(inv *invocation) error {
 	if !inv.flag("-q") {
 		_, _ = fmt.Fprintf(inv.stdout, "Archive:  %s\n", operands[0])
 	}
-	result, err := inv.owners.Operations.Extract.Extract(inv.ctx, native.ExtractInput{Archive: source.Resolved.Abs, Dest: dest, Format: "zip", Select: selection.selected, Flatten: inv.flag("-j"), Overwrite: inv.flag("-o")}, inv.tc)
+	result, err := inv.owners.Operations.Extract.Extract(inv.ctx, native.ExtractInput{Memory: inv.owners.Revisions.Memory, Archive: source.Resolved.Abs, Dest: dest, Format: "zip", Select: selection.selected, Flatten: inv.flag("-j"), Overwrite: inv.flag("-o")}, inv.tc)
 	inv.effects += result.Entries
 	if !inv.flag("-q") {
 		for _, entry := range result.Extracted {

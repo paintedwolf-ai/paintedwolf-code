@@ -2,6 +2,7 @@ package search
 
 import (
 	"errors"
+	"io"
 	"strings"
 	"syscall"
 	"time"
@@ -11,7 +12,9 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // findRun is one bound find invocation.
@@ -34,6 +37,7 @@ type findRun struct {
 	multiOperand bool
 	batches      []*execBatch
 	children     int64
+	deletes      *[]native.RuledChange
 }
 
 // execBatch accumulates one -exec ... {} + primary's paths.
@@ -52,8 +56,37 @@ func unavailable(form, reason string) error {
 
 // runFind preserves byte order and the requested depth and link traversal.
 func runFind(inv *invocation) error {
+	if err := reviewDeletes(inv); err != nil {
+		return err
+	}
+	return inv.find(nil)
+}
+
+// reviewDeletes settles the path rules for what -delete takes before it takes
+// the first. With -exec in the expression what is found depends on the programs
+// it runs, and a folder that -empty finds only once its files are gone is not
+// known either; such entries are settled in their own step.
+func reviewDeletes(inv *invocation) error {
+	if len(inv.tc.Files.PathRules) == 0 || !inv.flag("-delete") || inv.flag("-exec") {
+		return nil
+	}
+	quiet := *inv
+	quiet.stderr, quiet.out = io.Discard, newOutput(inv.ctx, io.Discard, inv.owners.streamBytes())
+	found := []native.RuledChange{}
+	err := quiet.find(&found)
+	inv.releases, inv.pins, inv.pinReleases = quiet.releases, quiet.pins, quiet.pinReleases
+	if err != nil {
+		return inv.ctx.Err() // The run itself meets the same failure and reports it.
+	}
+	inv.tc, err = native.ReviewRuledChanges(inv.ctx, inv.tc, inv.owners.Revisions.Memory, found)
+	return err
+}
+
+// find runs the expression. With deletes set, -delete adds to it and removes
+// nothing.
+func (inv *invocation) find(deletes *[]native.RuledChange) error {
 	inv.failure = 1
-	r := &findRun{inv: inv, walker: newWalker(inv), maxDepth: -1, now: time.Now()}
+	r := &findRun{inv: inv, walker: newWalker(inv), maxDepth: -1, now: time.Now(), deletes: deletes}
 	defer r.walker.close()
 	r.walker.lazy = true
 	if inv.owners.Now != nil {
@@ -366,6 +399,12 @@ func (r *findRun) remove(e entry) (bool, error) {
 		return true, nil
 	}
 	target, err := inv.paths.Bind(inv.ctx, e.display, true)
+	if r.deletes != nil {
+		if err == nil {
+			*r.deletes = append(*r.deletes, native.RuledChange{Op: api.SourceChangeOpDelete, From: target.Resolved})
+		}
+		return true, nil
+	}
 	if err == nil {
 		err = inv.owners.Revisions.SaveDrafts(inv.ctx, inv.tc, target.Resolved.Abs, true)
 	}

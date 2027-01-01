@@ -377,6 +377,7 @@ func (e *Executor) applyPreInvokePolicy(
 		}
 		act.args = runArgs
 		call.addReached(reachedAction, approval)
+		call.addStage(approval)
 		return nil
 	})
 	if err != nil {

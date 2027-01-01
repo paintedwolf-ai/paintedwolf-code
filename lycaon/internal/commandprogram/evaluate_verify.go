@@ -99,7 +99,7 @@ func (u *upstreamStages) settle(ctx context.Context) (status int, stopped bool, 
 			status = failed
 		}
 	}
-	return status, stageErr != nil || settleErr != nil || !out.Complete, nil
+	return status, stageErr != nil || settleErr != nil || !out.Complete, nil //nolint:nilerr // The check is told that its input stopped.
 }
 
 // lastingWriter keeps accepting output after its reader stops, so a later

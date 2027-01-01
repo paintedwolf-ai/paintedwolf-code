@@ -392,11 +392,11 @@ func failUnresolvableStackedJobs(ctx context.Context, tx *sql.Tx) error {
 	if err != nil {
 		return err
 	}
+	defer func() { _ = rows.Close() }()
 	var failed []failedJob
 	for rows.Next() {
 		var j failedJob
 		if err := rows.Scan(&j.id, &j.reason, &j.createdAt); err != nil {
-			_ = rows.Close()
 			return err
 		}
 		failed = append(failed, j)

@@ -273,12 +273,12 @@ type StagedFileMutation struct {
 
 // SnapshotMutations returns the program's net file changes, each with the
 // revision it was based on.
-func (a *OverlayAdapter) SnapshotMutations() []StagedFileMutation {
+func (a *OverlayAdapter) SnapshotMutations(ctx context.Context) ([]StagedFileMutation, error) {
 	a.mu.Lock()
-	mutations := a.collectSurvivingMutationsLocked()
+	mutations, err := a.planSettlementLocked(ctx)
 	a.mu.Unlock()
-	if len(mutations) == 0 {
-		return nil
+	if err != nil || len(mutations) == 0 {
+		return nil, err
 	}
 	out := make([]StagedFileMutation, 0, len(mutations))
 	for _, m := range mutations {
@@ -331,7 +331,7 @@ func (a *OverlayAdapter) SnapshotMutations() []StagedFileMutation {
 		}
 		out = append(out, item)
 	}
-	return out
+	return out, nil
 }
 
 // Preflight refuses the changes when a file they are based on has changed.
@@ -341,8 +341,11 @@ func (a *OverlayAdapter) Preflight(ctx context.Context) error {
 		return nil
 	}
 	a.mu.Lock()
-	mutations := a.collectSurvivingMutationsLocked()
+	mutations, err := a.planSettlementLocked(ctx)
 	a.mu.Unlock()
+	if err != nil {
+		return err
+	}
 	checked := make(map[CanonicalKey]bool, len(mutations))
 	changed := make(map[CanonicalKey]bool, len(mutations))
 	check := func(target pythonruntime.CanonicalTarget, base DocumentRevision, held bool) error {

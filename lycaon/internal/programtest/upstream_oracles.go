@@ -70,7 +70,8 @@ func loadReferenceJSON[T any](name string) (value T, err error) {
 	if err != nil {
 		return value, err
 	}
-	return value, json.Unmarshal(raw, &value)
+	err = json.Unmarshal(raw, &value)
+	return value, err
 }
 
 // LoadReferenceTags reads every tags file of the recorded runs by its name.

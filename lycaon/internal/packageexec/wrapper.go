@@ -164,6 +164,8 @@ func (w wrapper) expressionCommands(args []string) []exec.Stage {
 	return out
 }
 
+//
+//nolint:contextcheck,nolintlint // The text is in memory and bounded. A canceled reading would pass for an unreadable command.
 func writtenCommands(text string) (stages []exec.Stage, unread bool) {
 	stages, unread, err := commandsurface.WrittenCommands(context.Background(), text)
 	return stages, unread || err != nil

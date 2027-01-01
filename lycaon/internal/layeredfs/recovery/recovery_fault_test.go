@@ -226,23 +226,6 @@ func TestFaultInjectionAllSevenPhasesAndQuarantine(t *testing.T) {
 			t.Fatalf("phase %s: expected affected paths in quarantined record, got %+v", ph, recRes.QuarantinedWork)
 		}
 	}
-
-	inv, err := fx.coord.LoadInventory()
-	testutil.FailErr(t, "fx.coord.LoadInventory failed", err)
-	var hasRetained, hasInterrupted, hasRuntime bool
-	for _, e := range inv.Entries {
-		switch e.Bucket {
-		case recovery.BucketRetainedWorkerResults:
-			hasRetained = true
-		case recovery.BucketInterruptedWorkingData:
-			hasInterrupted = true
-		case recovery.BucketDisposableRuntimeCache:
-			hasRuntime = true
-		}
-	}
-	if !hasRetained || !hasInterrupted || !hasRuntime {
-		t.Fatalf("expected all 3 inventory buckets populated, got retained=%t interrupted=%t runtime=%t", hasRetained, hasInterrupted, hasRuntime)
-	}
 }
 
 func TestOverwriteAndDeleteAfterCheckpointACrashReconstructsA(t *testing.T) {

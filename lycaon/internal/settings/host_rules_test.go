@@ -76,8 +76,8 @@ func TestEvaluateHostAndWriteRootLayersAreAdditive(t *testing.T) {
 			Category: settings.ApprovalCategoryPath, Pattern: root, Effect: settings.ApprovalEffectAsk,
 		}},
 	}
-	if rule, ok := settings.EvaluatePathRule(rootLayers, nil, root); !ok || rule.Effect != settings.ApprovalEffectDeny {
-		t.Fatalf("write-root rule = %#v matched=%v", rule, ok)
+	if rules := settings.EvaluatePathRules(rootLayers, nil, root); len(rules) != 1 || rules[0].Effect != settings.ApprovalEffectDeny {
+		t.Fatalf("path rules = %#v", rules)
 	}
 }
 
@@ -100,12 +100,12 @@ func TestPathRuleCoversTheFolderAndWhatIsInIt(t *testing.T) {
 		"/opt/cache/subdir": settings.ApprovalEffectAsk,
 		"/srv/data":         settings.ApprovalEffectDeny,
 	} {
-		rule, ok := settings.EvaluatePathRule(rules, nil, root)
-		if !ok || rule.Effect != effect {
-			t.Fatalf("root %q = %+v/%v, want %q", root, rule, ok, effect)
+		got := settings.EvaluatePathRules(rules, nil, root)
+		if len(got) != 1 || got[0].Effect != effect {
+			t.Fatalf("root %q = %+v, want %q", root, got, effect)
 		}
 	}
-	if _, ok := settings.EvaluatePathRule(rules, nil, "/opt/cached"); ok {
+	if got := settings.EvaluatePathRules(rules, nil, "/opt/cached"); len(got) > 0 {
 		t.Fatal("the rule covers a folder beside the one it names")
 	}
 }

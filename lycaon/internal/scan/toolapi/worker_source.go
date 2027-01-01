@@ -67,7 +67,7 @@ func (s CallerScope) resolveBranchTarget(tc tools.ToolContext, resolved projectp
 	}
 	active, err := projectroot.ActiveRoot(tc.Source.Roots, tc.Source.ActiveRootID)
 	if err != nil || root.ID != active.ID || root.Outside {
-		return scanFolder{}, "", false, nil
+		return scanFolder{}, "", false, nil //nolint:nilerr // Without an active folder the path is in none.
 	}
 	rel := projectroot.ScopeRel(root, resolved.Abs)
 	if !filepath.IsLocal(rel) {

@@ -57,17 +57,8 @@ func TestCommandSedDeliveryAuthorizesOnlySeenEditorLines(t *testing.T) {
 	for _, m := range output.mappings {
 		tools.RememberCommandSourceDelivery(t.Context(), f.tctx, memory, m, output.Bytes()[m.OutputStartByte:m.OutputEndByte])
 	}
-	bases := f.adapter.FreezeAgentReads(f.project.ID, f.session)
-	if len(bases) != 1 {
-		t.Fatalf("delivered read bases=%+v", bases)
-	}
-	for _, basis := range bases {
-		doc := tools.EditorDocumentText{ReadWhole: basis.Whole, ReadSpans: basis.Spans}
-		if !doc.CoversLines(10, 20) || doc.CoversLines(9, 10) || doc.CoversLines(20, 21) || doc.CoversLines(25, 25) {
-			t.Fatalf("delivered line coverage=%+v", basis)
-		}
-	}
-	f.tctx.Source.EditorReadBases = tools.NewAgentReadBases(bases)
+	f.noReadBases(t)
+	f.tctx.Source.EditorReadBases = tools.NewAgentReadBases(f.adapter.FreezeAgentReads(f.project.ID, f.session))
 	_, err = (&native.WriteTool{Boundary: f.revisions.Boundary}).Apply(t.Context(), native.WriteInput{Path: "a.txt", Content: "replacement\n"}, f.tctx)
 	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.EditorDocumentReadRequired {
 		t.Fatalf("partial delivery authorized whole-document replacement: %v", err)
@@ -75,7 +66,16 @@ func TestCommandSedDeliveryAuthorizesOnlySeenEditorLines(t *testing.T) {
 	if f.disk(t, "a.txt") != content.String() {
 		t.Fatal("rejected write changed disk")
 	}
-
+	whole := content.String()
+	source := output.mappings[0].Source
+	for _, rest := range [][2]int{{0, 9 * len("line 01\n")}, {20 * len("line 01\n"), len(whole)}} {
+		f.noReadBases(t)
+		mapping := toolcontract.StreamSourceMapping{Source: source, SourceStartByte: int64(rest[0]), SourceEndByte: int64(rest[1]), OutputEndByte: int64(rest[1] - rest[0])}
+		tools.RememberCommandSourceDelivery(t.Context(), f.tctx, memory, mapping, []byte(whole[rest[0]:rest[1]]))
+	}
+	f.tctx.Source.EditorReadBases = tools.NewAgentReadBases(f.adapter.FreezeAgentReads(f.project.ID, f.session))
+	_, err = (&native.WriteTool{Boundary: f.revisions.Boundary}).Apply(t.Context(), native.WriteInput{Path: "a.txt", Content: "replacement\n"}, f.tctx)
+	testutil.FailErr(t, "write after every part was delivered", err)
 }
 
 func TestCommandDeliveryBareCarriageReturnDoesNotAuthorizeHiddenText(t *testing.T) {

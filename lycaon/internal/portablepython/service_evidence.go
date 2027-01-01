@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 )
@@ -302,7 +303,7 @@ func (s *Service) screenResponseOutput(ctx context.Context, req ToolRequest, res
 	if len(screenedStdout) > budget {
 		resp.StdoutTruncated = true
 		resp.RetainedStdoutArtifactID = retainStream("stdout", screenedStdout)
-		resp.Stdout = screenedStdout[:budget]
+		resp.Stdout = runeclamp.CutBytes(screenedStdout, budget)
 	} else {
 		resp.Stdout = screenedStdout
 	}
@@ -310,7 +311,7 @@ func (s *Service) screenResponseOutput(ctx context.Context, req ToolRequest, res
 	if len(screenedStderr) > budget {
 		resp.StderrTruncated = true
 		resp.RetainedStderrArtifactID = retainStream("stderr", screenedStderr)
-		resp.Stderr = screenedStderr[:budget]
+		resp.Stderr = runeclamp.CutBytes(screenedStderr, budget)
 	} else {
 		resp.Stderr = screenedStderr
 	}

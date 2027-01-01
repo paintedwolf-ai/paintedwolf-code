@@ -74,11 +74,17 @@ func (s *settlement) settle(ctx context.Context, clean bool) (*DatabaseSettlemen
 		return databases, report, nil
 	}
 	plan := &settlementPlan{}
-	if err := s.collect(plan); err != nil {
-		databases, report := s.discard()
-		return databases, report, err
+	var err error
+	if s.session != nil {
+		if plan.roots, err = s.session.changedRoots(); err != nil {
+			databases, report := s.discard()
+			return databases, report, err
+		}
 	}
-	err := s.ask(ctx, plan)
+	if plan.files, err = s.overlay.SnapshotMutations(ctx); err != nil {
+		return s.refuse(plan, err)
+	}
+	err = s.ask(ctx, plan)
 	if err == nil && len(plan.roots) == 0 && len(plan.files) == 0 {
 		plan.release(ctx)
 		return s.unchanged()
@@ -131,18 +137,6 @@ func (s *settlement) unchanged() (*DatabaseSettlement, *pythonruntime.Settlement
 		return &DatabaseSettlement{Outcome: DatabaseDiscarded, ExecutionID: s.id, DiscardedStatements: n}, report, nil
 	}
 	return nil, report, nil
-}
-
-func (s *settlement) collect(plan *settlementPlan) error {
-	if s.session != nil {
-		roots, err := s.session.changedRoots()
-		if err != nil {
-			return err
-		}
-		plan.roots = roots
-	}
-	plan.files = s.overlay.SnapshotMutations()
-	return nil
 }
 
 // Prepare database changes before asking about the files. An invalid
@@ -330,7 +324,8 @@ func (s *workspaceSession) preflightRoots(ctx context.Context, execution string,
 		summary, empty, err := shell.InspectStagedSummary(ctx, r.request)
 		if err != nil {
 			r.fail(summary, err)
-			plan.roots = append(changed, r)
+			changed = append(changed, r)
+			plan.roots = changed
 			return err
 		}
 		if !empty {

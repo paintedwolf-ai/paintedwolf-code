@@ -53,7 +53,41 @@ export function assertOperationRequest(path: string, method: string): Operation 
   return operation ?? OperationContractError.raise(`Unknown API operation ${normalizedMethod} ${pathname}`);
 }
 
-export function assertOperationQuery(path: string, method: string): void {
+/** Requests that only ask a question or hold a reading lease: no later GET answers differently. */
+const OPERATIONS_LEAVING_STATE: ReadonlySet<Operation> = new Set<Operation>([
+  API_OPERATIONS.queryProjectFindings,
+  API_OPERATIONS.queryCodeScan,
+  API_OPERATIONS.digestSourceComparisons,
+  API_OPERATIONS.resolveProjectSourceDefinition,
+  API_OPERATIONS.previewEditorSecretMark,
+  API_OPERATIONS.previewSearchReplacement,
+  API_OPERATIONS.previewSessionRewind,
+  API_OPERATIONS.previewHistoryRetention,
+  API_OPERATIONS.createSourcePresentation,
+  API_OPERATIONS.releaseSourcePresentation,
+  API_OPERATIONS.replaceSourceViewportInterest,
+  API_OPERATIONS.releaseSourceViewportInterest,
+]);
+
+/** Reads of an immutable presentation, which no write can change. */
+const READS_OF_FIXED_STATE: ReadonlySet<Operation> = new Set<Operation>([
+  API_OPERATIONS.getSourceViewRows,
+  API_OPERATIONS.locateSourceView,
+  API_OPERATIONS.searchSourceView,
+]);
+
+/** Whether a request can change what a concurrent or later GET answers. */
+export function operationChangesState(operation: Operation): boolean {
+  const reading = operation.method === "GET" || operation.method === "HEAD" || operation.method === "OPTIONS";
+  return !reading && !OPERATIONS_LEAVING_STATE.has(operation);
+}
+
+/** Whether a write during this read can make its answer stale. */
+export function readCanGoStale(operation: Operation): boolean {
+  return !READS_OF_FIXED_STATE.has(operation);
+}
+
+export function assertOperationQuery(path: string, method: string): Operation {
   const operation = assertOperationRequest(path, method);
   const queryStart = path.indexOf("?");
   const params = new URLSearchParams(queryStart < 0 ? "" : path.slice(queryStart + 1));
@@ -73,6 +107,7 @@ export function assertOperationQuery(path: string, method: string): void {
   for (const parameter of declared.values()) {
     if (parameter.required) queryError(operation, parameter.name, "is required");
   }
+  return operation;
 }
 
 function queryError(operation: Operation, name: string, reason: string): never {

@@ -224,6 +224,7 @@ func TestRequestToolsLoadsExplicitControlFamily(t *testing.T) {
 // remove it.
 func registerRequestFixtureTools(t *testing.T, reg *tools.DefaultRegistry, names ...string) {
 	t.Helper()
+	wireFixtureGuidanceRenderer(t)
 	handler := func(context.Context, map[string]any, tools.ToolContext) (string, error) { return "", nil }
 	for _, name := range names {
 		if strings.HasPrefix(name, "mcp_") {

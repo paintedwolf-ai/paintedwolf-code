@@ -50,10 +50,12 @@ func TestAgentRetentionKeepsPackedHistoryAndIndexWithoutRunningRepositoryProgram
 	marker := monitor + ".invoked"
 	testutil.FailErr(t, "write monitor", os.WriteFile(monitor, []byte("#!/bin/sh\n: > \"$0.invoked\"\n"), 0o700))
 	run("config", "core.fsmonitor", monitor)
+	run("config", "filter.local.clean", monitor)
+	testutil.FailErr(t, "choose the filter", os.WriteFile(filepath.Join(dir, ".gitattributes"), []byte("* filter=local\n"), 0o600))
 	cancel()
 	testutil.FailErr(t, "retain worker objects", finish())
 	if _, err := os.Lstat(marker); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("repository monitor ran or marker could not be checked: %v", err)
+		t.Fatalf("the repository's monitor or filter ran, or marker could not be checked: %v", err)
 	}
 	_, err = mgr.Store().CollectGarbage(t.Context())
 	testutil.FailErr(t, "collect unleased objects", err)
@@ -83,23 +85,4 @@ func TestCanceledWorkerCaptureLeavesNoLeaseAndTheNextCallCanOpenTheView(t *testi
 		t.Fatal("no private view after cancellation")
 	}
 	testutil.FailErr(t, "retain after cancellation", finish())
-}
-
-func TestWorkerRetentionRefusesExecutablePrivateSettings(t *testing.T) {
-	t.Parallel()
-	f := buildRichRepoFixture(t)
-	mgr := newTestManager(t, f.tmpDir)
-	newMountedViewWithManager(t, mgr, "settings", f.trunkDir)
-	dir, finish, _, err := PrepareViewGitOperation(gitexec.AgentEntry(t.Context()), f.trunkDir, "worker-settings")
-	testutil.FailErr(t, "prepare", err)
-	filter := filepath.Join(f.tmpDir, "filter")
-	testutil.FailErr(t, "write filter", os.WriteFile(filter, []byte("#!/bin/sh\n: > \"$0.invoked\"\n"), 0o700))
-	gittest.Run(t, dir, "config", "filter.local.clean", filter)
-	var unsafe *gitexec.UnsafeRepoConfigError
-	if err := finish(); !errors.As(err, &unsafe) {
-		t.Fatalf("private settings were not refused: %v", err)
-	}
-	if _, err := os.Lstat(filter + ".invoked"); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("filter ran or marker could not be checked: %v", err)
-	}
 }

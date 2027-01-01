@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"testing/iotest"
+
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 // The streaming writer and the whole-text encoder state the same bytes,
@@ -16,19 +18,15 @@ func TestUTF8WriterMatchesTheEncoder(t *testing.T) {
 			want, _ := encodeUnchecked(text, encoding)
 			var got bytes.Buffer
 			w, err := NewUTF8Writer(&got, encoding)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testutil.FailErr(t, "NewUTF8Writer failed", err)
 			if _, err := io.Copy(struct{ io.Writer }{w}, iotest.OneByteReader(strings.NewReader(text))); err != nil {
-				t.Fatal(err)
+				testutil.FailErr(t, "io.Copy failed", err)
 			}
 			if err := w.Close(); err != nil || !bytes.Equal(got.Bytes(), want) {
 				t.Errorf("%s of %q = %x (%v), want %x", encoding, text, got.Bytes(), err, want)
 			}
 			reader, err := NewUTF8Reader(&got, encoding)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testutil.FailErr(t, "NewUTF8Reader failed", err)
 			if back, err := io.ReadAll(reader); err != nil || string(back) != text {
 				t.Errorf("%s read back %q (%v), want %q", encoding, back, err, text)
 			}
@@ -41,9 +39,7 @@ func TestUTF8WriterRefusesWhatUTF16CannotSay(t *testing.T) {
 	for encoding, fails := range map[string]bool{UTF8: false, UTF8BOM: false, UTF16LEBOM: true, UTF16BEBOM: true} {
 		for _, raw := range []string{"a\xffb", "cut \xe6\x97"} {
 			w, err := NewUTF8Writer(io.Discard, encoding)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testutil.FailErr(t, "NewUTF8Writer failed", err)
 			_, err = w.Write([]byte(raw))
 			if closed := w.Close(); err == nil {
 				err = closed
