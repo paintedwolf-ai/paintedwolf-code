@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	wire "github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/test/wiring"
 )
 
 func TestWorkflowScratchLoopPublishesOnlyFinalResult(t *testing.T) {
@@ -50,15 +51,7 @@ func TestWorkflowRecommendedApprovalRunsExternalCommand(t *testing.T) {
 		done <- err
 	}()
 	kind := wire.CheckpointKindToolApproval
-	var checkpoint wire.CheckpointEvent
-	testutil.WaitFor(t, "the recommended approval is pending", func() bool {
-		pending, err := f.h.Sessions.Checkpoints.ListPending(ctx, f.session, &kind)
-		if err == nil && len(pending) == 1 {
-			checkpoint = pending[0]
-			return true
-		}
-		return false
-	})
+	checkpoint := wiring.WaitForCard(ctx, t, f.h, f.session, kind, done)
 	if checkpoint.ToolApproval == nil || checkpoint.ToolApproval.Plan.RecommendedOptionID == "" {
 		t.Fatalf("approval plan = %+v", checkpoint.ToolApproval)
 	}
