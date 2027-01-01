@@ -80,9 +80,6 @@ func checkSecretWriteDenials(
 	bound toolcontract.BoundOperation,
 	writeTools []string,
 ) error {
-	if len(writeTools) == 0 {
-		return nil
-	}
 	inv := bound.Invocation()
 	failClosed := func(toolName, reason string) error {
 		return &toolrejection.ToolReject{

@@ -141,8 +141,10 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 	if err := surface.ValidateOperation(bound); err != nil {
 		return result, err
 	}
-	if err := checkSecretWriteDenials(ctx, e.Metadata, surface.profile, bound, effect.SecretWriteTools); err != nil {
-		return result, err
+	if len(effect.SecretWriteTools) > 0 {
+		if err := checkSecretWriteDenials(ctx, e.Metadata, surface.profile, bound, effect.SecretWriteTools); err != nil {
+			return result, err
+		}
 	}
 	if effect.Stage.ExecutionID != invocation.Identity.ExecutionID || effect.Stage.OperationID != facts.Identity || len(effect.Stage.Argv) == 0 || !stageMatchesOperation(bound, effect.Stage.Argv) {
 		return result, fmt.Errorf("native stage does not match bound operation")
