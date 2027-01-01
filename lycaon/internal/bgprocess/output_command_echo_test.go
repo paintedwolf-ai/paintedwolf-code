@@ -92,6 +92,7 @@ func TestCommandOutputWithholdsEvictedManagedTail(t *testing.T) {
 	h.write("stderr", "secret-value")
 	h.write("stdout", strings.Repeat("B", 12))
 	h.write("stdout", strings.Repeat("C", 12))
+	h.write("stdout", strings.Repeat("D", 12))
 	snapshot, err := h.reg.Output.ReadCommandOutput(t.Context(), "s1", "h1", 0)
 	if err != nil {
 		t.Fatalf("read command output: %v", err)
