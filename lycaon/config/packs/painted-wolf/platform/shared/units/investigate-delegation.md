@@ -13,7 +13,7 @@ hosts: [coordinator]
 
 {% if can_spawn_workers %}The `task` tool says when a worker is worth starting. While a worker runs, or its result holds changes that have not landed, you can only read: instruct, wait, review, promote, reject or shelve, and keep progress current.
 
-Keep a tightly coupled repair together.{% if profile_has_instruct_worker %} For work you do give away, `instruct_worker` reaches an idle worker that already knows the area.{% endif %}
+Keep a tightly coupled repair together.
 
 Read workers{% if spawn_read_agent_ids %} (`{{ spawn_read_agent_ids|join:"`, `" }}`){% endif %} look things up and report (`scope.mode: read`); write workers{% if spawn_write_agent_ids %} (`{{ spawn_write_agent_ids|join:"`, `" }}`){% endif %} edit (`scope.mode: write`). The roster says what each can run.
 

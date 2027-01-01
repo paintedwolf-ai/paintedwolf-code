@@ -418,16 +418,23 @@ func renderRemainingCoordInjectsForRep(
 		}
 	}
 
-	// implement-spawn (repoKnownEmpty false & true)
-	for _, emptyRepo := range []bool{false, true} {
-		spText, err := inject.RenderImplementSpawnInject(ctx, injRenderer, "sess-sp", cr.state.SpawnAllowlist, spawn.MaxInFlightTaskWorkers, cr.auth.Reader, emptyRepo)
-		if err != nil {
-			return err
-		}
-		if spText != "" {
-			sum.InjectAndGuidanceCount++
-			viols := checkClaimsOnce(s, "inject/implement-spawn ("+cr.state.ID+")", spText, cr.auth, cr.state.SessionMode, cr.state.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, resolveNamed, true)
-			sum.Violations = append(sum.Violations, viols...)
+	// implement-spawn: an empty or a filled project, with the turn's workers and
+	// with those of them that run no installed program.
+	rosters := [][]string{cr.state.SpawnAllowlist}
+	if readers := prompts.ReadOnlyAgents(cr.state.SpawnAllowlist); len(readers) > 0 && len(readers) < len(cr.state.SpawnAllowlist) {
+		rosters = append(rosters, readers)
+	}
+	for _, allowlist := range rosters {
+		for _, emptyRepo := range []bool{false, true} {
+			spText, err := inject.RenderImplementSpawnInject(ctx, injRenderer, "sess-sp", allowlist, spawn.MaxInFlightTaskWorkers, cr.auth.Reader, emptyRepo)
+			if err != nil {
+				return err
+			}
+			if spText != "" {
+				sum.InjectAndGuidanceCount++
+				viols := checkClaimsOnce(s, "inject/implement-spawn ("+cr.state.ID+")", spText, cr.auth, cr.state.SessionMode, cr.state.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, resolveNamed, true)
+				sum.Violations = append(sum.Violations, viols...)
+			}
 		}
 	}
 

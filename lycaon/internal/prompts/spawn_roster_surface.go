@@ -194,8 +194,12 @@ func enabledToolNames(prof sandbox.ToolProfile) []string {
 // SpawnRosterTemplateVars builds the visible spawn roster.
 func SpawnRosterTemplateVars(data SpawnRosterData, excludedDisclosures []SpawnAgentView) map[string]any {
 	spawnCtx := make([]map[string]any, len(data.SpawnAgents))
+	var programIDs []string
 	for i, a := range data.SpawnAgents {
 		spawnCtx[i] = spawnAgentTemplateVars(a)
+		if a.RunsPrograms && !a.SurfaceVariable {
+			programIDs = append(programIDs, a.ID)
+		}
 	}
 	excludedCtx := make([]map[string]any, len(excludedDisclosures))
 	for i, a := range excludedDisclosures {
@@ -203,6 +207,7 @@ func SpawnRosterTemplateVars(data SpawnRosterData, excludedDisclosures []SpawnAg
 	}
 	return map[string]any{
 		"spawn_agents":         spawnCtx,
+		"program_agent_ids":    programIDs,
 		"excluded_disclosures": excludedCtx,
 		"max_in_flight":        data.MaxInFlight,
 	}
