@@ -55,7 +55,7 @@ func CommandForCall(tool string, args map[string]any, database string) (CommandC
 }
 
 func waitForCall(args map[string]any, database string) (CommandCall, bool) {
-	limit, limited := wholeNumber(args["timeout_ms"])
+	limit, limited := argumentInt(args["timeout_ms"])
 	seconds := strconv.FormatInt((limit+999)/1000, 10)
 	conditions, _ := args["conditions"].([]any)
 	placed := []string{"timeout_ms", "reason", "until_complete"}
@@ -66,7 +66,7 @@ func waitForCall(args map[string]any, database string) (CommandCall, bool) {
 		if !limited {
 			seconds = strconv.Itoa(releasedWaitMS / 1000)
 		}
-		return CommandCall{Command: "sleep " + seconds, Words: []string{"sleep", seconds}, Unplaced: unplaced(args, placed...)}, true
+		return CommandCall{Command: "sleep " + seconds, Words: []string{"sleep", seconds}, Unplaced: unplacedBut(args, placed...)}, true
 	}
 	first, _ := conditions[0].(map[string]any)
 	call, ok := waitForCondition(first, database)
@@ -77,7 +77,7 @@ func waitForCall(args map[string]any, database string) (CommandCall, bool) {
 		call.Command = "timeout " + seconds + " " + call.Command
 		call.Words = append([]string{"timeout", seconds}, call.Words...)
 	}
-	call.Unplaced = append(call.Unplaced, unplaced(args, append(placed, "conditions")...)...)
+	call.Unplaced = append(call.Unplaced, unplacedBut(args, append(placed, "conditions")...)...)
 	for i := 1; i < len(conditions); i++ {
 		call.Unplaced = append(call.Unplaced, fmt.Sprintf("conditions[%d]", i))
 	}
@@ -107,7 +107,7 @@ func waitForCondition(condition map[string]any, database string) (CommandCall, b
 			filter += " AND method = " + literal(method)
 		}
 		call, ok := query("SELECT target, status FROM endpoint_readiness WHERE target = "+literal(target)+filter+" AND ready", EndpointReadiness)
-		for _, name := range unplaced(condition, append(placed, "kind")...) {
+		for _, name := range unplacedBut(condition, append(placed, "kind")...) {
 			call.Unplaced = append(call.Unplaced, "conditions[0]."+name)
 		}
 		return call, ok
@@ -144,7 +144,7 @@ func waitForCondition(condition map[string]any, database string) (CommandCall, b
 		}
 		return endpoint(url, "http", "url", "method")
 	case "port_ready":
-		port, ok := wholeNumber(condition["port"])
+		port, ok := argumentInt(condition["port"])
 		host, _ := condition["host"].(string)
 		if !ok {
 			return CommandCall{}, false
@@ -163,14 +163,14 @@ func outputForCall(args map[string]any, database string) (CommandCall, bool) {
 		return CommandCall{}, false
 	}
 	after := ""
-	if cursor, ok := wholeNumber(args["cursor"]); ok && cursor > 0 {
+	if cursor, ok := argumentInt(args["cursor"]); ok && cursor > 0 {
 		after = " AND end_offset > " + strconv.FormatInt(cursor, 10)
 	}
 	sql := "SELECT text, end_offset FROM output WHERE task_id = " + literal(handle) + after + " ORDER BY seq;\n" +
 		"SELECT ended_at, exit_code, reason FROM process_details WHERE id = " + literal(handle) + ";"
 	return CommandCall{
 		Command: SQLiteCommand(database, sql), Words: []string{"sqlite3", database, sql},
-		Reads: []Name{Output, ProcessDetails}, Unplaced: unplaced(args, "handle", "cursor"),
+		Reads: []Name{Output, ProcessDetails}, Unplaced: unplacedBut(args, "handle", "cursor"),
 	}, true
 }
 
@@ -178,15 +178,13 @@ func isIdentifierRune(r rune) bool {
 	return r == '-' || r == '_' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z'
 }
 
-func unplaced(args map[string]any, placed ...string) []string {
-	var out []string
-	for name := range args {
-		if !slices.Contains(placed, name) {
-			out = append(out, name)
-		}
+// unplacedBut names the arguments a call gives beside the placed ones.
+func unplacedBut(args map[string]any, placed ...string) []string {
+	known := make(map[string]bool, len(placed))
+	for _, name := range placed {
+		known[name] = true
 	}
-	slices.Sort(out)
-	return out
+	return unplaced(args, known)
 }
 
 func names(value any) []string {
@@ -215,7 +213,7 @@ func shellQuoted(sql string) string {
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "$", `\$`, "`", "\\`").Replace(sql) + `"`
 }
 
-func wholeNumber(value any) (int64, bool) {
+func argumentInt(value any) (int64, bool) {
 	var text string
 	switch v := value.(type) {
 	case json.Number:
