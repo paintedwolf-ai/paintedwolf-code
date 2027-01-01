@@ -71,6 +71,15 @@ func collectDistinctReachAuthorities(s *Stock, cReps []coordRep, wReps []workerR
 	for _, i := range distinctReaderIndexes(len(wReps), func(i int) prompts.Reader { return wReps[i].auth.Reader }) {
 		out = append(out, labeledAuth{label: wReps[i].ws.ID, auth: wReps[i].auth})
 	}
+	// Rules can admit sed without head and tail, which read inside a line.
+	for _, cr := range cReps {
+		if cr.state.RootCount >= 1 && cr.state.SessionMode == api.SessionModeAgent && cr.state.Posture == api.SessionPostureBuild {
+			sedOnly := cr.auth
+			sedOnly.Reach = sedOnly.Reach.WithPrograms(func(name string) bool { return name == "sed" })
+			out = append(out, labeledAuth{label: "command-with-sed-only", auth: sedOnly})
+			break
+		}
+	}
 	return out, nil
 }
 
@@ -142,18 +151,12 @@ func renderReachBoundGuidance(
 			"level": "summary", "through_ord": 10, "summary_through_ord": 0, "unsummarized_from_ord": 1, "unsummarized_through_ord": 10,
 		}},
 		{"enrich/overlay-rebase-conflict", map[string]any{"overlay_id": "ov-1", "worker": "impl-1", "conflict_paths": []string{"a.go", "b.go"}}},
-		{"utility/command-output-omitted", map[string]any{"cut": false, "unchecked": false, "complete": true, "omitted_lines": "200", "omitted_size": "8 KB", "total_lines": 400, "total_bytes": "16,384", "output_path": "$output/cmd.stdout", "quoted_output_path": "\"$output/cmd.stdout\"", "next_line": 101, "end_line": 200, "read_command": ""}},
-		{"utility/command-output-omitted", map[string]any{"cut": false, "unchecked": false, "complete": true, "omitted_lines": "200", "omitted_size": "8 KB", "total_lines": 400, "total_bytes": "16,384", "output_path": "$output/cmd.stdout", "quoted_output_path": "\"$output/cmd.stdout\"", "next_line": 101, "end_line": 200, "read_command": recordrelations.ReadRowCommand(readRelation, "worker-1", int64(5))}},
-		{"utility/command-output-omitted", map[string]any{"cut": false, "unchecked": false, "complete": false, "omitted_lines": "200", "omitted_size": "8 KB", "total_lines": 400, "total_bytes": "16,384", "output_path": "$output/cmd.stdout", "quoted_output_path": "\"$output/cmd.stdout\"", "next_line": 101, "end_line": 200, "read_command": ""}},
-		{"utility/command-output-omitted", map[string]any{"cut": true, "unchecked": false, "complete": false, "omitted_lines": "200", "omitted_size": "8 KB", "total_lines": 400, "total_bytes": "16,384", "output_path": "$output/cmd.stdout", "quoted_output_path": "\"$output/cmd.stdout\"", "next_line": 101, "end_line": 200, "read_command": ""}},
-		{"utility/command-output-omitted", map[string]any{"cut": false, "unchecked": false, "complete": false, "omitted_lines": "200", "omitted_size": "8 KB", "total_lines": 400, "total_bytes": "16,384", "output_path": "$output/cmd.stdout", "quoted_output_path": "\"$output/cmd.stdout\"", "next_line": 101, "end_line": 200, "read_command": recordrelations.ReadRowCommand(readRelation, "worker-1", int64(5))}},
-		{"utility/command-output-omitted", map[string]any{"cut": true, "unchecked": false, "complete": false, "omitted_lines": "200", "omitted_size": "8 KB", "total_lines": 400, "total_bytes": "16,384", "output_path": "$output/cmd.stdout", "quoted_output_path": "\"$output/cmd.stdout\"", "next_line": 101, "end_line": 200, "read_command": recordrelations.ReadRowCommand(readRelation, "worker-1", int64(5))}},
-		{"utility/command-output-omitted", map[string]any{"cut": false, "unchecked": true, "complete": false, "omitted_lines": "200", "omitted_size": "8 KB", "total_lines": 400, "total_bytes": "16,384", "output_path": "$output/cmd.stdout", "quoted_output_path": "\"$output/cmd.stdout\"", "next_line": 101, "end_line": 200, "read_command": ""}},
-		{"utility/command-output-omitted", map[string]any{"cut": true, "unchecked": true, "complete": false, "omitted_lines": "200", "omitted_size": "8 KB", "total_lines": 400, "total_bytes": "16,384", "output_path": "$output/cmd.stdout", "quoted_output_path": "\"$output/cmd.stdout\"", "next_line": 101, "end_line": 200, "read_command": ""}},
-		{"utility/command-output-omitted", map[string]any{"cut": false, "unchecked": false, "complete": false, "omitted_lines": "0", "omitted_size": "0 bytes", "total_lines": 400, "total_bytes": "16,384", "output_path": "$output/cmd.stdout", "quoted_output_path": "\"$output/cmd.stdout\"", "next_line": 0, "end_line": 0, "read_command": ""}},
-		{"utility/command-output-omitted", map[string]any{"cut": true, "unchecked": false, "complete": false, "omitted_lines": "0", "omitted_size": "0 bytes", "total_lines": 400, "total_bytes": "16,384", "output_path": "$output/cmd.stdout", "quoted_output_path": "\"$output/cmd.stdout\"", "next_line": 0, "end_line": 0, "read_command": ""}},
-		{"utility/command-output-omitted", map[string]any{"cut": false, "unchecked": true, "complete": false, "omitted_lines": "0", "omitted_size": "0 bytes", "total_lines": 400, "total_bytes": "16,384", "output_path": "$output/cmd.stdout", "quoted_output_path": "\"$output/cmd.stdout\"", "next_line": 0, "end_line": 0, "read_command": ""}},
-		{"utility/command-output-omitted", map[string]any{"cut": true, "unchecked": true, "complete": false, "omitted_lines": "0", "omitted_size": "0 bytes", "total_lines": 400, "total_bytes": "16,384", "output_path": "$output/cmd.stdout", "quoted_output_path": "\"$output/cmd.stdout\"", "next_line": 0, "end_line": 0, "read_command": ""}},
+	}
+	for _, data := range commandOutputOmissions(readRelation) {
+		cases = append(cases, struct {
+			ref  string
+			data map[string]any
+		}{guidance.UtilityCommandOutputOmittedRef, data})
 	}
 	for _, reason := range []string{"storage_full", "too_large", "write_failed"} {
 		cases = append(cases, struct {
@@ -567,4 +570,39 @@ func zeroToolAuthority(base hoststate.TurnAuthority) hoststate.TurnAuthority {
 	out.ProgramTable = nil
 	out.Reach = toolreach.Offered(nil)
 	return out
+}
+
+// commandOutputOmissions crosses what a command result leaves out: whole lines,
+// parts of one or two lines, or both, of a complete or an incomplete capture,
+// with and without a message that is cut.
+func commandOutputOmissions(readRelation recordrelations.Relation) []map[string]any {
+	var states []map[string]any
+	for _, saved := range []struct{ complete, unchecked, cut bool }{{true, false, false}, {false, false, false}, {false, false, true}, {false, true, false}, {false, true, true}} {
+		state := func(facts map[string]any) {
+			maps.Copy(facts, map[string]any{
+				"complete": saved.complete, "unchecked": saved.unchecked, "cut": saved.cut, "total_lines": 400, "total_bytes": int64(16384),
+				"output_path": "$output/cmd.stdout", "quoted_output_path": "\"$output/cmd.stdout\"",
+			})
+			states = append(states, facts)
+		}
+		if !saved.complete {
+			state(map[string]any{
+				"omitted_lines": "0", "omitted_size": "0 bytes", "cut_lines": []int(nil), "only_cut_lines": false,
+				"next_line": 0, "end_line": 0, "next_byte": int64(0), "read_bytes": int64(0), "read_command": "",
+			})
+		}
+		for _, readCommand := range []string{"", recordrelations.ReadRowCommand(readRelation, "worker-1", int64(5))} {
+			for _, omitted := range []struct {
+				lines string
+				cut   []int
+				next  int
+			}{{"200", nil, 101}, {"199", []int{101}, 102}, {"199", []int{300}, 101}, {"198", []int{101, 300}, 102}, {"0", []int{101}, 102}, {"0", []int{101, 102}, 102}} {
+				state(map[string]any{
+					"omitted_lines": omitted.lines, "omitted_size": "8,192 bytes", "cut_lines": omitted.cut, "only_cut_lines": omitted.lines == "0",
+					"next_line": omitted.next, "end_line": 200, "next_byte": int64(4097), "read_bytes": int64(8192), "read_command": readCommand,
+				})
+			}
+		}
+	}
+	return states
 }

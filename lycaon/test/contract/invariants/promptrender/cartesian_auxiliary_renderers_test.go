@@ -110,7 +110,9 @@ func TestGuidanceCatalogCartesianWitness(t *testing.T) {
 
 	omittedByComplete := map[bool]string{}
 	for _, complete := range []bool{false, true} {
-		out, err := guidance.RenderCommandOutputOmitted(t.Context(), auth.Reach, "120", "48 KB", ".paintedwolf/out/cmd-1.log", 81, 200, 200, 64000, complete, false, false, "")
+		out, err := guidance.RenderCommandOutputOmitted(t.Context(), auth.Reach, guidance.CommandOutputOmission{
+			Lines: 120, Bytes: 48000, OutputPath: ".paintedwolf/out/cmd-1.log", Complete: complete, TotalLines: 200, TotalBytes: 64000, NextLine: 81, EndLine: 200,
+		})
 		contractcheck.FailErr(t, "RenderCommandOutputOmitted", err)
 		if strings.TrimSpace(out) == "" || !strings.Contains(out, ".paintedwolf/out/cmd-1.log") {
 			t.Errorf("RenderCommandOutputOmitted(complete=%t) missing path or empty:\n%s", complete, out)
