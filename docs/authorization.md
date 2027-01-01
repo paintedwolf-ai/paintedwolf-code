@@ -99,7 +99,7 @@ A path grant never becomes an attached root. Attaching a file or folder from out
 
 Local ports are one subject with a direction: listen, connect or both. Sockets, direct network and hosts use the same record. A socket grant names its socket; a call without one and a binding that does not resolve to the reviewed recipient are refused with distinct codes.
 
-Direct network, host execution, process control and OS credential store access are granted per capability, not per command, and each answers only its own reason. Secret releases use the same plan and option model ([Secrets](secrets.md)). A detection rule may add an ask over the exact action, and no general grant silences it; acknowledging the named rule quiets it for the chat while other gates still need their own answer ([Detection packs](detection-packs.md)).
+Direct network, host execution, process control and OS credential store access are granted per capability, not per command, and each answers only its own reason. The choice that grants one names everything it covers, not only how long it lasts. Secret releases use the same plan and option model ([Secrets](secrets.md)). A detection rule may add an ask over the exact action, and no general grant silences it; acknowledging the named rule quiets it for the chat while other gates still need their own answer ([Detection packs](detection-packs.md)).
 
 ## Scope discipline
 

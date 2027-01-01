@@ -72,7 +72,7 @@ func TestDirectIPLadderIsDayAndTaskOnly(t *testing.T) {
 			if i != 0 {
 				t.Fatalf("time rung at position %d — the ladder puts it first", i)
 			}
-			if offer.Title != hitl.TitleAllowFor1Day {
+			if offer.Title != offer.Grant.Predicate.DayTitle() {
 				t.Fatalf("time rung title = %q", offer.Title)
 			}
 		}

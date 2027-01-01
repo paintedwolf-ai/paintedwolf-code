@@ -83,12 +83,12 @@ func directIPChatGrantOffer(action hitl.ProposedAction, lease hitl.DirectIPLease
 		ChatSessionID: action.Scope.ChatSession(),
 		ProjectID:     action.Scope.ProjectID,
 		ProjectDir:    action.Scope.ProjectDir,
-		Title:         hitl.TitleAllowForThisChat,
-		Coverage:      directIPCoverage(lease),
+		Coverage:      hitl.CoverageDirectIP(),
 		ExpiresWhen:   hitl.ExpiresWhenChatDeleted,
 		ReaskWhen:     "the confinement roots change",
 		Witness:       hitl.BoundaryWitness(action.Execution.Contained),
 	}
+	grant.Title = grant.Predicate.ChatTitle()
 	sum := sha256.Sum256([]byte(strings.Join([]string{
 		string(hitl.ApprovalGrantScopeChat),
 		string(hitl.ApprovalGrantCategoryDirectIP),
@@ -100,9 +100,4 @@ func directIPChatGrantOffer(action hitl.ProposedAction, lease hitl.DirectIPLease
 		ID: grant.ID, Rung: hitl.ApprovalRungChat, Scope: grant.Scope, Title: grant.Title, Coverage: grant.Coverage,
 		ExpiresWhen: grant.ExpiresWhen, ReaskWhen: grant.ReaskWhen, Subject: gate.ReuseExactAction, Grant: grant,
 	}
-}
-
-// directIPCoverage names the scope.
-func directIPCoverage(lease hitl.DirectIPLease) string {
-	return "direct network access to any destination for commands in this chat under these project roots"
 }
