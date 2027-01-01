@@ -4,6 +4,8 @@ command_effects: [read_only, network_egress]
 records: [session, root, coordination, review]
 command_scope: records
 root_relations: [scans]
+record_write_operations:
+  - shared_findings.insert
 tools:
   recall: sticky
   record_finding: sticky

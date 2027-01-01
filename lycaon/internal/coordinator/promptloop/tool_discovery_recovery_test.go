@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -243,5 +244,44 @@ func TestRetiredToolNameReportsItsCommandForms(t *testing.T) {
 	current := loop.Tools.rejectToolOccurrence(t.Context(), &api.Session{ID: "s"}, api.ToolCall{Name: "task"}, tctx, policycode.ToolNotOffered, nil)
 	if _, retired := toolrejection.AsToolReject(current).Data["tool_retired_to_command"]; retired {
 		t.Fatal("a current tool was reported as retired")
+	}
+}
+
+// A retired name whose work is a row now gets the command that does what the
+// call asked for, and only a command that this request can run.
+func TestRetiredToolNameReportsItsStatement(t *testing.T) {
+	database := recordrelations.QuotedOperand(recordrelations.DefaultNamespace, recordrelations.RecordsName)
+	call := api.ToolCall{Name: "handoff_reserve", Args: map[string]any{"paths": []any{"a's.go"}, "agent": "w"}}
+	for _, tc := range []struct {
+		name               string
+		reads, runs        bool
+		command, described bool
+	}{
+		{"the request can run it", true, true, true, false},
+		{"it reads the table and cannot write the row", true, false, false, true},
+		{"it reads no records", false, false, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			programs := toolreach.TableFromPrograms(func(string) bool { return true }).
+				WithRecordsDatabase(database).
+				WithRecordRelations(func(string, string) bool { return tc.reads }).
+				WithDatabaseCommands(func(context.Context, []string) bool { return tc.runs })
+			tctx := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "s", Agent: "implement"}, Turn: tools.InvocationTurn{TurnSurfaceID: "fixture", TurnOfferedToolNames: []string{"command"}, TurnToolPlan: toolsurface.Compile([]string{"command"}, nil), TurnPrograms: programs}}
+			loop := discoveryRecoveryLoop(t, tools.NewDefaultRegistry(), tools.NewMemoryActivation().Active)
+			rejected := loop.Tools.rejectToolOccurrence(t.Context(), &api.Session{ID: "s"}, call, tctx, policycode.ToolNotOffered, nil)
+			data := toolrejection.AsToolReject(rejected).Data
+			command, _ := data["tool_record_command"].(string)
+			schema, _ := data["tool_record_schema"].(string)
+			if data["tool_retired_to_records"] != true || data["tool_retired_to_command"] != false || (command != "") != tc.command || (schema != "") != tc.described {
+				t.Fatalf("facts = %+v", data)
+			}
+			if tc.command && (command != recordrelations.SQLiteCommand(database, "INSERT INTO path_reservations(path)\nVALUES ('a''s.go');") || !slices.Equal(data["tool_record_unplaced"].([]string), []string{"agent"})) {
+				t.Fatalf("command = %s\nwithout %v", command, data["tool_record_unplaced"])
+			}
+			// The reader copies the command out of the refusal.
+			if !strings.Contains(rejected.Copy["fix"], command) || !strings.Contains(rejected.Copy["fix"], schema) {
+				t.Fatalf("fix = %s", rejected.Copy["fix"])
+			}
+		})
 	}
 }

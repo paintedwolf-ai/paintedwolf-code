@@ -5,6 +5,8 @@ description: >
   or spawn/delegate. Used by inline edit and the seven selection verbs.
 command_effects: [read_only, mutation]
 command_tokens: [session-owned-process-control]
+record_write_operations:
+  - shared_findings.insert
 tools:
   command: sticky
   python: sticky
