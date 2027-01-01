@@ -12,6 +12,8 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/egressgate"
+	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/hostresources"
 	"github.com/lycaon/lycaon/internal/pathgrant"
@@ -22,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // applyPreInvokeBoundary prepares and reviews confinement.
@@ -335,7 +338,7 @@ func (e *Executor) applyPreInvokePolicy(
 		return args, nil
 	}
 	decision := act.decision
-	changesFiles := tc.Invocation.Contract.Supports(toolcontract.CapabilityFileChange) || tc.Invocation.Contract.LandsWorkerFiles
+	changesFiles := tc.Invocation.Contract.ChangesFiles()
 	needsGate := len(tc.Files.PolicyWriteGrants) != 0 || changesFiles && decision.RequiresApproval
 	needsCheckpoint := needsGate || decision.RequiresApproval && !toolcontract.IsClass(tool, toolcontract.ClassProcessControl)
 	if needsGate && e.Approvals.approvalGate == nil || needsCheckpoint && e.Approvals.checkpointMgr == nil {
@@ -345,7 +348,7 @@ func (e *Executor) applyPreInvokePolicy(
 	// A file change is asked when it is prepared, with its content. What the
 	// action reads is opened before that, so such an action asks first.
 	asksToRead := decision.RequiresApproval && decision.Approval != nil && decision.Approval.Decision.ReadsFile()
-	if changesFiles && !asksToRead {
+	if changesFiles && !asksToRead || asksAboutUnlistedFiles(tool, args, *tc, decision.Approval) {
 		if capture != nil && decision.RequiresApproval {
 			capture.change = decision.Approval
 		}
@@ -406,6 +409,30 @@ func (e *Executor) applyPreInvokePolicy(
 		return nil, err
 	}
 	return act.args, nil
+}
+
+// asksAboutUnlistedFiles reports a question of path rules alone about folders
+// whose files the operation works out and asks about itself. A card for the
+// folder could not say which of its files change.
+func asksAboutUnlistedFiles(tool string, args map[string]any, tc tools.ToolContext, approval *hitl.ApprovalResult) bool {
+	op := tc.Invocation.NativeOperation
+	if op == nil || !op.ReviewsEachFile() || !approval.Required() || approval.Decision == nil || approval.Denied ||
+		slices.ContainsFunc(approval.Decision.Gates(), func(reason api.ApprovalGate) bool { return reason != api.GateUserRule }) ||
+		slices.ContainsFunc(approval.MatchedRules, func(match hitl.ApprovalRuleMatch) bool { return match.Category != string(hitl.ApprovalGrantCategoryPath) }) {
+		return false
+	}
+	changes, folders := changedPaths(tool, args, tc), 0
+	for _, fact := range approval.Decision.Cited {
+		if fact.Key != gate.FactKeyFilePath {
+			continue
+		}
+		if fspath.Revision(fact.Value) != fspath.FolderRevision ||
+			!slices.ContainsFunc(changes, func(change string) bool { return confine.PathAtOrUnder(fact.Value, change) }) {
+			return false
+		}
+		folders++
+	}
+	return folders > 0
 }
 
 // reachedActionKey is the exact action of a program's stage in its directory.

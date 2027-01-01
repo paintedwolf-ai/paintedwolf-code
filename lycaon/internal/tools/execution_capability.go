@@ -198,6 +198,23 @@ func (tc *ToolContext) RecordCurrentActionReview(
 	}
 }
 
+// ShareActionReview lets the questions a call asks while it runs add to one
+// record, so that each answer is known to the next question.
+func (tc *ToolContext) ShareActionReview(args map[string]any) {
+	if tc.Execution.currentActionReview != nil {
+		return
+	}
+	action := tc.EffectActionID()
+	tc.Execution.currentActionReview = &currentActionReview{
+		session: tc.Identity.SessionID, call: tc.Identity.ToolCallID, action: tc.Invocation.ID,
+		effectAction: action, arguments: executionArgumentsDigest(args),
+		review: hitl.CurrentActionReview{
+			SessionID: tc.Identity.SessionID, ToolCallID: tc.Identity.ToolCallID,
+			InvocationID: tc.Invocation.ID, ActionID: action,
+		},
+	}
+}
+
 func uniqueCompactSlice[T comparable](dst, src []T) []T {
 	for _, item := range src {
 		if !slices.Contains(dst, item) {

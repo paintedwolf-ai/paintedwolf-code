@@ -486,11 +486,15 @@ func (s ShownFile) covers(file ShownFile, onlyReads bool) bool {
 	}
 	switch {
 	case file.Change == FileRead:
-		return s.Change == FileRead || s.Change == FileNamed
+		// A change is worked out from the content the file has now.
+		return s.Change == FileRead || s.Change == FileNamed || !inFolder && s.Change == FileContent && s.Result == ""
 	case s.Change == file.Change && s.Result == file.Result:
 		return true
 	case s.Result != "":
 		return false
+	case s.Change == FileRead:
+		// Staging puts the content that was read into the index.
+		return file.Change == FileStaging && !inFolder
 	case s.Change == FileContent || s.Change == FileNamed:
 		return file.Change == FileContent || file.Change == FileMetadata || file.Change == FileStaging ||
 			!inFolder && (file.Change == FileRemoval || file.Change == FileMove)

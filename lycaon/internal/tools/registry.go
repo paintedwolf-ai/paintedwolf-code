@@ -466,6 +466,7 @@ type InvocationFiles struct {
 	FileChangeReview    FileChangeReviewer
 	FileChangeAsks      FileChangeAsks
 	FileReadReview      FileReadReviewer
+	changesAfterRead    []string
 	FileAsks            FileAsks
 	contentReviews      *contentReviews
 	// SessionReadPaths are exact protected-read grants.

@@ -403,7 +403,17 @@ func ContentChange(tc ToolContext, path string, before FileBefore, after []byte)
 // read yet. approved is the file access of the caller that opened them. For a
 // program, whose files no card could name before it ran, it asks about
 // sensitive places too.
-type FileReadReviewer func(ctx context.Context, approved []pathgrant.Path, paths []string, program bool) error
+type FileReadReviewer func(ctx context.Context, approved []pathgrant.Path, reads FileReads) error
+
+// FileReads are the files of one reading step.
+type FileReads struct {
+	Paths []string
+	// Changes are files the same call goes on to change with what it reads, so
+	// that one question covers both.
+	Changes []string
+	// Program marks files that a program opens itself.
+	Program bool
+}
 
 // FileAsks reports whether a call that names the file is asked before it reads
 // or changes it, as long as nobody has answered for that file.
@@ -413,6 +423,13 @@ type FileAsks func(path string, write bool) bool
 // reached. Files that belong to one step are asked together.
 func (tc ToolContext) ReviewFileReads(ctx context.Context, paths ...string) error {
 	return tc.reviewFileReads(ctx, paths, false)
+}
+
+// ReadingToChange returns the context for reading files whose contents the call
+// needs to prepare its change of paths.
+func (tc ToolContext) ReadingToChange(paths ...string) ToolContext {
+	tc.Files.changesAfterRead = slices.DeleteFunc(slices.Clone(paths), func(path string) bool { return path == "" })
+	return tc
 }
 
 // ReviewProgramReads is ReviewFileReads for files that a program opens itself.
@@ -427,7 +444,7 @@ func (tc ToolContext) reviewFileReads(ctx context.Context, paths []string, progr
 	if tc.Files.FileReadReview == nil || len(paths) == 0 {
 		return nil
 	}
-	if err := tc.Files.FileReadReview(ctx, tc.Files.ApprovedFileAccess, paths, program); err != nil {
+	if err := tc.Files.FileReadReview(ctx, tc.Files.ApprovedFileAccess, FileReads{Paths: paths, Changes: tc.Files.changesAfterRead, Program: program}); err != nil {
 		return err
 	}
 	return ctx.Err()

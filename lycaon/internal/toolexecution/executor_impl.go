@@ -373,6 +373,7 @@ func (e *Executor) invokeProgramEntry(ctx context.Context, tool, profileID strin
 	if err != nil {
 		return "", err
 	}
+	tc.ShareActionReview(args)
 	tc.Files.FileChangeReview, tc.Files.FileChangeAsks = e.Boundary.fileChangeReviews(tool, args, tc)
 	tc.Files.FileReadReview, tc.Files.FileAsks = e.Boundary.fileReadReview(ctx, tool, args, tc)
 	tc.Invocation.EntryTool = tool

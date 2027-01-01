@@ -306,6 +306,11 @@ func (c Contract) Supports(capability Capability) bool {
 	return c.Capabilities&capability != 0
 }
 
+// ChangesFiles reports a tool whose changes are asked when they are prepared.
+func (c Contract) ChangesFiles() bool {
+	return c.LandsWorkerFiles || c.Supports(CapabilityFileChange)
+}
+
 // WritesFiles reports whether calling name with args changes files.
 func WritesFiles(name string, args map[string]any) bool {
 	if MutatesContent(name) {
@@ -317,7 +322,7 @@ func WritesFiles(name string, args map[string]any) bool {
 
 func (c Contract) writesFiles(args map[string]any) bool {
 	_, destination := c.FileDestination(args)
-	return destination || c.LandsWorkerFiles || c.Supports(CapabilityFileChange)
+	return destination || c.ChangesFiles()
 }
 
 // FileDestination returns where this call puts files, when the contract declares

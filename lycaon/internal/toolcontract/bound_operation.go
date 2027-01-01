@@ -1,6 +1,9 @@
 package toolcontract
 
-import "fmt"
+import (
+	"fmt"
+	"slices"
+)
 
 // BoundOperation is immutable effect metadata for one reached native child.
 // It grants no capability, review, revision base or authority to descendants.
@@ -107,6 +110,17 @@ func (b BoundOperation) Invocation() OperationInvocation { return b.invocation }
 func (b BoundOperation) Command() string                 { return b.command }
 func (b BoundOperation) Mode() string                    { return b.mode }
 func (b BoundOperation) Effects() CommandEffects         { return b.effects }
+
+// ReviewsEachFile reports an operation that asks about each file it changes
+// before it changes the first.
+func (b BoundOperation) ReviewsEachFile() bool {
+	for _, spec := range b.definition.ReadOnlyFacts().Commands {
+		if spec.Name == b.command {
+			return slices.ContainsFunc(spec.Effects, func(effect EffectRequirement) bool { return effect.Mode == b.mode && effect.ReviewsEachFile })
+		}
+	}
+	return false
+}
 
 // OnlyReads reports an operation that changes nothing, starts no program outside
 // the host and sends nothing.

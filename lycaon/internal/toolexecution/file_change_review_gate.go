@@ -53,6 +53,21 @@ func reviewedAs(action *hitl.ProposedAction, args map[string]any, tc tools.ToolC
 	}
 }
 
+// changedPaths returns the files and folders the call's operation declares it
+// changes.
+func changedPaths(tool string, args map[string]any, tc tools.ToolContext) []string {
+	var changes []string
+	for _, target := range nativePathTargetsFromArgs(tool, args, tc.Invocation.NativeOperation) {
+		if !target.Write {
+			continue
+		}
+		if path, err := tools.ApprovalFilePath(tc, target.Path); err == nil {
+			changes = append(changes, path)
+		}
+	}
+	return changes
+}
+
 // leftOutFiles returns what the call's walks pass over. What lies in a place the
 // call changes stays in: its question covers the place with its contents.
 func (e *Boundary) leftOutFiles(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext) sandbox.LeftOutFiles {
@@ -243,7 +258,16 @@ func (e *Boundary) fileReadReview(ctx context.Context, tool string, args map[str
 		holds := rules()
 		return holds != nil && holds.Asks != nil && holds.Asks(path, write)
 	}
-	return func(ctx context.Context, approved []pathgrant.Path, paths []string, program bool) error {
+	// A call whose changes are asked when they are prepared names them already
+	// where a rule asks about reading, so the person answers once.
+	changes := sync.OnceValue(func() []string {
+		if !tc.Invocation.Contract.ChangesFiles() {
+			return nil
+		}
+		return changedPaths(tool, args, tc)
+	})
+	return func(ctx context.Context, approved []pathgrant.Path, reads tools.FileReads) error {
+		program := reads.Program
 		holds := rules()
 		if holds == nil || !holds.Ruled && !program {
 			return nil
@@ -251,7 +275,7 @@ func (e *Boundary) fileReadReview(ctx context.Context, tool string, args map[str
 		var files []string
 		var places []projectroot.FilePlaces
 		closed := false
-		for _, path := range paths {
+		for _, path := range reads.Paths {
 			canonical := fspath.CanonicalPath(path)
 			own := placesOfRead(path, placer().Of)
 			if !storedObject(path) && slices.ContainsFunc(approved, func(grant pathgrant.Path) bool {
@@ -280,6 +304,17 @@ func (e *Boundary) fileReadReview(ctx context.Context, tool string, args map[str
 		for _, path := range files {
 			action.Invocation.ResolvedFiles = append(action.Invocation.ResolvedFiles, fspath.CanonicalPath(path))
 			action.Invocation.NativePathTargets = append(action.Invocation.NativePathTargets, hitl.NativePathTarget{Path: path})
+		}
+		if !program {
+			for _, path := range slices.Compact(slices.Sorted(slices.Values(slices.Concat(reads.Changes, changes())))) {
+				if !asks(path, true) {
+					continue
+				}
+				action.Invocation.Files = append(action.Invocation.Files, path)
+				action.Invocation.Places = append(action.Invocation.Places, projectroot.FilePlaces{Own: placer().Of(path)})
+				action.Invocation.ResolvedFiles = append(action.Invocation.ResolvedFiles, fspath.CanonicalPath(path))
+				action.Invocation.NativePathTargets = append(action.Invocation.NativePathTargets, hitl.NativePathTarget{Path: path, Write: true})
+			}
 		}
 		reviewedAs(&action, args, tc, confReq)
 		result, err := e.evaluateFileRead(ctx, tc, action)

@@ -187,7 +187,7 @@ func TestOpenedLinkIsJudgedByItsOwnName(t *testing.T) {
 			},
 		}
 		review, _ := e.Boundary.fileReadReview(t.Context(), "python", nil, tc)
-		testutil.FailErr(t, "review", review(t.Context(), approved, []string{test.opened}, false))
+		testutil.FailErr(t, "review", review(t.Context(), approved, tools.FileReads{Paths: []string{test.opened}}))
 		if asked := len(seen.Invocation.Files) > 0; asked != test.asks {
 			t.Errorf("a rule on %s asks when %s is opened = %v, want %v", test.ruled, filepath.Base(test.opened), asked, test.asks)
 		}

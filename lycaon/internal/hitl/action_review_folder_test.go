@@ -115,3 +115,42 @@ func reviewAction(target NativePathTarget) ProposedAction {
 func fileDecision() *gate.Decision {
 	return &gate.Decision{Primary: api.GateOutsideRootsRead, Cited: []gate.Fact{{Key: gate.FactKeyFilePath, Value: "folder", Source: "card"}}}
 }
+
+// One answer holds for both halves of one step on a file: the content that is
+// read to change it, and the staging of the content that was read. A prepared
+// change shows its result, so it answers for nothing else.
+func TestAnAnswerHoldsForTheOtherHalfOfOneStep(t *testing.T) {
+	for name, tc := range map[string]struct {
+		shown, next NativePathTarget
+		later       bool
+		covered     bool
+	}{
+		"read to change":              {shown: NativePathTarget{Write: true}, covered: true},
+		"read after someone's change": {shown: NativePathTarget{Write: true}, later: true},
+		"read after a prepared change": {
+			shown: NativePathTarget{Write: true, Change: FileContent, Result: "write:new"}},
+		"read after staging":    {shown: NativePathTarget{Write: true, Change: FileStaging}},
+		"staging what was read": {next: NativePathTarget{Write: true, Change: FileStaging, Result: "write:new"}, covered: true},
+		"staging another content": {
+			next: NativePathTarget{Write: true, Change: FileStaging, Result: "write:new"}, later: true},
+		"changing what was read": {next: NativePathTarget{Write: true, Change: FileContent, Result: "write:new"}},
+		"removing what was read": {next: NativePathTarget{Write: true, Change: FileRemoval, Result: "delete:"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			file := filepath.Join(t.TempDir(), "file")
+			testutil.FailErr(t, "write file", os.WriteFile(file, []byte("old"), 0o600))
+			tc.shown.Path, tc.next.Path = file, file
+			card := reviewAction(tc.shown)
+			review := &CurrentActionReview{SessionID: "session", ActionID: "action", Cited: fileDecision().Cited, Shown: ShowAction(card)}
+			if tc.later {
+				testutil.FailErr(t, "change the file after the card", os.WriteFile(file, []byte("other"), 0o600))
+			}
+			step := reviewAction(tc.next)
+			review.ActionKey = ActionKeyForCurrentReview(step)
+			step.Invocation.CurrentActionReview = review
+			if got := CurrentActionReviewCovers(step, &ApprovalResult{Decision: fileDecision(), Shown: ShowAction(step)}); got != tc.covered {
+				t.Errorf("covered = %v, want %v", got, tc.covered)
+			}
+		})
+	}
+}
