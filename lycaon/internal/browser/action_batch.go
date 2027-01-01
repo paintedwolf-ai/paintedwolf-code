@@ -1,7 +1,6 @@
 package browser
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 
@@ -41,12 +40,12 @@ func completedActions(actions []CaptureAction, results []json.RawMessage) []comp
 // withCompleted names the steps a drive had carried out when something after them failed,
 // so the failure does not read as a drive that never ran.
 func withCompleted(err error, actions []CaptureAction, results []json.RawMessage) error {
-	if err == nil || len(results) == 0 || errors.Is(err, context.Canceled) {
+	if err == nil || len(results) == 0 {
 		return err
 	}
 	rej := &browserengine.RejectError{}
 	if !errors.As(err, &rej) {
-		err = cdpUnavailable("after_actions", err)
+		err = errors.Join(cdpUnavailable("after_actions", err), err)
 		_ = errors.As(err, &rej)
 	}
 	if rej.Data == nil {

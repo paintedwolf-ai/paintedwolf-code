@@ -465,6 +465,7 @@ func driverCall(page *rod.Page, method string, args map[string]any) ([]byte, err
 	defer cancel()
 	page = page.Context(ctx)
 	asked := time.Now()
+	waited, _ := args["waited_ms"].(int64)
 	for {
 		document, err := ShownDocument(page)
 		if err != nil {
@@ -486,7 +487,7 @@ func driverCall(page *rod.Page, method string, args map[string]any) ([]byte, err
 		if rest == nil {
 			rest = map[string]any{}
 		}
-		rest["waited_ms"] = time.Since(asked).Milliseconds()
+		rest["waited_ms"] = waited + time.Since(asked).Milliseconds()
 		args = rest
 	}
 }
