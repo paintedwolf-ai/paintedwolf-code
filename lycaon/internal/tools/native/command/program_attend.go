@@ -347,7 +347,7 @@ func (r *ProgramRuntime) interruptProgram(ctx context.Context, run *programRun, 
 		if content, err := ending.content(); err == nil {
 			return tools.ProgramReceipt{
 				State:  foregroundEnd(ending.settlement.outcome.State, ending.settlement.foreground),
-				Result: r.renderParkedResult(context.WithoutCancel(ctx), run, content, ending.feedback), Shown: ending.shownEnds(run),
+				Result: r.renderParkedResult(context.WithoutCancel(ctx), run, content, raisedFacts(run), ending.feedback), Shown: ending.shownEnds(run),
 			}
 		}
 	}

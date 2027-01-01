@@ -104,12 +104,14 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 	defer o.mu.Unlock()
 	child.mu.Lock()
 	defer child.mu.Unlock()
-	for _, edit := range child.FileEdits {
+	edits := &ToolInvocationOut{}
+	child.moveEditsLocked(edits)
+	for _, edit := range edits.FileEdits {
 		o.RecordFileEdit(edit)
 	}
-	o.FileEdits, o.FileEditsOmitted = o.omittedFileEdits.Merge(o.FileEdits, o.FileEditsOmitted, &child.omittedFileEdits, child.FileEditsOmitted)
+	o.FileEdits, o.FileEditsOmitted = o.omittedFileEdits.Merge(o.FileEdits, o.FileEditsOmitted, &edits.omittedFileEdits, edits.FileEditsOmitted)
 	o.written.Merge(child.written.Take())
-	if context := child.SourceContext; context != nil {
+	if context := edits.SourceContext; context != nil {
 		for _, target := range context.Locations {
 			o.recordSourceLocation(target)
 		}
@@ -211,6 +213,8 @@ func (o *ToolInvocationOut) TakeCommitted() *ToolInvocationOut {
 	return taken
 }
 
+// moveEditsLocked leaves each file edit with one holder. The omitted files stay known to o, so
+// that a later edit of one is counted as a change of the same file.
 func (o *ToolInvocationOut) moveEditsLocked(taken *ToolInvocationOut) {
 	taken.FileEdits, o.FileEdits = o.FileEdits, nil
 	taken.FileEditsOmitted, o.FileEditsOmitted = o.FileEditsOmitted, 0
@@ -226,11 +230,11 @@ func (o *ToolInvocationOut) StoreEditsWith(ctx context.Context, store func(ctx c
 	run := func(ctx context.Context) {
 		edits := &ToolInvocationOut{}
 		o.WithLock(func(o *ToolInvocationOut) {
-			if len(o.FileEdits) > 0 || o.FileEditsOmitted > 0 {
+			if len(o.FileEdits) > 0 || o.FileEditsOmitted != 0 {
 				o.moveEditsLocked(edits)
 			}
 		})
-		if len(edits.FileEdits) > 0 || edits.FileEditsOmitted > 0 {
+		if len(edits.FileEdits) > 0 || edits.FileEditsOmitted != 0 {
 			store(ctx, edits)
 		}
 	}
