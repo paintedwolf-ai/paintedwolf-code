@@ -108,19 +108,23 @@ func TestWaitsFollowACommand(t *testing.T) {
 	}
 }
 
-const waitForAllWorkers = `wait "$db/records.db" "SELECT id, state, reason FROM requirements WHERE kind = 'workers_idle' AND state IN ('met', 'blocked')"`
+const waitForAllWorkers = `wait "$db/records.db" "SELECT state, reason FROM requirements WHERE kind = 'workers_idle' AND state IN ('met', 'blocked')"`
 
-// A wait for all workers ends when one of them cannot go on without its lead,
+const waitForNextResult = `wait "$db/records.db" "SELECT reason, subject FROM requirements WHERE kind = 'workers_idle' AND reason <> 'workers_running'"`
+
+// A wait for workers ends when one of them cannot go on without its lead,
 // before the wait or during it.
-func TestAWaitForAllWorkersEndsWhenOneIsBlocked(t *testing.T) {
+func TestAWaitForWorkersEndsWhenOneIsBlocked(t *testing.T) {
 	const child, job = "blocked-child", "blocked-job"
 	a := newWatchApp(t)
 	a.seedWorking(t, child, job)
 	during := a.parkedWait(t, waitForAllWorkers)
 	_, err := a.Sessions.Decisions.Put(t.Context(), wire.WorkerDecisionRequest{ChildSessionID: child, WorkerID: job, Question: "Which one?", Options: []string{"one", "two"}})
 	testutil.FailErr(t, "ask for a decision", err)
-	for when, out := range map[string]string{"during the wait": a.resolvedReport(t, during), "before the wait": a.run(t, waitForAllWorkers)} {
-		if !strings.Contains(out, "blocked") || !strings.Contains(out, "decision_pending") {
+	for when, out := range map[string]string{
+		"during the wait": a.resolvedReport(t, during), "before the wait": a.run(t, waitForAllWorkers), "before a wait for the next result": a.run(t, waitForNextResult),
+	} {
+		if !strings.Contains(out, "decision_pending") {
 			t.Fatalf("a question %s: %s", when, out)
 		}
 	}
@@ -138,7 +142,7 @@ func TestEachUsualWaitIsOneCommand(t *testing.T) {
 	if report := a.resolvedReport(t, named); !strings.Contains(report, "second-job") {
 		t.Fatalf("a wait for one worker: %s", report)
 	}
-	if out := a.run(t, `timeout 600 wait "$db/records.db" "`+finished+`"`); !strings.Contains(out, "second-job") || strings.Contains(out, "first-job") {
+	if out := a.run(t, `timeout 600 `+waitForNextResult); !strings.Contains(out, "second-job") || strings.Contains(out, "first-job") {
 		t.Fatalf("a wait for the next worker, when one has finished: %s", out)
 	}
 	expires := a.parkedWait(t, `timeout 0.2 `+waitForAllWorkers+`; echo "ended $?"`)

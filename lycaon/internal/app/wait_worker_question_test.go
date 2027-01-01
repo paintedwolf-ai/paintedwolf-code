@@ -72,7 +72,7 @@ func TestAWorkersQuestionEndsAWaitOnWorkers(t *testing.T) {
 	}
 	a.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Waits.InterruptSleep(ctx, a.session.ID)
 
-	wait := `wait "SELECT 1 FROM workers WHERE state NOT IN ('planned', 'waiting', 'working', 'asking')"`
+	const wait = waitForNextResult
 	first := a.parkedWait(t, "echo before; "+wait+"; echo after")
 	asks()
 	status, winner := a.lease(t, first)

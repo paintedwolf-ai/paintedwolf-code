@@ -38,7 +38,7 @@ x-paintedwolf-scenarios:
       tool_retired_to_command: true
       can_command: true
       tool_command_forms: [wait, sleep]
-      tool_record_command: "timeout 300 wait \"$db/records.db\" \"SELECT id, outcome FROM tasks WHERE kind = 'worker' AND state = 'done' AND NOT carries_on AND NOT accounted\""
+      tool_record_command: "timeout 300 wait \"$db/records.db\" \"SELECT reason, subject FROM requirements WHERE kind = 'workers_idle' AND reason <> 'workers_running'\""
   - id: retired-to-a-row
     vars:
       tool: worker_cancel
