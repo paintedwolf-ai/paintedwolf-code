@@ -179,6 +179,7 @@ func newPipelineApprovalFixtureWith(t *testing.T, rules []settings.ApprovalRule,
 	}
 	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{{
 		ID: "fixture", Tools: allowedTools, CommandEffects: toolcontract.AllCommandEffects() | toolcontract.AllCommandTokens(),
+		RecordWriteOperations: recordcommitstest.Operations(),
 	}})
 	af.Boundary, af.Runtime.Boundary = boundary, boundary
 	testutil.FailErr(t, "register command entry", af.Runtime.Registry.Register("command", func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
