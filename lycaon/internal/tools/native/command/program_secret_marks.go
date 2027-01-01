@@ -140,12 +140,14 @@ func launchWithInput(ctx context.Context, request commandprogram.OperationReques
 	}
 	running, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
-	streams = request.Marks.DeliverInput(streams, func(text string) (string, error) {
+	deliver := func(text string) (string, error) {
 		if admitted.Effects.ResolveInputSecrets == nil {
 			return "", opaqueSecret(request.Argv[0].Value)
 		}
 		return admitted.Effects.ResolveInputSecrets(ctx, admitted, text)
-	}, stop)
+	}
+	streams = request.Marks.DeliverInput(streams, deliver, stop)
+	request.Marks.DeliverFiles(request.Argv, deliver, stop)
 	result, err := stages.Launch(running, request, streams)
 	reject := toolrejection.AsToolReject(context.Cause(running))
 	if reject == nil || ctx.Err() != nil {

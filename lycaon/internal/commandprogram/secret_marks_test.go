@@ -135,3 +135,40 @@ func TestAMarkNeverAnswersForTheValue(t *testing.T) {
 		})
 	}
 }
+
+// A program that reads a secret through a file gets its value, and never an
+// early end when the value is refused.
+func TestAProgramsFileHoldsTheValueOrStopsIt(t *testing.T) {
+	marks := NewSecretMarks()
+	marked := marks.Mark("k=" + secretmatch.ReferenceToken("01234567-89ab-4cde-8f01-23456789abcd") + "\n")
+	open := func(deliver func(string) (string, error), stop func(error)) io.ReadCloser {
+		file := NewProcessSubstitution("/dev/fd/3", "<(", func() (io.ReadCloser, bool) { return io.NopCloser(strings.NewReader(marked)), true }, nil)
+		marks.DeliverFiles(Fields{NewFieldWithParts(file.Path(), Field{}.Span, []FieldPart{{Value: file.Path(), Substitution: file}})}, deliver, stop)
+		reader, _ := file.OpenReader()
+		return reader
+	}
+	given, err := io.ReadAll(open(func(text string) (string, error) {
+		return secretmatch.ReplaceReferenceTokens(text, func(string) string { return "value" }), nil
+	}, nil))
+	if err != nil || string(given) != "k=value\n" {
+		t.Fatalf("the program read %q, %v", given, err)
+	}
+	stopped, ended := make(chan error, 1), make(chan error, 1)
+	refused := open(func(string) (string, error) { return "", io.ErrNoProgress }, func(err error) { stopped <- err })
+	go func() {
+		_, err := refused.Read(make([]byte, 64))
+		ended <- err
+	}()
+	if err := <-stopped; err != io.ErrNoProgress {
+		t.Fatalf("the program was stopped with %v", err)
+	}
+	select {
+	case err := <-ended:
+		t.Fatalf("the program's file ended first: %v", err)
+	default:
+	}
+	_ = refused.Close()
+	if err := <-ended; err != io.ErrNoProgress {
+		t.Fatalf("the closed file ended with %v", err)
+	}
+}

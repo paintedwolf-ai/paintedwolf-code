@@ -72,7 +72,7 @@ func (p *ProcessSubstitution) OpenReader() (io.ReadCloser, bool) {
 	}
 	input, ok := p.reader()
 	if ok && p.guard != nil {
-		return guardedFile{guardedInput{Reader: input, guard: p.guard}, input}, true
+		return newGuardedFile(input, p.guard), true
 	}
 	return input, ok
 }

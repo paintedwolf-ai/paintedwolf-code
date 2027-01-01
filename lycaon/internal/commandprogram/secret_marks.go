@@ -240,7 +240,7 @@ func (m *SecretMarks) GuardInput(streams Streams, refusal error) Streams {
 // DeliverInput gives a started program its input with what deliver puts in the
 // places of marks. A mark without a value stops the program through stop.
 func (m *SecretMarks) DeliverInput(streams Streams, deliver func(text string) (string, error), stop func(error)) Streams {
-	return m.guardInput(streams, &markGuard{deliver: func(text string) (string, error) { return deliver(m.Public(text)) }, stop: stop})
+	return m.guardInput(streams, m.delivery(deliver, stop))
 }
 
 func (m *SecretMarks) guardInput(streams Streams, guard *markGuard) Streams {
@@ -284,18 +284,52 @@ func (g guardedInput) SettledSourceMappings(ctx context.Context) ([]toolcontract
 type guardedFile struct {
 	guardedInput
 	io.Closer
+	closed chan struct{}
+	once   *sync.Once
+}
+
+func newGuardedFile(file io.ReadCloser, guard *markGuard) guardedFile {
+	return guardedFile{guardedInput{Reader: file, guard: guard}, file, make(chan struct{}), &sync.Once{}}
+}
+
+func (f guardedFile) Read(p []byte) (int, error) {
+	n, err := f.guardedInput.Read(p)
+	if err != nil && f.guard.stopped() {
+		// The program is ending; an end of its file would look complete.
+		<-f.closed
+	}
+	return n, err
+}
+
+func (f guardedFile) Close() error {
+	f.once.Do(func() { close(f.closed) })
+	return f.Closer.Close()
 }
 
 // GuardFiles does for the process substitutions among fields what GuardInput
 // does for standard input.
 func (m *SecretMarks) GuardFiles(fields Fields, refusal error) {
+	m.guardFiles(fields, func() *markGuard { return &markGuard{refusal: refusal} })
+}
+
+// DeliverFiles does for the process substitutions among fields what
+// DeliverInput does for standard input.
+func (m *SecretMarks) DeliverFiles(fields Fields, deliver func(text string) (string, error), stop func(error)) {
+	m.guardFiles(fields, func() *markGuard { return m.delivery(deliver, stop) })
+}
+
+func (m *SecretMarks) delivery(deliver func(text string) (string, error), stop func(error)) *markGuard {
+	return &markGuard{deliver: func(text string) (string, error) { return deliver(m.Public(text)) }, stop: stop}
+}
+
+func (m *SecretMarks) guardFiles(fields Fields, guard func() *markGuard) {
 	if !m.Used() {
 		return
 	}
 	for _, field := range fields {
 		for _, part := range field.Parts() {
 			if part.Substitution.IsInput() {
-				part.Substitution.guard = &markGuard{refusal: refusal}
+				part.Substitution.guard = guard()
 			}
 		}
 	}

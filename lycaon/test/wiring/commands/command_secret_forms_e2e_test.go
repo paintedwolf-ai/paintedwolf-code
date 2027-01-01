@@ -64,6 +64,8 @@ func TestCommandSecretVariableForms(t *testing.T) {
 		{name: "argument", command: `sh -c 'printf %s "$1" > out.txt' x "$TK"`, file: value, cards: 1},
 		{name: "pipe", command: `echo "$TK" | ` + save, file: value + "\n", cards: 1},
 		{name: "here_string", command: save + ` <<< "$TK"`, file: value + "\n", cards: 1},
+		{name: "file_of_a_program", command: `sh -c 'cat "$1" > out.txt' x <(echo "$TK")`, file: value + "\n", cards: 1},
+		{name: "file_of_a_command", command: `sort <(echo "$TK") > out.txt`, stop: opaque},
 		{name: "here_document", command: save + " <<EOF\npw=$TK\nEOF", file: "pw=" + value + "\n", cards: 1},
 
 		{name: "header", command: `H="Authorization: Bearer $TK"; curl -s -H "$H" URL/`, seen: "Bearer " + value},
