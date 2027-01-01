@@ -705,13 +705,30 @@ func (c *childEffects) childMode(ctx context.Context, spec toolcontract.CommandS
 	if native := c.natives[spec.Name]; native.SelectMode != nil {
 		return native.SelectMode(ctx, fields)
 	}
-	if builtin, ok := c.builtins[spec.Name].(interface {
-		EffectMode(context.Context, commandprogram.OperationRequest) string
-	}); ok {
-		mode := builtin.EffectMode(ctx, commandprogram.OperationRequest{OperationID: spec.Name, Argv: fields})
+	if builtin, ok := c.builtins[spec.Name]; ok {
+		mode := builtinMode(ctx, spec, builtin, commandprogram.OperationRequest{OperationID: spec.Name, Argv: fields})
 		return mode, mode != ""
 	}
 	return "", false
+}
+
+// builtinMode is the mode that a builtin chooses for its words, or else the one
+// that its catalog entry selects. A form that does not bind is the builtin's to
+// refuse.
+func builtinMode(ctx context.Context, spec toolcontract.CommandSpecification, builtin commandprogram.OperationDispatcher, request commandprogram.OperationRequest) string {
+	if chooser, ok := builtin.(interface {
+		EffectMode(context.Context, commandprogram.OperationRequest) string
+	}); ok {
+		return chooser.EffectMode(ctx, request)
+	}
+	if spec.ModeSelector != "" {
+		if bound, err := (commandprogram.CatalogBinder{}).Bind(spec, request.Argv); err == nil {
+			mode, _ := commandmode.SelectMode(spec, bound)
+			return mode
+		}
+	}
+	mode, _ := commandmode.UnresolvedMode(spec)
+	return mode
 }
 
 // childSpec resolves a child's command the way dispatch does: a two-word

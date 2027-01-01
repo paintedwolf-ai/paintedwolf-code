@@ -1,7 +1,7 @@
 id: coordinator
 description: Coordinator that previews worker results; it never lands, instructs, dispatches or edits
 command_effects: [read_only]
-command_tokens: [session-owned-process-control]
+command_tokens: [session-owned-process-control, await-host-condition, loopback-probe, register-subscription]
 tools:
   inspect_source: sticky
   recall: sticky

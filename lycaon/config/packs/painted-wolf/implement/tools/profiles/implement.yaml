@@ -1,7 +1,7 @@
 id: implement
 description: Implementer — product edits and command execution via command
 command_effects: [read_only, mutation, external_exec, network_egress]
-command_tokens: [session-owned-process-control]
+command_tokens: [session-owned-process-control, await-host-condition, loopback-probe, register-subscription]
 record_write_operations: [path_reservations.reserve, path_reservations.release]
 tools:
   recall: sticky

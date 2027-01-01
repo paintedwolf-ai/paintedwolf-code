@@ -347,11 +347,7 @@ func (d *ProgramDispatcher) pathOperation(spec toolcontract.CommandSpecification
 
 func (d *ProgramDispatcher) invokeBuiltin(ctx context.Context, spec toolcontract.CommandSpecification, builtin commandprogram.OperationDispatcher, request commandprogram.OperationRequest, streams commandprogram.Streams) (commandprogram.CallOutcome, error) {
 	if request.EffectMode == "" {
-		if m, ok := builtin.(interface {
-			EffectMode(context.Context, commandprogram.OperationRequest) string
-		}); ok {
-			request.EffectMode = m.EffectMode(ctx, request)
-		}
+		request.EffectMode = builtinMode(ctx, spec, builtin, request)
 	}
 	return d.InvokeEvaluator(ctx, request, streams, func(ctx context.Context, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 		if !prefixCommands[spec.Name] {

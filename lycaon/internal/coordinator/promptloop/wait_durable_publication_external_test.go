@@ -112,9 +112,9 @@ func TestLoopReloadRetainsPublishedMidTurnNoteForWaitGuard(t *testing.T) {
 		}
 		waitBeforeToolCalled = true
 		waitHistory = append([]api.Message(nil), history...)
-		waitVisibility = guard.DeriveWaitVisibility(history)
+		waitVisibility = guard.DeriveWaitVisibility(t.Context(), history)
 		gc := oar.NewGuardContext()
-		guard.ObserveWaitVisibility(sess, history, tool, true, gc)
+		guard.ObserveWaitVisibility(t.Context(), sess, history, tool, nil, true, gc)
 		if oartest.EvaluateHasCode(t, gc, oar.AnchorCoordinatorPreInvoke, policycode.WaitHiddenText.String()) {
 			waitRefusedByOAR = true
 			return "", false, guidance.NewRefusal(policycode.WaitHiddenText, "unpublished draft")
@@ -166,7 +166,7 @@ func TestLoopReloadRetainsPublishedMidTurnNoteForWaitGuard(t *testing.T) {
 			break
 		}
 	}
-	storedVis := guard.DeriveWaitVisibility(stored)
+	storedVis := guard.DeriveWaitVisibility(t.Context(), stored)
 	t.Logf("stored_note=%s reloaded=%d before_tool_has_note=%v wait_visibility=%+v stored_visibility=%+v refused=%v wait_runs=%d",
 		noteID, reloadedHistories, hasNoteInBeforeToolRun, waitVisibility, storedVis, waitRefusedByOAR, waitRuns)
 
@@ -258,7 +258,7 @@ func TestLoopReloadRefusesWaitAfterWithheldUpdate(t *testing.T) {
 		}
 		waitBeforeToolCalled = true
 		gc := oar.NewGuardContext()
-		guard.ObserveWaitVisibility(sess, history, tool, true, gc)
+		guard.ObserveWaitVisibility(t.Context(), sess, history, tool, nil, true, gc)
 		if oartest.EvaluateHasCode(t, gc, oar.AnchorCoordinatorPreInvoke, policycode.WaitHiddenText.String()) {
 			waitRefusedByOAR = true
 			return "", false, guidance.NewRefusal(policycode.WaitHiddenText, "unpublished draft")

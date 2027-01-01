@@ -207,8 +207,8 @@ func TestMidTurnNoteAcrossARestartOnTheRealStore(t *testing.T) {
 		t.Fatalf("ran after the failed commit: %v", h.order)
 	}
 	_, history = restart()
-	if noteRows(history) != 0 || !guard.DeriveWaitVisibility(history).Pending() {
-		t.Fatalf("a crash before the commit left notes = %d, debt = %v", noteRows(history), guard.DeriveWaitVisibility(history).Pending())
+	if noteRows(history) != 0 || !guard.DeriveWaitVisibility(t.Context(), history).Pending() {
+		t.Fatalf("a crash before the commit left notes = %d, debt = %v", noteRows(history), guard.DeriveWaitVisibility(t.Context(), history).Pending())
 	}
 
 	// The first attempt commits the note and runs the tool once.
@@ -220,8 +220,8 @@ func TestMidTurnNoteAcrossARestartOnTheRealStore(t *testing.T) {
 		t.Fatalf("order = %v", h.order)
 	}
 	_, history = restart()
-	if noteRows(history) != 1 || guard.DeriveWaitVisibility(history).Pending() {
-		t.Fatalf("after commit: notes = %d, debt = %v", noteRows(history), guard.DeriveWaitVisibility(history).Pending())
+	if noteRows(history) != 1 || guard.DeriveWaitVisibility(t.Context(), history).Pending() {
+		t.Fatalf("after commit: notes = %d, debt = %v", noteRows(history), guard.DeriveWaitVisibility(t.Context(), history).Pending())
 	}
 
 	// A retry of the same carrier after a restart adds no second note.

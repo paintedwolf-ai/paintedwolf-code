@@ -143,6 +143,9 @@ host_facts:
    observation: True when the terminal-empty request requires structured output.
  - name: paintedwolf.unpublished_tool_text_pending
    type: bool
+ - name: paintedwolf.parks_on_host_condition
+   type: bool
+   observation: True when this call would wait for something of the host while the user has not received the text before it.
  - name: paintedwolf.mid_turn_citations_required
    type: bool
  - name: paintedwolf.mid_turn_citation_attempted

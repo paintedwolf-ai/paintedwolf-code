@@ -1,7 +1,7 @@
 id: coordinator
 description: Coordinator that restores files, reaches the network read-only and previews worker results; it never lands, instructs, dispatches, runs checks or opens terminals
 command_effects: [read_only, network_egress]
-command_tokens: [session-owned-process-control]
+command_tokens: [session-owned-process-control, await-host-condition, loopback-probe, register-subscription]
 tools:
   inspect_source: sticky
   recall: sticky

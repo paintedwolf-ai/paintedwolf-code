@@ -151,11 +151,11 @@ func TestBeforeToolObservesWaitVisibility(t *testing.T) {
 	history := []api.Message{{
 		Role:      api.MessageRoleAssistant,
 		Content:   "Still running",
-		ToolCalls: []api.ToolCall{{ID: "wait-1", Name: "wait"}},
+		ToolCalls: []api.ToolCall{{ID: "wait-1", Name: "command"}},
 	}}
 
-	ctx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"wait"}))
-	_, _, err := svc.BeforeTool(ctx, sess, history, "wait", map[string]any{"timeout_ms": 60000})
+	ctx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command"}))
+	_, _, err := svc.BeforeTool(ctx, sess, history, "command", map[string]any{"command": `wait "SELECT id FROM tasks WHERE state = 'done'"`})
 	refusal, rejected := guidance.RefusalFromError(err)
 	if !rejected || refusal.Code().String() != policycode.WaitHiddenText.String() {
 		t.Fatalf("expected %s refusal, got %v", policycode.WaitHiddenText, err)

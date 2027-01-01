@@ -89,7 +89,7 @@ func (m *Service) beforeTool(
 	guardDeps := m.WorkerAdmission()
 	guardDeps.Starting = starting
 	if reject, skip, err := m.ToolPolicy.Block(ctx, oar.AnchorCoordinatorPreInvoke, sess, tool, args, func(gc *oar.GuardContext) error {
-		guard.ObserveWaitVisibility(sess, history, tool, surface.PublishesMidTurnText(surfaceID), gc)
+		guard.ObserveWaitVisibility(ctx, sess, history, tool, args, surface.PublishesMidTurnText(surfaceID), gc)
 		if gc.Session.UnpublishedToolTextPending {
 			gc.Session.MidTurnEvidenceUnreadable = m.midTurnEvidenceUnreadable(ctx, sess.ID, history)
 		}

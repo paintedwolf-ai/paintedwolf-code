@@ -21,10 +21,22 @@ const (
 // file and starts no process.
 type CommandToken string
 
-// TokenSessionProcessControl stops the session's own jobs and their processes.
-const TokenSessionProcessControl CommandToken = "session-owned-process-control"
+const (
+	// TokenSessionProcessControl stops the session's own jobs and their processes.
+	TokenSessionProcessControl CommandToken = "session-owned-process-control"
+	// TokenAwaitHostCondition waits for a watched query or for what a watch has
+	// to tell.
+	TokenAwaitHostCondition CommandToken = "await-host-condition"
+	// TokenLoopbackProbe lets the host ask an endpoint of this machine whether it
+	// is ready.
+	TokenLoopbackProbe CommandToken = "loopback-probe"
+	// TokenRegisterSubscription starts and changes the session's own watches.
+	TokenRegisterSubscription CommandToken = "register-subscription"
+)
 
-var commandTokens = []CommandToken{TokenSessionProcessControl}
+var commandTokens = []CommandToken{
+	TokenSessionProcessControl, TokenAwaitHostCondition, TokenLoopbackProbe, TokenRegisterSubscription,
+}
 
 // CommandEffects is the set of effect classes and tokens an operation requires
 // or a reader allows, so a stage requiring both mutation and egress must

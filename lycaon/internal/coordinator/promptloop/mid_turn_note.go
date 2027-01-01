@@ -63,8 +63,8 @@ func (l *toolBatch) publishMidTurnText(
 	if audit.Outcome == guidance.MidTurnWithhold && guidance.MidTurnNoteChargesFriction(audit.Code) && l.Closeout.Deps.RecordGroundingFriction != nil {
 		_, _ = l.Closeout.Deps.RecordGroundingFriction(ctx, sessionID)
 	}
-	hasWait := slices.ContainsFunc(starting, func(call api.ToolCall) bool { return call.Name == toolcontract.ToolWait })
-	if hasWait && guard.DeriveWaitVisibility(history).NeedsFallback() {
+	hasWait := slices.ContainsFunc(starting, func(call api.ToolCall) bool { return guard.ParksOnHostCondition(ctx, call.Name, call.Args) })
+	if hasWait && guard.DeriveWaitVisibility(ctx, history).NeedsFallback() {
 		return l.settleExhaustedVisibility(ctx, sess, sessionID, history, carrierID, surfaceID, lastToolTS, st, audit)
 	}
 	if audit.Outcome == guidance.MidTurnWithhold {

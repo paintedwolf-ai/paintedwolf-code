@@ -79,7 +79,7 @@ A coordinator's text accompanying tool calls is user-facing on a surface that pu
 
 The model's text stays on its carrier exactly as written. Withheld text is answered by one bounded host notice in a separate content part, which never promotes the model's words to host authority. A transport marker the model parrots from history is stripped by exact match before auditing; no sentence is stripped for its wording. A tool result, host feedback part, compaction summary or tool description has one header line naming its origin, and its body follows unchanged.
 
-A coordinator `wait` is blocked while the current request holds unpublished text with no later note (`WAIT_HIDDEN_TEXT`). The repair is bounded: when it is spent, the host publishes one progress note from structured worker state in its own words, or none, and the wait goes ahead.
+A coordinator `command` that would wait for something of the host is blocked while the current request holds unpublished text with no later note (`WAIT_HIDDEN_TEXT`). The repair is bounded: when it is spent, the host publishes one progress note from structured worker state in its own words, or none, and the wait goes ahead.
 
 ## Model response repair
 

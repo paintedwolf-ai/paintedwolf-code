@@ -1,7 +1,7 @@
 id: coordinator
 description: Coordinator that restores files and runs a mutating command without dispatching workers
 command_effects: [read_only, mutation, external_exec]
-command_tokens: [session-owned-process-control]
+command_tokens: [session-owned-process-control, await-host-condition, loopback-probe, register-subscription]
 tools:
   inspect_source: sticky
   recall: sticky
