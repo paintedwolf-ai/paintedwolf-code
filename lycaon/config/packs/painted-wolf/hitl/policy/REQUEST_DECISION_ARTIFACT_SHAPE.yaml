@@ -3,13 +3,13 @@ id: REQUEST_DECISION_ARTIFACT_SHAPE
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.rejection_code, paintedwolf.rejection_reason]
+requires_facts: [paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "REQUEST_DECISION_ARTIFACT_SHAPE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
 message: The images of the question are not named correctly
-what: '{% if paintedwolf.rejection_reason == "distinct_required" %}An image is named twice in `artifacts`.{% else %}An entry of `artifacts` is not the ID of an image.{% endif %}'
+what: An entry of `artifacts` is not the ID of an image, or names an image a second time.
 cause: '`artifacts` is a JSON array of image IDs (UUIDs), each named once.'
 why: The card has one visual decision shape.
 fix: Use the IDs from actual results. Correct malformed entries explicitly; do not silently discard required evidence.
