@@ -137,6 +137,8 @@ type Relation struct {
 	// columns that carry table-valued arguments, after them.
 	Columns   []string
 	Arguments []string
+	// ReleasedReads are the calls of released tools that these rows answer.
+	ReleasedReads map[string][]ReleasedRead
 	// Watch carries compiled watchability metadata when declared in the catalog.
 	Watch *Watch
 	// Write declares how a relation may be written. Nil means read-only.
