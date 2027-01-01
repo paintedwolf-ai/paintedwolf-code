@@ -386,6 +386,9 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 	if effect.ManagedWrite != nil {
 		tc.Effects.ResolveFileSecretWrite = managedFileWriteResolver(e.Secrets)
 	}
+	if toolcontract.IsExternalLaunchForm(bound.Command()) {
+		tc.Effects.ResolveInputSecrets = e.Secrets.inputSecrets(facts.Identity)
+	}
 	ownerStarted, result.OwnerInvoked = true, true
 	result.Producer, err = prepared.InvokeOwner(ctx, tc, effect.Streams)
 	err = toolsecrets.ReferenceEchoesInError(tc.Effects.Secrets, err)

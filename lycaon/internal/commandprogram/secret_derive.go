@@ -1,0 +1,74 @@
+package commandprogram
+
+import (
+	"io"
+	"slices"
+
+	"github.com/google/uuid"
+
+	"github.com/lycaon/lycaon/internal/secretmatch"
+)
+
+// Derive is a mark for the text that build makes from text, whose marks stand
+// for secrets. build runs at the program's edge, after the approval.
+func (m *SecretMarks) Derive(text string, build func(string) (string, error)) string {
+	source := m.Public(text)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	id := uuid.NewString()
+	mark, reference := secretMarkPrefix+uuid.NewString()+"}}", secretmatch.ReferenceToken(id)
+	if m.derived == nil {
+		m.derived = map[string]secretmatch.DerivedText{}
+	}
+	m.derived[id] = secretmatch.DerivedText{Source: source, Make: build}
+	m.marks[reference], m.references[mark] = mark, reference
+	return mark
+}
+
+// Derived finds a text that this program made from secrets.
+func (m *SecretMarks) Derived(id string) (secretmatch.DerivedText, bool) {
+	if m == nil {
+		return secretmatch.DerivedText{}, false
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	derived, ok := m.derived[id]
+	return derived, ok
+}
+
+// Shown is text as a person or the model reads it: a derived text appears as
+// the secret it is made from, because its own reference ends with the program.
+func (m *SecretMarks) Shown(text string) string {
+	if !m.Used() {
+		return text
+	}
+	return secretmatch.ReplaceReferenceTokens(m.Public(text), func(id string) string {
+		if sources := m.sources(id); len(sources) > 0 {
+			id = sources[0]
+		}
+		return secretmatch.ReferenceToken(id)
+	})
+}
+
+// sources lists the stored secrets that the reference id stands for.
+func (m *SecretMarks) sources(id string) []string {
+	derived, ok := m.Derived(id)
+	if !ok {
+		return []string{id}
+	}
+	var ids []string
+	for _, from := range secretmatch.ReferenceIDs(derived.Source) {
+		for _, source := range m.sources(from) {
+			if !slices.Contains(ids, source) {
+				ids = append(ids, source)
+			}
+		}
+	}
+	return ids
+}
+
+// MarkedText reads up to limit bytes of r and reports whether they hold a mark.
+func MarkedText(r io.Reader, limit int64) (string, bool, error) {
+	data, err := io.ReadAll(io.LimitReader(r, limit))
+	return string(data), HoldsSecretMark(string(data)), err
+}

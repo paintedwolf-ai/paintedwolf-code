@@ -2,7 +2,6 @@ package commandprogram
 
 import (
 	"context"
-	"errors"
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
@@ -190,16 +189,8 @@ func (cf controlFlow) caseStatement(ctx context.Context, s commandsurface.Statem
 				return signal{}, err
 			}
 			matched, err := predicates.equalText(ctx, subject, value, true)
-			if refusal := (*ExpansionError)(nil); errors.As(err, &refusal) {
-				return signal{}, f.expansionRefusal(ctx, item.SyntaxLocation, err)
-			}
-			if err != nil && HoldsSecretMark(subject) {
-				// A declined comparison ends the statement, as it ends a [ command.
-				child, begun := f.begin(item.SyntaxLocation, "case")
-				if begun != nil {
-					return signal{}, begun
-				}
-				return signal{}, f.settle(ctx, child, CallOutcome{Producer: ownerResult(err)}, err)
+			if stop, stopped := f.unanswered(ctx, item.SyntaxLocation, err); stopped {
+				return signal{}, stop
 			}
 			if err != nil {
 				return signal{}, f.stateRefusal(ctx, item.SyntaxLocation, err)

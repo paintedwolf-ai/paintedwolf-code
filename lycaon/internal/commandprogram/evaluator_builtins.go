@@ -40,7 +40,11 @@ func init() {
 	test := evaluatorBuiltin{
 		run: func(ctx context.Context, f *frame, s commandsurface.Statement, name string, fields Fields) (signal, error) {
 			return signal{}, f.inProcess(ctx, s, name, func(ctx context.Context, inv toolcontract.OperationInvocation) (toolcontract.ProducerResult, error) {
-				return f.predicates().TestBuiltin(ctx, inv, name, fields.Values()[1:])
+				result, err := f.predicates().TestBuiltin(ctx, inv, name, fields.Values()[1:])
+				if stop, stopped := f.unanswered(ctx, s.SyntaxLocation, err); stopped {
+					return ownerResult(err), stop
+				}
+				return result, err
 			})
 		},
 		local: func(o *evaluatorOperation) bool {

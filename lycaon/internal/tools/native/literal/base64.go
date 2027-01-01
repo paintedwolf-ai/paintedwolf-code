@@ -5,6 +5,11 @@ import (
 	"errors"
 	"io"
 	"strconv"
+	"strings"
+
+	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 // base64Width is the GNU -w or BSD -b wrap column; zero disables wrapping.
@@ -36,9 +41,30 @@ func runBase64(inv *invocation) error {
 		}
 		defer release()
 	}
+	input := in.reader()
+	if marks := inv.request.Marks; marks.Used() {
+		text, held, err := commandprogram.MarkedText(input, markedBase64Input)
+		if err != nil {
+			return err
+		}
+		if held && !inv.flag("-d") && len(text) < markedBase64Input {
+			line := marks.Derive(text, func(value string) (string, error) {
+				var out strings.Builder
+				err := encodeBase64(&out, strings.NewReader(value), width, nil)
+				return strings.TrimSuffix(out.String(), "\n"), err
+			})
+			if width > 0 {
+				line += "\n"
+			}
+			_, err = io.WriteString(inv.out, line)
+			return err
+		}
+		refusal := toolrejection.RejectInvalidArguments(policycode.SecretValueOpaque, map[string]any{"opaque_operation": "base64"})
+		input = marks.GuardInput(commandprogram.Streams{Input: io.MultiReader(strings.NewReader(text), input)}, refusal).Input
+	}
 	var chunk [32 << 10]byte
 	if inv.flag("-d") {
-		_, err = io.CopyBuffer(inv.out, base64.NewDecoder(base64.StdEncoding.Strict(), base64WhitespaceReader{in.reader()}), chunk[:])
+		_, err = io.CopyBuffer(inv.out, base64.NewDecoder(base64.StdEncoding.Strict(), base64WhitespaceReader{input}), chunk[:])
 		var corrupt base64.CorruptInputError
 		if errors.As(err, &corrupt) || errors.Is(err, io.ErrUnexpectedEOF) {
 			inv.fail(1, "", "invalid input")
@@ -46,16 +72,24 @@ func runBase64(inv *invocation) error {
 		}
 		return err
 	}
-	wrapped := &base64WrapWriter{out: inv.out, width: width}
+	return encodeBase64(inv.out, input, width, chunk[:])
+}
+
+// markedBase64Input bounds a text with secrets that base64 encodes.
+const markedBase64Input = 1 << 20
+
+func encodeBase64(out io.Writer, input io.Reader, width int64, chunk []byte) error {
+	wrapped := &base64WrapWriter{out: out, width: width}
 	encoder := base64.NewEncoder(base64.StdEncoding, wrapped)
-	if _, err = io.CopyBuffer(encoder, in.reader(), chunk[:]); err != nil {
+	_, err := io.CopyBuffer(encoder, input, chunk)
+	if err != nil {
 		return err
 	}
 	if err := encoder.Close(); err != nil {
 		return err
 	}
 	if width > 0 && wrapped.column > 0 {
-		_, err = inv.out.Write([]byte{'\n'})
+		_, err = out.Write([]byte{'\n'})
 	}
 	return err
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -39,7 +38,7 @@ type secretComparison struct {
 	command string
 
 	mu       sync.Mutex
-	approved []secretmatch.SecretFingerprint
+	releases []secretcap.Release
 }
 
 func (c *secretComparison) compare(ctx context.Context, texts []string, match func([]string) (bool, error)) (bool, error) {
@@ -56,6 +55,7 @@ func (c *secretComparison) compare(ctx context.Context, texts []string, match fu
 	resolution, err := c.secrets.secretResolver(ctx, operands, secretcap.ResolveContext{
 		ProjectID: strings.TrimSpace(identity.ProjectID), ChatSessionID: c.tc.ChatSessionID(),
 		SessionID: strings.TrimSpace(identity.SessionID), ToolName: toolcontract.ToolCommand, ToolCallID: identity.ToolCallID,
+		Derived: c.tc.Effects.DerivedTexts,
 	})
 	if err != nil {
 		return false, secretReferenceReject(err)
@@ -68,6 +68,9 @@ func (c *secretComparison) compare(ctx context.Context, texts []string, match fu
 	tc := c.tc
 	tc.Effects.Secrets = resolution
 	ctx = secretcap.WithResolution(ctx, resolution)
+	for _, release := range c.releases {
+		resolution.ApproveRelease(release)
+	}
 	if err := c.review(ctx, tc); err != nil {
 		return withhold(err)
 	}
@@ -82,6 +85,7 @@ func (c *secretComparison) compare(ctx context.Context, texts []string, match fu
 		}
 	}
 	delivery.Commit(ctx)
+	c.releases = resolution.Releases()
 	equal, err := match(values)
 	return equal, toolsecrets.ReferenceEchoesInError(resolution, err)
 }
@@ -99,26 +103,13 @@ func (c *secretComparison) review(ctx context.Context, tc tools.ToolContext) err
 	finding.DestinationID, finding.DestinationLabel = comparisonRecipient(c.command, finding.CommandLine)
 	finding.SecretNames = secretmatch.ManagedNames(known)
 	finding.RecipientsLocal = true
-	recipients, err := secretScreenRecipients(finding)
-	if err != nil {
-		return err
-	}
-	tc.Effects.Secrets.ApproveRelease(secretcap.Release{Fingerprints: c.approved, Recipients: recipients})
 
 	attribution := secretmatch.AskAttributionFrom(ctx)
 	attribution.ProjectID = tc.Identity.ProjectID
 	attribution.SessionID = tc.Identity.SessionID
 	attribution.ToolCallID = tc.Identity.ToolCallID
 	ctx = secretmatch.WithAskAttribution(ctx, attribution)
-	if err := c.secrets.resolveArgumentSecretFinding(ctx, toolcontract.ToolCommand, tc, secretmatch.SurfaceComparison, known[0], finding); err != nil {
-		return err
-	}
-	for _, fingerprint := range finding.Fingerprints {
-		if !slices.Contains(c.approved, fingerprint) {
-			c.approved = append(c.approved, fingerprint)
-		}
-	}
-	return nil
+	return c.secrets.resolveArgumentSecretFinding(ctx, toolcontract.ToolCommand, tc, secretmatch.SurfaceComparison, known[0], finding)
 }
 
 // comparisonRecipient is the submitted command, which learns the answer.

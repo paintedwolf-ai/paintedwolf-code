@@ -141,6 +141,7 @@ func managedFileWriteResolver(secrets *Secrets) tools.FileSecretWriteResolver {
 			SessionID:     strings.TrimSpace(tc.Identity.SessionID),
 			ToolName:      strings.TrimSpace(req.Command),
 			ToolCallID:    tc.Identity.ToolCallID,
+			Derived:       tc.Effects.DerivedTexts,
 		})
 		if err != nil {
 			return nil, secretReferenceReject(err)

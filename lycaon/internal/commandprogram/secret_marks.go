@@ -39,6 +39,7 @@ type SecretMarks struct {
 	mu         sync.RWMutex
 	marks      map[string]string
 	references map[string]string
+	derived    map[string]secretmatch.DerivedText
 }
 
 // NewSecretMarks starts a program without marks.
@@ -187,7 +188,7 @@ func (p *PublicText) Next(part []byte) []byte {
 	data := slices.Concat(p.tail, part)
 	keep := partialMark(data)
 	p.tail = slices.Clone(data[len(data)-keep:])
-	return []byte(p.Marks.Public(string(data[:len(data)-keep])))
+	return []byte(p.Marks.Shown(string(data[:len(data)-keep])))
 }
 
 // Rest is the text kept back so far.
@@ -232,10 +233,19 @@ func (p *publicWriter) Close() error {
 // it, before any byte of the mark is read. A program without marks keeps its
 // streams as they are.
 func (m *SecretMarks) GuardInput(streams Streams, refusal error) Streams {
+	return m.guardInput(streams, &markGuard{refusal: refusal})
+}
+
+// DeliverInput gives a started program its input with what deliver puts in the
+// places of marks. A mark without a value stops the program through stop.
+func (m *SecretMarks) DeliverInput(streams Streams, deliver func(text string) (string, error), stop func(error)) Streams {
+	return m.guardInput(streams, &markGuard{deliver: func(text string) (string, error) { return deliver(m.Public(text)) }, stop: stop})
+}
+
+func (m *SecretMarks) guardInput(streams Streams, guard *markGuard) Streams {
 	if !m.Used() || streams.Input == nil || IsNullInput(streams.Input) {
 		return streams
 	}
-	guard := &markGuard{refusal: refusal}
 	switch input := streams.Input.(type) {
 	case activitySharedInput:
 		input.guard = guard
@@ -293,10 +303,25 @@ func (m *SecretMarks) GuardFiles(fields Fields, refusal error) {
 // markGuard reads ahead over an unfinished mark, so its command never sees a
 // part of one.
 type markGuard struct {
-	refusal       error
+	refusal error
+	// deliver, when set, gives the values instead of the refusal; stop ends a
+	// started command before it could take the end of its input for a whole.
+	deliver       func(text string) (string, error)
+	stop          func(error)
 	mu            sync.Mutex
 	pending, tail []byte
 	err           error
+	failed        bool
+}
+
+// stopped reports that the started command was ended at a mark.
+func (g *markGuard) stopped() bool {
+	if g == nil || g.stop == nil {
+		return false
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.failed
 }
 
 func (g *markGuard) read(p []byte, next func([]byte) (int, error)) (int, error) {
@@ -320,8 +345,26 @@ func (g *markGuard) read(p []byte, next func([]byte) (int, error)) (int, error) 
 		}
 		data := slices.Concat(g.tail, p[:n])
 		if secretMarkPattern.Match(data) {
-			g.tail, g.err = nil, g.refusal
-			return 0, g.err
+			if g.deliver == nil {
+				g.tail, g.err = nil, g.refusal
+				return 0, g.err
+			}
+			ends := secretMarkPattern.FindAllIndex(data, -1)
+			end := ends[len(ends)-1][1]
+			text, failed := g.deliver(string(data[:end]))
+			if failed != nil {
+				g.tail, g.err = nil, failed
+				g.failed = true
+				g.stop(failed)
+				return 0, g.err
+			}
+			keep := 0
+			if err == nil {
+				keep = partialMark(data[end:])
+			}
+			g.pending = append([]byte(text), data[end:len(data)-keep]...)
+			g.tail, g.err = slices.Clone(data[len(data)-keep:]), err
+			continue
 		}
 		keep := 0
 		if err == nil {
@@ -406,7 +449,7 @@ type secretTextUse struct{ arguments, input bool }
 // is. Every other command would compute on a mark.
 var secretTextCommands = map[string]secretTextUse{
 	"echo": {arguments: true}, "printf": {arguments: true}, "printenv": {arguments: true}, "export": {arguments: true},
-	"cat": {input: true}, "tee": {input: true},
+	"cat": {input: true}, "base64": {input: true}, "tee": {input: true},
 	"xargs": {arguments: true, input: true}, "env": {arguments: true, input: true},
 	"timeout": {arguments: true, input: true}, "nohup": {arguments: true, input: true},
 }

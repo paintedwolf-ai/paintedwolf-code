@@ -254,6 +254,10 @@ func (s *sharedInput) materialize(guard *markGuard) (*os.File, error) {
 				if !errors.Is(rerr, io.EOF) && copyCtx.Err() == nil {
 					sourceErr = rerr
 				}
+				if guard.stopped() {
+					// The program is ending; an end of input would look complete.
+					<-copyCtx.Done()
+				}
 				return
 			}
 		}

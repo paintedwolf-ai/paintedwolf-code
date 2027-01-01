@@ -35,6 +35,7 @@ import (
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/secretcap"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -643,6 +644,10 @@ type InvocationEffects struct {
 	RequestedArgs          map[string]any
 	Secrets                *secretcap.Resolution
 	ResolveFileSecretWrite FileSecretWriteResolver
+	// DerivedTexts are the texts that the running program made from secrets.
+	DerivedTexts secretmatch.DerivedTexts
+	// ResolveInputSecrets puts secrets into a started program's input.
+	ResolveInputSecrets InputSecretResolver
 	// CredentialFiles receives credential-file reads and model-authored writes.
 	CredentialFiles CredentialFiles
 	Out             *ToolInvocationOut

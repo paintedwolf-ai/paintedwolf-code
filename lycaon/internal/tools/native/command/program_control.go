@@ -178,7 +178,7 @@ func (d *ProgramDispatcher) invokeHost(ctx context.Context, request commandprogr
 	}, PrepareReviewed: func(context.Context, map[string]any, tools.ToolContext) (toolexecution.PreparedNativeEffect, error) {
 		return toolexecution.PreparedNativeEffect{Operation: bound, InvokeOwner: func(ctx context.Context, tc tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 			return d.runProducer(ctx, request, streams, tracker, func(ctx context.Context, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
-				return body(ctx, tc, guardInput(request, false, streams))
+				return body(ctx, tc, guardInput(request, streams))
 			})
 		}}, nil
 	}}
@@ -277,7 +277,7 @@ func (d *ProgramDispatcher) runProducer(ctx context.Context, request commandprog
 // reportRefusal uses the same typed rejection owner as final command feedback.
 func (d *ProgramDispatcher) reportRefusal(ctx context.Context, w io.Writer, report commandprogram.RefusalReport) {
 	if d != nil && d.run != nil {
-		report.Operand = d.run.marks.Public(report.Operand)
+		report.Operand = d.run.marks.Shown(report.Operand)
 	}
 	if report.Code.IsZero() {
 		writeUncodedFailure(ctx, w, report.Operation, report.Operand, report.Cause)

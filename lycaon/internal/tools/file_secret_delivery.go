@@ -24,6 +24,10 @@ type FileSecretWriteRequest struct {
 // and screens their release against the file-write surface after admission.
 type FileSecretWriteResolver func(ctx context.Context, tc ToolContext, req FileSecretWriteRequest) (*secretcap.Resolution, error)
 
+// InputSecretResolver returns text with the values of the secrets it names,
+// once their use by the program that reads the text is approved.
+type InputSecretResolver func(ctx context.Context, tc ToolContext, text string) (string, error)
+
 func (tc ToolContext) PrepareFileDelivery(ctx context.Context) (*secretcap.PreparedDelivery, error) {
 	if !tc.Invocation.Contract.SecretReferenceSurface.IsFile() {
 		return nil, nil

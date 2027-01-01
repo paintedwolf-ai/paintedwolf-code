@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
 // opaqueSecret refuses an operation that would answer from a secret's stand-in.
@@ -86,8 +87,8 @@ func computesOnSecret(spec toolcontract.CommandSpecification, contract toolcontr
 }
 
 // guardInput keeps a command that computes on its input from computing on a mark.
-func guardInput(request commandprogram.OperationRequest, launched bool, streams commandprogram.Streams) commandprogram.Streams {
-	if len(request.Argv) == 0 || !launched && commandprogram.CarriesSecretInput(request.Argv[0].Value) {
+func guardInput(request commandprogram.OperationRequest, streams commandprogram.Streams) commandprogram.Streams {
+	if len(request.Argv) == 0 || commandprogram.CarriesSecretInput(request.Argv[0].Value) {
 		return streams
 	}
 	return request.Marks.GuardInput(streams, opaqueSecret(request.Argv[0].Value))
@@ -96,7 +97,7 @@ func guardInput(request commandprogram.OperationRequest, launched bool, streams 
 var printfConversion = regexp.MustCompile(`%[-+ #0]*(\*|[0-9]*)(\.(?:\*|[0-9]*))?([a-zA-Z%])`)
 
 // measuringConversion is the printf conversion that would print a secret by
-// its length or characters. Only a plain %s prints it whole.
+// its length or characters. Only a %s or %b without a precision prints it whole.
 func measuringConversion(words commandprogram.Fields) string {
 	if len(words) > 1 && words[0].Value == "--" {
 		words = words[1:]
@@ -104,7 +105,7 @@ func measuringConversion(words commandprogram.Fields) string {
 	if len(words) < 2 {
 		return ""
 	}
-	// By operand of one pass, the conversion that takes it, and "" for plain %s.
+	// By operand of one pass, the conversion that takes it, and "" for one that prints it whole.
 	var takes []string
 	for _, c := range printfConversion.FindAllStringSubmatch(words[0].Value, -1) {
 		whole, width, precision, verb := c[0], c[1], c[2], c[3]
@@ -117,7 +118,7 @@ func measuringConversion(words commandprogram.Fields) string {
 		if precision == ".*" {
 			takes = append(takes, whole)
 		}
-		if verb == "s" && width == "" && precision == "" {
+		if (verb == "s" || verb == "b") && precision == "" {
 			whole = ""
 		}
 		takes = append(takes, whole)
@@ -128,6 +129,31 @@ func measuringConversion(words commandprogram.Fields) string {
 		}
 	}
 	return ""
+}
+
+// launchWithInput starts a program whose input may hold marks. At the first one
+// the program waits for the approval; without it the program is ended, so that
+// it never takes the part it has read for the whole.
+func launchWithInput(ctx context.Context, request commandprogram.OperationRequest, admitted tools.ToolContext, streams commandprogram.Streams, stages ExternalStages) (toolcontract.ProducerResult, error) {
+	if !request.Marks.Used() {
+		return stages.Launch(ctx, request, streams)
+	}
+	running, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	streams = request.Marks.DeliverInput(streams, func(text string) (string, error) {
+		if admitted.Effects.ResolveInputSecrets == nil {
+			return "", opaqueSecret(request.Argv[0].Value)
+		}
+		return admitted.Effects.ResolveInputSecrets(ctx, admitted, text)
+	}, stop)
+	result, err := stages.Launch(running, request, streams)
+	reject := toolrejection.AsToolReject(context.Cause(running))
+	if reject == nil || ctx.Err() != nil {
+		return result, err
+	}
+	refused := refusedResult(reject.Code)
+	refused.EffectCertainty = toolcontract.EffectUnknown
+	return refused, reject
 }
 
 // publicJob gives a background job output streams without marks.

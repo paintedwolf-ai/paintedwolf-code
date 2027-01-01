@@ -304,12 +304,8 @@ func (f *frame) testExpression(ctx context.Context, s commandsurface.Statement, 
 			unexpanded = f.expansionRefusal(ctx, s.SyntaxLocation, err)
 			return ownerResult(err), unexpanded
 		}
-		var expErr *ExpansionError
-		if errors.As(err, &expErr) {
-			if expErr.Span.EndByte == 0 {
-				expErr.Span = s.Span
-			}
-			return ownerResult(expErr), f.expansionRefusal(ctx, s.SyntaxLocation, expErr)
+		if stop, stopped := f.unanswered(ctx, s.SyntaxLocation, err); stopped {
+			return ownerResult(err), stop
 		}
 		return res, err
 	})
@@ -390,7 +386,7 @@ func (f *frame) dispatch(ctx context.Context, s commandsurface.Statement, fields
 			f.hostRefusal(ctx, spec.Name, argv.Word, argv.Expected, argv.Code)
 			child.settle(ctx, toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: argv.Code, EffectCertainty: toolcontract.EffectNone}, bindErr)
 			refusal := f.refuse(s.SyntaxLocation, argv.Code, argv.Expected, bindErr)
-			refusal.Command, refusal.Option, refusal.Form = spec.Name, f.e.ports.SecretMarks.Public(argv.Word), spec.Argv
+			refusal.Command, refusal.Option, refusal.Form = spec.Name, f.e.ports.SecretMarks.Shown(argv.Word), spec.Argv
 			return refusal
 		}
 		if unsetErr := checkUnsetExternalCredentialSlots(f, s, fields, assigns); unsetErr != nil {
@@ -406,7 +402,7 @@ func (f *frame) dispatch(ctx context.Context, s commandsurface.Statement, fields
 	defer releaseEnvironment()
 	streams := f.streamsFor(s)
 	if len(fields) > 0 && fields[0].Value != "" {
-		child.displayName = f.e.ports.SecretMarks.Public(fields[0].Value)
+		child.displayName = f.e.ports.SecretMarks.Shown(fields[0].Value)
 	}
 	request := OperationRequest{Wait: f.wait, Invocation: child.inv, OperationID: operation, Statement: s, Argv: fields, Environment: environment, UnresolvedEnvironment: unresolved, EffectMode: effectMode(spec, native), Gap: gap, StreamPreparation: streams,
 		Process: ChildProcess{Limits: f.state.limits.pinned(), Times: f.times}, Check: f.judged}
