@@ -94,14 +94,14 @@ func validateCompactionSource(ctx context.Context, queries *db.Queries, sessionI
 		return errCompactionSourceChanged
 	}
 	if view.CoveredThroughOrd > 0 {
-		boundary, err := queries.GetMessageOrdAndTS(ctx, db.GetMessageOrdAndTSParams{SessionID: sessionID, ID: view.CoveredThroughID})
+		boundary, err := queries.GetMessageOrd(ctx, db.GetMessageOrdParams{SessionID: sessionID, ID: view.CoveredThroughID})
 		if db.IsNoRows(err) {
 			return errCompactionSourceChanged
 		}
 		if err != nil {
 			return err
 		}
-		if boundary.Ord != view.CoveredThroughOrd {
+		if boundary != view.CoveredThroughOrd {
 			return errCompactionSourceChanged
 		}
 	}
@@ -390,7 +390,7 @@ func validLeadingExchangeOpener(opener api.Message, leading []api.Message, excha
 }
 
 func readMessageByIDTx(ctx context.Context, qtx *db.Queries, sessionID, messageID string) (api.Message, error) {
-	position, err := qtx.GetMessageOrdAndTS(ctx, db.GetMessageOrdAndTSParams{
+	position, err := qtx.GetMessageOrd(ctx, db.GetMessageOrdParams{
 		SessionID: sessionID, ID: messageID,
 	})
 	if errors.Is(err, sql.ErrNoRows) {
@@ -400,7 +400,7 @@ func readMessageByIDTx(ctx context.Context, qtx *db.Queries, sessionID, messageI
 		return api.Message{}, err
 	}
 	rows, err := qtx.ListSessionMessagesAfterOrd(ctx, db.ListSessionMessagesAfterOrdParams{
-		SessionID: sessionID, Ord: position.Ord - 1, Limit: 1,
+		SessionID: sessionID, Ord: position - 1, Limit: 1,
 	})
 	if err != nil {
 		return api.Message{}, err
@@ -490,14 +490,14 @@ func (s *sqlCompaction) TranscriptSeq(ctx context.Context, sessionID string) (in
 // the compaction lag ceiling.
 func (s *sqlCompaction) CompactionPrefixStable(ctx context.Context, sessionID string, throughOrd int64, throughID string, sinceSeq int64) (bool, error) {
 	if throughOrd > 0 {
-		boundary, err := s.core.queries.GetMessageOrdAndTS(ctx, db.GetMessageOrdAndTSParams{SessionID: sessionID, ID: throughID})
+		boundary, err := s.core.queries.GetMessageOrd(ctx, db.GetMessageOrdParams{SessionID: sessionID, ID: throughID})
 		if db.IsNoRows(err) {
 			return false, nil
 		}
 		if err != nil {
 			return false, err
 		}
-		if boundary.Ord != throughOrd {
+		if boundary != throughOrd {
 			return false, nil
 		}
 	}

@@ -93,7 +93,7 @@ func checkCompactionMutationBoundary(t *testing.T, st *Repositories) {
 		id       string
 		wantView bool
 	}{{"suffix", true}, {"covered", false}} {
-		_, err = st.Transcript.UpdateMessage(ctx, sess.ID, mutation.id, api.Message{ID: mutation.id, Role: api.MessageRoleAssistant, Content: "updated"})
+		_, err = replaceMessage(ctx, st.Transcript, sess.ID, mutation.id, api.Message{ID: mutation.id, Role: api.MessageRoleAssistant, Content: "updated"})
 		testutil.FailErr(t, "mutate message", err)
 		view, exists, err := st.Compaction.GetCompactionView(ctx, sess.ID)
 		testutil.FailErr(t, "get compaction view", err)

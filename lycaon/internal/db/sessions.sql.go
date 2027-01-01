@@ -481,38 +481,20 @@ func (q *Queries) GetLatestWorkerSummaryMessage(ctx context.Context, arg GetLate
 	return i, err
 }
 
-const getMessageOrdAndTS = `-- name: GetMessageOrdAndTS :one
-SELECT ord, ts, worker_job_id, tool_result_json, author_person_id, seq FROM messages WHERE session_id = ? AND id = ?
+const getMessageOrd = `-- name: GetMessageOrd :one
+SELECT ord FROM messages WHERE session_id = ? AND id = ?
 `
 
-type GetMessageOrdAndTSParams struct {
+type GetMessageOrdParams struct {
 	SessionID string `json:"session_id"`
 	ID        string `json:"id"`
 }
 
-type GetMessageOrdAndTSRow struct {
-	Ord            int64          `json:"ord"`
-	Ts             string         `json:"ts"`
-	WorkerJobID    sql.NullString `json:"worker_job_id"`
-	ToolResultJson sql.NullString `json:"tool_result_json"`
-	AuthorPersonID sql.NullString `json:"author_person_id"`
-	Seq            int64          `json:"seq"`
-}
-
-// GetMessageOrdAndTS also returns tool_result_json so an update can carry
-// forward a settled checkpoint decision the updating producer never saw.
-func (q *Queries) GetMessageOrdAndTS(ctx context.Context, arg GetMessageOrdAndTSParams) (GetMessageOrdAndTSRow, error) {
-	row := q.db.QueryRowContext(ctx, getMessageOrdAndTS, arg.SessionID, arg.ID)
-	var i GetMessageOrdAndTSRow
-	err := row.Scan(
-		&i.Ord,
-		&i.Ts,
-		&i.WorkerJobID,
-		&i.ToolResultJson,
-		&i.AuthorPersonID,
-		&i.Seq,
-	)
-	return i, err
+func (q *Queries) GetMessageOrd(ctx context.Context, arg GetMessageOrdParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, getMessageOrd, arg.SessionID, arg.ID)
+	var ord int64
+	err := row.Scan(&ord)
+	return ord, err
 }
 
 const getMessageOrigin = `-- name: GetMessageOrigin :one

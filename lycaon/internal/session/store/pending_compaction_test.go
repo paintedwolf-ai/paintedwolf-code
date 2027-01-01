@@ -310,7 +310,7 @@ func TestPendingCompactionEnrichmentSpillOwnershipAndInvalidDiscard(t *testing.T
 	// Mutate the covered canonical row so the staged candidate becomes invalid.
 	edited := msgs[0]
 	edited.Content = "edited canonical"
-	_, err = st.Transcript.UpdateMessage(ctx, sess.ID, edited.ID, edited)
+	_, err = replaceMessage(ctx, st.Transcript, sess.ID, edited.ID, edited)
 	testutil.FailErr(t, "edit covered row", err)
 
 	// Promoting the invalidated candidate discards it transactionally and reclaims its spill.

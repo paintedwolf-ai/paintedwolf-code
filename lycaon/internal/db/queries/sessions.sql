@@ -376,10 +376,8 @@ UPDATE messages SET navigation_refs_json = ?, seq = ? WHERE session_id = ? AND i
 -- name: GetSessionTailMessageOrd :one
 SELECT ord FROM messages WHERE session_id = ? ORDER BY ord DESC LIMIT 1;
 
--- GetMessageOrdAndTS also returns tool_result_json so an update can carry
--- forward a settled checkpoint decision the updating producer never saw.
--- name: GetMessageOrdAndTS :one
-SELECT ord, ts, worker_job_id, tool_result_json, author_person_id, seq FROM messages WHERE session_id = ? AND id = ?;
+-- name: GetMessageOrd :one
+SELECT ord FROM messages WHERE session_id = ? AND id = ?;
 
 -- name: GetMessageOrigin :one
 SELECT origin FROM messages

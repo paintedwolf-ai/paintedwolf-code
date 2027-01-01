@@ -90,7 +90,7 @@ func TestDelayedSynthesisRejectsChangedCanonicalSource(t *testing.T) {
 		Continuation: &messageview.Continuation{ThroughOrd: source.Ord}}
 	testutil.FailErr(t, "publish baseline", sessionStore.Compaction.PutCompactionView(t.Context(), sess.ID, snapshot))
 	source.Content = "corrected fact"
-	_, err = sessionStore.Transcript.UpdateMessage(t.Context(), sess.ID, source.ID, source)
+	_, err = storetest.ReplaceMessage(t.Context(), sessionStore.Transcript, sess.ID, source.ID, source)
 	testutil.FailErr(t, "correct source", err)
 	enriched := &messageview.Continuation{ThroughOrd: source.Ord, SummaryThroughOrd: source.Ord,
 		Summary: messageview.ContinuationSummary{Facts: []messageview.ContinuationSummaryItem{{Text: "original fact", StartOrd: source.Ord, EndOrd: source.Ord}}}}
@@ -136,7 +136,7 @@ func TestCompactionSuffixCannotMaskConcurrentPrefixEdit(t *testing.T) {
 	testutil.FailErr(t, "read generation", err)
 	history := &Service{sessionStore: sessionStore.Sessions, compactionStore: sessionStore.Compaction, transcriptStore: &compactionInterleavedStore{Transcript: sessionStore.Transcript, beforeSuffix: func() {
 		last.Content = "corrected fact"
-		_, err := sessionStore.Transcript.UpdateMessage(t.Context(), sess.ID, last.ID, last)
+		_, err := storetest.ReplaceMessage(t.Context(), sessionStore.Transcript, sess.ID, last.ID, last)
 		testutil.FailErr(t, "edit covered prefix", err)
 		testutil.FailErr(t, "append newer suffix", sessionStore.Transcript.AppendMessages(t.Context(), sess.ID,
 			api.Message{ID: "suffix", Role: api.MessageRoleUser, Content: "continue with the correction"}))
@@ -182,7 +182,7 @@ func TestCompactionMultiPageSuffixDetectsEditAndAppendBetweenPages(t *testing.T)
 			}
 			edited := firstRow
 			edited.Content = "edited after page 1"
-			_, updateErr := sessionStore.Transcript.UpdateMessage(ctx, sess.ID, edited.ID, edited)
+			_, updateErr := storetest.ReplaceMessage(ctx, sessionStore.Transcript, sess.ID, edited.ID, edited)
 			testutil.FailErr(t, "edit page-1 row before page 2", updateErr)
 			testutil.FailErr(t, "append newer row before page 2", sessionStore.Transcript.AppendMessages(ctx, sess.ID,
 				api.Message{ID: "msg-appended-between-pages", Role: api.MessageRoleUser, Content: "new tail row"}))
@@ -260,7 +260,7 @@ func TestCompactionToolGroupCompletionRechecksEveryEarlierRow(t *testing.T) {
 				if tc.editedRow >= 0 {
 					edited := seeded[tc.editedRow]
 					edited.Content = "corrected"
-					_, updateErr := sessionStore.Transcript.UpdateMessage(ctx, sess.ID, edited.ID, edited)
+					_, updateErr := storetest.ReplaceMessage(ctx, sessionStore.Transcript, sess.ID, edited.ID, edited)
 					testutil.FailErr(t, "edit an already read row", updateErr)
 				}
 				testutil.FailErr(t, "append the last result", sessionStore.Transcript.AppendMessages(ctx, sess.ID, result(seededRows)))
@@ -316,7 +316,7 @@ func TestCompactionMultiPageSuffixLoadsWhenEarlierRowEditedBeforeRead(t *testing
 	// Edit a compacted row AFTER more than one page of newer rows, before the read starts.
 	edited := seeded[0]
 	edited.Content = "edited compacted row before read"
-	_, err = sessionStore.Transcript.UpdateMessage(ctx, sess.ID, edited.ID, edited)
+	_, err = storetest.ReplaceMessage(ctx, sessionStore.Transcript, sess.ID, edited.ID, edited)
 	testutil.FailErr(t, "edit compacted row before read", err)
 
 	reader := compactionReader{transcript: sessionStore.Transcript, compaction: sessionStore.Compaction}
@@ -573,7 +573,7 @@ func TestBackgroundCompactionSkipsUnsettledLiveDraftTail(t *testing.T) {
 		Visibility:  api.MessageVisibilityTranscript,
 		DraftStatus: api.DraftStatusCommitted,
 	}
-	_, err = sessionStore.Transcript.UpdateMessage(t.Context(), sess.ID, committed.ID, committed)
+	_, err = storetest.ReplaceMessage(t.Context(), sessionStore.Transcript, sess.ID, committed.ID, committed)
 	testutil.FailErr(t, "commit live draft", err)
 
 	viewAfter, okAfter, err := sessionStore.Compaction.GetCompactionView(t.Context(), sess.ID)

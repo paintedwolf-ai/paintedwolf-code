@@ -341,7 +341,7 @@ func verifyRealHostParkedVerificationSettlement(t *testing.T, wantEpisodes int) 
 			Projection: promptloop.ProjectionDeps{
 				AppendMessages: storage.Transcript.AppendMessages,
 				UpdateMessage: func(ctx context.Context, sessionID, messageID string, msg api.Message) error {
-					_, uErr := storage.Transcript.UpdateMessage(ctx, sessionID, messageID, msg)
+					_, uErr := storetest.ReplaceMessage(ctx, storage.Transcript, sessionID, messageID, msg)
 					return uErr
 				},
 				AppendDraftVersion:          storage.Transcript.AppendDraftVersion,

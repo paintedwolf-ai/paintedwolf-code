@@ -91,7 +91,7 @@ func TestForcedCloseoutRepairPreservesPersistedIterationIdentity(t *testing.T) {
 		Projection: ProjectionDeps{
 			AppendMessages: messages.Transcript.AppendMessages,
 			UpdateMessage: func(ctx context.Context, sessionID, messageID string, message api.Message) error {
-				_, err := messages.Transcript.UpdateMessage(ctx, sessionID, messageID, message)
+				_, err := storetest.ReplaceMessage(ctx, messages.Transcript, sessionID, messageID, message)
 				return err
 			},
 			Streams:            &testMessageStreams{},
@@ -329,7 +329,7 @@ func newAttemptHarness(t *testing.T, workerChild bool, maxIter int, steps []scri
 		Projection: ProjectionDeps{
 			AppendMessages: messages.Transcript.AppendMessages,
 			UpdateMessage: func(ctx context.Context, sessionID, messageID string, message api.Message) error {
-				_, err := messages.Transcript.UpdateMessage(ctx, sessionID, messageID, message)
+				_, err := storetest.ReplaceMessage(ctx, messages.Transcript, sessionID, messageID, message)
 				return err
 			},
 			Streams:                     &testMessageStreams{},

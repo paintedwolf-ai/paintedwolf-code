@@ -142,8 +142,8 @@ func (failingRetargetTranscriptStore) GetMessages(context.Context, string) ([]ap
 	}}, nil
 }
 
-func (f failingRetargetTranscriptStore) UpdateMessage(context.Context, string, string, api.Message) (api.Message, error) {
-	return api.Message{}, f.updateErr
+func (f failingRetargetTranscriptStore) ChangeMessage(context.Context, string, string, func(*api.Message) (bool, error)) (api.Message, bool, error) {
+	return api.Message{}, false, f.updateErr
 }
 
 type noopRetargetRuns struct {

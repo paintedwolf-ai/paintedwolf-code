@@ -30,7 +30,7 @@ func TestUpdateMessageWritesTheDeclaredUpdatableColumns(t *testing.T) {
 	for _, column := range messageJSONColumns {
 		fill(reflect.ValueOf(column.field(&replacement)).Elem(), 0)
 	}
-	_, err = s.Transcript.UpdateMessage(ctx, sess.ID, replacement.ID, replacement)
+	_, err = replaceMessage(ctx, s.Transcript, sess.ID, replacement.ID, replacement)
 	testutil.FailErr(t, "update", err)
 
 	after, err := s.Transcript.GetMessages(ctx, sess.ID)

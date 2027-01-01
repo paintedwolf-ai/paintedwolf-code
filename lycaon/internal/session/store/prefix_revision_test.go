@@ -72,23 +72,23 @@ func TestPrefixRevisionCompactionContinuityOnUnchangedRescreenAndChangedRedactio
 		t.Fatalf("unchanged rescreen must not mark transcript content mutated: got %+v", afterStamp)
 	}
 
-	// Case B: Changed redaction (ReplaceScreenedMessage) MUST invalidate BOTH the
+	// Case B: Changed redaction (RescreenMessage) MUST invalidate BOTH the
 	// affected origin prefix (OriginMutated == true) AND the stale compaction view.
-	_, err = st.Transcript.ReplaceScreenedMessage(ctx, sess.ID, "m1", api.Message{
+	_, _, err = st.Transcript.RescreenMessage(ctx, sess.ID, "m1", withRow(api.Message{
 		ID:      "m1",
 		Role:    api.MessageRoleUser,
 		Content: "[REDACTED]",
-	})
-	testutil.FailErr(t, "changed redaction via ReplaceScreenedMessage", err)
+	}))
+	testutil.FailErr(t, "changed redaction via RescreenMessage", err)
 	afterRedactCurrent, err := st.Compaction.CompactionViewCurrent(ctx, sess.ID, view.CoveredThroughOrd, view.CoveredThroughID, view.SourceSeq)
 	testutil.FailErr(t, "check compaction continuity after changed redaction", err)
 	if afterRedactCurrent {
-		t.Fatal("changed redaction via ReplaceScreenedMessage must invalidate stale compaction view")
+		t.Fatal("changed redaction via RescreenMessage must invalidate stale compaction view")
 	}
 	afterRedactProof, err := st.Transcript.PrefixRevision(ctx, sess.ID, verifyQ)
 	testutil.FailErr(t, "verify prefix revision after changed redaction", err)
 	if !afterRedactProof.OriginMutated {
-		t.Fatalf("changed redaction via ReplaceScreenedMessage must set OriginMutated=true, got %+v", afterRedactProof)
+		t.Fatalf("changed redaction via RescreenMessage must set OriginMutated=true, got %+v", afterRedactProof)
 	}
 }
 
@@ -133,7 +133,7 @@ func TestPrefixRevisionCrossCoreLaterRowGappedOrdAndIndexedQueryPlans(t *testing
 		Visibility:  api.MessageVisibilityInternal,
 		DraftStatus: api.DraftStatusLive,
 	}))
-	_, err = st2.Transcript.UpdateMessage(ctx, sess.ID, "m3-live", api.Message{
+	_, err = replaceMessage(ctx, st2.Transcript, sess.ID, "m3-live", api.Message{
 		ID:          "m3-live",
 		Role:        api.MessageRoleAssistant,
 		Content:     "streaming more",
@@ -150,7 +150,7 @@ func TestPrefixRevisionCrossCoreLaterRowGappedOrdAndIndexedQueryPlans(t *testing
 
 	// 2. Updating an ORIGIN row (m1, ord < boundOrd) via independent st2
 	// (with NO active compaction view) MUST be immediately visible to st1!
-	_, err = st2.Transcript.UpdateMessage(ctx, sess.ID, "m1", api.Message{
+	_, err = replaceMessage(ctx, st2.Transcript, sess.ID, "m1", api.Message{
 		ID:      "m1",
 		Role:    api.MessageRoleUser,
 		Content: "PATCHED_ORIGIN",

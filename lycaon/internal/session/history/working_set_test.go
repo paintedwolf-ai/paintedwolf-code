@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -282,7 +283,7 @@ func TestCoverageLagKeepsGapOrNamesOmissionAC_KV_05(t *testing.T) {
 		publishCoverage(t, svc, sqlStore, sess, canonical, 40, 20)
 		edited := canonical[5]
 		edited.Content = "edited observation"
-		_, err := sqlStore.Transcript.UpdateMessage(t.Context(), sess.ID, edited.ID, edited)
+		_, err := storetest.ReplaceMessage(t.Context(), sqlStore.Transcript, sess.ID, edited.ID, edited)
 		testutil.FailErr(t, "edit covered row", err)
 		projected := loadProjected(t, svc, sess)
 		if countID(projected, "summary") != 0 || countID(projected, edited.ID) != 1 {

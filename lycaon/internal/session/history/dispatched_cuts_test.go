@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -320,7 +321,7 @@ func runBreakLedgerPropertySeed(t *testing.T, cfg compaction.CompactionConfig, p
 			if len(h.canonical) > 0 {
 				ed := h.canonical[0]
 				ed.Content = fmt.Sprintf("edited-%d-%d", seed, step)
-				_, err := st.Transcript.UpdateMessage(ctx, sess.ID, ed.ID, ed)
+				_, err := storetest.ReplaceMessage(ctx, st.Transcript, sess.ID, ed.ID, ed)
 				testutil.FailErr(t, "edit covered row", err)
 				h.canonical, err = st.Transcript.GetMessages(ctx, sess.ID)
 				testutil.FailErr(t, "reload canonical", err)
@@ -411,7 +412,7 @@ func TestDispatchedCutsDetectsInvalidationWatermarkAuthorityAndRetainedMutations
 	// Edit covered row m2 -> view becomes non-current -> req2 drops back to gen 0.
 	edited := canonical[1]
 	edited.Content = "a1 edited"
-	_, err = st.Transcript.UpdateMessage(ctx, sess.ID, edited.ID, edited)
+	_, err = storetest.ReplaceMessage(ctx, st.Transcript, sess.ID, edited.ID, edited)
 	testutil.FailErr(t, "edit covered row", err)
 	hist2, err := svc.Load(ctx, sess)
 	testutil.FailErr(t, "load 2", err)
