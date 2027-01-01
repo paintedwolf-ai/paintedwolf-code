@@ -358,7 +358,7 @@ func renderStructuralInjectVariants(
 		}
 	}
 	for i, tc := range executionStateVariants() {
-		msg := inject.RenderExecutionStateMessage(ctx, injRenderer, "sess-exec", tc.window, tc.declared)
+		msg := inject.RenderExecutionStateMessage(ctx, injRenderer, "sess-exec", tc.window, inject.ExecutionStateScope{Check: tc.declared})
 		sum.InjectAndGuidanceCount += len(msg.ContentParts)
 		for pIdx, part := range msg.ContentParts {
 			if strings.TrimSpace(part.Content) != "" {

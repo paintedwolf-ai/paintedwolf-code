@@ -772,7 +772,7 @@ func TestUpgradedReleasedChatAgreesOnInterruptedAndNeverStartedReceipts(t *testi
 	}
 
 	// 4. Execution-state message rendered for the model agrees.
-	rendered := inject.RenderExecutionStateMessage(t.Context(), promptstest.InjectRenderer(t), "fixture-session", messages, "")
+	rendered := inject.RenderExecutionStateMessage(t.Context(), promptstest.InjectRenderer(t), "fixture-session", messages, inject.ExecutionStateScope{})
 	for _, want := range []string{
 		"call=tc-int-cmd status=interrupted invoked=unknown",
 		"call=tc-rej-cmd status=rejected invoked=false",

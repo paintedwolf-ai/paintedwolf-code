@@ -267,7 +267,7 @@ func TestExecutionStateRendersUnknownInvokedForInterruptedStartedCommand(t *test
 		{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "command", ToolCallID: "call-started", Invocation: started, ToolArgs: map[string]any{"command": "make build"}}},
 		{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "command", ToolCallID: "call-unstarted", Invocation: unstarted, ToolArgs: map[string]any{"command": "make test"}}},
 	}
-	msg := RenderExecutionStateMessage(context.Background(), renderer, "sess-1", history, "")
+	msg := RenderExecutionStateMessage(context.Background(), renderer, "sess-1", history, ExecutionStateScope{})
 	if !strings.Contains(msg.Content, "call=call-started status=interrupted invoked=unknown") {
 		t.Fatalf("started interrupted command did not render invoked=unknown:\n%s", msg.Content)
 	}
