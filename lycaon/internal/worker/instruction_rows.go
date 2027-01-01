@@ -134,9 +134,14 @@ func (p WorkerRowPreparer) judgeInstruction(ctx context.Context, sessionID strin
 	if in.Plan.Starts {
 		judged = append(judged, insertWorkerRow)
 	}
+	return p.judge(ctx, sessionID, args, in.Agent, judged...)
+}
+
+// judge asks the rules about the operations as acts on a worker of the agent.
+func (p WorkerRowPreparer) judge(ctx context.Context, sessionID string, args map[string]any, agent string, operations ...string) error {
 	row := maps.Clone(args)
-	row["agent_type"] = in.Agent
-	for _, id := range judged {
+	row["agent_type"] = agent
+	for _, id := range operations {
 		op, ok := recordrelations.OperationNamed(id)
 		if !ok {
 			return fmt.Errorf("the operation %s is not declared", id)

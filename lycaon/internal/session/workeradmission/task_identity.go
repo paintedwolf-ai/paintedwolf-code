@@ -62,7 +62,10 @@ func (r TaskIdentityResolver) Resolve(ctx context.Context, sessionID string, arg
 		}
 	}
 	if id.AgentType == "" {
-		allowed, _ := toolpolicy.TaskSpawnAllowlistFromContext(ctx)
+		var allowed []string
+		if roster := toolpolicy.AgentRosterFromContext(ctx); roster != nil {
+			allowed = roster.Effective
+		}
 		return id, &toolrejection.ToolReject{
 			Code: policycode.ToolArgsInvalid,
 			Data: map[string]any{

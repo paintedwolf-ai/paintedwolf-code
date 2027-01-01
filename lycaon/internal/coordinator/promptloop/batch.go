@@ -344,7 +344,6 @@ func (l *toolBatch) executeToolCallsInTurn(
 	var frame inject.CoordinatorTurnFrame
 	var machine inject.Machine
 	ctx, frame, machine = applyTurnStateToToolContext(ctx, &baseToolCtx, history, turnSurfaceID, st)
-	taskAllowlist := taskSpawnAllowlistForTurn(frame)
 	// Publication precedes every tool, and the wait guard reads its result. It
 	// also precedes the tool cards, which a reader sees below the note. A batch that
 	// cannot start keeps its text for the model, so that text is settled here too.
@@ -397,7 +396,7 @@ func (l *toolBatch) executeToolCallsInTurn(
 		if len(run) == 1 {
 			ended, err := l.executeSingleToolCallInBatch(
 				ctx, sess, sessionID, userPrompt, run[0], baseToolCtx, frame, machine,
-				baseImpl, baseImplLoaded, taskAllowlist, assistantMessageID, startHolds,
+				baseImpl, baseImplLoaded, frame.Roster, assistantMessageID, startHolds,
 				&lastToolTS, st, &result, stopBatch, endBatch,
 			)
 			if err != nil || ended {
@@ -410,7 +409,7 @@ func (l *toolBatch) executeToolCallsInTurn(
 			result.history, run, &lastToolTS, result.turnTools, result.taskEnqueuedThisTurn, st, sess, sessionID,
 		)
 		l.refreshOrchestrateTurnState(ctx, sess, frame.RunContext, result.history, baseImpl, baseImplLoaded, &baseToolCtx)
-		outcomes := l.runConcurrentToolBatch(ctx, sess, sessionID, userPrompt, result.history, run, baseToolCtx, taskAllowlist, assistantMessageID, frame.RunContext, machine, commit, turnResultLimits(st), st != nil && st.proseFinish)
+		outcomes := l.runConcurrentToolBatch(ctx, sess, sessionID, userPrompt, result.history, run, baseToolCtx, frame.Roster, assistantMessageID, frame.RunContext, machine, commit, turnResultLimits(st), st != nil && st.proseFinish)
 
 		for _, out := range outcomes {
 			result.progress.observe(out.advanced, out.toolMsg.ToolResult)
@@ -452,7 +451,7 @@ func (l *toolBatch) executeSingleToolCallInBatch(
 	machine inject.Machine,
 	baseImpl surface.ImplementSessionState,
 	baseImplLoaded bool,
-	taskAllowlist []string,
+	roster *inject.AgentRoster,
 	assistantMessageID string,
 	startHolds batchHolds,
 	lastToolTS *time.Time,
@@ -469,7 +468,7 @@ func (l *toolBatch) executeSingleToolCallInBatch(
 	}
 	l.refreshOrchestrateTurnState(ctx, sess, frame.RunContext, result.history, baseImpl, baseImplLoaded, &tctx)
 	tctx.Effects.Out = &tools.ToolInvocationOut{}
-	out := l.executeOneToolCall(ctx, sess, sessionID, userPrompt, result.history, call, tctx, taskAllowlist, assistantMessageID, frame.RunContext, turnResultLimits(st), st != nil && st.proseFinish)
+	out := l.executeOneToolCall(ctx, sess, sessionID, userPrompt, result.history, call, tctx, roster, assistantMessageID, frame.RunContext, turnResultLimits(st), st != nil && st.proseFinish)
 	result.progress.observe(out.advanced, out.toolMsg.ToolResult)
 	if out.planItemCompleted {
 		result.planItemCompleted = true
@@ -592,7 +591,7 @@ func (l *toolBatch) runConcurrentToolBatch(
 	history []api.Message,
 	run []api.ToolCall,
 	baseToolCtx tools.ToolContext,
-	taskAllowlist []string,
+	roster *inject.AgentRoster,
 	assistantMessageID string,
 	runCtx api.CoordinatorRunContext,
 	machine inject.Machine,
@@ -632,7 +631,7 @@ func (l *toolBatch) runConcurrentToolBatch(
 			tctx.Turn.DirectWorkReturns = baseToolCtx.Turn.DirectWorkReturns
 			tctx.Effects.Out = &tools.ToolInvocationOut{}
 			defer func() { tools.ReleaseFires(tctx.Effects.Out.TakeShownFires()) }()
-			out := l.executeOneToolCall(ctx, sess, sessionID, userPrompt, history, call, tctx, taskAllowlist, assistantMessageID, runCtx, limits, proseTurn)
+			out := l.executeOneToolCall(ctx, sess, sessionID, userPrompt, history, call, tctx, roster, assistantMessageID, runCtx, limits, proseTurn)
 			outcomes[i] = toolCallOutcome{
 				index:             i,
 				advanced:          out.advanced,
@@ -743,7 +742,7 @@ func (l *toolBatch) executeOneToolCall(
 	history []api.Message,
 	tc api.ToolCall,
 	toolCtx tools.ToolContext,
-	taskAllowlist []string,
+	roster *inject.AgentRoster,
 	assistantMessageID string,
 	runCtx api.CoordinatorRunContext,
 	limits settings.SessionLimits,
@@ -758,12 +757,12 @@ func (l *toolBatch) executeOneToolCall(
 	if proseTurn && !workerProseAllowsTool(sess, tc.Name) {
 		return l.refuseToolCall(tc, assistantMessageID, l.Tools.rejectToolOccurrence(ctx, sess, tc, toolCtx, policycode.ToolInvokeProseTurn, nil))
 	}
-	ctx, doomPreCount, reject := l.preflightToolCall(ctx, sess, sessionID, assistantMessageID, tc, taskAllowlist, toolCtx.Source.EditorReadBases)
+	ctx, doomPreCount, reject := l.preflightToolCall(ctx, sess, sessionID, assistantMessageID, tc, roster, toolCtx.Source.EditorReadBases)
 	if reject != nil {
 		return l.refuseToolCall(tc, assistantMessageID, reject)
 	}
 
-	run := l.Tools.executeToolCall(ctx, sess, sessionID, userPrompt, history, tc, toolCtx, taskAllowlist, doomPreCount, assistantMessageID, runCtx)
+	run := l.Tools.executeToolCall(ctx, sess, sessionID, userPrompt, history, tc, toolCtx, roster, doomPreCount, assistantMessageID, runCtx)
 	if run.reject != nil {
 		rejectCause = run.reject
 	}

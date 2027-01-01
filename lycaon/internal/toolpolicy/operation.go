@@ -36,5 +36,10 @@ func (e *engine) EvaluateOperation(ctx context.Context, sess *api.Session, op re
 			return err
 		}
 	}
+	if op.Is(recordrelations.FactStartsWorker) {
+		if err := e.refuseUnavailable(ctx, sess, op.ID, row); err != nil {
+			return err
+		}
+	}
 	return e.EvaluateInvoke(ctx, sess, op.ID, row)
 }

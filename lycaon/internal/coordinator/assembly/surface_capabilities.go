@@ -150,10 +150,10 @@ func (e *promptSurface) resolveTurnRoster(
 	if len(declared) == 0 {
 		declared = spawn.AmbientAllowedAgents()
 	}
-	if sess.Mode == api.SessionModeAsk {
-		declared = prompts.ReadOnlyAgents(declared)
-	}
 	roster := inject.ResolveAgentRoster(profile.SurfaceID, declared, rootCount, repoKnownEmpty, webSearchEnabled)
+	if sess.Mode == api.SessionModeAsk {
+		roster.ExcludeWriters()
+	}
 	return &roster
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -161,12 +162,10 @@ func (l *toolBatch) preflightToolCall(
 	sess *api.Session,
 	sessionID, responseID string,
 	tc api.ToolCall,
-	taskAllowlist []string,
+	roster *inject.AgentRoster,
 	reads *tools.AgentReadBases,
 ) (context.Context, int, *guidance.Refusal) {
-	if taskAllowlist != nil {
-		ctx = toolpolicy.WithTaskSpawnAllowlist(ctx, taskAllowlist)
-	}
+	ctx = toolpolicy.WithAgentRoster(ctx, roster)
 	if l.Context.Deps.Policy != nil {
 		if err := l.Context.Deps.Policy.EvaluateInvoke(ctx, sess, tc.Name, tc.Args); err != nil {
 			return ctx, 0, rejectForCallError(err)

@@ -8,6 +8,7 @@ import "github.com/lycaon/lycaon/pkg/api"
 
 // Declared codes.
 var (
+	AgentLaneMismatch                           = Code{"AGENT_LANE_MISMATCH", api.ToolResultUiVisibilityBenign}
 	AmbientGroundingEscalated                   = Code{"AMBIENT_GROUNDING_ESCALATED", api.ToolResultUiVisibilityBenign}
 	AmbientUngroundedCompletion                 = Code{"AMBIENT_UNGROUNDED_COMPLETION", api.ToolResultUiVisibilityBenign}
 	ApprovalCanceled                            = Code{"approval_canceled", api.ToolResultUiVisibilityNormal}
@@ -306,6 +307,7 @@ var (
 	MoveNotFound                                = Code{"MOVE_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	MovePathDenied                              = Code{"MOVE_PATH_DENIED", api.ToolResultUiVisibilityBenign}
 	MoveSymlinkEscape                           = Code{"MOVE_SYMLINK_ESCAPE", api.ToolResultUiVisibilityBenign}
+	NotAWorker                                  = Code{"NOT_A_WORKER", api.ToolResultUiVisibilityBenign}
 	NoteReplyUnknown                            = Code{"NOTE_REPLY_UNKNOWN", api.ToolResultUiVisibilityBenign}
 	OperationAddressedSessionOnly               = Code{"OPERATION_ADDRESSED_SESSION_ONLY", api.ToolResultUiVisibilityBenign}
 	OptionalProtectedReadWithheld               = Code{"OPTIONAL_PROTECTED_READ_WITHHELD", api.ToolResultUiVisibilityBenign}

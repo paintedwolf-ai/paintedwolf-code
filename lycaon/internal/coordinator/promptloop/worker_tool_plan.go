@@ -204,7 +204,7 @@ func (l *promptContext) coordinatorToolsForTurnWithLoaded(
 		for i, meta := range filtered {
 			selection.offer(meta, out.Metas[i], "", nil, unprojected)
 		}
-		out.DeferredSchemas = deferredToolSchemas(plan, "", all, nil, false)
+		out.DeferredSchemas = deferredToolSchemas(plan, "", all, false)
 		return out, nil
 	}
 	profile := surface.TurnProfile{SurfaceID: surfaceID}
@@ -216,10 +216,8 @@ func (l *promptContext) coordinatorToolsForTurnWithLoaded(
 	if err != nil {
 		return out, fmt.Errorf("compile coordinator tool surface %q: %w", surfaceID, err)
 	}
-	taskAllowlist := taskSpawnAllowlistForTurn(frame)
 	ask := sess != nil && sess.Mode == api.SessionModeAsk
 	if ask {
-		taskAllowlist = readOnlySpawnAllowlist(taskAllowlist)
 		plan = addAskWorkflowTools(plan, frame.RunContext, rootCount)
 	}
 	floor := plan
@@ -232,9 +230,9 @@ func (l *promptContext) coordinatorToolsForTurnWithLoaded(
 		plan = clampAskMode(plan, all)
 	}
 	selection.withhold(plan, all)
-	plan = filterToolPlanForPermitted(plan, all, taskAllowlist, selection.decisions)
-	out.Metas, out.Plan = l.orderOffered(sess, trimCoordinatorToolMetasForPlan(selection, plan, surfaceID, all, unprojected, taskAllowlist), floor), plan
-	out.DeferredSchemas = deferredToolSchemas(plan, surfaceID, all, taskAllowlist, true)
+	plan = filterToolPlanForPermitted(plan, all, selection.decisions)
+	out.Metas, out.Plan = l.orderOffered(sess, trimCoordinatorToolMetasForPlan(selection, plan, surfaceID, all, unprojected), floor), plan
+	out.DeferredSchemas = deferredToolSchemas(plan, surfaceID, all, true)
 	out.WorkerRoster = tools.TurnWorkerRoster{
 		Known:      workerAff.Roster.Known,
 		Unreadable: workerAff.Roster.Unreadable,
@@ -245,7 +243,7 @@ func (l *promptContext) coordinatorToolsForTurnWithLoaded(
 
 // deferredToolSchemas projects the provider schemas of the plan's deferred
 // tools as a load would offer them.
-func deferredToolSchemas(plan toolsurface.Plan, surfaceID string, all []tools.ToolMeta, taskAllowlist []string, coordinator bool) map[string]map[string]any {
+func deferredToolSchemas(plan toolsurface.Plan, surfaceID string, all []tools.ToolMeta, coordinator bool) map[string]map[string]any {
 	if len(plan.DeferredNames()) == 0 {
 		return nil
 	}
@@ -256,7 +254,7 @@ func deferredToolSchemas(plan toolsurface.Plan, surfaceID string, all []tools.To
 		}
 		var proj tools.ToolMeta
 		if coordinator {
-			proj, _, _ = projectCoordinatorOffer(surfaceID, meta, taskAllowlist)
+			proj, _, _ = projectCoordinatorOffer(surfaceID, meta)
 		} else {
 			proj = tools.ProjectProviderToolMeta(meta)
 		}
@@ -280,9 +278,9 @@ func filterToolPlanForRootCount(plan toolsurface.Plan, rootCount int) toolsurfac
 }
 
 // filterToolPlanForPermitted reconciles the compiled plan with the policy-filtered
-// metas and spawn allowlist so provider schemas, procedure flags, discovery,
+// metas so provider schemas, procedure flags, discovery,
 // and execution admission all read one final plan.
-func filterToolPlanForPermitted(plan toolsurface.Plan, all []tools.ToolMeta, taskAllowlist []string, decisions modelcall.ToolSelection) toolsurface.Plan {
+func filterToolPlanForPermitted(plan toolsurface.Plan, all []tools.ToolMeta, decisions modelcall.ToolSelection) toolsurface.Plan {
 	permitted := make(map[string]bool, len(all))
 	for _, meta := range all {
 		permitted[meta.Name] = true
@@ -426,14 +424,6 @@ func (l *promptContext) derivedWorkerAffordances(ctx context.Context, sess *api.
 		return WorkerToolAffordances{}
 	}
 	return l.Deps.WorkerAffordances(ctx, sess)
-}
-
-// taskSpawnAllowlistForTurn returns nil for no roster and empty for no agents.
-func taskSpawnAllowlistForTurn(frame inject.CoordinatorTurnFrame) []string {
-	if frame.Roster == nil {
-		return nil
-	}
-	return frame.Roster.Offered()
 }
 
 func (l *promptContext) projectRootCount(ctx context.Context, sess *api.Session) (int, error) {
