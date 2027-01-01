@@ -608,8 +608,13 @@ func TestEndedCommandsLeaveOutWhatDoesNotFit(t *testing.T) {
 				if len(owed) != commands-named {
 					t.Fatalf("turn %d: %d still owed after %d of %d were named", turn, len(owed), named, commands)
 				}
-				if omitted := fmt.Sprintf("%d more command", len(owed)); (len(owed) > 0) != strings.Contains(report, omitted) {
-					t.Fatalf("turn %d leaves out %d commands without saying so:\n%s", turn, len(owed), report)
+				stored, err := st.Transcript.GetMessages(t.Context(), sess.ID)
+				testutil.FailErr(t, "read messages", err)
+				told := slices.IndexFunc(stored, func(msg api.Message) bool {
+					return strings.Contains(msg.Content, fmt.Sprintf("handle=bg-%d ", first))
+				})
+				if omitted := fmt.Sprintf("%d more command", len(owed)); told < 0 || (len(owed) > 0) != strings.Contains(stored[told].Content, omitted) {
+					t.Fatalf("turn %d leaves out %d commands without saying so, in message %d of %+v", turn, len(owed), told, stored)
 				}
 			}
 		})
