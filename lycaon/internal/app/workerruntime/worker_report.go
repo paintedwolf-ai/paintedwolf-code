@@ -26,6 +26,11 @@ func (r *Runtime) CheckDelivery(ctx context.Context, args map[string]any, tctx t
 	if !ok {
 		return nil, fmt.Errorf("worker job %q unavailable", tctx.Identity.WorkerJobID)
 	}
+	if report.LegStatus == "complete" && validateCoverage != nil {
+		if err := validateCoverage(ctx, task, report.CoverageReview); err != nil {
+			return nil, err
+		}
+	}
 	input, err := r.workerReportInput(ctx, task, tctx, report)
 	if err != nil {
 		return nil, err
@@ -38,11 +43,6 @@ func (r *Runtime) CheckDelivery(ctx context.Context, args map[string]any, tctx t
 		}
 		input.Report.CitedResults, input.CitedRoundObservations, err = workercompletion.SettleCitedResults(report.CitedResults, earlier, input.ChildMessages)
 		if err != nil {
-			return nil, err
-		}
-	}
-	if report.LegStatus == "complete" && validateCoverage != nil {
-		if err := validateCoverage(ctx, task, report.CoverageReview); err != nil {
 			return nil, err
 		}
 	}
