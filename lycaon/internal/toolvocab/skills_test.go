@@ -779,6 +779,55 @@ func TestSkillAdmissionFollowsReadableTables(t *testing.T) {
 	}
 }
 
+// A skill about a record change is offered exactly where the texts may teach
+// that change.
+func TestSkillAdmissionFollowsRecordChanges(t *testing.T) {
+	t.Parallel()
+	var services []string
+	for _, relation := range recordrelations.All() {
+		if relation.Write == nil {
+			continue
+		}
+		for _, op := range relation.Write.Operations {
+			services = append(services, op.Service)
+		}
+	}
+	offered, withheld := 0, 0
+	for _, records := range [][]recordrelations.Kind{nil, {}, {recordrelations.SandboxKind}} {
+		for _, database := range []string{"", `"$db/records.db"`} {
+			for _, bound := range [][]string{nil, services} {
+				reader, err := prompts.NewReader(prompts.HostFacts{
+					Profiles:        []sandbox.ToolProfile{{ID: "worker", Tools: map[string]bool{"command": true}, CommandEffects: toolcontract.AllCommandEffects(), Records: records}},
+					RootCount:       1,
+					RecordsDatabase: database,
+					RecordServices:  bound,
+				}, prompts.TurnProjection{ProfileID: "worker", Declared: true})
+				testutil.FailErr(t, "reader", err)
+				taught, ok := reader.Facts()["can_write"].(map[string]bool)
+				if !ok {
+					t.Fatal("the reader states no record changes")
+				}
+				for _, id := range recordrelations.WriteOperations() {
+					skill := skills.Skill{Name: "change-records", Description: "Change a record", Body: "Change it.",
+						Metadata: map[string]string{"paintedwolf.any_of_operations": id}}
+					got, want := toolvocab.SkillToolsOfferedForReader(skill, reader), taught[strings.ReplaceAll(id, ".", "_")]
+					if got != want {
+						t.Errorf("%s with records %v, database %q and %d services: offered = %t, want %t", id, records, database, len(bound), got, want)
+					}
+					if want {
+						offered++
+					} else {
+						withheld++
+					}
+				}
+			}
+		}
+	}
+	if offered == 0 || withheld == 0 {
+		t.Fatalf("the cases offered %d changes and withheld %d", offered, withheld)
+	}
+}
+
 // What a project's skill declares it needs decides whether a reader is offered
 // it. The tools its text names do not: that check is for stock skills.
 func TestProjectSkillAdmissionFollowsDeclaredNeeds(t *testing.T) {

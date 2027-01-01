@@ -444,6 +444,9 @@ func (l *toolBatch) executeToolCallsInTurn(
 		if err != nil {
 			return result, err
 		}
+		if slices.ContainsFunc(outcomes, func(out toolCallOutcome) bool { return native.EndsTurn(out.toolName, out.toolMsg.ToolResult) }) {
+			return stopBatch(nil)
+		}
 		parked, err := l.Control.hostHITLParked(ctx, sessionID, startHolds)
 		if err != nil {
 			return stopBatch(err)
@@ -503,7 +506,7 @@ func (l *toolBatch) executeSingleToolCallInBatch(
 	if err != nil {
 		return true, err
 	}
-	result.turnTools = l.settleToolRow(ctx, sess, sessionID, out.toolName, out.operations, result.turnTools, st)
+	result.turnTools = l.settleToolRow(ctx, sess, sessionID, out.toolName, out.operations, out.toolMsg.ToolResult, result.turnTools, st)
 	if out.taskCommitted {
 		result.taskEnqueuedThisTurn++
 	}
@@ -512,7 +515,7 @@ func (l *toolBatch) executeSingleToolCallInBatch(
 		return true, err
 	}
 	ends := out.breakToolLoop || loopwake.ParkedCompletionEndsCycle(out.completion) ||
-		native.WorkerToolEndsCycle(out.toolName, out.toolMsg.ToolResult)
+		native.EndsTurn(out.toolName, out.toolMsg.ToolResult)
 	if !ends {
 		if ends, err = l.Control.hostHITLParked(ctx, sessionID, startHolds); err != nil {
 			*result, err = stopBatch(err)
@@ -720,11 +723,12 @@ func (l *toolBatch) syncAssistantToolCallsOnStore(
 }
 
 // announceToolAskAfterCommit adds the question card after its tool row is durable.
-func (l *toolBatch) announceToolAskAfterCommit(ctx context.Context, sessionID, toolName string) {
+func (l *toolBatch) announceToolAskAfterCommit(ctx context.Context, sessionID, toolName string, result *api.ToolResult) {
 	if l == nil || l.Projection.Deps.AnnouncePendingToolAsk == nil {
 		return
 	}
-	if strings.TrimSpace(strings.ToLower(toolName)) != toolcontract.ToolAskUser {
+	parked := result != nil && result.TurnEffect != nil && result.TurnEffect.Kind == api.TurnEffectKindParks
+	if !parked && toolName != toolcontract.ToolAskUser {
 		return
 	}
 	l.Projection.Deps.AnnouncePendingToolAsk(ctx, sessionID)

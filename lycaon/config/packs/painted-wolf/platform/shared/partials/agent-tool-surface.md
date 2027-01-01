@@ -4,7 +4,7 @@
 
 Schemas define arguments, capabilities and limits.
 
-{% if profile_has_command %}
+{% if command_runs_programs %}
 {% include "partials/command-surface.md" %}
 {% endif %}
 
@@ -19,6 +19,6 @@ Schemas define arguments, capabilities and limits.
 On `Code: WRITE_SCOPE_DENIED`, choose a path matching a glob above.
 {% endif %}
 
-{% if profile_has_write_tools and (profile_has_command or profile_can_request.command) %}
+{% if profile_has_write_tools and (command_runs_programs or profile_can_request.command) %}
 {% include "partials/worker-write-leg-verify.md" %}
 {% endif %}

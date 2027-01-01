@@ -156,6 +156,9 @@ type conflictWhy struct {
 	Encoding string
 }
 
+// mergeSides are the versions that a landing compares: the base, then the two that changed it.
+var mergeSides = []conflictSide{sideBase, sideProject, sideWorker}
+
 // declaredCauses are the causes that have a sentence, with the sides that each can name.
 var declaredCauses = map[checkpoint.ConflictCause][]conflictSide{
 	checkpoint.CauseBothChanged:        {""},
@@ -183,15 +186,15 @@ var declaredCauses = map[checkpoint.ConflictCause][]conflictSide{
 	checkpoint.CauseTakesKeptFolder:    {""},
 	checkpoint.CauseInAbsentFolder:     {""},
 	checkpoint.CauseInNoFolder:         {""},
-	CauseBaseTooLarge:                  {"", sideProject, sideWorker},
+	CauseBaseTooLarge:                  slices.Concat([]conflictSide{""}, mergeSides[1:]),
 	CauseFolderUnknown:                 {""},
 	CauseNotRegular:                    {""},
 	CauseProjectFolderOnly:             {""},
 	CauseFolderPermissions:             {""},
-	CauseSideUnreadable:                {"", sideBase, sideProject, sideWorker},
-	CauseSideTooLarge:                  {sideBase, sideProject, sideWorker},
-	CauseSideNotText:                   {sideBase, sideProject, sideWorker},
-	CauseSideEncoding:                  {sideBase, sideProject, sideWorker},
+	CauseSideUnreadable:                slices.Concat([]conflictSide{""}, mergeSides),
+	CauseSideTooLarge:                  mergeSides,
+	CauseSideNotText:                   mergeSides,
+	CauseSideEncoding:                  mergeSides,
 }
 
 // ConflictCauseFacts are the facts of every declared cause, as its sentence gets them.

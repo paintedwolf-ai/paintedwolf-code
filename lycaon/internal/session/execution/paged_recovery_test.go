@@ -22,7 +22,7 @@ func TestRecoverOrphanedTurnsDrainsMultiplePages(t *testing.T) {
 	}
 
 	testutil.FailErr(t, "RecoverOrphanedTurns", recovery.RecoverOrphanedTurns(ctx))
-	remaining, err := sessionStore.Sessions.ListBusySessionIDs(ctx, 1)
+	remaining, err := sessionStore.Sessions.ListBusySessionIDs(ctx, "", 1)
 	testutil.FailErr(t, "ListBusySessionIDs", err)
 	if len(remaining) != 0 {
 		t.Fatalf("busy sessions remain after paged recovery: %v", remaining)

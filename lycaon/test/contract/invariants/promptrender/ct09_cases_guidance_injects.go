@@ -802,14 +802,14 @@ func workerRepsBy(reps []workerRep, keep func(workerRep) bool, key func(workerRe
 }
 
 // workerTaskAssignmentCases render inject.RenderWorkerTaskAssignment, once per
-// distinct set of tools that reach the coordinator, for read and write scopes
+// distinct set of record changes the worker may ask for, for read and write scopes
 // over each overlay view kind, a review-coverage binding that does or does not
 // require coverage, and a scope path the outline reads from this package's
 // sources.
 func workerTaskAssignmentCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
 	reps := workerRepsBy(e.wReps, func(workerRep) bool { return true },
 		func(wr workerRep) string {
-			return fmt.Sprintf("%t|%s|%v", wr.auth.Reader.Held()["command_mutation"], offers(wr.auth, "read_review", "scan_query", "record_finding", "read_findings"), wr.auth.Reader.Facts()["worker_check_ins"])
+			return fmt.Sprintf("%t|%s|%v", wr.auth.Reader.Held()["command_mutation"], offers(wr.auth, "read_review", "scan_query", "record_finding", "read_findings"), wr.auth.Reader.Facts()["can_write"])
 		})
 	knobs := []casegen.Knob{
 		repKnob([]string{casegen.AnyFact}, len(reps), func(i int) string { return reps[i].ws.ID }),

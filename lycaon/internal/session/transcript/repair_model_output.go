@@ -13,53 +13,40 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// RepairPendingOutputs replays only unacknowledged immutable outputs.
-// Its work is bounded by interrupted/degraded projections, not project history.
+const outputRepairPageSize = 256
+
+// RepairPendingOutputs replays only unacknowledged immutable outputs, one chat at
+// a time. Its work is bounded by interrupted/degraded projections, not project history.
 func (m *Service) RepairPendingOutputs(ctx context.Context) error {
-	return m.repairPendingOutputPages(ctx, m.turnStore.ListPendingModelOutputProjections)
+	return bootrecovery.EachPage(ctx, "chat", func(ctx context.Context, after string) ([]string, error) {
+		chats, err := m.turnStore.ListSessionsWithPendingModelOutputs(ctx, after, outputRepairPageSize)
+		if err != nil {
+			return nil, fmt.Errorf("list chats with pending model outputs: %w", err)
+		}
+		return chats, nil
+	}, bootrecovery.Self, m.RepairPendingOutputsForSession)
 }
 
 // RepairPendingOutputsForSession replays unacknowledged immutable outputs for
-// one session without touching other sessions.
+// one session without touching other sessions. An output that cannot be repaired
+// keeps itself and the later ones for a later attempt.
 func (m *Service) RepairPendingOutputsForSession(ctx context.Context, sessionID string) error {
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {
 		return nil
 	}
-	return m.repairPendingOutputPages(ctx, func(ctx context.Context) ([]store.PendingModelOutputProjection, error) {
-		return m.turnStore.ListPendingModelOutputProjectionsForSession(ctx, sessionID)
-	})
-}
-
-// repairPendingOutputPages keeps an output that cannot be repaired, and the later
-// ones of its chat, for a later attempt and goes on with the other chats.
-func (m *Service) repairPendingOutputPages(ctx context.Context, list func(context.Context) ([]store.PendingModelOutputProjection, error)) error {
-	chats := bootrecovery.Items{Kind: "chat"}
-	failed := map[string]bool{}
 	for {
-		pending, err := list(ctx)
+		pending, err := m.turnStore.ListPendingModelOutputProjectionsForSession(ctx, sessionID)
 		if err != nil {
-			return errors.Join(chats.Err(), fmt.Errorf("list pending model output projections: %w", err))
+			return fmt.Errorf("list pending model output projections: %w", err)
 		}
-		repaired := 0
 		for _, item := range pending {
-			sessionID := item.Output.SessionID
-			if failed[sessionID] {
-				continue
-			}
-			if err := chats.Settle(ctx, sessionID, func(ctx context.Context) error {
-				err := m.repairModelOutputProjection(ctx, item)
-				failed[sessionID] = err != nil
+			if err := m.repairModelOutputProjection(ctx, item); err != nil {
 				return err
-			}); err != nil {
-				return errors.Join(chats.Err(), err)
-			}
-			if !failed[sessionID] {
-				repaired++
 			}
 		}
-		if len(pending) < 256 || repaired == 0 {
-			return chats.Err()
+		if len(pending) < outputRepairPageSize {
+			return nil
 		}
 	}
 }

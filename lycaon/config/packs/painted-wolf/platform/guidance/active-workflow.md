@@ -1,7 +1,7 @@
 <!-- lycaon-workflow-runtime:v1 -->
 ## Workflow
 
-User limits apply: {% if profile_has_ask_user %}`ask_user` before conflicting action{% else %}stop before conflicting action{% endif %}.{% if host_starts_workers %} The host starts the workers of the current phase; do not start copies of them.{% endif %} A phase that lists gates needs each of them to pass; the phase-exit section below says how the current phase ends.
+User limits apply: {% if can_write.user_questions_insert %}ask the user before conflicting action{% else %}stop before conflicting action{% endif %}.{% if host_starts_workers %} The host starts the workers of the current phase; do not start copies of them.{% endif %} A phase that lists gates needs each of them to pass; the phase-exit section below says how the current phase ends.
 
 {% if workflow_id %}- **workflow**: `{{ workflow_id }}`{% if workflow_version %}@{{ workflow_version }}{% endif %}
 {% endif %}{% if run_id %}- **run_id**: `{{ run_id }}`
@@ -23,7 +23,7 @@ User limits apply: {% if profile_has_ask_user %}`ask_user` before conflicting ac
 {% if blueprint_approval and blueprint_approval.status == "approved" %}
 ### Approved Blueprint execution
 
-The user already approved the exact bound Blueprint and this child inherited that approval from its parent workflow. Execute the approved Blueprint now. Do not ask the user to approve it again{% if profile_has_ask_user %}; `ask_user` is only for genuinely new information that the approved Blueprint does not resolve{% endif %}.
+The user already approved the exact bound Blueprint and this child inherited that approval from its parent workflow. Execute the approved Blueprint now. Do not ask the user to approve it again{% if can_write.user_questions_insert %}; ask only for genuinely new information that the approved Blueprint does not resolve{% endif %}.
 {% elif blueprint_approval %}
 ### Blueprint approval invalid
 
@@ -39,7 +39,7 @@ You are at phase {{ phase_index }}/{{ phase_total }} — {{ current_phase }}{% i
 Gates:{% for g in current_phase_gates %} [{% if g.satisfied %}x{% elif g.unread %}?{% else %} {% endif %}] `{{ g.id }}`{% endfor %}
 {% endif %}{% if fanout_plan %}
 ### Stamped fan-out
-The plan is stamped, not automatically started. If no planned worker from this plan has started, start the workers of all legs below together, each with its `workflow_work_id`{% if profile_has_wait %}, then call `wait(timeout_ms=1800000, conditions=[{"kind":"all_workers_idle"}])`{% endif %}. If workers or results already exist, do not duplicate them; wait, or recover incomplete legs within the attempt allowance{% if profile_has_instruct_worker %} with `instruct_worker`{% endif %}. Do not synthesize until every worker delivers.
+The plan is stamped, not automatically started. If no planned worker from this plan has started, start the workers of all legs below together, each with its `workflow_work_id`{% if profile_has_wait %}, then call `wait(timeout_ms=1800000, conditions=[{"kind":"all_workers_idle"}])`{% endif %}. If workers or results already exist, do not duplicate them; wait, or recover incomplete legs within the attempt allowance{% if can_write.instructions_insert %} with an instruction{% endif %}. Do not synthesize until every worker delivers.
 
 {{ fanout_plan }}
 {% endif %}{% if gate_obligations %}

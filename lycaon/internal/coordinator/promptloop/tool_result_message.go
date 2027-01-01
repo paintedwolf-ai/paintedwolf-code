@@ -120,6 +120,9 @@ func applyToolResultSidecars(
 ) string {
 	guidance.ApplyTaskDispatchMetadata(toolName, tr, captures.dispatch)
 	tr.WorkerReport = captures.workerReport
+	if effect := captures.turnEffect; effect != nil {
+		tr.TurnEffect = &api.TurnEffect{Kind: api.TurnEffectKind(effect.Kind), Operation: effect.Operation, RowID: effect.RowID, JobID: effect.JobID}
+	}
 	tr.DisplaySubject = captures.displaySubject
 	tr.OverlayPromotion = captures.overlayPromotion
 	if captures.completion != nil {
