@@ -14,10 +14,19 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// Pending effects wait for the original result when the program ends first.
+// Pending effects wait for the original result when the program ends first, and for the next
+// stored message when they could not be stored.
 type pendingProgramEffects struct {
-	mu   sync.Mutex
-	held map[string]map[string]tools.ProgramEffects
+	mu sync.Mutex
+	// applying lets one change of a stored result end before the next reads it.
+	applying sync.Mutex
+	held     map[string]map[string]heldProgramEffects
+}
+
+type heldProgramEffects struct {
+	late []tools.ProgramEffects
+	// failed means that storing them failed, so their result may be there already.
+	failed bool
 }
 
 // AppendProgramEffects adds a detached program's later file edits to the
@@ -26,66 +35,85 @@ func (m *Service) AppendProgramEffects(ctx context.Context, sessionID, toolCallI
 	if m == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.turnStore == nil || m.people == nil) || (len(late.FileEdits) == 0 && late.Omitted == 0 && late.OmittedEdits.Len() == 0 && late.Observation == nil && late.SourceContext == nil) {
 		return
 	}
+	m.storeProgramEffects(ctx, sessionID, toolCallID, late)
+}
+
+// storeProgramEffects stores the effects held for a call and then late. What cannot be stored stays held.
+func (m *Service) storeProgramEffects(ctx context.Context, sessionID, toolCallID string, late ...tools.ProgramEffects) {
 	// The lookup and the hold are one step, so a row stored meanwhile finds the hold.
 	m.programEffects.mu.Lock()
+	late = append(m.programEffects.take(sessionID, toolCallID), late...)
+	if len(late) == 0 {
+		m.programEffects.mu.Unlock()
+		return
+	}
 	messageID, err := m.transcriptStore.ToolResultMessageID(ctx, sessionID, toolCallID)
-	if errors.Is(err, store.ErrMessageNotFound) {
-		m.programEffects.hold(sessionID, toolCallID, late)
+	if err != nil {
+		m.programEffects.hold(sessionID, toolCallID, late, err)
 	}
 	m.programEffects.mu.Unlock()
-	if err == nil {
-		err = m.applyProgramEffects(ctx, sessionID, messageID, late)
+	for err == nil && len(late) > 0 {
+		if err = m.applyProgramEffects(ctx, sessionID, messageID, late[0]); err == nil {
+			late = late[1:]
+			continue
+		}
+		m.programEffects.mu.Lock()
+		m.programEffects.hold(sessionID, toolCallID, late, err)
+		m.programEffects.mu.Unlock()
 	}
 	if err != nil && !errors.Is(err, store.ErrMessageNotFound) {
-		slog.WarnContext(ctx, "program effects not recorded", "session_id", sessionID, "tool_call_id", toolCallID, "error", err)
+		slog.WarnContext(ctx, "program effects not stored yet", "session_id", sessionID, "tool_call_id", toolCallID, "error", err)
 	}
 }
 
-func (p *pendingProgramEffects) hold(sessionID, toolCallID string, late tools.ProgramEffects) {
+func (p *pendingProgramEffects) hold(sessionID, toolCallID string, late []tools.ProgramEffects, cause error) {
 	if p.held == nil {
-		p.held = make(map[string]map[string]tools.ProgramEffects)
+		p.held = make(map[string]map[string]heldProgramEffects)
 	}
 	if p.held[sessionID] == nil {
-		p.held[sessionID] = make(map[string]tools.ProgramEffects)
+		p.held[sessionID] = make(map[string]heldProgramEffects)
 	}
-	p.held[sessionID][toolCallID] = late
+	earlier := p.held[sessionID][toolCallID]
+	p.held[sessionID][toolCallID] = heldProgramEffects{
+		late:   slices.Concat(late, earlier.late),
+		failed: earlier.failed || !errors.Is(cause, store.ErrMessageNotFound),
+	}
+}
+
+func (p *pendingProgramEffects) take(sessionID, toolCallID string) []tools.ProgramEffects {
+	late := p.held[sessionID][toolCallID].late
+	delete(p.held[sessionID], toolCallID)
+	if len(p.held[sessionID]) == 0 {
+		delete(p.held, sessionID)
+	}
+	return late
 }
 
 // A person's next message releases effects for a result that never arrived.
 func (m *Service) applyHeldProgramEffects(ctx context.Context, sessionID string, stored []api.Message) {
-	type ready struct {
-		messageID string
-		late      tools.ProgramEffects
-	}
-	var apply []ready
+	var ready []string
 	m.programEffects.mu.Lock()
-	if held := m.programEffects.held[sessionID]; len(held) > 0 {
-		for _, msg := range stored {
-			if msg.Role == api.MessageRoleUser && msg.Visibility != api.MessageVisibilityInternal {
-				clear(held)
-				break
-			}
-			if msg.ToolResult == nil {
-				continue
-			}
-			if late, ok := held[msg.ToolResult.ToolCallID]; ok {
-				delete(held, msg.ToolResult.ToolCallID)
-				apply = append(apply, ready{messageID: msg.ID, late: late})
-			}
-		}
-		if len(held) == 0 {
-			delete(m.programEffects.held, sessionID)
+	for toolCallID, effects := range m.programEffects.held[sessionID] {
+		arrived := slices.ContainsFunc(stored, func(msg api.Message) bool {
+			return msg.ToolResult != nil && msg.ToolResult.ToolCallID == toolCallID
+		})
+		if effects.failed || arrived {
+			ready = append(ready, toolCallID)
+		} else if slices.ContainsFunc(stored, func(msg api.Message) bool {
+			return msg.Role == api.MessageRoleUser && msg.Visibility != api.MessageVisibilityInternal
+		}) {
+			m.programEffects.take(sessionID, toolCallID)
 		}
 	}
 	m.programEffects.mu.Unlock()
-	for _, item := range apply {
-		if err := m.applyProgramEffects(ctx, sessionID, item.messageID, item.late); err != nil {
-			slog.WarnContext(ctx, "held program effects not recorded", "session_id", sessionID, "message_id", item.messageID, "error", err)
-		}
+	for _, toolCallID := range ready {
+		m.storeProgramEffects(ctx, sessionID, toolCallID)
 	}
 }
 
 func (m *Service) applyProgramEffects(ctx context.Context, sessionID, messageID string, late tools.ProgramEffects) error {
+	m.programEffects.applying.Lock()
+	defer m.programEffects.applying.Unlock()
 	message, err := m.transcriptStore.GetMessage(ctx, sessionID, messageID)
 	if err != nil {
 		return err

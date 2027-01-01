@@ -8,6 +8,7 @@ import (
 	"io"
 	"slices"
 
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/sourceref"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -93,17 +94,26 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 	if o == nil || child == nil || o == child {
 		return
 	}
+	// Runs once the locks below are free.
+	defer func() {
+		if store := o.storeEdits.Load(); store != nil {
+			(*store)(ctx)
+		}
+	}()
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	child.mu.Lock()
 	defer child.mu.Unlock()
-	for _, edit := range child.FileEdits {
+	edits := &ToolInvocationOut{}
+	child.moveEditsLocked(edits)
+	for _, edit := range edits.FileEdits {
 		o.RecordFileEdit(edit)
 	}
-	o.FileEdits, o.FileEditsOmitted = o.omittedFileEdits.Merge(o.FileEdits, o.FileEditsOmitted, &child.omittedFileEdits, child.FileEditsOmitted)
+	o.FileEdits, o.FileEditsOmitted = o.omittedFileEdits.Merge(o.FileEdits, o.FileEditsOmitted, &edits.omittedFileEdits, edits.FileEditsOmitted)
 	o.written.Merge(child.written.Take())
-	o.writtenSecrets, child.writtenSecrets = append(o.writtenSecrets, child.writtenSecrets...), nil
-	if context := child.SourceContext; context != nil {
+	// The child keeps them: a job it started can still quote a file it wrote.
+	o.writtenSecrets = append(o.writtenSecrets, child.writtenSecrets...)
+	if context := edits.SourceContext; context != nil {
 		for _, target := range context.Locations {
 			o.recordSourceLocation(target)
 		}
@@ -172,6 +182,7 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 		}
 	case MergeProgram:
 		o.Facts = o.Facts.Merge(child.Facts)
+		child.Facts.Codes, child.Facts.Feedback = nil, nil
 		o.CommandStarted = o.CommandStarted || child.CommandStarted
 		if child.CommandDeliveryReject != nil {
 			o.CommandDeliveryReject = child.CommandDeliveryReject
@@ -189,14 +200,10 @@ func (o *ToolInvocationOut) TakeCommitted() *ToolInvocationOut {
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	taken.FileEdits, o.FileEdits = o.FileEdits, nil
-	taken.FileEditsOmitted, o.FileEditsOmitted = o.FileEditsOmitted, 0
-	taken.omittedFileEdits = o.omittedFileEdits.TakeCommitted()
+	o.moveEditsLocked(taken)
 	taken.written = o.written.Take()
 	// A later part can quote a file that this one wrote.
 	taken.writtenSecrets = slices.Clone(o.writtenSecrets)
-	taken.SourceContext, o.SourceContext = o.SourceContext, nil
-	taken.sourceLocations, o.sourceLocations = o.sourceLocations, nil
 	taken.ChangedFiles = o.ChangedFiles
 	o.ChangedFiles = ChangedFilesState{}
 	taken.SourceReads, o.SourceReads = o.SourceReads, nil
@@ -207,6 +214,46 @@ func (o *ToolInvocationOut) TakeCommitted() *ToolInvocationOut {
 	if o.planItemCompleted.Swap(false) {
 		taken.MarkPlanItemCompleted()
 	}
+	return taken
+}
+
+// moveEditsLocked leaves each file edit with one holder. The omitted files stay known to o, so
+// that a later edit of one is counted as a change of the same file.
+func (o *ToolInvocationOut) moveEditsLocked(taken *ToolInvocationOut) {
+	taken.FileEdits, o.FileEdits = o.FileEdits, nil
+	taken.FileEditsOmitted, o.FileEditsOmitted = o.FileEditsOmitted, 0
+	taken.omittedFileEdits = o.omittedFileEdits.TakeCommitted()
+	taken.SourceContext, o.SourceContext = o.SourceContext, nil
+	taken.sourceLocations, o.sourceLocations = o.sourceLocations, nil
+}
+
+// StoreEditsWith hands the file edits recorded so far to store, and from then on
+// those of every merged child as soon as it is merged. A program whose call has
+// returned uses it, so that a stop of the host loses no finished stage's edits.
+func (o *ToolInvocationOut) StoreEditsWith(ctx context.Context, store func(ctx context.Context, edits *ToolInvocationOut)) {
+	run := func(ctx context.Context) {
+		edits := &ToolInvocationOut{}
+		o.WithLock(func(o *ToolInvocationOut) {
+			if len(o.FileEdits) > 0 || o.FileEditsOmitted != 0 {
+				o.moveEditsLocked(edits)
+			}
+		})
+		if len(edits.FileEdits) > 0 || edits.FileEditsOmitted != 0 {
+			store(ctx, edits)
+		}
+	}
+	o.storeEdits.Store(&run)
+	run(ctx)
+}
+
+// TakeFeedback drains the observations raised so far, so that one result tells
+// each of them.
+func (o *ToolInvocationOut) TakeFeedback() guidance.ToolResultFacts {
+	var taken guidance.ToolResultFacts
+	o.WithLock(func(o *ToolInvocationOut) {
+		taken.Codes, o.Facts.Codes = o.Facts.Codes, nil
+		taken.Feedback, o.Facts.Feedback = o.Facts.Feedback, nil
+	})
 	return taken
 }
 

@@ -2,6 +2,7 @@ package transcript
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -298,5 +299,51 @@ func TestProgramEffectsPreservesI5AcrossDetachBoundary(t *testing.T) {
 				t.Fatalf("stored held=%q omitted=%d, want held=%q omitted=%d", gotHeld, gotOmitted, tc.wantHeld, tc.wantOmitted)
 			}
 		})
+	}
+}
+
+// failingOnce fails the first lookup or update of a call's result.
+type failingOnce struct {
+	Transcript
+	lookup, update bool
+}
+
+func (f *failingOnce) ToolResultMessageID(ctx context.Context, sessionID, toolCallID string) (string, error) {
+	if f.lookup {
+		f.lookup = false
+		return "", errors.New("the database is busy")
+	}
+	return f.Transcript.ToolResultMessageID(ctx, sessionID, toolCallID)
+}
+
+func (f *failingOnce) UpdateMessage(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error) {
+	if f.update {
+		f.update = false
+		return api.Message{}, errors.New("the database is busy")
+	}
+	return f.Transcript.UpdateMessage(ctx, sessionID, messageID, msg)
+}
+
+// Edits that could not be stored are stored with whatever the chat stores next, in their order.
+func TestProgramEffectsOutlastAFailureToStoreThem(t *testing.T) {
+	for _, step := range []string{"lookup", "update"} {
+		for _, next := range []string{"a person's message", "a later edit"} {
+			t.Run(step+" then "+next, func(t *testing.T) {
+				svc, sessionStore, sessionID := programEffectsFixture(t)
+				testutil.FailErr(t, "store result", svc.Append(t.Context(), sessionID, commandRow("c1")))
+				svc.transcriptStore = &failingOnce{Transcript: svc.transcriptStore, lookup: step == "lookup", update: step == "update"}
+				svc.AppendProgramEffects(t.Context(), sessionID, "c1", tools.ProgramEffects{FileEdits: []api.FileEditSnapshot{textEdit("late.go", "1", "2")}})
+				want := "late.go:1>2"
+				if next == "a later edit" {
+					want = "late.go:1>3"
+					svc.AppendProgramEffects(t.Context(), sessionID, "c1", tools.ProgramEffects{FileEdits: []api.FileEditSnapshot{textEdit("late.go", "2", "3")}})
+				} else {
+					testutil.FailErr(t, "store message", svc.Append(t.Context(), sessionID, api.Message{Role: api.MessageRoleUser, Content: "next"}))
+				}
+				if got, _ := storedEdits(t, sessionStore, sessionID, "c1"); got != want || len(svc.programEffects.held) != 0 {
+					t.Fatalf("stored %q and holding %+v, want %q", got, svc.programEffects.held, want)
+				}
+			})
+		}
 	}
 }

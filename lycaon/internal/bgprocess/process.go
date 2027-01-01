@@ -189,6 +189,7 @@ type cursorRange struct{ start, end int64 }
 // Process-held resources move under the process table lock.
 type completionResources struct {
 	programStop    ProgramStop
+	feedback       []api.ToolFeedback
 	indexWatch     indexwatch.Snapshot
 	releaseNotices func()
 }

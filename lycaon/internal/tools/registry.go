@@ -143,6 +143,8 @@ type ToolInvocationOut struct {
 	ProgramRefusal           *ProgramRefusalVisibility
 	programProgressPublished atomic.Bool
 	planItemCompleted        atomic.Bool
+	// storeEdits is set once the call of a program has returned.
+	storeEdits atomic.Pointer[func(context.Context)]
 	// CommandStarted records whether any operation started in the program.
 	CommandStarted bool
 	// CommandDeliveryReject records a refused output delivery after evaluation.
