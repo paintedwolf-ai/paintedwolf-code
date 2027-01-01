@@ -17,6 +17,8 @@ var controlledMu sync.Mutex
 type streamControl struct {
 	users   int
 	barrier repochange.SettleStatus
+	// stalled streams keep their promise of delivery but settle no more.
+	stalled bool
 }
 
 var controlledRoots = make(map[string]streamControl)
@@ -33,6 +35,7 @@ func controlledWatcher(root string) repochange.PlatformWatcher {
 		return nil
 	}
 	return &controlledStream{
+		root:    key,
 		barrier: control.barrier,
 		watched: map[string]struct{}{},
 		events:  make(chan fsnotify.Event),
@@ -42,6 +45,7 @@ func controlledWatcher(root string) repochange.PlatformWatcher {
 }
 
 type controlledStream struct {
+	root    string
 	barrier repochange.SettleStatus
 	mu      sync.Mutex
 	closed  bool
@@ -109,7 +113,10 @@ func (s *controlledStream) DeliveryProven() bool { return s.barrier == repochang
 func (s *controlledStream) Flush(context.Context) repochange.SettleStatus {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed {
+	controlledMu.Lock()
+	stalled := controlledRoots[s.root].stalled
+	controlledMu.Unlock()
+	if s.closed || stalled {
 		return repochange.SettleUnsettled
 	}
 	return s.barrier
