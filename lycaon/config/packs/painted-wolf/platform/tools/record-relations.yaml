@@ -19,6 +19,8 @@
 #               beside them; separate from evidence
 # untrusted     columns that may carry text the host did not write
 #               and the reading session did not write itself
+# file_text     columns with text of files. The reader names each file it took the text
+#               from, and the read fails unless that is recorded as shown
 # persistable   rows may be copied into a root database
 # subject       records database only: the word for what the relation holds in the
 #               prompt's row for the session records, or none when it only qualifies other relations
@@ -386,7 +388,7 @@ relations:
       - { field: survey.sourceHistoryOverviewFile.effects, column: change_count }
       - { field: survey.sourceHistoryOverviewFile.version_id, column: current_version_id }
       - { field: survey.sourceHistoryOverviewFile.window_id, drop: unhomed }
-      - { field: survey.sourceHistoryOverviewFile.during_your_command, drop: unhomed }
+      - { field: survey.sourceHistoryOverviewFile.during_your_command, drop: related }
       - { field: surveyreceipt.Receipt.tool, drop: receipt }
       - { field: surveyreceipt.Receipt.path, drop: receipt }
       - { field: surveyreceipt.Receipt.paths_touched, drop: receipt }
@@ -484,6 +486,7 @@ relations:
     owner: source_ledger
     evidence: { kind: provenance, identity: [path, base_version_id, head_version_id, hunk], content: [text] }
     untrusted: []
+    file_text: [text]
     persistable: true
     completeness: ledger_window
     presentation: { tool: source_history }

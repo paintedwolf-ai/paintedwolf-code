@@ -202,11 +202,14 @@ type Entry struct {
 	Owner               string              `yaml:"owner"`
 	ExecutionCapability ExecutionCapability `yaml:"execution_capability,omitempty"`
 	// RequiresTool is a native tool the reader's profile must allow besides the kind.
-	RequiresTool string       `yaml:"requires_tool,omitempty"`
-	WorkerRows   WorkerRows   `yaml:"worker_rows,omitempty"`
-	Evidence     Evidence     `yaml:"evidence"`
-	ReadColumns  ReadColumns  `yaml:"read_columns,omitempty"`
-	Untrusted    []string     `yaml:"untrusted"`
+	RequiresTool string      `yaml:"requires_tool,omitempty"`
+	WorkerRows   WorkerRows  `yaml:"worker_rows,omitempty"`
+	Evidence     Evidence    `yaml:"evidence"`
+	ReadColumns  ReadColumns `yaml:"read_columns,omitempty"`
+	Untrusted    []string    `yaml:"untrusted"`
+	// FileText names the columns that carry text of files. Its delivery is
+	// recorded before the rows are returned.
+	FileText     []string     `yaml:"file_text,omitempty"`
 	Persistable  *bool        `yaml:"persistable"`
 	Completeness Completeness `yaml:"completeness"`
 	Subject      string       `yaml:"subject,omitempty"`

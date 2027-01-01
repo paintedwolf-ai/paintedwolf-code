@@ -7,9 +7,9 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/linediff"
-	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourceledger"
+	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -39,48 +39,121 @@ func (b *rootBinder) diffRows(ctx context.Context, req recordrelations.Request) 
 		return nil, []recordrelations.Incomplete{{Reason: recordrelations.ReasonLedgerUnavailable, Subject: relPath, Count: 1}}, nil
 	}
 
+	compare, cancel := b.treeContext(ctx)
+	defer cancel()
+	base, head := diffSelectorOf(baseSel), diffSelectorOf(headSel)
+	if base != "" && base == head {
+		return nil, nil, nil
+	}
+	if b.comparesTree() && base != "" && head != "" {
+		rows, gaps, answered, err := b.workerDiff(compare, ctx, req, relPath, base == VersionSelectorHead, readable)
+		if err != nil || answered {
+			return rows, gaps, err
+		}
+	}
+	return b.recordedDiff(compare, ctx, req, relPath, baseSel, headSel, readable)
+}
+
+// comparesTree reports whether the reader works in a folder of its own, whose
+// state at the start is kept.
+func (b *rootBinder) comparesTree() bool {
+	return b.cfg.WorkspaceKind == api.SourceWorkspaceKindWorker && b.cfg.History.Tree != nil
+}
+
+// recordedDiff compares two recorded versions of a file, or one with the file as
+// it is now.
+func (b *rootBinder) recordedDiff(compare, ctx context.Context, req recordrelations.Request, relPath, baseSel, headSel string, readable func(string) bool) ([]recordrelations.SourceDiffRow, []recordrelations.Incomplete, error) {
 	baseVID, err := b.resolveDiffSelector(ctx, relPath, baseSel, readable)
 	if err != nil {
-		return b.unresolvedDiff(ctx, relPath, baseSel, headSel, err)
+		return unresolvedDiff(relPath, err)
 	}
 	headVID, err := b.resolveDiffSelector(ctx, relPath, headSel, readable)
 	if err != nil {
-		return b.unresolvedDiff(ctx, relPath, baseSel, headSel, err)
+		return unresolvedDiff(relPath, err)
 	}
 	comp, err := b.cfg.History.Comparison.CompareVersionPair(ctx, b.cfg.ProjectID, baseVID, headVID)
 	if err != nil {
-		return b.unresolvedDiff(ctx, relPath, baseSel, headSel, err)
+		return unresolvedDiff(relPath, err)
 	}
-	for _, side := range []sourceledger.ComparisonSide{comp.Before, comp.After} {
-		// A file moved this session has its old path on one side.
-		if side.RootID != "" && side.RootID != b.cfg.Root.ID || side.Path != "" && !readable(side.Path) {
-			return nil, []recordrelations.Incomplete{b.withheld()}, nil
-		}
-		if !hasComparableText(side) {
-			return nil, []recordrelations.Incomplete{{Reason: recordrelations.ReasonLedgerUnavailable, Subject: relPath, Count: 1}}, nil
-		}
+	before, after := sideOf(comp.Before), sideOf(comp.After)
+	here := ledgerLocation{b.cfg.Root.ID, relPath}
+	var gaps []recordrelations.Incomplete
+	if diffSelectorOf(baseSel) == VersionSelectorHead {
+		gaps, err = b.standNow(compare, ctx, here, &before, &after)
+	} else if diffSelectorOf(headSel) == VersionSelectorHead {
+		gaps, err = b.standNow(compare, ctx, here, &after, &before)
 	}
-	actors, err := b.lineActors(ctx, headVID)
 	if err != nil {
 		return nil, nil, err
 	}
-	return diffRowsOf(relPath, comp.Before.Content, comp.After.Content, actors)
+	for _, side := range []diffSide{before, after} {
+		// A file moved this session has its old path on one side.
+		if side.at.rootID != "" && side.at.rootID != b.cfg.Root.ID || side.at.rel != "" && !readable(side.at.rel) {
+			return nil, []recordrelations.Incomplete{b.withheld()}, nil
+		}
+		if !side.comparable {
+			return nil, []recordrelations.Incomplete{{Reason: recordrelations.ReasonLedgerUnavailable, Subject: relPath, Count: 1}}, nil
+		}
+	}
+	rows, more, err := b.deliverDiff(ctx, req, relPath, before, after)
+	return rows, append(gaps, more...), err
 }
 
-// unresolvedDiff answers a read whose version could not be read. The worker's
-// own tree answers only for the states it is: baseline and head.
-func (b *rootBinder) unresolvedDiff(ctx context.Context, relPath, baseSel, headSel string, err error) ([]recordrelations.SourceDiffRow, []recordrelations.Incomplete, error) {
+// diffSide is one text of a comparison and the place it was written at. Without
+// a version nothing is known of who wrote its lines.
+type diffSide struct {
+	at         ledgerLocation
+	versionID  string
+	text       string
+	comparable bool
+}
+
+func sideOf(side sourceledger.ComparisonSide) diffSide {
+	return diffSide{at: ledgerLocation{side.RootID, side.Path}, versionID: side.VersionID, text: side.Content, comparable: hasComparableText(side)}
+}
+
+// standNow makes side the file as it is now. A program or a person can have
+// changed it after its last recorded version, for which other holds the text it is
+// compared with. A file that cannot be looked at keeps its recorded version, and
+// the gap says so.
+func (b *rootBinder) standNow(compare, ctx context.Context, at ledgerLocation, side, other *diffSide) ([]recordrelations.Incomplete, error) {
+	live, err := b.liveFile(compare, at)
+	if err != nil {
+		return treeGap(ctx, err, at.rel)
+	}
+	recorded, decoded := workspacebaseline.ComparableText(side.text)
+	if live.Present && live.HasText && side.comparable && decoded && recorded == live.Text || !live.Present && side.text == "" && side.comparable {
+		return nil, nil
+	}
+	*side = diffSide{at: at, text: live.Text, comparable: live.HasText || !live.Present}
+	if other.comparable {
+		other.text, other.comparable = workspacebaseline.ComparableText(other.text)
+	}
+	return nil, nil
+}
+
+// deliverDiff returns the changed lines and names the files that they are from,
+// each at its own place: a file may have moved from a credential name.
+func (b *rootBinder) deliverDiff(ctx context.Context, req recordrelations.Request, relPath string, before, after diffSide) ([]recordrelations.SourceDiffRow, []recordrelations.Incomplete, error) {
+	var actors func(line int) string
+	if after.versionID != "" {
+		var err error
+		if actors, err = b.lineActors(ctx, after.versionID); err != nil {
+			return nil, nil, err
+		}
+	}
+	for _, side := range []diffSide{before, after} {
+		req.ShowsFileText(recordrelations.FileText{RootID: side.at.rootID, Path: side.at.rel, Text: side.text})
+	}
+	return diffRowsOf(relPath, before.text, after.text, actors)
+}
+
+// unresolvedDiff answers a read whose version could not be read.
+func unresolvedDiff(relPath string, err error) ([]recordrelations.SourceDiffRow, []recordrelations.Incomplete, error) {
 	if !isHistoryMissing(err) {
 		return nil, nil, fmt.Errorf("source_diff versions: %w", err)
 	}
-	base, head := diffSelectorOf(baseSel), diffSelectorOf(headSel)
-	if b.cfg.WorkspaceKind != api.SourceWorkspaceKindWorker || b.cfg.History.Tree == nil || base == "" || head == "" {
-		return nil, []recordrelations.Incomplete{unrecorded(relPath)}, nil
-	}
-	if base == head {
-		return nil, nil, nil
-	}
-	return b.workerTreeDiffRows(ctx, relPath, base == VersionSelectorHead)
+	return nil, []recordrelations.Incomplete{unrecorded(relPath)}, nil
 }
 
 // diffSelectorOf is the state a selector names, or empty for a version id.
@@ -200,28 +273,6 @@ func (b *rootBinder) lineActors(ctx context.Context, versionID string) (func(lin
 		}
 		return string(sourceledger.ActorUnknown)
 	}, nil
-}
-
-func (b *rootBinder) workerTreeDiffRows(ctx context.Context, relPath string, reversed bool) ([]recordrelations.SourceDiffRow, []recordrelations.Incomplete, error) {
-	budget := b.cfg.TreeBudget
-	if budget == 0 {
-		budget = sourceledger.WindowSettleBudget
-	}
-	tctx, cancel := context.WithTimeout(ctx, budget)
-	defer cancel()
-	key := projectroot.DisplayPath(b.cfg.AllRoots, "", b.cfg.Root.ID, relPath)
-	cmp, err := b.cfg.History.Tree.TreePathChange(tctx, b.cfg.WorkerTree, key)
-	if err != nil {
-		gaps, err := treeGap(ctx, err, relPath)
-		return nil, gaps, err
-	}
-	if cmp.Absent {
-		return nil, nil, nil
-	}
-	if reversed {
-		cmp.Before, cmp.After = cmp.After, cmp.Before
-	}
-	return diffRowsOf(relPath, cmp.Before, cmp.After, nil)
 }
 
 // diffRowsOf compares two texts line by line and numbers each run of changed
