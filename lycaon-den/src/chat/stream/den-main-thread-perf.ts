@@ -133,17 +133,20 @@ export function installMainThreadPerfObserver(): void {
     }]);
   }
   let expected = totalsSince + LAG_SAMPLE_INTERVAL_MS;
+  let wasThrottled = platformTimersThrottled();
   const sample = () => {
     const actual = nowMs();
     const lag = actual - expected;
+    const throttled = platformTimersThrottled();
     flushSyncTotals(actual);
-    if (lag >= LAG_STALL_MS) {
-      // Background timer throttling is not a main-thread stall.
-      recordPerfDiagnostic(platformTimersThrottled() ? "loop-throttled" : "loop-stall", {
+    // The first wake after the window returns still carries the platform's delay.
+    if (lag >= LAG_STALL_MS && !throttled && !wasThrottled) {
+      recordPerfDiagnostic("loop-stall", {
         lag_ms: Math.round(lag),
         recent: recentTrail(actual) || undefined,
       });
     }
+    wasThrottled = throttled;
     expected = nowMs() + LAG_SAMPLE_INTERVAL_MS;
   };
   lagSampleTimer = setInterval(sample, LAG_SAMPLE_INTERVAL_MS);
