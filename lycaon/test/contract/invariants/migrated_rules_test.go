@@ -403,10 +403,10 @@ func TestPrivateGitEffects(t *testing.T) {
 		col        int
 	}{
 		{"binding", "c.RegisterSeedBase()", 0},
-		{"second writer", "c.WriteFile()", 28},
-		{"method value", "_ = c.Apply", 32},
-		{"launch", "git.WithHostPurpose()", 28},
-		{"launch alias", "_ = git.WithHostPurpose", 32},
+		{"second writer", "c.WriteFile()", 30},
+		{"method value", "_ = c.Apply", 34},
+		{"launch", "git.WithHostPurpose()", 32},
+		{"launch alias", "_ = git.WithHostPurpose", 36},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			files := map[string]string{
