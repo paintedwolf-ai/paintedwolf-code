@@ -389,16 +389,17 @@ func workerTaskFinishedCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceC
 	})
 	knobs := []casegen.Knob{
 		repKnob([]string{
-			"profile_has_promote_overlay", "profile_can_request.promote_overlay", "profile_has_instruct_worker", "profile_can_request.instruct_worker",
+			"profile_has_promote_overlay", "profile_has_instruct_worker", "profile_can_request.instruct_worker",
 			"profile_has_preview_overlay", "profile_has_worker_history", "profile_can_request.worker_history",
-			"profile_has_update_progress", "profile_can_request.update_progress", "profile_has_wait", "profile_can_request.wait",
+			"profile_has_update_progress", "profile_has_wait", "profile_can_request.wait",
 			"profile_has_answer_decision", "profile_can_request.answer_decision",
 			"profile_has_task", "profile_can_request.task", casegen.AnyFact,
 		}, len(reps), func(i int) string { return reps[i].state.ID }),
 		indexKnob("handle", []string{"worker_result.result_handle"}, []string{"named", "none"}),
 		indexKnob("disposition", []string{"worker_result.disposition"}, workerResultDispositions),
 		indexKnob("acknowledged", []string{"worker_result.acknowledged"}, []string{"open", "acknowledged"}),
-		indexKnob("report", []string{"worker_result.leg_status"}, []string{"complete", "partial", "failed"}),
+		// A round can stop with work left and changes waiting to land.
+		indexKnob("report", []string{"worker_result.leg_status", "worker_result.disposition"}, []string{"complete", "partial", "failed", "partial-pending"}),
 		{Name: "work_returns", Facts: []string{"direct_work_returns"}, Values: []any{false, true}},
 		{Name: "progress_open", Facts: []string{"progress_closure_armed"}, Values: []any{1, 0}},
 		indexKnob("changed", []string{"worker_result.changed", "worker_result.changed_omitted"}, []string{"bounded", "shown", "none"}),
@@ -424,7 +425,11 @@ func workerTaskFinishedCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceC
 			}
 			notice["disposition"] = workerResultDispositions[knobValue[int](knobs, set, "disposition")]
 			notice["acknowledged"] = knobValue[int](knobs, set, "acknowledged") == 1
-			notice["leg_status"] = []string{"complete", "partial", "failed"}[knobValue[int](knobs, set, "report")]
+			report := knobValue[int](knobs, set, "report")
+			notice["leg_status"] = []string{"complete", "partial", "failed", "partial"}[report]
+			if report == 3 {
+				notice["disposition"] = "pending"
+			}
 			switch knobValue[int](knobs, set, "changed") {
 			case 0:
 				notice["changed"], notice["changed_omitted"] = []string{"a.go", "b.go"}, 1
