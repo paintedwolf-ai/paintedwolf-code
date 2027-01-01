@@ -164,6 +164,15 @@ func collectDistinctReachAuthorities(s *Stock, cReps []coordRep, wReps []workerR
 			map[string]map[string]any{"preview_overlay": previewMeta.ArgsSchema, "instruct_worker": instructMeta.ArgsSchema},
 		)
 		out = append(out, labeledAuth{label: "preview-and-instruct-without-promote", auth: previewNoPromote})
+		// Rules can admit sed without head and tail, which read inside a line.
+		commandMeta, _ := s.Schemas.ToolMeta(toolreach.ProgramTool)
+		sedOnly := mkSyntheticReachAuth(
+			[]string{toolreach.ProgramTool},
+			[]tools.ToolMeta{{Name: toolreach.ProgramTool, Description: commandMeta.Description, ArgsSchema: commandMeta.ArgsSchema}},
+			map[string]map[string]any{toolreach.ProgramTool: commandMeta.ArgsSchema},
+		)
+		sedOnly.Reach = sedOnly.Reach.WithPrograms(func(name string) bool { return name == "sed" })
+		out = append(out, labeledAuth{label: "command-with-sed-only", auth: sedOnly})
 		if readerErr != nil {
 			return nil, readerErr
 		}
@@ -757,10 +766,11 @@ func commandOutputOmissions(readRelation recordrelations.Relation) []map[string]
 			for _, omitted := range []struct {
 				lines string
 				cut   []int
-			}{{"200", nil}, {"199", []int{101}}, {"199", []int{300}}, {"198", []int{101, 300}}, {"0", []int{101}}, {"0", []int{101, 102}}} {
+				next  int
+			}{{"200", nil, 101}, {"199", []int{101}, 102}, {"199", []int{300}, 101}, {"198", []int{101, 300}, 102}, {"0", []int{101}, 102}, {"0", []int{101, 102}, 102}} {
 				state(map[string]any{
 					"omitted_lines": omitted.lines, "omitted_size": "8,192 bytes", "cut_lines": omitted.cut, "only_cut_lines": omitted.lines == "0",
-					"next_line": 101, "end_line": 200, "next_byte": int64(4097), "read_bytes": int64(8192), "read_command": readCommand,
+					"next_line": omitted.next, "end_line": 200, "next_byte": int64(4097), "read_bytes": int64(8192), "read_command": readCommand,
 				})
 			}
 		}

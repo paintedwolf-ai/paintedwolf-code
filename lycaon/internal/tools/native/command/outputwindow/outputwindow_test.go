@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -342,7 +343,11 @@ func TestWindowsDescribeAResultCutAgain(t *testing.T) {
 						for _, limit := range limits {
 							outcome, _ = tooloutput.FitWireJSON(outcome, limit)
 						}
-						describesShown(t, stream, outcome, ended)
+						incomplete := ""
+						if window.OmittedBytes == 0 {
+							incomplete = strings.TrimPrefix(stdout[len(stream):], "\n")
+						}
+						describesShown(t, stream, outcome, incomplete, ended)
 					})
 				}
 			}
@@ -380,9 +385,27 @@ func describesDelivered(t *testing.T, stream, stdout string, window api.CommandP
 	if stated := strings.Contains(notice, "omitted from line") || strings.Contains(notice, "and part of line"); stated != cut {
 		t.Fatalf("a line is cut: %v, notice %q", cut, notice)
 	}
+	var hidden []int
+	start := int64(0)
+	for i, line := range printed {
+		end := start + int64(len(line))
+		if line != "" && start >= window.HeadEndByte && end <= window.TailStartByte {
+			hidden = append(hidden, i+1)
+		}
+		start = end
+	}
+	read := ""
+	if len(hidden) > 0 {
+		read = fmt.Sprintf("sed -n '%d,%dp'", hidden[0], hidden[min(len(hidden), 150)-1])
+	}
+	if offered := regexp.MustCompile(`sed -n '[^']*'`).FindString(notice); offered != read {
+		t.Fatalf("offered %q to read the lines of which nothing is shown, want %q", offered, read)
+	}
 }
 
-func describesShown(t *testing.T, stream, outcome string, ended bool) {
+// describesShown checks a further cut. incomplete is the statement that a stream
+// shown whole was not saved whole; it stays.
+func describesShown(t *testing.T, stream, outcome, incomplete string, ended bool) {
 	t.Helper()
 	var shown struct {
 		Stdout          string
@@ -413,7 +436,10 @@ func describesShown(t *testing.T, stream, outcome string, ended bool) {
 		return
 	}
 	head, tail := stream[:window.HeadEndByte], stream[window.TailStartByte:]
-	if shown.Stdout != head+"…"+tail && shown.Stdout != head+"…\n"+tail {
+	if incomplete != "" && shown.Stdout != head+"…\n"+incomplete+tail {
+		t.Fatalf("%q does not say that the saved stream is incomplete", shown.Stdout)
+	}
+	if incomplete == "" && shown.Stdout != head+"…"+tail && shown.Stdout != head+"…\n"+tail {
 		t.Fatalf("window %+v does not describe %q", window, shown.Stdout)
 	}
 	if window.OmittedBytes != window.TailStartByte-window.HeadEndByte {

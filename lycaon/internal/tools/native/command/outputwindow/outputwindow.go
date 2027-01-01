@@ -180,16 +180,17 @@ func (s Sample) Window(ctx context.Context, reach toolreach.Request, stream Stre
 	notWhole := s.lines - headLines - tailLines
 	omission := guidance.CommandOutputOmission{
 		Bytes: omitted, OutputPath: stream.Path, Complete: stream.Complete, Unchecked: stream.Unchecked, TotalLines: s.lines, TotalBytes: s.total,
-		NextLine: headLines + 1, EndLine: headLines + min(notWhole, 150),
-		NextByte: headEnd + 1, ReadBytes: min(omitted, int64(s.budget)), ReadCommand: stream.ReadCommand,
+		NextLine: headLines + 1, NextByte: headEnd + 1, ReadBytes: min(omitted, int64(s.budget)), ReadCommand: stream.ReadCommand,
 	}
 	if head.cutEnd > 0 {
 		omission.CutLines = append(omission.CutLines, headLines+1)
+		omission.NextLine++
 	}
 	if last := headLines + notWhole; tail.cutStart > 0 && (head.cutEnd == 0 || notWhole > 1) {
 		omission.CutLines = append(omission.CutLines, last)
 	}
 	omission.Lines = notWhole - len(omission.CutLines)
+	omission.EndLine = omission.NextLine + min(omission.Lines, 150) - 1
 	notice, err := guidance.RenderCommandOutputOmitted(ctx, reach, omission)
 	if err != nil {
 		return "", window, nil, err

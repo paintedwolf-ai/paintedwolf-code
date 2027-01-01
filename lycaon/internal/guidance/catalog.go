@@ -45,9 +45,9 @@ type CommandOutputOmission struct {
 	Complete, Unchecked bool
 	TotalLines          int
 	TotalBytes          int64
-	// NextLine to EndLine and, where a line is cut, ReadBytes from NextByte
-	// name what to read next. Both count from 1; a NextLine of zero means that
-	// everything saved is shown.
+	// NextLine to EndLine are lines to read next of which nothing is shown, if
+	// there are any. Where a line is cut, ReadBytes from NextByte are. Both count
+	// from 1; a NextLine of zero means that everything saved is shown.
 	NextLine, EndLine   int
 	NextByte, ReadBytes int64
 	// ReadCommand reads a message the omission cuts; empty when it cuts none.
