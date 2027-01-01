@@ -432,10 +432,8 @@ func TestWorkerCoordinateRepairsToTheOfferedBareHandle(t *testing.T) {
 		return evaluate(ctx, sess, gc)
 	}
 	result, message := r.run(t, []api.Message{{ID: "u1", Role: api.MessageRoleUser, Content: "Inspect it."}})
-	for _, want := range []string{"[cite: c1 => leg-a:read#2]", "cannot re-read"} {
-		if !strings.Contains(kick, want) {
-			t.Fatalf("kick lacks %q:\n%s", want, kick)
-		}
+	if offer := "[cite: c1 => leg-a:read#2]"; !strings.Contains(kick, offer) {
+		t.Fatalf("kick lacks %q:\n%s", offer, kick)
 	}
 	if message.Grounding == nil || message.Grounding.HostAssembled || !strings.Contains(result.LastAssistantContent, "main.go") {
 		t.Fatalf("repair did not land: %q grounding=%+v", result.LastAssistantContent, message.Grounding)

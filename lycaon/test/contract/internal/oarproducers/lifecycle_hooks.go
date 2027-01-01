@@ -276,8 +276,33 @@ func (h *Harness) runCoordinatorPreInvokeHook(ctx context.Context, cells []AuthC
 			h.EvalCount++
 			h.recordRefusal(&out, oar.AnchorCoordinatorPreInvoke, "coordinator.pre_invoke/task_scope", cell, refS, slices.Contains(cell.Auth.Offered, "task"))
 		}
+		if slices.Contains(cell.Auth.Offered, "wait") || cell.IsBoundary {
+			h.waitAfterUnpublishedUpdate(cctx, &out, cell, sess)
+		}
 	}
 	return out
+}
+
+// waitAfterUnpublishedUpdate crosses what the unpublished update held with the
+// handles it could have cited and whether the host could read its evidence.
+func (h *Harness) waitAfterUnpublishedUpdate(ctx context.Context, out *[]FiredOutcome, cell AuthCell, sess *api.Session) {
+	for _, text := range []string{"Waiting on the worker.", "Waiting on the worker [task#9]."} {
+		for _, handles := range [][]string{nil, {"task#1"}} {
+			for _, unreadable := range []bool{false, true} {
+				history := []api.Message{
+					{ID: "result", Role: api.MessageRoleTool, EvidenceHandles: handles, ToolResult: &api.ToolResult{Tool: "task"}},
+					{ID: "update", Role: api.MessageRoleAssistant, Content: text, ToolCalls: []api.ToolCall{{ID: "call", Name: "wait"}}},
+				}
+				refusal, _, _ := h.Policy.Block(ctx, oar.AnchorCoordinatorPreInvoke, sess, "wait", nil, func(gc *oar.GuardContext) error {
+					guard.ObserveWaitVisibility(sess, history, "wait", true, gc)
+					gc.Session.MidTurnEvidenceUnreadable = unreadable
+					return nil
+				})
+				h.EvalCount++
+				h.recordRefusal(out, oar.AnchorCoordinatorPreInvoke, "coordinator.pre_invoke/wait_hidden_text", cell, refusal, slices.Contains(cell.Auth.Offered, "wait"))
+			}
+		}
+	}
 }
 
 func pickProgressGatedTool(cell AuthCell) string {

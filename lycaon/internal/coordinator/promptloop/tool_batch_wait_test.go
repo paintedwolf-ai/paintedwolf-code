@@ -27,6 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -152,8 +153,10 @@ func (s *midTurnLedgerStub) WatchMatches(context.Context, string, time.Time) ([]
 }
 
 type midTurnHarness struct {
-	loop           *PromptLoop
-	reg            *toolstest.Registry
+	loop *PromptLoop
+	reg  *toolstest.Registry
+	// plan replaces the surface's own tools.
+	plan           func() toolsurface.Plan
 	ledger         *midTurnLedgerStub
 	appended       []api.Message
 	order          []string
@@ -266,8 +269,12 @@ func (h *midTurnHarness) respond(t *testing.T, history []api.Message, surfaceID,
 		toolCalls = append(toolCalls, api.ToolCall{ID: id + "-" + string(rune('a'+i)), Name: name, Args: map[string]any{"timeout_ms": 60000, "path": "a.go"}})
 	}
 	history = append(history, api.Message{ID: id, Role: api.MessageRoleAssistant, Content: text, ToolCalls: toolCalls})
+	st := midTurnState(t, surfaceID)
+	if h.plan != nil {
+		st.turnToolPlan = h.plan()
+	}
 	batch, err := h.loop.Batch.executeToolCallsInTurn(context.Background(), h.sess, h.sess.ID, toolCalls,
-		tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: h.sess.ID, Agent: "coordinator"}}, history, "go", id, surfaceID, midTurnState(t, surfaceID))
+		tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: h.sess.ID, Agent: "coordinator"}}, history, "go", id, surfaceID, st)
 	testutil.FailErr(t, "execute batch", err)
 	return batch.history, batch.breakToolLoop
 }
@@ -395,6 +402,7 @@ func TestAnUpdateRestsOnTheResultBeforeIt(t *testing.T) {
 	} {
 		t.Run(tool, func(t *testing.T) {
 			h := newMidTurnHarness(t, publishingSurface)
+			h.plan = func() toolsurface.Plan { return toolsurface.Compile([]string{tool, "recall"}, nil) }
 			testutil.FailErr(t, "register "+tool, h.reg.Register(tool, func(context.Context, map[string]any, tools.ToolContext) (string, error) {
 				return result, nil
 			}))

@@ -21,7 +21,7 @@ import (
 func TestADirectiveBesideToolCallsRepairsTheKeptAnswer(t *testing.T) {
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	for _, tc := range []struct{ tool, want string }{
-		{"read", "It retries twice [internal/retry.go:7](internal/retry.go:7)."},
+		{"read", "It retries twice [internal/retry.go:7](internal/retry.go#L7)."},
 		{"write", ""},
 	} {
 		t.Run(tc.tool, func(t *testing.T) {

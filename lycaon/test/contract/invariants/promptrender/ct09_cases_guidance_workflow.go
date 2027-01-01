@@ -611,6 +611,7 @@ func citationRepairOfferCase(reps []coordRep) guidanceCase {
 		{"address", "See https://example.test/unseen."},
 		{"labelled-link", "Per [the guide](https://example.test/unseen)."},
 		{"path-and-address", "The timeout moved [gone.go:42]. See https://example.test/unseen."},
+		{"damaged-source", `The timeout moved [read#4:3 "moved"].`},
 	}
 	pages := []struct{ label, url string }{
 		{"no-page", ""}, {"observed-page", "https://example.test/seen"}, {"this-machine", "http://localhost:8080/"}, {"project-capture", egress.StaticCaptureOrigin},
@@ -630,6 +631,7 @@ func citationRepairOfferCase(reps []coordRep) guidanceCase {
 	type offer struct {
 		markdown, page string
 		reply          guidance.RepairDefect
+		tools          bool
 	}
 	// The sweep moves one input at a time, and these decide the text together.
 	var offers []offer
@@ -637,8 +639,10 @@ func citationRepairOfferCase(reps []coordRep) guidanceCase {
 	for _, target := range targets {
 		for _, page := range pages {
 			for _, reply := range replies {
-				offers = append(offers, offer{target.markdown, page.url, reply})
-				labels = append(labels, fmt.Sprintf("%s/%s/reply=%s", target.label, page.label, reply.Reason))
+				for _, tools := range []bool{true, false} {
+					offers = append(offers, offer{target.markdown, page.url, reply, tools})
+					labels = append(labels, fmt.Sprintf("%s/%s/reply=%s/tools=%t", target.label, page.label, reply.Reason, tools))
+				}
 			}
 		}
 	}
@@ -647,9 +651,9 @@ func citationRepairOfferCase(reps []coordRep) guidanceCase {
 		indexKnob("offer", []string{
 			"repair_targets", "target.web_link", "target.address", "target.use", "target.candidates", "target.defect", "citation_directive", "link_directive",
 			"link_directive_url", "observed_urls_sample", "source_needed", "repair_observations", "drafted_synthesis", "refused_repairs", "refused.reason",
+			"target.body_unavailable", "resume_work_allowed",
 		}, labels),
 		indexKnob("answer", []string{"retained_answer_cut"}, []string{"whole", "cut"}),
-		indexKnob("tools", []string{"resume_work_allowed"}, []string{"none", "offered"}),
 	}
 	return guidanceCase{
 		unit: "guidance/coordinator-citation-grounding", recipient: interactions.RecipientCoordinator, knobs: knobs,
@@ -657,13 +661,13 @@ func citationRepairOfferCase(reps []coordRep) guidanceCase {
 			cr := reps[knobValue[int](knobs, set, "rep")]
 			chosen := offers[knobValue[int](knobs, set, "offer")]
 			var records []evidence.Record
-			for i, path := range []string{"src/a.go", "one/b.go", "two/b.go"} {
+			for i, path := range []string{"src/a.go", "one/b.go", "two/b.go", "src/damaged.go"} {
 				records = append(records, evidence.Record{Handle: fmt.Sprintf("read#%d", i+1), Kind: "read", Shape: evidence.ShapeFileRegion, Path: path, Body: []string{"3|moved"}, LineRanges: []evidence.LineRange{{Start: 3, End: 3}}})
 			}
 			if chosen.page != "" {
 				records = append(records, evidence.Record{Handle: "page#1", Kind: "page", Shape: evidence.ShapeURL, URL: chosen.page})
 			}
-			ev := guidance.CloseoutEvidence{Ledger: evidence.AssembleLedger(records)}
+			ev := guidance.CloseoutEvidence{Ledger: evidence.AssembleLedgerWithUnavailable(records, map[string]struct{}{"read#4": {}})}
 			var roots evidence.CitationRoots
 			draft := guidance.ParseCloseoutDraft(chosen.markdown, guidance.DraftParseOptions(roots, ev.Ledger))
 			resolved := guidance.ResolveDraftCitations(roots, "implement_investigate", draft, ev, nil)
@@ -674,7 +678,7 @@ func citationRepairOfferCase(reps []coordRep) guidanceCase {
 			}
 			data["drafted_synthesis"] = draft.Synthesis
 			data["retained_answer_cut"] = knobValue[int](knobs, set, "answer") == 1
-			data["resume_work_allowed"] = knobValue[int](knobs, set, "tools") == 1
+			data["resume_work_allowed"] = chosen.tools
 			data["attempt"], data["max_attempts"] = 1, 3
 			if err := prompts.MergeCoordinatorKickVarsForTools(data, cr.auth.Reader); err != nil {
 				return guidanceRender{}, err
