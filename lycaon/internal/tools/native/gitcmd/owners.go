@@ -403,7 +403,8 @@ func (p Prepared) settleNotKept(result toolcontract.ProducerResult, err, keepErr
 	}
 	// Only a refused result has its message delivered.
 	result.Terminal, result.StopCode = toolcontract.ProducerRefused, policycode.GitObjectsNotKept
-	return result, errors.Join(err, keepErr, &toolrejection.ToolReject{Code: policycode.GitObjectsNotKept, Data: facts})
+	// The first refusal is the one delivered, and keepErr holds a less exact one.
+	return result, errors.Join(err, &toolrejection.ToolReject{Code: policycode.GitObjectsNotKept, Data: facts}, keepErr)
 }
 
 // refuseBorrowed names the folder a repository borrows objects from, when the project does not hold it.
