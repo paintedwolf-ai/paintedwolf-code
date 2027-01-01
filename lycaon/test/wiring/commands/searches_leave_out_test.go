@@ -291,4 +291,56 @@ func TestPortablePythonAsksAtTheCoveredFileItOpens(t *testing.T) {
 			})
 		}
 	}
+	for _, tc := range []struct {
+		name, code, pattern string
+		links               map[string]string
+		// changes is set for a program that also changes the file, which asks
+		// again when its change is known.
+		changes bool
+	}{
+		{name: "append and read back", code: "f = open('box/private/key.txt', 'a'); f.write('more\\n'); f.close(); print(open('box/private/key.txt').read())", pattern: "box/private", changes: true},
+		{name: "rename and read", code: "import os; os.rename('box/private/key.txt', 'moved.txt'); print(open('moved.txt').read())", pattern: "box/private", changes: true},
+		{name: "link to a ruled file", code: "print(open('alias.txt').read())", pattern: "box/private", links: map[string]string{"alias.txt": "box/private/key.txt"}},
+		{name: "ruled link", code: "print(open('alias.txt').read())", pattern: "alias.txt", links: map[string]string{"alias.txt": "box/private/key.txt"}},
+	} {
+		for _, answer := range []struct {
+			name, effect string
+			approve      bool
+			code         policycode.Code
+		}{
+			{name: "approved", effect: "ask", approve: true},
+			{name: "declined", effect: "ask", code: policycode.ApprovalDenied},
+			{name: "denied", effect: "deny", code: policycode.ApprovalRuleDenied},
+		} {
+			t.Run(tc.name+"/"+answer.name, func(t *testing.T) {
+				c := host.inChat(t, ruledAttempt{calls: toolcontract.ToolPython, args: map[string]any{"code": tc.code}}, pathRule(tc.pattern, answer.effect))
+				c.add(t, boxFiles)
+				c.link(t, tc.links)
+				cards := 0
+				testutil.FailErr(t, "run", <-c.cards(t, func(card wire.CheckpointEvent) bool {
+					cards++
+					c.answer(t, card, answer.approve)
+					return true
+				}))
+				got := c.result(t)
+				if answer.approve {
+					t.Logf("%d cards", cards)
+					if cards < 1 || cards > 2 || cards > 1 && !tc.changes || !strings.Contains(got, closedText) {
+						t.Errorf("%d cards: %s", cards, got)
+					}
+					return
+				}
+				asked := 1
+				if answer.effect == "deny" {
+					asked = 0
+				}
+				if cards != asked || strings.Contains(got, closedText) || !strings.Contains(got, answer.code.String()) {
+					t.Errorf("%d cards, want %d and %s: %s", cards, asked, answer.code, got)
+				}
+				if kept, err := os.ReadFile(filepath.Join(c.dir, "box", "private", "key.txt")); err != nil || string(kept) != boxFiles["box/private/key.txt"] {
+					t.Errorf("the file holds %q, %v", kept, err)
+				}
+			})
+		}
+	}
 }
