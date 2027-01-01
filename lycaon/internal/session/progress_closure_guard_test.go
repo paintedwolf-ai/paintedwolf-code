@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/owedresults/owedtest"
@@ -57,7 +58,7 @@ func testCoordinatorPreInvokePipeline(t *testing.T) *oar.GuardPipeline {
 // seen it and goes on without accounting for it, and nothing else.
 func TestAShownFinishHoldsBackWorkUntilItIsAccountedFor(t *testing.T) {
 	mgr, repositories := newClosureGuardHost(t)
-	database := repositories.DB()
+	database := repositories.DB().(*db.Store)
 	testdbseed.InsertWorkflowRun(t, database, "run-root-1", "root-1", testdbseed.DefaultProjectID)
 	plan := progress.NewSQLStore(database, repositories)
 	mgr.SetProgressStore(plan)

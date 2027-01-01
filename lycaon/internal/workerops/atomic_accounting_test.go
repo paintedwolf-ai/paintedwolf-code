@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/session/progressclosure"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -21,6 +22,7 @@ import (
 // planStep opens a checklist step in the coordinator's session.
 func (f *fixture) planStep(t *testing.T) {
 	t.Helper()
+	testdbseed.InsertWorkflowRun(t, f.db, "run-"+f.coord.SessionID, f.coord.SessionID, testdbseed.DefaultProjectID)
 	progresstest.SeedRows(t, progress.NewSQLStore(f.db, sessionstore.NewSQL(f.db)), f.coord.SessionID, progress.RowSpec{Label: "Review"})
 }
 

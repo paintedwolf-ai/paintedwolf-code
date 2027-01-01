@@ -49,7 +49,7 @@ func FinishAs(t testing.TB, database *db.Store, session, worker, job string, sta
 		JobID: job, ExecutionTarget: "local",
 	})
 	testutil.FailErr(t, "admit round "+job, err)
-	result, err := json.Marshal(api.WorkerResult{Status: string(status), Summary: "Report of " + job})
+	result, err := json.Marshal(api.WorkerResult{Status: string(status), Summary: "Report of " + worker})
 	testutil.FailErr(t, "encode result "+job, err)
 	out := Finished{WorkerID: created.WorkerID, Handle: fmt.Sprintf("%s#%d", worker, round.Ordinal)}
 	inTx(t, database, func(tx *sql.Tx) {
