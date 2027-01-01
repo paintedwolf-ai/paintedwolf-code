@@ -11,8 +11,8 @@ import (
 
 func TestStandingDriftFindsAPromptThatCountsWorkers(t *testing.T) {
 	t.Parallel()
-	st := hoststate.CoordinatorState{SessionMode: api.SessionModeAgent, Posture: api.SessionPostureBuild,
-		ImplementState: surface.ImplementSessionState{WorkersDelivered: 1, PendingOverlayIDs: []string{"job"}}}
+	// An Ask session keeps its surface under every progress of its workers.
+	st := hoststate.CoordinatorState{SessionMode: api.SessionModeAsk, Posture: api.SessionPostureBuild}
 	st.TurnProfile = surface.ResolveTurnProfile(st.RunContext, &api.Session{Mode: st.SessionMode, Posture: st.Posture}, nil, st.ImplementState)
 	for name, tc := range map[string]struct {
 		render func(hoststate.CoordinatorState) (string, error)
