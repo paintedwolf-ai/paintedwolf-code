@@ -36,22 +36,22 @@ func FinishAs(t testing.TB, database *db.Store, session, worker, job string, sta
 	t.Helper()
 	ctx, records := t.Context(), workerrecords.New(database)
 	coordinator := workerrecords.Actor{SessionID: session, Role: workerrecords.RoleCoordinator, PrincipalID: session}
-	created, err := records.CreateWorker(ctx, coordinator, workerrecords.Op{ID: "create:" + worker}, workerrecords.WorkerSpec{
-		Name: worker, AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite,
-	})
-	testutil.FailErr(t, "create worker "+worker, err)
 	now := timelayout.Format(time.Now().UTC())
-	_, err = database.ExecContext(ctx, `
-		INSERT INTO worker_jobs (id, project_id, parent_session_id, agent_type, status, prompt, brief, created_at)
-		SELECT ?, project_id, id, 'implementer', 'running', 'prompt', 'brief', ? FROM sessions WHERE id = ?`, job, now, session)
-	testutil.FailErr(t, "insert job "+job, err)
-	round, err := records.AdmitRound(ctx, coordinator, workerrecords.Op{ID: "round:" + job}, created.WorkerID, workerrecords.RoundSpec{
-		JobID: job, ExecutionTarget: "local",
+	started, err := records.StartWorkerRound(ctx, workerrecords.StartWorkerRequest{
+		Actor: coordinator, WorkerOp: workerrecords.Op{ID: "create:" + worker}, RoundOp: workerrecords.Op{ID: "round:" + job},
+		WorkerSpec: workerrecords.WorkerSpec{Name: worker, AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite},
+		RoundSpec:  workerrecords.RoundSpec{JobID: job, ExecutionTarget: "local"},
+		InsertJob: func(ctx context.Context, tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, `
+				INSERT INTO worker_jobs (id, project_id, parent_session_id, agent_type, status, prompt, brief, created_at)
+				SELECT ?, project_id, id, 'implementer', 'running', 'prompt', 'brief', ? FROM sessions WHERE id = ?`, job, now, session)
+			return err
+		},
 	})
-	testutil.FailErr(t, "admit round "+job, err)
+	testutil.FailErr(t, "start round "+job, err)
 	result, err := json.Marshal(api.WorkerResult{Status: string(status), Summary: "Report of " + worker})
 	testutil.FailErr(t, "encode result "+job, err)
-	out := Finished{WorkerID: created.WorkerID, Handle: fmt.Sprintf("%s#%d", worker, round.Ordinal)}
+	out := Finished{WorkerID: started.Worker.WorkerID, Handle: fmt.Sprintf("%s#%d", worker, started.Round.Ordinal)}
 	inTx(t, database, func(tx *sql.Tx) {
 		_, err := tx.ExecContext(ctx, `UPDATE worker_jobs SET status = ?, result_json = ?, completed_at = ? WHERE id = ?`, string(status), string(result), now, job)
 		testutil.FailErr(t, "finish job "+job, err)
