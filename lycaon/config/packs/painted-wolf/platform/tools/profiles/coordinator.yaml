@@ -6,6 +6,8 @@ record_write_operations:
   - workers.insert
   - workers.stop
   - workers.results_ahead
+  - instructions.insert
+  - notes.insert
   - landings.insert
   - rejections.insert
   - shelvings.insert
@@ -24,14 +26,6 @@ tools:
   read_review: sticky
   plan_from_blueprint: sticky
   update_progress: sticky
-  task: sticky
-  worker_cancel: sticky
-  instruct_worker: sticky
-  worker_history: sticky
-  promote_overlay: sticky
-  reject_overlay: sticky
-  preview_overlay: sticky
-  shelve_overlay: sticky
   workflow_compose: sticky
   workflow_compose_from_template: sticky
   workflow_catalog_summaries: sticky
@@ -41,7 +35,6 @@ tools:
   fanout_plan: sticky
   submit_verdict: sticky
   state_start: sticky
-  source_history: sticky
   restore_version: true
   scan_pack: sticky
   scan_list: true

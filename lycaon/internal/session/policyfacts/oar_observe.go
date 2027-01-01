@@ -432,13 +432,14 @@ func ObserveEditorConfigMismatch(gc *oar.GuardContext, raised guidance.ToolResul
 }
 
 // ObserveGitNoRepositoryOnWriteLeg publishes a program's write-leg Git miss and
-// whether the profile holds its answer to post-tool policy.
+// the query that tells what changed in the folder.
 func ObserveGitNoRepositoryOnWriteLeg(gc *oar.GuardContext, raised guidance.ToolResultFacts) {
 	if gc == nil || !raised.HasCode(policycode.GitNoRepositoryOnWriteLeg) {
 		return
 	}
 	gc.Source.GitNoRepositoryOnWriteLeg = true
-	gc.PutRejectData(policycode.GitNoRepositoryOnWriteLeg.String(), raised.FeedbackFor(policycode.GitNoRepositoryOnWriteLeg).Details)
+	rootID, _ := raised.FeedbackFor(policycode.GitNoRepositoryOnWriteLeg).Details["root_id"].(string)
+	gc.ObserveFileHistory(rootID, "")
 }
 
 // ObserveGitStashUnfinished publishes what an unfinished stash command did.

@@ -2,14 +2,12 @@ spec_version: "1.0"
 id: INSTRUCT_WORKER_AGENT_BETWEEN_ROUNDS
 kind: schema
 on: tool.rejected
-selector:
-  tools:
-    - instruct_worker
+selector: {}
 requires_facts: [paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "INSTRUCT_WORKER_AGENT_BETWEEN_ROUNDS"
 effect: block
 x-paintedwolf-category: recoverable
-x-paintedwolf-emit: guard:instruct_worker
+x-paintedwolf-emit: guard:tool
 message: A worker changes agent only between rounds.
 what: A worker changes agent only between rounds.
 cause: The worker is working or asking now.
@@ -20,4 +18,4 @@ x-paintedwolf-scenarios:
   - id: default
     vars:
       session_role: coordinator
-      tool: instruct_worker
+      tool: command

@@ -3,7 +3,7 @@ package app
 import (
 	"context"
 	"errors"
-	"maps"
+	"fmt"
 
 	"github.com/lycaon/lycaon/internal/call"
 	"github.com/lycaon/lycaon/internal/catalogview"
@@ -15,7 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/session/decisions"
 	"github.com/lycaon/lycaon/internal/session/progressclosure"
 	"github.com/lycaon/lycaon/internal/session/workerdeliveries"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -55,6 +54,7 @@ func (b *serveBuilder) bindRecordWrites(workers *worker.WorkerRows, decided *wor
 		{relation: recordrelations.ResultAcknowledgements, service: &progressclosure.AcknowledgementRows{Closure: closure}, preparer: func(tools.ToolContext) recordcommits.Preparer {
 			return progressclosure.AcknowledgementPreparer{Closure: closure, Database: b.storage.Database}
 		}},
+		{relation: recordrelations.Notes, service: &worker.NoteRows{Records: b.boards.WorkerRecords, NeedsReply: b.sessions.Manager.Coordinator.Workers.MessageNeedsReply}},
 		{relation: recordrelations.Deliveries, service: workerdeliveries.NewRows(b.storage.Sessions.Deliveries), preparer: b.deliveryRowPreparer},
 		{relation: recordrelations.Landings, service: decided, preparer: func(tools.ToolContext) recordcommits.Preparer { return decided }},
 		{relation: recordrelations.DecisionRequests, service: requests, preparer: func(tc tools.ToolContext) recordcommits.Preparer {
@@ -96,24 +96,19 @@ func (b *serveBuilder) bindRecordWrites(workers *worker.WorkerRows, decided *wor
 	return nil
 }
 
-// validateWorkerRowTask uses the session's task schema before policy reads
-// the arguments. The row alone may also set the worker's results bound.
-func validateWorkerRowTask(view *catalogview.View, args map[string]any) error {
+// validateRow checks the columns of a row against its declared schema.
+func validateRow(view *catalogview.View, schema string, relation recordrelations.Name, args map[string]any) error {
 	if view == nil {
 		return errors.New("session tool catalog unavailable")
 	}
 	if view.Unavailable != nil {
 		return view.Unavailable
 	}
-	meta, ok := view.ToolSchemas.ToolMeta(toolcontract.ToolTask)
+	meta, ok := view.ToolSchemas.ToolMeta(schema)
 	if !ok || !tools.SchemaRequiresValidation(meta.ArgsSchema) {
-		return errors.New("session task schema unavailable")
+		return fmt.Errorf("the shape of a row of %s is unavailable", relation)
 	}
-	if _, set := args["results_ahead"]; set {
-		args = maps.Clone(args)
-		delete(args, "results_ahead")
-	}
-	if reject := tools.ValidateCallArguments(toolcontract.ToolTask, args, meta.ArgsSchema, tools.ToolContext{}); reject != nil {
+	if reject := tools.ValidateCallArguments(string(relation), args, meta.ArgsSchema, tools.ToolContext{}); reject != nil {
 		return reject
 	}
 	return nil

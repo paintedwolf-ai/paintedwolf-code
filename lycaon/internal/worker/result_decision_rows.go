@@ -33,7 +33,13 @@ type ResultDecisionRows struct {
 	Store   *resultdecisions.Store
 	Merge   *MergeService
 	Results *workerops.Service
+	// Shape refuses columns of a landing, JSON ones decoded, that its declared
+	// schema does not admit.
+	Shape func(ctx context.Context, sessionID string, columns map[string]any) error
 }
+
+// LandingSchema names the operation schema that describes a landing's columns.
+const LandingSchema = "landings_insert"
 
 var (
 	_ recordcommits.Service  = (*ResultDecisionRows)(nil)
@@ -56,13 +62,16 @@ func decisionOperation(relation recordrelations.Name) workerstate.Operation {
 func (d *ResultDecisionRows) Prepare(ctx context.Context, c recordcommits.Commit, requests []recordrelations.WriteRequest) ([]json.RawMessage, error) {
 	out := make([]json.RawMessage, len(requests))
 	for i, r := range requests {
+		if err := d.shape(ctx, c.SessionID, r); err != nil {
+			return nil, rowRefusal(r, err)
+		}
 		request, err := decisionRequest(r)
 		if err != nil {
 			return nil, rowRefusal(r, err)
 		}
 		_, unlock, err := d.Results.Result(ctx, sessionCoordinator(c.SessionID), request.ResultID, decisionOperation(r.Relation))
 		if err != nil {
-			return nil, rowRefusal(r, ToolRejectFromError(r.Operation, "", "", err, request.ResultID))
+			return nil, rowRefusal(r, ToolRejectFromError(string(r.Relation), "", "", err, request.ResultID))
 		}
 		unlock()
 		if out[i], err = json.Marshal(request); err != nil {
@@ -70,6 +79,26 @@ func (d *ResultDecisionRows) Prepare(ctx context.Context, c recordcommits.Commit
 		}
 	}
 	return out, nil
+}
+
+// shape checks a landing's columns, so a refusal names the exact field that is wrong.
+func (d *ResultDecisionRows) shape(ctx context.Context, sessionID string, r recordrelations.WriteRequest) error {
+	if r.Relation != recordrelations.Landings || d.Shape == nil {
+		return nil
+	}
+	columns := map[string]any{}
+	for name, value := range r.Values {
+		if value == nil {
+			continue
+		}
+		if text, ok := value.(string); ok && (name == "resolutions" || name == "dropped_paths") {
+			if json.Unmarshal([]byte(text), &value) != nil {
+				return columnRefused(name, "expected_json")
+			}
+		}
+		columns[name] = value
+	}
+	return d.Shape(ctx, sessionID, columns)
 }
 
 func decisionRequest(r recordrelations.WriteRequest) (resultdecisions.Request, error) {

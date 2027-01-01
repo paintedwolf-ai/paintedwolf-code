@@ -24,7 +24,7 @@ import (
 func TestSkillProcedureToolsMustBeReachable(t *testing.T) {
 	catalog, err := toolvocab.NewCatalog(&toolschema.Config{}, readOnlyProfiles(), toolvocab.Provenance{})
 	testutil.FailErr(t, "build tool catalog", err)
-	sk := skills.Skill{Name: "search", Body: "Use `source_history` to locate the definition."}
+	sk := skills.Skill{Name: "search", Body: "Use `restore_version` to locate the definition."}
 	// explore_readonly holds the tool, so the skill is offered and validates.
 	if err := toolvocab.ValidateSkills(catalog, []toolvocab.AgentSurface{{AgentID: "reader", ProfileID: "explore_readonly", Skills: skills.Selector{All: true}}}, []skills.Skill{sk}); err != nil {
 		t.Fatalf("profile=explore_readonly: %v", err)
@@ -45,7 +45,7 @@ func TestSkillProcedureRejectsRetiredOperationNames(t *testing.T) {
 			sk := skills.Skill{Name: "retired-" + retired, Body: "Run `" + retired + "` to inspect the tree."}
 			// A reader without command cannot reach the replacing forms, so
 			// the retired name gates the skill off that reader.
-			if skillOffered(t, sk, map[string]bool{"recall": true, "source_history": true}) {
+			if skillOffered(t, sk, map[string]bool{"recall": true, "restore_version": true}) {
 				t.Fatalf("retired operation %q escaped the offered-tools gate", retired)
 			}
 			// Retired names resolve through the forms that replaced them, so
@@ -188,9 +188,9 @@ func TestSkillResourceMentionsMustBeReachable(t *testing.T) {
 func TestSkillDescriptionsNameNoTools(t *testing.T) {
 	catalog, err := toolvocab.NewCatalog(&toolschema.Config{}, readOnlyProfiles(), toolvocab.Provenance{})
 	testutil.FailErr(t, "build tool catalog", err)
-	body := "Use `source_history` to locate the definition."
+	body := "Use `restore_version` to locate the definition."
 	// The reader holds the tool, yet the roster line reaches surfaces that do not.
-	named := skills.Skill{Name: "search", Description: "Locate a definition with `source_history`.", Body: body}
+	named := skills.Skill{Name: "search", Description: "Locate a definition with `restore_version`.", Body: body}
 	if err := validateWith(t, catalog, "explore_readonly", named); err == nil {
 		t.Fatal("a skill description naming a tool was accepted")
 	}
@@ -215,7 +215,7 @@ func TestSkillGuardedMentionsResolvePerReader(t *testing.T) {
 	// An unguarded mention is a hard requirement, so the skill is not offered
 	// to a reader without the tool at all — validation stays silent because
 	// the runtime never renders it for that reader.
-	if skillOffered(t, unguarded, map[string]bool{"recall": true, "source_history": true}) {
+	if skillOffered(t, unguarded, map[string]bool{"recall": true, "restore_version": true}) {
 		t.Fatal("unguarded tool mention escaped the offered-tools gate")
 	}
 	if err := validateWith(t, catalog, "explore_readonly", unguarded); err != nil {

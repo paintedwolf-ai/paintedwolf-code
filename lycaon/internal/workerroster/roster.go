@@ -18,7 +18,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// Bounds keep the roster small; the full story is a worker_history read.
+// Bounds keep the roster small; the full story is read from the worker records.
 const (
 	MaxRows          = 12
 	MaxPaths         = 6
@@ -66,7 +66,7 @@ type Row struct {
 	EarlierUnresolvedCount int
 	// UnreadableResults are the results to acknowledge before the worker takes another round.
 	UnreadableResults []string
-	// CancelsRound is true when worker_cancel cancels an active or queued round rather than closing the worker.
+	// CancelsRound is true when a stop cancels an active or queued round rather than closing the worker.
 	CancelsRound bool
 	Read         Paths
 	Changed      Paths

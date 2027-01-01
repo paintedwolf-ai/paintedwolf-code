@@ -53,7 +53,7 @@ func (l *toolBatch) settleUnattemptedCalls(
 		if err != nil {
 			return history, turnTools, err
 		}
-		turnTools = l.settleToolRow(ctx, sess, sessionID, call.Name, msg.ToolResult, turnTools, st)
+		turnTools = l.settleToolRow(ctx, sess, sessionID, call.Name, nil, msg.ToolResult, turnTools, st)
 	}
 	return history, turnTools, nil
 }
@@ -63,13 +63,14 @@ func (l *toolBatch) settleToolRow(
 	ctx context.Context,
 	sess *api.Session,
 	sessionID, toolName string,
+	operations []string,
 	result *api.ToolResult,
 	turnTools []string,
 	st *promptLoopTurnState,
 ) []string {
 	l.announceToolAskAfterCommit(ctx, sessionID, result)
 	l.Nudges.publishWorkerProgress(ctx, sess, st.workerRunID(), st.progress().SettleCall(), false)
-	return append(turnTools, toolName)
+	return append(append(turnTools, toolName), operations...)
 }
 
 // attachRejectReceipt binds the settled invocation to its own tool result.
@@ -295,7 +296,8 @@ func (l *toolBatch) rejectedOutcome(
 		toolMsg:           msg,
 		presentation:      run.presentation(api.MessageOriginTool, tc.Name),
 		completion:        run.captures.completion,
-		taskCommitted:     run.startedWorker(tc.Name),
+		taskCommitted:     run.startedWorker(),
+		operations:        run.captures.operations,
 		planItemCompleted: run.captures.planItemCompleted,
 	}
 }

@@ -13,7 +13,6 @@ tools:
   read_review: sticky
   message_coordinator: sticky
   restore_version: sticky
-  source_history: sticky
   command: true
   command_output: true
   complete_leg: sticky

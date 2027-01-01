@@ -259,20 +259,27 @@ func (e *promptSurface) commandJobsReader(
 	history []api.Message,
 	turn *TurnAssemblyScratch,
 ) (prompts.Reader, map[string]any, error) {
-	var (
-		reader prompts.Reader
-		err    error
-	)
-	if coordinator {
-		if frame.Roster == nil {
-			frame.Roster = e.resolveTurnRoster(ctx, sess, frame, history, turn)
-		}
-		reader, err = e.turnReader(ctx, sess, frame, history, turn)
-	} else {
-		reader, err = e.workerTurnReader(ctx, sess, frame, turn)
-	}
+	reader, err := e.recipientReader(ctx, sess, coordinator, frame, history, turn)
 	if err != nil {
 		return prompts.Reader{}, nil, err
 	}
 	return reader, reader.ProjectedSchema("wait"), nil
+}
+
+// recipientReader is what the coordinator or worker reading this turn can do.
+func (e *promptSurface) recipientReader(
+	ctx context.Context,
+	sess *api.Session,
+	coordinator bool,
+	frame inject.CoordinatorTurnFrame,
+	history []api.Message,
+	turn *TurnAssemblyScratch,
+) (prompts.Reader, error) {
+	if !coordinator {
+		return e.workerTurnReader(ctx, sess, frame, turn)
+	}
+	if frame.Roster == nil {
+		frame.Roster = e.resolveTurnRoster(ctx, sess, frame, history, turn)
+	}
+	return e.turnReader(ctx, sess, frame, history, turn)
 }

@@ -1,8 +1,10 @@
 package progress
 
 import (
+	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -16,7 +18,7 @@ func TurnHasProgressGatedTool(turnTools []string) bool {
 	return false
 }
 
-// FirstProgressGatedTool returns the first progress-gated tool name in turnTools, or "task" when none
+// FirstProgressGatedTool returns the first progress-gated tool name in turnTools, or workers.insert when none
 // is present (nudge template default).
 func FirstProgressGatedTool(turnTools []string) string {
 	for _, tool := range turnTools {
@@ -24,11 +26,11 @@ func FirstProgressGatedTool(turnTools []string) string {
 			return strings.TrimSpace(tool)
 		}
 	}
-	return "task"
+	return "workers.insert"
 }
 
 // ProgressGatedToolAttemptedSinceBoundary reports whether a progress-gated tool was attempted since
-// sinceIdx, including guard rejects from PROGRESS_MISSING.
+// sinceIdx, including one that was refused with PROGRESS_MISSING.
 func ProgressGatedToolAttemptedSinceBoundary(history []api.Message, sinceIdx int) bool {
 	return progressGatedToolSinceBoundary(history, sinceIdx, false)
 }
@@ -39,7 +41,8 @@ func progressGatedToolSinceBoundary(history []api.Message, sinceIdx int, complet
 		if msg.Role != api.MessageRoleTool || msg.ToolResult == nil {
 			continue
 		}
-		if !IsProgressGatedTool(strings.TrimSpace(msg.ToolResult.Tool)) {
+		// A command names its gated operation only through its refusal.
+		if !IsProgressGatedTool(strings.TrimSpace(msg.ToolResult.Tool)) && !slices.Contains(msg.ToolResult.Codes, policycode.ProgressMissing.String()) {
 			continue
 		}
 		if completedOnly && msg.ToolResult.Outcome != api.ToolResultOutcomeCompleted {

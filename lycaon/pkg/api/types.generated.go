@@ -12290,7 +12290,7 @@ type ToolResult struct {
 	UiVisibility ToolResultUiVisibility `json:"ui_visibility,omitempty"`
 	// Producer-stated worker dispatch identity.
 	Dispatch *WorkerDispatch `json:"dispatch,omitempty"`
-	// What an instruct_worker call did.
+	// What an instruction to a worker did.
 	Instruction *WorkerInstructReceipt `json:"instruction,omitempty"`
 	// Producer-stated asynchronous or lifecycle completion fact.
 	Completion *ToolCompletion `json:"completion,omitempty"`
@@ -12963,7 +12963,7 @@ type ViewSelection struct {
 type ViewWorkerFile struct {
 	// Worker workspace key addressing the worker workspace.
 	WorkspaceKey string `json:"workspace_key"`
-	// Worker session name (the board name, matching instruct_worker).
+	// Worker session name (the board name, as its instructions name it).
 	WorkerName string `json:"worker_name"`
 	RootID     string `json:"root_id"`
 	// Root-relative slash path.
@@ -13547,7 +13547,7 @@ type WorkerJobChangedFile struct {
 }
 
 // WorkerJobChangesResponse Files a worker job has changed on its own overlay. These have not landed
-// on the project roots — the coordinator lands them with promote_overlay,
+// on the project roots — the coordinator lands them,
 // and only then do they appear on the project's change lens.
 type WorkerJobChangesResponse struct {
 	Files []WorkerJobChangedFile `json:"files"`

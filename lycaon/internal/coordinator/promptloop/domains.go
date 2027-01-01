@@ -72,7 +72,7 @@ type ContextDeps struct {
 	StandingActivations func(sessionID string) []modelcall.StandingActivation
 	// WorkerAffordances derives transient worker-control tools and observed
 	// worker round ordinals from the coordinator session's current workers.
-	WorkerAffordances func(ctx context.Context, sess *api.Session, history []api.Message) WorkerToolAffordances
+	WorkerAffordances func(ctx context.Context, sess *api.Session) WorkerToolAffordances
 	ProjectRootCount  func(ctx context.Context, sess *api.Session) (int, error)
 	// HostFacts resolves the session facts every request Reader derives from,
 	// for a reader under profileID.

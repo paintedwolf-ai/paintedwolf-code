@@ -109,6 +109,31 @@ retired_tools:
     title_keys: [brief]
     running_label: "Reporting round outcome…"
     activity: {headline: "delegating work", salience: primary, role: coordination}
+  preview_overlay:
+    label: "Worker changes"
+    running_label: "Comparing the changes…"
+    title_keys: [path]
+    activity: {headline: "comparing changes", salience: supporting, role: investigation}
+    title_fallback: "Worker changes"
+  promote_overlay:
+    label: "Worker changes"
+    running_label: "Landing worker changes…"
+    title_keys: []
+    activity: {headline: "landing worker changes", salience: defining, role: mutation}
+    title_fallback: "Worker changes"
+  reject_overlay:
+    label: "Worker changes"
+    running_label: "Dropping worker changes…"
+    title_keys: [reason]
+    activity: {headline: "landing worker changes", salience: defining, role: mutation}
+    title_fallback: "Worker changes"
+  source_history:
+    label: "Session changes"
+    title_keys: [path]
+    title_fallback: "Session changes"
+    running_label: "Loading file history…"
+    activity: {headline: "inspecting Git", salience: supporting, role: investigation}
+    noun: path
   jq_edit:
     label: "Edit JSON"
     running_label: "Updating document…"
@@ -199,14 +224,28 @@ retired_tools:
   workflow_user_feedback:
     label: "Workflow feedback"
     activity: {headline: "coordinating", salience: incidental, role: coordination}
+  task:
+    label: "Start worker"
+    title_keys: [name]
+    title_fallback: "Worker"
+    running_label: "Spawning worker…"
+    activity: {headline: "delegating work", salience: defining, role: coordination}
+  worker_cancel:
+    label: "Cancel worker"
+    running_label: "Stopping a worker…"
+    title_keys: [worker, reason]
+    activity: {headline: "directing workers", salience: primary, role: coordination}
+    title_fallback: "Worker"
+
+# record_cards are the cards of a read of record relations.
+record_cards:
+  worker_records:
+    label: "Read worker history"
+    running_label: "Reading worker history…"
+    title_keys: []
+    activity: {headline: "reviewing workers", salience: supporting, role: investigation}
 
 tools:
-  instruct_worker:
-    label: "Instruct worker"
-    running_label: "Instructing a worker…"
-    title_keys: [worker]
-    visibility: long_running
-    activity: {headline: "directing workers", salience: defining, role: coordination}
   process_list:
     label: "Processes"
     title_keys: []
@@ -311,18 +350,6 @@ tools:
     label: "Blame"
     title_keys: [path]
     running_label: "Loading blame…"
-    activity: {headline: "inspecting Git", salience: supporting, role: investigation}
-    noun: path
-  shelve_overlay:
-    label: "Shelve changes"
-    running_label: "Shelving changes…"
-    title_keys: [reason]
-    activity: {headline: "managing worker changes", salience: defining, role: coordination}
-  source_history:
-    label: "Session changes"
-    title_keys: [path]
-    title_fallback: "Session changes"
-    running_label: "Loading file history…"
     activity: {headline: "inspecting Git", salience: supporting, role: investigation}
     noun: path
   git_branches:
@@ -444,18 +471,6 @@ tools:
     running_label: "Seeding planned workers…"
     title_keys: [blueprint_path]
     activity: {headline: "delegating work", salience: primary, role: coordination}
-  preview_overlay:
-    label: "Worker changes"
-    running_label: "Comparing the changes…"
-    title_keys: [path]
-    activity: {headline: "comparing changes", salience: supporting, role: investigation}
-    title_fallback: "Worker changes"
-  promote_overlay:
-    label: "Worker changes"
-    running_label: "Landing worker changes…"
-    title_keys: []
-    activity: {headline: "landing worker changes", salience: defining, role: mutation}
-    title_fallback: "Worker changes"
   python:
     label: "Run Python"
     kind: command
@@ -488,12 +503,6 @@ tools:
     label: "Record finding"
     title_keys: [summary]
     activity: {headline: "recording review", salience: incidental, role: coordination}
-  reject_overlay:
-    label: "Worker changes"
-    running_label: "Dropping worker changes…"
-    title_keys: [reason]
-    activity: {headline: "landing worker changes", salience: defining, role: mutation}
-    title_fallback: "Worker changes"
   render_view:
     label: "Render view"
     # mime is a closed enum and cannot supply a useful title.
@@ -508,11 +517,6 @@ tools:
     path_entry: file
     activity: {headline: "managing files", salience: defining, role: mutation}
     noun: path
-  message_coordinator:
-    label: "Message coordinator"
-    title_keys: [text]
-    chat_item: note
-    activity: {headline: "messaging the coordinator", salience: supporting, role: coordination}
   request_tools:
     label: "Request tools"
     title_keys: [need]
@@ -566,13 +570,6 @@ tools:
     title_format: recall
     activity: {headline: "recalling context", salience: supporting, role: investigation}
     noun: query
-  task:
-    label: "Start worker"
-    title_keys: [name]
-    title_fallback: "Worker"
-    running_label: "Spawning worker…"
-    visibility: long_running
-    activity: {headline: "delegating work", salience: defining, role: coordination}
   terminal_close:
     label: "Terminal session"
     title_keys: []
@@ -665,17 +662,12 @@ tools:
     running_label: "Searching…"
     activity: {headline: "researching", salience: primary, role: research}
     noun: query
-  worker_cancel:
-    label: "Cancel worker"
-    running_label: "Stopping a worker…"
-    title_keys: [worker, reason]
-    activity: {headline: "directing workers", salience: primary, role: coordination}
-    title_fallback: "Worker"
-  worker_history:
-    label: "Read worker history"
-    running_label: "Reading worker history…"
-    title_keys: [worker]
-    activity: {headline: "reviewing workers", salience: supporting, role: investigation}
+  landings_insert:
+    label: "Worker changes"
+    running_label: "Landing worker changes…"
+    title_keys: []
+    title_fallback: "Worker changes"
+    activity: {headline: "landing worker changes", salience: defining, role: mutation}
   workers_insert:
     label: "Start worker"
     title_keys: [name]

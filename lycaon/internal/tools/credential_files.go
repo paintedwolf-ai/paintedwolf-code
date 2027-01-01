@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/observability"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/protectedpath"
 	"github.com/lycaon/lycaon/internal/secretharvest"
 )
@@ -67,21 +68,38 @@ type AuthoredCredentialValues struct {
 
 // ObserveCredentialDelivery records content delivered from a credential path.
 func (tc ToolContext) ObserveCredentialDelivery(ctx context.Context, absPath, displayPath, content string) error {
-	if tc.Effects.CredentialFiles == nil || content == "" {
+	if root, path, ok := tc.SourceLocation(absPath); ok {
+		return tc.observeCredentialText(ctx, root.ID, path, displayPath, content)
+	}
+	return tc.observeCredentialText(ctx, "", absPath, displayPath, content)
+}
+
+// observeCredentialText names the file by its path in a root, or without a root
+// by the path that classifies it.
+func (tc ToolContext) observeCredentialText(ctx context.Context, rootID, path, displayPath, content string) error {
+	if tc.Effects.CredentialFiles == nil || content == "" || !protectedpath.IsCredentialFile(path) {
 		return nil
 	}
 	read := CredentialFileRead{
 		ProjectID: tc.Identity.ProjectID, SessionID: tc.Identity.SessionID, RootSessionID: tc.ChatSessionID(),
 		Container: displayPath, Content: content,
 	}
-	classified := absPath
-	if root, path, ok := tc.SourceLocation(absPath); ok {
-		read.RootID, read.Path, classified = root.ID, path, path
-	}
-	if !protectedpath.IsCredentialFile(classified) {
-		return nil
+	if rootID != "" {
+		read.RootID, read.Path = rootID, path
 	}
 	return tc.Effects.CredentialFiles.Delivered(ctx, read)
+}
+
+// ObserveRootFileDelivery records text of a file that a root holds now or held
+// before: an old version can have a credential that the file no longer has.
+func (tc ToolContext) ObserveRootFileDelivery(ctx context.Context, rootID, rel, content string) error {
+	display := projectroot.DisplayPath(tc.Source.Roots, tc.Source.ActiveRootID, rootID, rel)
+	for _, root := range tc.Source.Roots {
+		if root.ID == rootID {
+			return tc.observeCredentialText(ctx, root.ID, rel, display, content)
+		}
+	}
+	return tc.observeCredentialText(ctx, "", display, display, content)
 }
 
 // RecordModelAuthoredCredentials records the bindings of a landed credential

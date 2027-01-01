@@ -14,7 +14,6 @@ tools:
   message_coordinator: sticky
   web_search: true
   fetch_url: true
-  source_history: sticky
   complete_leg: sticky
   secret_generate: true
   secret_list: true

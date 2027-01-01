@@ -97,7 +97,6 @@ export const TOOL_CHICKLET_TITLE_KEYS: Readonly<
   complete_leg: ["brief"],
   copy: ["copies"],
   delete: ["paths"],
-  deliveries_insert: ["summary"],
   diff: ["path_a", "path_b"],
   edit: ["path"],
   extract_archive: ["path", "dest"],
@@ -246,6 +245,7 @@ export const TOOL_CHAT_ITEM = {
 /** Chat item each coordination tool declares; other tools declare none. */
 export const TOOL_CHAT_ITEMS: Readonly<Record<string, ToolChatItem>> = {
   message_coordinator: "note",
+  request_decision: "question",
 };
 
 /** Action card name each tool declares. */
@@ -261,7 +261,6 @@ export const TOOL_ACTION_LABELS: Readonly<Record<string, string>> = {
   complete_leg: "Complete leg",
   copy: "Copy",
   delete: "Delete",
-  deliveries_insert: "Deliver result",
   diff: "Compare files",
   edit: "Edit file",
   extract_archive: "Extract archive",
@@ -381,7 +380,6 @@ export const TOOL_CHICKLET_RUNNING_LABELS: Readonly<
   command_output: "Reading output…",
   complete_leg: "Reporting round outcome…",
   delete: "Deleting files…",
-  deliveries_insert: "Delivering the result…",
   diff: "Comparing files…",
   edit: "Editing…",
   fanout_plan: "Splitting up the work…",
@@ -568,7 +566,7 @@ export const TOOL_RETIREMENT_SUCCESSORS: Readonly<Record<string, string>> = {
   parse_decomposition: "plan_from_blueprint",
   parse_delegation_plan: "plan_from_blueprint",
   plan_append_review_evidence: "submit_verdict",
-  request_budget: "command",
+  request_budget: "complete_leg",
   state_update: "workflow_advance",
   verify: "command",
 };
@@ -633,7 +631,6 @@ export const TOOL_ACTIVITY_PRESENTATION: Readonly<
   complete_leg: { headline: "delegating work", weight: 3, role: "coordination" },
   copy: { headline: "managing files", weight: 6, role: "mutation" },
   delete: { headline: "managing files", weight: 6, role: "mutation" },
-  deliveries_insert: { headline: "delegating work", weight: 3, role: "coordination" },
   diff: { headline: "comparing changes", weight: 1, role: "investigation" },
   edit: { headline: "editing files", weight: 6, role: "mutation" },
   extract_archive: { headline: "archiving files", weight: 6, role: "mutation" },

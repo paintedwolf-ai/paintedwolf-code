@@ -2,15 +2,12 @@ spec_version: "1.0"
 id: RESULT_HANDLE_UNKNOWN
 kind: schema
 on: tool.rejected
-selector:
-  x-paintedwolf-tools:
-    - {argument: overlay_id}
-    - {class: task_dispatch}
+selector: {}
 requires_facts: [paintedwolf.next_steps, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "RESULT_HANDLE_UNKNOWN"
 effect: block
 x-paintedwolf-category: recoverable
-x-paintedwolf-emit: guard:shelve_overlay
+x-paintedwolf-emit: guard:tool
 message: 'That result handle names no result of this session''s workers.'
 what: 'That result handle names no result of this session''s workers.'
 cause: The handle is not one the host issued for a worker result in this session.
@@ -21,4 +18,4 @@ x-paintedwolf-scenarios:
   - id: default
     vars:
       session_role: coordinator
-      tool: shelve_overlay
+      tool: command

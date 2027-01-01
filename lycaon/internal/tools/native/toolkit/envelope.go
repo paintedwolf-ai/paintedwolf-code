@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/lycaon/lycaon/internal/tools/surveyreceipt"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
@@ -49,9 +48,4 @@ func patchResponseFields(raw []byte, fields map[string]any) (string, error) {
 		return "", err
 	}
 	return string(patched), nil
-}
-
-// AttachReceipt stamps a survey receipt onto a tool's encoded output.
-func AttachReceipt(tool, path string, pathsTouched, bytesReturned int, truncated bool, output string) string {
-	return surveyreceipt.Attach(output, surveyreceipt.New(tool, path, pathsTouched, bytesReturned, truncated))
 }

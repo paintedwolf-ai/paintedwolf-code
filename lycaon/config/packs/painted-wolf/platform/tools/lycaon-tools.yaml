@@ -35,11 +35,3 @@ tools:
   # record_finding agent feed writer (grounded)
   - record_finding
 
-
-  # message_coordinator worker note to its coordinator
-  - message_coordinator
-
-  # instruct_worker, shelve_overlay, worker_history: long-lived worker control
-  - instruct_worker
-  - shelve_overlay
-  - worker_history

@@ -2190,8 +2190,6 @@ host_facts:
    type: bool
  - name: paintedwolf.can_update_progress
    type: bool
- - name: paintedwolf.can_preview_overlay
-   type: bool
  - name: paintedwolf.can_fetch_url
    type: bool
  - name: paintedwolf.can_workflow_advance
@@ -2926,6 +2924,12 @@ host_facts:
  - name: paintedwolf.state
    type: string
    diagnostic: true
+ - name: paintedwolf.file_history_database
+   type: string
+   diagnostic: true
+ - name: paintedwolf.file_history_query
+   type: string
+   diagnostic: true
  - name: paintedwolf.version_binary
    type: bool
    diagnostic: true
@@ -3202,6 +3206,10 @@ host_facts:
  - name: paintedwolf.direct_work_returns
    type: bool
    observation: True when the coordinator flow table selects a surface admitting product writes once all workers finish and all results settle.
+   diagnostic: true
+ - name: paintedwolf.change_action
+   type: string
+   observation: What was asked of the named worker result (preview, promote, reject or shelve).
    diagnostic: true
  - name: paintedwolf.result_change
    type: string

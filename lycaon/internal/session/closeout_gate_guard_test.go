@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/turnkind"
 	"github.com/lycaon/lycaon/internal/session/workflowfacts"
@@ -149,14 +150,14 @@ func TestPendingOverlayCloseoutUsesLedgerOnEveryTurnOrigin(t *testing.T) {
 				history[0].Kind = api.MessageKindHostLoopWake
 			}
 			for _, invokeAllowed := range []bool{true, false} {
-				reject, blocked := mgr.Coordinator.Guards.BeforeFinish(toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"promote_overlay"})), sess, history, "Finished", guidance.CloseoutDraft{}, "implement_overlay_promote", true, []string{"read"}, invokeAllowed)
+				reject, blocked := mgr.Coordinator.Guards.BeforeFinish(toolreach.WithRequest(t.Context(), promptstest.RecordsWriteReach(t, []string{"landings.insert"}, "command")), sess, history, "Finished", guidance.CloseoutDraft{}, "implement_overlay_promote", true, []string{"read"}, invokeAllowed)
 				if !blocked || reject == nil || reject.Code() != policycode.OverlayDispositionRequiredBeforeCloseout {
 					t.Fatalf("invoke=%t closeout=%v blocked=%t", invokeAllowed, reject, blocked)
 				}
 				if errors.Is(reject, guidance.ErrCloseoutStopped) == invokeAllowed {
 					t.Fatalf("invoke=%t stop=%v", invokeAllowed, reject)
 				}
-				if !strings.Contains(reject.Body, `promote_overlay(overlay_id="result-pending")`) || !strings.Contains(reject.Body, "`fixer`") {
+				if !strings.Contains(reject.Body, "landings") || !strings.Contains(reject.Body, "result-pending") || !strings.Contains(reject.Body, "`fixer`") {
 					t.Fatalf("recovery omitted the actual overlay: %s", reject.Body)
 				}
 			}

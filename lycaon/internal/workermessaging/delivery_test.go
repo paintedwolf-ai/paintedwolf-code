@@ -101,7 +101,7 @@ func TestAnAnswerNamesEveryMessageItAnswers(t *testing.T) {
 	if len(page.Lines) != 1 || !slices.Equal(page.Lines[0].ReplyTo, []int64{1, 2}) {
 		t.Fatalf("worker page = %+v", page)
 	}
-	block, err := inject.RenderWorkerMessagesBlock(t.Context(), promptstest.InjectRenderer(t), "child", page.Recipient, page.Lines, page.More)
+	block, err := inject.RenderWorkerMessagesBlock(t.Context(), promptstest.InjectRenderer(t), "child", page.Recipient, page.Lines, page.More, page.Notes)
 	testutil.FailErr(t, "render", err)
 	line := page.Lines[0]
 	if want := workerrecords.FramedMessageBytes(workerrecords.Message{Seq: line.Seq, Body: line.Body, ReplyTo: line.ReplyTo}, ""); len(block.Messages) != want {
@@ -286,8 +286,8 @@ func TestOversizedExceptionAllowedOncePerCoordinatorRequest(t *testing.T) {
 					err := db.New(f.db).InsertWorkerMessage(t.Context(), db.InsertWorkerMessageParams{
 						ID: id, WorkerID: w.id, Seq: int64(mi + 1),
 						SenderRole: string(w.actor.Role), SenderID: w.actor.PrincipalID,
-						RecipientRole: string(workerrecords.RoleCoordinator),
-						Body:          body, OperationID: id, CreatedAt: now,
+						RecipientRole: string(workerrecords.RoleCoordinator), Kind: string(workerrecords.MessageNote),
+						Body: body, OperationID: id, CreatedAt: now,
 					})
 					testutil.FailErr(t, "append "+prefix, err)
 					wantPerWorker[w.name] = append(wantPerWorker[w.name], body)

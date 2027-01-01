@@ -24579,7 +24579,7 @@ components:
         instruction:
           x-go-pointer: true
           $ref: '#/components/schemas/WorkerInstructReceipt'
-          description: What an instruct_worker call did.
+          description: What an instruction to a worker did.
         completion:
           x-go-pointer: true
           $ref: '#/components/schemas/ToolCompletion'
@@ -29181,8 +29181,8 @@ components:
     WorkerPromoteConflictTier:
       type: string
       description: |
-        Language-agnostic conflict classification on preview_overlay /
-        promote_overlay path_status and conflict_digest. line_shift — high
+        Language-agnostic conflict classification on
+        path_status and conflict_digest. line_shift — high
         hunk_count from offset drift after siblings landed. overlapping_edit —
         few hunks with distinct primary vs branch bodies. artifact — binary or
         opaque bytes; host proposes drop.
@@ -29193,7 +29193,7 @@ components:
     WorkerPromoteResolutionAction:
       type: string
       description: |
-        Host-resolved merge intent for promote_overlay resolutions and
+        Host-resolved merge intent for the resolutions of a landing and
         ready_resolutions entries.
       enum:
         - drop
@@ -29320,7 +29320,7 @@ components:
     WorkerOverlayIntent:
       type: object
       additionalProperties: false
-      description: Compact worker goal excerpt returned by preview_overlay.
+      description: Compact worker goal excerpt beside the changes of a result.
       properties:
         summary:
           type: string
@@ -29348,9 +29348,8 @@ components:
             type: string
     WorkerMergeResult:
       x-tool-output:
-        - promote_overlay
-        - preview_overlay
-      description: The promote_overlay and preview_overlay tool result.
+        - command
+      description: What landing a result did or would do.
       type: object
       required:
         - result_handle
@@ -35302,7 +35301,7 @@ components:
         worker_name:
           type: string
           minLength: 1
-          description: Worker session name (the board name, matching instruct_worker).
+          description: Worker session name (the board name, as its instructions name it).
         root_id:
           type: string
           format: uuid
@@ -44185,7 +44184,7 @@ components:
       additionalProperties: false
       description: |
         Files a worker job has changed on its own overlay. These have not landed
-        on the project roots — the coordinator lands them with promote_overlay,
+        on the project roots — the coordinator lands them,
         and only then do they appear on the project's change lens.
       properties:
         files:

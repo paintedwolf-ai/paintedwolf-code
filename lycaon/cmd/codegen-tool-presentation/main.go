@@ -59,7 +59,7 @@ func main() {
 	if err != nil {
 		fatal(err)
 	}
-	workerDispatchTools, err := cfg.ValidateWorkerDispatchTools(manifest.ToolClasses["task_dispatch"])
+	workerDispatchTools, err := cfg.WorkerDispatchTools(manifest.RetiredToolClasses)
 	if err != nil {
 		fatal(err)
 	}

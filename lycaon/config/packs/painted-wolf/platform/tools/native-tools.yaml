@@ -6,7 +6,6 @@ native:
     - request_tools
     - skills_read
     - recall
-    - source_history
     - secret_generate
     - secret_list
     - secret_revoke
@@ -46,7 +45,6 @@ multi_root:
     - restore_version
     - scan_pack
     - pack_board
-    - source_history
     - view_image
     - view_video
   command:
@@ -57,7 +55,6 @@ multi_root:
     - command_output
     - request_tools
     - recall
-    - task
     - wait
     - watch
     - watch_control
@@ -66,7 +63,6 @@ multi_root:
     - workflow_transition
     - record_finding
     - update_progress
-    - message_coordinator
     - workflow_compose
     - workflow_compose_from_template
     - workflow_catalog_summaries
@@ -83,13 +79,6 @@ multi_root:
     - secret_generate
     - secret_list
     - secret_revoke
-    - worker_cancel
-    - promote_overlay
-    - reject_overlay
-    - preview_overlay
-    - instruct_worker
-    - shelve_overlay
-    - worker_history
     - scan_list
     - scan_summary
     - scan_query
@@ -259,10 +248,6 @@ resource_launchers:
   terminals: [terminal_open]
   pages: [page_open]
 
-# Controls of workers that come with the tool that starts one, also when it is
-# loaded on request. A step can offer one without the others.
-worker_controls: [instruct_worker, worker_history, worker_cancel, wait]
-
 # Wait limits and output framing leave execution authority unchanged.
 # Arguments absent from this list contribute to the grant identity.
 # Codegen: ./task codegen:native-tool-contracts
@@ -271,9 +256,6 @@ grant_identity_neutral_args:
     - terminal_capture
   python:
     - purpose
-  source_history:
-    - limit
-    - before_ordinal
   scan_pack:
     - completion
     - timeout_ms
@@ -301,17 +283,13 @@ survey_neutral:
 # Codegen: ./task codegen:native-tool-contracts
 tool_classes:
   # Starts a worker on a named agent (OAR tool_is_task).
-  task_dispatch:
-    - task
+  task_dispatch: []
   # Hands planned work to workers (OAR tool_is_delegation).
   delegation:
     - plan_from_blueprint
-    - instruct_worker
   # The call's result is where a worker round it admits completes; its
   # agent_type argument names the worker's agent.
-  starts_worker_round:
-    - task
-    - instruct_worker
+  starts_worker_round: []
   # Runs project code in the bundled Python runtime (OAR tool_is_python).
   python_execution:
     - python
@@ -341,13 +319,8 @@ tool_classes:
   # Settles or inspects worker results, in the order the progress procedure
   # names them.
   worker_lifecycle:
-    - preview_overlay
-    - promote_overlay
-    - reject_overlay
-    - shelve_overlay
     - wait
     - pack_board
-    - worker_history
   # A turn that calls one of these hands the workflow phase's exit to the
   # human or the workflow, so the host does not nudge it to leave.
   defers_phase_exit:
@@ -385,11 +358,6 @@ tool_classes:
   # Command-surface tool pruned to read-only fields when running in Ask mode.
   ask_read_only_surface:
     - command
-  # Tools that review or land a worker's overlay.
-  overlay_promote:
-    - preview_overlay
-    - promote_overlay
-    - reject_overlay
   # Process-control tools whose target authorization is reviewed inside the owner.
   process_control:
     - process_list
@@ -397,10 +365,6 @@ tool_classes:
   static_page_target:
     - page_open
     - measure_page
-  # Source-bearing tools whose results project provider excerpt text.
-  source_excerpt_projection:
-    - recall
-    - source_history
 
 # Pagination arguments checked when an unpaginated survey call overflows.
 # Codegen: ./task codegen:native-tool-contracts
@@ -412,6 +376,12 @@ paginated_arguments:
   jq: [offset, limit]
   git_status: [offset, limit, paths]
   git_diff: [offset, limit, paths]
+
+# Classes of the record writes that do what a tool of the class does.
+# Codegen: ./task codegen:native-tool-contracts
+row_operation_classes:
+  workers.insert: [task_dispatch, starts_worker_round]
+  instructions.insert: [delegation, starts_worker_round]
 
 # Argument carrying interactive terminal keystrokes for line-discipline decoding
 # and transcript masking.
@@ -433,6 +403,7 @@ retired_tool_classes:
   replace_lines: [partial_file_change]
   edit: [partial_file_change]
   code_rewrite: [partial_file_change]
+  task: [task_dispatch, starts_worker_round]
   delegate_dispatch: [starts_worker_round]
   verify: [command_surface, execution_receipt, program_execution]
 
@@ -448,7 +419,6 @@ bounded_in_process:
 #   addressed_session — speaks to the user, so it runs where they are reading
 # Codegen: ./task codegen:native-tool-contracts
 session_scope:
-  message_coordinator: worker_child
 
 # Connected servers register these prefixes after boot.
 # Other profile patterns resolve against the registered tool set.
@@ -479,23 +449,18 @@ approval_reversibility:
   capture_page: recoverable
   fetch_url: recoverable
   fanout_plan: reversible
-  instruct_worker: recoverable
   measure_page: recoverable
   pack_board: reversible
   page_act: recoverable
   page_close: recoverable
   page_open: recoverable
   page_snapshot: recoverable
-  preview_overlay: reversible
   plan_from_blueprint: reversible
-  promote_overlay: reversible
   python: recoverable
   read_findings: reversible
   read_review: reversible
   recall: reversible
-  message_coordinator: reversible
   record_finding: reversible
-  reject_overlay: reversible
   render_view: recoverable
   restore_version: reversible
   request_tools: reversible
@@ -507,12 +472,9 @@ approval_reversibility:
   scan_pack: reversible
   scan_query: reversible
   scan_summary: reversible
-  shelve_overlay: reversible
   state_start: reversible
   submit_verdict: reversible
   skills_read: reversible
-  source_history: reversible
-  task: recoverable
   terminal_close: recoverable
   terminal_open: recoverable
   terminal_read: recoverable
@@ -525,14 +487,15 @@ approval_reversibility:
   watch: reversible
   watch_control: reversible
   web_search: recoverable
-  worker_cancel: reversible
-  worker_history: reversible
   workflow_advance: reversible
   workflow_catalog_summaries: reversible
   workflow_compose: reversible
   workflow_compose_from_template: reversible
   workflow_persist: reversible
   workflow_transition: reversible
+
+# Subsystem owners whose acts are record rows, not tools.
+row_owners: [worker_merge, workers]
 
 # Subsystem owner for commit and recovery.
 owner:
@@ -541,7 +504,6 @@ owner:
   capture_page: browser
   fanout_plan: blueprints
   fetch_url: web_research
-  instruct_worker: workers
   measure_page: browser
   pack_board: board
   page_act: browser
@@ -549,15 +511,11 @@ owner:
   page_open: browser
   page_snapshot: browser
   plan_from_blueprint: blueprints
-  preview_overlay: worker_merge
-  promote_overlay: worker_merge
   python: processes
   read_findings: findings
   read_review: board
   recall: sessions
-  message_coordinator: workers
   record_finding: findings
-  reject_overlay: worker_merge
   render_view: visual
   restore_version: filesystem
   request_tools: tool_surface
@@ -569,12 +527,9 @@ owner:
   scan_pack: scans
   scan_query: scans
   scan_summary: scans
-  shelve_overlay: worker_merge
   skills_read: skills
-  source_history: source_ledger
   state_start: workflow_state
   submit_verdict: workflow_verdicts
-  task: workers
   terminal_close: terminals
   terminal_open: terminals
   terminal_read: terminals
@@ -587,8 +542,6 @@ owner:
   watch: watches
   watch_control: watches
   web_search: web_research
-  worker_cancel: workers
-  worker_history: workers
   workflow_advance: workflows
   workflow_catalog_summaries: workflows
   workflow_compose: workflows
@@ -603,23 +556,18 @@ batch_policy:
   capture_page: serial
   fetch_url: shared
   fanout_plan: serial
-  instruct_worker: serial
   measure_page: serial
   pack_board: serial
   page_act: serial
   page_close: serial
   page_open: serial
   page_snapshot: serial
-  preview_overlay: shared
   plan_from_blueprint: serial
-  promote_overlay: serial
   python: serial
   read_findings: shared
   read_review: shared
   recall: shared
-  message_coordinator: serial
   record_finding: serial
-  reject_overlay: serial
   render_view: serial
   restore_version: serial
   request_tools: serial
@@ -631,12 +579,9 @@ batch_policy:
   scan_pack: serial
   scan_query: shared
   scan_summary: shared
-  shelve_overlay: serial
   state_start: serial
   submit_verdict: serial
   skills_read: shared
-  source_history: shared
-  task: serial
   terminal_close: serial
   terminal_open: serial
   terminal_read: serial
@@ -649,8 +594,6 @@ batch_policy:
   watch: serial
   watch_control: serial
   web_search: shared
-  worker_cancel: serial
-  worker_history: shared
   workflow_advance: serial
   workflow_catalog_summaries: shared
   workflow_compose: serial
@@ -674,23 +617,18 @@ lifecycle:
   capture_page: effect_attempt
   fetch_url: effect_attempt
   fanout_plan: db_transaction
-  instruct_worker: durable_job
   measure_page: effect_attempt
   pack_board: read_only
   page_act: effect_attempt
   page_close: ephemeral_control
   page_open: effect_attempt
   page_snapshot: effect_attempt
-  preview_overlay: read_only
   plan_from_blueprint: db_transaction
-  promote_overlay: journaled_mutation
   python: effect_attempt
   read_findings: read_only
   read_review: read_only
   recall: read_only
-  message_coordinator: db_transaction
   record_finding: db_transaction
-  reject_overlay: effect_attempt
   render_view: effect_attempt
   restore_version: effect_attempt
   request_tools: ephemeral_control
@@ -702,12 +640,9 @@ lifecycle:
   scan_pack: durable_job
   scan_query: read_only
   scan_summary: read_only
-  shelve_overlay: db_transaction
   state_start: db_transaction
   submit_verdict: db_transaction
   skills_read: read_only
-  source_history: read_only
-  task: durable_job
   terminal_close: ephemeral_control
   terminal_open: effect_attempt
   terminal_read: ephemeral_control
@@ -720,8 +655,6 @@ lifecycle:
   watch: db_transaction
   watch_control: db_transaction
   web_search: effect_attempt
-  worker_cancel: effect_attempt
-  worker_history: read_only
   workflow_advance: db_transaction
   workflow_catalog_summaries: read_only
   workflow_compose: db_transaction
@@ -735,8 +668,6 @@ ask_allowed:
   - command_output
   - fanout_plan
   - fetch_url
-  - instruct_worker
-  - message_coordinator
   - pack_board
   - python
   - read_findings
@@ -750,15 +681,11 @@ ask_allowed:
   - scan_summary
   - secret_list
   - skills_read
-  - source_history
-  - task
   - update_progress
   - wait
   - watch
   - watch_control
   - web_search
-  - worker_cancel
-  - worker_history
   - workflow_advance
   - workflow_catalog_summaries
   - workflow_transition
