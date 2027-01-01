@@ -1218,6 +1218,16 @@ relations:
     untrusted: [error]
     persistable: true
     completeness: retained_body
+    released_reads:
+      scan_list:
+        - select: [scan_id, scanner, state, coverage_state, findings_stored, created_at]
+          newest: created_at
+          limit: limit
+      scan_summary:
+        - only: { pass_id: [""] }
+          select: [scan_id, scanner, state, coverage_state, findings_stored, created_at]
+          where:
+            - { column: scan_id, argument: scan_ids }
     presentation: { tool: scan_list }
     fields:
       - { field: api.CodeScan.id, column: scan_id }
@@ -1264,6 +1274,21 @@ relations:
     untrusted: [summary, ecosystem, package_name, package_version]
     persistable: true
     completeness: retained_body
+    released_reads:
+      scan_query:
+        - only: { view: ["", findings] }
+          select: [scan_id, severity, rule_id, path, line, summary, fingerprint]
+          where:
+            - { column: scan_id, argument: scan_ids }
+            - { column: rule_id, argument: rule_id, optional: true }
+            - { column: code, argument: code, optional: true }
+            - { column: severity, argument: level, optional: true }
+            - { column: kind, argument: kind, optional: true }
+            - { column: advisory_id, argument: advisory_id, optional: true }
+            - { column: fingerprint, argument: fingerprint, optional: true }
+            - { column: introduced_at, argument: introduced_since, compare: ">=", optional: true }
+          oldest: severity_rank
+          limit: limit
     presentation: { tool: scan_query }
     fields:
       - { field: api.ScanQueryResponse.findings, column: fingerprint }
@@ -1348,6 +1373,16 @@ relations:
     untrusted: [message]
     persistable: true
     completeness: retained_body
+    released_reads:
+      scan_query:
+        - only: { view: [groups] }
+          select: [group_id, rule_id, level, finding_count, location_count, message]
+          where:
+            - { column: scan_id, argument: scan_ids }
+            - { column: rule_id, argument: rule_id, optional: true }
+            - { column: kind, argument: kind, optional: true }
+            - { column: advisory_id, argument: advisory_id, optional: true }
+          limit: limit
     presentation: { tool: scan_query }
     fields:
       - { field: findings.FindingGroup.id, column: group_id }
@@ -1379,6 +1414,16 @@ relations:
     untrusted: [detail]
     persistable: true
     completeness: retained_body
+    released_reads:
+      scan_query:
+        - only: { view: [coverage] }
+          select: [path, line, warning_kind, construct, rule_id, detail]
+          where:
+            - { column: scan_id, argument: scan_ids }
+            - { column: warning_kind, argument: warning_kind, optional: true }
+            - { column: construct, argument: construct, optional: true }
+            - { column: rule_id, argument: rule_id, optional: true }
+          limit: limit
     presentation: { tool: scan_query }
     reader: none
     watch:
@@ -1415,6 +1460,11 @@ relations:
     untrusted: []
     persistable: true
     completeness: retained_body
+    released_reads:
+      scan_summary:
+        - select: [scan_id, scanner, pass_phase, severity, state, finding_count, scope_complete]
+          where:
+            - { column: pass_id, argument: pass_id }
     presentation: { tool: scan_summary }
     requires:
       - { column: pass_id, from: { relation: scan_runs, column: pass_id, order: created_at } }
@@ -1427,6 +1477,12 @@ relations:
     untrusted: []
     persistable: true
     completeness: retained_body
+    released_reads:
+      scan_compare:
+        - select: [change_kind, severity, rule_id, path, line, fingerprint, baseline_scan_id]
+          where:
+            - { column: new_scan_id, argument: new_scan_id }
+            - { column: old_scan_id, argument: old_scan_id, optional: true }
     presentation: { tool: scan_compare }
     requires:
       - { column: new_scan_id, from: { relation: scan_runs, column: scan_id, order: created_at } }

@@ -47,12 +47,13 @@ var recordRows = map[string]recordRow{
 	"plan.insert":                    {sql: "INSERT INTO plan(label) VALUES ('check the notes')", changes: countsPlan},
 	"plan.update":                    {sql: "UPDATE plan SET state = 'done' WHERE id = 1", changes: countsPlan},
 	"plan_checks.insert":             {sql: "INSERT INTO plan_checks(plan_id, kind, artifact_kind, artifact_identity, artifact_version, selector, expected) VALUES (1, 'suite', 'source_tree', 'tree', '1', './...', 'pass')"},
+	"scan_requests.insert":           {sql: "INSERT INTO scan_requests(categories) VALUES (json_array('security'))", changes: "SELECT count(*) FROM scan_requests WHERE session_id = ?1"},
 	"result_acknowledgements.insert": {sql: "INSERT INTO result_acknowledgements(result_ref) SELECT result_ref FROM tasks WHERE state = 'done' AND accounted = 0", changes: countsAccounts},
 }
 
 // rowsOnly names the released tools that only their rows stand for now. Saved
 // rules for them still hold.
-var rowsOnly = []string{"handoff_reserve", "handoff_release"}
+var rowsOnly = []string{"handoff_reserve", "handoff_release", "scan_pack"}
 
 // toolCalls gives the calls that the rows stand for. It is no variable, because
 // this binary also runs as the SSH helper of a confined command, where preparing

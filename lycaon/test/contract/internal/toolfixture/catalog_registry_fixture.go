@@ -19,31 +19,21 @@ import (
 	"github.com/lycaon/lycaon/internal/credentialstore/credentialstoretest"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/extpacks"
-	"github.com/lycaon/lycaon/internal/findings/findingstest"
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/orchestration"
-	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
-	"github.com/lycaon/lycaon/internal/scan"
-	scancadence "github.com/lycaon/lycaon/internal/scan/cadence"
-	scancfg "github.com/lycaon/lycaon/internal/scan/configuration"
-	scannerfixture "github.com/lycaon/lycaon/internal/scan/scantest"
-	scantoolapi "github.com/lycaon/lycaon/internal/scan/toolapi"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/session/store"
-	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	repotest "github.com/lycaon/lycaon/internal/testsetup/repoinfo"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
-	"github.com/lycaon/lycaon/internal/testutil/scantest"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/page"
-	reporttools "github.com/lycaon/lycaon/internal/tools/native/reporting"
 	workertools "github.com/lycaon/lycaon/internal/tools/native/workercontrol"
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/internal/webresearch"
@@ -52,10 +42,6 @@ import (
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerplan/plantest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
-	"github.com/lycaon/lycaon/internal/workflow"
-	workflowinputs "github.com/lycaon/lycaon/internal/workflow/inputs"
-	workflowpersistence "github.com/lycaon/lycaon/internal/workflow/persistence"
-	workflowreview "github.com/lycaon/lycaon/internal/workflow/review"
 	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
@@ -69,9 +55,6 @@ func contractRegistryStore(t *testing.T) *db.Store {
 
 func registerCatalogToolsOnto(t *testing.T, reg *tools.DefaultRegistry, sqlDB *db.Store, queue *worker.SQLQueue, tasks *worker.TaskReads) {
 	t.Helper()
-	repositories := store.NewSQL(sqlDB)
-	workflowMgr := workflow.NewManager(workflowpersistence.New(sqlDB), repositories, contractcheck.CatalogRegistry(t), nil)
-	workflowMgr.Blueprints.Scaffold.Store = workflowpersistence.NewSessionScaffoldSQLStore(sqlDB)
 	blueprintMgr := blueprint.NewManager(blueprinttest.NewFileStore(t.TempDir()))
 	planDeps := plantest.Deps(workerrecords.New(sqlDB))
 	planDeps.Plans, planDeps.Approvals = blueprintMgr, blueprintMgr
@@ -79,10 +62,6 @@ func registerCatalogToolsOnto(t *testing.T, reg *tools.DefaultRegistry, sqlDB *d
 	boardSnap := &board.SnapshotBuilder{Repo: repotest.NewProvider(t)}
 	if err := board.RegisterBoardTools(reg, board.ToolDeps{Builder: boardSnap}); err != nil {
 		contractcheck.FailErr(t, "board.RegisterBoardTools failed", err)
-	}
-	findingsScope := t.TempDir()
-	if err := native.RegisterRecordFindingTool(reg, reporttools.RecordFindingGates{}, findingstest.New(t, findingsScope)); err != nil {
-		contractcheck.FailErr(t, "native.RegisterRecordFindingTool failed", err)
 	}
 	if err := native.RegisterMessageCoordinatorTool(reg, workertools.MessageCoordinatorDeps{}); err != nil {
 		contractcheck.FailErr(t, "native.RegisterMessageCoordinatorTool failed", err)
@@ -99,21 +78,6 @@ func registerCatalogToolsOnto(t *testing.T, reg *tools.DefaultRegistry, sqlDB *d
 	}); err != nil {
 		contractcheck.FailErr(t, "worker.RegisterWorkerTools failed", err)
 	}
-	if err := native.RegisterUpdateProgressTool(reg, progress.NewSQLStore(sqlDB, store.NewSQL(sqlDB)), nil); err != nil {
-		contractcheck.FailErr(t, "native.RegisterUpdateProgressTool failed", err)
-	}
-	if err := native.RegisterCompleteLegTool(reg, func(_ context.Context, args map[string]any, tc tools.ToolContext) (*api.WorkerReportAcceptance, error) {
-		report, err := workercompletion.DecodeReport(args)
-		if err != nil {
-			return nil, err
-		}
-		return &api.WorkerReportAcceptance{WorkerID: tc.Identity.WorkerJobID, Report: workercompletion.ReportWire(report), Grounding: &api.CitationGrounding{}}, nil
-	}); err != nil {
-		contractcheck.FailErr(t, "native.RegisterCompleteLegTool failed", err)
-	}
-	if err := native.RegisterRequestDecisionTool(reg, workertools.RequestDecisionDeps{}); err != nil {
-		contractcheck.FailErr(t, "native.RegisterRequestDecisionTool failed", err)
-	}
 	webRT, err := webresearch.WireRuntime(t.Context(), nil)
 	contractcheck.FailErr(t, "webresearch.WireRuntime", err)
 	if err := webresearch.RegisterToolsWithFactory(reg, webresearch.ToolDeps{
@@ -123,12 +87,6 @@ func registerCatalogToolsOnto(t *testing.T, reg *tools.DefaultRegistry, sqlDB *d
 		Creds:       webRT.Creds, Config: webRT.Config, Catalog: webRT.Catalog, Registry: webRT.Registry,
 	}, nil); err != nil {
 		contractcheck.FailErr(t, "webresearch.RegisterToolsWithFactory failed", err)
-	}
-	if err := workflowinputs.RegisterAskUserTool(reg, workflowMgr.Asks, nil); err != nil {
-		contractcheck.FailErr(t, "workflowinputs.RegisterAskUserTool failed", err)
-	}
-	if err := workflowreview.RegisterReadReviewTool(reg, workflowMgr.Assignments.View); err != nil {
-		contractcheck.FailErr(t, "workflowreview.RegisterReadReviewTool failed", err)
 	}
 }
 
@@ -143,11 +101,6 @@ func ContractServeBootRegistry(t *testing.T) *tools.DefaultRegistry {
 	sqlDB := contractRegistryStore(t)
 	queue, tasks := workertest.OnDatabase(t, sqlDB, 2)
 	registerCatalogToolsOnto(t, rt.Registry, sqlDB, queue, tasks)
-	scanStore := scan.NewSQLStore(sqlDB)
-	coord := scantest.Coordinator(t, scanStore, nil)
-	if err := scantoolapi.RegisterScanTools(rt.Registry, coord, scantoolapi.ResultViews{Reads: scanStore.Reads, FullPasses: scanStore.FullPasses}, &scannerfixture.MockRegistry{Scanner: &scannerfixture.MockScanner{}}, scancadence.New(scanStore, coord, &scannerfixture.MockRegistry{Scanner: &scannerfixture.MockScanner{}}, nil, scancfg.DefaultGatesConfig(), nil), nil, nil, nil); err != nil {
-		contractcheck.FailErr(t, "scan.RegisterScanTools failed", err)
-	}
 	secretValues := credentialstoretest.Open(t, credentialstore.Slot{
 		Path:      filepath.Join(t.TempDir(), credentialstore.VaultBasename),
 		Namespace: credentialstore.NamespaceManagedSecrets,

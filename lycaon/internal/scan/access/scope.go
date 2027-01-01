@@ -244,48 +244,6 @@ func narrowGuidance(guidance []api.ScanGuidanceSummary, visibleFindings []api.Se
 	return kept, dropped
 }
 
-// ScopeFullPass narrows a full pass to only roots and members visible to this
-// invocation using the same project, root, and incarnation identity rule as SQL
-// (including legacy passes with no frozen roots). omitted is true when any root
-// or member lies outside the scope.
-func (s CallerScope) ScopeFullPass(pass scanbase.FullPass) (scanbase.FullPass, bool, map[string]AuthorizedFolder) {
-	scoped := pass
-	scoped.RequiredRoots = nil
-	scoped.Members = nil
-	omitted := false
-	acceptedByPath := make(map[string]AuthorizedFolder, len(s.Folders))
-
-	if len(pass.RequiredRoots) > 0 {
-		for _, r := range pass.RequiredRoots {
-			f, ok := s.FolderForPath(r.CanonicalPath)
-			if !ok || !scanbase.RequiredRootMatchesScope(r, s.ProjectID, f.RootID, f.Incarnation) {
-				omitted = true
-				continue
-			}
-			scoped.RequiredRoots = append(scoped.RequiredRoots, r)
-			acceptedByPath[normalizeScopePath(r.CanonicalPath)] = f
-		}
-	} else {
-		// Legacy pass with no frozen required roots: match by folder path.
-		for _, f := range s.Folders {
-			acceptedByPath[normalizeScopePath(f.CanonicalPath)] = f
-		}
-	}
-
-	for _, m := range pass.Members {
-		canon := m.CanonicalPath
-		if canon == "" {
-			canon = pass.CanonicalPath
-		}
-		if _, ok := acceptedByPath[normalizeScopePath(canon)]; !ok {
-			omitted = true
-			continue
-		}
-		scoped.Members = append(scoped.Members, m)
-	}
-	return scoped, omitted, acceptedByPath
-}
-
 // WorkerFolder returns the project folder of a private scan for its worker and the
 // worker's coordinator. A private scan belongs to one worker across its rounds. Reading it after
 // promotion still requires the original project folder and incarnation.
