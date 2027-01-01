@@ -143,9 +143,10 @@ func countOverlappingEditHunks(hunks []api.WorkerMergeHunk) int {
 	return n
 }
 
-func digestSummaryForConflict(c PromoteConflict, tier api.WorkerPromoteConflictTier) []string {
-	if c.Reason == api.WorkerPromoteReasonSharedTarget {
-		return c.Summary
+func digestSummaryForConflict(c PromoteConflict, tier api.WorkerPromoteConflictTier, why []string) []string {
+	// Without places in the text, only the causes tell what stands in the way.
+	if len(c.Hunks) == 0 {
+		return why
 	}
 	if tier == api.WorkerPromoteConflictTierLineShift {
 		if lines := deltaLinesAsSummary(BranchDelta(c.Primary, c.Branch), tooloutput.MaxInlineConflictSummaryLines); len(lines) > 0 {

@@ -58,7 +58,8 @@ type ConflictSection struct {
 type PromotionConflict struct {
 	Path                 layeredfs.QualifiedPath   `json:"path"`
 	Kind                 ConflictKind              `json:"kind"`
-	Message              string                    `json:"message"`
+	Cause                ConflictCause             `json:"cause"`
+	Other                layeredfs.QualifiedPath   `json:"other,omitzero"` // the other place the cause names
 	Base                 layeredfs.BaseCapture     `json:"base"`
 	CandidateBases       []layeredfs.BaseCapture   `json:"candidate_bases,omitempty"`
 	TargetObservation    TargetObservation         `json:"target_observation"`
@@ -275,11 +276,11 @@ func targetMatchesBase(cur TargetObservation, base layeredfs.BaseCapture) bool {
 	}
 }
 
-func newConflict(entry ManifestEntry, cur TargetObservation, kind ConflictKind, msg string) *PromotionConflict {
+func newConflict(entry ManifestEntry, cur TargetObservation, kind ConflictKind, cause ConflictCause) *PromotionConflict {
 	return &PromotionConflict{
 		Path:                 entry.Path,
 		Kind:                 kind,
-		Message:              msg,
+		Cause:                cause,
 		Base:                 entry.Base,
 		TargetObservation:    cur,
 		WorkerFinal:          entry.Final,
@@ -297,14 +298,14 @@ func sharedTargetConflicts(shared []SharedTarget, evaluated map[layeredfs.Qualif
 	var conflicts []PromotionConflict
 	seen := map[layeredfs.QualifiedPath]bool{}
 	for _, target := range shared {
-		atFirst, atSecond := target.Messages(target.First.Rel, target.Second.Rel)
-		for path, message := range map[layeredfs.QualifiedPath]string{target.First: atFirst, target.Second: atSecond} {
-			if seen[path] {
+		for _, side := range target.Sides() {
+			if seen[side.Path] {
 				continue
 			}
-			seen[path] = true
-			at := evaluated[path]
-			conflict := newConflict(at.entry, at.current, ConflictSharedTarget, message)
+			seen[side.Path] = true
+			at := evaluated[side.Path]
+			conflict := newConflict(at.entry, at.current, ConflictSharedTarget, side.Cause)
+			conflict.Other = side.Other
 			conflict.SupportedResolutions = []ResolutionChoice{ResolutionKeepTarget, ResolutionApplyWorker}
 			conflicts = append(conflicts, *conflict)
 		}

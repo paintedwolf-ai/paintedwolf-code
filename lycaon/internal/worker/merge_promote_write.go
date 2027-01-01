@@ -472,8 +472,11 @@ func assessBoundCheckpointTask(ctx context.Context, svc *MergeService, sessionID
 			primary = readPromotePrimary(promote, task, rel)
 			out.primary[rel] = primary
 		}
-		pc := convertCheckpointConflict(store, primary, conf, rel)
-		out.Conflicts = append(out.Conflicts, pc)
+		other := session.QualifyCheckpointPath(conf.Other, roots)
+		if other == "" {
+			other = conf.Other.Rel
+		}
+		out.Conflicts = append(out.Conflicts, convertCheckpointConflict(store, primary, conf, rel, other))
 	}
 	for _, rel := range mergePaths {
 		if rel != "" && !seen[rel] {
@@ -487,70 +490,68 @@ func assessBoundCheckpointTask(ctx context.Context, svc *MergeService, sessionID
 	return out, nil
 }
 
-func convertCheckpointConflict(store *checkpoint.Store, prim promotePrimarySnapshot, conf checkpoint.PromotionConflict, rel string) PromoteConflict {
+func convertCheckpointConflict(store *checkpoint.Store, prim promotePrimarySnapshot, conf checkpoint.PromotionConflict, rel, other string) PromoteConflict {
 	out := PromoteConflict{
 		Path: rel, Reason: api.WorkerPromoteReasonThreeWayUnresolved,
-		Summary: []string{fmt.Sprintf("%s: %s", conf.Kind, conf.Message)},
+		why: []conflictWhy{{Cause: conf.Cause, Other: other}},
 	}
 	shared := conf.Kind == checkpoint.ConflictSharedTarget
 	if shared {
 		out.Reason = api.WorkerPromoteReasonSharedTarget
 	}
-	var unread, tooLarge []string
-	var opaque bool
-	var encoding string
-	text := func(side string, body []byte, read bool) string {
+	var unread, tooLarge, opaque, encoded []conflictWhy
+	text := func(side conflictSide, body []byte, read bool) string {
 		switch {
 		case !read:
-			unread = append(unread, side)
+			unread = append(unread, conflictWhy{Cause: CauseSideUnreadable, Side: side})
 		case len(body) > promoteConflictMaxFileBytes:
-			tooLarge = append(tooLarge, side)
+			tooLarge = append(tooLarge, conflictWhy{Cause: CauseSideTooLarge, Side: side})
 		default:
 			value, ok := openPromoteText(body)
 			if !ok {
-				opaque = true
+				opaque = append(opaque, conflictWhy{Cause: CauseSideNotText, Side: side})
 				return ""
 			}
-			if encoding != "" && encoding != value.encoding && !shared {
-				out.Reason = api.WorkerPromoteReasonEncodingChanged
-			}
-			encoding = value.encoding
+			encoded = append(encoded, conflictWhy{Cause: CauseSideEncoding, Side: side, Encoding: value.encoding})
 			return value.content
 		}
 		return ""
 	}
-	stored := func(side, sha string) string {
+	stored := func(side conflictSide, sha string) string {
 		body, err := store.ReadBlob(sha)
 		return text(side, body, err == nil)
 	}
 	project := conf.TargetObservation.Kind == layeredfs.EntryRegular
 	if project {
-		out.Primary = text("project", prim.content, !prim.unread)
+		out.Primary = text(sideProject, prim.content, !prim.unread)
 	}
 	// A deleted path, a folder and a link have no content digest.
 	worker := conf.WorkerFinal.SHA256 != ""
 	if worker {
-		out.Branch = stored("worker", conf.WorkerFinal.SHA256)
+		out.Branch = stored(sideWorker, conf.WorkerFinal.SHA256)
 	}
 	switch {
 	case conf.Base.Kind == layeredfs.EntryRegular && conf.Base.SHA256 != "":
-		out.Base = stored("base", conf.Base.SHA256)
+		out.Base = stored(sideBase, conf.Base.SHA256)
 	case conf.Base.Kind != layeredfs.EntryAbsent:
 		out.baseUnknown = true
 	}
-	if len(unread) > 0 {
+	if slices.ContainsFunc(encoded, func(why conflictWhy) bool { return why.Encoding != encoded[0].Encoding }) {
 		if !shared {
-			out.Reason = promoteReasonUnreadable
+			out.Reason = api.WorkerPromoteReasonEncodingChanged
 		}
-		out.Summary = append(out.Summary, "could not read: "+strings.Join(unread, ", "))
+		out.why = append(out.why, encoded...)
 	}
-	if len(tooLarge) > 0 {
-		out.Summary = append(out.Summary, "too large to show: "+strings.Join(tooLarge, ", "))
-	}
-	if opaque && !shared && len(unread) == 0 {
+	hidden := slices.Concat(unread, tooLarge, opaque)
+	out.why = append(out.why, hidden...)
+	switch {
+	case shared:
+	case len(unread) > 0:
+		out.Reason = api.WorkerPromoteReasonUnreadable
+	case len(opaque) > 0:
 		out.Reason = api.WorkerPromoteReasonArtifact
 	}
-	if opaque || len(unread)+len(tooLarge) > 0 {
+	if len(hidden) > 0 {
 		out.Base, out.Primary, out.Branch = "", "", ""
 		return out
 	}

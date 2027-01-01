@@ -172,6 +172,7 @@ const (
 	WorkerPromoteReasonArtifact           = "artifact_opaque"
 	WorkerPromoteReasonEncodingChanged    = "encoding_changed"
 	WorkerPromoteReasonSharedTarget       = "shared_target"
+	WorkerPromoteReasonUnreadable         = "unreadable"
 )
 
 // Clone gives the recipient its own list of worker names.

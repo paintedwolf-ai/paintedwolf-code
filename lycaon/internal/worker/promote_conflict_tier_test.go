@@ -64,7 +64,7 @@ func TestDigestSummaryForConflictPrefersBranchDeltaOnLineShift(t *testing.T) {
 		Branch:  "a\nb\n+ new line\n",
 		Hunks:   make([]api.WorkerMergeHunk, 15),
 	}
-	summary := digestSummaryForConflict(c, api.WorkerPromoteConflictTierLineShift)
+	summary := digestSummaryForConflict(c, api.WorkerPromoteConflictTierLineShift, nil)
 	if len(summary) == 0 || !strings.Contains(summary[0], "+") {
 		t.Fatalf("summary = %v", summary)
 	}
@@ -94,7 +94,7 @@ func TestConflictMenuNamesWhatItCannotShow(t *testing.T) {
 	for baseState, baseCapture := range bases {
 		for _, projectState := range []string{"read", "unread", "large", "opaque", "absent", "link"} {
 			for _, workerState := range []string{"read", "unread", "large", "opaque", "encoded", "absent"} {
-				conf := checkpoint.PromotionConflict{Kind: checkpoint.ConflictContentOverlap, Message: "both changed", Base: baseCapture}
+				conf := checkpoint.PromotionConflict{Kind: checkpoint.ConflictContentOverlap, Cause: checkpoint.CauseEditsOverlap, Base: baseCapture}
 				prim := promotePrimarySnapshot{content: []byte(project), exists: true}
 				conf.TargetObservation.Kind = layeredfs.EntryRegular
 				switch projectState {
@@ -121,11 +121,11 @@ func TestConflictMenuNamesWhatItCannotShow(t *testing.T) {
 				case "large":
 					conf.WorkerFinal.SHA256 = blob(large)
 				}
-				got := convertCheckpointConflict(store, prim, conf, "f")
+				got := convertCheckpointConflict(store, prim, conf, "f", "")
 				state := baseState + " base, " + projectState + " project, " + workerState + " worker"
 
 				unread := baseState == "unread" || projectState == "unread" || workerState == "unread"
-				if (got.Reason == promoteReasonUnreadable) != unread {
+				if (got.Reason == api.WorkerPromoteReasonUnreadable) != unread {
 					t.Errorf("%s: reason %q", state, got.Reason)
 				}
 				opaque := baseState == "opaque" || projectState == "opaque" || workerState == "opaque"
@@ -139,14 +139,10 @@ func TestConflictMenuNamesWhatItCannotShow(t *testing.T) {
 				if hidden && got.Base+got.Primary+got.Branch != "" {
 					t.Errorf("%s: shows text beside a version it cannot show", state)
 				}
-				for side, sideState := range map[string]string{"base": baseState, "project": projectState, "worker": workerState} {
-					for listed, wantState := range map[string]string{"could not read: ": "unread", "too large to show: ": "large"} {
-						names := slices.ContainsFunc(got.Summary, func(line string) bool {
-							list, ok := strings.CutPrefix(line, listed)
-							return ok && slices.Contains(strings.Split(list, ", "), side)
-						})
-						if names != (sideState == wantState) {
-							t.Errorf("%s: %q in %q", state, listed+side, got.Summary)
+				for side, sideState := range map[conflictSide]string{sideBase: baseState, sideProject: projectState, sideWorker: workerState} {
+					for cause, wantState := range map[checkpoint.ConflictCause]string{CauseSideUnreadable: "unread", CauseSideTooLarge: "large", CauseSideNotText: "opaque"} {
+						if names := slices.Contains(got.why, conflictWhy{Cause: cause, Side: side}); names != (sideState == wantState) {
+							t.Errorf("%s: %s %s in %+v", state, side, cause, got.why)
 						}
 					}
 				}
@@ -154,9 +150,9 @@ func TestConflictMenuNamesWhatItCannotShow(t *testing.T) {
 				told := !hidden && workerState == "read" && (baseState == "read" || baseState == "absent")
 				assessment := PromoteAssessment{Conflicts: []PromoteConflict{got}}
 				for reader, delta := range map[string]string{
-					"menu":          projectConflictForOutput(got, PromoteDetailFull).BaseDelta,
+					"menu":          projectConflictForOutput(got, PromoteDetailFull, nil).BaseDelta,
 					"saved preview": buildPromoteSpillResult(api.WorkerMergeResult{}, assessment).Conflicts[0].BaseDelta,
-					"digest":        buildConflictDigest(assessment.Conflicts)[0].BaseDelta,
+					"digest":        buildConflictDigest(assessment.Conflicts, [][]string{nil})[0].BaseDelta,
 				} {
 					if workerState == "read" && (delta != "") != told {
 						t.Errorf("%s: %s tells the worker's change as %q", state, reader, delta)
@@ -222,6 +218,9 @@ func TestWhoChangedAFileDecidesWhetherItConflicts(t *testing.T) {
 					default:
 						if !got.isConflict || got.landed != nil {
 							t.Errorf("%s: no conflict", state)
+						}
+						if text, err := got.conflict.whyText(t.Context()); err != nil || len(text) == 0 {
+							t.Errorf("%s: causes %+v read %q: %v", state, got.conflict.why, text, err)
 						}
 						continue
 					}
