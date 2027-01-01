@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -175,17 +176,26 @@ func TestCommandFileSinkKeepsAHeldValueWithoutPresence(t *testing.T) {
 // file screen raises a card naming the reached write target, and only approval
 // lets bytes land.
 func TestCommandFileSinkAsksBeforeWritingATrackedSecret(t *testing.T) {
-	for _, approved := range []bool{false, true} {
-		name := "declined"
+	const before, after = "TOKEN=old\n", "TOKEN=" + sinkSentinel + "\n"
+	forms := []struct{ name, command, file, before, after string }{
+		{"sed", "sed -i 's/^TOKEN=old$/TOKEN=REFERENCE/' config.env", "config.env", before, after},
+		{"here_document", "cat > config.env <<'EOF'\nTOKEN=REFERENCE\nEOF", "config.env", before, after},
+		{"echo", "echo 'TOKEN=REFERENCE' > config.env", "config.env", before, after},
+		{"comparison", `for g in guess; do yq -i --arg v 'REFERENCE' --arg g "$g" '.same = ($g == $v)' config.yaml; done`, "config.yaml", "same: 1\n", "same: false\n"},
+	}
+	for i := range 2 * len(forms) {
+		form, approved := forms[i/2], i%2 == 1
+		name := form.name + "_declined"
 		if approved {
-			name = "approved"
+			name = form.name + "_approved"
 		}
 		t.Run(name, func(t *testing.T) {
 			run, sess := newSecretSinkRun(t)
 			reference := run.generatedReference(t, sess, secretcap.ScopeProject)
-			target := run.seed(t, "config.env", "TOKEN=old\n")
-			run.h.SeedDeliveredEditorReads(t, run.session, "config.env")
-			run.script.Steps = []wiring.CitableStep{{Command: "sed -i 's/^TOKEN=old$/TOKEN=" + reference + "/' config.env"}}
+			target := run.seed(t, form.file, form.before)
+			run.h.SeedDeliveredEditorReads(t, run.session, form.file)
+			command := strings.Replace(form.command, "REFERENCE", reference, 1)
+			run.script.Steps = []wiring.CitableStep{{Command: command}}
 			done := make(chan error, 1)
 			go func() {
 				_, err := run.h.Sessions.Manager.Submissions.Prompt(t.Context(), run.session, "write the token")
@@ -208,7 +218,7 @@ func TestCommandFileSinkAsksBeforeWritingATrackedSecret(t *testing.T) {
 				card = pending[0]
 				return true
 			})
-			if run.file(t, target) != "TOKEN=old\n" {
+			if run.file(t, target) != form.before {
 				t.Fatal("bytes landed before the decision")
 			}
 			encoded, err := json.Marshal(card)
@@ -216,8 +226,10 @@ func TestCommandFileSinkAsksBeforeWritingATrackedSecret(t *testing.T) {
 			if strings.Contains(string(encoded), sinkSentinel) {
 				t.Fatal("card carries the value")
 			}
-			if !strings.Contains(string(encoded), target) && !strings.Contains(string(encoded), "config.env") {
-				t.Fatalf("card does not name the write target: %s", encoded)
+			shown := card.ToolApproval.Plan.Presentation
+			if shown.Command != command || shown.Location == nil || !slices.Equal(shown.Location.SecretNames, []string{"sink token"}) ||
+				!strings.HasSuffix(shown.Location.Destination, form.file) {
+				t.Fatalf("card does not show the command, its secret and the file: %s", encoded)
 			}
 			owner := run.h.OwnerCtx(t, t.Context())
 			if approved {
@@ -227,9 +239,9 @@ func TestCommandFileSinkAsksBeforeWritingATrackedSecret(t *testing.T) {
 			}
 			testutil.FailErr(t, "resolve card", err)
 			testutil.FailErr(t, "prompt", <-done)
-			want := "TOKEN=old\n"
+			want := form.before
 			if approved {
-				want = "TOKEN=" + sinkSentinel + "\n"
+				want = form.after
 			}
 			if got := run.file(t, target); got != want {
 				t.Fatalf("file = %q, want %q", got, want)
@@ -246,10 +258,10 @@ func TestCommandSecretReferenceOutsideDeclaredSinksIsRefused(t *testing.T) {
 	reference := run.suppliedReference(t, sess)
 	existing := run.seed(t, "existing.env", "keep\n")
 	commands := []string{
-		"printf 'TOKEN=" + reference + "\\n' > redirect.env",
+		"{ printf 'TOKEN=" + reference + "\\n'; } > redirect.env",
 		"printf 'TOKEN=" + reference + "\\n' | tee piped.env",
-		"cat > heredoc.env <<'EOF'\nTOKEN=" + reference + "\nEOF",
-		"cat > herestring.env <<< 'TOKEN=" + reference + "'",
+		"cat <<'EOF' | tee heredoc.env\nTOKEN=" + reference + "\nEOF",
+		"sed s/x/y/ > herestring.env <<< 'TOKEN=" + reference + "'",
 		"sed -i s/keep/changed/ '" + reference + "'",
 	}
 	for _, command := range commands {
@@ -321,7 +333,7 @@ func TestCommandYqArgCarriesAValueLineSinksRefuse(t *testing.T) {
 	_, err = run.h.Sessions.Manager.Submissions.Prompt(t.Context(), run.session, "write the token")
 	testutil.FailErr(t, "prompt", err)
 	outcomes := run.outcomes(t)
-	want := []string{"SECRET_REFERENCE_VALUE_UNSAFE", "", "", "SECRET_REFERENCE_OUTSIDE_SINK", "SECRET_REFERENCE_OUTSIDE_SINK"}
+	want := []string{"SECRET_REFERENCE_VALUE_UNSAFE", "", "", "SECRET_REFERENCE_OUTSIDE_SINK", ""}
 	if len(outcomes) != len(want) {
 		t.Fatalf("outcomes = %+v", outcomes)
 	}
@@ -335,8 +347,8 @@ func TestCommandYqArgCarriesAValueLineSinksRefuse(t *testing.T) {
 	}
 	var written map[string]string
 	testutil.FailErr(t, "decode document", json.Unmarshal([]byte(run.file(t, document)), &written))
-	if written["token"] != multiline || written["name"] != "renamed" || len(written) != 2 {
-		t.Fatalf("document has %d keys; token match %t", len(written), written["token"] == multiline)
+	if written["token"] != multiline || written["x"] != multiline || written["name"] != "renamed" || len(written) != 3 {
+		t.Fatalf("document has %d keys; token match %t, x match %t", len(written), written["token"] == multiline, written["x"] == multiline)
 	}
 }
 

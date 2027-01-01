@@ -90,22 +90,6 @@ func (r *Resolution) Substitute(text string) (string, error) {
 	return out, nil
 }
 
-// HasUnsafeFileBytes reports whether any resolved secret value contains characters
-// unsafe for line-oriented configuration files (newlines or NUL bytes).
-func (r *Resolution) HasUnsafeFileBytes() bool {
-	if r == nil {
-		return false
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	for _, v := range r.values {
-		if strings.ContainsAny(v.value, "\r\n\x00") {
-			return true
-		}
-	}
-	return false
-}
-
 // Matches derives evidence from resolution, independent of wire encoding.
 func (r *Resolution) Matches(matcher *secretmatch.Matcher, included func(string) bool) ([]secretmatch.Match, error) {
 	if r == nil {

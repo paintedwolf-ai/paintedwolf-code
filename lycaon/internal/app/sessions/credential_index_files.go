@@ -19,7 +19,6 @@ import (
 	"github.com/lycaon/lycaon/internal/protectedpath"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/secretharvest"
-	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/textfile"
 )
 
@@ -668,19 +667,16 @@ func (s credentialScanner) observe(ctx context.Context, root *credentialRoot, pa
 		stats = batch.stats
 	}
 	authoredStarted := s.now()
-	held := s.files.managedFingerprints(root.projectID)
 	authored, err := s.files.queries.ListCredentialAuthoredValues(ctx, db.ListCredentialAuthoredValuesParams{ProjectID: root.projectID, RootID: root.id, Path: path})
 	if err != nil {
 		return evidenceStorageFailure(err)
 	}
-	for _, fingerprint := range authored {
-		held[secretmatch.SecretFingerprint(fingerprint)] = true
-	}
+	held := s.files.accountedFor(root.projectID, authored)
 	if stats != nil {
 		elapsed := max(int64(0), s.now().Sub(authoredStarted).Nanoseconds())
 		stats.harvestNS.Add(elapsed)
 	}
-	return batch.observe(secretharvest.FileContent{ProjectID: root.projectID, RootID: root.id, Path: path, Content: raw, Held: func(fp secretmatch.SecretFingerprint) bool { return held[fp] }}, true)
+	return batch.observe(secretharvest.FileContent{ProjectID: root.projectID, RootID: root.id, Path: path, Content: raw, Held: held}, true)
 }
 
 // retire observes a withdrawn root's known files as empty, updating known

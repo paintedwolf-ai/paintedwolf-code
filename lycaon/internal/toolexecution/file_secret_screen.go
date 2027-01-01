@@ -41,9 +41,9 @@ func (e *Secrets) screenFileSecrets(
 		return nil
 	}
 
-	filePath := fileSecretPath(args)
 	finding := argvSecretFinding(secretmatch.SurfaceFile, tool, tc, known[0], known)
-	finding.DestinationID, finding.DestinationLabel = fileSecretDestination(filePath)
+	finding.DestinationID, finding.DestinationLabel = fileSecretDestination(fileSecretPath(args))
+	finding.CommandLine = e.secretMatcher.RedactString(ctx, tc.Invocation.SubmittedCommand)
 	finding.SecretNames = secretmatch.ManagedNames(known)
 	finding.RecipientsLocal = true
 
@@ -145,18 +145,17 @@ func managedFileWriteResolver(secrets *Secrets) tools.FileSecretWriteResolver {
 		if err != nil {
 			return nil, secretReferenceReject(err)
 		}
-		if req.LineOriented && resolution.HasUnsafeFileBytes() {
-			resolution.Withhold(ctx)
-			resolution.Finish(ctx)
-			return nil, &toolrejection.ToolReject{
-				Code: policycode.SecretReferenceValueUnsafe,
-				Data: map[string]any{"tool": req.Command},
+		if req.LineOriented {
+			if misplaced := resolution.Misplaced(operands, secretcap.TextFragment); misplaced != nil {
+				resolution.Withhold(ctx)
+				resolution.Finish(ctx)
+				return nil, misplacedSecretReject(req.Command, misplaced)
 			}
 		}
 		screenTC := tc
 		screenTC.Effects.Secrets = resolution
 		screenTC.Invocation.Contract.SecretReferenceSurface = toolcontract.SecretSurfaceFile
-		screenArgs := map[string]any{"path": req.TargetDisplayPath}
+		screenArgs := map[string]any{"path": req.TargetAbsPath}
 		screenTC.Effects.CanonicalArgs = screenArgs
 		screenCtx := secretcap.WithResolution(ctx, resolution)
 		if err := secrets.screenFileSecrets(screenCtx, req.Command, screenArgs, screenTC); err != nil {
@@ -171,4 +170,29 @@ func managedFileWriteResolver(secrets *Secrets) tools.FileSecretWriteResolver {
 		}
 		return resolution, nil
 	}
+}
+
+// shownSecretLine bounds the line a refusal repeats.
+const shownSecretLine = 200
+
+// misplacedSecretReject states which line of the text a value would break.
+func misplacedSecretReject(tool string, misplaced *secretcap.Misplacement) *toolrejection.ToolReject {
+	data := map[string]any{"tool": tool}
+	switch {
+	case misplaced.Null:
+		data["secret_value_null"] = true
+	case misplaced.OpenLine:
+		data["secret_after_open_line"] = true
+	default:
+		if _, alone := secretmatch.ParseReferenceToken(misplaced.Text); alone {
+			// The edit puts its text inside a line that it does not show here.
+			data["secret_line_edit"] = true
+			break
+		}
+		data["secret_line"] = misplaced.Line
+		if len(misplaced.Text) <= shownSecretLine {
+			data["secret_line_text"] = misplaced.Text
+		}
+	}
+	return &toolrejection.ToolReject{Code: policycode.SecretReferenceValueUnsafe, Data: data}
 }
