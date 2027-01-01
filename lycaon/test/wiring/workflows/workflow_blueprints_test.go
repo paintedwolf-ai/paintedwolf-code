@@ -16,11 +16,13 @@ import (
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/workflowrowstest"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/workerplan"
 	"github.com/lycaon/lycaon/internal/workerplan/plantest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workflow/runrows"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
@@ -404,18 +406,16 @@ func runGatedWorkflowSubtest(t *testing.T) {
 	if !strings.Contains(summaryRaw, "review/code-reviewer") {
 		t.Fatalf("read_review summary missing review/code-reviewer: %s", summaryRaw)
 	}
-	call.Identity.ToolCallID = uuid.NewString()
-	_, err = h.ToolRegistry.Run(ctx, "submit_verdict", map[string]any{
+	verdicts := workflowrowstest.New(t, h.DB, h.Workflows.Manager)
+	_, err = verdicts.Insert(ctx, sess.ID, runrows.GiveVerdict, map[string]any{
 		"verdict": map[string]any{
 			"verdict":  "APPROVED",
 			"notes":    "Attempt before assigned review",
 			"coverage": coverageArg(api.CitationGroundingCitedEvidence{Path: "svc.go", Line: 1, Excerpt: "package svc"}),
 		},
 		"cited_evidence": []any{map[string]any{"path": "svc.go", "line": float64(1), "excerpt": "package svc"}},
-	}, call)
-	if rej := toolrejection.AsToolReject(err); rej == nil || rej.Code != policycode.SubmitVerdictReviewerMissing {
-		t.Fatalf("expected SUBMIT_VERDICT_REVIEWER_MISSING after unbound persona, got %v", err)
-	}
+	})
+	workflowrowstest.RequireRefusal(t, err, policycode.SubmitVerdictReviewerMissing)
 
 	blockedResp, err := h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Close out now.")
 	testutil.FailErr(t, "prompt blocked closeout", err)
@@ -471,19 +471,18 @@ func runGatedWorkflowSubtest(t *testing.T) {
 	testutil.FailErr(t, "get current run", err)
 	testutil.FailErr(t, "update verify gate", h.Workflows.Manager.Store.State.UpdateVars(ctx, curRun, dir, vars))
 
-	call.Identity.ToolCallID = uuid.NewString()
-	_, err = h.ToolRegistry.Run(ctx, "submit_verdict", map[string]any{
+	_, err = verdicts.Insert(ctx, sess.ID, runrows.GiveVerdict, map[string]any{
 		"verdict": map[string]any{
 			"verdict":  "APPROVED",
 			"notes":    "Independent review and verification complete.",
 			"coverage": coverageArg(revCite),
 		},
 		"cited_evidence": []any{map[string]any{"handle": revCite.Handle, "path": "svc.go", "excerpt": "package svc"}},
-	}, call)
-	if rej := toolrejection.AsToolReject(err); rej != nil {
-		t.Fatalf("submit_verdict after assigned review rejected: %s data=%+v tasks=%+v", rej.Code, rej.Data, runTasks)
+	})
+	if rej := workflowrowstest.Refusal(err); rej != nil {
+		t.Fatalf("verdict after assigned review rejected: %s data=%+v tasks=%+v", rej.Code, rej.Data, runTasks)
 	}
-	testutil.FailErr(t, "submit_verdict after assigned review", err)
+	testutil.FailErr(t, "verdict after assigned review", err)
 	_, _ = h.Workflows.Manager.Phases.TryAutoAdvance(ctx, run.ID)
 
 	wiring.WaitWorkflowPhase(t, ctx, h.Workflows.Manager, run.ID, "signoff")
