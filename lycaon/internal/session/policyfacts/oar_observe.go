@@ -286,6 +286,10 @@ func ObserveSourceParsingFeedback(gc *oar.GuardContext, raised guidance.ToolResu
 		gc.Source.SyntaxCheckOverridden = true
 		gc.PutRejectData(policycode.SyntaxCheckOverridden.String(), syntaxOverrideDetails(raised))
 	}
+	if raised.HasCode(policycode.EditDidNotMatch) {
+		gc.Source.EditUnmatched = true
+		gc.PutRejectData(policycode.EditDidNotMatch.String(), joinedFeedback(raised, policycode.EditDidNotMatch))
+	}
 }
 
 func syntaxOverrideDetails(raised guidance.ToolResultFacts) map[string]any {
@@ -320,6 +324,48 @@ func syntaxOverrideDetails(raised guidance.ToolResultFacts) map[string]any {
 	}
 	details["paths"] = paths
 	return details
+}
+
+// joinedFeedback joins the lists of every item with the code, in order and
+// without repeats. Other details are those of the first item.
+func joinedFeedback(raised guidance.ToolResultFacts, code policycode.Code) map[string]any {
+	details := maps.Clone(raised.FeedbackFor(code).Details)
+	if details == nil {
+		details = map[string]any{}
+	}
+	lists := map[string][]string{}
+	for _, item := range raised.Feedback {
+		if item.Code != code.String() {
+			continue
+		}
+		for key, value := range item.Details {
+			for _, entry := range stringList(value) {
+				if !slices.Contains(lists[key], entry) {
+					lists[key] = append(lists[key], entry)
+				}
+			}
+		}
+	}
+	for key, list := range lists {
+		details[key] = list
+	}
+	return details
+}
+
+func stringList(value any) []string {
+	switch values := value.(type) {
+	case []string:
+		return values
+	case []any:
+		out := make([]string, 0, len(values))
+		for _, value := range values {
+			if entry, ok := value.(string); ok {
+				out = append(out, entry)
+			}
+		}
+		return out
+	}
+	return nil
 }
 
 // MintedCredentialSource identifies credential-issuing calls.

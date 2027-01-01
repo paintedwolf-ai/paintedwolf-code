@@ -33,6 +33,7 @@ const (
 	ProtectedDropTooLong      ProtectedPathDropReason = "too_long"
 	ProtectedDropNoParent     ProtectedPathDropReason = "parent_missing"
 	ProtectedDropRepointed    ProtectedPathDropReason = "repointed"
+	ProtectedDropMissing      ProtectedPathDropReason = "missing"
 	ProtectedDropNotRegular   ProtectedPathDropReason = "not_regular_file"
 	ProtectedDropIsSymlink    ProtectedPathDropReason = "symlink"
 	ProtectedDropControlPlane ProtectedPathDropReason = "control_plane"
@@ -155,8 +156,11 @@ func validateProtectedPathGrants(grants []ProtectedPathGrant) ([]ProtectedPathGr
 		case err == nil && !info.Mode().IsRegular():
 			drop(g, ProtectedDropNotRegular)
 			continue
+		case g.Subtree && err != nil:
+			// What appears at the path later was not part of the approved folder.
+			drop(g, ProtectedDropMissing)
+			continue
 		case g.Subtree:
-			// Missing directories invalidate subtree grants.
 			drop(g, ProtectedDropRepointed)
 			continue
 		}

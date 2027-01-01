@@ -98,7 +98,7 @@ func TestCoordinatorSurfacesWatchPlacementAndPromotionMatrix(t *testing.T) {
 			listCtx := toolpolicy.WithCoordinatorSurface(t.Context(), surfaceID)
 			all, err := policyEngine.ListForPrompt(listCtx, sess, prompts.CoordinatorProfileID)
 			testutil.FailErr(t, "list tools", err)
-			compiled := loop.Context.compileRuntimeToolPlanForSurface(listCtx, newOfferSelection(), basePlan, surfaceID, api.CoordinatorRunContext{}, all, nil, tools.MCPToolPlan{}, basePlan.Immediate("request_tools"), sess)
+			compiled := loop.Context.compileRuntimeToolPlan(listCtx, newOfferSelection(), basePlan, api.CoordinatorRunContext{}, all, nil, tools.MCPToolPlan{}, basePlan.Immediate("request_tools"), sess)
 			compiled = filterToolPlanForRootCount(compiled, rootCount)
 			offered := trimCoordinatorToolMetasForPlan(newOfferSelection(), compiled, surfaceID, all, nil, nil, nil)
 
@@ -106,20 +106,17 @@ func TestCoordinatorSurfacesWatchPlacementAndPromotionMatrix(t *testing.T) {
 				return slices.ContainsFunc(offered, func(m tools.ToolMeta) bool { return m.Name == name })
 			}
 
-			surf, surfErr := cat.Surface(surfaceID)
-			testutil.FailErr(t, "cat.Surface "+surfaceID, surfErr)
-
 			wantFloorWatch := floorSurfaces[surfaceID]
 			if hasTool("watch") != wantFloorWatch {
 				t.Fatalf("surface %s (watches=%d): watch offered=%v, want %v", surfaceID, watchesCount, hasTool("watch"), wantFloorWatch)
 			}
 
-			wantControl := watchesCount > 0 && surf.WatchManagement
+			wantControl := wantFloorWatch || watchesCount > 0
 			if hasTool("watch_control") != wantControl {
-				t.Fatalf("surface %s (watches=%d): watch_control offered=%v, want %v (catalog watch_management=%v)", surfaceID, watchesCount, hasTool("watch_control"), wantControl, surf.WatchManagement)
+				t.Fatalf("surface %s (watches=%d): watch_control offered=%v, want %v", surfaceID, watchesCount, hasTool("watch_control"), wantControl)
 			}
 
-			if watchesCount > 0 && surf.WatchManagement && waitAddressableOnBase && !hasTool("wait") {
+			if watchesCount > 0 && waitAddressableOnBase && !hasTool("wait") {
 				t.Fatalf("surface %s (watches=%d): wait was addressable on base plan and must promote", surfaceID, watchesCount)
 			}
 			if watchesCount > 0 && !waitAddressableOnBase && hasTool("wait") {
@@ -155,7 +152,7 @@ func TestCoordinatorSurfacesWatchPlacementAndPromotionMatrix(t *testing.T) {
 	testutil.FailErr(t, "CompileToolPlan rootless", err)
 	all, err := policyEngine.ListForPrompt(toolpolicy.WithCoordinatorSurface(t.Context(), "implement_investigate"), sess, prompts.CoordinatorProfileID)
 	testutil.FailErr(t, "list tools", err)
-	compiled := filterToolPlanForRootCount(loop.Context.compileRuntimeToolPlanForSurface(t.Context(), newOfferSelection(), basePlan, "implement_investigate", api.CoordinatorRunContext{}, all, nil, tools.MCPToolPlan{}, true, sess), 0)
+	compiled := filterToolPlanForRootCount(loop.Context.compileRuntimeToolPlan(t.Context(), newOfferSelection(), basePlan, api.CoordinatorRunContext{}, all, nil, tools.MCPToolPlan{}, true, sess), 0)
 	offered := trimCoordinatorToolMetasForPlan(newOfferSelection(), compiled, "implement_investigate", all, nil, nil, nil)
 
 	var watchMeta *tools.ToolMeta
@@ -220,9 +217,6 @@ func TestWorkerProfilesWatchPruningAndIneligibleProfile(t *testing.T) {
 			if m.Name == "watch" {
 				watchSchema = m.ArgsSchema
 			}
-			if m.Name == "watch_control" {
-				t.Fatalf("worker %s idle turn should defer watch_control", profileID)
-			}
 		}
 		if watchSchema == nil {
 			t.Fatalf("eligible worker %s missing sticky watch", profileID)
@@ -246,7 +240,10 @@ func TestWorkerProfilesWatchPruningAndIneligibleProfile(t *testing.T) {
 			}
 		}
 		if controlSchema == nil {
-			t.Fatalf("worker %s with active watch must promote watch_control", profileID)
+			t.Fatalf("worker %s with active watch misses watch_control", profileID)
+		}
+		if idle, live := namesOf(idleTurn.Metas), namesOf(liveTurn.Metas); !slices.Equal(idle, live) {
+			t.Fatalf("worker %s tools changed with a watch: %v, then %v", profileID, idle, live)
 		}
 		ctrlProps, _ := controlSchema["properties"].(map[string]any)
 		ctrlDeliv, _ := ctrlProps["delivery"].(map[string]any)["enum"].([]any)

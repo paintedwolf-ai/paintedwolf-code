@@ -14,7 +14,6 @@ import (
 const (
 	BatchSerial       = "serial"
 	BatchShared       = "shared"
-	BatchSameTool     = "same_tool"
 	TurnOrderNormal   = "normal"
 	TurnOrderTerminal = "terminal"
 )
@@ -48,10 +47,7 @@ type Config struct {
 	ApprovalReversibility map[string]string   `yaml:"approval_reversibility"`
 	Owner                 map[string]string   `yaml:"owner"`
 	BatchPolicy           map[string]string   `yaml:"batch_policy"`
-	// BatchOptInArg names the argument that enables sibling concurrency.
-	BatchOptInArg         map[string]string   `yaml:"batch_opt_in_arg"`
 	BatchConcurrencyLimit map[string]int      `yaml:"batch_concurrency_limit"`
-	BatchSerialWhenArg    map[string]string   `yaml:"batch_serial_when_arg"`
 	TurnOrder             map[string]string   `yaml:"turn_order"`
 	Lifecycle             map[string]string   `yaml:"lifecycle"`
 	AskAllowed            []string            `yaml:"ask_allowed"`
@@ -61,6 +57,11 @@ type Config struct {
 	ExecutionCapabilities map[string][]string `yaml:"execution_capabilities"`
 	Families              map[string][]string `yaml:"families"`
 	ResourceImplied       map[string][]string `yaml:"resource_implied"`
+	// LaunchersByResource names the tools that start each resource, except held
+	// calls, whose launchers are DetachAfterBudget. Read ResourceLaunchers.
+	LaunchersByResource map[string][]string `yaml:"resource_launchers"`
+	// WorkerControls names the tools a worker starter brings with it.
+	WorkerControls []string `yaml:"worker_controls"`
 	// SurveyNeutral names bookkeeping tools that neither observe nor act.
 	SurveyNeutral []string `yaml:"survey_neutral"`
 	// ToolClasses lists each tool class's members; ToolClassNames is the closed set.
@@ -369,6 +370,10 @@ func (c Config) ValidateFamilies() error {
 			faults = append(faults, err.Error())
 		}
 	}
+	faults = append(faults, c.resourceLauncherFaults(known)...)
+	if err := validateToolList("worker_controls", c.WorkerControls, known); err != nil {
+		faults = append(faults, err.Error())
+	}
 	if len(faults) == 0 {
 		faults = resourceControlFaults(c.ResourceImplied, memberFamily, c.Families)
 	}
@@ -377,6 +382,32 @@ func (c Config) ValidateFamilies() error {
 		return fmt.Errorf("invalid families: %s", strings.Join(faults, "; "))
 	}
 	return nil
+}
+
+// resourceLauncherFaults requires every resource with controls to name a tool
+// that starts it, and no tool to control the resource it starts.
+func (c Config) resourceLauncherFaults(known func(string) bool) []string {
+	var faults []string
+	for fact := range c.LaunchersByResource {
+		if _, ok := c.ResourceImplied[fact]; !ok {
+			faults = append(faults, "resource_launchers "+fact+" has no resource_implied controls")
+		}
+	}
+	for fact, controls := range c.ResourceImplied {
+		launchers := c.ResourceLaunchers(fact)
+		if len(launchers) == 0 {
+			faults = append(faults, "resource_implied "+fact+" has no launcher")
+		}
+		if err := validateToolList("resource_launchers."+fact, launchers, known); err != nil {
+			faults = append(faults, err.Error())
+		}
+		for _, launcher := range launchers {
+			if slices.Contains(controls, launcher) {
+				faults = append(faults, "resource_launchers "+fact+" names its own control "+launcher)
+			}
+		}
+	}
+	return faults
 }
 
 // resourceControlFaults requires each resource's own controls to be exactly
@@ -463,7 +494,7 @@ func validTurnOrder(value string) bool {
 
 func validBatchPolicy(value string) bool {
 	switch value {
-	case BatchSerial, BatchShared, BatchSameTool:
+	case BatchSerial, BatchShared:
 		return true
 	default:
 		return false
@@ -908,6 +939,11 @@ func (c Config) ResourceImpliedFacts() []string {
 // ResourceImpliedTools returns a copy of the control tools for one live-resource fact.
 func (c Config) ResourceImpliedTools(fact string) []string {
 	return append([]string(nil), c.ResourceImplied[fact]...)
+}
+
+// ResourceLaunchers returns a copy of the tools that start one live resource.
+func (c Config) ResourceLaunchers(fact string) []string {
+	return append([]string(nil), c.LaunchersByResource[fact]...)
 }
 
 // multiRootCapabilities is the closed set of multi-root capability ids, ordered

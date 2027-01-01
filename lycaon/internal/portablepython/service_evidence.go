@@ -246,14 +246,16 @@ func (s *Service) screenResponseOutput(ctx context.Context, req ToolRequest, res
 
 	if !resp.OutsidePaths.Empty() {
 		screenedOutside := resp.OutsidePaths.Clone()
-		for i := range screenedOutside.Samples {
-			if screenedOutside.Samples[i].Withheld {
-				screenedOutside.Samples[i].Path = ""
-				continue
+		for _, samples := range [][]pythonruntime.OutsidePathSample{screenedOutside.Samples, screenedOutside.Looked} {
+			for i := range samples {
+				if samples[i].Withheld {
+					samples[i].Path = ""
+					continue
+				}
+				screenedPath, red := pythonevidence.ScreenText(scr, samples[i].Path)
+				samples[i].Path = screenedPath
+				redactedTotal += red
 			}
-			screenedPath, red := pythonevidence.ScreenText(scr, screenedOutside.Samples[i].Path)
-			screenedOutside.Samples[i].Path = screenedPath
-			redactedTotal += red
 		}
 		resp.OutsidePaths = screenedOutside
 	}

@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -18,6 +19,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectsource"
@@ -32,6 +34,7 @@ import (
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func composedMutationEntry(t *testing.T) (*programtest.Fixture, *projectsource.SourceMutationService, *project.Project, *sourceledger.Store) {
@@ -374,5 +377,142 @@ func TestComposedRecoveryAreaHiddenFromLsFindGrepSurveyFilesAndGitStatus(t *test
 		if !sawVisible {
 			t.Fatalf("survey walk with opts %+v did not visit visible.txt", opts)
 		}
+	}
+}
+
+// An edit whose text is not in the file says how the file stands to the
+// session's last reading, for every command that searches before it writes.
+func TestAnUnmatchedEditSaysWhatChangedSinceTheLastRead(t *testing.T) {
+	const (
+		text  = "alpha\nbeta\ngamma\n"
+		after = "alpha\nchanged\ngamma\n"
+		patch = "--- a/notes.txt\n+++ b/notes.txt\n@@ -1,3 +1,3 @@\n alpha\n-missing\n+new\n gamma\n"
+	)
+	lists := []string{"unchanged_since_read", "changed_since_read", "read_not_recorded", "changed_by_person", "changed_by_agents", "changing_agents", "changed_by_self", "changed_by_programs"}
+	named := []string{"notes.txt"}
+	for _, edit := range []struct{ name, source string }{
+		{"sed", "sed -i 's/missing/new/' notes.txt"},
+		{"patch", "patch -p1 < change.diff"},
+		{"git apply", "git apply change.diff"},
+	} {
+		for _, state := range []struct {
+			name   string
+			read   bool
+			origin api.SourceChangeOrigin
+			author string
+			want   map[string][]string
+		}{
+			{name: "not read", want: map[string][]string{"read_not_recorded": named}},
+			{name: "unchanged", read: true, want: map[string][]string{"unchanged_since_read": named}},
+			{name: "not recorded change", read: true, author: "nobody", want: map[string][]string{"changed_since_read": named}},
+			{name: "person", read: true, origin: api.SourceChangeOriginUser, want: map[string][]string{"changed_since_read": named, "changed_by_person": named}},
+			{name: "other agent", read: true, origin: api.SourceChangeOriginAgent, author: "another", want: map[string][]string{"changed_since_read": named, "changed_by_agents": named, "changing_agents": {"Parser"}}},
+			{name: "self", read: true, origin: api.SourceChangeOriginAgent, want: map[string][]string{"changed_since_read": named, "changed_by_self": named}},
+			{name: "program", read: true, origin: api.SourceChangeOriginExternal, want: map[string][]string{"changed_since_read": named, "changed_by_programs": named}},
+		} {
+			t.Run(edit.name+"/"+state.name, func(t *testing.T) {
+				fixture, _, _, ledger := composedMutationEntry(t)
+				var out *tools.ToolInvocationOut
+				configure := fixture.Configure
+				fixture.Configure = func(tc *tools.ToolContext) {
+					configure(tc)
+					out = &tools.ToolInvocationOut{}
+					tc.Effects.Out, tc.Source.History.Reads = out, fixture
+				}
+				path := filepath.Join(fixture.Dir, "notes.txt")
+				testutil.FailErr(t, "seed file", os.WriteFile(path, []byte(text), 0o600))
+				testutil.FailErr(t, "seed patch", os.WriteFile(filepath.Join(fixture.Dir, "change.diff"), []byte(patch), 0o600))
+				record := func(op api.SourceChangeOp, origin api.SourceChangeOrigin, session, label, before, content string) {
+					t.Helper()
+					in := sourceledger.RecordInput{
+						RecordLocation: sourceledger.RecordLocation{RootID: "r1", Path: "notes.txt", EntryKind: sourceledger.EntryKindFile},
+						ProjectID:      testdbseed.DefaultProjectID, Op: op, Origin: origin, SessionID: session, ActorLabel: label,
+						After: []byte(content), TS: time.Now().UTC(),
+					}
+					if before != "" {
+						in.Before = []byte(before)
+					}
+					testutil.FailErr(t, "record version", ledger.Record(t.Context(), in))
+				}
+				record(api.SourceChangeOpCreate, api.SourceChangeOriginExternal, "", "", "", text)
+				if state.read {
+					_, err := fixture.Call(t, t.Context(), "cat notes.txt")
+					testutil.FailErr(t, "read", err)
+				}
+				if state.origin != "" || state.author != "" {
+					testutil.FailErr(t, "change file", os.WriteFile(path, []byte(after), 0o600))
+				}
+				if state.origin != "" {
+					session, label := fixture.Session, ""
+					switch {
+					case state.author != "":
+						session, label = state.author, "Parser"
+						testdbseed.InsertSession(t, fixture.Database, session, testdbseed.DefaultProjectID)
+					case state.origin != api.SourceChangeOriginAgent:
+						session = ""
+					}
+					record(api.SourceChangeOpWrite, state.origin, session, label, text, after)
+				}
+				_, err := fixture.Call(t, t.Context(), edit.source)
+				testutil.FailErr(t, "run edit", err)
+				details := out.Facts.FeedbackFor(policycode.EditDidNotMatch).Details
+				for _, key := range lists {
+					got, _ := details[key].([]string)
+					if !slices.Equal(got, state.want[key]) {
+						t.Errorf("%s = %q, want %q", key, got, state.want[key])
+					}
+				}
+				if got, _ := details["searched_all"].([]string); !slices.Equal(got, named) {
+					t.Errorf("searched files = %q", got)
+				}
+			})
+		}
+	}
+}
+
+// A script over several files is meant to match in some of them. A miss says
+// how much of each file was searched and whether the edit still changed it.
+func TestAMissSaysWhatWasSearched(t *testing.T) {
+	const patch = "--- a/c.txt\n+++ b/c.txt\n@@ -3 +3 @@\n-three\n+new\n@@ -4 +4 @@\n-one\n+new\n"
+	type facts = map[string][]string
+	lists := []string{"searched_all", "searched_part", "searched_reworked_text", "changed_by_this_edit"}
+	for _, tc := range []struct {
+		name, source string
+		want         facts
+	}{
+		{"no file", "sed -i 's/missing/new/' a.txt b.txt", facts{"searched_all": {"a.txt", "b.txt"}}},
+		{"one file matched", "sed -i 's/beta/new/' a.txt b.txt", nil},
+		{"matched and unchanged", "sed -i 's/beta/beta/' b.txt", nil},
+		{"line address", "sed -i '9d' a.txt", nil},
+		{"search address", "sed -i '/missing/d' a.txt", facts{"searched_all": {"a.txt"}}},
+		{"not an edit", "sed 's/missing/new/' a.txt", nil},
+		{"text on another line", "sed -i '2s/three/new/' c.txt", facts{"searched_part": {"c.txt"}}},
+		{"only line", "sed -i '1s/missing/new/' a.txt c.txt", facts{"searched_all": {"a.txt"}, "searched_part": {"c.txt"}}},
+		{"changed by line", "sed -i '/missing/d;3d' c.txt", facts{"searched_all": {"c.txt"}, "changed_by_this_edit": {"c.txt"}}},
+		{"changed first", "sed -i 'y/o/0/;s/one/new/' c.txt", facts{"searched_reworked_text": {"c.txt"}, "changed_by_this_edit": {"c.txt"}}},
+		{"hunk after another", "patch -p1 < change.diff", facts{"searched_part": {"c.txt"}, "changed_by_this_edit": {"c.txt"}}},
+		{"hunk tried only", "patch --dry-run -p1 < change.diff", facts{"searched_part": {"c.txt"}}},
+		{"hunk refused", "git apply change.diff", facts{"searched_part": {"c.txt"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fixture, _, _, _ := composedMutationEntry(t)
+			out := &tools.ToolInvocationOut{}
+			configure := fixture.Configure
+			fixture.Configure = func(tc *tools.ToolContext) {
+				configure(tc)
+				tc.Effects.Out = out
+			}
+			for name, text := range map[string]string{"a.txt": "alpha\n", "b.txt": "beta\n", "c.txt": "one\ntwo\nthree\n", "change.diff": patch} {
+				testutil.FailErr(t, "seed", os.WriteFile(filepath.Join(fixture.Dir, name), []byte(text), 0o600))
+			}
+			_, err := fixture.Call(t, t.Context(), tc.source)
+			testutil.FailErr(t, "run", err)
+			details := out.Facts.FeedbackFor(policycode.EditDidNotMatch).Details
+			for _, key := range lists {
+				if got, _ := details[key].([]string); !slices.Equal(got, tc.want[key]) {
+					t.Errorf("%s = %q, want %q", key, got, tc.want[key])
+				}
+			}
+		})
 	}
 }

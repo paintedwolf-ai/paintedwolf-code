@@ -108,6 +108,8 @@ type SelectionSource interface {
 type SkillSource interface {
 	SkillPreload(sessionID string) *turnload.SkillPreload
 	SkillPointer(sessionID string) *turnload.SkillRank
+	// SkillTurn names the message that opened the turn the skill was given to.
+	SkillTurn(sessionID string) string
 }
 
 // AssemblyDeps wires prompt message assembly for coordinator and worker turns.

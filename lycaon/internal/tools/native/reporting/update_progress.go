@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"strings"
 
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -55,14 +58,6 @@ func ProgressHandler(store progress.Store, reconciliation progress.TxReconciler)
 				tctx.Effects.Out.MarkPlanItemCompleted()
 			}
 		}
-		status := "unchanged"
-		if result.Updated {
-			status = "updated"
-		}
-		acked := mutation.AcknowledgeResults
-		if acked == nil {
-			acked = []string{}
-		}
 		var sourceArtifact *progress.VerificationArtifact
 		if rev, digest := sourceledger.VerificationState(ctx, tctx.Source.Observations, tools.HostWriteRoot(tctx)); rev != "" && digest != "" {
 			sourceArtifact = &progress.VerificationArtifact{
@@ -71,21 +66,20 @@ func ProgressHandler(store progress.Store, reconciliation progress.TxReconciler)
 				Version:  rev,
 			}
 		}
-		payload := map[string]any{
-			"status":                status,
-			"document_changed":      result.Updated,
-			"state_changed":         result.StateChanged,
-			"added_item_ids":        result.AddedItemIDs,
-			"closed_item_ids":       result.ClosedItemIDs,
-			"removed_item_ids":      result.RemovedItemIDs,
-			"acknowledged_results":  acked,
-			"reconciliation_status": result.ReconciliationStatus,
-			"snapshot":              progress.ForRequestWithSource(root, result.Snapshot, sourceArtifact),
-		}
-		if len(result.StoppedWithWorkLeft) > 0 {
-			payload["workers_stopped_with_work_left"] = result.StoppedWithWorkLeft
-		}
-		raw, _ := literaljson.Marshal(payload)
+		receipt := progress.NewUpdateReceipt(result, sourceArtifact)
+		receipt.Message = ProgressReceiptMessage(ctx, receipt)
+		raw, _ := literaljson.Marshal(receipt)
 		return string(raw), nil
 	}
+}
+
+// ProgressReceiptMessage writes a receipt's outcome in the pack's words. The
+// update is already stored, so a missing text leaves the receipt's fields.
+func ProgressReceiptMessage(ctx context.Context, receipt progress.UpdateReceipt) string {
+	text, err := guidance.RenderGuidance(ctx, "enrich/progress-receipt", receipt.MessageFacts())
+	if err != nil {
+		slog.WarnContext(ctx, "progress receipt message", "error", err)
+		return ""
+	}
+	return strings.TrimSpace(text)
 }

@@ -236,19 +236,21 @@ func capacityReject(err error, sessionID string) error {
 func requirePage(pages *pagesession.Registry, sessionID, id string) (*pagesession.Entry, error) {
 	entry, err := pages.RequireRunning(sessionID, id)
 	if err != nil {
-		return nil, mapPageLifecycleReject(err, id)
+		return nil, mapPageLifecycleReject(err, id, pages.List(sessionID))
 	}
 	return entry, nil
 }
 
-func mapPageLifecycleReject(err error, id string) error {
+func mapPageLifecycleReject(err error, id string, open []string) error {
 	code := policycode.PageNotFound
 	reason := "not_found"
 	if errors.Is(err, pagesession.ErrPageNotRunning) {
 		code = policycode.PageNotRunning
 		reason = "not_running"
 	}
-	return &toolrejection.ToolReject{Code: code, Data: map[string]any{"id": id, "reason": reason}}
+	reject := &toolrejection.ToolReject{Code: code, Data: map[string]any{"id": id, "reason": reason}}
+	reject.SetOpenHandles(open)
+	return reject
 }
 
 // attachPageVisual makes a page result's raster or recording the tool's visual. A timeline

@@ -57,23 +57,23 @@ func TestWorkerLegToolsMatchListForPrompt(t *testing.T) {
 			if !slices.Contains(schema, "watch") || !slices.Contains(schema, "watch_control") {
 				t.Fatalf("worker catalog must retain both Watch tools: %v", schema)
 			}
-			idle := slices.DeleteFunc(slices.Clone(schema), func(name string) bool { return name == "watch_control" })
-			if (agentType == orchestration.ProfileImplementer || agentType == orchestration.ProfilePathExplorer) && !slices.Contains(idle, "command") {
-				t.Fatalf("%s LegTools missing command: %v", agentType, idle)
+			if (agentType == orchestration.ProfileImplementer || agentType == orchestration.ProfilePathExplorer) && !slices.Contains(schema, "command") {
+				t.Fatalf("%s LegTools missing command: %v", agentType, schema)
 			}
 			jobID := bindLegToolsJob(t, h, child, agentType, dir)
 			jobCtx := workercontext.WithJob(t.Context(), jobID)
-			checkLegTools := func(stage string, want []string) {
+			// The list stays as it is when a watch starts or ends.
+			checkLegTools := func(stage string) {
 				t.Helper()
 				leg, err := builder.BuildWorkerPromptContext(jobCtx, child.ID, child)
 				testutil.FailErr(t, "build worker prompt context", err)
 				got := slices.DeleteFunc(slices.Clone(leg.LegTools), func(name string) bool { return name == "skills_read" })
 				sort.Strings(got)
-				if !slices.Equal(got, want) {
-					t.Fatalf("%s LegTools %v != want %v", stage, got, want)
+				if !slices.Equal(got, schema) {
+					t.Fatalf("%s LegTools %v != want %v", stage, got, schema)
 				}
 			}
-			checkLegTools("idle", idle)
+			checkLegTools("idle")
 			owner := watch.ScopeOwner(child.ProjectID, child.ID, jobID)
 			registered, err := watches.Register(t.Context(), watch.RegisterRequest{
 				Owner:        owner,
@@ -81,10 +81,10 @@ func TestWorkerLegToolsMatchListForPrompt(t *testing.T) {
 				Conditions:   []awaitstore.Condition{{Kind: "process_done", Handles: []string{"cmd-1"}}},
 			})
 			testutil.FailErr(t, "register actionable worker watch", err)
-			checkLegTools("live watch", schema)
+			checkLegTools("live watch")
 			_, err = watches.Cancel(t.Context(), owner, registered.Handle)
 			testutil.FailErr(t, "cancel worker watch", err)
-			checkLegTools("canceled watch", idle)
+			checkLegTools("canceled watch")
 		})
 	}
 }

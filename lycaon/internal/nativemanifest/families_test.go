@@ -88,7 +88,7 @@ func TestImpliedControlsBelongToOneResourceFamily(t *testing.T) {
 }
 
 func TestValidateFamiliesRejectsLauncherInControlFamily(t *testing.T) {
-	tools := []string{"terminal_open", "terminal_send", "terminal_close", "wait", "command_output"}
+	tools := []string{"terminal_open", "terminal_send", "terminal_close", "wait", "command", "command_output"}
 	tiers := map[string]string{}
 	for _, name := range tools {
 		tiers[name] = nativemanifest.TierReversible
@@ -103,6 +103,10 @@ func TestValidateFamiliesRejectsLauncherInControlFamily(t *testing.T) {
 			nativemanifest.ResourceFactTerminals:   {"terminal_send", "terminal_close", "wait"},
 			nativemanifest.ResourceFactCommandJobs: {"command_output", "wait"},
 		},
+		LaunchersByResource: map[string][]string{
+			nativemanifest.ResourceFactTerminals:   {"terminal_open"},
+			nativemanifest.ResourceFactCommandJobs: {"command"},
+		},
 	}
 	testutil.FailErr(t, "controls in one family", valid.ValidateFamilies())
 
@@ -116,7 +120,9 @@ func TestValidateFamiliesRejectsLauncherInControlFamily(t *testing.T) {
 		"terminal":    {"terminal_send"},
 		"command_job": {"command_output"},
 	}
-	for name, cfg := range map[string]nativemanifest.Config{"launcher in family": withLauncher, "controls split": split} {
+	unstarted := valid
+	unstarted.LaunchersByResource = map[string][]string{nativemanifest.ResourceFactCommandJobs: {"command"}}
+	for name, cfg := range map[string]nativemanifest.Config{"launcher in family": withLauncher, "controls split": split, "no launcher": unstarted} {
 		err := cfg.ValidateFamilies()
 		if err == nil || !strings.Contains(err.Error(), nativemanifest.ResourceFactTerminals) {
 			t.Fatalf("%s: err = %v, want a fault naming %s", name, err, nativemanifest.ResourceFactTerminals)

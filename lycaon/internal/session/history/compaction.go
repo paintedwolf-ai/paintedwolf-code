@@ -441,7 +441,7 @@ func (m *Service) SessionContext(ctx context.Context, sessionID string) (api.Ses
 	if err != nil {
 		return api.SessionContextResponse{}, err
 	}
-	_, report, err := m.Assemble(ctx, sess, history, "")
+	_, report, err := m.Assemble(ctx, sess, history)
 	if err != nil {
 		return api.SessionContextResponse{}, err
 	}

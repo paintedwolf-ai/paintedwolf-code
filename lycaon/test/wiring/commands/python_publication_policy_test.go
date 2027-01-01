@@ -86,8 +86,8 @@ func TestParkedReferencePublicationFollowsTheSettledProgram(t *testing.T) {
 	run, ref := pythonRecordSession(t, wiring.WithProgramClock(clock))
 	run.seed(t, "test_publication.py", fmt.Sprintf(`import os
 def test_publication():
-    try: os.stat(%q)
-    except FileNotFoundError: pass
+    try: open(%q)
+    except PermissionError: pass
     print(os.environ["GRAFANA_PASS"])
 `, "/"+uuid.NewString()))
 	duration := toolcontract.ProgramParkThreshold + time.Second

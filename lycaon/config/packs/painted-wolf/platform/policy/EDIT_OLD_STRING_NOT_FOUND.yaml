@@ -3,16 +3,17 @@ id: EDIT_OLD_STRING_NOT_FOUND
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.next_steps, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.total_lines]
+requires_facts: [paintedwolf.changed_by_agents, paintedwolf.changed_by_person, paintedwolf.changed_by_programs, paintedwolf.changed_by_self, paintedwolf.changed_since_read, paintedwolf.changing_agents, paintedwolf.next_steps, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.searched_part, paintedwolf.searched_text_differs, paintedwolf.total_lines, paintedwolf.unchanged_since_read]
 when: paintedwolf.rejection_code == "EDIT_OLD_STRING_NOT_FOUND"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:write
 message: searched text not found in file
-what: 'Nothing was written: no line of {{ paintedwolf.path }} ({{ paintedwolf.total_lines }} lines) matches the searched text.'
-cause: The searched text must match the file as it is now. Stale text, displayed line labels or changed indentation can prevent a match.
+what: 'Nothing was written: no line {% if paintedwolf.searched_part %}that the edit selects in{% else %}of{% endif %} {{ paintedwolf.path }} ({{ paintedwolf.total_lines }} lines) matches the searched text.'
+cause: >-
+  {% if paintedwolf.changed_since_read %}The file changed since your last read.{% if paintedwolf.changed_by_person %} By the person: {{ paintedwolf.changed_by_person }}.{% endif %}{% if paintedwolf.changed_by_agents %} By {{ paintedwolf.changing_agents }}: {{ paintedwolf.changed_by_agents }}.{% endif %}{% if paintedwolf.changed_by_self %} By your own earlier edits: {{ paintedwolf.changed_by_self }}.{% endif %}{% if paintedwolf.changed_by_programs %} By a program that a command started, or outside Painted Wolf Code: {{ paintedwolf.changed_by_programs }}.{% endif %}{% endif %}{% if paintedwolf.unchanged_since_read %}The file did not change since your last read.{% if paintedwolf.searched_text_differs %} So the searched text differs from the text of the file, for example by a displayed line label or by indentation.{% endif %}{% endif %}{% if not paintedwolf.changed_since_read %}{% if not paintedwolf.unchanged_since_read %}The searched text must match the file as it is now, without displayed line labels and with the same indentation.{% endif %}{% endif %}{% if paintedwolf.searched_part %} The edit searched only the lines that its address selects, so the text may be on another line.{% endif %}
 why: Repeating the same search cannot resolve this miss.
-fix: Read {{ paintedwolf.path }} and check whether the intended change is still needed. If it is, search for text copied from the file, without displayed line labels.
+fix: Read {{ paintedwolf.path }}{% if paintedwolf.changed_since_read %} again{% endif %} and check whether the intended change is still needed. If it is, search for text copied from the file, without displayed line labels.{% if paintedwolf.searched_part %} Also check that the address selects its line.{% endif %}
 instead: '{{ paintedwolf.next_steps }} Do not replace the whole file to bypass a missing match.'
 x-paintedwolf-scenarios:
   - id: default
@@ -22,3 +23,25 @@ x-paintedwolf-scenarios:
       source_history_offered: true
       tool: command
       total_lines: 120
+  - id: changed_by_agent
+    vars:
+      path: config/app.env
+      tool: command
+      total_lines: 120
+      changed_since_read: [config/app.env]
+      changed_by_agents: [config/app.env]
+      changing_agents: [implement-1]
+  - id: unchanged
+    vars:
+      path: config/app.env
+      tool: command
+      total_lines: 120
+      unchanged_since_read: [config/app.env]
+      searched_text_differs: [config/app.env]
+  - id: some_lines
+    vars:
+      path: config/app.env
+      tool: command
+      total_lines: 120
+      searched_part: [config/app.env]
+      unchanged_since_read: [config/app.env]

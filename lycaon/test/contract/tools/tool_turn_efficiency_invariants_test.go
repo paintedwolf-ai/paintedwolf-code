@@ -4,7 +4,6 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/nativemanifest"
@@ -13,86 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolschema"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
-
-// Batch opt-ins are explicit through catalog, schema, and runtime contracts.
-func TestToolBatchOptInsStayExplicitThroughTheRuntime(t *testing.T) {
-	t.Parallel()
-	cfg, schemas := loadToolEfficiencyCatalog(t)
-	if err := cfg.ValidateToolContracts(); err != nil {
-		t.Fatalf("ValidateToolContracts: %v", err)
-	}
-
-	tools := sortedMapKeys(cfg.BatchOptInArg)
-	if len(tools) == 0 {
-		t.Fatal("native catalog has no batch opt-ins — this contract is checking nothing")
-	}
-	for _, tool := range tools {
-		optInArg := cfg.BatchOptInArg[tool]
-		t.Run(tool, func(t *testing.T) {
-			t.Parallel()
-			meta := requireToolSchema(t, schemas, tool)
-			optIn := requireSchemaProperty(t, meta.ArgsSchema, tool, optInArg)
-			if got := optIn["type"]; got != "boolean" {
-				t.Fatalf("%s.%s type = %v, want boolean", tool, optInArg, got)
-			}
-			if value, present := optIn["default"]; !present || value != false {
-				t.Fatalf("%s.%s default = %v, present=%v; opt-in batching must default false", tool, optInArg, value, present)
-			}
-			if description, _ := optIn["description"].(string); strings.TrimSpace(description) == "" {
-				t.Fatalf("%s.%s has no model-facing description", tool, optInArg)
-			}
-			if schemaRequires(meta.ArgsSchema, optInArg) {
-				t.Fatalf("%s.%s is required; omission must preserve serial execution", tool, optInArg)
-			}
-			if !slices.Contains(cfg.Properties.GrantIdentityNeutralArgs[tool], optInArg) {
-				t.Fatalf("%s.%s changes scheduling, not authority; add it to grant_identity_neutral_args", tool, optInArg)
-			}
-
-			compiled, ok := toolcontract.Lookup(tool)
-			if !ok {
-				t.Fatalf("%s has no compiled tool contract — run ./task codegen:native-tool-contracts", tool)
-			}
-			if compiled.Batch != toolcontract.BatchSameTool || compiled.BatchOptInArg != optInArg {
-				t.Fatalf("%s compiled batch contract = (%v, %q), want (same_tool, %q)", tool, compiled.Batch, compiled.BatchOptInArg, optInArg)
-			}
-			if compiled.BatchConcurrencyLimit != cfg.BatchConcurrencyLimit[tool] || compiled.BatchSerialWhenArg != cfg.BatchSerialWhenArg[tool] {
-				t.Fatalf("%s compiled batch bounds drifted from the catalog — run ./task codegen:native-tool-contracts", tool)
-			}
-			if compiled.ConcurrentFor(nil) || compiled.ConcurrentFor(map[string]any{optInArg: false}) {
-				t.Fatalf("%s executes siblings concurrently without an explicit true opt-in", tool)
-			}
-			optedIn := map[string]any{optInArg: true}
-			if !compiled.ConcurrentFor(optedIn) {
-				t.Fatalf("%s ignores its explicit batch opt-in", tool)
-			}
-			if !toolcontract.BatchGroupableCalls(tool, optedIn, compiled, tool, optedIn, compiled) {
-				t.Fatalf("%s opted-in siblings are not groupable", tool)
-			}
-			if toolcontract.BatchGroupableCalls(tool, optedIn, compiled, tool, nil, compiled) {
-				t.Fatalf("%s groups an opted-in call with a serial sibling", tool)
-			}
-
-			if serialArg := cfg.BatchSerialWhenArg[tool]; serialArg != "" {
-				requireSchemaProperty(t, meta.ArgsSchema, tool, serialArg)
-				withSerialArg := map[string]any{optInArg: true, serialArg: nil}
-				if compiled.ConcurrentFor(withSerialArg) {
-					t.Fatalf("%s.%s presence must override the batch opt-in", tool, serialArg)
-				}
-			}
-		})
-	}
-	for i, leftName := range tools {
-		left, _ := toolcontract.Lookup(leftName)
-		leftArgs := map[string]any{cfg.BatchOptInArg[leftName]: true}
-		for _, rightName := range tools[i+1:] {
-			right, _ := toolcontract.Lookup(rightName)
-			rightArgs := map[string]any{cfg.BatchOptInArg[rightName]: true}
-			if toolcontract.BatchGroupableCalls(leftName, leftArgs, left, rightName, rightArgs, right) {
-				t.Errorf("opt-in same-tool batches crossed tool identities: %s with %s", leftName, rightName)
-			}
-		}
-	}
-}
 
 // Catalog batch caps fit within the process-wide ceiling.
 func TestToolBatchCapsStayWithinTheHostCeiling(t *testing.T) {
@@ -181,15 +100,6 @@ func sortedMapKeys[V any](values map[string]V) []string {
 	}
 	sort.Strings(keys)
 	return keys
-}
-
-func requireToolSchema(t *testing.T, schemas *toolschema.Config, tool string) toolschema.Meta {
-	t.Helper()
-	meta, ok := schemas.ToolMeta(tool)
-	if !ok {
-		t.Fatalf("%s has invocation metadata but no model-facing schema", tool)
-	}
-	return meta
 }
 
 func requireSchemaProperty(t *testing.T, schema map[string]any, tool, property string) map[string]any {

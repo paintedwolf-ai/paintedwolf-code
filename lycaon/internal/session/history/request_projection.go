@@ -26,9 +26,7 @@ func isProjectedHistoryMetadata(row api.Message) bool {
 	return isCompactionSummaryOrCheckpoint(row) ||
 		row.RequestAssembly.Role.Properties().Metadata ||
 		messageview.IsHistoryCoverageNotice(row) ||
-		row.ID == "host-context-trim-notice" ||
-		row.ID == "host-skill-procedure" ||
-		row.ID == "host-skill-pointer"
+		row.ID == "host-context-trim-notice"
 }
 
 type interleavedFrameRow struct {

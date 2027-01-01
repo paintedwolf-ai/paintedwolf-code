@@ -143,6 +143,8 @@ func invocationDomainBindings() []domainFactBinding {
 			func(gc *GuardContext) bool { return gc.Invocation.GitChangeUnrecorded }),
 		bindScalar(KeyPythonOutsideAttempts, srcEvent, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) int64 { return gc.Invocation.PythonOutsideAttempts }),
+		bindScalar(KeyPythonOutsideLooks, srcEvent, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) int64 { return gc.Invocation.PythonOutsideLooks }),
 		bindScalar(KeyPythonOutsideReadRoute, srcEvent, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) string {
 				if !gc.Invocation.PythonOutsideReadRoute.Valid() {

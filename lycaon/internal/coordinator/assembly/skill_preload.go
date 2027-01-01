@@ -2,9 +2,11 @@ package assembly
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/coordinator/turnload"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -26,105 +28,124 @@ func (e *turnContextAssembler) skillGuidanceReader(ctx context.Context, sess *ap
 	return r, err == nil && r.Valid()
 }
 
-func (e *turnContextAssembler) skillProcedureWithTool(ctx context.Context, sess *api.Session, profileID string, frame inject.CoordinatorTurnFrame, history []api.Message, turn *TurnAssemblyScratch) (api.Message, string, bool) {
+// turnSkill renders the guidance the turn was given: the procedure the host
+// read, or else the line that names the skill. standing is the procedure of an
+// earlier turn that history still holds; its text is not sent again.
+func (e *turnContextAssembler) turnSkill(ctx context.Context, sess *api.Session, profileID string, frame inject.CoordinatorTurnFrame, history []api.Message, turn *TurnAssemblyScratch, standing func(name, body string) string) (row skillRow, tool string, ok bool) {
 	deps := e.deps
-	if deps.Skills == nil || deps.Injects == nil || sess == nil {
-		return api.Message{}, "", false
-	}
-	preload := deps.Skills.SkillPreload(sess.ID)
-	if preload == nil || strings.TrimSpace(preload.Body) == "" {
-		return api.Message{}, "", false
-	}
 	reader, ok := e.skillGuidanceReader(ctx, sess, frame, history, turn)
 	if !ok {
-		return api.Message{}, "", false
+		return skillRow{}, "", false
 	}
-	block, err := inject.RenderSkillProcedureBlock(ctx, deps.Injects, reader, sess.ID, profileID, *preload)
-	if err != nil || block == "" {
-		return api.Message{}, "", false
-	}
-	return api.Message{ID: "host-skill-procedure", RequestAssembly: requestframe.State{Role: requestframe.SkillProcedure}, Role: api.MessageRoleSystem, Content: block,
-		Origin: api.MessageOriginHost, Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted}, preload.Tool, true
-}
-
-// skillPointerInject names, in one line, the skill a turn's first loadable
-// tool call fitted without reading it. A read skill supersedes the pointer.
-func (e *turnContextAssembler) skillPointerInject(ctx context.Context, sess *api.Session, profileID string, frame inject.CoordinatorTurnFrame, history []api.Message, turn *TurnAssemblyScratch) (api.Message, bool) {
-	deps := e.deps
-	if deps.Skills == nil || deps.Injects == nil || sess == nil {
-		return api.Message{}, false
-	}
-	if deps.Skills.SkillPreload(sess.ID) != nil {
-		return api.Message{}, false
-	}
-	pointer := deps.Skills.SkillPointer(sess.ID)
-	if pointer == nil {
-		return api.Message{}, false
-	}
-	reader, ok := e.skillGuidanceReader(ctx, sess, frame, history, turn)
-	if !ok {
-		return api.Message{}, false
-	}
-	block, err := inject.RenderSkillPointerBlock(ctx, deps.Injects, reader, sess.ID, profileID, *pointer)
-	if err != nil || block == "" {
-		return api.Message{}, false
-	}
-	return api.Message{ID: "host-skill-pointer", RequestAssembly: requestframe.State{Role: requestframe.SkillPointer}, Role: api.MessageRoleSystem, Content: block,
-		Origin: api.MessageOriginHost, Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted}, true
-}
-
-// interleaveSkillGuidance anchors a turn's preloaded skill procedure or pointer
-// in history at the turn opener or the triggering tool batch, so it remains at
-// one fixed position in the cached prefix and compacts with history.
-func (e *turnContextAssembler) interleaveSkillGuidance(ctx context.Context, sess *api.Session, profileID string, frame inject.CoordinatorTurnFrame, history []api.Message, turn *TurnAssemblyScratch, messages []api.Message) []api.Message {
-	if len(messages) == 0 {
-		return messages
-	}
-	openerIdx := api.UserIntentBoundary(messages) - 1
-	if openerIdx < 0 {
-		return messages
-	}
-	block, tool, ok := e.skillProcedureWithTool(ctx, sess, profileID, frame, history, turn)
-	if !ok {
-		block, ok = e.skillPointerInject(ctx, sess, profileID, frame, history, turn)
-		if !ok {
-			return messages
+	var pointer turnload.SkillRank
+	if preload := deps.Skills.SkillPreload(sess.ID); preload != nil {
+		if strings.TrimSpace(preload.Body) == "" {
+			return skillRow{}, "", false
 		}
-		tool = "*"
-	}
-	insertAt := openerIdx + 1
-	if tool == "" {
-		if insertAt < len(messages) && isCompactedOrOmittedTurnBoundary(messages[insertAt]) {
-			return messages
+		row.procedureID = standing(preload.Name, preload.Body)
+		if row.procedureID == "" {
+			row.body = preload.Body
+			block, err := inject.RenderSkillProcedureBlock(ctx, deps.Injects, reader, sess.ID, profileID, *preload)
+			row.message = skillMessage("host-skill-procedure", requestframe.SkillProcedure, block)
+			return row, preload.Tool, err == nil && block != ""
 		}
+		pointer, tool = turnload.SkillRank{Name: preload.Name}, preload.Tool
+	} else if selected := deps.Skills.SkillPointer(sess.ID); selected != nil {
+		pointer, tool = *selected, "*"
 	} else {
-		if afterIdx := firstToolBatchEndInTurn(messages, openerIdx+1, tool); afterIdx > insertAt {
-			insertAt = afterIdx
-		} else if insertAt < len(messages) && isCompactedOrOmittedTurnBoundary(messages[insertAt]) {
-			return messages
+		return skillRow{}, "", false
+	}
+	block, err := inject.RenderSkillPointerBlock(ctx, deps.Injects, reader, sess.ID, profileID, pointer, row.procedureID != "")
+	row.message = skillMessage("host-skill-pointer", requestframe.SkillPointer, block)
+	return row, tool, err == nil && block != ""
+}
+
+func skillMessage(id string, role requestframe.Role, text string) api.Message {
+	return api.Message{ID: id, RequestAssembly: requestframe.State{Role: role}, Role: api.MessageRoleSystem, Content: text,
+		Origin: api.MessageOriginHost, Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted}
+}
+
+// turnSkillSelection names what the host gave the current turn.
+func (e *turnContextAssembler) turnSkillSelection(sessionID string) (skillSelection, bool) {
+	skills := e.deps.Skills
+	if preload := skills.SkillPreload(sessionID); preload != nil {
+		return skillSelection{turn: skills.SkillTurn(sessionID), skill: preload.Name, procedure: true}, true
+	}
+	if pointer := skills.SkillPointer(sessionID); pointer != nil {
+		return skillSelection{turn: skills.SkillTurn(sessionID), skill: pointer.Name}, true
+	}
+	return skillSelection{}, false
+}
+
+// interleaveSkillGuidance places the skill guidance of this turn and of every
+// earlier turn in history. New guidance follows the request or the tool results
+// that selected it and keeps that place.
+func (e *turnContextAssembler) interleaveSkillGuidance(ctx context.Context, sess *api.Session, profileID string, frame inject.CoordinatorTurnFrame, history []api.Message, turn *TurnAssemblyScratch, messages []api.Message) []api.Message {
+	if len(messages) == 0 || sess == nil || e.deps.Skills == nil || e.deps.Injects == nil {
+		return messages
+	}
+	rows := e.cache.deliveredTo(sess.ID)
+	rows.mu.Lock()
+	defer rows.mu.Unlock()
+	if selection, ok := e.turnSkillSelection(sess.ID); ok {
+		at := rows.standing(selection)
+		if at < 0 || !slices.ContainsFunc(messages, func(m api.Message) bool { return m.ID == rows.skills[at].after }) {
+			e.placeTurnSkill(ctx, sess, profileID, frame, history, turn, messages, rows, selection)
 		}
 	}
-	out := make([]api.Message, 0, len(messages)+1)
-	out = append(out, messages[:insertAt]...)
-	out = append(out, block)
-	out = append(out, messages[insertAt:]...)
+	visible := rows.visible(messages)
+	if len(visible) == 0 {
+		return messages
+	}
+	out := make([]api.Message, 0, len(messages)+len(visible))
+	for _, m := range messages {
+		out = append(out, m)
+		if m.ID == "" {
+			continue
+		}
+		for _, row := range visible[m.ID] {
+			out = append(out, row.message)
+		}
+	}
 	return out
 }
 
-func firstToolBatchEndInTurn(messages []api.Message, from int, tool string) int {
-	for i := from; i < len(messages); i++ {
-		msg := messages[i]
-		if msg.Role != api.MessageRoleAssistant || len(msg.ToolCalls) == 0 {
-			continue
-		}
-		matched := false
-		for _, tc := range msg.ToolCalls {
-			if tool == "*" || tc.Name == tool {
-				matched = true
-				break
+func (e *turnContextAssembler) placeTurnSkill(ctx context.Context, sess *api.Session, profileID string, frame inject.CoordinatorTurnFrame, history []api.Message, turn *TurnAssemblyScratch, messages []api.Message, rows *deliveredRows, selection skillSelection) {
+	opener := api.UserIntentBoundary(messages) - 1
+	if opener < 0 {
+		return
+	}
+	standing := func(name, body string) string {
+		for _, placed := range rows.visible(messages) {
+			for _, row := range placed {
+				if row.skillSelection != selection && row.skill == name && row.body == body {
+					return row.message.ID
+				}
 			}
 		}
-		if !matched {
+		return ""
+	}
+	row, tool, ok := e.turnSkill(ctx, sess, profileID, frame, history, turn, standing)
+	if !ok {
+		return
+	}
+	after := opener
+	if tool != "" {
+		after = max(opener, lastToolBatchEndInTurn(messages, opener+1, tool)-1)
+	}
+	row.skillSelection, row.after, row.atOpening = selection, messages[after].ID, after == opener
+	if row.after == "" || (row.atOpening && after+1 < len(messages) && isCompactedOrOmittedTurnBoundary(messages[after+1])) {
+		return
+	}
+	rows.place(row)
+}
+
+// lastToolBatchEndInTurn returns the index after the results of the turn's
+// latest batch that called tool, or any tool for "*"; 0 without one.
+func lastToolBatchEndInTurn(messages []api.Message, from int, tool string) int {
+	for i := len(messages) - 1; i >= from; i-- {
+		msg := messages[i]
+		if msg.Role != api.MessageRoleAssistant || !slices.ContainsFunc(msg.ToolCalls, func(tc api.ToolCall) bool { return tool == "*" || tc.Name == tool }) {
 			continue
 		}
 		end := i + 1

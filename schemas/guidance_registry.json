@@ -167,7 +167,7 @@
       "branch_instruction": "Resolve the intended job identity before polling or stopping it",
       "category": "recoverable",
       "emit": "guard:tool",
-      "summary": "Handle {{ paintedwolf.handle }} is unavailable to {{ tool }}, although this session has other running jobs."
+      "summary": "Handle {{ paintedwolf.handle }} is unavailable to {{ tool }}. Running in this session: {{ paintedwolf.open_handles }}."
     },
     "BACKGROUND_HANDLE_REQUIRED": {
       "branch_instruction": "Supply the intended returned handle, or use the completed result",
@@ -943,6 +943,12 @@
       "emit": "guard:editor_document",
       "summary": "Read `{{ paintedwolf.path }}` before editing its shared document."
     },
+    "EDIT_DID_NOT_MATCH": {
+      "branch_instruction": "If the file already has the text you want, no edit is needed",
+      "category": "informational",
+      "emit": "guard:edit_unmatched",
+      "summary": "An edit in this call searched for text and found no match.{% if paintedwolf.searched_all %} It searched every line of {{ paintedwolf.searched_all }}.{% endif %}{% if paintedwolf.searched_part %} In {{ paintedwolf.searched_part }}, a search covered only some of the lines, so the text may be elsewhere in the file.{% endif %}{% if paintedwolf.searched_reworked_text %} In {{ paintedwolf.searched_reworked_text }}, a search ran on text that the edit had already changed or moved.{% endif %}"
+    },
     "EDIT_FILE_TOO_LARGE": {
       "branch_instruction": "{% if paintedwolf.admitted_stream_edit_forms %}Change bounded parts with command, or split the file into smaller files{% else %}Report the size dependency, or split the file into smaller files{% endif %}",
       "category": "recoverable",
@@ -959,7 +965,7 @@
       "branch_instruction": "{{ paintedwolf.next_steps }} Do not replace the whole file to bypass a missing match.",
       "category": "recoverable",
       "emit": "guard:write",
-      "summary": "Nothing was written: no line of {{ paintedwolf.path }} ({{ paintedwolf.total_lines }} lines) matches the searched text."
+      "summary": "Nothing was written: no line {% if paintedwolf.searched_part %}that the edit selects in{% else %}of{% endif %} {{ paintedwolf.path }} ({{ paintedwolf.total_lines }} lines) matches the searched text."
     },
     "ENV_KEY_INVALID": {
       "category": "recoverable",
@@ -1023,10 +1029,10 @@
       "summary": "fetch_url refused the destination: {{ paintedwolf.detail }}."
     },
     "FETCH_URL_BODY_TOO_LARGE": {
-      "branch_instruction": "Choose a bounded source",
+      "branch_instruction": "Download it and read it in parts, or hand the address on.",
       "category": "recoverable",
       "emit": "guard:fetch_url",
-      "summary": "fetch_url response exceeded the {{ paintedwolf.max_bytes }}-byte body cap (observed at least {{ paintedwolf.bytes }} bytes)."
+      "summary": "This document or picture is larger than the {{ paintedwolf.max_bytes }} bytes that fetch_url reads."
     },
     "FETCH_URL_BUDGET_EXCEEDED": {
       "branch_instruction": "Use retained evidence until the actual session window permits another fetch",
@@ -1074,7 +1080,7 @@
       "branch_instruction": "Use supported evidence or report the gap.",
       "category": "recoverable",
       "emit": "guard:fetch_url",
-      "summary": "fetch_url cannot read Content-Type {{ paintedwolf.content_type }}."
+      "summary": "fetch_url could not read this {% if paintedwolf.content_type %}`{{ paintedwolf.content_type }}` {% endif %}source."
     },
     "FILE_CHANGE_APPROVAL_UNAVAILABLE": {
       "branch_instruction": "Do not retry the file change through another command while approval is unavailable.",
@@ -1961,7 +1967,7 @@
       "branch_instruction": "Recover the intended target and account for missing page state",
       "category": "recoverable",
       "emit": "guard:visual_page_session",
-      "summary": "No live page matches id {{ paintedwolf.id }} (closed, reaped, or never opened)."
+      "summary": "No live page matches id {{ paintedwolf.id }} (closed, reaped, or never opened).{% if paintedwolf.none_open %} No page is open here.{% endif %}{% if paintedwolf.open_handles %} Open here: {{ paintedwolf.open_handles }}.{% endif %}"
     },
     "PAGE_NOT_RUNNING": {
       "branch_instruction": "Recover the intended page explicitly and preserve state uncertainty",
@@ -2112,6 +2118,11 @@
       "category": "recoverable",
       "emit": "guard:python_runtime_stop",
       "summary": "The Python run stopped when it used a session database as an ordinary file."
+    },
+    "PYTHON_LOOK_OUTSIDE_FOLDERS": {
+      "category": "advisory",
+      "emit": "guard:python",
+      "summary": "This Python cannot see outside its folders, so it reports {% if paintedwolf.python_outside_looks_display %}{{ paintedwolf.python_outside_looks_display }}{% else %}a path there{% endif %} as missing whether or not anything is there."
     },
     "PYTHON_MEMORY_LIMIT_EXCEEDED": {
       "category": "recoverable",
@@ -2528,10 +2539,10 @@
       "summary": "{{ tool }} was not granted read access to {{ paintedwolf.path }}."
     },
     "SANDBOX_SOCKET_PATH_CHANGED": {
-      "branch_instruction": "Re-request after the socket path is stable",
+      "branch_instruction": "Request the socket again after its service has started",
       "category": "recoverable",
       "emit": "guard:sandbox_socket",
-      "summary": "A host-approved socket grant is no longer usable for this invocation."
+      "summary": "The approval for the socket at {{ paintedwolf.path }} does not hold for this call."
     },
     "SANDBOX_SOCKET_PATH_DENIED": {
       "branch_instruction": "Respect this rejection; fresh user direction permits a new approval request",
@@ -2551,6 +2562,7 @@
       "summary": "socket_paths supplied {{ paintedwolf.count }} entries; the request limit is {{ paintedwolf.limit }}."
     },
     "SANDBOX_SOCKET_PATH_NOT_FOUND": {
+      "branch_instruction": "Start the service or correct the path, then request the socket",
       "category": "recoverable",
       "emit": "guard:sandbox_socket",
       "summary": "The host could not find the requested socket at {{ paintedwolf.path }}."
@@ -3184,10 +3196,10 @@
       "summary": "A claim about how a running UI or app behaves has no runtime surface snapshot evidence (page capture for DOM; sealed terminal_capture or held terminal_snapshot for terminal screens). Cited instead: {{ paintedwolf.offenders_sample }}{% if paintedwolf.offenders_omitted %} +{{ paintedwolf.offenders_omitted }} more{% endif %}"
     },
     "SURVEY_PATH_ESCAPE": {
-      "branch_instruction": "Preserve the path boundary; do not respell the path or request pasted protected content",
+      "branch_instruction": "Keep the path as it is; another spelling of it is the same place",
       "category": "recoverable",
       "emit": "guard:survey",
-      "summary": "{{ tool }} could not establish path authority for {{ paintedwolf.path }}."
+      "summary": "{{ tool }} did not open {{ paintedwolf.path }}."
     },
     "SYNTAX_CHECK_OVERRIDDEN": {
       "branch_instruction": "Retain the recorded override when reviewing this change",
@@ -3261,7 +3273,7 @@
       "branch_instruction": "Do not retry the same call",
       "category": "recoverable",
       "emit": "guard:task",
-      "summary": "Another worker in this session already has that name."
+      "summary": "Worker {{ paintedwolf.worker }} already exists in this session{% if paintedwolf.state %} and is {{ paintedwolf.state }}{% endif %}. No worker was started."
     },
     "TERMINAL_CAP_REACHED": {
       "branch_instruction": "Retry the requested start only after capacity is available; this refused start created no process",
@@ -3285,7 +3297,7 @@
       "branch_instruction": "Keep command handles and terminal ids on their corresponding tools",
       "category": "recoverable",
       "emit": "guard:terminal_session",
-      "summary": "{% if paintedwolf.terminal_not_pty %}Handle {{ paintedwolf.id }} belongs to a command, not a terminal.{% else %}No terminal in this session matches id {{ paintedwolf.id }}.{% endif %}"
+      "summary": "{% if paintedwolf.terminal_not_pty %}Handle {{ paintedwolf.id }} belongs to a command, not a terminal.{% else %}No terminal in this session matches id {{ paintedwolf.id }}.{% endif %}{% if paintedwolf.none_open %} No terminal is open here.{% endif %}{% if paintedwolf.open_handles %} Open here: {{ paintedwolf.open_handles }}.{% endif %}"
     },
     "TERMINAL_NOT_RUNNING": {
       "branch_instruction": "Preserve the exited process outcome before deciding whether another process is needed",
@@ -3554,7 +3566,7 @@
       "branch_instruction": "Do not pass a command handle, PID, or worker name where a watch handle is required",
       "category": "recoverable",
       "emit": "guard:watch",
-      "summary": "Handle {{ paintedwolf.handle }} does not name a watch owned by this session or worker job."
+      "summary": "Handle {{ paintedwolf.handle }} does not name a watch owned by this session or worker job.{% if paintedwolf.none_open %} No watch is open here.{% endif %}{% if paintedwolf.open_handles %} Open here: {{ paintedwolf.open_handles }}.{% endif %}"
     },
     "WATCH_REPEAT_UNSUPPORTED": {
       "branch_instruction": "Do not mark one-shot completion conditions as repeating",

@@ -4,7 +4,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/session/promptassembly"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -36,6 +35,7 @@ func TestAssemblePromptHistoryOverlayReviewKeepsSourceEvidence(t *testing.T) {
 	for _, call := range []api.ToolCall{
 		{ID: "read-before", Name: "read", Args: map[string]any{"path": "README.md"}},
 		{ID: "preview", Name: "preview_overlay", Args: map[string]any{"overlay_id": "worker"}},
+		{ID: "preview-again", Name: "preview_overlay", Args: map[string]any{"overlay_id": "worker"}},
 		{ID: "read-after", Name: "read", Args: map[string]any{"path": "test_status.py"}},
 	} {
 		messages = append(messages,
@@ -47,7 +47,7 @@ func TestAssemblePromptHistoryOverlayReviewKeepsSourceEvidence(t *testing.T) {
 	cfg := compaction.DefaultCompactionConfig()
 	cfg.Enabled, cfg.HardCeilingTokens = true, 8000
 	out, _ := promptassembly.Assemble(nil, messages, promptassembly.Config{
-		SurfaceID: surface.SurfaceImplementOverlayPromote, CompactionConfig: cfg,
+		CompactionConfig: cfg,
 	})
 	if len(out) != len(messages) {
 		t.Fatalf("small review exchange lost rows: got %d want %d", len(out), len(messages))

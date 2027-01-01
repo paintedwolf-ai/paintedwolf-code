@@ -1,0 +1,44 @@
+package projectpaths
+
+import (
+	"context"
+	"path/filepath"
+
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
+)
+
+// ReadReview asks a person about reading path and returns the access a yes gives.
+type ReadReview func(ctx context.Context, tc tools.ToolContext, path string) (tools.ToolContext, error)
+
+// Reviewable reports a refused absolute path outside the attached folders that
+// an approval could open. Worker branches and engine state never ask.
+func Reviewable(tc tools.ToolContext, err error, path string, write bool) bool {
+	reject := toolrejection.AsToolReject(err)
+	return reject != nil && reject.Code == policycode.SurveyPathEscape && filepath.IsAbs(path) &&
+		tc.Source.WorkerBranchRoot == "" &&
+		!confine.ControlPlanePathDenied(path, write, tc.Host.SessionScratchDir, tc.Host.SessionOutputDir)
+}
+
+// Reviewed gives the frame that a yes about the refused operand opens. It
+// returns the refusal when no answer could open the place.
+func (p *ProgramPaths) Reviewed(ctx context.Context, operand string, refusal error, review ReadReview) (*ProgramPaths, error) {
+	path := p.absolute(operand)
+	if review == nil || !Reviewable(p.context, refusal, path, false) {
+		return nil, refusal
+	}
+	tc, err := review(ctx, p.context, path)
+	if err != nil {
+		return nil, err
+	}
+	return p.Rebind(ctx, tc)
+}
+
+func (p *ProgramPaths) absolute(operand string) string {
+	if filepath.IsAbs(operand) {
+		return operand
+	}
+	return filepath.Join(p.cwd.Resolved.Abs, operand)
+}
