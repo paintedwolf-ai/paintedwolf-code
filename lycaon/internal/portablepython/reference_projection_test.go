@@ -33,14 +33,16 @@ func TestPythonEchoProjectionCountsNewlyScreenedReferences(t *testing.T) {
 	}
 }
 
-// The inline part of a long output ends at a whole character.
-func TestInlinePythonOutputEndsAtACharacter(t *testing.T) {
-	const budget = 8
+// The inline part of a long output is its start and its end, cut at whole
+// characters.
+func TestInlinePythonOutputKeepsStartAndEnd(t *testing.T) {
+	const budget = 15
 	s := Service{inlineBudget: budget}
 	for _, c := range []struct{ text, want string }{
-		{"1234567界 and more", "1234567"},
-		{"12345界 and more", "12345界"},
-		{"12345678", "12345678"},
+		{"first1 and more, last1", "first1… last1"},
+		{"first界 and more 界last", "first…last"},
+		{"fir界 and more 界las", "fir界…界las"},
+		{"123456789012345", "123456789012345"},
 	} {
 		resp := ToolResponse{Stdout: c.text, Stderr: c.text}
 		s.screenResponseOutput(t.Context(), ToolRequest{}, &resp, pythonevidence.ViewerScope{}, "test", pythonevidence.TestSecretScreener{}, nil)
