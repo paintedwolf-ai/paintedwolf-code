@@ -84,7 +84,8 @@ func (t *MoveTool) Move(ctx context.Context, in MoveInput, tctx tools.ToolContex
 				continue
 			}
 		}
-		// Each pair has its own answer. A move by copy and delete asks it here once.
+		// The caller of several moves settled all of them before the first. A move by
+		// copy and delete asks about a folder here once.
 		tctx := tctx
 		if info, statErr := os.Lstat(srcResolved.Abs); statErr == nil && info.IsDir() {
 			if tctx, err = reviewRuledTree(ctx, tctx, in.Memory, api.SourceChangeOpRename, srcResolved, dstResolved.Abs); err != nil {

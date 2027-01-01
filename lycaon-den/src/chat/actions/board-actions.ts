@@ -1,6 +1,6 @@
 import type { LycaonClient } from "../../api/client.ts";
 import type { Project } from "../../api/types.ts";
-import { boardAtWorkflowEpoch } from "../../store/board-sync.ts";
+import { boardSinceWorkflowMark, workflowMark } from "../../store/board-sync.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import { isLoaded, valueOf, loading, loadFailed } from "../../store/load-state.ts";
 import { loadPendingCheckpointsForSessionView } from "../checkpoint/checkpoint-session-scope.ts";
@@ -109,13 +109,13 @@ export function refreshBoardSnapshot(
   const existing = flights.get(key);
   const epoch = appStore.state.sessionViewEpoch;
   const eventEpoch = appStore.state.boardEventEpoch;
-  const workflowEventEpoch = appStore.state.workflowEventEpoch;
+  const mark = workflowMark(appStore.state);
   const workerEventEpoch = appStore.state.workerEventEpochs[sid] ?? 0;
   if (
     existing?.client === client &&
     existing.sessionViewEpoch === epoch &&
     existing.boardEventEpoch === eventEpoch &&
-    existing.workflowEventEpoch === workflowEventEpoch &&
+    existing.workflowEventEpoch === mark.epoch &&
     existing.workerEventEpoch === workerEventEpoch
   ) {
     return existing.promise;
@@ -134,7 +134,7 @@ export function refreshBoardSnapshot(
           epoch,
           eventEpoch,
           workerEventEpoch,
-          boardAtWorkflowEpoch(board, workflowEventEpoch, appStore.state.workflowEventEpoch),
+          boardSinceWorkflowMark(board, mark, appStore.state),
         );
       }
     })
@@ -152,7 +152,7 @@ export function refreshBoardSnapshot(
     promise: flight,
     sessionViewEpoch: epoch,
     boardEventEpoch: eventEpoch,
-    workflowEventEpoch,
+    workflowEventEpoch: mark.epoch,
     workerEventEpoch,
   });
   return flight;

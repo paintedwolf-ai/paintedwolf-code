@@ -7,6 +7,7 @@ import (
 	"path"
 	"sort"
 	"strconv"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 )
@@ -87,16 +88,20 @@ func (e *planEntry) unsettled() *planEntry {
 	return open
 }
 
-// planSettlementLocked compares the files and folders that the program found
-// with those it leaves, and lists the publications that lead from one to the
-// other. Each one names paths as they are when its turn comes.
-func (a *OverlayAdapter) planSettlementLocked(ctx context.Context) ([]survivingMutation, error) {
-	p := &settlePlan{
+func newSettlePlan(a *OverlayAdapter) *settlePlan {
+	return &settlePlan{
 		a:        a,
 		occupied: make(map[place]*planEntry),
 		contents: make(map[*planEntry]map[*planEntry]bool),
 		used:     make(map[CanonicalKey]bool),
 	}
+}
+
+// planSettlementLocked compares the files and folders that the program found
+// with those it leaves, and lists the publications that lead from one to the
+// other. Each one names paths as they are when its turn comes.
+func (a *OverlayAdapter) planSettlementLocked(ctx context.Context) ([]survivingMutation, error) {
+	p := newSettlePlan(a)
 	p.collectLocked()
 	if err := p.order(ctx); err != nil {
 		return nil, err
@@ -388,7 +393,13 @@ func (p *settlePlan) stageOne(ctx context.Context) error {
 	return nil
 }
 
+// maxAsideBase keeps a temporary name within the 255 bytes that file systems allow.
+const maxAsideBase = 200
+
 func (a *OverlayAdapter) pickFreeStagingTarget(ctx context.Context, dir pythonruntime.CanonicalTarget, base string, used map[CanonicalKey]bool) (pythonruntime.CanonicalTarget, CanonicalKey, error) {
+	if len(base) > maxAsideBase {
+		base = strings.ToValidUTF8(base[:maxAsideBase], "")
+	}
 	for attempt := 1; attempt <= 1000; attempt++ {
 		cand := dir
 		cand.RelPath = path.Join(dir.RelPath, ".pw-swap-"+base+"-"+strconv.Itoa(attempt))
@@ -402,12 +413,12 @@ func (a *OverlayAdapter) pickFreeStagingTarget(ctx context.Context, dir pythonru
 				continue
 			}
 			if errno != pythonruntime.ErrnoENOENT {
-				return pythonruntime.CanonicalTarget{}, CanonicalKey{}, fmt.Errorf("probe staging path %s: %w", cand.RelPath, errno)
+				return pythonruntime.CanonicalTarget{}, CanonicalKey{}, fmt.Errorf("files trade places, and %s cannot be moved aside: %w", base, errno)
 			}
 		}
 		return cand, key, nil
 	}
-	return pythonruntime.CanonicalTarget{}, CanonicalKey{}, fmt.Errorf("no free hidden staging name in %s for %s", dir.RelPath, base)
+	return pythonruntime.CanonicalTarget{}, CanonicalKey{}, fmt.Errorf("files trade places, and no name is free to move %s aside", base)
 }
 
 // recordRemovalLocked notes that a file or folder the program found is gone

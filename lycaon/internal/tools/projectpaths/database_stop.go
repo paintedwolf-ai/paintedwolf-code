@@ -115,6 +115,8 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 				data["records_only_coordinator"] = true
 			case recordrelations.OnlyReviewerRows:
 				data["records_only_reviewer"] = true
+			case recordrelations.WithoutReader:
+				data["records_without_reader"] = true
 			}
 		}
 		code = policycode.CommandRecordsNotAvailable

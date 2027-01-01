@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -288,4 +290,100 @@ func recordedLinesFault(t *testing.T, reach toolreach.Request, output string, bu
 		return fmt.Sprintf("complete %v with %d of %d lines", complete, kept, len(printed))
 	}
 	return ""
+}
+
+// A result that is cut again, once or twice, says which part of the stream it
+// still shows, and its recorded lines are the lines of the stream.
+func TestWindowsDescribeAResultCutAgain(t *testing.T) {
+	reach := sedDeliveryReach(t)
+	numbered := func(from, to int, format string) string {
+		var b strings.Builder
+		for i := from; i <= to; i++ {
+			fmt.Fprintf(&b, format, i)
+		}
+		return b.String()
+	}
+	streams := map[string]string{
+		"short lines":            numbered(1, 3000, "line %d\n"),
+		"no last line break":     numbered(1, 3000, "line %d\n") + "the end",
+		"wide characters":        numbered(1, 1500, "界 %d 🐺\n"),
+		"one line":               strings.Repeat("0123456789", 3000),
+		"a long first line":      strings.Repeat("x", 20000) + "\n" + numbered(2, 1500, "line %d\n"),
+		"a long last line":       numbered(1, 1500, "line %d\n") + strings.Repeat("x", 20000),
+		"empty lines":            strings.Repeat("\n", 20000),
+		"bytes that are no text": strings.Repeat("\xff\xfe ok\n", 4000),
+	}
+	for name, stream := range streams {
+		for _, budget := range []int{12 << 10, 64 << 10} {
+			for _, ended := range []bool{true, false} {
+				for _, limits := range [][]int{{2048}, {3000}, {9000}, {9000, 2048}, {2048, 1500}} {
+					t.Run(fmt.Sprintf("%s/%d/%v/%v", name, budget, ended, limits), func(t *testing.T) {
+						sample, err := Read(strings.NewReader(stream), budget)
+						testutil.FailErr(t, "sample", err)
+						stdout, window, _, err := sample.Window(t.Context(), reach, Stream{Name: evidence.StreamStdout, Path: "$output/prog-1.stdout", Complete: ended})
+						testutil.FailErr(t, "window", err)
+						raw, err := json.Marshal(map[string]any{"program_id": "prog-1", "state": api.CommandProgramStateCompleted, "status": 0, "stdout": stdout, "stderr": "",
+							"outputs": []api.CommandProgramOutputWindow{window}})
+						testutil.FailErr(t, "encode outcome", err)
+						outcome := string(raw)
+						if len(outcome) <= slices.Min(limits) {
+							return
+						}
+						for _, limit := range limits {
+							outcome, _ = tooloutput.FitWireJSON(outcome, limit)
+						}
+						describesShown(t, stream, outcome, ended)
+					})
+				}
+			}
+		}
+	}
+}
+
+func describesShown(t *testing.T, stream, outcome string, ended bool) {
+	t.Helper()
+	var shown struct {
+		Stdout          string
+		StdoutTruncated bool `json:"stdout_truncated"`
+		Outputs         []map[string]any
+	}
+	testutil.FailErr(t, "decode outcome", json.Unmarshal([]byte(outcome), &shown))
+	status := 0
+	receipt := &api.CommandProgramReceipt{ID: "prog-1", ParentReceiptID: "receipt-1", State: api.CommandProgramStateCompleted, StatusCode: &status}
+	recorded, complete := evidence.BuildProgramObservation(toolcontract.ToolCommand, receipt, outcome).RecordedLines()
+	if !shown.StdoutTruncated || len(shown.Outputs) != 1 {
+		t.Fatalf("the result was not cut: %.300s", outcome)
+	}
+	if complete {
+		t.Fatal("a cut result counts as complete")
+	}
+	raw, err := json.Marshal(shown.Outputs[0])
+	testutil.FailErr(t, "encode window", err)
+	var window api.CommandProgramOutputWindow
+	testutil.FailErr(t, "decode window", json.Unmarshal(raw, &window))
+	if !window.Truncated || window.Complete != ended {
+		t.Fatalf("window %+v", window)
+	}
+	if _, placed := shown.Outputs[0]["head_end_byte"]; !placed {
+		if _, counted := shown.Outputs[0]["omitted_lines"]; counted || len(recorded) != 0 || !strings.Contains(stream, "\xff") {
+			t.Fatalf("window without positions: %+v", window)
+		}
+		return
+	}
+	head, tail := stream[:window.HeadEndByte], stream[window.TailStartByte:]
+	if shown.Stdout != head+"…"+tail && shown.Stdout != head+"…\n"+tail {
+		t.Fatalf("window %+v does not describe %q", window, shown.Stdout)
+	}
+	if window.OmittedBytes != window.TailStartByte-window.HeadEndByte {
+		t.Fatalf("omitted bytes in %+v", window)
+	}
+	printed := textfile.SplitLines(stream)
+	for _, line := range recorded {
+		if line.Number > int64(len(printed)) || line.Text != printed[line.Number-1] {
+			t.Fatalf("line %d is recorded as %q", line.Number, line.Text)
+		}
+	}
+	if len(recorded) != len(printed)-window.OmittedLines {
+		t.Fatalf("%d lines are recorded, the window omits %d of %d", len(recorded), window.OmittedLines, len(printed))
+	}
 }

@@ -39,6 +39,7 @@ func (r *ProgramRuntime) continueProgram(ctx context.Context, e *programEvaluati
 			go func() {
 				<-ending.done
 				ending.releaseNotices()
+				tools.ReleaseFires(run.tc.Effects.Out.TakeShownFires())
 			}()
 		}
 		return "", err
@@ -72,6 +73,7 @@ func (r *ProgramRuntime) startProgramJob(ctx context.Context, e *programEvaluati
 	supervisor := r.Supervisor
 	programID := run.root.Identity.ProgramID
 	attached := make(chan error, 1)
+	named := make(chan string, 1)
 	registry, session := r.Supervisor.Background, run.tc.Identity.SessionID
 	var stamped confine.StampedRefusal
 	handle, err := e.stages.Bind(func(history bgprocess.ProgramHistory, observed confine.SandboxRefusals) (string, error) {
@@ -103,6 +105,8 @@ func (r *ProgramRuntime) startProgramJob(ctx context.Context, e *programEvaluati
 				}
 				<-ending.done
 				r.recordDetachedSettlement(context.WithoutCancel(ctx), run, ending)
+				// The fires are in the output of this job, whose end tells of it.
+				tools.LeaveFiresWithJob(context.WithoutCancel(ctx), <-named, ending.fires)
 				endReturned := delivery != nil && !<-delivery
 				settled := ending.jobResult(run)
 				settled.EndReturned = endReturned
@@ -112,6 +116,7 @@ func (r *ProgramRuntime) startProgramJob(ctx context.Context, e *programEvaluati
 	}, func(handle string) *programstages.Job {
 		return programstages.JobOf(context.WithoutCancel(ctx), registry, session, handle)
 	})
+	named <- handle
 	if err != nil {
 		return "", confine.StampedRefusal{}, err
 	}

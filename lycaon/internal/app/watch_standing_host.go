@@ -3,21 +3,20 @@ package app
 import (
 	"context"
 	"database/sql"
-
-	"github.com/google/uuid"
-
 	"encoding/json"
 	"errors"
 	"log/slog"
 	"strings"
 	"sync"
-	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/cost"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/hostzone"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
@@ -259,10 +258,7 @@ func standingSessionTargetCheck(b *serveBuilder, ctx context.Context, projectID,
 }
 
 func standingProjectDefaults(b *serveBuilder, roots []string) (string, string, string) {
-	tz := time.Local.String()
-	if tz == "" || strings.EqualFold(tz, "Local") {
-		tz = "UTC"
-	}
+	tz := hostzone.Resolve("")
 
 	modelID := ""
 	if b.providers.Service != nil && b.providers.Service.Policy != nil {

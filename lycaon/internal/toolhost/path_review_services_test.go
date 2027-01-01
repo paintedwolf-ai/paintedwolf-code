@@ -65,7 +65,7 @@ func TestRedirectReviewsCarrySubjectScopeAndSingleUseAccess(t *testing.T) {
 		ToolName: "command", Command: "> " + target, ProposedWriteRoot: target, ReviewExecutionID: "redirect", Subject: &subject,
 		SessionScratchRoot: tc.Host.SessionScratchDir, SessionOutputRoot: tc.Host.SessionOutputDir, ControlPlaneScope: scope,
 	}
-	if !reflect.DeepEqual(gate.write, wantWrite) || !slices.Equal(written.Files.ApprovedFileAccess, []pathgrant.Path{{Path: target, Access: pathgrant.AccessWrite}}) {
+	if !reflect.DeepEqual(gate.write, wantWrite) || !reflect.DeepEqual(written.Files.ApprovedFileAccess, []pathgrant.Path{{Path: target, Access: pathgrant.AccessWrite}}) {
 		t.Fatalf("write review = %+v, installed access = %+v", gate.write, written.Files.ApprovedFileAccess)
 	}
 

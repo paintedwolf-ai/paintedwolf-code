@@ -208,17 +208,21 @@ func retainedEditVersionFacts(ctx context.Context, history *sourceledger.History
 
 // editReadBasis is what the edit was made from: a program's edit carries the
 // version the program opened, any other edit rests on the chat's read. Such an
-// edit replaces the whole text, so only a read of the whole text qualifies.
+// edit replaces the whole text, so having read a part of it does not qualify.
 func (a *AgentService) editReadBasis(in AgentEdit, documentID string) (cmddiag.WEAReadBasisFact, bool) {
-	owner, revision, qualifying := "execution_pin", int64(0), true
+	var revision int64
+	owner, qualifying := "execution_pin", true
 	if in.Pin != nil {
 		revision = in.Pin.Revision
 	} else {
 		basis, ok := a.lookupOwnedReadBasis(in.ProjectID, strings.TrimSpace(in.SessionID), documentID)
-		if !ok {
+		if ok && basis.revision <= 0 && basis.pending.revision == in.ExpectedRevision {
+			basis.revision, qualifying = basis.pending.revision, false
+		}
+		if !ok || basis.revision <= 0 {
 			return cmddiag.WEAReadBasisFact{}, false
 		}
-		owner, revision, qualifying = "agent_read_cache", basis.revision, basis.whole
+		owner, revision = "agent_read_cache", basis.revision
 	}
 	rev := strconv.FormatInt(revision, 10)
 	return cmddiag.WEAReadBasisFact{

@@ -591,9 +591,7 @@ func (ev *sqlEvidence) RecoverDirectWrites(ctx context.Context) error {
 		}
 		for _, key := range keys {
 			after = key.WriteID
-			rows, err := ev.core.queries.ListProgramPublicationFallbacks(ctx, db.ListProgramPublicationFallbacksParams{
-				SessionID: key.SessionID, WriteID: key.WriteID,
-			})
+			rows, err := ev.core.queries.ListProgramPublicationFallbacks(ctx, db.ListProgramPublicationFallbacksParams(key))
 			if err != nil {
 				slog.WarnContext(ctx, "direct write origin recovery remains pending", "session_id", key.SessionID, "write_id", key.WriteID, "error", err)
 				continue

@@ -34,21 +34,82 @@ func FitWireJSON(content string, maxBytes int) (string, bool) {
 		}
 		return content, false
 	}
-	for _, textBytes := range []int{1024, 256, 64, 0} {
-		for _, window := range []int{40, 20, 10, 5, 2, 1, 0} {
-			projected := budgetObject(original, window, textBytes, 0)
-			projected["wire_compacted"] = true
-			raw, err := literaljson.Marshal(projected)
-			if err != nil {
-				return content, false
+	widest, longest := budgetExtent(original, 0)
+	out, ok := fillRoom(maxBytes-len(prefix)-len(suffix), []int{1, 0}, widest, longest, func(window, textBytes int) map[string]any {
+		return budgetObject(original, window, textBytes, 0)
+	})
+	if !ok {
+		return content, false
+	}
+	return prefix + out + suffix, true
+}
+
+// fillRoom returns the fullest projection that fits in room bytes. The list
+// window comes from narrow, its choices in order, and grows up to widest while
+// every text keeps the largest floor that fits. The texts then share what is
+// left: one limit holds for all of them, so a short text stays whole and its
+// share goes to the longer ones.
+func fillRoom(room int, narrow []int, widest, longest int, project func(window, textBytes int) map[string]any) (string, bool) {
+	best := ""
+	fits := func(window, textBytes int) bool {
+		projected := project(window, textBytes)
+		projected["wire_compacted"] = true
+		raw, err := literaljson.Marshal(projected)
+		if err != nil || len(raw) > room {
+			return false
+		}
+		best = string(raw)
+		return true
+	}
+	for _, window := range narrow {
+		for _, textBytes := range []int{1024, 256, 64, 0} {
+			if !fits(window, textBytes) {
+				continue
 			}
-			out := prefix + string(raw) + suffix
-			if len(out) <= maxBytes {
-				return out, true
+			window = largestFitting(window, widest, func(window int) bool { return fits(window, textBytes) })
+			largestFitting(textBytes, min(longest, room), func(textBytes int) bool { return fits(window, textBytes) })
+			return best, true
+		}
+	}
+	return "", false
+}
+
+// largestFitting searches upward from low, which fits, to high.
+func largestFitting(low, high int, fits func(int) bool) int {
+	for low < high {
+		middle := low + (high-low+1)/2
+		if fits(middle) {
+			low = middle
+		} else {
+			high = middle - 1
+		}
+	}
+	return low
+}
+
+// budgetExtent returns the window that keeps every list whole and the length
+// of the longest text that budgetObject may shorten.
+func budgetExtent(object map[string]any, depth int) (window, text int) {
+	for key, value := range object {
+		switch v := value.(type) {
+		case []any:
+			window = max(window, (len(v)+1)/2<<min(depth, 31))
+			for _, item := range v {
+				if nested, ok := item.(map[string]any); ok {
+					w, t := budgetExtent(nested, depth+1)
+					window, text = max(window, w), max(text, t)
+				}
+			}
+		case map[string]any:
+			w, t := budgetExtent(v, depth+1)
+			window, text = max(window, w), max(text, t)
+		case string:
+			if isBodyField(key) {
+				text = max(text, len(v))
 			}
 		}
 	}
-	return content, false
+	return window, text
 }
 
 // budgetObject keeps window items from each end of the arrays at depth,
@@ -60,6 +121,7 @@ func budgetObject(original map[string]any, window, textBytes, depth int) map[str
 		out[key] = value
 	}
 	keep := window >> min(depth, 31)
+	cuts := map[string]map[string]any{}
 	for key, value := range original {
 		switch v := value.(type) {
 		case []any:
@@ -69,10 +131,7 @@ func budgetObject(original map[string]any, window, textBytes, depth int) map[str
 			kept := v
 			if len(v) > keep*2 {
 				kept = append(append([]any{}, v[:keep]...), v[len(v)-keep:]...)
-				if _, exists := out[key+"_total"]; !exists {
-					out[key+"_total"] = len(v)
-				}
-				out[key+"_truncated"] = true
+				markShortened(out, key, "_total", len(v))
 				out[key+"_shown"] = len(kept)
 			}
 			items := make([]any, 0, len(kept))
@@ -87,15 +146,50 @@ func budgetObject(original map[string]any, window, textBytes, depth int) map[str
 			out[key] = budgetObject(v, window, textBytes, depth+1)
 		case string:
 			if isBodyField(key) && len(v) > textBytes {
-				out[key] = runeclamp.CutBytes(v, textBytes)
-				out[key+"_truncated"] = true
-				if _, exists := out[key+"_bytes"]; !exists {
-					out[key+"_bytes"] = len(v)
+				shortened, facts := shortenText(original, key, v, textBytes)
+				if setShortened(out, key, v, shortened) {
+					cuts[key] = facts
 				}
 			}
 		}
 	}
+	stateWindows(out, cuts)
 	return out
+}
+
+// shortenText keeps the start and the end of text. facts is what the output
+// window beside a command's stream then says.
+func shortenText(object map[string]any, key, text string, maxBytes int) (shortened string, facts map[string]any) {
+	if stream, ok := streamWindow(object, key); ok {
+		return shortenStream(text, stream, maxBytes)
+	}
+	return runeclamp.FitBytesMiddle(text, maxBytes), nil
+}
+
+// setShortened puts the shortened form of text under key, unless saying so
+// would take more room than the cut gives back.
+func setShortened(out map[string]any, key, text, shortened string) bool {
+	marks := 0
+	if _, marked := out[key+"_truncated"]; !marked {
+		marks = len(fmt.Sprintf(`,"%[1]s_truncated":true,"%[1]s_bytes":%[2]d`, key, len(text)))
+	}
+	if len(text)-len(shortened) <= marks {
+		return false
+	}
+	out[key] = shortened
+	markShortened(out, key, "_bytes", len(text))
+	return true
+}
+
+// markShortened marks a value as shortened and states its size from before. A
+// value that came in shortened without a size has an original nobody here
+// knows, so its size stays unsaid.
+func markShortened(out map[string]any, key, size string, original int) {
+	_, known := out[key+size]
+	if shortened, _ := out[key+"_truncated"].(bool); !known && !shortened {
+		out[key+size] = original
+	}
+	out[key+"_truncated"] = true
 }
 
 func isBodyField(key string) bool {

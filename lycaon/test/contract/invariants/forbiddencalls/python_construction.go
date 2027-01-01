@@ -1,6 +1,7 @@
 package forbiddencalls
 
 import (
+	"bytes"
 	"go/ast"
 	"go/types"
 	"slices"
@@ -51,8 +52,9 @@ func installedPythonQualification(sites ...string) []invariants.Exemption {
 }
 
 func checkBundledPythonRequirement(r *invariants.Run) {
+	const requirement = "PW_REQUIRE_NATIVE_QUAL"
 	for _, f := range r.GoFiles(invariants.AnyGo, testDirs...) {
-		if invariants.Under(f, "internal/testutil/bundledpython") {
+		if invariants.Under(f, "internal/testutil/bundledpython") || !canName(f, "os") || !bytes.Contains(f.Bytes(), []byte(requirement)) {
 			continue
 		}
 		r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
@@ -60,7 +62,7 @@ func checkBundledPythonRequirement(r *invariants.Run) {
 			if ref.Use != invariants.RefCall || !ok || len(call.Args) != 1 {
 				return
 			}
-			if name, _ := invariants.LiteralString(call.Args[0]); name == "PW_REQUIRE_NATIVE_QUAL" {
+			if name, _ := invariants.LiteralString(call.Args[0]); name == requirement {
 				r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos)}, "decides alone whether the bundled Python is required; use bundledpython")
 			}
 		},

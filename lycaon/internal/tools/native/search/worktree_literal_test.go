@@ -61,12 +61,10 @@ type draftTestDocuments struct {
 	docs map[string]tools.EditorDocumentText
 }
 
-func (d *draftTestDocuments) FreezeAgentReads(string, string) map[string]documentcore.ReadBasis {
+func (d *draftTestDocuments) FreezeAgentReads(string, string) map[string]int64 {
 	return nil
 }
 func (d *draftTestDocuments) RememberAgentRead(string, string, tools.EditorDocumentText) {}
-func (d *draftTestDocuments) RememberAgentReadSpans(string, string, tools.EditorDocumentText, []documentcore.LineSpan) {
-}
 func (d *draftTestDocuments) RememberAgentReadBytes(string, string, tools.EditorDocumentText, documentcore.ReadSource, int64, int64) {
 }
 func (d *draftTestDocuments) AdvanceAgentRead(string, string, *tools.AgentReadBases, tools.EditorDocumentEdit, tools.EditorDocumentText) {

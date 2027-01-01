@@ -49,7 +49,7 @@ webE2e("capture_page retains verified UI artifact provenance after build command
     const progressRaw = await driver.completed(await driver.invoke("update_progress", {
       replace: [{ label: "Build index.html and verify via capture_page" }],
     }));
-    const [progressItemId] = (JSON.parse(progressRaw) as { added_item_ids: string[] }).added_item_ids;
+    const [progressItemId] = (JSON.parse(progressRaw) as { open_rows: { id: string }[] }).open_rows.map((row) => row.id);
 
     // Phase 1: build index.html via portable command (external_exec / completed receipt).
     const buildHtml = [

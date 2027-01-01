@@ -36,6 +36,8 @@ const (
 	// FloorControlPlane protects the launcher, the host state tree, raw devices,
 	// and the terminals of other programs.
 	FloorControlPlane FloorLayer = "control_plane"
+	// FloorRecoveryStore protects what the host keeps to restore a project.
+	FloorRecoveryStore FloorLayer = "recovery_store"
 	// FloorReadConfigured holds per-action and operator read exclusions.
 	FloorReadConfigured FloorLayer = "read_configured"
 	// FloorReadKeyMaterial holds the key-material read floor.
@@ -148,6 +150,9 @@ type fsMatch struct {
 	// newFolder leaves an opCreate denial open to a new folder, which leads to
 	// an approved path below it.
 	newFolder bool
+	// byName holds an opUnlink entry without a mount of its own on Linux, so
+	// that files can still be renamed into the folder.
+	byName bool
 }
 
 // fsRule is one SBPL filesystem block; later blocks override earlier ones.

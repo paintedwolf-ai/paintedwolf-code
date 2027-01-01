@@ -35,8 +35,8 @@ func (a *mixedReleaseMount) Release(ctx context.Context, viewID string) (adapter
 
 func TestDestroyRetainsWriteLossAcrossSiblingReleaseFailure(t *testing.T) {
 	stateRoot := t.TempDir()
-	mgr := &Manager{stateRoot: stateRoot, branchRoot: enginepaths.WorkerBranchesRootUnder(stateRoot)}
-	root := filepath.Join(mgr.branchRoot, "proj-a", "job-mixed")
+	mgr := &Manager{placement: branchPlacement{stateRoot: stateRoot, branchRoot: enginepaths.WorkerBranchesRootUnder(stateRoot)}}
+	root := filepath.Join(mgr.placement.branchRoot, "proj-a", "job-mixed")
 	paths := []string{root, enginepaths.MetaDirForBranchRoot(root)}
 	for _, path := range paths {
 		testutil.FailErr(t, "create branch", os.MkdirAll(path, 0o750))

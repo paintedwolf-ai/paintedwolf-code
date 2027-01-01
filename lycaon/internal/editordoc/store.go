@@ -130,8 +130,23 @@ func (s *Store) UpdateCAS(ctx context.Context, d *Document, expected int64) erro
 	return s.Tx(ctx, func(tx *sql.Tx) error { return s.UpdateCASTx(ctx, tx, d, expected) })
 }
 
+// requireDocument refuses a write that belongs to a document without a row. A
+// recorded move takes no document lock, so it can end a document between two
+// writes of one operation.
+func requireDocument(ctx context.Context, tx *sql.Tx, id string, refusal error) error {
+	var found int
+	err := tx.QueryRowContext(ctx, `SELECT 1 FROM editor_documents WHERE id=?`, id).Scan(&found)
+	if errors.Is(err, sql.ErrNoRows) {
+		return errors.Join(refusal, errDocumentRemoved)
+	}
+	return err
+}
+
 // UpdateCASTx advances the document inside the caller's transaction.
 func (s *Store) UpdateCASTx(ctx context.Context, tx *sql.Tx, d *Document, expected int64) error {
+	if err := requireDocument(ctx, tx, d.ID, ErrRevisionConflict); err != nil {
+		return err
+	}
 	if err := s.updateCAS(ctx, tx, d, expected); err != nil {
 		return err
 	}
@@ -189,6 +204,9 @@ func (s *Store) InsertMutation(ctx context.Context, m *Mutation) error {
 }
 
 func (s *Store) InsertMutationTx(ctx context.Context, tx *sql.Tx, m *Mutation) error {
+	if err := requireDocument(ctx, tx, m.DocumentID, ErrNotFound); err != nil {
+		return err
+	}
 	if err := s.insertMutation(ctx, tx, m); err != nil {
 		return err
 	}

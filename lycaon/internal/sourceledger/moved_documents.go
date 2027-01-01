@@ -63,6 +63,8 @@ func (d *movedDocuments) follow(ctx context.Context, q *db.Queries, in RecordInp
 
 // publish reports the moves that the database holds, so a transaction that
 // was rolled back reports none.
+//
+//nolint:contextcheck,nolintlint // A committed move is reported although its caller is gone.
 func (d movedDocuments) publish(s *Store) {
 	fn := s.documentsMoved.Load()
 	if len(d.documents) == 0 || fn == nil {

@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -414,6 +415,7 @@ func TestPartialBatchCreationRestartCreatesMissingWorkersForAllPatterns(t *testi
 
 				// Pre-create only the first stopAfter units to simulate a crash mid-CreateBatch.
 				initialRuntime := workertopology.New(f.records, f.queue, f.tasks)
+				initialRuntime.Coordination = admissiontest.Allow()
 				_, createdSeed, err := initialRuntime.CreateBatch(ctx, orchestration.TopologyBatch{
 					SessionID:       f.sess.ID,
 					ProjectID:       f.sess.ProjectID,
@@ -429,6 +431,7 @@ func TestPartialBatchCreationRestartCreatesMissingWorkersForAllPatterns(t *testi
 
 				// Fresh runtime + orchestrator simulates restart.
 				restartedRuntime := workertopology.New(f.records, f.queue, f.tasks)
+				restartedRuntime.Coordination = admissiontest.Allow()
 				var mu sync.Mutex
 				dispatchedByWorkID := map[string]int{}
 				var createdLater []orchestration.TopologyUnit
@@ -592,6 +595,7 @@ func TestSupervisorBoundWorkflowPhaseAdvancesStraightAndAcrossRestart(t *testing
 
 			newOrch := func() *orchestration.OrchestratorImpl {
 				topoRuntime := workertopology.New(records, services.Queue, services.Tasks)
+				topoRuntime.Coordination = admissiontest.Allow()
 				w := &supervisorPauseWorkers{
 					TopologyWorkers: topoRuntime,
 					onDispatch: func(dCtx context.Context, batchID, unitID string) (*orchestration.TopologyUnit, error) {

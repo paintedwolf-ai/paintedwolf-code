@@ -8,6 +8,8 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // PatchTarget is one file a patch section reads and writes, captured before
@@ -99,6 +101,56 @@ type PatchResult struct {
 // PatchEffect is what publishing one target changed.
 type PatchEffect struct {
 	Wrote, Removed bool
+}
+
+// PatchStep is one captured target with what becomes of it.
+type PatchStep struct {
+	Target PatchTarget
+	Change PatchResult
+}
+
+// OpenPatch opens the files of a patch for working out its result, which
+// ReviewPatch then settles.
+func (o *Owners) OpenPatch(ctx context.Context, tc tools.ToolContext, targets []PatchTarget) (tools.ToolContext, error) {
+	var paths []string
+	for _, target := range targets {
+		for _, path := range []string{target.OldAbs, target.NewAbs} {
+			if path != "" {
+				paths = append(paths, path)
+			}
+		}
+	}
+	return native.OpenForReview(ctx, tc, o.Revisions.Memory, paths)
+}
+
+// ReviewPatch settles the path rules for a whole patch before its first file
+// changes. A file that the patch leaves as it is counts too: what did not apply
+// says what the file holds. The returned context has the approved places open.
+func (o *Owners) ReviewPatch(ctx context.Context, tc tools.ToolContext, steps []PatchStep) (tools.ToolContext, error) {
+	changes := make([]native.RuledChange, 0, len(steps))
+	for _, step := range steps {
+		from, to := step.Target.OldAbs, step.Target.NewAbs
+		change := native.RuledChange{Before: step.Target.Before, After: step.Change.After}
+		switch {
+		case step.Change.Write && step.Change.RemoveOld:
+			change.Op, change.From.Abs, change.To = api.SourceChangeOpRename, from, to
+		case step.Change.Write:
+			change.Op, change.From.Abs = api.SourceChangeOpWrite, to
+		case step.Change.RemoveOld && step.Target.Exists:
+			change.Op, change.From.Abs, change.After = api.SourceChangeOpDelete, from, nil
+		default:
+			continue
+		}
+		changes = append(changes, change)
+	}
+	for _, step := range steps {
+		for _, path := range []string{step.Target.OldAbs, step.Target.NewAbs} {
+			if path != "" {
+				changes = append(changes, native.RuledChange{Op: api.SourceChangeOpWrite, From: projectpaths.Resolved{Abs: path}})
+			}
+		}
+	}
+	return native.ReviewRuledChanges(ctx, tc, o.Revisions.Memory, changes)
 }
 
 // PublishPatchTarget lands one section's result through the pinned write

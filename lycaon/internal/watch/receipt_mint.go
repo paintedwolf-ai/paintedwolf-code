@@ -145,20 +145,6 @@ func (s *Store) CommittedWatchMatchHandles(ctx context.Context, sessionID string
 	return handles, rows.Err()
 }
 
-// WinnerMatchReceiptHandles extracts the deduplicated receipt handles from a
-// serialized watchWinnerReport JSON string (as carried in awaitstore.Condition.Report).
-func WinnerMatchReceiptHandles(report string) []string {
-	report = strings.TrimSpace(report)
-	if report == "" {
-		return nil
-	}
-	var parsed watchWinnerReport
-	if err := json.Unmarshal([]byte(report), &parsed); err != nil {
-		return nil
-	}
-	return matchReceiptHandles(parsed.Matches)
-}
-
 func matchReceiptHandles(matches []RecordedMatch) []string {
 	if len(matches) == 0 {
 		return nil

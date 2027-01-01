@@ -3757,6 +3757,104 @@
         ]
       }
     },
+    "WatchQueryEnd": {
+      "values": [
+        "completed",
+        "expired",
+        "canceled",
+        "authority_lost",
+        "definition_changed",
+        "relation_removed",
+        "budget",
+        "sql_error",
+        "session_stopped",
+        "stored_state_unreadable"
+      ]
+    },
+    "WatchQueryRefusal": {
+      "values": [
+        "invalid_sql",
+        "unknown_object",
+        "unknown_database",
+        "filter_required",
+        "query_fails",
+        "writes",
+        "no_change_source",
+        "relation_history",
+        "relation_feeds_delivery",
+        "relation_host_operation",
+        "relation_withheld",
+        "relation_undeclared",
+        "kind_required",
+        "kind_unread",
+        "column_not_applicable",
+        "target_unbound",
+        "snapshot_scoped_id",
+        "undeclared_function",
+        "nondeterministic",
+        "clock_dependent",
+        "time_shape",
+        "calendar_shape",
+        "never_due",
+        "occurrence_source",
+        "since_unsupported",
+        "occurrence_shape",
+        "order_sensitive",
+        "subquery_rows",
+        "unread_rows",
+        "unprovable",
+        "unstable_order",
+        "transition_key",
+        "parameters",
+        "other",
+        "budget",
+        "records_unavailable",
+        "watches_unavailable"
+      ],
+      "groups": {
+        "no_answer": [
+          "budget",
+          "records_unavailable",
+          "watches_unavailable"
+        ],
+        "unwatchable": [
+          "invalid_sql",
+          "unknown_object",
+          "unknown_database",
+          "filter_required",
+          "query_fails",
+          "writes",
+          "no_change_source",
+          "relation_history",
+          "relation_feeds_delivery",
+          "relation_host_operation",
+          "relation_withheld",
+          "relation_undeclared",
+          "kind_required",
+          "kind_unread",
+          "column_not_applicable",
+          "target_unbound",
+          "snapshot_scoped_id",
+          "undeclared_function",
+          "nondeterministic",
+          "clock_dependent",
+          "time_shape",
+          "calendar_shape",
+          "never_due",
+          "occurrence_source",
+          "since_unsupported",
+          "occurrence_shape",
+          "order_sensitive",
+          "subquery_rows",
+          "unread_rows",
+          "unprovable",
+          "unstable_order",
+          "transition_key",
+          "parameters",
+          "other"
+        ]
+      }
+    },
     "WatchReservationState": {
       "values": [
         "pending",
@@ -3962,6 +4060,7 @@
         "results_waiting",
         "result_unsealed",
         "write_overlap",
+        "coordination_profile_required",
         "instructions_unreadable"
       ]
     },

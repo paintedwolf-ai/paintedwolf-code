@@ -212,6 +212,8 @@ type RefusalsFacts struct {
 	RefusedCredentialStorePaths []string
 	RefusedTerminalReadPaths    []string
 	RefusedTerminalWritePaths   []string
+	// RefusedRecoveryPaths are writes to what the host keeps to restore a project.
+	RefusedRecoveryPaths []string
 	// RefusedRulePaths are paths a path rule denies, and RefusedPathRules the
 	// patterns of those rules.
 	RefusedRulePaths []string

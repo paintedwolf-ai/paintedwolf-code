@@ -502,6 +502,8 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"cleared_omitted_count":             1,
 		"scan_categories":                   "sast",
 		"scan_findings_count":               3,
+		"watch_handle":                      "w_one",
+		"watch_unread":                      1,
 		"worker":                            "impl-1",
 		"producer":                          "scout-1",
 		"notice_kind":                       "quiet",
@@ -538,6 +540,8 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 	}
 	extraB := map[string]any{
 		"after_count":              0,
+		"watch_handle":             "w_many",
+		"watch_unread":             2,
 		"changes":                  []map[string]any{},
 		"changes_omitted":          0,
 		"primary_changed":          true,

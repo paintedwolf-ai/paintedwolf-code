@@ -2,7 +2,6 @@ package workerruntime
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"time"
 
@@ -44,16 +43,13 @@ type Dependencies struct {
 	Coordinator               func() *coordinator.Runtime
 	StartOrchestratedTopology func(ctx context.Context, sessionID string, run *wire.WorkflowRun) error
 	Progress                  func() progress.Store
-	TrackResource             func(name string, priority int, fn func(context.Context) error)
 	Retry                     func(ctx context.Context, key string, fn func(context.Context) error)
 }
 
 // BuildWorkers constructs workers, executors, cancellations, and links workflow hooks.
 func (r *Runtime) BuildWorkers(ctx context.Context, deps Dependencies) error {
-	if deps.TrackResource == nil {
-		return errors.New("worker runtime: TrackResource is required")
-	}
 	r.SetDependencies(deps)
+	r.Topology.Coordination = coordinationProfiles(deps)
 
 	r.InjectRenderer = prompts.NewInjectRenderer(deps.Sessions.PromptEngine)
 	r.Executor = worker.NewLocalWorkerExecutor(deps.Sessions.Manager.Workers, r.Queue, deps.Sessions.Manager.Workspace, deps.Sessions.Manager.Submissions, deps.Sessions.Manager.Runner.Transcript, deps.Sessions.Manager.Runner.Execution, deps.Sessions.Manager.WorkerRecords, deps.Sessions.Manager.Workers.Cancellations)
@@ -76,8 +72,6 @@ func (r *Runtime) BuildWorkers(ctx context.Context, deps Dependencies) error {
 	r.Recovery = coordinator
 	r.Incarnations = branchgen.New()
 	r.Workspace = workspace.NewManager(r.BranchRoot, workspace.HostSelector(), workspace.Filesystem{}).WithPrivateGit(deps.Execution.PrivateGit).WithRecovery(coordinator).WithIncarnations(r.Incarnations)
-	ws := r.Workspace
-	deps.TrackResource("worker-branch-root", 160, func(context.Context) error { ws.GiveUpBranchRoot(); return nil })
 	r.Queue.Branches.SetWorkerWorkspaceManager(r.Workspace)
 	r.Queue.Branches.SetSettledChecks(deps.Sessions.Manager.Verification.SettledWorkerChecks)
 	r.Queue.Branches.SetBaselineStore(deps.Storage.SourceLedger.Baselines)

@@ -14,7 +14,7 @@ it.each(["dispose", "replace"] as const)("stops an in-flight relay after window 
   let finish!: (entries: Awaited<ReturnType<typeof outbox.list>>) => void;
   const list = vi.spyOn(outbox, "list").mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
   const read = vi.spyOn(outbox, "read");
-  let client = stubClient(); const stop = startDocumentOutboxRelay(() => client, () => false);
+  let client = stubClient(); const stop = startDocumentOutboxRelay(() => client, { replica: () => undefined, at: () => undefined });
   try {
     await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
     if (boundary === "dispose") stop(); else client = stubClient();

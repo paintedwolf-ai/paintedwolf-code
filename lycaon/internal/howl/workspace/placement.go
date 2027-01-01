@@ -62,7 +62,9 @@ func (b *broker) Hold(ctx context.Context, stages []shell.Staging) (_ shell.Held
 
 func (h *held) take(ctx context.Context, db *heldDatabase, reserved *int64) error {
 	d, key := h.b.frame.area.directory, db.entry.Key
-	free, err := d.acquireHeld(ctx, key, reserved)
+	free, err := d.writeOver(ctx, key, func(ctx context.Context, key string) (func(), error) {
+		return d.acquireHeld(ctx, key, reserved)
+	})
 	if err != nil {
 		return err
 	}
@@ -281,6 +283,9 @@ func (d *Directory) place(ctx context.Context, live *liveFile, image shell.Prepa
 		if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
 			return shell.ErrReplaced
 		}
+		d.publishMu.Lock()
+		d.attempting(image.RootID)
+		d.publishMu.Unlock()
 		if err := live.restore(path); err != nil {
 			return err
 		}

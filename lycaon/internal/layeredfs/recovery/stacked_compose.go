@@ -1,6 +1,7 @@
 package recovery
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"maps"
@@ -35,6 +36,7 @@ func composeEffectiveStackedManifest(
 	mergedRefs := make(map[string]string)
 	mergedRoots := make(map[string]checkpoint.RootGitRefs)
 	var objectCheckpoints []string
+	var unsaved []checkpoint.UnsavedRepository
 
 	includeGit := func(m checkpoint.Manifest) {
 		for _, oid := range m.PrivateGit.RetainedObjects {
@@ -42,17 +44,29 @@ func composeEffectiveStackedManifest(
 				gitObjects[oid] = true
 			}
 		}
-		for ref, oid := range m.PrivateGit.Refs {
-			mergedRefs[ref] = oid
+		// Only the newest HEAD counts, and it may be on a branch again.
+		delete(mergedRefs, checkpoint.DetachedHeadRef)
+		maps.Copy(mergedRefs, m.PrivateGit.Refs)
+		landed := ancestorStates[m.CheckpointID].landed
+		if !landed {
+			unsaved = append(unsaved, m.PrivateGit.Unsaved...)
 		}
-		for rootID, root := range m.PrivateGit.Roots {
-			merged := mergedRoots[rootID]
+		for key, root := range m.PrivateGit.Roots {
+			if root.Made {
+				// The newest checkpoint with the repository has all of it.
+				if !landed {
+					mergedRoots[key] = root
+				}
+				continue
+			}
+			merged := mergedRoots[key]
+			delete(merged.Refs, checkpoint.DetachedHeadRef)
 			if merged.Refs == nil {
 				merged.Refs = make(map[string]string, len(root.Refs))
 			}
 			maps.Copy(merged.Refs, root.Refs)
 			merged.HeadRef = root.HeadRef
-			mergedRoots[rootID] = merged
+			mergedRoots[key] = merged
 		}
 		objectCheckpoints = append(objectCheckpoints, m.CheckpointID)
 	}
@@ -125,8 +139,13 @@ func composeEffectiveStackedManifest(
 		RetainedObjects:   retainedOIDs,
 		Roots:             mergedRoots,
 		ObjectCheckpoints: objectCheckpoints,
+		Unsaved:           slices.Compact(slices.SortedFunc(slices.Values(unsaved), compareUnsaved)),
 	}
 	return out
+}
+
+func compareUnsaved(a, b checkpoint.UnsavedRepository) int {
+	return cmp.Or(strings.Compare(a.Path.RootID, b.Path.RootID), strings.Compare(a.Path.Rel, b.Path.Rel), strings.Compare(a.Reason, b.Reason))
 }
 
 func mergeEntryIntoStackedMap(

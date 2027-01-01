@@ -221,7 +221,7 @@ func (s *WorkerStarts) identify(ctx context.Context, req StartRequest) (workerad
 			Data: map[string]any{"agent_type": identity.AgentType, "reason": "unknown_agent_type"},
 		}
 	}
-	return identity, nil
+	return identity, s.deps.Coordination.Check(ctx, "task", req.tctx.Identity.SessionID, req.tctx.ProfileID(), identity.AgentType)
 }
 
 func (s *WorkerStarts) checkWorkspace(agentType string, home project.ProjectScope) error {

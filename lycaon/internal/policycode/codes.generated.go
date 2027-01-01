@@ -128,6 +128,7 @@ var (
 	CompleteLegReviewAssignmentMissing          = Code{"COMPLETE_LEG_REVIEW_ASSIGNMENT_MISSING", api.ToolResultUiVisibilityBenign}
 	CompleteLegStatusRequired                   = Code{"COMPLETE_LEG_STATUS_REQUIRED", api.ToolResultUiVisibilityBenign}
 	ContentApplyRejected                        = Code{"CONTENT_APPLY_REJECTED", api.ToolResultUiVisibilityBenign}
+	CoordinationRecordsProfileRequired          = Code{"COORDINATION_RECORDS_PROFILE_REQUIRED", api.ToolResultUiVisibilityBenign}
 	CoordinatorApprovalSealFailed               = Code{"COORDINATOR_APPROVAL_SEAL_FAILED", api.ToolResultUiVisibilityNormal}
 	CoordinatorBatchAlreadyClosed               = Code{"COORDINATOR_BATCH_ALREADY_CLOSED", api.ToolResultUiVisibilityBenign}
 	CoordinatorBatchWrongPhase                  = Code{"COORDINATOR_BATCH_WRONG_PHASE", api.ToolResultUiVisibilityBenign}
@@ -444,6 +445,7 @@ var (
 	SandboxPathTooLong                          = Code{"SANDBOX_PATH_TOO_LONG", api.ToolResultUiVisibilityBenign}
 	SandboxProjectFolderRefused                 = Code{"SANDBOX_PROJECT_FOLDER_REFUSED", api.ToolResultUiVisibilityBenign}
 	SandboxReadPathDenied                       = Code{"SANDBOX_READ_PATH_DENIED", api.ToolResultUiVisibilityBenign}
+	SandboxRecoveryStoreRefused                 = Code{"SANDBOX_RECOVERY_STORE_REFUSED", api.ToolResultUiVisibilityBenign}
 	SandboxRefusedProgramFailed                 = Code{"SANDBOX_REFUSED_PROGRAM_FAILED", api.ToolResultUiVisibilityBenign}
 	SandboxRefusedProgramStopped                = Code{"SANDBOX_REFUSED_PROGRAM_STOPPED", api.ToolResultUiVisibilityBenign}
 	SandboxSocketPathChanged                    = Code{"SANDBOX_SOCKET_PATH_CHANGED", api.ToolResultUiVisibilityBenign}
@@ -616,6 +618,7 @@ var (
 	VideoUndecodable                            = Code{"VIDEO_UNDECODABLE", api.ToolResultUiVisibilityBenign}
 	VideoWindowInvalid                          = Code{"VIDEO_WINDOW_INVALID", api.ToolResultUiVisibilityBenign}
 	WaitConditionNotAllowed                     = Code{"WAIT_CONDITION_NOT_ALLOWED", api.ToolResultUiVisibilityBenign}
+	WaitHandleDrained                           = Code{"WAIT_HANDLE_DRAINED", api.ToolResultUiVisibilityBenign}
 	WaitHiddenText                              = Code{"WAIT_HIDDEN_TEXT", api.ToolResultUiVisibilityBenign}
 	WaitProbeSecretUnsupported                  = Code{"WAIT_PROBE_SECRET_UNSUPPORTED", api.ToolResultUiVisibilityBenign}
 	WatchCapacityReached                        = Code{"WATCH_CAPACITY_REACHED", api.ToolResultUiVisibilityBenign}
@@ -624,7 +627,11 @@ var (
 	WatchDraftInvalid                           = Code{"WATCH_DRAFT_INVALID", api.ToolResultUiVisibilityBenign}
 	WatchExpiryInvalid                          = Code{"WATCH_EXPIRY_INVALID", api.ToolResultUiVisibilityBenign}
 	WatchHandleUnknown                          = Code{"WATCH_HANDLE_UNKNOWN", api.ToolResultUiVisibilityBenign}
+	WatchQueryEvaluationFailed                  = Code{"WATCH_QUERY_EVALUATION_FAILED", api.ToolResultUiVisibilityBenign}
+	WatchQueryUnwatchable                       = Code{"WATCH_QUERY_UNWATCHABLE", api.ToolResultUiVisibilityBenign}
 	WatchRepeatUnsupported                      = Code{"WATCH_REPEAT_UNSUPPORTED", api.ToolResultUiVisibilityBenign}
+	WatchResultUnreadable                       = Code{"WATCH_RESULT_UNREADABLE", api.ToolResultUiVisibilityBenign}
+	WatchSubscriptionsFull                      = Code{"WATCH_SUBSCRIPTIONS_FULL", api.ToolResultUiVisibilityBenign}
 	WatchTerminal                               = Code{"WATCH_TERMINAL", api.ToolResultUiVisibilityBenign}
 	WatchWakeNotAllowed                         = Code{"WATCH_WAKE_NOT_ALLOWED", api.ToolResultUiVisibilityBenign}
 	WeakCredentialLiteral                       = Code{"WEAK_CREDENTIAL_LITERAL", api.ToolResultUiVisibilityBenign}

@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
-	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
@@ -239,10 +238,10 @@ func TestTerminalSendResetsRepeatedReadDoomLoopWithoutFileChange(t *testing.T) {
 
 type retryReadDocuments struct {
 	tools.EditorDocuments
-	reads map[string]documentcore.ReadBasis
+	reads map[string]int64
 }
 
-func (d retryReadDocuments) FreezeAgentReads(string, string) map[string]documentcore.ReadBasis {
+func (d retryReadDocuments) FreezeAgentReads(string, string) map[string]int64 {
 	return d.reads
 }
 
@@ -265,13 +264,13 @@ func TestToolPreflightResolvesOnlyItsFrozenReadPrerequisite(t *testing.T) {
 			invoked := 0
 			testutil.FailErr(t, "register restore_version", deps.Context.Tools.Register("restore_version", func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
 				invoked++
-				if basis, ok := tctx.Source.EditorReadBases.Basis("required"); !ok || basis.Revision != 2 || !basis.Whole || len(basis.Spans) != 0 {
+				if revision, ok := tctx.Source.EditorReadBases.Basis("required"); !ok || revision != 2 {
 					t.Fatal("the restore received no matching frozen read")
 				}
 				return "Restored.", nil
 			}))
 			deps.Model.LLM = llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: ".*", FollowUpText: "Finished.", ToolCalls: []llm.MockToolCall{{ID: "retry-restore", Name: "restore_version", Args: args}}}}})
-			_, err = promptloop.NewPromptLoopForTest(deps).Run(ctx, promptloop.PromptRunInput{SessionID: sess.ID, Session: sess, History: userHistory("retry the restore after reading"), ProfileID: "implementer", ToolCtx: tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sess.ID, ProjectID: testdbseed.DefaultProjectID}, Source: tools.InvocationSource{EditorDocuments: retryReadDocuments{reads: map[string]documentcore.ReadBasis{document: {Revision: 2, Whole: true}}}}}})
+			_, err = promptloop.NewPromptLoopForTest(deps).Run(ctx, promptloop.PromptRunInput{SessionID: sess.ID, Session: sess, History: userHistory("retry the restore after reading"), ProfileID: "implementer", ToolCtx: tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sess.ID, ProjectID: testdbseed.DefaultProjectID}, Source: tools.InvocationSource{EditorDocuments: retryReadDocuments{reads: map[string]int64{document: 2}}}}})
 			testutil.FailErr(t, "run recovered invocation", err)
 			want := 0
 			if document == "required" {

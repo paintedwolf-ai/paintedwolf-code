@@ -82,7 +82,7 @@ func TestLoadReleasesTypeGraphReferencesOnPass(t *testing.T) {
 		Skip:         []*regexp.Regexp{regexp.MustCompile(`test$`)},
 		Product:      []string{"./cmd/..."},
 		ConfigFields: true,
-	}, "linux")
+	}, "linux", namedFuncs{})
 	testutil.FailErr(t, "load failed", err)
 	if p.embedded != nil {
 		t.Errorf("pass.embedded must be nil after load returns")
@@ -102,7 +102,7 @@ func TestLoadProgramRefusesMissingProductMains(t *testing.T) {
 		Dir:      dir,
 		Patterns: []string{"./cmd/..."},
 		Product:  []string{"./store"},
-	}, "linux")
+	}, "linux", namedFuncs{})
 	if err == nil {
 		t.Fatal("loadProgram must fail when Product matches no main packages")
 	}

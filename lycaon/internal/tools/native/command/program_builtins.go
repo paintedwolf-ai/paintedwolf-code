@@ -7,55 +7,70 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/watchcommand"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
+// sessionPorts are what the session commands of one program work on.
+type sessionPorts struct {
+	jobs      *SessionJobs
+	listeners listenerInspection
+	clock     commandprogram.Clock
+	watches   watchcommand.Builtins
+	// maxSleep is how long the session lets a command wait. Nil sets no limit.
+	maxSleep func(context.Context) time.Duration
+}
+
 // Session commands need live jobs or program state to run. The same tables
 // supply their names at startup and bind their implementations at entry.
-var sessionBuiltins = map[string]func(*SessionJobs, toolcontract.CommandSpecification, commandprogram.Clock) commandprogram.OperationDispatcher{
-	"jobs": func(jobs *SessionJobs, spec toolcontract.CommandSpecification, _ commandprogram.Clock) commandprogram.OperationDispatcher {
-		return listJobsBuiltin(jobs, spec)
+var sessionBuiltins = map[string]func(sessionPorts, toolcontract.CommandSpecification) commandprogram.OperationDispatcher{
+	"jobs": func(ports sessionPorts, spec toolcontract.CommandSpecification) commandprogram.OperationDispatcher {
+		return listJobsBuiltin(ports.jobs, spec)
 	},
-	"ps": func(jobs *SessionJobs, spec toolcontract.CommandSpecification, _ commandprogram.Clock) commandprogram.OperationDispatcher {
-		return psBuiltin(jobs, spec)
+	"ps": func(ports sessionPorts, spec toolcontract.CommandSpecification) commandprogram.OperationDispatcher {
+		return psBuiltin(ports.jobs, spec)
 	},
-	"wait": func(jobs *SessionJobs, _ toolcontract.CommandSpecification, _ commandprogram.Clock) commandprogram.OperationDispatcher {
-		return waitBuiltin(jobs)
+	"wait": func(ports sessionPorts, spec toolcontract.CommandSpecification) commandprogram.OperationDispatcher {
+		return waitBuiltin(ports.jobs, ports.watches, ports.maxSleep, spec)
 	},
-	"timeout": func(_ *SessionJobs, spec toolcontract.CommandSpecification, clock commandprogram.Clock) commandprogram.OperationDispatcher {
-		return timeoutBuiltin(spec, clock)
+	"subscribe": func(ports sessionPorts, spec toolcontract.CommandSpecification) commandprogram.OperationDispatcher {
+		return subscribeBuiltin(ports.watches, spec)
+	},
+	"timeout": func(ports sessionPorts, spec toolcontract.CommandSpecification) commandprogram.OperationDispatcher {
+		return timeoutBuiltin(spec, ports.clock)
 	},
 }
 
-var sessionNatives = map[string]func(*programRun, listenerInspection, toolcontract.CommandSpecification) NativeOperation{
-	"kill": func(_ *programRun, listeners listenerInspection, spec toolcontract.CommandSpecification) NativeOperation {
-		return killOperation(listeners.jobs, spec)
+var sessionNatives = map[string]func(*programRun, sessionPorts, toolcontract.CommandSpecification) NativeOperation{
+	"kill": func(_ *programRun, ports sessionPorts, spec toolcontract.CommandSpecification) NativeOperation {
+		return killOperation(ports.jobs, spec)
 	},
-	"lsof": func(_ *programRun, listeners listenerInspection, spec toolcontract.CommandSpecification) NativeOperation {
-		return listeners.operation(spec)
+	"lsof": func(_ *programRun, ports sessionPorts, spec toolcontract.CommandSpecification) NativeOperation {
+		return ports.listeners.operation(spec)
 	},
-	"pgrep": func(_ *programRun, listeners listenerInspection, spec toolcontract.CommandSpecification) NativeOperation {
-		return pgrepOperation(listeners.jobs, spec)
+	"pgrep": func(_ *programRun, ports sessionPorts, spec toolcontract.CommandSpecification) NativeOperation {
+		return pgrepOperation(ports.jobs, spec)
 	},
-	"pkill": func(_ *programRun, listeners listenerInspection, spec toolcontract.CommandSpecification) NativeOperation {
-		return pkillOperation(listeners.jobs, spec)
+	"pkill": func(_ *programRun, ports sessionPorts, spec toolcontract.CommandSpecification) NativeOperation {
+		return pkillOperation(ports.jobs, spec)
 	},
-	"sleep": func(_ *programRun, _ listenerInspection, spec toolcontract.CommandSpecification) NativeOperation {
-		return sleepOperation(spec)
+	"sleep": func(_ *programRun, ports sessionPorts, spec toolcontract.CommandSpecification) NativeOperation {
+		return sleepOperation(spec, ports.maxSleep)
 	},
-	"pytest": func(run *programRun, _ listenerInspection, spec toolcontract.CommandSpecification) NativeOperation {
+	"pytest": func(run *programRun, _ sessionPorts, spec toolcontract.CommandSpecification) NativeOperation {
 		return pytestNativeOperation(spec, run.pythonRunner, run)
 	},
-	"markdown-it": func(run *programRun, _ listenerInspection, spec toolcontract.CommandSpecification) NativeOperation {
+	"markdown-it": func(run *programRun, _ sessionPorts, spec toolcontract.CommandSpecification) NativeOperation {
 		return markdownItNativeOperation(spec, run.pythonRunner)
 	},
-	"nohup": func(_ *programRun, _ listenerInspection, spec toolcontract.CommandSpecification) NativeOperation {
+	"nohup": func(_ *programRun, _ sessionPorts, spec toolcontract.CommandSpecification) NativeOperation {
 		return nohupOperation(spec)
 	},
 }
@@ -161,50 +176,6 @@ func listJobsBuiltin(jobs *SessionJobs, spec toolcontract.CommandSpecification) 
 			return readFailure(err), err
 		}
 		return readResult(0), nil
-	})
-}
-
-func waitBuiltin(jobs *SessionJobs) commandprogram.OperationDispatcher {
-	return jobBuiltin(func(ctx context.Context, request commandprogram.OperationRequest, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
-		handles := request.Argv.Values()[1:]
-		named := len(handles) > 0
-		exact := jobs.UnjoinedFromCall(ctx)
-		if named {
-			exact = make([]string, len(handles))
-			for i, reference := range handles {
-				handle, err := jobs.ResolveChild(ctx, reference)
-				if err != nil {
-					return ownerFailure(err), err
-				}
-				exact[i] = handle
-			}
-		}
-		if named {
-			defer request.HoldJobs(request.Argv[1:], exact)()
-		} else if len(exact) > 0 {
-			defer request.HoldBareWait(request.Argv[0], exact)()
-		}
-		last := readResult(0)
-		for _, handle := range exact {
-			result, err := jobs.Wait(ctx, handle, request.Wait, strings.Join(request.Argv.Values(), " "))
-			if err != nil {
-				if !jobs.startedHere(ctx, handle) {
-					err = placeRefusal(err, request.Invocation)
-				}
-				// A refused job's own outcome also covers a refusal of the
-				// evaluator, which no command raised.
-				if result.Terminal == toolcontract.ProducerRefused {
-					return result, err
-				}
-				return readFailure(err), err
-			}
-			// Only a named job's status is reported; a bare wait is status 0
-			// unless a job's refusal or host failure returned above.
-			if named {
-				last = toolcontract.ProducerResult{Status: result.Status, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: result.Status == 0, EffectCertainty: toolcontract.EffectNone}
-			}
-		}
-		return last, nil
 	})
 }
 

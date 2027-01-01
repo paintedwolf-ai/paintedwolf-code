@@ -35,17 +35,17 @@ func run(args []string) int {
 	}
 	switch {
 	case opts.Bash:
-		fmt.Print(fzfassets.BashScript())
+		_, _ = fmt.Fprint(os.Stdout, fzfassets.BashScript())
 	case opts.Zsh:
-		fmt.Print(fzfassets.ZshScript())
+		_, _ = fmt.Fprint(os.Stdout, fzfassets.ZshScript())
 	case opts.Fish:
-		fmt.Print(fzfassets.FishScript())
+		_, _ = fmt.Fprint(os.Stdout, fzfassets.FishScript())
 	case opts.Nushell:
-		fmt.Print(fzfassets.NushellScript())
+		_, _ = fmt.Fprint(os.Stdout, fzfassets.NushellScript())
 	case opts.Help:
-		fmt.Println(catalogHelp())
+		_, _ = fmt.Fprintln(os.Stdout, catalogHelp())
 	case opts.Version:
-		fmt.Println(fzf.HostVersion())
+		_, _ = fmt.Fprintln(os.Stdout, fzf.HostVersion())
 	default:
 		return exitCode(fzf.Run(opts))
 	}

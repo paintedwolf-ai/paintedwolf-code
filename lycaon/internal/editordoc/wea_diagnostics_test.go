@@ -186,14 +186,19 @@ func TestObserveAcceptedAgentEditsWEAOwningReadWitnessAndDisabledZeroAlloc(t *te
 	for _, tc := range []struct {
 		operation string
 		readAt    int64
+		partial   bool
 		pin       *ExecutionPin
 	}{
-		{operation: "op-partial-read", readAt: 3},
+		{operation: "op-partial-read", readAt: 3, partial: true},
 		{operation: "op-program", readAt: 2, pin: &ExecutionPin{Revision: 3}},
 		{operation: "op-other-revision", readAt: 2},
 	} {
 		svc := &AgentService{}
-		svc.RememberAgentReadSpans("proj-1", "11111111-2222-3333-4444-555555555555", "doc-1", tc.readAt, []documentcore.LineSpan{{StartLine: 1, EndLine: 5}})
+		if tc.partial {
+			svc.RememberAgentReadBytes("proj-1", "11111111-2222-3333-4444-555555555555", "doc-1", tc.readAt, documentcore.ReadSource{ID: "doc-1", SHA256: "original", Representation: "utf8", Bytes: 9}, 0, 5)
+		} else {
+			svc.RememberAgentRead("proj-1", "11111111-2222-3333-4444-555555555555", "doc-1", tc.readAt)
+		}
 		if !svc.observeAcceptedAgentEditsWEA([]*agentAcceptance{{
 			input: AgentEdit{
 				ProjectID:        "proj-1",

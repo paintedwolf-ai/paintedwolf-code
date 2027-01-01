@@ -253,6 +253,10 @@ func observeSandboxRefusals(gc *oar.GuardContext, refusals confine.SandboxRefusa
 		if path.Layer == confine.FloorPathRule {
 			continue
 		}
+		if path.Layer == confine.FloorRecoveryStore {
+			gc.Refusals.RefusedRecoveryPaths = append(gc.Refusals.RefusedRecoveryPaths, path.Path)
+			continue
+		}
 		if path.Grant == "" && path.Layer.Recovery().Terminal() {
 			gc.Refusals.RefusedTerminalWritePaths = append(gc.Refusals.RefusedTerminalWritePaths, path.Path)
 			continue

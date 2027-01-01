@@ -358,7 +358,7 @@ func Supervise(path string, argv, env []string, files []uintptr, afterStart func
 // that the user may run and not read has no content to keep.
 func askToStart(path string) error {
 	if unix.Access(path, unix.R_OK) != nil {
-		return nil
+		return nil //nolint:nilerr // An unreadable file needs no question.
 	}
 	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if err != nil {

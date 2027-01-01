@@ -478,8 +478,8 @@ func TestPythonMutationDoorMovesAndSecretBounds(t *testing.T) {
 		if len(out.FileEdits) != api.MaxFileEdits {
 			t.Fatalf("held edits = %d, want %d", len(out.FileEdits), api.MaxFileEdits)
 		}
-		if out.FileEditsOmitted != 2 {
-			t.Fatalf("omitted = %d, want 2", out.FileEditsOmitted)
+		if out.OmittedEdits.Count != 2 {
+			t.Fatalf("omitted = %d, want 2", out.OmittedEdits.Count)
 		}
 		if want := "token=" + meta.Reference + "\n"; out.FileEdits[0].After != want {
 			t.Fatalf("after = %q, want %q", out.FileEdits[0].After, want)
@@ -1045,6 +1045,27 @@ func TestPythonMutationDoorMoveCyclesAndPlaceVacatingOrder(t *testing.T) {
 		testutil.FailErr(t, "readdir", err)
 		if len(entries) != 2 {
 			t.Fatalf("unexpected leftover entries after swap: %d", len(entries))
+		}
+	})
+
+	t.Run("swap_two_files_with_the_longest_names", func(t *testing.T) {
+		dir, _, _, _, overlay := newPythonEditCaptureHarness(t)
+		a, b := "a"+strings.Repeat("é", 127), "b"+strings.Repeat("é", 127)
+		testutil.FailErr(t, "seed a", os.WriteFile(filepath.Join(dir, a), []byte("content-A"), 0o644))
+		testutil.FailErr(t, "seed b", os.WriteFile(filepath.Join(dir, b), []byte("content-B"), 0o644))
+		for _, move := range [][2]string{{a, "tmp.txt"}, {b, a}, {"tmp.txt", b}} {
+			if errno := overlay.Rename(ctx, move[0], move[1]); errno != pythonruntime.ErrnoSuccess {
+				t.Fatalf("Rename: %v", errno)
+			}
+		}
+		_, err := documentstest.Publish(ctx, overlay)
+		testutil.FailErr(t, "settle the swap", err)
+		for name, want := range map[string]string{a: "content-B", b: "content-A"} {
+			got, err := os.ReadFile(filepath.Join(dir, name))
+			testutil.FailErr(t, "read a swapped file", err)
+			if string(got) != want {
+				t.Errorf("a swapped file holds %q, want %q", got, want)
+			}
 		}
 	})
 
