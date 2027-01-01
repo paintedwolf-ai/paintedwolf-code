@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -49,6 +50,7 @@ func TestRestoreTargetLimitEnforcedBeforeReviewAndMutation(t *testing.T) {
 	t.Run("20 explicit targets allowed", testRestoreLimit20ExplicitAllowed)
 	t.Run("21 explicit targets rejected without review or mutation", testRestoreLimit21ExplicitRejected)
 	t.Run("directory expansion beyond bound rejected even without review callback", testRestoreLimitDirectoryExpansionRejected)
+	t.Run("a large folder with few changed files is allowed", testRestoreLimitCountsChangedFiles)
 	t.Run("duplicates and overlapping directory targets count distinct resolved files", testRestoreLimitOverlappingTargets)
 	t.Run("staged and worktree counts distinct targets rather than doubled review entries", testRestoreLimitStagedAndWorktree)
 	t.Run("literal pathspecs are preserved when counting targets", testRestoreLimitLiteralPathspecs)
@@ -140,6 +142,32 @@ func testRestoreLimitDirectoryExpansionRejected(t *testing.T) {
 	}
 	if gotHead := strings.TrimSpace(gittest.Run(t, dir, "rev-parse", "HEAD")); gotHead != headSHA {
 		t.Fatalf("HEAD changed on rejected directory restore: %s != %s", gotHead, headSHA)
+	}
+}
+
+func testRestoreLimitCountsChangedFiles(t *testing.T) {
+	t.Parallel()
+	dir, paths, _ := seedRestoreLimitRepo(t, 2*DefaultGitRestoreMaxPaths, "bulk", false)
+	unchanged := paths[3:]
+	gittest.Run(t, dir, append([]string{"checkout", "--"}, unchanged...)...)
+	var reviewed []string
+	err := NewManager().Restore(t.Context(), dir, GitRestoreOpts{
+		// Named files that do not differ do not count either.
+		Paths:  append([]string{"bulk"}, unchanged...),
+		Source: "HEAD",
+		Review: func(_ context.Context, files []RestoreFile) error {
+			for _, file := range files {
+				reviewed = append(reviewed, file.Path)
+			}
+			return nil
+		},
+	})
+	testutil.FailErr(t, "restore three files of a large folder", err)
+	if !slices.Equal(reviewed, paths[:3]) {
+		t.Fatalf("reviewed %v, want %v", reviewed, paths[:3])
+	}
+	if status := gittest.Run(t, dir, "status", "--porcelain", "--", "bulk"); status != "" {
+		t.Fatalf("files still differ: %q", status)
 	}
 }
 
