@@ -28,7 +28,7 @@ var profileRows = []profileRow{
 	{
 		ID:       "explore_readonly",
 		Grants:   []string{"command"},
-		Eager:    []string{"command", "record_finding", "complete_leg", "request_tools", "skills_read"},
+		Eager:    []string{"command", "complete_leg", "request_tools", "skills_read"},
 		Deferred: []string{"page_open", "page_act", "page_close", "capture_page"},
 		Denied:   []string{"write", "git_commit", "secret_generate", "read", "grep", "find", "list_dir", "jq", "git_status", "git_diff", "git_log", "git_show"},
 		Effects:  []toolcontract.CommandEffectClass{toolcontract.CommandReadOnly},
@@ -45,8 +45,8 @@ var profileRows = []profileRow{
 	},
 	{
 		ID:      "web_research",
-		Grants:  []string{"web_search", "fetch_url"},
-		Denied:  []string{"command", "task", "secret_list"},
+		Grants:  []string{"web_search", "fetch_url", "command"},
+		Denied:  []string{"task", "secret_list"},
 		Effects: []toolcontract.CommandEffectClass{toolcontract.CommandReadOnly, toolcontract.CommandNetworkEgress},
 	},
 }

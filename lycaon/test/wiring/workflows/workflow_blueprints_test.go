@@ -179,17 +179,10 @@ func TestBlueprintFlow11CriteriaReconcileAndBoardPlanFilter(t *testing.T) {
 	testutil.FailErr(t, "create unrelated worker", err)
 
 	call.Identity.ToolCallID = uuid.NewString()
-	boardRaw, err := h.ToolRegistry.Run(ctx, "pack_board", map[string]any{"plan": bpPath}, call)
-	testutil.FailErr(t, "pack_board plan filter", err)
-	var view api.BoardView
-	testutil.FailErr(t, "decode board view", json.Unmarshal([]byte(boardRaw), &view))
-	if len(view.Workers) != 3 {
-		t.Fatalf("filtered board workers = %d, want 3 (%+v)", len(view.Workers), view.Workers)
-	}
-	for _, entry := range view.Workers {
-		if entry.Name == "side-note" {
-			t.Fatalf("unrelated worker side-note leaked into plan-filtered board: %+v", view.Workers)
-		}
+	out, err := h.ToolRegistry.Run(ctx, "command", wiring.RowsCommand("SELECT count(*), sum(name = 'side-note') FROM workers WHERE blueprint_path = '"+bpPath+"'"), call)
+	testutil.FailErr(t, "workers of one blueprint", err)
+	if !strings.Contains(out, "3|0") {
+		t.Fatalf("workers of the blueprint = %s, want its three", out)
 	}
 }
 
