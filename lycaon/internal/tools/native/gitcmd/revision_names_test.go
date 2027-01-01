@@ -33,7 +33,7 @@ func TestCheckoutAndResetTakeEveryNameOfACommit(t *testing.T) {
 			h.git("switch", "-q", "topic")
 			h.git("switch", "-q", "main")
 			want := h.git("rev-parse", tc.commit+"^{commit}")
-			done := h.exec("git", tc.argv...)
+			done := h.exec(append([]string{"git"}, tc.argv...)...)
 			if done.err != nil || done.result.Status != 0 {
 				t.Fatalf("%+v %v %s", done.result, done.err, done.stderr)
 			}
