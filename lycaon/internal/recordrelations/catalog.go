@@ -225,6 +225,9 @@ type Entry struct {
 	// Reader is none for a relation that no current tool reads. Every entry
 	// states either fields or reader none.
 	Reader Reader `yaml:"reader,omitempty"`
+	// ReleasedReads says, for each released tool that read these rows, which of
+	// them a call asked for.
+	ReleasedReads map[string][]ReleasedRead `yaml:"released_reads,omitempty"`
 	// Watch declares subscription watchability metadata for this relation.
 	Watch *Watch `yaml:"watch,omitempty"`
 	// Write declares how a relation may be written. Nil means read-only.
@@ -323,6 +326,9 @@ func (e Entry) validate() error {
 	}
 	if e.Owner == "" {
 		return errors.New("owner is required")
+	}
+	if err := e.validateReleasedReads(); err != nil {
+		return err
 	}
 	if (e.Subject != "") != (e.Database == RecordsDatabase) {
 		return errors.New("a records relation states its subject or none, and a root relation states no subject")

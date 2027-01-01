@@ -31,32 +31,27 @@ func (f *Frame) ListsFolder() bool {
 	return f != nil && slices.ContainsFunc(f.entries, func(e Entry) bool { return !e.root.Frozen && e.root.Unread == "" })
 }
 
-// FolderOperand is the command word for the database of the one folder listed,
-// or empty when none or several are.
-func (f *Frame) FolderOperand() string {
-	if f == nil {
-		return ""
-	}
-	only := ""
-	for _, e := range f.entries {
-		word := f.operand(e)
-		if word == "" {
-			continue
-		}
-		if only != "" {
-			return ""
-		}
-		only = word
-	}
-	return only
-}
-
 // RecordsOperand is the command word for the session records.
 func (f *Frame) RecordsOperand() string {
 	if f == nil {
 		return ""
 	}
 	return f.operand(f.records)
+}
+
+// RootOperands are the command words for the databases of the folders that can be
+// opened, by root id.
+func (f *Frame) RootOperands() map[string]string {
+	out := map[string]string{}
+	if f == nil {
+		return out
+	}
+	for _, e := range f.entries {
+		if operand := f.operand(e); operand != "" && e.root.ID != "" {
+			out[e.root.ID] = operand
+		}
+	}
+	return out
 }
 
 // Served returns the database that a lease's key names, and the command word

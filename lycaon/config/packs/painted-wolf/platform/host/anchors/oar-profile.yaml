@@ -2083,6 +2083,12 @@ host_facts:
  - name: paintedwolf.tool_record_command
    type: string
    diagnostic: true
+ - name: paintedwolf.tool_record_reads
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.tool_record_opens
+   type: bool
+   diagnostic: true
  - name: paintedwolf.tool_record_schema
    type: string
    diagnostic: true

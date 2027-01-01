@@ -68,7 +68,7 @@ type Request struct {
 	databaseCommands    DatabaseCommands
 	redirectPublication bool
 	recordsDatabase     string
-	folderDatabase      string
+	rootDatabases       map[string]string
 	schemas             map[string]map[string]any
 	known               bool
 }
@@ -119,7 +119,8 @@ func (r Request) WithProgramTable(table *ProgramTable) Request {
 		r.recordRelations = nil
 		r.databaseCommands = nil
 		r.redirectPublication = false
-		r.recordsDatabase, r.folderDatabase = "", ""
+		r.recordsDatabase = ""
+		r.rootDatabases = nil
 		return r
 	}
 	r.programs = table.Program
@@ -127,7 +128,8 @@ func (r Request) WithProgramTable(table *ProgramTable) Request {
 	r.recordRelations = table.RecordRelations()
 	r.databaseCommands = table.databaseCommands
 	r.redirectPublication = table.RedirectPublication()
-	r.recordsDatabase, r.folderDatabase = table.recordsDatabase, table.folderDatabase
+	r.recordsDatabase = table.recordsDatabase
+	r.rootDatabases = table.rootDatabases
 	return r
 }
 
@@ -304,9 +306,26 @@ func (r Request) RecordsDatabase(relation recordrelations.Name) string {
 	return r.recordsDatabase
 }
 
+// RootDatabase is the command word under which this request can query the
+// relation of one folder now, or empty when it cannot.
+func (r Request) RootDatabase(relation recordrelations.Name, rootID string) string {
+	if r.Status(ProgramTool) != Callable || !r.RecordRelation(string(relation), rootID, nil) {
+		return ""
+	}
+	return r.rootDatabases[rootID]
+}
+
 // FolderDatabase is the command word for the database of the turn's one folder.
 // It is empty without a folder, and with several, since none of them is meant.
-func (r Request) FolderDatabase() string { return r.folderDatabase }
+func (r Request) FolderDatabase() string {
+	if len(r.rootDatabases) != 1 {
+		return ""
+	}
+	for _, operand := range r.rootDatabases {
+		return operand
+	}
+	return ""
+}
 
 // ReadsHistory reports whether the reader can get back what its session said and
 // saw: from the session records or, without those, through recall.
