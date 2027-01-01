@@ -502,8 +502,9 @@ func continuationRecordCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceC
 }
 
 // sourceChangesCases renders inject.RenderSourceChangesBlock over briefs
-// sourcebrief builds: a git move or a checkout from a detached head, with
-// or without itemized files, and either overflow class.
+// sourcebrief builds: a git move or a checkout from a detached head, files
+// another actor changed, files seen changing while the chat's commands ran, and
+// either overflow class, with the record read or not.
 func sourceChangesCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
 	reps := coordinatorRepsBy(e.cReps,
 		func(cr coordRep) bool { return cr.state.RootCount > 0 },
@@ -514,9 +515,12 @@ func sourceChangesCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, 
 		return nil, fmt.Errorf("no stock coordinator with folders")
 	}
 	knobs := []casegen.Knob{
-		indexKnob("git", []string{"g.from_ref", "g.from_ref != g.to_ref"}, []string{"move", "detached", "none"}),
+		indexKnob("git", []string{"git", "g.from_ref", "g.from_ref != g.to_ref"}, []string{"move", "detached", "none"}),
 		indexKnob("files", []string{"files"}, []string{"one", "none"}),
-		indexKnob("overflow", []string{"truncated", "own_truncated"}, []string{"none", "foreign", "own", "both"}),
+		indexKnob("command_files", []string{"command_files", "files or git"}, []string{"none", "one", "several changes"}),
+		// An overflow alone makes a block, so the lists can all be empty.
+		indexKnob("overflow", []string{"truncated", "own_truncated"}, []string{"foreign", "none", "own", "both"}),
+		indexKnob("unread", []string{"unread", "files or command_files or git"}, []string{"none", "part or all"}),
 	}
 	return []guidanceCase{{
 		unit: "guidance/source-changes", recipient: interactions.RecipientCoordinator, knobs: knobs,
@@ -532,8 +536,12 @@ func sourceChangesCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, 
 			if knobValue[int](knobs, set, "files") == 0 {
 				brief.Files = []inject.SourceChangeFile{{Path: "a.go", Actor: "user", Op: "modify", At: "14:01 UTC", Effects: 1}}
 			}
+			if changes := knobValue[int](knobs, set, "command_files"); changes > 0 {
+				brief.Files = append(brief.Files, inject.SourceChangeFile{Path: "gen.go", Actor: "external", Op: "create", At: "14:01 UTC", Effects: changes, DuringYourCommand: true})
+			}
 			ov := knobValue[int](knobs, set, "overflow")
-			brief.Truncated, brief.OwnTruncated = ov == 1 || ov == 3, ov == 2 || ov == 3
+			brief.Truncated, brief.OwnTruncated = ov == 0 || ov == 3, ov == 2 || ov == 3
+			brief.Unread = knobValue[int](knobs, set, "unread") == 1
 			return coordinatorRender(inject.RenderSourceChangesBlock(ctx, e.inj, cr.auth.Reader, "sess-sc", brief), cr), nil
 		},
 	}}, nil
