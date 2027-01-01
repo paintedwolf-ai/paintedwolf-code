@@ -360,7 +360,7 @@ func TestTheProjectsSettingsFolderMovesOnlyAfterAYes(t *testing.T) {
 }
 
 // settingsText is what a settings file needs to be readable when it is not empty.
-var settingsText = map[string]string{settingsoverlay.FormatFileName: "overlay_format: 1\n"}
+var settingsText = map[string]string{settingsoverlay.FormatFileName: fmt.Sprintf("overlay_format: %d\n", settingsoverlay.MaxFormat)}
 
 // seedEverySetting adds each settings file and folder that a loader reads in the
 // project's settings folder and that is not there yet.
