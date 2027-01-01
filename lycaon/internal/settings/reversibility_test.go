@@ -19,10 +19,23 @@ func TestClassifyTierUsesStructuredFacts(t *testing.T) {
 		want   settings.ReversibilityTier
 	}{
 		{
-			name: "reversible edit in project",
+			name: "file written by a command",
 			action: hitl.ProposedAction{
 				Invocation: hitl.ActionInvocation{
-					Tool:  "edit",
+					Tool:  "write",
+					Files: []string{"/proj/src/a.go"},
+				},
+				Scope: hitl.ActionScope{
+					ProjectDir: "/proj",
+				},
+			},
+			want: settings.TierReversible,
+		},
+		{
+			name: "file restored to an earlier version",
+			action: hitl.ProposedAction{
+				Invocation: hitl.ActionInvocation{
+					Tool:  "restore_version",
 					Files: []string{"/proj/src/a.go"},
 				},
 				Scope: hitl.ActionScope{
@@ -47,7 +60,7 @@ func TestClassifyTierUsesStructuredFacts(t *testing.T) {
 			name: "structured path escape",
 			action: hitl.ProposedAction{
 				Invocation: hitl.ActionInvocation{
-					Tool:  "edit",
+					Tool:  "write",
 					Files: []string{"/etc/hosts"},
 				},
 				Scope: hitl.ActionScope{
