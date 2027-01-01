@@ -112,12 +112,12 @@ func shownLines(roots evidence.CitationRoots, ev evidence.Ledger, citation citat
 	return citation, true
 }
 
-// currentRecords are a path's observations that still describe the file, newest first.
+// currentRecords are a path's observations that still describe the file, in
+// the order of HandlesForPath.
 func currentRecords(ev evidence.Ledger, path string) []evidence.Record {
 	var records []evidence.Record
-	handles := ev.ByPath[path]
-	for i := len(handles) - 1; i >= 0; i-- {
-		if rec, ok := evidence.ResolveHandle(ev, handles[i]); ok && rec.SupersededBy == "" && !rec.IsGate() {
+	for _, handle := range evidence.HandlesForPath(ev, path) {
+		if rec, ok := evidence.ResolveHandle(ev, handle); ok && rec.SupersededBy == "" && !rec.IsGate() {
 			records = append(records, rec)
 		}
 	}

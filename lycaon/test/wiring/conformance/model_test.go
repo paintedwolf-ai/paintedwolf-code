@@ -11,15 +11,17 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/test/commandconformance"
+	"github.com/lycaon/lycaon/test/wiring"
 )
 
 // caseModel routes each session to its own fixture client.
 type caseModel struct {
 	mu      sync.RWMutex
-	clients map[string]*llm.MockProvider
+	clients map[string]modelcall.LLMClient
 }
 
-func (m *caseModel) use(t *testing.T, sessionID string, c commandconformance.Case) func() {
+// use answers the case's prompt with its program, or with every step of turn.
+func (m *caseModel) use(t *testing.T, sessionID string, c commandconformance.Case, turn []wiring.CitableStep) func() {
 	t.Helper()
 	args := map[string]any{"command": c.Program}
 	if c.CapabilityRequest != "" {
@@ -27,11 +29,14 @@ func (m *caseModel) use(t *testing.T, sessionID string, c commandconformance.Cas
 		testutil.FailErr(t, "decode case capability request", json.Unmarshal([]byte(c.CapabilityRequest), &request))
 		args["capability_request"] = request
 	}
-	client := llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{
+	var client modelcall.LLMClient = llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{
 		Pattern:      "^" + regexp.QuoteMeta("run case "+c.ID) + "$",
 		ToolCalls:    []llm.MockToolCall{{ID: "call-" + c.ID, Name: "command", Args: args}},
 		FollowUpText: "Case finished.",
 	}}})
+	if len(turn) > 0 {
+		client = &wiring.CitableScriptLLM{Steps: turn}
+	}
 	m.mu.Lock()
 	m.clients[sessionID] = client
 	m.mu.Unlock()
@@ -42,7 +47,7 @@ func (m *caseModel) use(t *testing.T, sessionID string, c commandconformance.Cas
 	}
 }
 
-func (m *caseModel) clientFor(sessionID string) *llm.MockProvider {
+func (m *caseModel) clientFor(sessionID string) modelcall.LLMClient {
 	m.mu.RLock()
 	client := m.clients[sessionID]
 	m.mu.RUnlock()
