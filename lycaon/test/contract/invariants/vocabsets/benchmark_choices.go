@@ -52,6 +52,7 @@ func independentUses() []invariants.Exemption {
 	review("lycaon/internal/actioncard/terminal.go", "terminalResult=parts.Row", "slice", "result steps", "Successful terminal cards place the stated result before the step count.", "ActionFactKind")
 	review("lycaon/internal/actioncard/typed.go", "defaultRow", "slice", "process result", "A default card prioritizes process and result ahead of supplemental detail.", "ActionFactKind")
 	review("lycaon/internal/actioncard/typed.go", "defaultRow", "slice", "captured changed found steps", "The secondary row prefers findings and changes before steps or captures.", "ActionFactKind")
+	review("lycaon/internal/app/watchqueries/scope.go", "=eventPlaces", "map", "editor_document source_changed source_index source_operation", "Only these events tell where a change took place. Any other topic, a new one included, reaches every reader.", "EventTopic")
 	review("lycaon/internal/actioncard/workers.go", "workerResultParts", "slice", "result worker", "Worker cards identify the worker before reporting the action result.", "ActionFactKind")
 	review("lycaon/internal/api/contractfixture/reports_fixtures.go", "*ReportTestHarness.SeedFindings", "map", "high info", "The report fixture seeds two sample severity buckets to model a sparse finding set.", "FindingLevel")
 	review("lycaon/internal/programtest/fixture.go", "New", "slice", "read write", "The program fixture installs read and write handlers to exercise file effects.", "TaskScopeMode", "evidence-kinds")
