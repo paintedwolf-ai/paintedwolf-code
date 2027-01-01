@@ -288,7 +288,7 @@ func (w *WorkerRows) stageHandover(ctx context.Context, start PreparedStart) err
 	if len(start.Handover) == 0 {
 		return nil
 	}
-	if _, started, err := w.queue.reads.ReadTask(ctx, start.Task.ID); err != nil || started {
+	if _, started, err := w.starts.deps.Tasks.ReadTask(ctx, start.Task.ID); err != nil || started {
 		return err
 	}
 	return w.starts.stageHandover(ctx, start)
@@ -300,7 +300,7 @@ func (w *WorkerRows) discardUnstarted(ctx context.Context, staged []PreparedStar
 		if len(start.Handover) == 0 {
 			continue
 		}
-		if _, started, err := w.queue.reads.ReadTask(ctx, start.Task.ID); err == nil && !started {
+		if _, started, err := w.starts.deps.Tasks.ReadTask(ctx, start.Task.ID); err == nil && !started {
 			w.starts.discardHandover(start)
 		}
 	}
