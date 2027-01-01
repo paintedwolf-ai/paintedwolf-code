@@ -161,8 +161,6 @@ func contains(items []string, item string) bool {
 var schemaOnlyTools = []invariants.Exemption{
 	{Call: "check", Finding: "violation", Key: "command", Reason: "host shell; registered at serve boot, not native manifest"},
 	{Call: "check", Finding: "violation", Key: "command_output", Reason: "background command companion; registered at serve boot"},
-	{Call: "check", Finding: "violation", Key: "held_result", Reason: "held call companion; registered at serve boot"},
-	{Call: "check", Finding: "violation", Key: "held_stop", Reason: "held call companion; registered at serve boot"},
 	{Call: "check", Finding: "violation", Key: "fetch_url", Reason: "web research; registered at serve boot"},
 	{Call: "check", Finding: "violation", Key: "request_decision", Reason: "worker decision escalation; registered at serve boot"},
 	{Call: "check", Finding: "violation", Key: "message_coordinator", Reason: "worker note to its coordinator; registered at serve boot"},
@@ -198,7 +196,4 @@ var schemaOnlyTools = []invariants.Exemption{
 	{Call: "check", Finding: "violation", Key: "workflow_persist", Reason: "workflow tool; registered at serve boot"},
 	{Call: "check", Finding: "violation", Key: "ask_user", Reason: "coordinator ask_user; registered at serve boot"},
 	{Call: "check", Finding: "violation", Key: "state_start", Reason: "workflow state tool; registered at serve boot"},
-	{Call: "check", Finding: "violation", Key: "handoff_release", Reason: "sibling worker coordination; registered at serve boot"},
-	{Call: "check", Finding: "violation", Key: "handoff_release_all", Reason: "sibling worker coordination; registered at serve boot"},
-	{Call: "check", Finding: "violation", Key: "handoff_reserve", Reason: "sibling worker coordination; registered at serve boot"},
 }

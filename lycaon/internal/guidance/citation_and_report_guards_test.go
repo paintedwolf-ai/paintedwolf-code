@@ -6,9 +6,9 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/evidence/evidencetest"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestEvaluateFindingSummaryRefusesZeroAndOverflowLineNumbers(t *testing.T) {
@@ -230,10 +230,8 @@ func TestLooseCitationBindsInAnAttachedFolder(t *testing.T) {
 	roots := evidence.CitationRoots{ActiveRootID: "first", ProjectDir: first, Roots: []projectroot.RootRef{
 		{ID: "first", Label: "first", Path: first, IsPrimary: true}, {ID: "second", Label: "second", Path: second},
 	}}
-	window, err := evidence.ConfirmNumberedWindow("guide.md", "1\t# guide\n2\tthe limit is forty requests\n3\t", "resp", "deliv")
-	testutil.FailErr(t, "ConfirmNumberedWindow", err)
-	guide := window.Record()
-	guide.Handle, guide.RootID = "read#1", "second"
+	guide := evidencetest.NumberedDelivery(t, "read#1", "guide.md", 1, "# guide", "the limit is forty requests", "")
+	guide.RootID = "second"
 	evidence.StampDisplayKeys(roots, &guide)
 	finding := WorkerFindingInput{Path: filepath.Join(second, "guide.md"), Line: 2, Excerpt: "the limit is forty requests", Evidence: "read#99"}
 	res := bindLooseCitation(roots, finding, evidence.AssembleLedger([]evidence.Record{guide}), evidence.Resolution{Verdict: evidence.VerdictUnverifiable})

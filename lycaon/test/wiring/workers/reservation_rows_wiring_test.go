@@ -9,15 +9,13 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // TestImplementerReservesAndReleasesPathsAsRows proves an implementer worker
 // inserts and deletes its own path_reservations rows through sqlite3 while
-// another worker cannot delete them, the coordinator cannot write them, and the
-// retired handoff_* tools stay absent from the implement profile yet callable.
+// another worker cannot delete them and the coordinator cannot write them.
 func TestImplementerReservesAndReleasesPathsAsRows(t *testing.T) {
 	f := newWorkerFlow(t, "path-reservations-rows")
 	testutil.FailErr(t, "mkdir src", os.MkdirAll(filepath.Join(f.dir, "src"), 0o755))
@@ -42,11 +40,6 @@ func TestImplementerReservesAndReleasesPathsAsRows(t *testing.T) {
 	f.drain()
 
 	jobA := f.worker("worker-a").Rounds[0].JobID
-	taskA, found, err := f.h.Workers.Tasks.ReadTask(f.ctx, jobA)
-	testutil.FailErr(t, "read task A", err)
-	if !found {
-		t.Fatal("task A not found")
-	}
 
 	// Verify active reservations on the coordinator session plane: only src/a.go remains.
 	held, err := f.h.Boards.Calls.ListActiveReservations(f.ctx, f.sess.ID)
@@ -54,9 +47,6 @@ func TestImplementerReservesAndReleasesPathsAsRows(t *testing.T) {
 	if len(held) != 1 || held[0].Path != "src/a.go" || held[0].Agent != jobA {
 		t.Fatalf("active reservations = %+v, want [{Path: src/a.go, Agent: %s}]", held, jobA)
 	}
-
-	childA, err := f.h.Store.Sessions.Get(f.ctx, taskA.ChildSessionID)
-	testutil.FailErr(t, "load child A", err)
 
 	// Worker B tries to delete worker A's reservation and must leave src/a.go intact.
 	f.scripts.Push("implementer",
@@ -77,47 +67,6 @@ func TestImplementerReservesAndReleasesPathsAsRows(t *testing.T) {
 		t.Fatalf("coordinator unexpectedly wrote path_reservations: %+v", out)
 	}
 
-	// Retired handoff_* tools remain absent from implement prompt surface yet callable with released behavior.
-	view := f.h.Sessions.Manager.Catalog.ViewForSessionID(f.ctx, childA.ID)
-	if view == nil {
-		t.Fatal("session catalog unavailable")
-	}
-	var checkedImplement bool
-	for _, prof := range view.ToolProfiles {
-		if prof.ID != "implement" {
-			continue
-		}
-		checkedImplement = true
-		for _, toolName := range []string{"handoff_reserve", "handoff_release", "handoff_release_all"} {
-			if prof.ToolAllowed(toolName) {
-				t.Fatalf("retired tool %q must not be allowed by implement profile", toolName)
-			}
-		}
-	}
-	if !checkedImplement {
-		t.Fatal("implement profile not found in session catalog")
-	}
-	tc := tools.ToolContext{
-		Identity: tools.InvocationIdentity{
-			SessionID:        childA.ID,
-			ParentSessionID:  f.sess.ID,
-			HandoffSessionID: f.sess.ID,
-			HandoffAgentID:   jobA,
-			WorkerJobID:      jobA,
-		},
-	}
-	resOut, err := f.h.ToolRegistry.Run(f.ctx, "handoff_reserve", map[string]any{"paths": []string{"src/b.go"}}, tc)
-	testutil.FailErr(t, "retired handoff_reserve remains callable", err)
-	if !strings.Contains(resOut, "src/b.go") {
-		t.Fatalf("handoff_reserve output = %q, want src/b.go", resOut)
-	}
-	_, err = f.h.ToolRegistry.Run(f.ctx, "handoff_release_all", map[string]any{}, tc)
-	testutil.FailErr(t, "retired handoff_release_all remains callable", err)
-	heldFinal, err := f.h.Boards.Calls.ListActiveReservations(f.ctx, f.sess.ID)
-	testutil.FailErr(t, "list active reservations after release_all", err)
-	if len(heldFinal) != 0 {
-		t.Fatalf("expected all reservations released, got %+v", heldFinal)
-	}
 }
 
 // TestPathReservationCommandReportsBlockedOutcomes proves through the real

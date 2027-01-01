@@ -80,7 +80,6 @@ func AgentSurfaces(agents []agentdef.Profile, profiles []sandbox.ToolProfile) ([
 var profileHasCapabilityAliases = map[string]bool{
 	"write_tools":      true,
 	"terminal_capture": true,
-	"jq_edit":          true,
 	"page_controls":    true,
 	"managed_secrets":  true,
 }
@@ -190,16 +189,6 @@ var (
 	skillOfferedForReaderCache = scopedstore.New[bool](4096)
 )
 
-// guardSuggestion names the profile_has_ fact that gates name for readers: the
-// tool itself, or the dual-state tool behind a command form. Empty when no
-// single fact gates it.
-func guardSuggestion(c *Catalog, name string) string {
-	if c.KnownName(name) {
-		return name
-	}
-	return toolcontract.CommandFormToolOf(name)
-}
-
 // skillVocabularyProblems checks the template vocabulary a skill authors
 // against the catalog (INV-SK-07): every profile_has_<name> fact must name a
 // registered tool or the write_tools alias, and every any_of_tools member must
@@ -291,11 +280,11 @@ func skillReachProblems(
 			continue
 		}
 		for _, name := range UnreachableNames(c, rendered, held) {
-			if guard := guardSuggestion(c, name); guard != "" {
+			if c.KnownName(name) {
 				problems = append(problems, fmt.Sprintf(
 					"skill %q: %s tells its reader to call %q, but agent %q runs on profile %q, which does not hold it — "+
 						"grant the tool, drop the skill from that agent, or guard the mention with {%% if profile_has_%s %%}",
-					skill.Name, relLabel(text.rel), name, agent.AgentID, agent.ProfileID, guard))
+					skill.Name, relLabel(text.rel), name, agent.AgentID, agent.ProfileID, name))
 				continue
 			}
 			problems = append(problems, fmt.Sprintf(

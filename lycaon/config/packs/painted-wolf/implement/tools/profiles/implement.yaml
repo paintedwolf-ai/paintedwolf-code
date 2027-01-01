@@ -4,9 +4,6 @@ command_effects: [read_only, mutation, external_exec, network_egress]
 command_tokens: [session-owned-process-control]
 record_write_operations: [path_reservations.reserve, path_reservations.release]
 tools:
-  code_rewrite: sticky
-  survey_repo: sticky
-  summarize: sticky
   recall: sticky
   restore_version: sticky
   scan_pack: true
@@ -45,8 +42,6 @@ tools:
   terminal_snapshot: true
   terminal_close: sticky
   command_output: sticky
-  held_result: true
-  held_stop: true
   wait: sticky
   watch: sticky
   watch_control: true

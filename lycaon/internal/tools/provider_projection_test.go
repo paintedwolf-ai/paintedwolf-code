@@ -198,7 +198,7 @@ func TestProjectProviderToolMetaDropsEveryRootForbiddenKey(t *testing.T) {
 func TestProjectProviderToolMetaDropsRootAnyOf(t *testing.T) {
 	t.Parallel()
 	meta := ToolMeta{
-		Name: "code_rewrite",
+		Name: "fixture_edit",
 		ArgsSchema: map[string]any{
 			"type":     "object",
 			"required": []any{"pattern", "rewrite"},

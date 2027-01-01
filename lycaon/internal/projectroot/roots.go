@@ -188,12 +188,6 @@ func ActiveRoot(roots []RootRef, activeRootID string) (RootRef, error) {
 	return PrimaryRoot(roots)
 }
 
-// IsUnionDiscoveryPath reports whether find/grep/list_dir should walk every root.
-func IsUnionDiscoveryPath(path string) bool {
-	p := path
-	return p == "" || p == "." || p == "./"
-}
-
 // ResolveAbs maps a model path to an absolute filesystem path under a project
 // root. @label/path and $variable/path name an attached folder; a $name no
 // folder carries is an ordinary file name.

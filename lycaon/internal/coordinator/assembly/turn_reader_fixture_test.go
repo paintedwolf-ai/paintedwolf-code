@@ -44,9 +44,6 @@ func fixture(deps AssemblyDeps, lister toolLister) turnreadertest.Fixture {
 	if deps.CommandJobs != nil {
 		f.CommandJobs = func(id string) bool { return len(deps.CommandJobs(id)) > 0 }
 	}
-	if deps.HeldCalls != nil {
-		f.HeldCalls = func(id string) bool { return len(deps.HeldCalls(id)) > 0 }
-	}
 	return f
 }
 

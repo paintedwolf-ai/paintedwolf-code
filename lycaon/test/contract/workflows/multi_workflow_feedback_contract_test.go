@@ -93,21 +93,19 @@ func TestMultiWorkflowEnrichCitesPhaseAndStructuredGateFeedback(t *testing.T) {
 
 	t.Run("recon_fanout_planned_survey_completes", func(t *testing.T) {
 		t.Parallel()
-		for _, tool := range []string{"survey_repo", "summarize"} {
-			got := enricher.Enrich(t.Context(), guidance.EnrichInput{
-				SessionID: "s-recon",
-				Session:   &api.Session{ID: "s-recon", Posture: api.SessionPostureOrchestrate},
-				Tool:      tool,
-				Output:    `{"ok":true,"completeness":"complete"}`,
-				Workflow: feedback.WorkflowEvaluationContext{
-					WorkflowID: "recon-pack", CurrentPhase: "plan",
-					FailedLeaves: []string{"fanout_planned"}, RunActive: true,
-				},
-			})
-			assertContainsAll(t, got.Facts.HostNote, "WORKFLOW_GATE_BLOCKED")
-			if got.Facts.Resolution() != api.ToolResultOutcomeCompleted {
-				t.Fatalf("%s: resolution = %q want completed", tool, got.Facts.Resolution())
-			}
+		got := enricher.Enrich(t.Context(), guidance.EnrichInput{
+			SessionID: "s-recon",
+			Session:   &api.Session{ID: "s-recon", Posture: api.SessionPostureOrchestrate},
+			Tool:      "read",
+			Output:    `{"ok":true,"completeness":"complete"}`,
+			Workflow: feedback.WorkflowEvaluationContext{
+				WorkflowID: "recon-pack", CurrentPhase: "plan",
+				FailedLeaves: []string{"fanout_planned"}, RunActive: true,
+			},
+		})
+		assertContainsAll(t, got.Facts.HostNote, "WORKFLOW_GATE_BLOCKED")
+		if got.Facts.Resolution() != api.ToolResultOutcomeCompleted {
+			t.Fatalf("resolution = %q want completed", got.Facts.Resolution())
 		}
 	})
 }

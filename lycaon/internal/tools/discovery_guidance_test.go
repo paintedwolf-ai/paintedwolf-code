@@ -67,15 +67,9 @@ func TestRecoveryFormFactsSupplyIdentifiersAndQuotedCallsAcrossLoadingStates(t *
 		"paintedwolf.admitted_mutation_forms",
 		"paintedwolf.mutation_forms_loadable_without_schema",
 		"paintedwolf.admitted_secret_config_forms",
-		"paintedwolf.secret_jq_edit_call",
+		"paintedwolf.secret_yq_edit_call",
 		"paintedwolf.secret_external_command_admitted",
 		"paintedwolf.secret_forms_loadable_without_schema",
-		"paintedwolf.admitted_source_read_forms",
-		"paintedwolf.source_read_forms_loadable_without_schema",
-		"paintedwolf.admitted_range_read_forms",
-		"paintedwolf.range_read_forms_loadable_without_schema",
-		"paintedwolf.admitted_text_search_forms",
-		"paintedwolf.text_search_forms_loadable_without_schema",
 		"paintedwolf.admitted_file_read_forms",
 		"paintedwolf.file_read_forms_loadable_without_schema",
 		"paintedwolf.admitted_raw_read_forms",
@@ -87,14 +81,11 @@ func TestRecoveryFormFactsSupplyIdentifiersAndQuotedCallsAcrossLoadingStates(t *
 		"paintedwolf.read_range_call",
 		"paintedwolf.read_window_calls",
 		"paintedwolf.read_addressing_forms_loadable_without_schema",
-		"paintedwolf.command_jq_edit_reachable",
+		"paintedwolf.command_yq_edit_reachable",
 		"paintedwolf.command_git_config_reachable",
-		"paintedwolf.command_wc_reachable",
 		"paintedwolf.command_tee_reachable",
 		"paintedwolf.command_sed_reachable",
-		"paintedwolf.command_find_reachable",
 		"paintedwolf.command_grep_reachable",
-		"paintedwolf.command_repo_map_reachable",
 	}
 
 	assemble := func(req toolreach.Request) map[string]any {
@@ -113,8 +104,8 @@ func TestRecoveryFormFactsSupplyIdentifiersAndQuotedCallsAcrossLoadingStates(t *
 	callableReq := toolreach.Offered([]string{"command"}).
 		WithPrograms(func(name string) bool {
 			return name == "external" || name == "sed" || name == "awk" || name == "unzip" || name == "tar" ||
-				name == "edit" || name == "jq-edit" || name == "rg" || name == "head" || name == "git config" ||
-				name == "wc" || name == "tee" || name == "find" || name == "grep" || name == "repo-map" || name == "cat"
+				name == "rg" || name == "head" || name == "git config" ||
+				name == "wc" || name == "tee" || name == "find" || name == "grep" || name == "cat"
 		}).
 		WithSchemas(map[string]map[string]any{
 			"command": {
@@ -136,7 +127,7 @@ func TestRecoveryFormFactsSupplyIdentifiersAndQuotedCallsAcrossLoadingStates(t *
 	if !slices.Equal(gotCallable["admitted_stream_edit_forms"].([]string), []string{"sed", "awk"}) {
 		t.Fatalf("admitted_stream_edit_forms = %v", gotCallable["admitted_stream_edit_forms"])
 	}
-	if !slices.Equal(gotCallable["admitted_secret_config_forms"].([]string), []string{"edit --path FILE --old-string OLD --new-string 'KEY=<reference>'"}) ||
+	if !slices.Equal(gotCallable["admitted_secret_config_forms"].([]string), []string{"sed -i 's/OLD/KEY=<reference>/' FILE"}) ||
 		gotCallable["secret_external_command_admitted"] != true {
 		t.Fatalf("secret facts = %v / %v", gotCallable["admitted_secret_config_forms"], gotCallable["secret_external_command_admitted"])
 	}

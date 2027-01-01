@@ -57,7 +57,6 @@ var declarations = map[string]Declaration{
 	"stub_valid":                       {"—", Predicate},
 	"tool_is_command":                  {"—", Predicate},
 	"tool_is_delegation":               {"—", Predicate},
-	"tool_is_handoff":                  {"—", Predicate},
 	"tool_is_scan_pack":                {"—", Predicate},
 	"tool_is_state":                    {"—", Predicate},
 	"tool_is_task":                     {"—", Predicate},

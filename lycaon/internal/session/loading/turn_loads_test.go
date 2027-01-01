@@ -23,7 +23,7 @@ func TestTurnReceiptRecordsTheOfferedCandidates(t *testing.T) {
 	d := &Decision{
 		state:    turnload.State{Host: "worker", Surface: "implement", User: "fix it"},
 		floor:    []string{"read"},
-		loadable: []string{"jq_edit", "web_search"},
+		loadable: []string{"write", "web_search"},
 		decision: turnload.Decision{Abstained: true, Reason: string(decide.AbstainEngineDisabled)},
 	}
 	receipt := d.receipt()
@@ -165,14 +165,14 @@ func TestNeededForTurnIncludesRecallWhenHistoryHasCompactedContent(t *testing.T)
 		{Role: api.MessageRoleUser, Content: "hello"},
 		{Role: api.MessageRoleTool, Content: "[read#1]\nfunc F() {}"},
 	}
-	if got := neededForTurn([]string{"jq_edit"}, uncompacted, ""); !slices.Equal(got, []string{"jq_edit"}) {
+	if got := neededForTurn([]string{"write"}, uncompacted, ""); !slices.Equal(got, []string{"write"}) {
 		t.Fatalf("uncompacted history should not force recall: got %v", got)
 	}
 
 	withCompactedChunk := []api.Message{
 		{Role: api.MessageRoleTool, CompactedChunk: &api.CompactedChunkMeta{Strategy: "spill_summarize"}},
 	}
-	if got := neededForTurn([]string{"jq_edit"}, withCompactedChunk, ""); !slices.Equal(got, []string{"jq_edit", "recall"}) {
+	if got := neededForTurn([]string{"write"}, withCompactedChunk, ""); !slices.Equal(got, []string{"write", "recall"}) {
 		t.Fatalf("compacted chunk should mark recall needed: got %v", got)
 	}
 

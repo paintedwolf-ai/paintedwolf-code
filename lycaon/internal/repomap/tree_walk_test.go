@@ -40,7 +40,7 @@ func TestWalksVisitEachNodeOnce(t *testing.T) {
 	}
 }
 
-// Nor does one statement or one line take more than its share, however many
+// Nor does one statement take more than its share, however many
 // names it has, in a whole file and in a broken one.
 func TestOneStatementIsReadOnce(t *testing.T) {
 	for _, tc := range []struct{ file, head, name, between, tail, broken string }{
@@ -55,7 +55,7 @@ func TestOneStatementIsReadOnce(t *testing.T) {
 	} {
 		for state, end := range map[string]string{"whole": "", "broken": tc.broken} {
 			t.Run(tc.file+"/"+strings.TrimSpace(tc.head)+"/"+state, func(t *testing.T) {
-				read := func(count int) (visits, bytes, names int) {
+				read := func(count int) (visits, names int) {
 					list := make([]string, count)
 					for i := range list {
 						list[i] = fmt.Sprintf(tc.name, i)
@@ -70,15 +70,15 @@ func TestOneStatementIsReadOnce(t *testing.T) {
 					}
 					facts, err := repomap.AnalyzeTree(t.Context(), *entry, tree)
 					testutil.FailErr(t, "read definitions", err)
-					return repomap.NodeVisits(t.Context(), *entry, tree), repomap.LineReads(facts, text), len(facts.Definitions)
+					return repomap.NodeVisits(t.Context(), *entry, tree), len(facts.Definitions)
 				}
-				visits, bytes, few := read(16)
-				moreVisits, moreBytes, many := read(64)
+				visits, few := read(16)
+				moreVisits, many := read(64)
 				if few != 16 || many != 64 {
 					t.Errorf("%d of 16 and %d of 64 names count", few, many)
 				}
-				if moreVisits > 5*visits+64 || moreBytes > 5*bytes+64 {
-					t.Errorf("visits %d nodes and reads %d bytes for 16 names, and %d and %d for 64", visits, bytes, moreVisits, moreBytes)
+				if moreVisits > 5*visits+64 {
+					t.Errorf("visits %d nodes for 16 names and %d for 64", visits, moreVisits)
 				}
 			})
 		}

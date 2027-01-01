@@ -397,8 +397,6 @@ export const TOOL_CHICKLET_RUNNING_LABELS: Readonly<
   git_stash_list: "Listing stashes…",
   git_status: "Checking git status…",
   grep: "Searching…",
-  held_result: "Reading a held call…",
-  held_stop: "Stopping a held call…",
   http_request: "Sending HTTP request…",
   instruct_worker: "Instructing a worker…",
   jq: "Querying JSON…",
@@ -433,8 +431,6 @@ export const TOOL_CHICKLET_RUNNING_LABELS: Readonly<
   source_history: "Loading file history…",
   stat: "Checking files…",
   submit_verdict: "Recording the verdict…",
-  summarize: "Summarizing…",
-  survey_repo: "Surveying…",
   task: "Spawning worker…",
   terminal_close: "Closing terminal…",
   terminal_open: "Opening terminal…",
@@ -471,8 +467,6 @@ export const LONG_RUNNING_COORDINATOR_TOOLS: readonly string[] = [
   "command",
   "instruct_worker",
   "python",
-  "summarize",
-  "survey_repo",
   "task",
   "wait",
 ] as const;
@@ -553,7 +547,7 @@ export const TOOL_TITLE_FORMATS: Readonly<Record<string, ToolTitleFormat>> = {
   wait: "wait",
 };
 
-/** Retired tools absent from the live catalog, mapped to their first successor. */
+/** Retired tools their first successor presents, mapped to it. */
 export const TOOL_RETIREMENT_SUCCESSORS: Readonly<Record<string, string>> = {
   command_stop: "command",
   decline_worker_budget: "worker_cancel",
@@ -563,7 +557,7 @@ export const TOOL_RETIREMENT_SUCCESSORS: Readonly<Record<string, string>> = {
   delegate_status: "pack_board",
   extend_worker_budget: "worker_cancel",
   handoff_health: "pack_board",
-  handoff_init: "handoff_reserve",
+  handoff_init: "command",
   parse_decomposition: "plan_from_blueprint",
   parse_delegation_plan: "plan_from_blueprint",
   plan_append_review_evidence: "submit_verdict",

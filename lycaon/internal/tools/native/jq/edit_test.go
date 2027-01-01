@@ -1,7 +1,6 @@
 package jq
 
 import (
-	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -11,12 +10,42 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/native/docedit"
-	"github.com/lycaon/lycaon/internal/tools/safecmd"
 )
 
 func runEdit(t *testing.T, path, text, query string) (string, error) {
 	t.Helper()
-	return Edit(context.Background(), EditRequest{Path: path, Query: query, Text: text}, nil)
+	return editDocument(t, editRequest{path: path, query: query, text: text}, nil)
+}
+
+type editRequest struct {
+	path, format, query, text string
+	variables                 []Variable
+}
+
+func editDocument(t *testing.T, req editRequest, quote docedit.Quoter) (string, error) {
+	t.Helper()
+	doc, err := OpenDocument(req.path, req.format, req.text)
+	if err != nil {
+		return "", err
+	}
+	doc.doc.Quote = quote
+	program, err := CompileProgram(req.query, ProgramOptions{Variables: req.variables})
+	testutil.FailErr(t, "compile "+req.query, err)
+	inputs, err := doc.Inputs()
+	if err != nil {
+		return "", err
+	}
+	var outputs []Output
+	for i, input := range inputs {
+		_, err := program.Run(t.Context(), input, func(v any) error {
+			outputs = append(outputs, Output{Value: v, Input: i})
+			return nil
+		})
+		if err != nil {
+			return "", err
+		}
+	}
+	return doc.Apply(req.query, inputs, outputs)
 }
 
 func mustEdit(t *testing.T, path, text, query string) string {
@@ -123,15 +152,6 @@ func TestEditJSONLinesFiltersRecords(t *testing.T) {
 	}
 }
 
-func TestEditRefusesTruncatedStream(t *testing.T) {
-	var b strings.Builder
-	for i := 0; i <= safecmd.JQScanCap; i++ {
-		b.WriteString("{}\n")
-	}
-	_, err := runEdit(t, "events.jsonl", b.String(), ".")
-	wantReject(t, err, "JQ_EDIT_STREAM_CAP")
-}
-
 func TestEditRefusesEmptyAndFannedOutResults(t *testing.T) {
 	_, err := runEdit(t, "a.json", `{"a":1}`, "empty")
 	wantReject(t, err, "JQ_EDIT_EMPTY")
@@ -196,14 +216,14 @@ func TestEditFormatSelectionPreservesSourceSemantics(t *testing.T) {
 		{"n: 1\n", "yaml", ".yaml"},
 		{"[record]\nn = 1\n", "toml", ".toml"},
 	} {
-		for _, req := range []EditRequest{
-			{Path: "input"},
-			{Path: "input" + strings.ToUpper(tc.ext)},
-			{Path: "input.json", Format: strings.ToUpper(tc.format)},
+		for _, req := range []editRequest{
+			{path: "input"},
+			{path: "input" + strings.ToUpper(tc.ext)},
+			{path: "input.json", format: strings.ToUpper(tc.format)},
 		} {
-			req.Text = tc.input
-			req.Query = "walk(if type == \"number\" then . + 1 else . end)"
-			got, err := Edit(t.Context(), req, nil)
+			req.text = tc.input
+			req.query = "walk(if type == \"number\" then . + 1 else . end)"
+			got, err := editDocument(t, req, nil)
 			testutil.FailErr(t, "edit "+tc.format, err)
 			if want := strings.Replace(tc.input, "1", "2", 1); got != want {
 				t.Fatalf("%+v yielded %q", req, got)
@@ -219,7 +239,6 @@ func TestEditRefusesPartialOutputAndUnsafeFallback(t *testing.T) {
 		{"input", "a: 1\na: 2\n", ".", "JQ_EDIT_LOSSY"},
 		{"input.json", "n: 1\n", ".", "JQ_PARSE"},
 		{"input", "[", ".", "JQ_PARSE"},
-		{"input.json", "1\n2\n", `if . == 2 then error("refused") else . end`, "JQ_QUERY_ERROR"},
 	} {
 		got, err := runEdit(t, tc.path, tc.text, tc.query)
 		wantReject(t, err, tc.code)
@@ -340,9 +359,9 @@ func TestEveryFormatSpellsRecognizableTexts(t *testing.T) {
 			t.Errorf("no sample of a %s file", format)
 			continue
 		}
-		request := EditRequest{Path: "a", Format: format, Text: src, Variables: []Variable{{Name: "v", Value: secret}}}
-		request.Query = `.a = "Bearer \($v)!" | .list = [$v] | .table = {deep: $v} | .other = "p\nq"`
-		got, err := Edit(t.Context(), request, quote)
+		request := editRequest{path: "a", format: format, text: src, variables: []Variable{{Name: "v", Value: secret}}}
+		request.query = `.a = "Bearer \($v)!" | .list = [$v] | .table = {deep: $v} | .other = "p\nq"`
+		got, err := editDocument(t, request, quote)
 		testutil.FailErr(t, "edit "+format, err)
 		again, err := openAs(format, got)
 		testutil.FailErr(t, "reopen "+format, err)
@@ -356,8 +375,8 @@ func TestEveryFormatSpellsRecognizableTexts(t *testing.T) {
 		if strings.Contains(hidden, "first line") || strings.Contains(hidden, "second") {
 			t.Errorf("%s states the text in an unknown spelling: %q", format, got)
 		}
-		request.Query = `.[$v] = 1`
-		_, err = Edit(t.Context(), request, quote)
+		request.query = `.[$v] = 1`
+		_, err = editDocument(t, request, quote)
 		wantReject(t, err, "JQ_EDIT_LOSSY")
 		// Text that is not UTF-8 has no such spelling.
 		request.Query, request.Variables = `.added = $v`, []Variable{{Name: "v", Value: secret + "\xff"}}

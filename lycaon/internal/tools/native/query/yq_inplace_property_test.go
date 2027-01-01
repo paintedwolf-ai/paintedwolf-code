@@ -136,11 +136,36 @@ func (c *inPlaceCheck) all(t *testing.T, scalars, members []string, added string
 // writes do.
 func (c *inPlaceCheck) jq(t *testing.T, text, expression string) (string, bool) {
 	t.Helper()
-	got, err := nativejq.Edit(t.Context(), nativejq.EditRequest{Path: "sample." + c.format, Query: expression, Text: text}, nil)
+	got, err := editWithJq(t, "sample."+c.format, text, expression)
 	if err != nil {
 		t.Errorf("%s: %s refused: %s", c.label, expression, describe(err))
 	}
 	return got, err == nil
+}
+
+func editWithJq(t *testing.T, path, text, expression string) (string, error) {
+	t.Helper()
+	doc, err := nativejq.OpenDocument(path, "", text)
+	if err != nil {
+		return "", err
+	}
+	program, err := nativejq.CompileProgram(expression, nativejq.ProgramOptions{})
+	testutil.FailErr(t, "compile "+expression, err)
+	inputs, err := doc.Inputs()
+	if err != nil {
+		return "", err
+	}
+	var outputs []nativejq.Output
+	for i, input := range inputs {
+		_, err := program.Run(t.Context(), input, func(v any) error {
+			outputs = append(outputs, nativejq.Output{Value: v, Input: i})
+			return nil
+		})
+		if err != nil {
+			return "", err
+		}
+	}
+	return doc.Apply(expression, inputs, outputs)
 }
 
 // yq edits the file; a refusal must leave it alone.

@@ -46,29 +46,15 @@ func CommandOperations() ([]string, error) {
 	return out, nil
 }
 
-// CommandFormTool reports whether a callable tool runs through its command form.
-func CommandFormTool(name string) bool {
-	tools, err := commandFormTools()
-	return err == nil && tools[name]
-}
-
-var commandFormTools = sync.OnceValues(func() (map[string]bool, error) {
-	catalog, err := ReadOnlyLanguageV1()
-	if err != nil {
-		return nil, err
-	}
-	out := map[string]bool{}
-	for _, disposition := range catalog.Tools {
-		if disposition.Disposition == DispositionToolAndCommandForm {
-			out[disposition.Tool] = true
-		}
-	}
-	return out, nil
-})
-
 // ProgramResultTool reports whether a tool's result is a command program outcome.
 func ProgramResultTool(name string) bool {
-	return IsClass(name, ClassProgramExecution) || CommandFormTool(name)
+	return IsClass(name, ClassProgramExecution)
+}
+
+// StoredProgramResultTool reports whether a stored result under name can carry
+// a command program receipt: retired tools that command replaced keep theirs.
+func StoredProgramResultTool(name string) bool {
+	return ProgramResultTool(name) || RetiredToCommand(name)
 }
 
 // RetiredCommandForms returns the native forms that replaced a retired tool, and

@@ -45,6 +45,9 @@ type NativeOperation struct {
 	// from argv alone; false when argv alone cannot say. A dispatcher's
 	// preflight uses it for the child it will run.
 	SelectMode func(context.Context, commandprogram.Fields) (string, bool)
+	// WritesReference reports whether a bound form stores a managed secret in
+	// the file it changes.
+	WritesReference func(commandprogram.BoundArgv, commandprogram.Fields) bool
 }
 
 // NativePrepared is one bound owner invocation: its review record and the

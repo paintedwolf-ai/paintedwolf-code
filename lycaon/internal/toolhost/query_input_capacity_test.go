@@ -40,7 +40,7 @@ func TestCommandWholeFileQueryEditsUseDeclaredCapacity(t *testing.T) {
 		if err != nil || info.Size() != int64(size)<<20 {
 			t.Fatalf("fixture size %v %v", info, err)
 		}
-		out, err := env.Call(t, t.Context(), `jq-edit --path near.json --query '.x = 2'`)
+		out, err := env.Call(t, t.Context(), `yq -i '.x = 2' near.json`)
 		testutil.FailErr(t, "env.Call failed", err)
 		result := decodePipeOutcome(t, out)
 		if result.State != "completed" || result.Status != 0 {
@@ -70,7 +70,7 @@ func TestCommandWholeFileQueryEditsUseDeclaredCapacity(t *testing.T) {
 	if err = file.Close(); err != nil {
 		testutil.FailErr(t, "file.Close failed", err)
 	}
-	out, err := env.Call(t, t.Context(), `jq-edit --path over.json --query '.x = 2'`)
+	out, err := env.Call(t, t.Context(), `yq -i '.x = 2' over.json`)
 	testutil.FailErr(t, "env.Call failed", err)
 	result := decodePipeOutcome(t, out)
 	if result.Refusal == nil || result.Refusal.Code != "COMMAND_LIMIT_EXCEEDED" || result.CompletedEffects != 0 {

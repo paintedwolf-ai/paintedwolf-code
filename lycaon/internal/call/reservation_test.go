@@ -127,7 +127,7 @@ func TestReserveLetsAWorkerKeepItsPathsAcrossRounds(t *testing.T) {
 	}
 }
 
-func TestReserveAndReleaseAreAtomicAcrossPaths(t *testing.T) {
+func TestReserveIsAtomicAcrossPaths(t *testing.T) {
 	ctx := context.Background()
 	sqlDB := openCallTestDB(t)
 
@@ -161,41 +161,6 @@ func TestReserveAndReleaseAreAtomicAcrossPaths(t *testing.T) {
 	testutil.FailErr(t, "list after mid-tx failed reserve", err)
 	if len(active) != 0 {
 		t.Fatalf("first reservation was not rolled back after second write failed: %+v", active)
-	}
-
-	// Seed two valid reservations, then fail a multi-path release on a later invalid path.
-	out, err := mgr.Reserve(ctx, "sess-a", []string{"src/a.go", "src/b.go"}, "job-a")
-	testutil.FailErr(t, "seed reservations", err)
-	if len(out.Reserved) != 2 {
-		t.Fatalf("seeded = %+v", out)
-	}
-	if err := mgr.Release(ctx, "sess-a", []string{"src/a.go", "../escape.go"}, "job-a"); err == nil {
-		t.Fatal("expected error for invalid later release path")
-	}
-	active, err = mgr.ListActiveReservations(ctx, "sess-a")
-	testutil.FailErr(t, "list after failed release", err)
-	if len(active) != 2 {
-		t.Fatalf("partial release leaked after error: %+v", active)
-	}
-
-	// A delete failure on the second path must roll back the first delete.
-	_, err = sqlDB.ExecContext(ctx, `
-		CREATE TRIGGER fail_second_release BEFORE DELETE ON call_reservations
-		WHEN OLD.path = 'src/b.go'
-		BEGIN
-			SELECT RAISE(ABORT, 'inject release failure');
-		END
-	`)
-	testutil.FailErr(t, "install release failure trigger", err)
-	if err := mgr.Release(ctx, "sess-a", []string{"src/a.go", "src/b.go"}, "job-a"); err == nil {
-		t.Fatal("expected error when second reservation delete fails")
-	}
-	_, err = sqlDB.ExecContext(ctx, `DROP TRIGGER fail_second_release`)
-	testutil.FailErr(t, "drop release failure trigger", err)
-	active, err = mgr.ListActiveReservations(ctx, "sess-a")
-	testutil.FailErr(t, "list after mid-tx failed release", err)
-	if len(active) != 2 {
-		t.Fatalf("first release was not rolled back after second delete failed: %+v", active)
 	}
 }
 
@@ -283,7 +248,7 @@ func TestReservationsUseFolderIdentityAcrossActiveFolders(t *testing.T) {
 	if !paths["same"] || !paths["./@other/same"] || !paths["@other/ spaced "] {
 		t.Fatalf("bad display paths: %v", rows)
 	}
-	testutil.FailErr(t, "release with qualified reference", m.Release(ctx, "sess-a", []string{"@root/same"}, "a"))
+	testutil.FailErr(t, "release", m.ReleaseAll(ctx, "sess-a", "a"))
 	got, err := m.Reserve(ctx, "sess-b", []string{"@root/same"}, "b")
 	testutil.FailErr(t, "reserve after release", err)
 	if !slices.Equal(got.Reserved, []string{"@root/same"}) {

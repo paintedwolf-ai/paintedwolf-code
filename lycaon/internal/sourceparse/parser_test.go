@@ -102,7 +102,7 @@ func TestConcurrentTagReaderAndGraphShareOneTree(t *testing.T) {
 		var err, tagErr error
 		go func() {
 			tagErr = repomap.BorrowFacts(ctx, *entry, src, func(_ *ts.Tree, facts repomap.TreeFacts) error {
-				tags = facts.FileTags(f.Path, entry.Name, src)
+				tags = facts.FileTags(f.Path, entry.Name)
 				return nil
 			})
 		}()

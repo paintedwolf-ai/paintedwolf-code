@@ -1,4 +1,4 @@
-// Package call defines inter-agent file reservations (handoff_* reservation tools).
+// Package call holds the file reservations of the workers of one session.
 package call
 
 import "context"
@@ -27,10 +27,9 @@ type ActiveReservation struct {
 	Agent  string // job id
 }
 
-// CallManager manages handoff_reserve/release/release_all holds.
+// CallManager manages the path holds of workers.
 type CallManager interface {
 	Reserve(ctx context.Context, sessionID string, paths []string, agent string) (*ReservationResult, error)
-	Release(ctx context.Context, sessionID string, paths []string, agent string) error
 	ReleaseAll(ctx context.Context, sessionID string, agent string) error
 	ListActiveReservations(ctx context.Context, sessionID string) ([]ActiveReservation, error)
 }

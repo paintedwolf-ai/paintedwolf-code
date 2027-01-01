@@ -341,9 +341,9 @@ func TestWritesLandInTheOpenDocument(t *testing.T) {
 	docs.RememberAgentRead(tctx.Identity.ProjectID, tctx.Identity.SessionID, *docs.docs["r1/a.txt"])
 	replace := &WriteTool{Boundary: nativefixture.Boundary(t)}
 	_, err = replace.Apply(context.Background(), WriteInput{Path: "a.txt", Content: "one\nTWO\n"}, tctx)
-	testutil.FailErr(t, "replace_lines", err)
+	testutil.FailErr(t, "second write", err)
 	if got := docs.docs["r1/a.txt"].Text; got != "one\nTWO\n" {
-		t.Fatalf("replace_lines landed %q in the document", got)
+		t.Fatalf("second write landed %q in the document", got)
 	}
 	raw, err := os.ReadFile(filepath.Join(dir, "a.txt"))
 	testutil.FailErr(t, "read disk", err)
@@ -434,7 +434,7 @@ func (f *fakeEditorDocuments) FreezeAgentReads(_ string, sessionID string) map[s
 	return out
 }
 
-func TestRewritePreviewDoesNotRequireOrAuthorizeAnAgentRead(t *testing.T) {
+func TestSourceLoadDoesNotRequireOrAuthorizeAnAgentRead(t *testing.T) {
 	dir := t.TempDir()
 	fake := &fakeEditorDocuments{docs: map[string]*tools.EditorDocumentText{
 		"r1/a.go": {ID: "doc", Revision: 1, Text: "package main\nfunc f() { println(1) }\n"},
@@ -442,11 +442,11 @@ func TestRewritePreviewDoesNotRequireOrAuthorizeAnAgentRead(t *testing.T) {
 	tctx := editorCtx(dir, fake)
 	fake.reads = nil
 	resolved := projectpaths.Resolved{Root: tctx.Source.Roots[0], ScopeRel: "a.go", DisplayPath: "a.go"}
-	_, err := sourceview.LoadText(t.Context(), "code_rewrite", sourceview.AccessMutate, tctx, resolved)
-	testutil.FailErr(t, "preview without a prior read", err)
-	_, _, err = loadAgentSourceText(t.Context(), "code_rewrite", tctx, resolved)
+	_, err := sourceview.LoadText(t.Context(), "write", sourceview.AccessMutate, tctx, resolved)
+	testutil.FailErr(t, "load without a prior read", err)
+	_, err = loadAgentSourceText(t.Context(), "write", tctx, resolved)
 	var reject *toolrejection.ToolReject
 	if !errors.As(err, &reject) || reject.Code != policycode.EditorDocumentReadRequired {
-		t.Fatalf("preview authorized an unseen full snapshot: %v", err)
+		t.Fatalf("load authorized an unseen full snapshot: %v", err)
 	}
 }

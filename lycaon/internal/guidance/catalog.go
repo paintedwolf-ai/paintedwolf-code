@@ -27,10 +27,6 @@ const (
 	UtilityProjectNameSystemRef    = "utility/project-name-system"
 	UtilityTodayLineRef            = "utility/today-line"
 	UtilityCommandOutputOmittedRef = "utility/command-output-omitted"
-	SurveyJQZoomRef                = "survey/jq-zoom"
-	SurveyGrepEmptyTextRef         = "survey/grep-empty-text"
-	SurveyGrepEmptyStructuralRef   = "survey/grep-empty-structural"
-	SurveyGrepScopeDenseRef        = "survey/grep-scope-dense"
 )
 
 // RenderCommandOutputOmitted renders the bounded command output notice against the turn's frozen reach.

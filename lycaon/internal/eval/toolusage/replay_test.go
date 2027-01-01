@@ -2,14 +2,15 @@ package toolusage_test
 
 import (
 	"encoding/json"
-	"github.com/lycaon/lycaon/internal/configlayout"
+	"maps"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/eval/toolusage"
+	"github.com/lycaon/lycaon/internal/logview"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -20,9 +21,9 @@ func fixtureCaptureDir(t *testing.T) string {
 
 func TestProfileFromCaptureDeterministic(t *testing.T) {
 	dir := fixtureCaptureDir(t)
-	first, err := toolusage.ProfileFromCaptureDir(dir)
+	first, err := toolusage.ProfileFromCaptureDir(t.Context(), dir)
 	testutil.FailErr(t, "profile replay first", err)
-	second, err := toolusage.ProfileFromCaptureDir(dir)
+	second, err := toolusage.ProfileFromCaptureDir(t.Context(), dir)
 	testutil.FailErr(t, "profile replay second", err)
 	if !toolusage.CompareProfiles(first, second) {
 		t.Fatal("two replays of the same capture must diff empty")
@@ -31,7 +32,7 @@ func TestProfileFromCaptureDeterministic(t *testing.T) {
 
 func TestProfileFromCaptureMetrics(t *testing.T) {
 	dir := fixtureCaptureDir(t)
-	p, err := toolusage.ProfileFromCaptureDir(dir)
+	p, err := toolusage.ProfileFromCaptureDir(t.Context(), dir)
 	testutil.FailErr(t, "profile replay", err)
 
 	if p.Mode != "replay" {
@@ -49,17 +50,17 @@ func TestProfileFromCaptureMetrics(t *testing.T) {
 	if p.Read.ReReadPaths != 1 {
 		t.Fatalf("re_read_paths = %d, want 1", p.Read.ReReadPaths)
 	}
-	if p.ToolCalls["read"] != 3 {
-		t.Fatalf("read tool calls = %d, want 3", p.ToolCalls["read"])
+	if p.Search != (toolusage.SearchMetrics{GrepCalls: 3, FindCalls: 1}) {
+		t.Fatalf("searches = %+v, want 3 grep and 1 find", p.Search)
 	}
-	if p.ToolCalls["grep"] != 2 {
-		t.Fatalf("grep tool calls = %d, want 2", p.ToolCalls["grep"])
+	if want := map[string]int{"cat": 2, "find": 1, "grep": 3, "head": 1, "ls": 2, "sed": 1}; !maps.Equal(p.ProgramCommands, want) {
+		t.Fatalf("program commands = %v, want %v", p.ProgramCommands, want)
 	}
-	if p.ToolCallsByAgentType["coordinator"]["list_dir"] != 2 {
-		t.Fatalf("coordinator list_dir = %d, want 2", p.ToolCallsByAgentType["coordinator"]["list_dir"])
+	if p.ToolCallsByAgentType["coordinator"]["command"] != 7 {
+		t.Fatalf("coordinator commands = %d, want 7", p.ToolCallsByAgentType["coordinator"]["command"])
 	}
-	if p.ToolCallsBySurface["implement_worker"]["grep"] != 1 {
-		t.Fatalf("worker surface grep = %d, want 1", p.ToolCallsBySurface["implement_worker"]["grep"])
+	if p.ToolCallsBySurface["implement_worker"]["command"] != 1 {
+		t.Fatalf("worker surface commands = %d, want 1", p.ToolCallsBySurface["implement_worker"]["command"])
 	}
 	if p.TokenSpend.PromptTokens != 4700 {
 		t.Fatalf("prompt_tokens = %d, want 4700", p.TokenSpend.PromptTokens)
@@ -74,28 +75,28 @@ func TestProfileFromCaptureMetrics(t *testing.T) {
 
 func TestProfileFromCaptureSessionScopesSubtree(t *testing.T) {
 	dir := fixtureCaptureDir(t)
-	full, err := toolusage.ProfileFromCaptureDir(dir)
+	full, err := toolusage.ProfileFromCaptureDir(t.Context(), dir)
 	testutil.FailErr(t, "profile full capture", err)
 
-	run, err := toolusage.ProfileFromCaptureSession(dir, "coord-1")
+	run, err := toolusage.ProfileFromCaptureSession(t.Context(), dir, "coord-1")
 	testutil.FailErr(t, "profile coord run", err)
-	if run.ToolCalls["read"] != full.ToolCalls["read"] {
-		t.Fatalf("run read = %d, want %d", run.ToolCalls["read"], full.ToolCalls["read"])
+	if run.Read.TotalReads != full.Read.TotalReads {
+		t.Fatalf("run read = %d, want %d", run.Read.TotalReads, full.Read.TotalReads)
 	}
-	if run.ToolCalls["grep"] != full.ToolCalls["grep"] {
-		t.Fatalf("run grep = %d, want %d", run.ToolCalls["grep"], full.ToolCalls["grep"])
+	if run.Search.GrepCalls != full.Search.GrepCalls {
+		t.Fatalf("run grep = %d, want %d", run.Search.GrepCalls, full.Search.GrepCalls)
 	}
 	if run.TokenSpend.PromptTokens != full.TokenSpend.PromptTokens {
 		t.Fatalf("run prompt_tokens = %d, want %d", run.TokenSpend.PromptTokens, full.TokenSpend.PromptTokens)
 	}
 
-	worker, err := toolusage.ProfileFromCaptureSession(dir, "work-1")
+	worker, err := toolusage.ProfileFromCaptureSession(t.Context(), dir, "work-1")
 	testutil.FailErr(t, "profile worker session", err)
-	if worker.ToolCalls["grep"] != 1 {
-		t.Fatalf("worker grep = %d, want 1", worker.ToolCalls["grep"])
+	if worker.Search.GrepCalls != 2 {
+		t.Fatalf("worker grep = %d, want 2", worker.Search.GrepCalls)
 	}
-	if worker.ToolCalls["read"] != 0 {
-		t.Fatalf("worker read = %d, want 0", worker.ToolCalls["read"])
+	if worker.Read.TotalReads != 0 {
+		t.Fatalf("worker read = %d, want 0", worker.Read.TotalReads)
 	}
 	if worker.TokenSpend.PromptTokens != 500 {
 		t.Fatalf("worker prompt_tokens = %d, want 500", worker.TokenSpend.PromptTokens)
@@ -119,7 +120,7 @@ func TestProfileFromCaptureSessionIsolatesRuns(t *testing.T) {
 		testutil.FailErr(t, "write file", err)
 	}
 
-	full, err := toolusage.ProfileFromCaptureDir(dir)
+	full, err := toolusage.ProfileFromCaptureDir(t.Context(), dir)
 	testutil.FailErr(t, "profile full capture", err)
 	if full.ToolCalls["read"] != 1 || full.ToolCalls["grep"] != 1 {
 		t.Fatalf("full tool calls = %+v, want read=1 grep=1", full.ToolCalls)
@@ -128,7 +129,7 @@ func TestProfileFromCaptureSessionIsolatesRuns(t *testing.T) {
 		t.Fatalf("full prompt_tokens = %d, want 3000", full.TokenSpend.PromptTokens)
 	}
 
-	runA, err := toolusage.ProfileFromCaptureSession(dir, "run-a")
+	runA, err := toolusage.ProfileFromCaptureSession(t.Context(), dir, "run-a")
 	testutil.FailErr(t, "profile run a", err)
 	if runA.ToolCalls["read"] != 1 || runA.ToolCalls["grep"] != 0 {
 		t.Fatalf("run-a tool calls = %+v, want read=1 grep=0", runA.ToolCalls)
@@ -137,7 +138,7 @@ func TestProfileFromCaptureSessionIsolatesRuns(t *testing.T) {
 		t.Fatalf("run-a prompt_tokens = %d, want 1000", runA.TokenSpend.PromptTokens)
 	}
 
-	runB, err := toolusage.ProfileFromCaptureSession(dir, "run-b")
+	runB, err := toolusage.ProfileFromCaptureSession(t.Context(), dir, "run-b")
 	testutil.FailErr(t, "profile run b", err)
 	if runB.ToolCalls["grep"] != 1 || runB.ToolCalls["read"] != 0 {
 		t.Fatalf("run-b tool calls = %+v, want grep=1 read=0", runB.ToolCalls)
@@ -149,37 +150,20 @@ func TestProfileFromCaptureSessionIsolatesRuns(t *testing.T) {
 
 func TestProfileFromCaptureSessionsCombinesIndependentRoots(t *testing.T) {
 	dir := fixtureCaptureDir(t)
-	combined, err := toolusage.ProfileFromCaptureSessions(dir, []string{"coord-1", "work-1"})
+	combined, err := toolusage.ProfileFromCaptureSessions(t.Context(), dir, []string{"coord-1", "work-1"})
 	testutil.FailErr(t, "profile independent roots", err)
-	full, err := toolusage.ProfileFromCaptureDir(dir)
+	full, err := toolusage.ProfileFromCaptureDir(t.Context(), dir)
 	testutil.FailErr(t, "profile full capture", err)
-	if combined.ToolCalls["read"] != full.ToolCalls["read"] || combined.ToolCalls["grep"] != full.ToolCalls["grep"] {
-		t.Fatalf("combined calls = %+v, full = %+v", combined.ToolCalls, full.ToolCalls)
-	}
-}
-
-func TestProfileSurveySequenceMetrics(t *testing.T) {
-	dir := t.TempDir()
-	sessions := `{"session_id":"run-a","agent_type":"coordinator","surface":"investigate","task":"survey"}` + "\n"
-	llm := `{"session_id":"run-a","agent_type":"coordinator","iteration":1,"messages":[{"role":"assistant","tool_calls":[{"name":"summarize","id":"s1","args":{"path":"internal/app"}},{"name":"read","id":"r1","args":{"path":"internal/app/app.go","range":"1-20"}}]},{"role":"tool","content":"{}"},{"role":"tool","content":"{}"},{"role":"assistant","tool_calls":[{"name":"summarize","id":"s2","args":{"path":"internal/app"}}]},{"role":"tool","content":"{}"}]}` + "\n"
-	testutil.FailErr(t, "write sessions", os.WriteFile(filepath.Join(dir, "sessions.jsonl"), []byte(sessions), 0o600))
-	testutil.FailErr(t, "write llm", os.WriteFile(filepath.Join(dir, "llm-requests.jsonl"), []byte(llm), 0o600))
-
-	p, err := toolusage.ProfileFromCaptureDir(dir)
-	testutil.FailErr(t, "profile capture", err)
-	if p.Survey.SummarizeCalls != 2 || p.Survey.SummarizeBatches != 2 || p.Survey.MixedSurveyBatches != 1 {
-		t.Fatalf("survey sequence = %+v", p.Survey)
-	}
-	if p.Survey.RepeatedSummarizeScopes != 1 || p.Survey.TargetedInspectionsAfterSummary != 1 {
-		t.Fatalf("survey relevance = %+v", p.Survey)
+	if !maps.Equal(combined.ProgramCommands, full.ProgramCommands) {
+		t.Fatalf("combined commands = %v, full = %v", combined.ProgramCommands, full.ProgramCommands)
 	}
 }
 
 func TestProfileFromCaptureSessionRepeatable(t *testing.T) {
 	dir := fixtureCaptureDir(t)
-	first, err := toolusage.ProfileFromCaptureSession(dir, "coord-1")
+	first, err := toolusage.ProfileFromCaptureSession(t.Context(), dir, "coord-1")
 	testutil.FailErr(t, "profile first", err)
-	second, err := toolusage.ProfileFromCaptureSession(dir, "coord-1")
+	second, err := toolusage.ProfileFromCaptureSession(t.Context(), dir, "coord-1")
 	testutil.FailErr(t, "profile second", err)
 	if !toolusage.CompareProfiles(first, second) {
 		t.Fatal("same session scoped twice must diff empty")
@@ -188,7 +172,7 @@ func TestProfileFromCaptureSessionRepeatable(t *testing.T) {
 
 func TestAggregateProfiles(t *testing.T) {
 	dir := fixtureCaptureDir(t)
-	base, err := toolusage.ProfileFromCaptureDir(dir)
+	base, err := toolusage.ProfileFromCaptureDir(t.Context(), dir)
 	testutil.FailErr(t, "profile replay", err)
 	runs := []toolusage.Profile{base, base, base}
 	agg := toolusage.AggregateProfiles(runs)
@@ -214,7 +198,7 @@ func TestLoadCorpus(t *testing.T) {
 
 func TestBaselineMatchesFixtureCapture(t *testing.T) {
 	dir := fixtureCaptureDir(t)
-	live, err := toolusage.ProfileFromCaptureDir(dir)
+	live, err := toolusage.ProfileFromCaptureDir(t.Context(), dir)
 	testutil.FailErr(t, "profile replay", err)
 	basePath := filepath.Join(configlayout.FindModuleRoot(), "test", "fixtures", "eval", "tool-usage-profile.baseline.json")
 	data, err := os.ReadFile(basePath)
@@ -230,45 +214,27 @@ func TestBaselineMatchesFixtureCapture(t *testing.T) {
 	}
 }
 
-// Search cardinality is the number of entries each result object lists.
-func TestProfileSearchCardinalityReadsResultObjects(t *testing.T) {
-	dir := t.TempDir()
-	call := func(tool, id, content string) string {
-		raw, err := json.Marshal(content)
-		testutil.FailErr(t, "marshal content", err)
-		return `{"session_id":"s","agent_type":"coordinator","iteration":1,"messages":[{"role":"assistant","tool_calls":[{"name":"` + tool + `","id":"` + id + `"}]},{"role":"tool","tool_call_id":"` + id + `","content":` + string(raw) + `}]}`
-	}
-	llm := strings.Join([]string{
-		call("grep", "g1", `{"matches":[{"path":"a"},{"path":"b"}],"distribution":[{"dir":"a","count":9}]}`+"\n\nCode: X"),
-		call("grep", "g2", "no json here"),
-		call("find", "f1", `{"results":[{"path":"a"}],"total_results":7}`),
-	}, "\n") + "\n"
-	testutil.FailErr(t, "write sessions", os.WriteFile(filepath.Join(dir, "sessions.jsonl"), []byte(`{"session_id":"s","agent_type":"coordinator"}`+"\n"), 0o600))
-	testutil.FailErr(t, "write llm", os.WriteFile(filepath.Join(dir, "llm-requests.jsonl"), []byte(llm), 0o600))
-	p, err := toolusage.ProfileFromCaptureDir(dir)
-	testutil.FailErr(t, "profile", err)
-	if p.Search.GrepCalls != 2 || p.Search.FindCalls != 1 ||
-		!slices.Equal(p.Search.GrepMatchCardinality, []int{2}) || !slices.Equal(p.Search.FindResultCardinality, []int{1}) {
-		t.Fatalf("search = %+v", p.Search)
-	}
-}
-
-// The table reports each search count the profile holds.
-func TestRenderTableFollowsSearchCounts(t *testing.T) {
-	render := func(p toolusage.Profile) string {
-		var b strings.Builder
-		p.RenderTable(&b)
-		return b.String()
-	}
-	base := toolusage.Profile{}
-	for _, bump := range []func(*toolusage.Profile){
-		func(p *toolusage.Profile) { p.Search.GrepCalls++ },
-		func(p *toolusage.Profile) { p.Search.FindCalls++ },
+// Counts follow what a program does with each file, not which words it holds.
+func TestProfileCountsProgramForms(t *testing.T) {
+	for program, want := range map[string]toolusage.Profile{
+		"nl a.go b.go":                               {Read: toolusage.ReadMetrics{TotalReads: 2, WholeFileReads: 2}},
+		"tail -n 5 a.go; sed -n -e 1,3p a.go":        {Read: toolusage.ReadMetrics{TotalReads: 2, ScopedReads: 2, ReReadPaths: 1}},
+		"sed -i s/a/b/ a.go":                         {},
+		"echo cat a.go":                              {},
+		"cat a.go | sed -n 1,3p":                     {Read: toolusage.ReadMetrics{TotalReads: 1, WholeFileReads: 1}},
+		"if rg -q x .; then find . -type f; fi":      {Search: toolusage.SearchMetrics{GrepCalls: 1, FindCalls: 1}},
+		"for f in a b; do cat \"$project/$f\"; done": {Read: toolusage.ReadMetrics{TotalReads: 1, WholeFileReads: 1}},
+		"cat 'unterminated":                          {},
 	} {
-		changed := base
-		bump(&changed)
-		if render(changed) == render(base) {
-			t.Errorf("table ignores a search count: %+v", changed.Search)
+		args, err := json.Marshal(map[string]string{"command": program})
+		testutil.FailErr(t, "marshal program", err)
+		llm := []logview.LLMRecord{{SessionID: "s", AgentType: "coordinator", Messages: []logview.LLMMessage{{
+			Role: "assistant", ToolCalls: []logview.LLMToolCall{{Name: "command", ID: "c1", Args: args}},
+		}}}}
+		got := toolusage.AnalyzeCapture(t.Context(), "replay", "", []logview.SessionRecord{{SessionID: "s", AgentType: "coordinator"}}, llm)
+		got.Read.WholeFileRatio, got.Read.ReReadRatio = 0, 0
+		if got.Read != want.Read || got.Search != want.Search {
+			t.Errorf("%s: read %+v search %+v, want %+v %+v", program, got.Read, got.Search, want.Read, want.Search)
 		}
 	}
 }

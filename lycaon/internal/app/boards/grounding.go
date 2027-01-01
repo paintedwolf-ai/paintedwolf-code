@@ -320,10 +320,6 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 	if r.deps.Sessions.Manager.Coordinator.ProgressClosure != nil {
 		r.deps.Sessions.Manager.Coordinator.ProgressClosure.SetStoppedWithWorkLeft(roster.Reader.WorkerStoppedWithWorkLeft)
 	}
-
-	if err := call.RegisterHandoffTools(r.deps.Execution.Host.Registry, call.HandoffToolDeps{Calls: r.Calls}); err != nil {
-		return fmt.Errorf("handoff tools: %w", err)
-	}
 	return nil
 }
 

@@ -206,7 +206,7 @@ func analysisResultBytes(key string, result Result) int64 {
 		size += logDigestBytes(result.LogDigest)
 	}
 	if result.Diagnostics != nil {
-		size += int64(64 + len(result.Diagnostics.Hint) + len(result.Diagnostics.HintCode))
+		size += int64(64 + len(result.Diagnostics.Hint))
 	}
 	return max(size, 1)
 }

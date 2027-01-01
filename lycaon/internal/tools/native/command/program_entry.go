@@ -131,8 +131,6 @@ type programRun struct {
 	tool string
 	// sessions reads the owning session, for Ask refusals that name its mode.
 	sessions SessionOwners
-	// windows holds source windows its operations returned, until output delivery.
-	windows *tools.ProgramWindows
 	// drafts is the program's view of the person's unsaved documents.
 	drafts          *tools.ProgramDrafts
 	control         programControlDefinition
