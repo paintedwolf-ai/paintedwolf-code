@@ -214,7 +214,8 @@ func (c *callApprovals) runsIn(written, reached string) bool {
 // redirectApprovals returns the card's approvals as they hold for a file that a
 // redirect or a sourced script opens. The command's own part showed the files its
 // text redirects; a stage's part showed files for that stage, which also answers
-// for reading the same file where the opening sends nothing.
+// for reading the same file where the opening sends nothing, or where only a rule
+// about a tool asked and not one about the file.
 func (c *callApprovals) redirectApprovals(onlyReads bool) []*hitl.ApprovalResult {
 	var out []*hitl.ApprovalResult
 	for ; c != nil; c = c.outer {
@@ -226,8 +227,9 @@ func (c *callApprovals) redirectApprovals(onlyReads bool) []*hitl.ApprovalResult
 			approval := *item.approval
 			approval.FileAccess = nil
 			if item.words != "" {
+				reads := onlyReads || onlyToolRules(item.approval)
 				approval.Shown.Files = slices.DeleteFunc(slices.Clone(approval.Shown.Files), func(file hitl.ShownFile) bool {
-					return !onlyReads || file.Change != hitl.FileRead
+					return !reads || file.Change != hitl.FileRead
 				})
 			}
 			out = append(out, &approval)
@@ -235,6 +237,15 @@ func (c *callApprovals) redirectApprovals(onlyReads bool) []*hitl.ApprovalResult
 		c.mu.Unlock()
 	}
 	return out
+}
+
+// onlyToolRules reports whether nothing but rules about a tool asked.
+func onlyToolRules(approval *hitl.ApprovalResult) bool {
+	return approval.Decision != nil && len(approval.MatchedRules) > 0 &&
+		!slices.ContainsFunc(approval.Decision.Gates(), func(gate api.ApprovalGate) bool { return gate != api.GateUserRule }) &&
+		!slices.ContainsFunc(approval.MatchedRules, func(match hitl.ApprovalRuleMatch) bool {
+			return match.Category != string(hitl.ApprovalGrantCategoryTool)
+		})
 }
 
 // wholeCallApprovals are what a person answered about the whole command, as it
