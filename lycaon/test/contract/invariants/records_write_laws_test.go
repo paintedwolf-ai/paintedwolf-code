@@ -250,6 +250,7 @@ func TestRecordWriteDeclarationLawsRejectInvalidCatalogs(t *testing.T) {
           settles: commit
           service: github.com/lycaon/lycaon/internal/findings.(*SQLStore).Append
           effect: host_state
+          facts: []
           approval: { unjudged: a fixture }
         - id: bad_rel.b
           owner: [{ role: worker_leg }]
@@ -257,6 +258,7 @@ func TestRecordWriteDeclarationLawsRejectInvalidCatalogs(t *testing.T) {
           settles: commit
           service: github.com/lycaon/lycaon/internal/findings.(*SQLStore).Append
           effect: host_state
+          facts: []
           approval: { unjudged: a fixture }
 `)
 		if _, err := recordrelations.Parse(raw); err == nil || !strings.Contains(err.Error(), "overlap") {
