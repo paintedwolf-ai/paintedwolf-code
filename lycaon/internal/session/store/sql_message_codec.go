@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
@@ -161,6 +163,43 @@ func updateMessageJSONColumns(ctx context.Context, tx *sql.Tx, sessionID, messag
 	}
 	_, err := tx.ExecContext(ctx, updateMessageColumnsSQL, append(args, sessionID, messageID)...)
 	return err
+}
+
+// ErrMessageColumnUnreadable refuses a change that would replace stored data
+// the host cannot read.
+var ErrMessageColumnUnreadable = errors.New("stored message column cannot be read")
+
+// keepUnreadableColumns puts the stored text of every column that cannot be
+// read back into a changed row. The change saw such a column as absent, so a
+// value it wrote there is refused. A rescreen writes only its own record of
+// what it withheld, and withholding a secret must not fail on that.
+func keepUnreadableColumns(row db.ListSessionMessagesRow, encoded *db.ListSessionMessagesRow, rescreen bool, screen func(string) string) error {
+	for _, column := range messageJSONColumns {
+		raw := *column.cell(&row)
+		if !column.updatable || db.UnmarshalJSON(raw, column.field(&api.Message{})) == nil {
+			continue
+		}
+		cell := column.cell(encoded)
+		if cell.Valid {
+			if rescreen {
+				continue
+			}
+			return fmt.Errorf("%w: %s", ErrMessageColumnUnreadable, column.name)
+		}
+		if screen != nil {
+			raw.String = screen(raw.String)
+			// The column takes only JSON, and screening can break its quoting.
+			if !json.Valid([]byte(raw.String)) {
+				quoted, err := json.Marshal(raw.String)
+				if err != nil {
+					return fmt.Errorf("keep message %s: %w", column.name, err)
+				}
+				raw.String = string(quoted)
+			}
+		}
+		*cell = raw
+	}
+	return nil
 }
 
 // encodeMessageJSONFields encodes every declared JSON column into the row shape.

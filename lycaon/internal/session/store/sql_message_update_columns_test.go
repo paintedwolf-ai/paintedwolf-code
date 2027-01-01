@@ -3,7 +3,9 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -57,5 +59,61 @@ func TestUpdateMessageWritesTheDeclaredUpdatableColumns(t *testing.T) {
 		if string(got) != string(want) {
 			t.Errorf("%s after update (updatable = %v):\n got %s\nwant %s", column.name, column.updatable, got, want)
 		}
+	}
+}
+
+// A change keeps the stored text of a column that cannot be read, unless it
+// would replace it, which is refused. Withholding a secret also reaches that
+// text and never fails on it.
+func TestAChangeKeepsColumnsItCannotRead(t *testing.T) {
+	ctx := t.Context()
+	database := testdbfixture.Open(t, "unreadable-columns.db")
+	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
+	s := NewSQL(database)
+	chat, err := s.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create chat", err)
+	const unreadable, secret = `"from another version: orchard"`, "orchard"
+	read := func(id, column string) (content, stored string) {
+		query := "SELECT content, " + column + "_json FROM messages WHERE id = ?"
+		testutil.FailErr(t, "read row", database.QueryRowContext(ctx, query, id).Scan(&content, &stored))
+		return content, stored
+	}
+	says := func(content string) MessageChange {
+		return func(m *api.Message) (bool, error) { m.Content = content; return true, nil }
+	}
+	for _, column := range messageJSONColumns {
+		t.Run(column.name, func(t *testing.T) {
+			id := "message-" + column.name
+			testutil.FailErr(t, "append", s.Transcript.AppendMessages(ctx, chat.ID, api.Message{ID: id, Role: api.MessageRoleAssistant, Content: "before"}))
+			_, err := database.ExecContext(ctx, "UPDATE messages SET "+column.name+"_json = ? WHERE id = ?", unreadable, id)
+			testutil.FailErr(t, "spoil column", err)
+
+			_, _, err = s.Transcript.ChangeMessage(ctx, chat.ID, id, says("after"))
+			testutil.FailErr(t, "change another field", err)
+			if content, stored := read(id, column.name); content != "after" || stored != unreadable {
+				t.Fatalf("row = %q, %q; want the change beside the stored text", content, stored)
+			}
+			if column.updatable {
+				_, _, err = s.Transcript.ChangeMessage(ctx, chat.ID, id, func(m *api.Message) (bool, error) {
+					m.Content = "replaced"
+					fill(reflect.ValueOf(column.field(m)).Elem(), 0)
+					return true, nil
+				})
+				if content, stored := read(id, column.name); !errors.Is(err, ErrMessageColumnUnreadable) || content != "after" || stored != unreadable {
+					t.Fatalf("replacement = %v, row %q, %q; want it refused and the row unchanged", err, content, stored)
+				}
+			}
+
+			release := SetMessageRedactor(func(_ context.Context, m api.Message) (api.Message, bool) { return m, false },
+				func(context.Context) func(string) string {
+					return func(text string) string { return strings.ReplaceAll(text, secret, "withheld") }
+				})
+			defer release()
+			_, _, err = s.Transcript.RescreenMessage(ctx, chat.ID, id, says("screened"))
+			testutil.FailErr(t, "rescreen", err)
+			if content, stored := read(id, column.name); content != "screened" || column.updatable && strings.Contains(stored, secret) {
+				t.Fatalf("row after screening = %q, %q", content, stored)
+			}
+		})
 	}
 }

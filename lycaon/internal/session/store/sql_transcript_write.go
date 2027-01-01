@@ -243,7 +243,11 @@ func changeMessageSQL(ctx context.Context, s *sqlCore, sessionID, messageID stri
 	}
 	// The whole row is written back, and other transactions write single columns
 	// of it, so the read must hold the write lock.
-	stored, err := readMessageByIDTx(ctx, qtx, sessionID, messageID)
+	row, err := readMessageRowTx(ctx, qtx, sessionID, messageID)
+	if err != nil {
+		return api.Message{}, false, err
+	}
+	stored, err := messageFromRow(row)
 	if err != nil {
 		return api.Message{}, false, err
 	}
@@ -262,10 +266,14 @@ func changeMessageSQL(ctx context.Context, s *sqlCore, sessionID, messageID stri
 	msg.AuthorPersonID = stored.AuthorPersonID
 	msg.CreatedAt = stored.CreatedAt
 	carryCheckpointDecisions(&msg, stored)
-	msg = screenMessageForStore(messageScreenContext(ctx, projectID, sessionID), msg)
+	screenCtx := messageScreenContext(ctx, projectID, sessionID)
+	msg = screenMessageForStore(screenCtx, msg)
 	encoded, err := encodeMessageJSONFields(msg)
 	if err != nil {
 		return api.Message{}, false, err
+	}
+	if err := keepUnreadableColumns(row, &encoded, write.rescreen, textRedactorForStore(screenCtx)); err != nil {
+		return api.Message{}, false, fmt.Errorf("change message %s: %w", messageID, err)
 	}
 	seq, err := nextTranscriptSeq(ctx, qtx, sessionID)
 	if err != nil {

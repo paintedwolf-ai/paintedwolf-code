@@ -390,25 +390,33 @@ func validLeadingExchangeOpener(opener api.Message, leading []api.Message, excha
 }
 
 func readMessageByIDTx(ctx context.Context, qtx *db.Queries, sessionID, messageID string) (api.Message, error) {
+	row, err := readMessageRowTx(ctx, qtx, sessionID, messageID)
+	if err != nil {
+		return api.Message{}, err
+	}
+	return messageFromRow(row)
+}
+
+func readMessageRowTx(ctx context.Context, qtx *db.Queries, sessionID, messageID string) (db.ListSessionMessagesRow, error) {
 	position, err := qtx.GetMessageOrd(ctx, db.GetMessageOrdParams{
 		SessionID: sessionID, ID: messageID,
 	})
 	if errors.Is(err, sql.ErrNoRows) {
-		return api.Message{}, ErrMessageNotFound
+		return db.ListSessionMessagesRow{}, ErrMessageNotFound
 	}
 	if err != nil {
-		return api.Message{}, err
+		return db.ListSessionMessagesRow{}, err
 	}
 	rows, err := qtx.ListSessionMessagesAfterOrd(ctx, db.ListSessionMessagesAfterOrdParams{
 		SessionID: sessionID, Ord: position - 1, Limit: 1,
 	})
 	if err != nil {
-		return api.Message{}, err
+		return db.ListSessionMessagesRow{}, err
 	}
 	if len(rows) != 1 || rows[0].ID != messageID {
-		return api.Message{}, ErrMessageNotFound
+		return db.ListSessionMessagesRow{}, ErrMessageNotFound
 	}
-	return messageFromRow(db.ListSessionMessagesRow(rows[0]))
+	return db.ListSessionMessagesRow(rows[0]), nil
 }
 
 func readCurrentIntentRowTx(ctx context.Context, qtx *db.Queries, sessionID string, byID map[string]api.Message) (*api.Message, error) {
