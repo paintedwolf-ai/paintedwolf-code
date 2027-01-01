@@ -25,7 +25,7 @@ func TestFloorTransitionPreservesRequestedAndExpiresFloorOnly(t *testing.T) {
 	l := NewLedger()
 
 	investigateFloor := []string{"command", "python", "recall", "request_tools", "update_progress"}
-	investigateLoadable := []string{"instruct_worker", "secret_generate", "task", "wait", "web_search", "worker_cancel", "worker_history"}
+	investigateLoadable := []string{"instruct_worker", "secret_generate", "task", "web_search", "worker_cancel", "worker_history"}
 	allAuthorized := append(append([]string(nil), investigateFloor...), append(investigateLoadable, "terminal_open", "restore_version")...)
 
 	// Receipt 5 equivalent: open investigate, predict secret_generate, request worker + web_search.
@@ -36,19 +36,19 @@ func TestFloorTransitionPreservesRequestedAndExpiresFloorOnly(t *testing.T) {
 		Authorized:       allAuthorized,
 		Boundary:         Boundary{Cache: CacheCold, Reason: ColdFirstTurn},
 	}, predict("secret_generate"))
-	l.Activate("s1", []string{"task", "instruct_worker", "worker_history", "wait", "worker_cancel"}, "delegate and manage workers")
+	l.Activate("s1", []string{"task", "instruct_worker", "worker_history", "worker_cancel"}, "delegate and manage workers")
 	l.Activate("s1", []string{"web_search"}, "look up API docs")
 
-	wantStanding := "instruct_worker,secret_generate,task,wait,web_search,worker_cancel,worker_history"
+	wantStanding := "instruct_worker,secret_generate,task,web_search,worker_cancel,worker_history"
 	if got := standingNames(l, "s1"); got != wantStanding {
 		t.Fatalf("investigate standing = %s, want %s", got, wantStanding)
 	}
-	if got := sortedActive(l, "s1"); !slices.Equal(got, []string{"instruct_worker", "secret_generate", "task", "wait", "web_search", "worker_cancel", "worker_history"}) {
+	if got := sortedActive(l, "s1"); !slices.Equal(got, []string{"instruct_worker", "secret_generate", "task", "web_search", "worker_cancel", "worker_history"}) {
 		t.Fatalf("investigate active = %v", got)
 	}
 
 	// Receipt 13 equivalent: move to implement_overlay_promote with further tools on its floor.
-	promoteFloor := []string{"command", "instruct_worker", "python", "recall", "request_tools", "restore_version", "task", "terminal_open", "update_progress", "wait", "worker_cancel", "worker_history"}
+	promoteFloor := []string{"command", "instruct_worker", "python", "recall", "request_tools", "restore_version", "task", "terminal_open", "update_progress", "worker_cancel", "worker_history"}
 	promoteLoadable := []string{"secret_generate", "web_search"}
 	promoteSurface := Surface{Immediate: promoteFloor, Loadable: promoteLoadable, Authorized: allAuthorized}
 
@@ -87,7 +87,7 @@ func TestFloorTransitionPreservesRequestedAndExpiresFloorOnly(t *testing.T) {
 	if got := standingNames(restarted, "s1"); got != wantStanding {
 		t.Fatalf("return standing = %s, want %s", got, wantStanding)
 	}
-	wantRestoredActive := []string{"instruct_worker", "secret_generate", "task", "wait", "web_search", "worker_cancel", "worker_history"}
+	wantRestoredActive := []string{"instruct_worker", "secret_generate", "task", "web_search", "worker_cancel", "worker_history"}
 	if got := sortedActive(restarted, "s1"); !slices.Equal(got, wantRestoredActive) {
 		t.Fatalf("return active = %v, want %v", got, wantRestoredActive)
 	}

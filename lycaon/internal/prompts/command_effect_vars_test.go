@@ -166,7 +166,7 @@ func TestCommandSurfaceAndAskCoordinatorGuidanceRenders(t *testing.T) {
 
 	renderCommandSurface := func(t *testing.T, readOnly bool) string {
 		t.Helper()
-		offered := []string{"command", "command_output", "wait"}
+		offered := []string{"command"}
 		effects := toolcontract.AllCommandEffects() | toolcontract.AllCommandTokens()
 		if readOnly {
 			effects = effectSet(t, toolcontract.CommandReadOnly) | toolcontract.AllCommandTokens()
@@ -197,7 +197,7 @@ func TestCommandSurfaceAndAskCoordinatorGuidanceRenders(t *testing.T) {
 
 	readOnlySurface := renderCommandSurface(t, true)
 	for _, want := range []string{
-		"`command_output`", "`next_cursor`", "`kill %1`", "`wait`", "`jobs`",
+		"`kill %1`", "`wait %1`", "`jobs`",
 	} {
 		if !strings.Contains(readOnlySurface, want) {
 			t.Fatalf("read-only command-surface.md missing %q:\n%s", want, readOnlySurface)
@@ -251,7 +251,7 @@ func TestCommandSurfaceAndAskCoordinatorGuidanceRenders(t *testing.T) {
 
 func TestAskCoordinatorGuidancePairedSpecificityAndOmission(t *testing.T) {
 	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: configlayout.FindModuleRoot()})
-	allTools := []string{"command", "command_output", "task", "request_tools", "wait"}
+	allTools := []string{"command", "task", "request_tools", "web_search"}
 
 	renderAsk := func(t *testing.T, floor, deferred []string, rootCount int, hasGit bool) (string, string) {
 		t.Helper()
@@ -309,7 +309,7 @@ func TestAskCoordinatorGuidancePairedSpecificityAndOmission(t *testing.T) {
 		}
 	}
 
-	noFolderOut, _ := renderAsk(t, []string{"wait"}, nil, 0, false)
+	noFolderOut, _ := renderAsk(t, []string{"web_search"}, nil, 0, false)
 	for _, forbidden := range []string{"`command`", "`source_changes`", "`task`", "Git status"} {
 		if strings.Contains(noFolderOut, forbidden) {
 			t.Fatalf("no-folder render leaked unreachable %q:\n%s", forbidden, noFolderOut)
