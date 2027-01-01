@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/configdir"
+	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
@@ -130,21 +132,28 @@ func TestNoLinkAtTheEndOpensAPrivateFileForAChange(t *testing.T) {
 // The sandbox keeps the recovery store closed for every program a command
 // starts, by the place reached, also before the host has made the folder.
 func TestNoProgramChangesTheRecoveryStore(t *testing.T) {
+	admissiontest.Require(t)
 	p := newProgramHost(t, gate.PostureBalanced)
+	state, err := configdir.Root()
+	testutil.FailErr(t, "resolve isolated host state", err)
 	store := settingsoverlay.RecoveryRelPath
 	for name, tc := range map[string]struct {
 		command string
 		absent  bool
 	}{
 		"own name": {"./write.sh " + store + "/file", false}, "folder link": {"./write.sh linked/file", false}, "file link": {"./write.sh note", false},
-		"started shell": {"bash -c 'echo beta > linked/file'", false}, "removal": {"bash -c 'rm -rf linked/sub'", false},
-		"moved away": {"bash -c 'mv " + store + " moved'", false}, "parent moved away": {"bash -c 'mv " + settingsoverlay.DirName() + " moved'", false},
-		"new folder": {"bash -c 'mkdir -p " + store + " && echo beta > " + store + "/file'", true},
+		"started shell": {"bash -c 'WITNESS; echo beta > linked/file'", false}, "removal": {"bash -c 'WITNESS; rm -rf linked/sub'", false},
+		"moved away": {"bash -c 'WITNESS; mv " + store + " moved'", false}, "parent moved away": {"bash -c 'WITNESS; mv " + settingsoverlay.DirName() + " moved'", false},
+		"new folder": {"bash -c 'WITNESS; mkdir -p " + store + " && echo beta > " + store + "/file'", true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			project := outsideCommandFolder(t)
+			// The program itself shows that it runs in the sandbox: nothing opens
+			// the host's own state to it.
+			proof := filepath.Join(state, "sandbox-proof-"+filepath.Base(project))
+			witness := `if : > "` + proof + `"; then echo unconfined; else echo confined; fi`
 			folder := filepath.Join(project, filepath.FromSlash(store))
-			testutil.FailErr(t, "seed program", os.WriteFile(filepath.Join(project, "write.sh"), []byte("#!/bin/sh\necho beta > \"$1\"\n"), 0o755))
+			testutil.FailErr(t, "seed program", os.WriteFile(filepath.Join(project, "write.sh"), []byte("#!/bin/sh\n"+witness+"\necho beta > \"$1\"\n"), 0o755))
 			if !tc.absent {
 				testutil.FailErr(t, "create store", os.MkdirAll(filepath.Join(folder, "sub"), 0o755))
 				for _, path := range []string{"file", "sub/file"} {
@@ -153,9 +162,12 @@ func TestNoProgramChangesTheRecoveryStore(t *testing.T) {
 				testutil.FailErr(t, "link to the store", os.Symlink(store, filepath.Join(project, "linked")))
 				testutil.FailErr(t, "link to a file", os.Symlink(store+"/file", filepath.Join(project, "note")))
 			}
-			s := p.withClientAt(t, project, programModel(map[string]any{"command": tc.command}), wire.CreateSessionRequest{}, "")
+			s := p.withClientAt(t, project, programModel(map[string]any{"command": strings.ReplaceAll(tc.command, "WITNESS", witness)}), wire.CreateSessionRequest{}, "")
 			s.h.SeedProgress(t, t.Context(), s.session)
 			plans := answerCards(t, s, func(_ string, plan wire.ApprovalPlan) string { return onceOptionID(plan) }, func() {})
+			if got := s.outcome(t, "program-1").Stdout; strings.TrimSpace(got) != "confined" {
+				t.Fatalf("the program did not show that it runs in the sandbox: %q", got)
+			}
 			if len(plans) != 0 {
 				t.Errorf("%s asked %d times", tc.command, len(plans))
 			}
