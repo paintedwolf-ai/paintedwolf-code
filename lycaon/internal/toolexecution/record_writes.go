@@ -59,7 +59,7 @@ func (r *Records) requests(tc tools.ToolContext) *shell.RecordRequestHost {
 			c := &recordCommit{r: r, tc: tc}
 			return recordcommits.Admission{Admit: c.admit, Approve: c.approve}
 		},
-		Applied: func(record recordcommits.Record) { notePlanProgress(tc.Effects.Out, record) },
+		Applied: func(record recordcommits.Record) { noteWrites(tc.Effects.Out, record) },
 		OnOutcomeNotices: func(res recordcommits.CallOutcomeNoticesResult) {
 			attachOutcomeNotices(tc, res)
 		},
@@ -67,10 +67,29 @@ func (r *Records) requests(tc tools.ToolContext) *shell.RecordRequestHost {
 	return host
 }
 
+// noteWrites states which relations a commit wrote in and what it did for the
+// plan.
+func noteWrites(out *tools.ToolInvocationOut, record recordcommits.Record) {
+	if out == nil {
+		return
+	}
+	for _, part := range []*recordcommits.Outcome{record.CommitOutcome, record.EndOutcome} {
+		if part == nil || part.Status != recordcommits.StatusApplied {
+			continue
+		}
+		for i := range part.Rows {
+			if part.Rows[i].Changed {
+				out.RecordWritten(string(part.Rows[i].Relation))
+			}
+		}
+	}
+	notePlanProgress(out, record)
+}
+
 // notePlanProgress states what a commit did for the plan, as update_progress
 // states it for its own call.
 func notePlanProgress(out *tools.ToolInvocationOut, record recordcommits.Record) {
-	if out == nil || record.CommitOutcome == nil {
+	if record.CommitOutcome == nil {
 		return
 	}
 	for _, row := range record.CommitOutcome.Rows {

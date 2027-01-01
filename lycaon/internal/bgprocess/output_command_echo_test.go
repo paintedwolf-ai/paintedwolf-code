@@ -108,6 +108,21 @@ func TestCommandOutputNeverFallsBackToRawOnProjectionFailure(t *testing.T) {
 	}
 }
 
+// Reaching a screening limit withholds the window; the read still says how the
+// job stands and where its output ends.
+func TestCommandOutputPastAScreeningLimitWithholdsTheWindow(t *testing.T) {
+	h := commandEchoHarness(t, DefaultRingBufferBytes)
+	whole := strings.Repeat(projectionSecret, DefaultRingBufferBytes/len(projectionSecret))
+	h.write("stdout", whole)
+	snapshot, err := h.reg.Output.ReadCommandOutput(t.Context(), "s1", "h1", 0)
+	if err != nil {
+		t.Fatalf("read command output: %v", err)
+	}
+	if text := joinOutputChunks(snapshot.Output.Chunks); text != captureUnavailableText || snapshot.Output.Next != int64(len(whole)) {
+		t.Fatalf("output = %.80q, next %d, want it withheld up to %d", text, snapshot.Output.Next, len(whole))
+	}
+}
+
 func TestCommandOutputReleasesProjectionMemoryAndCoalescesWithheldRanges(t *testing.T) {
 	h := commandEchoHarness(t, DefaultRingBufferBytes)
 	h.proc.originTool = "command"

@@ -787,11 +787,7 @@ func sessionRel(tc tools.ToolContext, path string) (area, rel, dir string, ok bo
 	if !filepath.IsAbs(path) {
 		return "", "", "", false
 	}
-	areas := projectroot.SessionAreas{
-		Scratch: canonicalSessionDir(tc.Host.SessionScratchDir),
-		Output:  canonicalSessionDir(tc.Host.SessionOutputDir),
-	}
-	display, matched := areas.DisplayAbs(fspath.CanonicalPath(path), "@")
+	display, matched := tc.SessionAreas().DisplayAbs(fspath.CanonicalPath(path), "@")
 	if !matched {
 		return "", "", "", false
 	}
@@ -803,12 +799,4 @@ func sessionRel(tc tools.ToolContext, path string) (area, rel, dir string, ok bo
 		return area, rel, tc.Host.SessionOutputDir, true
 	}
 	return area, rel, tc.Host.SessionScratchDir, true
-}
-
-func canonicalSessionDir(dir string) string {
-	trimmed := strings.TrimSpace(dir)
-	if trimmed == "" {
-		return ""
-	}
-	return fspath.CanonicalPath(trimmed)
 }

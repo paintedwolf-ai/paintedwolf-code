@@ -133,8 +133,8 @@ func TestCommandOutputNeverBlocksTheNextCommand(t *testing.T) {
 			t.Fatalf("command %d after %d printed bytes: %v", i, printed, err)
 		}
 		result := decodeOutcome(t, out)
-		if result.State != "completed" || result.Refusal != nil || result.OutputLimit != nil || len(result.Outputs) != 1 || !result.Outputs[0].Complete {
-			t.Fatalf("command %d after %d printed bytes: state=%s refusal=%+v limit=%+v outputs=%+v", i, printed, result.State, result.Refusal, result.OutputLimit, result.Outputs)
+		if result.State != "completed" || result.Refusal != nil || len(result.Outputs) != 1 || !result.Outputs[0].Complete {
+			t.Fatalf("command %d after %d printed bytes: state=%s refusal=%+v outputs=%+v", i, printed, result.State, result.Refusal, result.Outputs)
 		}
 		printed += result.Outputs[0].TotalBytes
 		paths = append(paths, result.Outputs[0].OutputPath)

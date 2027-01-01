@@ -165,7 +165,7 @@ def _read_session(db, row, project_id):
     invocations = [
         {
             'id': r['id'], 'tool_call_id': r['tool_call_id'], 'tool': r['tool_name'],
-            'status': r['status'], 'invoked': bool(r['invoked']),
+            'status': r['status'], 'invoked': None if r['invoked'] is None else bool(r['invoked']),
             'source_verdict': r['source_verdict'], 'source_revision': r['source_revision'],
             'source_root_digest': r['source_root_digest'], 'started_at': r['started_at'],
             'settled_at': r['settled_at'],

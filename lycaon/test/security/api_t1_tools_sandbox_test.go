@@ -26,6 +26,7 @@ func TestStateStartRespectsProjectDir(t *testing.T) {
 	reg, err := workflowdef.RegistryFromDirs("")
 	testutil.FailErr(t, "workflow.RegistryFromDirs failed", err)
 	mgr := workflow.NewManager(wfStore, sessStore, reg, nil)
+	mgr.Blueprints.Scaffold.Store = workflowpersistence.NewSessionScaffoldSQLStore(sqlDB)
 	toolReg := tools.NewDefaultRegistry()
 	if err := workflowstatetools.RegisterStateTools(toolReg, workflowstatetools.StateToolDeps{Resolver: &mgr.Resolver, Starts: mgr.Starts, Scaffold: mgr.Blueprints.Scaffold, Sessions: sessStore.Sessions}); err != nil {
 		testutil.FailErr(t, "workflow.RegisterStateTools failed", err)

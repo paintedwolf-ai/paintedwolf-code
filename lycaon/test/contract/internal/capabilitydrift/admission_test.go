@@ -39,7 +39,7 @@ func toolResultCode(t *testing.T, res turnResult, callID string) string {
 }
 
 func receiptWitness(state fixture.HostState, r api.InvocationReceipt) rejectinventory.Witness {
-	w := rejectinventory.Witness{Tool: r.Tool, Recipient: state.Recipient, State: state.ID, Status: string(r.Status), Invoked: r.Invoked}
+	w := rejectinventory.Witness{Tool: r.Tool, Recipient: state.Recipient, State: state.ID, Status: string(r.Status), Invoked: r.WasInvoked()}
 	if r.Failure != nil {
 		w.Code, w.FailureClass = r.Failure.Code, r.Failure.Class
 	}
@@ -75,7 +75,7 @@ func TestAvailabilityComparedAtItsAdmissionStage(t *testing.T) {
 			t.Fatalf("receipts = %+v, want the selected call's one receipt", res.receipts)
 		}
 		r := res.receipts[0]
-		if r.Status != api.InvocationStatusRejected || r.Invoked || r.Failure == nil {
+		if r.Status != api.InvocationStatusRejected || r.WasInvoked() || r.Failure == nil {
 			t.Errorf("pre-owner rejection receipt = %+v, want rejected and not invoked", r)
 		}
 		if AdmissionDenial(receiptWitness(admitted, r)) {
@@ -90,7 +90,7 @@ func TestAvailabilityComparedAtItsAdmissionStage(t *testing.T) {
 			t.Fatalf("receipts = %+v, want one", res.receipts)
 		}
 		r := res.receipts[0]
-		if !r.Invoked || r.Failure == nil || r.Failure.Code != "COMMAND_REVISION_CONFLICT" {
+		if !r.WasInvoked() || r.Failure == nil || r.Failure.Code != "COMMAND_REVISION_CONFLICT" {
 			t.Errorf("revalidation receipt = %+v, want an invoked refusal with the owner's code", r)
 		}
 		if AdmissionDenial(receiptWitness(admitted, r)) {
@@ -104,7 +104,7 @@ func TestAvailabilityComparedAtItsAdmissionStage(t *testing.T) {
 			t.Fatalf("receipts = %+v, want one", res.receipts)
 		}
 		r := res.receipts[0]
-		if r.Invoked || r.Failure == nil || r.Failure.Code != fixture.RefusalCode.String() || r.Failure.Class != api.FailureClassPolicyRejection {
+		if r.WasInvoked() || r.Failure == nil || r.Failure.Code != fixture.RefusalCode.String() || r.Failure.Class != api.FailureClassPolicyRejection {
 			t.Errorf("owner denial receipt = %+v, want a policy refusal before effect", r)
 		}
 		if !AdmissionDenial(receiptWitness(restricted, r)) {

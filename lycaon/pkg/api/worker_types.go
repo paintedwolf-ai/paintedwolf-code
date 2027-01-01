@@ -248,6 +248,8 @@ type WorkerMergeResult struct {
 	// OverlayPromotion is host-only transcript metadata.
 	OverlayPromotion *OverlayPromotion `json:"-"`
 	LandedTexts      []LandedText      `json:"-"`
+	// LandedPaths are the absolute paths of what the landing changed.
+	LandedPaths []string `json:"-"`
 	// Repositories says where commits are that the landing could not bring into the project.
 	Repositories string `json:"-"`
 	// Host-only projection inputs (never serialized on the Den API).

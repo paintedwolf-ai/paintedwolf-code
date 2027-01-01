@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -601,6 +602,13 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 	if errors.Is(evalErr, ErrProgramInterrupted) {
 		// The interruption canceled the program; its refusal still renders.
 		feedbackCtx = context.WithoutCancel(ctx)
+		ran, err := r.Recorder.InterruptedCallRan(feedbackCtx, run.tc.Invocation.ID)
+		if err != nil {
+			return programSettlement{}, errors.Join(evalErr, settleErr, err)
+		}
+		if reject := toolrejection.AsToolReject(evalErr); reject != nil && reject.Code == policycode.ToolOwnerInterrupted {
+			maps.Copy(reject.Data, invocation.InterruptedCallFacts(run.tool, ran))
+		}
 	}
 	var missing *commandprogram.ResultNotRecorded
 	if errors.As(evalErr, &missing) {

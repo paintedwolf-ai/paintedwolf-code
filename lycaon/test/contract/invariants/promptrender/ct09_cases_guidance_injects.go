@@ -657,11 +657,15 @@ func executionStateCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase,
 			}
 			for i := range knobValue[int](knobs, set, "operations") {
 				window = append(window, result("write", i, map[string]any{"path": fmt.Sprintf("src/f%d.go", i)},
-					api.InvocationReceipt{Status: api.InvocationStatusRejected, Failure: &api.InvocationFailure{Code: "PATH_DENIED"}}))
+					api.InvocationReceipt{Status: api.InvocationStatusRejected, Invoked: new(i%2 == 1), Failure: &api.InvocationFailure{Code: "PATH_DENIED"}}))
 			}
 			for i := range knobValue[int](knobs, set, "executions") {
 				window = append(window, result("command", i, map[string]any{"command": fmt.Sprintf("go test ./pkg%d", i), "cwd": "@primary"},
-					api.InvocationReceipt{Status: api.InvocationStatusCompleted, Invoked: true, SourceVerdict: api.SourceVerdictFailed}))
+					[]api.InvocationReceipt{
+						{Status: api.InvocationStatusCompleted, Invoked: new(true), SourceVerdict: api.SourceVerdictFailed},
+						{Status: api.InvocationStatusInterrupted},
+						{Status: api.InvocationStatusInterrupted, Invoked: new(false)},
+					}[i%3]))
 			}
 			declared := ""
 			if knobValue[int](knobs, set, "declared") == 1 {

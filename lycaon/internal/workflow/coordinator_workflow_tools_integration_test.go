@@ -17,11 +17,46 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/vocabulary"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	"github.com/lycaon/lycaon/internal/workflow/inputs"
 	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	workflowstatetools "github.com/lycaon/lycaon/internal/workflow/statetools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+type unwritableProposals struct{ runstate.ScaffoldRepository }
+
+func (unwritableProposals) UpsertVars(context.Context, string, map[string]any) error {
+	return errors.New("disk full")
+}
+
+func TestStateStartReportsAProposalItCouldNotStore(t *testing.T) {
+	mgr, _, _, projectDir := testManagerWithRegistry(t)
+	for name, tc := range map[string]struct {
+		store     runstate.ScaffoldRepository
+		notStored bool
+	}{
+		"stored":     {store: mgr.Blueprints.Scaffold.Store},
+		"not stored": {store: unwritableProposals{mgr.Blueprints.Scaffold.Store}, notStored: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			reg := tools.NewDefaultRegistry()
+			testutil.FailErr(t, "register state tools", workflowstatetools.RegisterStateTools(reg, workflowstatetools.StateToolDeps{
+				Resolver: &mgr.Resolver, Starts: mgr.Starts, Scaffold: &inputs.Scaffold{Store: tc.store}, Sessions: mgr.Policy.Sessions,
+			}))
+			_, err := reg.Run(t.Context(), "state_start", map[string]any{
+				"workflow_id": "plan", "workflow_version": "1.0.1",
+			}, toolContext("coordinator", "sess-1", projectDir))
+			reject := toolrejection.AsToolReject(err)
+			if reject == nil || reject.Code != policycode.WorkflowStartRequiresHumanApproval {
+				t.Fatalf("state_start err = %v", err)
+			}
+			if notStored, _ := reject.Data["proposal_not_stored"].(bool); notStored != tc.notStored {
+				t.Fatalf("proposal_not_stored = %v, want %v", notStored, tc.notStored)
+			}
+		})
+	}
+}
 
 func TestComposeProposalHumanStartAdvanceToolPath(t *testing.T) {
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))

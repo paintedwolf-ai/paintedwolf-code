@@ -146,6 +146,12 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 		o.ChangedFiles.Omitted += child.ChangedFiles.Omitted
 		o.truncateSourceContext()
 	}
+	for _, name := range child.changedDatabases {
+		o.changedDatabases = appendNew(o.changedDatabases, name)
+	}
+	for _, name := range child.recordsWritten {
+		o.recordsWritten = appendNew(o.recordsWritten, name)
+	}
 	o.SourceReads = append(o.SourceReads, child.SourceReads...)
 	for _, tag := range child.SourceDeliveries {
 		o.addSourceDelivery(tag)
@@ -191,9 +197,6 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 		o.Command.Started = o.Command.Started || child.Command.Started
 		o.ShownFires = append(o.ShownFires, child.ShownFires...)
 		child.ShownFires = nil
-		if child.Command.DeliveryReject != nil {
-			o.Command.DeliveryReject = child.Command.DeliveryReject
-		}
 	}
 }
 
@@ -213,6 +216,8 @@ func (o *ToolInvocationOut) TakeCommitted() *ToolInvocationOut {
 	taken.writtenSecrets = slices.Clone(o.writtenSecrets)
 	taken.ChangedFiles = o.ChangedFiles
 	o.ChangedFiles = ChangedFilesState{}
+	taken.changedDatabases, o.changedDatabases = o.changedDatabases, nil
+	taken.recordsWritten, o.recordsWritten = o.recordsWritten, nil
 	taken.SourceReads, o.SourceReads = o.SourceReads, nil
 	taken.SourceDeliveries, o.SourceDeliveries = o.SourceDeliveries, nil
 	taken.RecordDeliveries, o.RecordDeliveries = o.RecordDeliveries, RecordDeliveries{}
@@ -527,14 +532,33 @@ func (o *ToolInvocationOut) spillChangedFile(ctx context.Context, absPath string
 	}
 }
 
+// RecordChangedDatabase names a database that the call changed.
+func (o *ToolInvocationOut) RecordChangedDatabase(name string) {
+	o.WithLock(func(o *ToolInvocationOut) { o.changedDatabases = appendNew(o.changedDatabases, name) })
+}
+
+// RecordWritten names a relation in which the call changed a record.
+func (o *ToolInvocationOut) RecordWritten(relation string) {
+	o.WithLock(func(o *ToolInvocationOut) { o.recordsWritten = appendNew(o.recordsWritten, relation) })
+}
+
+func appendNew(names []string, name string) []string {
+	if name == "" || slices.Contains(names, name) {
+		return names
+	}
+	return append(names, name)
+}
+
 // NoteFilesChanged states that the call changed a file beyond the chat's scratch folder.
 func (o *ToolInvocationOut) NoteFilesChanged() {
 	o.WithLock(func(o *ToolInvocationOut) { o.filesChanged = true })
 }
 
-// FilesChanged reports whether the call changed a file beyond the chat's scratch folder.
+// FilesChanged reports whether the call changed a file beyond the chat's scratch
+// folder. A promotion lands only in the project. FileEdits alone do not tell:
+// they can lie in the scratch folder.
 func (o *ToolInvocationOut) FilesChanged() (changed bool) {
-	o.WithLock(func(o *ToolInvocationOut) { changed = o.filesChanged })
+	o.WithLock(func(o *ToolInvocationOut) { changed = o.filesChanged || o.OverlayPromotion != nil })
 	return changed
 }
 
