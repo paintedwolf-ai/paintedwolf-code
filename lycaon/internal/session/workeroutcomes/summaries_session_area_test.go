@@ -15,10 +15,10 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-type stubSummaryLimits struct{}
+type stubSummaryLimits struct{ err error }
 
-func (stubSummaryLimits) WorkerSummaryMaxChars(context.Context, *api.Session) (int, error) {
-	return compaction.DefaultCompactionConfig().MaxWorkerSummaryChars, nil
+func (l stubSummaryLimits) WorkerSummaryMaxChars(context.Context, *api.Session) (int, error) {
+	return compaction.DefaultCompactionConfig().MaxWorkerSummaryChars, l.err
 }
 
 type stubSummaryResources struct{}
