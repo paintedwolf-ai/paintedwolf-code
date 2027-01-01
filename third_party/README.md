@@ -477,6 +477,24 @@ the arguments of `LINK` in the order of RFC 1813 and answers as it describes, an
 supports exclusive `CREATE`: the client's verifier is kept in the file times, so
 a repeated request succeeds and a second creator is refused.
 
+## Language detection
+
+`go-enry/` contains the library source of `github.com/go-enry/go-enry/v2`
+v2.9.6, commit `71719e4bdde528496011d030354a97b7f3ed4ff6` (Apache-2.0).
+Upstream module checksum: `h1:np63eOtMV56zfYDHnFVgpEVOk8fr2kmylcMnAZUDbSs=`.
+The snapshot omits tests, the command, the bindings, the generators and the
+flex tokenizer.
+
+The engine starts itself several times for each confined command. Upstream
+builds its word table and compiles every expression before `main`, which was
+the largest part of each start. [go-enry.patch](go-enry.patch) does both at the
+first use: `data.TokensLogProbabilities` is a function, and `regex.EnryRegexp`
+is an expression that compiles itself. Results stay the same.
+
+To update this copy, copy the same files of the verified release, apply the
+patch and write it again, then run
+`./task test:digest -- ./internal/repoinfo ./internal/confine`.
+
 ## fzf fuzzy finder
 
 `fzf/` contains the runtime Go module subset of `github.com/junegunn/fzf`
