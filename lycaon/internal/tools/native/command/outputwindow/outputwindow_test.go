@@ -190,7 +190,7 @@ func TestOutputWindowShowsPartOfALongLine(t *testing.T) {
 	testutil.FailErr(t, "sample long line", err)
 	rendered, window, parts, err := sample.Window(t.Context(), reach, Stream{Name: "stdout", Ref: "output:fixture", Path: "$output/fixture.stdout", Complete: false})
 	testutil.FailErr(t, "render long line", err)
-	want := strings.Repeat("x", 6144) + "\n... 7,721 bytes omitted from line 1 of saved 2 lines (20009 bytes); saved output is incomplete: $output/fixture.stdout (tail -c +6145 \"$output/fixture.stdout\" | head -c 7721) ...\n" + data[20009-6144:]
+	want := strings.Repeat("x", 6144) + "\n... 7,721 bytes omitted from line 1 (tail -c +6145 \"$output/fixture.stdout\" | head -c 7721) ...\n... saved 2 lines (20009 bytes); saved output is incomplete: $output/fixture.stdout ...\n" + data[20009-6144:]
 	if rendered != want || window.HeadEndByte != 6144 || window.HeadEndLine != 0 || window.TailStartLine != 2 || window.OmittedLines != 1 || window.Complete {
 		t.Fatalf("window=%+v rendered=%q", window, rendered)
 	}
@@ -207,15 +207,11 @@ func TestNoticeReportsExactWindowAndContinuation(t *testing.T) {
 		testutil.FailErr(t, "sample notice fixture", err)
 		rendered, window, _, err := sample.Window(t.Context(), sedDeliveryReach(t), Stream{Name: "stdout", Ref: "output:fixture", Path: "$output/fixture.stdout", Complete: complete})
 		testutil.FailErr(t, "render notice fixture", err)
-		label := "full output:"
+		notice := "... 2 lines (10 bytes) omitted from 4 lines (19 bytes); full output: $output/fixture.stdout (sed -n '2,3p' \"$output/fixture.stdout\") ...\n"
 		if !complete {
-			label = "saved output is incomplete:"
+			notice = "... 2 lines (10 bytes) omitted (sed -n '2,3p' \"$output/fixture.stdout\") ...\n... saved 4 lines (19 bytes); saved output is incomplete: $output/fixture.stdout ...\n"
 		}
-		total := "4 lines (19 bytes); "
-		if !complete {
-			total = "saved " + total
-		}
-		want := "one\n... 2 lines (10 bytes) omitted from " + total + label + " $output/fixture.stdout (sed -n '2,3p' \"$output/fixture.stdout\") ...\nfour\n"
+		want := "one\n" + notice + "four\n"
 		if rendered != want || window.HeadEndLine != 1 || window.TailStartLine != 4 || window.OmittedBytes != 10 || window.Complete != complete {
 			t.Fatalf("output=%q window=%+v", rendered, window)
 		}
@@ -344,8 +340,13 @@ func TestWindowsDescribeAResultCutAgain(t *testing.T) {
 							outcome, _ = tooloutput.FitWireJSON(outcome, limit)
 						}
 						incomplete := ""
-						if window.OmittedBytes == 0 {
-							incomplete = strings.TrimPrefix(stdout[len(stream):], "\n")
+						if !ended {
+							between := stdout[len(stream):]
+							if window.OmittedBytes > 0 {
+								between = stdout[window.HeadEndByte : int64(len(stdout))-window.TotalBytes+window.TailStartByte]
+							}
+							lines := strings.SplitAfter(strings.TrimSuffix(between, "\n"), "\n")
+							incomplete = lines[len(lines)-1] + "\n"
 						}
 						describesShown(t, stream, outcome, incomplete, ended)
 					})
@@ -403,8 +404,8 @@ func describesDelivered(t *testing.T, stream, stdout string, window api.CommandP
 	}
 }
 
-// describesShown checks a further cut. incomplete is the statement that a stream
-// shown whole was not saved whole; it stays.
+// describesShown checks a further cut. incomplete is the statement that the
+// stream was not saved whole; it stays.
 func describesShown(t *testing.T, stream, outcome, incomplete string, ended bool) {
 	t.Helper()
 	var shown struct {

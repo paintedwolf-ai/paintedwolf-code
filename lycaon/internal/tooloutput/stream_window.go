@@ -95,8 +95,8 @@ func shortenStream(text string, window api.CommandProgramOutputWindow, maxBytes 
 
 // shownEnds returns the start and the end of the stream that text holds, both
 // the whole of it when nothing is left out between them. source is the text
-// that ends with the stream's end. notice is a statement beside them that stays
-// true however much more is cut.
+// that ends with the stream's end. notice is the line that says the saved stream
+// is incomplete, which stays true however much more is cut.
 func shownEnds(text string, window api.CommandProgramOutputWindow) (source, head, tail, notice string, known bool) {
 	size := int64(len(text))
 	// Bytes that are no text arrive replaced, at another length.
@@ -114,10 +114,13 @@ func shownEnds(text string, window api.CommandProgramOutputWindow) (source, head
 	if tailBytes < 0 || window.HeadEndByte+tailBytes > size {
 		return "", "", "", "", false
 	}
-	// Only a mark put here by an earlier cut is followed by such a statement.
-	notice, marked := strings.CutPrefix(text[window.HeadEndByte:size-tailBytes], runeclamp.Marker+"\n")
-	if !marked {
-		notice = ""
+	// The statement is the last line between the ends, after the one that counts
+	// what is left out or the mark of an earlier cut.
+	if !window.Complete {
+		between := strings.TrimPrefix(text[window.HeadEndByte:size-tailBytes], "\n")
+		if _, after, ok := strings.Cut(between, "\n"); ok {
+			notice = after
+		}
 	}
 	return text, text[:window.HeadEndByte], text[size-tailBytes:], notice, true
 }
