@@ -1,11 +1,11 @@
 package promptloop
 
 import (
-	"slices"
 	"context"
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"time"
 

@@ -8,7 +8,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/recordrelations"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolschema"
 )
 
@@ -187,7 +186,7 @@ func CheckRules(c *Catalog, s Surfaces, rules *oar.RuleSet) (notes []string, err
 		}
 		for _, sc := range rule.Scenarios {
 			tool, _ := sc.Vars["tool"].(string)
-			if tool = strings.TrimSpace(tool); tool != "" && !c.KnownName(tool) && !c.operations[tool] && !retired(tool) {
+			if tool = strings.TrimSpace(tool); tool != "" && !c.KnownName(tool) && !c.operations[tool] {
 				problems = append(problems, fmt.Sprintf(
 					"rule %q scenario %q: vars.tool is %q, which is not a registered tool or operation — the fixture would certify a name the host cannot produce",
 					rule.ID, sc.ID, tool))
@@ -387,11 +386,4 @@ func unreachableRemedies(c *Catalog, rule *oar.Rule, audience []string) (own, ot
 		}
 	}
 	return own, other
-}
-
-// retired reports a name that a saved habit may still call, so a refusal can
-// show it.
-func retired(tool string) bool {
-	_, ok := toolcontract.Retired(tool)
-	return ok
 }
