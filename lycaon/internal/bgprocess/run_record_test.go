@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -364,6 +365,35 @@ func TestAnEndedRecordFollowsTheLastOutputAndPrecedesEveryNotice(t *testing.T) {
 				if !slices.Contains(ledger.notices, source) {
 					t.Errorf("no %s after the end in %v", source, ledger.notices)
 				}
+			}
+		})
+	}
+}
+
+// Shutdown ends the host context before it drops the remaining jobs.
+func TestDroppedJobsReachWatchesOnlyWhileTheHostRuns(t *testing.T) {
+	for _, hostEnded := range []bool{false, true} {
+		t.Run(fmt.Sprintf("hostEnded=%t", hostEnded), func(t *testing.T) {
+			_, registry := newRunLedger(t)
+			handle, err := startRun(t, registry, string(bgprocess.JobModeBackground), printScript, nil)
+			testutil.FailErr(t, "start job", err)
+			_, _, err = registry.Lifecycle.Wait(t.Context(), runSession, handle)
+			testutil.FailErr(t, "await job", err)
+
+			host, end := context.WithCancel(t.Context())
+			defer end()
+			if hostEnded {
+				end()
+			}
+			var dropped atomic.Int32
+			registry.Output.SetWatchOutputHook(host, func(ctx context.Context, _, _ string) {
+				if ctx == host {
+					dropped.Add(1)
+				}
+			})
+			testutil.FailErr(t, "close registry", registry.Lifecycle.Close(t.Context()))
+			if told := dropped.Load() != 0; told == hostEnded {
+				t.Fatalf("watches told of the dropped job = %t", told)
 			}
 		})
 	}
