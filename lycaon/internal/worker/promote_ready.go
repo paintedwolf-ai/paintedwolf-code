@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -19,6 +20,8 @@ const (
 	readyChoiceEntry        readyChoice = "entry"
 	readyChoiceSharedTarget readyChoice = "shared_target"
 	readyChoiceOverlapping  readyChoice = "overlapping"
+	readyChoiceAttributes   readyChoice = "attributes"
+	readyChoiceLinked       readyChoice = "linked"
 )
 
 func buildReadyResolutions(ctx context.Context, assessment PromoteAssessment) ([]api.WorkerReadyResolution, error) {
@@ -88,6 +91,14 @@ func readyResolutionForConflict(c PromoteConflict) (api.WorkerReadyResolution, r
 		ConflictTier: tier,
 	}
 	ready.NeedsReview = true
+	if len(c.why) == 1 {
+		switch c.why[0].Cause {
+		case checkpoint.CauseAttributesOverlap:
+			return ready, readyChoiceAttributes
+		case checkpoint.CauseLinkedFilesDiffer:
+			return ready, readyChoiceLinked
+		}
+	}
 	return ready, readyChoiceOverlapping
 }
 

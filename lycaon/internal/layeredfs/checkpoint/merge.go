@@ -60,7 +60,8 @@ type PromotionConflict struct {
 	Path                 layeredfs.QualifiedPath   `json:"path"`
 	Kind                 ConflictKind              `json:"kind"`
 	Cause                ConflictCause             `json:"cause"`
-	Other                layeredfs.QualifiedPath   `json:"other,omitzero"` // the other place the cause names
+	Other                layeredfs.QualifiedPath   `json:"other,omitzero"`               // the other place the cause names
+	AttributesOverlap    bool                      `json:"attributes_overlap,omitempty"` // beside the cause
 	Base                 layeredfs.BaseCapture     `json:"base"`
 	CandidateBases       []layeredfs.BaseCapture   `json:"candidate_bases,omitempty"`
 	TargetObservation    TargetObservation         `json:"target_observation"`

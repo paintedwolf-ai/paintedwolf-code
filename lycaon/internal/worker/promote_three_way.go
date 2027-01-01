@@ -90,9 +90,6 @@ func assessPromotePath3Way(ctx context.Context, promote *PromoteResult, rel stri
 			}
 			return promoteReadConflict(rel, "", err)
 		}
-		if live.overlap {
-			return promotePathVerdict{isConflict: true, conflict: PromoteConflict{Path: rel, Reason: api.WorkerPromoteReasonThreeWayUnresolved, why: []conflictWhy{{Cause: checkpoint.CauseAttributesOverlap}}}}
-		}
 		branchBytes, branchPresent = live.worker.content, live.worker.exists
 	} else {
 		branchBytes, branchPresent, err = promote.PublishedBytes(ctx, identity.RootID, identity.ScopeRel)
@@ -100,7 +97,18 @@ func assessPromotePath3Way(ctx context.Context, promote *PromoteResult, rel stri
 			return unreadableMerge(rel, sideWorker)
 		}
 	}
-	return assessFileContent(ctx, rel, baseline, project, live, branchBytes, branchPresent)
+	out = assessFileContent(ctx, rel, baseline, project, live, branchBytes, branchPresent)
+	if live != nil && live.overlap {
+		overlap := conflictWhy{Cause: checkpoint.CauseAttributesOverlap}
+		if out.isConflict {
+			out.conflict.why = append(out.conflict.why, overlap)
+			return out
+		}
+		return promotePathVerdict{isConflict: true, conflict: PromoteConflict{
+			Path: rel, Reason: api.WorkerPromoteReasonThreeWayUnresolved, why: []conflictWhy{overlap},
+		}}
+	}
+	return out
 }
 
 func snapshotMatchesBaseline(base workspacebaseline.File, basePresent bool, raw []byte, present bool, mode os.FileMode, hasMode bool) bool {

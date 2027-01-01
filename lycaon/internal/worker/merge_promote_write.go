@@ -495,6 +495,9 @@ func convertCheckpointConflict(store *checkpoint.Store, prim promotePrimarySnaps
 		Path: rel, Reason: api.WorkerPromoteReasonThreeWayUnresolved,
 		why: []conflictWhy{{Cause: conf.Cause, Other: other}},
 	}
+	if conf.AttributesOverlap {
+		out.why = append(out.why, conflictWhy{Cause: checkpoint.CauseAttributesOverlap})
+	}
 	if conf.Kind == checkpoint.ConflictSharedTarget {
 		out.Reason = api.WorkerPromoteReasonSharedTarget
 	}

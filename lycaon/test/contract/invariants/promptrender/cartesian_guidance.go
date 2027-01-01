@@ -473,6 +473,8 @@ func renderStructuralGuidanceVariants(
 		{"enrich/overlay-ready-advisory", map[string]any{"choice": "shared_target"}},
 		{"enrich/overlay-ready-advisory", map[string]any{"choice": "reconciled"}},
 		{"enrich/overlay-ready-advisory", map[string]any{"choice": "overlapping"}},
+		{"enrich/overlay-ready-advisory", map[string]any{"choice": "attributes"}},
+		{"enrich/overlay-ready-advisory", map[string]any{"choice": "linked"}},
 		{"enrich/sqlite3-incomplete", map[string]any{"incomplete_evidence": true, "truncated_output": false, "unresolved_calls": int64(0), "coverage_table": "coverage", "gaps": recordGaps}},
 		{"enrich/sqlite3-incomplete", map[string]any{"incomplete_evidence": true, "truncated_output": false, "unresolved_calls": int64(0), "coverage_table": "", "gaps": recordGaps[:1]}},
 		{"reject/_reject", map[string]any{"effect": string(oarcore.EffectWarn), "code": "W1", "what": "Warn", "cause": "Cause", "why": "Why", "fix": "Adjust.", "instead": "Stop.", "execution": map[string]any{"not_started": true}}},

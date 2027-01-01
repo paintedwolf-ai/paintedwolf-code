@@ -9,7 +9,7 @@ import (
 )
 
 // landingMetadata takes the project's values where the worker made no edit.
-// Choosing the worker's version takes its permissions as they are; only the project's own attributes stay.
+// A worker resolution decides only the fields that both changed differently.
 func landingMetadata(entry ManifestEntry, base layeredfs.BaseCapture, cur TargetObservation, choice ResolutionChoice) (layeredfs.ChangeFinalAttr, bool) {
 	final := entry.Final
 	if entry.Deleted || (entry.Kind != layeredfs.EntryRegular && entry.Kind != layeredfs.EntryDirectory) || base.Kind != entry.Kind || cur.Kind != entry.Kind {
@@ -57,11 +57,7 @@ func sameAttributes(a, b map[string][]byte) bool {
 }
 
 // LandingMode merges permission edits on three entries of the same kind.
-// The worker's version, once chosen, has the worker's permissions.
 func LandingMode(base, worker, project os.FileMode, choice ResolutionChoice) (os.FileMode, bool) {
-	if choice == ResolutionApplyWorker {
-		return worker, false
-	}
 	if worker.Perm() == base.Perm() {
 		return worker&^0777 | project.Perm(), false
 	}

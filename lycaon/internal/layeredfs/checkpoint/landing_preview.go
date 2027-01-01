@@ -117,21 +117,32 @@ func (l *landingPreview) evaluate(entry ManifestEntry) error {
 	entry.Final = final
 	var change PlannedChange
 	var conflict *PromotionConflict
-	if resolved {
-		// A choice takes a whole version. What the worker started from no longer matters.
-		l.verify = true
-		if change, err = resolvedChange(entry, cur, resolution); err != nil {
-			return err
-		}
-	} else {
+	mergeRegular := resolution.Choice == ResolutionApplyWorker && !respelled && !entry.Deleted && !entry.DirectoryReplaced &&
+		(entry.Final.SHA256 != origin.Base.SHA256 || entry.Final.Mode.Perm() != origin.Base.Mode.Perm() || !sameAttributes(entry.Final.Xattrs, origin.Base.Xattrs)) &&
+		entry.Kind == layeredfs.EntryRegular && cur.Kind == entry.Kind && origin.Base.Kind == entry.Kind && len(origin.CandidateBases) == 0 && origin.Base.SHA256 != ""
+	if !resolved || mergeRegular {
 		var merged bool
 		change, conflict, merged, err = l.pr.evaluateLanding(entry, origin, cur)
 		if err != nil {
 			return err
 		}
 		l.verify = l.verify || merged
-		if conflict == nil && overlap {
+	}
+	if resolved {
+		l.verify = true
+		// Text that does not join leaves only the whole version, whatever the worker started from.
+		if !mergeRegular || conflict != nil {
+			change, err = resolvedChange(entry, cur, resolution)
+			if err != nil {
+				return err
+			}
+			conflict = nil
+		}
+	} else if overlap {
+		if conflict == nil {
 			conflict = newConflict(raw, cur, ConflictContentOverlap, CauseAttributesOverlap)
+		} else {
+			conflict.AttributesOverlap = true
 		}
 	}
 	if conflict != nil {

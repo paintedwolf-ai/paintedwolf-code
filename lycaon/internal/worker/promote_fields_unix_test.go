@@ -20,34 +20,26 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Choosing the worker's version lands exactly that, whatever the project changed beside it and
-// whatever the worker started from.
-func TestKeepTheirsLandsTheWorkersVersion(t *testing.T) {
+func TestKeepWorkerMergesIndependentText(t *testing.T) {
 	for _, kind := range []string{"checkpoint", "live"} {
-		for _, scenario := range []string{"mode", "attribute", "both", "clean", "syntax", "only mode", "binary start", "large start", "project mode"} {
+		for _, scenario := range []string{"mode", "attribute", "both", "clean", "syntax"} {
 			if scenario == "attribute" && kind == "live" {
 				continue
 			}
 			t.Run(kind+"/"+scenario, func(t *testing.T) {
 				const rel = "fields.go"
-				base := "package main\nvar a = 1\n// first\n// middle\n// last\nvar b = 2\n"
+				const base = "package main\nvar a = 1\n// first\n// middle\n// last\nvar b = 2\n"
 				worker := strings.Replace(base, "a = 1", "a = 3", 1)
 				project := strings.Replace(base, "b = 2", "b = 4", 1)
-				mode := os.FileMode(0750)
+				want := strings.Replace(worker, "b = 2", "b = 4", 1)
 				switch scenario {
 				case "both":
 					project = strings.Replace(base, "a = 1", "a = 5", 1)
+					want = worker
 				case "syntax":
 					worker = strings.Replace(base, "var a", "/* var a", 1) + "*/\n"
 					project = strings.Replace(base, "middle", "*/ broken", 1)
-				case "only mode":
-					worker = base
-				case "binary start":
-					base = "\x89PNG\x00\n"
-				case "large start":
-					base = strings.Repeat("x", promoteConflictMaxFileBytes+1)
-				case "project mode":
-					project, mode = strings.Replace(base, "a = 1", "a = 5", 1), 0644
+					want = strings.Replace(worker, "middle", "*/ broken", 1)
 				}
 				source := t.TempDir()
 				path := filepath.Join(source, rel)
@@ -63,6 +55,7 @@ func TestKeepTheirsLandsTheWorkersVersion(t *testing.T) {
 				}
 				task := f.claim(t)
 				w := workerFolder{t: t, root: task.WorkspaceRoot}
+				mode := os.FileMode(0750)
 				if kind == "live" {
 					w.writeBytes(rel, []byte(worker))
 					testutil.FailErr(t, "worker mode", os.Chmod(filepath.Join(w.root, rel), mode))
@@ -84,19 +77,11 @@ func TestKeepTheirsLandsTheWorkersVersion(t *testing.T) {
 				} else if scenario != "clean" {
 					testutil.FailErr(t, "project mode", os.Chmod(path, 0600))
 				}
-				svc := newMergeServiceForFixture(t, f)
-				preview, err := svc.PreviewForSession(t.Context(), "", task.ID, PromoteDetailHunks, nil)
-				testutil.FailErr(t, "preview", err)
-				for _, conflict := range preview.Conflicts {
-					if conflict.Reason == api.WorkerPromoteReasonUnreadable {
-						t.Errorf("readable versions are called %q: %v", conflict.Reason, conflict.Summary)
-					}
-				}
-				result, err := svc.PromoteOverlay(t.Context(), "", task.ID, api.PromoteOverlayInput{Resolutions: []api.WorkerPromoteResolution{{Path: rel, Action: api.WorkerPromoteResolutionActionKeepTheirs}}})
+				result, err := newMergeServiceForFixture(t, f).PromoteOverlay(t.Context(), "", task.ID, api.PromoteOverlayInput{Resolutions: []api.WorkerPromoteResolution{{Path: rel, Action: api.WorkerPromoteResolutionActionKeepTheirs}}})
 				if err != nil || result.Status != api.WorkerMergeStatusMerged {
 					t.Fatalf("landing %v %v", result.Status, err)
 				}
-				assertFileHolds(t, path, worker)
+				assertFileHolds(t, path, want)
 				info, err := os.Stat(path)
 				if err != nil || info.Mode().Perm() != mode {
 					t.Fatalf("file mode %v want %v: %v", info, mode, err)
@@ -113,52 +98,102 @@ func TestKeepTheirsLandsTheWorkersVersion(t *testing.T) {
 	}
 }
 
+// workerVersion completes a worker that left one file with these bytes and permissions. An empty
+// start means that the file was not there.
+func workerVersion(t *testing.T, kind, rel, start, worker string, mode os.FileMode) (*MergeService, string, string) {
+	t.Helper()
+	source := t.TempDir()
+	path := filepath.Join(source, rel)
+	if start != "" {
+		testutil.FailErr(t, "start", os.WriteFile(path, []byte(start), 0644))
+		testutil.FailErr(t, "start mode", os.Chmod(path, 0644))
+	}
+	selector := fixtureMountedSelector()
+	if kind == "live" {
+		selector = nil
+	}
+	f := layeredWorkerAt(t, selector, source, workspace.Filesystem{})
+	if kind == "live" {
+		f.queue.Branches.SetWorkerWorkspaceManager(earlierFormatBranches{f.manager})
+	}
+	task := f.claim(t)
+	w := workerFolder{t: t, root: task.WorkspaceRoot}
+	if kind == "live" {
+		w.writeBytes(rel, []byte(worker))
+		testutil.FailErr(t, "worker mode", os.Chmod(filepath.Join(w.root, rel), mode))
+		f.completeUnsealed(t, task)
+	} else {
+		w.view = requireMountedView(t, f.selector, w.root)
+		f.completeWithChange(t, task, func() {
+			w.writeBytes(rel, []byte(worker))
+			_, err := w.view.Core.SetAttr(w.path(rel), layeredfs.SetAttrRequest{Mode: &mode})
+			testutil.FailErr(t, "worker mode", err)
+		})
+	}
+	return newMergeServiceForFixture(t, f), task.ID, path
+}
+
+func assertLanded(t *testing.T, svc *MergeService, id, path, want string, mode os.FileMode, choices ...api.WorkerPromoteResolution) {
+	t.Helper()
+	result, err := svc.PromoteOverlay(t.Context(), "", id, api.PromoteOverlayInput{Resolutions: choices})
+	if err != nil || result.Status != api.WorkerMergeStatusMerged {
+		t.Fatalf("landing %v %v", result.Status, err)
+	}
+	assertFileHolds(t, path, want)
+	info, err := os.Stat(path)
+	if err != nil || info.Mode().Perm() != mode {
+		t.Fatalf("file mode %v want %v: %v", info, mode, err)
+	}
+}
+
+// A start version without text leaves only whole versions to choose, and the choice is carried out.
+func TestChoiceNeedsNoTextOfTheStart(t *testing.T) {
+	for _, kind := range []string{"checkpoint", "live"} {
+		for name, start := range map[string]string{"binary": "\x89PNG\x00\n", "large": strings.Repeat("x", promoteConflictMaxFileBytes+1)} {
+			t.Run(kind+"/"+name, func(t *testing.T) {
+				svc, id, path := workerVersion(t, kind, "a.txt", start, "worker\n", 0750)
+				testutil.FailErr(t, "project", os.WriteFile(path, []byte("project\n"), 0644))
+				preview, err := svc.PreviewForSession(t.Context(), "", id, PromoteDetailHunks, nil)
+				testutil.FailErr(t, "preview", err)
+				if len(preview.Conflicts) != 1 || preview.Conflicts[0].Reason == api.WorkerPromoteReasonUnreadable {
+					t.Fatalf("conflicts %+v, want one between readable versions", preview.Conflicts)
+				}
+				assertLanded(t, svc, id, path, "worker\n", 0750, api.WorkerPromoteResolution{Path: "a.txt", Action: api.WorkerPromoteResolutionActionKeepTheirs})
+			})
+		}
+	}
+}
+
+// A conflict names the text and the permissions when both sides changed both.
+func TestConflictNamesTextAndPermissions(t *testing.T) {
+	for _, kind := range []string{"checkpoint", "live"} {
+		t.Run(kind, func(t *testing.T) {
+			svc, id, path := workerVersion(t, kind, "a.txt", "1\n2\n3\n", "1\nW\n3\n", 0750)
+			testutil.FailErr(t, "project", os.WriteFile(path, []byte("1\nP\n3\n"), 0644))
+			testutil.FailErr(t, "project mode", os.Chmod(path, 0600))
+			preview, err := svc.PreviewForSession(t.Context(), "", id, PromoteDetailHunks, nil)
+			testutil.FailErr(t, "preview", err)
+			if len(preview.Conflicts) != 1 || len(preview.Conflicts[0].Hunks) != 1 || len(preview.Conflicts[0].Summary) != 2 {
+				t.Fatalf("conflicts %+v, want the lines and both causes", preview.Conflicts)
+			}
+		})
+	}
+}
+
 // A file that both sides added keeps the permissions of the version that lands.
 func TestAddedFileLandsWithItsPermissions(t *testing.T) {
+	const rel, script = "run.sh", "#!/bin/sh\n"
 	for _, kind := range []string{"checkpoint", "live"} {
-		for name, project := range map[string]string{"empty": "", "same": "#!/bin/sh\n"} {
+		for name, project := range map[string]string{"empty": "", "same": script} {
 			t.Run(kind+"/"+name, func(t *testing.T) {
-				const rel, script = "run.sh", "#!/bin/sh\n"
-				source := t.TempDir()
-				path := filepath.Join(source, rel)
-				selector := fixtureMountedSelector()
-				if kind == "live" {
-					selector = nil
-				}
-				f := layeredWorkerAt(t, selector, source, workspace.Filesystem{})
-				if kind == "live" {
-					f.queue.Branches.SetWorkerWorkspaceManager(earlierFormatBranches{f.manager})
-				}
-				task := f.claim(t)
-				w := workerFolder{t: t, root: task.WorkspaceRoot}
-				mode := os.FileMode(0755)
-				if kind == "live" {
-					w.writeBytes(rel, []byte(script))
-					testutil.FailErr(t, "worker mode", os.Chmod(filepath.Join(w.root, rel), mode))
-					f.completeUnsealed(t, task)
-				} else {
-					w.view = requireMountedView(t, f.selector, w.root)
-					f.completeWithChange(t, task, func() {
-						w.writeBytes(rel, []byte(script))
-						_, err := w.view.Core.SetAttr(w.path(rel), layeredfs.SetAttrRequest{Mode: &mode})
-						testutil.FailErr(t, "worker mode", err)
-					})
-				}
+				svc, id, path := workerVersion(t, kind, rel, "", script, 0755)
 				testutil.FailErr(t, "project", os.WriteFile(path, []byte(project), 0644))
 				testutil.FailErr(t, "project mode", os.Chmod(path, 0644))
-				in := api.PromoteOverlayInput{}
+				var choices []api.WorkerPromoteResolution
 				if kind == "checkpoint" && project != script {
-					in.Resolutions = []api.WorkerPromoteResolution{{Path: rel, Action: api.WorkerPromoteResolutionActionKeepTheirs}}
+					choices = append(choices, api.WorkerPromoteResolution{Path: rel, Action: api.WorkerPromoteResolutionActionKeepTheirs})
 				}
-				result, err := newMergeServiceForFixture(t, f).PromoteOverlay(t.Context(), "", task.ID, in)
-				if err != nil || result.Status != api.WorkerMergeStatusMerged {
-					t.Fatalf("landing %v %v", result.Status, err)
-				}
-				assertFileHolds(t, path, script)
-				info, err := os.Stat(path)
-				if err != nil || info.Mode().Perm() != mode {
-					t.Fatalf("file mode %v want %v: %v", info, mode, err)
-				}
+				assertLanded(t, svc, id, path, script, 0755, choices...)
 			})
 		}
 	}

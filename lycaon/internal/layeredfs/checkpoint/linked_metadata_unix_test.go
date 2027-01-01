@@ -22,9 +22,6 @@ func TestHardLinkChoiceKeepsIndependentFields(t *testing.T) {
 			t.Run(field+"/"+other, func(t *testing.T) {
 				root := seedProject(t, map[string]string{"item": original, other: original})
 				first, second := filepath.Join(root, "item"), filepath.Join(root, other)
-				started, err := os.Stat(first)
-				testutil.FailErr(t, "started from", err)
-				mode := started.Mode().Perm()
 
 				core, err := layeredfs.New(layeredfs.Config{ViewID: "edits", BackingDir: t.TempDir(), Roots: []layeredfs.RootSpec{{ID: "primary", Label: "primary", TrunkPath: root, IsPrimary: true}}})
 				testutil.FailErr(t, "worker", err)
@@ -39,6 +36,7 @@ func TestHardLinkChoiceKeepsIndependentFields(t *testing.T) {
 					_, err = core.WriteFile(inPrimary("item"), []byte(written), 0640)
 					testutil.FailErr(t, "worker edit", err)
 				}
+				mode := os.FileMode(0600)
 				var before []string
 				promoter, initial := previewView(t, core, root, func() {
 					for _, name := range []string{first, second} {
@@ -48,10 +46,12 @@ func TestHardLinkChoiceKeepsIndependentFields(t *testing.T) {
 					switch field {
 					case "permissions", "common":
 						if field == "common" {
+							wantBody = "worker\n2\n3\n4\nproject\n"
 							for _, name := range []string{first, second} {
 								testutil.FailErr(t, "same project edit", os.WriteFile(name, []byte("before\n2\n3\n4\nproject\n"), 0600))
 							}
 						}
+						mode = 0640
 						testutil.FailErr(t, "original mode", os.Chmod(first, 0640))
 					case "attribute", "absent":
 						testutil.FailErr(t, "first only", unix.Lsetxattr(first, "user.disputed", []byte("one"), 0))

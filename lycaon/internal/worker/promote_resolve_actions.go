@@ -160,6 +160,18 @@ func preparePromoteResolution(ctx context.Context, promote PromoteRoots, task *a
 	case api.WorkerPromoteResolutionActionKeepTheirs:
 		if store == nil {
 			plan.target, plan.targetExists = plan.live.worker.content, plan.live.worker.exists
+			if baseline != nil && plan.targetExists && project.exists {
+				// A choice settles only what the sides disagree about: text that joins keeps both edits.
+				file, found, err := baseline.Lookup(ctx, path)
+				if err != nil {
+					return promoteMutation{}, false, err
+				}
+				if base := recordedVersion(ctx, baseline, path, file, found && !file.Deleted); base.read {
+					if joined, _, cause := checkpoint.MergeVersions(base.body, project.content, plan.target); cause == "" {
+						plan.target = joined
+					}
+				}
+			}
 		} else if entry.Deleted || entry.Kind == layeredfs.EntryAbsent {
 			plan.targetExists = false
 		}
