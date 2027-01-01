@@ -95,7 +95,7 @@ func taskResult(in ResultInput) Parts {
 		if ws.Status == api.WorkerSummaryStatusFailed {
 			parts.Status = statusError
 		}
-		parts.Preview = workerSummaryPreview(ws)
+		parts.Preview, parts.HostNote = workerSummaryText(ws)
 	} else if result.Dispatch != nil && strings.TrimSpace(result.Dispatch.WorkerID) != "" {
 		parts.Facts = append(parts.Facts, api.ActionFact{
 			Kind:  api.ActionFactWorker,
@@ -128,7 +128,7 @@ func instructWorkerResult(in ResultInput) Parts {
 		if ws.Status == api.WorkerSummaryStatusFailed {
 			parts.Status = statusError
 		}
-		parts.Preview = workerSummaryPreview(ws)
+		parts.Preview, parts.HostNote = workerSummaryText(ws)
 	} else if result.Dispatch != nil && strings.TrimSpace(result.Dispatch.WorkerID) != "" {
 		parts.Facts = append(parts.Facts, api.ActionFact{
 			Kind:  api.ActionFactWorker,
@@ -210,15 +210,20 @@ func statedWorkerRole(facts []api.ActionFact) string {
 	return ""
 }
 
-func workerSummaryPreview(ws *api.WorkerSummaryMeta) *api.ActionPreview {
+// workerSummaryText is the worker's own words and, apart from them, what the
+// host says about its report.
+func workerSummaryText(ws *api.WorkerSummaryMeta) (*api.ActionPreview, string) {
 	if ws == nil || strings.TrimSpace(ws.Envelope) == "" {
-		return nil
+		return nil, ""
 	}
 	doc, ok := workercompletionxml.Unmarshal(ws.Envelope)
 	if !ok || (strings.TrimSpace(doc.State) == "" && strings.TrimSpace(doc.AgentType) == "") {
-		return nil
+		return nil, ""
 	}
-	said := strings.TrimSpace(string(doc.Summary) + "\n" + string(doc.PolicyNotice))
+	return textPreview(string(doc.Summary)), strings.TrimSpace(string(doc.PolicyNotice))
+}
+
+func textPreview(said string) *api.ActionPreview {
 	rawLines := strings.Split(strings.ReplaceAll(said, "\r\n", "\n"), "\n")
 	var nonEmpty []string
 	for _, line := range rawLines {

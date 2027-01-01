@@ -174,9 +174,9 @@ func TestSQLStoreListOpen(t *testing.T) {
 	} {
 		testutil.FailErr(t, "insert scan", store.Runs.Insert(ctx, scan, nil, ""))
 	}
-	open, err := store.Reads.ListOpen(ctx)
+	open, err := store.Reads.ListOpenIDs(ctx)
 	testutil.FailErr(t, "list open scans", err)
-	if len(open) != 2 || open[0].ID != "pending" || open[1].ID != "running" {
+	if len(open) != 2 || open[0] != "pending" || open[1] != "running" {
 		t.Fatalf("open scans = %#v", open)
 	}
 }

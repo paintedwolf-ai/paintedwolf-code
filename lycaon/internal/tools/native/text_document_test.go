@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/textfile"
@@ -149,11 +150,7 @@ func (g racingContentApplyGate) ApproveText(context.Context, *string, string, to
 	return "agent replacement\n", nil
 }
 
-func (g racingContentApplyGate) ApproveRemoval(context.Context, *string, tools.ToolContext) error {
-	return nil
-}
-
-func (g racingContentApplyGate) ApproveBinary(context.Context, *string, string, tools.ToolContext) error {
+func (g racingContentApplyGate) ApproveWhole(context.Context, hitl.UncomparedContent, tools.ToolContext) error {
 	return nil
 }
 

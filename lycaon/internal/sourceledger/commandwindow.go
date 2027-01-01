@@ -112,11 +112,16 @@ type openCommandWindow struct {
 	receiptRequested bool
 	receiptPruned    bool
 
-	mu            sync.Mutex
-	startChecked  bool
-	startMissing  bool
+	mu           sync.Mutex
+	startChecked bool
+	startMissing bool
+	start        sourcesnapshot.Snapshot
+	// recordedGone are the deletions since start that are in history already. A
+	// created or changed file has a head that says so; a deleted one has none.
+	recordedGone  map[string]struct{}
 	admissionMode string
-	// attachedBoundaries are the folders the last claiming pass did not enter.
+	// attachedBoundaries are what the window's start or its last claiming pass
+	// did not observe.
 	attachedBoundaries []sourcesnapshot.Boundary
 	// noBaseline means nothing tells the window's changes from what was there
 	// before: a process ran unwatched, or the start can no longer be read.
@@ -148,25 +153,25 @@ func entryKey(rootID, path string) string {
 	return rootID + "\x00" + path
 }
 
-// startSnapshot names the generation the window opened on. A start the
+// startSnapshot returns the generation the window opened on. A start the
 // store no longer holds excludes untracked files from admission, so the window
 // has not observed its folders.
-func (w *openCommandWindow) startSnapshot(ctx context.Context, snapshots *sourcesnapshot.Store) (string, bool, error) {
+func (w *openCommandWindow) startSnapshot(ctx context.Context, snapshots *sourcesnapshot.Store) (sourcesnapshot.Snapshot, bool, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if !w.startChecked {
-		_, err := snapshots.Get(ctx, w.startSnapshotID)
+		start, err := snapshots.Get(ctx, w.startSnapshotID)
 		if ctx.Err() != nil {
-			return "", false, ctx.Err()
+			return sourcesnapshot.Snapshot{}, false, ctx.Err()
 		}
-		w.startChecked, w.startMissing = true, err != nil
+		w.start, w.startChecked, w.startMissing = start, true, err != nil
 		if err != nil {
 			w.noBaseline = true
 			slog.WarnContext(ctx, "command window start snapshot unavailable; untracked files stay out of history",
 				"window_id", w.id, "snapshot_id", w.startSnapshotID, "err", err)
 		}
 	}
-	return w.startSnapshotID, !w.startMissing, nil
+	return w.start, !w.startMissing, nil
 }
 
 // moveStart re-bases the window, so later admissions begin at snapshotID.
@@ -174,8 +179,31 @@ func (w *openCommandWindow) moveStart(snapshotID string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.startSnapshotID != snapshotID {
-		w.startSnapshotID, w.startChecked = snapshotID, false
+		w.startSnapshotID, w.startChecked, w.recordedGone = snapshotID, false, nil
 	}
+}
+
+// noteRecorded keeps the deletions in admitted from being recorded again while
+// the window's start stays.
+func (w *openCommandWindow) noteRecorded(admitted []RecordInput) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, in := range admitted {
+		if in.Op != api.SourceChangeOpDelete {
+			continue
+		}
+		if w.recordedGone == nil {
+			w.recordedGone = make(map[string]struct{})
+		}
+		w.recordedGone[entryKey(in.RootID, in.Path)] = struct{}{}
+	}
+}
+
+func (w *openCommandWindow) hasRecordedGone(key string) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	_, recorded := w.recordedGone[key]
+	return recorded
 }
 
 func (w *openCommandWindow) currentStart() string {
@@ -732,7 +760,7 @@ type Commands struct {
 type commandsInventoryPort interface {
 	EnsureInventory(ctx context.Context, req InventoryRequest) error
 	InventoryState(ctx context.Context, projectID string, branch sourcebranch.ID, rootsGeneration int) (InventoryState, error)
-	recordOutsideChanges(ctx context.Context, w *openCommandWindow, rootID string, spec OutsideRootSpec, comparison outsideComparison) ([]string, error)
+	recordOutsideChanges(ctx context.Context, w *openCommandWindow, rootID string, spec OutsideRootSpec, start, end sourcesnapshot.Snapshot) ([]string, error)
 	recordExactOutsideChange(ctx context.Context, w *openCommandWindow, rootID, absPath string, before, after outsideExactState, policy sourcescope.OutsideRecordingPolicy) error
 	recordOutsideCreatedTree(ctx context.Context, w *openCommandWindow, rootID string, spec OutsideRootSpec, end sourcesnapshot.Snapshot) ([]string, error)
 }

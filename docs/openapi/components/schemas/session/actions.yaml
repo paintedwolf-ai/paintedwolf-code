@@ -38,6 +38,9 @@ components:
         preview:
           x-go-pointer: true
           $ref: "#/components/schemas/ActionPreview"
+        host_note:
+          type: string
+          description: What the host says about the result, apart from the result's own text in the preview.
         links:
           type: array
           maxItems: 3

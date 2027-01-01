@@ -70,11 +70,16 @@ func (d rootDispatcher) dispatchTargetSelections(ctx context.Context, claimed []
 			}
 			generations[row.LastCoveredSnapshotID] = generation
 		}
-		if len(generation.UpsertedPaths) == 0 && len(generation.DeletedPaths) == 0 {
+		selection := scanbase.GenerationTargetSelection(generation)
+		gone, err := d.c.findings.GoneWhileUnread(ctx, store, row, generation)
+		if err != nil {
+			return nil, err
+		}
+		selection.DeletedPaths = unionSorted(selection.DeletedPaths, gone)
+		if len(selection.Paths) == 0 && len(selection.DeletedPaths) == 0 {
 			out[row.ScannerID] = dispatchSelection{}
 			continue
 		}
-		selection := scanbase.GenerationTargetSelection(generation)
 		out[row.ScannerID] = dispatchSelection{target: &selection}
 	}
 	return out, nil
@@ -96,13 +101,15 @@ func baselineSelection(ctx context.Context, store *sourcesnapshot.Store, snapsho
 		return dispatchSelection{baseline: true}, nil
 	}
 	var live, deleted []string
+	gaps := snapshot.Gaps()
 	for _, target := range paths {
-		found := false
+		found, unread := false, false
 		for _, root := range snapshot.Roots {
 			entries, err := store.EntriesUnder(ctx, snapshot.ID, root.Path, target)
 			if err != nil {
 				return dispatchSelection{}, fmt.Errorf("list recorded scan target %q: %w", target, err)
 			}
+			unread = unread || gaps.Unread(root.Path, target)
 			if len(entries) > 0 {
 				found = true
 				for _, entry := range entries {
@@ -110,7 +117,7 @@ func baselineSelection(ctx context.Context, store *sourcesnapshot.Store, snapsho
 				}
 			}
 		}
-		if !found {
+		if !found && !unread {
 			deleted = append(deleted, target)
 		}
 	}

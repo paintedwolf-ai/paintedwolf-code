@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io/fs"
 	"iter"
@@ -318,7 +319,8 @@ func (tc ToolContext) AgentPolicyTarget(path string) (hitl.AgentPolicyTarget, bo
 
 // contentReviews carries one invocation's content decisions. Keys hold the
 // reviewed text with managed values echoed as references, the same text a
-// native tool's preview carries, so review and gate hash to one key.
+// native tool's preview carries, so review and gate hash to one key. Content
+// without a comparison is keyed by the hashes of its exact bytes.
 type contentReviews struct {
 	mu sync.Mutex
 	// decided maps a reviewed proposal to the final bytes the person approved.
@@ -334,6 +336,49 @@ type contentReviewKey struct {
 
 func contentReview(path, before, after string) contentReviewKey {
 	return contentReviewKey{fspath.CanonicalPath(path), sha256.Sum256([]byte(before)), sha256.Sum256([]byte(after))}
+}
+
+func uncomparedReview(path, beforeSHA256, afterSHA256 string) (contentReviewKey, bool) {
+	key := contentReviewKey{path: fspath.CanonicalPath(path)}
+	if n, err := hex.Decode(key.after[:], []byte(afterSHA256)); err != nil || n != len(key.after) {
+		return contentReviewKey{}, false
+	}
+	if beforeSHA256 == "" {
+		return key, true
+	}
+	n, err := hex.Decode(key.before[:], []byte(beforeSHA256))
+	return key, err == nil && n == len(key.before)
+}
+
+// UncomparedDecision reports whether a person approved exactly these bytes in
+// the invocation, and covers them at the gate again.
+func (tc ToolContext) UncomparedDecision(path, beforeSHA256, afterSHA256 string) bool {
+	r := tc.Files.contentReviews
+	key, ok := uncomparedReview(path, beforeSHA256, afterSHA256)
+	if r == nil || !ok {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := r.decided[key]; !ok {
+		return false
+	}
+	r.coverKey(key)
+	return true
+}
+
+// RecordUncomparedApproval records the bytes a content checkpoint approved as a
+// whole. The gate releases exactly those bytes once.
+func (tc ToolContext) RecordUncomparedApproval(path, beforeSHA256, afterSHA256 string) {
+	r := tc.Files.contentReviews
+	key, ok := uncomparedReview(path, beforeSHA256, afterSHA256)
+	if r == nil || !ok {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.decide(key, "")
+	r.coverKey(key)
 }
 
 // ContentDecision returns the final bytes already approved for this exact
@@ -362,18 +407,26 @@ func (tc ToolContext) RecordContentApproval(path, before, proposed, final string
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.decided == nil {
-		r.decided = make(map[contentReviewKey]string)
-	}
-	r.decided[contentReview(path, before, proposed)] = final
+	r.decide(contentReview(path, before, proposed), final)
 	r.cover(path, before, final)
 }
 
+func (r *contentReviews) decide(key contentReviewKey, final string) {
+	if r.decided == nil {
+		r.decided = make(map[contentReviewKey]string)
+	}
+	r.decided[key] = final
+}
+
 func (r *contentReviews) cover(path, before, final string) {
+	r.coverKey(contentReview(path, before, final))
+}
+
+func (r *contentReviews) coverKey(key contentReviewKey) {
 	if r.covered == nil {
 		r.covered = make(map[contentReviewKey]bool)
 	}
-	r.covered[contentReview(path, before, final)] = true
+	r.covered[key] = true
 }
 
 func (r *contentReviews) consume(changes []FileChange) bool {
@@ -385,12 +438,18 @@ func (r *contentReviews) consume(changes []FileChange) bool {
 	keys := make([]contentReviewKey, 0, len(changes))
 	for _, change := range changes {
 		p := change.Preview
-		if p.Target == FileChangeTargetIndex || change.FromPath != "" || p.PreviewNote != "" || (p.Operation != string(api.SourceChangeOpWrite) && p.Operation != string(api.SourceChangeOpCreate)) {
+		if p.Target == FileChangeTargetIndex || change.FromPath != "" || (p.Operation != string(api.SourceChangeOpWrite) && p.Operation != string(api.SourceChangeOpCreate)) {
 			return false
 		}
+		// A preview with a note does not show the whole change, so only the
+		// approval of its exact bytes covers it.
 		key := contentReview(change.Path, p.Before, p.After)
-		if !r.covered[key] {
-			return false
+		if p.PreviewNote != "" || !r.covered[key] {
+			exact, ok := uncomparedReview(change.Path, p.BeforeSHA256, p.AfterSHA256)
+			if !ok || !r.covered[exact] {
+				return false
+			}
+			key = exact
 		}
 		keys = append(keys, key)
 	}

@@ -1,4 +1,4 @@
-import type { ApprovalSecretDestinationKind, ApprovalSubjectKind, ElevatedAccessEffect } from "../../api/types.ts";
+import type { ApprovalSecretDestinationKind, ApprovalSubjectKind, ContentApplyUncomparedReason, ElevatedAccessEffect } from "../../api/types.ts";
 
 const ELEVATED_EFFECT_LABELS: Record<ElevatedAccessEffect, string> = {
   direct_network: "direct network access",
@@ -111,6 +111,13 @@ export const APPROVALS_COPY = {
     noArmed: "No — send instruction",
     noAssurance: "No stops this action. Give a new instruction to review it again.",
     viewDiff: "View diff",
+    /** Why a content change is decided without a comparison. */
+    uncompared: {
+      too_large: "This file is too large to show as a comparison.",
+      not_text: "This content isn't plain text, so there is no comparison to show.",
+      same_text: "The text stays the same. Only its encoding or line endings change.",
+    } as const satisfies Record<ContentApplyUncomparedReason, string>,
+    sizeChange: (before: string | undefined, after: string) => before ? `${before} → ${after}` : `New file, ${after}`,
     secretShapeLabel: "Looks like",
     protectedValuesLabel: "Protected values",
     /** Destination kind labels. */

@@ -84,13 +84,15 @@ type historySource struct {
 	// published from an assistant message the request already holds. Leaving one
 	// out loses nothing, so it never needs a notice.
 	unsent []int64
+	// reports are the ordinals of the workers' reports, in order.
+	reports []int64
 }
 
 // newHistorySource reads the ordinals behind rows, the spans stored before them,
-// and the rows of canonical that the request projection itself leaves out.
-func newHistorySource(rows []api.Message, earlier []store.MessageSpan, canonical []api.Message) historySource {
+// the worker reports among both, and the rows of canonical that the request projection itself leaves out.
+func newHistorySource(rows []api.Message, earlier store.EarlierMessages, canonical []api.Message) historySource {
 	spans := disjointOmissionIntervals(rows, nil)
-	for _, span := range earlier {
+	for _, span := range earlier.Spans {
 		spans = append(spans, modelcall.HistoryOmissionInterval{From: span.First, Through: span.Last})
 	}
 	for _, row := range rows {
@@ -105,7 +107,31 @@ func newHistorySource(rows []api.Message, earlier []store.MessageSpan, canonical
 			unsent = append(unsent, ord)
 		}
 	}
-	return historySource{spans: modelcall.MergeOmissionIntervals(append(spans, unsentSpans...)), unsent: unsent}
+	return historySource{
+		spans: modelcall.MergeOmissionIntervals(append(spans, unsentSpans...)), unsent: unsent,
+		reports: reportOrds(rows, earlier.ReportOrds),
+	}
+}
+
+// reportOrds lists the ordinals of the workers' reports among rows, behind their
+// omission notices and in known, in order.
+func reportOrds(rows []api.Message, known []int64) []int64 {
+	ords := slices.Clone(known)
+	for _, row := range rows {
+		ords = append(ords, row.RequestAssembly.OmittedReportOrds...)
+		if row.WorkerSummary != nil && row.Ord > 0 {
+			ords = append(ords, row.Ord)
+		}
+	}
+	slices.Sort(ords)
+	return slices.Compact(ords)
+}
+
+// ordsWithin is the part of the ordered ords from from through through.
+func ordsWithin(ords []int64, from, through int64) []int64 {
+	first, _ := slices.BinarySearch(ords, from)
+	next, _ := slices.BinarySearch(ords, through+1)
+	return ords[first:next]
 }
 
 // omitted intersects cuts with the stored rows and drops an interval that holds
@@ -129,9 +155,7 @@ func (s historySource) omitted(cuts []modelcall.HistoryOmissionInterval) []model
 }
 
 func (s historySource) allUnsent(from, through int64) bool {
-	first, _ := slices.BinarySearch(s.unsent, from)
-	next, _ := slices.BinarySearch(s.unsent, through+1)
-	return int64(next-first) == through-from+1
+	return int64(len(ordsWithin(s.unsent, from, through))) == through-from+1
 }
 
 func tailOmissionNotices(ctx context.Context, snap store.HistorySnapshot, covered, oldest int64, retained []api.Message) ([]api.Message, error) {
@@ -140,17 +164,17 @@ func tailOmissionNotices(ctx context.Context, snap store.HistorySnapshot, covere
 
 func omissionNoticesInSourceRange(ctx context.Context, source historySource, covered, oldest int64, retained []api.Message) ([]api.Message, error) {
 	intervals := source.omitted(omittedIntervalsInRange(covered, oldest, retained))
-	return renderOmissionNoticesForIntervals(ctx, intervals, false)
+	return renderOmissionNoticesForIntervals(ctx, intervals, source.reports, false)
 }
 
-func renderOmissionNoticesForIntervals(ctx context.Context, intervals []modelcall.HistoryOmissionInterval, reserveBareID bool) ([]api.Message, error) {
+func renderOmissionNoticesForIntervals(ctx context.Context, intervals []modelcall.HistoryOmissionInterval, reports []int64, reserveBareID bool) ([]api.Message, error) {
 	if len(intervals) == 0 {
 		return nil, nil
 	}
 	out := make([]api.Message, 0, len(intervals))
 	for i, iv := range intervals {
 		id := historyCoverageNoticeIDForInterval(iv, !reserveBareID && i == len(intervals)-1)
-		notice, err := omissionNotice(ctx, id, iv.From, iv.Through)
+		notice, err := omissionNotice(ctx, id, iv.From, iv.Through, ordsWithin(reports, iv.From, iv.Through))
 		if err != nil {
 			return nil, err
 		}
@@ -201,7 +225,7 @@ func postViewOmissionNotices(ctx context.Context, notices []api.Message, covered
 		}
 		raw = append(raw, omittedIntervalsInRange(from-1, through+1, combined)...)
 	}
-	rendered, err := renderOmissionNoticesForIntervals(ctx, modelcall.MergeOmissionIntervals(raw), len(unparseable) > 0)
+	rendered, err := renderOmissionNoticesForIntervals(ctx, modelcall.MergeOmissionIntervals(raw), reportOrds(notices, nil), len(unparseable) > 0)
 	if err != nil {
 		return nil, err
 	}
@@ -233,9 +257,10 @@ func insertHistoryCoverageNotices(history []api.Message, notices []api.Message, 
 	return out
 }
 
-func omissionNotice(ctx context.Context, id string, from, through int64) (*api.Message, error) {
+func omissionNotice(ctx context.Context, id string, from, through int64, reports []int64) (*api.Message, error) {
 	text, err := guidance.RenderGuidanceWithReach(ctx, turnReach(ctx), guidance.CompactionContinuationRecordRef, map[string]any{
 		"level": messageview.ContinuationLevelReferences, "through_ord": through, "omitted_from_ord": from, "omitted_through_ord": through,
+		"omitted_reports": len(reports),
 	})
 	if err != nil {
 		return nil, err
@@ -245,6 +270,7 @@ func omissionNotice(ctx context.Context, id string, from, through int64) (*api.M
 			Role:              requestframe.HistoryCoverage,
 			OmittedFromOrd:    from,
 			OmittedThroughOrd: through,
+			OmittedReportOrds: reports,
 		}, Role: api.MessageRoleSystem, Origin: api.MessageOriginHost,
 		Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted,
 		HostSignalID: formatOmissionSignal(from, through), ContextPinned: true, Content: text,
