@@ -6,6 +6,7 @@ import (
 	"runtime"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/bloblifecycle"
 	"github.com/lycaon/lycaon/internal/db"
 )
 
@@ -66,10 +67,11 @@ func (b durableBlobs) collectArtifact(ctx context.Context, item artifactGCReceip
 	s := b.s
 	unlock := s.lockProjectStorage(item.projectID)
 	defer unlock()
-	if !s.lifecycle.TryLock() {
+	endReclaim, ok := bloblifecycle.TryReclaim(s.dataDir)
+	if !ok {
 		return nil
 	}
-	defer s.lifecycle.Unlock()
+	defer endReclaim()
 	tx, err := s.records.sqlDB.BeginTx(ctx, nil)
 	if err != nil {
 		return err

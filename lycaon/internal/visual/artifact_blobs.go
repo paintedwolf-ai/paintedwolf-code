@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/bloblifecycle"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/zstdcodec"
 )
@@ -156,10 +157,11 @@ func (b durableBlobs) reconcileProjectStorage(ctx context.Context, projectID, di
 	}
 	state, release := s.reconcileStates.acquire(projectID)
 	defer release()
-	if !s.lifecycle.TryLock() {
+	endReclaim, ok := bloblifecycle.TryReclaim(s.dataDir)
+	if !ok {
 		return nil
 	}
-	defer s.lifecycle.Unlock()
+	defer endReclaim()
 	done, err := pruneArtifactBlobBatch(dir, state, func(hash string) (bool, error) {
 		return s.records.HashIsOrphan(ctx, projectID, hash, "")
 	})
@@ -191,11 +193,12 @@ func (b durableBlobs) removeBlob(ctx context.Context, projectID, dir, hash strin
 
 func (b durableBlobs) removeBlobIfOrphan(ctx context.Context, projectID, dir, hash, excludeID string) {
 	s := b.s
-	if !s.lifecycle.TryLock() {
+	endReclaim, ok := bloblifecycle.TryReclaim(s.dataDir)
+	if !ok {
 		s.resetProjectStorageReconciliation(projectID)
 		return
 	}
-	defer s.lifecycle.Unlock()
+	defer endReclaim()
 	orphan, err := s.records.HashIsOrphan(ctx, projectID, hash, excludeID)
 	if err != nil {
 		s.resetProjectStorageReconciliation(projectID)
