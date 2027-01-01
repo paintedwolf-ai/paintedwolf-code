@@ -104,7 +104,8 @@ func (e *Boundary) leftOutFiles(ctx context.Context, tool string, args map[strin
 }
 
 // fileChangeReviews builds the review of prepared changes for one call, and the
-// question whether a change needs a person at all.
+// question whether a change needs a person at all, which is nil without an
+// approval gate.
 func (e *Boundary) fileChangeReviews(tool string, args map[string]any, tc tools.ToolContext) (tools.FileChangeReviewer, tools.FileChangeAsks) {
 	var classifyOnce sync.Once
 	var classifyPolicy func(string) (hitl.AgentPolicyTarget, bool)
@@ -201,6 +202,9 @@ func (e *Boundary) fileChangeReviews(tool string, args map[string]any, tc tools.
 		defer recording.Unlock()
 		tc.RecordCurrentActionReview(args, e.actionConfineRequest(ctx, tc), action, result)
 		return nil
+	}
+	if e.Approvals.approvalGate == nil {
+		return review, nil
 	}
 	asks := func(ctx context.Context, change tools.FileChange) (bool, error) {
 		_, result, err := evaluate(ctx, []tools.FileChange{change})

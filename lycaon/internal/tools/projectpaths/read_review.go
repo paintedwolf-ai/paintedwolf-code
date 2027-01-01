@@ -34,10 +34,11 @@ func appStorage(tc tools.ToolContext, path string, write bool) bool {
 
 // PreparedForChange gives the frame in which a change outside the attached
 // folders can be prepared. The review of that change then asks about the place
-// together with what changes there.
+// together with what changes there, so a call that can ask nobody keeps the
+// refusal.
 func (p *ProgramPaths) PreparedForChange(ctx context.Context, operand string, refusal error) (*ProgramPaths, error) {
 	path := p.Absolute(operand)
-	if p.context.Files.FileChangeReview == nil || !Reviewable(p.context, refusal, path, true) {
+	if p.context.Files.FileChangeAsks == nil || !Reviewable(p.context, refusal, path, true) {
 		return nil, refusal
 	}
 	tc := p.context

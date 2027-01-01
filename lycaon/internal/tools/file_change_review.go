@@ -78,7 +78,8 @@ func (c FileChange) Matches(other FileChange) bool {
 type FileChangeReviewer func(context.Context, []FileChange) error
 
 // FileChangeAsks reports whether a prepared change needs a person's answer. An
-// error means the change is refused without asking.
+// error means the change is refused without asking. A call that can ask nobody
+// has none.
 type FileChangeAsks func(context.Context, FileChange) (bool, error)
 
 type approvedFileChangesKey struct{}
