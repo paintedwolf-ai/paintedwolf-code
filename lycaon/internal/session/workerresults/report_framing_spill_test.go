@@ -117,10 +117,13 @@ func TestOversizedWorkerReportSpillsAndReadsBackThroughProjectPaths(t *testing.T
 	}
 	resolved, err := projectpaths.ResolveRead(ctx, nil, tctx, "@output/"+spillPaths[0])
 	testutil.FailErr(t, "resolve spilled report path", err)
-	if filepath.Clean(resolved.Path) != filepath.Clean(tooloutput.DiskPath(hostDataDir, spillPaths[0])) {
-		t.Fatalf("resolved path = %q, want %q", resolved.Path, tooloutput.DiskPath(hostDataDir, spillPaths[0]))
+	if !resolved.Compressed || !resolved.ToolOutput {
+		t.Fatalf("expected compressed tool output, got %+v", resolved)
 	}
-	f, err := os.Open(resolved.Path)
+	if filepath.Clean(resolved.Abs) != filepath.Clean(tooloutput.DiskPath(hostDataDir, spillPaths[0])) {
+		t.Fatalf("resolved path = %q, want %q", resolved.Abs, tooloutput.DiskPath(hostDataDir, spillPaths[0]))
+	}
+	f, err := os.Open(resolved.Abs)
 	testutil.FailErr(t, "open spilled report", err)
 	defer func() { _ = f.Close() }()
 	fullBytes, err := zstdcodec.ReadBounded(f, 1<<20)

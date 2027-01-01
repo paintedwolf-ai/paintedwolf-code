@@ -415,7 +415,7 @@ func TestTheReportReachesTheCoordinatorWhole(t *testing.T) {
 		{
 			LegStatus: "complete", DeclaredLegStatus: "complete", Brief: long, SuggestedNextTask: long + " next",
 			ObjectivesMet: []string{long + " met"}, RemainingRisk: []string{hard},
-			Findings: []workercompletion.WorkerFinding{{Note: long + " noted"}, {Path: "a.go", Line: 3, Excerpt: hard + long}},
+			Findings: []workercompletion.WorkerFinding{{Note: long + " noted", Cite: "[fetch#1]"}, {Path: "a.go", Line: 3, Excerpt: hard + long}},
 			FindingDispositions: []api.WorkerFindingDisposition{
 				{SubmittedRow: 1, Disposition: "accepted", RetainedRow: 1}, {SubmittedRow: 2, Disposition: "accepted", RetainedRow: 2},
 				{SubmittedRow: 3, Disposition: "invalid", Reason: "missing_claim_text"},
