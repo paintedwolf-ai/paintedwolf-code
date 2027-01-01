@@ -74,6 +74,21 @@ func (s *Git) observeGitState(ctx context.Context, projectID string, roots []Roo
 	return terminal, errors.Join(failures...)
 }
 
+// positions reads where each root's checkout is now, by root ID. It leaves out a
+// root whose position cannot be read and records nothing.
+func (s *Git) positions(ctx context.Context, roots []RootSpec) map[string]gitstate.State {
+	out := make(map[string]gitstate.State, len(roots))
+	if s.gitReader == nil {
+		return out
+	}
+	for _, root := range roots {
+		if state := s.gitReader.HeadState(ctx, root.Path); state.Repo != gitstate.RepoUnreadable {
+			out[root.ID] = state
+		}
+	}
+	return out
+}
+
 func (s *Git) observeRootGitState(ctx context.Context, projectID string, root RootSpec, attribution gitAttribution) (string, error) {
 	next := s.gitReader.HeadState(ctx, root.Path)
 	prevRow, err := s.queries.GetSourceGitHead(ctx, db.GetSourceGitHeadParams{
