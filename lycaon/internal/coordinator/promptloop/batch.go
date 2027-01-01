@@ -350,16 +350,12 @@ func (l *toolBatch) executeToolCallsInTurn(
 		result.breakToolLoop = unread == nil
 		return result, cmp.Or(err, unread)
 	}
+	var notRunnable error
 	if l.Control.Deps.AssertRunnable != nil {
-		if err := l.Control.Deps.AssertRunnable(ctx, sessionID); err != nil {
-			if stopsAnsweredTurn(assistantMessageID, err) {
-				result.breakToolLoop = true
-				return result, nil
-			}
-			if commitErr := commitAssistant(); commitErr != nil {
-				return result, commitErr
-			}
-			return stopBatch(err)
+		notRunnable = l.Control.Deps.AssertRunnable(ctx, sessionID)
+		if notRunnable != nil && stopsAnsweredTurn(assistantMessageID, notRunnable) {
+			result.breakToolLoop = true
+			return result, nil
 		}
 	}
 	var frame inject.CoordinatorTurnFrame
@@ -367,7 +363,8 @@ func (l *toolBatch) executeToolCallsInTurn(
 	ctx, frame, machine = applyTurnStateToToolContext(ctx, &baseToolCtx, history, turnSurfaceID, st)
 	taskAllowlist := taskSpawnAllowlistForTurn(frame)
 	// Publication precedes every tool, and the wait guard reads its result. It
-	// also precedes the tool cards, which a reader sees below the note.
+	// also precedes the tool cards, which a reader sees below the note. A batch that
+	// cannot start keeps its text for the model, so that text is settled here too.
 	published, err := l.publishMidTurnText(ctx, sess, sessionID, result.history, assistantMessageID, turnSurfaceID, toolCalls, &lastToolTS, st)
 	result.history = published
 	if err != nil {
@@ -376,6 +373,9 @@ func (l *toolBatch) executeToolCallsInTurn(
 	// Commit tool cards before execution.
 	if err := commitAssistant(); err != nil {
 		return result, err
+	}
+	if notRunnable != nil {
+		return stopBatch(notRunnable)
 	}
 	endBatch := func(fault error) (toolBatchOutcome, error) {
 		var err error

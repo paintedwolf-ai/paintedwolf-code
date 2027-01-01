@@ -774,17 +774,27 @@ func (h *Harness) runCoordinatorMidTurnNoteHook(ctx context.Context, cells []Aut
 			h.EvalCount++
 			_ = h.takeAdvisories()
 		}
-		for _, obsCode := range []string{
-			"mid_turn_note_ungrounded",
-			"mid_turn_note_wait_fallback",
-		} {
+		_ = h.takeAdvisories()
+		uncited := oar.NewGuardContext()
+		uncited.Rejection.RejectObservation = "mid_turn_note_ungrounded"
+		uncited.Session.MidTurnCitationsRequired = true
+		_ = h.Policy.MidTurnNoteFeedback(cctx, sess, uncited)
+		h.EvalCount++
+		h.drainAdvisoriesTo(&out, oar.AnchorCoordinatorMidTurnNote, "mid_turn_note/mid_turn_note_ungrounded", cell, len(cell.Auth.Offered) > 0)
+		// What kept the text beside an admitted wait from the user.
+		for _, withheld := range []string{"no_text", "uncited", "unresolved", "unreadable"} {
 			_ = h.takeAdvisories()
 			gc := oar.NewGuardContext()
-			gc.Rejection.RejectObservation = obsCode
-			gc.Session.MidTurnCitationsRequired = true
+			gc.Rejection.RejectObservation = guidance.MidTurnObservation(policycode.MidTurnNoteWaitFallback.String())
+			gc.Session.MidTurnCitationsRequired = withheld == "uncited" || withheld == "unresolved"
+			gc.Session.MidTurnCitationAttempted = withheld == "unresolved"
+			gc.Session.MidTurnEvidenceUnreadable = withheld == "unreadable"
+			if withheld == "unresolved" {
+				gc.PutRejectData(policycode.MidTurnNoteWaitFallback.String(), guidance.OffenderHintData([]string{"read#9"}))
+			}
 			_ = h.Policy.MidTurnNoteFeedback(cctx, sess, gc)
 			h.EvalCount++
-			h.drainAdvisoriesTo(&out, oar.AnchorCoordinatorMidTurnNote, "mid_turn_note/"+obsCode, cell, len(cell.Auth.Offered) > 0)
+			h.drainAdvisoriesTo(&out, oar.AnchorCoordinatorMidTurnNote, "mid_turn_note/wait_fallback/"+withheld, cell, len(cell.Auth.Offered) > 0)
 		}
 		for _, moot := range []bool{false, true} {
 			_ = h.takeAdvisories()

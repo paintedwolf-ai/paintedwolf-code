@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/evidence"
-	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -146,60 +145,6 @@ func (e *CloseoutEvidence) receiveRows(rows []api.Message) {
 			e.receive(e.legHandles[strings.TrimSpace(message.WorkerSummary.ChildSessionID)]...)
 		}
 	}
-}
-
-// SincePreviousText narrows the current observations to those the model received
-// between its previous text in this request and carrierID. A request's first
-// text covers the whole request.
-func (e CloseoutEvidence) SincePreviousText(ctx context.Context, reader CloseoutEvidenceReader, sessionID string, history []api.Message, carrierID string) (CloseoutEvidence, error) {
-	rows, since := intentWindow(history), userIntentTime(history)
-	if i := slices.IndexFunc(rows, func(m api.Message) bool { return m.ID == carrierID }); i >= 0 {
-		rows = rows[:i]
-	}
-	for i := len(rows) - 1; i >= 0; i-- {
-		if rows[i].Role == api.MessageRoleAssistant && !api.IsAgentNoteMessage(rows[i]) &&
-			MidTurnTextHasSpeech(hostmarker.StripParrotedTransportMarkers(rows[i].Content)) {
-			rows, since = rows[i+1:], rows[i].CreatedAt
-			break
-		}
-	}
-	matches, err := reader.WatchMatches(ctx, strings.TrimSpace(sessionID), since)
-	if err != nil {
-		return CloseoutEvidence{}, err
-	}
-	e.currentHandles = map[string]int{}
-	e.receiveRows(rows)
-	e.receive(matches...)
-	return e, nil
-}
-
-// AnswersUser reports whether carrierID holds the model's first text since the
-// user's newest message, with nothing citable received after that message. Such text
-// answers the user, so there is no result it could report.
-func AnswersUser(ctx context.Context, reader CloseoutEvidenceReader, sessionID string, history []api.Message, carrierID string) (bool, error) {
-	rows := history
-	if i := slices.IndexFunc(rows, func(m api.Message) bool { return m.ID == carrierID }); i >= 0 {
-		rows = rows[:i]
-	}
-	for _, row := range slices.Backward(rows) {
-		switch {
-		case wroteUser(row):
-			matches, err := reader.WatchMatches(ctx, strings.TrimSpace(sessionID), row.CreatedAt)
-			return err == nil && len(matches) == 0, err
-		case row.Role == api.MessageRoleTool && len(row.EvidenceHandles) > 0, row.WorkerSummary != nil:
-			return false, nil
-		case row.Role == api.MessageRoleAssistant && MidTurnTextHasSpeech(hostmarker.StripParrotedTransportMarkers(row.Content)):
-			return false, nil
-		}
-	}
-	return false, nil
-}
-
-// wroteUser reports a message the user wrote, whether it opened a request or changed
-// the course of a running one.
-func wroteUser(row api.Message) bool {
-	return api.IsUserIntentMessage(row) ||
-		(row.Role == api.MessageRoleUser && row.Kind == api.MessageKindUserContinuation && row.Visibility != api.MessageVisibilityInternal)
 }
 
 // CurrentTurnLedger returns a ledger containing only handles observed in the

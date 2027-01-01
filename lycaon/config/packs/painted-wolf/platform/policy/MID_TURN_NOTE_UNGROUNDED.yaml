@@ -8,8 +8,8 @@ when: paintedwolf.reject_observation == "mid_turn_note_ungrounded" && paintedwol
 effect: warn
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:mid_turn_note
-message: Mid-turn text cited nothing, followed no new result and was withheld.
-what: 'Not shown to the user: your text beside these calls cites nothing.'
+message: Mid-turn text cited nothing and was withheld.
+what: 'Not shown to the user: your text beside the last tool calls cites nothing. Those calls were not affected; their results say what ran.'
 x-paintedwolf-scenarios:
   - id: default
     vars:

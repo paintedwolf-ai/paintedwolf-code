@@ -11,16 +11,15 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-// Text after a command publishes with the host's reference to it. Text with no new
-// result is withheld, and the model is told so once. A new request starts with
-// nothing to cite again, even when an earlier turn left evidence in the ledger.
+// Text after a command needs a citation of its own. Without one it is withheld, and
+// the model is told so once. A new request starts with nothing to cite again, even
+// when an earlier turn left evidence in the ledger.
 func TestMidTurnRequirementFollowsWhatTheModelCanCite(t *testing.T) {
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "1")
 	told := 0
 	script := &CitableScriptLLM{Steps: []CitableStep{
 		{Command: "cat -n notes.txt"},
-		{Text: func(modelcall.CompletionRequest) string { return "Uncited after a file was delivered." }, Tool: "recall"},
-		{Text: func(modelcall.CompletionRequest) string { return "Uncited with nothing new." }, Command: "echo one"},
+		{Text: func(modelcall.CompletionRequest) string { return "Uncited after a file was delivered." }, Command: "echo one"},
 		{Text: func(req modelcall.CompletionRequest) string {
 			for _, msg := range req.Messages {
 				told += strings.Count(msg.Content, "Code: MID_TURN_NOTE_UNGROUNDED")
@@ -57,13 +56,10 @@ func TestMidTurnRequirementFollowsWhatTheModelCanCite(t *testing.T) {
 	if told != 1 {
 		t.Fatalf("the model was told %d times that its text was withheld; notes = %+v", told, notes)
 	}
-	if len(notes) != 2 || notes[0].Content != "Uncited after a file was delivered." || !strings.Contains(notes[1].Content, "notes.txt#L2") {
-		t.Fatalf("notes = %+v, want the one after the file and the cited one", notes)
+	if len(notes) != 1 || !strings.Contains(notes[0].Content, "notes.txt#L2") {
+		t.Fatalf("notes = %+v, want the cited one", notes)
 	}
-	if g := notes[0].Grounding; g == nil || g.Traced || !g.HostAssembled || len(g.CitedEvidence) != 1 || g.CitedEvidence[0].Path != "notes.txt" {
-		t.Fatalf("attached grounding = %+v", g)
-	}
-	if g := notes[1].Grounding; g == nil || !g.Traced || g.HostAssembled {
+	if g := notes[0].Grounding; g == nil || !g.Traced || g.HostAssembled {
 		t.Fatalf("cited grounding = %+v", g)
 	}
 	if last.Content != "Nothing here to cite yet." || last.Grounding == nil || !last.Grounding.EvidenceOptional || last.Grounding.HostAssembled {

@@ -40,13 +40,10 @@ const (
 // MidTurnNoteInput is one completed response's screened text and a snapshot of
 // the evidence observed before its tool batch runs.
 type MidTurnNoteInput struct {
-	Text      string
-	Roots     evidence.CitationRoots
-	SurfaceID string
-	Evidence  CloseoutEvidence
-	// Received is Evidence narrowed to what reached the model since its previous
-	// text. The host attaches from it when the text cites nothing.
-	Received          CloseoutEvidence
+	Text              string
+	Roots             evidence.CitationRoots
+	SurfaceID         string
+	Evidence          CloseoutEvidence
 	Presentable       []string
 	CitationsRequired bool
 	RecentHandles     []string
@@ -68,11 +65,13 @@ type MidTurnNoteAudit struct {
 	CitationsRequired bool
 	// RepairMoot reports directives whose kept answer the calls beside them retired.
 	RepairMoot bool
+	// EvidenceUnreadable reports that the host could not check the text.
+	EvidenceUnreadable bool
 }
 
-// AuditMidTurnNote validates every supplied reference. Text that supplies none
-// gets the host's references to what the model just received, as a final answer
-// does. Neither step reads the prose.
+// AuditMidTurnNote validates every supplied reference. Text that supplies none is
+// withheld where citations are required; the host attaches references only to a
+// final answer. Neither step reads the prose.
 func AuditMidTurnNote(in MidTurnNoteInput) MidTurnNoteAudit {
 	draft := ParseCloseoutDraft(in.Text, DraftParseOptions(in.Roots, in.Evidence.Ledger))
 	audit := MidTurnNoteAudit{Attempted: midTurnCitationCount(draft.Parsed) > 0 || len(draft.Issues) > 0, CitationsRequired: in.CitationsRequired}
@@ -113,11 +112,7 @@ func AuditMidTurnNote(in MidTurnNoteInput) MidTurnNoteAudit {
 		return out
 	}
 	cited := midTurnCitationCount(draft.Parsed) > 0
-	var attached *api.CitationGrounding
 	if !cited && in.CitationsRequired {
-		_, attached = in.Received.BindCurrentSample(CoordinatorCompletionReport{}, in.Roots)
-	}
-	if !cited && in.CitationsRequired && len(attached.CitedEvidence) == 0 && len(attached.CitedURLs) == 0 {
 		return audit.withhold(policycode.MidTurnNoteUngrounded.String(), nil)
 	}
 	content := strings.TrimSpace(PresentCloseoutMarkdown(draft, resolved))
@@ -130,10 +125,6 @@ func AuditMidTurnNote(in MidTurnNoteInput) MidTurnNoteAudit {
 		audit.Grounding = BuildCloseoutCitationGrounding(in.Roots, in.SurfaceID, CoordinatorCompletionReport{
 			Synthesis: content, CitedEvidence: draft.CitedEvidence, CitedURLs: draft.CitedURLs,
 		}, in.Evidence, CloseoutGroundingEval{})
-		return audit
-	}
-	if attached != nil {
-		audit.Grounding = attached
 		return audit
 	}
 	audit.Grounding = EvidenceOptionalGrounding(CoordinatorCompletionReport{})
