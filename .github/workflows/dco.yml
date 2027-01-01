@@ -94,4 +94,4 @@ jobs:
         run: python3 -m ci_policy.queue_certification .queue-dco-checker/scripts/dco_check.py
       - name: Certify original PR commits
         if: github.event_name != 'workflow_dispatch' || (inputs.queue_ref == '' && inputs.queue_sha == '')
-        uses: paintedwolf-ai/dco-checker@e47fb2f1e6bc0b7051d8684fabdd4d83ac55352a
+        uses: paintedwolf-ai/dco-checker@9216eb8beaddef41dc967f152485e5ee20beab89
