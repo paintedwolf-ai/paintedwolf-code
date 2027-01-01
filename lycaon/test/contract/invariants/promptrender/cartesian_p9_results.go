@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/testutil/enumvalues"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerops"
@@ -157,4 +158,70 @@ func runP35ResultChangesNotAdmittedMatrix(
 			}
 		}
 	}
+}
+
+// workerStateRows shows one worker in every state and for every reason
+// that the host derives, over the folder states, result statuses and
+// dispositions that the roster prints. A value that no facts here lead to is an
+// error, so a new one gets a cell.
+func workerStateRows() ([]map[string]any, error) {
+	open := func(r workerstate.Round) workerstate.Facts { return workerstate.Facts{Latest: &r} }
+	settled := &workerstate.Round{Settled: true, Reported: true}
+	reached := map[string]bool{}
+	var rows []workerroster.Row
+	folders, statuses := api.AllWorkerRosterWorkspaceStateValues(), api.AllWorkerSummaryStatusValues()
+	for i, facts := range []workerstate.Facts{
+		{Planned: true},
+		open(workerstate.Round{Held: true}),
+		open(workerstate.Round{RunPaused: true}),
+		open(workerstate.Round{DecisionPending: true}),
+		open(workerstate.Round{ApprovalWait: true}),
+		open(workerstate.Round{Parked: true}),
+		open(workerstate.Round{Queued: true}),
+		open(workerstate.Round{}),
+		open(workerstate.Round{Settled: true}),
+		{Latest: settled, UnaccountedComplete: true},
+		{Latest: settled, OpenChanges: true},
+		{Latest: settled},
+		{Recovery: workerstate.RecoveryNeeded},
+		{InstructionsUnreadable: true},
+		{Closed: true, ShelvedChanges: true},
+		{SessionUnusable: true, OpenChanges: true},
+	} {
+		view := workerstate.Derive(facts)
+		reached[string(view.State)], reached[string(view.Reason)] = true, true
+		rows = append(rows, workerroster.Row{
+			Name: fmt.Sprintf("w-%d", i), Agent: "implementer", ScopeMode: "write",
+			State: view.State, Reason: view.Reason, WorkspaceState: folders[i%len(folders)],
+		})
+	}
+	dispositions, err := enumvalues.Of[api.WorkerResultDisposition]()
+	if err != nil {
+		return nil, err
+	}
+	for i := range max(len(dispositions), len(statuses)) {
+		rows = append(rows, workerroster.Row{
+			Name: fmt.Sprintf("w-result-%d", i), Agent: "implementer", ScopeMode: "write", State: api.WorkerStateIdle,
+			Result: &workerroster.Result{
+				Handle: fmt.Sprintf("res-%d", i), Status: string(statuses[i%len(statuses)]), Disposition: string(dispositions[i%len(dispositions)]),
+			},
+		})
+	}
+	reasons, err := enumvalues.Of[workerstate.Reason]()
+	if err != nil {
+		return nil, err
+	}
+	declared := make([]string, 0, len(reasons))
+	for _, reason := range reasons {
+		declared = append(declared, string(reason))
+	}
+	for _, state := range api.AllWorkerStateValues() {
+		declared = append(declared, string(state))
+	}
+	for _, value := range declared {
+		if !reached[value] {
+			return nil, fmt.Errorf("no cell shows a worker with the state or reason %q", value)
+		}
+	}
+	return workerroster.Roster{Rows: rows}.Vars(), nil
 }

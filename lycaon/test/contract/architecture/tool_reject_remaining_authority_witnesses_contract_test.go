@@ -182,7 +182,7 @@ func collectBatch3AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	add("wait_port_ready_loopback_denied", "wait",
 		"field github.com/lycaon/lycaon/internal/tools.InvocationLocal.LoopbackConnectGranted",
 		policycode.SandboxTryLoopbackConnect.String(), portWaitRej,
-		rejectinventory.Source{Function: "github.com/lycaon/lycaon/internal/coordinator/loopwake.validateConditionAuthority", Target: rejectCarrier, Branch: "case WaitTriggerPortReady"})
+		rejectinventory.Source{Function: "github.com/lycaon/lycaon/internal/coordinator/loopwake.validatedProbePorts", Target: rejectCarrier})
 
 	_, httpWaitErr := waitReg.Run(t.Context(), "wait", map[string]any{
 		"conditions": []any{map[string]any{"kind": "http_ready", "url": "http://127.0.0.1:8080/health"}},
@@ -194,7 +194,7 @@ func collectBatch3AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	add("wait_http_ready_loopback_denied", "wait",
 		"field github.com/lycaon/lycaon/internal/tools.InvocationLocal.LoopbackConnectGranted",
 		policycode.SandboxTryLoopbackConnect.String(), httpWaitRej,
-		rejectinventory.Source{Function: "github.com/lycaon/lycaon/internal/coordinator/loopwake.validateConditionAuthority", Target: rejectCarrier, Branch: "case WaitTriggerHTTPReady"})
+		rejectinventory.Source{Function: "github.com/lycaon/lycaon/internal/coordinator/loopwake.validatedProbePorts", Target: rejectCarrier})
 
 	add("toolrejection_refuse_loopback_port", "fetch_url",
 		"github.com/lycaon/lycaon/internal/httpaction.hopLoopbackTarget",

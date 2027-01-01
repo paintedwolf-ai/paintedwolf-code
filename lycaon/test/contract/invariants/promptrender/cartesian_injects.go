@@ -152,6 +152,10 @@ func runCoordinatorInjectRenders(
 		{Handle: "cmd-lost", Mode: bgprocess.JobModeBackground, OriginTool: "command", StartedAt: now.Add(-1 * time.Minute), Exited: true, ExitCode: 1},
 	}
 
+	workerStates, err := workerStateRows()
+	if err != nil {
+		return err
+	}
 	firstOfReader := map[int]bool{}
 	for _, i := range distinctReaderIndexes(len(cReps), func(i int) prompts.Reader { return cReps[i].auth.Reader }) {
 		firstOfReader[i] = true
@@ -187,9 +191,9 @@ func runCoordinatorInjectRenders(
 				WorkersOmitted: 2,
 				Workers: workerroster.Roster{Rows: []workerroster.Row{
 					{
-						Name: "w-deliv", Agent: "implementer", ScopeMode: "write", WorkspaceState: "overlay",
+						Name: "w-deliv", Agent: "implementer", ScopeMode: "write", WorkspaceState: api.WorkerRosterWorkspaceStateRetained,
 						State: api.WorkerStateDelivered, About: "Fix bug",
-						Result:       &workerroster.Result{Handle: "res-1", Status: "complete", Disposition: "pending"},
+						Result:       &workerroster.Result{Handle: "res-1", Status: "complete", Disposition: string(api.WorkerResultShelved)},
 						ShelveReason: "superseded",
 						Changed:      workerroster.Paths{Shown: []string{"a.go", "b.go"}, Omitted: 1},
 						Read:         workerroster.Paths{Shown: []string{"a.go", "c.go"}, Omitted: 1},
@@ -223,6 +227,7 @@ func runCoordinatorInjectRenders(
 		}
 		// P9 axis: every unique operation set returned by workerstate.DeriveResult × earlier unresolved count (0, 1, 3).
 		tsInputs = append(tsInputs, p9TurnStateMatrixInputs(cr.auth.Reader)...)
+		tsInputs = append(tsInputs, inject.TurnStateInjectInput{Reader: cr.auth.Reader, Workers: workerStates})
 		for tIdx, tsIn := range tsInputs {
 			if tIdx > 0 && !firstOfReader[idx] {
 				continue

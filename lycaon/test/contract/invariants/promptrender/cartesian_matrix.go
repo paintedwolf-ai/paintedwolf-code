@@ -336,7 +336,6 @@ func registerExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 		"skills/inspect-a-kafka-topic/SKILL.md@L3:C224:if",
 		"skills/run-browser-e2e-tests/SKILL.md@L10:C358:if",
 		"skills/run-browser-e2e-tests/SKILL.md@L10:C478:if",
-		"skills/verify-visual-change/references/page-evidence.md@L10:C153:if",
 		"skills/work-with-kubernetes/references/stand_up_a_local_cluster.md@L3:C232:if",
 		"skills/work-with-supabase/SKILL.md@L3:C241:if",
 	} {

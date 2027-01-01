@@ -669,6 +669,9 @@ host_facts:
  - name: paintedwolf.change_not_permitted
    type: bool
    diagnostic: true
+ - name: paintedwolf.change_path_outside
+   type: bool
+   diagnostic: true
  - name: paintedwolf.change_row_unknown
    type: bool
    diagnostic: true
@@ -679,9 +682,6 @@ host_facts:
    type: list<string>
    diagnostic: true
  - name: paintedwolf.database_trigger
-   type: string
-   diagnostic: true
- - name: paintedwolf.plan_reason
    type: string
    diagnostic: true
  - name: paintedwolf.plan_row_id

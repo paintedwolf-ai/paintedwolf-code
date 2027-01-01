@@ -419,7 +419,14 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 	out = append(out, prerequisiteEnvelopes(kick)...)
 	if kick == "coordinator-leg-finished" {
 		// The producer names the leg on every surface, the host-advanced ones too.
-		out = append(out, map[string]any{"leg_id": "leg-alpha"})
+		out = append(out, map[string]any{"worker_result": map[string]any{"leg_id": "leg-alpha"}})
+	}
+	if kick == "coordinator-worker-task-finished" {
+		// A landed result can await acknowledgement when nothing else is open.
+		out = append(out, map[string]any{
+			"worker_result":       map[string]any{"worker": "impl-1", "leg_status": "complete", "result_handle": "res-1", "disposition": "landed"},
+			"direct_work_returns": true,
+		})
 	}
 	if kick == "session-agent-enabled" {
 		out = append(out,

@@ -165,7 +165,7 @@ func MaterializeVersionFile(
 	}
 	if err := auth.AssertReadScope(ctx, root.Path, ref.RelPath, tctx.ProfileID()); err != nil {
 		return "", VersionMeta{}, errors.Join(err, &toolrejection.ToolReject{
-			Code: policycode.SurveyPathEscape, Data: map[string]any{"path": ref.RelPath, "reason": err.Error()},
+			Code: policycode.SurveyPathEscape, Data: map[string]any{"path": ref.RelPath},
 		})
 	}
 
