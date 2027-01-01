@@ -15,17 +15,19 @@ import (
 type Reason string
 
 const (
-	ReasonNone            Reason = ""
-	ReasonQueued          Reason = "queued"
-	ReasonParked          Reason = "parked"
-	ReasonApprovalWait    Reason = "approval_wait"
-	ReasonPrerequisite    Reason = "prerequisite"
-	ReasonRunPaused       Reason = "run_paused"
-	ReasonUnaccounted     Reason = "result_unaccounted"
-	ReasonChangesOpen     Reason = "changes_unresolved"
-	ReasonNoReport        Reason = "no_report"
-	ReasonUnreadable      Reason = "instructions_unreadable"
-	ReasonResultUnread    Reason = "result_unreadable"
+	ReasonNone         Reason = ""
+	ReasonQueued       Reason = "queued"
+	ReasonParked       Reason = "parked"
+	ReasonApprovalWait Reason = "approval_wait"
+	ReasonPrerequisite Reason = "prerequisite"
+	ReasonRunPaused    Reason = "run_paused"
+	ReasonUnaccounted  Reason = "result_unaccounted"
+	ReasonChangesOpen  Reason = "changes_unresolved"
+	ReasonNoReport     Reason = "no_report"
+	ReasonUnreadable   Reason = "instructions_unreadable"
+	ReasonResultUnread Reason = "result_unreadable"
+	// ReasonRoundUnread is an unfinished round whose record cannot be read. It has no result yet.
+	ReasonRoundUnread     Reason = "round_unreadable"
 	ReasonRecovery        Reason = "recovery_required"
 	ReasonWithdrawn       Reason = "withdrawn"
 	ReasonSessionUnusable Reason = "session_unusable"
@@ -144,6 +146,9 @@ func Derive(f Facts) View {
 		reason := ReasonUnreadable
 		if !f.InstructionsUnreadable {
 			reason = ReasonResultUnread
+			if f.Latest != nil && !f.Latest.Settled {
+				reason = ReasonRoundUnread
+			}
 		}
 		v := View{State: api.WorkerStateRecovering, Reason: reason, Ops: []Operation{OpWithdraw, OpHistory}}
 		if r := f.Latest; r != nil && !r.Settled {

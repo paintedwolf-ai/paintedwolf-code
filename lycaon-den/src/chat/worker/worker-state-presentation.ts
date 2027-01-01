@@ -214,6 +214,9 @@ export function workerFactActivityLine(
   if (boardWorker?.reason === WORKER_STATE_REASON.RESULT_UNREADABLE) {
     return "A saved result is damaged and cannot be read.";
   }
+  if (boardWorker?.reason === WORKER_STATE_REASON.ROUND_UNREADABLE) {
+    return "The saved record of this round is damaged and cannot be read.";
+  }
   if (pendingApproval) {
     return `Waiting for approval · ${pendingApproval.commandSummary}`;
   }

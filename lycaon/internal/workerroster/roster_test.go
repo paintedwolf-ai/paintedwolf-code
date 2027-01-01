@@ -682,7 +682,7 @@ func TestADamagedJobLeavesOtherWorkersListed(t *testing.T) {
 		earlier bool
 		want    workerstate.View
 	}{
-		{name: "running", want: workerstate.View{State: api.WorkerStateWorking, Reason: workerstate.ReasonResultUnread}},
+		{name: "running", want: workerstate.View{State: api.WorkerStateWorking, Reason: workerstate.ReasonRoundUnread}},
 		{name: "settled", settled: true, want: workerstate.View{State: api.WorkerStateRecovering, Reason: workerstate.ReasonResultUnread}},
 		{name: "earlier round", settled: true, earlier: true, want: workerstate.View{State: api.WorkerStateWorking}},
 	} {

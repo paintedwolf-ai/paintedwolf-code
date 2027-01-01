@@ -34,6 +34,7 @@ func recoveringCases() []recoveringCase {
 		{"paused", &workerstate.Round{RunPaused: true}},
 		{"queued", &workerstate.Round{Queued: true}},
 		{"running", &workerstate.Round{}},
+		{"asking", &workerstate.Round{DecisionPending: true}},
 		{"settled", &workerstate.Round{Settled: true, Reported: true}},
 	} {
 		for _, cause := range []struct {
