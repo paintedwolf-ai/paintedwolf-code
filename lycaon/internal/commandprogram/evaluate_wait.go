@@ -130,7 +130,7 @@ func (a *ExecutionWait) Deadline(until func() time.Time, statement string) func(
 func (a *ExecutionWait) Expire(ctx context.Context, until time.Time, statement string) (context.Context, func() bool) {
 	limited, cancel := context.WithCancel(ctx)
 	var expired atomic.Bool
-	restore := a.Deadline(until, statement)
+	restore := a.Deadline(func() time.Time { return until }, statement)
 	stop := a.clock().AfterFunc(until.Sub(a.Now()), func() {
 		expired.Store(true)
 		cancel()
