@@ -710,19 +710,45 @@ func (Forbidden) Facts() map[string]any { return nil }
 
 // GitCheckoutFailed refuses with git_checkout_failed.
 type GitCheckoutFailed struct {
+	Reason string
+	Path   string
 }
 
 func (GitCheckoutFailed) Code() wire.ApiErrorCode { return wire.ApiErrorCodeGitCheckoutFailed }
 
-func (GitCheckoutFailed) Facts() map[string]any { return nil }
+func (r GitCheckoutFailed) Facts() map[string]any {
+	facts := map[string]any{}
+	if r.Reason != "" {
+		facts["reason"] = r.Reason
+	}
+	if r.Path != "" {
+		facts["path"] = r.Path
+	}
+	return facts
+}
 
 // GitCommitFailed refuses with git_commit_failed.
 type GitCommitFailed struct {
+	Reason    string
+	LockFile  string
+	ProcessID string
 }
 
 func (GitCommitFailed) Code() wire.ApiErrorCode { return wire.ApiErrorCodeGitCommitFailed }
 
-func (GitCommitFailed) Facts() map[string]any { return nil }
+func (r GitCommitFailed) Facts() map[string]any {
+	facts := map[string]any{}
+	if r.Reason != "" {
+		facts["reason"] = r.Reason
+	}
+	if r.LockFile != "" {
+		facts["lock_file"] = r.LockFile
+	}
+	if r.ProcessID != "" {
+		facts["process_id"] = r.ProcessID
+	}
+	return facts
+}
 
 // GitComparisonFailed refuses with git_comparison_failed.
 type GitComparisonFailed struct {
@@ -734,11 +760,22 @@ func (GitComparisonFailed) Facts() map[string]any { return nil }
 
 // GitDiscardFailed refuses with git_discard_failed.
 type GitDiscardFailed struct {
+	Reason string
+	Path   string
 }
 
 func (GitDiscardFailed) Code() wire.ApiErrorCode { return wire.ApiErrorCodeGitDiscardFailed }
 
-func (GitDiscardFailed) Facts() map[string]any { return nil }
+func (r GitDiscardFailed) Facts() map[string]any {
+	facts := map[string]any{}
+	if r.Reason != "" {
+		facts["reason"] = r.Reason
+	}
+	if r.Path != "" {
+		facts["path"] = r.Path
+	}
+	return facts
+}
 
 // GitDraftFailed refuses with git_draft_failed.
 type GitDraftFailed struct {
@@ -776,11 +813,38 @@ func (GitMovementNotFound) Facts() map[string]any { return nil }
 
 // GitPullFailed refuses with git_pull_failed.
 type GitPullFailed struct {
+	Reason             string
+	Path               string
+	GitPullBranch      string
+	GitPullRemote      string
+	GitPullNamedRemote string
+	GitPullUpstream    string
 }
 
 func (GitPullFailed) Code() wire.ApiErrorCode { return wire.ApiErrorCodeGitPullFailed }
 
-func (GitPullFailed) Facts() map[string]any { return nil }
+func (r GitPullFailed) Facts() map[string]any {
+	facts := map[string]any{}
+	if r.Reason != "" {
+		facts["reason"] = r.Reason
+	}
+	if r.Path != "" {
+		facts["path"] = r.Path
+	}
+	if r.GitPullBranch != "" {
+		facts["git_pull_branch"] = r.GitPullBranch
+	}
+	if r.GitPullRemote != "" {
+		facts["git_pull_remote"] = r.GitPullRemote
+	}
+	if r.GitPullNamedRemote != "" {
+		facts["git_pull_named_remote"] = r.GitPullNamedRemote
+	}
+	if r.GitPullUpstream != "" {
+		facts["git_pull_upstream"] = r.GitPullUpstream
+	}
+	return facts
+}
 
 // GitPushFailed refuses with git_push_failed.
 type GitPushFailed struct {
@@ -797,22 +861,6 @@ type GitRepoNotFound struct {
 func (GitRepoNotFound) Code() wire.ApiErrorCode { return wire.ApiErrorCodeGitRepoNotFound }
 
 func (GitRepoNotFound) Facts() map[string]any { return nil }
-
-// GitStashFailed refuses with git_stash_failed.
-type GitStashFailed struct {
-}
-
-func (GitStashFailed) Code() wire.ApiErrorCode { return wire.ApiErrorCodeGitStashFailed }
-
-func (GitStashFailed) Facts() map[string]any { return nil }
-
-// GitStateChanged refuses with git_state_changed.
-type GitStateChanged struct {
-}
-
-func (GitStateChanged) Code() wire.ApiErrorCode { return wire.ApiErrorCodeGitStateChanged }
-
-func (GitStateChanged) Facts() map[string]any { return nil }
 
 // HistoryIntegrityFailed refuses with history_integrity_failed.
 type HistoryIntegrityFailed struct {
@@ -882,14 +930,6 @@ func (HostResourceNotFound) Code() wire.ApiErrorCode { return wire.ApiErrorCodeH
 
 func (HostResourceNotFound) Facts() map[string]any { return nil }
 
-// HumanApprovalNotReady refuses with human_approval_not_ready.
-type HumanApprovalNotReady struct {
-}
-
-func (HumanApprovalNotReady) Code() wire.ApiErrorCode { return wire.ApiErrorCodeHumanApprovalNotReady }
-
-func (HumanApprovalNotReady) Facts() map[string]any { return nil }
-
 // IdempotencyConflict refuses with idempotency_conflict.
 type IdempotencyConflict struct {
 }
@@ -956,8 +996,10 @@ func (r InvalidQuery) Facts() map[string]any {
 
 // InvalidRequest refuses with invalid_request.
 type InvalidRequest struct {
-	Field  string
-	Reason string
+	Field      string
+	Reason     string
+	Limit      int
+	TotalMatch int
 }
 
 func (InvalidRequest) Code() wire.ApiErrorCode { return wire.ApiErrorCodeInvalidRequest }
@@ -969,6 +1011,12 @@ func (r InvalidRequest) Facts() map[string]any {
 	}
 	if r.Reason != "" {
 		facts["reason"] = r.Reason
+	}
+	if r.Limit != 0 {
+		facts["limit"] = r.Limit
+	}
+	if r.TotalMatch != 0 {
+		facts["total_match"] = r.TotalMatch
 	}
 	return facts
 }
@@ -982,6 +1030,14 @@ func (InvocationScopeMismatch) Code() wire.ApiErrorCode {
 }
 
 func (InvocationScopeMismatch) Facts() map[string]any { return nil }
+
+// LocalDataInUse refuses with local_data_in_use.
+type LocalDataInUse struct {
+}
+
+func (LocalDataInUse) Code() wire.ApiErrorCode { return wire.ApiErrorCodeLocalDataInUse }
+
+func (LocalDataInUse) Facts() map[string]any { return nil }
 
 // ManagedSecretAgentUseExpired refuses with managed_secret_agent_use_expired.
 type ManagedSecretAgentUseExpired struct {
@@ -1125,11 +1181,18 @@ func (ModelCatalogUnreachable) Facts() map[string]any { return nil }
 
 // NoScannerAvailable refuses with no_scanner_available.
 type NoScannerAvailable struct {
+	Reason string
 }
 
 func (NoScannerAvailable) Code() wire.ApiErrorCode { return wire.ApiErrorCodeNoScannerAvailable }
 
-func (NoScannerAvailable) Facts() map[string]any { return nil }
+func (r NoScannerAvailable) Facts() map[string]any {
+	facts := map[string]any{}
+	if r.Reason != "" {
+		facts["reason"] = r.Reason
+	}
+	return facts
+}
 
 // NotFound refuses with not_found.
 type NotFound struct {
@@ -1314,6 +1377,24 @@ func (ProjectRemovalAssessmentChanged) Code() wire.ApiErrorCode {
 }
 
 func (ProjectRemovalAssessmentChanged) Facts() map[string]any { return nil }
+
+// ProjectRemovalCanceled refuses with project_removal_canceled.
+type ProjectRemovalCanceled struct {
+}
+
+func (ProjectRemovalCanceled) Code() wire.ApiErrorCode {
+	return wire.ApiErrorCodeProjectRemovalCanceled
+}
+
+func (ProjectRemovalCanceled) Facts() map[string]any { return nil }
+
+// ProjectRemovalFailed refuses with project_removal_failed.
+type ProjectRemovalFailed struct {
+}
+
+func (ProjectRemovalFailed) Code() wire.ApiErrorCode { return wire.ApiErrorCodeProjectRemovalFailed }
+
+func (ProjectRemovalFailed) Facts() map[string]any { return nil }
 
 // ProjectRemovalNotFound refuses with project_removal_not_found.
 type ProjectRemovalNotFound struct {
@@ -1679,6 +1760,16 @@ func (SessionAskModeWorkflowRequiresAgent) Code() wire.ApiErrorCode {
 
 func (SessionAskModeWorkflowRequiresAgent) Facts() map[string]any { return nil }
 
+// SessionBackgroundChanged refuses with session_background_changed.
+type SessionBackgroundChanged struct {
+}
+
+func (SessionBackgroundChanged) Code() wire.ApiErrorCode {
+	return wire.ApiErrorCodeSessionBackgroundChanged
+}
+
+func (SessionBackgroundChanged) Facts() map[string]any { return nil }
+
 // SessionHasWorktree refuses with session_has_worktree.
 type SessionHasWorktree struct {
 }
@@ -1855,6 +1946,24 @@ type SourceFileNotFound struct {
 func (SourceFileNotFound) Code() wire.ApiErrorCode { return wire.ApiErrorCodeSourceFileNotFound }
 
 func (SourceFileNotFound) Facts() map[string]any { return nil }
+
+// SourceHasUnsavedText refuses with source_has_unsaved_text.
+type SourceHasUnsavedText struct {
+	Path   string
+	Others string
+}
+
+func (SourceHasUnsavedText) Code() wire.ApiErrorCode { return wire.ApiErrorCodeSourceHasUnsavedText }
+
+func (r SourceHasUnsavedText) Facts() map[string]any {
+	facts := map[string]any{
+		"path": r.Path,
+	}
+	if r.Others != "" {
+		facts["others"] = r.Others
+	}
+	return facts
+}
 
 // SourceHistoryChanged refuses with source_history_changed.
 type SourceHistoryChanged struct {
@@ -2324,6 +2433,29 @@ func (WorkflowNotFound) Code() wire.ApiErrorCode { return wire.ApiErrorCodeWorkf
 
 func (WorkflowNotFound) Facts() map[string]any { return nil }
 
+// WorkflowPhaseMissing refuses with workflow_phase_missing.
+type WorkflowPhaseMissing struct {
+	WorkflowID string
+	Version    string
+	Phase      string
+}
+
+func (WorkflowPhaseMissing) Code() wire.ApiErrorCode { return wire.ApiErrorCodeWorkflowPhaseMissing }
+
+func (r WorkflowPhaseMissing) Facts() map[string]any {
+	facts := map[string]any{}
+	if r.WorkflowID != "" {
+		facts["workflow_id"] = r.WorkflowID
+	}
+	if r.Version != "" {
+		facts["version"] = r.Version
+	}
+	if r.Phase != "" {
+		facts["phase"] = r.Phase
+	}
+	return facts
+}
+
 // WorkflowRunNotFound refuses with workflow_run_not_found.
 type WorkflowRunNotFound struct {
 }
@@ -2440,14 +2572,6 @@ func (WorktreeNotBound) Code() wire.ApiErrorCode { return wire.ApiErrorCodeWorkt
 
 func (WorktreeNotBound) Facts() map[string]any { return nil }
 
-// WorktreeNotFound refuses with worktree_not_found.
-type WorktreeNotFound struct {
-}
-
-func (WorktreeNotFound) Code() wire.ApiErrorCode { return wire.ApiErrorCodeWorktreeNotFound }
-
-func (WorktreeNotFound) Facts() map[string]any { return nil }
-
 // WorktreeReplaced refuses with worktree_replaced.
 type WorktreeReplaced struct {
 	Path string
@@ -2513,14 +2637,6 @@ type WorktreeStale struct {
 func (WorktreeStale) Code() wire.ApiErrorCode { return wire.ApiErrorCodeWorktreeStale }
 
 func (WorktreeStale) Facts() map[string]any { return nil }
-
-// WorktreeUnavailable refuses with worktree_unavailable.
-type WorktreeUnavailable struct {
-}
-
-func (WorktreeUnavailable) Code() wire.ApiErrorCode { return wire.ApiErrorCodeWorktreeUnavailable }
-
-func (WorktreeUnavailable) Facts() map[string]any { return nil }
 
 // WorktreeUnmanaged refuses with worktree_unmanaged.
 type WorktreeUnmanaged struct {
