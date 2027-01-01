@@ -679,7 +679,7 @@ relations:
         - id: deliveries.repair
           owner:
             - role: worker_leg
-          forms: [update(leg_status, summary, findings, coverage_gaps, coverage_review, verification, cited_urls, cited_results, objectives_met, remaining_risk, suggested_next_task)]
+          forms: ["update(leg_status, summary, findings, coverage_gaps, coverage_review, verification, cited_urls, cited_results, objectives_met, remaining_risk, suggested_next_task)"]
           settles: invocation_end
           turn: ends
           service: github.com/lycaon/lycaon/internal/session/workerdeliveries.(*Rows).Apply
