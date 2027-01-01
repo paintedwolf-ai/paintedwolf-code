@@ -80,30 +80,33 @@ func noteWrites(out *tools.ToolInvocationOut, record recordcommits.Record) {
 	if out == nil {
 		return
 	}
-	noteRows(out, record.CommitOutcome)
+	noteRows(out, record.CommitRequests, record.CommitOutcome)
 	notePlanProgress(out, record)
 }
 
-// noteRows states which relations one part of a commit wrote in.
-func noteRows(out *tools.ToolInvocationOut, part *recordcommits.Outcome) {
+// noteRows states which relations one part of a commit wrote in, and by which
+// operations. Apply returns one result for each request, in order.
+func noteRows(out *tools.ToolInvocationOut, requests []recordrelations.WriteRequest, part *recordcommits.Outcome) {
 	if part == nil || part.Status != recordcommits.StatusApplied {
 		return
 	}
 	for i := range part.Rows {
 		if part.Rows[i].Changed {
 			out.RecordWritten(string(part.Rows[i].Relation))
+			if i < len(requests) {
+				out.RecordOperation(requests[i].Operation)
+			}
 		}
 	}
 }
 
-// noteEnd states what the end part of a commit wrote and what it did to the
-// turn. Apply returns one result for each request, in order.
+// noteEnd states what the end part of a commit wrote and what it did to the turn.
 func noteEnd(out *tools.ToolInvocationOut, record recordcommits.Record) {
 	part := record.EndOutcome
 	if out == nil || part == nil || part.Status != recordcommits.StatusApplied {
 		return
 	}
-	noteRows(out, part)
+	noteRows(out, record.EndRequests, part)
 	for i, request := range record.EndRequests {
 		if request.Turn == recordrelations.TurnContinues || i >= len(part.Rows) {
 			continue
