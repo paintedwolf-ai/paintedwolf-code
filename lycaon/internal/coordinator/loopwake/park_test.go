@@ -664,18 +664,43 @@ func TestParkedPhaseAdvancedLookupFailureRetriesAndOutdatedSkips(t *testing.T) {
 }
 
 // What a running worker asks ends a parked program that waits for workers, and
-// no other; the wake itself goes on to a turn.
+// no other. The turn goes on with what the program did, also if the workers'
+// batch has closed or the turn that parked was told of the wake.
 func TestAWorkersQuestionEndsOnlyAProgramThatWaitsForWorkers(t *testing.T) {
+	const partial = `{"program_id":"program-1","state":"interrupted","status":130}`
+	late := map[string]func(*parkFixture){
+		"new": func(*parkFixture) {},
+		"closed batch": func(f *parkFixture) {
+			deps := loopDepsSnapshotForTest(f.loop)
+			deps.WorkflowSource = workflowFixturePorts(closedBatchLoopWF(3))
+			f.loop.SetDeps(deps)
+		},
+		"told": func(f *parkFixture) {
+			f.loop.Observations.promptWorkflow.Store(parkSession, observedWorkflow{sequence: 2})
+		},
+	}
 	for _, wake := range []anchor.ID{anchor.WorkerMessageReceived, anchor.WorkerRoundNotice, anchor.WorkerPrerequisiteBlocked} {
 		for _, onWorkers := range []bool{true, false} {
 			for _, running := range []string{"job-1", "job-2"} {
-				f := newParkFixture(t)
-				f.workers, f.onWorkers = runningStandalone(running), onWorkers
-				call := f.park(t, "program-1", "{}")
-				held := f.loop.Subscriptions.routeWaitWake(t.Context(), parkSession, pendingLoopWake{wake: wake, legID: "job-1"})
-				status, _ := f.lease(t, call.parked.LeaseID())
-				if ends := onWorkers && running == "job-1"; held == ends || (status == "interrupted") != ends {
-					t.Errorf("%s, on workers %t, running %s: held %t, lease %s", wake, onWorkers, running, held, status)
+				for state, arrange := range late {
+					f := newParkFixture(t)
+					f.workers, f.onWorkers = runningStandalone(running), onWorkers
+					call := f.park(t, "program-1", partial)
+					arrange(f)
+					f.loop.Nudges.deliverNudge(t.Context(), parkSession, pendingLoopWake{
+						wake: wake, legID: "job-1", seq: 1, env: anchor.Envelope{BatchSeq: 1, BatchSeqSet: true},
+					})
+					f.loop.Turns.WaitForAsyncTurns(t.Context())
+					status, winner := f.lease(t, call.parked.LeaseID())
+					if !onWorkers || running != "job-1" {
+						if status != "armed" || len(f.resumed) != 0 {
+							t.Errorf("%s, %s, on workers %t, running %s: lease %s, %d resumed", wake, state, onWorkers, running, status, len(f.resumed))
+						}
+						continue
+					}
+					if status != "resolved" || winner.Outcome != awaitstore.OutcomeInterrupted || winner.Report != partial || len(f.resumed) != 1 {
+						t.Errorf("%s, %s: lease %s winner %+v, %d resumed", wake, state, status, winner, len(f.resumed))
+					}
 				}
 			}
 		}

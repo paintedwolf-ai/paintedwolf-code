@@ -282,7 +282,7 @@ func (l *WaitSubscriptions) recheckRecoveredWait(ctx context.Context, sessionID 
 	}
 	l.end(ctx, &waitEnding{lease: lease, status: "resolved", winner: winner, settled: func(ctx context.Context, answer waitAnswer) {
 		if answer.won {
-			l.resumeResolvedLease(ctx, lease, winner)
+			l.resumeResolvedLease(ctx, lease, winner, nil)
 		}
 	}})
 }

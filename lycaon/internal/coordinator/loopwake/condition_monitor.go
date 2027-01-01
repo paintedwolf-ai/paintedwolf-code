@@ -110,7 +110,7 @@ func reconcileWaitConditions(ctx context.Context, loop *WaitSubscriptions, store
 		}
 		loop.end(ctx, &waitEnding{lease: lease, status: "resolved", winner: winner, settled: func(ctx context.Context, answer waitAnswer) {
 			if answer.won {
-				loop.resumeResolvedLease(ctx, lease, winner)
+				loop.resumeResolvedLease(ctx, lease, winner, nil)
 			}
 		}})
 		return true
