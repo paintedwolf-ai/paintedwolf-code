@@ -23,7 +23,6 @@ tools:
   read_review: sticky
   web_search: true
   fetch_url: true
-  source_history: sticky
   command: sticky
   python: sticky
   skills_read: sticky

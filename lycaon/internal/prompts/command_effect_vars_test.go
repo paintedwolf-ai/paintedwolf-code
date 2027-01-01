@@ -228,14 +228,14 @@ func TestCommandSurfaceAndAskCoordinatorGuidanceRenders(t *testing.T) {
 
 	askReader, err := prompts.NewReader(prompts.HostFacts{Profiles: []sandbox.ToolProfile{{
 		ID:             prompts.CoordinatorProfileID,
-		Tools:          toolSetMap([]string{"command", "source_history", "task", "request_tools"}),
+		Tools:          toolSetMap([]string{"command", "task", "request_tools"}),
 		CommandEffects: effectSet(t, toolcontract.CommandReadOnly),
 	}},
 		RootCount: 1,
 		HasGit:    true,
 		WebSearch: true}, prompts.TurnProjection{ProfileID: prompts.CoordinatorProfileID,
-		Plan:    toolsurface.Compile([]string{"command", "source_history", "task", "request_tools"}, nil),
-		Offered: []string{"command", "source_history", "task", "request_tools"}})
+		Plan:    toolsurface.Compile([]string{"command", "task", "request_tools"}, nil),
+		Offered: []string{"command", "task", "request_tools"}})
 	testutil.FailErr(t, "new ask coordinator reader", err)
 	askVars, err := prompts.Vars(askReader, nil)
 	testutil.FailErr(t, "ask coordinator vars", err)
@@ -251,7 +251,7 @@ func TestCommandSurfaceAndAskCoordinatorGuidanceRenders(t *testing.T) {
 
 func TestAskCoordinatorGuidancePairedSpecificityAndOmission(t *testing.T) {
 	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: configlayout.FindModuleRoot()})
-	allTools := []string{"command", "command_output", "source_history", "task", "request_tools", "wait"}
+	allTools := []string{"command", "command_output", "task", "request_tools", "wait"}
 
 	renderAsk := func(t *testing.T, floor, deferred []string, rootCount int, hasGit bool) (string, string) {
 		t.Helper()
@@ -283,20 +283,18 @@ func TestAskCoordinatorGuidancePairedSpecificityAndOmission(t *testing.T) {
 	}
 
 	// 1. Offered vs discoverable-only vs absent (varying tool reach one dimension at a time).
-	floorOut, floorCmd := renderAsk(t, []string{"command", "source_history", "task"}, nil, 1, true)
+	floorOut, floorCmd := renderAsk(t, []string{"command", "task"}, nil, 1, true)
 	for _, want := range []string{
 		"`command`",
-		"`source_history`",
 	} {
 		if !strings.Contains(floorOut, want) {
 			t.Fatalf("offered floor render missing %q:\n%s", want, floorOut)
 		}
 	}
 
-	deferredOut, _ := renderAsk(t, []string{"request_tools"}, []string{"command", "source_history", "task"}, 1, true)
+	deferredOut, _ := renderAsk(t, []string{"request_tools"}, []string{"command", "task"}, 1, true)
 	for _, want := range []string{
 		"`request_tools(need=\"command\")`",
-		"`request_tools(need=\"source_history\")`",
 		"`request_tools(need=\"task\")`",
 	} {
 		if !strings.Contains(deferredOut, want) {
@@ -305,7 +303,6 @@ func TestAskCoordinatorGuidancePairedSpecificityAndOmission(t *testing.T) {
 	}
 	for _, forbidden := range []string{
 		"`command`",
-		"`source_history`",
 	} {
 		if strings.Contains(deferredOut, forbidden) {
 			t.Fatalf("discoverable-only render claimed offered floor tool %q:\n%s", forbidden, deferredOut)
@@ -313,14 +310,14 @@ func TestAskCoordinatorGuidancePairedSpecificityAndOmission(t *testing.T) {
 	}
 
 	noFolderOut, _ := renderAsk(t, []string{"wait"}, nil, 0, false)
-	for _, forbidden := range []string{"`command`", "`source_history`", "`task`", "Git status"} {
+	for _, forbidden := range []string{"`command`", "`source_changes`", "`task`", "Git status"} {
 		if strings.Contains(noFolderOut, forbidden) {
 			t.Fatalf("no-folder render leaked unreachable %q:\n%s", forbidden, noFolderOut)
 		}
 	}
 
 	// 2. Single Git root vs non-Git root vs multi-root (varying only has_git / root_count).
-	nonGitAsk, nonGitCmd := renderAsk(t, []string{"command", "source_history", "task"}, nil, 1, false)
+	nonGitAsk, nonGitCmd := renderAsk(t, []string{"command", "task"}, nil, 1, false)
 	if !strings.Contains(nonGitAsk, "`command`") {
 		t.Fatalf("non-Git Ask render missing file-read guidance:\n%s", nonGitAsk)
 	}
@@ -330,7 +327,7 @@ func TestAskCoordinatorGuidancePairedSpecificityAndOmission(t *testing.T) {
 		}
 	}
 
-	multiGitAsk, multiGitCmd := renderAsk(t, []string{"command", "source_history", "task"}, nil, 2, true)
+	multiGitAsk, multiGitCmd := renderAsk(t, []string{"command", "task"}, nil, 2, true)
 	if multiGitAsk == floorOut {
 		t.Fatal("changing from one Git root to multiple roots did not change Ask guidance")
 	}

@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/hostmarker"
-	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolpresentation"
 )
 
 // claimedPath returns the stored key a claim's ledger key names on rec. A claim
@@ -32,7 +32,7 @@ func lineContentIndex(rec Record, claimPath string) map[int]string {
 		}
 		return idx
 	}
-	if rec.SourceTool == toolcontract.ToolSourceHistory {
+	if rec.SourceTool == toolpresentation.ReleasedSourceHistory {
 		if lines, projected := sourceHistoryLineIndex(rec, cmp.Or(stored, NormalizeLedgerPath(claimPath))); projected {
 			return lines
 		}

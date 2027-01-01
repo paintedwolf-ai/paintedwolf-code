@@ -16,7 +16,6 @@ tools:
   pack_board: sticky
   read_findings: sticky
   read_review: sticky
-  source_history: true
   scan_list: true
   scan_summary: true
   scan_query: true

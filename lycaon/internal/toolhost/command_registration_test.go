@@ -38,7 +38,7 @@ func TestDefaultRegistryKeepsOperationsOutsideTheToolRoster(t *testing.T) {
 			t.Errorf("command-only operation %s has no binding", name)
 		}
 	}
-	for _, name := range []string{"restore_version", "skills_read", "source_history"} {
+	for _, name := range []string{"restore_version", "skills_read"} {
 		if definition, found := registry.Definition(name); !found || definition.Handler == nil {
 			t.Errorf("domain tool %s is unavailable", name)
 		}

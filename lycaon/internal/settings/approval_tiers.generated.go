@@ -23,7 +23,6 @@ var (
 		"secret_generate",
 		"secret_list",
 		"skills_read",
-		"source_history",
 		"state_start",
 		"submit_verdict",
 		"update_progress",

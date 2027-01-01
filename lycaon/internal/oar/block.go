@@ -30,6 +30,18 @@ const (
 	AnchorContentToolResult = "content.tool_result"
 )
 
+// ObserveFileHistory publishes the query for a file's recorded changes, or for a
+// whole folder's without a path. Both facts are empty when this reader cannot run it.
+func (gc *GuardContext) ObserveFileHistory(rootID, path string) {
+	if gc == nil {
+		return
+	}
+	if gc.ObservationData == nil {
+		gc.ObservationData = map[string]any{}
+	}
+	gc.ObservationData["file_history_database"], gc.ObservationData["file_history_query"] = gc.Reach.FileHistory(rootID, path)
+}
+
 // PutRejectData stores Decision.Data for code without adding to arg_validation_errors.
 func (gc *GuardContext) PutRejectData(code string, data map[string]any) {
 	if gc == nil || code == "" {

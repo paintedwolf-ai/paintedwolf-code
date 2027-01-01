@@ -9,7 +9,6 @@ import (
 )
 
 var readOnlyNativeSurvey = []string{
-	"source_history",
 	"command",
 }
 

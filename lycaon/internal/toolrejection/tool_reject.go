@@ -44,6 +44,8 @@ type ToolReject struct {
 	ArgumentValidation    bool                                 `json:"-"`
 	BeforeEffect          bool                                 `json:"-"`
 	DatabaseRecovery      DatabaseRecoveryResolver             `json:"-"`
+	// History names the file whose recorded changes help to go on.
+	History *RecordedFile `json:"-"`
 	// Guest-visible HTTP facts are set by the native refusal constructors.
 	httpRefusal HTTPRefusalFacts
 	// NoFallback marks a policy refusal that stays terminal instead of falling
@@ -62,6 +64,10 @@ type ToolReject struct {
 	OwnerRef      string
 	cause         error
 }
+
+// RecordedFile is a file in the record of a folder. Without a path it is the
+// whole folder.
+type RecordedFile struct{ RootID, Path string }
 
 // DatabaseRecoveryResolver projects live database recovery for a recipient's
 // session and profile. It returns ok=false when the recipient is not the

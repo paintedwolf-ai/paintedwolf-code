@@ -14,7 +14,6 @@ tools:
   message_coordinator: sticky
   web_search: true
   fetch_url: true
-  source_history: sticky
   command: sticky
   complete_leg: sticky
   skills_read: sticky

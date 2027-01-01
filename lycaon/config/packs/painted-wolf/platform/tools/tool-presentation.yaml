@@ -127,6 +127,13 @@ retired_tools:
     title_keys: [reason]
     activity: {headline: "landing worker changes", salience: defining, role: mutation}
     title_fallback: "Worker changes"
+  source_history:
+    label: "Session changes"
+    title_keys: [path]
+    title_fallback: "Session changes"
+    running_label: "Loading file history…"
+    activity: {headline: "inspecting Git", salience: supporting, role: investigation}
+    noun: path
   jq_edit:
     label: "Edit JSON"
     running_label: "Updating document…"
@@ -343,13 +350,6 @@ tools:
     label: "Blame"
     title_keys: [path]
     running_label: "Loading blame…"
-    activity: {headline: "inspecting Git", salience: supporting, role: investigation}
-    noun: path
-  source_history:
-    label: "Session changes"
-    title_keys: [path]
-    title_fallback: "Session changes"
-    running_label: "Loading file history…"
     activity: {headline: "inspecting Git", salience: supporting, role: investigation}
     noun: path
   git_branches:

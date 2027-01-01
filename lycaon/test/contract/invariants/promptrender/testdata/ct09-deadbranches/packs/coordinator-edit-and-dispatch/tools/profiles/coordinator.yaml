@@ -17,7 +17,6 @@ tools:
   worker_cancel: sticky
   instruct_worker: sticky
   worker_history: sticky
-  source_history: sticky
   restore_version: true
   wait: sticky
   web_search: sticky

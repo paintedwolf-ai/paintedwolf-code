@@ -387,9 +387,6 @@
       "paintedwolf.replacement_calls_available": [
         "paintedwolf.next_steps"
       ],
-      "paintedwolf.source_history_offered": [
-        "paintedwolf.next_steps"
-      ],
       "paintedwolf.task_loadable": [
         "paintedwolf.next_steps"
       ],
@@ -910,6 +907,9 @@
     },
     "tools": {
       "task": [
+        "command"
+      ],
+      "source_history": [
         "command"
       ],
       "worker_cancel": [
