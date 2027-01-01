@@ -87,7 +87,7 @@ func TestRecordedCallsOfThePlanAndFindingsBecomeOneCommand(t *testing.T) {
 			"INSERT INTO shared_findings(summary, ref)\nVALUES ('the parser skips empty lines',\n  '@app/src/parse.go:12');"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, ok := StatementForCall(tc.tool, tc.args, ReadPlace{})
+			got, ok := StatementForCall(tc.tool, tc.args, nil)
 			if !ok || got.SQL != tc.sql || len(got.Unplaced) != 0 {
 				t.Errorf("got %v\n%s\nwithout %v", ok, got.SQL, got.Unplaced)
 			}
@@ -97,11 +97,11 @@ func TestRecordedCallsOfThePlanAndFindingsBecomeOneCommand(t *testing.T) {
 
 // A next step can give a column that holds one value a list: each element is a row of one statement.
 func TestAListInAPlainColumnBecomesOneRowEach(t *testing.T) {
-	got, ok := RowStatement(ResultAcknowledgements, map[string]any{"result_ref": []string{"scout#1", "it's#2"}}, nil)
-	if want := "INSERT INTO result_acknowledgements(result_ref)\nVALUES ('scout#1'),\n  ('it''s#2');"; !ok || got != want {
-		t.Errorf("got %v %q, want %q", ok, got, want)
+	got, operation, ok := RowStatement(ResultAcknowledgements, map[string]any{"result_ref": []string{"scout#1", "it's#2"}}, nil)
+	if want := "INSERT INTO result_acknowledgements(result_ref)\nVALUES ('scout#1'),\n  ('it''s#2');"; !ok || got != want || operation != "result_acknowledgements.insert" {
+		t.Errorf("got %v %s %q, want %q", ok, operation, got, want)
 	}
-	if got, ok := RowStatement(ResultAcknowledgements, map[string]any{"result_ref": []string{}}, nil); ok {
+	if got, _, ok := RowStatement(ResultAcknowledgements, map[string]any{"result_ref": []string{}}, nil); ok {
 		t.Errorf("no element gave the statement %q", got)
 	}
 }

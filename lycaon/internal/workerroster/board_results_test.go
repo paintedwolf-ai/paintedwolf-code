@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
-	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
@@ -13,14 +12,12 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestBoardSummaryCoversOnlyTheSelectedChanges(t *testing.T) {
+func TestMergePlanHoldsOnlyTheNewestOpenResult(t *testing.T) {
 	ctx := t.Context()
 	f := newFixture(t)
 	id := f.worker(t, "builder", "implementer")
 	reader := worker.NewSQLServices(f.db, 1).Tasks
 	f.source.Reader.Jobs = reader
-	changedSummaries := workeroutcomes.NewChangedSummaries()
-	f.source.ChangedSummary = changedSummaries.Summary
 	f.admit(t, id, "first", api.WorkerStatusRunning)
 	settle := func(job string, entry workercompletion.ChangedEntry) {
 		t.Helper()
@@ -34,7 +31,6 @@ func TestBoardSummaryCoversOnlyTheSelectedChanges(t *testing.T) {
 		testutil.FailErr(t, "encode", err)
 		_, err = f.db.ExecContext(ctx, `UPDATE worker_jobs SET status='complete',merge_status='pending',result_json=?,completed_at=? WHERE id=?`, string(raw), now(), job)
 		testutil.FailErr(t, "complete", err)
-		changedSummaries.Put(job, summary)
 	}
 	settle("first", workercompletion.ChangedEntry{Kind: workercompletion.ChangedEntryKindDirectory, Path: "empty"})
 	_, err := f.records.AccountResult(ctx, f.coord, workerrecords.Op{ID: "read"}, "result-first")
@@ -53,11 +49,6 @@ func TestBoardSummaryCoversOnlyTheSelectedChanges(t *testing.T) {
 		testutil.FailErr(t, "select open result", err)
 		if len(plan.Entries) != 1 || plan.Entries[0].OverlayID != want || len(plan.Entries[0].ChangedPaths) != n {
 			t.Fatalf("selection %+v", plan)
-		}
-		workers, err := f.source.Board(ctx, "coord")
-		testutil.FailErr(t, "read workers", err)
-		if len(workers) != 1 || workers[0].Changed == nil || workers[0].Changed.Files != 1 || workers[0].Changed.Directories != 0 {
-			t.Fatalf("latest worker job lost its own summary: %+v", workers)
 		}
 	}
 	read("result-second", 2)
