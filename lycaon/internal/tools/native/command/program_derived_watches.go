@@ -17,23 +17,19 @@ type DerivedCommandHandoff struct {
 	OutputCursor  int64
 }
 
-// DerivedWatchRegistrar registers derived command observations and reconciles shell joins.
+// DerivedWatchRegistrar registers derived command observations.
 type DerivedWatchRegistrar interface {
 	HandoffCommand(ctx context.Context, tc tools.ToolContext, commandHandle string, outputCursor int64) (DerivedCommandHandoff, bool, error)
 	// HandoffBound is the widest handoff HandoffCommand can return.
 	HandoffBound(commandHandle string, outputCursor int64) DerivedCommandHandoff
-	ReconcileShellJoin(ctx context.Context, tc tools.ToolContext, commandHandle string) error
 }
 
-// SetDerivedWatches wires derived watch handoff and shell join reconciliation onto the runtime and supervisor.
+// SetDerivedWatches wires derived watch handoff onto the runtime.
 func (r *ProgramRuntime) SetDerivedWatches(registrar DerivedWatchRegistrar) {
 	if r == nil {
 		return
 	}
 	r.DerivedWatches = registrar
-	if r.Supervisor != nil {
-		r.Supervisor.SetDerivedWatches(registrar)
-	}
 }
 
 // handoffBackgroundJobs names the jobs the program did not wait for. With watched

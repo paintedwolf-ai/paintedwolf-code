@@ -232,7 +232,7 @@ func (d *openDocument) CaptureDraft(_ context.Context, _, _, rel string) (python
 	if d == nil || rel != d.name {
 		return pythondocuments.EditorDraft{}, false, nil
 	}
-	return pythondocuments.EditorDraft{DocumentID: "document", Revision: d.version, Bytes: []byte(d.text), Dirty: true}, true, nil
+	return pythondocuments.EditorDraft{DocumentID: "document", Revision: d.version, Bytes: []byte(d.text), Unsaved: true}, true, nil
 }
 
 func (d *openDocument) UnreadVersion(_ context.Context, _ string, current int64) (int64, error) {

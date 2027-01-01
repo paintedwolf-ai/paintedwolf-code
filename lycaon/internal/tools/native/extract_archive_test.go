@@ -570,7 +570,7 @@ func TestExtractArchiveLarge25000FilesAppendOnlyPortionsAndRecovery(t *testing.T
 				BEGIN UPDATE fb_write_counts SET updates = updates + 1; END;`)
 			testutil.FailErr(t, "install fallback write counter", err)
 
-			target := evidence.ProgramProvenanceTarget{SessionID: sessionID, ProjectDir: tmpDir}
+			target := evidence.ProgramProvenanceTarget{SessionID: sessionID}
 			portions := 0
 			announcedTotal := 0
 			errStopLast := errors.New("stopped in last portion")
@@ -587,7 +587,7 @@ func TestExtractArchiveLarge25000FilesAppendOnlyPortionsAndRecovery(t *testing.T
 						return relErr
 					}
 					item := evidence.AnnouncedUnpackFile{
-						Path:    filepath.ToSlash(rel),
+						File:    evidence.FileInRoot("", rel),
 						AbsPath: absPath,
 					}
 					if info, statErr := os.Lstat(absPath); statErr == nil {
@@ -630,7 +630,7 @@ func TestExtractArchiveLarge25000FilesAppendOnlyPortionsAndRecovery(t *testing.T
 			testutil.FailErr(t, "InterruptRunning", err)
 			testutil.FailErr(t, "AbandonProgramPublication", st.Evidence.AbandonProgramPublication(ctx, sessionID, progID))
 
-			origins, err := st.Evidence.ExternalCustody(ctx, sessionID, tmpDir, "")
+			origins, err := st.Evidence.ExternalCustody(ctx, sessionID, "")
 			testutil.FailErr(t, "ExternalCustody", err)
 			wantCount := fileCount
 			if tc.stopLast {
@@ -641,13 +641,13 @@ func TestExtractArchiveLarge25000FilesAppendOnlyPortionsAndRecovery(t *testing.T
 				if _, statErr := os.Lstat(filepath.Join(tmpDir, filepath.FromSlash(rel))); statErr != nil {
 					t.Fatalf("expected extracted file %s on disk: %v", rel, statErr)
 				}
-				if got := origins.Of(rel, nil); !slices.Equal(got.URLs, []string{originB}) {
+				if got := origins.Of(evidence.FileInRoot("", rel), nil); !slices.Equal(got.URLs, []string{originB}) {
 					t.Fatalf("origins[%s] = %+v, want [%s]", rel, got, originB)
 				}
 			}
 			if tc.stopLast {
 				lastRel := fmt.Sprintf("out/d%02d/f%05d.txt", (fileCount-1)%50, fileCount-1)
-				if got := origins.Of(lastRel, nil); got.Held {
+				if got := origins.Of(evidence.FileInRoot("", lastRel), nil); got.Held {
 					t.Fatalf("unwritten file %s origins = %+v, want empty", lastRel, got)
 				}
 			}

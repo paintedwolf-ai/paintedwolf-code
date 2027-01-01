@@ -18,8 +18,12 @@ type Checkpoints interface {
 var (
 	// ErrResultUnsettled reports a result whose round has not settled.
 	ErrResultUnsettled = errors.New("result's round has not settled")
-	// ErrHandleStale indicates that another worker cannot open this result as a base.
-	ErrHandleStale = errors.New("result has no usable checkpoint")
+	// ErrHandleStale reports a result whose checkpoint can no longer be
+	// reconstructed, so preview, promotion and rejection cannot name it.
+	ErrHandleStale = errors.New("result no longer names its checkpoint")
+	// ErrStackedBaseUnavailable refuses a stacked worker whose base result
+	// cannot be named or reconstructed.
+	ErrStackedBaseUnavailable = errors.New("stacked base result is unavailable")
 )
 
 // Handle resolves a result to its settled round and checkpoint. A round

@@ -23,15 +23,18 @@ import (
 
 // Runtime manages worker queues, records, executors, cancellations, and workspaces.
 type Runtime struct {
-	Queue           *worker.SQLQueue
-	Tasks           *worker.TaskReads
-	Promotions      *worker.PromotionStore
-	Outcomes        *worker.OutcomeDelivery
-	Executor        *worker.LocalWorkerExecutor
-	Cancel          *worker.CancelService
-	Workspace       *workspace.Manager
-	Incarnations    *branchgen.Registry
-	Recovery        *recovery.Coordinator
+	Queue        *worker.SQLQueue
+	Tasks        *worker.TaskReads
+	Promotions   *worker.PromotionStore
+	Outcomes     *worker.OutcomeDelivery
+	Executor     *worker.LocalWorkerExecutor
+	Cancel       *worker.CancelService
+	Merge        *worker.MergeService
+	Workspace    *workspace.Manager
+	Incarnations *branchgen.Registry
+	Recovery     *recovery.Coordinator
+	// SessionRoots returns the folders that a chat uses.
+	SessionRoots    worker.SessionRootsResolver
 	InjectRenderer  *prompts.InjectRenderer
 	PlaybookMatcher *prompts.PlaybookMatcher
 	ContextLoader   *workercontext.CompositeWorkerContext

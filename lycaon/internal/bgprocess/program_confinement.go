@@ -7,7 +7,8 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 )
 
-// ProgramStage is the confinement of one external process a program job launched.
+// ProgramStage is the confinement of one external process a program job
+// launched.
 type ProgramStage struct {
 	Boundary confine.Boundary
 	Report   confine.Report
@@ -34,6 +35,8 @@ type ProgramHistory struct {
 	NetworkOmitted int
 	GitTransports  []confine.GitTransportObservation
 	RefusalsShown  int
+	// Stays are the folders in which its processes work.
+	Stays []*ProgramStay
 }
 
 // Settle records one stage that settled before the job existed.
@@ -61,6 +64,7 @@ func (proc *Process) seed(history ProgramHistory) {
 	for _, transport := range history.GitTransports {
 		proc.program.transports = append(proc.program.transports, transport.Clone())
 	}
+	proc.program.stays = append(proc.program.stays, history.Stays...)
 	proc.refusals.advance(history.RefusalsShown)
 }
 
@@ -68,6 +72,8 @@ func (proc *Process) seed(history ProgramHistory) {
 // their processes run, then each stage's settled reports.
 type programStages struct {
 	live []StageLease
+	// stays holds where each running stage works.
+	stays []*ProgramStay
 	// lineages names every stage's launch, which can outlive the stage.
 	lineages       []string
 	settled        confine.SandboxRefusals
@@ -85,7 +91,7 @@ func (p *programStages) endLocked() {
 		p.network = append(p.network, lease.ObservedHosts()...)
 		p.networkOmitted += lease.HostsOmitted()
 	}
-	p.live = nil
+	p.live, p.stays = nil, nil
 }
 
 // JobConfinement is a job's confinement facts captured at one moment. A pipeline
@@ -205,11 +211,11 @@ func (proc *Process) confinementLocked() JobConfinement {
 // process exits; until then the live lease is read. Only the first settle counts.
 func (r *Registry) AttachProgramStage(ctx context.Context, sessionID, handle string, stage ProgramStage) (settle func(confine.SandboxRefusals, []confine.EgressHost, ...confine.GitTransportObservation)) {
 	none := func(confine.SandboxRefusals, []confine.EgressHost, ...confine.GitTransportObservation) {}
-	if r == nil || stage.Lease == nil {
+	if r == nil {
 		return none
 	}
 	proc, err := r.jobs.lookup(sessionID, handle)
-	if err != nil || proc.kind != processKindProgram {
+	if err != nil || proc.kind != processKindProgram || stage.Lease == nil {
 		return none
 	}
 	r.jobs.mu.Lock()

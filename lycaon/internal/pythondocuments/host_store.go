@@ -34,7 +34,7 @@ type EditorDraft struct {
 	Size       int64
 	Bytes      []byte
 	BaseSHA256 string
-	Dirty      bool
+	Unsaved    bool
 	Absent     bool
 }
 
@@ -43,8 +43,8 @@ func (d EditorDraft) identity() string { return fmt.Sprintf("doc=%s|rev=%d", d.D
 // EditorBridge reads and changes open documents. When StatDraft or CaptureDraft
 // fails, the state is unknown: the file on disk may be older and is no substitute.
 type EditorBridge interface {
-	// StatDraft reports an unsaved editor document's metadata without opening
-	// any document or materializing its text.
+	// StatDraft reports an unsaved editor document as CaptureDraft would, without
+	// its bytes. It opens no document.
 	StatDraft(ctx context.Context, rootID, branch, relPath string) (EditorDraft, bool, error)
 	CaptureDraft(ctx context.Context, rootID, branch, relPath string) (EditorDraft, bool, error)
 	// PublishDraft calls begin immediately before the edit reaches the document.
@@ -318,7 +318,7 @@ func (d EditorDraft) PinnedRevision(rootID, branch string) DocumentRevision {
 		DocumentID:   d.DocumentID,
 		Version:      d.Revision,
 		DiskSHA256:   diskSHA,
-		UnsavedDraft: d.Dirty,
+		UnsavedDraft: d.Unsaved,
 		Absent:       d.Absent,
 	}
 }
@@ -340,7 +340,7 @@ func snapshotFromEditorDraft(target pythonruntime.CanonicalTarget, draft EditorD
 		DocumentID:   draft.DocumentID,
 		Version:      draft.Revision,
 		DiskSHA256:   diskSHA,
-		UnsavedDraft: draft.Dirty,
+		UnsavedDraft: draft.Unsaved,
 		Absent:       draft.Absent,
 	}
 	var mode fs.FileMode = 0o644

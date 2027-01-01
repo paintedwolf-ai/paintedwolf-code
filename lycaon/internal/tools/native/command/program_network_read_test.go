@@ -43,10 +43,10 @@ func TestNetworkReadsMarkOnlyWrittenStreams(t *testing.T) {
 		t.Fatal("a stage that wrote nothing marked the output")
 	}
 
-	saved := run.normalizeProvenancePath(filepath.Join(root, "out.txt"))
+	saved := run.originFile(filepath.Join(root, "out.txt"))
 	redirected := run.beginOpTracker()
 	redirected.addOrigins(evidence.ExternalContentFrom(urls...))
-	redirect := &trackedStagedOutput{run: run, path: saved}
+	redirect := &trackedStagedOutput{run: run, file: saved}
 	run.finishOpTracker(t.Context(), redirected, outputStreamClass{redirect: redirect}, true, outputStreamClass{}, false)
 	if !slices.Equal(redirect.content.URLs, urls) {
 		t.Fatalf("redirected output custody = %v", redirect.content)
@@ -80,7 +80,7 @@ func TestAProgramsOwnDownloadsMarkEverythingItWrote(t *testing.T) {
 		testutil.FailErr(t, "follow the changes", err)
 		record(evidence.FileChange{Kind: evidence.FileWritten, Path: filepath.Join(root, "table.csv"), Program: true})
 		run.finishOpTracker(ctx, tracker, outputStreamClass{topLevel: true}, true, outputStreamClass{}, false)
-		if got := run.provenance.origins.of("table.csv", sessionOrigins{}); !slices.Equal(got.URLs, want) {
+		if got := run.provenance.origins.of(run.originFile("table.csv"), sessionOrigins{}); !slices.Equal(got.URLs, want) {
 			t.Errorf("external %v: origin of the file = %+v, want %v", external, got, want)
 		}
 		if got := run.provenance.externalURLs; !slices.Equal(got, want) {

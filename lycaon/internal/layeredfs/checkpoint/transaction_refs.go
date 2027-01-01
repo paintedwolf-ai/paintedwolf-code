@@ -4,9 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -25,24 +23,16 @@ func (txn *Transaction) prepareRefs(ctx context.Context, m Manifest, targetRoots
 	if err := ValidateGitRefSegment(m.CheckpointID, "checkpoint"); err != nil {
 		return nil, err
 	}
-	var undo []refUndo
-	if len(m.PrivateGit.Refs) > 0 && repositoryPresent(targetRoots[primaryID]) {
-		txn.journal.Checkpoint.PrimaryRootID = primaryID
-		refs, err := txn.rootRefUndo(ctx, m, primaryID, targetRoots[primaryID], m.PrivateGit.Refs, m.PrivateGit.PriorLandedRefs)
-		if err != nil {
-			return nil, err
-		}
-		undo = append(undo, refs...)
+	targets, err := m.PrivateGit.refTargets(ctx, targetRoots, primaryID)
+	if err != nil {
+		return nil, err
 	}
-	for _, rootID := range slices.Sorted(maps.Keys(m.PrivateGit.Roots)) {
-		dir := strings.TrimSpace(targetRoots[rootID])
-		if dir == "" {
-			return nil, fmt.Errorf("checkpoint: git refs name unknown root %q", rootID)
+	var undo []refUndo
+	for _, target := range targets {
+		if target.rootID == "" {
+			txn.journal.Checkpoint.PrimaryRootID = primaryID
 		}
-		if !repositoryPresent(dir) {
-			continue
-		}
-		refs, err := txn.rootRefUndo(ctx, m, rootID, dir, m.PrivateGit.Roots[rootID].Refs, m.PrivateGit.Roots[rootID].PriorLandedRefs)
+		refs, err := txn.rootRefUndo(ctx, m, target)
 		if err != nil {
 			return nil, err
 		}
@@ -51,15 +41,16 @@ func (txn *Transaction) prepareRefs(ctx context.Context, m Manifest, targetRoots
 	return undo, nil
 }
 
-func (txn *Transaction) rootRefUndo(ctx context.Context, m Manifest, rootID, dir string, named, priorLanded map[string]string) ([]refUndo, error) {
-	gitDir, common, err := txn.resolveRootGitDirs(rootID, dir)
+func (txn *Transaction) rootRefUndo(ctx context.Context, m Manifest, target gitRefTarget) ([]refUndo, error) {
+	rootID := target.targetRootID
+	gitDir, common, err := txn.resolveRootGitDirs(rootID, target.repoRoot)
 	if err != nil {
 		return nil, err
 	}
-	if err := txn.recordRootGitDirIdentity(rootID, gitDir, common); err != nil {
+	if err := recordRootGitDirIdentity(&txn.journal, rootID, gitDir, common); err != nil {
 		return nil, err
 	}
-	req := rootRefImport{workerID: m.WorkerID, checkpointID: m.CheckpointID, refs: named, priorLandedRefs: priorLanded}
+	req := rootRefImport{workerID: m.WorkerID, checkpointID: m.CheckpointID, refs: target.refs, priorLandedRefs: target.priorLandedRefs}
 	_, writes, err := req.plan(ctx)
 	if err != nil {
 		return nil, err
@@ -143,18 +134,18 @@ func (txn *Transaction) resolveRootGitDirs(rootID, dir string) (string, string, 
 	return ResolveGitDirs(dir, txn.cfg.AuthorizedGitDirs...)
 }
 
-func (txn *Transaction) recordRootGitDirIdentity(rootID, gitDir, common string) error {
+func recordRootGitDirIdentity(journal *transactionJournal, rootID, gitDir, common string) error {
 	ident, err := captureGitDirIdentity(gitDir, common)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrUnauthorizedGitDir, err)
 	}
-	if txn.journal.GitDirs == nil {
-		txn.journal.GitDirs = map[string]gitDirIdentity{}
+	if journal.GitDirs == nil {
+		journal.GitDirs = map[string]gitDirIdentity{}
 	}
-	if existing, ok := txn.journal.GitDirs[rootID]; ok && !sameGitDirIdentity(ident, existing) {
+	if existing, ok := journal.GitDirs[rootID]; ok && !sameGitDirIdentity(ident, existing) {
 		return fmt.Errorf("%w: git metadata changed for root %q", ErrUnauthorizedGitDir, rootID)
 	}
-	txn.journal.GitDirs[rootID] = ident
+	journal.GitDirs[rootID] = ident
 	return nil
 }
 
@@ -214,8 +205,7 @@ func sameCanonicalPath(a, b string) bool {
 }
 
 func canonicalDirPath(p string) (string, error) {
-	p = strings.TrimSpace(p)
-	if p == "" {
+	if strings.TrimSpace(p) == "" {
 		return "", ErrUnauthorizedGitDir
 	}
 	abs, err := filepath.Abs(p)
