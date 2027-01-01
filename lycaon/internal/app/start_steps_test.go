@@ -57,8 +57,8 @@ func workflowRun(t *testing.T, app *ServeApp, chat string) {
 
 func workerJob(t *testing.T, app *ServeApp, chat string) {
 	t.Helper()
+	testdbseed.InsertChildSession(t, app.DB, chat+"-worker", chat)
 	testdbseed.InsertWorkerJob(t, app.DB, chat+"-job", chat+"-worker")
-	insert(`UPDATE sessions SET parent_session_id = ?1, root_session_id = ?1 WHERE id = ?1 || '-worker'`)(t, app, chat)
 	insert(`UPDATE worker_jobs SET parent_session_id = ?1 WHERE id = ?1 || '-job'`)(t, app, chat)
 }
 
