@@ -670,6 +670,7 @@ relations:
           stable_key: [task_id]
           key_at_commit: true
           permanent_rows: true
+          immutable_rows: true
           approval:
             tier: reversible
             title: Deliver a worker's result
@@ -679,24 +680,6 @@ relations:
           released_tools: [complete_leg]
           released_calls:
             complete_leg: { columns: { summary: brief } }
-        - id: deliveries.repair
-          owner:
-            - role: worker_leg
-          forms: ["update(leg_status, summary, findings, coverage_gaps, coverage_review, verification, cited_urls, cited_results, objectives_met, remaining_risk, suggested_next_task)"]
-          settles: invocation_end
-          turn: ends
-          service: github.com/lycaon/lycaon/internal/session/workerdeliveries.(*Rows).Apply
-          effect: host_state
-          ask: allowed
-          stable_key: [task_id]
-          permanent_rows: true
-          approval:
-            tier: reversible
-            title: Deliver a worker's repaired result
-            text: |-
-              State: {leg_status}
-              {summary}
-          released_tools: [complete_leg]
   worker_paths:
     database: records
     kind: coordination
@@ -793,7 +776,7 @@ relations:
     kind: coordination
     owner: worker_merge
     evidence: { kind: none }
-    untrusted: [resolutions, dropped_paths]
+    untrusted: [resolutions, dropped_paths, conflicting_paths, report]
     persistable: false
     completeness: retained_body
     subject: workers
@@ -802,11 +785,13 @@ relations:
       own_rows: true
       columns:
         landing_id: host
-        overlay_id: agent
+        overlay_id: { authority: agent, references: { relation: worker_rounds, column: overlay_id } }
         resolutions: { authority: agent, shape: json }
         dropped_paths: { authority: agent, shape: json }
-        state: host
+        outcome: host
         code: host
+        conflicting_paths: host
+        report: host
         requested_at: host
         settled_at: host
       operations:
@@ -836,7 +821,7 @@ relations:
     kind: coordination
     owner: worker_merge
     evidence: { kind: none }
-    untrusted: [reason]
+    untrusted: [reason, report]
     persistable: false
     completeness: retained_body
     subject: workers
@@ -845,10 +830,11 @@ relations:
       own_rows: true
       columns:
         rejection_id: host
-        overlay_id: agent
+        overlay_id: { authority: agent, references: { relation: worker_rounds, column: overlay_id } }
         reason: agent
-        state: host
+        outcome: host
         code: host
+        report: host
         requested_at: host
         settled_at: host
       operations:
@@ -875,7 +861,7 @@ relations:
     kind: coordination
     owner: worker_merge
     evidence: { kind: none }
-    untrusted: [reason]
+    untrusted: [reason, report]
     persistable: false
     completeness: retained_body
     subject: workers
@@ -884,10 +870,11 @@ relations:
       own_rows: true
       columns:
         shelving_id: host
-        overlay_id: agent
+        overlay_id: { authority: agent, references: { relation: worker_rounds, column: overlay_id } }
         reason: agent
-        state: host
+        outcome: host
         code: host
+        report: host
         requested_at: host
         settled_at: host
       operations:

@@ -7,7 +7,6 @@ description: Docs writer — reads and edits project files with native commands;
 command_effects: [read_only, mutation]
 record_write_operations:
   - deliveries.insert
-  - deliveries.repair
 tools:
   command: sticky
   update_progress: true
