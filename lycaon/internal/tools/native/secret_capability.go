@@ -4,11 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/ingestion"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -83,7 +81,7 @@ func SecretUsageForTurn(tctx tools.ToolContext, variable string) string {
 			offered = append(offered, name)
 		}
 	}
-	return secretcap.UsageIn(variable, offered, slices.ContainsFunc(tctx.Turn.TurnOfferedToolNames, ingestion.IsMCPToolName))
+	return secretcap.UsageIn(variable, offered, tctx.Turn.OffersConnectedTool())
 }
 
 func secretCapabilityFailure(err error) error {

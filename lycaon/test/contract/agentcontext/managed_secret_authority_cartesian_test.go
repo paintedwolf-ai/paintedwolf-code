@@ -401,7 +401,12 @@ func secretTakingTools() []string {
 
 func checkSecretUsageForOffered(offered []string) error {
 	var tctx tools.ToolContext
-	tctx.Turn.TurnOfferedToolNames = offered
+	tctx.Turn.TurnOfferedToolNames, tctx.Turn.TurnOfferedToolBindings = offered, map[string]string{}
+	for _, name := range offered {
+		if ingestion.IsMCPToolName(name) {
+			tctx.Turn.TurnOfferedToolBindings[name] = tools.ToolSourceMCP + ":fixture"
+		}
+	}
 	got := native.SecretUsageForTurn(tctx, "SERVICE_KEY")
 	for _, name := range secretTakingTools() {
 		if want := slices.Contains(offered, name); want != strings.Contains(got, "In "+name) {
