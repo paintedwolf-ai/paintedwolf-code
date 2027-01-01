@@ -48,6 +48,22 @@ func (q *Queries) GetScanRequest(ctx context.Context, id string) (ScanRequests, 
 	return i, err
 }
 
+const getScanSuccession = `-- name: GetScanSuccession :one
+SELECT status, replacement_scan_id FROM code_scans WHERE id = ?1
+`
+
+type GetScanSuccessionRow struct {
+	Status            string `json:"status"`
+	ReplacementScanID string `json:"replacement_scan_id"`
+}
+
+func (q *Queries) GetScanSuccession(ctx context.Context, id string) (GetScanSuccessionRow, error) {
+	row := q.db.QueryRowContext(ctx, getScanSuccession, id)
+	var i GetScanSuccessionRow
+	err := row.Scan(&i.Status, &i.ReplacementScanID)
+	return i, err
+}
+
 const insertScanRequest = `-- name: InsertScanRequest :exec
 
 INSERT INTO scan_requests (id, session_id, categories_json, paths_json, start_json, selection_fault, created_at)
