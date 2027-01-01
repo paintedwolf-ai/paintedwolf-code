@@ -107,12 +107,11 @@ func (d *PythonMutationDoor) previewRename(ctx context.Context, from, to mutatio
 		if err != nil {
 			return nil, err
 		}
-		tree, err := ruledTreeChanges(ctx, d.tctx, memory, api.SourceChangeOpRename, from.Location, from.Abs, to.Abs)
+		inside, err := ruledFilesIn(ctx, d.tctx, memory, api.SourceChangeOpRename, from.Location, from.Abs, to.Abs)
 		if err != nil {
 			return nil, err
 		}
-		tree.release()
-		out = append(out, tree.changes...)
+		out = append(out, inside...)
 	}
 	if before.exists && before.isDir == after.isDir && displaced.Unrecoverable {
 		out = append(out, d.describe(displaced, to.Location, fseffect.Location{}, true))

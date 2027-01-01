@@ -72,6 +72,17 @@ func reviewRuledTree(ctx context.Context, tc tools.ToolContext, memory *toolcont
 	return r.settle(ctx)
 }
 
+// ruledFilesIn are the files in folder that reviewRuledTree would ask about or
+// refuse, for a caller that reviews them with its other changes.
+func ruledFilesIn(ctx context.Context, tc tools.ToolContext, memory *toolcontract.ProgramMemory, op api.SourceChangeOp, location fseffect.Location, folder, to string) ([]tools.FileChange, error) {
+	r := ruledReview{tc: tc, memory: memory, op: op, sources: tc.Files.ClosedPlaces, targets: tc.Files.ClosedPlaces}
+	defer r.release()
+	if err := r.walk(ctx, location, folder, to); err != nil && !errors.Is(err, errRuleDenies) {
+		return nil, err
+	}
+	return r.changes, nil
+}
+
 // ruledReview collects the files that path rules cover, or only the first that
 // a rule denies.
 type ruledReview struct {
