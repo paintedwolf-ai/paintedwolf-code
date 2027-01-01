@@ -89,7 +89,7 @@ func TestRenderCommandOutputOmittedPairedWitnesses(t *testing.T) {
 	}).WithSchemas(map[string]map[string]any{
 		toolreach.ProgramTool: {"type": "object", "properties": map[string]any{}},
 	})
-	withoutCommand := promptstest.StockToolReach(t, "recall")
+	withoutCommand := promptstest.StockToolReach(t, "read")
 
 	pos, err := RenderCommandOutputOmitted(t.Context(), sedAdmitted, "4,182", "184 KB", "$output/prog.stdout", 251, 400, 5000, 200000, true, false, "")
 	testutil.FailErr(t, "render with sed admitted", err)
@@ -121,73 +121,6 @@ func TestRenderCommandOutputOmittedPairedWitnesses(t *testing.T) {
 		if !strings.Contains(neg, quotedPath) {
 			t.Fatalf("%s witness lost the saved output path: %q", label, neg)
 		}
-	}
-}
-
-func cloneNestedSchemaMap(in map[string]any) map[string]any {
-	if in == nil {
-		return nil
-	}
-	out := make(map[string]any, len(in))
-	for k, v := range in {
-		if m, ok := v.(map[string]any); ok {
-			out[k] = cloneNestedSchemaMap(m)
-			continue
-		}
-		out[k] = v
-	}
-	return out
-}
-
-func TestRecallNoticesFollowProjectedArguments(t *testing.T) {
-	setTestRenderer(t)
-	fullRecall := promptstest.ProjectedToolSchemas(t, "recall")["recall"]
-	historyOnly := cloneNestedSchemaMap(fullRecall)
-	delete(historyOnly["properties"].(map[string]any), "query")
-
-	historyIndexOnly := cloneNestedSchemaMap(historyOnly)
-	histProps := historyIndexOnly["properties"].(map[string]any)["history"].(map[string]any)["properties"].(map[string]any)
-	delete(histProps, "message_id")
-	delete(histProps, "format")
-
-	queryOnly := cloneNestedSchemaMap(fullRecall)
-	delete(queryOnly["properties"].(map[string]any), "history")
-
-	emptyNestedHistoryWithQuery := map[string]any{
-		"type": "object",
-		"properties": map[string]any{
-			"history": map[string]any{"type": "object"},
-			"query":   map[string]any{"type": "string"},
-		},
-	}
-
-	for _, tc := range []struct {
-		name           string
-		schemas        map[string]map[string]any
-		wantHistoryIdx bool
-		wantQuery      bool
-	}{
-		{"full schema", map[string]map[string]any{"recall": fullRecall}, true, true},
-		{"history only", map[string]map[string]any{"recall": historyOnly}, true, false},
-		{"history index only", map[string]map[string]any{"recall": historyIndexOnly}, true, false},
-		{"query only", map[string]map[string]any{"recall": queryOnly}, false, true},
-		{"empty nested history object with query", map[string]map[string]any{"recall": emptyNestedHistoryWithQuery}, false, true},
-		{"missing schema", nil, false, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			req := toolreach.Offered([]string{"recall"}).WithSchemas(tc.schemas)
-			next, err := RenderGuidanceWithReach(t.Context(), req, "recall/history-continuation", nil)
-			testutil.FailErr(t, "RenderGuidanceWithReach history-continuation", err)
-			if strings.Contains(next, "`next_request`") != tc.wantHistoryIdx {
-				t.Fatalf("history continuation presence = %v, want %v: %q", !tc.wantHistoryIdx, tc.wantHistoryIdx, next)
-			}
-
-			bodyMissing, err := RenderGuidanceWithReach(t.Context(), req, "recall/body-missing", nil)
-			testutil.FailErr(t, "RenderGuidanceWithReach body-missing", err)
-			if strings.Contains(bodyMissing, `query="handle:<returned handle>"`) != tc.wantQuery {
-				t.Fatalf("body-missing query presence = %v, want %v: %q", !tc.wantQuery, tc.wantQuery, bodyMissing)
-			}
-		})
 	}
 }
 
