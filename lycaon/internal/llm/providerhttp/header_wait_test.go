@@ -661,7 +661,6 @@ func (c *gatedCloseConn) Close() error {
 }
 
 func TestDelayedConnCloseAfterUnreadBodyCloseDrainsLease(t *testing.T) {
-	handles := resourceguard.CaptureHandles()
 	releaseServer := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Length", "4096")
@@ -709,13 +708,13 @@ func TestDelayedConnCloseAfterUnreadBodyCloseDrainsLease(t *testing.T) {
 	Retire(client)
 
 	<-closing
-	if err := handles.Wait(0); err == nil || !strings.Contains(err.Error(), "outbound") {
+	if err := beforeTests.Wait(0); err == nil || !strings.Contains(err.Error(), "outbound") {
 		t.Fatalf("Wait(0) while conn is closing = %v, want outbound lease imbalance", err)
 	}
 
 	waitDone := make(chan error, 1)
 	go func() {
-		waitDone <- handles.Wait(resourceguard.DefaultHandleSettle)
+		waitDone <- beforeTests.Wait(resourceguard.DefaultHandleSettle)
 	}()
 	unlockClose()
 	if err := <-waitDone; err != nil {
