@@ -69,7 +69,7 @@ func RegisterRuleConditions(reg *conditions.ConditionRegistry) error {
 func phaseExit(e EvalContext) (next, leaves bool) {
 	op, _ := recordrelations.OperationNamed(e.ToolName)
 	id, _ := e.ToolArgs["transition_id"].(string)
-	return id == "next", op.Is(recordrelations.FactLeavesPhase)
+	return id == "" || id == "next", op.Is(recordrelations.FactLeavesPhase)
 }
 
 // The dispatch class comes from the capabilities the agent declares, so a new
