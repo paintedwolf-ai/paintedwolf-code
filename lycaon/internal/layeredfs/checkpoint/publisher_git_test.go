@@ -125,7 +125,17 @@ func TestACheckpointReadsNoGitFilesToListChanges(t *testing.T) {
 	}
 	store, err := NewStore(filepath.Join(dir, "store"))
 	testutil.FailErr(t, "open store", err)
-	pub, err := NewPublisher(PublisherConfig{Core: core, Store: store, WorkerID: "w", TaskID: "t", ProjectID: "p"})
+	// The adapters of real mounts snapshot the journal once their writes wait.
+	acquire := func(ctx context.Context) (layeredfs.BarrierToken, func() error, error) {
+		if _, err := core.SnapshotJournal(); err != nil {
+			return layeredfs.BarrierToken{}, nil, err
+		}
+		token, err := core.BeginCheckpointBarrier(ctx)
+		return token, func() error { return core.EndCheckpointBarrier(token) }, err
+	}
+	pub, err := NewPublisher(PublisherConfig{
+		Core: core, Store: store, WorkerID: "w", TaskID: "t", ProjectID: "p", Callbacks: BarrierCallbacks{AcquireAdapterBarrier: acquire},
+	})
 	testutil.FailErr(t, "open publisher", err)
 	var left []string
 	_, err = pub.Publish(t.Context(), PublishRequest{CheckpointID: "first", Git: testGit{hold: func(changes []layeredfs.ChangeEntry) {
@@ -136,7 +146,7 @@ func TestACheckpointReadsNoGitFilesToListChanges(t *testing.T) {
 		}
 	}}})
 	testutil.FailErr(t, "publish", err)
-	if !slices.Equal(read, []string{"tool/made.txt"}) {
+	if !slices.Equal(slices.Compact(read), []string{"tool/made.txt"}) {
 		t.Errorf("read %v", read)
 	}
 	if !slices.Equal(left, []string{"tool/.git/HEAD", "tool/.git/objects/object"}) {
