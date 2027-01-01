@@ -6,7 +6,9 @@ Stamp candidate claims from the worker closeouts and run scan ledger below. This
 {% if rating_questions %}4. Flaw claims need `answers`:
 {{ rating_questions }}
 {% endif %}
-Give the verdict `CLAIMED` in the shape that the phase exit section states, assessing every current host fact at its revision. Copy fact ids unchanged, including `/`; include worker-reported gaps. Lists may be empty only when no corresponding work exists. Cite observed handles or paths/lines; scanner groups are cited through `scan_group_ids`, not as file paths. Never invent evidence.
+Record the verdict, in the shape that the phase-exit block gives, with `verdict` `CLAIMED`, assessing every current host fact at its revision. Copy fact ids unchanged, including `/`; include worker-reported gaps. Lists may be empty only when no corresponding work exists. Cite observed handles or paths/lines; scanner groups are cited through `scan_group_ids`, not as file paths. Never invent evidence.{% if can_write.verdicts_insert %}
+
+{% include "partials/act-give-verdict.md" %}{% endif %}
 
 These claims brief the reviewers. Do not restate the user's ask as a proposition or dispatch reviewers here. The host advances on the terminal verdict.
 

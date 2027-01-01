@@ -22,6 +22,6 @@ scenarios:
   - id: with_tool
     vars:
       tool: command
-      closeout_reason: "`command` was refused 6 times in a row (TOOL_ARGS_INVALID)"
+      closeout_reason: "`command` was refused 6 times in a row (SUBMIT_VERDICT_INVALID)"
   - id: generic
     vars: {}
