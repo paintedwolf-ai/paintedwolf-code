@@ -31,8 +31,8 @@ DELETE FROM call_reservations WHERE session_id = ? AND agent = ?;
 -- MoveCallReservations gives the next round of a worker what an earlier one holds.
 -- name: MoveCallReservations :exec
 INSERT INTO call_reservations (root_id, path, agent, session_id, created_at)
-SELECT root_id, path, CAST(sqlc.arg(to_agent) AS TEXT), session_id, created_at
-FROM call_reservations WHERE agent = sqlc.arg(from_agent)
+SELECT r.root_id, r.path, CAST(sqlc.arg(to_agent) AS TEXT), r.session_id, r.created_at
+FROM call_reservations r WHERE r.agent = sqlc.arg(from_agent)
 ON CONFLICT(root_id, path, agent) DO NOTHING;
 
 -- name: ListActiveCallReservations :many
