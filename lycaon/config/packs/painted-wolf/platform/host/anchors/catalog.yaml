@@ -758,8 +758,9 @@ anchors:
   - id: inject.worker_round
     title: Worker round inject
     description: >-
-      A worker's running round on every request: its standing brief and the
-      instructions the round received, kept after delivery and compaction
+      A worker's running round on every request: its brief and the
+      instructions the round received, or the current instructions and then
+      the brief once an earlier round completed it, kept after delivery and compaction
       until the round delivers, and on a later round how its workspace was
       prepared and what became of its last changes.
     trigger_class: assembly_inject
@@ -770,6 +771,7 @@ anchors:
         round: { type: int, required: true }
         started_by: { type: string }
         has_brief: { type: bool, required: true }
+        brief_done_in: { type: int }
         instruction_count: { type: int, required: true }
         instructions_omitted: { type: int }
         workspace: { type: string }

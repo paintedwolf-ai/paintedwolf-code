@@ -28,20 +28,19 @@ func (m *Service) WorkerRequest(ctx context.Context, sess *api.Session, jobID, o
 	if !ok || job == nil || job.ChildSessionID != sess.ID || job.ParentSessionID != sess.ParentSessionID || job.AgentType != sess.AgentType {
 		return "", false, nil
 	}
-	// Continuation jobs leave Prompt empty; return the worker's standing brief
-	// from its records and never fall back to job.Brief (which holds a work ID
-	// for planned workers).
-	if strings.TrimSpace(job.Prompt) == "" {
-		if m.workerBriefs == nil {
-			return "", false, nil
+	prompt := strings.TrimSpace(job.Prompt)
+	// Delegation jobs keep the leg prompt.
+	if prompt != "" && job.LegID != "" {
+		return prompt, true, nil
+	}
+	// The worker's records say what a round works on once its brief is done.
+	if m.workerBriefs != nil {
+		if text, ok, err := m.workerBriefs(ctx, jobID); ok || err != nil {
+			return text, ok, err
 		}
-		return m.workerBriefs(ctx, jobID)
 	}
-	// Delegation jobs keep the leg prompt; direct task jobs keep the charter
-	// goal in Brief and a host-rendered assignment in Prompt.
+	// Continuation jobs leave Prompt empty, and their Brief holds a work ID for
+	// planned workers.
 	text := strings.TrimSpace(job.Brief)
-	if job.LegID != "" {
-		text = strings.TrimSpace(job.Prompt)
-	}
-	return text, text != "", nil
+	return text, prompt != "" && text != "", nil
 }
