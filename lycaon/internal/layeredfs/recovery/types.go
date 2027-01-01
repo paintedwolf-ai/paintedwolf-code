@@ -120,35 +120,6 @@ type WorkerLifecycleJournal struct {
 	UpdatedAt                 time.Time                      `json:"updated_at"`
 }
 
-// InventoryBucket classifies local storage entries by durability and retention role.
-type InventoryBucket string
-
-const (
-	BucketRetainedWorkerResults  InventoryBucket = "retained_worker_results"
-	BucketInterruptedWorkingData InventoryBucket = "interrupted_working_data"
-	BucketDisposableRuntimeCache InventoryBucket = "disposable_runtime_cache"
-)
-
-// InventoryEntry represents one tracked entry in the local-data inventory.
-type InventoryEntry struct {
-	ID           string          `json:"id"`
-	Bucket       InventoryBucket `json:"bucket"`
-	WorkerID     string          `json:"worker_id"`
-	ViewID       string          `json:"view_id,omitempty"`
-	CheckpointID string          `json:"checkpoint_id,omitempty"`
-	Path         string          `json:"path"`
-	Bytes        int64           `json:"bytes"`
-	PinnedBy     []string        `json:"pinned_by,omitempty"`
-	UpdatedAt    time.Time       `json:"updated_at"`
-}
-
-// LocalDataInventory persists the categorized local-data buckets.
-type LocalDataInventory struct {
-	FormatVersion int              `json:"format_version"`
-	Entries       []InventoryEntry `json:"entries"`
-	UpdatedAt     time.Time        `json:"updated_at"`
-}
-
 // InterruptedWorkingRecord describes preserved incomplete working storage salvaged during recovery/cancel.
 type InterruptedWorkingRecord struct {
 	FormatVersion    int                       `json:"format_version"`

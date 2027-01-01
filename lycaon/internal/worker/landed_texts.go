@@ -9,14 +9,14 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// landedTexts are the files whose content the landing changed.
+// landedTexts are the files that the landing changed, without those that are too large to be text.
 func landedTexts(plans []promoteMutation) []api.LandedText {
 	var out []api.LandedText
 	for _, plan := range plans {
-		if plan.noop || plan.notFile || !plan.targetExists {
+		if plan.noop || plan.notFile || !plan.targetExists || plan.target.Large {
 			continue
 		}
-		out = append(out, api.LandedText{Path: plan.path, Before: plan.original, Existed: plan.originalExists, After: plan.target})
+		out = append(out, api.LandedText{Path: plan.path, Before: plan.original.Body, BeforeLarge: plan.original.Large, Existed: plan.originalExists, After: plan.target.Body})
 	}
 	return out
 }
@@ -36,6 +36,7 @@ func reportLandedTexts(ctx context.Context, tctx tools.ToolContext, files []api.
 		var before syntaxhealth.Before
 		if file.Existed {
 			text, ok := decode(file.Before)
+			ok = ok && !file.BeforeLarge
 			before = syntaxhealth.Before{Text: text, Exists: ok, Unknown: !ok}
 		}
 		tctx.LandedText(ctx, file.Path, before, after)

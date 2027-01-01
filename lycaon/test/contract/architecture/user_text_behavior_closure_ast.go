@@ -132,12 +132,6 @@ var coordinatorOccurrenceGates = map[string]bool{
 	"after_count":         true,
 	"after_omitted_count": true,
 	"changes_omitted":     true,
-	// Citation repair, from guidance.CloseoutRepairHintData and the closeout guard.
-	"citation_directive":  true,
-	"link_directive":      true,
-	"source_needed":       true,
-	"refused_repairs":     true,
-	"retained_answer_cut": true,
 	// Workflow and worker standing in a kick, from kick/render.go and kick/options.go.
 	"advance_when_gate_met": true,
 	"batch_phase":           true,

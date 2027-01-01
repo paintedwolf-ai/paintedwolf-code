@@ -12,7 +12,6 @@ import (
 	"strings"
 	"sync"
 	"syscall"
-	"time"
 	"unsafe"
 )
 
@@ -190,7 +189,9 @@ func ConfirmProcessLaunchWithDelivery(ctx context.Context, cmd *exec.Cmd, prepar
 	if err := state.ctx.Err(); err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	// No time limit: a helper that dies closes its pipe, a stop cancels ctx, and a
+	// busy machine can keep a healthy helper waiting for any length of time.
+	ctx, cancel := context.WithCancel(ctx)
 	//nolint:contextcheck // Links the handoff lifetime to the parent launch context.
 	stop := context.AfterFunc(state.ctx, cancel)
 	defer stop()

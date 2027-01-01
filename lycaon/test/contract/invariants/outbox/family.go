@@ -76,6 +76,7 @@ var silentMutators = []invariants.Exemption{
 	// admission or its replay; the queue draft and the run announce the rest.
 	{Call: "check", Finding: "violation", Key: "internal/session/store/sql_prompt_submission.go:claimPromptSubmissionSQL", Reason: "claims one admitted receipt for execution; the run announces through its session and message events"},
 	{Call: "check", Finding: "violation", Key: "internal/session/store/sql_prompt_submission.go:claimPromptSubmissionsTx", Reason: "claims queued receipts for one dispatch; the queue snapshot is published through PublishQueue"},
+	{Call: "check", Finding: "violation", Key: "internal/session/store/sql_prompt_submission.go:SettleSentPromptsTx", Reason: "settles sent prompts inside the append of their message, which announces it; no event payload carries the running attempt's checkpoint"},
 	{Call: "check", Finding: "violation", Key: "internal/session/store/sql_prompt_submission.go:finishPromptSubmission", Reason: "finishes a claimed submission"},
 	{Call: "check", Finding: "violation", Key: "internal/session/store/sql_prompt_submission.go:cancelQueuedSubmissions", Reason: "cancels queued receipts and releases the session queue hold when emptied; the queue snapshot is published through PublishQueue"},
 	{Call: "check", Finding: "violation", Key: "internal/session/store/sql_prompt_attachment.go:InterruptPromptSubmissionsBySession", Reason: "interrupts a stopped session's receipts; the stop path publishes the queue snapshot"},
@@ -89,7 +90,8 @@ var silentMutators = []invariants.Exemption{
 
 	// Turn admission can announce the session start latch. Turn records
 	// support execution and recovery.
-	{Call: "check", Finding: "violation", Key: "internal/session/store/turn_closeout.go:checkpointTurnTx", Reason: "saves the attempt's recovery checkpoint and advances its turn's progress clock"},
+	{Call: "check", Finding: "violation", Key: "internal/session/store/turn_sql.go:CheckpointTurn", Reason: "saves the attempt's recovery checkpoint and advances its turn's progress clock"},
+	{Call: "check", Finding: "violation", Key: "internal/session/store/turn_closeout.go:recordCloseoutTx", Reason: "points the session at its saved closeout, which no event payload carries and no request returns"},
 	{Call: "check", Finding: "violation", Key: "internal/session/store/turn_closeout.go:sealTurnCloseoutSQL", Reason: "points the session at the finalized closeout used for recovery"},
 	{Call: "check", Finding: "violation", Key: "internal/session/store/turn_sql.go:TouchTurnProgress", Reason: "refreshes the running turn's progress clock for the watchdog"},
 	{Call: "check", Finding: "violation", Key: "internal/session/store/turn_sql_recovery.go:finishTurnSQL", Reason: "settles the turn and its attempt. Session lifecycle events announce session status"},

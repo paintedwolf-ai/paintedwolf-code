@@ -170,11 +170,10 @@ func observeEntry(root entryReader, name string, info fs.FileInfo, qpath layered
 		obs.DirEmpty = len(entries) == 0
 		return obs, nil
 	}
-	body, err := io.ReadAll(file)
+	obs.SHA256, _, err = hashCopy(io.Discard, file)
 	if err != nil {
 		return TargetObservation{}, err
 	}
-	obs.SHA256 = sha256Hex(body)
 	return obs, nil
 }
 

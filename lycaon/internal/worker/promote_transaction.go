@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -22,6 +23,10 @@ type promoteTransaction struct {
 	plans []promoteMutation
 	// afterCommit closes what the promotion joined, once its commit fact is durable.
 	afterCommit func() error
+	// repositories is what the landing says of Git besides the files. removeKept takes back what it put
+	// into the recovery folder.
+	repositories guidance.WorkerRepositories
+	removeKept   func() error
 }
 
 func beginPromoteTransactionWith(dataDir, jobID string, plans []promoteMutation, effects checkpoint.TransactionConfig) (*promoteTransaction, error) {
@@ -98,10 +103,8 @@ func promoteChanges(promote PromoteRoots, task *api.WorkerTask, plans []promoteM
 		if plan.live.createsDirectory() {
 			change.Action, change.Mode = checkpoint.ActionMkdir, plan.live.workerEntry.perm
 		} else if plan.targetExists {
-			change.Action, change.MergedBytes = checkpoint.ActionWriteRegular, plan.target
-			if change.MergedBytes == nil {
-				change.MergedBytes = []byte{}
-			}
+			change.Action = checkpoint.ActionWriteRegular
+			change.SetContent(plan.target)
 			change.Mode = plan.originalMode.Perm()
 			if plan.live != nil {
 				change.Mode = plan.live.mode.Perm()
@@ -179,7 +182,7 @@ func verifyPromoteOriginal(promote PromoteRoots, task *api.WorkerTask, plan prom
 		}
 		return nil
 	}
-	if !promoteStateMatches(project.exists, project.mode, project.content, plan.originalExists, plan.originalMode, contentSHA256(plan.original)) {
+	if !promoteStateMatches(project.exists, project.mode, project.content, plan.originalExists, plan.originalMode, plan.original.SHA256) {
 		return fmt.Errorf("primary changed while promoting %q", plan.path)
 	}
 	return nil
@@ -248,7 +251,13 @@ func verifyPromoteWorker(ctx context.Context, promote PromoteRoots, task *api.Wo
 	return nil
 }
 
-func (tx *promoteTransaction) rollback(ctx context.Context) error { return tx.txn.Rollback(ctx) }
+func (tx *promoteTransaction) rollback(ctx context.Context) error {
+	err := tx.txn.Rollback(ctx)
+	if tx.removeKept != nil {
+		err = errors.Join(err, tx.removeKept())
+	}
+	return err
+}
 
 func (tx *promoteTransaction) close() error { return tx.txn.Commit() }
 
@@ -285,14 +294,14 @@ func removePromoteRecords(dataDir, jobID string) error {
 	)
 }
 
-func promoteStateMatches(exists bool, mode os.FileMode, content []byte, wantExists bool, wantMode os.FileMode, wantSHA string) bool {
+func promoteStateMatches(exists bool, mode os.FileMode, content checkpoint.Content, wantExists bool, wantMode os.FileMode, wantSHA string) bool {
 	if exists != wantExists {
 		return false
 	}
 	if !exists {
 		return true
 	}
-	return mode.Perm() == wantMode.Perm() && contentSHA256(content) == wantSHA
+	return mode.Perm() == wantMode.Perm() && content.SHA256 == wantSHA
 }
 
 func contentSHA256(content []byte) string {

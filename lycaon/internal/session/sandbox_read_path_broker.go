@@ -52,7 +52,10 @@ func (b *WriteRootCheckpointBroker) authorizeReadPath(ctx context.Context, in co
 		return command.SandboxReadPathResult{}, err
 	}
 	projectDir := strings.TrimSpace(in.ProjectDir)
-	call := hitl.ActionScope{ProjectID: in.ProjectID, ProjectDir: projectDir, Folders: in.Folders, SessionID: invokingSessionID, RootSessionID: rootSessionID}
+	call := hitl.ActionScope{
+		ProjectID: in.ProjectID, ProjectDir: projectDir, Folders: in.Folders, SessionID: invokingSessionID, RootSessionID: rootSessionID,
+		SessionScratchRoot: in.SessionScratchRoot, SessionOutputRoot: in.SessionOutputRoot,
+	}
 	// Deny rules apply before any shortcut; an unevaluated rule set grants nothing.
 	if b.Authority != nil {
 		evalRes, err := b.Authority.Evaluate(ctx, hitl.ProposedAction{

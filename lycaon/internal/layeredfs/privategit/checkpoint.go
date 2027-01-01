@@ -28,13 +28,14 @@ type HeldGitState struct {
 	tips         []string
 }
 
-// ReadCheckpointGitState reads HEAD, refs, deleted refs, tags and stashes of a view's repository. A caller
+// ReadCheckpointGitState reads HEAD, refs, deleted refs, tags and stashes of a view's repository at repoRel. A caller
 // that holds the view reads them as of the files it captures under the same hold. Keeping the objects
 // takes longer than a view may be held, and Git never changes an object, so Retain does that afterwards.
-func (m *Manager) ReadCheckpointGitState(ctx context.Context, viewID, checkpointID string) (*HeldGitState, error) {
+func (m *Manager) ReadCheckpointGitState(ctx context.Context, viewID, repoRel, checkpointID string) (*HeldGitState, error) {
 	if strings.TrimSpace(checkpointID) == "" {
 		return nil, fmt.Errorf("privategit: checkpointID is required")
 	}
+	repoRel = cleanSlashRel(repoRel)
 	view, err := getManagedView(m, viewID)
 	if err != nil {
 		return nil, err
@@ -47,7 +48,7 @@ func (m *Manager) ReadCheckpointGitState(ctx context.Context, viewID, checkpoint
 			return nil, bErr
 		}
 	}
-	if err := ensureViewRepoInitialized(ctx, m, view, "."); err != nil {
+	if err := ensureViewRepoInitialized(ctx, m, view, repoRel); err != nil {
 		return nil, err
 	}
 	if err := syncViewGitOverlay(view); err != nil {
@@ -55,7 +56,7 @@ func (m *Manager) ReadCheckpointGitState(ctx context.Context, viewID, checkpoint
 	}
 
 	view.mu.Lock()
-	repo := view.repos["."]
+	repo := view.repos[repoRel]
 	workerID := view.workerID
 	view.mu.Unlock()
 	if repo == nil {
@@ -77,7 +78,7 @@ func (m *Manager) ReadCheckpointGitState(ctx context.Context, viewID, checkpoint
 	}
 	sort.Strings(state.DeletedRefs)
 	state.InitialRefs = maps.Clone(repo.initialRefs)
-	state.ViewID, state.WorkerID, state.CheckpointID = viewID, workerID, checkpointID
+	state.ViewID, state.RepoRel, state.WorkerID, state.CheckpointID = viewID, repoRel, workerID, checkpointID
 	return &HeldGitState{m: m, repo: opened, checkpointID: checkpointID, state: state, tips: tips}, nil
 }
 
@@ -87,7 +88,7 @@ func (h *HeldGitState) Close() { h.repo.close() }
 // Retain imports the objects the state names into the engine's object store under the checkpoint's lease.
 func (h *HeldGitState) Retain(ctx context.Context) (*CheckpointGitState, error) {
 	if h.m.cfg.FailObjectRetentionHook != nil {
-		if err := h.m.cfg.FailObjectRetentionHook(h.state.ViewID, "."); err != nil {
+		if err := h.m.cfg.FailObjectRetentionHook(h.state.ViewID, h.state.RepoRel); err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrCorruptObjectStore, err)
 		}
 	}
@@ -106,9 +107,9 @@ func (h *HeldGitState) Retain(ctx context.Context) (*CheckpointGitState, error) 
 	return &h.state.CheckpointGitState, nil
 }
 
-// CaptureCheckpointGitState reads a view's repository and keeps the objects it names.
+// CaptureCheckpointGitState reads the repository of a view's root and keeps the objects it names.
 func (m *Manager) CaptureCheckpointGitState(ctx context.Context, viewID, checkpointID string) (*CheckpointGitState, error) {
-	held, err := m.ReadCheckpointGitState(ctx, viewID, checkpointID)
+	held, err := m.ReadCheckpointGitState(ctx, viewID, ".", checkpointID)
 	if err != nil {
 		return nil, err
 	}
@@ -286,14 +287,15 @@ func (m *Manager) ExportCheckpointObjects(ctx context.Context, viewID string, st
 	if err != nil {
 		return err
 	}
-	if err := ensureViewRepoInitialized(ctx, m, view, "."); err != nil {
+	repoRel := cleanSlashRel(state.RepoRel)
+	if err := ensureViewRepoInitialized(ctx, m, view, repoRel); err != nil {
 		return err
 	}
 	if err := syncViewGitOverlay(view); err != nil {
 		return err
 	}
 	view.mu.Lock()
-	repo := view.repos["."]
+	repo := view.repos[repoRel]
 	view.mu.Unlock()
 	if repo == nil {
 		return layeredfs.ErrGitPending
@@ -321,7 +323,7 @@ func (m *Manager) ExportCheckpointObjects(ctx context.Context, viewID string, st
 		return err
 	}
 	defer check.close()
-	for _, oid := range exportBoundary(ctx, view, check) {
+	for _, oid := range exportBoundary(ctx, filepath.Join(view.trunkDir, filepath.FromSlash(repoRel)), check) {
 		fmt.Fprintf(&revisions, "^%s\n", oid)
 	}
 	args := []string{"pack-objects", "--revs", "--quiet", filepath.Join(check.dir, "objects", "pack", "pack")}
@@ -337,8 +339,12 @@ func (m *Manager) ExportCheckpointObjects(ctx context.Context, viewID string, st
 // exportBoundary is what the destination already holds: its current ref tips that the retained
 // objects include. History the destination has since deleted travels with the checkpoint. A
 // destination that cannot be read proves no history is already present.
-func exportBoundary(ctx context.Context, view *managedView, check *checkRepo) []string {
-	out, code, err := gitexec.Run(ctx, view.trunkDir, []string{"for-each-ref", "--format=%(objectname)"}, gitexec.Opts{Profile: gitexec.ProfileHermetic})
+func exportBoundary(ctx context.Context, repository string, check *checkRepo) []string {
+	// Without a repository of its own, Git would answer for the one around it.
+	if _, err := os.Lstat(filepath.Join(repository, ".git")); err != nil {
+		return nil
+	}
+	out, code, err := gitexec.Run(ctx, repository, []string{"for-each-ref", "--format=%(objectname)"}, gitexec.Opts{Profile: gitexec.ProfileHermetic})
 	if err != nil || code != 0 {
 		return nil
 	}
@@ -355,7 +361,7 @@ func exportBoundary(ctx context.Context, view *managedView, check *checkRepo) []
 	}
 	// A readable tip alone does not prove that the destination still
 	// holds the trees and commits the pack would omit with it.
-	_, code, err = gitexec.RunTo(ctx, view.trunkDir,
+	_, code, err = gitexec.RunTo(ctx, repository,
 		[]string{"rev-list", "--objects", "--no-object-names", "--missing=error", "--stdin"},
 		gitexec.Opts{Profile: gitexec.ProfileHermetic, Input: query.Bytes()}, io.Discard)
 	if err != nil || code != 0 {

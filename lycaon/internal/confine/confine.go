@@ -170,19 +170,15 @@ type Confinement struct {
 	SocketGrants []SocketGrant
 	// HostServicePaths are host-served sockets admitted by exact path.
 	HostServicePaths []string
-	// DroppedSocketGrants records rejected socket grants.
-	DroppedSocketGrants []SocketGrantDrop
+	// Dropped is the approved authority that failed validation.
+	Dropped DroppedGrants
 	// ProtectedWriteGrants are approved protected-path write transactions.
 	ProtectedWriteGrants []ProtectedPathGrant
 	PolicyWriteGrants    []ProtectedPathGrant
-	// DroppedProtectedWriteGrants records rejected write grants.
-	DroppedProtectedWriteGrants []ProtectedPathDrop
 	// ProtectedReadGrants are approved protected-path read transactions.
 	ProtectedReadGrants []ProtectedPathGrant
-	// DroppedProtectedReadGrants records rejected read grants.
-	DroppedProtectedReadGrants []ProtectedPathDrop
-	ControlPlanePermits        []*ControlPlanePermit
-	controlPlaneAccess         []ControlPlaneAccessBinding
+	ControlPlanePermits []*ControlPlanePermit
+	controlPlaneAccess  []ControlPlaneAccessBinding
 	// Network is the egress policy.
 	Network NetworkMode
 	// ProxyAddr is the action lease's HTTP endpoint.
@@ -209,6 +205,20 @@ type Confinement struct {
 	// Process sets resource limits, signal dispositions and starting terminal
 	// context for the target.
 	Process ProcessAttributes
+}
+
+// DroppedGrants are approved grants that the boundary did not apply, each with
+// its reason.
+type DroppedGrants struct {
+	Sockets         []SocketGrantDrop
+	ProtectedWrites []ProtectedPathDrop
+	ProtectedReads  []ProtectedPathDrop
+}
+
+func (d DroppedGrants) clone() DroppedGrants {
+	return DroppedGrants{
+		Sockets: slices.Clone(d.Sockets), ProtectedWrites: slices.Clone(d.ProtectedWrites), ProtectedReads: slices.Clone(d.ProtectedReads),
+	}
 }
 
 type actionBinding struct {
@@ -273,24 +283,22 @@ func ConfinementFor(req Request, caller string) (*Confinement, bool) {
 			ReadRoots:  append([]string(nil), prepared.GrantedReadRoots...),
 			ReadFiles:  append([]string(nil), prepared.GrantedReadFiles...),
 		},
-		Workspaces:                  WorkspaceRoots{SessionScratch: prepared.SessionScratchRoot, SessionOutput: req.SessionOutputRoot, Action: req.ActionWorkspace, OwnRootsOnly: req.OwnRootsOnly},
-		ReadRoots:                   prepared.ReadRoots,
-		ReadDenyPaths:               prepared.ReadDenyPaths,
-		PathRules:                   slices.Clone(req.PathRules),
-		View:                        prepared.View,
-		SocketGrants:                prepared.SocketGrants,
-		HostServicePaths:            prepared.HostServicePaths,
-		DroppedSocketGrants:         prepared.Dropped,
-		ProtectedWriteGrants:        prepared.ProtectedWrites,
-		PolicyWriteGrants:           prepared.PolicyWrites,
-		DroppedProtectedWriteGrants: prepared.DroppedProtected,
-		ProtectedReadGrants:         prepared.ProtectedReads,
-		DroppedProtectedReadGrants:  prepared.DroppedProtectedReads,
-		ControlPlanePermits:         slices.Clone(req.ControlPlanePermits),
-		LocalListen:                 prepared.LocalListen,
-		LocalListenPorts:            prepared.LocalListenPorts,
-		LoopbackConnect:             prepared.LoopbackConnect,
-		LoopbackConnectPorts:        prepared.LoopbackConnectPorts,
+		Workspaces:           WorkspaceRoots{SessionScratch: prepared.SessionScratchRoot, SessionOutput: req.SessionOutputRoot, Action: req.ActionWorkspace, OwnRootsOnly: req.OwnRootsOnly},
+		ReadRoots:            prepared.ReadRoots,
+		ReadDenyPaths:        prepared.ReadDenyPaths,
+		PathRules:            slices.Clone(req.PathRules),
+		View:                 prepared.View,
+		SocketGrants:         prepared.SocketGrants,
+		HostServicePaths:     prepared.HostServicePaths,
+		Dropped:              prepared.Dropped,
+		ProtectedWriteGrants: prepared.ProtectedWrites,
+		PolicyWriteGrants:    prepared.PolicyWrites,
+		ProtectedReadGrants:  prepared.ProtectedReads,
+		ControlPlanePermits:  slices.Clone(req.ControlPlanePermits),
+		LocalListen:          prepared.LocalListen,
+		LocalListenPorts:     prepared.LocalListenPorts,
+		LoopbackConnect:      prepared.LoopbackConnect,
+		LoopbackConnectPorts: prepared.LoopbackConnectPorts,
 	}
 	switch strings.ToLower(strings.TrimSpace(os.Getenv("LYCAON_SANDBOX_NETWORK"))) {
 	case "deny", "block", "none":
@@ -362,7 +370,7 @@ func validateProfileInputs(c Confinement) (Confinement, error) {
 		return c, err
 	}
 	c.SocketGrants = applied
-	c.DroppedSocketGrants = append(append([]SocketGrantDrop(nil), c.DroppedSocketGrants...), dropped...)
+	c.Dropped.Sockets = slices.Concat(c.Dropped.Sockets, dropped)
 	return c, nil
 }
 

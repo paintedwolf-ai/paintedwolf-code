@@ -29,7 +29,7 @@ func TestAgentReadBasisIsChatScopedAndNeverRefreshesItself(t *testing.T) {
 	if _, err := f.service.AgentReadBase(t.Context(), f.project.ID, "chat-b", read.ID, nil); !errors.Is(err, ErrAgentReadRequired) {
 		t.Fatalf("another chat borrowed the read: %v", err)
 	}
-	result, err := f.service.ApplyAgentEdit(t.Context(), agentEdit(basis.Document, "FIRST\nsecond\n"))
+	result, err := f.service.ApplyAgentEdit(t.Context(), agentEdit(basis, "FIRST\nsecond\n"))
 	testutil.FailErr(t, "rebase whole-file proposal", err)
 	if result.Document.Draft != "FIRST\nsecond\nhuman typing\n" || f.disk(t, "a.txt") != result.Document.Draft {
 		t.Fatalf("lost typing: %+v", result)
@@ -47,7 +47,7 @@ func TestAgentReadBasisRequiresRereadAfterPinExpiryOrRestart(t *testing.T) {
 	testutil.FailErr(t, "type on agent line", err)
 	basis, err := f.service.AgentReadBase(t.Context(), f.project.ID, "chat-a", read.ID, nil)
 	testutil.FailErr(t, "load agent read", err)
-	if _, err := f.service.ApplyAgentEdit(t.Context(), agentEdit(basis.Document, "fetchBar\n")); !errors.Is(err, ErrRevisionConflict) {
+	if _, err := f.service.ApplyAgentEdit(t.Context(), agentEdit(basis, "fetchBar\n")); !errors.Is(err, ErrRevisionConflict) {
 		t.Fatalf("merged unseen identifier: %v", err)
 	}
 	_, err = f.store.db.ExecContext(t.Context(), `DELETE FROM editor_document_snapshots WHERE document_id=? AND revision=?`, read.ID, read.Revision)
@@ -92,28 +92,31 @@ func TestToolBatchCannotAdoptItsOwnRead(t *testing.T) {
 }
 
 // frozenBases answers a response's frozen read set the way the tool layer does.
-func frozenBases(revisions map[string]documentcore.ReadBasis) ReadBasisLookup {
-	return func(documentID string) (documentcore.ReadBasis, bool) {
+func frozenBases(revisions map[string]int64) ReadBasisLookup {
+	return func(documentID string) (int64, bool) {
 		revision, ok := revisions[documentID]
 		return revision, ok
 	}
 }
 
-func TestFrozenPartialReadNeverWidensToLaterCoverage(t *testing.T) {
-	f := newAgentFixture(t, map[string]string{"a.txt": "one\ntwo\nthree\n"})
+func TestPartOfANewerRevisionWithdrawsAnOlderWholeRead(t *testing.T) {
+	f := newAgentFixture(t, map[string]string{"a.txt": "0123456789\n"})
 	doc := f.open(t, "a.txt")
-	f.service.RememberAgentReadSpans(f.project.ID, "chat-a", doc.ID, doc.Revision, []documentcore.LineSpan{{StartLine: 2, EndLine: 2}})
-	frozen := frozenBases(f.service.FreezeAgentReads(f.project.ID, "chat-a"))
-	f.service.RememberAgentRead(f.project.ID, "chat-a", doc.ID, doc.Revision)
-	basis, err := f.service.AgentReadBase(t.Context(), f.project.ID, "chat-a", doc.ID, frozen)
-	testutil.FailErr(t, "frozen partial read", err)
-	if basis.ReadWhole || len(basis.ReadSpans) != 1 || basis.ReadSpans[0].StartLine != 2 || basis.ReadSpans[0].EndLine != 2 {
-		t.Fatalf("frozen coverage widened=%+v", basis)
-	}
-	current, err := f.service.AgentReadBase(t.Context(), f.project.ID, "chat-a", doc.ID, nil)
-	testutil.FailErr(t, "current read", err)
-	if !current.ReadWhole {
-		t.Fatal("completed whole read was lost")
+	const chat = "chat-a"
+	f.service.RememberAgentRead(f.project.ID, chat, doc.ID, doc.Revision)
+	source := documentcore.ReadSource{ID: "a.txt", SHA256: "newer", Representation: "utf8-no-bom", Bytes: 11}
+	for _, tc := range []struct {
+		revision, start, end, want int64
+	}{
+		{revision: doc.Revision, start: 0, end: 5, want: doc.Revision},
+		{revision: doc.Revision + 1, start: 0, end: 5, want: 0},
+		{revision: doc.Revision, start: 0, end: 11, want: 0},
+		{revision: doc.Revision + 1, start: 5, end: 11, want: doc.Revision + 1},
+	} {
+		f.service.RememberAgentReadBytes(f.project.ID, chat, doc.ID, tc.revision, source, tc.start, tc.end)
+		if got := f.service.FreezeAgentReads(f.project.ID, chat)[doc.ID]; got != tc.want {
+			t.Fatalf("after bytes %d-%d of revision %d the chat edits from %d, want %d", tc.start, tc.end, tc.revision, got, tc.want)
+		}
 	}
 }
 
@@ -147,7 +150,7 @@ func TestAgentReadByteCoverageRequiresOneCompleteSource(t *testing.T) {
 
 	basis, err := f.service.AgentReadBase(t.Context(), f.project.ID, chat, doc.ID, nil)
 	testutil.FailErr(t, "load fully delivered read", err)
-	if !basis.ReadWhole || basis.Revision != doc.Revision || basis.Draft != doc.Draft {
+	if basis.Revision != doc.Revision || basis.Draft != doc.Draft {
 		t.Fatalf("whole basis does not match the delivered document: %+v", basis)
 	}
 	if _, err := f.service.AgentReadBase(t.Context(), f.project.ID, "chat-b", doc.ID, nil); !errors.Is(err, ErrAgentReadRequired) {

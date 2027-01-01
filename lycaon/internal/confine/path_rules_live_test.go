@@ -242,9 +242,9 @@ func refused(answer string) bool { return answer == "EACCES" || answer == "EPERM
 // The sandbox reads a pattern as the host does.
 func TestTheSandboxReadsPatternsAsTheHostDoes(t *testing.T) {
 	self := requireLiveBoundary(t)
-	rows := pathglobtest.Covers
+	rows := pathglobtest.Covers()
 	if fspath.NamesIgnoreCase {
-		rows = slices.Concat(rows, pathglobtest.AnyCase)
+		rows = slices.Concat(rows, pathglobtest.AnyCase())
 	}
 	for i, row := range rows {
 		base := filepath.Join(resolvedDir(t), strconv.Itoa(i))
@@ -262,7 +262,7 @@ func TestTheSandboxReadsPatternsAsTheHostDoes(t *testing.T) {
 		testutil.FailErr(t, "confine", err)
 		out, err := cmd.CombinedOutput()
 		cleanup()
-		if closed := err != nil; closed != row.Want && !pathglobtest.Wider[row] {
+		if closed := err != nil; closed != row.Want && !pathglobtest.Wider(row) {
 			t.Errorf("%q below %q closes %q = %v, want %v: %s", row.Pattern, row.Below, row.Path, closed, row.Want, out)
 		}
 	}

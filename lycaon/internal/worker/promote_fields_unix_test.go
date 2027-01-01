@@ -7,10 +7,12 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -98,6 +100,137 @@ func TestKeepWorkerMergesIndependentText(t *testing.T) {
 	}
 }
 
+// workerVersion completes a worker that left one file with these bytes and permissions. An empty
+// start means that the file was not there.
+func workerVersion(t *testing.T, kind, rel, start, worker string, mode os.FileMode) (*MergeService, string, string) {
+	t.Helper()
+	source := t.TempDir()
+	path := filepath.Join(source, rel)
+	if start != "" {
+		testutil.FailErr(t, "start", os.WriteFile(path, []byte(start), 0644))
+		testutil.FailErr(t, "start mode", os.Chmod(path, 0644))
+	}
+	selector := fixtureMountedSelector()
+	if kind == "live" {
+		selector = nil
+	}
+	f := layeredWorkerAt(t, selector, source, workspace.Filesystem{})
+	if kind == "live" {
+		f.queue.Branches.SetWorkerWorkspaceManager(earlierFormatBranches{f.manager})
+	}
+	task := f.claim(t)
+	w := workerFolder{t: t, root: task.WorkspaceRoot}
+	if kind == "live" {
+		w.writeBytes(rel, []byte(worker))
+		testutil.FailErr(t, "worker mode", os.Chmod(filepath.Join(w.root, rel), mode))
+		f.completeUnsealed(t, task)
+	} else {
+		w.view = requireMountedView(t, f.selector, w.root)
+		f.completeWithChange(t, task, func() {
+			w.writeBytes(rel, []byte(worker))
+			_, err := w.view.Core.SetAttr(w.path(rel), layeredfs.SetAttrRequest{Mode: &mode})
+			testutil.FailErr(t, "worker mode", err)
+		})
+	}
+	return newMergeServiceForFixture(t, f), task.ID, path
+}
+
+func assertLanded(t *testing.T, svc *MergeService, id, path, want string, mode os.FileMode, choices ...api.WorkerPromoteResolution) {
+	t.Helper()
+	result, err := svc.PromoteOverlay(t.Context(), "", id, api.PromoteOverlayInput{Resolutions: choices})
+	if err != nil || result.Status != api.WorkerMergeStatusMerged {
+		t.Fatalf("landing %v %v", result.Status, err)
+	}
+	assertFileHolds(t, path, want)
+	info, err := os.Stat(path)
+	if err != nil || info.Mode().Perm() != mode {
+		t.Fatalf("file mode %v want %v: %v", info, mode, err)
+	}
+}
+
+// A start version without text leaves only whole versions to choose, and the choice is carried out.
+func TestChoiceNeedsNoTextOfTheStart(t *testing.T) {
+	for _, kind := range []string{"checkpoint", "live"} {
+		for name, start := range map[string]string{"binary": "\x89PNG\x00\n", "large": strings.Repeat("x", promoteConflictMaxFileBytes+1)} {
+			t.Run(kind+"/"+name, func(t *testing.T) {
+				svc, id, path := workerVersion(t, kind, "a.txt", start, "worker\n", 0750)
+				testutil.FailErr(t, "project", os.WriteFile(path, []byte("project\n"), 0644))
+				preview, err := svc.PreviewForSession(t.Context(), "", id, PromoteDetailHunks, nil)
+				testutil.FailErr(t, "preview", err)
+				if len(preview.Conflicts) != 1 || preview.Conflicts[0].Reason == api.WorkerPromoteReasonUnreadable {
+					t.Fatalf("conflicts %+v, want one between readable versions", preview.Conflicts)
+				}
+				assertLanded(t, svc, id, path, "worker\n", 0750, api.WorkerPromoteResolution{Path: "a.txt", Action: api.WorkerPromoteResolutionActionKeepTheirs})
+			})
+		}
+	}
+}
+
+// A conflict names the text and the permissions when both sides changed both.
+func TestConflictNamesTextAndPermissions(t *testing.T) {
+	for _, kind := range []string{"checkpoint", "live"} {
+		t.Run(kind, func(t *testing.T) {
+			svc, id, path := workerVersion(t, kind, "a.txt", "1\n2\n3\n", "1\nW\n3\n", 0750)
+			testutil.FailErr(t, "project", os.WriteFile(path, []byte("1\nP\n3\n"), 0644))
+			testutil.FailErr(t, "project mode", os.Chmod(path, 0600))
+			preview, err := svc.PreviewForSession(t.Context(), "", id, PromoteDetailHunks, nil)
+			testutil.FailErr(t, "preview", err)
+			if len(preview.Conflicts) != 1 || len(preview.Conflicts[0].Hunks) != 1 || len(preview.Conflicts[0].Summary) != 2 {
+				t.Fatalf("conflicts %+v, want the lines and both causes", preview.Conflicts)
+			}
+		})
+	}
+}
+
+// A file that both sides added keeps the permissions of the version that lands.
+func TestAddedFileLandsWithItsPermissions(t *testing.T) {
+	const rel, script = "run.sh", "#!/bin/sh\n"
+	for _, kind := range []string{"checkpoint", "live"} {
+		for name, project := range map[string]string{"empty": "", "same": script} {
+			t.Run(kind+"/"+name, func(t *testing.T) {
+				svc, id, path := workerVersion(t, kind, rel, "", script, 0755)
+				testutil.FailErr(t, "project", os.WriteFile(path, []byte(project), 0644))
+				testutil.FailErr(t, "project mode", os.Chmod(path, 0644))
+				var choices []api.WorkerPromoteResolution
+				if kind == "checkpoint" && project != script {
+					choices = append(choices, api.WorkerPromoteResolution{Path: rel, Action: api.WorkerPromoteResolutionActionKeepTheirs})
+				}
+				assertLanded(t, svc, id, path, script, 0755, choices...)
+			})
+		}
+	}
+}
+
+// Both paths say that each side added the file, and give the differing text with a place to settle it.
+func TestDifferentAddedFilesShowWhatDiffers(t *testing.T) {
+	const rel, project, added = "note.txt", "one\nproject\n", "one\nworker\n"
+	for _, kind := range []string{"checkpoint", "live"} {
+		t.Run(kind, func(t *testing.T) {
+			svc, id, path := workerVersion(t, kind, rel, "", added, 0o644)
+			testutil.FailErr(t, "project", os.WriteFile(path, []byte(project), 0o644))
+			testutil.FailErr(t, "project mode", os.Chmod(path, 0o644))
+			preview, err := svc.PreviewForSession(t.Context(), "", id, PromoteDetailHunks, nil)
+			testutil.FailErr(t, "preview", err)
+			if len(preview.Conflicts) != 1 || len(preview.Conflicts[0].Hunks) != 1 {
+				t.Fatalf("conflicts %+v, want one with one place", preview.Conflicts)
+			}
+			want, err := conflictWhy{Cause: checkpoint.CauseBothAdded}.text(t.Context())
+			testutil.FailErr(t, "cause", err)
+			if got := preview.Conflicts[0].Summary; !slices.Contains(got, want) {
+				t.Errorf("causes %q, want %q", got, want)
+			}
+			hunk := preview.Conflicts[0].Hunks[0]
+			if hunk.Primary != project || hunk.Branch != added {
+				t.Errorf("place shows %q and %q", hunk.Primary, hunk.Branch)
+			}
+			assertLanded(t, svc, id, path, "one\nboth\n", 0o644, api.WorkerPromoteResolution{
+				Path: rel, Action: api.WorkerPromoteResolutionActionKeepBoth,
+				Hunks: []api.WorkerPromoteHunkResolution{{StartLine: hunk.StartLine, EndLine: hunk.EndLine, Content: "one\nboth\n"}},
+			})
+		})
+	}
+}
+
 func BenchmarkLiveTextLanding(b *testing.B) {
 	body := func(letter string) []byte {
 		return []byte(strings.Repeat(strings.Repeat(letter, 63)+"\n", promoteConflictMaxFileBytes/64))
@@ -114,12 +247,12 @@ func BenchmarkLiveTextLanding(b *testing.B) {
 				copy(ours[64:], base[64:])
 				copy(theirs[:len(base)-64], base[:len(base)-64])
 			}
-			project := promotePrimarySnapshot{content: ours, exists: true}
-			live := &liveLanding{project: project, worker: promotePrimarySnapshot{content: theirs, exists: true}}
+			project := promotePrimarySnapshot{content: checkpoint.HeldContent(ours), exists: true}
+			live := &liveLanding{project: project, worker: promotePrimarySnapshot{content: checkpoint.HeldContent(theirs), exists: true}}
 			b.ReportAllocs()
 			for b.Loop() {
-				v := assessFileContent(b.Context(), "item", reader, project, live, theirs, true)
-				if v.unread || v.conflict.Reason == api.WorkerPromoteReasonArtifact {
+				v := assessFileContent(b.Context(), "item", reader, project, live, live.worker.content, true)
+				if v.conflict.Reason == api.WorkerPromoteReasonUnreadable || v.conflict.Reason == api.WorkerPromoteReasonArtifact {
 					b.Fatal("did not compare text")
 				}
 			}
