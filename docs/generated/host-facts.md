@@ -12,7 +12,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 |---|---:|
 | OAR core facts | 6 |
 | OAR standard profile facts | 18 |
-| OAR host facts | 997 |
+| OAR host facts | 998 |
 | OAR observation functions | 7 |
 | Reader scalar facts | 103 |
 | Reader fact families | 7 |
@@ -554,6 +554,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 | `paintedwolf.merge_status` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `OVERLAY_BASE_NOT_PENDING (copy)`, `OVERLAY_PROMOTE_NOT_PENDING (copy)`, `REVIEW_OF_NOT_ADMITTED (copy)` |
 | `paintedwolf.mid_turn_citation_attempted` | `bool` | `internal/oar.SessionFacts` (`lycaon/internal/oar/context_facts.go`, `typed_event`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `MID_TURN_NOTE_UNGROUNDED`, `WAIT_HIDDEN_TEXT (copy)` |
 | `paintedwolf.mid_turn_citations_required` | `bool` | `internal/oar.SessionFacts` (`lycaon/internal/oar/context_facts.go`, `typed_event`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `MID_TURN_NOTE_UNGROUNDED`, `WAIT_HIDDEN_TEXT (copy)` |
+| `paintedwolf.mid_turn_dispatch_observed` | `bool` | `internal/oar.SessionFacts` (`lycaon/internal/oar/context_facts.go`, `typed_event`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `WAIT_HIDDEN_TEXT (copy)` |
 | `paintedwolf.mid_turn_evidence_unreadable` | `bool` | `internal/oar.SessionFacts` (`lycaon/internal/oar/context_facts.go`, `typed_event`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `WAIT_HIDDEN_TEXT (copy)` |
 | `paintedwolf.mime` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `REQUEST_DECISION_ARTIFACT_UNSUPPORTED (copy)`, `VIDEO_FORMAT_UNSUPPORTED (copy)` |
 | `paintedwolf.min_required` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | 0 shipped consumers; available to extensions |

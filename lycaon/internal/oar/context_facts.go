@@ -56,6 +56,9 @@ type SessionFacts struct {
 	MidTurnEvidenceUnreadable bool
 	// MidTurnCitationsRequired holds once this intent has citable observations.
 	MidTurnCitationsRequired bool
+	// MidTurnDispatchObserved holds when the handles a refused wait names include
+	// a worker dispatch.
+	MidTurnDispatchObserved bool
 	// MidTurnCitationAttempted holds when the latest unpublished text tried to cite.
 	MidTurnCitationAttempted bool
 	LastAssistant            string

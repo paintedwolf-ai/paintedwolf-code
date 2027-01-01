@@ -517,6 +517,7 @@ var (
 	KeyMergeStatus                              = NewFactKey[string]("paintedwolf.merge_status", oarcore.TypeString)
 	KeyMidTurnCitationAttempted                 = NewFactKey[bool]("paintedwolf.mid_turn_citation_attempted", oarcore.TypeBool)
 	KeyMidTurnCitationsRequired                 = NewFactKey[bool]("paintedwolf.mid_turn_citations_required", oarcore.TypeBool)
+	KeyMidTurnDispatchObserved                  = NewFactKey[bool]("paintedwolf.mid_turn_dispatch_observed", oarcore.TypeBool)
 	KeyMidTurnEvidenceUnreadable                = NewFactKey[bool]("paintedwolf.mid_turn_evidence_unreadable", oarcore.TypeBool)
 	KeyMime                                     = NewFactKey[string]("paintedwolf.mime", oarcore.TypeString)
 	KeyMinRequired                              = NewFactKey[string]("paintedwolf.min_required", oarcore.TypeString)
