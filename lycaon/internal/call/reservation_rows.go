@@ -13,7 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/agentpresence"
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -234,15 +233,7 @@ func (s *ReservationRows) Committed(ctx context.Context, c recordcommits.Commit,
 	}
 }
 
-// Act subjects each path to the approval rule for its operation.
-func (*ReservationRows) Act(r recordrelations.WriteRequest) (string, map[string]any, error) {
-	args := map[string]any{"paths": []any{requestedPath(r)}}
-	switch r.Operation {
-	case "path_reservations.reserve":
-		return toolcontract.ToolHandoffReserve, args, nil
-	case "path_reservations.release":
-		return toolcontract.ToolHandoffRelease, args, nil
-	default:
-		return "", nil, &recordrelations.RequestInvalidError{Table: string(r.Relation), Reason: string(recordrelations.ReasonUnknownOperation)}
-	}
+// Act states the call of the handoff tool that changes the same path.
+func (*ReservationRows) Act(r recordrelations.WriteRequest) (recordcommits.Act, error) {
+	return recordcommits.Act{Args: map[string]any{"paths": []any{requestedPath(r)}}}, nil
 }

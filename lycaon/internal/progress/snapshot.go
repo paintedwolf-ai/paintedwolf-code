@@ -31,6 +31,7 @@ type Snapshot struct {
 	version         string
 	documentVersion uint64
 	nextItemSeq     uint64
+	nextCheckSeq    uint64
 }
 
 // NewSnapshot constructs an in-memory snapshot with cloned rows.
@@ -68,6 +69,12 @@ func (s Snapshot) NextItemSeq() uint64 {
 	return s.nextItemSeq
 }
 
+func (s Snapshot) nextCheck() uint64 { return max(s.nextCheckSeq, 1) }
+
+func (s Snapshot) plan() plan {
+	return plan{rows: slices.Clone(s.Rows), nextItem: s.NextItemSeq(), nextCheck: s.nextCheck()}
+}
+
 // Missing reports whether the snapshot has zero rows.
 func (s Snapshot) Missing() bool { return ProgressMissing(s.Rows) }
 
@@ -85,9 +92,6 @@ func (s Snapshot) Summary() Summary { return Summarize(s.Rows) }
 
 // VisibleSteps returns display-clamped non-optional steps.
 func (s Snapshot) VisibleSteps() []api.ProgressStep { return VisibleSteps(s.Rows) }
-
-// Derive projects up to limit non-optional steps.
-func (s Snapshot) Derive(limit int) ProgressResult { return DeriveProgress(s.Rows, limit) }
 
 // RenderMarkdown formats the snapshot rows as checklist lines.
 func (s Snapshot) RenderMarkdown() string { return RenderMarkdown(s.Rows) }
@@ -111,14 +115,14 @@ func reconciliationEqual(a, b *Reconciliation) bool {
 		slices.Equal(a.Unaccounted, b.Unaccounted)
 }
 
-func snapshotFromDB(runID string, rows []Row, updatedAt string, docVersion, nextSeq uint64) Snapshot {
+func snapshotFromDB(runID string, rows []Row, updatedAt string, docVersion, nextSeq, nextCheck uint64) Snapshot {
 	if nextSeq < 1 {
 		nextSeq = 1
 	}
 	snap := NewSnapshot(runID, rows...)
 	snap.version = updatedAt
 	snap.documentVersion = docVersion
-	snap.nextItemSeq = nextSeq
+	snap.nextItemSeq, snap.nextCheckSeq = nextSeq, nextCheck
 	return snap
 }
 

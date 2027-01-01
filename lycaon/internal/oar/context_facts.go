@@ -82,7 +82,6 @@ type SessionFacts struct {
 type ProgressFacts struct {
 	ProgressOpenItems            int64
 	ProgressHasOpenSteps         bool
-	ProgressReconcileNeeded      bool
 	ProgressClosureArmed         bool
 	ProgressGatedTool            bool
 	ProgressMissing              bool

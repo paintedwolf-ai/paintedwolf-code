@@ -166,7 +166,7 @@ func (a *approvalRationaleAttacher) evidence(ctx context.Context, req toolapprov
 		}
 		if root := strings.TrimSpace(identity.RootSessionID); a.deps.Progress != nil && root != "" {
 			if snapshot, err := a.deps.Progress.Snapshot(ctx, root); err == nil {
-				for _, step := range snapshot.Derive(progress.DefaultProgressCap).Items {
+				for _, step := range snapshot.VisibleSteps() {
 					ev.Plan.Steps = append(ev.Plan.Steps, briefing.PlanStep{Label: step.Label, State: step.State})
 				}
 			}

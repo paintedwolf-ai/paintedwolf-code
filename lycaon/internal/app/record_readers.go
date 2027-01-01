@@ -25,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hostrelations"
 	"github.com/lycaon/lycaon/internal/hostresources"
 	"github.com/lycaon/lycaon/internal/processrelations"
+	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -76,7 +77,9 @@ func (b *serveBuilder) wireRecordReaders() {
 	b.sessions.Manager.ToolContext.AddRootRecordReaderBinder(readers.bindSource)
 	b.sessions.Manager.ToolContext.AddRootRecordReaderBinder(readers.bindGit)
 	if b.storage.Database != nil {
-		b.sessions.Manager.ToolContext.SetRecordReadersForReach(newQuestionReadersBinder(b.storage.Database))
+		b.sessions.Manager.ToolContext.SetRecordReadersForReach(newQuestionReadersBinder(b.storage.Database, func(tctx tools.ToolContext) progress.ContentNow {
+			return checkContent(b.execution.Host.Boundary, tctx)
+		}))
 	}
 }
 
@@ -254,6 +257,9 @@ func (r recordReaders) bindCoordination(ctx context.Context, tctx tools.ToolCont
 
 	if r.boards != nil && r.boards.Findings != nil {
 		deps.Findings = r.boards.Findings
+	}
+	if r.boards != nil && r.boards.Progress != nil && !top.IsWorker {
+		deps.Plan, deps.CheckContent = r.boards.Progress, checkContent(r.host.Boundary, tctx)
 	}
 	if r.security != nil {
 		if capabilities := r.security.Capabilities(); capabilities != nil {
