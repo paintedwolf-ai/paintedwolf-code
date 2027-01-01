@@ -51,6 +51,7 @@ func (m GitMutations) Restore(ctx context.Context, tctx tools.ToolContext, opts 
 	opts.Paths = gitPaths
 	review := gitReview{tc: tctx, boundary: m.Boundary, tool: "git_restore"}
 	reviewed := false
+	opts.Changing = review.changing
 	opts.Review = func(ctx context.Context, files []git.RestoreFile) error {
 		reviewed = true
 		if err := review.review(ctx, files); err != nil {

@@ -3,6 +3,7 @@ package confine
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/pathrule"
@@ -80,5 +81,48 @@ func TestTheBoundaryForACopyDiffersOnlyInTheCopy(t *testing.T) {
 	testutil.FailErr(t, "put another there", os.Mkdir(beside, 0o700))
 	if unchanged() == nil {
 		t.Error("another folder passed for the copy")
+	}
+}
+
+// An answer about a change opens the places of that change where a rule asks. What
+// lies below or beside them, and every place a rule denies, stays as it was.
+func TestTheBoundaryForAChangeDiffersOnlyInWhatWasApproved(t *testing.T) {
+	project, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "resolve the project", err)
+	var places []string
+	for _, name := range []string{"held.txt", "held.txt/below", "sub/held.txt", "data", "data/a.txt", "data/b.txt", "free.txt"} {
+		places = append(places, filepath.Join(project, name))
+	}
+	approved := []string{places[0], places[3], places[4], places[6]}
+	for _, pattern := range []string{"held.txt", "./held.txt", "held.*", "data", "data/**", "**/*.txt"} {
+		for _, asks := range []bool{true, false} {
+			rules := pathrule.For(pattern, pathrule.FoldersIn(nil, project))
+			for i := range rules {
+				rules[i].Asks = asks
+			}
+			boundary := &Confinement{Roots: []string{project}, PathRules: rules}
+			lease, err := BindAction(boundary, EgressCommand{ToolCallID: t.Name()})
+			testutil.FailErr(t, "bind the action", err)
+			changing, unchanged, err := lease.Changing(approved)
+			testutil.FailErr(t, "derive the boundary", err)
+			testutil.FailErr(t, "check the boundary", unchanged())
+			admitted, err := filesystemRules(*boundary)
+			testutil.FailErr(t, "build the admitted rules", err)
+			derived, err := filesystemRules(*changing)
+			testutil.FailErr(t, "build the derived rules", err)
+			for _, place := range places {
+				for _, access := range []FilesystemAccess{AccessRead, AccessWrite} {
+					_, was := admitted.heldBy(access, place)
+					_, is := derived.heldBy(access, place)
+					if want := was && (!asks || !slices.Contains(approved, place)); is != want {
+						t.Errorf("rule %q that asks %t, access %v of %s: held %t, admitted %t, want %t", pattern, asks, access, place, is, was, want)
+					}
+				}
+			}
+			lease.Close(t.Context())
+			if unchanged() == nil {
+				t.Error("the boundary outlives its action")
+			}
+		}
 	}
 }

@@ -102,11 +102,26 @@ func MakeScratch(ctx context.Context, pattern string) (string, func(), error) {
 // MakeScratch made room for. The person's path rules hold for the files in their
 // own place; the caller judges each change there before it makes it.
 func InCopy(ctx context.Context, folder string) (context.Context, error) {
+	return within(ctx, func(lease *confine.ActionLease) (*confine.Confinement, func() error, error) {
+		return lease.InCopy(folder)
+	})
+}
+
+// Changing runs every Git process under ctx with the places open that a person's
+// answer allowed it to change.
+func Changing(ctx context.Context, places []string) (context.Context, error) {
+	return within(ctx, func(lease *confine.ActionLease) (*confine.Confinement, func() error, error) {
+		return lease.Changing(places)
+	})
+}
+
+// within replaces the boundary of the launch on ctx with one derived from it.
+func within(ctx context.Context, derive func(*confine.ActionLease) (*confine.Confinement, func() error, error)) (context.Context, error) {
 	launch, ok := AgentLaunchFrom(ctx)
 	if !ok || launch.Plan.Confinement == nil || launch.Plan.ActionLease == nil {
 		return ctx, nil
 	}
-	boundary, unchanged, err := launch.Plan.ActionLease.InCopy(folder)
+	boundary, unchanged, err := derive(launch.Plan.ActionLease)
 	if err != nil {
 		return nil, err
 	}

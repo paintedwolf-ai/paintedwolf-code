@@ -52,7 +52,9 @@ type GitDiffOpts struct {
 // GitRestoreOpts configures which Git tree receives content and from where.
 // With no mode fields, Git's ordinary default is worktree from index.
 type GitRestoreOpts struct {
-	Review   func(context.Context, []RestoreFile) error
+	Review func(context.Context, []RestoreFile) error
+	// Changing is OperationRequest.Changing.
+	Changing func(ctx context.Context, places []string) (context.Context, error)
 	Paths    []string
 	Source   string
 	Staged   bool
