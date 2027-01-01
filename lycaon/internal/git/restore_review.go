@@ -245,13 +245,9 @@ func (r *restoreReview) prepareFiles(ctx context.Context, dir string, staged, wo
 	if len(ordered) > DefaultGitRestoreMaxPaths {
 		return &RestorePathLimitError{Count: len(ordered), Max: DefaultGitRestoreMaxPaths}
 	}
-	var afterDir string
+	var restored map[string]RestoreContent
 	if worktree {
-		label := "after"
-		if r.source == r.indexTree {
-			label = "before"
-		}
-		afterDir, err = r.checkoutTreePaths(gitstate.Rehearse(ctx), top, label, sourcePaths)
+		restored, err = r.restoredContents(gitstate.Rehearse(ctx), top, sourcePaths)
 		if err != nil {
 			return err
 		}
@@ -266,10 +262,7 @@ func (r *restoreReview) prepareFiles(ctx context.Context, dir string, staged, wo
 			if err != nil {
 				return err
 			}
-			after, err := readRestoreContent(filepath.Join(afterDir, path))
-			if err != nil {
-				return err
-			}
+			after := restored[path]
 			if link != "" && link != r.replacedLink && after.Exists {
 				if err := r.appendReplacedLink(top, prefix, link); err != nil {
 					return err
@@ -335,32 +328,93 @@ func (r *restoreReview) listTreePaths(effect gitstate.Effect, top, label, tree s
 	return selected, nil
 }
 
-func (r *restoreReview) checkoutTreePaths(effect gitstate.Effect, top, label string, selected []string) (string, error) {
-	opts := hermeticOpts(0)
-	opts.IndexFile = filepath.Join(r.scratch, label+".index")
-	for _, path := range selected {
+// attributesTree names a tree whose attributes files are those Git reads when it
+// writes paths: the one on disk where there is one, and otherwise the stored
+// one. It is "" when the files on disk are all there are.
+func (r *restoreReview) attributesTree(effect gitstate.Effect, top string, paths []string) (string, error) {
+	onDisk, onlyStored := map[string]string{}, false
+	for _, path := range paths {
 		for parent := filepath.Dir(path); ; parent = filepath.Dir(parent) {
-			if err := r.captureInput(filepath.Join(top, parent, ".gitattributes")); err != nil {
-				return "", err
+			name := filepath.ToSlash(filepath.Join(parent, ".gitattributes"))
+			if _, seen := onDisk[name]; !seen {
+				place := filepath.Join(top, name)
+				if err := r.captureInput(place); err != nil {
+					return "", err
+				}
+				onDisk[name] = ""
+				if input := r.inputs[place]; input.Exists && input.Mode.IsRegular() {
+					onDisk[name] = place
+				} else if stored, err := readRestoreTreeEntry(effect, top, r.indexTree, name); err != nil {
+					return "", err
+				} else if stored.exists {
+					onlyStored = true
+				}
 			}
 			if parent == "." {
 				break
 			}
 		}
 	}
-	output := filepath.Join(r.scratch, label)
-	if err := os.Mkdir(output, 0o700); err != nil {
+	if !onlyStored {
+		return "", nil
+	}
+	opts := hermeticOpts(0)
+	opts.IndexFile = filepath.Join(r.scratch, "attributes.index")
+	if _, err := changeGit(effect, top, opts, "read-tree", r.indexTree); err != nil {
 		return "", err
 	}
-	// Each path is already an exact index entry; bounded batches avoid argv limits.
-	for start := 0; start < len(selected); start += 100 {
-		end := min(start+100, len(selected))
-		args := append([]string{"checkout-index", "--force", "--prefix=" + output + string(filepath.Separator), "--"}, selected[start:end]...)
-		if _, err := changeGit(effect, top, opts, args...); err != nil {
+	for name, place := range onDisk {
+		if place == "" {
+			continue
+		}
+		object, err := changeGit(effect, top, opts, "hash-object", "-w", "--no-filters", "--", place)
+		if err != nil {
+			return "", err
+		}
+		if _, err := changeGit(effect, top, opts, "update-index", "--add", "--cacheinfo", "100644,"+strings.TrimSpace(string(object))+","+name); err != nil {
 			return "", err
 		}
 	}
-	return output, nil
+	tree, err := changeGit(effect, top, opts, "write-tree")
+	return strings.TrimSpace(string(tree)), err
+}
+
+// restoredContents reads what Git will write at paths from its objects, with the
+// conversions of a checkout. Nothing takes the files' names before the review.
+func (r *restoreReview) restoredContents(effect gitstate.Effect, top string, paths []string) (map[string]RestoreContent, error) {
+	attributes, err := r.attributesTree(effect, top, paths)
+	if err != nil {
+		return nil, err
+	}
+	opts := hermeticOpts(0)
+	if attributes != "" {
+		opts.ExtraConfig = append(opts.ExtraConfig, "attr.tree="+attributes)
+	}
+	links, err := restoreGit(effect, top, hermeticOpts(0), "config", "--type=bool", "--default=true", "core.symlinks")
+	if err != nil {
+		return nil, err
+	}
+	contents := make(map[string]RestoreContent, len(paths))
+	for _, path := range paths {
+		entry, err := readRestoreTreeEntry(effect, top, r.source, path)
+		if err != nil {
+			return nil, err
+		}
+		if !entry.exists {
+			continue
+		}
+		conversion := []string{"--filters", "--path=" + path}
+		if entry.mode&os.ModeSymlink != 0 {
+			conversion = []string{"blob"}
+			if strings.TrimSpace(string(links)) == "false" {
+				entry.mode = 0o644
+			}
+		}
+		if contents[path], err = readRestoreObject(effect, top, opts, entry, conversion...); err != nil {
+			return nil, err
+		}
+	}
+	return contents, nil
 }
 
 // readRestoreWorktree reads the file Git would find at path. Git does not
