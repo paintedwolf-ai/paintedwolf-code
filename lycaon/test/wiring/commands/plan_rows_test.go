@@ -134,6 +134,8 @@ func TestEachChangeOfThePlanIsOneCommitWithItsCount(t *testing.T) {
 		{"replace the plan", "BEGIN; DELETE FROM plan; INSERT INTO plan(label, state) VALUES ('start over', 'done'), ('finish', 'pending'); COMMIT", []string{"p5 done start over", "p6 pending finish"}, []guidance.RowWrites{wrote(9, 0)}},
 		{"say it again", "UPDATE plan SET state = 'pending' WHERE id = 1", append([]string{seededPlan}, rest...), []guidance.RowWrites{wrote(3, 1)}},
 		{"tick an item that is not there", "UPDATE plan SET state = 'done' WHERE id = 99", append([]string{seededPlan}, rest...), []guidance.RowWrites{wrote(3, 0), matchedNothing(recordrelations.WriteFormUpdate)}},
+		{"change an item and remove it", "BEGIN; UPDATE plan SET state = 'na', label = 'given up' WHERE id = 2; DELETE FROM plan WHERE id = 2; COMMIT", append([]string{seededPlan}, rest[1:]...), []guidance.RowWrites{wrote(4, 0)}},
+		{"change an item that was removed", "BEGIN; DELETE FROM plan WHERE id = 1; UPDATE plan SET state = 'na' WHERE id = 1; COMMIT", rest, []guidance.RowWrites{wrote(4, 0), matchedNothing(recordrelations.WriteFormUpdate)}},
 		{"remove an item that is not there", "DELETE FROM plan WHERE label = 'no such item'", append([]string{seededPlan}, rest...), []guidance.RowWrites{wrote(3, 0), matchedNothing(recordrelations.WriteFormDelete)}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
