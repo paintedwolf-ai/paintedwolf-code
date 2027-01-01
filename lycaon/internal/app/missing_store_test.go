@@ -12,10 +12,10 @@ import (
 	"github.com/lycaon/lycaon/internal/app/persistence"
 	"github.com/lycaon/lycaon/internal/app/scanning"
 	"github.com/lycaon/lycaon/internal/configdir"
-	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectremoval"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -82,8 +82,7 @@ func TestStartFinishesRecordedRemovalsAndKeepsEverythingElse(t *testing.T) {
 		return path
 	}
 
-	database, err := db.Open(cfg.DBPath)
-	testutil.FailErr(t, "create the store", err)
+	database := testdbfixture.OpenPath(t, cfg.DBPath)
 	registry := project.NewSQLRegistry(database)
 	deleted, err := registry.Create(t.Context(), project.CreateParams{Draft: true})
 	testutil.FailErr(t, "create the draft to delete", err)

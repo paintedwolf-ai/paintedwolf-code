@@ -112,6 +112,7 @@ var silentMutators = []invariants.Exemption{
 	// Worker and workflow internal receipts and leases.
 	{Call: "check", Finding: "violation", Key: "internal/worker/lease.go:RenewClaim", Reason: "extends a worker job's lease deadline"},
 	{Call: "check", Finding: "violation", Key: "internal/worker/sql_merge_lease.go:RenewMergeApply", Reason: "extends a worker job's merge-apply lease deadline"},
+	{Call: "check", Finding: "violation", Key: "internal/worker/sql_merge_lease.go:ExpireMergeApply", Reason: "ends a worker job's merge-apply lease deadline; the job stays applying"},
 	{Call: "check", Finding: "violation", Key: "internal/worker/sql_query.go:MarkOutcomeDelivered", Reason: "records that a worker outcome reached its parent; the parent's transcript append announces the delivery"},
 	{Call: "check", Finding: "violation", Key: "internal/worker/sql_queue_enqueue.go:RequestCancellation", Reason: "fences a job's claims and outcomes before its runtime stops; the job announces when cancellation settles"},
 	{Call: "check", Finding: "violation", Key: "internal/worker/sql_queue_enqueue.go:RequestClaimCancellation", Reason: "fences one stopped attempt the same way; the job announces when cancellation settles"},
