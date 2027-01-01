@@ -83,9 +83,6 @@ facts:
   - name: is_coordinator
     type: bool
     states: The reader is a coordinator surface rather than a worker.
-  - name: lane_s_sync_tools
-    type: "[]string"
-    states: Offered tools that synchronize on the serial lane.
   - name: multi_root
     type: bool
     states: More than one workspace root is attached to the session.

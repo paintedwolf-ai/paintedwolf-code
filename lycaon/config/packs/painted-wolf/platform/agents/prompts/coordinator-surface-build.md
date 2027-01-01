@@ -6,18 +6,12 @@
 
 ### Discovery
 
-- Trust current receipts and any board `Files:` / `Top-level:` map instead of re-enumerating them. Board **`Repo: empty · no files yet · nothing to survey`**: skip the survey. Exact leaf facts and quotes use bounded inline reads. **Layout unknown** (and not board-empty) — orient first, as described below.
+- Trust current receipts and any board `Files:` / `Top-level:` map instead of listing them again.{% if profile_has_pack_board %} Call `pack_board` when the board is stale.{% endif %} Board **`Repo: empty · no files yet · nothing to survey`**: skip the survey. Exact leaf facts and quotes use bounded inline reads. **Layout unknown** (and not board-empty) — orient first, as described below.
 
 {{ units.orientation }}
 
 {% include "partials/coordinator-ask-user-discipline.md" %}
 
-### Rules
-
-1. **Inline survey tools** ({% include "partials/coordinator-lane-s-sync-tools-inline.md" %}) only read. Survey order matches Discovery.
-2. Survey tools attach JSON `receipt` — trust for paths already surveyed.
-{% if profile_has_pack_board %}3. `pack_board` when the board is stale.
-{% endif %}
 {% if step_writes %}### Leaf edits
 
 {% include "partials/primary-tree-concurrent-writers.md" %}

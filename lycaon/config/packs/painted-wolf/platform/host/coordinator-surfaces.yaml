@@ -59,7 +59,6 @@ implement_synthesis:
   turn_class: open
   card:
     label: wrapup
-    rule: One user report from receipts in this chat.
   exit: report
   prose_finish: true
   floor: [recall, command, python, command_output, read_findings, scan_pack, web_search, fetch_url, render_view, view_image, view_video, update_progress, scan_query, scan_summary, scan_list, scan_compare]
@@ -285,7 +284,7 @@ await_user:
   mode_ref: await-user-input
   turn_class: orchestration
   card:
-    label: waiting for your answer
+    label: waiting for the user's answer
   exit: none
   publishes_mid_turn_text: true
   floor: [recall, command, python, command_output, ask_user, wait, workflow_advance]
@@ -326,7 +325,6 @@ observe_investigate:
   turn_class: orchestration
   card:
     label: investigate
-    rule: Read the project and report; nothing here changes it.
   exit: report
   prose_finish: true
   publishes_mid_turn_text: true
@@ -372,7 +370,6 @@ observe_synthesis:
   turn_class: orchestration
   card:
     label: wrapup
-    rule: One user report from receipts in this chat.
   exit: report
   prose_finish: true
   floor: [recall, command, python, command_output, read_findings, scan_pack, web_search, view_image, view_video, update_progress, scan_query, scan_summary, scan_list, scan_compare]

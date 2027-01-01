@@ -1,5 +1,5 @@
 ## Your assignment
 
-Write or revise plan files for this worker — branch on PLAN_MODE rejects per tool-profile.
+Write or revise plan files, and only those.
 
 {% include "archetypes/plan_write.md" %}

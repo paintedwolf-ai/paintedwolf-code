@@ -47,7 +47,6 @@ var readerFactConstraints = map[string]map[string]string{
 		"step_writes":                srcCoordinatorOnlyFacts,
 		"execution_mode":             srcCoordinatorOnlyFacts,
 		"is_coordinator":             srcWorkerRole,
-		"lane_s_sync_tools":          srcCoordinatorOnlyFacts,
 		"plan_research_depths":       srcPlanFields,
 		"plan_stub_headings":         srcPlanFields,
 		"read_globs":                 srcCoordinatorOnlyFacts,
