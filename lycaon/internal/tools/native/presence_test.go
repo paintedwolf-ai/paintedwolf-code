@@ -33,8 +33,6 @@ func (r *presenceRecorder) Intents(intents []agentpresence.Intent) {
 func (r *presenceRecorder) AwaitingApproval(string)         {}
 func (r *presenceRecorder) Approved()                       {}
 func (r *presenceRecorder) Landed([]agentpresence.Document) {}
-func (r *presenceRecorder) Reserved([]agentpresence.Target) {}
-func (r *presenceRecorder) Released([]agentpresence.Target) {}
 
 func presenceCtx(t *testing.T, files map[string]string) (tools.ToolContext, *presenceRecorder) {
 	t.Helper()

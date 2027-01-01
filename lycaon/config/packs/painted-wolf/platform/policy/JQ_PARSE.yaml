@@ -29,6 +29,6 @@ x-paintedwolf-scenarios:
       format: json
       path: package.json
       profile: implement
-      tool: jq_edit
+      tool: command
     expect_contains:
       - cat FILE

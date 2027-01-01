@@ -65,13 +65,6 @@ var toolPropertyBindings = []ToolPropertyBinding{
 		Read:         func(c InvocationClasses) bool { return c.PayloadChunkable },
 	},
 	{
-		Property:     "handoff",
-		FactName:     "paintedwolf.tool_is_handoff",
-		SourceSymbol: ToolPropertySourceSymbol,
-		Description:  "catalog tool contract owner is handoff",
-		Read:         func(c InvocationClasses) bool { return c.Handoff },
-	},
-	{
 		Property:     "changes_files",
 		FactName:     "paintedwolf.tool_changes_files",
 		SourceSymbol: ToolPropertySourceSymbol,

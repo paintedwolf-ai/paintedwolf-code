@@ -38,10 +38,6 @@ func (e *Metadata) SelectNativeOperations(ctx context.Context, filter platform.T
 	}
 	selected := NativeOperationSelection{definitions: make([]toolcontract.OperationDefinition, 0, len(active))}
 	seen := make(map[string]bool, len(active))
-	surfaceTools, err := surfaceCommandFormTools(filter.SurfaceID)
-	if err != nil {
-		return NativeOperationSelection{}, err
-	}
 	for _, definition := range active {
 		if err := definition.ValidateNativeCommands(); err != nil {
 			return NativeOperationSelection{}, err
@@ -54,9 +50,6 @@ func (e *Metadata) SelectNativeOperations(ctx context.Context, filter platform.T
 		identityAllowed, err := policy.CommandOperationAllowed(ctx, filter.ProfileID, facts.Identity, "")
 		if err != nil {
 			return NativeOperationSelection{}, err
-		}
-		if surfaceTools != nil && toolcontract.CommandFormTool(facts.Identity) && !surfaceTools[facts.Identity] {
-			identityAllowed = false
 		}
 		if !identityAllowed {
 			if selected.identityDenied == nil {
@@ -71,7 +64,7 @@ func (e *Metadata) SelectNativeOperations(ctx context.Context, filter platform.T
 			if err != nil {
 				return NativeOperationSelection{}, err
 			}
-			if !identityAllowed || !surfaceAllowsCommandForm(surfaceTools, command.Name) {
+			if !identityAllowed {
 				allowed = false
 			}
 			if !allowed {

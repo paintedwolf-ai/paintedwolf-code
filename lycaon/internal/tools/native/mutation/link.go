@@ -19,7 +19,7 @@ func runLn(inv *invocation) error {
 	target, link := operands[0], operands[1]
 	bound, err := inv.bindStructured(link)
 	if err != nil {
-		return selectionError(link, err)
+		return err
 	}
 	to := bound.Resolved.Abs
 	info, found, err := bound.Lookup(!inv.flag("-n"))

@@ -29,14 +29,14 @@ func TestCompiledBatchContracts(t *testing.T) {
 }
 
 func TestSameToolBatchIsolation(t *testing.T) {
-	summarize := mustContract(t, "summarize")
+	sameOnly := toolcontract.Contract{Owner: "fixture", Batch: toolcontract.BatchSameTool}
 	read := mustContract(t, "read")
 	grep := mustContract(t, "grep")
-	if !toolcontract.BatchGroupableCalls("summarize", summarize, "summarize", summarize) {
-		t.Fatal("summarize should group with summarize")
+	if !toolcontract.BatchGroupableCalls("same_only", sameOnly, "same_only", sameOnly) {
+		t.Fatal("same-tool batch should group with itself")
 	}
-	if toolcontract.BatchGroupableCalls("summarize", summarize, "read", read) {
-		t.Fatal("summarize must not group with read")
+	if toolcontract.BatchGroupableCalls("same_only", sameOnly, "read", read) {
+		t.Fatal("same-tool batch must not group with read")
 	}
 	if !toolcontract.BatchGroupableCalls("read", read, "grep", grep) {
 		t.Fatal("shared reads should group")
@@ -55,9 +55,6 @@ func TestUnknownToolFailsConservative(t *testing.T) {
 }
 
 func TestCompiledOrderAndLifecycle(t *testing.T) {
-	if got := mustContract(t, "summarize").Order; got != toolcontract.TurnOrderLate {
-		t.Fatalf("summarize order = %v", got)
-	}
 	if got := mustContract(t, "wait").Order; got != toolcontract.TurnOrderTerminal {
 		t.Fatalf("wait order = %v", got)
 	}
@@ -76,7 +73,7 @@ func TestCompiledOrderAndLifecycle(t *testing.T) {
 }
 
 func TestCompiledBoundedInProcess(t *testing.T) {
-	for _, name := range []string{"git_status", "git_diff", "git_log", "git_show", "read", "write", "edit", "grep"} {
+	for _, name := range []string{"git_status", "git_diff", "git_log", "git_show", "read", "write", "grep"} {
 		if !mustContract(t, name).BoundedInProcess {
 			t.Fatalf("%q should be bounded in process", name)
 		}

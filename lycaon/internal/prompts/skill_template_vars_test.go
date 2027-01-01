@@ -120,15 +120,15 @@ func TestSkillVarsCallerShapeSurvivesMerges(t *testing.T) {
 }
 
 func TestSkillVarsWorkerOfferedMarksDeferredLoaded(t *testing.T) {
-	offered := []string{"command", "held_result"}
-	reader := skillTestReader(t, HostFacts{HasGit: true, RootCount: 1}, TurnProjection{ProfileID: "worker_readonly", Offered: offered})
+	offered := []string{"command", "scan_pack"}
+	reader := skillTestReader(t, HostFacts{HasGit: true, RootCount: 1}, TurnProjection{ProfileID: "implement", Offered: offered})
 	vars, err := SkillVars(reader)
 	testutil.FailErr(t, "skill vars", err)
-	if vars["profile_has_held_result"] != true {
-		t.Fatalf("offered deferred tool must render as held: %v", vars["profile_has_held_result"])
+	if vars["profile_has_scan_pack"] != true {
+		t.Fatalf("offered deferred tool must render as held: %v", vars["profile_has_scan_pack"])
 	}
-	if vars["profile_has_held_stop"] != false {
-		t.Fatalf("deferred tool outside Offered must stay requestable: %v", vars["profile_has_held_stop"])
+	if vars["profile_has_scan_list"] != false {
+		t.Fatalf("deferred tool outside Offered must stay requestable: %v", vars["profile_has_scan_list"])
 	}
 	if vars["profile_has_command"] != true {
 		t.Fatalf("sticky tool must render as held: %v", vars["profile_has_command"])

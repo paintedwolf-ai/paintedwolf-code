@@ -33,7 +33,6 @@ type RefusalNotice struct {
 	OriginTool string
 	ToolCallID string
 	Mode       JobMode
-	StartedAt  time.Time
 	Stages     []hostcmd.StageResult
 }
 
@@ -85,7 +84,7 @@ func refusalNoticeLocked(proc *Process) RefusalNotice {
 	return RefusalNotice{
 		Handle: proc.Handle, SessionID: proc.SessionID, ProjectID: proc.ProjectID,
 		OriginTool: proc.originTool, ToolCallID: proc.toolCallID, Mode: proc.mode,
-		StartedAt: proc.startedAt, Stages: append([]hostcmd.StageResult(nil), proc.Stages...),
+		Stages: append([]hostcmd.StageResult(nil), proc.Stages...),
 	}
 }
 
@@ -151,34 +150,31 @@ func (r *Output) UnshownRefusals(sessionID, handle string) int {
 	return max(0, len(proc.confinementLocked().Refusals().Refusals)-proc.refusals.count())
 }
 
-func stampRefusalObservation(originTool, sessionID, handle string, running bool, confinement JobConfinement, refusals confine.SandboxRefusals) confine.Observation {
-	return confine.StampRefusal(originTool, sessionID, confinement.Boundary, confine.RefusalContext{
-		MediatedNetwork:        confinement.Network(),
-		RemotePackageExecution: confinement.Report.RemotePackageExecution,
-		Running:                running,
-		RunningHandle:          handle,
-		Refusals:               refusals,
-	}).Observation
-}
-
-// RefusalObservation returns the job's current confinement refusals, total
-// refusal count, and unshown refusal count for live delivery-time rendering.
+// RefusalObservation returns the confinement refusals of a job while it runs,
+// how many there are and how many of them nothing has shown. An ended job has
+// none here: its end reports them.
 func (r *Registry) RefusalObservation(sessionID, handle string) (obs confine.Observation, total, unshown int, ok bool) {
 	if r == nil {
 		return confine.Observation{}, 0, 0, false
 	}
 	r.jobs.mu.Lock()
 	proc := r.jobs.sessions[strings.TrimSpace(sessionID)][strings.TrimSpace(handle)]
-	if proc == nil {
+	if proc == nil || !proc.running {
 		r.jobs.mu.Unlock()
 		return confine.Observation{}, 0, 0, false
 	}
-	originTool, procSessionID, running := proc.originTool, proc.SessionID, proc.running
+	originTool, procSessionID := proc.originTool, proc.SessionID
 	confinement := proc.confinementLocked()
 	refusals := confinement.Refusals()
 	shown := proc.refusals.count()
 	r.jobs.mu.Unlock()
 	total = len(refusals.Refusals)
 	unshown = max(0, total-shown)
-	return stampRefusalObservation(originTool, procSessionID, proc.Handle, running, confinement, refusals), total, unshown, true
+	return confine.StampRefusal(originTool, procSessionID, confinement.Boundary, confine.RefusalContext{
+		MediatedNetwork:        confinement.Network(),
+		RemotePackageExecution: confinement.Report.RemotePackageExecution,
+		Running:                true,
+		RunningHandle:          proc.Handle,
+		Refusals:               refusals,
+	}).Observation, total, unshown, true
 }

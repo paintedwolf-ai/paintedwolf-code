@@ -30,17 +30,13 @@ func TestBundledToolContractsAreClosed(t *testing.T) {
 	if err := cfg.ValidateToolContracts(); err != nil {
 		t.Fatalf("ValidateToolContracts: %v", err)
 	}
-	if cfg.TurnOrder["summarize"] != nativemanifest.TurnOrderLate ||
-		cfg.TurnOrder["wait"] != nativemanifest.TurnOrderTerminal {
+	if cfg.TurnOrder["wait"] != nativemanifest.TurnOrderTerminal {
 		t.Fatalf("turn_order = %+v", cfg.TurnOrder)
 	}
 	for _, tool := range []string{"fetch_url", "web_search"} {
 		if cfg.BatchPolicy[tool] != nativemanifest.BatchShared || cfg.BatchConcurrencyLimit[tool] != 4 {
 			t.Fatalf("%s batch contract = policy %q cap %d", tool, cfg.BatchPolicy[tool], cfg.BatchConcurrencyLimit[tool])
 		}
-	}
-	if cfg.BatchConcurrencyLimit["summarize"] != 4 {
-		t.Fatalf("summarize batch cap = %d want 4", cfg.BatchConcurrencyLimit["summarize"])
 	}
 }
 
@@ -246,7 +242,7 @@ func TestCommandActivityIsDeclaredByOneManifest(t *testing.T) {
 
 func TestToolPropertiesValidation(t *testing.T) {
 	known := func(tool string) bool {
-		return tool == "read" || tool == "terminal_send" || tool == "python" || tool == "verify"
+		return tool == "read" || tool == "terminal_send" || tool == "python"
 	}
 	valid := nativemanifest.Config{
 		Properties: nativemanifest.ToolProperties{

@@ -188,7 +188,9 @@ func LedgerPathKey(roots CitationRoots, token string, byPath map[string][]string
 	// keyed at another session folder: try each root's spelling at its own
 	// folder and at the current one.
 	for _, r := range roots.Roots {
-		id := ResolvePathIdentity(CitationRoots{Roots: roots.Roots, ActiveRootID: r.ID, ProjectDir: roots.ProjectDir}, token)
+		at := roots
+		at.ActiveRootID = r.ID
+		id := ResolvePathIdentity(at, token)
 		if id.RootID == "" {
 			continue
 		}
@@ -217,7 +219,8 @@ func ResolveCitationFile(roots CitationRoots, token string) (absPath, displayPat
 		return "", "", false
 	}
 	try := func(resolutionRootID string) (string, string, bool) {
-		ctx := CitationRoots{Roots: roots.Roots, ActiveRootID: resolutionRootID, ProjectDir: roots.ProjectDir}
+		ctx := roots
+		ctx.ActiveRootID = resolutionRootID
 		var abs string
 		var display string
 		if len(ctx.Roots) > 0 {

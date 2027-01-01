@@ -134,10 +134,6 @@ func (c Config) ToolContractRows() []ToolContractRow {
 	for _, tool := range c.SurveyNeutral {
 		neutral[strings.TrimSpace(tool)] = true
 	}
-	detach := make(map[string]bool, len(c.DetachAfterBudget))
-	for _, tool := range c.DetachAfterBudget {
-		detach[strings.TrimSpace(tool)] = true
-	}
 	bounded := make(map[string]bool, len(c.BoundedInProcess))
 	for _, tool := range c.BoundedInProcess {
 		bounded[strings.TrimSpace(tool)] = true
@@ -157,12 +153,11 @@ func (c Config) ToolContractRows() []ToolContractRow {
 			AskAllowed:            slices.Contains(c.AskAllowed, tool),
 			Capabilities:          append([]string(nil), c.ExecutionCapabilities[tool]...),
 
-			ChunkablePayload:  chunkable[tool],
-			SurveyNeutral:     neutral[tool],
-			DetachAfterBudget: detach[tool],
-			SessionScope:      strings.TrimSpace(c.SessionScope[tool]),
-			SocketArg:         strings.TrimSpace(c.SocketArg[tool]),
-			BoundedInProcess:  bounded[tool],
+			ChunkablePayload: chunkable[tool],
+			SurveyNeutral:    neutral[tool],
+			SessionScope:     strings.TrimSpace(c.SessionScope[tool]),
+			SocketArg:        strings.TrimSpace(c.SocketArg[tool]),
+			BoundedInProcess: bounded[tool],
 
 			SecretReferenceSurface: strings.TrimSpace(c.SecretReferenceSurface[tool]),
 			SecretReferenceArgs:    append([]string(nil), c.SecretReferenceArgs[tool]...),
@@ -191,8 +186,6 @@ type ToolContractRow struct {
 	ChunkablePayload bool
 	// SurveyNeutral marks a bookkeeping tool that neither observes nor acts.
 	SurveyNeutral bool
-	// DetachAfterBudget marks a read-only tool whose call may outlive its foreground wait.
-	DetachAfterBudget bool
 	// SessionScope is the session shape this tool belongs to, empty for either.
 	SessionScope string
 	// SocketArg names the argument whose AF_UNIX socket the tool dials itself.
@@ -218,7 +211,7 @@ func (c Config) ValidateToolClasses(known func(string) bool) error {
 		if !snakeCaseName(class) {
 			return fmt.Errorf("tool_classes: class name %q is not snake_case", class)
 		}
-		if len(c.ToolClasses[class]) == 0 {
+		if len(c.ToolClasses[class]) == 0 && !c.hasRetiredMember(class) {
 			return fmt.Errorf("tool_classes: class %s lists no tools", class)
 		}
 		if err := validateToolList("tool_classes."+class, c.ToolClasses[class], known); err != nil {
@@ -226,6 +219,15 @@ func (c Config) ValidateToolClasses(known func(string) bool) error {
 		}
 	}
 	return c.validateExecutionReceipts()
+}
+
+func (c Config) hasRetiredMember(class string) bool {
+	for _, classes := range c.RetiredToolClasses {
+		if slices.Contains(classes, class) {
+			return true
+		}
+	}
+	return false
 }
 
 // ValidateRetiredToolClasses requires each retired_tool_classes entry to name

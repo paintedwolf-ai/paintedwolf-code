@@ -141,9 +141,14 @@ func fixtures() []fixture {
 	mcpSilent.Leased = true
 
 	ruleFires := baseFacts(StagePreSpawn)
-	ruleFires.UserRule = &UserRule{Category: "command", Pattern: "git push*", Subject: "git push --tags"}
+	ruleFires.UserRules = []UserRule{{Category: "command", Pattern: "git push*", Subject: "git push --tags"}}
 	ruleSilent := ruleFires
 	ruleSilent.Leased = true
+
+	unreadFires := baseFacts(StagePreSpawn)
+	unreadFires.UnreadStart = "bash"
+	unreadSilent := unreadFires
+	unreadSilent.Leased = true
 
 	actionSetFires := baseFacts(StagePreSpawn)
 	actionSetFires.Ran |= ProducerApprovalRequest
@@ -173,6 +178,7 @@ func fixtures() []fixture {
 		{gate: api.GateFirstHost, posture: PostureStrict, fires: firstHostFires, silent: firstHostSilent},
 		{gate: api.GateMCPUnleased, posture: PostureStrict, fires: mcpFires, silent: mcpSilent},
 		{gate: api.GateUserRule, posture: PostureLight, fires: ruleFires, silent: ruleSilent},
+		{gate: api.GateUnreadCommand, posture: PostureLight, fires: unreadFires, silent: unreadSilent},
 		{gate: api.GateExplicitApprovalRequest, posture: PostureLight, fires: actionSetFires, silent: actionSetSilent},
 		{gate: api.GateCapabilityWidening, posture: PostureStrict, fires: wideningFires, silent: wideningSilent},
 	}

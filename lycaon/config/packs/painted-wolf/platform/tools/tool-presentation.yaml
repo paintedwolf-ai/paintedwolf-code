@@ -95,6 +95,59 @@ fallback_title_keys:
   - refs
 
 retired_tools:
+  jq_edit:
+    label: "Edit JSON"
+    running_label: "Updating document…"
+    kind: write
+    title_keys: [path, dest]
+    path_entry: file
+    activity: {headline: "editing files", salience: defining, role: mutation}
+    noun: path
+  replace_lines:
+    label: "Replace lines"
+    running_label: "Editing lines…"
+    title_keys: [path]
+    path_entry: file
+    activity: {headline: "editing files", salience: defining, role: mutation}
+    noun: path
+  edit:
+    label: "Edit file"
+    running_label: "Editing…"
+    kind: write
+    title_keys: [path]
+    path_entry: file
+    activity: {headline: "editing files", salience: defining, role: mutation}
+    noun: path
+  code_rewrite:
+    label: "Rewrite code"
+    running_label: "Rewriting code…"
+    title_keys: [pattern, paths, path]
+    program_activity: form
+    activity: {headline: "editing files", salience: defining, role: mutation}
+    noun: pattern
+  handoff_release:
+    label: "Release files"
+    title_keys: [paths]
+    activity: {headline: "coordinating", salience: incidental, role: coordination}
+  handoff_release_all:
+    label: "Release files"
+    title_keys: []
+    activity: {headline: "coordinating", salience: incidental, role: coordination}
+  handoff_reserve:
+    label: "Reserve files"
+    title_keys: [paths]
+    activity: {headline: "coordinating", salience: incidental, role: coordination}
+  held_result:
+    label: "Read held result"
+    title_keys: []
+    title_fallback: "Held tool call"
+    activity: {headline: "reading files", salience: incidental, role: investigation}
+    noun: path
+  held_stop:
+    label: "Held call"
+    title_keys: []
+    title_fallback: "Held tool call"
+    activity: {headline: "reading files", salience: incidental, role: investigation}
   parse_evaluation:
     label: "Parse evaluation"
     activity: {headline: "analyzing output", salience: supporting, role: investigation}
@@ -110,9 +163,21 @@ retired_tools:
   state_query:
     label: "Workflow state"
     activity: {headline: "managing workflow", salience: incidental, role: coordination}
+  summarize:
+    label: "Summarize"
+    title_keys: [task, path]
+    program_activity: form
+    activity: {headline: "summarizing source", salience: primary, role: investigation}
+    noun: path
   surface_note:
     label: "Surface note"
     activity: {headline: "coordinating", salience: incidental, role: coordination}
+  survey_repo:
+    label: "Map codebase"
+    title_keys: [bundle, path]
+    program_activity: form
+    activity: {headline: "mapping codebase", salience: primary, role: investigation}
+    noun: path
   workflow_user_feedback:
     label: "Workflow feedback"
     activity: {headline: "coordinating", salience: incidental, role: coordination}
@@ -173,19 +238,6 @@ tools:
     title_keys: [brief]
     running_label: "Reporting round outcome…"
     activity: {headline: "delegating work", salience: primary, role: coordination}
-  held_result:
-    label: "Read held result"
-    title_keys: []
-    running_label: "Reading a held call…"
-    activity: {headline: "reading files", salience: incidental, role: investigation}
-    title_fallback: "Held tool call"
-    noun: path
-  held_stop:
-    label: "Held call"
-    title_keys: []
-    running_label: "Stopping a held call…"
-    activity: {headline: "reading files", salience: incidental, role: investigation}
-    title_fallback: "Held tool call"
   capture_page:
     label: "Capture page"
     title_keys: [caption, url, project_dir]
@@ -203,13 +255,6 @@ tools:
     title_keys: [paths, owner]
     activity: {headline: "managing files", salience: defining, role: mutation}
     noun: path
-  code_rewrite:
-    label: "Rewrite code"
-    running_label: "Rewriting code…"
-    title_keys: [pattern, paths, path]
-    program_activity: form
-    activity: {headline: "editing files", salience: defining, role: mutation}
-    noun: pattern
   copy:
     label: "Copy"
     title_keys: [copies]
@@ -227,14 +272,6 @@ tools:
     title_keys: [path_a, path_b]
     title_format: pair
     activity: {headline: "comparing changes", salience: supporting, role: investigation}
-    noun: path
-  edit:
-    label: "Edit file"
-    running_label: "Editing…"
-    kind: write
-    title_keys: [path]
-    path_entry: file
-    activity: {headline: "editing files", salience: defining, role: mutation}
     noun: path
   extract_archive:
     label: "Extract archive"
@@ -334,18 +371,6 @@ tools:
     title_keys: [pattern, path]
     activity: {headline: "searching codebase", salience: supporting, role: investigation}
     noun: pattern
-  handoff_release:
-    label: "Release files"
-    title_keys: [paths]
-    activity: {headline: "coordinating", salience: incidental, role: coordination}
-  handoff_release_all:
-    label: "Release files"
-    title_keys: []
-    activity: {headline: "coordinating", salience: incidental, role: coordination}
-  handoff_reserve:
-    label: "Reserve files"
-    title_keys: [paths]
-    activity: {headline: "coordinating", salience: incidental, role: coordination}
   jq:
     label: "Query JSON"
     running_label: "Querying JSON…"
@@ -353,14 +378,6 @@ tools:
     path_entry: file
     activity: {headline: "searching codebase", salience: supporting, role: investigation}
     noun: query
-  jq_edit:
-    label: "Edit JSON"
-    running_label: "Updating document…"
-    kind: write
-    title_keys: [path, dest]
-    path_entry: file
-    activity: {headline: "editing files", salience: defining, role: mutation}
-    noun: path
   list_dir:
     label: "List folder"
     running_label: "Listing files…"
@@ -480,13 +497,6 @@ tools:
     running_label: "Rendering view…"
     activity: {headline: "creating visuals", salience: defining, role: inspection}
     title_fallback: "Visual artifact"
-  replace_lines:
-    label: "Replace lines"
-    running_label: "Editing lines…"
-    title_keys: [path]
-    path_entry: file
-    activity: {headline: "editing files", salience: defining, role: mutation}
-    noun: path
   restore_version:
     label: "Restore version"
     running_label: "Restoring file…"
@@ -542,22 +552,6 @@ tools:
     title_keys: []
     activity: {headline: "recording review", salience: primary, role: coordination}
     noun: phase
-  summarize:
-    label: "Summarize"
-    title_keys: [task, path]
-    running_label: "Summarizing…"
-    visibility: long_running
-    program_activity: form
-    activity: {headline: "summarizing source", salience: primary, role: investigation}
-    noun: path
-  survey_repo:
-    label: "Map codebase"
-    title_keys: [bundle, path]
-    running_label: "Surveying…"
-    visibility: long_running
-    program_activity: form
-    activity: {headline: "mapping codebase", salience: primary, role: investigation}
-    noun: path
   skills_read:
     label: "Load skill"
     kind: skill

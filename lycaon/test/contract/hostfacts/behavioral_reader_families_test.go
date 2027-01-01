@@ -8,7 +8,6 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/readerfacts"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/tools/readcaps"
 	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
@@ -278,7 +277,6 @@ func TestReaderVisualShowSpawnAndCatalogFamilyMatrix(t *testing.T) {
 		contractcheck.FailErr(t, "Vars(promote)", err)
 
 		// Verify compile-time catalog constants against their independent source definitions.
-		assertScalar(t, "routing", varsRouting, prompts.ReaderFactNativeEditLimitMiB, int(readcaps.MaxMutationBytes>>20))
 		assertScalar(t, "routing", varsRouting, prompts.ReaderFactRunnerInlineWaitSeconds, int(toolcontract.ProgramInlineWait.Seconds()))
 		assertScalar(t, "routing", varsRouting, prompts.ReaderFactRunnerParkSeconds, int(toolcontract.ProgramParkThreshold.Seconds()))
 

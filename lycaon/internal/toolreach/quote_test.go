@@ -20,7 +20,7 @@ func TestQuoteProgramKeepsLiteralArgumentsUnchanged(t *testing.T) {
 		{[]string{"printf", "%s", "/work/api/file.txt"}, `printf %s /work/api/file.txt`},
 		{[]string{"@not-a-label/x"}, "'@not-a-label/x'"},
 		{[]string{"a b"}, "'a b'"},
-		{[]string{"code-rewrite", "--pattern", "$A", "--rewrite", "$B"}, `code-rewrite --pattern '$A' --rewrite '$B'`},
+		{[]string{"rewrite", "--pattern", "$A", "--rewrite", "$B"}, `rewrite --pattern '$A' --rewrite '$B'`},
 	} {
 		if got := QuoteProgram(tc.words); got != tc.want {
 			t.Errorf("QuoteProgram(%q) = %q, want %q", tc.words, got, tc.want)

@@ -87,7 +87,6 @@ var coordinatorOccurrenceGates = map[string]bool{
 	"workers":                          true, // workers ended with a removed folder in removedFolderVars
 	"evidence_digest":                  true,
 	"command_refusal":                  true,
-	"held_call_handle":                 true, // host-supplied handle of a settled held call
 	"scan_categories":                  true,
 	"scan_findings_count":              true,
 	"scan_id":                          true,

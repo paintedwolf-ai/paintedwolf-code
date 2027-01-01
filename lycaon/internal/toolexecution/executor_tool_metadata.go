@@ -234,8 +234,8 @@ func pruneWatchControlSchema(schema map[string]any, profileID string) map[string
 
 func (e *Metadata) toolVisibleForFilter(ctx context.Context, filter platform.ToolFilter, tool string) bool {
 	if filter.SurfaceID != "" {
-		surfaceTools, err := surfaceCommandFormTools(filter.SurfaceID)
-		if err != nil || (surfaceTools != nil && !surfaceTools[tool]) {
+		listed, err := surfaceTools(filter.SurfaceID)
+		if err != nil || (listed != nil && !listed[tool]) {
 			return false
 		}
 	}

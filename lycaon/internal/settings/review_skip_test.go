@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func newTestReviewStore(t *testing.T, globalRules, projectRules []ContentReviewRule) (*ReviewStore, string) {
@@ -40,7 +41,7 @@ func TestReviewStoreSkipPathDayAndAlwaysPreserveSiblings(t *testing.T) {
 	store, proj := newTestReviewStore(t, nil, []ContentReviewRule{
 		{Tool: "write", Path: "src/a.ts"},
 		{Tool: "write", Path: "src/b.ts"},
-		{Tool: "edit", Path: "src/**"},
+		{Tool: "edit", Path: "lib/**"},
 	})
 	if err := store.SkipPath(llm.SettingsScopeProject, proj, "write", "src/a.ts", ReviewPathSkipModeDay, now); err != nil {
 		t.Fatalf("SkipPath day: %v", err)
@@ -55,7 +56,7 @@ func TestReviewStoreSkipPathDayAndAlwaysPreserveSiblings(t *testing.T) {
 	if got[1].Path != "src/b.ts" || got[1].DisabledUntil != nil {
 		t.Fatalf("sibling src/b.ts altered: %+v", got[1])
 	}
-	if got[2].Tool != "edit" || got[2].Path != "src/**" || got[2].DisabledUntil != nil {
+	if got[2].Tool != "edit" || got[2].Path != "lib/**" || got[2].DisabledUntil != nil {
 		t.Fatalf("unrelated tool rule altered: %+v", got[2])
 	}
 
@@ -64,7 +65,28 @@ func TestReviewStoreSkipPathDayAndAlwaysPreserveSiblings(t *testing.T) {
 	}
 	after := store.Get(llm.SettingsScopeProject, proj).ReviewPaths
 	if len(after) != 2 || after[0].Path != "src/b.ts" || after[1].Tool != "edit" {
-		t.Fatalf("after always = %+v, want [src/b.ts, edit:src/**]", after)
+		t.Fatalf("after always = %+v, want [src/b.ts, edit:lib/**]", after)
+	}
+}
+
+// A saved rule for a retired editing operation holds the same change made by
+// another tool, and skipping that tool's change pauses it.
+func TestReviewRuleForARetiredEditorCoversEveryContentChange(t *testing.T) {
+	now := time.Now().UTC()
+	store, proj := newTestReviewStore(t, nil, []ContentReviewRule{
+		{Tool: "code_rewrite", Path: "src/a.ts"},
+		{Tool: "restore_version", Path: "src/b.ts"},
+	})
+	rules := store.Get(llm.SettingsScopeProject, proj)
+	if !rules.MatchesReviewPath("write", "src/a.ts") {
+		t.Fatal("a write passed the rule saved for a retired editor")
+	}
+	if rules.MatchesReviewPath("write", "src/b.ts") {
+		t.Fatal("a rule for a current tool held another tool")
+	}
+	testutil.FailErr(t, "skip", store.SkipPath(llm.SettingsScopeProject, proj, "write", "src/a.ts", ReviewPathSkipModeDay, now))
+	if store.Get(llm.SettingsScopeProject, proj).MatchesReviewPath("write", "src/a.ts") {
+		t.Fatal("the skipped rule still holds")
 	}
 }
 

@@ -28,7 +28,7 @@ func TestToolContextForCallPreservesCompiledSurface(t *testing.T) {
 		},
 	})
 	base := tools.ToolContext{Source: tools.InvocationSource{EditorReadBases: tools.NewAgentReadBases(map[string]documentcore.ReadBasis{"document": {Revision: 7, Whole: true}})}, Turn: tools.InvocationTurn{TurnSurfaceID: toolcontract.SurfaceImplementInvestigate,
-		TurnToolPlan:         toolsurface.Compile([]string{"read"}, []string{"write", "verify"}),
+		TurnToolPlan:         toolsurface.Compile([]string{"read"}, []string{"write", "web_search"}),
 		TurnOfferedToolNames: []string{"read"},
 		TurnWritePinRootID:   "root-2",
 		TurnWritePinGlobs:    []string{"src/**", "README.md"}},
@@ -53,68 +53,41 @@ func TestToolContextForCallPreservesCompiledSurface(t *testing.T) {
 	}
 }
 
-func TestReorderToolBatchExecutionUsesCatalogOrder(t *testing.T) {
-	calls := []api.ToolCall{
-		{Name: "summarize", Args: map[string]any{"path": "a.go"}},
-		{Name: "read", Args: map[string]any{"path": "b.go"}},
-		{Name: "summarize", Args: map[string]any{"path": "c.go"}},
-	}
-	got := reorderToolBatchExecution(batchTestRegistry(t, "summarize", "read"), calls)
-	want := []string{"read", "summarize", "summarize"}
-	if len(got) != len(want) {
-		t.Fatalf("len = %d want %d", len(got), len(want))
-	}
-	for i, name := range want {
-		if got[i].Name != name {
-			t.Fatalf("got[%d] = %q want %q", i, got[i].Name, name)
-		}
+func TestReorderToolBatchExecutionRunsTerminalCallsLast(t *testing.T) {
+	reg := batchTestRegistry(t, "wait", "read", "grep")
+	got := toolCallNames(reorderToolBatchExecution(reg, []api.ToolCall{{Name: "wait"}, {Name: "read"}, {Name: "grep"}}))
+	if want := []string{"read", "grep", "wait"}; !slices.Equal(got, want) {
+		t.Fatalf("order = %v, want %v", got, want)
 	}
 }
 
-func TestReorderToolBatchExecution_summarizeBeforeWait(t *testing.T) {
-	calls := []api.ToolCall{
-		{Name: "wait", Args: map[string]any{"timeout_ms": 60_000}},
-		{Name: "summarize", Args: map[string]any{"path": "a.go"}},
-		{Name: "read", Args: map[string]any{"path": "b.go"}},
-	}
-	got := reorderToolBatchExecution(batchTestRegistry(t, "wait", "summarize", "read"), calls)
-	want := []string{"read", "summarize", "wait"}
-	for i, name := range want {
-		if got[i].Name != name {
-			t.Fatalf("got[%d] = %q want %q (full=%v)", i, got[i].Name, name, toolCallNames(got))
-		}
-	}
-}
-
-func TestPartitionToolBatchRuns_summarizeIsolatedFromReads(t *testing.T) {
+func TestPartitionToolBatchRuns_sameToolIsolatedFromReads(t *testing.T) {
+	reg := batchTestRegistry(t, "read", "grep")
+	testutil.FailErr(t, "register same_only", reg.RegisterDefinition(tools.Definition{
+		Meta:     tools.ToolMeta{Name: "same_only", ArgsSchema: map[string]any{"type": "object"}},
+		Contract: toolcontract.Contract{Owner: "test", Batch: toolcontract.BatchSameTool, BatchConcurrencyLimit: 4},
+		Handler:  func(context.Context, map[string]any, tools.ToolContext) (string, error) { return "", nil },
+	}))
 	calls := []api.ToolCall{
 		{Name: "read", Args: map[string]any{"path": "a.go"}},
 		{Name: "grep", Args: map[string]any{"pattern": "foo"}},
-		{Name: "summarize", Args: map[string]any{"path": "pkg/"}},
-		{Name: "summarize", Args: map[string]any{"path": "README.md"}},
+		{Name: "same_only", Args: map[string]any{"path": "pkg/"}},
+		{Name: "same_only", Args: map[string]any{"path": "README.md"}},
 	}
-	runs := partitionToolBatchRuns(batchTestRegistry(t, "read", "grep", "summarize"), calls)
+	runs := partitionToolBatchRuns(reg, calls)
 	if len(runs) != 2 {
 		t.Fatalf("runs = %d want 2 (%v)", len(runs), runs)
 	}
 	if !slices.Equal(toolCallNames(runs[0]), []string{"read", "grep"}) {
 		t.Fatalf("run0 = %v want [read grep]", toolCallNames(runs[0]))
 	}
-	if !slices.Equal(toolCallNames(runs[1]), []string{"summarize", "summarize"}) {
-		t.Fatalf("run1 = %v want [summarize summarize]", toolCallNames(runs[1]))
+	if !slices.Equal(toolCallNames(runs[1]), []string{"same_only", "same_only"}) {
+		t.Fatalf("run1 = %v want [same_only same_only]", toolCallNames(runs[1]))
 	}
 }
 
-func TestConcurrentRunLimit_summarizeCapped(t *testing.T) {
-	run := []api.ToolCall{
-		{Name: "summarize"},
-		{Name: "summarize"},
-		{Name: "summarize"},
-	}
-	reg := batchTestRegistry(t, "summarize", "read", "grep")
-	if got := concurrentRunLimit(reg, run); got != 4 {
-		t.Fatalf("summarize concurrency = %d want 4", got)
-	}
+func TestConcurrentRunLimit_readGrepUncapped(t *testing.T) {
+	reg := batchTestRegistry(t, "read", "grep")
 	if got := concurrentRunLimit(reg, []api.ToolCall{{Name: "read"}, {Name: "grep"}}); got != spawn.MaxConcurrentToolCalls {
 		t.Fatalf("read/grep concurrency = %d want %d", got, spawn.MaxConcurrentToolCalls)
 	}

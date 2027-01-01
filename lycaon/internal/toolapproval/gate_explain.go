@@ -75,6 +75,9 @@ func ExplainGate(base ApprovalExplanation, decision *gate.Decision) ApprovalExpl
 		base.What = withDetail(base.What, "this MCP tool has no active approval")
 	case api.GateUserRule:
 		base.What = withDetail(base.What, "your approval rule asks about this")
+	case api.GateUnreadCommand:
+		base.What = withDetail(base.What, "the app cannot tell which command "+CitedValue(decision, "command.started_by")+" starts here")
+		base.IfWrong = "A command that one of your approval rules is about could run without that rule."
 	case api.GateExplicitApprovalRequest:
 		base.What = withDetail(base.What, "this action explicitly requested your approval")
 	case api.GateCapabilityWidening:

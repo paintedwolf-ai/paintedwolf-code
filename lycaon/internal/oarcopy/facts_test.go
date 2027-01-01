@@ -45,7 +45,6 @@ func TestFactsFromDataDoesNotSynthesizeBooleanFlagsFromFreeReason(t *testing.T) 
 		reason   string
 		factName string
 	}{
-		{"bare_repo_scope", "paintedwolf.bare_repo_scope"},
 		{"unpaginated_survey", "paintedwolf.unpaginated_survey"},
 		{"opaque_overflow", "paintedwolf.opaque_overflow"},
 		{"reference_required", "paintedwolf.reference_required"},
@@ -97,10 +96,7 @@ func TestCommandFormOfFollowsCatalog(t *testing.T) {
 		operation string
 		want      string
 	}{
-		{"survey_repo", "repo-map"},
-		{"replace_lines", "replace-lines"},
-		{"code_rewrite", "code-rewrite"},
-		{"edit", "edit"},
+		{"git_commit", "git commit"},
 		{"write", ""},
 		{"grep", ""},
 		{"extract_archive", ""},
@@ -115,8 +111,8 @@ func TestCommandFormOfFollowsCatalog(t *testing.T) {
 }
 
 func TestFactsFromDataDerivesCommandForm(t *testing.T) {
-	got := FactsFromData(map[string]any{"native_operation": "survey_repo"})
-	if got["paintedwolf.command_form"] != "repo-map" {
+	got := FactsFromData(map[string]any{"native_operation": "git_commit"})
+	if got["paintedwolf.command_form"] != "git commit" {
 		t.Fatalf("command leg lost its catalog spelling: %#v", got["paintedwolf.command_form"])
 	}
 	multi := FactsFromData(map[string]any{"native_operation": "write"})
@@ -151,7 +147,7 @@ func TestMissingCapabilityFactsCoverNewestCapabilityFields(t *testing.T) {
 }
 
 func TestCommandRecoveryUsesInvocationIdentity(t *testing.T) {
-	for _, tool := range []string{"command", "write", "edit", ""} {
+	for _, tool := range []string{"command", "write", ""} {
 		facts := FactsFromData(map[string]any{"tool": tool, "command_surface": true})
 		if facts["paintedwolf.command_surface"] != (tool == "command") {
 			t.Fatalf("wrong recovery surface for %q: %v", tool, facts)
@@ -194,27 +190,27 @@ func TestDiagnosticFactsFromDataNeverClassifiesOrForwardsToolProperties(t *testi
 		"paintedwolf.tool_is_task":    true,
 		"tool_payload_chunkable":      true,
 		"paintedwolf.tool_is_program": true,
-		"reason":                      "bare_repo_scope",
+		"reason":                      "unpaginated_survey",
 	})
-	if diag["paintedwolf.bare_repo_scope"] == true {
+	if diag["paintedwolf.unpaginated_survey"] == true {
 		t.Fatal("diagnostic text acquired the authority of a scope observation")
 	}
 	for _, tc := range []struct {
-		path string
-		want bool
+		output string
+		want   bool
 	}{
-		{".", true},
-		{"src", false},
+		{`{"matches":[{"line":1}]}`, true},
+		{"plain text", false},
 	} {
-		code, data := tooloutput.ClassifyEmitReject("summarize", map[string]any{"path": tc.path}, `{"pack":{"size":100}}`, 1)
+		code, data := tooloutput.ClassifyEmitReject("grep", nil, tc.output, 1)
 		if code.IsZero() {
-			t.Fatalf("no overflow for path %q", tc.path)
+			t.Fatalf("no overflow for output %q", tc.output)
 		}
-		for _, reason := range []string{"", "bare_repo_scope", "unrelated"} {
+		for _, reason := range []string{"", "opaque_overflow", "unrelated"} {
 			data["reason"] = reason
 			projected := DiagnosticFactsFromData(data)
-			if got := projected["paintedwolf.bare_repo_scope"]; got != tc.want {
-				t.Errorf("path %q with reason %q: bare repo scope = %v, want %v", tc.path, reason, got, tc.want)
+			if got := projected["paintedwolf.unpaginated_survey"]; got != tc.want {
+				t.Errorf("output %q with reason %q: unpaginated survey = %v, want %v", tc.output, reason, got, tc.want)
 			}
 		}
 	}
@@ -226,7 +222,6 @@ func TestDiagnosticFactsFromDataNeverClassifiesOrForwardsToolProperties(t *testi
 		"paintedwolf.tool_is_state",
 		"paintedwolf.tool_is_delegation",
 		"paintedwolf.tool_is_python",
-		"paintedwolf.tool_is_handoff",
 	} {
 		if val, exists := diag[fact]; exists {
 			t.Errorf("DiagnosticFactsFromData leaked tool property %s = %#v", fact, val)
