@@ -86,5 +86,5 @@ func nativeFixtureTools(t *testing.T) []tools.ToolMeta {
 	executor := toolexecution.NewExecutor(toolprofiles.NewProfilePolicyEngine(boundary), registry, toolprofiles.DefaultToolProfileID)
 	metas, err := executor.Metadata.List(context.Background(), platform.ToolFilter{ProfileID: "coordinator"})
 	contractcheck.FailErr(t, "list fixture tools", err)
-	return withLargestPhaseVerdictCall(t, metas)
+	return metas
 }

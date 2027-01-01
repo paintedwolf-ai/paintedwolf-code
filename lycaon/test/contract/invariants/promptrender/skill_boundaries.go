@@ -205,7 +205,7 @@ func skillBoundaryAuthorities(stock *Stock, coordPairs []coordRep, loaded []skil
 		// covers deferred command, leaving only schema
 		// overrides and all-runners-deferred here.
 		{"command-only", prompts.CoordinatorProfileID, api.SessionPostureBuild, stock.Profiles, []string{"command"}, nil, nil, skillsByName("prepare-a-release"), 1, true, false, false, ""},
-		{"readonly-worker-branch", "implement", api.SessionPostureSpec, roProfiles, []string{"command", "complete_leg"}, nil, map[string]map[string]any{"command": narrowRoCmd}, nil, 1, true, true, false, ""},
+		{"readonly-worker-branch", "implement", api.SessionPostureSpec, roProfiles, []string{"command"}, nil, map[string]map[string]any{"command": narrowRoCmd}, nil, 1, true, true, false, ""},
 		{"web-search-without-fetch", prompts.CoordinatorProfileID, api.SessionPostureBuild, stock.Profiles, []string{"web_search"}, nil, nil, nil, 1, true, false, true, ""},
 		{"terminal-open-without-command", prompts.CoordinatorProfileID, api.SessionPostureBuild, stock.Profiles, []string{"terminal_open", "secret_generate", "secret_list"}, nil, nil, skillsByName("use-secrets-without-reading-them"), 1, true, false, false, ""},
 		{"browser-without-command-stop", prompts.CoordinatorProfileID, api.SessionPostureBuild, stock.Profiles, []string{"command", "page_open", "page_snapshot", "page_act", "page_close", "capture_page", "measure_page", "render_view", "view_image", "view_video", "wait"}, nil, nil, nil, 1, true, false, false, ""},

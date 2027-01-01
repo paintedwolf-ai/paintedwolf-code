@@ -151,7 +151,7 @@ func (s *Rows) Start(ctx context.Context, id string) error {
 	return queries.FailScanRequest(ctx, db.FailScanRequestParams{ID: id, Error: err.Error()})
 }
 
-func (s *Rows) run(ctx context.Context, stored db.ScanRequest) error {
+func (s *Rows) run(ctx context.Context, stored db.ScanRequests) error {
 	var what start
 	if err := json.Unmarshal([]byte(stored.StartJson), &what); err != nil {
 		return fmt.Errorf("read scan request: %w", err)

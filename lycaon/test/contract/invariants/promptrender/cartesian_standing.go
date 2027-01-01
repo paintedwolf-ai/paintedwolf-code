@@ -745,7 +745,7 @@ func runWorkerPersonaAndInjectMatrix(
 				withResources["agent_host_resources"] = []map[string]any{
 					{"category": "Runtime", "resources": []map[string]any{{"id": "python3", "access": "allow"}}},
 				}
-				withResources["finish_note"] = "Return evidence handles in complete_leg."
+				withResources["finish_note"] = "Name the evidence handles in your result."
 				variants = append(variants, withResources)
 			}
 			if readerFact(auth.Reader, "can_request_command_verify") {

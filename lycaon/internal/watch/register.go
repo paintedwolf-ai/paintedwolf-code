@@ -422,7 +422,6 @@ func buildRegisterReceipt(reg Registration, pending int) RegisterReceipt {
 		Delivery:       reg.Lifecycle.Delivery,
 		Destination:    reg.Owner.Destination(),
 		ExpiresAt:      reg.Lifecycle.ExpiresAt.UTC().Format(time.RFC3339),
-		WaitCondition:  watchMatchCondition(reg.Handle),
 		PendingMatches: pending,
 		Hint:           "When you need this result, pass this condition to wait.",
 	}
@@ -496,11 +495,6 @@ func enforceExplicitCapacityTx(ctx context.Context, tx *sql.Tx, owner Owner) err
 // watchHandle is the session-scoped handle of the watch allocated seq.
 func watchHandle(seq int) string {
 	return fmt.Sprintf("watch-%d", seq)
-}
-
-// watchMatchCondition is the wait condition a registration receipt offers.
-func watchMatchCondition(handle string) awaitstore.Condition {
-	return awaitstore.Condition{Kind: ConditionWatchMatch, Handles: []string{handle}}
 }
 
 // ensureSessionStateTx gives the session its row before something is recorded in

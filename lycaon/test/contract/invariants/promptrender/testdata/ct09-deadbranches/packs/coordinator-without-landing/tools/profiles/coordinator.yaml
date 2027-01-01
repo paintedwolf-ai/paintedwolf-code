@@ -3,6 +3,8 @@ description: Coordinator that restores files, reaches the network read-only and 
 command_effects: [read_only, network_egress]
 command_tokens: [session-owned-process-control, await-host-condition, loopback-probe, register-subscription]
 record_write_operations:
+  - rejections.insert
+  - shelvings.insert
   - plan.insert
   - plan.update
   - plan.remove
@@ -25,9 +27,6 @@ tools:
   pack_board: sticky
   worker_cancel: sticky
   worker_history: sticky
-  reject_overlay: sticky
-  preview_overlay: sticky
-  shelve_overlay: sticky
   restore_version: true
   web_search: sticky
   fetch_url: sticky

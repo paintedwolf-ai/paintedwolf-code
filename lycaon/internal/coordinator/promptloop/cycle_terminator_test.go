@@ -29,7 +29,7 @@ func TestExecuteToolCallsInTurnHostDecoratedCycleTerminator(t *testing.T) {
 		toolOutput string
 	}{
 		{name: "worker decision", tool: "command", turn: &tools.TurnEffect{Kind: recordrelations.TurnEnds, Operation: "decision_requests.insert"}, toolOutput: "asked"},
-		{name: "worker completion", tool: "complete_leg", toolOutput: `{"recorded":true}`},
+		{name: "worker delivery", tool: "command", turn: &tools.TurnEffect{Kind: recordrelations.TurnEnds, Operation: "deliveries.insert"}, toolOutput: "delivered"},
 		{name: "question to the person", tool: "command", turn: &tools.TurnEffect{Kind: recordrelations.TurnParks, Operation: "user_questions.insert"}, toolOutput: "asked"},
 		{name: "wait", tool: "wait", toolOutput: `{"status":"sleeping"}`},
 	}
@@ -192,23 +192,21 @@ func TestUnreadHoldEndsTheBatchWithItsReason(t *testing.T) {
 }
 
 // A call written before an instruction was read does not start, and the worker
-// goes on to read it. A report that stands alone still goes out.
+// goes on to read it.
 func TestWaitingInstructionKeepsOlderCallsFromStarting(t *testing.T) {
 	for name, tc := range map[string]struct {
 		arrivesAfter int
 		tools        []string
 		ran          int
 	}{
-		"before the first call":     {0, []string{"web_search", "web_search"}, 0},
-		"between two calls":         {1, []string{"command", "command"}, 1},
-		"after calls run together":  {1, []string{"web_search", "web_search", "command"}, 2},
-		"before a report":           {0, []string{toolcontract.ToolCompleteLeg}, 1},
-		"after work, with a report": {0, []string{"web_search", toolcontract.ToolCompleteLeg}, 0},
+		"before the first call":    {0, []string{"web_search", "web_search"}, 0},
+		"between two calls":        {1, []string{"command", "command"}, 1},
+		"after calls run together": {1, []string{"web_search", "web_search", "command"}, 2},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var started atomic.Int32
 			reg := toolstest.NewRegistry()
-			for _, tool := range []string{"web_search", "command", toolcontract.ToolCompleteLeg} {
+			for _, tool := range []string{"web_search", "command"} {
 				testutil.FailErr(t, "register "+tool, reg.Register(tool, func(context.Context, map[string]any, tools.ToolContext) (string, error) {
 					started.Add(1)
 					return `{"recorded":true}`, nil
@@ -372,7 +370,7 @@ func TestWorkerDecisionSettlesUnattemptedCompletion(t *testing.T) {
 		return "asked", nil
 	}))
 	completed := false
-	testutil.FailErr(t, "register completion", reg.Register("complete_leg", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+	testutil.FailErr(t, "register completion", reg.Register("wait", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
 		completed = true
 		return `{ "recorded": true }`, nil
 	}))
@@ -384,7 +382,7 @@ func TestWorkerDecisionSettlesUnattemptedCompletion(t *testing.T) {
 			AppendMessages: func(context.Context, string, ...api.Message) error { return nil },
 		},
 	})
-	calls := []api.ToolCall{{ID: "decision", Name: "command"}, {ID: "completion", Name: "complete_leg"}}
+	calls := []api.ToolCall{{ID: "decision", Name: "command"}, {ID: "completion", Name: "wait"}}
 	sess := &api.Session{ID: "worker", ParentSessionID: "parent"}
 	history := []api.Message{{ID: "assistant", Role: api.MessageRoleAssistant, ToolCalls: calls}}
 	batchResult, err := loop.Batch.executeToolCallsInTurn(t.Context(), sess, sess.ID, calls, tools.ToolContext{}, history, "implement", "assistant", "", nil)

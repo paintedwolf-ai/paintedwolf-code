@@ -211,7 +211,6 @@ func TestSecretCanaryNeverEchoedByAnyReferenceTool(t *testing.T) {
 	})
 	program.Runtime.Projector.SetManagedSecretGeneration(service.ScreeningGeneration)
 	program.Background.Output.SetCaptureProjector(program.Runtime.Projector)
-	testutil.FailErr(t, "register command output", registry.Register("command_output", (&command.CommandOutputTool{Registry: program.Background}).Run))
 	programExecutor.SetProgramEntry("command", command.CaptureInvocation)
 	testutil.FailErr(t, "register program command", program.Runtime.Registry.Register("command", programCommand.Run))
 	testutil.FailErr(t, "register command", registry.Register("command", capturedCommand.Run))
@@ -347,9 +346,13 @@ func runCanaryHarnessCall(
 		case <-ctx.Done():
 			t.Fatal("program completion not published")
 		}
-		out, err = program.Invoke(t, ctx, "command_output", map[string]any{"handle": jobs[0].ProcessID, "cursor": float64(0)}, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
-			return executor.Invoke(ctx, "command_output", args, tc)
-		})
+		read, readErr := program.Background.Output.ReadCommandOutput(ctx, program.Session, jobs[0].ProcessID, 0)
+		testutil.FailErr(t, "read program job", readErr)
+		out = ""
+		for _, chunk := range read.Output.Chunks {
+			out += chunk.Text
+		}
+
 	}
 	if err != nil && toolrejection.AsToolReject(err) == nil && !strings.HasPrefix(tool, "mcp_") {
 		t.Fatalf("%s (%s): %v", tool, call.scheme, err)

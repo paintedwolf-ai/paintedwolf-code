@@ -123,15 +123,7 @@ func runP35ResultChangesNotAdmittedMatrix(
 		{workerstate.Facts{Latest: &workerstate.Round{Settled: true, Reported: true}}, false},
 		{workerstate.Facts{Closed: true, Latest: &workerstate.Round{Settled: true, Reported: true}}, false},
 	}
-	opTools := []struct {
-		op   workerstate.Operation
-		tool string
-	}{
-		{workerstate.OpPreview, "preview_overlay"},
-		{workerstate.OpPromote, "promote_overlay"},
-		{workerstate.OpReject, "reject_overlay"},
-		{workerstate.OpShelve, "shelve_overlay"},
-	}
+	ops := []workerstate.Operation{workerstate.OpPreview, workerstate.OpPromote, workerstate.OpReject, workerstate.OpShelve}
 	for _, cell := range cells {
 		for _, wc := range workerCases {
 			view := workerstate.Derive(wc.facts)
@@ -148,13 +140,13 @@ func runP35ResultChangesNotAdmittedMatrix(
 						PromotionInFlight:   inFlight,
 					}
 					admitted := workerstate.DeriveResult(wc.facts, rf)
-					for _, ot := range opTools {
-						if slices.Contains(admitted, ot.op) {
+					for _, op := range ops {
+						if slices.Contains(admitted, op) {
 							continue
 						}
 						ref := &workerops.Refusal{
 							Worker:        "parser-fix",
-							Op:            ot.op,
+							Op:            op,
 							View:          view,
 							ChangedResult: "result-p35",
 							ResultScoped:  true,
@@ -162,11 +154,11 @@ func runP35ResultChangesNotAdmittedMatrix(
 							ResultFacts:   rf,
 						}
 						var reject *toolrejection.ToolReject
-						if !errors.As(worker.ToolRejectFromError(ot.tool, "parser-fix", "", ref, "result-p35"), &reject) {
+						if !errors.As(worker.ToolRejectFromError("command", "parser-fix", "", ref, "result-p35"), &reject) {
 							continue
 						}
-						obs := harness.ObserveRejectedTool(ctx, cell, ot.tool, map[string]any{"overlay_id": "result-p35"}, reject)
-						lbl := fmt.Sprintf("oar/RESULT_CHANGES_NOT_ADMITTED:%s:%s:unsettled=%t:inflight=%t:%s (%s)", view.State, change, wc.laterUnsettled, inFlight, ot.op, cell.Label)
+						obs := harness.ObserveRejectedTool(ctx, cell, "command", nil, reject)
+						lbl := fmt.Sprintf("oar/RESULT_CHANGES_NOT_ADMITTED:%s:%s:unsettled=%t:inflight=%t:%s (%s)", view.State, change, wc.laterUnsettled, inFlight, op, cell.Label)
 						checkRefusal(lbl, cell, obs, reject.Data)
 					}
 				}

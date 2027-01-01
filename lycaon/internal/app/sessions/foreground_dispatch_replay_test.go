@@ -92,9 +92,7 @@ func TestForegroundDispatchScreensRotatedCredentialDuringCommandPublication(t *t
 			commandCtx, stopCommand := context.WithCancel(t.Context())
 			defer stopCommand()
 			handle := promoteReplayCommand(t, commandCtx, h, root, sibling, gate)
-			_ = h.runAgentToolTurn(t.Context(), api.ToolCall{ID: "replay-wait", Name: "wait", Args: map[string]any{
-				"until_complete": true, "conditions": []any{map[string]any{"kind": "process_done", "handles": []any{handle}}},
-			}})
+			h.takeUp(t.Context(), "replay-wait", handle)
 			leases, err := h.waitStore.Active(t.Context())
 			testutil.FailErr(t, "read parked command lease", err)
 			if len(leases) != 1 {

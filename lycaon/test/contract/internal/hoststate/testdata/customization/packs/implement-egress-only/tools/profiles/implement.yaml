@@ -3,6 +3,7 @@ description: Implementer whose commands may only read and reach the network, wit
 command_effects: [read_only, network_egress]
 command_tokens: [session-owned-process-control, await-host-condition, loopback-probe, register-subscription]
 record_write_operations:
+  - deliveries.insert
   - decision_requests.insert
 tools:
   pack_board: sticky
@@ -10,7 +11,6 @@ tools:
   web_search: true
   fetch_url: true
   command: sticky
-  complete_leg: sticky
   skills_read: sticky
   terminal_snapshot: sticky
 deny_tools:

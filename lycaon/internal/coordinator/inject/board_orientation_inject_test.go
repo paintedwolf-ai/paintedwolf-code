@@ -180,7 +180,7 @@ func TestRenderBoardOrientationInject_PackBoardPairedWitnesses(t *testing.T) {
 		WebSearch: true,
 	}, prompts.TurnProjection{
 		ProfileID: "implement",
-		Offered:   []string{"command", "complete_leg"},
+		Offered:   []string{"command"},
 		Declared:  true,
 	})
 	testutil.FailErr(t, "worker reader", err)

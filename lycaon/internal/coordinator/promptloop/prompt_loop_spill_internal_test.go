@@ -68,7 +68,7 @@ func TestTruncateToolResultForSessionOverlaySpillsUnderProject(t *testing.T) {
 	for _, job := range []string{"job-1", "job-2"} {
 		tail := `{"result_handle":"w-` + job + `","conflicts":[{"path":"a.go"}],"mode":"preview"}`
 		payload := strings.Repeat("x", (512<<10)+len(tail)+64) + tail
-		got := loop.Tools.truncateToolResultForSession(t.Context(), "preview_overlay", toolResultStorageProjection{content: payload}, payload, 4096, 0, &api.Session{
+		got := loop.Tools.truncateToolResultForSession(t.Context(), "command", toolResultStorageProjection{content: payload}, payload, 4096, 0, &api.Session{
 			ID:        "s1",
 			ProjectID: "proj-spill",
 		})
