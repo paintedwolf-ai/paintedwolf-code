@@ -24,9 +24,6 @@ var declaredReaderFactScalarNames = []string{
 	"can_spawn_workers",
 	"caps.vision",
 	"card_may_dispatch",
-	"card_may_edit",
-	"card_may_run",
-	"card_only_tools",
 	"command_external_hidden",
 	"command_external_shown",
 	"command_on_floor",
@@ -82,6 +79,7 @@ var declaredReaderFactScalarNames = []string{
 	"session_mode",
 	"session_records",
 	"session_scratch_dir",
+	"step_writes",
 	"surface_card_label",
 	"surface_card_rule",
 	"surface_id",
@@ -121,9 +119,6 @@ var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
 	"can_spawn_workers":                   {Name: "can_spawn_workers", Type: "bool", States: "At least one worker agent is spawnable in the active roster."},
 	"caps.vision":                         {Name: "caps.vision", Type: "bool", States: "The active model accepts image inputs."},
 	"card_may_dispatch":                   {Name: "card_may_dispatch", Type: "bool", States: "The surface card can dispatch worker tasks."},
-	"card_may_edit":                       {Name: "card_may_edit", Type: "bool", States: "This step can change project files."},
-	"card_may_run":                        {Name: "card_may_run", Type: "bool", States: "This step can run commands that do more than read."},
-	"card_only_tools":                     {Name: "card_only_tools", Type: "[]string", States: "Surface card tool list when the surface offers a fixed read-only floor."},
 	"command_external_hidden":             {Name: "command_external_hidden", Type: "bool", States: "The explicit external selector on command is hidden for this session."},
 	"command_external_shown":              {Name: "command_external_shown", Type: "bool", States: "The explicit external selector on command is visible for this session."},
 	"command_on_floor":                    {Name: "command_on_floor", Type: "bool", States: "Command is immediately offered on the floor without request_tools."},
@@ -179,6 +174,7 @@ var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
 	"session_mode":                        {Name: "session_mode", Type: "string", States: "Active session mode (agent or ask)."},
 	"session_records":                     {Name: "session_records", Type: "string", States: "Quoted sqlite3 operand of the session records when this reader can query messages and observations there; empty otherwise."},
 	"session_scratch_dir":                 {Name: "session_scratch_dir", Type: "string", States: "Session-private scratch directory path when allocated."},
+	"step_writes":                         {Name: "step_writes", Type: "string", States: "Where the tools of this step may change files. project is every project path, named is the paths in write_globs only, empty is nowhere."},
 	"surface_card_label":                  {Name: "surface_card_label", Type: "string", States: "Human-readable label for the active coordinator surface card."},
 	"surface_card_rule":                   {Name: "surface_card_rule", Type: "string", States: "Operating rule summary for the active coordinator surface card."},
 	"surface_id":                          {Name: "surface_id", Type: "string", States: "Active coordinator surface identifier."},
@@ -248,9 +244,6 @@ var (
 	ReaderFactCanSpawnWorkers                 = ReaderScalarKey[bool]{Name: "can_spawn_workers", Type: "bool"}
 	ReaderFactCapsVision                      = ReaderScalarKey[bool]{Name: "caps.vision", Type: "bool"}
 	ReaderFactCardMayDispatch                 = ReaderScalarKey[bool]{Name: "card_may_dispatch", Type: "bool"}
-	ReaderFactCardMayEdit                     = ReaderScalarKey[bool]{Name: "card_may_edit", Type: "bool"}
-	ReaderFactCardMayRun                      = ReaderScalarKey[bool]{Name: "card_may_run", Type: "bool"}
-	ReaderFactCardOnlyTools                   = ReaderScalarKey[[]string]{Name: "card_only_tools", Type: "[]string"}
 	ReaderFactCommandExternalHidden           = ReaderScalarKey[bool]{Name: "command_external_hidden", Type: "bool"}
 	ReaderFactCommandExternalShown            = ReaderScalarKey[bool]{Name: "command_external_shown", Type: "bool"}
 	ReaderFactCommandOnFloor                  = ReaderScalarKey[bool]{Name: "command_on_floor", Type: "bool"}
@@ -306,6 +299,7 @@ var (
 	ReaderFactSessionMode                     = ReaderScalarKey[string]{Name: "session_mode", Type: "string"}
 	ReaderFactSessionRecords                  = ReaderScalarKey[string]{Name: "session_records", Type: "string"}
 	ReaderFactSessionScratchDir               = ReaderScalarKey[string]{Name: "session_scratch_dir", Type: "string"}
+	ReaderFactStepWrites                      = ReaderScalarKey[string]{Name: "step_writes", Type: "string"}
 	ReaderFactSurfaceCardLabel                = ReaderScalarKey[string]{Name: "surface_card_label", Type: "string"}
 	ReaderFactSurfaceCardRule                 = ReaderScalarKey[string]{Name: "surface_card_rule", Type: "string"}
 	ReaderFactSurfaceID                       = ReaderScalarKey[string]{Name: "surface_id", Type: "string"}
