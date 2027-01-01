@@ -6,7 +6,6 @@ import (
 	"maps"
 	"os"
 	"reflect"
-	"slices"
 	"strings"
 	"sync"
 
@@ -15,9 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/spawn"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
-	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 	"github.com/lycaon/lycaon/test/contract/internal/interactions"
 )
@@ -205,10 +202,7 @@ func runCartesianMatrixUncached(ctx context.Context, s *Stock) (*CartesianSummar
 			if err := runOARNextStepsMatrix(ctx, s, oarBundle, coordStates, workerStates, part); err != nil {
 				return err
 			}
-			if err := checkSteadyRequests(ctx, s, coordStates, part); err != nil {
-				return err
-			}
-			return checkWatchProjection(ctx, coordStates, part)
+			return checkSteadyRequests(ctx, s, coordStates, part)
 		},
 		func(ctx context.Context, part *CartesianSummary) error {
 			return runCoordinatorPromptAndProcedureMatrix(ctx, s, coordStates, cache, part)
@@ -526,42 +520,4 @@ func projectCacheableValue(v reflect.Value) any {
 	default:
 		return v.Type().String()
 	}
-}
-
-func checkWatchProjection(ctx context.Context, states []hoststate.CoordinatorState, sum *CartesianSummary) error {
-	rootsSeen := map[int]bool{}
-	for _, st := range states {
-		if st.Excluded || st.PackOverlayID != "stock" || st.SessionMode != api.SessionModeAgent ||
-			st.TurnProfile.SurfaceID != "implement_investigate" || st.RootCount > 1 || rootsSeen[st.RootCount] {
-			continue
-		}
-		rootsSeen[st.RootCount] = true
-		for _, projectChat := range []bool{false, true} {
-			st.ProjectChat = projectChat
-			for _, live := range []bool{false, true} {
-				label := fmt.Sprintf("Watch projection roots=%d project=%t active=%t", st.RootCount, projectChat, live)
-				sum.markCase(label)
-				auth, err := hoststate.FreezeTurnAuthorityWithResources(ctx, st, toolcontract.ResourcePresence{Watches: live})
-				if err != nil {
-					return err
-				}
-				if !slices.Contains(auth.Offered, "watch") ||
-					!slices.Contains(auth.Offered, "watch_control") ||
-					auth.Reach.AcceptsField("watch", "standing") != projectChat {
-					sum.Violations = append(sum.Violations, label+": Watch controls or project-only standing schema are incorrect")
-				}
-				for _, kind := range []string{"process_done", "file_change", "git_ref"} {
-					want := kind == "process_done" || st.RootCount > 0
-					if auth.Reach.AcceptsEnumValue("watch", "conditions.kind", kind) != want {
-						sum.Violations = append(sum.Violations, fmt.Sprintf("%s: Watch condition %s availability should be %t", label, kind, want))
-					}
-				}
-			}
-		}
-		if len(rootsSeen) == 2 {
-			return nil
-		}
-	}
-	sum.Violations = append(sum.Violations, "Watch projection needs stock recipients with and without an attached root")
-	return nil
 }

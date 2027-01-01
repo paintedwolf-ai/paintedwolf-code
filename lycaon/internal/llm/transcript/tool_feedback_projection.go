@@ -92,8 +92,7 @@ func invocationFeedback(result *api.ToolResult) (json.RawMessage, bool) {
 		Code             string               `json:"code,omitempty"`
 		SourceRevision   string               `json:"source_revision,omitempty"`
 		SourceRootDigest string               `json:"source_root_digest,omitempty"`
-		SourceVerdict    string               `json:"source_verdict,omitempty"`
-	}{receipt.ID, receipt.Tool, receipt.ToolCallID, receipt.Status, receipt.Invoked, code, receipt.SourceRevision, receipt.SourceRootDigest, receipt.SourceVerdict})
+	}{receipt.ID, receipt.Tool, receipt.ToolCallID, receipt.Status, receipt.Invoked, code, receipt.SourceRevision, receipt.SourceRootDigest})
 	if err != nil || len(body) > maxInvocationFeedbackBytes {
 		return nil, true
 	}
