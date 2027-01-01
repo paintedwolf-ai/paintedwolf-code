@@ -2,7 +2,6 @@
 name: BoardDetailLevel
 go_const_prefix: BoardDetailLevel
 description: How much board detail a read renders.
-tool_schemas:
 groups:
   lists_workers: The read names its workers and the active workflow run.
 values:
