@@ -22,8 +22,8 @@ var errNoRecoveryCoordinator = errors.New("no recovery coordinator to retain wor
 
 // RetainCanceledWork keeps the bytes of a canceled materialized worker's changed paths before
 // its tree may be deleted. A mounted view is skipped: settlement already salvaged its delta.
-// A tree whose changes cannot be listed is kept whole with unknown scope, because a baseline
-// that may never return must not stop the cancel. A failure to retain leaves the tree in place
+// A tree whose changes or repositories cannot be listed is kept whole with unknown scope, because a
+// baseline or a record that may never return must not stop the cancel. A failure to retain leaves the tree in place
 // and reports the worker unresolved. primary is the task's root, which qualifies changed paths
 // when the branch recorded no layout.
 func (m *Manager) RetainCanceledWork(ctx context.Context, jobID, root, baselinePath string, primary projectroot.RootRef) (*recovery.InterruptedWorkingRecord, error) {
@@ -56,6 +56,8 @@ func (m *Manager) RetainCanceledWork(ctx context.Context, jobID, root, baselineP
 	coord := m.recovery
 	manifest, err := adapter.HasStatManifest(enginepaths.StatManifestForBranchRoot(root))
 	var changed []recovery.ChangedWorkingFile
+	var repositories map[string]string
+	unread := "changes of a canceled worker could not be listed"
 	if err == nil {
 		if manifest || meta.RequiresCopyBase() {
 			changed, err = materializedChangedWorkingFiles(ctx, m.stateRoot, root)
@@ -63,17 +65,19 @@ func (m *Manager) RetainCanceledWork(ctx context.Context, jobID, root, baselineP
 			changed, err = changedWorkingFiles(ctx, root, baselinePath, roots)
 		}
 	}
+	if err == nil {
+		if repositories, err = unsavedRepositories(ctx, m.stateRoot, root, roots, meta); err != nil {
+			unread = "Git state of a canceled worker could not be read"
+		}
+	}
 	var rec *recovery.InterruptedWorkingRecord
 	switch {
 	case err == nil:
-		var repositories map[string]string
-		if repositories, err = unsavedRepositories(ctx, m.stateRoot, root, roots, meta); err == nil {
-			rec, err = coord.PreserveChangedWorkingFiles(recovery.WorkspaceID(BranchName(root)), recovery.RoundID(jobID), viewID, "changed paths of a canceled worker", changed, repositories)
-		}
+		rec, err = coord.PreserveChangedWorkingFiles(recovery.WorkspaceID(BranchName(root)), recovery.RoundID(jobID), viewID, "changed paths of a canceled worker", changed, repositories)
 	case ctx.Err() != nil:
 		// The caller gave up; this says nothing about the baseline.
 	default:
-		rec, err = coord.PreserveWholeWorkingTree(recovery.WorkspaceID(BranchName(root)), recovery.RoundID(jobID), viewID, fmt.Sprintf("changes of a canceled worker could not be listed: %v", err), root)
+		rec, err = coord.PreserveWholeWorkingTree(recovery.WorkspaceID(BranchName(root)), recovery.RoundID(jobID), viewID, fmt.Sprintf("%s: %v", unread, err), root)
 	}
 	if err != nil {
 		return nil, unresolvedRetention(jobID, viewID, root, err)

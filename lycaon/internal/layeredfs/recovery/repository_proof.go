@@ -41,27 +41,6 @@ func CheckRepository(ctx context.Context, source projectroot.RootRef, rel string
 	return nil
 }
 
-// unsavedFirstRepositories finds the private repositories of a live view that changed since it was
-// prepared. It serves a round without any checkpoint, which has no manifest to compare with. A
-// repository that cannot be read counts as changed.
-func (c *Coordinator) unsavedFirstRepositories(ctx context.Context, viewID string) (map[string]string, error) {
-	git := c.cfg.GitManager
-	if git == nil {
-		return nil, nil
-	}
-	unsaved := make(map[string]string)
-	for _, id := range append([]string{viewID}, git.SecondaryViews(viewID)...) {
-		changed, err := git.RefsChanged(ctx, id, nil)
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		if changed || err != nil {
-			unsaved[id] = git.RepositoriesDir(id)
-		}
-	}
-	return unsaved, nil
-}
-
 func rootViewID(viewID string, root layeredfs.RootSpec) string {
 	if root.IsPrimary {
 		return viewID

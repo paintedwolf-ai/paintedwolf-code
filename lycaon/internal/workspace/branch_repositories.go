@@ -55,7 +55,8 @@ func repositoryEvidence(ctx context.Context, stateRoot, root string, roots []pro
 }
 
 // unsavedRepositories finds the repositories of a copied folder whose state neither its latest
-// checkpoint nor the project holds. One that cannot be compared counts as unsaved.
+// checkpoint nor the project holds. One that cannot be compared counts as unsaved. It fails when it
+// cannot tell which repositories the folder has or where they are.
 func unsavedRepositories(ctx context.Context, stateRoot, root string, roots []projectroot.RootRef, meta JobMeta) (map[string]string, error) {
 	record, err := readMaterializedGitRecord(root)
 	if err != nil {

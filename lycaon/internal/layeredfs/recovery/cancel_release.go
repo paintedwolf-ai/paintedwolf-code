@@ -122,25 +122,25 @@ func preserveBeforeRelease(
 	}
 
 	var lastManifest checkpoint.Manifest
+	var manifestErr error
 	if j.LastPublishedCheckpointID != "" {
-		var err error
-		lastManifest, err = c.cfg.CheckpointStore.LoadManifest(j.LastPublishedCheckpointID)
-		if err != nil {
-			return nil, err
-		}
+		lastManifest, manifestErr = c.cfg.CheckpointStore.LoadManifest(j.LastPublishedCheckpointID)
 	}
 	inspection, err := c.inspectWorkingStorage(ctx, j, viewID, backingDir, lastManifest)
-	if err != nil {
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if errors.Is(err, errNoWorkingStorage) {
 		return nil, err
 	}
-	if lastManifest.CheckpointID == "" && len(j.ParentCheckpointIDs) == 0 {
-		if inspection.repositories, err = c.unsavedFirstRepositories(ctx, viewID); err != nil {
-			return nil, err
-		}
-	}
-	if !inspection.leavesNothing() {
+	// What cannot be compared counts as unsaved and is kept whole: the same error would meet every
+	// later try, and the cancel would never end.
+	err = errors.Join(manifestErr, err)
+	if err != nil || !inspection.leavesNothing() {
 		diagnostic := "unsealed working data preserved on cancellation"
-		if inspection.proof != nil {
+		if err != nil {
+			diagnostic = fmt.Sprintf("kept whole, because its changes could not be compared with what is saved: %v", err)
+		} else if inspection.proof != nil {
 			backingDir, inspection.paths, diagnostic = "", inspection.specials, onlySpecialsDiagnostic
 			if len(inspection.repositories) != 0 {
 				diagnostic = unsavedGitDiagnostic
@@ -150,7 +150,7 @@ func preserveBeforeRelease(
 		}
 		return c.PreserveInterruptedWorkingStorage(
 			WorkspaceID(req.WorkerID), j.ActiveRoundID, viewID, j.LastPublishedCheckpointID, backingDir, inspection.repositories,
-			PhaseRelease, "cancel_preserve_unsealed", inspection.paths, inspection.specials, false,
+			PhaseRelease, "cancel_preserve_unsealed", inspection.paths, inspection.specials, err != nil,
 			diagnostic,
 		)
 	}

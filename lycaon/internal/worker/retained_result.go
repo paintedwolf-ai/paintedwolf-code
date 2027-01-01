@@ -13,25 +13,28 @@ import (
 )
 
 // UnsavedChangesError names the folder that holds the changes and the step that failed.
-// Recovered says that it is in the recovery folder and not the worker's own.
+// Recovered says that it is in the recovery folder and not the worker's own. Moving says the same of
+// a folder that the changes are still to be moved to, which a later start does if it fails now.
 // The underlying storage diagnostics stay in the worker log.
 type UnsavedChangesError struct {
 	Folder      string
 	Inspection  bool
 	FolderFound bool
 	Recovered   bool
+	Moving      bool
 }
 
 func (e *UnsavedChangesError) Error() string { return "worker changes not saved" }
 
-func (k *keptChanges) describe(renderer ExecuteFailureRenderer, folder string, recovered bool) {
+func (k *keptChanges) describe(renderer ExecuteFailureRenderer, folder string, moving bool) {
 	if k.unsaved == nil || renderer == nil {
 		return
 	}
 	cause := k.unsaved
 	if _, missing := errors.AsType[*workspace.MissingRepositoryError](cause); !missing {
-		if k.recoveryFolder != "" {
-			folder, recovered = k.recoveryFolder, true
+		recovered := k.recoveryFolder != ""
+		if recovered {
+			folder, moving = k.recoveryFolder, false
 		}
 		inspection := k.changes.Err != nil
 		folderFound := !inspection
@@ -40,7 +43,7 @@ func (k *keptChanges) describe(renderer ExecuteFailureRenderer, folder string, r
 				folderFound = true
 			}
 		}
-		cause = &UnsavedChangesError{Folder: folder, Inspection: inspection, FolderFound: folderFound, Recovered: recovered}
+		cause = &UnsavedChangesError{Folder: folder, Inspection: inspection, FolderFound: folderFound, Recovered: recovered, Moving: moving}
 	}
 	notice := renderer.RenderExecuteFailure(cause)
 	k.notice = &notice

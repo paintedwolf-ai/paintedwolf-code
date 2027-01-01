@@ -126,7 +126,8 @@ func (q *SQLQueue) failAdmitted(ctx context.Context, claimed *api.WorkerTask, ru
 			return false, err
 		}
 	}
-	// The mount goes after the failure is recorded, and what it held moves.
+	// The mount goes after the failure is recorded, and what it held moves then. The notice is stored
+	// before that, so it must stay true if the move fails or the engine stops.
 	settles := !missing && kept.checkpointID == "" && kept.unsaved != nil && !kept.held && kept.recoveryFolder == "" && task.WorkspaceRoot != ""
 	folder, moves := task.WorkspaceRoot, false
 	if settles {

@@ -68,6 +68,9 @@ func salvageIfInterruptedOrUnsealed(
 	manifest checkpoint.Manifest,
 ) (*InterruptedWorkingRecord, error) {
 	inspection, inspectionErr := c.inspectWorkingStorage(ctx, *j, prevViewID, prevBacking, manifest)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	hasUnsealed := inspection.proof == nil
 	if j.ActivePhase == "" && inspection.leavesNothing() && !j.ActiveUnknownScope {
 		existing, err := c.ListInterruptedRecords(j.WorkerID)
@@ -99,6 +102,9 @@ func salvageIfInterruptedOrUnsealed(
 	}
 	if j.ActivePhase == "" && !hasUnsealed && !j.ActiveUnknownScope {
 		paths, diagnostic = inspection.specials, onlySpecialsDiagnostic
+		if len(inspection.repositories) != 0 {
+			diagnostic = unsavedGitDiagnostic
+		}
 	} else if inspection.paths != nil {
 		// The view's working log names every path it changed, so the scope is known.
 		paths, unknownScope = append(append([]layeredfs.QualifiedPath(nil), paths...), inspection.paths...), false

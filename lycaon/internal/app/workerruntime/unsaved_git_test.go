@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
+	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/internal/worker"
@@ -62,10 +63,23 @@ func heldFile(t *testing.T, folder, name, content string) bool {
 	return found
 }
 
+var emptyCommit = []string{"-c", "user.name=Worker", "-c", "user.email=worker@example.com", "commit", "--allow-empty", "-m", "record decision"}
+
+// mountedRepository makes the worker's only private repository, as its first Git command in rel does.
+func (f *engineFixture) mountedRepository(task *api.WorkerTask, rel string) string {
+	f.t.Helper()
+	_, err := f.git.InitRepo(f.t.Context(), f.liveView(task.WorkspaceRoot).ViewID, rel)
+	testutil.FailErr(f.t, "make the worker's repository", err)
+	found, err := filepath.Glob(filepath.Join(enginepaths.PrivateGitDirUnder(f.engine.BranchRoot), "views", "*", "private-git", "*", ".git"))
+	if err != nil || len(found) != 1 {
+		f.t.Fatalf("private repositories %q, %v", found, err)
+	}
+	return found[0]
+}
+
 // A stopped or failed round whose Git state cannot be saved keeps its files and its commits, and says
 // where both are.
 func TestAnEndedRoundWithUnsavedGitNamesWhereItsWorkIs(t *testing.T) {
-	commit := []string{"-c", "user.name=Worker", "-c", "user.email=worker@example.com", "commit", "--allow-empty", "-m", "record decision"}
 	for _, kind := range []string{"mounted", "copied"} {
 		for _, end := range []string{"stopped", "failed"} {
 			for _, edits := range []bool{true, false} {
@@ -85,22 +99,15 @@ func TestAnEndedRoundWithUnsavedGitNamesWhereItsWorkIs(t *testing.T) {
 					var repository string
 					if kind == "mounted" {
 						task = f.claimMountedWorker()
-						// The worker's first Git command makes its repository.
-						_, err := f.git.InitRepo(t.Context(), f.liveView(task.WorkspaceRoot).ViewID, ".")
-						testutil.FailErr(t, "make the worker's repository", err)
-						found, err := filepath.Glob(filepath.Join(enginepaths.PrivateGitDirUnder(f.engine.BranchRoot), "views", "*", "private-git", "*", ".git"))
-						if err != nil || len(found) != 1 {
-							t.Fatalf("private repositories %q, %v", found, err)
-						}
-						repository = found[0]
-						gittest.Run(t, f.project, append([]string{"--git-dir", repository}, commit...)...)
+						repository = f.mountedRepository(task, ".")
+						gittest.Run(t, f.project, append([]string{"--git-dir", repository}, emptyCommit...)...)
 						if edits {
 							mutate(t, f.liveView(task.WorkspaceRoot), "edit\n")
 						}
 					} else {
 						task = f.claimMaterializedWorker()
 						repository = filepath.Join(task.WorkspaceRoot, ".git")
-						gittest.Run(t, task.WorkspaceRoot, commit...)
+						gittest.Run(t, task.WorkspaceRoot, emptyCommit...)
 						if edits {
 							writeTreeFile(t, task.WorkspaceRoot, "app.txt", "edit\n")
 						}
@@ -135,5 +142,134 @@ func TestAnEndedRoundWithUnsavedGitNamesWhereItsWorkIs(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// A first round has no checkpoint to compare with. Its commits are kept in whichever repository they
+// were made, also when the engine that served the worker is gone.
+func TestAFirstRoundsCommitsAreKeptInEveryRepository(t *testing.T) {
+	for _, repo := range []string{".", "library"} {
+		for _, end := range []string{"stopped", "restarted"} {
+			t.Run(repo+"/"+end, func(t *testing.T) {
+				f := newEngineFixture(t)
+				gittest.InitCommit(t, f.project, "source")
+				writeTreeFile(t, f.project, "library/code.txt", "library\n")
+				gittest.InitCommit(t, filepath.Join(f.project, "library"), "library source")
+				f.losePublications()
+				task := f.claimMountedWorker()
+				repository := f.mountedRepository(task, repo)
+				gittest.Run(t, f.project, append([]string{"--git-dir", repository}, emptyCommit...)...)
+				oid := strings.TrimSpace(gittest.Run(t, f.project, "--git-dir", repository, "rev-parse", "HEAD"))
+
+				if end == "stopped" {
+					testutil.FailErr(t, "stop", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
+				} else {
+					testutil.FailErr(t, "restart", f.boot().RecoverWorkerViews(t.Context()))
+				}
+				if record := onlyRecord(t, f.engine, task.ID); !heldFile(t, record.QuarantineDir, oid[2:], "") {
+					t.Fatalf("the commit is not in %s", record.QuarantineDir)
+				}
+			})
+		}
+	}
+}
+
+// A worker that made no repository leaves nothing of one to keep.
+func TestAFirstRoundWithoutChangesLeavesNoRecord(t *testing.T) {
+	f := newEngineFixture(t)
+	gittest.InitCommit(t, f.project, "source")
+	task := f.claimMountedWorker()
+	f.mountedRepository(task, ".")
+	testutil.FailErr(t, "stop", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
+	records, err := f.engine.Recovery.ListInterruptedRecords(task.ID)
+	if err != nil || len(records) != 0 {
+		t.Fatalf("records of an unchanged round: %+v, %v", records, err)
+	}
+}
+
+// Git state that cannot be read would meet every later try with the same error, so the cancel keeps
+// the work whole and ends.
+func TestUnreadableGitDoesNotStopACancel(t *testing.T) {
+	damage := map[string]func(t *testing.T, f *engineFixture) *api.WorkerTask{
+		"copied/damaged record": func(t *testing.T, f *engineFixture) *api.WorkerTask {
+			task := f.claimMaterializedWorker()
+			record := filepath.Join(enginepaths.MetaDirForBranchRoot(task.WorkspaceRoot), enginepaths.WorkerGit.Name())
+			testutil.FailErr(t, "damage the record", os.WriteFile(record, []byte("{"), 0o600))
+			return task
+		},
+		"copied/repository replaced by a file": func(t *testing.T, f *engineFixture) *api.WorkerTask {
+			task := f.claimMaterializedWorker()
+			testutil.FailErr(t, "remove the repository", os.RemoveAll(filepath.Join(task.WorkspaceRoot, ".git")))
+			writeTreeFile(t, task.WorkspaceRoot, ".git", "gitdir: elsewhere\n")
+			return task
+		},
+		"mounted/first round": func(t *testing.T, f *engineFixture) *api.WorkerTask {
+			task := f.claimMountedWorker()
+			testutil.FailErr(t, "damage HEAD", os.WriteFile(filepath.Join(f.mountedRepository(task, "."), "HEAD"), []byte("?"), 0o600))
+			return task
+		},
+		"mounted/after a checkpoint": func(t *testing.T, f *engineFixture) *api.WorkerTask {
+			task := f.claimMountedWorker()
+			f.publish(task, f.liveView(task.WorkspaceRoot), "earlier")
+			testutil.FailErr(t, "damage HEAD", os.WriteFile(filepath.Join(f.mountedRepository(task, "."), "HEAD"), []byte("?"), 0o600))
+			return task
+		},
+	}
+	for name, prepare := range damage {
+		t.Run(name, func(t *testing.T) {
+			f := newEngineFixture(t)
+			gittest.InitCommit(t, f.project, "source")
+			task := prepare(t, f)
+			if strings.HasPrefix(name, "mounted") {
+				mutate(t, f.liveView(task.WorkspaceRoot), "edit\n")
+			} else {
+				writeTreeFile(t, task.WorkspaceRoot, "app.txt", "edit\n")
+			}
+
+			testutil.FailErr(t, "stop", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
+
+			if got, _ := f.engine.Tasks.Get(task.ID); got.Status != api.WorkerStatusCanceled {
+				t.Fatalf("status %s", got.Status)
+			}
+			record := onlyRecord(t, f.engine, task.ID)
+			if !record.UnknownScope || !heldFile(t, record.QuarantineDir, "", "edit\n") {
+				t.Fatalf("record %+v does not keep the work whole", record)
+			}
+		})
+	}
+}
+
+// The notice of a failed round is stored before its work moves. If the move fails then, the notice
+// names a move that is still to come, and the next start makes it.
+func TestAFailedMoveIsMadeAtTheNextStart(t *testing.T) {
+	f := newEngineFixture(t)
+	f.faults = func(phase recovery.TransitionPhase, at string) error {
+		if phase == recovery.PhasePublication || phase == recovery.PhaseRelease && at == "cancel_start" {
+			return errors.New("the volume is busy")
+		}
+		return nil
+	}
+	f.boot()
+	task := f.claimMountedWorker()
+	f.giveParentSession(task)
+	notices := &unsavedNotices{}
+	f.engine.Queue.SetFailureRenderer(notices)
+	mutate(t, f.liveView(task.WorkspaceRoot), "edit\n")
+	won, err := f.engine.Queue.Fail(t.Context(), task, errors.New("provider failed"))
+	if err != nil || !won {
+		t.Fatalf("fail: won=%t err=%v", won, err)
+	}
+	if len(notices.causes) != 1 || !notices.causes[0].Moving || notices.causes[0].Recovered {
+		t.Fatalf("told %+v", notices.causes)
+	}
+	folder := notices.causes[0].Folder
+	if _, err := os.Lstat(folder); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the move that failed left %s: %v", folder, err)
+	}
+
+	f.faults = nil
+	testutil.FailErr(t, "restart", f.boot().RecoverWorkerViews(t.Context()))
+	if !heldFile(t, folder, "", "edit\n") {
+		t.Fatalf("the edit is not in %s", folder)
 	}
 }

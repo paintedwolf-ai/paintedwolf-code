@@ -36,6 +36,8 @@ type storageInspection struct {
 	deletionsOnly bool
 	// repositories holds the folders of private repositories whose state no checkpoint holds.
 	repositories map[string]string
+	// gitCompared says that every private repository was compared with a checkpoint or the project.
+	gitCompared bool
 }
 
 // onlySpecialsDiagnostic explains a record of a view whose every file is in its checkpoint.
@@ -50,17 +52,33 @@ func (i storageInspection) leavesNothing() bool {
 	return i.proof != nil && len(i.specials) == 0 && len(i.repositories) == 0
 }
 
+// errNoWorkingStorage means that the folder with a view's changes could not be found.
+var errNoWorkingStorage = errors.New("working storage is unavailable")
+
+// inspectWorkingStorage compares a view with its checkpoint. An error other than errNoWorkingStorage
+// leaves a result that names what to keep: all of the storage and every repository that moved.
 func (c *Coordinator) inspectWorkingStorage(ctx context.Context, j WorkerLifecycleJournal, viewID, backing string, manifest checkpoint.Manifest) (storageInspection, error) {
 	if backing == "" {
 		// Materialized views have no separate working storage.
 		return storageInspection{proof: &WorkingProof{checkpoint: manifest.CheckpointID}}, nil
 	}
+	result, err := c.compareWorkingStorage(ctx, j, viewID, backing, manifest)
+	if !result.gitCompared && c.cfg.GitManager != nil && viewID != "" {
+		// Without a saved state to compare with, a repository that moved since it was made is unsaved.
+		var gitErr error
+		result.repositories, gitErr = c.cfg.GitManager.RepositoriesMoved(ctx, viewID)
+		err = errors.Join(err, gitErr)
+	}
+	return result, err
+}
+
+func (c *Coordinator) compareWorkingStorage(ctx context.Context, j WorkerLifecycleJournal, viewID, backing string, manifest checkpoint.Manifest) (storageInspection, error) {
 	info, err := os.Lstat(backing)
 	if err != nil {
-		return storageInspection{}, err
+		return storageInspection{}, fmt.Errorf("%w: %w", errNoWorkingStorage, err)
 	}
 	if !info.IsDir() {
-		return storageInspection{}, fmt.Errorf("%w: invalid backing folder %s", ErrCorruptRecoveryMetadata, backing)
+		return storageInspection{}, fmt.Errorf("%w: %w: invalid backing folder %s", errNoWorkingStorage, ErrCorruptRecoveryMetadata, backing)
 	}
 	working, err := layeredfs.ReadWorkingChanges(backing)
 	if err != nil {
@@ -82,16 +100,19 @@ func (c *Coordinator) inspectWorkingStorage(ctx context.Context, j WorkerLifecyc
 	}
 	changes, err = c.accountMountedGit(ctx, viewID, manifest, changes)
 	if err != nil {
+		result.gitCompared = true
 		result.repositories = make(map[string]string, len(manifest.SelectedRoots))
 		for _, spec := range manifest.SelectedRoots {
 			id := rootViewID(viewID, spec)
 			result.repositories[id] = c.cfg.GitManager.RepositoriesDir(id)
 		}
+		c.cfg.GitManager.DropAbsent(result.repositories)
 		if errors.Is(err, ErrEvictUnsealedWorkRefused) {
 			return result, nil
 		}
 		return result, err
 	}
+	result.gitCompared = len(manifest.SelectedRoots) != 0
 	delta, err := manifest.Differences(changes)
 	if err != nil {
 		return result, err
@@ -160,7 +181,7 @@ func (c *Coordinator) ProveWorkerRelease(ctx context.Context, workerID string, r
 		return nil, err
 	}
 	proof := inspection.proof
-	if proof == nil {
+	if proof == nil || len(inspection.repositories) != 0 {
 		return nil, ErrEvictUnsealedWorkRefused
 	}
 	proof.parents = j.ParentCheckpointIDs
