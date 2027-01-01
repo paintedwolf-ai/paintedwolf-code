@@ -2,13 +2,12 @@ spec_version: "1.0"
 id: ASK_USER_PURPOSE_INVALID
 kind: schema
 on: tool.rejected
-selector:
-  tools: [ask_user]
+selector: {}
 requires_facts: [paintedwolf.ask_artifact_count, paintedwolf.ask_purpose, paintedwolf.ask_purposes, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "ASK_USER_PURPOSE_INVALID"
 effect: block
 x-paintedwolf-category: recoverable
-x-paintedwolf-emit: guard:ask_user
+x-paintedwolf-emit: guard:tool
 message: "The ask purpose {{ paintedwolf.ask_purpose }} does not fit its artifacts."
 what: "The ask purpose {{ paintedwolf.ask_purpose }} does not fit an ask with {{ paintedwolf.ask_artifact_count }} artifacts."
 cause: "Purpose must be one of {{ paintedwolf.ask_purposes }}: clarify carries no artifacts, review carries one to four, and compare carries two to four."

@@ -7,7 +7,8 @@
 # database      root (each root database) or records (the reserved records database)
 # kind          record kind, the permission axis: session | sandbox | root | coordination | review
 # further_kinds record kinds of the rows that do not have the relation's own; a row has one kind
-# owner         subsystem owner, from the native-tools.yaml owner vocabulary
+# owner         subsystem owner, from the native-tools.yaml owner vocabulary or from
+#               owners below, which are the subsystems without a tool of their own
 # execution_capability
 #               optional producer-starting capability: command_execution | loopback_probe
 # requires_tool a native tool the reader's profile must allow besides the kind
@@ -42,8 +43,8 @@
 #               fields below it are still accounted), or dropped with the reason
 #               derived | echo | paging | prose | receipt | related | unhomed
 # outcome_notices
-#               what a caller is told of an outcome that did not give it the record alone;
-#               {other} is the row of somebody else that caused it
+#               what a caller is told of an outcome; {other} is what else the
+#               outcome names, such as the row of somebody else that caused it
 # reader        none: no current tool reads the relation
 # write         optional write block declaring owner rules, admitted forms,
 #               column authority (agent | host) and optional shape, closed
@@ -62,8 +63,12 @@
 #               retired tools whose rules and denials hold for the operation too.
 #               released_calls says how a call of one is written as the operation:
 #               each argument is the column of its name unless set, columns or
-#               where say otherwise; each is the argument with one row per element
+#               where say otherwise; each (or or_each) is the argument with one row
+#               per element, clear the one that replaces all rows, and prefix
+#               what stands before the number of a row that where finds
 # Every entry states either fields or reader.
+
+owners: [findings, progress]
 
 outcome_notices_unknown: "row outcomes could not be read; inspect your rows before relying on them"
 
@@ -649,6 +654,55 @@ relations:
     completeness: delivery_only
     subject: workers
     reader: none
+  deliveries:
+    database: records
+    kind: coordination
+    owner: workers
+    evidence: { kind: none }
+    untrusted: [summary, suggested_next_task, objectives_met, remaining_risk, findings, coverage_gaps]
+    persistable: false
+    completeness: delivery_only
+    subject: workers
+    reader: none
+    write:
+      own_rows: true
+      columns:
+        task_id: host
+        leg_status: agent
+        summary: agent
+        findings: { authority: agent, shape: json }
+        coverage_gaps: { authority: agent, shape: json }
+        coverage_review: { authority: agent, shape: json }
+        verification: { authority: agent, shape: json }
+        cited_urls: { authority: agent, shape: json }
+        cited_results: { authority: agent, shape: json }
+        objectives_met: { authority: agent, shape: json }
+        remaining_risk: { authority: agent, shape: json }
+        suggested_next_task: agent
+        delivered_at: host
+      operations:
+        - id: deliveries.insert
+          owner:
+            - role: worker_leg
+          forms: [insert]
+          settles: invocation_end
+          turn: ends
+          service: github.com/lycaon/lycaon/internal/session/workerdeliveries.(*Rows).Apply
+          effect: host_state
+          ask: allowed
+          stable_key: [task_id]
+          key_at_commit: true
+          permanent_rows: true
+          immutable_rows: true
+          approval:
+            tier: reversible
+            title: Deliver a worker's result
+            text: |-
+              State: {leg_status}
+              {summary}
+          released_tools: [complete_leg]
+          released_calls:
+            complete_leg: { columns: { summary: brief } }
   worker_paths:
     database: records
     kind: coordination
@@ -840,6 +894,143 @@ relations:
     completeness: retained_body
     subject: workers
     reader: none
+  result_changes:
+    database: records
+    kind: coordination
+    owner: worker_merge
+    evidence: { kind: none }
+    untrusted: [path, worker_delta, project_delta, base, project, worker, resolution]
+    persistable: false
+    completeness: retained_body
+    requires:
+      - { column: overlay_id, from: { relation: worker_rounds, column: overlay_id, order: created_at } }
+    subject: workers
+    reader: none
+  landings:
+    database: records
+    kind: coordination
+    owner: worker_merge
+    evidence: { kind: none }
+    untrusted: [resolutions, dropped_paths, conflicting_paths, report]
+    persistable: false
+    completeness: retained_body
+    subject: workers
+    reader: none
+    write:
+      own_rows: true
+      columns:
+        landing_id: host
+        overlay_id: { authority: agent, references: { relation: worker_rounds, column: overlay_id } }
+        resolutions: { authority: agent, shape: json }
+        dropped_paths: { authority: agent, shape: json }
+        outcome: host
+        code: host
+        conflicting_paths: host
+        report: host
+        requested_at: host
+        settled_at: host
+      operations:
+        - id: landings.insert
+          owner:
+            - role: coordinator_session
+          forms: [insert]
+          settles: invocation_end
+          service: github.com/lycaon/lycaon/internal/worker.(*ResultDecisionRows).Apply
+          effect: workspace
+          stable_key: [landing_id]
+          id_column: landing_id
+          permanent_rows: true
+          immutable_rows: true
+          approval:
+            tier: reversible
+            title: Land a worker's result
+            text: |-
+              Result: {overlay_id}
+              Choices for conflicts: {resolutions}
+              Left as they are in the project: {dropped_paths}
+            if_wrong: The changes are in your project files. The checkpoint made before landing brings the files back.
+          released_tools: [promote_overlay]
+          released_calls:
+            promote_overlay: { columns: { dropped_paths: drop } }
+  rejections:
+    database: records
+    kind: coordination
+    owner: worker_merge
+    evidence: { kind: none }
+    untrusted: [reason, report]
+    persistable: false
+    completeness: retained_body
+    subject: workers
+    reader: none
+    write:
+      own_rows: true
+      columns:
+        rejection_id: host
+        overlay_id: { authority: agent, references: { relation: worker_rounds, column: overlay_id } }
+        reason: agent
+        outcome: host
+        code: host
+        report: host
+        requested_at: host
+        settled_at: host
+      operations:
+        - id: rejections.insert
+          owner:
+            - role: coordinator_session
+          forms: [insert]
+          settles: invocation_end
+          service: github.com/lycaon/lycaon/internal/worker.(*ResultDecisionRows).Apply
+          effect: host_state
+          stable_key: [rejection_id]
+          id_column: rejection_id
+          permanent_rows: true
+          immutable_rows: true
+          approval:
+            tier: reversible
+            title: Reject a worker's result
+            text: |-
+              Result: {overlay_id}
+              Reason: {reason}
+          released_tools: [reject_overlay]
+  shelvings:
+    database: records
+    kind: coordination
+    owner: worker_merge
+    evidence: { kind: none }
+    untrusted: [reason, report]
+    persistable: false
+    completeness: retained_body
+    subject: workers
+    reader: none
+    write:
+      own_rows: true
+      columns:
+        shelving_id: host
+        overlay_id: { authority: agent, references: { relation: worker_rounds, column: overlay_id } }
+        reason: agent
+        outcome: host
+        code: host
+        report: host
+        requested_at: host
+        settled_at: host
+      operations:
+        - id: shelvings.insert
+          owner:
+            - role: coordinator_session
+          forms: [insert]
+          settles: invocation_end
+          service: github.com/lycaon/lycaon/internal/worker.(*ResultDecisionRows).Apply
+          effect: host_state
+          stable_key: [shelving_id]
+          id_column: shelving_id
+          permanent_rows: true
+          immutable_rows: true
+          approval:
+            tier: reversible
+            title: Leave a worker's result unlanded
+            text: |-
+              Result: {overlay_id}
+              Reason: {reason}
   shared_findings:
     database: records
     kind: coordination
@@ -1560,6 +1751,14 @@ relations:
           authority: agent
           values: [pending, done, na, optional]  # codegen:ProgressItemState
         position: agent
+      outcome_notices:
+        added: "added. Items still pending: {other}"
+        updated: "changed. Items still pending: {other}"
+        state_changed: "changed. Items still pending: {other}"
+        completed: "done. Items still pending: {other}"
+        accounted: "changed. Items still pending: {other}"
+        removed: "removed. Items still pending: {other}"
+        unchanged: "was already like this; nothing changed"
       operations:
         - id: plan.insert
           owner:
@@ -1572,7 +1771,6 @@ relations:
           stable_key: [id]
           id_column: id
           defaults: { state: pending }
-          permanent_rows: true
           approval:
             tier: reversible
             title: Add an item to the plan
@@ -1581,6 +1779,8 @@ relations:
               State: {state}
               Position: {position}
           released_tools: [update_progress]
+          released_calls:
+            update_progress: { each: replace, or_each: add }
         - id: plan.update
           owner:
             - role: coordinator_session
@@ -1590,7 +1790,6 @@ relations:
           effect: host_state
           ask: allowed
           stable_key: [id]
-          permanent_rows: true
           approval:
             tier: reversible
             title: Change an item of the plan
@@ -1599,6 +1798,25 @@ relations:
               State: {state}
               Position: {position}
           released_tools: [update_progress]
+          released_calls:
+            update_progress: { each: update, prefix: p, where: { id: id } }
+        - id: plan.remove
+          owner:
+            - role: coordinator_session
+          forms: [delete]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/planrows.(*Service).Apply
+          effect: host_state
+          ask: allowed
+          stable_key: [id]
+          approval:
+            tier: reversible
+            title: Remove an item from the plan
+            text: |-
+              Item: {label}
+          released_tools: [update_progress]
+          released_calls:
+            update_progress: { each: remove, clear: replace, prefix: p, where: { id: remove } }
   plan_checks:
     database: records
     kind: session
@@ -1645,6 +1863,7 @@ relations:
           stable_key: [id]
           id_column: id
           defaults: { decision: unverified, reason: awaiting_receipt }
+          host_defaults: [artifact_kind, artifact_identity, artifact_version]
           permanent_rows: true
           immutable_rows: true
           approval:
@@ -1675,7 +1894,7 @@ relations:
     write:
       own_rows: true
       columns:
-        task_id: { authority: agent, references: { relation: tasks, column: id } }
+        result_ref: { authority: agent, references: { relation: tasks, column: result_ref } }
       operations:
         - id: result_acknowledgements.insert
           owner:
@@ -1685,7 +1904,7 @@ relations:
           service: github.com/lycaon/lycaon/internal/session/progressclosure.(*AcknowledgementRows).Apply
           effect: host_state
           ask: allowed
-          stable_key: [task_id]
+          stable_key: [result_ref]
           permanent_rows: true
           immutable_rows: true
           read_back_staged_only: true
@@ -1693,8 +1912,10 @@ relations:
             tier: reversible
             title: Note that a result was read
             text: |-
-              Result: {task_id}
+              Result: {result_ref}
           released_tools: [update_progress]
+          released_calls:
+            update_progress: { each: acknowledge_results, columns: { result_ref: acknowledge_results } }
   events:
     database: records
     kind: session
@@ -1856,8 +2077,7 @@ relations:
         question: agent
         options: { authority: agent, shape: json }
         blocker_class: { authority: agent, values: [decision, checkpoint, sandbox] }
-        artifact_id: agent
-        artifact_ids: { authority: agent, shape: json }
+        artifacts: { authority: agent, shape: json }
         retry_of: host
         state: host
         created_at: host
@@ -1884,6 +2104,8 @@ relations:
               Question: {question}
               Options: {options}
           released_tools: [request_decision]
+          released_calls:
+            request_decision: { columns: { artifacts: artifact_ids } }
   decision_answers:
     database: records
     kind: coordination
@@ -1937,7 +2159,7 @@ relations:
       own_rows: true
       columns:
         question_id: host
-        prompt: agent
+        question: agent
         options: { authority: agent, shape: json }
         response_type: agent
         purpose: agent
@@ -1967,11 +2189,11 @@ relations:
             tier: reversible
             title: Ask you a question
             text: |-
-              Question: {prompt}
+              Question: {question}
               Options: {options}
           released_tools: [ask_user]
           released_calls:
-            ask_user: {}
+            ask_user: { columns: { question: prompt } }
         - id: user_questions.insert_secret
           owner:
             - role: coordinator_session
@@ -1989,7 +2211,7 @@ relations:
             tier: reversible
             title: Ask you for a secret
             text: |-
-              Question: {prompt}
+              Question: {question}
               Secret: {secret}
             if_wrong: You are asked for a secret that is not needed. Nothing is stored until you enter one.
           released_tools: [ask_user]

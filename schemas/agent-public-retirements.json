@@ -1025,7 +1025,7 @@
         "command"
       ],
       "request_budget": [
-        "complete_leg"
+        "command"
       ],
       "extend_worker_budget": [
         "worker_cancel"
@@ -1107,6 +1107,18 @@
       "held_stop": [
         "command"
       ],
+      "complete_leg": [
+        "command"
+      ],
+      "ask_user": [
+        "command"
+      ],
+      "request_decision": [
+        "command"
+      ],
+      "answer_decision": [
+        "command"
+      ],
       "handoff_reserve": [
         "command"
       ],
@@ -1114,6 +1126,12 @@
         "command"
       ],
       "handoff_release_all": [
+        "command"
+      ],
+      "update_progress": [
+        "command"
+      ],
+      "record_finding": [
         "command"
       ]
     },

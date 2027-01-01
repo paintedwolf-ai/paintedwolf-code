@@ -61,7 +61,6 @@ export const TOOL_TITLE_FALLBACKS: Readonly<Record<string, string>> = {
   held_stop: "Held tool call",
   preview_overlay: "Worker changes",
   promote_overlay: "Worker changes",
-  read_findings: "Shared findings",
   read_review: "Review status",
   reject_overlay: "Worker changes",
   render_view: "Visual artifact",
@@ -78,6 +77,7 @@ export const TOOL_TITLE_FALLBACKS: Readonly<Record<string, string>> = {
   watch: "Watch conditions",
   watch_control: "Watch",
   worker_cancel: "Worker",
+  workers_insert: "Worker",
   workflow_compose: "Workflow definition",
 };
 
@@ -96,6 +96,7 @@ export const TOOL_CHICKLET_TITLE_KEYS: Readonly<
   complete_leg: ["brief"],
   copy: ["copies"],
   delete: ["paths"],
+  deliveries_insert: ["summary"],
   diff: ["path_a", "path_b"],
   edit: ["path"],
   extract_archive: ["path", "dest"],
@@ -143,7 +144,6 @@ export const TOOL_CHICKLET_TITLE_KEYS: Readonly<
   promote_overlay: [],
   python: ["script", "module", "code"],
   read: ["symbol", "path"],
-  read_findings: [],
   read_review: ["assignment_id"],
   recall: ["query"],
   record_finding: ["summary"],
@@ -185,6 +185,7 @@ export const TOOL_CHICKLET_TITLE_KEYS: Readonly<
   web_search: ["query", "period"],
   worker_cancel: ["worker", "reason"],
   worker_history: ["worker"],
+  workers_insert: ["name"],
   workflow_advance: [],
   workflow_catalog_summaries: [],
   workflow_compose: [],
@@ -259,6 +260,7 @@ export const TOOL_ACTION_LABELS: Readonly<Record<string, string>> = {
   complete_leg: "Complete leg",
   copy: "Copy",
   delete: "Delete",
+  deliveries_insert: "Deliver result",
   diff: "Compare files",
   edit: "Edit file",
   extract_archive: "Extract archive",
@@ -309,7 +311,6 @@ export const TOOL_ACTION_LABELS: Readonly<Record<string, string>> = {
   promote_overlay: "Worker changes",
   python: "Run Python",
   read: "Read file",
-  read_findings: "Read findings",
   read_review: "Read review",
   recall: "Recall",
   record_finding: "Record finding",
@@ -354,6 +355,7 @@ export const TOOL_ACTION_LABELS: Readonly<Record<string, string>> = {
   web_search: "Search the web",
   worker_cancel: "Cancel worker",
   worker_history: "Read worker history",
+  workers_insert: "Start worker",
   workflow_advance: "Workflow step",
   workflow_catalog_summaries: "Workflow catalog",
   workflow_compose: "Workflow",
@@ -377,6 +379,7 @@ export const TOOL_CHICKLET_RUNNING_LABELS: Readonly<
   command_output: "Reading output…",
   complete_leg: "Reporting round outcome…",
   delete: "Deleting files…",
+  deliveries_insert: "Delivering the result…",
   diff: "Comparing files…",
   edit: "Editing…",
   fanout_plan: "Splitting up the work…",
@@ -446,6 +449,7 @@ export const TOOL_CHICKLET_RUNNING_LABELS: Readonly<
   web_search: "Searching…",
   worker_cancel: "Stopping a worker…",
   worker_history: "Reading worker history…",
+  workers_insert: "Spawning worker…",
   workflow_advance: "Moving to the next phase…",
   workflow_catalog_summaries: "Reading the workflow catalog…",
   workflow_compose: "Composing the workflow…",
@@ -457,9 +461,7 @@ export const TOOL_CHICKLET_RUNNING_LABELS: Readonly<
 export const COORDINATOR_INTERNAL_TOOLS: readonly string[] = [
   "git_status",
   "pack_board",
-  "read_findings",
   "read_review",
-  "update_progress",
 ] as const;
 
 /** Tools visible throughout execution. */
@@ -469,6 +471,7 @@ export const LONG_RUNNING_COORDINATOR_TOOLS: readonly string[] = [
   "python",
   "task",
   "wait",
+  "workers_insert",
 ] as const;
 
 /** Program activity class for tools that project command-program rows. */
@@ -561,7 +564,7 @@ export const TOOL_RETIREMENT_SUCCESSORS: Readonly<Record<string, string>> = {
   parse_decomposition: "plan_from_blueprint",
   parse_delegation_plan: "plan_from_blueprint",
   plan_append_review_evidence: "submit_verdict",
-  request_budget: "complete_leg",
+  request_budget: "command",
   state_update: "workflow_advance",
   verify: "command",
 };
@@ -626,6 +629,7 @@ export const TOOL_ACTIVITY_PRESENTATION: Readonly<
   complete_leg: { headline: "delegating work", weight: 3, role: "coordination" },
   copy: { headline: "managing files", weight: 6, role: "mutation" },
   delete: { headline: "managing files", weight: 6, role: "mutation" },
+  deliveries_insert: { headline: "delegating work", weight: 3, role: "coordination" },
   diff: { headline: "comparing changes", weight: 1, role: "investigation" },
   edit: { headline: "editing files", weight: 6, role: "mutation" },
   extract_archive: { headline: "archiving files", weight: 6, role: "mutation" },
@@ -676,7 +680,6 @@ export const TOOL_ACTIVITY_PRESENTATION: Readonly<
   promote_overlay: { headline: "landing worker changes", weight: 6, role: "mutation" },
   python: { headline: "running Python", weight: 3, role: "command" },
   read: { headline: "reading files", weight: 1, role: "investigation" },
-  read_findings: { headline: "coordinating", weight: 0, role: "coordination" },
   read_review: { headline: "recording review", weight: 1, role: "coordination" },
   recall: { headline: "recalling context", weight: 1, role: "investigation" },
   record_finding: { headline: "recording review", weight: 0, role: "coordination" },
@@ -721,6 +724,7 @@ export const TOOL_ACTIVITY_PRESENTATION: Readonly<
   web_search: { headline: "researching", weight: 3, role: "research" },
   worker_cancel: { headline: "directing workers", weight: 3, role: "coordination" },
   worker_history: { headline: "reviewing workers", weight: 1, role: "investigation" },
+  workers_insert: { headline: "delegating work", weight: 6, role: "coordination" },
   workflow_advance: { headline: "managing workflow", weight: 3, role: "coordination" },
   workflow_catalog_summaries: { headline: "managing workflow", weight: 3, role: "coordination" },
   workflow_compose: { headline: "managing workflow", weight: 3, role: "coordination" },

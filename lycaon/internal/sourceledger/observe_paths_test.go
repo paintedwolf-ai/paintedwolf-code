@@ -358,7 +358,7 @@ func TestPreexistingUntouchedRenameUsesInventorySnapshotDigest(t *testing.T) {
 	// Initial inventory captures seed.txt in the immutable snapshot manifest without
 	// creating a sparse source_branch_heads row.
 	testutil.FailErr(t, "ensure initial inventory", store.Inventory.EnsureInventory(ctx, InventoryRequest{
-		ProjectID: "p1", RootsGeneration: 1, Roots: roots, Wait: true,
+		ProjectID: "p1", RootsGeneration: 1, Roots: roots,
 	}))
 
 	// Rename seed.txt -> renamed.txt on disk and commit the host rename with empty AfterSHA256.

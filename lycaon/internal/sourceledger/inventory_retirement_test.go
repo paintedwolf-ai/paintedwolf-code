@@ -52,7 +52,6 @@ func TestEnsureInventoryRetiresSupersededGenerationAtCancelableBoundary(t *testi
 			ProjectID:       "proj-retire",
 			RootsGeneration: 1,
 			Roots:           []RootSpec{{ID: "r-gen1", Path: root}},
-			Wait:            true,
 		})
 	}()
 
@@ -85,7 +84,6 @@ func TestForcedOlderGenerationDoesNotOverwriteNewerReadyInventory(t *testing.T) 
 		RootsGeneration: 2,
 		Roots:           []RootSpec{{ID: "r2", Path: root}},
 		Force:           true,
-		Wait:            true,
 	}))
 	before, err := st.Inventory.InventoryState(ctx, "proj-stale-force", sourcebranch.Trunk, 2)
 	testutil.FailErr(t, "state after gen 2", err)
@@ -101,7 +99,7 @@ func TestForcedOlderGenerationDoesNotOverwriteNewerReadyInventory(t *testing.T) 
 		Roots:           []RootSpec{{ID: "r1", Path: root}},
 		Force:           true,
 		requestedEpoch:  "older-epoch",
-	}, nil))
+	}))
 
 	after, err := st.Inventory.InventoryState(ctx, "proj-stale-force", sourcebranch.Trunk, 2)
 	testutil.FailErr(t, "state after older forced generation", err)

@@ -165,11 +165,6 @@ func (e *Metadata) enrichToolMeta(ctx context.Context, meta tools.ToolMeta, filt
 			}
 		}
 		meta = ProjectCommandMeta(meta, e.commandEffectsForFilter(ctx, filter), e.externalHidden, e.commandProgramAllowed(ctx, filter, "cat"))
-		if !e.toolVisibleForFilter(ctx, filter, "update_progress") {
-			meta.ArgsSchema = toolschema.NarrowToolSchema("command", meta.ArgsSchema, toolschema.ProjectOptions{
-				CommandHideProgress: true,
-			})
-		}
 		if !e.ProfileCanPark(ctx, filter) {
 			meta.ArgsSchema = toolschema.PruneCommandParkSchema(meta.ArgsSchema)
 		}

@@ -1,10 +1,6 @@
 package progress
 
-import (
-	"strings"
-
-	"github.com/lycaon/lycaon/internal/policycode"
-)
+import "strings"
 
 type rowEditOutcome struct {
 	plan       plan
@@ -126,8 +122,8 @@ func checkTargetsAndBasis(before Snapshot, m Mutation, basis PreparedProgressBas
 	}
 	if len(unknown) > 0 {
 		return &MutationRejection{
-			Code: policycode.ProgressItemNotFound,
-			Data: map[string]any{"unknown_ids": unknown},
+			Reason: WriteItemUnknown,
+			Data:   map[string]any{"unknown_ids": unknown},
 		}
 	}
 	if !basis.HasBasis {
@@ -135,8 +131,8 @@ func checkTargetsAndBasis(before Snapshot, m Mutation, basis PreparedProgressBas
 	}
 	if basis.CheckDocumentVersion && before.DocumentVersion() != basis.ExpectedDocumentVersion {
 		return &MutationRejection{
-			Code: policycode.ProgressStaleBasis,
-			Data: map[string]any{"changed_ids": []string{}},
+			Reason: WriteStaleBasis,
+			Data:   map[string]any{"changed_ids": []string{}},
 		}
 	}
 	var changed []string
@@ -147,8 +143,8 @@ func checkTargetsAndBasis(before Snapshot, m Mutation, basis PreparedProgressBas
 	}
 	if len(changed) > 0 {
 		return &MutationRejection{
-			Code: policycode.ProgressStaleBasis,
-			Data: map[string]any{"changed_ids": changed},
+			Reason: WriteStaleBasis,
+			Data:   map[string]any{"changed_ids": changed},
 		}
 	}
 	return nil

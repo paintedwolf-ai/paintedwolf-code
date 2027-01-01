@@ -88,7 +88,6 @@ type SessionAffordances struct {
 	InstructWorker bool
 	WorkerHistory  bool
 	Wait           bool
-	AnswerDecision bool
 	WorkerCancel   bool
 	// ObservedRounds maps each non-closed worker name to its latest observed
 	// round ordinal when this snapshot was taken.
@@ -98,9 +97,6 @@ type SessionAffordances struct {
 // ToolNames returns the sorted tool names justified by these affordances.
 func (a SessionAffordances) ToolNames() []string {
 	var names []string
-	if a.AnswerDecision {
-		names = append(names, "answer_decision")
-	}
 	if a.InstructWorker {
 		names = append(names, "instruct_worker")
 	}
@@ -147,7 +143,6 @@ func (r Reader) SessionAffordances(ctx context.Context, actor workerrecords.Acto
 		}
 		aff.ObservedRounds[w.Name] = ordinal
 		if snap.View.Admits(workerstate.OpAnswer) {
-			aff.AnswerDecision = true
 			if snap.View.Admits(workerstate.OpHistory) {
 				aff.WorkerHistory = true
 			}

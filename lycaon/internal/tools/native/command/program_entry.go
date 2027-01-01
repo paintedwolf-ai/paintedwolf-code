@@ -176,7 +176,6 @@ type programRun struct {
 	// Call-level capability_request declarations are reviewed once before the program starts.
 	envelope            map[string]any
 	requestedWriteRoots []string
-	progressOutcome     *progress.UpdateReceipt
 	window              *programWindow
 	custody             programCustodyReader
 	provenance          programProvenanceState
@@ -241,7 +240,7 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	}
 	tc.Execution.VerificationCheck = tc.Execution.VerificationCheck || checks.runs()
 	pendingBinding := checks.objectiveBinding(ctx, tool, tc)
-	ctx, args, tc, requestedWriteRoots, progressUpdate, err := admitProgramCall(ctx, r, tool, pendingBinding, args, tc)
+	ctx, args, tc, requestedWriteRoots, err := admitProgramCall(ctx, r, tool, pendingBinding, args, tc)
 	if err != nil {
 		return "", err
 	}
@@ -254,13 +253,6 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	assignObjectiveProgramID(pendingBinding, run.root.Identity.ProgramID)
 	releasePlan := release
 	release = func() { run.frame.Close(); releasePlan() }
-	preparedProgress, progressStore, progressReconciler, err := prepareProgramProgress(ctx, r, run, parsed, progressUpdate)
-	if err != nil {
-		return "", err
-	}
-	if preparedProgress != nil {
-		defer preparedProgress.Close()
-	}
 	if strings.TrimSpace(tc.Host.SessionOutputDir) == "" {
 		return "", toolrejection.RejectInvalidArguments(policycode.SessionOutputUnavailable, map[string]any{"path": "$output"})
 	}
@@ -298,9 +290,6 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	if err := beginProgramWithObjective(ctx, r, run, outputs, snapshot.Plan, scope, screening, pendingBinding); err != nil {
 		return "", err
 	}
-	if run.progressOutcome, err = applyProgramProgress(ctx, r, run, preparedProgress, progressStore, progressReconciler); err != nil {
-		return "", endUnstartedProgram(ctx, r, run, err, true)
-	}
 	ctx = observeProgramActivities(ctx, r.Recorder, tc)
 	stdout, stderr := r.newProgramStreams(ctx, run)
 	releaseOutputs := release
@@ -314,7 +303,7 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	}
 	run.launch.environment, err = programEnvironment(tc)
 	if err != nil {
-		return "", endUnstartedProgram(ctx, r, run, err, false)
+		return "", endUnstartedProgram(ctx, r, run, err)
 	}
 	secretBindings, secretBindingLoader := resolveSecretBindings(ctx, r.Executor, tc)
 	ports := buildProgramEvaluationPorts(r.Supervisor, r.clock(), run, paths, dispatcher, memory, secretBindings, secretBindingLoader, tc, stdout, stderr)
@@ -723,17 +712,13 @@ func admitProgramCall(
 	binding *invocation.ProgramObjectiveBinding,
 	args map[string]any,
 	tc tools.ToolContext,
-) (context.Context, map[string]any, tools.ToolContext, []string, *toolexecution.ProgramProgressUpdate, error) {
+) (context.Context, map[string]any, tools.ToolContext, []string, error) {
 	ctx, args, tc, requestedWriteRoots, err := prepareProgramCallCapabilities(ctx, r.Executor, tool, args, tc)
 	if err != nil {
 		settler := objective.Settler{Recorder: r.Recorder, ProgressStore: r.ProgressStore}
-		return ctx, args, tc, nil, nil, settler.RecordToolReject(ctx, binding, tc, err)
+		return ctx, args, tc, nil, settler.RecordToolReject(ctx, binding, tc, err)
 	}
-	progressUpdate, err := extractProgramProgressUpdate(tool, args)
-	if err != nil {
-		return ctx, args, tc, nil, nil, err
-	}
-	return ctx, args, tc, requestedWriteRoots, progressUpdate, nil
+	return ctx, args, tc, requestedWriteRoots, nil
 }
 
 func assignObjectiveProgramID(binding *invocation.ProgramObjectiveBinding, programID string) {
@@ -756,17 +741,17 @@ func beginProgramWithObjective(
 		return err
 	}
 	if err := (objective.Settler{Recorder: r.Recorder}).RecordBinding(ctx, binding); err != nil {
-		return endUnstartedProgram(ctx, r, run, err, false)
+		return endUnstartedProgram(ctx, r, run, err)
 	}
 	return nil
 }
 
-// endUnstartedProgram settles an already-recorded program row and abandons its
+// endUnstartedProgram settles a recorded program row and abandons its
 // publication when startup fails before evaluation begins.
-func endUnstartedProgram(ctx context.Context, r *ProgramRuntime, run *programRun, cause error, programAlreadySettled bool) error {
+func endUnstartedProgram(ctx context.Context, r *ProgramRuntime, run *programRun, cause error) error {
 	cleanCtx := context.WithoutCancel(ctx)
 	var interruptErr error
-	if !programAlreadySettled && r != nil && r.Recorder != nil && run != nil {
+	if r != nil && r.Recorder != nil && run != nil {
 		detailRef := invocation.ProgramSourceReference(run.root.Identity.ProgramID)
 		interruptErr = r.Recorder.InterruptProgram(cleanCtx, run.tc.Identity.SessionID, run.root.Identity.ProgramID, detailRef)
 	}
@@ -800,7 +785,7 @@ func (r *ProgramRuntime) beginProgram(ctx context.Context, run *programRun, outp
 		return err
 	}
 	if err := r.Provenance.BeginProgramPublication(ctx, run.tc.Identity.SessionID, run.root.Identity.ProgramID); err != nil {
-		return endUnstartedProgram(ctx, r, run, err, false)
+		return endUnstartedProgram(ctx, r, run, err)
 	}
 	return nil
 }

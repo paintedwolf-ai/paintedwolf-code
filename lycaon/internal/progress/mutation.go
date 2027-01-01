@@ -2,7 +2,6 @@ package progress
 
 import (
 	"fmt"
-	"github.com/lycaon/lycaon/internal/policycode"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -52,13 +51,13 @@ func (m Mutation) IsEmpty() bool {
 	return !m.HasRowEdits() && len(m.AcknowledgeResults) == 0
 }
 
-// MutationRejection carries a catalog rejection code and structured facts.
+// MutationRejection says why a plan does not take a change, with its facts.
 type MutationRejection struct {
-	Code policycode.Code
-	Data map[string]any
+	Reason WriteRefusalReason
+	Data   map[string]any
 }
 
-func (e *MutationRejection) Error() string { return e.Code.String() }
+func (e *MutationRejection) Error() string { return string(e.Reason) }
 
 // MutationResult records committed row changes and handle acknowledgement.
 type MutationResult struct {
@@ -194,6 +193,26 @@ func PrepareMutation(args map[string]any) (Mutation, error) {
 	return m, nil
 }
 
+// Objective returns the check that the call declares, if any.
+func (m Mutation) Objective() *ObjectiveSpec {
+	for _, r := range m.Replace {
+		if r.Objective != nil {
+			return r.Objective
+		}
+	}
+	for _, r := range m.Add {
+		if r.Objective != nil {
+			return r.Objective
+		}
+	}
+	for _, r := range m.Update {
+		if r.Objective != nil {
+			return r.Objective
+		}
+	}
+	return nil
+}
+
 // ValidateMutation checks structural and intra-call conflict invariants on m.
 func ValidateMutation(m Mutation) error {
 	if m.IsEmpty() {
@@ -201,8 +220,8 @@ func ValidateMutation(m Mutation) error {
 	}
 	if len(m.Replace) > 0 && (len(m.Add) > 0 || len(m.Update) > 0 || len(m.Remove) > 0) {
 		return &MutationRejection{
-			Code: policycode.ProgressConflictingOperations,
-			Data: map[string]any{"reason": "replace_with_incremental_edits"},
+			Reason: WriteConflicting,
+			Data:   map[string]any{"reason": "replace_with_incremental_edits"},
 		}
 	}
 	for i := range m.Replace {
@@ -224,8 +243,8 @@ func ValidateMutation(m Mutation) error {
 		}
 		if _, dup := removed[id]; dup {
 			return &MutationRejection{
-				Code: policycode.ProgressConflictingOperations,
-				Data: map[string]any{"reason": "duplicate_target_id", "id": id},
+				Reason: WriteConflicting,
+				Data:   map[string]any{"reason": "duplicate_target_id", "id": id},
 			}
 		}
 		removed[id] = struct{}{}
@@ -237,20 +256,20 @@ func ValidateMutation(m Mutation) error {
 		}
 		if _, dup := updated[u.ID]; dup {
 			return &MutationRejection{
-				Code: policycode.ProgressConflictingOperations,
-				Data: map[string]any{"reason": "duplicate_target_id", "id": u.ID},
+				Reason: WriteConflicting,
+				Data:   map[string]any{"reason": "duplicate_target_id", "id": u.ID},
 			}
 		}
 		if _, clash := removed[u.ID]; clash {
 			return &MutationRejection{
-				Code: policycode.ProgressConflictingOperations,
-				Data: map[string]any{"reason": "update_and_remove_same_id", "id": u.ID},
+				Reason: WriteConflicting,
+				Data:   map[string]any{"reason": "update_and_remove_same_id", "id": u.ID},
 			}
 		}
 		if u.State == nil && u.Label == nil && u.Objective == nil {
 			return &MutationRejection{
-				Code: policycode.ProgressConflictingOperations,
-				Data: map[string]any{"reason": "empty_update", "id": u.ID},
+				Reason: WriteConflicting,
+				Data:   map[string]any{"reason": "empty_update", "id": u.ID},
 			}
 		}
 		if u.State != nil && !isValidState(*u.State) {
@@ -280,8 +299,8 @@ func ValidateMutation(m Mutation) error {
 			}
 			if _, clash := removed[a.AfterID]; clash {
 				return &MutationRejection{
-					Code: policycode.ProgressConflictingOperations,
-					Data: map[string]any{"reason": "anchor_removed_in_same_call", "id": a.AfterID},
+					Reason: WriteConflicting,
+					Data:   map[string]any{"reason": "anchor_removed_in_same_call", "id": a.AfterID},
 				}
 			}
 		}

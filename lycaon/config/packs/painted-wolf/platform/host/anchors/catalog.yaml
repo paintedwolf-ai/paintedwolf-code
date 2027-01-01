@@ -427,7 +427,7 @@ anchors:
 
   - id: worker.closeout
     title: Worker closeout
-    description: Worker child finish turn offers only complete_leg.
+    description: Worker child finish turn lets a command only read and deliver.
     trigger_class: host_api
     surface: worker
     planes: [inform]
@@ -439,7 +439,7 @@ anchors:
 
   - id: worker.cancel.closeout
     title: Worker cancel closeout
-    description: Canceled worker leg finish turn offers only complete_leg.
+    description: Canceled worker leg finish turn lets a command only read and deliver.
     trigger_class: host_api
     surface: worker
     planes: [inform]

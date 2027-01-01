@@ -277,6 +277,9 @@ func (r recordReaders) bindCoordination(ctx context.Context, tctx tools.ToolCont
 	if r.boards != nil && r.boards.Findings != nil {
 		deps.Findings = r.boards.Findings
 	}
+	if r.sessions != nil && r.sessions.Store != nil {
+		deps.Deliveries = r.sessions.Store.Deliveries
+	}
 	if r.boards != nil && r.boards.Progress != nil && !top.IsWorker {
 		deps.Plan, deps.CheckContent = r.boards.Progress, checkContent(r.host.Boundary, tctx)
 	}

@@ -1,6 +1,8 @@
 id: implement
 description: Implementer that edits and checks without command or complete_leg, loading read_review on request
 command_effects: [read_only, mutation, external_exec, network_egress]
+record_write_operations:
+  - shared_findings.insert
 tools:
   restore_version: sticky
   scan_pack: true
@@ -8,7 +10,6 @@ tools:
   scan_summary: true
   scan_query: true
   scan_compare: true
-  record_finding: sticky
   pack_board: sticky
   read_review: true
   request_decision: sticky

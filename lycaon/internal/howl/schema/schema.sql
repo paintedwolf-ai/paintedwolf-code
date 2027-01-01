@@ -197,7 +197,7 @@ CREATE TABLE records.worker_rounds(worker_id TEXT NOT NULL, round INTEGER, seq I
 -- codegen:WorkerRoundNextRefused:start
 'spend_limit', 'workflow_stopped', 'approval_withdrawn', 'results_waiting', 'result_unsealed', 'write_overlap', 'coordination_profile_required', 'instructions_unreadable'
 -- codegen:WorkerRoundNextRefused:end
-)), result_handle TEXT, created_at TEXT NOT NULL, PRIMARY KEY(worker_id,round,seq));
+)), result_handle TEXT, decide_with TEXT /* JSON array of the relations that still take this result: landings, rejections, shelvings */, created_at TEXT NOT NULL, PRIMARY KEY(worker_id,round,seq));
 CREATE TABLE records.notes(note_id TEXT NOT NULL PRIMARY KEY, worker_id TEXT NOT NULL, seq INTEGER, round INTEGER, text TEXT NOT NULL, needs_reply INTEGER NOT NULL CHECK(needs_reply IN (0,1)), reply_to TEXT /* JSON array of the numbers it answers */, created_at TEXT);
 CREATE TABLE records.instructions(instruction_id TEXT NOT NULL PRIMARY KEY, worker_id TEXT NOT NULL, text TEXT NOT NULL, goal TEXT /* a new standing goal, only when the goal changes */, agent_type TEXT /* another agent for the next round */, seq INTEGER, outcome TEXT CHECK(outcome IN ('started','queued')), round INTEGER, job_id TEXT, created_at TEXT);
 CREATE TABLE records.worker_reports(task_id TEXT NOT NULL PRIMARY KEY, leg_status TEXT NOT NULL, declared_leg_status TEXT CHECK(declared_leg_status IN (
@@ -205,6 +205,7 @@ CREATE TABLE records.worker_reports(task_id TEXT NOT NULL PRIMARY KEY, leg_statu
 'complete', 'partial', 'blocked'
 -- codegen:CompletionLegStatus:end
 )), report_evaluated INTEGER NOT NULL, hint_code TEXT, brief TEXT, suggested_next_task TEXT, objectives_met TEXT, remaining_risk TEXT, findings TEXT, finding_dispositions TEXT, coverage_gaps TEXT, coverage_review TEXT, cited_urls TEXT, cited_results TEXT, evidence_obligations TEXT, verification TEXT, grounding TEXT, policy_feedback TEXT, workspace_dirty INTEGER, survey_tools TEXT, receipt_count INTEGER, failure TEXT, error TEXT);
+CREATE TABLE records.deliveries(task_id TEXT NOT NULL PRIMARY KEY, leg_status TEXT NOT NULL, summary TEXT NOT NULL, findings TEXT, coverage_gaps TEXT, coverage_review TEXT, verification TEXT, cited_urls TEXT, cited_results TEXT, objectives_met TEXT, remaining_risk TEXT, suggested_next_task TEXT, delivered_at TEXT NOT NULL);
 CREATE TABLE records.worker_paths(task_id TEXT NOT NULL, root_id TEXT, path TEXT NOT NULL /* Parent folders created along the way are not listed separately. */, kind TEXT NOT NULL CHECK(kind IN (
 -- codegen:WorkerPathKind:start
 'scope', 'file', 'read', 'touched', 'reported'
@@ -212,6 +213,10 @@ CREATE TABLE records.worker_paths(task_id TEXT NOT NULL, root_id TEXT, path TEXT
 )), PRIMARY KEY(task_id,root_id,path,kind));
 CREATE TABLE records.path_reservations(path TEXT NOT NULL, root_id TEXT, task_id TEXT NOT NULL, leg_label TEXT, PRIMARY KEY(path,task_id));
 CREATE TABLE records.overlay_paths(overlay_id TEXT NOT NULL, worker_id TEXT NOT NULL, root_id TEXT NOT NULL, path TEXT NOT NULL, change_kind TEXT NOT NULL, complete INTEGER NOT NULL, PRIMARY KEY(overlay_id,root_id,path));
+CREATE TABLE records.result_changes(overlay_id TEXT NOT NULL, path TEXT NOT NULL, status TEXT NOT NULL /* what landing would do with the path now; clean lands as it is */, reason TEXT, hunk_count INTEGER, conflict_tier TEXT, overlapping_results TEXT /* JSON array of the results that change it too */, worker_delta TEXT, project_delta TEXT, base TEXT, project TEXT, worker TEXT /* the three texts of a conflict */, resolution TEXT /* JSON, an element that landings.resolutions takes */, PRIMARY KEY(overlay_id,path));
+CREATE TABLE records.landings(landing_id TEXT NOT NULL PRIMARY KEY, overlay_id TEXT NOT NULL, resolutions TEXT, dropped_paths TEXT, outcome TEXT NOT NULL /* requested until the command ends, then landed, conflicts, refused or interrupted */, code TEXT, conflicting_paths TEXT /* JSON array; result_changes holds each conflict */, report TEXT /* JSON, what the landing did path by path */, requested_at TEXT NOT NULL, settled_at TEXT);
+CREATE TABLE records.rejections(rejection_id TEXT NOT NULL PRIMARY KEY, overlay_id TEXT NOT NULL, reason TEXT, outcome TEXT NOT NULL /* requested until the command ends, then rejected, refused or interrupted */, code TEXT, report TEXT /* JSON, with the results built on this one that went with it */, requested_at TEXT NOT NULL, settled_at TEXT);
+CREATE TABLE records.shelvings(shelving_id TEXT NOT NULL PRIMARY KEY, overlay_id TEXT NOT NULL, reason TEXT NOT NULL, outcome TEXT NOT NULL /* requested until the command ends, then shelved, refused or interrupted */, code TEXT, report TEXT /* JSON */, requested_at TEXT NOT NULL, settled_at TEXT);
 CREATE TABLE records.shared_findings(finding_id TEXT NOT NULL PRIMARY KEY, seq INTEGER NOT NULL, agent TEXT, summary TEXT NOT NULL, body TEXT, ref TEXT NOT NULL, created_at TEXT NOT NULL);
 CREATE TABLE records.review_runs(run_id TEXT NOT NULL PRIMARY KEY, phase TEXT NOT NULL, revision TEXT, work_ids TEXT, questions TEXT, review_prerequisite TEXT);
 CREATE TABLE records.review_assignments(assignment_id TEXT NOT NULL PRIMARY KEY, run_id TEXT NOT NULL, work_id TEXT, agent TEXT, purpose TEXT, job_status TEXT, revision TEXT, predecessor_job_ids TEXT);
@@ -281,7 +286,7 @@ CREATE TABLE records.plan_checks(id INTEGER NOT NULL PRIMARY KEY, plan_id INTEGE
 'verified', 'failed', 'unverified', 'skipped'
 -- codegen:VerificationDecision:end
 )), reason TEXT, receipt_id TEXT, same_content INTEGER);
-CREATE TABLE records.result_acknowledgements(task_id TEXT NOT NULL PRIMARY KEY);
+CREATE TABLE records.result_acknowledgements(result_ref TEXT NOT NULL PRIMARY KEY);
 CREATE TABLE records.worker_details(id TEXT NOT NULL PRIMARY KEY, worker_id TEXT NOT NULL, worker TEXT NOT NULL, round INTEGER, brief TEXT, review_of TEXT, root_id TEXT, workflow_run_id TEXT, workflow_phase TEXT, workflow_work_id TEXT, spawn_reason TEXT, execution_target TEXT CHECK(execution_target IN (
 -- codegen:ExecutionTarget:start
 'local', 'runner'
@@ -289,9 +294,9 @@ CREATE TABLE records.worker_details(id TEXT NOT NULL PRIMARY KEY, worker_id TEXT
 )), disposition TEXT, shelve_reason TEXT, turns INTEGER, tool_calls INTEGER, started_at TEXT, completed_at TEXT);
 CREATE TABLE records.scan_details(id TEXT NOT NULL PRIMARY KEY, categories TEXT, finding_count INTEGER);
 CREATE TABLE records.verification_details(id TEXT NOT NULL PRIMARY KEY, check_id INTEGER NOT NULL, tool_call_id TEXT, disposition TEXT, exit_status INTEGER, receipt_id TEXT, method TEXT, executed INTEGER, observed TEXT, count INTEGER, decision TEXT, reason TEXT, refusal_code TEXT, note TEXT, same_content INTEGER);
-CREATE TABLE records.decision_requests(request_id TEXT NOT NULL PRIMARY KEY, worker_id TEXT, worker TEXT, round INTEGER, question TEXT NOT NULL, options TEXT /* JSON array of two or more texts; NULL asks an open question */, blocker_class TEXT CHECK(blocker_class IN ('decision', 'checkpoint', 'sandbox')) /* who must decide: checkpoint is for the user, sandbox is a boundary of this host; decision when left out */, artifact_id TEXT, artifact_ids TEXT /* JSON array of 2 to 4 images to choose between */, retry_of TEXT, state TEXT CHECK(state IN ('waiting', 'answered', 'withdrawn')), created_at TEXT, answered_at TEXT);
+CREATE TABLE records.decision_requests(request_id TEXT NOT NULL PRIMARY KEY, worker_id TEXT, worker TEXT, round INTEGER, question TEXT NOT NULL, options TEXT /* JSON array of two or more texts; NULL asks an open question */, blocker_class TEXT CHECK(blocker_class IN ('decision', 'checkpoint', 'sandbox')) /* who must decide: checkpoint is for the user, sandbox is a boundary of this host; decision when left out */, artifacts TEXT /* JSON array of up to 4 image UUIDs; two or more are choices */, retry_of TEXT, state TEXT CHECK(state IN ('waiting', 'answered', 'withdrawn')), created_at TEXT, answered_at TEXT);
 CREATE TABLE records.decision_answers(request_id TEXT NOT NULL PRIMARY KEY, answer TEXT NOT NULL /* the text or number of an option, or other words */, relayed_question_id TEXT /* the user_questions row whose answer this passes on */);
-CREATE TABLE records.user_questions(question_id TEXT NOT NULL PRIMARY KEY, prompt TEXT NOT NULL, options TEXT /* JSON array of 2 to 6 texts, for a choice; the user can always answer in other words */, response_type TEXT CHECK(response_type IN (
+CREATE TABLE records.user_questions(question_id TEXT NOT NULL PRIMARY KEY, question TEXT NOT NULL, options TEXT /* JSON array of 2 to 6 texts, for a choice; the user can always answer in other words */, response_type TEXT CHECK(response_type IN (
 -- codegen:FeedbackResponseType:start
 'text', 'single_choice', 'multi_choice', 'secret'
 -- codegen:FeedbackResponseType:end

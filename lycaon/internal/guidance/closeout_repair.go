@@ -130,6 +130,12 @@ func citedFileOperand(roots evidence.CitationRoots, ev evidence.Ledger, citation
 			path = rec.PrimaryLedgerPath()
 		}
 	}
+	return fileOperand(roots, ev, path)
+}
+
+// fileOperand is the command word that names an existing file of an attached
+// folder, or "" when path names none or several.
+func fileOperand(roots evidence.CitationRoots, ev evidence.Ledger, path string) string {
 	path, candidates := resolveWrittenPath(roots, ev, path)
 	if len(candidates) > 0 {
 		return ""

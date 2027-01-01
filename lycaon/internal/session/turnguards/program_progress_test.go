@@ -57,29 +57,6 @@ func TestProgramProgressRejectsMissingIdentityAndCancellation(t *testing.T) {
 	}
 }
 
-type readOnlyProgramProgress struct{}
-
-func (readOnlyProgramProgress) Snapshot(context.Context, string) (progress.Snapshot, error) {
-	return progress.Snapshot{}, nil
-}
-
-func TestProgramProgressExposesOnlyInstalledMutationDependencies(t *testing.T) {
-	t.Parallel()
-
-	for _, svc := range []*Service{nil, {}, {progress: readOnlyProgramProgress{}}} {
-		if svc.ProgramProgressStore() != nil || svc.ProgramProgressReconciler() != nil {
-			t.Fatal("command envelope was given a missing or read-only mutation dependency")
-		}
-	}
-
-	store := progresstest.New(t, "session")
-	reconciler := progressclosure.New(workerrecords.New(testdbfixture.Open(t, "worker-progress.db")))
-	svc := &Service{progress: store, ProgressClosure: reconciler}
-	if svc.ProgramProgressStore() != store || svc.ProgramProgressReconciler() != reconciler {
-		t.Fatal("command envelope did not receive the installed mutation dependencies")
-	}
-}
-
 func TestClassifyTurnAdoption_InconsistentProgressKindAndPayload(t *testing.T) {
 	t.Parallel()
 

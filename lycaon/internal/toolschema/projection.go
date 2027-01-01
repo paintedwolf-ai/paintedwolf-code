@@ -27,10 +27,8 @@ var providerSchemaValueKeys = []string{
 // ProjectOptions specifies per-turn narrowing inputs for ProjectToolArgsSchema.
 type ProjectOptions struct {
 	CommandReadOnly     bool
-	CommandHideProgress bool
 	PruneWaitConditions bool
 	WaitConditions      []string
-	AskMode             bool
 }
 
 // ProjectArgsSchema projects a raw tool schema into its provider-bound request schema.
@@ -81,28 +79,9 @@ func PruneWaitConditionSchema(schema map[string]any, allowed []string) map[strin
 	return cloned
 }
 
-// AskUserAcceptsSecret reports whether an ask_user schema can request a secret:
-// it declares the secret field and its response_type enum admits "secret".
-func AskUserAcceptsSecret(schema map[string]any) bool {
-	return SchemaAcceptsField(schema, "secret") && SchemaAcceptsEnumValue(schema, "response_type", "secret")
-}
-
-// PruneAskUserSchema narrows ask_user for Ask-mode turns by removing secret prompts.
-func PruneAskUserSchema(schema map[string]any) map[string]any {
-	cloned := cloneSchemaMap(schema)
-	properties, _ := cloned["properties"].(map[string]any)
-	if response, ok := properties["response_type"].(map[string]any); ok {
-		if values, ok := response["enum"].([]any); ok {
-			response["enum"] = slices.DeleteFunc(values, func(v any) bool { return v == "secret" })
-		}
-	}
-	delete(properties, "secret")
-	return cloned
-}
-
 // NarrowToolSchema applies the host-state narrowing for toolName: read-only
-// command, the profile's wait conditions, and Ask-mode ask_user. Tool metadata
-// and reader facts both narrow through it.
+// command and the profile's wait conditions. Tool metadata and reader facts both
+// narrow through it.
 func NarrowToolSchema(toolName string, rawSchema map[string]any, opts ProjectOptions) map[string]any {
 	name := strings.TrimSpace(toolName)
 	switch {
@@ -110,20 +89,9 @@ func NarrowToolSchema(toolName string, rawSchema map[string]any, opts ProjectOpt
 		if opts.CommandReadOnly {
 			rawSchema = PruneCommandReadOnlySchema(rawSchema)
 		}
-		if opts.CommandHideProgress {
-			if !opts.CommandReadOnly {
-				rawSchema = cloneSchemaMap(rawSchema)
-			}
-			properties, _ := rawSchema["properties"].(map[string]any)
-			delete(properties, "progress_update")
-		}
 	case name == toolcontract.ToolWait:
 		if opts.PruneWaitConditions {
 			return PruneWaitConditionSchema(rawSchema, opts.WaitConditions)
-		}
-	case name == toolcontract.ToolAskUser:
-		if opts.AskMode {
-			return PruneAskUserSchema(rawSchema)
 		}
 	}
 	return rawSchema

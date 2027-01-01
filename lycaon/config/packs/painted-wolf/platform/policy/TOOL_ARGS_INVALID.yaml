@@ -120,16 +120,10 @@ x-paintedwolf-scenarios:
       argument_schema_tool: task
   - id: missing-required-arguments
     vars:
-      tool: update_progress
-      missing_required_arguments: '{"missing_required":["replace"],"expected_types":{"replace":"array","add":"array","update":"array","remove":"array","acknowledge_results":"array"},"received_keys":[]}'
-      argument_schema_tool: update_progress
+      tool: capture_page
+      missing_required_arguments: '{"missing_required":["url"],"expected_types":{"url":"string"},"received_keys":[]}'
+      argument_schema_tool: capture_page
 
-  - id: missing-required-path
-    vars:
-      tool: ask_user
-      argument_schema_tool: ask_user
-      missing_required_paths: [prompt]
-      rejection_field: prompt
   - id: missing-agent-type
     vars:
       tool: task

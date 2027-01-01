@@ -233,6 +233,12 @@ type ObjectiveSpec struct {
 	Predicate VerificationPredicate `json:"predicate"`
 }
 
+// LeavesTree reports a check of the source tree that names no state of it, and so
+// is about the tree at its declaration.
+func (s *ObjectiveSpec) LeavesTree() bool {
+	return s != nil && s.Artifact == VerificationArtifact{Kind: VerificationArtifactSourceTree}
+}
+
 type VerificationRecord struct {
 	// CheckID numbers the check within its session. It is never given out twice.
 	CheckID    uint64 `json:"-"`

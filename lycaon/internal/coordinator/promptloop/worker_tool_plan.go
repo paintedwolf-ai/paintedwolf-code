@@ -81,9 +81,6 @@ func surfaceAllowsTool(plan toolsurface.Plan, surfaceID, toolName string) bool {
 
 func turnDenialCode(sess *api.Session, tc *tools.ToolContext, name string) policycode.Code {
 	turn := &tc.Turn
-	if turn.CitationRepair && name == toolcontract.ToolAskUser {
-		return policycode.AskUserDuringCitationRepair
-	}
 	allowed := surfaceAllowsTool(turn.TurnToolPlan, turn.TurnSurfaceID, name)
 	if !allowed && turn.TurnToolPlan.Compiled() && !sess.IsWorkerChild() &&
 		guard.IsCoordinatorProfile(tc.Identity.Agent) && toolcontract.MutatesContent(name) &&
@@ -234,10 +231,6 @@ func (l *promptContext) coordinatorToolsForTurnWithLoaded(
 	plan = filterToolPlanForRootCount(plan, rootCount)
 	if ask {
 		plan = clampAskMode(plan, all)
-		if frame.RunContext.RunID == "" {
-			plan = plan.Without("ask_user", toolcontract.ToolUpdateProgress)
-		}
-		all = ProjectAskToolMetas(all)
 	}
 	selection.withhold(plan, all)
 	plan = filterToolPlanForPermitted(plan, all, taskAllowlist, selection.decisions)
@@ -265,7 +258,7 @@ func deferredToolSchemas(plan toolsurface.Plan, surfaceID string, all []tools.To
 		}
 		var proj tools.ToolMeta
 		if coordinator {
-			proj, _, _ = projectCoordinatorOffer(plan, surfaceID, meta, taskAllowlist, verdict)
+			proj, _, _ = projectCoordinatorOffer(surfaceID, meta, taskAllowlist, verdict)
 		} else {
 			proj = tools.ProjectProviderToolMeta(meta)
 		}
@@ -517,13 +510,4 @@ func (l *promptContext) orchestrateSessionState(ctx context.Context, sess *api.S
 		return l.Deps.OrchestrateCounts(ctx, sess)
 	}
 	return l.implementSessionState(ctx, sess)
-}
-
-func projectCoordinatorCommandProgress(meta tools.ToolMeta, plan toolsurface.Plan) tools.ToolMeta {
-	if !plan.Immediate(toolcontract.ToolUpdateProgress) {
-		meta.ArgsSchema = toolschema.NarrowToolSchema(meta.Name, meta.ArgsSchema, toolschema.ProjectOptions{
-			CommandHideProgress: true,
-		})
-	}
-	return meta
 }

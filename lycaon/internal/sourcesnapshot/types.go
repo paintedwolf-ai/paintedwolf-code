@@ -239,9 +239,8 @@ type Request struct {
 	// Unwatched surveys every root in full and binds no watcher, for a folder
 	// observed only around one command.
 	Unwatched bool
-	// Settle flushes each watched root's platform watcher barrier before
-	// reading pending deltas, for authoritative gate decisions.
-	Settle bool
 	// unproven records that a comparison's settled watchers cannot prove order.
 	unproven bool
+	// proofs holds one proof per root, taken before any root is read.
+	proofs map[string]*treeProof
 }

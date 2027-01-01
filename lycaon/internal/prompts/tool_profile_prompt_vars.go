@@ -145,7 +145,6 @@ func resolveProjectedToolSchemas(
 	offered []string,
 	schemas *toolschema.Config,
 	commandExternalExec bool,
-	askMode bool,
 ) map[string]map[string]any {
 	out := make(map[string]map[string]any, len(offered))
 	// An explicitly supplied projection map freezes tool schemas; missing entries
@@ -169,10 +168,8 @@ func resolveProjectedToolSchemas(
 		}
 		out[name] = toolschema.ProjectToolArgsSchema(name, meta.ArgsSchema, toolschema.ProjectOptions{
 			CommandReadOnly:     name == toolcontract.ToolCommand && !commandExternalExec,
-			CommandHideProgress: !slices.Contains(offered, toolcontract.ToolUpdateProgress),
 			PruneWaitConditions: name == toolcontract.ToolWait,
 			WaitConditions:      profile.WaitConditions,
-			AskMode:             askMode,
 		})
 		if name == toolcontract.ToolCommand && !canPark {
 			out[name] = toolschema.PruneCommandParkSchema(out[name])

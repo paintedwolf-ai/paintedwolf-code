@@ -24608,6 +24608,11 @@ components:
         files_changed_unknown:
           type: boolean
           description: True when the call may have changed files and its own record of that is lost, such as after a stop of the host. Absent otherwise.
+        records_changed:
+          type: array
+          items:
+            type: string
+          description: Relations of the records database in which the call changed a record, such as plan. Absent when it changed none, and for a result stored before the host recorded it.
         file_edits:
           type: array
           maxItems: 64
@@ -25366,7 +25371,7 @@ components:
         - needs_decision
     WorkerBlockerClass:
       type: string
-      description: Machine class on worker request_decision — never inferred from stderr prose
+      description: Machine class on a worker's question — never inferred from stderr prose
       enum:
         - decision
         - checkpoint
@@ -30159,7 +30164,7 @@ components:
           description: Route key and stable identity for the pending input.
         prompt:
           type: string
-          description: Card question (ask_user one decision; markdown OK; host-capped at 800 code points so the prompt fits the 12rem composer-dock prompt area).
+          description: Card question (one decision; markdown OK; host-capped at 800 code points so the prompt fits the 12rem composer-dock prompt area).
         response_type:
           $ref: '#/components/schemas/FeedbackResponseType'
         options:
@@ -33530,7 +33535,7 @@ components:
           description: The workflow phase that asked; absent for a worker's decision
         prompt:
           type: string
-          description: 'Card question shown to the user. ask_user: one decision (prefer choice options); markdown OK for brief context; host-capped at 800 Unicode code points so the prompt fits the 12rem composer-dock prompt area without scrolling.'
+          description: 'Card question shown to the user: one decision (prefer choice options); markdown OK for brief context; host-capped at 800 Unicode code points so the prompt fits the 12rem composer-dock prompt area without scrolling.'
         response_type:
           $ref: '#/components/schemas/FeedbackResponseType'
         options:
@@ -44928,7 +44933,7 @@ components:
         - finished
         - running
         - error
-      description: 'What a session is asking of the human, worst first. `needs_you` means the session is parked on a human answer — a pending checkpoint or an open ask latch — and cannot advance without one. A worker escalation is not in this class: `request_decision` is answered by the coordinator, so it is work in flight, not work waiting on a person. `finished` means an idle session whose newest turn completed after the person last read it: nothing is blocked, but a result is waiting. `running` means a turn is in flight. `error` means the last turn ended in a host failure. Sessions in none of these states are absent from the view — the idle majority is not attention.'
+      description: 'What a session is asking of the human, worst first. `needs_you` means the session is parked on a human answer — a pending checkpoint or an open ask latch — and cannot advance without one. A worker escalation is not in this class: a worker''s question is answered by the coordinator, so it is work in flight, not work waiting on a person. `finished` means an idle session whose newest turn completed after the person last read it: nothing is blocked, but a result is waiting. `running` means a turn is in flight. `error` means the last turn ended in a host failure. Sessions in none of these states are absent from the view — the idle majority is not attention.'
     AttentionReason:
       type: string
       enum:

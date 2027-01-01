@@ -138,10 +138,6 @@ func (p progressFacts) ProgramProgressState(ctx context.Context, id string) (pro
 	}, nil
 }
 
-func (p progressFacts) ProgramProgressStore() progress.Store { return p.store }
-
-func (p progressFacts) ProgramProgressReconciler() progress.TxReconciler { return nil }
-
 // hostEnvironment holds the process settings a fixture runs under.
 var hostEnvironment = map[string]string{"LYCAON_BYPASS_APPROVALS": "0", "LYCAON_SANDBOX": "on", "LYCAON_SANDBOX_NETWORK": "deny"}
 

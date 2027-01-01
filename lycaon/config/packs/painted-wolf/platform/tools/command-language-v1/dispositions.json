@@ -1,54 +1,6 @@
 {
   "tools": [
     {
-      "tool": "answer_decision",
-      "owner": "worker_decisions",
-      "disposition": "retain-domain-structured",
-      "command": "",
-      "lifecycle": "db_transaction",
-      "reuse": "Existing native registration and complete typed operation; preserve owner guidance and history. Test reference is stock catalog-closure evidence only; utility records carry operation/adjacent-test references. No unchanged domain algorithm qualification is claimed.",
-      "source": "lycaon/config/packs/painted-wolf/platform/tools/schemas/answer_decision.yaml",
-      "test": "lycaon/test/contract/agentcontext/tool_command_equivalence_test.go",
-      "cleanup": "Offered as a structured tool; the name keeps its meaning in receipts and history.",
-      "selected_disposition": "Retain domain capability",
-      "behavior_change_or_retention": "Keep explicit domain contract; language exposure only if it improves a real task",
-      "existing_semantic_difference": "Host-owned worker_decisions state and lifecycle; see current description",
-      "implementing_issues": [
-        "P03",
-        "P09",
-        "P10",
-        "P23",
-        "P32",
-        "P33"
-      ],
-      "existing_rejection_code": "",
-      "command_forms": []
-    },
-    {
-      "tool": "ask_user",
-      "owner": "checkpoints",
-      "disposition": "retain-domain-structured",
-      "command": "",
-      "lifecycle": "db_transaction",
-      "reuse": "Existing native registration and complete typed operation; preserve owner guidance and history. Test reference is stock catalog-closure evidence only; utility records carry operation/adjacent-test references. No unchanged domain algorithm qualification is claimed.",
-      "source": "lycaon/config/packs/painted-wolf/platform/tools/schemas/ask_user.yaml",
-      "test": "lycaon/test/contract/agentcontext/tool_command_equivalence_test.go",
-      "cleanup": "Offered as a structured tool; the name keeps its meaning in receipts and history.",
-      "selected_disposition": "Retain domain capability",
-      "behavior_change_or_retention": "Keep explicit domain contract; language exposure only if it improves a real task",
-      "existing_semantic_difference": "Host-owned checkpoints state and lifecycle; see current description",
-      "implementing_issues": [
-        "P03",
-        "P09",
-        "P10",
-        "P23",
-        "P32",
-        "P33"
-      ],
-      "existing_rejection_code": "",
-      "command_forms": []
-    },
-    {
       "tool": "capture_page",
       "owner": "browser",
       "disposition": "retain-domain-structured",
@@ -169,30 +121,6 @@
       "implementing_issues": [
         "P21",
         "P22",
-        "P32",
-        "P33"
-      ],
-      "existing_rejection_code": "",
-      "command_forms": []
-    },
-    {
-      "tool": "complete_leg",
-      "owner": "workers",
-      "disposition": "retain-domain-structured",
-      "command": "",
-      "lifecycle": "db_transaction",
-      "reuse": "Existing native registration and complete typed operation; preserve owner guidance and history. Test reference is stock catalog-closure evidence only; utility records carry operation/adjacent-test references. No unchanged domain algorithm qualification is claimed.",
-      "source": "lycaon/config/packs/painted-wolf/platform/tools/schemas/complete_leg.yaml",
-      "test": "lycaon/test/contract/agentcontext/tool_command_equivalence_test.go",
-      "cleanup": "Offered as a structured tool; the name keeps its meaning in receipts and history.",
-      "selected_disposition": "Retain domain capability",
-      "behavior_change_or_retention": "Keep explicit domain contract; language exposure only if it improves a real task",
-      "existing_semantic_difference": "Host-owned workers state and lifecycle; see current description",
-      "implementing_issues": [
-        "P03",
-        "P09",
-        "P10",
-        "P23",
         "P32",
         "P33"
       ],
@@ -1178,23 +1106,6 @@
       ]
     },
     {
-      "tool": "read_findings",
-      "owner": "findings",
-      "disposition": "retain-domain-structured",
-      "command": "",
-      "lifecycle": "read_only",
-      "reuse": "Native registration over the session findings store; reads one finding body by ID or ordered summary pages after a sequence number.",
-      "source": "lycaon/config/packs/painted-wolf/platform/tools/schemas/read_findings.yaml",
-      "test": "lycaon/test/contract/agentcontext/tool_command_equivalence_test.go",
-      "cleanup": "Offered as a structured tool; the name keeps its meaning in receipts and history.",
-      "selected_disposition": "Retain domain capability",
-      "behavior_change_or_retention": "Keep explicit domain contract; language exposure only if it improves a real task",
-      "existing_semantic_difference": "Host-owned findings state and lifecycle; see current description",
-      "implementing_issues": [],
-      "existing_rejection_code": "",
-      "command_forms": []
-    },
-    {
       "tool": "read_review",
       "owner": "board",
       "disposition": "retain-domain-structured",
@@ -1227,30 +1138,6 @@
       "implementing_issues": [
         "P10",
         "P24",
-        "P32",
-        "P33"
-      ],
-      "existing_rejection_code": "",
-      "command_forms": []
-    },
-    {
-      "tool": "record_finding",
-      "owner": "findings",
-      "disposition": "retain-domain-structured",
-      "command": "",
-      "lifecycle": "db_transaction",
-      "reuse": "Existing native registration and complete typed operation; preserve owner guidance and history. Test reference is stock catalog-closure evidence only; utility records carry operation/adjacent-test references. No unchanged domain algorithm qualification is claimed.",
-      "source": "lycaon/config/packs/painted-wolf/platform/tools/schemas/record_finding.yaml",
-      "test": "lycaon/test/contract/agentcontext/tool_command_equivalence_test.go",
-      "cleanup": "Offered as a structured tool; the name keeps its meaning in receipts and history.",
-      "selected_disposition": "Retain domain capability",
-      "behavior_change_or_retention": "Keep explicit domain contract; language exposure only if it improves a real task",
-      "existing_semantic_difference": "Host-owned findings state and lifecycle; see current description",
-      "implementing_issues": [
-        "P03",
-        "P09",
-        "P10",
-        "P23",
         "P32",
         "P33"
       ],
@@ -1296,30 +1183,6 @@
       "existing_semantic_difference": "Host-owned visual state and lifecycle; see current description",
       "implementing_issues": [
         "P25",
-        "P32",
-        "P33"
-      ],
-      "existing_rejection_code": "",
-      "command_forms": []
-    },
-    {
-      "tool": "request_decision",
-      "owner": "checkpoints",
-      "disposition": "retain-domain-structured",
-      "command": "",
-      "lifecycle": "db_transaction",
-      "reuse": "Existing native registration and complete typed operation; preserve owner guidance and history. Test reference is stock catalog-closure evidence only; utility records carry operation/adjacent-test references. No unchanged domain algorithm qualification is claimed.",
-      "source": "lycaon/config/packs/painted-wolf/platform/tools/schemas/request_decision.yaml",
-      "test": "lycaon/test/contract/agentcontext/tool_command_equivalence_test.go",
-      "cleanup": "Offered as a structured tool; the name keeps its meaning in receipts and history.",
-      "selected_disposition": "Retain domain capability",
-      "behavior_change_or_retention": "Keep explicit domain contract; language exposure only if it improves a real task",
-      "existing_semantic_difference": "Host-owned checkpoints state and lifecycle; see current description",
-      "implementing_issues": [
-        "P03",
-        "P09",
-        "P10",
-        "P23",
         "P32",
         "P33"
       ],
@@ -1829,31 +1692,6 @@
         "P21",
         "P22",
         "P30",
-        "P32",
-        "P33"
-      ],
-      "existing_rejection_code": "",
-      "command_forms": []
-    },
-    {
-      "tool": "update_progress",
-      "owner": "progress",
-      "disposition": "retain-domain-structured",
-      "command": "",
-      "lifecycle": "db_transaction",
-      "reuse": "Existing native registration and complete typed operation; preserve owner guidance and history. Test reference is stock catalog-closure evidence only; utility records carry operation/adjacent-test references. No unchanged domain algorithm qualification is claimed.",
-      "source": "lycaon/config/packs/painted-wolf/platform/tools/schemas/update_progress.yaml",
-      "test": "lycaon/test/contract/agentcontext/tool_command_equivalence_test.go",
-      "cleanup": "Offered as a structured tool; the name keeps its meaning in receipts and history.",
-      "selected_disposition": "Retain domain capability",
-      "behavior_change_or_retention": "Retain progress owner and standalone domain tool; optional validated command-envelope update before program admission; progress success never implies program success",
-      "existing_semantic_difference": "Host-owned progress state and lifecycle; see current description",
-      "implementing_issues": [
-        "P03",
-        "P09",
-        "P10",
-        "P23",
-        "P28",
         "P32",
         "P33"
       ],

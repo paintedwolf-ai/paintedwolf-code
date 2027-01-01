@@ -239,7 +239,7 @@ func TestCheckpointManifestChangedEntriesPreservesKindsAndFilter(t *testing.T) {
 		}
 	}
 
-	proof, err := OverlaySourceProofForEntries(t.Context(), nil, &api.WorkerTask{}, gotEntries, nil, nil, "", manifest.CheckpointID)
+	proof, err := OverlaySourceProofForEntries(t.Context(), nil, &api.WorkerTask{}, gotEntries, nil, nil, nil, "", manifest.CheckpointID)
 	if err != nil {
 		t.Fatalf("assess checkpoint entries: %v", err)
 	}

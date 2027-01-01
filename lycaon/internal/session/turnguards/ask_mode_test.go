@@ -63,7 +63,7 @@ func TestBeforeToolChecksWorkerScopeInAskMode(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sess := &api.Session{ID: "coordinator", Mode: tc.mode, Posture: api.SessionPostureBuild}
-			svc := New(stubSessions{sess: sess}, policy, nil, nil, stubState{}, nil, nil, nil, nil, nil, nil, nil)
+			svc := New(stubSessions{sess: sess}, nil, policy, nil, nil, stubState{}, nil, nil, nil, nil, nil, nil, nil)
 			svc.SetSurface(stubSurface{})
 			svc.SetTaskIdentityResolver(workeradmission.TaskIdentityResolver{WorkflowWork: func(_ context.Context, _, id string) (spawn.WorkflowWork, bool, error) {
 				if id == "unavailable" {

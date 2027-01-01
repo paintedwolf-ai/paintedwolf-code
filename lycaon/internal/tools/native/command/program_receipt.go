@@ -69,8 +69,6 @@ type ProgramOutcome struct {
 	// Refusal is the host decision that stopped the program; the output and
 	// status of every child that ran before it stay in this outcome.
 	Refusal *ProgramRefusal `json:"refusal,omitempty"`
-	// ProgressUpdate is the independently settled optional progress_update result.
-	ProgressUpdate *progress.UpdateReceipt `json:"progress_update,omitempty"`
 	// Resume is how to continue an interrupted program from where it waited.
 	Resume *commandprogram.Resume `json:"resume,omitempty"`
 	// SourceWindow is the observation window of a program that launched an

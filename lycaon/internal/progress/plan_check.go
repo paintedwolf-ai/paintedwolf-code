@@ -5,7 +5,6 @@ import (
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
-	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 // OnReportTurn reports whether a turn on the surface writes the final report. It
@@ -20,7 +19,7 @@ func checkPlan(reportTurn bool, before, after []Row) error {
 	if reportTurn {
 		if change, label := beyondClosing(before, after); change != "" {
 			return &MutationRejection{
-				Code: policycode.ProgressSynthesisReconcileOnly,
+				Reason: WriteReportTurn,
 				Data: map[string]any{
 					"label":                   PreviewLabel(label),
 					string(PlanItemAdded):     change == PlanItemAdded,
@@ -42,17 +41,17 @@ func checkPlan(reportTurn bool, before, after []Row) error {
 	}
 	if kept > MaxAuthorProgressRows {
 		return &MutationRejection{
-			Code: policycode.ProgressTooManyRows,
-			Data: map[string]any{"row_count": kept, "max_rows": MaxAuthorProgressRows},
+			Reason: WriteTooManyRows,
+			Data:   map[string]any{"row_count": kept, "max_rows": MaxAuthorProgressRows},
 		}
 	}
 	if len(before) == 0 && len(after) > 0 && OpenStepCount(after) == 0 {
-		return &MutationRejection{Code: policycode.ProgressNoOpenStep, Data: map[string]any{}}
+		return &MutationRejection{Reason: WriteNoOpenItem, Data: map[string]any{}}
 	}
 	if label, found := FirstPendingAfterOptional(after); found {
 		return &MutationRejection{
-			Code: policycode.ProgressPendingAfterOptional,
-			Data: map[string]any{"label": PreviewLabel(label)},
+			Reason: WritePendingAfterOptional,
+			Data:   map[string]any{"label": PreviewLabel(label)},
 		}
 	}
 	return nil

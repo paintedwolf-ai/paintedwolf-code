@@ -2,9 +2,7 @@ spec_version: "1.0"
 id: COMPLETE_LEG_RESULT_NOT_EARLIER
 kind: policy
 on: tool.rejected
-selector:
-  tools:
-    - complete_leg
+selector: {}
 requires_facts: [paintedwolf.earlier_results, paintedwolf.rejection_code, paintedwolf.unknown_cited_results]
 when: paintedwolf.rejection_code == "COMPLETE_LEG_RESULT_NOT_EARLIER"
 effect: block

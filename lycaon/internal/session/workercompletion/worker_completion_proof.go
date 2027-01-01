@@ -6,6 +6,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/session/workerdeliveries"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools/surveyreceipt"
 	"github.com/lycaon/lycaon/internal/verification"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -41,9 +43,11 @@ type SourceRevision struct {
 
 // WorkerInvocationReceipt is a host-observed terminal receipt.
 type WorkerInvocationReceipt struct {
-	WorkerJobID      string               `json:"-"`
-	CheckID          string               `json:"check_id,omitempty"`
-	IsCheck          bool                 `json:"is_check,omitempty"`
+	WorkerJobID string `json:"-"`
+	CheckID     string `json:"check_id,omitempty"`
+	IsCheck     bool   `json:"is_check,omitempty"`
+	// Delivery marks the worker's delivery, which stands for its own inspection.
+	Delivery         bool                 `json:"delivery,omitempty"`
 	Command          string               `json:"command,omitempty"`
 	Cwd              string               `json:"cwd,omitempty"`
 	ID               string               `json:"id"`
@@ -57,9 +61,11 @@ type WorkerInvocationReceipt struct {
 }
 
 // BuildWorkerCompletionProof compiles host proof from child history.
+// delivery is what the worker's job delivered, or nothing.
 func BuildWorkerCompletionProof(
 	ctx context.Context,
 	childMessages []api.Message,
+	delivery *workerdeliveries.Delivery,
 	currentRevision SourceRevision,
 ) WorkerCompletionProof {
 	proof := WorkerCompletionProof{
@@ -70,10 +76,26 @@ func BuildWorkerCompletionProof(
 	}
 	proof.SourceRevision = strings.TrimSpace(currentRevision.Revision)
 	proof.SourceRootDigest = strings.TrimSpace(currentRevision.RootDigest)
-	if report, _, ok := LastCompleteLegReport(childMessages); ok {
-		proof.Verification = report.Verification
+	if delivery != nil {
+		proof.InvocationReceipts = withDelivery(proof.InvocationReceipts, delivery)
+		proof.Verification = ReportFromWire(delivery.Report.Report).Verification
 	}
 	return proof
+}
+
+// withDelivery marks the receipt of a call that did nothing but deliver. A
+// command may do more, so its delivery gets a receipt of its own.
+func withDelivery(receipts []WorkerInvocationReceipt, d *workerdeliveries.Delivery) []WorkerInvocationReceipt {
+	for i, r := range receipts {
+		if r.CheckID == d.ToolCallID && !toolcontract.IsClass(r.Tool, toolcontract.ClassProgramExecution) {
+			receipts[i].Delivery = true
+			return receipts
+		}
+	}
+	return append(receipts, WorkerInvocationReceipt{
+		ID: "delivery:" + d.ToolCallID, Delivery: true, Status: api.InvocationStatusCompleted,
+		SourceRevision: d.SourceRevision, SourceRootDigest: d.SourceRootDigest,
+	})
 }
 
 func collectInvocationReceipts(ctx context.Context, msgs []api.Message) []WorkerInvocationReceipt {

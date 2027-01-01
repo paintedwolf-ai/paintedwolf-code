@@ -128,7 +128,6 @@ tools:
   terminal_read:   { produces_evidence: { kind: terminal_session } }
   terminal_snapshot: { produces_evidence: { kind: terminal_session } }
   terminal_close:  { produces_evidence: { kind: terminal_session } }
-  update_progress: { without_evidence: "Changes the host's own state, which its card shows." }
   request_tools: { without_evidence: "Changes the host's own state, which its card shows." }
   wait: { without_evidence: "Changes the host's own state, which its card shows." }
   watch: { without_evidence: "Changes the host's own state, which its card shows." }
@@ -143,14 +142,8 @@ tools:
   workflow_compose_from_template: { without_evidence: "Changes the host's own state, which its card shows." }
   workflow_persist: { without_evidence: "Changes the host's own state, which its card shows." }
   worker_history: { without_evidence: "Repeats what a worker or reviewer said; the sources it cites are the proof." }
-  read_findings: { without_evidence: "Repeats what a worker or reviewer said; the sources it cites are the proof." }
   read_review: { without_evidence: "Repeats what a worker or reviewer said; the sources it cites are the proof." }
-  record_finding: { without_evidence: "Repeats what a worker or reviewer said; the sources it cites are the proof." }
   submit_verdict: { without_evidence: "Repeats what a worker or reviewer said; the sources it cites are the proof." }
-  complete_leg: { without_evidence: "Repeats what a worker or reviewer said; the sources it cites are the proof." }
-  ask_user: { without_evidence: "Carries a person's or coordinator's words, not an observation." }
-  answer_decision: { without_evidence: "Carries a person's or coordinator's words, not an observation." }
-  request_decision: { without_evidence: "Carries a person's or coordinator's words, not an observation." }
   message_coordinator: { without_evidence: "Carries a person's or coordinator's words, not an observation." }
   pack_board: { without_evidence: "Lists the host's own records, which the interface shows." }
   workflow_catalog_summaries: { without_evidence: "Lists the host's own records, which the interface shows." }

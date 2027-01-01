@@ -96,18 +96,7 @@ func lastAssistantCloseout(msgs []wire.Message) *wire.Message {
 	return nil
 }
 
-var sourceArtifactRE = regexp.MustCompile(`"source_artifact":\{"kind":"([^"]+)","identity":"([^"]+)","version":"([^"]+)"\}`)
-
-func extractSourceArtifact(req modelcall.CompletionRequest) (kind, identity, version string) {
-	for i := len(req.Messages) - 1; i >= 0; i-- {
-		if m := sourceArtifactRE.FindStringSubmatch(req.Messages[i].Content); len(m) == 4 {
-			return m[1], m[2], m[3]
-		}
-	}
-	return "source_tree", "digest-synthetic-1", "rev-synthetic-1"
-}
-
-func probeSourceStep(callID string) scriptedTurnStep {
+func startPlanStep(callID string) scriptedTurnStep {
 	return scriptedTurnStep{
 		calls: func(modelcall.CompletionRequest) []wire.ToolCall {
 			return []wire.ToolCall{{
@@ -121,15 +110,14 @@ func probeSourceStep(callID string) scriptedTurnStep {
 
 func bindObjectiveStep(callID, label, checker, selector string) scriptedTurnStep {
 	return scriptedTurnStep{
-		calls: func(req modelcall.CompletionRequest) []wire.ToolCall {
-			kind, digest, rev := extractSourceArtifact(req)
+		calls: func(modelcall.CompletionRequest) []wire.ToolCall {
 			return []wire.ToolCall{{
 				ID:   callID,
 				Name: "update_progress",
 				Args: map[string]any{
 					"replace": []any{map[string]any{"label": label}},
 					"objective": map[string]any{
-						"artifact":  map[string]any{"kind": kind, "identity": digest, "version": rev},
+						"artifact":  map[string]any{"kind": "source_tree"},
 						"predicate": map[string]any{"kind": "exit_status", "checker": checker, "selector": selector, "expected": "0"},
 					},
 				},
@@ -213,7 +201,7 @@ func TestVerificationMixedOutcomesSurviveProgressRenderAndReload(t *testing.T) {
 	t.Run("phase1_execute_mixed_outcomes", func(t *testing.T) {
 		var h *Harness
 		script := &scriptedTurnLLM{steps: []scriptedTurnStep{
-			probeSourceStep(nextCallID("probe")),
+			startPlanStep(nextCallID("probe")),
 			bindObjectiveStep(nextCallID("prog"), "Run full verification gate", "sh full_gate.sh", "full"),
 			{
 				calls: func(modelcall.CompletionRequest) []wire.ToolCall {
@@ -371,7 +359,7 @@ func TestVerificationExactRecoveryAndHistoryRetention(t *testing.T) {
 
 	var h *Harness
 	script := &scriptedTurnLLM{steps: []scriptedTurnStep{
-		probeSourceStep("recovery-probe"),
+		startPlanStep("recovery-probe"),
 		bindObjectiveStep("recovery-prog", "Run full gate", "sh gate.sh", "full"),
 		{
 			calls: func(modelcall.CompletionRequest) []wire.ToolCall {
@@ -657,7 +645,7 @@ func TestVerificationProgressChecklistEditsDuplicateWatchAndInlineLiteral(t *tes
 	t.Run("phase1", func(t *testing.T) {
 		var h *Harness
 		script := &scriptedTurnLLM{steps: []scriptedTurnStep{
-			probeSourceStep("checklist-probe"),
+			startPlanStep("checklist-probe"),
 			bindObjectiveStep("checklist-add", "Verify project", "sh check.sh", "project"),
 			{
 				calls: func(modelcall.CompletionRequest) []wire.ToolCall {
@@ -841,7 +829,7 @@ echo "local=$code"
 
 	var h *Harness
 	script := &scriptedTurnLLM{steps: []scriptedTurnStep{
-		probeSourceStep("journey-probe"),
+		startPlanStep("journey-probe"),
 		bindObjectiveStep("journey-prog", "Verify OAuth user journey", "sh oauth_journey.sh", "oauth-journey"),
 		{
 			calls: func(modelcall.CompletionRequest) []wire.ToolCall {
@@ -986,7 +974,7 @@ func TestVerificationTransferAcrossTasksDocumentExportAndQueuedImport(t *testing
 
 	var h *Harness
 	script := &scriptedTurnLLM{steps: []scriptedTurnStep{
-		probeSourceStep("transfer-probe"),
+		startPlanStep("transfer-probe"),
 		bindObjectiveStep("transfer-prog", "Export complete PDF report", "sh export_full.sh", "full-document"),
 		{
 			calls: func(modelcall.CompletionRequest) []wire.ToolCall {

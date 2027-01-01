@@ -7023,7 +7023,7 @@ func (v OverlayPromotion) MarshalJSON() ([]byte, error) {
 type PendingFeedback struct {
 	// Route key and stable identity for the pending input.
 	PhaseID string `json:"phase_id"`
-	// Card question (ask_user one decision; markdown OK; host-capped at 800 code points so the prompt fits the 12rem composer-dock prompt area).
+	// Card question (one decision; markdown OK; host-capped at 800 code points so the prompt fits the 12rem composer-dock prompt area).
 	Prompt       string               `json:"prompt"`
 	ResponseType FeedbackResponseType `json:"response_type,omitempty"`
 	// Choice options for single_choice/multi_choice asks.
@@ -12303,6 +12303,8 @@ type ToolResult struct {
 	FilesChanged *bool `json:"files_changed,omitempty"`
 	// True when the call may have changed files and its own record of that is lost, such as after a stop of the host. Absent otherwise.
 	FilesChangedUnknown bool `json:"files_changed_unknown,omitempty"`
+	// Relations of the records database in which the call changed a record, such as plan. Absent when it changed none, and for a result stored before the host recorded it.
+	RecordsChanged []string `json:"records_changed,omitempty"`
 	// Text changes the call made, one per file, from the text before its first write to the text after its last, in the order the files were first written.
 	FileEdits []FileEditSnapshot `json:"file_edits,omitempty"`
 	// Further text changes the call made that file_edits does not hold because the result reached its bound. Source history holds them.
@@ -13830,7 +13832,7 @@ type WorkflowFailure struct {
 type WorkflowFeedbackMeta struct {
 	// The workflow phase that asked; absent for a worker's decision
 	PhaseID string `json:"phase_id,omitempty"`
-	// Card question shown to the user. ask_user: one decision (prefer choice options); markdown OK for brief context; host-capped at 800 Unicode code points so the prompt fits the 12rem composer-dock prompt area without scrolling.
+	// Card question shown to the user: one decision (prefer choice options); markdown OK for brief context; host-capped at 800 Unicode code points so the prompt fits the 12rem composer-dock prompt area without scrolling.
 	Prompt       string               `json:"prompt"`
 	ResponseType FeedbackResponseType `json:"response_type"`
 	Options      []string             `json:"options,omitempty"`

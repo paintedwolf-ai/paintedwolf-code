@@ -85,7 +85,6 @@ var (
 	KeyCanCapturePage                           = NewFactKey[bool]("paintedwolf.can_capture_page", oarcore.TypeBool)
 	KeyCanCommand                               = NewFactKey[bool]("paintedwolf.can_command", oarcore.TypeBool)
 	KeyCanCommandOutput                         = NewFactKey[bool]("paintedwolf.can_command_output", oarcore.TypeBool)
-	KeyCanCompleteLeg                           = NewFactKey[bool]("paintedwolf.can_complete_leg", oarcore.TypeBool)
 	KeyCanFetchURL                              = NewFactKey[bool]("paintedwolf.can_fetch_url", oarcore.TypeBool)
 	KeyCanFind                                  = NewFactKey[bool]("paintedwolf.can_find", oarcore.TypeBool)
 	KeyCanGrep                                  = NewFactKey[bool]("paintedwolf.can_grep", oarcore.TypeBool)
@@ -106,7 +105,6 @@ var (
 	KeyCanTerminalClose                         = NewFactKey[bool]("paintedwolf.can_terminal_close", oarcore.TypeBool)
 	KeyCanTerminalOpen                          = NewFactKey[bool]("paintedwolf.can_terminal_open", oarcore.TypeBool)
 	KeyCanTerminalRead                          = NewFactKey[bool]("paintedwolf.can_terminal_read", oarcore.TypeBool)
-	KeyCanUpdateProgress                        = NewFactKey[bool]("paintedwolf.can_update_progress", oarcore.TypeBool)
 	KeyCanViewImage                             = NewFactKey[bool]("paintedwolf.can_view_image", oarcore.TypeBool)
 	KeyCanWait                                  = NewFactKey[bool]("paintedwolf.can_wait", oarcore.TypeBool)
 	KeyCanWorkflowAdvance                       = NewFactKey[bool]("paintedwolf.can_workflow_advance", oarcore.TypeBool)
@@ -1115,7 +1113,6 @@ var generatedCanCallFactKeys = map[string]FactKey[bool]{
 	"can_capture_page":     KeyCanCapturePage,
 	"can_command":          KeyCanCommand,
 	"can_command_output":   KeyCanCommandOutput,
-	"can_complete_leg":     KeyCanCompleteLeg,
 	"can_fetch_url":        KeyCanFetchURL,
 	"can_find":             KeyCanFind,
 	"can_grep":             KeyCanGrep,
@@ -1136,7 +1133,6 @@ var generatedCanCallFactKeys = map[string]FactKey[bool]{
 	"can_terminal_close":   KeyCanTerminalClose,
 	"can_terminal_open":    KeyCanTerminalOpen,
 	"can_terminal_read":    KeyCanTerminalRead,
-	"can_update_progress":  KeyCanUpdateProgress,
 	"can_view_image":       KeyCanViewImage,
 	"can_wait":             KeyCanWait,
 	"can_workflow_advance": KeyCanWorkflowAdvance,

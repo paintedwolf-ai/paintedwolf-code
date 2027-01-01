@@ -164,6 +164,9 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 	for _, pin := range child.RecordDeliveries.Emitted {
 		o.addEmittedRecordPin(pin)
 	}
+	if child.WorkerReport != nil {
+		o.WorkerReport = child.WorkerReport
+	}
 	if child.Listener != nil {
 		o.Listener = child.Listener
 	}
@@ -229,6 +232,7 @@ func (o *ToolInvocationOut) TakeCommitted() *ToolInvocationOut {
 	taken.SourceReads, o.SourceReads = o.SourceReads, nil
 	taken.SourceDeliveries, o.SourceDeliveries = o.SourceDeliveries, nil
 	taken.RecordDeliveries, o.RecordDeliveries = o.RecordDeliveries, RecordDeliveries{}
+	taken.WorkerReport, o.WorkerReport = o.WorkerReport, nil
 	taken.Listener, o.Listener = o.Listener, nil
 	taken.ExternalAccess, o.ExternalAccess = o.ExternalAccess, nil
 	taken.TurnEffect, o.TurnEffect = o.TurnEffect, nil
@@ -566,6 +570,12 @@ func (o *ToolInvocationOut) RecordChangedDatabase(name string) {
 // RecordWritten names a relation in which the call changed a record.
 func (o *ToolInvocationOut) RecordWritten(relation string) {
 	o.WithLock(func(o *ToolInvocationOut) { o.recordsWritten = appendNew(o.recordsWritten, relation) })
+}
+
+// RecordsWritten lists the relations in which the call changed a record.
+func (o *ToolInvocationOut) RecordsWritten() (relations []string) {
+	o.WithLock(func(o *ToolInvocationOut) { relations = slices.Clone(o.recordsWritten) })
+	return relations
 }
 
 // TurnEffect is the applied record row that ends the turn of its call or parks it.

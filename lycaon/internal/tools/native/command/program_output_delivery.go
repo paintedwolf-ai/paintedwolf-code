@@ -171,7 +171,7 @@ func buildProgramOutcome(programID string, projection invocation.ProgramProjecti
 		return ProgramOutcome{}, err
 	}
 	out.Status, out.StopCode = result.Status, result.StopCode.String()
-	out.ProgressUpdate, out.SettledProcesses = run.progressOutcome, settledProcesses
+	out.SettledProcesses = settledProcesses
 	return out, nil
 }
 

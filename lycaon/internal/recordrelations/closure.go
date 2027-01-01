@@ -51,7 +51,7 @@ func Close(c Catalog, tables map[Name]Table, vocab Vocabulary) ([]Relation, erro
 		if t.Database != e.Database {
 			errs = append(errs, fmt.Errorf("record relation %s is declared in the %s database, catalog says %s", name, t.Database, e.Database))
 		}
-		if !vocab.Owners[e.Owner] {
+		if !vocab.Owners[e.Owner] && !slices.Contains(c.Owners, e.Owner) {
 			errs = append(errs, fmt.Errorf("record relation %s: owner %q is not a subsystem owner", name, e.Owner))
 		}
 		if e.RequiresTool != "" && !vocab.Tools[e.RequiresTool] {

@@ -400,7 +400,7 @@ func (l *toolBatch) executeToolCallsInTurn(
 		baseImplLoaded = st.turnImplStateLoaded
 	}
 	for _, run := range partitionToolBatchRuns(l.Context.Deps.Tools, toolCalls) {
-		waiting, err := l.Control.instructionWaiting(ctx, st, run[0].Name)
+		waiting, err := l.Control.instructionWaiting(ctx, st)
 		if err != nil {
 			return result, err
 		}
@@ -442,7 +442,7 @@ func (l *toolBatch) executeToolCallsInTurn(
 		if err != nil {
 			return result, err
 		}
-		if slices.ContainsFunc(outcomes, func(out toolCallOutcome) bool { return native.EndsTurn(out.toolName, out.toolMsg.ToolResult) }) {
+		if slices.ContainsFunc(outcomes, func(out toolCallOutcome) bool { return native.EndsTurn(out.toolMsg.ToolResult) }) {
 			return stopBatch(nil)
 		}
 		parked, err := l.Control.hostHITLParked(ctx, sessionID, startHolds)
@@ -513,7 +513,7 @@ func (l *toolBatch) executeSingleToolCallInBatch(
 		return true, err
 	}
 	ends := out.breakToolLoop || loopwake.ParkedCompletionEndsCycle(out.completion) ||
-		native.EndsTurn(out.toolName, out.toolMsg.ToolResult)
+		native.EndsTurn(out.toolMsg.ToolResult)
 	if !ends {
 		if ends, err = l.Control.hostHITLParked(ctx, sessionID, startHolds); err != nil {
 			*result, err = stopBatch(err)
@@ -563,10 +563,10 @@ func (l *turnControl) hostHITLParked(ctx context.Context, sessionID string, hold
 }
 
 // instructionWaiting reports an instruction to the worker that came after the
-// request these calls answer. A report still goes out: settlement opens the
-// next round for the instruction.
-func (l *turnControl) instructionWaiting(ctx context.Context, st *promptLoopTurnState, tool string) (bool, error) {
-	if l == nil || l.Deps.WorkerInstructionWaiting == nil || st == nil || st.workerJobID == "" || tool == toolcontract.ToolCompleteLeg {
+// request these calls answer. A worker's last request still delivers:
+// settlement opens the next round for the instruction.
+func (l *turnControl) instructionWaiting(ctx context.Context, st *promptLoopTurnState) (bool, error) {
+	if l == nil || l.Deps.WorkerInstructionWaiting == nil || st == nil || st.workerJobID == "" || st.proseFinish {
 		return false, nil
 	}
 	waiting, err := l.Deps.WorkerInstructionWaiting(ctx, st.workerJobID)
@@ -720,12 +720,11 @@ func (l *toolBatch) syncAssistantToolCallsOnStore(
 }
 
 // announceToolAskAfterCommit adds the question card after its tool row is durable.
-func (l *toolBatch) announceToolAskAfterCommit(ctx context.Context, sessionID, toolName string, result *api.ToolResult) {
+func (l *toolBatch) announceToolAskAfterCommit(ctx context.Context, sessionID string, result *api.ToolResult) {
 	if l == nil || l.Projection.Deps.AnnouncePendingToolAsk == nil {
 		return
 	}
-	parked := result != nil && result.TurnEffect != nil && result.TurnEffect.Kind == api.TurnEffectKindParks
-	if !parked && toolName != toolcontract.ToolAskUser {
+	if result == nil || result.TurnEffect == nil || result.TurnEffect.Kind != api.TurnEffectKindParks {
 		return
 	}
 	l.Projection.Deps.AnnouncePendingToolAsk(ctx, sessionID)
@@ -761,6 +760,9 @@ func (l *toolBatch) executeOneToolCall(
 	limits settings.SessionLimits,
 	proseTurn bool,
 ) singleToolOutcome {
+	if proseTurn {
+		toolCtx.Source.AskMode, toolCtx.Turn.Closing = true, true
+	}
 	ctx, _ = withToolOccurrenceContext(ctx, sess, toolCtx)
 	if proseTurn && !workerProseAllowsTool(sess, tc.Name) {
 		return l.refuseToolCall(tc, assistantMessageID, l.Tools.rejectToolOccurrence(ctx, sess, tc, toolCtx, policycode.ToolInvokeProseTurn, nil))
@@ -832,7 +834,6 @@ func (l *toolBatch) executeOneToolCall(
 		toolMsg:           toolMsg,
 		presentation:      run.presentation(toolOrigin, tc.Name),
 		completion:        run.captures.completion,
-		breakToolLoop:     tc.Name == toolcontract.ToolAskUser && run.succeeded(),
 		taskCommitted:     run.startedWorker(tc.Name),
 		handleEligible:    sess != nil && toolEvidenceEligible(run, tc.Name, tc.Args),
 		deliveries:        run.captures.sourceDeliveries,

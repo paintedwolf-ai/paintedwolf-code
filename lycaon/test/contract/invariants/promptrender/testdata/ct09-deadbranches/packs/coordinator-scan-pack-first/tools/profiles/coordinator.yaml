@@ -1,10 +1,15 @@
 id: coordinator
 description: Coordinator that defers only scan_pack and scan_summary on observe_investigate
 command_effects: [read_only]
+record_write_operations:
+  - plan.insert
+  - plan.update
+  - plan.remove
+  - plan_checks.insert
+  - result_acknowledgements.insert
 tools:
   inspect_source: sticky
   recall: sticky
-  update_progress: sticky
   ask_user: sticky
   skills_read: sticky
   scan_pack: true

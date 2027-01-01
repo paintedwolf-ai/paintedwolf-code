@@ -90,6 +90,21 @@ fallback_title_keys:
   - refs
 
 retired_tools:
+  update_progress:
+    label: "Update progress"
+    title_keys: [replace, add, update, remove, acknowledge_results]
+    title_fallback: "Update progress"
+    visibility: coordinator_internal
+    activity: {headline: "coordinating", salience: incidental, role: coordination}
+  record_finding:
+    label: "Record finding"
+    title_keys: [summary]
+    activity: {headline: "recording review", salience: incidental, role: coordination}
+  complete_leg:
+    label: "Complete leg"
+    title_keys: [brief]
+    running_label: "Reporting round outcome…"
+    activity: {headline: "delegating work", salience: primary, role: coordination}
   jq_edit:
     label: "Edit JSON"
     running_label: "Updating document…"
@@ -228,11 +243,6 @@ tools:
     activity: {headline: "running commands", salience: primary, role: command}
     title_fallback: "Output from a command"
     noun: command
-  complete_leg:
-    label: "Complete leg"
-    title_keys: [brief]
-    running_label: "Reporting round outcome…"
-    activity: {headline: "delegating work", salience: primary, role: coordination}
   capture_page:
     label: "Capture page"
     title_keys: [caption, url, project_dir]
@@ -261,6 +271,11 @@ tools:
     title_keys: [paths]
     activity: {headline: "managing files", salience: defining, role: mutation}
     noun: path
+  deliveries_insert:
+    label: "Deliver result"
+    title_keys: [summary]
+    running_label: "Delivering the result…"
+    activity: {headline: "delegating work", salience: primary, role: coordination}
   diff:
     label: "Compare files"
     running_label: "Comparing files…"
@@ -463,22 +478,12 @@ tools:
     path_entry: file
     activity: {headline: "reading files", salience: supporting, role: investigation}
     noun: path
-  read_findings:
-    label: "Read findings"
-    title_keys: []
-    title_fallback: "Shared findings"
-    visibility: coordinator_internal
-    activity: {headline: "coordinating", salience: incidental, role: coordination}
   read_review:
     label: "Read review"
     title_keys: [assignment_id]
     title_fallback: "Review status"
     visibility: coordinator_internal
     activity: {headline: "recording review", salience: supporting, role: coordination}
-  record_finding:
-    label: "Record finding"
-    title_keys: [summary]
-    activity: {headline: "recording review", salience: incidental, role: coordination}
   reject_overlay:
     label: "Worker changes"
     running_label: "Dropping worker changes…"
@@ -507,7 +512,6 @@ tools:
   request_decision:
     label: "Decision"
     title_keys: [question]
-    chat_item: question
     activity: {headline: "resolving decisions", salience: defining, role: coordination}
   request_tools:
     label: "Request tools"
@@ -569,6 +573,13 @@ tools:
     running_label: "Spawning worker…"
     visibility: long_running
     activity: {headline: "delegating work", salience: defining, role: coordination}
+  workers_insert:
+    label: "Start worker"
+    title_keys: [name]
+    title_fallback: "Worker"
+    running_label: "Spawning worker…"
+    visibility: long_running
+    activity: {headline: "delegating work", salience: defining, role: coordination}
   terminal_close:
     label: "Terminal session"
     title_keys: []
@@ -607,12 +618,6 @@ tools:
     activity: {headline: "running commands", salience: primary, role: command}
     noun: command
     session_step: snapshot
-  update_progress:
-    label: "Update progress"
-    title_keys: [replace, add, update, remove, acknowledge_results]
-    title_fallback: "Update progress"
-    visibility: coordinator_internal
-    activity: {headline: "coordinating", salience: incidental, role: coordination}
   view_image:
     label: "View image"
     title_keys: [path]

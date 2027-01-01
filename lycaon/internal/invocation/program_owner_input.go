@@ -12,7 +12,6 @@ import (
 // reviewedOwnerStart joins screened input retention and the durable start marker.
 type reviewedOwnerStart struct {
 	programID, executionID string
-	progress               bool
 	record                 func(context.Context, *sql.Tx, string) error
 }
 
@@ -26,21 +25,13 @@ func (p ProgramInputCapture) startReviewedOwner(ctx context.Context, recorder *S
 				return fmt.Errorf("reviewed input provenance differs from owner execution")
 			}
 			return recorder.commitReviewedOwner(ctx, start, reference, func(tx *sql.Tx) error {
-				childID := start.executionID
-				if start.progress {
-					childID = ""
-				}
-				output := RetainedOutput{ExecutionID: childID, Stream: "arguments", Reference: reference, Complete: true, Redacted: redacted}
+				output := RetainedOutput{ExecutionID: start.executionID, Stream: "arguments", Reference: reference, Complete: true, Redacted: redacted}
 				return insertProgramOutput(ctx, tx, start.programID, output, body, "[]", capturedText{})
 			})
 		})
 	}, func(reference string, body []byte, redacted bool) error {
 		return recorder.commitReviewedOwner(ctx, start, reference, func(tx *sql.Tx) error {
-			childID := start.executionID
-			if start.progress {
-				childID = ""
-			}
-			return insertInlineProgramInput(ctx, tx, start.programID, childID, start.executionID, reference, body, redacted)
+			return insertInlineProgramInput(ctx, tx, start.programID, start.executionID, reference, body, redacted)
 		})
 	})
 	return err
