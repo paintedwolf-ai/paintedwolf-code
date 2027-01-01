@@ -4,9 +4,11 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/git"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -348,5 +350,91 @@ func TestGitRestoreThroughLinkLeavesRepositoryMetadata(t *testing.T) {
 	restored, err := os.ReadFile(filepath.Join(folder, "config"))
 	if err != nil || !info.IsDir() || string(restored) != "tracked\n" {
 		t.Fatalf("docs is %s, docs/config %q, %v", info.Mode(), restored, err)
+	}
+}
+
+type restoreInventory struct{ scope workspace.Scope }
+
+func (r restoreInventory) WithInventory(_ context.Context, fn func(workspace.Inventory) error) error {
+	return fn(workspace.Inventory{Scope: r.scope})
+}
+
+type restoredEntry struct{ root, path string }
+
+type restoreRecorder struct{ entries []restoredEntry }
+
+func (r *restoreRecorder) RecordPrimaryMutation(_ context.Context, _, root, path string) {
+	r.entries = append(r.entries, restoredEntry{root, path})
+}
+
+// The checked, reviewed and recorded place is the entry in the call's own
+// folder, also when another attached folder lies inside it or the entry is a
+// link that leads away.
+func TestGitRestoreNamesTheEntryInTheFolderItRestores(t *testing.T) {
+	app, outside := t.TempDir(), t.TempDir()
+	lib, leaf := filepath.Join(app, "lib"), filepath.Join(app, "leaf")
+	gittest.Init(t, app)
+	gittest.Run(t, app, "config", "user.name", "Test")
+	gittest.Run(t, app, "config", "user.email", "test@example.com")
+	testutil.FailErr(t, "create folder", os.Mkdir(lib, 0o755))
+	testutil.FailErr(t, "write tracked file", os.WriteFile(filepath.Join(lib, "note"), []byte("tracked\n"), 0o600))
+	testutil.FailErr(t, "create tracked link", os.Symlink("lib/note", leaf))
+	gittest.Run(t, app, "add", "--", "lib/note", "leaf")
+	gittest.Run(t, app, "commit", "-m", "initial")
+	secret := filepath.Join(outside, "secret")
+	testutil.FailErr(t, "write linked file", os.WriteFile(secret, []byte("theirs\n"), 0o600))
+	testutil.FailErr(t, "change tracked file", os.WriteFile(filepath.Join(lib, "note"), []byte("changed\n"), 0o600))
+	testutil.FailErr(t, "remove link", os.Remove(leaf))
+	testutil.FailErr(t, "repoint link", os.Symlink(secret, leaf))
+
+	private := filepath.Join(t.TempDir(), "private")
+	testutil.FailErr(t, "create private folder", os.Mkdir(private, 0o700))
+	databases := workspace.NewDirectory(private, nil)
+	t.Cleanup(func() { testutil.FailErr(t, "close databases", databases.Close()) })
+	scope := workspace.Scope{Project: "p", Session: "s", Actor: "agent"}
+	frame, err := databases.Capture(t.Context(), restoreInventory{scope}, scope)
+	testutil.FailErr(t, "capture databases", err)
+	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{
+		{ID: "restorer", Tools: map[string]bool{"git_restore": true}, WriteGlobs: []string{"lib/**", "leaf"}},
+	})
+
+	for _, path := range []string{"lib/note", "leaf"} {
+		recorder := &restoreRecorder{}
+		var reviewed []restoredEntry
+		call := tools.ToolContext{
+			Source: tools.InvocationSource{
+				Roots:            []projectroot.RootRef{{ID: "app", Label: "app", Path: app, IsPrimary: true}, {ID: "lib", Label: "lib", Path: lib}},
+				ActiveRootID:     "app",
+				MutationRecorder: recorder,
+			},
+			Identity: tools.InvocationIdentity{SessionID: "s", Agent: "restorer"},
+			Host:     tools.InvocationHost{Databases: frame},
+			Files: tools.InvocationFiles{FileChangeReview: func(_ context.Context, changes []tools.FileChange) error {
+				for _, change := range changes {
+					reviewed = append(reviewed, restoredEntry{change.Preview.RootID, change.Preview.Path})
+				}
+				return nil
+			}},
+		}
+		resolved, err := resolveGitReviewTarget(t.Context(), call, boundary, "git_restore", git.RestoreFile{Path: path})
+		if err != nil {
+			t.Errorf("%s: %v", path, err)
+			continue
+		}
+		if at := resolved.EffectLocation(); at.Root != app || filepath.ToSlash(at.Rel) != path || resolved.Root.ID != "app" || resolved.DisplayPath != path {
+			t.Errorf("%s names %+v, shown as %q in %q", path, at, resolved.DisplayPath, resolved.Root.ID)
+		}
+		_, err = GitMutations{Git: git.NewManager(), Boundary: boundary}.Restore(t.Context(), call, git.GitRestoreOpts{Paths: []string{path}, Worktree: true})
+		testutil.FailErr(t, "restore "+path, err)
+		want := restoredEntry{"app", path}
+		if !slices.Equal(reviewed, []restoredEntry{want}) || slices.ContainsFunc(recorder.entries, func(e restoredEntry) bool { return e != want }) {
+			t.Errorf("%s: reviewed %v, recorded %v, want %v", path, reviewed, recorder.entries, want)
+		}
+	}
+	if got, err := os.ReadFile(leaf); err != nil || string(got) != "tracked\n" {
+		t.Errorf("the restored link reads %q: %v", got, err)
+	}
+	if got, err := os.ReadFile(secret); err != nil || string(got) != "theirs\n" {
+		t.Errorf("restore changed the file its link named: %q, %v", got, err)
 	}
 }

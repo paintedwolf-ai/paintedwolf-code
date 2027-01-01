@@ -710,8 +710,8 @@ func TestPromoteDoesNotAnswerForReplacedDestination(t *testing.T) {
 	hook := &getHookRegistry{
 		Registry: reg,
 		onGet: func(got *project.Project) {
-			// Pause on the first Get after PromotionEngine.Create has stored destination A.
-			if got != nil && got.Promotion != nil {
+			// Pause before the mutation lock, while the queued save can still be canceled.
+			if got != nil && got.Promotion != nil && got.Promotion.Phase == project.PromotionQueued {
 				triggered := false
 				enterOnce.Do(func() {
 					triggered = true
@@ -736,8 +736,11 @@ func TestPromoteDoesNotAnswerForReplacedDestination(t *testing.T) {
 	}
 
 	// Cancel destination A and queue destination B while request A is paused.
-	_, err = reg.CancelPromotion(t.Context(), p.ID)
-	testutil.FailErr(t, "cancel promotion A", err)
+	cancel := httptest.NewRecorder()
+	srv.ServeHTTP(cancel, contractfixture.NewAuthedRequest(http.MethodDelete, "/v1/projects/"+p.ID+"/promotion", nil))
+	if cancel.Code != http.StatusNoContent {
+		t.Fatalf("cancel promotion A: status %d, body %s", cancel.Code, cancel.Body.String())
+	}
 	_, err = project.NewPromotionEngine(reg, nil).Create(t.Context(), p.ID, destB, false)
 	testutil.FailErr(t, "queue promotion B", err)
 

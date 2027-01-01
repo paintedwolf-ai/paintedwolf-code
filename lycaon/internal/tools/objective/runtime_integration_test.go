@@ -34,8 +34,6 @@ func (jobHandoffs) HandoffBound(handle string, cursor int64) command.DerivedComm
 	return command.DerivedCommandHandoff{Handle: handle, WatchHandle: "watch-" + handle, OutputCursor: cursor}
 }
 
-func (jobHandoffs) ReconcileShellJoin(context.Context, tools.ToolContext, string) error { return nil }
-
 func TestObjectiveDelayedAfterJobsBackgroundCompletion(t *testing.T) {
 	for _, tc := range []struct {
 		name        string

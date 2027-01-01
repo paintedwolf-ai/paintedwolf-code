@@ -92,8 +92,8 @@ func TestStoredFactsListWhatTheProjectLists(t *testing.T) {
 		}
 	}
 	compare("saved")
-	docs.drafts["lib.py"] = tools.EditorDocumentText{ID: "lib", Path: "lib.py", RootID: "r1", Revision: 1, Text: "def cost(n): return n\n", Dirty: true}
-	docs.drafts["src/new.py"] = tools.EditorDocumentText{ID: "new", Path: "src/new.py", RootID: "r1", Revision: 1, Text: "from lib import cost\ncost(3)\n", Dirty: true, Absent: true}
+	docs.drafts["lib.py"] = tools.EditorDocumentText{ID: "lib", Path: "lib.py", RootID: "r1", Revision: 1, Text: "def cost(n): return n\n"}
+	docs.drafts["src/new.py"] = tools.EditorDocumentText{ID: "new", Path: "src/new.py", RootID: "r1", Revision: 1, Text: "from lib import cost\ncost(3)\n", Absent: true}
 	compare("unsaved")
 	clear(docs.drafts)
 	writeSurveyFixtureFile(t, root, "build/step.py", []byte("import lib\ndef step(): return 1\n"))

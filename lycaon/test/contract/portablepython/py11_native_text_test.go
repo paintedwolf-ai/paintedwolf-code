@@ -292,7 +292,7 @@ resource "aws_s3_bucket" "logs" {
 					Revision:   1,
 					Bytes:      draftTF,
 					BaseSHA256: pythondocuments.SHA256Hex(draftTF),
-					Dirty:      true,
+					Unsaved:    true,
 				},
 			},
 		}

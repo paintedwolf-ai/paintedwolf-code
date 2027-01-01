@@ -37,6 +37,7 @@ var changeRefusals = map[recordrelations.WriteRefusalReason]string{
 	recordrelations.ReasonNotOwnWorker:        "change_row_unknown",
 	recordrelations.ReasonReferenceNotFound:   "change_row_unknown",
 	recordrelations.ReasonWorkerNotFound:      "change_row_unknown",
+	recordrelations.ReasonPathOutsideFolders:  "change_path_outside",
 	recordcommits.ReasonStopped:               "change_after_stop",
 }
 
@@ -164,12 +165,8 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 			if len(invalid.Accepts) > 0 {
 				data["database_accepts"] = invalid.Accepts
 			}
-			if invalid.Reason != "" {
-				if fact, ok := changeRefusals[recordrelations.WriteRefusalReason(invalid.Reason)]; ok {
-					data[fact] = true
-				} else {
-					data["plan_reason"] = invalid.Reason
-				}
+			if fact, ok := changeRefusals[recordrelations.WriteRefusalReason(invalid.Reason)]; ok {
+				data[fact] = true
 			}
 			if invalid.RowID != "" {
 				data["plan_row_id"] = invalid.RowID
