@@ -5,7 +5,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/extpacks"
-	"github.com/lycaon/lycaon/internal/extpacks/extpackstest"
+	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 )
 
 func TestTheInstalledViewHasTheShapeOfEveryRowItChecks(t *testing.T) {
