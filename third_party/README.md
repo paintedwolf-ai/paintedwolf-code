@@ -83,6 +83,24 @@ commit `638b096f276196e0e201970f39f665c2e4613b0d`:
   `languages.manifest`, `grammar_updates.json`, `registry_builtin_gen.go`,
   `z_subset_registry_register_cairo.go`, and `zzz_scanner_attachments.go`.
 
+Tables made from an original grammar keep the parse versions in the order of the
+C runtime, with its limits and its rules for joining them. Each node of the stack
+carries the best dynamic precedence of the paths to it, as in C. Tables from
+`grammargen` (Go, Swift, YAML) rank their conflicts by rules of their own and keep
+the older order, and so does an incremental parse, which the product does not use.
+One token is still read for all versions; a version whose lexer mode reads the
+same bytes as another symbol is dispatched with that symbol.
+
+The Dockerfile scanner ends a heredoc only at a line that is exactly its word,
+after tabs alone for `<<-`, as Docker does, and needs a word after `<<`. The
+original scanner ends it at any line that starts with the word.
+
+JSON and PowerShell are at newer commits of their grammars than in the release
+(`grammars/languages.lock`): JSON reads `1e+10`, PowerShell reads `--name=value`,
+a bare `--` and `&` at the end of a pipeline. Both are MIT as before. Build their
+tables with `go run ./cmd/ts2go -manifest <lines of languages.lock> -outdir <dir>
+-package grammars -compact=true`.
+
 A failed scan skips what every scan from the same state would fail on again.
 Upstream moves one character and scans once more, so damaged text followed by
 many blank lines takes time that grows with the square of its length and runs

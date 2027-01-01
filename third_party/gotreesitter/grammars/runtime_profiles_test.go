@@ -268,9 +268,6 @@ func TestBuiltinRuntimeProfilesStayNarrow(t *testing.T) {
 	if lang.ExactStackNodeEquivalenceCertified {
 		t.Fatal("unknown runtime profile enabled exact stack-node equivalence")
 	}
-	if lang.CompactPackedGSSVersionOrderCertified {
-		t.Fatal("unknown runtime profile enabled packed GSS version ordering")
-	}
 	if lang.CompactRecoverEOFCertified {
 		t.Fatal("unknown runtime profile enabled recover_eof acceptance")
 	}
@@ -562,30 +559,6 @@ func TestBuiltinCompactConvergedSplitProfilesRequireExactBlobIdentity(t *testing
 	}
 }
 
-func TestBuiltinCompactPackedGSSVersionOrderProfileRequiresExactBlobIdentity(t *testing.T) {
-	PurgeEmbeddedLanguageCache()
-	t.Cleanup(func() { PurgeEmbeddedLanguageCache() })
-
-	builtin := ErlangLanguage()
-	if !builtin.CompactPackedGSSVersionOrderCertified {
-		t.Fatal("exact Erlang artifact did not receive packed GSS version-order certification")
-	}
-
-	custom := &gotreesitter.Language{Name: "erlang"}
-	AttachLanguageSupport("erlang", custom)
-	if custom.CompactPackedGSSVersionOrderCertified {
-		t.Fatal("same-name custom grammar enabled packed GSS version ordering")
-	}
-
-	stale := &gotreesitter.Language{Name: "erlang"}
-	if attachBuiltinLanguageRuntimeProfile("erlang", sha256.Sum256([]byte("stale-erlang-blob")), stale) {
-		t.Fatal("stale Erlang blob attached the runtime profile")
-	}
-	if stale.CompactPackedGSSVersionOrderCertified {
-		t.Fatal("stale Erlang blob enabled packed GSS version ordering")
-	}
-}
-
 func TestBuiltinErlangPackedGSSVersionOrderIssue984Tree(t *testing.T) {
 	PurgeEmbeddedLanguageCache()
 	t.Cleanup(func() { PurgeEmbeddedLanguageCache() })
@@ -633,7 +606,7 @@ func BenchmarkBuiltinErlangCompactIssue984(b *testing.B) {
 	}
 }
 
-func TestBuiltinErlangPackedGSSVersionOrderPreservesLinearRecovery(t *testing.T) {
+func TestBuiltinErlangPackedGSSVersionOrderReadsTryClauses(t *testing.T) {
 	PurgeEmbeddedLanguageCache()
 	t.Cleanup(func() { PurgeEmbeddedLanguageCache() })
 
@@ -652,29 +625,14 @@ func TestBuiltinErlangPackedGSSVersionOrderPreservesLinearRecovery(t *testing.T)
 		"  try _\n" +
 		"  catch\n" +
 		"  end.\n"
-	builtin := ErlangLanguage()
-	linear, err := LoadLanguage("erlang", BlobByName("erlang"))
+	language := ErlangLanguage()
+	tree, err := gotreesitter.NewParser(language).Parse([]byte(source))
 	if err != nil {
-		t.Fatalf("load fresh Erlang language: %v", err)
+		t.Fatal(err)
 	}
-	linear.CompactPackedGSSVersionOrderCertified = false
-	var sexprs [2]string
-	for i, language := range []*gotreesitter.Language{builtin, linear} {
-		parser := gotreesitter.NewParser(language)
-		tree, err := parser.Parse([]byte(source))
-		if err != nil {
-			t.Fatalf("route %d parse: %v", i, err)
-		}
-		if tree.RootNode().HasError() {
-			got := tree.RootNode().SExpr(language)
-			tree.Release()
-			t.Fatalf("route %d produced an error tree: %s", i, got)
-		}
-		sexprs[i] = tree.RootNode().SExpr(language)
-		tree.Release()
-	}
-	if sexprs[0] != sexprs[1] {
-		t.Fatalf("packed and linear Erlang trees differ:\npacked: %s\nlinear: %s", sexprs[0], sexprs[1])
+	defer tree.Release()
+	if tree.RootNode().HasError() {
+		t.Fatalf("valid try clauses got an error tree: %s", tree.RootNode().SExpr(language))
 	}
 }
 

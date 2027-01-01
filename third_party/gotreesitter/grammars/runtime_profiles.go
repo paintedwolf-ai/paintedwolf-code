@@ -29,7 +29,6 @@ type builtinLanguageRuntimeProfile struct {
 	compactMixedGSSMerge                bool
 	compactLexerSkippedPrefixTiling     bool
 	exactStackNodeEquivalence           bool
-	compactPackedGSSVersionOrder        bool
 	compactStrategy2ErrorRegion         bool
 	compactRecoverEOFArtifact           gotreesitter.CompactRecoverEOFArtifactReceipt
 	compactStackSummaryRecovery         bool
@@ -108,9 +107,8 @@ var builtinLanguageRuntimeProfiles = map[string]builtinLanguageRuntimeProfile{
 		},
 	},
 	"erlang": {
-		blobSHA256:                   mustRuntimeProfileSHA256("355deb34ae4b9d8e0bf649c1c36096929d5e403107fa3c8b9c2ee82b138dfdc5"),
-		compactConvergedSplitDrops:   true,
-		compactPackedGSSVersionOrder: true,
+		blobSHA256:                 mustRuntimeProfileSHA256("355deb34ae4b9d8e0bf649c1c36096929d5e403107fa3c8b9c2ee82b138dfdc5"),
+		compactConvergedSplitDrops: true,
 	},
 	// F# has one declaration-name state where C omits a same-span unary
 	// long_identifier below long_identifier_or_op. Expression identifiers and
@@ -703,7 +701,7 @@ var builtinLanguageRuntimeProfiles = map[string]builtinLanguageRuntimeProfile{
 	// through to skipped-gap ERROR materialization. C-oracle verified on the
 	// enclosing command_argument_sep shape (TestPowerShellBacktickContinuationIsParserPadding).
 	"powershell": {
-		blobSHA256:                 mustRuntimeProfileSHA256("8c7a2b47a39efb590cde7f75c9a1135c6423bc07b13b9604f1fa9f0061231687"),
+		blobSHA256:                 mustRuntimeProfileSHA256("4b20f340db2a423aba29f7b8b5ca37210ec88689e37af0e79f56451668e637a0"),
 		lineContinuationEscapeByte: '`',
 	},
 }
@@ -799,10 +797,6 @@ func attachBuiltinLanguageRuntimeProfile(name string, blobSHA256 [32]byte, lang 
 	}
 	if profile.exactStackNodeEquivalence && !lang.ExactStackNodeEquivalenceCertified {
 		lang.ExactStackNodeEquivalenceCertified = true
-		changed = true
-	}
-	if profile.compactPackedGSSVersionOrder && !lang.CompactPackedGSSVersionOrderCertified {
-		lang.CompactPackedGSSVersionOrderCertified = true
 		changed = true
 	}
 	if profile.compactStrategy2ErrorRegion && !lang.CompactStrategy2ErrorRegionCertified {
