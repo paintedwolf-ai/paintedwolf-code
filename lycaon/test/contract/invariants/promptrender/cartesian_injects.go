@@ -3,6 +3,7 @@ package promptrender
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -410,6 +411,12 @@ func renderRemainingCoordInjectsForRep(
 			{
 				Files: []inject.SourceChangeFile{{Handle: fileHandle, Path: "made.go", Actor: "external", Op: "create", At: "14:00 UTC", Effects: 2, DuringYourCommand: true}},
 			},
+			{Unread: true},
+		}
+		// Each shape also stands with part of the record unread.
+		for _, br := range slices.Clone(scBriefs) {
+			br.Unread = true
+			scBriefs = append(scBriefs, br)
 		}
 		for _, br := range scBriefs {
 			scText := inject.RenderSourceChangesBlock(ctx, injRenderer, cr.auth.Reader, "sess-sc", br)

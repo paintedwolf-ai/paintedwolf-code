@@ -844,6 +844,7 @@ anchors:
         other_may_include_working_set: { type: "bool", required: false }
         truncated: { type: "bool", required: true }
         own_truncated: { type: "bool", required: false }
+        unread: { type: "bool", required: false, description: "Part or all of the recorded changes could not be read." }
         citable: { type: "bool", required: false }
 
   - id: inject.view_context

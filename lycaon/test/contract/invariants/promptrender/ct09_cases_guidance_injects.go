@@ -511,7 +511,7 @@ func continuationRecordCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceC
 // sourceChangesCases renders inject.RenderSourceChangesBlock over briefs
 // sourcebrief builds: a git move or a checkout from a detached head, files
 // another actor changed, files seen changing while the chat's commands ran, and
-// either overflow class.
+// either overflow class, with the record read or not.
 func sourceChangesCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
 	reps := coordinatorRepsBy(e.cReps,
 		func(cr coordRep) bool { return cr.state.RootCount > 0 },
@@ -526,6 +526,7 @@ func sourceChangesCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, 
 		indexKnob("files", []string{"files"}, []string{"one", "none"}),
 		indexKnob("command_files", []string{"command_files", "files or git"}, []string{"none", "one", "several changes"}),
 		indexKnob("overflow", []string{"truncated", "own_truncated"}, []string{"none", "foreign", "own", "both"}),
+		indexKnob("unread", []string{"unread", "files or command_files or git"}, []string{"none", "part or all"}),
 	}
 	return []guidanceCase{{
 		unit: "guidance/source-changes", recipient: interactions.RecipientCoordinator, knobs: knobs,
@@ -546,6 +547,7 @@ func sourceChangesCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, 
 			}
 			ov := knobValue[int](knobs, set, "overflow")
 			brief.Truncated, brief.OwnTruncated = ov == 1 || ov == 3, ov == 2 || ov == 3
+			brief.Unread = knobValue[int](knobs, set, "unread") == 1
 			return coordinatorRender(inject.RenderSourceChangesBlock(ctx, e.inj, cr.auth.Reader, "sess-sc", brief), cr), nil
 		},
 	}}, nil
