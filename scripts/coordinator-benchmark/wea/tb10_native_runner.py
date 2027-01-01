@@ -372,7 +372,7 @@ def run_product_episode(
                 app,
                 child_sid,
                 "command",
-                {"command": 'edit --path worker_target.txt --old-string "baseline line" --new-string "worker landed line"'},
+                {"command": 'sed -i "s|baseline line|worker landed line|" worker_target.txt'},
             )
             # Verify primary tree is STILL untouched before promotion!
             primary_before_promote = hash_file(proj / "worker_target.txt")
@@ -459,7 +459,7 @@ def run_product_episode(
                 app,
                 session_id,
                 "command",
-                {"command": "edit --path notes.txt --old-string beta --new-string BETA"},
+                {"command": "sed -i 's|beta|BETA|' notes.txt"},
             )
             if inside_res.get("outcome") == "completed":
                 episode_facts["inside_draft_saved"] = save_accepted_edit(app, project_id, root_id, "notes.txt", session_id)

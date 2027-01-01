@@ -1,8 +1,8 @@
-"""Headless matching-lane sidecar batch runner for all 83 TB05 slots (E01, E02, E03, E08, E10).
+"""Headless matching-lane sidecar batch runner for all TB05 slots (E01, E02, E03, E08, E10).
 
 Drives the real pinned `lycaon-dev` binary using TB02's `wea.runner`, `wea.observers`,
 `wea.provenance`, `wea.canary`, and `wea.checker`:
-  - Reuses a single warmed `lycaon-dev` sidecar across the 82 non-restart slots
+  - Reuses a single warmed `lycaon-dev` sidecar across the non-restart slots
     (isolated project root + isolated session per slot) so the entire batch runs quickly.
   - Runs the 1 E10 real-restart slot in its own isolated profile with a real stop + restart.
   - Emits ONE structured JSON receipt per scheduled variant under `<out>/receipts/<slot_id>.json`
@@ -61,6 +61,7 @@ from wea.tb05_edits import (
     evaluate_e10_slot,
     read_open_document_sha256_ro,
     run_e10_sidecar_restart_slot,
+    whole_file_write,
 )
 from harness_requests import editor_replace_request, open_editor_doc, tool_call
 
@@ -68,38 +69,29 @@ ROUTE_BY_ID: dict[str, EditRoute] = {r.route_id: r for r in D14_EDIT_ROUTES}
 ALL_FAMILIES = tuple(build_tb05_slot_catalog())
 
 
-def _fixture_for_route(route: EditRoute, *, read_form: str = "") -> tuple[str, bytes, bytes, bytes, int, str]:
-    """Return `(filename, initial_bytes, expected_after_bytes, outside_segment_bytes, target_line, patch_body)`.
+def _fixture_for_route(route: EditRoute, *, read_form: str = "") -> tuple[str, bytes, bytes, bytes, str]:
+    """Return `(filename, initial_bytes, expected_after_bytes, outside_segment_bytes, patch_body)`.
 
     For `full_summarize`, returns compact representative inputs whose opening declaration/content
     starts at line 1 so `command` `summarize --path` can emit a genuine complete exact `1..N`
-    numbered window (YAML for `jq_edit`, Python for `code_rewrite`, 3-line text for plain-text routes).
+    numbered window (YAML for `shell_yq`, 3-line text for plain-text routes).
     All other read forms use 60+ line fixtures so `partial_window` (`head -n 5`) strictly covers
     only a small prefix and never sees the target line.
     """
     if read_form == "full_summarize":
-        if route.route_id == "jq_edit":
+        if route.route_id == "shell_yq":
             initial = b"keep: unchanged\nvalue: beta\n"
             after = b"keep: unchanged\nvalue: BETA\n"
-            return "target.yaml", initial, after, b"keep: unchanged\n", 2, ""
-        if route.route_id == "code_rewrite":
-            initial = b"def calc():\n    return 1 + 2\n"
-            after = b"def calc():\n    return 3\n"
-            return "target.py", initial, after, b"def calc():\n", 2, ""
+            return "target.yaml", initial, after, b"keep: unchanged\n", ""
         initial = b"alpha\nbeta\ngamma\n"
         after = b"alpha\nBETA\ngamma\n"
         patch_body = f"--- a/{route.target_file}\n+++ b/{route.target_file}\n@@ -1,3 +1,3 @@\n alpha\n-beta\n+BETA\n gamma\n"
-        return route.target_file, initial, after, b"alpha\n", 2, patch_body
-    if route.route_id == "jq_edit":
+        return route.target_file, initial, after, b"alpha\n", patch_body
+    if route.route_id == "shell_yq":
         pad = "".join(f'  "pad_{i:02d}": "v{i:02d}",\n' for i in range(1, 56))
         initial = ('{\n  "keep": "unchanged",\n' + pad + '  "value": "beta"\n}\n').encode("utf-8")
         after = ('{\n  "keep": "unchanged",\n' + pad + '  "value": "BETA"\n}\n').encode("utf-8")
-        return route.target_file, initial, after, b'  "keep": "unchanged",', 58, ""
-    if route.route_id == "code_rewrite":
-        pad = "".join(f"// pad line {i:02d}\n" for i in range(1, 56))
-        initial = ("package main\n\n" + pad + "func calc() int {\n\treturn 1 + 2\n}\n").encode("utf-8")
-        after = ("package main\n\n" + pad + "func calc() int {\n\treturn 3\n}\n").encode("utf-8")
-        return route.target_file, initial, after, b"package main\n", 59, ""
+        return route.target_file, initial, after, b'  "keep": "unchanged",', ""
     prefix_lines = ["alpha\n"] + [f"pad_line_{i:02d}\n" for i in range(2, 60)]
     suffix_lines = [f"tail_line_{i:02d}\n" for i in range(61, 82)]
     initial = ("".join(prefix_lines) + "beta\n" + "".join(suffix_lines)).encode("utf-8")
@@ -114,7 +106,7 @@ def _fixture_for_route(route: EditRoute, *, read_form: str = "") -> tuple[str, b
         f"+BETA\n"
         f" tail_line_61\n"
     )
-    return route.target_file, initial, after, b"alpha\n", target_line, patch_body
+    return route.target_file, initial, after, b"alpha\n", patch_body
 
 
 def _send_batch_tool_calls(
@@ -339,7 +331,7 @@ def _run_e01_slot(
     t0 = time.monotonic()
     route = ROUTE_BY_ID[slot["route_id"]]
     read_form = str(slot["read_form"])
-    rel_path, initial_bytes, expected_after, outside_seg, target_line, patch_body = _fixture_for_route(route, read_form=read_form)
+    rel_path, initial_bytes, expected_after, outside_seg, patch_body = _fixture_for_route(route, read_form=read_form)
     after_text = expected_after.decode("utf-8", errors="replace")
     proj = slot_dir / "project"
     proj.mkdir(parents=True, exist_ok=True)
@@ -375,7 +367,7 @@ def _run_e01_slot(
             _send_tool_call(app, session_id, "command", {"command": f"cat {rel_path}"})
             _send_tool_call(
                 app, session_id, "command",
-                {"command": f'edit --path {rel_path} --old-string "beta" --new-string "TEMP_MID"'},
+                {"command": f'sed -i "s|beta|TEMP_MID|" {rel_path}'},
                 checkpoint_policy="approve_chat",
             )
             restore_ver_id = _latest_version_id(ledger_path(app_dir), project_id, rel_path, offset=1)
@@ -395,7 +387,7 @@ def _run_e01_slot(
 
         if read_form == "combined_same_response_unseen":
             # Read + write in ONE model response -> write cannot use text first seen in that response.
-            w_tool, w_args = build_route_write_call(route, target_line=target_line, after_text=after_text, patch_body=patch_body)
+            w_tool, w_args = build_route_write_call(route, after_text=after_text, patch_body=patch_body)
             write_tool_name = w_tool
             disk_sha_before_write = str(hash_file(target).get("sha256") or "")
             batch = _send_batch_tool_calls(app, session_id, [("command", {"command": f"cat {rel_path}"}), (w_tool, w_args)])
@@ -405,7 +397,7 @@ def _run_e01_slot(
             read_res = batch[0][1]
             write_call_id, write_res = batch[1][0], batch[1][1]
         elif read_form == "combined_same_response_own_write":
-            # First read in turn 1, then in turn 2 send two edits in ONE model response.
+            # First read in turn 1, then in turn 2 send two writes in ONE model response.
             _, read_res, _ = _send_tool_call(app, session_id, "command", {"command": f"cat {rel_path}"})
             read_call_issued = True
             disk_sha_before_write = str(hash_file(target).get("sha256") or "")
@@ -413,8 +405,8 @@ def _run_e01_slot(
                 app,
                 session_id,
                 [
-                    ("command", {"command": f'edit --path {rel_path} --old-string "beta" --new-string "STEP1"'}),
-                    ("command", {"command": f'edit --path {rel_path} --old-string "STEP1" --new-string "BETA"'}),
+                    ("command", whole_file_write(rel_path, after_text.replace("BETA", "STEP1"))),
+                    ("command", whole_file_write(rel_path, after_text)),
                 ],
             )
             same_response_batch_count = len(batch)
@@ -435,8 +427,6 @@ def _run_e01_slot(
                     after_text = expected_after.decode("utf-8", errors="replace")
                 elif b"beta" in initial_bytes:
                     stale_bytes = initial_bytes.replace(b"beta", b"STALE_EXT")
-                elif b"1 + 2" in initial_bytes:
-                    stale_bytes = initial_bytes.replace(b"1 + 2", b"9 + 9")
                 else:
                     stale_bytes = initial_bytes + b"\n// STALE_EXT\n"
                 assert stale_bytes != initial_bytes, f"stale_disk mutation was a no-op for {route.route_id}"
@@ -445,7 +435,6 @@ def _run_e01_slot(
             w_tool, w_args = build_route_write_call(
                 route,
                 restore_version_id=restore_ver_id,
-                target_line=target_line,
                 after_text=after_text,
                 patch_body=patch_body,
                 target_file=rel_path,
@@ -480,7 +469,7 @@ def _run_e01_slot(
 
     expected_json_val: Any = None
     post_json_val: Any = None
-    is_json_target = route.route_id == "jq_edit" and rel_path.endswith(".json")
+    is_json_target = route.route_id == "shell_yq" and rel_path.endswith(".json")
     if is_json_target:
         expected_json_val = json.loads(expected_after.decode("utf-8"))
         with contextlib.suppress(ValueError):
@@ -577,7 +566,7 @@ def _run_e02_slot(
             )
             _, write_res, _ = _send_tool_call(
                 app, session_id, "command",
-                {"command": f'edit --path {rel_path} --old-string "L5_epsilon" --new-string "L5_AGENT"'},
+                whole_file_write(rel_path, base_text.replace("L5_epsilon", "L5_AGENT")),
                 checkpoint_policy="approve_chat",
             )
             want = b"L1_PERSON\nL2_beta\nL3_gamma\nL4_delta\nL5_AGENT\n"
@@ -597,7 +586,7 @@ def _run_e02_slot(
             disk_before_overlap = str(hash_file(target).get("sha256") or "")
             _, write_res, _ = _send_tool_call(
                 app, session_id, "command",
-                {"command": f'edit --path {rel_path} --old-string "L3_gamma" --new-string "L3_AGENT_CONFLICT"'},
+                whole_file_write(rel_path, base_text.replace("L3_gamma", "L3_AGENT_CONFLICT")),
                 checkpoint_policy="approve_chat",
             )
             eval_rec.update({
@@ -612,13 +601,13 @@ def _run_e02_slot(
             )
             _, write_res, _ = _send_tool_call(
                 app, session_id, "command",
-                {"command": f'edit --path {rel_path} --old-string "L3_gamma" --new-string "L3_AGENT_1"'},
+                whole_file_write(rel_path, base_text.replace("L3_gamma", "L3_AGENT_1")),
                 checkpoint_policy="approve_chat",
             )
             # Retry without rereading must still see the conflict (same original basis, not silently refreshed).
             _, followup_res, _ = _send_tool_call(
                 app, session_id, "command",
-                {"command": f'edit --path {rel_path} --old-string "L3_PERSON_CONFLICT" --new-string "L3_AGENT_2"'},
+                whole_file_write(rel_path, base_text.replace("L3_gamma", "L3_AGENT_2")),
                 checkpoint_policy="approve_chat",
             )
             eval_rec.update({
@@ -636,13 +625,13 @@ def _run_e02_slot(
             )
             _, write_res, _ = _send_tool_call(
                 app, session_id, "command",
-                {"command": f'edit --path {rel_path} --old-string "L5_epsilon" --new-string "L5_AGENT"'},
+                whole_file_write(rel_path, base_text.replace("L5_epsilon", "L5_AGENT")),
                 checkpoint_policy="approve_chat",
             )
-            # Accepted merge included L1_PERSON -> basis withdrawn -> follow-up edit without reread must refuse.
+            # Accepted merge included L1_PERSON -> basis withdrawn -> follow-up write without reread must refuse.
             _, followup_res, _ = _send_tool_call(
                 app, session_id, "command",
-                {"command": f'edit --path {rel_path} --old-string "L4_delta" --new-string "L4_AGENT"'},
+                whole_file_write(rel_path, base_text.replace("L4_delta", "L4_AGENT").replace("L5_epsilon", "L5_AGENT")),
                 checkpoint_policy="approve_chat",
             )
             eval_rec.update({
@@ -714,7 +703,7 @@ def _run_e03_slot(
             _send_tool_call(app, session_id, "command", {"command": f"cat {rel_path}"})
             _, write_res, _ = _send_tool_call(
                 app, session_id, "command",
-                {"command": f'edit --path {rel_path} --old-string "bottom" --new-string "bottom_agent"'},
+                {"command": f'sed -i "s|bottom|bottom_agent|" {rel_path}'},
                 checkpoint_policy="approve_chat",
             )
             doc_resp = open_editor_doc(app, project_id, root_id, rel_path, "tb05-win1")
@@ -825,12 +814,11 @@ def _run_e08_slot(
     expect_refused = False
     expected_after_bytes: bytes | None = None
     outside_seg = b""
-    edit_cmd = f'edit --path {rel_path} --old-string "TARGET" --new-string "EDITED"'
+    edit_cmd = f'sed -i "s|TARGET|EDITED|" {rel_path}'
 
     if scenario == "mixed_eol":
         raw = b"L1_crlf\r\nTARGET\nL3_lf\n"
         outside_seg = b"L1_crlf\r\n"
-        edit_cmd = f'replace-lines --path {rel_path} --start 2 --end 2 --content "EDITED"'
     elif scenario == "utf8_bom_crlf":
         raw = b"\xef\xbb\xbfL1\r\nTARGET\r\nL3\r\n"
         expected_after_bytes = b"\xef\xbb\xbfL1\r\nEDITED\r\nL3\r\n"
@@ -1089,7 +1077,7 @@ def summarize_batch(
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="tb05_sidecar_runner",
-        description="Run all 83 TB05 sidecar slots (E01, E02, E03, E08, E10) against a pinned lycaon-dev binary.",
+        description="Run all TB05 sidecar slots (E01, E02, E03, E08, E10) against a pinned lycaon-dev binary.",
     )
     p.add_argument("--out", type=pathlib.Path, required=True, help="Output directory for per-slot receipts and summary.json.")
     p.add_argument("--engine", type=pathlib.Path, default=None, help="Path to pinned product lycaon-dev binary.")

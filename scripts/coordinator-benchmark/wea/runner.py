@@ -323,7 +323,7 @@ def _ctrl_workers(
             app, ledger_path(app_dir), session_id, goal="Update worker_target.txt", scope_paths=["worker_target.txt"],
             worker_name="target-editor", brief="Updated worker_target.txt.",
             commands=["cat worker_target.txt",
-                      'edit --path worker_target.txt --old-string "baseline line" --new-string "worker landed line"'],
+                      'sed -i "s|baseline line|worker landed line|" worker_target.txt'],
         )
         job_id = run["job_id"]
         if not job_id:
@@ -456,7 +456,7 @@ def _ctrl_edits(
             f"/v1/sessions/{session_id}/prompts",
             {"operation_id": str(uuid.uuid4()), "text": f"Read {target_path} and apply the planned edit."},
         )
-        # Establish progress checklist, read via native command `cat`, then mutate via native command `edit` (D14).
+        # Establish progress checklist, read via native command `cat`, then change it (D14).
         _send_tool_call(
             app,
             session_id,
@@ -469,11 +469,9 @@ def _ctrl_edits(
         disk_sha_before_write = str(hash_file(proj / target_path).get("sha256") or "")
 
         edit_cmd = (
-            f"edit --path {shlex.quote(target_path)} "
-            f"--old-string {shlex.quote(before_text)} "
-            f"--new-string {shlex.quote(expected_after)}"
+            f"printf '%s' {shlex.quote(expected_after)} > {shlex.quote(target_path)}"
             if replay_bundle is not None
-            else "edit --path notes.txt --old-string beta --new-string BETA"
+            else "sed -i 's|beta|BETA|' notes.txt"
         )
         _, write_result, _ = _send_tool_call(
             app,

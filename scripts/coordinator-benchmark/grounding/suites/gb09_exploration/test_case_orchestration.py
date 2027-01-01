@@ -113,6 +113,7 @@ def make_store(path, provider=PROVIDER_ID):
                 id TEXT, session_id TEXT, parent_session_id TEXT, provider_id TEXT, model TEXT, caller TEXT,
                 status TEXT, prompt_tokens INTEGER, completion_tokens INTEGER, usage_source TEXT, started_at INTEGER
             );
+            CREATE TABLE record_commits (tool_call_id TEXT, position INTEGER, commit_requests TEXT, commit_outcome TEXT, end_requests TEXT, end_outcome TEXT);
             CREATE TABLE compaction_views (session_id TEXT, generation INTEGER, view_json TEXT);
         """)
         rejected = json.dumps({"outcome": "rejected", "tool": "inspect_source", "tool_call_id": "original-tool-call",

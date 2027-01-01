@@ -94,7 +94,7 @@ def _screened_edit(app, session_id, path, reference, option, capture):
     call_id = str(uuid4())
     app.request("/harness/llm/respond", {"id": request["id"], "tool_calls": [tool_call(
         call_id, "command", {
-            "command": f"edit --path {path.name} --old-string beta --new-string 'TOKEN={reference}'",
+            "command": f"sed -i 's|beta|TOKEN={reference}|' {path.name}",
         },
     )]})
     screen = {}
@@ -210,7 +210,7 @@ def exercise_worker_projection(app, project, session_id, project_id, canaries, *
         app, db, session_id, goal="Record the protected fixture reference and edit its public line",
         scope_paths=[path.name], commands=[
             f"cat {path.name}",
-            f"edit --path {path.name} --old-string 'baseline line' --new-string 'worker public line'",
+            f"sed -i 's|baseline line|worker public line|' {path.name}",
         ], worker_name="tb10-secret-projection", brief=f"Public line edited. Protected fixture: {reference}",
     )
     results = worker.get("cmd_results") or []

@@ -16,6 +16,7 @@ BENCH_DIR = pathlib.Path(__file__).resolve().parent
 if str(BENCH_DIR) not in sys.path:
     sys.path.insert(0, str(BENCH_DIR))
 
+import episode_evidence
 import provider_checks
 import provider_preflight
 import verification_evidence
@@ -33,7 +34,7 @@ class CapabilityLocalPortRetryTests(unittest.TestCase):
 
     def _build_capture(self, directory: pathlib.Path, *, cards: list[dict], results: list[dict]) -> pathlib.Path:
         db = {
-            "version": 1,
+            "version": episode_evidence.VERSION,
             "root_session_id": self.SESSION_ID,
             "sessions": [{
                 "id": self.SESSION_ID,
@@ -465,7 +466,7 @@ class WaitWatchSuiteTests(unittest.TestCase):
         from wait_watch.test_ww04_receipts import sidecar_fixture
 
         with sidecar_fixture() as fixture:
-            root, _, driver, _, _ = fixture
+            root, _, driver, _ = fixture
             driver.call_command.side_effect = [
                 ("c1", {"outcome": "completed", "content": json.dumps({"status": 0, "stdout": "quoted & literal\n", "background_jobs": []})}, ""),
                 ("c2", {"outcome": "completed", "content": json.dumps({"status": 0, "stdout": "pid=1\n", "background_jobs": [{"handle": "fast-1"}]})}, "fast-1"),

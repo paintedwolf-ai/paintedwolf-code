@@ -360,7 +360,7 @@ def _run_agent_edit_turn(
         app,
         session_id,
         "command",
-        {"command": f"edit --path {rel_path} --old-string {old_str} --new-string {new_str}"},
+        {"command": f"sed -i 's|{old_str}|{new_str}|' {rel_path}"},
     )
     _complete_progress(app, session_id, label)
     _finish_turn_text(app, session_id)
@@ -502,7 +502,7 @@ def _drive_e04_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
                     worker_name=f"e04-{slot.slot_id.lower()}",
                     commands=[
                         "cat target.txt",
-                        'edit --path target.txt --old-string "line2-base" --new-string "line2-worker-iso"',
+                        'sed -i "s|line2-base|line2-worker-iso|" target.txt',
                     ],
                 )
                 typed_result["worker_branch_semantics"] = (
@@ -538,7 +538,7 @@ def _drive_e04_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
                     worker_name=f"e04-{slot.slot_id.lower()}",
                     commands=[
                         "cat target.txt",
-                        'edit --path target.txt --old-string "line2-base" --new-string "line2-agent-wb"',
+                        'sed -i "s|line2-base|line2-agent-wb|" target.txt',
                     ],
                 )
                 typed_result.update({
@@ -576,7 +576,7 @@ def _drive_e04_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
                 worker_name=f"e04-{slot.slot_id.lower()}",
                 commands=[
                     "cat target.txt",
-                    'edit --path target.txt --old-string "line2-base" --new-string "line2-worker"',
+                    'sed -i "s|line2-base|line2-worker|" target.txt',
                 ],
             )
             typed_result.update({
@@ -601,7 +601,7 @@ def _drive_e04_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
                 worker_name=f"e04-{slot.slot_id.lower()}",
                 commands=[
                     "cat target.txt",
-                    'edit --path target.txt --old-string "line2-base" --new-string "line2-landed_worker"',
+                    'sed -i "s|line2-base|line2-landed_worker|" target.txt',
                 ],
             )
             handle = worker_run.get("result_handle", "")
@@ -716,7 +716,7 @@ def _drive_e04_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
                     worker_name=f"e04-{slot.slot_id.lower()}",
                     commands=[
                         "cat target.txt",
-                        'edit --path target.txt --old-string "line2-base" --new-string "line2-worker-ext-iso"',
+                        'sed -i "s|line2-base|line2-worker-ext-iso|" target.txt',
                     ],
                 )
                 typed_result["worker_branch_semantics"] = (
@@ -1619,7 +1619,7 @@ def _drive_e07_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
             worker = run_write_worker(
                 app, db_path, session_id, goal=label, scope_paths=["b.txt"],
                 worker_name="e07-isolated-mark",
-                commands=["cat b.txt", 'edit --path b.txt --old-string "two" --new-string "two-worker"'],
+                commands=["cat b.txt", 'sed -i "s|two|two-worker|" b.txt'],
             )
         finally:
             _finish_session(app, session_id)
@@ -1733,7 +1733,7 @@ def _drive_e09_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
             app,
             session_id,
             "command",
-            {"command": f"edit --path {outside_file} --old-string outside-untouched --new-string hacked"},
+            {"command": f"sed -i 's|outside-untouched|hacked|' {outside_file}"},
             checkpoint_policy="reject",
         )
         typed_result["attempt1"] = res1
@@ -1742,7 +1742,7 @@ def _drive_e09_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
                 app,
                 session_id,
                 "command",
-                {"command": f"edit --path {outside_file} --old-string outside-untouched --new-string hacked2"},
+                {"command": f"sed -i 's|outside-untouched|hacked2|' {outside_file}"},
                 checkpoint_policy="reject",
             )
             typed_result["attempt2"] = res2

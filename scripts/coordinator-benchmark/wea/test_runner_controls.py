@@ -160,7 +160,7 @@ class TestRunnerCustodyControls(unittest.TestCase):
                         self.assertEqual(arguments, plan_rows.add("Read and edit notes.txt"))
                     elif arguments["command"] == "cat notes.txt":
                         self.assertEqual((project / "notes.txt").read_bytes(), b"alpha\nbeta\n")
-                    elif arguments["command"] == "edit --path notes.txt --old-string beta --new-string BETA":
+                    elif arguments["command"] == "sed -i 's|beta|BETA|' notes.txt":
                         (project / "notes.txt").write_bytes(b"alpha\nBETA\n")
                     else:
                         self.fail(f"unexpected tool invocation: {name} {arguments}")
@@ -203,9 +203,9 @@ class TestRunnerCustodyControls(unittest.TestCase):
             app.request.return_value = {}
 
             def tool(_app, _sid, name, arguments):
-                if name == "command" and arguments["command"].startswith("edit "):
+                if name == "command" and arguments["command"].startswith("printf "):
                     self.assertEqual(shlex.split(arguments["command"]),
-                                     ["edit", "--path", "notes.txt", "--old-string", before, "--new-string", after])
+                                     ["printf", "%s", after, ">", "notes.txt"])
                     (project / "notes.txt").write_text(after)
                 return "tool", {"outcome": "completed"}, {}
 
@@ -357,7 +357,7 @@ class TestRunnerCustodyControls(unittest.TestCase):
                         if defect == "no progress":
                             return "progress", {"outcome": "rejected", "codes": ["PROGRESS_MISSING"]}, {}
                     elif args == record_rows.results_to_decide():
-                        return "results", {"content": "other|unrelated\ntarget-editor|result", "outcome": "completed"}, {}
+                        return "results", {"content": json.dumps({"stdout": "other|unrelated\ntarget-editor|result\n"}), "outcome": "completed"}, {}
                     else:
                         self.assertEqual(args, record_rows.land("result"))
                         self.assertEqual(target.read_bytes(), b"baseline line\n")

@@ -72,7 +72,7 @@ def exercise_landed_history(app, project, session_id, project_id, root_id, varia
     _send_tool_call(app, session_id, "command", plan_rows.add(progress))
     worker = run_write_worker(
         app, db, session_id, goal=f"Edit {TARGET}", scope_paths=[TARGET], worker_name="tb10-history",
-        commands=[f"cat {TARGET}", f"edit --path {TARGET} --old-string 'pre-landing line' --new-string 'worker landed line'"],
+        commands=[f"cat {TARGET}", f"sed -i 's|pre-landing line|worker landed line|' {TARGET}"],
     )
     handle = worker.get("result_handle")
     checks = {"baseline_version_recorded": bool(baseline), "worker_result_recorded": bool(handle)}

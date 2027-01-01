@@ -74,7 +74,7 @@ class SyntheticProviderTests(unittest.TestCase):
             return call["id"], json.loads(call["function"]["arguments"])
 
         first, planned = next_call()
-        self.assertTrue(plan_rows.writes(planned))
+        self.assertTrue(plan_rows.changes_plan(planned))
         self.assertTrue(record_rows.writes(next_call(first)[1], "workers"))
         next_call()
         rejected, corrected = next_call()[1], next_call()[1]
