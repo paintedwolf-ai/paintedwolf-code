@@ -304,7 +304,7 @@ func TestAnAskNamesAndQuietsEveryRuleThatMatches(t *testing.T) {
 				Execution: hitl.ActionExecution{Contained: hitl.Contained{FSJailed: true, Egress: hitl.ContainedEgressProxy}},
 			}
 			for _, argv := range tc.stages {
-				action.Invocation.BoundStages = append(action.Invocation.BoundStages, toolcontract.ExecutionStage{Argv: argv, CommandLine: strings.Join(argv, " ")})
+				action.Invocation.BoundStages = append(action.Invocation.BoundStages, toolcontract.ExecutionStage{Argv: argv})
 			}
 			result, err := settings.NewRuleApprovalGate(store, sources).Evaluate(t.Context(), action)
 			testutil.FailErr(t, "evaluate the launch", err)
