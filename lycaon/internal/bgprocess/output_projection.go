@@ -38,13 +38,23 @@ func (r *Output) projectWindow(ctx context.Context, proc *Process, cursor int64)
 	if len(chunks) == 0 {
 		return safeProjection{Next: next, Truncated: truncated, Screened: true, Empty: true}
 	}
-	// A window that cannot be screened is never shown, so it need not be kept.
-	defer proc.buffer.markScreened(next)
 	head := chunks[0].Cursor
+	if proc.unscreened.start < head && head < proc.unscreened.end {
+		proc.withheld = append(proc.withheld, proc.unscreened)
+	}
+	start := max(head, withheldThrough(proc.withheld, head))
+	// Bytes that screening did not reach are never shown, so the buffer need not
+	// keep them. A value among them can lose its beginning with the buffer's, and
+	// then the rest is shown to nobody either.
+	through := start
+	defer func() {
+		proc.unscreened = cursorRange{start: through, end: next}
+		proc.buffer.markScreened(next)
+	}()
 	r.jobs.mu.Lock()
 	projector := r.projector
 	r.jobs.mu.Unlock()
-	out := safeProjection{Head: head, Next: next, Truncated: truncated, retained: chunks}
+	out := safeProjection{Head: start, Next: next, Truncated: truncated, retained: chunks}
 	if projector == nil {
 		return out
 	}
@@ -61,12 +71,7 @@ func (r *Output) projectWindow(ctx context.Context, proc *Process, cursor int64)
 		return out
 	}
 	defer memory.ReleaseBytes(rawCharge)
-	raw := joinOutputChunks(chunks)
-	if resume := withheldThrough(proc.withheld, head); resume > head {
-		drop := min(int(resume-head), len(raw))
-		raw = raw[drop:]
-		out.Head = head + int64(drop)
-	}
+	raw := joinOutputChunks(chunks)[start-head:]
 	text, mappings, release, err := r.screenWindow(ctx, proc, projector, raw)
 	defer release()
 	if err != nil {
@@ -86,6 +91,7 @@ func (r *Output) projectWindow(ctx context.Context, proc *Process, cursor int64)
 	out.Text = text
 	out.Chunks = projectedChunks(chunks, out.Head, cursor, raw, text, mappings)
 	out.Screened = true
+	through = next
 	return out
 }
 

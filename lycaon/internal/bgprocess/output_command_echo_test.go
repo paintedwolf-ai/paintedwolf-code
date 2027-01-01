@@ -95,6 +95,27 @@ func TestCommandOutputWithholdsEvictedManagedTail(t *testing.T) {
 	}
 }
 
+// Output that could not be screened can leave the buffer with the beginning of a
+// value in it. Screening that works again must not show the rest.
+func TestCommandOutputWithholdsTheTailOfAValueNoScreeningSaw(t *testing.T) {
+	for split := 1; split < len(projectionSecret); split++ {
+		h := commandEchoHarness(t, 28)
+		projector := h.reg.Output.projector
+		h.reg.Output.SetCaptureProjector(nil)
+		for _, part := range []string{strings.Repeat("A", 16), projectionSecret[:split], projectionSecret[split:], strings.Repeat("B", 12), strings.Repeat("C", 12)} {
+			h.write("stdout", part)
+		}
+		h.reg.Output.SetCaptureProjector(projector)
+		snapshot, err := h.reg.Output.ReadCommandOutput(t.Context(), "s1", "h1", 0)
+		if err != nil {
+			t.Fatalf("read command output: %v", err)
+		}
+		if text := joinOutputChunks(snapshot.Output.Chunks); strings.Trim(text, "ABC") != "" || !strings.HasSuffix(text, "CCCC") {
+			t.Errorf("split at %d: output = %q, want the later text without any of the value", split, text)
+		}
+	}
+}
+
 func TestCommandOutputNeverFallsBackToRawOnProjectionFailure(t *testing.T) {
 	h := commandEchoHarness(t, DefaultRingBufferBytes)
 	h.write("stdout", projectionSecret)
