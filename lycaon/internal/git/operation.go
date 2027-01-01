@@ -44,6 +44,8 @@ type OperationRequest struct {
 	// exist in the stage scope; nil is refused.
 	ExpectedEntries []ExpectedIndexEntry
 	Review          func(context.Context, []RestoreFile) error
+	// Changing returns the context for the change of places, which Review let pass.
+	Changing func(ctx context.Context, places []string) (context.Context, error)
 	// BeforeWorktree prepares inputs after ref planning, outside the repository lease.
 	BeforeWorktree func(context.Context) error
 }
@@ -308,8 +310,12 @@ func (m *Manager) Operate(ctx context.Context, root string, req OperationRequest
 		Available: prepared.result.Available, Before: prepared.result.Before, Paths: prepared.result.Paths,
 		Status: OperationFailed, ExitCode: -1,
 	}
+	changing := ctx
 	if req.Review != nil {
 		if err := req.Review(ctx, prepared.files); err != nil {
+			return result, err
+		}
+		if changing, err = openReviewed(ctx, req.Changing, repo.Root, prepared.files); err != nil {
 			return result, err
 		}
 	}
@@ -337,7 +343,7 @@ func (m *Manager) Operate(ctx context.Context, root string, req OperationRequest
 			Status: OperationFailed, ExitCode: -1,
 		}
 	}
-	return prepared.apply(ctx, repo, result)
+	return prepared.apply(ctx, changing, repo, result)
 }
 
 func (p *preparedOperation) validateOutsideApply(ctx context.Context, repo gitrepo.Repo) error {
@@ -382,7 +388,9 @@ func prepareLeasedOperation(ctx context.Context, repo gitrepo.Repo, req Operatio
 	return prepareOperation(ctx, repo, plan)
 }
 
-func (p *preparedOperation) apply(ctx context.Context, repo gitrepo.Repo, result OperationResult) (OperationResult, error) {
+// apply checks under ctx that the repository is as it was reviewed, and makes the
+// change under changing.
+func (p *preparedOperation) apply(ctx, changing context.Context, repo gitrepo.Repo, result OperationResult) (OperationResult, error) {
 	release, err := gitlease.Repository(ctx, repo.Root)
 	if err != nil {
 		return result, err
@@ -403,7 +411,7 @@ func (p *preparedOperation) apply(ctx context.Context, repo gitrepo.Repo, result
 	if err := refuseReplacingIgnored(ctx, repo.Root, p.folderWrites()); err != nil {
 		return result, err
 	}
-	effect, finish, err := gitstate.BeginMutation(ctx, repo.Root, result.Paths)
+	effect, finish, err := gitstate.BeginMutation(changing, repo.Root, result.Paths)
 	if err != nil {
 		return result, err
 	}

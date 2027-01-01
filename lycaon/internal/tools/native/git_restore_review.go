@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/git"
+	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -31,6 +32,14 @@ func (r *gitReview) keepReservations(result git.OperationResult) {
 	for _, file := range result.Changed {
 		keepWorkerReservation(r.tc, r.paths[file.Path])
 	}
+}
+
+// changing is ctx for the change that the gate let pass.
+func (r *gitReview) changing(ctx context.Context, places []string) (context.Context, error) {
+	if r.tc.Files.FileChangeReview == nil {
+		return ctx, nil
+	}
+	return gitexec.Changing(ctx, places)
 }
 
 func (r *gitReview) review(ctx context.Context, files []git.RestoreFile) error {

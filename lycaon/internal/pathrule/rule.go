@@ -122,6 +122,22 @@ func (r Rule) OpenEntry(place string, access Access) Rule {
 	return r
 }
 
+// OpenChanges is OpenEntry for the places of one approved change that the rule
+// still keeps closed.
+func (r Rule) OpenChanges(places []string) Rule {
+	compiled, err := r.Compile()
+	if err != nil || !r.Asks {
+		return r
+	}
+	r.WriteEntries = slices.Clone(r.WriteEntries)
+	for _, place := range places {
+		if compiled.Holds(place, Write) {
+			r.WriteEntries = append(r.WriteEntries, place)
+		}
+	}
+	return r
+}
+
 // LeaveCopy is the rule without what lies in folder, a copy of the person's
 // files that the host judges by where they come from. Only a rule that names an
 // entry wherever it lies would hold for the names in a copy.
