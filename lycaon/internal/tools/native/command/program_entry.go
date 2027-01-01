@@ -379,7 +379,6 @@ func buildProgramEvaluationPorts(
 		Source:              run.source,
 		ResourceLimits:      confineLimits{},
 		Environment:         run.launch.environment,
-		ShellVariables:      paths.FolderVariables(),
 		SecretBindings:      secretBindings,
 		SecretBindingLoader: secretBindingLoader,
 		CredentialEnvKey:    defaultCredentialEnvKey,

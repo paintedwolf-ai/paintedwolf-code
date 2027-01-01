@@ -545,6 +545,7 @@ var (
 	KeyMidTurnDispatchObserved                  = NewFactKey[bool]("paintedwolf.mid_turn_dispatch_observed", oarcore.TypeBool)
 	KeyMidTurnEvidenceUnreadable                = NewFactKey[bool]("paintedwolf.mid_turn_evidence_unreadable", oarcore.TypeBool)
 	KeyMidTurnRepairMoot                        = NewFactKey[bool]("paintedwolf.mid_turn_repair_moot", oarcore.TypeBool)
+	KeyMidTurnUncitedTold                       = NewFactKey[bool]("paintedwolf.mid_turn_uncited_told", oarcore.TypeBool)
 	KeyMime                                     = NewFactKey[string]("paintedwolf.mime", oarcore.TypeString)
 	KeyMinRequired                              = NewFactKey[string]("paintedwolf.min_required", oarcore.TypeString)
 	KeyMisplacedFields                          = NewFactKey[[]string]("paintedwolf.misplaced_fields", oarcore.TypeListString)

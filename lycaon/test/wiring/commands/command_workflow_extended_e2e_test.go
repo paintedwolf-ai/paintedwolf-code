@@ -17,7 +17,7 @@ import (
 func TestWorkflowScratchLoopPublishesOnlyFinalResult(t *testing.T) {
 	f := newCommandWorkflowFixture(t, []workflowTurn{{
 		callID:  "scratch-loop",
-		command: `seq 1 40 | while read -r n; do :; done; for item in alpha beta gamma; do printf '%s\n' "$item" >> "$SCRATCH_DIR/items"; done; sort "$SCRATCH_DIR/items" > result.txt; wc -l result.txt`,
+		command: `seq 1 40 | while read -r n; do :; done; for item in alpha beta gamma; do printf '%s\n' "$item" >> "$scratch/items"; done; sort "$scratch/items" > result.txt; wc -l result.txt`,
 	}})
 	f.run(t)
 	out := f.outcome(t, "scratch-loop")
@@ -77,7 +77,7 @@ func TestWorkflowRecommendedApprovalRunsExternalCommand(t *testing.T) {
 func TestWorkflowMoveAcrossAttachedRoots(t *testing.T) {
 	f := newCommandWorkflowFixture(t, []workflowTurn{{
 		callID:  "move-roots",
-		command: `printf 'from scratch\n' > "$SCRATCH_DIR/source.txt"; mv "$SCRATCH_DIR/source.txt" "$assets"/arrived.txt; test ! -e "$SCRATCH_DIR/source.txt" && cat "$assets"/arrived.txt`,
+		command: `printf 'from scratch\n' > "$scratch/source.txt"; mv "$scratch/source.txt" "$assets"/arrived.txt; test ! -e "$scratch/source.txt" && cat "$assets"/arrived.txt`,
 	}})
 	assets := t.TempDir()
 	rootID := testdbseed.InsertProjectRoot(t, f.h.DB, testdbseed.DefaultProjectID, assets)

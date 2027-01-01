@@ -182,8 +182,17 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 			}
 			first = first && !shown
 		}
-		if err := checkPythonFolder(rendered, folderKey); err != nil {
+		if err := checkPythonFolder(rendered, folderKey, false); err != nil {
 			return fmt.Errorf("%s: %w", label, err)
+		}
+		vars["session_scratch_dir"] = "/state/scratch/s1"
+		prompts.SetWorkspaceRootRows(vars, projected, omitted)
+		withScratch, _, err := cache.RenderOrReuse(renderCacheKeyForVars("database-workspace", revision, nil, vars), func() (string, error) { return engine.Render(ctx, "partials/workspace-roots.md", vars) })
+		if err != nil {
+			return err
+		}
+		if err := checkPythonFolder(withScratch, folderKey, true); err != nil {
+			return fmt.Errorf("%s with scratch: %w", label, err)
 		}
 		if err := checkDatabasePrograms(rendered, roots, read, !first); err != nil {
 			return fmt.Errorf("database commands %s axis %d: %w", label, axis, err)
@@ -283,7 +292,7 @@ func databaseChangeNotice(ctx context.Context, engine *prompts.FileTemplateEngin
 	if err != nil {
 		return err
 	}
-	if err := checkPythonFolder(rendered, folderKey); err != nil {
+	if err := checkPythonFolder(rendered, folderKey, false); err != nil {
 		return err
 	}
 	hasOperand := false

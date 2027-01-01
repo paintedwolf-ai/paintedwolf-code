@@ -171,6 +171,7 @@ func projectDatabaseClaims(reader Reader, out map[string]any) {
 		}
 		out["workspace_roots"] = projected
 	}
+	setPythonScratch(out, projected)
 	delete(out, "records_database")
 	delete(out, "records_unreadable")
 	if reader.view.RecordsUnreadable && reader.view.queriesDatabases() {
@@ -218,6 +219,16 @@ func projectDatabaseClaims(reader Reader, out map[string]any) {
 	}
 	if hasChanges {
 		out["changes"] = next
+	}
+}
+
+// setPythonScratch names the scratch folder's Python form for a reader whose
+// rows show that of a folder.
+func setPythonScratch(vars map[string]any, rows []map[string]any) {
+	delete(vars, "python_scratch")
+	scratch, _ := vars["session_scratch_dir"].(string)
+	if scratch != "" && slices.ContainsFunc(rows, func(row map[string]any) bool { return row["python_folder"] != nil }) {
+		vars["python_scratch"] = strconv.Quote(projectroot.VirtualScratchLabel)
 	}
 }
 

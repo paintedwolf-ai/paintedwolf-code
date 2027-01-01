@@ -50,9 +50,6 @@ type EvaluationPorts struct {
 	// is a catalogued external credential CLI flag whose unset value must be
 	// refused before dispatch.
 	CredentialArgFlag func(string) bool
-	// ShellVariables are seeded into the root frame (and inherited by forks) as
-	// ordinary shell variables without the export mark.
-	ShellVariables map[string]string
 	// ScratchDir is the session scratch directory used for process-substitution files.
 	ScratchDir string
 	// Source is the submitted text, from which an interrupted program states how
