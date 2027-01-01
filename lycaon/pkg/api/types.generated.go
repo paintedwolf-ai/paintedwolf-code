@@ -13545,7 +13545,7 @@ type WorkerJobChangedFile struct {
 }
 
 // WorkerJobChangesResponse Files a worker job has changed on its own overlay. These have not landed
-// on the project roots — the coordinator lands them with promote_overlay,
+// on the project roots — the coordinator lands them,
 // and only then do they appear on the project's change lens.
 type WorkerJobChangesResponse struct {
 	Files []WorkerJobChangedFile `json:"files"`

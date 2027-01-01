@@ -127,9 +127,20 @@ func (p WorkerRowPreparer) Prepare(ctx context.Context, c recordcommits.Commit, 
 	return out, nil
 }
 
+// withinSpendLimit refuses new work in the last round before the spend limit.
+func (p WorkerRowPreparer) withinSpendLimit() error {
+	if p.Tool.Turn.SpendWindDown {
+		return &toolrejection.ToolReject{Code: policycode.SpendLimitHoldsWorkers}
+	}
+	return nil
+}
+
 func (p WorkerRowPreparer) prepare(ctx context.Context, c recordcommits.Commit, r recordrelations.WriteRequest, earlier []api.WorkerTask) (PreparedStart, error) {
 	args, err := startArgs(r)
 	if err != nil {
+		return PreparedStart{}, err
+	}
+	if err := p.withinSpendLimit(); err != nil {
 		return PreparedStart{}, err
 	}
 	if err := p.Rows.guard.Start(ctx, c.SessionID, args, earlier); err != nil {

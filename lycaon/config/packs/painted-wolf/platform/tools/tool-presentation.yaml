@@ -109,6 +109,24 @@ retired_tools:
     title_keys: [brief]
     running_label: "Reporting round outcome…"
     activity: {headline: "delegating work", salience: primary, role: coordination}
+  preview_overlay:
+    label: "Worker changes"
+    running_label: "Comparing the changes…"
+    title_keys: [path]
+    activity: {headline: "comparing changes", salience: supporting, role: investigation}
+    title_fallback: "Worker changes"
+  promote_overlay:
+    label: "Worker changes"
+    running_label: "Landing worker changes…"
+    title_keys: []
+    activity: {headline: "landing worker changes", salience: defining, role: mutation}
+    title_fallback: "Worker changes"
+  reject_overlay:
+    label: "Worker changes"
+    running_label: "Dropping worker changes…"
+    title_keys: [reason]
+    activity: {headline: "landing worker changes", salience: defining, role: mutation}
+    title_fallback: "Worker changes"
   jq_edit:
     label: "Edit JSON"
     running_label: "Updating document…"
@@ -327,11 +345,6 @@ tools:
     running_label: "Loading blame…"
     activity: {headline: "inspecting Git", salience: supporting, role: investigation}
     noun: path
-  shelve_overlay:
-    label: "Shelve changes"
-    running_label: "Shelving changes…"
-    title_keys: [reason]
-    activity: {headline: "managing worker changes", salience: defining, role: coordination}
   source_history:
     label: "Session changes"
     title_keys: [path]
@@ -458,18 +471,6 @@ tools:
     running_label: "Seeding planned workers…"
     title_keys: [blueprint_path]
     activity: {headline: "delegating work", salience: primary, role: coordination}
-  preview_overlay:
-    label: "Worker changes"
-    running_label: "Comparing the changes…"
-    title_keys: [path]
-    activity: {headline: "comparing changes", salience: supporting, role: investigation}
-    title_fallback: "Worker changes"
-  promote_overlay:
-    label: "Worker changes"
-    running_label: "Landing worker changes…"
-    title_keys: []
-    activity: {headline: "landing worker changes", salience: defining, role: mutation}
-    title_fallback: "Worker changes"
   python:
     label: "Run Python"
     kind: command
@@ -502,12 +503,6 @@ tools:
     label: "Record finding"
     title_keys: [summary]
     activity: {headline: "recording review", salience: incidental, role: coordination}
-  reject_overlay:
-    label: "Worker changes"
-    running_label: "Dropping worker changes…"
-    title_keys: [reason]
-    activity: {headline: "landing worker changes", salience: defining, role: mutation}
-    title_fallback: "Worker changes"
   render_view:
     label: "Render view"
     # mime is a closed enum and cannot supply a useful title.

@@ -23,9 +23,6 @@ var declaredReachGuidanceFacts = func() map[string]bool {
 		"can_recall_history_record": true,
 		"can_recall_query":          true,
 		"can_read_history":          true,
-		"can_preview_overlay":       true,
-		"can_promote_overlay":       true,
-		"can_instruct_worker":       true,
 		"can_task":                  true,
 	}
 	for _, fact := range recordDatabaseFacts {
@@ -244,11 +241,6 @@ func (r *GuidanceRenderer) RenderWithReach(ctx context.Context, req toolreach.Re
 	for _, fact := range recordDatabaseFacts {
 		merged[fact.key.Name] = req.RecordsDatabase(fact.relation)
 	}
-	merged["can_preview_overlay"] = callableField("preview_overlay", "overlay_id")
-	merged["can_promote_overlay"] = callableField("promote_overlay", "overlay_id") &&
-		callableField("promote_overlay", "resolutions.path") &&
-		callableField("promote_overlay", "resolutions.content")
-	merged["can_instruct_worker"] = req.WritesRecord("instructions.insert")
 	merged["can_task"] = req.WritesRecord("workers.insert")
 	return r.engine.RenderGuidance(ctx, name, merged)
 }

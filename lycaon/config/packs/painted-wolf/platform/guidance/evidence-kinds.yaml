@@ -80,10 +80,6 @@ tools:
   python:        { produces_evidence: { kind: command } }
   command_output: { produces_evidence: { kind: command } }
   verify:        { produces_evidence: { kind: command } }
-  preview_overlay: { produces_evidence: { kind: overlay_receipt } }
-  promote_overlay: { produces_evidence: { kind: overlay_receipt } }
-  reject_overlay: { produces_evidence: { kind: overlay_receipt } }
-  shelve_overlay: { produces_evidence: { kind: overlay_receipt } }
   diff:          { produces_evidence: { kind: diff } }
   git_commit:    { produces_evidence: { kind: git_receipt } }
   git_restore:   { produces_evidence: { kind: git_receipt } }

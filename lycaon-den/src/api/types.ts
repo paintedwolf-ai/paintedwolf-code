@@ -11168,8 +11168,8 @@ export interface components {
          */
         WorkerPromotePathOutcome: "clean" | "conflict" | "applied" | "dropped";
         /**
-         * @description Language-agnostic conflict classification on preview_overlay /
-         *     promote_overlay path_status and conflict_digest. line_shift — high
+         * @description Language-agnostic conflict classification on
+         *     path_status and conflict_digest. line_shift — high
          *     hunk_count from offset drift after siblings landed. overlapping_edit —
          *     few hunks with distinct primary vs branch bodies. artifact — binary or
          *     opaque bytes; host proposes drop.
@@ -11177,7 +11177,7 @@ export interface components {
          */
         WorkerPromoteConflictTier: "line_shift" | "overlapping_edit" | "artifact";
         /**
-         * @description Host-resolved merge intent for promote_overlay resolutions and
+         * @description Host-resolved merge intent for the resolutions of a landing and
          *     ready_resolutions entries.
          * @enum {string}
          */
@@ -11226,7 +11226,7 @@ export interface components {
             base_delta?: string;
             conflict_tier?: components["schemas"]["WorkerPromoteConflictTier"];
         };
-        /** @description Compact worker goal excerpt returned by preview_overlay. */
+        /** @description Compact worker goal excerpt beside the changes of a result. */
         WorkerOverlayIntent: {
             summary?: string;
             /** @description Optional worker focus hints. They do not filter promotion. */
@@ -11238,7 +11238,7 @@ export interface components {
             status: components["schemas"]["WorkerMergeStatus"];
             conflicts?: string[];
         };
-        /** @description The promote_overlay and preview_overlay tool result. */
+        /** @description What landing a result did or would do. */
         WorkerMergeResult: {
             /** @description The result these changes belong to. */
             result_handle: string;
@@ -17669,7 +17669,7 @@ export interface components {
         };
         /**
          * @description Files a worker job has changed on its own overlay. These have not landed
-         *     on the project roots — the coordinator lands them with promote_overlay,
+         *     on the project roots — the coordinator lands them,
          *     and only then do they appear on the project's change lens.
          */
         WorkerJobChangesResponse: {

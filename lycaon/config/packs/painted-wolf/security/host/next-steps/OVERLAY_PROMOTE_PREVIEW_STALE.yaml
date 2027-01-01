@@ -1,10 +1,10 @@
 steps:
-  - tool: "preview_overlay"
-    args:
-      overlay_id: "{{ paintedwolf.overlay_id }}"
-    say: "Preview the current state with {% if load %}{{ load }}, then {% endif %}{{ call }}."
-    otherwise: "Keep the result and report that a fresh preview is needed before landing."
-  - tool: "promote_overlay"
-    args:
-      overlay_id: "{{ paintedwolf.overlay_id }}"
-    say: "After checking the fresh preview, land the result with {% if load %}{{ load }}, then {% endif %}{{ call }}."
+  - record: "result_changes"
+    where: {overlay_id: "{{ paintedwolf.overlay_id }}"}
+    complete: true
+    say: "Look at the changes again with {% if load %}{{ load }}, then {% endif %}{{ call }}."
+    otherwise: "Keep the result and report that its changes must be looked at again before landing."
+  - record: "landings"
+    set: {overlay_id: "{{ paintedwolf.overlay_id }}"}
+    complete: true
+    say: "Then land the result with {% if load %}{{ load }}, then {% endif %}{{ call }}."

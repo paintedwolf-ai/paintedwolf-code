@@ -81,10 +81,6 @@ multi_root:
     - secret_generate
     - secret_list
     - secret_revoke
-    - promote_overlay
-    - reject_overlay
-    - preview_overlay
-    - shelve_overlay
     - scan_list
     - scan_summary
     - scan_query
@@ -328,10 +324,6 @@ tool_classes:
   # Settles or inspects worker results, in the order the progress procedure
   # names them.
   worker_lifecycle:
-    - preview_overlay
-    - promote_overlay
-    - reject_overlay
-    - shelve_overlay
     - wait
     - pack_board
   # A turn that calls one of these hands the workflow phase's exit to the
@@ -371,11 +363,6 @@ tool_classes:
   # Command-surface tool pruned to read-only fields when running in Ask mode.
   ask_read_only_surface:
     - command
-  # Tools that review or land a worker's overlay.
-  overlay_promote:
-    - preview_overlay
-    - promote_overlay
-    - reject_overlay
   # Process-control tools whose target authorization is reviewed inside the owner.
   process_control:
     - process_list
@@ -477,15 +464,12 @@ approval_reversibility:
   page_close: recoverable
   page_open: recoverable
   page_snapshot: recoverable
-  preview_overlay: reversible
   plan_from_blueprint: reversible
-  promote_overlay: reversible
   python: recoverable
   read_findings: reversible
   read_review: reversible
   recall: reversible
   record_finding: reversible
-  reject_overlay: reversible
   render_view: recoverable
   restore_version: reversible
   request_tools: reversible
@@ -497,7 +481,6 @@ approval_reversibility:
   scan_pack: reversible
   scan_query: reversible
   scan_summary: reversible
-  shelve_overlay: reversible
   state_start: reversible
   submit_verdict: reversible
   skills_read: reversible
@@ -522,7 +505,7 @@ approval_reversibility:
   workflow_transition: reversible
 
 # Subsystem owners whose acts are record rows, not tools.
-row_owners: [workers]
+row_owners: [worker_merge, workers]
 
 # Subsystem owner for commit and recovery.
 owner:
@@ -538,14 +521,11 @@ owner:
   page_open: browser
   page_snapshot: browser
   plan_from_blueprint: blueprints
-  preview_overlay: worker_merge
-  promote_overlay: worker_merge
   python: processes
   read_findings: findings
   read_review: board
   recall: sessions
   record_finding: findings
-  reject_overlay: worker_merge
   render_view: visual
   restore_version: filesystem
   request_tools: tool_surface
@@ -557,7 +537,6 @@ owner:
   scan_pack: scans
   scan_query: scans
   scan_summary: scans
-  shelve_overlay: worker_merge
   skills_read: skills
   source_history: source_ledger
   state_start: workflow_state
@@ -594,15 +573,12 @@ batch_policy:
   page_close: serial
   page_open: serial
   page_snapshot: serial
-  preview_overlay: shared
   plan_from_blueprint: serial
-  promote_overlay: serial
   python: serial
   read_findings: shared
   read_review: shared
   recall: shared
   record_finding: serial
-  reject_overlay: serial
   render_view: serial
   restore_version: serial
   request_tools: serial
@@ -614,7 +590,6 @@ batch_policy:
   scan_pack: serial
   scan_query: shared
   scan_summary: shared
-  shelve_overlay: serial
   state_start: serial
   submit_verdict: serial
   skills_read: shared
@@ -660,15 +635,12 @@ lifecycle:
   page_close: ephemeral_control
   page_open: effect_attempt
   page_snapshot: effect_attempt
-  preview_overlay: read_only
   plan_from_blueprint: db_transaction
-  promote_overlay: journaled_mutation
   python: effect_attempt
   read_findings: read_only
   read_review: read_only
   recall: read_only
   record_finding: db_transaction
-  reject_overlay: effect_attempt
   render_view: effect_attempt
   restore_version: effect_attempt
   request_tools: ephemeral_control
@@ -680,7 +652,6 @@ lifecycle:
   scan_pack: durable_job
   scan_query: read_only
   scan_summary: read_only
-  shelve_overlay: db_transaction
   state_start: db_transaction
   submit_verdict: db_transaction
   skills_read: read_only
