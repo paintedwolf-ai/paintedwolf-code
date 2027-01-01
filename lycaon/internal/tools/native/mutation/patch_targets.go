@@ -112,6 +112,16 @@ type PatchStep struct {
 // OpenPatch opens the files of a patch for working out its result, which
 // ReviewPatch then settles.
 func (o *Owners) OpenPatch(ctx context.Context, tc tools.ToolContext, targets []PatchTarget) (tools.ToolContext, error) {
+	return native.OpenForReview(ctx, tc, o.Revisions.Memory, patchPaths(targets))
+}
+
+// AdmitPatchTrial refuses a patch that is only tried out when a path rule denies
+// one of its files. Whether the patch fits says what the file holds.
+func AdmitPatchTrial(tc tools.ToolContext, targets []PatchTarget) error {
+	return native.RefuseDenied(tc, patchPaths(targets))
+}
+
+func patchPaths(targets []PatchTarget) []string {
 	var paths []string
 	for _, target := range targets {
 		for _, path := range []string{target.OldAbs, target.NewAbs} {
@@ -120,7 +130,7 @@ func (o *Owners) OpenPatch(ctx context.Context, tc tools.ToolContext, targets []
 			}
 		}
 	}
-	return native.OpenForReview(ctx, tc, o.Revisions.Memory, paths)
+	return paths
 }
 
 // ReviewPatch settles the path rules for a whole patch before its first file
