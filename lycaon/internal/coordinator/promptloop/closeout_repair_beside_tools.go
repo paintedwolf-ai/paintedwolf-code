@@ -29,7 +29,7 @@ func (l *turnCloseout) repairsRetained(ctx context.Context, sess *api.Session, s
 // settleRepairBesideTools reads the carrier's directives once its tools have settled,
 // so that what they observed counts. Every settled batch passes here: ended and endErr
 // are what the batch alone decides, and only a delivered report overrides them. A batch
-// that never started ends its run, so its directives stay unread and the report kept.
+// that never started ends its run, so its directives stay unread.
 func (l *PromptLoop) settleRepairBesideTools(ctx context.Context, sess *api.Session, sessionID, surfaceID string, st *promptLoopTurnState, carrier api.Message, lastTurn bool, ended promptLoopAssistantTurnResult, endErr error) (promptLoopAssistantTurnResult, error) {
 	var repeated *RepeatedInvalidToolCallError
 	if endErr != nil && !errors.As(endErr, &repeated) {

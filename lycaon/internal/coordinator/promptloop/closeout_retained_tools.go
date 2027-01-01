@@ -12,9 +12,10 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// retireBeforeEffects retires a pinned report once a batch is about to start and holds
-// a call with effects. Calls that only observe keep it, since a repair may need them. A
-// command states its effects only once it has run: see retireAfterCommands.
+// retireBeforeEffects retires a pinned report before the batch is recorded as started, if
+// it holds a call with effects: a restart must not find the old report beside them. Calls
+// that only observe keep it, since a repair may need them. A command states its effects
+// only once it has run: see retireAfterCommands.
 func (l *turnCloseout) retireBeforeEffects(ctx context.Context, sessionID string, st *promptLoopTurnState, calls []api.ToolCall) {
 	if st == nil {
 		return

@@ -381,7 +381,6 @@ func (l *toolBatch) executeToolCallsInTurn(
 		result.history, result.turnTools, err = l.closeBatchForHostFault(ctx, sess, sessionID, assistantMessageID, result.history, toolCalls, result.turnTools, &lastToolTS, st, fault)
 		return result, err
 	}
-	l.Closeout.retireBeforeEffects(ctx, sessionID, st, toolCalls)
 	// Batch closure survives request cancellation.
 	l.Nudges.publishWorkerProgress(ctx, sess, st.workerRunID(), st.progress().BeginBatch(toolCallNames(toolCalls), time.Now()), false)
 	defer func() {

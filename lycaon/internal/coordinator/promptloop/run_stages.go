@@ -367,6 +367,7 @@ func (l *PromptLoop) processPromptLoopToolTurn(
 	if st != nil {
 		st.carrierRepairs = repairs
 	}
+	l.Closeout.retireBeforeEffects(ctx, sessionID, st, completion.ToolCalls)
 	if st != nil && st.turnID != "" && st.attemptID != "" && l.Projection.Deps.CheckpointTurn != nil {
 		checkpoint := fmt.Sprintf(`{"model_output_id":%q,"assistant_message_id":%q}`, st.output.id, assistantMsg.ID)
 		if err := l.Projection.Deps.CheckpointTurn(ctx, st.turnID, st.attemptID, store.TurnPhaseTools, checkpoint); err != nil {

@@ -21,8 +21,8 @@ import (
 
 // A directive beside calls that only observe repairs the kept answer, on what those
 // calls observed and however the batch ends. A call with effects retires that answer,
-// so nothing is published and the model is told. A call that never started retires
-// nothing, and a run that stopped publishes nothing. Words beside it stay an update.
+// so nothing is published and the model is told. A run that stopped
+// publishes nothing, and a command it never started retires nothing. Words beside it stay an update.
 func TestADirectiveBesideToolCallsRepairsTheKeptAnswer(t *testing.T) {
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	errStillOpen := errors.New("still open")
@@ -127,8 +127,8 @@ func TestADirectiveBesideToolCallsRepairsTheKeptAnswer(t *testing.T) {
 			if tc.refuse != nil && (out.exit != loopExitToolBoundary || st.lastAssistantID != carrier.ID || !retained.Active) {
 				t.Fatalf("exit %v on %q, kept answer %+v", out.exit, st.lastAssistantID, retained)
 			}
-			if tc.stopped != nil && (out.exit != loopExitToolBoundary || !retained.Active || len(st.history) != 3) {
-				t.Fatalf("exit %v, %d rows, kept answer %+v", out.exit, len(st.history), retained)
+			if tc.stopped != nil && (out.exit != loopExitToolBoundary || st.lastAssistantID != carrier.ID || retained.Active != (tc.tool != "write")) {
+				t.Fatalf("exit %v on %q, kept answer %+v", out.exit, st.lastAssistantID, retained)
 			}
 			if notices != tc.notices {
 				t.Fatalf("%d notices, want %d", notices, tc.notices)
