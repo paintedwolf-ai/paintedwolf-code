@@ -137,23 +137,19 @@ func Resolve(
 }
 
 // observationOfPath is the record behind a citation that names a file and nothing in
-// it: the newest current record of the file, one that observed its content before one
-// that only listed it. Records of different parts of a file do not compete, because no
+// it: the first record of the file that observed its content, otherwise the first that
+// only listed it. Records of different parts of a file do not compete, because no
 // line says which one is meant. A check that names the file observed nothing in it.
 func observationOfPath(ev Ledger, path string) string {
-	handles := ev.byPathOrder[path]
-	if len(handles) == 0 {
-		handles = ev.ByPath[path]
-	}
 	listed := ""
-	for i := len(handles) - 1; i >= 0; i-- {
-		rec, ok := ev.Handles[handles[i]]
+	for _, handle := range HandlesForPath(ev, path) {
+		rec := ev.Handles[handle]
 		switch {
-		case !ok || rec.IsGate():
+		case rec.IsGate():
 		case !rec.Survey:
-			return handles[i]
+			return handle
 		case listed == "":
-			listed = handles[i]
+			listed = handle
 		}
 	}
 	return listed
@@ -191,27 +187,19 @@ func placeSupport(rec Record, path string, line int) int {
 // Several current records can match it, even with different text at that place,
 // because the file changed between them or a worker read its own copy. The citation
 // stands on the one that says most about the place: a reading that shows the line,
-// then a change of the file, then any other match. Among equals this session's own
-// comes before a worker's, and the last before an earlier one.
+// then a change of the file, then any other match. Among equals it is the first in
+// the order of HandlesForPath.
 func matchedHandleForPath(ev Ledger, path string, line int, excerpt string, handleHint string) string {
 	if handleHint != "" && ExcerptMatchesHandle(ev, handleHint, path, line, excerpt) {
 		return handleHint
 	}
-	handles := ev.byPathOrder[path]
-	if len(handles) == 0 {
-		handles = ev.ByPath[path]
-	}
-	best, bestRank := "", -1
-	for _, handle := range handles {
+	best, bestSupport := "", -1
+	for _, handle := range HandlesForPath(ev, path) {
 		if !ExcerptMatchesHandle(ev, handle, path, line, excerpt) {
 			continue
 		}
-		rank := 2 * placeSupport(ev.Handles[handle], path, line)
-		if !IsLegNamespacedHandle(handle) {
-			rank++
-		}
-		if rank >= bestRank {
-			best, bestRank = handle, rank
+		if support := placeSupport(ev.Handles[handle], path, line); support > bestSupport {
+			best, bestSupport = handle, support
 		}
 	}
 	return best
@@ -239,22 +227,14 @@ func bestHandleForPath(ev Ledger, path string, line int, handleHint string) stri
 	if hint := validHandleHintForPath(ev, path, handleHint); hint != "" {
 		return hint
 	}
-	handles := ev.ByPath[path]
-	for i := len(handles) - 1; i >= 0; i-- {
-		handle := handles[i]
-		rec, ok := ev.Handles[handle]
-		if !ok {
-			continue
-		}
-		if line > 0 && len(rec.LineRanges) > 0 && !LineInRanges(line, rec.LineRanges) {
+	for _, handle := range HandlesForPath(ev, path) {
+		if ranges := ev.Handles[handle].LineRanges; line > 0 && len(ranges) > 0 && !LineInRanges(line, ranges) {
 			continue
 		}
 		return handle
 	}
-	if handle, ok := HandleForPath(ev, path); ok {
-		return handle
-	}
-	return ""
+	handle, _ := HandleForPath(ev, path)
+	return handle
 }
 
 func validHandleHintForPath(ev Ledger, path, handleHint string) string {

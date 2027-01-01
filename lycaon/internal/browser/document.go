@@ -2,6 +2,7 @@ package browser
 
 import (
 	"errors"
+	"time"
 
 	"github.com/go-rod/rod"
 	"github.com/go-rod/rod/lib/proto"
@@ -36,6 +37,29 @@ func onOneDocument(page *rod.Page, read func() error) error {
 		if after == before {
 			return readErr
 		}
+	}
+}
+
+// findOnOneDocument looks for a step's target until the page shows the same document after
+// finding it as before, and returns that document. find reports whether there is a target.
+func findOnOneDocument(page *rod.Page, opts map[string]any, find func() (bool, error)) (proto.NetworkLoaderID, bool, error) {
+	started := time.Now()
+	for {
+		document, err := ShownDocument(page)
+		if err != nil {
+			return "", false, err
+		}
+		if found, err := find(); err != nil || !found {
+			return "", false, err
+		}
+		shown, err := ShownDocument(page)
+		if err != nil {
+			return "", false, err
+		}
+		if shown == document {
+			return document, true, nil
+		}
+		opts["waited_ms"] = time.Since(started).Milliseconds()
 	}
 }
 
