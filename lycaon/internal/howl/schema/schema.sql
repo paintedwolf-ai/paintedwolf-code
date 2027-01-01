@@ -289,6 +289,12 @@ CREATE TABLE records.worker_details(id TEXT NOT NULL PRIMARY KEY, worker_id TEXT
 )), disposition TEXT, shelve_reason TEXT, turns INTEGER, tool_calls INTEGER, started_at TEXT, completed_at TEXT);
 CREATE TABLE records.scan_details(id TEXT NOT NULL PRIMARY KEY, categories TEXT, finding_count INTEGER);
 CREATE TABLE records.verification_details(id TEXT NOT NULL PRIMARY KEY, check_id INTEGER NOT NULL, tool_call_id TEXT, disposition TEXT, exit_status INTEGER, receipt_id TEXT, method TEXT, executed INTEGER, observed TEXT, count INTEGER, decision TEXT, reason TEXT, refusal_code TEXT, note TEXT, same_content INTEGER);
-CREATE TABLE records.decision_details(id TEXT NOT NULL PRIMARY KEY, question TEXT NOT NULL, options TEXT, blocker_class TEXT, artifact_ids TEXT, retry_of TEXT);
+CREATE TABLE records.decision_requests(request_id TEXT NOT NULL PRIMARY KEY, worker_id TEXT, worker TEXT, round INTEGER, question TEXT NOT NULL, options TEXT /* JSON array of two or more texts; NULL asks an open question */, blocker_class TEXT CHECK(blocker_class IN ('decision', 'checkpoint', 'sandbox')) /* who must decide: checkpoint is for the user, sandbox is a boundary of this host; decision when left out */, artifact_id TEXT, artifact_ids TEXT /* JSON array of 2 to 4 images to choose between */, retry_of TEXT, state TEXT CHECK(state IN ('waiting', 'answered', 'withdrawn')), created_at TEXT, answered_at TEXT);
+CREATE TABLE records.decision_answers(request_id TEXT NOT NULL PRIMARY KEY, answer TEXT NOT NULL /* the text or number of an option, or other words */, relayed_question_id TEXT /* the user_questions row whose answer this passes on */);
+CREATE TABLE records.user_questions(question_id TEXT NOT NULL PRIMARY KEY, prompt TEXT NOT NULL, options TEXT /* JSON array of 2 to 6 texts, for a choice; the user can always answer in other words */, response_type TEXT CHECK(response_type IN (
+-- codegen:FeedbackResponseType:start
+'text', 'single_choice', 'multi_choice', 'secret'
+-- codegen:FeedbackResponseType:end
+)), purpose TEXT CHECK(purpose IN ('clarify', 'review', 'compare')), artifacts TEXT /* JSON array of up to 4 images: visual UUIDs, evidence handles or paths */, secret TEXT /* JSON object for response_type secret: name, variable, purpose, scope, agent_use_ttl_seconds */, state TEXT CHECK(state IN ('waiting', 'answered', 'withdrawn')), answer TEXT, secret_variable TEXT, created_at TEXT, answered_at TEXT);
 CREATE TABLE records.elapsed(ms INTEGER NOT NULL);
 CREATE TABLE records.calendar(seq INTEGER NOT NULL, epoch TEXT NOT NULL, date TEXT NOT NULL, time TEXT NOT NULL, weekday TEXT NOT NULL, is_weekday INTEGER NOT NULL, at TEXT NOT NULL, zone TEXT NOT NULL);

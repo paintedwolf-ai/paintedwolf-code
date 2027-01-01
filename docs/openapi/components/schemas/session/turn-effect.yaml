@@ -1,0 +1,20 @@
+components:
+  schemas:
+    TurnEffect:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required: [kind, operation]
+      properties:
+        kind:
+          $ref: ../turn-effect-kind.generated.yaml#/components/schemas/TurnEffectKind
+        operation:
+          type: string
+          description: Declared record operation that wrote the row.
+        row_id:
+          type: string
+          description: ID of the row.
+        job_id:
+          type: string
+          description: Worker job whose round the row ended or parked. Absent for the coordinator's own turn.
+      description: What an applied record row did to the turn of the call that wrote it.
