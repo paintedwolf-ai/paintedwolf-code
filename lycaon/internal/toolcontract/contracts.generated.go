@@ -164,26 +164,27 @@ const (
 )
 
 var compiledClasses = map[string]Class{
-	"capture_page":        ClassPageView | ClassProducesVisual,
-	"command":             ClassAskReadOnlySurface | ClassCommandSurface | ClassExecutionReceipt | ClassInlineSurvey | ClassProgramExecution,
-	"measure_page":        ClassStaticPageTarget,
-	"page_open":           ClassPageView | ClassStaticPageTarget,
-	"process_list":        ClassProcessControl,
-	"python":              ClassPythonExecution,
-	"render_view":         ClassProducesVisual,
-	"terminal_open":       ClassCommandSurface | ClassExecutionReceipt | ClassHeldTerminalView | ClassProducesVisual | ClassTerminalProgram,
-	"terminal_read":       ClassExecutionReceipt | ClassPollsWork,
-	"terminal_send":       ClassTerminalProgram,
-	"terminal_snapshot":   ClassHeldTerminalView | ClassPollsWork | ClassProducesVisual,
-	"instructions.insert": ClassDelegation | ClassStartsWorkerRound,                            // row operation
-	"workers.insert":      ClassStartsWorkerRound | ClassTaskDispatch,                          // row operation
-	"code_rewrite":        ClassPartialFileChange,                                              // retired
-	"delegate_dispatch":   ClassStartsWorkerRound,                                              // retired
-	"edit":                ClassPartialFileChange,                                              // retired
-	"jq_edit":             ClassPartialFileChange,                                              // retired
-	"replace_lines":       ClassPartialFileChange,                                              // retired
-	"task":                ClassStartsWorkerRound | ClassTaskDispatch,                          // retired
-	"verify":              ClassCommandSurface | ClassExecutionReceipt | ClassProgramExecution, // retired
+	"capture_page":           ClassPageView | ClassProducesVisual,
+	"command":                ClassAskReadOnlySurface | ClassCommandSurface | ClassExecutionReceipt | ClassInlineSurvey | ClassProgramExecution,
+	"measure_page":           ClassStaticPageTarget,
+	"page_open":              ClassPageView | ClassStaticPageTarget,
+	"process_list":           ClassProcessControl,
+	"python":                 ClassPythonExecution,
+	"render_view":            ClassProducesVisual,
+	"terminal_open":          ClassCommandSurface | ClassExecutionReceipt | ClassHeldTerminalView | ClassProducesVisual | ClassTerminalProgram,
+	"terminal_read":          ClassExecutionReceipt | ClassPollsWork,
+	"terminal_send":          ClassTerminalProgram,
+	"terminal_snapshot":      ClassHeldTerminalView | ClassPollsWork | ClassProducesVisual,
+	"blueprint_plans.insert": ClassDelegation,                                                     // row operation
+	"instructions.insert":    ClassStartsWorkerRound,                                              // row operation
+	"workers.insert":         ClassStartsWorkerRound | ClassTaskDispatch,                          // row operation
+	"code_rewrite":           ClassPartialFileChange,                                              // retired
+	"delegate_dispatch":      ClassStartsWorkerRound,                                              // retired
+	"edit":                   ClassPartialFileChange,                                              // retired
+	"jq_edit":                ClassPartialFileChange,                                              // retired
+	"replace_lines":          ClassPartialFileChange,                                              // retired
+	"task":                   ClassStartsWorkerRound | ClassTaskDispatch,                          // retired
+	"verify":                 ClassCommandSurface | ClassExecutionReceipt | ClassProgramExecution, // retired
 }
 
 var compiledClassMembers = map[Class][]string{

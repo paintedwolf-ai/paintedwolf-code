@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolschema"
@@ -80,6 +81,8 @@ type AgentToolSurfaceData struct {
 	// CommandEffects bounds what command may do on this profile.
 	CommandEffects  toolcontract.CommandEffects
 	CommandDeferred bool
+	// CommandReachesProject is false where command reads the records only.
+	CommandReachesProject bool
 }
 
 // AgentPromptSurfaceTemplateVars maps the prompt surface to template vars.
@@ -204,9 +207,16 @@ func LoadAgentToolSurface(toolProfileID string, visibleTools []string, loaded ma
 		Requestable: roster,
 		WriteGlobs:  append([]string(nil), profile.WriteGlobs...),
 		// Read-only profiles offer command for inspection only.
-		CommandEffects:  profile.CommandEffects,
-		CommandDeferred: profile.ToolDeferred("command"),
+		CommandEffects:        profile.CommandEffects,
+		CommandDeferred:       profile.ToolDeferred("command"),
+		CommandReachesProject: commandReachesProject(profile),
 	}, nil
+}
+
+// commandReachesProject reports whether the profile's commands can read files. A
+// profile may hold command for the records alone.
+func commandReachesProject(profile sandbox.ToolProfile) bool {
+	return profile.CommandScope != recordrelations.CommandScopeRecords
 }
 
 func visibleToolNames(profile sandbox.ToolProfile, visible []string) []string {

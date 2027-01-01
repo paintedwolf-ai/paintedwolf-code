@@ -59,7 +59,7 @@ func TestAProjectRuleHoldsForEveryOperationWithItsFact(t *testing.T) {
 				continue
 			}
 			for _, op := range relation.Write.Operations {
-				err := engine.EvaluateOperation(t.Context(), sess, op, map[string]any{"agent_type": "implementer"})
+				err := engine.EvaluateOperation(t.Context(), sess, op, map[string]any{"agent_type": "implementer", "transition_id": "review"})
 				if denied := refusalCode(err) == policycode.ApprovalRuleDenied; denied != op.Is(fact) {
 					t.Errorf("%s under %q: %v, declared %v", op.ID, when, err, op.Facts)
 				}
