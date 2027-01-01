@@ -31,7 +31,7 @@ func TestReferenceEchoesRewritesEveryEncodedEcho(t *testing.T) {
 		{"json-in-json", string(nested), `"token=` + ref + `"`},
 		{"base64", "b64 " + base64.StdEncoding.EncodeToString([]byte(value)), "b64 " + ref},
 		{"base64url", base64.RawURLEncoding.EncodeToString([]byte(value)), ref},
-		{"basic-embedded", "Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte("user:"+value)), "Authorization: Basic ***"},
+		{"basic-embedded", "Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte("user:"+value)), "Authorization: Basic dXNl***"},
 		{"escaped-newline", `line\n` + base64.StdEncoding.EncodeToString([]byte(value)), `line\n` + ref},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -90,10 +90,8 @@ func TestLinesOfAValueAreHiddenAlone(t *testing.T) {
 		"json string": `"first/PartA1b2C3+\nsecond PartE5f6G7"`,
 	} {
 		exposure.Absent(t, r.ReferenceEchoes(shown), "PartA1b2C3", "PartE5f6G7")
-		if name == "diff" {
-			if _, err := r.RestoreReviewed(r.ReferenceEchoes(shown)+" edited", shown); err == nil {
-				t.Error("an edited review saved the mask of a line")
-			}
+		if got, err := r.RestoreReviewed(r.ReferenceEchoes(shown)+" edited", shown); err != nil || got != shown+" edited" {
+			t.Errorf("%s: an edit beside the hidden lines did not bring them back: %v", name, err)
 		}
 	}
 	if got := r.ReferenceEchoes("tls:\n" + value + "port: 1"); got != "tls:\n"+ref+"port: 1" {

@@ -1,10 +1,8 @@
 package secretcap
 
 import (
-	"cmp"
 	"context"
 	"fmt"
-	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -153,40 +151,6 @@ func (r *Resolution) RedactArgument(path, value string) string {
 // knows whether its output can echo one.
 func (r *Resolution) Resolved() bool {
 	return r != nil && len(r.values) > 0
-}
-
-// ReferenceValues replaces each value this invocation resolved with its
-// reference token, in its plain form and in every serialized spelling.
-func (r *Resolution) ReferenceValues(text string) string {
-	text, _ = r.replaceSpellings(text)
-	return text
-}
-
-// spelling is one text that stands for the value with this id.
-type spelling struct{ id, text string }
-
-// replaceSpellings puts references in place of values, the longest spelling
-// first, and reports the spellings it replaced.
-func (r *Resolution) replaceSpellings(text string) (string, []spelling) {
-	if r == nil || text == "" {
-		return text, nil
-	}
-	var all, replaced []spelling
-	for id := range r.values {
-		for _, s := range r.spelled(id) {
-			all = append(all, spelling{id, s})
-		}
-	}
-	slices.SortFunc(all, func(a, b spelling) int {
-		return cmp.Or(cmp.Compare(len(b.text), len(a.text)), cmp.Compare(a.text, b.text), cmp.Compare(a.id, b.id))
-	})
-	for _, s := range all {
-		if strings.Contains(text, s.text) {
-			text = strings.ReplaceAll(text, s.text, secretmatch.ReferenceToken(s.id))
-			replaced = append(replaced, s)
-		}
-	}
-	return text, replaced
 }
 
 // RedactKnown strips resolved values from structured consumers before serialization.

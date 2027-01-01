@@ -6,6 +6,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/syntaxhealth"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -27,7 +28,12 @@ func (c ToolContext) wroteTextAt(ctx context.Context, path string, before syntax
 		return
 	}
 	checked := syntaxhealth.Check(ctx, path, before, after)
-	c.Effects.Out.WithLock(func(o *ToolInvocationOut) { o.written.Merge(checked) })
+	c.Effects.Out.WithLock(func(o *ToolInvocationOut) {
+		o.written.Merge(checked)
+		if c.Effects.Secrets.HasBoundValues() {
+			o.writtenSecrets = append(o.writtenSecrets, c.Effects.Secrets)
+		}
+	})
 }
 
 // MovedText records that a file took another path. text is what it holds, and
@@ -76,8 +82,16 @@ func (c ToolContext) StateSyntaxFindings(ctx context.Context) {
 		return
 	}
 	var written syntaxhealth.Written
-	c.Effects.Out.WithLock(func(o *ToolInvocationOut) { written = o.written.Take() })
-	findings := written.Findings(context.WithoutCancel(ctx), c.Effects.Secrets.ReferenceEchoes)
+	// A part of the call may have written a value that the call itself lacks.
+	var screen secretcap.EchoScreen
+	screen.Add(c.Effects.Secrets)
+	c.Effects.Out.WithLock(func(o *ToolInvocationOut) {
+		written = o.written.Take()
+		for _, secrets := range o.writtenSecrets {
+			screen.Add(secrets)
+		}
+	})
+	findings := written.Findings(context.WithoutCancel(ctx), screen.ReferenceEchoes)
 	if findings == nil {
 		return
 	}
