@@ -40,8 +40,10 @@ func TestShownRecordsKeepTheirSourceLocations(t *testing.T) {
 			}, observed, other, hidden)
 			reply := tr.say(t, session, api.Message{Role: api.MessageRoleAssistant, Content: "See notes.txt."}, later, other)
 
+			var recordedIn string
+			testutil.FailErr(t, "read the folder of the record", tr.db.QueryRowContext(t.Context(), `SELECT root_id FROM evidence_records WHERE session_id = ? AND handle = ?`, session, handle).Scan(&recordedIn))
 			top := coordinator()
-			top.VisibleRoots = map[string]bool{"root-a": true, "root-b": true}
+			top.VisibleRoots = map[string]bool{recordedIn: true, "root-a": true, "root-b": true}
 			line := evidence.ShownRecord{Relation: string(recordrelations.ObservationLines), Identity: []string{session, handle, "1"}, Text: "alpha"}
 			said := evidence.ShownRecord{Relation: string(recordrelations.Messages), Identity: []string{reply}, Text: "See notes.txt."}
 			for name, tc := range map[string]struct {

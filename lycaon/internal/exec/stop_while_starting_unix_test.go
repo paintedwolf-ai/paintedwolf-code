@@ -22,6 +22,7 @@ import (
 // in about 7 of 1000 ends, so many commands are ended there. The companion is told
 // of a command as the engine tells it: of its supervisor where it has one.
 func TestAStopEndsAProgramThatIsJustBeingStarted(t *testing.T) {
+	t.Parallel()
 	const workers, stops = 4, 300
 	for by, endWith := range map[string]func(t *testing.T, cmd *exec.Cmd, group *ProcessGroup){
 		"the engine": func(_ *testing.T, _ *exec.Cmd, group *ProcessGroup) {

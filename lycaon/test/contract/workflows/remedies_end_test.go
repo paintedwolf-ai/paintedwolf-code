@@ -27,7 +27,7 @@ const (
 var remedies = map[policycode.Code]func(*rules.EvalContext){
 	policycode.SpecPostureStubRequired:        func(e *rules.EvalContext) { e.PlanContent = writtenPlan },
 	policycode.SpecPostureResearchRequired:    func(e *rules.EvalContext) { passGate(e, "research_satisfied") },
-	policycode.SpecPostureNotApproved:         func(e *rules.EvalContext) { passGate(e, "human_approval") },
+	policycode.SpecPostureNotApproved:         approve,
 	policycode.SpecPostureImplementForbidden:  handOff,
 	policycode.SpecPostureDelegationForbidden: handOff,
 }
@@ -43,11 +43,17 @@ func passGate(e *rules.EvalContext, gate string) {
 	e.Vars["gates"] = gates
 }
 
+// approve is the person's Yes on the plan.
+func approve(e *rules.EvalContext) {
+	passGate(e, "human_approval")
+	delete(e.Vars, "human_approval")
+}
+
 // handOff builds the approved plan.
 func handOff(e *rules.EvalContext) {
 	e.PlanContent, e.SessionPosture = writtenPlan, api.SessionPostureBuild
 	e.PostureRules, e.ManifestRules = nil, nil
-	passGate(e, "human_approval")
+	approve(e)
 }
 
 // In every phase of the shipped workflows, whatever the plan is at, doing what a

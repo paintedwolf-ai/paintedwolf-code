@@ -17,7 +17,6 @@ import (
 )
 
 func TestRgFzfTypedPipelineAppliesTypeFiltersWithoutReadFilter(t *testing.T) {
-	t.Parallel()
 	files := map[string]string{
 		"x.js":      "export const x = 1;\n",
 		"x_keep.js": "export const keep = 1;\n",

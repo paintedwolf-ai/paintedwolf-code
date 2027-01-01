@@ -96,14 +96,18 @@ func citationSurfaces() []citationSurface {
 	}
 }
 
-// TestCitationSurfacesAgreeInvariant proves GB10 I1: for the same ledger and
-// citation, every citation-accepting surface gives the same grounded or
-// not-grounded class (first cases: W03-10, GB06-F1, V01-07, plus generated).
-func TestCitationSurfacesAgreeInvariant(t *testing.T) {
-	t.Parallel()
-	roots := evidence.CitationRoots{ProjectDir: "/tmp/gb10-i1"}
-	surfaces := citationSurfaces()
+type agreementCase struct {
+	name         string
+	roots        evidence.CitationRoots
+	ev           evidence.Ledger
+	cite         surfaceCitation
+	wantGrounded bool
+}
 
+// agreementCases are citations of numbered files, command output, a file read in
+// parts and an attached folder, with generated ones beside them.
+func agreementCases(t *testing.T) []agreementCase {
+	t.Helper()
 	deliveredRec := evidencetest.NumberedDelivery(t, "read#1", "src/app.go", 1, "package app", "func Run() bool { return true }", "")
 	deliveredLedger := evidence.AssembleLedger([]evidence.Record{deliveredRec})
 
@@ -128,14 +132,6 @@ func TestCitationSurfacesAgreeInvariant(t *testing.T) {
 	}}
 	guide := evidence.Record{Handle: "read#1", Kind: "read", Shape: evidence.ShapeFileRegion, Path: "guide.md", RootID: "second"}
 	evidence.StampDisplayKeys(attached, &guide)
-
-	type agreementCase struct {
-		name         string
-		roots        evidence.CitationRoots
-		ev           evidence.Ledger
-		cite         surfaceCitation
-		wantGrounded bool
-	}
 
 	cases := []agreementCase{
 		// First case W03-10: undelivered line 90 on a 3-line numbered delivery.
@@ -244,8 +240,17 @@ func TestCitationSurfacesAgreeInvariant(t *testing.T) {
 			},
 		)
 	}
+	return cases
+}
 
-	for _, tc := range cases {
+// TestCitationSurfacesAgreeInvariant proves GB10 I1: for the same ledger and
+// citation, every citation-accepting surface gives the same grounded or
+// not-grounded class (first cases: W03-10, GB06-F1, V01-07, plus generated).
+func TestCitationSurfacesAgreeInvariant(t *testing.T) {
+	t.Parallel()
+	roots := evidence.CitationRoots{ProjectDir: "/tmp/gb10-i1"}
+	surfaces := citationSurfaces()
+	for _, tc := range agreementCases(t) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			caseRoots := roots

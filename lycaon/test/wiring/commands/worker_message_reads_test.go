@@ -134,7 +134,7 @@ func TestAWorkersQueryLeavesItsInstructionsToItsRound(t *testing.T) {
 		}
 	}
 	query := func(statements ...string) string {
-		return fmt.Sprintf(`sqlite3 -readonly "$db/records.db" "%s"`, strings.Join(statements, "; "))
+		return `sqlite3 -readonly "$db/records.db" "` + strings.Join(statements, "; ") + `"`
 	}
 	row := func(seq int64) string {
 		return fmt.Sprintf("SELECT worker_id, round, seq, text FROM worker_rounds WHERE seq = %d", seq)

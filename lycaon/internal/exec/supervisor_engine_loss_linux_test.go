@@ -101,6 +101,7 @@ func TestSupervisorEngineSIGKILLRemovesOnlyItsOwnCommands(t *testing.T) {
 // that has ended, and the companion keeps the directories as long as it does. So it
 // does when the engine goes before it has taken the supervisor's last report.
 func TestSupervisorOutlivesEveryProgramOnceTheEngineIsGone(t *testing.T) {
+	t.Parallel()
 	const program = `echo $$; exec tail -f "$FAILS/ready"`
 	for name, script := range map[string]string{
 		"a program with a session of its own": "setsid sh -c '" + program + "' & wait",
@@ -166,6 +167,7 @@ func TestSupervisorOutlivesEveryProgramOnceTheEngineIsGone(t *testing.T) {
 // A record can name a supervisor that is still at work. It ends its programs by
 // itself, those with a session of their own too, and so the end asks it.
 func TestARecordedSupervisorEndsItsOwnPrograms(t *testing.T) {
+	t.Parallel()
 	for _, way := range []string{"plain", stopRefused} {
 		t.Run(way, func(t *testing.T) {
 			t.Parallel()

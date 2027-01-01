@@ -15,11 +15,12 @@ import (
 	"testing"
 	"time"
 
+	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
+
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/testutil"
-	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
 )
 
 // Whatever happens to a file while it is read, its reader gets the text that was
@@ -1157,7 +1158,7 @@ func verifyFirstReadStampChanges(t *testing.T, dir string, sz int) {
 				if err != nil {
 					return
 				}
-				_, _ = wf.Write([]byte("appended-log-line\n"))
+				_, _ = wf.WriteString("appended-log-line\n")
 				_ = wf.Close()
 			},
 		},
