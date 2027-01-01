@@ -939,6 +939,12 @@
       "emit": "guard:editor_document",
       "summary": "Read `{{ paintedwolf.path }}` before editing its shared document."
     },
+    "EDIT_DID_NOT_MATCH": {
+      "branch_instruction": "If the file already has the text you want, no edit is needed",
+      "category": "informational",
+      "emit": "guard:edit_unmatched",
+      "summary": "An edit in this call searched for text that is not in {{ paintedwolf.unmatched_paths }}."
+    },
     "EDIT_FILE_TOO_LARGE": {
       "branch_instruction": "{% if paintedwolf.admitted_stream_edit_forms %}Change bounded parts with command, or split the file into smaller files{% else %}Report the size dependency, or split the file into smaller files{% endif %}",
       "category": "recoverable",
@@ -1760,7 +1766,7 @@
       "summary": "{{ tool }} did not change {{ paintedwolf.path }}: {{ paintedwolf.parse_language }} syntax validation could not finish."
     },
     "MUTATION_REPAIR_NOT_IMPROVED": {
-      "branch_instruction": "Branch on Code; reduce syntax burden with one atomic repair",
+      "branch_instruction": "Reduce the syntax errors with one atomic repair",
       "category": "recoverable",
       "emit": "guard:write",
       "summary": "{{ tool }} on {{ paintedwolf.path }} was not applied because the file already has syntax errors and the proposed edit does not reduce them."
@@ -3194,10 +3200,10 @@
       "summary": "{{ tool }} could not establish path authority for {{ paintedwolf.path }}."
     },
     "SYNTAX_CHECK_OVERRIDDEN": {
-      "branch_instruction": "Retain the recorded override when reviewing this change",
+      "branch_instruction": "Name these files and the reason when you report the change",
       "category": "informational",
       "emit": "guard:syntax_override",
-      "summary": "Parser validation was explicitly overridden for {{ paintedwolf.paths }}."
+      "summary": "Written although the syntax check refused it: {{ paintedwolf.paths }}."
     },
     "SYNTH_CITATIONS_REQUIRED": {
       "branch_instruction": "The preserved report remains untraced and marked host_assembled. Attached observations do not establish that they support its claims.",

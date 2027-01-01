@@ -1,0 +1,50 @@
+spec_version: "1.0"
+id: EDIT_DID_NOT_MATCH
+kind: policy
+on: tool.post_invoke
+selector: {}
+requires_facts: [paintedwolf.changed_by_agents, paintedwolf.changed_by_person, paintedwolf.changed_by_programs, paintedwolf.changed_by_self, paintedwolf.changed_since_read, paintedwolf.changing_agents, paintedwolf.edit_unmatched, paintedwolf.read_not_recorded, paintedwolf.unchanged_since_read, paintedwolf.unmatched_paths]
+when: paintedwolf.edit_unmatched
+effect: warn
+x-paintedwolf-category: informational
+x-paintedwolf-emit: guard:edit_unmatched
+message: an edit searched for text that the file does not have
+what: 'An edit in this call searched for text that is not in {{ paintedwolf.unmatched_paths }}.'
+cause: >-
+  {% if paintedwolf.changed_since_read %}Changed since your last read: {{ paintedwolf.changed_since_read }}.{% if paintedwolf.changed_by_person %} By the person: {{ paintedwolf.changed_by_person }}.{% endif %}{% if paintedwolf.changed_by_agents %} By {{ paintedwolf.changing_agents }}: {{ paintedwolf.changed_by_agents }}.{% endif %}{% if paintedwolf.changed_by_self %} By your own earlier edits: {{ paintedwolf.changed_by_self }}.{% endif %}{% if paintedwolf.changed_by_programs %} By a program that a command started, or outside Painted Wolf Code: {{ paintedwolf.changed_by_programs }}.{% endif %}{% endif %}{% if paintedwolf.unchanged_since_read %} Not changed since your last read: {{ paintedwolf.unchanged_since_read }}.{% endif %}{% if paintedwolf.read_not_recorded %} No reading of yours is recorded for {{ paintedwolf.read_not_recorded }}.{% endif %}
+why: 'The same search finds nothing again while the text stays as it is.'
+fix: >-
+  {% if paintedwolf.changed_since_read %}Read {{ paintedwolf.changed_since_read }} again, then decide whether the edit is still needed.{% endif %}{% if paintedwolf.unchanged_since_read %} In {{ paintedwolf.unchanged_since_read }}, search for text copied exactly from what you read.{% endif %}{% if paintedwolf.read_not_recorded %} Read {{ paintedwolf.read_not_recorded }} to see the text that is there.{% endif %}
+instead: If the file already has the text you want, no edit is needed
+x-paintedwolf-scenarios:
+  - id: changed_by_person
+    vars:
+      tool: command
+      edit_unmatched: true
+      unmatched_paths: [src/main.go]
+      changed_since_read: [src/main.go]
+      changed_by_person: [src/main.go]
+    expect_contains:
+      - 'By the person: src/main.go'
+  - id: several_authors
+    vars:
+      tool: command
+      edit_unmatched: true
+      unmatched_paths: [src/a.go, src/b.go]
+      changed_since_read: [src/a.go, src/b.go]
+      changed_by_agents: [src/a.go]
+      changing_agents: [implement-1]
+      changed_by_self: [src/b.go]
+      changed_by_programs: [src/b.go]
+  - id: unchanged
+    vars:
+      tool: command
+      edit_unmatched: true
+      unmatched_paths: [src/main.go]
+      unchanged_since_read: [src/main.go]
+  - id: not_read
+    vars:
+      tool: command
+      edit_unmatched: true
+      unmatched_paths: [src/main.go]
+      read_not_recorded: [src/main.go]

@@ -56,6 +56,8 @@ type Machine struct {
 	last    Regex
 	status  int
 	quit    bool
+	// searched and matched cover the regular expressions of the current stream.
+	searched, matched bool
 }
 
 // inputState is the current input: an optional lazy record read ahead (loaded
@@ -163,6 +165,7 @@ func (m *Machine) Stream(in Input, out io.Writer) (_ bool, finalErr error) {
 		}
 	}()
 	m.stream = inputState{in: in, out: m.outputs[Stdout]}
+	m.searched, m.matched = false, false
 	if out != nil {
 		m.stream.out = &output{w: out, delimiter: m.config.Delimiter}
 	}

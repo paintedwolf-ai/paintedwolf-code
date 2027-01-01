@@ -704,6 +704,13 @@ func runBoundedWorkerRejectionMatrix(
 		}
 	}
 
+	if err := sweepSyntaxRefusals(ctx, harness, cells, checkRefusal); err != nil {
+		return err
+	}
+	if err := sweepUnmatchedEdits(ctx, harness, cells, checkRefusal); err != nil {
+		return err
+	}
+
 	// 3. OVERLAY_PROMOTE_CONFLICT with paths_omitted at 0, 1, and many, with and without paths that are one file.
 	for _, cell := range overlayCells {
 		for _, omitted := range pathsOmittedDomain {

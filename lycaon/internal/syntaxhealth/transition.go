@@ -29,9 +29,10 @@ type Change struct {
 
 // EvaluateFinal requires clean syntax at completion and promotion.
 func EvaluateFinal(ctx context.Context, filename string, after []byte) Change {
-	if overridden(ctx) {
-		return Change{Transition: TransitionAllowed, After: Report{Status: StatusOverridden}}
-	}
+	return settle(ctx, filename, evaluateFinal(ctx, filename, after))
+}
+
+func evaluateFinal(ctx context.Context, filename string, after []byte) Change {
 	report := Analyze(ctx, "", filename, after, tsparse.Validation)
 	change := Change{After: report, Transition: TransitionAllowed}
 	switch report.Status {
@@ -48,9 +49,10 @@ func EvaluateFinal(ctx context.Context, filename string, after []byte) Change {
 
 // Evaluate accepts clean source or a strict reduction in existing syntax faults.
 func Evaluate(ctx context.Context, filename string, before []byte, beforeExists bool, after []byte) Change {
-	if overridden(ctx) {
-		return Change{Transition: TransitionAllowed, After: Report{Status: StatusOverridden}}
-	}
+	return settle(ctx, filename, evaluate(ctx, filename, before, beforeExists, after))
+}
+
+func evaluate(ctx context.Context, filename string, before []byte, beforeExists bool, after []byte) Change {
 	afterReport := Analyze(ctx, "", filename, after, tsparse.Validation)
 	if afterReport.Status == StatusIncomplete {
 		return Change{Transition: TransitionParseIncomplete, After: afterReport}

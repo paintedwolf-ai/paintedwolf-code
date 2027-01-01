@@ -269,11 +269,20 @@ func (a *address) matches(m *Machine) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		match, err := regex.Find(m.ctx, m.space.pattern, 0)
+		match, err := m.find(regex, m.space.pattern, 0)
 		return match != nil, err
 	}
 	return false, nil
 }
+
+func (m *Machine) find(regex Regex, subject []byte, from int) ([]int, error) {
+	match, err := regex.Find(m.ctx, subject, from)
+	m.searched, m.matched = true, m.matched || match != nil
+	return match, err
+}
+
+// Missed reports that the last stream searched and no expression matched.
+func (m *Machine) Missed() bool { return m.searched && !m.matched }
 
 // regex resolves the empty regex to the last one applied.
 func (m *Machine) regex(regex Regex) (Regex, error) {

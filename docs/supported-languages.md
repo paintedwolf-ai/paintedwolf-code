@@ -105,8 +105,9 @@ rejects the write, never a silent bypass, and a partial tree never establishes
 valid syntax. Overlay promotion requires a clean final merge plan. Files without
 a supported grammar stay writable without a verdict. Timeouts live in
 [`source-parsing.yaml`](../lycaon/config/packs/painted-wolf/platform/host/source-parsing.yaml).
-An explicit `syntax_override_reason` skips final validation for one invocation
-and records why; prompts and recovery advice never suggest it.
+`syntax_override_reason` on a call accepts such files for every way that call
+writes, because a fixture, a template or a half-finished step is broken on
+purpose. The check still runs, and the answer names the files it refused.
 
 ## What counts as a call
 

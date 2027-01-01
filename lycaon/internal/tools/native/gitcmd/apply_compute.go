@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/native/mutation"
 	"github.com/lycaon/lycaon/internal/tools/native/patchapply"
+	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
@@ -242,6 +243,9 @@ func (r *applyRun) direct(s *applySection) bool {
 		writeLine(r.stderr, "error: binary patch does not apply to '"+s.name+"'")
 	case text.Failed > 0:
 		r.failures = append(r.failures, text.Failures(s.name)...)
+		if !r.cached {
+			r.unmatched = append(r.unmatched, sourceview.NewUnmatched(s.target.OldAbs, s.name, s.before))
+		}
 		for _, hunk := range text.Hunks {
 			if hunk.Applied {
 				continue

@@ -84,6 +84,8 @@ func sourceDomainBindings() []domainFactBinding {
 			func(gc *GuardContext) bool { return gc.Source.GitNoRepositoryOnWriteLeg }),
 		bindScalar(KeySyntaxCheckOverridden, srcEvent, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) bool { return gc.Source.SyntaxCheckOverridden }),
+		bindScalar(KeyEditUnmatched, srcEvent, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Source.EditUnmatched }),
 		bindScalar(KeyReproducedSourceLines, srcDeriv, allAnchorsApp, CaptureLazy, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) int64 { return gc.Source.ReproducedSourceLines }),
 		bindScalar(KeyReproducedSourceFileLines, srcDeriv, allAnchorsApp, CaptureLazy, AbsenceZeroDefault, AuthorityAuthoritative,
@@ -341,7 +343,6 @@ func invocationRecoveryRegistrations() []BindingRegistration {
 	srcDeriv := FactSource{Symbol: InvocationRecoverySourceSymbol, Kind: SourcePureDerivation}
 	out := []BindingRegistration{
 		ScalarBinding(KeyCommandSurface, srcDeriv, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative),
-		ScalarBinding(KeySyntaxOverrideCommands, srcCat, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative),
 		ScalarBinding(KeyArgumentSchemaMatchesTool, srcDeriv, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative),
 		ScalarBinding(KeyCapabilityContractKnown, srcCat, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative),
 		ScalarBinding(KeyCapabilityRequestFields, srcCat, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative),
@@ -442,7 +443,7 @@ func recoveryToolsDomainRegistrations() []BindingRegistration {
 		recoveryReg(KeyReadAddressingFormsLoadableWithoutSchema),
 		recoveryReg(KeyCommandYqEditReachable),
 		recoveryReg(KeyCommandGitConfigReachable),
-		recoveryReg(KeyCommandTeeReachable),
+		recoveryReg(KeySyntaxOverrideOffered),
 		recoveryReg(KeyCommandSedReachable),
 		recoveryReg(KeyCommandGrepReachable),
 	}

@@ -97,6 +97,9 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 	if err != nil {
 		return "", err
 	}
+	if ctx, err = tools.WithSyntaxOverride(ctx, args); err != nil {
+		return "", err
+	}
 	svc, boundary, http, secrets := p.snapshot()
 	if svc == nil {
 		return "", errors.New("portable python runtime is not configured")

@@ -48,6 +48,8 @@ var allowedDirectToolKeys = map[string]bool{
 	"purpose": true,
 	"cwd":     true,
 	"args":    true,
+
+	"syntax_override_reason": true,
 }
 
 // ValidateDirectToolArgs validates arguments for the direct `python` tool schema.

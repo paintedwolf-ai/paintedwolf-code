@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/managedwrite"
 	"github.com/lycaon/lycaon/internal/tools/native/nativeutility"
+	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/native/textutil/sedscript"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
@@ -124,6 +125,11 @@ type sedRun struct {
 	stages  map[string]commandprogram.StagedOutput
 	// stdin carries mapped stdin through records sed prints unchanged.
 	stdin *commandprogram.InputProjection
+	// found is set once an edited file held what the script searched for;
+	// unmatched are those that did not. searched covers the current file.
+	found     bool
+	searched  *sourceview.TextDigest
+	unmatched []sourceview.Unmatched
 }
 
 func (r *sedRun) execute(script commandmode.SedSource) error {

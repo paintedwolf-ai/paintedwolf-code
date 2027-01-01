@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -24,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native"
 	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
 	"github.com/lycaon/lycaon/internal/tools/native/managedwrite"
+	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
@@ -439,6 +441,39 @@ func TestSedLineAddressesMeanTheSameForSecrets(t *testing.T) {
 			testutil.FailErr(t, "read lines", err)
 			if string(got) != strings.Replace(want, "marker", secret, 1) {
 				t.Errorf("address %q with the key at line %d wrote other bytes", address, guarded)
+			}
+		}
+	}
+}
+
+type lastRead struct{ content string }
+
+func (r lastRead) LastDeliveredSource(context.Context, string, string, string) (toolcontract.SourcePin, bool, error) {
+	digest := sourceview.NewTextDigest()
+	_, _ = digest.Write([]byte(r.content))
+	return toolcontract.SourcePin{SHA256: digest.Sum(), Representation: toolcontract.OriginalEncodedBytes}, r.content != "", nil
+}
+
+// A refused search for a line says whether the file changed since the session
+// read it, for a public pattern and for one with a secret.
+func TestARefusedSecretEditSaysWhetherTheFileChanged(t *testing.T) {
+	env := newManagedWriteTestEnv(t)
+	const text = "HOST=localhost\n"
+	testutil.FailErr(t, "seed", os.WriteFile(filepath.Join(env.root, "app.env"), []byte(text), 0o600))
+	for _, pattern := range []string{"^API_KEY=.*$", "^API_KEY=" + env.oldRef + "$"} {
+		for read, want := range map[string]string{"": "read_not_recorded", text: "unchanged_since_read", "API_KEY=x\n": "changed_since_read"} {
+			bound, fields := bindCommand(t, "sed", "sed", "-i", "s|"+pattern+"|API_KEY="+env.newRef+"|", "app.env")
+			req, err := managedwrite.ParseSedRequest(bound, fields)
+			testutil.FailErr(t, "parse", err)
+			tc := env.tc
+			tc.Source.History.Reads = lastRead{read}
+			_, err = managedwrite.Execute(t.Context(), env.deps, tc, req)
+			reject := toolrejection.AsToolReject(err)
+			if reject == nil || reject.Code != policycode.EditOldStringNotFound {
+				t.Fatalf("refusal = %v", err)
+			}
+			if got, _ := reject.Data[want].([]string); !slices.Equal(got, []string{"app.env"}) {
+				t.Errorf("read %q: %s = %q in %v", read, want, got, reject.Data)
 			}
 		}
 	}

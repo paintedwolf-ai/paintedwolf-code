@@ -287,12 +287,13 @@ func ArgFieldSummary(schema map[string]any) (required, optional []string) {
 
 // CommandReadOnlyPrunedFields lists top-level command argument fields removed
 // when a surface or posture restricts command to read-only native utilities.
-func CommandReadOnlyPrunedFields() [5]string {
-	return [5]string{
+func CommandReadOnlyPrunedFields() [6]string {
+	return [6]string{
 		"capability_request",
 		"secret_use",
 		"snapshot_capture",
 		"socks_proxy",
+		"syntax_override_reason",
 		"terminal_capture",
 	}
 }

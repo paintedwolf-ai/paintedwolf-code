@@ -41,12 +41,6 @@ func restoreBranch(tctx tools.ToolContext, rootID string) sourcebranch.ID {
 }
 
 func (t *RestoreVersionTool) Run(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
-	var overrideErr error
-	ctx, overrideErr = tools.WithSyntaxOverride(ctx, args)
-	if overrideErr != nil {
-		return "", overrideErr
-	}
-
 	path, _ := args["path"].(string)
 	versionID, _ := args["version_id"].(string)
 	baseVersionID, _ := args["base_version_id"].(string)

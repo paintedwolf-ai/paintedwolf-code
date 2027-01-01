@@ -360,6 +360,14 @@
     "paintedwolf.timeout_ms": {
       "version": 1,
       "summary": "Host fact of type string; no observation was declared."
+    },
+    "paintedwolf.command_tee_reachable": {
+      "version": 1,
+      "summary": "Host fact of type bool; no observation was declared."
+    },
+    "paintedwolf.syntax_override_commands": {
+      "version": 1,
+      "summary": "Host fact of type string; Catalog command forms accepting a scoped syntax override reason."
     }
   },
   "vocabularies": {
@@ -817,6 +825,14 @@
       },
       "paintedwolf.timeout_ms": {
         "content_contract": "paintedwolf.timeout_ms",
+        "version": 1
+      },
+      "paintedwolf.command_tee_reachable": {
+        "content_contract": "paintedwolf.command_tee_reachable",
+        "version": 1
+      },
+      "paintedwolf.syntax_override_commands": {
+        "content_contract": "paintedwolf.syntax_override_commands",
         "version": 1
       }
     },

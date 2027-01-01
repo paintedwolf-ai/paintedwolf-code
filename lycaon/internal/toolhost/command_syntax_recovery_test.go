@@ -3,13 +3,13 @@
 package toolhost
 
 import (
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -17,25 +17,83 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
-	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestPortableSyntaxOverrideDoesNotEscapeItsOperation(t *testing.T) {
-	fixture, _, _, _ := composedMutationEntry(t)
-	body, err := fixture.Call(t, t.Context(), `printf 'package p\nfunc (' | tee --syntax-override-reason 'intentional intermediate source' accepted.go; printf 'package p\nfunc (' > rejected.go`)
-	testutil.FailErr(t, "run portable mutation recovery", err)
-	var outcome command.ProgramOutcome
-	testutil.FailErr(t, "decode program outcome", json.Unmarshal([]byte(body), &outcome))
-	if outcome.Refusal == nil || outcome.Refusal.Code != "MUTATION_BROKE_PARSE" || outcome.CompletedEffects != 1 || outcome.UncertainEffects != 0 {
-		t.Fatalf("program lost operation scoping or completed effects: %+v", outcome)
-	}
-	accepted, err := os.ReadFile(filepath.Join(fixture.Dir, "accepted.go"))
-	if err != nil || string(accepted) != "package p\nfunc (" {
-		t.Fatalf("approved syntax bytes = %q, %v", accepted, err)
-	}
-	if _, err := os.Stat(filepath.Join(fixture.Dir, "rejected.go")); !os.IsNotExist(err) {
-		t.Fatalf("override leaked into redirect: %v", err)
+// The reason on a call accepts broken source from every way of writing, names
+// the broken files and no others, and lasts for that call.
+func TestACallsReasonAcceptsBrokenSourceHoweverItIsWritten(t *testing.T) {
+	svc := bundledPythonService(t)
+	const reason = "fixture for the parser"
+	// A source that is broken and one that is sound, each written by every form.
+	const (
+		patchOf = "--- a/broken.go\n+++ b/broken.go\n@@ -1,3 +1,3 @@\n package p\n \n-func f() {}\n+func f( {\n"
+		note    = "; printf 'package q\\n' > sound.go; echo text > notes.txt"
+	)
+	for _, tc := range []struct{ name, tool, source string }{
+		{"redirect", "command", "cat candidate > broken.go" + note},
+		{"append", "command", "printf 'func (' >> broken.go" + note},
+		{"tee", "command", "cat candidate | tee broken.go" + note},
+		{"sed -i", "command", "sed -i 's/f() {}/f( {/' broken.go" + note},
+		{"patch", "command", "patch -p1 < change.diff" + note},
+		{"git apply", "command", "git apply change.diff" + note},
+		{"python", "python", "open('broken.go', 'w').write(open('candidate').read()); open('sound.go', 'w').write('package q\\n'); open('notes.txt', 'w').write('text')"},
+		{"pytest", "command", "pytest -q test_step.py" + note},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newComposedProgramFixture(t)
+			runner := usePython(f, svc)
+			var out *tools.ToolInvocationOut
+			f.Configure = func(tc *tools.ToolContext) {
+				out = &tools.ToolInvocationOut{}
+				tc.Effects.Out = out
+			}
+			for name, body := range map[string]string{
+				"candidate": brokenGo, "broken.go": soundGo, "change.diff": patchOf,
+				"test_step.py": "def test_step():\n    open('broken.go', 'w').write(open('candidate').read())\n",
+			} {
+				testutil.FailErr(t, "seed "+name, os.WriteFile(filepath.Join(f.Dir, name), []byte(body), 0o600))
+			}
+			call := func(args map[string]any) {
+				t.Helper()
+				if tc.tool == "python" {
+					args["code"] = tc.source
+					_, err := f.Invoke(t, t.Context(), tc.tool, args, runner.Run)
+					testutil.FailErr(t, "run", err)
+					return
+				}
+				args["command"] = tc.source
+				raw, err := f.CallArgs(t, t.Context(), args)
+				testutil.FailErr(t, "run", err)
+				settledProgramOutcome(t, f, raw)
+			}
+			broken := func() bool {
+				got, err := os.ReadFile(filepath.Join(f.Dir, "broken.go"))
+				testutil.FailErr(t, "read", err)
+				return string(got) != soundGo
+			}
+			call(map[string]any{})
+			if broken() {
+				t.Fatal("broken source was written without a reason")
+			}
+			call(map[string]any{tools.SyntaxOverrideField: reason})
+			if !broken() {
+				t.Fatal("the reason did not accept the broken source")
+			}
+			var named []string
+			for _, item := range out.Facts.Feedback {
+				if item.Code == policycode.SyntaxCheckOverridden.String() {
+					paths, _ := item.Details["paths"].([]string)
+					named = append(named, paths...)
+					if item.Details[tools.SyntaxOverrideField] != reason {
+						t.Errorf("reason = %v", item.Details[tools.SyntaxOverrideField])
+					}
+				}
+			}
+			if len(named) != 1 || named[0] != "broken.go" {
+				t.Errorf("files named = %q, want only the broken one", named)
+			}
+		})
 	}
 }
 

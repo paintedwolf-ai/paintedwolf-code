@@ -14,7 +14,9 @@ import (
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/native/nativeutility"
+	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/native/textutil/sedscript"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // openWrites stages every w file before any input is read, as GNU sed opens
@@ -77,11 +79,34 @@ func (r *sedRun) inPlace(files commandprogram.Fields, suffix string) error {
 			}
 			continue
 		}
+		r.searched = sourceview.NewTextDigest()
 		quit, err := r.editFile(operand, reader, stage, suffix)
 		if err != nil || quit {
 			return err
 		}
+		if err := r.noteSearch(paths, operand); err != nil {
+			return err
+		}
 	}
+	// A script over many files is meant to match in some of them.
+	if !r.found {
+		sourceview.ReportUnmatched(inv.ctx, inv.ports.ToolContext, r.unmatched...)
+	}
+	return nil
+}
+
+// noteSearch keeps whether the script found what it searched for in the file
+// it just edited.
+func (r *sedRun) noteSearch(paths *projectpaths.ProgramPaths, operand commandprogram.Field) error {
+	if !r.machine.Missed() {
+		r.found = true
+		return nil
+	}
+	bound, err := paths.Bind(r.inv.ctx, operand.Value, false)
+	if err != nil {
+		return err
+	}
+	r.unmatched = append(r.unmatched, sourceview.Unmatched{Abs: bound.Resolved.Abs, Display: bound.Resolved.DisplayPath, Content: r.searched})
 	return nil
 }
 
@@ -128,7 +153,7 @@ func (r *sedRun) editFile(operand commandprogram.Field, reader io.ReadCloser, st
 // the encoding; the script sees neither, and the output has both again.
 func (r *sedRun) editText(name string, file io.ReadCloser, stage io.Writer) (quit bool, err error) {
 	inv := r.inv
-	buffered := bufio.NewReaderSize(file, 64<<10)
+	buffered := bufio.NewReaderSize(io.TeeReader(file, r.searched), 64<<10)
 	head, err := buffered.Peek(utf8.UTFMax)
 	if err != nil && !errors.Is(err, io.EOF) {
 		return false, err

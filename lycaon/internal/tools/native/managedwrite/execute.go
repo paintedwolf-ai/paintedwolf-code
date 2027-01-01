@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	nativejq "github.com/lycaon/lycaon/internal/tools/native/jq"
+	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/native/textutil/sedscript"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/tools/safecmd"
@@ -183,7 +185,7 @@ func Execute(ctx context.Context, deps ExecuteDeps, tc tools.ToolContext, req *R
 	// resolving any managed secret so lossy/invalid targets cause zero lookups.
 	validated, err := prevalidateTarget(ctx, deps, req, displayPath, source.Content)
 	if err != nil {
-		return Result{}, err
+		return Result{}, explainUnmatched(ctx, tc, bound.Resolved.Abs, displayPath, source.Content, err)
 	}
 
 	resolver := selectResolver(deps, tc, req)
@@ -210,7 +212,7 @@ func Execute(ctx context.Context, deps ExecuteDeps, tc tools.ToolContext, req *R
 		newText, err = applyGuardedLineReplace(ctx, validated, displayPath, req.GuardedLine, resolution)
 	}
 	if err != nil {
-		err = toolsecrets.ReferenceEchoesInError(resolution, err)
+		err = toolsecrets.ReferenceEchoesInError(resolution, explainUnmatched(ctx, tc, bound.Resolved.Abs, displayPath, source.Content, err))
 		resolution.Withhold(ctx)
 		return Result{}, err
 	}
@@ -244,6 +246,17 @@ func Execute(ctx context.Context, deps ExecuteDeps, tc tools.ToolContext, req *R
 		return Result{Published: published}, err
 	}
 	return Result{Published: published}, nil
+}
+
+// explainUnmatched adds to a refused search what is known of the file since the
+// session last read it.
+func explainUnmatched(ctx context.Context, tc tools.ToolContext, abs, displayPath, content string, err error) error {
+	reject, amended := toolrejection.Amend(err)
+	if reject == nil || reject.Code != policycode.EditOldStringNotFound {
+		return err
+	}
+	maps.Copy(reject.Data, sourceview.UnmatchedFacts(ctx, tc, sourceview.NewUnmatched(abs, displayPath, []byte(content))))
+	return amended
 }
 
 func resolveOperandValue(resolution *secretcap.Resolution, id string) (string, error) {
