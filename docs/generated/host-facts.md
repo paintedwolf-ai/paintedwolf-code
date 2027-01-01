@@ -12,7 +12,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 |---|---:|
 | OAR core facts | 6 |
 | OAR standard profile facts | 18 |
-| OAR host facts | 1008 |
+| OAR host facts | 1007 |
 | OAR observation functions | 7 |
 | Reader scalar facts | 103 |
 | Reader fact families | 7 |
@@ -453,7 +453,6 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 | `paintedwolf.git_transport_policy_reason` | `string` | `internal/oar.ExecutionFacts` (`lycaon/internal/oar/context_facts.go`, `typed_event`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `GIT_SSH_TRANSPORT_DENIED (copy)`, `GIT_SSH_TRANSPORT_SETUP_FAILED (copy)` |
 | `paintedwolf.git_transport_port` | `string` | `internal/oar.ExecutionFacts` (`lycaon/internal/oar/context_facts.go`, `typed_event`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `GIT_SSH_TRANSPORT_DENIED (copy)` |
 | `paintedwolf.git_transport_stage` | `string` | `internal/oar.ExecutionFacts` (`lycaon/internal/oar/context_facts.go`, `typed_event`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `GIT_SSH_TRANSPORT_SETUP_FAILED (copy)` |
-| `paintedwolf.git_view_sync_failed` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `GIT_OPERATION_PRECONDITION (copy)` |
 | `paintedwolf.git_view_unavailable` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `GIT_OPERATION_PRECONDITION (copy)` |
 | `paintedwolf.glob_limit` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `COMMAND_GLOB_BUDGET_EXCEEDED (copy)` |
 | `paintedwolf.glob_limit_known` | `bool` | `internal/oarcopy.PublishDiagnosticKnowledge` (`lycaon/internal/oarcopy/diagnostic_facts.go`, `pure_derivation`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `COMMAND_GLOB_BUDGET_EXCEEDED (copy)` |
