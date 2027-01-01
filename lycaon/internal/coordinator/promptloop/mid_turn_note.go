@@ -155,14 +155,14 @@ func (l *toolBatch) commitMidTurnNote(ctx context.Context, sessionID string, his
 func (l *toolBatch) settleExhaustedVisibility(ctx context.Context, sess *api.Session, sessionID string, history []api.Message, carrierID, surfaceID string, lastToolTS *time.Time, st *promptLoopTurnState, audit guidance.MidTurnNoteAudit) ([]api.Message, error) {
 	body := ""
 	if !hostProgressPublished(history) {
-		body = l.midTurnHostProgress(ctx, history, st)
+		body = l.midTurnHostProgress(ctx, sess, st)
 	}
 	if body != "" {
 		note := api.Message{
 			ID: hostProgressNoteID(carrierID), Role: api.MessageRoleAssistant, Kind: api.MessageKindAgentNote, NoteCarrierID: carrierID,
 			Origin: api.MessageOriginHost, Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierTrusted,
 			Visibility: api.MessageVisibilityTranscript, Content: body,
-			// Structured worker facts in the host's words: nothing to trace or cite.
+			// A count of workers in the host's words: nothing to trace or cite.
 			Grounding: &api.CitationGrounding{Traced: true, EvidenceOptional: true},
 		}
 		var err error
@@ -202,10 +202,10 @@ func hostProgressPublished(history []api.Message) bool {
 	})
 }
 
-// midTurnHostProgress renders only structured dispatch and result facts.
-func (l *toolBatch) midTurnHostProgress(ctx context.Context, history []api.Message, st *promptLoopTurnState) string {
-	workers := guidance.IntentWindowWorkerFacts(history)
-	if len(workers) == 0 || l.Closeout.Deps.RenderHostKick == nil {
+// midTurnHostProgress states how many of the chat's workers run.
+func (l *toolBatch) midTurnHostProgress(ctx context.Context, sess *api.Session, st *promptLoopTurnState) string {
+	running := l.Context.orchestrateSessionState(ctx, sess).WorkersInFlight
+	if running == 0 || l.Closeout.Deps.RenderHostKick == nil {
 		return ""
 	}
 	reader := turnReader(st)
@@ -213,7 +213,7 @@ func (l *toolBatch) midTurnHostProgress(ctx context.Context, history []api.Messa
 		slog.WarnContext(ctx, "mid-turn host progress has no request reader")
 		return ""
 	}
-	body, err := l.Closeout.Deps.RenderHostKick(ctx, reader, midTurnHostProgressKick, map[string]any{"workers": workers})
+	body, err := l.Closeout.Deps.RenderHostKick(ctx, reader, midTurnHostProgressKick, map[string]any{"workers_in_flight": running})
 	if err != nil {
 		slog.WarnContext(ctx, "render mid-turn host progress", "error", err)
 		return ""

@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -149,10 +150,10 @@ func (c failoverStubClient) Stream(_ context.Context, _ modelcall.CompletionRequ
 	return ch, nil
 }
 
-func reconcileWithLedger(ledger *turnload.Ledger, reg tools.ToolRegistry) func(context.Context, *api.Session, []tools.ToolMeta) {
+func reconcileWithLedger(ledger *turnload.Ledger, reg tools.ToolRegistry) func(context.Context, *api.Session, []tools.ToolMeta, toolsurface.Plan) {
 	svc := &loading.Service{Ledger: ledger}
-	return func(ctx context.Context, sess *api.Session, permitted []tools.ToolMeta) {
-		svc.ReconcileStandingTools(ctx, sess, permitted, reg)
+	return func(ctx context.Context, sess *api.Session, permitted []tools.ToolMeta, plan toolsurface.Plan) {
+		svc.ReconcileStandingTools(ctx, sess, permitted, plan, reg)
 	}
 }
 
