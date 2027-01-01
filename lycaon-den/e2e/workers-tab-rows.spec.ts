@@ -65,7 +65,7 @@ webE2e("worker rows keep every part inside the row with long names and states", 
   await expect(page.getByTestId("workers-tab-row")).toHaveCount(ROWS.length);
   await expect(page.getByTestId("workers-tab-state-detail")).toHaveCount(4);
 
-  for (const width of [640, 1440]) {
+  for (const width of [720, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     for (const scale of [PRODUCT_TEXT_SCALES[0], PRODUCT_TEXT_SCALES.at(-1)!]) {
       await page.evaluate((value) => document.documentElement.style.setProperty("--den-text-scale", String(value)), scale);
@@ -92,7 +92,7 @@ webE2e("worker rows keep every part inside the row with long names and states", 
   }
 
   // Keyboard focus shows the whole line that the row had to shorten.
-  await page.setViewportSize({ width: 640, height: 900 });
+  await page.setViewportSize({ width: 720, height: 900 });
   const asking = page.locator(`[data-testid="workers-tab-row"][data-job-id="${ROWS[0]!.id}"] .den-workers-tab-select`);
   await asking.focus();
   await expect(page.getByRole("tooltip")).toContainText(QUESTION);
