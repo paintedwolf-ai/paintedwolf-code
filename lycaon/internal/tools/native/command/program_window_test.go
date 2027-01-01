@@ -773,11 +773,6 @@ func TestOutsideEditDuringAParkIsNotAttributedToTheProgram(t *testing.T) {
 		t.Fatalf("parked result %s", raw)
 	}
 	parked := testutil.Receive(t, "the program parks", parking.parked)
-	// The program parks at once, and a window is idle before its first launch too.
-	testutil.WaitFor(t, "the command writes", func() bool {
-		_, err := os.Stat(filepath.Join(f.Dir, "gen.txt"))
-		return err == nil
-	})
 	close(gate)
 	windowID := f.AwaitIdleWindow(t, f.ledger.Commands, nil)
 	f.wantWindowEffect(t, "gen.txt", windowID)
