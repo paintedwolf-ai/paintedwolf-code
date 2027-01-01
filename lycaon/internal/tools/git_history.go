@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sourceledger"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -34,7 +35,7 @@ func PrepareGitView(ctx context.Context, tc ToolContext, manager *privategit.Man
 		return GitView{}, nil, gitViewUnavailable(privategit.ErrIdentityMismatch)
 	}
 	if len(tc.Source.Roots) > 1 {
-		folder, err := ApprovalFilePath(tc, ".")
+		folder, err := projectroot.ActiveBranchRoot(root, tc.Source.Roots, tc.Source.ActiveRootID)
 		if err != nil {
 			return GitView{}, nil, gitViewUnavailable(err)
 		}

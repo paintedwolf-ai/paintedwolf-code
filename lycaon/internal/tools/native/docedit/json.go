@@ -186,8 +186,11 @@ func newJSONWriter(s source, places []*place) *jsonWriter {
 var separators = strings.NewReplacer(`\\`, `\\`, `\u2028`, "\u2028", `\u2029`, "\u2029")
 
 func jsonString(s string) (string, error) {
-	text, err := literaljson.Marshal(s)
-	return separators.Replace(string(text)), err
+	raw, err := literaljson.Marshal(s)
+	if err != nil {
+		return "", err
+	}
+	return separators.Replace(string(raw)), nil
 }
 
 func (w *jsonWriter) inlineKey(m Member) (string, error) {

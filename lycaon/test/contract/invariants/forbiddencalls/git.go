@@ -33,7 +33,7 @@ var gitDoor = []invariants.Invariant{{
 	},
 }, {
 	Name:  "private-git-uses-the-recorded-branch",
-	Claim: "Private Git is prepared in tools.PrepareGitView alone, for the branch that is recorded for the worker.",
+	Claim: "Outside its package, private Git is prepared only through tools.PrepareGitView, for the worker branch recorded on the call.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/tools", "PrepareGitView"),
 		invariants.Func("internal/layeredfs/privategit", "PrepareManagerViewOperation"),
