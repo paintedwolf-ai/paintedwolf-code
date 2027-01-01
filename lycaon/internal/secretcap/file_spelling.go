@@ -11,6 +11,7 @@ import (
 var (
 	errUnquotable      = errors.New("the secret value is not valid text")
 	errSeveralSpelling = errors.New("the file writes one secret in several ways, so an edited review cannot be put back")
+	errHiddenPart      = errors.New("the review hides a part of a secret, so an edited review cannot be put back")
 )
 
 // QuoteForFile is how a structured file states a text that holds a value of
@@ -71,6 +72,13 @@ func (r *Resolution) RestoreReviewed(approved string, shown ...string) (string, 
 		if r.ReferenceEchoes(text) == approved {
 			return text, nil
 		}
+	}
+	masks := 0
+	for _, text := range shown {
+		masks = max(masks, strings.Count(text, executionRedaction))
+	}
+	if strings.Count(approved, executionRedaction) > masks {
+		return "", errHiddenPart
 	}
 	spellings := r.hiddenSpellings(shown)
 	for id := range r.values {
