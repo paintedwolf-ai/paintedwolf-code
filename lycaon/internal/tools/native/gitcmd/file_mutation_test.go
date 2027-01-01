@@ -240,11 +240,13 @@ func TestRemoveBehindLinkedFolder(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
 		name            string
+		named           bool
 		outside, filled bool
 		force           bool
 		status          int
 	}{
 		{name: "empty folder"},
+		{name: "empty folder, file named", named: true},
 		{name: "empty folder outside", outside: true},
 		{name: "empty folder outside, forced", outside: true, force: true},
 		{name: "same file", filled: true, status: 1},
@@ -264,11 +266,16 @@ func TestRemoveBehindLinkedFolder(t *testing.T) {
 			}
 			testutil.FailErr(t, "remove the folder", os.RemoveAll(filepath.Join(h.root, "sub")))
 			testutil.FailErr(t, "link the folder", os.Symlink(target, filepath.Join(h.root, "sub")))
-			args := []string{"git", "rm", "--", "sub/b.txt"}
+			args := []string{"git", "rm"}
 			if test.force {
-				args = []string{"git", "rm", "-f", "--", "sub/b.txt"}
+				args = append(args, "-f")
 			}
-			got := h.exec(args...)
+			// A pattern selects the tracked file without going through the link.
+			operand := "s*/b.txt"
+			if test.named {
+				operand = "sub/b.txt"
+			}
+			got := h.exec(append(args, "--", operand)...)
 			testutil.FailErr(t, "remove", got.err)
 			if got.result.Status != test.status {
 				t.Fatalf("remove %+v %q", got.result, got.stderr)
