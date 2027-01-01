@@ -218,12 +218,17 @@ func Derive(f Facts) View {
 	return View{State: api.WorkerStateIdle, Ops: append([]Operation{OpInstruct}, append(changes, OpHistory)...)}
 }
 
-// changeOps are the operations on a worker's unlanded changes: open changes
-// admit all four, shelved ones can still be landed or rejected.
+// ChangeOps are the operations on a worker's unlanded changes.
+func ChangeOps() []Operation {
+	return []Operation{OpPreview, OpPromote, OpReject, OpShelve}
+}
+
+// changeOps are the operations that the worker's own changes admit: open ones
+// admit all, shelved ones can still be landed or rejected.
 func changeOps(f Facts) []Operation {
 	switch {
 	case f.OpenChanges:
-		return []Operation{OpPreview, OpPromote, OpReject, OpShelve}
+		return ChangeOps()
 	case f.ShelvedChanges:
 		return []Operation{OpPreview, OpPromote, OpReject}
 	}
