@@ -169,14 +169,10 @@ func (r Request) ProgramMode(name, mode string) bool {
 }
 
 // ProgramChangesFiles reports whether the request admits name for changing
-// files. A program that also reads is admitted in its writing mode; one that
-// only prints needs its output redirected.
+// files: in a mode that writes them, or by redirecting what it prints.
 func (r Request) ProgramChangesFiles(name string) bool {
-	modes := writingModes()[name]
-	if len(modes) == 0 {
-		return r.RedirectPublication() && r.Program(name)
-	}
-	return slices.ContainsFunc(modes, func(mode string) bool { return r.ProgramMode(name, mode) })
+	return r.RedirectPublication() && r.Program(name) ||
+		slices.ContainsFunc(writingModes()[name], func(mode string) bool { return r.ProgramMode(name, mode) })
 }
 
 // writingModes lists each program's effect modes that change files themselves.
