@@ -344,6 +344,7 @@ var (
 	PageMeasureUngrounded                       = Code{"PAGE_MEASURE_UNGROUNDED", api.ToolResultUiVisibilityBenign}
 	PageNotFound                                = Code{"PAGE_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	PageNotRunning                              = Code{"PAGE_NOT_RUNNING", api.ToolResultUiVisibilityBenign}
+	PathRuleLeftOut                             = Code{"PATH_RULE_LEFT_OUT", api.ToolResultUiVisibilityBenign}
 	PendingUserInputTaskForbidden               = Code{"PENDING_USER_INPUT_TASK_FORBIDDEN", api.ToolResultUiVisibilityBenign}
 	PlanFinalItemCoverage                       = Code{"PLAN_FINAL_ITEM_COVERAGE", api.ToolResultUiVisibilityBenign}
 	PlanOutcomeCoverage                         = Code{"PLAN_OUTCOME_COVERAGE", api.ToolResultUiVisibilityBenign}

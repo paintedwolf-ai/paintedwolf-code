@@ -394,6 +394,7 @@ var stock = map[string]Code{
 	"PAGE_MEASURE_UNGROUNDED":                          {"PAGE_MEASURE_UNGROUNDED", api.ToolResultUiVisibilityBenign},
 	"PAGE_NOT_FOUND":                                   {"PAGE_NOT_FOUND", api.ToolResultUiVisibilityBenign},
 	"PAGE_NOT_RUNNING":                                 {"PAGE_NOT_RUNNING", api.ToolResultUiVisibilityBenign},
+	"PATH_RULE_LEFT_OUT":                               {"PATH_RULE_LEFT_OUT", api.ToolResultUiVisibilityBenign},
 	"PENDING_USER_INPUT_TASK_FORBIDDEN":                {"PENDING_USER_INPUT_TASK_FORBIDDEN", api.ToolResultUiVisibilityBenign},
 	"PLAN_FINAL_ITEM_COVERAGE":                         {"PLAN_FINAL_ITEM_COVERAGE", api.ToolResultUiVisibilityBenign},
 	"PLAN_OUTCOME_COVERAGE":                            {"PLAN_OUTCOME_COVERAGE", api.ToolResultUiVisibilityBenign},

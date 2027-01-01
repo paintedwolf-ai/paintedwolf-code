@@ -484,6 +484,10 @@ var (
 	KeyLastAssistant                            = NewFactKey[string]("paintedwolf.last_assistant", oarcore.TypeString)
 	KeyLastAuditUngrounded                      = NewFactKey[bool]("paintedwolf.last_audit_ungrounded", oarcore.TypeBool)
 	KeyLaterRoundUnsettled                      = NewFactKey[bool]("paintedwolf.later_round_unsettled", oarcore.TypeBool)
+	KeyLeftOutAsked                             = NewFactKey[[]string]("paintedwolf.left_out_asked", oarcore.TypeListString)
+	KeyLeftOutDenied                            = NewFactKey[[]string]("paintedwolf.left_out_denied", oarcore.TypeListString)
+	KeyLeftOutMore                              = NewFactKey[bool]("paintedwolf.left_out_more", oarcore.TypeBool)
+	KeyLeftOutRules                             = NewFactKey[[]string]("paintedwolf.left_out_rules", oarcore.TypeListString)
 	KeyLegID                                    = NewFactKey[string]("paintedwolf.leg_id", oarcore.TypeString)
 	KeyLimit                                    = NewFactKey[int64]("paintedwolf.limit", oarcore.TypeInt)
 	KeyLimitID                                  = NewFactKey[string]("paintedwolf.limit_id", oarcore.TypeString)
@@ -1112,10 +1116,3 @@ var generatedCanCallFactKeys = map[string]FactKey[bool]{
 	"can_workflow_advance": KeyCanWorkflowAdvance,
 	"can_write":            KeyCanWrite,
 }
-
-var (
-	KeyLeftOutDenied = NewFactKey[[]string]("paintedwolf.left_out_denied", oarcore.TypeListString)
-	KeyLeftOutAsked  = NewFactKey[[]string]("paintedwolf.left_out_asked", oarcore.TypeListString)
-	KeyLeftOutRules  = NewFactKey[[]string]("paintedwolf.left_out_rules", oarcore.TypeListString)
-	KeyLeftOutMore   = NewFactKey[bool]("paintedwolf.left_out_more", oarcore.TypeBool)
-)
