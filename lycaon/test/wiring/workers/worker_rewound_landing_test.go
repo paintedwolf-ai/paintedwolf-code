@@ -131,7 +131,7 @@ func TestRewindUndoesALandingForEveryReader(t *testing.T) {
 	write := writes("after.go", after)
 	write.Args["command"] = "test ! -e undone.go && " + write.Args["command"].(string)
 	f.scripts.Push("implementer", write, delivers("complete", "Wrote after"))
-	f.run("instruct_worker", map[string]any{"worker": "writer", "instructions": "Write after.go instead."})
+	f.instruct("writer", "Write after.go instead.")
 	f.drain()
 	if got := f.lane("writer"); got.Generation == lane.Generation {
 		t.Errorf("the next round kept lane %+v, which holds the undone file", got)

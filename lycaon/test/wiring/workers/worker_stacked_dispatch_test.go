@@ -35,7 +35,7 @@ func TestReadTaskUsesReviewOfForPendingChanges(t *testing.T) {
 	args := wiring.TaskToolArgs("code-reviewer", "Review source.txt.")
 	args["name"] = "reader"
 	args["scope"] = map[string]any{"mode": "read", "base_overlay_id": first.ResultID}
-	_, _, err := f.h.Sessions.Manager.Coordinator.Guards.BeforeTool(f.ctx, f.sess, nil, "task", args)
+	err := f.h.Sessions.Manager.Coordinator.Guards.BeforeWorkerRow(f.ctx, f.sess.ID, args, nil)
 	check := func(rej *toolrejection.ToolReject) {
 		t.Helper()
 		if rej == nil || rej.Code != policycode.ToolArgsInvalid || rej.Data["field"] != "scope.base_overlay_id" ||
@@ -44,7 +44,7 @@ func TestReadTaskUsesReviewOfForPendingChanges(t *testing.T) {
 		}
 	}
 	check(toolrejection.AsToolReject(err))
-	check(f.refused("task", args, policycode.ToolArgsInvalid.String()))
+	check(f.refusedStart(args, policycode.ToolArgsInvalid))
 	if n := f.workerCount(); n != 1 {
 		t.Fatalf("refusal left %d workers, want only the producer", n)
 	}
@@ -53,7 +53,7 @@ func TestReadTaskUsesReviewOfForPendingChanges(t *testing.T) {
 	args["review_of"] = first.ResultID
 	read := reads("source.txt")
 	f.scripts.Push("code-reviewer", read, delivers("complete", "Reviewed source."))
-	f.run("task", args)
+	f.starts(args)
 	f.drain()
 	f.wantPrimary("source.txt", "original\n")
 	child := f.worker("reader").Worker.ChildSessionID
@@ -82,10 +82,7 @@ func TestTaskStacksOnTheNamedResult(t *testing.T) {
 		args := wiring.TaskToolArgs("implementer", "Copy the source.", "copy.txt")
 		args["name"] = name
 		args["scope"].(map[string]any)["base_overlay_id"] = handle
-		_, blocked, err := f.h.Sessions.Manager.Coordinator.Guards.BeforeTool(f.ctx, f.sess, nil, "task", args)
-		if blocked && err == nil {
-			t.Fatalf("base %q blocked without a rejection", handle)
-		}
+		err := f.h.Sessions.Manager.Coordinator.Guards.BeforeWorkerRow(f.ctx, f.sess.ID, args, nil)
 		return args, err
 	}
 	_, err := stack("consumer", first.JobID)
@@ -101,13 +98,13 @@ func TestTaskStacksOnTheNamedResult(t *testing.T) {
 
 	copySource := api.ToolCall{ID: uuid.NewString(), Name: "command", Args: map[string]any{"command": "cat source.txt > copy.txt"}}
 	f.scripts.Push("implementer", copySource, delivers("complete", "Copied source."))
-	f.run("task", args)
+	f.starts(args)
 	f.drain()
 	f.wantState("consumer", api.WorkerStateDelivered, workerstate.ReasonUnaccounted)
 	second := f.result("consumer", 1)
 	f.wantPrimary("source.txt", "original\n")
 	f.land(first.ResultID, nil)
-	rej := f.refused("task", stale, policycode.OverlayBaseNotPending.String())
+	rej := f.refusedStart(stale, policycode.OverlayBaseNotPending)
 	if rej.Data["base_overlay_id"] != first.ResultID || f.workerCount() != 2 {
 		t.Fatalf("late task rejection = %+v, workers = %d", rej, f.workerCount())
 	}
@@ -120,7 +117,7 @@ func TestTaskStacksOnTheNamedResult(t *testing.T) {
 func TestTaskStacksOnTheRoundThatDeliveredTheResult(t *testing.T) {
 	f, first := pendingSource(t, "stacked-earlier-round")
 	f.scripts.Push("implementer", writes("source.txt", "corrected\n"), delivers("complete", "Corrected source."))
-	f.run("instruct_worker", map[string]any{"worker": "producer", "instructions": "Correct the source."})
+	f.instruct("producer", "Correct the source.")
 	f.drain()
 	second := f.result("producer", 2)
 	if first.ResultID == second.ResultID || first.JobID == second.JobID {
@@ -133,13 +130,11 @@ func TestTaskStacksOnTheRoundThatDeliveredTheResult(t *testing.T) {
 		args := wiring.TaskToolArgs("implementer", "Copy the source.", name+".txt")
 		args["name"] = name
 		args["scope"].(map[string]any)["base_overlay_id"] = start.round.ResultID
-		_, blocked, err := f.h.Sessions.Manager.Coordinator.Guards.BeforeTool(f.ctx, f.sess, nil, "task", args)
-		if err != nil || blocked {
-			t.Fatalf("%s result refused: blocked %v, %v", name, blocked, err)
-		}
+		err := f.h.Sessions.Manager.Coordinator.Guards.BeforeWorkerRow(f.ctx, f.sess.ID, args, nil)
+		testutil.FailErr(t, "admit a worker on the "+name+" result", err)
 		read := reads("source.txt")
 		f.scripts.Push("implementer", read, delivers("complete", "Read source."))
-		f.run("task", args)
+		f.starts(args)
 		f.drain()
 		child := f.worker(name).Worker.ChildSessionID
 		if out := f.readOutcome(child, read.ID); out.Status != 0 || out.Stdout != start.want {
@@ -193,7 +188,7 @@ func TestClosedWorkerAdviceStartsAWorker(t *testing.T) {
 			}
 			_, err := f.h.Workers.Records.Close(f.ctx, f.actor, workerrecords.Op{ID: "close"}, first.WorkerID, workerrecords.CloseWithdrawn)
 			testutil.FailErr(t, "close producer", err)
-			rej := f.refused("instruct_worker", map[string]any{"worker": "producer", "instructions": "Copy the source."}, policycode.InstructWorkerClosed.String())
+			rej := f.refusedInstruction("producer", "Copy the source.", policycode.InstructWorkerClosed)
 			base, _ := rej.Data["overlay_id"].(string)
 			wantBase := ""
 			if action == "pending" {
@@ -208,12 +203,10 @@ func TestClosedWorkerAdviceStartsAWorker(t *testing.T) {
 			if base != "" {
 				args["scope"].(map[string]any)["base_overlay_id"] = base
 			}
-			_, blocked, err := f.h.Sessions.Manager.Coordinator.Guards.BeforeTool(f.ctx, f.sess, nil, "task", args)
-			if err != nil || blocked {
-				t.Fatalf("replacement worker blocked %v, error %v", blocked, err)
-			}
+			err = f.h.Sessions.Manager.Coordinator.Guards.BeforeWorkerRow(f.ctx, f.sess.ID, args, nil)
+			testutil.FailErr(t, "admit the replacement worker", err)
 			f.scripts.Push("implementer", commandCall(uuid.NewString(), "cat source.txt > copy.txt"), delivers("complete", "Copied source."))
-			f.run("task", args)
+			f.starts(args)
 			f.drain()
 			second := f.result("consumer", 1)
 			if action == "pending" {

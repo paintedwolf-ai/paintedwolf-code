@@ -297,9 +297,6 @@ func (l *toolBatch) executeToolCallsInTurn(
 ) (toolBatchOutcome, error) {
 	result := toolBatchOutcome{history: history}
 	baseToolCtx.Turn.SpendWindDown = st != nil && st.spendSoftStopGranted
-	if baseToolCtx.Turn.SpendWindDown {
-		toolCalls = filterSpendSoftStopToolCalls(toolCalls)
-	}
 	toolCalls = sanitizeToolCallsForExecution(toolCalls)
 	// Persist only storage-safe tool results.
 	result.history = patchAssistantToolCalls(result.history, assistantMessageID, toolCalls)

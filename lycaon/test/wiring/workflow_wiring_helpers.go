@@ -194,17 +194,6 @@ func coordinatorToolContext(t *testing.T, h *Harness, ctx context.Context, sess 
 	return call
 }
 
-func invokeCoordinatorTool(t *testing.T, h *Harness, ctx context.Context, call tools.ToolContext, name string, args map[string]any) string {
-	t.Helper()
-	call.Identity.ToolCallID = uuid.NewString()
-	out, err := h.ToolRegistry.Run(ctx, name, args, call)
-	if reject := toolrejection.AsToolReject(err); reject != nil {
-		t.Fatalf("invoke %s: %s %+v", name, reject.Code, reject.Data)
-	}
-	testutil.FailErr(t, "invoke "+name, err)
-	return out
-}
-
 func satisfyFanoutPlannedAndAdvance(t *testing.T, h *Harness, ctx context.Context, sess *api.Session, runID string, legs []runstate.FanoutPlanLeg, threatModel, wantPhase string) {
 	t.Helper()
 	rows := make([]map[string]any, 0, len(legs))
@@ -342,11 +331,10 @@ func reviewerCitation(childID, agent string) api.CitationGroundingCitedEvidence 
 func satisfyWorkerCycleAndAdvance(t *testing.T, h *Harness, ctx context.Context, sess *api.Session, runID, dir string, legs []runstate.FanoutPlanLeg, holdPhase, nextPhase string) {
 	t.Helper()
 	call := coordinatorToolContext(t, h, ctx, sess, dir)
-	for i, leg := range legs {
-		invokeCoordinatorTool(t, h, ctx, call, "task", map[string]any{
-			"workflow_work_id": fmt.Sprintf("leg-%d", i+1),
-			"prompt":           leg.Prompt,
-		})
+	for i := range legs {
+		call.Identity.ToolCallID = uuid.NewString()
+		_, err := h.StartWorker(t, call, map[string]any{"workflow_work_id": fmt.Sprintf("leg-%d", i+1)})
+		testutil.FailErr(t, "start planned worker", err)
 	}
 	tasks, err := h.Workers.Tasks.ListByWorkflowRunID(ctx, runID)
 	testutil.FailErr(t, "ListByWorkflowRunID", err)

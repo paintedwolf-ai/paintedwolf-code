@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/progress/progresstest"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -83,12 +84,22 @@ func hasOfferedToolWithProps(defs []tools.ToolMeta, name string, wantProps ...st
 	return false
 }
 
+// The waits of a coordinator that wants every worker done, or enough results.
+const (
+	workersIdle = "SELECT id FROM requirements WHERE kind = 'workers_idle' AND state = 'met'"
+	sixResults  = "SELECT count(*) FROM tasks WHERE kind = 'worker' AND state = 'done' AND NOT accounted HAVING count(*) >= 6"
+)
+
+func waitsOnRecords(sql string) api.ToolCall {
+	return commandCall(uuid.NewString(), `wait "$db/records.db" "`+sql+`"`)
+}
+
 type workerRoundCounters struct {
-	requests        atomic.Int32
-	waits           atomic.Int32
-	earlyRepairs    atomic.Int32
-	finalRepairs    atomic.Int32
-	sawInstructTool atomic.Bool
+	requests     atomic.Int32
+	waits        atomic.Int32
+	earlyRepairs atomic.Int32
+	finalRepairs atomic.Int32
+	sawCommand   atomic.Bool
 }
 
 func ackHandles(t *testing.T, ctx context.Context, h *wiring.Harness, projectID, sessID string) []string {
@@ -118,7 +129,7 @@ func buildWorkerRoundCoordinatorStep(
 	h **wiring.Harness,
 	projectID string,
 	sessID string,
-	idleLeaseSettledEarly bool,
+	resumesWhileWorking bool,
 	counters *workerRoundCounters,
 	stage *atomic.Int32,
 ) func(context.Context, modelcall.CompletionRequest) modelcall.Completion {
@@ -183,11 +194,6 @@ func buildWorkerRoundCoordinatorStep(
 			return modelcall.Completion{ToolCalls: []api.ToolCall{
 				{
 					ID:   uuid.NewString(),
-					Name: "request_tools",
-					Args: map[string]any{"names": []any{"task", "instruct_worker", "wait"}},
-				},
-				{
-					ID:   uuid.NewString(),
 					Name: "command",
 					Args: (*h).PlanCommand(t, ctx, sessID, planFiveOpen),
 				},
@@ -200,29 +206,21 @@ func buildWorkerRoundCoordinatorStep(
 				args := wiring.TaskToolArgs("path-explorer", fmt.Sprintf("Audit subsystem %d.", i))
 				args["name"] = fmt.Sprintf("w%d", i)
 				args["scope"] = map[string]any{"mode": "read"}
-				calls = append(calls, api.ToolCall{
-					ID:   uuid.NewString(),
-					Name: "task",
-					Args: args,
-				})
+				calls = append(calls, wiring.RecordInsert(uuid.NewString(), recordrelations.Workers, args))
 			}
 			return modelcall.Completion{ToolCalls: calls}
 		case 2:
 			stage.Store(3)
 			counters.waits.Add(1)
-			return modelcall.Completion{ToolCalls: []api.ToolCall{{
-				ID:   uuid.NewString(),
-				Name: "wait",
-				Args: map[string]any{
-					"conditions": []any{map[string]any{"kind": "all_workers_idle"}},
-					"timeout_ms": 1800000,
-				},
-			}}}
+			if resumesWhileWorking {
+				return modelcall.Completion{ToolCalls: []api.ToolCall{waitsOnRecords(sixResults)}}
+			}
+			return modelcall.Completion{ToolCalls: []api.ToolCall{waitsOnRecords(workersIdle)}}
 		case 3:
 			stage.Store(4)
 			handles := ackHandles(t, ctx, *h, projectID, sessID)
 			wantHandles := 7
-			if idleLeaseSettledEarly {
+			if resumesWhileWorking {
 				wantHandles = 6
 			}
 			if len(handles) != wantHandles {
@@ -262,38 +260,26 @@ func buildWorkerRoundCoordinatorStep(
 				Content: "Progress update: row 1 complete; rows 2-5 still open [nonexistent.go:999].",
 			}
 		case 5:
-			if hasOfferedToolWithProps(req.Tools, "instruct_worker", "worker", "instructions") {
-				counters.sawInstructTool.Store(true)
+			if hasOfferedToolWithProps(req.Tools, "command", "command") {
+				counters.sawCommand.Store(true)
 			}
 			stage.Store(6)
 			calls := make([]api.ToolCall, 0, len(followUps))
 			for _, f := range followUps {
-				calls = append(calls, api.ToolCall{
-					ID:   uuid.NewString(),
-					Name: "instruct_worker",
-					Args: map[string]any{
-						"worker":       f.worker,
-						"instructions": f.prompt,
-					},
-				})
+				calls = append(calls, wiring.RecordInsert(uuid.NewString(), recordrelations.Instructions, map[string]any{
+					"worker_id": f.worker, "text": f.prompt,
+				}))
 			}
 			return modelcall.Completion{ToolCalls: calls}
 		case 6:
 			stage.Store(7)
 			counters.waits.Add(1)
-			return modelcall.Completion{ToolCalls: []api.ToolCall{{
-				ID:   uuid.NewString(),
-				Name: "wait",
-				Args: map[string]any{
-					"conditions": []any{map[string]any{"kind": "all_workers_idle"}},
-					"timeout_ms": 1800000,
-				},
-			}}}
+			return modelcall.Completion{ToolCalls: []api.ToolCall{waitsOnRecords(workersIdle)}}
 		case 7:
 			stage.Store(8)
 			handles := ackHandles(t, ctx, *h, projectID, sessID)
 			wantStage7 := 5
-			if idleLeaseSettledEarly {
+			if resumesWhileWorking {
 				wantStage7 = 6
 			}
 			if len(handles) != wantStage7 {
@@ -317,13 +303,13 @@ func buildWorkerRoundCoordinatorStep(
 }
 
 func TestCoordinatorContinuityThroughWorkerRoundsPublishesOnce(t *testing.T) {
-	for _, idleLeaseSettledEarly := range []bool{false, true} {
+	for _, resumesWhileWorking := range []bool{false, true} {
 		name := "workers_settle_before_wake"
-		if idleLeaseSettledEarly {
-			name = "idle_lease_settled_while_worker_runs"
+		if resumesWhileWorking {
+			name = "wait_ends_while_worker_runs"
 		}
 		t.Run(name, func(t *testing.T) {
-			runWorkerRoundContinuity(t, idleLeaseSettledEarly)
+			runWorkerRoundContinuity(t, resumesWhileWorking)
 		})
 	}
 }
@@ -343,7 +329,7 @@ func requireWorkerStarts(t *testing.T, ctx context.Context, h *wiring.Harness, s
 		messages, err := h.Store.Transcript.GetMessages(ctx, sess.ID)
 		testutil.FailErr(t, "read worker start results", err)
 		for _, m := range messages {
-			if r := m.ToolResult; r != nil && (r.Tool == "task" || r.Tool == "instruct_worker") && r.Outcome != api.ToolResultOutcomeCompleted {
+			if r := m.ToolResult; r != nil && r.Tool == "command" && r.Outcome != api.ToolResultOutcomeCompleted {
 				t.Logf("%s call %s ended as %s with codes %v", r.Tool, r.ToolCallID, r.Outcome, r.Codes)
 			}
 		}
@@ -351,7 +337,7 @@ func requireWorkerStarts(t *testing.T, ctx context.Context, h *wiring.Harness, s
 	}
 }
 
-func runWorkerRoundContinuity(t *testing.T, idleLeaseSettledEarly bool) {
+func runWorkerRoundContinuity(t *testing.T, resumesWhileWorking bool) {
 	t.Helper()
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "1")
 	var h *wiring.Harness
@@ -434,7 +420,7 @@ func runWorkerRoundContinuity(t *testing.T, idleLeaseSettledEarly bool) {
 	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureOrchestrate}, dir)
 	testutil.FailErr(t, "create session", err)
 	h.SeedProgress(t, ctx, sess.ID)
-	client.coordFn = buildWorkerRoundCoordinatorStep(t, &h, sess.ProjectID, sess.ID, idleLeaseSettledEarly, &counters, &stage)
+	client.coordFn = buildWorkerRoundCoordinatorStep(t, &h, sess.ProjectID, sess.ID, resumesWhileWorking, &counters, &stage)
 	awaitStore := &await.Store{DB: h.DB}
 	h.Start(t)
 
@@ -446,10 +432,10 @@ func runWorkerRoundContinuity(t *testing.T, idleLeaseSettledEarly bool) {
 
 	// Release the runnable workers only once w7 is parked and the parent waits.
 	var firstLease await.Lease
-	testutil.WaitFor(t, "first parent all_workers_idle lease armed while w7 parked", func() bool {
+	testutil.WaitFor(t, "first parent wait armed while w7 parked", func() bool {
 		lease, ok, leaseErr := awaitStore.ForSession(ctx, sess.ID)
 		testutil.FailErr(t, "read parent wait", leaseErr)
-		if !ok || len(lease.Conditions) == 0 || lease.Conditions[0].Kind != "all_workers_idle" {
+		if !ok || len(lease.Conditions) == 0 || lease.Conditions[0].Kind != await.ConditionProgramDone {
 			return false
 		}
 		tasks, listErr := h.Workers.Tasks.ListBySession(ctx, sess.ProjectID, sess.ID)
@@ -488,45 +474,34 @@ func runWorkerRoundContinuity(t *testing.T, idleLeaseSettledEarly bool) {
 		testutil.FailErr(t, "read pending worker results", err)
 		return len(pending) == 0
 	})
-	// The first lease must stay armed while w7 is parked.
-	stillArmed, hasFirstLease, err := awaitStore.ForSession(ctx, sess.ID)
-	testutil.FailErr(t, "recheck first parent wait lease", err)
-	if !hasFirstLease || stillArmed.ID != firstLease.ID {
-		t.Fatalf("first parent lease did not stay armed while w7 parked: ok=%t got=%s want=%s",
-			hasFirstLease, stillArmed.ID, firstLease.ID)
-	}
-
 	releaseRunningRead := func(gateFile string) {
 		t.Helper()
 		testutil.FailErr(t, "release "+gateFile, os.WriteFile(filepath.Join(dir, gateFile), []byte("go\n"), 0o600))
 	}
 
-	if idleLeaseSettledEarly {
-		winner := await.Condition{Kind: "all_workers_idle"}
-		won, settleErr := awaitStore.SettleLease(ctx, firstLease.ID, "resolved", winner)
-		testutil.FailErr(t, "settle the idle lease while a worker runs", settleErr)
-		if !won {
-			t.Fatalf("expected SettleLease on first parent lease %s to win", firstLease.ID)
+	if !resumesWhileWorking {
+		// The first lease must stay armed while w7 is parked.
+		stillArmed, hasFirstLease, err := awaitStore.ForSession(ctx, sess.ID)
+		testutil.FailErr(t, "recheck first parent wait lease", err)
+		if !hasFirstLease || stillArmed.ID != firstLease.ID {
+			t.Fatalf("first parent lease did not stay armed while w7 parked: ok=%t got=%s want=%s",
+				hasFirstLease, stillArmed.ID, firstLease.ID)
 		}
-		h.Sessions.Manager.Runner.Coordinator.CoordinatorLoop().Subscriptions.Deliveries.NotifyWatchLeaseResolved(
-			ctx, sess.ID, firstLease.ID, winner,
-		)
-	} else {
 		releaseRunningRead("w7.gate")
 	}
 
 	testutil.WaitFor(t, "follow-up batch returned", func() bool { return stage.Load() >= 7 })
 	requireWorkerStarts(t, ctx, h, sess, 2, "w2", "w3", "w4", "w5", "w6")
 
-	// Synchronize fresh second parent all_workers_idle lease independently of child parking.
+	// Synchronize fresh second parent wait independently of child parking.
 	var secondLease await.Lease
-	testutil.WaitFor(t, "fresh second parent all_workers_idle lease armed", func() bool {
+	testutil.WaitFor(t, "fresh second parent wait armed", func() bool {
 		lease, ok, leaseErr := awaitStore.ForSession(ctx, sess.ID)
 		testutil.FailErr(t, "read parent wait", leaseErr)
 		if !ok || lease.ID == firstLease.ID {
 			return false
 		}
-		if len(lease.Conditions) == 0 || lease.Conditions[0].Kind != "all_workers_idle" {
+		if len(lease.Conditions) == 0 || lease.Conditions[0].Kind != await.ConditionProgramDone {
 			return false
 		}
 		secondLease = lease
@@ -554,7 +529,7 @@ func runWorkerRoundContinuity(t *testing.T, idleLeaseSettledEarly bool) {
 	})
 	assertFiveDistinctRound2Operations(t, ctx, h, sess.ProjectID, sess.ID)
 
-	if idleLeaseSettledEarly {
+	if resumesWhileWorking {
 		// Confirm w7 was STILL parked when early draft rejection and restored instruct_worker ran.
 		w7Now, ok := h.Workers.Tasks.Get(w7Task.ID)
 		if !ok || w7Now == nil || w7Now.Status != api.WorkerStatusWaiting {
@@ -610,8 +585,8 @@ func runWorkerRoundContinuity(t *testing.T, idleLeaseSettledEarly bool) {
 		}
 	}
 
-	if !counters.sawInstructTool.Load() {
-		t.Fatal("instruct_worker with worker+instructions schema was not offered after wake")
+	if !counters.sawCommand.Load() {
+		t.Fatal("command was not offered after the wake")
 	}
 	if counters.earlyRepairs.Load() != 0 {
 		t.Fatalf("early bad citation opened %d citation repairs, want 0", counters.earlyRepairs.Load())
@@ -622,8 +597,8 @@ func runWorkerRoundContinuity(t *testing.T, idleLeaseSettledEarly bool) {
 	if counters.waits.Load() < 2 || secondLease.ID == "" || secondLease.ID == firstLease.ID {
 		t.Fatalf("waits=%d first=%s second=%s", counters.waits.Load(), firstLease.ID, secondLease.ID)
 	}
-	assertWaitLeaseWinner(t, ctx, h.DB, "first", firstLease.ID, "all_workers_idle")
-	assertWaitLeaseWinner(t, ctx, h.DB, "second", secondLease.ID, "all_workers_idle")
+	assertWaitLeaseWinner(t, ctx, h.DB, "first", firstLease.ID, await.ConditionProgramDone)
+	assertWaitLeaseWinner(t, ctx, h.DB, "second", secondLease.ID, await.ConditionProgramDone)
 	if len(publishedMsgs) != 1 {
 		t.Fatalf("published completion reports = %d, want 1", len(publishedMsgs))
 	}
@@ -651,7 +626,7 @@ func runWorkerRoundContinuity(t *testing.T, idleLeaseSettledEarly bool) {
 		t.Fatalf("persisted progress rows=%d pending=%d, want 5 rows and 0 pending", len(progSnap.Rows), pendingRows)
 	}
 	t.Logf("worker round continuity mode=%s requests=%d waits=%d early_repairs=%d final_repairs=%d publications=%d first_lease=%s second_lease=%s",
-		map[bool]string{false: "workers_settle_before_wake", true: "idle_lease_settled_while_worker_runs"}[idleLeaseSettledEarly],
+		map[bool]string{false: "workers_settle_before_wake", true: "wait_ends_while_worker_runs"}[resumesWhileWorking],
 		counters.requests.Load(), counters.waits.Load(),
 		counters.earlyRepairs.Load(), counters.finalRepairs.Load(), len(publishedMsgs), firstLease.ID, secondLease.ID)
 }

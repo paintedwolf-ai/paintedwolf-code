@@ -86,7 +86,8 @@ func changedFile(t *testing.T, p *programHost, s *commandProgramSession) string 
 	ctx := s.h.OwnerCtx(t, t.Context())
 	sess, err := s.h.Store.Sessions.Get(ctx, s.session)
 	testutil.FailErr(t, "load session", err)
-	s.h.StartWorker(t, ctx, s.h.CoordinatorToolContext(t, ctx, sess, s.dir), "implementer", "Write the third note.", "third.txt")
+	_, err = s.h.StartWorker(t, s.h.CoordinatorToolContext(t, ctx, sess, s.dir), wiring.TaskToolArgs("implementer", "Write the third note.", "third.txt"))
+	testutil.FailErr(t, "start the worker", err)
 	testutil.FailErr(t, "run the worker", wiring.DrainPendingWorkerJobs(ctx, s.h, s.project, s.session))
 	results := s.column(t, `SELECT r.id FROM worker_results r JOIN worker_jobs j ON j.id = r.worker_job_id WHERE j.parent_session_id = ?`)
 	if len(results) != 1 {
@@ -348,7 +349,8 @@ func (p *programHost) inWorker(t *testing.T, a ruledAttempt, rules string) ruled
 	ctx := s.h.OwnerCtx(t, t.Context())
 	sess, err := s.h.Store.Sessions.Get(ctx, s.session)
 	testutil.FailErr(t, "load session", err)
-	s.h.StartWorker(t, ctx, s.h.CoordinatorToolContext(t, ctx, sess, s.dir), "implementer", "Read the notes.", "notes.txt")
+	_, err = s.h.StartWorker(t, s.h.CoordinatorToolContext(t, ctx, sess, s.dir), wiring.TaskToolArgs("implementer", "Read the notes.", "notes.txt"))
+	testutil.FailErr(t, "start the worker", err)
 	jobs := s.column(t, `SELECT id FROM worker_jobs WHERE parent_session_id = ?`)
 	if len(jobs) != 1 {
 		t.Fatalf("workers' jobs = %v, want one", jobs)

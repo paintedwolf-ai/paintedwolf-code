@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
@@ -74,7 +75,7 @@ func runCompactionRestartScenario(t *testing.T, mode restartScenarioMode) {
 			coordFn: func(_ context.Context, req modelcall.CompletionRequest) modelcall.Completion {
 				step := phase1Step.Add(1)
 				t.Logf("phase1 coord step=%d msgs=%d tools=%d", step, len(req.Messages), len(req.Tools))
-				if step >= 3 {
+				if step >= 2 {
 					for i := len(req.Messages) - 1; i >= 0; i-- {
 						if req.Messages[i].Role != api.MessageRoleSystem {
 							p := req.Messages[i].Content
@@ -88,34 +89,17 @@ func runCompactionRestartScenario(t *testing.T, mode restartScenarioMode) {
 				}
 				switch step {
 				case 1:
-					return modelcall.Completion{ToolCalls: []api.ToolCall{{
-						ID:   uuid.NewString(),
-						Name: "request_tools",
-						Args: map[string]any{"names": []any{"task", "wait", "read_file"}},
-					}}}
-				case 2:
 					args := wiring.TaskToolArgs("path-explorer", "Inspect doc.txt.")
 					args["name"] = "w-recover"
 					args["scope"] = map[string]any{"mode": "read"}
-					return modelcall.Completion{ToolCalls: []api.ToolCall{{
-						ID:   uuid.NewString(),
-						Name: "task",
-						Args: args,
-					}}}
-				case 3:
+					return modelcall.Completion{ToolCalls: []api.ToolCall{wiring.RecordInsert(uuid.NewString(), recordrelations.Workers, args)}}
+				case 2:
 					if mode == restartFreshDeliveryUnderGenuineHold {
 						return modelcall.Completion{ToolCalls: []api.ToolCall{runsOnRecords(
 							"INSERT INTO user_questions(question, response_type, options) VALUES ('Confirm target scope?', 'single_choice', json_array('Proceed', 'Stop'))")}}
 					}
-					return modelcall.Completion{ToolCalls: []api.ToolCall{{
-						ID:   uuid.NewString(),
-						Name: "wait",
-						Args: map[string]any{
-							"conditions": []any{map[string]any{"kind": "all_workers_idle"}},
-							"timeout_ms": 1800000,
-						},
-					}}}
-				case 4:
+					return modelcall.Completion{ToolCalls: []api.ToolCall{waitsOnRecords(workersIdle)}}
+				case 3:
 					if mode == restartCrashGapNoHold {
 						return modelcall.Completion{Content: "Waiting for worker w-recover to complete."}
 					}
@@ -390,7 +374,7 @@ func runCompactionRestartScenario(t *testing.T, mode restartScenarioMode) {
 			return pErr == nil && len(pending) == 0
 		})
 		if mode == restartCrashGapNoHold {
-			assertWaitLeaseWinner(t, ctx2, h2.DB, "phase1-crash-gap", phase1LeaseID, "all_workers_idle")
+			assertWaitLeaseWinner(t, ctx2, h2.DB, "phase1-crash-gap", phase1LeaseID, await.ConditionProgramDone)
 		}
 		turnMu.Lock()
 		turnCount := len(distinctTurns)

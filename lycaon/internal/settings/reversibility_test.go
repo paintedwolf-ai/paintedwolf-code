@@ -135,28 +135,6 @@ func TestClassifyTierCommandUsesContainmentFact(t *testing.T) {
 	}
 }
 
-func TestCoordinatorInternalToolsNeverGate(t *testing.T) {
-	internal := []string{
-		"update_progress", "record_finding",
-		"worker_cancel",
-		"instruct_worker", "worker_history",
-		"read_findings",
-		"pack_board",
-	}
-	for _, tool := range internal {
-		if tier := settings.ClassifyTier(hitl.ProposedAction{
-			Invocation: hitl.ActionInvocation{
-				Tool: tool,
-			},
-			Scope: hitl.ActionScope{
-				ProjectDir: "/proj",
-			},
-		}); tier == settings.TierIrreversible {
-			t.Errorf("%s classifies irreversible", tool)
-		}
-	}
-}
-
 // The posture ladder itself is pinned in internal/gate/posture_test.go, beside the
 // table it reads. What settings defines is the mapping to the egress default.
 func TestEgressPostureForFollowsTheAskLine(t *testing.T) {

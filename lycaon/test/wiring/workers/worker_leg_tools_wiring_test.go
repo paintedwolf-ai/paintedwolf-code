@@ -54,9 +54,6 @@ func TestWorkerLegToolsMatchListForPrompt(t *testing.T) {
 					schema = append(schema, name)
 				}
 			}
-			if !slices.Contains(schema, "watch") || !slices.Contains(schema, "watch_control") {
-				t.Fatalf("worker catalog must retain both Watch tools: %v", schema)
-			}
 			if (agentType == orchestration.ProfileImplementer || agentType == orchestration.ProfilePathExplorer) && !slices.Contains(schema, "command") {
 				t.Fatalf("%s LegTools missing command: %v", agentType, schema)
 			}

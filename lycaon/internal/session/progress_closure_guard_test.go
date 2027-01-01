@@ -91,7 +91,7 @@ func TestProgressClosureRejectWhenArmedAndNothingClosed(t *testing.T) {
 	sess := &api.Session{ID: "root-1"}
 
 	mgr.Coordinator.ProgressClosure.Arm(t.Context(), "root-1", "job-1")
-	skip, err := closureGuardPreInvoke(t, mgr, sess, "root-1", "task")
+	skip, err := closureGuardPreInvoke(t, mgr, sess, "root-1", "workers.insert")
 	if err == nil || skip {
 		t.Fatalf("skip=%v err=%v", skip, err)
 	}
@@ -161,7 +161,7 @@ func TestProgressClosureAllowsDispatchAfterRelease(t *testing.T) {
 	mgr.Coordinator.ProgressClosure.Arm(t.Context(), "root-1", "job-1")
 	mgr.Coordinator.ProgressClosure.Release("root-1", []string{"job-1"})
 
-	block, err := closureGuardPreInvoke(t, mgr, sess, "root-1", "task")
+	block, err := closureGuardPreInvoke(t, mgr, sess, "root-1", "workers.insert")
 	if err != nil || block {
 		t.Fatalf("after release must allow; block=%v err=%v", block, err)
 	}
@@ -175,7 +175,7 @@ func TestProgressClosureRejectSilentWhenUnarmed(t *testing.T) {
 	progresstest.SeedRows(t, store, "root-1", progresstest.Item{Label: "step a"})
 	mgr := newClosureGuardManager(t, store)
 	sess := &api.Session{ID: "root-1"}
-	block, err := closureGuardPreInvoke(t, mgr, sess, "root-1", "task")
+	block, err := closureGuardPreInvoke(t, mgr, sess, "root-1", "workers.insert")
 	if err != nil || block {
 		t.Fatalf("unarmed must allow; block=%v err=%v", block, err)
 	}
@@ -204,7 +204,7 @@ func TestProgressClosureRejectSkipsWorkerChild(t *testing.T) {
 	mgr := newClosureGuardManager(t, store)
 	sess := &api.Session{ID: "child-1", ParentSessionID: "root-1"}
 	mgr.Coordinator.ProgressClosure.Arm(t.Context(), "root-1", "job-1")
-	block, err := closureGuardPreInvoke(t, mgr, sess, "root-1", "task")
+	block, err := closureGuardPreInvoke(t, mgr, sess, "root-1", "workers.insert")
 	if err != nil || block {
 		t.Fatalf("worker child must allow; block=%v err=%v", block, err)
 	}
