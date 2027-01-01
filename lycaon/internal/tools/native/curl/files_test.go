@@ -3,6 +3,7 @@ package curl
 import (
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"os"
 	"slices"
@@ -20,7 +21,12 @@ func TestCurlReviewsEveryFileTheTransferOpens(t *testing.T) {
 	var received string
 	server := fixedServer(t, func(w http.ResponseWriter, r *http.Request) {
 		data, _ := io.ReadAll(r.Body)
+		// A form's boundary is random and says nothing about the files read.
+		_, form, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 		received = string(data)
+		if boundary := form["boundary"]; boundary != "" {
+			received = strings.ReplaceAll(received, boundary, "boundary")
+		}
 		stamp(w, "text/plain")
 		_, _ = io.WriteString(w, "response")
 	})
