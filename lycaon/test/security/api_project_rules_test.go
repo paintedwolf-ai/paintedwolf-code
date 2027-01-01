@@ -53,6 +53,7 @@ rules:
 	}
 
 	session := CreateSessionForProjectHTTP(t, srv, p.ID, wire.SessionPostureBuild)
+	h.SeedProgress(t, t.Context(), session.ID)
 	_, err := h.Sessions.Manager.Submissions.Prompt(h.OwnerCtx(t, t.Context()), session.ID, "[[scn:project_rule_write]] attempt project write")
 	testutil.FailErr(t, "prompt denied write", err)
 	messages, err := h.Sessions.Manager.Runner.Transcript.GetMessages(t.Context(), session.ID)
