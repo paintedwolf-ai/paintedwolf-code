@@ -70,7 +70,7 @@ type SessionPromptCache struct {
 	turns scopedstore.LRU[*TurnAssemblyScratch]
 	// Bounded by session and consumed at BeginTurn.
 	pendingModeCauses scopedstore.LRU[[]surface.ModeTransitionCause]
-	// Bounded by session; eviction renders the rows again for the current step.
+	// Bounded by session; eviction places only the current turn's skill rows again.
 	delivered   scopedstore.LRU[*deliveredRows]
 	deliveredMu sync.Mutex
 }
