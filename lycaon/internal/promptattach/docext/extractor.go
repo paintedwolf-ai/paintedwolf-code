@@ -15,13 +15,18 @@ type Request struct {
 	Filename string
 	MIME     string
 	Bytes    []byte
+	// LeadingPages reads the first pages of a PDF that has more than the bound
+	// instead of refusing it.
+	LeadingPages bool
 }
 
 type boundedRequest struct {
 	Filename string
 	MIME     string
-	Bytes    []byte
-	Bounds   Bounds
+	// Bytes reach the worker as a file of their own.
+	Bytes        []byte `json:"-"`
+	LeadingPages bool
+	Bounds       Bounds
 }
 
 // DocumentExtractor applies one extraction budget.
@@ -55,7 +60,7 @@ func (e *DocumentExtractor) Extract(ctx context.Context, req Request) (Result, e
 	}
 	bounded := boundedRequest{
 		Filename: req.Filename, MIME: req.MIME, Bytes: req.Bytes,
-		Bounds: bounds,
+		LeadingPages: req.LeadingPages, Bounds: bounds,
 	}
 	ctx, cancel := bounds.WithTimeout(ctx)
 	defer cancel()
@@ -69,8 +74,7 @@ func (e *DocumentExtractor) Extract(ctx context.Context, req Request) (Result, e
 	if err := ctx.Err(); err != nil {
 		return Result{}, attacherr.TooLarge("document parse exceeded time bound")
 	}
-	out.Text = truncateExtractedText(out.Text, bounds.MaxExtractedBytes)
-	return out, nil
+	return out.bounded(bounds.MaxExtractedBytes), nil
 }
 
 func extractDocument(ctx context.Context, format docformat.Format, req boundedRequest) (Result, error) {

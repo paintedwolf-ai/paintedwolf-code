@@ -58,7 +58,7 @@ func extractODFDirect(format docformat.Format, req boundedRequest) (Result, erro
 	if units > maxUnits {
 		return Result{}, attacherr.TooLarge("document exceeds page/slide cap")
 	}
-	return Result{Text: strings.TrimSpace(text), UnitCount: units}, nil
+	return Result{Text: strings.TrimSpace(text), UnitCount: units, UnitsRead: units}, nil
 }
 
 func extractODFXML(raw []byte, format docformat.Format) (text string, units int, err error) {

@@ -22,11 +22,13 @@ import (
 const (
 	workerArg         = "__pw_document_extract_worker__"
 	workerRequestName = "request.json"
+	workerDocument    = "document"
 )
 
 type workerRequest struct {
-	Format docformat.Format
-	Input  boundedRequest
+	Format       docformat.Format
+	DocumentPath string
+	Input        boundedRequest
 }
 
 type workerResponse struct {
@@ -52,14 +54,19 @@ func extractInWorker(ctx context.Context, format docformat.Format, req boundedRe
 	}
 	defer func() { _ = os.RemoveAll(workerDir) }()
 	requestPath := filepath.Join(workerDir, workerRequestName)
-	if err := writeWorkerRequest(requestPath, workerRequest{Format: format, Input: req}); err != nil {
+	documentPath := filepath.Join(workerDir, workerDocument+docformat.Ext(format))
+	if err := os.WriteFile(documentPath, req.Bytes, 0o600); err != nil {
+		return Result{}, attacherr.Unsupported("document worker staging is unavailable")
+	}
+	if err := writeWorkerRequest(requestPath, workerRequest{Format: format, DocumentPath: documentPath, Input: req}); err != nil {
 		return Result{}, attacherr.Unsupported("document worker request could not be encoded")
 	}
 	requestLocation := fseffect.Location{Root: workerDir, Rel: workerRequestName}
 	output, exitCode, runErr := execpkg.Run(ctx, executable, []string{workerArg}, execpkg.ExecOpts{
-		Launch:         execpkg.HostLaunch("document_extract_worker"),
-		NoTimeout:      true,
-		MaxOutputBytes: req.Bounds.MaxExtractedBytes + 64<<10,
+		Launch:    execpkg.HostLaunch("document_extract_worker"),
+		NoTimeout: true,
+		// JSON doubles each line break and quotation mark.
+		MaxOutputBytes: 2*req.Bounds.MaxExtractedBytes + 64<<10,
 		Stdin:          &execpkg.StdinSpec{From: &requestLocation},
 		AppendEnv: []string{
 			"GOMEMLIMIT=" + strconv.FormatInt(req.Bounds.MaxWorkerMemoryBytes, 10) + "B",
@@ -108,15 +115,10 @@ func runExtractionWorker(input io.Reader) int {
 	if err := json.NewDecoder(input).Decode(&request); err != nil {
 		return 2
 	}
-	workerDir, err := os.MkdirTemp("", "pw-document-worker-output-*")
-	if err != nil {
-		return 2
-	}
-	defer func() { _ = os.RemoveAll(workerDir) }()
 	if err := applyWorkerMemoryLimit(request.Input.Bounds.MaxWorkerMemoryBytes); err != nil {
 		return 2
 	}
-	result, err := extractBuiltInDirect(request.Format, request.Input, workerDir)
+	result, err := extractBuiltInDirect(request)
 	response := workerResponse{Result: result}
 	if err != nil {
 		response.ErrorCode = attacherr.CodeOf(err)
@@ -130,31 +132,35 @@ func runExtractionWorker(input io.Reader) int {
 			response.ErrorMessage = err.Error()
 		}
 	}
-	if err := json.NewEncoder(os.Stdout).Encode(response); err != nil {
+	encoder := json.NewEncoder(os.Stdout)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(response); err != nil {
 		return 3
 	}
 	return 0
 }
 
-func extractBuiltInDirect(format docformat.Format, req boundedRequest, workerDir string) (Result, error) {
+func extractBuiltInDirect(request workerRequest) (Result, error) {
+	format, req := request.Format, request.Input
 	switch format {
 	case docformat.PDF, docformat.DOCX, docformat.XLSX, docformat.PPTX, docformat.ODT:
-		return extractTabulaDirect(format, req, workerDir)
-	case docformat.ODS, docformat.ODP:
+		return extractTabulaDirect(format, req, request.DocumentPath)
+	case docformat.ODS, docformat.ODP, docformat.RTF:
+		raw, err := os.ReadFile(request.DocumentPath)
+		if err != nil {
+			return Result{}, attacherr.Unsupported("could not read the staged document")
+		}
+		req.Bytes = raw
+		if format == docformat.RTF {
+			return extractRTFDirect(req)
+		}
 		return extractODFDirect(format, req)
-	case docformat.RTF:
-		return extractRTFDirect(req)
 	default:
 		return Result{}, attacherr.Unsupported("document worker does not support this format")
 	}
 }
 
-func extractTabulaDirect(format docformat.Format, req boundedRequest, workerDir string) (Result, error) {
-	path, cleanup, err := writeTemp(workerDir, format, req.Bytes)
-	if err != nil {
-		return Result{}, attacherr.Unsupported("could not stage document bytes")
-	}
-	defer cleanup()
+func extractTabulaDirect(format docformat.Format, req boundedRequest, path string) (Result, error) {
 	ex := tabula.Open(path)
 	count, err := ex.PageCount()
 	if err != nil {
@@ -164,25 +170,27 @@ func extractTabulaDirect(format docformat.Format, req boundedRequest, workerDir 
 	if format == docformat.PPTX {
 		maxUnits = req.Bounds.MaxSlides
 	}
+	read := count
 	if count > maxUnits {
-		return Result{}, attacherr.TooLarge("document exceeds page/slide cap")
+		if format != docformat.PDF || !req.LeadingPages {
+			return Result{}, attacherr.TooLarge("document exceeds page/slide cap")
+		}
+		read = maxUnits
+		ex = ex.PageRange(1, read)
 	}
 	text, _, err := ex.Text()
 	if err != nil {
 		return Result{}, attacherr.Unsupported("document extract failed")
 	}
 	text = strings.TrimSpace(text)
-	text = truncateExtractedText(text, req.Bounds.MaxExtractedBytes)
-	out := Result{Text: text, UnitCount: count}
-	if text == "" && (format == docformat.PDF || format == docformat.PPTX) {
-		out.ScannedNoText = true
-	}
-	return out, nil
+	scanned := text == "" && (format == docformat.PDF || format == docformat.PPTX)
+	return Result{Text: text, UnitCount: count, UnitsRead: read, ScannedNoText: scanned}.bounded(req.Bounds.MaxExtractedBytes), nil
 }
 
-func truncateExtractedText(text string, maxBytes int) string {
-	if maxBytes <= 0 || len(text) <= maxBytes {
-		return text
+// bounded cuts the text to maxBytes.
+func (r Result) bounded(maxBytes int) Result {
+	if maxBytes > 0 && len(r.Text) > maxBytes {
+		r.Text, r.TextCut = runeclamp.CutBytes(r.Text, maxBytes), true
 	}
-	return runeclamp.CutBytes(text, maxBytes)
+	return r
 }

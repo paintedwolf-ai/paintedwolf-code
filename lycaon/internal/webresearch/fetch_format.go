@@ -143,6 +143,15 @@ func writeFooter(b *strings.Builder, res FetchURLResult, totalLines int) {
 		fmt.Fprintf(b, " | %d lines, %d bytes", totalLines, len(res.Text))
 	}
 	b.WriteString("\n")
+	b.WriteString(extentLine(res))
+}
+
+// extentLine says which part of the source the text covers, when not all.
+func extentLine(res FetchURLResult) string {
+	if res.Extent == "" {
+		return ""
+	}
+	return "read: " + res.Extent + "\n"
 }
 
 func fetchResultCacheEntry(res FetchURLResult, ext string) tooloutput.FetchCacheEntry {
@@ -154,6 +163,7 @@ func fetchResultCacheEntry(res FetchURLResult, ext string) tooloutput.FetchCache
 		Body:        res.Text,
 		Ext:         ext,
 		Markdown:    res.Markdown,
+		Extent:      res.Extent,
 	}
 }
 
@@ -165,6 +175,7 @@ func fetchResultFromCache(entry tooloutput.FetchCacheEntry) FetchURLResult {
 		Title:       entry.Title,
 		Text:        entry.Body,
 		Markdown:    entry.Markdown,
+		Extent:      entry.Extent,
 	}
 }
 
@@ -175,6 +186,9 @@ func fetchCacheExt(res FetchURLResult) string {
 	// The declared media type selects the outline grammar for extensionless URLs.
 	if jsonMediaType(res.ContentType) {
 		return "json"
+	}
+	if _, ok := fetchDocumentFormat(res.ContentType, "", nil); ok {
+		return "txt"
 	}
 	if u, err := url.Parse(res.URL); err == nil {
 		if e := path.Ext(u.Path); len(e) > 1 {

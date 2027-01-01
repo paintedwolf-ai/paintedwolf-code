@@ -10,29 +10,40 @@ when: paintedwolf.rejection_code == "FETCH_URL_TYPE_UNSUPPORTED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:fetch_url
-message: fetch_url cannot read this content type
-what: 'fetch_url cannot read Content-Type {{ paintedwolf.content_type }}.'
-cause: '{% if paintedwolf.reason_cause %}{{ paintedwolf.reason_cause }}{% else %}The source is neither readable text nor a supported image.{% endif %}'
+message: fetch_url cannot read this source
+what: 'fetch_url could not read this {% if paintedwolf.content_type %}`{{ paintedwolf.content_type }}` {% endif %}source.'
+cause: '{% if paintedwolf.reason_cause %}{{ paintedwolf.reason_cause }}{% else %}The source is neither readable text nor a supported document or image.{% endif %}'
 why: Fetch produces research evidence without writing project files.
 fix: 'Choose a readable source for the claim, or report the format limitation. {{ paintedwolf.next_steps }}'
 instead: Use supported evidence or report the gap.
 x-paintedwolf-reasons:
   fact: paintedwolf.rejection_reason
-  values: [binary_sniff, content_type, extension, octet_stream, unknown]
+  values: [binary_sniff, content_type, document_too_complex, document_unreadable, document_without_text, extension, octet_stream, unknown]
   words:
     binary_sniff:
       cause: The response body contains binary data rather than readable text.
     content_type:
-      cause: The declared media type is neither readable text nor a supported image.
+      cause: The declared media type is neither readable text nor a supported document or image.
+    document_too_complex:
+      cause: Reading this document needed more memory or time than the host gives one document.
+    document_unreadable:
+      cause: The document is damaged, protected by a password, or not built like its format.
+    document_without_text:
+      cause: The document's pages are pictures without any text, as in a scan.
     extension:
       cause: The URL extension names an unsupported binary or archive format.
     octet_stream:
       cause: The response was served as raw binary data (application/octet-stream).
     unknown:
-      cause: The response format is not recognized as readable text or a supported image.
+      cause: The response format is not recognized as readable text or a supported document or image.
 x-paintedwolf-scenarios:
   - id: default
     vars:
       content_type: application/zip
       reason: content_type
+      tool: fetch_url
+  - id: document_without_text
+    vars:
+      content_type: application/pdf
+      reason: document_without_text
       tool: fetch_url

@@ -134,15 +134,16 @@ func fetchURLTextTool(ctx context.Context, a fetchURLToolArgs, rawURL string) (s
 	cached := hit
 	if hit {
 		res = fetchResultFromCache(entry)
-		if class, reason := classifyFetchMIME(res.ContentType, rawURLPath(res.URL), []byte(res.Text)); class != mimeTextual {
-			return "", nil, &toolrejection.ToolReject{Code: policycode.FetchUrlTypeUnsupported, Data: map[string]any{"content_type": mediaTypeOnly(res.ContentType), "reason": reason}}
+		if class, reason := classifyFetchMIME(res.ContentType, rawURLPath(res.URL), []byte(res.Text)); class != mimeTextual && class != mimeDocument {
+			return "", nil, fetchTypeReject(res.ContentType, reason)
 		}
 	} else {
 		release, err := acquireFetchBudget(ctx, a, rawURL)
 		if err != nil {
 			return "", nil, err
 		}
-		body, err := a.Crawler.fetchBytes(ctx, FetchOptions{URL: rawURL})
+		limits := a.Budget.limits.Read
+		body, err := a.Crawler.fetchBytes(ctx, FetchOptions{URL: rawURL, Read: limits})
 		release()
 		if err != nil {
 			return "", nil, err
@@ -151,10 +152,13 @@ func fetchURLTextTool(ctx context.Context, a fetchURLToolArgs, rawURL string) (s
 		if class == mimeVisual {
 			return handleFetchVisual(ctx, a, body)
 		}
-		if class != mimeTextual {
-			return "", nil, &toolrejection.ToolReject{Code: policycode.FetchUrlTypeUnsupported, Data: map[string]any{"content_type": mediaTypeOnly(body.ContentType), "reason": reason}}
+		if class != mimeTextual && class != mimeDocument {
+			return "", nil, fetchTypeReject(body.ContentType, reason)
 		}
-		res = fetchTextResult(body)
+		res, err = a.Crawler.convert(ctx, body, class, limits)
+		if err != nil {
+			return "", nil, err
+		}
 		fetched = &res
 		ext = fetchCacheExt(res)
 		// Redirecting URLs retain the caller's cache key.
@@ -164,7 +168,7 @@ func fetchURLTextTool(ctx context.Context, a fetchURLToolArgs, rawURL string) (s
 	stateFetchStatus(a.Tctx, res.Status)
 	if a.Offset > 0 && a.Limit > 0 {
 		noteRetrievedFrom(a.Tctx, res.URL)
-		return FormatFetchRange(res.URL, res.Text, a.Offset, a.Limit), fetched, nil
+		return FormatFetchRange(res.URL, res.Text, a.Offset, a.Limit) + extentLine(res), fetched, nil
 	}
 	var outline fileoutline.Result
 	if len(res.Text) > inlineFullMaxBytes {
@@ -199,11 +203,14 @@ func mapFetchToolErr(err error) error {
 		return &toolrejection.ToolReject{
 			Code: policycode.FetchUrlBodyTooLarge,
 			Data: map[string]any{
-				"bytes":          tooLarge.Actual,
 				"max_bytes":      tooLarge.Limit,
 				"resource_limit": true,
 			},
 		}
+	}
+	var unreadable *unreadableTypeError
+	if errors.As(err, &unreadable) {
+		return fetchTypeReject(unreadable.contentType, unreadable.reason)
 	}
 	var invalidURL *InvalidURLError
 	if errors.As(err, &invalidURL) {
@@ -220,6 +227,13 @@ func mapFetchToolErr(err error) error {
 		}
 	}
 	return err
+}
+
+func fetchTypeReject(contentType, reason string) error {
+	return &toolrejection.ToolReject{
+		Code: policycode.FetchUrlTypeUnsupported,
+		Data: map[string]any{"content_type": mediaTypeOnly(contentType), "reason": reason},
+	}
 }
 
 func acquireFetchBudget(ctx context.Context, a fetchURLToolArgs, rawURL string) (func(), error) {
