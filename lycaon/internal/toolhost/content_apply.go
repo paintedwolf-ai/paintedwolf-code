@@ -36,14 +36,14 @@ type ContentApplyService struct {
 	PhaseSrc SessionContentReviewSource
 }
 
-// RequiresReview reports whether tool/path needs content_apply under merged
-// policy. An error means the policy is unknown, so the change must not land.
+// RequiresReview reports whether a change of path's text by tool needs
+// content_apply under merged policy. An error means the policy is unknown, so the change must not land.
 func (s *ContentApplyService) RequiresReview(ctx context.Context, sessionID, projectDir, tool, path string) (bool, error) {
 	if s == nil || s.Mgr == nil || s.Review == nil {
 		return false, nil
 	}
 	cfg := s.Review.Get(llm.SettingsScopeProject, projectDir)
-	if toolcontract.MutatesContent(tool) && cfg.MatchesReviewPath(tool, path) {
+	if cfg.MatchesReviewPath(tool, path) {
 		return true, nil
 	}
 	if s.PhaseSrc == nil {
@@ -97,8 +97,12 @@ func reviewGlobMatch(pattern, path string) bool {
 }
 
 // GateApply blocks until the user resolves content_apply, then returns the one
-// host-composed byte sequence the native tool may write.
+// host-composed byte sequence the native tool may write. Text that stays as it
+// is needs no decision.
 func (s *ContentApplyService) GateApply(ctx context.Context, tool, path string, before *string, after string, tctx tools.ToolContext) (string, error) {
+	if before != nil && *before == after {
+		return after, nil
+	}
 	review, err := s.RequiresReview(ctx, tctx.Identity.SessionID, tctx.ActiveRootPath(), tool, path)
 	if err != nil {
 		return "", err
@@ -137,7 +141,6 @@ func (s *ContentApplyService) GateApply(ctx context.Context, tool, path string, 
 	resp, err := s.Mgr.RequestCheckpoint(ctx, hitl.CheckpointRequest{
 		SessionID:    tctx.Identity.SessionID,
 		Kind:         api.CheckpointKindContentApply,
-		Title:        fmt.Sprintf("Review edit: %s", path),
 		ProjectID:    tctx.Identity.ProjectID,
 		ContentApply: payload,
 	})
