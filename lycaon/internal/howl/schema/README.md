@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 290d6e58a1bead4f7091812fe77b63254778818082071cf0472cad9cc8d79dc2
+DDL SHA-256 bb5101d71f613b7062258907c62124dd4d8c81314b0306f5c7153240badef7de
 
 Generated from [schema.sql](schema.sql). Run `./task codegen:workspace-schema` to regenerate this reference.
 
