@@ -39987,10 +39987,10 @@ index 0000000000000000000000000000000000000000..2e6866c96d9367c9deafb9f92e2a862c
 +}
 diff --git b/parse_work_test.go b/parse_work_test.go
 new file mode 100644
-index 0000000000000000000000000000000000000000..5f67cfa30759052be2eec76113a7f882e20d2233
+index 0000000000000000000000000000000000000000..7b01ad93c0e6ffb35f57f450a9db10d318fa42b9
 --- /dev/null
 +++ b/parse_work_test.go
-@@ -0,0 +1,77 @@
+@@ -0,0 +1,144 @@
 +package gotreesitter
 +
 +import (
@@ -40067,6 +40067,73 @@ index 0000000000000000000000000000000000000000..5f67cfa30759052be2eec76113a7f882
 +			}
 +		}
 +	})
++}
++
++// stoppedTokenSource reaches a limit while it reads, and then ends the text.
++type stoppedTokenSource struct {
++	parser *Parser
++	tokens []Token
++	end    uint32
++}
++
++func (s *stoppedTokenSource) Next() Token {
++	if len(s.tokens) == 0 {
++		s.parser.markActiveParseStopped(ParseStopTimeout)
++		return Token{StartByte: s.end, EndByte: s.end}
++	}
++	tok := s.tokens[0]
++	s.tokens = s.tokens[1:]
++	return tok
++}
++
++// A limit that ends the text inside a step stays the reason, whether the parser
++// takes the shorter text or not.
++func TestAStopInsideAStepStaysTheReason(t *testing.T) {
++	number := Token{Symbol: 1, StartByte: 0, EndByte: 1}
++	plus := Token{Symbol: 2, StartByte: 1, EndByte: 2}
++	for source, tokens := range map[string][]Token{
++		"1":  {number},
++		"1+": {number, plus},
++		"+":  {{Symbol: 2, StartByte: 0, EndByte: 1}},
++	} {
++		parser := NewParser(buildArithmeticLanguage())
++		parser.SetTimeoutMicros(1 << 40)
++		tree, err := parser.ParseWithTokenSource([]byte(source), &stoppedTokenSource{parser: parser, tokens: tokens, end: uint32(len(source))})
++		if err != nil {
++			t.Fatalf("%q: %v", source, err)
++		}
++		if got := tree.ParseStopReason(); got != ParseStopTimeout {
++			t.Errorf("%q: the parse reports %q after a timeout", source, got)
++		}
++		tree.Release()
++	}
++}
++
++// A hidden token that is missing beside or instead of the visible one keeps the
++// wrapper: only a visible leaf that stands alone takes the alias itself.
++func TestOnlyALoneVisibleLeafTakesTheAlias(t *testing.T) {
++	meta := []SymbolMetadata{{Name: "EOF"}, {Name: "_hidden"}, {Name: "word", Visible: true}, {Name: "_end"}, {Name: "name", Visible: true, Named: true}}
++	leaf := func(symbol Symbol, missing bool) *Node {
++		n := &Node{symbol: symbol}
++		n.setMissing(missing)
++		return n
++	}
++	for name, c := range map[string]struct {
++		children []*Node
++		takes    bool
++	}{
++		"visible leaf":                       {[]*Node{leaf(2, false)}, true},
++		"visible leaf, hidden token":         {[]*Node{leaf(2, false), leaf(3, false)}, true},
++		"visible leaf, hidden missing token": {[]*Node{leaf(2, false), leaf(3, true)}, false},
++		"hidden missing token":               {[]*Node{leaf(3, true)}, false},
++		"hidden token":                       {[]*Node{leaf(3, false)}, false},
++		"two visible leaves":                 {[]*Node{leaf(2, false), leaf(2, false)}, false},
++	} {
++		wrapper := &Node{symbol: 1, children: []*Node{{symbol: 1, children: c.children}}}
++		if got := flattenedVisibleAliasTarget(wrapper, meta, 4, len(meta)); (got != nil) != c.takes || got != nil && got != c.children[0] {
++			t.Errorf("%s: %v takes the alias", name, got)
++		}
++	}
 +}
 diff --git a/parser.go b/parser.go
 index 470750f04a2bd2fe9827b3f4ee6e46a1bbb7f7f5..1c7a2eaf3f8b0399d911176db5746bb7d23561e6 100644
@@ -42006,7 +42073,7 @@ index 2a519e919288ec85fee7ff4aece79c51c0861a7c..a869bfe51aa50936daaee0607614defa
  	}
  	if got, want := unsafe.Offsetof(Tree{}.recoveryNodeMemoPeakTier), unsafe.Offsetof(Tree{}.released)+1; got != want {
 diff --git a/parser_reduce.go b/parser_reduce.go
-index 1c24469d8fe4fbd7772372064e774c571f7be008..bd55e7246ae3e02b61472e77a8219719bcb11840 100644
+index 1c24469d8fe4fbd7772372064e774c571f7be008..e763302c479060a00ca1be27eb153c4265950079 100644
 --- a/parser_reduce.go
 +++ b/parser_reduce.go
 @@ -1,7 +1,6 @@
@@ -42553,14 +42620,29 @@ index 1c24469d8fe4fbd7772372064e774c571f7be008..bd55e7246ae3e02b61472e77a8219719
  		dst[out] = n
  		return out + 1
  	}
-@@ -9097,61 +9154,65 @@ func flattenedVisibleAliasTarget(n *Node, symbolMeta []SymbolMetadata, preserved
+@@ -8986,7 +9043,7 @@ func aliasedNodeInArena(arena *nodeArena, lang *Language, n *Node, alias Symbol)
+ 
+ 	if lang != nil {
+ 		if idx := int(n.symbol); idx < len(lang.SymbolMetadata) && !lang.SymbolMetadata[n.symbol].Visible {
+-			if child := flattenedVisibleAliasTarget(n, lang.SymbolMetadata, nil, alias, int(lang.TokenCount)); child != nil {
++			if child := flattenedVisibleAliasTarget(n, lang.SymbolMetadata, alias, int(lang.TokenCount)); child != nil {
+ 				n = child
+ 			} else {
+ 				n = materializeHiddenNodeForAlias(arena, lang, n)
+@@ -9093,65 +9150,70 @@ func materializeAnonymousLeafAliasWrapper(arena *nodeArena, lang *Language, n *N
+ 	return wrapper
+ }
+ 
+-func flattenedVisibleAliasTarget(n *Node, symbolMeta []SymbolMetadata, preservedHidden []bool, alias Symbol, tokenCount int) *Node {
++func flattenedVisibleAliasTarget(n *Node, symbolMeta []SymbolMetadata, alias Symbol, tokenCount int) *Node {
  	if n == nil || hiddenTreeHasFieldIDs(n) {
  		return nil
  	}
 -	if countFlattenedHiddenChildren(n, symbolMeta, preservedHidden) != 1 {
 +	root := n
-+	n, _ = loneStructuralDescendant(root, symbolMeta, preservedHidden)
-+	if n == nil {
++	n, _ = loneStructuralDescendant(root, symbolMeta)
++	// A hidden missing token counts as a descendant but takes no alias.
++	if n == nil || !symbolStructuralForHiddenFlattening(n.symbol, symbolMeta, nil) {
  		return nil
  	}
 -	root := n
@@ -42640,15 +42722,15 @@ index 1c24469d8fe4fbd7772372064e774c571f7be008..bd55e7246ae3e02b61472e77a8219719
 +
 +// loneStructuralDescendant returns the only node that flattening n leaves. It
 +// visits each node once: hidden repeats nest as deep as they are long.
-+func loneStructuralDescendant(n *Node, symbolMeta []SymbolMetadata, preservedHidden []bool) (lone *Node, several bool) {
++func loneStructuralDescendant(n *Node, symbolMeta []SymbolMetadata) (lone *Node, several bool) {
 +	if n == nil {
 +		return nil, false
 +	}
-+	if symbolStructuralForHiddenFlattening(n.symbol, symbolMeta, preservedHidden) {
++	if nodeStructuralForHiddenFlattening(n, symbolMeta, nil) {
 +		return n, false
 +	}
 +	for _, child := range n.children {
-+		found, more := loneStructuralDescendant(child, symbolMeta, preservedHidden)
++		found, more := loneStructuralDescendant(child, symbolMeta)
 +		if more || found != nil && lone != nil {
 +			return nil, true
  		}
