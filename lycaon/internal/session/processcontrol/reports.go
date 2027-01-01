@@ -125,14 +125,14 @@ func endedRunLine(handle string, run processruns.EndedAttempt) string {
 }
 
 // ProcessCompletion reads what the current attempt of a session's handle
-// reported.
+// reported. A terminal has no recorded run, so its report is for attempt 0.
 func (m *Service) ProcessCompletion(ctx context.Context, sessionID, handle string) (watch.ProcessCompletionFact, bool, error) {
 	handle = strings.TrimSpace(handle)
 	fact := watch.ProcessCompletionFact{Handle: handle}
 	err := m.database.QueryRowContext(ctx, `
 		SELECT occurrence_id, outcome, code, digest FROM command_completions
 		WHERE session_id = ? AND handle = ?
-		  AND attempt = (SELECT MAX(run.attempt) FROM process_runs run WHERE run.handle = command_completions.handle)
+		  AND attempt = COALESCE((SELECT MAX(run.attempt) FROM process_runs run WHERE run.handle = command_completions.handle), 0)
 	`, sessionID, handle).Scan(&fact.OccurrenceID, &fact.Outcome, &fact.Code, &fact.Report)
 	if errors.Is(err, sql.ErrNoRows) {
 		return watch.ProcessCompletionFact{}, false, nil
