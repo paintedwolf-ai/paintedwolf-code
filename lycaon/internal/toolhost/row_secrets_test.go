@@ -1,6 +1,8 @@
 package toolhost
 
 import (
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,7 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools/native/command"
 )
 
 // A row's text keeps the reference of a secret that the command states, in
@@ -59,12 +61,17 @@ func TestARowKeepsTheReferenceThatACommandStates(t *testing.T) {
 				}
 				return
 			}
-			reject := toolrejection.AsToolReject(err)
-			if reject == nil || reject.Code != policycode.SecretValueOpaque || len(bodies) != 0 {
-				t.Fatalf("rows %q, error %v: %s", bodies, err, out)
+			testutil.FailErr(t, "run the command", err)
+			var outcome command.ProgramOutcome
+			testutil.FailErr(t, "decode program outcome", json.Unmarshal([]byte(out), &outcome))
+			if outcome.Refusal == nil || outcome.Refusal.Code != policycode.SecretValueOpaque.String() || len(bodies) != 0 {
+				t.Fatalf("rows %q, outcome %s", bodies, out)
 			}
-			if tables, _ := reject.Data["secret_row_tables"].([]string); strings.Join(tables, " ") != "host_resources shared_findings" {
-				t.Errorf("the refusal names %v", reject.Data)
+			if strings.Contains(out, "paintedwolf-marked") {
+				t.Errorf("a stand-in is in the result: %s", out)
+			}
+			if got := fmt.Sprint(outcome.Refusal.Details["secret_row_tables"]); got != "[host_resources shared_findings]" {
+				t.Errorf("the refusal names %s", got)
 			}
 		})
 	}
