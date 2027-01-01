@@ -203,7 +203,7 @@ func TestClosedWorkerAdviceStartsAWorker(t *testing.T) {
 			if base != "" {
 				args["scope"].(map[string]any)["base_overlay_id"] = base
 			}
-			err := f.h.Sessions.Manager.Coordinator.Guards.BeforeWorkerRow(f.ctx, f.sess.ID, args, nil)
+			err = f.h.Sessions.Manager.Coordinator.Guards.BeforeWorkerRow(f.ctx, f.sess.ID, args, nil)
 			testutil.FailErr(t, "admit the replacement worker", err)
 			f.scripts.Push("implementer", commandCall(uuid.NewString(), "cat source.txt > copy.txt"), delivers("complete", "Copied source."))
 			f.starts(args)
