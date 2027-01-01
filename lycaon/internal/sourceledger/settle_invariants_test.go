@@ -626,19 +626,20 @@ func TestWindowWithoutItsStartObservedNothing(t *testing.T) {
 	}
 }
 
-// Once the watcher has delivered everything, a window's start and end rest on
-// what it reported and check no file again.
+// Once the watcher has delivered everything, a window's start and end check no
+// file's content again, and take no pass at all where its word is proof.
 func TestWindowOnASettledWatcherChecksNoFileAgain(t *testing.T) {
 	ctx := t.Context()
 	store, root := setupCommandWindowStartLedger(t, ctx, func(t testing.TB, root string) {
 		repochangetest.ControlStream(t, root, repochange.SettleQuiet)
 		repochangetest.Watch(t, root)
 	}, sourcesnapshot.QuietWait)
+	proof := sourcesnapshot.ChangeTokenTrusted([]sourcesnapshot.Root{{Path: root}})
 	for _, moment := range []string{"start", "end"} {
 		req, err := store.Commands.boundaryRequest(ctx, "p1", onDiskRoots(root))
 		testutil.FailErr(t, "request at the "+moment, err)
-		if req.Force || req.Verify == sourcesnapshot.VerifyContent {
-			t.Errorf("%s request = force %v, verify %q, want the remembered changes", moment, req.Force, req.Verify)
+		if req.Force == proof || req.Verify == sourcesnapshot.VerifyContent {
+			t.Errorf("%s request = force %v, verify %q, with delivery proven %v", moment, req.Force, req.Verify, proof)
 		}
 		writeRootFile(t, root, "gen.txt", "generated\n")
 		deliverWrites(ctx, root, "gen.txt")

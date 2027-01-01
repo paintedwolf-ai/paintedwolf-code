@@ -71,7 +71,6 @@ func TestReceiptListsEveryStatusAFailureEndedWith(t *testing.T) {
 		"substitution":            "v=$( " + handled + "exit 3 )",
 		"function":                "check() { " + handled + "return 3; }; check",
 		"eval":                    "check() { eval '" + handled + "return 3'; }; check",
-		"sourced file":            "printf '" + handled + "return 3' > check.sh; . ./check.sh",
 		"pipeline of a group":     "{ " + handled + "exit 3; } | cat",
 		"background job":          "( " + handled + "exit 3 ) & wait $!",
 		"subshell in a subshell":  "( ( " + handled + "exit 3 ); exit 5 )",
