@@ -2,7 +2,6 @@ package oar
 
 import (
 	"context"
-	"maps"
 	"strings"
 	"testing"
 
@@ -75,34 +74,35 @@ func TestMutationBrokeParseFixEndsWithCompleteActionAcrossSurfaces(t *testing.T)
 	pipeline.EnableAnchor(AnchorToolRejected)
 
 	cases := []struct {
-		name    string
-		tool    string
-		code    policycode.Code
-		offered bool
-		lacks   map[string]any
-		want    bool
+		name           string
+		tool           string
+		commandSurface bool
+		teeReachable   bool
+		program        bool
 	}{
-		{name: "command", tool: "command", code: policycode.MutationBrokeParse, offered: true, want: true},
-		{name: "python", tool: "python", code: policycode.MutationBrokeParse, offered: true, want: true},
-		{name: "a call without the argument", tool: "restore_version", code: policycode.MutationBrokeParse},
-		{name: "a repair that does not improve", tool: "command", code: policycode.MutationRepairNotImproved, offered: true, want: true},
-		{name: "a parser timeout", tool: "command", code: policycode.MutationParseIncomplete, offered: true, lacks: map[string]any{"parse_timed_out": true}, want: true},
-		{name: "a canceled call", tool: "command", code: policycode.MutationParseIncomplete, offered: true, lacks: map[string]any{"parse_canceled": true}},
-		{name: "a failed parser", tool: "python", code: policycode.MutationParseFailed, offered: true, want: true},
+		{name: "direct_mutation_surface", tool: "write", commandSurface: false, teeReachable: false},
+		{name: "command_surface_with_tee", tool: "command", commandSurface: true, teeReachable: true},
+		{name: "command_surface_without_tee", tool: "command", commandSurface: true, teeReachable: false},
+		{name: "python_program_with_tee", tool: "python", program: true, teeReachable: true},
+		{name: "python_program_without_tee", tool: "python", program: true},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			gc := NewGuardContext()
 			gc.Invocation.Tool = tc.tool
-			gc.ObservedRejectCode = tc.code
-			RegisterRecoveryProvider(gc, KeySyntaxOverrideOffered, func(*GuardContext) bool { return tc.offered })
-			data := map[string]any{"path": "app.py", "parse_error": "line 2: missing token", "mutation_new_path": false}
-			maps.Copy(data, tc.lacks)
-			gc.PutRejectData(tc.code.String(), data)
+			gc.ObservedRejectCode = policycode.MutationBrokeParse
+			RegisterRecoveryProvider(gc, KeyCommandTeeReachable, func(*GuardContext) bool { return tc.teeReachable })
+			gc.PutRejectData("MUTATION_BROKE_PARSE", map[string]any{
+				"path":                     "app.py",
+				"parse_error":              "line 2: missing token",
+				"mutation_new_path":        false,
+				"syntax_override_commands": "tee",
+				"program_effects_final":    tc.program,
+			})
 			result, err := pipeline.EvaluateBlock(context.Background(), AnchorToolRejected, gc)
 			testutil.FailErr(t, "evaluate", err)
-			if !result.Enforced || result.Decision == nil || result.Decision.Code != tc.code {
+			if !result.Enforced || result.Decision == nil || result.Decision.Code != policycode.MutationBrokeParse {
 				t.Fatalf("missing mutation rejection: %#v", result)
 			}
 			fix := strings.TrimSpace(result.Decision.Copy["fix"])
@@ -112,8 +112,16 @@ func TestMutationBrokeParseFixEndsWithCompleteActionAcrossSurfaces(t *testing.T)
 			if strings.HasSuffix(fix, ",") || !strings.HasSuffix(fix, ".") {
 				t.Fatalf("rendered fix ends mid-sentence: %q", fix)
 			}
-			if offered := strings.Contains(fix, "`syntax_override_reason`"); offered != tc.want {
-				t.Fatalf("argument offered = %v, want %v: %q", offered, tc.want, fix)
+			if !strings.Contains(strings.ToLower(fix), "syntax") && !strings.Contains(strings.ToLower(fix), "fix") && !strings.Contains(strings.ToLower(fix), "edit") && !strings.Contains(strings.ToLower(fix), "write") {
+				t.Fatalf("%s: rendered fix lost correction action: %q", tc.name, fix)
+			}
+			hasTee := strings.Contains(fix, "tee")
+			wantTee := (tc.commandSurface || tc.program) && tc.teeReachable
+			if hasTee != wantTee {
+				t.Fatalf("%s: fix tee offer = %v, want %v: %q", tc.name, hasTee, wantTee, fix)
+			}
+			if offered := strings.Contains(fix, "`syntax_override_reason`"); offered != (!tc.commandSurface && !tc.program) {
+				t.Fatalf("%s: an argument the call lacks is offered, or its own is not: %q", tc.name, fix)
 			}
 		})
 	}

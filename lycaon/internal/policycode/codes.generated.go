@@ -171,7 +171,6 @@ var (
 	DoomLoopRepeat                              = Code{"DOOM_LOOP_REPEAT", api.ToolResultUiVisibilityBenign}
 	DoomLoopRepeatWarn                          = Code{"DOOM_LOOP_REPEAT_WARN", api.ToolResultUiVisibilityBenign}
 	DraftVersionSuperseded                      = Code{"DRAFT_VERSION_SUPERSEDED", api.ToolResultUiVisibilityBenign}
-	EditDidNotMatch                             = Code{"EDIT_DID_NOT_MATCH", api.ToolResultUiVisibilityBenign}
 	EditFileTooLarge                            = Code{"EDIT_FILE_TOO_LARGE", api.ToolResultUiVisibilityBenign}
 	EditOldStringAmbiguous                      = Code{"EDIT_OLD_STRING_AMBIGUOUS", api.ToolResultUiVisibilityBenign}
 	EditOldStringNotFound                       = Code{"EDIT_OLD_STRING_NOT_FOUND", api.ToolResultUiVisibilityBenign}

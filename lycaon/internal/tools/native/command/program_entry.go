@@ -179,9 +179,6 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	if err != nil {
 		return "", err
 	}
-	if ctx, err = tools.WithSyntaxOverride(ctx, args); err != nil {
-		return "", err
-	}
 	ctx = sandbox.WithSessionID(ctx, tc.Identity.SessionID)
 	if r == nil || r.Executor == nil || r.Recorder == nil || r.Evaluate == nil || r.Supervisor == nil || r.Sessions == nil || r.Projector == nil || r.Provenance == nil || r.SourceObserver == nil {
 		return "", fmt.Errorf("command program runtime is not configured")

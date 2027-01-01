@@ -707,9 +707,6 @@ func runBoundedWorkerRejectionMatrix(
 		}
 	}
 
-	if err := sweepSyntaxRefusals(ctx, harness, cells, checkRefusal); err != nil {
-		return err
-	}
 	if err := sweepUnmatchedEdits(ctx, harness, cells, checkRefusal); err != nil {
 		return err
 	}

@@ -83,7 +83,7 @@ func TestRecoveryFormFactsSupplyIdentifiersAndQuotedCallsAcrossLoadingStates(t *
 		"paintedwolf.read_addressing_forms_loadable_without_schema",
 		"paintedwolf.command_yq_edit_reachable",
 		"paintedwolf.command_git_config_reachable",
-		"paintedwolf.syntax_override_offered",
+		"paintedwolf.command_tee_reachable",
 		"paintedwolf.command_sed_reachable",
 		"paintedwolf.command_grep_reachable",
 	}

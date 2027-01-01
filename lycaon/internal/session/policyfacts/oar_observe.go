@@ -265,12 +265,46 @@ func ObserveSourceParsingFeedback(gc *oar.GuardContext, raised guidance.ToolResu
 	}
 	if raised.HasCode(policycode.SyntaxCheckOverridden) {
 		gc.Source.SyntaxCheckOverridden = true
-		gc.PutRejectData(policycode.SyntaxCheckOverridden.String(), joinedFeedback(raised, policycode.SyntaxCheckOverridden))
+		gc.PutRejectData(policycode.SyntaxCheckOverridden.String(), syntaxOverrideDetails(raised))
 	}
 	if raised.HasCode(policycode.EditDidNotMatch) {
 		gc.Source.EditUnmatched = true
 		gc.PutRejectData(policycode.EditDidNotMatch.String(), joinedFeedback(raised, policycode.EditDidNotMatch))
 	}
+}
+
+func syntaxOverrideDetails(raised guidance.ToolResultFacts) map[string]any {
+	details := maps.Clone(raised.FeedbackFor(policycode.SyntaxCheckOverridden).Details)
+	if details == nil {
+		details = map[string]any{}
+	}
+	var paths []string
+	seen := map[string]bool{}
+	add := func(path string) {
+		if path != "" && !seen[path] {
+			paths = append(paths, path)
+			seen[path] = true
+		}
+	}
+	for _, item := range raised.Feedback {
+		if item.Code != policycode.SyntaxCheckOverridden.String() {
+			continue
+		}
+		switch values := item.Details["paths"].(type) {
+		case []string:
+			for _, path := range values {
+				add(path)
+			}
+		case []any:
+			for _, value := range values {
+				if path, ok := value.(string); ok {
+					add(path)
+				}
+			}
+		}
+	}
+	details["paths"] = paths
+	return details
 }
 
 // joinedFeedback joins the lists of every item with the code, in order and

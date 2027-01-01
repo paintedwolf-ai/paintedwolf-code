@@ -2,7 +2,6 @@ package syntaxhealth
 
 import (
 	"context"
-	"slices"
 	"testing"
 )
 
@@ -16,10 +15,6 @@ func TestExplicitOverrideBypassesOnlySyntaxDecision(t *testing.T) {
 		if change.Transition != TransitionAllowed || change.After.Status != StatusOverridden {
 			t.Fatalf("explicit override was not distinguished: %+v", change)
 		}
-	}
-	EvaluateFinal(ctx, "clean.go", []byte("package p\n"))
-	if reason, files := Overridden(ctx, "clean.go", "a.go", "never.go"); reason != "intentional incomplete edit" || !slices.Equal(files, []string{"a.go"}) {
-		t.Fatalf("files accepted for %q = %v, want only the broken one", reason, files)
 	}
 	plain := EvaluateFinal(context.Background(), "a.go", src)
 	if plain.Transition != TransitionFinalBroken {

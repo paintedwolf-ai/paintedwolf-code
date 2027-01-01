@@ -176,7 +176,10 @@ func (p Prepared) InvokeOwner(ctx context.Context, tc tools.ToolContext, streams
 		return commandprogram.WriteCatalogHelp(p.spec, streams.Output)
 	}
 	inv := newInvocation(ctx, p, tc, streams)
-	err := p.run(inv)
+	err := inv.applySyntaxOverride()
+	if err == nil {
+		err = p.run(inv)
+	}
 	if err == nil {
 		err = ctx.Err()
 	}

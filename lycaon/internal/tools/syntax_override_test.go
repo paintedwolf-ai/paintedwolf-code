@@ -16,12 +16,12 @@ import (
 func TestSyntaxOverrideIsExplicitAndInvocationScoped(t *testing.T) {
 	ctx, err := WithSyntaxOverride(context.Background(), map[string]any{"syntax_override_reason": "  verified with the language compiler  "})
 	testutil.FailErr(t, "decode override", err)
-	if reason, _ := syntaxhealth.Overridden(ctx); reason != "verified with the language compiler" {
-		t.Fatalf("reason was not preserved: %q", reason)
+	if syntaxhealth.OverrideReason(ctx) != "verified with the language compiler" {
+		t.Fatalf("reason was not preserved: %q", syntaxhealth.OverrideReason(ctx))
 	}
 	next, err := WithSyntaxOverride(ctx, nil)
 	testutil.FailErr(t, "decode next invocation", err)
-	if reason, _ := syntaxhealth.Overridden(next); reason != "" {
+	if syntaxhealth.OverrideReason(next) != "" {
 		t.Fatal("override leaked into another invocation")
 	}
 	for _, reason := range []any{nil, true, "", " \n\t", strings.Repeat("x", 1025), strings.Repeat(" ", 1024) + "x"} {
@@ -38,15 +38,7 @@ func TestSyntaxOverrideReportsReasonAndPaths(t *testing.T) {
 	tc := ToolContext{
 		Effects: InvocationEffects{Out: &ToolInvocationOut{}},
 	}
-	for _, path := range []string{"a.swift", "b.swift", "refused.swift"} {
-		syntaxhealth.EvaluateFinal(ctx, path, []byte("func ("))
-	}
-	syntaxhealth.EvaluateFinal(ctx, "sound.swift", []byte("let a = 1\n"))
-	ReportSyntaxOverride(ctx, tc, "sound.swift")
-	if tc.Effects.Out.Facts.HasCode(policycode.SyntaxCheckOverridden) {
-		t.Fatal("a file that passed the check was reported")
-	}
-	ReportSyntaxOverride(ctx, tc, "a.swift", "sound.swift", "b.swift")
+	ReportSyntaxOverride(ctx, tc, "a.swift", "b.swift")
 	if !tc.Effects.Out.Facts.HasCode(policycode.SyntaxCheckOverridden) {
 		t.Fatal("successful override was not recorded")
 	}

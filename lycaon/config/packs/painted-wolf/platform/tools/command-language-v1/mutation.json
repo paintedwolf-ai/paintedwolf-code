@@ -1117,7 +1117,7 @@
       "aliases": [],
       "family": "mutation",
       "owner": "filesystem",
-      "argv": "tee [-a] [--] [PATH ...]",
+      "argv": "tee [-a] [--syntax-override-reason TEXT] [--] [PATH ...]",
       "forms": [
         {
           "spellings": [
@@ -1129,6 +1129,18 @@
           "fixture_id": "tee-option-a-append",
           "consumption": "fixed",
           "sample_values": []
+        },
+        {
+          "spellings": [
+            "--syntax-override-reason"
+          ],
+          "arity": 1,
+          "value_role": "text",
+          "fixture_id": "tee-option-syntax-override-reason",
+          "consumption": "fixed",
+          "sample_values": [
+            "intentional intermediate state"
+          ]
         }
       ],
       "operands": "Declared PATH operands accept logical/native identity and --; scalar/text/query/program operands remain data. tee [-a] [--] [PATH ...]",
@@ -1203,7 +1215,8 @@
       "fixture_ids": [
         "tee-operands-valid",
         "tee-rejection",
-        "tee-option-a-append"
+        "tee-option-a-append",
+        "tee-option-syntax-override-reason"
       ],
       "activity": [
         {

@@ -11,30 +11,26 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// SyntaxOverrideField is the call argument that accepts files the syntax check refuses.
-const SyntaxOverrideField = "syntax_override_reason"
-
-// WithSyntaxOverride applies the call's reason to every file the call writes.
+// WithSyntaxOverride scopes the invocation's reason to its mutation checks.
 func WithSyntaxOverride(ctx context.Context, args map[string]any) (context.Context, error) {
-	raw, present := args[SyntaxOverrideField]
+	raw, present := args["syntax_override_reason"]
 	if !present {
 		return syntaxhealth.WithOverride(ctx, ""), nil
 	}
 	reason, ok := raw.(string)
 	if !ok || strings.TrimSpace(reason) == "" || utf8.RuneCountInString(reason) > 1024 {
-		return ctx, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{"field": SyntaxOverrideField, "reason": "syntax_override_reason must contain 1 to 1024 nonblank characters"})
+		return ctx, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{"field": "syntax_override_reason", "reason": "syntax_override_reason must contain 1 to 1024 nonblank characters"})
 	}
 	return syntaxhealth.WithOverride(ctx, strings.TrimSpace(reason)), nil
 }
 
-// ReportSyntaxOverride names those of the written files that the check refused
-// and the call's reason accepted.
-func ReportSyntaxOverride(ctx context.Context, tc ToolContext, written ...string) {
-	reason, paths := syntaxhealth.Overridden(ctx, written...)
-	if len(paths) == 0 || tc.Effects.Out == nil {
+// ReportSyntaxOverride records the reason alongside the successful mutation.
+func ReportSyntaxOverride(ctx context.Context, tc ToolContext, paths ...string) {
+	reason := syntaxhealth.OverrideReason(ctx)
+	if reason == "" || tc.Effects.Out == nil || len(paths) == 0 {
 		return
 	}
 	tc.Effects.Out.Facts = tc.Effects.Out.Facts.WithFeedback(policycode.SyntaxCheckOverridden, map[string]any{
-		"path": paths[0], "paths": paths, SyntaxOverrideField: reason,
+		"path": paths[0], "paths": paths, "syntax_override_reason": reason,
 	}, &api.FeedbackSubject{Kind: "path", ID: paths[0]})
 }

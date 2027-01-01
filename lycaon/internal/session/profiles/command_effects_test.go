@@ -396,7 +396,6 @@ func TestConstrainCommandProfilesProjectsReadOnlyCommandSchema(t *testing.T) {
 		"secret_use",
 		"snapshot_capture",
 		"socks_proxy",
-		"syntax_override_reason",
 		"terminal_capture",
 	} {
 		if _, present := props[pruned]; present {

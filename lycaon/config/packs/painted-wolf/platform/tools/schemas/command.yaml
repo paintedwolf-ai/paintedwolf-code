@@ -116,7 +116,6 @@ schema:
     cwd: {type: string, description: "Empty: session folder. Use $name[/sub], @label[/sub], or abs path."}
     terminal_capture: {type: object, additionalProperties: false, description: "One-shot PTY screen for one literal executable; no chains, pipes, redirects, or folder vars. Omit for text checks.", properties: {winsize: {type: object, additionalProperties: false, description: Dimensions., required: [cols, rows], properties: {cols: {type: integer, minimum: 1, maximum: 240, description: Columns.}, rows: {type: integer, minimum: 1, maximum: 120, description: Rows.}}}, caption: {type: string, maxLength: 240, description: Label.}}}
     snapshot_capture: {type: object, additionalProperties: false, description: "Use {} with bare GUI executable; host sets APP_SNAPSHOT and attaches PNG on zero exit.", properties: {env_var: {type: string, default: APP_SNAPSHOT, description: Variable.}, view: {type: string, description: View.}, scale: {type: number, default: 2.0, description: Scale.}, caption: {type: string, maxLength: 240, description: Label.}}}
-    syntax_override_reason: {type: string, minLength: 1, maxLength: 1024, pattern: '\S', description: "Why this call may write files that fail the syntax check."}
     socks_proxy: {type: boolean, default: false, description: SOCKS5h proxy.}
     capability_request:
       minProperties: 1

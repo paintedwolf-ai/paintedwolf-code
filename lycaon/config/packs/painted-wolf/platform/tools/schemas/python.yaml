@@ -13,7 +13,6 @@ schema:
     purpose: {type: string, description: "Run purpose shown as the chat title."}
     cwd: {type: string, description: "$name, @label, relative or absolute. Default: session folder."}
     args: {type: array, description: "Unchanged sys.argv[1:]; paths may be relative to cwd.", items: {type: string}}
-    syntax_override_reason: {type: string, minLength: 1, maxLength: 1024, pattern: '\S', description: "Why this call may write files that fail the syntax check."}
   oneOf:
     - required: [code]
     - required: [script]

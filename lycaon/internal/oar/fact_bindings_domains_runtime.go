@@ -343,6 +343,7 @@ func invocationRecoveryRegistrations() []BindingRegistration {
 	srcDeriv := FactSource{Symbol: InvocationRecoverySourceSymbol, Kind: SourcePureDerivation}
 	out := []BindingRegistration{
 		ScalarBinding(KeyCommandSurface, srcDeriv, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative),
+		ScalarBinding(KeySyntaxOverrideCommands, srcCat, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative),
 		ScalarBinding(KeyArgumentSchemaMatchesTool, srcDeriv, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative),
 		ScalarBinding(KeyCapabilityContractKnown, srcCat, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative),
 		ScalarBinding(KeyCapabilityRequestFields, srcCat, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative),
@@ -443,7 +444,7 @@ func recoveryToolsDomainRegistrations() []BindingRegistration {
 		recoveryReg(KeyReadAddressingFormsLoadableWithoutSchema),
 		recoveryReg(KeyCommandYqEditReachable),
 		recoveryReg(KeyCommandGitConfigReachable),
-		recoveryReg(KeySyntaxOverrideOffered),
+		recoveryReg(KeyCommandTeeReachable),
 		recoveryReg(KeyCommandSedReachable),
 		recoveryReg(KeyCommandGrepReachable),
 	}

@@ -46,27 +46,16 @@ func (s UnmatchedEditState) Facts() map[string]any {
 	return facts
 }
 
-// runWriteFeedback raises what a call's writes report after it returned.
-func (h *Harness) runWriteFeedback(ctx context.Context, sess *api.Session, cell AuthCell, out *[]FiredOutcome) {
-	for _, tool := range []string{"command", "python"} {
-		offered := slices.Contains(cell.Auth.Offered, tool)
-		if !offered && !cell.IsBoundary {
-			continue
-		}
-		raise := func(label string, code policycode.Code, details map[string]any) {
-			_ = h.takeAdvisories()
-			_, _ = h.Policy.AfterTool(ctx, sess, tool, nil, "ok", 1, guidance.ToolResultFacts{}.WithFeedback(code, details, nil))
-			h.EvalCount++
-			h.drainAdvisoriesTo(out, oar.AnchorToolPost, fmt.Sprintf("tool.post_invoke/%s:%s:%s", code, label, tool), cell, offered)
-		}
-		for _, paths := range [][]string{{"broken.go"}, {"broken.go", "fixture.json"}} {
-			raise(fmt.Sprintf("files=%d", len(paths)), policycode.SyntaxCheckOverridden, map[string]any{"path": paths[0], "paths": paths, "syntax_override_reason": "parser fixture"})
-		}
-		if tool != "command" {
-			continue
-		}
-		for _, state := range UnmatchedEditStates {
-			raise(state.Name, policycode.EditDidNotMatch, state.Facts())
-		}
+// runUnmatchedEdits raises what a command's edits report after it returned.
+func (h *Harness) runUnmatchedEdits(ctx context.Context, sess *api.Session, cell AuthCell, out *[]FiredOutcome) {
+	offered := slices.Contains(cell.Auth.Offered, "command")
+	if !offered && !cell.IsBoundary {
+		return
+	}
+	for _, state := range UnmatchedEditStates {
+		_ = h.takeAdvisories()
+		_, _ = h.Policy.AfterTool(ctx, sess, "command", nil, "ok", 1, guidance.ToolResultFacts{}.WithFeedback(policycode.EditDidNotMatch, state.Facts(), nil))
+		h.EvalCount++
+		h.drainAdvisoriesTo(out, oar.AnchorToolPost, fmt.Sprintf("tool.post_invoke/%s:%s", policycode.EditDidNotMatch, state.Name), cell, offered)
 	}
 }
