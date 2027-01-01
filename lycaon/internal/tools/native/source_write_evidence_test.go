@@ -27,6 +27,26 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
+// workerFolderFixture is a folder with one file that a worker writes on its own
+// branch, over a real ledger.
+type workerFolderFixture struct{ nativeWalkFixture }
+
+func newWorkerFolderFixture(t *testing.T) *workerFolderFixture {
+	t.Helper()
+	f := &workerFolderFixture{newNativeWalkFixture(t)}
+	testutil.FailErr(t, "write fixture", os.WriteFile(filepath.Join(f.dir, "main.go"), []byte("package main\n"), 0o644))
+	return f
+}
+
+func (f *workerFolderFixture) workerContext() tools.ToolContext {
+	tc := f.tc
+	tc.Identity.WorkerJobID = "job-1"
+	tc.Source.WorkerBranchRoot = f.dir
+	tc.Source.BranchWorkspace = testutil.CompleteBranchWorkspace{}
+	tc.Source.SourceWorkspaceKind = wire.SourceWorkspaceKindWorker
+	return tc
+}
+
 var errSourceLedgerFixture = errors.New("ledger unavailable")
 
 type failingSourceRecorder struct{}
@@ -281,7 +301,7 @@ func TestRemovalPreservesPostReviewReplacement(t *testing.T) {
 
 func TestEmptyFolderRemovalRemovesReviewedFolderAndRefusesLateChild(t *testing.T) {
 	t.Run("removes_unreplaced_empty_folder", func(t *testing.T) {
-		f := newBranchScopeFixture(t)
+		f := newWorkerFolderFixture(t)
 		path := filepath.Join(f.dir, "empty")
 		testutil.FailErr(t, "create empty folder", os.Mkdir(path, 0o700))
 		testutil.FailErr(t, "remove reviewed empty folder", removeAgentPath(
@@ -292,7 +312,7 @@ func TestEmptyFolderRemovalRemovesReviewedFolderAndRefusesLateChild(t *testing.T
 		}
 	})
 	t.Run("refuses_late_child_after_review", func(t *testing.T) {
-		f := newBranchScopeFixture(t)
+		f := newWorkerFolderFixture(t)
 		tc := f.workerContext()
 		ctx, memory := t.Context(), programDoorMemory(t)
 		path := filepath.Join(f.dir, "empty")
@@ -328,7 +348,7 @@ func TestRecursiveRemovalKeepsAReplacementTreeOrLeaf(t *testing.T) {
 }
 
 func checkRemovalReplacement(t *testing.T, branch, reviewed, arrived string, recursive bool) {
-	f := newBranchScopeFixture(t)
+	f := newWorkerFolderFixture(t)
 	tc := f.tc
 	if branch == "worker" {
 		tc = f.workerContext()
@@ -381,7 +401,7 @@ func checkRemovalReplacement(t *testing.T, branch, reviewed, arrived string, rec
 func TestRemovalKeepsTreeReplacedAfterInspection(t *testing.T) {
 	for _, operation := range []string{"move", "delete"} {
 		t.Run(operation, func(t *testing.T) {
-			f := newBranchScopeFixture(t)
+			f := newWorkerFolderFixture(t)
 			tc := f.workerContext()
 			ctx, memory := t.Context(), programDoorMemory(t)
 			dst := filepath.Join(f.dir, "selected")
@@ -430,7 +450,7 @@ func inspectedTree(t *testing.T, path string) deleteTreeSummary {
 }
 
 func TestRecaptureKeepsDirectoryInPlaceOfSelectedFile(t *testing.T) {
-	f := newBranchScopeFixture(t)
+	f := newWorkerFolderFixture(t)
 	target := testMutationTarget(filepath.Join(f.dir, "selected"))
 	testutil.FailErr(t, "seed selected file", os.WriteFile(target.Abs, []byte("a"), 0600))
 	testutil.FailErr(t, "set selected file aside", os.Rename(target.Abs, target.Abs+".saved"))

@@ -596,7 +596,7 @@ func (b *Boundary) recordReview(ctx context.Context, act *policyAct) {
 	act.tc.Files.ApprovedFileAccess = append(slices.Clone(act.tc.Files.ApprovedFileAccess), reviewed.FileAccess...)
 	b.readPathGrants(act.tc)
 	// A record write has no boundary of its own.
-	if act.source == nil {
+	if act.renew == nil {
 		act.confine = b.approvedConfineRequest(ctx, *act.tc, act.confine)
 	}
 	b.recordApproval(act, reviewed)
