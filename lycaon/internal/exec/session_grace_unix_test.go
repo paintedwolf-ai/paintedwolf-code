@@ -218,7 +218,8 @@ func TestStopThatRanOutOfTimeIsNotRepeated(t *testing.T) {
 			}
 			if endsLate {
 				testutil.FailErr(t, "end the child", procsignal.Signal(child, syscall.SIGKILL))
-				waitForSessionEmpty(t, guard.leader.PID)
+				// macOS lists a program in no session while it still shows as running.
+				testutil.WaitFor(t, "the child has ended", func() bool { return !child.Phase().MayRun() })
 			}
 			if err := guard.release(); errors.Is(err, ErrStopIncomplete) == endsLate {
 				t.Errorf("the stop reported %v, want it complete: %t", err, endsLate)
@@ -358,15 +359,6 @@ func TestAnEndInProgressHoldsUpNoOtherCaller(t *testing.T) {
 	if err != nil || running {
 		t.Errorf("the command settled with %v while its program ran: %t", err, running)
 	}
-}
-
-// waitForSessionEmpty waits until no process of the session can run any more.
-func waitForSessionEmpty(t *testing.T, sid int) {
-	t.Helper()
-	testutil.WaitFor(t, "the session is empty", func() bool {
-		members, err := osprocess.SessionMembers(sid)
-		return err == nil && !slices.ContainsFunc(members, func(inc osprocess.Incarnation) bool { return inc.Phase().MayRun() })
-	})
 }
 
 // A shell's own trap can start a program while the shell stops. That program has

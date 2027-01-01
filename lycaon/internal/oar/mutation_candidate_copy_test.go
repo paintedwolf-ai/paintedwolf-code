@@ -17,7 +17,7 @@ func TestMutationCandidateRejectionUsesStructuredFacts(t *testing.T) {
 	testutil.FailErr(t, "load", err)
 	pipeline := NewGuardPipeline(rules, loader, NewCounterStore())
 	pipeline.EnableAnchor(AnchorToolRejected)
-	for _, tool := range []string{"write", "edit", "replace_lines", "code_rewrite"} {
+	for _, tool := range []string{"write", "restore_version"} {
 		for _, state := range []string{"new", "existing", "unknown"} {
 			t.Run(tool+"/"+state, func(t *testing.T) {
 				gc := NewGuardContext()
@@ -47,7 +47,7 @@ func TestMutationCandidateRejectionUsesNativeOperation(t *testing.T) {
 	testutil.FailErr(t, "load", err)
 	pipeline := NewGuardPipeline(rules, loader, NewCounterStore())
 	pipeline.EnableAnchor(AnchorToolRejected)
-	for _, operation := range []string{"write", "edit", "replace_lines", "code_rewrite"} {
+	for _, operation := range []string{"write"} {
 		t.Run(operation, func(t *testing.T) {
 			gc := NewGuardContext()
 			gc.ObserveToolCall("command", map[string]any{"command": "fixture"})
@@ -80,7 +80,7 @@ func TestMutationBrokeParseFixEndsWithCompleteActionAcrossSurfaces(t *testing.T)
 		teeReachable   bool
 		program        bool
 	}{
-		{name: "direct_mutation_surface", tool: "replace_lines", commandSurface: false, teeReachable: false},
+		{name: "direct_mutation_surface", tool: "write", commandSurface: false, teeReachable: false},
 		{name: "command_surface_with_tee", tool: "command", commandSurface: true, teeReachable: true},
 		{name: "command_surface_without_tee", tool: "command", commandSurface: true, teeReachable: false},
 		{name: "python_program_with_tee", tool: "python", program: true, teeReachable: true},

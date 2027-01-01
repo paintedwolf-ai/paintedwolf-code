@@ -10,8 +10,6 @@ tools:
   request_decision: sticky
   message_coordinator: sticky
   complete_leg: sticky
-  summarize: sticky
-  survey_repo: sticky
   skills_read: sticky
   wait: sticky
 deny_tools:

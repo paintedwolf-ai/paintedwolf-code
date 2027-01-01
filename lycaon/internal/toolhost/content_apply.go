@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -67,14 +68,7 @@ func phaseRequiresReview(phase *PhaseContentReview, tool, path string) bool {
 		return false
 	}
 	if len(phase.Tools) > 0 {
-		match := false
-		for _, t := range phase.Tools {
-			if t == tool {
-				match = true
-				break
-			}
-		}
-		if !match {
+		if !slices.ContainsFunc(phase.Tools, func(name string) bool { return toolcontract.ReviewNameCovers(name, tool) }) {
 			return false
 		}
 	}

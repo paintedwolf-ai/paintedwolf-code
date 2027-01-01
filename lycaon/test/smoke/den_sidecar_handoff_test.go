@@ -2,7 +2,6 @@ package smoke_test
 
 import (
 	"encoding/binary"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -33,20 +32,12 @@ func TestDenSidecarHandoffBearer(t *testing.T) {
 	moduleRoot := smokeModuleRoot
 	bin := sharedServeBin
 
-	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen: %v", err)
-	}
-	addr := ln.Addr().String()
-	ln.Close()
-
 	// The desktop sends the bearer as the first frame on the engine's private
 	// stdin, never in its environment.
 	apiToken := "den-handoff-parent-token"
 	proc := exec.CommandContext(t.Context(), bin, "serve", "--db", filepath.Join(t.TempDir(), "handoff.db"))
 	proc.Dir = moduleRoot
 	proc.Env = append(withoutEnv(os.Environ(), "LYCAON_API_TOKEN"),
-		"LYCAON_ADDR="+addr,
 		startupprotocol.APITokenStdinEnv+"=1",
 		"LYCAON_LLM_MOCK=1",
 	)
@@ -54,14 +45,13 @@ func TestDenSidecarHandoffBearer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stdin: %v", err)
 	}
-	child := startSmokeProcess(t, proc)
+	child := startSmokeEngine(t, proc)
 	frame := binary.BigEndian.AppendUint32(nil, uint32(len(apiToken)))
 	if _, err := stdin.Write(append(frame, apiToken...)); err != nil {
 		t.Fatalf("write token frame: %v", err)
 	}
 
-	baseURL := "http://" + addr
-	child.waitForHealth(t, baseURL)
+	baseURL := child.waitForReady(t)
 
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, baseURL+"/v1/projects", nil)
 	if err != nil {

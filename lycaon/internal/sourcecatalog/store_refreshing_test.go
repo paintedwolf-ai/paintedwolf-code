@@ -77,7 +77,6 @@ func (s *tailStore) schema() string                           { return "" }
 func (s *tailStore) workKey() string                          { return "tail" }
 func (s *tailStore) scopeChanges(c []string) ([]string, bool) { return c, true }
 func (s *tailStore) contentBuilds() []*contentBuild           { return nil }
-func (s *tailStore) partial() bool                            { return false }
 
 func (s *tailStore) reconcile(_ context.Context, epoch repochange.Epoch) error {
 	s.takeWork(repochange.Epoch{})

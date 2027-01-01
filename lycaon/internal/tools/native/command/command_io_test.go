@@ -110,28 +110,6 @@ func TestCommandIORedirectRejectsOutOfScope(t *testing.T) {
 	}
 }
 
-func TestCommandIORedirectRejectsOutOfScopeVerify(t *testing.T) {
-	root := t.TempDir()
-	b := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true}, []sandbox.ToolProfile{
-		{ID: "plan_writer", Tools: map[string]bool{"write": true, "verify": true}, WriteGlobs: []string{settingsoverlay.Rel("blueprints/**")}},
-	})
-	tctx := testToolContext(root)
-	tctx.Identity.Agent = "plan_writer"
-	_, err := commandIOFor(context.Background(), b, tctx, map[string]any{
-		"stdout_to": "src/out.log",
-	}, "verify")
-	if err == nil {
-		t.Fatal("expected write-scope rejection")
-	}
-	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != policycode.WriteScopeDenied {
-		t.Fatalf("err = %v want WRITE_SCOPE_DENIED ToolReject", err)
-	}
-	if reject.Data["kind"] != "redirect" || reject.Data["tool"] != "verify" {
-		t.Fatalf("data = %#v", reject.Data)
-	}
-}
-
 func TestCommandIORedirectRejectsCoordinator(t *testing.T) {
 	root := t.TempDir()
 	b := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true}, []sandbox.ToolProfile{

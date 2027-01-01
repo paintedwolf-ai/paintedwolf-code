@@ -1,11 +1,8 @@
 id: implement
-description: Implementer with Portable Python command programs denied
+description: Implementer with Portable Python command programs and yq denied
 command_effects: [read_only, mutation, external_exec, network_egress]
 command_tokens: [session-owned-process-control]
 tools:
-  code_rewrite: sticky
-  survey_repo: sticky
-  summarize: sticky
   recall: sticky
   restore_version: sticky
   scan_pack: true
@@ -44,8 +41,6 @@ tools:
   terminal_snapshot: true
   terminal_close: sticky
   command_output: sticky
-  held_result: true
-  held_stop: true
   wait: sticky
   watch: sticky
   watch_control: true
@@ -54,5 +49,6 @@ deny_tools:
   - state_*
   - pytest
   - markdown-it
+  - yq
 wait_conditions: [process_done, watch_match, http_ready, port_ready]
 watch_conditions: [process_done, process_output, http_ready, port_ready, file_change, git_ref, timer]

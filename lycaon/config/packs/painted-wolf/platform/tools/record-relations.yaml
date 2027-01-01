@@ -604,7 +604,7 @@ relations:
   path_reservations:
     database: records
     kind: coordination
-    owner: handoff
+    owner: workers
     evidence: { kind: none }
     untrusted: [path, leg_label]
     persistable: false
@@ -636,7 +636,7 @@ relations:
           effect: host_state
           stable_key: [path, task_id]
           key_at_commit: true
-          released_tools: [handoff_reserve]
+          released_tools: [handoff_reserve, handoff_init]
         - id: path_reservations.release
           owner:
             - role: worker_leg

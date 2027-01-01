@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 
@@ -115,12 +116,12 @@ type failNPutRefs struct {
 	remainingFails int
 }
 
-func (f *failNPutRefs) PutCheckpoint(ctx context.Context, root, session, anchor, sealed, manifest string, objects []checkpointrefs.Object) error {
+func (f *failNPutRefs) PutCheckpoint(ctx context.Context, root, priorRoot, session, anchor, sealed, manifest string, objects []checkpointrefs.Object) error {
 	if f.remainingFails > 0 {
 		f.remainingFails--
 		return errors.New("simulated checkpoint write failure")
 	}
-	return f.References.PutCheckpoint(ctx, root, session, anchor, sealed, manifest, objects)
+	return f.References.PutCheckpoint(ctx, root, priorRoot, session, anchor, sealed, manifest, objects)
 }
 
 func TestCheckpointFailedCaptureMarksIncompleteAndNeverRecapturesAfterReload(t *testing.T) {
@@ -287,6 +288,82 @@ func TestCheckpointIncompleteMarkSurvivesRestartAfterWriteFailure(t *testing.T) 
 	}
 	if restartedStore.hasTruncatedMarker("session", "missing-anchor") {
 		t.Fatal("MarkTruncated wrote a truncated marker for ErrMissing")
+	}
+}
+
+// A checkpoint saved under the folder's key is resumed once the project names
+// that folder through a link. It stays incomplete, and keeps its content,
+// whether the failed capture came before or after the change.
+func TestResumedCheckpointUnderEarlierKeyStaysIncomplete(t *testing.T) {
+	t.Parallel()
+	for name, failBefore := range map[string]bool{"failed before": true, "failed after": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			baseStore, dir := newTestCheckpointStore(t)
+			folder, err := filepath.EvalSymlinks(dir)
+			testutil.FailErr(t, "resolve folder", err)
+			link := filepath.Join(t.TempDir(), "link")
+			testutil.FailErr(t, "link project", os.Symlink(folder, link))
+			refs := &failNPutRefs{References: baseStore.references}
+			writeProjectFile(t, folder, "first.go", "one")
+			writeProjectFile(t, folder, "missed.go", "two")
+			writeProjectFile(t, folder, "later.go", "three")
+			failCapture := func(capture *Capture, store *Store) {
+				refs.remainingFails = 2
+				capture.RecordPath(t.Context(), store, "session", "", "missed.go")
+				if refs.remainingFails != 0 {
+					t.Fatalf("capture left %d planned write failures unused", refs.remainingFails)
+				}
+			}
+
+			earlier := New(baseStore.stateRoot, folder, refs)
+			var before Capture
+			testutil.FailErr(t, "open under the folder", before.Open(t.Context(), earlier, "session", "anchor"))
+			before.RecordPath(t.Context(), earlier, "session", "", "first.go")
+			if failBefore {
+				failCapture(&before, earlier)
+			}
+
+			resumed := New(baseStore.stateRoot, link, refs)
+			var after Capture
+			testutil.FailErr(t, "resume through the link", after.Open(t.Context(), resumed, "session", "anchor"))
+			if !failBefore {
+				failCapture(&after, resumed)
+			}
+
+			assertIncomplete := func(when string) {
+				t.Helper()
+				proj := &project.Project{Roots: []project.Root{{ID: "root-a", Path: link}}}
+				covErr := CheckCoverage(t.Context(), baseStore.stateRoot, baseStore.references, proj, "session", []string{"anchor"}, &sourcerewind.Operation{})
+				var blocked *sourceledger.RewindBlockedError
+				if !errors.As(covErr, &blocked) || !slices.ContainsFunc(blocked.Issues, func(issue sourceledger.RewindIssue) bool {
+					return issue.Code == "capture_incomplete"
+				}) {
+					t.Errorf("%s: rewind coverage = %v, want capture_incomplete", when, covErr)
+				}
+				manifest, err := New(baseStore.stateRoot, link, baseStore.references).Load(t.Context(), "session", "anchor")
+				testutil.FailErr(t, "load after restart", err)
+				if !manifest.Truncated {
+					t.Errorf("%s: resumed checkpoint looks complete", when)
+				}
+				if _, captured := manifest.Paths["later.go"]; captured {
+					t.Errorf("%s: incomplete checkpoint captured a later file", when)
+				}
+				content, err := resumed.objects.GetSHA(manifest.Paths["first.go"].SHA256)
+				testutil.FailErr(t, "read content captured under the folder", err)
+				if string(content) != "one" {
+					t.Errorf("%s: captured content = %q, want %q", when, content, "one")
+				}
+			}
+			assertIncomplete("resumed")
+
+			// A fresh capture has no memory of the failure and must not write the
+			// checkpoint back as complete.
+			var restarted Capture
+			testutil.FailErr(t, "reopen after restart", restarted.Open(t.Context(), resumed, "session", "anchor"))
+			restarted.RecordPath(t.Context(), resumed, "session", "", "later.go")
+			assertIncomplete("after a later capture")
+		})
 	}
 }
 

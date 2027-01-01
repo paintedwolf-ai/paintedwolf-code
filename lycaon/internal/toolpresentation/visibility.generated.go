@@ -33,8 +33,6 @@ var longRunningSet = map[string]struct{}{
 	"command":         {},
 	"instruct_worker": {},
 	"python":          {},
-	"summarize":       {},
-	"survey_repo":     {},
 	"task":            {},
 	"wait":            {},
 }
@@ -601,7 +599,7 @@ var retiredPresentedAs = map[string]string{
 	"delegate_status":             "pack_board",
 	"extend_worker_budget":        "worker_cancel",
 	"handoff_health":              "pack_board",
-	"handoff_init":                "handoff_reserve",
+	"handoff_init":                "command",
 	"parse_decomposition":         "plan_from_blueprint",
 	"parse_delegation_plan":       "plan_from_blueprint",
 	"plan_append_review_evidence": "submit_verdict",

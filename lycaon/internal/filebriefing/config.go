@@ -29,6 +29,7 @@ type MaterialConfig struct {
 	MinimumPackTokens     int `yaml:"minimum_pack_tokens"`
 	HeaderLines           int `yaml:"header_lines"`
 	SymbolWindowLines     int `yaml:"symbol_window_lines"`
+	RankedSharePct        int `yaml:"ranked_share_pct"`
 	OutlineSymbols        int `yaml:"outline_symbols"`
 }
 
@@ -89,6 +90,7 @@ func (c Config) validate() error {
 		{"material.minimum_pack_tokens", c.Material.MinimumPackTokens},
 		{"material.header_lines", c.Material.HeaderLines},
 		{"material.symbol_window_lines", c.Material.SymbolWindowLines},
+		{"material.ranked_share_pct", c.Material.RankedSharePct},
 		{"material.outline_symbols", c.Material.OutlineSymbols},
 		{"generation.max_output_tokens", c.Generation.MaxOutputTokens},
 		{"generation.max_output_chars", c.Generation.MaxOutputChars},

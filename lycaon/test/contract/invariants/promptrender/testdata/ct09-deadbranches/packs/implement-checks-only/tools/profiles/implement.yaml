@@ -3,8 +3,6 @@ description: Implementer that runs checks and changes no files
 command_effects: [read_only, external_exec]
 command_tokens: [session-owned-process-control]
 tools:
-  survey_repo: sticky
-  summarize: sticky
   recall: sticky
   scan_pack: true
   scan_list: true
@@ -42,8 +40,6 @@ tools:
   terminal_snapshot: true
   terminal_close: sticky
   command_output: sticky
-  held_result: true
-  held_stop: true
   wait: sticky
   watch: sticky
   watch_control: true

@@ -102,7 +102,6 @@ var repositoryFiles = []invariants.Invariant{{
 		{Call: "check", Finding: "violation", Key: "internal/workspace/metadata_release.go:removeBranchMetadata", Reason: "the host metadata folder of a released branch"},
 		{Call: "check", Finding: "violation", Key: "internal/workspace/exact_tree.go:CopyTreeExact", Reason: "a whole tree, copied or hashed without reading a repository"},
 		{Call: "check", Finding: "violation", Key: "internal/workspace/exact_tree.go:TreeSHA256", Reason: "a whole tree, copied or hashed without reading a repository"},
-		{Call: "check", Finding: "violation", Key: "internal/workspace/overlay_survey.go:OverlaySurveyReadDir", Reason: "a worker's folder, to list it"},
 	},
 	Check: func(r *invariants.Run) {
 		eachUse(r, workerRepositoryReaders, func(f *invariants.GoFile, _ *ast.CallExpr, ident *ast.Ident, name string, _ *types.Info) {

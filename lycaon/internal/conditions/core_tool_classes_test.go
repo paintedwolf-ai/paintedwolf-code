@@ -26,20 +26,18 @@ func TestToolClassConditionsFollowCatalogDeclarations(t *testing.T) {
 	for _, row := range cfg.ToolContractRows() {
 		names = append(names, row.Tool)
 	}
-	names = append(names, "state_x", "handoff_x", "mcp__srv__state_x", "ext_handoff_x")
+	names = append(names, "state_x", "mcp__srv__state_x", "ext_state_x")
 	for _, name := range names {
 		declared := cfg.ToolClassesOf(name)
 		contract, inCatalog := toolcontract.Lookup(name)
 		state := inCatalog && contract.Owner == "workflow_state"
-		handoff := inCatalog && contract.Owner == "handoff"
 		delegation := slices.Contains(declared, "delegation")
 		want := map[string]bool{
 			"tool_is_state":      state,
-			"tool_is_handoff":    handoff,
 			"tool_is_delegation": delegation,
 			"tool_is_task":       slices.Contains(declared, "task_dispatch"),
 			"tool_names_agent":   slices.Contains(declared, "task_dispatch"),
-			"high_risk_tool":     state || handoff || delegation,
+			"high_risk_tool":     state || delegation,
 		}
 		ec := conditions.EvalContext{ToolName: name, ToolArgs: map[string]any{}}
 		for id, w := range want {

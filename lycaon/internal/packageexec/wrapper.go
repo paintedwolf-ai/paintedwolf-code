@@ -2,8 +2,11 @@ package packageexec
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/binary"
 	"slices"
 	"strings"
+	"unicode/utf16"
 
 	"github.com/lycaon/lycaon/internal/argv"
 	"github.com/lycaon/lycaon/internal/commandsurface"
@@ -22,13 +25,18 @@ const (
 	wrapperPOSIXShell = "posix_shell_command"
 	// wrapperExpression is a command inside each action of an expression.
 	wrapperExpression = "command_in_expression"
+	// wrapperWritten is a text that all of the wrapper's words make up.
+	wrapperWritten = "written_command"
 )
 
-// started are the programs that args have the wrapper start.
-func (w wrapper) started(args []string) []exec.Stage {
+// started are the programs that args have the wrapper start. unread says that it
+// starts a command which args do not name, such as one a variable holds.
+func (w wrapper) started(args []string) (stages []exec.Stage, unread bool) {
 	switch w.Mode {
 	case wrapperExpression:
-		return w.expressionCommands(args)
+		return w.expressionCommands(args), false
+	case wrapperWritten:
+		return writtenCommands(strings.Join(args, " "))
 	case wrapperPOSIXShell:
 		return writtenCommands(w.shellText(args))
 	}
@@ -42,50 +50,62 @@ func (w wrapper) started(args []string) []exec.Stage {
 		case !ended && strings.HasPrefix(word, "-"):
 			flag, value, joined := w.flag(word)
 			if slices.Contains(w.NoCommandFlags, flag) {
-				return nil
+				return nil, false
 			}
+			encoded := slices.Contains(w.EncodedFlags, flag)
 			command := slices.Contains(w.CommandFlags, flag)
 			words := slices.Contains(w.WordsFlags, flag)
-			if !joined && (command || words || slices.Contains(w.ValueFlags, flag)) {
+			if !joined && (command || encoded || words || slices.Contains(w.ValueFlags, flag)) {
 				if len(rest) == 0 {
-					return nil
+					return nil, false
 				}
 				value, rest = rest[0], rest[1:]
 			}
 			switch {
+			case encoded:
+				return encodedCommands(value)
 			case command && w.Mode == wrapperShell:
+				if value == "-" {
+					return nil, true // from its input
+				}
 				return writtenCommands(strings.Join(append([]string{value}, rest...), " "))
 			case command:
-				return []exec.Stage{{Name: value, Args: slices.Clone(rest)}}
+				return []exec.Stage{{Name: value, Args: slices.Clone(rest)}}, false
 			case words:
 				_, _, more, err := argv.SplitCommandLine(w.Executable + " " + value)
 				if err != nil {
-					return nil
+					return nil, true
 				}
 				rest = slices.Concat(more, rest)
+			case w.Mode == wrapperShell && !slices.Contains(w.ValueFlags, flag) && !slices.Contains(w.Switches, flag):
+				return nil, true
 			}
 		case w.Mode != wrapperCommand:
 			// The interpreter's script; the words after it are the script's.
-			return nil
+			return nil, false
 		case w.Assignments && strings.Contains(word, "="):
 		case operands > 0:
 			operands--
 		default:
-			return []exec.Stage{{Name: word, Args: slices.Clone(rest)}}
+			return []exec.Stage{{Name: word, Args: slices.Clone(rest)}}, false
 		}
 		args = rest
 	}
-	return nil
+	return nil, false
 }
 
 // flag is the option in word that takes the text after it, with that text when
 // it is joined to it, or the word itself.
 func (w wrapper) flag(word string) (flag, value string, joined bool) {
+	if w.Mode == wrapperShell {
+		// PowerShell takes one dash or two.
+		return "-" + strings.ToLower(strings.TrimLeft(word, "-")), "", false
+	}
 	if name, value, joined := strings.Cut(word, "="); joined && strings.HasPrefix(word, "--") {
 		return name, value, true
 	}
 	known := slices.Concat(w.CommandFlags, w.ValueFlags, w.WordsFlags, w.NoCommandFlags)
-	if slices.Contains(known, word) || w.Mode == wrapperShell || strings.HasPrefix(word, "--") {
+	if slices.Contains(known, word) || strings.HasPrefix(word, "--") {
 		return word, "", false
 	}
 	for i := 1; i < len(word); i++ {
@@ -144,10 +164,20 @@ func (w wrapper) expressionCommands(args []string) []exec.Stage {
 	return out
 }
 
-func writtenCommands(text string) []exec.Stage {
-	stages, err := commandsurface.WrittenCommands(context.Background(), text)
-	if err != nil {
-		return nil
+func writtenCommands(text string) (stages []exec.Stage, unread bool) {
+	stages, unread, err := commandsurface.WrittenCommands(context.Background(), text)
+	return stages, unread || err != nil
+}
+
+// encodedCommands are the commands of a text in base64 of UTF-16, lowest byte first.
+func encodedCommands(value string) (stages []exec.Stage, unread bool) {
+	raw, err := base64.StdEncoding.DecodeString(value)
+	if err != nil || len(raw)%2 != 0 {
+		return nil, true
 	}
-	return stages
+	units := make([]uint16, len(raw)/2)
+	for i := range units {
+		units[i] = binary.LittleEndian.Uint16(raw[2*i:])
+	}
+	return writtenCommands(string(utf16.Decode(units)))
 }

@@ -158,7 +158,7 @@ func CoordinatorReader(stock *Stock, surfaceID string, roots int) (prompts.Reade
 }
 
 // mutationMention matches a file-mutating command form named as a call.
-var mutationMention = regexp.MustCompile("`(?:edit|replace-lines|replace_lines|code-rewrite|code_rewrite|jq-edit|jq_edit)(?:`|\\(|\\s|$)")
+var mutationMention = regexp.MustCompile("`(?:write|tee|sed -i|yq -i)(?:`|\\(|\\s|$)")
 
 var (
 	hostPathVar      = regexp.MustCompile(`\b(?:project_dir|session_scratch_dir|worker_workspace_path|(?:r|c|root|new_primary|active_root)\.path|c\.old_path)\b`)

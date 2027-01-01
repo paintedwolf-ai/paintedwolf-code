@@ -182,8 +182,9 @@ func TestReleasedV102SelectorExpansionAndCatalogJoin(t *testing.T) {
 		t.Fatalf("unmapped command successor err = %v, want *OverlayTranslationError(%s)", err, OverlayErrMissingSuccessor)
 	}
 
-	// Denials of a program, a live tool or an MCP tool carry no record write.
-	none, err := TranslateReleasedSelectors([]string{"pytest", "command", "mcp_docs_*"}, nil, catalog, toolcontract.Retired)
+	// Denials of a program, a live tool, an MCP tool or a retired operation carry
+	// no record write.
+	none, err := TranslateReleasedSelectors([]string{"pytest", "command", "mcp_docs_*", "code_rewrite", "survey_*"}, nil, catalog, toolcontract.Retired)
 	testutil.FailErr(t, "translate other denials", err)
 	if len(none) != 0 {
 		t.Fatalf("other denials name the record writes %v", none)

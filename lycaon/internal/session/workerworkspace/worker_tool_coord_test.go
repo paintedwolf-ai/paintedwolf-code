@@ -147,7 +147,7 @@ func TestAWorkerIsToldOnceOfAnotherWorkersClaimOnItsFile(t *testing.T) {
 				t.Fatalf("first writer was told %+v", got)
 			}
 			if tc.released {
-				testutil.FailErr(t, "release", f.calls.Release(t.Context(), "chat-A", []string{"src/shared.go"}, first.job))
+				testutil.FailErr(t, "release", f.calls.ReleaseAll(t.Context(), "chat-A", first.job))
 			}
 			// A call that cannot be told leaves the notice for the next one.
 			f.write(t, tc.second, tc.path, false)

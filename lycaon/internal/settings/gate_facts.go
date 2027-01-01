@@ -96,12 +96,16 @@ func (g *RuleApprovalGate) factsForAction(
 	facts.AgentPolicyLeased = agentPolicyGrantCovers(g, action, cfg.Posture)
 	var matchedRules []ApprovalRule
 	for _, rules := range [][]ApprovalRule{layers.Device, layers.Project} {
-		matches, primary := effectiveAskRulesForLayer(rules, action, actionLeased, hostCovered)
-		matchedRules = append(matchedRules, matches...)
-		if facts.UserRule == nil && primary != nil {
-			facts.UserRule = primary
+		for _, ask := range askRulesForLayer(rules, action, actionLeased, hostCovered) {
+			matchedRules = append(matchedRules, ask.rule)
+			fact := gate.UserRule{Category: string(ask.rule.Category), Pattern: ask.rule.Pattern, Subject: ask.subject}
+			// Both layers may hold the same rule.
+			if !slices.Contains(facts.UserRules, fact) {
+				facts.UserRules = append(facts.UserRules, fact)
+			}
 		}
 	}
+	facts.UnreadStart = unreadStart(slices.Concat(layers.Device, layers.Project), action.Invocation)
 	facts.File = g.declaredFileTarget(cfg, action)
 	if tool := strings.TrimSpace(action.Invocation.Tool); ingestion.IsMCPToolName(tool) {
 		facts.MCP = &gate.MCPCall{Tool: tool}
@@ -134,74 +138,21 @@ func packageExecutionFact(action hitl.ProposedAction) *gate.PackageExecution {
 	return out
 }
 
-func effectiveAskRulesForLayer(
-	rules []ApprovalRule,
-	action hitl.ProposedAction,
-	actionLeased, hostCovered bool,
-) ([]ApprovalRule, *gate.UserRule) {
-	var matches []ApprovalRule
-	var primary *gate.UserRule
-	if rule, subject, ok := askPolicyRuleFor(rules, action, actionLeased, hostCovered); ok {
-		matches = append(matches, rule)
-		fact := gate.UserRule{Category: string(rule.Category), Pattern: rule.Pattern, Subject: subject}
-		primary = &fact
-		matches = append(matches, asksBeside(rules, action, rule)...)
+// askRulesForLayer are the rules an action needs an answer to: every ask rule
+// that matches it and that no standing authority answers. Within a category the
+// most specific comes first.
+func askRulesForLayer(rules []ApprovalRule, action hitl.ProposedAction, actionLeased, hostCovered bool) []matchedRule {
+	var asks []matchedRule
+	if !actionLeased {
+		asks = append(matchingCommandRules(rules, commandUnitsForAction(action)), matchingGeneralRules(rules, action)...)
 	}
 	if !hostCovered {
-		if rule, ok := matchHostResourceRules(rules, action.Resources.HostResources, action.Resources.HostResourceFamilies); ok &&
-			rule.Effect == ApprovalEffectAsk && !containsApprovalRule(matches, rule) {
-			matches = append(matches, rule)
-			if primary == nil {
-				fact := gate.UserRule{
-					Category: string(rule.Category), Pattern: rule.Pattern,
-					Subject: strings.Join(action.Resources.HostResources, ", "),
-				}
-				primary = &fact
-			}
+		for _, match := range matchingHostResourceRules(rules, append(slices.Clone(action.Resources.HostResources), action.Resources.HostResourceFamilies...)) {
+			match.subject = strings.Join(action.Resources.HostResources, ", ")
+			asks = append(asks, match)
 		}
 	}
-	return matches, primary
-}
-
-// asksBeside are the ask rules that an answer about first leaves open: those
-// about commands the action may run as that first does not cover.
-func asksBeside(rules []ApprovalRule, action hitl.ProposedAction, first ApprovalRule) []ApprovalRule {
-	var beside []ApprovalRule
-	for open := commandsLeftBy(first, action, launchCommands(action.Invocation)); len(open) > 0; {
-		var asks []ApprovalRule
-		for _, rule := range rules {
-			if rule.Category == ApprovalCategoryTool && rule.Effect == ApprovalEffectAsk && len(commandsLeftBy(rule, action, open)) < len(open) {
-				asks = append(asks, rule)
-			}
-		}
-		_, next, ok := matchGeneralRules(asks, action)
-		if !ok {
-			break
-		}
-		beside, open = append(beside, next), commandsLeftBy(next, action, open)
-	}
-	return beside
-}
-
-// commandsLeftBy are the commands that rule does not cover. A rule about the
-// tool that ran the action, or about anything but a tool, covers them all.
-func commandsLeftBy(rule ApprovalRule, action hitl.ProposedAction, commands []commandIdentity) []commandIdentity {
-	if rule.Category != ApprovalCategoryTool || matchedEntryName(rule.Pattern, action.Invocation) != "" {
-		return nil
-	}
-	return slices.DeleteFunc(slices.Clone(commands), func(command commandIdentity) bool {
-		return matchedToolName(rule.Pattern, hitl.ActionInvocation{Tool: command.tool, NativeCommand: command.command}) != ""
-	})
-}
-
-func containsApprovalRule(rules []ApprovalRule, candidate ApprovalRule) bool {
-	for _, rule := range rules {
-		if rule.Category == candidate.Category && rule.Pattern == candidate.Pattern &&
-			rule.Effect == candidate.Effect && rule.Source == candidate.Source {
-			return true
-		}
-	}
-	return false
+	return slices.DeleteFunc(asks, func(match matchedRule) bool { return match.rule.Effect != ApprovalEffectAsk })
 }
 
 // containmentFor subtracts authorized network capabilities from boundary facts.
@@ -246,30 +197,6 @@ func detectionFact(m hitl.DetectionMatch) *gate.Match {
 		Local:         m.Local,
 		Unrecoverable: m.Unrecoverable || !m.Tagged,
 	}
-}
-
-// askPolicyRuleFor returns the primary ask rule for an action.
-func askPolicyRuleFor(rules []ApprovalRule, action hitl.ProposedAction, actionLeased, hostCovered bool) (ApprovalRule, string, bool) {
-	units := commandUnitsForAction(action)
-	if !actionLeased && len(units) > 0 {
-		if rule, matched, ok := matchCommandRules(rules, units); ok && rule.Effect == ApprovalEffectAsk {
-			return rule, matched, true
-		}
-	}
-	if !actionLeased {
-		if _, rule, ok := matchGeneralRules(rules, action); ok && rule.Effect == ApprovalEffectAsk {
-			return rule, generalRuleSubject(rule, action), true
-		}
-	}
-	if hostCovered {
-		return ApprovalRule{}, "", false
-	}
-	// Tool and command rules remain the card's primary rule.
-	if rule, ok := matchHostResourceRules(rules, action.Resources.HostResources, action.Resources.HostResourceFamilies); ok &&
-		rule.Effect == ApprovalEffectAsk {
-		return rule, strings.Join(action.Resources.HostResources, ", "), true
-	}
-	return ApprovalRule{}, "", false
 }
 
 // generalRuleSubject is what a rule asks about. A rule that covers the tool

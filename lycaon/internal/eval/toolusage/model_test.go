@@ -25,7 +25,7 @@ func TestCoordinatorModelKeepsProviderPairedWithItsCall(t *testing.T) {
 		{SessionID: "coordinator", ProviderID: "unrelated-provider"},
 		{SessionID: "coordinator", Model: "coordinator", Surface: "investigate"},
 	}
-	p := AnalyzeCapture("replay", "", nil, records)
+	p := AnalyzeCapture(t.Context(), "replay", "", nil, records)
 	if p.Model != "coordinator" || p.ProviderID != "" {
 		t.Fatalf("mixed identities from separate calls: model=%q provider=%q", p.Model, p.ProviderID)
 	}
@@ -33,7 +33,7 @@ func TestCoordinatorModelKeepsProviderPairedWithItsCall(t *testing.T) {
 
 func TestCoordinatorModelFallsBackWithoutSurfaceMetadata(t *testing.T) {
 	records := []logview.LLMRecord{{SessionID: "coordinator", Model: "fallback", ProviderID: "provider"}}
-	p := AnalyzeCapture("replay", "", nil, records)
+	p := AnalyzeCapture(t.Context(), "replay", "", nil, records)
 	if p.Model != "fallback" || p.ProviderID != "provider" {
 		t.Fatalf("lost model without surface metadata: model=%q provider=%q", p.Model, p.ProviderID)
 	}

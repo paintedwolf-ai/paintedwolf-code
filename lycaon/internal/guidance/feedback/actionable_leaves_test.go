@@ -9,7 +9,7 @@ func TestIsWorkflowAdvance(t *testing.T) {
 	if !IsWorkflowAdvance("workflow_advance") || !IsWorkflowAdvance("Workflow_Advance") {
 		t.Fatal("workflow_advance unmatched")
 	}
-	if IsWorkflowAdvance("survey_repo") || IsWorkflowAdvance("summarize") || IsWorkflowAdvance("") {
+	if IsWorkflowAdvance("command") || IsWorkflowAdvance("") {
 		t.Fatal("non-advance tool matched")
 	}
 }

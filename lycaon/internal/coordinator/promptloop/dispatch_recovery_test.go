@@ -46,14 +46,14 @@ func workersLoaded(string) map[string]bool {
 	return out
 }
 
-// TestLoopSummarizeParallelCappedInOneTurn verifies bounded parallel execution.
-func TestLoopSummarizeParallelCappedInOneTurn(t *testing.T) {
+// TestLoopParallelCappedInOneTurn verifies bounded parallel execution.
+func TestLoopParallelCappedInOneTurn(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		reg := toolstest.NewRegistry()
 		var concurrent int32
 		var peak int32
 		var total int32
-		_ = reg.Register("summarize", func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
+		_ = reg.Register("web_search", func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
 			atomic.AddInt32(&total, 1)
 			cur := atomic.AddInt32(&concurrent, 1)
 			for {
@@ -67,15 +67,15 @@ func TestLoopSummarizeParallelCappedInOneTurn(t *testing.T) {
 			}
 			time.Sleep(40 * time.Millisecond)
 			atomic.AddInt32(&concurrent, -1)
-			return `{"brief":["ok"],"anchors":[],"task":"t"}`, nil
+			return `{"results":[]}`, nil
 		})
-		client := llm.NewMockProvider(&llm.MockConfig{Responses: mockToolThenDone("survey", []llm.MockToolCall{
-			{ID: "tc1", Name: "summarize", Args: map[string]any{"task": "first", "path": "a.go"}},
-			{ID: "tc2", Name: "summarize", Args: map[string]any{"task": "second", "path": "b.go"}},
-			{ID: "tc3", Name: "summarize", Args: map[string]any{"task": "third", "path": "c.go"}},
-			{ID: "tc4", Name: "summarize", Args: map[string]any{"task": "fourth", "path": "d.go"}},
-			{ID: "tc5", Name: "summarize", Args: map[string]any{"task": "fifth", "path": "e.go"}},
-			{ID: "tc6", Name: "summarize", Args: map[string]any{"task": "sixth", "path": "f.go"}},
+		client := llm.NewMockProvider(&llm.MockConfig{Responses: mockToolThenDone("research", []llm.MockToolCall{
+			{ID: "tc1", Name: "web_search", Args: map[string]any{"query": "first", "parallel": true}},
+			{ID: "tc2", Name: "web_search", Args: map[string]any{"query": "second", "parallel": true}},
+			{ID: "tc3", Name: "web_search", Args: map[string]any{"query": "third", "parallel": true}},
+			{ID: "tc4", Name: "web_search", Args: map[string]any{"query": "fourth", "parallel": true}},
+			{ID: "tc5", Name: "web_search", Args: map[string]any{"query": "fifth", "parallel": true}},
+			{ID: "tc6", Name: "web_search", Args: map[string]any{"query": "sixth", "parallel": true}},
 		})})
 		store := storetest.New(t, testdbseed.DefaultProjectID)
 		deps := promptloop.StoreDeps(store)
@@ -91,19 +91,19 @@ func TestLoopSummarizeParallelCappedInOneTurn(t *testing.T) {
 		_, err = loop.Run(ctx, promptloop.PromptRunInput{
 			SessionID: sess.ID,
 			Session:   sess,
-			History:   userHistory("survey"),
+			History:   userHistory("research"),
 			ProfileID: "explore_readonly",
 		})
 		testutil.FailErr(t, "loop.Run", err)
 		if got := atomic.LoadInt32(&total); got != 6 {
-			t.Fatalf("total summarizes = %d want 6", got)
+			t.Fatalf("total web searches = %d want 6", got)
 		}
 		peakConcurrent := atomic.LoadInt32(&peak)
 		if peakConcurrent < 2 {
-			t.Fatalf("peak concurrent summarizes = %d want >=2", peakConcurrent)
+			t.Fatalf("peak concurrent web_searchs = %d want >=2", peakConcurrent)
 		}
 		if peakConcurrent > 4 {
-			t.Fatalf("peak concurrent summarizes = %d exceeds cap 4", peakConcurrent)
+			t.Fatalf("peak concurrent web_searchs = %d exceeds cap 4", peakConcurrent)
 		}
 	})
 }

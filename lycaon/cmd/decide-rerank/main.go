@@ -1,5 +1,5 @@
-// Command decide-rerank measures the decision engine at every reranking site.
-// It harvests code units from a repository, drives each site through its real
+// Command decide-rerank measures project search reranking.
+// It harvests code units from a repository, drives search through its real
 // entry point with the engine attached, and reports ranking quality and
 // latency against the lexical order the site computes on its own. It is a
 // bespoke experiment tool and never runs inside verification.
@@ -58,7 +58,7 @@ func usage() {
                      [--json report.json] [--dump rows.jsonl] [--limit N]
                      [--no-engine] [--weight W] [--k N] [--chunk N] [--deadline D]
 
-sites: summarize_structure, summarize_definitions, repomap_tags, project_search`)
+offline site: project_search`)
 }
 
 func newFlags(name string) *flag.FlagSet {

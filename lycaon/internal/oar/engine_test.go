@@ -259,12 +259,12 @@ func TestRetiredRiskFactRequiresExplicitToolCategories(t *testing.T) {
 	if err := checkWhenAgainstSpec("paintedwolf.high_risk_tool", nil); err == nil || !strings.Contains(err.Error(), "paintedwolf.high_risk_tool") {
 		t.Fatalf("retired fact load error = %v", err)
 	}
-	const condition = `(paintedwolf.tool_is_state || paintedwolf.tool_is_delegation || paintedwolf.tool_is_handoff || paintedwolf.tool_is_task)`
+	const condition = `(paintedwolf.tool_is_state || paintedwolf.tool_is_delegation || paintedwolf.tool_is_task)`
 	for _, tc := range []struct {
 		tool string
 		want bool
 	}{
-		{"state_start", true}, {"plan_from_blueprint", true}, {"handoff_release", true}, {"task", true}, {"read", false}, {"command", false},
+		{"state_start", true}, {"plan_from_blueprint", true}, {"task", true}, {"read", false}, {"command", false},
 	} {
 		t.Run(tc.tool, func(t *testing.T) {
 			t.Parallel()

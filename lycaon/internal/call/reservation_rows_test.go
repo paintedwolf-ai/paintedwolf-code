@@ -105,11 +105,11 @@ func releaseRow(path, job string) recordrelations.WriteRequest {
 	}
 }
 
-// Rows leave the reservations that the handoff tools leave, answer blocked for
-// the same paths and refuse the same requests. A job changes only its own, and a
+// Rows leave the holds that a worker's file writes leave, answer blocked for the
+// same paths and refuse the same requests. A job changes only its own, and a
 // merge releases them alike.
-func TestReservationRowsAreTheToolsReservations(t *testing.T) {
-	byTool, byRow := newReservationBench(t), newReservationBench(t)
+func TestReservationRowsMatchTheHoldsOfWrites(t *testing.T) {
+	byWrite, byRow := newReservationBench(t), newReservationBench(t)
 	jobs := []string{"job-a", "job-b", "job-c"}
 	paths := []string{"src/a.go", "src/b.go", "./src/a.go", " src/**/*.go ", "with space.go", "../outside.go"}
 	rng := rand.New(rand.NewPCG(3, 7))
@@ -117,7 +117,7 @@ func TestReservationRowsAreTheToolsReservations(t *testing.T) {
 	for range 200 {
 		job := jobs[rng.IntN(len(jobs))]
 		before := byRow.held(t)
-		var rowErr, toolErr error
+		var rowErr, writeErr error
 		if rng.IntN(3) > 0 {
 			asked := make([]string, 1+rng.IntN(3))
 			requests := make([]recordrelations.WriteRequest, len(asked))
@@ -125,11 +125,11 @@ func TestReservationRowsAreTheToolsReservations(t *testing.T) {
 				asked[i] = paths[rng.IntN(len(paths))]
 				requests[i] = reserveRow(asked[i])
 			}
-			var tool *call.ReservationResult
-			tool, toolErr = byTool.calls.Reserve(t.Context(), "sess-a", asked, job)
+			var write *call.ReservationResult
+			write, writeErr = byWrite.calls.Reserve(t.Context(), "sess-a", asked, job)
 			var rows []recordcommits.RowResult
 			rows, rowErr = byRow.commit(t, job, requests...)
-			if toolErr == nil && rowErr == nil {
+			if writeErr == nil && rowErr == nil {
 				var got call.ReservationResult
 				for _, row := range rows {
 					if row.Outcome == "blocked" {
@@ -138,8 +138,8 @@ func TestReservationRowsAreTheToolsReservations(t *testing.T) {
 						got.Reserved = append(got.Reserved, row.RowID)
 					}
 				}
-				if !slices.Equal(got.Blocked, tool.Blocked) || !slices.Equal(got.Reserved, tool.Reserved) {
-					t.Fatalf("%s asked for %q: rows %+v, tool %+v", job, asked, got, *tool)
+				if !slices.Equal(got.Blocked, write.Blocked) || !slices.Equal(got.Reserved, write.Reserved) {
+					t.Fatalf("%s asked for %q: rows %+v, write %+v", job, asked, got, *write)
 				}
 				blocked += len(got.Blocked)
 			}
@@ -153,23 +153,23 @@ func TestReservationRowsAreTheToolsReservations(t *testing.T) {
 				}
 				rowErr = nil
 			} else {
-				toolErr = byTool.calls.Release(t.Context(), "sess-a", []string{row.Path}, job)
+				_, writeErr = byWrite.commit(t, job, releaseRow(row.Path, job))
 				released++
 			}
 		}
-		if (toolErr == nil) != (rowErr == nil) {
-			t.Fatalf("%s: tool %v, row %v", job, toolErr, rowErr)
+		if (writeErr == nil) != (rowErr == nil) {
+			t.Fatalf("%s: write %v, row %v", job, writeErr, rowErr)
 		}
-		if toolErr != nil {
+		if writeErr != nil {
 			refused++
 			var invalid *recordrelations.RequestInvalidError
-			if !errors.Is(toolErr, call.ErrPathEscape) || !errors.As(rowErr, &invalid) || invalid.Reason != string(recordrelations.ReasonPathOutsideFolders) {
-				t.Fatalf("%s: tool refused with %v, row with %v", job, toolErr, rowErr)
+			if !errors.Is(writeErr, call.ErrPathEscape) || !errors.As(rowErr, &invalid) || invalid.Reason != string(recordrelations.ReasonPathOutsideFolders) {
+				t.Fatalf("%s: write refused with %v, row with %v", job, writeErr, rowErr)
 			}
 		}
 		after := byRow.held(t)
-		if tool := byTool.held(t); !slices.Equal(after, tool) {
-			t.Fatalf("rows hold %v, tool holds %v", after, tool)
+		if held := byWrite.held(t); !slices.Equal(after, held) {
+			t.Fatalf("rows hold %v, writes hold %v", after, held)
 		}
 		others := func(held []call.ActiveReservation) []call.ActiveReservation {
 			return slices.DeleteFunc(slices.Clone(held), func(r call.ActiveReservation) bool { return r.Agent == job })
@@ -182,12 +182,12 @@ func TestReservationRowsAreTheToolsReservations(t *testing.T) {
 		t.Fatalf("generated %d blocked, %d refused and %d released", blocked, refused, released)
 	}
 	for _, job := range jobs {
-		for _, b := range []*reservationBench{byTool, byRow} {
+		for _, b := range []*reservationBench{byWrite, byRow} {
 			// What a merge runs for the job it lands.
 			testutil.FailErr(t, "release at merge", db.New(b.db).DeleteAgentCallReservations(t.Context(), db.DeleteAgentCallReservationsParams{SessionID: db.NullString("sess-a"), Agent: job}))
 		}
-		if tool, rows := byTool.held(t), byRow.held(t); !slices.Equal(tool, rows) {
-			t.Fatalf("after %s merged rows hold %v, tool holds %v", job, rows, tool)
+		if writes, rows := byWrite.held(t), byRow.held(t); !slices.Equal(writes, rows) {
+			t.Fatalf("after %s merged rows hold %v, writes hold %v", job, rows, writes)
 		}
 	}
 }
@@ -227,7 +227,7 @@ func TestBlockedPathAnswersItsRow(t *testing.T) {
 	}
 }
 
-// Whatever ends a commit or a tool call early leaves no part of it reserved.
+// Whatever ends a commit or a write early leaves no part of it reserved.
 func TestReservationsAreWholeOrNothing(t *testing.T) {
 	b := newReservationBench(t)
 	_, err := b.calls.Reserve(t.Context(), "sess-a", []string{"src/a.go", "../outside.go"}, "job-a")

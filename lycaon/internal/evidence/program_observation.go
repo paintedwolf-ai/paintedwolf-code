@@ -107,7 +107,7 @@ func isProgramObservationTool(tool string) bool {
 	if family, ok := toolcontract.FamilyOf(tool); ok && family == toolcontract.FamilyCommandJob {
 		return true
 	}
-	return toolcontract.ProgramResultTool(tool) || toolcontract.IsRetiredJob(tool)
+	return toolcontract.StoredProgramResultTool(tool)
 }
 
 func formatProgramObservation(receipt *api.CommandProgramReceipt, content string) string {

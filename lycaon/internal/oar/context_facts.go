@@ -22,7 +22,6 @@ type InvocationFacts struct {
 	ToolIsPython                    bool
 	ToolIsProgram                   bool
 	ToolPayloadChunkable            bool
-	ToolIsHandoff                   bool
 	ToolChangesFiles                bool
 	CommandNotArgv                  bool
 	HTTPRequestWebPage              bool
@@ -248,7 +247,6 @@ type SourceFacts struct {
 	WorktreeConflictPaths     []string
 	EditorConfigMismatch      bool
 	GitNoRepositoryOnWriteLeg bool
-	SourceAnalysisUnavailable bool
 	SyntaxCheckOverridden     bool
 	ReproducedSourceLines     int64
 	ReproducedSourceFileLines int64
@@ -290,7 +288,6 @@ type RejectionFacts struct {
 	BinaryDenied      bool
 	ModeDenied        bool
 	PathEscape        bool
-	BeyondEOF         bool
 	NotRunning        bool
 	Unsupported       bool
 	ResourceLimit     bool

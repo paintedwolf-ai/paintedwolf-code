@@ -22,7 +22,7 @@ var profileRows = []profileRow{
 		Grants:   []string{"restore_version", "source_history", "command", "scan_list", "scan_summary", "scan_query", "scan_pack", "scan_compare"},
 		Eager:    []string{"command", "command_output", "complete_leg", "request_tools", "skills_read", "terminal_open", "terminal_close", "source_history"},
 		Deferred: []string{"page_open", "page_act", "page_close", "capture_page", "scan_pack", "secret_generate", "secret_list", "secret_revoke"},
-		Denied:   []string{"edit", "replace_lines", "jq_edit", "delegate_start", "state_set", "write", "read", "grep", "find", "list_dir", "jq", "http_request", "handoff_reserve", "handoff_release", "handoff_release_all"},
+		Denied:   []string{"delegate_start", "state_set", "write", "read", "grep", "find", "list_dir", "jq", "http_request"},
 		Effects:  []toolcontract.CommandEffectClass{toolcontract.CommandReadOnly, toolcontract.CommandMutation, toolcontract.CommandExternalExec, toolcontract.CommandNetworkEgress},
 	},
 	{
@@ -30,7 +30,7 @@ var profileRows = []profileRow{
 		Grants:   []string{"command"},
 		Eager:    []string{"command", "record_finding", "complete_leg", "request_tools", "skills_read"},
 		Deferred: []string{"page_open", "page_act", "page_close", "capture_page", "scan_query", "source_history"},
-		Denied:   []string{"edit", "replace_lines", "code_rewrite", "jq_edit", "write", "git_commit", "secret_generate", "read", "grep", "find", "list_dir", "jq", "git_status", "git_diff", "git_log", "git_show"},
+		Denied:   []string{"write", "git_commit", "secret_generate", "read", "grep", "find", "list_dir", "jq", "git_status", "git_diff", "git_log", "git_show"},
 		Effects:  []toolcontract.CommandEffectClass{toolcontract.CommandReadOnly},
 	},
 	{ID: "coordinator", Grants: []string{"restore_version", "source_history", "command"}},
@@ -39,7 +39,7 @@ var profileRows = []profileRow{
 	{ID: "plan_write_only", Grants: []string{"command"}},
 	{
 		ID:      "editor_file",
-		Grants:  []string{"command", "code_rewrite"},
+		Grants:  []string{"command"},
 		Denied:  []string{"task", "web_search", "fetch_url", "terminal_open", "page_open"},
 		Effects: []toolcontract.CommandEffectClass{toolcontract.CommandReadOnly, toolcontract.CommandMutation},
 	},
@@ -87,9 +87,6 @@ func TestToolProfilePermissions(t *testing.T) {
 				if p.ToolAllowed(tool) {
 					t.Errorf("%s must be denied", tool)
 				}
-			}
-			if p.ToolAllowed("command_stop") {
-				t.Error("retired stop offered directly")
 			}
 			control, err := toolcontract.NewCommandTokens(toolcontract.TokenSessionProcessControl)
 			contractcheck.FailErr(t, "toolcontract.NewCommandTokens failed", err)

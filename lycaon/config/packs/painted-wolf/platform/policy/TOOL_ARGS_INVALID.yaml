@@ -51,13 +51,13 @@ x-paintedwolf-scenarios:
       argument_schema_tool: read
   - id: mutation-sibling
     vars:
-      detail: missing old_string
+      detail: missing content
       path: ntp_check.py
       profile: implement
       suggested_tool: write
-      tool: edit
-      argument_schema_tool: edit
-      reason: missing old_string
+      tool: write
+      argument_schema_tool: write
+      reason: missing content
   - id: misplaced-field
     vars:
       tool: command

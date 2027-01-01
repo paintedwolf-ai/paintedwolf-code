@@ -285,15 +285,6 @@ func withheldRoleFixtures() []withheldRoleFixture {
 			VisibleRoots:  map[string]bool{"root-vis": true},
 		},
 	}
-	workerMissingID := recordrelations.Reach{
-		Kinds: recordrelations.AllKinds(),
-		Topology: recordrelations.Topology{
-			SessionID:     "sess-w1",
-			RootSessionID: "sess-coord",
-			IsWorker:      true,
-			VisibleRoots:  map[string]bool{"root-vis": true},
-		},
-	}
 	reviewer := recordrelations.Reach{
 		Kinds: recordrelations.AllKinds(),
 		Topology: recordrelations.Topology{
@@ -326,20 +317,6 @@ func withheldRoleFixtures() []withheldRoleFixture {
 			wholeWithheld: map[recordrelations.Name]bool{recordrelations.Workflows: true, recordrelations.ReviewSubjects: true},
 		},
 		{
-			name:  "worker_missing_id",
-			reach: workerMissingID,
-			ownRow: func(m recordrelations.Relation) recordrelations.ReadRow {
-				return makeReachRow(m, "sess-w1", "w-1", "leg-1", "root-vis", "assign-1", "sb-w1")
-			},
-			wholeWithheld: map[recordrelations.Name]bool{
-				recordrelations.Workflows:      true,
-				recordrelations.Workers:        true,
-				recordrelations.WorkerPaths:    true,
-				recordrelations.OverlayPaths:   true,
-				recordrelations.ReviewSubjects: true,
-			},
-		},
-		{
 			name:  "reviewer",
 			reach: reviewer,
 			ownRow: func(m recordrelations.Relation) recordrelations.ReadRow {
@@ -351,7 +328,7 @@ func withheldRoleFixtures() []withheldRoleFixture {
 }
 
 // TestFilterReadRowsWithheldEveryRelationByRole checks every catalog relation
-// for coordinator, worker, incomplete-identity worker, and reviewer roles.
+// for coordinator, worker, and reviewer roles.
 func TestFilterReadRowsWithheldEveryRelationByRole(t *testing.T) {
 	for _, role := range withheldRoleFixtures() {
 		for _, meta := range recordrelations.All() {

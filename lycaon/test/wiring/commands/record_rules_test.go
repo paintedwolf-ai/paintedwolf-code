@@ -50,6 +50,10 @@ var recordRows = map[string]recordRow{
 	"result_acknowledgements.insert": {sql: "INSERT INTO result_acknowledgements(task_id) SELECT id FROM tasks WHERE state = 'done' AND accounted = 0", changes: countsAccounts},
 }
 
+// rowsOnly names the released tools that only their rows stand for now. Saved
+// rules for them still hold.
+var rowsOnly = []string{"handoff_reserve", "handoff_release"}
+
 // toolCalls gives the calls that the rows stand for. It is no variable, because
 // this binary also runs as the SSH helper of a confined command, where preparing
 // a task call would write the configuration folder.
@@ -57,8 +61,6 @@ func toolCalls() map[string]map[string]any {
 	return map[string]map[string]any{
 		toolcontract.ToolUpdateProgress: {"update": []any{map[string]any{"id": "p1", "state": "done"}}},
 		toolcontract.ToolRecordFinding:  {"summary": "The notes have two lines.", "ref": "notes.txt"},
-		toolcontract.ToolHandoffReserve: {"paths": []any{"wanted.txt"}},
-		toolcontract.ToolHandoffRelease: {"paths": []any{"held.txt"}},
 		toolcontract.ToolWorkerCancel:   {"worker": "helper"},
 		toolcontract.ToolTask:           wiring.TaskToolArgs("path-explorer", "Read the notes"),
 	}
@@ -228,7 +230,7 @@ func (p *programHost) attempt(t *testing.T, a ruledAttempt, rules string) ruledC
 }
 
 // ruledAttempts has every operation that the product declares as a row, and each
-// tool that they stand for as its own call.
+// offered tool that they stand for as its own call.
 func ruledAttempts(t *testing.T) (attempts []ruledAttempt, tools []string) {
 	t.Helper()
 	for _, rel := range recordrelations.All() {
@@ -253,6 +255,9 @@ func ruledAttempts(t *testing.T) (attempts []ruledAttempt, tools []string) {
 				continue
 			}
 			tools = append(tools, a.tool)
+			if slices.Contains(rowsOnly, a.tool) {
+				continue
+			}
 			args, ok := toolCalls()[a.tool]
 			if !ok {
 				t.Errorf("%s has no call here", a.tool)
