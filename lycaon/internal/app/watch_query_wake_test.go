@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/pathnotice"
+	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/scan"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
@@ -108,31 +109,47 @@ func (a *watchApp) run(t *testing.T, program string) string {
 
 func (a *watchApp) execute(t *testing.T, program string) (status int, stdout, raw string) {
 	t.Helper()
-	a.calls++
-	callID, args := fmt.Sprintf("call-%d", a.calls), map[string]any{"command": program}
-	contract, ok := toolcontract.Lookup("command")
-	if !ok {
-		t.Fatal("command has no contract")
-	}
-	receipt, err := a.Sessions.Invocations.Begin(t.Context(), invocation.Start{
-		ProjectID: a.session.ProjectID, SessionID: a.session.ID, ToolCallID: callID, ToolName: "command", Args: args, Contract: contract,
-	})
-	testutil.FailErr(t, "begin "+program, err)
-	tc := a.context
-	tc.Identity.ToolCallID = callID
-	tc.Invocation = tools.Invocation{
-		ID: receipt.ID, ProjectID: a.session.ProjectID, SessionID: a.session.ID, ToolCallID: callID, ToolName: "command",
-		ArgsDigest: receipt.ArgsDigest, ContractDigest: contract.Digest(), Contract: contract,
-	}
-	raw = a.answerWithoutQuestion(t, program, func(ctx context.Context) (string, error) {
-		return a.ToolRegistry.Run(ctx, "command", args, tc)
-	})
+	raw = a.call(t, "command", program, map[string]any{"command": program})
 	var result struct {
 		Status int    `json:"status"`
 		Stdout string `json:"stdout"`
 	}
 	testutil.FailErr(t, "decode "+raw, json.Unmarshal([]byte(raw), &result))
 	return result.Status, strings.TrimSpace(result.Stdout), raw
+}
+
+// python runs code with the built-in Python, which knows the chat's databases.
+func (a *watchApp) python(t *testing.T, code string) {
+	t.Helper()
+	raw := a.call(t, "python", code, map[string]any{"code": code})
+	var result portablepython.ToolResponse
+	testutil.FailErr(t, "decode "+raw, json.Unmarshal([]byte(raw), &result))
+	if !result.CleanCompletion {
+		t.Fatalf("%s: %s", code, raw)
+	}
+}
+
+func (a *watchApp) call(t *testing.T, tool, program string, args map[string]any) string {
+	t.Helper()
+	a.calls++
+	callID := fmt.Sprintf("call-%d", a.calls)
+	contract, ok := toolcontract.Lookup(tool)
+	if !ok {
+		t.Fatalf("%s has no contract", tool)
+	}
+	receipt, err := a.Sessions.Invocations.Begin(t.Context(), invocation.Start{
+		ProjectID: a.session.ProjectID, SessionID: a.session.ID, ToolCallID: callID, ToolName: tool, Args: args, Contract: contract,
+	})
+	testutil.FailErr(t, "begin "+program, err)
+	tc := a.context
+	tc.Identity.ToolCallID = callID
+	tc.Invocation = tools.Invocation{
+		ID: receipt.ID, ProjectID: a.session.ProjectID, SessionID: a.session.ID, ToolCallID: callID, ToolName: tool,
+		ArgsDigest: receipt.ArgsDigest, ContractDigest: contract.Digest(), Contract: contract,
+	}
+	return a.answerWithoutQuestion(t, program, func(ctx context.Context) (string, error) {
+		return a.ToolRegistry.Run(ctx, tool, args, tc)
+	})
 }
 
 // answerWithoutQuestion returns what a program answers. Nobody approves
@@ -381,7 +398,6 @@ func TestSubscriptionsOnTooManyFoldersAreRefused(t *testing.T) {
 // Commits that change two root databases together are seen whole: a
 // subscription that joins them never finds one changed without the other.
 func TestSubscriptionsReadAttachedDatabasesTogether(t *testing.T) {
-	// Only the built-in Python reaches the chat's databases.
 	useStagedPythonImageInTestApp(t)
 	a := newWatchAppWithRoots(t, "first", "second")
 	for _, name := range []string{"first", "second"} {
@@ -393,12 +409,12 @@ func TestSubscriptionsReadAttachedDatabasesTogether(t *testing.T) {
 	last := a.subscribe(t, join+`b.n=`+fmt.Sprint(steps)+`"`)
 	// A Python program saves what it changed in both databases together.
 	for range steps {
-		a.run(t, `python3 -c 'import os, sqlite3
+		a.python(t, `import os, sqlite3
 for name in ("first", "second"):
     database = sqlite3.connect(os.path.join(os.environ["db"], name + ".db"))
     database.execute("UPDATE step SET n=n+1")
     database.commit()
-    database.close()'`)
+    database.close()`)
 	}
 	for _, handle := range []string{torn, last} {
 		delivery := a.wait(t, handle)
