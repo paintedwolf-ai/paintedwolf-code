@@ -29,8 +29,8 @@ type SpawnAgentView struct {
 	// RunsPrograms reports whether the agent may start installed programs, not
 	// only the built-in ones.
 	RunsPrograms bool
-	// Downloads reports whether command admits a download. A clone of a
-	// repository needs RunsPrograms.
+	// Downloads reports whether command admits a download. Only an agent
+	// with RunsPrograms can clone a repository.
 	Downloads bool
 	// ReadsProject reports whether the agent holds any tool that reads project files.
 	ReadsProject bool
