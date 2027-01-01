@@ -436,13 +436,14 @@ func TestRejectedCommandProgramProjectsRejectionAndChecklistPrerequisite(t *test
 	progressDone := receiptMessage(receiptSpec{
 		batch:  "b2",
 		call:   "prog-call",
-		tool:   "update_progress",
+		tool:   "command",
 		digest: "plan-1",
 		status: api.InvocationStatusCompleted,
 	})
+	progressDone.ToolResult.RecordsChanged = []string{"plan"}
 	gotAfterProgress := projectExecutionState(t.Context(), []api.Message{rejectedCmd, progressDone}, ExecutionStateScope{})
-	if len(gotAfterProgress.Operations) != 1 || !gotAfterProgress.Operations[0].ChecklistAfter {
-		t.Fatalf("expected ChecklistAfter=true after update_progress: %+v", gotAfterProgress.Operations)
+	if len(gotAfterProgress.Operations) != 1 || !gotAfterProgress.Operations[0].RecordAfter {
+		t.Fatalf("expected RecordAfter=true after a change of the plan: %+v", gotAfterProgress.Operations)
 	}
 
 	retryCmd := receiptMessage(receiptSpec{

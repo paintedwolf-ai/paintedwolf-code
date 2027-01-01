@@ -1,6 +1,7 @@
 package review
 
 import (
+	"database/sql"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -19,18 +20,7 @@ import (
 )
 
 func TestWorkflowVerdictRefusalsRetainPolicyOccurrenceAndStructuredCause(t *testing.T) {
-	root := testutil.CheckoutRoot(t)
-	testutil.FailErr(t, "install anchors", anchorcatalog.InstallFile(filepath.Join(root, "lycaon/config/packs/painted-wolf/platform/host/anchors/catalog.yaml")))
-	loader, err := oar.NewLoader(filepath.Join(root, "schemas"))
-	testutil.FailErr(t, "create policy loader", err)
-	rules, err := loader.LoadEffectivePolicy()
-	testutil.FailErr(t, "load policy", err)
-	hints, err := guidance.LoadHintConfigStock()
-	testutil.FailErr(t, "load workflow hints", err)
-	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
-	pipeline := oar.NewGuardPipeline(rules, loader, oar.NewCounterStore())
-	pipeline.EnableAnchor(oar.AnchorToolRejected)
-	plane := toolfeedback.BlockPlane{Pipeline: pipeline, Renderer: oar.NewRenderer(guidance.NewStaticRejectFormatter(hints), nil)}
+	rules, pipeline, plane := verdictPolicies(t)
 	for _, code := range []string{
 		policycode.SubmitVerdictInvalid.String(), policycode.SubmitVerdictUnavailable.String(), policycode.SubmitVerdictIterationCap.String(),
 		policycode.SubmitVerdictReviewerMissing.String(), policycode.SubmitVerdictCitationsRequired.String(),
@@ -69,6 +59,68 @@ func TestWorkflowVerdictRefusalsRetainPolicyOccurrenceAndStructuredCause(t *test
 				t.Fatalf("lost the phase or its schema: %+v", reject.Data)
 			}
 		})
+	}
+}
+
+func verdictPolicies(t *testing.T) (*oar.RuleSet, *oar.GuardPipeline, toolfeedback.BlockPlane) {
+	t.Helper()
+	root := testutil.CheckoutRoot(t)
+	testutil.FailErr(t, "install anchors", anchorcatalog.InstallFile(filepath.Join(root, "lycaon/config/packs/painted-wolf/platform/host/anchors/catalog.yaml")))
+	loader, err := oar.NewLoader(filepath.Join(root, "schemas"))
+	testutil.FailErr(t, "create policy loader", err)
+	rules, err := loader.LoadEffectivePolicy()
+	testutil.FailErr(t, "load policy", err)
+	hints, err := guidance.LoadHintConfigStock()
+	testutil.FailErr(t, "load workflow hints", err)
+	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
+	pipeline := oar.NewGuardPipeline(rules, loader, oar.NewCounterStore())
+	pipeline.EnableAnchor(oar.AnchorToolRejected)
+	plane := toolfeedback.BlockPlane{Pipeline: pipeline, Renderer: oar.NewRenderer(guidance.NewStaticRejectFormatter(hints), nil)}
+	return rules, pipeline, plane
+}
+
+// The statement that a refusal offers changes the open verdict also where the
+// verdict has none of the lists it repairs.
+func TestTheRepairARefusalOffersReachesAMissingList(t *testing.T) {
+	_, _, plane := verdictPolicies(t)
+	for _, tc := range []struct {
+		code                       policycode.Code
+		verdict, cited, path, want string
+	}{
+		{policycode.SubmitVerdictInventoryUnaccounted, `{"verdict":"SELECTED"}`, `[]`, `$.set_asides[0].scanner`, "SCANNER"},
+		{policycode.SubmitVerdictInventoryUnaccounted, `{"set_asides":[{"reason":"kept"}]}`, `[]`, `$.set_asides[1].scanner`, "SCANNER"},
+		{policycode.SubmitVerdictCitationsRequired, `{"verdict":"APPROVED"}`, `[]`, `$[0].path`, "PATH"},
+	} {
+		ctx := curationctx.WithSession(t.Context(), curationctx.Session{SessionID: t.Name()})
+		reject := toolrejection.AsToolReject(refuseVerdict(&api.WorkflowRun{CurrentPhase: "review"}, tc.code, map[string]any{"reason": "1 of 1 groups"}))
+		reject.Data["open_verdict"] = "open-1"
+		refusal, ok := guidance.RefusalFromError(plane.RejectObservation(ctx, "command", "coordinator", nil, reject))
+		if !ok {
+			t.Fatalf("%s rendered no refusal", tc.code)
+		}
+		_, rest, _ := strings.Cut(refusal.Copy["fix"], "<<'SQL'\n")
+		statement, _, found := strings.Cut(rest, "\nSQL")
+		if !found {
+			t.Fatalf("%s offers no statement: %q", tc.code, refusal.Copy["fix"])
+		}
+		database, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "records.db"))
+		testutil.FailErr(t, "open database", err)
+		t.Cleanup(func() { _ = database.Close() })
+		_, err = database.ExecContext(ctx, "CREATE TABLE verdicts(id TEXT, verdict TEXT, cited_evidence TEXT)")
+		testutil.FailErr(t, "create table", err)
+		_, err = database.ExecContext(ctx, "INSERT INTO verdicts VALUES ('open-1', ?, ?)", tc.verdict, tc.cited)
+		testutil.FailErr(t, "add verdict", err)
+		_, err = database.ExecContext(ctx, statement)
+		testutil.FailErr(t, "run the offered statement", err)
+		column := "verdict"
+		if tc.path[1] == '[' {
+			column = "cited_evidence"
+		}
+		var got sql.NullString
+		testutil.FailErr(t, "read verdict", database.QueryRowContext(ctx, "SELECT json_extract("+column+", ?) FROM verdicts", tc.path).Scan(&got))
+		if got.String != tc.want {
+			t.Errorf("%s left %s at %s = %q", tc.code, column, tc.path, got.String)
+		}
 	}
 }
 

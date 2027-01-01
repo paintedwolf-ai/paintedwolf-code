@@ -92,7 +92,7 @@ func TestSQLStore_RecentCursorExcludesAuthor(t *testing.T) {
 
 func TestSQLStore_RecentSinceSpawn(t *testing.T) {
 	sqlDB := testdbfixture.Open(t, "since.db")
-	store := findings.NewSQLStore(sqlDB)
+	store := findingstest.Over(sqlDB, findings.NewSQLStore(sqlDB))
 	pd := "/proj"
 	testdbseed.InsertSession(t, sqlDB, pd, testdbseed.DefaultProjectID)
 	oldTime := time.Now().UTC().Add(-time.Hour)

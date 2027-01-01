@@ -172,7 +172,7 @@ func runCommandForeground(
 		return RunOutcome{}, fmt.Errorf("background registry not configured")
 	}
 	req := hostcmd.Request{
-		Launch:     withFolderVariables(tctx, agentCommandLaunch(tctx, toolName, confinement, bound.lease, cmdKey)),
+		Launch:     projectpaths.WithFolderVariables(tctx, agentCommandLaunch(tctx, toolName, confinement, bound.lease, cmdKey)),
 		ProjectDir: cwd,
 		RootID:     tctx.FolderID(cwd),
 		ProfileID:  profile,
