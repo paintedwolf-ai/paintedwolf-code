@@ -316,6 +316,7 @@ var (
 	KeyDatabaseWrite                            = NewFactKey[bool]("paintedwolf.database_write", oarcore.TypeBool)
 	KeyDeferredUnactivated                      = NewFactKey[int64]("paintedwolf.deferred_unactivated", oarcore.TypeInt)
 	KeyDenialSubject                            = NewFactKey[string]("paintedwolf.denial_subject", oarcore.TypeString)
+	KeyDeniedByPosture                          = NewFactKey[bool]("paintedwolf.denied_by_posture", oarcore.TypeBool)
 	KeyDeniedExternalExec                       = NewFactKey[bool]("paintedwolf.denied_external_exec", oarcore.TypeBool)
 	KeyDeniedMutation                           = NewFactKey[bool]("paintedwolf.denied_mutation", oarcore.TypeBool)
 	KeyDeniedNetworkEgress                      = NewFactKey[bool]("paintedwolf.denied_network_egress", oarcore.TypeBool)

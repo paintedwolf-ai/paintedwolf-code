@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -23,18 +24,24 @@ import (
 type ProgramSurface struct {
 	selection NativeOperationSelection
 	allowed   toolcontract.CommandEffects
-	profile   string
-	surfaceID string
-	table     *frozenProgramTable
+	// heldByPosture are the profile's effects that the session's posture withholds.
+	heldByPosture toolcontract.CommandEffects
+	profile       string
+	surfaceID     string
+	table         *frozenProgramTable
 }
 
-// effectNotAllowedCode names a refusal of effects: a coordinating surface's own
-// code when it withholds an effect class, not when the profile lacks a token.
-func (s ProgramSurface) effectNotAllowedCode(effects toolcontract.CommandEffects) policycode.Code {
-	if len((effects&^s.allowed).Classes()) > 0 && s.profile == toolcontract.CoordinatorProfileID && surfacecatalog.ExecutionMode(s.surfaceID) == surfacecatalog.ExecutionModeOrchestrate {
-		return policycode.CoordinatorOrchestrateWriteDenied
+// admitEffects reports whether effects may happen on this surface, and the code
+// that refuses them otherwise: a coordinating surface's own code when it
+// withholds an effect class, not when the profile lacks a token.
+func (s ProgramSurface) admitEffects(effects toolcontract.CommandEffects) (policycode.Code, bool) {
+	if s.allowed.Allows(effects) {
+		return policycode.Code{}, true
 	}
-	return policycode.CommandEffectNotAllowed
+	if len((effects&^s.allowed).Classes()) > 0 && s.profile == toolcontract.CoordinatorProfileID && surfacecatalog.ExecutionMode(s.surfaceID) == surfacecatalog.ExecutionModeOrchestrate {
+		return policycode.CoordinatorOrchestrateWriteDenied, false
+	}
+	return policycode.CommandEffectNotAllowed, false
 }
 
 // Effects returns the command effects admitted on this program surface.
@@ -90,8 +97,8 @@ func (s ProgramSurface) ValidateOperation(bound toolcontract.BoundOperation) err
 	if s.selection.identityDenied[facts.Identity] || bound.Publication() == toolcontract.NoPublication && s.selection.denied[facts.Identity][bound.Command()] {
 		return s.boundEffectReject(policycode.CommandOperationNotAllowed, facts, invocation, bound)
 	}
-	if !s.allowed.Allows(bound.Effects()) {
-		return s.boundEffectReject(s.effectNotAllowedCode(bound.Effects()), facts, invocation, bound)
+	if code, ok := s.admitEffects(bound.Effects()); !ok {
+		return s.boundEffectReject(code, facts, invocation, bound)
 	}
 	return nil
 }
@@ -125,7 +132,7 @@ func (e *Metadata) FreezeCommandEffects(ctx context.Context, filter platform.Too
 // FreezeProgramSurface uses the effective profile boundary and explicit native
 // definitions. Existing profile/path grants remain separate executing checks.
 func (e *Metadata) FreezeProgramSurface(ctx context.Context, filter platform.ToolFilter, active []toolcontract.OperationDefinition) (ProgramSurface, error) {
-	frozen, allowed, err := e.FreezeCommandEffects(ctx, filter)
+	frozen, surface, err := e.freezeEffects(ctx, filter)
 	if err != nil {
 		return ProgramSurface{}, err
 	}
@@ -137,7 +144,60 @@ func (e *Metadata) FreezeProgramSurface(ctx context.Context, filter platform.Too
 	table := &frozenProgramTable{build: func(context.Context) (*toolreach.ProgramTable, error) {
 		return e.ProgramTable(frozen, frozenFilter)
 	}}
-	return ProgramSurface{selection: selection, allowed: allowed, profile: filter.ProfileID, surfaceID: strings.TrimSpace(filter.SurfaceID), table: table}, nil
+	surface.selection, surface.table = selection, table
+	return surface, nil
+}
+
+// freezeEffects resolves the effects a profile and surface admit, without any
+// operation.
+func (e *Metadata) freezeEffects(ctx context.Context, filter platform.ToolFilter) (context.Context, ProgramSurface, error) {
+	frozen, allowed, err := e.FreezeCommandEffects(ctx, filter)
+	if err != nil {
+		return ctx, ProgramSurface{}, err
+	}
+	surface := ProgramSurface{allowed: allowed, profile: filter.ProfileID, surfaceID: strings.TrimSpace(filter.SurfaceID)}
+	if source, ok := e.policy.(interface {
+		EffectsHeldByPosture(context.Context, string) toolcontract.CommandEffects
+	}); ok {
+		surface.heldByPosture = source.EffectsHeldByPosture(frozen, filter.ProfileID)
+	}
+	return frozen, surface, nil
+}
+
+// admitTerminalProgram gives a call that starts or drives a program in a
+// terminal the answer that command gives to starting an installed program.
+func (e *Metadata) admitTerminalProgram(ctx context.Context, tool, profileID string, tc tools.ToolContext) (*toolrejection.ToolReject, error) {
+	if !toolcontract.IsClass(tool, toolcontract.ClassTerminalProgram) {
+		return nil, nil
+	}
+	_, surface, err := e.freezeEffects(ctx, platform.ToolFilter{ProfileID: profileID, SurfaceID: tc.Turn.TurnSurfaceID})
+	if err != nil {
+		return nil, err
+	}
+	effects, err := toolcontract.ExternalLaunchEffects()
+	if err != nil {
+		return nil, err
+	}
+	code, admitted := surface.admitEffects(effects)
+	if admitted {
+		return nil, nil
+	}
+	data := tc.Turn.OrchestrationFacts(profileID, tool)
+	surface.describeDenied(data, effects)
+	return &toolrejection.ToolReject{Code: code, FailureClass: api.FailureClassPolicyRejection, OwnerRef: tc.Invocation.Contract.Owner, Data: data}, nil
+}
+
+// describeDenied names the refused effect classes and what withholds them.
+func (s ProgramSurface) describeDenied(data map[string]any, effects toolcontract.CommandEffects) {
+	denied := effects &^ s.allowed
+	names := denied.Names()
+	if len(names) == 0 {
+		return
+	}
+	data["class"] = strings.Join(names, ", ")
+	if denied&^s.heldByPosture == 0 {
+		data["denied_by_posture"] = true
+	}
 }
 
 // ProgramReach freezes which native programs a profile and surface admit.
@@ -300,10 +360,10 @@ func (s ProgramSurface) ValidateBound(definition toolcontract.OperationDefinitio
 		rejected.FailureClass = api.FailureClassHostRejection
 		return rejected
 	}
-	if s.allowed.Allows(bound.Effects()) {
-		return nil
+	if code, ok := s.admitEffects(bound.Effects()); !ok {
+		return s.boundEffectReject(code, facts, invocation, bound)
 	}
-	return s.boundEffectReject(s.effectNotAllowedCode(bound.Effects()), facts, invocation, bound)
+	return nil
 }
 
 func (s ProgramSurface) boundEffectReject(code policycode.Code, facts toolcontract.OperationFacts, invocation toolcontract.OperationInvocation, bound toolcontract.BoundOperation) *toolrejection.ToolReject {
@@ -322,10 +382,7 @@ func (s ProgramSurface) boundEffectReject(code policycode.Code, facts toolcontra
 	if mode := bound.Mode(); mode != "" {
 		rejected.Data["mode"] = mode
 	}
-	denied := bound.Effects() &^ s.allowed
-	if names := denied.Names(); len(names) > 0 {
-		rejected.Data["class"] = strings.Join(names, ", ")
-	}
+	s.describeDenied(rejected.Data, bound.Effects())
 	if bound.Publication() == toolcontract.RedirectPublication {
 		rejected.Data["kind"] = "redirect"
 		rejected.Data["operator"] = bound.Command()

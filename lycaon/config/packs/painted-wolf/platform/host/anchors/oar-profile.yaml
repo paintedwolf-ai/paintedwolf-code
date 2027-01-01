@@ -3037,6 +3037,10 @@ host_facts:
  - name: paintedwolf.replacement_args_json
    type: string
    diagnostic: true
+ - name: paintedwolf.denied_by_posture
+   type: bool
+   diagnostic: true
+   observation: Whether the session's posture withholds every refused effect class that the tool profile grants.
  - name: paintedwolf.denied_external_exec
    type: bool
    diagnostic: true

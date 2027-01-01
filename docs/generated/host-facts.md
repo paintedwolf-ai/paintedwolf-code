@@ -12,7 +12,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 |---|---:|
 | OAR core facts | 6 |
 | OAR standard profile facts | 18 |
-| OAR host facts | 1052 |
+| OAR host facts | 1053 |
 | OAR observation functions | 7 |
 | Reader scalar facts | 90 |
 | Reader fact families | 7 |
@@ -367,6 +367,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 | `paintedwolf.database_write` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `COMMAND_DATABASE_OPERAND_PROTECTED (copy)` |
 | `paintedwolf.deferred_unactivated` | `int` | `internal/oar.CountersFacts` (`lycaon/internal/oar/context_facts.go`, `ledger_record`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `DOOM_LOOP_REPEAT`, `DOOM_LOOP_REPEAT (next-steps)`, `DOOM_LOOP_REPEAT_WARN`, `DOOM_LOOP_REPEAT_WARN (next-steps)` |
 | `paintedwolf.denial_subject` | `string` | `internal/oar.ExecutionFacts` (`lycaon/internal/oar/context_facts.go`, `typed_event`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `REMOTE_PACKAGE_EXECUTION_DESTINATION_DENIED`, `VERIFY_UNVERIFIABLE (copy)` |
+| `paintedwolf.denied_by_posture` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `COMMAND_EFFECT_NOT_ALLOWED (copy)` |
 | `paintedwolf.denied_external_exec` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `COMMAND_EFFECT_NOT_ALLOWED (copy)` |
 | `paintedwolf.denied_mutation` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `COMMAND_EFFECT_NOT_ALLOWED (copy)` |
 | `paintedwolf.denied_network_egress` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `COMMAND_EFFECT_NOT_ALLOWED (copy)` |
@@ -944,7 +945,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 | `paintedwolf.selector_ambiguous` | `bool` | `internal/oar.RejectionFacts` (`lycaon/internal/oar/context_facts.go`, `typed_event`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | 0 shipped consumers; available to extensions |
 | `paintedwolf.selector_empty` | `bool` | `internal/oar.RejectionFacts` (`lycaon/internal/oar/context_facts.go`, `typed_event`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | 0 shipped consumers; available to extensions |
 | `paintedwolf.session_mode` | `string` | `internal/oar.SessionFacts` (`lycaon/internal/oar/context_facts.go`, `typed_event`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `COMMAND_EFFECT_NOT_ALLOWED (copy)`, `SESSION_ASK_MODE_ACTIVE` |
-| `paintedwolf.session_posture` | `string` | `internal/oar.GuardContext` (`lycaon/internal/oar/context.go`, `typed_event`) | all applicable anchors | `occurrence` · `zero_default` · `engine` | `PROGRESS_MISSING` |
+| `paintedwolf.session_posture` | `string` | `internal/oar.GuardContext` (`lycaon/internal/oar/context.go`, `typed_event`) | all applicable anchors | `occurrence` · `zero_default` · `engine` | `COMMAND_EFFECT_NOT_ALLOWED (copy)`, `PROGRESS_MISSING` |
 | `paintedwolf.session_role` | `string` | `internal/oar.GuardContext.ObserveSessionRole` (`lycaon/internal/oar/session_role_binding.go`, `typed_event`) — session role derived from session identity and parent link | all applicable anchors | `occurrence` · `zero_default` · `engine` | `PAGE_MEASURE_UNGROUNDED`, `REPRODUCED_SOURCE_IN_ANSWER`, `SURFACE_CLAIM_UNGROUNDED`, `WORKER_EVIDENCE_HANDLE_UNKNOWN`, `WORKER_SCOUT_NO_SURVEY_EVIDENCE`, `WORKER_SUMMARY_NO_ARTIFACT`, `WORKER_TURN_NO_PROSE`, `WORKER_URL_NOT_OBSERVED` |
 | `paintedwolf.settled_at_end` | `bool` | `internal/oar.ExecutionFacts` (`lycaon/internal/oar/context_facts.go`, `typed_event`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `COMMAND_SETTLED_PROCESSES (copy)` |
 | `paintedwolf.settled_at_stop` | `bool` | `internal/oar.ExecutionFacts` (`lycaon/internal/oar/context_facts.go`, `typed_event`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `COMMAND_SETTLED_PROCESSES (copy)` |
