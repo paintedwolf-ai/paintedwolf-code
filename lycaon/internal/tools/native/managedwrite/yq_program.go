@@ -17,7 +17,6 @@ import (
 const (
 	problemInspects  = "inspects"
 	problemDefines   = "defines"
-	problemGuess     = "guess"
 	problemKey       = "key"
 	problemEncoding  = "encoding"
 	problemStructure = "structure"
@@ -147,48 +146,19 @@ func selects(q *gojq.Query) bool {
 	return q.Op == 0 && q.Term.Type == gojq.TermTypeFunc && q.Term.Func.Name == "select" && len(q.Term.SuffixList) == 0
 }
 
-// compare leaves a comparison of two places to jq. One with a secret compares
-// the value at a place of the file, and no text the program brings itself.
+// compare hands a comparison that may meet a secret to the host's own, which
+// puts the values in on both sides, so the answer is never about a stand-in.
 func (c *composer) compare(q *gojq.Query, held bool) error {
-	if !c.carries(q) {
-		if err := c.check(q.Left, held); err != nil {
+	c.compared = append(c.compared, c.referencesOf(q)...)
+	before := len(c.written)
+	for _, side := range []*gojq.Query{q.Left, q.Right} {
+		if err := c.check(side, held); err != nil {
 			return err
 		}
-		return c.check(q.Right, held)
-	}
-	place, secret := q.Left, q.Right
-	if c.carries(place) {
-		place, secret = secret, place
-	}
-	if c.carries(place) || !isPlace(place) {
-		return c.reject(problemGuess, q)
-	}
-	c.compared = append(c.compared, c.referencesOf(secret)...)
-	before := len(c.written)
-	if err := c.check(secret, held); err != nil {
-		return err
 	}
 	c.written = c.written[:before]
-	*q = gojq.Query{Term: call(sameFunction, literal(q.Op.String()), place, secret)}
+	*q = gojq.Query{Term: call(sameFunction, literal(q.Op.String()), q.Left, q.Right)}
 	return nil
-}
-
-// isPlace reports a path into the file.
-func isPlace(q *gojq.Query) bool {
-	if q.Op == gojq.OpPipe && len(q.Patterns) == 0 {
-		return isPlace(q.Left) && isPlace(q.Right)
-	}
-	if q.Op != 0 {
-		return false
-	}
-	switch q.Term.Type {
-	case gojq.TermTypeIdentity, gojq.TermTypeIndex:
-		return true
-	case gojq.TermTypeQuery:
-		return isPlace(q.Term.Query)
-	default:
-		return false
-	}
 }
 
 func (c *composer) term(t *gojq.Term, held bool) error {

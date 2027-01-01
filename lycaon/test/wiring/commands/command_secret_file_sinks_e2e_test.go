@@ -175,24 +175,25 @@ func TestCommandFileSinkKeepsAHeldValueWithoutPresence(t *testing.T) {
 // file screen raises a card naming the reached write target, and only approval
 // lets bytes land.
 func TestCommandFileSinkAsksBeforeWritingATrackedSecret(t *testing.T) {
-	forms := []string{
-		"edit --path config.env --old-string TOKEN=old --new-string 'TOKEN=REFERENCE'",
-		"cat > config.env <<'EOF'\nTOKEN=REFERENCE\nEOF",
-		"echo 'TOKEN=REFERENCE' > config.env",
+	const before, after = "TOKEN=old\n", "TOKEN=" + sinkSentinel + "\n"
+	forms := []struct{ name, command, file, before, after string }{
+		{"edit", "edit --path config.env --old-string TOKEN=old --new-string 'TOKEN=REFERENCE'", "config.env", before, after},
+		{"here_document", "cat > config.env <<'EOF'\nTOKEN=REFERENCE\nEOF", "config.env", before, after},
+		{"echo", "echo 'TOKEN=REFERENCE' > config.env", "config.env", before, after},
+		{"comparison", `for g in guess; do yq -i --arg v 'REFERENCE' --arg g "$g" '.same = ($g == $v)' config.yaml; done`, "config.yaml", "same: 1\n", "same: false\n"},
 	}
 	for i := range 2 * len(forms) {
 		form, approved := forms[i/2], i%2 == 1
-		program, _, _ := strings.Cut(form, " ")
-		name := program + "_declined"
+		name := form.name + "_declined"
 		if approved {
-			name = program + "_approved"
+			name = form.name + "_approved"
 		}
 		t.Run(name, func(t *testing.T) {
 			run, sess := newSecretSinkRun(t)
 			reference := run.generatedReference(t, sess, secretcap.ScopeProject)
-			target := run.seed(t, "config.env", "TOKEN=old\n")
-			run.h.SeedDeliveredEditorReads(t, run.session, "config.env")
-			run.script.Steps = []wiring.CitableStep{{Command: strings.Replace(form, "REFERENCE", reference, 1)}}
+			target := run.seed(t, form.file, form.before)
+			run.h.SeedDeliveredEditorReads(t, run.session, form.file)
+			run.script.Steps = []wiring.CitableStep{{Command: strings.Replace(form.command, "REFERENCE", reference, 1)}}
 			done := make(chan error, 1)
 			go func() {
 				_, err := run.h.Sessions.Manager.Submissions.Prompt(t.Context(), run.session, "write the token")
@@ -215,7 +216,7 @@ func TestCommandFileSinkAsksBeforeWritingATrackedSecret(t *testing.T) {
 				card = pending[0]
 				return true
 			})
-			if run.file(t, target) != "TOKEN=old\n" {
+			if run.file(t, target) != form.before {
 				t.Fatal("bytes landed before the decision")
 			}
 			encoded, err := json.Marshal(card)
@@ -226,8 +227,11 @@ func TestCommandFileSinkAsksBeforeWritingATrackedSecret(t *testing.T) {
 			if !strings.Contains(string(encoded), reference) {
 				t.Fatalf("card does not show the reference: %s", encoded)
 			}
-			if !strings.Contains(string(encoded), target) && !strings.Contains(string(encoded), "config.env") {
+			if !strings.Contains(string(encoded), target) && !strings.Contains(string(encoded), form.file) {
 				t.Fatalf("card does not name the write target: %s", encoded)
+			}
+			if form.name == "comparison" && !strings.Contains(string(encoded), "for g in guess") {
+				t.Fatalf("card does not show the loop: %s", encoded)
 			}
 			owner := run.h.OwnerCtx(t, t.Context())
 			if approved {
@@ -237,9 +241,9 @@ func TestCommandFileSinkAsksBeforeWritingATrackedSecret(t *testing.T) {
 			}
 			testutil.FailErr(t, "resolve card", err)
 			testutil.FailErr(t, "prompt", <-done)
-			want := "TOKEN=old\n"
+			want := form.before
 			if approved {
-				want = "TOKEN=" + sinkSentinel + "\n"
+				want = form.after
 			}
 			if got := run.file(t, target); got != want {
 				t.Fatalf("file = %q, want %q", got, want)

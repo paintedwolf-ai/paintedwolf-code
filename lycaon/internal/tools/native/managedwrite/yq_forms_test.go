@@ -94,8 +94,7 @@ func quoted(text string) string {
 	return string(out)
 }
 
-// A comparison with the value in the file changes the file only where it
-// holds, in one document or in several.
+// A comparison answers for the value, wherever its two sides come from.
 func TestYqComparesAPlaceWithASecret(t *testing.T) {
 	for name, tc := range map[string]struct {
 		text, query, want string
@@ -109,6 +108,16 @@ func TestYqComparesAPlaceWithASecret(t *testing.T) {
 		"with text":       {"key: \"T SECRET\"\n", `select(.key == "T " + $old) | .key = $new`, "key: \"PLAIN\"\n", policycode.Code{}},
 		"every document":  {"a: 1\n---\na: 2\n", ".a = $new", "a: PLAIN\n---\na: PLAIN\n", policycode.Code{}},
 		"missing place":   {"key: 1\n", "select(.none == $old) | .key = $new", "", policycode.JqEditEmpty},
+		"plain branch":    {"key: hello\nf: false\n", `select(.key == (if .f then $old else "hello" end)) | .key = $new`, "key: PLAIN\nf: false\n", policycode.Code{}},
+		"own text":        {"key: 1\n", `.key = ("SECRET" | . == $old)`, "key: true\n", policycode.Code{}},
+		"own wrong text":  {"key: 1\n", `.key = ("guess" | . == $old)`, "key: false\n", policycode.Code{}},
+		"own list":        {"key: 1\n", `.key = (["g1", "SECRET"] | map(. == $old) | last)`, "key: true\n", policycode.Code{}},
+		"own member":      {"key: 1\n", `.key = ({k: "SECRET"} | .k != $old)`, "key: false\n", policycode.Code{}},
+		"secret first":    {"key: 1\n", `.key = ($old | . == "SECRET")`, "key: true\n", policycode.Code{}},
+		"placed before":   {"key: 1\nsame: 1\n", `.key = $new | .same = (.key == "PLAIN")`, "key: PLAIN\nsame: true\n", policycode.Code{}},
+		"itself":          {"key: 1\n", `.key = ($old == $old)`, "key: true\n", policycode.Code{}},
+		"two secrets":     {"key: 1\n", `.key = ($old == $new)`, "key: false\n", policycode.Code{}},
+		"other kind":      {"key: 1\n", `.key = (.key == $old)`, "key: false\n", policycode.Code{}},
 		"no such program": {"key: 1\n", ".key = $new + (", "", policycode.JqQueryInvalid},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -119,7 +128,11 @@ func TestYqComparesAPlaceWithASecret(t *testing.T) {
 			if strings.Contains(tc.query, "$old") {
 				words = append(words, "--arg", "old", run.unusual)
 			}
-			bound, fields := bindCommand(t, "yq", append(words, "--arg", "new", run.plain, tc.query, filepath.Base(run.path))...)
+			query := fill.Replace(tc.query)
+			if strings.Contains(query, "$new") {
+				words = append(words, "--arg", "new", run.plain)
+			}
+			bound, fields := bindCommand(t, "yq", append(words, query, filepath.Base(run.path))...)
 			request, err := managedwrite.ParseYqRequest(bound, fields)
 			if err == nil {
 				_, err = managedwrite.Execute(t.Context(), run.deps, run.tc, request)
@@ -149,25 +162,23 @@ func TestYqRefusesToLookIntoASecret(t *testing.T) {
 	const text = "a: x\nb: {c: y}\n"
 	testutil.FailErr(t, "write the file", os.WriteFile(path, []byte(text), 0o600))
 	for query, want := range map[string]struct{ problem, expression string }{
-		".a = ($v | length)":               {"inspects", "length"},
-		".a = ($v | .[0:4])":               {"inspects", ".[0:4]"},
-		".a = $v[0:4]":                     {"inspects", "$v[0:4]"},
-		`.a = ($v | test("^a"))`:           {"inspects", `test("^a")`},
-		".a = ($v | ascii_upcase)":         {"inspects", "ascii_upcase"},
-		`.a = ($v | split(":") | .[0])`:    {"inspects", `split(":")`},
-		".a = $v | .n = (.a | length)":     {"inspects", "length"},
-		".a = ($v > \"m\")":                {"inspects", `$v > "m"`},
-		".a = ([$v, \"m\"] | sort)":        {"inspects", "sort"},
-		"def f: length; .a = ($v | f)":     {"defines", "def f: length; .a = ($v | f)"},
-		`select($v == "guess") | .a = "x"`: {"guess", `$v == "guess"`},
-		`.a = ($v | . == "guess")`:         {"", ""},
-		".[$v] = 1":                        {"key", ".[$v]"},
-		".b = {($v): 1}":                   {"key", "($v)"},
-		".a = $v | .b[.a] = 1":             {"key", ".b[.a]"},
-		".a = ($v | @base64d)":             {"encoding", "@base64d"},
-		".a = ($v | @sh)":                  {"encoding", "@sh"},
-		".a = ([$v] | @json)":              {"structure", ".a = ([$v] | @json)"},
-		`.a = "x"`:                         {"unused", "$v"},
+		".a = ($v | length)":            {"inspects", "length"},
+		".a = ($v | .[0:4])":            {"inspects", ".[0:4]"},
+		".a = $v[0:4]":                  {"inspects", "$v[0:4]"},
+		`.a = ($v | test("^a"))`:        {"inspects", `test("^a")`},
+		".a = ($v | ascii_upcase)":      {"inspects", "ascii_upcase"},
+		`.a = ($v | split(":") | .[0])`: {"inspects", `split(":")`},
+		".a = $v | .n = (.a | length)":  {"inspects", "length"},
+		".a = ($v > \"m\")":             {"inspects", `$v > "m"`},
+		".a = ([$v, \"m\"] | sort)":     {"inspects", "sort"},
+		"def f: length; .a = ($v | f)":  {"defines", "def f: length; .a = ($v | f)"},
+		".[$v] = 1":                     {"key", ".[$v]"},
+		".b = {($v): 1}":                {"key", "($v)"},
+		".a = $v | .b[.a] = 1":          {"key", ".b[.a]"},
+		".a = ($v | @base64d)":          {"encoding", "@base64d"},
+		".a = ($v | @sh)":               {"encoding", "@sh"},
+		".a = ([$v] | @json)":           {"structure", ".a = ([$v] | @json)"},
+		`.a = "x"`:                      {"unused", "$v"},
 	} {
 		t.Run(query, func(t *testing.T) {
 			calls := env.resolveCalls.Load()
@@ -178,15 +189,6 @@ func TestYqRefusesToLookIntoASecret(t *testing.T) {
 			}
 			disk, readErr := os.ReadFile(path)
 			testutil.FailErr(t, "read the file", readErr)
-			if want.problem == "" {
-				// The answer is about the stand-in, so it says nothing.
-				testutil.FailErr(t, "compare with a guess", err)
-				if !strings.Contains(string(disk), "a: false") {
-					t.Error("a guess was answered")
-				}
-				testutil.FailErr(t, "restore the file", os.WriteFile(path, []byte(text), 0o600))
-				return
-			}
 			var reject *toolrejection.ToolReject
 			if !errors.As(err, &reject) || reject.Code != policycode.SecretValueOpaque {
 				t.Fatalf("refused with %v, want SECRET_VALUE_OPAQUE", err)

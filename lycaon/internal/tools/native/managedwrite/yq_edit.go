@@ -89,7 +89,7 @@ type editRun struct {
 	err       error
 }
 
-// matchedText is a text of the file that equals one with these secrets.
+// matchedText is a text that equals one with these secrets.
 type matchedText struct {
 	text string
 	ids  []string
@@ -193,28 +193,38 @@ func (r *editRun) holds(v any) bool {
 	}
 }
 
-// compare answers whether a place of the file holds a text with secrets.
-// Before the values are known every text there may be it.
+// compare answers whether two values are the same once the secrets are in.
+// Before the values are known, a text with a secret may be any text.
 func (r *editRun) compare(_ any, args []any) any {
-	operator, place, secret := args[0], args[1], args[2]
-	if r.resolution == nil {
-		if _, isText := place.(string); isText {
-			r.undecided = true
-			return true
-		}
-		return operator == "!="
+	left, right := args[1], args[2]
+	if r.resolution == nil && (r.holds(left) || r.holds(right)) &&
+		gojq.TypeOf(left) == gojq.TypeOf(right) && gojq.Compare(left, right) != 0 {
+		r.undecided = true
+		return true
 	}
-	filled, err := r.fillValue(secret)
+	filledLeft, err := r.fillValue(left)
 	if err != nil {
 		return err
 	}
-	if text, isText := place.(string); isText && !r.holds(place) && text == filled {
-		r.matched = append(r.matched, matchedText{text: text, ids: r.referencesIn(secret.(string))})
-	}
-	if place, err = r.fillValue(place); err != nil {
+	filledRight, err := r.fillValue(right)
+	if err != nil {
 		return err
 	}
-	return (gojq.Compare(place, filled) == 0) == (operator == "==")
+	same := gojq.Compare(filledLeft, filledRight) == 0
+	if same && r.resolution != nil {
+		r.match(left, right)
+		r.match(right, left)
+	}
+	return same == (args[0] == "==")
+}
+
+// match keeps a text without secrets that equals one with them.
+func (r *editRun) match(plain, secret any) {
+	text, isText := plain.(string)
+	with, named := secret.(string)
+	if isText && named && !r.holds(plain) && r.holds(secret) {
+		r.matched = append(r.matched, matchedText{text: text, ids: r.referencesIn(with)})
+	}
 }
 
 // fillValue puts the values in the place of their stand-ins.

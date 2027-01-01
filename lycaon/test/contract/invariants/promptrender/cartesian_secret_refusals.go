@@ -35,7 +35,10 @@ func secretRefusals() []secretRefusal {
 		{"other command", outside, map[string]any{"secret_place": "builtin_argument", "native_command": "wc", "field": "wc"}},
 		{"cut by printf", opaque, map[string]any{"opaque_operation": "printf %.5s"}},
 	}
-	for _, problem := range []string{"", "defines", "guess", "key", "encoding", "structure", "unused"} {
+	for _, expression := range []string{".[0:4]", `test("^a")`, `$TOKEN > "m"`} {
+		out = append(out, secretRefusal{"yq reads " + expression, opaque, map[string]any{"command": "yq", "secret_expression": expression, "secret_variable": "TOKEN"}})
+	}
+	for _, problem := range []string{"", "defines", "key", "encoding", "structure", "unused"} {
 		for _, variable := range []string{"", "TOKEN"} {
 			data := map[string]any{"command": "yq", "secret_expression": "length"}
 			if problem != "" {

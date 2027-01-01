@@ -1345,9 +1345,6 @@ host_facts:
  - name: paintedwolf.secret_expression_defines
    type: bool
    diagnostic: true
- - name: paintedwolf.secret_expression_guess
-   type: bool
-   diagnostic: true
  - name: paintedwolf.secret_expression_key
    type: bool
    diagnostic: true

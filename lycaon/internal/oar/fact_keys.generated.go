@@ -836,7 +836,6 @@ var (
 	KeySecretExpression                         = NewFactKey[string]("paintedwolf.secret_expression", oarcore.TypeString)
 	KeySecretExpressionDefines                  = NewFactKey[bool]("paintedwolf.secret_expression_defines", oarcore.TypeBool)
 	KeySecretExpressionEncoding                 = NewFactKey[bool]("paintedwolf.secret_expression_encoding", oarcore.TypeBool)
-	KeySecretExpressionGuess                    = NewFactKey[bool]("paintedwolf.secret_expression_guess", oarcore.TypeBool)
 	KeySecretExpressionKey                      = NewFactKey[bool]("paintedwolf.secret_expression_key", oarcore.TypeBool)
 	KeySecretExpressionStructure                = NewFactKey[bool]("paintedwolf.secret_expression_structure", oarcore.TypeBool)
 	KeySecretExpressionUnused                   = NewFactKey[bool]("paintedwolf.secret_expression_unused", oarcore.TypeBool)
