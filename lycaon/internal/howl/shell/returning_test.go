@@ -62,6 +62,23 @@ func TestReturningReadsTheRowsTheInsertMade(t *testing.T) {
 	}
 }
 
+// A temporary table hides the relation whose name it has, and its inserts return
+// its own rows.
+func TestReturningReadsATemporaryTableOfTheSameName(t *testing.T) {
+	h := newRecordsHost(t)
+	conn := h.session(t, "op", h.requests(recordcommitstest.Relations()).Begin("call"))
+	defer func() { testutil.FailErr(t, "close", conn.Close()) }()
+	_, err := executeAll(conn, "CREATE TEMP TABLE shared_findings(summary TEXT)")
+	testutil.FailErr(t, "create", err)
+	for _, table := range []string{"shared_findings", "temp.shared_findings"} {
+		got, err := executeAll(conn, "INSERT INTO "+table+" VALUES ('mine') RETURNING summary")
+		testutil.FailErr(t, table, err)
+		if fmt.Sprint(got) != "[[mine]]" {
+			t.Errorf("%s returned %v", table, got)
+		}
+	}
+}
+
 // A row is found by its rowid whether it was saved before or is new in this
 // transaction, also when the statement asks for one row.
 func TestARowIsFoundByItsRowid(t *testing.T) {
