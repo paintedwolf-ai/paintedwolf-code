@@ -16,7 +16,7 @@ cause: Seeding a progress plan requires at least one `"pending"` deliverable for
 why: A plan with zero pending rows tracks no active work.
 fix: >-
   Include at least one `"pending"` row in `replace` (or `add`) for the deliverables planned for this request. If no work remains for this request, continue without a plan (no closeout gate requires one unless gated tools were attempted).
-instead: Branch on Code; include at least one `"pending"` row or continue without update_progress if no work remains
+instead: Include at least one `"pending"` row or continue without update_progress if no work remains
 x-paintedwolf-scenarios:
   - id: default
     vars:

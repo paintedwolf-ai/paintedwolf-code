@@ -15,7 +15,7 @@ what: This leg is not a worker, so it has no message history with the coordinato
 cause: message_coordinator ran in a spawned leg that was not started as a worker.
 why: Messages belong to a worker and are delivered to the coordinator through that worker's history.
 fix: '{{ paintedwolf.next_steps }}'
-instead: Branch on Code MESSAGE_COORDINATOR_NO_WORKER; put what you wanted to say in your leg report, or ask for a decision if you cannot proceed
+instead: Put what you wanted to say in your leg report, or ask for a decision if you cannot proceed
 x-paintedwolf-scenarios:
   - id: default
     vars:

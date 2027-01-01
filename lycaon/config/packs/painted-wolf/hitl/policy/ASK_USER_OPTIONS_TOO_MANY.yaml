@@ -15,7 +15,7 @@ what: The choice request has {{ paintedwolf.ask_option_count }} options after cl
 cause: The option count exceeds the decision card bound.
 why: Excess options are rejected rather than silently removed.
 fix: Use at most {{ paintedwolf.ask_option_limit }} meaningful options (two to four preferred), or ask a narrower question. Do not duplicate the host’s free-text alternative.
-instead: Branch on Code ASK_USER_OPTIONS_TOO_MANY; narrow the option set to the current limit
+instead: Narrow the option set to the current limit
 x-paintedwolf-scenarios:
   - id: default
     vars:

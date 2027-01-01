@@ -14,7 +14,6 @@ what: The host could not find the requested socket at {{ paintedwolf.path }}.
 cause: No socket exists at that path right now (or a symlink target is missing).
 why: Socket grants require a live local socket identity before use.
 fix: Check the intended service and its documented absolute socket path. Request it again only once the socket should exist; do not create a placeholder or guess a different service socket.
-instead: Branch on Code; fix structured path — never parse stderr
 x-paintedwolf-scenarios:
   - id: default
     vars: {}

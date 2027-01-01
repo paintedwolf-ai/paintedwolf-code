@@ -15,7 +15,7 @@ what: fetch_url response exceeded the {{ paintedwolf.max_bytes }}-byte body cap 
 cause: The host refuses oversized responses before returning partial source content.
 why: Truncated source content cannot establish complete research coverage.
 fix: Choose a genuinely smaller intended resource or a narrower endpoint. Cached line paging does not reduce the initial download; this tool has no Range-header argument. Report the size limit if the complete resource is required.
-instead: Branch on Code FETCH_URL_BODY_TOO_LARGE; choose a bounded source
+instead: Choose a bounded source
 x-paintedwolf-scenarios:
   - id: default
     vars:

@@ -15,7 +15,7 @@ what: 'update_progress produced {{ paintedwolf.row_count }} rows that are not `s
 cause: The call would leave more open and finished rows than a plan holds.
 why: Progress rows stay bounded to distinct user-facing deliverables rather than low-level sub-steps.
 fix: Represent all required deliverables within {{ paintedwolf.max_rows }} rows, grouping related sub-tasks into coherent deliverables without dropping unresolved work or falsifying states.
-instead: Branch on Code; group related sub-steps within {{ paintedwolf.max_rows }} rows and retry update_progress
+instead: Group related sub-steps within {{ paintedwolf.max_rows }} rows and retry update_progress
 x-paintedwolf-scenarios:
   - id: default
     vars:

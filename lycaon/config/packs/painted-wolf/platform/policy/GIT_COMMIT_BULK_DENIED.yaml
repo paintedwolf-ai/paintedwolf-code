@@ -8,12 +8,10 @@ when: paintedwolf.operation == "git_commit" && paintedwolf.rejection_code == "GI
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
-message: git_commit bulk path list denied
-what: git_commit received {{ paintedwolf.requested }} staging paths; the cap is {{ paintedwolf.max_paths }}.
-cause: The staging set exceeds the host’s per-commit bound.
-why: A path count alone does not establish how many logical changes the work contains.
-fix: Review the intended change and authorization. Split into coherent commits only when that matches the task, keeping each staging set within {{ paintedwolf.max_paths }}; otherwise report the limit instead of arbitrarily fragmenting the change.
-instead: Resolve staging scope and commit intent before retrying
+message: Too many paths for one commit
+what: The commit names {{ paintedwolf.requested }} paths; one commit takes at most {{ paintedwolf.max_paths }}.
+why: A path count does not show how many separate changes the work holds.
+fix: Split the work into commits of at most {{ paintedwolf.max_paths }} paths where its changes are separate. If they are one change, tell the user about the limit instead of splitting it arbitrarily.
 x-paintedwolf-scenarios:
   - id: default
     vars:
