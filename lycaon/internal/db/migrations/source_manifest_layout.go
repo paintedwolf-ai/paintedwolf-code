@@ -4,16 +4,31 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	_ "embed"
 	"fmt"
 	"math"
+
+	"github.com/lycaon/lycaon/internal/db/migrations/sourcemanifest"
 )
+
+//go:embed sourcemanifest/layout.go
+var manifestLayoutImplementation []byte
+
+//go:embed sourcemanifest/layout.sql
+var manifestLayoutSchema []byte
+
+//go:embed sourcemanifest/converter.go
+var manifestLayoutConverterImplementation []byte
+
+//go:embed sourcemanifest/memo.go
+var manifestLayoutMemoImplementation []byte
 
 // SourceManifestLayout moves retained source snapshots onto per-root,
 // content-defined manifests and drops the unreferenced bucket chunks.
 func SourceManifestLayout() Part {
 	return Part{
 		Source: bytes.Join([][]byte{manifestLayoutImplementation, manifestLayoutSchema, manifestLayoutConverterImplementation, manifestLayoutMemoImplementation}, nil),
-		Apply:  migrateManifestLayout, Validate: validateManifestLayout,
+		Apply:  sourcemanifest.Migrate, Validate: validateManifestLayout,
 		Writes:       manifestLayoutWrites,
 		RetainedCopy: retainedManifestCopy(),
 	}

@@ -1,4 +1,4 @@
-package migrations
+package sourcemanifest
 
 import (
 	"context"
@@ -265,7 +265,7 @@ VALUES (?, 'rk', ?, ?, 0, 'exact', '2026-10-20T00:00:00Z')`, spec.id, spec.id, s
 	tx, err := database.BeginTx(t.Context(), nil)
 	testutil.FailErr(t, "begin manifest migration", err)
 	defer func() { _ = tx.Rollback() }()
-	testutil.FailErr(t, "apply manifest layout migration", migrateManifestLayout(t.Context(), tx))
+	testutil.FailErr(t, "apply manifest layout migration", Migrate(t.Context(), tx))
 	testutil.FailErr(t, "validate manifest layout migration", validateManifestLayout(t.Context(), tx))
 	testutil.FailErr(t, "commit manifest migration", tx.Commit())
 
@@ -331,7 +331,7 @@ func TestManifestMigrationEmptyStoreCreatesTargetIndexes(t *testing.T) {
 	tx, err := database.BeginTx(t.Context(), nil)
 	testutil.FailErr(t, "begin empty manifest migration", err)
 	defer func() { _ = tx.Rollback() }()
-	testutil.FailErr(t, "apply empty manifest migration", migrateManifestLayout(t.Context(), tx))
+	testutil.FailErr(t, "apply empty manifest migration", Migrate(t.Context(), tx))
 	testutil.FailErr(t, "validate empty manifest migration", validateManifestLayout(t.Context(), tx))
 	testutil.FailErr(t, "commit empty manifest migration", tx.Commit())
 	if len(trace.chunkReads) != 0 || trace.manifestInserts != 0 || len(trace.createdIndexes) != 3 {

@@ -1,4 +1,6 @@
-package migrations
+// Package sourcemanifest converts the source manifests of released stores, one
+// bucket list per snapshot, into content-defined manifests per root.
+package sourcemanifest
 
 import (
 	"context"
@@ -12,17 +14,8 @@ import (
 	"strings"
 )
 
-//go:embed source_manifest_layout.go
-var manifestLayoutImplementation []byte
-
-//go:embed source_manifest_layout.sql
+//go:embed layout.sql
 var manifestLayoutSchema []byte
-
-//go:embed source_manifest_converter.go
-var manifestLayoutConverterImplementation []byte
-
-//go:embed source_manifest_memo.go
-var manifestLayoutMemoImplementation []byte
 
 // The chunking rule and identities below are the source snapshot store's,
 // so a converted manifest is the one a capture of the same tree builds.
@@ -43,7 +36,8 @@ type layoutChunk struct {
 	entries, totalBytes, hashed int64
 }
 
-func migrateManifestLayout(ctx context.Context, tx *sql.Tx) error {
+// Migrate replaces the released manifest tables and converts their rows.
+func Migrate(ctx context.Context, tx *sql.Tx) error {
 	// Create target tables and indexes before inserting; a later bulk sort over
 	// amplified rows would need a different retained-storage reservation.
 	if _, err := tx.ExecContext(ctx, string(manifestLayoutSchema)); err != nil {
