@@ -23,7 +23,7 @@ const (
 	allowScan     = "  - category: tool\n    pattern: scan_pack\n    effect: allow\n"
 	boundScans    = `SELECT scan_id FROM session_scan_bindings WHERE session_id = ?`
 	startsSecrets = `INSERT INTO scan_requests(categories) VALUES (json_array('secret')); SELECT state FROM scan_requests`
-	waitsForScan  = `wait "$db/records.db" "SELECT state, scan_ids, error FROM scan_requests WHERE state IN ('settled', 'failed') AND request_id = (SELECT request_id FROM scan_requests ORDER BY created_at DESC LIMIT 1)"`
+	waitsForScan  = `wait "$db/records.db" "SELECT state, scan_ids, error FROM scan_requests WHERE state IN ('settled', 'failed') AND request_id = (SELECT request_id FROM scan_requests ORDER BY created_at DESC, request_id LIMIT 1)"`
 )
 
 type scannedSession struct {
