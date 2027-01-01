@@ -555,7 +555,7 @@ func (c Config) ToolsWithKind(want Kind) []string {
 func (c Config) TitleKeys() map[string][]string {
 	out := map[string][]string{}
 	for name, entry := range c.RetiredTools {
-		if len(entry.TitleKeys) > 0 {
+		if entry.TitleKeys != nil {
 			out[name] = append([]string{}, entry.TitleKeys...)
 		}
 	}
