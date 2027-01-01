@@ -100,10 +100,10 @@ func runInstructRecoveringMatrix(
 				Recovery: c.recovery, ClearableResults: c.snap.ClearableResults(),
 			}
 			var reject *toolrejection.ToolReject
-			if !errors.As(worker.ToolRejectFromError("instruct_worker", "parser-fix", "", ref), &reject) {
+			if !errors.As(worker.ToolRejectFromError("command", "parser-fix", "", ref), &reject) {
 				continue
 			}
-			obs := harness.ObserveRejectedTool(ctx, cell, "instruct_worker", map[string]any{"worker": "parser-fix"}, reject)
+			obs := harness.ObserveRejectedTool(ctx, cell, "command", nil, reject)
 			checkRefusal(fmt.Sprintf("oar/%s:%s (%s)", reject.Code, c.name, cell.Label), cell, obs, reject.Data)
 		}
 	}
