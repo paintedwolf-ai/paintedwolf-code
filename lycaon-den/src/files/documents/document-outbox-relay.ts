@@ -7,7 +7,7 @@ import { clientIdentity, prepareClientIdentity } from "../../platform/connection
 import { deliverDocumentCommand, resumeDocumentCommands } from "./document-command.ts";
 import { documentOutbox, recoveryBytes, readReservedRecovery, type DocumentOutbox, type OutboxRecord } from "./document-outbox.ts";
 import { DocumentReplica } from "./document-replica.ts";
-import { carryEndedEdits, isPendingRecord } from "./document-ended-edits.ts";
+import { carryEndedEdits, isPendingRecord, type OpenDocuments } from "./document-ended-edits.ts";
 
 type DeliveryAttempt = {
   incarnation: string;
@@ -46,7 +46,7 @@ export function wakeEndedEdits(document: EditorDocument, outbox = documentOutbox
 /** Pending work follows document identity even when its tab closed or path moved. */
 export async function relayDocumentOutbox(projectId: string | undefined, client: LycaonClient,
   resident: (id: string) => boolean, outbox: DocumentOutbox = documentOutbox(), stopped = () => false, synchronized?: (document: EditorDocument) => void,
-  live: (id: string) => DocumentReplica | undefined = () => undefined): Promise<void> {
+  open: OpenDocuments = { replica: () => undefined, at: () => undefined }): Promise<void> {
   await prepareClientIdentity();
   if (stopped()) return;
   const state = deliveryAttempts(outbox);
@@ -132,7 +132,7 @@ export async function relayDocumentOutbox(projectId: string | undefined, client:
             observedRecords = await readReservedRecovery(outbox, item.documentId, reservation);
             if (stopped()) return;
             if (opened()) continue;
-            if (!(await carryEndedEdits(client, projectId, observedRecords, live))) {
+            if (!(await carryEndedEdits(client, projectId, observedRecords, open))) {
               Object.assign(attempt, { waitsFor: item, retryAt: Infinity });
               continue;
             }
@@ -158,13 +158,13 @@ export async function relayDocumentOutbox(projectId: string | undefined, client:
 }
 
 export function startDocumentOutboxRelay(client: () => LycaonClient | null,
-  live: (id: string) => DocumentReplica | undefined, synchronized?: (document: EditorDocument) => void): () => void {
+  open: OpenDocuments, synchronized?: (document: EditorDocument) => void): () => void {
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const run = async () => {
     try {
       const connected = client();
-      if (connected) await relayDocumentOutbox(undefined, connected, id => !!live(id), undefined, () => stopped || client() !== connected, synchronized, live);
+      if (connected) await relayDocumentOutbox(undefined, connected, id => !!open.replica(id), undefined, () => stopped || client() !== connected, synchronized, open);
     } finally {
       if (!stopped) timer = setTimeout(() => { void run().catch(() => undefined); }, 5_000);
     }

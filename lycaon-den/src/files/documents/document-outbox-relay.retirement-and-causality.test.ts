@@ -192,7 +192,7 @@ describe("document outbox relay ownership and retirement", () => {
   it("retries on schedule without manual wake and stops scheduling after disposal", async () => {
     vi.useFakeTimers();
     const calls = vi.fn(() => null);
-    const stop = startDocumentOutboxRelay(calls, () => undefined);
+    const stop = startDocumentOutboxRelay(calls, { replica: () => undefined, at: () => undefined });
     await vi.advanceTimersByTimeAsync(0);
     expect(calls).toHaveBeenCalledTimes(1);
 

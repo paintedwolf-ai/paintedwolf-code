@@ -157,7 +157,9 @@ function replicaChanged(replica: DocumentReplica): void {
   if (replica.error) errors.set(replica.accepted.id, replica.error);
   else errors.delete(replica.accepted.id);
   documentResidency.resize(documentResourceKey(replica.accepted.project_id, { documentId: replica.accepted.id }), replica.estimatedBytes, !replica.preservationBlocked);
-  note(fromWire(replica.accepted, replica));
+  const before = documents.read(replica.accepted.id);
+  const now = note(fromWire(replica.accepted, replica));
+  if (before && (before.rootId !== now.rootId || before.path !== now.path)) wakeEndedEdits(replica.accepted);
 }
 
 export function editorReplica(documentId: string | null | undefined): DocumentReplica | undefined {
@@ -165,6 +167,12 @@ export function editorReplica(documentId: string | null | undefined): DocumentRe
   if (documentId) void documents.read(documentId);
   const replica = documentId ? replicas.get(documentId) : undefined;
   return replica?.initialized ? replica : undefined;
+}
+
+/** The open document that has the file's project, checkout and path. */
+export function editorReplicaAt(file: EditorDocument): DocumentReplica | undefined {
+  return [...replicas.values()].find(({ initialized, accepted }) => initialized && accepted.project_id === file.project_id
+    && accepted.root_id === file.root_id && accepted.path === file.path && (accepted.branch_id ?? "") === (file.branch_id ?? ""));
 }
 
 registerFilesBufferReplicaReader(editorReplica);

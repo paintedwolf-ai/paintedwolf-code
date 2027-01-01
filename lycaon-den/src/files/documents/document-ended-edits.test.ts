@@ -1,21 +1,23 @@
 // @vitest-environment jsdom
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { LycaonApiError } from "../../api/http.ts";
-import type { ReplaceEditorDocumentRequest } from "../../api/types.ts";
+import type { EditorDocument, OpenEditorDocumentRequest, ReplaceEditorDocumentRequest, SubmitEditorDocumentUpdateRequest, SyncEditorDocumentRequest } from "../../api/types.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { DocumentFixture } from "../../test/document-fixture.ts";
 import { memoryDocumentOutbox } from "../../test/memory-document-outbox.ts";
+import { clearOutsideRoot, recordOutsideRoot } from "../source/outside-namespace.ts";
 import { relayDocumentOutbox, wakeEndedEdits } from "./document-outbox-relay.ts";
 import { DocumentReplica } from "./document-replica.ts";
 
 const BASE = "one\ntwo\nthree\nfour\nfive\n";
+const OUTSIDE = "outside-root";
 const TYPED = "one\ntwo\nthree typed\nfour\nfive\n";
 
 function notFound(): never { throw new LycaonApiError("Missing", 404, "editor_document_not_found"); }
 
 /** A closed tab left an unsent edit in a document that the host then ended; `successor` stands on its path. */
-async function endedDocument(successor?: DocumentFixture, ends: "before the relay" | "at the delivery" = "before the relay") {
-  const host = new DocumentFixture(BASE), outbox = memoryDocumentOutbox();
+async function endedDocument(successor?: DocumentFixture, ends: "before the relay" | "at the delivery" = "before the relay", fields: Partial<EditorDocument> = {}) {
+  const host = new DocumentFixture(BASE, fields), outbox = memoryDocumentOutbox();
   const online = stubClient({ syncEditorDocument: host.sync, submitEditorDocumentUpdate: host.submit });
   const tab = new DocumentReplica(host.snapshot(), () => online, () => {}, outbox);
   await tab.initialize();
@@ -32,17 +34,23 @@ async function endedDocument(successor?: DocumentFixture, ends: "before the rela
   });
   const client = stubClient({
     createEditorDocumentSnapshot: async () => ends === "at the delivery" ? host.snapshot() : notFound(),
-    syncEditorDocument: async (project, id, request) => id === host.wire.id ? host.sync(project, id, request) : place.successor!.sync(project, id, request),
-    submitEditorDocumentUpdate: async (project, id, request) => id === host.wire.id ? notFound() : place.successor!.submit(project, id, request),
-    openEditorDocument: async () => place.successor?.snapshot() ?? notFound(),
+    syncEditorDocument: async (project: string, id: string, request: SyncEditorDocumentRequest) => id === host.wire.id ? host.sync(project, id, request) : place.successor!.sync(project, id, request),
+    submitEditorDocumentUpdate: async (project: string, id: string, request: SubmitEditorDocumentUpdateRequest) => id === host.wire.id ? notFound() : place.successor!.submit(project, id, request),
+    openEditorDocument: async (_project: string, request: OpenEditorDocumentRequest) => {
+      const there = place.successor;
+      if (!there || (there.wire.root_id === OUTSIDE ? request.file_id !== there.wire.file_id : request.path !== there.wire.path)) notFound();
+      return there.snapshot();
+    },
     replaceEditorDocument: replace,
     leaveEditorDocument: async () => undefined,
   });
   let live: DocumentReplica | undefined;
   return {
     outbox, client, place, replace, id: host.wire.id,
-    relay: () => relayDocumentOutbox(host.wire.project_id, client, id => live?.accepted.id === id, outbox, () => false, undefined,
-      id => live?.accepted.id === id ? live : undefined),
+    relay: () => relayDocumentOutbox(host.wire.project_id, client, id => live?.accepted.id === id, outbox, () => false, undefined, {
+      replica: id => live?.accepted.id === id ? live : undefined,
+      at: file => live?.accepted.root_id === file.root_id && live.accepted.path === file.path ? live : undefined,
+    }),
     openTab: async () => {
       live = new DocumentReplica(place.successor!.snapshot(), () => client, () => {}, outbox);
       await live.initialize();
@@ -53,6 +61,23 @@ async function endedDocument(successor?: DocumentFixture, ends: "before the rela
 }
 
 describe("unsent edits of an ended document", () => {
+  afterEach(() => clearOutsideRoot("project-1"));
+
+  it.each(["before", "after"] as const)("reach the file that replaced one outside the project, with a tab opened %s the first attempt", async (opened) => {
+    recordOutsideRoot("project-1", OUTSIDE);
+    const successor = new DocumentFixture(BASE, { id: "document-2", file_id: "file-2", root_id: OUTSIDE });
+    const ended = await endedDocument(successor, "before the relay", { root_id: OUTSIDE });
+    if (opened === "after") {
+      await ended.relay();
+      expect((await ended.outbox.read(ended.id)).some(record => record.kind === "update")).toBe(true);
+    }
+    const tab = await ended.openTab();
+    await ended.relay();
+    expect(successor.text.toString()).toBe(TYPED);
+    expect(await ended.outbox.read(ended.id)).toEqual([]);
+    await tab.close();
+  });
+
   it.each(["before the relay", "at the delivery"] as const)("reach the document on the path where they still fit, when the document ended %s", async (ends) => {
     const successor = new DocumentFixture(`zero\n${BASE}six\n`, { id: "document-2" });
     const ended = await endedDocument(successor, ends);

@@ -1,7 +1,7 @@
 import { applyPatch, reversePatch, structuredPatch } from "diff";
 import * as Y from "yjs";
 import type { LycaonClient } from "../../api/client.ts";
-import { LycaonApiError, type CheckoutWriteTarget } from "../../api/http.ts";
+import { isApiErrorCode, type CheckoutWriteTarget } from "../../api/http.ts";
 import type { EditorDocument } from "../../api/types.ts";
 import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
 import { clientIdentity } from "../../platform/connection/client-identity.ts";
@@ -10,6 +10,18 @@ import { editorDocumentAddress } from "../source/outside-namespace.ts";
 import { decodeUpdate, type OutboxRecord, type ReplicaCheckpoint } from "./document-outbox.ts";
 import { decodeDocumentState, type DocumentReplica } from "./document-replica.ts";
 import { refreshFileDocumentRetention } from "./files-document-metadata.ts";
+
+/** The documents that this window holds open. */
+export type OpenDocuments = {
+  replica: (documentId: string) => DocumentReplica | undefined;
+  /** The open document that has the file's project, checkout and path. */
+  at: (file: EditorDocument) => DocumentReplica | undefined;
+};
+
+const NO_EDITABLE_FILE = [
+  API_ERROR_CODE.EDITOR_DOCUMENT_NOT_FOUND, API_ERROR_CODE.SOURCE_NOT_FOUND, API_ERROR_CODE.SOURCE_PATH_DENIED,
+  API_ERROR_CODE.SOURCE_BINARY, API_ERROR_CODE.SOURCE_CONTENT_TOO_LARGE,
+];
 
 /** What a person typed into a document that the host no longer has. */
 type EndedEdit = {
@@ -66,15 +78,18 @@ function fitted(edit: EndedEdit, text: string): string | undefined {
   return applyPatch(text, reversePatch(patch)) === false ? undefined : text;
 }
 
-/** The document that now stands on the edit's path, or undefined while no editable file is there. */
-async function openSuccessor(client: LycaonClient, projectId: string, file: EditorDocument): Promise<EditorDocument | undefined> {
+/**
+ * The document that now stands on the edit's path, or undefined while no editable file is there.
+ * The host opens a file outside the project only by its own identity, which an open tab knows.
+ */
+async function openSuccessor(client: LycaonClient, projectId: string, file: EditorDocument, tab: DocumentReplica | undefined): Promise<EditorDocument | undefined> {
   const worktreeId = worktreeIdFromBranchId(file.branch_id);
   const target: CheckoutWriteTarget = worktreeId ? { worktreeId } : { checkoutTarget: "project" };
-  const address = editorDocumentAddress(projectId, { rootId: file.root_id, path: file.path, fileId: file.file_id });
+  const address = editorDocumentAddress(projectId, { rootId: file.root_id, path: file.path, fileId: tab?.accepted.file_id ?? file.file_id });
   try {
     return await client.openEditorDocument(projectId, { ...address, client_id: clientIdentity() }, undefined, target);
   } catch (error) {
-    if (error instanceof LycaonApiError && error.status !== undefined && error.status >= 400 && error.status < 500) return undefined;
+    if (isApiErrorCode(error, NO_EDITABLE_FILE)) return undefined;
     throw error;
   }
 }
@@ -87,7 +102,7 @@ async function deliver(client: LycaonClient, projectId: string, document: Editor
     });
   } catch (error) {
     // Another pass or window already brought this edit to the document.
-    if (!(error instanceof LycaonApiError && error.code === API_ERROR_CODE.IDEMPOTENCY_CONFLICT)) throw error;
+    if (!isApiErrorCode(error, [API_ERROR_CODE.IDEMPOTENCY_CONFLICT])) throw error;
   }
 }
 
@@ -97,12 +112,12 @@ async function deliver(client: LycaonClient, projectId: string, document: Editor
  * Returns false while the edits have to stay stored because neither was possible.
  */
 export async function carryEndedEdits(client: LycaonClient, projectId: string, records: OutboxRecord[],
-  live: (documentId: string) => DocumentReplica | undefined): Promise<boolean> {
+  open: OpenDocuments): Promise<boolean> {
   const edits = endedEdits(records);
   if (!edits) return false;
   for (const edit of edits) {
     if (edit.typed === edit.base) continue;
-    const document = await openSuccessor(client, projectId, edit.file);
+    const document = await openSuccessor(client, projectId, edit.file, open.at(edit.file));
     if (!document) return false;
     try {
       if ((document.branch_id ?? "") !== (edit.file.branch_id ?? "")) return false;
@@ -112,11 +127,11 @@ export async function carryEndedEdits(client: LycaonClient, projectId: string, r
         if (content !== text) await deliver(client, projectId, document, edit, content);
         continue;
       }
-      const replica = live(document.id);
+      const replica = open.replica(document.id);
       if (!replica) return false;
       await replica.setAside(edit.typed);
     } finally {
-      if (!live(document.id)) {
+      if (!open.replica(document.id)) {
         void client.leaveEditorDocument(projectId, document.id, { client_id: clientIdentity(), incarnation: crypto.randomUUID() }).catch(() => undefined);
         refreshFileDocumentRetention(projectId);
       }
