@@ -2,7 +2,7 @@
 name: ask-for-a-decision
 description: Ask for a blocking product choice, required human action, or review of one to four visuals.
 metadata:
-  paintedwolf.any_of_tools: command
+  paintedwolf.any_of_operations: user_questions.insert, decision_requests.insert
 ---
 
 # Ask for a decision
