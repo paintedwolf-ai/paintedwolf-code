@@ -70,3 +70,12 @@ func TestALandingSaysWhereTheWorkersOwnCommitsAre(t *testing.T) {
 		t.Fatalf("the clone is at %s, want %s", got, oid)
 	}
 }
+
+// A checkpoint that cannot be read keeps no round from completing. The result says so instead.
+func TestAResultSaysThatItsRepositoriesCouldNotBeRead(t *testing.T) {
+	task := &api.WorkerTask{ID: "job", WorkspaceStateRoot: t.TempDir(), WorkspaceRoot: filepath.Join(t.TempDir(), "gone")}
+	unread := resultRepositories(t.Context(), task, "cp-lost")
+	if none := resultRepositories(t.Context(), task, ""); unread == "" || none != "" {
+		t.Fatalf("unread checkpoint says %q, a round without one %q", unread, none)
+	}
+}

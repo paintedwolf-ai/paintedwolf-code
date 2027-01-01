@@ -66,12 +66,8 @@ func checkpointTurnTx(ctx context.Context, q *db.Queries, turnID, attemptID stri
 	return nil
 }
 
-func (t *sqlTurns) ListPendingModelOutputProjections(ctx context.Context) ([]PendingModelOutputProjection, error) {
-	rows, err := t.core.queries.ListPendingModelOutputs(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return t.hydratePendingModelOutputs(ctx, rows)
+func (t *sqlTurns) ListSessionsWithPendingModelOutputs(ctx context.Context, after string, limit int) ([]string, error) {
+	return t.core.queries.ListSessionsWithPendingModelOutputs(ctx, db.ListSessionsWithPendingModelOutputsParams{After: after, PageSize: int64(limit)})
 }
 
 func (t *sqlTurns) ListPendingModelOutputProjectionsForSession(ctx context.Context, sessionID string) ([]PendingModelOutputProjection, error) {
