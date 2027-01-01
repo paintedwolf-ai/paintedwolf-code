@@ -188,7 +188,7 @@ func TestCommandOutputReviewsActualBytesBeforeReplacingInstructions(t *testing.T
 			args := map[string]any{"command": `printf 'after\n' >> ` + rel}
 			plan, err := commandsurface.ParsePlan(args)
 			testutil.FailErr(t, "parse plan", err)
-			params, err := command.CommandIO(t.Context(), nativefixture.Boundary(t), tc, plan, nil, "command")
+			params, err := command.CommandIO(t.Context(), nativefixture.Boundary(t), tc, plan, "command")
 			testutil.FailErr(t, "prepare command output", err)
 			_, err = exec.RunPipeline(t.Context(), plan.Stages, exec.ExecOpts{
 				Launch: exec.HostLaunch("redirect approval fixture"), Dir: root, Redirect: params.Redirect,
