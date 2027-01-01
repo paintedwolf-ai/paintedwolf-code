@@ -157,7 +157,7 @@ func TestAnObservedLineSettlesAndEveryOfferIsAccepted(t *testing.T) {
 			"[src/board.go:108-115]": tc.place, `[src/board.go:108-115 "return the answer"]`: tc.place, "[src/board.go]": tc.file,
 		}
 		judge := func(source string) (DraftCitationResolution, CloseoutDraft) {
-			draft := ParseCloseoutDraft(source, citationmd.Options{})
+			draft := ParseCloseoutDraft(source, DraftParseOptions(evidence.CitationRoots{}, ledger))
 			return ResolveDraftCitations(evidence.CitationRoots{}, "implement_investigate", draft, CloseoutEvidence{Ledger: ledger}, nil), draft
 		}
 		for _, source := range append(slices.Sorted(maps.Keys(receipts)),
