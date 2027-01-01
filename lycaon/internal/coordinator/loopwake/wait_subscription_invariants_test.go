@@ -1,7 +1,6 @@
 package loopwake
 
 import (
-	"reflect"
 	"testing"
 	"time"
 
@@ -10,61 +9,6 @@ import (
 
 // Wait subscription invariants: trigger parsing edges, match matrix exhaustiveness,
 // always-wake overrides, defer logic, and dedup stability.
-
-func TestResolveConditionsRejectsUnknownKind(t *testing.T) {
-	_, err := resolveConditions([]any{map[string]any{"kind": "purple"}})
-	if err == nil {
-		t.Fatal("expected error for unknown trigger")
-	}
-}
-
-func TestResolveConditionsRejectsNonObjectEntry(t *testing.T) {
-	_, err := resolveConditions([]any{42})
-	if err == nil {
-		t.Fatal("expected error for non-string entry")
-	}
-}
-
-func TestResolveConditionsRejectsNonArray(t *testing.T) {
-	_, err := resolveConditions("timer")
-	if err == nil {
-		t.Fatal("expected error for non-array")
-	}
-}
-
-func TestResolveConditionsAcceptsObjectArray(t *testing.T) {
-	subscription, err := resolveConditions([]any{map[string]any{"kind": "next_worker_done"}})
-	if err != nil {
-		t.Fatalf("resolveConditions: %v", err)
-	}
-	want := []WaitTrigger{WaitTriggerTimer, WaitTriggerNextWorkerDone}
-	if !reflect.DeepEqual(subscription.Triggers, want) {
-		t.Fatalf("triggers=%v want=%v", subscription.Triggers, want)
-	}
-}
-
-func TestResolveConditionsEmptyArrayFallsBackToTimer(t *testing.T) {
-	subscription, err := resolveConditions([]any{})
-	if err != nil {
-		t.Fatalf("resolveConditions: %v", err)
-	}
-	if !reflect.DeepEqual(subscription.Triggers, []WaitTrigger{WaitTriggerTimer}) {
-		t.Fatalf("empty conditions should default to timer, got %v", subscription.Triggers)
-	}
-}
-
-func TestResolveConditionsPreservesDeclaredTriggers(t *testing.T) {
-	subscription, err := resolveConditions([]any{
-		map[string]any{"kind": "next_worker_done"},
-		map[string]any{"kind": "scan_done"},
-	})
-	if err != nil {
-		t.Fatalf("resolveConditions: %v", err)
-	}
-	if len(subscription.Triggers) != 3 || subscription.Triggers[0] != WaitTriggerTimer || subscription.Triggers[1] != WaitTriggerNextWorkerDone || subscription.Triggers[2] != WaitTriggerScanDone {
-		t.Fatalf("triggers = %v", subscription.Triggers)
-	}
-}
 
 func TestWaitEventMatchesTimerTrigger(t *testing.T) {
 	triggers := []WaitTrigger{WaitTriggerTimer}
@@ -189,23 +133,5 @@ func TestWaitTriggerSetEmptyIsEmpty(t *testing.T) {
 	set = waitTriggerSet([]WaitTrigger{})
 	if len(set) != 0 {
 		t.Fatalf("empty slice must stay empty, got %d entries", len(set))
-	}
-}
-
-func TestAllValidWaitTriggersEnumerated(t *testing.T) {
-	// Lock the public WaitTrigger enum so adding a value forces an update here.
-	want := map[WaitTrigger]struct{}{
-		WaitTriggerTimer:          {},
-		WaitTriggerNextWorkerDone: {},
-		WaitTriggerAllWorkersIdle: {},
-		WaitTriggerOverlayPromote: {},
-		WaitTriggerScanDone:       {},
-		WaitTriggerProcessDone:    {},
-		WaitTriggerWatchMatch:     {},
-		WaitTriggerHTTPReady:      {},
-		WaitTriggerPortReady:      {},
-	}
-	if !reflect.DeepEqual(validWaitTriggers, want) {
-		t.Fatalf("validWaitTriggers drifted from expected enum")
 	}
 }

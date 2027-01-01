@@ -70,6 +70,13 @@ wait_conditions:
   - {kind: all_workers_idle, label: Waiting for workers}
   - {kind: next_worker_done, label: Waiting for workers}
 
+# What a parked command waits for, as the person reads it. `records` is followed
+# by what the relations of its query hold.
+program_waits:
+  job: Waiting for a command to finish
+  records: Waiting for a change in
+  time: Waiting for a set time
+
 # Ordered arg keys tried when a tool has no entry-specific title_keys match.
 fallback_title_keys:
   - path

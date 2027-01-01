@@ -58,7 +58,7 @@ func TestCancelPreservesLeaseWakeAcrossStopCheckFailureAndSuppressesWhenStopped(
 		woke = append(woke, lease.ID)
 	})
 
-	parked, err := store.SelectOrPark(ctx, SelectRequest{
+	parked, err := SelectOrPark(ctx, t, store, SelectRequest{
 		Owner:     owner,
 		Handles:   []string{rec.Handle},
 		AllowPark: true,
@@ -108,7 +108,7 @@ func TestCancelPreservesLeaseWakeAcrossStopCheckFailureAndSuppressesWhenStopped(
 	})
 	testutil.FailErr(t, "Register stopped session", err)
 
-	stoppedParked, err := store.SelectOrPark(ctx, SelectRequest{
+	stoppedParked, err := SelectOrPark(ctx, t, store, SelectRequest{
 		Owner:     stoppedOwner,
 		Handles:   []string{stoppedRec.Handle},
 		AllowPark: true,
@@ -154,7 +154,7 @@ func TestRetireOwnerPreservesLeaseWakeAcrossStopCheckFailureAndSuppressesWhenSto
 		woke = append(woke, lease.ID)
 	})
 
-	parked, err := store.SelectOrPark(ctx, SelectRequest{
+	parked, err := SelectOrPark(ctx, t, store, SelectRequest{
 		Owner:     owner,
 		Handles:   []string{rec.Handle},
 		AllowPark: true,
@@ -198,7 +198,7 @@ func TestRetireOwnerPreservesLeaseWakeAcrossStopCheckFailureAndSuppressesWhenSto
 	})
 	testutil.FailErr(t, "Register stopped session", err)
 
-	stoppedParked, err := store.SelectOrPark(ctx, SelectRequest{
+	stoppedParked, err := SelectOrPark(ctx, t, store, SelectRequest{
 		Owner:     stoppedOwner,
 		Handles:   []string{stoppedRec.Handle},
 		AllowPark: true,

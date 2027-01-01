@@ -178,7 +178,7 @@ func TestWW04_C07_SurfacesCoordinatorAndWorker(t *testing.T) {
 	}
 
 	// Submit verbatim watch_match handles to SelectOrPark; must deliver immediately and drain pending evidence.
-	sel, err := store.SelectOrPark(t.Context(), SelectRequest{
+	sel, err := SelectOrPark(t.Context(), t, store, SelectRequest{
 		Owner:     owner,
 		Handles:   verbatimCond.Handles,
 		AllowPark: false,
@@ -416,7 +416,7 @@ func TestWW04_C08_RaceCollectWaitWake(t *testing.T) {
 				waitTimedOut.Store(true)
 				return
 			}
-			selRes, sErr := trialStore.SelectOrPark(t.Context(), SelectRequest{
+			selRes, sErr := SelectOrPark(t.Context(), t, trialStore, SelectRequest{
 				Owner:     trialOwner,
 				Handles:   []string{rec.Handle},
 				AllowPark: false,
@@ -687,7 +687,7 @@ func TestWW04_C10_ExpiryCancelRace(t *testing.T) {
 	testutil.FailErr(t, "register long-expiry watch", err)
 
 	// 1. Wait timeout BEFORE either watch expires (deadline at +1m < short expiry +2m).
-	parkTimeout, err := store.SelectOrPark(t.Context(), SelectRequest{
+	parkTimeout, err := SelectOrPark(t.Context(), t, store, SelectRequest{
 		Owner:     owner,
 		Handles:   []string{wShort.Handle, wLong.Handle},
 		AllowPark: true,
@@ -719,7 +719,7 @@ func TestWW04_C10_ExpiryCancelRace(t *testing.T) {
 	wokeMu.Unlock()
 
 	// 2. Expiry BEFORE wait deadline (park deadline at +5m, short watch expires at +2m).
-	parkExpiry, err := store.SelectOrPark(t.Context(), SelectRequest{
+	parkExpiry, err := SelectOrPark(t.Context(), t, store, SelectRequest{
 		Owner:     owner,
 		Handles:   []string{wShort.Handle, wLong.Handle},
 		AllowPark: true,
@@ -1055,7 +1055,7 @@ func checkWW04BashCommandWatchHandoff(t *testing.T, base time.Time) {
 	if len(matches) != 2 {
 		t.Fatalf("completion matched %d watches, want both", len(matches))
 	}
-	selected, err := store.SelectOrPark(t.Context(), SelectRequest{Owner: owner, Handles: []string{derived.WatchHandle}})
+	selected, err := SelectOrPark(t.Context(), t, store, SelectRequest{Owner: owner, Handles: []string{derived.WatchHandle}})
 	testutil.FailErr(t, "wait on derived watch", err)
 	if len(selected.Matches) != 1 {
 		t.Fatalf("wait on derived watch returned %+v", selected)
@@ -1072,7 +1072,7 @@ func checkWW04BashCommandWatchHandoff(t *testing.T, base time.Time) {
 	// H1: park on derived watch, then exit.
 	h1, err := store.HandoffDerivedCommand(t.Context(), owner, auth, "cmd-h1", 0)
 	testutil.FailErr(t, "handoff h1", err)
-	parkedH1, err := store.SelectOrPark(t.Context(), SelectRequest{
+	parkedH1, err := SelectOrPark(t.Context(), t, store, SelectRequest{
 		Owner:     owner,
 		Handles:   []string{h1.WatchHandle},
 		AllowPark: true,
@@ -1097,7 +1097,7 @@ func checkWW04BashCommandWatchHandoff(t *testing.T, base time.Time) {
 		OccurrenceID: "h2:exit:128", Handle: "cmd-h2", Outcome: "satisfied", Report: "exit_code=128",
 	})
 	testutil.FailErr(t, "complete h2", err)
-	selH2, err := store.SelectOrPark(t.Context(), SelectRequest{
+	selH2, err := SelectOrPark(t.Context(), t, store, SelectRequest{
 		Owner:     owner,
 		Handles:   []string{h2.WatchHandle},
 		AllowPark: true,

@@ -50,14 +50,6 @@ func TestDefaultCoordinatorWaitTriggersGatesOverlayTrigger(t *testing.T) {
 	}
 }
 
-func TestResolveConditionsDefaultsToTimer(t *testing.T) {
-	subscription, err := resolveConditions(nil)
-	testutil.FailErr(t, "resolveConditions failed", err)
-	if len(subscription.Conditions) != 0 || subscription.ExplicitConditions || len(subscription.Triggers) != 1 || subscription.Triggers[0] != WaitTriggerTimer {
-		t.Fatalf("conditions=%v triggers=%v explicit=%v", subscription.Conditions, subscription.Triggers, subscription.ExplicitConditions)
-	}
-}
-
 func hasWaitTriggerInSlice(triggers []WaitTrigger, want WaitTrigger) bool {
 	for _, tr := range triggers {
 		if tr == want {

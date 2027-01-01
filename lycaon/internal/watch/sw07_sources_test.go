@@ -467,7 +467,7 @@ func TestSW07IntegratedWalkthroughPrivateWorkerOverlayRestartAndJobTeardown(t *t
 	if vTrunk, _ := store.Inspect(t.Context(), coordOwner, coordFileWatch.Handle); vTrunk.PendingMatches != 0 {
 		t.Fatalf("private worker overlay leaked into trunk watch: %+v", vTrunk)
 	}
-	selImmediate, err := store.SelectOrPark(t.Context(), SelectRequest{
+	selImmediate, err := SelectOrPark(t.Context(), t, store, SelectRequest{
 		Owner:     workerOwner,
 		Handles:   workerFileWatch.WaitCondition.Handles,
 		AllowPark: true,
@@ -477,7 +477,7 @@ func TestSW07IntegratedWalkthroughPrivateWorkerOverlayRestartAndJobTeardown(t *t
 	if selImmediate.Parked || len(selImmediate.Matches) != 1 {
 		t.Fatalf("expected immediate in-turn delivery for worker file watch, got %+v", selImmediate)
 	}
-	selDec, err := store.SelectOrPark(t.Context(), SelectRequest{
+	selDec, err := SelectOrPark(t.Context(), t, store, SelectRequest{
 		Owner:     coordOwner,
 		Handles:   coordDecWatch.WaitCondition.Handles,
 		AllowPark: false,
@@ -504,7 +504,7 @@ func TestSW07IntegratedWalkthroughPrivateWorkerOverlayRestartAndJobTeardown(t *t
 			wokeWorker <- winner
 		}
 	})
-	parkedWorker, err := store.SelectOrPark(t.Context(), SelectRequest{
+	parkedWorker, err := SelectOrPark(t.Context(), t, store, SelectRequest{
 		Owner:     workerOwner,
 		Handles:   workerFileWatch2.WaitCondition.Handles,
 		AllowPark: true,

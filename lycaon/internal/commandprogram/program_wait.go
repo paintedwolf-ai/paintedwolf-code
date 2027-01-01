@@ -18,6 +18,8 @@ type WaitState struct {
 	Jobs []string
 	// Records holds while a change of the host's records can wake the program.
 	Records bool
+	// Relations are the relations whose records those are.
+	Relations []string
 	// Workers holds if those records are about the session's workers.
 	Workers bool
 	// Resume plans how to continue the program if the host loses it in this
