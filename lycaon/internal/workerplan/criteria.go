@@ -95,9 +95,20 @@ func (s *Service) EvaluateCriteria(ctx context.Context, in DeliveryInput) ([]wor
 			}
 			detail = checkTestPass(cmd, checks, checkErr)
 		case len(recorded) != 0:
-			if previous, ok := recorded[criterion]; ok {
-				out = append(out, previous)
+			previous, ok := recorded[criterion]
+			if !ok {
+				continue
 			}
+			if target, file := strings.CutPrefix(criterion, criterionFileModified); file && previous.Passed {
+				dropped, err := s.changeDropped(ctx, target, &files)
+				if err != nil {
+					return nil, err
+				}
+				if dropped {
+					previous.Passed, previous.Detail = false, detailFileUnmodified
+				}
+			}
+			out = append(out, previous)
 			continue
 		default:
 			var err error
@@ -134,8 +145,15 @@ func (s *Service) evaluateOne(ctx context.Context, criterion string, files *roun
 type roundFiles struct {
 	in      DeliveryInput
 	changed []string
-	earlier []string
+	earlier earlierChanges
 	read    bool
+}
+
+// earlierChanges are the paths of a worker's earlier rounds, apart by whether
+// the round's change still stands or was shelved, rejected or undone.
+type earlierChanges struct {
+	standing []string
+	dropped  []string
 }
 
 // checkFileModified passes when this round changed target, or an earlier round of
@@ -149,14 +167,10 @@ func (s *Service) checkFileModified(ctx context.Context, target string, files *r
 	if slices.ContainsFunc(files.changed, covered) {
 		return "", nil
 	}
-	if !files.read {
-		earlier, err := s.standingChanges(ctx, files.in)
-		if err != nil {
-			return "", err
-		}
-		files.earlier, files.read = earlier, true
+	if err := s.readEarlier(ctx, files); err != nil {
+		return "", err
 	}
-	if slices.ContainsFunc(files.earlier, covered) {
+	if slices.ContainsFunc(files.earlier.standing, covered) {
 		return "", nil
 	}
 	if files.in.SurveyError != nil {
@@ -165,24 +179,54 @@ func (s *Service) checkFileModified(ctx context.Context, target string, files *r
 	return detailFileUnmodified, nil
 }
 
-// standingChanges lists what the worker changed in the rounds before in.Job. A
+// changeDropped reports whether the worker changed target only in earlier rounds
+// whose changes no longer stand. A rewind or a rejection can come after delivery.
+func (s *Service) changeDropped(ctx context.Context, target string, files *roundFiles) (bool, error) {
+	cleaned := cleanPaths([]string{target})
+	if len(cleaned) == 0 {
+		return false, nil
+	}
+	covered := func(path string) bool { return pathglob.Covers(cleaned[0], path) }
+	if slices.ContainsFunc(files.changed, covered) {
+		return false, nil
+	}
+	if err := s.readEarlier(ctx, files); err != nil {
+		return false, err
+	}
+	return !slices.ContainsFunc(files.earlier.standing, covered) &&
+		slices.ContainsFunc(files.earlier.dropped, covered), nil
+}
+
+func (s *Service) readEarlier(ctx context.Context, files *roundFiles) error {
+	if files.read {
+		return nil
+	}
+	earlier, err := s.changesBefore(ctx, files.in)
+	if err != nil {
+		return err
+	}
+	files.earlier, files.read = earlier, true
+	return nil
+}
+
+// changesBefore lists what the worker changed in the rounds before in.Job. A
 // survey starts where its round did, so it does not repeat them.
-func (s *Service) standingChanges(ctx context.Context, in DeliveryInput) ([]string, error) {
+func (s *Service) changesBefore(ctx context.Context, in DeliveryInput) (earlierChanges, error) {
 	if in.Job == nil || in.Worker.ID == "" {
-		return nil, nil
+		return earlierChanges{}, nil
 	}
 	actor := coordinator(in.Worker.SessionID)
 	rounds, err := s.records.Rounds(ctx, actor, in.Worker.ID)
 	if err != nil {
-		return nil, err
+		return earlierChanges{}, err
 	}
 	current := slices.IndexFunc(rounds, func(r workerrecords.Round) bool { return r.JobID == in.Job.ID })
 	if current <= 0 {
-		return nil, nil
+		return earlierChanges{}, nil
 	}
 	dispositions, err := s.records.Dispositions(ctx, actor, in.Worker.ID)
 	if err != nil {
-		return nil, err
+		return earlierChanges{}, err
 	}
 	dropped := make(map[string]bool, len(dispositions))
 	for _, d := range dispositions {
@@ -191,20 +235,26 @@ func (s *Service) standingChanges(ctx context.Context, in DeliveryInput) ([]stri
 			dropped[d.ResultID] = true
 		}
 	}
-	var paths []string
+	var out earlierChanges
 	for _, round := range rounds[:current] {
-		if round.ResultID == "" || dropped[round.ResultID] {
+		if round.ResultID == "" {
 			continue
 		}
 		job, ok, err := s.jobs.ReadTask(ctx, round.JobID)
 		if err != nil {
-			return nil, err
+			return earlierChanges{}, err
 		}
-		if ok && job != nil && job.Result != nil {
-			paths = append(paths, collectModifiedPaths(nil, job.Result.ChangeReport)...)
+		if !ok || job == nil || job.Result == nil {
+			continue
+		}
+		paths := collectModifiedPaths(nil, job.Result.ChangeReport)
+		if dropped[round.ResultID] {
+			out.dropped = append(out.dropped, paths...)
+		} else {
+			out.standing = append(out.standing, paths...)
 		}
 	}
-	return paths, nil
+	return out, nil
 }
 
 // The same receipt IDs and source identity must still support a pass at

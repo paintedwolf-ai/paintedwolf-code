@@ -3,6 +3,8 @@ package workerplan_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/evidence"
@@ -11,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/transcript"
 	"github.com/lycaon/lycaon/internal/session/verification"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerplan"
@@ -144,6 +147,92 @@ func TestFileCriterionCountsTheWorkersStandingChanges(t *testing.T) {
 	if verdict := env.closeout(t); verdict.Gap != workerplan.GapCriteriaUnmet {
 		t.Fatalf("a rejected change was credited: %+v", verdict)
 	}
+}
+
+// A delivery may pass a criterion on an earlier round's change. Whatever drops
+// that change afterwards also takes the pass away, recorded or not.
+func TestARecordedFilePassEndsWithTheChangeBehindIt(t *testing.T) {
+	const criterion = "file:modified:first.go"
+	set := func(change workerrecords.Change) func(*testing.T, *planEnv, string) {
+		return func(t *testing.T, env *planEnv, result string) {
+			_, err := env.records.SetChange(t.Context(), env.coord, workerrecords.Op{ID: "drop"}, result, change)
+			testutil.FailErr(t, "drop the change", err)
+		}
+	}
+	for name, drop := range map[string]func(*testing.T, *planEnv, string){
+		"rejected": set(workerrecords.Change{State: workerrecords.ChangeRejected}),
+		"shelved":  set(workerrecords.Change{State: workerrecords.ChangeShelved, ShelveReason: "defer"}),
+		"rewound":  rewindLanding,
+	} {
+		for _, recorded := range []bool{true, false} {
+			for _, again := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/recorded=%v/changed again=%v", name, recorded, again), func(t *testing.T) {
+					env := newPlanEnv(t)
+					w := env.worker(t, workerrecords.WorkerSpec{Name: "writer", Criteria: []string{criterion}})
+					var results []string
+					rounds := [][]string{{"first.go"}, {"second.go"}}
+					if again {
+						rounds[1] = append(rounds[1], "first.go")
+					}
+					for i, paths := range rounds {
+						job := &api.WorkerTask{
+							ID: fmt.Sprintf("round-%d", i), ParentSessionID: env.coord.SessionID, Status: api.WorkerStatusComplete,
+							Result: &api.WorkerResult{ChangeReport: &api.WorkerChangeReport{ChangedPaths: paths}},
+						}
+						env.startRound(t, w.ID, job.ID)
+						env.jobs[job.ID] = job
+						outcomes, err := env.svc.EvaluateRoundDelivery(t.Context(), workerplan.DeliveryInput{
+							Job: job, JobComplete: true, ModifiedPaths: paths, ChangeReport: job.Result.ChangeReport,
+						})
+						testutil.FailErr(t, "evaluate delivery", err)
+						results = append(results, env.settleRound(t, job.ID))
+						if recorded {
+							env.recordOutcomes(t, results[i], outcomes...)
+						}
+					}
+					if verdict := env.closeout(t); !verdict.OK {
+						t.Fatalf("the standing change was not credited: %+v", verdict)
+					}
+					drop(t, env, results[0])
+					if verdict := env.closeout(t); verdict.OK != again || (!again && !slices.Equal(verdict.Unmet, []string{criterion})) {
+						t.Fatalf("closeout after the first change was dropped = %+v", verdict)
+					}
+				})
+			}
+		}
+	}
+}
+
+// rewindLanding lands result in a later turn of the chat and rewinds to before it.
+func rewindLanding(t *testing.T, env *planEnv, result string) {
+	t.Helper()
+	ctx, session := t.Context(), env.coord.SessionID
+	repos := store.NewSQL(env.db)
+	testutil.FailErr(t, "open the landing turn", repos.Transcript.AppendMessages(ctx, session,
+		api.Message{ID: "land-it", Role: api.MessageRoleUser, Content: "Land it."}))
+	_, err := env.db.ExecContext(ctx, `
+		INSERT INTO source_operations (id, project_id, origin, cause, session_id, job_id, turn, capture_quality, started_ts, committed_ts)
+		SELECT 'landing', s.project_id, 'agent', ?, s.id, r.worker_job_id, t.turn, 'exact', r.created_at, r.created_at
+		FROM sessions s JOIN session_source_turns t ON t.session_id = s.id AND t.opening_message_id = 'land-it', worker_results r
+		WHERE s.id = ? AND r.id = ?`, sourceledger.CauseOverlayPromote, session, result)
+	testutil.FailErr(t, "record the landing", err)
+	_, err = env.db.ExecContext(ctx, `
+		INSERT INTO landed_changes (id, worker_job_id, canonical_path, created_at)
+		SELECT 'landed', worker_job_id, '/repo', created_at FROM worker_results WHERE id = ?`, result)
+	testutil.FailErr(t, "store the landed change", err)
+	_, err = env.records.SetChange(ctx, env.coord, workerrecords.Op{ID: "land"}, result, workerrecords.Change{
+		State: workerrecords.ChangeLanded, LandedChangeID: "landed",
+	})
+	testutil.FailErr(t, "land the change", err)
+	if verdict := env.closeout(t); !verdict.OK {
+		t.Fatalf("the landed change was not credited: %+v", verdict)
+	}
+	testutil.FailErr(t, "prepare rewind", repos.Rewind.PrepareRewind(ctx, store.RewindOperation{
+		ID: "rewind", SessionID: session, AnchorMessageID: "land-it", InputDigest: "digest",
+	}))
+	testutil.FailErr(t, "apply rewind files", repos.Rewind.SetRewindPhase(ctx, "rewind", store.RewindFilesApplied, ""))
+	_, err = repos.Rewind.CommitRewind(ctx, "rewind", session, "land-it", api.RewindSessionResponse{})
+	testutil.FailErr(t, "commit rewind", err)
 }
 
 func TestUnreadableEvidenceKeepsTestUnknownAndPreservesSurveyErrors(t *testing.T) {
