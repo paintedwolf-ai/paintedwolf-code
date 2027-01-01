@@ -2,6 +2,8 @@ package backup
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -66,7 +68,7 @@ func TestRecoveryMaterializationNeverOverwritesAnExistingDestination(t *testing.
 	source, destination := filepath.Join(root, "source"), filepath.Join(root, "destination")
 	testutil.FailErr(t, "seed source", os.WriteFile(source, []byte("new bytes"), 0o600))
 	testutil.FailErr(t, "seed retained destination", os.WriteFile(destination, []byte("retained bytes"), 0o600))
-	if err := copySnapshotStream(t.Context(), source, destination, 0o600); !os.IsExist(err) {
+	if err := copySnapshotStream(t.Context(), source, destination, 0o600); !errors.Is(err, fs.ErrExist) {
 		t.Fatalf("existing destination error = %v", err)
 	}
 	got, err := os.ReadFile(destination)

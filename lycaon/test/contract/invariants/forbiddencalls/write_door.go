@@ -5,7 +5,6 @@ import (
 	"go/token"
 	"path"
 	"slices"
-	"strings"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
@@ -21,23 +20,31 @@ var writeDoor = []invariants.Invariant{{
 			{Pkg: "os", Name: "WriteFile"},
 			{Pkg: "os", Name: "Create"},
 			{Pkg: "os", Name: "OpenFile"},
-			{Pkg: "os", Recv: "Root", Name: "Rename"},
+		}
+		renames := append(slices.Clone(writeTargets), []invariants.Identity{
 			{Pkg: "golang.org/x/sys/unix", Name: "Renameat"},
 			{Pkg: "golang.org/x/sys/unix", Name: "Renameat2"},
 			{Pkg: "golang.org/x/sys/unix", Name: "RenameatxNp"},
 			// The door's own rename replaces without a comparison.
 			{Pkg: internalPath + "fseffect", Name: "Rename"},
-		}
+		}...)
+		// Files of another platform have no types, so a method is looked for only
+		// where the file can name its receiver.
+		rootRenames := append(slices.Clone(renames), invariants.Identity{Pkg: "os", Recv: "Root", Name: "Rename"})
 		for _, f := range r.GoFiles(invariants.Production, "internal", "cmd", "pkg", "config") {
 			type writeHit struct {
 				pos token.Pos
 				key string
 			}
 			var found []writeHit
+			targets := renames
+			switch {
+			case path.Dir(f.Rel) == "internal/fseffect":
+				targets = writeTargets
+			case f.Imports("os"):
+				targets = rootRenames
+			}
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				if strings.HasPrefix(ref.Object.Name, "Rename") && path.Dir(f.Rel) == "internal/fseffect" {
-					return
-				}
 				if ref.Object.Name == "OpenFile" {
 					if ref.Use == invariants.RefCall && !openFileWrites(r, f, ref.Node.(*ast.CallExpr)) {
 						return
@@ -61,7 +68,7 @@ var writeDoor = []invariants.Invariant{{
 					}
 				}
 				found = append(found, writeHit{pos: ref.Pos, key: key})
-			}, writeTargets...)
+			}, targets...)
 			for _, hit := range found {
 				r.ReportAt(hit.pos, invariants.ID{Call: "check", Finding: "violation", Key: hit.key}, "durable write outside internal/fseffect; route it through the door or record the property the door cannot express")
 			}
