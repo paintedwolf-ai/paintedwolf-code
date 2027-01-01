@@ -7620,7 +7620,10 @@ func (p *Parser) prepareParseStacksForIteration(stacks []glrStack, scratch *pars
 		p.traceCRecoverPrepareStacks("post-cull", result.stacks)
 	}
 	if len(result.stacks) > 1 {
-		p.promotePrimaryStack(result.stacks)
+		// The order of the versions decides which reading wins a tie.
+		if !scratch.merge.packedGSSVersionOrderActive {
+			p.promotePrimaryStack(result.stacks)
+		}
 	} else {
 		p.tryDemoteSingleLinearGSS(result.stacks, scratch)
 	}
