@@ -312,6 +312,7 @@ func (e *turnContextAssembler) turnStateInject(
 	in := inject.TurnStateInjectInput{
 		Reader:           reader,
 		ProgressSnapshot: implState.ProgressSnapshot,
+		OpenPlanItem:     implState.OpenPlanItem,
 		ProgressMissing:  implState.ProgressMissing,
 		VerifyRequired:   frame.RequiresEvidence("verify"),
 	}

@@ -165,6 +165,7 @@ func (r *ProgramRuntime) feedback(ctx context.Context, run *programRun, dispatch
 	if rendered == nil {
 		rendered = toolrejection.RenderReject(ctx, prepared.Rejection, nil)
 	}
+	recordShownSource(ctx, run, r.SourceObserver, rejection.operation.Invocation().Identity.ExecutionID, reject.Shown, rendered.Error())
 	return &ProgramRefusal{Code: reject.Code.String(), Feedback: rendered.Error(), Details: prepared.Rejection.Data}, release, nil
 }
 

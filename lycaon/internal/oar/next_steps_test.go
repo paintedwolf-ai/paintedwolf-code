@@ -37,7 +37,7 @@ func compileDeferred(t *testing.T, names ...string) toolsurface.Plan {
 
 func TestResolveNextStepsOffersOnlyWhatTheRequestReaches(t *testing.T) {
 	rule := stepRule(
-		NextStep{Tool: "recall", Say: "Recover with {% if load %}{{ load }}, then {% endif %}{{ call }}.", Otherwise: "Re-observe it."},
+		NextStep{Tool: "skills_read", Say: "Recover with {% if load %}{{ load }}, then {% endif %}{{ call }}.", Otherwise: "Re-observe it."},
 		NextStep{Tool: "process_list", Complete: true, Say: "List with {% if load %}{{ load }}, then {% endif %}{{ call }}."},
 	)
 	for _, tc := range []struct {
@@ -46,7 +46,7 @@ func TestResolveNextStepsOffersOnlyWhatTheRequestReaches(t *testing.T) {
 		want    string
 		calls   []string
 	}{
-		{"offered", toolreach.Offered([]string{"recall", "process_list"}), "Recover with `recall(…)`. List with `process_list()`.", []string{"recall", "process_list"}},
+		{"offered", toolreach.Offered([]string{"skills_read", "process_list"}), "Recover with `skills_read(…)`. List with `process_list()`.", []string{"skills_read", "process_list"}},
 		{"otherwise replaces an unreachable step", toolreach.Offered([]string{"process_list"}), "Re-observe it. List with `process_list()`.", []string{"process_list"}},
 		{"no request reaches nothing", toolreach.Request{}, "Re-observe it.", nil},
 	} {
@@ -89,7 +89,7 @@ func TestResolveNextStepsChecksProgramsAsWellAsCommand(t *testing.T) {
 
 func TestResolveNextStepsTriesAlternativesInOrder(t *testing.T) {
 	rule := stepRule(NextStep{
-		Tool: "recall", Say: "Recall with {% if load %}{{ load }}, then {% endif %}{{ call }}.", Otherwise: "Nothing can recover it.",
+		Tool: "skills_read", Say: "Recall with {% if load %}{{ load }}, then {% endif %}{{ call }}.", Otherwise: "Nothing can recover it.",
 		Or: []NextStep{{Tool: "view_image", Say: "View with {% if load %}{{ load }}, then {% endif %}{{ call }}."}},
 	})
 	if got := ResolveNextSteps(t.Context(), rule, reachContext(toolreach.Offered([]string{"view_image"}))).Text; got != "View with `view_image(…)`." {
@@ -101,10 +101,10 @@ func TestResolveNextStepsTriesAlternativesInOrder(t *testing.T) {
 }
 
 func TestResolveNextStepsWillNotOfferACompleteCallMissingAValue(t *testing.T) {
-	gc := reachContext(toolreach.Offered([]string{"wait", "command"}).WithPrograms(allPrograms))
+	gc := reachContext(toolreach.Offered([]string{"web_search", "command"}).WithPrograms(allPrograms))
 	gc.ObservationData = map[string]any{}
 	rule := stepRule(
-		NextStep{Tool: "wait", Complete: true, Args: map[string]any{"reason": "{{ paintedwolf.path }}"}, Say: "Wait with {% if load %}{{ load }}, then {% endif %}{{ call }}."},
+		NextStep{Tool: "web_search", Complete: true, Args: map[string]any{"reason": "{{ paintedwolf.path }}"}, Say: "Wait with {% if load %}{{ load }}, then {% endif %}{{ call }}."},
 		NextStep{Program: []string{"ls", "{{ paintedwolf.path }}"}, Complete: true, Say: "List with {% if load %}{{ load }}, then {% endif %}{{ call }}."},
 	)
 	if got := ResolveNextSteps(t.Context(), rule, gc); got.Text != "" || len(got.Calls) != 0 {
@@ -114,18 +114,18 @@ func TestResolveNextStepsWillNotOfferACompleteCallMissingAValue(t *testing.T) {
 
 func TestResolveNextStepsBindsTheLoaderOnlyWhenTheCallNeedsIt(t *testing.T) {
 	// The say exposes the bindings with a separator so the test reads values, not copy.
-	rule := stepRule(NextStep{Tool: "recall", Say: "{% if load %}{{ load }}|{% endif %}{{ call }}"})
+	rule := stepRule(NextStep{Tool: "skills_read", Say: "{% if load %}{{ load }}|{% endif %}{{ call }}"})
 
-	deferred := ResolveNextSteps(t.Context(), rule, reachContext(toolreach.Freeze([]string{toolreach.LoaderTool}, compileDeferred(t, "recall"))))
-	if len(deferred.Calls) != 2 || deferred.Calls[0].Tool != toolreach.LoaderTool || deferred.Calls[1].Tool != "recall" {
+	deferred := ResolveNextSteps(t.Context(), rule, reachContext(toolreach.Freeze([]string{toolreach.LoaderTool}, compileDeferred(t, "skills_read"))))
+	if len(deferred.Calls) != 2 || deferred.Calls[0].Tool != toolreach.LoaderTool || deferred.Calls[1].Tool != "skills_read" {
 		t.Fatalf("deferred calls = %+v", deferred.Calls)
 	}
 	if want := deferred.Calls[0].Text() + "|" + deferred.Calls[1].Text(); deferred.Text != want {
 		t.Fatalf("deferred bindings = %q, want load=%q call=%q", deferred.Text, deferred.Calls[0].Text(), deferred.Calls[1].Text())
 	}
 
-	offered := ResolveNextSteps(t.Context(), rule, reachContext(toolreach.Offered([]string{"recall"})))
-	if len(offered.Calls) != 1 || offered.Calls[0].Tool != "recall" {
+	offered := ResolveNextSteps(t.Context(), rule, reachContext(toolreach.Offered([]string{"skills_read"})))
+	if len(offered.Calls) != 1 || offered.Calls[0].Tool != "skills_read" {
 		t.Fatalf("offered calls = %+v", offered.Calls)
 	}
 	if offered.Text != offered.Calls[0].Text() {
@@ -145,7 +145,7 @@ func TestValidateNextStepsRequiresCopyForBothLoaderStates(t *testing.T) {
 		"{% if load %}{{ load }}{% endif %}{% if not load %}{{ load }}{% endif %}{{ call }}": false,
 		"{% if load %}{{ load }}{% endif %}":                                                 false,
 	} {
-		err := loader.validateNextSteps(stepRule(NextStep{Tool: "recall", Say: say}))
+		err := loader.validateNextSteps(stepRule(NextStep{Tool: "skills_read", Say: say}))
 		if valid && err != nil {
 			t.Errorf("%q rejected: %v", say, err)
 		}
@@ -153,14 +153,14 @@ func TestValidateNextStepsRequiresCopyForBothLoaderStates(t *testing.T) {
 			t.Errorf("%q: err = %v, want ErrStepLoadBranch", say, err)
 		}
 	}
-	if err := loader.validateNextSteps(stepRule(NextStep{Tool: "recall", Say: "{% if load %}{{ call }}"})); err == nil || errors.Is(err, ErrStepLoadBranch) {
+	if err := loader.validateNextSteps(stepRule(NextStep{Tool: "skills_read", Say: "{% if load %}{{ call }}"})); err == nil || errors.Is(err, ErrStepLoadBranch) {
 		t.Errorf("unterminated say: err = %v, want a parse error", err)
 	}
 }
 
 func TestNextCallsDetailsLeavesOtherDetailsAlone(t *testing.T) {
 	base := map[string]any{"path": "a"}
-	merged := NextCallsDetails(base, map[string]any{api.ToolFeedbackNextCalls: []toolreach.Call{{Tool: "recall"}}})
+	merged := NextCallsDetails(base, map[string]any{api.ToolFeedbackNextCalls: []toolreach.Call{{Tool: "skills_read"}}})
 	if _, leaked := base[api.ToolFeedbackNextCalls]; leaked || merged["path"] != "a" || merged[api.ToolFeedbackNextCalls] == nil {
 		t.Fatalf("base = %v merged = %v", base, merged)
 	}
@@ -193,11 +193,11 @@ func TestValidateNextStepsRejectsDecisionReadsAcrossAllConditionSurfaces(t *test
 		Flow:          []string{`paintedwolf.command != ""`},
 		NextSteps: &NextSteps{Steps: []NextStep{{
 			When: `paintedwolf.command != ""`,
-			Tool: "recall",
+			Tool: "skills_read",
 			Say:  "Use {% if load %}{{ load }}, then {% endif %}{{ call }}.",
 			Or: []NextStep{{
 				When: `paintedwolf.command != ""`,
-				Tool: "recall",
+				Tool: "skills_read",
 				Say:  "Use {% if load %}{{ load }}, then {% endif %}{{ call }}.",
 			}},
 		}}},
@@ -215,11 +215,11 @@ func TestValidateNextStepsRejectsDecisionReadsAcrossAllConditionSurfaces(t *test
 			{"rule when", &Rule{ID: "R", When: expr}},
 			{"rule flow", &Rule{ID: "R", Flow: []string{expr}}},
 			{"step when", &Rule{ID: "R", RequiresFacts: []string{fact}, NextSteps: &NextSteps{
-				Steps: []NextStep{{When: expr, Tool: "recall", Say: "Use {% if load %}{{ load }}, then {% endif %}{{ call }}."}},
+				Steps: []NextStep{{When: expr, Tool: "skills_read", Say: "Use {% if load %}{{ load }}, then {% endif %}{{ call }}."}},
 			}}},
 			{"or step when", &Rule{ID: "R", RequiresFacts: []string{fact}, NextSteps: &NextSteps{
-				Steps: []NextStep{{Tool: "recall", Say: "Use {% if load %}{{ load }}, then {% endif %}{{ call }}.", Or: []NextStep{
-					{When: expr, Tool: "recall", Say: "Use {% if load %}{{ load }}, then {% endif %}{{ call }}."},
+				Steps: []NextStep{{Tool: "skills_read", Say: "Use {% if load %}{{ load }}, then {% endif %}{{ call }}.", Or: []NextStep{
+					{When: expr, Tool: "skills_read", Say: "Use {% if load %}{{ load }}, then {% endif %}{{ call }}."},
 				}}},
 			}}},
 		} {
@@ -235,8 +235,8 @@ func TestValidateNextStepsRejectsDecisionReadsAcrossAllConditionSurfaces(t *test
 
 func schemaTestConfig() *toolschema.Config {
 	return &toolschema.Config{Tools: map[string]toolschema.Entry{
-		"recall":  {Schema: map[string]any{"type": "object", "properties": map[string]any{"query": map[string]any{"type": "string"}}}},
-		"preview": {Schema: map[string]any{"type": "object", "properties": map[string]any{"overlay_id": map[string]any{"type": "string"}}}},
+		"skills_read": {Schema: map[string]any{"type": "object", "properties": map[string]any{"query": map[string]any{"type": "string"}}}},
+		"preview":     {Schema: map[string]any{"type": "object", "properties": map[string]any{"overlay_id": map[string]any{"type": "string"}}}},
 	}}
 }
 
@@ -250,19 +250,19 @@ func TestValidateNextStepsChecksArgsAgainstToolSchemas(t *testing.T) {
 		wantErr string
 	}{
 		{"explicit tool unknown path", &Rule{ID: "R", NextSteps: &NextSteps{Steps: []NextStep{
-			{Tool: "recall", Args: map[string]any{"overlay_id": "x"}, Say: "Use {% if load %}{{ load }}, then {% endif %}{{ call }}."},
-		}}}, "recall does not accept overlay_id"},
+			{Tool: "skills_read", Args: map[string]any{"overlay_id": "x"}, Say: "Use {% if load %}{{ load }}, then {% endif %}{{ call }}."},
+		}}}, "skills_read does not accept overlay_id"},
 		{"reissue path no tool accepts", &Rule{ID: "R", NextSteps: &NextSteps{Steps: []NextStep{
 			{Args: map[string]any{"bogus": "x"}, Say: "Use {% if load %}{{ load }}, then {% endif %}{{ call }}."},
 		}}}, "no declared tool accepts bogus"},
-		{"reissue selector must accept", &Rule{ID: "R", Selector: Selector{"tools": {"recall"}}, NextSteps: &NextSteps{Steps: []NextStep{
+		{"reissue selector must accept", &Rule{ID: "R", Selector: Selector{"tools": {"skills_read"}}, NextSteps: &NextSteps{Steps: []NextStep{
 			{Args: map[string]any{"overlay_id": "x"}, Say: "Use {% if load %}{{ load }}, then {% endif %}{{ call }}."},
-		}}}, "recall does not accept overlay_id"},
+		}}}, "skills_read does not accept overlay_id"},
 		{"pick path checked", &Rule{ID: "R", RequiresFacts: []string{"paintedwolf.x"}, NextSteps: &NextSteps{Steps: []NextStep{
-			{Tool: "recall", Pick: map[string]string{"bogus": "paintedwolf.x"}, Say: "Use {% if load %}{{ load }}, then {% endif %}{{ call }}."},
-		}}}, "recall does not accept bogus"},
+			{Tool: "skills_read", Pick: map[string]string{"bogus": "paintedwolf.x"}, Say: "Use {% if load %}{{ load }}, then {% endif %}{{ call }}."},
+		}}}, "skills_read does not accept bogus"},
 		{"or alternatives checked", &Rule{ID: "R", NextSteps: &NextSteps{Steps: []NextStep{
-			{Tool: "recall", Say: "Use {% if load %}{{ load }}, then {% endif %}{{ call }}.", Or: []NextStep{
+			{Tool: "skills_read", Say: "Use {% if load %}{{ load }}, then {% endif %}{{ call }}.", Or: []NextStep{
 				{Args: map[string]any{"bogus": "x"}, Say: "Use {% if load %}{{ load }}, then {% endif %}{{ call }}."},
 			}},
 		}}}, "no declared tool accepts bogus"},
@@ -281,7 +281,7 @@ func TestValidateNextStepsAcceptsSchemaValidArgs(t *testing.T) {
 	testutil.FailErr(t, "load OAR", err)
 	loader.SetToolSchemas(schemaTestConfig())
 	rule := &Rule{ID: "R", RequiresFacts: []string{"paintedwolf.command"}, NextSteps: &NextSteps{Steps: []NextStep{
-		{Tool: "recall", Args: map[string]any{"query": "{{ paintedwolf.command }}"}, Say: "Use {% if load %}{{ load }}, then {% endif %}{{ call }}."},
+		{Tool: "skills_read", Args: map[string]any{"query": "{{ paintedwolf.command }}"}, Say: "Use {% if load %}{{ load }}, then {% endif %}{{ call }}."},
 		{Args: map[string]any{"overlay_id": "x"}, Say: "Use {% if load %}{{ load }}, then {% endif %}{{ call }}."},
 	}}}
 	if err := loader.validateNextSteps(rule); err != nil {
@@ -308,7 +308,7 @@ func TestResolveNextStepsFormatsNestedWaitConditionsAndPartialCalls(t *testing.T
 			Steps: []NextStep{
 				{
 					When:     "paintedwolf.handle != ''",
-					Tool:     "wait",
+					Tool:     "web_search",
 					Complete: true,
 					Args: map[string]any{
 						"conditions": []any{
@@ -325,7 +325,7 @@ func TestResolveNextStepsFormatsNestedWaitConditionsAndPartialCalls(t *testing.T
 				},
 				{
 					When: "paintedwolf.handle == ''",
-					Tool: "wait",
+					Tool: "web_search",
 					Args: map[string]any{"until_complete": false},
 					Say:  "Park via {% if load %}{{ load }}, then {% endif %}{{ call }}.",
 				},
@@ -337,22 +337,22 @@ func TestResolveNextStepsFormatsNestedWaitConditionsAndPartialCalls(t *testing.T
 	testutil.FailErr(t, "load OAR", err)
 	testutil.FailErr(t, "validate wait rule", loader.validateNextSteps(waitRule))
 
-	gc := reachContext(toolreach.Offered([]string{"wait"}))
+	gc := reachContext(toolreach.Offered([]string{"web_search"}))
 	gc.ObservationData["handle"] = "cmd-docker-1"
 	got := ResolveNextSteps(t.Context(), waitRule, gc)
-	want := "Call `wait(conditions=[{\"handles\": [\"cmd-docker-1\"], \"kind\": \"process_done\"}], reason=\"waiting on \\\"job\\\"\\nnext\", timeout_ms=60000, until_complete=true)` now."
+	want := "Call `web_search(conditions=[{\"handles\": [\"cmd-docker-1\"], \"kind\": \"process_done\"}], reason=\"waiting on \\\"job\\\"\\nnext\", timeout_ms=60000, until_complete=true)` now."
 	if got.Text != want {
 		t.Fatalf("ResolveNextSteps text =\n%s\nwant:\n%s", got.Text, want)
 	}
 
-	gcMissing := reachContext(toolreach.Offered([]string{"wait"}))
+	gcMissing := reachContext(toolreach.Offered([]string{"web_search"}))
 	gotPartial := ResolveNextSteps(t.Context(), waitRule, gcMissing)
-	if gotPartial.Text != "Park via `wait(until_complete=false, …)`." {
+	if gotPartial.Text != "Park via `web_search(until_complete=false, …)`." {
 		t.Fatalf("partial ResolveNextSteps text = %q", gotPartial.Text)
 	}
 
 	missingNestedRule := stepRule(NextStep{
-		Tool:     "wait",
+		Tool:     "web_search",
 		Complete: true,
 		Args: map[string]any{
 			"conditions": []any{map[string]any{"kind": "process_done", "handles": []any{"{{ paintedwolf.missing_handle }}"}}},

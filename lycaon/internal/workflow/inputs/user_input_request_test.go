@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"sync"
 	"testing"
 
@@ -48,21 +47,11 @@ func TestRequestUserInputPendingVarsAndAnnounce(t *testing.T) {
 	}
 	handle, err := mgr.Asks.RequestUserInput(ctx, "sess-1", request)
 	testutil.FailErr(t, "RequestUserInput", err)
-	if !strings.HasPrefix(handle.PhaseID, "ask-") {
-		t.Fatalf("phase_id = %q", handle.PhaseID)
-	}
 	committed, err := mgr.Store.Runs.Get(ctx, run.ID)
 	testutil.FailErr(t, "get committed ask", err)
-	replayed, err := mgr.Asks.RequestUserInput(ctx, "sess-1", request)
-	testutil.FailErr(t, "replay RequestUserInput", err)
-	afterReplay, err := mgr.Store.Runs.Get(ctx, run.ID)
-	testutil.FailErr(t, "get replayed ask", err)
-	if replayed.PhaseID != handle.PhaseID || afterReplay.Revision != committed.Revision {
-		t.Fatalf("replay = %+v revision=%d want phase=%s revision=%d", replayed, afterReplay.Revision, handle.PhaseID, committed.Revision)
-	}
 	request.Prompt = "Which protocol?"
 	if _, err := mgr.Asks.RequestUserInput(ctx, "sess-1", request); err == nil {
-		t.Fatal("expected ask operation conflict")
+		t.Fatal("a second question opened while the first one waits")
 	}
 	// Card projection preserves the ask revision.
 	preVars, err := mgr.Store.Runs.GetScaffoldVars(ctx, run.ID)

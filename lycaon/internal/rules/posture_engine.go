@@ -89,6 +89,32 @@ func (e *PostureRuleEngine) Evaluate(ctx context.Context, eval EvalContext) (*Ru
 	if eval.Ctx == nil {
 		eval.Ctx = ctx
 	}
+	outcome := &RuleOutcome{Allowed: true}
+	// The bundled rules judged the call itself. What it changes is a question
+	// for the project's rules alone.
+	if !eval.ChangesFiles {
+		var err error
+		if outcome, err = e.evaluateBundled(ctx, eval); err != nil || outcome != nil && !outcome.Allowed {
+			return outcome, err
+		}
+	}
+	if e.Overlay != nil && e.projectSettingsApply(ctx, eval) {
+		hasOverlay := len(eval.OverlayRootPaths) > 0 || strings.TrimSpace(eval.ProjectDir) != ""
+		if hasOverlay {
+			overlayOutcome, err := e.Overlay.Evaluate(ctx, e.Registry, eval)
+			if err != nil {
+				return nil, err
+			}
+			if overlayOutcome != nil && !overlayOutcome.Allowed {
+				return overlayOutcome, nil
+			}
+		}
+	}
+	return outcome, nil
+}
+
+// evaluateBundled applies the rules of the posture and the workflow.
+func (e *PostureRuleEngine) evaluateBundled(ctx context.Context, eval EvalContext) (*RuleOutcome, error) {
 	if eval.SessionPosture == "" {
 		return &RuleOutcome{
 			Allowed: false,
@@ -113,26 +139,7 @@ func (e *PostureRuleEngine) Evaluate(ctx context.Context, eval EvalContext) (*Ru
 	if err != nil {
 		return nil, err
 	}
-	outcome, err := evaluateOrderedRules(ctx, e.Registry, rules, eval)
-	if err != nil {
-		return nil, err
-	}
-	if outcome != nil && !outcome.Allowed {
-		return outcome, nil
-	}
-	if e.Overlay != nil && e.projectSettingsApply(ctx, eval) {
-		hasOverlay := len(eval.OverlayRootPaths) > 0 || strings.TrimSpace(eval.ProjectDir) != ""
-		if hasOverlay {
-			overlayOutcome, err := e.Overlay.Evaluate(ctx, e.Registry, eval)
-			if err != nil {
-				return nil, err
-			}
-			if overlayOutcome != nil && !overlayOutcome.Allowed {
-				return overlayOutcome, nil
-			}
-		}
-	}
-	return outcome, nil
+	return evaluateOrderedRules(ctx, e.Registry, rules, eval)
 }
 
 func (e *PostureRuleEngine) rulesForPaths(paths []string) ([]RuleEntry, error) {

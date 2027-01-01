@@ -100,7 +100,7 @@ The layers compose. A policy allow cannot widen kernel confinement; a detection 
 
 ## Trust boundaries
 
-Project trust admits content, not authority: repository policy may tighten the host but never grants or lowers the floor ([Project overlay](project-overlay.md#project-trust)). Inbound external content stays data. The outbound secret screen inspects host-built plaintext before it leaves. MCP definition consent admits an exact sanitized definition.
+Project trust admits content, not authority: repository policy may tighten the host but never grants or lowers the floor ([Project overlay](project-overlay.md#project-trust)). A project rule against file changes holds a started program or a terminal through the sandbox. One that runs without it, by a reviewed `host_execution` or because the sandbox is off, can write what the rule refuses. Inbound external content stays data. The outbound secret screen inspects host-built plaintext before it leaves. MCP definition consent admits an exact sanitized definition.
 
 ---
 

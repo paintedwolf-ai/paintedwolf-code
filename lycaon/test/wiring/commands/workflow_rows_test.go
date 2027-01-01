@@ -34,7 +34,7 @@ func (p *programHost) coordinatorRuns(t *testing.T, program string, request wire
 const (
 	composesHotfix = `INSERT INTO workflow_compositions(template_id, params) VALUES ('hotfix-template', json_object('workflow_id', 'quick-fix'));`
 	proposesHotfix = `INSERT INTO workflow_proposals(workflow_id, workflow_version) VALUES ('quick-fix', '1.0.0');`
-	savesHotfix    = `INSERT INTO workflow_saves(workflow_id, workflow_version) VALUES ('quick-fix', '1.0.0');`
+	savesHotfix    = `INSERT INTO workflow_saves(workflow_id, workflow_version, trigger_label) VALUES ('quick-fix', '1.0.0', '/quick-fix');`
 )
 
 func (s *commandProgramSession) proposedWorkflow(t *testing.T) string {

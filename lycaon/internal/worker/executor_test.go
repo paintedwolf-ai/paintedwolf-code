@@ -417,7 +417,7 @@ func (*openQuestion) GetByJob(context.Context, string) (api.WorkerDecisionReques
 }
 
 func (*openQuestion) WorkerSummaryFinalizeOpts(context.Context, *api.Session) (workercloseout.WorkerSummaryFinalizeOpts, error) {
-	return workercloseout.WorkerSummaryFinalizeOpts{DecisionPending: func(context.Context, string) (bool, error) { return true, nil }}, nil
+	return workercloseout.WorkerSummaryFinalizeOpts{Deliveries: deliverytest.Of(), DecisionPending: func(context.Context, string) (bool, error) { return true, nil }}, nil
 }
 
 // An attempt can end between storing its question and stopping for it. The

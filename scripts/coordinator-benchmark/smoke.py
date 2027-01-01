@@ -19,6 +19,7 @@ import smoke_capabilities
 import smoke_grading
 import smoke_boundaries
 import plan_rows
+import record_rows
 import smoke_workers
 from runtime_checks import project_scans, project_baseline, requested_full_pass
 from progress import save
@@ -220,7 +221,7 @@ class Application:
             closeout = operation
             if operation.get('closeout_paths'):
                 for path in operation['closeout_paths']:
-                    smoke_workers.invoke(self,session,'read',{'path':path})
+                    smoke_workers.show(self,session,path)
                 findings += [smoke_grading.first_line(path, (project/path).read_text().splitlines()[0]) for path in operation['closeout_paths']]
                 closeout = {**operation,'cited_findings':findings}
             smoke_workers.finish(self,session,smoke_workers.closeout(closeout,'The requested work is integrated.',findings))
@@ -244,8 +245,8 @@ class Application:
             self.request(f'/v1/sessions/{session}/prompts',{'operation_id':str(uuid.uuid4()),'text':spec['prompt']})
             smoke_workers.reconcile_progress(self,session,{d['label']:'pending' for d in setup['dispatches']})
             dependent=next(d for d in setup['dispatches'] if d['label']==label)
-            job=smoke_workers.job_id(smoke_workers.invoke(self,session,'task',smoke_workers.dispatch_call(dependent)['args']),self,session=session)
-            smoke_workers.invoke(self,session,'wait',{'timeout_ms':30000,'conditions':[{'kind':'next_worker_done'}]})
+            job=smoke_workers.start_workers(self,session,[dependent])[label]
+            smoke_workers.wait_for_workers(self,session,record_rows.WORKER_CAME_BACK)
             smoke_workers.settled(self,session,job,{'failed'} if dependent['mode']=='write' else {'complete'})
             smoke_workers.reconcile_progress(self,session,{d['label']:'na' for d in setup['dispatches']})
             smoke_workers.finish(self,session,'The worker could not complete its assignment.')

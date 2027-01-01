@@ -6,8 +6,9 @@ steps:
     say: "{% if load %}{{ load }}, then {% endif %}{{ call }} waits until the command has ended and shows how."
     otherwise: "Wait for the existing job's observed exit."
   - record: "output"
-    where: {task_id: "HANDLE"}
-    say: "{% if load %}{{ load }}, then {% endif %}{{ call }} shows what it printed so far, with its handle in place of HANDLE."
+    pick:
+      task_id: "paintedwolf.live_command_handles"
+    say: "{% if load %}{{ load }}, then {% endif %}{{ call }} shows what it printed so far."
   - program: ["kill", "HANDLE"]
     complete: true
     pick:

@@ -32,7 +32,7 @@ func formatObserved(t *testing.T, fmttr *guidance.StaticRejectFormatter, gc *oar
 	if fmttr == nil {
 		return code
 	}
-	formatted, err := fmttr.Format(code, gc.RejectData[code])
+	formatted, err := fmttr.Format(t.Context(), code, gc.RejectData[code])
 	testutil.FailErr(t, "Format", err)
 	return formatted
 }

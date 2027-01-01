@@ -279,13 +279,17 @@ func observeSandboxRefusals(gc *oar.GuardContext, refusals confine.SandboxRefusa
 		}
 	}
 	for _, path := range append(refusals.Paths(confine.AccessWrite), refusals.Paths(confine.AccessRead)...) {
+		if path.Layer == confine.FloorProjectRule {
+			gc.Refusals.RefusedRulePaths = appendUnique(gc.Refusals.RefusedRulePaths, path.Path)
+			gc.Refusals.RefusedProjectRule, gc.Refusals.RefusedProjectRuleMessage, gc.Refusals.RefusedProjectRuleFile = path.ProjectRule.Named, path.ProjectRule.Message, path.ProjectRule.File
+		}
 		if path.Layer == confine.FloorPathRule {
 			gc.Refusals.RefusedRulePaths = appendUnique(gc.Refusals.RefusedRulePaths, path.Path)
 			gc.Refusals.RefusedPathRules = appendUnique(gc.Refusals.RefusedPathRules, path.PathRule)
 		}
 	}
 	for _, path := range refusals.Paths(confine.AccessWrite) {
-		if path.Layer == confine.FloorPathRule {
+		if path.Layer == confine.FloorPathRule || path.Layer == confine.FloorProjectRule {
 			continue
 		}
 		if path.Layer == confine.FloorRecoveryStore {
@@ -300,7 +304,7 @@ func observeSandboxRefusals(gc *oar.GuardContext, refusals confine.SandboxRefusa
 		gc.Refusals.OrdinaryWritePaths = append(gc.Refusals.OrdinaryWritePaths, path.Path)
 	}
 	for _, path := range refusals.Paths(confine.AccessRead) {
-		if path.Layer == confine.FloorPathRule {
+		if path.Layer == confine.FloorPathRule || path.Layer == confine.FloorProjectRule {
 			continue
 		}
 		if path.Layer == confine.FloorReadCredentialStore {
@@ -364,6 +368,10 @@ func ObserveSourceParsingFeedback(gc *oar.GuardContext, raised guidance.ToolResu
 	if raised.HasCode(policycode.EditDidNotMatch) {
 		gc.Source.EditUnmatched = true
 		gc.PutRejectData(policycode.EditDidNotMatch.String(), joinedFeedback(raised, policycode.EditDidNotMatch))
+	}
+	if raised.HasCode(policycode.UnreadChangeReplaced) {
+		gc.Source.UnreadChangeReplaced = true
+		gc.PutRejectData(policycode.UnreadChangeReplaced.String(), joinedFeedback(raised, policycode.UnreadChangeReplaced))
 	}
 }
 

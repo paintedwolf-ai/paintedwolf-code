@@ -98,6 +98,15 @@ func inputCheck(run *api.WorkflowRun, vars map[string]any, request TransitionReq
 	return metCheck(CheckUserInput, run.SessionID)
 }
 
+// choiceNotArmedError names the condition that a declared choice waits for.
+type choiceNotArmedError struct{ when string }
+
+func (e choiceNotArmedError) Error() string {
+	return runstate.ErrTransitionNotArmed.Error() + ": " + e.when
+}
+
+func (e choiceNotArmedError) Unwrap() error { return runstate.ErrTransitionNotArmed }
+
 // choiceChecks verifies a declared choice transition's own condition. A choice
 // leaves the phase without its completion gates.
 func (m *Service) choiceChecks(ctx context.Context, run *api.WorkflowRun, manifest workflowdef.Manifest, edge workflowdef.PhaseTransitionDef, vars map[string]any) []TransitionCheck {
@@ -110,7 +119,7 @@ func (m *Service) choiceChecks(ctx context.Context, run *api.WorkflowRun, manife
 	case err != nil:
 		return []TransitionCheck{unmetCheck(CheckEntry, when, ReasonEvaluationFailed, err)}
 	case !armed:
-		return []TransitionCheck{unmetCheck(CheckEntry, when, ReasonTargetEntryUnmet, runstate.ErrTransitionNotArmed)}
+		return []TransitionCheck{unmetCheck(CheckEntry, when, ReasonTargetEntryUnmet, choiceNotArmedError{when: when})}
 	default:
 		return []TransitionCheck{metCheck(CheckEntry, when)}
 	}

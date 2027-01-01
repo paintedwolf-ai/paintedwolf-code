@@ -131,6 +131,25 @@ func populateFetchTitle(rec *Record, requested, content string) {
 	}
 }
 
+func populateFetchRecord(roots CitationRoots, rec *Record, args map[string]any, content string) {
+	requested := stringArg(args, "url")
+	rec.touchURL(requested)
+	populateFetchTitle(rec, requested, content)
+	for _, shown := range urlsInToolBody(content) {
+		rec.showURL(shown)
+	}
+	if dest := stringArg(args, "dest"); dest != "" {
+		rec.touchIdentity(custodyIdentity(roots, dest), FidelityStructured)
+		rec.Custody.External = true
+	}
+}
+
+func populatePageRecord(rec *Record, args map[string]any, content string) {
+	rec.touchURL(stringArg(args, "url"))
+	populateURLFromPayload(rec, content)
+	captureRecordBody(rec, content)
+}
+
 func populateURLFromPayload(rec *Record, content string) {
 	if rec == nil {
 		return

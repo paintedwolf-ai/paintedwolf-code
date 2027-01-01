@@ -673,6 +673,9 @@ func runBoundedWorkerRejectionMatrix(
 	if err := sweepUnmatchedEdits(ctx, harness, cells, checkRefusal); err != nil {
 		return err
 	}
+	if err := sweepUnreadChanges(ctx, harness, cells, checkRefusal); err != nil {
+		return err
+	}
 
 	// 2. OVERLAY_PROMOTE_CONFLICT with paths_omitted at 0, 1, and many, with and without paths that are one file.
 	for _, cell := range landingCells {

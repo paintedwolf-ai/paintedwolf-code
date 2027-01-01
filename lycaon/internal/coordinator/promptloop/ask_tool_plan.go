@@ -2,8 +2,6 @@ package promptloop
 
 import (
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
-	"github.com/lycaon/lycaon/internal/prompts"
-	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -20,13 +18,6 @@ func clampAskMode(plan toolsurface.Plan, metas []tools.ToolMeta) toolsurface.Pla
 		}
 	}
 	return plan
-}
-
-func readOnlySpawnAllowlist(agents []string) []string {
-	if agents == nil {
-		agents = spawn.AmbientAllowedAgents()
-	}
-	return prompts.ReadOnlyAgents(agents)
 }
 
 func addAskWorkflowTools(plan toolsurface.Plan, run api.CoordinatorRunContext, rootCount int) toolsurface.Plan {
