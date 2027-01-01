@@ -5512,6 +5512,7 @@ func (p *Parser) parseInternal(source []byte, ts TokenSource, reuse *reuseCursor
 			for si := range stacks {
 				stacks[si].shifted = false
 			}
+			p.recordLexedInStates(stacks, tok)
 			missingShift.resetForToken()
 		}
 
@@ -5992,6 +5993,15 @@ func (p *Parser) parseInternal(source []byte, ts TokenSource, reuse *reuseCursor
 			currentState := s.top().state
 			noteStopDiagnosticStack(s)
 			packedVersionReductionSteps := 0
+			if own, ok := p.ownReadingOfSharedToken(s, tok, ts); ok {
+				if p.glrTrace {
+					fmt.Printf("  stack[%d] OWN-READING: sym=%d -> sym=%d [%d-%d] lexed in state=%d\n",
+						si, tok.Symbol, own.Symbol, own.StartByte, own.EndByte, s.lexedInState)
+				}
+				stackRelexRestoreTok = tok
+				stackRelexActive = true
+				tok = own
+			}
 		retryAction:
 			if packedVersionOrder {
 				// A transaction can append reduction versions and then remove its
@@ -6363,7 +6373,9 @@ func (p *Parser) parseInternal(source []byte, ts TokenSource, reuse *reuseCursor
 					}
 					continue
 				}
-				if _, _, hasRecoverAction := p.findRecoverActionOnStack(s, tok.Symbol, timing); !hasRecoverAction &&
+				// A version that fails beside others ends. Repairing it here would
+				// hide the fault and let it win against a clean version.
+				if _, _, hasRecoverAction := p.findRecoverActionOnStack(s, tok.Symbol, timing); len(stacks) == 1 && !hasRecoverAction &&
 					p.tryRecoverPreviousShiftAsError(s, tok, &nodeCount, arena, &scratch.entries, trackChildErrors) {
 					anyReduced = true
 					needToken = false
@@ -6638,7 +6650,7 @@ func (p *Parser) parseInternal(source []byte, ts TokenSource, reuse *reuseCursor
 					}
 					continue
 				}
-				base := *s
+				base := s.conflictForkBase(&scratch.gss)
 				if p.glrTrace {
 					p.traceParseFork(currentState, actions)
 				}
@@ -7442,11 +7454,9 @@ func (p *Parser) configureParseCaps(source []byte, reuse *reuseCursor, arenaClas
 	}
 	mergePerKeyCap := p.resolveParseMergePerKeyCap(source, reuse, maxMergePerKeyOverride)
 	scratch.merge.perKeyCap = mergePerKeyCap
-	scratch.merge.faithfulCapOne = reuse == nil &&
-		mergePerKeyCap == 1 &&
-		((p.language != nil && p.language.FullParseGSSConvergenceEnabled) ||
-			parseMaxMergePerKeyEnvConfigured() ||
-			maxMergePerKeyOverride < 0)
+	// One stack per state is enough only when the other readings of that state
+	// stay reachable as links on it. Dropping them loses valid readings.
+	scratch.merge.faithfulCapOne = reuse == nil && mergePerKeyCap == 1
 	// C keeps equivalent cap-one recovery readings as links on one graph
 	// stack. Preserve that convergence after recovery makes error cost
 	// relevant. Otherwise, separate Go stacks fork each history at each

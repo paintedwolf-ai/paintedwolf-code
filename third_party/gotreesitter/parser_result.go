@@ -547,8 +547,8 @@ func appendExpandedGSSResultPaths(dst []glrStack, source glrStack, capPerStack i
 	}
 	startLen := len(dst)
 	revPath := make([]stackEntry, 0, source.depth())
-	var dfs func(*gssNode)
-	dfs = func(n *gssNode) {
+	var dfs func(*gssNode, int)
+	dfs = func(n *gssNode, scoreDelta int) {
 		if n == nil {
 			if capPerStack == 0 {
 				return
@@ -561,6 +561,7 @@ func appendExpandedGSSResultPaths(dst []glrStack, source glrStack, capPerStack i
 			candidate := source
 			candidate.gss = gssStack{}
 			candidate.entries = entries
+			candidate.score += scoreDelta
 			// The source aggregate describes its original contiguous path (if
 			// any), not this newly materialized packed-link alternative.
 			candidate.invalidateCEntryAgg()
@@ -571,11 +572,11 @@ func appendExpandedGSSResultPaths(dst []glrStack, source glrStack, capPerStack i
 		for i, count := 0, n.linkCount(); i < count && capPerStack > 0; i++ {
 			prev, entry := n.link(i)
 			revPath = append(revPath, entry)
-			dfs(prev)
+			dfs(prev, scoreDelta+n.linkScoreDelta(i))
 			revPath = revPath[:len(revPath)-1]
 		}
 	}
-	dfs(source.gss.head)
+	dfs(source.gss.head, 0)
 	if len(dst) > startLen {
 		return dst
 	}

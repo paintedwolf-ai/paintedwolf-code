@@ -161,6 +161,10 @@ type glrStack struct {
 	// Parser.crecoveryDroppedErrorForClean from this field, scoped to the
 	// selected stack only, with a same-position sibling check.
 	cRecoveryUnvalidatedMarker bool
+	// lexedInState is this version's state when the current token was read, set
+	// only while the live versions read it in different lex modes. The version
+	// is dispatched with what that mode reads; see ownReadingOfSharedToken.
+	lexedInState StateID
 }
 
 const (
@@ -672,6 +676,7 @@ func (s *glrStack) clone() glrStack {
 			cEntryAggCost:              s.cEntryAggCost,
 			cEntryAggVis:               s.cEntryAggVis,
 			cRecoveryUnvalidatedMarker: s.cRecoveryUnvalidatedMarker,
+			lexedInState:               s.lexedInState,
 			cEverErrored:               s.cEverErrored,
 		}
 	}
@@ -692,6 +697,7 @@ func (s *glrStack) clone() glrStack {
 		cEntryAggCost:              s.cEntryAggCost,
 		cEntryAggVis:               s.cEntryAggVis,
 		cRecoveryUnvalidatedMarker: s.cRecoveryUnvalidatedMarker,
+		lexedInState:               s.lexedInState,
 		cEverErrored:               s.cEverErrored,
 	}
 }
@@ -715,6 +721,7 @@ func (s *glrStack) cloneWithScratch(scratch *gssScratch) glrStack {
 		cEntryAggCost:              s.cEntryAggCost,
 		cEntryAggVis:               s.cEntryAggVis,
 		cRecoveryUnvalidatedMarker: s.cRecoveryUnvalidatedMarker,
+		lexedInState:               s.lexedInState,
 		cEverErrored:               s.cEverErrored,
 	}
 }
@@ -3554,7 +3561,7 @@ func gssMainCanMergeWithScratch(scratch *glrMergeScratch, a, b *glrStack) bool {
 	if a.dead || b.dead || a.accepted != b.accepted {
 		return false
 	}
-	if a.score != b.score || a.shifted != b.shifted {
+	if a.shifted != b.shifted || (a.score != b.score && !faithfulCapOneMergeEnabled(scratch)) {
 		return false
 	}
 	if a.top().state != b.top().state || a.byteOffset != b.byteOffset {
@@ -3595,7 +3602,7 @@ func gssMainCanMergeWithScratchPhase(scratch *glrMergeScratch, a, b *glrStack, p
 		workCountRecordGSSReject(workCountParserFromMergeScratch(scratch), phase, workCountConvergenceReasonStatus, "GSS merge status differs", a, b)
 		return false
 	}
-	if a.score != b.score || a.shifted != b.shifted {
+	if a.shifted != b.shifted || (a.score != b.score && !faithfulCapOneMergeEnabled(scratch)) {
 		workCountRecordGSSScoreShiftReject(workCountParserFromMergeScratch(scratch), phase, a, b)
 		return false
 	}
@@ -4161,7 +4168,8 @@ func setGSSMainLink(n *gssNode, i int, prev *gssNode, entry stackEntry) {
 		return
 	}
 	old := n.extraLink(i - 1)
-	n.setExtraLink(i-1, gssMainLink{prev: prev, entry: entry})
+	scoreDelta := old.scoreDelta + stackEntryDynamicPrecedence(entry) - stackEntryDynamicPrecedence(old.entry)
+	n.setExtraLink(i-1, gssMainLink{prev: prev, entry: entry, scoreDelta: scoreDelta})
 	if old.prev != prev || old.entry != entry {
 		workCountRecordGSSMutation() // work-count-assembly: GSS mutation set-extra seam
 	}
@@ -4773,10 +4781,12 @@ func gssMainAddLinkSeen(n *gssNode, prev *gssNode, entry stackEntry, seen map[gs
 	if !gssMainCanAddLinkSeen(n, prev, entry, seen) {
 		return false
 	}
-	return gssMainAddLinkSeenMutate(nil, n, prev, entry, seen)
+	return gssMainAddLinkSeenMutate(nil, n, prev, entry, 0, seen)
 }
 
-func gssMainAddLinkSeenMutate(scratch *glrMergeScratch, n *gssNode, prev *gssNode, entry stackEntry, seen map[gssMergePair]bool) bool {
+// gssMainAddLinkSeenMutate adds a link whose path scores scoreDelta more than
+// the link 0 path of n.
+func gssMainAddLinkSeenMutate(scratch *glrMergeScratch, n *gssNode, prev *gssNode, entry stackEntry, scoreDelta int, seen map[gssMergePair]bool) bool {
 	if n == nil {
 		return false
 	}
@@ -4810,7 +4820,8 @@ func gssMainAddLinkSeenMutate(scratch *glrMergeScratch, n *gssNode, prev *gssNod
 			return true
 		}
 		if gssNodesCanMergeWithScratch(scratch, existingPrev, prev) {
-			merged := gssMainMergeNodesSeenMutate(scratch, existingPrev, prev, seen)
+			below := gssScoreDeltaBelowLink(n, i, entry, scoreDelta)
+			merged := gssMainMergeNodesSeenMutate(scratch, existingPrev, prev, below, seen)
 			if merged && stackEntryDynamicPrecedence(entry) > stackEntryDynamicPrecedence(existingEntry) {
 				setGSSMainLink(n, i, existingPrev, entry)
 			}
@@ -4824,7 +4835,7 @@ func gssMainAddLinkSeenMutate(scratch *glrMergeScratch, n *gssNode, prev *gssNod
 		if compactCMainLinkPolicyEnabled(scratch) {
 			return true
 		}
-		if gssMainReplaceWorstEquivalentLinkIfBetterMutate(scratch, n, prev, entry, seen) {
+		if gssMainReplaceWorstEquivalentLinkIfBetterMutate(scratch, n, prev, entry, scoreDelta, seen) {
 			n.hash = 0
 			return true
 		}
@@ -4835,12 +4846,20 @@ func gssMainAddLinkSeenMutate(scratch *glrMergeScratch, n *gssNode, prev *gssNod
 		owner = scratch.gssOwner
 	}
 	n.appendExtraLinkWithLimitAndOwner(
-		gssMainLink{prev: prev, entry: entry},
+		gssMainLink{prev: prev, entry: entry, scoreDelta: int32(scoreDelta)},
 		gssMainLinkLimitForScratch(scratch),
 		owner,
 	)
 	n.hash = 0
 	return true
+}
+
+// gssScoreDeltaBelowLink takes a path difference at n down to the predecessors
+// of link i and of an equivalent link that carries entry.
+func gssScoreDeltaBelowLink(n *gssNode, i int, entry stackEntry, scoreDelta int) int {
+	_, existing := n.link(i)
+	return scoreDelta - n.linkScoreDelta(i) -
+		int(stackEntryDynamicPrecedence(entry)) + int(stackEntryDynamicPrecedence(existing))
 }
 
 func gssMainCanReplaceWorstEquivalentLinkIfBetter(n *gssNode, prev *gssNode, entry stackEntry, seen map[gssMergePair]bool) bool {
@@ -4879,10 +4898,10 @@ func gssMainReplaceWorstEquivalentLinkIfBetter(n *gssNode, prev *gssNode, entry 
 	if !gssMainCanReplaceWorstEquivalentLinkIfBetter(n, prev, entry, make(map[gssMergePair]bool)) {
 		return false
 	}
-	return gssMainReplaceWorstEquivalentLinkIfBetterMutate(nil, n, prev, entry, make(map[gssMergePair]bool))
+	return gssMainReplaceWorstEquivalentLinkIfBetterMutate(nil, n, prev, entry, 0, make(map[gssMergePair]bool))
 }
 
-func gssMainReplaceWorstEquivalentLinkIfBetterMutate(scratch *glrMergeScratch, n *gssNode, prev *gssNode, entry stackEntry, seen map[gssMergePair]bool) bool {
+func gssMainReplaceWorstEquivalentLinkIfBetterMutate(scratch *glrMergeScratch, n *gssNode, prev *gssNode, entry stackEntry, scoreDelta int, seen map[gssMergePair]bool) bool {
 	worst := -1
 	worstPrecedence := stackEntryDynamicPrecedence(entry)
 	var worstPrev *gssNode
@@ -4905,7 +4924,7 @@ func gssMainReplaceWorstEquivalentLinkIfBetterMutate(scratch *glrMergeScratch, n
 		return false
 	}
 	if worstPrev != prev {
-		if !gssMainMergeNodesSeenMutate(scratch, worstPrev, prev, seen) {
+		if !gssMainMergeNodesSeenMutate(scratch, worstPrev, prev, gssScoreDeltaBelowLink(n, worst, entry, scoreDelta), seen) {
 			return false
 		}
 		prev = worstPrev
@@ -4953,10 +4972,12 @@ func gssMainMergeNodesSeen(a, b *gssNode, seen map[gssMergePair]bool) bool {
 	if !gssMainCanMergeNodesSeen(a, b, seen) {
 		return false
 	}
-	return gssMainMergeNodesSeenMutate(nil, a, b, seen)
+	return gssMainMergeNodesSeenMutate(nil, a, b, 0, seen)
 }
 
-func gssMainMergeNodesSeenMutate(scratch *glrMergeScratch, a, b *gssNode, seen map[gssMergePair]bool) bool {
+// gssMainMergeNodesSeenMutate gives a the links of b. scoreDelta is the score
+// of b's link 0 path less that of a's.
+func gssMainMergeNodesSeenMutate(scratch *glrMergeScratch, a, b *gssNode, scoreDelta int, seen map[gssMergePair]bool) bool {
 	if a == nil || b == nil || a == b {
 		return true
 	}
@@ -4972,7 +4993,7 @@ func gssMainMergeNodesSeenMutate(scratch *glrMergeScratch, a, b *gssNode, seen m
 	count := b.linkCount()
 	for i := 0; i < count; i++ {
 		prev, entry := b.link(i)
-		if !gssMainAddLinkSeenMutate(scratch, a, prev, entry, seen) {
+		if !gssMainAddLinkSeenMutate(scratch, a, prev, entry, scoreDelta+b.linkScoreDelta(i), seen) {
 			mergedAll = false
 		}
 	}
@@ -5002,7 +5023,7 @@ func gssMainMergeWithScratch(scratch *glrMergeScratch, a, b *glrStack) bool {
 	if !pf.canMergeNodes(ah, bh) {
 		return false
 	}
-	return gssMainMergeNodesSeenMutate(scratch, ah, bh, acquireMergeSeenForScratch(scratch))
+	return gssMainMergeNodesSeenMutate(scratch, ah, bh, b.score-a.score, acquireMergeSeenForScratch(scratch))
 }
 
 func tryGSSMainMergeResult(scratch *glrMergeScratch, result []glrStack, idx int, stack *glrStack) (merged bool, attempted bool) {
@@ -5024,13 +5045,13 @@ func tryGSSMainMergeResult(scratch *glrMergeScratch, result []glrStack, idx int,
 	if workCountInstrumentationEnabled {
 		workCountRecordPairCandidate(workCountParserFromMergeScratch(scratch), workCountConvergencePhaseBoundaryGSS, "boundary merge entered eligibility preflight", &result[idx], stack)
 	}
-	// Score is an unconditional GSS merge identity component (see
+	// With several stacks per state, score is part of the merge identity (see
 	// gssMainCanMergeWithScratch). Reject it before recovery-cost attribution
 	// and deeper graph/equivalence work: on ambiguity-heavy parses most
 	// same-state, same-offset candidates carry distinct cumulative dynamic
 	// precedence, so walking recovery state for those pairs can never affect the
 	// outcome. Diagnostic builds still retain the candidate and score rejection.
-	if result[idx].score != stack.score {
+	if result[idx].score != stack.score && !faithfulCapOneMergeEnabled(scratch) {
 		if workCountInstrumentationEnabled {
 			workCountRecordGSSScoreShiftReject(workCountParserFromMergeScratch(scratch), workCountConvergencePhaseBoundaryGSS, &result[idx], stack)
 		}
@@ -5066,8 +5087,9 @@ func tryGSSMainMergeResult(scratch *glrMergeScratch, result []glrStack, idx int,
 	var promoted glrStack
 	mixedRepresentation := false
 	candidateGSSReceiver := false
+	// With one stack per state the pair must join, or its second reading is lost.
 	mixedMergeCertified := scratch != nil && scratch.gssOwner != nil &&
-		(scratch.language == nil || scratch.language.CompactMixedGSSMergeCertified)
+		(scratch.language == nil || scratch.language.CompactMixedGSSMergeCertified || faithfulCapOneMergeEnabled(scratch))
 	if mixedMergeCertified &&
 		((left.gss.head == nil) != (right.gss.head == nil)) {
 		mixedRepresentation = true

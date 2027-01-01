@@ -94,6 +94,9 @@ type gssNode struct {
 type gssMainLink struct {
 	prev  *gssNode
 	entry stackEntry
+	// scoreDelta is the score of a path through this link less the score of
+	// the path through link 0. glrStack.score is the score of the link 0 path.
+	scoreDelta int32
 }
 
 const (
@@ -128,6 +131,13 @@ func (n *gssNode) link(i int) (prev *gssNode, entry stackEntry) {
 	}
 	l := n.extraLink(i - 1)
 	return l.prev, l.entry
+}
+
+func (n *gssNode) linkScoreDelta(i int) int {
+	if i == 0 {
+		return 0
+	}
+	return int(n.extraLink(i - 1).scoreDelta)
 }
 
 func (n *gssNode) extraLink(i int) gssMainLink {

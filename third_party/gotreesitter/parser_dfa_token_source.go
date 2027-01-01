@@ -1451,6 +1451,20 @@ func (d *dfaTokenSource) glrUnionScanForState(state StateID) (Token, int, uint32
 	return tok, endPos, endRow, endCol
 }
 
+// readingInState returns what state alone reads from the start of tok. The
+// cursor and the live states are as before on return.
+func (d *dfaTokenSource) readingInState(state StateID, tok Token) Token {
+	pos, row, col, rangeIdx := d.lexer.pos, d.lexer.row, d.lexer.col, d.lexer.includedRangeIdx
+	live := d.glrStates
+	d.glrStates = nil
+	d.lexer.pos, d.lexer.row, d.lexer.col = int(tok.StartByte), tok.StartPoint.Row, tok.StartPoint.Column
+	d.lexer.includedRangeIdx = d.lexer.includedRangeIndexForPosition(int(tok.StartByte))
+	own, _, _, _ := d.scanPreferredTokenForState(state)
+	d.glrStates = live
+	d.lexer.pos, d.lexer.row, d.lexer.col, d.lexer.includedRangeIdx = pos, row, col, rangeIdx
+	return own
+}
+
 func (d *dfaTokenSource) beginGLRUnionScanCache() {
 	if cap(d.glrUnionScanScratch) > len(d.glrUnionScanInline) {
 		d.glrUnionScanScratch = d.glrUnionScanScratch[:0]
