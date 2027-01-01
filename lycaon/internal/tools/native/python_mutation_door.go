@@ -123,12 +123,11 @@ func (d *PythonMutationDoor) mutationTargetFor(root pythondocuments.HostRootConf
 // held-descriptor base-revision precondition verification and records landed
 // text edits on the invocation output.
 func (d *PythonMutationDoor) ApplyFile(ctx context.Context, req pythondocuments.PublishWriteRequest) (pythondocuments.PublishResult, error) {
-	return d.applyFile(ctx, req, syntaxhealth.Before{})
+	return d.applyFile(ctx, req, nil)
 }
 
-// applyFile is ApplyFile for a file whose text the program took from elsewhere:
-// moved is the text that a move brought to an absent target.
-func (d *PythonMutationDoor) applyFile(ctx context.Context, req pythondocuments.PublishWriteRequest, moved syntaxhealth.Before) (pythondocuments.PublishResult, error) {
+// applyFile is ApplyFile for a file that a move may have brought there.
+func (d *PythonMutationDoor) applyFile(ctx context.Context, req pythondocuments.PublishWriteRequest, moved *movedFile) (pythondocuments.PublishResult, error) {
 	root, err := d.rootFor(req.Target)
 	if err != nil {
 		return pythondocuments.PublishResult{}, err
@@ -171,12 +170,18 @@ func (d *PythonMutationDoor) applyFile(ctx context.Context, req pythondocuments.
 			return pythondocuments.PublishResult{Conflict: conflict}, err
 		}
 		d.recordWriteEdit(req.Target, target, created, beforeRaw, req.Bytes)
-		replaced := moved
+		var replaced syntaxhealth.Before
 		if !created {
 			text, ok := DecodeEditableText(beforeRaw)
 			replaced = syntaxhealth.Before{Text: text, Exists: ok, Unknown: !ok || beforeRaw == nil}
 		}
 		if text, ok := DecodeEditableText(req.Bytes); ok {
+			if moved != nil {
+				d.tctx.MovedText(ctx, moved.path, target.Abs, moved.text, replaced)
+				if created && (moved.text.Unknown || syntaxhealth.SameLanguage(ctx, moved.path, []byte(moved.text.Text), target.Abs, req.Bytes)) {
+					replaced = moved.text
+				}
+			}
 			d.tctx.WroteText(ctx, target.Abs, replaced, text)
 		}
 		return pythondocuments.PublishResult{
@@ -266,18 +271,11 @@ func (d *PythonMutationDoor) recordDeleteEdit(target pythonruntime.CanonicalTarg
 	RecordFileEdit(d.tctx, rootID, relPath, &beforeText, "", true)
 }
 
-// movedText is the text at from that a move brings to another path with changes.
-// Under a name of another language the text is new.
-func movedText(ctx context.Context, from, to mutationTarget, data []byte) syntaxhealth.Before {
-	held, err := captureAgentFileAt(from.Location, ctx, nil, true)
-	if err != nil {
-		return syntaxhealth.Before{}
-	}
-	text, ok := held.text()
-	if !held.exists || !ok || !syntaxhealth.SameLanguage(ctx, from.Abs, held.content, to.Abs, data) {
-		return syntaxhealth.Before{}
-	}
-	return syntaxhealth.Before{Text: text, Exists: true}
+// movedFile is a file that a move brings to another path with changes, as it was
+// before them.
+type movedFile struct {
+	path string
+	text syntaxhealth.Before
 }
 
 // RenamePath validates both source and target base revisions BEFORE mutating
@@ -372,7 +370,7 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 				return pythondocuments.PublishResult{Conflict: c}, &pythondocuments.RevisionConflictError{Conflict: *c}
 			}
 		}
-		writeRes, err := d.applyFile(ctx, writeReq, movedText(ctx, from, to, req.Bytes))
+		writeRes, err := d.applyFile(ctx, writeReq, &movedFile{path: from.Abs, text: textBeforeMove(ctx, from, nil)})
 		if err != nil {
 			return writeRes, err
 		}

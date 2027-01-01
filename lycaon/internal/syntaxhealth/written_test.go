@@ -16,6 +16,8 @@ const (
 	soundGo  = "package p\n\nfunc a() {}\n\nfunc b() {}\n"
 	brokenA  = "package p\n\nfunc a( {}\n\nfunc b() {}\n"
 	brokenAB = "package p\n\nfunc a( {}\n\nfunc b( {}\n"
+	// besideA changes the line of the older fault.
+	besideA  = "package p\n\nfunc a( {} // note\n\nfunc b() {}\n"
 	brokenPy = "def f(:\n    pass\n"
 )
 
@@ -25,11 +27,12 @@ func TestFindingsDescribeWhatACallLeft(t *testing.T) {
 	had := func(text string) Before { return Before{Text: text, Exists: true} }
 	type record = func(*Written)
 	wrote := func(path string, before Before, after string) record {
-		return func(w *Written) { w.Wrote(Check(t.Context(), path, before, after)) }
+		return func(w *Written) { w.Merge(Check(t.Context(), path, before, after)) }
 	}
-	moved := func(from, to string, replaced Before) record {
-		return func(w *Written) { w.Moved(from, to, replaced) }
+	moved := func(from, to, text string, replaced Before) record {
+		return func(w *Written) { w.Merge(CheckMove(t.Context(), from, to, had(text), replaced)) }
 	}
+	folder := func(from, to string) record { return func(w *Written) { w.Moved(from, to) } }
 	gone := func(path string) record { return func(w *Written) { w.Gone(path) } }
 	for name, tc := range map[string]struct {
 		steps []record
@@ -47,11 +50,19 @@ func TestFindingsDescribeWhatACallLeft(t *testing.T) {
 		"second write keeps it":     {[]record{wrote("a.go", had(soundGo), brokenA), wrote("b.go", Before{}, soundGo), wrote("a.go", had(brokenA), brokenA+"// note\n")}, map[string]string{"syntax_new": "a.go:3"}},
 		"removed later":             {[]record{wrote("a.go", Before{}, brokenA), gone("a.go")}, nil},
 		"folder removed later":      {[]record{wrote("d/a.go", Before{}, brokenA), gone("d")}, nil},
-		"moved later":               {[]record{wrote("a.go", Before{}, brokenA), moved("a.go", "b.go", Before{})}, map[string]string{"syntax_new": "b.go:3"}},
-		"folder moved later":        {[]record{wrote("d/a.go", Before{}, brokenA), moved("d", "e", Before{})}, map[string]string{"syntax_new": "e/a.go:3"}},
-		"moved to a source name":    {[]record{wrote("a.go.tmp", Before{}, brokenA), moved("a.go.tmp", "a.go", Before{}), wrote("a.go", Before{}, brokenA)}, map[string]string{"syntax_new": "a.go:3"}},
-		"moved to another language": {[]record{wrote("a.go", had(soundGo), brokenA), moved("a.go", "a.txt", Before{}), wrote("a.txt", Before{}, brokenA)}, nil},
-		"replaced by a move":        {[]record{wrote("a.go", Before{}, brokenA), moved("b.go", "a.go", had(brokenA))}, nil},
+		"moved later":               {[]record{wrote("a.go", Before{}, brokenA), moved("a.go", "b.go", brokenA, Before{})}, map[string]string{"syntax_new": "b.go:3"}},
+		"folder moved later":        {[]record{wrote("d/a.go", Before{}, brokenA), folder("d", "e")}, map[string]string{"syntax_new": "e/a.go:3"}},
+		"moved to a source name":    {[]record{wrote("a.go.tmp", Before{}, brokenA), moved("a.go.tmp", "a.go", brokenA, Before{})}, map[string]string{"syntax_new": "a.go:3"}},
+		"moved to another language": {[]record{wrote("a.go", had(soundGo), brokenA), moved("a.go", "a.txt", brokenA, Before{})}, nil},
+		"replaced by a move":        {[]record{wrote("a.go", Before{}, brokenA), moved("b.go", "a.go", soundGo, had(brokenA))}, nil},
+		"its own fault replaced":    {[]record{wrote("a.go", had(soundGo), brokenA), moved("b.go", "a.go", brokenA, had(brokenA))}, map[string]string{"syntax_new": "a.go:3"}},
+		"replaced, older fault":     {[]record{moved("b.tmp", "a.go", brokenA, had(brokenA))}, nil},
+		"away and back":             {[]record{moved("a.go", "a.txt", brokenA, Before{}), moved("a.txt", "a.go", brokenA, Before{})}, nil},
+		"edited, away and back":     {[]record{wrote("a.go", had(brokenA), besideA), moved("a.go", "a.txt", besideA, Before{}), moved("a.txt", "a.go", besideA, Before{})}, map[string]string{"syntax_earlier": "a.go:3"}},
+		"away, edited and back":     {[]record{moved("a.go", "a.txt", brokenA, Before{}), wrote("a.txt", had(brokenA), besideA), moved("a.txt", "a.go", besideA, Before{})}, map[string]string{"syntax_earlier": "a.go:3"}},
+		"back in another language":  {[]record{moved("a.go", "a.py", brokenA, Before{}), moved("a.py", "a.go", brokenA, Before{})}, nil},
+		"new, away and back":        {[]record{wrote("a.go", had(soundGo), brokenA), moved("a.go", "a.txt", brokenA, Before{}), moved("a.txt", "a.go", brokenA, Before{})}, map[string]string{"syntax_new": "a.go:3"}},
+		"notes named as source":     {[]record{moved("a.txt", "a.go", brokenA, Before{}), moved("a.go", "a.txt", brokenA, Before{}), moved("a.txt", "b.go", brokenA, Before{})}, map[string]string{"syntax_new": "b.go:3"}},
 		"script without extension":  {[]record{wrote("run", Before{}, "#!/usr/bin/env python3\n"+brokenPy)}, map[string]string{"syntax_new": "run:2"}},
 		"HTML with bare ampersands": {[]record{wrote("a.html", Before{}, "<!doctype html><html><body><p>One & two & three</p></body></html>\n")}, nil},
 		"HTML with an open quote":   {[]record{wrote("a.html", Before{}, "<!doctype html><html><body></body></html>\n<p class=\"broken>")}, map[string]string{"syntax_found": "a.html"}},
@@ -94,7 +105,7 @@ func TestFindingsAreBoundedAndCountTheRest(t *testing.T) {
 	var written Written
 	const files = maxHeldFiles + 3
 	for i := range files {
-		written.Wrote(Check(t.Context(), fmt.Sprintf("f%02d.go", i), Before{}, "package p\n"+strings.Repeat("\nfunc a( {}\n", 2*maxNamedPlaces)))
+		written.Merge(Check(t.Context(), fmt.Sprintf("f%02d.go", i), Before{}, "package p\n"+strings.Repeat("\nfunc a( {}\n", 2*maxNamedPlaces)))
 	}
 	facts := written.Findings(t.Context(), strings.Clone)
 	found, _ := facts["syntax_found"].([]string)
@@ -110,7 +121,7 @@ func TestAnUncheckedFileIsNotCalledFaulty(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	var written Written
-	written.Wrote(Check(ctx, "a.go", Before{}, soundGo))
+	written.Merge(Check(ctx, "a.go", Before{}, soundGo))
 	facts := written.Findings(t.Context(), strings.Clone)
 	if got, _ := facts["syntax_unchecked_stopped"].([]string); !slices.Equal(got, []string{"a.go"}) || facts["syntax_found"] != nil {
 		t.Fatalf("findings = %v", facts)
@@ -119,7 +130,7 @@ func TestAnUncheckedFileIsNotCalledFaulty(t *testing.T) {
 
 func TestShownLinesAreScreened(t *testing.T) {
 	var written Written
-	written.Wrote(Check(t.Context(), "a.go", Before{}, brokenA))
+	written.Merge(Check(t.Context(), "a.go", Before{}, brokenA))
 	facts := written.Findings(t.Context(), func(string) string { return "screened" })
 	if got := fmt.Sprint(facts); strings.Contains(got, "func a(") || !strings.Contains(got, "screened") {
 		t.Fatalf("findings = %v", facts)
@@ -147,16 +158,16 @@ func TestOnlyFilesWithAFindingAreLeftOut(t *testing.T) {
 	older := Before{Text: brokenA, Exists: true}
 	for name, each := range map[string]func(*Written, string){
 		"repaired": func(w *Written, path string) {
-			w.Wrote(Check(t.Context(), path, Before{}, brokenA))
-			w.Wrote(Check(t.Context(), "other.txt", Before{}, ""))
-			w.Wrote(Check(t.Context(), path, older, soundGo))
+			w.Merge(Check(t.Context(), path, Before{}, brokenA))
+			w.Merge(Check(t.Context(), "other.txt", Before{}, ""))
+			w.Merge(Check(t.Context(), path, older, soundGo))
 		},
 		"removed": func(w *Written, path string) {
-			w.Wrote(Check(t.Context(), path, Before{}, brokenA))
+			w.Merge(Check(t.Context(), path, Before{}, brokenA))
 			w.Gone(path)
 		},
 		"older": func(w *Written, path string) {
-			w.Wrote(Check(t.Context(), path, older, brokenA+"// note\n"))
+			w.Merge(Check(t.Context(), path, older, brokenA+"// note\n"))
 		},
 	} {
 		var written Written
@@ -168,18 +179,74 @@ func TestOnlyFilesWithAFindingAreLeftOut(t *testing.T) {
 		}
 		// A step of its own breaks a file, and a later one edits it elsewhere.
 		var first, later Written
-		first.Wrote(Check(t.Context(), "first.go", Before{}, brokenA))
+		first.Merge(Check(t.Context(), "first.go", Before{}, brokenA))
 		first.Merge(written)
 		for i := range maxHeldFiles + 3 {
 			each(&first, fmt.Sprintf("g%02d.go", i))
 		}
-		later.Wrote(Check(t.Context(), "first.go", older, brokenA+"// note\n"))
-		later.Wrote(Check(t.Context(), "last.go", Before{}, brokenA))
+		later.Merge(Check(t.Context(), "first.go", older, brokenA+"// note\n"))
+		later.Merge(Check(t.Context(), "last.go", Before{}, brokenA))
 		first.Merge(later)
 		facts := first.Findings(t.Context(), strings.Clone)
 		found, _ := facts["syntax_found"].([]string)
 		if !slices.Equal(found, []string{"first.go", "last.go"}) || facts["syntax_files_left_out"] != nil {
 			t.Errorf("%s: findings = %v, want the first and the last file", name, facts)
+		}
+	}
+}
+
+// A file that was repaired or removed leaves no text behind.
+func TestARepairedFileHoldsNothing(t *testing.T) {
+	var written Written
+	for i := range 1000 {
+		path := fmt.Sprintf("f%03d.go", i)
+		written.Merge(Check(t.Context(), path, Before{Text: brokenA, Exists: true}, brokenAB))
+		if i%2 == 0 {
+			written.Merge(Check(t.Context(), path, Before{Text: brokenAB, Exists: true}, soundGo))
+		} else {
+			written.Gone(path)
+		}
+	}
+	if len(written.files) != 0 {
+		t.Fatalf("%d files are held", len(written.files))
+	}
+}
+
+// A file whose texts were dropped stays counted until it is repaired.
+func TestACountedFileStaysCounted(t *testing.T) {
+	var written Written
+	for i := range maxHeldFiles {
+		written.Merge(Check(t.Context(), fmt.Sprintf("f%02d.go", i), Before{}, brokenA))
+	}
+	for _, step := range []struct {
+		before Before
+		after  string
+		want   int
+	}{
+		{Before{}, brokenA, 1},
+		{Before{Text: brokenA, Exists: true}, brokenA + "// note\n", 1},
+		{Before{Text: brokenA, Exists: true}, soundGo, 0},
+	} {
+		written.Merge(Check(t.Context(), "x.go", step.before, step.after))
+		written.Merge(Check(t.Context(), "other.go", Before{}, soundGo))
+		facts := written.Findings(t.Context(), strings.Clone)
+		if got := facts["syntax_files_left_out"]; got != maxHeldFiles-maxNamedFiles+step.want {
+			t.Errorf("after %q: %v left out, want %d", step.after, got, maxHeldFiles-maxNamedFiles+step.want)
+		}
+	}
+}
+
+// Files with earlier faults only never keep a new fault from being named.
+func TestNewFaultsAreNamedFirst(t *testing.T) {
+	for _, older := range []int{maxNamedFiles, maxHeldFiles} {
+		var written Written
+		for i := range older {
+			written.Merge(Check(t.Context(), fmt.Sprintf("f%02d.go", i), Before{Text: brokenA, Exists: true}, besideA))
+		}
+		written.Merge(Check(t.Context(), "new.go", Before{}, brokenA))
+		facts := written.Findings(t.Context(), strings.Clone)
+		if found, _ := facts["syntax_found"].([]string); len(found) != maxNamedFiles || found[0] != "new.go" || facts["syntax_files_left_out"] != older+1-maxNamedFiles {
+			t.Errorf("%d older: %v", older, facts)
 		}
 	}
 }

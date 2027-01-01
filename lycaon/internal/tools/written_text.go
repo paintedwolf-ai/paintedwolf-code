@@ -27,23 +27,22 @@ func (c ToolContext) wroteTextAt(ctx context.Context, path string, before syntax
 		return
 	}
 	checked := syntaxhealth.Check(ctx, path, before, after)
-	c.Effects.Out.WithLock(func(o *ToolInvocationOut) { o.written.Wrote(checked) })
+	c.Effects.Out.WithLock(func(o *ToolInvocationOut) { o.written.Merge(checked) })
 }
 
-// MovedText is MovedPath for a file whose text is known. A name of another
-// language, or a file that was there, makes it a new text for that path.
-func (c ToolContext) MovedText(ctx context.Context, from, to string, replaced syntaxhealth.Before, text string) {
-	c.MovedPath(from, to, replaced)
-	same := syntaxhealth.SameLanguage(ctx, from, []byte(text), to, []byte(text))
-	if !same || replaced.Exists || replaced.Unknown {
-		c.WroteText(ctx, to, replaced, text)
+// MovedText records that a file took another path. text is what it holds, and
+// replaced is the text that was there.
+func (c ToolContext) MovedText(ctx context.Context, from, to string, text, replaced syntaxhealth.Before) {
+	if c.Effects.Out == nil {
+		return
 	}
+	moved := syntaxhealth.CheckMove(ctx, c.writtenPath(from), c.writtenPath(to), text, replaced)
+	c.Effects.Out.WithLock(func(o *ToolInvocationOut) { o.written.Merge(moved) })
 }
 
-// MovedPath records that a file or folder took another path. replaced is the
-// text that was there.
-func (c ToolContext) MovedPath(from, to string, replaced syntaxhealth.Before) {
-	c.Effects.Out.WithLock(func(o *ToolInvocationOut) { o.written.Moved(c.writtenPath(from), c.writtenPath(to), replaced) })
+// MovedFolder records that a folder took another path.
+func (c ToolContext) MovedFolder(from, to string) {
+	c.Effects.Out.WithLock(func(o *ToolInvocationOut) { o.written.Moved(c.writtenPath(from), c.writtenPath(to)) })
 }
 
 // RemovedPath records that a file or folder is gone.

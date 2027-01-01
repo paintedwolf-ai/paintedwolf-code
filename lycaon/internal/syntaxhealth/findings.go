@@ -24,12 +24,24 @@ const (
 func (w *Written) Findings(ctx context.Context, quote func(string) string) map[string]any {
 	facts := map[string]any{}
 	named, left := 0, 0
-	for _, file := range w.left() {
-		if file.unheld {
+	var all []map[string][]string
+	for _, file := range w.files {
+		switch {
+		case file.unheld && file.weight != nothingToName:
 			left++
-			continue
+		case !file.unheld && file.report.Status != "":
+			all = append(all, file.findings(ctx, quote))
 		}
-		lists := file.findings(ctx, quote)
+	}
+	// A file with earlier faults only does not take the place of a new fault.
+	onlyEarlier := func(lists map[string][]string) int {
+		if len(lists[ageEarlier]) > 0 && len(lists[ageNew])+len(lists[ageUnknown]) == 0 {
+			return 1
+		}
+		return 0
+	}
+	slices.SortStableFunc(all, func(a, b map[string][]string) int { return onlyEarlier(a) - onlyEarlier(b) })
+	for _, lists := range all {
 		if len(lists["syntax_found"]) > 0 {
 			if named >= maxNamedFiles {
 				left++
@@ -124,21 +136,22 @@ type place struct {
 // places are the faults worth naming, new ones first: every new one, and an
 // older one only where the call changed the text around it.
 func (f writtenFile) places(ctx context.Context) []place {
-	if f.before.Exists && f.before.Text == f.after {
+	base := f.base()
+	if base.Exists && base.Text == f.after {
 		return nil
 	}
 	age := func(Diagnostic) string { return ageNew }
 	change := span{0, len(f.after), len(f.after)}
 	switch {
-	case f.before.Unknown:
+	case base.Unknown:
 		age = func(Diagnostic) string { return ageUnknown }
-	case f.before.Exists:
-		change = changedSpan(f.before.Text, f.after)
-		before := Analyze(ctx, f.report.Language, f.path, []byte(f.before.Text), tsparse.Validation)
+	case base.Exists:
+		change = changedSpan(base.Text, f.after)
+		before := Analyze(ctx, f.report.Language, f.path, []byte(base.Text), tsparse.Validation)
 		if before.Failure != nil {
 			age = func(Diagnostic) string { return ageUnknown }
 		} else {
-			known := knownFaults{text: f.before.Text, faults: slices.Clone(before.all()), change: change}
+			known := knownFaults{text: base.Text, faults: slices.Clone(before.all()), change: change}
 			age = func(fault Diagnostic) string {
 				switch {
 				case known.take(f.after, fault):

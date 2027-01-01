@@ -161,10 +161,10 @@ func moveAgentEntry(ctx context.Context, tctx tools.ToolContext, from, to mutati
 	switch {
 	case done.moved == fseffect.Made:
 		recordOrigins(change)
-		if moved.Exists {
-			tctx.MovedText(ctx, from.Abs, to.Abs, replaced, moved.Text)
+		if folder {
+			tctx.MovedFolder(from.Abs, to.Abs)
 		} else {
-			tctx.MovedPath(from.Abs, to.Abs, replaced)
+			tctx.MovedText(ctx, from.Abs, to.Abs, moved, replaced)
 		}
 	case done.moved == fseffect.PerhapsMade:
 		change.Kind = evidence.FileJoined

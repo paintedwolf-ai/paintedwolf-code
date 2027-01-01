@@ -18,7 +18,7 @@ import (
 func TestLandingStatesTheSyntaxOfWhatItLands(t *testing.T) {
 	const older, broken = "package app\n\nfunc old( {}\n", "package app\nfunc Ready( {\n"
 	h := overlayNewDispositionHarness(t, map[string][]byte{"sound.go": []byte("package app\n"), "old.go": []byte(older)})
-	edits := map[string][]byte{"sound.go": []byte(broken), "new.py": []byte("def f(:\n    pass\n"), "notes.txt": []byte(broken), "data.bin": []byte("\x00(")}
+	edits := map[string][]byte{"sound.go": []byte(broken), "new.py": []byte("def f(:\n    pass\n"), "notes.txt": []byte(broken)}
 	_, _, handle := h.createWorkerAndRound(t, "w-syntax", "implementer", "write", "job-syntax", []string{"**"}, edits)
 	out := &tools.ToolInvocationOut{}
 	tc := tools.ToolContext{
