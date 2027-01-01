@@ -11,7 +11,9 @@ import (
 	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -54,6 +56,10 @@ except OSError as refused: print("refused", refused.errno)
 		"named file":        {posture: gate.PostureBalanced, call: func() (string, map[string]any) { return python(named) }, hides: []string{table}},
 		"requested folder": {posture: gate.PostureBalanced, call: func() (string, map[string]any) { return shell(walk) },
 			request: "Downloads", cards: 1, shows: []string{plain, own, table}, hides: []string{letter}},
+		"approved new file": {posture: gate.PostureBalanced, call: func() (string, map[string]any) {
+			return "command", map[string]any{"command": `bash -c 'echo "the made word" > "$HOME/Downloads/made.txt"; cat "$HOME/Downloads/made.txt"'`,
+				"capability_request": map[string]any{"write_root": filepath.Join(home, "Downloads", "made.txt")}}
+		}, cards: 1, shows: []string{"the made word"}},
 		"requested file": {posture: gate.PostureBalanced, call: func() (string, map[string]any) { return shell(`cat "$HOME/Downloads/table.csv"`) },
 			request: "Downloads/table.csv", cards: 1, shows: []string{table}},
 	} {
@@ -82,6 +88,9 @@ except OSError as refused: print("refused", refused.errno)
 				t.Errorf("%d cards, want %d: %+v", len(plans), tc.cards, asked(plans))
 			}
 			got := s.toolText(t)
+			if left := strings.HasPrefix(name, "walk") && len(tc.hides) > 0; left != strings.Contains(got, policycode.OptionalProtectedReadWithheld.String()) {
+				t.Errorf("the result says that something was left out = %v, want %v: %s", !left, left, got)
+			}
 			for _, word := range tc.shows {
 				if !strings.Contains(got, word) {
 					t.Errorf("the program did not read %q: %s", word, got)
@@ -114,5 +123,27 @@ func TestGitWorksInAWorktreeOfAClosedFolder(t *testing.T) {
 	got := s.toolText(t)
 	if len(plans) != 0 || !strings.Contains(got, "first subject") || !strings.Contains(got, "fine") || strings.Contains(got, "the local word") {
 		t.Errorf("%d cards: %s", len(plans), got)
+	}
+}
+
+// A worker's own copy of a project in a closed folder stays open to its
+// programs, and the folder's other files stay closed. Here the person's folder
+// is a link to another place.
+func TestAWorkerWorksInAProjectOfAClosedFolder(t *testing.T) {
+	admissiontest.Require(t)
+	home, place := outsideCommandFolder(t), filepath.Dir(t.TempDir())
+	t.Setenv("HOME", home)
+	testutil.FailErr(t, "link the folder", os.Symlink(place, filepath.Join(home, "Documents")))
+	letter := filepath.Join(place, "letter.txt")
+	testutil.FailErr(t, "write the letter", os.WriteFile(letter, []byte("the letter word\n"), 0o600))
+	p := newProgramHost(t, gate.PostureBalanced)
+	c := p.inWorker(t, ruledAttempt{calls: toolcontract.ToolCommand, args: map[string]any{
+		"command": "bash -c 'cat notes.txt && echo the made word > made.txt && cat made.txt; cat " + letter + "'",
+	}}, "")
+	cards := 0
+	testutil.FailErr(t, "run", <-c.cards(t, func(card wire.CheckpointEvent) bool { cards++; c.decline(t, card); return true }))
+	got := c.result(t)
+	if cards != 0 || !strings.Contains(got, "first note") || !strings.Contains(got, "the made word") || strings.Contains(got, "the letter word") {
+		t.Errorf("%d cards: %s", cards, got)
 	}
 }
