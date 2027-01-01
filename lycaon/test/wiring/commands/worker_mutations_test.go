@@ -44,7 +44,7 @@ func TestWorkerStopWhileAnInstructionIsWaiting(t *testing.T) {
 			coord := workerrecords.Actor{SessionID: s.session, Role: workerrecords.RoleCoordinator, PrincipalID: s.session}
 			w, err := records.Resolve(ctx, coord, "one")
 			testutil.FailErr(t, "resolve worker", err)
-			id, err := records.RequestStop(ctx, coord, workerrecords.Op{ID: "first-stop-" + w.ID}, w.ID, "first")
+			id, err := records.RequestStop(ctx, coord, workerrecords.Op{ID: "first-stop-" + w.ID}, w.ID, "first", false)
 			testutil.FailErr(t, "first stop", err)
 			if id != job.ID {
 				t.Fatalf("first stop reached %q, want %q", id, job.ID)

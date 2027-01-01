@@ -113,7 +113,7 @@ var silentMutators = []invariants.Exemption{
 	{Call: "check", Finding: "violation", Key: "internal/worker/lease.go:RenewClaim", Reason: "extends a worker job's lease deadline"},
 	{Call: "check", Finding: "violation", Key: "internal/worker/sql_queue_enqueue.go:RequestCancellation", Reason: "records a stop and fences the job's claims; no event payload carries either, and the job announces when it settles"},
 	{Call: "check", Finding: "violation", Key: "internal/worker/sql_queue_enqueue.go:fenceJobTx", Reason: "fences a job's claims before its execution ends; no event payload carries the fence, and the job announces when it settles"},
-	{Call: "check", Finding: "violation", Key: "internal/workerrecords/stops.go:requestStop", Reason: "records the coordinator's stop, which the running worker reads on its next turn; the job announces when it settles"},
+	{Call: "check", Finding: "violation", Key: "internal/workerrecords/stops.go:RequestStop", Reason: "records the coordinator's stop, which the running worker reads on its next turn; the job announces when it settles"},
 	{Call: "check", Finding: "violation", Key: "internal/worker/sql_merge_lease.go:RenewMergeApply", Reason: "extends a worker job's merge-apply lease deadline"},
 	{Call: "check", Finding: "violation", Key: "internal/hitl/approval_operation_store.go:rollbackApprovalOperation", Reason: "takes back a prepared approval that never committed; the checkpoint keeps its state, and only the commit changes and announces it"},
 	{Call: "check", Finding: "violation", Key: "internal/workflow/persistence/verdicts.go:PrepareVerdictOperation", Reason: "prepares an internal replay/recovery receipt; the workflow transition announces atomically when the verdict commits"},
