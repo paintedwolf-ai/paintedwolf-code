@@ -286,7 +286,11 @@ func (m *Summaries) completeWorkerSummary(
 	if err != nil {
 		return "", err
 	}
-	budget := workerresults.WithReportBudget(maxChars, project.HostDataDir(m.dataDir, draft.parent.ProjectID))
+	dataDir := ""
+	if m.dataDir != nil {
+		dataDir = m.dataDir()
+	}
+	budget := workerresults.WithReportBudget(maxChars, project.HostDataDir(dataDir, draft.parent.ProjectID))
 	if err := m.cards.ProjectOccurrence(ctx, parentID, draft.input.JobID, occurrenceID, ws, budget); err != nil {
 		return "", err
 	}
