@@ -8,7 +8,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/capability"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
@@ -114,11 +113,7 @@ func engineForOverlay(s *Stock, overlay hoststate.PackOverlay) *prompts.FileTemp
 	if overlay.Catalog != nil {
 		cat = overlay.Catalog
 	}
-	return prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{
-		ModuleRoot: configlayout.FindModuleRoot(),
-		Site:       s.Site,
-		Catalog:    cat,
-	})
+	return s.engineFor(cat)
 }
 
 func renderAndCheckCoordinatorStandingPrompt(
@@ -141,14 +136,17 @@ func renderAndCheckCoordinatorStandingPrompt(
 	unitIDs := selectedUnitIDs(unitCat, auth.Reader.Selection())
 	templates := append([]string{st.TurnProfile.SurfaceTemplate}, st.TurnProfile.ModeRefs...)
 	keyVars := vars
+	var renderer prompts.UnitRenderer = engine
 	if !hasSiteOverlayFiles(s.Site) {
 		refs := append([]string{surface.CoordinatorCoreTemplate, st.TurnProfile.SurfaceTemplate}, coordinatorModeRefs(st.TurnProfile)...)
 		refs = append(refs, selectedUnitRefs(unitCat, auth.Reader.Selection())...)
-		keyVars = overlayRenderInputs(s, st.Overlay).project(vars, refs...)
+		inputs := overlayRenderInputs(s, st.Overlay)
+		keyVars = inputs.project(vars, refs...)
+		renderer = reusingRenderer{engine: engine, inputs: inputs, cache: cache, revision: engineRev(s, st.Overlay)}
 	}
 	rKey := renderCacheKeyForVars("standing:"+strings.Join(templates, ",")+":"+s.Site, engineRev(s, st.Overlay), unitIDs, keyVars)
 	promptText, _, err := cache.RenderOrReuse(rKey, func() (string, error) {
-		return renderStandingFromVars(ctx, engine, unitCat, st.TurnProfile, auth.Reader.Selection(), vars)
+		return renderStandingFromVars(ctx, renderer, unitCat, st.TurnProfile, auth.Reader.Selection(), vars)
 	})
 	if err != nil {
 		return err
@@ -303,14 +301,14 @@ func selectedUnitIDs(cat promptunit.Catalog, sel promptunit.Selection) []string 
 
 func renderStandingFromVars(
 	ctx context.Context,
-	engine *prompts.FileTemplateEngine,
+	renderer prompts.UnitRenderer,
 	unitCat promptunit.Catalog,
 	profile surface.TurnProfile,
 	sel promptunit.Selection,
 	baseVars map[string]any,
 ) (string, error) {
 	vars := maps.Clone(baseVars)
-	blocks, err := prompts.RenderUnitSlots(ctx, prompts.UnitRendererFor(engine), unitCat, sel, vars)
+	blocks, err := prompts.RenderUnitSlots(ctx, renderer, unitCat, sel, vars)
 	if err != nil {
 		return "", err
 	}
@@ -320,7 +318,7 @@ func renderStandingFromVars(
 		if ref == "" {
 			continue
 		}
-		chunk, rErr := engine.Render(ctx, ref, vars)
+		chunk, rErr := renderer.RenderUnit(ctx, ref, vars)
 		if rErr != nil {
 			return "", rErr
 		}
@@ -329,7 +327,7 @@ func renderStandingFromVars(
 		}
 	}
 	if profile.SurfaceTemplate != "" {
-		chunk, rErr := engine.Render(ctx, profile.SurfaceTemplate, vars)
+		chunk, rErr := renderer.RenderUnit(ctx, profile.SurfaceTemplate, vars)
 		if rErr != nil {
 			return "", rErr
 		}

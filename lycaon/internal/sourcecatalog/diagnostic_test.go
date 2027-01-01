@@ -12,7 +12,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
@@ -508,6 +507,71 @@ func TestDiagnosticDevBoundaryAndAsyncDispatch(t *testing.T) {
 	})
 }
 
+// workBarrier holds a store's work at a hook until it is opened. It opens when
+// the test ends, because draining the catalog waits for the held work.
+type workBarrier struct {
+	reached, opened chan struct{}
+	reach, open     func()
+}
+
+// newWorkBarrier runs after indexFixture, whose cleanup must find the barrier open.
+func newWorkBarrier(t *testing.T) *workBarrier {
+	t.Helper()
+	b := &workBarrier{reached: make(chan struct{}), opened: make(chan struct{})}
+	b.reach = sync.OnceFunc(func() { close(b.reached) })
+	b.open = sync.OnceFunc(func() { close(b.opened) })
+	t.Cleanup(b.open)
+	return b
+}
+
+func (b *workBarrier) hold() {
+	b.reach()
+	<-b.opened
+}
+
+// await returns once the work is held, and fails if the work ended before that.
+func (b *workBarrier) await(t *testing.T, work string, ended <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-b.reached:
+	case <-ended:
+		t.Fatalf("%s ended before it reached the barrier", work)
+	}
+}
+
+// pass returns the end of the store's current index pass, which publishes
+// generations and admits their diagnostics.
+func (s *indexStore) pass() <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.done
+}
+
+// awaitDiagnostic returns once the store's diagnostic is held at b.
+func (b *workBarrier) awaitDiagnostic(t *testing.T, store *indexStore) {
+	t.Helper()
+	<-store.pass()
+	store.mu.Lock()
+	ended := store.diagDone
+	store.mu.Unlock()
+	if ended == nil {
+		t.Fatal("no diagnostic is in flight")
+	}
+	b.await(t, "diagnostic", ended)
+}
+
+// endDiscovery joins the store's index pass and its inventory.
+func endDiscovery(store *indexStore) {
+	<-store.pass()
+	store.mu.Lock()
+	cancel, done := store.inventory.cancel, store.inventory.done
+	store.mu.Unlock()
+	if cancel != nil {
+		cancel()
+		<-done
+	}
+}
+
 func TestDiagnosticRealDrainSealsDelayedPublicationAndWaitsForInFlight(t *testing.T) {
 	t.Run("drain_seals_delayed_publication_and_waits_for_inflight_job", func(t *testing.T) {
 		reportPath := filepath.Join(t.TempDir(), "drain-seal.jsonl")
@@ -527,25 +591,17 @@ func TestDiagnosticRealDrainSealsDelayedPublicationAndWaitsForInFlight(t *testin
 		testutil.FailErr(t, "attach storeB", err)
 
 		// Hold storeB's diagnostic job in flight at a deterministic barrier.
-		inFlightEntered := make(chan struct{})
-		releaseInFlight := make(chan struct{})
+		inFlight := newWorkBarrier(t)
 		storeB.mu.Lock()
-		storeB.diagHook = func() {
-			close(inFlightEntered)
-			<-releaseInFlight
-		}
+		storeB.diagHook = inFlight.hold
 		storeB.mu.Unlock()
 
 		// Delay storeA's final publication right after publishFinalLocked releases
 		// storeA.mu and right before scheduleDiagnostic attempts admission.
-		pubPaused := make(chan struct{})
-		releasePub := make(chan struct{})
+		publication := newWorkBarrier(t)
 		var storeAAdmitted atomic.Bool
 		storeA.mu.Lock()
-		storeA.diagBeforeAdmit = func() {
-			close(pubPaused)
-			<-releasePub
-		}
+		storeA.diagBeforeAdmit = publication.hold
 		storeA.diagHook = func() {
 			storeAAdmitted.Store(true)
 		}
@@ -554,52 +610,44 @@ func TestDiagnosticRealDrainSealsDelayedPublicationAndWaitsForInFlight(t *testin
 		// 1. Warm rootB so its diagnostic enters the in-flight barrier.
 		readerB := waitIndex(t, catalog, rootB)
 		testutil.FailErr(t, "close readerB", readerB.Close())
-		<-inFlightEntered
+		inFlight.awaitDiagnostic(t, storeB)
 
 		// 2. Warm rootA so its final publication pauses right before scheduleDiagnostic.
 		readerA := waitIndex(t, catalog, rootA)
 		testutil.FailErr(t, "close readerA", readerA.Close())
-		<-pubPaused
+		publication.await(t, "index pass", storeA.pass())
 
 		// 3. Call the REAL TreeStores.Drain while storeA is paused before admission
 		// and storeB has an in-flight diagnostic job.
+		joining := &structuralWaitingContext{Context: t.Context(), waiting: make(chan struct{})}
 		drainDone := make(chan error, 1)
 		go func() {
-			drainDone <- catalog.Trees.Drain(t.Context())
+			drainDone <- catalog.Trees.Drain(joining)
 		}()
 
-		// Wait until Drain has sealed storeA.pins.drained under storeA.mu.
-		deadline := time.Now().Add(2 * time.Second)
-		for {
-			storeA.mu.Lock()
-			sealed := storeA.pins.drained
-			storeA.mu.Unlock()
-			if sealed {
-				break
-			}
-			if time.Now().After(deadline) {
-				t.Fatal("timed out waiting for TreeStores.Drain to seal storeA")
-			}
-			time.Sleep(2 * time.Millisecond)
+		// Drain seals every store before it waits for the first unfinished writer.
+		select {
+		case <-joining.waiting:
+		case err := <-drainDone:
+			t.Fatalf("TreeStores.Drain returned with work in flight (err=%v)", err)
 		}
 
 		// Release storeA's delayed publication AFTER Drain sealed admission.
-		// Drain must still wait for storeB's in-flight diagnostic.
-		close(releasePub)
-		select {
-		case err := <-drainDone:
-			t.Fatalf("TreeStores.Drain returned while storeB diagnostic was still in flight (err=%v)", err)
-		case <-time.After(30 * time.Millisecond):
+		publication.open()
+		endDiscovery(storeA)
+		endDiscovery(storeB)
+
+		// Only storeB's diagnostic is unfinished now, so a drain whose caller has
+		// left can report that only because of it.
+		left, leave := context.WithCancel(t.Context())
+		leave()
+		if err := catalog.Trees.Drain(left); !errors.Is(err, context.Canceled) {
+			t.Fatalf("TreeStores.Drain = %v while storeB's diagnostic was in flight, want canceled", err)
 		}
 
 		// Release storeB's in-flight diagnostic; Drain must now complete cleanly.
-		close(releaseInFlight)
-		select {
-		case err := <-drainDone:
-			testutil.FailErr(t, "TreeStores.Drain", err)
-		case <-time.After(2 * time.Second):
-			t.Fatal("timed out waiting for TreeStores.Drain to join in-flight diagnostic")
-		}
+		inFlight.open()
+		testutil.FailErr(t, "TreeStores.Drain", <-drainDone)
 
 		if storeAAdmitted.Load() {
 			t.Fatal("delayed publication admitted a diagnostic after TreeStores.Drain sealed the store")
@@ -630,38 +678,32 @@ func TestDiagnosticRealDrainSealsDelayedPublicationAndWaitsForInFlight(t *testin
 		store, err := catalog.Trees.indexStore(t.Context(), "p", root)
 		testutil.FailErr(t, "attach store", err)
 
-		entered := make(chan struct{})
-		release := make(chan struct{})
+		inFlight := newWorkBarrier(t)
 		store.mu.Lock()
-		store.diagHook = func() {
-			close(entered)
-			<-release
-		}
+		store.diagHook = inFlight.hold
 		store.mu.Unlock()
 
 		reader := waitIndex(t, catalog, root)
 		testutil.FailErr(t, "close reader", reader.Close())
-		<-entered
+		inFlight.awaitDiagnostic(t, store)
+		// The diagnostic is then the only unfinished work.
+		endDiscovery(store)
 
 		// Call REAL ReleaseTreeRoot while the diagnostic is paused at the barrier.
+		joining := &structuralWaitingContext{Context: t.Context(), waiting: make(chan struct{})}
 		releaseDone := make(chan error, 1)
 		go func() {
-			releaseDone <- catalog.Trees.ReleaseTreeRoot(t.Context(), root.Path)
+			releaseDone <- catalog.Trees.ReleaseTreeRoot(joining, root.Path)
 		}()
 
 		select {
+		case <-joining.waiting:
 		case err := <-releaseDone:
 			t.Fatalf("ReleaseTreeRoot returned while diagnostic was still in flight (err=%v)", err)
-		case <-time.After(30 * time.Millisecond):
 		}
 
-		close(release)
-		select {
-		case err := <-releaseDone:
-			testutil.FailErr(t, "ReleaseTreeRoot", err)
-		case <-time.After(2 * time.Second):
-			t.Fatal("timed out waiting for ReleaseTreeRoot to join diagnostic")
-		}
+		inFlight.open()
+		testutil.FailErr(t, "ReleaseTreeRoot", <-releaseDone)
 
 		catalog.Trees.mu.Lock()
 		remaining := len(catalog.Trees.trees)
@@ -692,9 +734,7 @@ func TestDiagnosticGlobalSingleSlotBoundsConcurrentRoots(t *testing.T) {
 	var currentActive atomic.Int32
 	var maxActive atomic.Int32
 	var totalEntered atomic.Int32
-	firstEntered := make(chan struct{})
-	var firstOnce sync.Once
-	releaseFirst := make(chan struct{})
+	held := newWorkBarrier(t)
 
 	for i, r := range roots {
 		writeIndexFile(t, r.Path, "src/file.txt", "ok")
@@ -710,8 +750,7 @@ func TestDiagnosticGlobalSingleSlotBoundsConcurrentRoots(t *testing.T) {
 					break
 				}
 			}
-			firstOnce.Do(func() { close(firstEntered) })
-			<-releaseFirst
+			held.hold()
 			currentActive.Add(-1)
 		}
 		s.mu.Unlock()
@@ -721,7 +760,7 @@ func TestDiagnosticGlobalSingleSlotBoundsConcurrentRoots(t *testing.T) {
 	// Warm root0 so its diagnostic holds the single global slot.
 	reader0 := waitIndex(t, catalog, roots[0])
 	testutil.FailErr(t, "close reader0", reader0.Close())
-	<-firstEntered
+	held.awaitDiagnostic(t, stores[0])
 
 	// Simultaneously publish/schedule on roots 1..3 while root0 holds the global slot.
 	var wg sync.WaitGroup
@@ -747,7 +786,7 @@ func TestDiagnosticGlobalSingleSlotBoundsConcurrentRoots(t *testing.T) {
 		t.Fatalf("expected only 1 root diagnostic admitted while global slot was held, got %d", totalEntered.Load())
 	}
 
-	close(releaseFirst)
+	held.open()
 	testutil.FailErr(t, "drain catalog", catalog.Drain(t.Context()))
 }
 
@@ -826,18 +865,13 @@ func TestDiagnosticCancellationInWalkAndBeforeReportPublish(t *testing.T) {
 		}()
 		select {
 		case <-admission.waiting:
-		case <-time.After(time.Second):
-			t.Fatal("second writer did not reach cancellation-aware admission")
+		case err := <-writer2Done:
+			t.Fatalf("second writer returned before the admitted one finished: %v", err)
 		}
 		cancel2()
 
-		select {
-		case err := <-writer2Done:
-			if !errors.Is(err, context.Canceled) {
-				t.Fatalf("expected canceled waiter to return context.Canceled, got %v", err)
-			}
-		case <-time.After(1 * time.Second):
-			t.Fatal("canceled waiter blocked on held sampler lock instead of unblocking")
+		if err := <-writer2Done; !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected canceled waiter to return context.Canceled, got %v", err)
 		}
 
 		// Writer 1 (already admitted) completes cleanly when released.

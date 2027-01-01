@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -103,7 +104,7 @@ type Manifest struct {
 // References publishes, reads and drops checkpoint manifests and their
 // content references.
 type References interface {
-	PutCheckpoint(ctx context.Context, root, session, anchor, sealed, manifest string, objects []checkpointrefs.Object) error
+	PutCheckpoint(ctx context.Context, root, priorRoot, session, anchor, sealed, manifest string, objects []checkpointrefs.Object) error
 	ReadCheckpoint(ctx context.Context, root, session, anchor string) (string, error)
 	ReadCheckpointForRewind(ctx context.Context, session, anchor string) (string, error)
 	DropCheckpoint(ctx context.Context, session, anchor string) error
@@ -449,7 +450,8 @@ func (s *Store) write(ctx context.Context, man *Manifest) error {
 		}
 		objects = append(objects, object)
 	}
-	return s.references.PutCheckpoint(ctx, enginepaths.ProjectKey(s.projectDir), man.SessionID, man.AnchorMessageID, man.SealedAt.UTC().Format(time.RFC3339Nano), string(raw), objects)
+	saved, prior := s.rootKeys()
+	return s.references.PutCheckpoint(ctx, saved, prior, man.SessionID, man.AnchorMessageID, man.SealedAt.UTC().Format(time.RFC3339Nano), string(raw), objects)
 }
 
 func (s *Store) captureLimit() int64 {
@@ -540,7 +542,11 @@ func (s *Store) Load(ctx context.Context, sessionID, anchorMessageID string) (*M
 	if _, ok := s.anchorDir(sessionID, anchorMessageID); !ok {
 		return nil, checkpointrefs.ErrMissing
 	}
-	raw, err := s.references.ReadCheckpoint(ctx, enginepaths.ProjectKey(s.projectDir), sessionID, anchorMessageID)
+	saved, prior := s.rootKeys()
+	raw, err := s.references.ReadCheckpoint(ctx, saved, sessionID, anchorMessageID)
+	if errors.Is(err, checkpointrefs.ErrMissing) && prior != saved {
+		raw, err = s.references.ReadCheckpoint(ctx, prior, sessionID, anchorMessageID)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -607,21 +613,28 @@ func (s *Store) DropSession(ctx context.Context, sessionID string) error {
 	return bloblifecycle.RemoveTree(s.stateRoot, dir)
 }
 
-// RootKeys names what the checkpoints of a root were saved under: the key of its
-// path as stored, whose letters may differ from the name on disk. While the
-// folder behind a link is away that key names the link, so the folder's own key
-// comes with it. It is false when the path cannot be resolved. Checkpoints saved
-// before a folder moved are not found after the move.
+func (s *Store) rootKeys() (saved, prior string) {
+	return enginepaths.SavedRootKey(s.projectDir), enginepaths.ProjectKey(s.projectDir)
+}
+
+// RootKeys names what the checkpoints of a root may be saved under: the key of
+// its path as stored, and the keys of the folder it names now. Earlier versions
+// saved under the folder, and while the folder behind a link is away the link
+// and the folder have keys of their own. It is false when the path cannot be
+// resolved.
 func RootKeys(projectDir string) ([]string, bool) {
-	keys := []string{enginepaths.ProjectKey(projectDir)}
+	keys := []string{enginepaths.SavedRootKey(projectDir)}
+	add := func(key string) {
+		if !slices.Contains(keys, key) {
+			keys = append(keys, key)
+		}
+	}
+	add(enginepaths.ProjectKey(projectDir))
 	folder, resolved := fspath.CanonicalPathOrMissing(projectDir)
-	if !resolved {
-		return keys, false
+	if resolved {
+		add(enginepaths.ProjectKey(folder))
 	}
-	if key := enginepaths.ProjectKey(folder); key != keys[0] {
-		keys = append(keys, key)
-	}
-	return keys, true
+	return keys, resolved
 }
 
 // RemoveRootCheckpoints deletes the checkpoint files saved under keys.
