@@ -52,9 +52,11 @@ func TestSavedApprovalsAnswerAPathRuleForTheirOwnFiles(t *testing.T) {
 	pathGrant := func(path string, tree bool) hitl.ApprovalGrant {
 		return hitl.ApprovalGrant{
 			ID: "path", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "chat", ProjectID: "project",
-			Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryPath, Pattern: path, Path: &pathgrant.Path{Path: path, Access: pathgrant.AccessRead, Tree: tree}},
+			Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryPath, Pattern: path, Path: &pathgrant.Path{Path: path, Access: pathgrant.AccessRead, Tree: tree, Rules: []string{"held/**"}}},
 		}
 	}
+	beforeTheRule := pathGrant(held, false)
+	beforeTheRule.Predicate.Path.Rules = nil
 	linkGrant := func(name, target string) hitl.ApprovalGrant {
 		grant := pathGrant(target, false)
 		grant.ApprovedPath = name
@@ -91,6 +93,7 @@ func TestSavedApprovalsAnswerAPathRuleForTheirOwnFiles(t *testing.T) {
 		"the tool":                              {fixed(toolGrant), actionOf("read", held), true},
 		"the command before the rule":           {fixed(hitl.ExactActionOffer(actionOf("command", held)).Grant), actionOf("command", held), true},
 		"the file":                              {fixed(pathGrant(held, false)), actionOf("command", held), false},
+		"the file, before the rule":             {fixed(beforeTheRule), actionOf("command", held), true},
 		"the folder":                            {fixed(pathGrant(filepath.Dir(held), true)), actionOf("command", held, second), false},
 		"another file":                          {fixed(pathGrant(second, false)), actionOf("command", held), true},
 		"one of two files":                      {fixed(pathGrant(held, false)), actionOf("command", held, second), true},
