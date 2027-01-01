@@ -74,7 +74,7 @@ func hostCancellationResult(ctx context.Context, task api.WorkerTask, reason str
 	if inspect, err := needsRoundInspection(&task); err != nil || inspect {
 		proof := workercompletion.BuildWorkerCompletionProof(ctx, deps.messages(ctx, task.ChildSessionID), workercompletion.SourceRevision{})
 		report = api.WorkerChangeReport{
-			MutationTools: proof.MutationTools, SurveyTools: proof.SurveyTools,
+			SurveyTools:  proof.SurveyTools,
 			ReceiptCount: proof.ReceiptCount, WorkspaceDirty: true,
 		}
 	} else {
@@ -116,7 +116,6 @@ func BuildChangeReport(ctx context.Context, task api.WorkerTask, deps ChangeRepo
 		ChangedPaths:   append([]string(nil), proof.ChangedPaths...),
 		Changed:        changed,
 		WorkspaceDirty: proof.WorkspaceDirty || (inspectErr != nil && task.EffectiveScope().IsWrite()),
-		MutationTools:  append([]string(nil), proof.MutationTools...),
 		SurveyTools:    append([]string(nil), proof.SurveyTools...),
 		ReceiptCount:   proof.ReceiptCount,
 	}

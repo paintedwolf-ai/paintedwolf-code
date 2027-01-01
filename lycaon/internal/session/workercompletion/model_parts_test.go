@@ -29,7 +29,7 @@ func TestWorkerModelPartsSeparateHostAndUntrustedWorkerText(t *testing.T) {
 				{Note: longNote, Cite: "[fetch#1]"},
 			},
 			FindingDispositions: []api.WorkerFindingDisposition{
-				{Index: 0, Disposition: "accepted"},
+				{SubmittedRow: 1, Disposition: "accepted"},
 			},
 		},
 	}

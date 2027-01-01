@@ -286,7 +286,6 @@ func TestParseWorkerCompletionEnvelopeLegacyChangedPathsAndModernPrecedence(t *t
 	}
 	if env.Worker != "impl-1" || env.AgentType != "implementer" || env.MergeStatus != "pending" ||
 		!env.Proof.WorkspaceDirty || env.Proof.ReceiptCount != 12 ||
-		len(env.Proof.MutationTools) != 1 || env.Proof.MutationTools[0] != "edit" ||
 		len(env.Proof.SurveyTools) != 1 || env.Proof.SurveyTools[0] != "grep" ||
 		len(env.Proof.VisualArtifactIDs) != 1 || env.Proof.VisualArtifactIDs[0] != "vis-1" ||
 		env.Report.LegStatus != "complete" {

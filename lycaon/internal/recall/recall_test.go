@@ -409,7 +409,7 @@ func TestAWorkersNameFindsItsRowsOrIsSaidToBeUnknown(t *testing.T) {
 	leg.LegID = "review"
 	f.seed(t, evidenceRow("e1", workerSession, "read#1", "a.go", "a finding"), leg, evidenceRow("e2", siblingSession, "read#3", "c.go", "a finding"))
 	for query, want := range map[string]int{
-		"worker:surveyor": 2, "leg:surveyor": 2, "leg:surveyor kind:read": 2, "leg:review": 1, "leg:fixer finding": 1, "finding NOT leg:surveyor": 1,
+		"worker:surveyor": 2, "leg:surveyor": 2, "leg:surveyor kind:evidence": 2, "leg:review": 1, "leg:fixer finding": 1, "finding NOT leg:surveyor": 1,
 	} {
 		if got := f.answer(t, coordinator(), query, recall.WidenDefault); got.Resolution != recall.ResolutionMatched || len(got.Hits) != want {
 			t.Errorf("%s: %s with %d rows, want %d", query, got.Resolution, len(got.Hits), want)

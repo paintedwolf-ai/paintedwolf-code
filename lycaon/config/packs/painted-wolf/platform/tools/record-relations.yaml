@@ -112,6 +112,9 @@ relations:
       - { field: recall.Result.query_stated, drop: echo }
       - { field: recall.Result.count, drop: derived }
       - { field: recall.Result.removed, drop: derived }
+      - { field: recall.Result.unknown_workers, drop: derived }
+      - { field: recall.Result.workers, drop: derived }
+      - { field: recall.Result.workers_omitted, drop: paging }
       - { field: recall.Result.facets, drop: derived }
       - { field: recall.Result.truncated, drop: paging }
       - { field: recall.Result.issues, drop: prose }

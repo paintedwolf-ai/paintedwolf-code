@@ -6,7 +6,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools/surveyreceipt"
 	"github.com/lycaon/lycaon/internal/verification"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -21,7 +20,6 @@ type WorkerCompletionProof struct {
 	ChangesInRecoveryFolder bool `json:"changes_in_recovery_folder,omitempty"`
 	// ChangesInWorkspace says that they could not be moved there either and are still in its workspace.
 	ChangesInWorkspace bool     `json:"changes_in_workspace,omitempty"`
-	MutationTools      []string `json:"mutation_tools,omitempty"`
 	SurveyTools        []string `json:"survey_tools,omitempty"`
 	ReceiptCount       int      `json:"receipt_count,omitempty"`
 	// VisualArtifactIDs excludes live recordings.
@@ -65,7 +63,6 @@ func BuildWorkerCompletionProof(
 	currentRevision SourceRevision,
 ) WorkerCompletionProof {
 	proof := WorkerCompletionProof{
-		MutationTools:      collectMutationTools(childMessages),
 		SurveyTools:        collectSurveyTools(childMessages),
 		ReceiptCount:       countSurveyReceipts(childMessages),
 		VisualArtifactIDs:  CollectPresentableVisualArtifactIDs(childMessages),
@@ -173,49 +170,6 @@ func CollectPresentableVisualArtifactIDs(msgs []api.Message) []string {
 		ids = append(ids, id)
 	}
 	return ids
-}
-
-func collectMutationTools(msgs []api.Message) []string {
-	seen := map[string]struct{}{}
-	pending := map[string]string{}
-	for _, msg := range msgs {
-		switch msg.Role {
-		case api.MessageRoleAssistant:
-			pending = map[string]string{}
-			for _, tc := range msg.ToolCalls {
-				id := strings.TrimSpace(tc.ID)
-				if id == "" {
-					continue
-				}
-				pending[id] = strings.TrimSpace(tc.Name)
-			}
-		case api.MessageRoleTool:
-			if msg.ToolResult == nil {
-				continue
-			}
-			id := strings.TrimSpace(msg.ToolResult.ToolCallID)
-			if id == "" {
-				continue
-			}
-			name, ok := pending[id]
-			if !ok {
-				continue
-			}
-			delete(pending, id)
-			if toolMessageFailed(msg) {
-				continue
-			}
-			if toolcontract.ChangesFiles(name) {
-				seen[name] = struct{}{}
-			}
-		case api.MessageRoleUser, api.MessageRoleSystem:
-		}
-	}
-	out := make([]string, 0, len(seen))
-	for name := range seen {
-		out = append(out, name)
-	}
-	return out
 }
 
 func collectSurveyTools(msgs []api.Message) []string {
