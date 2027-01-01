@@ -48,7 +48,7 @@ func (c *GitWorkspaceChangeChecker) HasChanges(ctx context.Context, projectDir, 
 	if c == nil || c.Git == nil || projectDir == "" {
 		return false, ErrWorkspaceCheckerUnavailable
 	}
-	// complete_leg evaluates inside the worker's tool-call agent context; mark
+	// A delivery is checked inside the worker's tool-call agent context; mark
 	// this host-side workspace probe with a named host purpose so gitexec allows
 	// the read-only Status and Compare checks.
 	ctx = gitexec.WithHostPurpose(ctx, "worker_artifact_probe")

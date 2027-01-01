@@ -105,3 +105,16 @@ func pendingUserInput(ctx context.Context, tx *sql.Tx, sessionID string) (bool, 
 	})
 	return run != nil && scaffoldvars.HasPendingUserInput(vars), err
 }
+
+// userAnswered reports whether the user answered this question of the chat.
+func (b *serveBuilder) userAnswered(ctx context.Context, sessionID, questionID string) (bool, error) {
+	var rows []recordrelations.UserQuestionsRow
+	err := db.InReadSnapshot(ctx, b.storage.Database, func(tx *sql.Tx) error {
+		var err error
+		rows, err = questionrelations.ReadUserQuestions(ctx, questionrelations.ReaderContext{
+			Tx: tx, Reach: recordrelations.Reach{Topology: recordrelations.Topology{SessionID: sessionID}},
+		}, recordrelations.Request{Equal: map[string]any{"question_id": questionID}})
+		return err
+	})
+	return err == nil && len(rows) == 1 && rows[0].AnsweredAt != nil, err
+}

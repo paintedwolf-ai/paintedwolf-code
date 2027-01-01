@@ -84,12 +84,14 @@ type ProgramEffects struct {
 	OmittedEdits  OmittedFileEdits
 	Observation   *api.ActionFact
 	SourceContext *api.SourceContext
+	// WorkerReport is the result that the program delivered when it ended.
+	WorkerReport *api.WorkerReportAcceptance
 }
 
 // Empty reports whether nothing happened.
 func (e ProgramEffects) Empty() bool {
 	return !e.FilesChanged && len(e.FileEdits) == 0 && e.OmittedEdits.Count == 0 && e.OmittedEdits.Files.Len() == 0 &&
-		e.Observation == nil && e.SourceContext == nil
+		e.Observation == nil && e.SourceContext == nil && e.WorkerReport == nil
 }
 
 // ProgramEffectSink applies deferred facts to the original call's result.

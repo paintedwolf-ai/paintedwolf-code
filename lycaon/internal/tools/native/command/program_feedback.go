@@ -231,6 +231,9 @@ func annotateUnstarted(reject *toolrejection.ToolReject, rest bgprocess.Unstarte
 }
 
 func annotateAskModeReject(ctx context.Context, run *programRun, reject *toolrejection.ToolReject) *toolrejection.ToolReject {
+	if run != nil && run.tc.Turn.Closing && reject != nil && reject.Code == policycode.SessionAskModeActive {
+		return &toolrejection.ToolReject{Code: policycode.ToolInvokeProseTurn, Data: map[string]any{"tool": reject.Data["tool"]}}
+	}
 	if !run.tc.Source.AskMode || reject == nil {
 		return reject
 	}
