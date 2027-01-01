@@ -54,7 +54,7 @@ evidence_kinds:
 
 # Every tool a model can call is listed: with the kind its results are cited
 # by, or with why they prove nothing by themselves. Released tools stay, because
-# stored answers still cite their results.
+# their results in stored chats are shortened by their kind.
 tools:
   task:          { produces_evidence: { kind: task } }
   read:          { produces_evidence: { kind: read } }
