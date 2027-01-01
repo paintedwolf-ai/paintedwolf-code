@@ -15,8 +15,11 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/scan"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
+	"github.com/lycaon/lycaon/internal/testutil/enumvalues"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -462,26 +465,72 @@ func databaseStops(queries map[string][]string) ([]databaseStopCase, error) {
 		databaseStopCase{kind: shell.RecordsReadOnly, roots: capped, rootsMore: 7},
 		databaseStopCase{kind: shell.RecordsReadOnly, roots: []string{visibleDatabase}, revoked: true},
 	)
+	limit := errors.New("limit")
+	cases = append(cases,
+		databaseStopCase{kind: shell.BudgetExceeded, refusal: &recordrelations.WorkLimitError{Relation: recordrelations.SourceChanges, NarrowBy: []string{"path"}, Err: limit}},
+		databaseStopCase{kind: shell.BudgetExceeded, refusal: &recordrelations.WorkLimitError{Relation: recordrelations.SourceChanges, NarrowBy: []string{"path", "version"}, Err: limit}},
+		databaseStopCase{kind: shell.Filling, refusal: &relation.Filling{Read: 1, Total: 3}},
+	)
 	records, err := recordsStops()
-	return append(append(cases, records...), relationRefusals()...), err
+	if err != nil {
+		return nil, err
+	}
+	refused, err := relationRefusals()
+	return slices.Concat(cases, records, refused), err
 }
 
-// relationRefusals refuses writes of a record relation, with the relation known
-// and unknown. No recovery supplies the name. A change to
-// workers that no statement may make leads to the tools that make it.
-func relationRefusals() []databaseStopCase {
+// relationRefusals refuses writes of a record relation for every reason that the
+// host declares, with the relation known and unknown. No recovery supplies the
+// name. A change to workers that no statement may make leads to the tools that
+// make it.
+func relationRefusals() ([]databaseStopCase, error) {
+	reasons, err := enumvalues.Of[recordrelations.WriteRefusalReason]()
+	if err != nil {
+		return nil, err
+	}
+	reasons = append(reasons, recordcommits.ReasonStopped)
 	var cases []databaseStopCase
-	for _, relation := range []recordrelations.Name{recordrelations.Workers, ""} {
-		cases = append(cases, databaseStopCase{kind: shell.DatabaseHostOwned, relation: string(relation), refusal: &recordrelations.HostOwnedError{Table: string(relation), Column: "round"}})
-		for _, reason := range []recordrelations.WriteRefusalReason{recordrelations.ReasonWriteKindWithheld, recordrelations.ReasonContextNotAllowed, recordrelations.ReasonConflictClause} {
-			refused := databaseStopCase{kind: shell.PlanInvalid, relation: string(relation), refusal: &recordrelations.RequestInvalidError{Table: string(relation), Reason: string(reason)}}
-			if relation == recordrelations.Workers && reason != recordrelations.ReasonConflictClause {
+	for _, name := range []recordrelations.Name{recordrelations.Workers, ""} {
+		cases = append(cases, databaseStopCase{kind: shell.DatabaseHostOwned, relation: string(name), refusal: &recordrelations.HostOwnedError{Table: string(name), Column: "round"}})
+		explained := map[string]bool{}
+		for _, reason := range reasons {
+			if reason == recordrelations.ReasonHostOwnedColumn {
+				continue
+			}
+			invalid := &recordrelations.RequestInvalidError{Table: string(name), Reason: string(reason)}
+			fact, err := refusalFact(invalid)
+			if err != nil {
+				return nil, err
+			}
+			if explained[fact] {
+				continue
+			}
+			explained[fact] = true
+			if name != "" {
+				invalid.RowID, invalid.Accepts = "row-7", []string{"`INSERT`", "`DELETE`"}
+			}
+			refused := databaseStopCase{kind: shell.PlanInvalid, relation: string(name), refusal: invalid}
+			if name == recordrelations.Workers && (fact == "change_not_permitted" || fact == "change_in_background") {
 				refused.tools = []string{"task", "worker_cancel"}
 			}
 			cases = append(cases, refused)
 		}
 	}
-	return cases
+	return cases, nil
+}
+
+// refusalFact is the one fact by which the host explains a refused change.
+func refusalFact(refused *recordrelations.RequestInvalidError) (string, error) {
+	var facts []string
+	for name := range projectpaths.DatabaseStop(shell.PlanInvalid, refused, shell.Result{}).Data {
+		if strings.HasPrefix(name, "change_") {
+			facts = append(facts, name)
+		}
+	}
+	if len(facts) != 1 {
+		return "", fmt.Errorf("a change refused for %q is explained by %q, want one fact", refused.Reason, facts)
+	}
+	return facts[0], nil
 }
 
 // recordsStops takes from the record catalog one required value with its
