@@ -2109,6 +2109,18 @@ host_facts:
  - name: paintedwolf.tool_command_forms
    type: list<string>
    diagnostic: true
+ - name: paintedwolf.tool_retired_to_records
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.tool_record_command
+   type: string
+   diagnostic: true
+ - name: paintedwolf.tool_record_schema
+   type: string
+   diagnostic: true
+ - name: paintedwolf.tool_record_unplaced
+   type: list<string>
+   diagnostic: true
  - name: paintedwolf.tool_discovery_available
    type: bool
    diagnostic: true

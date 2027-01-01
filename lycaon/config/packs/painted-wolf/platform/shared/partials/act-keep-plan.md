@@ -1,0 +1,1 @@
+Add open rows with `sqlite3 {{ coordination_records }} "INSERT INTO plan(label) VALUES ('<deliverable>'), ('<deliverable>')"`{% if can_write.plan_update %} and change one with `sqlite3 {{ coordination_records }} "UPDATE plan SET state = 'done' WHERE id = <id>"`{% endif %}. `SELECT id, label, state FROM plan ORDER BY position` shows them.

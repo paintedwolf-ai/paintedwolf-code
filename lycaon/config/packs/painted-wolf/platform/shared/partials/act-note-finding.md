@@ -1,0 +1,1 @@
+`sqlite3 {{ coordination_records }} "INSERT INTO shared_findings(summary, body, ref) VALUES ('<one line>', '<exact signature or example>', '<path>')"`

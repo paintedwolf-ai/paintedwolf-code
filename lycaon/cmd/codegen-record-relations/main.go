@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"go/format"
 	"io"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -456,6 +457,18 @@ func strs(list []string) string {
 	return "[]string{" + strings.Join(q, ", ") + "}"
 }
 
+func releasedCalls(calls map[string]recordrelations.ReleasedCall) string {
+	if len(calls) == 0 {
+		return "nil"
+	}
+	parts := make([]string, 0, len(calls))
+	for _, tool := range slices.Sorted(maps.Keys(calls)) {
+		c := calls[tool]
+		parts = append(parts, fmt.Sprintf("%q: {Each: %q, Set: %#v, Columns: %#v, Where: %#v}", tool, c.Each, c.Set, c.Columns, c.Where))
+	}
+	return "map[string]ReleasedCall{" + strings.Join(parts, ", ") + "}"
+}
+
 // presentation is empty for a relation that reads as a command.
 func presentation(p recordrelations.Presentation) string {
 	if p == (recordrelations.Presentation{}) {
@@ -597,9 +610,10 @@ func writeSpec(w *recordrelations.WriteSpec) string {
 			}
 			defaults = "map[string]any{" + strings.Join(defParts, ", ") + "}"
 		}
-		ops[i] = fmt.Sprintf("{ID: %q, Owner: []WriteOwnerRule{%s}, Forms: []WriteFormSpec{%s}, Discriminator: %s, Settles: %q, Service: %q, Effect: %q, Ask: %q, StableKey: %s, IDColumn: %q, KeyAtCommit: %t, Defaults: %s, HostDefaults: %s, PermanentRows: %t, ImmutableRows: %t, ReadBackStagedOnly: %t, OpensNewRound: %t, ReleasedTools: %s}",
+		ops[i] = fmt.Sprintf("{ID: %q, Owner: []WriteOwnerRule{%s}, Forms: []WriteFormSpec{%s}, Discriminator: %s, Settles: %q, Service: %q, Effect: %q, Ask: %q, StableKey: %s, IDColumn: %q, KeyAtCommit: %t, Defaults: %s, HostDefaults: %s, PermanentRows: %t, ImmutableRows: %t, ReadBackStagedOnly: %t, OpensNewRound: %t, Approval: %s, ReleasedTools: %s, ReleasedCalls: %s}",
 			op.ID, strings.Join(owners, ", "), strings.Join(forms, ", "), disc, op.Settles, op.Service, op.Effect, op.Ask,
-			strs(op.StableKey), op.IDColumn, op.KeyAtCommit, defaults, strs(op.HostDefaults), op.PermanentRows, op.ImmutableRows, op.ReadBackStagedOnly, op.OpensNewRound, strs(op.ReleasedTools))
+			strs(op.StableKey), op.IDColumn, op.KeyAtCommit, defaults, strs(op.HostDefaults), op.PermanentRows, op.ImmutableRows, op.ReadBackStagedOnly, op.OpensNewRound,
+			fmt.Sprintf("RowApproval{Tier: %q, Title: %q, Text: %q, IfWrong: %q, Unjudged: %q}", op.Approval.Tier, op.Approval.Title, op.Approval.Text, op.Approval.IfWrong, op.Approval.Unjudged), strs(op.ReleasedTools), releasedCalls(op.ReleasedCalls))
 	}
 	notices := "nil"
 	if len(w.OutcomeNotices) > 0 {

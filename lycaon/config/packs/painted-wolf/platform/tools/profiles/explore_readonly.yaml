@@ -2,6 +2,8 @@ id: explore_readonly
 description: Read-only exploration — command in read-only mode and metadata tools
 command_effects: [read_only]
 command_tokens: [session-owned-process-control, await-host-condition, loopback-probe, register-subscription]
+record_write_operations:
+  - shared_findings.insert
 tools:
   command: sticky
   python: sticky

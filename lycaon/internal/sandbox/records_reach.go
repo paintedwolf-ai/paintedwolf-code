@@ -124,26 +124,11 @@ func ProfileRecordKinds(p ToolProfile) map[recordrelations.Kind]bool {
 }
 
 // WriteOperations is what the profile may write of the host records: the
-// operations that stand for a tool it grants, and those it names itself. A
-// denied operation is in neither.
+// operations it grants without those it denies.
 func (p ToolProfile) WriteOperations() map[string]bool {
-	return p.writeOperations(recordrelations.All())
-}
-
-func (p ToolProfile) writeOperations(relations []recordrelations.Relation) map[string]bool {
 	out := make(map[string]bool, len(p.RecordWriteOperations))
 	for _, op := range p.RecordWriteOperations {
 		out[op] = true
-	}
-	for _, rel := range relations {
-		if rel.Write == nil {
-			continue
-		}
-		for _, op := range rel.Write.Operations {
-			if slices.ContainsFunc(op.ReleasedTools, p.ToolAllowed) {
-				out[op.ID] = true
-			}
-		}
 	}
 	for _, op := range p.DenyRecordWriteOperations {
 		delete(out, op)

@@ -5,6 +5,8 @@ command_tokens: [await-host-condition, loopback-probe]
 records: [session, root, coordination, review]
 command_scope: records
 root_relations: [scans]
+record_write_operations:
+  - shared_findings.insert
 tools:
   recall: sticky
   record_finding: sticky
