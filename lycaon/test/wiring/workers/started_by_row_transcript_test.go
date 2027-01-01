@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // A command can start several workers. When they end, its call still has the one
@@ -27,11 +28,14 @@ func TestWorkersStartedByOneCommandLeaveItsCallWithOneResult(t *testing.T) {
 
 	messages, err := f.h.Store.Transcript.GetMessages(f.ctx, f.sess.ID)
 	testutil.FailErr(t, "load transcript", err)
+	var started []api.WorkerDispatch
 	results, ended, carded := map[string]int{}, map[string]bool{}, map[string]bool{}
 	for _, msg := range messages {
 		if result := msg.ToolResult; result != nil {
 			results[result.ToolCallID]++
-			if result.ToolCallID != call.ID && result.Dispatch != nil {
+			if result.ToolCallID == call.ID {
+				started = result.StartedWorkers()
+			} else if result.Dispatch != nil {
 				carded[result.Dispatch.WorkerID] = true
 			}
 		}
@@ -51,6 +55,14 @@ func TestWorkersStartedByOneCommandLeaveItsCallWithOneResult(t *testing.T) {
 		if n != 1 {
 			t.Errorf("call %s has %d results", id, n)
 		}
+	}
+	for _, worker := range started {
+		if !ended[worker.WorkerID] || worker.AgentType != "path-explorer" {
+			t.Errorf("the command's result states %+v, which did not end here", worker)
+		}
+	}
+	if len(started) != 2 {
+		t.Errorf("the command's result states %d started workers", len(started))
 	}
 	if len(ended) != 2 || len(carded) != 2 {
 		t.Errorf("%d workers ended and %d have a card", len(ended), len(carded))
