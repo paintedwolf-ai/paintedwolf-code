@@ -16,8 +16,8 @@ import (
 // taking says how an operation takes the content of a file away.
 type taking struct {
 	removes bool
-	// savesDrafts is set when unsaved text is saved first, so that it goes too.
-	// Otherwise it stays in its open document.
+	// savesDrafts is set when unsaved text is saved after this check, so that it
+	// goes too. Otherwise it is in the file already or stays in its open document.
 	savesDrafts bool
 }
 
@@ -27,23 +27,38 @@ func checkTaken(ctx context.Context, tctx tools.ToolContext, memory *toolcontrac
 	if tctx.Source.History.Reads == nil {
 		return nil, nil
 	}
+	files, release, err := takenFiles(ctx, tctx, memory, take, target)
+	defer release()
+	if err != nil {
+		return nil, err
+	}
+	return sourceview.CheckReplaced(ctx, tctx, files...)
+}
+
+// takenFiles returns the content that goes with target, held until release.
+func takenFiles(ctx context.Context, tctx tools.ToolContext, memory *toolcontract.ProgramMemory, take taking, target mutationTarget) (files []sourceview.Replaced, release func(), err error) {
+	var held []func()
+	release = func() {
+		for _, done := range held {
+			done()
+		}
+	}
 	targets := []mutationTarget{target}
 	if info, err := os.Lstat(target.Abs); err == nil && info.IsDir() {
 		targets = nil
 		for _, abs := range sourceview.KnownFilesUnder(ctx, tctx, target.Abs) {
 			rel, err := filepath.Rel(target.Abs, abs)
 			if err != nil {
-				return nil, err
+				return nil, release, err
 			}
 			targets = append(targets, mutationTarget{Abs: abs, Location: fseffect.Location{Root: target.Location.Root, Rel: filepath.Join(target.Location.Rel, rel)}})
 		}
 	}
-	var files []sourceview.Replaced
 	for _, target := range targets {
 		if take.savesDrafts {
 			draft, err := sourceview.UnsavedDocument(ctx, tctx, target.Abs)
 			if err != nil {
-				return nil, err
+				return nil, release, err
 			}
 			if draft != nil {
 				files = append(files, sourceview.Replaced{Abs: target.Abs, Removes: take.removes, SHA256: draft.BaseSHA256, Document: draft})
@@ -54,18 +69,18 @@ func checkTaken(ctx context.Context, tctx tools.ToolContext, memory *toolcontrac
 		if err != nil || !info.Mode().IsRegular() {
 			continue
 		}
-		held, err := captureAgentFileAt(target.Location, ctx, memory, true)
-		if held.release != nil {
-			defer held.release()
+		file, err := captureAgentFileAt(target.Location, ctx, memory, true)
+		if file.release != nil {
+			held = append(held, file.release)
 		}
 		if err != nil {
-			return nil, err
+			return nil, release, err
 		}
-		if held.exists {
-			files = append(files, sourceview.Replaced{Abs: target.Abs, Removes: take.removes, SHA256: held.sha256, Content: held.content})
+		if file.exists {
+			files = append(files, sourceview.Replaced{Abs: target.Abs, Removes: take.removes, SHA256: file.sha256, Content: file.content})
 		}
 	}
-	return sourceview.CheckReplaced(ctx, tctx, files...)
+	return files, release, nil
 }
 
 // captureReplacement records the text that a copy or a move put in the place of

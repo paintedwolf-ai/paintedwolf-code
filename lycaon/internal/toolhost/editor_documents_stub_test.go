@@ -182,8 +182,8 @@ func (s *stubEditorDocs) DraftFile(_ context.Context, _, documentID string, revi
 	}
 	return tools.EditorDraftFile{}, tools.ErrEditorDocumentMoved
 }
-func (s *stubEditorDocs) SaveForAgentLaunch(context.Context, string, sourcebranch.ID, tools.EditorAgentCall, func(string, int64) bool) (tools.EditorLaunchSave, error) {
-	return tools.EditorLaunchSave{}, nil
+func (s *stubEditorDocs) SaveForAgentLaunch(ctx context.Context, project string, branch sourcebranch.ID, call tools.EditorAgentCall, _ func(string, int64) bool) (tools.EditorLaunchSave, error) {
+	return tools.EditorLaunchSave{}, s.SaveForAgentOperation(ctx, project, branch, "r1", "", true, call)
 }
 func (s *stubEditorDocs) DirtyDocuments(context.Context, string, sourcebranch.ID) ([]tools.EditorDocumentPath, error) {
 	return nil, nil
