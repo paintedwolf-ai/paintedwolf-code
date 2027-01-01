@@ -141,43 +141,48 @@ func (s *Rows) Start(ctx context.Context, id string) error {
 	if err != nil || State(stored.State) != StateRequested {
 		return err
 	}
-	err = s.run(ctx, stored)
+	ids, err := s.run(ctx, stored)
 	if err == nil {
 		return nil
 	}
 	if ctx.Err() != nil {
 		return errors.Join(err, ctx.Err())
 	}
-	return queries.FailScanRequest(ctx, db.FailScanRequestParams{ID: id, Error: err.Error()})
+	scans, encodeErr := encode(ids)
+	if encodeErr != nil {
+		return errors.Join(err, encodeErr)
+	}
+	return queries.FailScanRequest(ctx, db.FailScanRequestParams{ID: id, Error: err.Error(), ScanIdsJson: scans})
 }
 
-func (s *Rows) run(ctx context.Context, stored db.ScanRequests) error {
+// run starts what was asked for. An error comes with the scans started before it.
+func (s *Rows) run(ctx context.Context, stored db.ScanRequests) ([]string, error) {
+	ids := []string{}
 	var what start
 	if err := json.Unmarshal([]byte(stored.StartJson), &what); err != nil {
-		return fmt.Errorf("read scan request: %w", err)
+		return ids, fmt.Errorf("read scan request: %w", err)
 	}
 	if len(what.Targets) == 0 {
 		// The pass and the request are linked in one transaction.
 		_, err := s.Full.RequestFull(ctx, what.Folder, nil, api.ScanTriggerScanPack, scanbase.FullScanContext{
 			SessionID: what.SessionID, ProjectID: what.ProjectID, Categories: what.Categories, RequestID: stored.ID,
 		})
-		return err
+		return ids, err
 	}
-	var ids []string
 	for _, t := range what.Targets {
 		records, err := s.enqueue(ctx, what.SessionID, t)
-		if err != nil {
-			return err
-		}
 		for _, record := range records {
 			ids = append(ids, record.ID)
+		}
+		if err != nil {
+			return ids, err
 		}
 	}
 	encoded, err := encode(ids)
 	if err != nil {
-		return err
+		return ids, err
 	}
-	return db.New(s.Database).StartScanRequestAsScans(ctx, db.StartScanRequestAsScansParams{ID: stored.ID, ScanIdsJson: encoded})
+	return ids, db.New(s.Database).StartScanRequestAsScans(ctx, db.StartScanRequestAsScansParams{ID: stored.ID, ScanIdsJson: encoded})
 }
 
 func (s *Rows) enqueue(ctx context.Context, sessionID string, t target) ([]*api.CodeScan, error) {

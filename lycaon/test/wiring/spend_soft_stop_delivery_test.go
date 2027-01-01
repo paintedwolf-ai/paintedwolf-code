@@ -258,7 +258,7 @@ func TestSpendSoftStopDelivery(t *testing.T) {
 				{
 					ToolCalls: []api.ToolCall{
 						{Name: "read", ID: "call-wind-down-read", Args: map[string]any{"path": "final.go"}},
-						{Name: "task", ID: "call-wind-down-task", Args: map[string]any{"path": "should-drop"}},
+						WorkerStart("call-wind-down-task", map[string]any{"path": "should-drop"}),
 					},
 				},
 				{
@@ -345,7 +345,7 @@ func TestSpendSoftStopDelivery(t *testing.T) {
 					Content: "Closed out directly after reaching the session spend ceiling.",
 					ToolCalls: []api.ToolCall{
 						{Name: "read", ID: "stray-closeout-read", Args: map[string]any{"path": "stray.go"}},
-						{Name: "task", ID: "stray-closeout-task", Args: map[string]any{"path": "stray-task"}},
+						WorkerStart("stray-closeout-task", map[string]any{"path": "stray-task"}),
 					},
 				},
 			},

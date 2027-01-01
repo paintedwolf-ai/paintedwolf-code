@@ -277,9 +277,12 @@ func TestAnApprovedCommitFollowsWhatChangedWhileItsCardWasOpen(t *testing.T) {
 		released = `SELECT 'one' WHERE NOT EXISTS (SELECT 1 FROM call_reservations WHERE agent = (SELECT id FROM worker_jobs WHERE child_session_id = ?) AND path = 'one')`
 		asked    = `SELECT 'one' FROM workflow_runs WHERE session_id = ? AND json_extract(vars_json, '$.coordinator_ask') IS NOT NULL`
 		planned  = `SELECT label FROM session_progress_items WHERE session_id = ? AND label = 'one'`
+		// committed serves a row whose effect has no name of its own.
+		committed = `SELECT 'one' FROM record_commits WHERE session_id = ? AND tool_call_id = 'program-1'`
 	)
 	cases := map[string]struct {
 		before, beforeTool, program, applied string
+		posture                              wire.SessionPosture
 		workerLeg                            bool
 		prepare                              func(*testing.T, *commandProgramSession)
 	}{
@@ -348,8 +351,22 @@ func TestAnApprovedCommitFollowsWhatChangedWhileItsCardWasOpen(t *testing.T) {
 			}
 			c, ok := cases[op.ID]
 			if !ok {
-				t.Errorf("%s stands for %v and has no case", op.ID, op.ReleasedTools)
-				continue
+				row, ok := recordRows[op.ID]
+				if !ok {
+					t.Errorf("%s stands for %v and has no case", op.ID, op.ReleasedTools)
+					continue
+				}
+				// A row that the host refuses once it is allowed shows nothing here.
+				if !row.refused.IsZero() {
+					continue
+				}
+				c.program, c.applied, c.posture = recordsProgram(row.sql), committed, row.posture
+				c.workerLeg = op.Owner[0].Role == recordrelations.OwnerWorkerLeg
+				if !c.workerLeg {
+					c.prepare = func(t *testing.T, s *commandProgramSession) {
+						p.models.use(s.session, programModel(map[string]any{"command": row.prepares(t, p, s)}))
+					}
+				}
 			}
 			rule := func(effect string) string {
 				return "  - category: tool\n    pattern: " + op.ReleasedTools[0] + "\n    effect: " + effect + "\n"
@@ -395,7 +412,7 @@ func TestAnApprovedCommitFollowsWhatChangedWhileItsCardWasOpen(t *testing.T) {
 					if c.workerLeg {
 						s = p.startsWorkerLeg(t, first, rules)
 					} else {
-						s = p.startsWorkers(t, first, wire.CreateSessionRequest{}, rules)
+						s = p.startsWorkers(t, first, wire.CreateSessionRequest{Posture: c.posture}, rules)
 					}
 					if c.prepare != nil {
 						c.prepare(t, s)
@@ -573,7 +590,7 @@ func TestWorkerFocusApproval(t *testing.T) {
 						args["workflow_work_id"] = "leg-1"
 					}
 				}
-				call := llm.MockToolCall{ID: "program-1", Name: "task", Args: args}
+				call := wiring.MockWorkerStart("program-1", args)
 				if route == "row" {
 					var columns, values []string
 					for _, key := range []string{"agent_type", "scope", "name", "brief", "files", "after_workers", "review_of", "workflow_work_id"} {

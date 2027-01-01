@@ -28,10 +28,7 @@ type implementLifecycleState struct {
 func newImplementLifecycleMock(state *implementLifecycleState) *llmtest.KickDrivenMock {
 	coordinator := func(_ context.Context, snap llmtest.Snapshot) modelcall.Completion {
 		if state.stage.CompareAndSwap(0, 1) {
-			return modelcall.Completion{ToolCalls: []wire.ToolCall{{
-				ID: "t1", Name: "task",
-				Args: TaskToolArgs("implementer", "Build a stub main.go with a TODO marker."),
-			}}}
+			return modelcall.Completion{ToolCalls: []wire.ToolCall{WorkerStart("t1", TaskToolArgs("implementer", "Build a stub main.go with a TODO marker."))}}
 		}
 		// An explicit wait can resume with a tool result instead of a rendered
 		// kick. Consume the durable worker outcome once regardless of wake type.
@@ -41,7 +38,7 @@ func newImplementLifecycleMock(state *implementLifecycleState) *llmtest.KickDriv
 				if state.stage.CompareAndSwap(1, 2) {
 					return modelcall.Completion{ToolCalls: []wire.ToolCall{
 						{ID: "p1", Name: "command", Args: RowsCommand("DELETE FROM plan; INSERT INTO plan(label, state) VALUES ('build stub', 'done'), ('resolve TODO', 'pending')")},
-						{ID: "t2", Name: "task", Args: TaskToolArgs("implementer", "Resolve the TODO marker.")},
+						WorkerStart("t2", TaskToolArgs("implementer", "Resolve the TODO marker.")),
 					}}
 				}
 				if state.stage.CompareAndSwap(2, 3) {
@@ -79,8 +76,7 @@ func newImplementLifecycleMock(state *implementLifecycleState) *llmtest.KickDriv
 func (state *implementLifecycleState) awaitWorker() modelcall.Completion {
 	if state.stage.Load() < 3 {
 		return modelcall.Completion{ToolCalls: []wire.ToolCall{{
-			ID: "wait-worker", Name: "wait",
-			Args: map[string]any{"conditions": []any{map[string]any{"kind": "all_workers_idle"}}},
+			ID: "wait-worker", Name: "command", Args: WaitForWorkers(),
 		}}}
 	}
 	return modelcall.Completion{Content: MockCoordinatorCloseoutMarkdown("Repair complete.", "main.go")}
@@ -167,11 +163,11 @@ func TestImplementLifecycleWaitsForWorkerNotifications(t *testing.T) {
 		testutil.FailErr(t, "user Prompt", err)
 	}
 	job := r.awaitPendingWorker(t)
-	// The coordinator parks on its worker by calling wait; the turn stays open.
+	// The coordinator parks on its worker by waiting for it; the turn stays open.
 	testutil.WaitFor(t, "the coordinator waits on its worker", func() bool {
 		for _, msg := range mustMessages(t, r.h, ctx, r.sess.ID) {
 			for _, call := range msg.ToolCalls {
-				if call.Name == "wait" {
+				if call.ID == "wait-worker" {
 					return true
 				}
 			}

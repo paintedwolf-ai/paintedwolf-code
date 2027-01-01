@@ -124,12 +124,8 @@ func TestImplementDefaultParitySmoke(t *testing.T) {
 func TestImplementDefaultDisallowsPlanWriterSpawn(t *testing.T) {
 	mock := llm.NewMockProvider(&llm.MockConfig{
 		Responses: []llm.MockResponseEntry{{
-			Pattern: "spawn plan writer",
-			ToolCalls: []llm.MockToolCall{{
-				ID:   "call_task",
-				Name: "task",
-				Args: wiring.TaskToolArgs("plan-writer", "Draft a plan for auth refactor", "PLAN.md"),
-			}},
+			Pattern:      "spawn plan writer",
+			ToolCalls:    []llm.MockToolCall{wiring.MockWorkerStart("call_task", wiring.TaskToolArgs("plan-writer", "Draft a plan for auth refactor", "PLAN.md"))},
 			FollowUpText: "task handled",
 		}},
 	})

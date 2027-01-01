@@ -7298,7 +7298,8 @@ CREATE TABLE IF NOT EXISTS scan_requests (
     error TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     CHECK ((state = 'failed') = (error != '')),
-    CHECK ((state = 'started') = (pass_id != '' OR scan_ids_json != '[]'))
+    CHECK (state != 'started' OR pass_id != '' OR scan_ids_json != '[]'),
+    CHECK (state != 'requested' OR (pass_id = '' AND scan_ids_json = '[]'))
 ) STRICT, WITHOUT ROWID;
 
 CREATE INDEX IF NOT EXISTS idx_scan_requests_session ON scan_requests(session_id, created_at);

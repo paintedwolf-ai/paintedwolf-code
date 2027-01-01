@@ -15,12 +15,8 @@ import (
 func TestFreeChatImplementerTask(t *testing.T) {
 	mock := llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{
 		{
-			Pattern: "^Add a // TODO: review here comment",
-			ToolCalls: []llm.MockToolCall{{
-				ID:   "c1",
-				Name: "task",
-				Args: TaskToolArgs("implementer", "Add a // TODO: review here comment at the top of main.go"),
-			}},
+			Pattern:      "^Add a // TODO: review here comment",
+			ToolCalls:    []llm.MockToolCall{MockWorkerStart("c1", TaskToolArgs("implementer", "Add a // TODO: review here comment at the top of main.go"))},
 			FollowUpText: "Delegated to implementer.",
 		},
 		{

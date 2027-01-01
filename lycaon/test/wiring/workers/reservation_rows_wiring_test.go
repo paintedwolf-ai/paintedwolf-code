@@ -183,7 +183,7 @@ func TestPathReservationCommandReportsBlockedOutcomes(t *testing.T) {
 		changesFile("src/d.go"),
 		delivers("complete", "Reserved src/d.go"),
 	)
-	f.run("instruct_worker", map[string]any{"worker": "worker-a", "instructions": "Reserve src/d.go"})
+	f.instruct("worker-a", "Reserve src/d.go")
 	f.drain()
 
 	heldBeforeStale, err := f.h.Boards.Calls.ListActiveReservations(f.ctx, f.sess.ID)
@@ -204,7 +204,7 @@ func TestPathReservationCommandReportsBlockedOutcomes(t *testing.T) {
 		staleInsertCall,
 		delivers("complete", "Round 2 done"),
 	)
-	f.run("instruct_worker", map[string]any{"worker": "worker-b", "instructions": "Reserve src/d.go"})
+	f.instruct("worker-b", "Reserve src/d.go")
 	f.drain()
 
 	staleOut, staleRaw := commandResult(taskB.ChildSessionID, staleInsertCall.ID)

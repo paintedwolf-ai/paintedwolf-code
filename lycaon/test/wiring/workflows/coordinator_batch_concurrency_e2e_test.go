@@ -35,8 +35,7 @@ func (b *batchThenWait) Complete(context.Context, modelcall.CompletionRequest) (
 	case 2:
 		return &modelcall.Completion{
 			ToolCalls: []api.ToolCall{{
-				ID: "await-workers", Name: "wait",
-				Args: map[string]any{"conditions": []any{map[string]any{"kind": "all_workers_idle"}}},
+				ID: "await-workers", Name: "command", Args: wiring.WaitForWorkers(),
 			}},
 		}, nil
 	default:
@@ -57,15 +56,15 @@ func (b *batchThenWait) Stream(ctx context.Context, req modelcall.CompletionRequ
 
 func batchThreeTaskMock() *batchThenWait {
 	return &batchThenWait{calls: []api.ToolCall{
-		{ID: "tc1", Name: "task", Args: wiring.TaskToolArgs("repo-researcher", "Survey lockfiles and package manifests.")},
-		{ID: "tc2", Name: "task", Args: wiring.TaskToolArgs("path-explorer", "Map src/ structure with line-cited excerpts.")},
-		{ID: "tc3", Name: "task", Args: wiring.TaskToolArgs("implementer", "Document the package entry point in main.go.")},
+		wiring.WorkerStart("tc1", wiring.TaskToolArgs("repo-researcher", "Survey lockfiles and package manifests.")),
+		wiring.WorkerStart("tc2", wiring.TaskToolArgs("path-explorer", "Map src/ structure with line-cited excerpts.")),
+		wiring.WorkerStart("tc3", wiring.TaskToolArgs("implementer", "Document the package entry point in main.go.")),
 	}}
 }
 
 func batchTaskAndReadMock() *batchThenWait {
 	return &batchThenWait{calls: []api.ToolCall{
-		{ID: "tc1", Name: "task", Args: wiring.TaskToolArgs("path-explorer", "List top-level paths under src/.")},
+		wiring.WorkerStart("tc1", wiring.TaskToolArgs("path-explorer", "List top-level paths under src/.")),
 		{ID: "tc2", Name: "command", Args: map[string]any{"command": "cat README.md"}},
 	}}
 }
@@ -95,7 +94,7 @@ func submitBatch(t *testing.T, h *wiring.Harness, sess *api.Session, rec *llmtes
 		jobs, jobErr := h.Workers.Tasks.ListBySession(t.Context(), sess.ProjectID, sess.ID, api.WorkerStatusPending)
 		t.Fatalf("want batch then wait, got %d requests, err=%v, lease=%+v sleep=%+v pending=%d jobErr=%v", len(requests), promptErr, lease, sleep, len(jobs), jobErr)
 	}
-	if !ok || lease.SessionID != sess.ID || lease.ToolCallID != "await-workers" || len(lease.Conditions) != 1 || lease.Conditions[0].Kind != "all_workers_idle" {
+	if !ok || lease.SessionID != sess.ID || lease.ToolCallID != "await-workers" || len(lease.Conditions) != 1 || lease.Conditions[0].Kind != "program_done" {
 		t.Fatalf("coordinator wait = %+v", lease)
 	}
 	if !armed || sleep.LeaseID != lease.ID || sleep.ToolCallID != lease.ToolCallID {
@@ -130,11 +129,7 @@ func requireBatchJobs(t *testing.T, h *wiring.Harness, sess *api.Session, msgs [
 func batchOverCapTaskMock() *batchThenWait {
 	calls := make([]api.ToolCall, spawn.MaxInFlightTaskWorkers+1)
 	for i := range calls {
-		calls[i] = api.ToolCall{
-			ID:   fmt.Sprintf("tc%d", i+1),
-			Name: "task",
-			Args: wiring.TaskToolArgs("path-explorer", fmt.Sprintf("Survey package %d", i+1)),
-		}
+		calls[i] = wiring.WorkerStart(fmt.Sprintf("tc%d", i+1), wiring.TaskToolArgs("path-explorer", fmt.Sprintf("Survey package %d", i+1)))
 	}
 	return &batchThenWait{calls: calls}
 }

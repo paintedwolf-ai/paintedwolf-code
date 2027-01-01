@@ -21,6 +21,7 @@ func (s *Rows) BindReader(readers *recordrelations.Readers, sessionID string) {
 		}
 		wanted, _ := req.Equal["request_id"].(string)
 		var out []recordrelations.ScanRequestsRow
+		var gaps []recordrelations.Incomplete
 		err := db.InReadSnapshot(ctx, s.Database, func(tx *sql.Tx) error {
 			queries := db.New(tx)
 			stored, err := queries.ListSessionScanRequests(ctx, db.ListSessionScanRequestsParams{SessionID: sessionID, RequestID: wanted})
@@ -28,23 +29,24 @@ func (s *Rows) BindReader(readers *recordrelations.Readers, sessionID string) {
 				return err
 			}
 			for _, item := range stored {
-				row, err := readRow(ctx, queries, item, req.Reads("scan_ids") || req.Reads("state"))
+				row, gone, err := readRow(ctx, queries, item, req.Reads("scan_ids") || req.Reads("state"))
 				if err != nil {
 					return err
 				}
-				out = append(out, row)
+				out, gaps = append(out, row), append(gaps, gone...)
 			}
 			return nil
 		})
 		if err != nil || !req.Reads("state") {
-			return out, nil, err
+			return out, gaps, err
 		}
-		gaps, err := s.settlePasses(ctx, out)
-		return out, gaps, err
+		unsettled, err := s.settlePasses(ctx, out)
+		return out, append(gaps, unsettled...), err
 	}
 }
 
-// settlePasses marks the requests whose pass has nothing left to run.
+// settlePasses marks the requests whose pass has nothing left to run. A pass that
+// is gone has nothing left either, and its result is a gap.
 func (s *Rows) settlePasses(ctx context.Context, rows []recordrelations.ScanRequestsRow) ([]recordrelations.Incomplete, error) {
 	var gaps []recordrelations.Incomplete
 	for i := range rows {
@@ -59,6 +61,9 @@ func (s *Rows) settlePasses(ctx context.Context, rows []recordrelations.ScanRequ
 		if err != nil {
 			return nil, err
 		}
+		if pass == nil {
+			gaps = append(gaps, notRetained(*rows[i].PassId))
+		}
 		if pass == nil || pass.State == scanbase.PassStateSettled {
 			rows[i].State = text(stateSettled)
 		}
@@ -66,55 +71,63 @@ func (s *Rows) settlePasses(ctx context.Context, rows []recordrelations.ScanRequ
 	return gaps, nil
 }
 
-func readRow(ctx context.Context, queries *db.Queries, item db.ScanRequests, withScans bool) (recordrelations.ScanRequestsRow, error) {
+func notRetained(subject string) recordrelations.Incomplete {
+	return recordrelations.Incomplete{Reason: recordrelations.ReasonNotRetained, Subject: subject, Count: 1}
+}
+
+func readRow(ctx context.Context, queries *db.Queries, item db.ScanRequests, withScans bool) (recordrelations.ScanRequestsRow, []recordrelations.Incomplete, error) {
 	scans, state := item.ScanIdsJson, item.State
+	var gaps []recordrelations.Incomplete
 	if withScans {
-		ids, settled, err := scansOf(ctx, queries, item)
+		ids, gone, settled, err := scansOf(ctx, queries, item)
 		if err != nil {
-			return recordrelations.ScanRequestsRow{}, err
+			return recordrelations.ScanRequestsRow{}, nil, err
+		}
+		for _, id := range gone {
+			gaps = append(gaps, notRetained(id))
 		}
 		if settled {
 			state = stateSettled
 		}
 		if scans, err = encode(ids); err != nil {
-			return recordrelations.ScanRequestsRow{}, err
+			return recordrelations.ScanRequestsRow{}, nil, err
 		}
 	}
 	return recordrelations.ScanRequestsRow{
 		RequestId: item.ID, Categories: &item.CategoriesJson, Paths: text(item.PathsJson.String), State: &state,
 		PassId: text(item.PassID), ScanIds: &scans, SelectionFault: text(item.SelectionFault), Error: text(item.Error),
 		CreatedAt: &item.CreatedAt, RowUntrusted: item.SelectionFault != "" || item.Error != "",
-	}, nil
+	}, gaps, nil
 }
 
 // scansOf lists the scans that answer a request, and reports whether a request
 // without a pass has none left to wait for. A replaced scan is answered by the
-// scan that took its place.
-func scansOf(ctx context.Context, queries *db.Queries, item db.ScanRequests) ([]string, bool, error) {
+// scan that took its place. gone are those whose record no longer exists.
+func scansOf(ctx context.Context, queries *db.Queries, item db.ScanRequests) (ids, gone []string, settled bool, err error) {
 	if item.PassID != "" {
 		started, err := queries.ListFullPassScans(ctx, item.PassID)
 		if err != nil {
-			return nil, false, err
+			return nil, nil, false, err
 		}
-		ids := make([]string, len(started))
+		ids = make([]string, len(started))
 		for i, scan := range started {
 			ids[i] = scan.ID
 		}
-		return ids, false, nil
+		return ids, nil, false, nil
 	}
-	var ids []string
 	if err := json.Unmarshal([]byte(item.ScanIdsJson), &ids); err != nil {
-		return nil, false, fmt.Errorf("read the scans of request %s: %w", item.ID, err)
+		return nil, nil, false, fmt.Errorf("read the scans of request %s: %w", item.ID, err)
 	}
-	settled := State(item.State) == StateStarted
+	settled = State(item.State) == StateStarted
 	for i := range ids {
 		for {
 			scan, err := queries.GetScanSuccession(ctx, ids[i])
 			if db.IsNoRows(err) {
+				gone = append(gone, ids[i])
 				break
 			}
 			if err != nil {
-				return nil, false, err
+				return nil, nil, false, err
 			}
 			if scan.ReplacementScanID != "" && scan.ReplacementScanID != ids[i] {
 				ids[i] = scan.ReplacementScanID
@@ -124,7 +137,7 @@ func scansOf(ctx context.Context, queries *db.Queries, item db.ScanRequests) ([]
 			break
 		}
 	}
-	return ids, settled, nil
+	return ids, gone, settled, nil
 }
 
 func text(s string) *string {
