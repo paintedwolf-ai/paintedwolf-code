@@ -345,6 +345,8 @@ type StartOutcome struct {
 	// Outcome is workerStarted, or workerQueued while it waits for the workers
 	// it follows.
 	Outcome string `json:"outcome"`
+	// Waiting means the round begins only after the workers it follows.
+	Waiting bool   `json:"waiting,omitempty"`
 	Round   int64  `json:"round"`
 	JobID   string `json:"job_id"`
 }
@@ -356,6 +358,6 @@ func startOutcome(start PreparedStart, round StartedRound) StartOutcome {
 	}
 	return StartOutcome{
 		WorkerID: round.WorkerID, Worker: round.Worker, AgentType: start.Task.AgentType,
-		ScopeMode: string(start.Task.EffectiveScope().Mode), Outcome: outcome, Round: round.Round, JobID: start.Task.ID,
+		ScopeMode: string(start.Task.EffectiveScope().Mode), Outcome: outcome, Round: round.Round, JobID: start.Task.ID, Waiting: outcome == workerQueued,
 	}
 }

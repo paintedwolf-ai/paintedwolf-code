@@ -12321,7 +12321,7 @@ type ToolResult struct {
 	FilesChangedUnknown bool `json:"files_changed_unknown,omitempty"`
 	// Relations of the records database in which the call changed a record, such as plan. Absent when it changed none, and for a result stored before the host recorded it.
 	RecordsChanged []string `json:"records_changed,omitempty"`
-	// Workers that records of the call gave a round, one per round, in the order of the records. Absent when it started none.
+	// Workers that records of the call gave a round, one per round, in the order of the records. An entry says whether its round waits for other workers. Absent when it started none.
 	WorkerStarts []WorkerDispatch `json:"worker_starts,omitempty"`
 	// Text changes the call made, one per file, from the text before its first write to the text after its last, in the order the files were first written.
 	FileEdits []FileEditSnapshot `json:"file_edits,omitempty"`
@@ -13380,7 +13380,9 @@ type WorkerDiffStat struct {
 type WorkerDispatch struct {
 	WorkerID string `json:"worker_id"`
 	// Roster display label at dispatch. Older stored dispatches may omit it.
-	Label          string `json:"label,omitempty"`
+	Label string `json:"label,omitempty"`
+	// True when the round was to begin only after the workers it follows. Absent when it could begin at once.
+	Waiting        bool   `json:"waiting,omitempty"`
 	ChildSessionID string `json:"child_session_id,omitempty"`
 	AgentType      string `json:"agent_type,omitempty"`
 	DelegationID   string `json:"delegation_id,omitempty"`

@@ -461,7 +461,7 @@ func TestValidateRetirementsAndNewProperties(t *testing.T) {
 
 	t.Run("a retired tool's own entry wins over its successor", func(t *testing.T) {
 		cfg, schemas, retirements := loadBundled(t)
-		const name = "delegate_dispatch"
+		const name = "delegate_status"
 		if cfg.RetiredSuccessors(retirements)[name] == "" {
 			t.Fatalf("control: %q is not presented as a successor", name)
 		}

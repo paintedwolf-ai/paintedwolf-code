@@ -179,7 +179,7 @@ components:
         worker_starts:
           type: array
           items: {$ref: "#/components/schemas/WorkerDispatch"}
-          description: Workers that records of the call gave a round, one per round, in the order of the records. Absent when it started none.
+          description: Workers that records of the call gave a round, one per round, in the order of the records. An entry says whether its round waits for other workers. Absent when it started none.
         file_edits:
           type: array
           maxItems: 64
@@ -457,6 +457,9 @@ components:
         label:
           type: string
           description: Roster display label at dispatch. Older stored dispatches may omit it.
+        waiting:
+          type: boolean
+          description: True when the round was to begin only after the workers it follows. Absent when it could begin at once.
         child_session_id:
           type: string
           format: uuid

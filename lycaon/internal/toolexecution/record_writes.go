@@ -196,9 +196,10 @@ func noteWorkerStart(out *tools.ToolInvocationOut, operation string, row recordc
 		Worker         string `json:"worker"`
 		AgentType      string `json:"agent_type"`
 		ChildSessionID string `json:"child_session_id"`
+		Waiting        bool   `json:"waiting"`
 	}
 	if json.Unmarshal(row.Facts, &facts) == nil {
-		started.Label, started.AgentType, started.ChildSessionID = facts.Worker, facts.AgentType, facts.ChildSessionID
+		started.Label, started.AgentType, started.ChildSessionID, started.Waiting = facts.Worker, facts.AgentType, facts.ChildSessionID, facts.Waiting
 	}
 	out.RecordWorkerStart(started)
 }
