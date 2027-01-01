@@ -185,6 +185,11 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 	if run != nil && len(run.Stages) == 1 {
 		request.Process.Times.Add(run.Stages[0].UserTime, run.Stages[0].SystemTime)
 	}
+	return settledLaunch(run, waitErr)
+}
+
+// settledLaunch tells how a program that was started has ended.
+func settledLaunch(run *lycexec.PipelineResult, waitErr error) (toolcontract.ProducerResult, error) {
 	if run != nil && run.Interrupted != nil {
 		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectUnknown}, errors.Join(run.Interrupted, waitErr)
 	}

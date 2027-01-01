@@ -344,49 +344,8 @@ func (s *workspaceSession) handle(q workspaceRequestFrame) (workspaceReply, *she
 		return out, nil, errWorkspace
 	}
 	if q.Action == "connect" {
-		if len(s.connections) >= maxWorkspaceConnections {
-			return out, nil, errWorkspaceLimit
-		}
-		rootName := s.access.name(q.Root)
-		in := shell.Invocation{
-			Args:        []string{q.Root},
-			Broker:      guestBroker{Broker: s.access.Broker, access: s.access, stages: s.stages, used: s.used},
-			Budget:      s.access.Budget,
-			CopyState:   s.copyState,
-			OperationID: s.access.OperationID,
-		}
-		open := shell.OpenReader
-		var unstaged error
-		if s.access.Writable[rootName] {
-			b, err := s.staged(q.Root)
-			switch {
-			case err == nil:
-				in.Broker, open = b, shell.OpenStaged
-			case shell.Kind(err) == shell.BudgetExceeded:
-				unstaged = err
-			default:
-				return out, nil, err
-			}
-		} else {
-			// A staged change is saved only if the whole run succeeds, so it
-			// never shares a transaction with a record change.
-			in.Records = s.records
-			if s.access.writesRecords(rootName) {
-				open = func(ctx context.Context, in shell.Invocation) (*shell.Reader, error) {
-					return shell.OpenSession(ctx, in, false)
-				}
-			}
-		}
-		r, err := open(s.ctx, in)
-		if err != nil {
-			return out, nil, err
-		}
-		id := workspaceID()
-		s.connections[id] = &workspaceConnection{reader: r, unstaged: unstaged}
-		out.Connection = id
-		inTx := r.InTransaction()
-		out.InTransaction = &inTx
-		return out, nil, nil
+		out, err := s.connect(q)
+		return out, nil, err
 	}
 	conn := s.connections[q.Connection]
 	if conn == nil {
@@ -472,6 +431,60 @@ func (s *workspaceSession) handle(q workspaceRequestFrame) (workspaceReply, *she
 		out.InTransaction = &inTx
 		return out, c, nil
 	}
+	return s.handleCursor(conn, q)
+}
+
+// connect opens a connection to one file of the namespace.
+func (s *workspaceSession) connect(q workspaceRequestFrame) (workspaceReply, error) {
+	var out workspaceReply
+	if len(s.connections) >= maxWorkspaceConnections {
+		return out, errWorkspaceLimit
+	}
+	rootName := s.access.name(q.Root)
+	in := shell.Invocation{
+		Args:        []string{q.Root},
+		Broker:      guestBroker{Broker: s.access.Broker, access: s.access, stages: s.stages, used: s.used},
+		Budget:      s.access.Budget,
+		CopyState:   s.copyState,
+		OperationID: s.access.OperationID,
+	}
+	open := shell.OpenReader
+	var unstaged error
+	if s.access.Writable[rootName] {
+		b, err := s.staged(q.Root)
+		switch {
+		case err == nil:
+			in.Broker, open = b, shell.OpenStaged
+		case shell.Kind(err) == shell.BudgetExceeded:
+			unstaged = err
+		default:
+			return out, err
+		}
+	} else {
+		// A staged change is saved only if the whole run succeeds, so it
+		// never shares a transaction with a record change.
+		in.Records = s.records
+		if s.access.writesRecords(rootName) {
+			open = func(ctx context.Context, in shell.Invocation) (*shell.Reader, error) {
+				return shell.OpenSession(ctx, in, false)
+			}
+		}
+	}
+	r, err := open(s.ctx, in)
+	if err != nil {
+		return out, err
+	}
+	id := workspaceID()
+	s.connections[id] = &workspaceConnection{reader: r, unstaged: unstaged}
+	out.Connection = id
+	inTx := r.InTransaction()
+	out.InTransaction = &inTx
+	return out, nil
+}
+
+// handleCursor answers a request about the open cursor of a connection.
+func (s *workspaceSession) handleCursor(conn *workspaceConnection, q workspaceRequestFrame) (workspaceReply, *shell.Cursor, error) {
+	var out workspaceReply
 	c := conn.cursor
 	if c == nil || conn.cursorID != q.Cursor {
 		return out, nil, errWorkspace
