@@ -7,11 +7,12 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/odvcencio/gotreesitter/grammars"
+
 	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 	"github.com/lycaon/lycaon/internal/tsparse/tsparsetest"
 	"github.com/lycaon/lycaon/internal/workcount"
-	"github.com/odvcencio/gotreesitter/grammars"
 )
 
 // scriptHosts are the files that hold scripts: each writes a script of the
