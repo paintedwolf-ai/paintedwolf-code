@@ -108,9 +108,24 @@ func filledOut(t *testing.T) *tools.ToolInvocationOut {
 	out.RecordDeliveries = tools.RecordDeliveries{
 		Uncredited: []tools.UncreditedRecordRead{{Relation: "messages", EvidenceKind: "recall", Reason: "cut"}},
 		Emitted:    []tools.EmittedRecordPin{{SourceID: "record:messages/m1", Relation: "messages", EvidenceKind: "recall", RecordID: "m1"}},
+		Ends:       []tools.EmittedEnd{{End: api.ShownEnd{Kind: "scan", SourceID: "scan-1"}, Sink: tools.RecordSinkStdout}},
+	}
+	if missing := emptyFields(out.RecordDeliveries); len(missing) != 0 {
+		t.Fatalf("teach filledOut to set RecordDeliveries %v", missing)
 	}
 	out.Facts.Confine.Applied = true
 	return out
+}
+
+// emptyFields names the fields of a struct that hold nothing.
+func emptyFields(of any) (names []string) {
+	value := reflect.ValueOf(of)
+	for i := range value.NumField() {
+		if value.Field(i).IsZero() {
+			names = append(names, value.Type().Field(i).Name)
+		}
+	}
+	return names
 }
 
 func TestToolInvocationOutFieldsEachHaveOneMergeRule(t *testing.T) {
@@ -156,6 +171,9 @@ func TestMergeChildAppliesEachFieldRule(t *testing.T) {
 					}
 				case advisoryFact:
 				}
+			}
+			if lost := emptyFields(parent.RecordDeliveries); len(lost) != 0 {
+				t.Errorf("record deliveries %v did not cross", lost)
 			}
 			facts := parent.Facts
 			wantFeedback := scope != tools.MergeStageFailed
