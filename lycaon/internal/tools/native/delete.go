@@ -107,7 +107,7 @@ func (t *DeleteTool) prepareDeleteDraft(ctx context.Context, in DeleteInput, rel
 	if !unsaved {
 		return nil, nil, nil, nil
 	}
-	draftBytes, draftRev, draftRelease, ok, draftErr := revisions.captureDocument(ctx, tctx, resolved, 0)
+	draftBytes, draftRev, draftRelease, ok, draftErr := revisions.captureDocument(ctx, tctx, resolved, anyDraftSize)
 	if draftErr != nil || !ok {
 		return nil, nil, nil, draftErr
 	}

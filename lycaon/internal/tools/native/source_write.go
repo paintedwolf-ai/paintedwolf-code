@@ -617,7 +617,7 @@ func (s *renameDraftState) releaseAll() {
 func captureRenameInputs(ctx context.Context, tctx tools.ToolContext, from, to mutationTarget, memory *toolcontract.ProgramMemory, revisions ExecutionRevisions, srcResolved, dstResolved projectpaths.Resolved) (renameDraftState, error) {
 	var st renameDraftState
 	if srcResolved.Abs != "" {
-		if draftBytes, draftRev, draftRelease, ok, draftErr := revisions.captureDocument(ctx, tctx, srcResolved, 0); draftErr != nil {
+		if draftBytes, draftRev, draftRelease, ok, draftErr := revisions.captureDocument(ctx, tctx, srcResolved, anyDraftSize); draftErr != nil {
 			return st, draftErr
 		} else if ok {
 			st.releases = append(st.releases, draftRelease)
@@ -641,7 +641,7 @@ func captureRenameInputs(ctx context.Context, tctx tools.ToolContext, from, to m
 		st.releases = append(st.releases, st.after.release)
 	}
 	if dstResolved.Abs != "" {
-		if draftBytes, draftRev, draftRelease, ok, draftErr := revisions.captureDocument(ctx, tctx, dstResolved, 0); draftErr != nil {
+		if draftBytes, draftRev, draftRelease, ok, draftErr := revisions.captureDocument(ctx, tctx, dstResolved, anyDraftSize); draftErr != nil {
 			st.releaseAll()
 			return st, draftErr
 		} else if ok {

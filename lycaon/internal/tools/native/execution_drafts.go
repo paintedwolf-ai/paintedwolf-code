@@ -3,6 +3,7 @@ package native
 import (
 	"context"
 	"errors"
+	"math"
 
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -42,6 +43,10 @@ func SaveResolvedDrafts(ctx context.Context, tctx tools.ToolContext, resolved pr
 	}
 	return err
 }
+
+// anyDraftSize is the limit for an unsaved draft that is moved or removed whole.
+// The editor bounds its text, and the capture reserves the memory.
+const anyDraftSize = math.MaxInt64
 
 // captureDocument pins the encoded bytes an unsaved draft would publish.
 func (e ExecutionRevisions) captureDocument(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved, maxBytes int64) (data []byte, revision toolcontract.ExecutionRevision, release func(), ok bool, err error) {
