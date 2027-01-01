@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/captureprojection"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -39,16 +40,13 @@ func (r *Output) projectWindow(ctx context.Context, proc *Process, cursor int64)
 		return safeProjection{Next: next, Truncated: truncated, Screened: true, Empty: true}
 	}
 	head := chunks[0].Cursor
-	if proc.unscreened.start < head && head < proc.unscreened.end {
-		proc.withheld = append(proc.withheld, proc.unscreened)
-	}
-	start := max(head, withheldThrough(proc.withheld, head))
-	// Bytes that screening did not reach are never shown, so the buffer need not
-	// keep them. A value among them can lose its beginning with the buffer's, and
-	// then the rest is shown to nobody either.
-	through := start
+	start := withheldThrough(proc.withheld, head)
+	// The buffer need not keep what screening did not reach. When it drops the
+	// beginning of that, the rest may be the end of a value and stays hidden.
+	hidden := withheldThrough(proc.unscreened, head)
+	through := head
 	defer func() {
-		proc.unscreened = cursorRange{start: through, end: next}
+		proc.unscreened = stillUnscreened(head, hidden, through, next)
 		proc.buffer.markScreened(next)
 	}()
 	r.jobs.mu.Lock()
@@ -88,11 +86,52 @@ func (r *Output) projectWindow(ctx context.Context, proc *Process, cursor int64)
 		spans[i] = captureprojection.Span{Start: int(span.InputStart), End: int(span.InputEnd)}
 	}
 	proc.withheld = recordWithheld(proc.withheld, head, out.Head, spans)
+	if hidden > start {
+		var drop int
+		drop, text, mappings = dropBeginning(int(hidden-start), text, mappings)
+		raw, out.Head = raw[drop:], start+int64(drop)
+	}
 	out.Text = text
 	out.Chunks = projectedChunks(chunks, out.Head, cursor, raw, text, mappings)
 	out.Screened = true
 	through = next
 	return out
+}
+
+// stillUnscreened returns what stays hidden once the buffer has dropped its
+// beginning: the rest of a range that already lost it, and the window's end from
+// where its screening stopped.
+func stillUnscreened(head, hidden, through, next int64) []cursorRange {
+	var out []cursorRange
+	if hidden > head {
+		out = append(out, cursorRange{start: head - 1, end: hidden})
+	}
+	if through < next {
+		out = append(out, cursorRange{start: through, end: next})
+	}
+	return out
+}
+
+// dropBeginning removes the first source bytes from screened text, and the whole
+// of a replacement that they end inside. It returns how many source bytes went.
+func dropBeginning(bytes int, text string, spans []secretmatch.StreamSpan) (int, string, []secretmatch.StreamSpan) {
+	source, shown, kept := int64(bytes), int64(bytes), 0
+	for _, span := range spans {
+		if span.InputStart >= source {
+			break
+		}
+		source = max(source, span.InputEnd)
+		shown = span.OutputEnd + source - span.InputEnd
+		kept++
+	}
+	rest := make([]secretmatch.StreamSpan, 0, len(spans)-kept)
+	for _, span := range spans[kept:] {
+		rest = append(rest, secretmatch.StreamSpan{
+			InputStart: span.InputStart - source, InputEnd: span.InputEnd - source,
+			OutputStart: span.OutputStart - shown, OutputEnd: span.OutputEnd - shown,
+		})
+	}
+	return int(source), text[shown:], rest
 }
 
 // withheldThrough returns the end of the range the head sits inside, if any.
