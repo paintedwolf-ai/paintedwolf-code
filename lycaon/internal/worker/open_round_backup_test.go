@@ -111,27 +111,28 @@ func checkOpenRoundBackup(t *testing.T, mode string, selector *adapter.Selector)
 		requireRestoredRound(t, string(status), restored, task, mode == "copy")
 	}
 
-	restoredState, database2, task := restoreRound(t, archives[api.WorkerStatusRunning], second.ID)
-	if mode == "copy" {
-		if got := strings.TrimSpace(gittest.Run(t, task.WorkspaceRoot, "rev-parse", "HEAD")); got != commit {
-			t.Fatalf("restored commit %q, want %q", got, commit)
-		}
-		again := openRounds(t, database2, restoredState, platform.NewSelector(platform.Config{}))
-		_, lease, _, err := again.services.Queue.Branches.EnsureWorkerBranch(ctx, task.ID)
-		testutil.FailErr(t, "open restored folder", err)
-		lease.Release()
-		task.ClaimToken = second.ClaimToken
-		again.finish(t, task)
-		requirePublished(t, "finished after the restore", restoredState, task)
-	}
-
 	f.finish(t, second)
 	archive, manifest := f.backUp(t, state)
 	if len(manifest.RetainedBranchTrees) != 0 {
 		t.Fatalf("a finished round kept its tree: %v", manifest.RetainedBranchTrees)
 	}
-	restored, _, task := restoreRound(t, archive, second.ID)
-	requirePublished(t, "finished", restored, task)
+	finished, _, result := restoreRound(t, archive, second.ID)
+	requirePublished(t, "finished", finished, result)
+	if mode != "copy" {
+		return
+	}
+	// Open views are shared by name within a process, so the original worker has to be done first.
+	restoredState, database2, task := restoreRound(t, archives[api.WorkerStatusRunning], second.ID)
+	if got := strings.TrimSpace(gittest.Run(t, task.WorkspaceRoot, "rev-parse", "HEAD")); got != commit {
+		t.Fatalf("restored commit %q, want %q", got, commit)
+	}
+	again := openRounds(t, database2, restoredState, platform.NewSelector(platform.Config{}))
+	_, lease, _, err := again.services.Queue.Branches.EnsureWorkerBranch(ctx, task.ID)
+	testutil.FailErr(t, "open restored folder", err)
+	lease.Release()
+	task.ClaimToken = second.ClaimToken
+	again.finish(t, task)
+	requirePublished(t, "finished after the restore", restoredState, task)
 }
 
 func openRounds(t *testing.T, database *db.Store, state string, selector *adapter.Selector) laneRounds {
