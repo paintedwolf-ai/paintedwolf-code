@@ -290,7 +290,7 @@ func TestAnApprovedCommitFollowsWhatChangedWhileItsCardWasOpen(t *testing.T) {
 		"workers.insert": {program: insertsWorkers("path-explorer", readScope, "one"), applied: started},
 		"workers.stop": {
 			before:     insertsWorkers("path-explorer", readScope, "one"),
-			beforeTool: "task",
+			beforeTool: "command",
 			program:    `sqlite3 "$db/records.db" "UPDATE workers SET stop = 'requested' WHERE name = 'one'"`, applied: stopped,
 		},
 		"path_reservations.reserve": {
@@ -547,113 +547,76 @@ func (s *commandProgramSession) toolTextOf(t *testing.T, callID string) string {
 
 func TestWorkerFocusApproval(t *testing.T) {
 	p := newProgramHost(t)
-	for _, route := range []string{"task", "row"} {
-		for _, tc := range []struct{ field, reason string }{
-			{"files[0]", "expected_nonempty_text"},
-			{"brief.goal", "required_string"},
-			{"name", "invalid_worker_name"},
-			{"after_workers", "empty_or_repeated_worker_name"},
-			{"review_of", "result_handle_required"},
-			{"review_of", "review_requires_read_scope"},
-			{"review_of", "review_excludes_base_overlay_id"},
-			{"review_of", "review_excludes_after_workers"},
-			{"review_of", "review_excludes_workflow_work_id"},
-			{"valid", ""},
-		} {
-			t.Run(route+"/"+tc.field+"/"+tc.reason, func(t *testing.T) {
-				brief := map[string]any{"goal": "Read the notes", "done_when": []any{"The notes are read"}}
-				args := map[string]any{
-					"agent_type": "path-explorer", "scope": map[string]any{"mode": "read"},
-					"name": "reader", "brief": brief, "files": []any{"notes.txt"}, "after_workers": []any{},
+	for _, tc := range []struct{ field, reason string }{
+		{"files[0]", "expected_nonempty_text"},
+		{"brief.goal", "required_string"},
+		{"name", "invalid_worker_name"},
+		{"after_workers", "empty_or_repeated_worker_name"},
+		{"review_of", "result_handle_required"},
+		{"review_of", "review_requires_read_scope"},
+		{"review_of", "review_excludes_base_overlay_id"},
+		{"review_of", "review_excludes_after_workers"},
+		{"review_of", "review_excludes_workflow_work_id"},
+		{"valid", ""},
+	} {
+		t.Run(tc.field+"/"+tc.reason, func(t *testing.T) {
+			brief := map[string]any{"goal": "Read the notes", "done_when": []any{"The notes are read"}}
+			args := map[string]any{
+				"agent_type": "path-explorer", "scope": map[string]any{"mode": "read"},
+				"name": "reader", "brief": brief, "files": []any{"notes.txt"}, "after_workers": []any{},
+			}
+			switch tc.field {
+			case "brief.goal":
+				brief["goal"] = "  "
+			case "files[0]":
+				args["files"] = []any{"  "}
+			case "name":
+				args["name"] = "  "
+			case "after_workers":
+				args["after_workers"] = []any{"  "}
+			}
+			if tc.field == "review_of" {
+				args["review_of"] = "result-1"
+				switch tc.reason {
+				case "result_handle_required":
+					args["review_of"] = " "
+				case "review_requires_read_scope":
+					args["scope"] = map[string]any{"mode": "write"}
+				case "review_excludes_base_overlay_id":
+					args["scope"] = map[string]any{"mode": "read", "base_overlay_id": "result-2"}
+				case "review_excludes_after_workers":
+					args["after_workers"] = []any{"producer"}
+				case "review_excludes_workflow_work_id":
+					args["workflow_work_id"] = "leg-1"
 				}
-				switch tc.field {
-				case "brief.goal":
-					brief["goal"] = "  "
-				case "files[0]":
-					args["files"] = []any{"  "}
-				case "name":
-					args["name"] = "  "
-				case "after_workers":
-					args["after_workers"] = []any{"  "}
+			}
+			call := wiring.MockWorkerStart("program-1", args)
+			model := llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{
+				Pattern: "run the program", ToolCalls: []llm.MockToolCall{call}, FollowUpText: "Finished.",
+			}}})
+			request := wire.CreateSessionRequest{}
+			s := p.withClient(t, model, request, askForTask)
+			s.orientCoordinator(t, request)
+			card, done := s.promptOrApproval(t)
+			asked := card.ID != ""
+			if asked {
+				if n := s.toolApprovals(t); n != 1 {
+					t.Errorf("got %d approvals, want one", n)
 				}
-				if tc.field == "review_of" {
-					args["review_of"] = "result-1"
-					switch tc.reason {
-					case "result_handle_required":
-						args["review_of"] = " "
-					case "review_requires_read_scope":
-						args["scope"] = map[string]any{"mode": "write"}
-					case "review_excludes_base_overlay_id":
-						args["scope"] = map[string]any{"mode": "read", "base_overlay_id": "result-2"}
-					case "review_excludes_after_workers":
-						args["after_workers"] = []any{"producer"}
-					case "review_excludes_workflow_work_id":
-						args["workflow_work_id"] = "leg-1"
-					}
-				}
-				call := wiring.MockWorkerStart("program-1", args)
-				if route == "row" {
-					var columns, values []string
-					for _, key := range []string{"agent_type", "scope", "name", "brief", "files", "after_workers", "review_of", "workflow_work_id"} {
-						if _, given := args[key]; !given {
-							continue
-						}
-						columns = append(columns, key)
-						text, ok := args[key].(string)
-						if !ok {
-							data, err := json.Marshal(args[key])
-							testutil.FailErr(t, "encode "+key, err)
-							text = strings.ReplaceAll(string(data), `"`, `\"`)
-						}
-						values = append(values, "'"+text+"'")
-					}
-					program := `sqlite3 "$db/records.db" "INSERT INTO workers(` + strings.Join(columns, ",") + `) VALUES (` + strings.Join(values, ",") + `)"`
-					call.Name, call.Args = "command", map[string]any{"command": program}
-				}
-				model := llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{
-					Pattern: "run the program", ToolCalls: []llm.MockToolCall{call}, FollowUpText: "Finished.",
-				}}})
-				request := wire.CreateSessionRequest{}
-				s := p.withClient(t, model, request, askForTask)
-				s.orientCoordinator(t, request)
-				card, done := s.promptOrApproval(t)
-				asked := card.ID != ""
-				if asked {
-					if n := s.toolApprovals(t); n != 1 {
-						t.Errorf("got %d approvals, want one", n)
-					}
-					declineCard(t, s, card)
-				}
-				testutil.FailErr(t, "prompt", <-done)
-				if asked != (tc.reason == "") || len(s.startedWorkers(t)) != 0 {
-					t.Fatalf("asked=%t: %s", asked, s.toolText(t))
-				}
-				if asked {
-					return
-				}
-				if route == "row" {
-					out := s.outcome(t, call.ID)
-					if out.Refusal == nil || out.Refusal.Code != policycode.ToolArgsInvalid.String() || out.Refusal.Details["field"] != tc.field || out.Refusal.Details["reason"] != tc.reason {
-						t.Fatalf("want %s at %s, got %+v", tc.reason, tc.field, out.Refusal)
-					}
-					return
-				}
-				messages, err := s.h.Store.Transcript.GetMessages(t.Context(), s.session)
-				testutil.FailErr(t, "read refusal", err)
-				for _, msg := range messages {
-					if msg.ToolResult == nil || msg.ToolResult.ToolCallID != call.ID {
-						continue
-					}
-					for _, f := range msg.ToolResult.Feedback {
-						if f.Code == policycode.ToolArgsInvalid.String() && f.Details["field"] == tc.field && f.Details["reason"] == tc.reason {
-							return
-						}
-					}
-					t.Fatalf("want %s at %s, got %+v", tc.reason, tc.field, msg.ToolResult.Feedback)
-				}
-				t.Fatal("no task refusal")
-			})
-		}
+				declineCard(t, s, card)
+			}
+			testutil.FailErr(t, "prompt", <-done)
+			if asked != (tc.reason == "") || len(s.startedWorkers(t)) != 0 {
+				t.Fatalf("asked=%t: %s", asked, s.toolText(t))
+			}
+			if asked {
+				return
+			}
+			out := s.outcome(t, call.ID)
+			if out.Refusal == nil || out.Refusal.Code != policycode.ToolArgsInvalid.String() || out.Refusal.Details["field"] != tc.field || out.Refusal.Details["reason"] != tc.reason {
+				t.Fatalf("want %s at %s, got %+v", tc.reason, tc.field, out.Refusal)
+			}
+		})
 	}
 }
 

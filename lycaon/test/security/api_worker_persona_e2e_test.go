@@ -84,8 +84,7 @@ func (p personaHarness) dispatch(t *testing.T, agentType, goal string, completed
 	t.Helper()
 	ctx := context.Background()
 	before := len(p.rec.AllRequests())
-	_, err := p.h.ToolRegistry.Run(ctx, "task", wiring.TaskToolArgs(agentType, goal),
-		p.h.CoordinatorToolContext(t, ctx, &p.parent, p.dir))
+	_, err := p.h.StartWorker(t, p.h.CoordinatorToolContext(t, ctx, &p.parent, p.dir), wiring.TaskToolArgs(agentType, goal))
 	testutil.FailErr(t, "task tool failed", err)
 	testutil.WaitFor(t, "the worker job completes and its outcome is delivered", func() bool {
 		wiring.FailOnEndedWorker(t, p.h, ctx, p.parent.ProjectID)

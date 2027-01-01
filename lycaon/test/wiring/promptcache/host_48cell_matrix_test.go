@@ -1039,11 +1039,11 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, cell hostCell) HostWo
 		return inv
 
 	case "worker_fanout":
-		// 4 coordinator sends in genuine Agent+Build (production deferred-tool
+		// 4 coordinator sends in genuine Agent+Build (production
 		// implement_investigate surface via WithDecider): (1) start 3 parallel
-		// repo-researcher workers, (2) wait for them before any finishes, (3) after
-		// the wake, finish plan item 1 and acknowledge all 3 durable results,
-		// (4) final closeout.
+		// repo-researcher workers, (2) wait for them on implement_park before
+		// they finish, (3) legitimate post-worker wake that closes the plan item
+		// and acknowledges the 3 durable results, (4) final completion closeout.
 		const expectedCoordSends = 4
 		const expectedWorkerSends = 6
 		const expectedSendsPerJob = 2
@@ -1152,13 +1152,21 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, cell hostCell) HostWo
 			case modelcall.ProducerCoordinator:
 				switch n {
 				case 1:
-					var starts []openAIToolCallSpec
-					for _, id := range []string{"a", "b", "c"} {
-						columns := wiring.TaskToolArgs(orchestration.ProfileRepoResearcher, fmt.Sprintf("Inspect worker_%s.go and report WorkerAnchor%s.", id, strings.ToUpper(id)))
-						columns["name"], columns["scope"] = "worker-"+id, map[string]any{"mode": "read"}
-						starts = append(starts, rowCall(wiring.RecordInsert("call_wf_"+id, recordrelations.Workers, columns)))
+					taskA := wiring.TaskToolArgs(orchestration.ProfileRepoResearcher, "Inspect worker_a.go and report WorkerAnchorA.")
+					taskA["name"] = "worker-a"
+					taskB := wiring.TaskToolArgs(orchestration.ProfileRepoResearcher, "Inspect worker_b.go and report WorkerAnchorB.")
+					taskB["name"] = "worker-b"
+					taskC := wiring.TaskToolArgs(orchestration.ProfileRepoResearcher, "Inspect worker_c.go and report WorkerAnchorC.")
+					taskC["name"] = "worker-c"
+					start := func(id string, columns map[string]any) openAIToolCallSpec {
+						call := wiring.WorkerStart(id, columns)
+						return openAIToolCallSpec{ID: call.ID, Name: call.Name, Args: call.Args}
 					}
-					writeResp(w, raw, fmt.Sprintf("msg_wf_%d", stepIdx), res, starts, "")
+					writeResp(w, raw, fmt.Sprintf("msg_wf_%d", stepIdx), res, []openAIToolCallSpec{
+						start("call_wf_a", taskA),
+						start("call_wf_b", taskB),
+						start("call_wf_c", taskC),
+					}, "")
 				case 2:
 					writeResp(w, raw, fmt.Sprintf("msg_wf_%d", stepIdx), res, []openAIToolCallSpec{
 						{
@@ -1278,8 +1286,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, cell hostCell) HostWo
 
 		// Genuine Agent+Build across all 6 windows: WithDecider keeps
 		// implement_investigate at its 11 floor tools (~15,915 tokens, fitting
-		// legally inside 32K with 4,096 reserve), and the third send finishes the
-		// seeded plan item.
+		// legally inside 32K with 4,096 reserve), and turn 3 closes the seeded progress row p1 cleanly.
 		agentMode := api.SessionModeAgent
 		sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{
 			Mode:       &agentMode,

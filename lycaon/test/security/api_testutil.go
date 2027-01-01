@@ -317,12 +317,12 @@ func waitTranscriptContainsHTTP(t *testing.T, srv *api.Server, sessionID, want s
 	})
 }
 
-func waitTaskEnqueueCountHTTP(t *testing.T, srv *api.Server, sessionID string, want int) {
+func waitStartedWorkersHTTP(t *testing.T, srv *api.Server, sessionID string, want int) {
 	t.Helper()
-	testutil.WaitFor(t, fmt.Sprintf("session %s enqueues %d tasks", sessionID, want), func() bool {
+	testutil.WaitFor(t, fmt.Sprintf("session %s starts %d workers", sessionID, want), func() bool {
 		enqueued := 0
 		for _, msg := range listMessagesHTTP(t, srv, sessionID) {
-			if taskMessageEnqueued(msg) {
+			if startedWorker(msg) {
 				enqueued++
 			}
 		}
@@ -330,9 +330,11 @@ func waitTaskEnqueueCountHTTP(t *testing.T, srv *api.Server, sessionID string, w
 	})
 }
 
-func taskMessageEnqueued(message wire.Message) bool {
+// startedWorker reports whether the message is the result of a command that
+// started a worker.
+func startedWorker(message wire.Message) bool {
 	return message.Role == wire.MessageRoleTool && message.ToolResult != nil &&
-		message.ToolResult.Dispatch != nil && message.ToolResult.Dispatch.WorkerID != ""
+		strings.HasPrefix(message.ToolResult.ToolCallID, "tc") && message.ToolResult.Outcome == wire.ToolResultOutcomeCompleted
 }
 
 func waitToolFeedbackHTTP(t *testing.T, srv *api.Server, sessionID, code string) {

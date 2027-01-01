@@ -122,7 +122,7 @@ func enqueuePythonSubjectReviewer(t *testing.T, run *secretSinkRun, parent *api.
 		t.Helper()
 		tc := h.CoordinatorToolContext(t, ctx, parent, run.dir)
 		tc.Effects.Out = &tools.ToolInvocationOut{}
-		_, err := h.ToolRegistry.Run(ctx, "task", args, tc)
+		_, err := h.StartWorker(t, tc, args)
 		testutil.FailErr(t, "start worker", err)
 		if tc.Effects.Out.Dispatch == nil {
 			t.Fatal("task returned no dispatch")
