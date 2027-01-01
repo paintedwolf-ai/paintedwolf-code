@@ -173,7 +173,10 @@ func MapErrorToNFSStatus(err error) nfs.NFSStatus {
 }
 
 func mapSentinelStatus(err error) (nfs.NFSStatus, bool) {
+	var preparing *layeredfs.GitPreparingError
 	switch {
+	case errors.As(err, &preparing):
+		return nfs.NFSStatusJukebox, true
 	case errors.Is(err, ErrBadCookie):
 		return nfs.NFSStatusBadCookie, true
 	case errors.Is(err, ErrQueueFull),
