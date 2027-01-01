@@ -429,7 +429,6 @@ func Label(name string) string {
 
 var chatItems = map[string]string{
 	"message_coordinator": "note",
-	"request_decision":    "question",
 }
 
 // ChatItemValues lists every chat item a catalog entry may declare.
@@ -700,9 +699,7 @@ func SessionStep(name string) string {
 	return sessionSteps[strings.ToLower(strings.TrimSpace(name))]
 }
 
-var suppressSubjectDetailSet = map[string]struct{}{
-	"answer_decision": {},
-}
+var suppressSubjectDetailSet = map[string]struct{}{}
 
 // SuppressSubjectDetail reports whether SubjectTitle keeps only the subject line for name.
 func SuppressSubjectDetail(name string) bool {
