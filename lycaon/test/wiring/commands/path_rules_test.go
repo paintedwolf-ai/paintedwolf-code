@@ -2,6 +2,7 @@ package commands
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -22,6 +24,7 @@ import (
 const (
 	plainText  = "the plain word"
 	closedText = "the closed word"
+	newText    = "the new word"
 )
 
 // boxFiles are a folder with one file that the rules of a test close.
@@ -311,6 +314,7 @@ func TestPathRulesSettleAWholeCommandBeforeItsFirstChange(t *testing.T) {
 	files := map[string]string{
 		"one/open.txt": plainText + "\n", "two/open.txt": plainText + "\n", "two/key.txt": closedText + "\n",
 		"first.txt": plainText + "\n", "second.txt": closedText + "\n", "into/kept.txt": plainText + "\n",
+		"change.patch": replacement("first.txt", plainText) + replacement("second.txt", closedText),
 	}
 	links := map[string]string{"one/linked.txt": "../second.txt", "alias.txt": "first.txt"}
 	for _, tc := range []struct {
@@ -331,6 +335,23 @@ func TestPathRulesSettleAWholeCommandBeforeItsFirstChange(t *testing.T) {
 		{"copy", "cp -r one two into", "two/key.txt", []string{"two/key.txt"}, "into/two/key.txt", closedText},
 		{"copy to a closed place", "cp first.txt second.txt into", "into/second.txt", []string{"into/second.txt"}, "into/second.txt", closedText},
 		{"copy two closed files", "cp one/open.txt two/key.txt into", "[ot][nw][eo]/*", []string{"one/open.txt", "two/key.txt"}, "into/key.txt", closedText},
+		{"edit in place", "sed -i 's/plain\\|closed/new/' first.txt second.txt", "second.txt", []string{"second.txt"}, "second.txt", newText},
+		{"write to several", "printf 'the new word\\n' | tee first.txt second.txt", "second.txt", []string{"second.txt"}, "second.txt", newText},
+		{"mode", "chmod 755 first.txt second.txt", "second.txt", []string{"second.txt"}, "second.txt", closedText},
+		{"compress", "gzip first.txt second.txt", "second.txt", []string{"second.txt"}, "", ""},
+		{"compress to a closed place", "gzip first.txt second.txt", "second.txt.gz", []string{"second.txt.gz"}, "", ""},
+		{"create", "touch new.txt other.txt", "other.txt", []string{"other.txt"}, "", ""},
+		{"create folders", "mkdir new other", "other", []string{"other"}, "", ""},
+		{"remove folders", "rmdir empty/one empty/two", "empty/two", []string{"empty/two"}, "", ""},
+		{"remove what is found", "find one/open.txt two -name '*.txt' -delete", "two/key.txt", []string{"two/key.txt"}, "", ""},
+		{"patch", "patch -p1 < change.patch", "second.txt", []string{"second.txt"}, "second.txt", newText},
+		{"git apply", "git apply change.patch", "second.txt", []string{"second.txt"}, "second.txt", newText},
+		{"git move", "git mv first.txt second.txt into", "second.txt", []string{"second.txt"}, "into/second.txt", closedText},
+		{"git move to a closed place", "git mv first.txt second.txt into", "into/second.txt", []string{"into/second.txt"}, "into/second.txt", closedText},
+		{"git move folders", "git mv one two into", "two/key.txt", []string{"two/key.txt"}, "into/two/key.txt", closedText},
+		{"git remove", "git rm first.txt second.txt", "second.txt", []string{"second.txt"}, "", ""},
+		{"git remove what is below", "git rm -r into two", "two/key.txt", []string{"two/key.txt"}, "", ""},
+		{"git remove a folder", "git rm -r two", "two", []string{"two"}, "", ""},
 		{"link by its name", "cat alias.txt", "alias.txt", []string{"alias.txt"}, "", plainText},
 		{"link by its path", "cat ./alias.txt", "./alias.txt", []string{"alias.txt"}, "", plainText},
 		{"link by its full path", `cat "$PWD/alias.txt"`, "./alias.txt", []string{"alias.txt"}, "", plainText},
@@ -344,6 +365,10 @@ func TestPathRulesSettleAWholeCommandBeforeItsFirstChange(t *testing.T) {
 				s := p.program(t, tc.command, pathRule(tc.pattern, effect))
 				s.add(t, files)
 				s.link(t, links)
+				testutil.FailErr(t, "make the empty folders", errors.Join(os.MkdirAll(filepath.Join(s.dir, "empty/one"), 0o755), os.Mkdir(filepath.Join(s.dir, "empty/two"), 0o755)))
+				if strings.HasPrefix(tc.command, "git ") {
+					gittest.InitCommit(t, s.dir, "start")
+				}
 				c := ruledCall{s, func() error { return s.prompt(t.Context()) }}
 				before := s.entries(t)
 				var cards []string
@@ -398,17 +423,35 @@ func TestPathRulesSettleAWholeCommandBeforeItsFirstChange(t *testing.T) {
 	}
 }
 
-// entries are the names in the project.
+// replacement is a patch that gives the only line of a file the new text.
+func replacement(name, text string) string {
+	return fmt.Sprintf("--- a/%[1]s\n+++ b/%[1]s\n@@ -1 +1 @@\n-%[2]s\n+%[3]s\n", name, text, newText)
+}
+
+// entries are the names in the project, each with its mode and text.
 func (s *commandProgramSession) entries(t *testing.T) []string {
 	t.Helper()
 	var out []string
 	testutil.FailErr(t, "list the project", filepath.WalkDir(s.dir, func(path string, entry os.DirEntry, err error) error {
-		if err == nil && entry.Name() == ".paintedwolf" {
+		if err != nil {
+			return err
+		}
+		if entry.Name() == ".paintedwolf" || entry.Name() == ".git" {
 			return filepath.SkipDir
 		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		var text []byte
+		if info.Mode().IsRegular() {
+			if text, err = os.ReadFile(path); err != nil {
+				return err
+			}
+		}
 		rel, _ := filepath.Rel(s.dir, path)
-		out = append(out, rel)
-		return err
+		out = append(out, fmt.Sprintf("%s %s %q", rel, info.Mode(), text))
+		return nil
 	}))
 	return out
 }

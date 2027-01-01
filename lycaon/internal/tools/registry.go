@@ -701,8 +701,9 @@ func (tc ToolContext) RuleFolders() []pathrule.Folder {
 		here = append(here, root.Path)
 	}
 	if branch := strings.TrimSpace(tc.Source.WorkerBranchRoot); branch != "" {
-		copies, err := projectroot.BranchRootPaths(branch, tc.Source.Roots)
-		if err == nil && len(copies) == len(here) {
+		// A call is not bound to a branch whose record lacks a folder's ID, so
+		// every folder has its copy.
+		if copies, err := projectroot.BranchRootPaths(branch, tc.Source.Roots); err == nil {
 			here = copies
 		}
 	}

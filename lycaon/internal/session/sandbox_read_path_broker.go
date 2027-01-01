@@ -15,7 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
-	"github.com/lycaon/lycaon/internal/settings"
 
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -75,12 +74,7 @@ func (b *WriteRootCheckpointBroker) authorizeReadPath(ctx context.Context, in co
 		}
 	}
 	// An ask rule needs an answer that was given for the path, not for a wider folder.
-	var userRules []gate.UserRule
-	var approvalMatches []hitl.ApprovalRuleMatch
-	if rule, ok := b.pathRule(ctx, call, proposed); ok {
-		approvalMatches = []hitl.ApprovalRuleMatch{approvalRuleMatch(rule)}
-		userRules = []gate.UserRule{{Category: string(settings.ApprovalCategoryPath), Pattern: rule.Pattern, Subject: proposed}}
-	}
+	userRules, approvalMatches := askedRules(b.pathRules(ctx, call, proposed), proposed)
 	ruled := len(userRules) > 0
 	if !ruled && pathgrant.CoversCanonicalTarget(pathgrant.Path{Path: in.SessionScratchRoot, Access: pathgrant.AccessRead, Tree: true}, proposed, pathgrant.AccessRead) {
 		return command.SandboxReadPathResult{Authorized: true, ProposedReadPath: proposed}, nil
@@ -100,7 +94,7 @@ func (b *WriteRootCheckpointBroker) authorizeReadPath(ctx context.Context, in co
 			if protectedTarget && confine.ClassifyBlockedWrite(pathgrant.Canonical(g.Path)).Kind == confine.WriteSubjectOrdinary {
 				continue
 			}
-			if ruled && !b.answersGuard(ctx, call, pathgrant.Canonical(g.Path), true, nil) {
+			if ruled && !b.answersGuard(ctx, call, g, approvalMatches, nil) {
 				continue
 			}
 			return command.SandboxReadPathResult{Authorized: true, ProposedReadPath: proposed}, nil

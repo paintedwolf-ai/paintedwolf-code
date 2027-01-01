@@ -370,6 +370,14 @@ func (r *applyRun) publish(sections []*applySection) error {
 		if r.index {
 			publishTC = (&fileMutation{ctx: r.ctx, p: r.p, tc: r.tc, repo: r.repo}).reviewContext(expected, nil)
 		}
+		steps := make([]mutation.PatchStep, 0, len(sections))
+		for _, s := range sections {
+			steps = append(steps, mutation.PatchStep{Target: s.target, Change: s.change})
+		}
+		publishTC, err := r.p.filesystem.ReviewPatch(r.ctx, publishTC, steps)
+		if err != nil {
+			return err
+		}
 		for _, s := range sections {
 			effect, err := r.p.filesystem.PublishPatchTarget(r.ctx, publishTC, s.target, s.change)
 			if effect.Wrote || effect.Removed {

@@ -97,6 +97,11 @@ func runPatch(inv *invocation) error {
 		inv.evidence = toolcontract.OperationEvidence{Kind: patchapply.EvidenceKind, EvidenceRef: patchapply.EvidenceRef(failures)}
 	}
 	inv.searchUnmatched(sections)
+	if !inv.flag("--dry-run") {
+		if err := inv.reviewPatch(sections); err != nil {
+			return err
+		}
+	}
 	for _, section := range sections {
 		if err := inv.publishPatchSection(section); err != nil {
 			return err
@@ -104,6 +109,20 @@ func runPatch(inv *invocation) error {
 	}
 	inv.reportUnmatched(sections)
 	return nil
+}
+
+func (inv *invocation) reviewPatch(sections []*patchSection) error {
+	steps := make([]PatchStep, 0, len(sections))
+	for _, section := range sections {
+		step := PatchStep{Target: section.target, Change: section.change}
+		for first := section; first != nil; first = first.from {
+			step.Target.Before = first.target.Before
+		}
+		steps = append(steps, step)
+	}
+	tc, err := inv.owners.ReviewPatch(inv.ctx, inv.tc, steps)
+	inv.tc = tc
+	return err
 }
 
 // searchUnmatched keeps what is known of each existing file in which a hunk

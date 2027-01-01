@@ -106,6 +106,8 @@ type ActionConfineInputs struct {
 	OverlayWriteRoots []string
 	// PathGrants contains active session and project path grants from the gate.
 	PathGrants []pathgrant.Path
+	// ApprovedAccess is what the person approved for this call alone.
+	ApprovedAccess []pathgrant.Path
 	// PathRules are the path rules that hold for the action.
 	PathRules           []pathrule.Rule
 	PolicyWriteGrants   []confine.ProtectedPathGrant
@@ -168,25 +170,37 @@ func ActionConfineRequest(in ActionConfineInputs) confine.Request {
 		req.LoopbackConnect = true
 		req.LoopbackConnectPorts = append([]uint16(nil), in.LoopbackConnectPorts...)
 	}
-	applyPathGrantsToRequest(&req, in.PathGrants)
+	applyPathGrantsToRequest(&req, slices.Concat(in.PathGrants, in.ApprovedAccess))
 	req.PathRules = openedPathRules(in)
 	return req
 }
 
-// openedPathRules are the path rules with what the person approved in them.
+// openedPathRules are the path rules with what the person approved in them. A
+// standing grant opens the rules that its card named, and an approval of this
+// call any that hold.
 func openedPathRules(in ActionConfineInputs) []pathrule.Rule {
 	if len(in.PathRules) == 0 {
 		return nil
 	}
-	grants := slices.Clone(in.PathGrants)
+	approved := slices.Clone(in.ApprovedAccess)
+	// The overlay repeats standing grants, without the rules that they name.
+	approve := func(grant pathgrant.Path) {
+		place := pathgrant.Canonical(grant.Path)
+		if !slices.ContainsFunc(in.PathGrants, func(standing pathgrant.Path) bool {
+			return standing.Access == grant.Access && pathgrant.Canonical(standing.Path) == place
+		}) {
+			approved = append(approved, grant)
+		}
+	}
 	for _, root := range in.OverlayWriteRoots {
-		grants = append(grants, pathgrant.Path{Path: root, Access: pathgrant.AccessWrite, Tree: true})
+		approve(pathgrant.Path{Path: root, Access: pathgrant.AccessWrite, Tree: true})
 	}
 	for _, path := range in.OverlayReadPaths {
-		grants = append(grants, pathgrant.Path{Path: path, Access: pathgrant.AccessRead})
+		approve(pathgrant.Path{Path: path, Access: pathgrant.AccessRead})
 	}
 	rules := slices.Clone(in.PathRules)
-	for _, grant := range grants {
+	for n, grant := range slices.Concat(in.PathGrants, approved) {
+		standing := n < len(in.PathGrants)
 		place := pathgrant.Canonical(grant.Path)
 		if place == "" {
 			continue
@@ -201,6 +215,9 @@ func openedPathRules(in ActionConfineInputs) []pathrule.Rule {
 			access = pathrule.Write
 		}
 		for i := range rules {
+			if standing && !grant.Answers([]string{rules[i].Named}) {
+				continue
+			}
 			if grant.Tree {
 				rules[i] = rules[i].Open(place, access)
 			} else {
