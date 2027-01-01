@@ -55,7 +55,7 @@ func (o *Owners) WritesReference(ctx context.Context, memory *toolcontract.Progr
 		return false
 	}
 	defer prepared.Close()
-	return prepared.ManagedWrite != nil || prepared.SecretWriteTools() != nil
+	return prepared.SecretWriteTools() != nil
 }
 
 // checkSedPlaces admits a sed that only puts its secrets whole into its

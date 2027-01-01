@@ -66,7 +66,7 @@ func TestCommandSecretVariableForms(t *testing.T) {
 		{name: "sed_every_line", command: `printf 'a=@@\nb=@@\n' > out.txt; sed -i "s|@@|$TK|" out.txt`, file: "a=" + value + "\nb=" + value + "\n"},
 		{name: "sed_quiet", command: `printf 'A=1\nKEY=@@\nB=2\n' | sed -n "s|@@|$TK|p;3q" > out.txt`, file: "KEY=" + value + "\n"},
 		{name: "sed_searches_address", command: `printf '@A@\n' | sed "s|@A@|$TK|; /a/d" > out.txt`, stop: opaque},
-		{name: "base64_large", command: `{ head -c 3000000 /dev/zero | tr '\0' a; echo "$TK"; } | base64 -w 0 > out.txt`, file: base64.StdEncoding.EncodeToString([]byte(strings.Repeat("a", 3000000) + value + "\n"))},
+		{name: "base64_large", command: `{ yes a | tr -d '\n' | head -c 3000000; echo "$TK"; } | base64 -w 0 > out.txt`, file: base64.StdEncoding.EncodeToString([]byte(strings.Repeat("a", 3000000) + value + "\n"))},
 
 		{name: "unquoted", command: `echo k=$TK > out.txt`, file: "k=" + value + "\n"},
 		{name: "printf", command: `printf 'k=%s\n' "$TK" > out.txt`, file: "k=" + value + "\n"},

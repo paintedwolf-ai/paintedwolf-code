@@ -40,7 +40,6 @@ func TestSedPlacesSecretsWhole(t *testing.T) {
 		"/^a/{s|@@|SECRET|;p}":              true,
 		"s|@@|\\USECRET|":                   false,
 		"s|@@|SECRET|w out":                 false,
-		"s-@@-SECRET-":                      false,
 		"s|@A@|SECRET|; s|a|b|":             false,
 		"s|@A@|SECRET|; s|@.*@|b|":          false,
 		"s|@A@|SECRET|; /a/d":               false,

@@ -43,13 +43,13 @@ func runBase64(inv *invocation) error {
 		defer release()
 	}
 	input := in.reader()
-	var chunk [32 << 10]byte
+	chunk := make([]byte, 32<<10)
 	if inv.flag("-d") {
 		if marks := inv.request.Marks; marks != nil {
 			refusal := toolrejection.RejectInvalidArguments(policycode.SecretValueOpaque, map[string]any{"opaque_operation": "base64 -d"})
 			input = marks.GuardInput(commandprogram.Streams{Input: input}, refusal).Input
 		}
-		_, err = io.CopyBuffer(inv.out, base64.NewDecoder(base64.StdEncoding.Strict(), base64WhitespaceReader{input}), chunk[:])
+		_, err = io.CopyBuffer(inv.out, base64.NewDecoder(base64.StdEncoding.Strict(), base64WhitespaceReader{input}), chunk)
 		var corrupt base64.CorruptInputError
 		if errors.As(err, &corrupt) || errors.Is(err, io.ErrUnexpectedEOF) {
 			inv.fail(1, "", "invalid input")
@@ -58,9 +58,9 @@ func runBase64(inv *invocation) error {
 		return err
 	}
 	if inv.request.Marks == nil {
-		return encodeBase64(inv.out, input, width, chunk[:])
+		return encodeBase64(inv.out, input, width, chunk)
 	}
-	return inv.encodeMarked(input, width, chunk[:])
+	return inv.encodeMarked(input, width, chunk)
 }
 
 // encodeMarked encodes what comes before the first secret as it arrives. All

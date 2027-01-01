@@ -103,17 +103,12 @@ func selectResolver(deps ExecuteDeps, tc tools.ToolContext, req *Request) Resolv
 		for _, op := range rr.Operands {
 			ids = append(ids, op.ID)
 		}
-		legacyDenied, ok := req.LegacyDeniedTools()
-		if !ok {
-			return nil, outsideSinkReject(req.Command, "command", "managed_write")
-		}
 		return tc.Effects.ResolveFileSecretWrite(ctx, tc, tools.FileSecretWriteRequest{
 			Command:           rr.Command,
 			TargetDisplayPath: rr.TargetDisplayPath,
 			TargetAbsPath:     rr.TargetAbsPath,
 			ReferenceIDs:      ids,
 			LineOriented:      rr.LineOriented,
-			LegacyDeniedTools: legacyDenied,
 		})
 	})
 }

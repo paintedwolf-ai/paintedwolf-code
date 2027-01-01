@@ -10,14 +10,15 @@ import (
 
 // FileSecretWriteRequest describes a validated managed-secret file write
 // deferred from a restricted native command sink (sed or yq) to the single
-// host resolution and file-screen boundary after admission succeeds.
+// host resolution and file-screen boundary after admission succeeds. Text is
+// a staged file whose references are resolved in place of ReferenceIDs.
 type FileSecretWriteRequest struct {
 	Command           string
 	TargetDisplayPath string
 	TargetAbsPath     string
 	ReferenceIDs      []string
 	LineOriented      bool
-	LegacyDeniedTools []string
+	Text              *CommandOutputText
 }
 
 // FileSecretWriteResolver resolves approved opaque managed references privately

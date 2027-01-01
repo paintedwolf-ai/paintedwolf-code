@@ -78,7 +78,6 @@ func checkSecretWriteDenials(
 	meta *Metadata,
 	profileID string,
 	bound toolcontract.BoundOperation,
-	command string,
 	writeTools []string,
 ) error {
 	if len(writeTools) == 0 {
@@ -92,8 +91,8 @@ func checkSecretWriteDenials(
 			OwnerRef:     bound.Definition().ReadOnlyFacts().Contract.Owner,
 			Data: map[string]any{
 				"tool":              toolName,
-				"command":           command,
-				"native_command":    command,
+				"command":           bound.Command(),
+				"native_command":    bound.Command(),
 				"profile":           profileID,
 				"reason":            reason,
 				"source_start_byte": inv.Span.StartByte,
@@ -136,6 +135,10 @@ func managedFileWriteResolver(secrets *Secrets) tools.FileSecretWriteResolver {
 		for i, id := range req.ReferenceIDs {
 			operands["ref_"+strconv.Itoa(i)] = secretmatch.ReferenceToken(id)
 		}
+		place, screened := secretcap.TextFragment, req.LineOriented
+		if req.Text != nil {
+			operands["text"], place, screened = req.Text.Text, req.Text.Place, true
+		}
 		resolution, err := secrets.secretResolver(ctx, operands, secretcap.ResolveContext{
 			ProjectID:     strings.TrimSpace(tc.Identity.ProjectID),
 			ChatSessionID: tc.ChatSessionID(),
@@ -147,8 +150,8 @@ func managedFileWriteResolver(secrets *Secrets) tools.FileSecretWriteResolver {
 		if err != nil {
 			return nil, secretReferenceReject(err)
 		}
-		if req.LineOriented {
-			if misplaced := resolution.Misplaced(operands, secretcap.TextFragment); misplaced != nil {
+		if screened {
+			if misplaced := resolution.Misplaced(operands, place); misplaced != nil {
 				resolution.Withhold(ctx)
 				resolution.Finish(ctx)
 				return nil, misplacedSecretReject(req.Command, misplaced)

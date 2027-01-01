@@ -120,8 +120,7 @@ func (r *Request) ToToolRequest() *tools.FileSecretWriteRequest {
 	for _, op := range ops {
 		ids = append(ids, op.ID)
 	}
-	legacyDenied, ok := r.LegacyDeniedTools()
-	if !ok {
+	if _, ok := r.LegacyDeniedTools(); !ok {
 		return nil
 	}
 	return &tools.FileSecretWriteRequest{
@@ -129,7 +128,6 @@ func (r *Request) ToToolRequest() *tools.FileSecretWriteRequest {
 		TargetDisplayPath: r.Target,
 		ReferenceIDs:      ids,
 		LineOriented:      r.LineOriented(),
-		LegacyDeniedTools: legacyDenied,
 	}
 }
 

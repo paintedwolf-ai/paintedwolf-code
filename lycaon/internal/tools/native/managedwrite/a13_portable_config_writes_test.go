@@ -284,9 +284,10 @@ func (h *a13Harness) wireProgramOwners(t *testing.T) {
 						if err != nil {
 							return command.NativePrepared{}, err
 						}
+						denied, _ := prepared.ManagedWrite.LegacyDeniedTools()
 						return command.NativePrepared{
 							Mode: prepared.Mode, Review: prepared.Review,
-							ManagedWrite: prepared.ManagedWrite.ToToolRequest(),
+							ManagedWrite: prepared.ManagedWrite.ToToolRequest(), SecretWriteTools: denied,
 							Invoke: func(ctx context.Context, admitted tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 								h.wrapFileSecretResolver(&admitted)
 								return prepared.InvokeOwner(ctx, admitted, streams)

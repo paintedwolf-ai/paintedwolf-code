@@ -84,7 +84,7 @@ type NativeEffect struct {
 	// PlacesSecrets says that the owner only places the secrets among its words.
 	PlacesSecrets bool
 	// SecretWriteTools are the older writing tools whose explicit denial also
-	// covers this write of a secret; ManagedWrite names its own.
+	// covers this write of a secret.
 	SecretWriteTools []string
 	TextPlace        secretcap.TextPlace
 }
@@ -141,11 +141,7 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 	if err := surface.ValidateOperation(bound); err != nil {
 		return result, err
 	}
-	writeCommand, writeTools := facts.Identity, effect.SecretWriteTools
-	if effect.ManagedWrite != nil {
-		writeCommand, writeTools = effect.ManagedWrite.Command, effect.ManagedWrite.LegacyDeniedTools
-	}
-	if err := checkSecretWriteDenials(ctx, e.Metadata, surface.profile, bound, writeCommand, writeTools); err != nil {
+	if err := checkSecretWriteDenials(ctx, e.Metadata, surface.profile, bound, effect.SecretWriteTools); err != nil {
 		return result, err
 	}
 	if effect.Stage.ExecutionID != invocation.Identity.ExecutionID || effect.Stage.OperationID != facts.Identity || len(effect.Stage.Argv) == 0 || !stageMatchesOperation(bound, effect.Stage.Argv) {
@@ -391,7 +387,7 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 	if err := e.recheckNativeOwnerAdmission(ctx, frame, surface.profile, bound, progressFacts, tc); err != nil {
 		return result, err
 	}
-	if effect.ManagedWrite != nil {
+	if effect.ManagedWrite != nil || effect.PlacesSecrets {
 		tc.Effects.ResolveFileSecretWrite = managedFileWriteResolver(e.Secrets)
 	}
 	if toolcontract.IsExternalLaunchForm(bound.Command()) {

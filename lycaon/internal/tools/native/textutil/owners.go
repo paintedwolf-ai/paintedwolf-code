@@ -202,8 +202,11 @@ func (p Prepared) RecordSourceRead(ctx context.Context) error {
 }
 
 // SecretWriteTools are the older writing tools whose denial in a profile also
-// covers a file edit that places a secret.
+// covers a file edit with a secret.
 func (p Prepared) SecretWriteTools() []string {
+	if denied, ok := p.ManagedWrite.LegacyDeniedTools(); ok {
+		return denied
+	}
 	if !p.PlacesSecrets || p.sed == nil || !p.sed.source.InPlace {
 		return nil
 	}
