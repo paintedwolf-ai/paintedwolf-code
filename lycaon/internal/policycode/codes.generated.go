@@ -305,6 +305,7 @@ var (
 	MoveNotFound                                = Code{"MOVE_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	MovePathDenied                              = Code{"MOVE_PATH_DENIED", api.ToolResultUiVisibilityBenign}
 	MoveSymlinkEscape                           = Code{"MOVE_SYMLINK_ESCAPE", api.ToolResultUiVisibilityBenign}
+	NoteReplyUnknown                            = Code{"NOTE_REPLY_UNKNOWN", api.ToolResultUiVisibilityBenign}
 	OperationAddressedSessionOnly               = Code{"OPERATION_ADDRESSED_SESSION_ONLY", api.ToolResultUiVisibilityBenign}
 	OptionalProtectedReadWithheld               = Code{"OPTIONAL_PROTECTED_READ_WITHHELD", api.ToolResultUiVisibilityBenign}
 	OrchestratePostureNoPlanWriter              = Code{"ORCHESTRATE_POSTURE_NO_PLAN_WRITER", api.ToolResultUiVisibilityNormal}
@@ -328,7 +329,6 @@ var (
 	OverlayPromotePreviewStale                  = Code{"OVERLAY_PROMOTE_PREVIEW_STALE", api.ToolResultUiVisibilityNormal}
 	OverlayPromoteResolutionsRequired           = Code{"OVERLAY_PROMOTE_RESOLUTIONS_REQUIRED", api.ToolResultUiVisibilityBenign}
 	OverlayPromoteSessionMismatch               = Code{"OVERLAY_PROMOTE_SESSION_MISMATCH", api.ToolResultUiVisibilityBenign}
-	OverlayPromoteSpill                         = Code{"OVERLAY_PROMOTE_SPILL", api.ToolResultUiVisibilityBenign}
 	OverlayPromoteTargetMismatch                = Code{"OVERLAY_PROMOTE_TARGET_MISMATCH", api.ToolResultUiVisibilityBenign}
 	OverlayPromoteTargetUnavailable             = Code{"OVERLAY_PROMOTE_TARGET_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	OverlayRebaseConflict                       = Code{"OVERLAY_REBASE_CONFLICT", api.ToolResultUiVisibilityBenign}
@@ -541,6 +541,7 @@ var (
 	SpecPostureStateForbidden                   = Code{"SPEC_POSTURE_STATE_FORBIDDEN", api.ToolResultUiVisibilityNormal}
 	SpecPostureStubRequired                     = Code{"SPEC_POSTURE_STUB_REQUIRED", api.ToolResultUiVisibilityNormal}
 	SpecPostureUnresolved                       = Code{"SPEC_POSTURE_UNRESOLVED", api.ToolResultUiVisibilityNormal}
+	SpendLimitHoldsWorkers                      = Code{"SPEND_LIMIT_HOLDS_WORKERS", api.ToolResultUiVisibilityBenign}
 	SshAgentIdentitiesRequested                 = Code{"SSH_AGENT_IDENTITIES_REQUESTED", api.ToolResultUiVisibilityBenign}
 	SshAgentUnavailable                         = Code{"SSH_AGENT_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	SshHostKeyChanged                           = Code{"SSH_HOST_KEY_CHANGED", api.ToolResultUiVisibilityBenign}
@@ -574,8 +575,6 @@ var (
 	TaskScopeReadMutationDenied                 = Code{"TASK_SCOPE_READ_MUTATION_DENIED", api.ToolResultUiVisibilityBenign}
 	TaskScopeWriteRequired                      = Code{"TASK_SCOPE_WRITE_REQUIRED", api.ToolResultUiVisibilityBenign}
 	TaskWorkerNameTaken                         = Code{"TASK_WORKER_NAME_TAKEN", api.ToolResultUiVisibilityBenign}
-	SpendLimitHoldsWorkers                      = Code{"SPEND_LIMIT_HOLDS_WORKERS", api.ToolResultUiVisibilityBenign}
-	NoteReplyUnknown                            = Code{"NOTE_REPLY_UNKNOWN", api.ToolResultUiVisibilityBenign}
 	TerminalCapReached                          = Code{"TERMINAL_CAP_REACHED", api.ToolResultUiVisibilityBenign}
 	TerminalControlUnknown                      = Code{"TERMINAL_CONTROL_UNKNOWN", api.ToolResultUiVisibilityBenign}
 	TerminalIdRequired                          = Code{"TERMINAL_ID_REQUIRED", api.ToolResultUiVisibilityBenign}

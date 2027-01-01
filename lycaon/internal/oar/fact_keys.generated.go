@@ -90,7 +90,6 @@ var (
 	KeyCanPageAct                               = NewFactKey[bool]("paintedwolf.can_page_act", oarcore.TypeBool)
 	KeyCanPageClose                             = NewFactKey[bool]("paintedwolf.can_page_close", oarcore.TypeBool)
 	KeyCanPageSnapshot                          = NewFactKey[bool]("paintedwolf.can_page_snapshot", oarcore.TypeBool)
-	KeyCanPreviewOverlay                        = NewFactKey[bool]("paintedwolf.can_preview_overlay", oarcore.TypeBool)
 	KeyCanRead                                  = NewFactKey[bool]("paintedwolf.can_read", oarcore.TypeBool)
 	KeyCanRecall                                = NewFactKey[bool]("paintedwolf.can_recall", oarcore.TypeBool)
 	KeyCanRenderView                            = NewFactKey[bool]("paintedwolf.can_render_view", oarcore.TypeBool)
@@ -117,6 +116,7 @@ var (
 	KeyCaptureProjectEscape                     = NewFactKey[bool]("paintedwolf.capture_project_escape", oarcore.TypeBool)
 	KeyCaptureSemanticOutput                    = NewFactKey[bool]("paintedwolf.capture_semantic_output", oarcore.TypeBool)
 	KeyCategories                               = NewFactKey[string]("paintedwolf.categories", oarcore.TypeString)
+	KeyChangeAction                             = NewFactKey[string]("paintedwolf.change_action", oarcore.TypeString)
 	KeyChangeAfterStop                          = NewFactKey[bool]("paintedwolf.change_after_stop", oarcore.TypeBool)
 	KeyChangeBySchemaObject                     = NewFactKey[bool]("paintedwolf.change_by_schema_object", oarcore.TypeBool)
 	KeyChangeConflictClause                     = NewFactKey[bool]("paintedwolf.change_conflict_clause", oarcore.TypeBool)
@@ -1122,7 +1122,6 @@ var generatedCanCallFactKeys = map[string]FactKey[bool]{
 	"can_page_act":         KeyCanPageAct,
 	"can_page_close":       KeyCanPageClose,
 	"can_page_snapshot":    KeyCanPageSnapshot,
-	"can_preview_overlay":  KeyCanPreviewOverlay,
 	"can_read":             KeyCanRead,
 	"can_recall":           KeyCanRecall,
 	"can_render_view":      KeyCanRenderView,
