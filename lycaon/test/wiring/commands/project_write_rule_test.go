@@ -69,6 +69,10 @@ func TestAProjectRuleHoldsForEveryDeclaredChange(t *testing.T) {
 	none := func(refusalWitness) string { return "" }
 	for _, w := range mutatingWitnesses(t, server.URL) {
 		t.Run(w.covers, func(t *testing.T) {
+			host := host
+			if w.covers == "external_exec" || w.covers == "terminal_open" {
+				host = newSandboxedProgramHost(t)
+			}
 			before, after, _, _ := runWitness(t, host, w, refusalMode{rules: none, decide: approveCard}, template)
 			changes := changedEntries("project", before.project, after.project)
 			before, after, held, offered := runWitness(t, host, w, refusalMode{rules: none, decide: approveCard,
@@ -84,6 +88,16 @@ func TestAProjectRuleHoldsForEveryDeclaredChange(t *testing.T) {
 			}
 		})
 	}
+}
+
+// newSandboxedProgramHost builds a host that holds started programs in the
+// sandbox, which is what keeps one from writing.
+func newSandboxedProgramHost(t *testing.T) *programHost {
+	t.Helper()
+	confinefixture.RequireRefusalReports(t)
+	t.Setenv("LYCAON_SANDBOX", "on")
+	admissiontest.Enable(t)
+	return newProgramHost(t, gate.PostureBalanced)
 }
 
 // writeProjectRule gives the project its own rule against the calls that when selects.
@@ -115,10 +129,7 @@ func TestAProjectRuleHoldsForPrograms(t *testing.T) {
 			source: "print(open('notes.txt').read())\nopen('notes.txt', 'w').write('changed')"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			confinefixture.RequireRefusalReports(t)
-			t.Setenv("LYCAON_SANDBOX", "on")
-			admissiontest.Enable(t)
-			p := newProgramHost(t, gate.PostureBalanced)
+			p := newSandboxedProgramHost(t)
 			if program.python {
 				requirePythonHTTPRuntime(t, &secretSinkRun{h: p.h})
 			}
