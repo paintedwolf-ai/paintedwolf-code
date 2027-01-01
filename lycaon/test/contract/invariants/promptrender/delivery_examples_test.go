@@ -180,9 +180,9 @@ func TestEveryShownDeliveryIsAccepted(t *testing.T) {
 		}
 	}
 	for _, want := range []citable{
-		{page: true},
+		{page: true}, {page: true, scan: true},
 		{file: true, program: true}, {file: true, scan: true, program: true},
-		{file: true, page: true, program: true}, {file: true, page: true, scan: true, program: true},
+		{file: true, page: true, scan: true, program: true},
 	} {
 		if covered[want] == 0 {
 			t.Errorf("no worker can cite exactly %+v; seen %v", want, covered)

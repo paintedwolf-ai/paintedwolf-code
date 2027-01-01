@@ -33,18 +33,20 @@ func (b *Binding) ToolKinds() map[string]string {
 }
 
 // MintedKinds maps every evidence kind to whether the reachable tools mint it,
-// directly or through a native operation command reaches.
+// directly or through a native operation command reaches. A command narrowed to
+// records and skills reads no project file, so its operations mint nothing.
 func (b *Binding) MintedKinds(reachable map[string]bool) (map[string]bool, error) {
 	operations, err := nativeOperations()
 	if err != nil {
 		return nil, err
 	}
+	readsFiles := toolcontract.HoldsTool("command", reachable)
 	out := map[string]bool{}
 	for kind := range b.KindShapeMap() {
 		out[kind] = false
 	}
 	for _, tool := range b.DeclaredToolNames() {
-		if !reachable[tool] && !(operations[tool] && toolcontract.CommandLanguageReachable(tool, reachable)) {
+		if !reachable[tool] && !(operations[tool] && readsFiles && toolcontract.CommandLanguageReachable(tool, reachable)) {
 			continue
 		}
 		if kind := b.ToolKind(tool); kind != "" {

@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance/ledgertest"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -148,6 +149,13 @@ func TestMintedKindsCountOperationsOnlyThroughCommand(t *testing.T) {
 	testutil.FailErr(t, "minted with command", err)
 	if !withCommand[held] || withCommand[sealed] || !withCommand[readKind] {
 		t.Fatalf("with read-only command: held %t sealed %t read %t", withCommand[held], withCommand[sealed], withCommand[readKind])
+	}
+	narrowed := toolcontract.NarrowedCommandMarks(true, func(form string) bool { return form == "cat" })
+	narrowed["command"] = true
+	withRecords, err := b.MintedKinds(narrowed)
+	testutil.FailErr(t, "minted with narrowed command", err)
+	if withRecords[readKind] || !withRecords[b.ToolKind("command")] {
+		t.Fatalf("with narrowed command: read %t command %t", withRecords[readKind], withRecords[b.ToolKind("command")])
 	}
 	withExec, err := b.MintedKinds(map[string]bool{"terminal_snapshot": true, "command": true, "command_external_exec": true})
 	testutil.FailErr(t, "minted with command external exec", err)
