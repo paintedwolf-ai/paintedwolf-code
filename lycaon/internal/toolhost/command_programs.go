@@ -174,6 +174,7 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 		owners := command.ProgramOwners{
 			PublishDocument: mutationOwners.Operations.Write.PublishAccepted,
 			DeclareLaunch:   mutationOwners.DeclareLaunchInputs,
+			ReviewRead:      t.reviewShellRead(),
 			SettleInvocation: func(ctx context.Context) error {
 				settled, err := records().End(ctx)
 				if err != nil {
@@ -330,4 +331,15 @@ func (t programOwnerTools) gitOperation() (func(*mutation.Owners) command.Native
 			return command.NativePrepared{Command: prepared.Command, Tool: tool, Mode: prepared.Mode, Review: prepared.Review, Invoke: prepared.InvokeOwner, LaunchesConfined: true}, nil
 		}}
 	}, nil
+}
+
+// reviewShellRead asks about a place that the shell looks at before a command
+// runs. The program's later commands read what a yes opens.
+func (t programOwnerTools) reviewShellRead() projectpaths.ReadReview {
+	if t.reviewRead == nil {
+		return nil
+	}
+	return func(ctx context.Context, tc tools.ToolContext, path string) (tools.ToolContext, error) {
+		return t.reviewRead(ctx, tc, tools.RedirectRead{Operator: "ls", Path: path, Closed: true, ForProgram: true})
+	}
 }

@@ -140,7 +140,9 @@ func CommandEgressIdentity(tctx ToolContext, toolName, commandLine string) confi
 type RedirectRead struct {
 	Operator, Path, At string
 	Closed             bool
-	Use                toolcontract.ReadUse
+	// ForProgram opens the place for the later commands of the program too.
+	ForProgram bool
+	Use        toolcontract.ReadUse
 }
 
 // ReadUse is what the current operation does with a file it reads.

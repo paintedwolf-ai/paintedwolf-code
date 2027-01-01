@@ -103,8 +103,13 @@ func (e *Boundary) reviewOutsideRead(ctx context.Context, tc tools.ToolContext, 
 		named := hitl.NamedReadsForStatement(action, result.Decision)
 		final, err := e.Approvals.awaitActionApproval(ctx, action, action.Invocation.Args, tc, result)
 		// Taking a lasting approval back must stop the next opening too.
-		if err == nil && read.At != "" && final.Result != nil && len(final.Result.GrantIDs) == 0 {
-			tc.Files.ProgramReads.OpenAt(named, read.At)
+		if err == nil && final.Result != nil && len(final.Result.GrantIDs) == 0 {
+			switch {
+			case read.At != "":
+				tc.Files.ProgramReads.OpenAt(named, read.At)
+			case read.ForProgram:
+				tc.Files.ProgramReads.Open(hitl.ProgramReads(action, result.Decision))
+			}
 		}
 		answered()
 		if err != nil {

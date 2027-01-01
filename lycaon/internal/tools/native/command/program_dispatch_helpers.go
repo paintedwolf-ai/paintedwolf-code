@@ -261,7 +261,7 @@ func (d *ProgramDispatcher) structuralDefinition(construct string) (toolcontract
 // it owns: child effect classification and publication of its own writes.
 func newProgramDispatcher(run *programRun, builtins map[string]commandprogram.OperationDispatcher, natives map[string]NativeOperation, paths *projectpaths.ProgramPaths, owners ProgramOwners) *ProgramDispatcher {
 	binder := commandprogram.CatalogBinder{}
-	dispatcher := &ProgramDispatcher{run: run, builtins: builtins, natives: natives, binder: binder, paths: paths, shared: &dispatchShared{}, bindFileIO: owners.BindFileIO, declareLaunch: owners.DeclareLaunch,
+	dispatcher := &ProgramDispatcher{run: run, builtins: builtins, natives: natives, binder: binder, paths: paths, shared: &dispatchShared{}, bindFileIO: owners.BindFileIO, reviewRead: owners.ReviewRead, declareLaunch: owners.DeclareLaunch,
 		effects: &childEffects{binder: binder, commands: run.commands, natives: natives, builtins: builtins}}
 	dispatcher.publication = &programPublication{run: run, children: dispatcher}
 	return dispatcher
@@ -273,8 +273,8 @@ func (d *ProgramDispatcher) Files() commandprogram.FrameFiles {
 	files := commandprogram.FrameFiles{
 		Globs: projectpaths.GlobFiles{Paths: d.paths, CheckRead: func(ctx context.Context, path string) error {
 			return d.run.checkFile(ctx, d.paths, "glob", path, false)
-		}},
-		Predicates: framePredicates{paths: d.paths, run: d.run},
+		}, Review: d.reviewRead},
+		Predicates: framePredicates{paths: d.paths, run: d.run, review: d.reviewRead},
 	}
 	if d.bindFileIO != nil {
 		paths := d.paths.Fork()

@@ -40,7 +40,7 @@ func (p *Publication) bindOutput(ctx context.Context, destination commandprogram
 				Data: map[string]any{"path": path, "operator": destination.Redirect.Operator},
 			}
 		}
-		if p.ReviewRoot == nil || !p.reviewable(err, path, true) || subErr != nil {
+		if p.ReviewRoot == nil || !projectpaths.Reviewable(p.Tools, err, path, true) || subErr != nil {
 			return bound, tc, err
 		}
 		tc, err = p.ReviewRoot(ctx, tc, destination.Invocation.Identity.ExecutionID, destination.Redirect.Operator, subject)
@@ -93,7 +93,7 @@ func (p *Publication) bindInput(ctx context.Context, operator, path, at string, 
 				Data: map[string]any{"path": path, "operator": operator},
 			}
 		}
-		if p.ReviewRead == nil || !p.reviewable(err, path, false) || subErr != nil {
+		if p.ReviewRead == nil || !projectpaths.Reviewable(p.Tools, err, path, false) || subErr != nil {
 			return bound, tc, err
 		}
 		tc, err = p.ReviewRead(ctx, tc, tools.RedirectRead{Operator: operator, Path: subject.Path, At: at, Closed: true, Use: use})
@@ -106,18 +106,6 @@ func (p *Publication) bindInput(ctx context.Context, operator, path, at string, 
 		tc, err = p.ReviewRead(ctx, tc, tools.RedirectRead{Operator: operator, Path: bound.Resolved.Abs, At: at, Use: use})
 	}
 	return bound, tc, err
-}
-
-// reviewable reports a refused absolute path outside the attached folders that
-// an approval could open. Worker branches and engine state never ask.
-func (p *Publication) reviewable(err error, path string, write bool) bool {
-	reject := toolrejection.AsToolReject(err)
-	if reject == nil || reject.Code != policycode.SurveyPathEscape || !filepath.IsAbs(path) {
-		return false
-	}
-	host := p.Tools.Host
-	return p.Tools.Source.WorkerBranchRoot == "" &&
-		!confine.ControlPlanePathDenied(path, write, host.SessionScratchDir, host.SessionOutputDir)
 }
 
 func (p *Publication) rebind(ctx context.Context, tc tools.ToolContext, path string, write bool) (projectpaths.BoundPath, tools.ToolContext, error) {
