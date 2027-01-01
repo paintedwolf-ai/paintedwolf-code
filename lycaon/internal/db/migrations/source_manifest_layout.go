@@ -3,7 +3,6 @@ package migrations
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	_ "embed"
 	"fmt"
 	"math"
@@ -28,7 +27,7 @@ var manifestLayoutMemoImplementation []byte
 func SourceManifestLayout() Part {
 	return Part{
 		Source: bytes.Join([][]byte{manifestLayoutImplementation, manifestLayoutSchema, manifestLayoutConverterImplementation, manifestLayoutMemoImplementation}, nil),
-		Apply:  sourcemanifest.Migrate, Validate: validateManifestLayout,
+		Apply:  sourcemanifest.Migrate, Validate: sourcemanifest.Validate,
 		Writes:       manifestLayoutWrites,
 		RetainedCopy: retainedManifestCopy(),
 	}
@@ -55,22 +54,6 @@ CROSS JOIN original.source_manifest_entries e ON e.chunk_id = c.chunk_id`,
 		// discarded entry just to discover candidates would defeat the rebuild.
 		After: []string{`INSERT OR IGNORE INTO source_blob_reclaim_queue SELECT sha256 FROM source_blob_objects`},
 	}
-}
-
-// validateManifestLayout requires every retained snapshot to list exactly
-// the files it counted, through one manifest per root.
-func validateManifestLayout(ctx context.Context, tx *sql.Tx) error {
-	var mismatched int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM source_snapshots s
-WHERE s.file_count != COALESCE((
-    SELECT SUM(m.entry_count) FROM source_snapshot_roots r JOIN source_manifests m ON m.id = r.manifest_id
-    WHERE r.snapshot_id = s.id), 0)`).Scan(&mismatched); err != nil {
-		return err
-	}
-	if mismatched != 0 {
-		return fmt.Errorf("%d retained snapshots lost entries in the manifest layout", mismatched)
-	}
-	return nil
 }
 
 // Budget retained rows, their indexes and sort copies using their actual

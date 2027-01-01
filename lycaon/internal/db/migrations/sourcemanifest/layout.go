@@ -58,6 +58,22 @@ func Migrate(ctx context.Context, tx *sql.Tx) error {
 	return nil
 }
 
+// Validate requires every retained snapshot to list exactly
+// the files it counted, through one manifest per root.
+func Validate(ctx context.Context, tx *sql.Tx) error {
+	var mismatched int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM source_snapshots s
+WHERE s.file_count != COALESCE((
+    SELECT SUM(m.entry_count) FROM source_snapshot_roots r JOIN source_manifests m ON m.id = r.manifest_id
+    WHERE r.snapshot_id = s.id), 0)`).Scan(&mismatched); err != nil {
+		return err
+	}
+	if mismatched != 0 {
+		return fmt.Errorf("%d retained snapshots lost entries in the manifest layout", mismatched)
+	}
+	return nil
+}
+
 type legacyRoot struct {
 	snapshotID, path string
 	ordinal          int64
