@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/call"
@@ -258,45 +259,84 @@ func PromptSource(sess *api.Session, task *api.WorkerTask) (string, toolcontract
 	return root, toolcontract.PythonSource{Worker: true, OnBranch: root != "", ReadOnly: !task.EffectiveScope().IsWrite()}
 }
 
-// BeforeWorkerWrite checks scope and reserves the target for this worker.
-func (m *Service) BeforeWorkerWrite(ctx context.Context, tctx tools.ToolContext, target tools.WorkerWriteTarget) error {
+// CheckWorkerScope refuses a change of path when the round only reads.
+func (m *Service) CheckWorkerScope(ctx context.Context, tctx tools.ToolContext, path string) error {
+	if m == nil || m.tasks == nil || strings.TrimSpace(tctx.Identity.WorkerJobID) == "" {
+		return nil
+	}
+	task, ok, err := m.tasks.ReadTask(ctx, tctx.Identity.WorkerJobID)
+	if err != nil {
+		return fmt.Errorf("read worker job scope: %w", err)
+	}
+	if !ok {
+		return nil
+	}
+	scope := task.EffectiveScope()
+	if scope.IsWrite() {
+		return nil
+	}
+	return &toolrejection.ToolReject{
+		Code: policycode.TaskScopeReadMutationDenied,
+		Data: map[string]any{
+			"path":       path,
+			"agent_type": strings.TrimSpace(task.AgentType),
+			"scope_mode": string(scope.Mode),
+		},
+	}
+}
+
+// BeforeWorkerWrite reserves the targets for this worker.
+func (m *Service) BeforeWorkerWrite(ctx context.Context, tctx tools.ToolContext, targets ...tools.WorkerWriteTarget) error {
 	if m == nil || strings.TrimSpace(tctx.Identity.WorkerJobID) == "" {
 		return nil
 	}
-	if target.Path == "" {
-		return nil
-	}
-	if m.tasks != nil {
-		task, ok, err := m.tasks.ReadTask(ctx, tctx.Identity.WorkerJobID)
-		if err != nil {
-			return fmt.Errorf("read worker job scope: %w", err)
-		}
-		if ok {
-			if scope := task.EffectiveScope(); !scope.IsWrite() {
-				return &toolrejection.ToolReject{
-					Code: policycode.TaskScopeReadMutationDenied,
-					Data: map[string]any{
-						"path":       target.Path,
-						"agent_type": strings.TrimSpace(task.AgentType),
-						"scope_mode": string(scope.Mode),
-					},
-				}
-			}
+	var paths []string
+	for _, target := range targets {
+		if target.RootID != "" {
+			paths = append(paths, target.Path)
 		}
 	}
 	sessionID := strings.TrimSpace(tctx.Identity.HandoffSessionID)
 	agent := strings.TrimSpace(tctx.Identity.HandoffAgentID)
-	if target.RootID == "" || sessionID == "" || agent == "" || m.calls == nil {
+	if len(paths) == 0 || sessionID == "" || agent == "" || m.calls == nil {
 		return nil
 	}
-	res, err := m.calls.Reserve(ctx, sessionID, []string{target.Path}, agent)
+	m.Touches.reserving.Lock()
+	defer m.Touches.reserving.Unlock()
+	res, err := m.calls.Reserve(ctx, sessionID, paths, agent)
 	if err != nil {
 		return err
 	}
-	for _, file := range res.Files {
-		m.Touches.reserve(tctx.Identity.WorkerJobID, tctx.Identity.WorkerRecordID, layeredfs.QualifiedPath{RootID: file.RootID, Rel: file.Path}, file.Holder)
+	for i, file := range res.Files {
+		m.Touches.reserve(tctx.Identity.WorkerJobID, tctx.Identity.WorkerRecordID, layeredfs.QualifiedPath{RootID: file.RootID, Rel: file.Path},
+			hold{holder: file.Holder, nested: file.Nested, added: file.Added, spelling: paths[i]}, tctx.Identity.ToolCallID)
 	}
 	return nil
+}
+
+// UnconfirmedWorkerWrite keeps the reservation of a change that may have landed.
+func (m *Service) UnconfirmedWorkerWrite(jobID, rootID, relPath string) {
+	if m != nil {
+		m.Touches.settleHold(jobID, layeredfs.QualifiedPath{RootID: rootID, Rel: relPath})
+	}
+}
+
+// EndWorkerCall releases what the call reserved for changes that did not land.
+func (m *Service) EndWorkerCall(ctx context.Context, tctx tools.ToolContext) {
+	job := strings.TrimSpace(tctx.Identity.WorkerJobID)
+	if m == nil || m.Touches == nil || job == "" || m.calls == nil {
+		return
+	}
+	m.Touches.reserving.Lock()
+	defer m.Touches.reserving.Unlock()
+	unused := m.Touches.endCall(job, tctx.Identity.ToolCallID)
+	if len(unused) == 0 {
+		return
+	}
+	sessionID, agent := strings.TrimSpace(tctx.Identity.HandoffSessionID), strings.TrimSpace(tctx.Identity.HandoffAgentID)
+	if err := m.calls.Release(context.WithoutCancel(ctx), sessionID, unused, agent); err != nil {
+		slog.WarnContext(ctx, "unused worker reservations were not released", "component", "worker_workspace", "job_id", job, "error", err)
+	}
 }
 
 // AfterWorkerWrite makes the committed path visible before publishing the board.
@@ -309,17 +349,32 @@ func (m *Service) AfterWorkerWrite(ctx context.Context, tctx tools.ToolContext, 
 	path := layeredfs.QualifiedPath{RootID: facts.RootID, Rel: facts.RelPath}
 	m.Touches.RecordTouch(job, path, tctx.Source.Roots, tctx.Source.ActiveRootID)
 	if tctx.Effects.Out != nil {
-		if display, outcome := m.Touches.overlap(job, path); outcome != "" {
+		claims := m.Touches.overlap(job, path)
+		var notices []guidance.RecordOutcomeNotice
+		for _, conflict := range claims.conflicts(m.changesCanLand) {
+			notices = append(notices, guidance.RecordOutcomeNotice{
+				Relation: recordrelations.PathReservations, RowID: claims.display, Outcome: conflict.Outcome(), Other: conflict.Nested,
+			})
+		}
+		if len(notices) > 0 {
 			tctx.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) {
-				out.Facts = out.Facts.WithRecordOutcomeNotices(guidance.RecordOutcomeNotice{
-					Relation: recordrelations.PathReservations, RowID: display, Outcome: outcome,
-				})
+				out.Facts = out.Facts.WithRecordOutcomeNotices(notices...)
 			})
 		}
 	}
 	if m.events != nil && strings.TrimSpace(tctx.Identity.ProjectID) != "" {
 		m.events.PublishBoard(ctx, strings.TrimSpace(tctx.Identity.ProjectID), strings.TrimSpace(tctx.Identity.HandoffSessionID))
 	}
+}
+
+// changesCanLand reports whether the changes of a job can still land. A job
+// that cannot be read counts as one whose changes can.
+func (m *Service) changesCanLand(jobID string) bool {
+	if m.tasks == nil {
+		return true
+	}
+	task, ok := m.tasks.Get(jobID)
+	return !ok || task == nil || task.ChangesCanLand()
 }
 
 // EnsureBranch ensures a write worker has an isolated branch.

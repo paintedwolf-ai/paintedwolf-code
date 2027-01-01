@@ -62,6 +62,17 @@ type Snapshot struct {
 	View                 workerstate.View
 	LatestResultRound    *workerrecords.Round
 	LatestChangedSettled *workerrecords.Round
+	// UnreadableResults are the handles of results nobody accounted for whose job cannot be read.
+	UnreadableResults []string
+}
+
+// ClearableResults are the unreadable results that keep the worker from
+// another round until they are acknowledged.
+func (s Snapshot) ClearableResults() []string {
+	if s.View.Reason != workerstate.ReasonResultUnread || !s.View.Admits(workerstate.OpAccount) {
+		return nil
+	}
+	return s.UnreadableResults
 }
 
 // Latest returns the worker's latest round, if any.
@@ -164,10 +175,22 @@ func (r Reader) read(ctx context.Context, actor workerrecords.Actor, w workerrec
 		LatestResultRound:    summary.LatestResult,
 		LatestChangedSettled: summary.LatestChangedSettled,
 	}
-	snap.Facts.ResultUnreadable = slices.ContainsFunc(summary.UnaccountedJobs, func(id string) bool { return jobs.unreadable[id] })
+	for _, id := range summary.UnaccountedJobs {
+		if !jobs.unreadable[id] {
+			continue
+		}
+		names, found, err := r.Records.NamesByJob(ctx, id)
+		if err != nil {
+			return Snapshot{}, err
+		}
+		snap.Facts.ResultUnreadable = true
+		if found && names.Handle != "" {
+			snap.UnreadableResults = append(snap.UnreadableResults, names.Handle)
+		}
+	}
 	if latest := summary.LatestRound; latest != nil {
 		if jobs.unreadable[latest.JobID] {
-			snap.Facts.InstructionsUnreadable = true
+			snap.Facts.LatestUnreadable = true
 		}
 		older, err := olderRounds(latest.Ordinal)
 		if err != nil {

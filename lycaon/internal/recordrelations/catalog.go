@@ -372,6 +372,7 @@ func (e Entry) validate() error {
 	if err := e.Watch.validate(); err != nil {
 		return err
 	}
+	e.Write.resolve()
 	if err := e.Write.validate(); err != nil {
 		return err
 	}

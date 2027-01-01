@@ -281,13 +281,13 @@ func TestWorkerWriteReservesThePathAsWrittenAndRefusesReadScopedMutation(t *test
 		t.Fatalf("failed reservation changed touches: err=%v paths=%v", err, service.Touches.Paths("job"))
 	}
 	jobs.task.Scope = &api.TaskScope{Mode: api.TaskScopeModeRead}
-	err := service.BeforeWorkerWrite(t.Context(), ctx, tools.WorkerWriteTarget{RootID: "root", Path: "other.txt"})
+	err := service.CheckWorkerScope(t.Context(), ctx, "other.txt")
 	var reject *toolrejection.ToolReject
 	if !errors.As(err, &reject) || reject.Code != policycode.TaskScopeReadMutationDenied || len(calls.paths) != 2 || len(service.Touches.Paths("job")) != 1 {
 		t.Fatalf("read worker changed touch/reservation err=%v calls=%+v", err, calls)
 	}
 	jobs.readErr = errors.New("job unreadable")
-	if err := service.BeforeWorkerWrite(t.Context(), ctx, tools.WorkerWriteTarget{RootID: "root", Path: "other.txt"}); !errors.Is(err, jobs.readErr) || len(calls.paths) != 2 || len(service.Touches.Paths("job")) != 1 {
+	if err := service.CheckWorkerScope(t.Context(), ctx, "other.txt"); !errors.Is(err, jobs.readErr) || len(calls.paths) != 2 || len(service.Touches.Paths("job")) != 1 {
 		t.Fatalf("a worker of unknown scope wrote: err=%v calls=%+v", err, calls)
 	}
 }

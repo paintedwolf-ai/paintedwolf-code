@@ -41,6 +41,9 @@ func runLn(inv *invocation) error {
 			return inv.usage(operands[0], "a target on the same volume as the link")
 		}
 	}
+	if err := missingFolder(bound.Resolved.Abs, link); err != nil {
+		return err
+	}
 	if err := inv.owners.Revisions.SaveDrafts(inv.ctx, inv.tc, to, false); err != nil {
 		return err
 	}

@@ -421,7 +421,8 @@ func TestReleasedWaitRefusalWhileProcessRunning(t *testing.T) {
 	}
 }
 
-// A lease recovered across a restart via RecoverWaitLeases.
+// A wait recovered across a restart ends as itself, and the turn that it starts
+// shows the worker's result once.
 func TestReleasedWaitLeaseRecoveredAcrossRestart(t *testing.T) {
 	ctx := context.Background()
 	storeDB := testdbfixture.Open(t, "wait-recover.db")
@@ -456,6 +457,6 @@ func TestReleasedWaitLeaseRecoveredAcrossRestart(t *testing.T) {
 		t.Fatal("expected recovered s14 sleep to end on worker completion")
 	}
 	loop2.Turns.WaitForAsyncTurns(ctx)
-	assertExactWake(t, "lease_recovered_across_restart", rec2, anchor.WorkerTaskFinished)
+	assertExactWake(t, "lease_recovered_across_restart", rec2, anchor.ID(WaitTriggerNextWorkerDone))
 	owed.assertShown(t, "job-after-restart")
 }

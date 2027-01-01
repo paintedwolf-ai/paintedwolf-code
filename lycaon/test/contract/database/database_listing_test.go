@@ -121,7 +121,7 @@ func TestDatabaseListingAuthority(t *testing.T) {
 			testutil.FailErr(t, "settle stale listing", err)
 			var out command.ProgramOutcome
 			testutil.FailErr(t, "decode stale listing", json.Unmarshal([]byte(raw), &out))
-			if out.Status != 1 || out.Stdout != "" || out.Stderr != "" || len(out.NonzeroExecutions) != 1 ||
+			if out.Status != 1 || out.Stdout != "" || out.Stderr == "" || len(out.NonzeroExecutions) != 1 ||
 				!out.NonzeroExecutions[0].OwnerInvoked || out.NonzeroExecutions[0].OutputPublishable ||
 				out.CompletedEffects != 0 || out.UncertainEffects != 0 || out.NativeGaps != 0 {
 				t.Fatalf("stale listing reached a different boundary: %+v", out)

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 )
 
@@ -48,6 +49,8 @@ type ReaderContext struct {
 	Reach  recordrelations.Reach
 	Guards GuardFacts
 	Clock  Clock
+	// Content reads what a check is about, as this reader sees it now.
+	Content progress.ContentNow
 }
 
 func (rc ReaderContext) nowUTC() time.Time {
@@ -85,6 +88,7 @@ func BindReaders(readers *recordrelations.Readers, within readScope) {
 	}
 	readers.Requirements = bindReader(within, ReadRequirements)
 	readers.WorkerDetails = bindReader(within, complete(ReadWorkerDetails))
+	readers.VerificationDetails = bindReader(within, complete(ReadVerificationDetails))
 	readers.DecisionDetails = bindReader(within, complete(ReadDecisionDetails))
 	readers.Elapsed = bindReader(within, complete(func(_ context.Context, rc ReaderContext, _ recordrelations.Request) ([]recordrelations.ElapsedRow, error) {
 		return ReadElapsed(rc), nil
@@ -139,6 +143,17 @@ func optString[T ~string](s T) *T {
 		return nil
 	}
 	return &s
+}
+
+func optBool(b *bool) *int64 {
+	if b == nil {
+		return nil
+	}
+	var v int64
+	if *b {
+		v = 1
+	}
+	return &v
 }
 
 func nullStrPtr(ns sql.NullString) *string {

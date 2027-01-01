@@ -1,0 +1,13 @@
+steps:
+  - when: "paintedwolf.closeout_worker_asking"
+    tool: "answer_decision"
+    say: "Answer with {% if load %}{{ load }}, then {% endif %}{{ call }}."
+  - when: "paintedwolf.closeout_result_unaccounted"
+    tool: "update_progress"
+    say: "Account for the handle with {% if load %}{{ load }}, then {% endif %}{{ call }} (`acknowledge_results`)."
+  - when: "paintedwolf.closeout_plan_open"
+    tool: "update_progress"
+    say: 'Record finished items with {% if load %}{{ load }}, then {% endif %}{{ call }} (`update`, state `"done"`, or `"na"` for work you will not do).'
+  - when: "paintedwolf.closeout_workers_active || paintedwolf.closeout_delivery_pending"
+    tool: "wait"
+    say: "Wait with {% if load %}{{ load }}, then {% endif %}{{ call }}."

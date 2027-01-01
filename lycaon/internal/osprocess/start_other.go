@@ -8,3 +8,6 @@ func StartTime(int) (int64, bool) { return 0, false }
 
 // CommandName has no process table source on this platform.
 func CommandName(int) (string, bool) { return "", false }
+
+// ParentPID has no process table source on this platform.
+func ParentPID(int) (int, bool) { return 0, false }

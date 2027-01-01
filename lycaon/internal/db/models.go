@@ -591,6 +591,8 @@ type EditorSavePins struct {
 type EventLog struct {
 	GlobalSeq        int64          `json:"global_seq"`
 	Epoch            string         `json:"epoch"`
+	SessionID        sql.NullString `json:"session_id"`
+	PayloadJson      sql.NullString `json:"payload_json"`
 	Kind             string         `json:"kind"`
 	TaskID           sql.NullString `json:"task_id"`
 	RequirementID    sql.NullString `json:"requirement_id"`
@@ -893,27 +895,6 @@ type InvocationProgramNodes struct {
 	Line         int64  `json:"line"`
 	ColumnNumber int64  `json:"column_number"`
 	State        string `json:"state"`
-}
-
-type InvocationProgramObjectives struct {
-	ProgramID         string `json:"program_id"`
-	SessionID         string `json:"session_id"`
-	RootSessionID     string `json:"root_session_id"`
-	TurnID            string `json:"turn_id"`
-	ObjectiveID       string `json:"objective_id"`
-	ToolCallID        string `json:"tool_call_id"`
-	ToolName          string `json:"tool_name"`
-	RunDisposition    string `json:"run_disposition"`
-	ArtifactKind      string `json:"artifact_kind"`
-	ArtifactIdentity  string `json:"artifact_identity"`
-	ArtifactVersion   string `json:"artifact_version"`
-	PredicateKind     string `json:"predicate_kind"`
-	PredicateChecker  string `json:"predicate_checker"`
-	PredicateSelector string `json:"predicate_selector"`
-	PredicateExpected string `json:"predicate_expected"`
-	DisplayName       string `json:"display_name"`
-	DeclaredAt        string `json:"declared_at"`
-	AdmittedAt        string `json:"admitted_at"`
 }
 
 type InvocationProgramOutputs struct {
@@ -1845,15 +1826,15 @@ type SessionProgress struct {
 	UpdatedAt       string `json:"updated_at"`
 	DocumentVersion int64  `json:"document_version"`
 	NextItemSeq     int64  `json:"next_item_seq"`
+	NextCheckSeq    int64  `json:"next_check_seq"`
 }
 
 type SessionProgressItems struct {
-	SessionID        string `json:"session_id"`
-	ItemID           string `json:"item_id"`
-	Ord              int64  `json:"ord"`
-	State            string `json:"state"`
-	Label            string `json:"label"`
-	VerificationJson string `json:"verification_json"`
+	SessionID string `json:"session_id"`
+	ItemID    string `json:"item_id"`
+	Ord       int64  `json:"ord"`
+	State     string `json:"state"`
+	Label     string `json:"label"`
 }
 
 type SessionScanBindings struct {
@@ -2615,30 +2596,6 @@ type VaultUnlocks struct {
 	UnlockedAt    string         `json:"unlocked_at"`
 	EndedAt       sql.NullString `json:"ended_at"`
 	EndReason     sql.NullString `json:"end_reason"`
-}
-
-type VerificationSettlements struct {
-	ProgramID            string        `json:"program_id"`
-	TerminalOccurrenceID string        `json:"terminal_occurrence_id"`
-	SessionID            string        `json:"session_id"`
-	RootSessionID        string        `json:"root_session_id"`
-	TurnID               string        `json:"turn_id"`
-	ObjectiveID          string        `json:"objective_id"`
-	ToolCallID           string        `json:"tool_call_id"`
-	ChildReceiptID       string        `json:"child_receipt_id"`
-	RunDisposition       string        `json:"run_disposition"`
-	ExecutionState       string        `json:"execution_state"`
-	ObservedVerdict      string        `json:"observed_verdict"`
-	ObjectiveDecision    string        `json:"objective_decision"`
-	ExitCode             sql.NullInt64 `json:"exit_code"`
-	AssertionSatisfied   sql.NullInt64 `json:"assertion_satisfied"`
-	SourceRevision       string        `json:"source_revision"`
-	SourceRootDigest     string        `json:"source_root_digest"`
-	Subject              string        `json:"subject"`
-	DetailRef            string        `json:"detail_ref"`
-	RefusalCode          string        `json:"refusal_code"`
-	DisplayName          string        `json:"display_name"`
-	SettledAt            string        `json:"settled_at"`
 }
 
 type WaitLeases struct {

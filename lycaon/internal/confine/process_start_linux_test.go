@@ -5,9 +5,11 @@ package confine
 import (
 	"os"
 	"os/exec"
+	"reflect"
 	"syscall"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"golang.org/x/sys/unix"
 )
@@ -64,16 +66,17 @@ func TestSupervisorReceivesTargetSettlementBeforeHelperExit(t *testing.T) {
 			testutil.FailErr(t, "relay", err)
 			output := helper.ExtraFiles[helperSettleFD-helperProfileFD]
 			defer func() { _ = output.Close() }()
-			want := 0
+			var want osprocess.Ended
 			if tc.report {
-				want = 3
+				want = osprocess.Ended{Count: 3, Names: []string{"node", "sleep"}}
 				fd, err := syscall.Dup(int(output.Fd()))
 				testutil.FailErr(t, "duplicate helper writer", err)
 				writeSettlement(fd, want, tc.code, tc.sig)
 			}
 			code, sig := finish(137, syscall.SIGKILL)
-			if code != tc.code || sig != tc.sig || SettledProcesses(engine) != want {
-				t.Fatalf("target status = %d/%v, want %d/%v and count %d", code, sig, tc.code, tc.sig, want)
+			ended := SettledProcesses(engine)
+			if code != tc.code || sig != tc.sig || !reflect.DeepEqual(ended, want) {
+				t.Fatalf("target status = %d/%v, want %d/%v and ended %v", code, sig, tc.code, tc.sig, want)
 			}
 		})
 	}

@@ -30,7 +30,7 @@ func TestRedirectExactStreamValidatesLengthAndPinnedBase(t *testing.T) {
 		for _, action := range []string{"replace", "append", "under", "over", "changed during review"} {
 			t.Run(size+"/"+action, func(t *testing.T) {
 				h := newHarness(t, map[string]string{"out": "original\n"})
-				target, err := h.owners.captureDestination(t.Context(), h.tc, h.invocation().Identity.ExecutionID, h.path("out"))
+				target, err := h.owners.captureDestination(t.Context(), h.tc, h.invocation().Identity.ExecutionID, h.path("out"), "out")
 				testutil.FailErr(t, "pin destination", err)
 				input := native.WriteInput{Path: target.abs, Exact: true, Source: strings.NewReader(payload), SourceBytes: int64(len(payload)),
 					Admission: native.WriteExecutionPinned, Destination: target.pin, Append: action == "append"}
@@ -143,7 +143,7 @@ func TestFileStagePublishPreservesLandedResultOnError(t *testing.T) {
 	h := newHarness(t, map[string]string{"out": "old\n"})
 	h.tc.Identity.ProjectID = "proj-1"
 	h.tc.Source.SourceMutations = failingStageSettlement{}
-	target, err := h.owners.captureDestination(t.Context(), h.tc, h.invocation().Identity.ExecutionID, h.path("out"))
+	target, err := h.owners.captureDestination(t.Context(), h.tc, h.invocation().Identity.ExecutionID, h.path("out"), "out")
 	testutil.FailErr(t, "pin destination", err)
 
 	spool, err := scratch.NewByteSpool()

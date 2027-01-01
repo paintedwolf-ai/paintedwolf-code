@@ -115,7 +115,7 @@ func (s *SQLStore) SetWorkerWorkspace(ctx context.Context, jobID, root, baseline
 		}
 		won = true
 		if start.Valid && start.String != "" {
-			if err := s.saveWorkspaceChangesTx(ctx, tx, root); err != nil {
+			if err := s.saveWorkspaceChangesTx(ctx, tx, jobID, root); err != nil {
 				return err
 			}
 		}

@@ -18,6 +18,7 @@
 #               row's message, and the identity columns a statement projects
 #               beside them; separate from evidence
 # untrusted     columns that may carry text the host did not write
+#               and the reading session did not write itself
 # persistable   rows may be copied into a root database
 # subject       records database only: the word for what the relation holds in the
 #               prompt's row for the session records, or none when it only qualifies other relations
@@ -41,10 +42,12 @@
 #               fields below it are still accounted), or dropped with the reason
 #               derived | echo | paging | prose | receipt | related | unhomed
 # outcome_notices
-#               what a caller is told of an outcome that did not give it the record alone
+#               what a caller is told of an outcome that did not give it the record alone;
+#               {other} is the row of somebody else that caused it
 # reader        none: no current tool reads the relation
 # write         optional write block declaring owner rules, admitted forms,
-#               column authority (agent | host) and optional shape, settle point
+#               column authority (agent | host) and optional shape, closed
+#               values and referenced row, settle point
 #               (commit | invocation_end), qualified Go service function and
 #               effect class (host_state | workspace | egress | credential)
 # Every entry states either fields or reader.
@@ -501,7 +504,7 @@ relations:
         review_of: agent
         shared_context: agent
         workflow_work_id: agent
-        stop: agent
+        stop: { authority: agent, values: [requested] }
         stop_reason: agent
         outcome: host
         round: host
@@ -529,7 +532,7 @@ relations:
           owner:
             - role: coordinator_workers
           forms: ["update(stop,stop_reason)"]
-          discriminator: { column: stop, values: [requested] }
+          discriminator: { column: stop }
           settles: commit
           service: github.com/lycaon/lycaon/internal/worker.(*WorkerRows).Apply
           effect: host_state
@@ -613,7 +616,11 @@ relations:
       outcome_notices:
         blocked: "held by another worker; not reserved"
         reserved_normalized: "stored under normalized path"
-        overlap_reserved: "reserved for you; another worker has changed this file in its own copy"
+        blocked_nested: "another worker holds {other}; not reserved"
+        overlap_reserved: "reserved for you; another worker has changed this path in its own copy"
+        overlap_nested: "reserved for you; another worker has changed {other} in its own copy"
+        changed: "a worker other than the one that holds it has changed this path in its own copy"
+        changed_nested: "a worker other than the one that holds it has changed {other} in its own copy"
       columns:
         path: agent
         root_id: host
@@ -628,6 +635,7 @@ relations:
           service: github.com/lycaon/lycaon/internal/call.(*ReservationRows).Apply
           effect: host_state
           stable_key: [path, task_id]
+          key_at_commit: true
           released_tools: [handoff_reserve]
         - id: path_reservations.release
           owner:
@@ -687,10 +695,11 @@ relations:
             - role: worker_leg
           forms: [insert]
           settles: commit
-          service: github.com/lycaon/lycaon/internal/findings.(*SQLStore).Append
+          service: github.com/lycaon/lycaon/internal/findings.(*RowService).Apply
           effect: host_state
+          ask: allowed
           stable_key: [finding_id]
-          id_column: finding_id
+          key_at_commit: true
           permanent_rows: true
           immutable_rows: true
           defaults: { ref: "" }
@@ -1341,6 +1350,127 @@ relations:
             - { store: main, table: event_log_state, contract: transactional }
             - { store: main, table: event_log_visibility_epochs, contract: transactional }
             - { store: main, table: task_visible_watermarks, contract: transactional }
+  plan:
+    database: records
+    kind: session
+    owner: progress
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    subject: plan
+    reader: none
+    write:
+      own_rows: true
+      columns:
+        id: host
+        label: agent
+        state:
+          authority: agent
+          values: [pending, done, na, optional]  # codegen:ProgressItemState
+        position: agent
+      operations:
+        - id: plan.insert
+          owner:
+            - role: coordinator_session
+          forms: [insert, insert_select]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/planrows.(*Service).Apply
+          effect: host_state
+          ask: allowed
+          stable_key: [id]
+          id_column: id
+          defaults: { state: pending }
+          permanent_rows: true
+          released_tools: [update_progress]
+        - id: plan.update
+          owner:
+            - role: coordinator_session
+          forms: ["update(label,state,position)"]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/planrows.(*Service).Apply
+          effect: host_state
+          ask: allowed
+          stable_key: [id]
+          permanent_rows: true
+          released_tools: [update_progress]
+  plan_checks:
+    database: records
+    kind: session
+    owner: progress
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    subject: none
+    reader: none
+    write:
+      own_rows: true
+      columns:
+        id: host
+        plan_id: agent
+        kind:
+          authority: agent
+          values: [page_count, transition, suite, exit_status]  # codegen:VerificationPredicateKind
+        artifact_kind:
+          authority: agent
+          values: [file, source_tree, deployment]  # codegen:VerificationArtifactKind
+        artifact_identity: agent
+        artifact_version: agent
+        selector: agent
+        checker: agent
+        action_selector: agent
+        expected: agent
+        minimum: agent
+        maximum: agent
+        superseded_by: host
+        decision: host
+        reason: host
+        receipt_id: host
+        same_content: host
+      operations:
+        - id: plan_checks.insert
+          owner:
+            - role: coordinator_session
+          forms: [insert, insert_select]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/planrows.(*Service).Apply
+          effect: host_state
+          ask: allowed
+          stable_key: [id]
+          id_column: id
+          defaults: { decision: unverified, reason: awaiting_receipt }
+          permanent_rows: true
+          immutable_rows: true
+          released_tools: [update_progress]
+  result_acknowledgements:
+    database: records
+    kind: session
+    owner: progress
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    subject: none
+    reader: none
+    write:
+      own_rows: true
+      columns:
+        task_id: { authority: agent, references: { relation: tasks, column: id } }
+      operations:
+        - id: result_acknowledgements.insert
+          owner:
+            - role: coordinator_session
+          forms: [insert, insert_select]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/session/progressclosure.(*AcknowledgementRows).Apply
+          effect: host_state
+          ask: allowed
+          stable_key: [task_id]
+          permanent_rows: true
+          immutable_rows: true
+          read_back_staged_only: true
+          released_tools: [update_progress]
   events:
     database: records
     kind: session
@@ -1466,6 +1596,16 @@ relations:
         - { store: main, table: history_pruned_bodies, contract: transactional }
       keys:
         - { columns: [id], stability: stable, disclosure: retained }
+  verification_details:
+    database: records
+    kind: session
+    owner: progress
+    evidence: { kind: none }
+    untrusted: [observed, note]
+    persistable: false
+    completeness: delivery_only
+    subject: none
+    reader: none
   decision_details:
     database: records
     kind: coordination

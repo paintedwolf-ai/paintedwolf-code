@@ -135,7 +135,7 @@ func (s *SQLStore) settleWorkerRoundTx(
 		}
 	}
 	if checkpointID != "" {
-		if err := s.saveWorkspaceChangesTx(ctx, tx, settledTask.WorkspaceRoot); err != nil {
+		if err := s.saveWorkspaceChangesTx(ctx, tx, jobID, settledTask.WorkspaceRoot); err != nil {
 			return settlementOutcome{}, err
 		}
 	}

@@ -119,6 +119,13 @@ func (p LaunchPlan) WithManagedGitSSHSocket(socket string) LaunchPlan {
 	return p
 }
 
+// leavesPrograms reports a command that a person let run without the sandbox. What
+// it starts belongs to that person's computer, as if it had been typed in a
+// terminal: once the command has ended by itself, it goes on.
+func (p LaunchPlan) leavesPrograms() bool {
+	return p.Confinement != nil && p.Confinement.HostExecution
+}
+
 // HostLaunch identifies a host-managed maintenance process.
 func HostLaunch(subject string) LaunchPlan {
 	return LaunchPlan{Kind: LaunchHostInternal, Subject: strings.TrimSpace(subject)}

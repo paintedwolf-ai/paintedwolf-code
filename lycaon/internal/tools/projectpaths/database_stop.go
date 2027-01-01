@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
@@ -37,7 +38,19 @@ var changeRefusals = map[recordrelations.WriteRefusalReason]string{
 	recordrelations.ReasonNotOwnWorker:        "change_row_unknown",
 	recordrelations.ReasonReferenceNotFound:   "change_row_unknown",
 	recordrelations.ReasonWorkerNotFound:      "change_row_unknown",
+	recordrelations.ReasonResultUnknown:       "change_row_unknown",
+	recordrelations.ReasonPathOutsideFolders:  "change_path_outside",
 	recordcommits.ReasonStopped:               "change_after_stop",
+
+	recordrelations.WriteRefusalReason(progress.WriteTooManyRows):          "change_too_many_items",
+	recordrelations.WriteRefusalReason(progress.WriteNoOpenItem):           "change_without_open_item",
+	recordrelations.WriteRefusalReason(progress.WritePendingAfterOptional): "change_pending_after_optional",
+	recordrelations.WriteRefusalReason(progress.WriteLabelInvalid):         "change_value_refused",
+	recordrelations.WriteRefusalReason(progress.WriteCheckInvalid):         "change_value_refused",
+	recordrelations.WriteRefusalReason(progress.WriteItemUnknown):          "change_row_unknown",
+	recordrelations.WriteRefusalReason(progress.WriteStaleBasis):           "change_from_old_rows",
+	recordrelations.WriteRefusalReason(progress.WriteNoWorkflow):           "change_without_workflow",
+	recordrelations.WriteRefusalReason(progress.WriteReportTurn):           "change_on_report_turn",
 }
 
 // DatabaseStop attributes only this invocation. No replay or target is
@@ -166,12 +179,16 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 			if len(invalid.Accepts) > 0 {
 				data["database_accepts"] = invalid.Accepts
 			}
-			if invalid.Reason != "" {
-				if fact, ok := changeRefusals[recordrelations.WriteRefusalReason(invalid.Reason)]; ok {
-					data[fact] = true
-				} else {
-					data["plan_reason"] = invalid.Reason
-				}
+			if fact, ok := changeRefusals[recordrelations.WriteRefusalReason(invalid.Reason)]; ok {
+				data[fact] = true
+			}
+			switch progress.WriteRefusalReason(invalid.Reason) {
+			case progress.WriteLabelInvalid:
+				data["max_chars"] = progress.MaxAuthorLabelRunes
+			case progress.WriteTooManyRows:
+				data["max_rows"] = progress.MaxAuthorProgressRows
+			default:
+				// The other reasons state no bound.
 			}
 			if invalid.RowID != "" {
 				data["plan_row_id"] = invalid.RowID

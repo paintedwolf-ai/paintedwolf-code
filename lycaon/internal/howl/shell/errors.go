@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -130,19 +131,26 @@ func (e *StatementError) Unwrap() error { return e.Err }
 type failure struct {
 	kind  ErrorKind
 	cause error
+	// said is the host's own statement of the cause. A raw diagnostic has none.
+	said string
 }
 
-func (e *failure) Error() string { return string(e.kind) }
+func (e *failure) Error() string { return cmp.Or(e.said, string(e.kind)) }
 func (e *failure) Unwrap() error { return e.cause }
 func classify(kind ErrorKind, err error) error {
 	if err == nil {
 		return nil
 	}
-	return &failure{kind, err}
+	return &failure{kind: kind, cause: err}
 }
 
 // Classify gives a broker or lease error its kind where it is decided.
 func Classify(kind ErrorKind, err error) error { return classify(kind, err) }
+
+// State is Classify for a cause that the host states in its own words.
+func State(kind ErrorKind, said string) error {
+	return &failure{kind: kind, cause: errors.New(said), said: said}
+}
 
 func fail(kind ErrorKind, msg string) error { return classify(kind, errors.New(msg)) }
 

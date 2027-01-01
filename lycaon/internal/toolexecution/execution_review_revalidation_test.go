@@ -179,16 +179,6 @@ func (m *separateReviewHITL) RequestCheckpoint(ctx context.Context, request hitl
 	return m.asyncHITL.RequestCheckpoint(ctx, request)
 }
 
-// standsFor is a record service whose requests stand for one tool.
-type standsFor struct {
-	recordcommits.Service
-	tool string
-}
-
-func (s standsFor) Act(recordrelations.WriteRequest) (string, map[string]any, error) {
-	return s.tool, map[string]any{}, nil
-}
-
 // A row that stands for a tool is applied by the rules that hold at its commit,
 // whether the commit waited for a person or for an earlier commit. An answer
 // that was given is not asked for again. This holds for every tool that a
@@ -328,12 +318,6 @@ func newRuledCommit(t *testing.T, tool string) *ruledCommit {
 	w.folder.Store(&w.root)
 	w.bench = recordcommitstest.New(t, "task")
 	w.bench.After = recordcommitstest.Never
-	w.bench.Serve = func(name string, base recordcommits.Service) recordcommits.Service {
-		if name == recordcommitstest.Findings {
-			return standsFor{base, tool}
-		}
-		return base
-	}
 	w.bench.Faults.OnRollback = func() {
 		select {
 		case w.held <- struct{}{}:
@@ -352,7 +336,7 @@ func newRuledCommit(t *testing.T, tool string) *ruledCommit {
 	registry := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register the committing tool", registry.Register(committingTool, func(ctx context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
 		call := w.bench.Store.Begin("task", "call", "task")
-		proposal, err := call.Propose(ctx, "row", findingRow("row"), tc.Host.RecordRequests.Admission())
+		proposal, err := call.Propose(ctx, "row", findingRow("row", tool), tc.Host.RecordRequests.Admission())
 		if err == nil {
 			_, err = call.Commit(ctx, proposal)
 		}
@@ -372,10 +356,10 @@ func newRuledCommit(t *testing.T, tool string) *ruledCommit {
 	return w
 }
 
-func findingRow(name string) []recordrelations.WriteRequest {
+func findingRow(name, tool string) []recordrelations.WriteRequest {
 	return []recordrelations.WriteRequest{{
 		Relation: recordrelations.SharedFindings, Service: recordcommitstest.Findings, Operation: "shared_findings.insert", Op: recordrelations.RequestInsert,
-		Columns: []string{"summary"}, Values: map[string]any{"finding_id": name, "summary": name}, ID: name, Settles: recordrelations.SettleCommit,
+		Columns: []string{"summary"}, Values: map[string]any{"finding_id": name, "summary": name}, ID: name, Settles: recordrelations.SettleCommit, Tool: tool,
 	}}
 }
 
@@ -392,7 +376,7 @@ func (w *ruledCommit) rule(t *testing.T, effect settings.ApprovalEffect) {
 func (w *ruledCommit) hold(t *testing.T) (release func()) {
 	t.Helper()
 	call := w.bench.Store.Begin("task", "earlier", "task")
-	proposal, err := call.Propose(t.Context(), "earlier", findingRow("earlier"), recordcommits.Admission{})
+	proposal, err := call.Propose(t.Context(), "earlier", findingRow("earlier", w.tool), recordcommits.Admission{})
 	testutil.FailErr(t, "propose the earlier commit", err)
 	pending, err := call.Prepare(t.Context(), proposal, "root", 1)
 	testutil.FailErr(t, "prepare the earlier commit", err)

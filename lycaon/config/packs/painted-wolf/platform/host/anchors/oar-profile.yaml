@@ -203,8 +203,6 @@ host_facts:
    type: bool
  - name: paintedwolf.closeout_surface
    type: bool
- - name: paintedwolf.progress_reconcile_needed
-   type: bool
  - name: paintedwolf.verify_required
    type: bool
  - name: paintedwolf.verifier_pass
@@ -257,7 +255,28 @@ host_facts:
    observation: True when the invocation's process was still running when observed.
  - name: paintedwolf.settled_processes
    type: int
-   observation: Number of live processes the host ended when a confined launch settled after the command's own process exited; zero while a job runs or when none remained.
+   observation: Number of processes that the finished invocation's commands had left running and that the host ended; zero while it runs, when none remained, and when they were left running on purpose.
+ - name: paintedwolf.settled_programs
+   type: list<string>
+   observation: Names of the programs counted in settled_processes, each once; empty when the kernel told none.
+ - name: paintedwolf.settled_sandboxed
+   type: bool
+   observation: True when a sandboxed command had left some of the ended processes.
+ - name: paintedwolf.settled_unsandboxed
+   type: bool
+   observation: True when a command without a sandbox had left some of the ended processes.
+ - name: paintedwolf.settled_at_end
+   type: bool
+   observation: True when some were ended because their sandboxed command had ended by itself.
+ - name: paintedwolf.settled_at_stop
+   type: bool
+   observation: True when some were ended because their command was stopped.
+ - name: paintedwolf.settled_at_time_limit
+   type: bool
+   observation: True when some were ended because their command reached its time limit.
+ - name: paintedwolf.output_left_open
+   type: bool
+   observation: True when a command without a sandbox ended by itself and a program it left running still has the command's output open, where the host keeps nothing more.
  - name: paintedwolf.refused_write_paths
    type: list<string>
    observation: Paths the kernel refused the invocation's processes for writing, at any layer; empty when none.
@@ -679,19 +698,37 @@ host_facts:
  - name: paintedwolf.change_not_permitted
    type: bool
    diagnostic: true
+ - name: paintedwolf.change_path_outside
+   type: bool
+   diagnostic: true
  - name: paintedwolf.change_row_unknown
    type: bool
    diagnostic: true
  - name: paintedwolf.change_value_refused
    type: bool
    diagnostic: true
+ - name: paintedwolf.change_from_old_rows
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.change_on_report_turn
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.change_pending_after_optional
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.change_too_many_items
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.change_without_open_item
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.change_without_workflow
+   type: bool
+   diagnostic: true
  - name: paintedwolf.database_accepts
    type: list<string>
    diagnostic: true
  - name: paintedwolf.database_trigger
-   type: string
-   diagnostic: true
- - name: paintedwolf.plan_reason
    type: string
    diagnostic: true
  - name: paintedwolf.plan_row_id
@@ -1556,9 +1593,6 @@ host_facts:
  - name: paintedwolf.fetch_budget_retry_after_seconds
    type: int
    diagnostic: true
- - name: paintedwolf.git_addressed_session_required
-   type: bool
-   diagnostic: true
  - name: paintedwolf.git_command_succeeded
    type: bool
    diagnostic: true
@@ -1891,6 +1925,72 @@ host_facts:
    type: bool
    diagnostic: true
  - name: paintedwolf.closeout_scan_failed
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.closeout_workers_unread
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.closeout_plan_unread
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.closeout_checks_unread
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.closeout_changes_undecided
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.closeout_worker_asking
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.closeout_prerequisite_failed
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.closeout_result_unaccounted
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.closeout_delivery_pending
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.closeout_workers_active
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.closeout_plan_open
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.closeout_check_unmet
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.closeout_action_required
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.closeout_state_changed
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.progress_open_labels
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.progress_open_omitted
+   type: int
+   diagnostic: true
+ - name: paintedwolf.progress_failed_checks
+   type: int
+   diagnostic: true
+ - name: paintedwolf.plan_item_added
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.plan_item_removed
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.plan_item_moved
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.plan_item_relabeled
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.plan_item_reopened
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.plan_check_changed
    type: bool
    diagnostic: true
  - name: paintedwolf.unmet_criteria
@@ -2779,6 +2879,12 @@ host_facts:
    type: string
    diagnostic: true
  - name: paintedwolf.worker_workspace_unreadable
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.worker_instructions_unreadable
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.worker_result_unreadable
    type: bool
    diagnostic: true
  - name: paintedwolf.worker_run_paused

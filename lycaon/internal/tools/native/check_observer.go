@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"strconv"
-	"time"
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
@@ -37,9 +36,9 @@ func (t *CheckObserver) ObserveCheck(ctx context.Context, tc tools.ToolContext, 
 	declared := resolved.Objective
 	switch {
 	case execution == "":
-		return t.measurePages(ctx, tc, declared)
+		return t.measurePages(ctx, tc, resolved)
 	case note == "":
-		return t.observeExecution(ctx, tc, declared, resolved.DeclaredAt, execution)
+		return t.observeExecution(ctx, tc, resolved, execution)
 	}
 	if t.ChildReceipt == nil || utf8.RuneCountInString(note) > maxInspectionNote {
 		return commandprogram.CheckObservation{}, fmt.Errorf("an inspection note has at most %d characters", maxInspectionNote)
@@ -51,7 +50,7 @@ func (t *CheckObserver) ObserveCheck(ctx context.Context, tc tools.ToolContext, 
 	if child.StartedAt.Before(resolved.DeclaredAt) {
 		return commandprogram.CheckObservation{}, errors.New("the execution started before the check was declared")
 	}
-	return t.publish(ctx, declared.Artifact, progress.VerificationObservation{Objective: declared, ReceiptID: execution, Method: progress.VerificationMethodManualInspection, InspectionNote: note})
+	return t.publish(ctx, declared.Artifact, progress.VerificationObservation{CheckID: resolved.CheckID, Objective: declared, ReceiptID: execution, Method: progress.VerificationMethodManualInspection, InspectionNote: note})
 }
 
 const maxInspectionNote = 256
@@ -64,13 +63,14 @@ func (t *CheckObserver) readChild(ctx context.Context, o progress.VerificationOb
 	return child, err
 }
 
-func (t *CheckObserver) measurePages(ctx context.Context, tc tools.ToolContext, objective progress.VerificationObjective) (commandprogram.CheckObservation, error) {
+func (t *CheckObserver) measurePages(ctx context.Context, tc tools.ToolContext, resolved objective.ResolvedObjective) (commandprogram.CheckObservation, error) {
+	o := resolved.Objective
 	var none commandprogram.CheckObservation
 	bounds := promptattach.Active().DocumentBounds()
 	if err := bounds.Validate(); err != nil {
 		return none, err
 	}
-	stream, err := t.Inputs.OpenNamedStream(ctx, tc, objective.Artifact.Identity, bounds.MaxBodyBytes)
+	stream, err := t.Inputs.OpenNamedStream(ctx, tc, o.Artifact.Identity, bounds.MaxBodyBytes)
 	if err != nil {
 		return none, err
 	}
@@ -82,11 +82,11 @@ func (t *CheckObserver) measurePages(ctx context.Context, tc tools.ToolContext, 
 	if int64(len(data)) > bounds.MaxBodyBytes || !bytes.HasPrefix(data, []byte("%PDF-")) {
 		return none, errors.New("the declared file is not a PDF the host can measure")
 	}
-	actual := objective.Artifact
+	actual := o.Artifact
 	actual.Version = stream.Revision.ContentSHA256
-	check := progress.VerificationObservation{ReceiptID: tc.Identity.ToolCallID, Objective: objective, Method: progress.VerificationMethodStructuralPDF}
-	if actual == objective.Artifact {
-		result, err := docext.New(bounds).Extract(ctx, docext.Request{Filename: objective.Artifact.Identity, MIME: "application/pdf", Bytes: data})
+	check := progress.VerificationObservation{CheckID: resolved.CheckID, ReceiptID: tc.Identity.ToolCallID, Objective: o, Method: progress.VerificationMethodStructuralPDF}
+	if actual == o.Artifact {
+		result, err := docext.New(bounds).Extract(ctx, docext.Request{Filename: o.Artifact.Identity, MIME: "application/pdf", Bytes: data})
 		if err != nil {
 			return none, err
 		}
@@ -105,16 +105,19 @@ func (t *CheckObserver) publish(ctx context.Context, actual progress.Verificatio
 	if err != nil {
 		return none, err
 	}
-	for _, r := range applied.Snapshot.Rows {
-		if r.ID == check.Objective.ItemID {
-			raw, err := literaljson.Marshal(r.Verification)
-			return commandprogram.CheckObservation{Text: string(raw), Passed: r.Verification.Decision.Status == api.VerificationDecisionVerified}, err
-		}
-	}
-	return none, errors.New("the progress row was removed while it was checked")
+	observed := applied.ObservedCheck
+	raw, err := literaljson.Marshal(struct {
+		CheckID uint64 `json:"check_id"`
+		// SupersededBy is set when the item has another check by now, which
+		// this result does not decide.
+		SupersededBy uint64 `json:"superseded_by,omitempty"`
+		*progress.VerificationRecord
+	}{observed.Record.CheckID, observed.SupersededBy, observed.Record})
+	return commandprogram.CheckObservation{Text: string(raw), Passed: observed.Record.Decision.Status == api.VerificationDecisionVerified}, err
 }
 
-func (t *CheckObserver) observeExecution(ctx context.Context, tc tools.ToolContext, o progress.VerificationObjective, declared time.Time, id string) (commandprogram.CheckObservation, error) {
+func (t *CheckObserver) observeExecution(ctx context.Context, tc tools.ToolContext, resolved objective.ResolvedObjective, id string) (commandprogram.CheckObservation, error) {
+	o, declared := resolved.Objective, resolved.DeclaredAt
 	var none commandprogram.CheckObservation
 	if t.ChildReceipt == nil || o.Predicate.Kind != progress.VerificationPredicateExitStatus || o.Artifact.Kind != progress.VerificationArtifactFile {
 		return none, errors.New("an execution answers a file's exit status check; add --inspection-note to record what was seen in it")
@@ -134,7 +137,7 @@ func (t *CheckObserver) observeExecution(ctx context.Context, tc tools.ToolConte
 	current := stream.Revision
 	actual := o.Artifact
 	actual.Version = current.ContentSHA256
-	check := progress.VerificationObservation{Objective: o, ReceiptID: id, Method: progress.VerificationMethodChildExit, Selector: receipt.Selector}
+	check := progress.VerificationObservation{CheckID: resolved.CheckID, Objective: o, ReceiptID: id, Method: progress.VerificationMethodChildExit, Selector: receipt.Selector}
 	for _, input := range receipt.Inputs {
 		if input.Role == toolcontract.SourceRevision && input.Path == current.Path && input.RootID == current.RootID && input.ContentSHA256 != "" && input.ContentSHA256 == o.Artifact.Version && input.Representation == current.Representation {
 			check.Executed = true

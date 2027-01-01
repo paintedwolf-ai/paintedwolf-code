@@ -562,7 +562,7 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	req, err := t.request(idxStr, vals)
+	req, rowid, err := t.request(idxStr, vals)
 	if err != nil {
 		return err
 	}
@@ -609,6 +609,9 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 		if column := t.missing(pinned); column != "" {
 			return &recordrelations.FilterRequiredError{Relation: t.rel.catalog.Name, Column: column}
 		}
+	}
+	if rowid != nil && c.showInserted(*rowid) {
+		return nil
 	}
 	rel, writable := t.writable()
 	var rows []recordrelations.ReadRow
@@ -673,6 +676,30 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 		c.args[i] = req.Equal[name]
 	}
 	return nil
+}
+
+// showInserted makes the row that this transaction inserted under rowid the only
+// one. Looking it up reads no saved row.
+func (c *cursor) showInserted(rowid int64) bool {
+	t := c.t
+	at := slices.IndexFunc(t.m.staging.mutations, func(r stagedRow) bool {
+		return r.on(t, rowid) && r.Op == recordrelations.RequestInsert
+	})
+	if at < 0 {
+		return false
+	}
+	row := t.m.staging.mutations[at]
+	if row.fromSaved {
+		t.m.savedReadCount[strings.ToLower(t.rel.object.Name)]++
+	}
+	values := make([]any, len(t.rel.catalog.Columns))
+	for i, col := range t.rel.catalog.Columns {
+		values[i] = recordrelations.CloneScalar(row.Values[col])
+	}
+	c.rows, c.rowIDs = []recordrelations.ReadRow{{Values: values, Untrusted: row.Copied}}, []int64{rowid}
+	c.offset, c.args, c.untrustedEligible = 0, nil, t.hasUntrustedRead()
+	c.observeRow()
+	return true
 }
 
 func (t *table) hasUntrustedRead() bool {

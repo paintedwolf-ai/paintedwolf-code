@@ -83,7 +83,7 @@ func (g *ProcessGroup) abort(err error) error {
 }
 
 func (g *ProcessGroup) start() error {
-	if err := g.command.Start(); err != nil {
+	if err := g.guard.start(g.command); err != nil {
 		return g.release(err)
 	}
 	if err := g.guard.onStarted(g.command, g.record); err != nil {

@@ -285,6 +285,4 @@ var tableLifetimes = map[string]tableLifetime{
 	"watch_query_retained_bodies":       cascadeOwnedBy("watch_query_subscriptions"),
 	"watch_table_revisions":             {Class: lifetimeForever, Reason: "monotonic revision per watched table"},
 	"watch_wake_work":                   {Class: lifetimeCache, Reason: "committed revisions awaiting the query engine"},
-	"invocation_program_objectives":     cascadeOwnedBy("sessions"),
-	"verification_settlements":          cascadeOwnedBy("sessions"),
 }

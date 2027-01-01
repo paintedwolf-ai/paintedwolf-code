@@ -508,6 +508,9 @@ func ToolRejectFromError(tool, worker, agent string, err error, handle ...string
 		}
 		if refusal.View.State == api.WorkerStateRecovering {
 			data["worker_workspace_unreadable"] = refusal.Recovery == workerstate.RecordUnavailable
+			data["worker_instructions_unreadable"] = refusal.View.Reason == workerstate.ReasonUnreadable
+			data["worker_result_unreadable"] = refusal.View.Reason == workerstate.ReasonResultUnread
+			data["unaccounted_handles"] = refusal.ClearableResults
 		}
 		switch refusal.Op {
 		case workerstate.OpCancel:

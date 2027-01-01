@@ -17,10 +17,12 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/egressgate"
+	"github.com/lycaon/lycaon/internal/errornode"
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/mutation"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // Transfer is one completed exchange's identity: the request body as sent
@@ -84,6 +86,9 @@ func (inv *invocation) capture(file *fileOperand) (*mutation.Destination, error)
 		return nil, nil
 	}
 	dest, err := inv.dests.Capture(inv.ctx, operand)
+	if missing := errornode.Direct[*projectpaths.UtilityError](err); missing != nil {
+		return nil, &curlFailure{code: writeFailed, message: missing.Error(), cause: err}
+	}
 	if err != nil {
 		return nil, err
 	}

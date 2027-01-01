@@ -10,6 +10,9 @@ import (
 	"modernc.org/sqlite/vtab"
 )
 
+// rowidColumn is the number SQLite gives the rowid in a constraint.
+const rowidColumn = -1
+
 // costMissing keeps a plan without a required value last. When SQLite has
 // no other plan, Filter reports the missing value instead of reading.
 const costMissing = 1e12
@@ -44,8 +47,19 @@ func (t *table) BestIndex(info *vtab.IndexInfo) error {
 	pinned := map[int]bool{}
 	var plan readPlan
 	arg := 0
+	_, writable := t.writable()
 	for i, c := range info.Constraints {
-		if !c.Usable || c.Op != vtab.OpEQ || pinned[c.Column] || c.Column < 0 || c.Column >= len(t.rel.object.Columns) {
+		if !c.Usable || c.Op != vtab.OpEQ || pinned[c.Column] || c.Column >= len(t.rel.object.Columns) {
+			continue
+		}
+		if c.Column == rowidColumn && writable {
+			pinned[c.Column] = true
+			info.Constraints[i].ArgIndex = arg
+			arg++
+			plan.Equal = append(plan.Equal, c.Column)
+			continue
+		}
+		if c.Column < 0 {
 			continue
 		}
 		if t.rel.object.Columns[c.Column].Type == "TEXT" && c.Collation != "" && c.Collation != "BINARY" {
@@ -100,7 +114,7 @@ func (t *table) planFirst(info *vtab.IndexInfo, plan *readPlan, arg int) {
 			limit = i
 		case c.Op == vtab.OpOFFSET && c.Usable:
 			offset = i
-		case c.ArgIndex < 0:
+		case c.ArgIndex < 0, c.Column == rowidColumn:
 			return
 		}
 	}
@@ -148,13 +162,14 @@ func (t *table) missing(pinned map[int]bool) string {
 	return ""
 }
 
-// request decodes a plan and its arguments.
-func (t *table) request(encoded string, vals []vtab.Value) (recordrelations.Request, error) {
+// request decodes a plan and its arguments. A rowid is not the reader's to
+// compare, so it is returned apart from the request.
+func (t *table) request(encoded string, vals []vtab.Value) (req recordrelations.Request, rowid *int64, err error) {
 	cols := t.rel.object.Columns
-	req := recordrelations.Request{Equal: map[string]any{}, Above: map[string]int64{}}
+	req = recordrelations.Request{Equal: map[string]any{}, Above: map[string]int64{}}
 	var plan readPlan
 	if err := json.Unmarshal([]byte(encoded), &plan); err != nil {
-		return req, fmt.Errorf("invalid record filter: %w", err)
+		return req, nil, fmt.Errorf("invalid record filter: %w", err)
 	}
 	args := len(plan.Equal) + len(plan.Patterns) + len(plan.Above)
 	for _, given := range []bool{plan.Limit, plan.Offset} {
@@ -163,11 +178,17 @@ func (t *table) request(encoded string, vals []vtab.Value) (recordrelations.Requ
 		}
 	}
 	if args != len(vals) {
-		return req, errors.New("invalid record filter")
+		return req, nil, errors.New("invalid record filter")
 	}
 	for i, col := range plan.Equal {
+		if col == rowidColumn {
+			if id, ok := vals[i].(int64); ok {
+				rowid = &id
+			}
+			continue
+		}
 		if col < 0 || col >= len(cols) {
-			return req, errors.New("invalid record filter")
+			return req, nil, errors.New("invalid record filter")
 		}
 		req.Equal[cols[col].Name] = vals[i]
 		if text, ok := vals[i].(string); ok && t.m.stated[text] {
@@ -181,7 +202,7 @@ func (t *table) request(encoded string, vals []vtab.Value) (recordrelations.Requ
 	}
 	for i, by := range plan.Above {
 		if by.Column < 0 || by.Column >= len(cols) {
-			return req, errors.New("invalid record filter")
+			return req, nil, errors.New("invalid record filter")
 		}
 		// A bound of another type orders by SQLite's rules, which SQLite applies.
 		if above, ok := vals[len(plan.Equal)+len(plan.Patterns)+i].(int64); ok && above > math.MinInt64 {
@@ -193,7 +214,7 @@ func (t *table) request(encoded string, vals []vtab.Value) (recordrelations.Requ
 	}
 	req.Columns = t.m.readCols[t.rel.object.Name]
 	if !plan.Limit {
-		return req, nil
+		return req, rowid, nil
 	}
 	count, whole := vals[len(plan.Equal)].(int64)
 	var skip int64
@@ -205,14 +226,14 @@ func (t *table) request(encoded string, vals []vtab.Value) (recordrelations.Requ
 	skip = max(skip, 0)
 	// SQLite reads a negative limit as no limit.
 	if !whole || count < 0 || count > math.MaxInt64-skip {
-		return req, nil
+		return req, rowid, nil
 	}
 	req.First = &recordrelations.First{Count: count + skip}
 	for _, by := range plan.Order {
 		if by.Column < 0 || by.Column >= len(cols) {
-			return req, errors.New("invalid record order")
+			return req, nil, errors.New("invalid record order")
 		}
 		req.First.By = append(req.First.By, recordrelations.Order{Column: cols[by.Column].Name, Desc: by.Desc})
 	}
-	return req, nil
+	return req, rowid, nil
 }
