@@ -463,19 +463,7 @@ func writeFilesystemRules(b *strings.Builder, c Confinement, deny, denyDir strin
 	if err != nil {
 		return err
 	}
-	// The path rules follow every allow. An allow for one exact operation
-	// outranks a deny for all writes, so the deny names those operations too.
-	for _, rule := range rules.pathRules {
-		expression := rule.compiled.Expression()
-		reads := []fsMatch{{regex: expression, except: rule.compiled.Approved(pathrule.Read), exceptEntries: rule.compiled.ApprovedEntries(pathrule.Read), layer: rule.layer(AccessRead)}}
-		writes := []fsMatch{{regex: expression, except: rule.compiled.Approved(pathrule.Write), exceptEntries: rule.compiled.ApprovedEntries(pathrule.Write), layer: rule.layer(AccessWrite)}}
-		rules.add(fsRule{op: opRead, matches: reads})
-		rules.add(fsRule{op: opStart, matches: reads})
-		for _, op := range []fsOperation{opWrite, opWriteData, opUnlink} {
-			rules.add(fsRule{op: op, matches: writes})
-		}
-		rules.add(fsRule{op: opUnlink, matches: literalMatches(rule.compiled.Folders(), rule.layer(AccessWrite))})
-	}
+	rules.closePathRules()
 	if err := rules.checkStringLengths(); err != nil {
 		return err
 	}
