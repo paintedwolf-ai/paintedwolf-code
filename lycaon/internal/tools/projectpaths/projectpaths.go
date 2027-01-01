@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
@@ -402,13 +401,8 @@ func resolveUnderAdmittedRoots(ctx context.Context, b *sandbox.Boundary, tctx to
 			check = b.AssertReadScope(ctx, root.Path, scopeRel, tctx.ProfileID())
 		}
 		if errors.Is(check, sandbox.ErrPathEscape) {
-			if reached := pathgrant.LeadsOutside(abs, workspaceRoots(tctx), op != sandbox.PathOpRead); reached != "" {
-				if reject := controlPlaneReject(tctx, reached, op); reject != nil {
-					return Resolved{}, reject
-				}
-				if granted, ok := resolveGranted(tctx, reached, op); ok {
-					return granted, nil
-				}
+			if granted, ok, err := resolveBeyondLink(tctx, abs, op); ok || err != nil {
+				return granted, err
 			}
 		}
 		if check != nil {

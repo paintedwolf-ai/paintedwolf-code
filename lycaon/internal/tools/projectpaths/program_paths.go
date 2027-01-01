@@ -318,6 +318,15 @@ func (p *ProgramPaths) bind(ctx context.Context, operand string, write bool, obs
 		}
 		return BoundPath{}, err
 	}
+	// A read follows a project link to the file outside that a grant opens. A
+	// link that is looked at as an entry stays itself.
+	if !write && !resolved.External && (observeEntry == nil || strings.HasSuffix(filepath.ToSlash(operand), "/")) {
+		if granted, ok, err := resolveBeyondLink(p.context, resolved.Abs, sandbox.PathOpRead); err != nil {
+			return BoundPath{}, err
+		} else if ok {
+			resolved = granted
+		}
+	}
 	return p.bindResolved(ctx, resolved, addressed, write)
 }
 
