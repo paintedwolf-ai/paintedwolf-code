@@ -2,11 +2,12 @@ package settings
 
 import (
 	"fmt"
-	"github.com/lycaon/lycaon/config"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/lycaon/lycaon/config"
 
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
