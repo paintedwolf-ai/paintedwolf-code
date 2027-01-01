@@ -124,10 +124,7 @@ func workerDispatchPairFrom(in WorkerDispatchRowInput) (workerDispatchPair, erro
 		toolArgs["agent_type"] = agentType
 	}
 	if brief != "" {
-		toolArgs["brief"] = map[string]any{
-			"goal":      brief,
-			"done_when": []string{"Return the completed assignment."},
-		}
+		toolArgs["brief"] = map[string]any{"goal": brief}
 	}
 	payload := map[string]any{
 		"job_id": jobID,

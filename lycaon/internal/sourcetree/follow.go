@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/pathnotice"
+	"github.com/lycaon/lycaon/internal/sourcecatalog"
 )
 
 // paneFolders is the open folders one pane shows. The kernel announces changes
@@ -15,6 +16,8 @@ type paneFolders struct {
 	set *pathnotice.Set
 	// at is guarded by View.mu.
 	at map[string]Address
+	// unavailable names the shown folders without a listing, guarded by View.mu.
+	unavailable []Address
 }
 
 type shownFolder struct {
@@ -27,7 +30,7 @@ type shownFolder struct {
 // the 30s ViewportInterests window because a stationary pane sends no requests).
 // Worker folders are left out: the worker's own changes announce themselves.
 func (v *View) Follow(ctx context.Context, pane string, shown *Presentation, start, end int64) error {
-	addresses, err := shown.openFolders(ctx, start, end)
+	addresses, unavailable, err := shown.openFolders(ctx, start, end)
 	if err != nil {
 		return err
 	}
@@ -47,6 +50,7 @@ func (v *View) Follow(ctx context.Context, pane string, shown *Presentation, sta
 	}
 	folders := make([]shownFolder, 0, len(addresses))
 	current.at = make(map[string]Address, len(addresses))
+	current.unavailable = unavailable
 	for _, address := range addresses {
 		root, ok := v.roots[address.Root]
 		if !ok {
@@ -168,8 +172,10 @@ func (v *View) refollow() {
 	v.relist(unread)
 }
 
-func (p *Presentation) openFolders(ctx context.Context, start, end int64) ([]Address, error) {
-	var folders []Address
+// openFolders names the folders open on rows start to end, and those of them
+// that show no listing because it could not be read.
+func (p *Presentation) openFolders(ctx context.Context, start, end int64) ([]Address, []Address, error) {
+	var folders, unavailable []Address
 	add := func(address Address, open bool) {
 		if open && address.WorkspaceKey == "" {
 			folders = append(folders, address)
@@ -179,7 +185,7 @@ func (p *Presentation) openFolders(ctx context.Context, start, end int64) ([]Add
 	for offset := start; offset < end; {
 		frame, err := p.Frame(ctx, FrameRequest{Offset: offset, Limit: int(min(end-offset, pagedview.MaxRows))})
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if offset == start {
 			for _, ancestor := range frame.Ancestors {
@@ -188,11 +194,14 @@ func (p *Presentation) openFolders(ctx context.Context, start, end int64) ([]Add
 		}
 		for _, row := range frame.Rows {
 			add(row.Address, row.Expanded && !row.Deleted)
+			if row.Kind == sourcecatalog.DirectoryUnavailable && row.Address.WorkspaceKey == "" {
+				unavailable = append(unavailable, row.Address)
+			}
 		}
 		if len(frame.Rows) == 0 {
 			break
 		}
 		offset += int64(len(frame.Rows))
 	}
-	return folders, nil
+	return folders, unavailable, nil
 }

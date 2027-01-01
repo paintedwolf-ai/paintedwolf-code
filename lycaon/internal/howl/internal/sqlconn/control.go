@@ -8,9 +8,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"modernc.org/sqlite"
 	lib "modernc.org/sqlite/lib"
+
+	"github.com/lycaon/lycaon/internal/howl/hardening"
 )
 
 const (

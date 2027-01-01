@@ -8,14 +8,11 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type citationGroundingAudit struct {
-	projectDir      string
-	projectRoots    []projectroot.RootRef
-	activeRootID    string
+	roots           evidence.CitationRoots
 	ev              evidence.Ledger
 	hints           *guidance.HintConfig
 	checks          []api.CitationGroundingCheck
@@ -33,11 +30,9 @@ func newCitationGroundingAudit(ctx context.Context, in WorkerSummaryEvalInput) (
 		}
 	}
 	return citationGroundingAudit{
-		projectDir:   strings.TrimSpace(in.ProjectDir),
-		projectRoots: append([]projectroot.RootRef(nil), in.ProjectRoots...),
-		activeRootID: strings.TrimSpace(in.ActiveRootID),
-		ev:           ev,
-		hints:        in.Hints,
+		roots: in.citationRoots(),
+		ev:    ev,
+		hints: in.Hints,
 	}, nil
 }
 
@@ -49,7 +44,7 @@ func (a *citationGroundingAudit) finish(traced bool, hintCode string, report Wor
 	}
 	guidance.FillObservedSamples(&out, a.ev)
 	if traced {
-		out.Findings = resolvedFindingsWire(a.projectDir, a.projectRoots, a.activeRootID, a.ev, report.Findings)
+		out.Findings = resolvedFindingsWire(a.roots, a.ev, report.Findings)
 		out.CitedURLs = append([]string(nil), report.CitedURLs...)
 	}
 	guidance.FillProseSamples(&out, a.proseDuplicates, a.proseAdvisories)
@@ -57,7 +52,7 @@ func (a *citationGroundingAudit) finish(traced bool, hintCode string, report Wor
 	return out
 }
 
-func resolvedFindingsWire(projectDir string, roots []projectroot.RootRef, activeRootID string, ev evidence.Ledger, findings []WorkerFinding) []api.CitationGroundingFinding {
+func resolvedFindingsWire(citationRoots evidence.CitationRoots, ev evidence.Ledger, findings []WorkerFinding) []api.CitationGroundingFinding {
 	if len(findings) == 0 {
 		return nil
 	}
@@ -66,7 +61,6 @@ func resolvedFindingsWire(projectDir string, roots []projectroot.RootRef, active
 	for i, f := range findings {
 		notes[i] = f.Note
 	}
-	citationRoots := evidence.CitationRoots{ProjectDir: projectDir, Roots: roots, ActiveRootID: activeRootID}
 	resolved := guidance.ResolveFindingsForWire(citationRoots, ev, inputs, notes)
 	out := make([]api.CitationGroundingFinding, 0, len(resolved))
 	for _, item := range resolved {

@@ -141,8 +141,8 @@ func TestTwoWorkersReuseObjectsConcurrentInitFailedImportAndGC(t *testing.T) {
 		t.Fatalf("w2 must not see w1's private file, got %v", err)
 	}
 
-	// Failed import leaves retryable ErrGitPending state, never a partially usable repo; concurrent
-	// lookups succeed on retry.
+	// Failed import leaves ErrGitPending, never a partially usable repo, until an operation of the host
+	// tries again.
 	var failOnce atomic.Bool
 	failOnce.Store(true)
 	mgr.cfg.FailObjectImportHook = func(vID, _ string) error {
@@ -155,6 +155,8 @@ func TestTwoWorkersReuseObjectsConcurrentInitFailedImportAndGC(t *testing.T) {
 	if _, err := coreRetry.Stat(layeredfs.QualifiedPath{RootID: "primary", Rel: ".git/HEAD"}); !errors.Is(err, layeredfs.ErrGitPending) {
 		t.Fatalf("expected ErrGitPending on injected import failure, got %v", err)
 	}
+	_, err = mgr.InitRepo(t.Context(), "view-retry", ".")
+	testutil.FailErr(t, "the host tries again", err)
 	var wg sync.WaitGroup
 	for i := 0; i < 6; i++ {
 		wg.Add(1)

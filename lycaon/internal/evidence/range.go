@@ -82,6 +82,10 @@ func LongestObservedRun(records []Record, path string, start, end int) (LineRang
 	return longest, longest.Start > 0
 }
 
+// ShowsText reports whether the record showed lines of the file at path. A page
+// served from a file, and a command that wrote it, show none.
+func ShowsText(rec Record, path string) bool { return !rec.Survey && len(observedLines(rec, path)) > 0 }
+
 // observedLines lists the lines a record observed for path.
 func observedLines(rec Record, path string) []LineRange {
 	claim, observed := claimedPath(rec, path)
@@ -172,12 +176,9 @@ func CoordinateSupport(rec Record, path string, start, end int) CoordinateFact {
 // prose: a bare word never names a path this way.
 func PathsEndingIn(ev Ledger, token string) []string {
 	token = NormalizeLedgerPath(token)
-	if token == "" || strings.HasPrefix(token, "@") || !strings.ContainsAny(token, "./") || strings.Trim(token, "./") == "" {
-		return nil
-	}
 	var out []string
 	for path, handles := range ev.ByPath {
-		if path != token && !strings.HasSuffix(path, "/"+token) {
+		if !pathEndsIn(path, token) {
 			continue
 		}
 		for _, handle := range handles {

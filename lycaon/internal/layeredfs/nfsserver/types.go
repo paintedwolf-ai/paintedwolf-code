@@ -6,8 +6,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/layeredfs"
 	nfs "github.com/willscott/go-nfs"
+
+	"github.com/lycaon/lycaon/internal/layeredfs"
 )
 
 // Default server bounds and protocol constants.
@@ -173,7 +174,10 @@ func MapErrorToNFSStatus(err error) nfs.NFSStatus {
 }
 
 func mapSentinelStatus(err error) (nfs.NFSStatus, bool) {
+	var preparing *layeredfs.GitPreparingError
 	switch {
+	case errors.As(err, &preparing):
+		return nfs.NFSStatusJukebox, true
 	case errors.Is(err, ErrBadCookie):
 		return nfs.NFSStatusBadCookie, true
 	case errors.Is(err, ErrQueueFull),

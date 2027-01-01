@@ -25,7 +25,7 @@ export type DisplayRow =
       key: string;
       depth: number;
     }
-  | { kind: "error"; key: string; depth: number; message: string };
+  | { kind: "unavailable"; key: string; depth: number };
 
 export type DisplayRowModel = StickyIndex & {
   readonly length: number;

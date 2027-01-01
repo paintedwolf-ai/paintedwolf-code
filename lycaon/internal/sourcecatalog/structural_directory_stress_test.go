@@ -37,8 +37,8 @@ func TestStressStructuralDirectoryMetadataBeyondResidentThreshold(t *testing.T) 
 				return err
 			}
 			item := pagedview.RangeItem[TreeItem]{Key: DirectoryOrder(name, true), Value: TreeItem{Path: name, Sequence: 1}, Weight: 2,
-				BaselineFingerprint: TreeRowFingerprint(name, "directory", false, false, ""),
-				Fingerprint:         TreeRowFingerprint(name, "directory", false, true, "").Combine(body)}
+				BaselineFingerprint: TreeRowFingerprint(name, "directory", false, false),
+				Fingerprint:         TreeRowFingerprint(name, "directory", false, true).Combine(body)}
 			if err := yield(item); err != nil {
 				return err
 			}

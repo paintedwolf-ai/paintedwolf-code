@@ -3,8 +3,9 @@ package nfsserver
 import (
 	"bytes"
 
-	"github.com/lycaon/lycaon/internal/layeredfs"
 	nfs "github.com/willscott/go-nfs"
+
+	"github.com/lycaon/lycaon/internal/layeredfs"
 )
 
 const (
