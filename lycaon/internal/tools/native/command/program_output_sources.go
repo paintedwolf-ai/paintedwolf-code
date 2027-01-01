@@ -11,7 +11,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/evidence"
-	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/howl/schema"
@@ -23,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command/messagereads"
 	"github.com/lycaon/lycaon/internal/tools/native/command/outputwindow"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 func resolveOutputMappings(ctx context.Context, recorder *invocation.SQLRecorder, run *programRun, mappings []toolcontract.StreamSourceMapping, streamLen int64) *commandprogram.MappingBuffer {
@@ -330,7 +330,7 @@ func loadCapturedSourceForPin(ctx context.Context, run *programRun, pin toolcont
 	if !ok {
 		return "", nil, nil, false
 	}
-	file, err := fseffect.OpenRead(location.Disk)
+	file, err := projectpaths.OpenForHost(location.Disk.Root, location.Disk.Rel)
 	if err != nil {
 		return "", nil, nil, false
 	}

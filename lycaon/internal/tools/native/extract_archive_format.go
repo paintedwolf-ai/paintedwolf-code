@@ -311,7 +311,7 @@ const (
 )
 
 func extractZipFile(sink extractSink, archive fseffect.Location, budget *extractBudget, guard entryGuard) error {
-	f, err := fseffect.OpenRead(archive)
+	f, err := projectpaths.OpenForHost(archive.Root, archive.Rel)
 	if err != nil {
 		return err
 	}
@@ -366,7 +366,7 @@ type bufferedTarFile struct {
 
 // extractTarFile extracts a plain, gzip, bzip2, xz or zstd tar stream.
 func extractTarFile(sink extractSink, archive fseffect.Location, format string, budget *extractBudget, guard entryGuard) error {
-	f, err := fseffect.OpenRead(archive)
+	f, err := projectpaths.OpenForHost(archive.Root, archive.Rel)
 	if err != nil {
 		return err
 	}

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -15,7 +16,7 @@ import (
 )
 
 // A refusal tells the app's own storage from any other place outside the
-// project, for reads and writes alike. A write into the project's own recovery
+// project, for reads and writes alike. A relative write that names a recovery
 // folder has its own refusal.
 func TestARefusalTellsTheAppsOwnStorageApart(t *testing.T) {
 	// The attached library and the project lie at different depths.
@@ -40,7 +41,7 @@ func TestARefusalTellsTheAppsOwnStorageApart(t *testing.T) {
 	} {
 		_, read := projectpaths.ResolveRead(t.Context(), nil, tc, path)
 		refusals := map[string]error{"read": read}
-		if path != own {
+		if filepath.IsAbs(path) || !strings.HasSuffix(path, own) {
 			_, refusals["write"] = projectpaths.ResolveWrite(t.Context(), nil, tc, path)
 		}
 		for use, err := range refusals {

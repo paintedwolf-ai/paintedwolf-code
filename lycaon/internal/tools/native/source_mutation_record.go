@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -202,7 +203,7 @@ func (e agentFileEvidence) text() (string, bool) {
 }
 
 func captureAgentFileAt(loc fseffect.Location, ctx context.Context, memory *toolcontract.ProgramMemory, retainBody bool) (agentFileEvidence, error) {
-	f, err := fseffect.OpenRead(loc)
+	f, err := projectpaths.OpenForHost(loc.Root, loc.Rel)
 	if os.IsNotExist(err) || errors.Is(err, os.ErrNotExist) {
 		return agentFileEvidence{}, nil
 	}

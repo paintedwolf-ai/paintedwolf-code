@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/syntaxhealth"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -428,7 +429,7 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 			if linkTarget, lerr := os.Readlink(to.Abs); lerr == nil {
 				sha = pythondocuments.SHA256Hex([]byte(linkTarget))
 			}
-		} else if f, err := fseffect.OpenRead(to.Location); err == nil {
+		} else if f, err := projectpaths.OpenForHost(to.Location.Root, to.Location.Rel); err == nil {
 			if streamed, hashErr := streamFileSHA256(ctx, f); hashErr == nil {
 				sha = streamed
 			}
@@ -609,7 +610,7 @@ func checkLocationRevision(
 	return checkEntryRevision(
 		ctx,
 		func() (os.FileInfo, error) { return os.Lstat(abs) },
-		func() (*os.File, error) { return fseffect.OpenRead(fseffect.Location{Root: rootDir, Rel: rel}) },
+		func() (*os.File, error) { return projectpaths.OpenForHost(rootDir, rel) },
 		func() (string, error) { return os.Readlink(abs) },
 		target,
 		base,
