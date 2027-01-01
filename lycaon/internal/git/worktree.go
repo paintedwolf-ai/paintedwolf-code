@@ -1,6 +1,7 @@
 package git
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -136,14 +137,15 @@ func (m *gitBranchManager) ListWorktrees(ctx context.Context, toplevel string) (
 	if err != nil {
 		return nil, err
 	}
-	out, code, err := gitexec.Run(ctx, dir, []string{"--no-optional-locks", "worktree", "list", "--porcelain", "-z"}, hermeticOpts(0))
+	var buf bytes.Buffer
+	diag, code, err := gitexec.RunTo(ctx, dir, []string{"--no-optional-locks", "worktree", "list", "--porcelain", "-z"}, hermeticOpts(0), &buf)
 	if err != nil {
 		return nil, err
 	}
 	if code != 0 {
-		return nil, fmt.Errorf("git worktree list failed: %s", strings.TrimSpace(string(out)))
+		return nil, fmt.Errorf("git worktree list failed: %s", strings.TrimSpace(string(diag)))
 	}
-	return parseWorktreePorcelainZ(out), nil
+	return parseWorktreePorcelainZ(buf.Bytes()), nil
 }
 
 // ErrWorktreeMismatch identifies a checkout that no longer matches its registration.
@@ -388,15 +390,4 @@ func parseWorktreePorcelainZ(out []byte) []WorktreeEntry {
 	}
 	flush()
 	return entries
-}
-
-func splitNonEmptyLines(s string) []string {
-	var out []string
-	for _, line := range strings.Split(s, "\n") {
-		line = strings.TrimSpace(line)
-		if line != "" {
-			out = append(out, line)
-		}
-	}
-	return out
 }

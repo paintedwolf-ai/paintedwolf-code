@@ -633,32 +633,30 @@ func releaseRefs(ctx context.Context, source string) ([]string, error) {
 	defer releaseSource()
 	networkCtx, cancel := gitNetworkContext(ctx)
 	defer cancel()
-	out, code, err := gitexec.Run(networkCtx, os.TempDir(), []string{"ls-remote", "--tags", "--refs", "--", source}, gitexec.Opts{
-		Profile: gitexec.ProfileNetwork, RemoteURL: source, Timeout: 10 * time.Minute,
-	})
-	if err != nil {
-		return nil, err
-	}
-	if code != 0 {
-		return nil, fmt.Errorf("git ls-remote: exit %d: %s", code, strings.TrimSpace(string(out)))
-	}
 	type releaseRef struct {
 		name    string
 		version *semver.Version
 	}
 	var releases []releaseRef
-	for _, line := range strings.Split(string(out), "\n") {
-		fields := strings.Fields(line)
+	diag, code, err := gitexec.RunLines(networkCtx, os.TempDir(), []string{"ls-remote", "--tags", "--refs", "--", source}, gitexec.Opts{
+		Profile: gitexec.ProfileNetwork, RemoteURL: source, Timeout: 10 * time.Minute,
+	}, func(line []byte) error {
+		fields := strings.Fields(string(line))
 		if len(fields) != 2 {
-			continue
+			return nil
 		}
 		name := strings.TrimPrefix(fields[1], "refs/tags/")
 		versionText := strings.TrimPrefix(name, "v")
-		version, err := parseCanonicalVersion(versionText)
-		if err != nil {
-			continue
+		if version, parseErr := parseCanonicalVersion(versionText); parseErr == nil {
+			releases = append(releases, releaseRef{name: name, version: version})
 		}
-		releases = append(releases, releaseRef{name: name, version: version})
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if code != 0 {
+		return nil, fmt.Errorf("git ls-remote: exit %d: %s", code, strings.TrimSpace(string(diag)))
 	}
 	sort.Slice(releases, func(i, j int) bool {
 		if releases[i].version.Equal(releases[j].version) {

@@ -55,8 +55,14 @@ func unsealedBranchTrees(ctx context.Context, configDir string, database db.DBTX
 	}
 	visitState := make(map[string]uint8)
 	for root := range selection.roots {
-		if hasVerifiedPublishedCheckpointWithState(ctx, configDir, root, visitState) ||
-			!branchTreeExistsOnDisk(configDir, root) && branchDeclaresPublishedCheckpoint(configDir, root) {
+		sealed, err := hasVerifiedPublishedCheckpointWithState(ctx, configDir, root, visitState)
+		if err == nil && !sealed && !branchTreeExistsOnDisk(configDir, root) {
+			sealed, err = branchDeclaresPublishedCheckpoint(ctx, configDir, root)
+		}
+		if err != nil {
+			return selection, fmt.Errorf("verify published checkpoint for worker %s: %w", root, err)
+		}
+		if sealed {
 			delete(selection.roots, root)
 		}
 	}

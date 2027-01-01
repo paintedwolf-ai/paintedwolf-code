@@ -35,7 +35,7 @@ func TestRecordWriterChunkingAndFailure(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	var got []string
-	w := recordWriter{ctx: ctx, cancel: cancel, consume: func(p []byte) error { got = append(got, string(p)); return nil }}
+	w := recordWriter{cancel: cancel, consume: func(p []byte) error { got = append(got, string(p)); return nil }}
 	for _, part := range []string{"one\x00tw", "o\x00", "\x00last", "\x00"} {
 		_, err := w.Write([]byte(part))
 		testutil.FailErr(t, "write chunk", err)
@@ -63,5 +63,62 @@ func TestRunRecordsConsumerFailure(t *testing.T) {
 	err = RunRecords(t.Context(), dir, []string{"rev-parse", "--show-toplevel"}, Opts{}, func([]byte) error { return nil })
 	if err == nil {
 		t.Fatal("accepted unterminated record")
+	}
+}
+
+func TestRunLinesBeyondCaptureBudget(t *testing.T) {
+	useBundledGit(t)
+	dir := t.TempDir()
+	initRepo(t, dir)
+	names := []string{"first.txt", "second.txt", "third.txt"}
+	for _, name := range names {
+		writeFile(t, dir, name, "body")
+	}
+	var got []string
+	collect := func(line []byte) error { got = append(got, string(line)); return nil }
+	args := []string{"ls-files", "--others", "--exclude-standard"}
+	_, code, err := RunLines(t.Context(), dir, args, Opts{MaxOutput: 8}, collect)
+	testutil.FailErr(t, "stream lines", err)
+	if code != 0 || strings.Join(got, "|") != strings.Join(names, "|") {
+		t.Fatalf("code=%d lines=%q, want %q", code, got, names)
+	}
+	diagnostics, code, err := RunLines(t.Context(), dir, []string{"rev-list", "no-such-revision"}, Opts{}, collect)
+	if err != nil || code == 0 || len(diagnostics) == 0 {
+		t.Fatalf("Git's refusal: code=%d err=%v diagnostics=%q", code, err, diagnostics)
+	}
+	stopped := errors.New("consumer stopped")
+	if _, _, err := RunLines(t.Context(), dir, args, Opts{}, func([]byte) error { return stopped }); !errors.Is(err, stopped) {
+		t.Fatalf("consumer error: %v", err)
+	}
+	if _, _, err := RunLines(t.Context(), dir, args, Opts{}, nil); err == nil {
+		t.Fatal("accepted a missing consumer")
+	}
+}
+
+func TestLineWriterDeliversALastLineWithoutNewline(t *testing.T) {
+	var got []string
+	w := NewLineWriter(func(p []byte) error { got = append(got, string(p)); return nil })
+	for _, part := range []string{"one\ntw", "o\n", "last"} {
+		_, err := w.Write([]byte(part))
+		testutil.FailErr(t, "write chunk", err)
+	}
+	testutil.FailErr(t, "flush", w.Flush())
+	if strings.Join(got, "|") != "one|two|last" {
+		t.Fatalf("lines: %q", got)
+	}
+}
+
+func TestACanceledGitHasNoAnswer(t *testing.T) {
+	useBundledGit(t)
+	dir := t.TempDir()
+	initRepo(t, dir)
+	ctx, cancel := context.WithCancel(t.Context())
+	// The long input keeps Git running until the first answer cancels it.
+	_, _, err := RunLines(ctx, dir, []string{"cat-file", "--batch-check"}, Opts{Input: []byte(strings.Repeat("HEAD^{tree}\n", 1<<18))}, func([]byte) error {
+		cancel()
+		return nil
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled Git returned %v", err)
 	}
 }
