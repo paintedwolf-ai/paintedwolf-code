@@ -1176,11 +1176,11 @@ describe("FilesTree Workers section UI", () => {
 
   it("opens the worker from the count of files that use the project's copy", async () => {
     const clearedWs = { ...cleared, binding_job_id: "job-sf" };
-    const { client, onOpenFromTree } = renderRestoreReaders(clearedWs, async () => ({
+    const { onOpenFromTree } = renderRestoreReaders(clearedWs, async () => ({
       descriptor: { ...clearedWs, state: "ready", incarnation: "inc-2" },
       restored: true, incarnation: "inc-2", unavailable_files: [], substituted_files: ["data/base.bin"],
     }));
-    await restoreWorkerWorkspace(client, "p1", "chat-sf", "ws-single-flight");
+    fireEvent.click(await screen.findByTestId("files-tree-workspace-restore"));
     fireEvent.click(await screen.findByTestId("files-tree-workspace-restore-substituted"));
     expect(onOpenFromTree).toHaveBeenCalledWith("job-sf");
   });
