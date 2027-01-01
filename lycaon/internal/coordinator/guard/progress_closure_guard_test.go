@@ -31,13 +31,13 @@ func TestProgressReconciliationSuccessorSelectsFromCurrentFacts(t *testing.T) {
 		tool                  string
 		waits, child, blocked bool
 	}{
-		{"open checklist", 1, "task", true, false, true},
-		{"terminal document", 0, "task", true, false, true},
-		{"nothing waits", 1, "task", false, false, false},
-		{"nothing waits, terminal document", 0, "task", false, false, false},
+		{"open checklist", 1, "workers.insert", true, false, true},
+		{"terminal document", 0, "workers.insert", true, false, true},
+		{"nothing waits", 1, "workers.insert", false, false, false},
+		{"nothing waits, terminal document", 0, "workers.insert", false, false, false},
 		{"write", 1, "write", true, false, true},
 		{"read only", 1, "read", true, false, false},
-		{"worker child", 1, "task", true, true, false},
+		{"worker child", 1, "workers.insert", true, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			session := &api.Session{ID: "session"}
