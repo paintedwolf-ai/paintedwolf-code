@@ -518,12 +518,3 @@ func (l *promptContext) orchestrateSessionState(ctx context.Context, sess *api.S
 	}
 	return l.implementSessionState(ctx, sess)
 }
-
-func projectCoordinatorCommandProgress(meta tools.ToolMeta, plan toolsurface.Plan) tools.ToolMeta {
-	if !plan.Immediate(toolcontract.ToolUpdateProgress) {
-		meta.ArgsSchema = toolschema.NarrowToolSchema(meta.Name, meta.ArgsSchema, toolschema.ProjectOptions{
-			CommandHideProgress: true,
-		})
-	}
-	return meta
-}

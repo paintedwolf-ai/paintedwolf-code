@@ -110,13 +110,6 @@ func NarrowToolSchema(toolName string, rawSchema map[string]any, opts ProjectOpt
 		if opts.CommandReadOnly {
 			rawSchema = PruneCommandReadOnlySchema(rawSchema)
 		}
-		if opts.CommandHideProgress {
-			if !opts.CommandReadOnly {
-				rawSchema = cloneSchemaMap(rawSchema)
-			}
-			properties, _ := rawSchema["properties"].(map[string]any)
-			delete(properties, "progress_update")
-		}
 	case name == toolcontract.ToolWait:
 		if opts.PruneWaitConditions {
 			return PruneWaitConditionSchema(rawSchema, opts.WaitConditions)

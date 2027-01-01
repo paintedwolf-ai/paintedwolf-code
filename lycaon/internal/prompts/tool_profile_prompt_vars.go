@@ -169,7 +169,6 @@ func resolveProjectedToolSchemas(
 		}
 		out[name] = toolschema.ProjectToolArgsSchema(name, meta.ArgsSchema, toolschema.ProjectOptions{
 			CommandReadOnly:     name == toolcontract.ToolCommand && !commandExternalExec,
-			CommandHideProgress: !slices.Contains(offered, toolcontract.ToolUpdateProgress),
 			PruneWaitConditions: name == toolcontract.ToolWait,
 			WaitConditions:      profile.WaitConditions,
 			AskMode:             askMode,
