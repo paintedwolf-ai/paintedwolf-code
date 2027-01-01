@@ -3811,6 +3811,7 @@
         "relation_removed",
         "budget",
         "sql_error",
+        "source_ended",
         "session_stopped",
         "stored_state_unreadable"
       ]

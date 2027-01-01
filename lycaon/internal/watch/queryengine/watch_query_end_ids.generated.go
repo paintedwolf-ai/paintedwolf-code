@@ -26,6 +26,9 @@ const (
 	TerminalBudget TerminalReason = "budget"
 	// TerminalSQLError is a subscription that has a query that fails.
 	TerminalSQLError TerminalReason = "sql_error"
+	// TerminalSourceEnded is a subscription that reads only commands that have
+	// ended, so its query can answer nothing else.
+	TerminalSourceEnded TerminalReason = "source_ended"
 	// TerminalSessionStopped is a subscription that ended with the stop of its
 	// session by a person.
 	TerminalSessionStopped TerminalReason = "session_stopped"
@@ -43,6 +46,7 @@ var allTerminalReasonValues = []TerminalReason{
 	TerminalRelationRemoved,
 	TerminalBudget,
 	TerminalSQLError,
+	TerminalSourceEnded,
 	TerminalSessionStopped,
 	TerminalUnreadable,
 }
