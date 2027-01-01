@@ -306,7 +306,7 @@ func TestFinalTurnRefusalStillDeliversTheAnswer(t *testing.T) {
 		present        string
 	}{
 		{"invalid citation", statement + " [read#99:2].", policycode.SynthHandleNotInLegs.String(), statement + "."},
-		{"unverifiable range", statement + " [a.go:2-9].", policycode.SynthCitationUnverifiable.String(), statement + "."},
+		{"unverifiable range", statement + " [a.go:7-9].", policycode.SynthCitationUnverifiable.String(), statement + "."},
 		{"presentation refusal", statement + " [read#1:2].\n\n![chart](https://example.test/unseen.png)", policycode.PresentImageUnobserved.String(), statement},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
