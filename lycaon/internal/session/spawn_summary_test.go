@@ -11,6 +11,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
+	"github.com/lycaon/lycaon/internal/datamark"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
@@ -21,6 +23,8 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
+	"github.com/lycaon/lycaon/internal/recall"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
@@ -722,6 +726,8 @@ func TestAReportLargerThanTheModelDoesNotStopTheChat(t *testing.T) {
 			})
 			testutil.FailErr(t, "deliver the report", err)
 
+			readers := &recordrelations.Readers{}
+			recall.NewService(store.DB().(db.ReadHandle), t.TempDir()).BindRelations(readers, recall.RelationCaller{Topology: recordrelations.Topology{SessionID: parent.ID}})
 			isReport := func(msg api.Message) bool { return msg.WorkerSummary != nil }
 			var shown []string
 			for range 2 {
@@ -747,6 +753,14 @@ func TestAReportLargerThanTheModelDoesNotStopTheChat(t *testing.T) {
 						t.Fatal("the request lost the report")
 					}
 					shown = append(shown, request[at].Content)
+					words := request[at].ContentParts[len(request[at].ContentParts)-1].Content
+					start, _ := datamark.Unwrap(words)
+					start = strings.TrimRight(start, "\n")
+					rows, _, err := readers.Messages(t.Context(), recordrelations.Request{Equal: map[string]any{"message_id": request[at].ID}})
+					testutil.FailErr(t, "read the report back", err)
+					if len(rows) != 1 || start == "" || !strings.HasPrefix(rows[0].Body, start) || !strings.HasSuffix(rows[0].Body[len(start):], "END_MARKER") {
+						t.Error("the chat's records do not hold what the request left out of the report")
+					}
 				}
 			}
 			if client.refused != tc.wantRefusals {

@@ -37,11 +37,11 @@ func (s *Service) recordCoordinates(ctx context.Context, hit search.Hit) (*recor
                 AND shape = 'raw' AND tombstoned = 0 LIMIT 1)`,
 			hit.SessionID, hit.SessionID, hit.SourceRef).Scan(&id, &ord, &seq, &observedAt)
 		if errors.Is(err, sql.ErrNoRows) {
-			err = s.db.QueryRowContext(ctx, `SELECT id, ord, seq, ts FROM messages WHERE session_id = ? AND id = ? AND search_visible`,
+			err = s.db.QueryRowContext(ctx, `SELECT id, ord, seq, ts FROM messages WHERE session_id = ? AND id = ? AND `+historyReadable,
 				hit.SessionID, hit.MessageID).Scan(&id, &ord, &seq, &observedAt)
 		}
 	} else {
-		err = s.db.QueryRowContext(ctx, `SELECT id, ord, seq, ts FROM messages WHERE session_id = ? AND id = ? AND search_visible`,
+		err = s.db.QueryRowContext(ctx, `SELECT id, ord, seq, ts FROM messages WHERE session_id = ? AND id = ? AND `+historyReadable,
 			hit.SessionID, hit.MessageID).Scan(&id, &ord, &seq, &observedAt)
 	}
 	if errors.Is(err, sql.ErrNoRows) {

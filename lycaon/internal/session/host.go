@@ -202,7 +202,6 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 	m.Coordinator.Loading.SetTextScreen(turnTranscript.ScreenSessionText)
 	m.ToolPolicy.SetSources(store.Sessions, store.Evidence, m.Workspace, m.Coordinator.Feedback, m.Coordinator.Loading.Ledger)
 	turnHistory := history.New(store.Sessions, store.Transcript, store.Compaction, gate, m.Workspace, m.Limits, router, m.Profiles.SessionRecordsReadable)
-	turnHistory.SetReportRecorded(workerCards.ReportRecorded)
 	m.Admission = turnadmission.New(store.Sessions, store.Submissions, gate, m.Workspace, turnTurns, queueStore)
 	m.Submissions = submissions.New(store.Sessions, store.Submissions, store.People, queueStore, gate, recovery, turnSpend, drafts, turnSubmissionState, &turnExecution.Prompt, m.Admission.RunLocked, turnTranscript.AppendContinuation, m.Admission.RoundComplete, turnTurns.HostTurnBlockedStatus)
 	captures := checkpointcontrol.NewCapture(m.Workspace.DataDir, store.Sessions, store.Checkpoints, m.Workspace)

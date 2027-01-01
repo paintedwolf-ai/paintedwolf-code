@@ -36,9 +36,9 @@ func queriesInTexts(t *testing.T, text string) []string {
 		template, err := pongoplain.Compile(match[1])
 		testutil.FailErr(t, "parse "+match[1], err)
 		for _, facts := range []map[string]any{
-			{"message_id": "m1", "sibling_notes_after": 0, "commands_omitted_since": "2026-01-01T00:00:00Z", "through_ord": 9, "worker_result": map[string]any{}},
+			{"message_id": "m1", "shown_chars": 10, "sibling_notes_after": 0, "commands_omitted_since": "2026-01-01T00:00:00Z", "through_ord": 9, "worker_result": map[string]any{}},
 			{
-				"message_id": "m1", "sibling_notes_after": 0, "commands_omitted_since": "2026-01-01T00:00:00Z", "omitted_from_ord": 1, "omitted_through_ord": 9,
+				"message_id": "m1", "shown_chars": 10, "sibling_notes_after": 0, "commands_omitted_since": "2026-01-01T00:00:00Z", "omitted_from_ord": 1, "omitted_through_ord": 9,
 				"worker_result": map[string]any{"leg_id": "leg-1"},
 			},
 		} {

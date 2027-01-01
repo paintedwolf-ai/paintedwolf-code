@@ -8,9 +8,14 @@ import (
 	"fmt"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
 )
 
-const historyBodyRunes = 4096
+const (
+	historyBodyRunes    = 4096
+	historyPreviewRunes = 120
+)
 
 // ErrHistoryCoordinates identifies an invalid recovery request.
 type ErrHistoryCoordinates struct {
@@ -33,6 +38,10 @@ const (
 func (e *ErrHistoryCoordinates) Error() string { return "recall: " + e.Reason }
 
 const historyText = `COALESCE(NULLIF(content,''),json_extract(NULLIF(tool_result_json,''),'$.content'),'')`
+
+// historyReadable selects what this session showed its reader: the chat itself
+// and the workers' reports delivered into it, which the chat shows as cards.
+const historyReadable = `(search_visible OR NULLIF(worker_summary_json,'') IS NOT NULL)`
 
 const historyPreview = `COALESCE(NULLIF(` + historyText + `,''),NULLIF(` + historyCalls + `,'[]'),'')`
 
@@ -124,7 +133,7 @@ func (s *Service) history(ctx context.Context, req Request) (*Result, error) {
 	if len(page.Entries) == 0 {
 		out.Resolution = ResolutionNoMatchInScope
 		var present bool
-		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM messages WHERE session_id = ? AND search_visible LIMIT 1)", req.Caller.SessionID).Scan(&present); err != nil {
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM messages WHERE session_id = ? AND "+historyReadable+" LIMIT 1)", req.Caller.SessionID).Scan(&present); err != nil {
 			return nil, err
 		}
 		if !present {
@@ -165,21 +174,21 @@ func historyIndex(ctx context.Context, tx *sql.Tx, session string, h *HistoryReq
 	}
 	limit = min(limit, MaxLimit)
 	const historyTermMatch = `instr(lower(` + historyPreview + ` || ' ' || ` + historySearchEnvelope + `), ?) > 0`
-	query := `SELECT id, ord, role, substr(` + historyPreview + `,1,120), length(` + historyPreview + `), COALESCE(evidence_handles_json,'[]'), seq
-  FROM messages WHERE session_id = ? AND ord > ? AND ord <= ? AND search_visible ORDER BY ord LIMIT ?`
-	args := []any{session, h.AfterOrd, h.ThroughOrd, limit + 1}
+	query := `SELECT id, ord, role, substr(` + historyPreview + `,1,?), length(` + historyPreview + `), COALESCE(evidence_handles_json,'[]'), seq
+  FROM messages WHERE session_id = ? AND ord > ? AND ord <= ? AND ` + historyReadable + ` ORDER BY ord LIMIT ?`
+	args := []any{historyPreviewRunes, session, h.AfterOrd, h.ThroughOrd, limit + 1}
 	if terms := strings.Fields(h.Search); len(terms) > 0 {
 		ftsTerms := make([]string, len(terms))
 		for i, term := range terms {
 			ftsTerms[i] = `"` + strings.ReplaceAll(term, `"`, `""`) + `"`
 		}
-		args = []any{session, h.AfterOrd, h.ThroughOrd, strings.Join(ftsTerms, " AND ")}
+		args = []any{historyPreviewRunes, session, h.AfterOrd, h.ThroughOrd, strings.Join(ftsTerms, " AND ")}
 		for i := range 8 {
 			args = append(args, strings.ToLower(terms[min(i, len(terms)-1)]))
 		}
 		args = append(args, limit+1)
-		query = `SELECT id, ord, role, substr(` + historyPreview + `,1,120), length(` + historyPreview + `), COALESCE(evidence_handles_json,'[]'), seq
-  FROM messages WHERE session_id = ? AND ord > ? AND ord <= ? AND search_visible
+		query = `SELECT id, ord, role, substr(` + historyPreview + `,1,?), length(` + historyPreview + `), COALESCE(evidence_handles_json,'[]'), seq
+  FROM messages WHERE session_id = ? AND ord > ? AND ord <= ? AND ` + historyReadable + `
   AND (rowid IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?) OR (` +
 			historyTermMatch + ` AND ` + historyTermMatch + ` AND ` + historyTermMatch + ` AND ` + historyTermMatch + ` AND ` +
 			historyTermMatch + ` AND ` + historyTermMatch + ` AND ` + historyTermMatch + ` AND ` + historyTermMatch + `))
@@ -203,7 +212,39 @@ func historyIndex(ctx context.Context, tx *sql.Tx, session string, h *HistoryReq
 			SourceSeq: entry.Seq, BodyRunes: h.BodyRunes}
 		page.Entries = append(page.Entries, entry)
 	}
-	return rows.Err()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	_ = rows.Close()
+	return showReports(ctx, tx, session, page.Entries, 0, historyPreviewRunes)
+}
+
+// showReports gives each entry that is a worker's report the text the report
+// was delivered with, width runes of it from offset. The row stores it inside
+// its envelope.
+func showReports(ctx context.Context, tx *sql.Tx, session string, entries []HistoryEntry, offset, width int) error {
+	for i := range entries {
+		var stored string
+		err := tx.QueryRowContext(ctx, "SELECT content FROM messages WHERE session_id = ? AND id = ? AND NULLIF(worker_summary_json,'') IS NOT NULL", session, entries[i].MessageID).Scan(&stored)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("read worker report: %w", err)
+		}
+		text := []rune(reportBody(stored))
+		start := min(offset, len(text))
+		entries[i].Content, entries[i].Runes = string(text[start:min(start+width, len(text))]), len(text)
+	}
+	return nil
+}
+
+// reportBody is the delivered text in a worker report's envelope.
+func reportBody(envelope string) string {
+	if env, ok := workercompletion.ParseWorkerCompletionEnvelope(envelope); ok {
+		return workercompletion.FormatWorkerReportBody(env)
+	}
+	return envelope
 }
 
 func historyBody(ctx context.Context, tx *sql.Tx, session string, h *HistoryRequest, page *HistoryPage) error {
@@ -217,7 +258,7 @@ func historyBody(ctx context.Context, tx *sql.Tx, session string, h *HistoryRequ
 		width = h.BodyRunes
 	}
 	row := tx.QueryRowContext(ctx, `SELECT id, ord, role, substr(`+text+`,?,?), length(`+text+`), COALESCE(evidence_handles_json,'[]'), seq
-  FROM messages WHERE session_id = ? AND id = ? AND ord > ? AND (? = 0 OR ord <= ?) AND search_visible`, h.Offset+1, width, session, h.MessageID, h.AfterOrd, h.ThroughOrd, h.ThroughOrd)
+  FROM messages WHERE session_id = ? AND id = ? AND ord > ? AND (? = 0 OR ord <= ?) AND `+historyReadable, h.Offset+1, width, session, h.MessageID, h.AfterOrd, h.ThroughOrd, h.ThroughOrd)
 	entry, err := scanHistoryEntry(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
@@ -227,6 +268,12 @@ func historyBody(ctx context.Context, tx *sql.Tx, session string, h *HistoryRequ
 	}
 	entry.Offset = h.Offset
 	page.Entries = append(page.Entries, entry)
+	if h.Format != "record" {
+		if err := showReports(ctx, tx, session, page.Entries, h.Offset, width); err != nil {
+			return err
+		}
+		entry = page.Entries[len(page.Entries)-1]
+	}
 	if next := h.Offset + utf8.RuneCountInString(entry.Content); next < entry.Runes {
 		page.NextOffset = &next
 	}

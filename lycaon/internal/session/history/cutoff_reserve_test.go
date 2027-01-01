@@ -572,7 +572,7 @@ func TestLoadViewHistoryFromSnapshotPreservesAdvanceFlagWithOmissionNotices(t *t
 				},
 			},
 			Canonical: canonical,
-			Earlier:   []store.MessageSpan{{First: 1, Last: 20}},
+			Earlier:   store.EarlierMessages{Spans: []store.MessageSpan{{First: 1, Last: 20}}},
 			Truncated: true,
 		}
 	}

@@ -342,7 +342,7 @@ type requestOmission struct {
 // applyFitCut replays a held fit cutoff, so requests after the one that chose it
 // render the same rows and notice without refitting.
 func (m *Service) applyFitCut(ctx context.Context, sess *api.Session, key cutoffKey, view *store.CompactionView, rows, canonical []api.Message, cfg compaction.CompactionConfig, preview bool) ([]api.Message, requestOmission, cutoffMark, int64, error) {
-	omission := requestOmission{view: view, source: newHistorySource(rows, nil, canonical)}
+	omission := requestOmission{view: view, source: newHistorySource(rows, store.EarlierMessages{}, canonical)}
 	if m == nil || sess == nil || len(rows) == 0 {
 		return rows, omission, cutoffMark{}, 0, nil
 	}
@@ -356,7 +356,7 @@ func (m *Service) applyFitCut(ctx context.Context, sess *api.Session, key cutoff
 	if bodies > 0 && historyReadable(ctx) {
 		rows = projectToolBodiesThrough(ctx, rows, bodies)
 	}
-	rows, err := m.reports.replay(ctx, rows, m.cutoffs.heldReports(key, sess.ID, rows))
+	rows, err := replayReports(ctx, rows, m.cutoffs.heldReports(key, sess.ID, rows))
 	if err != nil {
 		return nil, omission, heldMark, bodies, err
 	}
@@ -495,7 +495,7 @@ func (m *Service) fitRequestHistory(ctx context.Context, sess *api.Session, hist
 	}
 	noticeTokens := 0
 	if lastOrd > 0 {
-		sized, err := omissionNotice(ctx, historyCoverageNoticeID, lastOrd, lastOrd)
+		sized, err := omissionNotice(ctx, historyCoverageNoticeID, lastOrd, lastOrd, omission.source.reports)
 		if err != nil {
 			return nil, err
 		}
@@ -524,7 +524,7 @@ func (m *Service) fitRequestHistory(ctx context.Context, sess *api.Session, hist
 		contexts = compaction.ContextMessagesFromAPI(rows)
 		fitted = compaction.DeterministicFitWithReserve(ctx, cfg, contexts, fitTokens, reserve)
 	}
-	rows, fitted, err := m.reports.fit(ctx, cfg, rows, fitted, fitTokens, reserve)
+	rows, fitted, err := fitReports(ctx, cfg, rows, fitted, fitTokens, reserve)
 	if err != nil {
 		return nil, err
 	}

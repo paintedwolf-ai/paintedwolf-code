@@ -209,6 +209,12 @@ func renderReachBoundGuidance(
 			"sources_omitted": 2,
 		}},
 		{"compaction/continuation-record", map[string]any{
+			"level": "references", "omitted_from_ord": 3, "omitted_through_ord": 9, "through_ord": 9, "omitted_reports": 1,
+		}},
+		{"compaction/continuation-record", map[string]any{
+			"level": "references", "omitted_from_ord": 3, "omitted_through_ord": 9, "through_ord": 9, "omitted_reports": 2,
+		}},
+		{"compaction/continuation-record", map[string]any{
 			"level": "references", "omitted_through_ord": 0, "through_ord": 12, "sources_omitted": 1,
 		}},
 		{"compaction/continuation-record", map[string]any{
@@ -233,6 +239,7 @@ func renderReachBoundGuidance(
 			"level": "summary", "through_ord": 0, "summary_through_ord": 0, "reference_only": false,
 		}},
 		{"enrich/overlay-rebase-conflict", map[string]any{"overlay_id": "ov-1", "worker": "impl-1", "conflict_paths": []string{"a.go", "b.go"}}},
+		{guidance.UtilityWorkerReportShortenedRef, map[string]any{"chars": 348_000, "shown_chars": 131_070, "left_out_chars": 216_930, "message_id": "m-1"}},
 		{"recall/body-missing", map[string]any{"handle": readHandle1, "message_id": "m-1", "after_ord": 1, "through_ord": 2}},
 		{"recall/history-continuation", map[string]any{"after_ord": 5, "through_ord": 10}},
 		{"recall/record-request", map[string]any{"message_id": "m-1", "after_ord": 1, "through_ord": 2}},
@@ -246,14 +253,6 @@ func renderReachBoundGuidance(
 			ref  string
 			data map[string]any
 		}{guidance.UtilityWorkerReportNotKeptRef, map[string]any{"reason": reason, "chars": 48_000, "max_chars": 20_000, "bytes": 67_108_900, "max_bytes": 67_108_864}})
-	}
-	for _, recorded := range []bool{true, false} {
-		cases = append(cases, struct {
-			ref  string
-			data map[string]any
-		}{guidance.UtilityWorkerReportShortenedRef, map[string]any{
-			"chars": 348_000, "shown_chars": 131_070, "left_out_chars": 216_930, "recorded": recorded, "task_id": "job-1",
-		}})
 	}
 	for _, check := range reportCheckStates() {
 		cases = append(cases, struct {

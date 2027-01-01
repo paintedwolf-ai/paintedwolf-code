@@ -65,7 +65,6 @@ type Service struct {
 	cutoffs           cutoffTracker
 	continuity        continuityTracker
 	recordsReadable   func(context.Context, *api.Session) bool
-	reports           reportShortener
 }
 
 func New(sessionStore Sessions, transcriptStore Transcript, compactionStore Compaction, gate *lifecycle.State, workspace *sessionscope.Service, limits *limits.Service, router *llm.StaticModelRouter, recordsReadable func(context.Context, *api.Session) bool) *Service {

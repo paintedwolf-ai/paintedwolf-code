@@ -1885,7 +1885,7 @@ func TestBoundedCanonicalDisjointOmissionGapsAroundRetainedIntent(t *testing.T) 
 			{ID: "tail-20", Ord: 20, Role: api.MessageRoleAssistant, Content: "tail start"},
 			{ID: "tail-21", Ord: 21, Role: api.MessageRoleAssistant, Content: "tail end"},
 		}
-		notices, err := tailOmissionNotices(ctx, store.HistorySnapshot{Earlier: []store.MessageSpan{{First: 1, Last: 19}}}, 0, 20, retained)
+		notices, err := tailOmissionNotices(ctx, store.HistorySnapshot{Earlier: store.EarlierMessages{Spans: []store.MessageSpan{{First: 1, Last: 19}}, ReportOrds: []int64{7, 8}}}, 0, 20, retained)
 		testutil.FailErr(t, "build disjoint tail omission notices", err)
 		if len(notices) != 2 {
 			t.Fatalf("expected 2 disjoint omission notices ([2..4] and [6..19]), got %d", len(notices))
@@ -1926,6 +1926,11 @@ func TestBoundedCanonicalDisjointOmissionGapsAroundRetainedIntent(t *testing.T) 
 		if !rok1 || rf1 != 2 || rt1 != 4 || !rok2 || rf2 != 6 || rt2 != 19 {
 			t.Fatalf("reconciled signals drifted: (%d..%d, %v) and (%d..%d, %v)",
 				rf1, rt1, rok1, rf2, rt2, rok2)
+		}
+		for i, want := range map[int][]int64{1: nil, 3: {7, 8}} {
+			if got := reconciled[i].RequestAssembly.OmittedReportOrds; !slices.Equal(got, want) {
+				t.Errorf("the notice at %d names the worker reports %v, want %v", i, got, want)
+			}
 		}
 
 		// Verify FitRequest + BreakLedger provenance has distinct SourceIDs for both notices.

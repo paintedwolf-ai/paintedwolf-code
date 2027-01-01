@@ -19,16 +19,6 @@ import (
 // minShownReportRunes is what a shortened worker report always keeps.
 const minShownReportRunes = 2048
 
-// reportShortener fits worker reports that no file holds into a request.
-type reportShortener struct {
-	recorded func(ctx context.Context, jobID string) (bool, error)
-}
-
-// SetReportRecorded supplies whether a worker job's record holds its report.
-func (m *Service) SetReportRecorded(recorded func(ctx context.Context, jobID string) (bool, error)) {
-	m.reports.recorded = recorded
-}
-
 // reportParts finds the host's note and the worker's words in a report that no
 // file holds. A kept report is already cut to its limit.
 func reportParts(row api.Message) (note, words int, ok bool) {
@@ -69,12 +59,12 @@ func firstReportLimit(rows []api.Message) int {
 	return 1 << (bits.Len(uint(longest-1)) - 1)
 }
 
-// fit shortens reports until rows fit, because leaving out older rows never
+// fitReports shortens reports until rows fit, because leaving out older rows never
 // removes the newest one. fitted is what the rows left before that.
-func (s reportShortener) fit(ctx context.Context, cfg compaction.CompactionConfig, rows []api.Message, fitted []compaction.ContextMessage, tokens, reserve int) ([]api.Message, []compaction.ContextMessage, error) {
+func fitReports(ctx context.Context, cfg compaction.CompactionConfig, rows []api.Message, fitted []compaction.ContextMessage, tokens, reserve int) ([]api.Message, []compaction.ContextMessage, error) {
 	for limit := firstReportLimit(rows); limit >= minShownReportRunes && compaction.EstimateMessagesTokens(fitted) > tokens; limit /= 2 {
 		var err error
-		if rows, err = s.shorten(ctx, rows, limit); err != nil {
+		if rows, err = shortenReports(ctx, rows, limit); err != nil {
 			return nil, nil, err
 		}
 		fitted = compaction.DeterministicFitWithReserve(ctx, cfg, compaction.ContextMessagesFromAPI(rows), tokens, reserve)
@@ -82,20 +72,20 @@ func (s reportShortener) fit(ctx context.Context, cfg compaction.CompactionConfi
 	return rows, fitted, nil
 }
 
-// shorten shows at most limit runes of every report.
-func (s reportShortener) shorten(ctx context.Context, rows []api.Message, limit int) ([]api.Message, error) {
-	return s.project(ctx, rows, func(api.Message) int { return limit })
+// shortenReports shows at most limit runes of every report.
+func shortenReports(ctx context.Context, rows []api.Message, limit int) ([]api.Message, error) {
+	return projectReports(ctx, rows, func(api.Message) int { return limit })
 }
 
-// replay shows the reports as long as an earlier request showed them.
-func (s reportShortener) replay(ctx context.Context, rows []api.Message, shown map[string]int) ([]api.Message, error) {
+// replayReports shows the reports as long as an earlier request showed them.
+func replayReports(ctx context.Context, rows []api.Message, shown map[string]int) ([]api.Message, error) {
 	if len(shown) == 0 {
 		return rows, nil
 	}
-	return s.project(ctx, rows, func(row api.Message) int { return shown[row.ID] })
+	return projectReports(ctx, rows, func(row api.Message) int { return shown[row.ID] })
 }
 
-func (s reportShortener) project(ctx context.Context, rows []api.Message, limit func(api.Message) int) ([]api.Message, error) {
+func projectReports(ctx context.Context, rows []api.Message, limit func(api.Message) int) ([]api.Message, error) {
 	out := slices.Clone(rows)
 	for i, row := range out {
 		text, ok := reportText(row)
@@ -103,7 +93,7 @@ func (s reportShortener) project(ctx context.Context, rows []api.Message, limit 
 		if !ok || runes <= 0 || utf8.RuneCountInString(text) <= runes {
 			continue
 		}
-		shortened, err := s.shortenRow(ctx, row, text, runes)
+		shortened, err := shortenReport(ctx, row, text, runes)
 		if err != nil {
 			return nil, err
 		}
@@ -112,7 +102,7 @@ func (s reportShortener) project(ctx context.Context, rows []api.Message, limit 
 	return out, nil
 }
 
-func (s reportShortener) shortenRow(ctx context.Context, row api.Message, text string, limit int) (api.Message, error) {
+func shortenReport(ctx context.Context, row api.Message, text string, limit int) (api.Message, error) {
 	env, ok := workercompletion.ParseWorkerCompletionEnvelope(row.WorkerSummary.Envelope)
 	if !ok {
 		return row, nil
@@ -120,16 +110,8 @@ func (s reportShortener) shortenRow(ctx context.Context, row api.Message, text s
 	total := utf8.RuneCountInString(strings.TrimRight(workercompletion.FormatWorkerReportBody(env), "\n"))
 	text = reportStart(text, limit)
 	shown := utf8.RuneCountInString(text)
-	job := row.WorkerSummary.WorkerID
-	recorded := false
-	if s.recorded != nil {
-		var err error
-		if recorded, err = s.recorded(ctx, job); err != nil {
-			return row, err
-		}
-	}
 	notice, err := guidance.RenderGuidanceWithReach(ctx, turnReach(ctx), guidance.UtilityWorkerReportShortenedRef, map[string]any{
-		"chars": total, "shown_chars": shown, "left_out_chars": total - shown, "recorded": recorded, "task_id": job,
+		"chars": total, "shown_chars": shown, "left_out_chars": total - shown, "message_id": row.ID,
 	})
 	if err != nil {
 		return row, fmt.Errorf("say that a worker report was shortened: %w", err)
@@ -146,8 +128,7 @@ func (s reportShortener) shortenRow(ctx context.Context, row api.Message, text s
 }
 
 // reportStart is the first limit runes of text. It ends at a line unless that
-// gives up more than half, as for a brief on one line. Applied to its own
-// length, it returns the same start.
+// gives up more than half, as for a brief on one line. text is longer than limit.
 func reportStart(text string, limit int) string {
 	end, count := 0, 0
 	for end = range text {

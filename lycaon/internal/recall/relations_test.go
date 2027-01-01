@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
@@ -18,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -378,6 +380,15 @@ func TestMessagesMatchHistory(t *testing.T) {
 		api.Message{ID: uuid.NewString(), Role: api.MessageRoleTool, Origin: api.MessageOriginTool, Content: "running", ToolResult: running},
 	))
 
+	// A worker's report is an internal row that the chat shows; a host kick is not.
+	report := strings.Repeat("An observation of the survey.\n", 400) + "END_MARKER"
+	envelope := workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{State: string(api.WorkerSummaryStatusComplete), Summary: report})
+	testutil.FailErr(t, "append report", tr.st.Transcript.AppendMessages(t.Context(), coordinatorSession,
+		api.Message{ID: uuid.NewString(), Role: api.MessageRoleUser, Origin: api.MessageOriginHost, Visibility: api.MessageVisibilityInternal, Content: "host kick"},
+		api.Message{ID: "report-1", Role: api.MessageRoleUser, Origin: api.MessageOriginHost, Visibility: api.MessageVisibilityInternal, Content: envelope,
+			WorkerSummary: &api.WorkerSummaryMeta{WorkerID: "job-1", Envelope: envelope}},
+	))
+
 	history := func(request recall.HistoryRequest) []recall.HistoryEntry {
 		t.Helper()
 		result, err := tr.svc.Answer(t.Context(), recall.Request{Caller: recall.Caller{SessionID: coordinatorSession, ProjectID: projectID}, History: &request})
@@ -387,14 +398,17 @@ func TestMessagesMatchHistory(t *testing.T) {
 	rows, gaps, err := tr.readers.Messages(t.Context(), recordrelations.Request{})
 	testutil.FailErr(t, "read messages", err)
 	index := history(recall.HistoryRequest{ThroughOrd: rows[len(rows)-1].Ord})
-	if len(rows) != 5 || len(index) != len(rows) || len(gaps) != 0 {
+	if len(rows) != 6 || len(index) != len(rows) || len(gaps) != 0 {
 		t.Fatalf("messages %d, history %d, gaps %v", len(rows), len(index), gaps)
+	}
+	if last := rows[len(rows)-1]; last.MessageId != "report-1" || last.Body != report {
+		t.Errorf("the last message is %q with %d characters, want the whole report", last.MessageId, len(last.Body))
 	}
 	for i, row := range rows {
 		if row.MessageId != index[i].MessageID || row.Ord != index[i].Ord || string(row.Role) != index[i].Role || row.SourceSeq != index[i].Seq {
 			t.Errorf("message %d = %+v, history %+v", i, row, index[i])
 		}
-		if text := history(recall.HistoryRequest{MessageID: row.MessageId}); len(text) != 1 || text[0].Content != row.Body {
+		if text := history(recall.HistoryRequest{MessageID: row.MessageId}); len(text) != 1 || !strings.HasPrefix(row.Body, text[0].Content) || text[0].Runes != utf8.RuneCountInString(row.Body) {
 			t.Errorf("body of message %d = %q, history %+v", i, row.Body, text)
 		}
 		var record struct {
