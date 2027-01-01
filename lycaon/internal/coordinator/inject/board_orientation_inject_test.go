@@ -81,7 +81,7 @@ func TestRenderBoardOrientationInject_WorkerSnapshotOmitsScanLegend(t *testing.T
 		time.Now().UTC(),
 	)
 	testutil.FailErr(t, "inject.RenderBoardOrientationInject failed", err)
-	if strings.Contains(block, "scan_pack") {
+	if strings.Contains(block, "scan_runs") {
 		t.Fatalf("worker snapshot inject must omit scan legend: %q", block)
 	}
 }

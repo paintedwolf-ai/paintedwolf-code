@@ -401,10 +401,10 @@ func runGatedWorkflowSubtest(t *testing.T) {
 	}
 
 	call.Identity.ToolCallID = uuid.NewString()
-	summaryRaw, err := h.ToolRegistry.Run(ctx, "read_review", map[string]any{"view": "summary"}, call)
-	testutil.FailErr(t, "read_review summary", err)
+	summaryRaw, err := h.ToolRegistry.Run(ctx, "command", map[string]any{"command": `sqlite3 -readonly "$db/records.db" "SELECT work_ids FROM review_runs"`}, call)
+	testutil.FailErr(t, "read the review", err)
 	if !strings.Contains(summaryRaw, "review/code-reviewer") {
-		t.Fatalf("read_review summary missing review/code-reviewer: %s", summaryRaw)
+		t.Fatalf("the review misses review/code-reviewer: %s", summaryRaw)
 	}
 	call.Identity.ToolCallID = uuid.NewString()
 	_, err = h.ToolRegistry.Run(ctx, "submit_verdict", map[string]any{
@@ -425,12 +425,6 @@ func runGatedWorkflowSubtest(t *testing.T) {
 		t.Fatalf("expected closeout_blocked while gates remain open, got %+v", blockedResp)
 	}
 
-	call.Identity.ToolCallID = uuid.NewString()
-	_, err = h.ToolRegistry.Run(ctx, "read_review", map[string]any{"view": "subject", "assignment_id": "any"}, call)
-	if rej := toolrejection.AsToolReject(err); rej == nil || rej.Code != policycode.ReadReviewInvalid {
-		t.Fatalf("expected READ_REVIEW_INVALID on coordinator subject read, got %v", err)
-	}
-
 	// Dispatch the workflow-assigned reviewer worker and satisfy review + verify + human decision.
 	scripts.Push("code-reviewer",
 		api.ToolCall{ID: "asgn-read", Name: "command", Args: map[string]any{"command": "cat svc.go"}},
@@ -447,10 +441,10 @@ func runGatedWorkflowSubtest(t *testing.T) {
 	testutil.FailErr(t, "drain assigned reviewer", wiring.DrainPendingWorkerJobs(ctx, h, sess.ProjectID, ""))
 
 	call.Identity.ToolCallID = uuid.NewString()
-	assignRaw, err := h.ToolRegistry.Run(ctx, "read_review", map[string]any{"view": "assignments"}, call)
-	testutil.FailErr(t, "read_review assignments", err)
+	assignRaw, err := h.ToolRegistry.Run(ctx, "command", map[string]any{"command": `sqlite3 -readonly "$db/records.db" "SELECT agent FROM review_assignments"`}, call)
+	testutil.FailErr(t, "read the review assignments", err)
 	if !strings.Contains(assignRaw, "code-reviewer") {
-		t.Fatalf("read_review assignments = %s", assignRaw)
+		t.Fatalf("review assignments = %s", assignRaw)
 	}
 
 	runTasks, err := h.Workers.Tasks.ListByWorkflowRunID(ctx, run.ID)
