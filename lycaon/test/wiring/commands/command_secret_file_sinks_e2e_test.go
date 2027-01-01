@@ -175,17 +175,24 @@ func TestCommandFileSinkKeepsAHeldValueWithoutPresence(t *testing.T) {
 // file screen raises a card naming the reached write target, and only approval
 // lets bytes land.
 func TestCommandFileSinkAsksBeforeWritingATrackedSecret(t *testing.T) {
-	for _, approved := range []bool{false, true} {
-		name := "declined"
+	forms := []string{
+		"edit --path config.env --old-string TOKEN=old --new-string 'TOKEN=REFERENCE'",
+		"cat > config.env <<'EOF'\nTOKEN=REFERENCE\nEOF",
+		"echo 'TOKEN=REFERENCE' > config.env",
+	}
+	for i := range 2 * len(forms) {
+		form, approved := forms[i/2], i%2 == 1
+		program, _, _ := strings.Cut(form, " ")
+		name := program + "_declined"
 		if approved {
-			name = "approved"
+			name = program + "_approved"
 		}
 		t.Run(name, func(t *testing.T) {
 			run, sess := newSecretSinkRun(t)
 			reference := run.generatedReference(t, sess, secretcap.ScopeProject)
 			target := run.seed(t, "config.env", "TOKEN=old\n")
 			run.h.SeedDeliveredEditorReads(t, run.session, "config.env")
-			run.script.Steps = []wiring.CitableStep{{Command: "edit --path config.env --old-string TOKEN=old --new-string 'TOKEN=" + reference + "'"}}
+			run.script.Steps = []wiring.CitableStep{{Command: strings.Replace(form, "REFERENCE", reference, 1)}}
 			done := make(chan error, 1)
 			go func() {
 				_, err := run.h.Sessions.Manager.Submissions.Prompt(t.Context(), run.session, "write the token")
@@ -215,6 +222,9 @@ func TestCommandFileSinkAsksBeforeWritingATrackedSecret(t *testing.T) {
 			testutil.FailErr(t, "encode card", err)
 			if strings.Contains(string(encoded), sinkSentinel) {
 				t.Fatal("card carries the value")
+			}
+			if !strings.Contains(string(encoded), reference) {
+				t.Fatalf("card does not show the reference: %s", encoded)
 			}
 			if !strings.Contains(string(encoded), target) && !strings.Contains(string(encoded), "config.env") {
 				t.Fatalf("card does not name the write target: %s", encoded)
@@ -246,10 +256,10 @@ func TestCommandSecretReferenceOutsideDeclaredSinksIsRefused(t *testing.T) {
 	reference := run.suppliedReference(t, sess)
 	existing := run.seed(t, "existing.env", "keep\n")
 	commands := []string{
-		"printf 'TOKEN=" + reference + "\\n' > redirect.env",
+		"{ printf 'TOKEN=" + reference + "\\n'; } > redirect.env",
 		"printf 'TOKEN=" + reference + "\\n' | tee piped.env",
-		"cat > heredoc.env <<'EOF'\nTOKEN=" + reference + "\nEOF",
-		"cat > herestring.env <<< 'TOKEN=" + reference + "'",
+		"cat <<'EOF' | tee heredoc.env\nTOKEN=" + reference + "\nEOF",
+		"sed s/x/y/ > herestring.env <<< 'TOKEN=" + reference + "'",
 		"edit --path '" + reference + "' --old-string keep --new-string changed",
 	}
 	for _, command := range commands {

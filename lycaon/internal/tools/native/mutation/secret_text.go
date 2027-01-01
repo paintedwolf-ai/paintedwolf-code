@@ -5,12 +5,15 @@ import (
 	"errors"
 	"io"
 	"os"
+	"slices"
 	"strconv"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 )
@@ -26,8 +29,16 @@ func (s *fileStage) publishSecretText(ctx context.Context, reader io.Reader) (pu
 		return published, false, errors.Join(err, s.admission.Abandon(ctx, err))
 	}
 	text := string(staged)
-	if !secretmatch.ContainsReferenceToken(text) {
+	named := secretmatch.ReferenceIDs(text)
+	if len(named) == 0 {
 		return published, false, nil
+	}
+	for _, id := range named {
+		if !slices.Contains(s.secretIDs, id) {
+			// Formatting joined a reference that no word held.
+			err := &toolrejection.ToolReject{Code: policycode.SecretReferenceOutsideSink, Data: map[string]any{"field": s.operator, "secret_place": "found_text"}}
+			return published, true, errors.Join(err, s.admission.Abandon(ctx, err))
+		}
 	}
 	appends := s.target.append && s.target.pin.Mode != toolcontract.AbsentRevision
 	place := secretcap.WholeText

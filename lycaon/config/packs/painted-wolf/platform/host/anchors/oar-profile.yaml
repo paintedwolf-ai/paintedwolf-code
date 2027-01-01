@@ -1241,7 +1241,7 @@ host_facts:
  - name: paintedwolf.secret_place_non_sink_option
    type: bool
    diagnostic: true
- - name: paintedwolf.secret_place_printf
+ - name: paintedwolf.secret_place_text_command
    type: bool
    diagnostic: true
  - name: paintedwolf.secret_sink_options

@@ -206,8 +206,8 @@ func DiagnosticFactsFromData(data map[string]any) map[string]any {
 			out["paintedwolf.secret_place_non_sink_option"] = true
 		}
 	}
-	if cmd, ok := data["native_command"].(string); ok && cmd == "printf" {
-		out["paintedwolf.secret_place_printf"] = true
+	if cmd, ok := data["native_command"].(string); ok && (cmd == "echo" || cmd == "printf") {
+		out["paintedwolf.secret_place_text_command"] = true
 	}
 	if mode, ok := data["session_mode"].(string); ok && mode == "agent" {
 		out["paintedwolf.mode_denied"] = true

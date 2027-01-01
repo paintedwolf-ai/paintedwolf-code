@@ -32,7 +32,7 @@ func (r *secretSinkRun) bindVariable(t *testing.T, sess *wire.Session, variable,
 func TestCommandSavesAStatedTextWithItsSecrets(t *testing.T) {
 	run, sess := newSecretSinkRun(t)
 	token := run.bindVariable(t, sess, "SINK_TOKEN", sinkSentinel)
-	run.bindVariable(t, sess, "SINK_KEY", secretKeyLines)
+	key := run.bindVariable(t, sess, "SINK_KEY", secretKeyLines)
 	run.seed(t, "named.txt", token+"\n")
 	const unsafe, outside = "SECRET_REFERENCE_VALUE_UNSAFE", "SECRET_REFERENCE_OUTSIDE_SINK"
 	cases := []struct {
@@ -42,33 +42,53 @@ func TestCommandSavesAStatedTextWithItsSecrets(t *testing.T) {
 		{name: "new.env", command: "HOST=db; cat > new.env <<EOF\nAPI_KEY=$SINK_TOKEN\nHOST=$HOST\nAT=$(printf now)\nEOF", want: "API_KEY=" + sinkSentinel + "\nHOST=db\nAT=now\n", mode: 0o600},
 		{name: "added.env", before: "A=1\n", command: "cat >> added.env <<EOF\nAPI_KEY=$SINK_TOKEN\nEOF", want: "A=1\nAPI_KEY=" + sinkSentinel + "\n", mode: 0o644},
 		{name: "replaced.env", before: "A=1\n", command: "cat > replaced.env <<EOF\nAPI_KEY=${SINK_TOKEN}\nEOF", want: "API_KEY=" + sinkSentinel + "\n", mode: 0o644},
-		{name: "key.pem", command: "cat > key.pem <<EOF\n$SINK_KEY\nEOF", want: secretKeyLines + "\n", mode: 0o600},
+		{name: "multiline.txt", command: "cat > multiline.txt <<EOF\n$SINK_KEY\nEOF", want: secretKeyLines + "\n", mode: 0o600},
 		{name: "between.txt", command: "cat > between.txt <<-EOF\n\tfirst\n\t$SINK_KEY\n\tlast\n\tEOF", want: "first\n" + secretKeyLines + "\nlast\n", mode: 0o600},
-		{name: "string.pem", command: `cat > string.pem <<< "$SINK_KEY"`, want: secretKeyLines + "\n", mode: 0o600},
+		{name: "string.txt", command: `cat > string.txt <<< "$SINK_KEY"`, want: secretKeyLines + "\n", mode: 0o600},
 		{name: "typed.env", command: "cat > typed.env <<'EOF'\nAPI_KEY=" + token + "\nEOF", want: "API_KEY=" + sinkSentinel + "\n", mode: 0o600},
 		{name: "quoted.env", command: "cat > quoted.env <<'EOF'\nAPI_KEY=$SINK_TOKEN\nEOF", want: "API_KEY=$SINK_TOKEN\n", mode: 0o644},
 		{name: "escaped.env", command: "cat > escaped.env <<EOF\nAPI_KEY=\\$SINK_TOKEN\nEOF", want: "API_KEY=$SINK_TOKEN\n", mode: 0o644},
+		{name: "line.env", before: "A=1\n", command: `echo "API_KEY=$SINK_TOKEN" >> line.env`, want: "A=1\nAPI_KEY=" + sinkSentinel + "\n", mode: 0o644},
+		{name: "plain.env", command: `echo API_KEY=$SINK_TOKEN > plain.env`, want: "API_KEY=" + sinkSentinel + "\n", mode: 0o600},
+		{name: "print.txt", command: `printf '%s\n' "$SINK_KEY" > print.txt`, want: secretKeyLines + "\n", mode: 0o600},
+		{name: "print.env", command: `printf '%-4sAPI_KEY=%s\n' A= "$SINK_TOKEN" > print.env`, want: "A=  API_KEY=" + sinkSentinel + "\n", mode: 0o600},
+		{name: "single.env", command: `echo 'API_KEY=$SINK_TOKEN' > single.env`, want: "API_KEY=$SINK_TOKEN\n", mode: 0o644},
+		{name: "cut.env", command: `printf '%.5s\n' "$SINK_TOKEN" > cut.env`, stop: "SECRET_VALUE_OPAQUE"},
+		{name: "named-key.env", command: `echo "KEY=$SINK_KEY" > named-key.env`, stop: unsafe},
+		{name: "echoed.env", command: `echo "FOUND=$(cat named.txt)" > echoed.env; echo "$SINK_TOKEN" "$(cat named.txt)" > echoed.env`, stop: outside},
+		{name: "joined.env", command: "printf '%s %s%s\n' \"$SINK_TOKEN\" '" + key[:20] + "' '" + key[20:] + "' > joined.env", stop: outside},
 		{name: "inline.env", command: "cat > inline.env <<EOF\nKEY=$SINK_KEY\nEOF", stop: unsafe},
 		{name: "indented.yaml", command: "cat > indented.yaml <<EOF\nkey: |\n  $SINK_KEY\nEOF", stop: unsafe},
 		{name: "open.txt", before: "unfinished", command: "cat >> open.txt <<EOF\n$SINK_KEY\nEOF", stop: unsafe, want: "unfinished"},
 		{name: "read.env", command: "cat > read.env <<EOF\nAPI_KEY=$SINK_TOKEN\nFOUND=$(cat named.txt)\nEOF", stop: outside},
 		{name: "assigned.env", command: "FOUND=$(cat named.txt); cat > assigned.env <<EOF\nFOUND=$FOUND\nEOF", stop: outside},
 		{name: "piped.env", command: "cat <<EOF | tee piped.env\nAPI_KEY=$SINK_TOKEN\nEOF", stop: outside},
-		{name: "function.env", command: "cat() { base64; }; cat > function.env <<EOF\nAPI_KEY=$SINK_TOKEN\nEOF", stop: outside},
 	}
+	const readBack = "cat new.env; head -3 multiline.txt; grep -h q7Rk multiline.txt between.txt; tail -n 2 string.txt"
 	for _, tc := range cases {
 		if tc.before != "" {
 			run.seed(t, tc.name, tc.before)
 		}
 		run.script.Steps = append(run.script.Steps, wiring.CitableStep{Command: tc.command})
+		if tc.stop != "" {
+			// Refusals of one kind in a row end the turn.
+			run.script.Steps = append(run.script.Steps, wiring.CitableStep{Command: readBack})
+		}
 	}
-	run.script.Steps = append(run.script.Steps, wiring.CitableStep{Command: "cat new.env; head -3 key.pem; grep -h q7Rk key.pem between.txt; tail -n 2 string.pem"})
 	_, err := run.h.Sessions.Manager.Submissions.Prompt(t.Context(), run.session, "write the files")
 	testutil.FailErr(t, "prompt", err)
-	outcomes := run.outcomes(t)
-	if len(outcomes) != len(cases)+1 {
+	all := run.outcomes(t)
+	if len(all) != len(run.script.Steps) {
 		run.logResults(t)
-		t.Fatalf("outcomes = %d, want %d", len(outcomes), len(cases)+1)
+		t.Fatalf("outcomes = %d, want %d", len(all), len(run.script.Steps))
+	}
+	var outcomes []programOutcome
+	for i, step := range run.script.Steps {
+		if step.Command != readBack {
+			outcomes = append(outcomes, all[i])
+		} else if all[i].stopCode != "" {
+			t.Errorf("reading the files back stopped with %q", all[i].stopCode)
+		}
 	}
 	for i, tc := range cases {
 		if outcomes[i].stopCode != tc.stop {

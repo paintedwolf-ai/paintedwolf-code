@@ -30,6 +30,10 @@ func secretRefusals() []secretRefusal {
 		{"here-document", outside, map[string]any{"secret_place": "here_document", "field": "<<"}},
 		{"reference through a variable", outside, map[string]any{"secret_place": "found_text", "field": "<<", "secret_text_part": "$FOUND"}},
 		{"reference from read text", outside, map[string]any{"secret_place": "found_text", "field": "<<"}},
+		{"echo outside a file", outside, map[string]any{"secret_place": "builtin_argument", "native_command": "echo", "field": "echo"}},
+		{"printf outside a file", outside, map[string]any{"secret_place": "builtin_argument", "native_command": "printf", "field": "printf"}},
+		{"other command", outside, map[string]any{"secret_place": "builtin_argument", "native_command": "wc", "field": "wc"}},
+		{"cut by printf", opaque, map[string]any{"opaque_operation": "printf %.5s"}},
 	}
 	for _, problem := range []string{"", "defines", "guess", "key", "encoding", "structure", "unused"} {
 		for _, variable := range []string{"", "TOKEN"} {
@@ -92,6 +96,7 @@ func deliverSecretRefusal(ctx context.Context, s *Stock, h *oarproducers.Harness
 		words []string
 	}{
 		{"cat > FILE", []string{"tee", "FILE"}},
+		{">> FILE", []string{"tee", "FILE"}},
 		{"yq -i", []string{"yq", "-i", ".", "FILE"}},
 	} {
 		if strings.Contains(obs.Body, form.text) && !cell.Reach.ProgramInvocation(ctx, form.words...) {

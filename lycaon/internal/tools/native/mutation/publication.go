@@ -117,7 +117,7 @@ func (p *Publication) Open(ctx context.Context, destination commandprogram.Outpu
 		err = errors.Join(err, admission.Abandon(ctx, err))
 		return nil, redirectError(destination.Redirect.Operator, destination.Target, err)
 	}
-	return &fileStage{owners: p.Owners, direct: p.Direct, target: target, admission: admission, operator: destination.Redirect.Operator, field: destination.Target, secretText: destination.SecretText, tools: tc,
+	return &fileStage{owners: p.Owners, direct: p.Direct, target: target, admission: admission, operator: destination.Redirect.Operator, field: destination.Target, secretIDs: destination.SecretIDs, tools: tc,
 		spool: spool, ctx: ctx, maximum: maximum, room: tooloutput.NewSpillRoom(ctx, p.Owners.Admission), releaseState: releaseState}, nil
 }
 
@@ -282,14 +282,14 @@ func (o *Owners) applyWrite(ctx context.Context, tc tools.ToolContext, input nat
 // abandons them. Staging is bounded by stream_bytes and never touches the file.
 type fileStage struct {
 	direct bool
-	// secretText reports that references in the text stand for their values.
-	secretText bool
-	tools      tools.ToolContext
-	owners     *Owners
-	target     pinnedTarget
-	operator   string
-	field      commandprogram.Field
-	admission  tools.CommandOutputWrite
+	// secretIDs names the secrets whose references in the text become values.
+	secretIDs []string
+	tools     tools.ToolContext
+	owners    *Owners
+	target    pinnedTarget
+	operator  string
+	field     commandprogram.Field
+	admission tools.CommandOutputWrite
 
 	mu           sync.Mutex
 	spool        *scratch.ByteSpool
@@ -334,7 +334,7 @@ func (s *fileStage) Publish(ctx context.Context) (commandprogram.OutputPublished
 	if err != nil {
 		return commandprogram.OutputPublished{}, errors.Join(err, s.admission.Abandon(ctx, err))
 	}
-	if s.secretText && s.admission.PublishText != nil {
+	if len(s.secretIDs) > 0 && s.admission.PublishText != nil {
 		published, held, err := s.publishSecretText(ctx, reader)
 		if held || err != nil {
 			return published, redirectError(s.operator, s.field, err)
