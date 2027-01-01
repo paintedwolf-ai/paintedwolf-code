@@ -5,7 +5,6 @@ package settings
 // Approval tiers come from platform/tools/native-tools.yaml.
 var (
 	reversibleTools = []string{
-		"command_output",
 		"fanout_plan",
 		"message_coordinator",
 		"pack_board",
@@ -31,9 +30,6 @@ var (
 		"submit_verdict",
 		"view_image",
 		"view_video",
-		"wait",
-		"watch",
-		"watch_control",
 		"worker_cancel",
 		"worker_history",
 		"workflow_advance",

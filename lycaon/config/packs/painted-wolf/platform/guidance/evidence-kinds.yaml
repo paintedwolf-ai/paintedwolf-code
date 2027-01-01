@@ -49,8 +49,8 @@ evidence_kinds:
   # not what it contains. No tool produces it.
   source_change: { shape: structured_event }
   # The watch reported the match, not what its subject holds. No tool produces it;
-  # the host mints it for deliveries of watch.
-  watch_match: { shape: structured_event, minted_for: watch }
+  # the host mints it for a subscription of command.
+  watch_match: { shape: structured_event, minted_for: command }
 
 # Every tool a model can call is listed: with the kind its results are cited
 # by, or with why they prove nothing by themselves.

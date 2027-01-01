@@ -34,7 +34,6 @@ var longRunningSet = map[string]struct{}{
 	"instruct_worker": {},
 	"python":          {},
 	"task":            {},
-	"wait":            {},
 	"workers_insert":  {},
 }
 
@@ -156,8 +155,6 @@ var activityRoles = map[string]string{
 	"view_image":                     "inspection",
 	"view_video":                     "inspection",
 	"wait":                           "coordination",
-	"watch":                          "coordination",
-	"watch_control":                  "coordination",
 	"wc":                             "investigation",
 	"web_search":                     "research",
 	"worker_cancel":                  "coordination",
@@ -279,8 +276,6 @@ var activityHeadlines = map[string]string{
 	"view_image":                     "viewing images",
 	"view_video":                     "viewing videos",
 	"wait":                           "waiting",
-	"watch":                          "setting watches",
-	"watch_control":                  "managing watches",
 	"wc":                             "checking file metadata",
 	"web_search":                     "researching",
 	"worker_cancel":                  "directing workers",
@@ -402,8 +397,6 @@ var actionLabels = map[string]string{
 	"view_image":                     "View image",
 	"view_video":                     "View video",
 	"wait":                           "Wait",
-	"watch":                          "Watch",
-	"watch_control":                  "Watch control",
 	"wc":                             "Count lines",
 	"web_search":                     "Search the web",
 	"worker_cancel":                  "Cancel worker",
@@ -426,7 +419,6 @@ func Label(name string) string {
 
 var chatItems = map[string]string{
 	"message_coordinator": "note",
-	"request_decision":    "question",
 }
 
 // ChatItemValues lists every chat item a catalog entry may declare.
@@ -459,8 +451,6 @@ var titleFallbacks = map[string]string{
 	"terminal_send":    "Terminal session",
 	"update_progress":  "Update progress",
 	"view_image":       "Image artifact",
-	"watch":            "Watch conditions",
-	"watch_control":    "Watch",
 	"worker_cancel":    "Worker",
 	"workers_insert":   "Worker",
 	"workflow_compose": "Workflow definition",
@@ -561,8 +551,6 @@ var titleKeys = map[string][]string{
 	"view_image":                     {"path"},
 	"view_video":                     {"path"},
 	"wait":                           {"reason"},
-	"watch":                          {},
-	"watch_control":                  {"handle"},
 	"wc":                             {"paths"},
 	"web_search":                     {"query", "period"},
 	"worker_cancel":                  {"worker", "reason"},
@@ -695,9 +683,7 @@ func SessionStep(name string) string {
 	return sessionSteps[strings.ToLower(strings.TrimSpace(name))]
 }
 
-var suppressSubjectDetailSet = map[string]struct{}{
-	"answer_decision": {},
-}
+var suppressSubjectDetailSet = map[string]struct{}{}
 
 // SuppressSubjectDetail reports whether SubjectTitle keeps only the subject line for name.
 func SuppressSubjectDetail(name string) bool {
