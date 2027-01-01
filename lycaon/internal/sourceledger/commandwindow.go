@@ -224,13 +224,13 @@ func (s *Commands) OpenCommandWindow(ctx context.Context, in CommandWindowInput)
 	if err := s.insertWindow(ctx, window, in.CommandLine); err != nil {
 		return nil, err
 	}
-	var starts []string
+	var starts []windowStart
 	if snapshotID != "" {
-		starts = append(starts, snapshotID)
+		starts = append(starts, windowStart{snapshotID: snapshotID})
 	}
 	starts = append(starts, s.baselineOutside(ctx, window, in.Outside)...)
 	if len(starts) > 0 {
-		if err := s.retention.Retain(ctx, window.id, window.retained, starts...); err != nil {
+		if err := s.retention.Retain(ctx, window, starts...); err != nil {
 			// No window opens, so nothing else would end the row.
 			return nil, errors.Join(err, s.finishWindow(context.WithoutCancel(ctx), window, "", nil, time.Now().UTC()))
 		}
@@ -582,7 +582,7 @@ func (s *Commands) RecoverInterruptedWindows(ctx context.Context) error {
 	if err := s.queries.InterruptRunningSourceCommandWindows(ctx, now); err != nil {
 		return err
 	}
-	if _, err := s.queries.DeleteSettledSourceCommandWindowObjects(ctx); err != nil {
+	if err := s.queries.DeleteSettledSourceCommandWindowStarts(ctx); err != nil {
 		return err
 	}
 	if _, err := s.queries.DeleteUnreferencedEndedSourceCommandWindows(ctx); err != nil {

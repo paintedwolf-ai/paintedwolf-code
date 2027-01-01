@@ -142,7 +142,7 @@ func (s *Commands) finishWindow(ctx context.Context, w *openCommandWindow, admis
 	if err := writeWindowCoverage(ctx, q, w.id, coverage); err != nil {
 		return err
 	}
-	if err := q.DeleteSourceCommandWindowObjects(ctx, w.id); err != nil {
+	if err := q.DeleteSourceCommandWindowStarts(ctx, w.id); err != nil {
 		return err
 	}
 	w.receiptMu.Lock()

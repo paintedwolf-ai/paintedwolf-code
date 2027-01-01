@@ -91,17 +91,14 @@ func (q *Queries) DeleteNamedSourceCheckpoint(ctx context.Context, arg DeleteNam
 	return result.RowsAffected()
 }
 
-const deleteSettledSourceCommandWindowObjects = `-- name: DeleteSettledSourceCommandWindowObjects :execrows
-DELETE FROM source_command_window_objects
+const deleteSettledSourceCommandWindowStarts = `-- name: DeleteSettledSourceCommandWindowStarts :exec
+DELETE FROM source_command_window_starts
 WHERE window_id IN (SELECT id FROM source_command_windows WHERE state != 'running')
 `
 
-func (q *Queries) DeleteSettledSourceCommandWindowObjects(ctx context.Context) (int64, error) {
-	result, err := q.db.ExecContext(ctx, deleteSettledSourceCommandWindowObjects)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
+func (q *Queries) DeleteSettledSourceCommandWindowStarts(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, deleteSettledSourceCommandWindowStarts)
+	return err
 }
 
 const deleteSourceBlobObject = `-- name: DeleteSourceBlobObject :exec
@@ -139,14 +136,12 @@ func (q *Queries) DeleteSourceCommandWindowIfUnreferenced(ctx context.Context, i
 	return result.RowsAffected()
 }
 
-const deleteSourceCommandWindowObjects = `-- name: DeleteSourceCommandWindowObjects :exec
-DELETE FROM source_command_window_objects WHERE window_id = ?
+const deleteSourceCommandWindowStarts = `-- name: DeleteSourceCommandWindowStarts :exec
+DELETE FROM source_command_window_starts WHERE window_id = ?
 `
 
-// A window's retention outlives its start only until it settles; what it
-// admitted was copied into versions by then.
-func (q *Queries) DeleteSourceCommandWindowObjects(ctx context.Context, windowID string) error {
-	_, err := q.db.ExecContext(ctx, deleteSourceCommandWindowObjects, windowID)
+func (q *Queries) DeleteSourceCommandWindowStarts(ctx context.Context, windowID string) error {
+	_, err := q.db.ExecContext(ctx, deleteSourceCommandWindowStarts, windowID)
 	return err
 }
 
@@ -1141,21 +1136,6 @@ func (q *Queries) InsertSourceCommandWindow(ctx context.Context, arg InsertSourc
 	return err
 }
 
-const insertSourceCommandWindowObject = `-- name: InsertSourceCommandWindowObject :exec
-INSERT INTO source_command_window_objects (window_id, sha256) VALUES (?, ?)
-ON CONFLICT(window_id, sha256) DO NOTHING
-`
-
-type InsertSourceCommandWindowObjectParams struct {
-	WindowID string `json:"window_id"`
-	Sha256   string `json:"sha256"`
-}
-
-func (q *Queries) InsertSourceCommandWindowObject(ctx context.Context, arg InsertSourceCommandWindowObjectParams) error {
-	_, err := q.db.ExecContext(ctx, insertSourceCommandWindowObject, arg.WindowID, arg.Sha256)
-	return err
-}
-
 const insertSourceEffect = `-- name: InsertSourceEffect :exec
 INSERT INTO source_effects (
     id, project_id, operation_id, file_id, before_version_id, after_version_id,
@@ -1990,8 +1970,6 @@ SELECT object.sha256, object.size, object.stored_size, object.storage_relpath,
            WHERE version.content_sha256 = object.sha256 AND version.capture_state = 'stored'
        ) OR EXISTS (
            SELECT 1 FROM worker_baseline_objects baseline WHERE baseline.sha256 = object.sha256
-       ) OR EXISTS (
-           SELECT 1 FROM source_command_window_objects retained WHERE retained.sha256 = object.sha256
        ) OR EXISTS (SELECT 1 FROM checkpoint_object_refs checkpoint WHERE checkpoint.sha256 = object.sha256)
        OR EXISTS (SELECT 1 FROM source_recovery_objects recovery WHERE recovery.sha256 = object.sha256)
        OR EXISTS (SELECT 1 FROM source_manifest_entries entry WHERE entry.sha256 = object.sha256 AND entry.sha256 != '') AS INTEGER) AS referenced
@@ -5158,6 +5136,35 @@ func (q *Queries) UpsertSourceCommandWindowCoverage(ctx context.Context, arg Ups
 		arg.Reason,
 		arg.BoundariesJson,
 		arg.OmittedBoundaries,
+	)
+	return err
+}
+
+const upsertSourceCommandWindowStart = `-- name: UpsertSourceCommandWindowStart :exec
+INSERT INTO source_command_window_starts (window_id, path, snapshot_id, exact_file, file_sha256, file_size, session_scratch)
+VALUES (?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(window_id, path) DO UPDATE SET snapshot_id = excluded.snapshot_id
+`
+
+type UpsertSourceCommandWindowStartParams struct {
+	WindowID       string         `json:"window_id"`
+	Path           string         `json:"path"`
+	SnapshotID     sql.NullString `json:"snapshot_id"`
+	ExactFile      int64          `json:"exact_file"`
+	FileSha256     string         `json:"file_sha256"`
+	FileSize       int64          `json:"file_size"`
+	SessionScratch string         `json:"session_scratch"`
+}
+
+func (q *Queries) UpsertSourceCommandWindowStart(ctx context.Context, arg UpsertSourceCommandWindowStartParams) error {
+	_, err := q.db.ExecContext(ctx, upsertSourceCommandWindowStart,
+		arg.WindowID,
+		arg.Path,
+		arg.SnapshotID,
+		arg.ExactFile,
+		arg.FileSha256,
+		arg.FileSize,
+		arg.SessionScratch,
 	)
 	return err
 }

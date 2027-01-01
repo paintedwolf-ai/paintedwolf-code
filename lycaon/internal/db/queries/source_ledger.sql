@@ -29,8 +29,6 @@ SELECT object.sha256, object.size, object.stored_size, object.storage_relpath,
            WHERE version.content_sha256 = object.sha256 AND version.capture_state = 'stored'
        ) OR EXISTS (
            SELECT 1 FROM worker_baseline_objects baseline WHERE baseline.sha256 = object.sha256
-       ) OR EXISTS (
-           SELECT 1 FROM source_command_window_objects retained WHERE retained.sha256 = object.sha256
        ) OR EXISTS (SELECT 1 FROM checkpoint_object_refs checkpoint WHERE checkpoint.sha256 = object.sha256)
        OR EXISTS (SELECT 1 FROM source_recovery_objects recovery WHERE recovery.sha256 = object.sha256)
        OR EXISTS (SELECT 1 FROM source_manifest_entries entry WHERE entry.sha256 = object.sha256 AND entry.sha256 != '') AS INTEGER) AS referenced
@@ -894,17 +892,16 @@ WHERE id = ? AND state = 'running';
 UPDATE source_command_windows SET state = 'interrupted', ended_ts = ?
 WHERE state = 'running';
 
--- name: InsertSourceCommandWindowObject :exec
-INSERT INTO source_command_window_objects (window_id, sha256) VALUES (?, ?)
-ON CONFLICT(window_id, sha256) DO NOTHING;
+-- name: UpsertSourceCommandWindowStart :exec
+INSERT INTO source_command_window_starts (window_id, path, snapshot_id, exact_file, file_sha256, file_size, session_scratch)
+VALUES (?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(window_id, path) DO UPDATE SET snapshot_id = excluded.snapshot_id;
 
--- A window's retention outlives its start only until it settles; what it
--- admitted was copied into versions by then.
--- name: DeleteSourceCommandWindowObjects :exec
-DELETE FROM source_command_window_objects WHERE window_id = ?;
+-- name: DeleteSourceCommandWindowStarts :exec
+DELETE FROM source_command_window_starts WHERE window_id = ?;
 
--- name: DeleteSettledSourceCommandWindowObjects :execrows
-DELETE FROM source_command_window_objects
+-- name: DeleteSettledSourceCommandWindowStarts :exec
+DELETE FROM source_command_window_starts
 WHERE window_id IN (SELECT id FROM source_command_windows WHERE state != 'running');
 
 -- A window that left part of a folder uncompared stays to say so.

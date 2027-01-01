@@ -123,7 +123,6 @@ func groupReclaimable(ctx context.Context, database db.DBTX, class string, membe
 	var size int64
 	err = database.QueryRowContext(ctx, `SELECT COALESCE(SUM(stored_size),0) FROM source_blob_objects b WHERE b.sha256 IN (`+refs+`) AND `+outside+`
 	AND NOT EXISTS(SELECT 1 FROM worker_baseline_objects w WHERE w.sha256=b.sha256)
-	AND NOT EXISTS(SELECT 1 FROM source_command_window_objects w WHERE w.sha256=b.sha256)
  AND NOT EXISTS(SELECT 1 FROM source_recovery_objects r WHERE r.sha256=b.sha256)
 	AND NOT EXISTS(SELECT 1 FROM source_manifest_entries e WHERE e.sha256=b.sha256 AND e.sha256!='')`, ids, ids).Scan(&size)
 	return size, err

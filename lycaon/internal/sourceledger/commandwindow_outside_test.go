@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
 	"sync"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcescope"
@@ -466,5 +468,100 @@ func TestChangesPastTheBeforeImageLimitsKeepTheirRecordACFL18(t *testing.T) {
 				t.Fatalf("before versions: %d stored, %d metadata only; want 1 and %d", stored, metadataOnly, files-1)
 			}
 		})
+	}
+}
+
+// storeWrites counts rows that source tables gain, lose or rewrite from now on.
+func storeWrites(t *testing.T, database db.Handle) func() int {
+	t.Helper()
+	ctx := t.Context()
+	rows, err := database.QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'source_%'`)
+	testutil.FailErr(t, "list source tables", err)
+	var tables []string
+	for rows.Next() {
+		var name string
+		testutil.FailErr(t, "read table name", rows.Scan(&name))
+		tables = append(tables, name)
+	}
+	testutil.FailErr(t, "read table names", errors.Join(rows.Err(), rows.Close()))
+	_, err = database.ExecContext(ctx, `CREATE TABLE counted_writes (n INTEGER NOT NULL)`)
+	testutil.FailErr(t, "create counter", err)
+	_, err = database.ExecContext(ctx, `INSERT INTO counted_writes VALUES (0)`)
+	testutil.FailErr(t, "start counter", err)
+	for _, table := range tables {
+		for _, kind := range []string{"INSERT", "UPDATE", "DELETE"} {
+			_, err := database.ExecContext(ctx, fmt.Sprintf(
+				`CREATE TRIGGER counted_%s_%s AFTER %s ON %s BEGIN UPDATE counted_writes SET n = n + 1; END`, table, kind, kind, table))
+			testutil.FailErr(t, "count writes to "+table, err)
+		}
+	}
+	return func() int {
+		var n int
+		testutil.FailErr(t, "read counter", database.QueryRowContext(ctx, `SELECT n FROM counted_writes`).Scan(&n))
+		return n
+	}
+}
+
+// What a command stores does not grow with the files it left alone, in the project
+// or in a folder outside it.
+func TestACommandThatChangesNothingStoresNothingPerFile(t *testing.T) {
+	stored := func(files int) int {
+		store, ctx, root := openLedgerOnDisk(t)
+		insertChat(t, store, ctx, "s1", "")
+		dir := outsideDir(t)
+		for i := range files {
+			writeRootFile(t, root, fmt.Sprintf("in/%d.txt", i), fmt.Sprintf("in %d\n", i))
+			writeRootFile(t, dir, fmt.Sprintf("out/%d.txt", i), fmt.Sprintf("out %d\n", i))
+		}
+		closeAndSettle(t, ctx, openOutsideWindow(t, store, ctx, root, dir))
+		written := storeWrites(t, store.sqlDB)
+		window := openOutsideWindow(t, store, ctx, root, dir)
+		if got := len(windowPins(t, store, ctx, window)); got != 2*files {
+			t.Fatalf("before-images kept = %d, want %d", got, 2*files)
+		}
+		closeAndSettle(t, ctx, window)
+		return written()
+	}
+	if few, many := stored(2), stored(40); few != many {
+		t.Fatalf("rows written beside 2 files = %d, beside 40 = %d", few, many)
+	}
+}
+
+// An app that stops during a command forgets where the command began, so the
+// next command in the same folder answers for its own changes and no others.
+func TestAStopDuringACommandCreditsNothingToTheNextOne(t *testing.T) {
+	ledger := openDiskLedger(t)
+	store, ctx, root := ledger.store, t.Context(), ledger.root
+	insertChat(t, store, ctx, "s1", "")
+	dir := outsideDir(t)
+	writeRootFile(t, dir, "first.txt", "one\n")
+	writeRootFile(t, dir, "second.txt", "one\n")
+	stopped := openOutsideWindow(t, store, ctx, root, dir)
+	writeRootFile(t, dir, "first.txt", "by the stopped command\n")
+
+	restarted := New(ledger.sqlDB, ledger.contentDir, Timing{})
+	testutil.FailErr(t, "recover windows", restarted.Commands.RecoverInterruptedWindows(ctx))
+	next := openOutsideWindow(t, restarted, ctx, root, dir)
+	writeRootFile(t, dir, "second.txt", "by the next command\n")
+	closeAndSettle(t, ctx, next)
+	testutil.FailErr(t, "sweep contents", restarted.Retention.SweepBlobs(ctx))
+
+	effects := effectsByPath(sessionWalk(t, restarted, ctx))
+	if effect, ok := effects[outsideRel(t, filepath.Join(dir, "first.txt"))]; ok && effect.CommandWindowID == next.ID {
+		t.Fatalf("the stopped command's change was credited to the next one: %+v", effect)
+	}
+	effect := effects[outsideRel(t, filepath.Join(dir, "second.txt"))]
+	if effect.CommandWindowID != next.ID {
+		t.Fatalf("effects after the restart = %+v, want the next command's change", effects)
+	}
+	comparison, err := restarted.Comparisons.CompareEffect(ctx, "p1", effect.ID)
+	testutil.FailErr(t, "compare", err)
+	if comparison.Before.Content != "one\n" {
+		t.Fatalf("before-image = %+v", comparison.Before)
+	}
+	windows, err := restarted.Commands.CommandWindows(ctx, []string{stopped.ID})
+	testutil.FailErr(t, "read the stopped window", err)
+	if window, ok := windows[stopped.ID]; ok && window.State == api.SourceCommandWindowRunning {
+		t.Fatalf("the stopped command still runs: %+v", window)
 	}
 }

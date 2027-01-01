@@ -271,7 +271,7 @@ func liveOutsideSpec(spec OutsideRootSpec, sessionScratch string) (OutsideRootSp
 }
 
 // A failed baseline leaves a coverage gap and lets the command proceed.
-func (s *Commands) baselineOutside(ctx context.Context, w *openCommandWindow, specs []OutsideRootSpec) []string {
+func (s *Commands) baselineOutside(ctx context.Context, w *openCommandWindow, specs []OutsideRootSpec) []windowStart {
 	added := w.outside.join(specs)
 	if len(added) == 0 {
 		return nil
@@ -279,7 +279,7 @@ func (s *Commands) baselineOutside(ctx context.Context, w *openCommandWindow, sp
 	ctx, cancel := context.WithTimeout(ctx, windowSettlePassBudget)
 	defer cancel()
 	policy := sourcescope.NewOutsideRecordingPolicy(sourcescope.OutsideRecordingInputs{SessionScratch: w.sessionScratch})
-	var starts []string
+	var starts []windowStart
 	for _, folder := range added {
 		liveSpec, allowed := liveOutsideSpec(folder.spec, w.sessionScratch)
 		if !allowed {
@@ -328,7 +328,7 @@ func (s *Commands) baselineOutside(ctx context.Context, w *openCommandWindow, sp
 		w.outside.mu.Lock()
 		folder.start, folder.identity = snapshot, identity
 		w.outside.mu.Unlock()
-		starts = append(starts, snapshot.ID)
+		starts = append(starts, windowStart{path: folder.spec.Path, snapshotID: snapshot.ID})
 	}
 	return starts
 }
@@ -354,7 +354,7 @@ func (o *OpenCommandWindow) AddOutsideRoots(ctx context.Context, specs []Outside
 	if len(starts) == 0 {
 		return nil
 	}
-	if err := o.store.retention.Retain(ctx, o.window.id, o.window.retained, starts...); err != nil {
+	if err := o.store.retention.Retain(ctx, o.window, starts...); err != nil {
 		slog.WarnContext(ctx, "command window outside retention", "window_id", o.window.id, "err", err)
 	}
 	return ctx.Err()
