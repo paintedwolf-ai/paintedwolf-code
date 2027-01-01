@@ -91,7 +91,8 @@ func (s *SQLStore) ReadableJob(ctx context.Context, jobID string) (*api.WorkerTa
 	if err != nil {
 		return nil, err
 	}
-	return jobstate.ReadableTask(s.jobs.FromRow(ctx, s.db, row))
+	task, _, err := jobstate.ReadableTask(s.jobs.FromRow(ctx, s.db, row))
+	return task, err
 }
 
 // DiscardUnreadable gives up the changes of an ended job that cannot be read.

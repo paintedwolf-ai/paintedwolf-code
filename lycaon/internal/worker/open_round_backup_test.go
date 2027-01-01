@@ -87,7 +87,7 @@ func checkOpenRoundBackup(t *testing.T, mode string, selector *adapter.Selector)
 	write(first, "first.txt")
 	f.finish(t, first)
 	second := f.claim(t, "job-second", func() {
-		_, err := f.records.StartRound(ctx, f.coord, workerrecords.Op{ID: "start"}, w.WorkerID, workerrecords.RoundStart{JobID: "job-second", ExecutionTarget: "local", Instruction: "go on"})
+		_, err := f.records.AdmitRound(ctx, f.coord, workerrecords.Op{ID: "start"}, w.WorkerID, workerrecords.RoundSpec{JobID: "job-second", ExecutionTarget: "local", Instruction: "go on"})
 		testutil.FailErr(t, "start second round", err)
 	})
 	if second.WorkspaceRoot != first.WorkspaceRoot {
