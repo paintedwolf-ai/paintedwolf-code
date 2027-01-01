@@ -23,7 +23,7 @@ func TestWhatCannotBeReadHidesOnlyItself(t *testing.T) {
 				t.Run(fmt.Sprintf("%s %s captured before %t", locked, verify, captured), func(t *testing.T) {
 					store := openSnapshotStore(t)
 					root := t.TempDir()
-					coverControlledRoots(t, store, root)
+					coverControlledRoots(t, root)
 					req := Request{Roots: []Root{{Path: root}}, Verify: verify}
 					writeSource(t, root, "locked.txt", "a\n")
 					writeSource(t, root, "dir/locked.txt", "b\n")
@@ -86,7 +86,7 @@ func TestUnreadIgnoreRulesLeaveTheirFolderOut(t *testing.T) {
 				t.Run(fmt.Sprintf("%s %s captured before %t", rules, verify, captured), func(t *testing.T) {
 					store := openSnapshotStore(t)
 					root := t.TempDir()
-					coverControlledRoots(t, store, root)
+					coverControlledRoots(t, root)
 					req := Request{Roots: []Root{{Path: root}}, Verify: verify}
 					writeSource(t, root, rules, "secret.txt\n")
 					writeSource(t, root, "dir/secret.txt", "a\n")
@@ -139,7 +139,7 @@ func TestAGenerationKeepsOnlyItsOwnBoundaries(t *testing.T) {
 	}
 	store := openSnapshotStore(t)
 	root := t.TempDir()
-	coverControlledRoots(t, store, root)
+	coverControlledRoots(t, root)
 	req := Request{Roots: []Root{{Path: root}}, Verify: VerifyContent}
 	writeSource(t, root, "open.txt", "one\n")
 	writeSource(t, root, "locked.txt", "a\n")

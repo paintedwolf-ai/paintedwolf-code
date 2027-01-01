@@ -121,6 +121,9 @@ func (s *Inventory) reconcileSnapshot(
 	}
 	recorded, err := s.recordWindowAdmissions(ctx, admitted)
 	out.recorded += recorded
+	if err == nil {
+		window.noteRecorded(admitted)
+	}
 	return out, err
 }
 
@@ -345,6 +348,7 @@ func (s *Inventory) admitUnclaimed(
 		return recorded, err
 	}
 	for _, window := range windows {
+		window.noteRecorded(inputs)
 		start, held := window.startSnapshot(ctx, s.snapshots)
 		if !held || !sourcesnapshot.Compare(start, snapshot).Hides() {
 			window.moveStart(snapshot.ID)
@@ -379,7 +383,8 @@ func (s *Inventory) windowAdmissions(
 		if !known {
 			return nil
 		}
-		if _, tracked := live[entryKey(rootID, change.Path())]; tracked {
+		key := entryKey(rootID, change.Path())
+		if _, tracked := live[key]; tracked || change.After == nil && window.hasRecordedGone(key) {
 			return nil
 		}
 		in, err := s.admissionInput(ctx, observationCause{batchID: batchID, gitTransitionID: transitionByRoot[rootID], window: claim}.apply(RecordInput{

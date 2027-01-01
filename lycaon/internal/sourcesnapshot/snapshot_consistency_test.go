@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -43,7 +44,9 @@ func TestIsCurrentDetectsSwappedAdmittedPathsWithSameCount(t *testing.T) {
 	}
 }
 
-func TestPublishReplacesBoundariesForSameSnapshotID(t *testing.T) {
+// An observation is its files and its gaps: another gap is another observation,
+// and the same one published again keeps only its newest details.
+func TestPublishIdentifiesAnObservationByItsFilesAndGaps(t *testing.T) {
 	ctx := t.Context()
 	root := t.TempDir()
 	testutil.FailErr(t, "write a.go", os.WriteFile(filepath.Join(root, "a.go"), []byte("package a\n"), 0o644))
@@ -55,35 +58,29 @@ func TestPublishReplacesBoundariesForSameSnapshotID(t *testing.T) {
 	defer cand.close(ctx, s)
 	manifest, err := cand.manifest(ctx, s)
 	testutil.FailErr(t, "manifest", err)
-
-	withBoundary := []publishedRoot{{
-		root:     Root{Path: root},
-		manifest: manifest,
-		boundaries: []Boundary{{
-			RootPath: root,
-			Path:     "too-large",
-			Reason:   sandbox.BoundaryReason("directory_cap"),
-			Detail:   "exceeded directory cap",
-			Entries:  999,
-		}},
-	}}
-	snap1, err := s.publish(ctx, req, withBoundary, CaptureExact, AdmissionScopeBounded)
-	testutil.FailErr(t, "publish with boundary", err)
-
-	withoutBoundary := []publishedRoot{{
-		root:     Root{Path: root},
-		manifest: manifest,
-	}}
-	snap2, err := s.publish(ctx, req, withoutBoundary, CaptureExact, AdmissionScopeBounded)
-	testutil.FailErr(t, "publish without boundary", err)
-	if snap1.ID != snap2.ID {
-		t.Fatalf("expected identical snapshot ID for identical file set: %q vs %q", snap1.ID, snap2.ID)
+	publish := func(boundaries ...Boundary) Snapshot {
+		t.Helper()
+		snap, err := s.publish(ctx, req, []publishedRoot{{root: Root{Path: root}, manifest: manifest, boundaries: boundaries}}, CaptureExact, AdmissionScopeBounded)
+		testutil.FailErr(t, "publish", err)
+		return snap
 	}
-
-	got, err := s.queries.ListSourceSnapshotBoundaries(ctx, snap2.ID)
-	testutil.FailErr(t, "list boundaries after removal", err)
-	if len(got) != 0 {
-		t.Fatalf("stale boundaries remained after republish: %+v", got)
+	gap := Boundary{RootPath: root, Path: "wide", Reason: sandbox.BoundaryDirectoryCap, Detail: "first", Entries: 999}
+	cut := publish(gap)
+	gap.Detail, gap.Entries = "second", 1000
+	again, whole := publish(gap), publish()
+	if cut.ID != again.ID || cut.ID == whole.ID || cut.MerkleSHA256 != whole.MerkleSHA256 {
+		t.Fatalf("ids %s, %s with the gap and %s without; content %s and %s", cut.ID, again.ID, whole.ID, cut.MerkleSHA256, whole.MerkleSHA256)
+	}
+	for id, want := range map[string][]int64{cut.ID: {1000}, whole.ID: nil} {
+		rows, err := s.queries.ListSourceSnapshotBoundaries(ctx, id)
+		testutil.FailErr(t, "list boundaries", err)
+		var entries []int64
+		for _, row := range rows {
+			entries = append(entries, row.Entries)
+		}
+		if !slices.Equal(entries, want) {
+			t.Fatalf("%s holds gaps of %v entries, want %v", id, entries, want)
+		}
 	}
 }
 
@@ -112,8 +109,8 @@ func TestConcurrentPublishLeavesCompleteBoundarySet(t *testing.T) {
 		root:     Root{Path: root},
 		manifest: manifest,
 		boundaries: []Boundary{
-			{RootPath: root, Path: "b1", Reason: sandbox.BoundaryReason("directory_cap"), Detail: "B1", Entries: 30},
-			{RootPath: root, Path: "b2", Reason: sandbox.BoundaryReason("directory_cap"), Detail: "B2", Entries: 40},
+			{RootPath: root, Path: "a1", Reason: sandbox.BoundaryReason("directory_cap"), Detail: "B1", Entries: 30},
+			{RootPath: root, Path: "a2", Reason: sandbox.BoundaryReason("directory_cap"), Detail: "B2", Entries: 40},
 		},
 	}}
 	var wg sync.WaitGroup
@@ -144,8 +141,8 @@ func TestConcurrentPublishLeavesCompleteBoundarySet(t *testing.T) {
 	}
 	final, err := s.queries.ListSourceSnapshotBoundaries(ctx, snapID)
 	testutil.FailErr(t, "list boundaries after concurrent publishes", err)
-	isSetA := len(final) == 2 && final[0].Path == "a1" && final[1].Path == "a2"
-	isSetB := len(final) == 2 && final[0].Path == "b1" && final[1].Path == "b2"
+	isSetA := len(final) == 2 && final[0].Detail == "A1" && final[1].Detail == "A2"
+	isSetB := len(final) == 2 && final[0].Detail == "B1" && final[1].Detail == "B2"
 	if !isSetA && !isSetB {
 		t.Fatalf("concurrent publishes left incomplete/mixed boundaries: %+v", final)
 	}

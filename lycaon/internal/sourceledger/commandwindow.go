@@ -107,10 +107,13 @@ type openCommandWindow struct {
 	receiptRequested bool
 	receiptPruned    bool
 
-	mu            sync.Mutex
-	startChecked  bool
-	startMissing  bool
-	start         sourcesnapshot.Snapshot
+	mu           sync.Mutex
+	startChecked bool
+	startMissing bool
+	start        sourcesnapshot.Snapshot
+	// recordedGone are the deletions since start that are in history already. A
+	// created or changed file has a head that says so; a deleted one has none.
+	recordedGone  map[string]struct{}
 	admissionMode string
 	// attachedBoundaries are what the window's start or its last claiming pass
 	// did not observe.
@@ -168,8 +171,31 @@ func (w *openCommandWindow) moveStart(snapshotID string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.startSnapshotID != snapshotID {
-		w.startSnapshotID, w.startChecked = snapshotID, false
+		w.startSnapshotID, w.startChecked, w.recordedGone = snapshotID, false, nil
 	}
+}
+
+// noteRecorded keeps the deletions in admitted from being recorded again while
+// the window's start stays.
+func (w *openCommandWindow) noteRecorded(admitted []RecordInput) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, in := range admitted {
+		if in.Op != api.SourceChangeOpDelete {
+			continue
+		}
+		if w.recordedGone == nil {
+			w.recordedGone = make(map[string]struct{})
+		}
+		w.recordedGone[entryKey(in.RootID, in.Path)] = struct{}{}
+	}
+}
+
+func (w *openCommandWindow) hasRecordedGone(key string) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	_, recorded := w.recordedGone[key]
+	return recorded
 }
 
 func (w *openCommandWindow) currentStart() string {
