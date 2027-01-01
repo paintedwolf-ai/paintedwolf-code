@@ -107,6 +107,7 @@ func TestACheckpointReadsNoGitFilesToListChanges(t *testing.T) {
 	var read []string
 	core, err := layeredfs.New(layeredfs.Config{
 		ViewID: "view", BackingDir: backing, Roots: []layeredfs.RootSpec{{ID: "primary", Label: "primary", TrunkPath: trunk, IsPrimary: true}},
+		GitAllowPassthrough: true,
 		FaultHooks: &layeredfs.FaultHooks{WorkingFileHashReader: func(at layeredfs.QualifiedPath, r io.Reader) (io.Reader, error) {
 			read = append(read, at.Rel)
 			return r, nil

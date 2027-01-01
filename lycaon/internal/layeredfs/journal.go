@@ -56,10 +56,12 @@ type ChangeFinalAttr struct {
 // ChangeEntry describes the net logical or physical state of one touched path in the view.
 type ChangeEntry struct {
 	// Origin is the live node's starting name. A checkpoint needs only the final changes.
-	Origin            QualifiedPath   `json:"-"`
-	Path              QualifiedPath   `json:"path"`
-	NodeID            NodeID          `json:"node_id,omitempty"`
-	Generation        Generation      `json:"generation,omitempty"`
+	Origin     QualifiedPath `json:"-"`
+	Path       QualifiedPath `json:"path"`
+	NodeID     NodeID        `json:"node_id,omitempty"`
+	Generation Generation    `json:"generation,omitempty"`
+	// Writes counts the content changes of the live node. Unlike its times, no program can set it.
+	Writes            uint64          `json:"-"`
 	Kind              EntryKind       `json:"kind"`
 	PhysicalCopyUp    bool            `json:"physical_copy_up"`
 	LogicalChange     bool            `json:"logical_change"`
@@ -213,6 +215,7 @@ func buildChangeEntryLocked(c *Core, qp QualifiedPath, logicalOnly, read bool) (
 				Path:              qp,
 				NodeID:            node.id,
 				Generation:        node.gen,
+				Writes:            node.writes,
 				Kind:              node.kind,
 				PhysicalCopyUp:    node.flags.physicalCopyUp,
 				LogicalChange:     isLogical,

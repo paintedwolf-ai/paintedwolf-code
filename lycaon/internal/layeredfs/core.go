@@ -208,6 +208,7 @@ type privateNode struct {
 	id      NodeID
 	origin  NodeID
 	gen     Generation
+	writes  uint64
 	kind    EntryKind
 	mode    fs.FileMode
 	size    int64

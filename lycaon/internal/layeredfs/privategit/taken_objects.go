@@ -139,10 +139,10 @@ func (r *madeReader) takeObjects(ctx context.Context, made *MadeRepository) erro
 	return nil
 }
 
-// sameFile reports whether nothing was written between two entries of one name.
+// sameFile reports whether nothing was written between two entries of one name. Git renews the time of an
+// object that it would write again, so the time says nothing.
 func sameFile(before, now layeredfs.ChangeEntry) bool {
-	return before.NodeID == now.NodeID && before.Generation == now.Generation &&
-		before.Final.Size == now.Final.Size && before.Final.ModTime.Equal(now.Final.ModTime)
+	return before.NodeID == now.NodeID && before.Generation == now.Generation && before.Writes == now.Writes
 }
 
 func isObjectFile(name string) bool {

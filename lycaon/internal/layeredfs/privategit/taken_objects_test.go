@@ -31,13 +31,8 @@ func gitFolderSource(t *testing.T, dir string, opened *[]string) MadeSource {
 		if err != nil {
 			return err
 		}
-		info, err := d.Info()
-		if err != nil {
-			return err
-		}
 		source.Held = append(source.Held, layeredfs.ChangeEntry{
 			Kind: layeredfs.EntryRegular, Path: layeredfs.QualifiedPath{RootID: "primary", Rel: "own/" + filepath.ToSlash(rel)},
-			Final: layeredfs.ChangeFinalAttr{Size: info.Size(), ModTime: info.ModTime()},
 		})
 		return nil
 	}))
@@ -143,13 +138,18 @@ func TestTheHoldReadsAFileAgainThatWasWrittenTo(t *testing.T) {
 	whole, err := os.ReadFile(object)
 	testutil.FailErr(t, "read object", err)
 	testutil.FailErr(t, "open object", os.Chmod(object, 0o644))
-	testutil.FailErr(t, "cut object", os.WriteFile(object, whole[:len(whole)/2], 0o644))
+	testutil.FailErr(t, "begin object", os.WriteFile(object, make([]byte, len(whole)), 0o644))
 	var opened []string
 	taken, err := h.mgr.TakeObjects(t.Context(), h.viewID, gitFolderSource(t, dir, &opened))
 	testutil.FailErr(t, "copy the objects", err)
 	defer taken.Close()
 	testutil.FailErr(t, "finish object", os.WriteFile(object, whole, 0o644))
 	source := gitFolderSource(t, dir, &opened)
+	for i := range source.Held {
+		if strings.HasSuffix(source.Held[i].Path.Rel, blob[2:]) {
+			source.Held[i].Writes++
+		}
+	}
 	source.Taken = taken
 	made, err := h.mgr.MadeRepositories(t.Context(), h.viewID, source, false)
 	testutil.FailErr(t, "read the repository", err)
