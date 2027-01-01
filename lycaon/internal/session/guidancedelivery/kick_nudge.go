@@ -318,9 +318,6 @@ func (m *Service) renderContext(ctx context.Context, sessionID string) (kick.Coo
 	}
 	rc.GateObligations = obs
 	rc.ProgressOpenItems, rc.ProgressClosureArmed = m.closureState(ctx, sessionID)
-	if m.canResumeWait != nil {
-		rc.CanResumeWait = m.canResumeWait(sessionID)
-	}
 	return rc, true, nil
 }
 

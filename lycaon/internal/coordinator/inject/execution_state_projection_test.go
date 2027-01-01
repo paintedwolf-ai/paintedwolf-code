@@ -154,14 +154,12 @@ func TestBatchCountsOnceAndPollsDoNotAge_ACEXEC03(t *testing.T) {
 	}{
 		{"parallel mixed batch counts once", parallel, 1},
 		{"rejected batch still counts", []api.Message{rejectedWrite("other", "b.go")}, 1},
-		{"command output", []api.Message{poll("p1", "command_output")}, 0},
 		{"terminal read", []api.Message{poll("p2", "terminal_read")}, 0},
 		{"terminal snapshot", []api.Message{poll("p3", "terminal_snapshot")}, 0},
-		{"wait", []api.Message{poll("p5", "wait")}, 0},
-		{"poll plus action counts", []api.Message{poll("p6", "command_output"), poll("p6", "read")}, 1},
+		{"poll plus action counts", []api.Message{poll("p6", "terminal_read"), poll("p6", "read")}, 1},
 		{"returned while running", []api.Message{receiptMessage(receiptSpec{batch: "live", call: "live", tool: "command", digest: "live", running: true})}, 0},
 		{"unsettled receipt", []api.Message{receiptMessage(receiptSpec{batch: "open", call: "open", tool: "read", digest: "open", status: api.InvocationStatusRunning})}, 0},
-		{"many polls between batches", append(append(settledBatches("x", 1), poll("p7", "command_output"), poll("p8", "command_output")), settledBatches("y", 1)...), 2},
+		{"many polls between batches", append(append(settledBatches("x", 1), poll("p7", "terminal_read"), poll("p8", "terminal_read")), settledBatches("y", 1)...), 2},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -359,16 +357,16 @@ func TestExecutionRowCapKeepsLiveFailures_ACEXEC02(t *testing.T) {
 
 func TestPollVerdictsSayNothingWithoutOne(t *testing.T) {
 	rejected := receiptMessage(receiptSpec{batch: "a", call: "a", tool: "command", digest: "a", code: "COMMAND_NOT_FOUND"})
-	silent := receiptMessage(receiptSpec{batch: "p", call: "p", tool: "command_output", digest: "p", code: "NOT_FOUND"})
+	silent := receiptMessage(receiptSpec{batch: "p", call: "p", tool: "terminal_read", digest: "p", code: "NOT_FOUND"})
 	got := projectExecutionState(t.Context(), []api.Message{silent}, ExecutionStateScope{})
 	if got.Recovery {
 		t.Fatalf("poll without a verdict raised a reminder: %+v", got)
 	}
-	passed := receiptMessage(receiptSpec{batch: "q", call: "q", tool: "command_output", digest: "q", verdict: api.SourceVerdictPassed})
+	passed := receiptMessage(receiptSpec{batch: "q", call: "q", tool: "terminal_read", digest: "q", verdict: api.SourceVerdictPassed})
 	if got := projectExecutionState(t.Context(), []api.Message{rejected, passed}, ExecutionStateScope{}); !got.Recovery {
 		t.Fatalf("unlinked poll verdict resolved a failure: %+v", got)
 	}
-	failedPoll := receiptMessage(receiptSpec{batch: "r", call: "r", tool: "command_output", digest: "r", verdict: api.SourceVerdictFailed})
+	failedPoll := receiptMessage(receiptSpec{batch: "r", call: "r", tool: "terminal_read", digest: "r", verdict: api.SourceVerdictFailed})
 	if got := projectExecutionState(t.Context(), []api.Message{failedPoll}, ExecutionStateScope{}); !got.Recovery {
 		t.Fatalf("failed poll verdict was ignored: %+v", got)
 	}
