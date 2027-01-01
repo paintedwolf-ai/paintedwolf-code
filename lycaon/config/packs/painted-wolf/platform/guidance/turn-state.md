@@ -25,5 +25,8 @@
 {% endif %}{% if workers_failed %}A failed round kept its work under its result handle{% if failed_workers_to_send_on and can_write.instructions_insert %}; an instruction sends a worker on from there: {% for name in failed_workers_to_send_on %}`{{ name }}`{% if not forloop.Last %}, {% endif %}{% endfor %}{% endif %}.
 {% endif %}{% if write_workers_to_return_to and can_write.instructions_insert %}More work on the same code is worth sending back to the write worker that already knows it, with an instruction, even when nothing else can run beside it: {% for name in write_workers_to_return_to %}`{{ name }}`{% if not forloop.Last %}, {% endif %}{% endfor %}.
 {% endif %}{% if read_workers_to_return_to and can_write.instructions_insert %}If a further question needs a worker, one that already looked into the subject takes it with an instruction and keeps what it read: {% for name in read_workers_to_return_to %}`{{ name }}`{% if not forloop.Last %}, {% endif %}{% endfor %}.
-{% endif %}{% endif %}{% if verify_required %}This workflow has an explicit test-evidence gate. Inspection and narrower checks do not replace its required check. A blocked handoff leaves that gate unmet.
+{% endif %}{% if can_write.instructions_insert %}{% if working_workers_to_redirect or workers_to_correct_changes or workers_to_correct_findings or failed_workers_to_send_on or write_workers_to_return_to or read_workers_to_return_to %}To instruct a worker:
+
+{% include "partials/act-instruct-worker.md" %}
+{% endif %}{% endif %}{% endif %}{% if verify_required %}This workflow has an explicit test-evidence gate. Inspection and narrower checks do not replace its required check. A blocked handoff leaves that gate unmet.
 {% endif %}
