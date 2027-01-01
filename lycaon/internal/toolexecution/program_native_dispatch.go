@@ -81,7 +81,9 @@ type NativeEffect struct {
 	PrepareReviewed   func(context.Context, map[string]any, tools.ToolContext) (PreparedNativeEffect, error)
 	ValidateCandidate func(ctx context.Context, argv []string) (toolcontract.BoundOperation, commandprogram.ArgvReview, []string, bool)
 	ManagedWrite      *tools.FileSecretWriteRequest
-	TextPlace         secretcap.TextPlace
+	// PlacesSecrets says that the owner only places the secrets among its words.
+	PlacesSecrets bool
+	TextPlace     secretcap.TextPlace
 }
 
 // sessionScopeRefusal refuses an operation outside its declared session scope.
@@ -226,10 +228,11 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 	if err := validateNativeArguments(facts, effect.Argv, arguments.values, tc); err != nil {
 		return result, err
 	}
-	if effect.ManagedWrite != nil {
-		tc.Invocation.DeferredManagedWrite = effect.ManagedWrite
-	} else if err := validateNativeSecretSlotsDetailed(facts, effect.Argv, arguments.values); err != nil {
-		return result, err
+	tc.Invocation.DeferredManagedWrite, tc.Invocation.PlacesSecrets = effect.ManagedWrite, effect.PlacesSecrets
+	if effect.ManagedWrite == nil && !effect.PlacesSecrets {
+		if err := validateNativeSecretSlotsDetailed(facts, effect.Argv, arguments.values); err != nil {
+			return result, err
+		}
 	}
 	// The external operation is bound to the command owner. Retain the
 	// entry's validated recipients only when this launch consumes a reference.

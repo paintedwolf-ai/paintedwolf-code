@@ -846,6 +846,8 @@ type Invocation struct {
 	ContractDigest       string
 	Contract             toolcontract.Contract
 	DeferredManagedWrite *FileSecretWriteRequest
+	// PlacesSecrets says that the owner works with stand-ins of its secrets.
+	PlacesSecrets bool
 	// TextPlace is where the text a file write carries begins and ends.
 	TextPlace secretcap.TextPlace
 	// SubmittedCommand is the whole command this operation is a step of.

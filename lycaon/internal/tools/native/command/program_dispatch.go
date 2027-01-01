@@ -629,7 +629,7 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 	effect := toolexecution.NativeEffect{
 		Operation: bound, Streams: runStreams, Arguments: inputs, Argv: &review, Inspection: d.run.capture,
 		CheckOutputs: request.CheckOutputAdmission, Check: request.Check,
-		ManagedWrite: prepared.ManagedWrite, Stage: stage,
+		ManagedWrite: prepared.ManagedWrite, PlacesSecrets: prepared.PlacesSecrets, Stage: stage,
 		ValidateCandidate: func(ctx context.Context, argv []string) (toolcontract.BoundOperation, commandprogram.ArgvReview, []string, bool) {
 			return d.validateCandidateAlternative(ctx, request, argv)
 		},

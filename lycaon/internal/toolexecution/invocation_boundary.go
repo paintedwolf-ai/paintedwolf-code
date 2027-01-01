@@ -92,9 +92,10 @@ func (e *Executor) applyPreInvokeBoundary(
 	inspectArgs = e.Boundary.inspectionArgsForFolderVariables(ctx, tool, args, tc)
 	// Capture one immutable version for both review and execution; cards retain references.
 	// Deferred managed-write sinks (sed / yq) resolve privately after admission, target,
-	// grant, revision, and sink validation all succeed.
+	// grant, revision, and sink validation all succeed. An owner that only places
+	// secrets never has their values: whatever takes its output resolves them.
 	var secrets *secretcap.Resolution
-	if tc.Invocation.DeferredManagedWrite != nil {
+	if tc.Invocation.DeferredManagedWrite != nil || tc.Invocation.PlacesSecrets {
 		secrets = &secretcap.Resolution{Arguments: inspectArgs}
 	} else {
 		var resolveErr error
