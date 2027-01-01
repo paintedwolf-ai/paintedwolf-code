@@ -1142,7 +1142,8 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 	evictCfg.SummaryInputTokens = 1100
 	evictCfg.SummaryRetryInputTokens = 900
 	evictCfg.SummaryMessageTokens = 550
-	evictCfg.ChunkMaxPerPass = 12
+	// Enough pages to read every row to its end.
+	evictCfg.ChunkMaxPerPass = 60
 	var evictMu sync.Mutex
 	var evictPageInputs []string
 	var evictCallCount atomic.Int32
