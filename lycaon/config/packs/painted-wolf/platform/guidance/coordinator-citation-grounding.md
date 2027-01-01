@@ -23,7 +23,7 @@ Observed handles: {{ observed_handles_sample }}{% if observed_handles_omitted %}
 {% endif %}{% if observed_paths_sample %}
 Observed paths: {{ observed_paths_sample }}{% if observed_paths_omitted %} (+{{ observed_paths_omitted }} more){% endif %}
 {% endif %}{% endif %}{% if resume_work_allowed %}{% if session_records %}
-Recorded lines no longer in context: `sqlite3 -readonly {{ session_records }} "SELECT session_id, handle_id, line_no, text FROM observation_lines WHERE handle_id = 'HANDLE' ORDER BY session_id, line_no"`.
+Recorded lines no longer in context: `sqlite3 -readonly {{ session_records }} "SELECT session_id, handle_id, line_no, text FROM observation_lines WHERE handle_id = 'HANDLE'"`.
 {% elif profile_has_recall %}
 Recorded lines no longer in context: `recall(query="handle:…")` with the exact handle alone.
 {% endif %}{% endif %}{% endif %}{% if link_directive %}
