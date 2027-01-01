@@ -116,14 +116,14 @@ func TestDatabaseInventoryScopeAcrossOrigins(t *testing.T) {
 			roots := []sourcecatalog.Root{{ID: v.Root.ID, Path: root}}
 			if state == "outdated" {
 				write("removed.py", "obsolete")
-				_, _, err := catalog.ObserveWithin(ctx, "p", roots, time.Minute)
+				_, err := catalog.Snapshot(ctx, "p", roots)
 				testutil.FailErr(t, "prior snapshot", err)
 				testutil.FailErr(t, "remove obsolete", os.Remove(filepath.Join(root, "removed.py")))
 			}
 			write("pkg/current.py", "current")
 			if state == "indexed" {
 				repochangetest.Watch(t, root)
-				_, _, err := catalog.ObserveWithin(ctx, "p", roots, time.Minute)
+				_, err := catalog.Snapshot(ctx, "p", roots)
 				testutil.FailErr(t, "indexed snapshot", err)
 			}
 			v.Scope.Filter = func(path string, dir bool) bool {

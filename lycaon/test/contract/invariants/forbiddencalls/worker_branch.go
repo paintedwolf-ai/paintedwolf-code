@@ -281,9 +281,7 @@ func logicalEnumeration(info *types.Info, file *ast.File, ref invariants.Referen
 
 func checkWorkerChangeProof(r *invariants.Run) {
 	const layer = internalPath + "layeredfs"
-	const consumer = layer + "/consumer"
 	enumerate := invariants.Identity{Pkg: layer, Recv: "Core", Name: "EnumerateChanges"}
-	inventory := invariants.Identity{Pkg: consumer, Recv: "Engine", Name: "collectChangeDelta"}
 	const worker = internalPath + "worker"
 	const outcomes = internalPath + "session/workeroutcomes"
 	inspect := invariants.Identity{Pkg: internalPath + "workspace", Name: "InspectBranch"}
@@ -296,14 +294,13 @@ func checkWorkerChangeProof(r *invariants.Run) {
 				if fn := f.EnclosingFunc(ref.Pos); fn != nil {
 					caller, _, _ = invariants.IdentityOf(pkg.Info.Defs[fn.Name])
 				}
-				if ref.Object != enumerate && ref.Object != inventory && pkg.Path != worker && pkg.Path != outcomes {
+				if ref.Object != enumerate && pkg.Path != worker && pkg.Path != outcomes {
 					return
 				}
 				switch ref.Object {
 				case enumerate:
 					switch caller {
-					case inventory,
-						(invariants.Identity{Pkg: layer, Name: "snapshotJournal"}),
+					case invariants.Identity{Pkg: layer, Name: "snapshotJournal"},
 						(invariants.Identity{Pkg: layer + "/adapter", Recv: "statCapture", Name: "reconcileCoreEntries"}),
 						(invariants.Identity{Pkg: layer + "/adapter/fuselinux", Name: "collectBoundedFlushPaths"}),
 						(invariants.Identity{Pkg: layer + "/adapter/nfsdarwin", Recv: "Adapter", Name: "syncMountedRootFiles"}):
@@ -313,12 +310,6 @@ func checkWorkerChangeProof(r *invariants.Run) {
 						r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos) + ":" + ref.Object.Name}, "use the logical checkpoint list for worker changes")
 					}
 					return
-				case inventory:
-					if caller.Pkg != consumer || caller.Recv != "Engine" || (caller.Name != "BuildOrientationInventory" && caller.Name != "SurveyBranch" && caller.Name != "SearchWorkspace") {
-						r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos) + ":" + ref.Object.Name}, "only inventory and search need hidden names")
-					}
-					return
-
 				case inspect:
 					if caller == round || caller == (invariants.Identity{Pkg: worker, Name: "verifyDisposedTree"}) ||
 						caller == (invariants.Identity{Pkg: worker, Recv: "branchDisposal", Name: "releaseFolder"}) {
@@ -338,7 +329,7 @@ func checkWorkerChangeProof(r *invariants.Run) {
 					}
 				}
 				r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos) + ":" + ref.Object.Name}, "read the committed worker report instead of %s", ref.Object)
-			}, enumerate, inventory, inspect, round, live, invariants.Identity{Pkg: outcomes, Recv: "SummaryVerification", Name: "Revision"})
+			}, enumerate, inspect, round, live, invariants.Identity{Pkg: outcomes, Recv: "SummaryVerification", Name: "Revision"})
 			if pkg.Path != outcomes {
 				continue
 			}
