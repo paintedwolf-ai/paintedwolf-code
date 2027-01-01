@@ -114,9 +114,11 @@ func TestNoRowTakesASecretValue(t *testing.T) {
 					service.look(requests)
 					return map[string]recordcommits.Preparer{op.Service: service}, nil
 				},
-				Approve: func(ctx context.Context, requests []recordrelations.WriteRequest, answered func(context.Context, string) error) error {
+				Approve: func(ctx context.Context, requests []recordrelations.WriteRequest, answered recordcommits.Answered) error {
 					service.look(requests)
-					return answered(ctx, "approval")
+					requests, err := answered(ctx, "approval")
+					service.look(requests)
+					return err
 				},
 			})
 			testutil.FailErr(t, op.ID, err)
