@@ -129,7 +129,6 @@ var (
 	CoordinationRecordsProfileRequired          = Code{"COORDINATION_RECORDS_PROFILE_REQUIRED", api.ToolResultUiVisibilityBenign}
 	CoordinatorApprovalSealFailed               = Code{"COORDINATOR_APPROVAL_SEAL_FAILED", api.ToolResultUiVisibilityNormal}
 	CoordinatorBatchAlreadyClosed               = Code{"COORDINATOR_BATCH_ALREADY_CLOSED", api.ToolResultUiVisibilityBenign}
-	CoordinatorBatchWrongPhase                  = Code{"COORDINATOR_BATCH_WRONG_PHASE", api.ToolResultUiVisibilityBenign}
 	CoordinatorCloseoutNoAnswer                 = Code{"COORDINATOR_CLOSEOUT_NO_ANSWER", api.ToolResultUiVisibilityBenign}
 	CoordinatorCriteriaUnmet                    = Code{"COORDINATOR_CRITERIA_UNMET", api.ToolResultUiVisibilityBenign}
 	CoordinatorGroundingEscalated               = Code{"COORDINATOR_GROUNDING_ESCALATED", api.ToolResultUiVisibilityBenign}
@@ -165,7 +164,6 @@ var (
 	DesktopCaptureDisallowed                    = Code{"DESKTOP_CAPTURE_DISALLOWED", api.ToolResultUiVisibilityBenign}
 	DisallowedAgent                             = Code{"DISALLOWED_AGENT", api.ToolResultUiVisibilityNormal}
 	DoomLoopCodeRepeat                          = Code{"DOOM_LOOP_CODE_REPEAT", api.ToolResultUiVisibilityBenign}
-	DoomLoopFruitlessRecall                     = Code{"DOOM_LOOP_FRUITLESS_RECALL", api.ToolResultUiVisibilityBenign}
 	DoomLoopFruitlessSearch                     = Code{"DOOM_LOOP_FRUITLESS_SEARCH", api.ToolResultUiVisibilityBenign}
 	DoomLoopRepeat                              = Code{"DOOM_LOOP_REPEAT", api.ToolResultUiVisibilityBenign}
 	DoomLoopRepeatWarn                          = Code{"DOOM_LOOP_REPEAT_WARN", api.ToolResultUiVisibilityBenign}
@@ -372,11 +370,8 @@ var (
 	ReadOnlyWriteDenied                         = Code{"READ_ONLY_WRITE_DENIED", api.ToolResultUiVisibilityBenign}
 	ReadPathNotFound                            = Code{"READ_PATH_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	ReadReviewInvalid                           = Code{"READ_REVIEW_INVALID", api.ToolResultUiVisibilityBenign}
-	RecallHistoryInvalid                        = Code{"RECALL_HISTORY_INVALID", api.ToolResultUiVisibilityBenign}
 	RecallLiveCodeNotInScope                    = Code{"RECALL_LIVE_CODE_NOT_IN_SCOPE", api.ToolResultUiVisibilityBenign}
 	RecallQueryInvalid                          = Code{"RECALL_QUERY_INVALID", api.ToolResultUiVisibilityBenign}
-	RecallScopeNotPermitted                     = Code{"RECALL_SCOPE_NOT_PERMITTED", api.ToolResultUiVisibilityBenign}
-	RecallUnavailable                           = Code{"RECALL_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	RecordAfterTurnEnd                          = Code{"RECORD_AFTER_TURN_END", api.ToolResultUiVisibilityBenign}
 	RecordTurnEndNotAlone                       = Code{"RECORD_TURN_END_NOT_ALONE", api.ToolResultUiVisibilityBenign}
 	RecordTurnEndRepeated                       = Code{"RECORD_TURN_END_REPEATED", api.ToolResultUiVisibilityBenign}

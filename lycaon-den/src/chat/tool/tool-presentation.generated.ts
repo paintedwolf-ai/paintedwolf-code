@@ -459,7 +459,6 @@ export const TOOL_CHICKLET_RUNNING_LABELS: Readonly<
 /** Parent-chat hidden tools. */
 export const COORDINATOR_INTERNAL_TOOLS: readonly string[] = [
   "git_status",
-  "pack_board",
   "read_review",
 ] as const;
 
@@ -545,7 +544,6 @@ export const TOOL_TITLE_FORMATS: Readonly<Record<string, ToolTitleFormat>> = {
   diff: "pair",
   git_compare: "pair",
   page_act: "page_act",
-  recall: "recall",
   wait: "wait",
 };
 
@@ -556,9 +554,9 @@ export const TOOL_RETIREMENT_SUCCESSORS: Readonly<Record<string, string>> = {
   delegate_decompose: "plan_from_blueprint",
   delegate_dispatch: "task",
   delegate_init: "plan_from_blueprint",
-  delegate_status: "pack_board",
+  delegate_status: "command",
   extend_worker_budget: "worker_cancel",
-  handoff_health: "pack_board",
+  handoff_health: "command",
   handoff_init: "command",
   parse_decomposition: "plan_from_blueprint",
   parse_delegation_plan: "plan_from_blueprint",

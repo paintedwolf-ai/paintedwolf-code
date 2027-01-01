@@ -666,16 +666,10 @@
       "summary": "[host:coordinator-authz-seal-failed]\n\nThe previous turn did not start: the host could not record the effective approval grants (authorization context seal failed). Never run privileged tools without that record. Wait for host recovery. Report that the app could not record approvals and work has stopped until it recovers. Do not claim a restart will repair it or describe the store, logs, or approval machinery."
     },
     "COORDINATOR_BATCH_ALREADY_CLOSED": {
-      "branch_instruction": "Do not repeat the board or the closing report for the batch that is already closed.",
+      "branch_instruction": "Do not repeat the closing report for the batch that is already closed.",
       "category": "recoverable",
       "emit": "guard:coordinator",
       "summary": "The current batch has already delivered its accepted report."
-    },
-    "COORDINATOR_BATCH_WRONG_PHASE": {
-      "branch_instruction": "Do not restart routing or promotion solely to refresh orientation during synthesis.",
-      "category": "recoverable",
-      "emit": "guard:coordinator",
-      "summary": "The board is unavailable while the batch is in {{ paintedwolf.batch_phase }}."
     },
     "COORDINATOR_CLOSEOUT_NO_ANSWER": {
       "branch_instruction": "Do not rerun checks or reread evidence to repair this; answer from what you already found.",
@@ -880,12 +874,6 @@
       "category": "recoverable",
       "emit": "guard:doom_loop",
       "summary": "At least {{ paintedwolf.count }} model responses called {{ tool }} and were rejected with Code: {{ paintedwolf.code }} this session — inspect the original diagnostic before retrying"
-    },
-    "DOOM_LOOP_FRUITLESS_RECALL": {
-      "branch_instruction": "Rephrase with broader terms or inspect workspace files directly instead of repeating the same recall query",
-      "category": "expected_behavior",
-      "emit": "guard:doom_loop",
-      "summary": "{{ paintedwolf.fruitless_search_run }} consecutive {{ tool }} queries for `{{ paintedwolf.pattern }}` returned no prior excerpts — absence from recalled history does not prove the topic is absent from the workspace"
     },
     "DOOM_LOOP_FRUITLESS_SEARCH": {
       "branch_instruction": "Record the absence as the finding it is and move on: {% if paintedwolf.worker_leg %}note it in your report and continue the leg, or finish with `leg_status: partial` if it was the leg's last open question.{% else %}state it in your next action and continue.{% endif %} Ask a different question only when you have a reason to believe a different name exists.",
@@ -2097,12 +2085,6 @@
       "emit": "guard:workflow",
       "summary": "The requested review view is unavailable or invalid."
     },
-    "RECALL_HISTORY_INVALID": {
-      "branch_instruction": "Pass a returned record_request as history, or a returned next_request as the complete recall arguments",
-      "category": "recoverable",
-      "emit": "guard:recall",
-      "summary": "The history request was rejected: {{ paintedwolf.rejection_reason }}."
-    },
     "RECALL_LIVE_CODE_NOT_IN_SCOPE": {
       "category": "recoverable",
       "emit": "guard:command_composition_redirect",
@@ -2112,18 +2094,6 @@
       "category": "recoverable",
       "emit": "guard:command_composition_redirect",
       "summary": "The value of `query` was not understood: {{ paintedwolf.rejection_reason }}. The statement did not run."
-    },
-    "RECALL_SCOPE_NOT_PERMITTED": {
-      "branch_instruction": "Preserve permitted recall scope and report missing context",
-      "category": "recoverable",
-      "emit": "guard:recall",
-      "summary": "{% if paintedwolf.recall_widen_invalid %}recall received an unknown widen value.{% else %}This worker may recall only its own session.{% endif %}"
-    },
-    "RECALL_UNAVAILABLE": {
-      "branch_instruction": "Never read it as absence",
-      "category": "recoverable",
-      "emit": "guard:recall",
-      "summary": "The recorded index could not be read."
     },
     "RECORDS_VALUE_UNKNOWN": {
       "category": "informational",

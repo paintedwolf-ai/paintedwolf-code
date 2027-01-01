@@ -38,7 +38,6 @@ var compiledContracts = map[string]Contract{
 	"message_coordinator":            {Owner: "workers", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: 0, AskAllowed: true, SessionScope: SessionScopeWorkerChild},
 	"mkdir":                          {Owner: "filesystem", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true},
 	"move":                           {Owner: "filesystem", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true},
-	"pack_board":                     {Owner: "board", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, AskAllowed: true},
 	"page_act":                       {Owner: "browser", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: 0},
 	"page_close":                     {Owner: "browser", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEphemeralControl, Capabilities: 0},
 	"page_open":                      {Owner: "browser", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityLoopbackConnect},
@@ -51,7 +50,6 @@ var compiledContracts = map[string]Contract{
 	"python":                         {Owner: "processes", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: 0, AskAllowed: true, DisplayOnlyArgs: []string{"purpose"}},
 	"read":                           {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true, PaginatedArguments: []string{"offset", "limit", "symbol", "ranges"}},
 	"read_review":                    {Owner: "board", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, AskAllowed: true},
-	"recall":                         {Owner: "sessions", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, AskAllowed: true},
 	"reject_overlay":                 {Owner: "worker_merge", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: 0},
 	"render_view":                    {Owner: "visual", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: 0},
 	"request_tools":                  {Owner: "tool_surface", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEphemeralControl, Capabilities: 0, AskAllowed: true, SurveyNeutral: true},
@@ -131,7 +129,6 @@ const (
 	ToolMessageCoordinator          = "message_coordinator"
 	ToolMkdir                       = "mkdir"
 	ToolMove                        = "move"
-	ToolPackBoard                   = "pack_board"
 	ToolPageAct                     = "page_act"
 	ToolPageClose                   = "page_close"
 	ToolPageOpen                    = "page_open"
@@ -144,7 +141,6 @@ const (
 	ToolPython                      = "python"
 	ToolRead                        = "read"
 	ToolReadReview                  = "read_review"
-	ToolRecall                      = "recall"
 	ToolRejectOverlay               = "reject_overlay"
 	ToolRenderView                  = "render_view"
 	ToolRequestTools                = "request_tools"
@@ -199,7 +195,6 @@ const (
 	OwnerProcesses        = "processes"
 	OwnerScans            = "scans"
 	OwnerSecrets          = "secrets"
-	OwnerSessions         = "sessions"
 	OwnerSkills           = "skills"
 	OwnerSourceLedger     = "source_ledger"
 	OwnerTerminals        = "terminals"
@@ -252,14 +247,12 @@ var compiledClasses = map[string]Class{
 	"command_output":      ClassExecutionReceipt | ClassPollsWork,
 	"instruct_worker":     ClassDelegation | ClassStartsWorkerRound,
 	"measure_page":        ClassStaticPageTarget,
-	"pack_board":          ClassInlineSurvey | ClassWorkerLifecycle,
 	"page_open":           ClassPageView | ClassStaticPageTarget,
 	"plan_from_blueprint": ClassDelegation,
 	"preview_overlay":     ClassOverlayPromote | ClassWorkerLifecycle,
 	"process_list":        ClassProcessControl,
 	"promote_overlay":     ClassOverlayPromote | ClassWorkerLifecycle,
 	"python":              ClassPythonExecution,
-	"recall":              ClassSourceExcerptProjection,
 	"reject_overlay":      ClassOverlayPromote | ClassWorkerLifecycle,
 	"render_view":         ClassProducesVisual,
 	"scan_list":           ClassScanDrilldown,
@@ -292,7 +285,7 @@ var compiledClassMembers = map[Class][]string{
 	ClassDelegation:              {"plan_from_blueprint", "instruct_worker"},
 	ClassExecutionReceipt:        {"command", "terminal_open", "command_output", "terminal_read"},
 	ClassHeldTerminalView:        {"terminal_open", "terminal_snapshot"},
-	ClassInlineSurvey:            {"command", "pack_board"},
+	ClassInlineSurvey:            {"command"},
 	ClassOverlayPromote:          {"preview_overlay", "promote_overlay", "reject_overlay"},
 	ClassPageView:                {"capture_page", "page_open"},
 	ClassPartialFileChange:       {},
@@ -302,12 +295,12 @@ var compiledClassMembers = map[Class][]string{
 	ClassProgramExecution:        {"command"},
 	ClassPythonExecution:         {"python"},
 	ClassScanDrilldown:           {"scan_list", "scan_summary", "scan_query"},
-	ClassSourceExcerptProjection: {"recall", "source_history"},
+	ClassSourceExcerptProjection: {"source_history"},
 	ClassStartsWorkerRound:       {"task", "instruct_worker"},
 	ClassStaticPageTarget:        {"page_open", "measure_page"},
 	ClassTaskDispatch:            {"task"},
 	ClassTerminalProgram:         {"terminal_open", "terminal_send"},
-	ClassWorkerLifecycle:         {"preview_overlay", "promote_overlay", "reject_overlay", "shelve_overlay", "wait", "pack_board", "worker_history"},
+	ClassWorkerLifecycle:         {"preview_overlay", "promote_overlay", "reject_overlay", "shelve_overlay", "wait", "worker_history"},
 }
 
 var compiledFamilies = map[string][]string{
@@ -462,7 +455,6 @@ var compiledMultiRoot = map[string]MultiRootCapability{
 	"message_coordinator":            MultiRootNone,
 	"mkdir":                          MultiRootPathConsume,
 	"move":                           MultiRootPathConsume,
-	"pack_board":                     MultiRootPathConsume,
 	"page_act":                       MultiRootNone,
 	"page_close":                     MultiRootNone,
 	"page_open":                      MultiRootNone,
@@ -475,7 +467,6 @@ var compiledMultiRoot = map[string]MultiRootCapability{
 	"python":                         MultiRootCommand,
 	"read":                           MultiRootPathConsume,
 	"read_review":                    MultiRootNone,
-	"recall":                         MultiRootNone,
 	"reject_overlay":                 MultiRootNone,
 	"render_view":                    MultiRootNone,
 	"request_tools":                  MultiRootNone,
@@ -543,7 +534,7 @@ var compiledRetirements = map[string]Retirement{
 	"delegate_decompose":          {Successors: []string{"plan_from_blueprint", "fanout_plan"}},
 	"delegate_dispatch":           {Successors: []string{"task"}},
 	"delegate_init":               {Successors: []string{"plan_from_blueprint"}},
-	"delegate_status":             {Successors: []string{"pack_board"}},
+	"delegate_status":             {Successors: []string{"command"}},
 	"delete":                      {Successors: []string{"command"}},
 	"diff":                        {Successors: []string{"command"}},
 	"edit":                        {Successors: []string{"command"}},
@@ -565,7 +556,7 @@ var compiledRetirements = map[string]Retirement{
 	"git_stash_list":              {Successors: []string{"command"}},
 	"git_status":                  {Successors: []string{"command"}},
 	"grep":                        {Successors: []string{"command"}},
-	"handoff_health":              {Successors: []string{"pack_board"}},
+	"handoff_health":              {Successors: []string{"command"}},
 	"handoff_init":                {Successors: []string{"command"}},
 	"handoff_release":             {Successors: []string{"command"}},
 	"handoff_release_all":         {Successors: []string{"command"}},
@@ -578,6 +569,7 @@ var compiledRetirements = map[string]Retirement{
 	"list_dir":                    {Successors: []string{"command"}},
 	"mkdir":                       {Successors: []string{"command"}},
 	"move":                        {Successors: []string{"command"}},
+	"pack_board":                  {Successors: []string{"command"}},
 	"parse_decomposition":         {Successors: []string{"plan_from_blueprint", "fanout_plan"}},
 	"parse_delegation_plan":       {Successors: []string{"plan_from_blueprint", "fanout_plan"}},
 	"parse_evaluation":            {ContentContract: "paintedwolf.command_json_programs"},
@@ -587,6 +579,7 @@ var compiledRetirements = map[string]Retirement{
 	"process_list":                {Successors: []string{"command"}},
 	"process_signal":              {Successors: []string{"command"}},
 	"read":                        {Successors: []string{"command"}},
+	"recall":                      {Successors: []string{"command"}},
 	"record_finding":              {Successors: []string{"command"}},
 	"replace_lines":               {Successors: []string{"command"}},
 	"request_budget":              {Successors: []string{"command"}},
