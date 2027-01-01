@@ -177,6 +177,9 @@ type FilesystemRules struct {
 	view  ViewBoundary
 	// pathRules are the person's path rules. They hold over every allow.
 	pathRules []heldPathRule
+	// staging is the host's own folder for this action. The person decides
+	// nothing in it, so a refusal there leads to no question and no request.
+	staging string
 }
 
 func (r *FilesystemRules) add(rule fsRule) {

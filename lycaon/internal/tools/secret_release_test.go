@@ -247,6 +247,10 @@ func (g *secretReleaseGateStub) SecretRedactionStanding(string, []string) bool {
 	return g.standingRedact
 }
 
+func (*secretReleaseGateStub) RulesForPath(context.Context, hitl.ActionScope, string) (asking, denying []hitl.ApprovalRuleMatch, err error) {
+	return nil, nil, nil
+}
+
 func (*secretReleaseGateStub) ReadHolds(context.Context, hitl.ProposedAction) *hitl.ReadHolds {
 	return nil
 }

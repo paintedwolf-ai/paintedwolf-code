@@ -57,28 +57,21 @@ func (b *WriteRootCheckpointBroker) authorizeReadPath(ctx context.Context, in co
 		ProjectID: in.ProjectID, ProjectDir: projectDir, Folders: in.Folders, SessionID: invokingSessionID, RootSessionID: rootSessionID,
 		SessionScratchRoot: in.SessionScratchRoot, SessionOutputRoot: in.SessionOutputRoot,
 	}
-	// Deny rules apply before any shortcut; an unevaluated rule set grants nothing.
-	if b.Authority != nil {
-		evalRes, err := b.Authority.Evaluate(ctx, hitl.ProposedAction{
-			Invocation: hitl.ActionInvocation{Files: []string{proposed}},
-			Scope:      call,
-		})
-		if err != nil {
-			return out, err
-		}
-		if evalRes != nil && evalRes.Denied && len(evalRes.MatchedRules) > 0 {
-			matches := append([]hitl.ApprovalRuleMatch(nil), evalRes.MatchedRules...)
-			b.recordRuleDeny(ctx, invokingSessionID, projectDir, "read_path", map[string]any{"proposed_read_path": proposed}, matches)
-			return command.SandboxReadPathResult{
-				Denied:           true,
-				DenialCause:      isolation.PathDenialApprovalRule,
-				DeniedRules:      matches,
-				ProposedReadPath: proposed,
-			}, nil
-		}
+	approvalMatches, denying, err := b.rulesForPath(ctx, call, proposed)
+	if err != nil {
+		return out, err
+	}
+	if len(denying) > 0 {
+		b.recordRuleDeny(ctx, invokingSessionID, projectDir, "read_path", map[string]any{"proposed_read_path": proposed}, denying)
+		return command.SandboxReadPathResult{
+			Denied:           true,
+			DenialCause:      isolation.PathDenialApprovalRule,
+			DeniedRules:      denying,
+			ProposedReadPath: proposed,
+		}, nil
 	}
 	// An ask rule needs an answer that was given for the path, not for a wider folder.
-	userRules, approvalMatches := askedRules(b.pathRules(ctx, call, proposed), proposed)
+	userRules := askedRules(approvalMatches, proposed)
 	ruled := len(userRules) > 0
 	if !ruled && pathgrant.CoversCanonicalTarget(pathgrant.Path{Path: in.SessionScratchRoot, Access: pathgrant.AccessRead, Tree: true}, proposed, pathgrant.AccessRead) {
 		return command.SandboxReadPathResult{Authorized: true, ProposedReadPath: proposed}, nil

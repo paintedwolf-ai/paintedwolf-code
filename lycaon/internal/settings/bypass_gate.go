@@ -21,6 +21,11 @@ func (BypassApprovalGate) Evaluate(context.Context, hitl.ProposedAction) (*hitl.
 	return &hitl.ApprovalResult{}, nil
 }
 
+// RulesForPath returns nothing under bypass.
+func (BypassApprovalGate) RulesForPath(context.Context, hitl.ActionScope, string) (asking, denying []hitl.ApprovalRuleMatch, err error) {
+	return nil, nil, nil
+}
+
 // ReadHolds holds nothing.
 func (BypassApprovalGate) ReadHolds(context.Context, hitl.ProposedAction) *hitl.ReadHolds { return nil }
 

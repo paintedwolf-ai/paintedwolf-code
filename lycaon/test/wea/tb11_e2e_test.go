@@ -117,6 +117,10 @@ func (s *stubMergeStore) ReleaseDisposedBranch(context.Context, string, worker.W
 // post-execution lifecycle is exercised end-to-end.
 type tb11ApprovalGate struct{}
 
+func (tb11ApprovalGate) RulesForPath(context.Context, hitl.ActionScope, string) (asking, denying []hitl.ApprovalRuleMatch, err error) {
+	return nil, nil, nil
+}
+
 func (tb11ApprovalGate) ReadHolds(context.Context, hitl.ProposedAction) *hitl.ReadHolds { return nil }
 
 func (tb11ApprovalGate) Evaluate(context.Context, hitl.ProposedAction) (*hitl.ApprovalResult, error) {

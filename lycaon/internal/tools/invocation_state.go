@@ -333,9 +333,6 @@ func (r *LeftOutRecord) State(out *ToolInvocationOut) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if len(r.paths) == 0 {
-		return
-	}
 	count, locations := 0, []string{}
 	for _, path := range slices.Sorted(maps.Keys(r.paths)) {
 		held := r.paths[path]

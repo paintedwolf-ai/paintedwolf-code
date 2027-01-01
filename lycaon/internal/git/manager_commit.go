@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -73,11 +72,11 @@ func (m *gitCommitManager) Commit(ctx context.Context, projectDir string, opts G
 // that is made always gets its index, at the next start if need be: otherwise
 // its files would stand staged to be reverted.
 func (m *gitCommitManager) commitFiles(effect gitstate.Effect, dir string, opts GitCommitOpts, paths []string) (hash string, err error) {
-	scratch, err := gitexec.MakeScratch(effect, "git-commit-index-*")
+	scratch, remove, err := gitexec.MakeScratch(effect, "git-commit-index-*")
 	if err != nil {
 		return "", err
 	}
-	defer func() { _ = os.RemoveAll(scratch) }()
+	defer remove()
 	lock, err := m.lockIndex(dir)
 	if err != nil {
 		return "", err

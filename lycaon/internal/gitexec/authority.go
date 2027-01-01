@@ -68,18 +68,59 @@ func AgentLaunchFrom(ctx context.Context) (AgentLaunch, bool) {
 	return *a.agent, true
 }
 
-// MakeScratch creates a private staging directory for Git and its host-side preparation.
-func MakeScratch(ctx context.Context, pattern string) (string, error) {
+// MakeScratch creates a private staging directory for Git and its host-side
+// preparation, closed to every other command, and the call that removes it. What
+// a crash leaves is removed as well.
+func MakeScratch(ctx context.Context, pattern string) (string, func(), error) {
 	plan, err := launchPlan(ctx, "git")
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	launch, _ := AgentLaunchFrom(ctx)
-	root := launch.Workspace.Path()
-	if root == "" && plan.Kind == exec.LaunchAgentCommand {
-		return "", errors.New("git operation workspace unavailable")
+	if root := launch.Workspace.Path(); root != "" {
+		// Whoever made the workspace has it removed after a crash.
+		dir, err := os.MkdirTemp(root, pattern)
+		return dir, func() { _ = os.RemoveAll(dir) }, err
 	}
-	return os.MkdirTemp(root, pattern)
+	if plan.Kind == exec.LaunchAgentCommand {
+		return "", nil, errors.New("git operation workspace unavailable")
+	}
+	workspace, err := confine.NewActionWorkspace()
+	if err != nil {
+		return "", nil, err
+	}
+	remove := exec.TrackScratchDir(workspace.Path())
+	dir, err := os.MkdirTemp(workspace.Path(), pattern)
+	if err != nil {
+		remove()
+		return "", nil, err
+	}
+	return dir, remove, nil
+}
+
+// InCopy runs every Git process under ctx for folder, a copy of a repository that
+// MakeScratch made room for. The person's path rules hold for the files in their
+// own place; the caller judges each change there before it makes it.
+func InCopy(ctx context.Context, folder string) (context.Context, error) {
+	launch, ok := AgentLaunchFrom(ctx)
+	if !ok || launch.Plan.Confinement == nil || launch.Plan.ActionLease == nil {
+		return ctx, nil
+	}
+	boundary, unchanged, err := launch.Plan.ActionLease.InCopy(folder)
+	if err != nil {
+		return nil, err
+	}
+	admitted := launch.Plan.CurrentAuthority
+	launch.Plan.Confinement = boundary
+	launch.Plan.CurrentAuthority = func(ctx context.Context) error {
+		if admitted != nil {
+			if err := admitted(ctx); err != nil {
+				return err
+			}
+		}
+		return unchanged()
+	}
+	return WithAgentLaunch(ctx, launch), nil
 }
 
 // launchPlan selects the process authority for one Git subprocess.

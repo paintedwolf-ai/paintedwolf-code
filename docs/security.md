@@ -43,6 +43,8 @@ Each spelling question has one authority: paths in [`internal/fspath`](../lycaon
 
 Path scopes and approval rules use [pathglob](../lycaon/pkg/pathglob). A file name counts exactly as the file system spells it, and a derived rule keeps that spelling.
 
+A path rule is about the person's files where they lie. Git works out a change first in a private copy of the repository, which no agent command or file tool can read and in which no program of the project runs; it is removed afterwards, also after a crash. Each path of the result is judged by its real place before anything there changes.
+
 ## Isolation is an approval tripwire
 
 A confinement stop discovers authority the action needs; it is not a verdict that the effect must never happen. [`internal/isolation`](../lycaon/internal/isolation) has three dispositions: `retry` names a supported next request, `human_decision` means the person declined that exact authority, and `control_plane` reports an operation no exact review can represent. The approval engine therefore has two verdicts, silent or ask; a system-deny verdict would break the model.

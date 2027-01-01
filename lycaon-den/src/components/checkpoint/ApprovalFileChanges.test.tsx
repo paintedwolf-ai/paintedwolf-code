@@ -20,6 +20,23 @@ describe("approval file changes", () => {
     }));
   });
 
+  it.each(["project", undefined])("names every file that the answer covers, with project %s", (projectId) => {
+    const changes = [
+      { path: "new.txt", operation: "create" },
+      { path: "kept/after.txt", from_path: "before.txt", operation: "rename" },
+      { path: "old.txt", operation: "delete" },
+      { path: "staged.txt", operation: "write", target: "index" as const },
+    ].map((change) => ({ before: "", after: "", before_bytes: 0, after_bytes: 0, ...change }));
+    render(() => <ApprovalFileChanges projectId={projectId} checkpointId="approval-all" changes={changes} />);
+    const shown = screen.getByTestId("approval-file-changes").textContent;
+    for (const change of changes) {
+      expect(shown).toContain(change.path);
+      if ("from_path" in change) expect(shown).toContain(change.from_path);
+    }
+    for (const button of screen.getAllByRole("button")) fireEvent.click(button);
+    expect(openFilesSurface).toHaveBeenCalledTimes(projectId ? changes.length : 0);
+  });
+
   it("describes unavailable content without presenting it as a deletion", () => {
     render(() => <ApprovalFileChanges projectId="project" checkpointId="approval-2" changes={[{
       path: "data.bin", operation: "write", before: "previous text", after: "",

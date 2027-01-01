@@ -99,6 +99,10 @@ type recordingGate struct {
 	actions []hitl.ProposedAction
 }
 
+func (*recordingGate) RulesForPath(context.Context, hitl.ActionScope, string) (asking, denying []hitl.ApprovalRuleMatch, err error) {
+	return nil, nil, nil
+}
+
 func (*recordingGate) ReadHolds(context.Context, hitl.ProposedAction) *hitl.ReadHolds {
 	return nil
 }

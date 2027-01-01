@@ -696,7 +696,8 @@ func TestReviewPatternsCoverTheSamePathsInEveryRule(t *testing.T) {
 		{root + "/src/**", "docs/main.go", false},
 		{linked + "/src/*.go", "src/main.go", true},
 		{filepath.Dir(root) + "/elsewhere", "src/main.go", false},
-		{"../**", "src/main.go", false},
+		{"../**", "src/main.go", true},
+		{"../elsewhere/**", "src/main.go", false},
 	} {
 		for name, asker := range askers {
 			t.Run(name+"/"+tc.pattern+"/"+tc.path, func(t *testing.T) {

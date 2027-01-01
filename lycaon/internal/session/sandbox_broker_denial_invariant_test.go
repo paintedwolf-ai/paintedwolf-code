@@ -248,13 +248,13 @@ func denialInvariantCases(t *testing.T) []denialInvariantCase {
 			return denialInvariantOutcome{res.Raised, res.Authorized, res.Denied}, err
 		}},
 		{name: "WriteRootCheckpointBroker.Authorize", request: func(ctx context.Context, s *denialInvariantStores, call string) (denialInvariantOutcome, error) {
-			b := &WriteRootCheckpointBroker{Checkpoints: s.checkpoints, Store: s.store.Sessions, Runtime: s.write, ReadRuntime: s.read, Posture: strict}
+			b := &WriteRootCheckpointBroker{Authority: settings.BypassApprovalGate{}, Checkpoints: s.checkpoints, Store: s.store.Sessions, Runtime: s.write, ReadRuntime: s.read, Posture: strict}
 			res, err := b.Authorize(ctx, command.SandboxWriteRootAsk{SessionID: s.invokingSession, ToolCallID: call, ProjectDir: projectDir,
 				ProposedWriteRoot: outsideWriteRoot})
 			return denialInvariantOutcome{res.Raised, res.Authorized, res.Denied}, err
 		}},
 		{name: "WriteRootCheckpointBroker.AuthorizeRead", request: func(ctx context.Context, s *denialInvariantStores, call string) (denialInvariantOutcome, error) {
-			b := &WriteRootCheckpointBroker{Checkpoints: s.checkpoints, Store: s.store.Sessions, Runtime: s.write, ReadRuntime: s.read, Posture: strict}
+			b := &WriteRootCheckpointBroker{Authority: settings.BypassApprovalGate{}, Checkpoints: s.checkpoints, Store: s.store.Sessions, Runtime: s.write, ReadRuntime: s.read, Posture: strict}
 			res, err := b.AuthorizeRead(ctx, command.SandboxReadPathAsk{SessionID: s.invokingSession, ToolCallID: call, ProjectDir: projectDir,
 				ProposedReadPath: outsidePath, ReadDenyPaths: []string{outsidePath}})
 			return denialInvariantOutcome{res.Raised, res.Authorized, res.Denied}, err
@@ -614,19 +614,15 @@ func TestSandboxAskAnswerCarriesWhoEndedANonHumanRejection(t *testing.T) {
 	}
 }
 
-// ruleAuthority answers Evaluate and fails the test on any other use.
+// ruleAuthority answers for a path and fails the test on any other use.
 type ruleAuthority struct {
 	hitl.ApprovalGate
-	result *hitl.ApprovalResult
-	err    error
-	calls  int
+	denying []hitl.ApprovalRuleMatch
+	err     error
 }
 
-func (*ruleAuthority) ReadHolds(context.Context, hitl.ProposedAction) *hitl.ReadHolds { return nil }
-
-func (a *ruleAuthority) Evaluate(context.Context, hitl.ProposedAction) (*hitl.ApprovalResult, error) {
-	a.calls++
-	return a.result, a.err
+func (a *ruleAuthority) RulesForPath(context.Context, hitl.ActionScope, string) (asking, denying []hitl.ApprovalRuleMatch, err error) {
+	return nil, a.denying, a.err
 }
 
 type deniedRecorder struct {
@@ -656,7 +652,7 @@ func TestAuthorizeReadAppliesDenyRulesToUnprotectedPathsAndRecordsThem(t *testin
 		{Category: string(settings.ApprovalCategoryPath), Pattern: "*.txt", Effect: "deny", UnitID: "rules/a"},
 		{Category: string(settings.ApprovalCategoryPath), Pattern: "notes/*", Effect: "deny", UnitID: "rules/b"},
 	}
-	authority := &ruleAuthority{result: &hitl.ApprovalResult{Denied: true, DenyCode: policycode.ApprovalRuleDenied, MatchedRules: matches}}
+	authority := &ruleAuthority{denying: matches}
 	recorder := &deniedRecorder{}
 	path := filepath.Join(t.TempDir(), "notes", "a.txt")
 

@@ -104,6 +104,9 @@ type ApprovalGate interface {
 	// ReadHolds tells which files the action may not read without an answer, so
 	// that a walk leaves them out and an opening asks; nil holds none.
 	ReadHolds(ctx context.Context, action ProposedAction) *ReadHolds
+	// RulesForPath returns the person's path rules that decide about path for a
+	// call: those that deny it, or every one that asks.
+	RulesForPath(ctx context.Context, scope ActionScope, path string) (asking, denying []ApprovalRuleMatch, err error)
 	// GrantOffers returns reusable choices for the gated action.
 	GrantOffers(action ProposedAction, result *ApprovalResult) ([]ApprovalGrantOffer, error)
 	// AbsorbedGrantOffers omits the time rung already supplied by the card.

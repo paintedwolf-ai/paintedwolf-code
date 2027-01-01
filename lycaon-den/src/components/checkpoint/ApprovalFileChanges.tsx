@@ -10,10 +10,11 @@ export function ApprovalFileChanges(props: {
   projectId?: string;
   checkpointId: string;
 }) {
+  const named = (change: ApprovalFileChange) => change.from_path ? `${change.from_path} → ${change.path}` : change.path;
   const openChange = (change: ApprovalFileChange) => {
     if (!props.projectId) return;
     const detail = [
-      change.from_path ? `${change.from_path} → ${change.path}` : change.path,
+      named(change),
       change.target === "index" ? "Git index" : change.operation,
       change.preview_note,
       `${change.before_bytes} → ${change.after_bytes} bytes`,
@@ -33,11 +34,11 @@ export function ApprovalFileChanges(props: {
     });
   };
   return (
-    <Show when={props.projectId && props.changes?.length}>
+    <Show when={props.changes?.length}>
       <div class="min-w-0" data-testid="approval-file-changes">
         <For each={props.changes}>{(change) => (
-          <DenButton variant="ghost" compact class="max-w-full whitespace-normal break-all text-left" onClick={() => openChange(change)}>
-            {APPROVALS_COPY.card.viewDiff} · <span data-file-change={change.target === "index" ? undefined : wholeFileOpChange(change.operation)}>{change.path}</span>{change.target === "index" ? " (Git index)" : ""}
+          <DenButton variant="ghost" compact class="max-w-full whitespace-normal break-all text-left" disabled={!props.projectId} onClick={() => openChange(change)}>
+            <Show when={props.projectId}>{APPROVALS_COPY.card.viewDiff} · </Show><span data-file-change={change.target === "index" ? undefined : wholeFileOpChange(change.operation)}>{named(change)}</span>{change.target === "index" ? " (Git index)" : ""}
           </DenButton>
         )}</For>
       </div>
