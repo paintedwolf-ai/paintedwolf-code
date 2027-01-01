@@ -215,23 +215,7 @@ def inspect_edit_and_bounds(case, audit, receipts, effects, deliveries, sidecar,
     segments = audit.get('invocation_program_revision_pin_segments') or []
     delivered_paths = {d['path'] for d in deliveries if d.get('delivered') is True}
     # 1) Q05 anchored_edit: require matching read and edit source revision pins + delivered path + changed bytes.
-    edit_receipts = [r for r in audit.get('invocation_receipts') or () if r.get('tool_name') == 'edit' and r.get('status') == 'completed']
-    if edit_receipts:
-        turn_paths = [
-            str((t.get('arguments') or {}).get('path') or '').lstrip('./')
-            for t in (case.get('turns') or ()) if t.get('structured_tool') == 'edit'
-        ]
-        anchored = False
-        for er, rel_path in zip(edit_receipts, turn_paths):
-            changed = bool(rel_path and rel_path in final_hashes and (baseline_hashes is None or final_hashes.get(rel_path) != baseline_hashes.get(rel_path)))
-            row = {'execution_id': er['id'], 'operation': 'write', 'outcome': 'completed', 'path': rel_path, 'accepted': True, 'published': True}
-            if not any(r.get('execution_id') == er['id'] for r in receipts):
-                receipts.append(row)
-                effects.append({k: v for k, v in row.items() if k != 'execution_id'})
-            if rel_path in delivered_paths and changed and _anchored_by_matching_pins(execs, pins, er['id'], rel_path):
-                anchored = True
-        facts['anchored_edit'] = anchored
-    elif delivered_paths:
+    if delivered_paths:
         write_rows = [r for r in receipts if r.get('operation') == 'write' and r.get('outcome') == 'completed' and r.get('published') is True]
         if write_rows:
             facts['anchored_edit'] = any(

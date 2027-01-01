@@ -32,6 +32,7 @@ BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
+import plan_rows
 from capture_storage import config_directory, ledger_path
 from harness_requests import worker_task, complete_leg_request, tool_call
 from vocab_catalog import require_live_policy_codes, worker_unsuccessful
@@ -316,8 +317,8 @@ def _open_coordinator(
         _, result, refusal = _call_tool(
             app,
             sid,
-            "update_progress",
-            {"replace": [{"label": "Execute worker slot"}, {"label": "Verify outcome"}]},
+            "command",
+            plan_rows.add("Execute worker slot", "Verify outcome"),
         )
         if result.get("outcome") != "completed":
             _finish_session(app, sid)

@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import Mock, patch
 import urllib.error
 
+import plan_rows
 from capture_storage import ledger_path
 from wea import tb05_sidecar_runner as runner
 
@@ -84,9 +85,7 @@ class SidecarEditControls(unittest.TestCase):
             self.assertTrue(receipt["verdict"]["passed"])
             self.assertEqual(receipt["typed_result"]["dispatcher_operation"]["dispatched_operations"], ["edit"])
             self.assertIn(b"BETA\n", target.read_bytes())
-            self.assertEqual(calls.call_args_list[0].args[-1]["progress_update"], {
-                "replace": [{"label": slot["slot_id"]}],
-            })
+            self.assertEqual(calls.call_args_list[0].args[-1], plan_rows.add(slot["slot_id"]))
 
     def test_one_model_response_hosts_the_ordered_read_and_write_calls(self):
         app = Mock()

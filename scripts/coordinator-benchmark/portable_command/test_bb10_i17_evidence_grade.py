@@ -9,7 +9,7 @@ import unittest
 from portable_command import grading, live, observe, reporting
 from portable_command.contracts import bytes_value, load_suite, materialize
 from portable_command.profile_session import explicit_effect_certainty
-from portable_command.test_portable_command_harness import create_audit_db
+from portable_command.test_portable_command_harness import commit_plan, create_audit_db, plan_execution
 
 SUITE = load_suite()
 CASES = {c['id']: c for c in SUITE['cases']}
@@ -30,16 +30,18 @@ def _valid_first_mutation_db(root):
     create_audit_db(db_path)
     log_path.write_text('level=INFO msg="server listening"\nlevel=INFO msg="shutdown signal received"\n')
     with contextlib.closing(sqlite3.connect(db_path)) as db:
-        db.execute("INSERT INTO invocation_receipts VALUES ('r0','sess1234','c0','update_progress','progress','completed',1), ('r1','sess1234','c1','command','processes','completed',1)")
+        db.execute("INSERT INTO invocation_receipts VALUES ('r1','sess1234','c1','command','processes','completed',1)")
         db.execute("INSERT INTO invocation_programs VALUES ('p1','r1','completed',0,'')")
         db.execute("INSERT INTO invocation_program_executions (id,program_id,ordinal,operation_id,native_command,owner,state,effect_certainty,accepted_revision,published_revision) VALUES ('e0','p1',0,'printf','printf','processes','completed','none','',''), ('e1','p1',1,'write','','filesystem','completed','completed','rev1','rev2')")
+        plan_execution(db, 'p1')
+        commit_plan(db, 'sess1234', 'c1')
         db.execute("INSERT INTO invocation_program_revision_pins VALUES ('p1','e1',0,'destination','absent',?)", (next(iter(case['expected']['files'])),))
         db.execute("INSERT INTO invocation_program_publications VALUES ('p1','sess1234','committed',1)")
         db.execute("INSERT INTO messages VALUES ('m1','sess1234',1,'tool','c1',?)", (
             json.dumps({'outcome': 'completed', 'content': '[command#1]\n' + json.dumps({'program_id': 'p1', 'state': 'completed', 'status': 0, 'stdout': '', 'stderr': ''})}),
         ))
         db.commit()
-    turns = [{'program': case['turns'][0]['program'], 'command_call_id': 'c1', 'call_ids': ['c0', 'c1']}]
+    turns = [{'program': case['turns'][0]['program'], 'command_call_id': 'c1', 'call_ids': ['c1']}]
     return case, proj, base, db_path, log_path, turns
 
 

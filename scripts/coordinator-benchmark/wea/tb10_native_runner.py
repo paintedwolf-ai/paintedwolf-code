@@ -36,6 +36,7 @@ BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
+import plan_rows
 from capture_storage import ledger_path
 from harness_requests import complete_leg_request, tool_call, worker_task
 from vocab_catalog import require_live_policy_codes, worker_unsuccessful
@@ -317,8 +318,8 @@ def run_product_episode(
             _send_tool_call(
                 app,
                 session_id,
-                "update_progress",
-                {"replace": [{"label": "Dispatch worker and verify boundary"}, {"label": "Land result"}]},
+                "command",
+                plan_rows.add("Dispatch worker and verify boundary", "Land result"),
             )
             _, task_res, _ = _send_tool_call(
                 app,
