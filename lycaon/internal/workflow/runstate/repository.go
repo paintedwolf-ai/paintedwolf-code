@@ -41,6 +41,7 @@ type RunsRepository interface {
 
 type StateRepository interface {
 	UpdateVars(ctx context.Context, run *api.WorkflowRun, projectDir string, vars map[string]any) error
+	AcknowledgeWake(ctx context.Context, run *api.WorkflowRun, vars map[string]any) error
 	UpdateTopologyVars(ctx context.Context, run *api.WorkflowRun, projectDir string, vars map[string]any, outputs map[string]string, workerIDs map[string][]string, designForkCriterion string) error
 }
 

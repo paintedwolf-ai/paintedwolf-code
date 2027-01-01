@@ -259,13 +259,33 @@ CREATE TABLE records.secrets(reference TEXT NOT NULL PRIMARY KEY, name TEXT NOT 
 )), entropy_bits INTEGER, state TEXT NOT NULL, version INTEGER NOT NULL, created_at TEXT NOT NULL, agent_use_ends_at TEXT, value_replaced_at TEXT, last_used_at TEXT, use_count INTEGER NOT NULL, last_revealed_at TEXT, reveal_count INTEGER NOT NULL);
 CREATE TABLE records.tasks(id TEXT NOT NULL PRIMARY KEY, kind TEXT NOT NULL, state TEXT NOT NULL, sub_state TEXT, outcome TEXT, result_ref TEXT, accounted INTEGER, carries_on INTEGER, started_seq INTEGER, settled_seq INTEGER, running_ms INTEGER);
 CREATE TABLE records.events(seq INTEGER NOT NULL, epoch TEXT NOT NULL, kind TEXT NOT NULL, task_id TEXT, requirement_id TEXT, task_outcome TEXT, requirement_state TEXT, PRIMARY KEY(epoch,seq));
-CREATE TABLE records.requirements(id TEXT NOT NULL PRIMARY KEY, kind TEXT NOT NULL, subject TEXT, state TEXT NOT NULL, reason TEXT);
+CREATE TABLE records.requirements(id TEXT NOT NULL PRIMARY KEY, kind TEXT NOT NULL, parent_id TEXT, subject TEXT, state TEXT NOT NULL, reason TEXT, same_content INTEGER);
+CREATE TABLE records.plan(id INTEGER NOT NULL PRIMARY KEY, label TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN (
+-- codegen:ProgressItemState:start
+'pending', 'done', 'na', 'optional'
+-- codegen:ProgressItemState:end
+)), position INTEGER);
+CREATE TABLE records.plan_checks(id INTEGER NOT NULL PRIMARY KEY, plan_id INTEGER NOT NULL, kind TEXT NOT NULL CHECK(kind IN (
+-- codegen:VerificationPredicateKind:start
+'page_count', 'transition', 'suite', 'exit_status'
+-- codegen:VerificationPredicateKind:end
+)), artifact_kind TEXT NOT NULL CHECK(artifact_kind IN (
+-- codegen:VerificationArtifactKind:start
+'file', 'source_tree', 'deployment'
+-- codegen:VerificationArtifactKind:end
+)), artifact_identity TEXT NOT NULL, artifact_version TEXT NOT NULL, selector TEXT, checker TEXT, action_selector TEXT, expected TEXT, minimum INTEGER, maximum INTEGER, superseded_by INTEGER, decision TEXT NOT NULL DEFAULT 'unverified' CHECK(decision IN (
+-- codegen:VerificationDecision:start
+'verified', 'failed', 'unverified', 'skipped'
+-- codegen:VerificationDecision:end
+)), reason TEXT, receipt_id TEXT, same_content INTEGER);
+CREATE TABLE records.result_acknowledgements(task_id TEXT NOT NULL PRIMARY KEY);
 CREATE TABLE records.worker_details(id TEXT NOT NULL PRIMARY KEY, worker_id TEXT NOT NULL, worker TEXT NOT NULL, round INTEGER, brief TEXT, review_of TEXT, root_id TEXT, workflow_run_id TEXT, workflow_phase TEXT, workflow_work_id TEXT, spawn_reason TEXT, execution_target TEXT CHECK(execution_target IN (
 -- codegen:ExecutionTarget:start
 'local', 'runner'
 -- codegen:ExecutionTarget:end
 )), disposition TEXT, shelve_reason TEXT, turns INTEGER, tool_calls INTEGER, started_at TEXT, completed_at TEXT);
 CREATE TABLE records.scan_details(id TEXT NOT NULL PRIMARY KEY, categories TEXT, finding_count INTEGER);
+CREATE TABLE records.verification_details(id TEXT NOT NULL PRIMARY KEY, check_id INTEGER NOT NULL, tool_call_id TEXT, disposition TEXT, exit_status INTEGER, receipt_id TEXT, method TEXT, executed INTEGER, observed TEXT, count INTEGER, decision TEXT, reason TEXT, refusal_code TEXT, note TEXT, same_content INTEGER);
 CREATE TABLE records.decision_details(id TEXT NOT NULL PRIMARY KEY, question TEXT NOT NULL, options TEXT, blocker_class TEXT, artifact_ids TEXT, retry_of TEXT);
 CREATE TABLE records.elapsed(ms INTEGER NOT NULL);
 CREATE TABLE records.calendar(seq INTEGER NOT NULL, epoch TEXT NOT NULL, date TEXT NOT NULL, time TEXT NOT NULL, weekday TEXT NOT NULL, is_weekday INTEGER NOT NULL, at TEXT NOT NULL, zone TEXT NOT NULL);

@@ -860,8 +860,8 @@ func TestWW03C06RefusalWhileLiveAndGitSSHTransport(t *testing.T) {
 				loop.Turns.WaitForAsyncTurns(t.Context())
 
 				winner := delivered()[0]
-				if winner.Outcome != "refused" || !strings.Contains(winner.Report, code) || len(winner.Handles) != 1 || winner.Handles[0] != "command-1" {
-					t.Fatalf("git ssh refusal winner = %+v, want refused containing %s", winner, code)
+				if winner.Outcome != awaitstore.OutcomeRunning || !strings.Contains(winner.Report, code) || len(winner.Handles) != 1 || winner.Handles[0] != "command-1" {
+					t.Fatalf("git ssh refusal winner = %+v, want running containing %s", winner, code)
 				}
 			})
 		}
@@ -941,7 +941,7 @@ func checkWW03LiveRefusalThenTerminalExit(t *testing.T) {
 		t.Fatal("unrelated refusal broke wait on command-1")
 	}
 
-	// Live refusal wakes wait with Outcome="refused" while process remains running.
+	// A live refusal wakes the wait while the process remains running.
 	loop.Nudges.NudgeProcessRefused(t.Context(), "s1", handle, anchor.Envelope{CommandRefusal: func(context.Context) string { return refusalReport }})
 	testutil.WaitFor(t, "refusal delivered", func() bool {
 		mu.Lock()
@@ -977,8 +977,8 @@ func checkWW03LiveRefusalThenTerminalExit(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("deliveries = %d, want 2 (1 refusal + 1 terminal exit)", len(got))
 	}
-	if got[0].Outcome != "refused" || got[0].Report != refusalReport {
-		t.Fatalf("delivery[0] = %+v, want refused with refusalReport", got[0])
+	if got[0].Outcome != awaitstore.OutcomeRunning || got[0].Report != refusalReport {
+		t.Fatalf("delivery[0] = %+v, want running with refusalReport", got[0])
 	}
 	if got[1].Outcome != "satisfied" || got[1].Report != terminalReport || strings.Contains(got[1].Report, "sandbox_refusals") {
 		t.Fatalf("delivery[1] = %+v, want distinct terminal exit without refusal replay", got[1])

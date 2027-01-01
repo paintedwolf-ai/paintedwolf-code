@@ -51,7 +51,6 @@ func TestStaticEffectRefusalFollowsInvokingTool(t *testing.T) {
 		want string
 	}{
 		{tool: "command", want: "profile **worker_readonly**"},
-		{tool: "verify", want: "profile **worker_readonly**"},
 		{tool: "python", want: "The bundled Python runtime refused"},
 	} {
 		t.Run(tc.tool, func(t *testing.T) {
@@ -367,9 +366,9 @@ func TestAskModeRefusalProducersRenderSpecificCausesAndConditionedRecovery(t *te
 type askRejectRenderer func(*testing.T, *toolrejection.ToolReject, map[string]any) (string, *guidance.RejectBlock)
 
 func assertAskBlockedNativeToolAndExternalLaunch(t *testing.T, renderToolReject askRejectRenderer) {
-	rawVerify, _ := renderToolReject(t, tools.AskModeReject("verify"), map[string]any{"can_command": true})
-	if !strings.Contains(rawVerify, "`verify` is unavailable in Ask mode") || !strings.Contains(rawVerify, "switch to Agent mode") {
-		t.Fatalf("unexpected verify Ask refusal:\n%s", rawVerify)
+	rawTerminal, _ := renderToolReject(t, tools.AskModeReject("terminal_open"), map[string]any{"can_command": true})
+	if !strings.Contains(rawTerminal, "`terminal_open` is unavailable in Ask mode") || !strings.Contains(rawTerminal, "switch to Agent mode") {
+		t.Fatalf("unexpected Ask refusal:\n%s", rawTerminal)
 	}
 
 	extRej := tools.AskModeReject("command")
@@ -501,7 +500,7 @@ func assertAskSecretAskUser(t *testing.T, renderToolReject askRejectRenderer) {
 }
 
 func assertAskUnavailableAlternativeOmitted(t *testing.T, renderToolReject askRejectRenderer) {
-	rawNoTools, _ := renderToolReject(t, tools.AskModeReject("verify"), map[string]any{
+	rawNoTools, _ := renderToolReject(t, tools.AskModeReject("terminal_open"), map[string]any{
 		"can_command": false,
 		"can_task":    false,
 	})

@@ -38,7 +38,7 @@ func TestRetiredUseRefusesOnlyRetiredNames(t *testing.T) {
 	if !errors.As(err, &retired) || retired.Tool != "state_close" || retired.Retirement.ContentContract != "paintedwolf.workflow_run_exit" || retired.Error() == "" {
 		t.Fatalf("RetiredUse(state_close) = %v", err)
 	}
-	if r, ok := Retired("handoff_init"); !ok || !slices.Equal(r.Successors, []string{"handoff_reserve"}) {
+	if r, ok := Retired("handoff_init"); !ok || !slices.Equal(r.Successors, []string{"command"}) {
 		t.Fatalf("Retired(handoff_init) = %+v, %v", r, ok)
 	}
 }

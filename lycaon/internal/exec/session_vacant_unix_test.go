@@ -3,8 +3,10 @@
 package exec
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -21,6 +23,10 @@ type fakeProcesses struct {
 	failing int
 	// unread counts the listings that cannot read a program and miss it.
 	unread map[osprocess.Incarnation]int
+	// parents are who started a program, where the kernel tells.
+	parents map[osprocess.Incarnation]osprocess.Incarnation
+	// unnumbered says that the kernel gives no numbers and answers all the same.
+	unnumbered bool
 	// listed runs after each successful listing.
 	listed func()
 }
@@ -44,6 +50,7 @@ func (f *fakeProcesses) ops() sessionOps {
 					members = append(members, inc)
 				}
 			}
+			slices.SortFunc(members, func(a, b osprocess.Incarnation) int { return cmp.Compare(a.Start, b.Start) })
 			if f.listed != nil {
 				f.listed()
 			}
@@ -63,6 +70,12 @@ func (f *fakeProcesses) ops() sessionOps {
 			f.signals = append(f.signals, inc)
 			return nil
 		},
+		origin: func(inc osprocess.Incarnation) (uint32, uint32, bool) {
+			if f.unnumbered {
+				return 0, 0, true
+			}
+			return uint32(inc.PID), uint32(f.parents[inc].PID), f.parents != nil
+		},
 		endLimit: 4 * sessionEndPoll,
 	}
 }
@@ -72,19 +85,24 @@ func (f *fakeProcesses) ops() sessionOps {
 func TestSessionIsOverOnlyWhenItsListingShowsNobody(t *testing.T) {
 	leader, member := osprocess.Incarnation{PID: 100, Start: 1}, osprocess.Incarnation{PID: 101, Start: 2}
 	stranger, later := osprocess.Incarnation{PID: 102, Start: 3}, osprocess.Incarnation{PID: leader.PID, Start: 9}
+	older := osprocess.Incarnation{PID: 103, Start: 1}
 	const always = 1 << 30
 	for name, test := range map[string]struct {
 		table fakeProcesses
 		ends  int // listings after which everyone listed has gone
 		over  bool
 	}{
-		"nobody is left":                        {over: true},
-		"a program was never listed before":     {table: fakeProcesses{sessions: map[osprocess.Incarnation]int{stranger: leader.PID}}},
-		"that program ends":                     {table: fakeProcesses{sessions: map[osprocess.Incarnation]int{stranger: leader.PID}}, ends: 2, over: true},
-		"only its parent's wait is outstanding": {table: fakeProcesses{sessions: map[osprocess.Incarnation]int{stranger: leader.PID}, phases: map[osprocess.Incarnation]osprocess.Phase{stranger: osprocess.PhaseExited}}, over: true},
-		"a later session has the ID":            {table: fakeProcesses{sessions: map[osprocess.Incarnation]int{later: leader.PID, stranger: leader.PID}}, over: true},
-		"a listing fails":                       {table: fakeProcesses{failing: 1}, over: true},
-		"every listing fails":                   {table: fakeProcesses{failing: always}},
+		"nobody is left":                                      {over: true},
+		"a program was never listed before":                   {table: fakeProcesses{sessions: map[osprocess.Incarnation]int{stranger: leader.PID}}},
+		"somebody else started that program":                  {table: fakeProcesses{sessions: map[osprocess.Incarnation]int{stranger: leader.PID}, parents: map[osprocess.Incarnation]osprocess.Incarnation{stranger: {PID: 7}}}},
+		"that program is older than the one its number names": {table: fakeProcesses{sessions: map[osprocess.Incarnation]int{older: leader.PID}, parents: map[osprocess.Incarnation]osprocess.Incarnation{older: member}}},
+		"the kernel numbers no program":                       {table: fakeProcesses{sessions: map[osprocess.Incarnation]int{stranger: leader.PID}, unnumbered: true}},
+		"a later session has the ID and a repeated number":    {table: fakeProcesses{sessions: map[osprocess.Incarnation]int{later: leader.PID, stranger: leader.PID}, parents: map[osprocess.Incarnation]osprocess.Incarnation{stranger: member}}, over: true},
+		"that program ends":                                   {table: fakeProcesses{sessions: map[osprocess.Incarnation]int{stranger: leader.PID}}, ends: 2, over: true},
+		"only its parent's wait is outstanding":               {table: fakeProcesses{sessions: map[osprocess.Incarnation]int{stranger: leader.PID}, phases: map[osprocess.Incarnation]osprocess.Phase{stranger: osprocess.PhaseExited}}, over: true},
+		"a later session has the ID":                          {table: fakeProcesses{sessions: map[osprocess.Incarnation]int{later: leader.PID, stranger: leader.PID}}, over: true},
+		"a listing fails":                                     {table: fakeProcesses{failing: 1}, over: true},
+		"every listing fails":                                 {table: fakeProcesses{failing: always}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			table := test.table
@@ -94,7 +112,11 @@ func TestSessionIsOverOnlyWhenItsListingShowsNobody(t *testing.T) {
 					clear(table.sessions)
 				}
 			}
-			err := table.ops().newSessionEnd(leader, false, []osprocess.Incarnation{leader, member}).run()
+			end := table.ops().newSessionEnd(leader, false, []osprocess.Incarnation{leader, member})
+			err := end.run()
+			if err == nil {
+				err = end.lookAgain()
+			}
 			if (err == nil) != test.over {
 				t.Errorf("the end reported %v, want the session over: %t", err, test.over)
 			}
@@ -102,6 +124,27 @@ func TestSessionIsOverOnlyWhenItsListingShowsNobody(t *testing.T) {
 				t.Errorf("signalled %v, which nobody knew as the command's", table.signals)
 			}
 		})
+	}
+}
+
+// A program whose start was under way when its parent was ended belongs to the
+// command and ends with it, as does one that it started in turn.
+func TestAProgramThatAKnownOneStartedIsEnded(t *testing.T) {
+	leader := osprocess.Incarnation{PID: trackedSession, Start: 1}
+	started, further := osprocess.Incarnation{PID: 102, Start: 2}, osprocess.Incarnation{PID: 103, Start: 3}
+	table := newMortalProcesses()
+	table.sessions[leader] = trackedSession
+	table.parents = map[osprocess.Incarnation]osprocess.Incarnation{started: leader, further: started}
+	ops := table.companion().sessionOps
+	end := ops.newSessionEnd(leader, false, []osprocess.Incarnation{leader})
+	table.end(leader)
+	table.sessions[started] = trackedSession
+	table.listed = func() {
+		table.listed = nil
+		table.sessions[further] = trackedSession
+	}
+	if err := end.run(); err != nil || len(table.sessions) > 0 {
+		t.Errorf("the end reported %v and left %v", err, table.sessions)
 	}
 }
 

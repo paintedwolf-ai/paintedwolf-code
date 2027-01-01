@@ -2,6 +2,7 @@ package turnguards
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -118,9 +119,9 @@ func (m *Service) evaluateFinishEligibility(
 	}
 	var blockedVerificationRowIDs map[string]struct{}
 	var sourceEval sessionverification.SourceGateEvaluation
-	var sourceEvalErr error
+	var sourceEvalErr, blockedErr error
 	if m.Verification != nil {
-		blockedVerificationRowIDs = m.Verification.CurrentFailedVerificationRowIDs(ctx, sess, snap)
+		blockedVerificationRowIDs, blockedErr = m.Verification.CurrentFailedVerificationRowIDs(ctx, sess, snap)
 		if !sess.IsWorkerChild() {
 			sourceEval, sourceEvalErr = m.Verification.EvaluateSourceGate(ctx, sess, history)
 		}
@@ -132,6 +133,7 @@ func (m *Service) evaluateFinishEligibility(
 		hasPriorUserIntent(history) &&
 		classifyTurnAdoption(history, turnTools) == turnAdoptionNone
 
+	verifyErr := errors.Join(sourceEvalErr, blockedErr)
 	req := workeroutcomes.ReportEligibilityRequest{
 		Inputs:                    inputs,
 		Progress:                  snap,
@@ -147,18 +149,18 @@ func (m *Service) evaluateFinishEligibility(
 		BlockedVerificationRowIDs: blockedVerificationRowIDs,
 		SourceVerifyBlocked:       sourceEval.HasSourceBlocker(),
 		SourceVerifyBlockerKey:    sourceEval.BlockerKey,
-		SourceVerifyReadFailed:    sourceEvalErr != nil,
+		SourceVerifyReadFailed:    verifyErr != nil,
 	}
 	decision := workeroutcomes.EvaluateReportEligibility(req)
-	if sourceEvalErr != nil && decision.Inputs.Unknown == nil {
+	if verifyErr != nil && decision.Inputs.Unknown == nil {
 		decision.Inputs.Unknown = &workeroutcomes.ReadUnknownError{
 			Kind:      workeroutcomes.ReadUnknownReadFailed,
 			ProjectID: sess.ProjectID,
 			SessionID: sess.ID,
-			Err:       sourceEvalErr,
+			Err:       verifyErr,
 		}
 	}
-	return decision, implState, sourceEval, sourceEvalErr
+	return decision, implState, sourceEval, verifyErr
 }
 
 func currentIntentID(history []api.Message) string {

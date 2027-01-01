@@ -18,20 +18,17 @@
 {% if coverage_required %}Assess the assigned `subject.facts` and candidate judgments.{% if profile_has_read_review %} If `next_cursor` is present, retrieve the remaining pages with `read_review(view: "subject", assignment_id: id, cursor: next_cursor)`.{% elif profile_can_request.read_review %} If `next_cursor` is present, load `read_review` with `request_tools(need="read_review")` to retrieve the remaining pages.{% endif %}{% if profile_has_scan_query %} Use `scan_query(view: coverage)` for bounded drilldown and inspect relevant source; samples do not establish full scope.{% elif profile_can_request.scan_query %} Load `scan_query` with `request_tools(need="scan_query")` for bounded coverage drilldown and inspect relevant source; samples do not establish full scope.{% endif %}{% if profile_has_complete_leg %} Return `complete_leg.coverage_review` using `subject.facts.revision`, with a cited assessment for every assigned fact.{% else %} Cite an assessment for every assigned fact against `subject.facts.revision`.{% endif %} Use satisfied for obligations, covered or immaterial for resolved gaps, and material_open or essential_open for unanswered work. Report additional discoveries separately; they do not expand this assignment.
 {% else %}Complete the assigned investigation or advisory review using its stated criteria. No whole-survey coverage assessment is required.
 {% endif %}
-{% endif %}Host scan fields describe the bound evidence.
+{% endif %}{% if scan_inventory or coverage_assignment %}The scan data above describes the evidence this assignment is bound to.
 
-{% if worker_name %}Worker `{{ worker_name }}` — {% endif %}Leg assignment ({{ agent_type }}):
+{% endif %}{% if worker_name %}Worker `{{ worker_name }}` — {% endif %}Leg assignment ({{ agent_type }}):
 {% if scope_mode %}Scope: {{ scope_mode }}{% if scope_mode == "write" %} (overlay{% if view_kind %}, {{ view_kind }}{% endif %}){% elif scope_has_git %} (git available){% endif %}.
 
 {% endif %}{% if scope_mode == "write" %}Your files are a private workspace that stays yours across rounds.{% if view_kind == "materialized" %} Sibling edits never appear here live.{% endif %} A missing producer module is not evidence that its API is absent: use shared context and peer findings, or request a decision. After your changes land, your next round starts from refreshed source; after they are rejected, from before them.{% if linked_checkout %} This scope includes a linked worktree or submodule: it is a git checkout without VCS access in this workspace; history or branch work belongs to a read-scoped leg or the coordinator.{% endif %}
 
-{% endif %}Standing brief:
-{% include "partials/worker-charter.md" %}
-{% if round_instructions %}
-Instructions this round:
+{% endif %}{% if round_instructions %}Instructions this round:
 {{ round_instructions }}
 {% endif %}
-Report file:line observations — not verdicts unless the brief names measurable criteria.{% if recorded_verdicts %}
+{% if profile_has_command %}Report what you observed with file and line. Judge only where the brief gives a measure.{% endif %}{% if recorded_verdicts %}
 
 Recorded by this run (host state — this is the whole record behind any `evidence_key` your brief names; there is no tool to look one up):
 {% for v in recorded_verdicts %}- **{{ v.evidence_key }}** (phase `{{ v.phase }}`)

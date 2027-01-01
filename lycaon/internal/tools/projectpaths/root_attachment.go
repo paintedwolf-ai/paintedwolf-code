@@ -75,11 +75,18 @@ func currentRootReject(tctx tools.ToolContext, root projectroot.RootRef, path st
 	return nil
 }
 
-// markCommandAddressReject adds address_in_command=true to a ROOT_NOT_ATTACHED
-// refusal produced while resolving an operand from command source.
-func markCommandAddressReject(err error) error {
+// commandAddressReject adds to a refused operand of command source what its text
+// depends on: the spelling a command uses, and whether naming the path asks.
+func (p *ProgramPaths) commandAddressReject(err error, operand string, write bool) error {
 	reject, amended := toolrejection.Amend(err)
-	if reject == nil || reject.Code != policycode.RootNotAttached {
+	if reject == nil {
+		return err
+	}
+	switch reject.Code {
+	case policycode.RootNotAttached:
+	case policycode.SurveyPathEscape:
+		reject.Data["outside_read_asks"] = Reviewable(p.context, reject, p.absolute(operand), write) && !write
+	default:
 		return err
 	}
 	reject.Data["address_in_command"] = true

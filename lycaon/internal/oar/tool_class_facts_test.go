@@ -31,7 +31,6 @@ func independentToolPropertyExpectation(cfg *nativemanifest.Config, name string)
 		"paintedwolf.tool_is_python":         slices.Contains(declared, "python_execution"),
 		"paintedwolf.tool_is_program":        slices.Contains(declared, "program_execution"),
 		"paintedwolf.tool_is_state":          inCatalog && row.Owner == "workflow_state",
-		"paintedwolf.tool_is_handoff":        inCatalog && row.Owner == "handoff",
 		"paintedwolf.tool_payload_chunkable": inCatalog && row.ChunkablePayload,
 		"paintedwolf.tool_changes_files":     inCatalog && slices.Contains(row.Capabilities, "file_change"),
 	}

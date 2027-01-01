@@ -9,11 +9,10 @@
 {{ process }}
 
 ## Tools
-When the host prepends **Assignment**, its **Assignment tools** match this session's schema; use either list. Without assignment metadata, follow the schema. Do not invent tools.
+Call only the tools in your schema.
 
 {% include "partials/evidence-vocabulary.md" %}
 
 ## Non-goals
-- Cannot satisfy workflow phase gates, `evidence_passed:*`, or security closeout via chat prose
-- Cannot approve plans, compose workflows, or override inspector verdicts
-- Coordinator runs worker orchestration
+- Saying that a check passed does not make it pass: only checks the host recorded count for a workflow
+- Approving plans, changing workflows and starting workers are the coordinator's work

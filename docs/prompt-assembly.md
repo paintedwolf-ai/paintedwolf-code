@@ -65,7 +65,7 @@ The raw result may exist only as a request-scoped overlay for the outbound decis
 
 ## Tool-result projection
 
-Tool results commit an honest durable form before assembly sees them. Small results stay inline; large ones keep a bounded summary or index plus an addressable spill. Structured residues are bounded by total bytes, keep exact totals and direct references, and record a reduction only when one happened; failed storage leaves the original intact. Surviving tool bodies are sealed across fitting, so a generic fitter never partly rewrites structured content. A `summarize` pack that exceeds its inline ceiling spills like any other result; packs cite handles and are navigation aids, not proof that their claims are current ([Summarize](summarize.md)).
+Tool results commit an honest durable form before assembly sees them. Small results stay inline; large ones keep a bounded summary or index plus an addressable spill. Structured residues are bounded by total bytes, keep exact totals and direct references, and record a reduction only when one happened; failed storage leaves the original intact. Surviving tool bodies are sealed across fitting, so a generic fitter never partly rewrites structured content. A persisted `summarize` pack that exceeds its inline ceiling spills like any other result; historical packs cite handles and are navigation aids, not proof that their claims are current ([File briefing](summarize.md)).
 
 Tool procedures follow the schemas offered on each request and are rebuilt per call, never stored as history. Deferring a tool postpones its instructions until it is offered without dropping them.
 
@@ -99,7 +99,7 @@ Each summary page sent to the summarizer renders rows as a header line of host i
 
 The current instruction, a bounded window of earlier instructions and the active worker assignment are preserved, and operational state is rendered from its owning subsystem. A summary never establishes permissions, verification or workflow completion. Summaries are untrusted data: they cannot carry user authority, invent host state or erase redaction provenance. A long autonomous turn keeps a canonical working set, and a summary range that crosses its boundary is never clipped.
 
-A replacement is published only when it saves a configured minimum in both the transcript estimate and the model-facing text. A bounded memo remembers insufficient summaries, and attempts that found nothing wait for new rows, a new instruction or an edit. Transient provider failures retry a bounded number of times. Compaction is triggered by context, never by price.
+A replacement is published only when it saves a configured minimum in both the transcript estimate and the model-facing text. A bounded memo remembers insufficient summaries, and attempts that found nothing wait for new rows, a new instruction or an edit. Transient provider failures retry a bounded number of times. Compaction is triggered by context, never by price, and below the watermark nothing already sent is shortened, because that would renew the provider's cache behind it.
 
 ## Token truth
 

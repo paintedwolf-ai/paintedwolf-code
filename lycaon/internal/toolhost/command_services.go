@@ -358,9 +358,6 @@ func (r *CommandServices) setProgramExecutor(executor *toolexecution.Executor) {
 			r.pythonRunner.mu.Unlock()
 		}
 		executor.SetProgramEntry("command", command.CaptureInvocation)
-		for _, tool := range formTools {
-			executor.SetProgramEntry(tool.name, nil)
-		}
 	}
 }
 

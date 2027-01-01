@@ -14,7 +14,7 @@ what: That tool is not available in the active mode
 cause: The tool is unknown or denied for the active profile/surface
 why: Each mode exposes a specific tool set; this call is outside it
 fix: Use a tool the active mode allows (the offered tool schema lists them)
-instead: Branch on Code; pick a tool the active mode allows
+instead: Pick a tool the active mode allows
 x-paintedwolf-scenarios:
   - id: default
     vars:

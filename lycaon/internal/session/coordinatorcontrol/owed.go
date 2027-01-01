@@ -31,6 +31,11 @@ type Owed struct {
 	// Task reads the settled job.
 	Task func(ctx context.Context, jobID string) (*api.WorkerTask, bool, error)
 	Scan func(ctx context.Context, scanID string) (*api.CodeScan, error)
+	// CompareScan compares a complete scan with the previous one of its kind. It
+	// is nil when there is none to compare with.
+	CompareScan func(ctx context.Context, scanID string) (*ScanComparison, error)
+	// RunningScans lists the unfinished scans the session asked for.
+	RunningScans func(ctx context.Context, sessionID string) ([]string, error)
 	// Command describes one ended attempt of a command.
 	Command func(ctx context.Context, sessionID, handle string, attempt int) (processcontrol.EndedCommand, error)
 }
@@ -206,12 +211,12 @@ func (o *Owed) presentWorker(ctx context.Context, sessionID string, entry guidan
 	return notice, nil
 }
 
-func (o *Owed) presentScan(ctx context.Context, _ string, entry guidancedelivery.OwedEntry) (guidancedelivery.OwedNotice, error) {
+func (o *Owed) presentScan(ctx context.Context, sessionID string, entry guidancedelivery.OwedEntry) (guidancedelivery.OwedNotice, error) {
 	scan, err := o.scan(ctx, entry.SourceID)
 	if err != nil {
 		return guidancedelivery.OwedNotice{}, err
 	}
-	return guidancedelivery.OwedNotice{Anchor: anchor.ScanFinished, Envelope: scanFinishedEnvelope(*scan)}, nil
+	return guidancedelivery.OwedNotice{Anchor: anchor.ScanFinished, Envelope: o.ScanFinishedEnvelope(ctx, sessionID, *scan)}, nil
 }
 
 // presentCommands describes the ended commands the entry covers, oldest first.

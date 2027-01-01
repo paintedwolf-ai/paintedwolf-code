@@ -143,8 +143,3 @@ func (b *WalkBudget) Charge(n int) (int, BoundaryReason) {
 	}
 	return -1, ""
 }
-
-// Exhausted reports whether the walk budget has been spent.
-func (b *WalkBudget) Exhausted() bool {
-	return b != nil && b.limits.WalkEntries > 0 && b.observed > b.limits.WalkEntries
-}

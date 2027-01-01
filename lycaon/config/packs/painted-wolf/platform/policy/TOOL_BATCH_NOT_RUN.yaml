@@ -15,5 +15,5 @@ scenarios:
       tool: complete_leg
   - id: workflow_unread
     vars:
-      tool: edit
+      tool: write
       workflow_unread: true

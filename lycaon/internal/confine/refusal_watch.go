@@ -414,7 +414,6 @@ type refusalFeed struct {
 	ownSockets map[string]string
 	folders    projectFolders
 	ledger     refusalLedger
-	listeners  []func()
 	// lineage is the action's descendant lineage, once bound.
 	lineage string
 }
@@ -423,15 +422,15 @@ func newRefusalFeed(rules FilesystemRules) *refusalFeed {
 	return &refusalFeed{rules: rules, folders: projectFoldersOf(rules), ledger: refusalLedger{SandboxRefusals: SandboxRefusals{Witness: WitnessKernel}}}
 }
 
-// record folds one report into the feed; listeners hear each new refusal.
+// record folds one report into the feed.
 func (f *refusalFeed) record(k kernelRefusal) {
 	if !k.Truncated && isHarmlessRefusal(k.Operation, k.Target) {
 		return
 	}
 	createsDirectory := k.CreatesDirectory && k.Operation == fileWriteCreateOperation
 	f.mu.Lock()
+	defer f.mu.Unlock()
 	if !k.Truncated && f.ledger.repeat(refusalIdentity{operation: k.Operation, target: k.Target, createsDirectory: createsDirectory}, k.Count) != nil {
-		f.mu.Unlock()
 		return
 	}
 	refusal := routeRefusal(f.rules, k.Operation, k.Target, k.Truncated)
@@ -455,20 +454,7 @@ func (f *refusalFeed) record(k kernelRefusal) {
 			refusal.OwnSocketReference = ref
 		}
 	}
-	f.addLocked(refusal)
-}
-
-// addLocked records refusal, releases the feed's lock and tells the listeners
-// of one that is newly listed.
-func (f *refusalFeed) addLocked(refusal SandboxRefusal) {
-	var listeners []func()
-	if f.ledger.add(refusal) {
-		listeners = slices.Clone(f.listeners)
-	}
-	f.mu.Unlock()
-	for _, listen := range listeners {
-		listen()
-	}
+	f.ledger.add(refusal)
 }
 
 // awaitReports waits, within the settle bound, for every launch's report pipe
@@ -508,12 +494,6 @@ func (f *refusalFeed) degrade(to RefusalWitness) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.ledger.SandboxRefusals = f.ledger.Losing(to)
-}
-
-func (f *refusalFeed) listen(fn func()) {
-	f.mu.Lock()
-	f.listeners = append(f.listeners, fn)
-	f.mu.Unlock()
 }
 
 // harmlessRefusals maps an operation to the targets whose refusal a program ignores.

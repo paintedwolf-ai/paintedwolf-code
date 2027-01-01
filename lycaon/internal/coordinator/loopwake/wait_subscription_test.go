@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -199,7 +200,7 @@ func TestWatchedProcessRefusalEndsTheWaitButItsExitWaitsForTheWatch(t *testing.T
 		t.Fatal("a watched command's refusal did not match the wait")
 	}
 	condition, ok := waitConditionForWake(triggers, refused)
-	if !ok || condition.Kind != string(WaitTriggerProcessDone) || condition.Outcome != "refused" || len(condition.Handles) != 1 || condition.Handles[0] != "cmd" {
+	if !ok || condition.Kind != string(WaitTriggerProcessDone) || condition.Outcome != awaitstore.OutcomeRunning || len(condition.Handles) != 1 || condition.Handles[0] != "cmd" {
 		t.Fatalf("refusal condition = %+v ok=%v", condition, ok)
 	}
 	finished := waitMatchInput{Wake: anchor.ProcessFinished, Subject: "cmd", RefusalHandles: []string{"cmd"}}

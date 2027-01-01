@@ -16,6 +16,7 @@ type VarsReader interface {
 
 type VarsWriter interface {
 	UpdateVars(context.Context, *api.WorkflowRun, string, map[string]any) error
+	AcknowledgeWake(context.Context, *api.WorkflowRun, map[string]any) error
 	UpdateTopologyVars(context.Context, *api.WorkflowRun, string, map[string]any, map[string]string, map[string][]string, string) error
 }
 
@@ -109,6 +110,20 @@ func (m *Variables) stampWithStatus(ctx context.Context, runID, projectDir strin
 }
 
 func (m *Variables) stampLocked(ctx context.Context, runID, projectDir string, mutate VarsMutation) (*api.WorkflowRun, bool, error) {
+	return m.writeVarsLocked(ctx, runID, mutate, func(ctx context.Context, run *api.WorkflowRun, next map[string]any) error {
+		dir := projectDir
+		if strings.TrimSpace(dir) == "" {
+			var err error
+			if dir, err = m.projectDirForSession(ctx, run.SessionID); err != nil {
+				return err
+			}
+		}
+		return m.writes.UpdateVars(ctx, run, dir, next)
+	})
+}
+
+// writeVarsLocked applies mutate to the stored variables and hands the result to write.
+func (m *Variables) writeVarsLocked(ctx context.Context, runID string, mutate VarsMutation, write func(context.Context, *api.WorkflowRun, map[string]any) error) (*api.WorkflowRun, bool, error) {
 	if m == nil || m.reads == nil || m.writes == nil || mutate == nil {
 		return nil, false, nil
 	}
@@ -137,14 +152,7 @@ func (m *Variables) stampLocked(ctx context.Context, runID, projectDir string, m
 		if !changed {
 			return run, false, nil
 		}
-		dir := projectDir
-		if strings.TrimSpace(dir) == "" {
-			dir, err = m.projectDirForSession(ctx, run.SessionID)
-			if err != nil {
-				return nil, false, err
-			}
-		}
-		err = m.writes.UpdateVars(ctx, run, dir, next)
+		err = write(ctx, run, next)
 		if err == nil {
 			return run, true, nil
 		}
@@ -177,6 +185,24 @@ func (m *Variables) StampForPhaseEntry(ctx context.Context, runID string, expect
 		}
 		return mutate(ctx, current, vars)
 	})
+}
+
+// AcknowledgePhaseWake records that the coordinator was told of the phase entry
+// entryID. The revision of the run stays as it is.
+func (m *Variables) AcknowledgePhaseWake(ctx context.Context, runID string, entryID int64, phase string) error {
+	if m == nil || m.writes == nil {
+		return nil
+	}
+	unlock := m.Lock(runID)
+	defer unlock()
+	_, _, err := m.writeVarsLocked(ctx, runID, func(_ context.Context, current *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
+		if current.Status != api.WorkflowRunStatusRunning {
+			return vars, false, nil
+		}
+		updated, changed := ClearPhaseWakeOwed(vars, current, entryID, phase)
+		return updated, changed, nil
+	}, m.writes.AcknowledgeWake)
+	return err
 }
 
 // StampTopologyStages records completed topology stages in one transaction,

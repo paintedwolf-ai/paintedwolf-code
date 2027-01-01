@@ -20,8 +20,8 @@ func TestRunGeneratesAndChecksWorkerBranchTools(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read generated worker branch tools: %v", err)
 	}
-	if !strings.Contains(string(generated), `"code_rewrite"`) {
-		t.Fatalf("generated worker branch tools omit code_rewrite:\n%s", generated)
+	if !strings.Contains(string(generated), `"restore_version"`) {
+		t.Fatalf("generated worker branch tools omit restore_version:\n%s", generated)
 	}
 	if err := run(append(args, "--check"), &output); err != nil {
 		t.Fatalf("check generated tools: %v", err)

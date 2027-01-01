@@ -153,14 +153,6 @@ func (l *ActionLease) SettledRefusals(ctx context.Context) SandboxRefusals {
 	return l.refusals.snapshot()
 }
 
-// OnRefusal calls fn after each distinct refusal the kernel reports.
-func (l *ActionLease) OnRefusal(fn func()) {
-	if l == nil || l.refusals == nil || fn == nil {
-		return
-	}
-	l.refusals.listen(fn)
-}
-
 func (l *ActionLease) settleRefusals(ctx context.Context) {
 	l.settleOnce.Do(func() {
 		refusalWatch.settle(ctx, l.refusals)

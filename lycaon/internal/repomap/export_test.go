@@ -20,13 +20,6 @@ func AnalyzeTree(ctx context.Context, entry grammars.LangEntry, tree *gotreesitt
 	return factsOf(ctx, entry, read)
 }
 
-// LineReads counts the bytes that are read to describe the definitions of src.
-func LineReads(facts TreeFacts, src []byte) int {
-	text := newLineTexts(src)
-	facts.fileTags("", "", text)
-	return text.read
-}
-
 // NodeVisits counts the nodes that are looked at to read the definitions of a
 // tree, and to judge each of its nodes as one.
 func NodeVisits(ctx context.Context, entry grammars.LangEntry, tree *gotreesitter.Tree) int {

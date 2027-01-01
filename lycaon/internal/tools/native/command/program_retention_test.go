@@ -202,7 +202,7 @@ func TestProgramJobsKeepOriginAcrossLaterAdmission(t *testing.T) {
 	t.Cleanup(func() { _ = registry.Lifecycle.Close(context.Background()) })
 	supervisor := &ProgramSupervisor{Background: registry}
 	jobs := supervisor.Jobs("child", "project")
-	first, err := jobs.BeginProgram(ctx, ProgramJobOrigin{Tool: "verify", ToolCallID: "first-call", RootSessionID: "root"})
+	first, err := jobs.BeginProgram(ctx, ProgramJobOrigin{Tool: "command", ToolCallID: "first-call", RootSessionID: "root"})
 	testutil.FailErr(t, "bind first program", err)
 	_, err = jobs.BeginProgram(ctx, ProgramJobOrigin{Tool: "command", ToolCallID: "second-call", RootSessionID: "other-root"})
 	testutil.FailErr(t, "bind later program", err)
@@ -216,7 +216,7 @@ func TestProgramJobsKeepOriginAcrossLaterAdmission(t *testing.T) {
 	testutil.FailErr(t, "start first program job", err)
 	select {
 	case result := <-completed:
-		if result.OriginTool != "verify" || result.ToolCallID != "first-call" {
+		if result.OriginTool != "command" || result.ToolCallID != "first-call" {
 			t.Fatalf("origin replaced by later admission: %+v", result)
 		}
 	case <-ctx.Done():

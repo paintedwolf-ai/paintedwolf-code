@@ -292,18 +292,36 @@ func ReleaseCollectBatch(ctx context.Context, s *Store, sessionID, deliveryID st
 
 // HasActionableWatches reports whether owner still has live watches or undrained matches after any active reservation.
 func HasActionableWatches(ctx context.Context, s *Store, owner Owner) (bool, error) {
+	handles, err := ActionableHandles(ctx, s, owner)
+	return len(handles) > 0, err
+}
+
+// ActionableHandles lists owner's live watches and those with undrained matches.
+func ActionableHandles(ctx context.Context, s *Store, owner Owner) (_ []string, err error) {
 	if !s.Configured() {
-		return false, nil
+		return nil, nil
 	}
 	owner = owner.Normalized()
-	var count int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM watch_registrations wr
+	rows, err := s.db.QueryContext(ctx, `SELECT wr.handle FROM watch_registrations wr
 		WHERE wr.session_id = ? AND wr.owner_kind = ? AND COALESCE(wr.worker_job_id, '') = ?
 		  AND (wr.state = 'live' OR EXISTS (
 		      SELECT 1 FROM watch_matches wm WHERE wm.watch_id = wr.watch_id AND wm.reservation_state = 'pending'
-		  ))`,
-		owner.SessionID, string(owner.Kind), owner.WorkerJobID).Scan(&count)
-	return count > 0, err
+		  ))
+		ORDER BY wr.handle`,
+		owner.SessionID, string(owner.Kind), owner.WorkerJobID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, rows.Close()) }()
+	var handles []string
+	for rows.Next() {
+		var handle string
+		if err := rows.Scan(&handle); err != nil {
+			return nil, err
+		}
+		handles = append(handles, handle)
+	}
+	return handles, rows.Err()
 }
 
 // presentMatches returns consumer-facing observations from matches, collapsing

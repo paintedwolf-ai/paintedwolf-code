@@ -189,7 +189,7 @@ func (r *Output) settle(ctx context.Context, proc *Process, exit jobExit) {
 	} else if !proc.stopped || exit.byItself || reason == "" {
 		reason = TerminationExited
 	}
-	confinement, refusalsShown := proc.confinementLocked(), proc.refusals.count()
+	confinement := proc.confinementLocked()
 	r.jobs.mu.Unlock()
 	r.finishOutput(ctx, proc)
 
@@ -205,9 +205,7 @@ func (r *Output) settle(ctx context.Context, proc *Process, exit jobExit) {
 	}
 	end.Signal, end.At = exit.signal, exit.at
 	end.Returned = exit.returned
-	refusals := confinement.SettledRefusals(ctx)
-	end.Refusals = refusals.Counted()
-	end.UnshownRefusals = max(0, len(refusals.Refusals)-refusalsShown)
+	end.Refusals = confinement.SettledRefusals(ctx).Counted()
 	if failure != "" {
 		end.Failure = r.ScreenCommand(ctx, processCaptureScope(proc), failure)
 	}

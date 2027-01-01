@@ -68,7 +68,7 @@ func TestReloadHistoryReassemblesDiet(t *testing.T) {
 	}
 	testutil.FailErr(t, "append messages", store.Transcript.AppendMessages(ctx, sess.ID, msgs...))
 
-	assembled, err := mgr.Runner.History.Reload(ctx, sess.ID, sess, "")
+	assembled, err := mgr.Runner.History.Reload(ctx, sess.ID, sess)
 	testutil.FailErr(t, "reloadAssembledHistory", err)
 	if len(assembled) == 0 {
 		t.Fatal("expected assembled projection")
@@ -174,7 +174,7 @@ func TestReloadHistoryDoesNotWriteStore(t *testing.T) {
 		beforeLens[i] = len(m.Content)
 	}
 
-	assembled, err := mgr.Runner.History.Reload(ctx, sess.ID, sess, "")
+	assembled, err := mgr.Runner.History.Reload(ctx, sess.ID, sess)
 	testutil.FailErr(t, "reloadAssembledHistory", err)
 	if len(assembled) == 0 {
 		t.Fatal("expected assembled projection")
@@ -197,7 +197,7 @@ func TestReloadHistoryDoesNotWriteStore(t *testing.T) {
 
 func TestReloadHistoryFailsClosedWithoutSession(t *testing.T) {
 	mgr, _ := newCompactionManager(t, compaction.DefaultCompactionConfig())
-	_, err := mgr.Runner.History.Reload(context.Background(), "sess", nil, "")
+	_, err := mgr.Runner.History.Reload(context.Background(), "sess", nil)
 	if err == nil {
 		t.Fatal("expected error when sess is nil")
 	}

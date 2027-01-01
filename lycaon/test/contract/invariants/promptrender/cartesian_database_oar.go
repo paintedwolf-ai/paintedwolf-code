@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -77,7 +78,8 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 
 // observeDatabaseStops delivers every stop to one recipient.
 func observeDatabaseStops(ctx context.Context, s *Stock, h *oarproducers.Harness, cell oarproducers.AuthCell, stops []databaseStopCase, sum *CartesianSummary) error {
-	for _, variant := range stops {
+	recipient := cell.RefusalRecipient()
+	for stopIndex, variant := range stops {
 		for _, committed := range []bool{false, true} {
 			result := shell.Result{Status: 1, IncompleteEvidence: variant.partial}
 			if committed {
@@ -142,7 +144,8 @@ func observeDatabaseStops(ctx context.Context, s *Stock, h *oarproducers.Harness
 				}
 			}
 			args := map[string]any{"command": `sqlite3 "$db/hidden-label.db" 'select secret_row from hidden_table'`}
-			obs := h.ObserveRejectedTool(ctx, cell, "command", args, rejection)
+			rejectionID := fmt.Sprintf("database/%d/%t/%t", stopIndex, committed, canSave)
+			obs := h.ObserveRejectedToolOnce(ctx, cell, recipient, rejectionID, "command", args, rejection)
 			label := fmt.Sprintf("database/command/%+v/%v/%s", variant, committed, cell.Label)
 			want := 0
 			if discoverable && !variant.revoked && !variant.fallback && variant.command != "" && cell.Reach.AcceptsField("command", "command") && cell.Reach.ProgramInvocation(ctx, "sqlite3", "-readonly", variant.database(), variant.command) {
@@ -326,6 +329,7 @@ func runPythonDatabaseSettlementOAR(ctx context.Context, s *Stock, h *oarproduce
 		},
 	}
 	return runCellSweeps(ctx, cells, sum, func(ctx context.Context, _ int, cell oarproducers.AuthCell, sum *CartesianSummary) error {
+		recipient := cell.RefusalRecipient()
 		for _, tc := range cases {
 			rejection := toolhost.PythonChangesStop(tc.settlement, tc.fileReport)
 			if rejection == nil {
@@ -334,7 +338,7 @@ func runPythonDatabaseSettlementOAR(ctx context.Context, s *Stock, h *oarproduce
 			if rejection.Code != tc.wantCode {
 				return fmt.Errorf("python settlement %s: got %s, want %s", tc.name, rejection.Code, tc.wantCode)
 			}
-			obs := h.ObserveRejectedTool(ctx, cell, "python", map[string]any{"code": "db.commit()"}, rejection)
+			obs := h.ObserveRejectedToolOnce(ctx, cell, recipient, "python-database-settlement/"+tc.name, "python", map[string]any{"code": "db.commit()"}, rejection)
 			label := fmt.Sprintf("python-database-settlement/%s/%s", tc.name, cell.Label)
 			if obs.Kind != oarproducers.RefusalDeliveryPolicyRule || obs.Code != tc.wantCode.String() || obs.Historical == "" {
 				return fmt.Errorf("%s: unexpected refusal delivery %+v", label, obs)
@@ -520,6 +524,24 @@ func relationRefusals() ([]databaseStopCase, error) {
 				refused.tools = []string{"task", "worker_cancel"}
 			}
 			cases = append(cases, refused)
+		}
+	}
+	// The plan refuses for reasons of its own.
+	planReasons, err := enumvalues.Of[progress.WriteRefusalReason]()
+	if err != nil {
+		return nil, err
+	}
+	for _, reason := range planReasons {
+		name := recordrelations.Plan
+		if reason == progress.WriteCheckInvalid {
+			name = recordrelations.PlanChecks
+		}
+		for _, row := range []string{"", "7"} {
+			invalid := &recordrelations.RequestInvalidError{Table: string(name), Reason: string(reason), RowID: row, Accepts: []string{"`INSERT`", "`UPDATE (label, state, position)`"}}
+			if _, err := refusalFact(invalid); err != nil {
+				return nil, err
+			}
+			cases = append(cases, databaseStopCase{kind: shell.PlanInvalid, relation: string(name), refusal: invalid})
 		}
 	}
 	return cases, nil

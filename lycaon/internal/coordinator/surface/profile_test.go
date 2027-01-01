@@ -47,7 +47,7 @@ func TestSelectSurfaceInvestigateDefersOperationalTools(t *testing.T) {
 	if !found["scan_pack"] {
 		t.Fatalf("deferred missing scan_pack: %v", got)
 	}
-	for _, name := range []string{"capture_page", "page_open", "terminal_send", "terminal_read", "terminal_snapshot", "terminal_close"} {
+	for _, name := range []string{"capture_page", "page_open", "page_act", "page_snapshot", "page_close"} {
 		if !found[name] {
 			t.Fatalf("deferred investigate tools missing %q: %v", name, got)
 		}
@@ -57,10 +57,12 @@ func TestSelectSurfaceInvestigateDefersOperationalTools(t *testing.T) {
 	for _, name := range sticky {
 		stickySet[name] = true
 	}
-	if !stickySet["command"] || !stickySet["terminal_open"] {
-		t.Fatalf("investigate floor must offer command and terminal_open: %v", sticky)
+	for _, name := range []string{"command", "command_output", "terminal_open", "terminal_send", "terminal_read", "terminal_snapshot", "terminal_close"} {
+		if !stickySet[name] {
+			t.Fatalf("investigate floor must offer %s: %v", name, sticky)
+		}
 	}
-	for _, name := range []string{"capture_page", "page_open", "terminal_snapshot"} {
+	for _, name := range []string{"capture_page", "page_open", "page_act"} {
 		if stickySet[name] {
 			t.Fatalf("sticky investigate schema includes deferred tool %q: %v", name, sticky)
 		}

@@ -132,13 +132,12 @@ func walkRootNoFollow(rawPath, canonical string, accessFlags int) (*openedRoot, 
 		}
 		next, openErr := unix.Openat(fd, component,
 			accessFlags|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
-		_ = unix.Close(fd)
 		if openErr != nil {
-			if errors.Is(openErr, unix.ELOOP) || errors.Is(openErr, unix.ENOTDIR) {
-				return nil, fmt.Errorf("%w: effect root component %q", ErrSymlink, component)
-			}
-			return nil, fmt.Errorf("open effect root component %q: %w", component, openErr)
+			openErr = componentError(fd, component, openErr)
+			_ = unix.Close(fd)
+			return nil, fmt.Errorf("open effect root: %w", openErr)
 		}
+		_ = unix.Close(fd)
 		fd = next
 	}
 	var st unix.Stat_t
@@ -166,6 +165,20 @@ func (r *openedRoot) close() {
 		_ = unix.Close(r.fd)
 		r.fd = -1
 	}
+}
+
+// componentError names why component could not be opened as a directory without
+// following links. The system answers ENOTDIR for a link and for a file alike.
+// Otherwise the PathError lets os.IsNotExist recognize a missing component.
+func componentError(parentFD int, component string, openErr error) error {
+	if errors.Is(openErr, unix.ELOOP) || errors.Is(openErr, unix.ENOTDIR) {
+		var st unix.Stat_t
+		if unix.Fstatat(parentFD, component, &st, unix.AT_SYMLINK_NOFOLLOW) != nil || st.Mode&unix.S_IFMT == unix.S_IFLNK {
+			return fmt.Errorf("%w: %q", ErrSymlink, component)
+		}
+		openErr = unix.ENOTDIR
+	}
+	return &fs.PathError{Op: "open effect directory", Path: component, Err: openErr}
 }
 
 func openParent(loc Location, create bool, mode os.FileMode) (*openedParent, error) {
@@ -231,13 +244,10 @@ func openParent(loc Location, create bool, mode os.FileMode) (*openedParent, err
 				metadataOpenFlags(true)|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
 		}
 		if openErr != nil {
+			openErr = componentError(currentFD, component, openErr)
 			closeCurrent()
 			root.close()
-			if errors.Is(openErr, unix.ELOOP) || errors.Is(openErr, unix.ENOTDIR) {
-				return nil, fmt.Errorf("%w: %q", ErrSymlink, component)
-			}
-			// PathError so os.IsNotExist recognizes a missing component.
-			return nil, &fs.PathError{Op: "open effect directory", Path: component, Err: openErr}
+			return nil, openErr
 		}
 		if created {
 			if syncErr := syncParentFD(currentFD); syncErr != nil {

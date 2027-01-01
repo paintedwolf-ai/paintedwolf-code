@@ -102,7 +102,7 @@ func policyFactsFromFrame(frame *inject.CoordinatorTurnFrame) policyFacts {
 		PhaseHumanApproval: frame.Runtime.PhaseHumanApproval,
 	}
 	if frame.Roster != nil {
-		state.AllowedAgents = frame.Roster.Effective
+		state.AllowedAgents = frame.Roster.Offered()
 	}
 	if frame.Runtime.Blueprint != nil {
 		state.BlueprintPath = frame.Runtime.Blueprint.Path

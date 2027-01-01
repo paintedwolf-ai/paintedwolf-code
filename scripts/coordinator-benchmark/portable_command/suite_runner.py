@@ -51,7 +51,10 @@ def _progress_snapshot(db_path, session_id):
         db.execute('BEGIN')
         headers = db.execute("SELECT document_version FROM session_progress WHERE session_id=?", (session_id,)).fetchall()
         rows = db.execute(
-            "SELECT item_id, ord, state, label, verification_json FROM session_progress_items WHERE session_id=? ORDER BY ord",
+            "SELECT item_id, ord, state, label, (SELECT group_concat(payload_json, char(10)) FROM"
+            " (SELECT payload_json FROM event_log AS e WHERE e.session_id=i.session_id"
+            " AND e.kind IN ('objective_declared', 'verification_recorded', 'objective_decided') ORDER BY global_seq))"
+            " FROM session_progress_items AS i WHERE session_id=? ORDER BY ord",
             (session_id,),
         ).fetchall()
     if not headers and not rows:

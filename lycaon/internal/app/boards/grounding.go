@@ -297,7 +297,7 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 	r.deps.Sessions.Manager.SetWorkerFacts(workeroutcomes.WorkerFactsPort{
 		Records:      reader.Records,
 		Decisions:    reader.Decisions,
-		Readiness:    workeroutcomes.WorkerReadiness(reader.Readiness),
+		Readiness:    reader.Readiness,
 		ApprovalWait: reader.ApprovalWait,
 	})
 	r.deps.Sessions.Manager.SetDeliveredWorkers(func(ctx context.Context, sessionID string) (int, error) {
@@ -319,10 +319,6 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 	})
 	if r.deps.Sessions.Manager.Coordinator.ProgressClosure != nil {
 		r.deps.Sessions.Manager.Coordinator.ProgressClosure.SetStoppedWithWorkLeft(roster.Reader.WorkerStoppedWithWorkLeft)
-	}
-
-	if err := call.RegisterHandoffTools(r.deps.Execution.Host.Registry, call.HandoffToolDeps{Calls: r.Calls}); err != nil {
-		return fmt.Errorf("handoff tools: %w", err)
 	}
 	return nil
 }

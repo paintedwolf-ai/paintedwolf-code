@@ -5,6 +5,4 @@ triggers:
   topology_patterns: ["*"]
   phase_ids: ["research"]
 checklist:
-  - "Use read-only `command` programs (cat, find, grep) per offered tools"
-  - "Report findings with file paths and symbols for coordinator dispatch"
-  - "Do not edit product source unless the worker brief explicitly allows writes"
+  - "Name files and symbols, so that someone who has not read the code can find them"

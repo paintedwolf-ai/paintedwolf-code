@@ -53,6 +53,8 @@ type Row struct {
 	// Question is the pending decision a worker in asking waits on.
 	Question string
 	Result   *Result
+	// TakesInstruction reports that the worker's state admits an instruction.
+	TakesInstruction bool
 	// ResultOps are the operations admitted on Result from workerstate.DeriveResult.
 	ResultOps []workerstate.Operation
 	// EarlierUnresolvedCount counts earlier settled results with changes
@@ -253,7 +255,7 @@ func (s Source) listed(ctx context.Context, actor workerrecords.Actor, w workerr
 
 // unreadableRow keeps the place of a worker whose stored values are damaged.
 func unreadableRow(w workerrecords.Worker) Row {
-	view := workerstate.View{State: api.WorkerStateRecovering, Reason: workerstate.ReasonRecovery}
+	view := workerstate.Recovering()
 	return Row{
 		WorkerID: w.ID, ChildSessionID: w.ChildSessionID, Name: w.Name, Agent: w.AgentType, ScopeMode: w.ScopeMode,
 		State: view.State, Reason: view.Reason, StateLabel: stateLabel(view.State, view.Reason),
@@ -301,6 +303,7 @@ func (s Source) row(ctx context.Context, actor workerrecords.Actor, snap workero
 		WorkspaceLabel: workspaceLabel(wsState),
 		UpdatedAt:      latestActivityAt(snap),
 
+		TakesInstruction:  snap.View.Admits(workerstate.OpInstruct),
 		UnreadableResults: snap.ClearableResults(),
 		CancelsRound:      snap.View.Admits(workerstate.OpCancel),
 	}
@@ -581,6 +584,8 @@ func (r Roster) Vars() []map[string]any {
 			"shelve_reason": row.ShelveReason,
 			"read":          row.Read.Shown, "read_omitted": row.Read.Omitted,
 			"changed": row.Changed.Shown, "changed_omitted": row.Changed.Omitted,
+			"takes_instruction": row.TakesInstruction, "has_conversation": row.ChildSessionID != "",
+			"awaits_acknowledgement": row.Reason == workerstate.ReasonUnaccounted,
 		}
 		if row.Result != nil {
 			m["result_handle"] = row.Result.Handle

@@ -165,9 +165,8 @@ func observeProcessReportDelivery(sessionID, handle, occID, evidenceRef string, 
 	})
 }
 
-// refusalDelivery ties one offered refusal notice to the exact count rendered
-// into the text that reaches the model, advancing the watermark only on ack or
-// settled wait delivery.
+// refusalDelivery ties one offered refusal notice to the number of failures its
+// text tells of, advancing the watermark only on ack or settled wait delivery.
 type refusalDelivery struct {
 	bg        *bgprocess.Registry
 	sessionID string
@@ -176,11 +175,9 @@ type refusalDelivery struct {
 	delivered int
 }
 
-func (d *refusalDelivery) recordRendered(total int) {
+func (d *refusalDelivery) recordRendered(failures int) {
 	d.mu.Lock()
-	if total > d.delivered {
-		d.delivered = total
-	}
+	d.delivered = max(d.delivered, failures)
 	d.mu.Unlock()
 }
 
@@ -189,21 +186,18 @@ func (d *refusalDelivery) Observe() {
 		return
 	}
 	d.mu.Lock()
-	shown := d.delivered
+	told := d.delivered
 	d.mu.Unlock()
-	if shown > 0 {
-		d.bg.Output.ConfirmRefusalsDelivered(d.sessionID, d.handle, shown)
-	}
+	d.bg.Output.NoteFailuresTold(d.sessionID, d.handle, told)
 }
 
 func (d *refusalDelivery) Observed() bool {
 	if d == nil || d.bg == nil {
 		return false
 	}
-	// Once the job leaves the registry (its completion already reported all
-	// refusals) or every refusal has already been delivered, suppress the kick.
-	_, total, unshown, ok := d.bg.RefusalObservation(d.sessionID, d.handle)
-	return !ok || (total > 0 && unshown <= 0)
+	// An ended job has its end to tell of them, and its agent may have stopped it.
+	_, _, untold, ok := d.bg.RefusalObservation(d.sessionID, d.handle)
+	return !ok || untold == 0
 }
 
 func (m *Service) refusalEnvelope(notice bgprocess.RefusalNotice) anchor.Envelope {
@@ -217,27 +211,15 @@ func (m *Service) refusalEnvelope(notice bgprocess.RefusalNotice) anchor.Envelop
 	}
 }
 
-// NudgeUnshownProcessRefusal checks once after wait registration whether any
-// watched command already has unshown refusals and, if so, ends the wait via
-// the same refusal-nudge path as a live refusal notice.
-func (m *Service) NudgeUnshownProcessRefusal(ctx context.Context, sessionID string, handles []string, anyProcess bool) {
+// NudgeUntoldProcessRefusal checks once after wait registration whether any
+// watched command already has an untold failure of a refused program and, if so,
+// ends the wait via the same path as a live notice.
+func (m *Service) NudgeUntoldProcessRefusal(ctx context.Context, sessionID string, handles []string, anyProcess bool) {
 	if m == nil || m.Background == nil || m.nudges == nil || strings.TrimSpace(sessionID) == "" {
 		return
 	}
-	candidates := append([]string(nil), handles...)
-	if anyProcess {
-		for _, job := range m.Background.ActiveJobs(sessionID) {
-			if h := strings.TrimSpace(job.Handle); h != "" && !slices.Contains(candidates, h) {
-				candidates = append(candidates, h)
-			}
-		}
-	}
-	for _, handle := range candidates {
-		_, _, unshown, ok := m.Background.RefusalObservation(sessionID, handle)
-		if !ok || unshown <= 0 {
-			continue
-		}
-		notice, ok := m.Background.UnshownRefusalNotice(sessionID, handle)
+	for _, handle := range m.awaitedJobs(sessionID, handles, anyProcess) {
+		notice, ok := m.Background.UntoldRefusalNotice(sessionID, handle)
 		if !ok {
 			continue
 		}
@@ -256,7 +238,40 @@ func (m *Service) NudgeUnshownProcessRefusal(ctx context.Context, sessionID stri
 	}
 }
 
-// HandleCommandRefusal reports unshown refusals and wakes a matching process wait.
+// awaitedJobs are the jobs a wait names, and all running ones if it takes any.
+func (m *Service) awaitedJobs(sessionID string, handles []string, anyProcess bool) []string {
+	jobs := append([]string(nil), handles...)
+	if anyProcess {
+		for _, job := range m.Background.ActiveJobs(sessionID) {
+			if h := strings.TrimSpace(job.Handle); h != "" && !slices.Contains(jobs, h) {
+				jobs = append(jobs, h)
+			}
+		}
+	}
+	return jobs
+}
+
+// RefusedWhileRunning says what the sandbox has refused the awaited jobs that
+// still run when a wait for them reaches its deadline. A refusal can be why one
+// has not ended.
+func (m *Service) RefusedWhileRunning(sessionID string, handles []string, anyProcess bool) string {
+	if m == nil || m.Background == nil {
+		return ""
+	}
+	var reports []string
+	for _, handle := range m.awaitedJobs(sessionID, handles, anyProcess) {
+		obs, _, _, ok := m.Background.RefusalObservation(sessionID, handle)
+		if !ok || len(obs.Refusals.Refusals) == 0 {
+			continue
+		}
+		reports = append(reports, fmt.Sprintf("handle=%s state=running elapsed=%s", handle,
+			m.Background.RunTime(sessionID, handle).Round(time.Millisecond))+sandboxRefusalLines(obs))
+	}
+	return strings.Join(reports, "\n")
+}
+
+// HandleCommandRefusal reports a refused program's failure in a job that goes on
+// and wakes a matching process wait.
 func (m *Service) HandleCommandRefusal(ctx context.Context, notice bgprocess.RefusalNotice) {
 	if m == nil || strings.TrimSpace(notice.SessionID) == "" {
 		return
@@ -286,36 +301,22 @@ func (m *Service) HandleCommandRefusal(ctx context.Context, notice bgprocess.Ref
 	m.Guidance.Emit(ctx, notice.SessionID, anchor.ProcessRefused, env)
 }
 
+// renderCommandRefusal says what the sandbox refused a running job. It is empty
+// for one that has ended meanwhile: what its session has yet to learn of it, its
+// end tells.
 func (m *Service) renderCommandRefusal(ctx context.Context, notice bgprocess.RefusalNotice, delivery *refusalDelivery) string {
-	status, known := m.refusalJobStatus(notice.SessionID, notice.Handle)
-	var obs confine.Observation
-	var unshown int
-	if m.Background != nil {
-		liveObs, total, remaining, ok := m.Background.RefusalObservation(notice.SessionID, notice.Handle)
-		if !ok || (total > 0 && remaining <= 0) {
-			return ""
-		}
-		obs = liveObs
-		unshown = remaining
-		if delivery != nil && total > 0 {
-			delivery.recordRendered(total)
-		}
+	obs, failures, untold, ok := m.Background.RefusalObservation(notice.SessionID, notice.Handle)
+	if !ok || untold == 0 {
+		return ""
 	}
-	obs.Running = status.Running
-	digest := commandRefusalDigest(notice, obs, unshown, status, known)
+	delivery.recordRendered(failures)
+	digest := commandRefusalDigest(notice, obs, m.Background.RunTime(notice.SessionID, notice.Handle))
 	if m.store != nil && m.ToolPolicy != nil {
 		if sess, err := m.store.Get(ctx, notice.SessionID); err == nil && sess != nil {
 			digest = m.withPostToolGuidance(ctx, sess, notice.OriginTool, digest, guidance.ToolResultFacts{Confine: obs})
 		}
 	}
 	return digest
-}
-
-func (m *Service) refusalJobStatus(sessionID, handle string) (bgprocess.JobStatus, bool) {
-	if m == nil || m.Background == nil {
-		return bgprocess.JobStatus{}, false
-	}
-	return m.Background.JobStatus(sessionID, handle)
 }
 
 // withPostToolGuidance appends the policy guidance the observation raises for
@@ -386,27 +387,18 @@ func CommandCompletionDigest(completion bgprocess.Completion) string {
 	return digest
 }
 
-func commandRefusalDigest(notice bgprocess.RefusalNotice, obs confine.Observation, unshown int, status bgprocess.JobStatus, known bool) string {
-	const maxCommandBytes = 1024
-	stateField := "state=unknown"
-	switch {
-	case status.Running:
-		stateField = "state=running"
-	case known && status.HasExit:
-		stateField = fmt.Sprintf("state=finished termination=%s exit_code=%d", status.TerminationReason, status.ExitCode)
-	case known:
-		stateField = "state=finished"
-	}
-	digest := fmt.Sprintf("handle=%s tool=%s mode=%s %s elapsed=%s unshown_refusals=%d",
-		notice.Handle, notice.OriginTool, notice.Mode, stateField,
-		time.Since(notice.StartedAt).Round(time.Millisecond), unshown)
+func commandRefusalDigest(notice bgprocess.RefusalNotice, obs confine.Observation, ran time.Duration) string {
+	digest := fmt.Sprintf("handle=%s tool=%s mode=%s state=running elapsed=%s",
+		notice.Handle, notice.OriginTool, notice.Mode, ran.Round(time.Millisecond))
 	if len(notice.Stages) > 0 {
-		digest += "\ncommand=" + truncateUTF8Head(notice.Stages[0].Command, maxCommandBytes)
+		digest += "\ncommand=" + truncateUTF8Head(notice.Stages[0].Command, maxReportedCommandBytes)
 	}
 	return digest + sandboxRefusalLines(obs)
 }
 
-// sandboxRefusalLines includes recovery options and reporting gaps.
+// sandboxRefusalLines lists what the sandbox refused and any reporting gaps. What
+// would permit it is named for an ended command, and only where the program that
+// was refused failed.
 func sandboxRefusalLines(obs confine.Observation) string {
 	refusals := obs.Refusals
 	if len(refusals.Refusals) == 0 && refusals.Witness == confine.WitnessKernel {
@@ -415,8 +407,16 @@ func sandboxRefusalLines(obs confine.Observation) string {
 	var b strings.Builder
 	if len(refusals.Refusals) > 0 {
 		b.WriteString("\nsandbox_refusals:")
+		var failed []confine.SandboxRefusal
+		if !obs.Running {
+			failed = obs.RefusedFailed.Refusals().Refusals
+		}
 		for _, r := range refusals.Refusals {
-			fmt.Fprintf(&b, "\n- %s count=%d recovery=%s", r.Display(), r.Count, r.Recovery)
+			fmt.Fprintf(&b, "\n- %s count=%d", r.Display(), r.Count)
+			if !slices.ContainsFunc(failed, r.Same) {
+				continue
+			}
+			b.WriteString(" recovery=" + string(r.Recovery))
 			if r.Grant != "" {
 				b.WriteString(" grant=" + r.Grant)
 			}

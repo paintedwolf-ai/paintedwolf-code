@@ -13,7 +13,6 @@ import (
 // coordinatorPromptlessAllowlist lists coordinator profile tools taught
 // outside coordinator prompt prose.
 var coordinatorPromptlessAllowlist = map[string]string{
-	"survey_repo":         "taught by the survey-first-pass unit",
 	"ask_user":            "taught by its schema; prompts say to ask the user",
 	"promote_overlay":     "taught by the overlay-promote partial on its surface",
 	"reject_overlay":      "taught by the overlay-promote partial on its surface",
@@ -44,7 +43,6 @@ var coordinatorPromptlessAllowlist = map[string]string{
 	"terminal_read":       "pty read on investigate/overlay-promote; calling convention in tool schema",
 	"terminal_snapshot":   "pty vt grid snapshot on investigate/overlay-promote; calling convention in tool schema",
 	"terminal_close":      "pty close on investigate/overlay-promote; calling convention in tool schema",
-	"held_stop":           "held-call cancellation primitive; surfaced by held-call continuation envelopes and tool schema",
 	"worker_cancel":       "cancellation primitive; its tool schema teaches it",
 	"web_search":          "coordinator-core invariant 6; inline external lookup when on surface schema",
 	"fetch_url":           "coordinator-core invariant 6; inline external lookup when on surface schema",

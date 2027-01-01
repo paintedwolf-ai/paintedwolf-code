@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/extpacks"
-	"github.com/lycaon/lycaon/internal/hintregistry"
 )
 
 // DeclaredReaderFactScalarNames lists the declared scalar reader facts.
@@ -21,15 +20,6 @@ func CheckOverlayTemplates(eff *extpacks.EffectiveCatalog, overlayDir string) ([
 		return nil, err
 	}
 	return checkCapturedOverlayTemplates(eff, captured)
-}
-
-// LoadHintCodeRows loads effective policy rows.
-func LoadHintCodeRows() (map[string]hintCodeRow, error) {
-	entries, err := hintregistry.ListEffective()
-	if err != nil {
-		return nil, err
-	}
-	return LoadHintCodeRowsFromEntries(entries)
 }
 
 // LoadPlaybookMatcher reads playbooks from a host directory — a project overlay

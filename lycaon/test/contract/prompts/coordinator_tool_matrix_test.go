@@ -83,7 +83,6 @@ func TestCoordinatorSurfaceTools(t *testing.T) {
 			plan, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: id}, 1)
 			contractcheck.FailErr(t, "compile the tool plan", err)
 			tools := plan.ImmediateNames()
-			want.forbids = append(slices.Clone(want.forbids), "command_stop")
 			if row.Exit == surfacecatalog.ExitReport && !slices.Contains(want.requires, "task") {
 				want.forbids = append(slices.Clone(want.forbids), "task")
 			}

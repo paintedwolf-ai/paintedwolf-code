@@ -105,7 +105,7 @@ func (e *Executor) applyPreInvokeBoundary(
 	}
 	tc.Effects.Secrets = secrets
 	ctx = secretcap.WithResolution(ctx, secrets)
-	if tc.Invocation.Contract.SecretReferenceSurface.IsFile() && tool != toolcontract.ToolJqEdit && secrets != nil && secrets.HasUnsafeFileBytes() {
+	if tc.Invocation.Contract.SecretReferenceSurface.IsFile() && secrets != nil && secrets.HasUnsafeFileBytes() {
 		return nil, tc, false, e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, &toolrejection.ToolReject{
 			Code: policycode.SecretReferenceValueUnsafe,
 			Data: map[string]any{"tool": tool},
@@ -163,7 +163,10 @@ func (e *Executor) applyPreInvokeBoundary(
 	// Policy, native path resolution, and execution share one request.
 	if e.Boundary.pathGrantsSource != nil {
 		tc.Files.PathGrantsSource = e.Boundary.pathGrantsSource
-		tc.Files.PathGrants = e.Boundary.pathGrants(tc)
+	}
+	e.Boundary.readPathGrants(&tc)
+	if err := e.Process.reviewChangedLaunch(ctx, tool, inspectArgs, &tc); err != nil {
+		return nil, tc, false, err
 	}
 	confReq := e.Boundary.actionConfineRequest(ctx, tc)
 	tc.Files.GrantedWriteRoots = append([]string(nil), confReq.GrantedWriteRoots...)
@@ -483,9 +486,7 @@ func (b *Boundary) recordReview(act *policyAct) {
 		return
 	}
 	act.tc.Files.ApprovedFileAccess = append(slices.Clone(act.tc.Files.ApprovedFileAccess), reviewed.FileAccess...)
-	if b.pathGrantsSource != nil {
-		act.tc.Files.PathGrants = b.pathGrants(*act.tc)
-	}
+	b.readPathGrants(act.tc)
 	b.recordApproval(act, reviewed)
 }
 

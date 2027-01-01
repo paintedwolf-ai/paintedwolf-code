@@ -15,7 +15,7 @@ what: request_decision referenced an artifact outside this session tree.
 cause: The artifact belongs to another session tree.
 why: A worker decision may attach only in-tree artifacts.
 fix: Pass an artifact produced in this session tree.
-instead: Branch on Code REQUEST_DECISION_ARTIFACT_FOREIGN; pass an in-tree artifact UUID
+instead: Pass an in-tree artifact UUID
 x-paintedwolf-scenarios:
   - id: default
     vars:

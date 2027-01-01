@@ -19,45 +19,12 @@ func TestCompiledBatchContracts(t *testing.T) {
 	}
 	for _, name := range []string{"web_search", "fetch_url"} {
 		contract := mustContract(t, name)
-		if contract.ConcurrentFor(nil) || contract.ConcurrentFor(map[string]any{"parallel": false}) {
-			t.Fatalf("%q should remain serial without opt-in", name)
-		}
-		if !contract.ConcurrentFor(map[string]any{"parallel": true}) {
-			t.Fatalf("%q should admit explicit parallel opt-in", name)
+		if !contract.Concurrent() {
+			t.Fatalf("%q should be concurrent", name)
 		}
 		if contract.BatchConcurrencyLimit != 4 {
 			t.Fatalf("%q concurrency cap = %d want 4", name, contract.BatchConcurrencyLimit)
 		}
-	}
-}
-
-func TestOptInBatchRequiresBothCalls(t *testing.T) {
-	search := mustContract(t, "web_search")
-	parallel := map[string]any{"parallel": true}
-	if !toolcontract.BatchGroupableCalls("web_search", parallel, search, "web_search", parallel, search) {
-		t.Fatal("two opted-in web searches should group")
-	}
-	if toolcontract.BatchGroupableCalls("web_search", parallel, search, "web_search", nil, search) {
-		t.Fatal("an omitted opt-in must keep the pair serial")
-	}
-	fetch := mustContract(t, "fetch_url")
-	if !toolcontract.BatchGroupableCalls("fetch_url", parallel, fetch, "fetch_url", parallel, fetch) {
-		t.Fatal("independent research reads should group")
-	}
-}
-
-func TestSameToolBatchIsolation(t *testing.T) {
-	summarize := mustContract(t, "summarize")
-	read := mustContract(t, "read")
-	grep := mustContract(t, "grep")
-	if !toolcontract.BatchGroupableCalls("summarize", nil, summarize, "summarize", nil, summarize) {
-		t.Fatal("summarize should group with summarize")
-	}
-	if toolcontract.BatchGroupableCalls("summarize", nil, summarize, "read", nil, read) {
-		t.Fatal("summarize must not group with read")
-	}
-	if !toolcontract.BatchGroupableCalls("read", nil, read, "grep", nil, grep) {
-		t.Fatal("shared reads should group")
 	}
 }
 
@@ -73,9 +40,6 @@ func TestUnknownToolFailsConservative(t *testing.T) {
 }
 
 func TestCompiledOrderAndLifecycle(t *testing.T) {
-	if got := mustContract(t, "summarize").Order; got != toolcontract.TurnOrderLate {
-		t.Fatalf("summarize order = %v", got)
-	}
 	if got := mustContract(t, "wait").Order; got != toolcontract.TurnOrderTerminal {
 		t.Fatalf("wait order = %v", got)
 	}
@@ -94,7 +58,7 @@ func TestCompiledOrderAndLifecycle(t *testing.T) {
 }
 
 func TestCompiledBoundedInProcess(t *testing.T) {
-	for _, name := range []string{"git_status", "git_diff", "git_log", "git_show", "read", "write", "edit", "grep"} {
+	for _, name := range []string{"git_status", "git_diff", "git_log", "git_show", "read", "write", "grep"} {
 		if !mustContract(t, name).BoundedInProcess {
 			t.Fatalf("%q should be bounded in process", name)
 		}

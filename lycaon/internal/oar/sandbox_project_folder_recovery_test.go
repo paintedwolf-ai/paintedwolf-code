@@ -70,6 +70,7 @@ func deliveredUnfinishedCloneGitCommands(t *testing.T, repoDir string) [][]strin
 	gc.Invocation.Tool = "command"
 	gc.Execution.ConfineApplied = true
 	gc.Execution.FailedStages = []string{"git clone fixture"}
+	gc.Execution.RefusedFailedCommands = gc.Execution.FailedStages
 	gc.Refusals.MadeProjectFolders = []string{filepath.Join(repoDir, ".agents")}
 	gc.Refusals.UnfinishedClones = []string{repoDir}
 

@@ -11,9 +11,7 @@ x-paintedwolf-emit: guard:tool
 message: archive path does not exist
 what: The archive extraction could not open {{ paintedwolf.path }} — path does not exist in the attached folders.
 cause: The path must name an existing archive file.
-why: Structured rejects let agents branch without parsing free-form errors.
-fix: Locate the archive with an offered listing or search capability; retry with its observed path.
-instead: Branch on Code; fix args and retry once
+fix: Look for the archive in the attached folders and retry with the path you find.
 x-paintedwolf-scenarios:
   - id: default
     vars:
