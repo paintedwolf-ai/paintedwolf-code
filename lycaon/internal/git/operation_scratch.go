@@ -336,34 +336,45 @@ func hasOperationAttributes(repo gitrepo.Repo, scratch string, paths []string, b
 	return false
 }
 
-// Review disables smudging; LFS paths are refused. With an index file, its
+// Review disables smudging; LFS paths are refused.
+func checkOperationFilters(ctx context.Context, dir string, paths []string) error {
+	managed, err := lfsPaths(ctx, dir, hermeticOpts(0), paths)
+	if err != nil {
+		return err
+	}
+	if len(managed) > 0 {
+		return operationRefusal("lfs_change_unsupported", managed[0])
+	}
+	return nil
+}
+
+// lfsPaths selects the paths that Git LFS stores. With an index file, its
 // attributes decide instead of the worktree's.
-func checkOperationFilters(ctx context.Context, dir string, opts gitexec.Opts, paths []string) error {
+func lfsPaths(ctx context.Context, dir string, opts gitexec.Opts, paths []string) ([]string, error) {
 	command := []string{"check-attr", "-z"}
 	if opts.IndexFile != "" {
 		command = append(command, "--cached")
 	}
-	for start := 0; start < len(paths); start += 32 {
-		end := min(start+32, len(paths))
-		args := append(slices.Concat(command, []string{"filter", "--"}), paths[start:end]...)
-		raw, err := restoreGit(ctx, dir, opts, args...)
+	var managed []string
+	for batch := range slices.Chunk(paths, 32) {
+		raw, err := restoreGit(ctx, dir, opts, append(slices.Concat(command, []string{"filter", "--"}), batch...)...)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		fields := strings.Split(strings.TrimSuffix(string(raw), "\x00"), "\x00")
 		if len(fields)%3 != 0 {
-			return fmt.Errorf("malformed Git attribute records")
+			return nil, fmt.Errorf("malformed Git attribute records")
 		}
 		for i := 0; i < len(fields); i += 3 {
 			if fields[i+1] != "filter" {
-				return fmt.Errorf("unexpected Git attribute")
+				return nil, fmt.Errorf("unexpected Git attribute")
 			}
 			if fields[i+2] == "lfs" {
-				return operationRefusal("lfs_change_unsupported", fields[i])
+				managed = append(managed, fields[i])
 			}
 		}
 	}
-	return nil
+	return managed, nil
 }
 
 // A final symlink is reviewed as a link. A symlink ancestor would redirect

@@ -2,6 +2,7 @@ package gitcmd
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -434,11 +435,16 @@ func TestCheckoutPathsMatchesGit(t *testing.T) {
 	}
 }
 
-// A path that Git LFS stores, or one with a conflict, is refused before a change.
+// Git LFS content that is not local, or a conflict, is refused before a change.
 func TestRestoringPathsRefusesWhatTheReviewCannotShow(t *testing.T) {
 	t.Parallel()
 	for reason, prepare := range map[string]func(h *harness){
-		"lfs_change_unsupported": func(h *harness) { h.write(".gitattributes", "a.txt filter=lfs\n") },
+		"lfs_content_missing": func(h *harness) {
+			h.write(".gitattributes", "a.txt filter=lfs\n")
+			h.write("a.txt", lfsPointerText("content\n"))
+			h.git("add", "-A")
+			h.git("commit", "-q", "-m", "stored in LFS")
+		},
 		"unresolved_conflicts": func(h *harness) {
 			h.git("checkout", "-q", "-b", "other")
 			h.write("a.txt", "theirs\n")
@@ -464,6 +470,51 @@ func TestRestoringPathsRefusesWhatTheReviewCannotShow(t *testing.T) {
 				}
 				if got := h.read("a.txt"); got != "typed\n" {
 					t.Fatalf("a.txt = %q", got)
+				}
+			})
+		}
+	}
+}
+
+func lfsPointerText(content string) string {
+	return fmt.Sprintf("version https://git-lfs.github.com/spec/v1\noid sha256:%x\nsize %d\n", sha256.Sum256([]byte(content)), len(content))
+}
+
+// Git LFS content in the repository's own storage comes back as content; a
+// damaged copy of it does not.
+func TestRestoringPathsWritesLocalLFSContent(t *testing.T) {
+	t.Parallel()
+	for _, args := range [][]string{{"git", "restore", "a.txt"}, {"git", "checkout", "--", "a.txt"}, {"git", "checkout", "HEAD", "--", "a.txt"}} {
+		for stored, want := range map[string]string{"content\n": "content\n", "damaged\n": "typed\n"} {
+			t.Run(strings.Join(args, " ")+"|"+strings.TrimSpace(stored), func(t *testing.T) {
+				t.Parallel()
+				h := newHarness(t)
+				h.git("reset", "-q", "--hard")
+				pointer := lfsPointerText("content\n")
+				h.write("a.txt", pointer)
+				h.git("add", "-A")
+				h.git("commit", "-q", "-m", "stored in LFS")
+				h.write(".gitattributes", "a.txt filter=lfs\n")
+				oid := fmt.Sprintf("%x", sha256.Sum256([]byte("content\n")))
+				h.write(filepath.Join(".git/lfs/objects", oid[:2], oid[2:4], oid), stored)
+				h.write("a.txt", "typed\n")
+				var shown string
+				h.tc.Files.FileChangeReview = func(_ context.Context, changes []tools.FileChange) error {
+					for _, change := range changes {
+						if change.Preview.Target != tools.FileChangeTargetIndex {
+							shown = change.Preview.After
+						}
+					}
+					return nil
+				}
+				r := h.exec(args...)
+				if want == "typed\n" {
+					r.refused(t, "damaged content", policycode.GitOperationPrecondition.String())
+				} else if r.err != nil || r.result.Status != 0 || shown != want {
+					t.Fatalf("result = %+v, %v, %s; shown %q", r.result, r.err, r.stderr, shown)
+				}
+				if got := h.read("a.txt"); got != want {
+					t.Fatalf("a.txt = %q, want %q", got, want)
 				}
 			})
 		}

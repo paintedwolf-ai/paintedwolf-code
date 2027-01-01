@@ -460,10 +460,8 @@ func (r *restoreReview) checkoutSource(ctx context.Context, top string, scope re
 			}
 		}
 	}
-	for _, attributes := range []gitexec.Opts{hermeticOpts(0), opts} {
-		if err := checkOperationFilters(ctx, top, attributes, stored); err != nil {
-			return "", err
-		}
+	if err := checkLFSContent(ctx, top, opts, stored); err != nil {
+		return "", err
 	}
 	output := filepath.Join(r.scratch, "source")
 	if err := os.Mkdir(output, 0o700); err != nil {
