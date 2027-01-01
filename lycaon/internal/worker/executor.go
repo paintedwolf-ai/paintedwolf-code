@@ -58,6 +58,7 @@ type LocalWorkerExecutor struct {
 	Questions           OpenQuestions
 	Touches             interface{ BeginJob(string) }
 	SettlementRounds    SettlementRoundReader
+	Scratch             ScratchHandover
 }
 
 // SettlementRoundReader reports where a job's round comes from: whether it was
@@ -195,6 +196,11 @@ func (e *LocalWorkerExecutor) Execute(ctx context.Context, task api.WorkerTask, 
 	child, reused, err := e.resolveChildSession(ctx, task, parentID, agentType, prompt)
 	if err != nil {
 		return api.WorkerResult{}, err
+	}
+	if !reused {
+		if err := e.deliverHandover(ctx, task, child.ID); err != nil {
+			return api.WorkerResult{}, err
+		}
 	}
 	if err := e.ChildSessions.SetChildSessionID(ctx, task.ID, child.ID); err != nil {
 		return api.WorkerResult{}, fmt.Errorf("persist worker child session: %w", err)

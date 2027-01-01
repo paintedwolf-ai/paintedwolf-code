@@ -250,11 +250,17 @@ func unknownWorkerOperation(r recordrelations.WriteRequest) error {
 }
 
 // Enter admits the commit against a stop of the session, and checks what the
-// queue decides about each start.
+// queue decides about each start. Copies for the new workers are made here, outside
+// the transaction.
 func (w *WorkerRows) Enter(ctx context.Context, c recordcommits.Commit, requests []recordrelations.WriteRequest) (func(), error) {
 	leave, err := w.queue.AdmitSession(ctx, c.SessionID)
 	if err != nil {
 		return nil, rowRefusal(requests[0], err)
+	}
+	var staged []PreparedStart
+	release := func() {
+		w.discardUnstarted(context.WithoutCancel(ctx), staged)
+		leave()
 	}
 	for _, r := range requests {
 		if r.Operation != insertWorkerRow {
@@ -264,12 +270,40 @@ func (w *WorkerRows) Enter(ctx context.Context, c recordcommits.Commit, requests
 		if err == nil {
 			err = runstate.RefuseToolCall(toolcontract.ToolTask, w.queue.CheckStart(ctx, start.Task))
 		}
+		if err == nil {
+			err = w.stageHandover(ctx, start)
+		}
 		if err != nil {
-			leave()
+			release()
 			return nil, rowRefusal(r, err)
 		}
+		staged = append(staged, start)
 	}
-	return leave, nil
+	return release, nil
+}
+
+// stageHandover makes the copies of a start, unless an earlier delivery of the
+// commit already started it.
+func (w *WorkerRows) stageHandover(ctx context.Context, start PreparedStart) error {
+	if len(start.Handover) == 0 {
+		return nil
+	}
+	if _, started, err := w.queue.reads.ReadTask(ctx, start.Task.ID); err != nil || started {
+		return err
+	}
+	return w.starts.stageHandover(ctx, start)
+}
+
+// discardUnstarted removes the copies of starts that were not committed.
+func (w *WorkerRows) discardUnstarted(ctx context.Context, staged []PreparedStart) {
+	for _, start := range staged {
+		if len(start.Handover) == 0 {
+			continue
+		}
+		if _, started, err := w.queue.reads.ReadTask(ctx, start.Task.ID); err == nil && !started {
+			w.starts.discardHandover(start)
+		}
+	}
 }
 
 // Validate refuses a start that was never completed. What the records decide is

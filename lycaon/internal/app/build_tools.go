@@ -353,6 +353,7 @@ func taskToolDeps(b *serveBuilder) worker.TaskToolDeps {
 		WorkerRecords: b.boards.WorkerRecords,
 		Plan:          b.workerRuntime.Plan,
 		HeadSHA:       b.git.mgr,
+		Scratch:       b.sessions.Scratch,
 		ComposePrompt: b.composeWorkerAssignment,
 		WebSearchEnabled: func() bool {
 			if b.boards == nil || b.boards.WebRuntime.Config == nil {

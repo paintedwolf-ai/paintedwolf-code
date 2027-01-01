@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -64,6 +65,8 @@ type PreparedStart struct {
 	Subject *workerrecords.ReviewSubject
 	// Review is what a workflow review task reviews.
 	Review *reviewcoverage.Reservation
+	// Handover lists what the worker gets copies of from the coordinator's scratch.
+	Handover []scratch.HandoverEntry
 	// Copied says that the assignment holds text the coordinator copied.
 	Copied bool
 
@@ -144,7 +147,7 @@ func (s *WorkerStarts) Prepare(ctx context.Context, req StartRequest) (PreparedS
 	if err != nil {
 		return PreparedStart{}, err
 	}
-	brief, after, files, name := identity.Charter, identity.AfterWorkers, identity.Files, identity.Name
+	after, files, name := identity.AfterWorkers, identity.Files, identity.Name
 	home := project.ScopeFromToolContext(tctx.Identity.ProjectID, tctx.Source.ActiveRootID, tctx.Source.Roots, tctx.ActiveRootPath())
 	scope, reject := identity.JobScope(tctx.Identity.SessionID)
 	if reject != nil {
@@ -177,7 +180,7 @@ func (s *WorkerStarts) Prepare(ctx context.Context, req StartRequest) (PreparedS
 			AfterWorkers:    after,
 			ParentSessionID: tctx.Identity.SessionID,
 			AgentType:       identity.AgentType,
-			Brief:           brief.Goal,
+			Brief:           identity.Charter.Goal,
 			Scope:           &scope,
 			Files:           files,
 			ProjectID:       home.ProjectID,
@@ -194,10 +197,10 @@ func (s *WorkerStarts) Prepare(ctx context.Context, req StartRequest) (PreparedS
 	if req.row != "" {
 		p.opID += ":" + req.row
 	}
-	if err := s.completeTask(ctx, tctx, identity, home, &p); err != nil {
+	if err := s.completeTask(ctx, tctx, &identity, home, &p); err != nil {
 		return PreparedStart{}, err
 	}
-	if err := s.completeWorker(ctx, req, name, brief, planned, &p); err != nil {
+	if err := s.completeWorker(ctx, req, name, identity.Charter, planned, &p); err != nil {
 		return PreparedStart{}, err
 	}
 	return p, nil
@@ -242,7 +245,7 @@ func (s *WorkerStarts) checkWorkspace(agentType string, home project.ProjectScop
 
 // completeTask binds the job to its workflow, composes its prompt and applies
 // the queue's rules.
-func (s *WorkerStarts) completeTask(ctx context.Context, tctx tools.ToolContext, identity workeradmission.TaskIdentity, home project.ProjectScope, p *PreparedStart) (err error) {
+func (s *WorkerStarts) completeTask(ctx context.Context, tctx tools.ToolContext, identity *workeradmission.TaskIdentity, home project.ProjectScope, p *PreparedStart) (err error) {
 	task := &p.Task
 	var review *reviewcoverage.Binding
 	if s.deps.Workflow != nil {
@@ -252,6 +255,9 @@ func (s *WorkerStarts) completeTask(ctx context.Context, tctx tools.ToolContext,
 		if p.Review != nil {
 			review = &p.Review.Binding
 		}
+	}
+	if err := s.selectHandover(ctx, tctx, &identity.Charter, p); err != nil {
+		return err
 	}
 	composed, err := s.deps.ComposePrompt(ctx, tctx, task.AgentType, identity.Charter, task, review)
 	if err != nil {
@@ -324,6 +330,9 @@ func (s *WorkerStarts) completeWorker(ctx context.Context, req StartRequest, nam
 
 // Start records a prepared start and lets an executor claim it.
 func (s *WorkerStarts) Start(ctx context.Context, p PreparedStart) (StartedWorker, error) {
+	if err := s.stageHandover(ctx, p); err != nil {
+		return StartedWorker{}, err
+	}
 	started := StartedWorker{Task: p.Task}
 	err := s.deps.Queue.CommitStart(ctx, p.Task, func(tx *sql.Tx) error {
 		round, err := s.StartTx(ctx, tx, p)
@@ -331,6 +340,9 @@ func (s *WorkerStarts) Start(ctx context.Context, p PreparedStart) (StartedWorke
 		started.Task.WorkerRecordID, started.Task.WorkerName = round.WorkerID, round.Worker
 		return err
 	})
+	if err != nil {
+		s.discardHandover(p)
+	}
 	var prior *AlreadyStartedError
 	if errors.As(err, &prior) {
 		return s.alreadyStarted(ctx, p.actor(), prior.Task)

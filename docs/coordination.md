@@ -12,6 +12,8 @@ Workers run in separate sessions and private workspaces. Each round settles one 
 
 Each worker has its own child session and, for write work, its own private workspace, kept across rounds. Workers share no transcript scratch, no write tree and no authority merely because the coordinator has it; what the coordinator needs comes back in the result or a message.
 
+A coordinator can name files or folders of its scratch when it starts a worker. The host copies them into the worker's scratch before the first turn, so neither session can read or change the other's folder. A worker starts with every named copy or not at all.
+
 Private workspaces can share a storage folder on a volume. Each worker reserves its place before preparation, so cancelling one worker leaves the others’ files in place.
 
 Write workers change private views, and the host lands observed changes only after verification and conflict review. Task paths name the assignment's focus and never grant, restrict or filter anything: permissions come from the tool profile and confinement, and promotion uses the changes the host observed.

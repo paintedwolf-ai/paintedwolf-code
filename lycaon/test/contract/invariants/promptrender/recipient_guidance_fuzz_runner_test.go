@@ -1302,7 +1302,9 @@ func runWorkerInjectTwoTurnFuzzCheck(
 					{Filename: "brief.pdf", MIME: "application/pdf", Path: "prompt-attachments/brief.pdf", SizeBytes: 1024, Kind: promptattach.ForwardedPayload},
 					{Filename: "shot.png", MIME: "image/png", Path: "prompt-attachments/shot.png", SizeBytes: 2048, Kind: promptattach.ForwardedPayload},
 				}
+				var handedOver []string
 				if (itemSel/len(kinds))%2 == 1 {
+					handedOver = []string{"notes.md", "reference"}
 					for i := len(atts); i < inject.MaxForwardedAttachments+3; i++ {
 						atts = append(atts, promptattach.ForwardedAttachment{
 							Filename: fmt.Sprintf("extra-%d.txt", i), MIME: "text/plain",
@@ -1318,6 +1320,7 @@ func runWorkerInjectTwoTurnFuzzCheck(
 					HasGit:      st.HasGit,
 					Scope:       api.TaskScope{Mode: mode, Paths: []string{"internal/a/**"}},
 					Attachments: atts,
+					HandedOver:  handedOver,
 				})
 			case "worker-task-preamble":
 				out, rErr = taskbrief.RenderPreamble(ctx, bundle.injRender, auth.Reader, sessID, "", []string{"internal/**"}, &api.TaskScope{Mode: mode, Paths: []string{"internal/a/**"}})
