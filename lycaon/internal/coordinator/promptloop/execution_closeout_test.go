@@ -560,7 +560,7 @@ func editsFile(check func(context.Context, map[string]any, tools.ToolContext) (s
 		}
 		before := "a"
 		tctx.Effects.Out.RecordFileEdit(api.FileEditSnapshot{Path: "a.go", Before: &before, After: "b"})
-		return "", nil
+		return "edited", nil
 	}
 }
 
