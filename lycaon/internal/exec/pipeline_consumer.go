@@ -11,9 +11,9 @@ import (
 // consumerWriter witnesses rejection by this stage's actual output endpoint.
 // A signal alone cannot distinguish a closed reader from an unrelated SIGPIPE.
 type consumerWriter struct {
-	dest io.Writer
-	pipe *os.File
-	*consumerEvidence
+	dest     io.Writer
+	pipe     *os.File
+	evidence *consumerEvidence
 }
 
 type consumerEvidence struct {
@@ -32,13 +32,13 @@ func (c *consumerEvidence) wrap(dest io.Writer) io.Writer {
 	if dest == nil {
 		return nil
 	}
-	return &consumerWriter{dest: dest, consumerEvidence: c}
+	return &consumerWriter{dest: dest, evidence: c}
 }
 
 func (w *consumerWriter) Write(p []byte) (int, error) {
 	n, err := w.dest.Write(p)
-	if err != nil && w.rejected(err) {
-		w.closed.Store(true)
+	if err != nil && w.evidence.rejected(err) {
+		w.evidence.closed.Store(true)
 	}
 	return n, err
 }

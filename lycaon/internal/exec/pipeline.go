@@ -390,14 +390,14 @@ func wirePipelineStages(
 		cmd.Stdout = stageSinkWriter(stage.Streams.StdoutSink(), wired[i].pipeWriter, call, files)
 		cmd.Stderr = stageSinkWriter(stage.Streams.StderrSink(), wired[i].pipeWriter, call, files)
 		if writer := wired[i].pipeWriter; writer != nil {
-			sink := &consumerWriter{dest: writer, pipe: writer, consumerEvidence: &consumerEvidence{}}
+			sink := &consumerWriter{dest: writer, pipe: writer, evidence: &consumerEvidence{}}
 			if cmd.Stdout == writer {
 				cmd.Stdout = sink
-				wired[i].consumer = sink.consumerEvidence
+				wired[i].consumer = sink.evidence
 			}
 			if cmd.Stderr == writer {
 				cmd.Stderr = sink
-				wired[i].consumer = sink.consumerEvidence
+				wired[i].consumer = sink.evidence
 			}
 		}
 	}
