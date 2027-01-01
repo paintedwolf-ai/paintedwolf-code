@@ -118,9 +118,12 @@ type ModelDeps struct {
 	Cost                             cost.CostTracker
 	CompactionConfig                 func(ctx context.Context, sess *api.Session) (compaction.CompactionConfig, error)
 	RecordCompactionTokenObservation func(sessionID, providerID, model string, reportedPromptTokens, transcriptEstimate int)
-	CompactAfterContextOverflow      func(ctx context.Context, sess *api.Session, history []api.Message, reportedWindow int) ([]api.Message, error)
-	SessionAreasFor                  func(ctx context.Context, sessionID string) projectroot.SessionAreas
-	PrepClock                        observability.PhaseClock
+	// RecordRefusedSize takes the capacity a provider named when it refused a
+	// request of input estimated tokens, zero when it named none.
+	RecordRefusedSize           func(sessionID, providerID, model string, window, input int)
+	CompactAfterContextOverflow func(ctx context.Context, sess *api.Session, history []api.Message, reportedWindow int) ([]api.Message, error)
+	SessionAreasFor             func(ctx context.Context, sessionID string) projectroot.SessionAreas
+	PrepClock                   observability.PhaseClock
 }
 
 type ToolsDeps struct {

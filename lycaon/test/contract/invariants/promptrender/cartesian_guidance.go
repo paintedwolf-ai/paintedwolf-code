@@ -111,6 +111,12 @@ func renderReachBoundGuidance(
 			"sources_omitted": 2,
 		}},
 		{"compaction/continuation-record", map[string]any{
+			"level": "references", "omitted_from_ord": 3, "omitted_through_ord": 9, "through_ord": 9, "omitted_reports": 1,
+		}},
+		{"compaction/continuation-record", map[string]any{
+			"level": "references", "omitted_from_ord": 3, "omitted_through_ord": 9, "through_ord": 9, "omitted_reports": 2,
+		}},
+		{"compaction/continuation-record", map[string]any{
 			"level": "references", "omitted_through_ord": 0, "through_ord": 12, "sources_omitted": 1,
 		}},
 		{"compaction/continuation-record", map[string]any{
@@ -154,12 +160,19 @@ func renderReachBoundGuidance(
 		{"utility/command-output-omitted", map[string]any{"cut": true, "unchecked": false, "complete": false, "omitted_lines": "0", "omitted_size": "0 bytes", "total_lines": 400, "total_bytes": "16,384", "output_path": "$output/cmd.stdout", "quoted_output_path": "\"$output/cmd.stdout\"", "next_line": 0, "end_line": 0, "read_command": ""}},
 		{"utility/command-output-omitted", map[string]any{"cut": false, "unchecked": true, "complete": false, "omitted_lines": "0", "omitted_size": "0 bytes", "total_lines": 400, "total_bytes": "16,384", "output_path": "$output/cmd.stdout", "quoted_output_path": "\"$output/cmd.stdout\"", "next_line": 0, "end_line": 0, "read_command": ""}},
 		{"utility/command-output-omitted", map[string]any{"cut": true, "unchecked": true, "complete": false, "omitted_lines": "0", "omitted_size": "0 bytes", "total_lines": 400, "total_bytes": "16,384", "output_path": "$output/cmd.stdout", "quoted_output_path": "\"$output/cmd.stdout\"", "next_line": 0, "end_line": 0, "read_command": ""}},
+		{guidance.UtilityWorkerReportShortenedRef, map[string]any{"chars": 348_000, "shown_chars": 131_070, "left_out_chars": 216_930, "message_id": "m-1"}},
 	}
 	for _, reason := range []string{"storage_full", "too_large", "write_failed"} {
 		cases = append(cases, struct {
 			ref  string
 			data map[string]any
 		}{guidance.UtilityWorkerReportNotKeptRef, map[string]any{"reason": reason, "chars": 48_000, "max_chars": 20_000, "bytes": 67_108_900, "max_bytes": 67_108_864}})
+	}
+	for _, check := range reportCheckStates() {
+		cases = append(cases, struct {
+			ref  string
+			data map[string]any
+		}{guidance.UtilityWorkerReportCheckRef, check})
 	}
 	for _, data := range workerRepositoryStates() {
 		cases = append(cases, struct {
@@ -179,6 +192,26 @@ func renderReachBoundGuidance(
 		}
 	}
 	return nil
+}
+
+// reportCheckStates are the reports a host check can refuse: with or without a
+// brief, with and without rejected references, and with copy that names a next
+// step for the coordinator or none.
+func reportCheckStates() []map[string]any {
+	var out []map[string]any
+	for _, reported := range []bool{true, false} {
+		for _, message := range []string{"Worker cited a source it never read", ""} {
+			for _, nextStep := range []string{"", "Preview what it changed."} {
+				for _, rejected := range [][2]int{{0, 0}, {1, 0}, {3, 0}, {9, 4}} {
+					out = append(out, map[string]any{
+						"code": "WORKER_EVIDENCE_HANDLE_UNKNOWN", "reported": reported, "message": message, "next_step": nextStep,
+						"rejected_count": rejected[0], "rejected_omitted": rejected[1],
+					})
+				}
+			}
+		}
+	}
+	return out
 }
 
 // closedEditorPromptVars mirrors editorPromptVars in

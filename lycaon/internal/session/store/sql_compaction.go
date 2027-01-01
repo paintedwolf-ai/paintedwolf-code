@@ -233,7 +233,7 @@ func (s *sqlCompaction) ReadHistorySnapshot(ctx context.Context, sessionID strin
 			return HistorySnapshot{}, err
 		}
 	}
-	var earlier []MessageSpan
+	var earlier EarlierMessages
 	if truncated && len(canonical) != 0 {
 		spans, err := qtx.ListEarlierMessageSpans(ctx, db.ListEarlierMessageSpansParams{
 			SessionID: sessionID, BeforeOrd: canonical[0].Ord,
@@ -242,7 +242,13 @@ func (s *sqlCompaction) ReadHistorySnapshot(ctx context.Context, sessionID strin
 			return HistorySnapshot{}, err
 		}
 		for _, span := range spans {
-			earlier = append(earlier, MessageSpan{First: span.FirstOrd, Last: span.LastOrd})
+			earlier.Spans = append(earlier.Spans, MessageSpan{First: span.FirstOrd, Last: span.LastOrd})
+		}
+		earlier.ReportOrds, err = qtx.ListEarlierWorkerReportOrds(ctx, db.ListEarlierWorkerReportOrdsParams{
+			SessionID: sessionID, BeforeOrd: canonical[0].Ord,
+		})
+		if err != nil {
+			return HistorySnapshot{}, err
 		}
 	}
 	byID := make(map[string]api.Message, len(canonical))

@@ -9269,6 +9269,8 @@ export interface components {
             /** @description Fact kinds whose compact form makes the row's outcome text, in order. */
             row: components["schemas"]["ActionFactKind"][];
             preview?: components["schemas"]["ActionPreview"];
+            /** @description What the host says about the result, apart from the result's own text in the preview. */
+            host_note?: string;
             /** @description Records the action has, in the order Input, Output, Receipt; absent kinds are omitted. */
             links: components["schemas"]["ActionLink"][];
             opener?: components["schemas"]["ActionOpener"];

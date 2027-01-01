@@ -485,6 +485,9 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 			terminalErr = collectErr
 			if !retry && !overflowRecovered {
 				if tooSmall, ok := failure.AsProviderContextTooSmall(collectErr); ok && tooSmall != nil {
+					if l.Deps.RecordRefusedSize != nil {
+						l.Deps.RecordRefusedSize(sessionID, callProvider, callModel, tooSmall.MaxContext, modelcall.EstimateRequestInput(req))
+					}
 					history, err = l.recoverFromContextOverflow(ctx, sess, sessionID, history, st, callProvider, callModel, transcriptEstimate, tooSmall)
 					if err != nil {
 						return nil, nil, err
