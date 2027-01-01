@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/toolreach"

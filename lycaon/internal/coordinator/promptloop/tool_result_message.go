@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/agentpresence"
 	"github.com/lycaon/lycaon/internal/datamark"
 	"github.com/lycaon/lycaon/internal/guidance"

@@ -1,7 +1,6 @@
 package workers
 
 import (
-	"encoding/json"
 	"testing"
 
 	"github.com/lycaon/lycaon/test/wiring"

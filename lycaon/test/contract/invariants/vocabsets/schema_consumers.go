@@ -4,8 +4,9 @@ import (
 	"slices"
 	"strconv"
 
-	"github.com/lycaon/lycaon/test/contract/invariants"
 	"github.com/paintedwolf-ai/snib"
+
+	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
 type collectionRole struct {

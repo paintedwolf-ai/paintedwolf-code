@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	workflowcatalog "github.com/lycaon/lycaon/internal/workflow/catalog"
