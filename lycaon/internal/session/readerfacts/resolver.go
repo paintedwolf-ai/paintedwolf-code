@@ -179,16 +179,16 @@ func (r *Resolver) Observe(ctx context.Context, sess *api.Session, profileID str
 	if err != nil {
 		return Observation{}, fmt.Errorf("reader facts: workspace roots: %w", err)
 	}
+	task, err := src.Workspaces.PromptJob(ctx, sess)
+	if err != nil {
+		return Observation{}, fmt.Errorf("reader facts: worker workspace: %w", err)
+	}
 	// Databases that cannot be read stop no turn: their folder rows say so, and
 	// a query of them reports it.
 	databases, frameErr := src.Workspace.DatabaseFrame(ctx, sess, profileID)
 	unreadable := frameErr != nil && !errors.Is(frameErr, workspace.ErrUnavailable)
 	if unreadable {
 		slog.WarnContext(ctx, "session databases not read for the prompt", "session_id", sess.ID, "error", frameErr)
-	}
-	task, err := src.Workspaces.PromptJob(ctx, sess)
-	if err != nil {
-		return Observation{}, fmt.Errorf("reader facts: worker workspace: %w", err)
 	}
 	branchRoot, source := workerworkspace.PromptSource(sess, task)
 	topology, err := src.Workspaces.RecordTopology(ctx, sess)

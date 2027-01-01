@@ -168,6 +168,8 @@ func TestSingleSessionAndStackedWorkersReachIdenticalDurableOutcomes(t *testing.
 	stackedFlow.wantPrimary("origin.go", seedOrigin)
 	stackedFlow.wantPrimary("caller.go", seedCaller)
 
+	stackedFlow.account("helper read")
+
 	// Spawn a stacked worker over lower's unlanded overlay.
 	stackedArgs := wiring.TaskToolArgs("implementer", "Update caller.go to call Helper.", "caller.go")
 	stackedArgs["name"] = "upper"
