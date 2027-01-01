@@ -42,8 +42,10 @@ const thinContentNote = "[page returned almost no readable text — likely rende
 
 // pageProbe is the outcome of one bounded GET during hit verification.
 type pageProbe struct {
-	live          bool
-	robotsBlocked bool
+	live bool
+	// unasked marks a page that its host's rules or pacing kept unread, so a
+	// provider's own snippet stands in for it.
+	unasked bool
 	// inconclusive marks a probe that failed for a transient reason — timeout,
 	// host cooldown, network error, 429/5xx. It is not evidence of a dead URL
 	// and does not drive a delete from the persistent index.
@@ -159,7 +161,7 @@ func (crawler *Crawler) verifyHitsWithDetails(ctx context.Context, picks []index
 	wg.Wait()
 
 	var dead []string
-	var robotsBlocked []string
+	var unaskedURLs []string
 	survivors := make([]scoredVerifyHit, 0, budget)
 	for i := 0; i < budget; i++ {
 		c, probe := picks[i], probes[i]
@@ -167,7 +169,7 @@ func (crawler *Crawler) verifyHitsWithDetails(ctx context.Context, picks []index
 		switch {
 		case !probe.live && ctx.Err() != nil:
 			verdict = "aborted"
-		case !probe.live && probe.robotsBlocked && apiSnippetFallbackEligible(c):
+		case !probe.live && probe.unasked && apiSnippetFallbackEligible(c):
 			verdict = "api_snippet"
 		case !probe.live && probe.inconclusive:
 			verdict = "unreachable"
@@ -203,8 +205,8 @@ func (crawler *Crawler) verifyHitsWithDetails(ctx context.Context, picks []index
 				})
 				continue
 			}
-			if ctx.Err() == nil && probe.robotsBlocked {
-				robotsBlocked = append(robotsBlocked, canonicalURL(c.URL))
+			if ctx.Err() == nil && probe.unasked {
+				unaskedURLs = append(unaskedURLs, canonicalURL(c.URL))
 			}
 			// Only a completed probe that found nothing there is evidence the page
 			// is gone; deadlines, cooldowns, and 503s leave the index alone.
@@ -235,5 +237,5 @@ func (crawler *Crawler) verifyHitsWithDetails(ctx context.Context, picks []index
 	for _, s := range survivors {
 		harvest = append(harvest, s.probe)
 	}
-	return out, harvestExpandCandidates(picks, harvest, scorer), dead, robotsBlocked
+	return out, harvestExpandCandidates(picks, harvest, scorer), dead, unaskedURLs
 }

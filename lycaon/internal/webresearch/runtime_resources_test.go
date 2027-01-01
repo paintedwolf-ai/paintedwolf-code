@@ -144,10 +144,10 @@ func TestDiscoverySeedAdmissionUsesExactReservation(t *testing.T) {
 func TestCrawlerStateStaysLocal(t *testing.T) {
 	left, right := NewCrawler(nil), NewCrawler(nil)
 	left.politeRecord("busy.example", 429, "30")
-	if _, err := left.politeAcquire(t.Context(), "busy.example"); !errors.Is(err, errHostCoolingDown) {
+	if _, err := left.politeAcquire(t.Context(), "busy.example", turnForPage); !errors.Is(err, errHostCoolingDown) {
 		t.Fatalf("rate limited crawler = %v", err)
 	}
-	release, err := right.politeAcquire(t.Context(), "busy.example")
+	release, err := right.politeAcquire(t.Context(), "busy.example", turnForPage)
 	testutil.FailErr(t, "independent host admission", err)
 	release()
 	release()
@@ -166,7 +166,7 @@ func TestCrawlerStateStaysLocal(t *testing.T) {
 
 func TestCrawlerRetainsActiveHostGateAcrossEviction(t *testing.T) {
 	crawler := NewCrawler(nil)
-	release, err := crawler.politeAcquire(t.Context(), "active.example")
+	release, err := crawler.politeAcquire(t.Context(), "active.example", turnForPage)
 	testutil.FailErr(t, "reserve active host", err)
 	defer release()
 	gate := crawler.gateFor("active.example")
@@ -188,17 +188,16 @@ func TestCrawlerCancellationReleasesPacingReservation(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		crawler := NewCrawler(nil)
 		gate := crawler.gateFor("paced.example")
-		gate.pace <- struct{}{}
+		gate.nextAt = time.Now().Add(time.Hour)
 		ctx, cancel := context.WithCancel(t.Context())
 		result := make(chan error, 1)
-		go func() { _, err := crawler.politeAcquire(ctx, "paced.example"); result <- err }()
+		go func() { _, err := crawler.politeAcquire(ctx, "paced.example", turnForPage); result <- err }()
 		synctest.Wait()
 		cancel()
 		if err := <-result; !errors.Is(err, context.Canceled) {
 			t.Fatalf("pacing cancellation = %v", err)
 		}
-		<-gate.pace
-		if len(gate.sem) != 0 {
+		if gate.inFlight != 0 || len(gate.queue) != 0 {
 			t.Fatal("canceled pacing retained host capacity")
 		}
 		crawler.gatesMu.Lock()
@@ -214,16 +213,15 @@ func TestCrawlerQueuedRequestHonorsNewCooldown(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		crawler := NewCrawler(nil)
 		gate := crawler.gateFor("paced.example")
-		gate.pace <- struct{}{}
+		gate.nextAt = time.Now().Add(time.Hour)
 		result := make(chan error, 1)
-		go func() { _, err := crawler.politeAcquire(t.Context(), "paced.example"); result <- err }()
+		go func() { _, err := crawler.politeAcquire(t.Context(), "paced.example", turnForPage); result <- err }()
 		synctest.Wait()
 		crawler.politeRecord("paced.example", 429, "30")
-		<-gate.pace
 		if err := <-result; !errors.Is(err, errHostCoolingDown) {
 			t.Fatalf("queued request ignored cooldown: %v", err)
 		}
-		if len(gate.sem) != 0 {
+		if gate.inFlight != 0 || len(gate.queue) != 0 {
 			t.Fatal("cooldown rejection retained host capacity")
 		}
 	})

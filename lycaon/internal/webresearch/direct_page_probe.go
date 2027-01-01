@@ -23,12 +23,14 @@ func (crawler *Crawler) fetchPageProbe(ctx context.Context, rawURL string) pageP
 	// The deadline bounds the probe's I/O, not any approval wait before it.
 	fetchCtx, cancel := context.WithTimeout(ctx, verifyFetchTimeout)
 	defer cancel()
-	resp, finalURL, err := crawler.politeGuardedGet(fetchCtx, u, researchAcceptHeader, verifyBodyByteLimit, true)
+	resp, finalURL, err := crawler.politeGuardedGet(fetchCtx, u, researchAcceptHeader, verifyBodyByteLimit, turnForPage, true)
 	if err != nil {
 		if errors.Is(err, errRobotsBlocked) {
-			return pageProbe{robotsBlocked: true}
+			return pageProbe{unasked: true}
 		}
-		return pageProbe{inconclusive: true}
+		// The host's pacing or cooldown kept the page from being asked for.
+		unasked := errors.Is(err, errHostBusy) || errors.Is(err, errHostCoolingDown)
+		return pageProbe{unasked: unasked, inconclusive: true}
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {

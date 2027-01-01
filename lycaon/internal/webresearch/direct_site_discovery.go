@@ -388,7 +388,6 @@ func (crawler *Crawler) discoverSiteIndexes(ctx context.Context, siteBase string
 		mu           sync.Mutex
 		results      []probeResult
 		sitemapLinks []siteIndexLink
-		robotsBody   string
 		sitemapURLs  []string
 		homepageBody string
 	)
@@ -409,14 +408,14 @@ func (crawler *Crawler) discoverSiteIndexes(ctx context.Context, siteBase string
 		mu.Unlock()
 	}
 
+	robotsBody, err := crawler.robotsFor(ctx, siteBase)
+	if err != nil || !crawler.leavesRoomForIndex(ctx, siteBase) {
+		return nil
+	}
+
 	wg.Add(4)
 	go func() {
 		defer wg.Done()
-		robotsBody = crawler.fetchRobotsTxt(ctx, siteBase)
-		if h := urlHost(siteBase); h != "" {
-			crawler.storeRobotsBody(h, robotsBody)
-			crawler.politeSetCrawlDelay(h, robotsCrawlDelay(robotsBody))
-		}
 		var inner sync.WaitGroup
 		fetched := 0
 		for _, sm := range robotsSitemapURLs(robotsBody, siteBase) {
@@ -486,6 +485,20 @@ func (crawler *Crawler) discoverSiteIndexes(ctx context.Context, siteBase string
 		crawler.indexes.put(siteBase, base)
 	}
 	return out
+}
+
+// leavesRoomForIndex reports whether the host's pacing admits an index file and
+// one that it names before the crawl ends. Below that a crawl finds nothing and
+// takes the turn of a page.
+func (crawler *Crawler) leavesRoomForIndex(ctx context.Context, siteBase string) bool {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return true
+	}
+	g := crawler.gateFor(urlHost(siteBase))
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return time.Now().Add(2 * g.interval).Before(deadline)
 }
 
 func (crawler *Crawler) expandCachedSiteBase(ctx context.Context, base siteIndexBase, rankPhrases []string) []indexCandidate {
