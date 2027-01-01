@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/packageexec"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -399,6 +400,9 @@ func coverageForRule(rule ApprovalRule) string {
 	case ApprovalCategoryHostResource:
 		return "use of host resources `" + strings.ReplaceAll(rule.Pattern, ",", "`, `") + "`"
 	case ApprovalCategoryTool:
+		if approval, ok := recordrelations.ApprovalOf(rule.Pattern); ok {
+			return "“" + approval.Title + "”"
+		}
 		return "the `" + rule.Pattern + "` tool"
 	case ApprovalCategoryCommand, ApprovalCategorySocketPath,
 		ApprovalCategorySecret, ApprovalCategorySecretRedact, ApprovalCategoryActionSet,

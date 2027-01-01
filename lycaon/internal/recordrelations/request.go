@@ -40,9 +40,6 @@ type WriteRequest struct {
 	// Turn is what the row does to the turn of its call once it is applied.
 	Turn   TurnRule
 	Effect EffectClass
-	// Tool is the tool whose call the operation stands for, as its declaration
-	// names it, or empty.
-	Tool string
 	// Position is the request's place among the requests of its commit, from 1.
 	Position int
 	// Copied says that the row's text may come from saved rows, or from text that
@@ -115,7 +112,6 @@ type storedRequest struct {
 	Settles   SettlePoint       `json:"settles"`
 	Turn      TurnRule          `json:"turn,omitempty"`
 	Effect    EffectClass       `json:"effect,omitempty"`
-	Tool      string            `json:"tool,omitempty"`
 	Position  int               `json:"position"`
 	Copied    bool              `json:"copied,omitempty"`
 	Prepared  json.RawMessage   `json:"prepared,omitempty"`
@@ -125,7 +121,7 @@ type storedRequest struct {
 func EncodeRequests(reqs []WriteRequest) ([]byte, error) {
 	stored := make([]storedRequest, len(reqs))
 	for i, r := range reqs {
-		s := storedRequest{Relation: r.Relation, Service: r.Service, Operation: r.Operation, Op: r.Op, Columns: r.Columns, Settles: r.Settles, Turn: r.Turn, Effect: r.Effect, Tool: r.Tool, Position: r.Position, Copied: r.Copied, Prepared: r.Prepared}
+		s := storedRequest{Relation: r.Relation, Service: r.Service, Operation: r.Operation, Op: r.Op, Columns: r.Columns, Settles: r.Settles, Turn: r.Turn, Effect: r.Effect, Position: r.Position, Copied: r.Copied, Prepared: r.Prepared}
 		var err error
 		if s.Values, err = encodeRow(r.Values); err != nil {
 			return nil, fmt.Errorf("%s: %w", r.Relation, err)
@@ -164,7 +160,7 @@ func DecodeRequests(raw []byte) ([]WriteRequest, error) {
 		default:
 			return nil, fmt.Errorf("unknown request operation %q", s.Op)
 		}
-		r := WriteRequest{Relation: s.Relation, Service: s.Service, Operation: s.Operation, Op: s.Op, Columns: s.Columns, Settles: s.Settles, Turn: s.Turn, Effect: s.Effect, Tool: s.Tool, Position: s.Position, Copied: s.Copied, Prepared: s.Prepared}
+		r := WriteRequest{Relation: s.Relation, Service: s.Service, Operation: s.Operation, Op: s.Op, Columns: s.Columns, Settles: s.Settles, Turn: s.Turn, Effect: s.Effect, Position: s.Position, Copied: s.Copied, Prepared: s.Prepared}
 		var err error
 		if r.Values, err = decodeRow(s.Values); err != nil {
 			return nil, err

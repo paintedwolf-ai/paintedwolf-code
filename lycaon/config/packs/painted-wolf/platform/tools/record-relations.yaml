@@ -55,7 +55,9 @@
 #               and settings know it by that name. approval is what its card says:
 #               tier (reversible | recoverable | irreversible), title, and text
 #               with {column} for a value of the row; a line whose columns are
-#               all empty is left out. approval: { unjudged: reason } instead for
+#               all empty is left out. if_wrong says what a mistaken yes leads
+#               to; only a reversible change of host_state needs none.
+#               approval: { unjudged: reason } instead for
 #               an operation that no rule can be about. released_tools are the
 #               retired tools whose rules and denials hold for the operation too.
 #               released_calls says how a call of one is written as the operation:
@@ -555,6 +557,7 @@ relations:
               Starts after: {after_workers}
               Shared context: {shared_context}
               Results it may run ahead of: {results_ahead}
+            if_wrong: The worker does work that you did not want. A worker that may write changes only its own copy until its result is taken over.
           released_tools: [task]
         - id: workers.stop
           owner:
@@ -639,6 +642,118 @@ relations:
     completeness: retained_body
     subject: workers
     reader: none
+  notes:
+    database: records
+    kind: coordination
+    owner: workers
+    evidence: { kind: none }
+    untrusted: [text]
+    persistable: false
+    completeness: retained_body
+    subject: workers
+    reader: none
+    watch:
+      kind: state
+      revision_scope: session
+      revision_inputs:
+        - { store: main, table: worker_messages, contract: transactional }
+        - { store: main, table: worker_message_replies, contract: transactional }
+        - { store: main, table: worker_rounds, contract: transactional }
+        - { store: main, table: workers, contract: transactional }
+      keys:
+        - { columns: [note_id], stability: stable, disclosure: retained }
+    write:
+      columns:
+        note_id: host
+        worker_id: agent
+        seq: host
+        round: host
+        text: agent
+        needs_reply: agent
+        reply_to: { authority: agent, shape: json }
+        created_at: host
+      operations:
+        - id: notes.insert
+          owner:
+            - role: worker_leg
+              host_columns: [worker_id]
+            - role: coordinator_workers
+              required_columns: [worker_id]
+              forbidden_columns: [needs_reply]
+          forms: [insert, insert_select]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/worker.(*NoteRows).Apply
+          effect: host_state
+          ask: allowed
+          stable_key: [note_id]
+          id_column: note_id
+          defaults: { needs_reply: 0 }
+          permanent_rows: true
+          immutable_rows: true
+          approval:
+            tier: reversible
+            title: Send a message
+            text: |-
+              To the worker: {worker_id}
+              Message: {text}
+              Answers the messages: {reply_to}
+  instructions:
+    database: records
+    kind: coordination
+    owner: workers
+    worker_rows: none
+    evidence: { kind: none }
+    untrusted: [text, goal]
+    persistable: false
+    completeness: retained_body
+    subject: workers
+    reader: none
+    watch:
+      kind: state
+      revision_scope: session
+      revision_inputs:
+        - { store: main, table: worker_messages, contract: transactional }
+        - { store: main, table: worker_message_replies, contract: transactional }
+        - { store: main, table: worker_rounds, contract: transactional }
+        - { store: main, table: workers, contract: transactional }
+      keys:
+        - { columns: [instruction_id], stability: stable, disclosure: retained }
+    write:
+      columns:
+        instruction_id: host
+        worker_id: agent
+        text: agent
+        goal: agent
+        agent_type: agent
+        seq: host
+        outcome: host
+        round: host
+        job_id: host
+        created_at: host
+      operations:
+        - id: instructions.insert
+          owner:
+            - role: coordinator_workers
+              required_columns: [worker_id]
+          forms: [insert, insert_select]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/worker.(*InstructionRows).Apply
+          effect: host_state
+          ask: allowed
+          stable_key: [instruction_id]
+          id_column: instruction_id
+          permanent_rows: true
+          immutable_rows: true
+          opens_new_round: true
+          approval:
+            tier: recoverable
+            title: Direct a worker
+            text: |-
+              Worker: {worker_id}
+              Instructions: {text}
+              New goal: {goal}
+              New agent: {agent_type}
+            if_wrong: The worker does work that you did not want. A worker that may write changes only its own copy until its result is taken over.
   path_reservations:
     database: records
     kind: coordination

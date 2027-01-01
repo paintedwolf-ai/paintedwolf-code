@@ -18,12 +18,12 @@ import (
 
 // PolicyContext is input for unified pre-tool policy evaluation.
 type PolicyContext struct {
-	// RecordWriteOperation identifies a row evaluated under a released tool's
-	// approval rules. Direct tool calls leave it empty.
-	RecordWriteOperation string
-	NativeInputs         *hitl.NativeActionInputs
-	NativeOperation      *toolcontract.BoundOperation
-	BoundStages          []toolcontract.ExecutionStage
+	// Row is the operation of a row change in the host's records, whose lasting
+	// name is ToolName. A tool call has none.
+	Row             *hitl.RowOperation
+	NativeInputs    *hitl.NativeActionInputs
+	NativeOperation *toolcontract.BoundOperation
+	BoundStages     []toolcontract.ExecutionStage
 	hitl.ActionEntry
 	ProfileID     string
 	ToolAccess    sandbox.ToolAccess

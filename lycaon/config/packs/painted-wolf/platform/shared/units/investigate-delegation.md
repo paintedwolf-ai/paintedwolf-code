@@ -19,7 +19,7 @@ hosts: [coordinator]
 
 A worker sees its brief and the files, not this chat or what another worker has not landed. Give the goal, the facts that it cannot find out, the limits that the user set, and when it is done. Keep the full scope that was asked for, including a complete redesign. Put an agreement between workers into `shared_context` of each. Pass findings, not your judgment of them, and do not paste code that you could apply yourself.
 {% if execution_mode == "investigate" %}
-While a worker runs, or its result holds changes that have not landed, you can only read, and direct, review and land.
+While a worker runs, or its result holds changes that have not landed, you do not edit the project’s files yourself: direct, review and land.
 {% endif %}
 {% include "partials/coordinator-primary-tree-vs-workers.md" %}
 
