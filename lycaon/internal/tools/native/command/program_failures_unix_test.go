@@ -26,10 +26,12 @@ func TestReceiptListsEachFailureAtTheCommandThatFailed(t *testing.T) {
 		{"check of a group", "{ " + fails + "; printf later; } | verify", []string{fails}, 3, 4},
 		{"two failures in one pipeline", fails + " | grep absent", []string{"grep absent", fails}, 3, 1},
 		{"failure beside a checked pipeline", "grep absent /dev/null; " + fails + " | verify", []string{fails, "grep absent /dev/null"}, 4, 4},
+		{"check of its own beside a failure", "{ " + fails + "; verify; } | cat", []string{fails, "verify"}, 3, 3},
+		{"stage after a failed check", fails + " | verify | grep absent", []string{fails, "grep absent"}, 4, 1},
 		{"pipeline that passes", "printf ok | verify", nil, 0, 0},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			f := newCheckFixture(t, "")
+			f := newCheckFixture(t, "exit 3")
 			result := f.check(t, c.source)
 			var failed []string
 			for _, execution := range result.NonzeroExecutions {
