@@ -164,16 +164,16 @@ func TestBuildWorkerCompletionProofMatchesMutationResultsByCallID(t *testing.T) 
 	batch := api.Message{
 		Role: api.MessageRoleAssistant,
 		ToolCalls: []api.ToolCall{
-			{ID: "tc1", Name: "write", Args: map[string]any{"path": "src/a.go"}},
-			{ID: "tc2", Name: "edit", Args: map[string]any{"path": "src/b.go"}},
+			{ID: "tc1", Name: "restore_version", Args: map[string]any{"path": "src/a.go"}},
+			{ID: "tc2", Name: "command", Args: map[string]any{"command": "sed -i s/a/b/ src/b.go"}},
 		},
 	}
 	okResult := func(id string) api.Message {
-		return api.Message{
-			Role:       api.MessageRoleTool,
-			Content:    `{"ok":true}`,
-			ToolResult: &api.ToolResult{ToolCallID: id, Outcome: api.ToolResultOutcomeCompleted},
+		result := &api.ToolResult{ToolCallID: id, Outcome: api.ToolResultOutcomeCompleted}
+		if id == "tc2" {
+			result.FileEdits = []api.FileEditSnapshot{{Path: "src/b.go", After: "b"}}
 		}
+		return api.Message{Role: api.MessageRoleTool, Content: `{"ok":true}`, ToolResult: result}
 	}
 	failedResult := func(id string) api.Message {
 		return api.Message{
@@ -191,24 +191,24 @@ func TestBuildWorkerCompletionProofMatchesMutationResultsByCallID(t *testing.T) 
 		{
 			name: "success_then_failure",
 			msgs: []api.Message{batch, okResult("tc1"), failedResult("tc2")},
-			want: []string{"write"},
+			want: []string{"restore_version"},
 		},
 		{
 			name: "failure_then_success",
 			msgs: []api.Message{batch, failedResult("tc1"), okResult("tc2")},
-			want: []string{"edit"},
+			want: []string{"command"},
 		},
 		{
 			name: "missing_result",
 			msgs: []api.Message{batch, okResult("tc2")},
-			want: []string{"edit"},
+			want: []string{"command"},
 		},
 		{
 			name: "repeated_result_after_failure",
 			msgs: []api.Message{
 				{
 					Role:      api.MessageRoleAssistant,
-					ToolCalls: []api.ToolCall{{ID: "tc1", Name: "write", Args: map[string]any{"path": "src/a.go"}}},
+					ToolCalls: []api.ToolCall{{ID: "tc1", Name: "restore_version", Args: map[string]any{"path": "src/a.go"}}},
 				},
 				failedResult("tc1"),
 				okResult("tc1"),

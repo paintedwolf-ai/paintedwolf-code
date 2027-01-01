@@ -550,11 +550,24 @@ func TestSinglePerAttemptIterationAllocatorAcrossMultiCallPaths(t *testing.T) {
 	})
 }
 
+const editCommand = "sed -i s/a/b/ a.go"
+
+// editsFile runs editCommand as the host does, and every other command as check.
+func editsFile(check func(context.Context, map[string]any, tools.ToolContext) (string, error)) func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+	return func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
+		if args["command"] != editCommand {
+			return check(ctx, args, tctx)
+		}
+		before := "a"
+		tctx.Effects.Out.RecordFileEdit(api.FileEditSnapshot{Path: "a.go", Before: &before, After: "b"})
+		return "", nil
+	}
+}
+
 func runRealLoopCheckScenario(
 	t *testing.T,
 	completions []*modelcall.Completion,
 	verifyHandler func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error),
-	editHandler func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error),
 	readHandler func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error),
 ) []api.Message {
 	t.Helper()
@@ -576,9 +589,6 @@ func runRealLoopCheckScenario(
 	reg := toolstest.NewRegistry()
 	if verifyHandler != nil {
 		testutil.FailErr(t, "register verify", reg.Register("command", verifyHandler))
-	}
-	if editHandler != nil {
-		testutil.FailErr(t, "register edit", reg.Register("edit", editHandler))
 	}
 	if readHandler != nil {
 		testutil.FailErr(t, "register read", reg.Register("read", readHandler))
@@ -653,12 +663,11 @@ func TestRealLoopCheckResolutionByTimestamp(t *testing.T) {
 		history := runRealLoopCheckScenario(t,
 			[]*modelcall.Completion{
 				{ToolCalls: []api.ToolCall{{ID: "c-fail", Name: "command", Args: checkArgs}}},
-				{ToolCalls: []api.ToolCall{{ID: "c-edit", Name: "edit", Args: map[string]any{"path": "a.go"}}}},
+				{ToolCalls: []api.ToolCall{{ID: "c-edit", Name: "command", Args: map[string]any{"command": editCommand}}}},
 				{ToolCalls: []api.ToolCall{{ID: "c-pass", Name: "command", Args: checkArgs}}},
 				{Content: "Done."},
 			},
-			makeFailThenPassCheckHandler(rootDigestA, "sha256:content-fail-1", rootDigestA, "sha256:content-pass-2"),
-			func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) { return "edited", nil },
+			editsFile(makeFailThenPassCheckHandler(rootDigestA, "sha256:content-fail-1", rootDigestA, "sha256:content-pass-2")),
 			nil,
 		)
 		if r := findInvocationReceipt(t, history, "c-fail"); r.SourceVerdict != api.SourceVerdictFailed {
@@ -684,7 +693,6 @@ func TestRealLoopCheckResolutionByTimestamp(t *testing.T) {
 				{Content: "Done."},
 			},
 			makeFailThenPassCheckHandler(rootDigestA, "sha256:content-fail-1", rootDigestA, "sha256:content-pass-1"),
-			nil,
 			func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
 				return "file contents", nil
 			},
@@ -712,7 +720,6 @@ func TestRealLoopCheckResolutionByTimestamp(t *testing.T) {
 			},
 			makeFailThenPassCheckHandler(rootDigestA, "sha256:content-fail", rootDigestA, "sha256:content-pass"),
 			nil,
-			nil,
 		)
 		failReceipt := findInvocationReceipt(t, history, "c-fail")
 		passReceipt := findInvocationReceipt(t, history, "c-pass")
@@ -730,12 +737,11 @@ func TestRealLoopCheckResolutionByTimestamp(t *testing.T) {
 		history := runRealLoopCheckScenario(t,
 			[]*modelcall.Completion{
 				{ToolCalls: []api.ToolCall{{ID: "c-fail", Name: "command", Args: checkArgs}}},
-				{ToolCalls: []api.ToolCall{{ID: "c-edit", Name: "edit", Args: map[string]any{"path": "a.go"}}}},
+				{ToolCalls: []api.ToolCall{{ID: "c-edit", Name: "command", Args: map[string]any{"command": editCommand}}}},
 				{ToolCalls: []api.ToolCall{{ID: "c-pass", Name: "command", Args: checkArgs}}},
 				{Content: "Done."},
 			},
-			makeFailThenPassCheckHandler(rootDigestA, "sha256:content-fail", rootDigestA, "sha256:content-pass"),
-			func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) { return "edited", nil },
+			editsFile(makeFailThenPassCheckHandler(rootDigestA, "sha256:content-fail", rootDigestA, "sha256:content-pass")),
 			nil,
 		)
 		failReceipt := findInvocationReceipt(t, history, "c-fail")
@@ -762,7 +768,6 @@ func TestRealLoopCheckResolutionByTimestamp(t *testing.T) {
 				{Content: "Done."},
 			},
 			makeFailThenPassCheckHandler(rootDigestA, "sha256:content-fail", rootDigestB, "sha256:content-pass"),
-			nil,
 			nil,
 		)
 		if r := findInvocationReceipt(t, history, "c-fail"); r.SourceVerdict != api.SourceVerdictFailed || r.SourceRootDigest != rootDigestA {

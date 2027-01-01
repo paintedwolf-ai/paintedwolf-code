@@ -558,11 +558,12 @@ func observedLabels(msgs []db.ListSessionMessagesRow, openingMessageID string, l
 	}
 	loadableSet := nameSet(loadable)
 	out := rowLabels{Tools: []string{}, Requests: []rowRequest{}, RequestedNames: []string{}, RequestedGroups: []string{}, Skills: []string{}}
-	called := map[string]bool{}
+	called, changedFiles := map[string]bool{}, false
 	for _, m := range msgs[start+1:] {
 		if visibleUserRow(m) {
 			break
 		}
+		changedFiles = changedFiles || changedFilesRow(m)
 		if m.Role != string(api.MessageRoleAssistant) || !m.ToolCallsJson.Valid {
 			continue
 		}
@@ -580,7 +581,7 @@ func observedLabels(msgs []db.ListSessionMessagesRow, openingMessageID string, l
 			}
 		}
 	}
-	kind := turnload.ObservedKind(out.Tools)
+	kind := turnload.ObservedKind(out.Tools, changedFiles)
 	out.Kind = &kind
 	sort.Strings(out.Tools)
 	return out, true
@@ -614,6 +615,11 @@ func (l *rowLabels) observe(call api.ToolCall, cards []turnload.ToolCard, loadab
 			l.Tools = append(l.Tools, call.Name)
 		}
 	}
+}
+
+func changedFilesRow(m db.ListSessionMessagesRow) bool {
+	var result api.ToolResult
+	return m.Role == string(api.MessageRoleTool) && json.Unmarshal([]byte(m.ToolResultJson.String), &result) == nil && result.ChangedFiles()
 }
 
 func visibleUserRow(m db.ListSessionMessagesRow) bool {
