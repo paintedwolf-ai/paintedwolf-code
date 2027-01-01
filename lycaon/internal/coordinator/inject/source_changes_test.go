@@ -178,35 +178,26 @@ func TestRenderSourceChangesBlockEmptyBriefRendersNothing(t *testing.T) {
 	}
 }
 
-// Paired witnesses: source_history offered vs unoffered, and mutating vs
-// read-only editing warning. Source changes reach only coordinators, whose
-// surfaces never defer source_history.
-func TestTruncatedLineAndMutationWarningFollowReaderState(t *testing.T) {
+// The block stands in history, where a changed text makes the provider read
+// everything after it again. A step's tools and effects leave it as it is.
+func TestSourceChangesReadAlikeOnEveryStep(t *testing.T) {
 	renderer := promptstest.InjectRenderer(t)
-
-	offered := inject.RenderSourceChangesBlock(context.Background(), renderer, sourceChangesTestReader(t, true, true), "sess-brief-test", inject.SourceChangeBrief{Truncated: true})
-	withheld := inject.RenderSourceChangesBlock(context.Background(), renderer, sourceChangesTestReader(t, false, false), "sess-brief-test", inject.SourceChangeBrief{Truncated: true})
-	if !strings.Contains(offered, "source_history()") || strings.Contains(withheld, "source_history") {
-		t.Fatalf("source_history offered/withheld mismatch:\noffered: %s\nwithheld: %s", offered, withheld)
-	}
-
-	briefWithFile := inject.SourceChangeBrief{Files: []inject.SourceChangeFile{{Path: "a.go", Actor: "user", Op: "write", At: "14:02 UTC", Effects: 1}}}
-	mutBlock := inject.RenderSourceChangesBlock(context.Background(), renderer, sourceChangesTestReader(t, true, true), "sess-brief-test", briefWithFile)
-	roBlock := inject.RenderSourceChangesBlock(context.Background(), renderer, sourceChangesTestReader(t, true, false), "sess-brief-test", briefWithFile)
-	if !strings.Contains(mutBlock, "a.go") || !strings.Contains(roBlock, "a.go") {
-		t.Fatalf("source-change blocks dropped the changed path:\nmutating:\n%s\nread-only:\n%s", mutBlock, roBlock)
-	}
-	if mutBlock == roBlock {
-		t.Fatalf("mutating and read-only recipients received the same source-change block:\n%s", mutBlock)
-	}
-}
-
-func TestCompleteBriefRendersTheSameRegardlessOfSourceHistory(t *testing.T) {
-	renderer := promptstest.InjectRenderer(t)
-	brief := inject.SourceChangeBrief{Files: []inject.SourceChangeFile{{Path: "a.go", Actor: "user", Op: "write", At: "14:02 UTC", Effects: 1}}}
-	offered := inject.RenderSourceChangesBlock(context.Background(), renderer, sourceChangesTestReader(t, true, true), "sess-brief-test", brief)
-	if withheld := inject.RenderSourceChangesBlock(context.Background(), renderer, sourceChangesTestReader(t, false, true), "sess-brief-test", brief); offered == "" || offered != withheld {
-		t.Fatalf("a brief with no truncated line changed with source_history:\n%s\n%s", offered, withheld)
+	files := []inject.SourceChangeFile{{Path: "a.go", Actor: "user", Op: "write", At: "14:02 UTC", Effects: 1}}
+	for name, brief := range map[string]inject.SourceChangeBrief{
+		"complete":             {Files: files},
+		"overflow":             {Files: files, Truncated: true},
+		"overflow of your own": {Files: files, OwnTruncated: true},
+		"overflow only":        {Truncated: true},
+	} {
+		first := inject.RenderSourceChangesBlock(context.Background(), renderer, sourceChangesTestReader(t, true, true), "sess-brief-test", brief)
+		if first == "" {
+			t.Errorf("%s: rendered nothing", name)
+		}
+		for _, step := range [][2]bool{{true, false}, {false, true}, {false, false}} {
+			if got := inject.RenderSourceChangesBlock(context.Background(), renderer, sourceChangesTestReader(t, step[0], step[1]), "sess-brief-test", brief); got != first {
+				t.Errorf("%s: history offered=%v, mutation=%v changed the block:\n%s\n%s", name, step[0], step[1], first, got)
+			}
+		}
 	}
 }
 
@@ -214,28 +205,25 @@ func TestCompleteBriefRendersTheSameRegardlessOfSourceHistory(t *testing.T) {
 // is missing, which is a different line from the foreign class's.
 func TestTruncatedLineStatesEachClass(t *testing.T) {
 	renderer := promptstest.InjectRenderer(t)
-	render := func(stored string, offered bool) string {
+	render := func(stored string) string {
 		var brief inject.SourceChangeBrief
 		if err := json.Unmarshal([]byte(stored), &brief); err != nil {
 			t.Fatalf("unmarshal stored brief: %v", err)
 		}
-		return inject.RenderSourceChangesBlock(context.Background(), renderer, sourceChangesTestReader(t, offered, true), "sess-brief-test", brief)
+		return inject.RenderSourceChangesBlock(context.Background(), renderer, sourceChangesTestReader(t, true, true), "sess-brief-test", brief)
 	}
 	const row = `"files":[{"path":"a.go","actor":"user","op":"write","at":"14:02 UTC","effects":1}]`
-	complete := render(`{`+row+`}`, true)
-	foreign := render(`{`+row+`,"truncated":true}`, true)
-	ownOnly := render(`{`+row+`,"own_truncated":true}`, true)
-	both := render(`{`+row+`,"truncated":true,"own_truncated":true}`, true)
+	complete := render(`{`+row+`}`)
+	foreign := render(`{`+row+`,"truncated":true}`)
+	ownOnly := render(`{`+row+`,"own_truncated":true}`)
+	both := render(`{`+row+`,"truncated":true,"own_truncated":true}`)
 	if foreign == complete || ownOnly == complete || ownOnly == foreign {
 		t.Fatalf("classes rendered alike:\ncomplete: %s\nforeign: %s\nown: %s", complete, foreign, ownOnly)
 	}
 	if both != foreign {
 		t.Fatalf("a foreign overflow must decide the line:\n%s\n%s", both, foreign)
 	}
-	if stored := render(`{"truncated":true}`, true); stored == "" {
+	if stored := render(`{"truncated":true}`); stored == "" {
 		t.Fatal("a stored brief with only truncated stopped rendering")
-	}
-	if withheld := render(`{`+row+`,"own_truncated":true}`, false); len(withheld) >= len(ownOnly) || withheld == complete {
-		t.Fatalf("own line without the tool:\n%s", withheld)
 	}
 }
