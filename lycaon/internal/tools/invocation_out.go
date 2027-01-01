@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/sourceref"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
@@ -171,6 +172,8 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 	if child.PlanItemCompleted() {
 		o.MarkPlanItemCompleted()
 	}
+	o.Command.Signaled = append(o.Command.Signaled, child.Command.Signaled...)
+	child.Command.Signaled = nil
 	switch scope {
 	case MergeStageOK:
 		for _, item := range child.Facts.Feedback {
@@ -227,6 +230,25 @@ func (o *ToolInvocationOut) TakeCommitted() *ToolInvocationOut {
 		taken.MarkPlanItemCompleted()
 	}
 	return taken
+}
+
+// CommandOutcome says what a program that was evaluated did.
+type CommandOutcome struct {
+	// Started records whether any operation started.
+	Started bool
+	// DeliveryReject records a refused output delivery after evaluation.
+	DeliveryReject *toolrejection.ToolReject
+	// Signaled lists the programs that kill and pkill signaled, in order.
+	Signaled []SignaledProgram
+}
+
+// SignaledProgram is one running program that got a signal. Handle names a job
+// of the session and PID a process under one. The signal is no proof of its end.
+type SignaledProgram struct {
+	Handle  string `json:"handle,omitempty"`
+	PID     int    `json:"pid,omitempty"`
+	Command string `json:"command,omitempty"`
+	Signal  string `json:"signal"`
 }
 
 // ShownFire is a subscription fire that a program printed.

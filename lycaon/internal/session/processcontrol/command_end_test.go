@@ -273,8 +273,8 @@ func TestACommandsEndOutlivesTheWaitThatWasToTakeIt(t *testing.T) {
 func TestACommandsOutcomeIsItsRecordedEnd(t *testing.T) {
 	for reason, want := range map[bgprocess.TerminationReason]awaitstore.Outcome{
 		bgprocess.TerminationExited:         awaitstore.OutcomeSatisfied,
-		bgprocess.TerminationStoppedByUser:  awaitstore.OutcomeFailed,
-		bgprocess.TerminationStoppedByAgent: awaitstore.OutcomeFailed,
+		bgprocess.TerminationStoppedByUser:  awaitstore.OutcomeStopped,
+		bgprocess.TerminationStoppedByAgent: awaitstore.OutcomeStopped,
 		bgprocess.TerminationTimedOut:       awaitstore.OutcomeFailed,
 	} {
 		t.Run(string(reason), func(t *testing.T) {
