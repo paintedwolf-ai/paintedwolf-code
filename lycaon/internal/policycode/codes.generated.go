@@ -338,7 +338,6 @@ var (
 	OverlayBaseNotPending                       = Code{"OVERLAY_BASE_NOT_PENDING", api.ToolResultUiVisibilityBenign}
 	OverlayDispositionRequiredBeforeCloseout    = Code{"OVERLAY_DISPOSITION_REQUIRED_BEFORE_CLOSEOUT", api.ToolResultUiVisibilityBenign}
 	OverlayParentRejected                       = Code{"OVERLAY_PARENT_REJECTED", api.ToolResultUiVisibilityBenign}
-	OverlayPromoteBaseUnavailable               = Code{"OVERLAY_PROMOTE_BASE_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	OverlayPromoteBlocked                       = Code{"OVERLAY_PROMOTE_BLOCKED", api.ToolResultUiVisibilityNormal}
 	OverlayPromoteCheckpointUnavailable         = Code{"OVERLAY_PROMOTE_CHECKPOINT_UNAVAILABLE", api.ToolResultUiVisibilityNormal}
 	OverlayPromoteConflict                      = Code{"OVERLAY_PROMOTE_CONFLICT", api.ToolResultUiVisibilityBenign}

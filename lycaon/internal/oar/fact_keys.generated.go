@@ -145,6 +145,8 @@ var (
 	KeyChangesUnresolved                        = NewFactKey[[]string]("paintedwolf.changes_unresolved", oarcore.TypeListString)
 	KeyChangesUnsaved                           = NewFactKey[[]string]("paintedwolf.changes_unsaved", oarcore.TypeListString)
 	KeyChangesWaiting                           = NewFactKey[[]string]("paintedwolf.changes_waiting", oarcore.TypeListString)
+	KeyChatFoldersUnread                        = NewFactKey[bool]("paintedwolf.chat_folders_unread", oarcore.TypeBool)
+	KeyChatUsesFolder                           = NewFactKey[bool]("paintedwolf.chat_uses_folder", oarcore.TypeBool)
 	KeyChatWorktree                             = NewFactKey[bool]("paintedwolf.chat_worktree", oarcore.TypeBool)
 	KeyCheckRow                                 = NewFactKey[string]("paintedwolf.check_row", oarcore.TypeString)
 	KeyCheckUnverifiable                        = NewFactKey[bool]("paintedwolf.check_unverifiable", oarcore.TypeBool)
