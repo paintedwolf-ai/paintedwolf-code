@@ -33,7 +33,6 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/internal/watch/queryengine"
 	"github.com/lycaon/lycaon/internal/worker"
@@ -477,15 +476,7 @@ type derivedCommandWatchAdapter struct {
 	store *watch.Store
 }
 
-func (a derivedCommandWatchAdapter) HandoffCommand(
-	ctx context.Context,
-	tc tools.ToolContext,
-	commandHandle string,
-	outputCursor int64,
-) (command.DerivedCommandHandoff, bool, error) {
-	if !a.store.Configured() {
-		return command.DerivedCommandHandoff{}, false, nil
-	}
+func (a derivedCommandWatchAdapter) WatchCommand(ctx context.Context, tc tools.ToolContext, commandHandle string) error {
 	owner := watch.ScopeOwner(tc.Identity.ProjectID, tc.Identity.SessionID, tc.Identity.WorkerJobID)
 	var rootPaths []string
 	for _, root := range tc.Source.Roots {
@@ -498,19 +489,6 @@ func (a derivedCommandWatchAdapter) HandoffCommand(
 		RootPaths:     rootPaths,
 		LoopbackPorts: append([]uint16(nil), tc.Local.LoopbackConnectPorts...),
 	}
-	h, err := a.store.HandoffDerivedCommand(ctx, owner, authority, commandHandle, outputCursor)
-	if err != nil {
-		return command.DerivedCommandHandoff{}, false, err
-	}
-	return command.DerivedCommandHandoff{
-		Handle:        h.Handle,
-		WatchHandle:   h.WatchHandle,
-		WaitCondition: h.WaitCondition,
-		OutputCursor:  h.OutputCursor,
-	}, true, nil
-}
-
-func (derivedCommandWatchAdapter) HandoffBound(commandHandle string, outputCursor int64) command.DerivedCommandHandoff {
-	h := watch.DerivedCommandHandoffBound(commandHandle, outputCursor)
-	return command.DerivedCommandHandoff{Handle: h.Handle, WatchHandle: h.WatchHandle, WaitCondition: h.WaitCondition, OutputCursor: h.OutputCursor}
+	_, err := a.store.WatchDerivedCommand(ctx, owner, authority, commandHandle)
+	return err
 }

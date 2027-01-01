@@ -71,19 +71,15 @@ func TestConfinedForegroundPromotionSurvivesTurnCancelAndRetainsOutput(t *testin
 		t.Fatalf("active jobs after turn stop = %+v, want [%s]", active, handle)
 	}
 
-	outputTool := &command.CommandOutputTool{Registry: reg}
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		outRaw, err := outputTool.Run(t.Context(), map[string]any{"handle": handle}, ctx)
+	testutil.WaitFor(t, "output after the turn was canceled", func() bool {
+		read, err := reg.Output.ReadCommandOutput(t.Context(), ctx.Identity.SessionID, handle, 0)
 		testutil.FailErr(t, "read promoted command output", err)
-		if strings.Contains(outRaw, "phase-1") && strings.Contains(outRaw, "phase-2") {
-			break
+		var said strings.Builder
+		for _, chunk := range read.Output.Chunks {
+			said.WriteString(chunk.Text)
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("promoted command did not deliver phase-2 output after turn cancel; last=%s", outRaw)
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
+		return strings.Contains(said.String(), "phase-1") && strings.Contains(said.String(), "phase-2")
+	})
 }
 
 func shSingleQuote(s string) string {

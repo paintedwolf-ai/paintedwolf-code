@@ -23,16 +23,9 @@ type noopSourceRunRecorder struct{}
 func (noopSourceRunRecorder) RecordSourceRunEvidence(context.Context, string, *api.Session, string, tools.SourceRunCapture) {
 }
 
-// jobHandoffs hands every unjoined job to the caller by its own handle.
-type jobHandoffs struct{}
+type unwatchedJobs struct{}
 
-func (jobHandoffs) HandoffCommand(_ context.Context, _ tools.ToolContext, handle string, cursor int64) (command.DerivedCommandHandoff, bool, error) {
-	return jobHandoffs{}.HandoffBound(handle, cursor), true, nil
-}
-
-func (jobHandoffs) HandoffBound(handle string, cursor int64) command.DerivedCommandHandoff {
-	return command.DerivedCommandHandoff{Handle: handle, WatchHandle: "watch-" + handle, OutputCursor: cursor}
-}
+func (unwatchedJobs) WatchCommand(context.Context, tools.ToolContext, string) error { return nil }
 
 func TestObjectiveDelayedAfterJobsBackgroundCompletion(t *testing.T) {
 	for _, tc := range []struct {
@@ -79,7 +72,7 @@ func TestObjectiveDelayedAfterJobsBackgroundCompletion(t *testing.T) {
 
 			f.Runtime.ProgressStore = store
 			f.Runtime.SourceRuns = noopSourceRunRecorder{}
-			f.Runtime.SetDerivedWatches(jobHandoffs{})
+			f.Runtime.SetDerivedWatches(unwatchedJobs{})
 
 			raw, err := f.Invoke(t, t.Context(), "command", map[string]any{"command": "verify " + objID}, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
 				tc.Turn.UserIntentID = "turn-bg"

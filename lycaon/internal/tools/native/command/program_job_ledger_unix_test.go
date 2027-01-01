@@ -112,22 +112,19 @@ func TestTheResultThatShowsAJobsEndSaysSo(t *testing.T) {
 	_, err = f.call(t, t.Context(), "sleep 30 &")
 	testutil.FailErr(t, "launch & job", err)
 	handle := onlyLedgerJob(t, f)
-	reader := &command.CommandOutputTool{Registry: f.Background}
 	read := func() []string {
 		t.Helper()
-		result := &tools.ToolInvocationOut{}
-		_, err := reader.Run(t.Context(), map[string]any{"handle": handle}, tools.ToolContext{
-			Identity: tools.InvocationIdentity{SessionID: f.Session}, Effects: tools.InvocationEffects{Out: result},
-		})
-		testutil.FailErr(t, "read job output", err)
+		started.TakeShownEnds()
+		_, err := f.call(t, t.Context(), "wait "+handle)
+		testutil.FailErr(t, "wait for the job", err)
 		var ids []string
-		for _, end := range result.ShownEnds {
+		for _, end := range started.ShownEnds {
 			ids = append(ids, end.SourceID)
 		}
 		return ids
 	}
-	if running := read(); len(running) != 0 || len(started.ShownEnds) != 0 {
-		t.Fatalf("a running job was shown as ended: %v, %v", started.ShownEnds, running)
+	if len(started.ShownEnds) != 0 {
+		t.Fatalf("a running job was shown as ended: %v", started.ShownEnds)
 	}
 	_, err = f.Background.Lifecycle.Stop(f.Session, handle, bgprocess.TerminationStoppedByUser)
 	testutil.FailErr(t, "stop job", err)

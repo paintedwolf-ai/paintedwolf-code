@@ -753,18 +753,10 @@ func checkWW04BashCommandWatchHandoff(t *testing.T, base time.Time) {
 	auth := Authority{RootSessionID: owner.SessionID}
 
 	// A derived and an explicit watch on one command deliver its end once.
-	derived, err := store.HandoffDerivedCommand(t.Context(), owner, auth, "cmd-bg-1", 42)
+	derived, err := store.WatchDerivedCommand(t.Context(), owner, auth, "cmd-bg-1")
 	testutil.FailErr(t, "handoff derived command", err)
-	if derived.WatchHandle == "" || derived.WaitCondition.Kind != ConditionWatchMatch || derived.OutputCursor != 42 {
+	if derived.Handle == "" {
 		t.Fatalf("unexpected derived handoff: %+v", derived)
-	}
-	bound := DerivedCommandHandoffBound("cmd-bg-1", 42)
-	boundJSON, err := json.Marshal(bound)
-	testutil.FailErr(t, "marshal handoff bound", err)
-	derivedJSON, err := json.Marshal(derived)
-	testutil.FailErr(t, "marshal derived handoff", err)
-	if len(boundJSON) < len(derivedJSON) || bound.WaitCondition.Kind != derived.WaitCondition.Kind || bound.Handle != derived.Handle {
-		t.Fatalf("handoff bound %s does not cover registered handoff %s", boundJSON, derivedJSON)
 	}
 	explicit, err := store.Register(t.Context(), RegisterRequest{
 		Owner:      owner,
@@ -780,7 +772,7 @@ func checkWW04BashCommandWatchHandoff(t *testing.T, base time.Time) {
 	if len(matches) != 2 {
 		t.Fatalf("completion matched %d watches, want both", len(matches))
 	}
-	selected, err := SelectOrPark(t.Context(), t, store, SelectRequest{Owner: owner, Handles: []string{derived.WatchHandle}})
+	selected, err := SelectOrPark(t.Context(), t, store, SelectRequest{Owner: owner, Handles: []string{derived.Handle}})
 	testutil.FailErr(t, "wait on derived watch", err)
 	if len(selected.Matches) != 1 {
 		t.Fatalf("wait on derived watch returned %+v", selected)
@@ -795,11 +787,11 @@ func checkWW04BashCommandWatchHandoff(t *testing.T, base time.Time) {
 		h1Wakes.Add(1)
 	})
 	// H1: park on derived watch, then exit.
-	h1, err := store.HandoffDerivedCommand(t.Context(), owner, auth, "cmd-h1", 0)
+	h1, err := store.WatchDerivedCommand(t.Context(), owner, auth, "cmd-h1")
 	testutil.FailErr(t, "handoff h1", err)
 	parkedH1, err := SelectOrPark(t.Context(), t, store, SelectRequest{
 		Owner:     owner,
-		Handles:   []string{h1.WatchHandle},
+		Handles:   []string{h1.Handle},
 		AllowPark: true,
 		ParkLease: awaitstore.Lease{SessionID: owner.SessionID, ProjectID: owner.ProjectID, Deadline: clk.Now().Add(5 * time.Minute)},
 	})
@@ -816,7 +808,7 @@ func checkWW04BashCommandWatchHandoff(t *testing.T, base time.Time) {
 	}
 
 	// H2: exit before select -> immediate in-turn delivery, no duplicate collect.
-	h2, err := store.HandoffDerivedCommand(t.Context(), owner, auth, "cmd-h2", 0)
+	h2, err := store.WatchDerivedCommand(t.Context(), owner, auth, "cmd-h2")
 	testutil.FailErr(t, "handoff h2", err)
 	_, err = store.RecordProcessDone(t.Context(), owner.SessionID, ProcessCompletionFact{
 		OccurrenceID: "h2:exit:128", Handle: "cmd-h2", Outcome: "satisfied", Report: "exit_code=128",
@@ -824,7 +816,7 @@ func checkWW04BashCommandWatchHandoff(t *testing.T, base time.Time) {
 	testutil.FailErr(t, "complete h2", err)
 	selH2, err := SelectOrPark(t.Context(), t, store, SelectRequest{
 		Owner:     owner,
-		Handles:   []string{h2.WatchHandle},
+		Handles:   []string{h2.Handle},
 		AllowPark: true,
 	})
 	testutil.FailErr(t, "select h2", err)
@@ -833,7 +825,7 @@ func checkWW04BashCommandWatchHandoff(t *testing.T, base time.Time) {
 	}
 
 	// H3: quiet derived collection without explicit wait.
-	h3, err := store.HandoffDerivedCommand(t.Context(), owner, auth, "cmd-h3", 0)
+	h3, err := store.WatchDerivedCommand(t.Context(), owner, auth, "cmd-h3")
 	testutil.FailErr(t, "handoff h3", err)
 	_, err = store.RecordProcessDone(t.Context(), owner.SessionID, ProcessCompletionFact{
 		OccurrenceID: "h3:exit:0", Handle: "cmd-h3", Outcome: "satisfied", Report: "exit_code=0",

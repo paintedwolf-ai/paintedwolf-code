@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 
 	"github.com/google/uuid"
+	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -64,4 +65,9 @@ func OnWeekdays(at, zone string) map[string]any {
 // OnMain is a condition of a proposal.
 func OnMain() map[string]any {
 	return map[string]any{"kind": "git_ref", "root": "repo", "ref": "refs/heads/main"}
+}
+
+// MatchOf is the condition of a stored wait for a match of a watch.
+func MatchOf(handle string) awaitstore.Condition {
+	return awaitstore.Condition{Kind: ConditionWatchMatch, Handles: []string{handle}}
 }
