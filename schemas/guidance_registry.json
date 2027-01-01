@@ -2636,10 +2636,10 @@
       "summary": "The direct network capability request was invalid for this tool or action."
     },
     "SANDBOX_EXECUTION_AUTHORIZATION_CHANGED": {
-      "branch_instruction": "Branch on Code; re-request the capability for the current action.",
+      "branch_instruction": "Call the tool again with the programs that have not run.",
       "category": "recoverable",
       "emit": "guard:execution_capability",
-      "summary": "An execution authorization was no longer valid at spawn."
+      "summary": "A program was not started because no approval covered its start."
     },
     "SANDBOX_EXECUTION_BOUNDARY_UNAVAILABLE": {
       "branch_instruction": "Branch on Code; use native process tools or explicitly request host_execution for the command.",

@@ -54,6 +54,8 @@ type pipelineCheckpointMgr struct {
 	decline     bool
 	// once answers for the shown action alone, without a grant for the chat.
 	once bool
+	// answer picks how far the yes to one card reaches.
+	answer func(plan *hitl.ApprovalPlan) hitl.ApprovalOptionRung
 	// whileOpen runs between a card's request and its answer.
 	whileOpen func()
 }
@@ -98,8 +100,12 @@ func (m *pipelineCheckpointMgr) PollCheckpoint(_ context.Context, checkpointID s
 	req := m.requests[idx]
 	var chosen hitl.ApprovalOption
 	found := false
+	rung := hitl.ApprovalRungChat
+	if m.answer != nil {
+		rung = m.answer(plan)
+	}
 	for _, opt := range plan.Options {
-		if !m.once && !opt.Disabled && opt.DecisionAction == hitl.ApprovalOptionApprove && opt.Rung == hitl.ApprovalRungChat {
+		if !m.once && !opt.Disabled && opt.DecisionAction == hitl.ApprovalOptionApprove && opt.Rung == rung {
 			chosen, found = opt, true
 			break
 		}
@@ -117,7 +123,9 @@ func (m *pipelineCheckpointMgr) PollCheckpoint(_ context.Context, checkpointID s
 	}
 	for _, delta := range chosen.Authority {
 		if delta.Kind == hitl.AuthorityGrant && m.gate != nil && delta.Grant != nil {
-			_, _ = m.gate.ApplyGrant(*delta.Grant)
+			grant := *delta.Grant
+			grant.GrantedByPersonID = "person"
+			_, _ = m.gate.ApplyGrant(grant)
 		}
 	}
 	_ = req
