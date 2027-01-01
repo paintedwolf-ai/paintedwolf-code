@@ -5,11 +5,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestSharedContextPreservesContractAndHasIndependentByteBudget(t *testing.T) {
+func TestSharedContextPreservesContractAndHasIndependentBudget(t *testing.T) {
 	contract := "type Item = {\n  value: string;\n}\n\nrender(item);"
 	args := map[string]any{"brief": map[string]any{"goal": "integrate", "done_when": []string{"shared interface works"}}, "shared_context": contract}
 	charter, err := parseTaskCharter(args)
@@ -17,12 +18,12 @@ func TestSharedContextPreservesContractAndHasIndependentByteBudget(t *testing.T)
 	if charter.SharedContext != contract {
 		t.Fatal("shared contract formatting changed")
 	}
-	args["shared_context"] = strings.Repeat("a", 8192)
+	args["shared_context"] = strings.Repeat("界", spawn.MaxSharedContextRunes)
 	_, err = parseTaskCharter(args)
 	testutil.FailErr(t, "accept independent context allowance", err)
-	args["shared_context"] = strings.Repeat("界", 2731)
+	args["shared_context"] = strings.Repeat("a", spawn.MaxSharedContextRunes+1)
 	if _, err := parseTaskCharter(args); err == nil {
-		t.Fatal("accepted context exceeding byte budget")
+		t.Fatal("accepted context above its budget")
 	}
 }
 

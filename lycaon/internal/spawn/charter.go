@@ -7,10 +7,13 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// MaxTaskCharterRunes bounds the texts of one assignment together, as every
-// round of its worker reads them again. It is the only limit on their length,
-// and as large as that of a later instruction.
+// MaxTaskCharterRunes bounds the texts of one brief together, as every round of
+// its worker reads them again. A planned brief and the brief that a start adds to
+// it count apart.
 const MaxTaskCharterRunes = 8192
+
+// MaxSharedContextRunes bounds the shared context that goes with one brief.
+const MaxSharedContextRunes = 8192
 
 // MaxTaskCharterItems bounds every list on a task charter to the template
 // engine's collection limit so an accepted charter always renders whole.

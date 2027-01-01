@@ -901,6 +901,12 @@ host_facts:
  - name: paintedwolf.database_row
    type: int
    diagnostic: true
+ - name: paintedwolf.row_faults
+   type: string
+   diagnostic: true
+ - name: paintedwolf.column_forms
+   type: string
+   diagnostic: true
  - name: paintedwolf.database_query
    type: bool
    diagnostic: true
