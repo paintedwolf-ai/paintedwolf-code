@@ -110,11 +110,8 @@ func assessPromotePath3Way(ctx context.Context, promote *PromoteResult, rel stri
 	return out
 }
 
-func snapshotMatchesBaseline(base workspacebaseline.File, basePresent bool, content checkpoint.Content, present bool, mode os.FileMode, hasMode bool) bool {
-	if !basePresent {
-		return !present
-	}
-	if !present || base.Opaque || !os.FileMode(base.Mode).IsRegular() {
+func snapshotMatchesBaseline(base workspacebaseline.File, basePresent bool, content checkpoint.Content, mode os.FileMode, hasMode bool) bool {
+	if !basePresent || base.Opaque || !os.FileMode(base.Mode).IsRegular() {
 		return false
 	}
 	if hasMode && mode.Perm() != os.FileMode(base.Mode).Perm() {
@@ -138,7 +135,7 @@ func assessFileContent(ctx context.Context, rel string, baseline *workspacebasel
 	case !branchPresent && (!project.exists || !basePresent):
 		return promotePathVerdict{noop: true}
 	case !branchPresent:
-		if snapshotMatchesBaseline(baseFile, basePresent, project.content, true, project.mode, true) {
+		if snapshotMatchesBaseline(baseFile, basePresent, project.content, project.mode, true) {
 			return promotePathVerdict{isDelete: true}
 		}
 		return conflictOf(PromoteConflict{Path: rel, Reason: api.WorkerPromoteReasonBranchMissing}, sinceBase(baseFile, checkpoint.CauseWorkerDeleted, sideWorker),
@@ -151,7 +148,7 @@ func assessFileContent(ctx context.Context, rel string, baseline *workspacebasel
 		if live != nil {
 			branchMode = live.worker.mode
 		}
-		if snapshotMatchesBaseline(baseFile, basePresent, branch, true, branchMode, live != nil && live.worker.exists) {
+		if snapshotMatchesBaseline(baseFile, basePresent, branch, branchMode, live != nil && live.worker.exists) {
 			return promotePathVerdict{noop: true}
 		}
 		return conflictOf(PromoteConflict{Path: rel, Reason: api.WorkerPromoteReasonThreeWayUnresolved}, sinceBase(baseFile, checkpoint.CauseProjectDeleted, sideProject),
@@ -167,10 +164,10 @@ func assessFileContent(ctx context.Context, rel string, baseline *workspacebasel
 			return promotePathVerdict{noop: true}
 		}
 		return promotePathVerdict{landed: branch}
-	case snapshotMatchesBaseline(baseFile, basePresent, project.content, true, 0, false),
+	case snapshotMatchesBaseline(baseFile, basePresent, project.content, 0, false),
 		!basePresent && project.content.Empty():
 		return promotePathVerdict{landed: branch}
-	case snapshotMatchesBaseline(baseFile, basePresent, branch, true, 0, false):
+	case snapshotMatchesBaseline(baseFile, basePresent, branch, 0, false):
 		return promotePathVerdict{landed: project.content}
 	}
 	base := recordedVersion(ctx, baseline, rel, baseFile, basePresent)
