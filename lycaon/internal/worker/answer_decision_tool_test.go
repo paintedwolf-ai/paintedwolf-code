@@ -252,7 +252,8 @@ func TestAnswerDecisionResolutionFailuresRaiseTheirCode(t *testing.T) {
 func TestDecisionAnswerIsReadOnlyFromItsDeclaredRow(t *testing.T) {
 	req := api.WorkerDecisionRequest{Question: "Which option?", Options: []string{"first option", "second option"}}
 	for _, by := range []string{DecisionResolvedByCoordinator, DecisionResolvedByUser} {
-		written := DecisionAnswerMessage(req, "first option", by)
+		written, err := DecisionAnswerMessage(t.Context(), req, "first option", by)
+		testutil.FailErr(t, "render the answer", err)
 		for _, kind := range append(api.AllMessageKindValues(), "") {
 			row := written
 			row.Kind = kind

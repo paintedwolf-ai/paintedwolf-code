@@ -37,7 +37,7 @@ type WorkerSummaryFinalizeOpts struct {
 	Ledger            guidance.EvidenceLedgerReader
 	// Pipeline is required for blocking worker.report_check Decisions.
 	Pipeline        *oar.GuardPipeline
-	DecisionPending func(ctx context.Context, childSessionID string) bool
+	DecisionPending func(ctx context.Context, childSessionID string) (bool, error)
 	// Reach is what the worker's latest turn could call; none
 	// after a restart, when no live turn result exists.
 	Reach toolreach.Request
@@ -56,8 +56,11 @@ func (o WorkerSummaryFinalizeOpts) childRequestReader(ctx context.Context, resol
 	return o.NextRequestReader(ctx, childSessionID, messages)
 }
 
-func (o WorkerSummaryFinalizeOpts) decisionPending(ctx context.Context, childSessionID string) bool {
-	return o.DecisionPending != nil && o.DecisionPending(ctx, childSessionID)
+func (o WorkerSummaryFinalizeOpts) decisionPending(ctx context.Context, childSessionID string) (bool, error) {
+	if o.DecisionPending == nil {
+		return false, nil
+	}
+	return o.DecisionPending(ctx, childSessionID)
 }
 
 type WorkerSummaryFinalizeBounds interface {
@@ -99,13 +102,23 @@ func FinalizeWorkerSummaryForChild(
 	opts = scopeWorkerFinalizeLedger(resolver, opts)
 	defer func() {
 		// A closeout prompt can itself request a decision.
-		if err == nil && opts.decisionPending(ctx, childSessionID) {
+		if err != nil {
+			return
+		}
+		var pending bool
+		if pending, err = opts.decisionPending(ctx, childSessionID); err != nil {
+			outcome = WorkerSummaryOutcome{}
+		} else if pending {
 			outcome = WorkerSummaryOutcome{Status: string(api.WorkerSummaryStatusNeedsDecision), Provenance: api.WorkerResultProvenanceDecisionPending}
 		}
 	}()
 
 	// An open decision parks the worker run.
-	if opts.decisionPending(ctx, childSessionID) {
+	pending, err := opts.decisionPending(ctx, childSessionID)
+	if err != nil {
+		return WorkerSummaryOutcome{}, err
+	}
+	if pending {
 		return WorkerSummaryOutcome{
 			Status:     string(api.WorkerSummaryStatusNeedsDecision),
 			Provenance: api.WorkerResultProvenanceDecisionPending,

@@ -16,14 +16,15 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
-	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/owedresults"
+	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/scan"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	scannerfixture "github.com/lycaon/lycaon/internal/scan/scantest"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/worker"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
 )
@@ -163,13 +164,20 @@ func (m *owedModel) worker(ctx context.Context, req modelcall.CompletionRequest)
 	if !calledTool(req.Messages, "command") {
 		return toolCall("read-1", "command", map[string]any{"command": "cat main.go"}), nil
 	}
-	if m.kind == owedQuestion && !calledTool(req.Messages, "request_decision") {
-		return toolCall("ask-1", "request_decision", map[string]any{"question": "Which file?", "options": []any{"main.go", "none"}}), nil
+	// A process can end before it stored the question, so only an answer ends
+	// the asking.
+	if m.kind == owedQuestion && !slices.ContainsFunc(req.Messages, answersWorker) {
+		return toolCall(uuid.NewString(), "request_decision", map[string]any{"question": "Which file?", "options": []any{"main.go", "none"}}), nil
 	}
 	if m.parts.Add(-1) >= 0 {
 		return owedReport("partial", "Read half of main.go.", "The other half is unread."), nil
 	}
 	return owedReport("complete", "Read main.go."), nil
+}
+
+func answersWorker(msg wire.Message) bool {
+	_, answered := worker.DecisionAnswerFromMessage(msg)
+	return answered
 }
 
 func (m *owedModel) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
@@ -445,12 +453,12 @@ func endedWell(t *testing.T, dump storeDump, killed bool) map[string]bool {
 	return ended
 }
 
-// workerAsked reports whether a round stopped for its question. The question is
-// owed only until it is answered, so its row can be gone.
+// workerAsked reports whether the worker's question was stored. The log keeps
+// it after the answer; what the session is owed for it can be gone by then.
 func workerAsked(t *testing.T, dump storeDump) bool {
 	t.Helper()
-	return slices.ContainsFunc(rowsOf(t, dump, "worker_attempts"), func(row map[string]any) bool {
-		return row["status"] == string(db.WorkerAttemptStatusSuspended)
+	return slices.ContainsFunc(rowsOf(t, dump, "worker_decision_log"), func(row map[string]any) bool {
+		return row["transition"] == string(questionledgers.DecisionOpened)
 	})
 }
 
@@ -461,6 +469,7 @@ func workerAsked(t *testing.T, dump storeDump) bool {
 // not the one under test.
 func checkOwedShownOnce(t *testing.T, dump storeDump, sessionID string, work owedKind, killed bool) {
 	t.Helper()
+	checkCallsHaveResults(t, dump)
 	ended := endedWell(t, dump, killed)
 	if work == owedQuestion && !workerAsked(t, dump) {
 		t.Error("the worker never asked its question")
