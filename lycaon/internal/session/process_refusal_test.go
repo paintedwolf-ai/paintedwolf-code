@@ -13,6 +13,7 @@ import (
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/await/awaittest"
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/confine"
@@ -917,7 +918,7 @@ func TestRefusalWhileFirstIsStagedIsImmediatelyOfferedOnAck(t *testing.T) {
 	}
 }
 
-func TestRefusalBetweenSelectOrParkAndEnterSleepWakesWorkerOnceAndKeepsWatch(t *testing.T) {
+func TestRefusalBeforeAStoredWaitIsTakenUpWakesWorkerOnceAndKeepsWatch(t *testing.T) {
 	ctx := t.Context()
 	database := testdbfixture.Open(t, "refusal-select-or-park.db")
 	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
@@ -962,26 +963,13 @@ func TestRefusalBetweenSelectOrParkAndEnterSleepWakesWorkerOnceAndKeepsWatch(t *
 	})
 	testutil.FailErr(t, "register command watch", err)
 
-	// 1. SelectOrPark stores the durable wait lease before enterSleep registers it.
-	sel, err := watches.SelectOrPark(ctx, watch.SelectRequest{
-		Owner:     owner,
-		Handles:   []string{reg.Handle},
-		AllowPark: true,
-		ParkLease: awaitstore.Lease{
-			SessionID:     worker.ID,
-			RootSessionID: parent.ID,
-			ProjectID:     testdbseed.DefaultProjectID,
-			ToolCallID:    "wait-call-1",
-			WorkerJobID:   workerJobID,
-			Deadline:      time.Now().Add(time.Hour),
-			Conditions:    []awaitstore.Condition{{Kind: watch.ConditionWatchMatch, Handles: []string{reg.Handle}}},
-			Reason:        "waiting for watched command",
-		},
-	})
-	testutil.FailErr(t, "SelectOrPark", err)
-	if !sel.Parked || sel.Lease.ID == "" {
-		t.Fatalf("SelectOrPark = %+v, want parked lease", sel)
-	}
+	// 1. The wait is stored and not yet taken up.
+	lease := awaittest.ArmOnWatches(t, waitStore, awaitstore.Lease{
+		SessionID: worker.ID, RootSessionID: parent.ID, ProjectID: testdbseed.DefaultProjectID,
+		ToolCallID: "wait-call-1", WorkerJobID: workerJobID, Deadline: time.Now().Add(time.Hour),
+		Conditions: []awaitstore.Condition{{Kind: watch.ConditionWatchMatch, Handles: []string{reg.Handle}}},
+		Reason:     "waiting for watched command",
+	}, reg.Handle)
 
 	// 2. Refusal arrives between storing the wait and registering enterSleep.
 	job.refuse("network-bind", "/tmp/between-park-and-sleep.sock", confine.RecoverHostExecution)
@@ -1006,8 +994,8 @@ func TestRefusalBetweenSelectOrParkAndEnterSleepWakesWorkerOnceAndKeepsWatch(t *
 	}
 	resumedLeaseID, winner, ok, err := waitStore.PendingWorkerResume(ctx, workerJobID)
 	testutil.FailErr(t, "PendingWorkerResume", err)
-	if !ok || resumedLeaseID != sel.Lease.ID {
-		t.Fatalf("PendingWorkerResume = (%q, %+v, %v), want lease %q", resumedLeaseID, winner, ok, sel.Lease.ID)
+	if !ok || resumedLeaseID != lease.ID {
+		t.Fatalf("PendingWorkerResume = (%q, %+v, %v), want lease %q", resumedLeaseID, winner, ok, lease.ID)
 	}
 	if winner.Outcome != awaitstore.OutcomeRunning || !strings.Contains(winner.Report, "/tmp/between-park-and-sleep.sock") {
 		t.Fatalf("settled winner = %+v, want running with report", winner)
@@ -1043,40 +1031,20 @@ func TestRefusalBetweenSelectOrParkAndEnterSleepWakesWorkerOnceAndKeepsWatch(t *
 	case <-ctx.Done():
 		t.Fatal("command completion did not fire")
 	}
-	selEnd, err := watches.SelectOrPark(ctx, watch.SelectRequest{
-		Owner:     owner,
-		Handles:   []string{reg.Handle},
-		AllowPark: false,
-	})
-	testutil.FailErr(t, "SelectOrPark after command exit", err)
-	if selEnd.Parked || selEnd.Winner.Kind != watch.ConditionWatchMatch {
-		t.Fatalf("watch did not continue to match command end: %+v", selEnd)
+	kept, err := watches.Inspect(ctx, owner, reg.Handle)
+	testutil.FailErr(t, "read the watch after the command's end", err)
+	if kept.PendingMatches != 1 {
+		t.Fatalf("watch did not continue to match command end: %+v", kept)
 	}
 }
 
 func TestPlainProcessWaitWakesOnceWhenRefusalArrivedBeforeWait(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		args func(handle string) map[string]any
+		name    string
+		handles func(handle string) []string
 	}{
-		{
-			name: "explicit_handle",
-			args: func(handle string) map[string]any {
-				return map[string]any{
-					"conditions": []any{map[string]any{"kind": "process_done", "handles": []any{handle}}},
-					"timeout_ms": 60000,
-				}
-			},
-		},
-		{
-			name: "wildcard_process_done",
-			args: func(string) map[string]any {
-				return map[string]any{
-					"conditions": []any{map[string]any{"kind": "process_done"}},
-					"timeout_ms": 60000,
-				}
-			},
-		},
+		{name: "explicit_handle", handles: func(handle string) []string { return []string{handle} }},
+		{name: "every_job", handles: func(string) []string { return nil }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -1109,12 +1077,7 @@ func TestPlainProcessWaitWakesOnceWhenRefusalArrivedBeforeWait(t *testing.T) {
 			}
 			loop.SetDeps(deps)
 
-			reg := tools.NewDefaultRegistry()
-			testutil.FailErr(t, "register wait tool", loopwake.RegisterWaitTool(reg, loop.Subscriptions, loopwake.WaitToolDeps{
-				Store:          waitStore,
-				RuntimeContext: ctx,
-				WorkerKnown:    func(context.Context, string, string) (bool, error) { return true, nil },
-			}))
+			loop.Subscriptions.Connect(loopwake.WaitDeps{Store: waitStore})
 
 			handle, job, _ := startRefusalProgram(t, bg, sess.ID)
 			job.refuse("network-bind", "/tmp/plain-wait-race.sock", confine.RecoverHostExecution)
@@ -1126,15 +1089,12 @@ func TestPlainProcessWaitWakesOnceWhenRefusalArrivedBeforeWait(t *testing.T) {
 				Stages:     []hostcmd.StageResult{{Command: "sleep 30"}},
 			})
 
-			tctx := tools.ToolContext{
-				Identity: tools.InvocationIdentity{
-					SessionID:  sess.ID,
-					ProjectID:  testdbseed.DefaultProjectID,
-					ToolCallID: "plain-wait-call",
-				},
-			}
-			_, err = reg.Run(ctx, "wait", tc.args(handle), tctx)
-			testutil.FailErr(t, "run wait tool", err)
+			_, err = waitStore.Arm(ctx, awaitstore.Lease{
+				SessionID: sess.ID, ProjectID: testdbseed.DefaultProjectID, ToolCallID: "plain-wait-call", ProfileID: "coordinator",
+				Deadline: time.Now().Add(time.Minute), Conditions: []awaitstore.Condition{{Kind: "process_done", Handles: tc.handles(handle)}},
+			})
+			testutil.FailErr(t, "store the wait", err)
+			testutil.FailErr(t, "take up the wait", loopwake.RecoverWaitLeases(ctx, loop.Subscriptions, waitStore))
 
 			testutil.WaitFor(t, "plain wait resumed on pre-existing refusal", func() bool {
 				mu.Lock()

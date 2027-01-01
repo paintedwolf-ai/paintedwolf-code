@@ -35,7 +35,6 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerops"
@@ -126,7 +125,6 @@ type replayFixture struct {
 	watchDB       *watch.Store
 	clock         *testutil.FakeClock
 	rt            *coordinator.Runtime
-	reg           *tools.DefaultRegistry
 	guards        *turnguards.Service
 	settlement    *turnsettlement.Service
 
@@ -226,14 +224,7 @@ func (f *replayFixture) mountHostServices() {
 			return &promptresult.Result{}, nil
 		},
 	})
-	f.reg = tools.NewDefaultRegistry()
-	err = loopwake.RegisterWaitTool(f.reg, f.rt.CoordinatorLoop().Subscriptions, loopwake.WaitToolDeps{
-		Store:          f.awaitDB,
-		Watches:        f.watchDB,
-		RuntimeContext: t.Context(),
-		WorkerKnown:    func(context.Context, string, string) (bool, error) { return true, nil },
-	})
-	testutil.FailErr(t, "RegisterWaitTool", err)
+	f.rt.CoordinatorLoop().Subscriptions.Connect(loopwake.WaitDeps{Store: f.awaitDB, Watches: f.watchDB})
 
 	policy := policyfacts.New(replayProfiles{})
 	policy.SetSources(nil, nil, nil, replayFeedback{}, nil)
@@ -349,24 +340,21 @@ func (f *replayFixture) bumpParentGen() {
 	testutil.FailErr(f.t, "bump parent worker_generation", err)
 }
 
-func (f *replayFixture) callWaitAllWorkersIdle(callID string) loopwake.WaitToolResult {
+// takeUpWaitForAllWorkers stores a wait for every worker and lets the host go on with it.
+func (f *replayFixture) takeUpWaitForAllWorkers(callID string) string {
 	f.t.Helper()
-	out, err := f.reg.Run(f.t.Context(), "wait", map[string]any{
-		"conditions": []any{map[string]any{"kind": "all_workers_idle"}},
-		"timeout_ms": 600000,
-		"reason":     "wait for all workers",
-	}, tools.ToolContext{
-		Identity: tools.InvocationIdentity{
-			SessionID:  f.sess.ID,
-			ProjectID:  f.projectID,
-			ToolCallID: callID,
-			Agent:      "coordinator",
-		},
+	lease, err := f.awaitDB.Arm(f.t.Context(), awaitstore.Lease{
+		SessionID: f.sess.ID, ProjectID: f.projectID, ToolCallID: callID, ProfileID: "coordinator", Reason: "wait for all workers",
+		Deadline: time.Now().UTC().Add(10 * time.Minute), Conditions: []awaitstore.Condition{{Kind: "all_workers_idle"}},
 	})
-	testutil.FailErr(f.t, "wait all_workers_idle", err)
-	var res loopwake.WaitToolResult
-	testutil.FailErr(f.t, "unmarshal wait result", json.Unmarshal([]byte(out), &res))
-	return res
+	testutil.FailErr(f.t, "store the wait", err)
+	testutil.FailErr(f.t, "take up the wait", loopwake.RecoverWaitLeases(f.t.Context(), f.rt.CoordinatorLoop().Subscriptions, f.awaitDB))
+	active, ok, err := f.awaitDB.ForSession(f.t.Context(), f.sess.ID)
+	testutil.FailErr(f.t, "read the wait", err)
+	if !ok || active.ID != lease.ID {
+		f.t.Fatalf("wait ended while a worker was still to report: %+v", active)
+	}
+	return lease.ID
 }
 
 func (f *replayFixture) awaitSingleWake(timeout time.Duration) loopwake.WaitDelivery {
@@ -532,14 +520,11 @@ func TestParkedWorkerKeepsEveryConsumerOutstanding(t *testing.T) {
 				}
 			}
 
-			wait := f.callWaitAllWorkersIdle("wait-r1")
-			if wait.Status != "parked" || wait.LeaseID == "" {
-				t.Fatalf("wait = %+v, want parked while a worker is parked", wait)
-			}
+			waitID := f.takeUpWaitForAllWorkers("wait-r1")
 			if lastSettled >= 0 {
 				f.rt.CoordinatorLoop().Cycles.OnWorkerCycleTerminal(ctx, f.sess.ID, jobIDs[lastSettled])
 			}
-			if active, ok, err := f.awaitDB.ForSession(ctx, f.sess.ID); err != nil || !ok || active.ID != wait.LeaseID {
+			if active, ok, err := f.awaitDB.ForSession(ctx, f.sess.ID); err != nil || !ok || active.ID != waitID {
 				t.Fatalf("lease must stay armed while a worker is parked: ok=%v active=%+v err=%v", ok, active, err)
 			}
 			if rec, armed := f.rt.CoordinatorLoop().Waits.ActiveSleepRecord(f.sess.ID); armed && rec.Kind == loopwake.SleepHoldIdleAfterHost {
@@ -549,7 +534,7 @@ func TestParkedWorkerKeepsEveryConsumerOutstanding(t *testing.T) {
 			// The parked worker settles: exactly one whole-set wake wins.
 			resultIDs[c.parkedAt] = f.settleRound(workers[c.parkedAt], 1, jobIDs[c.parkedAt], "partial", true)
 			f.rt.CoordinatorLoop().Cycles.OnWorkerCycleTerminal(ctx, f.sess.ID, jobIDs[c.parkedAt])
-			if wake := f.awaitSingleWake(2 * time.Second); wake.LeaseID != wait.LeaseID || wake.Condition.Kind != "all_workers_idle" {
+			if wake := f.awaitSingleWake(2 * time.Second); wake.LeaseID != waitID || wake.Condition.Kind != "all_workers_idle" {
 				t.Fatalf("whole-set wake = %+v, want the armed lease", wake)
 			}
 			select {
@@ -730,10 +715,7 @@ func TestContinuityReplay_NonReviewDocumentComparisonTransfer(t *testing.T) {
 
 	resA := f.settleRound(docA, 1, "job-doc-a", "complete", true)
 	resB := f.settleRound(docB, 1, "job-doc-b", "complete", true)
-	waitRes := f.callWaitAllWorkersIdle("wait-docs")
-	if waitRes.Status != "parked" {
-		t.Fatalf("document comparison wait = %+v, want parked while doc-c lookup is pending", waitRes)
-	}
+	f.takeUpWaitForAllWorkers("wait-docs")
 	f.settlement.Begin(f.sess.ID)
 	testutil.FailErr(t, "finish wait-docs turn", f.settlement.Finish(ctx, f.sess.ID, false, true, ""))
 

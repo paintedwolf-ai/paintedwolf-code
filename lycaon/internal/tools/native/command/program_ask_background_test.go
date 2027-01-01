@@ -10,7 +10,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -121,29 +120,19 @@ func (f *askBarrierFixture) setAskMode(ask bool) {
 	f.mu.Unlock()
 }
 
-func (f *askBarrierFixture) pageOutput(t *testing.T, handle string, cursor float64) (string, string, bool) {
+func (f *askBarrierFixture) pageOutput(t *testing.T, handle string) (string, string, bool) {
 	t.Helper()
-	tool := &command.CommandOutputTool{Registry: f.Background}
-	args := map[string]any{"handle": handle}
-	if cursor > 0 {
-		args["cursor"] = cursor
-	}
-	raw, err := f.Invoke(t, t.Context(), "command_output", args, tool.Run)
-	testutil.FailErr(t, "run command_output", err)
-	var decoded struct {
-		Chunks  []bgprocess.OutputChunk `json:"chunks"`
-		Running bool                    `json:"running"`
-	}
-	testutil.FailErr(t, "decode command_output", json.Unmarshal([]byte(raw), &decoded))
+	read, err := f.Background.Output.ReadCommandOutput(t.Context(), f.Session, handle, 0)
+	testutil.FailErr(t, "read the job's output", err)
 	var stdout, stderr strings.Builder
-	for _, chunk := range decoded.Chunks {
+	for _, chunk := range read.Output.Chunks {
 		if chunk.Stream == "stderr" {
 			stderr.WriteString(chunk.Text)
 		} else {
 			stdout.WriteString(chunk.Text)
 		}
 	}
-	return stdout.String(), stderr.String(), decoded.Running
+	return stdout.String(), stderr.String(), read.Output.Running
 }
 
 func TestAskExplicitBackgroundJobPagesStopsAndRetainsReadOnlyAuthorityAcrossUpgrade(t *testing.T) {
@@ -163,7 +152,7 @@ func TestAskExplicitBackgroundJobPagesStopsAndRetainsReadOnlyAuthorityAcrossUpgr
 		}
 		handle := jobs[0].Handle
 
-		stdout, _, running := f.pageOutput(t, handle, 0)
+		stdout, _, running := f.pageOutput(t, handle)
 		if !running || stdout != "ask-job-ready\n" {
 			t.Fatalf("command_output running=%t stdout=%q", running, stdout)
 		}
@@ -174,7 +163,7 @@ func TestAskExplicitBackgroundJobPagesStopsAndRetainsReadOnlyAuthorityAcrossUpgr
 		if !stopped {
 			t.Fatal("expected stopped=true after kill")
 		}
-		stdoutAfter, _, runningAfter := f.pageOutput(t, handle, 0)
+		stdoutAfter, _, runningAfter := f.pageOutput(t, handle)
 		if runningAfter || strings.Contains(stdoutAfter, "unreachable") {
 			t.Fatalf("stopped job ran trailing statement: running=%t stdout=%q", runningAfter, stdoutAfter)
 		}
@@ -211,7 +200,7 @@ func TestAskExplicitBackgroundJobPagesStopsAndRetainsReadOnlyAuthorityAcrossUpgr
 			}
 			handle := jobs[0].Handle
 
-			stdout, _, running := f.pageOutput(t, handle, 0)
+			stdout, _, running := f.pageOutput(t, handle)
 			if !running || stdout != "ask-job-holding\n" {
 				t.Fatalf("command_output before upgrade: running=%t stdout=%q", running, stdout)
 			}
@@ -232,7 +221,7 @@ func TestAskExplicitBackgroundJobPagesStopsAndRetainsReadOnlyAuthorityAcrossUpgr
 			if exitCode == 0 {
 				t.Fatalf("expected non-zero exit for refused post-upgrade statement in Ask & job, got %d", exitCode)
 			}
-			finalStdout, finalStderr, finalRunning := f.pageOutput(t, handle, 0)
+			finalStdout, finalStderr, finalRunning := f.pageOutput(t, handle)
 			if finalRunning {
 				t.Fatal("expected & job to have settled")
 			}
@@ -272,7 +261,7 @@ func TestAskBudgetContinuedProgramPagesStopsAndRetainsReadOnlyAuthorityAcrossUpg
 			t.Fatalf("unexpected RunningProgramResult: %+v", running)
 		}
 
-		stdout, _, isRunning := f.pageOutput(t, running.Handle, 0)
+		stdout, _, isRunning := f.pageOutput(t, running.Handle)
 		if !isRunning || stdout != "continued-ask-ready\n" {
 			t.Fatalf("command_output on continued job: running=%t stdout=%q", isRunning, stdout)
 		}
@@ -281,7 +270,7 @@ func TestAskBudgetContinuedProgramPagesStopsAndRetainsReadOnlyAuthorityAcrossUpg
 		_, _, err := f.Background.Lifecycle.Wait(t.Context(), f.Session, running.Handle)
 		testutil.FailErr(t, "wait stopped continued job", err)
 
-		finalStdout, _, finalRunning := f.pageOutput(t, running.Handle, 0)
+		finalStdout, _, finalRunning := f.pageOutput(t, running.Handle)
 		if finalRunning || strings.Contains(finalStdout, "unreachable-after-stop") {
 			t.Fatalf("stopped continued program ran later statement: running=%t stdout=%q", finalRunning, finalStdout)
 		}
@@ -328,7 +317,7 @@ func TestAskBudgetContinuedProgramPagesStopsAndRetainsReadOnlyAuthorityAcrossUpg
 				t.Fatalf("unexpected RunningProgramResult: %+v", running)
 			}
 
-			stdout, _, isRunning := f.pageOutput(t, running.Handle, 0)
+			stdout, _, isRunning := f.pageOutput(t, running.Handle)
 			if !isRunning || stdout != "continued-holding\n" {
 				t.Fatalf("command_output before upgrade: running=%t stdout=%q", isRunning, stdout)
 			}
@@ -349,7 +338,7 @@ func TestAskBudgetContinuedProgramPagesStopsAndRetainsReadOnlyAuthorityAcrossUpg
 			if exitCode == 0 {
 				t.Fatalf("expected non-zero exit code for refused statement in continued Ask program, got %d", exitCode)
 			}
-			finalStdout, _, finalRunning := f.pageOutput(t, running.Handle, 0)
+			finalStdout, _, finalRunning := f.pageOutput(t, running.Handle)
 			if finalRunning {
 				t.Fatal("expected continued program to have finished")
 			}
