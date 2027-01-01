@@ -233,6 +233,10 @@ describe("parseProsePathCandidate", () => {
       endLine: 34,
     });
   });
+
+  it("keeps a backslash that belongs to a name", () => {
+    expect(parseProsePathCandidate("src/odd\\name.ts:3")).toEqual({ path: "src/odd\\name.ts", line: 3 });
+  });
 });
 
 describe("renderProsePathCodespan", () => {
