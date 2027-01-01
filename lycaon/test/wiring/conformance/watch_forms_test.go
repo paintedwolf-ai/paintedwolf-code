@@ -23,7 +23,7 @@ var watchFormContracts = []contractCase{
 			Forms: []string{"wait:--preview", "wait:--param", "wait:--attach", "wait:--change", "wait:--on", "wait:--key", "wait:--new", "wait:--since"},
 			Program: `wait --preview --param "'worker'" "$db/records.db" "SELECT id FROM tasks WHERE kind = ?"
 wait --preview --attach own="$db/records.db" "$db"/????????-*.db "SELECT id FROM own.tasks WHERE kind = 'worker'"
-wait --preview --change --on added,removed --key id "$db/records.db" "SELECT id, kind FROM tasks"
+wait --preview --change --on added,removed --key id "$db/records.db" "SELECT id, kind FROM tasks WHERE kind = 'worker'"
 wait --preview --new --since start "$db/records.db" "SELECT seq, epoch FROM events WHERE kind = 'worker_finished'"`,
 		},
 		Validate: previewsAdmitted(4),
@@ -33,7 +33,7 @@ wait --preview --new --since start "$db/records.db" "SELECT seq, epoch FROM even
 			ID: "subscribe-previews", Commands: []string{"subscribe"},
 			Forms: []string{"subscribe:--preview", "subscribe:--param", "subscribe:--attach", "subscribe:--change", "subscribe:--on", "subscribe:--key", "subscribe:--new", "subscribe:--since"},
 			Program: `subscribe --preview --param "'worker'" --attach own="$db/records.db" "$db"/????????-*.db "SELECT id FROM own.tasks WHERE kind = ?"
-subscribe --preview --change --on added,removed --key id "$db/records.db" "SELECT id, kind FROM tasks"
+subscribe --preview --change --on added,removed --key id "$db/records.db" "SELECT id, kind FROM tasks WHERE kind = 'worker'"
 subscribe --preview --new --since start "$db/records.db" "SELECT seq, epoch FROM events WHERE kind = 'worker_finished'"`,
 		},
 		Validate: previewsAdmitted(3),
