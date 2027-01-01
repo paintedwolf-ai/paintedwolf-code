@@ -630,6 +630,16 @@ func platformTimes(req TimesRequest) error {
 			return err
 		}
 	}
+	// A root folder whose birth time moves is no longer the folder the host knows.
+	if parent.name == "." && req.Modify != nil {
+		moves, err := modifyTimeMovesBirth(parent.fd, *req.Modify)
+		if err != nil {
+			return err
+		}
+		if moves {
+			return &fs.PathError{Op: "timestamp effect target", Path: parent.name, Err: unix.EPERM}
+		}
+	}
 	spec := func(t *time.Time) unix.Timespec {
 		if t == nil {
 			return unix.Timespec{Nsec: utimeOmit}

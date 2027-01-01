@@ -68,11 +68,15 @@ func TestCommandsAcceptARootFolderByName(t *testing.T) {
 			`find ` + root + ` -maxdepth 0`,
 			`touch ` + root,
 			`chmod 755 ` + root,
-			`chmod 700 ` + root + ` && touch -t 202601020304 ` + root + ` && stat -c '%a' ` + root,
+			`chmod 700 ` + root + ` && stat -c '%a' ` + root,
 		} {
 			if outcome, _ := f.RunToCompletion(t, source); outcome.Status != 0 || outcome.Refusal != nil || outcome.Stderr != "" {
 				t.Errorf("%s: status %d, refusal %+v, stderr %q", source, outcome.Status, outcome.Refusal, outcome.Stderr)
 			}
+		}
+		// Whether or not the platform allows the date, the root stays the folder it was.
+		if outcome, _ := f.RunToCompletion(t, `touch -t 200001020304 `+root+`; ls `+root); outcome.Status != 0 || outcome.Refusal != nil {
+			t.Errorf("root %s was lost after an early date: %+v", root, outcome)
 		}
 	}
 }
