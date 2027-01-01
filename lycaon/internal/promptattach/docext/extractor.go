@@ -67,12 +67,12 @@ func (e *DocumentExtractor) Extract(ctx context.Context, req Request) (Result, e
 	out, err := extractDocument(ctx, format, bounded)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-			return Result{}, attacherr.TooLarge("document parse exceeded time bound")
+			return Result{}, bounds.overTime()
 		}
 		return Result{}, err
 	}
 	if err := ctx.Err(); err != nil {
-		return Result{}, attacherr.TooLarge("document parse exceeded time bound")
+		return Result{}, bounds.overTime()
 	}
 	return out, nil
 }

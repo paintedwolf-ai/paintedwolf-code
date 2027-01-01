@@ -35,6 +35,7 @@ type workerResponse struct {
 	Result       Result
 	ErrorCode    string
 	ErrorMessage string
+	ErrorLimit   attacherr.Limit
 }
 
 func init() {
@@ -65,8 +66,8 @@ func extractInWorker(ctx context.Context, format docformat.Format, req boundedRe
 	output, exitCode, runErr := execpkg.Run(ctx, executable, []string{workerArg}, execpkg.ExecOpts{
 		Launch:    execpkg.HostLaunch("document_extract_worker"),
 		NoTimeout: true,
-		// JSON doubles each line break and quotation mark.
-		MaxOutputBytes: 2*req.Bounds.MaxExtractedBytes + 64<<10,
+		// JSON writes a control character as six bytes.
+		MaxOutputBytes: 6*req.Bounds.MaxExtractedBytes + 64<<10,
 		Stdin:          &execpkg.StdinSpec{From: &requestLocation},
 		AppendEnv: []string{
 			"GOMEMLIMIT=" + strconv.FormatInt(req.Bounds.MaxWorkerMemoryBytes, 10) + "B",
@@ -81,7 +82,7 @@ func extractInWorker(ctx context.Context, format docformat.Format, req boundedRe
 	}
 	if runErr != nil || exitCode != 0 {
 		if ctx.Err() != nil {
-			return Result{}, attacherr.TooLarge("document parse exceeded time bound")
+			return Result{}, ctx.Err()
 		}
 		return Result{}, attacherr.TooLarge("document parser exceeded its resource boundary")
 	}
@@ -92,7 +93,7 @@ func extractInWorker(ctx context.Context, format docformat.Format, req boundedRe
 	if response.ErrorCode != "" {
 		switch response.ErrorCode {
 		case attacherr.CodeTooLarge:
-			return Result{}, attacherr.TooLarge(response.ErrorMessage)
+			return Result{}, attacherr.OverLimit(response.ErrorLimit, response.ErrorMessage)
 		default:
 			return Result{}, attacherr.Unsupported(response.ErrorMessage)
 		}
@@ -127,7 +128,7 @@ func runExtractionWorker(input io.Reader) int {
 		}
 		var typed *attacherr.Error
 		if errors.As(err, &typed) {
-			response.ErrorMessage = typed.Message
+			response.ErrorMessage, response.ErrorLimit = typed.Message, typed.Limit
 		} else {
 			response.ErrorMessage = err.Error()
 		}
@@ -173,7 +174,7 @@ func extractTabulaDirect(format docformat.Format, req boundedRequest, path strin
 	read := count
 	if count > maxUnits {
 		if format != docformat.PDF || !req.LeadingPages {
-			return Result{}, attacherr.TooLarge("document exceeds page/slide cap")
+			return Result{}, overUnits(count, maxUnits)
 		}
 		read = maxUnits
 		ex = ex.PageRange(1, read)
@@ -185,6 +186,10 @@ func extractTabulaDirect(format docformat.Format, req boundedRequest, path strin
 	text = strings.TrimSpace(text)
 	scanned := text == "" && (format == docformat.PDF || format == docformat.PPTX)
 	return Result{Text: text, UnitCount: count, UnitsRead: read, ScannedNoText: scanned}, nil
+}
+
+func overUnits(found, allowed int) error {
+	return attacherr.OverLimit(attacherr.Limit{Kind: attacherr.LimitUnits, Allowed: int64(allowed), Found: int64(found)}, "document exceeds page/slide cap")
 }
 
 // bounded cuts the text to maxBytes.

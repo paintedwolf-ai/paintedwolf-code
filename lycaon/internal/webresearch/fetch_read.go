@@ -11,9 +11,11 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/outboundhttp"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/promptattach/attacherr"
 	"github.com/lycaon/lycaon/internal/promptattach/docext"
 	"github.com/lycaon/lycaon/internal/promptattach/docformat"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 // FetchReadLimits bounds what fetch_url takes into memory.
@@ -67,7 +69,9 @@ func readFetchBody(head outboundhttp.ResponseHead, contentType string, r io.Read
 	case class == mimeTextual && shouldExtractHTML(contentType, string(prefix)):
 		limit = limits.MaxHTML
 	}
-	if class != mimeTextual && declaredLength(head.Headers) > limit {
+	// A text that only begins like a document is still a text.
+	saidText := strings.HasPrefix(mediaTypeOnly(contentType), "text/")
+	if class != mimeTextual && !saidText && declaredLength(head.Headers) > limit {
 		return out, FetchBodyTooLargeError{Limit: limit}
 	}
 	rest, err := io.ReadAll(io.LimitReader(r, max(limit-int64(len(prefix)), 0)+1))
@@ -78,7 +82,7 @@ func readFetchBody(head outboundhttp.ResponseHead, contentType string, r io.Read
 	if int64(len(out.Body)) <= limit {
 		return out, nil
 	}
-	if class != mimeTextual {
+	if class != mimeTextual && (!saidText || !readsAsText(out.Body)) {
 		return out, FetchBodyTooLargeError{Limit: limit}
 	}
 	out.Body = out.Body[:limit]
@@ -124,28 +128,82 @@ func (crawler *Crawler) convert(ctx context.Context, raw fetchResponse, class mi
 	return fetchDocumentResult(ctx, raw, limits.Document)
 }
 
+// fetchDocumentResult reads a document. Servers send documents as text/plain
+// too, so a declared text that begins like one is tried as one, and read as
+// the text it says it is when no document comes of it.
 func fetchDocumentResult(ctx context.Context, raw fetchResponse, bounds docext.Bounds) (FetchURLResult, error) {
 	format, _ := fetchDocumentFormat(raw.ContentType, rawURLPath(raw.URL), raw.Body)
-	mime := docformat.MIME(format)
+	mime, units := docformat.MIME(format), documentUnits(format)
 	doc, err := docext.New(bounds).Extract(ctx, docext.Request{
 		Filename: path.Base(rawURLPath(raw.URL)), MIME: mime, Bytes: raw.Body, LeadingPages: true,
 	})
-	switch {
-	case ctx.Err() != nil:
+	if ctx.Err() != nil {
 		return FetchURLResult{}, ctx.Err()
-	case attacherr.CodeOf(err) == attacherr.CodeTooLarge:
-		return FetchURLResult{}, fetchTypeReject(mime, "document_too_complex")
-	case err != nil:
-		return FetchURLResult{}, fetchTypeReject(mime, "document_unreadable")
-	case doc.ScannedNoText:
-		return FetchURLResult{}, fetchTypeReject(mime, "document_without_text")
+	}
+	if err != nil {
+		refusal := documentRefusal(err, units, bounds)
+		if refusal["reason"] == "document_unreadable" && mediaTypeOnly(raw.ContentType) != mime &&
+			strings.HasPrefix(mediaTypeOnly(raw.ContentType), "text/") && readsAsText(raw.Body) {
+			return fetchTextResult(raw), nil
+		}
+		return FetchURLResult{}, documentReject(mime, refusal)
+	}
+	partly := doc.UnitsRead < doc.UnitCount
+	if doc.ScannedNoText {
+		refusal := map[string]any{"reason": "document_without_text", "document_units": units, "document_count": doc.UnitCount}
+		if partly {
+			refusal["reason"], refusal["document_read"] = "document_start_without_text", doc.UnitsRead
+		}
+		return FetchURLResult{}, documentReject(mime, refusal)
 	}
 	extent := ""
-	switch {
-	case doc.TextCut:
-		extent = fmt.Sprintf("the first %d bytes of the document's text", len(doc.Text))
-	case doc.UnitsRead < doc.UnitCount:
-		extent = fmt.Sprintf("pages 1-%d of %d", doc.UnitsRead, doc.UnitCount)
+	if partly {
+		extent = fmt.Sprintf("%s 1-%d of %d", units, doc.UnitsRead, doc.UnitCount)
+	}
+	if doc.TextCut {
+		of := "the document"
+		if partly {
+			of = extent
+		}
+		extent = fmt.Sprintf("the first %d bytes of the text of %s", len(doc.Text), of)
 	}
 	return sanitizeFetchResult(FetchURLResult{URL: raw.URL, Status: raw.Status, ContentType: mime, Text: doc.Text, Extent: extent}), nil
 }
+
+// documentUnits is what a document of this format is divided into.
+func documentUnits(format docformat.Format) string {
+	switch format {
+	case docformat.PPTX, docformat.ODP:
+		return "slides"
+	case docformat.XLSX, docformat.ODS:
+		return "sheets"
+	default:
+		return "pages"
+	}
+}
+
+// documentRefusal names the limit that kept a document unread, with its number.
+func documentRefusal(err error, units string, bounds docext.Bounds) map[string]any {
+	limit := attacherr.LimitOf(err)
+	switch limit.Kind {
+	case attacherr.LimitUnits:
+		return map[string]any{"reason": "document_too_long", "document_units": units, "document_count": limit.Found, "document_limit": limit.Allowed}
+	case attacherr.LimitSeconds:
+		return map[string]any{"reason": "document_too_slow", "document_limit": limit.Allowed}
+	case attacherr.LimitPartBytes:
+		return map[string]any{"reason": "document_part_too_large", "document_limit": limit.Allowed}
+	case attacherr.LimitExpansion:
+		return map[string]any{"reason": "document_expands", "document_limit": limit.Allowed}
+	}
+	if attacherr.CodeOf(err) == attacherr.CodeTooLarge {
+		return map[string]any{"reason": "document_reader_ended", "document_limit": bounds.MaxWorkerMemoryBytes}
+	}
+	return map[string]any{"reason": "document_unreadable"}
+}
+
+func documentReject(mime string, refusal map[string]any) error {
+	refusal["content_type"] = mime
+	return &toolrejection.ToolReject{Code: policycode.FetchUrlTypeUnsupported, Data: refusal}
+}
+
+func readsAsText(body []byte) bool { return looksMostlyText(body) && !hasNUL(body) }

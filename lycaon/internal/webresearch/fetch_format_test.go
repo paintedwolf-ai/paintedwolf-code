@@ -80,7 +80,7 @@ func TestFormatFetchResultHeadMapLarge(t *testing.T) {
 
 func TestFormatFetchRangeReturnsVerbatimLines(t *testing.T) {
 	body := "alpha\nbravo\ncharlie\ndelta\necho\n"
-	out := FormatFetchRange("https://x/y", body, 2, 2)
+	out := FormatFetchRange(FetchURLResult{URL: "https://x/y", Text: body}, 2, 2)
 	if !strings.Contains(out, "2|bravo") || !strings.Contains(out, "3|charlie") {
 		t.Fatalf("range should return verbatim numbered lines: %q", out)
 	}

@@ -168,7 +168,7 @@ func fetchURLTextTool(ctx context.Context, a fetchURLToolArgs, rawURL string) (s
 	stateFetchStatus(a.Tctx, res.Status)
 	if a.Offset > 0 && a.Limit > 0 {
 		noteRetrievedFrom(a.Tctx, res.URL)
-		return FormatFetchRange(res.URL, res.Text, a.Offset, a.Limit) + extentLine(res), fetched, nil
+		return FormatFetchRange(res, a.Offset, a.Limit), fetched, nil
 	}
 	var outline fileoutline.Result
 	if len(res.Text) > inlineFullMaxBytes {

@@ -53,7 +53,11 @@ func FormatFetchResult(res FetchURLResult, outline fileoutline.Result, cacheHit,
 	fmt.Fprintf(&b, "[%s] %s\n", verb, res.URL)
 	writeFooter(&b, res, total)
 	if cached {
-		b.WriteString("\nFull body cached. Read any range with fetch_url(url, offset, limit) — 1-based lines, no re-download.\n")
+		kept := "Full body cached."
+		if res.Extent != "" {
+			kept = "The part that was read is cached."
+		}
+		b.WriteString("\n" + kept + " Read any range with fetch_url(url, offset, limit) — 1-based lines, no re-download.\n")
 	} else {
 		b.WriteString("\nCache unavailable; paging with fetch_url(url, offset, limit) is not available for this response.\n")
 	}
@@ -109,8 +113,8 @@ func writeOutlineMap(b *strings.Builder, outline fileoutline.Result, cached bool
 
 // FormatFetchRange renders a verbatim line range [offset, offset+limit) of a
 // cached body, with 1-based line numbers so excerpts cite real lines.
-func FormatFetchRange(url, body string, offset, limit int) string {
-	lines := strings.Split(body, "\n")
+func FormatFetchRange(res FetchURLResult, offset, limit int) string {
+	url, lines := res.URL, strings.Split(res.Text, "\n")
 	total := len(lines)
 	if offset < 1 {
 		offset = 1
@@ -119,6 +123,7 @@ func FormatFetchRange(url, body string, offset, limit int) string {
 	if start >= total {
 		var b strings.Builder
 		fmt.Fprintf(&b, "[%s] L%d is past end of body (%d lines).\n", url, offset, total)
+		b.WriteString(extentLine(res))
 		return b.String()
 	}
 	end := start + limit
@@ -130,6 +135,7 @@ func FormatFetchRange(url, body string, offset, limit int) string {
 	for i := start; i < end; i++ {
 		fmt.Fprintf(&b, "%d|%s\n", i+1, lines[i])
 	}
+	b.WriteString(extentLine(res))
 	return b.String()
 }
 

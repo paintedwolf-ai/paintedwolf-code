@@ -1505,6 +1505,18 @@ host_facts:
    type: bool
  - name: paintedwolf.can_measure_page
    type: bool
+ - name: paintedwolf.document_count
+   type: int
+   diagnostic: true
+ - name: paintedwolf.document_limit
+   type: int
+   diagnostic: true
+ - name: paintedwolf.document_read
+   type: int
+   diagnostic: true
+ - name: paintedwolf.document_units
+   type: string
+   diagnostic: true
  - name: paintedwolf.fetch_budget_used
    type: int
    diagnostic: true
