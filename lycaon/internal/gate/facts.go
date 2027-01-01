@@ -293,7 +293,10 @@ type Facts struct {
 	Consent     *Consent
 	MCP         *MCPCall
 	// UserRules are the ask rules that match, each a reason of its own.
-	UserRules       []UserRule
+	UserRules []UserRule
+	// UnreadStart is the program that starts a command which its words do not name,
+	// set where the person or the project has a rule on a command.
+	UnreadStart     string
 	ApprovalRequest *ApprovalRequest
 	// CapabilityWidening is set when this invocation would install
 	// local-network authority the chat does not hold.

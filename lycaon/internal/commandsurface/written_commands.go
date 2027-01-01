@@ -13,35 +13,37 @@ import (
 
 // WrittenCommands are the simple commands of a program's text, those inside its
 // control flow and substitutions included. A word that expands a value stays as
-// it is written; a command whose name does is left out.
-func WrittenCommands(ctx context.Context, text string) ([]exec.Stage, error) {
+// it is written. unread says that a command was left out because its name is such a
+// word or a pattern.
+func WrittenCommands(ctx context.Context, text string) (stages []exec.Stage, unread bool, err error) {
 	limits, err := toolcontract.CatalogProgramMemoryLimits()
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	memory, err := toolcontract.NewProgramMemory(limits)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	parsed, err := ParseAdmitted(ctx, memory, []byte(text), ParseOptions{SourceName: "written"})
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer func() { _ = parsed.Close() }()
 	snapshot, err := parsed.SnapshotWithMemory(ctx, memory)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer func() { _ = snapshot.Close() }()
-	var stages []exec.Stage
 	WalkSimpleCommands(snapshot.Plan.Statements, func(command SimpleCommand) {
 		words := make([]string, len(command.Words))
 		for i, word := range command.Words {
-			written, static, _ := WrittenWord(word)
+			written, static, fixed := WrittenWord(word)
+			// A name under the home directory is still one name.
+			if i == 0 && (!static || !fixed && !strings.HasPrefix(written, "~")) {
+				unread = true
+				return
+			}
 			if !static {
-				if i == 0 {
-					return
-				}
 				written = text[word.Span.StartByte:word.Span.EndByte]
 			}
 			words[i] = written
@@ -50,7 +52,7 @@ func WrittenCommands(ctx context.Context, text string) ([]exec.Stage, error) {
 			stages = append(stages, exec.Stage{Name: words[0], Args: words[1:]})
 		}
 	})
-	return stages, nil
+	return stages, unread, nil
 }
 
 // WrittenWord is a word's text after quote removal, as expansion removes

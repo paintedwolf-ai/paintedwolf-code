@@ -449,7 +449,7 @@ func installedIdentities(invocation hitl.ActionInvocation) []commandIdentity {
 	}
 	var identities []commandIdentity
 	for _, stage := range invocation.BoundStages {
-		for _, name := range commandprogram.InstalledCommands(stage.Argv) {
+		for _, name := range commandprogram.InstalledCommands(stage.Argv).Names {
 			tool, err := commandprogram.StageTool(name)
 			if err != nil || tool == "" {
 				tool = name
@@ -458,6 +458,33 @@ func installedIdentities(invocation hitl.ActionInvocation) []commandIdentity {
 		}
 	}
 	return identities
+}
+
+// unreadStart is the program of an external launch that starts a command which its
+// words do not name, where rules has one on a command.
+func unreadStart(rules []ApprovalRule, invocation hitl.ActionInvocation) string {
+	if !toolcontract.IsExternalLaunchForm(invocation.NativeCommand) || !slices.ContainsFunc(rules, isCommandRule) {
+		return ""
+	}
+	for _, stage := range invocation.BoundStages {
+		if program := commandprogram.InstalledCommands(stage.Argv).Unread; program != "" {
+			return program
+		}
+	}
+	return ""
+}
+
+// isCommandRule reports a rule on a command: on its words, or on the tool or the
+// name of one of the host's own commands.
+func isCommandRule(rule ApprovalRule) bool {
+	if rule.Category != ApprovalCategoryTool {
+		return rule.Category == ApprovalCategoryCommand
+	}
+	pattern := strings.TrimSpace(rule.Pattern)
+	return slices.ContainsFunc(commandprogram.CommandNames(), func(name string) bool {
+		tool, err := commandprogram.StageTool(name)
+		return pattern == name || matchGlob(pattern, name) || err == nil && tool != "" && (pattern == tool || matchGlob(pattern, tool))
+	})
 }
 
 // ToolClassWrite is the approval-rule pattern naming every tool that writes a

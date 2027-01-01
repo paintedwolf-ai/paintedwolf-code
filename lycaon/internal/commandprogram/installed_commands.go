@@ -1,6 +1,7 @@
 package commandprogram
 
 import (
+	"cmp"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -13,21 +14,58 @@ import (
 // maxProgramStarters bounds the programs read that only start another one.
 const maxProgramStarters = 8
 
-// InstalledCommands names the catalog commands an installed program's argv may
-// run as, and those of the programs it starts, as env and a shell do; none for
-// a program the catalog does not have. A subcommand the words do not decide,
-// such as a person's own alias, may be any of the program's.
-func InstalledCommands(argv []string) []string {
+// Installed is what the words of an installed program have it run.
+type Installed struct {
+	// Names are the catalog commands it may run as, and those of the programs it
+	// starts, as env and a shell do; none for a program the catalog does not have.
+	// A subcommand the words do not decide, such as a person's own alias, may be any
+	// of the program's.
+	Names []string
+	// Started are the words of each program it starts.
+	Started [][]string
+	// Unread is the program among them that starts a command which the words do not
+	// name, if there is one.
+	Unread string
+}
+
+// InstalledCommands reads what argv has an installed program run.
+func InstalledCommands(argv []string) Installed {
 	return installedCommands(argv, maxProgramStarters)
 }
 
-func installedCommands(argv []string, starters int) []string {
-	names := programCommands(argv)
-	if len(argv) == 0 || starters == 0 {
-		return names
+func installedCommands(argv []string, starters int) Installed {
+	out := Installed{Names: programCommands(argv)}
+	if len(argv) == 0 {
+		return out
 	}
-	for _, started := range packageexec.StartedPrograms(exec.Stage{Name: argv[0], Args: argv[1:]}) {
-		names = append(names, installedCommands(append([]string{started.Name}, started.Args...), starters-1)...)
+	started, unread := packageexec.StartedPrograms(exec.Stage{Name: argv[0], Args: argv[1:]})
+	if unread || starters == 0 && len(started) > 0 {
+		out.Unread = filepath.Base(argv[0])
+	}
+	if starters == 0 {
+		return out
+	}
+	for _, program := range started {
+		words := append([]string{program.Name}, program.Args...)
+		inner := installedCommands(words, starters-1)
+		out.Names = append(out.Names, inner.Names...)
+		out.Started = append(append(out.Started, words), inner.Started...)
+		out.Unread = cmp.Or(out.Unread, inner.Unread)
+	}
+	return out
+}
+
+// CommandNames are the names of the host's own commands.
+func CommandNames() []string {
+	commands, err := catalogCommands()
+	if err != nil {
+		return nil
+	}
+	var names []string
+	for _, family := range commands {
+		for _, entry := range family {
+			names = append(names, entry.spec.Name)
+		}
 	}
 	return names
 }
