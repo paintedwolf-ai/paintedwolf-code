@@ -227,9 +227,17 @@ func (c *callApprovals) redirectApprovals(onlyReads bool) []*hitl.ApprovalResult
 			approval := *item.approval
 			approval.FileAccess = nil
 			if item.words != "" {
-				reads := onlyReads || onlyToolRules(item.approval)
+				// Nothing asked about the file, so it is enough that the card named it.
+				anyUse := onlyToolRules(item.approval)
 				approval.Shown.Files = slices.DeleteFunc(slices.Clone(approval.Shown.Files), func(file hitl.ShownFile) bool {
-					return !reads || file.Change != hitl.FileRead
+					switch file.Change {
+					case hitl.FileRead:
+						return !onlyReads && !anyUse
+					case hitl.FileNamed:
+						return !anyUse
+					default:
+						return true
+					}
 				})
 			}
 			out = append(out, &approval)
