@@ -84,7 +84,7 @@ func (b *backingWorkspace) unpark() error {
 			if state := b.check(); state != nil {
 				return state
 			}
-			return fmt.Errorf("%w: %w", ErrBackingUnavailable, err)
+			return backingUnavailable(err)
 		}
 		files[i] = f
 		info, err := f.Stat()
@@ -208,6 +208,7 @@ type privateNode struct {
 	id      NodeID
 	origin  NodeID
 	gen     Generation
+	writes  uint64
 	kind    EntryKind
 	mode    fs.FileMode
 	size    int64

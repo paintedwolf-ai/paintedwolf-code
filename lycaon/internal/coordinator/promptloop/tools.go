@@ -375,6 +375,11 @@ func (l *toolInvocations) finalizeToolRun(ctx context.Context, sess *api.Session
 			out.content = content
 			out.invoked = ownerInvoked
 			out.captures = captures
+			// What the call wrote before the refusal stays.
+			if written := (callRecord{recordNotices: captures.recordNotices}); len(written.recordNotices) > 0 {
+				wrote := l.callRecordText(ctx, toolInvocation{captures: toolCaptures{callRecord: written}})
+				out.content = strings.TrimSpace(content + "\n\n" + wrote)
+			}
 			out.receipt, out.contract = run.receipt, run.contract
 			if typed := toolrejection.AsToolReject(run.runErr); typed != nil {
 				out.invoked = ownerInvoked && !typed.BeforeEffect

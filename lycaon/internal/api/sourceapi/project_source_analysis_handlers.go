@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/outsideaccess"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
@@ -181,7 +182,7 @@ func (s *Analysis) HandleListProjectSourceSymbols(w http.ResponseWriter, r *http
 	fileID := strings.TrimSpace(query.Get("file_id"))
 	rawPath := query.Get("path")
 	rootID := strings.TrimSpace(query.Get("root_id"))
-	if fileID == "" && strings.TrimSpace(rawPath) == "" {
+	if fileID == "" && rawPath == "" {
 		s.responses.InvalidQueryParam(w, "path", "is required")
 		return
 	}
@@ -231,7 +232,7 @@ func (s *Analysis) HandleResolveProjectSourceDefinition(w http.ResponseWriter, r
 		s.responses.DecodeError(w, r, err)
 		return
 	}
-	pathQuery := strings.TrimSpace(req.Path)
+	pathQuery := req.Path
 	symbol := strings.TrimSpace(req.Symbol)
 	if pathQuery == "" {
 		s.responses.FailReason(w, wire.ApiErrorCodeInvalidRequest, "path is required")

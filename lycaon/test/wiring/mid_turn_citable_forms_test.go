@@ -12,8 +12,9 @@ import (
 )
 
 // Text after a command needs a citation of its own. Without one it is withheld, and
-// the model is told so once until an update of its own is published. A new request starts with nothing to cite again, even
-// when an earlier turn left evidence in the ledger.
+// the model is told so once until an update of its own is published. A new request
+// starts with nothing to cite again, even when an earlier turn left evidence in the
+// ledger.
 func TestMidTurnRequirementFollowsWhatTheModelCanCite(t *testing.T) {
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "1")
 	told := map[string]int{}

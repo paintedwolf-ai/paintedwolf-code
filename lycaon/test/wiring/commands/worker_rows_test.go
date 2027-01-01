@@ -7,11 +7,15 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/editorturn"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -22,6 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/turnkind"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
+	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -657,4 +662,93 @@ for sql in (%q, %q):
 `, reads, bounds, stops)))
 		stopped(t, s, results[0].Content)
 	})
+}
+
+// A chat's command names a working worker by name or by id, for an instruction
+// and for a note. A worker that the chat does not have gets nothing.
+func TestACommandNamesItsWorkerByNameOrID(t *testing.T) {
+	p := newProgramHost(t)
+	working := func(t *testing.T) (*commandProgramSession, string) {
+		t.Helper()
+		s := p.startsWorkers(t, "true", wire.CreateSessionRequest{}, "")
+		s.helper(t, false)
+		return s, s.column(t, `SELECT id FROM workers WHERE session_id = ?`)[0]
+	}
+	s, id := working(t)
+	other, otherID := working(t)
+	for _, relation := range []string{"instructions", "notes"} {
+		for how, tc := range map[string]struct {
+			worker string
+			told   bool
+		}{
+			"name":                   {"helper", true},
+			"id":                     {id, true},
+			"an unknown name":        {"nobody", false},
+			"the id of another chat": {otherID, false},
+		} {
+			t.Run(relation+" by "+how, func(t *testing.T) {
+				text := "For " + uuid.NewString()
+				got := s.runs(t, p, recordsProgram(fmt.Sprintf("INSERT INTO %s(worker_id, text) VALUES ('%s', '%s')", relation, tc.worker, text)))
+				const read = `SELECT m.body FROM worker_messages m JOIN workers w ON w.id = m.worker_id WHERE w.session_id = ?`
+				if told := slices.Contains(s.column(t, read), text); told != tc.told {
+					t.Errorf("the worker was told: %t, want %t: %s", told, tc.told, got)
+				}
+				if slices.Contains(other.column(t, read), text) {
+					t.Errorf("the worker of another chat was told: %s", got)
+				}
+			})
+		}
+	}
+}
+
+// The texts of a brief are limited together and by nothing else. A refused
+// start says how long the brief is and may be, and what the statements before
+// it in the script saved.
+func TestALongBriefStartsUntilTheWholeIsTooLong(t *testing.T) {
+	p := newProgramHost(t)
+	starts := func(goal int) string {
+		return recordsScript(fmt.Sprintf(`UPDATE plan SET state = 'done' WHERE id = 'p1';
+INSERT INTO plan(label) VALUES ('Build it');
+INSERT INTO workers(name, agent_type, scope, brief) VALUES ('reader', 'path-explorer', json_object('mode', 'read'),
+  json_object('goal', '%s', 'done_when', json_array('Read')));
+INSERT INTO plan(label) VALUES ('Show it');`, strings.Repeat("x", goal)))
+	}
+	const allow = "  - category: tool\n    pattern: workers.insert\n    effect: allow\n"
+	for _, tc := range []struct {
+		goal  int
+		fits  bool
+		added int
+	}{
+		{1281, true, 2},
+		{spawn.MaxTaskCharterRunes - len("Read"), true, 2},
+		{spawn.MaxTaskCharterRunes, false, 1},
+	} {
+		t.Run(strconv.Itoa(tc.goal), func(t *testing.T) {
+			s := p.startsWorkers(t, starts(tc.goal), wire.CreateSessionRequest{}, allow)
+			before := len(s.plan(t))
+			testutil.FailErr(t, "prompt", s.prompt(t.Context()))
+			text := s.toolText(t)
+			if started := len(s.startedWorkers(t)) == 1; started != tc.fits {
+				t.Fatalf("started = %t, want %t: %s", started, tc.fits, text)
+			}
+			if added := len(s.plan(t)) - before; added != tc.added {
+				t.Errorf("the plan got %d items, want %d: %s", added, tc.added, text)
+			}
+			wrote := guidance.RenderRowWrites([]guidance.RowWrites{{Relation: recordrelations.Plan, Changed: tc.added}})
+			if !strings.Contains(text, wrote[0]) || !strings.Contains(text, "UPDATE plan") {
+				t.Errorf("the result leaves out what the other statements did: %s", text)
+			}
+			if tc.fits {
+				return
+			}
+			for _, want := range []int{tc.goal + len("Read"), spawn.MaxTaskCharterRunes} {
+				if !strings.Contains(text, strconv.Itoa(want)) {
+					t.Errorf("the refusal does not state %d: %s", want, text)
+				}
+			}
+			if !strings.Contains(text, "INSERT INTO workers(name") {
+				t.Errorf("the refusal does not say where to continue: %s", text)
+			}
+		})
+	}
 }

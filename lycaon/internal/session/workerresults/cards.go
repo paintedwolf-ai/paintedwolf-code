@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
@@ -87,25 +88,25 @@ func (m *Cards) Ensure(ctx context.Context, parentID string, in WorkerDispatchRo
 	if _, ok := EnqueuedTaskToolMessageForJob(msgs, jobID); ok {
 		return nil
 	}
+	assistantID, call, ok := owningAssistantToolCall(msgs, in.ToolCallID)
+	if !ok || !guidance.StartsWorkerRound(call.Name) {
+		// The start has no card, or stands among what a command did. The command
+		// keeps the one result it returned, so the worker gets a card of its own.
+		in.ToolCallID = ""
+	}
 	pair, err := workerDispatchPairFrom(in)
 	if err != nil {
 		return err
 	}
-	if assistantID, call, ok := owningAssistantToolCall(msgs, in.ToolCallID); ok {
-		toolMsg := pair.Tool
-		if toolMsg.ToolResult != nil {
-			tr := *toolMsg.ToolResult
-			tr.AssistantMessageID = assistantID
-			if name := strings.TrimSpace(call.Name); name != "" && guidance.StartsWorkerRound(name) {
-				tr.Tool = name
-			}
-			if len(call.Args) > 0 {
-				tr.ToolArgs = call.Args
-			}
-			toolMsg.ToolResult = &tr
+	if in.ToolCallID != "" {
+		// A released tool's call that never got its result.
+		pair.Tool.ToolResult.AssistantMessageID, pair.Tool.ToolResult.Tool = assistantID, call.Name
+		if len(call.Args) > 0 {
+			pair.Tool.ToolResult.ToolArgs = call.Args
 		}
-		return m.transcript.Append(ctx, parentID, toolMsg)
+		return m.transcript.Append(ctx, parentID, pair.Tool)
 	}
+	pair.Assistant.Kind, pair.Tool.Kind = api.MessageKindWorkerCard, api.MessageKindWorkerCard
 	return m.transcript.Append(ctx, parentID, pair.Assistant, pair.Tool)
 }
 

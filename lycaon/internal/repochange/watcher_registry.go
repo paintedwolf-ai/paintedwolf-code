@@ -104,8 +104,9 @@ type WatchDirectory struct {
 // EnsureRoot starts watching a root.
 func EnsureRoot(ctx context.Context, root string) { processWatchers().Ensure(ctx, root) }
 
-// SeedExistingWatch registers catalog directories only when root already holds
-// an active watcher, so delayed seeding never resurrects a closed root watch.
+// SeedExistingWatch registers every folder below a root that already holds an
+// active watcher, catalog directories first, so delayed seeding never
+// resurrects a closed root watch.
 func SeedExistingWatch(ctx context.Context, root string, directories []WatchDirectory) {
 	processWatchers().SeedExisting(ctx, root, directories)
 }
@@ -127,7 +128,9 @@ type WatchCoverage struct {
 	Truncated int
 	// PolicyUnwatched counts lazy boundary roots, not unknown missing registrations.
 	PolicyUnwatched int
-	Complete        bool
+	// Complete means every folder below the root has a watch and every observer
+	// has the resync that followed, so a missing event proves no change.
+	Complete bool
 	// Proven means coverage is complete and the platform either delivers every
 	// change or says that it dropped some. macOS drops changes without a word.
 	Proven bool
@@ -369,6 +372,7 @@ func (r *watcherRegistry) SeedExisting(ctx context.Context, root string, directo
 	if w == nil {
 		return
 	}
+	w.waitOpeningReservation(ctx)
 	r.seedWatcher(ctx, key, w, directories)
 }
 
@@ -392,36 +396,21 @@ func (r *watcherRegistry) seedWatcher(ctx context.Context, key string, w *worktr
 	w.policyUnwatched = len(uniqueBoundaries)
 	w.mu.Unlock()
 	eligible := watchOrder(key, filtered)
-	// An empty catalog cannot resolve an existing coverage shortfall.
+	if !w.recursive {
+		w.registerFolders(ctx, eligible)
+		return
+	}
+	// A recursive root stream already observes every catalog directory; the
+	// only registration that can fall short is the root itself. An empty
+	// catalog cannot resolve that shortfall.
 	if len(eligible) == 0 {
 		return
 	}
 	missing := 0
-	// The root is excluded from eligible; retry it with its live descriptor cost.
 	if w.addMeasuredDir(key) != addRegistered {
 		missing++
 	}
-	// A recursive root stream already observes every catalog directory; the
-	// only registration that can fall short is the root itself.
-	if w.recursive {
-		w.setTruncated(missing)
-		return
-	}
-	for i, directory := range eligible {
-		outcome := w.addDir(directory.path, descriptors.DirectoryCost(directory.entryCount))
-		if outcome == addFailed {
-			missing++
-		}
-		if outcome == addExhausted {
-			// Everything from here on is unwatched, not merely this directory.
-			missing += len(eligible) - i
-			break
-		}
-	}
 	w.setTruncated(missing)
-	coverage := w.coverage()
-	slog.InfoContext(ctx, "worktree watch seeded",
-		"root_hash", observability.OpaqueRootHash(key), "directories", len(eligible), "watched", coverage.Watched, "unwatched", coverage.Truncated)
 }
 
 // seedCandidate is one registrable catalog directory and its sort depth.
@@ -430,6 +419,8 @@ type seedCandidate struct {
 	entryCount int
 	depth      int
 }
+
+func (c seedCandidate) cost() int { return descriptors.DirectoryCost(c.entryCount) }
 
 // watchOrder prioritizes shallow directories when capacity is limited.
 func watchOrder(root string, directories []WatchDirectory) []seedCandidate {

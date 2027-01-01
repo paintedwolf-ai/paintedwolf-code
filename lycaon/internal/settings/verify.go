@@ -32,7 +32,7 @@ type VerifyConfig struct {
 // lives in the host config dir, not the project tree.
 type VerifyStore struct {
 	mu          sync.RWMutex
-	global      *VerifyConfig
+	global      *settingsoverlay.DeviceFile[VerifyConfig]
 	detectCache map[string]VerifyDetectCandidate
 	detectPath  string
 }
@@ -57,9 +57,8 @@ func NewVerifyStoreAt(globalPath, detectPath string) (*VerifyStore, error) {
 		detectCache: loadVerifyDetectCache(detectPath),
 		detectPath:  detectPath,
 	}
-	if cfg, err := loadVerifyFile(globalPath); err == nil {
-		s.global = &cfg
-	} else if !os.IsNotExist(err) {
+	var err error
+	if s.global, err = settingsoverlay.OpenDeviceFile(globalPath, decodeVerify); err != nil {
 		return nil, err
 	}
 	return s, nil
@@ -74,12 +73,10 @@ func (s *VerifyStore) readProject(projectDir string) (VerifyConfig, bool, *Proje
 
 // Get returns the effective verify config for scope (project overlays global).
 func (s *VerifyStore) Get(scope llm.SettingsScope, projectDir string) VerifyConfig {
-	s.mu.RLock()
 	var cfg VerifyConfig
-	if s.global != nil {
-		cfg = *s.global
+	if global := s.global.Load(); global != nil {
+		cfg = *global
 	}
-	s.mu.RUnlock()
 	if scope == llm.SettingsScopeProject && projectDir != "" {
 		if proj, ok, _ := s.readProject(projectDir); ok {
 			cfg = mergeVerifyConfig(cfg, proj)
@@ -128,14 +125,6 @@ func mergeVerifyConfig(base, overlay VerifyConfig) VerifyConfig {
 func normalizeVerifyConfig(cfg VerifyConfig) VerifyConfig {
 	cfg.Test = strings.TrimSpace(cfg.Test)
 	return cfg
-}
-
-func loadVerifyFile(path string) (VerifyConfig, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return VerifyConfig{}, err
-	}
-	return decodeVerify(data)
 }
 
 func decodeVerify(data []byte) (VerifyConfig, error) {

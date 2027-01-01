@@ -98,6 +98,14 @@ func withExclusiveProject(stateRoot, branchRoot string, fn func(*os.Root) error)
 
 // RebuildWorkerWorkspace materializes a saved overlay without a serving adapter.
 func (m *Manager) RebuildWorkerWorkspace(ctx context.Context, branchRoot string, restore func(ctx context.Context, layout SandboxLayout, branchRoot string) error) (SandboxLayout, error) {
+	release, present, err := m.holdRebuild(ctx, branchRoot)
+	if err != nil {
+		return SandboxLayout{}, err
+	}
+	defer release()
+	if present {
+		return LoadBranchLayout(branchRoot)
+	}
 	return m.rebuildWorkerWorkspace(ctx, branchRoot, adapter.PreparationMaterialized, nil, restore, func(branchRoot string) error {
 		project, err := openBranchProject(m.placement.stateRoot, branchRoot, false)
 		if err != nil {

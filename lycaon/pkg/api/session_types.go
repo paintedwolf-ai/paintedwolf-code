@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -758,12 +759,25 @@ func (t *ToolResult) MayHaveChangedFiles() bool {
 	return t.ChangedFiles() || t != nil && t.FilesChangedUnknown
 }
 
+// StartedWorkers lists the workers that the call gave a round.
+func (t *ToolResult) StartedWorkers() []WorkerDispatch {
+	if t == nil {
+		return nil
+	}
+	started := slices.Clone(t.WorkerStarts)
+	if t.Dispatch != nil {
+		started = append(started, *t.Dispatch)
+	}
+	return slices.DeleteFunc(started, func(d WorkerDispatch) bool { return strings.TrimSpace(d.WorkerID) == "" })
+}
+
 // HasDurableEffect reports whether the result records an effect that
-// outlives the call: a worker dispatch, an overlay promotion, a recorded
+// outlives the call: a changed record, a worker dispatch, an overlay promotion, a recorded
 // verdict, or file changes and their previews. Failed calls can still carry
 // these. A field that records a new durable effect belongs here.
 func (t *ToolResult) HasDurableEffect() bool {
 	return t != nil && (t.Dispatch != nil ||
+		len(t.RecordsChanged) > 0 ||
 		t.OverlayPromotion != nil ||
 		t.Verdict != nil ||
 		t.ChangedFiles() || len(t.FileEdits) > 0 || t.FileEditsOmitted > 0 ||

@@ -31,11 +31,12 @@ var ErrUnknownName = errors.New("no database with that name in this view")
 // it can never accept.
 var ErrUnmanagedOperand = fmt.Errorf("%w: not a session database address", ErrUnknownName)
 
-// RecordsWrite returns the object a refused records write named.
-func RecordsWrite(err error) (string, bool) {
+// RecordsWrite returns the object a refused records write named, and whether a
+// worker tried to change what only its coordinator may.
+func RecordsWrite(err error) (target string, onlyCoordinator bool) {
 	var denied *admit.Refusal
 	if errors.As(err, &denied) && denied.Records {
-		return denied.Target, true
+		return denied.Target, denied.OnlyCoordinator
 	}
 	return "", false
 }
@@ -364,6 +365,9 @@ func prepareError(tokens []string, err error) error {
 	}
 	if depth != 0 {
 		return classify(Syntax, err)
+	}
+	if count := miscounted(tokens); count != nil {
+		return classify(ValueCount, errors.Join(count, err))
 	}
 	return classify(UnknownObject, err)
 }

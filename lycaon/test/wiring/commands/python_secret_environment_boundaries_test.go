@@ -112,7 +112,7 @@ sys.exit(0 if grade.verdict == "pass" else 1)
 	}
 }
 
-// Start a review of a sealed implementer result through the coordinator task tool.
+// Start a review of a sealed implementer result by row.
 func enqueuePythonSubjectReviewer(t *testing.T, run *secretSinkRun, parent *api.Session) string {
 	t.Helper()
 	h := run.h
@@ -122,12 +122,12 @@ func enqueuePythonSubjectReviewer(t *testing.T, run *secretSinkRun, parent *api.
 		t.Helper()
 		tc := h.CoordinatorToolContext(t, ctx, parent, run.dir)
 		tc.Effects.Out = &tools.ToolInvocationOut{}
-		_, err := h.StartWorker(t, tc, args)
+		row, err := h.StartWorker(t, tc, args)
 		testutil.FailErr(t, "start worker", err)
-		if tc.Effects.Out.Dispatch == nil {
-			t.Fatal("task returned no dispatch")
+		if row.JobID == "" {
+			t.Fatal("the started worker has no job")
 		}
-		return tc.Effects.Out.Dispatch.WorkerID
+		return row.JobID
 	}
 	run.seed(t, "subject.txt", "original\n")
 	run.script.Steps = []wiring.CitableStep{

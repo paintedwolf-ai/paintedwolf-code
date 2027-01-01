@@ -4,12 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcescope"
@@ -466,5 +469,197 @@ func TestChangesPastTheBeforeImageLimitsKeepTheirRecordACFL18(t *testing.T) {
 				t.Fatalf("before versions: %d stored, %d metadata only; want 1 and %d", stored, metadataOnly, files-1)
 			}
 		})
+	}
+}
+
+// storeWrites counts rows that source tables gain, lose or rewrite from now on.
+func storeWrites(t *testing.T, database db.Handle) func() int {
+	t.Helper()
+	ctx := t.Context()
+	rows, err := database.QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'source_%'`)
+	testutil.FailErr(t, "list source tables", err)
+	var tables []string
+	for rows.Next() {
+		var name string
+		testutil.FailErr(t, "read table name", rows.Scan(&name))
+		tables = append(tables, name)
+	}
+	testutil.FailErr(t, "read table names", errors.Join(rows.Err(), rows.Close()))
+	_, err = database.ExecContext(ctx, `CREATE TABLE counted_writes (n INTEGER NOT NULL)`)
+	testutil.FailErr(t, "create counter", err)
+	_, err = database.ExecContext(ctx, `INSERT INTO counted_writes VALUES (0)`)
+	testutil.FailErr(t, "start counter", err)
+	for _, table := range tables {
+		for _, kind := range []string{"INSERT", "UPDATE", "DELETE"} {
+			_, err := database.ExecContext(ctx, fmt.Sprintf(
+				`CREATE TRIGGER counted_%s_%s AFTER %s ON %s BEGIN UPDATE counted_writes SET n = n + 1; END`, table, kind, kind, table))
+			testutil.FailErr(t, "count writes to "+table, err)
+		}
+	}
+	return func() int {
+		var n int
+		testutil.FailErr(t, "read counter", database.QueryRowContext(ctx, `SELECT n FROM counted_writes`).Scan(&n))
+		return n
+	}
+}
+
+// What a command stores does not grow with the files it left alone, in the project
+// or in a folder outside it.
+func TestACommandThatChangesNothingStoresNothingPerFile(t *testing.T) {
+	stored := func(files int) int {
+		store, ctx, root := openLedgerOnDisk(t)
+		insertChat(t, store, ctx, "s1", "")
+		dir := outsideDir(t)
+		for i := range files {
+			writeRootFile(t, root, fmt.Sprintf("in/%d.txt", i), fmt.Sprintf("in %d\n", i))
+			writeRootFile(t, dir, fmt.Sprintf("out/%d.txt", i), fmt.Sprintf("out %d\n", i))
+		}
+		closeAndSettle(t, ctx, openOutsideWindow(t, store, ctx, root, dir))
+		written := storeWrites(t, store.sqlDB)
+		window := openOutsideWindow(t, store, ctx, root, dir)
+		if got := len(windowPins(t, store, ctx, window)); got != 2*files {
+			t.Fatalf("before-images kept = %d, want %d", got, 2*files)
+		}
+		closeAndSettle(t, ctx, window)
+		return written()
+	}
+	if few, many := stored(2), stored(40); few != many {
+		t.Fatalf("rows written beside 2 files = %d, beside 40 = %d", few, many)
+	}
+}
+
+// What a command changed beyond the project before the app stopped is recorded at
+// the next start without naming a command, before the next command there begins.
+func TestAStopDuringACommandLeavesItsOutsideChangesToNobody(t *testing.T) {
+	ledger := openDiskLedger(t)
+	store, ctx, root := ledger.store, t.Context(), ledger.root
+	insertChat(t, store, ctx, "s1", "")
+	dir, parent := outsideDir(t), outsideDir(t)
+	absent, exact := filepath.Join(parent, "made"), filepath.Join(parent, "exact.conf")
+	writeRootFile(t, dir, "first.txt", "one\n")
+	writeRootFile(t, dir, "second.txt", "one\n")
+	writeRootFile(t, parent, "exact.conf", "a = 1\n")
+	stopped, err := store.Commands.OpenCommandWindow(ctx, CommandWindowInput{
+		ProjectID: "p1", Roots: onDiskRoots(root), SessionID: "s1", Turn: 3, ToolName: "command",
+		Outside: []OutsideRootSpec{{Path: dir}, {Path: absent}, {Path: exact, ExactFile: true, Explicit: true}},
+	})
+	testutil.FailErr(t, "open command window", err)
+	writeRootFile(t, dir, "first.txt", "by the stopped command\n")
+	writeRootFile(t, absent, "new.txt", "made\n")
+	writeRootFile(t, parent, "exact.conf", "a = 2\n")
+
+	restarted := New(ledger.sqlDB, ledger.contentDir, Timing{})
+	_, err = restarted.Snapshots.Sweep(ctx, time.Now().Add(time.Hour))
+	testutil.FailErr(t, "sweep file lists", err)
+	testutil.FailErr(t, "sweep contents", restarted.Retention.SweepBlobs(ctx))
+	next := openOutsideWindow(t, restarted, ctx, root, dir)
+	writeRootFile(t, dir, "second.txt", "by the next command\n")
+	testutil.FailErr(t, "record the rest", restarted.Commands.RecordInterruptedFolders(ctx))
+	closeAndSettle(t, ctx, next)
+
+	effects := newestEffects(t, restarted, ctx)
+	for _, path := range []string{filepath.Join(dir, "first.txt"), filepath.Join(absent, "new.txt"), exact} {
+		wantOutsideEffect(t, effects, outsideRel(t, path))
+	}
+	if effect := effects[outsideRel(t, filepath.Join(dir, "second.txt"))]; effect.CommandWindowID != next.ID {
+		t.Fatalf("second.txt effect = %+v, want the next command's", effect)
+	}
+	comparison, err := restarted.Comparisons.CompareEffect(ctx, "p1", effects[outsideRel(t, filepath.Join(dir, "first.txt"))].ID)
+	testutil.FailErr(t, "compare", err)
+	if comparison.Before.Content != "one\n" || comparison.After.Content != "by the stopped command\n" {
+		t.Fatalf("first.txt = %+v", comparison)
+	}
+	if left := heldStarts(t, restarted, ctx, stopped.ID); left != 0 {
+		t.Fatalf("starts left after every folder was compared = %d", left)
+	}
+}
+
+// A folder that cannot be read after the stop says so and is compared at a later
+// start instead of passing for unchanged.
+func TestAnUnreadableFolderKeepsItsInterruptedStart(t *testing.T) {
+	ledger := openDiskLedger(t)
+	store, ctx, root := ledger.store, t.Context(), ledger.root
+	insertChat(t, store, ctx, "s1", "")
+	dir := outsideDir(t)
+	writeRootFile(t, dir, "edit.txt", "one\n")
+	stopped := openOutsideWindow(t, store, ctx, root, dir)
+	writeRootFile(t, dir, "edit.txt", "two\n")
+	restart := func() *Store { return New(ledger.sqlDB, ledger.contentDir, Timing{}) }
+
+	away := dir + ".away"
+	testutil.FailErr(t, "take the folder away", os.Rename(dir, away))
+	first := restart()
+	testutil.FailErr(t, "compare without the folder", first.Commands.RecordInterruptedFolders(ctx))
+	coverage := storedCoverage(t, first, ctx, stopped.ID)[outsideKey(outsideRoot(t, first, ctx), outsideRel(t, dir))]
+	if coverage.State != api.SourceWindowCoverageNotObserved || heldStarts(t, first, ctx, stopped.ID) != 1 {
+		t.Fatalf("an unreadable folder = %+v with %d starts", coverage, heldStarts(t, first, ctx, stopped.ID))
+	}
+
+	testutil.FailErr(t, "bring the folder back", os.Rename(away, dir))
+	second := restart()
+	testutil.FailErr(t, "compare the folder", second.Commands.RecordInterruptedFolders(ctx))
+	wantOutsideEffect(t, newestEffects(t, second, ctx), outsideRel(t, filepath.Join(dir, "edit.txt")))
+	if left := heldStarts(t, second, ctx, stopped.ID); left != 0 {
+		t.Fatalf("starts left = %d", left)
+	}
+}
+
+// Content that was never kept is gone for good. The next start records the change
+// without it and lets go of the file list, rather than trying again for ever.
+func TestAnInterruptedStartWithoutItsContentIsSettledOnce(t *testing.T) {
+	ledger := openDiskLedger(t)
+	store, ctx, root := ledger.store, t.Context(), ledger.root
+	insertChat(t, store, ctx, "s1", "")
+	dir := outsideDir(t)
+	writeRootFile(t, dir, "edit.txt", "one\n")
+	writeRootFile(t, dir, "gone.txt", "one\n")
+	store.Commands.retention.files = 0
+	stopped := openOutsideWindow(t, store, ctx, root, dir)
+	writeRootFile(t, dir, "edit.txt", "two\n")
+	testutil.FailErr(t, "remove a file", os.Remove(filepath.Join(dir, "gone.txt")))
+
+	restarted := New(ledger.sqlDB, ledger.contentDir, Timing{})
+	testutil.FailErr(t, "record the change", restarted.Commands.RecordInterruptedFolders(ctx))
+	if left := heldStarts(t, restarted, ctx, stopped.ID); left != 0 {
+		t.Fatalf("starts left = %d", left)
+	}
+	effects := newestEffects(t, restarted, ctx)
+	for _, name := range []string{"edit.txt", "gone.txt"} {
+		rel := outsideRel(t, filepath.Join(dir, name))
+		wantOutsideEffect(t, effects, rel)
+		comparison, err := restarted.Comparisons.CompareEffect(ctx, "p1", effects[rel].ID)
+		testutil.FailErr(t, "compare "+name, err)
+		if before := comparison.Before; before.Content != "" || before.Availability == api.SourceContentAvailabilityAvailable {
+			t.Errorf("%s before the command = %+v, want content that is not available", name, before)
+		}
+	}
+}
+
+// A command waits for what an interrupted one left in its own folder, not for the
+// comparison of another folder.
+func TestACommandDoesNotWaitForAnotherInterruptedFolder(t *testing.T) {
+	ledger := openDiskLedger(t)
+	store, ctx, root := ledger.store, t.Context(), ledger.root
+	insertChat(t, store, ctx, "s1", "")
+	slow, other := outsideDir(t), outsideDir(t)
+	stopped := openOutsideWindow(t, store, ctx, root, slow)
+
+	restarted := New(ledger.sqlDB, ledger.contentDir, Timing{})
+	reached, release := make(chan struct{}, 1), make(chan struct{})
+	installSnapshots(restarted, &faultySnapshots{fail: func(_ int, folder string) (sourcesnapshot.Snapshot, error, bool) {
+		if folder == slow {
+			reached <- struct{}{}
+			<-release
+		}
+		return sourcesnapshot.Snapshot{}, nil, false
+	}})
+	compared := make(chan error, 1)
+	go func() { compared <- restarted.Commands.RecordInterruptedFolders(ctx) }()
+	testutil.Receive(t, "the slow folder is being compared", reached)
+	closeAndSettle(t, ctx, openOutsideWindow(t, restarted, ctx, root, other))
+	close(release)
+	testutil.FailErr(t, "compare the slow folder", testutil.Receive(t, "the slow folder is compared", compared))
+	if left := heldStarts(t, restarted, ctx, stopped.ID); left != 0 {
+		t.Fatalf("starts left = %d", left)
 	}
 }

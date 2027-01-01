@@ -343,7 +343,6 @@ func satisfyWorkerCycleAndAdvance(t *testing.T, h *Harness, ctx context.Context,
 	bridge := &worker.SessionOutcomeBridge{
 		Workers: h.Sessions.Manager.Coordinator.Workers,
 		Results: h.Sessions.Manager.Workers.Results,
-		Closure: h.Sessions.Manager.Coordinator.ProgressClosure,
 	}
 	for i := range legs {
 		claimed, err := h.Workers.Queue.ClaimNext(ctx, worker.ClaimRequest{

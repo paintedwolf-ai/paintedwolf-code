@@ -25,15 +25,16 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func taskCallArgs(agentType, goal string) map[string]any {
-	return map[string]any{
-		"agent_type": agentType,
-		"brief":      map[string]any{"goal": goal, "done_when": []any{"Return grounded results."}},
-	}
+// startWorkerArgs are the arguments of a command that starts a worker by a row.
+func startWorkerArgs(agentType, goal string) map[string]any {
+	return map[string]any{"command": "sqlite3 \"$db/records.db\" \"INSERT INTO workers (agent_type, goal) VALUES ('" + agentType + "', '" + goal + "')\""}
 }
 
+// startsWorker records what the start of a worker by a row leaves on its call.
+func startsWorker(ctx tools.ToolContext) { ctx.Effects.Out.RecordOperation("workers.insert") }
+
 // workersLoaded models a chat whose turn ledger already loaded the worker
-// tools, so dispatch tests exercise task on the investigate surface the way a
+// tools, so dispatch tests start workers on the investigate surface the way a
 // coordinator that predicted or requested delegation would see it.
 // deliveringWorkerReading keeps a worker outcome owed, so the cycle never idles.
 func deliveringWorkerReading(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
@@ -42,7 +43,7 @@ func deliveringWorkerReading(context.Context, *api.Session) (workeroutcomes.Pare
 
 func workersLoaded(string) map[string]bool {
 	out := map[string]bool{}
-	for _, name := range []string{"task", "pack_board", "worker_cancel", "command", "restore_version", "read"} {
+	for _, name := range []string{"command", "restore_version", "read"} {
 		out[name] = true
 	}
 	return out
@@ -116,22 +117,15 @@ func TestPartialDispatchRepairsFailedPeerWhileAcceptedWorkerRuns(t *testing.T) {
 	testutil.FailErr(t, "create coordinator", err)
 	reg := tools.NewDefaultRegistry()
 	accepted := map[string]int{}
-	testutil.FailErr(t, "register task", reg.Register("task", func(_ context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
-		goal := args["goal"].(string)
-		accepted[goal]++
-		tctx.Effects.Out.Dispatch = &api.WorkerDispatch{WorkerID: goal}
-		return "queued " + goal, nil
-	}))
 	wakes := loopwake.NewLoopEngine()
 	wakes.SetDeps(loopwake.LoopDeps{GetSession: storage.Sessions.Get, ParentWorkerReading: deliveringWorkerReading})
 	t.Cleanup(func() { wakes.ForgetSession(context.Background(), sess.ID) })
-	registerParkingCommand(t, reg, wakes, sess.ID)
-	backend, ui, repaired := taskCallArgs("implementer", "backend"), taskCallArgs("implementer", "ui"), taskCallArgs("implementer", "ui")
-	backend["goal"], ui["goal"], repaired["goal"] = "backend", "ui", "ui"
+	registerParkingCommand(t, reg, wakes, sess.ID, func(goal string) { accepted[goal]++ })
+	backend, ui, repaired := map[string]any{"start": "backend"}, map[string]any{"start": "ui"}, map[string]any{"start": "ui"}
 	ui["invalid"] = true
 	client := &sequentialLLMClient{completions: []*modelcall.Completion{
-		{ToolCalls: []api.ToolCall{{ID: "backend", Name: "task", Args: backend}, {ID: "ui-invalid", Name: "task", Args: ui}}},
-		{ToolCalls: []api.ToolCall{{ID: "ui-fixed", Name: "task", Args: repaired}}},
+		{ToolCalls: []api.ToolCall{{ID: "backend", Name: "command", Args: backend}, {ID: "ui-invalid", Name: "command", Args: ui}}},
+		{ToolCalls: []api.ToolCall{{ID: "ui-fixed", Name: "command", Args: repaired}}},
 		{ToolCalls: []api.ToolCall{{ID: "wait", Name: "command", Args: map[string]any{"command": "wait"}}}},
 	}}
 	deps := promptloop.StoreDeps(storage)
@@ -163,7 +157,7 @@ func TestPartialDispatchRepairsFailedPeerWhileAcceptedWorkerRuns(t *testing.T) {
 			paired = true
 		}
 		if msg.ToolResult != nil {
-			success = success || msg.ToolResult.Dispatch != nil && msg.ToolResult.Dispatch.WorkerID == "backend"
+			success = success || msg.ToolResult.ToolCallID == "backend" && msg.ToolResult.Outcome == api.ToolResultOutcomeCompleted
 			rejected = rejected || msg.ToolResult.ToolCallID == "ui-invalid" && msg.ToolResult.Outcome == api.ToolResultOutcomeRejected
 		}
 	}
@@ -172,10 +166,10 @@ func TestPartialDispatchRepairsFailedPeerWhileAcceptedWorkerRuns(t *testing.T) {
 	}
 	offered := false
 	for _, tool := range retry.Tools {
-		offered = offered || tool.Name == "task"
+		offered = offered || tool.Name == "command"
 	}
 	if !offered {
-		t.Fatal("running-worker surface hides task repair")
+		t.Fatal("running-worker surface hides the command that repairs the start")
 	}
 }
 
@@ -204,19 +198,15 @@ func TestDispatchContinuesUntilExplicitWait(t *testing.T) {
 				}))
 			}
 			accepted := map[string]int{}
-			testutil.FailErr(t, "register task", reg.Register("task", func(_ context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
+			registerParkingCommand(t, reg, wakes, sess.ID, func(role string) {
 				if wakes.Waits.IsSleeping(sess.ID) {
 					t.Error("dispatch parked the coordinator before independent work was started")
 				}
-				role := args["agent_type"].(string)
 				accepted[role]++
-				tctx.Effects.Out.Dispatch = &api.WorkerDispatch{WorkerID: role}
-				return "accepted", nil
-			}))
-			registerParkingCommand(t, reg, wakes, sess.ID)
+			})
 			calls := []api.ToolCall{
-				{ID: "comparison", Name: "task", Args: taskCallArgs("web-researcher", "Compare codebase sizes using current external sources")},
-				{ID: "composition", Name: "task", Args: taskCallArgs("repo-researcher", "Explain the local codebase composition and growth")},
+				{ID: "comparison", Name: "command", Args: map[string]any{"start": "web-researcher"}},
+				{ID: "composition", Name: "command", Args: map[string]any{"start": "repo-researcher"}},
 			}
 			responses := []*modelcall.Completion{{ToolCalls: calls[:1]}}
 			if tc.workers == 2 {
@@ -254,13 +244,19 @@ func TestDispatchContinuesUntilExplicitWait(t *testing.T) {
 	}
 }
 
-// registerParkingCommand registers a command that parks its program until a worker reports.
-func registerParkingCommand(t *testing.T, reg *tools.DefaultRegistry, wakes *loopwake.LoopEngine, sessionID string) {
+// registerParkingCommand registers a command that starts the worker named by start,
+// and without one parks its program until a worker reports.
+func registerParkingCommand(t *testing.T, reg *tools.DefaultRegistry, wakes *loopwake.LoopEngine, sessionID string, started func(string)) {
 	t.Helper()
 	database := testdbfixture.Open(t, "waits.db")
 	testdbseed.InsertSession(t, database, sessionID, testdbseed.DefaultProjectID)
 	wakes.Subscriptions.Connect(loopwake.WaitDeps{Store: &awaitstore.Store{DB: database}})
-	testutil.FailErr(t, "register command", reg.Register("command", func(ctx context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
+	testutil.FailErr(t, "register command", reg.Register("command", func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
+		if worker, ok := args["start"].(string); ok {
+			started(worker)
+			startsWorker(tctx)
+			return "started " + worker, nil
+		}
 		tctx.Identity.ProjectID = testdbseed.DefaultProjectID
 		_, err := loopwake.ProgramParking{Subscriptions: wakes.Subscriptions}.ParkProgram(ctx, tctx, tools.ProgramPark{
 			ProgramID: "program", Reason: "wait", Claim: func() bool { return true }, OnWorkers: func() bool { return true },
@@ -276,11 +272,11 @@ func assertRunningWorkerTools(t *testing.T, request modelcall.CompletionRequest)
 	for _, tool := range request.Tools {
 		available[tool.Name] = true
 	}
-	if !available["task"] || !available["command"] || available["write"] {
+	if !available["command"] || available["write"] {
 		t.Fatalf("running-worker surface has incorrect tools: %v", available)
 	}
 	for _, message := range request.Messages {
-		if message.ToolResult != nil && message.ToolResult.Dispatch != nil {
+		if message.ToolResult != nil && message.ToolResult.Tool == "command" && message.ToolResult.Outcome == api.ToolResultOutcomeCompleted {
 			return
 		}
 	}

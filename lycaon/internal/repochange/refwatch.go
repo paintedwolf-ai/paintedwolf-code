@@ -32,6 +32,8 @@ type refObserver struct {
 	layout     layoutState
 	// asked counts the callers that wanted a look, answered those that got it.
 	asked, answered uint64
+	// position tells a branch that moved elsewhere from this checkout moving.
+	position lastPosition
 	// moving is the kind the running timer will report.
 	moving   Kind
 	timer    *time.Timer
@@ -143,6 +145,7 @@ func (w *refObserver) look(ctx context.Context, asked uint64) (*repositoryRefs, 
 	}
 	if before != layoutUnread && to != from {
 		// Everything the root said about Git was about another checkout, or none.
+		w.position.note(checkoutPosition{})
 		changes = append(changes, refChange{reader: w, kind: HeadMoved})
 		if from.gitDir != to.gitDir || from.commonDir != to.commonDir || from.worktreesDir != to.worktreesDir {
 			changes = append(changes, refChange{reader: w, kind: IndexChanged})
@@ -244,7 +247,8 @@ func (w *refObserver) tell(ctx context.Context, kind Kind) {
 }
 
 // schedule reports kind after the writes of one Git command. HeadMoved includes
-// what RefsChanged says, so one event covers both.
+// what RefsChanged says, so one event covers both. A branch that moved while this
+// checkout stayed is RefsChanged.
 func (w *refObserver) schedule(ctx context.Context, kind Kind) {
 	if kind == 0 {
 		return
@@ -282,9 +286,24 @@ func (w *refObserver) schedule(ctx context.Context, kind Kind) {
 		}
 		w.mu.Unlock()
 		if current {
+			if kind == HeadMoved && !w.movedSinceTold() {
+				kind = RefsChanged
+			}
 			Notify(deliveryCtx, Event{ProjectDir: w.root, Kind: kind, Source: SourceWatcher})
 		}
 	})
+}
+
+// movedSinceTold reports whether the checkout stands elsewhere than when its
+// observers were last told so.
+func (w *refObserver) movedSinceTold() bool {
+	w.mu.Lock()
+	surfaces, known := w.surfaces, w.repository != nil
+	w.mu.Unlock()
+	if !known {
+		return true
+	}
+	return w.position.note(surfaces.position(w.repositories.readFile))
 }
 
 func (w *refObserver) close() {

@@ -3,12 +3,13 @@ package webresearch
 import (
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/credentialstore"
 	"path/filepath"
 	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/credentialstore"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/webindex"
@@ -298,7 +299,7 @@ providers:
 	cfg, openErr := OpenConfigStore(filepath.Join(t.TempDir(), "web-research-config.yaml"))
 	testutil.FailErr(t, "open web research store", openErr)
 	testutil.FailErr(t, "ApplyPrefs", cfg.ApplyPrefs(nil, nil, nil, []string{}))
-	cfg, openErr = OpenConfigStore(cfg.path)
+	cfg, openErr = OpenConfigStore(cfg.file.Path())
 	testutil.FailErr(t, "open web research store", openErr)
 	s := DefaultSettings(nil, cfg, cat)
 	if len(s.EnabledProviders) != 0 {

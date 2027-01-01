@@ -257,7 +257,7 @@ export function recordWorkerTreeRows(
     if (row.kind !== "file") continue;
     const workspaceKey = (row.address.workspace_key || row.workspace_key || "").trim();
     const rootId = row.address.root_id?.trim() ?? "";
-    const path = row.address.path?.trim() ?? "";
+    const path = row.address.path ?? "";
     if (!workspaceKey || !rootId || !path || path === ".") continue;
     const key = workerFileChangeKey(workspaceKey, rootId, path);
     const next: WorkerFileChangeFact = {
@@ -289,7 +289,7 @@ export function workerFileChangeFact(
   revision();
   const wsKey = workspaceKey?.trim();
   const rid = rootId?.trim();
-  const rel = path?.trim();
+  const rel = path;
   if (!wsKey || !rid || !rel) return undefined;
   return byProject.get(projectId.trim())?.fileChanges.get(workerFileChangeKey(wsKey, rid, rel));
 }

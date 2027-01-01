@@ -36,7 +36,7 @@ scenarios:
     vars:
       retired_tool: state_update
       retired_site: profile "acme_worker" grant
-      successor: [workflow_advance, workflow_transition]
+      successor: [command]
   - id: retired_tool_to_host_content
     vars:
       retired_tool: state_query

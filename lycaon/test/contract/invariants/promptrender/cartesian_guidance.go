@@ -166,7 +166,10 @@ func renderReachBoundGuidance(
 		cases = append(cases, struct {
 			ref  string
 			data map[string]any
-		}{"enrich/worker-repositories", data})
+		}{"enrich/worker-repositories", data}, struct {
+			ref  string
+			data map[string]any
+		}{"enrich/worker-repositories-unlisted", unlistedRepositories(data)})
 	}
 	for i, tc := range cases {
 		out, err := gr.RenderWithReach(ctx, auth.Reach, tc.ref, tc.data)

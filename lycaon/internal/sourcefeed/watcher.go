@@ -42,7 +42,7 @@ type ExternalBatch struct {
 	Changes   []Change
 	Resync    bool
 	HeadMoved bool
-	// RefsChanged means a tag or a remote branch changed.
+	// RefsChanged means a tag, a remote branch or another checkout's branch changed.
 	RefsChanged bool
 }
 

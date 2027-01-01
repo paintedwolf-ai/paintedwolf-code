@@ -454,6 +454,14 @@ func TestWindowRowRecordsItsOwnClockPosition(t *testing.T) {
 	}
 }
 
+func heldStarts(t *testing.T, store *Store, ctx context.Context, id string) int {
+	t.Helper()
+	var count int
+	testutil.FailErr(t, "count starts", store.sqlDB.QueryRowContext(ctx,
+		`SELECT count(*) FROM source_command_window_starts WHERE window_id = ?`, id).Scan(&count))
+	return count
+}
+
 // A window retains the before-images git and history cannot answer for
 // only until it settles; what it admitted lives on as versions.
 func TestCommandWindowReleasesItsStartRetentionWhenSettled(t *testing.T) {
@@ -462,20 +470,17 @@ func TestCommandWindowReleasesItsStartRetentionWhenSettled(t *testing.T) {
 	writeRootFile(t, root, "same.txt", "same\n")
 
 	window := openTestWindow(t, store, ctx, root, "make gen")
-	pins := func() int {
-		var count int
-		testutil.FailErr(t, "count window objects", store.sqlDB.QueryRowContext(ctx,
-			`SELECT count(*) FROM source_command_window_objects WHERE window_id = ?`, window.ID).Scan(&count))
-		return count
-	}
-	if got := pins(); got != 2 {
+	if got := len(windowPins(t, store, ctx, window)); got != 2 {
 		t.Fatalf("retained objects while open = %d, want 2", got)
+	}
+	if got := heldStarts(t, store, ctx, window.ID); got != 1 {
+		t.Fatalf("file lists held while open = %d, want 1", got)
 	}
 	writeRootFile(t, root, "gen.txt", "after\n")
 	deliverWrites(ctx, root, "gen.txt")
 	closeAndSettle(t, ctx, window)
-	if got := pins(); got != 0 {
-		t.Fatalf("retained objects after settle = %d, want 0", got)
+	if got := heldStarts(t, store, ctx, window.ID); got != 0 {
+		t.Fatalf("file lists held after settle = %d, want 0", got)
 	}
 	testutil.FailErr(t, "maintain blobs", store.Retention.SweepBlobs(ctx))
 

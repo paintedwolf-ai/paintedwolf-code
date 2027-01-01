@@ -2,6 +2,7 @@ package toolexecution
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -24,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/recordaccess"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // RecordWrites is what the calls of an executor make record relations writable with.
@@ -173,9 +175,30 @@ func noteRows(out *tools.ToolInvocationOut, requests []recordrelations.WriteRequ
 			out.RecordWritten(string(part.Rows[i].Relation))
 			if i < len(requests) {
 				out.RecordOperation(requests[i].Operation)
+				noteWorkerStart(out, requests[i].Operation, part.Rows[i])
 			}
 		}
 	}
+}
+
+// noteWorkerStart states the worker that a row gave a round. An instruction to a
+// worker that still works joins its round and starts none.
+func noteWorkerStart(out *tools.ToolInvocationOut, operation string, row recordcommits.RowResult) {
+	op, _ := recordrelations.OperationNamed(operation)
+	joins := op.Is(recordrelations.FactContinuesWorker) && row.Outcome != string(api.WorkerInstructOutcomeStarted)
+	if row.JobID == "" || joins || !recordrelations.InvocationClassesOf(operation).StartsRound {
+		return
+	}
+	started := api.WorkerDispatch{WorkerID: row.JobID}
+	var facts struct {
+		Worker         string `json:"worker"`
+		AgentType      string `json:"agent_type"`
+		ChildSessionID string `json:"child_session_id"`
+	}
+	if json.Unmarshal(row.Facts, &facts) == nil {
+		started.Label, started.AgentType, started.ChildSessionID = facts.Worker, facts.AgentType, facts.ChildSessionID
+	}
+	out.RecordWorkerStart(started)
 }
 
 // noteEnd states what the end part of a commit wrote and what it did to the turn.

@@ -107,7 +107,18 @@ func TestPlanOptionTitlesAreFrozen(t *testing.T) {
 			if ttl == 0 {
 				ttl = offer.Grant.TTLSeconds
 			}
-			checkDurationTitleAssociation(t, label, hitl.ApprovalOptionLease, offer.Rung, offer.Scope, offer.Title, ttl)
+			title := offer.Title
+			// A grant of every command of a kind says so on its button.
+			if category := offer.Grant.Predicate.Category; category == hitl.ApprovalGrantCategoryExecutionCapability || category == hitl.ApprovalGrantCategoryDirectIP {
+				bare := map[string]string{offer.Grant.Predicate.ChatTitle(): hitl.TitleAllowForThisChat, offer.Grant.Predicate.DayTitle(): hitl.TitleAllowFor1Day}[title]
+				if !offer.Disabled && (bare == "" || bare == title) {
+					t.Fatalf("%s: the choice %q does not say that it covers %q", label, title, offer.Coverage)
+				}
+				if bare != "" {
+					title = bare
+				}
+			}
+			checkDurationTitleAssociation(t, label, hitl.ApprovalOptionLease, offer.Rung, offer.Scope, title, ttl)
 			if offer.Grant.Title != "" && offer.Grant.Title != offer.Title {
 				t.Fatalf("%s: rung %q grant title %q differs from offer title %q", label, offer.Rung, offer.Grant.Title, offer.Title)
 			}
@@ -164,6 +175,26 @@ func TestPlanOptionTitlesAreFrozen(t *testing.T) {
 		ActionDigest: "action-a", RequestDigest: "req-a", ConfinementDigest: "conf-a",
 		DeclaredDestinations: []string{"udp://1.2.3.4:123"}, CommandSummary: "ntpdate",
 	}))
+
+	for capability, open := range map[hitl.ExecutionCapability]func(*hitl.ActionExecution){
+		hitl.ExecutionCapabilityHostExecution:   func(e *hitl.ActionExecution) { e.Contained.HostExecution = true },
+		hitl.ExecutionCapabilityProcessControl:  func(e *hitl.ActionExecution) { e.Contained.ProcessControl = true },
+		hitl.ExecutionCapabilityCredentialStore: func(e *hitl.ActionExecution) { e.Contained.CredentialStore = true },
+		hitl.ExecutionCapabilityProcessList:     func(e *hitl.ActionExecution) { e.ProcessAccess = gate.ProcessAccessList },
+		hitl.ExecutionCapabilityProcessSignal:   func(e *hitl.ActionExecution) { e.ProcessAccess = gate.ProcessAccessSignal },
+	} {
+		opened := cmd
+		open(&opened.Execution)
+		offers, err := approvals.GrantOffers(opened, &hitl.ApprovalResult{Decision: &gate.Decision{
+			Primary: api.GateUnobservedChannel,
+			Cited:   []gate.Fact{{Gate: api.GateUnobservedChannel, Key: gate.FactBoundaryExecution, Value: string(capability), Source: "host"}},
+		}})
+		testutil.FailErr(t, "build approval offers", err)
+		if len(offers) == 0 || offers[0].Grant.Predicate.Pattern != string(capability) {
+			t.Fatalf("offers for %s = %+v", capability, offers)
+		}
+		checkOffers(string(capability), offers)
+	}
 
 	hr := action
 	hr.Resources.HostResources = []string{"camera"}

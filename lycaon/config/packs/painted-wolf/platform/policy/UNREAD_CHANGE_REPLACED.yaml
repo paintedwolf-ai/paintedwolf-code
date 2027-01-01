@@ -3,18 +3,18 @@ id: UNREAD_CHANGE_REPLACED
 kind: policy
 on: tool.post_invoke
 selector: {}
-requires_facts: [paintedwolf.changed_by_agents, paintedwolf.changed_by_person, paintedwolf.changed_by_unknown, paintedwolf.changed_outside, paintedwolf.changing_agents, paintedwolf.earlier_content, paintedwolf.earlier_content_missing, paintedwolf.unread_change_replaced, paintedwolf.unread_removed, paintedwolf.unread_replaced]
+requires_facts: [paintedwolf.changed_by_agents, paintedwolf.changed_by_person, paintedwolf.changed_by_unknown, paintedwolf.changed_outside, paintedwolf.changing_agents, paintedwolf.earlier_content, paintedwolf.earlier_content_missing, paintedwolf.unread_change_replaced, paintedwolf.unread_removed, paintedwolf.unread_replaced, paintedwolf.unread_saved_during_run]
 when: paintedwolf.unread_change_replaced
 effect: warn
 x-paintedwolf-category: informational
 x-paintedwolf-emit: guard:unread_change_replaced
 message: a command replaced a file that held an unread change
 what: >-
-  {% if paintedwolf.unread_replaced %}This command wrote over a change that you had not read in {{ paintedwolf.unread_replaced }}.{% endif %}{% if paintedwolf.unread_removed %} This command removed a change that you had not read with {{ paintedwolf.unread_removed }}.{% endif %}
+  {% if paintedwolf.unread_replaced %}This command wrote over a change that you had not read in {{ paintedwolf.unread_replaced }}.{% endif %}{% if paintedwolf.unread_removed %} This command removed a change that you had not read with {{ paintedwolf.unread_removed }}.{% endif %}{% if paintedwolf.unread_saved_during_run %} While a program that this command started was running, somebody else saved {{ paintedwolf.unread_saved_during_run }}. The saved content has since been changed or removed.{% endif %}
 cause: >-
   {% if paintedwolf.changed_by_person %}Changed by the person: {{ paintedwolf.changed_by_person }}.{% endif %}{% if paintedwolf.changed_by_agents %} Changed by {{ paintedwolf.changing_agents }}: {{ paintedwolf.changed_by_agents }}.{% endif %}{% if paintedwolf.changed_outside %} Changed outside Painted Wolf Code: {{ paintedwolf.changed_outside }}.{% endif %}{% if paintedwolf.changed_by_unknown %} Changed after your last reading, and the record does not show by whom: {{ paintedwolf.changed_by_unknown }}.{% endif %}
 fix: >-
-  {% if paintedwolf.earlier_content %}The content from before this command is kept in {{ paintedwolf.earlier_content }}. Read it with cat, or copy it back with cp.{% endif %}{% if paintedwolf.earlier_content_missing %} No earlier content is kept for {{ paintedwolf.earlier_content_missing }}.{% endif %}
+  {% if paintedwolf.earlier_content %}The content that is gone is kept in {{ paintedwolf.earlier_content }}. Read it with cat, or copy it back with cp.{% endif %}{% if paintedwolf.earlier_content_missing %} No earlier content is kept for {{ paintedwolf.earlier_content_missing }}.{% endif %}
 instead: If the new content already includes the change, no step is needed
 x-paintedwolf-scenarios:
   - id: unknown_replaced
@@ -36,6 +36,13 @@ x-paintedwolf-scenarios:
       changing_agents: [implement-1]
       earlier_content: [/tmp/versions/v1/src/a.go]
       earlier_content_missing: [src/b.go]
+  - id: saved_during_run
+    vars:
+      tool: command
+      unread_change_replaced: true
+      unread_saved_during_run: [src/main.go]
+      changed_by_person: [src/main.go]
+      earlier_content: [/tmp/versions/v1/src/main.go]
   - id: removed
     vars:
       tool: command

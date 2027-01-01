@@ -928,23 +928,6 @@ type InvocationProgramOutputs struct {
 	RetainedBytes     int64          `json:"retained_bytes"`
 }
 
-type InvocationProgramProgress struct {
-	ExecutionID             string         `json:"execution_id"`
-	ProgramID               string         `json:"program_id"`
-	ActorID                 string         `json:"actor_id"`
-	SessionID               string         `json:"session_id"`
-	RootSessionID           string         `json:"root_session_id"`
-	ScopeJson               string         `json:"scope_json"`
-	ArgumentsRepresentation string         `json:"arguments_representation"`
-	ArgumentsDigest         string         `json:"arguments_digest"`
-	ArgumentsRef            string         `json:"arguments_ref"`
-	State                   string         `json:"state"`
-	OwnerInvoked            int64          `json:"owner_invoked"`
-	DetailRef               string         `json:"detail_ref"`
-	StartedAt               string         `json:"started_at"`
-	SettledAt               sql.NullString `json:"settled_at"`
-}
-
 type InvocationProgramPublicationFallbacks struct {
 	WriteID        string         `json:"write_id"`
 	ProgramID      sql.NullString `json:"program_id"`
@@ -1030,8 +1013,6 @@ type InvocationPrograms struct {
 	StatusCode      sql.NullInt64  `json:"status_code"`
 	StopCode        string         `json:"stop_code"`
 	DetailRef       string         `json:"detail_ref"`
-	ProgressState   string         `json:"progress_state"`
-	ProgressRef     string         `json:"progress_ref"`
 	TraceEvents     int64          `json:"trace_events"`
 	TraceBytes      int64          `json:"trace_bytes"`
 	StartedAt       string         `json:"started_at"`
@@ -1327,14 +1308,15 @@ type ModelOutputs struct {
 }
 
 type OwedResults struct {
-	SessionID  string         `json:"session_id"`
-	Kind       string         `json:"kind"`
-	SourceID   string         `json:"source_id"`
-	Attempt    int64          `json:"attempt"`
-	OpenedAt   string         `json:"opened_at"`
-	StartsTurn int64          `json:"starts_turn"`
-	ClosedAt   sql.NullString `json:"closed_at"`
-	ClosedRef  sql.NullString `json:"closed_ref"`
+	SessionID      string         `json:"session_id"`
+	Kind           string         `json:"kind"`
+	SourceID       string         `json:"source_id"`
+	Attempt        int64          `json:"attempt"`
+	OpenedAt       string         `json:"opened_at"`
+	StartsTurn     int64          `json:"starts_turn"`
+	ChecklistWaits int64          `json:"checklist_waits"`
+	ClosedAt       sql.NullString `json:"closed_at"`
+	ClosedRef      sql.NullString `json:"closed_ref"`
 }
 
 type PendingCheckpointScopes struct {
@@ -1557,6 +1539,11 @@ type RecordCommits struct {
 type RecoveryStorage struct {
 	Owner string `json:"owner"`
 	State string `json:"state"`
+}
+
+type ReleasedFiles struct {
+	Kind string `json:"kind"`
+	Name string `json:"name"`
 }
 
 type ResultDecisions struct {
@@ -2040,9 +2027,14 @@ type SourceCommandWindowCoverage struct {
 	OmittedBoundaries int64  `json:"omitted_boundaries"`
 }
 
-type SourceCommandWindowObjects struct {
-	WindowID string `json:"window_id"`
-	Sha256   string `json:"sha256"`
+type SourceCommandWindowStarts struct {
+	WindowID       string         `json:"window_id"`
+	Path           string         `json:"path"`
+	SnapshotID     sql.NullString `json:"snapshot_id"`
+	ExactFile      int64          `json:"exact_file"`
+	FileSha256     string         `json:"file_sha256"`
+	FileSize       int64          `json:"file_size"`
+	SessionScratch string         `json:"session_scratch"`
 }
 
 type SourceCommandWindows struct {

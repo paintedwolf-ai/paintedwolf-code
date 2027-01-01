@@ -90,7 +90,7 @@ function parseClosedBufferEntry(value: unknown): DenClosedBufferEntry | null {
   const row = value as Record<string, unknown>;
   if (typeof row.key !== "string" || !row.key.trim()) return null;
   if (typeof row.rootId !== "string" || !row.rootId.trim()) return null;
-  if (typeof row.path !== "string" || !row.path.trim()) return null;
+  if (typeof row.path !== "string" || row.path.length === 0) return null;
   const entry: DenClosedBufferEntry = {
     key: row.key,
     rootId: row.rootId,
