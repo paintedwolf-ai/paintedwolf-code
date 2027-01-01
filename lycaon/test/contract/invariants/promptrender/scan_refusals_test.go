@@ -74,7 +74,7 @@ func TestPathRefusalsNameThePlaceAndAReachableStep(t *testing.T) {
 }
 
 func TestWatchRefusalsSayWhatHappened(t *testing.T) {
-	stock, h, cells := refusalCells(t, "command")
+	stock, h, cells := refusalCells(t, []string{"command"})
 	var summary CartesianSummary
 	contractcheck.FailErr(t, "deliver watch refusals", runWatchRefusals(t.Context(), stock, h, cells, &summary))
 	if len(summary.Violations) > 0 {
