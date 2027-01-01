@@ -115,12 +115,12 @@ type failNPutRefs struct {
 	remainingFails int
 }
 
-func (f *failNPutRefs) PutCheckpoint(ctx context.Context, root, session, anchor, sealed, manifest string, objects []checkpointrefs.Object) error {
+func (f *failNPutRefs) PutCheckpoint(ctx context.Context, root, priorRoot, session, anchor, sealed, manifest string, objects []checkpointrefs.Object) error {
 	if f.remainingFails > 0 {
 		f.remainingFails--
 		return errors.New("simulated checkpoint write failure")
 	}
-	return f.References.PutCheckpoint(ctx, root, session, anchor, sealed, manifest, objects)
+	return f.References.PutCheckpoint(ctx, root, priorRoot, session, anchor, sealed, manifest, objects)
 }
 
 func TestCheckpointFailedCaptureMarksIncompleteAndNeverRecapturesAfterReload(t *testing.T) {
