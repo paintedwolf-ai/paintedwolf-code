@@ -13,6 +13,9 @@ import (
 // maxLFSPointerBytes is the size below which Git LFS reads a file as a pointer.
 const maxLFSPointerBytes = 1024
 
+// ReasonLFSContentMissing refuses a restore that Git LFS would have to download.
+const ReasonLFSContentMissing = "lfs_content_missing"
+
 var lfsPointer = regexp.MustCompile(`\Aversion https://[^\n]+\n(?:[^\n]+\n)*?oid sha256:([0-9a-f]{64})\n`)
 
 // checkLFSContent refuses stored files whose Git LFS content is not in the
@@ -57,7 +60,7 @@ func checkLFSContent(ctx context.Context, top string, source gitexec.Opts, paths
 		}
 	}
 	if len(missing) > 0 {
-		return operationRefusal("lfs_content_missing", missing...)
+		return operationRefusal(ReasonLFSContentMissing, missing...)
 	}
 	return nil
 }
