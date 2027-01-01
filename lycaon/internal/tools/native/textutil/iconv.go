@@ -11,9 +11,10 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/lycaon/lycaon/internal/tools/native/nativeutility"
 	"golang.org/x/text/transform"
 	"golang.org/x/text/unicode/norm"
+
+	"github.com/lycaon/lycaon/internal/tools/native/nativeutility"
 )
 
 // errIllegal and errIncomplete stop a conversion with a diagnostic.
