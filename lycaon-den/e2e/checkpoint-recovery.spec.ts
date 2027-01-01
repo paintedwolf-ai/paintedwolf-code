@@ -154,7 +154,7 @@ const approvals: Array<{
         subject.kind === "direct_ip" &&
         (subject.targets ?? []).some((target) => target.details?.visibility === "unobserved"));
       await expect(card.getByTestId("approval-high-risk-consequence")).toBeVisible();
-      await expect(card.getByTestId("approval-approve-primary")).toContainText("Allow for this chat");
+      await expect(card.getByTestId("approval-approve-primary")).toContainText("Allow all commands with direct network access for this chat");
       await card.getByRole("button", { name: "Other choices", exact: true }).click();
       await expect(page.getByRole("menuitem", { name: /Allow once/ })).toBeVisible();
       await page.keyboard.press("Escape");
