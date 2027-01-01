@@ -131,7 +131,7 @@ Requests the host makes for itself (compaction, titles, summaries) never need a 
 
 Outbound rewriting acts on the provider-bound copy; durable redaction is the commit rule for every stored copy, card or not. Redaction precedes truncation, so a cap cannot cut a value into an unrecognized fragment. Den renders masks only from host metadata, never from marker text. Captures are screened by their owners before publication: terminal grids and browser pixels are masked in place without changing geometry, and a projection that cannot complete suppresses output rather than claiming redaction it did not perform.
 
-A value can become known after text that holds it was stored. A sweep then screens the messages and recorded tool results of the chat and its workers again. One matcher screens a result and the message that cites it, so `recall` reads what the transcript shows, and a mask keeps the line breaks it covers so line citations still hold. Every other stored copy, such as raw model output or a backup, keeps the screening it was stored with.
+A value can become known after text that holds it was stored. A sweep then screens the messages and recorded tool results of the chat and its workers again. One matcher screens a result and the message that cites it, so a read of the records shows what the transcript shows, and a mask keeps the line breaks it covers so line citations still hold. Every other stored copy, such as raw model output or a backup, keeps the screening it was stored with.
 
 ## Lifecycle
 

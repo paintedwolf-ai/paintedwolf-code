@@ -8,14 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/coordinator/batch"
-	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/coordinator/kick"
-	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
-	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/secretmint"
@@ -24,7 +20,6 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store/checkpointrefs"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/testutil/oartest"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -271,21 +266,6 @@ func TestSettlementCannotCompleteWithOpenWorkflowGates(t *testing.T) {
 	testutil.FailErr(t, "settle incomplete workflow", mgr.Runner.Settlement.Settle(t.Context(), sess.ID, api.SessionIdleDispositionCompleted))
 	if got := awaitIdleDisposition(t, eventsCh); got != api.SessionIdleDispositionTurnError {
 		t.Fatalf("disposition=%s", got)
-	}
-}
-
-func TestCoordinatorBatchPhaseToolGuard_packBoardInSynthesize(t *testing.T) {
-	sess := &api.Session{ID: "sess-1", Posture: api.SessionPostureBuild, AgentType: "coordinator"}
-	gc := oar.NewGuardContext()
-	guard.ObserveCoordinatorBatchPhaseTool(
-		sess,
-		"pack_board",
-		surface.ImplementSessionState{BatchPhase: batch.PhaseSynthesize},
-		guard.BatchTurnGuard{},
-		gc,
-	)
-	if !oartest.EvaluateHasCode(t, gc, oar.AnchorCoordinatorPreInvoke, policycode.CoordinatorBatchWrongPhase.String()) {
-		t.Fatalf("want %s Decision for pack_board in synthesize", policycode.CoordinatorBatchWrongPhase)
 	}
 }
 

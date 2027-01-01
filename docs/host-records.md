@@ -6,7 +6,7 @@ The host keeps the facts of a session: messages, observations, source changes, w
 
 Every session has a reserved database, `records.db`, beside the databases of its folders. Its relations are the session's own records. A record that belongs to one folder, such as its changes, its Git history and its scans, is a relation of that folder's database. Statements can attach one to the other and join them.
 
-Neither holds the records. A relation is a view that the subsystem owning the facts answers when a statement reads it. There is nothing to refresh, repair or migrate, and a statement never sees more than its owner would give through any other surface. `records.db` cannot be written. A folder's database can be, but its record relations cannot.
+Neither holds the records. A relation is a view that the subsystem owning the facts answers when a statement reads it. There is nothing to refresh, repair or migrate, and a statement never sees more than its owner would give through any other surface. `records.db` takes rows only where its catalog names an operation, such as starting a worker or keeping the plan. The subsystem that owns the facts applies them with its own rules when the statement's transaction commits. A folder's database can be written, but its record relations cannot.
 
 Relations are declared in one catalog, [`record-relations.yaml`](../lycaon/config/packs/painted-wolf/platform/tools/record-relations.yaml), and their columns in the product schema, [`schema.sql`](../lycaon/internal/howl/schema/schema.sql). A declaration names the owner, the kind of record, the columns that can hold text the host did not write, the columns that identify and carry evidence, and what an answer may lack. The Go row types are generated from it, so a relation cannot exist without these answers.
 
@@ -32,6 +32,10 @@ A hidden row is reported as withheld, never as which row or how many. A scan tha
 A dependency finding keeps its scanned package. Only a lock file with the same bytes in the current project view can connect it to the names the project imports. Each locked source has its own dependencies. A missing package or snapshot leaves the other findings usable.
 
 A NULL is a statement too. An unknown author is NULL and not a guess. So is the folder of a path that a worker holds or worked on when the host cannot tell it: the task is no longer recorded, its folder is no longer in the project, or the path lies in no folder of the project. A plain path whose task or folder is no longer recorded is shown to everyone who may read the relation, because nothing says that it is out of reach. A path that lies in no folder of the project is withheld from a reader limited to some folders. A path that a review took from a scan is in the scan's folder and shown only to a reader who may read the file. Where a relation lists the lines of a file, the lines without a recorded author are rows too, with the author `unknown`: they were written before the history began, or a change from outside the app replaced them. A removed line has no author, because the version compared does not contain it. Only a binary or empty file has no lines; text whose encoding the host cannot decode is a gap. A last line that only gained or lost its newline appears as removed and added with the same text.
+
+## An answer says what it changed
+
+A statement that matches no row is not an error in SQL, so a misspelled name would pass for work done. When the rows of a command are applied, its answer counts for each relation the rows that changed and those that already held the values, and it names each statement that matched none, with a query for the rows that exist. Every writable relation reports this from the one place where a commit's result is told.
 
 ## Command records
 
