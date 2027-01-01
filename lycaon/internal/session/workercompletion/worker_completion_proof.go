@@ -214,7 +214,7 @@ func collectMutationTools(msgs []api.Message) []string {
 			if toolMessageFailed(msg) {
 				continue
 			}
-			if toolcontract.ChangesFiles(name) {
+			if toolcontract.CallChangedFiles(name, msg.ToolResult) {
 				seen[name] = struct{}{}
 			}
 		case api.MessageRoleUser, api.MessageRoleSystem:

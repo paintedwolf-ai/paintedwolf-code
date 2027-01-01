@@ -206,7 +206,7 @@ func TestOmittedCountsLiveRowsOnly_PS06(t *testing.T) {
 
 func TestOnlyLinkedEvidenceResolves_ACEXEC01(t *testing.T) {
 	first, second := rejectedWrite("first", "a.go"), rejectedWrite("second", "b.go")
-	changed := receiptMessage(receiptSpec{batch: "fix", call: "fix", tool: "edit", digest: "different", args: map[string]any{"path": "a.go"}})
+	changed := receiptMessage(receiptSpec{batch: "fix", call: "fix", tool: "restore_version", digest: "different", args: map[string]any{"path": "a.go"}})
 	got := projectExecutionState(t.Context(), []api.Message{first, second, changed}, "")
 	if !sameCalls(got.Operations, "second") {
 		t.Fatalf("changed arguments on the linked path should resolve only that row: %v", rowCalls(got.Operations))
