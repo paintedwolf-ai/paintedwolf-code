@@ -73,7 +73,7 @@ func TestAChatWithoutAFolderWorksThroughItsRecords(t *testing.T) {
 		t.Fatalf("started %v: %s", started, got)
 	}
 	got = s.runs(t, p, heredoc("INSERT INTO instructions(worker_id, text) VALUES ('one', 'Begin with the newer one');"))
-	if told := s.column(t, `SELECT i.text FROM worker_instructions i JOIN workers w ON w.id = i.worker_id WHERE w.session_id = ?`); !slices.Contains(told, "Begin with the newer one") {
+	if told := s.column(t, `SELECT m.body FROM worker_messages m JOIN workers w ON w.id = m.worker_id WHERE w.session_id = ?`); !slices.Contains(told, "Begin with the newer one") {
 		t.Errorf("the worker was told %v: %s", told, got)
 	}
 	if got = s.runs(t, p, `sqlite3 "$db/records.db" "SELECT name, agent_type FROM workers"`); !strings.Contains(got, "one|web-researcher") {
