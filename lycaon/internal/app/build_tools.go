@@ -255,6 +255,7 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 			return guards.BeforeWorkerRow(ctx, sessionID, args, earlier)
 		},
 		Instruct: guards.BeforeInstructionRow,
+		Rules:    guards.BeforeRow,
 	}
 	decided := &worker.ResultDecisionRows{Store: b.storage.Sessions.ResultDecisions, Merge: workerMergeSvc, Results: workerOps}
 	decided.Shape = func(ctx context.Context, sessionID string, columns map[string]any) error {

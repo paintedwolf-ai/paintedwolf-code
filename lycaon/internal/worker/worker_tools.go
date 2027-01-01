@@ -85,7 +85,8 @@ func ToolRejectFromError(tool, worker, agent string, err error, handle ...string
 		return &toolrejection.ToolReject{
 			Code: policycode.InstructWorkerStaleRound, BeforeEffect: true,
 			Data: map[string]any{"tool": tool, "worker": stale.Worker, "reason": string(stale.Reason),
-				"expected_round": stale.ExpectedRound, "actual_round": stale.ActualRound},
+				"expected_round": stale.ExpectedRound, "actual_round": stale.ActualRound,
+				"observed_round_ended": stale.ExpectedRound > 0 && stale.ExpectedRound == stale.ActualRound},
 		}
 	case errors.Is(err, workerrecords.ErrWorkerNotFound):
 		return &toolrejection.ToolReject{Code: policycode.WorkerNameUnknown, Data: map[string]any{"tool": tool, "worker": worker}}
