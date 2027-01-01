@@ -15,7 +15,6 @@ allowed_agents:
 # no row here gates on nothing and admits every declared worker.
 surface_lanes:
   implement_routing: read
-  implement_dispatch: write
 
 max_in_flight_task_workers: 32
 max_read_task_workers: 32
