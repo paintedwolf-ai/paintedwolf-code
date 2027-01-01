@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/db"
@@ -20,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
@@ -240,6 +242,27 @@ func TestProgramEntryBackgroundJobIsListedAndKilled(t *testing.T) {
 		testutil.FailErr(t, "run foreign kill", err)
 		if outcome := decodeOutcome(t, out); outcome.Refusal == nil || outcome.Refusal.Code != tc.code || strings.Contains(outcome.Refusal.Feedback, "process_list") {
 			t.Fatalf("foreign job reference %s: %s", tc.reference, out)
+		}
+	}
+}
+
+// A running background program starts nothing in a folder that is being removed.
+func TestARunningProgramStartsNothingInAFolderBeingRemoved(t *testing.T) {
+	for _, removing := range []bool{false, true} {
+		f := newProgramFixture(t)
+		folder := filepath.Join(f.Dir, "sub")
+		testutil.FailErr(t, "create folder", os.Mkdir(folder, 0o755))
+		_, err := f.call(t, t.Context(), "(external -- /bin/sh -c 'until test -e go; do sleep 0.02; done'; cd sub && external -- /usr/bin/touch made) &")
+		testutil.FailErr(t, "launch background program", err)
+		handle := f.registryHandle(t)
+		if removing {
+			t.Cleanup(f.Background.Lifecycle.FenceRoot(testdbseed.DefaultProjectID, bgprocess.Folder{Dir: folder}))
+		}
+		testutil.FailErr(t, "let the program continue", os.WriteFile(filepath.Join(f.Dir, "go"), nil, 0o600))
+		_, _, err = f.Background.Lifecycle.Wait(t.Context(), f.Session, handle)
+		testutil.FailErr(t, "wait for the program", err)
+		if _, err := os.Stat(filepath.Join(folder, "made")); os.IsNotExist(err) != removing {
+			t.Errorf("removing=%v: the program's file in the folder: %v", removing, err)
 		}
 	}
 }

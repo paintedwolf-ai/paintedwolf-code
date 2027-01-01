@@ -18,18 +18,22 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-type stubOverlayPromoter struct {
+type stubOverlayRejecter struct {
 	rejectOut api.OverlayRejectOutcome
 	rejectErr error
 }
 
-func (s *stubOverlayPromoter) RejectOverlay(_ context.Context, _, _, _ string) (api.OverlayRejectOutcome, error) {
+func (s *stubOverlayRejecter) GiveUpOverlay(context.Context, string, string, func([]string) error) (api.OverlayRejectOutcome, error) {
 	return s.rejectOut, s.rejectErr
 }
 
-func (s *stubOverlayPromoter) DiscardUnreadable(context.Context, string, string) error { return nil }
+func (*stubOverlayRejecter) LeftByInterruptedMerge(context.Context, string) ([]string, error) {
+	return nil, nil
+}
 
-func setupHostEventManager(t *testing.T, promoter projectcontrol.OverlayPromoter) (*Host, string) {
+func (*stubOverlayRejecter) DiscardUnreadable(context.Context, string, string) error { return nil }
+
+func setupHostEventManager(t *testing.T, rejecter projectcontrol.OpenChanges) (*Host, string) {
 	t.Helper()
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	store := storetest.New(t, testdbseed.DefaultProjectID)
@@ -38,7 +42,7 @@ func setupHostEventManager(t *testing.T, promoter projectcontrol.OverlayPromoter
 		t.Fatalf("create session: %v", err)
 	}
 	mgr := NewHost(store, Models{Client: nil, Provider: nil, Limits: settings.SessionLimits{}, Cost: nil}, nil)
-	mgr.ProjectControl.SetOverlayPromoter(promoter)
+	mgr.ProjectControl.SetOpenChanges(rejecter)
 	return mgr, sess.ID
 }
 
@@ -56,7 +60,7 @@ func transcriptContent(t *testing.T, mgr *Host, sessionID string) []string {
 }
 
 func TestManagerRejectOverlayAppendsHostEventAndParentRejectedBanner(t *testing.T) {
-	stub := &stubOverlayPromoter{
+	stub := &stubOverlayRejecter{
 		rejectOut: api.OverlayRejectOutcome{
 			OverlayID: "ov-grep",
 			Reason:    "superseded",
@@ -65,7 +69,7 @@ func TestManagerRejectOverlayAppendsHostEventAndParentRejectedBanner(t *testing.
 	}
 	mgr, sessionID := setupHostEventManager(t, stub)
 
-	out, err := mgr.ProjectControl.RejectOverlay(context.Background(), sessionID, "ov-grep", "superseded")
+	out, err := mgr.ProjectControl.GiveUpChange(context.Background(), sessionID, "ov-grep", "superseded", nil)
 	if err != nil {
 		t.Fatalf("RejectOverlay: %v", err)
 	}
@@ -92,12 +96,15 @@ func TestManagerRejectOverlayAppendsHostEventAndParentRejectedBanner(t *testing.
 	}
 }
 
-func TestRejectingAnOverlayRetriesProjectPromotion(t *testing.T) {
-	mgr, sessionID := setupHostEventManager(t, &stubOverlayPromoter{rejectOut: api.OverlayRejectOutcome{OverlayID: "overlay-1"}})
+func TestManagerRejectOverlayRetriesProjectPromotion(t *testing.T) {
+	mgr, sessionID := setupHostEventManager(t, &stubOverlayRejecter{rejectOut: api.OverlayRejectOutcome{OverlayID: "overlay-1"}})
 	var retriedProjectID string
-	mgr.Admission.SetPromotion(func(_ context.Context, projectID string) { retriedProjectID = projectID })
-	_, err := mgr.ProjectControl.RejectOverlay(t.Context(), sessionID, "overlay-1", "not needed")
-	testutil.FailErr(t, "reject overlay", err)
+	mgr.Admission.SetPromotion(func(_ context.Context, projectID string) {
+		retriedProjectID = projectID
+	})
+
+	_, err := mgr.ProjectControl.GiveUpChange(context.Background(), sessionID, "overlay-1", "not needed", nil)
+	testutil.FailErr(t, "resolve overlay", err)
 	if retriedProjectID != testdbseed.DefaultProjectID {
 		t.Fatalf("retried project = %q want %q", retriedProjectID, testdbseed.DefaultProjectID)
 	}

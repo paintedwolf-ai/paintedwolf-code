@@ -48,6 +48,7 @@ func TestTreeReconcilesChangesArrivingDuringDiscovery(t *testing.T) {
 	// Discovery takes its pending work, then waits for the writer held here.
 	release, err := store.writer.Write(t.Context(), store.writable)
 	testutil.FailErr(t, "hold the index writer", err)
+	release = sync.OnceFunc(release)
 	defer release()
 	_, _, err = c.Trees.OpenIndex(t.Context(), "project", root, 0)
 	testutil.FailErr(t, "start discovery", err)

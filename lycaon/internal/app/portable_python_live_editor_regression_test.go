@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -24,15 +25,10 @@ import (
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// TestPortablePythonLiveEditorSubdirectoryAndExistingFileEdit reproduces two
-// real-session regressions uncovered during live-agent qualification:
-//  1. HostDocumentStore called EditorBridge.CaptureDraft (which invokes
-//     editordoc.Service.OpenText) BEFORE os.Lstat, causing directory stat and
-//     nested file opens (src, tests, before/uv.lock) to fail with EISDIR.
-//  2. toolhost.editorDocumentsBridge.PublishDraft omitted OperationID on
-//     tools.EditorDocumentEdit, causing editordoc.ApplyAgentEdits to reject
-//     every edit to an existing text file with ErrOperationConflict.
-func TestPortablePythonLiveEditorSubdirectoryAndExistingFileEdit(t *testing.T) {
+// newLivePython runs Python programs in an app over files, whose text the
+// editor owns, and returns their folder. Programs may write the named paths.
+func newLivePython(t *testing.T, files map[string]string, writable ...string) (string, func(callID, code string) portablepython.ToolResponse) {
+	t.Helper()
 	ctx := t.Context()
 	cfgDir := t.TempDir()
 	dbPath := filepath.Join(t.TempDir(), "app-python-editor-reg.db")
@@ -42,7 +38,7 @@ func TestPortablePythonLiveEditorSubdirectoryAndExistingFileEdit(t *testing.T) {
 	t.Setenv(configdir.EnvConfigDir, cfgDir)
 	t.Setenv("LYCAON_LLM_MOCK", "1")
 	t.Setenv("LYCAON_API_TOKEN", "py-api-reopen-token")
-	stagePythonFixtureWritePaths(t, "inventory.csv", "src/calc.py")
+	stagePythonFixtureWritePaths(t, writable...)
 	configtest.Overlay(t, map[config.Rel]string{
 		config.DistroMCP: "providers:\n  - id: svca\n    command: \"true\"\n    args: []\n    enabled: false\n",
 	})
@@ -50,13 +46,11 @@ func TestPortablePythonLiveEditorSubdirectoryAndExistingFileEdit(t *testing.T) {
 	wsDir := t.TempDir()
 	wsDir, err := filepath.EvalSymlinks(wsDir)
 	testutil.FailErr(t, "eval symlinks wsDir", err)
-	testutil.FailErr(t, "mkdir src", os.MkdirAll(filepath.Join(wsDir, "src"), 0o755))
-	testutil.FailErr(t, "mkdir tests", os.MkdirAll(filepath.Join(wsDir, "tests"), 0o755))
-	testutil.FailErr(t, "mkdir before/train-host", os.MkdirAll(filepath.Join(wsDir, "before", "train-host"), 0o755))
-	testutil.FailErr(t, "seed src/calc.py", os.WriteFile(filepath.Join(wsDir, "src", "calc.py"), []byte("def add(a, b):\n    return a - b\n"), 0o644))
-	testutil.FailErr(t, "seed tests/test_calc.py", os.WriteFile(filepath.Join(wsDir, "tests", "test_calc.py"), []byte("assert True\n"), 0o644))
-	testutil.FailErr(t, "seed before/uv.lock", os.WriteFile(filepath.Join(wsDir, "before", "uv.lock"), []byte("version = 1\n"), 0o644))
-	testutil.FailErr(t, "seed before/train-host/requirements-cuda.txt", os.WriteFile(filepath.Join(wsDir, "before", "train-host", "requirements-cuda.txt"), []byte("torch==2.5.1\n"), 0o644))
+	for name, content := range files {
+		path := filepath.Join(wsDir, filepath.FromSlash(name))
+		testutil.FailErr(t, "mkdir for "+name, os.MkdirAll(filepath.Dir(path), 0o755))
+		testutil.FailErr(t, "seed "+name, os.WriteFile(path, []byte(content), 0o644))
+	}
 
 	cfg := configuration.Config{
 		DBPath:                    dbPath,
@@ -67,10 +61,10 @@ func TestPortablePythonLiveEditorSubdirectoryAndExistingFileEdit(t *testing.T) {
 	}
 	appInst, err := Build(ctx, cfg)
 	testutil.FailErr(t, "app.Build", err)
-	defer func() { _ = appInst.Close() }()
+	t.Cleanup(func() { _ = appInst.Close() })
 
 	ts := httptest.NewServer(appInst.Server)
-	defer ts.Close()
+	t.Cleanup(ts.Close)
 
 	proj := mustCreateProjectHTTP(t, ts.URL, wsDir)
 	sess := mustCreateBuildSessionHTTP(t, ts.URL, proj.ID)
@@ -106,7 +100,7 @@ func TestPortablePythonLiveEditorSubdirectoryAndExistingFileEdit(t *testing.T) {
 		}
 	}
 
-	runPy := func(callID, code string) portablepython.ToolResponse {
+	return wsDir, func(callID, code string) portablepython.ToolResponse {
 		t.Helper()
 		raw, err := appInst.ToolRegistry.Run(ctx, "python", map[string]any{
 			"code": code,
@@ -122,6 +116,23 @@ func TestPortablePythonLiveEditorSubdirectoryAndExistingFileEdit(t *testing.T) {
 		}
 		return resp
 	}
+}
+
+// TestPortablePythonLiveEditorSubdirectoryAndExistingFileEdit reproduces two
+// real-session regressions uncovered during live-agent qualification:
+//  1. HostDocumentStore called EditorBridge.CaptureDraft (which invokes
+//     editordoc.Service.OpenText) BEFORE os.Lstat, causing directory stat and
+//     nested file opens (src, tests, before/uv.lock) to fail with EISDIR.
+//  2. toolhost.editorDocumentsBridge.PublishDraft omitted OperationID on
+//     tools.EditorDocumentEdit, causing editordoc.ApplyAgentEdits to reject
+//     every edit to an existing text file with ErrOperationConflict.
+func TestPortablePythonLiveEditorSubdirectoryAndExistingFileEdit(t *testing.T) {
+	wsDir, runPy := newLivePython(t, map[string]string{
+		"src/calc.py":        "def add(a, b):\n    return a - b\n",
+		"tests/test_calc.py": "assert True\n",
+		"before/uv.lock":     "version = 1\n",
+		"before/train-host/requirements-cuda.txt": "torch==2.5.1\n",
+	}, "inventory.csv", "src/calc.py")
 
 	// 1. Subdirectory stat, glob, and nested file reads must succeed without EISDIR.
 	resp1 := runPy("call-subdirs", `
@@ -191,5 +202,40 @@ print("OK_UTIME_CLEAN_EDITOR")
 	testutil.FailErr(t, "stat src/calc.py after utime", err)
 	if calcInfo.ModTime().Unix() != 1700000200 {
 		t.Fatalf("src/calc.py mtime = %d, want 1700000200", calcInfo.ModTime().Unix())
+	}
+}
+
+// A program reads and writes the bytes of a file the editor owns, as it would
+// those of any other file.
+func TestPythonReadsAndWritesTheBytesOfOpenFiles(t *testing.T) {
+	const before, after = "name: old\r\nnote: Grüße 😀\nlast: 1\r\n", "name: new\nnote: Grüße 😀\r\nlast: 1\n"
+	seed, want := map[string]string{}, map[string]string{}
+	var names []string
+	var code strings.Builder
+	for _, from := range testutil.SelfIdentifyingTextEncodings() {
+		for _, to := range testutil.SelfIdentifyingTextEncodings() {
+			name := from + "-" + to + ".txt"
+			names = append(names, name)
+			seed[name], want[name] = string(testutil.EncodeTextFixture(t, before, from)), string(testutil.EncodeTextFixture(t, after, to))
+			fmt.Fprintf(&code, `
+with open(%[1]q, "rb") as f:
+    data = f.read()
+if data.hex() != "%[2]x":
+    print("%[1]s was read as", data)
+with open(%[1]q, "wb") as f:
+    f.write(bytes.fromhex("%[3]x"))
+`, name, seed[name], want[name])
+		}
+	}
+	dir, run := newLivePython(t, seed, names...)
+	if out := run("call-bytes", code.String()).Stdout; out != "" {
+		t.Error(out)
+	}
+	for _, name := range names {
+		got, err := os.ReadFile(filepath.Join(dir, name))
+		testutil.FailErr(t, "read "+name, err)
+		if string(got) != want[name] {
+			t.Errorf("%s holds %q, want %q", name, got, want[name])
+		}
 	}
 }

@@ -95,6 +95,9 @@ func runOARNextStepsMatrix(
 	if err := runCommandEffectRefusals(ctx, s, harness, cells, sum); err != nil {
 		return err
 	}
+	if err := runFolderRefusals(ctx, s, harness, cells, sum); err != nil {
+		return err
+	}
 	runPythonRoutingMatrix(cells, sum)
 	if err := runBoundedWorkerRejectionMatrix(ctx, s, harness, cells, sum); err != nil {
 		return err

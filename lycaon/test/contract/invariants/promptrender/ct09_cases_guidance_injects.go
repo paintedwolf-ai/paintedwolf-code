@@ -377,18 +377,21 @@ func rejectCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase, error) 
 // which renders the summary level with no ordinal. Its reader has the session
 // records, only recall, or neither.
 func continuationRecordCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
-	var records, recall *coordRep
+	var records, recall *hoststate.TurnAuthority
 	for i, cr := range e.cReps {
-		switch {
-		case !cr.auth.Reader.Mints()["read"] || !cr.auth.Reach.ReadsHistory():
-		case records == nil && cr.auth.Reach.RecordsDatabase(recordrelations.Messages) != "":
-			records = &e.cReps[i]
-		case recall == nil && cr.auth.Reach.RecordsDatabase(recordrelations.Messages) == "":
-			recall = &e.cReps[i]
+		if cr.auth.Reader.Mints()["read"] && cr.auth.Reach.RecordsDatabase(recordrelations.Messages) != "" {
+			records = &e.cReps[i].auth
+			break
+		}
+	}
+	for i, wr := range e.wReps {
+		if wr.auth.Reach.ReadsHistory() && wr.auth.Reach.RecordsDatabase(recordrelations.Messages) == "" {
+			recall = &e.wReps[i].auth
+			break
 		}
 	}
 	if records == nil || recall == nil {
-		return nil, fmt.Errorf("no stock coordinator for records (%t) or for recall without records (%t)", records != nil, recall != nil)
+		return nil, fmt.Errorf("no coordinator for records (%t) or no worker for recall without records (%t)", records != nil, recall != nil)
 	}
 	knobs := []casegen.Knob{
 		repKnob([]string{"session_records", "can_read_history"}, 3, func(i int) string { return []string{"records", "recall", "none"}[i] }),
@@ -398,10 +401,10 @@ func continuationRecordCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceC
 	return []guidanceCase{{
 		unit: "guidance/compaction/continuation-record", recipient: unscopedRecipient, knobs: knobs,
 		render: func(ctx context.Context, e *guidanceCaseEnv, set casegen.Setting) (guidanceRender, error) {
-			reach, auth := records.auth.Reach, records.auth
+			reach, auth := records.Reach, *records
 			switch knobValue[int](knobs, set, "rep") {
 			case 1:
-				reach, auth = recall.auth.Reach, recall.auth
+				reach, auth = recall.Reach, *recall
 			case 2:
 				reach, auth = toolreach.Offered(nil), e.zeroAuth()
 			}

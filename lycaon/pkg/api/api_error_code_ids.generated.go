@@ -412,8 +412,8 @@ const (
 	// ApiErrorCodeRootNotFound project root not found, or the named root_id is not
 	// a project root
 	ApiErrorCodeRootNotFound ApiErrorCode = "root_not_found"
-	// ApiErrorCodeRootBusy folder has in-flight dependents; use ?force=true to
-	// cancel
+	// ApiErrorCodeRootBusy folder has in-flight dependents; a removal with force
+	// ends them, or records the work it could not end
 	ApiErrorCodeRootBusy ApiErrorCode = "root_busy"
 	// ApiErrorCodeLocalDataInUse some of this data was kept because a program may
 	// still be using it

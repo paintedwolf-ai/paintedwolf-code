@@ -35,7 +35,7 @@ func TestPrintedRemotePageIsStatedOnlyFromTheProgramsOwnStdout(t *testing.T) {
 	}{
 		"program output": {outputStreamClass{topLevel: true}, true},
 		"piped onward":   {outputStreamClass{pipe: &fakeOriginPipe{}}, false},
-		"redirected":     {outputStreamClass{redirect: &trackedStagedOutput{path: "page.html"}}, false},
+		"redirected":     {outputStreamClass{redirect: &trackedStagedOutput{file: evidence.FileInRoot("", "page.html")}}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			run := printedPageRun(addressable)
