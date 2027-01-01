@@ -141,7 +141,7 @@ func assessFileContent(ctx context.Context, rel string, baseline *workspacebasel
 		if snapshotMatchesBaseline(baseFile, basePresent, project.content, true, project.mode, true) {
 			return promotePathVerdict{isDelete: true}
 		}
-		return conflictOf(PromoteConflict{Path: rel, Reason: api.WorkerPromoteReasonBranchMissing}, checkpoint.CauseWorkerDeleted,
+		return conflictOf(PromoteConflict{Path: rel, Reason: api.WorkerPromoteReasonBranchMissing}, sinceBase(baseFile, checkpoint.CauseWorkerDeleted, sideWorker),
 			recordedVersion(ctx, baseline, rel, baseFile, basePresent), versionOf(project.content), sideVersion{})
 	case !project.exists:
 		if !basePresent {
@@ -154,7 +154,7 @@ func assessFileContent(ctx context.Context, rel string, baseline *workspacebasel
 		if snapshotMatchesBaseline(baseFile, basePresent, branch, true, branchMode, live != nil && live.worker.exists) {
 			return promotePathVerdict{noop: true}
 		}
-		return conflictOf(PromoteConflict{Path: rel, Reason: api.WorkerPromoteReasonThreeWayUnresolved}, checkpoint.CauseProjectDeleted,
+		return conflictOf(PromoteConflict{Path: rel, Reason: api.WorkerPromoteReasonThreeWayUnresolved}, sinceBase(baseFile, checkpoint.CauseProjectDeleted, sideProject),
 			recordedVersion(ctx, baseline, rel, baseFile, basePresent), sideVersion{}, versionOf(branch))
 	}
 
@@ -183,7 +183,11 @@ func assessFileContent(ctx context.Context, rel string, baseline *workspacebasel
 			return promotePathVerdict{landed: checkpoint.HeldContent(merged)}
 		}
 	}
-	verdict := conflictOf(PromoteConflict{Path: rel, Reason: api.WorkerPromoteReasonThreeWayUnresolved}, cause,
+	why := sinceBase(baseFile, cause, "")
+	if !basePresent {
+		why = conflictWhy{Cause: checkpoint.CauseBothAdded}
+	}
+	verdict := conflictOf(PromoteConflict{Path: rel, Reason: api.WorkerPromoteReasonThreeWayUnresolved}, why,
 		base, versionOf(project.content), versionOf(branch))
 	if verdict.conflict.Reason == api.WorkerPromoteReasonThreeWayUnresolved && verdict.conflict.Primary != "" {
 		verdict.conflict.Hunks = conflictSectionsToHunks(sections)
@@ -205,8 +209,17 @@ func recordedVersion(ctx context.Context, baseline *workspacebaseline.Reader, re
 	return sideVersion{body: body, exists: true, read: err == nil}
 }
 
-func conflictOf(conflict PromoteConflict, cause checkpoint.ConflictCause, base, project, worker sideVersion) promotePathVerdict {
-	conflict.why = []conflictWhy{{Cause: cause}}
+// sinceBase is the cause of a conflict over a file that was there at the start. A recorded version
+// without content does not tell who changed the file, only which side no longer has it.
+func sinceBase(base workspacebaseline.File, cause checkpoint.ConflictCause, gone conflictSide) conflictWhy {
+	if base.Opaque && os.FileMode(base.Mode).IsRegular() {
+		return conflictWhy{Cause: CauseBaseTooLarge, Side: gone}
+	}
+	return conflictWhy{Cause: cause}
+}
+
+func conflictOf(conflict PromoteConflict, why conflictWhy, base, project, worker sideVersion) promotePathVerdict {
+	conflict.why = []conflictWhy{why}
 	conflict.baseUnknown = !base.exists && !base.read
 	conflict.show(base, project, worker)
 	return promotePathVerdict{isConflict: true, conflict: conflict}

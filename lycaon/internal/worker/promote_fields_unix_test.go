@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -197,6 +198,36 @@ func TestAddedFileLandsWithItsPermissions(t *testing.T) {
 				assertLanded(t, svc, id, path, script, 0755, choices...)
 			})
 		}
+	}
+}
+
+// Both paths say that each side added the file, and give the differing text with a place to settle it.
+func TestDifferentAddedFilesShowWhatDiffers(t *testing.T) {
+	const rel, project, added = "note.txt", "one\nproject\n", "one\nworker\n"
+	for _, kind := range []string{"checkpoint", "live"} {
+		t.Run(kind, func(t *testing.T) {
+			svc, id, path := workerVersion(t, kind, rel, "", added, 0o644)
+			testutil.FailErr(t, "project", os.WriteFile(path, []byte(project), 0o644))
+			testutil.FailErr(t, "project mode", os.Chmod(path, 0o644))
+			preview, err := svc.PreviewForSession(t.Context(), "", id, PromoteDetailHunks, nil)
+			testutil.FailErr(t, "preview", err)
+			if len(preview.Conflicts) != 1 || len(preview.Conflicts[0].Hunks) != 1 {
+				t.Fatalf("conflicts %+v, want one with one place", preview.Conflicts)
+			}
+			want, err := conflictWhy{Cause: checkpoint.CauseBothAdded}.text(t.Context())
+			testutil.FailErr(t, "cause", err)
+			if got := preview.Conflicts[0].Summary; !slices.Contains(got, want) {
+				t.Errorf("causes %q, want %q", got, want)
+			}
+			hunk := preview.Conflicts[0].Hunks[0]
+			if hunk.Primary != project || hunk.Branch != added {
+				t.Errorf("place shows %q and %q", hunk.Primary, hunk.Branch)
+			}
+			assertLanded(t, svc, id, path, "one\nboth\n", 0o644, api.WorkerPromoteResolution{
+				Path: rel, Action: api.WorkerPromoteResolutionActionKeepBoth,
+				Hunks: []api.WorkerPromoteHunkResolution{{StartLine: hunk.StartLine, EndLine: hunk.EndLine, Content: "one\nboth\n"}},
+			})
+		})
 	}
 }
 

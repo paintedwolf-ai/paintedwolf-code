@@ -10,7 +10,8 @@ import (
 )
 
 // promoteConflictMaxFileBytes bounds the text that a conflict compares and
-// shows. A larger file that only one side changed still lands.
+// shows. A larger file that only one side changed still lands where the digest
+// of its start version is recorded.
 const promoteConflictMaxFileBytes = 2 << 20 // 2 MiB
 
 // PromoteConflict explains why a path needs coordinator reconcile.

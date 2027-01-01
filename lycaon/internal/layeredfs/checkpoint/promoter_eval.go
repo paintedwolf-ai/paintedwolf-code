@@ -233,7 +233,17 @@ func (pr *Promoter) evaluateRegular(
 				}
 				return PlannedChange{Path: entry.Path, Action: ActionNoop}, nil, false, nil
 			}
-			return PlannedChange{}, newConflict(entry, cur, ConflictAddAddDifference, CauseBothAdded), false, nil
+			conflict := newConflict(entry, cur, ConflictAddAddDifference, CauseBothAdded)
+			if cur.Kind == layeredfs.EntryRegular {
+				base, project, worker, err := pr.mergeInputs(cur, entry)
+				if err != nil && !errors.Is(err, textfile.ErrRawTooLarge) {
+					return PlannedChange{}, nil, false, err
+				}
+				if err == nil {
+					_, conflict.Sections, _ = MergeVersions(base, project, worker)
+				}
+			}
+			return PlannedChange{}, conflict, false, nil
 		}
 		return PlannedChange{
 			Path:          entry.Path,
@@ -298,13 +308,15 @@ func (pr *Promoter) evaluateRegular(
 	}, nil, true, nil
 }
 
-// mergeInputs reads the three versions to join, each within MaxMergeBytes.
+// mergeInputs reads the versions to join, each within MaxMergeBytes. An absent base has no content.
 func (pr *Promoter) mergeInputs(cur TargetObservation, entry ManifestEntry) (base, project, worker []byte, err error) {
 	if cur.Size > MaxMergeBytes {
 		return nil, nil, nil, textfile.ErrRawTooLarge
 	}
-	if base, err = pr.cfg.Store.ReadBlobLimited(entry.Base.SHA256, MaxMergeBytes); err != nil {
-		return nil, nil, nil, err
+	if entry.Base.Kind != layeredfs.EntryAbsent {
+		if base, err = pr.cfg.Store.ReadBlobLimited(entry.Base.SHA256, MaxMergeBytes); err != nil {
+			return nil, nil, nil, err
+		}
 	}
 	if worker, err = pr.cfg.Store.ReadBlobLimited(entry.Final.SHA256, MaxMergeBytes); err != nil {
 		return nil, nil, nil, err

@@ -533,7 +533,8 @@ func convertCheckpointConflict(store *checkpoint.Store, prim promotePrimarySnaps
 		out.baseUnknown = true
 	}
 	out.show(base, project, stored(conf.WorkerFinal.SHA256))
-	if out.Reason == api.WorkerPromoteReasonThreeWayUnresolved && len(conf.Sections) > 0 {
+	// The section of two added files is their whole text, so it is shown only where the text is.
+	if out.Reason == api.WorkerPromoteReasonThreeWayUnresolved && (conf.Cause != checkpoint.CauseBothAdded || out.Primary != "") {
 		out.Hunks = conflictSectionsToHunks(conf.Sections)
 	}
 	return out

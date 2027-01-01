@@ -167,6 +167,23 @@ func TestConflictMenuNamesWhatItCannotShow(t *testing.T) {
 	}
 }
 
+// What is added about the versions does not change what there is to choose.
+func TestVersionNotesKeepTheChoice(t *testing.T) {
+	notes := []conflictWhy{{Cause: CauseSideEncoding, Side: sideWorker, Encoding: "utf-16le"}, {Cause: CauseSideTooLarge, Side: sideBase}}
+	for cause, want := range map[checkpoint.ConflictCause]readyChoice{
+		checkpoint.CauseAttributesOverlap: readyChoiceAttributes,
+		checkpoint.CauseLinkedFilesDiffer: readyChoiceLinked,
+		checkpoint.CauseEditsOverlap:      readyChoiceOverlapping,
+	} {
+		for count := range len(notes) + 1 {
+			c := PromoteConflict{Path: "f", Reason: api.WorkerPromoteReasonThreeWayUnresolved, why: append([]conflictWhy{{Cause: cause}}, notes[:count]...)}
+			if _, got := readyResolutionForConflict(c); got != want {
+				t.Errorf("%s with %d notes offers %q, want %q", cause, count, got, want)
+			}
+		}
+	}
+}
+
 // Who changed a file decides whether it conflicts, whatever kind of content it
 // has. Only two different changes need text, to be merged.
 func TestWhoChangedAFileDecidesWhetherItConflicts(t *testing.T) {
@@ -222,15 +239,27 @@ func TestWhoChangedAFileDecidesWhetherItConflicts(t *testing.T) {
 						if text, err := got.conflict.whyText(t.Context()); err != nil || len(text) == 0 {
 							t.Errorf("%s: causes %+v read %q: %v", state, got.conflict.why, text, err)
 						}
-						gone := checkpoint.ConflictCause("")
+						var want conflictWhy
 						switch {
+						case base == "":
+							want.Cause = checkpoint.CauseBothAdded
+						case !pinned && worker == "":
+							want = conflictWhy{Cause: CauseBaseTooLarge, Side: sideWorker}
+						case !pinned && project == "":
+							want = conflictWhy{Cause: CauseBaseTooLarge, Side: sideProject}
+						case !pinned:
+							want.Cause = CauseBaseTooLarge
 						case worker == "":
-							gone = checkpoint.CauseWorkerDeleted
+							want.Cause = checkpoint.CauseWorkerDeleted
 						case project == "":
-							gone = checkpoint.CauseProjectDeleted
+							want.Cause = checkpoint.CauseProjectDeleted
+						case kind == "text", kind == "text with a mark":
+							want.Cause = checkpoint.CauseEditsOverlap
+						default:
+							want.Cause = checkpoint.CauseBothChanged
 						}
-						if gone != "" && !slices.Contains(got.conflict.why, conflictWhy{Cause: gone}) {
-							t.Errorf("%s: causes %+v, want %s", state, got.conflict.why, gone)
+						if len(got.conflict.why) == 0 || got.conflict.why[0] != want {
+							t.Errorf("%s: causes %+v, want %+v first", state, got.conflict.why, want)
 						}
 						continue
 					}

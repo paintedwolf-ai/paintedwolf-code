@@ -14,6 +14,7 @@ import (
 
 // Causes that only the comparison of the versions' text and entries finds.
 const (
+	CauseBaseTooLarge      checkpoint.ConflictCause = "base_too_large"
 	CauseSideUnreadable    checkpoint.ConflictCause = "side_unreadable"
 	CauseSideTooLarge      checkpoint.ConflictCause = "side_too_large"
 	CauseSideNotText       checkpoint.ConflictCause = "side_not_text"

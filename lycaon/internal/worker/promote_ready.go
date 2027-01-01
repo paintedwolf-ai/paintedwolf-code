@@ -91,7 +91,8 @@ func readyResolutionForConflict(c PromoteConflict) (api.WorkerReadyResolution, r
 		ConflictTier: tier,
 	}
 	ready.NeedsReview = true
-	if len(c.why) == 1 {
+	// What is added about the versions leaves the choice as it is, unless one could not be read.
+	if len(c.why) > 0 && c.Reason != api.WorkerPromoteReasonUnreadable {
 		switch c.why[0].Cause {
 		case checkpoint.CauseAttributesOverlap:
 			return ready, readyChoiceAttributes
