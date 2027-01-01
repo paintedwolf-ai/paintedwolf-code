@@ -1,9 +1,15 @@
 package execution
 
 import (
+	"context"
+	"fmt"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -28,6 +34,30 @@ func TestALostResultLeavesItsFileChangesOpen(t *testing.T) {
 					t.Errorf("%s call, %s, %s: changes unknown = %t, want %t", lifecycle, status, ran.name, got, want)
 				}
 			}
+		}
+	}
+}
+
+type savedChanges struct{ CallRecords }
+
+func (savedChanges) InterruptedChanges(_ context.Context, tool, _, _ string) (*toolrejection.ToolReject, error) {
+	return &toolrejection.ToolReject{Code: policycode.ToolOwnerInterrupted, Data: map[string]any{"tool": tool, "changes_saved": int64(2)}}, nil
+}
+
+func TestSavedChangesDoNotHideWhatBecameOfTheCall(t *testing.T) {
+	hints, err := guidance.LoadHintConfigStock()
+	testutil.FailErr(t, "load refusal texts", err)
+	answers := map[string]string{}
+	for name, ran := range map[string]*bool{"result lost": new(true), "run unknown": nil} {
+		for _, calls := range []CallRecords{nil, savedChanges{}} {
+			recovery := &Recovery{rejects: guidance.NewStaticRejectFormatter(hints), calls: calls}
+			result, err := recovery.interruptedResult(t.Context(), "session", api.InvocationReceipt{Tool: "python", Invoked: ran})
+			testutil.FailErr(t, "answer the call", err)
+			state := fmt.Sprintf("%s, changes saved %t", name, calls != nil)
+			if other, ok := answers[result.Content]; ok {
+				t.Fatalf("%s reads the same as %s: %s", state, other, result.Content)
+			}
+			answers[result.Content] = state
 		}
 	}
 }

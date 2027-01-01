@@ -97,6 +97,8 @@ type toolInvocation struct {
 	reject         *guidance.Refusal
 	invoked        bool
 	invokedUnknown bool
+	// interruption holds the policy facts of a call that was cut off, nil for any other.
+	interruption map[string]any
 	// hostAnswered marks a result produced before the subsystem owner ran.
 	hostAnswered     bool
 	receipt          *api.InvocationReceipt
@@ -112,7 +114,7 @@ func (t *toolInvocation) replaceContent(content string) {
 	t.content = content
 	t.facts.HostNote = ""
 	t.facts.ContentReplaced = true
-	t.captures = toolCaptures{}
+	t.captures = toolCaptures{filesChanged: t.captures.filesChanged}
 	for i := range t.facts.Feedback {
 		t.facts.Feedback[i].Details = nil
 	}
@@ -230,11 +232,8 @@ func (l *toolInvocations) interruptedInvocation(run completedToolRun, captures t
 	}
 	out := failedInvocation(content, captures)
 	out.receipt, out.contract = run.receipt, run.contract
-	out.invoked, out.invokedUnknown = ran != nil && *ran, ran == nil
-	out.failure = &api.InvocationFailure{
-		Code: code.String(), Class: "interrupted", Retryable: ran != nil && !*ran,
-		OwnerRef: invocationFailureOwner(run.contract, captures),
-	}
+	out.noteInterruption(ran, details)
+	out.failure = out.interruptedFailure()
 	out.facts = out.facts.WithFeedback(code, details, nil)
 	return out
 }
@@ -383,6 +382,10 @@ func (l *toolInvocations) finalizeToolRun(ctx context.Context, sess *api.Session
 	}
 	toolContent := run.output
 	defer func() {
+		if program := captures.commandProgram; program != nil && program.State == api.CommandProgramStateInterrupted && result.interruption == nil {
+			ran := invocation.InterruptedRun(ctx, l.Deps.Invocations, run.receipt, true)
+			result.noteInterruption(ran, invocation.InterruptedCallFacts(run.call.Name, ran))
+		}
 		if run.toolCtx.Effects.Out != nil {
 			result.facts = result.facts.Merge(run.toolCtx.Effects.Out.Facts)
 		}
@@ -406,6 +409,9 @@ func (l *toolInvocations) finalizeToolRun(ctx context.Context, sess *api.Session
 				renewsRepetition := run.advancesRepetitionContext() || strings.EqualFold(strings.TrimSpace(run.call.Name), toolcontract.ToolTerminalSend)
 				_ = l.Nudges.recordDoomLoopAttempt(ctx, run.sessionID, run.responseID, run.call.Name, run.call.Args, nil, renewsRepetition)
 			}
+		}
+		if result.interruption != nil && (result.reject != nil || result.facts.ContentReplaced || result.facts.Resolution() == api.ToolResultOutcomeRejected) {
+			result = l.interruptedWithoutOutput(result)
 		}
 		observability.LogToolInvocation(observability.ToolInvocationCapture{
 			SessionID: run.sessionID, Tool: run.call.Name, Profile: run.toolCtx.Identity.Agent,

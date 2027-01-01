@@ -3,6 +3,7 @@ package execution
 import (
 	"context"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 
@@ -240,7 +241,8 @@ func (m *Recovery) interruptedResult(ctx context.Context, sessionID string, rec 
 			return nil, err
 		}
 		if changed != nil {
-			reject = changed
+			maps.Copy(reject.Data, changed.Data)
+			reject.Code = changed.Code
 		}
 	}
 	return guidance.ComposeToolResult(toolrejection.RenderReject(reject, m.rejects).Error(), guidance.ToolResultFacts{

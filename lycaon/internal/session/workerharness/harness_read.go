@@ -73,12 +73,12 @@ func (m *Service) Read(ctx context.Context, child *api.Session, job *api.WorkerT
 				if toolrejection.CallInterrupted(ctx, retErr) {
 					status = api.InvocationStatusInterrupted
 					evidenceKind = "interrupted"
-					invoked = false
-					invokedUnknown = ownerInvoked
+					ran := invocation.InterruptedRun(ctx, m.invocations, receipt, ownerInvoked)
+					invoked, invokedUnknown = ran != nil && *ran, ran == nil
 					failure = &api.InvocationFailure{
 						Code:      policycode.ToolOwnerInterrupted.String(),
 						Class:     "interrupted",
-						Retryable: !ownerInvoked,
+						Retryable: ran != nil && !*ran,
 					}
 				} else {
 					status = api.InvocationStatusError

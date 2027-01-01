@@ -281,6 +281,13 @@ func TestTurnCancellationDoesNotReplaceOwnerOutcome(t *testing.T) {
 			testutil.FailErr(t, "open call", err)
 			run := toolInvocation{receipt: receipt, invoked: true, failure: tc.failure}
 			run.captures.commandProgram = tc.program
+			if tc.want == api.InvocationStatusInterrupted {
+				var ran *bool
+				if tc.program == nil {
+					ran = new(true)
+				}
+				run.noteInterruption(ran, invocation.InterruptedCallFacts("command", ran))
+			}
 			run.facts.Outcome = api.ToolResultOutcomeCompleted
 			if tc.failure != nil {
 				run.facts.Outcome = api.ToolResultOutcomeError

@@ -777,7 +777,7 @@ func (l *toolBatch) executeOneToolCall(
 	}
 	// Policy and transcript use the same result provenance.
 	toolOrigin := api.MessageOriginTool
-	if ingestion.IsRetrievalTool(tc.Name) {
+	if ingestion.IsRetrievalTool(tc.Name) && !run.outputRefused() {
 		toolOrigin = api.MessageOriginRetrieval
 	}
 	if refused, ok := l.fitToolOutputToProjectedWire(ctx, sess, sessionID, tc, assistantMessageID, toolOrigin, toolCtx, limits, &run); ok {
@@ -785,7 +785,11 @@ func (l *toolBatch) executeOneToolCall(
 	}
 	if reject, blocked := l.Closeout.evaluateContentAnchor(ctx, sess, oar.AnchorContentToolResult, oar.ContentObservation{Segments: []oar.ContentSegment{
 		oarContentSegment(run.content, api.MessageRoleTool, toolOrigin, api.ContentAuthorityNone, api.ContentTrustTierUntrusted, tc.Name),
-	}}, tc.Name, tc.Args); blocked {
+	}}, tc.Name, tc.Args); blocked && run.interruption != nil {
+		run.replaceContent(reject.Body)
+		run.facts = reject.Facts
+		run = l.Tools.interruptedWithoutOutput(run)
+	} else if blocked {
 		run.failure = rejectionFailure(reject.Code().String(), "content_policy_rejection", invocationFailureOwner(run.contract, run.captures), reject.Facts.FeedbackFor(reject.Code()).Details)
 		settled, settleErr := l.Tools.settleInvocation(ctx, run, api.InvocationStatusRejected, "content_policy", reject.Code().String(), run.captures.ownerRef)
 		if settleErr != nil {
@@ -796,6 +800,9 @@ func (l *toolBatch) executeOneToolCall(
 
 	if program := run.captures.commandProgram; program != nil && program.State == api.CommandProgramStateRejected {
 		run.facts = run.facts.WithOutcome(api.ToolResultOutcomeRejected).WithCode(l.Tools.storedCode(ctx, sessionID, program.StopCode))
+	}
+	if run.outputRefused() {
+		toolOrigin = api.MessageOriginTool
 	}
 	toolMsg := l.Tools.composeToolResultMessage(ctx, sess, sessionID, tc, assistantMessageID, toolOrigin, &run)
 	settled, settleErr := l.settleToolResult(ctx, tc, toolCtx, toolMsg, run)

@@ -100,20 +100,10 @@ func (l *toolBatch) invocationSettlement(
 		evidenceKind = "rejection"
 		run.invoked, run.invokedUnknown = run.captures.commandStarted, false
 		run.failure = rejectionFailure(program.StopCode, "host_rejection", invocationFailureOwner(run.contract, run.captures), run.facts.FeedbackFor(l.Tools.storedCode(ctx, toolCtx.Identity.SessionID, program.StopCode)).Details)
-	} else if (program != nil && program.State == api.CommandProgramStateInterrupted) ||
-		(run.failure != nil && run.failure.Code == policycode.ToolOwnerInterrupted.String()) {
+	} else if run.interruption != nil {
 		status = api.InvocationStatusInterrupted
 		evidenceKind = "interrupted"
-		if program != nil && run.failure == nil {
-			ran := invocation.InterruptedRun(ctx, l.Tools.Deps.Invocations, run.receipt, true)
-			run.invoked, run.invokedUnknown = ran != nil && *ran, ran == nil
-		}
-		failure := api.InvocationFailure{Code: policycode.ToolOwnerInterrupted.String(), Class: "interrupted", OwnerRef: invocationFailureOwner(run.contract, run.captures)}
-		if run.failure != nil {
-			failure = *run.failure
-		}
-		failure.Retryable = !run.invoked && !run.invokedUnknown
-		run.failure = &failure
+		run.failure = run.interruptedFailure()
 	} else if !run.succeeded() {
 		status = api.InvocationStatusError
 		evidenceKind = "error"

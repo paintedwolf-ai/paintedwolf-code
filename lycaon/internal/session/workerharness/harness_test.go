@@ -179,10 +179,11 @@ type fakeInvocationRecorder struct {
 	settled   map[string]invocation.Settlement
 	beginErr  error
 	settleErr error
+	ran       *bool
 }
 
-func (*fakeInvocationRecorder) InterruptedCallRan(context.Context, string) (*bool, error) {
-	return nil, nil
+func (r *fakeInvocationRecorder) InterruptedCallRan(context.Context, string) (*bool, error) {
+	return r.ran, nil
 }
 
 func (r *fakeInvocationRecorder) Begin(_ context.Context, start invocation.Start) (*api.InvocationReceipt, error) {
@@ -326,7 +327,7 @@ func TestReadOpensAndSettlesChildInvocationReceipt(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 		f := &preparationFixture{t: t, runErr: context.Canceled}
-		rec := &fakeInvocationRecorder{}
+		rec := &fakeInvocationRecorder{ran: new(true)}
 		svc := f.service()
 		svc.SetInvocations(rec)
 		if _, _, err := svc.Read(ctx, &api.Session{ID: "child", ProjectID: "proj-1"}, &api.WorkerTask{ID: "job"}, "material.txt"); err == nil {
@@ -335,6 +336,9 @@ func TestReadOpensAndSettlesChildInvocationReceipt(t *testing.T) {
 		st, ok := rec.settled["child-inv-1"]
 		if !ok || st.Status != api.InvocationStatusInterrupted || st.EvidenceKind != "interrupted" || st.Failure == nil || st.Failure.Code != "TOOL_OWNER_INTERRUPTED" {
 			t.Fatalf("unexpected interrupted read settlement: ok=%v %+v", ok, st)
+		}
+		if !st.Invoked || st.InvokedUnknown || st.Failure.Retryable {
+			t.Fatalf("settlement %+v, want the run that the command recorded", st)
 		}
 	})
 
