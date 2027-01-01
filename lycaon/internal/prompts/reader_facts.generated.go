@@ -38,7 +38,6 @@ var declaredReaderFactScalarNames = []string{
 	"has_workspace_roots",
 	"is_coordinator",
 	"lane_s_sync_tools",
-	"more_tools_loadable",
 	"multi_root",
 	"on_worker_branch",
 	"plan_research_depths",
@@ -136,7 +135,6 @@ var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
 	"has_workspace_roots":                 {Name: "has_workspace_roots", Type: "bool", States: "At least one workspace root is attached to the session."},
 	"is_coordinator":                      {Name: "is_coordinator", Type: "bool", States: "The reader is a coordinator surface rather than a worker."},
 	"lane_s_sync_tools":                   {Name: "lane_s_sync_tools", Type: "[]string", States: "Offered tools that synchronize on the serial lane."},
-	"more_tools_loadable":                 {Name: "more_tools_loadable", Type: "bool", States: "Deferred tools remain loadable via request_tools on this turn."},
 	"multi_root":                          {Name: "multi_root", Type: "bool", States: "More than one workspace root is attached to the session."},
 	"on_worker_branch":                    {Name: "on_worker_branch", Type: "bool", States: "The workspace is on an isolated worker branch."},
 	"plan_research_depths":                {Name: "plan_research_depths", Type: "[]map[string]any", States: "Research depths a plan may declare, each with its id and when to choose it."},
@@ -264,7 +262,6 @@ var (
 	ReaderFactHasWorkspaceRoots               = ReaderScalarKey[bool]{Name: "has_workspace_roots", Type: "bool"}
 	ReaderFactIsCoordinator                   = ReaderScalarKey[bool]{Name: "is_coordinator", Type: "bool"}
 	ReaderFactLaneSSyncTools                  = ReaderScalarKey[[]string]{Name: "lane_s_sync_tools", Type: "[]string"}
-	ReaderFactMoreToolsLoadable               = ReaderScalarKey[bool]{Name: "more_tools_loadable", Type: "bool"}
 	ReaderFactMultiRoot                       = ReaderScalarKey[bool]{Name: "multi_root", Type: "bool"}
 	ReaderFactOnWorkerBranch                  = ReaderScalarKey[bool]{Name: "on_worker_branch", Type: "bool"}
 	ReaderFactPlanResearchDepths              = ReaderScalarKey[[]map[string]any]{Name: "plan_research_depths", Type: "[]map[string]any"}
