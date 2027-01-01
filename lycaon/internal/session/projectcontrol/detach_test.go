@@ -96,7 +96,7 @@ func TestACommandOfAMovedFolderIsListedAndStopped(t *testing.T) {
 	for name, remove := range map[string]func(*Service, RootDependents) error{
 		"confirmed": func(s *Service, deps RootDependents) error {
 			deps.BackgroundProcesses = nil
-			return s.ForceCancelForRootDetach(t.Context(), "project", "two", roots[1].Path, deps)
+			return s.ForceCancelForRootDetach(t.Context(), "project", "two", deps, roots[1].Path)
 		},
 		"folders changed": func(s *Service, _ RootDependents) error {
 			s.EnqueueRootsChangedKick(t.Context(), "project", (&project.Project{Roots: roots}).SourceRoots(), rest)
