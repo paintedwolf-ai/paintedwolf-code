@@ -153,6 +153,10 @@ func (l *Lexer) nextWithFrontier(startState uint32, emitErrorRuns bool, lookahea
 		// EOF check.
 		if l.atLogicalEOF() {
 			lookaheadEndByte = maxUint32(lookaheadEndByte, l.lookaheadEndByteAt(l.pos, false))
+			if tok, ok := l.emptyTokenAtEOF(startState); ok {
+				tok.lexerLookaheadEndByte = lookaheadEndByte
+				return tok
+			}
 			return Token{
 				StartByte:             uint32(l.pos),
 				EndByte:               uint32(l.pos),
@@ -211,6 +215,21 @@ func (l *Lexer) nextWithFrontier(startState uint32, emitErrorRuns bool, lookahea
 			l.skipFailedScan()
 		}
 	}
+}
+
+// emptyTokenAtEOF reads a token that may be empty, such as the rest of a last
+// line without a newline. A state that reads the end of input prefers that.
+func (l *Lexer) emptyTokenAtEOF(startState uint32) (Token, bool) {
+	if int(startState) >= len(l.states) || l.states[startState].EOF >= 0 {
+		return Token{}, false
+	}
+	pos, row, col, rangeIdx := l.pos, l.row, l.col, l.includedRangeIdx
+	tok, ok := l.scan(startState, pos, row, col)
+	if ok && tok.Symbol != 0 {
+		return tok, true
+	}
+	l.pos, l.row, l.col, l.includedRangeIdx = pos, row, col, rangeIdx
+	return Token{}, false
 }
 
 func (l *Lexer) skipLeadingBOM() {

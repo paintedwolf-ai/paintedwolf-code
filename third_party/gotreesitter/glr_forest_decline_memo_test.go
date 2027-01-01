@@ -261,17 +261,21 @@ func TestForestDeclineMemoWarmSemanticDeclineMatchesProduction(t *testing.T) {
 	if got := warm.RootNode().SExpr(lang); got != wantSExpr {
 		t.Fatalf("warm tree differs from production\n got: %s\nwant: %s", got, wantSExpr)
 	}
-	// Arena and checkpoint slot capacities can be retained by the process-global
+	// Arena, scratch and checkpoint slot capacities can be retained by the process-global
 	// arena pool before this parser exists, so they can vary with test order
 	// despite identical parse work. Compare the causal checkpoint record and
 	// snapshot counters, plus every other runtime field, exactly.
 	wantRuntime.ArenaBytesAllocated = 0
 	wantRuntime.ArenaBaselineBytes = 0
+	wantRuntime.ScratchBaselineBytes = 0
+	wantRuntime.GSSBaselineBytes = 0
 	wantRuntime.ExternalScannerCheckpointSlotsAllocated = 0
 	wantRuntime.ExternalScannerCheckpointBytesAllocated = 0
 	gotRuntime := warm.ParseRuntime()
 	gotRuntime.ArenaBytesAllocated = 0
 	gotRuntime.ArenaBaselineBytes = 0
+	gotRuntime.ScratchBaselineBytes = 0
+	gotRuntime.GSSBaselineBytes = 0
 	gotRuntime.ExternalScannerCheckpointSlotsAllocated = 0
 	gotRuntime.ExternalScannerCheckpointBytesAllocated = 0
 	if !reflect.DeepEqual(gotRuntime, wantRuntime) {

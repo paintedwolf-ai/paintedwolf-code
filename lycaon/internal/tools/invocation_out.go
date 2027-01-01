@@ -8,6 +8,7 @@ import (
 	"io"
 	"slices"
 
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/sourceref"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -93,16 +94,26 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 	if o == nil || child == nil || o == child {
 		return
 	}
+	// Runs once the locks below are free.
+	defer func() {
+		if store := o.storeEdits.Load(); store != nil {
+			(*store)(ctx)
+		}
+	}()
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	child.mu.Lock()
 	defer child.mu.Unlock()
-	for _, edit := range child.FileEdits {
+	edits := &ToolInvocationOut{}
+	child.moveEditsLocked(edits)
+	for _, edit := range edits.FileEdits {
 		o.RecordFileEdit(edit)
 	}
-	o.FileEdits, o.FileEditsOmitted = o.omittedFileEdits.Merge(o.FileEdits, o.FileEditsOmitted, &child.omittedFileEdits, child.FileEditsOmitted)
+	o.FileEdits, o.FileEditsOmitted = o.omittedFileEdits.Merge(o.FileEdits, o.FileEditsOmitted, &edits.omittedFileEdits, edits.FileEditsOmitted)
 	o.written.Merge(child.written.Take())
-	if context := child.SourceContext; context != nil {
+	// The child keeps them: a job it started can still quote a file it wrote.
+	o.writtenSecrets = append(o.writtenSecrets, child.writtenSecrets...)
+	if context := edits.SourceContext; context != nil {
 		for _, target := range context.Locations {
 			o.recordSourceLocation(target)
 		}
@@ -110,6 +121,7 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 			o.truncateSourceContext()
 		}
 	}
+	o.filesChanged = o.filesChanged || edits.filesChanged
 	if child.ChangedFiles.Incomplete {
 		o.ChangedFiles.Incomplete = true
 		o.truncateSourceContext()
@@ -165,12 +177,15 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 		o.Facts = o.Facts.WithPythonOutsidePaths(child.Facts.PythonOutsidePaths)
 		o.Facts = o.Facts.WithLostVersion(child.Facts.LostVersion)
 		o.Facts = o.Facts.WithSystemRefusal(child.Facts.SystemRefusal)
+		o.Facts = o.Facts.WithLeftOut(child.Facts.LeftOut...)
+		o.Facts.LeftOutMore = o.Facts.LeftOutMore || child.Facts.LeftOutMore
 		o.Facts = o.Facts.WithRecordOutcomeNotices(child.Facts.RecordOutcomeNotices...)
 		if child.Facts.RecordOutcomesUnknown {
 			o.Facts = o.Facts.WithRecordOutcomesUnknown(child.Facts.RecordOutcomeUnknownRelations...)
 		}
 	case MergeProgram:
 		o.Facts = o.Facts.Merge(child.Facts)
+		child.Facts.Codes, child.Facts.Feedback = nil, nil
 		o.CommandStarted = o.CommandStarted || child.CommandStarted
 		if child.CommandDeliveryReject != nil {
 			o.CommandDeliveryReject = child.CommandDeliveryReject
@@ -188,12 +203,10 @@ func (o *ToolInvocationOut) TakeCommitted() *ToolInvocationOut {
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	taken.FileEdits, o.FileEdits = o.FileEdits, nil
-	taken.FileEditsOmitted, o.FileEditsOmitted = o.FileEditsOmitted, 0
-	taken.omittedFileEdits = o.omittedFileEdits.TakeCommitted()
+	o.moveEditsLocked(taken)
 	taken.written = o.written.Take()
-	taken.SourceContext, o.SourceContext = o.SourceContext, nil
-	taken.sourceLocations, o.sourceLocations = o.sourceLocations, nil
+	// A later part can quote a file that this one wrote.
+	taken.writtenSecrets = slices.Clone(o.writtenSecrets)
 	taken.ChangedFiles = o.ChangedFiles
 	o.ChangedFiles = ChangedFilesState{}
 	taken.SourceReads, o.SourceReads = o.SourceReads, nil
@@ -204,6 +217,47 @@ func (o *ToolInvocationOut) TakeCommitted() *ToolInvocationOut {
 	if o.planItemCompleted.Swap(false) {
 		taken.MarkPlanItemCompleted()
 	}
+	return taken
+}
+
+// moveEditsLocked leaves each file edit with one holder. The omitted files stay known to o, so
+// that a later edit of one is counted as a change of the same file.
+func (o *ToolInvocationOut) moveEditsLocked(taken *ToolInvocationOut) {
+	taken.FileEdits, o.FileEdits = o.FileEdits, nil
+	taken.FileEditsOmitted, o.FileEditsOmitted = o.FileEditsOmitted, 0
+	taken.omittedFileEdits = o.omittedFileEdits.TakeCommitted()
+	taken.filesChanged, o.filesChanged = o.filesChanged, false
+	taken.SourceContext, o.SourceContext = o.SourceContext, nil
+	taken.sourceLocations, o.sourceLocations = o.sourceLocations, nil
+}
+
+// StoreEditsWith hands the file edits recorded so far to store, and from then on
+// those of every merged child as soon as it is merged. A program whose call has
+// returned uses it, so that a stop of the host loses no finished stage's edits.
+func (o *ToolInvocationOut) StoreEditsWith(ctx context.Context, store func(ctx context.Context, edits *ToolInvocationOut)) {
+	run := func(ctx context.Context) {
+		edits := &ToolInvocationOut{}
+		o.WithLock(func(o *ToolInvocationOut) {
+			if o.filesChanged || len(o.FileEdits) > 0 || o.FileEditsOmitted != 0 {
+				o.moveEditsLocked(edits)
+			}
+		})
+		if edits.filesChanged || len(edits.FileEdits) > 0 || edits.FileEditsOmitted != 0 {
+			store(ctx, edits)
+		}
+	}
+	o.storeEdits.Store(&run)
+	run(ctx)
+}
+
+// TakeFeedback drains the observations raised so far, so that one result tells
+// each of them.
+func (o *ToolInvocationOut) TakeFeedback() guidance.ToolResultFacts {
+	var taken guidance.ToolResultFacts
+	o.WithLock(func(o *ToolInvocationOut) {
+		taken.Codes, o.Facts.Codes = o.Facts.Codes, nil
+		taken.Feedback, o.Facts.Feedback = o.Facts.Feedback, nil
+	})
 	return taken
 }
 
@@ -406,6 +460,17 @@ func (o *ToolInvocationOut) spillChangedFile(ctx context.Context, absPath string
 	if _, err := o.ChangedFiles.spool.WriteContext(ctx, append(encoded, '\n')); err != nil {
 		o.ChangedFiles.Incomplete = true
 	}
+}
+
+// NoteFilesChanged states that the call changed a file beyond the chat's scratch folder.
+func (o *ToolInvocationOut) NoteFilesChanged() {
+	o.WithLock(func(o *ToolInvocationOut) { o.filesChanged = true })
+}
+
+// FilesChanged reports whether the call changed a file beyond the chat's scratch folder.
+func (o *ToolInvocationOut) FilesChanged() (changed bool) {
+	o.WithLock(func(o *ToolInvocationOut) { changed = o.filesChanged })
+	return changed
 }
 
 // WalkSpilledChangedFiles invokes fn only for entries spilled past

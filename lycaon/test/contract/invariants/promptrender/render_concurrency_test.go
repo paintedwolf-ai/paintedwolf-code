@@ -377,13 +377,13 @@ func (f concurrentRenderFixture) renderOARNextSteps(ctx context.Context, coord, 
 			Mode: f.worker.ParentSessionMode, Posture: f.worker.Posture, Auth: worker, Reach: worker.Reach,
 		},
 	}
-	outcomes, err := harness.RunLifecycleHookProducers(ctx, cells)
-	if err != nil {
+	resolved := false
+	if err := harness.RunLifecycleHookProducers(ctx, cells, func(outcome oarproducers.FiredOutcome) {
+		resolved = resolved || outcome.HasResolvedSteps
+	}); err != nil {
 		return err
 	}
-	if !slices.ContainsFunc(outcomes, func(outcome oarproducers.FiredOutcome) bool {
-		return outcome.HasResolvedSteps
-	}) {
+	if !resolved {
 		return fmt.Errorf("representative lifecycle hooks resolved no OAR next steps")
 	}
 	return nil

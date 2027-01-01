@@ -83,6 +83,13 @@ func (t *MoveTool) Move(ctx context.Context, in MoveInput, tctx tools.ToolContex
 				continue
 			}
 		}
+		// Each pair has its own answer. A move by copy and delete asks it here once.
+		tctx := tctx
+		if info, statErr := os.Lstat(srcResolved.Abs); statErr == nil && info.IsDir() {
+			if tctx, err = reviewRuledTree(ctx, tctx, in.Memory, api.SourceChangeOpRename, srcResolved, dstResolved.Abs); err != nil {
+				return result, err
+			}
+		}
 		if crossRoot && !canRenameOutsideFile(tctx, srcResolved.Abs, dstResolved.Abs) {
 			if err := checkCopiedMove(ctx, tctx, srcResolved, dstResolved); err != nil {
 				return result, fmt.Errorf("move %s -> %s: %w", pair.From, pair.To, err)

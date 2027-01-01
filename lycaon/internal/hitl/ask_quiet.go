@@ -90,6 +90,18 @@ func QuietSubjectsFromDecision(d *gate.Decision, secret *SecretScreen, actionDig
 			subj.Label = secretQuietLabel(secret)
 		}
 		out = append(out, subj)
+		if reason.Gate != api.GateUnobservedChannel {
+			continue
+		}
+		// A rule that the card did not name is not quieted with it.
+		for _, fact := range d.Cited {
+			if fact.Key == gate.FactUnheldPathRule {
+				out = append(out, QuietSubject{
+					Gate: reason.Gate, Segment: segment, Key: segment + "\x00path_rule:" + fact.Value,
+					Label: "your path rule for " + fact.Value,
+				})
+			}
+		}
 	}
 	return out
 }

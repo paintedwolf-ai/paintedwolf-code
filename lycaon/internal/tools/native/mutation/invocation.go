@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 	"syscall"
 
@@ -291,10 +290,7 @@ func (inv *invocation) sourcesAndDestination() ([]string, transferDestination, e
 }
 
 func (inv *invocation) destinationEntry(dest transferDestination, source string) (string, error) {
-	target := dest.abs
-	if dest.directory {
-		target = filepath.Join(target, filepath.Base(source))
-	}
+	target := dest.entry(source)
 	if err := inv.owners.Revisions.SaveDrafts(inv.ctx, inv.tc, target, dest.directory); err != nil {
 		return "", err
 	}

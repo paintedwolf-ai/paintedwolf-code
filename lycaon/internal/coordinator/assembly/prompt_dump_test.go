@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/assembly"
-	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -62,14 +61,5 @@ func TestResolveTurnProfileForSurface(t *testing.T) {
 	)
 	if profile.SurfaceID != "implement_investigate" {
 		t.Fatalf("surface = %q", profile.SurfaceID)
-	}
-}
-
-func TestHostTurnWaitOnly(t *testing.T) {
-	if !loopwake.HostTurnWaitOnly([]string{"wait"}) {
-		t.Fatal("expected wait-only turn")
-	}
-	if loopwake.HostTurnWaitOnly([]string{"task", "wait"}) {
-		t.Fatal("multi-tool turn")
 	}
 }

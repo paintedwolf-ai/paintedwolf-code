@@ -15,7 +15,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/app/security"
 	"github.com/lycaon/lycaon/internal/coordinator/assembly"
@@ -529,7 +528,7 @@ func runIncidentDependencyHoldCase(t *testing.T, name, holdKind string, wantBloc
 		releaseScopes := catalog.SetScopes(incidentHoldingScopeProvider{onCatalog: triggerHold})
 		t.Cleanup(func() { _ = releaseScopes(context.Background()) })
 		go func() {
-			_, _, invErr := catalog.ObserveWithin(t.Context(), "proj-1", []sourcecatalog.Root{{ID: "r1", Path: root}}, time.Hour)
+			_, invErr := catalog.Snapshot(t.Context(), "proj-1", []sourcecatalog.Root{{ID: "r1", Path: root}})
 			invErrCh <- invErr
 		}()
 		testutil.AwaitClosed(t, "source_inventory real catalog snapshot hold entered", entered)

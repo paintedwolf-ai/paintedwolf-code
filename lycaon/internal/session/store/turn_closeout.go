@@ -149,28 +149,43 @@ func sealTurnCloseoutSQL(ctx context.Context, s *sqlCore, commit TurnCloseoutCom
 	if turn.ActiveAttemptID.String != attemptID || TurnStatus(turn.Status) != TurnStatusRunning {
 		return fmt.Errorf("closeout attempt claim lost")
 	}
+	if err := recordCloseoutTx(ctx, q, closeoutIdentity{
+		sessionID: turn.SessionID, turnID: turnID, attemptID: attemptID, outputID: outputID,
+	}, message); err != nil {
+		return err
+	}
+	if err := checkpointTurnTx(ctx, q, turnID, attemptID, TurnPhaseFinalizing, commit.CheckpointJSON, timelayout.Format(time.Now().UTC())); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+type closeoutIdentity struct{ sessionID, turnID, attemptID, outputID string }
+
+// recordCloseoutTx saves what a turn ended with. A saved closeout never changes.
+func recordCloseoutTx(ctx context.Context, q *db.Queries, of closeoutIdentity, message api.Message) error {
 	outputMessageID := ""
 	scripted := false
-	if outputID != "" {
-		output, err := q.GetModelOutput(ctx, outputID)
+	if of.outputID != "" {
+		output, err := q.GetModelOutput(ctx, of.outputID)
 		if err != nil {
 			return err
 		}
-		if output.TurnAttemptID != attemptID {
+		if output.TurnAttemptID != of.attemptID {
 			return fmt.Errorf("closeout output belongs to another attempt")
 		}
 		outputMessageID = output.MessageID
 		scripted = output.Scripted != 0
 	}
-	record := closeoutRecord(message, outputID, outputMessageID, scripted)
+	record := closeoutRecord(message, of.outputID, outputMessageID, scripted)
 	body, err := json.Marshal(record)
 	if err != nil {
 		return err
 	}
-	if err := q.InsertTurnAttemptCloseout(ctx, db.InsertTurnAttemptCloseoutParams{TurnAttemptID: attemptID, CloseoutJson: string(body)}); err != nil {
+	if err := q.InsertTurnAttemptCloseout(ctx, db.InsertTurnAttemptCloseoutParams{TurnAttemptID: of.attemptID, CloseoutJson: string(body)}); err != nil {
 		return err
 	}
-	old, err := q.GetTurnAttemptCloseout(ctx, attemptID)
+	old, err := q.GetTurnAttemptCloseout(ctx, of.attemptID)
 	if err != nil {
 		return err
 	}
@@ -178,14 +193,11 @@ func sealTurnCloseoutSQL(ctx context.Context, s *sqlCore, commit TurnCloseoutCom
 		return fmt.Errorf("turn closeout identity changed")
 	}
 	if record.Visible && !record.HasToolCalls && record.Content != "" {
-		if err := q.SetSessionCloseoutHead(ctx, db.SetSessionCloseoutHeadParams{SessionID: turn.SessionID, CloseoutAttemptID: db.NullString(attemptID)}); err != nil {
+		if err := q.SetSessionCloseoutHead(ctx, db.SetSessionCloseoutHeadParams{SessionID: of.sessionID, CloseoutAttemptID: db.NullString(of.attemptID), TurnID: of.turnID}); err != nil {
 			return err
 		}
 	}
-	if err := checkpointTurnTx(ctx, q, turnID, attemptID, TurnPhaseFinalizing, commit.CheckpointJSON, timelayout.Format(time.Now().UTC())); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return nil
 }
 
 func boolInt(value bool) int64 {

@@ -117,8 +117,8 @@ var producerFacts = map[string]bool{
 	"paintedwolf.session_mode": true, "paintedwolf.session_posture": true,
 	"paintedwolf.worker_leg": true, "paintedwolf.anchor": true, "paintedwolf.tool_profile": true,
 	"paintedwolf.principal": true, "paintedwolf.principal_roles": true, "paintedwolf.credential_decisions": true,
-	"paintedwolf.command_form": true, "paintedwolf.native_operation": true,
-	"paintedwolf.tool_is_task": true, "paintedwolf.tool_is_state": true, "paintedwolf.tool_is_delegation": true,
+	"paintedwolf.native_operation": true,
+	"paintedwolf.tool_is_task":     true, "paintedwolf.tool_is_state": true, "paintedwolf.tool_is_delegation": true,
 	"paintedwolf.tool_payload_chunkable": true,
 	"paintedwolf.repeat_count":           true, "paintedwolf.repeated_rejection_code": true, "paintedwolf.deferred_unactivated": true,
 }
@@ -143,6 +143,7 @@ var confineFacts = []string{
 	"paintedwolf.refused_connect_ports", "paintedwolf.refused_listen_ports", "paintedwolf.refused_listen_any_port",
 	"paintedwolf.refused_signals", "paintedwolf.refused_nested_sandbox_processes",
 	"paintedwolf.unsandboxed_refusals", "paintedwolf.refused_terminal_write_paths",
+	"paintedwolf.refused_rule_paths", "paintedwolf.refused_path_rules",
 	"paintedwolf.refused_project_folders", "paintedwolf.made_project_folders", "paintedwolf.unfinished_clones",
 	"paintedwolf.refused_write_paths", "paintedwolf.ordinary_write_paths", "paintedwolf.refused_terminal_read_paths",
 	"paintedwolf.refused_read_paths", "paintedwolf.refused_write_grants", "paintedwolf.ordinary_write_grants",
@@ -233,6 +234,10 @@ var sandboxRefusalSets = [][]confine.SandboxRefusal{
 // terminal, to the matrix's refusal observations.
 var generatedRefusalSets = append(slices.Clone(sandboxRefusalSets),
 	[]confine.SandboxRefusal{{Operation: "file-write-data", Target: "/state/approvals.yaml", Process: "tee", Count: 1, Recovery: confine.RecoverNone, Layer: confine.FloorControlPlane}},
+	[]confine.SandboxRefusal{{Operation: "file-read-data", Target: "/work/project/notes/private.txt", Process: "cat", Count: 1, Recovery: confine.RecoverNone, Layer: confine.FloorPathRule, PathRule: "notes"}},
+	[]confine.SandboxRefusal{{Operation: "file-write-data", Target: "/work/project/notes/private.txt", Process: "tee", Count: 1, Recovery: confine.RecoverNone, Layer: confine.FloorPathRule, PathRule: "notes"}},
+	[]confine.SandboxRefusal{{Operation: "file-read-data", Target: "/work/project/asked.txt", Process: "cat", Count: 1, Recovery: confine.RecoverReadPath, Grant: "/work/project/asked.txt", Layer: confine.FloorPathRuleRead, PathRule: "asked.txt"}},
+	[]confine.SandboxRefusal{{Operation: "file-write-data", Target: "/work/project/asked.txt", Process: "tee", Count: 1, Recovery: confine.RecoverWriteRoot, Grant: "/work/project/asked.txt", Layer: confine.FloorPathRuleWrite, PathRule: "asked.txt"}},
 	[]confine.SandboxRefusal{{Operation: "file-write-create", Target: "/work/project/.agents", Process: "ln", Count: 1, Recovery: confine.RecoverNone, ProjectFolder: &confine.ProjectFolderRefusal{}}},
 	[]confine.SandboxRefusal{{Operation: "file-write-create", Target: "/work/project/.agents", Process: "mkdir", Count: 1, Recovery: confine.RecoverNone, CreatesDirectory: true, ProjectFolder: &confine.ProjectFolderRefusal{Made: []string{"/work/project/.agents"}}}},
 	[]confine.SandboxRefusal{{Operation: "file-write-create", Target: "/work/project/.agents", Process: "git", Count: 1, Recovery: confine.RecoverNone, CreatesDirectory: true, ProjectFolder: &confine.ProjectFolderRefusal{Made: []string{"/work/project/.agents"}, UnfinishedClone: "/work/project"}}},
@@ -810,6 +815,9 @@ func confineKnobs(sources []string, sshCauses []confine.SSHFailureCause) []caseg
 func refusalFacts(set []confine.SandboxRefusal) []string {
 	var out []string
 	for _, r := range set {
+		if r.Layer == confine.FloorPathRule {
+			out = append(out, "paintedwolf.refused_rule_paths", "paintedwolf.refused_path_rules")
+		}
 		if r.ProjectFolder != nil {
 			out = append(out, "paintedwolf.refused_project_folders", "paintedwolf.made_project_folders", "paintedwolf.unfinished_clones")
 		}

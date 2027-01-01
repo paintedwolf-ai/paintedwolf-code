@@ -214,8 +214,7 @@ func requireSwiftTernaryRetiredCensus(
 		return
 	}
 	wantLive := map[string]bool{
-		"dispatch.swift.top-level": false,
-		"dispatch.swift.control":   false,
+		"dispatch.swift.control": false,
 	}
 	for _, pass := range *runtime.NormalizationPasses {
 		if pass.Name == "dispatch.swift.ternary" {

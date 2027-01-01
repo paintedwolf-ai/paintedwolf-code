@@ -36,7 +36,7 @@ func joinActionCopy(fix, instead string) string {
 	}
 }
 
-func (h *Harness) recordRefusal(out *[]FiredOutcome, anchor, evLabel string, cell AuthCell, ref *guidance.Refusal, checkClaims bool) {
+func (h *Harness) recordRefusal(emit func(FiredOutcome), anchor, evLabel string, cell AuthCell, ref *guidance.Refusal, checkClaims bool) {
 	if ref == nil {
 		return
 	}
@@ -46,7 +46,7 @@ func (h *Harness) recordRefusal(out *[]FiredOutcome, anchor, evLabel string, cel
 	rule := h.ruleByAnchorAndCode(anchor, ref.Code().String())
 	resolved, hasResolved := h.takeObservedNextSteps(rule)
 	if actCopy != "" || len(calls) > 0 || (rule != nil && rule.NextSteps != nil) {
-		*out = append(*out, FiredOutcome{
+		emit(FiredOutcome{
 			Anchor:           anchor,
 			RuleID:           ref.Code().String(),
 			EventLabel:       evLabel,
@@ -63,7 +63,7 @@ func (h *Harness) recordRefusal(out *[]FiredOutcome, anchor, evLabel string, cel
 	}
 }
 
-func (h *Harness) drainAdvisoriesTo(out *[]FiredOutcome, anchor, evLabel string, cell AuthCell, checkClaims bool) {
+func (h *Harness) drainAdvisoriesTo(emit func(FiredOutcome), anchor, evLabel string, cell AuthCell, checkClaims bool) {
 	edges := h.snapshotExercisedEdges()
 	for _, adv := range h.takeAdvisories() {
 		if adv == nil {
@@ -75,7 +75,7 @@ func (h *Harness) drainAdvisoriesTo(out *[]FiredOutcome, anchor, evLabel string,
 		rule := h.ruleByAnchorAndCode(anchor, adv.Code.String())
 		resolved, hasResolved := h.takeObservedNextSteps(rule)
 		if actCopy != "" || len(calls) > 0 || (rule != nil && rule.NextSteps != nil) {
-			*out = append(*out, FiredOutcome{
+			emit(FiredOutcome{
 				Anchor:           anchor,
 				RuleID:           adv.Code.String(),
 				EventLabel:       evLabel,
@@ -95,8 +95,7 @@ func (h *Harness) drainAdvisoriesTo(out *[]FiredOutcome, anchor, evLabel string,
 	h.clearObservedNextSteps()
 }
 
-func (h *Harness) runDoomLoopRejectedProducers(ctx context.Context, cells []AuthCell) []FiredOutcome {
-	var out []FiredOutcome
+func (h *Harness) runDoomLoopRejectedProducers(ctx context.Context, cells []AuthCell, emit func(FiredOutcome)) {
 	for idx, cell := range cells {
 		if idx > 8 && !cell.IsBoundary && cell.Role != oar.SessionRoleWorker && idx%5 != 0 {
 			continue
@@ -116,7 +115,7 @@ func (h *Harness) runDoomLoopRejectedProducers(ctx context.Context, cells []Auth
 		// Positive escalation at total=3.
 		esc := h.Policy.EscalateRepeatedCode(cctx, sessID, tool, baseRef, 3)
 		h.EvalCount++
-		h.recordRefusal(&out, oar.AnchorToolRejected, "doom.code_repeat[3]", cell, esc, len(cell.Auth.Offered) > 0)
+		h.recordRefusal(emit, oar.AnchorToolRejected, "doom.code_repeat[3]", cell, esc, len(cell.Auth.Offered) > 0)
 
 		// Negative repeat at count=1.
 		_, _ = h.Policy.FormatDoomLoopReject(cctx, sessID, tool, nil, 1, "")
@@ -125,11 +124,11 @@ func (h *Harness) runDoomLoopRejectedProducers(ctx context.Context, cells []Auth
 		if slices.Contains(cell.Auth.Offered, "command_output") || cell.IsBoundary {
 			refH, _ := h.Policy.FormatDoomLoopReject(cctx, sessID, "command_output", map[string]any{"handle": "cmd-1"}, 9, "")
 			h.EvalCount++
-			h.recordRefusal(&out, oar.AnchorToolRejected, "doom.repeat[handle]", cell, refH, slices.Contains(cell.Auth.Offered, "command_output"))
+			h.recordRefusal(emit, oar.AnchorToolRejected, "doom.repeat[handle]", cell, refH, slices.Contains(cell.Auth.Offered, "command_output"))
 		}
 		refNoH, _ := h.Policy.FormatDoomLoopReject(cctx, sessID, tool, map[string]any{"query": "x"}, 9, "")
 		h.EvalCount++
-		h.recordRefusal(&out, oar.AnchorToolRejected, "doom.repeat[plain]", cell, refNoH, len(cell.Auth.Offered) > 0)
+		h.recordRefusal(emit, oar.AnchorToolRejected, "doom.repeat[plain]", cell, refNoH, len(cell.Auth.Offered) > 0)
 		// Deferred-unactivated branch on repeat; only a coordinator turn has
 		// deferred tools to count (policyfacts.DeferredUnactivatedCount).
 		if cell.Role == oar.SessionRoleWorker {
@@ -142,29 +141,29 @@ func (h *Harness) runDoomLoopRejectedProducers(ctx context.Context, cells []Auth
 		})
 		h.EvalCount++
 		_ = blkDef
-		h.drainAdvisoriesTo(&out, oar.AnchorToolRejected, "doom.repeat[def]", cell, len(cell.Auth.Offered) > 0)
+		h.drainAdvisoriesTo(emit, oar.AnchorToolRejected, "doom.repeat[def]", cell, len(cell.Auth.Offered) > 0)
 	}
-	return out
 }
 
 // RunLifecycleHookProducers executes production hook producers indexed by their
-// lifecycle anchor across coordinator, worker, and boundary cells.
-func (h *Harness) RunLifecycleHookProducers(ctx context.Context, cells []AuthCell) ([]FiredOutcome, error) {
+// lifecycle anchor across coordinator, worker, and boundary cells. It hands
+// each outcome to emit as it fires and keeps none.
+func (h *Harness) RunLifecycleHookProducers(ctx context.Context, cells []AuthCell, emit func(FiredOutcome)) error {
 	ctx, restore := h.observeNextSteps(ctx)
 	defer restore()
 	holds, err := CloseoutHolds()
 	if err != nil {
-		return nil, err
+		return err
 	}
-	byAnchor := map[string]func(context.Context, []AuthCell) []FiredOutcome{
+	byAnchor := map[string]func(context.Context, []AuthCell, func(FiredOutcome)){
 		oar.AnchorSessionPreInvoke:     h.runSessionPreInvokeHook,
 		oar.AnchorCoordinatorPreInvoke: h.runCoordinatorPreInvokeHook,
 		oar.AnchorContentOutput:        h.runContentOutputHook,
 		oar.AnchorToolPost:             h.runToolPostHook,
 		oar.AnchorReferencePublication: h.runPublicationHook,
 		oar.AnchorCredentialAssignment: h.runCredentialAssignmentHook,
-		oar.AnchorCoordinatorCloseoutCheck: func(ctx context.Context, cells []AuthCell) []FiredOutcome {
-			return h.runCoordinatorCloseoutHook(ctx, cells, holds)
+		oar.AnchorCoordinatorCloseoutCheck: func(ctx context.Context, cells []AuthCell, emit func(FiredOutcome)) {
+			h.runCoordinatorCloseoutHook(ctx, cells, holds, emit)
 		},
 		oar.AnchorWorkerReportCheck:      h.runWorkerReportHook,
 		oar.AnchorCoordinatorMidTurnNote: h.runCoordinatorMidTurnNoteHook,
@@ -175,15 +174,13 @@ func (h *Harness) RunLifecycleHookProducers(ctx context.Context, cells []AuthCel
 		anchors = append(anchors, a)
 	}
 	slices.Sort(anchors)
-	var out []FiredOutcome
 	for _, a := range anchors {
-		out = append(out, byAnchor[a](ctx, cells)...)
+		byAnchor[a](ctx, cells, emit)
 	}
-	return out, nil
+	return nil
 }
 
-func (h *Harness) runSessionPreInvokeHook(ctx context.Context, cells []AuthCell) []FiredOutcome {
-	var out []FiredOutcome
+func (h *Harness) runSessionPreInvokeHook(ctx context.Context, cells []AuthCell, emit func(FiredOutcome)) {
 	for idx, cell := range cells {
 		if idx > 8 && !cell.IsBoundary {
 			continue
@@ -202,13 +199,11 @@ func (h *Harness) runSessionPreInvokeHook(ctx context.Context, cells []AuthCell)
 			return nil
 		})
 		h.EvalCount++
-		h.recordRefusal(&out, oar.AnchorSessionPreInvoke, "session.pre_invoke/ask_writes", cell, ref, slices.Contains(cell.Auth.Offered, "task"))
+		h.recordRefusal(emit, oar.AnchorSessionPreInvoke, "session.pre_invoke/ask_writes", cell, ref, slices.Contains(cell.Auth.Offered, "task"))
 	}
-	return out
 }
 
-func (h *Harness) runCoordinatorPreInvokeHook(ctx context.Context, cells []AuthCell) []FiredOutcome {
-	var out []FiredOutcome
+func (h *Harness) runCoordinatorPreInvokeHook(ctx context.Context, cells []AuthCell, emit func(FiredOutcome)) {
 	for idx, cell := range cells {
 		if cell.Role == oar.SessionRoleWorker {
 			continue
@@ -241,7 +236,7 @@ func (h *Harness) runCoordinatorPreInvokeHook(ctx context.Context, cells []AuthC
 				return nil
 			})
 			h.EvalCount++
-			h.recordRefusal(&out, oar.AnchorCoordinatorPreInvoke, "coordinator.pre_invoke/progress_missing", cell, refPM, gatedTool != "")
+			h.recordRefusal(emit, oar.AnchorCoordinatorPreInvoke, "coordinator.pre_invoke/progress_missing", cell, refPM, gatedTool != "")
 
 			refPR, _, _ := h.Policy.Block(cctx, oar.AnchorCoordinatorPreInvoke, sess, tName, nil, func(gc *oar.GuardContext) error {
 				if gc.Workers.ProfileMutationCapable {
@@ -252,7 +247,7 @@ func (h *Harness) runCoordinatorPreInvokeHook(ctx context.Context, cells []AuthC
 				return nil
 			})
 			h.EvalCount++
-			h.recordRefusal(&out, oar.AnchorCoordinatorPreInvoke, "coordinator.pre_invoke/progress_reconcile", cell, refPR, gatedTool != "")
+			h.recordRefusal(emit, oar.AnchorCoordinatorPreInvoke, "coordinator.pre_invoke/progress_reconcile", cell, refPR, gatedTool != "")
 		}
 
 		if slices.Contains(cell.Auth.Offered, "pack_board") || cell.IsBoundary {
@@ -262,7 +257,7 @@ func (h *Harness) runCoordinatorPreInvokeHook(ctx context.Context, cells []AuthC
 				return nil
 			})
 			h.EvalCount++
-			h.recordRefusal(&out, oar.AnchorCoordinatorPreInvoke, "coordinator.pre_invoke/batch_wrong_phase", cell, refB, slices.Contains(cell.Auth.Offered, "pack_board"))
+			h.recordRefusal(emit, oar.AnchorCoordinatorPreInvoke, "coordinator.pre_invoke/batch_wrong_phase", cell, refB, slices.Contains(cell.Auth.Offered, "pack_board"))
 		}
 		if slices.Contains(cell.Auth.Offered, "command") || cell.IsBoundary {
 			refO, _, _ := h.Policy.Block(cctx, oar.AnchorCoordinatorPreInvoke, sess, "command", nil, func(gc *oar.GuardContext) error {
@@ -270,7 +265,7 @@ func (h *Harness) runCoordinatorPreInvokeHook(ctx context.Context, cells []AuthC
 				return nil
 			})
 			h.EvalCount++
-			h.recordRefusal(&out, oar.AnchorCoordinatorPreInvoke, "coordinator.pre_invoke/overlay_path", cell, refO, slices.Contains(cell.Auth.Offered, "command"))
+			h.recordRefusal(emit, oar.AnchorCoordinatorPreInvoke, "coordinator.pre_invoke/overlay_path", cell, refO, slices.Contains(cell.Auth.Offered, "command"))
 		}
 		if slices.Contains(cell.Auth.Offered, "task") || cell.IsBoundary {
 			refS, _, _ := h.Policy.Block(cctx, oar.AnchorCoordinatorPreInvoke, sess, "task", nil, func(gc *oar.GuardContext) error {
@@ -281,18 +276,17 @@ func (h *Harness) runCoordinatorPreInvokeHook(ctx context.Context, cells []AuthC
 				return nil
 			})
 			h.EvalCount++
-			h.recordRefusal(&out, oar.AnchorCoordinatorPreInvoke, "coordinator.pre_invoke/task_scope", cell, refS, slices.Contains(cell.Auth.Offered, "task"))
+			h.recordRefusal(emit, oar.AnchorCoordinatorPreInvoke, "coordinator.pre_invoke/task_scope", cell, refS, slices.Contains(cell.Auth.Offered, "task"))
 		}
 		if slices.Contains(cell.Auth.Offered, "wait") || cell.IsBoundary {
-			h.waitAfterUnpublishedUpdate(cctx, &out, cell, sess)
+			h.waitAfterUnpublishedUpdate(cctx, emit, cell, sess)
 		}
 	}
-	return out
 }
 
 // waitAfterUnpublishedUpdate crosses what the unpublished update held with the
 // handles it could have cited and whether the host could read its evidence.
-func (h *Harness) waitAfterUnpublishedUpdate(ctx context.Context, out *[]FiredOutcome, cell AuthCell, sess *api.Session) {
+func (h *Harness) waitAfterUnpublishedUpdate(ctx context.Context, emit func(FiredOutcome), cell AuthCell, sess *api.Session) {
 	observed := [][]string{nil}
 	for _, tool := range []string{"task", "read"} {
 		if slices.Contains(cell.Auth.Offered, tool) {
@@ -312,7 +306,7 @@ func (h *Harness) waitAfterUnpublishedUpdate(ctx context.Context, out *[]FiredOu
 					return nil
 				})
 				h.EvalCount++
-				h.recordRefusal(out, oar.AnchorCoordinatorPreInvoke, "coordinator.pre_invoke/wait_hidden_text", cell, refusal, slices.Contains(cell.Auth.Offered, "wait"))
+				h.recordRefusal(emit, oar.AnchorCoordinatorPreInvoke, "coordinator.pre_invoke/wait_hidden_text", cell, refusal, slices.Contains(cell.Auth.Offered, "wait"))
 			}
 		}
 	}
@@ -330,8 +324,7 @@ func pickProgressGatedTool(cell AuthCell) string {
 	return ""
 }
 
-func (h *Harness) runContentOutputHook(ctx context.Context, cells []AuthCell) []FiredOutcome {
-	var out []FiredOutcome
+func (h *Harness) runContentOutputHook(ctx context.Context, cells []AuthCell, emit func(FiredOutcome)) {
 	obsVariants := []oar.ContentObservation{
 		{TextAction: actionenvelope.Observation{Tools: []string{"recall", "read", "command"}, Fenced: true}},
 		{TextAction: actionenvelope.Observation{Tools: []string{"ask_user", "task", "command"}, Fenced: false}},
@@ -353,14 +346,12 @@ func (h *Harness) runContentOutputHook(ctx context.Context, cells []AuthCell) []
 		for vIdx, obs := range obsVariants {
 			ref, _, _ := h.Policy.ContentBlock(cctx, sess, oar.AnchorContentOutput, obs, "", nil)
 			h.EvalCount++
-			h.recordRefusal(&out, oar.AnchorContentOutput, fmt.Sprintf("content.output[%d]", vIdx), cell, ref, len(cell.Auth.Offered) > 0)
+			h.recordRefusal(emit, oar.AnchorContentOutput, fmt.Sprintf("content.output[%d]", vIdx), cell, ref, len(cell.Auth.Offered) > 0)
 		}
 	}
-	return out
 }
 
-func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell) []FiredOutcome {
-	var out []FiredOutcome
+func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell, emit func(FiredOutcome)) {
 	refusalSets := sandboxRefusalSets
 	for idx, cell := range cells {
 		hasCapRunner := cell.Reach.AcceptsField("command", "capability_request")
@@ -397,7 +388,7 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell) []Fired
 					},
 				})
 				h.EvalCount++
-				h.drainAdvisoriesTo(&out, oar.AnchorToolPost, "tool.post_invoke/"+terminalTool, cell, true)
+				h.drainAdvisoriesTo(emit, oar.AnchorToolPost, "tool.post_invoke/"+terminalTool, cell, true)
 			}
 		}
 		if hasCapRunner || cell.IsBoundary {
@@ -430,13 +421,13 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell) []Fired
 					}
 					_, _ = h.Policy.AfterTool(cctx, sess, toolName, map[string]any{"command": "run"}, "ok", 1, facts)
 					h.EvalCount++
-					h.drainAdvisoriesTo(&out, oar.AnchorToolPost, fmt.Sprintf("tool.post_invoke/confine[%d,run=%t,job=%s,refused program=%s]", rIdx, running, state.handle, state.refused), cell, hasCapRunner)
+					h.drainAdvisoriesTo(emit, oar.AnchorToolPost, fmt.Sprintf("tool.post_invoke/confine[%d,run=%t,job=%s,refused program=%s]", rIdx, running, state.handle, state.refused), cell, hasCapRunner)
 					if running || toolName != "command" {
 						continue
 					}
 					_, _ = h.Policy.AfterTool(cctx, sess, toolName, map[string]any{"command": "run | verify"}, "ok", 1, facts.WithCode(policycode.VerifyUnverifiable))
 					h.EvalCount++
-					h.drainAdvisoriesTo(&out, oar.AnchorToolPost, fmt.Sprintf("tool.post_invoke/confined check[%d]", rIdx), cell, hasCapRunner)
+					h.drainAdvisoriesTo(emit, oar.AnchorToolPost, fmt.Sprintf("tool.post_invoke/confined check[%d]", rIdx), cell, hasCapRunner)
 				}
 			}
 		}
@@ -451,7 +442,7 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell) []Fired
 						Confine: confine.Observation{Applied: settled.Sandboxed, Settled: settled, OutputLeftOpen: outputOpen},
 					})
 					h.EvalCount++
-					h.drainAdvisoriesTo(&out, oar.AnchorToolPost, fmt.Sprintf("tool.post_invoke/%s settled[%d,output open=%t]", tool, sIdx, outputOpen), cell, true)
+					h.drainAdvisoriesTo(emit, oar.AnchorToolPost, fmt.Sprintf("tool.post_invoke/%s settled[%d,output open=%t]", tool, sIdx, outputOpen), cell, true)
 				}
 			}
 		}
@@ -462,7 +453,7 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell) []Fired
 					Codes: []policycode.Code{code}, Feedback: []api.ToolFeedback{{Code: code.String(), Details: map[string]any{"url": "https://example.com", "detail": "git commit"}}},
 				})
 				h.EvalCount++
-				h.drainAdvisoriesTo(&out, oar.AnchorToolPost, "tool.post_invoke/"+code.String(), cell, hasCmd)
+				h.drainAdvisoriesTo(emit, oar.AnchorToolPost, "tool.post_invoke/"+code.String(), cell, hasCmd)
 			}
 			for _, written := range []bool{false, true} {
 				_ = h.takeAdvisories()
@@ -470,21 +461,22 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell) []Fired
 					"snapshot_program_running": true, "snapshot_written": written, "env_var": "APP_SNAPSHOT", "path": "/scratch/snapshot-1.png", "live_command_handles": []string{"cmd-1"},
 				}, nil))
 				h.EvalCount++
-				h.drainAdvisoriesTo(&out, oar.AnchorToolPost, fmt.Sprintf("tool.post_invoke/snapshot program running, written=%t", written), cell, hasCmd)
+				h.drainAdvisoriesTo(emit, oar.AnchorToolPost, fmt.Sprintf("tool.post_invoke/snapshot program running, written=%t", written), cell, hasCmd)
 			}
 			_ = h.takeAdvisories()
 			_, _ = h.Policy.AfterTool(cctx, sess, "command", map[string]any{"command": "ls"}, "ok", 4, guidance.ToolResultFacts{})
 			h.EvalCount++
-			h.drainAdvisoriesTo(&out, oar.AnchorToolPost, "tool.post_invoke/doom_warn", cell, hasCmd)
+			h.drainAdvisoriesTo(emit, oar.AnchorToolPost, "tool.post_invoke/doom_warn", cell, hasCmd)
 			if slices.Contains(cell.Auth.Offered, "command_output") || cell.IsBoundary {
 				_ = h.takeAdvisories()
 				_, _ = h.Policy.AfterTool(cctx, sess, "command_output", map[string]any{"handle": "cmd-1"}, "ok", 4, guidance.ToolResultFacts{})
 				h.EvalCount++
-				h.drainAdvisoriesTo(&out, oar.AnchorToolPost, "tool.post_invoke/doom_warn_handle", cell, slices.Contains(cell.Auth.Offered, "command_output"))
+				h.drainAdvisoriesTo(emit, oar.AnchorToolPost, "tool.post_invoke/doom_warn_handle", cell, slices.Contains(cell.Auth.Offered, "command_output"))
 			}
 		}
-		h.runUnmatchedEdits(cctx, sess, cell, &out)
-		h.runSyntaxFindings(cctx, sess, cell, &out)
+		h.runUnmatchedEdits(cctx, sess, cell, emit)
+		h.runSyntaxFindings(cctx, sess, cell, emit)
+		h.runLeftOutFiles(cctx, sess, cell, emit)
 		if slices.Contains(cell.Auth.Offered, "python") || hasCmd || cell.IsBoundary {
 			_ = h.takeAdvisories()
 			outsideFacts := guidance.ToolResultFacts{}.WithPythonOutsidePaths(&guidance.PythonOutsidePaths{
@@ -504,15 +496,14 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell) []Fired
 			if slices.Contains(cell.Auth.Offered, "python") || cell.IsBoundary {
 				_, _ = h.Policy.AfterTool(cctx, sess, "python", map[string]any{"code": "open('/etc/hosts')"}, "ok", 1, outsideFacts)
 				h.EvalCount++
-				h.drainAdvisoriesTo(&out, oar.AnchorToolPost, "tool.post_invoke/python_outside_paths", cell, slices.Contains(cell.Auth.Offered, "python"))
+				h.drainAdvisoriesTo(emit, oar.AnchorToolPost, "tool.post_invoke/python_outside_paths", cell, slices.Contains(cell.Auth.Offered, "python"))
 			} else {
 				_, _ = h.Policy.AfterTool(cctx, sess, "command", map[string]any{"command": "python3 -c \"open('/etc/hosts')\""}, "ok", 1, outsideFacts)
 				h.EvalCount++
-				h.drainAdvisoriesTo(&out, oar.AnchorToolPost, "tool.post_invoke/command_python_outside_paths", cell, hasCmd)
+				h.drainAdvisoriesTo(emit, oar.AnchorToolPost, "tool.post_invoke/command_python_outside_paths", cell, hasCmd)
 			}
 		}
 	}
-	return out
 }
 
 const defaultReferenceStream = "stdout"
@@ -522,8 +513,7 @@ func PublicationFacts(stream string) guidance.ToolResultFacts {
 	return guidance.ToolResultFacts{}.WithPythonReferencePlaces(guidance.PythonReferencePlaces{ExecutionID: "run", Places: []pythonruntime.ReferencePlace{{Kind: stream, Count: 1}}})
 }
 
-func (h *Harness) runPublicationHook(ctx context.Context, cells []AuthCell) []FiredOutcome {
-	var out []FiredOutcome
+func (h *Harness) runPublicationHook(ctx context.Context, cells []AuthCell, emit func(FiredOutcome)) {
 	for idx, cell := range cells {
 		sessID := fmt.Sprintf("publication-%d", idx)
 		h.bindSession(sessID, cell)
@@ -536,14 +526,12 @@ func (h *Harness) runPublicationHook(ctx context.Context, cells []AuthCell) []Fi
 			h.resetExercisedEdges()
 			_, _ = h.Policy.AfterTool(cell.Context(ctx, sessID), cell.Session(sessID), tool, nil, "ok", 1, PublicationFacts(defaultReferenceStream))
 			h.EvalCount++
-			h.drainAdvisoriesTo(&out, oar.AnchorReferencePublication, oar.AnchorReferencePublication+"/"+tool, cell, offered)
+			h.drainAdvisoriesTo(emit, oar.AnchorReferencePublication, oar.AnchorReferencePublication+"/"+tool, cell, offered)
 		}
 	}
-	return out
 }
 
-func (h *Harness) runCredentialAssignmentHook(ctx context.Context, cells []AuthCell) []FiredOutcome {
-	var out []FiredOutcome
+func (h *Harness) runCredentialAssignmentHook(ctx context.Context, cells []AuthCell, emit func(FiredOutcome)) {
 	if len(cells) > 0 {
 		harvSess := cells[0].Session("cred-harvest-neg")
 		h.bindSession(harvSess.ID, cells[0])
@@ -563,19 +551,17 @@ func (h *Harness) runCredentialAssignmentHook(ctx context.Context, cells []AuthC
 		h.resetExercisedEdges()
 		_, _ = h.Policy.AfterTool(cctx, sess, "write", map[string]any{"content": fmt.Sprintf("API_TOKEN=alpha_bravo_charlie_delta_%06d\n", idx)}, "ok", 1, guidance.ToolResultFacts{})
 		h.EvalCount++
-		h.drainAdvisoriesTo(&out, oar.AnchorCredentialAssignment, "credential.assignment/strong", cell, len(cell.Auth.Offered) > 0)
+		h.drainAdvisoriesTo(emit, oar.AnchorCredentialAssignment, "credential.assignment/strong", cell, len(cell.Auth.Offered) > 0)
 
 		_ = h.takeAdvisories()
 		h.resetExercisedEdges()
 		_, _ = h.Policy.AfterTool(cctx, sess, "write", map[string]any{"content": fmt.Sprintf("MYSQL_PASSWORD=password%d\n", idx%3)}, "ok", 1, guidance.ToolResultFacts{})
 		h.EvalCount++
-		h.drainAdvisoriesTo(&out, oar.AnchorCredentialAssignment, "credential.assignment/weak", cell, len(cell.Auth.Offered) > 0)
+		h.drainAdvisoriesTo(emit, oar.AnchorCredentialAssignment, "credential.assignment/weak", cell, len(cell.Auth.Offered) > 0)
 	}
-	return out
 }
 
-func (h *Harness) runCoordinatorCloseoutHook(ctx context.Context, cells []AuthCell, holds []CloseoutHold) []FiredOutcome {
-	var out []FiredOutcome
+func (h *Harness) runCoordinatorCloseoutHook(ctx context.Context, cells []AuthCell, holds []CloseoutHold, emit func(FiredOutcome)) {
 	for idx, cell := range cells {
 		if cell.Role == oar.SessionRoleWorker {
 			continue
@@ -680,14 +666,12 @@ func (h *Harness) runCoordinatorCloseoutHook(ctx context.Context, cells []AuthCe
 		for _, tc := range closeoutCases {
 			ref, _ := h.Policy.FinishBlock(cctx, sess, tc.fn)
 			h.EvalCount++
-			h.recordRefusal(&out, oar.AnchorCoordinatorCloseoutCheck, "closeout/"+tc.name, cell, ref, len(cell.Auth.Offered) > 0)
+			h.recordRefusal(emit, oar.AnchorCoordinatorCloseoutCheck, "closeout/"+tc.name, cell, ref, len(cell.Auth.Offered) > 0)
 		}
 	}
-	return out
 }
 
-func (h *Harness) runWorkerReportHook(ctx context.Context, cells []AuthCell) []FiredOutcome {
-	var out []FiredOutcome
+func (h *Harness) runWorkerReportHook(ctx context.Context, cells []AuthCell, emit func(FiredOutcome)) {
 	var parentCoordReach = cells[0].Reach
 	for _, c := range cells {
 		if c.Role == oar.SessionRoleCoordinator && slices.Contains(c.Auth.Offered, "instruct_worker") && slices.Contains(c.Auth.Offered, "task") {
@@ -771,15 +755,13 @@ func (h *Harness) runWorkerReportHook(ctx context.Context, cells []AuthCell) []F
 				return wc.fn(gc)
 			})
 			h.EvalCount++
-			h.recordRefusal(&out, oar.AnchorWorkerReportCheck, "worker.report/"+wc.name, wCell, ref, !cell.IsBoundary && len(wCell.Auth.Offered) > 0)
-			h.drainAdvisoriesTo(&out, oar.AnchorWorkerReportCheck, "worker.report/"+wc.name, wCell, !cell.IsBoundary && len(wCell.Auth.Offered) > 0)
+			h.recordRefusal(emit, oar.AnchorWorkerReportCheck, "worker.report/"+wc.name, wCell, ref, !cell.IsBoundary && len(wCell.Auth.Offered) > 0)
+			h.drainAdvisoriesTo(emit, oar.AnchorWorkerReportCheck, "worker.report/"+wc.name, wCell, !cell.IsBoundary && len(wCell.Auth.Offered) > 0)
 		}
 	}
-	return out
 }
 
-func (h *Harness) runCoordinatorMidTurnNoteHook(ctx context.Context, cells []AuthCell) []FiredOutcome {
-	var out []FiredOutcome
+func (h *Harness) runCoordinatorMidTurnNoteHook(ctx context.Context, cells []AuthCell, emit func(FiredOutcome)) {
 	for idx, cell := range cells {
 		if cell.Role == oar.SessionRoleWorker {
 			continue
@@ -802,7 +784,7 @@ func (h *Harness) runCoordinatorMidTurnNoteHook(ctx context.Context, cells []Aut
 		uncited.Session.MidTurnCitationsRequired = true
 		_ = h.Policy.MidTurnNoteFeedback(cctx, sess, uncited)
 		h.EvalCount++
-		h.drainAdvisoriesTo(&out, oar.AnchorCoordinatorMidTurnNote, "mid_turn_note/mid_turn_note_ungrounded", cell, len(cell.Auth.Offered) > 0)
+		h.drainAdvisoriesTo(emit, oar.AnchorCoordinatorMidTurnNote, "mid_turn_note/mid_turn_note_ungrounded", cell, len(cell.Auth.Offered) > 0)
 		// What kept the text beside an admitted wait from the user.
 		for _, withheld := range []string{"no_text", "uncited", "unresolved", "unreadable"} {
 			_ = h.takeAdvisories()
@@ -816,7 +798,7 @@ func (h *Harness) runCoordinatorMidTurnNoteHook(ctx context.Context, cells []Aut
 			}
 			_ = h.Policy.MidTurnNoteFeedback(cctx, sess, gc)
 			h.EvalCount++
-			h.drainAdvisoriesTo(&out, oar.AnchorCoordinatorMidTurnNote, "mid_turn_note/wait_fallback/"+withheld, cell, len(cell.Auth.Offered) > 0)
+			h.drainAdvisoriesTo(emit, oar.AnchorCoordinatorMidTurnNote, "mid_turn_note/wait_fallback/"+withheld, cell, len(cell.Auth.Offered) > 0)
 		}
 		for _, moot := range []bool{false, true} {
 			_ = h.takeAdvisories()
@@ -830,7 +812,7 @@ func (h *Harness) runCoordinatorMidTurnNoteHook(ctx context.Context, cells []Aut
 			gc.PutRejectData(policycode.MidTurnNoteInvalidSyntax.String(), guidance.OffenderHintData([]string{offender}))
 			_ = h.Policy.MidTurnNoteFeedback(cctx, sess, gc)
 			h.EvalCount++
-			h.drainAdvisoriesTo(&out, oar.AnchorCoordinatorMidTurnNote, fmt.Sprintf("mid_turn_note/invalid_syntax/repair_moot=%t", moot), cell, len(cell.Auth.Offered) > 0)
+			h.drainAdvisoriesTo(emit, oar.AnchorCoordinatorMidTurnNote, fmt.Sprintf("mid_turn_note/invalid_syntax/repair_moot=%t", moot), cell, len(cell.Auth.Offered) > 0)
 		}
 		for _, facts := range []map[string]any{nil, citedRecordFacts(sessID, cell)} {
 			_ = h.takeAdvisories()
@@ -840,14 +822,12 @@ func (h *Harness) runCoordinatorMidTurnNoteHook(ctx context.Context, cells []Aut
 			putCitedRecord(gc, facts, policycode.MidTurnNoteHandleUnground)
 			_ = h.Policy.MidTurnNoteFeedback(cctx, sess, gc)
 			h.EvalCount++
-			h.drainAdvisoriesTo(&out, oar.AnchorCoordinatorMidTurnNote, "mid_turn_note/handle_unground", cell, len(cell.Auth.Offered) > 0)
+			h.drainAdvisoriesTo(emit, oar.AnchorCoordinatorMidTurnNote, "mid_turn_note/handle_unground", cell, len(cell.Auth.Offered) > 0)
 		}
 	}
-	return out
 }
 
-func (h *Harness) runCoordinatorPostTurnHook(ctx context.Context, cells []AuthCell) []FiredOutcome {
-	var out []FiredOutcome
+func (h *Harness) runCoordinatorPostTurnHook(ctx context.Context, cells []AuthCell, emit func(FiredOutcome)) {
 	for idx, cell := range cells {
 		if cell.Role == oar.SessionRoleWorker {
 			continue
@@ -872,7 +852,7 @@ func (h *Harness) runCoordinatorPostTurnHook(ctx context.Context, cells []AuthCe
 		h.resetExercisedEdges()
 		_ = h.Ambient.AfterPrompt(cell.Context(ctx, missSessID), missSessID, nil)
 		h.EvalCount++
-		h.drainAdvisoriesTo(&out, oar.AnchorCoordinatorPostTurn, "post_turn/ungrounded[1]", cell, len(cell.Auth.Offered) > 0)
+		h.drainAdvisoriesTo(emit, oar.AnchorCoordinatorPostTurn, "post_turn/ungrounded[1]", cell, len(cell.Auth.Offered) > 0)
 
 		// AmbientGroundingCoordinator.AfterPrompt with ungrounded audit and 0 missing summaries.
 		auditSessID := sessID + "-miss0"
@@ -888,7 +868,7 @@ func (h *Harness) runCoordinatorPostTurnHook(ctx context.Context, cells []AuthCe
 		h.resetExercisedEdges()
 		_ = h.Ambient.AfterPrompt(cell.Context(ctx, auditSessID), auditSessID, nil)
 		h.EvalCount++
-		h.drainAdvisoriesTo(&out, oar.AnchorCoordinatorPostTurn, "post_turn/ungrounded[0]", cell, len(cell.Auth.Offered) > 0)
+		h.drainAdvisoriesTo(emit, oar.AnchorCoordinatorPostTurn, "post_turn/ungrounded[0]", cell, len(cell.Auth.Offered) > 0)
 
 		_ = h.takeAdvisories()
 		h.resetExercisedEdges()
@@ -897,7 +877,6 @@ func (h *Harness) runCoordinatorPostTurnHook(ctx context.Context, cells []AuthCe
 		gc2.Grounding.GroundingEscalated = true
 		_, _ = h.Pipeline.EvaluateBlock(cctx, oar.AnchorCoordinatorPostTurn, gc2)
 		h.EvalCount++
-		h.drainAdvisoriesTo(&out, oar.AnchorCoordinatorPostTurn, "post_turn/escalated", cell, len(cell.Auth.Offered) > 0)
+		h.drainAdvisoriesTo(emit, oar.AnchorCoordinatorPostTurn, "post_turn/escalated", cell, len(cell.Auth.Offered) > 0)
 	}
-	return out
 }

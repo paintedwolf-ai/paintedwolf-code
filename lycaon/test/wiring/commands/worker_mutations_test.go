@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 	"testing"
@@ -72,7 +73,12 @@ func TestWorkerStopWhileAnInstructionIsWaiting(t *testing.T) {
 			if got.MessageSeq != seq || got.Reason != tc.wantReason {
 				t.Errorf("stop = %d %q, want %d %q: %s", got.MessageSeq, got.Reason, seq, tc.wantReason, result)
 			}
-			_, err = q.RequestCancellation(ctx, job.ID, workerrecords.NewStop(workerrecords.StopByCoordinator, got.Reason))
+			p.models.use(s.session, programModelCall("read", map[string]any{"command": `sqlite3 -readonly "$db/records.db" "SELECT 'stop ' || stop || ', ' || COALESCE(stop_reason, 'no reason') FROM workers WHERE name = 'one'"`}))
+			testutil.FailErr(t, "read the stopped worker", s.prompt(ctx))
+			if read, want := s.toolTextOf(t, "read"), "stop requested, "+cmp.Or(tc.wantReason, "no reason"); !strings.Contains(read, want) {
+				t.Errorf("the coordinator reads %s, want %q", read, want)
+			}
+			_, err = q.RequestClaimCancellation(ctx, job)
 			testutil.FailErr(t, "fence first job", err)
 			testutil.FailErr(t, "settle first job", q.FinishCanceled(ctx, job.ID, &wire.WorkerResult{
 				Status: string(wire.WorkerStatusCanceled), Provenance: wire.WorkerResultProvenanceStopped,

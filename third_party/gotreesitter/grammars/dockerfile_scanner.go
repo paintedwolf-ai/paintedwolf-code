@@ -2,7 +2,11 @@
 
 package grammars
 
-import gotreesitter "github.com/odvcencio/gotreesitter"
+import (
+	"unicode"
+
+	gotreesitter "github.com/odvcencio/gotreesitter"
+)
 
 // External token indexes for the dockerfile grammar.
 const (
@@ -22,20 +26,29 @@ const (
 	dockerfileSymErrorSentinel gotreesitter.Symbol = 86
 )
 
-const dockerfileMaxHeredocs = 10
+const (
+	dockerfileMaxHeredocs = 10
+	// A longer delimiter is read but not kept, so that the state fits its buffer.
+	dockerfileMaxDelimiter = 510
+)
 
-// dockerfileScannerState manages the heredoc delimiter stack.
+// dockerfileHeredoc is one opened heredoc whose end is not read yet.
+type dockerfileHeredoc struct {
+	delimiter string
+	stripping bool // <<- drops leading blanks of each line
+}
+
+// dockerfileScannerState holds the open heredocs in the order of their bodies.
 type dockerfileScannerState struct {
 	inHeredoc bool
-	stripping bool     // <<- mode (strip leading tabs)
-	heredocs  []string // stack of delimiter strings
+	heredocs  []dockerfileHeredoc
 }
 
 // DockerfileExternalScanner implements gotreesitter.ExternalScanner for tree-sitter-dockerfile.
 //
 // This is a Go port of the C external scanner from camdencheek/tree-sitter-dockerfile.
-// The scanner manages Dockerfile heredoc syntax (<<MARKER / <<-MARKER) with a stack
-// of up to 10 delimiter strings and handles:
+// The scanner reads Dockerfile heredocs (<<MARKER / <<-MARKER), up to 10 open at
+// once, whose bodies follow in the order of their markers:
 //   - heredoc_marker: the <<[-]DELIM opening
 //   - heredoc_line: content lines within a heredoc
 //   - heredoc_end: the closing delimiter line
@@ -54,73 +67,46 @@ func (DockerfileExternalScanner) Serialize(payload any, buf []byte) int {
 	if len(buf) < 2 {
 		return 0
 	}
-	pos := 0
+	buf[0] = 0
 	if s.inHeredoc {
-		buf[pos] = 1
-	} else {
-		buf[pos] = 0
+		buf[0] = 1
 	}
-	pos++
-	if s.stripping {
-		buf[pos] = 1
-	} else {
-		buf[pos] = 0
-	}
-	pos++
-
-	// Write heredoc delimiters as null-terminated strings.
-	for _, delim := range s.heredocs {
-		dlen := len(delim) + 1 // include null terminator
-		if pos+dlen+1 > len(buf) {
+	pos := 1
+	// Each heredoc is its kind, its delimiter and a zero byte. Those that do not
+	// fit are dropped, and one more zero byte ends the list.
+	for _, heredoc := range s.heredocs {
+		if pos+len(heredoc.delimiter)+3 > len(buf) {
 			break
 		}
-		copy(buf[pos:], delim)
-		pos += len(delim)
+		buf[pos] = ' '
+		if heredoc.stripping {
+			buf[pos] = '-'
+		}
+		pos++
+		pos += copy(buf[pos:], heredoc.delimiter)
 		buf[pos] = 0
 		pos++
 	}
-
-	// Double-null terminator to mark end of list.
-	if pos < len(buf) {
-		buf[pos] = 0
-		pos++
-	}
-	return pos
+	buf[pos] = 0
+	return pos + 1
 }
 
 func (DockerfileExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*dockerfileScannerState)
 	s.inHeredoc = false
-	s.stripping = false
 	s.heredocs = s.heredocs[:0]
-
 	if len(buf) == 0 {
 		return
 	}
-	if len(buf) < 2 {
-		return
-	}
-
-	pos := 0
-	s.inHeredoc = buf[pos] != 0
-	pos++
-	s.stripping = buf[pos] != 0
-	pos++
-
-	// Read null-terminated delimiter strings until double-null.
-	for pos < len(buf) && len(s.heredocs) < dockerfileMaxHeredocs {
-		// Find end of this string.
+	s.inHeredoc = buf[0] != 0
+	for pos := 1; pos < len(buf) && buf[pos] != 0; pos++ {
+		stripping := buf[pos] == '-'
+		pos++
 		start := pos
 		for pos < len(buf) && buf[pos] != 0 {
 			pos++
 		}
-		if pos == start {
-			break // empty string = end of list
-		}
-		s.heredocs = append(s.heredocs, string(buf[start:pos]))
-		if pos < len(buf) {
-			pos++ // skip null terminator
-		}
+		s.heredocs = append(s.heredocs, dockerfileHeredoc{delimiter: string(buf[start:pos]), stripping: stripping})
 	}
 }
 
@@ -158,156 +144,111 @@ func (DockerfileExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalL
 	return false
 }
 
-// dockerfileScanMarker scans a <<[-]DELIM marker.
+// dockerfileSkipBlanks reports whether it skipped nothing but tabs.
+func dockerfileSkipBlanks(lexer *gotreesitter.ExternalLexer) bool {
+	onlyTabs := true
+	for ch := lexer.Lookahead(); ch != '\n' && unicode.IsSpace(ch); ch = lexer.Lookahead() {
+		onlyTabs = onlyTabs && ch == '\t'
+		lexer.Advance(true)
+	}
+	return onlyTabs
+}
+
+// dockerfileScanMarker scans a <<[-]DELIM marker, with DELIM quoted or not.
 func dockerfileScanMarker(s *dockerfileScannerState, lexer *gotreesitter.ExternalLexer) bool {
-	if lexer.Lookahead() != '<' {
-		return false
-	}
-	lexer.Advance(false)
-	if lexer.Lookahead() != '<' {
-		return false
-	}
-	lexer.Advance(false)
-
-	// Check for strip mode: <<-
-	stripping := false
-	if lexer.Lookahead() == '-' {
-		stripping = true
-		lexer.Advance(false)
-	}
-
-	// Delimiter may be quoted or unquoted.
-	var delim []byte
-	ch := lexer.Lookahead()
-	if ch == '"' || ch == '\'' {
-		// Quoted delimiter: consume until matching quote.
-		quote := ch
-		lexer.Advance(false)
-		for {
-			ch = lexer.Lookahead()
-			if ch == 0 || ch == '\n' {
-				return false
-			}
-			if ch == '\\' {
-				lexer.Advance(false)
-				ch = lexer.Lookahead()
-				if ch == 0 || ch == '\n' {
-					return false
-				}
-				delim = append(delim, byte(ch))
-				lexer.Advance(false)
-				continue
-			}
-			if ch == quote {
-				lexer.Advance(false)
-				break
-			}
-			delim = append(delim, byte(ch))
-			lexer.Advance(false)
-		}
-	} else {
-		// Unquoted delimiter: [a-zA-Z_][a-zA-Z0-9_]*
-		if !isDockerfileDelimStart(ch) {
+	dockerfileSkipBlanks(lexer)
+	for range 2 {
+		if lexer.Lookahead() != '<' {
 			return false
 		}
-		for isDockerfileDelimChar(lexer.Lookahead()) {
-			delim = append(delim, byte(lexer.Lookahead()))
-			lexer.Advance(false)
+		lexer.Advance(false)
+	}
+	stripping := lexer.Lookahead() == '-'
+	if stripping {
+		lexer.Advance(false)
+	}
+	var quote rune
+	if ch := lexer.Lookahead(); ch == '"' || ch == '\'' {
+		quote = ch
+		lexer.Advance(false)
+	}
+
+	if ch := lexer.Lookahead(); quote == 0 && (ch == 0 || unicode.IsSpace(ch)) {
+		return false
+	}
+
+	var delimiter []rune
+	for ch := lexer.Lookahead(); ch != 0; ch = lexer.Lookahead() {
+		if quote != 0 && ch == quote || quote == 0 && unicode.IsSpace(ch) {
+			break
 		}
+		if ch == '\\' {
+			lexer.Advance(false)
+			if ch = lexer.Lookahead(); ch == 0 {
+				return false
+			}
+		}
+		delimiter = append(delimiter, ch)
+		lexer.Advance(false)
+	}
+	if quote != 0 {
+		if lexer.Lookahead() != quote {
+			return false
+		}
+		lexer.Advance(false)
 	}
 
-	if len(delim) == 0 {
-		return false
+	if text := string(delimiter); len(text) <= dockerfileMaxDelimiter && len(s.heredocs) < dockerfileMaxHeredocs {
+		s.heredocs = append(s.heredocs, dockerfileHeredoc{delimiter: text, stripping: stripping})
 	}
-
-	if len(s.heredocs) >= dockerfileMaxHeredocs {
-		return false
-	}
-
-	s.heredocs = append(s.heredocs, string(delim))
-	s.stripping = stripping
-	s.inHeredoc = true
-
-	lexer.MarkEnd()
 	lexer.SetResultSymbol(dockerfileSymMarker)
 	return true
 }
 
-// dockerfileScanContent scans heredoc body content. Tries to match the
-// closing delimiter first (if HEREDOC_END is valid), otherwise consumes
-// a content line.
+// dockerfileScanContent scans one line of the first open heredoc: its
+// delimiter where that may stand, or else a line of content.
+//
+// As in Docker, the delimiter must be the whole line, after tabs alone when
+// stripping. The C scanner takes any line that starts with it.
 func dockerfileScanContent(s *dockerfileScannerState, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	if len(s.heredocs) == 0 {
+		s.inHeredoc = false
 		return false
 	}
+	s.inHeredoc = true
+	heredoc := s.heredocs[0]
+	matched := !heredoc.stripping || dockerfileSkipBlanks(lexer)
 
-	delim := s.heredocs[len(s.heredocs)-1]
-
-	// Try matching the closing delimiter.
 	if dockerfileValid(validSymbols, dockerfileTokEnd) {
-		// Optionally strip leading tabs in <<- mode.
-		if s.stripping {
-			for lexer.Lookahead() == '\t' {
-				lexer.Advance(false)
-			}
-		}
-
-		// Try to match the delimiter character by character.
-		matched := true
-		for i := 0; i < len(delim); i++ {
-			if lexer.Lookahead() != rune(delim[i]) {
-				matched = false
+		for _, want := range heredoc.delimiter {
+			if matched = matched && lexer.Lookahead() == want; !matched {
 				break
 			}
 			lexer.Advance(false)
 		}
-
-		if matched {
-			// Delimiter must be followed by newline or EOF.
-			next := lexer.Lookahead()
-			if next == '\n' || next == 0 {
-				lexer.MarkEnd()
-				lexer.SetResultSymbol(dockerfileSymEnd)
-				s.heredocs = s.heredocs[:len(s.heredocs)-1]
-				if len(s.heredocs) == 0 {
-					s.inHeredoc = false
-				}
-				return true
-			}
-		}
-
-		// No match — fall through and try scanning as a content line.
-		// We need to reset, but since the lexer doesn't support rewinding,
-		// we can only scan content if the parser also accepts HEREDOC_LINE.
-	}
-
-	// Scan a content line: consume everything until newline.
-	if dockerfileValid(validSymbols, dockerfileTokLine) {
-		hasContent := false
-		for {
-			ch := lexer.Lookahead()
-			if ch == '\n' || ch == 0 {
-				break
-			}
-			hasContent = true
+		lexer.MarkEnd()
+		if matched && lexer.Lookahead() == '\r' {
 			lexer.Advance(false)
+			matched = lexer.Lookahead() == '\n'
 		}
-		if hasContent {
-			lexer.MarkEnd()
-			lexer.SetResultSymbol(dockerfileSymLine)
+		if ch := lexer.Lookahead(); matched && (ch == '\n' || ch == 0) {
+			s.heredocs = append(s.heredocs[:0], s.heredocs[1:]...)
+			s.inHeredoc = len(s.heredocs) > 0
+			lexer.SetResultSymbol(dockerfileSymEnd)
 			return true
 		}
 	}
 
-	return false
-}
-
-func isDockerfileDelimStart(ch rune) bool {
-	return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_'
-}
-
-func isDockerfileDelimChar(ch rune) bool {
-	return isDockerfileDelimStart(ch) || (ch >= '0' && ch <= '9')
+	if !dockerfileValid(validSymbols, dockerfileTokLine) {
+		return false
+	}
+	lexer.AdvanceUntilNewline(false)
+	lexer.MarkEnd()
+	if lexer.Lookahead() == 0 {
+		s.inHeredoc = false
+	}
+	lexer.SetResultSymbol(dockerfileSymLine)
+	return true
 }
 
 func dockerfileValid(validSymbols []bool, idx int) bool {

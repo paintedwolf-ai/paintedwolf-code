@@ -29,7 +29,6 @@ type builtinLanguageRuntimeProfile struct {
 	compactMixedGSSMerge                bool
 	compactLexerSkippedPrefixTiling     bool
 	exactStackNodeEquivalence           bool
-	compactPackedGSSVersionOrder        bool
 	compactStrategy2ErrorRegion         bool
 	compactRecoverEOFArtifact           gotreesitter.CompactRecoverEOFArtifactReceipt
 	compactStackSummaryRecovery         bool
@@ -108,9 +107,8 @@ var builtinLanguageRuntimeProfiles = map[string]builtinLanguageRuntimeProfile{
 		},
 	},
 	"erlang": {
-		blobSHA256:                   mustRuntimeProfileSHA256("355deb34ae4b9d8e0bf649c1c36096929d5e403107fa3c8b9c2ee82b138dfdc5"),
-		compactConvergedSplitDrops:   true,
-		compactPackedGSSVersionOrder: true,
+		blobSHA256:                 mustRuntimeProfileSHA256("355deb34ae4b9d8e0bf649c1c36096929d5e403107fa3c8b9c2ee82b138dfdc5"),
+		compactConvergedSplitDrops: true,
 	},
 	// F# has one declaration-name state where C omits a same-span unary
 	// long_identifier below long_identifier_or_op. Expression identifiers and
@@ -209,20 +207,10 @@ var builtinLanguageRuntimeProfiles = map[string]builtinLanguageRuntimeProfile{
 	// These scanner-backed grammars have certified the first retry ladder's
 	// selected accepted-error tree as authoritative. Repeating the whole ladder
 	// does not improve the selected tree and imposes a full additional parse.
-	//
-	// Dart also certifies its three profiled repeat-boundary folds (enum
-	// bodies, extension bodies, and top-level declaration lists) against this
-	// exact blob. The state and reduce-symbol checks preserve the retired
-	// helper's scope without a linear scan over every lookahead at each state.
 	"dart": {
-		blobSHA256:                    mustRuntimeProfileSHA256("06bac15a9921a2e6af2810fb37ecb29a358b120e137345b9af5fb5f6c6632f59"),
+		blobSHA256:                    mustRuntimeProfileSHA256("5ebd8504e053503aa12e3f02385b4bee0af063f9944f197ef066288fd6bb31ad"),
 		externalScannerFullParseRetry: gotreesitter.ExternalScannerFullParseRetrySkipRepeat,
 		nativeResultCompatibility:     gotreesitter.ResultCompatibilityNativeCollapsedChildren,
-		conflictPolicies: []gotreesitter.ConflictPolicy{
-			{State: 596, Lookahead: gotreesitter.ConflictPolicyAnyLookahead, Kind: gotreesitter.ConflictPolicyRepetitionShift, ReduceSymbols: []gotreesitter.Symbol{509}},
-			{State: 602, Lookahead: gotreesitter.ConflictPolicyAnyLookahead, Kind: gotreesitter.ConflictPolicyRepetitionShift, ReduceSymbols: []gotreesitter.Symbol{512}},
-			{State: 479, Lookahead: gotreesitter.ConflictPolicyAnyLookahead, Kind: gotreesitter.ConflictPolicyRepetitionShift, ReduceSymbols: []gotreesitter.Symbol{467}},
-		},
 	},
 	// C#'s certified low-pressure accepted-error trees are authoritative. A
 	// fresh no-stacks parse instead benefits from a bounded cap-16 retry; the
@@ -321,7 +309,7 @@ var builtinLanguageRuntimeProfiles = map[string]builtinLanguageRuntimeProfile{
 	// converged-path split mechanism itself needs its own repair lane
 	// before this grant is reconsidered.
 	"kotlin": {
-		blobSHA256:                     mustRuntimeProfileSHA256("643a3e6b60d07846dd972849b612159ff9bf09734b09fb00013229c8593a8c78"),
+		blobSHA256:                     mustRuntimeProfileSHA256("0c9fbaea785f1b41f552ce9efee9d7fdc270233e6c8d8dda953b1ccf0d3d2de5"),
 		externalScannerFullParseRetry:  gotreesitter.ExternalScannerFullParseRetrySkipRepeat,
 		nativeResultCompatibility:      gotreesitter.ResultCompatibilityNativeCollapsedChildren,
 		compactPrimaryAcceptDerivation: true,
@@ -703,7 +691,7 @@ var builtinLanguageRuntimeProfiles = map[string]builtinLanguageRuntimeProfile{
 	// through to skipped-gap ERROR materialization. C-oracle verified on the
 	// enclosing command_argument_sep shape (TestPowerShellBacktickContinuationIsParserPadding).
 	"powershell": {
-		blobSHA256:                 mustRuntimeProfileSHA256("8c7a2b47a39efb590cde7f75c9a1135c6423bc07b13b9604f1fa9f0061231687"),
+		blobSHA256:                 mustRuntimeProfileSHA256("4b20f340db2a423aba29f7b8b5ca37210ec88689e37af0e79f56451668e637a0"),
 		lineContinuationEscapeByte: '`',
 	},
 }
@@ -799,10 +787,6 @@ func attachBuiltinLanguageRuntimeProfile(name string, blobSHA256 [32]byte, lang 
 	}
 	if profile.exactStackNodeEquivalence && !lang.ExactStackNodeEquivalenceCertified {
 		lang.ExactStackNodeEquivalenceCertified = true
-		changed = true
-	}
-	if profile.compactPackedGSSVersionOrder && !lang.CompactPackedGSSVersionOrderCertified {
-		lang.CompactPackedGSSVersionOrderCertified = true
 		changed = true
 	}
 	if profile.compactStrategy2ErrorRegion && !lang.CompactStrategy2ErrorRegionCertified {

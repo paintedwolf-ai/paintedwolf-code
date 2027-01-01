@@ -2,6 +2,7 @@ package settings
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -145,4 +146,68 @@ func TestProcessControlAlsoAnswersAListing(t *testing.T) {
 			t.Errorf("an approved call with %s covers %+v: %t", tc.held, tc.asked, got)
 		}
 	}
+}
+
+// Leaving the sandbox while a path rule denies something is asked about, also
+// with approvals turned off and after an approval whose card did not name the
+// rule. It is asked once for the same rules.
+func TestLeavingTheSandboxAsksAboutRulesItsApprovalDidNotName(t *testing.T) {
+	sets := map[string][]string{"none": nil, "one": {"notes.txt"}, "two": {"keys/**", "notes.txt"}}
+	for _, neverAsk := range []bool{false, true} {
+		for approved, named := range sets {
+			for now, unheld := range sets {
+				t.Run(fmt.Sprintf("approvals off %v, approved with %s, now %s", neverAsk, approved, now), func(t *testing.T) {
+					approvals := ladderGate(t)
+					testutil.FailErr(t, "configure approvals", approvals.store.PutGlobal(ApprovalConfig{Posture: gate.PostureBalanced, NeverAsk: &neverAsk}))
+					action := hitl.ProposedAction{
+						Invocation: hitl.ActionInvocation{Tool: "command", Args: map[string]any{"command": "example-operation"}},
+						Scope:      hitl.ActionScope{SessionID: "chat", ProjectID: "project"},
+						Execution:  hitl.ActionExecution{Contained: hitl.Contained{HostExecution: true, UnheldPathRules: unheld}},
+					}
+					first, err := approvals.Evaluate(t.Context(), action)
+					testutil.FailErr(t, "evaluate before an approval", err)
+					if want := !neverAsk || len(unheld) > 0; first.Required() != want {
+						t.Fatalf("asks without an approval: %v, want %v", first.Required(), want)
+					}
+					if first.Required() {
+						var cited []string
+						for _, fact := range first.Decision.Cited {
+							if fact.Key == gate.FactUnheldPathRule {
+								cited = append(cited, fact.Value)
+							}
+						}
+						if !slices.Equal(cited, unheld) {
+							t.Errorf("the card names the rules %v, want %v", cited, unheld)
+						}
+					}
+
+					earlier := action
+					earlier.Execution.Contained.UnheldPathRules = named
+					approvals.approveHostExecution(t, earlier)
+					again, err := approvals.Evaluate(t.Context(), action)
+					testutil.FailErr(t, "evaluate after the approval", err)
+					added := slices.ContainsFunc(unheld, func(rule string) bool { return !slices.Contains(named, rule) })
+					if again.Required() != added {
+						t.Errorf("asks after the approval: %v, want %v", again.Required(), added)
+					}
+				})
+			}
+		}
+	}
+}
+
+// approveHostExecution applies the approval for the rest of the chat.
+func (g *RuleApprovalGate) approveHostExecution(t *testing.T, action hitl.ProposedAction) {
+	t.Helper()
+	decision := &gate.Decision{Posture: gate.PostureBalanced, Primary: api.GateUnobservedChannel, ReasonKey: "unobserved_channel:host_execution", Cited: []gate.Fact{{Gate: api.GateUnobservedChannel, Key: gate.FactBoundaryExecution, Value: "host_execution", Source: "host"}}}
+	offers, err := g.GrantOffers(action, &hitl.ApprovalResult{Decision: decision})
+	testutil.FailErr(t, "build approval offers", err)
+	i := slices.IndexFunc(offers, func(offer hitl.ApprovalGrantOffer) bool {
+		return offer.Rung == hitl.ApprovalRungChat && !offer.Disabled
+	})
+	if i < 0 {
+		t.Fatalf("no approval for the chat in %+v", offers)
+	}
+	_, err = g.ApplyGrant(offers[i].Grant)
+	testutil.FailErr(t, "apply the approval", err)
 }

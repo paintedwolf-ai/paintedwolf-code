@@ -140,10 +140,9 @@ func FreezeWorkerAuthority(ctx context.Context, state WorkerState) (TurnAuthorit
 	reader = reader.WithVision(state.Vision)
 	assembled := assembleTurnAuthorityFromEntry(proj, reader)
 	assembled.PythonRuntime = host.PythonServices.Runtime
+	assembled = store.shared(assembled, host, state.Posture)
 	store.frozenMu.Lock()
-	if len(store.frozenWorkers) < 1024 {
-		store.frozenWorkers[fullKey] = assembled
-	}
+	store.frozenWorkers[fullKey] = assembled
 	store.frozenMu.Unlock()
 	return assembled, nil
 }

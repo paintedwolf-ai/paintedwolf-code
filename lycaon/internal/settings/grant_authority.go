@@ -356,8 +356,11 @@ func bindPredicateOfferIdentity(
 	reaskWhen = "the destination, project, tool definition, or confinement changes"
 	switch rule.Category {
 	case ApprovalCategory(hitl.ApprovalGrantCategoryExecutionCapability):
-		idWitness = hitl.ApprovalGrantWitness{}
+		idWitness = hitl.ApprovalGrantWitness{UnheldPathRules: witness.UnheldPathRules}
 		reaskWhen = "the permission expires or is revoked, the chat is deleted, or a different capability is requested"
+		if rule.Pattern == string(hitl.ExecutionCapabilityHostExecution) {
+			reaskWhen += ", or a path rule that this card does not name denies something"
+		}
 	case ApprovalCategoryHostResource:
 		idWitness = hitl.ApprovalGrantWitness{}
 		switch scope {
@@ -796,7 +799,7 @@ func matchingDurableGrant(grants []ApprovalGrant, action hitl.ProposedAction, wi
 }
 
 func durableWitnessMatches(grant ApprovalGrant, witness hitl.ApprovalGrantWitness) bool {
-	if hitl.WitnessEqual(grant.Witness, witness) {
+	if grant.Witness.Covers(witness) {
 		return true
 	}
 	// Durable grants minted without an active sandbox (from Settings or
@@ -808,7 +811,8 @@ func durableWitnessMatches(grant ApprovalGrant, witness hitl.ApprovalGrantWitnes
 	return withoutRoots &&
 		grant.Witness.RootsDigest == "" &&
 		grant.Witness.FSJailed == witness.FSJailed &&
-		grant.Witness.Egress == witness.Egress
+		grant.Witness.Egress == witness.Egress &&
+		grant.Witness.NamesRules(witness.UnheldPathRules)
 }
 
 // withinReuse applies the decision's subject and scope ceilings.

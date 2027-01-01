@@ -120,6 +120,15 @@ func (c ToolContext) RecordChangedFile(ctx context.Context, absPath string) {
 		return
 	}
 	c.Effects.Out.RecordChangedFile(ctx, absPath)
+	c.NoteFileChange(absPath)
+}
+
+// NoteFileChange states on the call that it changed the file at absPath. The
+// chat's scratch folder holds none of the person's work, so it does not count.
+func (c ToolContext) NoteFileChange(absPath string) {
+	if _, _, attached := c.SourceLocation(absPath); attached || !c.InSessionScratch(absPath) {
+		c.Effects.Out.NoteFilesChanged()
+	}
 }
 
 // RecordSourceContext merges a recalled source context into the tool result.

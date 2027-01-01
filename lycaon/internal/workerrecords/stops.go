@@ -74,7 +74,8 @@ func ReadJobStop(ctx context.Context, q *db.Queries, jobID string) (*JobStop, er
 			out.ByCoordinator = true
 			out.coordinatorRequests = append(out.coordinatorRequests, row.ID)
 		}
-		if row.Reason != "" {
+		// The host fences a job for a stop it was asked for, which needs no reason of its own.
+		if row.Reason != "" || StopRequester(row.RequestedBy) != StopByHost {
 			out.Reason = row.Reason
 		}
 	}

@@ -127,7 +127,7 @@ func applyToolResultSidecars(
 		completion := *captures.completion
 		tr.Completion = &completion
 	}
-	tr.FileEdits, tr.FileEditsOmitted = captures.fileEdits, captures.fileEditsOmitted
+	tr.FileEdits, tr.FileEditsOmitted, tr.FilesChanged = captures.fileEdits, captures.fileEditsOmitted, new(captures.filesChanged)
 	if captures.externalAccess != nil {
 		tr.ExternalAccess = tools.ExternalAccessFromCapture(captures.externalAccess)
 	}
@@ -291,7 +291,7 @@ func (l *toolInvocations) truncateToolResultForSession(
 	compactFacts := compactSpillFacts{
 		spillPath:        out.SpillPath,
 		spillCapped:      out.SpillCapped,
-		commandReachable: reach.Status("command") == toolreach.Callable && reach.Program("sed"),
+		commandReachable: reach.Status("command") == toolreach.Callable && reach.ProgramInvocation(ctx, "sed", "-n", "1,50p", "FILE"),
 	}
 	hintVars := spillHintVars(out)
 	if overlayPromote {

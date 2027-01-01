@@ -21,6 +21,7 @@ type ConfinedForeground struct {
 	Runner         *hostcmd.Runner
 	Boundary       *sandbox.Boundary
 	ToolName       string
+	Effects        tools.ProgramEffectSink
 }
 
 // Run returns a finished result or a promoted live handle. The command's
@@ -45,6 +46,7 @@ func (c ConfinedForeground) Run(
 	default:
 		window.closeOnExit(ctx, c.Background, tctx.Identity.SessionID, outcome.Handle)
 	}
+	window.stateChanges(ctx, tctx, c.Effects)
 	outcome.SourceWindow = window.fact()
 	stateObservation(tctx, outcome.SourceWindow)
 	if err != nil || !outcome.Finished {
@@ -88,7 +90,7 @@ func (c ConfinedForeground) dispatch(
 	}
 	return runCommandForeground(
 		ctx, c.Background, c.FailureTracker, c.Runner, c.Boundary, args, tctx,
-		WaitBudget(args), true, nil, c.ToolName,
+		WaitBudget(args), true, nil, nil, c.ToolName,
 	)
 }
 

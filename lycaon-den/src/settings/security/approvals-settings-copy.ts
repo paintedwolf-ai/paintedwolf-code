@@ -174,6 +174,7 @@ export const APPROVALS_SETTINGS_COPY = {
     "Read-only approval rules supplied by enabled device extensions. Change them through Extensions or edit their source pack.",
   managedRulesProjectIntro:
     "Read-only device and repository extension policies. Repository rules can add an ask or deny, but can never remove or replace a device rule.",
+  managedRulePathCover: "Covers this path and everything below it.",
   managedRulesEmpty: "No extension policies apply here.",
   managedRuleEffect: (effect: ApprovalEffect, approvalsOff: boolean) => {
     if (approvalsOff && effect === APPROVAL_EFFECT.ASK) return "Ask (approvals are off)";

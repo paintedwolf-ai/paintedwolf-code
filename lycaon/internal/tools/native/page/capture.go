@@ -134,6 +134,7 @@ func captureHandlerWith(cap pageCapturer, bg *bgprocess.Registry, live LivePrevi
 			Routes:         in.Routes,
 			CaptureScope:   captureScope(tctx),
 			Loopback:       loopbackPolicy(tctx),
+			AdmitFile:      admitFile(tctx),
 			DownloadDir:    downloadDir.Abs,
 			RecordDownload: downloadRecorder(ctx, tctx, downloadDir),
 		}

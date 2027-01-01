@@ -245,6 +245,40 @@ func invalidateUnobservedLinkedWriteRoots(roots []gitrepo.AttachedRoot, outside 
 	}
 }
 
+// stateChanges states on the call's result that a process of the window changed
+// files: now when the window has settled, otherwise through late once it has.
+func (w commandWindow) stateChanges(ctx context.Context, tctx tools.ToolContext, late tools.ProgramEffectSink) {
+	out := tctx.Effects.Out
+	if w.open == nil || out == nil || out.FilesChanged() {
+		return
+	}
+	ctx = context.WithoutCancel(ctx)
+	changed := func() bool {
+		found, err := w.open.ChangedFiles(ctx)
+		if err != nil {
+			slog.WarnContext(ctx, "command window changes", "window_id", w.open.ID, "err", err)
+		}
+		return found
+	}
+	select {
+	case <-w.open.Settled():
+		if changed() {
+			out.NoteFilesChanged()
+		}
+		return
+	default:
+	}
+	if late == nil {
+		return
+	}
+	go func() {
+		<-w.open.Settled()
+		if changed() {
+			late.AppendProgramEffects(ctx, tctx.Identity.SessionID, tctx.Identity.ToolCallID, tools.ProgramEffects{FilesChanged: true})
+		}
+	}()
+}
+
 func stateObservation(tctx tools.ToolContext, window *hostcmd.SourceWindow) {
 	if fact := observationFact(window); fact != nil {
 		tctx.Effects.Out.StateCardFact(*fact)

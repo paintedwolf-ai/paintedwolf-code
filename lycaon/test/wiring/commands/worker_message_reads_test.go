@@ -95,9 +95,9 @@ func TestCoordinatorReadsAWorkerMessageByQuery(t *testing.T) {
 	}
 }
 
-// A worker that finds instructions in worker_rounds before its round has shown
-// them has not received them. However its command showed them, whole, cut or
-// screened, each still arrives as an instruction.
+// A worker whose running command finds instructions in worker_rounds has not
+// received them. However the command showed them, whole, cut or screened, each
+// still arrives as an instruction.
 func TestAWorkersQueryLeavesItsInstructionsToItsRound(t *testing.T) {
 	run, sess := newSecretSinkRun(t)
 	requirePythonHTTPRuntime(t, run)
@@ -119,17 +119,12 @@ func TestAWorkersQueryLeavesItsInstructionsToItsRound(t *testing.T) {
 	claimed, err := run.h.Workers.Queue.ClaimNext(ctx, worker.ClaimRequest{ProjectID: sess.ProjectID, ExecutionTarget: wire.ExecutionTargetLocal, ClaimedBy: "query-reader"})
 	testutil.FailErr(t, "claim worker", err)
 
-	// The worker's next request shows one page, so what stands behind it is
-	// unread when the first command runs. Two pages fill before the last three.
-	var bodies []string
-	for i := range 2 * workerrecords.MaxPageMessages {
-		bodies = append(bodies, fmt.Sprintf("instruction %d", i))
-	}
+	// An instruction that waits before a call starts is shown first, so these
+	// come while the command runs.
 	const line, lines = "a line of this instruction", 200
 	long := strings.Repeat("\n"+line, lines)
-	bodies = append(bodies, "read whole", "sign in with "+sinkSentinel+" now", "read in part"+long)
-	first := int64(len(bodies)) - 2
-	instruct := func(modelcall.CompletionRequest) string {
+	bodies := []string{"read whole", "sign in with " + sinkSentinel + " now", "read in part" + long}
+	instruct := func() {
 		for i, body := range bodies {
 			sent, err := records.AppendMessage(ctx, coord, workerrecords.Op{ID: fmt.Sprintf("instruct-%d", i)}, made.WorkerID, workerrecords.MessageSpec{Body: body})
 			testutil.FailErr(t, "send instruction", err)
@@ -137,7 +132,6 @@ func TestAWorkersQueryLeavesItsInstructionsToItsRound(t *testing.T) {
 				t.Errorf("instruction %d has seq %d", i, sent.Seq)
 			}
 		}
-		return ""
 	}
 	query := func(statements ...string) string {
 		return fmt.Sprintf(`sqlite3 -readonly "$db/records.db" "%s"`, strings.Join(statements, "; "))
@@ -151,18 +145,24 @@ func TestAWorkersQueryLeavesItsInstructionsToItsRound(t *testing.T) {
 	limits, err := run.h.Sessions.Manager.Limits.Compaction(ctx, child)
 	testutil.FailErr(t, "read limits", err)
 	budget := command.CommandOutputBudget(limits.ModelContextWindow)
+	arrived := fmt.Sprintf(`until [ "$(sqlite3 -readonly "$db/records.db" "SELECT count(*) FROM worker_rounds WHERE seq = %d")" = 1 ]; do sleep 0.1; done; `, len(bodies))
+	// The output keeps its beginning and its end, and the last row lies across the cut.
 	run.script.Steps = []wiring.CitableStep{
-		{Text: instruct, Command: query(row(first))},
-		{Command: query(row(first + 1))},
-		// The output keeps its beginning and its end, and this row lies across the cut.
-		{Command: query(filler(budget/2-len(long)/2), row(first+2), filler(budget))},
+		{Command: arrived + query(row(1), row(2), filler(budget/2-len(long)/2), row(3), filler(budget))},
+		{Text: func(modelcall.CompletionRequest) string { return "Done." }},
 	}
-	for i := range 6 {
-		run.script.Steps = append(run.script.Steps, wiring.CitableStep{Command: fmt.Sprintf("printf 'step %d'", i)})
-	}
-	run.script.Steps = append(run.script.Steps, wiring.CitableStep{Text: func(modelcall.CompletionRequest) string { return "Done." }})
-	_, err = wiring.WiringWorkerExecutor(run.h).Execute(ctx, *claimed, worker.RunContextForTask(*claimed, run.dir))
-	testutil.FailErr(t, "run worker", err)
+	ended := make(chan error, 1)
+	go func() {
+		_, err := wiring.WiringWorkerExecutor(run.h).Execute(ctx, *claimed, worker.RunContextForTask(*claimed, run.dir))
+		ended <- err
+	}()
+	testutil.WaitFor(t, "the worker's command runs", func() bool {
+		var runs int
+		err := run.h.DB.QueryRowContext(ctx, `SELECT count(*) FROM invocation_programs p JOIN invocation_receipts r ON r.id = p.parent_receipt_id WHERE r.session_id = ?`, child.ID).Scan(&runs)
+		return err == nil && runs > 0
+	})
+	instruct()
+	testutil.FailErr(t, "run worker", <-ended)
 
 	messages, err := run.h.Store.Transcript.GetMessages(ctx, child.ID)
 	testutil.FailErr(t, "load worker transcript", err)
@@ -172,9 +172,9 @@ func TestAWorkersQueryLeavesItsInstructionsToItsRound(t *testing.T) {
 			shown = append(shown, message.ToolResult.Content)
 		}
 	}
-	if len(shown) < 3 || !strings.Contains(shown[0], "read whole") || !strings.Contains(shown[1], "sign in with ") || strings.Contains(shown[1], sinkSentinel) ||
-		!strings.Contains(shown[2], "read in part") || strings.Count(shown[2], line) == lines {
-		t.Fatalf("the worker's commands did not show an instruction whole, screened and cut: %d results", len(shown))
+	if len(shown) == 0 || !strings.Contains(shown[0], "read whole") || !strings.Contains(shown[0], "sign in with ") || strings.Contains(shown[0], sinkSentinel) ||
+		!strings.Contains(shown[0], "read in part") || strings.Count(shown[0], line) == lines {
+		t.Fatalf("the worker's command did not show an instruction whole, screened and cut: %.1500q", shown)
 	}
 	reads, err := records.Messages.Reads(ctx, coord, made.WorkerID, child.ID)
 	testutil.FailErr(t, "stored reads", err)

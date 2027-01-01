@@ -76,6 +76,7 @@ type PromotedProgram struct {
 }
 
 type ProgramEffects struct {
+	FilesChanged  bool
 	FileEdits     []api.FileEditSnapshot
 	Omitted       int
 	OmittedEdits  fileedit.Omitted

@@ -1,0 +1,1 @@
+sum by (job, instance) (rate(http_requests_total{job=~"api.*", status!="500"}[5m])) > 10 and on (job) (up == 1 or absent(up{job="api"}))
