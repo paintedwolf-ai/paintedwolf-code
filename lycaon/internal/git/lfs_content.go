@@ -69,9 +69,9 @@ func checkLFSContent(ctx context.Context, top string, source gitexec.Opts, paths
 
 // lfsStorage is the folder Git LFS keeps downloaded content in.
 func lfsStorage(ctx context.Context, top string) (string, error) {
-	repo, ok := gitrepo.Discover(top)
-	if !ok {
-		return "", ErrNotRepository
+	repo, err := gitrepo.Discover(top)
+	if err != nil {
+		return "", err
 	}
 	out, err := restoreGit(ctx, top, hermeticOpts(0), "config", "--default", "lfs", "--get", "lfs.storage")
 	if err != nil {

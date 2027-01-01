@@ -85,7 +85,7 @@ func TestAbortFailedMergeSetsPathsUnavailableWhenDiffFails(t *testing.T) {
 
 	gittest.Run(t, dir, "config", "diff.orderFile", filepath.Join(t.TempDir(), "missing-orderfile"))
 
-	effect, finish, err := gitstate.BeginMutation(t.Context(), dir, nil)
+	effect, finish, err := gitstate.BeginMutation(t.Context(), dir, gitstate.MutationPaths{})
 	testutil.FailErr(t, "begin mutation", err)
 	defer finish()
 
