@@ -48,11 +48,13 @@ func TestWorkerCopyBranchCoverageAndMissingFacts(t *testing.T) {
 		t.Fatalf("worker-round conditional branches collapsed to %d distinct renders", len(roundBranches))
 	}
 
+	reader, err := prompts.DeclaredReader(nil, prompts.CoordinatorProfileID)
+	contractcheck.FailErr(t, "DeclaredReader coordinator", err)
 	msgBranches := map[string]bool{}
 	for _, recipient := range []inject.WorkerMessageRecipient{inject.RecipientCoordinator, inject.RecipientWorker} {
 		for _, needsReply := range []bool{false, true} {
 			for _, more := range []bool{false, true} {
-				block, err := inject.RenderWorkerMessagesBlock(context.Background(), renderer, "s-msg", recipient, []inject.WorkerMessageLine{
+				block, err := inject.RenderWorkerMessagesBlock(context.Background(), renderer, reader, "s-msg", recipient, []inject.WorkerMessageLine{
 					{Worker: "w1", Seq: 1, ReplyTo: []int64{1}, NeedsReply: needsReply, Body: "note", ArtifactRef: "art-1"},
 				}, more, 0)
 				contractcheck.FailErr(t, "render worker messages", err)
@@ -249,7 +251,7 @@ func TestWorkerCopyAbsentStates(t *testing.T) {
 		t.Fatalf("expected empty turn-state block with no workers or gates, got %q", emptyTurnState)
 	}
 
-	emptyMsgs, err := inject.RenderWorkerMessagesBlock(context.Background(), renderer, "s-empty", "worker", nil, false, 0)
+	emptyMsgs, err := inject.RenderWorkerMessagesBlock(context.Background(), renderer, coordReader, "s-empty", "worker", nil, false, 0)
 	contractcheck.FailErr(t, "render no messages", err)
 	if emptyMsgs.Header != "" || emptyMsgs.Messages != "" || inject.WorkerMessagesParts(emptyMsgs, "worker") != nil {
 		t.Fatalf("expected empty message block when no messages exist, got %+v", emptyMsgs)

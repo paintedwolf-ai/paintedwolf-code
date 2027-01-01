@@ -206,7 +206,7 @@ func TestTaskAdmissionUsesTheExecutedIdentity(t *testing.T) {
 			testutil.FailErr(t, "capture original arguments", err)
 			testutil.FailErr(t, "admit effective identity", h.Sessions.Manager.Coordinator.Guards.BeforeWorkerRow(ctx, sess.ID, args, nil))
 			call.Identity.ToolCallID = uuid.NewString()
-			_, err = h.ToolRegistry.Run(ctx, "task", args, call)
+			_, err = h.StartWorker(t, call, args)
 			testutil.FailErr(t, "execute admitted task", err)
 			task, err := h.Workers.Tasks.TaskReceipt(ctx, sess.ID, call.Identity.ToolCallID)
 			testutil.FailErr(t, "read task receipt", err)

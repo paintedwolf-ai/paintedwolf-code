@@ -563,10 +563,10 @@ func testWorktreeChatSecondRound(t *testing.T) {
 	tctxR2.Identity.ToolCallID = "call-r2-2"
 	tctxR2.Effects.Out = eff2
 	tctxR2.Turn.TurnWorkerRoster = tools.TurnWorkerRoster{Known: true, Rounds: map[string]int64{"two-round-writer": 1}}
-	_, err = f.app.ToolRegistry.Run(t.Context(), "instruct_worker", map[string]any{
-		"worker":       "two-round-writer",
-		"instructions": "Now write round2.txt alongside round1.txt.",
-	}, tctxR2)
+	_, err = f.app.InstructWorker(t, tctxR2, map[string]any{
+		"worker_id": "two-round-writer",
+		"text":      "Now write round2.txt alongside round1.txt.",
+	})
 	testutil.FailErr(t, "instruct_worker round 2", err)
 
 	r2 := f.claimNextAndBranch(t, eff2.Dispatch.WorkerID)
@@ -1025,10 +1025,10 @@ func testWorktreeChatRound2AfterSwitchToWorktreeB(t *testing.T) {
 	tctxR2.Identity.ToolCallID = "call-switch-r2"
 	tctxR2.Effects.Out = eff2
 	tctxR2.Turn.TurnWorkerRoster = tools.TurnWorkerRoster{Known: true, Rounds: map[string]int64{"switch-worker": 1}}
-	_, err = f.app.ToolRegistry.Run(t.Context(), "instruct_worker", map[string]any{
-		"worker":       "switch-worker",
-		"instructions": "write r2.txt in worktree B",
-	}, tctxR2)
+	_, err = f.app.InstructWorker(t, tctxR2, map[string]any{
+		"worker_id": "switch-worker",
+		"text":      "write r2.txt in worktree B",
+	})
 	testutil.FailErr(t, "instruct r2 in B", err)
 	c2 := f.claimNextAndBranch(t, eff2.Dispatch.WorkerID)
 	if !fileExists(filepath.Join(c2.WorkspaceRoot, "wt-b-only.txt")) {
@@ -1086,10 +1086,10 @@ func testWorktreeChatRound2WithUnlandedWorkAfterSwitchRefuses(t *testing.T) {
 	tctxR2.Identity.ToolCallID = "call-unlanded-r2"
 	tctxR2.Effects.Out = &tools.ToolInvocationOut{}
 	tctxR2.Turn.TurnWorkerRoster = tools.TurnWorkerRoster{Known: true, Rounds: map[string]int64{"unlanded-worker": 1}}
-	_, instrErr := f.app.ToolRegistry.Run(t.Context(), "instruct_worker", map[string]any{
-		"worker":       "unlanded-worker",
-		"instructions": "try round 2 in worktree B",
-	}, tctxR2)
+	_, instrErr := f.app.InstructWorker(t, tctxR2, map[string]any{
+		"worker_id": "unlanded-worker",
+		"text":      "try round 2 in worktree B",
+	})
 	rej := requireWorktreeRejectCode(t, instrErr, policycode.WorkerLaneWorkspaceMismatch)
 	if rej.Data["path"] != filepath.Clean(f.wtPath) {
 		t.Errorf("reject path = %v, want %q", rej.Data["path"], f.wtPath)
@@ -1174,10 +1174,10 @@ func (f *worktreeChatWorkerFixture) instructWorker(t *testing.T, workerName stri
 	tctx.Identity.ToolCallID = callID
 	tctx.Effects.Out = eff
 	tctx.Turn.TurnWorkerRoster = tools.TurnWorkerRoster{Known: true, Rounds: map[string]int64{workerName: seenRound}}
-	_, err = f.app.ToolRegistry.Run(t.Context(), "instruct_worker", map[string]any{
-		"worker":       workerName,
-		"instructions": instructions,
-	}, tctx)
+	_, err = f.app.InstructWorker(t, tctx, map[string]any{
+		"worker_id": workerName,
+		"text":      instructions,
+	})
 	return eff, err
 }
 

@@ -116,16 +116,15 @@ func (m *owedModel) Complete(ctx context.Context, req modelcall.CompletionReques
 	if workercontext.Job(ctx) != "" {
 		return m.worker(ctx, req)
 	}
-	starts := "task"
-	args := wiring.TaskToolArgs("path-explorer", m.goal)
+	start := wiring.WorkerStart("start-1", wiring.TaskToolArgs("path-explorer", m.goal))
 	if m.kind == owedScan {
-		starts, args = "command", map[string]any{"command": askedScan}
+		start.Args = map[string]any{"command": askedScan}
 	}
 	m.reportRefusal(req.Messages)
 	switch {
 	case !calledAs(req.Messages, "start-1"):
-		return toolCall("start-1", starts, args), nil
-	case m.kind == owedWatch && !calledTool(req.Messages, "command"):
+		return &modelcall.Completion{ToolCalls: []wire.ToolCall{start}}, nil
+	case m.kind == owedWatch && !calledAs(req.Messages, "watch-1"):
 		return toolCall("watch-1", "command", map[string]any{"command": watchedEnd}), nil
 	case m.state == owedBusy:
 		if err := m.turn.pass(ctx); err != nil {

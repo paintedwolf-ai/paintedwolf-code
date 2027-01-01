@@ -1038,14 +1038,12 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, cell hostCell) HostWo
 		return inv
 
 	case "worker_fanout":
-		// 5 coordinator sends in genuine Agent+Build (production deferred-tool
-		// implement_investigate surface via WithDecider):
-		// (1) request_tools("task") to load task, (2) fan out 3 parallel
-		// repo-researcher workers, (3) wait(all_workers_idle) on implement_park
-		// to park before workers finish, (4) legitimate post-worker wake calling
-		// update_progress(p1=done, acknowledge_results=[...]) for all 3 durable
-		// worker results, (5) final completion closeout.
-		const expectedCoordSends = 5
+		// 4 coordinator sends in genuine Agent+Build (production
+		// implement_investigate surface via WithDecider): (1) start 3 parallel
+		// repo-researcher workers, (2) wait for them on implement_park before
+		// they finish, (3) legitimate post-worker wake that closes the plan item
+		// and acknowledges the 3 durable results, (4) final completion closeout.
+		const expectedCoordSends = 4
 		const expectedWorkerSends = 6
 		const expectedSendsPerJob = 2
 		inv.DeclaredPhysicalSends = expectedCoordSends + expectedWorkerSends + 1
@@ -1153,22 +1151,22 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, cell hostCell) HostWo
 			case modelcall.ProducerCoordinator:
 				switch n {
 				case 1:
-					writeResp(w, raw, fmt.Sprintf("msg_wf_%d", stepIdx), res, []openAIToolCallSpec{
-						{ID: "call_wf_load_task", Name: "request_tools", Args: map[string]any{"need": "task"}},
-					}, "")
-				case 2:
 					taskA := wiring.TaskToolArgs(orchestration.ProfileRepoResearcher, "Inspect worker_a.go and report WorkerAnchorA.")
 					taskA["name"] = "worker-a"
 					taskB := wiring.TaskToolArgs(orchestration.ProfileRepoResearcher, "Inspect worker_b.go and report WorkerAnchorB.")
 					taskB["name"] = "worker-b"
 					taskC := wiring.TaskToolArgs(orchestration.ProfileRepoResearcher, "Inspect worker_c.go and report WorkerAnchorC.")
 					taskC["name"] = "worker-c"
+					start := func(id string, columns map[string]any) openAIToolCallSpec {
+						call := wiring.WorkerStart(id, columns)
+						return openAIToolCallSpec{ID: call.ID, Name: call.Name, Args: call.Args}
+					}
 					writeResp(w, raw, fmt.Sprintf("msg_wf_%d", stepIdx), res, []openAIToolCallSpec{
-						{ID: "call_wf_a", Name: "task", Args: taskA},
-						{ID: "call_wf_b", Name: "task", Args: taskB},
-						{ID: "call_wf_c", Name: "task", Args: taskC},
+						start("call_wf_a", taskA),
+						start("call_wf_b", taskB),
+						start("call_wf_c", taskC),
 					}, "")
-				case 3:
+				case 2:
 					writeResp(w, raw, fmt.Sprintf("msg_wf_%d", stepIdx), res, []openAIToolCallSpec{
 						{
 							ID:   "call_wf_wait_workers",
@@ -1179,7 +1177,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, cell hostCell) HostWo
 							},
 						},
 					}, "")
-				case 4:
+				case 3:
 					mu.Lock()
 					hCur := harnessRef
 					sCur := parentSessID
@@ -1290,8 +1288,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, cell hostCell) HostWo
 
 		// Genuine Agent+Build across all 6 windows: WithDecider keeps
 		// implement_investigate at its 11 floor tools (~15,915 tokens, fitting
-		// legally inside 32K with 4,096 reserve), request_tools("task") loads
-		// `task`, and turn 3 closes the seeded progress row p1 cleanly.
+		// legally inside 32K with 4,096 reserve), and turn 3 closes the seeded progress row p1 cleanly.
 		agentMode := api.SessionModeAgent
 		sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{
 			Mode:       &agentMode,
@@ -1398,8 +1395,8 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, cell hostCell) HostWo
 		mu.Lock()
 		coordBeforeRelease := coordCalls
 		mu.Unlock()
-		if coordBeforeRelease != 3 {
-			t.Fatalf("%s expected exactly 3 coordinator sends before releasing wait park barrier, got %d", cellID, coordBeforeRelease)
+		if coordBeforeRelease != 2 {
+			t.Fatalf("%s expected exactly 2 coordinator sends before releasing wait park barrier, got %d", cellID, coordBeforeRelease)
 		}
 		close(parkedOnWait)
 
