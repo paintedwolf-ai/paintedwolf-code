@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 )
 
@@ -176,7 +177,7 @@ func (s *RetainedArtifactStore) Put(ctx context.Context, req PutRequest) (Retain
 	payload := []byte(screenedOut.String())
 	truncated := false
 	if int64(len(payload)) > s.maxArtifactBytes {
-		payload = payload[:s.maxArtifactBytes]
+		payload = []byte(runeclamp.CutBytes(screenedOut.String(), int(s.maxArtifactBytes)))
 		truncated = true
 		screenedOut = tooloutput.Screened(string(payload))
 	}

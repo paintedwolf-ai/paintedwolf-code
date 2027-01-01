@@ -46,7 +46,8 @@ if [[ "$profile" == analysis ]]; then
   python3 "$ROOT/scripts/ci_policy/runner_tests.py" --provision
   exit 0
 fi
-# Lanes cannot reach the module proxy, so pinned tools are built here, not by `go run`.
+# Lanes cannot reach the module proxy, so test inputs are fetched and pinned tools built here.
+PYTHONPATH="$ROOT/scripts${PYTHONPATH:+:$PYTHONPATH}" python3 -m ci_policy.go_retry "$ROOT/lycaon" --external-tests
 python3 "$ROOT/scripts/analysis_tools.py" ensure sqlc
 # Only the full profile needs the isolated Python coverage environments.
 if [[ "$profile" == verification ]]; then

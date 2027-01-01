@@ -247,6 +247,18 @@ func (top Topology) withoutRows(rel Relation) string {
 	}
 }
 
+// ForPreparing is the reach as far as preparing a statement depends on it: the
+// actor's role and whether it holds a review, without any identity. It admits
+// the relations r admits and no row.
+func (r Reach) ForPreparing() Reach {
+	top := Topology{IsWorker: r.Topology.IsWorker}
+	if len(r.Topology.ReviewAssignments) > 0 {
+		top.ReviewAssignments = map[string]bool{"": true}
+	}
+	r.Topology = top
+	return r
+}
+
 // Width is how far a read of session records goes.
 type Width int
 

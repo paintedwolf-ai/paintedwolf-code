@@ -72,12 +72,12 @@ func TestNobodyWaitsForAnotherFoldersPrograms(t *testing.T) {
 				before := branchPrograms
 				branchPrograms = held
 				ended := make(chan struct{})
-				go func() { _ = call(t.Context(), manager.stateRoot, used); close(ended) }()
+				go func() { _ = call(t.Context(), manager.placement.stateRoot, used); close(ended) }()
 				defer func() { release(); <-ended; branchPrograms = before }()
 				testutil.AwaitClosed(t, "the end of its programs begins", held.asked)
 
 				done := make(chan struct{})
-				go func() { defer close(done); other(t, manager.stateRoot, used, another) }()
+				go func() { defer close(done); other(t, manager.placement.stateRoot, used, another) }()
 				testutil.AwaitClosed(t, name, done)
 			})
 		}

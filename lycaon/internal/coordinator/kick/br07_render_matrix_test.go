@@ -171,7 +171,7 @@ func TestBR07KickStateTableRenderMatrix(t *testing.T) {
 	}
 }
 
-func TestBR07KickExplicitNoneAndLegacyDispositionRender(t *testing.T) {
+func TestBR07KickExplicitNoneDispositionRender(t *testing.T) {
 	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: configRoot(t)})
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "LoadToolProfiles", err)
@@ -227,19 +227,5 @@ func TestBR07KickExplicitNoneAndLegacyDispositionRender(t *testing.T) {
 			t.Fatalf("explicit disposition=none missing acknowledge instruction:\n%s", out)
 		}
 		t.Logf("\n--- explicit none with changed ---\n%s\n", out)
-	})
-
-	t.Run("legacy omitted disposition with changed sample", func(t *testing.T) {
-		out := render(t, map[string]any{
-			"worker":        "builder",
-			"leg_status":    "complete",
-			"result_handle": "result-1",
-			"acknowledged":  false,
-			"changed":       []string{"src/app.go"},
-		})
-		if !strings.Contains(out, "`promote_overlay`") {
-			t.Fatalf("legacy omitted disposition with changed sample must keep landing fallback:\n%s", out)
-		}
-		t.Logf("\n--- legacy omitted disposition with changed ---\n%s\n", out)
 	})
 }

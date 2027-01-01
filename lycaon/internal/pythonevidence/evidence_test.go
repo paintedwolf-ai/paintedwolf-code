@@ -416,6 +416,21 @@ func TestSecretScreeningBeforePersistence(t *testing.T) {
 	}
 }
 
+// A kept output that reaches its bound ends at a whole character.
+func TestRetainedArtifactEndsAtACharacter(t *testing.T) {
+	port := &stubRetainedStreamPort{}
+	store := NewTestRetainedArtifactStore(RetainedArtifactConfig{
+		StreamPort: port, MaxArtifactBytes: 8, MaxTotalBytes: 48, MaxArtifacts: 2, Now: fixedClock(),
+	})
+	kept, err := store.Put(t.Context(), PutRequest{
+		SessionID: "session", Actor: "worker", View: "folder", ExecutionID: "run", Producer: ProducerPython, Data: []byte("1234567界 and more"),
+	})
+	testutil.FailErr(t, "keep output", err)
+	if got := string(port.blobs[kept.ArtifactID]); got != "1234567" || !kept.Truncated || kept.ByteLength != int64(len(got)) {
+		t.Fatalf("kept %q as %+v", got, kept)
+	}
+}
+
 func TestRetainedArtifactStoreBoundsAndScreening(t *testing.T) {
 	ctx := t.Context()
 	port := &stubRetainedStreamPort{}

@@ -80,16 +80,16 @@ func TestPlacementUsesEverySource(t *testing.T) {
 				}
 				return true, nil
 			}})
-			branch := filepath.Join(f.mgr.branchRoot, "project", "job")
+			branch := filepath.Join(f.mgr.placement.branchRoot, "project", "job")
 			testutil.FailErr(t, "prepare branch folder", os.MkdirAll(filepath.Dir(branch), 0700))
 			for _, rebuild := range []bool{false, true} {
 				seen = nil
 				var decision workerplacement.Decision
 				var err error
 				if rebuild {
-					decision, err = f.mgr.placedBranchClonability(t.Context(), branch, sources)
+					decision, err = f.mgr.placement.placedBranchClonability(t.Context(), branch, sources)
 				} else {
-					decision, err = f.mgr.decidePlacement(t.Context(), branch, sources, sources)
+					decision, err = f.mgr.placement.decidePlacement(t.Context(), branch, sources, sources)
 				}
 				wantErr := test.secondErr
 				want := []string{"a", "b"}
@@ -116,23 +116,23 @@ func TestRebuildAdmitsSourcesOnlyAfterFindingBranchVolume(t *testing.T) {
 	data := filepath.Join(f.state, "projects", "example")
 	testutil.FailErr(t, "prepare data", os.MkdirAll(data, 0700))
 	writeTree(t, data, map[string]string{"private": "data"})
-	branch := filepath.Join(f.mgr.branchRoot, "project", "job")
+	branch := filepath.Join(f.mgr.placement.branchRoot, "project", "job")
 	sources := []projectroot.RootRef{{ID: "source", Path: filepath.Join(t.TempDir(), "absent")}}
-	if _, err := f.mgr.placedBranchClonability(t.Context(), branch, sources); !errors.Is(err, ErrBranchVolumeUnavailable) {
+	if _, err := f.mgr.placement.placedBranchClonability(t.Context(), branch, sources); !errors.Is(err, ErrBranchVolumeUnavailable) {
 		t.Fatalf("missing branch and source: %v", err)
 	}
 	testutil.FailErr(t, "bring back branch", os.MkdirAll(filepath.Dir(branch), 0700))
-	if _, err := f.mgr.placedBranchClonability(t.Context(), branch, sources); !errors.Is(err, os.ErrNotExist) {
+	if _, err := f.mgr.placement.placedBranchClonability(t.Context(), branch, sources); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("missing project on rebuild: %v", err)
 	}
-	if _, err := f.mgr.decidePlacement(t.Context(), branch, sources, sources); !errors.Is(err, layeredfs.ErrInvalidRoot) {
+	if _, err := f.mgr.placement.decidePlacement(t.Context(), branch, sources, sources); !errors.Is(err, layeredfs.ErrInvalidRoot) {
 		t.Fatalf("missing new source: %v", err)
 	}
 	testutil.FailErr(t, "restore project", os.Mkdir(sources[0].Path, 0700))
-	_, err := f.mgr.placedBranchClonability(t.Context(), branch, sources)
+	_, err := f.mgr.placement.placedBranchClonability(t.Context(), branch, sources)
 	testutil.FailErr(t, "retry with restored project", err)
 	sources[0].Path = data
-	if _, err := f.mgr.placedBranchClonability(t.Context(), branch, sources); !errors.Is(err, layeredfs.ErrInvalidRoot) {
+	if _, err := f.mgr.placement.placedBranchClonability(t.Context(), branch, sources); !errors.Is(err, layeredfs.ErrInvalidRoot) {
 		t.Fatalf("private data on rebuild: %v", err)
 	}
 }

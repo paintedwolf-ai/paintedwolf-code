@@ -21,6 +21,16 @@ import (
 	"github.com/lycaon/lycaon/internal/workerplacement"
 )
 
+// branchPlacement decides where a worker's branch lies and which adapter
+// prepares it there.
+type branchPlacement struct {
+	branchRoot string
+	// stateRoot holds the placement registry; branchRoot sits directly under it.
+	stateRoot  string
+	filesystem Filesystem
+	selector   *adapter.Selector
+}
+
 // ErrBranchVolumeUnavailable reports a branch whose volume is absent. Its records
 // stay; nothing is deleted or rebuilt until the volume returns.
 var ErrBranchVolumeUnavailable = errors.New("worker branch volume is unavailable")
@@ -87,7 +97,7 @@ func probeSourcesClone(ctx context.Context, sources []string, stateRoot, dir str
 // placedBranchClonability re-derives a placed branch's clone answer when its view is rebuilt: the
 // branch stays where it is, so only the sources' clone path to it is asked again. An evicted branch
 // has no tree, so the probe asks the nearest directory above it, which is on the same volume.
-func (m *Manager) placedBranchClonability(ctx context.Context, branchRoot string, sources []projectroot.RootRef) (workerplacement.Decision, error) {
+func (p branchPlacement) placedBranchClonability(ctx context.Context, branchRoot string, sources []projectroot.RootRef) (workerplacement.Decision, error) {
 	parent, err := existingBranchAncestor(branchRoot)
 	if err != nil {
 		return workerplacement.Decision{}, err
@@ -96,7 +106,7 @@ func (m *Manager) placedBranchClonability(ctx context.Context, branchRoot string
 	if err != nil {
 		return workerplacement.Decision{}, err
 	}
-	supported, err := probeSourcesClone(ctx, paths, m.stateRoot, parent, m.filesystem.CloneFile)
+	supported, err := probeSourcesClone(ctx, paths, p.stateRoot, parent, p.filesystem.CloneFile)
 	return workerplacement.Decision{Clonable: supported}, err
 }
 
@@ -116,8 +126,8 @@ func workerSourcePaths(sources []projectroot.RootRef) ([]string, error) {
 	return paths, nil
 }
 
-func (m *Manager) decidePlacement(ctx context.Context, logicalRoot string, roots, sources []projectroot.RootRef) (workerplacement.Decision, error) {
-	if strings.TrimSpace(m.branchRoot) == "" {
+func (p branchPlacement) decidePlacement(ctx context.Context, logicalRoot string, roots, sources []projectroot.RootRef) (workerplacement.Decision, error) {
+	if strings.TrimSpace(p.branchRoot) == "" {
 		return workerplacement.Decision{}, fmt.Errorf("worker branch root is unavailable")
 	}
 	sourcePaths, err := workerSourcePaths(sources)
@@ -131,12 +141,12 @@ func (m *Manager) decidePlacement(ctx context.Context, logicalRoot string, roots
 	return workerplacement.Decide(ctx, workerplacement.Request{
 		ProjectKey:    projectKey,
 		JobID:         jobID,
-		StateRoot:     m.stateRoot,
-		StateBranches: m.branchRoot,
+		StateRoot:     p.stateRoot,
+		StateBranches: p.branchRoot,
 		AttachedRoots: placementRoots(roots, sources),
 		SourceRoots:   sourcePaths,
 		Probe: func(ctx context.Context, dir string) (bool, error) {
-			return probeSourcesClone(ctx, sourcePaths, m.stateRoot, dir, m.filesystem.CloneFile)
+			return probeSourcesClone(ctx, sourcePaths, p.stateRoot, dir, p.filesystem.CloneFile)
 		},
 	})
 }
@@ -348,23 +358,23 @@ func readableSample(tree *fseffect.ReadRoot, rel string) (bool, error) {
 	return true, file.Close()
 }
 
-// hiddenEnginePaths is engine storage a broad root can contain: the state folder and every
-// reachable placement folder. A view never shows it and a materialization never copies it.
 // hiddenEngineNames names engine storage a view hides wherever it appears: this engine's placement
 // folder, which can be made on a volume after a view of it started.
-func (m *Manager) hiddenEngineNames() []string {
-	if strings.TrimSpace(m.stateRoot) == "" {
+func (p branchPlacement) hiddenEngineNames() []string {
+	if strings.TrimSpace(p.stateRoot) == "" {
 		return nil
 	}
-	return []string{enginepaths.WorkerPlacementDirName(os.Getuid(), m.stateRoot)}
+	return []string{enginepaths.WorkerPlacementDirName(os.Getuid(), p.stateRoot)}
 }
 
-func (m *Manager) hiddenEnginePaths() []string {
-	if strings.TrimSpace(m.stateRoot) == "" {
+// hiddenEnginePaths is engine storage a broad root can contain: the state folder and every
+// reachable placement folder. A view never shows it and a materialization never copies it.
+func (p branchPlacement) hiddenEnginePaths() []string {
+	if strings.TrimSpace(p.stateRoot) == "" {
 		return nil
 	}
-	paths := []string{m.stateRoot}
-	folders, err := workerplacement.AvailableFolders(m.stateRoot)
+	paths := []string{p.stateRoot}
+	folders, err := workerplacement.AvailableFolders(p.stateRoot)
 	if err != nil {
 		return paths
 	}

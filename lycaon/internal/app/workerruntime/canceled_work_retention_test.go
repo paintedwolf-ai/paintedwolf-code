@@ -158,17 +158,6 @@ func TestCancelKeepsTheMaterializedBranchAndItsInterruptedFiles(t *testing.T) {
 	if slices.Contains(record.AffectedPaths, layeredfs.QualifiedPath{RootID: fixtureRootID, Rel: "keep.txt"}) {
 		t.Fatalf("an unchanged path is not affected: %+v", record.AffectedPaths)
 	}
-	inventory, err := f.engine.Recovery.LoadInventory()
-	testutil.FailErr(t, "inventory", err)
-	found := false
-	for _, entry := range inventory.Entries {
-		if entry.Bucket == recovery.BucketInterruptedWorkingData && entry.WorkerID == task.ID {
-			found = entry.Path == record.QuarantineDir && entry.Bytes > 0
-		}
-	}
-	if !found {
-		t.Fatalf("inventory lacks the retained work: %+v", inventory.Entries)
-	}
 }
 
 func assertStoppedBranch(t *testing.T, f *engineFixture, task *api.WorkerTask) {

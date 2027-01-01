@@ -39,6 +39,7 @@ type PromotionJournalRecord struct {
 	FilePromotionStatus EffectStatus              `json:"file_promotion_status"`
 	RefImportStatus     EffectStatus              `json:"ref_import_status"`
 	ImportedRefs        map[string]string         `json:"imported_refs,omitempty"`
+	MissingCommits      []MissingCommit           `json:"missing_commits,omitempty"`
 	AppliedPaths        []layeredfs.QualifiedPath `json:"applied_paths,omitempty"`
 	DroppedPaths        []layeredfs.QualifiedPath `json:"dropped_paths,omitempty"`
 	TargetRoots         map[string]string         `json:"target_roots,omitempty"`
@@ -129,8 +130,8 @@ func (txn *Transaction) applyCheckpoint(ctx context.Context, pr *Promoter, req A
 		return nil, err
 	}
 	records := []string{filepath.Join(promotions, txID+".json"), filepath.Join(promotions, gitImportRecordName(m.WorkerID, m.CheckpointID, ""))}
-	for rootID := range m.PrivateGit.Roots {
-		records = append(records, filepath.Join(promotions, gitImportRecordName(m.WorkerID, m.CheckpointID, rootID)))
+	for key := range m.PrivateGit.Roots {
+		records = append(records, filepath.Join(promotions, gitImportRecordName(m.WorkerID, m.CheckpointID, key)))
 	}
 	if err := txn.JoinRecords(records...); err != nil {
 		return nil, err
@@ -164,6 +165,9 @@ func (txn *Transaction) applyCheckpoint(ctx context.Context, pr *Promoter, req A
 		}
 		if len(rec.ImportedRefs) == 0 {
 			rec.RefImportStatus = EffectSkipped
+		}
+		if rec.MissingCommits, err = txn.missingInnerCommits(ctx, m, pr.cfg.TargetRoots, pr.cfg.PrimaryRoot); err != nil {
+			return nil, err
 		}
 	}
 	if req.IndexDrops != nil && len(rec.DroppedPaths) != 0 {
