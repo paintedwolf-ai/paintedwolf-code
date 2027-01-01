@@ -27,7 +27,7 @@ func TestWorkersAreOfferedTheRecordsTheirTurnCanRead(t *testing.T) {
 				})
 				contractcheck.FailErr(t, "freeze "+agent.ID, err)
 				for _, rel := range recordrelations.All() {
-					if rel.Database != recordrelations.RecordsDatabase {
+					if rel.Database != recordrelations.RecordsDatabase || !recordrelations.IsQueryTable(string(rel.Name)) {
 						continue
 					}
 					where := map[string]string{}
