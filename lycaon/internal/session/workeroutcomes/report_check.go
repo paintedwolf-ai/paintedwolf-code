@@ -1,6 +1,7 @@
 package workeroutcomes
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -40,7 +41,7 @@ func reportCheckFor(ctx context.Context, hints *guidance.HintConfig, code string
 			check.nextStep = strings.TrimSpace(fix)
 		}
 	} else {
-		check.message = strings.TrimSpace(feedback.Copy["message"])
+		check.message = strings.TrimSpace(cmp.Or(feedback.Copy["message"], feedback.Copy["what"]))
 		if toCoordinator {
 			check.nextStep = strings.TrimSpace(feedback.Copy["fix"])
 		}
