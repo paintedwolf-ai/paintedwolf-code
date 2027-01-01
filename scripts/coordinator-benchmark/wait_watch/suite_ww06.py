@@ -265,7 +265,7 @@ def _run_c19_cold_sidecar_restart(engine_bin: pathlib.Path, slot_dir: pathlib.Pa
 
         # 1. Launch background barrier command.
         cmd_str = barrier.command_string(relative_to=project_dir, background=True)
-        _, cmd_res, cmd_handle = driver.call_command(cmd_str, progress_label="WW06 C19 cold restart")
+        _, cmd_res, cmd_handle = driver.call_command(cmd_str)
         source_obs.record_event("command_launched", handle=cmd_handle, outcome=(cmd_res or {}).get("outcome"))
         barrier.wait_reached(timeout_s=timeout_s, dump_state=driver._dump_state)
         source_obs.record_event("barrier_reached", handle=cmd_handle, pid=barrier.child_pid)

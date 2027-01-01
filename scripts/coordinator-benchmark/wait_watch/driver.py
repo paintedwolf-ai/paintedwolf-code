@@ -18,7 +18,7 @@ REPO_ROOT = BENCHMARK_DIR.parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
-from harness_requests import tool_call
+from harness_requests import recording_provider, select_model, tool_call
 import plan_rows  # noqa: E402
 import record_rows  # noqa: E402
 import smoke  # noqa: E402
@@ -87,6 +87,16 @@ class WaitWatchApplication(smoke.Application):
             lines = sse_path.read_text(encoding="utf-8", errors="replace").splitlines()
             diag["sse_tail"] = lines[-20:]
         return diag
+
+
+def choose_watch_model(app: Any) -> None:
+    """Choose a model for the app. The product refuses a standing watch whose runs would have none."""
+    provider, model = "watch-fixture", "watch-model"
+    app.request("/v1/providers", recording_provider(
+        provider_id=provider, label="Watch fixture", endpoint="http://127.0.0.1:9", model_id=model,
+    ))
+    policy = app.request("/v1/settings/model-policy")
+    app.request("/v1/settings/model-policy", select_model(policy, provider, model), method="PATCH")
 
 
 def _git_head(root: pathlib.Path = REPO_ROOT) -> str:

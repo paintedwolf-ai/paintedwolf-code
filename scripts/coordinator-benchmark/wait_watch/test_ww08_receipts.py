@@ -32,6 +32,7 @@ def sidecar_fixture():
             suite_ww08, "create_isolated_session", return_value=("session", "project-a", "root", ""),
         ))
         patches.enter_context(patch.object(suite_ww08, "WaitWatchDriver", return_value=driver))
+        patches.enter_context(patch.object(suite_ww08, "choose_watch_model"))
         yield root, app, driver
 
 
