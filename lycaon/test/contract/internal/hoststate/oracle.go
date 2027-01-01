@@ -141,8 +141,9 @@ func newAuthorityMemoStore() *authorityMemoStore {
 
 // shared returns the held authority with the same content as auth, or holds
 // auth. Thousands of states freeze to the same turn, and each reader carries
-// its own fact maps. The key covers all that the reader shows and every host
-// fact from which it derives other readers.
+// its own fact maps. The key covers all that the reader shows, every host fact
+// from which it derives other readers, and the tool entries. Their argument
+// schemas are in the digest.
 func (s *authorityMemoStore) shared(auth TurnAuthority, host prompts.HostFacts, posture api.SessionPosture) TurnAuthority {
 	if auth.Digest == "" {
 		return auth
@@ -152,7 +153,11 @@ func (s *authorityMemoStore) shared(auth TurnAuthority, host prompts.HostFacts, 
 		revision = host.Catalog.Revision
 	}
 	host.Catalog, host.Profiles, host.Schemas = nil, nil, nil
-	key := sha256.Sum256(fmt.Appendf(nil, "%s|%s|%s|%s|%+v|%+v", auth.Digest, auth.Reader.Fingerprint(), revision, posture, host, auth.Plan))
+	metas := slices.Clone(auth.Metas)
+	for i := range metas {
+		metas[i].ArgsSchema = nil
+	}
+	key := sha256.Sum256(fmt.Appendf(nil, "%s|%s|%s|%s|%+v|%+v|%#v", auth.Digest, auth.Reader.Fingerprint(), revision, posture, host, auth.Plan, metas))
 	s.frozenMu.Lock()
 	defer s.frozenMu.Unlock()
 	if held, ok := s.distinct[key]; ok {
