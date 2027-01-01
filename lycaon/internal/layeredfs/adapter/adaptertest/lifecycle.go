@@ -53,6 +53,9 @@ func (a *Mounted) CheckpointBarrier(ctx context.Context, viewID string) (layered
 	if err != nil {
 		return fail(err)
 	}
+	if a.Held != nil {
+		a.Held(viewID)
+	}
 	var once sync.Once
 	var releaseErr error
 	release := func() error {
