@@ -282,7 +282,7 @@ func TestStoredFactsAnswerAsTheAnalysisDoes(t *testing.T) {
 // An answer that names no gap is the one that the whole project gives, whatever
 // is wrong with one of its files.
 func TestAnswersWithoutGapsMissNothing(t *testing.T) {
-	t.Parallel()
+	// Every case opens a database, and the engine takes only some at a time.
 	calls := schemaCols(t, "calls")
 	defs := schemaCols(t, "definitions")
 	// The files hold the same positions in both projects, but not the same ids.
@@ -312,7 +312,6 @@ func TestAnswersWithoutGapsMissNothing(t *testing.T) {
 		for path, text := range files {
 			for i, damaged := range []string{text[:len(text)/2], text + "\n)(\n", "\x00"} {
 				t.Run(fmt.Sprint(path, i), func(t *testing.T) {
-					t.Parallel()
 					changed := maps.Clone(files)
 					changed[path] = damaged
 					part := openStored(t, changed)
@@ -331,17 +330,11 @@ func TestAnswersWithoutGapsMissNothing(t *testing.T) {
 		}
 	}
 	for name, files := range callProjects() {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			check(t, files)
-		})
+		t.Run(name, func(t *testing.T) { check(t, files) })
 	}
 	for _, fx := range originRouteFixtures {
 		for form, files := range map[string]workspace{"files": fx.files, "alias": fx.aliasFiles, "member": fx.memberFiles} {
-			t.Run(fx.route+"/"+fx.lang+"/"+form, func(t *testing.T) {
-				t.Parallel()
-				check(t, files)
-			})
+			t.Run(fx.route+"/"+fx.lang+"/"+form, func(t *testing.T) { check(t, files) })
 		}
 	}
 }
