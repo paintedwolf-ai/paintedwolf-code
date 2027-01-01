@@ -2,6 +2,7 @@ package workerresults_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -39,7 +40,7 @@ func TestOversizedWorkerReportSpillsAndReadsBackThroughProjectPaths(t *testing.T
 
 	var findings []workercompletion.WorkerFinding
 	for i := range 25 {
-		marker := "MIDDLE_MARKER"
+		marker := fmt.Sprintf("MIDDLE_MARKER_%02d", i)
 		if i == 0 {
 			marker = "START_MARKER"
 		} else if i == 24 {
