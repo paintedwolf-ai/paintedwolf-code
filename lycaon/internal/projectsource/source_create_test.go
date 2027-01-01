@@ -13,7 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
-	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -300,7 +299,7 @@ func TestCreateRecoveryActsOnlyOnItsOwnEntry(t *testing.T) {
 			row.memory = testSourceOperationMemory(t)
 			tc.arrange(t, service, row, path)
 			testutil.FailErr(t, "persist interruption", service.Journal.update(t.Context(), row))
-			restarted := NewSourceMutationService(service.Journal.db, service.settlement.recorder.(*sourceledger.Store))
+			restarted := restartSourceMutations(t, service)
 			installTestTrash(t, restarted)
 			testutil.FailErr(t, "recover", restarted.Recover(t.Context()))
 			row, _, err = restarted.Journal.load(t.Context(), id)

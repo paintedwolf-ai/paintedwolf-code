@@ -33,6 +33,15 @@ func sourceMutationFixture(t *testing.T) (*SourceMutationService, *Project, stri
 	return service, p, rootPath, db.New(sqlDB)
 }
 
+// restartSourceMutations ends service before its successor opens the same
+// store. Each has its own locks, so a cleanup pass of the old one could
+// release copies that the new one is still recording.
+func restartSourceMutations(t *testing.T, service *SourceMutationService) *SourceMutationService {
+	t.Helper()
+	testutil.FailErr(t, "stop the previous service", service.Close())
+	return NewSourceMutationService(service.Journal.db, service.settlement.recorder.(*sourceledger.Store))
+}
+
 func TestSourceMutationWriteExactReplayAndConflict(t *testing.T) {
 	service, p, rootPath, _ := sourceMutationFixture(t)
 	path := filepath.Join(rootPath, "note.txt")
@@ -85,7 +94,7 @@ func TestSourceMutationRecoveryFinishesAppliedWrite(t *testing.T) {
 		Plan: plan, Status: SourceMutationPrepared, CreatedAt: now, UpdatedAt: now}
 	testutil.FailErr(t, "insert mutation", service.Journal.insert(t.Context(), row))
 	testutil.FailErr(t, "apply file before crash", applyProjectSourceWrite(t.Context(), writePlan))
-	restarted := NewSourceMutationService(service.Journal.db, service.settlement.recorder.(*sourceledger.Store))
+	restarted := restartSourceMutations(t, service)
 	testutil.FailErr(t, "recover mutations", restarted.Recover(t.Context()))
 	loaded, found, err := restarted.Journal.load(t.Context(), opID)
 	testutil.FailErr(t, "load recovered mutation", err)

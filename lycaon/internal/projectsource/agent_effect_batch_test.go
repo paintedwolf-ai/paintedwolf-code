@@ -139,7 +139,7 @@ func TestAgentEffectBatchAppliedFailureRecoversWithoutReplayingFiles(t *testing.
 	}
 	_, err = service.Journal.db.ExecContext(t.Context(), `DROP TRIGGER reject_batch_record`)
 	testutil.FailErr(t, "restore recording", err)
-	restarted := NewSourceMutationService(service.Journal.db, service.settlement.recorder.(*sourceledger.Store))
+	restarted := restartSourceMutations(t, service)
 	testutil.FailErr(t, "recover applied pages", restarted.Recover(t.Context()))
 	for i, id := range ids {
 		got, err := os.ReadFile(filepath.Join(root, fmt.Sprintf("f%d", i)))
