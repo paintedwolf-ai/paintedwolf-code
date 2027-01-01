@@ -28,20 +28,13 @@ func SetOutputCommitter(c OutputCommitter) {
 }
 
 // CommandIO resolves a plan's stream files with read/write scope checks and
-// names the variables the process receives. hostEnv is what the host adds.
+// names the variables the process receives.
 // Redirect scope failures emit WRITE_SCOPE_DENIED.
-func CommandIO(ctx context.Context, boundary *sandbox.Boundary, tctx tools.ToolContext, plan commandsurface.Plan, hostEnv map[string]string, toolName string) (hostcmd.IOParams, error) {
+func CommandIO(ctx context.Context, boundary *sandbox.Boundary, tctx tools.ToolContext, plan commandsurface.Plan, toolName string) (hostcmd.IOParams, error) {
 	var out hostcmd.IOParams
 	// The pipeline opens these files itself, after they were asked about here.
 	var reads []string
-	if err := exec.ValidateInlineEnv(hostEnv); err != nil {
-		return out, toolrejection.RejectInvalidArguments(policycode.EnvKeyInvalid, map[string]any{"reason": err.Error()})
-	}
-	out.InlineEnv = hostEnv
 	seenKeys := make(map[string]struct{})
-	for k := range hostEnv {
-		seenKeys[k] = struct{}{}
-	}
 	for _, st := range plan.Stages {
 		for k := range st.Env {
 			seenKeys[k] = struct{}{}
