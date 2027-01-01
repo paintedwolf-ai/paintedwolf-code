@@ -36,6 +36,8 @@ const (
 	// FloorControlPlane protects the launcher, the host state tree, raw devices,
 	// and the terminals of other programs.
 	FloorControlPlane FloorLayer = "control_plane"
+	// FloorRecoveryStore protects what the host keeps to restore a project.
+	FloorRecoveryStore FloorLayer = "recovery_store"
 	// FloorReadConfigured holds per-action and operator read exclusions.
 	FloorReadConfigured FloorLayer = "read_configured"
 	// FloorReadKeyMaterial holds the key-material read floor.

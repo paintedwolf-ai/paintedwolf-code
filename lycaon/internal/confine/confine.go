@@ -564,7 +564,7 @@ func filesystemRules(c Confinement) (FilesystemRules, error) {
 	rules.add(denySpecRule(specs, FloorAgentPolicy))
 	rules.add(protectedGrantRule(c.PolicyWriteGrants))
 	addPolicyLookups(&rules, agentPolicyLookups(c.Roots, writeRoots), c.PolicyWriteGrants)
-	rules.add(denySpecRule(specs, FloorControlPlane))
+	rules.add(denySpecRule(specs, FloorControlPlane, FloorRecoveryStore))
 	// Raw disk devices stay unwritable under every grant.
 	rules.add(fsRule{op: opWrite, matches: []fsMatch{
 		{regex: "^/dev/disk", layer: FloorControlPlane},

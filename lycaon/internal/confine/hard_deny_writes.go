@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/socketref"
 )
 
@@ -87,6 +88,11 @@ func HardDenyWriteSpecs(c Confinement) ([]HardDenyWriteSpec, error) {
 	}
 
 	out = append(out, agentPolicySpecs(c.Roots)...)
+
+	// The host alone fills each project's recovery store.
+	for _, root := range agentPolicyRoots(c.Roots) {
+		out = append(out, HardDenyWriteSpec{Layer: FloorRecoveryStore, Subpath: fspath.CanonicalPath(settingsoverlay.RecoveryDir(root))})
+	}
 
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].Layer != out[j].Layer {
