@@ -89,7 +89,7 @@ func (e *engine) ForbidsChanges(ctx context.Context, sess *api.Session, tool str
 		return nil, err
 	}
 	named := pathrule.Rule{Named: outcome.Project.Code, Message: outcome.Project.Message, File: outcome.Project.File}
-	return &tools.ProjectChangeRule{Rule: named, Reject: ruleReject(tool, eval, *outcome)}, nil
+	return &tools.ProjectChangeRule{Rule: named, Reject: ruleReject(ctx, tool, eval, *outcome)}, nil
 }
 
 type pythonSourceKey struct{}
@@ -201,12 +201,12 @@ func refusalProfile(ctx context.Context, sess *api.Session) string {
 }
 
 // ruleReject is the typed refusal of a rule that holds for the call.
-func ruleReject(tool string, eval rules.EvalContext, outcome rules.RuleOutcome) *toolrejection.ToolReject {
-	reject := &toolrejection.ToolReject{Code: outcome.Code, FailureClass: api.FailureClassPolicyRejection, Data: map[string]any{
+func ruleReject(ctx context.Context, tool string, eval rules.EvalContext, outcome rules.RuleOutcome) *toolrejection.ToolReject {
 	startable := eval.AllowedAgents
 	if roster := AgentRosterFromContext(ctx); roster != nil {
 		startable = roster.Effective
 	}
+	reject := &toolrejection.ToolReject{Code: outcome.Code, FailureClass: api.FailureClassPolicyRejection, Data: map[string]any{
 		"tool":                    tool,
 		"reason":                  outcome.Message,
 		"min_required":            outcome.MinRequired,
@@ -226,7 +226,7 @@ func ruleReject(tool string, eval rules.EvalContext, outcome rules.RuleOutcome) 
 
 // Host workflow requirements are intrinsic refusals; OAR owns their selected copy.
 func (e *engine) rejectRuleOutcome(ctx context.Context, sess *api.Session, tool string, args map[string]any, eval rules.EvalContext, outcome rules.RuleOutcome) error {
-	tr := ruleReject(tool, eval, outcome)
+	tr := ruleReject(ctx, tool, eval, outcome)
 	err := e.reject(ctx, sess, tool, args, tr)
 	refusal, ok := guidance.RefusalFromError(err)
 	if !ok || outcome.PhaseRequiredName == "" || e.deps.RejectFormatter == nil || refusal.Copy == nil {
