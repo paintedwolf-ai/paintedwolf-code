@@ -40,9 +40,12 @@ func (f creationFloors) withoutRuledReads(result pathResult, opened int) (pathRe
 	}
 	where, err := objectPath(fd)
 	refusal := &Refusal{Operation: refusalRead, Target: where}
+	ruled := f.ruledName(fd, "", pathrule.Read)
 	switch {
 	case err != nil:
 		refusal = &Refusal{Unexamined: true}
+	case ruled != "":
+		refusal.Target = ruled
 	case !f.ruleHolds(where, pathrule.Read) && where != ownMemory():
 		return result, opened
 	}
@@ -128,6 +131,9 @@ func (f creationFloors) createPlainName(dirfd int, call pathCall) (pathResult, i
 	}
 	switch call.Op {
 	case callOpen:
+		if ruled := f.ruledName(dirfd, base, pathrule.Write); ruled != "" {
+			return ruledRefusal(refusalCreate, ruled), -1, true
+		}
 		follows := call.Flags&unix.O_NOFOLLOW == 0 && call.Resolve&unix.RESOLVE_NO_SYMLINKS == 0
 		how := unix.OpenHow{Flags: call.Flags | unix.O_NOFOLLOW, Mode: uint64(call.Mode), Resolve: call.Resolve}
 		fd, waiting, err := openOrWait(dirfd, call.Path, how)
@@ -393,6 +399,9 @@ func (f creationFloors) open(dirfd int, call pathCall) (pathResult, int) {
 	if (!exists || writes) && f.refuses(createEntry, p.path) {
 		return refusal(refusalCreate, p), -1
 	}
+	if ruled := f.ruledName(p.fd, p.base, pathrule.Write); writes && ruled != "" {
+		return ruledRefusal(refusalCreate, ruled), -1
+	}
 	// The final component was resolved above; a symlink swapped in since then
 	// fails rather than redirecting the open.
 	final := unix.OpenHow{Flags: call.Flags | unix.O_NOFOLLOW, Mode: uint64(call.Mode), Resolve: call.Resolve & unix.RESOLVE_NO_XDEV}
@@ -656,6 +665,9 @@ func (f creationFloors) truncate(dirfd int, call pathCall) pathResult {
 		return f.writeResult(err, refusalCreate, p)
 	}
 	defer func() { _ = unix.Close(fd) }()
+	if ruled := f.ruledName(fd, "", pathrule.Write); ruled != "" {
+		return ruledRefusal(refusalCreate, ruled)
+	}
 	return f.writeResult(unix.Ftruncate(fd, int64(call.Dev)), refusalCreate, p)
 }
 
@@ -696,8 +708,11 @@ func (f creationFloors) metadata(dir int, call pathCall) pathResult {
 		if call.Content == refusalRead {
 			access = pathrule.Read
 		}
+		if ruled := f.ruledName(fd, "", access); ruled != "" {
+			return ruledRefusal(call.Content, ruled)
+		}
 		if path, err := entryPath(fd, dir, call.Path); err == nil && f.ruleHolds(path, access) {
-			return pathResult{Errno: int(unix.EACCES), Refusal: &Refusal{Operation: call.Content, Target: path}}
+			return ruledRefusal(call.Content, path)
 		}
 	}
 	if call.Content == refusalRead || !readOnlyMount(fd, "") {

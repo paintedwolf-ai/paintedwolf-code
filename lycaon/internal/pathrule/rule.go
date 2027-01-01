@@ -44,6 +44,9 @@ func (r Rule) Compile() (Compiled, error) {
 // At is how far path has come through the rule's pattern.
 func (c Compiled) At(path string) pathglob.Progress { return c.cover.At(path) }
 
+// Exact is the one place the rule names, or "" for a pattern.
+func (c Compiled) Exact() string { return c.cover.Exact() }
+
 // Opened reports an approval of access to path.
 func (c Compiled) Opened(path string, access Access) bool {
 	opens := func(place string) bool {

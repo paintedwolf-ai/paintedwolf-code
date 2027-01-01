@@ -54,6 +54,18 @@ func NewCover(below, pattern string) (Cover, error) {
 	return c, nil
 }
 
+// Exact is the one place the pattern names, or "" when it can name several.
+func (c Cover) Exact() string {
+	var path strings.Builder
+	for _, segment := range c.segments {
+		if !segment.literal && strings.ContainsAny(segment.text, `*?[\`) {
+			return ""
+		}
+		path.WriteString("/" + segment.text)
+	}
+	return path.String()
+}
+
 // At follows an absolute path.
 func (c Cover) At(path string) Progress {
 	open := make([]byte, len(c.segments))
@@ -86,6 +98,27 @@ func (c Cover) At(path string) Progress {
 		open = next
 	}
 	return Progress{open: string(open)}
+}
+
+// Below gives the patterns that cover, below a folder standing in for from,
+// what c covers below from. It reports true when c covers from itself.
+func (c Cover) Below(from string) ([]string, bool) {
+	at := c.At(from)
+	if at.Covered {
+		return nil, true
+	}
+	var out []string
+	for i, mark := range at.open {
+		if mark != '1' {
+			continue
+		}
+		var pattern strings.Builder
+		for _, segment := range c.segments[i:] {
+			pattern.WriteString("/" + segment.text)
+		}
+		out = append(out, pattern.String())
+	}
+	return out, false
 }
 
 // Covers reports whether path or a folder above it matches.
