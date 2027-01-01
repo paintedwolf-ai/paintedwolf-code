@@ -282,6 +282,9 @@ func (o *ToolInvocationOut) TakeShownFires() []ShownFire {
 	defer o.mu.Unlock()
 	taken := o.ShownFires
 	o.ShownFires = nil
+	return taken
+}
+
 // moveEditsLocked leaves each file edit with one holder. The omitted files stay known to o, so
 // that a later edit of one is counted as a change of the same file.
 func (o *ToolInvocationOut) moveEditsLocked(taken *ToolInvocationOut) {
