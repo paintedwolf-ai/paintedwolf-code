@@ -633,67 +633,6 @@ func TestReaderFactToolDependenciesCaptureActualContributors(t *testing.T) {
 		return reader
 	}
 
-	t.Run("survey_repo with denied repo-map policy identity attributes only survey_repo", func(t *testing.T) {
-		// repo-map's policy identity in toolcontract/command_reach.go is its
-		// linked tool "survey_repo"; denying it excludes the command form while
-		// preserving direct survey_repo tool availability when offered.
-		reader := makeReader(t, []string{"command", "survey_repo"}, []string{"survey_repo"})
-		if reader.CanReachProgram("repo-map") {
-			t.Fatal("expected repo-map to be unreachable when survey_repo policy identity is denied")
-		}
-		if got, _ := reader.Facts()["profile_has_survey_repo"].(bool); !got {
-			t.Fatal("profile_has_survey_repo = false, want true")
-		}
-		got := reader.FactToolDependencies()["profile_has_survey_repo"]
-		want := []string{"survey_repo"}
-		if !slices.Equal(got, want) {
-			t.Fatalf("profile_has_survey_repo contributors = %v, want %v", got, want)
-		}
-	})
-
-	t.Run("command without survey_repo excludes gated repo-map form", func(t *testing.T) {
-		reader := makeReader(t, []string{"command"}, nil)
-		if reader.CanReachProgram("repo-map") {
-			t.Fatal("expected repo-map to be unreachable without its gating survey_repo tool")
-		}
-		if got, _ := reader.Facts()["profile_has_survey_repo"].(bool); got {
-			t.Fatal("profile_has_survey_repo = true, want false")
-		}
-		if deps := reader.FactToolDependencies()["profile_has_survey_repo"]; len(deps) != 0 {
-			t.Fatalf("profile_has_survey_repo contributors = %v, want empty", deps)
-		}
-	})
-
-	t.Run("survey_repo with reachable repo-map attributes both contributors", func(t *testing.T) {
-		reader := makeReader(t, []string{"command", "survey_repo"}, nil)
-		if !reader.CanReachProgram("repo-map") {
-			t.Fatal("expected repo-map to be reachable when command and survey_repo are offered")
-		}
-		if got, _ := reader.Facts()["profile_has_survey_repo"].(bool); !got {
-			t.Fatal("profile_has_survey_repo = false, want true")
-		}
-		got := reader.FactToolDependencies()["profile_has_survey_repo"]
-		want := []string{"command", "survey_repo"}
-		if !slices.Equal(got, want) {
-			t.Fatalf("profile_has_survey_repo contributors = %v, want %v", got, want)
-		}
-	})
-
-	t.Run("summarize with unreachable command program attributes only summarize", func(t *testing.T) {
-		reader := makeReader(t, []string{"command", "summarize"}, []string{"summarize"})
-		if reader.CanReachProgram("summarize") {
-			t.Fatal("expected summarize command program to be unreachable when denied")
-		}
-		if got, _ := reader.Facts()["profile_has_summarize"].(bool); !got {
-			t.Fatal("profile_has_summarize = false, want true")
-		}
-		got := reader.FactToolDependencies()["profile_has_summarize"]
-		want := []string{"summarize"}
-		if !slices.Equal(got, want) {
-			t.Fatalf("profile_has_summarize contributors = %v, want %v", got, want)
-		}
-	})
-
 	t.Run("page controls attribute actual page family members and exclude launcher page_open", func(t *testing.T) {
 		withFamily := makeReader(t, []string{"page_open", "page_snapshot", "page_custom_nonfamily"}, nil)
 		if got, _ := withFamily.Facts()["profile_has_page_controls"].(bool); !got {

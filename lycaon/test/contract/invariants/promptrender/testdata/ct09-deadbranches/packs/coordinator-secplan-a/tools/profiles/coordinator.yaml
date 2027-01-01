@@ -1,9 +1,8 @@
 id: coordinator
-description: Coordinator with summarize and scan_summary but no survey_repo, scan_query, scan_list or command
+description: Coordinator with scan_summary but no scan_query, scan_list or command
 command_effects: [read_only]
 tools:
   recall: sticky
-  summarize: sticky
   scan_summary: sticky
   fanout_plan: sticky
   workflow_advance: sticky

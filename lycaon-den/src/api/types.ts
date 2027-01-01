@@ -564,7 +564,7 @@ export interface paths {
         put?: never;
         /**
          * Stop a running background process
-         * @description Command endpoint that terminates a background command process, or cancels a held call, started in the session. RPC-style, not a REST resource — background process lifecycle is a host control action, and generic tool invocation stays on the agent loop rather than the HTTP surface.
+         * @description Command endpoint that terminates a background command process started in the session. RPC-style, not a REST resource — background process lifecycle is a host control action, and generic tool invocation stays on the agent loop rather than the HTTP surface.
          */
         post: operations["stopBackgroundProcess"];
         delete?: never;
@@ -6782,7 +6782,7 @@ export interface components {
             text?: string;
             /**
              * Format: int64
-             * @description Byte offset just past the process output this event reflects; 0 for a held call, which has no byte stream.
+             * @description Byte offset just past the process output this event reflects.
              */
             end_offset: number;
             running: boolean;
@@ -7170,60 +7170,6 @@ export interface components {
         };
         DenPerfEventsRequest: {
             events: components["schemas"]["DenPerfEvent"][];
-        };
-        SummarizeAnchor: {
-            /** @description Minted summarize#N handle after tool completion */
-            handle?: string;
-            path: string;
-            line: number;
-            /** @description Verbatim line the anchor cites */
-            excerpt: string;
-        };
-        SummarizeNextAction: {
-            tool: string;
-            /** @description Arguments accepted directly by the named tool */
-            args: {
-                /** @description Complete portable command program for an inspection action */
-                command?: string;
-                path?: string;
-                paths?: string[];
-                task?: string;
-                pattern?: string;
-                cursor?: string;
-                offset?: number;
-                limit?: number;
-            };
-            /** @enum {string} */
-            kind: "inspect" | "continue";
-            reason: string;
-        };
-        SummarizeResponse: {
-            task: string;
-            coverage: components["schemas"]["SummarizeCoverage"];
-            pack: components["schemas"]["SummarizePack"];
-            anchors?: components["schemas"]["SummarizeAnchor"][];
-            /** @description Concrete follow-up tool calls — what to do next */
-            next_actions?: components["schemas"]["SummarizeNextAction"][];
-            sources_touched?: string[];
-            /** @description Gather-phase report (operator visibility) */
-            gather?: {
-                /** @description inline | repo | hybrid */
-                mode?: string;
-                path?: string;
-                paths?: string[];
-                pattern?: string;
-                candidates?: number;
-                bytes?: number;
-                /** @description Pattern-matching lines examined when pattern is set */
-                match_count?: number;
-                /** @description First grep hit lines when pattern is set — verbatim path/line/content so agents can verify RE2 matches before trusting the pack. */
-                sample_matches?: {
-                    path: string;
-                    line: number;
-                    /** @description Verbatim matched line (may be truncated when very long) */
-                    content: string;
-                }[];
-            };
         };
         TokenTotals: {
             /** @description Reported cache-read input tokens, included in prompt. */
@@ -12794,7 +12740,7 @@ export interface components {
             assertion?: string;
         };
         /**
-         * @description State of one checklist row. Derived by the host from the coordinator's markdown markers; the coordinator never writes these strings directly.
+         * @description State of one checklist row, derived by the host from the item's state in the coordinator's plan.
          * @enum {string}
          */
         ProgressState: "pending" | "done" | "na";
@@ -13516,9 +13462,9 @@ export interface components {
             /** @description Author's allowed-tools frontmatter. Shown so a skill that declares tool limits reads honestly; this host never honors it as a permission. */
             allowed_tools?: string;
         };
-        /** @description A background handle the tool returned instead of an exit: a command job, or a read-only call that outlived its foreground wait and keeps running. The calling agent polls a command with command_output and a held call with held_result, and can sleep on either with wait(conditions=[{"kind":"process_done"}]); Den binds its chicklet to the session process mirror through the handle. */
+        /** @description A background handle the tool returned instead of an exit. The calling agent polls it with command_output and can sleep on it with wait(conditions=[{"kind":"process_done"}]); Den binds its chicklet to the session process mirror through the handle. */
         ToolProcessHandle: {
-            /** @description Live background handle, a command job or a held call, to poll, wait on, or stop. */
+            /** @description Live background handle to poll, wait on, or stop. */
             handle: string;
             /** @description The host's view when the result was written. It never flips on exit; the session process mirror reports that. */
             running: boolean;
@@ -20616,81 +20562,6 @@ export interface components {
              * @enum {string}
              */
             topic: "watch_run.updated";
-        };
-        /** @description Indexed coverage and represented material; warming views have unknown totals */
-        SummarizeCoverage: {
-            /** @description warming | ready | failed; omitted for file, pattern, or inline summaries */
-            catalog_state?: string;
-            /** @description Counts describe a completed indexed generation while reconciliation runs */
-            catalog_refreshing?: boolean;
-            complete: boolean;
-            /** Format: int64 */
-            catalog_revision?: number;
-            /** @description Indexed files for directory views */
-            files_total?: number;
-            files_represented?: number;
-            definitions_total?: number;
-            anchors_returned?: number;
-            /** @description Matching files observed across pattern pages */
-            matching_files_observed?: number;
-            /** @description Matching lines observed so far within source read budgets, including prior pattern pages */
-            matches_observed?: number;
-            match_samples_returned?: number;
-            children_total?: number;
-            children_returned?: number;
-            /** @description Cursor used for this view */
-            cursor?: string;
-            /** @description Scope-bound continuation for the next directory or pattern page */
-            next_cursor?: string;
-        };
-        /** @description Tiered briefing material the host assembles deterministically under a token budget. The coordinator synthesizes prose from this pack inline — there is no host-side LLM summary. Anchors and next_actions are derived from this same pack. */
-        SummarizePack: {
-            /** @description Per-source orientation — path, size, language */
-            identity?: {
-                path: string;
-                /** @description file | dir_map | inline */
-                kind: string;
-                line_count?: number;
-                language?: string;
-                outline_source?: string;
-                /** @description Set when a part of the source could not be read, with the line it starts at */
-                partial?: string;
-                import_path?: string;
-                log_digest?: string;
-            }[];
-            /** @description Ranked definitions (or directory-map rows) */
-            skeleton?: {
-                path: string;
-                kind: string;
-                name: string;
-                line?: number;
-            }[];
-            /** @description Symbol-anchored source windows (verbatim, line-numbered) */
-            substance?: {
-                path: string;
-                /** @description Evidence handle for this source window */
-                handle?: string;
-                start_line?: number;
-                end_line?: number;
-                symbol?: string;
-                body: string;
-            }[];
-            /** @description One-hop module edges */
-            imports?: {
-                from: string;
-                to: string;
-                /** @description outbound | inbound */
-                kind?: string;
-            }[];
-            call_sites?: {
-                path: string;
-                line?: number;
-                excerpt: string;
-            }[];
-            neighbors?: {
-                path: string;
-                why?: string;
-            }[];
         };
         /** @description Pending results whose changes or handles could not be determined. */
         WorkerUnknownOverlap: {
@@ -35480,9 +35351,6 @@ export type ProjectCostReport = components["schemas"]["ProjectCostReport"];
 export type ProjectCostSession = components["schemas"]["ProjectCostSession"];
 export type DenPerfEvent = components["schemas"]["DenPerfEvent"];
 export type DenPerfEventsRequest = components["schemas"]["DenPerfEventsRequest"];
-export type SummarizeAnchor = components["schemas"]["SummarizeAnchor"];
-export type SummarizeNextAction = components["schemas"]["SummarizeNextAction"];
-export type SummarizeResponse = components["schemas"]["SummarizeResponse"];
 export type TokenTotals = components["schemas"]["TokenTotals"];
 export type LegStatus = components["schemas"]["LegStatus"];
 export type LogDigest = components["schemas"]["LogDigest"];
@@ -36748,6 +36616,4 @@ export type SourceViewEvent = components["schemas"]["SourceViewEvent"];
 export type EventEnvelopeSourceView = components["schemas"]["EventEnvelopeSourceView"];
 export type EventEnvelopeWatchUpdated = components["schemas"]["EventEnvelopeWatchUpdated"];
 export type EventEnvelopeWatchRunUpdated = components["schemas"]["EventEnvelopeWatchRunUpdated"];
-export type SummarizeCoverage = components["schemas"]["SummarizeCoverage"];
-export type SummarizePack = components["schemas"]["SummarizePack"];
 export type WorkerUnknownOverlap = components["schemas"]["WorkerUnknownOverlap"];

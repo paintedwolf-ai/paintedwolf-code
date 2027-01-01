@@ -1,0 +1,180 @@
+package toolhost
+
+import (
+	"context"
+	"os"
+	"strings"
+	"sync"
+
+	"github.com/lycaon/lycaon/internal/documentcore"
+	"github.com/lycaon/lycaon/internal/sourcebranch"
+	"github.com/lycaon/lycaon/internal/textfile"
+	"github.com/lycaon/lycaon/internal/tools"
+)
+
+type stubEditorDocs struct {
+	mu              sync.Mutex
+	docs            map[string]*tools.EditorDocumentText
+	diskPaths       map[string]string
+	reads           map[string]tools.EditorDocumentText
+	applyCalls      int
+	readWholeCalled int
+	readSpansCalled int
+}
+
+func newStubEditorDocs() *stubEditorDocs {
+	return &stubEditorDocs{
+		docs:      map[string]*tools.EditorDocumentText{},
+		diskPaths: map[string]string{},
+		reads:     map[string]tools.EditorDocumentText{},
+	}
+}
+
+func (s *stubEditorDocs) addOpen(rootID, relPath, absPath, id, content string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sum := textfile.SHA256([]byte(content))
+	s.docs[rootID+"/"+relPath] = &tools.EditorDocumentText{
+		ID:         id,
+		RootID:     rootID,
+		Path:       relPath,
+		Revision:   1,
+		Text:       content,
+		BaseSHA256: sum,
+		IsItsFile:  true,
+		Encoding:   textfile.UTF8,
+		EOL:        "lf",
+	}
+	s.diskPaths[id] = absPath
+}
+
+func (s *stubEditorDocs) docByPath(rootID, relPath string) tools.EditorDocumentText {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return *s.docs[rootID+"/"+relPath]
+}
+
+func (s *stubEditorDocs) FreezeAgentReads(string, string) map[string]documentcore.ReadBasis {
+	return nil
+}
+
+func (s *stubEditorDocs) RememberAgentRead(_ string, sessionID string, doc tools.EditorDocumentText) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	doc.ReadWhole = true
+	doc.ReadSpans = nil
+	s.reads[sessionID+"/"+doc.ID] = doc
+	s.readWholeCalled++
+}
+
+func (s *stubEditorDocs) RememberAgentReadSpans(_ string, sessionID string, doc tools.EditorDocumentText, spans []documentcore.LineSpan) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	doc.ReadWhole = false
+	doc.ReadSpans = append([]documentcore.LineSpan(nil), spans...)
+	s.reads[sessionID+"/"+doc.ID] = doc
+	s.readSpansCalled++
+}
+
+func (*stubEditorDocs) RememberAgentReadBytes(string, string, tools.EditorDocumentText, documentcore.ReadSource, int64, int64) {
+}
+
+func (s *stubEditorDocs) AdvanceAgentRead(projectID, sessionID string, frozen *tools.AgentReadBases, edit tools.EditorDocumentEdit, doc tools.EditorDocumentText) {
+	if doc.Text == strings.ReplaceAll(edit.Content, "\r\n", "\n") {
+		s.RememberAgentRead(projectID, sessionID, doc)
+		frozen.AdvanceBasis(doc.ID, documentcore.ReadBasis{Revision: doc.Revision, Whole: doc.ReadWhole, Spans: doc.ReadSpans})
+	}
+}
+
+func (s *stubEditorDocs) AgentReadBase(_ context.Context, _, sessionID, documentID string, _ *tools.AgentReadBases) (tools.EditorDocumentText, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	doc, ok := s.reads[sessionID+"/"+documentID]
+	if !ok {
+		return tools.EditorDocumentText{}, tools.ErrEditorReadRequired
+	}
+	return doc, nil
+}
+
+func (s *stubEditorDocs) OpenDocument(_ context.Context, _ string, _ sourcebranch.ID, rootID, path string) (tools.EditorDocumentText, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	doc, ok := s.docs[rootID+"/"+path]
+	if !ok {
+		return tools.EditorDocumentText{}, false, nil
+	}
+	return *doc, true, nil
+}
+
+func (s *stubEditorDocs) PreviewAgentEdits(_ context.Context, _ string, edits []tools.EditorDocumentEdit) ([]tools.EditorDocumentPreview, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]tools.EditorDocumentPreview, 0, len(edits))
+	for _, edit := range edits {
+		for _, doc := range s.docs {
+			if doc.ID == edit.DocumentID {
+				out = append(out, tools.EditorDocumentPreview{
+					Before:      *doc,
+					After:       edit.Content,
+					AfterSHA256: textfile.SHA256([]byte(edit.Content)),
+					BeforeBytes: int64(len(doc.Text)),
+					AfterBytes:  int64(len(edit.Content)),
+				})
+			}
+		}
+	}
+	return out, nil
+}
+
+func (s *stubEditorDocs) ApplyAgentEdit(_ context.Context, _ string, edit tools.EditorDocumentEdit) (tools.EditorDocumentApplied, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.applyCalls++
+	for _, doc := range s.docs {
+		if doc.ID == edit.DocumentID {
+			doc.Revision++
+			doc.Text = edit.Content
+			doc.BaseSHA256 = textfile.SHA256([]byte(edit.Content))
+			if diskPath := s.diskPaths[doc.ID]; diskPath != "" {
+				if err := os.WriteFile(diskPath, []byte(edit.Content), 0o644); err != nil {
+					return tools.EditorDocumentApplied{}, err
+				}
+			}
+			return tools.EditorDocumentApplied{Document: *doc, Saved: true}, nil
+		}
+	}
+	return tools.EditorDocumentApplied{}, tools.ErrEditorDocumentMoved
+}
+
+func (s *stubEditorDocs) VisitUnsavedDocuments(context.Context, string, sourcebranch.ID, string, string, bool, func(tools.EditorDocumentState) error) error {
+	return nil
+}
+func (s *stubEditorDocs) DocumentRevisions(context.Context, string) (map[string]int64, error) {
+	return nil, nil
+}
+func (s *stubEditorDocs) FirstTextSince(context.Context, string, string, int64, string) (int64, bool, error) {
+	return 0, false, nil
+}
+func (s *stubEditorDocs) RetainRevision(context.Context, string, string, int64) error { return nil }
+func (s *stubEditorDocs) SaveForAgentOperation(context.Context, string, sourcebranch.ID, string, string, bool, tools.EditorAgentCall) error {
+	return nil
+}
+func (s *stubEditorDocs) DraftFile(_ context.Context, _, documentID string, revision int64) (tools.EditorDraftFile, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, doc := range s.docs {
+		if doc.ID == documentID && (revision == 0 || doc.Revision == revision) {
+			return tools.EditorDraftFile{Document: *doc, Content: doc.Text, Bytes: []byte(doc.Text)}, nil
+		}
+	}
+	return tools.EditorDraftFile{}, tools.ErrEditorDocumentMoved
+}
+func (s *stubEditorDocs) SaveForAgentLaunch(context.Context, string, sourcebranch.ID, tools.EditorAgentCall, func(string, int64) bool) (tools.EditorLaunchSave, error) {
+	return tools.EditorLaunchSave{}, nil
+}
+func (s *stubEditorDocs) DirtyDocuments(context.Context, string, sourcebranch.ID) ([]tools.EditorDocumentPath, error) {
+	return nil, nil
+}
+func (s *stubEditorDocs) VisitAgentPublications(context.Context, string, sourcebranch.ID, string, int, string, func(tools.EditorDocumentPublicationCandidate) error) error {
+	return nil
+}

@@ -40,12 +40,6 @@ func TestNativeOperationObservationKeepsTheRealTool(t *testing.T) {
 	if holds(gc, `tool == "read"`) || holds(gc, `tool == "write" && paintedwolf.native_operation == "read"`) {
 		t.Fatal("native operation impersonated the structured tool")
 	}
-	gc.ObserveToolCall("verify", args)
-	testutil.FailErr(t, "observe verification operation", gc.ObserveNativeOperation(operation))
-	facts = mustActivation(t, gc)
-	if facts["tool"] != "verify" || facts["paintedwolf.native_operation"] != "read" || !holds(gc, `tool == "verify" && paintedwolf.native_operation == "read"`) {
-		t.Fatalf("verification operation attribution changed: %+v", facts)
-	}
 	gc.ObserveToolCall("read", map[string]any{"path": "input"})
 	if mustActivation(t, gc)["paintedwolf.native_operation"] != "" {
 		t.Fatal("subsequent actual structured call inherited a native operation")

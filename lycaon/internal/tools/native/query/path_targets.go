@@ -18,7 +18,7 @@ func queryPathTargets(argv commandprogram.BoundArgv, operands queryOperands) []c
 		switch item.Option.ValueRole {
 		case "path":
 			for _, value := range item.Option.Values {
-				add(value, argv.Command == "jq-edit" && item.Option.Key == "--path")
+				add(value, false)
 			}
 		case "name-path-pair":
 			if len(item.Option.Values) == 2 {

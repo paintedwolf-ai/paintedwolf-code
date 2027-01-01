@@ -63,7 +63,7 @@ func TestProcessOperationsAreNotCallableTools(t *testing.T) {
 	var cmd *command.CommandTool
 	var output *command.CommandOutputTool
 	testutil.FailErr(t, "register command tools", registerCommandTools(reg, nil, sandbox.NewBoundary(sandbox.Config{}, nil), &cmd, &output))
-	for _, name := range []string{"process_list", "process_signal", "command_stop"} {
+	for _, name := range []string{"process_list", "process_signal"} {
 		if _, found := reg.Definition(name); found {
 			t.Fatalf("command operation %s is callable", name)
 		}

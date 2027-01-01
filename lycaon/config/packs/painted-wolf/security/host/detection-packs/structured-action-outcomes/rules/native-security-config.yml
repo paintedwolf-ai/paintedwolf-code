@@ -9,7 +9,7 @@ modified: '2026-09-22'
 logsource: {product: lycaon, service: tool_exec}
 detection:
   selection:
-    Tool: [write, edit, replace_lines, code_rewrite, jq_edit, copy, move, delete, chmod, chown, git_restore]
+    Tool: [write, copy, move, delete, chmod, chown, git_restore]
     TargetFile|re:
       - '^~[/][.]ssh/config$'
       - '^/etc/ssh/(ssh_config|sshd_config|ssh_config[.]d/[^/]+[.]conf|sshd_config[.]d/[^/]+[.]conf)$'

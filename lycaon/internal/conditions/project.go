@@ -25,6 +25,6 @@ func RegisterProjectToolConditions(reg *ConditionRegistry) error {
 	// The complement of the catalog's no_folder_allowlist, which the coordinator
 	// surface also reads to hide the same tools.
 	return reg.Register("tool_requires_project_roots", func(ec EvalContext) (bool, error) {
-		return toolscope.CallRequiresProjectRoots(ec.ToolName, ec.ToolArgs), nil
+		return toolscope.RequiresProjectRoots(ec.ToolName), nil
 	})
 }

@@ -1,1 +1,0 @@
-Root scope is too dense for an unscoped grep{% if file_count %} (file_count={{ file_count }}){% endif %} — select a narrower directory or file set before searching. Directory map above lists top-level candidates.

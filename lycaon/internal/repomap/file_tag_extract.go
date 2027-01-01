@@ -2,6 +2,7 @@ package repomap
 
 import (
 	"cmp"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/syntaxhealth"
@@ -20,7 +21,7 @@ type FileTagOutcome struct {
 	Skip        SkipStats
 }
 
-func definitionTags(rel, langName string, raw []gotreesitter.Tag, lines []string) []Tag {
+func definitionTags(rel, langName string, raw []gotreesitter.Tag) []Tag {
 	out := make([]Tag, 0, len(raw))
 	for _, t := range raw {
 		if !strings.HasPrefix(t.Kind, "definition.") {
@@ -28,13 +29,11 @@ func definitionTags(rel, langName string, raw []gotreesitter.Tag, lines []string
 		}
 		line := int(t.NameRange.StartPoint.Row) + 1
 		out = append(out, Tag{
-			Kind:      strings.TrimPrefix(t.Kind, "definition."),
-			Name:      cleanTagName(langName, t.Name),
-			File:      rel,
-			Line:      line,
-			Language:  langName,
-			Signature: signatureLine(lines, line),
-			Doc:       leadingComment(lines, line),
+			Kind:     strings.TrimPrefix(t.Kind, "definition."),
+			Name:     cleanTagName(langName, t.Name),
+			File:     rel,
+			Line:     line,
+			Language: langName,
 		})
 	}
 	return out
@@ -45,40 +44,6 @@ func cleanTagName(langName, name string) string {
 		return name
 	}
 	return strings.Join(strings.Fields(name), " ")
-}
-
-func signatureLine(lines []string, line int) string {
-	if line < 1 || line > len(lines) {
-		return ""
-	}
-	return boundRunes(lines[line-1], signatureRunes)
-}
-
-// leadingComment joins the comment lines directly above a definition; a
-// blank line ends it, and attributes between comment and definition are skipped.
-func leadingComment(lines []string, line int) string {
-	var parts []string
-	for i := line - 2; i >= 0 && len(parts) < 6; i-- {
-		text := strings.TrimSpace(lines[i])
-		if text == "" {
-			break
-		}
-		if strings.HasPrefix(text, "#[") || strings.HasPrefix(text, "@") {
-			continue
-		}
-		marker := ""
-		for _, m := range commentMarkers {
-			if strings.HasPrefix(text, m) {
-				marker = m
-				break
-			}
-		}
-		if marker == "" {
-			break
-		}
-		parts = append([]string{strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(text, marker), "*/"))}, parts...)
-	}
-	return boundRunes(strings.Join(parts, " "), docRunes)
 }
 
 func definitionSpans(raw []gotreesitter.Tag) []DefinitionSpan {
@@ -180,33 +145,13 @@ func failedTags(language string, failure *tsparse.Failure) FileTagOutcome {
 }
 
 // FileTags projects successful extraction into the file-relative result of
-// DocumentTags. Pass the original source bytes.
-func (f TreeFacts) FileTags(rel, language string, src []byte) FileTagOutcome {
-	return f.fileTags(rel, language, newLineTexts(src))
-}
-
-func (f TreeFacts) fileTags(rel, language string, text *lineTexts) FileTagOutcome {
+// DocumentTags.
+func (f TreeFacts) FileTags(rel, language string) FileTagOutcome {
 	if !f.HasTagger {
 		return FileTagOutcome{Language: language, Health: f.Health, Skip: SkipStats{NoTagger: 1}}
 	}
-	tags := make([]Tag, 0, len(f.Tags))
-	for _, t := range f.Tags {
-		if !strings.HasPrefix(t.Kind, "definition.") {
-			continue
-		}
-		line := int(t.NameRange.StartPoint.Row) + 1
-		tags = append(tags, Tag{
-			Kind:      strings.TrimPrefix(t.Kind, "definition."),
-			Name:      cleanTagName(language, t.Name),
-			File:      rel,
-			Line:      line,
-			Language:  language,
-			Signature: text.signature(line),
-			Doc:       text.doc(line),
-		})
-	}
 	out := FileTagOutcome{
-		Tags:        tags,
+		Tags:        definitionTags(rel, language, f.Tags),
 		Definitions: f.Definitions,
 		FaultLine:   f.FaultLine,
 		Health:      f.Health,
@@ -217,4 +162,10 @@ func (f TreeFacts) fileTags(rel, language string, text *lineTexts) FileTagOutcom
 		out.Skip.NoTags = 1
 	}
 	return out
+}
+
+func sortTags(tags []Tag) {
+	slices.SortStableFunc(tags, func(a, b Tag) int {
+		return cmp.Or(cmp.Compare(a.File, b.File), cmp.Compare(a.Line, b.Line))
+	})
 }

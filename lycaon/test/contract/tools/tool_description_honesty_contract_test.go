@@ -63,8 +63,6 @@ func baseNonToolDescriptionTokens(t *testing.T, metas []tools.ToolMeta) map[stri
 		"reason":             "input field on multiple tools",
 		"value":              "scaffold-var update field",
 		"path":               "scaffold-var update field",
-		"paths":              "summarize input field",
-		"content":            "summarize input field",
 		"response":           "feedback resolve field",
 		"comment":            "decision resolve field",
 		"choice":             "decision resolve field",

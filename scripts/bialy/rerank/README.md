@@ -1,8 +1,7 @@
 # Reranking with the decision engine: data, training, evaluation
 
-Several seams rank candidates against a task: the files and definitions a
-`summarize` pack admits, the symbols on a repository map page, Den's project
-search hits, the pages web research verifies. Each keeps its own lexical order
+Two sites rank candidates against a task: Den's project
+search hits and the pages web research verifies. Each keeps its own lexical order
 and, when its site is enabled in `decisions.yaml`, blends the engine's
 relevance into its lexical top K (`lycaon/internal/decide`, `Reranker`). This
 directory answers one question per site: does the engine beat the lexical
@@ -51,12 +50,13 @@ requests measure candidates that carry their own comment.
 ## Evaluate a site
 
 `eval` drives the site through its real entry point with the engine attached
-and reports the target's rank under the lexical order and under the blend:
+and reports the rank of the first hit in the target's file under the lexical
+order and under the blend. A pair without a `query` is skipped:
 
 ```bash
-$B eval --site summarize_definitions --repo <repo> --name <name> \
+$B eval --site project_search --repo <repo> --name <name> \
    --units $D/units-<name>.jsonl --pairs $D/pairs/model-<name>.jsonl --k 16 --chunk 16 --deadline 8s \
-   --json .task/decide/eval/definitions-<name>.json --dump $D/dump-definitions-<name>.jsonl
+   --json .task/decide/eval/search-<name>.json --dump $D/dump-search-<name>.jsonl
 ```
 
 The report gives MRR, nDCG@10, hit@k, moved pairs, abstentions and latency
@@ -69,7 +69,7 @@ engine per GPU. `web_pages` has no offline corpus and is measured live.
 ## Train
 
 ```bash
-scripts/bialy/rerank/train_rerank.py --dump $D/dump-definitions-lycaon.jsonl --dump $D/rows-sites-lycaon.jsonl \
+scripts/bialy/rerank/train_rerank.py --dump $D/dump-search-lycaon.jsonl --dump $D/rows-sites-lycaon.jsonl \
    --model convaiinnovations/laya-multilingual --out .task/decide/heads/code-rank.safetensors
 scripts/bialy/headfile.py show .task/decide/heads/code-rank.safetensors
 ```

@@ -2,14 +2,10 @@ id: coordinator
 description: Coordinator tools without inline commands, landing tools, questions, answers or worker instructions
 command_effects: [read_only, mutation, external_exec, network_egress]
 tools:
-  code_rewrite: true
   restore_version: true
   terminal_open: sticky
-  survey_repo: sticky
-  summarize: sticky
   recall: sticky
   pack_board: sticky
-  verify: sticky
   read_review: sticky
   plan_from_blueprint: sticky
   update_progress: sticky
@@ -21,7 +17,6 @@ tools:
   workflow_compose_from_template: sticky
   workflow_catalog_summaries: sticky
   workflow_persist: sticky
-  workflow_user_feedback: sticky
   workflow_advance: sticky
   workflow_transition: sticky
   fanout_plan: sticky
@@ -34,8 +29,6 @@ tools:
   wait: sticky
   web_search: sticky
   fetch_url: sticky
-  held_result: true
-  held_stop: true
   skills_read: sticky
   mcp_*: true
   render_view: sticky

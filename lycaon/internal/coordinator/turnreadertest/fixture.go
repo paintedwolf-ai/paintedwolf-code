@@ -31,7 +31,6 @@ type Fixture struct {
 	Roots          func(ctx context.Context, sess *api.Session) ([]map[string]any, int, string, int)
 	ImplementState func(ctx context.Context, sess *api.Session) surface.ImplementSessionState
 	CommandJobs    func(sessionID string) bool
-	HeldCalls      func(sessionID string) bool
 }
 
 // TurnReader derives the Reader of the fixture request frame projects.
@@ -72,9 +71,6 @@ func (f Fixture) TurnReader(ctx context.Context, sess *api.Session, history []ap
 			var live toolcontract.ResourcePresence
 			if f.CommandJobs != nil {
 				live.CommandJobs = f.CommandJobs(sessionID)
-			}
-			if f.HeldCalls != nil {
-				live.HeldCalls = f.HeldCalls(sessionID)
 			}
 			return live
 		},
