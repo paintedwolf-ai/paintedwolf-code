@@ -39,6 +39,10 @@ func keep(cut bool) any { return ` + tc.options + ` }
 `,
 			}), rule)
 			invariantstest.Expect(t, res, tc.want, 1)
+			if tc.want == invariantstest.Violates {
+				invariantstest.ExpectSite(t, res.Violations, "lycaon/internal/capture/keep.go", 7, res.Violations[0].Column,
+					invariants.ID{Call: "check", Finding: "violation", Key: "internal/capture/keep.go:keep"})
+			}
 		})
 	}
 }
