@@ -94,6 +94,11 @@ One token is still read for all versions; a version whose lexer mode reads the
 same bytes as another symbol is dispatched with that symbol, and a version in the
 error state whose mode reads nothing there waits, as in C.
 
+Recovery after a fault is that of C wherever the table lists which external
+tokens each state takes. HCL and XML got that list from their locked originals,
+and HTML, JavaScript and Julia no longer opt out. C++ still does: C calls a macro
+line without a semicolon a fault, and many files have one.
+
 The Dockerfile scanner ends a heredoc only at a line that is exactly its word,
 after tabs alone for `<<-`, as Docker does, and needs a word after `<<`. The
 original scanner ends it at any line that starts with the word.

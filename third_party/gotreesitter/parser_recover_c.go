@@ -595,19 +595,12 @@ func generatedCRecoveryDefaultSafe(lang *Language) bool {
 	if !langHasExternalRecoverySurface(lang) {
 		return true
 	}
-	if cRecoveryDefaultOptOut(lang.Name) {
+	// C's recovery calls a macro line without a semicolon in C++ a fault. The
+	// older recovery reads on, and such files are common.
+	if lang.Name == "cpp" {
 		return false
 	}
 	return lang.ExternalScanner != nil && externalLexStatesCRecoveryFailure(lang) == ""
-}
-
-func cRecoveryDefaultOptOut(name string) bool {
-	switch name {
-	case "cpp", "html", "javascript", "julia":
-		return true
-	default:
-		return false
-	}
 }
 
 func langHasExternalRecoverySurface(lang *Language) bool {
