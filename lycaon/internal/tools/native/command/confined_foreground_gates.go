@@ -8,7 +8,7 @@ import (
 
 // appendBoundaryNotes records refusal guidance without changing authority.
 func appendBoundaryNotes(toolName, sessionID string, outcome RunOutcome, res *hostcmd.Result) {
-	if res == nil || !outcome.Boundary.Applied && outcome.SettledProcesses.Count == 0 {
+	if res == nil || !outcome.Boundary.Applied && outcome.SettledProcesses.Count == 0 && !outcome.Snapshot.OutputLeftOpen {
 		return
 	}
 	stamped := confine.StampRefusal(
@@ -21,6 +21,7 @@ func appendBoundaryNotes(toolName, sessionID string, outcome RunOutcome, res *ho
 			FailedStages:           hostcmd.FailedStages(res.Stages, res.ExitCode),
 			TerminationReason:      res.TerminationReason,
 			SettledProcesses:       outcome.SettledProcesses,
+			OutputLeftOpen:         outcome.Snapshot.OutputLeftOpen,
 			Refusals:               outcome.Refusals,
 		},
 	)

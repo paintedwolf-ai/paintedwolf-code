@@ -106,7 +106,7 @@ func (s *Roots) ensureProjectRootsMutable(w http.ResponseWriter, r *http.Request
 		return false
 	}
 	if dependents.HoldsFolderList() {
-		s.Projects.writeRootBusy(w, dependents)
+		s.Projects.writeRootBusy(w, dependents.Details())
 		return false
 	}
 	return true

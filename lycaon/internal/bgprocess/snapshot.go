@@ -20,6 +20,8 @@ type Snapshot struct {
 	// SettledProcesses counts live processes the host ended when the launch
 	// settled after the command's own process exited.
 	SettledProcesses osprocess.Ended
+	// OutputLeftOpen is exec.PipelineResult.OutputLeftOpen.
+	OutputLeftOpen bool
 	// Failure is the run error the exit status does not carry.
 	Failure *hostcmd.ExecFailure
 	Stages  []hostcmd.StageResult
@@ -74,6 +76,7 @@ func (r *Registry) Snapshot(ctx context.Context, sessionID, handle string, tailB
 		HasExit:           proc.hasExit,
 		ExitCode:          proc.exitCode,
 		SettledProcesses:  proc.settledProcesses,
+		OutputLeftOpen:    proc.outputLeftOpen,
 		Failure:           proc.failure,
 		Stages:            append([]hostcmd.StageResult(nil), proc.Stages...),
 	}

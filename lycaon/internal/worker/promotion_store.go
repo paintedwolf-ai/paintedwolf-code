@@ -49,6 +49,14 @@ func (p *PromotionStore) ReclaimExpiredMergeApply(ctx context.Context, jobID str
 	return p.store.ReclaimExpiredMergeApply(ctx, jobID)
 }
 
+// MergeApplyLapsed reports whether the merge lease expired.
+func (p *PromotionStore) MergeApplyLapsed(ctx context.Context, jobID string) (bool, error) {
+	if p == nil || p.store == nil {
+		return false, fmt.Errorf("promotion store not configured")
+	}
+	return p.store.MergeApplyLapsed(ctx, jobID)
+}
+
 // ListLandableOverlays returns finished write jobs whose overlays can still be
 // landed (including shelved results), oldest first.
 func (p *PromotionStore) ListLandableOverlays(ctx context.Context) ([]LandableOverlay, error) {

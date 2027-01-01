@@ -22,10 +22,15 @@ func (c *SnapshotService) Pin(ctx context.Context, projectID, id string, expecte
 	if err != nil {
 		return nil, err
 	}
-	if expected > 0 && expected != d.Revision {
-		return s.pinnedDocument(ctx, d, expected)
+	return s.pinRevision(ctx, d, expected)
+}
+
+// pinRevision retains the present revision or returns a retained one.
+func (c savePublisher) pinRevision(ctx context.Context, d *Document, revision int64) (*Document, error) {
+	if revision > 0 && revision != d.Revision {
+		return c.pinnedDocument(ctx, d, revision)
 	}
-	return s.pinCurrent(ctx, d, nil)
+	return c.pinCurrent(ctx, d, nil)
 }
 
 func (c savePublisher) pinCurrent(ctx context.Context, d *Document, pin *savePin) (*Document, error) {

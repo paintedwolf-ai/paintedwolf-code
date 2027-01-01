@@ -88,8 +88,8 @@ type unixGuard struct {
 	// and output then reads what they still write.
 	leaves bool
 	output *keptOutput
-	// noted is set once a stop has asked what the command had left running.
-	noted  bool
+	// noted are the programs that a stop found the command had left running.
+	noted  map[osprocess.Incarnation]bool
 	leader osprocess.Incarnation
 	// untrack releases the group from the reaper that kills it if the engine dies.
 	untrack func()
@@ -315,7 +315,11 @@ func (g *unixGuard) wait(cmd *exec.Cmd) error {
 		g.notifyStateLocked()
 	}
 	g.mu.Unlock()
-	ended, stopErr, waitErr := waitWithLaunchMark(cmd, g.mark)
+	ended, stopErr, waitErr := waitWithLaunchMark(cmd, g.mark, func(inc osprocess.Incarnation) bool {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		return g.noted[inc]
+	})
 	if g.output != nil {
 		outputErr := g.output.wait(cmd.WaitDelay)
 		g.mu.Lock()
@@ -774,16 +778,14 @@ func (g *unixGuard) listLocked() bool {
 	return err == nil
 }
 
-// noteLeftLocked names the programs that an unsandboxed command had left running
-// when its stop begins, since the stop ends them too. Without a stop they would
-// have gone on. A supervisor does this for its own command.
+// noteLeftLocked names the programs that the command had left running when its stop
+// begins, since the stop ends them too. A supervisor does this for its own command.
 func (g *unixGuard) noteLeftLocked() {
-	if !g.leaves || g.supervised || g.noted || g.leader.PID <= 0 {
+	if !g.leaves && g.mark == (sandboxmark.Launch{}) || g.supervised || g.noted != nil || g.leader.PID <= 0 {
 		return
 	}
-	g.noted = true
 	g.listLocked()
-	g.settled = osprocess.LeftBehind(g.leader.PID, g.snapshot)
+	g.settled, g.noted = osprocess.LeftBehind(g.leader.PID, g.snapshot)
 }
 
 func (g *unixGuard) leaderAlive() bool { return g.ops.phase(g.leader).Reserves() }

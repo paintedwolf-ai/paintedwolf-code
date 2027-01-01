@@ -174,6 +174,14 @@ func (s *stubDomainEditorDocs) OpenDocument(context.Context, string, sourcebranc
 	return s.doc, s.open, s.err
 }
 
+func (s *stubDomainEditorDocs) DraftFile(context.Context, string, string, int64) (tools.EditorDraftFile, error) {
+	content := s.doc.Text
+	if s.doc.EOL == "crlf" {
+		content = strings.ReplaceAll(content, "\n", "\r\n")
+	}
+	return tools.EditorDraftFile{Document: s.doc, Content: content}, s.err
+}
+
 func (s *stubDomainEditorDocs) RememberAgentRead(_ string, _ string, doc tools.EditorDocumentText) {
 	s.remembered = append(s.remembered, doc)
 }

@@ -10,7 +10,7 @@ import (
 )
 
 // Native non-Darwin, non-Linux ownership settles through the existing run guard.
-func waitWithLaunchMark(cmd *exec.Cmd, _ sandboxmark.Launch) (osprocess.Ended, error, error) {
+func waitWithLaunchMark(cmd *exec.Cmd, _ sandboxmark.Launch, _ func(osprocess.Incarnation) bool) (osprocess.Ended, error, error) {
 	return osprocess.Ended{}, nil, cmd.Wait()
 }
 

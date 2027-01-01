@@ -27,6 +27,7 @@ type Process struct {
 	SessionID     string
 	ProjectID     string
 	RootSessionID string
+	rootID        string
 	Stages        []hostcmd.StageResult
 	kind          string
 	mode          JobMode
@@ -50,6 +51,7 @@ type processRuntimeState struct {
 	exitSignal        string
 	hasExit           bool
 	settledProcesses  osprocess.Ended
+	outputLeftOpen    bool
 	activityState     api.CommandActivityState
 	startedAt         time.Time
 	finishedAt        time.Time

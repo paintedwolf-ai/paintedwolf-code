@@ -62,6 +62,7 @@ func (r *Registry) StartPipeline(ctx context.Context, spec PipelineSpec) (string
 		SessionID:     sessionID,
 		ProjectID:     strings.TrimSpace(spec.ProjectID),
 		RootSessionID: strings.TrimSpace(spec.RootSessionID),
+		rootID:        req.RootID,
 		mode:          spec.Mode,
 		running:       true,
 		silent:        spec.Mode == JobModeAwaited,
@@ -196,17 +197,18 @@ func (r *Registry) waitProcess(ctx context.Context, proc *Process, stages []exec
 	failure := hostcmd.ExecFailureOf(runErr)
 	exitCode, exitSignal := -1, ""
 	var settledProcesses osprocess.Ended
+	outputOpen := false
 	finalStages := hostcmd.StagePlaceholders(stages)
 	if res != nil {
 		exitCode, exitSignal = res.ExitCode, res.Signal
-		settledProcesses = res.SettledProcesses
+		settledProcesses, outputOpen = res.SettledProcesses, res.OutputLeftOpen
 		finalStages = hostcmd.StageResultsFromRun(res.Stages)
 	}
 
 	r.Output.settle(ctx, proc, jobExit{
 		code: exitCode, failed: exitCode != 0, signal: exitSignal, timedOut: res != nil && res.TimedOut, byItself: res != nil && res.EndedByItself, failure: failure, at: time.Now().UTC(),
 		publish: func() {
-			proc.Stages, proc.settledProcesses = finalStages, settledProcesses
+			proc.Stages, proc.settledProcesses, proc.outputLeftOpen = finalStages, settledProcesses, outputOpen
 			r.jobs.noteStopLocked(proc, runErr)
 			delete(r.jobs.ports, proc.Handle)
 			delete(r.jobs.pids, proc.Handle)

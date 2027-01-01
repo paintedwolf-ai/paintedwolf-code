@@ -2,8 +2,10 @@ package workerlane
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/resultlineage"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -54,6 +56,7 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, lineage *result
 	if err != nil {
 		return Facts{}, err
 	}
+	f.LaneBaseResultID = prep.BaseResultID
 	f.HasLane, f.Generation, f.StartLeftOut = hasLane, prep.BindingGeneration, prep.StartLeftOut
 	if hasLane {
 		if f.RecoveryRequired, err = state.Readiness(ctx, prep.PreparationRef); err != nil {
@@ -80,10 +83,19 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, lineage *result
 		return Facts{}, err
 	}
 	if a.Write && !a.Reviewer {
+		if err := s.loadBaseState(ctx, actor, workerID, &f); err != nil {
+			return Facts{}, err
+		}
+		if !hasLane && f.BaseState == BaseStateUnknown {
+			return Facts{}, fmt.Errorf("%w: %s", ErrStackedBaseUnavailable, f.BaseUnknownReason)
+		}
 		if hasLane {
 			err = f.readLane(ctx, state, lineage, prep.PreparationRef, workerID, a.BaseJobID, rounds, prep.CreatedAt < undoneAt)
 		} else if a.BaseJobID != "" {
 			err = f.readBase(ctx, lineage, checkpoints, a.BaseJobID)
+		} else if f.HasUnlandedBase() {
+			err = s.loadBaseCheckpoint(ctx, checkpoints, actor, &f)
+			f.BuildFrom = f.BaseCheckpoint
 		}
 		if err != nil {
 			return Facts{}, err
@@ -186,4 +198,95 @@ func (s *Service) changeStates(ctx context.Context, actor workerrecords.Actor, w
 		undoneAt = max(undoneAt, d.UndoneAt)
 	}
 	return out, undoneAt, nil
+}
+
+// loadBaseState reads the worker's recorded base result and classifies it once
+// into unchanged, open, shelved, landed, rejected, or unknown without requiring
+// the base worker to still be open.
+func (s *Service) loadBaseState(ctx context.Context, actor workerrecords.Actor, workerID string, f *Facts) error {
+	deps, err := s.records.Dependencies(ctx, actor, workerID)
+	if err != nil {
+		return err
+	}
+	baseResultID := ""
+	for _, d := range deps {
+		if id := strings.TrimSpace(d.BaseResultID); id != "" {
+			baseResultID = id
+			break
+		}
+	}
+	if baseResultID == "" {
+		return nil
+	}
+	f.BaseResultID = baseResultID
+	ref, err := s.records.Result(ctx, actor, baseResultID)
+	if err != nil {
+		f.BaseState = BaseStateUnknown
+		f.BaseUnknownReason = err.Error()
+		return nil
+	}
+	baseChanges, _, err := s.changeStates(ctx, actor, ref.WorkerID)
+	if err != nil {
+		return err
+	}
+	f.BaseChange = ChangeState(baseChanges[baseResultID])
+	switch f.BaseChange {
+	case ChangeLanded:
+		f.BaseState = BaseStateLanded
+	case ChangeRejected:
+		f.BaseState = BaseStateRejected
+	case ChangeShelved:
+		f.BaseState = BaseStateShelved
+	case ChangeNone:
+		baseRounds, err := s.records.Rounds(ctx, actor, ref.WorkerID)
+		if err != nil {
+			return err
+		}
+		for _, r := range baseRounds {
+			if r.JobID != ref.JobID || r.SettledAt == "" || r.ResultID != baseResultID {
+				continue
+			}
+			h, hErr := r.ResultBase()
+			if hErr == nil {
+				if h.Changed() {
+					f.BaseState = BaseStateOpen
+				} else {
+					f.BaseState = BaseStateUnchanged
+				}
+				return nil
+			}
+			if errors.Is(hErr, workerrecords.ErrSourceUnavailable) && r.Changed() == nil {
+				unchanged, err := s.jobs.ResultUnchanged(ctx, ref.JobID)
+				if err != nil {
+					hErr = err
+				} else if unchanged {
+					f.BaseState = BaseStateUnchanged
+					return nil
+				}
+			}
+			f.BaseState = BaseStateUnknown
+			f.BaseUnknownReason = hErr.Error()
+			return nil
+		}
+		f.BaseState = BaseStateUnknown
+		f.BaseUnknownReason = fmt.Sprintf("base result %s has no settled round", baseResultID)
+	default:
+		f.BaseState = BaseStateUnknown
+		f.BaseUnknownReason = fmt.Sprintf("unknown base disposition %q", f.BaseChange)
+	}
+	return nil
+}
+
+// loadBaseCheckpoint fetches and verifies the checkpoint of an open or shelved
+// base result. Callers only invoke it when HasUnlandedBase() is true.
+func (s *Service) loadBaseCheckpoint(ctx context.Context, checkpoints Checkpoints, actor workerrecords.Actor, f *Facts) error {
+	h, err := s.Handle(ctx, checkpoints, actor, f.BaseResultID)
+	if err != nil {
+		return err
+	}
+	if h.CheckpointID == "" {
+		return fmt.Errorf("%w: base result %s has no checkpoint", ErrStackedBaseUnavailable, f.BaseResultID)
+	}
+	f.BaseCheckpoint = h.CheckpointID
+	return nil
 }

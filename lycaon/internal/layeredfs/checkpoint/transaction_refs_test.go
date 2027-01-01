@@ -82,7 +82,10 @@ func TestTransactionRefUndoPreservesExternalRefs(t *testing.T) {
 
 // A non-primary root's refs import into that root's own repository and roll back from it.
 func TestTransactionImportsAndRestoresRefsPerRoot(t *testing.T) {
-	roots := map[string]string{"primary": t.TempDir(), "second": t.TempDir(), "plain": t.TempDir()}
+	parent := t.TempDir()
+	neighbor := filepath.Join(parent, "repo")
+	testutil.FailErr(t, "neighbor", os.MkdirAll(filepath.Join(neighbor, ".git/objects"), 0o755))
+	roots := map[string]string{"primary": t.TempDir(), "second": neighbor + " ", "plain": t.TempDir()}
 	for _, id := range []string{"primary", "second"} {
 		testutil.FailErr(t, "objects", os.MkdirAll(filepath.Join(roots[id], ".git/objects"), 0o755))
 	}
@@ -99,6 +102,7 @@ func TestTransactionImportsAndRestoresRefsPerRoot(t *testing.T) {
 	testutil.FailErr(t, "publisher", err)
 	snapshot := PrivateGitSnapshot{Roots: map[string]RootGitRefs{
 		"second": {HeadRef: "refs/heads/feature", Refs: map[string]string{"refs/heads/feature": secondOID}},
+		"unused": {HeadRef: "refs/heads/initial"},
 		"plain":  {Refs: map[string]string{"refs/heads/feature": plainOID}},
 	}}
 	_, err = publisher.Publish(t.Context(), PublishRequest{CheckpointID: "checkpoint", Trigger: TriggerWorkerCompletion, PrivateGit: snapshot})
@@ -118,6 +122,12 @@ func TestTransactionImportsAndRestoresRefsPerRoot(t *testing.T) {
 	if strings.TrimSpace(string(body)) != secondOID {
 		t.Fatalf("second root ref = %q", body)
 	}
+	if _, err := os.Lstat(filepath.Join(neighbor, ".git/refs/lycaon")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("ref reached a neighboring repository: %v", err)
+	}
+	if rec.TargetRoots["second"] != roots["second"] {
+		t.Fatalf("recorded target = %q, want %q", rec.TargetRoots["second"], roots["second"])
+	}
 	if rec.ImportedRefs["second:refs/lycaon/workers/worker/heads/feature"] != secondOID {
 		t.Fatalf("imported refs = %v", rec.ImportedRefs)
 	}
@@ -132,6 +142,90 @@ func TestTransactionImportsAndRestoresRefsPerRoot(t *testing.T) {
 	}
 }
 
+func TestMissingRefTargetLeavesOtherRepositoriesUntouched(t *testing.T) {
+	primary := t.TempDir()
+	testutil.FailErr(t, "objects", os.MkdirAll(filepath.Join(primary, ".git/objects"), 0o755))
+	store, err := NewStore(t.TempDir())
+	testutil.FailErr(t, "store", err)
+	oid, err := gittest.WriteLooseObject(CheckpointGitObjectsDir(store.RootDir(), "checkpoint", ""), "blob", []byte("primary object"))
+	testutil.FailErr(t, "retained object", err)
+	snapshot := PrivateGitSnapshot{
+		Refs: map[string]string{"refs/heads/feature": oid},
+		Roots: map[string]RootGitRefs{
+			"second": {Refs: map[string]string{"refs/heads/feature": oid}},
+		},
+	}
+	roots := map[string]string{"primary": primary, "second": filepath.Join(t.TempDir(), "missing")}
+	_, err = ImportAndValidateCheckpointGitRefs(t.Context(), GitObjectSources{StoreDir: store.RootDir()}, "checkpoint", "worker", snapshot, roots, "primary")
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected a missing target, got %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(primary, ".git/refs/lycaon")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("import reached the primary repository: %v", err)
+	}
+}
+
+func TestSecondaryRootRefImportDistinguishesMissingFolderFromNonGitDir(t *testing.T) {
+	t.Run("missing_second_folder_fails_apply", func(t *testing.T) {
+		primary := t.TempDir()
+		missingSecond := filepath.Join(t.TempDir(), "missing-second")
+		roots := map[string]string{"primary": primary, "second": missingSecond}
+		store, err := NewStore(filepath.Join(t.TempDir(), "store"))
+		testutil.FailErr(t, "store", err)
+		secondOID, err := gittest.WriteLooseObject(CheckpointGitObjectsDir(store.RootDir(), "checkpoint", "second"), "blob", []byte("second root object"))
+		testutil.FailErr(t, "second object", err)
+		core, err := layeredfs.New(layeredfs.Config{ViewID: "refs-missing", BackingDir: t.TempDir(), Roots: []layeredfs.RootSpec{{ID: "primary", Label: "primary", TrunkPath: primary, IsPrimary: true}}})
+		testutil.FailErr(t, "view", err)
+		defer func() { _ = core.ReleaseView() }()
+		publisher, err := NewPublisher(PublisherConfig{Core: core, Store: store, WorkerID: "worker", TaskID: "task", ProjectID: "project"})
+		testutil.FailErr(t, "publisher", err)
+		snapshot := PrivateGitSnapshot{Roots: map[string]RootGitRefs{
+			"second": {HeadRef: "refs/heads/feature", Refs: map[string]string{"refs/heads/feature": secondOID}},
+		}}
+		_, err = publisher.Publish(t.Context(), PublishRequest{CheckpointID: "checkpoint", Trigger: TriggerWorkerCompletion, PrivateGit: snapshot})
+		testutil.FailErr(t, "publish", err)
+		promoter, err := NewPromoter(PromoterConfig{Store: store, TargetRoots: roots, PrimaryRoot: "primary"})
+		testutil.FailErr(t, "promoter", err)
+		preview, err := promoter.Preview(t.Context(), PreviewRequest{CheckpointID: "checkpoint"})
+		testutil.FailErr(t, "preview", err)
+		txn, err := BeginTransaction(TransactionConfig{Dir: filepath.Join(t.TempDir(), "tx"), ID: "refs-missing"})
+		testutil.FailErr(t, "begin", err)
+		if _, err := txn.ApplyCheckpoint(t.Context(), promoter, ApplyRequest{Preview: preview, ImportGitRefs: true}); err == nil {
+			t.Fatal("ApplyCheckpoint succeeded when a second root receiving Git refs was missing")
+		}
+	})
+
+	t.Run("existing_non_git_folder_reports_refs_skipped", func(t *testing.T) {
+		primary := t.TempDir()
+		plain := t.TempDir()
+		roots := map[string]string{"primary": primary, "plain": plain}
+		store, err := NewStore(filepath.Join(t.TempDir(), "store"))
+		testutil.FailErr(t, "store", err)
+		plainOID, err := gittest.WriteLooseObject(CheckpointGitObjectsDir(store.RootDir(), "checkpoint", "plain"), "blob", []byte("no repository here"))
+		testutil.FailErr(t, "plain object", err)
+		core, err := layeredfs.New(layeredfs.Config{ViewID: "refs-plain", BackingDir: t.TempDir(), Roots: []layeredfs.RootSpec{{ID: "primary", Label: "primary", TrunkPath: primary, IsPrimary: true}}})
+		testutil.FailErr(t, "view", err)
+		defer func() { _ = core.ReleaseView() }()
+		publisher, err := NewPublisher(PublisherConfig{Core: core, Store: store, WorkerID: "worker", TaskID: "task", ProjectID: "project"})
+		testutil.FailErr(t, "publisher", err)
+		snapshot := PrivateGitSnapshot{Roots: map[string]RootGitRefs{
+			"plain": {Refs: map[string]string{"refs/heads/feature": plainOID}},
+		}}
+		_, err = publisher.Publish(t.Context(), PublishRequest{CheckpointID: "checkpoint", Trigger: TriggerWorkerCompletion, PrivateGit: snapshot})
+		testutil.FailErr(t, "publish", err)
+		promoter, err := NewPromoter(PromoterConfig{Store: store, TargetRoots: roots, PrimaryRoot: "primary"})
+		testutil.FailErr(t, "promoter", err)
+		preview, err := promoter.Preview(t.Context(), PreviewRequest{CheckpointID: "checkpoint"})
+		testutil.FailErr(t, "preview", err)
+		txn, err := BeginTransaction(TransactionConfig{Dir: filepath.Join(t.TempDir(), "tx"), ID: "refs-plain"})
+		testutil.FailErr(t, "begin", err)
+		rec, err := txn.ApplyCheckpoint(t.Context(), promoter, ApplyRequest{Preview: preview, ImportGitRefs: true})
+		testutil.FailErr(t, "apply", err)
+		if rec.RefImportStatus != EffectSkipped || len(rec.ImportedRefs) != 0 {
+			t.Fatalf("RefImportStatus = %q, ImportedRefs = %v, want skipped and empty", rec.RefImportStatus, rec.ImportedRefs)
+		}
+	})
+}
 func TestNextLandingAdvancesOnlyRecordedWorkerRefs(t *testing.T) {
 	for _, end := range []string{"commit", "restart", "external", "removed"} {
 		t.Run(end, func(t *testing.T) {
