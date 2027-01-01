@@ -133,7 +133,7 @@ var querySamples = map[string]string{
 	"lua":             "function run(a)\n  log(a)\nend\nfunction M.helper() end\nfunction M:method() end\n",
 	"move":            "module 0x1::engine {\n  public fun run(a: u64) { log(a); }\n}\n",
 	"python":          "class Engine:\n    def run(self, a):\n        log(a)\n",
-	"rust":            "struct Engine;\nenum State { Ok }\ntrait Runner {\n    fn step(&self);\n}\nfn run(a: i32) { log(a); }\nconst MAX: u8 = 1;\n",
+	"rust":            "struct Engine;\nenum State { Ok }\ntrait Runner {\n    fn step(&self);\n}\nfn run(a: i32) { log(a); }\nconst MAX: u8 = 1;\nmacro_rules! twice { ($x:expr) => { $x * 2 }; }\n",
 	"scala":           "trait Runner\nclass Engine\nobject Registry {\n  def run(a: Int) = { log(a) }\n}\n",
 	"solidity":        "contract Engine {\n  function run(uint a) public { log(a); }\n}\n",
 	"typescript":      "export const Max = 1;\nexport type Point = { x: number };\nexport interface Runner {}\nexport enum State { Ok }\nexport class Box { size(): number { return 1; } }\nexport function run(): void {}\nexport function* gen() { yield 1; }\n",
@@ -203,6 +203,7 @@ var expectedCuratedDefs = map[string][]expectedDef{
 		{Name: "step", Kind: "definition.function", Line: 4},
 		{Name: "run", Kind: "definition.function", Line: 6},
 		{Name: "MAX", Kind: "definition.constant", Line: 7},
+		{Name: "twice", Kind: "definition.macro", Line: 8},
 	},
 	"ruby": {
 		{Name: "Engine", Kind: "definition.class", Line: 1},
