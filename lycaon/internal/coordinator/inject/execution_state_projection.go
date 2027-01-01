@@ -80,7 +80,7 @@ func projectExecutionState(ctx context.Context, window []api.Message, scope Exec
 			notePrerequisite(operations, result.Tool)
 		}
 		// A change that landed counts, also when a later stage of its call failed.
-		if result.FilesChanged {
+		if result.ChangedFiles() {
 			if row.settledAt.IsZero() {
 				missingFileChangeTime = true
 			} else if row.settledAt.After(latestFileChangeSettledAt) {

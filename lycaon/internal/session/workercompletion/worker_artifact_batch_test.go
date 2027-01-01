@@ -1,8 +1,10 @@
 package workercompletion
 
 import (
+	"encoding/json"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -13,11 +15,30 @@ func TestArtifactProofFollowsTheRecordedChange(t *testing.T) {
 			messages := []api.Message{
 				{Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: "read-1", Name: "read"}, {ID: "run-1", Name: "command"}}},
 				{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{ToolCallID: "read-1", Outcome: api.ToolResultOutcomeCompleted}},
-				{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{ToolCallID: "run-1", Outcome: outcome, FilesChanged: changed}},
+				{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{ToolCallID: "run-1", Outcome: outcome, FilesChanged: &changed}},
 			}
 			if got := childChangedFiles(messages); got != changed {
 				t.Errorf("%s command with files changed %t: proof = %t", outcome, changed, got)
 			}
+		}
+	}
+}
+
+// A result stored before the host recorded files_changed shows a change by its edits alone.
+func TestArtifactProofReadsAResultStoredBeforeTheField(t *testing.T) {
+	for stored, want := range map[string]bool{
+		`{"tool_call_id":"run-1","outcome":"completed","file_edits":[{"root_id":"r1","path":"a.go","before":"a","after":"b"}]}`: true,
+		`{"tool_call_id":"run-1","outcome":"completed","file_edits_omitted":1}`:                                                 true,
+		`{"tool_call_id":"run-1","outcome":"completed"}`:                                                                        false,
+	} {
+		var result api.ToolResult
+		testutil.FailErr(t, "decode the stored result", json.Unmarshal([]byte(stored), &result))
+		messages := []api.Message{
+			{Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: "run-1", Name: "edit"}}},
+			{Role: api.MessageRoleTool, ToolResult: &result},
+		}
+		if got := childChangedFiles(messages); got != want {
+			t.Errorf("%s: proof = %t, want %t", stored, got, want)
 		}
 	}
 }

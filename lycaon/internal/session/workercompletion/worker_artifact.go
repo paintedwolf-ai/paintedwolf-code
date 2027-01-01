@@ -116,7 +116,7 @@ func childHadImplementerArtifact(ctx context.Context, projectDir, baseRevision s
 // also one that a later stage of the call failed after.
 func childChangedFiles(msgs []api.Message) bool {
 	return slices.ContainsFunc(msgs, func(msg api.Message) bool {
-		return msg.ToolResult != nil && msg.ToolResult.FilesChanged
+		return msg.ToolResult.ChangedFiles()
 	})
 }
 

@@ -222,7 +222,7 @@ func TestACommandThatChangesAFileIsAChange(t *testing.T) {
 	calls, err := json.Marshal([]api.ToolCall{{ID: "call", Name: "command", Args: map[string]any{"command": "sed -i s/a/b/ a.go"}}})
 	testutil.FailErr(t, "encode calls", err)
 	for want, changed := range map[string]bool{turnload.KindRun: false, turnload.KindChange: true} {
-		result, err := json.Marshal(api.ToolResult{Tool: "command", ToolCallID: "call", FilesChanged: changed})
+		result, err := json.Marshal(api.ToolResult{Tool: "command", ToolCallID: "call", FilesChanged: &changed})
 		testutil.FailErr(t, "encode result", err)
 		labels, found := observedLabels([]db.ListSessionMessagesRow{
 			{ID: "u", Role: "user"},

@@ -152,6 +152,41 @@ func TestCommandMutationsWithoutEditableTextRecordTheChangeOnly(t *testing.T) {
 	}
 }
 
+// An open document takes the edit in place of the file; the call changed it all the same.
+func TestCommandEditsOfAnOpenDocumentRecordAChange(t *testing.T) {
+	for name, source := range map[string]string{
+		"redirect":      `printf 'beta\n' > notes.txt`,
+		"append":        `printf 'beta\n' >> notes.txt`,
+		"tee":           `printf 'beta\n' | tee notes.txt`,
+		"in-place edit": `sed -i s/alpha/beta/ notes.txt`,
+		"patch": `patch notes.txt <<'DIFF'
+--- notes.txt
++++ notes.txt
+@@ -1 +1 @@
+-alpha
++beta
+DIFF`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newCaptureFixture(t)
+			docs, configure := newStubEditorDocs(), f.Configure
+			f.Configure = func(tc *tools.ToolContext) {
+				configure(tc)
+				tc.Source.EditorDocuments = docs
+			}
+			f.seed(t, f.Dir, "notes.txt", "alpha\n")
+			docs.addOpen("r1", "notes.txt", filepath.Join(f.Dir, "notes.txt"), "doc-notes", "alpha\n")
+			if out := f.run(t, "cat notes.txt"); out.FilesChanged() {
+				t.Fatal("reading the document recorded a change")
+			}
+			out := f.run(t, source)
+			if docs.applyCalls != 1 || !out.FilesChanged() {
+				t.Fatalf("document took %d edits, changed %t; want one edit that counts", docs.applyCalls, out.FilesChanged())
+			}
+		})
+	}
+}
+
 func TestCommandsThatChangeNoFileRecordNoChange(t *testing.T) {
 	for name, source := range map[string]string{
 		"read":             `cat notes.txt`,

@@ -24598,8 +24598,9 @@ components:
           items:
             $ref: '#/components/schemas/FileEditPreview'
         files_changed:
+          x-go-pointer: true
           type: boolean
-          description: True when the call created, changed, moved or removed a file or folder, also when file_edits has no text change to show for it.
+          description: True when the call created, changed, moved or removed a file or folder, also when file_edits has no text change to show for it. Absent on a result stored before the host recorded it; file_edits and file_edits_omitted are then the only sign.
         file_edits:
           type: array
           maxItems: 64

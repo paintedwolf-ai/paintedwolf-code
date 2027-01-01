@@ -619,7 +619,7 @@ func (l *rowLabels) observe(call api.ToolCall, cards []turnload.ToolCard, loadab
 
 func changedFilesRow(m db.ListSessionMessagesRow) bool {
 	var result api.ToolResult
-	return m.Role == string(api.MessageRoleTool) && json.Unmarshal([]byte(m.ToolResultJson.String), &result) == nil && result.FilesChanged
+	return m.Role == string(api.MessageRoleTool) && json.Unmarshal([]byte(m.ToolResultJson.String), &result) == nil && result.ChangedFiles()
 }
 
 func visibleUserRow(m db.ListSessionMessagesRow) bool {

@@ -169,10 +169,7 @@ func TestBuildWorkerCompletionProofMatchesMutationResultsByCallID(t *testing.T) 
 		},
 	}
 	okResult := func(id string) api.Message {
-		result := &api.ToolResult{ToolCallID: id, Outcome: api.ToolResultOutcomeCompleted}
-		if id == "tc2" {
-			result.FileEdits = []api.FileEditSnapshot{{Path: "src/b.go", After: "b"}}
-		}
+		result := &api.ToolResult{ToolCallID: id, Outcome: api.ToolResultOutcomeCompleted, FilesChanged: new(true)}
 		return api.Message{Role: api.MessageRoleTool, Content: `{"ok":true}`, ToolResult: result}
 	}
 	failedResult := func(id string) api.Message {

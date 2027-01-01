@@ -160,7 +160,7 @@ func TestLateChangeWithoutATextEditCounts(t *testing.T) {
 		t.Run(fmt.Sprintf("effects first %t", lateFirst), func(t *testing.T) {
 			svc, sessionStore, sessionID := programEffectsFixture(t)
 			row := commandRow("c1")
-			if row.ToolResult.FilesChanged {
+			if row.ToolResult.ChangedFiles() {
 				t.Fatal("the result counts as a change before its program moved a file")
 			}
 			if lateFirst {
@@ -172,7 +172,7 @@ func TestLateChangeWithoutATextEditCounts(t *testing.T) {
 			}
 			stored, err := sessionStore.Transcript.GetMessage(t.Context(), sessionID, row.ID)
 			testutil.FailErr(t, "read command result", err)
-			if !stored.ToolResult.FilesChanged {
+			if !stored.ToolResult.ChangedFiles() {
 				t.Fatalf("stored result records no change: %+v", stored.ToolResult)
 			}
 		})

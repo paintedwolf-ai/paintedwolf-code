@@ -94,7 +94,9 @@ func (m *Service) applyProgramEffects(ctx context.Context, sessionID, messageID 
 		return nil
 	}
 	result := *message.ToolResult
-	result.FilesChanged = result.FilesChanged || late.FilesChanged
+	if late.FilesChanged {
+		result.FilesChanged = new(true)
+	}
 	result.FileEdits = append([]api.FileEditSnapshot(nil), result.FileEdits...)
 	var omitted fileedit.Omitted
 	result.FileEdits, result.FileEditsOmitted = omitted.Merge(

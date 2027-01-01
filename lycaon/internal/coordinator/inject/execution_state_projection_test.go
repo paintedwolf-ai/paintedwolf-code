@@ -38,7 +38,7 @@ func receiptMessage(spec receiptSpec) api.Message {
 	if spec.code != "" {
 		receipt.Failure = &api.InvocationFailure{Code: spec.code}
 	}
-	result := &api.ToolResult{Tool: spec.tool, ToolCallID: spec.call, AssistantMessageID: spec.batch, Invocation: receipt, ToolArgs: spec.args, FilesChanged: spec.changed || spec.edited != ""}
+	result := &api.ToolResult{Tool: spec.tool, ToolCallID: spec.call, AssistantMessageID: spec.batch, Invocation: receipt, ToolArgs: spec.args, FilesChanged: new(spec.changed || spec.edited != "")}
 	if spec.edited != "" {
 		result.FileEdits = []api.FileEditSnapshot{{Path: spec.edited, After: "changed"}}
 	}

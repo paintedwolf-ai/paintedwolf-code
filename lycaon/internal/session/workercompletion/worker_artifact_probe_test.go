@@ -198,7 +198,7 @@ func mutationReceiptMessages() []api.Message {
 		{
 			Role:       api.MessageRoleTool,
 			Content:    "edited main.go",
-			ToolResult: &api.ToolResult{ToolCallID: "tc-edit", Outcome: api.ToolResultOutcomeCompleted, FilesChanged: true},
+			ToolResult: &api.ToolResult{ToolCallID: "tc-edit", Outcome: api.ToolResultOutcomeCompleted, FilesChanged: new(true)},
 		},
 	}
 }
