@@ -128,7 +128,7 @@ int main(int argc, char *argv[]) {
      }
    }
    ```
-   The host injects `APP_SNAPSHOT`, runs the command, verifies zero exit, screens the image, and attaches visual perception immediately.
+   The host injects `APP_SNAPSHOT`, runs the command, and attaches the image once the program has exited with status 0. A program that does not exit by itself returns a running result without an image.
 
 2. **Standalone run + `view_image`**:
    ```bash

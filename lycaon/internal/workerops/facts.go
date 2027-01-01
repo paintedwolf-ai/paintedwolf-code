@@ -28,9 +28,6 @@ type Decisions interface {
 	Get(ctx context.Context, childSessionID string) (api.WorkerDecisionRequest, bool, error)
 }
 
-// Readiness reports why a worker's lane or latest landing needs recovery.
-type Readiness func(ctx context.Context, actor workerrecords.Actor, workerID string) (workerstate.RecoveryCause, error)
-
 // Landings finds landings that have not settled.
 type Landings interface {
 	// LandingUnsettled reports one, besides a job's own, that shares changes
@@ -43,7 +40,7 @@ type Reader struct {
 	Records   *workerrecords.Store
 	Jobs      Jobs
 	Decisions Decisions
-	Readiness Readiness
+	Readiness workeroutcomes.WorkerReadiness
 	// Landings finds landings under way. Nil knows only the job's own.
 	Landings Landings
 	// ApprovalWait reports a tool approval pending in the child session.
@@ -165,16 +162,8 @@ func (r Reader) read(ctx context.Context, actor workerrecords.Actor, w workerrec
 	if err != nil {
 		return Snapshot{}, err
 	}
-	snap := Snapshot{
-		Worker:               w,
-		Dispositions:         map[string]workerrecords.Disposition{},
-		RoundChanges:         map[string]workerstate.ResultChange{},
-		LatestJob:            state.LatestJob,
-		LatestResultJob:      state.LatestResultJob,
-		Facts:                state.Facts,
-		LatestResultRound:    summary.LatestResult,
-		LatestChangedSettled: summary.LatestChangedSettled,
-	}
+	facts := state.Facts
+	var unreadable []string
 	for _, id := range summary.UnaccountedJobs {
 		if !jobs.unreadable[id] {
 			continue
@@ -183,15 +172,27 @@ func (r Reader) read(ctx context.Context, actor workerrecords.Actor, w workerrec
 		if err != nil {
 			return Snapshot{}, err
 		}
-		snap.Facts.ResultUnreadable = true
+		facts.ResultUnreadable = true
 		if found && names.Handle != "" {
-			snap.UnreadableResults = append(snap.UnreadableResults, names.Handle)
+			unreadable = append(unreadable, names.Handle)
 		}
 	}
+	if latest := summary.LatestRound; latest != nil && jobs.unreadable[latest.JobID] {
+		facts.LatestUnreadable = true
+	}
+	snap := Snapshot{
+		Worker:               w,
+		Dispositions:         map[string]workerrecords.Disposition{},
+		RoundChanges:         map[string]workerstate.ResultChange{},
+		LatestJob:            state.LatestJob,
+		LatestResultJob:      state.LatestResultJob,
+		Facts:                facts,
+		View:                 workerstate.Derive(facts),
+		UnreadableResults:    unreadable,
+		LatestResultRound:    summary.LatestResult,
+		LatestChangedSettled: summary.LatestChangedSettled,
+	}
 	if latest := summary.LatestRound; latest != nil {
-		if jobs.unreadable[latest.JobID] {
-			snap.Facts.LatestUnreadable = true
-		}
 		older, err := olderRounds(latest.Ordinal)
 		if err != nil {
 			return Snapshot{}, err
@@ -200,7 +201,6 @@ func (r Reader) read(ctx context.Context, actor workerrecords.Actor, w workerrec
 		snap.Rounds = older
 		snap.Rounds = append(snap.Rounds, *latest)
 	}
-	snap.View = workerstate.Derive(snap.Facts)
 	if err := r.readDispositions(ctx, actor, &snap, summary); err != nil {
 		return Snapshot{}, err
 	}

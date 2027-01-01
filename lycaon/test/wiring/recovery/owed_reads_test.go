@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
@@ -53,10 +52,18 @@ func TestAnEndAToolResultShowsStartsNoTurn(t *testing.T) {
 				var byRead, hostTurns int
 				testutil.FailErr(t, "count what the read settled", h.DB.QueryRowContext(t.Context(), `SELECT
 					(SELECT count(*) FROM owed_results owed JOIN messages shown ON shown.id = owed.closed_ref
-					 WHERE owed.session_id = ?1 AND owed.closed_by = ?2 AND shown.tool_result_call_id = 'read-end'),
-					(SELECT count(*) FROM turns WHERE session_id = ?1 AND origin != 'user')`, session, owedresults.ClosedByRead).Scan(&byRead, &hostTurns))
+					 WHERE owed.session_id = ?1 AND shown.tool_result_call_id = 'read-end'),
+					(SELECT count(*) FROM turns WHERE session_id = ?1 AND origin != 'user')`, session).Scan(&byRead, &hostTurns))
 				if settled := read.shows && ended; settled != (byRead == 1) || settled != (hostTurns == 0) {
-					t.Fatalf("the read settled %d results and %d turns followed", byRead, hostTurns)
+					var order string
+					testutil.FailErr(t, "read what came first", h.DB.QueryRowContext(t.Context(), `SELECT group_concat(line, char(10)) FROM (
+						SELECT m.created_at || ' ' || m.role || ' ' || m.host_signal_id || ' ' || m.tool_result_call_id ||
+							iif(EXISTS (SELECT 1 FROM owed_results WHERE closed_ref = m.id), ' closes the result', '') AS line
+						FROM messages m WHERE m.session_id = ?1
+						UNION ALL SELECT created_at || ' turn of ' || origin FROM turns WHERE session_id = ?1
+						UNION ALL SELECT opened_at || ' result owed' FROM owed_results WHERE session_id = ?1
+						ORDER BY line)`, session).Scan(&order))
+					t.Fatalf("the read settled %d results and %d turns followed:\n%s", byRead, hostTurns, order)
 				}
 			})
 		}

@@ -2,13 +2,16 @@ package wiring
 
 import (
 	"context"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
@@ -24,6 +27,28 @@ func deliverAutoCompletedWorkerOutcomes(t *testing.T, h *Harness, ctx context.Co
 		testutil.FailErr(t, "mark auto-completed worker outcome delivered", h.Workers.Queue.MarkOutcomeDelivered(ctx, tasks[i].ID))
 		h.Sessions.Manager.Coordinator.Workers.Terminal(ctx, sessionID, tasks[i].ID)
 	}
+}
+
+// requireOneTurnForPhaseAndResults checks that one turn showed the coordinator
+// the phase it entered and every finished worker. Each of them asks for a turn;
+// an ask that finds nothing left to show starts none.
+func requireOneTurnForPhaseAndResults(t *testing.T, h *Harness, ctx context.Context, sessionID string) actionoutcome.WakeRecord {
+	t.Helper()
+	wakes := h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sessionID).Wakes.Snapshot()
+	var turnID string
+	testutil.FailErr(t, "read the session's only turn", h.Store.DB().QueryRowContext(ctx,
+		`SELECT CASE count(*) WHEN 1 THEN max(id) ELSE '' END FROM turns WHERE session_id = ?`, sessionID).Scan(&turnID))
+	if turnID == "" {
+		t.Fatalf("the session did not have exactly one turn: %+v", wakes)
+	}
+	if owed, err := owedresults.Open(ctx, h.Store.DB(), sessionID); err != nil || len(owed) != 0 {
+		t.Fatalf("results still owed after the turn: %+v, %v", owed, err)
+	}
+	entered := slices.DeleteFunc(wakes, func(wake actionoutcome.WakeRecord) bool { return wake.Anchor != string(anchor.PhaseAdvanced) })
+	if len(entered) != 1 || entered[0].TurnID != turnID {
+		t.Fatalf("phase entry wakes = %+v, want one shown in turn %s", entered, turnID)
+	}
+	return entered[0]
 }
 
 type enabledLoopLimits struct{ enabled atomic.Bool }
@@ -65,12 +90,9 @@ func TestBugbashHumanStartWakesCoordinatorAtExpand(t *testing.T) {
 	}
 	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
 
-	wakes := h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot()
-	if len(wakes) != 1 {
-		t.Fatalf("bugbash expand wakes = %d (%+v), want 1", len(wakes), wakes)
-	}
-	if wakes[0].Anchor != string(anchor.PhaseAdvanced) || wakes[0].State != api.WakeStateDelivered || !req.Debug.HostTurn {
-		t.Fatalf("bugbash expand wake = %+v (hostTurn=%v), want delivered phase_advanced host turn", wakes[0], req.Debug.HostTurn)
+	requireOneTurnForPhaseAndResults(t, h, ctx, sess.ID)
+	if !req.Debug.HostTurn {
+		t.Fatal("the turn at expand was not started by the host")
 	}
 	gotRun, err := h.Workflows.Manager.Store.Runs.Get(ctx, run.ID)
 	testutil.FailErr(t, "reload bugbash run", err)
@@ -108,12 +130,9 @@ func TestOptionsHumanStartWakesCoordinatorAtJudge(t *testing.T) {
 	}
 	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
 
-	wakes := h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot()
-	if len(wakes) != 1 {
-		t.Fatalf("options judge wakes = %d (%+v), want 1", len(wakes), wakes)
-	}
-	if wakes[0].PhaseEntryPrompt == nil || wakes[0].PhaseEntryPrompt.RunID != run.ID || wakes[0].PhaseEntryPrompt.PhaseID != "judge" {
-		t.Fatalf("options judge wake PhaseEntryPrompt = %+v, want run=%s phase=judge", wakes[0].PhaseEntryPrompt, run.ID)
+	entry := requireOneTurnForPhaseAndResults(t, h, ctx, sess.ID)
+	if entry.PhaseEntryPrompt == nil || entry.PhaseEntryPrompt.RunID != run.ID || entry.PhaseEntryPrompt.PhaseID != "judge" {
+		t.Fatalf("options judge wake PhaseEntryPrompt = %+v, want run=%s phase=judge", entry.PhaseEntryPrompt, run.ID)
 	}
 }
 

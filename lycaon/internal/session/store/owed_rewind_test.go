@@ -85,7 +85,7 @@ func seedOwedRewindFixture(t *testing.T, kind owedresults.Kind, shown bool) (*Re
 	testutil.FailErr(t, "begin open", err)
 	testutil.FailErr(t, "open owed", owedresults.OpenTx(ctx, tx, sess.ID, occurrence, sess.CreatedAt))
 	if shown {
-		closed, err := owedresults.CloseTx(ctx, tx, sess.ID, owedresults.ClosedByOpening, fmt.Sprintf("m%d", showing), []owedresults.Occurrence{occurrence})
+		closed, err := owedresults.CloseTx(ctx, tx, sess.ID, fmt.Sprintf("m%d", showing), []owedresults.Occurrence{occurrence})
 		testutil.FailErr(t, "close owed", err)
 		if len(closed) != 1 {
 			t.Fatalf("closed %v", closed)
