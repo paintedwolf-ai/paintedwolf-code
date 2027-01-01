@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -43,6 +44,9 @@ type DeliveryInput struct {
 	// ChangeReport is the stored report. Closeout has nothing else to go by, so
 	// delivery uses nothing else either.
 	ChangeReport *api.WorkerChangeReport
+	// ResultUnread says that the stored result could not be read, so that the
+	// missing report does not mean that nothing changed.
+	ResultUnread bool
 	Recorded     []workerrecords.CriterionOutcome
 }
 
@@ -151,12 +155,13 @@ type roundFiles struct {
 }
 
 // earlierChanges are the paths of a worker's earlier rounds, apart by whether
-// the round's change still stands or was shelved, rejected or undone. unread says
-// that a round still stands whose changes could not be read.
+// the round's change still stands or was shelved, rejected or undone. unread and
+// droppedUnread say that there is such a round whose changes could not be read.
 type earlierChanges struct {
-	standing []string
-	dropped  []string
-	unread   bool
+	standing      []string
+	dropped       []string
+	unread        bool
+	droppedUnread bool
 }
 
 // checkFileModified passes when this round changed target, or an earlier round of
@@ -176,14 +181,15 @@ func (s *Service) checkFileModified(ctx context.Context, target string, files *r
 	if slices.ContainsFunc(files.earlier.standing, covered) {
 		return "", nil
 	}
-	if files.earlier.unread || workercompletion.ChangesUnread(files.in.ChangeReport) {
+	if files.earlier.unread || files.in.ResultUnread || workercompletion.ChangesUnread(files.in.ChangeReport) {
 		return detailFileUnreadable, nil
 	}
 	return detailFileUnmodified, nil
 }
 
-// changeDropped reports whether the worker changed target only in earlier rounds
-// whose changes no longer stand. A rewind or a rejection can come after delivery.
+// changeDropped reports whether nothing that can be read still shows the worker's
+// change of target, and an earlier round that no longer stands made it or may have.
+// A rewind or a rejection can come after delivery.
 func (s *Service) changeDropped(ctx context.Context, target string, files *roundFiles) (bool, error) {
 	cleaned := cleanPaths([]string{target})
 	if len(cleaned) == 0 {
@@ -197,7 +203,7 @@ func (s *Service) changeDropped(ctx context.Context, target string, files *round
 		return false, err
 	}
 	return !slices.ContainsFunc(files.earlier.standing, covered) &&
-		slices.ContainsFunc(files.earlier.dropped, covered), nil
+		(files.earlier.droppedUnread || slices.ContainsFunc(files.earlier.dropped, covered)), nil
 }
 
 func (s *Service) readEarlier(ctx context.Context, files *roundFiles) error {
@@ -240,22 +246,21 @@ func (s *Service) changesBefore(ctx context.Context, in DeliveryInput) (earlierC
 	}
 	var out earlierChanges
 	for _, round := range rounds[:current] {
-		if round.ResultID == "" {
-			continue
-		}
-		job, ok, err := s.jobs.ReadTask(ctx, round.JobID)
-		if err != nil {
+		job, _, err := s.jobs.ReadTask(ctx, round.JobID)
+		if err != nil && !db.IsDamaged(err) {
 			return earlierChanges{}, err
 		}
-		if !ok || job == nil || job.Result == nil {
-			continue
+		unread := err != nil || job == nil || job.Result == nil
+		var report *api.WorkerChangeReport
+		if !unread {
+			report = job.Result.ChangeReport
 		}
-		paths := reportedPaths(job.Result.ChangeReport)
 		if dropped[round.ResultID] {
-			out.dropped = append(out.dropped, paths...)
+			out.dropped = append(out.dropped, reportedPaths(report)...)
+			out.droppedUnread = out.droppedUnread || unread
 		} else {
-			out.standing = append(out.standing, paths...)
-			out.unread = out.unread || workercompletion.ChangesUnread(job.Result.ChangeReport)
+			out.standing = append(out.standing, reportedPaths(report)...)
+			out.unread = out.unread || unread || workercompletion.ChangesUnread(report)
 		}
 	}
 	return out, nil

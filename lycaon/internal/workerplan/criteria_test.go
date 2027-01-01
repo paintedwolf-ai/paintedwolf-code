@@ -7,6 +7,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/inspector"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -542,4 +543,82 @@ func TestRoundCriteriaSelectEachCommandFromSettledChecks(t *testing.T) {
 	retry.SourceRevision, retry.SourceRootDigest, retry.Verdict = "", "", api.SourceVerdictUnverifiable
 	env.source.runs["child"] = append(env.source.runs["child"], retry)
 	evaluate(false)
+}
+
+type damagedPlanJobs struct {
+	jobs    fakeJobs
+	damaged map[string]bool
+}
+
+func (j damagedPlanJobs) ReadTask(ctx context.Context, id string) (*api.WorkerTask, bool, error) {
+	if j.damaged[id] {
+		return nil, false, fmt.Errorf("job %s: %w", id, db.ErrDamaged)
+	}
+	return j.jobs.ReadTask(ctx, id)
+}
+
+// A stored result can become unreadable after its round was judged. Whichever round
+// it was, what it changed is then unknown and never "nothing": a pass stays while
+// the change may stand, and ends once a change that may have carried it is dropped.
+func TestALostResultIsNeverTakenForNoChange(t *testing.T) {
+	const criterion = "file:modified:first.go"
+	lose := map[string]func(env *planEnv, damaged map[string]bool, id string){
+		"result": func(env *planEnv, _ map[string]bool, id string) { env.jobs[id].Result = nil },
+		"job":    func(env *planEnv, _ map[string]bool, id string) { delete(env.jobs, id) },
+		"damage": func(_ *planEnv, damaged map[string]bool, id string) { damaged[id] = true },
+	}
+	for _, tc := range []struct {
+		lost, kind        string
+		dropped, recorded bool
+		detail            string
+	}{
+		{lost: "round-0", dropped: false, recorded: true},
+		{lost: "round-0", dropped: false, recorded: false, detail: "file_unreadable"},
+		{lost: "round-0", dropped: true, recorded: true, detail: "file_unmodified"},
+		{lost: "round-0", dropped: true, recorded: false, detail: "file_unmodified"},
+		{lost: "round-1", kind: "result", dropped: false, recorded: true},
+		{lost: "round-1", kind: "result", dropped: false, recorded: false},
+		{lost: "round-1", kind: "result", dropped: true, recorded: true, detail: "file_unreadable"},
+		{lost: "round-1", kind: "result", dropped: true, recorded: false, detail: "file_unreadable"},
+	} {
+		for kind, lose := range lose {
+			if tc.kind != "" && tc.kind != kind {
+				continue
+			}
+			t.Run(fmt.Sprintf("%s of %s/dropped=%v/recorded=%v", kind, tc.lost, tc.dropped, tc.recorded), func(t *testing.T) {
+				env := newPlanEnv(t)
+				w := env.worker(t, workerrecords.WorkerSpec{Name: "writer", Criteria: []string{criterion}})
+				var results []string
+				for i, path := range []string{"first.go", "second.go"} {
+					job := &api.WorkerTask{
+						ID: fmt.Sprintf("round-%d", i), ParentSessionID: env.coord.SessionID, Status: api.WorkerStatusComplete,
+						Result: &api.WorkerResult{ChangeReport: &api.WorkerChangeReport{ChangedPaths: []string{path}}},
+					}
+					env.startRound(t, w.ID, job.ID)
+					env.jobs[job.ID] = job
+					outcomes, err := env.svc.EvaluateRoundDelivery(t.Context(), workerplan.DeliveryInput{Job: job, JobComplete: true, ChangeReport: job.Result.ChangeReport})
+					testutil.FailErr(t, "evaluate delivery", err)
+					results = append(results, env.settleRound(t, job.ID))
+					if tc.recorded {
+						env.recordOutcomes(t, results[i], outcomes...)
+					}
+				}
+				damaged := map[string]bool{}
+				deps := env.deps()
+				deps.Jobs = damagedPlanJobs{env.jobs, damaged}
+				svc, err := workerplan.New(deps)
+				testutil.FailErr(t, "build plan", err)
+				lose(env, damaged, tc.lost)
+				if tc.dropped {
+					_, err := env.records.SetChange(t.Context(), env.coord, workerrecords.Op{ID: "reject"}, results[0], workerrecords.Change{State: workerrecords.ChangeRejected})
+					testutil.FailErr(t, "reject the first change", err)
+				}
+				verdict, err := svc.CheckSessionCloseout(t.Context(), env.coord.SessionID)
+				testutil.FailErr(t, "check closeout", err)
+				if verdict.OK != (tc.detail == "") || tc.detail != "" && (len(verdict.Outcomes) != 1 || verdict.Outcomes[0].Detail != tc.detail) {
+					t.Fatalf("closeout = %+v, want detail %q", verdict, tc.detail)
+				}
+			})
+		}
+	}
 }
