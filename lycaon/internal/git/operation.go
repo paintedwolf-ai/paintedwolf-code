@@ -44,8 +44,9 @@ type OperationRequest struct {
 	// exist in the stage scope; nil is refused.
 	ExpectedEntries []ExpectedIndexEntry
 	Review          func(context.Context, []RestoreFile) error
-	// Changing returns the context for the change of places, which Review let pass.
-	Changing func(ctx context.Context, places []string) (context.Context, error)
+	// Approved returns the context for a change that Review let pass, in which Git
+	// may read and change these places.
+	Approved func(ctx context.Context, reads, writes []string) (context.Context, error)
 	// BeforeWorktree prepares inputs after ref planning, outside the repository lease.
 	BeforeWorktree func(context.Context) error
 }
@@ -315,7 +316,7 @@ func (m *Manager) Operate(ctx context.Context, root string, req OperationRequest
 		if err := req.Review(ctx, prepared.files); err != nil {
 			return result, err
 		}
-		if changing, err = openReviewed(ctx, req.Changing, repo.Root, prepared.files); err != nil {
+		if changing, err = openReviewed(ctx, req.Approved, repo.Root, prepared.files, req.Kind == "add"); err != nil {
 			return result, err
 		}
 	}

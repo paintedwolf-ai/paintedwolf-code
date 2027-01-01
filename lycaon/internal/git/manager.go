@@ -53,8 +53,8 @@ type GitDiffOpts struct {
 // With no mode fields, Git's ordinary default is worktree from index.
 type GitRestoreOpts struct {
 	Review func(context.Context, []RestoreFile) error
-	// Changing is OperationRequest.Changing.
-	Changing func(ctx context.Context, places []string) (context.Context, error)
+	// Approved is OperationRequest.Approved.
+	Approved func(ctx context.Context, reads, writes []string) (context.Context, error)
 	Paths    []string
 	Source   string
 	Staged   bool

@@ -122,19 +122,18 @@ func (r Rule) OpenEntry(place string, access Access) Rule {
 	return r
 }
 
-// OpenChanges is OpenEntry for the places of one approved change that the rule
+// OpenEntries is OpenEntry for the places of one approved action that the rule
 // still keeps closed.
-func (r Rule) OpenChanges(places []string) Rule {
+func (r Rule) OpenEntries(reads, writes []string) Rule {
 	compiled, err := r.Compile()
 	if err != nil || !r.Asks {
 		return r
 	}
-	r.WriteEntries = slices.Clone(r.WriteEntries)
-	for _, place := range places {
-		if compiled.Holds(place, Write) {
-			r.WriteEntries = append(r.WriteEntries, place)
-		}
+	held := func(places []string, access Access) []string {
+		return slices.DeleteFunc(slices.Clone(places), func(place string) bool { return !compiled.Holds(place, access) })
 	}
+	r.ReadEntries = slices.Concat(r.ReadEntries, held(reads, Read))
+	r.WriteEntries = slices.Concat(r.WriteEntries, held(writes, Write))
 	return r
 }
 

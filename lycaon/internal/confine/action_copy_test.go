@@ -93,7 +93,7 @@ func TestTheBoundaryForAChangeDiffersOnlyInWhatWasApproved(t *testing.T) {
 	for _, name := range []string{"held.txt", "held.txt/below", "sub/held.txt", "data", "data/a.txt", "data/b.txt", "free.txt"} {
 		places = append(places, filepath.Join(project, name))
 	}
-	approved := []string{places[0], places[3], places[4], places[6]}
+	approved, read := []string{places[0], places[3], places[4], places[6]}, []string{places[2]}
 	for _, pattern := range []string{"held.txt", "./held.txt", "held.*", "data", "data/**", "**/*.txt"} {
 		for _, asks := range []bool{true, false} {
 			rules := pathrule.For(pattern, pathrule.FoldersIn(nil, project))
@@ -103,7 +103,7 @@ func TestTheBoundaryForAChangeDiffersOnlyInWhatWasApproved(t *testing.T) {
 			boundary := &Confinement{Roots: []string{project}, PathRules: rules}
 			lease, err := BindAction(boundary, EgressCommand{ToolCallID: t.Name()})
 			testutil.FailErr(t, "bind the action", err)
-			changing, unchanged, err := lease.Changing(approved)
+			changing, unchanged, err := lease.Approved(read, approved)
 			testutil.FailErr(t, "derive the boundary", err)
 			testutil.FailErr(t, "check the boundary", unchanged())
 			admitted, err := filesystemRules(*boundary)
@@ -114,7 +114,8 @@ func TestTheBoundaryForAChangeDiffersOnlyInWhatWasApproved(t *testing.T) {
 				for _, access := range []FilesystemAccess{AccessRead, AccessWrite} {
 					_, was := admitted.heldBy(access, place)
 					_, is := derived.heldBy(access, place)
-					if want := was && (!asks || !slices.Contains(approved, place)); is != want {
+					open := slices.Contains(approved, place) || access == AccessRead && slices.Contains(read, place)
+					if want := was && (!asks || !open); is != want {
 						t.Errorf("rule %q that asks %t, access %v of %s: held %t, admitted %t, want %t", pattern, asks, access, place, is, was, want)
 					}
 				}

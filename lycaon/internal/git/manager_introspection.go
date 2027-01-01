@@ -163,7 +163,7 @@ func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, o
 		if err := opts.Review(ctx, prepared.files); err != nil {
 			return result, err
 		}
-		if changing, err = openReviewed(ctx, opts.Changing, dir, prepared.files); err != nil {
+		if changing, err = openReviewed(ctx, opts.Approved, dir, prepared.files, false); err != nil {
 			return result, err
 		}
 		release, err := gitlease.Repository(ctx, dir)

@@ -67,17 +67,17 @@ func (l *ActionLease) InCopy(folder string) (*Confinement, func() error, error) 
 	}, nil
 }
 
-// Changing returns the admitted boundary for a process that makes the change of
+// Approved returns the admitted boundary for a process that reads and changes the
 // places that a person's answer allowed, and a check that it is still what was
 // admitted. A rule that asks is open at exactly these places, without what lies
 // below them. A rule that denies, and everything else, stays as it is.
-func (l *ActionLease) Changing(places []string) (*Confinement, func() error, error) {
+func (l *ActionLease) Approved(reads, writes []string) (*Confinement, func() error, error) {
 	boundary, err := l.admitted()
 	if err != nil {
 		return nil, nil, err
 	}
 	for i, rule := range boundary.PathRules {
-		boundary.PathRules[i] = rule.OpenChanges(places)
+		boundary.PathRules[i] = rule.OpenEntries(reads, writes)
 	}
 	admitted := boundary.frozen()
 	return boundary, func() error {

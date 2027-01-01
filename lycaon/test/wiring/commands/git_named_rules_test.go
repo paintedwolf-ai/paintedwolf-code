@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/confine/admissiontest"
@@ -26,6 +27,8 @@ type gitChange struct {
 	edited bool
 	// before runs Git in the project first.
 	before []string
+	// fileOnly marks a form that takes no link.
+	fileOnly bool
 }
 
 // gitChanges are forms of every Git command of the catalog that changes the
@@ -41,11 +44,11 @@ var gitChanges = map[string][]gitChange{
 	"git rebase":      {{command: "git rebase theirs", from: "aside"}},
 	"git reset":       {{command: "git reset --hard theirs"}},
 	"git stash":       {{command: "git stash push", edited: true}, {command: "git stash pop", edited: true, before: []string{"stash"}}},
-	"git apply":       {{command: "git apply theirs.patch"}},
+	"git apply":       {{command: "git apply theirs.patch", fileOnly: true}},
 	"git rm":          {{command: "git rm held.txt"}},
 	"git mv":          {{command: "git mv held.txt moved.txt"}},
 	"git add":         {{command: "git add .", edited: true}},
-	"git commit":      {{command: "git commit -a -m change", edited: true}},
+	"git commit":      {{command: "git commit -a -m change", edited: true}, {command: "git commit -m change -- held.txt", edited: true}},
 	"git bisect":      {{command: "git bisect start theirs main~1", from: "theirs"}},
 }
 
@@ -95,6 +98,9 @@ func (change gitChange) seed(t *testing.T, s *commandProgramSession, link bool) 
 	if change.before != nil {
 		git(change.before...)
 	}
+	// Git reads a file again that is not older than the index.
+	later := time.Now().Add(time.Hour)
+	testutil.FailErr(t, "set the index apart", os.Chtimes(filepath.Join(s.dir, ".git", "index"), later, later))
 }
 
 // state is everything of the repository that the command can change, without the
@@ -155,7 +161,7 @@ func TestAGitCommandAsksTheSameHoweverARuleNamesTheFile(t *testing.T) {
 	for _, changes := range gitChanges {
 		for i, change := range changes {
 			for _, link := range []bool{false, true} {
-				if link && i > 0 {
+				if link && (i > 0 || change.fileOnly) {
 					continue
 				}
 				name := change.command

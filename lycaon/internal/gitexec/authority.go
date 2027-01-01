@@ -107,11 +107,11 @@ func InCopy(ctx context.Context, folder string) (context.Context, error) {
 	})
 }
 
-// Changing runs every Git process under ctx with the places open that a person's
-// answer allowed it to change.
-func Changing(ctx context.Context, places []string) (context.Context, error) {
+// Approved runs every Git process under ctx with the places open that a person's
+// answer allowed it to read and to change.
+func Approved(ctx context.Context, reads, writes []string) (context.Context, error) {
 	return within(ctx, func(lease *confine.ActionLease) (*confine.Confinement, func() error, error) {
-		return lease.Changing(places)
+		return lease.Approved(reads, writes)
 	})
 }
 

@@ -49,28 +49,32 @@ type RestoreContent struct {
 }
 
 // openReviewed returns the context in which Git changes the files that a review
-// let pass, with the folders that it makes or empties on the way to them.
-func openReviewed(ctx context.Context, open func(context.Context, []string) (context.Context, error), root string, files []RestoreFile) (context.Context, error) {
+// let pass, with the folders that it makes or empties on the way to them. Where
+// the index takes the content on disk, Git reads the file.
+func openReviewed(ctx context.Context, open func(ctx context.Context, reads, writes []string) (context.Context, error), root string, files []RestoreFile, indexReads bool) (context.Context, error) {
 	if open == nil {
 		return ctx, nil
 	}
 	seen := map[string]bool{root: true}
-	var places []string
+	var reads, writes []string
 	for _, file := range files {
+		place := filepath.Join(root, filepath.FromSlash(file.Path))
 		if file.IndexOnly {
+			if indexReads && file.After.Exists {
+				reads = append(reads, place)
+			}
 			continue
 		}
-		place := filepath.Join(root, filepath.FromSlash(file.Path))
-		places = append(places, place)
+		writes = append(writes, place)
 		for folder := filepath.Dir(place); !seen[folder] && len(folder) > len(root); folder = filepath.Dir(folder) {
 			if _, err := os.Lstat(folder); err == nil && file.After.Exists {
 				break
 			}
 			seen[folder] = true
-			places = append(places, folder)
+			writes = append(writes, folder)
 		}
 	}
-	return open(ctx, places)
+	return open(ctx, reads, writes)
 }
 
 // gitFileMode reduces a mode to what Git records: a symlink, a submodule, or a
