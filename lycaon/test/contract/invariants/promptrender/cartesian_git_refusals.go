@@ -23,6 +23,10 @@ var gitReadRefusals = []git.RefusalReason{
 	git.RefusedLinkedStorageMissing, git.RefusedStorageLinkNotFollowed, git.RefusedGitViewUnavailable, git.RefusedGitCommandFailed,
 }
 
+// gitFileRefusals are the reasons that also stop a move, a removal or a bisect,
+// which a reader may run without the commands that change branches or the index.
+var gitFileRefusals = []git.RefusalReason{git.RefusedRepositoryChanged, git.RefusedMarksOfAnotherBisect}
+
 // gitRefusal is one reason with what the host knows of it.
 type gitRefusal struct {
 	refused git.OperationError
@@ -86,10 +90,12 @@ func runGitRefusals(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 			return nil
 		}
 		mutates := cell.Auth.Reader.Held()[toolcontract.ReachCommandMutation]
+		operates := cell.Reach.ProgramInvocation(ctx, "git", "stash", "push")
 		bodies := map[string]git.RefusalReason{}
 		for n, refusal := range refusals {
 			reason := refusal.refused.Reason
-			if !mutates && !slices.Contains(gitReadRefusals, reason) {
+			reads, files := slices.Contains(gitReadRefusals, reason), slices.Contains(gitFileRefusals, reason)
+			if !operates && !reads && (!mutates || !files) {
 				continue
 			}
 			if reason == git.RefusedGitViewUnavailable && cell.Role != oar.SessionRoleWorker {
@@ -110,13 +116,13 @@ func runGitRefusals(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 				faults[i] = errors.Join(faults[i], fmt.Errorf("%s: reads the same as %s: %s", label, other, obs.Body))
 			}
 			bodies[obs.Body] = reason
-			delivered[i] = delivered[i] || mutates
+			delivered[i] = delivered[i] || operates
 			part.Violations = append(part.Violations, EvaluateDeliveredRefusalForTest(s, label, obs, cell.Auth, cell.Mode, cell.Posture, nil)...)
 		}
 		return nil
 	})
 	if !slices.Contains(delivered, true) {
-		faults = append(faults, errors.New("no cell can change a repository"))
+		faults = append(faults, errors.New("no cell can change branches and the index"))
 	}
 	return errors.Join(append(faults, err)...)
 }

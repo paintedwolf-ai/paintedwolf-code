@@ -59,7 +59,7 @@ x-paintedwolf-reasons:
       fix: 'Resolve each one and stage it with `git add`. Then finish what caused the conflicts before you run the command again.'
     marks_of_another_bisect:
       cause: 'This checkout holds marks of a bisect that was not started here, and a new bisect would overwrite them{% if paintedwolf.path %}: {{ paintedwolf.path }}{% endif %}.'
-      fix: 'Bisect in a checkout made with `git worktree add`, which has marks of its own. Or clear these marks with `git bisect reset` and start again, if no other bisect needs them any more.'
+      fix: 'Bisect in a separate worktree, which has marks of its own. Or clear these marks with `git bisect reset` and start again, if no other bisect needs them any more.'
     ignored_files_in_the_way:
       cause: 'This would replace files that only this folder holds. Git ignores them, so no commit has their content{% if paintedwolf.path %}: {{ paintedwolf.path }}{% endif %}.'
       fix: 'Compare each one with the version Git would write. To go on, move it to a new name that Git ignores as well, which `git check-ignore` shows, run the command again, and carry over what the project still needs.'
@@ -104,10 +104,10 @@ x-paintedwolf-reasons:
       fix: 'Run the command in the repository''s top folder.'
     linked_storage_missing:
       cause: 'This repository’s Git storage links to another Git directory that is missing or not a Git directory{% if paintedwolf.path %}: {{ paintedwolf.path }}{% endif %}.'
-      fix: 'Leave the storage as it is and report that the linked Git directory is missing. Files can still be read and edited here. Restore or mount the source repository, or use a checkout made with `git worktree add`.'
+      fix: 'Leave the storage as it is and report that the linked Git directory is missing. Only Git is affected, not the files here. Git works again once that directory is restored or mounted. If the source repository still exists elsewhere, Git also works in a worktree of it.'
     storage_link_not_followed:
       cause: 'This repository’s Git storage contains a link that is not followed. The link comes first, then any parts that would have to link to the same Git directory as it does{% if paintedwolf.path %}: {{ paintedwolf.path }}{% endif %}.'
-      fix: 'Leave the storage as it is and report the paths. Files can still be read and edited here. If the link leads to another repository, a checkout made there with `git worktree add` shares its branches without such links, and Git works in it.'
+      fix: 'Leave the storage as it is and report the paths. Only Git is affected, not the files here. If the link leads to another repository, a worktree of that repository shares its branches without such links, and Git works in it.'
     fetch_head_malformed:
       cause: 'Git''s record of what the last fetch brought could not be read.'
       fix: 'Fetch again, then merge or rebase onto the branch that was fetched.'
