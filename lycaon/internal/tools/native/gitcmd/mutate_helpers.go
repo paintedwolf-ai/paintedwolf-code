@@ -78,7 +78,8 @@ func settleRestoreError(err error, stderr io.Writer, tool string) (toolcontract.
 	if errors.As(err, &precondition) {
 		return settleMutationError(&toolrejection.ToolReject{
 			Code: policycode.GitOperationPrecondition,
-			Data: map[string]any{"reason": precondition.Reason, "paths": precondition.Paths, "path": strings.Join(precondition.Paths[:min(len(precondition.Paths), 80)], ", "), "tool": tool},
+			Data: map[string]any{"reason": precondition.Reason, "paths": precondition.Paths, "path": strings.Join(precondition.Paths[:min(len(precondition.Paths), 80)], ", "), "tool": tool,
+				"git_lfs_content_missing": precondition.Reason == git.ReasonLFSContentMissing},
 		}, toolcontract.EffectNone)
 	}
 	return settleGitError(err, stderr, toolcontract.EffectNone)

@@ -1330,6 +1330,9 @@ host_facts:
  - name: paintedwolf.git_head
    type: string
    diagnostic: true
+ - name: paintedwolf.git_lfs_content_missing
+   type: bool
+   diagnostic: true
  - name: paintedwolf.git_repository
    type: string
    diagnostic: true
