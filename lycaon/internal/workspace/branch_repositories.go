@@ -133,13 +133,11 @@ func (view *branchLayeredView) refsChanged(ctx context.Context, root string, evi
 	}
 	source := privategit.MadeSource{Copied: adapter.CapturedRepositories(view.viewID)}
 	if view.core != nil {
-		changes, err := view.core.EnumerateChanges(true)
+		changes, err := gitChanges(view.core)
 		if err != nil {
 			return false, err
 		}
-		source = heldRepositories(view.core, slices.DeleteFunc(changes, func(change layeredfs.ChangeEntry) bool {
-			return !layeredfs.IsGitMetadataPath(change.Path.Rel)
-		}))
+		source = heldRepositories(view.core, changes)
 	}
 	source.LeftOut = leftOut
 	secondaries := mgr.SecondaryViews(view.viewID)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"maps"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
@@ -21,7 +22,9 @@ type gitHold struct {
 	core *layeredfs.Core
 
 	projects []projectRepository
-	made     []*privategit.MadeRepository
+	// taken has, by view, object files of the worker's repositories from before the hold.
+	taken map[string]*privategit.TakenObjects
+	made  []*privategit.MadeRepository
 }
 
 // projectRepository is a private copy of a repository the project has. key is empty for the primary root's own.
@@ -30,7 +33,8 @@ type projectRepository struct {
 	git         *privategit.HeldGitState
 }
 
-// BeforeHold establishes the repositories, and reads the project's ones of a copied folder. With them read
+// BeforeHold establishes the repositories, copies the objects of those the worker made in a mounted view,
+// and reads the project's ones of a copied folder. With them read
 // before the files, a program that still runs can leave files newer than its last commit, but no commit
 // without its files.
 func (h *gitHold) BeforeHold(ctx context.Context) error {
@@ -40,7 +44,7 @@ func (h *gitHold) BeforeHold(ctx context.Context) error {
 		}
 	}
 	if h.core != nil {
-		return nil
+		return h.takeObjects(ctx)
 	}
 	return h.readProjects(ctx)
 }
@@ -54,6 +58,33 @@ func (h *gitHold) Hold(ctx context.Context, left []layeredfs.ChangeEntry) error 
 		return err
 	}
 	return h.readMade(ctx, heldRepositories(h.core, left))
+}
+
+// takeObjects copies what would take the longest during the hold: a clone can have any size.
+func (h *gitHold) takeObjects(ctx context.Context) error {
+	changes, err := gitChanges(h.core)
+	if err != nil {
+		return err
+	}
+	source := heldRepositories(h.core, changes)
+	if source.LeftOut, err = leavesRepositoriesOut(); err != nil {
+		return err
+	}
+	h.taken = map[string]*privategit.TakenObjects{}
+	for _, id := range h.views() {
+		if h.taken[id], err = h.mgr.TakeObjects(ctx, id, source); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// gitChanges lists the files below .git that a mounted view changed, without reading them.
+func gitChanges(core *layeredfs.Core) ([]layeredfs.ChangeEntry, error) {
+	changes, err := core.EnumerateChangesReading(true, func(string) bool { return false })
+	return slices.DeleteFunc(changes, func(change layeredfs.ChangeEntry) bool {
+		return !layeredfs.IsGitMetadataPath(change.Path.Rel)
+	}), err
 }
 
 // heldRepositories gives the files below .git that a mounted view changed.
@@ -70,7 +101,10 @@ func (h *gitHold) close() {
 	for _, repository := range h.made {
 		repository.Close()
 	}
-	h.projects, h.made = nil, nil
+	for _, objects := range h.taken {
+		objects.Close()
+	}
+	h.projects, h.made, h.taken = nil, nil, nil
 }
 
 func (h *gitHold) views() []string {
@@ -107,6 +141,7 @@ func (h *gitHold) readMade(ctx context.Context, source privategit.MadeSource) er
 	}
 	source.LeftOut = leftOut
 	for _, id := range h.views() {
+		source.Taken = h.taken[id]
 		found, err := h.mgr.MadeRepositories(ctx, id, source, false)
 		if err != nil {
 			return err

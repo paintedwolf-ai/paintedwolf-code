@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,7 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/gitexec"
-	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 )
@@ -275,19 +273,8 @@ func TestRepositoriesOfAHeldViewAreReadWithoutGit(t *testing.T) {
 	gittest.InitCommit(t, own, "own")
 	testutil.FailErr(t, "stage file", os.WriteFile(filepath.Join(own, "staged"), []byte("staged only\n"), 0o644))
 	gittest.Run(t, own, "add", "staged")
-	source := MadeSource{Open: func(entry layeredfs.ChangeEntry) (io.ReadCloser, error) {
-		return os.Open(filepath.Join(own, strings.TrimPrefix(entry.Path.Rel, "own/")))
-	}}
-	testutil.FailErr(t, "list repository", filepath.WalkDir(filepath.Join(own, ".git"), func(name string, d fs.DirEntry, err error) error {
-		if err != nil || !d.Type().IsRegular() {
-			return err
-		}
-		rel, err := filepath.Rel(own, name)
-		source.Held = append(source.Held, layeredfs.ChangeEntry{
-			Kind: layeredfs.EntryRegular, Path: layeredfs.QualifiedPath{RootID: "primary", Rel: "own/" + filepath.ToSlash(rel)},
-		})
-		return err
-	}))
+	var opened []string
+	source := gitFolderSource(t, own, &opened)
 
 	// Git refuses to start here.
 	held := gitexec.WithAgentLaunch(t.Context(), gitexec.AgentLaunch{Plan: exec.HostLaunch("git")})

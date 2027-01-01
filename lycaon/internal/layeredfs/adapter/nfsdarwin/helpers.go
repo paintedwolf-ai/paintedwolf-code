@@ -108,7 +108,7 @@ func addCandidateWithAncestors(candidates map[string]struct{}, rel string) {
 func (a *Adapter) syncMountedRootFiles(ctx context.Context, st *viewState, rootID string, m *rootMount) error {
 	candidates := map[string]struct{}{".": {}}
 	if st.core != nil {
-		changes, err := st.core.EnumerateChanges(false)
+		changes, err := st.core.EnumerateChangesReading(false, func(string) bool { return false })
 		if err != nil {
 			return err
 		}

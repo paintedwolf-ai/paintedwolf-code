@@ -104,7 +104,7 @@ func collectBoundedFlushPaths(st *viewState, rootID string, m *rootMount) ([]str
 		relSet["."] = struct{}{}
 	}
 	if st.core != nil {
-		changes, err := st.core.EnumerateChanges(false)
+		changes, err := st.core.EnumerateChangesReading(false, func(string) bool { return false })
 		if err != nil {
 			return nil, err
 		}
