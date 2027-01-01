@@ -70,7 +70,7 @@ func expectedReaderFactKeySet(t *testing.T, eff *extpacks.EffectiveCatalog) (top
 					sub[table.Name] = true
 				}
 			case "record_operations":
-				for _, name := range RecordOperationFacts() {
+				for _, name := range prompts.RecordOperationFacts() {
 					sub[name] = true
 				}
 			}
