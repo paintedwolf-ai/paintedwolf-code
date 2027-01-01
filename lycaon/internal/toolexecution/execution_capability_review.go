@@ -52,16 +52,13 @@ func (e *ProcessAuthority) reviewExecutionCapabilities(ctx context.Context, tool
 // more than the person has answered for. The new answer holds for the steps
 // that follow.
 func (e *ProcessAuthority) reviewChangedLaunch(ctx context.Context, tool string, args map[string]any, tc *tools.ToolContext) error {
-	changes := tc.LaunchChanges(e.Boundary.actionConfineRequest(ctx, *tc))
-	if len(changes) == 0 {
-		return nil
-	}
-	launch, errs := e.reviewLaunch(ctx, tool, args, tc, changes)
-	if len(errs) > 0 {
-		return errs[0]
-	}
-	tc.AcceptLaunch(launch)
-	return nil
+	return tc.ReviewLaunch(ctx, e.Boundary.actionConfineRequest(ctx, *tc), func(changes []hitl.LaunchChange) (confine.Request, error) {
+		launch, errs := e.reviewLaunch(ctx, tool, args, tc, changes)
+		if len(errs) > 0 {
+			return launch, errs[0]
+		}
+		return launch, nil
+	})
 }
 
 // reviewLaunch asks for each execution capability that tc requests, against

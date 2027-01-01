@@ -101,6 +101,14 @@ var coordinatorOccurrenceGates = map[string]bool{
 	"spawnable_reviewers":              true,
 	"review_followup_attempts":         true,
 	"command_external_changed":         true,
+	// How a finished scan ended, what it changed against the scan before it, and the scans still running.
+	"scan_complete":           true,
+	"scan_partial":            true,
+	"scan_compared":           true,
+	"scan_new_count":          true,
+	"scan_new_critical_count": true,
+	"scan_resolved_count":     true,
+	"scans_running":           true,
 }
 
 type coordinatorGateSite struct {
