@@ -133,11 +133,13 @@ func scopeRank(s Scope) int {
 
 // definition binds a gate to its stages, required producers, and predicate.
 type definition struct {
-	gate             api.ApprovalGate
-	stages           []Stage
-	when             func(Facts) bool
-	requires         Producer
-	predicate        func(Facts) (bool, []Fact, string)
+	gate      api.ApprovalGate
+	stages    []Stage
+	when      func(Facts) bool
+	requires  Producer
+	predicate func(Facts) (bool, []Fact, string)
+	// reasons names each subject of a gate that several can fire at once.
+	reasons          func(Facts) []string
 	posturePredicate func(Facts, Posture) (bool, []Fact, string)
 }
 
@@ -251,6 +253,7 @@ func definitions() []definition {
 			when:      ordinaryAction,
 			requires:  ProducerRule | ProducerLease,
 			predicate: userRule,
+			reasons:   userRuleReasons,
 		},
 		{
 			gate:      api.GateExplicitApprovalRequest,
@@ -348,7 +351,7 @@ func Evaluate(f Facts, p Posture) (Verdict, *Decision) {
 	p = p.known()
 	var fired []api.ApprovalGate
 	citedByGate := make(map[api.ApprovalGate][]Fact)
-	reasonByGate := make(map[api.ApprovalGate]string)
+	reasonsByGate := make(map[api.ApprovalGate][]string)
 	var missing []Fact
 
 	for _, d := range definitions() {
@@ -375,7 +378,11 @@ func Evaluate(f Facts, p Posture) (Verdict, *Decision) {
 		}
 		fired = append(fired, d.gate)
 		citedByGate[d.gate] = append(citedByGate[d.gate], facts...)
-		reasonByGate[d.gate] = reason
+		if d.reasons != nil {
+			reasonsByGate[d.gate] = d.reasons(f)
+		} else if reason != "" {
+			reasonsByGate[d.gate] = []string{reason}
+		}
 	}
 
 	if len(missing) > 0 {
@@ -402,7 +409,7 @@ func Evaluate(f Facts, p Posture) (Verdict, *Decision) {
 	var structured []Reason
 	for _, firedGate := range fired {
 		cited = append(cited, stampFacts(firedGate, citedByGate[firedGate])...)
-		if reason := reasonByGate[firedGate]; reason != "" {
+		for _, reason := range reasonsByGate[firedGate] {
 			segment := string(firedGate) + ":" + reason
 			reasons = append(reasons, segment)
 			if parsed, ok := ParseReasonSegment(segment); ok {
@@ -797,19 +804,27 @@ func mcpUnleased(f Facts) (bool, []Fact, string) {
 }
 
 // userRule fires on an ask the person authored. The host made no risk judgement
-// here, so the card says whose rule it was and what it matched.
+// here, so the card says whose rules they were and what each matched.
 func userRule(f Facts) (bool, []Fact, string) {
-	if f.UserRule == nil || f.Leased {
+	if len(f.UserRules) == 0 || f.Leased {
 		return false, nil, ""
 	}
-	cited := []Fact{
-		fact("rule.pattern", f.UserRule.Pattern, "approval_rules"),
-		fact("rule.category", f.UserRule.Category, "approval_rules"),
+	var cited []Fact
+	for _, rule := range f.UserRules {
+		cited = append(cited, fact("rule.pattern", rule.Pattern, "approval_rules"), fact("rule.category", rule.Category, "approval_rules"))
+		if rule.Subject != "" {
+			cited = append(cited, fact("rule.matched", rule.Subject, "approval_rules"))
+		}
 	}
-	if f.UserRule.Subject != "" {
-		cited = append(cited, fact("rule.matched", f.UserRule.Subject, "approval_rules"))
+	return true, cited, ""
+}
+
+func userRuleReasons(f Facts) []string {
+	out := make([]string, 0, len(f.UserRules))
+	for _, rule := range f.UserRules {
+		out = append(out, rule.Category+":"+rule.Pattern)
 	}
-	return true, cited, f.UserRule.Category + ":" + f.UserRule.Pattern
+	return out
 }
 
 func endpointLabel(e Endpoint) string {
