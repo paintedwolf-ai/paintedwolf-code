@@ -712,7 +712,7 @@
       "branch_instruction": "Keep directing.",
       "category": "recoverable",
       "emit": "guard:coordinator",
-      "summary": "This did not run. While workers hold the changes, this session reads and directs.{% if paintedwolf.open_handles %} Still running in this session: {{ paintedwolf.open_handles }}. An open terminal takes no input here.{% endif %}"
+      "summary": "This did not run. While workers hold the changes, this session does not edit the project’s files.{% if paintedwolf.open_handles %} Still running in this session: {{ paintedwolf.open_handles }}. An open terminal takes no input here.{% endif %}"
     },
     "COORDINATOR_OVERLAY_PATH_READ_FORBIDDEN": {
       "branch_instruction": "Preserve the worker name and result handle. Do not read private worker paths, guess another filesystem route, or restart work merely to inspect changes.",
@@ -1670,7 +1670,7 @@
       "branch_instruction": "Carry the explanation forward",
       "category": "recoverable",
       "emit": "guard:mid_turn_note",
-      "summary": "The user has not received your latest text beside tool calls. The host no longer refuses `wait` over it."
+      "summary": "The user has not received your latest text beside tool calls. The host no longer holds back a wait over it."
     },
     "MKDIR_FILE_EXISTS": {
       "branch_instruction": "Resolve the target conflict before retrying",
@@ -3522,10 +3522,10 @@
       "summary": "The wait ended at once, because nothing more can come from {{ paintedwolf.handle }}."
     },
     "WAIT_HIDDEN_TEXT": {
-      "branch_instruction": "{% if paintedwolf.mid_turn_evidence_unreadable %}Do not rewrite citations to clear this{% else %}Empty text does not clear this. Keep the same wait conditions and add the cited update.{% endif %}",
+      "branch_instruction": "{% if paintedwolf.mid_turn_evidence_unreadable %}Do not rewrite citations to clear this{% else %}Empty text does not clear this. Keep the call as it is and add the cited update.{% endif %}",
       "category": "recoverable",
       "emit": "guard:coordinator",
-      "summary": "`wait` has not started; your latest update is an unpublished draft the user has not received"
+      "summary": "Nothing of this call ran. It would wait, and your latest update is an unpublished draft the user has not received"
     },
     "WAIT_PROBE_SECRET_UNSUPPORTED": {
       "branch_instruction": "Do not reveal or persist the protected value",

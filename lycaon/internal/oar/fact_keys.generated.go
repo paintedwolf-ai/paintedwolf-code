@@ -623,6 +623,7 @@ var (
 	KeyPageKey                                  = NewFactKey[string]("paintedwolf.page_key", oarcore.TypeString)
 	KeyPageLiveIds                              = NewFactKey[[]string]("paintedwolf.page_live_ids", oarcore.TypeListString)
 	KeyPageMeasureUngrounded                    = NewFactKey[bool]("paintedwolf.page_measure_ungrounded", oarcore.TypeBool)
+	KeyParksOnHostCondition                     = NewFactKey[bool]("paintedwolf.parks_on_host_condition", oarcore.TypeBool)
 	KeyParserExpected                           = NewFactKey[string]("paintedwolf.parser_expected", oarcore.TypeString)
 	KeyParserExpectedCloser                     = NewFactKey[bool]("paintedwolf.parser_expected_closer", oarcore.TypeBool)
 	KeyParserExpectedFollowing                  = NewFactKey[bool]("paintedwolf.parser_expected_following", oarcore.TypeBool)
