@@ -29,7 +29,8 @@ type StageEnd struct {
 type StageLease interface {
 	Refusals() confine.SandboxRefusals
 	// OnListening tells of each approved port a process of the stage listens on.
-	OnListening(tell func(port uint16))
+	// look checks for one that was not reported.
+	OnListening(tell func(port uint16)) (look func(context.Context))
 	LineageID() string
 	ObservedHosts() []confine.EgressHost
 	HostsOmitted() int

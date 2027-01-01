@@ -3,7 +3,9 @@ package confine
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -31,6 +33,8 @@ type ActionLease struct {
 	refusals     *refusalFeed
 	settleOnce   sync.Once
 	socketOwners []*socketref.Lease
+	// listenPorts are the ports of the action's listener grant.
+	listenPorts []uint16
 }
 
 // BindAction binds a confinement to one action before it runs. Every confined
@@ -85,7 +89,7 @@ func BindAction(c *Confinement, cmd EgressCommand) (result *ActionLease, failure
 		lease.unwatchRefusals(c)
 		return nil, fmt.Errorf("open action lineage: %w", err)
 	}
-	lease.line = line
+	lease.line, lease.listenPorts = line, slices.Clone(c.LocalListenPorts)
 	c.lineage = line
 	c.LineageID = string(line.ID())
 	refusalWatch.bindLineage(lease.refusalTag, c.LineageID)
@@ -158,12 +162,32 @@ func (l *ActionLease) Refusals() SandboxRefusals {
 
 // OnListening tells of each port named in the action's listener grant once a
 // process of the action listens on it, including those that already do. An
-// action whose reports cannot be read tells of none.
-func (l *ActionLease) OnListening(tell func(port uint16)) {
+// macOS loses kernel reports for seconds at a time, so the returned look reads
+// the sockets of the action's processes and tells of ports not told of yet.
+func (l *ActionLease) OnListening(tell func(port uint16)) (look func(context.Context)) {
 	if l == nil || l.refusals == nil {
-		return
+		return func(context.Context) {}
 	}
 	l.refusals.tellListening(tell)
+	if supervisedRefusalReports() {
+		return func(context.Context) {}
+	}
+	return l.lookForListeners
+}
+
+func (l *ActionLease) lookForListeners(ctx context.Context) {
+	if l.line == nil || l.closed.Load() {
+		return
+	}
+	sockets, err := lineage.OwnedSockets(ctx, l.line.ID())
+	if err != nil {
+		slog.DebugContext(ctx, "read the listeners of an action", "error", err)
+	}
+	for _, socket := range sockets {
+		if socket.Protocol == lineage.ProtocolTCP && socket.Listening && slices.Contains(l.listenPorts, socket.Local.Port()) {
+			l.refusals.listens(socket.Local.Port())
+		}
+	}
 }
 
 // SettledRefusals waits for the kernel's last reports of an ended action, then

@@ -184,6 +184,9 @@ func (r *ProgramRuntime) attend(callCtx context.Context, e *programEvaluation) (
 	e.park.wentOn = e.stages.WentOn
 	e.park.personWait = e.waits.personWait
 	e.ctx = programstages.WithTracker(personwait.WithObserver(e.ctx, e.waits), e.stages)
+	//nolint:contextcheck // A look serves the evaluation, which outlives a parked call.
+	wrote := func() { e.stages.Wrote(e.ctx) }
+	e.stdout.wrote, e.stderr.wrote = wrote, wrote
 	//nolint:contextcheck // Detached evaluation outlives a parked call.
 	go func() {
 		ending.settlement, ending.err = r.finish(e)
@@ -222,6 +225,7 @@ func (r *ProgramRuntime) attend(callCtx context.Context, e *programEvaluation) (
 						continue
 					}
 				}
+				e.stages.Look(callCtx)
 				return r.handOver(callCtx, e, ending, startedAt)
 			}
 		case blocked := <-e.park.parks:

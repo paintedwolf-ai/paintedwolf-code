@@ -7,6 +7,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -376,9 +377,20 @@ func awaitProgramResult(t *testing.T, done <-chan callResult) callResult {
 type listenerLease struct {
 	refusedLease
 	tell chan func(port uint16)
+	// unreported are ports that only a look finds.
+	unreported atomic.Pointer[[]uint16]
 }
 
-func (l listenerLease) OnListening(tell func(port uint16)) { l.tell <- tell }
+func (l *listenerLease) OnListening(tell func(port uint16)) func(context.Context) {
+	l.tell <- tell
+	return func(context.Context) {
+		if found := l.unreported.Load(); found != nil {
+			for _, port := range *found {
+				tell(port)
+			}
+		}
+	}
+}
 
 // A program that listens on every port approved for it is handed over at once.
 // Until then the inline wait holds it, and a call that asked for the end gets the end.
@@ -388,10 +400,12 @@ func TestAProgramIsHandedOverOnceItListensOnEveryApprovedPort(t *testing.T) {
 		listens       []uint16
 		limit         bool
 		untilComplete bool
+		lost          bool
 	}{
 		{name: "every port", listens: []uint16{9000, 8000}},
 		{name: "one of two at the limit", listens: []uint16{9000}, limit: true},
 		{name: "none at the limit", limit: true},
+		{name: "every port and no report", listens: []uint16{8000, 9000}, lost: true},
 		{name: "every port of a call that waits for the end", listens: []uint16{8000, 9000}, untilComplete: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -400,15 +414,22 @@ func TestAProgramIsHandedOverOnceItListensOnEveryApprovedPort(t *testing.T) {
 			f.Runtime.Clock = clock
 			reported, release := make(chan struct{}), make(chan struct{})
 			f.Runtime.Evaluate = func(ctx context.Context, _ commandsurface.ProgramSnapshot, ports commandprogram.EvaluationPorts) (commandprogram.ProgramOutcome, error) {
-				fmt.Fprint(ports.Streams.Output, "serving\n")
-				lease := listenerLease{tell: make(chan func(uint16), 1)}
+				if !tc.lost {
+					fmt.Fprint(ports.Streams.Output, "serving\n")
+				}
+				lease := &listenerLease{tell: make(chan func(uint16), 1)}
 				settle := programstages.Attach(ctx, bgprocess.ProgramStage{
 					Boundary: confine.Boundary{Applied: true}, Lease: lease,
 					Report: confine.Report{ListenGranted: true, ListenPorts: []uint16{8000, 9000}},
 				})
 				tell := <-lease.tell
-				for _, port := range tc.listens {
-					tell(port)
+				if tc.lost {
+					lease.unreported.Store(&tc.listens)
+					fmt.Fprint(ports.Streams.Output, "serving\n")
+				} else {
+					for _, port := range tc.listens {
+						tell(port)
+					}
 				}
 				close(reported)
 				select {

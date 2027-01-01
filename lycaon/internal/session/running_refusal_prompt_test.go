@@ -33,7 +33,7 @@ func (windowLease) Refusals() confine.SandboxRefusals {
 }
 func (windowLease) LineageID() string                   { return "" }
 func (windowLease) ObservedHosts() []confine.EgressHost { return nil }
-func (windowLease) OnListening(func(port uint16))       {}
+func (windowLease) OnListening(func(port uint16)) func(context.Context) { return nil }
 func (windowLease) HostsOmitted() int                   { return 0 }
 
 // A program that works on after refusals puts nothing in front of what the

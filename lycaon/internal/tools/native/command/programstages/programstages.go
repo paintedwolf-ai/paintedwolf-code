@@ -30,6 +30,9 @@ type Tracker struct {
 	onPassed func()
 	// ready holds a signal once the program listens on every approved port.
 	ready chan struct{}
+	// looking is set while a look for listeners runs, and lookAgain once output
+	// came after it began.
+	looking, lookAgain bool
 }
 
 // New tracks a program that no job carries yet.
@@ -57,6 +60,7 @@ type heldStage struct {
 	stage     bgprocess.ProgramStage
 	settle    func(bgprocess.StageEnd) bool
 	listening []uint16
+	look      func(context.Context)
 }
 
 type trackerKey struct{}
@@ -100,7 +104,10 @@ func Attach(ctx context.Context, stage bgprocess.ProgramStage) Settler {
 	held, settle := t.attach(stage)
 	// The lease tells at once of ports that already listen, so the lock is free here.
 	if held != nil && stage.Lease != nil && len(stage.Report.ListenPorts) > 0 {
-		stage.Lease.OnListening(func(port uint16) { t.listens(held, port) })
+		look := stage.Lease.OnListening(func(port uint16) { t.listens(held, port) })
+		t.mu.Lock()
+		held.look = look
+		t.mu.Unlock()
 	}
 	return settle
 }
@@ -128,6 +135,53 @@ func (t *Tracker) listens(held *heldStage, port uint16) {
 	case t.ready <- struct{}{}:
 	default:
 	}
+}
+
+// Wrote looks for listeners that were not reported, now that the program wrote
+// output: a server tends to say that it is up. One look runs at a time.
+func (t *Tracker) Wrote(ctx context.Context) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.looking {
+		t.lookAgain = true
+		return
+	}
+	if len(t.looksLocked()) == 0 {
+		return
+	}
+	t.looking = true
+	go func() {
+		for again := true; again; {
+			t.Look(ctx)
+			t.mu.Lock()
+			again = t.lookAgain && ctx.Err() == nil && len(t.looksLocked()) > 0
+			t.looking, t.lookAgain = again, false
+			t.mu.Unlock()
+		}
+	}()
+}
+
+// Look checks the running stages for listeners that were not reported.
+func (t *Tracker) Look(ctx context.Context) {
+	t.mu.Lock()
+	looks := t.looksLocked()
+	t.mu.Unlock()
+	for _, look := range looks {
+		look(ctx)
+	}
+}
+
+// looksLocked holds the look of each stage without a job that does not listen
+// on all its approved ports yet.
+func (t *Tracker) looksLocked() []func(context.Context) {
+	var looks []func(context.Context)
+	for _, held := range t.held {
+		missing := slices.ContainsFunc(held.stage.Report.ListenPorts, func(port uint16) bool { return !slices.Contains(held.listening, port) })
+		if held.look != nil && missing {
+			looks = append(looks, held.look)
+		}
+	}
+	return looks
 }
 
 // Ready signals that the program may listen on every approved port by now.

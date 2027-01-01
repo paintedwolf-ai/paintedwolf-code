@@ -1,6 +1,7 @@
 package confine_test
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -636,13 +637,14 @@ func TestAnActionTellsOfThePortItListensOn(t *testing.T) {
 	testutil.FailErr(t, "bind action", err)
 	defer lease.Close(t.Context())
 	listening := make(chan uint16, 2)
-	lease.OnListening(func(port uint16) { listening <- port })
+	look := lease.OnListening(func(port uint16) { listening <- port })
 	source := fmt.Sprintf(`
 import socket, sys
 bound, server = socket.socket(), socket.socket()
 bound.bind(("127.0.0.1", %d))
 server.bind(("127.0.0.1", %d))
 server.listen()
+print("up", flush=True)
 sys.stdin.read()
 `, ports[0], ports[1])
 	cmd, cleanup, err := confinetest.Command(t.Context(), self, python, []string{"-c", source}, c)
@@ -650,9 +652,15 @@ sys.stdin.read()
 	defer cleanup()
 	stdin, err := cmd.StdinPipe()
 	testutil.FailErr(t, "open stdin", err)
+	stdout, err := cmd.StdoutPipe()
+	testutil.FailErr(t, "open stdout", err)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	testutil.FailErr(t, "start server", cmd.Start())
+	_, err = bufio.NewReader(stdout).ReadString('\n')
+	testutil.FailErr(t, "wait for the server", err)
+	look(t.Context())
+	look(t.Context())
 	port := testutil.Receive(t, "a listening port", listening)
 	testutil.FailErr(t, "end the server", stdin.Close())
 	if err := cmd.Wait(); err != nil {
