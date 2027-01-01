@@ -47,6 +47,8 @@ Chat scope makes a reference usable by the chat and its workers; project scope b
 
 Values have a recognition floor of four runes, the length of a PIN, shared by the mint path and the screen, so the host never creates a capability the screen could not match. Marking a file never edits it.
 
+Every screen hides the same parts of a value: the whole, and, because a diff or an excerpt shows a key line by line, each of its lines. A line counts from eight characters and only where it stands alone; otherwise the `data:` or `true` of a stored configuration would hide ordinary text. The headings of a key are the same in every key and stay readable. Base64 of a longer text around a value or one of its lines is hidden wherever it stands. In an edited review, each hidden part comes back only at a place that the person left unchanged.
+
 ## Custody
 
 Custody says who supplied a value's current bytes, and so what releasing them requires. The vault entry records it beside the bytes, inside the encrypted document, because a process that can rewrite the metadata store must not be able to relabel a value.
