@@ -73,7 +73,7 @@ func TestCompactionViewFollowsWhatAWriteChanges(t *testing.T) {
 	ctx := t.Context()
 	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
-	result := api.Message{ID: "result", Role: api.MessageRoleTool, ToolResult: &api.ToolResult{ToolCallID: "call", Tool: "command", Output: "original"}}
+	result := api.Message{ID: "result", Role: api.MessageRoleTool, Content: "original", ToolResult: &api.ToolResult{ToolCallID: "call", Tool: "command", Content: "original"}}
 	testutil.FailErr(t, "append history", st.Transcript.AppendMessages(ctx, sess.ID,
 		api.Message{ID: "first", Role: api.MessageRoleUser, Content: "request"}, result,
 		api.Message{ID: "suffix", Role: api.MessageRoleAssistant, Content: "new reply"}))
@@ -97,8 +97,9 @@ func TestCompactionViewFollowsWhatAWriteChanges(t *testing.T) {
 	}
 	filesChanged := true
 	effects, corrected := result, result
-	effects.ToolResult = &api.ToolResult{ToolCallID: "call", Tool: "command", Output: "original", FilesChanged: &filesChanged}
-	corrected.ToolResult = &api.ToolResult{ToolCallID: "call", Tool: "command", Output: "corrected"}
+	effects.ToolResult = &api.ToolResult{ToolCallID: "call", Tool: "command", Content: "original", FilesChanged: &filesChanged}
+	corrected.Content = "corrected"
+	corrected.ToolResult = &api.ToolResult{ToolCallID: "call", Tool: "command", Content: "corrected"}
 	for _, step := range []struct {
 		name            string
 		write           func() error
