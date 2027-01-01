@@ -90,26 +90,13 @@ func TestBuildActiveWorkflowInjectDataUsesRoster(t *testing.T) {
 	}
 }
 
-func TestResolveAgentRosterLaneMismatchCarriesLanes(t *testing.T) {
-	roster := ResolveAgentRoster(spawn.SurfaceImplementDispatch, []string{"implementer", "plan-writer"}, 1, false, true)
-	var found *ExcludedAgent
-	for i := range roster.Excluded {
-		if roster.Excluded[i].Name == "plan-writer" {
-			found = &roster.Excluded[i]
-			break
+// No step starts only one kind of worker. After a writer stopped, a reader can
+// look at what it left.
+func TestEveryStepStartsReadersAndWriters(t *testing.T) {
+	agents := []string{"implementer", "repo-researcher"}
+	for _, surfaceID := range []string{spawn.SurfaceImplementRouting, spawn.SurfaceImplementDispatch, spawn.SurfaceImplementSynthesis} {
+		if roster := ResolveAgentRoster(surfaceID, agents, 1, false, true); !reflect.DeepEqual(roster.Effective, agents) {
+			t.Errorf("%s starts %v, want %v", surfaceID, roster.Effective, agents)
 		}
-	}
-	if found == nil {
-		t.Fatalf("expected plan-writer excluded, got %+v", roster)
-	}
-	if found.Code != policycode.AgentLaneMismatch || found.SurfaceLane == "" || len(found.DeclaredLanes) == 0 {
-		t.Fatalf("lane exclusion missing structured facts: %+v", found)
-	}
-	rows := ExcludedAgentRows(roster.Excluded)
-	if len(rows) != len(roster.Excluded) {
-		t.Fatalf("rows = %d want %d", len(rows), len(roster.Excluded))
-	}
-	if rows[0]["surface_lane"] != found.SurfaceLane {
-		t.Fatalf("row surface_lane = %v want %q", rows[0]["surface_lane"], found.SurfaceLane)
 	}
 }

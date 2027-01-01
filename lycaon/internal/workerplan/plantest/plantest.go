@@ -17,7 +17,7 @@ import (
 
 // Quiet answers every collaborator question for a session with nothing
 // planned: no Blueprint exists, any path is approved and ready, no workflow
-// run is active, no file differs, no command ran and the scan gate is clear.
+// run is active, no command ran and the scan gate is clear.
 type Quiet struct{}
 
 func (Quiet) Get(context.Context, string, string) (*api.Blueprint, error) {
@@ -28,8 +28,6 @@ func (Quiet) ImplementWorkflowReady(context.Context, string, string) (bool, erro
 func (Quiet) AssertRunnable(context.Context, string) error                         { return nil }
 func (Quiet) ActiveBySession(context.Context, string) (*api.WorkflowRun, error)    { return nil, nil }
 func (Quiet) HeadSHA(context.Context, string) (string, error)                      { return "", nil }
-func (Quiet) DiffFromRef(context.Context, string, string, string) (bool, error)    { return false, nil }
-func (Quiet) HasUncommittedDiff(context.Context, string, string) (bool, error)     { return false, nil }
 func (Quiet) CheckSession(context.Context, string, string) error                   { return nil }
 func (Quiet) WorkerJobChecks(context.Context, *api.WorkerTask) (workercompletion.WorkerCompletionProof, error) {
 	return workercompletion.WorkerCompletionProof{}, nil
@@ -43,7 +41,7 @@ func (Quiet) ReadTask(context.Context, string) (*api.WorkerTask, bool, error) {
 func Deps(records *workerrecords.Store) workerplan.Deps {
 	return workerplan.Deps{
 		Records: records, Plans: Quiet{}, Approvals: Quiet{}, WorkflowReady: Quiet{},
-		Runs: Quiet{}, ActiveRuns: Quiet{}, HeadSHA: Quiet{}, GitDiff: Quiet{}, Checks: Quiet{},
+		Runs: Quiet{}, ActiveRuns: Quiet{}, HeadSHA: Quiet{}, Checks: Quiet{},
 		Jobs: Quiet{}, Security: Quiet{},
 		HostDataDir: func(context.Context, string) (string, error) { return "", nil },
 	}

@@ -832,8 +832,6 @@ func (o *overlayOutcomeTracker) Terminal(context.Context, string, string) {
 	o.mu.Unlock()
 }
 
-func (o *overlayOutcomeTracker) Arm(context.Context, string, string) {}
-
 type overlayFailAckQueue struct {
 	*SQLQueue
 	failAck atomic.Bool
@@ -1148,7 +1146,7 @@ func assertOverlayReportRestartBeforeCommit(t *testing.T, ctx context.Context,
 	f.reopen(t)
 	exec := &overlayBarrierExecutor{}
 	tracker := &overlayOutcomeTracker{queue: f.svcs.Queue}
-	bridge := &SessionOutcomeBridge{Workers: tracker, Results: tracker, Closure: tracker}
+	bridge := &SessionOutcomeBridge{Workers: tracker, Results: tracker}
 	poller := NewLocalWorkerPoller(f.svcs.Queue, f.svcs.Queue.reads, exec, DefaultWorkersConfig(), bridge)
 	testutil.FailErr(t, "maintain after restart", poller.maintain(ctx))
 	poller.claimAvailable(ctx)
@@ -1255,7 +1253,7 @@ func TestRestartBoundaryAroundParentProjection(t *testing.T) {
 
 	// Side 1: crash during parent projection (ProjectResult fails before RecordTerminalProof / ack).
 	tracker1 := &overlayOutcomeTracker{queue: f.svcs.Queue, projectErr: errors.New("crash during parent projection")}
-	bridge1 := &SessionOutcomeBridge{Workers: tracker1, Results: tracker1, Closure: tracker1}
+	bridge1 := &SessionOutcomeBridge{Workers: tracker1, Results: tracker1}
 	poller1 := NewLocalWorkerPoller(f.svcs.Queue, f.svcs.Tasks, &overlayBarrierExecutor{}, DefaultWorkersConfig(), bridge1)
 	if err := poller1.Outcomes.DeliverPending(ctx); err == nil {
 		t.Fatal("expected projection failure")
@@ -1279,7 +1277,7 @@ func TestRestartBoundaryAroundParentProjection(t *testing.T) {
 	failAckQ := &overlayFailAckQueue{SQLQueue: f.svcs.Queue}
 	failAckQ.failAck.Store(true)
 	tracker2 := &overlayOutcomeTracker{queue: f.svcs.Queue}
-	bridge2 := &SessionOutcomeBridge{Workers: tracker2, Results: tracker2, Closure: tracker2}
+	bridge2 := &SessionOutcomeBridge{Workers: tracker2, Results: tracker2}
 	poller2 := NewLocalWorkerPoller(failAckQ, failAckQ.reads, &overlayBarrierExecutor{}, DefaultWorkersConfig(), bridge2)
 	if err := poller2.Outcomes.DeliverPending(ctx); err == nil {
 		t.Fatal("expected ack failure")
@@ -1291,7 +1289,7 @@ func TestRestartBoundaryAroundParentProjection(t *testing.T) {
 	// Restart again: pending outcome replays cleanly, marks delivered, and result handle stays intact.
 	f.reopen(t)
 	tracker3 := &overlayOutcomeTracker{queue: f.svcs.Queue}
-	bridge3 := &SessionOutcomeBridge{Workers: tracker3, Results: tracker3, Closure: tracker3}
+	bridge3 := &SessionOutcomeBridge{Workers: tracker3, Results: tracker3}
 	poller3 := NewLocalWorkerPoller(f.svcs.Queue, f.svcs.Tasks, &overlayBarrierExecutor{}, DefaultWorkersConfig(), bridge3)
 	testutil.FailErr(t, "deliverPendingOutcomes after restart 2", poller3.Outcomes.DeliverPending(ctx))
 	if tracker3.projections != 1 || tracker3.proofs != 1 || tracker3.delivered != 1 {

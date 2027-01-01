@@ -10,53 +10,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestObserveProgressReconciliationBeforeDispatch_blocksWhenArmed(t *testing.T) {
-	sess := &api.Session{ID: "root-1"}
-	gc := oar.NewGuardContext()
-	ObserveProgressReconciliationBeforeDispatch(sess, 2, "workers.insert", ProgressClosureBaseline{
-		Unaccounted: []progress.UnaccountedResult{{Handle: "fixer#1"}},
-	}, true, gc)
-	if !hasRejectCode(t, gc, policycode.ProgressReconciliationRequired.String()) {
-		t.Fatalf("want %s in %v", policycode.ProgressReconciliationRequired, gc.Invocation.ArgValidationErrors)
-	}
-}
-
-func TestObserveProgressReconciliationBeforeDispatch_allowsWhenUnarmed(t *testing.T) {
-	sess := &api.Session{ID: "root-1"}
-	gc := oar.NewGuardContext()
-	ObserveProgressReconciliationBeforeDispatch(sess, 1, "workers.insert", ProgressClosureBaseline{}, false, gc)
-	if hasRejectCode(t, gc, policycode.ProgressReconciliationRequired.String()) {
-		t.Fatal("unarmed latch must not observe reject")
-	}
-}
-
-func TestObserveProgressReconciliationBeforeDispatch_allowsRead(t *testing.T) {
-	sess := &api.Session{ID: "root-1"}
-	gc := oar.NewGuardContext()
-	ObserveProgressReconciliationBeforeDispatch(sess, 1, "read", ProgressClosureBaseline{}, true, gc)
-	if hasRejectCode(t, gc, policycode.ProgressReconciliationRequired.String()) {
-		t.Fatal("read must not observe reject")
-	}
-}
-
-func TestObserveProgressReconciliationBeforeDispatch_terminalDocumentStillNeedsAcknowledgement(t *testing.T) {
-	sess := &api.Session{ID: "root-1"}
-	gc := oar.NewGuardContext()
-	ObserveProgressReconciliationBeforeDispatch(sess, 0, "workers.insert", ProgressClosureBaseline{}, true, gc)
-	if !hasRejectCode(t, gc, policycode.ProgressReconciliationRequired.String()) {
-		t.Fatal("document transition bypassed worker acknowledgement")
-	}
-}
-
-func TestObserveProgressReconciliationBeforeDispatch_skipsWorkerChild(t *testing.T) {
-	sess := &api.Session{ID: "child-1", ParentSessionID: "root-1"}
-	gc := oar.NewGuardContext()
-	ObserveProgressReconciliationBeforeDispatch(sess, 1, "workers.insert", ProgressClosureBaseline{}, true, gc)
-	if hasRejectCode(t, gc, policycode.ProgressReconciliationRequired.String()) {
-		t.Fatal("worker child must not observe reject")
-	}
-}
-
 func hasRejectCode(t *testing.T, gc *oar.GuardContext, code string) bool {
 	return oartest.EvaluateHasCode(t, gc, oar.AnchorCoordinatorPreInvoke, code) ||
 		oartest.EvaluateHasCode(t, gc, oar.AnchorToolPreInvoke, code) ||
@@ -68,7 +21,7 @@ func TestProgressReconciliationSuccessorSelectsFromCurrentFacts(t *testing.T) {
 	if pipeline == nil {
 		t.Fatal("stock progress rules failed to load")
 	}
-	baseline := ProgressClosureBaseline{
+	results := &progress.Reconciliation{
 		Settled:     []string{"worker"},
 		Unaccounted: []progress.UnaccountedResult{{Handle: "worker#1"}},
 	}
@@ -76,12 +29,13 @@ func TestProgressReconciliationSuccessorSelectsFromCurrentFacts(t *testing.T) {
 		name                  string
 		openSteps             int
 		tool                  string
-		armed, child, blocked bool
+		waits, child, blocked bool
 	}{
 		{"open checklist", 1, "workers.insert", true, false, true},
 		{"terminal document", 0, "workers.insert", true, false, true},
-		{"unarmed", 1, "workers.insert", false, false, false},
-		{"unarmed zero", 0, "workers.insert", false, false, false},
+		{"nothing waits", 1, "workers.insert", false, false, false},
+		{"nothing waits, terminal document", 0, "workers.insert", false, false, false},
+		{"write", 1, "write", true, false, true},
 		{"read only", 1, "read", true, false, false},
 		{"worker child", 1, "workers.insert", true, true, false},
 	} {
@@ -91,7 +45,11 @@ func TestProgressReconciliationSuccessorSelectsFromCurrentFacts(t *testing.T) {
 				session.ParentSessionID = "root"
 			}
 			facts := oar.NewGuardContext()
-			ObserveProgressReconciliationBeforeDispatch(session, tc.openSteps, tc.tool, baseline, tc.armed, facts)
+			waiting := results
+			if !tc.waits {
+				waiting = nil
+			}
+			ObserveProgressReconciliationBeforeDispatch(session, tc.openSteps, tc.tool, waiting, facts)
 			result, err := pipeline.EvaluateBlock(t.Context(), oar.AnchorCoordinatorPreInvoke, facts)
 			if err != nil {
 				t.Fatalf("stock progress selection failed: %v", err)

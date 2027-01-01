@@ -7,17 +7,11 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/session/progressclosure"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// Compile-time invariant assertions ensuring session domain implementations
-// fulfill the narrow peer contracts declared by the worker package.
-var (
-	_ WorkerResultProjection = (*workeroutcomes.Results)(nil)
-	_ ProgressClosureArm     = (*progressclosure.Service)(nil)
-)
+var _ WorkerResultProjection = (*workeroutcomes.Results)(nil)
 
 type invariantMockSessions struct {
 	task               workeroutcomes.SummaryInput
@@ -27,7 +21,6 @@ type invariantMockSessions struct {
 	projectFailureErr  error
 	terminalProofErr   error
 	proofCalled        bool
-	armCalled          bool
 	terminalParentID   string
 	terminalJobID      string
 	terminalCallsCount atomic.Int32
@@ -53,10 +46,6 @@ func (m *invariantMockSessions) RecordTerminalProof(context.Context, string, str
 	return m.terminalProofErr
 }
 
-func (m *invariantMockSessions) Arm(context.Context, string, string) {
-	m.armCalled = true
-}
-
 func (m *invariantMockSessions) Terminal(_ context.Context, parentID, jobID string) {
 	m.terminalParentID = parentID
 	m.terminalJobID = jobID
@@ -78,7 +67,6 @@ func TestSessionOutcomeBridge_InvariantProjectResultError(t *testing.T) {
 	bridge := &SessionOutcomeBridge{
 		Results: mock,
 		Workers: mock,
-		Closure: mock,
 	}
 
 	err := bridge.OnWorkerComplete(ctx, "job-1", api.WorkerResult{Status: "complete"})
@@ -90,9 +78,6 @@ func TestSessionOutcomeBridge_InvariantProjectResultError(t *testing.T) {
 	}
 	if mock.proofCalled {
 		t.Fatal("RecordTerminalProof must not be called when ProjectResult fails")
-	}
-	if mock.armCalled {
-		t.Fatal("closure must not be armed when ProjectResult fails")
 	}
 }
 
@@ -111,7 +96,6 @@ func TestSessionOutcomeBridge_InvariantRecordTerminalProofError(t *testing.T) {
 	bridge := &SessionOutcomeBridge{
 		Results: mock,
 		Workers: mock,
-		Closure: mock,
 	}
 
 	err := bridge.OnWorkerComplete(ctx, "job-1", api.WorkerResult{Status: "complete"})
@@ -123,9 +107,6 @@ func TestSessionOutcomeBridge_InvariantRecordTerminalProofError(t *testing.T) {
 	}
 	if !mock.proofCalled {
 		t.Fatal("RecordTerminalProof was expected to be called")
-	}
-	if mock.armCalled {
-		t.Fatal("closure must not be armed when RecordTerminalProof fails")
 	}
 }
 
@@ -144,7 +125,6 @@ func TestSessionOutcomeBridge_InvariantProjectFailureError(t *testing.T) {
 	bridge := &SessionOutcomeBridge{
 		Results: mock,
 		Workers: mock,
-		Closure: mock,
 	}
 
 	err := bridge.OnWorkerFailed(ctx, "job-1", errors.New("worker crash"))
@@ -206,10 +186,10 @@ func TestSessionOutcomeBridgeKeepsAnOutcomeWhoseJobCannotBeRead(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			mock := &invariantMockSessions{taskErr: unread}
-			if err := deliver(&SessionOutcomeBridge{Results: mock, Closure: mock, Workers: mock}); !errors.Is(err, unread) {
+			if err := deliver(&SessionOutcomeBridge{Results: mock, Workers: mock}); !errors.Is(err, unread) {
 				t.Fatalf("delivery returned %v", err)
 			}
-			if mock.proofCalled || mock.armCalled {
+			if mock.proofCalled {
 				t.Fatal("the outcome was partly delivered")
 			}
 		})

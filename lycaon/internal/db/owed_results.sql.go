@@ -10,6 +10,17 @@ import (
 	"database/sql"
 )
 
+const clearChecklistResults = `-- name: ClearChecklistResults :exec
+UPDATE owed_results SET checklist_waits = 0
+WHERE session_id = ?1 AND checklist_waits = 1
+`
+
+// A rewind clears the checklist, so it waits for nothing any more.
+func (q *Queries) ClearChecklistResults(ctx context.Context, sessionID string) error {
+	_, err := q.db.ExecContext(ctx, clearChecklistResults, sessionID)
+	return err
+}
+
 const closeOwedResult = `-- name: CloseOwedResult :execrows
 UPDATE owed_results
 SET closed_at = ?1, closed_ref = ?2
@@ -101,6 +112,67 @@ type DeleteSessionScanBindingsCutByRewindParams struct {
 func (q *Queries) DeleteSessionScanBindingsCutByRewind(ctx context.Context, arg DeleteSessionScanBindingsCutByRewindParams) error {
 	_, err := q.db.ExecContext(ctx, deleteSessionScanBindingsCutByRewind, arg.SessionID, arg.AnchorOrd)
 	return err
+}
+
+const listChecklistResults = `-- name: ListChecklistResults :many
+SELECT job.id AS job_id, res.id AS result_id, worker.name AS worker_name, job.agent_type, job.brief,
+       CAST(COALESCE(json_extract(NULLIF(job.result_json, ''), '$.status'), '') AS TEXT) AS status,
+       CAST(COALESCE(json_extract(NULLIF(job.result_json, ''), '$.summary'), '') AS TEXT) AS summary,
+       CAST(owed.closed_ref IS NOT NULL AS INTEGER) AS shown
+FROM owed_results owed
+JOIN worker_jobs job ON job.id = owed.source_id AND job.attempt = owed.attempt
+JOIN worker_rounds this_round ON this_round.job_id = job.id AND this_round.settled_at IS NOT NULL
+JOIN workers worker ON worker.id = this_round.worker_id
+JOIN worker_results res ON res.worker_job_id = job.id
+LEFT JOIN worker_result_dispositions disposition ON disposition.result_id = res.id
+WHERE owed.session_id = ?1 AND owed.kind = 'worker_result' AND owed.checklist_waits = 1
+  AND disposition.accounted_at IS NULL
+ORDER BY owed.opened_at, owed.source_id
+`
+
+type ListChecklistResultsRow struct {
+	JobID      string `json:"job_id"`
+	ResultID   string `json:"result_id"`
+	WorkerName string `json:"worker_name"`
+	AgentType  string `json:"agent_type"`
+	Brief      string `json:"brief"`
+	Status     string `json:"status"`
+	Summary    string `json:"summary"`
+	Shown      int64  `json:"shown"`
+}
+
+// The results a session's checklist waits for, until the session accounts for
+// them.
+func (q *Queries) ListChecklistResults(ctx context.Context, sessionID string) ([]ListChecklistResultsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listChecklistResults, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListChecklistResultsRow
+	for rows.Next() {
+		var i ListChecklistResultsRow
+		if err := rows.Scan(
+			&i.JobID,
+			&i.ResultID,
+			&i.WorkerName,
+			&i.AgentType,
+			&i.Brief,
+			&i.Status,
+			&i.Summary,
+			&i.Shown,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listOpenOwedResults = `-- name: ListOpenOwedResults :many
@@ -309,6 +381,31 @@ type OpenOwedScanResultsParams struct {
 
 func (q *Queries) OpenOwedScanResults(ctx context.Context, arg OpenOwedScanResultsParams) error {
 	_, err := q.db.ExecContext(ctx, openOwedScanResults, arg.OpenedAt, arg.ScanID)
+	return err
+}
+
+const openOwedWorkerResult = `-- name: OpenOwedWorkerResult :exec
+INSERT INTO owed_results (session_id, kind, source_id, attempt, opened_at, checklist_waits)
+VALUES (?1, 'worker_result', ?2, ?3, ?4, EXISTS (
+    SELECT 1 FROM session_progress_items step WHERE step.session_id = ?1 AND step.state = 'pending'
+))
+ON CONFLICT (session_id, kind, source_id, attempt) DO NOTHING
+`
+
+type OpenOwedWorkerResultParams struct {
+	SessionID string `json:"session_id"`
+	SourceID  string `json:"source_id"`
+	Attempt   int64  `json:"attempt"`
+	OpenedAt  string `json:"opened_at"`
+}
+
+func (q *Queries) OpenOwedWorkerResult(ctx context.Context, arg OpenOwedWorkerResultParams) error {
+	_, err := q.db.ExecContext(ctx, openOwedWorkerResult,
+		arg.SessionID,
+		arg.SourceID,
+		arg.Attempt,
+		arg.OpenedAt,
+	)
 	return err
 }
 
