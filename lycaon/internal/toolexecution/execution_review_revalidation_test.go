@@ -289,6 +289,58 @@ func TestAnApprovalOfARecordCommitStaysWithItsFolder(t *testing.T) {
 	}
 }
 
+// withFiles is a service whose requests touch files.
+type withFiles struct {
+	recordcommits.Service
+	files []recordcommits.ActFile
+}
+
+func (s withFiles) Act(r recordrelations.WriteRequest) (recordcommits.Act, error) {
+	act, err := s.Service.Act(r)
+	act.Files = s.files
+	return act, err
+}
+
+// The files of a row are judged as those of any other write: by the rules for
+// their place, and as agent policy. Nothing is applied before the answer.
+func TestTheFilesOfARecordCommitAreJudged(t *testing.T) {
+	kept := settings.ApprovalRule{Category: settings.ApprovalCategoryPath, Pattern: "kept", Effect: settings.ApprovalEffectAsk}
+	denied := settings.ApprovalRule{Category: settings.ApprovalCategoryPath, Pattern: "kept", Effect: settings.ApprovalEffectDeny}
+	for name, c := range map[string]struct {
+		file  string
+		rules []settings.ApprovalRule
+		cards int
+		deny  bool
+	}{
+		"no rule":         {file: "other/a.txt", rules: []settings.ApprovalRule{kept}},
+		"a rule asks":     {file: "kept/a.txt", rules: []settings.ApprovalRule{kept}, cards: 1},
+		"a rule denies":   {file: "kept/a.txt", rules: []settings.ApprovalRule{denied}, deny: true},
+		"agent policy":    {file: "AGENTS.md", cards: 1},
+		"agent workflows": {file: ".paintedwolf/workflows/review.yaml", cards: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newRuledCommit(t, "task", recordcommits.ActFile{Path: c.file, Write: true})
+			testutil.FailErr(t, "set the rules", w.rules.PutProject(w.root, settings.ApprovalConfig{Rules: c.rules}))
+			done := w.commit(t)
+			if c.cards == 1 {
+				w.awaitCard(t, done)
+				if applied := w.bench.Effects(recordcommitstest.Findings, "row"); len(applied) != 0 {
+					t.Fatalf("applied %v before the answer", applied)
+				}
+				w.manager.approve()
+			}
+			select {
+			case <-done:
+			case <-w.manager.requested:
+				t.Fatal("the person was asked again")
+			}
+			if applied := w.bench.Effects(recordcommitstest.Findings, "row"); (len(applied) != 1) != c.deny {
+				t.Fatalf("applied %v: %v", applied, w.outcome)
+			}
+		})
+	}
+}
+
 // ruledCommit is an executor whose one tool commits a row that stands for
 // another tool.
 type ruledCommit struct {
@@ -310,7 +362,7 @@ const (
 	noRule settings.ApprovalEffect = "no rule"
 )
 
-func newRuledCommit(t *testing.T, tool string) *ruledCommit {
+func newRuledCommit(t *testing.T, tool string, files ...recordcommits.ActFile) *ruledCommit {
 	t.Helper()
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "0")
 	stageApprovals(t, settings.ApprovalEffectAsk)
@@ -318,6 +370,7 @@ func newRuledCommit(t *testing.T, tool string) *ruledCommit {
 	w.folder.Store(&w.root)
 	w.bench = recordcommitstest.New(t, "task")
 	w.bench.After = recordcommitstest.Never
+	w.bench.Serve = func(_ string, base recordcommits.Service) recordcommits.Service { return withFiles{base, files} }
 	w.bench.Faults.OnRollback = func() {
 		select {
 		case w.held <- struct{}{}:
@@ -336,7 +389,7 @@ func newRuledCommit(t *testing.T, tool string) *ruledCommit {
 	registry := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register the committing tool", registry.Register(committingTool, func(ctx context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
 		call := w.bench.Store.Begin("task", "call", "task")
-		proposal, err := call.Propose(ctx, "row", findingRow("row", tool), tc.Host.RecordRequests.Admission())
+		proposal, err := call.Propose(ctx, "row", findingRow("row"), tc.Host.RecordRequests.Admission())
 		if err == nil {
 			_, err = call.Commit(ctx, proposal)
 		}
@@ -345,7 +398,7 @@ func newRuledCommit(t *testing.T, tool string) *ruledCommit {
 	}))
 	w.executor = toolexecution.NewExecutor(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), approvals), registry, "implement")
 	w.executor.Records.SetWrites(toolexecution.RecordWrites{
-		Store: w.bench.Store, Relations: recordcommitstest.Relations(), Profiles: boundary,
+		Store: w.bench.Store, Relations: standingFor(tool), Profiles: boundary,
 		Current: func(_ context.Context, tc tools.ToolContext) (tools.ToolContext, error) {
 			tc.Source.Roots = []projectroot.RootRef{{ID: "root", Path: *w.folder.Load(), IsPrimary: true}}
 			return tc, nil
@@ -356,10 +409,19 @@ func newRuledCommit(t *testing.T, tool string) *ruledCommit {
 	return w
 }
 
-func findingRow(name, tool string) []recordrelations.WriteRequest {
+// standingFor is the bench's catalog, whose findings stand for calls of tool.
+func standingFor(tool string) []recordrelations.Relation {
+	return recordcommitstest.Relations(func(specs map[recordrelations.Name]*recordrelations.WriteSpec) {
+		op := &specs[recordrelations.SharedFindings].Operations[0]
+		op.ReleasedTools = []string{tool}
+		op.Approval = recordrelations.RowApproval{Tier: recordrelations.TierReversible, Title: "Save a finding", Text: "{summary}"}
+	})
+}
+
+func findingRow(name string) []recordrelations.WriteRequest {
 	return []recordrelations.WriteRequest{{
 		Relation: recordrelations.SharedFindings, Service: recordcommitstest.Findings, Operation: "shared_findings.insert", Op: recordrelations.RequestInsert,
-		Columns: []string{"summary"}, Values: map[string]any{"finding_id": name, "summary": name}, ID: name, Settles: recordrelations.SettleCommit, Tool: tool,
+		Columns: []string{"summary"}, Values: map[string]any{"finding_id": name, "summary": name}, ID: name, Settles: recordrelations.SettleCommit,
 	}}
 }
 
@@ -376,7 +438,7 @@ func (w *ruledCommit) rule(t *testing.T, effect settings.ApprovalEffect) {
 func (w *ruledCommit) hold(t *testing.T) (release func()) {
 	t.Helper()
 	call := w.bench.Store.Begin("task", "earlier", "task")
-	proposal, err := call.Propose(t.Context(), "earlier", findingRow("earlier", w.tool), recordcommits.Admission{})
+	proposal, err := call.Propose(t.Context(), "earlier", findingRow("earlier"), recordcommits.Admission{})
 	testutil.FailErr(t, "propose the earlier commit", err)
 	pending, err := call.Prepare(t.Context(), proposal, "root", 1)
 	testutil.FailErr(t, "prepare the earlier commit", err)

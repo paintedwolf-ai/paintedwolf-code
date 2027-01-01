@@ -54,14 +54,18 @@ type Service interface {
 	Apply(ctx context.Context, tx *sql.Tx, c Commit, requests []recordrelations.WriteRequest) ([]RowResult, error)
 }
 
-// Act is a request as the call of the tool that its operation is declared to
-// stand for. It states exactly one field.
+// Act is what a person's rules judge a request by. An answer holds for an equal act.
 type Act struct {
-	// Args are the arguments of the call, which its approval shows.
+	// Args say what the act does.
 	Args map[string]any
-	// Unjudged says why an operation that is declared to stand for no tool needs
-	// none, so that no rule can speak of it.
-	Unjudged string
+	// Files are the files that the request reads or changes.
+	Files []ActFile
+}
+
+// ActFile is one file of an act.
+type ActFile struct {
+	Path  string
+	Write bool
 }
 
 // Owed is what earlier commits of a session still ask of one service.
@@ -243,24 +247,18 @@ func (s *Store) Services() []string { return slices.Sorted(maps.Keys(s.services)
 // Serves reports whether the service of that name is bound.
 func (s *Store) Serves(name string) bool { return s.services[name] != nil }
 
-// Act returns the tool that approval rules judge a request by and its arguments,
-// or no name when the operation is declared to stand for none and its service says
-// why. An answer that does not match the declaration is an error.
-func (s *Store) Act(r recordrelations.WriteRequest) (tool string, args map[string]any, err error) {
+// Act returns what approval rules judge a request by. Only a request whose
+// operation is declared as unjudged has none.
+func (s *Store) Act(r recordrelations.WriteRequest) (Act, error) {
 	service, ok := s.services[r.Service]
 	if !ok {
-		return "", nil, &ServiceError{Service: r.Service}
+		return Act{}, &ServiceError{Service: r.Service}
 	}
 	act, err := service.Act(r)
-	switch {
-	case err != nil:
-		return "", nil, err
-	case r.Tool != "" && act.Args != nil && act.Unjudged == "":
-		return r.Tool, act.Args, nil
-	case r.Tool == "" && act.Args == nil && act.Unjudged != "":
-		return "", nil, nil
+	if err == nil && act.Args == nil {
+		err = fmt.Errorf("the service of %s does not say what the act is", r.Operation)
 	}
-	return "", nil, fmt.Errorf("%s of %s stands for tool %q, and its service answers otherwise", r.Op, r.Relation, r.Tool)
+	return act, err
 }
 
 // leaveToCall hands a record's end part to its call when that call is running.

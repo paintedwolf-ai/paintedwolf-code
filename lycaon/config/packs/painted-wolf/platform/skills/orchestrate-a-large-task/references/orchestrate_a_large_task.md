@@ -1,6 +1,6 @@
 # Orchestrate a large task
 
-**Entry check:** use this when the work divides into pieces for several workers. Finish small work of your own before dispatching: while workers run you read and direct, and edits wait for them or go to them.
+**Entry check:** use this when the work divides into pieces for several workers. Finish small work of your own before dispatching: while workers run, edits to the project wait for them or go to them.
 
 Dispatch steps are coordinator-only: workers apply decomposition, dependency, and verification within their assignment and report dispatch needs to the parent.
 
