@@ -53,6 +53,9 @@ type RowGuard struct {
 	Start func(ctx context.Context, sessionID string, args map[string]any, earlier []api.WorkerTask) error
 	// Instruct judges an instruction to an existing worker.
 	Instruct func(ctx context.Context, sessionID string, args map[string]any) error
+	// Rules asks the rules of the posture, the workflow and the project about an
+	// operation with these columns.
+	Rules func(ctx context.Context, sessionID string, op recordrelations.WriteOperation, row map[string]any) error
 }
 
 // NewWorkerRows binds the writes of workers and instructions to the services
@@ -261,6 +264,13 @@ func (w *WorkerRows) Act(r recordrelations.WriteRequest) (recordcommits.Act, err
 		args, err := instructionArgs(r)
 		if err != nil {
 			return recordcommits.Act{}, rowRefusal(r, err)
+		}
+		if len(r.Prepared) > 0 {
+			p, err := decodeInstruction(r)
+			if err != nil {
+				return recordcommits.Act{}, err
+			}
+			args["agent_type"] = p.Agent
 		}
 		return recordcommits.Act{Args: args}, nil
 	case insertWorkerRow:

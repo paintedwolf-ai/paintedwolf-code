@@ -18,6 +18,7 @@ import unittest
 import smoke_capabilities
 import smoke_grading
 import smoke_boundaries
+import plan_rows
 import smoke_workers
 from runtime_checks import project_scans, project_baseline, requested_full_pass
 from progress import save
@@ -198,7 +199,7 @@ class Application:
             if spec.get('prelude'):
                 observed['entry']=flow['entry']=self.wait_for(lambda:self.request('/harness/preparation/'+session,missing=True),
                                                              'worker handoff entry',session)
-            existing=next((step['args'].get('replace') for step in reversed(spec.get('prelude') or []) if step.get('tool')=='update_progress'),None)
+            existing=any(plan_rows.changes_plan(step['args']) for step in spec.get('prelude') or [])
             continuation_progress={o['label']:'done' for o in setup.get('overlays') or [] if o.get('script')}
             if continuation_progress and not existing:
                 smoke_workers.reconcile_progress(self,session,{label:'pending' for label in continuation_progress})

@@ -6,6 +6,7 @@ import sqlite3
 import tempfile
 import unittest
 from unittest.mock import patch
+import plan_rows
 from capture_storage import ledger_path
 from portable_command import cli, harness, observe
 from portable_command.contracts import load_suite
@@ -22,12 +23,27 @@ def create_audit_db(db_path):
         CREATE TABLE invocation_program_revision_pins (program_id TEXT, execution_id TEXT, ordinal INTEGER, role TEXT, mode TEXT, path TEXT);
         CREATE TABLE invocation_program_outputs (id TEXT PRIMARY KEY, program_id TEXT, execution_id TEXT, stream TEXT, reference TEXT, complete INTEGER, redacted INTEGER, preview TEXT, preview_truncated INTEGER, line_count INTEGER, inline_digest TEXT, blob_id TEXT);
         CREATE TABLE invocation_program_publications (program_id TEXT PRIMARY KEY, session_id TEXT, state TEXT, materialized INTEGER);
-        CREATE TABLE invocation_program_progress (execution_id TEXT PRIMARY KEY, program_id TEXT, session_id TEXT, state TEXT, owner_invoked INTEGER, detail_ref TEXT);
+        CREATE TABLE record_commits (session_id TEXT, operation_id TEXT, position INTEGER, tool_call_id TEXT, commit_requests TEXT, commit_outcome TEXT, created_at TEXT);
         CREATE TABLE source_command_windows (id TEXT PRIMARY KEY, session_id TEXT, tool_call_id TEXT, state TEXT);
         CREATE TABLE messages (id TEXT PRIMARY KEY, session_id TEXT, ord INTEGER, role TEXT, tool_result_call_id TEXT, tool_result_json TEXT);
     ''')
     db.commit()
     db.close()
+
+
+def plan_execution(db, program_id):
+    """The sqlite3 command that opens a program and asks for the plan change."""
+    db.execute(
+        "INSERT INTO invocation_program_executions (id,program_id,ordinal,operation_id,native_command,owner,state,effect_certainty) VALUES (?,?,0,'sqlite3','sqlite3','database','completed','completed')",
+        (f'{program_id}-plan', program_id),
+    )
+
+
+def commit_plan(db, session_id, call_id, outcome='applied'):
+    db.execute(
+        "INSERT INTO record_commits VALUES (?,?,0,?,?,?,'2026-01-01T00:00:00Z')",
+        (session_id, f'op-{call_id}', call_id, json.dumps([{'relation': 'plan'}]), json.dumps({'status': outcome})),
+    )
 
 
 class FakeSSE:
@@ -96,14 +112,14 @@ class FakeApp:
         if path == f'/v1/sessions/{self.session_id}':
             return {'id': self.session_id, 'status': 'idle'}
         if path.endswith('/prompts'):
-            self.pending_req = {'pending': True, 'id': 'req-1', 'session_id': self.session_id, 'tools': ['command', 'update_progress']}
+            self.pending_req = {'pending': True, 'id': 'req-1', 'session_id': self.session_id, 'tools': ['command']}
             return {'operation_id': body['operation_id']}
         if path == '/harness/llm/pending':
             return self.pending_req or {'pending': False}
         if path == '/harness/llm/respond':
             self._handle_tool_calls(body['tool_calls'])
             self.turn += 1
-            self.pending_req = {'pending': True, 'id': f'req-{self.turn+1}', 'session_id': self.session_id, 'tools': ['command', 'update_progress']}
+            self.pending_req = {'pending': True, 'id': f'req-{self.turn+1}', 'session_id': self.session_id, 'tools': ['command']}
             return {'ok': True}
         if path.endswith('/invocations'):
             return {'invocations': []}
@@ -115,8 +131,8 @@ class FakeApp:
         db = sqlite3.connect(ledger_path(self.directory))
         for idx, tc in enumerate(calls, start=1):
             cid, name = tc['id'], tc['name']
-            if name == 'update_progress':
-                db.execute("INSERT INTO invocation_receipts VALUES (?,?,?,'update_progress','progress','completed',1)", (f'rcpt-{cid}', self.session_id, cid))
+            if plan_rows.changes_plan(tc['args']):
+                db.execute("INSERT INTO invocation_receipts VALUES (?,?,?,'command','processes','completed',1)", (f'rcpt-{cid}', self.session_id, cid))
                 db.execute("INSERT INTO messages VALUES (?,?,?,'tool',?,?)", (f'msg-{cid}', self.session_id, self.turn * 10 + idx, cid, json.dumps({'outcome': 'completed', 'content': '{}'})))
             elif name == 'command' and self.mode in {'publish', 'missing-pub', 'injected-extra'}:
                 (self.project_root / 'result.txt').write_bytes(b'created\n')
@@ -124,8 +140,9 @@ class FakeApp:
                 if self.mode == 'injected-extra':
                     db.execute("INSERT INTO invocation_receipts VALUES ('rcpt-extra',?,'unissued-call-id','command','processes','completed',1)", (self.session_id,))
                 db.execute("INSERT INTO invocation_programs VALUES ('prog-1','rcpt-cmd','completed',0,'')")
-                if 'progress_update' in (tc.get('args') or {}):
-                    db.execute("INSERT INTO invocation_program_progress VALUES (?,'prog-1',?,'committed',1,'')", (f'prog-exec-{cid}', self.session_id))
+                if 'INTO plan' in tc['args']['command']:
+                    commit_plan(db, self.session_id, cid)
+                    plan_execution(db, 'prog-1')
                 db.execute("INSERT INTO invocation_program_executions VALUES ('ex-1','prog-1',1,'printf','printf','processes','completed','none','','','')")
                 pub_rev = 'rev-1' if self.mode != 'missing-pub' else ''
                 db.execute("INSERT INTO invocation_program_executions VALUES ('ex-2','prog-1',2,'write','>','filesystem','completed','completed','',?,'')", (pub_rev,))
@@ -161,7 +178,6 @@ class PortableCommandHarnessTests(unittest.TestCase):
                 )
             self.assertTrue(res['grade']['passed'])
             self.assertEqual(res['audit']['turn_batches'][0]['batch_plan'], ['command'])
-            self.assertEqual(res['audit']['turn_batches'][0]['envelope_mode'], 'native_command_envelope')
             bundle_path = root / 'export' / 'sanitized-fixture.json'
             self.assertEqual(harness.resolve_case(str(bundle_path))['id'], 'first-mutation')
             for mutate in (
@@ -238,9 +254,9 @@ class PortableCommandHarnessTests(unittest.TestCase):
             'invocation_program_publications': [],
             'invocation_program_revision_pins': [{'execution_id': 'e1', 'role': 'source', 'mode': 'accepted_document', 'path': 'settings.json', 'document_id': 'doc-1', 'document_revision': 2}],
         }
-        r_ok, _, _ = observe._receipt_rows(audit, [], draft_bindings={'settings.json': {'injected': True, 'document_id': 'doc-1', 'revision': 2, 'alias': 'draft-r2'}})
+        r_ok, _, _ = observe._receipt_rows(audit, draft_bindings={'settings.json': {'injected': True, 'document_id': 'doc-1', 'revision': 2, 'alias': 'draft-r2'}})
         self.assertEqual(r_ok[0]['input_revision'], 'draft-r2')
-        r_bad, _, _ = observe._receipt_rows(audit, [], draft_bindings={'settings.json': {'injected': True, 'document_id': 'doc-1', 'revision': 9, 'alias': 'draft-r2'}})
+        r_bad, _, _ = observe._receipt_rows(audit, draft_bindings={'settings.json': {'injected': True, 'document_id': 'doc-1', 'revision': 9, 'alias': 'draft-r2'}})
         self.assertNotIn('input_revision', r_bad[0])
         # Helper executable materialization + literal-null-sink + readonly surface facts.
         with tempfile.TemporaryDirectory() as tmp:
@@ -260,26 +276,26 @@ class PortableCommandHarnessTests(unittest.TestCase):
             self.assertTrue(obs['facts']['typed_null_sink'])
             self.assertTrue(obs['facts']['readonly_profile'])
 
-    def test_structural_wrapper_audit_and_uncorrelated_progress_receipt_flagged(self):
+    def test_structural_wrapper_audit_and_uncorrelated_receipt_flagged(self):
         # Wrapper with an effect is NOT silently excluded; clean wrapper IS audited.
         audit_clean = {
             'invocation_program_executions': [{'id': 'w1', 'program_id': 'p1', 'operation_id': 'program |', 'native_command': '', 'owner': 'processes', 'state': 'completed', 'effect_certainty': 'none'}],
             'invocation_program_publications': [], 'invocation_program_revision_pins': [],
         }
-        r_clean, _, wrappers = observe._receipt_rows(audit_clean, [])
+        r_clean, _, wrappers = observe._receipt_rows(audit_clean)
         self.assertEqual(r_clean, [])
         self.assertEqual(len(wrappers), 1)
         audit_eff = {**audit_clean, 'invocation_program_executions': [dict(audit_clean['invocation_program_executions'][0], effect_certainty='completed')]}
-        r_eff, _, w_eff = observe._receipt_rows(audit_eff, [])
+        r_eff, _, w_eff = observe._receipt_rows(audit_eff)
         self.assertEqual(len(r_eff), 1)
         self.assertEqual(w_eff, [])
-        # Extra uncorrelated standalone update_progress receipt is flagged as unexpected even on a progress_update case.
+        # A receipt of a call nobody issued is unexpected.
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             db_path, log_path, proj = root / 'store.db', root / 'sidecar.log', root / 'proj'
             create_audit_db(db_path)
             db = sqlite3.connect(db_path)
-            db.execute("INSERT INTO invocation_receipts VALUES ('rcpt-uncorr','sess1234','rogue-call','update_progress','progress','completed',1)")
+            db.execute("INSERT INTO invocation_receipts VALUES ('rcpt-uncorr','sess1234','rogue-call','command','processes','completed',1)")
             db.commit()
             db.close()
             log_path.write_text('level=INFO msg="server listening"\nlevel=INFO msg="shutdown signal received"\n')
@@ -301,7 +317,7 @@ class PortableCommandHarnessTests(unittest.TestCase):
             ],
             'invocation_program_publications': [], 'invocation_program_revision_pins': [],
         }
-        rows, _, _ = observe._receipt_rows(audit, [])
+        rows, _, _ = observe._receipt_rows(audit)
         self.assertEqual([(r['operation'], r['outcome']) for r in rows], [
             ('external_exec', 'completed'), ('tar_create', 'completed'), ('tar_extract', 'completed'), ('source', 'rejected'),
         ])
@@ -338,13 +354,16 @@ class PortableCommandHarnessTests(unittest.TestCase):
             def request(self, path, body=None, missing=False, method=None):
                 res = super().request(path, body=body, missing=missing, method=method)
                 if path == '/harness/llm/pending' and isinstance(res, dict) and res.get('pending'):
-                    res['tools'] = ['command', 'update_progress', 'wait', 'command_output']
+                    res['tools'] = ['command', 'wait', 'command_output']
                 return res
             def _handle_tool_calls(self, calls):
                 db = sqlite3.connect(ledger_path(self.directory))
                 for idx, tc in enumerate(calls, start=1):
                     cid, name = tc['id'], tc['name']
-                    if name == 'command':
+                    if plan_rows.changes_plan(tc['args']):
+                        db.execute("INSERT INTO invocation_receipts VALUES (?,?,?,'command','processes','completed',1)", (f'rcpt-{cid}', self.session_id, cid))
+                        res = {'outcome': 'completed', 'content': '{}'}
+                    elif name == 'command':
                         db.execute("INSERT INTO invocation_receipts VALUES ('rcpt-cmd',?,?,'command','processes','running',1)", (self.session_id, cid))
                         db.execute("INSERT INTO invocation_programs VALUES ('prog-1','rcpt-cmd','running',NULL,'')")
                         res = {'outcome': 'completed', 'content': '[command#1]\n' + json.dumps({'program_id': 'prog-1', 'state': 'running', 'handle': 'command-1'})}
@@ -358,9 +377,6 @@ class PortableCommandHarnessTests(unittest.TestCase):
                         cur = (tc.get('args') or {}).get('cursor', 0)
                         body = {'handle': 'command-1', 'cursor': str(cur), 'next_cursor': '3' if (self.resolve and cur == 0) else str(cur), 'running': not self.resolve, 'chunks': ([{'cursor': 0, 'stream': 'stdout', 'text': 'ok\n'}] if (self.resolve and cur == 0) else []), **({'exit_code': 0} if self.resolve else {})}
                         res = {'outcome': 'completed', 'content': json.dumps(body)}
-                    else:
-                        db.execute("INSERT INTO invocation_receipts VALUES (?,?,?,'update_progress','progress','completed',1)", (f'rcpt-{cid}', self.session_id, cid))
-                        res = {'outcome': 'completed', 'content': '{}'}
                     db.execute("INSERT INTO messages VALUES (?,?,?,'tool',?,?)", (f'msg-{cid}', self.session_id, self.turn * 10 + idx, cid, json.dumps(res)))
                 db.commit(); db.close()
         with tempfile.TemporaryDirectory() as tmp:
@@ -373,16 +389,9 @@ class PortableCommandHarnessTests(unittest.TestCase):
             self.assertFalse(to_res['audit']['turn_batches'][0]['handle_await']['terminal'])
             self.assertIn('command_wait_timeout', to_res['audit']['observation_gaps'])
 
-    def test_build_observation_admits_only_declared_progress_evidence_states(self):
-        for state, expected in [
-            ('committed', True),
-            ('rejected', True),
-            ('unknown', True),
-            ('running', False),
-            ('unchanged', False),
-            ('undeclared-state', False),
-        ]:
-            with self.subTest(state=state), tempfile.TemporaryDirectory() as tmp:
+    def test_build_observation_admits_only_declared_plan_outcomes(self):
+        for outcome in ('applied', 'unchanged', 'refused'):
+            with self.subTest(outcome=outcome), tempfile.TemporaryDirectory() as tmp:
                 root = pathlib.Path(tmp)
                 proj = root / 'proj'
                 proj.mkdir()
@@ -393,7 +402,8 @@ class PortableCommandHarnessTests(unittest.TestCase):
                 db = sqlite3.connect(db_path)
                 db.execute("INSERT INTO invocation_receipts VALUES ('rcpt-1','sess1234','c1','command','processes','completed',1)")
                 db.execute("INSERT INTO invocation_programs VALUES ('prog-1','rcpt-1','completed',0,'')")
-                db.execute("INSERT INTO invocation_program_progress VALUES ('prog-exec-1','prog-1','sess1234',?,1,'')", (state,))
+                db.execute("INSERT INTO invocation_program_executions VALUES ('ex-1','prog-1',1,'write','>','filesystem','completed','completed','','rev-1','')")
+                commit_plan(db, 'sess1234', 'c1', outcome)
                 db.execute("INSERT INTO messages VALUES ('m1','sess1234',1,'tool','c1',?)", (json.dumps({'outcome': 'completed', 'content': '{}'}),))
                 db.commit()
                 db.close()
@@ -407,5 +417,5 @@ class PortableCommandHarnessTests(unittest.TestCase):
                     turn_records=[{'program': CASES['literal-null-sink']['turns'][0]['program'], 'command_call_id': 'c1', 'call_ids': ['c1']}],
                     prelude_records=[],
                 )
-                self.assertIs(obs['facts']['progress_and_program_separate'], expected)
-                self.assertIs(obs['facts']['progress_committed_separately'], state == 'committed')
+                self.assertIs(obs['facts']['progress_and_program_separate'], outcome == 'applied')
+                self.assertIs(obs['facts']['progress_committed_separately'], outcome == 'applied')

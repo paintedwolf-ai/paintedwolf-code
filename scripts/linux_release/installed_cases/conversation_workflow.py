@@ -54,6 +54,10 @@ def submit_step(turn, provider, tool, args, used, idle):
     raise ValueError(f"installed workflow {tool} had no matching durable result")
 
 
+def plan_change(statement):
+    return {"command": f"""sqlite3 "$db/records.db" <<'SQL'\n{statement};\nSQL"""}
+
+
 def verify(turn, provider, label, before, idle):
     project = turn.observations["project_id"]
     used = set()
@@ -65,7 +69,7 @@ def verify(turn, provider, label, before, idle):
     token = uuid.uuid4().hex
     path = turn.workspace / "workflow-check.txt"
     path.write_text(token + "\n", encoding="ascii")
-    seed = submit_step(turn, provider, "update_progress", {"replace": [{"label": label}]}, used, idle)
+    seed = submit_step(turn, provider, "command", plan_change(f"INSERT INTO plan(label) VALUES ('{label}')"), used, idle)
     pending = read()
     observations.update(pending=pending)
     observations["steps"].append(seed)
@@ -79,7 +83,8 @@ def verify(turn, provider, label, before, idle):
             WHERE session_id=? AND tool_result_call_id=? AND length(CAST(tool_result_json AS BLOB))<=1048576""",
             (turn.session_id, readback["id"])).fetchone()
     observations["read_exact_marker"] = bool(got and token in (got[0] or ""))
-    done = submit_step(turn, provider, "update_progress", {"update": [{"id": item["id"], "state": "done"}]}, used, idle)
+    row = int(item["id"].removeprefix("p"))
+    done = submit_step(turn, provider, "command", plan_change(f"UPDATE plan SET state = 'done' WHERE id = {row}"), used, idle)
     observations["steps"].append(done)
     finished = read()
     observations["finished"] = finished

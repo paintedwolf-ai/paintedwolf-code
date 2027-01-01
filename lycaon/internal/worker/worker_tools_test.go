@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -263,6 +264,52 @@ func TestAnInstructionToAWorkingWorkerIsQueued(t *testing.T) {
 	testutil.FailErr(t, "instruct", err)
 	if row.Outcome != string(api.WorkerInstructOutcomeQueued) || countJobs(t, f.db) != 1 {
 		t.Fatalf("row = %+v (jobs %d)", row, countJobs(t, f.db))
+	}
+}
+
+// The rules judge an instruction by the agent of its worker, which the row may
+// leave out. One that begins a round needs what a start of that agent needs.
+func TestAnInstructionIsJudgedByItsWorker(t *testing.T) {
+	refused := errors.New("no worker may start here")
+	for name, tc := range map[string]struct {
+		working bool
+		agent   string
+		judged  []string
+	}{
+		"a working worker":   {working: true, judged: []string{"instructions.insert repo-researcher"}},
+		"a further round":    {judged: []string{"instructions.insert repo-researcher", "workers.insert repo-researcher"}},
+		"a round that edits": {agent: "implementer", judged: []string{"instructions.insert implementer", "workers.insert implementer"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newWorkerToolsFixture(t)
+			if tc.working {
+				startRunningRound(t, f, "job-1")
+			} else {
+				f.deliver(t, "job-1")
+			}
+			var judged []string
+			f.rowHost.Rules = &rowRules{judge: func(_ context.Context, _ string, op recordrelations.WriteOperation, row map[string]any) error {
+				judged = append(judged, fmt.Sprintf("%s %v", op.ID, row["agent_type"]))
+				if op.Is(recordrelations.FactStartsWorker) {
+					return refused
+				}
+				return nil
+			}}
+			args := map[string]any{"worker_id": "surveyor", "text": "go on"}
+			if tc.agent != "" {
+				args["agent_type"] = tc.agent
+			}
+			_, err := f.instruct(t, "call-1", args)
+			if tc.working != (err == nil) {
+				t.Errorf("instruct = %v", err)
+			}
+			if !slices.Equal(slices.Compact(judged), tc.judged) {
+				t.Errorf("judged = %v, want %v", judged, tc.judged)
+			}
+			if n := countJobs(t, f.db); n != 1 {
+				t.Errorf("the worker has %d rounds", n)
+			}
+		})
 	}
 }
 

@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+import plan_rows
 from grounding.delivery_log import DeliveryLog, DeliveryRecord
 from grounding.friction_probe import probe_store_db
 
@@ -71,10 +72,8 @@ class WorkerRepairReceipts(unittest.TestCase):
         client.send_prompt.return_value = {"submission_id": "fixture-operation"}
         client.wait_pending.side_effect = [
             {"id": "observe"}, {"id": "draft"}, {"id": "ask-for-tools", "tools": ["request_tools"]},
-            {"id": "checklist", "tools": ["update_progress"]}, {"id": "dispatch", "tools": ["task"]},
-            {"id": "resume", "messages": [
-                {"content": 'Current progress snapshot: {"revision":8,"item_ids":["task-1"],"reconciliation":{"token":"receipt"}}'},
-            ]}, {"id": "closeout"},
+            {"id": "checklist", "tools": ["command"]}, {"id": "dispatch", "tools": ["task"]},
+            {"id": "resume", "messages": []}, {"id": "closeout"},
         ]
         client.request.side_effect = [
             {"pending": True, "id": "child-pending", "session_id": "child"}, {"status": "idle"},
@@ -92,9 +91,8 @@ class WorkerRepairReceipts(unittest.TestCase):
         self.assertEqual(actions["ask-for-tools"][0]["name"], "request_tools")
         self.assertEqual(actions["child-pending"][0]["name"], "complete_leg")
         self.assertEqual(actions["child-pending"][0]["args"]["leg_status"], "blocked")
-        repaired = actions["resume"][0]["args"]
-        self.assertEqual((repaired["expected_revision"], repaired["item_ids"], repaired["reconciliation_token"]),
-                         (8, ["task-1"], "receipt"))
+        self.assertEqual(actions["checklist"][0]["args"], plan_rows.add("Check service.go"))
+        self.assertEqual(actions["resume"][0]["args"], plan_rows.finish("Check service.go"))
 
     def test_coordinator_wake_reads_a_new_receipt_before_resubmission(self):
         client = Mock()

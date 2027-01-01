@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import plan_rows
 from grounding.checker import ProductRecord, check_slot
 from grounding.delivery_log import LineRange
 from grounding.reference_resolver import resolve_citation
@@ -295,7 +296,7 @@ class TestGB03RunnerCoverageAndSharding(unittest.TestCase):
 
                 def run_session(self, **kwargs):
                     sid = kwargs.get("session_id") or f"sess-{len(calls) + 1}"
-                    # Verify no unclosed update_progress tool call is scripted
+                    # Verify no unfinished plan item is scripted
                     for t in kwargs["turns"]:
                         for tc in t.tool_calls:
                             self.assert_not_progress(tc)
@@ -337,8 +338,8 @@ class TestGB03RunnerCoverageAndSharding(unittest.TestCase):
                     return art, info, {}, {}, {}
 
                 def assert_not_progress(self, tc):
-                    if tc["name"] == "update_progress":
-                        raise AssertionError("Unexpected update_progress call")
+                    if plan_rows.changes_plan(tc["args"]):
+                        raise AssertionError("Unexpected plan change")
 
             ctx = FakeCtx()
             rep01, div01 = _run_v03_01(ctx)  # type: ignore[arg-type]
