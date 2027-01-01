@@ -546,7 +546,7 @@ func publishRoleReaderScalars(
 		if err != nil {
 			return err
 		}
-		return publishCoordinatorReaderFacts(coordPub, profiles, surfaceID, offered, requestable, offeredSet, effects, command, schemas, deps)
+		return publishCoordinatorReaderFacts(coordPub, profiles, surfaceID, offered, requestable, offeredSet, effects, schemas, deps)
 	}
 	workerPub, err := pub.ForSource(readerSourceWorkerFacts)
 	if err != nil {
@@ -607,7 +607,6 @@ func publishCoordinatorReaderFacts(
 	offered, requestable []string,
 	offeredSet map[string]bool,
 	effects toolcontract.CommandEffects,
-	command commandFlags,
 	schemas *toolschema.Config,
 	deps *factToolRecorder,
 ) error {
@@ -631,7 +630,6 @@ func publishCoordinatorReaderFacts(
 		}
 		cv = CoordinatorSurfaceCardVars(card, offered, SurfaceReach{
 			ChangesFiles: len(fileChangingTools(offeredSet, effects)) > 0,
-			CommandRuns:  command.mutation || command.externalExec,
 			EveryPath:    toolcontract.SurfaceAdmitsProductWrites(surfaceID) || !sandbox.ScopeSet(scopeData.WriteGlobs),
 		})
 	}
@@ -646,10 +644,8 @@ func publishCoordinatorReaderFacts(
 		PublishReaderScalar(coordPub, ReaderFactSurfaceCardLabel, cv.Label),
 		PublishReaderScalar(coordPub, ReaderFactSurfaceCardRule, cv.Rule),
 		PublishReaderScalar(coordPub, ReaderFactSurfacePublishesText, cv.PublishesText),
-		PublishReaderScalar(coordPub, ReaderFactCardMayEdit, cv.MayEdit),
-		PublishReaderScalar(coordPub, ReaderFactCardMayRun, cv.MayRun),
+		PublishReaderScalar(coordPub, ReaderFactStepWrites, string(cv.Writes)),
 		PublishReaderScalar(coordPub, ReaderFactCardMayDispatch, cv.MayDispatch),
-		PublishReaderScalar(coordPub, ReaderFactCardOnlyTools, cv.OnlyTools),
 		PublishReaderScalar(coordPub, ReaderFactAgentTools, []map[string]any(nil)),
 		PublishReaderScalar(coordPub, ReaderFactWorkerCheckIns, []map[string]any(nil)),
 	)
@@ -688,10 +684,8 @@ func publishWorkerReaderFacts(
 		PublishReaderScalar(workerPub, ReaderFactSurfaceCardLabel, ""),
 		PublishReaderScalar(workerPub, ReaderFactSurfaceCardRule, ""),
 		PublishReaderScalar(workerPub, ReaderFactSurfacePublishesText, false),
-		PublishReaderScalar(workerPub, ReaderFactCardMayEdit, false),
-		PublishReaderScalar(workerPub, ReaderFactCardMayRun, false),
+		PublishReaderScalar(workerPub, ReaderFactStepWrites, ""),
 		PublishReaderScalar(workerPub, ReaderFactCardMayDispatch, false),
-		PublishReaderScalar(workerPub, ReaderFactCardOnlyTools, []string(nil)),
 		PublishReaderScalar(workerPub, ReaderFactAgentTools, toolsCtx),
 		PublishReaderScalar(workerPub, ReaderFactWorkerCheckIns, CheckInVars(CheckIns(slices.Concat(offered, requestable)))),
 	)

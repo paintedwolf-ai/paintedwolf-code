@@ -30,7 +30,6 @@ implement_routing:
   turn_class: open
   card:
     label: orchestrate
-    rule: No product writes this turn.
   exit: none
   prose_finish: true
   publishes_mid_turn_text: true
@@ -46,7 +45,6 @@ implement_dispatch:
   turn_class: orchestration
   card:
     label: orchestrate
-    rule: No product writes this turn.
   exit: none
   publishes_mid_turn_text: true
   floor: [recall, command, python, command_output, plan_from_blueprint, task, worker_cancel, answer_decision, instruct_worker, worker_history, update_progress, promote_overlay, reject_overlay, shelve_overlay, read_findings, read_review, wait, ask_user, submit_verdict]

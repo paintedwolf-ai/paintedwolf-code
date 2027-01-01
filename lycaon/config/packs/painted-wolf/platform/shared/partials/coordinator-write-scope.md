@@ -1,1 +1,1 @@
-{% if profile_has_write_tools %}- **Write:** {% if write_scope_set %}`{{ write_globs|join:"`, `" }}`{% else %}Every project path.{% endif %}{% endif %}
+{% if step_writes %}- **Write:** {% if step_writes == "named" %}`{{ write_globs|join:"`, `" }}`{% else %}Every project path.{% endif %}{% endif %}
