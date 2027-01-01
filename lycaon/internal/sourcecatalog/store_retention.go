@@ -354,6 +354,7 @@ func (c *TreeStores) ReleaseTreeRoot(ctx context.Context, rootPath string) error
 	retirement := c.beginRootRetirement("", rootPath, true, false, false)
 	c.treeLifecycle.Unlock()
 	defer c.closeGate(gate)
+	defer c.places.forget(rootPath)
 	// Include nested stores held by this attachment, after the last tree walk
 	// that could have started another warm.
 	retirement.retireDecls = func() error { return c.declManager().ReleaseRoot(ctx, rootPath) }
@@ -767,6 +768,7 @@ type TreeStores struct {
 	scopes          ScopeProvider
 	sharedStructure sharedStructureCoordinator
 	diagnostic      diagnosticSlot
+	places          rootPlaces
 	coverage        atomic.Pointer[func(CoverageChange)]
 	secretMatcher   atomic.Pointer[secretmatch.Matcher]
 	declOnce        sync.Once

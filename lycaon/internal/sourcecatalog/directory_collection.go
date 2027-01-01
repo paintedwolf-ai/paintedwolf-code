@@ -13,7 +13,7 @@ import (
 )
 
 func collectDirectoryObservation(ctx context.Context, store *indexStore, dir string, cached DirectoryObservation, held DirectoryReadAdmission, demand func() int, consume func(directoryDiscovery) error) (DirectoryObservation, bool, error) {
-	observation := DirectoryObservation{Path: dir, baseSequence: cached.Sequence, Invalidation: store.observationMark(dir), Epoch: repochange.CurrentEpoch(store.root.Path)}
+	observation := DirectoryObservation{Path: dir, baseSequence: cached.Sequence, Invalidation: store.observationMark(dir), Epoch: store.currentEpoch()}
 	root, release, err := acquireObservationRoot(ctx, store)
 	if err != nil {
 		return observation, false, err

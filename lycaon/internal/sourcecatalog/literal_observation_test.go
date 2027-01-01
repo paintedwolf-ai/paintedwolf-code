@@ -20,7 +20,7 @@ func TestFileBloomCannotPublishAcrossAnObservedWrite(t *testing.T) {
 			info, err := os.Stat(filepath.Join(root, "a.txt"))
 			testutil.FailErr(t, "stat observation", err)
 			entry := Entry{Path: "a.txt", Size: info.Size(), Mode: uint32(info.Mode()), Modified: info.ModTime()}
-			cache := newLiteralIndexCache()
+			cache := newLiteralIndexCache(&rootPlaces{})
 			cache.versionOf = fixtureFileVersion
 			entered, resume := make(chan struct{}), make(chan struct{})
 			var release sync.Once
@@ -55,7 +55,7 @@ func TestFileBloomCannotPublishAcrossAnObservedWrite(t *testing.T) {
 }
 
 func TestMissingContentProofAvoidsVersionLookup(t *testing.T) {
-	cache := newLiteralIndexCache()
+	cache := newLiteralIndexCache(&rootPlaces{})
 	entry := Entry{Path: "src/missing.go"}
 	cache.versionOf = func(string, Entry) fspath.FileObservation {
 		t.Fatal("probed a path without a retained content proof")

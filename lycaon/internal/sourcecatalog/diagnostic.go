@@ -640,7 +640,7 @@ func verifyGenerationConsistency(
 		return false
 	}
 
-	afterEpoch := repochange.CurrentEpoch(s.root.Path)
+	afterEpoch := s.currentEpoch()
 	if afterStatus.Instance != pinnedStatus.Instance || afterStatus.Revision != pinnedStatus.Revision {
 		return false
 	}

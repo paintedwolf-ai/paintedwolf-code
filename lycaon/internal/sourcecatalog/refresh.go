@@ -31,6 +31,7 @@ type claimResult struct {
 
 // startBuild claims root's record and starts the build it needs, if any.
 func (c *Catalog) startBuild(ctx context.Context, projectID string, root Root) (Snapshot, *rootBuild) {
+	c.Trees.learnPlaces(root)
 	key := rootKey(projectID, root)
 	claim := c.claim(ctx, key, projectID, []Root{root})
 	if claim.context != nil {

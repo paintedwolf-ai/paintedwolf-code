@@ -243,7 +243,7 @@ func readStructuralCheckpoint(ctx context.Context, reader io.Reader, store *inde
 	defer func() { _ = workspace.close() }()
 	// Restored listings enter the current epoch and invalidation marks; whether
 	// they still hold is decided against the directories themselves.
-	decoder := structuralCheckpointDecoder{builder: builder, workspace: workspace, mark: store.observationMark, epoch: repochange.CurrentEpoch(store.root.Path)}
+	decoder := structuralCheckpointDecoder{builder: builder, workspace: workspace, mark: store.observationMark, epoch: store.currentEpoch()}
 	if err := decoder.records(ctx, input, header.Directories); err != nil {
 		return nil, err
 	}

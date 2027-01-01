@@ -179,7 +179,7 @@ func (s *indexStore) adoptPeerCompletedStructure(ctx context.Context, expected i
 			continue
 		}
 		rootDir, found, err := candidate.directories.Get(ctx, ".")
-		currentEpoch := repochange.CurrentEpoch(s.root.Path)
+		currentEpoch := s.currentEpoch()
 		epochVerified := rootDir.observation.Epoch == currentEpoch || (currentEpoch != (repochange.Epoch{}) && candidate.verifiedEpoch == currentEpoch)
 		if err != nil || !found || !rootDir.observation.Complete || rootDir.observation.Failure != "" ||
 			rootDir.observation.Invalidation < peerFullMark || !epochVerified ||

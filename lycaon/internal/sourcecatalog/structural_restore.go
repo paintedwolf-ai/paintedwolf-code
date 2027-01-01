@@ -12,7 +12,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/pagedview"
-	"github.com/lycaon/lycaon/internal/repochange"
 )
 
 // Matching directory stamps permit reuse; concurrent invalidations take precedence.
@@ -49,7 +48,7 @@ func (s *indexStore) restoreStructure(ctx context.Context) (bool, []string) {
 		return false, nil
 	}
 	loaded := time.Now()
-	verifyEpoch := repochange.CurrentEpoch(s.root.Path)
+	verifyEpoch := s.currentEpoch()
 	stale, err := s.verifyStructuralStamps(ctx, generation)
 	if err != nil {
 		if ctx.Err() == nil {
@@ -66,10 +65,11 @@ func (s *indexStore) restoreStructure(ctx context.Context) (bool, []string) {
 	}
 	defer releasePublication()
 	var releases deferredCloses
+	watched := s.root.sharesStructure()
 	s.mu.Lock()
 	if !s.pins.drained && s.structure.id < headGeneration-1 && s.structure.directories.Len() == 0 {
 		generation.id = s.structure.id + 1
-		if len(stale) == 0 && s.root.sharesStructure() {
+		if len(stale) == 0 && watched {
 			generation.verifiedEpoch = verifyEpoch
 		}
 		if err := s.copySpace.ReserveCopy(generation.copyPlan, defaultTreeStorePolicy().maxBytes); err == nil {

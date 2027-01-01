@@ -152,11 +152,12 @@ func (c *Catalog) markRootStale(rootPath string, advanceRevision bool, paths ...
 	if rootPath == "" {
 		return ""
 	}
+	place := c.Trees.places.learn(rootPath)
 	c.mu.Lock()
 	for _, rec := range c.records {
 		for _, root := range rec.roots {
 			// A subtree generation hears its attached root's changes below it.
-			changed, relevant := treeChangesForRoot(rootPath, root.Path, paths)
+			changed, relevant := c.Trees.places.changesBelow(rootPath, place, root.Path, paths)
 			if !relevant {
 				continue
 			}
