@@ -225,14 +225,16 @@ func DiagnosticFactsFromData(data map[string]any) map[string]any {
 			out["paintedwolf.secret_place_path"] = true
 		case "here_document":
 			out["paintedwolf.secret_place_here_document"] = true
+		case "found_text":
+			out["paintedwolf.secret_place_found_text"] = true
 		case "redirect":
 			out["paintedwolf.secret_place_redirect"] = true
 		case "non_sink_option":
 			out["paintedwolf.secret_place_non_sink_option"] = true
 		}
 	}
-	if cmd, ok := data["native_command"].(string); ok && cmd == "printf" {
-		out["paintedwolf.secret_place_printf"] = true
+	if cmd, ok := data["native_command"].(string); ok && (cmd == "echo" || cmd == "printf") {
+		out["paintedwolf.secret_place_text_command"] = true
 	}
 	if mode, ok := data["session_mode"].(string); ok && mode == "agent" {
 		out["paintedwolf.mode_denied"] = true

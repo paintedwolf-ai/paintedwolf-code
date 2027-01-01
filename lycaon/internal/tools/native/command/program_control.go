@@ -155,6 +155,9 @@ func (d *ProgramDispatcher) invokeHost(ctx context.Context, request commandprogr
 	if len(exactReads) > 0 {
 		(toolcontract.CommandPaths{Reads: exactReads}).Put(arguments)
 	}
+	if request.SecretText {
+		arguments["resolve_secret_references"] = false
+	}
 	if launches {
 		arguments = d.run.nativeArguments(arguments, definition.ReadOnlyFacts().Contract, nil)
 	}
