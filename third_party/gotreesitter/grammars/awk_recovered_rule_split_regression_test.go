@@ -19,7 +19,7 @@ import (
 const (
 	awkRecoveredRuleSplitSourceBytes  = 7392
 	awkRecoveredRuleSplitSourceSHA256 = "f3dd8c811b2ad06c865fb1ad59ac0098fef57bdbb89377ac96ddb4e845f6bfba"
-	awkRecoveredRuleSplitTreeSHA256   = "196e57f1b9f0e1ff6265fdfc64bbd8087e4ca3dddd5cb4c22307618431a9fa34"
+	awkRecoveredRuleSplitTreeSHA256   = "fd068f5c377fc04d76575f2428455b0f2a9fb46e287280ebec46b0f96abb131c"
 )
 
 // The fixture is testdir/T.gawk from onetrueawk/awk at commit
