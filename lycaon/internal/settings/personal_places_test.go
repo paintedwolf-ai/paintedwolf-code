@@ -74,9 +74,10 @@ func TestAPersonalPlaceIsClosedExactlyWhenReadingItAsks(t *testing.T) {
 				}
 				result, err := approvals.Evaluate(t.Context(), action)
 				testutil.FailErr(t, "judge the named file", err)
+				asks := result.Required() && slices.Contains(result.Decision.Gates(), api.GateSensitiveLocation)
 				// A quieted question is still decided and then not shown.
 				_, quiet := approvals.AskQuietLive(scope.ChatSession(), string(api.GateSensitiveLocation)+":user-documents")
-				if asks := result.Required() && !(quiet && place == documents); asks != want {
+				if quieted := quiet && place == documents; (asks && !quieted) != want {
 					t.Errorf("a call that names %s asks = %v, closed = %v", file, asks, want)
 				}
 			}

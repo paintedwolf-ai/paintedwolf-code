@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -20,7 +21,7 @@ func (g *RuleApprovalGate) ClosedPersonalPlaces(ctx context.Context, scope hitl.
 	if len(places) == 0 {
 		return nil
 	}
-	action := hitl.ProposedAction{Scope: scope}
+	action := hitl.ProposedAction{Scope: scope, Invocation: hitl.ActionInvocation{Tool: toolcontract.ToolCommand}}
 	for _, folder := range scope.Folders {
 		if folder.Area {
 			continue
