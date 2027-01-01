@@ -300,7 +300,7 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	}
 	run.launch.environment, err = programEnvironment(tc)
 	if err != nil {
-		return "", endUnstartedProgram(ctx, r, run, err, false)
+		return "", endUnstartedProgram(ctx, r, run, err)
 	}
 	secretBindings, secretBindingLoader := resolveSecretBindings(ctx, r.Executor, tc)
 	ports := buildProgramEvaluationPorts(r.Supervisor, r.clock(), run, paths, dispatcher, memory, secretBindings, secretBindingLoader, tc, stdout, stderr)
@@ -733,17 +733,17 @@ func beginProgramWithObjective(
 		return err
 	}
 	if err := (objective.Settler{Recorder: r.Recorder}).RecordBinding(ctx, binding); err != nil {
-		return endUnstartedProgram(ctx, r, run, err, false)
+		return endUnstartedProgram(ctx, r, run, err)
 	}
 	return nil
 }
 
-// endUnstartedProgram settles an already-recorded program row and abandons its
+// endUnstartedProgram settles a recorded program row and abandons its
 // publication when startup fails before evaluation begins.
-func endUnstartedProgram(ctx context.Context, r *ProgramRuntime, run *programRun, cause error, programAlreadySettled bool) error {
+func endUnstartedProgram(ctx context.Context, r *ProgramRuntime, run *programRun, cause error) error {
 	cleanCtx := context.WithoutCancel(ctx)
 	var interruptErr error
-	if !programAlreadySettled && r != nil && r.Recorder != nil && run != nil {
+	if r != nil && r.Recorder != nil && run != nil {
 		detailRef := invocation.ProgramSourceReference(run.root.Identity.ProgramID)
 		interruptErr = r.Recorder.InterruptProgram(cleanCtx, run.tc.Identity.SessionID, run.root.Identity.ProgramID, detailRef)
 	}
@@ -777,7 +777,7 @@ func (r *ProgramRuntime) beginProgram(ctx context.Context, run *programRun, outp
 		return err
 	}
 	if err := r.Provenance.BeginProgramPublication(ctx, run.tc.Identity.SessionID, run.root.Identity.ProgramID); err != nil {
-		return endUnstartedProgram(ctx, r, run, err, false)
+		return endUnstartedProgram(ctx, r, run, err)
 	}
 	return nil
 }

@@ -27,7 +27,6 @@ var providerSchemaValueKeys = []string{
 // ProjectOptions specifies per-turn narrowing inputs for ProjectToolArgsSchema.
 type ProjectOptions struct {
 	CommandReadOnly     bool
-	CommandHideProgress bool
 	PruneWaitConditions bool
 	WaitConditions      []string
 	AskMode             bool

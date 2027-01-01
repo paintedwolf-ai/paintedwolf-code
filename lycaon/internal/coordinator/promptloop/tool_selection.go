@@ -107,7 +107,6 @@ func projectCoordinatorOffer(plan toolsurface.Plan, surfaceID string, meta tools
 		schema, option = modelcall.ToolSpawnScope, taskAllowlist
 		outMeta = guard.ApplySpawnAllowlistSchema(outMeta, taskAllowlist)
 	case toolcontract.ToolCommand:
-		outMeta = projectCoordinatorCommandProgress(outMeta, plan)
 		if strings.TrimSpace(surfaceID) != "" {
 			effects, err := surfacecatalog.CommandEffects(surfaceID)
 			if err != nil {
