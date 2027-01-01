@@ -26,12 +26,14 @@ func withToolProfileSnapshot(ctx context.Context, snapshot toolProfileSnapshot) 
 	return context.WithValue(ctx, toolProfileSnapshotKey{}, snapshot)
 }
 
+// toolProfileSnapshotFromContext reports no snapshot once an empty one has
+// taken its place.
 func toolProfileSnapshotFromContext(ctx context.Context) (toolProfileSnapshot, bool) {
 	if ctx == nil {
 		return toolProfileSnapshot{}, false
 	}
 	snapshot, ok := ctx.Value(toolProfileSnapshotKey{}).(toolProfileSnapshot)
-	return snapshot, ok
+	return snapshot, ok && snapshot.boundary != nil
 }
 
 // WithActorScope binds the actor and both template inputs together. Database

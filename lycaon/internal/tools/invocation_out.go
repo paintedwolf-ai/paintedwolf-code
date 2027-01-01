@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/sourceref"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -109,7 +111,7 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 	for _, edit := range edits.FileEdits {
 		o.RecordFileEdit(edit)
 	}
-	o.FileEdits, o.FileEditsOmitted = o.omittedFileEdits.Merge(o.FileEdits, o.FileEditsOmitted, &edits.omittedFileEdits, edits.FileEditsOmitted)
+	o.FileEdits, o.OmittedEdits.Count = o.OmittedEdits.Files.Merge(o.FileEdits, o.OmittedEdits.Count, &edits.OmittedEdits.Files, edits.OmittedEdits.Count)
 	o.written.Merge(child.written.Take())
 	// The child keeps them: a job it started can still quote a file it wrote.
 	o.writtenSecrets = append(o.writtenSecrets, child.writtenSecrets...)
@@ -186,9 +188,11 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 	case MergeProgram:
 		o.Facts = o.Facts.Merge(child.Facts)
 		child.Facts.Codes, child.Facts.Feedback = nil, nil
-		o.CommandStarted = o.CommandStarted || child.CommandStarted
-		if child.CommandDeliveryReject != nil {
-			o.CommandDeliveryReject = child.CommandDeliveryReject
+		o.Command.Started = o.Command.Started || child.Command.Started
+		o.ShownFires = append(o.ShownFires, child.ShownFires...)
+		child.ShownFires = nil
+		if child.Command.DeliveryReject != nil {
+			o.Command.DeliveryReject = child.Command.DeliveryReject
 		}
 	}
 }
@@ -220,12 +224,73 @@ func (o *ToolInvocationOut) TakeCommitted() *ToolInvocationOut {
 	return taken
 }
 
+// ShownFire is a subscription fire that a program printed.
+type ShownFire struct {
+	ID string
+	// Release ends its reservation once the result is stored or will not be.
+	Release func()
+	// LeaveWithJob records that the fire is in the output of a job, so the
+	// message that tells the job's end shows it.
+	LeaveWithJob func(ctx context.Context, handle string) error
+}
+
+// FireEnds names fires for the message that shows them.
+func FireEnds(fires []ShownFire) []api.ShownEnd {
+	ends := make([]api.ShownEnd, 0, len(fires))
+	for _, fire := range fires {
+		ends = append(ends, owedresults.KindWatchFire.End(fire.ID))
+	}
+	return ends
+}
+
+// LeaveFiresWithJob leaves fires with the job that printed them and ends their
+// reservations. One that cannot be recorded is told again.
+func LeaveFiresWithJob(ctx context.Context, handle string, fires []ShownFire) {
+	for _, fire := range fires {
+		if fire.LeaveWithJob == nil || handle == "" {
+			continue
+		}
+		if err := fire.LeaveWithJob(ctx, handle); err != nil {
+			slog.WarnContext(ctx, "a subscription's result is told again after the job that printed it", "handle", handle, "error", err)
+		}
+	}
+	ReleaseFires(fires)
+}
+
+// ReleaseFires ends the reservations of fires.
+func ReleaseFires(fires []ShownFire) {
+	for _, fire := range fires {
+		if fire.Release != nil {
+			fire.Release()
+		}
+	}
+}
+
+// AddShownFire records that the result shows a subscription's fire. Storing the
+// result closes the fire.
+func (o *ToolInvocationOut) AddShownFire(fire ShownFire) {
+	o.WithLock(func(o *ToolInvocationOut) { o.ShownFires = append(o.ShownFires, fire) })
+}
+
+// TakeShownFires drains the fires recorded so far. TakeCommitted leaves them:
+// a result that says only that the program still runs shows none.
+func (o *ToolInvocationOut) TakeShownFires() []ShownFire {
+	if o == nil {
+		return nil
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	taken := o.ShownFires
+	o.ShownFires = nil
+	return taken
+}
+
 // moveEditsLocked leaves each file edit with one holder. The omitted files stay known to o, so
 // that a later edit of one is counted as a change of the same file.
 func (o *ToolInvocationOut) moveEditsLocked(taken *ToolInvocationOut) {
 	taken.FileEdits, o.FileEdits = o.FileEdits, nil
-	taken.FileEditsOmitted, o.FileEditsOmitted = o.FileEditsOmitted, 0
-	taken.omittedFileEdits = o.omittedFileEdits.TakeCommitted()
+	taken.OmittedEdits = OmittedFileEdits{Count: o.OmittedEdits.Count, Files: o.OmittedEdits.Files.TakeCommitted()}
+	o.OmittedEdits.Count = 0
 	taken.filesChanged, o.filesChanged = o.filesChanged, false
 	taken.SourceContext, o.SourceContext = o.SourceContext, nil
 	taken.sourceLocations, o.sourceLocations = o.sourceLocations, nil
@@ -238,11 +303,11 @@ func (o *ToolInvocationOut) StoreEditsWith(ctx context.Context, store func(ctx c
 	run := func(ctx context.Context) {
 		edits := &ToolInvocationOut{}
 		o.WithLock(func(o *ToolInvocationOut) {
-			if o.filesChanged || len(o.FileEdits) > 0 || o.FileEditsOmitted != 0 {
+			if o.filesChanged || len(o.FileEdits) > 0 || o.OmittedEdits.Count != 0 {
 				o.moveEditsLocked(edits)
 			}
 		})
-		if edits.filesChanged || len(edits.FileEdits) > 0 || edits.FileEditsOmitted != 0 {
+		if edits.filesChanged || len(edits.FileEdits) > 0 || edits.OmittedEdits.Count != 0 {
 			store(ctx, edits)
 		}
 	}

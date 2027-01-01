@@ -181,11 +181,16 @@ func requireResumes(t *testing.T, source string, after time.Duration) {
 
 func requireResumesIn(t *testing.T, source, cwd string, after time.Duration) {
 	t.Helper()
-	whole := newResumeFixture(t)
+	requireResumesOn(t, newResumeFixture, source, cwd, after)
+}
+
+func requireResumesOn(t *testing.T, start func(*testing.T) *resumeFixture, source, cwd string, after time.Duration) {
+	t.Helper()
+	whole := start(t)
 	parked, _ := whole.parkIn(t, source, cwd)
 	want := whole.end(t, parked)
 
-	f := newResumeFixture(t)
+	f := start(t)
 	first, waited := f.interruptedIn(t, source, cwd, after)
 	if first.Resume.Command == "" {
 		t.Fatalf("%q (cwd=%q) has no resume command: %s", source, cwd, first.Resume.Unavailable)
@@ -243,6 +248,27 @@ func TestInterruptedWaitResumesWithTheTimeLeft(t *testing.T) {
 			requireResumes(t, wait+`; echo "status $?"`, 100*time.Second)
 		})
 	}
+}
+
+// A sleep that the session's limit cuts ends at the limit with its status,
+// also when it was interrupted before.
+func TestInterruptedCutSleepEndsAtTheLimit(t *testing.T) {
+	limited := func(t *testing.T) *resumeFixture {
+		f := newResumeFixture(t)
+		f.Runtime.MaxSleep = func(context.Context, string) time.Duration { return time.Hour }
+		return f
+	}
+	for _, source := range []string{`sleep 7200`, `sleep 1h 1h && echo slept || echo not`, `v=$(sleep 7200)`} {
+		t.Run(source, func(t *testing.T) {
+			requireResumesOn(t, limited, source+`; echo "status $?"`, "", 100*time.Second)
+		})
+	}
+	t.Run("in a loop", func(t *testing.T) {
+		outcome, _ := limited(t).interrupted(t, `i=0; while [ $i -lt 2 ]; do i=$((i+1)); sleep 7200; done`, 100*time.Second)
+		if outcome.Resume.Unavailable != commandprogram.ResumeGapPosition {
+			t.Fatalf("resume = %+v, want %s", *outcome.Resume, commandprogram.ResumeGapPosition)
+		}
+	})
 }
 
 func TestInterruptedProgramResumesWithItsState(t *testing.T) {

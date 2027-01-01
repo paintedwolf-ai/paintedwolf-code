@@ -9,8 +9,8 @@ import (
 
 const coordinationRecordsDir = "internal/coordinationrecords"
 
-// recordReadersCanReportGaps enforces that every reader slot on
-// recordrelations.Readers and every read* method on coordinationrecords.Deps
+// recordReadersCanReportGaps enforces that every slot on
+// recordrelations.Readers that reads rows and every read* method on coordinationrecords.Deps
 // returns ([]Row, []recordrelations.Incomplete, error) so no reader can drop a
 // row without a gap channel.
 func recordReadersCanReportGaps(r *invariants.Run) {
@@ -33,7 +33,7 @@ func recordReadersCanReportGaps(r *invariants.Run) {
 	for i := 0; i < readersStruct.NumFields(); i++ {
 		field := readersStruct.Field(i)
 		sig, ok := field.Type().Underlying().(*types.Signature)
-		if !ok {
+		if !ok || !returnsRows(sig) {
 			continue
 		}
 		checked++
@@ -63,6 +63,16 @@ func recordReadersCanReportGaps(r *invariants.Run) {
 		}
 	}
 	r.Expect(checked, "record reader signatures checked")
+}
+
+// returnsRows reports whether a reader has rows that it could drop. One that
+// returns how far a relation reaches has none.
+func returnsRows(sig *types.Signature) bool {
+	if sig.Results().Len() == 0 {
+		return true
+	}
+	_, ok := sig.Results().At(0).Type().Underlying().(*types.Slice)
+	return ok
 }
 
 func returnsIncompleteSlice(sig *types.Signature, incSlice types.Type) bool {

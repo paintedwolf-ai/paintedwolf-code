@@ -307,13 +307,19 @@ func render(relations []recordrelations.Relation, tables map[recordrelations.Nam
 	fmt.Fprintf(&b, "const OutcomeNoticesUnknown = %q\n\n", outcomeNoticesUnknown)
 	b.WriteString("var compiled = []Relation{\n")
 	for _, r := range relations {
-		reads := ""
+		reads, pattern, watchSuffix := "", "", ""
 		if r.ReadColumns.Declared() {
 			reads = fmt.Sprintf(" ReadColumns: ReadColumns{Identity: %s, Content: %s},", strs(r.ReadColumns.Identity), strs(r.ReadColumns.Content))
 		}
-		fmt.Fprintf(&b, "\t{Name: %s, Database: %q, Kind: %q, FurtherKinds: %s, Owner: %q, ExecutionCapability: %q, RequiresTool: %q, WorkerRows: %q, Evidence: Evidence{Kind: %q, Identity: %s, Content: %s},%s Untrusted: %s, Persistable: %t, Completeness: %q, Subject: %q, Requires: %s, Disambiguates: %s,%s Columns: %s, Arguments: %s, Write: %s},\n",
+		if r.Pattern != "" {
+			pattern = fmt.Sprintf(", Pattern: %q", r.Pattern)
+		}
+		if r.Watch != nil {
+			watchSuffix = ", Watch: " + renderWatch(r.Watch)
+		}
+		fmt.Fprintf(&b, "\t{Name: %s, Database: %q, Kind: %q, FurtherKinds: %s, Owner: %q, ExecutionCapability: %q, RequiresTool: %q, WorkerRows: %q, Evidence: Evidence{Kind: %q, Identity: %s, Content: %s},%s Untrusted: %s, Persistable: %t, Completeness: %q, Subject: %q, Requires: %s, Disambiguates: %s, ReadsFrom: %q%s,%s Columns: %s, Arguments: %s, Write: %s%s},\n",
 			ident(string(r.Name)), r.Database, r.Kind, kinds(r.FurtherKinds), r.Owner, r.ExecutionCapability, r.RequiresTool, r.WorkerRows, r.Evidence.Kind, strs(r.Evidence.Identity), strs(r.Evidence.Content), reads,
-			strs(r.Untrusted), r.Persistable, r.Completeness, r.Subject, requires(r.Requires), requires(r.Disambiguates), presentation(r.Presentation), strs(r.Columns), strs(r.Arguments), writeSpec(r.Write))
+			strs(r.Untrusted), r.Persistable, r.Completeness, r.Subject, requires(r.Requires), requires(r.Disambiguates), r.ReadsFrom, pattern, presentation(r.Presentation), strs(r.Columns), strs(r.Arguments), writeSpec(r.Write), watchSuffix)
 	}
 	b.WriteString("}\n")
 	for _, r := range relations {
@@ -408,13 +414,23 @@ func render(relations []recordrelations.Relation, tables map[recordrelations.Nam
 	for _, r := range relations {
 		id := ident(string(r.Name))
 		fmt.Fprintf(&b, "\t%s func(context.Context, Request) ([]%sRow, []Incomplete, error)\n", id, id)
+		if r.ReadsFrom != "" {
+			fmt.Fprintf(&b, "\t%sBounds func(context.Context) (Bounds, error)\n", id)
+		}
 	}
 	b.WriteString("}\n\nfunc (r *Readers) reader(name Name) reader {\n\tswitch name {\n")
 	for _, r := range relations {
 		id := ident(string(r.Name))
 		fmt.Fprintf(&b, "\tcase %s:\n\t\treturn adapt(%s, r.%s)\n", id, id, id)
 	}
-	b.WriteString("\t}\n\treturn nil\n}\n")
+	b.WriteString("\t}\n\treturn nil\n}\n\n// Bounds reads how far a relation reaches that is read from a number on.\nfunc (r *Readers) Bounds(ctx context.Context, name Name) (Bounds, error) {\n\tif r != nil {\n\t\tswitch name {\n")
+	for _, r := range relations {
+		if r.ReadsFrom != "" {
+			id := ident(string(r.Name))
+			fmt.Fprintf(&b, "\t\tcase %s:\n\t\t\tif r.%sBounds != nil {\n\t\t\t\treturn r.%sBounds(ctx)\n\t\t\t}\n", id, id, id)
+		}
+	}
+	b.WriteString("\t\tdefault:\n\t\t}\n\t}\n\treturn Bounds{}, ErrNoReader\n}\n")
 	return format.Source(b.Bytes())
 }
 
@@ -461,6 +477,74 @@ func requires(list []recordrelations.Require) string {
 		parts[i] = fmt.Sprintf("{Column: %q, From: Source{Relation: %q, Column: %q, Order: %q}}", q.Column, q.From.Relation, q.From.Column, q.From.Order)
 	}
 	return "[]Require{" + strings.Join(parts, ", ") + "}"
+}
+
+func renderWatch(w *recordrelations.Watch) string {
+	if w == nil {
+		return "nil"
+	}
+	var fields []string
+	if w.Kind != "" {
+		fields = append(fields, fmt.Sprintf("Kind: %q", w.Kind))
+	}
+	if w.UnwatchableReason != "" {
+		fields = append(fields, fmt.Sprintf("UnwatchableReason: %q", w.UnwatchableReason))
+	}
+	if len(w.RevisionInputs) > 0 {
+		parts := make([]string, len(w.RevisionInputs))
+		for i, inp := range w.RevisionInputs {
+			parts[i] = fmt.Sprintf("{Store: %q, Table: %q, Contract: %q, ClockColumn: %q, Generated: %t}",
+				inp.Store, inp.Table, inp.Contract, inp.ClockColumn, inp.Generated)
+		}
+		fields = append(fields, "RevisionInputs: []WatchRevisionInput{"+strings.Join(parts, ", ")+"}")
+	}
+	if w.Coalesce != "" {
+		fields = append(fields, fmt.Sprintf("Coalesce: %q", w.Coalesce))
+	}
+	if w.RevisionScope != "" {
+		fields = append(fields, fmt.Sprintf("RevisionScope: %q", w.RevisionScope))
+	}
+	if w.OccurrenceKey != "" {
+		fields = append(fields, fmt.Sprintf("OccurrenceKey: %q", w.OccurrenceKey))
+	}
+	if w.Epoch != "" {
+		fields = append(fields, fmt.Sprintf("Epoch: %q", w.Epoch))
+	}
+	if w.Retention != 0 {
+		fields = append(fields, fmt.Sprintf("Retention: %d", w.Retention))
+	}
+	if w.SinceOpen != nil {
+		fields = append(fields, fmt.Sprintf("SinceOpen: &WatchSinceOpen{EventValue: %q, StateRelation: %q, StateKey: %q, OpenState: %q}",
+			w.SinceOpen.EventValue, w.SinceOpen.StateRelation, w.SinceOpen.StateKey, w.SinceOpen.OpenState))
+	}
+	if len(w.Keys) > 0 {
+		parts := make([]string, len(w.Keys))
+		for i, k := range w.Keys {
+			parts[i] = fmt.Sprintf("{Columns: %s, Stability: %q, Disclosure: %q}", strs(k.Columns), k.Stability, k.Disclosure)
+		}
+		fields = append(fields, "Keys: []WatchKey{"+strings.Join(parts, ", ")+"}")
+	}
+	if len(w.SnapshotScoped) > 0 {
+		fields = append(fields, "SnapshotScoped: "+strs(w.SnapshotScoped))
+	}
+	if len(w.Kinds) > 0 {
+		parts := make([]string, len(w.Kinds))
+		for i, ke := range w.Kinds {
+			inps := "nil"
+			if len(ke.RevisionInputs) > 0 {
+				ip := make([]string, len(ke.RevisionInputs))
+				for j, inp := range ke.RevisionInputs {
+					ip[j] = fmt.Sprintf("{Store: %q, Table: %q, Contract: %q, ClockColumn: %q, Generated: %t}",
+						inp.Store, inp.Table, inp.Contract, inp.ClockColumn, inp.Generated)
+				}
+				inps = "[]WatchRevisionInput{" + strings.Join(ip, ", ") + "}"
+			}
+			parts[i] = fmt.Sprintf("{Kind: %q, RevisionInputs: %s, InapplicableColumns: %s}",
+				ke.Kind, inps, strs(ke.InapplicableColumns))
+		}
+		fields = append(fields, "Kinds: []WatchKindEntry{"+strings.Join(parts, ", ")+"}")
+	}
+	return "&Watch{" + strings.Join(fields, ", ") + "}"
 }
 
 func writeSpec(w *recordrelations.WriteSpec) string {

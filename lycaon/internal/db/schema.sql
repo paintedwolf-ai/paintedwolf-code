@@ -5818,7 +5818,7 @@ CREATE TABLE worker_rounds (
     -- Why a next round called for at settlement was not admitted; '' when none was refused.
     next_refused TEXT NOT NULL DEFAULT '' CHECK (next_refused IN ('',
         -- codegen:WorkerRoundNextRefused:start
-        'spend_limit', 'workflow_stopped', 'approval_withdrawn', 'results_waiting', 'result_unsealed', 'write_overlap', 'instructions_unreadable'
+        'spend_limit', 'workflow_stopped', 'approval_withdrawn', 'results_waiting', 'result_unsealed', 'write_overlap', 'coordination_profile_required', 'instructions_unreadable'
         -- codegen:WorkerRoundNextRefused:end
     )),
     PRIMARY KEY (worker_id, ordinal),
@@ -7104,6 +7104,118 @@ CREATE INDEX IF NOT EXISTS idx_worker_decision_log_child
 CREATE INDEX IF NOT EXISTS idx_worker_decision_log_job
     ON worker_decision_log(job_id, created_at);
 
+CREATE TABLE IF NOT EXISTS watch_table_revisions (
+    table_name TEXT PRIMARY KEY CHECK (table_name != ''),
+    revision INTEGER NOT NULL DEFAULT 0 CHECK (revision >= 0)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS watch_wake_work (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    store TEXT NOT NULL CHECK (store != ''),
+    table_name TEXT NOT NULL CHECK (table_name != ''),
+    project_id TEXT NOT NULL DEFAULT '',
+    folder TEXT NOT NULL DEFAULT '',
+    revision INTEGER NOT NULL CHECK (revision >= 1),
+    created_at TEXT NOT NULL
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_watch_wake_work_store_table ON watch_wake_work(store, table_name, id);
+
+CREATE TABLE IF NOT EXISTS watch_query_subscriptions (
+    saved_objects_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(saved_objects_json)),
+    watch_id TEXT PRIMARY KEY CHECK (watch_id != ''),
+    handle TEXT NOT NULL CHECK (handle != ''),
+    invocation_id TEXT NOT NULL DEFAULT '',
+    project_id TEXT NOT NULL CHECK (project_id != ''),
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    owner_id TEXT NOT NULL DEFAULT '',
+    role TEXT NOT NULL DEFAULT '',
+    visibility_fingerprint TEXT NOT NULL DEFAULT '',
+    root_id TEXT NOT NULL DEFAULT '',
+    baseline_id TEXT NOT NULL DEFAULT '',
+    included_results_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(included_results_json)),
+    sql_text TEXT NOT NULL CHECK (sql_text != ''),
+    database_operand TEXT NOT NULL DEFAULT '',
+    mode TEXT NOT NULL CHECK (mode IN (
+        -- values:internal/sqlshape.Mode
+        'satisfied', 'change', 'occurrence'
+    )),
+    params_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(params_json)),
+    attached_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(attached_json)),
+    on_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(on_json)),
+    keys_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(keys_json)),
+    since TEXT NOT NULL DEFAULT '',
+    repeat INTEGER NOT NULL DEFAULT 0 CHECK (repeat IN (0, 1)),
+    delivery_mode TEXT NOT NULL DEFAULT 'wake' CHECK (delivery_mode IN (
+        -- values:internal/watch/queryengine.DeliveryMode
+        'collect', 'wake', 'wait'
+    )),
+    expires_at TEXT NOT NULL DEFAULT '',
+    standing INTEGER NOT NULL DEFAULT 0 CHECK (standing IN (0, 1)),
+    state TEXT NOT NULL CHECK (state IN (
+        -- values:internal/watch/queryengine.SubscriptionState
+        'reconciling', 'waiting_for_completeness', 'armed', 'terminal'
+    )),
+    paused INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1)),
+    -- Set when a turn was held back because the session has too much unread.
+    held INTEGER NOT NULL DEFAULT 0 CHECK (held IN (0, 1)),
+    terminal_reason TEXT NOT NULL DEFAULT '',
+    position_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(position_json)),
+    complete INTEGER NOT NULL DEFAULT 0 CHECK (complete IN (0, 1)),
+    armed INTEGER NOT NULL DEFAULT 1 CHECK (armed IN (0, 1)),
+    multiset_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(multiset_json)),
+    keyed_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(keyed_json)),
+    result_digest TEXT NOT NULL DEFAULT '',
+    occurrence_epoch TEXT NOT NULL DEFAULT '',
+    examined_through INTEGER NOT NULL DEFAULT 0 CHECK (examined_through >= 0),
+    delivered_through INTEGER NOT NULL DEFAULT 0 CHECK (delivered_through >= 0),
+    pending_occ_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(pending_occ_json)),
+    consecutive_sql_failures INTEGER NOT NULL DEFAULT 0 CHECK (consecutive_sql_failures >= 0),
+    anchor_time TEXT NOT NULL,
+    last_eval_id INTEGER NOT NULL DEFAULT 0 CHECK (last_eval_id >= 0),
+    last_boot_id TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX IF NOT EXISTS idx_watch_query_subscriptions_project ON watch_query_subscriptions(project_id, state);
+CREATE INDEX IF NOT EXISTS idx_watch_query_subscriptions_session ON watch_query_subscriptions(session_id);
+
+CREATE TABLE IF NOT EXISTS watch_query_retained_bodies (
+    handle TEXT PRIMARY KEY CHECK (handle != ''),
+    watch_id TEXT NOT NULL REFERENCES watch_query_subscriptions(watch_id) ON DELETE CASCADE,
+    body_json TEXT NOT NULL CHECK (json_valid(body_json)),
+    expires_at TEXT NOT NULL,
+    created_at TEXT NOT NULL
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX IF NOT EXISTS idx_watch_query_retained_bodies_watch ON watch_query_retained_bodies(watch_id);
+
+CREATE TABLE IF NOT EXISTS watch_query_deliveries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    presentation_id TEXT NOT NULL UNIQUE CHECK (presentation_id != ''),
+    watch_id TEXT NOT NULL REFERENCES watch_query_subscriptions(watch_id) ON DELETE CASCADE,
+    handle TEXT NOT NULL CHECK (handle != ''),
+    session_id TEXT NOT NULL DEFAULT '',
+    owner_id TEXT NOT NULL DEFAULT '',
+    visibility_fingerprint TEXT NOT NULL DEFAULT '',
+    envelope_json TEXT NOT NULL CHECK (json_valid(envelope_json)),
+    row_bytes INTEGER NOT NULL DEFAULT 0 CHECK (row_bytes >= 0),
+    created_at TEXT NOT NULL,
+    -- Null until the engine offered it to its reader.
+    offered_at TEXT,
+    -- The job whose output holds it. The message that tells the job's end shows it.
+    job_handle TEXT NOT NULL DEFAULT '',
+    -- Set with the message that shows it, in the same transaction.
+    shown_at TEXT,
+    shown_ref TEXT,
+    CHECK ((shown_at IS NULL) = (shown_ref IS NULL)),
+    CHECK (shown_at IS NULL OR offered_at IS NOT NULL)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_watch_query_deliveries_open ON watch_query_deliveries(handle, id) WHERE shown_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_watch_query_deliveries_unread ON watch_query_deliveries(session_id) WHERE shown_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_watch_query_deliveries_watch ON watch_query_deliveries(watch_id);
+CREATE INDEX IF NOT EXISTS idx_watch_query_deliveries_shown_ref ON watch_query_deliveries(session_id, shown_ref) WHERE shown_ref IS NOT NULL;
 -- One row for each SQL commit that asked the host to change session records.
 CREATE TABLE IF NOT EXISTS record_commits (
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
@@ -7153,7 +7265,7 @@ CREATE TABLE owed_results (
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     kind TEXT NOT NULL CHECK (kind IN (
         -- values:internal/owedresults.Kind
-        'worker_result', 'worker_question', 'scan', 'process'
+        'worker_result', 'worker_question', 'scan', 'process', 'watch_fire'
     )),
     source_id TEXT NOT NULL CHECK (source_id != ''),
     attempt INTEGER NOT NULL DEFAULT 0 CHECK (attempt >= 0),
@@ -7170,3 +7282,23 @@ CREATE TABLE owed_results (
 
 CREATE INDEX idx_owed_results_open ON owed_results(session_id, opened_at) WHERE closed_at IS NULL;
 CREATE INDEX idx_owed_results_closed_ref ON owed_results(session_id, closed_ref) WHERE closed_ref IS NOT NULL;
+
+-- The unread fires in the output of a job that runs or whose end the session is
+-- still owed. Once neither holds, no message will show them with the job.
+CREATE VIEW IF NOT EXISTS watch_fires_with_job AS
+SELECT fire.presentation_id
+FROM watch_query_deliveries fire
+WHERE fire.job_handle != '' AND fire.shown_at IS NULL AND (
+    EXISTS (SELECT 1 FROM process_runs run WHERE run.handle = fire.job_handle AND run.outcome IS NULL)
+    OR EXISTS (SELECT 1 FROM owed_results owed WHERE owed.session_id = fire.session_id AND owed.kind = 'process' AND owed.source_id = fire.job_handle AND owed.closed_at IS NULL)
+);
+
+-- The fires of --deliver wake subscriptions that a session was not told of. Its
+-- workers read theirs with wait.
+CREATE VIEW IF NOT EXISTS watch_fires_owed_turn AS
+SELECT fire.session_id, fire.presentation_id
+FROM watch_query_deliveries fire
+JOIN owed_results owed
+  ON owed.session_id = fire.session_id AND owed.kind = 'watch_fire' AND owed.source_id = fire.presentation_id
+WHERE fire.owner_id = fire.session_id AND owed.starts_turn = 1 AND owed.closed_at IS NULL AND fire.offered_at IS NOT NULL AND fire.shown_at IS NULL
+  AND fire.presentation_id NOT IN (SELECT presentation_id FROM watch_fires_with_job);

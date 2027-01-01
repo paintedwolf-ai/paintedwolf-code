@@ -24,7 +24,6 @@ import (
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/evidence"
-	"github.com/lycaon/lycaon/internal/fileedit"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/osprocess"
@@ -95,6 +94,14 @@ type Retrieval struct {
 	MCP    *evidence.MCPContent
 }
 
+// CommandOutcome says what a program that was evaluated did.
+type CommandOutcome struct {
+	// Started records whether any operation started.
+	Started bool
+	// DeliveryReject records a refused output delivery after evaluation.
+	DeliveryReject *toolrejection.ToolReject
+}
+
 // ToolInvocationOut collects host-side invocation outputs.
 type ToolInvocationOut struct {
 	// DisplaySubject names the resolved target before durable secret screening.
@@ -103,6 +110,9 @@ type ToolInvocationOut struct {
 	mu              sync.Mutex
 	sourceLocations map[string]struct{}
 	SourceContext   *api.SourceContext
+	// ShownFires lists the subscription fires the result shows. They cross to
+	// the call with the program's own result.
+	ShownFires []ShownFire
 	// ChangedFiles tracks observed completed file effect paths in effect order,
 	// capped in memory at MaxChangedFiles with overflow spilled to an anonymous spool.
 	ChangedFiles ChangedFilesState
@@ -122,10 +132,8 @@ type ToolInvocationOut struct {
 	Completion       *api.ToolCompletion
 	OverlayPromotion *api.OverlayPromotion
 	// FileEdits holds the call's text changes, one per file.
-	FileEdits []api.FileEditSnapshot
-	// FileEditsOmitted counts text changes past the bounds of FileEdits.
-	FileEditsOmitted int
-	omittedFileEdits fileedit.Omitted
+	FileEdits    []api.FileEditSnapshot
+	OmittedEdits OmittedFileEdits
 	// written follows the call's text files for the syntax check.
 	written syntaxhealth.Written
 	// writtenSecrets are the values that those texts were written with.
@@ -148,10 +156,8 @@ type ToolInvocationOut struct {
 	planItemCompleted        atomic.Bool
 	// storeEdits is set once the call of a program has returned.
 	storeEdits atomic.Pointer[func(context.Context)]
-	// CommandStarted records whether any operation started in the program.
-	CommandStarted bool
-	// CommandDeliveryReject records a refused output delivery after evaluation.
-	CommandDeliveryReject *toolrejection.ToolReject
+	// Command is what the evaluated program did beside its receipt.
+	Command CommandOutcome
 	// SourceDeliveries lists the source deliveries confirmed during the call.
 	SourceDeliveries []SourceDeliveryTag
 	// RecordDeliveries is what the call showed of the host's records.
@@ -551,6 +557,8 @@ type InvocationHost struct {
 	// ChildWorkerSessions maps each authoritative descendant worker ID to its paired
 	// child session ID (empty when no child session is bound).
 	ChildWorkerSessions map[string]string `json:"-"`
+	// CoordinationOpen reports outstanding work for this invocation's actor.
+	CoordinationOpen func(context.Context) (bool, error) `json:"-"`
 }
 
 // InvocationSocket carries socket permits.

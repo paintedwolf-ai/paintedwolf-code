@@ -44,8 +44,8 @@ const (
 	// RecordsFilterRequired is a record read without a value its relation
 	// requires.
 	RecordsFilterRequired ErrorKind = "records_filter_required"
-	// RecordsNotAvailable is a read of a withheld relation or a refused scope
-	// widening.
+	// RecordsNotAvailable is a read of a withheld relation or one without a
+	// reader, or a refused scope widening.
 	RecordsNotAvailable ErrorKind = "records_not_available"
 	RecordsCopyRefused  ErrorKind = "records_copy_refused"
 	// RecordsCoded is a refusal that a record reader raises with a code of its

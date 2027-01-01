@@ -371,14 +371,8 @@ func TestQuietRoundsReadsQueueProgressAndPendingApprovals(t *testing.T) {
 	})
 	testutil.FailErr(t, "enqueue worker", err)
 
-	quietBuilder := &serveBuilder{
-		storage:       persistence.Runtime{Database: store},
-		workerRuntime: app.Workers,
-		sessions:      app.Sessions,
-		worker:        workerCoordination{cfg: worker.DefaultWorkersConfig()},
-	}
-	quiet := quietBuilder.quietRounds()
-	blocked := quietBuilder.blockedPrerequisites()
+	quiet := newQuietRounds(store, app.Workers.Tasks, app.Sessions, worker.DefaultWorkersConfig())
+	blocked := newBlockedPrerequisites(store, app.Sessions)
 	blockedList, err := blocked.List(t.Context(), "")
 	testutil.FailErr(t, "list blocked prerequisites", err)
 	if len(blockedList) != 0 {

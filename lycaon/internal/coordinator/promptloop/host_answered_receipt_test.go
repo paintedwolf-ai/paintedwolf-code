@@ -326,10 +326,10 @@ func TestInvocationSettlementMatchesEffectsAndRefusal(t *testing.T) {
 				tc.Effects.Out.CommandProgram = &api.CommandProgramReceipt{
 					ID: "program", ParentReceiptID: tc.Invocation.ID, State: want.programState, StopCode: want.code.String(), StatusCode: &status,
 				}
-				tc.Effects.Out.CommandStarted = want.programStarted
+				tc.Effects.Out.Command.Started = want.programStarted
 				if want.deliveryReject {
 					tc.Effects.Out.CommandProgram.StopCode = ""
-					tc.Effects.Out.CommandDeliveryReject = &toolrejection.ToolReject{Code: want.code, Data: map[string]any{"maximum": 8}}
+					tc.Effects.Out.Command.DeliveryReject = &toolrejection.ToolReject{Code: want.code, Data: map[string]any{"maximum": 8}}
 				}
 				return "fixture command outcome", nil
 			}))

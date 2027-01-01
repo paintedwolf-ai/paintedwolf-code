@@ -48,19 +48,16 @@ type ReaderContext struct {
 	Tx     *sql.Tx
 	Reach  recordrelations.Reach
 	Guards GuardFacts
+	Clock  Clock
 	// Content reads what a check is about, as this reader sees it now.
 	Content progress.ContentNow
-	Now     func() time.Time
-	// DefaultZone is the host's IANA zone name, for calendar reads that name no
-	// zone. Empty means that the host does not say which zone it uses.
-	DefaultZone string
 }
 
 func (rc ReaderContext) nowUTC() time.Time {
-	if rc.Now != nil {
-		return rc.Now().UTC()
+	if rc.Clock.Now.IsZero() {
+		return time.Now().UTC()
 	}
-	return time.Now().UTC()
+	return rc.Clock.Now.UTC()
 }
 
 func (rc ReaderContext) sessionID() string {
@@ -80,12 +77,21 @@ func BindReaders(readers *recordrelations.Readers, within readScope) {
 	}
 	readers.Tasks = bindReader(within, ReadTasks)
 	readers.Events = bindReader(within, ReadEvents)
+	readers.EventsBounds = func(ctx context.Context) (recordrelations.Bounds, error) {
+		var bounds recordrelations.Bounds
+		err := within(ctx, func(rc ReaderContext) error {
+			var err error
+			bounds, err = ReadEventBounds(ctx, rc)
+			return err
+		})
+		return bounds, err
+	}
 	readers.Requirements = bindReader(within, ReadRequirements)
 	readers.WorkerDetails = bindReader(within, complete(ReadWorkerDetails))
 	readers.VerificationDetails = bindReader(within, complete(ReadVerificationDetails))
 	readers.DecisionDetails = bindReader(within, complete(ReadDecisionDetails))
-	readers.Elapsed = bindReader(within, complete(func(context.Context, ReaderContext, recordrelations.Request) ([]recordrelations.ElapsedRow, error) {
-		return ReadElapsed(), nil
+	readers.Elapsed = bindReader(within, complete(func(_ context.Context, rc ReaderContext, _ recordrelations.Request) ([]recordrelations.ElapsedRow, error) {
+		return ReadElapsed(rc), nil
 	}))
 	readers.Calendar = bindReader(within, complete(func(_ context.Context, rc ReaderContext, req recordrelations.Request) ([]recordrelations.CalendarRow, error) {
 		return ReadCalendar(rc, req)
