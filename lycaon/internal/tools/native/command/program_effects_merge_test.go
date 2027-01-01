@@ -430,6 +430,7 @@ func TestLateWritesAreToldAtTheEndOfTheirCommand(t *testing.T) {
 			if got := effects.recorded(); !slices.Equal(got, stored) {
 				t.Errorf("stored result received %v before the end, want %v", got, stored)
 			}
+			jobs := f.Background.ActiveJobs(f.Session)
 			close(finish)
 
 			var told []api.ToolFeedback
@@ -441,9 +442,8 @@ func TestLateWritesAreToldAtTheEndOfTheirCommand(t *testing.T) {
 				var running command.RunningProgramResult
 				testutil.FailErr(t, "decode the result", json.Unmarshal([]byte(got.content), &running))
 				if way == "job of an ended program" {
-					jobs := decodeOutcome(t, got.content).BackgroundJobs
 					if len(jobs) != 1 {
-						t.Fatalf("result names %d jobs, want 1: %s", len(jobs), got.content)
+						t.Fatalf("%d jobs run, want 1: %s", len(jobs), got.content)
 					}
 					running.Handle = jobs[0].Handle
 				}
