@@ -69,13 +69,6 @@ func (c Config) ValidateToolContracts() error {
 			faults = append(faults, tool+" lifecycle without approval_reversibility")
 		}
 	}
-	for tool, order := range c.TurnOrder {
-		if _, ok := c.Reversibility(tool); !ok {
-			faults = append(faults, tool+" turn_order without approval_reversibility")
-		} else if !validTurnOrder(order) {
-			faults = append(faults, fmt.Sprintf("%s turn_order=%q", tool, order))
-		}
-	}
 	for tool, capabilities := range c.ExecutionCapabilities {
 		if _, ok := c.Reversibility(tool); !ok {
 			faults = append(faults, tool+" execution_capabilities without approval_reversibility")
@@ -154,7 +147,6 @@ func (c Config) ToolContractRows() []ToolContractRow {
 			Reversibility:         tier,
 			Batch:                 c.BatchPolicy[tool],
 			BatchConcurrencyLimit: c.BatchConcurrencyLimit[tool],
-			TurnOrder:             c.TurnOrder[tool],
 			Lifecycle:             c.Lifecycle[tool],
 			AskAllowed:            slices.Contains(c.AskAllowed, tool),
 			Capabilities:          append([]string(nil), c.ExecutionCapabilities[tool]...),
@@ -185,7 +177,6 @@ type ToolContractRow struct {
 	Batch         string
 	// BatchConcurrencyLimit caps a concurrent run below the host ceiling.
 	BatchConcurrencyLimit int
-	TurnOrder             string
 	Lifecycle             string
 	AskAllowed            bool
 	Capabilities          []string

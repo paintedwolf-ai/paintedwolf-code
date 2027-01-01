@@ -51,14 +51,6 @@ func TestToolContextForCallPreservesCompiledSurface(t *testing.T) {
 	}
 }
 
-func TestReorderToolBatchExecutionRunsTerminalCallsLast(t *testing.T) {
-	reg := batchTestRegistry(t, "wait", "read", "grep")
-	got := toolCallNames(reorderToolBatchExecution(reg, []api.ToolCall{{Name: "wait"}, {Name: "read"}, {Name: "grep"}}))
-	if want := []string{"read", "grep", "wait"}; !slices.Equal(got, want) {
-		t.Fatalf("order = %v, want %v", got, want)
-	}
-}
-
 func TestConcurrentRunLimit_readGrepUncapped(t *testing.T) {
 	reg := batchTestRegistry(t, "read", "grep")
 	if got := concurrentRunLimit(reg, []api.ToolCall{{Name: "read"}, {Name: "grep"}}); got != spawn.MaxConcurrentToolCalls {
