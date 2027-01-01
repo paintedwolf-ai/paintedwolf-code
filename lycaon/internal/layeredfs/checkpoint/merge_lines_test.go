@@ -1,6 +1,7 @@
 package checkpoint
 
 import (
+	"bytes"
 	"fmt"
 	"math/rand"
 	"runtime"
@@ -405,5 +406,21 @@ func TestTwoChangesOfABinaryFileConflict(t *testing.T) {
 		if merged, clean := ThreeWayMergeLines(sides[0], sides[1], sides[2]); !clean || string(merged) != string(worker) {
 			t.Fatalf("one change gives %q (clean %v), want the changed version", merged, clean)
 		}
+	}
+}
+
+// Two changes are joined in the text, not in the bytes that hold it.
+func TestMergeLinesJoinsTextOfEveryEncoding(t *testing.T) {
+	const base, target, worker, joined = "a\nb\nc\nd\n", "A\nb\nc\nd\n", "a\nb\nc\n\u010a\n", "A\nb\nc\n\u010a\n"
+	for _, encoding := range []string{textfile.UTF8, textfile.UTF8BOM, textfile.UTF16LEBOM, textfile.UTF16BEBOM} {
+		in := func(text string) []byte { return testutil.EncodeTextFixture(t, text, encoding) }
+		merged, _, clean := MergeLines(in(base), in(target), in(worker))
+		if !clean || !bytes.Equal(merged, in(joined)) {
+			t.Errorf("%s: %x (clean %v), want %x", encoding, merged, clean, in(joined))
+		}
+	}
+	unknown := func(text string) []byte { return append([]byte("caf\xe9\n"), text...) }
+	if merged, _, clean := MergeLines(unknown(base), unknown(target), unknown(worker)); clean {
+		t.Errorf("joined text of an unknown encoding to %q", merged)
 	}
 }
