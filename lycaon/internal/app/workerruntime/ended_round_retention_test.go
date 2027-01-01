@@ -62,10 +62,17 @@ func TestTheRoundAfterAStopDeliversFromTheKeptWorkspace(t *testing.T) {
 	store, err := checkpoint.NewStore(dir)
 	testutil.FailErr(t, "open the checkpoints", err)
 	// The stopped round has a result of its own, which the delivery builds on.
-	delivered, err := checkpoint.ResultEntries(id, nil, store.LoadManifest)
-	testutil.FailErr(t, "read the delivery", err)
+	delivered := make(map[layeredfs.QualifiedPath]bool)
+	for pending := []string{id}; len(pending) > 0; pending = pending[1:] {
+		manifest, err := store.LoadManifest(pending[0])
+		testutil.FailErr(t, "read the delivery", err)
+		for _, entry := range manifest.Entries {
+			delivered[entry.Path] = true
+		}
+		pending = append(pending, manifest.ParentCheckpoints...)
+	}
 	for _, path := range []string{"app.txt", "keep.txt"} {
-		if _, ok := delivered[layeredfs.QualifiedPath{RootID: primaryPath.RootID, Rel: path}]; !ok {
+		if !delivered[layeredfs.QualifiedPath{RootID: primaryPath.RootID, Rel: path}] {
 			t.Errorf("the delivery lacks %s: %+v", path, delivered)
 		}
 	}

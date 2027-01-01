@@ -22,13 +22,13 @@ type pathRefusalReviewKey struct {
 	path     string
 }
 
-// ReviewPathRefusals asks once about the refused paths of a failed action and,
+// ReviewPathRefusals asks once about what the programs that failed were refused and,
 // when the caller awaits it, returns the answers. A decision records future
 // authority without continuing the finished command.
 func (b *WriteRootCheckpointBroker) ReviewPathRefusals(ctx context.Context, in command.PathRefusalReview) []confine.AccessReview {
 	obs := in.Observation
 	if b == nil || b.Checkpoints == nil || in.ToolCallID == "" || ctx.Err() != nil ||
-		!obs.Applied || obs.Running || len(obs.FailedStages) == 0 ||
+		!obs.Applied || obs.Running || len(obs.RefusedFailed) == 0 ||
 		(obs.TerminationReason != "" && obs.TerminationReason != string(bgprocess.TerminationExited)) {
 		return nil
 	}
@@ -110,7 +110,7 @@ func (b *WriteRootCheckpointBroker) preparePathRefusals(ctx context.Context, in 
 		key  approvalstate.AskKey
 	}
 	seenPrepared := make(map[preparedKey]bool)
-	for _, refusal := range in.Observation.Refusals.With(confine.RecoverWriteRoot, confine.RecoverReadPath) {
+	for _, refusal := range in.Observation.RefusedFailed.Refusals().With(confine.RecoverWriteRoot, confine.RecoverReadPath) {
 		path := refusal.ReviewPath()
 		if path == "" {
 			continue

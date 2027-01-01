@@ -76,7 +76,7 @@ func ExplainGate(base ApprovalExplanation, decision *gate.Decision) ApprovalExpl
 	case api.GateMCPUnleased:
 		base.What = withDetail(base.What, "this MCP tool has no active approval")
 	case api.GateUserRule:
-		base.What = withDetail(base.What, "your approval rule asks about this")
+		base.What = withDetail(base.What, "an approval rule asks about this")
 		for _, path := range citedValues(decision, gate.FactKeyFilePath) {
 			if object, stored := gitrepo.StoredObject(path); stored {
 				base.What = withDetail(base.What, "Git object "+object[:12]+" belongs to no file the app knows")
@@ -84,8 +84,8 @@ func ExplainGate(base ApprovalExplanation, decision *gate.Decision) ApprovalExpl
 		}
 		base.What = withFileNote(base.What, decision, 1)
 	case api.GateUnreadCommand:
-		base.What = withDetail(base.What, "the app cannot tell which command "+CitedValue(decision, "command.started_by")+" starts here")
-		base.IfWrong = "A command that one of your approval rules is about could run without that rule."
+		base.What = withDetail(base.What, "the app cannot tell which command "+CitedValue(decision, gate.FactCommandStartedBy)+" starts here")
+		base.IfWrong = "A command that " + commandRuleHolder(decision) + " is about could run without that rule."
 	case api.GateExplicitApprovalRequest:
 		base.What = withDetail(base.What, "this action explicitly requested your approval")
 	case api.GateCapabilityWidening:
@@ -204,6 +204,25 @@ func packageExecutionCopy(packages int) (what, ifWrong string) {
 	}
 	return "Download or run the package version shown above without inherited credentials and with network access limited to its package registries.",
 		"Package code can execute during this action; approving a different version requires another review."
+}
+
+// commandRuleHolder names whose rule may be about a command that nobody can name.
+func commandRuleHolder(decision *gate.Decision) string {
+	person, project := false, false
+	for _, f := range decision.Cited {
+		if f.Key == gate.FactRuleLayer {
+			person = person || f.Value == gate.RuleLayerPerson
+			project = project || f.Value == gate.RuleLayerProject
+		}
+	}
+	switch {
+	case person && project:
+		return "one of your or the project's approval rules"
+	case project:
+		return "one of the project's approval rules"
+	default:
+		return "one of your approval rules"
+	}
 }
 
 func citedCount(decision *gate.Decision, key string) int {

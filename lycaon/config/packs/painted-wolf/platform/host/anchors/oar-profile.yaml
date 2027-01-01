@@ -249,10 +249,25 @@ host_facts:
    observation: Closed tokens observed at the confinement boundary (name_resolution_denied, write_denied, socks_proxy, proxy_door_unused, grant and deny outcomes); empty when none were observed.
  - name: paintedwolf.failed_stages
    type: list<string>
-   observation: Command lines of the finished invocation's failed stages; empty when all succeeded, while it runs, or when the invocation spawned no process.
+   observation: Command lines of the invocation's stages that have failed so far; empty when none has or when the invocation spawned no process.
  - name: paintedwolf.process_running
    type: bool
    observation: True when the invocation's process was still running when observed.
+ - name: paintedwolf.refused_failed_commands
+   type: list<string>
+   observation: Command lines of the invocation's programs that failed after the sandbox refused them something, one for each program and refused operation; empty when none did.
+ - name: paintedwolf.refused_failed_operations
+   type: list<string>
+   observation: What the sandbox refused those failed programs, as operation, target and process; empty when none failed after a refusal.
+ - name: paintedwolf.refused_stopped_commands
+   type: list<string>
+   observation: Command lines of the invocation's programs that were stopped or reached a time limit after the sandbox refused them something; empty when none did.
+ - name: paintedwolf.refused_stopped_operations
+   type: list<string>
+   observation: What the sandbox refused those stopped programs, as operation, target and process; empty when none was stopped after a refusal.
+ - name: paintedwolf.sandbox_advice_applies
+   type: bool
+   observation: True when the invocation has ended and one of its programs failed after the sandbox refused it something. Facts about refusals then cover only such programs.
  - name: paintedwolf.settled_processes
    type: int
    observation: Number of processes that the finished invocation's commands had left running and that the host ended; zero while it runs, when none remained, and when they were left running on purpose.
@@ -1526,26 +1541,6 @@ host_facts:
    type: bool
    observation: True when every record is searched by byte comparison.
    diagnostic: true
- - name: paintedwolf.snapshot_env_var
-   type: string
-   observation: Environment variable that named the snapshot path of a snapshot_capture command still running at the end of its wait.
-   diagnostic: true
- - name: paintedwolf.snapshot_path
-   type: string
-   observation: Path the snapshot_capture command was given for its image.
-   diagnostic: true
- - name: paintedwolf.snapshot_file_present
-   type: bool
-   observation: True when a nonempty regular file existed at the snapshot path at the end of the wait.
-   diagnostic: true
- - name: paintedwolf.snapshot_file_empty
-   type: bool
-   observation: True when an empty regular file existed at the snapshot path at the end of the wait.
-   diagnostic: true
- - name: paintedwolf.snapshot_file_missing
-   type: bool
-   observation: True when stat confirmed no file existed at the snapshot path at the end of the wait.
-   diagnostic: true
  - name: paintedwolf.grep_stopped_count
    type: int
    observation: Inputs a completed multi-file grep stopped on a record budget.
@@ -2239,9 +2234,6 @@ host_facts:
  - name: paintedwolf.cwd
    type: string
    diagnostic: true
- - name: paintedwolf.declared
-   type: string
-   diagnostic: true
  - name: paintedwolf.dest
    type: string
    diagnostic: true
@@ -2425,9 +2417,6 @@ host_facts:
    type: string
    diagnostic: true
  - name: paintedwolf.max_in_flight
-   type: string
-   diagnostic: true
- - name: paintedwolf.max_len
    type: string
    diagnostic: true
  - name: paintedwolf.max_rows
@@ -2881,10 +2870,6 @@ host_facts:
  - name: paintedwolf.unused_fields
    type: string
    diagnostic: true
- - name: paintedwolf.unseen_rounds
-   type: int
-   observation: Earlier rounds of a worker whose new round starts in a new chat; zero when the worker keeps its chat.
-   diagnostic: true
  - name: paintedwolf.user_guidance
    type: string
    diagnostic: true
@@ -3012,6 +2997,12 @@ host_facts:
    type: bool
  - name: paintedwolf.failure_count_known
    type: bool
+ - name: paintedwolf.snapshot_program_running
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.snapshot_written
+   type: bool
+   diagnostic: true
  - name: paintedwolf.env_var
    type: string
    diagnostic: true

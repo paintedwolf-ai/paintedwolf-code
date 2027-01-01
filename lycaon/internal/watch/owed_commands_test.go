@@ -39,7 +39,7 @@ func TestAWatchedCommandsEndIsShownOnce(t *testing.T) {
 				showNow := func(handles []string) {
 					t.Helper()
 					inTx(func(tx *sql.Tx) error {
-						_, err := owedresults.CloseSourcesTx(ctx, tx, owner.SessionID, owedresults.ClosedByRead, "message",
+						_, err := owedresults.CloseSourcesTx(ctx, tx, owner.SessionID, "message",
 							map[owedresults.Kind][]string{owedresults.KindProcess: handles})
 						return err
 					})
@@ -118,7 +118,7 @@ func TestAShownEndSettlesTheHandedOffWatch(t *testing.T) {
 	testutil.FailErr(t, "record end", err)
 	for attempt, pending := range []int{1, 0} {
 		inTx(func(tx *sql.Tx) error {
-			_, err := owedresults.CloseTx(ctx, tx, owner.SessionID, owedresults.ClosedByOpening, "message",
+			_, err := owedresults.CloseTx(ctx, tx, owner.SessionID, "message",
 				[]owedresults.Occurrence{{Kind: owedresults.KindProcess, SourceID: handle, Attempt: int64(attempt) + 1}})
 			return err
 		})

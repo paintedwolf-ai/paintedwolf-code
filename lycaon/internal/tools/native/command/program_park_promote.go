@@ -40,7 +40,8 @@ func (r *ProgramRuntime) renderParkedResult(ctx context.Context, run *programRun
 	return r.PostTool(ctx, sess, run.tool, run.envelope, content, 0, facts)
 }
 
-// promoteParked continues a refused stage as a job and resumes the current wait.
+// promoteParked continues a program as a job and ends its wait, so that the agent
+// learns of a refused program that failed while the command goes on.
 func (r *ProgramRuntime) promoteParked(ctx context.Context, e *programEvaluation, ending *programEnding, parked tools.ParkedProgram) {
 	err := parked.Promote(ctx, func() (tools.PromotedProgram, error) {
 		select {
@@ -68,6 +69,6 @@ func (r *ProgramRuntime) promoteParked(ctx context.Context, e *programEvaluation
 		return tools.PromotedProgram{Handle: handle, Result: content, Delivery: published}, nil
 	})
 	if err != nil && !errors.Is(err, tools.ErrWaitEnded) {
-		slog.WarnContext(ctx, "could not continue refused parked program", "program_id", e.run.root.Identity.ProgramID, "error", err)
+		slog.WarnContext(ctx, "could not continue parked program", "program_id", e.run.root.Identity.ProgramID, "error", err)
 	}
 }

@@ -15,6 +15,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/confinetest"
 	"github.com/lycaon/lycaon/internal/guidance"
 
 	"github.com/lycaon/lycaon/internal/oar"
@@ -528,10 +529,10 @@ func TestEval10CredentialMonitorDoesNotConsumeWarning(t *testing.T) {
 
 func TestTemporaryAndOtherWriteRefusalsShareRecovery(t *testing.T) {
 	mgr := newPostToolGuidanceManager(t)
-	obs := confine.Observation{Applied: true, FailedStages: []string{"build"}, Refusals: confine.SandboxRefusals{Refusals: []confine.SandboxRefusal{
+	obs := confinetest.Judged(confine.Observation{Applied: true, FailedStages: []string{"build"}, Refusals: confine.SandboxRefusals{Refusals: []confine.SandboxRefusal{
 		{Operation: "file-write-create", Target: "/tmp/build", Layer: confine.FloorOutsideWriteRoots, Grant: "/tmp", Recovery: confine.RecoverWriteRoot},
 		{Operation: "file-write-create", Target: "/outside/file", Layer: confine.FloorOutsideWriteRoots, Grant: "/outside", Recovery: confine.RecoverWriteRoot},
-	}}}
+	}}})
 	_, facts := mgr.ToolPolicy.AfterTool(t.Context(), &api.Session{ID: "chat"}, "command", map[string]any{"command": "build"}, "output", 1, guidance.ToolResultFacts{Confine: obs})
 	if !facts.HasCode(policycode.SandboxTryWriteRoot) || !facts.Succeeded() {
 		t.Fatalf("temporary and outside path recovery did not preserve the tool outcome: %+v", facts)

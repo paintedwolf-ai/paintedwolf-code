@@ -18,4 +18,4 @@ Worker dispatch allowlist ({{ surface_id }}); else `DISALLOWED_AGENT`.
 
 **Excluded:** {% for a in excluded_disclosures %}`{{ a.id }}`{% if not forloop.Last %}, {% endif %}{% endfor %}
 
-**Pool:** **{{ max_in_flight }}** in-flight; excess tasks reject with `COORDINATOR_WORKER_IN_FLIGHT`. A worker runs until it delivers, asks or is stopped; you hear when a round runs long or goes quiet.{% if can_command_verify %} **Verify:** end a check with `| verify` in `command`.{% endif %}
+**Pool:** **{{ max_in_flight }}** in-flight; excess tasks reject with `COORDINATOR_WORKER_IN_FLIGHT`. A worker runs until it delivers, asks or is stopped; you hear when a round runs long or goes quiet.

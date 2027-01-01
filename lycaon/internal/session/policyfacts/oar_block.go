@@ -240,9 +240,9 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 	ObserveEditorConfigMismatch(gc, raised)
 	ObserveGitNoRepositoryOnWriteLeg(gc, raised)
 	ObserveGrepStoppedFiles(gc, raised)
+	ObserveSnapshotProgramRunning(gc, raised)
 	ObserveRelatedCheck(gc, raised)
 	ObserveDatabaseLimitedFiles(gc, raised)
-	ObserveWorkerStartedInNewChat(gc, raised)
 	ObserveGitStashUnfinished(gc, raised)
 	ObserveUnlistedValue(gc, raised)
 	var publication pythonPublication
@@ -295,11 +295,6 @@ func (m *Service) deliverOwnAdvisories(ctx context.Context, sess *api.Session, t
 	var observations []func(*oar.GuardContext)
 	if reviews := raised.Confine.Reviews; len(reviews) > 0 {
 		observations = append(observations, func(gc *oar.GuardContext) { observeAccessReviews(gc, reviews) })
-	}
-	if raised.HasCode(policycode.SnapshotPending) {
-		observations = append(observations, func(gc *oar.GuardContext) {
-			gc.PutRejectData(policycode.SnapshotPending.String(), raised.FeedbackFor(policycode.SnapshotPending).Details)
-		})
 	}
 	for _, observe := range observations {
 		if facts.ContentReplaced {

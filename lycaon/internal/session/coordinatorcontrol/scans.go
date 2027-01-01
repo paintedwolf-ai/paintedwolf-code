@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator"
@@ -84,13 +85,45 @@ func (m *Scans) askOwed(ctx context.Context, scanID string) error {
 	return nil
 }
 
-func scanFinishedEnvelope(scan api.CodeScan) anchor.Envelope {
+// ScanComparison counts what a scan found against the scan before it.
+type ScanComparison struct{ New, NewCritical, Resolved int }
+
+// ScanFinishedEnvelope says how the scan ended, what it found and how that
+// differs from the scan before, as of the moment the session is told. A
+// comparison or a running scan that cannot be read is left out.
+func (o *Owed) ScanFinishedEnvelope(ctx context.Context, sessionID string, scan api.CodeScan) anchor.Envelope {
+	vars := map[string]any{}
+	if scan.Status == api.CodeScanStatusComplete {
+		vars["scan_complete"] = true
+		vars["scan_partial"] = scan.CoverageStatus.IsIncompleteObservation() || scan.CoverageStatus == api.ScanCoverageUnavailable
+		if o.CompareScan != nil {
+			compared, err := o.CompareScan(ctx, scan.ID)
+			if err != nil {
+				slog.WarnContext(ctx, "a finished scan is reported without its comparison", "scan_id", scan.ID, "error", err)
+			}
+			if compared != nil {
+				vars["scan_compared"] = true
+				vars["scan_new_count"] = compared.New
+				vars["scan_new_critical_count"] = compared.NewCritical
+				vars["scan_resolved_count"] = compared.Resolved
+			}
+		}
+	}
+	if o.RunningScans != nil {
+		running, err := o.RunningScans(ctx, sessionID)
+		if err != nil {
+			slog.WarnContext(ctx, "a finished scan is reported without the scans still running", "session_id", sessionID, "error", err)
+		} else if len(running) > 0 {
+			vars["scans_running"] = running
+		}
+	}
 	return anchor.Envelope{
 		Subject:           scan.ID,
 		ScanID:            scan.ID,
 		ScanStatus:        string(scan.Status),
 		ScanCategories:    scanCategoriesLabel(scan.Categories),
 		ScanFindingsCount: scan.FindingsCount,
+		Vars:              vars,
 	}
 }
 

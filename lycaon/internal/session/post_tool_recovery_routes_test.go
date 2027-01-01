@@ -25,6 +25,49 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// programState is a command as it is observed after the sandbox refused one of its
+// programs something.
+type programState struct {
+	name     string
+	observed confine.Observation
+	// advised is set where what the sandbox refused is worth a request for access.
+	advised bool
+	codes   []policycode.Code
+}
+
+// programStates crosses whether the command still runs with how the refused
+// program ended. Only the program's failure makes a refusal matter, and only an
+// ended command can be done again with more access.
+func programStates(refusals confine.SandboxRefusals) []programState {
+	boundary := confine.Boundary{Applied: true}
+	programs := confine.RefusedPrograms{{Program: "fixture", Commands: []string{"fixture"}, Refusals: refusals}}
+	observe := func(context confine.RefusalContext) confine.Observation {
+		context.Refusals = refusals
+		if context.Running {
+			context.RunningHandle = "command-1"
+		}
+		return confine.AttributeRefusal(boundary, context).Observation
+	}
+	return []programState{
+		{name: "running on", observed: observe(confine.RefusalContext{Running: true})},
+		{name: "succeeded, command runs", observed: observe(confine.RefusalContext{Running: true, Programs: &confine.ProgramRefusals{}})},
+		{
+			name: "failed, command runs", observed: observe(confine.RefusalContext{Running: true, Programs: &confine.ProgramRefusals{Failed: programs}}),
+			codes: []policycode.Code{policycode.SandboxRefusedProgramFailed},
+		},
+		{name: "succeeded", observed: observe(confine.RefusalContext{TerminationReason: confine.TerminationExited, SucceededStages: []string{"fixture"}})},
+		{name: "failed", observed: observe(confine.RefusalContext{TerminationReason: confine.TerminationExited, FailedStages: []string{"fixture"}}), advised: true},
+		{
+			name: "failed, command succeeded", advised: true,
+			observed: observe(confine.RefusalContext{TerminationReason: confine.TerminationExited, Programs: &confine.ProgramRefusals{Failed: programs}}),
+		},
+		{
+			name: "stopped", observed: observe(confine.RefusalContext{TerminationReason: "timed_out", CommandLine: "fixture"}),
+			codes: []policycode.Code{policycode.SandboxRefusedProgramStopped},
+		},
+	}
+}
+
 func TestSandboxRecoveryRoutesDeclaredCapabilityFacts(t *testing.T) {
 	t.Setenv("LYCAON_CONFIG_DIR", filepath.Join(t.TempDir(), "config"))
 	mgr := newPostToolGuidanceManager(t)
@@ -44,19 +87,14 @@ func TestSandboxRecoveryRoutesDeclaredCapabilityFacts(t *testing.T) {
 		{"host execution", policycode.SandboxTryHostExecution, "host_execution", confine.SandboxRefusal{Operation: "iokit-open", Target: "AppleUSBHostDevice", Recovery: confine.RecoverHostExecution}},
 	} {
 		for _, tool := range []string{"command"} {
-			for _, state := range []string{"running", "failed", "succeeded"} {
-				t.Run(fmt.Sprintf("%s/%s/%s", tc.name, tool, state), func(t *testing.T) {
-					obs := confine.Observation{Applied: true, Running: state == "running", Refusals: confine.SandboxRefusals{
-						Witness: confine.WitnessKernel, Refusals: []confine.SandboxRefusal{tc.refusal},
-					}}
-					if state == "failed" {
-						obs.FailedStages = []string{"fixture"}
-					}
+			for _, state := range programStates(confine.SandboxRefusals{Witness: confine.WitnessKernel, Refusals: []confine.SandboxRefusal{tc.refusal}}) {
+				t.Run(fmt.Sprintf("%s/%s/%s", tc.name, tool, state.name), func(t *testing.T) {
+					obs := state.observed
 					out, facts := mgr.ToolPolicy.AfterTool(toolreach.WithRequest(t.Context(), toolreach.Offered([]string{tool})), &api.Session{ID: t.Name()}, tool, map[string]any{}, "{}", 1, guidance.ToolResultFacts{Confine: obs})
 					out += facts.HostNote
-					if state == "succeeded" {
-						if facts.HasCode(tc.code) {
-							t.Fatalf("absorbed refusal acquired retry guidance: %s", out)
+					if !state.advised {
+						if !slices.Equal(facts.Codes, state.codes) || strings.Contains(out, "capability_request.") {
+							t.Fatalf("codes = %v, want %v, and no request for access: %s", facts.Codes, state.codes, out)
 						}
 						return
 					}
@@ -65,7 +103,7 @@ func TestSandboxRecoveryRoutesDeclaredCapabilityFacts(t *testing.T) {
 					}
 					contract, known := toolcontract.Lookup(tool)
 					canRequest := tc.capability != "" && known && slices.Contains(contract.CapabilityRequestFields(), tc.capability)
-					if state == "failed" && !canRequest && strings.Contains(out, "capability_request.") {
+					if !canRequest && strings.Contains(out, "capability_request.") {
 						t.Fatalf("unsupported or ungrounded request acquired a recipe: %s", out)
 					}
 					if canRequest && (!strings.Contains(out, "capability_request."+tc.capability) || !strings.Contains(out, "Preserve completed effects")) {
@@ -73,9 +111,6 @@ func TestSandboxRecoveryRoutesDeclaredCapabilityFacts(t *testing.T) {
 					}
 					if tc.capability == "" && strings.Contains(out, "capability_request.loopback_connect") {
 						t.Fatalf("port-only observation invented a loopback address grant: %s", out)
-					}
-					if state == "running" && !strings.Contains(out, "Do not start replacement work while this job is running") {
-						t.Fatalf("recovery bypassed the running job: %s", out)
 					}
 				})
 			}
@@ -98,33 +133,33 @@ func TestInterfaceStateRefusalsNeverRecommendHostExecution(t *testing.T) {
 	listener := confine.SandboxRefusal{Operation: "network-bind", Target: "local:*:8765", Process: "Python", Count: 1, Recovery: confine.RecoverLocalListen}
 	for mask := 1; mask < 1<<len(probes); mask++ {
 		for _, withListener := range []bool{false, true} {
-			for _, running := range []bool{false, true} {
-				var refusals []confine.SandboxRefusal
-				for i, probe := range probes {
-					if mask&(1<<i) != 0 {
-						refusals = append(refusals, probe)
-					}
+			var refusals []confine.SandboxRefusal
+			for i, probe := range probes {
+				if mask&(1<<i) != 0 {
+					refusals = append(refusals, probe)
 				}
-				if withListener {
-					refusals = append(refusals, listener)
-				}
-				obs := confine.Observation{Applied: true, Running: running, Refusals: confine.SandboxRefusals{Witness: confine.WitnessKernel, Refusals: refusals}}
-				if !running {
-					obs.FailedStages = []string{"python3 -m http.server 8765"}
-				}
-				_, facts := mgr.ToolPolicy.AfterTool(toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command"})), &api.Session{ID: t.Name()}, "command", map[string]any{}, "{}", 1, guidance.ToolResultFacts{Confine: obs})
-				if facts.HasCode(policycode.SandboxTryHostExecution) || facts.HasCode(policycode.SandboxTryCapabilities) {
-					t.Errorf("probes %b listener=%v running=%v: host execution or a multi-capability recovery delivered", mask, withListener, running)
-				}
-				if facts.HasCode(policycode.SandboxTryLocalNetwork) != withListener {
-					t.Errorf("probes %b listener=%v running=%v: listen recovery delivered=%v", mask, withListener, running, !withListener)
-				}
+			}
+			if withListener {
+				refusals = append(refusals, listener)
+			}
+			obs := confinetest.Judged(confine.Observation{
+				Applied: true, FailedStages: []string{"python3 -m http.server 8765"},
+				Refusals: confine.SandboxRefusals{Witness: confine.WitnessKernel, Refusals: refusals},
+			})
+			_, facts := mgr.ToolPolicy.AfterTool(toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command"})), &api.Session{ID: t.Name()}, "command", map[string]any{}, "{}", 1, guidance.ToolResultFacts{Confine: obs})
+			if facts.HasCode(policycode.SandboxTryHostExecution) || facts.HasCode(policycode.SandboxTryCapabilities) {
+				t.Errorf("probes %b listener=%v: host execution or a multi-capability recovery delivered", mask, withListener)
+			}
+			if facts.HasCode(policycode.SandboxTryLocalNetwork) != withListener {
+				t.Errorf("probes %b listener=%v: listen recovery delivered=%v", mask, withListener, !withListener)
 			}
 		}
 	}
 }
 
-func TestSandboxRecoveryPreservesRunningJobDependency(t *testing.T) {
+// A running command in which a refused program failed can be read, and is never
+// advised to be stopped.
+func TestAFailureInARunningJobOffersOnlyItsOutput(t *testing.T) {
 	t.Setenv("LYCAON_CONFIG_DIR", filepath.Join(t.TempDir(), "config"))
 	mgr := newPostToolGuidanceManager(t)
 	for offered := 0; offered < 4; offered++ {
@@ -133,16 +168,20 @@ func TestSandboxRecoveryPreservesRunningJobDependency(t *testing.T) {
 			if offered&2 != 0 {
 				names = append(names, "command_output")
 			}
-			obs := confine.Observation{Applied: true, Running: true, RunningHandle: "command-1", Refusals: confine.SandboxRefusals{
+			refusals := confine.SandboxRefusals{
 				Witness: confine.WitnessKernel, Refusals: []confine.SandboxRefusal{{Operation: "file-read-data", Target: "/protected/input", Grant: "/protected/input", Layer: confine.FloorReadKeyMaterial, Recovery: confine.RecoverReadPath}},
-			}}
+			}
+			obs := confine.Observation{
+				Applied: true, Running: true, RunningHandle: "command-1", Refusals: refusals,
+				RefusedFailed: confine.RefusedPrograms{{Program: "devtool", Commands: []string{"devtool --probe"}, Refusals: refusals}},
+			}
 			ctx := toolreach.WithRequest(t.Context(), toolreach.Offered(names).WithPrograms(func(name string) bool { return stops && name == "kill" }))
 			out, facts := mgr.ToolPolicy.AfterTool(ctx, &api.Session{ID: t.Name()}, "command", map[string]any{}, "{}", 1, guidance.ToolResultFacts{Confine: obs})
 			out += facts.HostNote
-			if !facts.HasCode(policycode.SandboxTryReadPath) || !strings.Contains(out, "Do not start replacement work while this job is running") {
-				t.Fatalf("missing read refusal: %s", out)
+			if !facts.HasCode(policycode.SandboxRefusedProgramFailed) || !strings.Contains(out, "devtool --probe") || !strings.Contains(out, "/protected/input") {
+				t.Fatalf("the failure was not named: %s", out)
 			}
-			assertJobControls(t, "command-1", facts, tools.ToolOffered(ctx, "command_output"), stops)
+			assertJobControls(t, "command-1", facts, tools.ToolOffered(ctx, "command_output"), false)
 		})
 	}
 }
@@ -352,6 +391,7 @@ func TestLiveSysVIPCPrivateObjectsEmitNoRefusalsOrCardPlans(t *testing.T) {
 		t.Fatalf("benign SysV IPC produced %d approval card plans, want 0", len(f.checkpoints.requests))
 	}
 	review.Observation.FailedStages = []string{"sysv-ipc-probe"}
+	review.Observation = confinetest.Judged(review.Observation)
 	broker.ReviewPathRefusals(t.Context(), review)
 	if len(f.checkpoints.requests) != 0 {
 		t.Fatalf("empty SysV IPC refusal list produced %d approval card plans even on failed stage, want 0", len(f.checkpoints.requests))
@@ -419,7 +459,7 @@ func TestOwnSocketRawPathRefusalRendersReferenceWithoutReview(t *testing.T) {
 		SandboxWriteRootAsk: command.SandboxWriteRootAsk{
 			SessionID: "chat-a", ToolCallID: "call-own-raw", ToolName: "command", Command: "curl",
 		},
-		Observation: ownObs,
+		Observation: confinetest.Judged(ownObs),
 	})
 	if len(f.checkpoints.requests) != 0 {
 		t.Fatalf("own-socket raw-path refusal raised %d review cards", len(f.checkpoints.requests))
@@ -431,7 +471,7 @@ func TestOwnSocketRawPathRefusalRendersReferenceWithoutReview(t *testing.T) {
 		map[string]any{},
 		"{}",
 		1,
-		guidance.ToolResultFacts{Confine: ownObs},
+		guidance.ToolResultFacts{Confine: confinetest.Judged(ownObs)},
 	)
 	out += facts.HostNote
 	if !facts.HasCode(policycode.SandboxTrySocketPath) {
@@ -471,7 +511,7 @@ func TestOwnSocketRawPathRefusalRendersReferenceWithoutReview(t *testing.T) {
 		map[string]any{},
 		"{}",
 		1,
-		guidance.ToolResultFacts{Confine: otherObs},
+		guidance.ToolResultFacts{Confine: confinetest.Judged(otherObs)},
 	)
 	otherOut += otherFacts.HostNote
 	if !otherFacts.HasCode(policycode.SandboxTrySocketPath) {
@@ -512,18 +552,17 @@ func TestAnsweredPathsReachTheAgentBesideItsOtherObservations(t *testing.T) {
 			policycode.SandboxAccessDeclined, []string{"Writes to " + write.ReviewPath() + " were declined", "Reads of " + read.ReviewPath() + " are still awaiting approval"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			raised := guidance.ToolResultFacts{}.WithFeedback(policycode.SnapshotPending, map[string]any{
-				"snapshot_env_var": "APP_SNAPSHOT", "snapshot_path": "/scratch/snapshot.png",
-				"snapshot_file_present": false, "snapshot_file_empty": false, "snapshot_file_missing": true,
+			raised := guidance.ToolResultFacts{}.WithFeedback(policycode.SnapshotProgramRunning, map[string]any{
+				"snapshot_program_running": true, "snapshot_written": false, "env_var": "APP_SNAPSHOT", "path": "/scratch/snapshot.png",
 			}, nil)
-			raised.Confine = confine.Observation{
+			raised.Confine = confinetest.Judged(confine.Observation{
 				Applied: true, FailedStages: []string{"build"}, Reviews: tc.reviews,
 				Refusals: confine.SandboxRefusals{Witness: confine.WitnessKernel, Refusals: []confine.SandboxRefusal{write, read, socket}},
-			}
+			})
 			out, facts := mgr.ToolPolicy.AfterTool(toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command"})),
 				&api.Session{ID: t.Name()}, "command", map[string]any{}, "{}", 1, raised)
 			out += facts.HostNote
-			for _, code := range []policycode.Code{tc.code, policycode.SandboxTrySocketPath, policycode.SnapshotPending} {
+			for _, code := range []policycode.Code{tc.code, policycode.SandboxTrySocketPath, policycode.SnapshotProgramRunning} {
 				if !facts.HasCode(code) {
 					t.Errorf("the result lost %s: %s", code, out)
 				}
@@ -536,43 +575,6 @@ func TestAnsweredPathsReachTheAgentBesideItsOtherObservations(t *testing.T) {
 			for _, want := range tc.text {
 				if !strings.Contains(out, want) {
 					t.Errorf("the result lost %q: %s", want, out)
-				}
-			}
-		})
-	}
-}
-
-func TestSnapshotPendingRendersAllFileStates(t *testing.T) {
-	t.Setenv("LYCAON_CONFIG_DIR", filepath.Join(t.TempDir(), "config"))
-	mgr := newPostToolGuidanceManager(t)
-	for _, tc := range []struct {
-		state string
-		want  []string
-	}{
-		{"missing", []string{"no image exists at /scratch/snapshot.png", "`APP_SNAPSHOT`", "will not attach the image automatically later", "capture again with enough time"}},
-		{"empty", []string{"file at /scratch/snapshot.png is still empty", "`APP_SNAPSHOT`", "inspect /scratch/snapshot.png", "capture again with enough time"}},
-		{"present", []string{"a file exists at /scratch/snapshot.png", "inspect /scratch/snapshot.png"}},
-		{"unreadable", []string{"/scratch/snapshot.png could not be read", "Check the path permissions or status"}},
-	} {
-		t.Run(tc.state, func(t *testing.T) {
-			raised := guidance.ToolResultFacts{}.WithFeedback(policycode.SnapshotPending, map[string]any{
-				"snapshot_env_var": "APP_SNAPSHOT", "snapshot_path": "/scratch/snapshot.png",
-				"snapshot_file_present": tc.state == "present",
-				"snapshot_file_empty":   tc.state == "empty",
-				"snapshot_file_missing": tc.state == "missing",
-			}, nil)
-			out, facts := mgr.ToolPolicy.AfterTool(toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command"})),
-				&api.Session{ID: t.Name()}, "command", map[string]any{}, "{}", 1, raised)
-			out += facts.HostNote
-			if !facts.HasCode(policycode.SnapshotPending) {
-				t.Fatalf("missing SNAPSHOT_PENDING for state %q: %s", tc.state, out)
-			}
-			if strings.Contains(out, "the host attaches it after the command exits") {
-				t.Errorf("state %q still promises automatic attachment: %s", tc.state, out)
-			}
-			for _, want := range tc.want {
-				if !strings.Contains(out, want) {
-					t.Errorf("state %q missing %q in %s", tc.state, want, out)
 				}
 			}
 		})

@@ -129,6 +129,10 @@ func (b *serveBuilder) wireWorkflowScanServices() error {
 	b.sessions.Manager.SetReportDocumentChecker(b.workflows.Manager.Reports)
 	b.sessions.Manager.Coordinator.Scans.Evidence = b.workflows.Manager.Coverage
 	b.sessions.Manager.Coordinator.Owed.Scan = b.scanning.Store.Reads.Get
+	b.sessions.Manager.Coordinator.Owed.CompareScan = func(ctx context.Context, scanID string) (*coordinatorcontrol.ScanComparison, error) {
+		return compareFinishedScan(ctx, b.scanning.Coordinator, scanID)
+	}
+	b.sessions.Manager.Coordinator.Owed.RunningScans = b.runningScans
 	b.sessions.Manager.Coordinator.Scans.OwedSessions = func(ctx context.Context, scanID string) ([]string, error) {
 		return owedresults.SessionsOwedScan(ctx, b.storage.Database, scanID)
 	}

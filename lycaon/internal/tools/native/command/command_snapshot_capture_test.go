@@ -181,53 +181,6 @@ func TestCommandSnapshotCaptureUnderControlPlaneSessionScratch(t *testing.T) {
 	}
 }
 
-func TestRunningSnapshotCommandStatesWhetherItsImageExists(t *testing.T) {
-	for _, tc := range []struct {
-		name      string
-		script    string
-		wait      float64
-		wantState string
-	}{
-		{"missing", "", 50, "missing"},
-		{"empty", ": > \"$APP_SNAPSHOT\"\nexec sleep 30\n", 3000, "empty"},
-		{"present", "printf image > \"$APP_SNAPSHOT\"\nexec sleep 30\n", 3000, "present"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			cmd, reg := newCommandTool(t)
-			root := t.TempDir()
-			tctx := commandToolContext(root, "sess-1", "")
-			tctx.Effects.Out = &tools.ToolInvocationOut{}
-			t.Cleanup(func() {
-				_ = reg.Lifecycle.DisposeSession(context.Background(), "sess-1", bgprocess.TerminationChatDeleted)
-			})
-			line := "sleep 30"
-			if tc.script != "" {
-				script := filepath.Join(root, "snapshot_app.sh")
-				testutil.FailErr(t, "write app", os.WriteFile(script, []byte(tc.script), 0o600))
-				line = "/bin/sh " + script
-			}
-			_, err := cmd.Run(t.Context(), map[string]any{
-				"command": line, "wait_ms": tc.wait, "snapshot_capture": map[string]any{},
-			}, tctx)
-			testutil.FailErr(t, "run snapshot command", err)
-			if !tctx.Effects.Out.Facts.HasCode(policycode.SnapshotPending) {
-				t.Fatalf("a running snapshot command reported nothing about its image: %+v", tctx.Effects.Out.Facts.Codes)
-			}
-			details := tctx.Effects.Out.Facts.FeedbackFor(policycode.SnapshotPending).Details
-			wantPresent := tc.wantState == "present"
-			wantEmpty := tc.wantState == "empty"
-			wantMissing := tc.wantState == "missing"
-			if details["snapshot_env_var"] != "APP_SNAPSHOT" ||
-				details["snapshot_file_present"] != wantPresent ||
-				details["snapshot_file_empty"] != wantEmpty ||
-				details["snapshot_file_missing"] != wantMissing {
-				t.Fatalf("snapshot state = %+v, want present=%v empty=%v missing=%v",
-					details, wantPresent, wantEmpty, wantMissing)
-			}
-		})
-	}
-}
-
 func TestCommandSnapshotCaptureEnvVarReservation(t *testing.T) {
 	for _, reserved := range []string{"APP_SNAPSHOT_SCALE", "APP_SNAPSHOT_VIEW"} {
 		t.Run("refuses_"+reserved, func(t *testing.T) {
@@ -284,4 +237,44 @@ func TestCommandSnapshotCaptureEnvVarReservation(t *testing.T) {
 			t.Fatalf("custom env_var value = %q, want snapshot .png path", string(gotPath))
 		}
 	})
+}
+
+// A snapshot program that does not exit is told as running, with what it has
+// left at the path it was given, and no snapshot.
+func TestCommandSnapshotCaptureOfAProgramThatRunsOn(t *testing.T) {
+	for _, tc := range []struct {
+		name, script string
+		written      bool
+	}{
+		{"writes nothing", "exec sleep 600\n", false},
+		{"stays open after writing", "printf part > \"$APP_SNAPSHOT\"\nexec sleep 600\n", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd, jobs := newCommandTool(t)
+			root := t.TempDir()
+			tctx := commandToolContext(root, "sess-1", "worker-1")
+			tctx.Effects.Out = &tools.ToolInvocationOut{}
+			script := filepath.Join(root, "window.sh")
+			testutil.FailErr(t, "write program", os.WriteFile(script, []byte("#!/bin/sh\n"+tc.script), 0o755))
+			out, err := cmd.Run(t.Context(), map[string]any{
+				"command": "/bin/sh " + script, "snapshot_capture": map[string]any{}, "wait_ms": 5000.0,
+			}, tctx)
+			testutil.FailErr(t, "capture a program that runs on", err)
+			var running struct {
+				Running bool   `json:"running"`
+				Handle  string `json:"handle"`
+			}
+			testutil.FailErr(t, "decode running result", json.Unmarshal([]byte(out), &running))
+			if running.Handle != "" {
+				_, err = jobs.Lifecycle.Stop("sess-1", running.Handle, bgprocess.TerminationStoppedByAgent)
+				testutil.FailErr(t, "stop the program", err)
+			}
+			details := tctx.Effects.Out.Facts.FeedbackFor(policycode.SnapshotProgramRunning).Details
+			handles, _ := details["live_command_handles"].([]string)
+			if !running.Running || details["snapshot_written"] != tc.written || details["env_var"] != "APP_SNAPSHOT" ||
+				len(handles) != 1 || handles[0] != running.Handle || tctx.Effects.Out.Visual != nil {
+				t.Fatalf("running capture %s, facts %+v", out, details)
+			}
+		})
+	}
 }

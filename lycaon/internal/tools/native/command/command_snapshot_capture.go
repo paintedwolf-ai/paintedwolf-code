@@ -42,6 +42,21 @@ const (
 	snapshotEnvView  = "APP_SNAPSHOT_VIEW"
 )
 
+// noteSnapshotProgramRunning says what a snapshot program that has not exited
+// has left at the path it was given.
+func noteSnapshotProgramRunning(tctx tools.ToolContext, handle, envVar, path string) {
+	if tctx.Effects.Out == nil {
+		return
+	}
+	info, err := os.Stat(path)
+	written := err == nil && info.Size() > 0
+	tctx.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) {
+		out.Facts = out.Facts.WithFeedback(policycode.SnapshotProgramRunning, map[string]any{
+			"snapshot_program_running": true, "snapshot_written": written, "env_var": envVar, "path": path, "live_command_handles": []string{handle},
+		}, nil)
+	})
+}
+
 func runCommandSnapshotCapture(
 	ctx context.Context,
 	registry *bgprocess.Registry,
@@ -122,7 +137,7 @@ func runCommandSnapshotCapture(
 		return RunOutcome{}, err
 	}
 	if !outcome.Finished {
-		stateSnapshotPending(tctx, envVar, outPath)
+		noteSnapshotProgramRunning(tctx, outcome.Handle, envVar, outPath)
 		return outcome, nil
 	}
 	if outcome.Snapshot.ExitCode != 0 || outcome.Snapshot.TerminationReason != bgprocess.TerminationExited {
@@ -193,45 +208,4 @@ func runCommandSnapshotCapture(
 	}
 
 	return outcome, nil
-}
-
-// Snapshot file states reported while a snapshot_capture command is still running.
-const (
-	snapshotFileStatePresent    = "present"
-	snapshotFileStateEmpty      = "empty"
-	snapshotFileStateMissing    = "missing"
-	snapshotFileStateUnreadable = "unreadable"
-)
-
-// stateSnapshotPending records the state of a still-running command's snapshot path.
-func stateSnapshotPending(tctx tools.ToolContext, envVar, path string) {
-	out := tctx.Effects.Out
-	if out == nil {
-		return
-	}
-	state := inspectSnapshotFileState(path)
-	out.Facts = out.Facts.WithFeedback(policycode.SnapshotPending, map[string]any{
-		"snapshot_env_var":      envVar,
-		"snapshot_path":         path,
-		"snapshot_file_present": state == snapshotFileStatePresent,
-		"snapshot_file_empty":   state == snapshotFileStateEmpty,
-		"snapshot_file_missing": state == snapshotFileStateMissing,
-	}, nil)
-}
-
-func inspectSnapshotFileState(path string) string {
-	info, err := os.Stat(path)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return snapshotFileStateMissing
-		}
-		return snapshotFileStateUnreadable
-	}
-	if !info.Mode().IsRegular() {
-		return snapshotFileStateUnreadable
-	}
-	if info.Size() == 0 {
-		return snapshotFileStateEmpty
-	}
-	return snapshotFileStatePresent
 }

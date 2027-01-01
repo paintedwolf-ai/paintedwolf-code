@@ -123,7 +123,7 @@ func TestSW11GuidanceInventoryAndSurfaceOfferParity(t *testing.T) {
 			vars["command_refusal"] = "handle=cmd-1 refused network"
 			refRendered, rfErr := engine.Render(context.Background(), "guidance/coordinator-process-refused.md", vars)
 			contractcheck.FailErr(t, "render coordinator-process-refused", rfErr)
-			if !strings.Contains(refRendered, "sandbox refusal") {
+			if !strings.Contains(refRendered, "handle=cmd-1 refused network") {
 				t.Fatalf("expected live refusal guidance:\n%s", refRendered)
 			}
 		})

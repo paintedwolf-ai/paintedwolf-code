@@ -25,8 +25,7 @@ type Observation struct {
 	// Port is the broker-observed destination port.
 	Port    int
 	Signals []string
-	// FailedStages are the command lines of the finished invocation's failed
-	// stages; empty while it runs.
+	// FailedStages are the command lines of the stages that have failed so far.
 	FailedStages []string
 	// SucceededStages are the command lines of stages that completed with exit 0.
 	SucceededStages []string
@@ -42,10 +41,14 @@ type Observation struct {
 	// OutputLeftOpen says that a program left running without a sandbox still has its
 	// command's output open, where nothing it writes is kept any more.
 	OutputLeftOpen bool
-	// Refusals is what the kernel reported refusing the invocation.
+	// Refusals is what the kernel reported refusing the invocation, whatever
+	// became of the program that asked for it.
 	Refusals SandboxRefusals
 	// Reviews are the answers people gave about Refusals before the result was published.
 	Reviews []AccessReview
+	// RefusedFailed are the programs that failed after a refusal, and
+	// RefusedStopped those that were stopped or reached a time limit after one.
+	RefusedFailed, RefusedStopped RefusedPrograms
 	// FailedCredentialReaders pairs a failed executable with the credential
 	// refusal from its own stage before the command merges stage reports.
 	FailedCredentialReaders []string `json:"-"`
@@ -59,6 +62,7 @@ type Observation struct {
 // program's job. Merged with the job's own observation, it would count twice.
 func (o Observation) WithoutStageReports() Observation {
 	o.Refusals, o.GitTransports = SandboxRefusals{}, nil
+	o.RefusedFailed, o.RefusedStopped = nil, nil
 	return o
 }
 
@@ -112,16 +116,9 @@ func (o Observation) Merge(other Observation) Observation {
 	if merged.TerminationReason == "" || (other.TerminationReason != "" && other.TerminationReason != TerminationExited) {
 		merged.TerminationReason = other.TerminationReason
 	}
-	oSucceededOnly := len(o.SucceededStages) > 0 && len(o.FailedStages) == 0 && !o.Running
-	otherSucceededOnly := len(other.SucceededStages) > 0 && len(other.FailedStages) == 0 && !other.Running
-	switch {
-	case oSucceededOnly && (len(other.FailedStages) > 0 || other.Running):
-		merged.Refusals = other.Refusals
-	case otherSucceededOnly && (len(o.FailedStages) > 0 || o.Running):
-		merged.Refusals = o.Refusals
-	default:
-		merged.Refusals = o.Refusals.Merge(other.Refusals)
-	}
+	merged.Refusals = o.Refusals.Merge(other.Refusals)
+	merged.RefusedFailed = o.RefusedFailed.Merge(other.RefusedFailed)
+	merged.RefusedStopped = o.RefusedStopped.Merge(other.RefusedStopped)
 	if len(o.GitTransports) > 0 || len(other.GitTransports) > 0 {
 		merged.GitTransports = make([]GitTransportObservation, 0, len(o.GitTransports)+len(other.GitTransports))
 		for _, tr := range o.GitTransports {

@@ -227,6 +227,14 @@ type MCPCall struct {
 	Tool string
 }
 
+// UnreadStart is a program that starts a command nobody can name before it runs,
+// and who has a rule that may be about that command.
+type UnreadStart struct {
+	Program     string
+	PersonRule  bool
+	ProjectRule bool
+}
+
 // UserRule carries an ask rule that no saved approval answers. Deny rules are
 // enforced before gate evaluation.
 type UserRule struct {
@@ -314,9 +322,9 @@ type Facts struct {
 	// RuledChanges are the files the action changes, named for the person under
 	// a rule that is not about files.
 	RuledChanges []RuleFile
-	// UnreadStart is the program that starts a command which its words do not name,
-	// set where the person or the project has a rule on a command.
-	UnreadStart     string
+	// UnreadStart is set where the words of a program do not name a command that it
+	// starts, and the person or the project has a rule on a command.
+	UnreadStart     *UnreadStart
 	ApprovalRequest *ApprovalRequest
 	// CapabilityWidening is set when this invocation would install
 	// local-network authority the chat does not hold.

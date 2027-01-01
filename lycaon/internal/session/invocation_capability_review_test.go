@@ -456,6 +456,7 @@ func TestSettledPathRefusalsShareOneFutureReview(t *testing.T) {
 		t.Fatalf("a successful action caused %d reviews", len(f.checkpoints.requests))
 	}
 	in.Observation.FailedStages = []string{"build"}
+	in.Observation = confinetest.Judged(in.Observation)
 	broker.ReviewPathRefusals(t.Context(), in)
 	if len(f.checkpoints.requests) != 1 || f.invocations != 0 {
 		t.Fatalf("reviews = %d, executions = %d", len(f.checkpoints.requests), f.invocations)
@@ -506,13 +507,13 @@ func TestObservedDirectoryRefusalReviewsOnlyTheRequestedFolder(t *testing.T) {
 					ToolCallID: "finished-call", ProjectDir: f.context.ActiveRootPath(), ToolName: "command", Command: "build",
 				},
 				ActionID: "finished-action",
-				Observation: confine.Observation{
+				Observation: confinetest.Judged(confine.Observation{
 					Applied: true, TerminationReason: "exited", FailedStages: []string{"build"},
 					Refusals: confine.SandboxRefusals{Refusals: []confine.SandboxRefusal{{
 						Operation: "file-write-create", Layer: tc.layer, Recovery: confine.RecoverWriteRoot,
 						Target: target, Count: 1, CreatesDirectory: tc.directory,
 					}}},
-				},
+				}),
 			}
 			broker.ReviewPathRefusals(t.Context(), in)
 			if tc.layer == confine.FloorControlPlane {
@@ -651,12 +652,12 @@ func TestLiveDirectoryAndFileCreationRefusalReviewParity(t *testing.T) {
 					Command:    "probe",
 				},
 				ActionID: "parity-action-" + tc.name,
-				Observation: confine.Observation{
+				Observation: confinetest.Judged(confine.Observation{
 					Applied:           true,
 					TerminationReason: "exited",
 					FailedStages:      []string{"probe"},
 					Refusals:          refusals,
-				},
+				}),
 			}
 			broker.ReviewPathRefusals(t.Context(), in)
 			if len(f.checkpoints.requests) != 1 {
@@ -817,13 +818,13 @@ func TestPendingPathRefusalReviewCoalescesWithPreExecutionAsk(t *testing.T) {
 				ProjectDir: projectDir, ToolName: "command", Command: "go mod download",
 			},
 			ActionID: "action-1",
-			Observation: confine.Observation{
+			Observation: confinetest.Judged(confine.Observation{
 				Applied: true, TerminationReason: "exited", FailedStages: []string{"download"},
 				Refusals: confine.SandboxRefusals{Refusals: []confine.SandboxRefusal{{
 					Operation: "file-write-create", Layer: confine.FloorOutsideWriteRoots,
 					Recovery: confine.RecoverWriteRoot, Target: filePath, Count: 1,
 				}}},
-			},
+			}),
 		})
 		if cp.count() != 1 {
 			t.Fatalf("after ReviewPathRefusals: checkpoints = %d, want 1", cp.count())
@@ -863,13 +864,13 @@ func TestPendingPathRefusalReviewCoalescesWithPreExecutionAsk(t *testing.T) {
 				ProjectDir: projectDir, ToolName: "command", Command: "go mod download",
 			},
 			ActionID: "action-1",
-			Observation: confine.Observation{
+			Observation: confinetest.Judged(confine.Observation{
 				Applied: true, TerminationReason: "exited", FailedStages: []string{"download"},
 				Refusals: confine.SandboxRefusals{Refusals: []confine.SandboxRefusal{{
 					Operation: "file-write-create", Layer: confine.FloorOutsideWriteRoots,
 					Recovery: confine.RecoverWriteRoot, Target: filePath, Count: 1,
 				}}},
-			},
+			}),
 		})
 		done := make(chan command.SandboxWriteRootResult, 1)
 		go func() {
@@ -907,13 +908,13 @@ func TestPendingPathRefusalReviewDistinctAndStaleBoundaries(t *testing.T) {
 				ProjectDir: projectDir, ToolName: "command", Command: "go mod download",
 			},
 			ActionID: "action-1",
-			Observation: confine.Observation{
+			Observation: confinetest.Judged(confine.Observation{
 				Applied: true, TerminationReason: "exited", FailedStages: []string{"download"},
 				Refusals: confine.SandboxRefusals{Refusals: []confine.SandboxRefusal{{
 					Operation: "file-write-create", Layer: confine.FloorOutsideWriteRoots,
 					Recovery: confine.RecoverWriteRoot, Target: missingDir, Count: 1, CreatesDirectory: true,
 				}}},
-			},
+			}),
 		})
 		done := make(chan command.SandboxWriteRootResult, 1)
 		go func() {
@@ -962,13 +963,13 @@ func TestPendingPathRefusalReviewDistinctAndStaleBoundaries(t *testing.T) {
 				ProjectDir: projectDir, ToolName: "command", Command: "go mod download",
 			},
 			ActionID: "action-2",
-			Observation: confine.Observation{
+			Observation: confinetest.Judged(confine.Observation{
 				Applied: true, TerminationReason: "exited", FailedStages: []string{"download"},
 				Refusals: confine.SandboxRefusals{Refusals: []confine.SandboxRefusal{{
 					Operation: "file-write-create", Layer: confine.FloorOutsideWriteRoots,
 					Recovery: confine.RecoverWriteRoot, Target: filepath.Join(outsideDir, "mod.zip"), Count: 1,
 				}}},
-			},
+			}),
 		})
 		if cp.count() != 1 {
 			t.Fatalf("ReviewPathRefusals minted duplicate over pending Authorize: checkpoints = %d, want 1", cp.count())
@@ -991,13 +992,13 @@ func TestPendingPathRefusalReviewDistinctAndStaleBoundaries(t *testing.T) {
 				ProjectDir: projectDir, ToolName: "command", Command: "go mod download",
 			},
 			ActionID: "action-1",
-			Observation: confine.Observation{
+			Observation: confinetest.Judged(confine.Observation{
 				Applied: true, TerminationReason: "exited", FailedStages: []string{"download"},
 				Refusals: confine.SandboxRefusals{Refusals: []confine.SandboxRefusal{{
 					Operation: "file-write-create", Layer: confine.FloorOutsideWriteRoots,
 					Recovery: confine.RecoverWriteRoot, Target: filepath.Join(outsideDir, "mod.zip"), Count: 1,
 				}}},
-			},
+			}),
 		})
 		cp.resolve("cp-1", &hitl.CheckpointResponse{Status: api.CheckpointStatusRejected, ResolvedBy: "expired"})
 		done := make(chan command.SandboxWriteRootResult, 1)
@@ -1049,13 +1050,13 @@ func TestPendingPathRefusalReviewOverlapAndOwnership(t *testing.T) {
 						ProjectDir: projectDir, ToolName: "command", Command: "go mod download",
 					},
 					ActionID: "action-1",
-					Observation: confine.Observation{
+					Observation: confinetest.Judged(confine.Observation{
 						Applied: true, TerminationReason: "exited", FailedStages: []string{"download"},
 						Refusals: confine.SandboxRefusals{Refusals: []confine.SandboxRefusal{{
 							Operation: "file-write-create", Layer: confine.FloorOutsideWriteRoots,
 							Recovery: confine.RecoverWriteRoot, Target: filepath.Join(outsideDir, "mod.zip"), Count: 1,
 						}}},
-					},
+					}),
 				})
 			}()
 			testutil.Receive(t, "first review enters RequestCheckpoint", entered)
@@ -1104,13 +1105,13 @@ func TestPendingPathRefusalReviewOverlapAndOwnership(t *testing.T) {
 				ProjectDir: projectDir, ToolName: "command", Command: "go mod download",
 			},
 			ActionID: "action-1",
-			Observation: confine.Observation{
+			Observation: confinetest.Judged(confine.Observation{
 				Applied: true, TerminationReason: "exited", FailedStages: []string{"download"},
 				Refusals: confine.SandboxRefusals{Refusals: []confine.SandboxRefusal{{
 					Operation: "file-write-create", Layer: confine.FloorOutsideWriteRoots,
 					Recovery: confine.RecoverWriteRoot, Target: filepath.Join(outsideDir, "mod.zip"), Count: 1,
 				}}},
-			},
+			}),
 		})
 		cp.mu.Lock()
 		cp.transientErr = sessionRealSQLiteBusyError(t)
@@ -1282,13 +1283,13 @@ func awaitedWriteReview(projectDir, target, callID string) command.PathRefusalRe
 			ProjectDir: projectDir, ToolName: "command", Command: "build",
 		},
 		ActionID: "action-" + callID,
-		Observation: confine.Observation{
+		Observation: confinetest.Judged(confine.Observation{
 			Applied: true, TerminationReason: "exited", FailedStages: []string{"build"},
 			Refusals: confine.SandboxRefusals{Refusals: []confine.SandboxRefusal{{
 				Operation: "file-write-create", Layer: confine.FloorOutsideWriteRoots,
 				Recovery: confine.RecoverWriteRoot, Target: target, Count: 1,
 			}}},
-		},
+		}),
 		Await: true,
 	}
 }
@@ -1329,6 +1330,7 @@ func TestRefusedPathsAreNotAskedOnASecondCard(t *testing.T) {
 			refusal.Target = filepath.Join(outsideDir, name)
 			in.Observation.Refusals.Refusals = append(in.Observation.Refusals.Refusals, refusal)
 		}
+		in.Observation = confinetest.Judged(in.Observation)
 		broker.ReviewPathRefusals(t.Context(), in)
 	}
 	review("call-1", "one")
@@ -1866,6 +1868,7 @@ func TestPathRefusalReviewDistinguishesGrantDuringRunFromAlreadyOpen(t *testing.
 
 		in := awaitedWriteReview(projectDir, target, "long-call")
 		in.Observation.Refusals = confine.SandboxRefusals{Refusals: []confine.SandboxRefusal{refusal}}
+		in.Observation = confinetest.Judged(in.Observation)
 		got := broker.ReviewPathRefusals(t.Context(), in)
 		want := []confine.AccessReview{{Access: confine.AccessWrite, Path: target, Answer: confine.AccessApproved}}
 		if !slices.Equal(got, want) {
@@ -1900,6 +1903,7 @@ func TestPathRefusalReviewDistinguishesGrantDuringRunFromAlreadyOpen(t *testing.
 
 		in := awaitedWriteReview(projectDir, target, "long-call-already-open")
 		in.Observation.Refusals = confine.SandboxRefusals{Refusals: []confine.SandboxRefusal{refusal}}
+		in.Observation = confinetest.Judged(in.Observation)
 		if got := broker.ReviewPathRefusals(t.Context(), in); len(got) != 0 {
 			t.Fatalf("already-open path reported %+v, want none (not approved)", got)
 		}
@@ -1974,6 +1978,7 @@ func TestDecisionBetweenPrepareAndPublishOpensNoSecondCard(t *testing.T) {
 				Operation: "file-write-create", Layer: confine.FloorOutsideWriteRoots,
 				Recovery: confine.RecoverWriteRoot, Target: targetB, Count: 1,
 			})
+			in.Observation = confinetest.Judged(in.Observation)
 			done := make(chan []confine.AccessReview, 1)
 			go func() { done <- broker.ReviewPathRefusals(t.Context(), in) }()
 			testutil.WaitFor(t, "multi-path prepare completed before LockPublish", func() bool { return cp.suppressedCheckCount() >= 2 })
@@ -2373,6 +2378,7 @@ func TestTypedAskKeysMissingFolderSymlinkAndControlPlane(t *testing.T) {
 			Operation: "file-write-create", Layer: confine.FloorOutsideWriteRoots,
 			Recovery: confine.RecoverWriteRoot, Target: linkTarget, Count: 1,
 		})
+		in.Observation = confinetest.Judged(in.Observation)
 		done1 := make(chan []confine.AccessReview, 1)
 		go func() { done1 <- broker.ReviewPathRefusals(t.Context(), in) }()
 		testutil.WaitFor(t, "symlink observation opens cp-1", func() bool { return cp.pollCount("cp-1") >= 1 })

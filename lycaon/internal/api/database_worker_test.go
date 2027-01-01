@@ -110,8 +110,12 @@ func TestDatabaseWorkerAssignmentProjectionAndTurnover(t *testing.T) {
 		t.Fatal("complete", err)
 	}
 	denied(ctx)
-	if f, _ := host.Workspace.DatabaseFrame(ctx, sess, profile); f != nil {
-		t.Fatal("settled job retained command authority")
+	// The settled round lost its databases. Between rounds the worker has none,
+	// which is no failure to read them.
+	for reader, want := range map[context.Context]error{active: workspace.ErrStale, ctx: workspace.ErrUnavailable} {
+		if f, err := host.Workspace.DatabaseFrame(reader, sess, profile); f != nil || !errors.Is(err, want) {
+			t.Fatalf("settled worker opened %v, err=%v, want %v", f, err, want)
+		}
 	}
 	next, err := e.queue.EnqueueWithProjectID(ctx, e.projectID, wire.WorkerTask{ParentSessionID: e.sessionID, ChildSessionID: e.childID, AgentType: "implementer", Brief: "next", Prompt: "next", ExecutionTarget: wire.ExecutionTargetLocal, CreatedAt: task.CreatedAt.AddDate(0, 0, 1)})
 	testutil.FailErr(t, "replacement", err)

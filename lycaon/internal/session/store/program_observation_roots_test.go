@@ -17,7 +17,6 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
-	gittestsetup "github.com/lycaon/lycaon/internal/testsetup/git"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -248,7 +247,6 @@ func readHoldsOutsideContent(t *testing.T, sessions *Repositories, sessionID, pr
 func TestALinkedCheckoutFindsItsFilesByAbsolutePath(t *testing.T) {
 	ctx := t.Context()
 	sessions, chat, main, _, _ := custodyRootsFixture(t)
-	gittestsetup.Enable()
 	gittest.Init(t, main)
 	checkout := filepath.Join(t.TempDir(), "checkout")
 	testutil.FailErr(t, "create checkout", os.MkdirAll(checkout, 0o755))

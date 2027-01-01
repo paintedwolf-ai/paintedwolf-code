@@ -11,14 +11,12 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/assembly"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
-	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/turnexecution"
-	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/testpath"
@@ -228,28 +226,6 @@ var repairOnlyStates = map[string]struct{}{
 	string(api.WorkerSummaryStatusFailed): {},
 }
 
-func envelopeMessageForState(state string) api.Message {
-	jobID := "j-" + state
-	childSessionID := "child-" + state
-	status := api.WorkerSummaryStatus(state)
-	envelope := workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{
-		JobID:          jobID,
-		ChildSessionID: childSessionID,
-		AgentType:      "implementer",
-		State:          state,
-	})
-	return api.Message{
-		Role: api.MessageRoleAssistant,
-		WorkerSummary: &api.WorkerSummaryMeta{
-			WorkerID:       jobID,
-			ChildSessionID: childSessionID,
-			AgentType:      "implementer",
-			Status:         status,
-			Envelope:       envelope,
-		},
-	}
-}
-
 func TestWorkerEnvelopeStateVocabularyFullyClassified(t *testing.T) {
 	states := api.AllWorkerSummaryStatusValues()
 	if len(states) == 0 {
@@ -257,10 +233,6 @@ func TestWorkerEnvelopeStateVocabularyFullyClassified(t *testing.T) {
 	}
 	for _, status := range states {
 		state := string(status)
-		msg := envelopeMessageForState(state)
-		history := []api.Message{{Role: api.MessageRoleUser, Content: "do work"}, msg}
-		since := api.UserIntentBoundary(history)
-
 		job := &api.WorkerTask{Status: api.WorkerStatusComplete, Result: &api.WorkerResult{Status: state}}
 		switch state {
 		case "needs_decision", "held":
@@ -271,7 +243,7 @@ func TestWorkerEnvelopeStateVocabularyFullyClassified(t *testing.T) {
 		need := workeroutcomes.NeedOf(false, workerrecords.Round{JobID: "job", SettledAt: "2026-12-21T12:01:00Z"}, job, workerrecords.Disposition{})
 		// An open round holds wrap-up, and so do changes waiting to land.
 		blocks := need == (workeroutcomes.CoordinatorNeed{}) || state == "open"
-		finishedLeg := surface.TerminalWorkerCompletionSince(history, since)
+		finishedLeg := status.IsFinished()
 		_, deliberateStop := deliberateStopStates[state]
 		_, repairOnly := repairOnlyStates[state]
 
