@@ -195,7 +195,7 @@ func (s *reclaimedStore) QueryContext(ctx context.Context, query string, args ..
 		device, reclaimed := bloblifecycle.ForDevice(s.state), make(chan struct{})
 		go func() {
 			device.Lock()
-			device.Unlock()
+			defer device.Unlock()
 			close(reclaimed)
 		}()
 		for device.TryRLock() {
