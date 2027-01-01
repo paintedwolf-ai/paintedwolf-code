@@ -86,7 +86,7 @@ func newBudgetTestFixture(tc budgetTestCase) *budgetTestFixture {
 				{Name: "request_tools"},
 				{Name: "web_search", Deferred: true},
 				{Name: "fetch_url", Deferred: true},
-				{Name: "verify", Deferred: true},
+				{Name: "command_output", Deferred: true},
 			}},
 			LoadedTools:         func(string) map[string]bool { return tc.durable },
 			RequiredLoadedTools: func(string) map[string]bool { return tc.required },
@@ -103,8 +103,8 @@ func newBudgetTestFixture(tc budgetTestCase) *budgetTestFixture {
 				},
 				ToolProcedures: func(_ context.Context, _ *api.Session, reader prompts.Reader) (string, error) {
 					f.procedureOffers = append(f.procedureOffers, slices.Clone(reader.Offered()))
-					if slices.Contains(reader.Offered(), "verify") {
-						return "verify procedure", nil
+					if slices.Contains(reader.Offered(), "command_output") {
+						return "output procedure", nil
 					}
 					return "bounded procedure", nil
 				},
@@ -154,28 +154,28 @@ func TestBuildTurnRequestBoundsOptionalToolsWithoutMutatingDurableState(t *testi
 	cases := []budgetTestCase{
 		{
 			name:         "ordinary projection delivers same-request advisory",
-			durable:      map[string]bool{"verify": true},
+			durable:      map[string]bool{"command_output": true},
 			required:     nil,
 			constrain:    false,
-			wantRetained: []string{"verify"},
-			wantProcText: "verify procedure",
+			wantRetained: []string{"command_output"},
+			wantProcText: "output procedure",
 		},
 		{
 			name:         "constrained empty required set",
-			durable:      map[string]bool{"verify": true},
+			durable:      map[string]bool{"command_output": true},
 			required:     nil,
 			constrain:    true,
 			wantRetained: nil,
-			wantOmitted:  "verify",
+			wantOmitted:  "command_output",
 			wantProcText: "bounded procedure",
 		},
 		{
 			name:         "constrained nonempty required set",
-			durable:      map[string]bool{"web_search": true, "fetch_url": true, "verify": true},
+			durable:      map[string]bool{"web_search": true, "fetch_url": true, "command_output": true},
 			required:     map[string]bool{"web_search": true, "fetch_url": true},
 			constrain:    true,
 			wantRetained: []string{"fetch_url", "web_search"},
-			wantOmitted:  "verify",
+			wantOmitted:  "command_output",
 			wantProcText: "bounded procedure",
 		},
 	}
@@ -213,7 +213,7 @@ func TestBuildTurnRequestBoundsOptionalToolsWithoutMutatingDurableState(t *testi
 // The history of a request is fitted for the programs its turn admits, under
 // the session they were resolved for.
 func TestRequestHistoryIsFittedWithTheTurnsPrograms(t *testing.T) {
-	f := newBudgetTestFixture(budgetTestCase{durable: map[string]bool{"verify": true}, wantProcText: "verify procedure"})
+	f := newBudgetTestFixture(budgetTestCase{durable: map[string]bool{"command_output": true}, wantProcText: "output procedure"})
 	programs := promptstest.DatabasePrograms(recordrelations.Reach{}, map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}})
 	var resolvedFor string
 	f.loop.Tools.Deps.ProgramReach = func(ctx context.Context, _, _ string) *toolreach.ProgramTable {
@@ -236,10 +236,10 @@ func TestRequestHistoryIsFittedWithTheTurnsPrograms(t *testing.T) {
 func TestBuildTurnRequestBoundedRefusalsLeaveNoSideEffects(t *testing.T) {
 	tc := budgetTestCase{
 		name:         "constrained empty required set",
-		durable:      map[string]bool{"verify": true},
+		durable:      map[string]bool{"command_output": true},
 		required:     nil,
 		constrain:    true,
-		wantOmitted:  "verify",
+		wantOmitted:  "command_output",
 		wantProcText: "bounded procedure",
 	}
 
@@ -350,8 +350,8 @@ func TestBuildTurnRequestRealHistoryChangedReserve(t *testing.T) {
 	var inbox []api.Message
 	loop := NewPromptLoopForTest(PromptLoopDeps{
 		Context: ContextDeps{
-			Policy:              registryTestPolicy{metas: []tools.ToolMeta{{Name: "command"}, {Name: "request_tools"}, {Name: "verify", Deferred: true}}},
-			LoadedTools:         func(string) map[string]bool { return map[string]bool{"verify": true} },
+			Policy:              registryTestPolicy{metas: []tools.ToolMeta{{Name: "command"}, {Name: "request_tools"}, {Name: "command_output", Deferred: true}}},
+			LoadedTools:         func(string) map[string]bool { return map[string]bool{"command_output": true} },
 			RequiredLoadedTools: func(string) map[string]bool { return nil },
 			BuildMessages: func(_ context.Context, _ *api.Session, h []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 				return append([]api.Message{standing}, h...), nil
@@ -423,8 +423,8 @@ func TestBuildTurnRequestRealHistoryRejectedInputNoSideEffects(t *testing.T) {
 	rejectContent := true
 	loop := NewPromptLoopForTest(PromptLoopDeps{
 		Context: ContextDeps{
-			Policy:              registryTestPolicy{metas: []tools.ToolMeta{{Name: "command"}, {Name: "request_tools"}, {Name: "verify", Deferred: true}}},
-			LoadedTools:         func(string) map[string]bool { return map[string]bool{"verify": true} },
+			Policy:              registryTestPolicy{metas: []tools.ToolMeta{{Name: "command"}, {Name: "request_tools"}, {Name: "command_output", Deferred: true}}},
+			LoadedTools:         func(string) map[string]bool { return map[string]bool{"command_output": true} },
 			RequiredLoadedTools: func(string) map[string]bool { return nil },
 			BuildMessages: func(_ context.Context, _ *api.Session, h []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 				return append([]api.Message{standing}, h...), nil

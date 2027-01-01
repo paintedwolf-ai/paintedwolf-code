@@ -3,7 +3,6 @@ package consumer
 import (
 	"context"
 	"path/filepath"
-	"strings"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
@@ -62,52 +61,6 @@ func LookupBranchEngine(branchRoot string) (*Engine, bool) {
 	})
 	return matched, matched != nil
 }
-
-// ResolveBranchEnginePath maps a branchRoot and relative path to a registered (Engine, rootID, rootRel).
-func ResolveBranchEnginePath(branchRoot, rel string) (*Engine, string, string, bool) {
-	eng, ok := LookupBranchEngine(branchRoot)
-	if !ok || eng == nil {
-		return nil, "", "", false
-	}
-	targetAbs := filepath.Clean(branchRoot)
-	cleanRel, err := layeredfs.SanitizeRelPath(rel)
-	if err != nil {
-		return nil, "", "", false
-	}
-	if cleanRel != "." {
-		targetAbs = filepath.Join(targetAbs, filepath.FromSlash(cleanRel))
-	}
-	for _, rootID := range eng.rootOrder {
-		mnt, hasMnt := eng.mountedPaths[rootID]
-		if hasMnt && hasPathPrefix(targetAbs, mnt) {
-			sub, err := filepath.Rel(mnt, targetAbs)
-			if err == nil {
-				sub = filepath.ToSlash(sub)
-				if sub == "" {
-					sub = "."
-				}
-				return eng, rootID, sub, true
-			}
-		}
-	}
-	rootID := eng.PrimaryRootID()
-	if rootID == "" {
-		return nil, "", "", false
-	}
-	if len(eng.rootOrder) > 1 && cleanRel != "." {
-		parts := strings.SplitN(cleanRel, "/", 2)
-		if _, exists := eng.rootsByID[parts[0]]; exists {
-			if len(parts) == 1 {
-				return eng, parts[0], ".", true
-			}
-			return eng, parts[0], parts[1], true
-		}
-	}
-	return eng, rootID, cleanRel, true
-}
-
-// HasIndex reports whether a SourceIndexProvider is attached to the Engine.
-func (e *Engine) HasIndex() bool { return e != nil && e.index != nil }
 
 // PrimaryRootID returns the primary root ID (or first root ID) configured on the Engine.
 func (e *Engine) PrimaryRootID() string {

@@ -590,7 +590,7 @@ func TestOpenAICompleteGeminiArrayError(t *testing.T) {
 
 func TestConvertOpenAIToolsDoesNotSanitizeFunctionRoot(t *testing.T) {
 	out := ProjectTools([]tools.ToolMeta{{
-		Name: "code_rewrite",
+		Name: "fixture_edit",
 		ArgsSchema: map[string]any{
 			"type":  "object",
 			"anyOf": []any{map[string]any{"required": []any{"path"}}},
@@ -610,7 +610,7 @@ func TestConvertOpenAIToolsDoesNotSanitizeFunctionRoot(t *testing.T) {
 
 func TestEncodeOpenAIToolsUsesTrimmedFunctionRoots(t *testing.T) {
 	untrimmed := tools.ToolMeta{
-		Name: "code_rewrite",
+		Name: "fixture_edit",
 		ArgsSchema: map[string]any{
 			"type":     "object",
 			"required": []any{"pattern", "rewrite"},
@@ -634,7 +634,7 @@ func TestEncodeOpenAIToolsUsesTrimmedFunctionRoots(t *testing.T) {
 		Tools:    []tools.ToolMeta{tools.ProjectProviderToolMeta(untrimmed)},
 	}, provider, false, controlOpts{})
 	testutil.FailErr(t, "encode OpenAI tools", err)
-	params := openAIWireFunctionParameters(t, body, "code_rewrite")
+	params := openAIWireFunctionParameters(t, body, "fixture_edit")
 	if err := tools.ValidateFunctionParametersRoot(params); err != nil {
 		t.Fatalf("wire function root: %v\n%s", err, body)
 	}

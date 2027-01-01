@@ -253,7 +253,7 @@ func TestBB04M03PipelinesAndPublicationIndependence(t *testing.T) {
 	}
 
 	// 5. Typed host stop survives a later || clause.
-	stopOut := callComposedProgram(t, f, `{ printf 'before\n'; repo-map --path ../outside; } || printf 'masked\n'`)
+	stopOut := callComposedProgram(t, f, `{ printf 'before\n'; cat ../outside; } || printf 'masked\n'`)
 	if stopOut.State != "rejected" || stopOut.Refusal == nil || stopOut.Refusal.Code != "SURVEY_PATH_ESCAPE" {
 		t.Fatalf("host stop did not survive || clause: %+v", stopOut)
 	}
@@ -300,7 +300,7 @@ printf 'err2\n' 2>> err.txt >&2
 	checkFile("second.txt", "prior-second\n")
 
 	// Late host refusal also preserves earlier committed bytes.
-	lateRefuse := callComposedProgram(t, f, `printf 'kept-before-refusal\n' > kept.txt; repo-map --path ../outside`)
+	lateRefuse := callComposedProgram(t, f, `printf 'kept-before-refusal\n' > kept.txt; cat ../outside`)
 	if lateRefuse.State != "rejected" || lateRefuse.Refusal == nil || lateRefuse.Refusal.Code != "SURVEY_PATH_ESCAPE" || lateRefuse.CompletedEffects != 1 {
 		t.Fatalf("late refusal outcome = %+v", lateRefuse)
 	}

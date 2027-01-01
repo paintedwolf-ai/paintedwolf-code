@@ -234,10 +234,10 @@ phases:
 			Probe: func(t *testing.T) {
 				// TestModePathsDoesNotAppendBundledSurfaceCatalogErrors gives the
 				// producer a violating surface; here the shipped ones stay clean.
-				if !progress.SurfaceMissingUpdateProgress([]string{"edit", "read"}) {
+				if !progress.SurfaceMissingUpdateProgress([]string{"write", "read"}) {
 					t.Fatal("predicate must flag gated tools without update_progress")
 				}
-				if progress.SurfaceMissingUpdateProgress([]string{"edit", "update_progress"}) {
+				if progress.SurfaceMissingUpdateProgress([]string{"write", "update_progress"}) {
 					t.Fatal("predicate must accept gated tools paired with update_progress")
 				}
 				diags, err := workflowvalidate.ValidateCatalog(t.Context(), workflowvalidate.CatalogValidateOptions{

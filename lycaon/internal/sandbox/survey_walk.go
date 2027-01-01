@@ -52,10 +52,6 @@ type SurveyOptions struct {
 	MaxDepth int
 	// A false Admit result skips the entry and any descendants.
 	Admit func(rel, abs string, isDir bool) bool
-	// PruneNestedVCS skips descendants containing a .git entry.
-	PruneNestedVCS bool
-	// OnNestedRepoPruned receives each pruned repository root once.
-	OnNestedRepoPruned func(abs string)
 	// Budgets bound what the walk reads. Zero fields are unbounded.
 	Budgets SurveyBudgets
 	// OnReadError precedes OnBoundary for failed directory reads.
@@ -226,12 +222,6 @@ func (w *surveyWalker) visitEntries(rel, abs string, depth, dirDepth int, entrie
 		isSymlink := d.Type()&fs.ModeSymlink != 0
 		if isDir {
 			if surveySkipsDir(childRel, name, w.opts) || settingsoverlay.IsRecoveryOnlyDir(childAbs) {
-				continue
-			}
-			if w.opts.PruneNestedVCS && gitrepo.IsRoot(childAbs) {
-				if w.opts.OnNestedRepoPruned != nil {
-					w.opts.OnNestedRepoPruned(childAbs)
-				}
 				continue
 			}
 			if !w.opts.IncludeHidden && IsHiddenName(name) {

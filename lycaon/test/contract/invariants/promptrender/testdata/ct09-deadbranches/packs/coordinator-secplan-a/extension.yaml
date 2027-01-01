@@ -1,6 +1,6 @@
 manifest_version: 1
 id: fixture/coordinator-secplan-a
-name: Coordinator security plan A (summarize + scan_summary only)
+name: Coordinator security plan A (scan_summary only)
 version: 1.0.0
 compatibility:
   extension_api: "^1.2.0"

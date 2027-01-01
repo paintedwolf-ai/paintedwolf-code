@@ -83,10 +83,6 @@ func TestSpecToolFeedbackRejectShape(t *testing.T) {
 			plan: expandPlan, wantCode: "SPEC_POSTURE_IMPLEMENT_FORBIDDEN", wantPhase: "4",
 		},
 		{
-			name: "handoff not ready", tool: toolcontract.ToolHandoffReserve, plan: scopeBreaking,
-			wantCode: "SPEC_POSTURE_HANDOFF_FORBIDDEN", wantPhase: "4",
-		},
-		{
 			name: "scope required", tool: "task", args: map[string]any{"agent_type": "plan-reviewer"},
 			plan: stubMissingScope, wantCode: "SPEC_POSTURE_STUB_REQUIRED", wantPhase: "1",
 		},
@@ -102,10 +98,6 @@ func TestSpecToolFeedbackRejectShape(t *testing.T) {
 		{
 			name: "research required before critic", tool: "task", args: map[string]any{"agent_type": "plan-reviewer"},
 			plan: expandPlan, phase: "expand", wantCode: "SPEC_POSTURE_RESEARCH_REQUIRED", wantPhase: "2",
-		},
-		{
-			name: "not approved handoff", tool: toolcontract.ToolHandoffReserve, plan: expandPlan, phase: "approve",
-			wantCode: "SPEC_POSTURE_HANDOFF_FORBIDDEN", wantPhase: "4",
 		},
 		{
 			name: "phase skipped research", tool: "task", args: map[string]any{"agent_type": "repo-researcher"},

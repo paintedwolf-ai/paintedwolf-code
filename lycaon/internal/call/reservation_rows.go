@@ -22,15 +22,14 @@ type Presence interface {
 	WorkerReleased(ctx context.Context, sessionID string, targets []agentpresence.Target)
 }
 
-// ReservationRows applies writes to the path_reservations relation as the
-// handoff tools do: an insert reserves and a delete releases.
+// ReservationRows applies writes to the path_reservations relation: an insert
+// reserves and a delete releases.
 type ReservationRows struct {
 	calls    *SQLManager
 	presence Presence
 }
 
-// NewReservationRows binds the relation's writes to the reservations that the
-// handoff tools use.
+// NewReservationRows binds the relation's writes to the reservations of calls.
 func NewReservationRows(calls *SQLManager, presence Presence) *ReservationRows {
 	return &ReservationRows{calls: calls, presence: presence}
 }
@@ -81,7 +80,7 @@ func (p ReservationRowPreparer) Prepare(ctx context.Context, _ recordcommits.Com
 	if job == "" {
 		return nil, notOwnReservation(requests[0])
 	}
-	session := handoffSessionID(nil, p.Tool)
+	session := reservationSession(p.Tool.Identity)
 	scope, err := p.Rows.calls.folders(ctx, session, job)
 	if err != nil {
 		return nil, err
@@ -110,6 +109,16 @@ func (p ReservationRowPreparer) Prepare(ctx context.Context, _ recordcommits.Com
 		}
 	}
 	return out, nil
+}
+
+// reservationSession is the session whose workers share the holds.
+func reservationSession(id tools.InvocationIdentity) string {
+	for _, session := range []string{id.HandoffSessionID, id.ParentSessionID, id.SessionID} {
+		if session = strings.TrimSpace(session); session != "" {
+			return session
+		}
+	}
+	return ""
 }
 
 func requestedPath(r recordrelations.WriteRequest) string {
@@ -233,7 +242,7 @@ func (s *ReservationRows) Committed(ctx context.Context, c recordcommits.Commit,
 	}
 }
 
-// Act states the call of the handoff tool that changes the same path.
+// Act states the path that the row changes.
 func (*ReservationRows) Act(r recordrelations.WriteRequest) (recordcommits.Act, error) {
 	return recordcommits.Act{Args: map[string]any{"paths": []any{requestedPath(r)}}}, nil
 }

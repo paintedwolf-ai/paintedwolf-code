@@ -928,15 +928,28 @@ func TestAnAnswerDoesNotCoverACommandAnotherRuleAsksAbout(t *testing.T) {
 	bin := t.TempDir()
 	testutil.FailErr(t, "write the installed git", os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\necho installed\n"), 0o755))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	for line, cards := range map[string]int{
-		`S=status; git -P "$S"; git -P "$S" -s`:                1,
-		`S=status; P=push; git -P "$S"; git --new-option "$P"`: 2,
+	const known, further, undecided = `git -P status; git -P push`, `S=status; git -P "$S"; git -P "$S" -s`, `S=status; P=push; git -P "$S"; git --new-option "$P"`
+	for _, tc := range []struct {
+		line  string
+		rules []string
+		cards int
+	}{
+		{known, []string{"git status", "git push"}, 2},
+		{known, []string{"git status", "git *"}, 1},
+		{known, []string{"git status", "command"}, 1},
+		{further, []string{"git status", "git push"}, 1},
+		{further, []string{"git status", "git *"}, 1},
+		{further, []string{"git status", "command"}, 1},
+		{undecided, []string{"git status", "git push"}, 2},
+		{undecided, []string{"git *"}, 1},
 	} {
-		t.Run(line, func(t *testing.T) {
-			ask := func(pattern string) settings.ApprovalRule {
-				return settings.ApprovalRule{Category: settings.ApprovalCategoryTool, Pattern: pattern, Effect: settings.ApprovalEffectAsk}
+		line, cards := tc.line, tc.cards
+		t.Run(strings.Join(tc.rules, ",")+"/"+line, func(t *testing.T) {
+			var rules []settings.ApprovalRule
+			for _, pattern := range tc.rules {
+				rules = append(rules, settings.ApprovalRule{Category: settings.ApprovalCategoryTool, Pattern: pattern, Effect: settings.ApprovalEffectAsk})
 			}
-			af, mgr := newPipelineApprovalFixtureWith(t, []settings.ApprovalRule{ask("git status"), ask("git push")}, nil)
+			af, mgr := newPipelineApprovalFixtureWith(t, rules, nil)
 			mgr.once = true
 			out, err := af.Invoke(t, t.Context(), "command", map[string]any{"command": line}, func(ctx context.Context, args map[string]any, call tools.ToolContext) (string, error) {
 				return af.Runtime.Executor.Invoke(ctx, "command", args, call)

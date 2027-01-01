@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
-	"github.com/lycaon/lycaon/internal/heldcall"
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -90,7 +89,7 @@ func sourceBriefReaderKey(reader prompts.Reader, sourceHistoryAddressable bool) 
 	offered := sourceHistoryAddressable && slices.Contains(reader.Offered(), "source_history")
 	requestable := sourceHistoryAddressable && slices.Contains(reader.Requestable(), "source_history") && slices.Contains(reader.Offered(), "request_tools")
 	held := reader.Held()
-	mutCapable := held[toolcontract.ReachCommandMutation] || held["code_rewrite"] || held["restore_version"] || held["plan_from_blueprint"]
+	mutCapable := held[toolcontract.ReachCommandMutation] || held["restore_version"] || held["plan_from_blueprint"]
 	return fmt.Sprintf("%t:%t:%t", offered, requestable, mutCapable)
 }
 
@@ -144,17 +143,13 @@ func (e *turnContextAssembler) buildTailSystemInjects(
 	deps := e.deps
 	if deps.CommandJobs != nil {
 		jobs := deps.CommandJobs(sess.ID)
-		var held []heldcall.Running
-		if deps.HeldCalls != nil {
-			held = deps.HeldCalls(sess.ID)
-		}
-		if len(jobs)+len(held) > 0 && e.surface != nil {
+		if len(jobs) > 0 && e.surface != nil {
 			surface := "worker"
 			if coordinator {
 				surface = "coordinator"
 			}
 			if reader, waitSchema, rErr := e.surface.commandJobsReader(ctx, sess, coordinator, frame, history, turn); rErr == nil {
-				if block := inject.RenderCommandJobsBlock(ctx, deps.Injects, reader, waitSchema, sess.ID, jobs, held, time.Now().UTC(), surface); block != "" {
+				if block := inject.RenderCommandJobsBlock(ctx, deps.Injects, reader, waitSchema, sess.ID, jobs, time.Now().UTC(), surface); block != "" {
 					tail = append(tail, api.Message{
 						Role: api.MessageRoleSystem, Content: block,
 						Origin: api.MessageOriginHost, Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierTrusted,

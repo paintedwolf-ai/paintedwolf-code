@@ -153,7 +153,7 @@ func (m *Service) EndedSince(ctx context.Context, sessionID string, since time.T
 	return handle, report, err == nil, err
 }
 
-// Report reads the screened digest for a process or held call.
+// Report reads the screened digest a handle published.
 func (m *Service) Report(sessionID, handle string) (string, bool) {
 	if m == nil || m.database == nil {
 		return "", false

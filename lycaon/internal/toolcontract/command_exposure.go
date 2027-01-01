@@ -114,12 +114,6 @@ var retiredJobOperations = sync.OnceValues(func() (map[string]string, error) {
 	return names, nil
 })
 
-// IsRetiredJob reports whether an observation came from a retired job control.
-func IsRetiredJob(name string) bool {
-	names, err := retiredJobOperations()
-	return err == nil && names[name] != ""
-}
-
 // OperationNames returns tool and every other name its command forms answer to:
 // a command form's operations, or an operation's forms' other operations. A
 // stored rule naming any of them speaks about the same action.

@@ -18,8 +18,8 @@
 # paintedwolf.habit_redirect_match (paintedwolf.native_operation, paintedwolf.native_command);
 # paintedwolf.surface_note_offered (the paintedwolf.markdown_note content contract);
 # paintedwolf.has_completion_report (paintedwolf.closeout_has_answer);
-# paintedwolf.high_risk_tool (compose paintedwolf.tool_is_state, tool_is_delegation,
-# tool_is_handoff and tool_is_task in when);
+# paintedwolf.high_risk_tool (compose paintedwolf.tool_is_state, tool_is_delegation
+# and tool_is_task in when);
 # paintedwolf.profile (paintedwolf.tool_profile for the tool profile in force;
 # paintedwolf.session_role for whether the occurrence belongs to a coordinator or a worker).
 
@@ -304,9 +304,6 @@ host_facts:
  - name: paintedwolf.refused_credential_store_paths
    type: list<string>
    observation: Host OS credential store paths or session D-Bus endpoints the kernel refused the invocation's processes; empty when none.
- - name: paintedwolf.receiving_tool_summarize
-   type: bool
-   observation: The receiving tool identity is summarize.
  - name: paintedwolf.refused_terminal_read_paths
    type: list<string>
    observation: Kernel-observed read paths whose floor no approval opens.
@@ -415,9 +412,6 @@ host_facts:
    type: bool
    tool_property: changes_files
    observation: True when this tool's compiled contract declares the file_change capability; false otherwise.
- - name: paintedwolf.tool_is_handoff
-   type: bool
-   tool_property: handoff
  - name: paintedwolf.unobserved_cited_paths
    type: list<string>
  - name: paintedwolf.unobserved_cited_urls
@@ -521,8 +515,6 @@ host_facts:
  - name: paintedwolf.mode_denied
    type: bool
  - name: paintedwolf.path_escape
-   type: bool
- - name: paintedwolf.beyond_eof
    type: bool
  - name: paintedwolf.not_running
    type: bool
@@ -638,8 +630,6 @@ host_facts:
    type: bool
    observation: True when the failing SSH stage ran through native Git rather than external ssh.
  - name: paintedwolf.syntax_check_overridden
-   type: bool
- - name: paintedwolf.source_analysis_unavailable
    type: bool
  - name: paintedwolf.http_request_web_page
    type: bool
@@ -1179,9 +1169,6 @@ host_facts:
  - name: paintedwolf.text_base_changed
    type: bool
    diagnostic: true
- - name: paintedwolf.structural_languages
-   type: list<string>
-   diagnostic: true
  - name: paintedwolf.surface_presentable_ids
    type: list<string>
    diagnostic: true
@@ -1480,9 +1467,6 @@ host_facts:
  - name: paintedwolf.token_jar_name
    type: string
    diagnostic: true
- - name: paintedwolf.grep_nested_repeat
-   type: bool
-   diagnostic: true
  - name: paintedwolf.grep_input_path
    type: string
    observation: Path of the grep input whose record search stopped on a work or memory budget.
@@ -1591,9 +1575,6 @@ host_facts:
    type: bool
    diagnostic: true
  - name: paintedwolf.git_view_unavailable
-   type: bool
-   diagnostic: true
- - name: paintedwolf.git_view_sync_failed
    type: bool
    diagnostic: true
  - name: paintedwolf.git_command_failed
@@ -1813,15 +1794,6 @@ host_facts:
  - name: paintedwolf.review_terminal_value
    type: string
    review_detail: terminal_value
- - name: paintedwolf.summary_source_limited
-   type: bool
-   diagnostic: true
- - name: paintedwolf.summary_skipped_count
-   type: int
-   diagnostic: true
- - name: paintedwolf.summary_skipped_paths
-   type: list<string>
-   diagnostic: true
  - name: paintedwolf.execution_outcome
    type: string
    diagnostic: true
@@ -1951,9 +1923,6 @@ host_facts:
  - name: paintedwolf.unmet_criteria
    type: list<string>
    diagnostic: true
- - name: paintedwolf.missing_paths
-   type: list<string>
-   diagnostic: true
  - name: paintedwolf.can_request_tools
    type: bool
  - name: paintedwolf.tool_loadable
@@ -2019,10 +1988,6 @@ host_facts:
    type: bool
  - name: paintedwolf.can_skills_read
    type: bool
- - name: paintedwolf.can_summarize
-   type: bool
- - name: paintedwolf.can_survey_repo
-   type: bool
  - name: paintedwolf.can_wait
    type: bool
  - name: paintedwolf.can_update_progress
@@ -2041,18 +2006,6 @@ host_facts:
    type: string
  - name: paintedwolf.uncompressed_reader_call
    type: string
- - name: paintedwolf.admitted_source_read_forms
-   type: list<string>
- - name: paintedwolf.source_read_forms_loadable_without_schema
-   type: bool
- - name: paintedwolf.admitted_range_read_forms
-   type: list<string>
- - name: paintedwolf.range_read_forms_loadable_without_schema
-   type: bool
- - name: paintedwolf.admitted_text_search_forms
-   type: list<string>
- - name: paintedwolf.text_search_forms_loadable_without_schema
-   type: bool
  - name: paintedwolf.admitted_file_read_forms
    type: list<string>
  - name: paintedwolf.file_read_forms_loadable_without_schema
@@ -2095,38 +2048,26 @@ host_facts:
    type: bool
  - name: paintedwolf.admitted_secret_config_forms
    type: list<string>
- - name: paintedwolf.secret_jq_edit_call
+ - name: paintedwolf.secret_yq_edit_call
    type: string
  - name: paintedwolf.secret_external_command_admitted
    type: bool
  - name: paintedwolf.secret_forms_loadable_without_schema
    type: bool
- - name: paintedwolf.command_jq_edit_reachable
+ - name: paintedwolf.command_yq_edit_reachable
    type: bool
  - name: paintedwolf.command_git_config_reachable
-   type: bool
- - name: paintedwolf.command_wc_reachable
    type: bool
  - name: paintedwolf.command_tee_reachable
    type: bool
  - name: paintedwolf.command_sed_reachable
    type: bool
- - name: paintedwolf.command_find_reachable
-   type: bool
  - name: paintedwolf.command_grep_reachable
-   type: bool
- - name: paintedwolf.command_repo_map_reachable
    type: bool
  - name: paintedwolf.admitted_command_forms
    type: list<string>
    observation: Replacement command forms for paintedwolf.need admitted by the frozen request; empty when none are admitted or reach is unknown.
- - name: paintedwolf.bare_repo_scope
-   type: bool
-   diagnostic: true
  - name: paintedwolf.blocked
-   type: string
-   diagnostic: true
- - name: paintedwolf.bundle
    type: string
    diagnostic: true
  - name: paintedwolf.bytes
@@ -2155,9 +2096,6 @@ host_facts:
  - name: paintedwolf.supports_loopback_connect
    type: bool
  - name: paintedwolf.categories
-   type: string
-   diagnostic: true
- - name: paintedwolf.change_count
    type: string
    diagnostic: true
  - name: paintedwolf.child_session_id
@@ -2222,9 +2160,6 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.editorconfig_rules
    type: list<string>
-   diagnostic: true
- - name: paintedwolf.end_line
-   type: string
    diagnostic: true
  - name: paintedwolf.engines
    type: string
@@ -2516,15 +2451,6 @@ host_facts:
  - name: paintedwolf.offset
    type: string
    diagnostic: true
- - name: paintedwolf.old_string_chars
-   type: string
-   diagnostic: true
- - name: paintedwolf.replacement_matches
-   type: int
-   diagnostic: true
- - name: paintedwolf.replacement_line
-   type: int
-   diagnostic: true
  - name: paintedwolf.opaque_overflow
    type: bool
    diagnostic: true
@@ -2581,12 +2507,6 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.parse_config
    type: string
-   diagnostic: true
- - name: paintedwolf.parse_failure_count
-   type: string
-   diagnostic: true
- - name: paintedwolf.parse_paths
-   type: list<string>
    diagnostic: true
  - name: paintedwolf.parse_errors
    type: list<string>
@@ -2749,9 +2669,6 @@ host_facts:
  - name: paintedwolf.rule_unit_id
    type: string
    diagnostic: true
- - name: paintedwolf.sample_identifiers
-   type: string
-   diagnostic: true
  - name: paintedwolf.shape
    type: string
    diagnostic: true
@@ -2777,9 +2694,6 @@ host_facts:
  - name: paintedwolf.spill_path
    type: string
    diagnostic: true
- - name: paintedwolf.start_line
-   type: string
-   diagnostic: true
  - name: paintedwolf.state
    type: string
    diagnostic: true
@@ -2793,9 +2707,6 @@ host_facts:
    type: string
    diagnostic: true
  - name: paintedwolf.supplied
-   type: string
-   diagnostic: true
- - name: paintedwolf.timeout_ms
    type: string
    diagnostic: true
  - name: paintedwolf.tool_loops_used
