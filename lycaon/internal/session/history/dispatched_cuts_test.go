@@ -870,6 +870,31 @@ func TestShortenedRowReceiptsTable(t *testing.T) {
 	}
 }
 
+// An answer settles after the feedback on its drafts, so its row joins behind
+// rows with a higher ord. Nothing already sent changed, and nothing is recorded
+// as changed; the same row in front of them is a change.
+func TestAnswerSettledAfterItsFeedbackIsAnAppend(t *testing.T) {
+	row := func(ord int64) api.Message {
+		return api.Message{ID: fmt.Sprintf("row-%d", ord), Ord: ord, Role: api.MessageRoleAssistant, Content: "text"}
+	}
+	build := func(rows ...api.Message) modelcall.HistoryCutState {
+		return buildHistoryCutState(requestBuild{key: cutoffKey{provider: "mock", model: "mock", window: 131072}, canonicalSource: rows}, rows, rows, false)
+	}
+	before := build(row(1), row(3), row(4))
+	for name, tc := range map[string]struct {
+		sent    []api.Message
+		changed bool
+	}{
+		"behind them":      {sent: []api.Message{row(1), row(3), row(4), row(2), row(5)}},
+		"in front of them": {sent: []api.Message{row(1), row(2), row(3), row(4), row(5)}, changed: true},
+	} {
+		_, receipts := build(tc.sent...).Transition(before, true)
+		if got := slices.ContainsFunc(receipts, func(r modelcall.PromptChangeReceipt) bool { return r.Kind == modelcall.ReceiptLineageChanged }); got != tc.changed {
+			t.Errorf("%s: recorded as changed = %v, want %v: %+v", name, got, tc.changed, receipts)
+		}
+	}
+}
+
 // A skill's text stands after the tool results that loaded it. When a cut takes
 // those away it moves, and the record names the cut; without one it does not.
 func TestSkillTextMovedByACutIsRecorded(t *testing.T) {
