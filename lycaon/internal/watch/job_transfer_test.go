@@ -44,7 +44,7 @@ func recordFileChangeMatch(t *testing.T, store *Store, watchID, occID, path, pos
 
 func parkRound1Wait(t *testing.T, store *Store, owner Owner, handle, leaseID, toolCallID string, deadline time.Time) {
 	t.Helper()
-	parked, err := store.SelectOrPark(t.Context(), SelectRequest{
+	parked, err := SelectOrPark(t.Context(), t, store, SelectRequest{
 		Owner:     owner,
 		Handles:   []string{handle},
 		AllowPark: true,

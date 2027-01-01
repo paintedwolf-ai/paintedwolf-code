@@ -11,7 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 )
 
-// WaitTrigger names a host wake source an agent subscribed to in wait().
+// WaitTrigger names what a wait can end on.
 type WaitTrigger string
 
 const (
@@ -24,8 +24,7 @@ const (
 	WaitTriggerWatchMatch     WaitTrigger = "watch_match"
 	WaitTriggerHTTPReady      WaitTrigger = "http_ready"
 	WaitTriggerPortReady      WaitTrigger = "port_ready"
-	// WaitTriggerProgramDone ends a parked command call's wait. Only the host
-	// arms it; a wait call cannot subscribe to it.
+	// WaitTriggerProgramDone ends the wait of a parked command.
 	WaitTriggerProgramDone WaitTrigger = awaitstore.ConditionProgramDone
 )
 

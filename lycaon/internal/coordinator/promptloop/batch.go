@@ -834,7 +834,7 @@ func (l *toolBatch) executeOneToolCall(
 		toolMsg.ToolResult.Invocation = run.receipt
 	}
 	return singleToolOutcome{
-		advanced:          toolWorkflowAdvanced(tc.Name, run.facts),
+		advanced:          run.facts.WorkflowAdvanced == nil || *run.facts.WorkflowAdvanced,
 		toolName:          tc.Name,
 		toolMsg:           toolMsg,
 		presentation:      run.presentation(toolOrigin, tc.Name),
