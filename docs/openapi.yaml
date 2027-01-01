@@ -14239,7 +14239,14 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '503':
-          $ref: '#/components/responses/ServiceUnavailable'
+          description: The durable store cannot be backed up (backup_unavailable) or required process confinement is unavailable (confinement_unavailable)
+          x-error-codes:
+            - backup_unavailable
+            - confinement_unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         default:
           $ref: '#/components/responses/Error'
   /v1/host:
