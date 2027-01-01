@@ -11,7 +11,6 @@ import (
 
 func TestSurfaceCardTracksRoster(t *testing.T) {
 	card := prompts.SurfaceCard{Label: "investigate", Rule: "rule", PublishesText: true}
-	all := prompts.SurfaceReach{CommandChanges: true, CommandRuns: true, EveryPath: true}
 	for _, tc := range []struct {
 		offered  []string
 		reach    prompts.SurfaceReach
@@ -19,16 +18,14 @@ func TestSurfaceCardTracksRoster(t *testing.T) {
 		run      bool
 		dispatch bool
 	}{
-		{[]string{"recall"}, all, false, false, false},
-		{[]string{"command"}, prompts.SurfaceReach{EveryPath: true}, false, false, false},
-		{[]string{"command"}, all, true, true, false},
-		{[]string{"command"}, prompts.SurfaceReach{CommandChanges: true, CommandRuns: true}, false, true, false},
+		{[]string{"recall"}, prompts.SurfaceReach{EveryPath: true}, false, false, false},
+		{[]string{"command"}, prompts.SurfaceReach{ChangesFiles: true, CommandRuns: true, EveryPath: true}, true, true, false},
+		{[]string{"command"}, prompts.SurfaceReach{ChangesFiles: true, CommandRuns: true}, false, true, false},
 		{[]string{"command"}, prompts.SurfaceReach{CommandRuns: true, EveryPath: true}, false, true, false},
-		{[]string{"restore_version"}, prompts.SurfaceReach{EveryPath: true}, true, false, false},
-		{[]string{"restore_version"}, prompts.SurfaceReach{}, false, false, false},
+		{[]string{"python"}, prompts.SurfaceReach{ChangesFiles: true, EveryPath: true}, true, false, false},
+		{[]string{"restore_version"}, prompts.SurfaceReach{ChangesFiles: true}, false, false, false},
 		{[]string{"task"}, prompts.SurfaceReach{}, false, false, true},
-		{[]string{"restore_version", "task"}, all, true, false, true},
-		{[]string{"command", "task"}, all, true, true, true},
+		{[]string{"restore_version", "task"}, prompts.SurfaceReach{ChangesFiles: true, EveryPath: true}, true, false, true},
 	} {
 		got := prompts.CoordinatorSurfaceCardVars(card, tc.offered, tc.reach)
 		if got.MayEdit != tc.edit || got.MayRun != tc.run || got.MayDispatch != tc.dispatch ||

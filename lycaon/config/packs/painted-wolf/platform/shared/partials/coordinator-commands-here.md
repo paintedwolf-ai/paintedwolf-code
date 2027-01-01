@@ -1,0 +1,1 @@
+{% if profile_command_external_exec %}Commands here check results.{% elif card_may_run %}Commands here start no installed program.{% elif profile_has_command %}Commands here are read-only.{% else %}Inline commands are not offered here.{% endif %}

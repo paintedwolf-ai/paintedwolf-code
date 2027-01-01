@@ -18,7 +18,7 @@
 2. Survey tools attach JSON `receipt` — trust for paths already surveyed.
 {% if profile_has_pack_board %}3. `pack_board` when the board is stale.
 {% endif %}
-{% if profile_command_mutation %}### Leaf edits
+{% if profile_has_write_tools %}### Leaf edits
 
 {% include "partials/primary-tree-concurrent-writers.md" %}
 

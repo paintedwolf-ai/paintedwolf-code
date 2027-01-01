@@ -31,12 +31,12 @@ type SurfaceCardVars struct {
 	OnlyTools []string
 }
 
-// SurfaceReach is what the host admits on a turn beyond its offered tools.
+// SurfaceReach is what the host admits on a turn with its offered tools.
 type SurfaceReach struct {
-	// CommandChanges says that commands may change files, and CommandRuns that
-	// they may do more than read.
-	CommandChanges bool
-	CommandRuns    bool
+	// ChangesFiles says that an offered tool may change files.
+	ChangesFiles bool
+	// CommandRuns says that the offered commands may do more than read.
+	CommandRuns bool
 	// EveryPath says that the enforced write scope covers every project path.
 	EveryPath bool
 }
@@ -50,9 +50,8 @@ func CoordinatorSurfaceCardVars(card SurfaceCard, offered []string, reach Surfac
 		PublishesText: card.PublishesText,
 	}
 	offeredSet := toolNameSet(offered)
-	command := offeredSet[toolcontract.ToolCommand]
-	out.MayRun = command && reach.CommandRuns
-	out.MayEdit = reach.EveryPath && (command && reach.CommandChanges || offeredSet[toolcontract.ToolRestoreVersion])
+	out.MayRun = reach.CommandRuns
+	out.MayEdit = reach.EveryPath && reach.ChangesFiles
 	out.MayDispatch = anyPresent(surfaceCardDispatchTools, offeredSet)
 
 	if !out.MayEdit && !out.MayRun && !out.MayDispatch && out.Rule == "" {
