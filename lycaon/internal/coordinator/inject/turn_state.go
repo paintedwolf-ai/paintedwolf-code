@@ -42,7 +42,11 @@ func RenderTurnStateBlock(ctx context.Context, renderer *prompts.InjectRenderer,
 	}
 	// Each state present on the roster gates the guidance for it, and each
 	// action on a result names the workers whose result admits it.
-	ask := reader.Facts()["session_mode"] == string(api.SessionModeAsk)
+	vars, err := prompts.Vars(reader, nil)
+	if err != nil {
+		return "", fmt.Errorf("read the reader's mode: %w", err)
+	}
+	ask := vars["session_mode"] == string(api.SessionModeAsk)
 	for _, w := range in.Workers {
 		state, _ := w["state"].(string)
 		if state != "" {
