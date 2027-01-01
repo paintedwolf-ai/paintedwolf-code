@@ -1974,6 +1974,7 @@ relations:
             text: |-
               Question: {prompt}
               Secret: {secret}
+            if_wrong: You are asked for a secret that is not needed. Nothing is stored until you enter one.
           released_tools: [ask_user]
   elapsed:
     database: records
