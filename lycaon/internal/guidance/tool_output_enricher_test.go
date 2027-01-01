@@ -115,7 +115,7 @@ func TestEnricher_WorkerChildSkipsCoordinatorBanners(t *testing.T) {
 func TestEnricher_EmptyOutputNoBanners(t *testing.T) {
 	hints := &HintConfig{HintCodes: map[string]HintEntry{
 		policycode.ToolOutputTruncated.String(): {Emit: EmitBanner, What: "output truncated"},
-		"SPEC_POSTURE_PROGRESS":          {Message: "progress {{ paintedwolf.progress }}"},
+		"SPEC_POSTURE_PROGRESS":                 {Message: "progress {{ paintedwolf.progress }}"},
 	}}
 	e := NewToolOutputEnricher(hints, nil, nil)
 	facts := ToolResultFacts{}.WithCode(policycode.ToolOutputTruncated)
