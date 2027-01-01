@@ -180,7 +180,7 @@ webE2e("Review expands and focuses the exact pending approval", async ({ page, r
     await driver.loadTools("update_progress");
     await driver.completed(await driver.invoke("update_progress", { replace: [{ label: "Update the example instruction" }] }));
     await driver.completed(await driver.invoke("command", { command: "cat AGENTS.md" }));
-    await driver.invoke("command", { command: "edit --path AGENTS.md --old-string 'Keep examples short.' --new-string 'Keep examples clear.'" });
+    await driver.invoke("command", { command: "sed -i 's/Keep examples short/Keep examples clear/' AGENTS.md" });
     const approval = page.getByTestId("tool-approval-card").filter({ visible: true });
     await expect(approval).toBeVisible();
     const checkpointId = await approval.getAttribute("data-checkpoint-id");

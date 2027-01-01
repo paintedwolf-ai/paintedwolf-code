@@ -91,7 +91,7 @@ webE2e("An outside text edit opens the recorded file from chat", async ({ page, 
       const readCall = await driver.invoke("command", { command: `cat ${quoted}` });
       await settleOutsideCommand(request, sessionId, readCall, "outside_roots_read");
       const call = await driver.invoke("command", {
-        command: `edit --path ${quoted} --old-string 'Original report' --new-string 'Updated report'`,
+        command: `sed -i 's/Original report/Updated report/' ${quoted}`,
       });
       await settleOutsideCommand(request, sessionId, call, "outside_roots_write");
       expect(readFileSync(destination, "utf8")).toBe("Updated report\n");
