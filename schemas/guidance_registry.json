@@ -1490,7 +1490,7 @@
       "branch_instruction": "Branch on Code INSTRUCT_WORKER_RECOVERING; do not retry the same call",
       "category": "recoverable",
       "emit": "guard:instruct_worker",
-      "summary": "The worker's workspace needs recovery first."
+      "summary": "{% if paintedwolf.worker_result_unreadable %}{% if paintedwolf.unaccounted_handles %}Worker `{{ paintedwolf.worker }}` has results that cannot be read: {{ paintedwolf.unaccounted_handles }}.{% else %}The saved record of the latest round of worker `{{ paintedwolf.worker }}` cannot be read.{% endif %}{% else %}{% if paintedwolf.worker_instructions_unreadable %}The saved instructions of worker `{{ paintedwolf.worker }}` cannot be read.{% else %}The workspace of worker `{{ paintedwolf.worker }}` needs recovery first.{% endif %}{% endif %}"
     },
     "INSTRUCT_WORKER_STALE_ROUND": {
       "branch_instruction": "Wait for a fresh roster before retrying.",

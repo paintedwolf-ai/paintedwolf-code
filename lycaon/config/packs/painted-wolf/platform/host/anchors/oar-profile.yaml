@@ -2836,6 +2836,12 @@ host_facts:
  - name: paintedwolf.worker_workspace_unreadable
    type: bool
    diagnostic: true
+ - name: paintedwolf.worker_instructions_unreadable
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.worker_result_unreadable
+   type: bool
+   diagnostic: true
  - name: paintedwolf.worker_run_paused
    type: bool
    diagnostic: true

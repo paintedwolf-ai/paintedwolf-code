@@ -58,8 +58,10 @@ type Row struct {
 	// EarlierUnresolvedCount counts earlier settled results with changes
 	// neither landed nor rejected.
 	EarlierUnresolvedCount int
-	Read                   Paths
-	Changed                Paths
+	// UnreadableResults are the results to acknowledge before the worker takes another round.
+	UnreadableResults []string
+	Read              Paths
+	Changed           Paths
 
 	asked    *api.WorkerDecisionRequest
 	askedJob string
@@ -296,6 +298,8 @@ func (s Source) row(ctx context.Context, actor workerrecords.Actor, snap workero
 		StateLabel:     stateLabel(snap.View.State, snap.View.Reason),
 		WorkspaceLabel: workspaceLabel(wsState),
 		UpdatedAt:      latestActivityAt(snap),
+
+		UnreadableResults: snap.ClearableResults(),
 	}
 	if hasLatest {
 		row.LatestJobID = latest.JobID
@@ -585,6 +589,9 @@ func (r Roster) Vars() []map[string]any {
 				ops = append(ops, string(op))
 			}
 			m["result_ops"] = ops
+		}
+		if len(row.UnreadableResults) > 0 {
+			m["unreadable_results"] = row.UnreadableResults
 		}
 		if row.EarlierUnresolvedCount > 0 {
 			m["earlier_unresolved_count"] = row.EarlierUnresolvedCount

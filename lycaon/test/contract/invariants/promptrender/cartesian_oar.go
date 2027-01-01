@@ -812,5 +812,7 @@ func runBoundedWorkerRejectionMatrix(
 	}
 	// 5. RESULT_CHANGES_NOT_ADMITTED (P35) across operation x result_change x later_round_unsettled x promotion_in_flight.
 	runP35ResultChangesNotAdmittedMatrix(ctx, harness, overlayCells, checkRefusal)
+	// 6. INSTRUCT_WORKER_RECOVERING across everything a worker recovers from.
+	runInstructRecoveringMatrix(ctx, harness, overlayCells, checkRefusal)
 	return nil
 }
