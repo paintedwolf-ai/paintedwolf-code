@@ -189,14 +189,14 @@ WHERE turn_attempts.status = 'running' AND turn_attempts.phase = 'finalizing' AN
 -- Turns that ended with their stored answer and still lack their closeout.
 -- name: ListAnsweredTurns :many
 SELECT turn.session_id, turn.id AS turn_id, attempt.id AS attempt_id,
-       CAST(COALESCE(json_extract(attempt.checkpoint_json, '$.final_output_id'), '') AS TEXT) AS output_id,
-       CAST(COALESCE(json_extract(attempt.checkpoint_json, '$.result.MessageID'), '') AS TEXT) AS message_id
+       CAST(COALESCE(CASE WHEN json_valid(attempt.checkpoint_json) THEN json_extract(attempt.checkpoint_json, '$.final_output_id') END, '') AS TEXT) AS output_id,
+       CAST(COALESCE(CASE WHEN json_valid(attempt.checkpoint_json) THEN json_extract(attempt.checkpoint_json, '$.result.MessageID') END, '') AS TEXT) AS message_id
 FROM session_turn_heads head
 JOIN turns turn ON turn.id = head.turn_id
 JOIN turn_attempts attempt ON attempt.id = turn.active_attempt_id
 WHERE (sqlc.arg(session_filter) = '' OR head.session_id = sqlc.arg(session_filter))
   AND attempt.status = 'complete'
-  AND json_extract(attempt.checkpoint_json, '$.closeout_open') = 1
+  AND CASE WHEN json_valid(attempt.checkpoint_json) THEN json_extract(attempt.checkpoint_json, '$.closeout_open') END = 1
   AND NOT EXISTS (SELECT 1 FROM turn_attempt_closeouts closeout WHERE closeout.turn_attempt_id = attempt.id)
 ORDER BY turn.created_at, turn.id;
 

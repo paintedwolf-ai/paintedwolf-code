@@ -2,6 +2,8 @@
 // matcher and every sandbox translation of a pattern are tested against it.
 package pathglobtest
 
+import "slices"
+
 // Cover is one pattern below a folder and one path it does or does not cover.
 type Cover struct {
 	Below, Pattern, Path string
@@ -9,7 +11,9 @@ type Cover struct {
 }
 
 // Covers is the table.
-var Covers = []Cover{
+func Covers() []Cover { return slices.Clone(covers) }
+
+var covers = []Cover{
 	{"/", "/p/secret", "/p/secret", true},
 	{"/", "/p/secret", "/p/secret/key", true},
 	{"/", "/p/secret/", "/p/secret/deep/key", true},
@@ -71,12 +75,14 @@ var Covers = []Cover{
 	{"/p/**", "a", "/p/q/a", false},
 }
 
-// Wider are the rows a macOS expression closes although the pattern does not
-// cover them: it cannot tell one letter outside ASCII from two.
-var Wider = map[Cover]bool{{"/", "/p/??", "/p/é", false}: true}
+// Wider reports a row that a macOS expression closes although the pattern does
+// not cover it: the expression cannot tell one letter outside ASCII from two.
+func Wider(row Cover) bool { return row == Cover{"/", "/p/??", "/p/é", false} }
 
 // AnyCase is the table where names ignore case.
-var AnyCase = []Cover{
+func AnyCase() []Cover { return slices.Clone(anyCase) }
+
+var anyCase = []Cover{
 	{"/", "/p/notes.txt", "/p/NOTES.txt", true},
 	{"/", "/P/notes.txt", "/p/notes.txt/key", true},
 	{"/", ".env", "/p/.ENV", true},
