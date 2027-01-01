@@ -323,6 +323,7 @@ paginated_arguments:
 row_operation_classes:
   workers.insert: [task_dispatch, starts_worker_round]
   instructions.insert: [starts_worker_round]
+  blueprint_plans.insert: [delegation]
 
 # Argument carrying interactive terminal keystrokes for line-discipline decoding
 # and transcript masking.
