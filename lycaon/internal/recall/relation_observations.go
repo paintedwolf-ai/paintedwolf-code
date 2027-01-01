@@ -1,6 +1,7 @@
 package recall
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -227,26 +228,28 @@ func (r relationReader) observationLines(ctx context.Context, req recordrelation
 	if hidden || slices.ContainsFunc(found, func(o observation) bool { return o.withheld }) {
 		gaps = append(gaps, withheld(recordrelations.ObservationLines))
 	}
-	if len(found) == 0 {
-		return nil, gaps, nil
-	}
 	// Each session numbers its own handles, so one handle can name a result in
-	// several of them.
-	if len(found) > 1 {
+	// several of them. A query that reads the session tells their lines apart, and
+	// gets the caller's own first.
+	if len(found) > 1 && !req.Reads("session_id") {
 		return nil, nil, &recordrelations.FilterRequiredError{Relation: recordrelations.ObservationLines, Column: "session_id"}
 	}
-	o := found[0]
-	lines, complete, err := r.readable(o)
-	if err != nil {
-		return nil, nil, fmt.Errorf("read body of %s: %w", o.handle, err)
-	}
-	if !complete && !o.withheld {
-		gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonUnrecordedHistory, Subject: o.handle, Count: 1})
-	}
-	out := make([]recordrelations.ObservationLinesRow, len(lines))
-	for i, line := range lines {
-		out[i] = recordrelations.ObservationLinesRow{
-			HandleId: o.handle, SessionId: o.sessionID, LineNo: line.Number, Stream: optional(line.Stream), Text: line.Text, RowUntrusted: o.untrusted,
+	slices.SortStableFunc(found, func(a, b observation) int {
+		return cmp.Compare(flag(b.sessionID == r.caller.Topology.SessionID), flag(a.sessionID == r.caller.Topology.SessionID))
+	})
+	var out []recordrelations.ObservationLinesRow
+	for _, o := range found {
+		lines, complete, err := r.readable(o)
+		if err != nil {
+			return nil, nil, fmt.Errorf("read body of %s: %w", o.handle, err)
+		}
+		if !complete && !o.withheld {
+			gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonUnrecordedHistory, Subject: o.handle, Count: 1})
+		}
+		for _, line := range lines {
+			out = append(out, recordrelations.ObservationLinesRow{
+				HandleId: o.handle, SessionId: o.sessionID, LineNo: line.Number, Stream: optional(line.Stream), Text: line.Text, RowUntrusted: o.untrusted,
+			})
 		}
 	}
 	return out, gaps, nil

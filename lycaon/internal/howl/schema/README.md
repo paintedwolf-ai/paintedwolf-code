@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 290d6e58a1bead4f7091812fe77b63254778818082071cf0472cad9cc8d79dc2
+DDL SHA-256 bb5101d71f613b7062258907c62124dd4d8c81314b0306f5c7153240badef7de
 
 Generated from [schema.sql](schema.sql). Run `./task codegen:workspace-schema` to regenerate this reference.
 
@@ -440,7 +440,7 @@ CREATE TABLE observations(handle_id TEXT NOT NULL, session_id TEXT NOT NULL, mes
 ## records.observation_lines
 
 ```sql
-CREATE TABLE observation_lines(handle_id TEXT NOT NULL, session_id TEXT NOT NULL, line_no INTEGER NOT NULL /* skips the lines a result left out */, stream TEXT /* stdout or stderr; the lines of stderr follow those of stdout */, text TEXT NOT NULL, scope TEXT HIDDEN, PRIMARY KEY(session_id,handle_id,line_no));
+CREATE TABLE observation_lines(handle_id TEXT NOT NULL, session_id TEXT NOT NULL /* each session numbers its own handles; the lines of this one come first */, line_no INTEGER NOT NULL /* skips the lines a result left out */, stream TEXT /* stdout or stderr; the lines of stderr follow those of stdout */, text TEXT NOT NULL, scope TEXT HIDDEN, PRIMARY KEY(session_id,handle_id,line_no));
 ```
 
 ## records.process_details

@@ -2,7 +2,6 @@ package guidance
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 	"testing"
 
@@ -85,31 +84,79 @@ func TestTheHostNarrowsOnlyWithinTheCitedSource(t *testing.T) {
 	}
 }
 
-// A worker that read a file, changed it and read the cited lines again observed the
-// newer lines. A plain link means those, so the answer needs no repair. Two workers'
-// copies still compete.
-func TestALinkMeansTheLinesLastReadInOneFile(t *testing.T) {
-	read := func(ordinal, line int, revision, text string) evidence.Record {
-		return evidence.Record{
-			Handle: evidence.FormatHandle("read", ordinal), Kind: "read", Shape: evidence.ShapeFileRegion, Path: "src/board.go",
-			Body: []string{fmt.Sprintf("%d\t%s", line, text)}, LineRanges: []evidence.LineRange{{Start: line, End: line}},
-			SourceDelivery: &evidence.SourceDelivery{ResponseID: "response", DeliveryID: "delivery", Source: toolcontract.SourcePin{SourceID: "copy/src/board.go", Revision: revision}, StartLine: line, EndLine: line, LineNumbered: true},
+// readOf is one line that a session read from its copy of src/board.go, printed with
+// its number or, as sed does, without.
+func readOf(session string, ordinal, line int, revision, text string, numbered bool) (string, evidence.Record) {
+	if numbered {
+		text = fmt.Sprintf("%d\t%s", line, text)
+	}
+	return session, evidence.Record{
+		Handle: evidence.FormatHandle("read", ordinal), Kind: "read", Shape: evidence.ShapeFileRegion, Path: "src/board.go",
+		Body: []string{text}, LineRanges: []evidence.LineRange{{Start: line, End: line}},
+		SourceDelivery: &evidence.SourceDelivery{ResponseID: "response", DeliveryID: "delivery", Source: toolcontract.SourcePin{SourceID: session + "/src/board.go", Revision: revision}, StartLine: line, EndLine: line, LineNumbered: numbered},
+	}
+}
+
+// A file can be read before and after a change, and by a worker in its own copy. A
+// citation of a line that any of them showed is settled. Its receipt is a reading that
+// shows the line, the answering session's own before a worker's, and the last of those.
+// Whatever the host offers for
+// one that is not settled is settled when it is sent back, so it is never the
+// reference the host just refused.
+func TestAnObservedLineSettlesAndEveryOfferIsAccepted(t *testing.T) {
+	type reading struct {
+		session, revision, text string
+		ordinal, line           int
+		unnumbered              bool
+	}
+	before, after := reading{"", "r1", "old prompt", 1, 108, false}, reading{"", "r2", "new prompt", 2, 108, false}
+	worker, second := reading{"leg-a", "r1", "old prompt", 1, 108, false}, reading{"leg-b", "r3", "third prompt", 1, 108, false}
+	counted := reading{"", "r2", "new prompt", 2, 108, true}
+	elsewhere := reading{"leg-b", "r3", "describe", 2, 40, false}
+	for name, tc := range map[string]struct {
+		readings []reading
+		receipt  string
+	}{
+		"before and after a change":      {[]reading{before, after}, "read#2"},
+		"a worker's copy beside both":    {[]reading{before, after, worker}, "read#2"},
+		"the worker's copies come first": {[]reading{worker, second, before, after}, "read#2"},
+		"two workers' copies":            {[]reading{worker, second}, "leg-b:read#1"},
+		"the last one without numbers":   {[]reading{before, counted, worker}, "read#2"},
+		"another line elsewhere":         {[]reading{after, elsewhere}, "read#2"},
+		"the chat read another line":     {[]reading{worker, {"", "r1", "describe", 1, 40, false}}, "leg-a:read#1"},
+		"only another line":              {[]reading{elsewhere}, ""},
+	} {
+		ledger := evidence.InitLedger()
+		for _, r := range tc.readings {
+			session, rec := readOf(r.session, r.ordinal, r.line, r.revision, r.text, !r.unnumbered)
+			evidence.MergeLedger(&ledger, evidence.NamespaceLedger(evidence.AssembleLedger([]evidence.Record{rec}), session))
 		}
-	}
-	older := []evidence.Record{read(1, 270, "r1", "old describe"), read(2, 383, "r1", "old prompt")}
-	newer := []evidence.Record{read(3, 270, "r2", "describe the position"), read(4, 383, "r2", "build the prompt")}
-	answer := ParseCloseoutDraft("It leads with a briefing [src/board.go:383](src/board.go#L383) from a new method [src/board.go:270](src/board.go#L270).", citationmd.Options{})
-	open := func(legs map[string][]evidence.Record) int {
-		merged := evidence.InitLedger()
-		for leg, records := range legs {
-			evidence.MergeLedger(&merged, evidence.NamespaceLedger(evidence.AssembleLedger(records), leg))
+		judge := func(source string) (DraftCitationResolution, CloseoutDraft) {
+			draft := ParseCloseoutDraft(source, citationmd.Options{})
+			return ResolveDraftCitations(evidence.CitationRoots{}, "implement_investigate", draft, CloseoutEvidence{Ledger: ledger}, nil), draft
 		}
-		return len(ResolveDraftCitations(evidence.CitationRoots{}, "implement_investigate", answer, CloseoutEvidence{Ledger: merged}, nil).Rejected())
-	}
-	if n := open(map[string][]evidence.Record{"leg-a": append(slices.Clone(older), newer...)}); n != 0 {
-		t.Fatalf("%d links open after the file was read again", n)
-	}
-	if n := open(map[string][]evidence.Record{"leg-a": older, "leg-b": newer}); n != 2 {
-		t.Fatalf("%d links open between two copies, want 2", n)
+		for _, source := range []string{
+			"[src/board.go:108]", "[src/board.go:108](src/board.go#L108)", "[src/board.go:108-108]", "[board.go:108]", "[src/board.go:107-109]", "[src/board.go:40]",
+			`[src/board.go:108 "nowhere in it"]`, "[read#1/src/board.go:109]", "[read#9/src/board.go:108]", "[src/board.go:500]",
+		} {
+			resolved, draft := judge("It starts there " + source + ".")
+			if strings.HasPrefix(source, "[src/board.go:108]") || source == "[src/board.go:108-108]" {
+				if rejected := len(resolved.Rejected()); (rejected == 0) != (tc.receipt != "") {
+					t.Errorf("%s: %s leaves %d references open", name, source, rejected)
+				} else if rejected == 0 && resolved.Occurrences[0].Resolution.Handle != tc.receipt {
+					t.Errorf("%s: %s rests on %q, want %q", name, source, resolved.Occurrences[0].Resolution.Handle, tc.receipt)
+				}
+			}
+			targets, _ := CloseoutRepairHintData(evidence.CitationRoots{}, draft, resolved, CloseoutEvidence{Ledger: ledger}, nil)["repair_targets"].([]map[string]any)
+			for _, target := range targets {
+				use, offered := target["use"].(string)
+				if !offered {
+					continue
+				}
+				if again, _ := judge("It starts there [" + use + "]."); use == target["token"] || len(again.Occurrences) != 1 || len(again.Rejected()) != 0 {
+					t.Errorf("%s: %s was refused and %q offered for it, which is refused too", name, source, use)
+				}
+			}
+		}
 	}
 }

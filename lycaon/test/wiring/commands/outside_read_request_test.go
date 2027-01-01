@@ -60,3 +60,49 @@ func TestAnOutsideFolderInReadPathAsksAndOpens(t *testing.T) {
 		}
 	}
 }
+
+// A requested path may be written the way the command writes it. Inside the
+// call's folder it asks nobody; outside it asks about the place it names.
+func TestRequestedPathsMayBeRelative(t *testing.T) {
+	p := newProgramHost(t)
+	for name, tc := range map[string]struct {
+		command string
+		request map[string]any
+		asks    bool
+	}{
+		"read inside":     {"cat notes/board.txt", map[string]any{"read_path": []any{"notes/board.txt"}}, false},
+		"write inside":    {"cp notes/board.txt notes/copy.txt && cat notes/copy.txt", map[string]any{"write_root": "notes"}, false},
+		"read by name":    {"cat {relative}/board.txt", map[string]any{"read_path": "{relative}"}, true},
+		"read named file": {"cat {relative}/board.txt", map[string]any{"read_path": []any{"{relative}/board.txt"}}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			outside, project := outsideCommandFolder(t), t.TempDir()
+			notes := filepath.Join(project, "notes")
+			testutil.FailErr(t, "create the folder", os.Mkdir(notes, 0o700))
+			for _, folder := range []string{outside, notes} {
+				testutil.FailErr(t, "seed the file", os.WriteFile(filepath.Join(folder, "board.txt"), []byte("board\n"), 0o600))
+			}
+			relative, err := filepath.Rel(project, outside)
+			testutil.FailErr(t, "relate the folders", err)
+			request := map[string]any{}
+			for field, value := range tc.request {
+				if list, ok := value.([]any); ok {
+					request[field] = []any{strings.ReplaceAll(list[0].(string), "{relative}", relative)}
+				} else {
+					request[field] = strings.ReplaceAll(value.(string), "{relative}", relative)
+				}
+			}
+			args := map[string]any{"command": strings.ReplaceAll(tc.command, "{relative}", relative), "capability_request": request}
+			s := p.withClientAt(t, project, programModel(args), wire.CreateSessionRequest{}, "")
+			s.h.SeedProgress(t, t.Context(), s.session)
+			plans := answerCards(t, s, func(_ string, plan wire.ApprovalPlan) string { return plan.RecommendedOptionID }, func() {})
+			outcome := s.outcome(t, "program-1")
+			if asked := len(plans) > 0; asked != tc.asks {
+				t.Errorf("asked = %t, want %t: %+v", asked, tc.asks, plans)
+			}
+			if outcome.State != "completed" || outcome.Status != 0 || !strings.Contains(outcome.Stdout, "board") {
+				t.Errorf("the command did not run: %+v %+v", outcome, outcome.Refusal)
+			}
+		})
+	}
+}
