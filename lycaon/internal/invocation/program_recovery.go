@@ -97,7 +97,7 @@ func (r *SQLRecorder) interruptModelAndPrograms(ctx context.Context, sessionID s
 	if _, err = interruptProgramRows(ctx, tx, sessionID, "", at); err != nil {
 		return 0, err
 	}
-	if _, err = tx.ExecContext(ctx, programReceiptOutcomesSQL, db.InvocationProgramStateCompleted, db.InvocationProgramStateFailed, sessionID); err != nil {
+	if err = settleProgramReceipts(ctx, tx, sessionID); err != nil {
 		return 0, fmt.Errorf("read what interrupted programs did: %w", err)
 	}
 	queries := db.New(tx)
@@ -115,12 +115,6 @@ func (r *SQLRecorder) interruptModelAndPrograms(ctx context.Context, sessionID s
 	}
 	return count, nil
 }
-
-// A command whose program finished ran. One whose program started no command and
-// recorded no progress, such as one stopped while it waited for approval, did not.
-//
-//go:embed program_receipt_outcomes.sql
-var programReceiptOutcomesSQL string
 
 //go:embed interrupt_program.sql
 var interruptProgramSQL string

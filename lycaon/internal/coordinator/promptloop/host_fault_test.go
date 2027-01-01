@@ -60,6 +60,8 @@ func (r *refusingRecorder) ListSessionPage(context.Context, string, string, int)
 
 func (r *refusingRecorder) InterruptRunning(context.Context) (int64, error) { return 0, nil }
 
+func (*refusingRecorder) InterruptedCallRan(context.Context, string) (*bool, error) { return nil, nil }
+
 // A refused settlement ends the turn as a host fault with the transcript whole:
 // the call's result is durable and bound to its host-fault receipt, and the
 // batch's remaining calls settle as not run.

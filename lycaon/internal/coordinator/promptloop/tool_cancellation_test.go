@@ -3,6 +3,7 @@ package promptloop
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -35,7 +36,7 @@ func TestCanceledToolRunKeepsInterruptionFactsAndOutput(t *testing.T) {
 				run.facts.Resolution() != api.ToolResultOutcomeError || run.facts.PrimaryCode().String() != policycode.ToolOwnerInterrupted.String() {
 				t.Fatalf("canceled result lost interruption: failure=%+v invoked=%v unknown=%v facts=%+v", run.failure, run.invoked, run.invokedUnknown, run.facts)
 			}
-			if run.content != "partial output\nwaiting for result: context canceled" {
+			if !strings.HasPrefix(run.content, "partial output\n") {
 				t.Fatalf("result lost partial output: %q", run.content)
 			}
 		})

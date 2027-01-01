@@ -90,9 +90,9 @@ func (l *toolBatch) invocationSettlement(
 		(run.failure != nil && run.failure.Code == policycode.ToolOwnerInterrupted.String()) {
 		status = api.InvocationStatusInterrupted
 		evidenceKind = "interrupted"
-		if program != nil {
-			// The program's own records state whether anything in it started.
-			run.invoked, run.invokedUnknown = run.captures.commandStarted || run.captures.programProgressPublished, false
+		if program != nil && run.failure == nil {
+			ran := invocation.InterruptedRun(ctx, l.Tools.Deps.Invocations, run.receipt, true)
+			run.invoked, run.invokedUnknown = ran != nil && *ran, ran == nil
 		}
 		failure := api.InvocationFailure{Code: policycode.ToolOwnerInterrupted.String(), Class: "interrupted", OwnerRef: invocationFailureOwner(run.contract, run.captures)}
 		if run.failure != nil {

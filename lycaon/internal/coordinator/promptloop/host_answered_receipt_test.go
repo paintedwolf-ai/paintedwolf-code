@@ -31,7 +31,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	anchortestsetup "github.com/lycaon/lycaon/internal/testsetup/anchor"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
@@ -107,6 +106,8 @@ func (r *recordingRecorder) ListSessionPage(context.Context, string, string, int
 }
 
 func (r *recordingRecorder) InterruptRunning(context.Context) (int64, error) { return 0, nil }
+
+func (*recordingRecorder) InterruptedCallRan(context.Context, string) (*bool, error) { return nil, nil }
 
 // only returns the single begun call and its settlement.
 func (r *recordingRecorder) only(t *testing.T) (invocation.Start, invocation.Settlement) {
@@ -399,10 +400,6 @@ func TestInterruptedInvocationBeforeDuringAndAfterWork(t *testing.T) {
 					sess, err := sessionStore.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 					testutil.FailErr(t, "create session", err)
 
-					contract, ok := toolcontract.Lookup(toolName)
-					if !ok {
-						t.Fatalf("%s contract missing", toolName)
-					}
 					args := map[string]any{"path": "a.txt"}
 					if toolName == "write" {
 						args["content"] = "hello"
@@ -534,14 +531,14 @@ func TestInterruptedInvocationBeforeDuringAndAfterWork(t *testing.T) {
 					if len(ops) != 1 {
 						t.Fatalf("ops = %d, want 1", len(ops))
 					}
-					assertInterruptedInvocationOutcome(t, stage, contract, handlerCalls.Load(), receipts[0], ops[0])
+					assertInterruptedInvocationOutcome(t, stage, handlerCalls.Load(), receipts[0], ops[0])
 				})
 			}
 		}
 	}
 }
 
-func assertInterruptedInvocationOutcome(t *testing.T, stage string, contract toolcontract.Contract, calls int32, rec api.InvocationReceipt, op episode.Operation) {
+func assertInterruptedInvocationOutcome(t *testing.T, stage string, calls int32, rec api.InvocationReceipt, op episode.Operation) {
 	t.Helper()
 	switch stage {
 	case "before_start":
@@ -595,10 +592,6 @@ func TestCanceledToolRunWithLiveParentContextSettlesAsInterrupted(t *testing.T) 
 			sess, err := sessionStore.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 			testutil.FailErr(t, "create session", err)
 
-			contract, ok := toolcontract.Lookup(toolName)
-			if !ok {
-				t.Fatalf("%s contract missing", toolName)
-			}
 			args := map[string]any{"path": "a.txt"}
 			if toolName == "write" {
 				args["content"] = "hello"

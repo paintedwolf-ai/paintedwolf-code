@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -84,15 +85,15 @@ func (m *Service) Verify(ctx context.Context, child *api.Session, job *api.Worke
 				evidenceRef = tctx.Effects.Out.SourceRun.CheckID
 			}
 			if retErr != nil {
-				if ctx.Err() != nil {
+				if toolrejection.CallInterrupted(ctx, retErr) {
 					status = api.InvocationStatusInterrupted
 					evidenceKind = "interrupted"
-					invoked = false
-					invokedUnknown = ownerInvoked
+					ran := invocation.InterruptedRun(ctx, m.invocations, receipt, ownerInvoked)
+					invoked, invokedUnknown = ran != nil && *ran, ran == nil
 					failure = &api.InvocationFailure{
 						Code:      policycode.ToolOwnerInterrupted.String(),
 						Class:     "interrupted",
-						Retryable: !ownerInvoked,
+						Retryable: ran != nil && !*ran,
 					}
 				} else {
 					status = api.InvocationStatusError

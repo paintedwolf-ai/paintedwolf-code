@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -69,7 +70,7 @@ func (m *Service) Read(ctx context.Context, child *api.Session, job *api.WorkerT
 			invokedUnknown := false
 			var failure *api.InvocationFailure
 			if retErr != nil {
-				if ctx.Err() != nil {
+				if toolrejection.CallInterrupted(ctx, retErr) {
 					status = api.InvocationStatusInterrupted
 					evidenceKind = "interrupted"
 					invoked = false

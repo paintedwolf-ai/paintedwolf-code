@@ -78,6 +78,10 @@ func (l *argValidationLedger) ListSessionPage(context.Context, string, string, i
 
 func (l *argValidationLedger) InterruptRunning(context.Context) (int64, error) { return 0, nil }
 
+func (*argValidationLedger) InterruptedCallRan(context.Context, string) (*bool, error) {
+	return nil, nil
+}
+
 func setupArgValidationLoop(
 	t *testing.T,
 	reg tools.ToolRegistry,

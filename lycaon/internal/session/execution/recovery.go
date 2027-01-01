@@ -177,7 +177,7 @@ func (m *Recovery) unansweredToolMessage(ctx context.Context, item invocation.Un
 	if rec.Status == api.InvocationStatusInterrupted {
 		reject := &toolrejection.ToolReject{
 			Code: policycode.ToolOwnerInterrupted,
-			Data: map[string]any{"tool": rec.Tool, interruptedCallFact(rec): true},
+			Data: invocation.InterruptedCallFacts(rec.Tool, rec.Invoked),
 		}
 		if m.changes != nil {
 			changed, err := m.changes.InterruptedChanges(ctx, rec.Tool, item.SessionID, rec.ToolCallID)
@@ -207,18 +207,6 @@ func (m *Recovery) unansweredToolMessage(ctx context.Context, item invocation.Un
 		ToolResult: toolResult,
 		CreatedAt:  time.Now().UTC(),
 	}, nil
-}
-
-// interruptedCallFact names what the receipt knows about an interrupted call.
-func interruptedCallFact(rec api.InvocationReceipt) string {
-	switch {
-	case rec.NotInvoked():
-		return "call_did_not_run"
-	case rec.WasInvoked():
-		return "call_result_lost"
-	default:
-		return "call_run_unknown"
-	}
 }
 
 // storedCode resolves a persisted receipt's failure code against the

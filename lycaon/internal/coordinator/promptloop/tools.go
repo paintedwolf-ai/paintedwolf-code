@@ -3,6 +3,7 @@ package promptloop
 import (
 	"context"
 	"errors"
+	"maps"
 	"strings"
 	"sync"
 	"time"
@@ -153,15 +154,9 @@ func failedInvocation(content string, captures toolCaptures) toolInvocation {
 }
 
 // ownerFailureFromError records a subsystem owner's failure and returns the
-// code it raised. mayHaveRun rules out a repeat after an interruption.
-func ownerFailureFromError(err error, tool string, contract toolcontract.Contract, captures toolCaptures, mayHaveRun bool) (*api.InvocationFailure, policycode.Code) {
-	ownerRef := strings.TrimSpace(captures.ownerRef)
-	if ownerRef == "" {
-		ownerRef = strings.TrimSpace(contract.Owner)
-	}
-	if errors.Is(err, context.Canceled) {
-		return &api.InvocationFailure{Code: policycode.ToolOwnerInterrupted.String(), Class: "interrupted", Retryable: !mayHaveRun, OwnerRef: ownerRef}, policycode.ToolOwnerInterrupted
-	}
+// code it raised.
+func ownerFailureFromError(err error, tool string, contract toolcontract.Contract, captures toolCaptures) (*api.InvocationFailure, policycode.Code) {
+	ownerRef := invocationFailureOwner(contract, captures)
 	if reject := toolrejection.AsToolReject(err); reject != nil {
 		reject = toolrejection.CompleteFailureMetadata(reject, tool, ownerRef)
 		return &api.InvocationFailure{
@@ -212,6 +207,33 @@ func invocationFailureOwner(contract toolcontract.Contract, captures toolCapture
 		return ownerRef
 	}
 	return strings.TrimSpace(contract.Owner)
+}
+
+// interruptedInvocation answers a call that was cut off. A nil ran means that
+// the host cannot tell how much of it ran.
+func (l *toolInvocations) interruptedInvocation(run completedToolRun, captures toolCaptures, ran *bool) toolInvocation {
+	code := policycode.ToolOwnerInterrupted
+	details := invocation.InterruptedCallFacts(run.call.Name, ran)
+	if refusal, ok := guidance.RefusalFromError(run.runErr); ok {
+		maps.Copy(details, refusal.Facts.FeedbackFor(code).Details)
+	} else if reject := toolrejection.AsToolReject(run.runErr); reject != nil {
+		maps.Copy(details, reject.Data)
+	} else if !errors.Is(run.runErr, context.Canceled) {
+		ownerFailureLog.Warn("tool failed as its turn ended", "tool", run.call.Name, "error", run.runErr)
+	}
+	content := l.toolReject(code, details).Body
+	if output := strings.TrimSpace(run.output); output != "" {
+		content = output + "\n" + content
+	}
+	out := failedInvocation(content, captures)
+	out.receipt, out.contract = run.receipt, run.contract
+	out.invoked, out.invokedUnknown = ran != nil && *ran, ran == nil
+	out.failure = &api.InvocationFailure{
+		Code: code.String(), Class: "interrupted", Retryable: ran != nil && !*ran,
+		OwnerRef: invocationFailureOwner(run.contract, captures),
+	}
+	out.facts = out.facts.WithFeedback(code, details, nil)
+	return out
 }
 
 // refusedInvocation carries structured refusal facts.
@@ -309,15 +331,8 @@ func (l *toolInvocations) executeToolCall(
 	}
 	if l.Deps.BeforeToolRun != nil {
 		if out, skip, err := l.Deps.BeforeToolRun(ctx, sess, history, tc.Name, tc.Args); err != nil {
-			if errors.Is(err, context.Canceled) || ctx.Err() != nil {
-				interrupted := failedInvocation(err.Error(), toolCaptures{})
-				interrupted.receipt, interrupted.contract = receipt, def.Contract
-				interrupted.failure = &api.InvocationFailure{
-					Code: policycode.ToolOwnerInterrupted.String(), Class: "interrupted",
-					Retryable: true, OwnerRef: strings.TrimSpace(def.Contract.Owner),
-				}
-				interrupted.facts = interrupted.facts.WithFeedback(policycode.ToolOwnerInterrupted, nil, nil)
-				return interrupted
+			if toolrejection.CallInterrupted(ctx, err) {
+				return l.interruptedInvocation(completedToolRun{call: tc, receipt: receipt, contract: def.Contract, runErr: err}, toolCaptures{}, new(false))
 			}
 			// A hook's unrendered rejection takes the same curation as argument checks.
 			if _, rendered := guidance.RefusalFromError(err); !rendered {
@@ -394,6 +409,10 @@ func (l *toolInvocations) finalizeToolRun(ctx context.Context, sess *api.Session
 			Duration: time.Since(run.startedAt), Output: result.content, Succeeded: result.facts.Succeeded(),
 		})
 	}()
+	if toolrejection.CallInterrupted(ctx, run.runErr) {
+		ran := invocation.InterruptedRun(ctx, l.Deps.Invocations, run.receipt, ownerInvoked)
+		return l.interruptedInvocation(run, captures, ran)
+	}
 	if run.runErr != nil {
 		content := run.runErr.Error()
 		if trimmed := strings.TrimSpace(run.output); trimmed != "" {
@@ -411,7 +430,7 @@ func (l *toolInvocations) finalizeToolRun(ctx context.Context, sess *api.Session
 			out.receipt, out.contract = run.receipt, run.contract
 			if typed := toolrejection.AsToolReject(run.runErr); typed != nil {
 				out.invoked = ownerInvoked && !typed.BeforeEffect
-				out.failure, _ = ownerFailureFromError(run.runErr, run.call.Name, run.contract, captures, out.invoked)
+				out.failure, _ = ownerFailureFromError(run.runErr, run.call.Name, run.contract, captures)
 				out.failure.Code = reject.Code().String()
 			} else {
 				out.failure = rejectionFailure(reject.Code().String(), "policy_rejection", invocationFailureOwner(run.contract, captures), reject.Facts.FeedbackFor(reject.Code()).Details)
@@ -419,14 +438,10 @@ func (l *toolInvocations) finalizeToolRun(ctx context.Context, sess *api.Session
 			return out
 		}
 		out := failedInvocation(content, captures)
-		if errors.Is(run.runErr, context.Canceled) {
-			out.invokedUnknown = ownerInvoked
-		} else {
-			out.invoked = ownerInvoked
-		}
+		out.invoked = ownerInvoked
 		out.receipt, out.contract = run.receipt, run.contract
 		var code policycode.Code
-		out.failure, code = ownerFailureFromError(run.runErr, run.call.Name, run.contract, captures, ownerInvoked)
+		out.failure, code = ownerFailureFromError(run.runErr, run.call.Name, run.contract, captures)
 		out.facts = out.facts.WithFeedback(code, out.failure.Details, nil)
 		return out
 	}

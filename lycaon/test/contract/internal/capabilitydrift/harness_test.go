@@ -263,6 +263,8 @@ func (l *receiptLog) ListSessionPage(context.Context, string, string, int) (api.
 
 func (l *receiptLog) InterruptRunning(context.Context) (int64, error) { return 0, nil }
 
+func (*receiptLog) InterruptedCallRan(context.Context, string) (*bool, error) { return nil, nil }
+
 func (l *receiptLog) started() []invocation.Start {
 	l.mu.Lock()
 	defer l.mu.Unlock()

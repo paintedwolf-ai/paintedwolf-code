@@ -4,6 +4,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
+	"reflect"
 	"testing"
 )
 
@@ -67,7 +68,11 @@ func TestInterruptedCommandStatesWhatItsProgramDid(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newProgramReceiptFixture(t)
 			tc.reach(t, f)
-			_, err := f.recorder.InterruptRunningSession(t.Context(), f.session)
+			open, err := f.recorder.ListSession(t.Context(), f.session)
+			testutil.FailErr(t, "list open receipts", err)
+			live, err := f.recorder.InterruptedCallRan(t.Context(), open[0].ID)
+			testutil.FailErr(t, "read the live call", err)
+			_, err = f.recorder.InterruptRunningSession(t.Context(), f.session)
 			testutil.FailErr(t, "interrupt", err)
 			receipts, err := f.recorder.ListSession(t.Context(), f.session)
 			testutil.FailErr(t, "list receipts", err)
@@ -77,6 +82,9 @@ func TestInterruptedCommandStatesWhatItsProgramDid(t *testing.T) {
 			got := receipts[0]
 			if (got.Invoked == nil) != (tc.want == nil) || got.WasInvoked() != (tc.want != nil && *tc.want) || got.Failure.Retryable != got.NotInvoked() {
 				t.Fatalf("invoked = %v, retryable = %v", got.Invoked, got.Failure.Retryable)
+			}
+			if !reflect.DeepEqual(live, got.Invoked) {
+				t.Fatalf("the live call read %v, recovery %v", live, got.Invoked)
 			}
 		})
 	}

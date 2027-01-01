@@ -31,8 +31,8 @@ type StateToolDeps struct {
 
 // RegisterStateTools registers state_start, which proposes a workflow run.
 func RegisterStateTools(reg *tools.DefaultRegistry, deps StateToolDeps) error {
-	if reg == nil || deps.Starts == nil {
-		return fmt.Errorf("registry and workflow admission required")
+	if reg == nil || deps.Starts == nil || deps.Scaffold == nil || deps.Scaffold.Store == nil {
+		return fmt.Errorf("registry, workflow admission and proposal store required")
 	}
 	return reg.Register("state_start", func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 		return runStateStartTool(ctx, deps, args, tctx)

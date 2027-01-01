@@ -62,3 +62,7 @@ func (*FixedInvocationRecorder) Begin(context.Context, invocation.Start) (*wire.
 }
 func (*FixedInvocationRecorder) MarkStarted(context.Context, string) error       { return nil }
 func (*FixedInvocationRecorder) InterruptRunning(context.Context) (int64, error) { return 0, nil }
+
+func (*FixedInvocationRecorder) InterruptedCallRan(context.Context, string) (*bool, error) {
+	return nil, nil
+}

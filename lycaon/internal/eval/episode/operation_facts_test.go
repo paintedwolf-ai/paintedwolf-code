@@ -69,7 +69,7 @@ func TestReceiptOperationsReadOutcomeFromStatusAndVerdict(t *testing.T) {
 		{"error after invocation", api.InvocationReceipt{Status: api.InvocationStatusError, Invoked: new(true), SettledAt: settledAt()}, Settled, OutcomeFailure, EffectsKnown, ""},
 		{"interrupted before start", api.InvocationReceipt{Status: api.InvocationStatusInterrupted, Invoked: new(false), SettledAt: settledAt()}, Settled, OutcomeUnknown, EffectsNone, ""},
 		{"interrupted after start", api.InvocationReceipt{Status: api.InvocationStatusInterrupted, Invoked: nil, SettledAt: settledAt()}, Settled, OutcomeUnknown, EffectsUnknown, ""},
-		{"interrupted after return", api.InvocationReceipt{Status: api.InvocationStatusInterrupted, Invoked: new(true), SettledAt: settledAt()}, Settled, OutcomeUnknown, EffectsKnown, ""},
+		{"interrupted after return", api.InvocationReceipt{Status: api.InvocationStatusInterrupted, Invoked: new(true), SettledAt: settledAt()}, Settled, OutcomeUnknown, EffectsUnknown, ""},
 		{"running unknown", api.InvocationReceipt{Status: api.InvocationStatusRunning, Invoked: nil}, Unsettled, OutcomeUnknown, EffectsUnknown, ""},
 	}
 	for _, tc := range cases {

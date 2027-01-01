@@ -76,6 +76,7 @@ type Recorder interface {
 	ListSession(context.Context, string) ([]api.InvocationReceipt, error)
 	ListSessionPage(ctx context.Context, sessionID string, cursor string, limit int) (api.InvocationReceiptList, error)
 	InterruptRunning(context.Context) (int64, error)
+	InterruptedCallRan(ctx context.Context, receiptID string) (*bool, error)
 }
 
 // ProjectionRecoveryRecorder finds settled receipts whose transcript

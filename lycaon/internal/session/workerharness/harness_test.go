@@ -180,6 +180,10 @@ type fakeInvocationRecorder struct {
 	settleErr error
 }
 
+func (*fakeInvocationRecorder) InterruptedCallRan(context.Context, string) (*bool, error) {
+	return nil, nil
+}
+
 func (r *fakeInvocationRecorder) Begin(_ context.Context, start invocation.Start) (*api.InvocationReceipt, error) {
 	r.started = append(r.started, start)
 	if r.beginErr != nil {
