@@ -357,6 +357,7 @@ func (r *findRun) dispatch(argv commandprogram.Fields) (toolcontract.ProducerRes
 	request := commandprogram.OperationRequest{
 		Invocation:  commandprogram.NextExecution(inv.request.Invocation, string(statement.ID), statement.Span),
 		OperationID: operation, Statement: statement, Argv: argv, Environment: inv.request.Environment, Check: inv.request.Check,
+		Marks: inv.request.Marks, StatedSecrets: inv.request.StatedSecrets,
 	}
 	if native && len(spec.Effects) == 1 {
 		request.EffectMode = spec.Effects[0].Mode

@@ -133,3 +133,19 @@ func ApprovalOf(operation string) (RowApproval, bool) {
 	}
 	return RowApproval{}, false
 }
+
+// ActsOf returns the titles of the operations that stand for a released tool.
+func ActsOf(tool string) []string {
+	var titles []string
+	for _, relation := range compiled {
+		if relation.Write == nil {
+			continue
+		}
+		for _, op := range relation.Write.Operations {
+			if slices.Contains(op.ReleasedTools, tool) && op.Approval.Title != "" && !slices.Contains(titles, op.Approval.Title) {
+				titles = append(titles, op.Approval.Title)
+			}
+		}
+	}
+	return titles
+}

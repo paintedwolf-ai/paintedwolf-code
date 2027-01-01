@@ -18,8 +18,8 @@ import (
 type RequestKind string
 
 const (
-	// KindGuardedLineReplace is a single-site or exact-old-value guarded line
-	// replacement compiled from native sed -i.
+	// KindGuardedLineReplace is a sed -i that replaces the one line holding a
+	// secret it names.
 	KindGuardedLineReplace RequestKind = "guarded_line_replace"
 	// KindDocumentEdit is a jq edit of a structured file that places secrets.
 	KindDocumentEdit RequestKind = "document_edit"
@@ -60,13 +60,16 @@ func (r *Request) LegacyDeniedTools() ([]string, bool) {
 	}
 	switch {
 	case r.Kind == KindGuardedLineReplace && r.Command == "sed":
-		return []string{"write", "edit", "replace_lines"}, true
+		return LineWriteTools(), true
 	case r.Kind == KindDocumentEdit && r.Command == "yq":
 		return []string{"write", "jq_edit"}, true
 	default:
 		return nil, false
 	}
 }
+
+// LineWriteTools are the older tools that write lines of a file.
+func LineWriteTools() []string { return []string{"write", "edit", "replace_lines"} }
 
 // Operands returns the distinct opaque secret operands in deterministic order.
 func (r *Request) Operands() []SecretOperand {
@@ -84,11 +87,9 @@ func (r *Request) Operands() []SecretOperand {
 		}
 	}
 	if r.GuardedLine != nil {
-		add(r.GuardedLine.GuardedOldID, RoleOld)
-		for _, piece := range r.GuardedLine.Replacement {
-			if piece.Kind == PieceSecretRef {
-				add(piece.SecretID, RoleNew)
-			}
+		add(r.GuardedLine.OldID, RoleOld)
+		for _, id := range secretmatch.ReferenceIDs(r.GuardedLine.Replacement) {
+			add(id, RoleNew)
 		}
 	}
 	if r.DocumentEdit != nil {
@@ -119,8 +120,7 @@ func (r *Request) ToToolRequest() *tools.FileSecretWriteRequest {
 	for _, op := range ops {
 		ids = append(ids, op.ID)
 	}
-	legacyDenied, ok := r.LegacyDeniedTools()
-	if !ok {
+	if _, ok := r.LegacyDeniedTools(); !ok {
 		return nil
 	}
 	return &tools.FileSecretWriteRequest{
@@ -128,47 +128,19 @@ func (r *Request) ToToolRequest() *tools.FileSecretWriteRequest {
 		TargetDisplayPath: r.Target,
 		ReferenceIDs:      ids,
 		LineOriented:      r.LineOriented(),
-		LegacyDeniedTools: legacyDenied,
 	}
 }
 
-// ReplacementPieceKind classifies one piece of a sed replacement template.
-type ReplacementPieceKind uint8
-
-const (
-	PieceLiteral ReplacementPieceKind = iota
-	PieceSecretRef
-	PieceGroup
-)
-
-// ReplacementPiece is one literal, opaque secret reference, or capture group
-// piece in a sed replacement.
-type ReplacementPiece struct {
-	Kind     ReplacementPieceKind
-	Literal  []byte
-	SecretID string
-	Group    int
-}
-
-// GuardedLineReplace is a restricted native sed -i substitution request.
+// GuardedLineReplace replaces the one line that is a named secret between
+// fixed texts. None of it is ever read as a regex.
 type GuardedLineReplace struct {
-	// GuardedOldID is non-empty for exact anchored guarded rotation
-	// (e.g. ^API_KEY=$OLD$). Parsed as a typed literal, never as regex source.
-	GuardedOldID string
-	PublicPrefix string
-	PublicSuffix string
-
-	// Pattern is the public POSIX regex source when GuardedOldID == "".
-	Pattern  string
-	Extended bool
-	Fold     bool
-	Global   bool
-	Ordinal  int
-
-	// Address restricts the substitution to line numbers; empty means every
-	// line. It never holds a secret reference.
-	Address     string
-	Replacement []ReplacementPiece
+	OldID          string
+	Prefix, Suffix string
+	// Address restricts the search to line numbers; empty means every line. It
+	// never holds a secret reference.
+	Address string
+	// Replacement is the new line, with references in the places of secrets.
+	Replacement string
 }
 
 // InspectArgvSecrets reports whether any word in argv contains a complete or
@@ -185,18 +157,12 @@ func InspectArgvSecrets(argv commandprogram.Fields) (complete, malformed bool) {
 	return complete, malformed
 }
 
-var requestParsers = map[string]func(commandprogram.BoundArgv, commandprogram.Fields) (*Request, error){
-	"sed": ParseSedRequest,
-	"yq":  ParseYqRequest,
-}
-
-// WritesReference reports whether a bound in-place form stores a managed
-// secret in its file.
+// WritesReference reports whether a bound in-place yq stores a managed secret
+// in its file.
 func WritesReference(bound commandprogram.BoundArgv, argv commandprogram.Fields) bool {
-	parse := requestParsers[bound.Command]
-	if complete, _ := InspectArgvSecrets(argv); !complete || parse == nil {
+	if complete, _ := InspectArgvSecrets(argv); !complete || bound.Command != "yq" {
 		return false
 	}
-	_, err := parse(bound, argv)
+	_, err := ParseYqRequest(bound, argv)
 	return err == nil
 }

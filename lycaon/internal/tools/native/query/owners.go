@@ -121,11 +121,13 @@ type Prepared struct {
 	operands     queryOperands
 	Review       commandprogram.ArgvReview
 	ManagedWrite *managedwrite.Request
-	owners       *Owners
-	program      Program
-	request      commandprogram.OperationRequest
-	spec         toolcontract.CommandSpecification
-	run          utility
+	// PlacesSecrets reports secrets in the words that the run only places.
+	PlacesSecrets bool
+	owners        *Owners
+	program       Program
+	request       commandprogram.OperationRequest
+	spec          toolcontract.CommandSpecification
+	run           utility
 }
 
 // SelectMode names the effect mode argv selects, as Prepare does.
@@ -181,7 +183,8 @@ func (o *Owners) Prepare(ctx context.Context, program Program, request commandpr
 		return Prepared{}, err
 	}
 	review.PathTargets = queryPathTargets(bound, operands)
-	return Prepared{Operation: o.ops[command], Mode: mode, Argv: bound, operands: operands, Review: review, owners: o, program: program, request: request, spec: spec, run: utilities[command]}, nil
+	places := command == "jq" && jqPlacesSecrets(request.Marked, bound, operands)
+	return Prepared{PlacesSecrets: places, Operation: o.ops[command], Mode: mode, Argv: bound, operands: operands, Review: review, owners: o, program: program, request: request, spec: spec, run: utilities[command]}, nil
 }
 
 // InvokeOwner runs the bound utility once and settles its producer outcome.

@@ -33,8 +33,8 @@ var problemFlags = map[string]string{
 
 // The functions a checked program calls in place of jq's own.
 const (
-	encodeFunction = "_secret_encode"
-	sameFunction   = "_secret_same"
+	EncodeFunction = "_secret_encode"
+	SameFunction   = "_secret_same"
 )
 
 // placing lists the functions that move or keep a value without reading it,
@@ -58,13 +58,16 @@ type composer struct {
 	// compared holds the references of comparisons, by the text that has them.
 	compared []string
 	written  []string
-	mark     string
+	// mark marks the complete references in a text of the program.
+	mark func(string) string
+	// command is the one that runs the program.
+	command string
 }
 
 // composeProgram returns the program to run in place of query. Every complete
 // reference in a text of the program is followed by mark.
 func composeProgram(query, mark string, variables []SecretVariable) (string, *composer, error) {
-	c := &composer{secrets: map[string]bool{}, placed: map[string]bool{}, mark: mark}
+	c := &composer{command: "yq", secrets: map[string]bool{}, placed: map[string]bool{}, mark: func(text string) string { return markReferences(text, mark) }}
 	for _, v := range variables {
 		c.secrets["$"+v.Name] = true
 	}
@@ -77,15 +80,39 @@ func composeProgram(query, mark string, variables []SecretVariable) (string, *co
 	}
 	for _, v := range variables {
 		if !c.placed["$"+v.Name] {
-			return "", nil, expressionReject(problemUnused, "$"+v.Name, "$"+v.Name)
+			return "", nil, expressionReject(c.command, problemUnused, "$"+v.Name, "$"+v.Name)
 		}
 	}
 	return q.String(), c, nil
 }
 
-func expressionReject(problem, expression, variable string) error {
+// PlaceSecrets returns the program to run in place of query for command: it
+// only places the secrets that mark finds in its texts and that names hold,
+// and calls the host's functions for an encoding or a comparison of one.
+func PlaceSecrets(command, query string, mark func(string) string, names []string) (string, error) {
+	c := &composer{command: command, secrets: map[string]bool{}, placed: map[string]bool{}, mark: mark}
+	for _, name := range names {
+		c.secrets["$"+name] = true
+	}
+	c.secrets["env"] = c.secrets["$ENV"]
+	q, err := gojq.Parse(query)
+	if err != nil || !c.carries(q) {
+		// The command words its own syntax errors.
+		return query, nil
+	}
+	if err := c.check(q, false); err != nil {
+		return "", err
+	}
+	return q.String(), nil
+}
+
+// NamesSecret reports a complete reference in text.
+func NamesSecret(text string) bool { return secretmatch.ContainsReferenceToken(text) }
+
+func expressionReject(command, problem, expression, variable string) error {
 	data := map[string]any{
-		"command":           "yq",
+		"command":           command,
+		"native_command":    command,
 		"secret_expression": expression,
 		"secret_variable":   strings.TrimPrefix(variable, "$"),
 	}
@@ -100,7 +127,7 @@ func (c *composer) reject(problem string, at interface{ String() string }) error
 	if names := carriedNames(at, c.secrets); len(names) > 0 {
 		variable = names[0]
 	}
-	return expressionReject(problem, at.String(), variable)
+	return expressionReject(c.command, problem, at.String(), variable)
 }
 
 // carries reports whether part names a secret.
@@ -165,7 +192,7 @@ func (c *composer) compare(q *gojq.Query, held bool) error {
 		}
 	}
 	c.written = c.written[:before]
-	*q = gojq.Query{Term: call(sameFunction, literal(q.Op.String()), q.Left, q.Right)}
+	*q = gojq.Query{Term: call(SameFunction, literal(q.Op.String()), q.Left, q.Right)}
 	return nil
 }
 
@@ -209,7 +236,7 @@ func (c *composer) term(t *gojq.Term, held bool) error {
 		if t.Str != nil {
 			return c.text(t, t.Format, held)
 		}
-		become(t, call(encodeFunction, literal(t.Format)))
+		become(t, call(EncodeFunction, literal(t.Format)))
 		return nil
 	default:
 		return c.reject(problemInspects, t)
@@ -263,7 +290,7 @@ func signedNumber(t *gojq.Term) bool {
 
 func (c *composer) function(t *gojq.Term, held bool) error {
 	name, args := t.Func.Name, t.Func.Args
-	if strings.HasPrefix(name, "$") {
+	if strings.HasPrefix(name, "$") || c.secrets[name] {
 		if c.secrets[name] {
 			c.placed[name] = true
 			c.written = append(c.written, name)
@@ -271,7 +298,7 @@ func (c *composer) function(t *gojq.Term, held bool) error {
 		return nil
 	}
 	if format := map[string]string{"tostring": "@text", "tojson": "@json"}[name]; format != "" && len(args) == 0 {
-		become(t, call(encodeFunction, literal(format)))
+		become(t, call(EncodeFunction, literal(format)))
 		return nil
 	}
 	if name == "has" && len(args) == 1 && constant(args[0]) && !c.carries(args[0]) {
@@ -332,17 +359,15 @@ func (c *composer) text(t *gojq.Term, format string, held bool) error {
 		if err := c.check(inner, held); err != nil {
 			return err
 		}
-		piece.Term.Query = &gojq.Query{Left: inner, Op: gojq.OpPipe, Right: &gojq.Query{Term: call(encodeFunction, literal(format))}}
+		piece.Term.Query = &gojq.Query{Left: inner, Op: gojq.OpPipe, Right: &gojq.Query{Term: call(EncodeFunction, literal(format))}}
 	}
 	t.Type, t.Format = gojq.TermTypeString, ""
 	return nil
 }
 
 func (c *composer) marked(text string) string {
-	return secretmatch.ReplaceReferenceTokens(text, func(id string) string {
-		c.written = append(c.written, id)
-		return secretmatch.ReferenceToken(id) + c.mark
-	})
+	c.written = append(c.written, referenceIDs(text)...)
+	return c.mark(text)
 }
 
 // referencesOf lists the secrets q names, by variable or reference.
