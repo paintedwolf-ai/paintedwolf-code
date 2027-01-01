@@ -729,6 +729,9 @@ func runBootChild(t *testing.T, dir string) {
 			if stagingDeletes != nil {
 				waitForCrashStaging(t, h, staging, stagingDeletes)
 			}
+			if dump == crashBoot1 {
+				waitForBlobQueueDrained(t, h)
+			}
 			if dump == crashBoot2 {
 				writeCrashJSON(t, filepath.Join(dir, crashPrompt), assembledPrompt(t, h, dir))
 			}
