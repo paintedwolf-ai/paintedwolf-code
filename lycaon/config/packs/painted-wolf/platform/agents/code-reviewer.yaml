@@ -15,6 +15,4 @@ topology_roles:
 dispatch_lanes:
   - read
   - review
-spawn:
-  misconfigure_code: SUBAGENT_MISCONFIGURED
 system_prompt_template: agents/code-reviewer.md

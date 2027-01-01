@@ -57,12 +57,6 @@ type Profile struct {
 	TopologyRoles        []string
 	DispatchLanes        []string
 	SystemPromptTemplate string
-	Spawn                SpawnConfig
-}
-
-// SpawnConfig controls worker spawn misconfiguration codes.
-type SpawnConfig struct {
-	MisconfigureCode string
 }
 
 type agentFile struct {
@@ -75,7 +69,6 @@ type agentFile struct {
 	TopologyRoles        []string        `yaml:"topology_roles"`
 	DispatchLanes        []string        `yaml:"dispatch_lanes"`
 	SystemPromptTemplate string          `yaml:"system_prompt_template"`
-	Spawn                spawnFile       `yaml:"spawn"`
 
 	retiredKeys `yaml:",inline"`
 }
@@ -84,10 +77,8 @@ type agentFile struct {
 type retiredKeys struct {
 	// ExecMode is replaced by tool_profile, which alone states the agent's tools.
 	ExecMode yaml.Node `yaml:"exec_mode"`
-}
-
-type spawnFile struct {
-	MisconfigureCode string `yaml:"misconfigure_code"`
+	// Spawn named a code for a start that the host now refuses itself.
+	Spawn yaml.Node `yaml:"spawn"`
 }
 
 // Parse parses one agent YAML file. Decoding is strict: an unknown key fails
@@ -121,7 +112,6 @@ func Parse(data []byte) (Profile, error) {
 		TopologyRoles:        raw.TopologyRoles,
 		DispatchLanes:        raw.DispatchLanes,
 		SystemPromptTemplate: raw.SystemPromptTemplate,
-		Spawn:                SpawnConfig{MisconfigureCode: raw.Spawn.MisconfigureCode},
 	}, nil
 }
 
