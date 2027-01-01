@@ -240,14 +240,15 @@ func TestMoveForceAndSymbolicLink(t *testing.T) {
 	}
 }
 
-// The folder of a tracked file was replaced by a link to another folder. No
-// removal deletes the link or goes through it.
-func TestRemoveBehindLinkedFolder(t *testing.T) {
+// The folder of a tracked file was replaced by a link to another folder, or by
+// a file. No removal deletes the replacement or goes through the link.
+func TestRemoveBehindReplacedFolder(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
 		name            string
 		operand         string
 		outside, filled bool
+		regular         bool
 		force           bool
 		status          int
 		code            string
@@ -258,6 +259,8 @@ func TestRemoveBehindLinkedFolder(t *testing.T) {
 		{name: "empty folder outside, forced", operand: "s*/b.txt", outside: true, force: true, code: "SURVEY_PATH_ESCAPE"},
 		{name: "same file", operand: "s*/b.txt", filled: true, status: 1},
 		{name: "same file outside", operand: "s*/b.txt", outside: true, filled: true, status: 1},
+		{name: "a file", operand: "s*/b.txt", regular: true},
+		{name: "a file, forced", operand: "s*/b.txt", regular: true, force: true},
 		{name: "same file, forced", operand: "s*/b.txt", filled: true, force: true, status: 128},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -272,14 +275,20 @@ func TestRemoveBehindLinkedFolder(t *testing.T) {
 				testutil.FailErr(t, "fill the other folder", os.WriteFile(filepath.Join(target, "b.txt"), []byte(h.read("sub/b.txt")), 0o644))
 			}
 			testutil.FailErr(t, "remove the folder", os.RemoveAll(filepath.Join(h.root, "sub")))
-			testutil.FailErr(t, "link the folder", os.Symlink(target, filepath.Join(h.root, "sub")))
+			kind := os.ModeSymlink
+			if test.regular {
+				kind = 0
+				testutil.FailErr(t, "put a file in its place", os.WriteFile(filepath.Join(h.root, "sub"), []byte("file\n"), 0o644))
+			} else {
+				testutil.FailErr(t, "link the folder", os.Symlink(target, filepath.Join(h.root, "sub")))
+			}
 			args := []string{"git", "rm"}
 			if test.force {
 				args = append(args, "-f")
 			}
 			got := h.exec(append(args, "--", test.operand)...)
-			if info, err := os.Lstat(filepath.Join(h.root, "sub")); err != nil || info.Mode()&os.ModeSymlink == 0 {
-				t.Errorf("the link is gone: %v %v", info, err)
+			if info, err := os.Lstat(filepath.Join(h.root, "sub")); err != nil || info.Mode().Type() != kind {
+				t.Errorf("the replacement is gone: %v %v", info, err)
 			}
 			if test.code != "" {
 				got.refused(t, "remove", test.code)
