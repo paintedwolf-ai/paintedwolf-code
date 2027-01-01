@@ -42,7 +42,7 @@ func retireObservedStreams(t *testing.T, dir string) {
 func TestGitCommitStagesWhatTheSessionsProgramGeneratedACCW10(t *testing.T) {
 	f := programtest.New(t, programtest.Options{})
 	retireObservedStreams(t, f.Dir)
-	f.Runtime.Clock = programtest.NewManualClock()
+	f.Runtime.Clock = programtest.NewHeldClock()
 	ledger := f.AttachLedger(t, sourceledger.Timing{})
 	manager := git.NewManagerAt(t.TempDir())
 	ledger.Git.SetGitReader(walkGitReader{manager})
@@ -96,7 +96,7 @@ func TestGitCommitStagesWhatTheSessionsProgramGeneratedACCW10(t *testing.T) {
 func TestBulkCommitLeavesAnOutsideEditMadeBetweenProcessesOfAProgram(t *testing.T) {
 	f := programtest.New(t, programtest.Options{})
 	retireObservedStreams(t, f.Dir)
-	f.Runtime.Clock, f.Runtime.ParkThreshold = programtest.NewManualClock(), time.Hour
+	f.Runtime.Clock, f.Runtime.ParkThreshold = programtest.NewHeldClock(), time.Hour
 	gate := make(chan time.Time)
 	endSettlePeriod := sync.OnceFunc(func() { close(gate) })
 	defer endSettlePeriod()
@@ -129,7 +129,7 @@ func TestBulkCommitLeavesAnOutsideEditMadeBetweenProcessesOfAProgram(t *testing.
 func TestBulkCommitLeavesDriftObservedWhileTwoSessionsWereActive(t *testing.T) {
 	f := programtest.New(t, programtest.Options{})
 	retireObservedStreams(t, f.Dir)
-	f.Runtime.Clock = programtest.NewManualClock()
+	f.Runtime.Clock = programtest.NewHeldClock()
 	ledger := f.AttachLedger(t, sourceledger.Timing{})
 	manager := git.NewManagerAt(t.TempDir())
 	ledger.Git.SetGitReader(walkGitReader{manager})
@@ -172,7 +172,7 @@ func TestBulkCommitLeavesDriftObservedWhileTwoSessionsWereActive(t *testing.T) {
 func TestBulkCommitLeavesAPersonsEditToAFileAWindowClaimed(t *testing.T) {
 	f := programtest.New(t, programtest.Options{})
 	retireObservedStreams(t, f.Dir)
-	f.Runtime.Clock = programtest.NewManualClock()
+	f.Runtime.Clock = programtest.NewHeldClock()
 	ledger := f.AttachLedger(t, sourceledger.Timing{})
 	manager := git.NewManagerAt(t.TempDir())
 	ledger.Git.SetGitReader(walkGitReader{manager})

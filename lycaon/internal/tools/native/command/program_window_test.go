@@ -45,7 +45,7 @@ type windowFixture struct {
 	*programtest.Fixture
 	ledger             *sourceledger.Store
 	opener             *countingOpener
-	clock              *programtest.ManualClock
+	clock              programtest.HeldClock
 	continuousCoverage atomic.Bool
 }
 
@@ -83,9 +83,7 @@ func newWindowFixture(t *testing.T, timing sourceledger.Timing) *windowFixture {
 		configure(tc)
 		tc.Source.Commands = opener
 	}
-	// Only a test moves this clock, so a slow machine cannot hand a program back
-	// as running before the step the test waits for.
-	clock := programtest.NewManualClock()
+	clock := programtest.NewHeldClock()
 	f.Runtime.Clock, f.Runtime.ParkThreshold = clock, time.Hour
 	fixture := &windowFixture{Fixture: f, ledger: ledger, opener: opener, clock: clock}
 	// Retire each observed stream to exercise settlement without coverage.
