@@ -84,7 +84,7 @@ func invokeMutation(ctx context.Context, p Prepared, tc tools.ToolContext, strea
 	case "git checkout":
 		res, err = runCheckout(ctx, p, scopedTC, dir, repo, out, stderr)
 	case "git switch":
-		res, err = runSwitch(ctx, p, scopedTC, out, stderr)
+		res, err = runSwitch(ctx, p, scopedTC, repo, out, stderr)
 	case "git merge":
 		res, err = runMerge(ctx, p, scopedTC, out, stderr)
 	case "git cherry-pick":
@@ -322,13 +322,9 @@ func runCheckout(ctx context.Context, p Prepared, tc tools.ToolContext, dir stri
 		}
 		req = git.OperationRequest{Kind: "checkout", Action: "paths", Paths: paths}
 	case len(before) == 1:
-		target := before[0]
-		if entries, err := p.owners.Git.RevParse(ctx, repo.Root, []string{"refs/heads/" + target}); err == nil && len(entries) > 0 {
-			req = git.OperationRequest{Kind: "checkout", Branch: target}
-		} else if ok, _ := p.owners.Git.CommitExists(ctx, repo.Root, target); ok {
-			req = git.OperationRequest{Kind: "checkout", Action: "detach", Ref: target}
-		} else {
-			req = git.OperationRequest{Kind: "checkout", Branch: target}
+		var err error
+		if req, err = git.NamedCheckout(ctx, repo.Root, before[0]); err != nil {
+			return settleGitError(err, stderr, toolcontract.EffectNone)
 		}
 	default:
 		return settleMutationError(operandInvalid(p.command.spec, before[1], "-- before PATH operands"), toolcontract.EffectNone)
@@ -338,7 +334,7 @@ func runCheckout(ctx context.Context, p Prepared, tc tools.ToolContext, dir stri
 	return settleOperate(ctx, p, res, out, stderr, has(p.Argv, "-q"), err)
 }
 
-func runSwitch(ctx context.Context, p Prepared, tc tools.ToolContext, out *meteredOutput, stderr io.Writer) (toolcontract.ProducerResult, error) {
+func runSwitch(ctx context.Context, p Prepared, tc tools.ToolContext, repo gitrepo.Repo, out *meteredOutput, stderr io.Writer) (toolcontract.ProducerResult, error) {
 	ops := p.Argv.Operands().Values()
 	var req git.OperationRequest
 	switch {
@@ -352,7 +348,13 @@ func runSwitch(ctx context.Context, p Prepared, tc tools.ToolContext, out *meter
 		}
 		req = git.OperationRequest{Kind: "checkout", Action: "detach", Ref: ref}
 	default:
-		req = git.OperationRequest{Kind: "checkout", Branch: ops[0]}
+		var err error
+		if req, err = git.NamedCheckout(ctx, repo.Root, ops[0]); err != nil {
+			return settleGitError(err, stderr, toolcontract.EffectNone)
+		}
+		if req.Branch == "" {
+			req = git.OperationRequest{Kind: "checkout", Branch: ops[0]}
+		}
 	}
 	mut := p.mutations()
 	res, err := mut.Operate(ctx, tc, req)

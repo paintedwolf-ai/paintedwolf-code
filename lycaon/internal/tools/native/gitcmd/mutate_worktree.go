@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -119,14 +120,20 @@ func runReset(ctx context.Context, p Prepared, tc tools.ToolContext, dir string,
 			return settleMutationError(operandInvalid(p.command.spec, before[1], "at most one REF with --"+mode), toolcontract.EffectNone)
 		}
 		ref = before[0]
-	case len(before) == 1:
-		if ok, _ := p.owners.Git.CommitExists(ctx, repo.Root, before[0]); ok {
-			ref = before[0]
-		} else {
+	default:
+		_, commit, err := git.NamedCommit(ctx, repo.Root, before[0])
+		if err != nil {
+			return settleGitError(err, stderr, toolcontract.EffectNone)
+		}
+		_, statErr := os.Lstat(filepath.Join(dir, before[0]))
+		switch {
+		case commit && statErr == nil:
+			return settleMutationError(operandInvalid(p.command.spec, before[0], "-- after a REF or before a PATH, because it names both"), toolcontract.EffectNone)
+		case commit:
+			ref, rawPaths = before[0], before[1:]
+		default:
 			rawPaths = before
 		}
-	default:
-		rawPaths = before
 	}
 	if len(rawPaths) > 0 && mode != "" && mode != "mixed" {
 		return settleMutationError(operandInvalid(p.command.spec, rawPaths[0], "cannot combine --"+mode+" with paths"), toolcontract.EffectNone)

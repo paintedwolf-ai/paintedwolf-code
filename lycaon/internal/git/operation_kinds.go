@@ -43,7 +43,7 @@ var sequenceKindActions = append([]string{""}, sequenceActions...)
 // operationActions are the kinds of operation and what each can be asked to do;
 // the empty action starts it.
 var operationActions = map[string][]string{
-	"checkout":    {"", "detach", "paths"},
+	"checkout":    {"", "detach", "paths", actionStay},
 	"merge":       {"", actionContinue, actionAbort},
 	"stash":       {"save", "apply", "pop", "drop"},
 	"add":         {""},

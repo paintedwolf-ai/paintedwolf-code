@@ -4,8 +4,6 @@ import (
 	"context"
 	"fmt"
 	"strings"
-
-	"github.com/lycaon/lycaon/internal/gitexec"
 )
 
 // resolveCommit freezes a single revision and rejects ambiguous or non-commit objects.
@@ -34,13 +32,12 @@ func resolveCommit(ctx context.Context, dir, ref string) (string, error) {
 			}
 		}
 	}
-	out, err := restoreGit(ctx, dir, hermeticOpts(0), "rev-parse", "--verify", "--end-of-options", ref+"^{commit}")
+	oid, found, err := NamedCommit(ctx, dir, ref)
 	if err != nil {
 		return "", err
 	}
-	oid := strings.TrimSpace(string(out))
-	if !validObjectID(oid) {
-		return "", fmt.Errorf("invalid commit object identity")
+	if !found {
+		return "", fmt.Errorf("'%s' does not name a commit here", ref)
 	}
 	return oid, nil
 }

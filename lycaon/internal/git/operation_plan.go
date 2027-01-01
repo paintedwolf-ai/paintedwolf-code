@@ -59,6 +59,8 @@ func planOperation(ctx context.Context, dir string, req OperationRequest) (opera
 			err = p.checkoutPaths(ctx, dir)
 		case "detach":
 			err = p.detach(ctx, dir)
+		case actionStay:
+			p.args = []string{"checkout", "--no-recurse-submodules", "HEAD", "--"}
 		default:
 			err = p.checkout(ctx, dir)
 		}
@@ -96,8 +98,12 @@ func (p *operationPlan) checkout(ctx context.Context, dir string) error {
 	if err := validateGitRef(r.Branch, "branch"); err != nil {
 		return err
 	}
-	if _, err := restoreGit(ctx, dir, hermeticOpts(0), "check-ref-format", "refs/heads/"+r.Branch); err != nil {
-		return err
+	valid := branchNameShape(r.Branch)
+	if !valid && r.Create {
+		return fmt.Errorf("'%s' is not a valid branch name", r.Branch)
+	}
+	if !valid {
+		return refRefusal(RefusedBranchMissing, r.Branch)
 	}
 	ref := "refs/heads/" + r.Branch
 	oid, err := ResolveOptionalObject(ctx, dir, ref)
