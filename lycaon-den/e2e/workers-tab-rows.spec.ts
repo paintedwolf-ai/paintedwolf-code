@@ -70,6 +70,7 @@ webE2e("worker rows keep every part inside the row with long names and states", 
     for (const scale of [PRODUCT_TEXT_SCALES[0], PRODUCT_TEXT_SCALES.at(-1)!]) {
       await page.evaluate((value) => document.documentElement.style.setProperty("--den-text-scale", String(value)), scale);
       await expect(async () => {
+        await expect(page.getByTestId("workers-tab-state-detail")).toHaveCount(4);
         for (const row of await measureRows(page)) {
           const where = `${ROWS.find(({ id }) => id === row.id)!.name} at ${width}px, text ${scale}`;
           let edge = row.left;
@@ -82,8 +83,8 @@ webE2e("worker rows keep every part inside the row with long names and states", 
           expect(edge, `${where}: the last part ends inside the row`).toBeLessThanOrEqual(row.right + 0.5);
           const whole = row.parts.filter(({ text }) => text === "Cancel" || text === "42 turns" || text === "128 tools" || ROWS.some(({ name }) => name === text && name !== LONG_NAME));
           expect(whole.filter((part) => part.clipped), `${where}: names, counts and Cancel are whole`).toEqual([]);
-          const [name, title, state] = row.parts;
-          for (const part of [name!, title!, ...(state!.text!.length > 40 ? [state!] : [])]) {
+          const readable = row.parts.slice(0, row.parts.findIndex(({ text }) => text === "42 turns"));
+          for (const part of readable) {
             expect(part.right - part.left, `${where}: "${part.text}" is readable`).toBeGreaterThan(24);
           }
         }
@@ -94,6 +95,7 @@ webE2e("worker rows keep every part inside the row with long names and states", 
   // Keyboard focus shows the whole line that the row had to shorten.
   await page.setViewportSize({ width: 720, height: 900 });
   const asking = page.locator(`[data-testid="workers-tab-row"][data-job-id="${ROWS[0]!.id}"] .den-workers-tab-select`);
+  await expect(asking).toHaveAttribute("data-tip", new RegExp(`Asking: ${QUESTION.replace("?", "\\?")}$`));
   await asking.focus();
   await expect(page.getByRole("tooltip")).toContainText(QUESTION);
 });
