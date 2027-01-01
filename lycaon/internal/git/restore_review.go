@@ -38,8 +38,9 @@ type RestoreFile struct {
 	IndexOnly     bool
 	IndexStage    int
 	Before, After RestoreContent
-	// link names the linked parent folder that hides Path, relative to the project.
-	link string
+	// blocker names the link or file that stands where Path needs a folder,
+	// relative to the project.
+	blocker string
 }
 
 type RestoreContent struct {
@@ -74,11 +75,11 @@ type restoreReview struct {
 	files                      []RestoreFile
 	inputs                     map[string]RestoreContent
 	previewBytes               int64
-	// changed lists each file the restore changes once; a replaced folder link
-	// is only in files.
+	// changed lists each file the restore changes once; a replaced blocker that
+	// neither side records is only in files.
 	changed []string
-	// replacedLink is the last linked folder listed; files are visited in order.
-	replacedLink string
+	// replaced is the last blocker listed; files are visited in order.
+	replaced string
 }
 
 func (r *restoreReview) close() { _ = os.RemoveAll(r.scratch) }
@@ -203,7 +204,7 @@ func (r *restoreReview) prepareFiles(ctx context.Context, dir string, mode resto
 			return fmt.Errorf("restore target is outside the project")
 		}
 		if mode.worktree {
-			file, err := r.worktreeChange(top, prefix, afterDir, path, scope.stored[path])
+			file, err := r.worktreeChange(top, prefix, afterDir, path, scope)
 			if err != nil {
 				return err
 			}
@@ -236,27 +237,28 @@ func checkRestoreLimit(files int) error {
 }
 
 // worktreeChange compares the file Git would find at path with the source's
-// version, and lists the linked parent folder that writing it replaces.
-func (r *restoreReview) worktreeChange(top, prefix, afterDir, path string, stored bool) (RestoreFile, error) {
-	before, link, err := readRestoreWorktree(top, path)
+// version, and lists the link or file that Git removes to make its folder.
+func (r *restoreReview) worktreeChange(top, prefix, afterDir, path string, scope restoreScope) (RestoreFile, error) {
+	before, blocker, err := readRestoreWorktree(top, path)
 	if err != nil {
 		return RestoreFile{}, err
 	}
 	file := RestoreFile{Before: before}
-	if stored {
+	if scope.stored[path] {
 		if file.After, err = readRestoreContent(filepath.Join(afterDir, path)); err != nil {
 			return RestoreFile{}, err
 		}
 	}
-	if link == "" {
+	if blocker == "" {
 		return file, nil
 	}
-	if link != r.replacedLink && file.After.Exists {
-		if err := r.appendReplacedLink(top, prefix, link); err != nil {
+	// A recorded blocker is a candidate of its own.
+	if blocker != r.replaced && file.After.Exists && !slices.Contains(scope.candidates, filepath.ToSlash(blocker)) {
+		if err := r.appendReplaced(top, prefix, blocker); err != nil {
 			return RestoreFile{}, err
 		}
 	}
-	file.link, err = filepath.Rel(prefix, link)
+	file.blocker, err = filepath.Rel(prefix, blocker)
 	return file, err
 }
 
@@ -356,18 +358,16 @@ func (r *restoreReview) restoreScope(ctx context.Context, top string, mode resto
 
 func (r *restoreReview) sourceIndex() string { return filepath.Join(r.scratch, "source.index") }
 
-// appendReplacedLink records a linked parent folder that Git removes to write
-// the files below it.
-func (r *restoreReview) appendReplacedLink(top, prefix, link string) error {
-	before, err := readOperationContent(top, link)
+func (r *restoreReview) appendReplaced(top, prefix, blocker string) error {
+	before, err := readOperationContent(top, blocker)
 	if err != nil {
 		return err
 	}
-	rel, err := filepath.Rel(prefix, link)
+	rel, err := filepath.Rel(prefix, blocker)
 	if err != nil {
 		return err
 	}
-	r.replacedLink = link
+	r.replaced = blocker
 	r.appendFile(RestoreFile{Path: filepath.ToSlash(rel), Before: before})
 	return nil
 }
@@ -418,8 +418,9 @@ func (r *restoreReview) checkoutSource(ctx context.Context, top string, scope re
 }
 
 // readRestoreWorktree reads the file Git would find at path. Git does not
-// follow a linked parent folder, so nothing exists below one; link names it.
-func readRestoreWorktree(root, path string) (content RestoreContent, link string, err error) {
+// follow a linked parent folder, so nothing exists below one, or below a file;
+// blocker names it.
+func readRestoreWorktree(root, path string) (content RestoreContent, blocker string, err error) {
 	path = filepath.FromSlash(path)
 	for i, char := range path {
 		if char != filepath.Separator {
@@ -432,11 +433,8 @@ func readRestoreWorktree(root, path string) (content RestoreContent, link string
 		if err != nil {
 			return RestoreContent{}, "", err
 		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			return RestoreContent{}, path[:i], nil
-		}
 		if !info.IsDir() {
-			return RestoreContent{}, "", nil
+			return RestoreContent{}, path[:i], nil
 		}
 	}
 	content, err = readOperationContent(root, path)
@@ -515,11 +513,11 @@ func (r *restoreReview) validate(ctx context.Context, dir string) error {
 		if file.IndexOnly {
 			continue
 		}
-		current, link, err := readRestoreWorktree(dir, file.Path)
+		current, blocker, err := readRestoreWorktree(dir, file.Path)
 		if err != nil {
 			return err
 		}
-		if link != file.link || current.Exists != file.Before.Exists || current.Mode != file.Before.Mode || current.SHA256 != file.Before.SHA256 {
+		if blocker != file.blocker || current.Exists != file.Before.Exists || current.Mode != file.Before.Mode || current.SHA256 != file.Before.SHA256 {
 			return operationRefusal("repository_changed_during_review", file.Path)
 		}
 	}
