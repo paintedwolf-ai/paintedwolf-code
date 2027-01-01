@@ -108,6 +108,7 @@ type FiredOutcome struct {
 	RuleID           string
 	EventLabel       string
 	Cell             AuthCell
+	WhatCopy         string
 	FixCopy          string
 	ActionCopy       string
 	CheckClaims      bool

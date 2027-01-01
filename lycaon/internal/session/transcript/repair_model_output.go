@@ -87,8 +87,9 @@ func (m *Service) repairModelOutputProjection(ctx context.Context, item store.Pe
 	return nil
 }
 
-// WithdrawUnsettledDrafts retracts the live drafts an interrupted turn left
-// before its model output settled, so no later prompt carries an empty reply.
+// WithdrawUnsettledDrafts retracts the live drafts an interrupted turn left. Their
+// text reached nobody as a reply, so no later prompt carries it as one. A note that
+// was already published from a draft stays.
 func (m *Service) WithdrawUnsettledDrafts(ctx context.Context, sessionID string) error {
 	ids, err := m.turnStore.ListUnsettledLiveDrafts(ctx, sessionID)
 	if err != nil {

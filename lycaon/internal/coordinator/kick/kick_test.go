@@ -124,7 +124,6 @@ func TestKickOptionsPopulateMeta(t *testing.T) {
 	opts := []KickOption{
 		WithLegCompletedAt(completed),
 		WithTopologyOutput("  topo out  "),
-		WithWorkerDigest("  digest  "),
 		WithScanFinished("  scan-1  ", "  complete  ", "  sast  ", 7),
 		WithPromotedPaths([]string{" x.go ", "", "  ", "y.go"}),
 	}
@@ -140,9 +139,6 @@ func TestKickOptionsPopulateMeta(t *testing.T) {
 	}
 	if m.topologyOutput != "topo out" {
 		t.Errorf("topologyOutput = %q want trimmed", m.topologyOutput)
-	}
-	if m.workerDigest != "digest" {
-		t.Errorf("workerDigest = %q want trimmed", m.workerDigest)
 	}
 	if m.scanID != "scan-1" || m.scanStatus != "complete" || m.scanCategories != "sast" || m.scanFindingsCount != 7 {
 		t.Errorf("scan meta = %+v", m)
@@ -284,7 +280,6 @@ func TestQueueCoordinatorKickRendersAtTake(t *testing.T) {
 	completed := time.Now().UTC()
 	k.QueueDeferred("s1", "coordinator-scan-finished",
 		WithLegCompletedAt(completed),
-		WithWorkerDigest("digest"),
 		WithTopologyOutput("topo"),
 		WithPromotedPaths([]string{"stale.go"}),
 		WithScanFinished("scan-1", "complete", "sast", 3),
@@ -310,7 +305,7 @@ func TestQueueCoordinatorKickRendersAtTake(t *testing.T) {
 	if eng.lastName != "coordinator-scan-finished" {
 		t.Errorf("RenderKick name = %q want coordinator-scan-finished", eng.lastName)
 	}
-	for _, key := range []string{"completed_ago", "worker_digest", "topology_output", "pending_overlays", "partial_workers", "promoted_paths", "scan_id", "scan_status", "scan_categories", "scan_findings_count"} {
+	for _, key := range []string{"completed_ago", "topology_output", "pending_overlays", "partial_workers", "promoted_paths", "scan_id", "scan_status", "scan_categories", "scan_findings_count"} {
 		if _, ok := eng.lastData[key]; !ok {
 			t.Errorf("render data missing %q: %+v", key, eng.lastData)
 		}

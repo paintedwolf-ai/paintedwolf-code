@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/session/batchcontrol"
 	sessionlimits "github.com/lycaon/lycaon/internal/session/limits"
 	"github.com/lycaon/lycaon/internal/session/loading"
 	"github.com/lycaon/lycaon/internal/session/policyfacts"
@@ -72,6 +73,7 @@ type Context struct {
 	ActivateAgentWorkflow func(context.Context, string) error
 	PolicyIndex           *policyindex.Service
 	ReaderFacts           *readerfacts.Resolver
+	Batch                 *batchcontrol.Service
 	Frame                 inject.CoordinatorTurnFrameSource
 	Guards                *turnguards.Service
 	Limits                *sessionlimits.Service
@@ -171,6 +173,7 @@ func (m *Context) Build() promptloop.ContextDeps {
 		ImplementSessionState: m.WorkerState.ForSession,
 		OrchestrateCounts:     m.WorkerState.CountsForSession,
 		ContextSurfaceDeps: promptloop.ContextSurfaceDeps{
+			RequestStarts:                   m.Batch.RequestStarts,
 			PrepareAgentPolicy:              m.PolicyIndex.PrepareBinding,
 			CoordinatorSurfaceActivityLabel: surface.LoadCoordinatorSurfaceActivityLabel,
 			SetPromptTurnSurface: func(sessionID, surfaceID string) {

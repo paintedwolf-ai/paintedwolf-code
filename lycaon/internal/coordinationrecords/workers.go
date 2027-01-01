@@ -245,7 +245,6 @@ func (d Deps) readWorkerReports(ctx context.Context, req recordrelations.Request
 			}
 			if ch := task.Result.ChangeReport; ch != nil {
 				row.WorkspaceDirty = boolInt64Ptr(ch.WorkspaceDirty)
-				row.MutationTools = jsonPtr(ch.MutationTools)
 				row.SurveyTools = jsonPtr(ch.SurveyTools)
 				row.ReceiptCount = int64Ptr(int64(ch.ReceiptCount))
 			}

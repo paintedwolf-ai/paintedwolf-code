@@ -87,6 +87,8 @@ type ContextDeps struct {
 
 type ContextSurfaceDeps struct {
 	ObservePrompt func(ctx context.Context, sessionID string) func(inject.CoordinatorTurnFrame) error
+	// RequestStarts runs before each coordinator request is assembled.
+	RequestStarts func(ctx context.Context, sessionID string)
 	// CommitTurnContext advances delivered findings and messages after a successful response.
 	CommitTurnContext  func(ctx context.Context, sessionID, responseID string, delivered []api.Message) error
 	PrepareAgentPolicy func(context.Context, *api.Session, []api.Message) (tools.AgentPolicyBinding, error)
@@ -176,19 +178,18 @@ type CloseoutTrackingDeps struct {
 	NoteCloseoutGroundingReject         func(ctx context.Context, sessionID, code, offenderKey string, draft guidance.CloseoutDraft, unread []jsonshape.Issue) (attempt int, prevKey string)
 	ResumeCloseoutWork                  func(ctx context.Context, sessionID string)
 	ClearCloseoutStall                  func(ctx context.Context, sessionID string)
+	// AnswerCommitted runs once the answer that ends a turn is recorded.
+	AnswerCommitted func(sessionID string)
 }
 
 type ProjectionDeps struct {
 	Events                  *events.Publisher
 	RedactMessageForStorage func(ctx context.Context, msg api.Message) (api.Message, bool)
 	AppendMessages          func(ctx context.Context, sessionID string, msgs ...api.Message) error
-	// AppendShowingEnds appends msgs and, in the same transaction, closes what
-	// the session is owed for the finished work whose end the first one shows.
-	AppendShowingEnds      func(ctx context.Context, sessionID string, ends []api.ShownEnd, msgs ...api.Message) error
-	Streams                MessageStreams
-	OnToolReject           func(ctx context.Context, sessionID, toolCallID, code, content string, facts guidance.ToolResultFacts)
-	AnnouncePendingToolAsk func(ctx context.Context, sessionID string)
-	UpdateMessage          func(ctx context.Context, sessionID, messageID string, msg api.Message) error
+	Streams                 MessageStreams
+	OnToolReject            func(ctx context.Context, sessionID, toolCallID, code, content string, facts guidance.ToolResultFacts)
+	AnnouncePendingToolAsk  func(ctx context.Context, sessionID string)
+	UpdateMessage           func(ctx context.Context, sessionID, messageID string, msg api.Message) error
 	// StoreAnswer publishes the answer that ends the running turn, unless guard
 	// no longer holds.
 	StoreAnswer                 func(ctx context.Context, sessionID, messageID string, msg api.Message, guard *store.PromotionVersionGuard) error
@@ -229,7 +230,10 @@ type ControlDeps struct {
 	ParkBlockedLiveCommands     func(ctx context.Context, sessionID string) bool
 	AssertRunnable              func(ctx context.Context, sessionID string) error
 	WorkerGracefulCancelPending func(ctx context.Context, sess *api.Session) (reason string, pending bool, err error)
-	ReconcileCoordinatorBatch   func(ctx context.Context, sessionID string)
+	// WorkerInstructionWaiting reports an instruction to the running round of
+	// workerJobID that no request to its worker has carried.
+	WorkerInstructionWaiting  func(ctx context.Context, workerJobID string) (bool, error)
+	ReconcileCoordinatorBatch func(ctx context.Context, sessionID string)
 }
 
 type InboxDeps struct {

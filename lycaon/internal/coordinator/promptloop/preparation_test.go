@@ -269,7 +269,7 @@ func i7PolicyToolMetas() []tools.ToolMeta {
 		{Name: "command", ArgsSchema: map[string]any{"type": "object"}},
 		{Name: "python", ArgsSchema: map[string]any{"type": "object"}},
 		{Name: "read", ArgsSchema: map[string]any{"type": "object"}},
-		{Name: "edit", ArgsSchema: map[string]any{"type": "object"}},
+		{Name: "restore_version", ArgsSchema: map[string]any{"type": "object"}},
 		{Name: "task", ArgsSchema: map[string]any{"type": "object"}},
 		{Name: "wait", ArgsSchema: map[string]any{"type": "object"}},
 		{Name: "update_progress", ArgsSchema: map[string]any{"type": "object"}},

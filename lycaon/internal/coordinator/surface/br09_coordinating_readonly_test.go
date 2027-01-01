@@ -273,7 +273,7 @@ func TestBR09DirectWorkReturnsPropertyAndLifecycle(t *testing.T) {
 				settled.PendingOverlayIDs = nil
 				settledHistory := []api.Message{userMsg}
 				prof := surface.ResolveTurnProfile(tc.runCtx, tc.sess, settledHistory, settled)
-				if !surface.SurfaceAdmitsProductWrites(prof.SurfaceID) {
+				if !toolcontract.SurfaceAdmitsProductWrites(prof.SurfaceID) {
 					t.Fatalf("DirectWorkReturns=true but settled surface %q does not admit product writes", prof.SurfaceID)
 				}
 			}

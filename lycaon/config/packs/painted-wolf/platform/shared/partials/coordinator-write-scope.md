@@ -1,1 +1,1 @@
-- **Write:** {% if write_scope_set %}`{{ write_globs|join:"`, `" }}`{% else %}Every project path.{% endif %}
+{% if profile_command_mutation %}- **Write:** {% if write_scope_set %}`{{ write_globs|join:"`, `" }}`{% else %}Every project path.{% endif %}{% endif %}

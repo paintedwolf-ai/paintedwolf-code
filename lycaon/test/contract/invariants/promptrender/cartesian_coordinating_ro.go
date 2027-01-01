@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 	"github.com/lycaon/lycaon/test/contract/internal/oarproducers"
@@ -82,6 +83,26 @@ func checkDirectWorkReturnsInput(directWorkReturns bool, label string, vars map[
 		return fmt.Sprintf("%s sets direct_work_returns=true in a state where DirectWorkReturns is false", label)
 	}
 	return ""
+}
+
+// checkEditGrant reports a prompt that grants project edits which the host
+// refuses on that surface. It reads the facts behind the grants, so their
+// wording may change.
+func checkEditGrant(label, surfaceID string, vars map[string]any) []string {
+	if toolcontract.SurfaceAdmitsProductWrites(surfaceID) {
+		if surfacecatalog.ExecutionMode(surfaceID) == surfacecatalog.ExecutionModeOrchestrate {
+			return []string{fmt.Sprintf("%s: an orchestrating surface tells of refused edits and admits them", label)}
+		}
+		return nil
+	}
+	var out []string
+	if edit, _ := vars["card_may_edit"].(bool); edit {
+		out = append(out, fmt.Sprintf("%s: the step says that it may edit where the host refuses project edits", label))
+	}
+	if limited, ok := vars["write_scope_set"].(bool); !ok || !limited {
+		out = append(out, fmt.Sprintf("%s: the write scope names no limit where the host refuses project edits", label))
+	}
+	return out
 }
 
 // coordinatingROAuthKey partitions claim-cache keys by CoordinatingReadOnly so

@@ -39,7 +39,6 @@ func afterSuccessfulMutationLocations(ctx context.Context, tctx tools.ToolContex
 			displays = append(displays, display)
 		}
 	}
-	tools.ReportSyntaxOverride(ctx, tctx, displays...)
 	notifyWorktreeChangedLocations(ctx, tctx, locations...)
 	notifyBlueprintWrite(ctx, tctx, displays...)
 }

@@ -50,7 +50,7 @@ func TestAWorkersRecordNamesAnIncompleteStop(t *testing.T) {
 				summaries := NewSummaries(SummaryPorts{
 					SessionStore: data.Sessions, TranscriptStore: stubWorkerTranscript{Transcript: data.Transcript}, EvidenceStore: data.Evidence,
 					Limits: stubSummaryLimits{}, Verification: stubSummaryVerification{}, Resources: stoppedResources{err: tc.stop},
-					Delivery: stubSummaryDelivery{}, Cards: cards, Digests: NewDigests(),
+					Delivery: stubSummaryDelivery{}, Cards: cards, Changed: NewChangedSummaries(),
 					Tasks: stubTaskLookup{task: &api.WorkerTask{ID: "job-1", Attempt: 1}},
 					OverlayStatus: func(_ context.Context, status api.WorkerSummaryStatus, _ *api.WorkerTask) api.WorkerSummaryStatus {
 						return status

@@ -131,7 +131,6 @@ type toolCallOutcome struct {
 	taskCommitted      bool
 	handleEligible     bool
 	deliveries         []tools.SourceDeliveryTag
-	shownEnds          []api.ShownEnd
 	taskMessageID      string
 	committed          bool
 	persistedStored    []api.Message
@@ -334,31 +333,41 @@ func (l *toolBatch) executeToolCallsInTurn(
 		return nil
 	}
 	// A batch that stops at a failed read ends the turn held; the next turn reads again.
+	runStopped := false
 	stopBatch := func(unread error) (toolBatchOutcome, error) {
+		cause := notRunBoundary
+		switch {
+		case unread != nil:
+			cause = notRunWorkflowUnread
+		case runStopped:
+			cause = notRunStopped
+		}
 		var err error
-		result.history, result.turnTools, err = l.settleUnattemptedCalls(ctx, sess, sessionID, assistantMessageID, result.history, toolCalls, result.turnTools, &lastToolTS, st, unread != nil)
+		result.history, result.turnTools, err = l.settleUnattemptedCalls(ctx, sess, sessionID, assistantMessageID, result.history, toolCalls, result.turnTools, &lastToolTS, st, cause)
 		result.breakToolLoop = unread == nil
 		return result, cmp.Or(err, unread)
 	}
+	var notRunnable error
 	if l.Control.Deps.AssertRunnable != nil {
-		if err := l.Control.Deps.AssertRunnable(ctx, sessionID); err != nil {
-			if stopsAnsweredTurn(assistantMessageID, err) {
-				result.breakToolLoop = true
-				return result, nil
-			}
-			if commitErr := commitAssistant(); commitErr != nil {
-				return result, commitErr
-			}
-			return stopBatch(err)
-		}
+		notRunnable = l.Control.Deps.AssertRunnable(ctx, sessionID)
+		runStopped = notRunnable != nil && stopsAnsweredTurn(assistantMessageID, notRunnable)
+	}
+	var startHolds batchHolds
+	if notRunnable == nil {
+		startHolds, notRunnable = l.Control.batchStartHolds(ctx, sessionID, turnSurfaceID)
 	}
 	var frame inject.CoordinatorTurnFrame
 	var machine inject.Machine
 	ctx, frame, machine = applyTurnStateToToolContext(ctx, &baseToolCtx, history, turnSurfaceID, st)
 	taskAllowlist := taskSpawnAllowlistForTurn(frame)
 	// Publication precedes every tool, and the wait guard reads its result. It
-	// also precedes the tool cards, which a reader sees below the note.
-	published, err := l.publishMidTurnText(ctx, sess, sessionID, result.history, assistantMessageID, turnSurfaceID, toolCalls, &lastToolTS, st)
+	// also precedes the tool cards, which a reader sees below the note. A batch that
+	// cannot start keeps its text for the model, so that text is settled here too.
+	starting := toolCalls
+	if notRunnable != nil {
+		starting = nil
+	}
+	published, err := l.publishMidTurnText(ctx, sess, sessionID, result.history, assistantMessageID, turnSurfaceID, starting, &lastToolTS, st)
 	result.history = published
 	if err != nil {
 		return result, err
@@ -367,14 +376,16 @@ func (l *toolBatch) executeToolCallsInTurn(
 	if err := commitAssistant(); err != nil {
 		return result, err
 	}
+	if runStopped {
+		return stopBatch(nil)
+	}
+	if notRunnable != nil {
+		return stopBatch(notRunnable)
+	}
 	endBatch := func(fault error) (toolBatchOutcome, error) {
 		var err error
 		result.history, result.turnTools, err = l.closeBatchForHostFault(ctx, sess, sessionID, assistantMessageID, result.history, toolCalls, result.turnTools, &lastToolTS, st, fault)
 		return result, err
-	}
-	startHolds, err := l.Control.batchStartHolds(ctx, sessionID, turnSurfaceID)
-	if err != nil {
-		return stopBatch(err)
 	}
 	// Batch closure survives request cancellation.
 	l.Nudges.publishWorkerProgress(ctx, sess, st.workerRunID(), st.progress().BeginBatch(toolCallNames(toolCalls), time.Now()), false)
@@ -389,6 +400,15 @@ func (l *toolBatch) executeToolCallsInTurn(
 		baseImplLoaded = st.turnImplStateLoaded
 	}
 	for _, run := range partitionToolBatchRuns(l.Context.Deps.Tools, toolCalls) {
+		waiting, err := l.Control.instructionWaiting(ctx, st, run[0].Name)
+		if err != nil {
+			return result, err
+		}
+		if waiting {
+			// The next request carries the instruction, so the cycle goes on.
+			result.history, result.turnTools, err = l.settleUnattemptedCalls(ctx, sess, sessionID, assistantMessageID, result.history, toolCalls, result.turnTools, &lastToolTS, st, notRunInstructionWaiting)
+			return result, err
+		}
 		if len(run) == 1 {
 			ended, err := l.executeSingleToolCallInBatch(
 				ctx, sess, sessionID, userPrompt, run[0], baseToolCtx, frame, machine,
@@ -414,7 +434,6 @@ func (l *toolBatch) executeToolCallsInTurn(
 			}
 		}
 
-		var err error
 		result.history, result.turnTools, result.taskEnqueuedThisTurn, err =
 			l.applyParallelToolOutcomes(ctx, outcomes, commit)
 		if fault := batchHostFault(outcomes); err == nil && fault != nil {
@@ -475,7 +494,6 @@ func (l *toolBatch) executeSingleToolCallInBatch(
 			presentation:   out.presentation,
 			handleEligible: out.handleEligible,
 			deliveries:     out.deliveries,
-			shownEnds:      out.shownEnds,
 		}, lastToolTS, st,
 	)
 	if err != nil {
@@ -537,6 +555,20 @@ func (l *turnControl) hostHITLParked(ctx context.Context, sessionID string, hold
 		return false, nil
 	}
 	return l.hostHeld(ctx, sessionID)
+}
+
+// instructionWaiting reports an instruction to the worker that came after the
+// request these calls answer. A report still goes out: settlement opens the
+// next round for the instruction.
+func (l *turnControl) instructionWaiting(ctx context.Context, st *promptLoopTurnState, tool string) (bool, error) {
+	if l == nil || l.Deps.WorkerInstructionWaiting == nil || st == nil || st.workerJobID == "" || tool == toolcontract.ToolCompleteLeg {
+		return false, nil
+	}
+	waiting, err := l.Deps.WorkerInstructionWaiting(ctx, st.workerJobID)
+	if err != nil {
+		return false, fmt.Errorf("read whether an instruction waits for the worker: %w", err)
+	}
+	return waiting, nil
 }
 
 func (l *turnControl) approvalAwaiting(ctx context.Context, sessionID string) (bool, error) {
@@ -619,7 +651,6 @@ func (l *toolBatch) runConcurrentToolBatch(
 				taskCommitted:     out.taskCommitted,
 				handleEligible:    out.handleEligible,
 				deliveries:        out.deliveries,
-				shownEnds:         out.shownEnds,
 				taskMessageID:     out.toolMsg.ID,
 				endTurn:           out.endTurn,
 				planItemCompleted: out.planItemCompleted,
@@ -702,9 +733,7 @@ type singleToolOutcome struct {
 	taskCommitted  bool
 	handleEligible bool
 	// deliveries states what each source read covered, for the row's tags.
-	deliveries []tools.SourceDeliveryTag
-	// shownEnds names the finished work whose end toolMsg shows.
-	shownEnds     []api.ShownEnd
+	deliveries    []tools.SourceDeliveryTag
 	breakToolLoop bool
 	// endTurn is a host fault that ends the turn once toolMsg is durable.
 	endTurn           error
@@ -792,7 +821,6 @@ func (l *toolBatch) executeOneToolCall(
 		taskCommitted:     taskSpawnCommitted(tc.Name, toolMsg.ToolResult, run.succeeded()),
 		handleEligible:    sess != nil && toolEvidenceEligible(run, tc.Name, tc.Args),
 		deliveries:        run.captures.sourceDeliveries,
-		shownEnds:         run.captures.shownEnds,
 		planItemCompleted: run.captures.planItemCompleted,
 	}
 }

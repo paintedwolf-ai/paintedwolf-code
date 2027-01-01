@@ -123,7 +123,11 @@ func removeAgentTree(ctx context.Context, tc tools.ToolContext, target mutationT
 		return err
 	}
 	mutation.ReviewedFiles = reviewed
-	return discardAgentEntry(ctx, tc, target, mutation)
+	if err := discardAgentEntry(ctx, tc, target, mutation); err != nil {
+		return err
+	}
+	tc.RemovedPath(target.Abs)
+	return nil
 }
 
 // Child instruction changes use the same preimage review as scalar removal;

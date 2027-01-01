@@ -98,15 +98,16 @@ wrappers and unmodeled frameworks need more rules, not a lower threshold.
 
 ## Syntax-health boundary
 
-The host parses a mutation's complete candidate buffer, not only the
-replacement: new and clean files must stay clean, and a broken file accepts only
-strict improvement. A timeout or parser limit is an unavailable verdict that
-rejects the write, never a silent bypass, and a partial tree never establishes
-valid syntax. Overlay promotion requires a clean final merge plan. Files without
-a supported grammar stay writable without a verdict. Timeouts live in
+A change is never refused for its syntax. The host's grammars trail their
+languages, so a refusal would stop valid code, and an author who means a broken
+intermediate state has no better judge than the language's own tools. The host
+checks each text file after it is written, over its whole text, and the call's
+result names what the check could not read and what of it is new. An older fault
+is named only beside the changed lines. Landing a worker's result states the
+same of the files it lands. A file without a supported grammar is not mentioned.
+A check that reaches its time, size or depth limit says so; it never counts as a
+verdict. Timeouts live in
 [`source-parsing.yaml`](../lycaon/config/packs/painted-wolf/platform/host/source-parsing.yaml).
-An explicit `syntax_override_reason` skips final validation for one invocation
-and records why; prompts and recovery advice never suggest it.
 
 ## What counts as a call
 

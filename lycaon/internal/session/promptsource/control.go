@@ -17,6 +17,7 @@ import (
 type Control struct {
 	Batch        *batchcontrol.Service
 	Stops        WorkerStops
+	Instructions WorkerInstructions
 	Approvals    WorkflowApprovals
 	Obligations  WorkflowObligations
 	Processes    *processcontrol.Service
@@ -29,6 +30,11 @@ type Control struct {
 // out for.
 type WorkerStops interface {
 	RequestedStop(ctx context.Context, childSessionID string) (reason string, requested bool, err error)
+}
+
+// WorkerInstructions reads the instructions a running round has yet to read.
+type WorkerInstructions interface {
+	InstructionWaiting(ctx context.Context, jobID string) (bool, error)
 }
 
 // workerStopPending reports whether a worker child should end its tool loop.
@@ -48,6 +54,9 @@ func (m *Control) Build() promptloop.ControlDeps {
 	}
 	deps.AssertRunnable = m.AssertRunnable
 	deps.WorkerGracefulCancelPending = m.workerStopPending
+	if m.Instructions != nil {
+		deps.WorkerInstructionWaiting = m.Instructions.InstructionWaiting
+	}
 	deps.HumanApprovalAwaiting = func(ctx context.Context, sessionID string) (bool, error) {
 		if m == nil || m.Approvals == nil {
 			return false, nil

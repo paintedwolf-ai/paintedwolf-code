@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -491,11 +492,12 @@ func TestPromptLoopSameRequestWatchBlockCloseoutAndNote(t *testing.T) {
 	})
 }
 
-// TestPromptLoopWakeTurnFirstNoteStandsOnTheMatch proves that notes
-// and closeouts share one citation rule: on a wake turn whose first text is a
-// mid-turn note (no tool calls yet), the host attaches the delivered match to an
-// uncited note, while a note citing [watch_match#1] is published as traced.
-func TestPromptLoopWakeTurnFirstNoteStandsOnTheMatch(t *testing.T) {
+// TestPromptLoopWakeTurnFirstTextMidTurnNoteRequiresCitation proves that notes
+// and closeouts share one citation-requirement rule: on a wake turn whose first
+// text is a mid-turn note (no tool calls yet), an uncited note is withheld while
+// a note citing [watch_match#1] is published as traced. The notice reaches the next
+// request also when the user's message arrives while the tools run.
+func TestPromptLoopWakeTurnFirstTextMidTurnNoteRequiresCitation(t *testing.T) {
 	setupWakeTurn := func(t *testing.T, completions ...*modelcall.Completion) (*watchPromptHarness, []api.Message) {
 		t.Helper()
 		h := newWatchPromptHarness(t, completions...)
@@ -549,7 +551,7 @@ func TestPromptLoopWakeTurnFirstNoteStandsOnTheMatch(t *testing.T) {
 		return h, history
 	}
 
-	t.Run("uncited_note_gets_the_match", func(t *testing.T) {
+	t.Run("uncited_note_withheld", func(t *testing.T) {
 		h, history := setupWakeTurn(t,
 			&modelcall.Completion{
 				Content:   "Checking why the server stopped.",
@@ -559,13 +561,43 @@ func TestPromptLoopWakeTurnFirstNoteStandsOnTheMatch(t *testing.T) {
 				Content: "The server stopped [watch_match#1].",
 			},
 		)
-		_, msgs := h.run(t, history)
-		i := slices.IndexFunc(msgs, api.IsAgentNoteMessage)
-		if i < 0 {
-			t.Fatalf("the note did not publish, withheld=%v", h.noteWithheld)
+		delivered := 0
+		h.deps.Inbox.TakePolicyFeedback = func(context.Context, string) ([]api.Message, error) {
+			var rows []api.Message
+			for ; delivered < len(h.noteWithheld); delivered++ {
+				rows = append(rows, api.Message{ID: "notice", Role: api.MessageRoleUser, Origin: api.MessageOriginHost, Visibility: api.MessageVisibilityInternal, Content: h.noteWithheld[delivered]})
+			}
+			return rows, nil
 		}
-		if g := msgs[i].Grounding; g == nil || g.Traced || !g.HostAssembled || len(g.CitedEvidence) != 1 || g.CitedEvidence[0].Handle != "watch_match#1" {
-			t.Fatalf("note grounding = %+v, want the host's reference to watch_match#1", g)
+		sent := false
+		h.deps.Inbox.TakeUserSend = func(context.Context, string) ([]api.Message, error) {
+			if len(h.noteWithheld) == 0 || sent {
+				return nil, nil
+			}
+			sent = true
+			return []api.Message{{ID: "u2", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Any news?", CreatedAt: h.clock.Now()}}, nil
+		}
+		var requests []string
+		build := h.deps.Context.BuildMessages
+		h.deps.Context.BuildMessages = func(ctx context.Context, s *api.Session, history []api.Message, frame *inject.CoordinatorTurnFrame) ([]api.Message, error) {
+			var ids []string
+			for _, msg := range history {
+				if msg.ID == "u2" || msg.ID == "notice" {
+					ids = append(ids, msg.ID)
+				}
+			}
+			requests = append(requests, strings.Join(ids, " "))
+			return build(ctx, s, history, frame)
+		}
+		_, msgs := h.run(t, history)
+		if slices.ContainsFunc(msgs, api.IsAgentNoteMessage) {
+			t.Fatal("expected the uncited wake-turn note to be withheld")
+		}
+		if !slices.Equal(h.noteWithheld, []string{"mid_turn_note_ungrounded"}) {
+			t.Fatalf("withheld codes = %v, want [mid_turn_note_ungrounded]", h.noteWithheld)
+		}
+		if len(requests) < 2 || requests[0] != "" || requests[1] != "u2 notice" {
+			t.Fatalf("rows per request = %q, want the message and one notice in the second", requests)
 		}
 	})
 

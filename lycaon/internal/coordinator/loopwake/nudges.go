@@ -232,6 +232,9 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 		pending.ticket.Record(api.WakeStateDropped, api.WakeReasonUserStopped, "", "")
 		return
 	}
+	if pending.dropTold() {
+		return
+	}
 	if l.retryWaitWork(ctx, sessionID, pending) {
 		return
 	}

@@ -164,8 +164,9 @@ providers:
 		Config:                map[string]map[string]string{"mwmbl": {"endpoint": srv.URL}},
 		PerProviderTimeoutSec: 5,
 	}, "one two three four five", 5)
-	if out.reason != "paced" {
-		t.Fatalf("out = %+v want paced after two admitted requests", out)
+	// The provider answered the query; only shorter forms of it got no turn.
+	if !out.ok || out.reason != ReasonOK || len(out.hits) != 0 {
+		t.Fatalf("out = %+v want an answer without hits after two admitted requests", out)
 	}
 	if calls != 2 {
 		t.Fatalf("HTTP calls = %d want quota cap 2", calls)

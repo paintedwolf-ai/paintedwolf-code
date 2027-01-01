@@ -394,6 +394,10 @@ func (m *Service) executePromptRun(
 	finishPreparing func(),
 ) (promptRunExecution, error) {
 	var execution promptRunExecution
+	// A stopped or failed turn leaves its undecided draft behind without a recovery.
+	if err := m.Transcript.WithdrawUnsettledDrafts(ctx, sessionID); err != nil {
+		return execution, err
+	}
 	if m.ToolResults != nil {
 		if err := m.ToolResults.ReconcileToolResults(ctx, sessionID); err != nil {
 			return execution, err

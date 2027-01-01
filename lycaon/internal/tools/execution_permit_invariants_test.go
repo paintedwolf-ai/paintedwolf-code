@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -105,6 +106,21 @@ func reviewedPermitFixture() (ToolContext, confine.Request) {
 		Cited:   []gate.Fact{{Gate: api.GateUserRule, Key: "fixture.rule", Value: "reviewed", Source: "fixture"}},
 	}})
 	return tc, req
+}
+
+// A path that the person gave after the card widens the launch, but not beyond
+// the person's answers, so the reasons on the card are not asked again.
+func TestReviewedReasonsHoldForAPathThePersonGaveSince(t *testing.T) {
+	tc, req := reviewedPermitFixture()
+	wider := req
+	wider.GrantedReadRoots = []string{"/given"}
+	if tc.CurrentActionReview(tc.Effects.CanonicalArgs, wider) != nil {
+		t.Fatal("an unanswered path borrowed reviewed policy reasons")
+	}
+	tc.Files.AnsweredPaths = []pathgrant.Path{{Path: "/given", Access: pathgrant.AccessRead, Tree: true}}
+	if tc.CurrentActionReview(tc.Effects.CanonicalArgs, wider) == nil {
+		t.Fatal("a path the person gave lost the reviewed policy reasons")
+	}
 }
 
 func TestExecutionPermitInspectionDoesNotAuthorizeUnreviewedRequest(t *testing.T) {

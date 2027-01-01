@@ -25,7 +25,7 @@ type Workers struct {
 	Batch      *batchcontrol.Service
 	Settlement *turnsettlement.Service
 	Admission  *turnadmission.Service
-	Digests    *workeroutcomes.Digests
+	Changed    *workeroutcomes.ChangedSummaries
 	Results    *workeroutcomes.Results
 	// Names names the worker a round notice is about.
 	Names workercompletion.WorkerNames
@@ -50,7 +50,7 @@ func (m *Workers) Terminal(ctx context.Context, parentID, completingJobID string
 	m.Batch.DisarmTerminal(ctx, parentID)
 	m.Settlement.ReconcileSandbox(ctx, parentID)
 	m.Admission.MaybePromote(ctx, parentID)
-	m.Digests.ForgetChanged(completingJobID)
+	m.Changed.Forget(completingJobID)
 	if m.OnWatchTerminal != nil {
 		m.OnWatchTerminal(ctx, parentID, completingJobID)
 	}

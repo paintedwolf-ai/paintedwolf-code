@@ -16,7 +16,6 @@ func TestParentProofFromOmitsHostLedger(t *testing.T) {
 		ChangedPaths:      []string{"src/a.go"},
 		Changed:           &changed,
 		WorkspaceDirty:    true,
-		MutationTools:     []string{"write"},
 		SurveyTools:       []string{"grep"},
 		ReceiptCount:      86,
 		VisualArtifactIDs: []string{"art-1"},

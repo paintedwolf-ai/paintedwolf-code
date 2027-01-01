@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/syntaxhealth"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -122,6 +123,11 @@ func (d *PythonMutationDoor) mutationTargetFor(root pythondocuments.HostRootConf
 // held-descriptor base-revision precondition verification and records landed
 // text edits on the invocation output.
 func (d *PythonMutationDoor) ApplyFile(ctx context.Context, req pythondocuments.PublishWriteRequest) (pythondocuments.PublishResult, error) {
+	return d.applyFile(ctx, req, nil)
+}
+
+// applyFile is ApplyFile for a file that a move may have brought there.
+func (d *PythonMutationDoor) applyFile(ctx context.Context, req pythondocuments.PublishWriteRequest, moved *movedFile) (pythondocuments.PublishResult, error) {
 	root, err := d.rootFor(req.Target)
 	if err != nil {
 		return pythondocuments.PublishResult{}, err
@@ -164,6 +170,20 @@ func (d *PythonMutationDoor) ApplyFile(ctx context.Context, req pythondocuments.
 			return pythondocuments.PublishResult{Conflict: conflict}, err
 		}
 		d.recordWriteEdit(req.Target, target, created, beforeRaw, req.Bytes)
+		var replaced syntaxhealth.Before
+		if !created {
+			text, ok := DecodeEditableText(beforeRaw)
+			replaced = syntaxhealth.Before{Text: text, Exists: ok, Unknown: !ok || beforeRaw == nil}
+		}
+		if text, ok := DecodeEditableText(req.Bytes); ok {
+			if moved != nil {
+				d.tctx.MovedText(ctx, moved.path, target.Abs, moved.text, replaced)
+				if created && (moved.text.Unknown || syntaxhealth.SameLanguage(ctx, moved.path, []byte(moved.text.Text), target.Abs, req.Bytes)) {
+					replaced = moved.text
+				}
+			}
+			d.tctx.WroteText(ctx, target.Abs, replaced, text)
+		}
 		return pythondocuments.PublishResult{
 			CommittedRevision: landedRevision(root, req.Target, res.SHA256),
 			BytesWritten:      res.Bytes,
@@ -249,6 +269,13 @@ func (d *PythonMutationDoor) recordDeleteEdit(target pythonruntime.CanonicalTarg
 	}
 	rootID, relPath := d.editLocation(target, resolved)
 	RecordFileEdit(d.tctx, rootID, relPath, &beforeText, "", true)
+}
+
+// movedFile is a file that a move brings to another path with changes, as it was
+// before them.
+type movedFile struct {
+	path string
+	text syntaxhealth.Before
 }
 
 // RenamePath validates both source and target base revisions BEFORE mutating
@@ -343,7 +370,7 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 				return pythondocuments.PublishResult{Conflict: c}, &pythondocuments.RevisionConflictError{Conflict: *c}
 			}
 		}
-		writeRes, err := d.ApplyFile(ctx, writeReq)
+		writeRes, err := d.applyFile(ctx, writeReq, &movedFile{path: from.Abs, text: textBeforeMove(ctx, from, nil)})
 		if err != nil {
 			return writeRes, err
 		}

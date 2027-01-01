@@ -401,12 +401,12 @@ func TestCitationRepairQuestionCannotParkOrConsumeRetainedAnswer(t *testing.T) {
 	testutil.FailErr(t, "build repair request", err)
 	names := offeredToolNames(req.Req.Tools)
 	call := api.ToolCall{ID: "ask", Name: "ask_user", Args: map[string]any{"prompt": "?"}}
-	settle := loop.Closeout.keepRetainedForObservers(t.Context(), sess.ID, state, []api.ToolCall{call})
+	loop.Closeout.retireBeforeEffects(t.Context(), sess.ID, state, []api.ToolCall{call})
 	state.turnToolPlan = req.ToolPlan
 	tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sess.ID}}
 	applyTurnStateToToolContext(t.Context(), &tc, h, req.SurfaceID, state)
 	result := loop.Tools.executeToolCall(t.Context(), sess, sess.ID, "", h, call, tc, nil, 0, "", api.CoordinatorRunContext{})
-	settle(h, "assistant")
+	loop.Closeout.retireAfterCommands(t.Context(), sess.ID, state, []api.ToolCall{call}, h, "assistant")
 	if result.reject == nil || result.reject.Code() != policycode.AskUserDuringCitationRepair || result.invoked || asks != 0 || !retained.Active || retained.Revision != 2 || retained.Draft.Parsed.Source != report {
 		t.Fatalf("question count %d, retained %+v, result %+v", asks, retained, result.reject)
 	}

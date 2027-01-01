@@ -99,7 +99,7 @@ func (t *sqlTurns) hydratePendingModelOutputs(ctx context.Context, rows []db.Mod
 	return out, nil
 }
 
-// ListUnsettledLiveDrafts names a session's live drafts whose model output never settled.
+// ListUnsettledLiveDrafts names the drafts of a session that the host never decided on.
 func (t *sqlTurns) ListUnsettledLiveDrafts(ctx context.Context, sessionID string) ([]string, error) {
 	return t.core.queries.ListUnsettledLiveDrafts(ctx, sessionID)
 }

@@ -87,3 +87,10 @@ func outstandingSeqs(ctx context.Context, q *db.Queries, workerID string, recipi
 		}
 	}
 }
+
+// InstructionWaiting reports whether the running round of jobID holds an
+// instruction that came after its prompt and that its worker has not read.
+func (s *Store) InstructionWaiting(ctx context.Context, jobID string) (bool, error) {
+	unread, err := s.q.HasUnreadRoundInstruction(ctx, jobID)
+	return unread != 0, err
+}

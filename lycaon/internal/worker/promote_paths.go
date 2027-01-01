@@ -3,7 +3,6 @@ package worker
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -17,11 +16,10 @@ import (
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
-	"github.com/lycaon/lycaon/internal/syntaxhealth"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/lycaon/lycaon/pkg/api"
-	"github.com/lycaon/lycaon/pkg/pathglob"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 func (s *MergeService) jobPromotePaths(ctx context.Context, chat ChatResults, task *api.WorkerTask, checkpointID string) ([]string, error) {
@@ -218,76 +216,6 @@ func truncateOverlayIntent(s string) string {
 	return runeclamp.Clamp(strings.TrimSpace(s), maxOverlayIntentSummaryRunes)
 }
 
-type promoteSyntaxIssue struct {
-	path                  string
-	change                syntaxhealth.Change
-	unhealthyCount        int
-	unhealthyInScopeCount int
-}
-
-func validatePromoteSyntax(ctx context.Context, plans []promoteMutation, scopePaths []string) *promoteSyntaxIssue {
-	return validatePromoteSyntaxWith(ctx, plans, scopePaths, syntaxhealth.EvaluateFinal)
-}
-
-func validatePromoteSyntaxWith(
-	ctx context.Context,
-	plans []promoteMutation,
-	scopePaths []string,
-	eval func(context.Context, string, []byte) syntaxhealth.Change,
-) *promoteSyntaxIssue {
-	var issue *promoteSyntaxIssue
-	type fileKey struct{ root, path string }
-	seenUnhealthy := make(map[fileKey]struct{})
-	for _, plan := range plans {
-		if plan.noop || !plan.targetExists {
-			continue
-		}
-		change := eval(ctx, plan.path, plan.target)
-		if change.Transition == syntaxhealth.TransitionAllowed {
-			continue
-		}
-		// Any host parser failure, timeout, or cancellation prevents an
-		// exhaustive syntax assessment; fail closed to that failure instead of
-		// presenting partial syntax counts.
-		if change.Transition != syntaxhealth.TransitionFinalBroken || change.After.Failure != nil {
-			return &promoteSyntaxIssue{path: plan.path, change: change}
-		}
-		if issue == nil {
-			issue = &promoteSyntaxIssue{path: plan.path, change: change}
-		}
-		key := fileKey{plan.rootID, strings.TrimPrefix(filepath.ToSlash(plan.path), "./")}
-		if _, dup := seenUnhealthy[key]; dup {
-			continue
-		}
-		seenUnhealthy[key] = struct{}{}
-		issue.unhealthyCount++
-		if pathInSuggestedScope(plan.path, scopePaths) {
-			issue.unhealthyInScopeCount++
-		}
-	}
-	return issue
-}
-
-func pathInSuggestedScope(relPath string, scopePaths []string) bool {
-	for _, pattern := range scopePaths {
-		if pathglob.Covers(pattern, relPath) {
-			return true
-		}
-	}
-	return false
-}
-
-func (issue *promoteSyntaxIssue) rejectData(jobID string) map[string]any {
-	data := issue.change.FeedbackFacts("merged")
-	data["job_id"] = jobID
-	data["path"] = issue.path
-	if issue.unhealthyCount > 0 {
-		data["unhealthy_count"] = issue.unhealthyCount
-		data["unhealthy_in_scope_count"] = issue.unhealthyInScopeCount
-	}
-	return data
-}
-
 type promoteFileLock struct {
 	dir  string
 	file *os.File
@@ -370,7 +298,7 @@ func WritePromoteSpillWithCap(hostDataDir, overlayID string, result api.WorkerMe
 		return "", nil
 	}
 	rel := tooloutput.PromoteSpillRelPath(overlayID)
-	raw, err := json.Marshal(result)
+	raw, err := literaljson.Marshal(result)
 	if err != nil {
 		return "", err
 	}

@@ -40,7 +40,6 @@ type Results struct {
 	proofs         TerminalProofs
 	decisions      WorkerDecisions
 	workflowSource ActiveWorkflow
-	digests        *Digests
 	sessions       Sessions
 	limits         SessionLimits
 	closure        ProgressClosureReader
@@ -60,14 +59,13 @@ type ResultPorts struct {
 	Proofs         TerminalProofs
 	Decisions      WorkerDecisions
 	WorkflowSource ActiveWorkflow
-	Digests        *Digests
 	Sessions       Sessions
 	Limits         SessionLimits
 	Closure        ProgressClosureReader
 }
 
 func NewResults(ports ResultPorts) *Results {
-	return &Results{tasks: ports.Tasks, summaries: ports.Summaries, cancellations: ports.Cancellations, proofs: ports.Proofs, decisions: ports.Decisions, workflowSource: ports.WorkflowSource, digests: ports.Digests, sessions: ports.Sessions, limits: ports.Limits, closure: ports.Closure}
+	return &Results{tasks: ports.Tasks, summaries: ports.Summaries, cancellations: ports.Cancellations, proofs: ports.Proofs, decisions: ports.Decisions, workflowSource: ports.WorkflowSource, sessions: ports.Sessions, limits: ports.Limits, closure: ports.Closure}
 }
 func (m *Results) SetSummaries(summaries SummaryProjection) { m.summaries = summaries }
 func (m *Results) SetWorkers(tasks FencedTasks)             { m.tasks = tasks }
@@ -133,7 +131,7 @@ func (m *Results) workerSummaryStatusForJob(ctx context.Context, parentID, jobID
 	return latest
 }
 
-// EnvelopeForTerminal builds terminal worker identity and digest references;
+// EnvelopeForTerminal builds terminal worker identity;
 // result facts are read live at wake admission and kick delivery. With an error
 // it returns what it could read.
 func (m *Results) EnvelopeForTerminal(ctx context.Context, sessionID, completingJobID string) (anchor.Envelope, error) {
@@ -153,9 +151,6 @@ func (m *Results) EnvelopeForTerminal(ctx context.Context, sessionID, completing
 	task, err := m.readJob(ctx, jobID)
 	if task != nil {
 		env.CompletedAt = task.CompletedAt
-	}
-	if digest := m.digests.Digest(jobID); digest != "" {
-		env.WorkerDigest = digest
 	}
 	if m.decisions != nil {
 		req, ok, decisionErr := m.decisions.GetByJob(ctx, jobID)

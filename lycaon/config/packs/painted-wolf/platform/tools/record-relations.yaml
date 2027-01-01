@@ -26,8 +26,8 @@
 #               host_snapshot
 # requires      columns a read must pin by equality, each with the relation and
 #               column a host-built example takes a value from (newest by order)
-# disambiguates columns a reader asks for only when the required values name more
-#               than one record; the example pins them too
+# disambiguates columns a query must read when the required values name more than
+#               one record; the example pins them too
 # presentation  tool: the tool-presentation.yaml entry whose action card a read of
 #               the relation has. noun: what a complete read counts; without it
 #               the card states no number. total: count by columns, not rows.
@@ -114,6 +114,9 @@ relations:
       - { field: recall.Result.query_stated, drop: echo }
       - { field: recall.Result.count, drop: derived }
       - { field: recall.Result.removed, drop: derived }
+      - { field: recall.Result.unknown_workers, drop: derived }
+      - { field: recall.Result.workers, drop: derived }
+      - { field: recall.Result.workers_omitted, drop: paging }
       - { field: recall.Result.facets, drop: derived }
       - { field: recall.Result.truncated, drop: paging }
       - { field: recall.Result.issues, drop: prose }
@@ -476,7 +479,7 @@ relations:
     subject: workers
     fields:
       - { field: worker.workerHistoryMessage.from, column: from_actor }
-      - { field: worker.workerHistoryRound.operations, drop: unhomed }
+      - { field: worker.workerHistoryRound.overlay_operations, drop: unhomed }
   worker_reports:
     database: records
     kind: coordination

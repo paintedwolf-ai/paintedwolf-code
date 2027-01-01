@@ -624,7 +624,7 @@ func publishCoordinatorReaderFacts(
 		if err != nil {
 			return err
 		}
-		cv = CoordinatorSurfaceCardVars(card, offered, commandMutates)
+		cv = CoordinatorSurfaceCardVars(card, offered, commandMutates, toolcontract.SurfaceAdmitsProductWrites(surfaceID))
 	}
 	return firstErr(
 		PublishReaderScalar(coordPub, ReaderFactReadGlobs, scopeData.ReadGlobs),

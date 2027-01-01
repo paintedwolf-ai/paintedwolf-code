@@ -160,7 +160,7 @@ func requireUnmatchedToolRequest(t *testing.T, err error) *toolrejection.ToolRej
 	return reject
 }
 
-func TestRequestCommandLoadsOnlyTheSelectedTool(t *testing.T) {
+func TestRequestCommandLoadsTheCommandAndItsControls(t *testing.T) {
 	reg := tools.NewDefaultRegistry()
 	activation := tools.NewMemoryActivation()
 	names := []string{"command", "command_output", "git_checkout", "http_request", "process_list", "process_signal"}
@@ -189,12 +189,12 @@ func TestRequestCommandLoadsOnlyTheSelectedTool(t *testing.T) {
 	}
 	_, err := reg.Run(t.Context(), "request_tools", map[string]any{"need": "command"}, tctx)
 	testutil.FailErr(t, "request command", err)
-	if !slices.Equal(recorded, []string{"command"}) {
-		t.Fatalf("recorded tools = %v, want only the selected command", recorded)
+	if !slices.Equal(recorded, []string{"command", "command_output"}) {
+		t.Fatalf("recorded tools = %v, want the command and the control of its jobs", recorded)
 	}
 	active := activation.Active(tctx.Identity.SessionID)
 	for _, name := range names {
-		want := name == "command"
+		want := name == "command" || name == "command_output"
 		if active[name] != want {
 			t.Errorf("active %s = %v, want %v", name, active[name], want)
 		}
