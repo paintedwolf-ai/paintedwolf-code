@@ -89,7 +89,12 @@ func TestPendingEnrichmentDiscretionaryOnceAndOverlappingEpisodes(t *testing.T) 
 		t.Fatal("baseline view missing")
 	}
 
-	// First enrichment on gen 1: spends the single discretionary adoption -> gen 2.
+	// The active record already carries a finding, so its prefix is worth holding.
+	view1.Continuation.Summary.Facts = []messageview.ContinuationSummaryItem{{Text: "earlier fact", StartOrd: canonical[0].Ord, EndOrd: canonical[0].Ord}}
+	view1.Generation++
+	testutil.FailErr(t, "publish a record with findings", sqlStore.Compaction.PutCompactionView(ctx, sess.ID, *view1))
+
+	// First enrichment on that view: spends the single discretionary adoption.
 	enriched1 := messageview.CloneContinuation(view1.Continuation)
 	enriched1.SummaryThroughOrd = canonical[2].Ord
 	enriched1.Summary.Facts = []messageview.ContinuationSummaryItem{{Text: "episode 1 fact", StartOrd: canonical[0].Ord, EndOrd: canonical[2].Ord}}
@@ -110,8 +115,8 @@ func TestPendingEnrichmentDiscretionaryOnceAndOverlappingEpisodes(t *testing.T) 
 
 	after1, ok, err := sqlStore.Compaction.GetCompactionView(ctx, sess.ID)
 	testutil.FailErr(t, "get view after discretionary adoption", err)
-	if !ok || after1.Generation != 2 {
-		t.Fatalf("generation after first discretionary adoption = %d, want 2", after1.Generation)
+	if !ok || after1.Generation != view1.Generation+1 {
+		t.Fatalf("generation after first discretionary adoption = %d, want %d", after1.Generation, view1.Generation+1)
 	}
 
 	// Second enrichment (overlapping/further chunk revision) with no intervening
@@ -130,22 +135,22 @@ func TestPendingEnrichmentDiscretionaryOnceAndOverlappingEpisodes(t *testing.T) 
 		t.Fatalf("staged-only enrichment logged %q, want outcome=staged", logBuf.String())
 	}
 
-	stillGen2, ok, err := sqlStore.Compaction.GetCompactionView(ctx, sess.ID)
+	still, ok, err := sqlStore.Compaction.GetCompactionView(ctx, sess.ID)
 	testutil.FailErr(t, "get active view while second enrichment staged", err)
-	if !ok || stillGen2.Generation != 2 {
-		t.Fatalf("active generation churned to %d, want held at 2", stillGen2.Generation)
+	if !ok || still.Generation != after1.Generation {
+		t.Fatalf("active generation churned to %d, want held at %d", still.Generation, after1.Generation)
 	}
 	pending, hasPending, err := sqlStore.Compaction.GetPendingCompactionEnrichment(ctx, sess.ID)
 	testutil.FailErr(t, "get staged enrichment", err)
-	if !hasPending || pending == nil || pending.SourceGeneration != 2 || pending.ChunkRevision <= 0 {
+	if !hasPending || pending == nil || pending.SourceGeneration != after1.Generation || pending.ChunkRevision <= 0 {
 		t.Fatalf("unexpected staged enrichment: ok=%v pending=%+v", hasPending, pending)
 	}
 
-	// Pure append within budget keeps active view at gen 2 and pending staged.
+	// Pure append within budget keeps the active view and pending staged.
 	testutil.FailErr(t, "append within budget", sqlStore.Transcript.AppendMessages(ctx, sess.ID, turnExchange(900, "short")...))
 	_, err = svc.Load(ctx, sess)
 	testutil.FailErr(t, "load after small append", err)
-	if sess.CompactionGeneration != 2 {
+	if sess.CompactionGeneration != after1.Generation {
 		t.Fatalf("generation changed on pure append within budget: %d", sess.CompactionGeneration)
 	}
 	if _, hasPending, err := sqlStore.Compaction.GetPendingCompactionEnrichment(ctx, sess.ID); err != nil || !hasPending {

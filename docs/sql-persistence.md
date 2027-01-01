@@ -111,7 +111,7 @@ Workers follow the same rule. A small job head schedules, every claim is a fence
 
 Commands follow it too. A command's start commits before its handle is shown, and its one terminal record commits after its final output is in and before anyone is told that it ended. The next launch records a run left open as lost, which does not claim that its processes stopped.
 
-Prompt compaction stores a view over canonical messages and never rewrites them; an edit or rewind of covered history invalidates the view. Authorization events are append-only and hash-chained, and the decision event commits with the action state, so an allowed action cannot exist without its recorded authority ([Authorization](authorization.md#authorization-ledger)).
+Prompt compaction stores a view over canonical messages and never rewrites them; an edit of covered history outdates the pages that read it, and a rewind or redaction removes the view. Authorization events are append-only and hash-chained, and the decision event commits with the action state, so an allowed action cannot exist without its recorded authority ([Authorization](authorization.md#authorization-ledger)).
 
 ## Lifetime, deletion and maintenance
 

@@ -46,6 +46,7 @@ func RenderContinuation(ctx context.Context, record *messageview.Continuation, t
 }
 
 type continuationDisplay struct {
+	record  *messageview.Continuation
 	summary compactionSummary
 	sources []CompactedSource
 	total   int
@@ -54,9 +55,8 @@ type continuationDisplay struct {
 func continuationDisplayFor(record *messageview.Continuation, level string) continuationDisplay {
 	summary := priorSummary(record)
 	summary.ThroughOrd = record.ThroughOrd
-	summary.SummaryThroughOrd = record.SummaryThroughOrd
-	summary.UnsummarizedFromOrd, summary.UnsummarizedThroughOrd = unsummarizedRange(record)
 	summary.Level = level
+	summary = describeShown(record, summary)
 	limit := 16
 	switch level {
 	case messageview.ContinuationLevelCompact:
@@ -66,26 +66,48 @@ func continuationDisplayFor(record *messageview.Continuation, level string) cont
 		limit = 2
 	}
 	return continuationDisplay{
+		record:  record,
 		summary: summary,
 		sources: recoverySources(record.Sources, limit),
 		total:   max(record.RemovedRows, len(record.Sources)),
 	}
 }
 
-// unsummarizedRange spans the covered rows that no item of the record stands
-// for; zero means none is known.
-func unsummarizedRange(record *messageview.Continuation) (from, through int64) {
-	from = record.UnsummarizedGapOrd
+// describeShown states coverage from the items the text will show. A stored
+// item that does not fit leaves its page without a summary for this reader.
+func describeShown(record *messageview.Continuation, shown compactionSummary) compactionSummary {
+	pages := make(map[summaryPageKey]bool)
+	shown.SummaryThroughOrd = 0
+	for _, items := range shown.lists() {
+		for _, item := range *items {
+			pages[pageKeyOf(item)] = true
+			shown.SummaryThroughOrd = max(shown.SummaryThroughOrd, item.EndOrd)
+		}
+	}
+	from, through := record.UnsummarizedGapOrd, int64(0)
 	if from > 0 {
 		through = record.ThroughOrd
 	}
-	for _, source := range record.Sources {
-		if source.Disposition == messageview.ContinuationSourceReference && source.Ord > 0 {
-			from = minPositiveOrd(from, source.Ord)
-			through = max(through, source.Ord)
+	include := func(start, end int64) {
+		if start > 0 {
+			from, through = minPositiveOrd(from, start), max(through, end)
 		}
 	}
-	return from, through
+	for _, source := range record.Sources {
+		if source.Disposition == messageview.ContinuationSourceReference {
+			include(source.Ord, source.Ord)
+		}
+	}
+	stored := priorSummary(record)
+	for _, items := range stored.lists() {
+		for _, item := range *items {
+			if !pages[pageKeyOf(item)] {
+				include(item.StartOrd, item.EndOrd)
+			}
+		}
+	}
+	shown.UnsummarizedFromOrd, shown.UnsummarizedThroughOrd = from, through
+	return shown
 }
 
 // fit shows as many summary items as the level has room for. The detailed
@@ -103,7 +125,7 @@ func (d continuationDisplay) fit(ctx context.Context, budget int) (string, error
 		order := summaryItemOrder(complete)
 		for low, high := 1, len(order)-1; low <= high; {
 			count := low + (high-low)/2
-			d.summary = withSummaryItems(complete, order[:count])
+			d.summary = describeShown(d.record, withSummaryItems(complete, order[:count]))
 			text, err := d.render(ctx, 0)
 			if err != nil {
 				return "", err
