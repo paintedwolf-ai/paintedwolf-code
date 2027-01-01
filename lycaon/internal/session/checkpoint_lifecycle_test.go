@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/kick"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
@@ -25,8 +26,8 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// Orphan checkpoints retain file copies without a live session.
-func TestRemoveOrphanCheckpointsKeepsLiveSessionsOnly(t *testing.T) {
+// Only the checkpoints of sessions that the store let go are removed.
+func TestRemoveSessionsKeepsTheCheckpointsOfOthers(t *testing.T) {
 	mgr, sessions := newTestManager(t)
 	dir := t.TempDir()
 	ctx := t.Context()
@@ -43,8 +44,12 @@ func TestRemoveOrphanCheckpointsKeepsLiveSessionsOnly(t *testing.T) {
 	testutil.FailErr(t, "open retiring anchor", err)
 	testutil.FailErr(t, "delete session rows", sessions.Sessions.Delete(ctx, dead.ID))
 
-	if removed := mgr.Chats.Captures.RemoveOrphanCheckpoints(ctx, dir); removed != 1 {
-		t.Fatalf("removed = %d, want 1", removed)
+	released, err := db.New(sessions.DB()).ReleasedFiles(ctx, db.ReleasedSession)
+	testutil.FailErr(t, "read released sessions", err)
+	gone, removed, err := sessioncheckpoint.RemoveSessions(mgr.Workspace.DataDir, released)
+	testutil.FailErr(t, "remove checkpoints", err)
+	if removed != 1 || !slices.Equal(gone, []string{dead.ID}) {
+		t.Fatalf("removed %d for %v, want 1 for %s", removed, gone, dead.ID)
 	}
 	if _, err := store.Load(t.Context(), liveSessionID, "anchor-live"); err != nil {
 		t.Fatalf("removed a checkpoint whose session is still live: %v", err)

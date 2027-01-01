@@ -116,7 +116,7 @@ func (op *CopyOperation) copyTree(ctx context.Context, tc tools.ToolContext, sou
 		bytes += observed.Size()
 		return copyTreeWithinCaps(files, bytes, caps, filepath.ToSlash(pair.From))
 	}
-	if err := walkMutationTree(ctx, root, base, ".", nil, leave, inspect, nil, memory); err != nil {
+	if err := walkMutationTree(ctx, root, base, ".", nil, leave, nil, inspect, nil, memory); err != nil {
 		return err
 	}
 	makeFolder := func(rel string, target projectpaths.Resolved) error {
@@ -188,7 +188,7 @@ func (op *CopyOperation) copyTree(ctx context.Context, tc tools.ToolContext, sou
 		}
 		return preserveMetadata(ctx, tc, filepath.Join(pair.From, rel), resolvedMutationTarget(target))
 	}
-	err = walkMutationTree(ctx, root, base, ".", nil, leave, copyEntry, finishDir, memory)
+	err = walkMutationTree(ctx, root, base, ".", nil, leave, nil, copyEntry, finishDir, memory)
 	err = errors.Join(err, page.Flush())
 	return err
 }

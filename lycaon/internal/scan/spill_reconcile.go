@@ -8,19 +8,35 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/project"
 )
 
-// ReconcileSpills removes spilled results and kept chunks whose scan no
-// longer exists. Spills live under each project's host data tree, keyed by
-// scan id; a scan retention pass releases the row, and this releases the
-// bytes. It traverses via os.Root without following symlinks and removes only
-// known scan-spill artifacts. It returns how many entries it removed.
+// ReconcileSpills removes spilled results and kept chunks whose scan was
+// deleted. Spills live under each project's host data tree, keyed by scan id.
+// It traverses via os.Root without following symlinks and removes only known
+// scan-spill artifacts. It returns how many entries it removed.
 func ReconcileSpills(ctx context.Context, dataDir string, store *SQLStore) (int, error) {
 	dataDir = strings.TrimSpace(dataDir)
 	if dataDir == "" || store == nil {
 		return 0, nil
 	}
+	ids, err := store.tx.queries.ReleasedFiles(ctx, db.ReleasedScan)
+	if err != nil || len(ids) == 0 {
+		return 0, err
+	}
+	released := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		released[id] = struct{}{}
+	}
+	removed, err := removeSpills(ctx, dataDir, released)
+	if err != nil {
+		return removed, err
+	}
+	return removed, store.tx.queries.ForgetReleased(ctx, db.ReleasedScan, ids)
+}
+
+func removeSpills(ctx context.Context, dataDir string, released map[string]struct{}) (int, error) {
 	projectsRoot, err := os.OpenRoot(filepath.Join(dataDir, project.HostProjectsDirName))
 	if errors.Is(err, os.ErrNotExist) {
 		return 0, nil
@@ -57,7 +73,7 @@ func ReconcileSpills(ctx context.Context, dataDir string, store *SQLStore) (int,
 			errs = append(errs, err)
 			continue
 		}
-		n, projectErr := reconcileProjectSpills(ctx, projectRoot, store)
+		n, projectErr := removeProjectSpills(ctx, projectRoot, released)
 		if projectErr == nil && project.IsPathKeyedHostDataDirName(projectEntry.Name()) {
 			_ = projectRoot.Remove(ScanResultSpillDir)
 		}
@@ -73,7 +89,7 @@ func ReconcileSpills(ctx context.Context, dataDir string, store *SQLStore) (int,
 	return removed, errors.Join(errs...)
 }
 
-func reconcileProjectSpills(ctx context.Context, projectRoot *os.Root, store *SQLStore) (int, error) {
+func removeProjectSpills(ctx context.Context, projectRoot *os.Root, released map[string]struct{}) (int, error) {
 	info, err := projectRoot.Lstat(ScanResultSpillDir)
 	if errors.Is(err, os.ErrNotExist) {
 		return 0, nil
@@ -112,16 +128,7 @@ func reconcileProjectSpills(ctx context.Context, projectRoot *os.Root, store *SQ
 		}
 		switch {
 		case entry.Type().IsRegular() && strings.HasSuffix(name, ".json"):
-			scanID := strings.TrimSuffix(name, ".json")
-			if scanID == "" {
-				continue
-			}
-			scan, err := store.Reads.State(ctx, scanID)
-			if err != nil {
-				errs = append(errs, err)
-				continue
-			}
-			if scan != nil {
+			if _, ok := released[strings.TrimSuffix(name, ".json")]; !ok {
 				continue
 			}
 			if err := spillRoot.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -133,12 +140,7 @@ func reconcileProjectSpills(ctx context.Context, projectRoot *os.Root, store *SQ
 			if !isKnownScanSpillSubdir(spillRoot, name) {
 				continue
 			}
-			scan, err := store.Reads.Get(ctx, name)
-			if err != nil {
-				errs = append(errs, err)
-				continue
-			}
-			if scan != nil {
+			if _, ok := released[name]; !ok {
 				continue
 			}
 			if err := spillRoot.RemoveAll(name); err != nil && !errors.Is(err, fs.ErrNotExist) {

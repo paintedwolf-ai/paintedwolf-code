@@ -42,7 +42,7 @@ func HardLinkUnavailable(err error) bool {
 func (t rootLinkTarget) Open() (*os.File, error)     { return t.root.Open(t.name) }
 func (t rootLinkTarget) Lstat() (os.FileInfo, error) { return t.root.Lstat(t.name) }
 
-func platformLink(req LinkRequest) (PublicationState, error) {
+func platformLink(req LinkRequest) (state PublicationState, err error) {
 	loc, err := cleanLocation(req.Location)
 	if err != nil {
 		return PublicationNotCommitted, err
@@ -77,18 +77,26 @@ func platformLink(req LinkRequest) (PublicationState, error) {
 	if err := parent.Symlink(req.Target, tmp); err != nil {
 		return PublicationNotCommitted, err
 	}
-	defer func() { _ = parent.Remove(tmp) }()
-	if req.BeforeCommit != nil {
-		if err := req.BeforeCommit(target); err != nil {
-			return PublicationNotCommitted, err
+	defer func() {
+		if !errors.Is(err, errKeptAside) {
+			_ = parent.Remove(tmp)
 		}
+	}()
+	var check func() error
+	if req.BeforeCommit != nil {
+		check = func() error { return req.BeforeCommit(target) }
 	}
 	if !req.Replace {
+		if check != nil {
+			if err := check(); err != nil {
+				return PublicationNotCommitted, err
+			}
+		}
 		tmpRel := filepath.Join(filepath.Clean(parentRel), tmp)
 		if err := RenameNoReplace(loc.Root, tmpRel, loc.Rel); err != nil {
 			return PublicationNotCommitted, err
 		}
-	} else if err := parent.Rename(tmp, name); err != nil {
+	} else if err := publishLink(parent, tmp, name, check); err != nil {
 		return PublicationNotCommitted, err
 	}
 	if err := SyncDirectory(root, filepath.Clean(parentRel)); err != nil {

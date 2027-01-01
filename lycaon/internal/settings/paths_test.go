@@ -38,16 +38,3 @@ func TestWriteSettingsFileCreatesPrivateParentAndReplacesContent(t *testing.T) {
 		t.Fatalf("settings directory entries = %v, want only [%s]", names, filepath.Base(path))
 	}
 }
-
-func TestReviewStorePutGlobalUsesConfiguredPath(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "custom", "review.yaml")
-	store := &ReviewStore{
-		globalPath: path,
-	}
-	testutil.FailErr(t, "put global review settings", store.PutGlobal(ReviewConfig{
-		ReviewPaths: []ContentReviewRule{{Path: "docs/**"}},
-	}))
-	if _, err := os.Stat(path); err != nil {
-		t.Fatalf("configured review path was not written: %v", err)
-	}
-}

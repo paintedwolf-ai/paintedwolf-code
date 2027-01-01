@@ -784,6 +784,8 @@ func buildToolNotOfferedVariants(base map[string]any) []rejectVariant {
 		mk(map[string]any{"tool_retired_to_records": true, "tool_record_command": "sqlite3 \"$db/records.db\" <<'SQL'\nUPDATE workers SET stop = 'requested'\nWHERE name = 'w';\nSQL", "tool_record_unplaced": []string{"force"}}),
 		mk(map[string]any{"tool_retired_to_records": true, "tool_record_schema": "sqlite3 \"$db/records.db\" '.schema workers'"}),
 		mk(map[string]any{"tool_retired_to_records": true}),
+		mk(map[string]any{"tool_retired_to_records": true, "records_coordinator_writes": true}),
+		mk(map[string]any{"tool_retired_to_records": true, "records_coordinator_writes": true, "records_directs_workers": true}),
 		mk(map[string]any{"tool_retired_to_records": true, "tool_record_reads": true, "tool_record_command": "sqlite3 \"$db/app.db\" <<'SQL'\nSELECT DISTINCT path FROM source_changes\nWHERE actor = 'you';\nSQL"}),
 		mk(map[string]any{"tool_retired_to_records": true, "tool_record_reads": true, "tool_record_opens": true, "tool_record_unplaced": []string{"offset"}, "tool_record_command": "sqlite3 \"$db/app.db\" <<'SQL'\nSELECT version_path FROM source_changes\nWHERE version_id = 'v1';\nSQL"}),
 		mk(map[string]any{"tool_retired_to_records": true, "tool_record_reads": true, "tool_record_schema": "sqlite3 \"$db/app.db\" '.schema source_changes'"}),

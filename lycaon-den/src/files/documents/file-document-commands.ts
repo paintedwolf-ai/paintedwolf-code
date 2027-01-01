@@ -218,7 +218,7 @@ export function createFileDocumentCommands({ projectId, client, sourceSessionId,
     const originEditRevision = buf.editRevision;
     const originPayloadGen = buf.payloadGeneration;
     const targetRootId = destination?.rootId?.trim() || buf.rootId;
-    const targetPath = destination?.path?.trim() || buf.path;
+    const targetPath = destination?.path || buf.path;
     const explicitDestinationWorktree = destination?.worktreeId?.trim() || undefined;
     const resolveLiveDestination = () => {
       const rootCheckout = state().rootCheckouts[targetRootId];
