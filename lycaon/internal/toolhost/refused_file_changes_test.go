@@ -879,6 +879,22 @@ func TestReviewNeedForChangesCoversOperationsAndUnreadableWorkflow(t *testing.T)
 			wantAsk:  false,
 		},
 		{
+			name:     "workflow about write holds content from restore_version",
+			workflow: fixedWorkflowReview{name: "Release", review: &workflowdef.PhaseContentReview{Tools: []string{"write"}, Paths: []string{"**"}}},
+			tool:     "restore_version",
+			rels:     []string{"src/a.go"},
+			changes:  []tools.FileChange{{Path: filepath.Join(root, "src", "a.go"), Preview: api.ApprovalFileChange{Path: "src/a.go", Operation: string(api.SourceChangeOpWrite)}}},
+			wantAsk:  true,
+		},
+		{
+			name:     "workflow about write holds content from python",
+			workflow: fixedWorkflowReview{name: "Release", review: &workflowdef.PhaseContentReview{Tools: []string{"write"}, Paths: []string{"**"}}},
+			tool:     "python",
+			rels:     []string{"src/a.go"},
+			changes:  []tools.FileChange{{Path: filepath.Join(root, "src", "a.go"), Preview: api.ApprovalFileChange{Path: "src/a.go", Operation: string(api.SourceChangeOpWrite)}}},
+			wantAsk:  true,
+		},
+		{
 			name:     "unreadable workflow refuses change",
 			workflow: failingWorkflowReview{err: errors.New("store unavailable")},
 			tool:     "command",

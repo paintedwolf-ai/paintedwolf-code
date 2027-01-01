@@ -62,7 +62,7 @@ func (s *ContentApplyService) RequiresReview(ctx context.Context, tool string, r
 	}
 	root, path := resolvedRootAndPath(resolved, tctx)
 	workflow, required, err := s.need(ctx, reviewScope{
-		tool: tool, session: tctx.Identity.SessionID, project: tctx.Identity.ProjectID, dir: root,
+		tool: tool, writes: true, session: tctx.Identity.SessionID, project: tctx.Identity.ProjectID, dir: root,
 		folders: pathrule.FoldersIn(tctx.RuleFolders(), root), shown: resolved.DisplayPath,
 	}, []projectroot.FilePlaces{{Own: tools.NewFilePlacer(tctx).Of(absoluteIn(root, cmp.Or(resolved.Abs, path)))}})
 	return ReviewNeed{Required: required, Workflow: workflow}, err
@@ -84,18 +84,26 @@ func (s *ContentApplyService) ReviewNeedForChanges(ctx context.Context, tool str
 		return "", false, nil
 	}
 	return s.need(ctx, reviewScope{
-		tool: tool, entryTool: action.Invocation.EntryTool, session: action.Scope.SessionID, project: action.Scope.ProjectID, dir: action.Scope.ProjectDir,
+		tool: tool, entryTool: action.Invocation.EntryTool, writes: slices.ContainsFunc(fileChanges, writesContent), session: action.Scope.SessionID, project: action.Scope.ProjectID, dir: action.Scope.ProjectDir,
 		folders: pathrule.FoldersIn(action.Scope.Folders, action.Scope.ProjectDir), shown: cmp.Or(fileChanges[0].Preview.Path, fileChanges[0].Path),
 	}, action.Invocation.Places)
 }
 
 // reviewScope is the call whose changed files are held against the review rules.
 type reviewScope struct {
-	tool, entryTool       string
+	tool, entryTool string
+	// writes is set when a file gets new content, which a rule about write holds
+	// whichever tool does it.
+	writes                bool
 	session, project, dir string
 	folders               []pathrule.Folder
 	// shown is the file that a refusal names.
 	shown string
+}
+
+// writesContent reports a change that leaves a file with content it did not have.
+func writesContent(change tools.FileChange) bool {
+	return change.Preview.Operation == string(api.SourceChangeOpWrite) || change.Preview.Operation == string(api.SourceChangeOpCreate)
 }
 
 // need reports whether the workflow in force or a review rule wants a person to
@@ -110,7 +118,7 @@ func (s *ContentApplyService) need(ctx context.Context, in reviewScope, files []
 				Data: map[string]any{"path": in.shown, "tool": in.tool},
 			}).WithCause(err)
 		}
-		if workflowReviewCoversPlaces(review, in.tool, in.entryTool, in.folders, files) {
+		if workflowReviewCoversPlaces(review, in, files) {
 			return name, true, nil
 		}
 	}
@@ -139,7 +147,7 @@ func (s *ContentApplyService) need(ctx context.Context, in reviewScope, files []
 						cfg = s.Review.Get(llm.SettingsScopeProject, root)
 						configs[root] = cfg
 					}
-					required = required || cfg.MatchesReviewPath(in.tool, root, target.Path)
+					required = required || cfg.MatchesReviewPath(in.tool, root, target.Path) || in.writes && cfg.MatchesReviewPath(toolcontract.ToolWrite, root, target.Path)
 				}
 				return required
 			})
@@ -224,7 +232,7 @@ func stringOrEmpty(s *string) string {
 	return *s
 }
 
-func workflowReviewMatchesTool(review *workflowdef.PhaseContentReview, tool, entryTool string) bool {
+func workflowReviewMatchesTool(review *workflowdef.PhaseContentReview, in reviewScope) bool {
 	if review == nil || review.None {
 		return false
 	}
@@ -232,19 +240,20 @@ func workflowReviewMatchesTool(review *workflowdef.PhaseContentReview, tool, ent
 		return true
 	}
 	return slices.ContainsFunc(review.Tools, func(name string) bool {
-		return toolcontract.ReviewNameCovers(name, tool) || entryTool != "" && toolcontract.ReviewNameCovers(name, entryTool)
+		return toolcontract.ReviewNameCovers(name, in.tool) || in.entryTool != "" && toolcontract.ReviewNameCovers(name, in.entryTool) ||
+			in.writes && toolcontract.ReviewNameCovers(name, toolcontract.ToolWrite)
 	})
 }
 
-func workflowReviewCoversPlaces(review *workflowdef.PhaseContentReview, tool, entryTool string, folders []pathrule.Folder, allPlaces []projectroot.FilePlaces) bool {
-	if !workflowReviewMatchesTool(review, tool, entryTool) {
+func workflowReviewCoversPlaces(review *workflowdef.PhaseContentReview, in reviewScope, allPlaces []projectroot.FilePlaces) bool {
+	if !workflowReviewMatchesTool(review, in) {
 		return false
 	}
 	if len(review.Paths) == 0 {
 		return true
 	}
 	for _, pattern := range review.Paths {
-		bound := pathrule.Bind(pathrule.For(pattern, folders))
+		bound := pathrule.Bind(pathrule.For(pattern, in.folders))
 		for _, places := range allPlaces {
 			if _, covered := places.Find(func(place projectroot.Place) bool {
 				abs := filepath.FromSlash(place.Abs)

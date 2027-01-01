@@ -1,8 +1,10 @@
 package commands
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -55,13 +57,63 @@ func TestReviewRuleHoldsContentWithoutAComparison(t *testing.T) {
 				_, err := run.h.Sessions.Checkpoints.ResolveCheckpoint(run.h.OwnerCtx(t, t.Context()), run.session, card.ID,
 					wire.CheckpointKindContentApply, nil, &hitl.ContentApplyResolve{Decision: decision})
 				testutil.FailErr(t, "decide the change", err)
-				testutil.FailErr(t, "prompt", wiring.WaitForEnd(t.Context(), t, run.h, run.session, done))
+				testutil.FailErr(t, "prompt", <-done)
 				want := tc.want
 				if decision == wire.ContentApplyReject {
 					want = tc.seed
 				}
 				if got := run.read(t); got != want {
 					t.Fatalf("after %s the file holds %d bytes, want %d", decision, len(got), len(want))
+				}
+			})
+		}
+	}
+}
+
+// Removing a file asks once, at the same place with the same card, whether a
+// command or the restore of an earlier state removes it.
+func TestReviewRuleAsksAboutEveryRemovalAlike(t *testing.T) {
+	for _, tc := range []struct{ name, command string }{
+		{"rm", "rm new.txt"},
+		{"restore_version", ""},
+	} {
+		for _, approve := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/approved=%v", tc.name, approve), func(t *testing.T) {
+				run := newReviewScopeRun(t, "", "note.txt", "note\n", "echo new > new.txt")
+				removal := wiring.CitableStep{Command: tc.command}
+				if tc.command == "" {
+					removal = wiring.CitableStep{Tool: "restore_version", Args: map[string]any{"path": "new.txt"}}
+				}
+				run.script.Steps = append(run.script.Steps, removal)
+				path := filepath.Join(filepath.Dir(run.path), "new.txt")
+				done := make(chan error, 1)
+				go func() {
+					_, err := run.h.Sessions.Manager.Submissions.Prompt(t.Context(), run.session, "write it and take it back")
+					done <- err
+				}()
+				ctx := run.h.OwnerCtx(t, t.Context())
+				created := wiring.WaitForCard(ctx, t, run.h, run.session, wire.CheckpointKindContentApply, done)
+				_, err := run.h.Sessions.Checkpoints.ResolveCheckpoint(ctx, run.session, created.ID, created.Kind, nil,
+					&hitl.ContentApplyResolve{Decision: wire.ContentApplyApprove})
+				testutil.FailErr(t, "approve the new file", err)
+				card := wiring.WaitForCard(ctx, t, run.h, run.session, wire.CheckpointKindToolApproval, done)
+				if _, err := os.Stat(path); err != nil {
+					t.Fatalf("the file left before the decision: %v", err)
+				}
+				decision := &hitl.DecisionResult{Approved: approve}
+				if approve {
+					plan := card.ToolApproval.Plan
+					at := slices.IndexFunc(plan.Options, func(o wire.ApprovalOption) bool { return o.Rung == wire.ApprovalOptionRungOnce && !o.Disabled })
+					if at < 0 {
+						t.Fatalf("the card offers no single approval: %+v", plan.Options)
+					}
+					decision.OptionID, decision.PathRungs = plan.Options[at].ID, make([]int, len(plan.PathSubjects))
+				}
+				_, err = run.h.Sessions.Checkpoints.ResolveCheckpoint(ctx, run.session, card.ID, card.Kind, decision, nil)
+				testutil.FailErr(t, "decide the removal", err)
+				testutil.FailErr(t, "prompt", <-done)
+				if _, err := os.Stat(path); os.IsNotExist(err) != approve {
+					t.Fatalf("the file after the decision: %v", err)
 				}
 			})
 		}

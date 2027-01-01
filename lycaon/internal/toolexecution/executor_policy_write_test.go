@@ -183,14 +183,14 @@ func (m *contentReviewHITL) RequestCheckpoint(_ context.Context, request hitl.Ch
 
 func (m *contentReviewHITL) PollCheckpoint(_ context.Context, id string) (*hitl.CheckpointResponse, error) {
 	if m.reject {
-		return &hitl.CheckpointResponse{CheckpointID: id, Status: api.CheckpointStatusRejected,
+		return &hitl.CheckpointResponse{CheckpointID: id, Status: api.CheckpointStatusRejected, Result: &hitl.DecisionResult{},
 			ContentResult: &hitl.ContentApplyResolve{Decision: api.ContentApplyReject}}, nil
 	}
 	decision := api.ContentApplyApprovePartial
 	if m.final == "" {
 		decision = api.ContentApplyApprove
 	}
-	return &hitl.CheckpointResponse{CheckpointID: id, Status: api.CheckpointStatusApproved,
+	return &hitl.CheckpointResponse{CheckpointID: id, Status: api.CheckpointStatusApproved, Result: &hitl.DecisionResult{Approved: true},
 		ContentResult: &hitl.ContentApplyResolve{Decision: decision, FinalAfter: m.final}}, nil
 }
 
@@ -380,7 +380,7 @@ func TestWorkflowReviewCoversAbsentRestoreAndBinaryWrites(t *testing.T) {
 			wantExists bool
 			wantAsks   int
 		}{
-			"declined keeps file": {workflow: reviewAll, reject: true, wantCode: policycode.ContentApplyRejected, wantExists: true, wantAsks: 1},
+			"declined keeps file": {workflow: reviewAll, reject: true, wantCode: policycode.ApprovalDenied, wantExists: true, wantAsks: 1},
 			"approved removes":    {workflow: reviewAll, wantExists: false, wantAsks: 1},
 			"unread refuses":      {workflow: reviewUnread, wantCode: policycode.WorkflowReviewUnread, wantExists: true, wantAsks: 0},
 		} {
@@ -392,15 +392,20 @@ func TestWorkflowReviewCoversAbsentRestoreAndBinaryWrites(t *testing.T) {
 				review, err := settings.NewReviewStoreAt(filepath.Join(t.TempDir(), "review.yaml"))
 				testutil.FailErr(t, "create review store", err)
 				manager := &contentReviewHITL{reject: tc.reject}
-				restorer := &native.RestoreVersionTool{
-					Boundary:     sandbox.NewBoundary(fixtureSandboxConfig(), fixtureToolProfiles(t)),
-					ContentApply: &toolhost.ContentApplyService{Mgr: manager, Review: review, Workflow: tc.workflow},
-				}
+				boundary := sandbox.NewBoundary(fixtureSandboxConfig(), fixtureToolProfiles(t))
+				content := &toolhost.ContentApplyService{Mgr: manager, Review: review, Workflow: tc.workflow}
+				restorer := &native.RestoreVersionTool{Boundary: boundary, ContentApply: content}
+				registry := tools.NewDefaultRegistry()
+				testutil.FailErr(t, "register restore", registry.Register("restore_version", restorer.Run))
+				approvalGate := settings.NewBypassApprovalGate()
+				executor := toolexecution.NewExecutor(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), approvalGate), registry, "implement")
+				executor.Approvals.SetCheckpointManager(t.Context(), manager, approvalGate)
+				executor.Approvals.SetContentReview(content)
 				ledger := absentRestoreLedger{
 					head:   sourceledger.BranchHead{FileID: "f1", VersionID: "v2", RootID: "root", Path: "src/main.txt", State: api.SourceVersionStateContent},
 					absent: sourceledger.RestorableVersion{ID: "v1", FileID: "f1", RootID: "root", Path: "src/main.txt", State: api.SourceVersionStateAbsent},
 				}
-				_, err = restorer.Run(t.Context(), map[string]any{"path": "src/main.txt", "version_id": "v1"}, tools.ToolContext{
+				_, err = executor.Invoke(t.Context(), "restore_version", map[string]any{"path": "src/main.txt", "version_id": "v1"}, tools.ToolContext{
 					Source: tools.InvocationSource{
 						Roots:        []projectroot.RootRef{{ID: "root", Path: root, IsPrimary: true}},
 						ActiveRootID: "root",
@@ -422,8 +427,8 @@ func TestWorkflowReviewCoversAbsentRestoreAndBinaryWrites(t *testing.T) {
 				if len(manager.requests) != tc.wantAsks {
 					t.Fatalf("review requests = %d, want %d", len(manager.requests), tc.wantAsks)
 				}
-				if tc.wantAsks > 0 && manager.requests[0].ContentApply.Workflow != "Release" {
-					t.Fatalf("workflow = %q, want Release", manager.requests[0].ContentApply.Workflow)
+				if tc.wantAsks > 0 && manager.requests[0].ProposedAction.Mutations.WorkflowReview != "Release" {
+					t.Fatalf("workflow = %q, want Release", manager.requests[0].ProposedAction.Mutations.WorkflowReview)
 				}
 			})
 		}
