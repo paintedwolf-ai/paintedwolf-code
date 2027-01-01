@@ -101,8 +101,6 @@ var rejectCodeObservation = map[string]string{
 	policycode.ResultChangesNotAdmitted.String():             "result_changes_not_admitted",
 	policycode.ShelveOverlayNoChanges.String():               "shelve_overlay_no_changes",
 	policycode.MessageCoordinatorAddressedSession.String():   "message_addressed_session",
-	policycode.MessageCoordinatorNoWorker.String():           "message_no_worker",
-	policycode.MessageCoordinatorReplyUnknown.String():       "message_reply_unknown",
 	policycode.RequestDecisionAddressedSession.String():      "decision_addressed_session",
 	policycode.RequestDecisionArtifactArity.String():         "decision_artifact_arity",
 	policycode.RequestDecisionArtifactForeign.String():       "decision_artifact_foreign",
