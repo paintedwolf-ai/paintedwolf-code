@@ -15,9 +15,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// InsertSchema names the operation schema that describes a delivery's columns.
-const InsertSchema = "deliveries_insert"
-
 // Rows applies inserts into the deliveries relation. The report is checked when
 // its statement commits and recorded when the command ends.
 type Rows struct{ store *Store }
