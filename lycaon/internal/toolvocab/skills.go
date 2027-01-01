@@ -237,6 +237,12 @@ func skillVocabularyProblems(c *Catalog, skill skills.Skill) []string {
 				"skill %q lists %q in any_of_relations, which names no table of one database", skill.Name, name))
 		}
 	}
+	for _, id := range skill.AnyOfOperations() {
+		if !recordrelations.ValidWriteOperation(id) {
+			problems = append(problems, fmt.Sprintf(
+				"skill %q lists %q in any_of_operations, which names no declared record change", skill.Name, id))
+		}
+	}
 	return problems
 }
 
@@ -510,7 +516,8 @@ func skillToolsOfferedForReaderWith(sk skills.Skill, reader prompts.Reader, loca
 }
 
 // meetsDeclaredNeeds checks what a skill's metadata declares: a tool that can
-// ask for host resources, one of its tools, and one of its tables.
+// ask for host resources, one of its tools, one of its tables, and one of its
+// record changes.
 func meetsDeclaredNeeds(in SkillAdmission, reader prompts.Reader) bool {
 	if in.HostResources && !reader.CanRequestHostResources() {
 		return false
@@ -521,7 +528,10 @@ func meetsDeclaredNeeds(in SkillAdmission, reader prompts.Reader) bool {
 			return false
 		}
 	}
-	return len(in.AnyOfRelations) == 0 || slices.ContainsFunc(in.AnyOfRelations, reader.CanQueryTable)
+	if len(in.AnyOfRelations) > 0 && !slices.ContainsFunc(in.AnyOfRelations, reader.CanQueryTable) {
+		return false
+	}
+	return len(in.AnyOfOperations) == 0 || slices.ContainsFunc(in.AnyOfOperations, reader.CanChangeRecord)
 }
 
 func evalSkillRenderedReach(

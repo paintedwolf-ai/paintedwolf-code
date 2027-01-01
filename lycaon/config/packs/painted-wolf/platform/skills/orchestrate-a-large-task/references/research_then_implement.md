@@ -31,7 +31,7 @@ Stop and report rather than proceeding when a blocking claim cannot be verified,
 
 ## Stopping rule
 
-Research ends when every blocking question is answered or explicitly escalated. Supplemental questions may remain open — record them in the packet and continue. Send a researcher back{% if profile_has_instruct_worker %} with `instruct_worker`{% endif %} at most once per unanswered blocking question; a second failure is an escalation, not a third search.
+Research ends when every blocking question is answered or explicitly escalated. Supplemental questions may remain open — record them in the packet and continue. Send a researcher back{% if can_write.instructions_insert %} with an instruction{% endif %} at most once per unanswered blocking question; a second failure is an escalation, not a third search.
 
 ## Report
 

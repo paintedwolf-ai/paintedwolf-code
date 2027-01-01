@@ -3,6 +3,7 @@ package workerworkspace
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
@@ -92,7 +93,8 @@ func (m *Service) PeerReservations(ctx context.Context, childSessionID string) (
 }
 
 // OtherWorkers reports whether a worker's chat has other workers that have not
-// ended. A worker's own earlier rounds are not others.
+// ended. A worker's own other rounds are not others, also while one waits
+// without a chat of its own.
 func (m *Service) OtherWorkers(ctx context.Context, childSessionID string) (inject.OtherWorkers, error) {
 	if m == nil || m.siblings == nil || m.store == nil {
 		return inject.OtherWorkersNone, nil
@@ -108,8 +110,15 @@ func (m *Service) OtherWorkers(ctx context.Context, childSessionID string) (inje
 	if err != nil {
 		return inject.OtherWorkersUnread, fmt.Errorf("workers of the chat: %w", err)
 	}
+	own := func(job api.WorkerTask) bool {
+		return job.ID == workercontext.Job(ctx) || job.ChildSessionID == child.ID
+	}
+	worker := ""
+	if i := slices.IndexFunc(jobs, own); i >= 0 {
+		worker = jobs[i].WorkerRecordID
+	}
 	for _, job := range jobs {
-		if !job.Status.IsTerminal() && job.ChildSessionID != child.ID && job.ID != workercontext.Job(ctx) {
+		if !job.Status.IsTerminal() && !own(job) && (worker == "" || job.WorkerRecordID != worker) {
 			return inject.OtherWorkersOpen, nil
 		}
 	}

@@ -17,14 +17,14 @@ Dispatch steps are coordinator-only: workers apply decomposition, dependency, an
 {% if can_write.workers_insert %}7. Set the remaining columns deliberately:
    - `files` — likely starting points only, not a reading list.
    - `paths` in `scope` — optional focus hints for any worker; they do not limit access or promotion.
-{% if profile_has_instruct_worker %}   - To continue or reuse an existing worker, call `instruct_worker` by worker name instead of starting another.
+{% if can_write.instructions_insert %}   - To continue or reuse an existing worker, instruct it by its name instead of starting another.
 {% endif %}   - `base_overlay_id` in `scope` — a pending write result handle when a fresh worker must stack on unlanded changes.
    - `after_workers` — sibling producer worker names that must deliver a complete result and land their changes before this worker starts; a producer sent back holds this worker until it delivers again. Do not combine it with `base_overlay_id`.
    - `shared_context` — up to 8192 bytes of interface agreements copied to each collaborating worker; give collaborators the same text.
 8. Add a recommended procedure to the `constraints` of the brief when one listed skill clearly fits: `Recommended procedure: use the <name> skill.` This does not replace a complete brief. Do not prescribe a skill because its name is adjacent to the topic.{% else %}7. Report likely starting paths, focus hints, and any producer this work must follow to the parent.
 8. Name a fitting skill in your report when the parent should recommend one.{% endif %}
 9. Keep dependent stages sequential{% if can_write.workers_insert %}; when a consumer must start only after a producer's changes land, name the producer workers in `after_workers`{% endif %}. Workers can share findings with one another, but one that arrives after a design choice is no prerequisite.
-10. Wait for every dispatched worker, read each result's report and change summary, open what needs a closer look{% if profile_has_preview_overlay %} with `preview_overlay`{% endif %}, integrate write overlays explicitly, send partial work back{% if profile_has_instruct_worker %} with `instruct_worker`{% endif %}, and verify the combined result once no worker is running.
+10. Wait for every dispatched worker, read each result's report and change summary, open what needs a closer look{% if profile_has_preview_overlay %} with `preview_overlay`{% endif %}, integrate write overlays explicitly, send partial work back{% if can_write.instructions_insert %} with an instruction{% endif %}, and verify the combined result once no worker is running.
 
 ## Sizing by shape
 
@@ -43,11 +43,11 @@ Use these shapes to identify useful assignments. Group small related outputs whe
 
 Useful independent workers can overlap within the host cap; duration and shared resources still determine latency. The host wakes you per envelope. Start independent outcomes together; sequence workers for dependencies you can name.
 
-A long round is not a failed one. A worker that cannot finish reports what remains in its result; direct that worker to continue{% if profile_has_instruct_worker %} with `instruct_worker`{% endif %}, or re-scope the work.
+A long round is not a failed one. A worker that cannot finish reports what remains in its result; direct that worker to continue{% if can_write.instructions_insert %} with an instruction{% endif %}, or re-scope the work.
 
 ## Stopping rule
 
-Orchestration ends when every checklist row is closed by an integrated overlay, an explicit rejection{% if profile_has_shelve_overlay %} or shelved result{% endif %}, or a named blocker — not when the last worker returns. Send a partial worker back{% if profile_has_instruct_worker %} with `instruct_worker`{% endif %} at most once; work that fails twice is a decomposition problem, so re-scope it or take it inline rather than sending a third round. Do not add a wave to chase a deliverable no one claimed: put it on the checklist and decide it deliberately.
+Orchestration ends when every checklist row is closed by an integrated overlay, an explicit rejection{% if profile_has_shelve_overlay %} or shelved result{% endif %}, or a named blocker — not when the last worker returns. Send a partial worker back{% if can_write.instructions_insert %} with an instruction{% endif %} at most once; work that fails twice is a decomposition problem, so re-scope it or take it inline rather than sending a third round. Do not add a wave to chase a deliverable no one claimed: put it on the checklist and decide it deliberately.
 
 {% if can_write.workers_insert %}## The statement
 
