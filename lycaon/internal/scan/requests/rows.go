@@ -34,12 +34,17 @@ const (
 	StateFailed    State = "failed"
 )
 
+// stateSettled is what a started request reads as once its scans have ended. It
+// is never stored.
+const stateSettled = "settled"
+
 // Rows stores the requests and starts their scans.
 type Rows struct {
 	Database    db.Handle
 	Coordinator scanbase.ScanCoordinator
 	Registry    scanbase.CodeScannerRegistry
 	Full        scanbase.FullScanRequester
+	Passes      *scanbase.FullPassStore
 	Settings    *settings.SecurityScannersStore
 }
 

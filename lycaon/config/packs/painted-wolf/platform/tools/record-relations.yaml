@@ -2312,7 +2312,7 @@ relations:
     evidence: { kind: none }
     untrusted: [selection_fault, error]
     persistable: false
-    completeness: delivery_only
+    completeness: retained_body
     subject: scans
     reader: none
     watch:
@@ -2322,6 +2322,7 @@ relations:
         - { store: main, table: scan_requests, contract: transactional }
         - { store: main, table: security_full_passes, contract: transactional }
         - { store: main, table: code_scans, contract: transactional }
+        - { store: main, table: scan_series, contract: transactional }
       keys:
         - { columns: [request_id], stability: stable, disclosure: retained }
     write:

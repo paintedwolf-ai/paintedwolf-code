@@ -217,7 +217,7 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 		Provider: scanProvider,
 	}
 
-	asked := &requests.Rows{Database: deps.Database, Coordinator: coord, Registry: scannerReg, Full: cadence}
+	asked := &requests.Rows{Database: deps.Database, Coordinator: coord, Registry: scannerReg, Full: cadence, Passes: store.FullPasses}
 	if deps.Settings != nil {
 		asked.Settings = deps.Settings.SecurityScanners
 	}

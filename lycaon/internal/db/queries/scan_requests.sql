@@ -27,3 +27,6 @@ WHERE id = sqlc.arg(id) AND state = 'requested';
 -- name: FailScanRequest :exec
 UPDATE scan_requests SET state = 'failed', error = sqlc.arg(error)
 WHERE id = sqlc.arg(id) AND state = 'requested';
+
+-- name: GetScanSuccession :one
+SELECT status, replacement_scan_id FROM code_scans WHERE id = sqlc.arg(id);
