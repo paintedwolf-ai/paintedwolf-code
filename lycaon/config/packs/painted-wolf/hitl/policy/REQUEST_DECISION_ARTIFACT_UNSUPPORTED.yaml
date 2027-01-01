@@ -15,7 +15,7 @@ what: Artifact {{ paintedwolf.artifact_id }} has MIME {{ paintedwolf.mime }}, wh
 cause: The artifact MIME type is not an interactive preview format.
 why: A decision card must show the artifact it asks the coordinator to review.
 fix: 'Use an intended review artifact in a currently supported format: {{ paintedwolf.artifact_preview_mimes }}. Preserve the content the coordinator must evaluate.'
-instead: Branch on Code REQUEST_DECISION_ARTIFACT_UNSUPPORTED; pass a supported artifact UUID
+instead: Pass a supported artifact UUID
 x-paintedwolf-scenarios:
   - id: default
     vars:

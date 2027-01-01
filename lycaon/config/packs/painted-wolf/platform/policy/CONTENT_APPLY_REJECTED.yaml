@@ -14,7 +14,7 @@ cause: A review_paths rule pauses edits at this path for human review; the user 
 why: The bytes were never written. Retrying the identical edit re-raises the same review and blocks the user.
 fix: >-
   {% if paintedwolf.user_guidance %}Follow the user's direction instead: {{ paintedwolf.user_guidance }} {% else %}Propose a different edit, or ask the user{% if paintedwolf.worker_leg %} through your coordinator{% endif %} what they want changed at this path before editing it again.{% endif %}
-instead: Branch on Code; revise the edit or ask — do not resubmit the same bytes
+instead: Revise the edit or ask — do not resubmit the same bytes
 x-paintedwolf-scenarios:
   - id: default
     vars:

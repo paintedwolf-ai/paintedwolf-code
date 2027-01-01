@@ -9,7 +9,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func (m *Service) Assemble(ctx context.Context, sess *api.Session, history []api.Message, surfaceID string) ([]api.Message, promptassembly.Report, error) {
+func (m *Service) Assemble(ctx context.Context, sess *api.Session, history []api.Message) ([]api.Message, promptassembly.Report, error) {
 	resolvedSess := sess
 	if sess != nil {
 		projectDir, err := m.Workspace.ActivePath(ctx, sess)
@@ -22,9 +22,7 @@ func (m *Service) Assemble(ctx context.Context, sess *api.Session, history []api
 			resolvedSess = &copy
 		}
 	}
-	deps := promptassembly.Config{
-		SurfaceID: surfaceID,
-	}
+	var deps promptassembly.Config
 	if m != nil {
 		var err error
 		deps.CompactionConfig, err = m.compactionConfig(ctx, sess)
@@ -46,8 +44,8 @@ func (m *Service) Assemble(ctx context.Context, sess *api.Session, history []api
 	return assembled, report, nil
 }
 
-// Reload loads canonical messages and returns the dieted projection.
-func (m *Service) Reload(ctx context.Context, sessionID string, sess *api.Session, surfaceID string) ([]api.Message, error) {
+// Reload loads canonical messages and returns the assembled projection.
+func (m *Service) Reload(ctx context.Context, sessionID string, sess *api.Session) ([]api.Message, error) {
 	if m == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.compactionStore == nil) {
 		return nil, fmt.Errorf("session store not configured")
 	}
@@ -58,6 +56,6 @@ func (m *Service) Reload(ctx context.Context, sessionID string, sess *api.Sessio
 	if err != nil {
 		return nil, err
 	}
-	assembled, _, err := m.Assemble(ctx, sess, msgs, surfaceID)
+	assembled, _, err := m.Assemble(ctx, sess, msgs)
 	return assembled, err
 }

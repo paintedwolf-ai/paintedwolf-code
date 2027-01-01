@@ -159,7 +159,7 @@ func Derive(f Facts) View {
 		}
 		return v
 	case f.Recovery != NoRecovery:
-		return View{State: api.WorkerStateRecovering, Reason: ReasonRecovery, Ops: []Operation{OpRecover, OpHistory}}
+		return Recovering()
 	case f.Planned:
 		return View{State: api.WorkerStatePlanned, Ops: []Operation{OpStart, OpWithdraw, OpHistory}}
 	}
@@ -221,6 +221,11 @@ func changeOps(f Facts) []Operation {
 		return []Operation{OpPreview, OpPromote, OpReject}
 	}
 	return nil
+}
+
+// Recovering is the view of a worker that must be recovered before anything else.
+func Recovering() View {
+	return View{State: api.WorkerStateRecovering, Reason: ReasonRecovery, Ops: []Operation{OpRecover, OpHistory}}
 }
 
 // AgentChange is why an instruction may not change a worker's agent or

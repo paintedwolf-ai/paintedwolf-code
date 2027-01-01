@@ -320,7 +320,7 @@ func TestRefusalsNobodyCountedToTheEndAreNotKnown(t *testing.T) {
 			})
 			testutil.FailErr(t, "start program", err)
 			if tt.openStage {
-				f.jobs.AttachProgramStage(t.Context(), "session", task, bgprocess.ProgramStage{
+				f.jobs.AttachProgramStage("session", task, bgprocess.ProgramStage{
 					Boundary: confine.Boundary{Applied: true}, Lease: &stageLease{refusals: confine.SandboxRefusals{Witness: confine.WitnessKernel}},
 				})
 			}
@@ -401,7 +401,7 @@ func countReports(t *testing.T, end string, settles []stageEnd, targets []string
 			known = false
 		}
 		if settles[i] == beforeTheJob {
-			history.Settle(bgprocess.ProgramStage{Boundary: boundary, Report: report}, seen, nil, reached(i))
+			history.Settle(bgprocess.ProgramStage{Boundary: boundary, Report: report}, bgprocess.StageEnd{Refusals: seen, Transports: []confine.GitTransportObservation{reached(i)}})
 			continue
 		}
 		leases[i] = &stageLease{refusals: seen}
@@ -428,12 +428,14 @@ func countReports(t *testing.T, end string, settles []stageEnd, targets []string
 	})
 	testutil.FailErr(t, "start program", err)
 	for i, lease := range leases {
-		settle := f.jobs.AttachProgramStage(t.Context(), "session", task, bgprocess.ProgramStage{Boundary: boundary, Report: report, Lease: lease})
+		settle := f.jobs.AttachProgramStage("session", task, bgprocess.ProgramStage{Boundary: boundary, Report: report, Lease: lease})
 		switch settles[i] {
 		case whileItRuns:
-			settle(lease.Refusals(), nil, reached(i))
+			settle(bgprocess.StageEnd{Refusals: lease.Refusals(), Transports: []confine.GitTransportObservation{reached(i)}})
 		case whenItIsOver:
-			atEnd = append(atEnd, func() { settle(lease.Refusals(), nil, reached(i)) })
+			atEnd = append(atEnd, func() {
+				settle(bgprocess.StageEnd{Refusals: lease.Refusals(), Transports: []confine.GitTransportObservation{reached(i)}})
+			})
 		case beforeTheJob, neverReported:
 		}
 	}

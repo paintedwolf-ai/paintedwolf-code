@@ -16817,6 +16817,8 @@ components:
       description: The client this stream belongs to, as supplied to editor document requests. Editing leases follow it — the host releases the leases a client holds once its last stream has been gone for the lease grace, so a closed or crashed window stops holding a document. Omit it for a stream that holds no leases.
       schema:
         type: string
+        minLength: 1
+        maxLength: 256
         pattern: ^[a-zA-Z0-9:._-]+$
     ExtensionsProjectIdQuery:
       name: project_id

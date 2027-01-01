@@ -8,7 +8,7 @@ when: paintedwolf.http_request_loopback_other_session
 effect: warn
 x-paintedwolf-category: advisory
 x-paintedwolf-emit: guard:http_request
-message: http_request reached a loopback port held by another session or competing listener
+message: The request reached a local port that another chat or program holds
 what: 'The request connected to {{ paintedwolf.destination }} on port {{ paintedwolf.port }}, where another listener is active.'
 cause: '{{ paintedwolf.detail }}'
 why: 'The response came from or competed with a listener outside this chat, so its output may belong to another project or session.'

@@ -15,7 +15,7 @@ what: No CSS selectors were provided for the geometry probe.
 cause: selectors was missing or empty after trim.
 why: The host needs one or more selectors to call querySelectorAll before reading geometry.
 fix: Pass selectors as a non-empty array of CSS selectors that each resolve to exactly one node.
-instead: Branch on Code MEASURE_SELECTORS_REQUIRED; supply selectors
+instead: Supply selectors
 x-paintedwolf-scenarios:
   - id: default
     vars:

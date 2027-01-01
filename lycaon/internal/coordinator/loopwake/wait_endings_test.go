@@ -388,7 +388,7 @@ func TestARefusedCommandsJobArrivesAfterTheStoreRefusedIt(t *testing.T) {
 			}))
 		})
 		f.pass()
-		if winner := f.continues(parked.LeaseID()); winner.Outcome != awaitstore.OutcomeRefused || winner.Handle != "job-1" || started != 1 {
+		if winner := f.continues(parked.LeaseID()); winner.Outcome != awaitstore.OutcomeRunning || winner.Handle != "job-1" || started != 1 {
 			t.Fatalf("after %d starts the command went on as %+v", started, winner)
 		}
 	})

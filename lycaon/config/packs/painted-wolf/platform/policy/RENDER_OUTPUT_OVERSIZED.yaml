@@ -15,7 +15,7 @@ what: The screenshot was {{ paintedwolf.bytes }} bytes and could not normalize i
 cause: Viewport or markup complexity produced an oversized PNG even after normalization.
 why: Visual artifacts must fit store and multimodal transport limits.
 fix: Reduce intended output dimensions or complexity, then retry. If showing only part of the design, report the limited coverage rather than claiming a complete render.
-instead: Branch on Code RENDER_OUTPUT_OVERSIZED; shrink viewport or simplify markup
+instead: Shrink viewport or simplify markup
 x-paintedwolf-scenarios:
   - id: default
     vars:

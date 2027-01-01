@@ -59,3 +59,13 @@ WHERE session_id = sqlc.arg(session_id)
   AND json_extract(line_ranges, '$.source_delivery.source.Revision') = sqlc.arg(source_revision)
   AND json_extract(line_ranges, '$.source_delivery.source_start_byte') = CAST(sqlc.arg(source_start_byte) AS INTEGER)
   AND json_extract(line_ranges, '$.source_delivery.source_end_byte') = CAST(sqlc.arg(source_end_byte) AS INTEGER);
+
+-- LatestSourceDelivery returns the newest source window of one file that the
+-- session read, whether or not a later record replaced it.
+-- name: LatestSourceDelivery :one
+SELECT line_ranges
+FROM evidence_records
+WHERE session_id = ? AND path = ? AND root_id = ?
+  AND json_type(line_ranges, '$.source_delivery') = 'object'
+ORDER BY ordinal DESC
+LIMIT 1;

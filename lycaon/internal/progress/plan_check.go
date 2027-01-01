@@ -21,7 +21,15 @@ func checkPlan(reportTurn bool, before, after []Row) error {
 		if change, label := beyondClosing(before, after); change != "" {
 			return &MutationRejection{
 				Code: policycode.ProgressSynthesisReconcileOnly,
-				Data: map[string]any{string(change): true, "label": PreviewLabel(label)},
+				Data: map[string]any{
+					"label":                   PreviewLabel(label),
+					string(PlanItemAdded):     change == PlanItemAdded,
+					string(PlanItemRemoved):   change == PlanItemRemoved,
+					string(PlanItemMoved):     change == PlanItemMoved,
+					string(PlanItemRelabeled): change == PlanItemRelabeled,
+					string(PlanItemReopened):  change == PlanItemReopened,
+					string(PlanCheckChanged):  change == PlanCheckChanged,
+				},
 			}
 		}
 	}

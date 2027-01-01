@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/confinetest"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/oar"
@@ -351,10 +352,10 @@ func TestNavigationParsesWorktreeAbsolutePathsWithoutFilesystemValidation(t *tes
 
 func TestTerminalRefusalsRetainPathsWithoutRecoverableGrants(t *testing.T) {
 	gc := &oar.GuardContext{}
-	policyfacts.ObserveConfine(gc, confine.Observation{Applied: true, FailedStages: []string{"tool"}, Refusals: confine.SandboxRefusals{Witness: confine.WitnessKernel, Refusals: []confine.SandboxRefusal{
+	policyfacts.ObserveConfine(gc, confinetest.Judged(confine.Observation{Applied: true, FailedStages: []string{"tool"}, Refusals: confine.SandboxRefusals{Witness: confine.WitnessKernel, Refusals: []confine.SandboxRefusal{
 		{Operation: "file-read-data", Target: "/state/store.db", Layer: confine.FloorReadControlPlane, Recovery: confine.RecoverNone},
 		{Operation: "file-write-data", Target: "/state/approvals.yaml", Layer: confine.FloorControlPlane, Recovery: confine.RecoverNone},
-	}}})
+	}}}))
 	if !slices.Equal(gc.Refusals.RefusedTerminalReadPaths, []string{"/state/store.db"}) || !slices.Equal(gc.Refusals.RefusedTerminalWritePaths, []string{"/state/approvals.yaml"}) || len(gc.Refusals.RefusedReadPaths) != 0 || len(gc.Refusals.RefusedWritePaths) != 0 || len(gc.Refusals.RefusedReadGrants) != 0 || len(gc.Refusals.RefusedWriteGrants) != 0 {
 		t.Fatalf("terminal facts=%+v", gc)
 	}

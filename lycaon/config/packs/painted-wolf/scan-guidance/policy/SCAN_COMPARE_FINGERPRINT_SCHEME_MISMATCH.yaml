@@ -16,7 +16,7 @@ what: '{% if paintedwolf.database_query %}The two scans passed to scan_compariso
 cause: Their finding identities were generated under incompatible normalization rules.
 why: Cross-scheme matching would misclassify persisted, introduced, or resolved findings.
 fix: '{% if paintedwolf.database_query %}Query scan_runs for scans sharing the same fingerprint_scheme before calling scan_comparison(), or establish a new baseline under the current scheme.{% else %}Compare scans with the same fingerprint scheme, or establish a new baseline under the current scheme.{% endif %}'
-instead: Branch on Code; keep comparison within one fingerprint scheme
+instead: Keep comparison within one fingerprint scheme
 x-paintedwolf-scenarios:
   - id: default
     vars:

@@ -65,12 +65,16 @@ type MutationResult struct {
 	ReconciliationStatus ReconciliationStatus `json:"reconciliation_status"`
 	Updated              bool                 `json:"document_changed"`
 	StateChanged         bool                 `json:"state_changed"`
-	AddedItemIDs         []string             `json:"added_item_ids"`
-	ClosedItemIDs        []string             `json:"closed_item_ids"`
-	CompletedItemIDs     []string             `json:"-"`
-	RemovedItemIDs       []string             `json:"removed_item_ids"`
-	StoppedWithWorkLeft  []string             `json:"workers_stopped_with_work_left,omitempty"`
-	Snapshot             Snapshot             `json:"snapshot"`
+	// ChangedRows are the rows this mutation added or altered, as stored.
+	ChangedRows      []Row    `json:"-"`
+	AddedItemIDs     []string `json:"added_item_ids"`
+	ClosedItemIDs    []string `json:"closed_item_ids"`
+	CompletedItemIDs []string `json:"-"`
+	RemovedItemIDs   []string `json:"removed_item_ids"`
+	// AcknowledgedResults are the worker results the call named, all settled.
+	AcknowledgedResults []string `json:"-"`
+	StoppedWithWorkLeft []string `json:"workers_stopped_with_work_left,omitempty"`
+	Snapshot            Snapshot `json:"snapshot"`
 	// ObservedCheck is the check that ApplyOptions.Observation names, with the
 	// observation recorded.
 	ObservedCheck Check `json:"-"`

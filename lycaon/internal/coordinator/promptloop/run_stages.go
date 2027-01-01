@@ -408,7 +408,7 @@ func (l *PromptLoop) processPromptLoopToolTurn(
 		out.exit = loopExitToolBoundary
 		return out, nil
 	}
-	st.history, err = l.Tools.reloadHistoryAfterToolCompaction(ctx, sessionID, sess, surfaceID, st.history, st)
+	st.history, err = l.Tools.reloadHistoryAfterToolCompaction(ctx, sessionID, sess, st.history, st)
 	if err != nil {
 		return out, err
 	}

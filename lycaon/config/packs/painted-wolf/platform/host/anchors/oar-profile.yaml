@@ -249,10 +249,25 @@ host_facts:
    observation: Closed tokens observed at the confinement boundary (name_resolution_denied, write_denied, socks_proxy, proxy_door_unused, grant and deny outcomes); empty when none were observed.
  - name: paintedwolf.failed_stages
    type: list<string>
-   observation: Command lines of the finished invocation's failed stages; empty when all succeeded, while it runs, or when the invocation spawned no process.
+   observation: Command lines of the invocation's stages that have failed so far; empty when none has or when the invocation spawned no process.
  - name: paintedwolf.process_running
    type: bool
    observation: True when the invocation's process was still running when observed.
+ - name: paintedwolf.refused_failed_commands
+   type: list<string>
+   observation: Command lines of the invocation's programs that failed after the sandbox refused them something, one for each program and refused operation; empty when none did.
+ - name: paintedwolf.refused_failed_operations
+   type: list<string>
+   observation: What the sandbox refused those failed programs, as operation, target and process; empty when none failed after a refusal.
+ - name: paintedwolf.refused_stopped_commands
+   type: list<string>
+   observation: Command lines of the invocation's programs that were stopped or reached a time limit after the sandbox refused them something; empty when none did.
+ - name: paintedwolf.refused_stopped_operations
+   type: list<string>
+   observation: What the sandbox refused those stopped programs, as operation, target and process; empty when none was stopped after a refusal.
+ - name: paintedwolf.sandbox_advice_applies
+   type: bool
+   observation: True when the invocation has ended and one of its programs failed after the sandbox refused it something. Facts about refusals then cover only such programs.
  - name: paintedwolf.settled_processes
    type: int
    observation: Number of processes that the finished invocation's commands had left running and that the host ended; zero while it runs, when none remained, and when they were left running on purpose.
@@ -631,6 +646,9 @@ host_facts:
    observation: True when the failing SSH stage ran through native Git rather than external ssh.
  - name: paintedwolf.syntax_check_overridden
    type: bool
+ - name: paintedwolf.edit_unmatched
+   type: bool
+   observation: An edit in the call found no match for the text it searched for.
  - name: paintedwolf.http_request_web_page
    type: bool
  - name: paintedwolf.http_request_loopback_other_session
@@ -1311,19 +1329,23 @@ host_facts:
    type: bool
    diagnostic: true
    observation: True when at least one refused outside path exceeded the retained path length and was withheld from the display.
+ - name: paintedwolf.python_outside_looks
+   type: int
+   observation: Number of distinct outside paths, up to eight, that the submitted Python code itself looked for and was told are absent. Looks by libraries are not counted.
+ - name: paintedwolf.python_outside_looks_display
+   type: string
+   diagnostic: true
+   observation: Bounded, screened, quoted and control-escaped display of those paths within 128 UTF-8 bytes, or empty when none can be shown.
  - name: paintedwolf.python_folders_display
    type: string
    diagnostic: true
    observation: Bounded list of usable Python folder variables for the invocation with the active folder first within 80 UTF-8 bytes, or empty when none apply.
  - name: paintedwolf.python_outside_read_route
    type: string
-   observation: Recovery route enum (command, read, or attach) selected from the invocation's offered capabilities.
+   observation: Recovery route enum (command or attach) selected from the invocation's offered capabilities.
  - name: paintedwolf.python_outside_route_command
    type: bool
    observation: True when paintedwolf.python_outside_read_route selects command with native cat.
- - name: paintedwolf.python_outside_route_read
-   type: bool
-   observation: True when paintedwolf.python_outside_read_route selects the read tool.
  - name: paintedwolf.secret_variables
    type: list<string>
    diagnostic: true
@@ -1458,6 +1480,12 @@ host_facts:
  - name: paintedwolf.page_live_ids
    type: list<string>
    diagnostic: true
+ - name: paintedwolf.open_handles
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.none_open
+   type: bool
+   diagnostic: true
  - name: paintedwolf.measure_selector
    type: string
    diagnostic: true
@@ -1526,6 +1554,18 @@ host_facts:
    type: bool
  - name: paintedwolf.can_measure_page
    type: bool
+ - name: paintedwolf.document_count
+   type: int
+   diagnostic: true
+ - name: paintedwolf.document_limit
+   type: int
+   diagnostic: true
+ - name: paintedwolf.document_read
+   type: int
+   diagnostic: true
+ - name: paintedwolf.document_units
+   type: string
+   diagnostic: true
  - name: paintedwolf.fetch_budget_used
    type: int
    diagnostic: true
@@ -2004,8 +2044,6 @@ host_facts:
    type: bool
  - name: paintedwolf.command_loader_call
    type: string
- - name: paintedwolf.uncompressed_reader_call
-   type: string
  - name: paintedwolf.admitted_file_read_forms
    type: list<string>
  - name: paintedwolf.file_read_forms_loadable_without_schema
@@ -2144,9 +2182,6 @@ host_facts:
    type: string
    diagnostic: true
  - name: paintedwolf.cwd
-   type: string
-   diagnostic: true
- - name: paintedwolf.declared
    type: string
    diagnostic: true
  - name: paintedwolf.dest
@@ -2332,9 +2367,6 @@ host_facts:
    type: string
    diagnostic: true
  - name: paintedwolf.max_in_flight
-   type: string
-   diagnostic: true
- - name: paintedwolf.max_len
    type: string
    diagnostic: true
  - name: paintedwolf.max_rows
@@ -2566,11 +2598,67 @@ host_facts:
    type: bool
    observation: True when the refused path or variable was a word in command source; false when it came from a tool field.
    diagnostic: true
+ - name: paintedwolf.outside_read_asks
+   type: bool
+   observation: True when a command that names the refused path as an operand asks a person to open it.
+   diagnostic: true
  - name: paintedwolf.port
    type: string
    diagnostic: true
  - name: paintedwolf.paths
    type: list<string>
+   diagnostic: true
+ - name: paintedwolf.searched_all
+   type: list<string>
+   observation: Files in which an edit searched every line and found no match.
+   diagnostic: true
+ - name: paintedwolf.searched_part
+   type: list<string>
+   observation: Files in which a search of an edit saw only some of the lines and found no match.
+   diagnostic: true
+ - name: paintedwolf.searched_reworked_text
+   type: list<string>
+   observation: Files in which an edit searched text that it had changed first, and found no match.
+   diagnostic: true
+ - name: paintedwolf.searched_text_differs
+   type: list<string>
+   observation: Files searched in full, that the edit left as the session last read them.
+   diagnostic: true
+ - name: paintedwolf.changed_by_this_edit
+   type: list<string>
+   observation: Files that an edit changed although its searches found no match in them.
+   diagnostic: true
+ - name: paintedwolf.unchanged_since_read
+   type: list<string>
+   observation: Unmatched files that did not change between the last reading and the edit.
+   diagnostic: true
+ - name: paintedwolf.changed_since_read
+   type: list<string>
+   observation: Unmatched files that changed between the last reading and the edit.
+   diagnostic: true
+ - name: paintedwolf.read_not_recorded
+   type: list<string>
+   observation: Unmatched files of which the session has no recorded reading.
+   diagnostic: true
+ - name: paintedwolf.changed_by_person
+   type: list<string>
+   observation: Unmatched files that a person changed since the last reading.
+   diagnostic: true
+ - name: paintedwolf.changed_by_agents
+   type: list<string>
+   observation: Unmatched files that other agents changed since the last reading.
+   diagnostic: true
+ - name: paintedwolf.changing_agents
+   type: list<string>
+   observation: The other agents that changed unmatched files since the last reading.
+   diagnostic: true
+ - name: paintedwolf.changed_by_self
+   type: list<string>
+   observation: Unmatched files that the session itself changed since the last reading.
+   diagnostic: true
+ - name: paintedwolf.changed_by_programs
+   type: list<string>
+   observation: Unmatched files with a change on disk, since the last reading, that no edit recorded.
    diagnostic: true
  - name: paintedwolf.paths_omitted
    type: int
@@ -2728,10 +2816,6 @@ host_facts:
  - name: paintedwolf.unused_fields
    type: string
    diagnostic: true
- - name: paintedwolf.unseen_rounds
-   type: int
-   observation: Earlier rounds of a worker whose new round starts in a new chat; zero when the worker keeps its chat.
-   diagnostic: true
  - name: paintedwolf.user_guidance
    type: string
    diagnostic: true
@@ -2751,6 +2835,9 @@ host_facts:
    type: bool
    diagnostic: true
  - name: paintedwolf.worker_result_unreadable
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.worker_takes_instructions
    type: bool
    diagnostic: true
  - name: paintedwolf.worker_run_paused
@@ -2856,6 +2943,12 @@ host_facts:
    type: bool
  - name: paintedwolf.failure_count_known
    type: bool
+ - name: paintedwolf.snapshot_program_running
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.snapshot_written
+   type: bool
+   diagnostic: true
  - name: paintedwolf.env_var
    type: string
    diagnostic: true
@@ -2866,6 +2959,15 @@ host_facts:
    type: bool
  - name: paintedwolf.replacement_args_json
    type: string
+   diagnostic: true
+ - name: paintedwolf.denied_external_exec
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.denied_mutation
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.denied_network_egress
+   type: bool
    diagnostic: true
  - name: paintedwolf.purpose_list_delete_targets
    type: bool

@@ -142,15 +142,15 @@ func logReleasedDecisionTx(ctx context.Context, tx *sql.Tx, it releasedDecision)
 // new when the scan's row is written again. A reader's own numbering exists for
 // each set of permissions.
 func announceReleasedTx(ctx context.Context, tx *sql.Tx) error {
-	epoch, now := uuid.NewString(), timelayout.Format(time.Now())
+	epoch := uuid.NewString()
 	for _, step := range []struct {
 		sql  string
 		args []any
 	}{
-		{`INSERT INTO event_log_state (singleton, epoch, updated_at)
-			SELECT 1, ?, ?
+		{`INSERT INTO event_log_state (singleton, epoch)
+			SELECT 1, ?
 			WHERE EXISTS (SELECT 1 FROM worker_decision_log)
-			   OR EXISTS (SELECT 1 FROM session_scan_bindings b JOIN code_scans s ON s.id = b.scan_id WHERE s.completed_at IS NOT NULL)`, []any{epoch, now}},
+			   OR EXISTS (SELECT 1 FROM session_scan_bindings b JOIN code_scans s ON s.id = b.scan_id WHERE s.completed_at IS NOT NULL)`, []any{epoch}},
 		{`INSERT INTO event_log (epoch, kind, task_id, requirement_id, round, source_record_id, task_outcome, requirement_state, created_at)
 			SELECT ?, 'decision_opened', d.job_id, d.decision_id,
 			       COALESCE((SELECT r.ordinal FROM worker_rounds r WHERE r.job_id = d.job_id LIMIT 1), 0),

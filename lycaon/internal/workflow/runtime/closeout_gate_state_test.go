@@ -112,6 +112,36 @@ func TestSnapshotsProjectIncludesChosenPhaseGates(t *testing.T) {
 	}
 }
 
+// The exit says that the run stays in its phase exactly when advancing leads
+// back there, which the run decides: a child run leaves where a root run stays.
+func TestPhaseExitRepeatsWhereTheRunReturns(t *testing.T) {
+	mgr, _, run := newCloseoutGateHarness(t)
+	manifest := workflowdef.FinalizeManifest(workflowdef.Manifest{
+		ID: "returning", Version: "1.0.0",
+		PhaseDefs: []workflowdef.PhaseDef{
+			{ID: "ahead", CompleteWhen: "gates_satisfied", Next: "by_next", Transitions: []workflowdef.PhaseTransitionDef{{ID: "loop", To: "by_loop"}}},
+			{ID: "by_next", CompleteWhen: "gates_satisfied", Next: "by_next", ChildNext: "done"},
+			{ID: "by_loop", CompleteWhen: "gates_satisfied", LoopExit: workflowdef.LoopExitSelf, Next: "done"},
+			{ID: "done", Terminal: true, CompleteWhen: "orchestration_complete"},
+		},
+	})
+	parentID := "parent-run"
+	for _, tc := range []struct {
+		phase  string
+		parent *string
+		want   bool
+	}{
+		{phase: "ahead"}, {phase: "by_next", want: true}, {phase: "by_next", parent: &parentID}, {phase: "by_loop", want: true}, {phase: "done"},
+	} {
+		at := *run
+		at.CurrentPhase, at.ParentRunID = tc.phase, tc.parent
+		snap := mgr.Snapshots.Project(t.Context(), &at, manifest, map[string]any{})
+		if snap.PhaseExit == nil || snap.PhaseExit.Repeats != tc.want {
+			t.Fatalf("phase %s, child %v: exit = %+v, want repeats %v", tc.phase, tc.parent != nil, snap.PhaseExit, tc.want)
+		}
+	}
+}
+
 func TestActiveCloseoutGateStateClearedByPendingUserInput(t *testing.T) {
 	mgr, sess, run := newCloseoutGateHarness(t)
 	ctx := context.Background()

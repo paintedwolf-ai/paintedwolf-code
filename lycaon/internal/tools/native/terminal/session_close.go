@@ -37,7 +37,7 @@ func CloseHandler(bg *bgprocess.Registry) tools.ToolHandler {
 			return "", err
 		}
 		if err := bg.Terminal.LookupPTY(tctx.Identity.SessionID, in.ID); err != nil {
-			return "", mapTerminalLifecycleReject(err, in.ID)
+			return "", terminalHandleReject(bg, tctx.Identity.SessionID, in.ID, err)
 		}
 		subject, _ := bg.CommandLine(tctx.Identity.SessionID, in.ID)
 		tctx.SetDisplaySubject(subject)

@@ -198,6 +198,13 @@ anchors:
         scan_status: { type: string }
         scan_categories: { type: "string[]" }
         scan_findings_count: { type: int }
+        scan_complete: { type: bool }
+        scan_partial: { type: bool }
+        scan_compared: { type: bool }
+        scan_new_count: { type: int }
+        scan_new_critical_count: { type: int }
+        scan_resolved_count: { type: int }
+        scans_running: { type: "string[]" }
 
   - id: scan.delta
     title: Scan delta observed
@@ -631,7 +638,7 @@ anchors:
 
   - id: inject.skill_procedure
     title: Preloaded skill procedure
-    description: The selected procedure for the current turn.
+    description: The procedure selected for a turn.
     trigger_class: assembly_inject
     surface: agent
     planes: [inform]
@@ -644,13 +651,14 @@ anchors:
 
   - id: inject.skill_pointer
     title: Skill pointer
-    description: One line naming the skill the turn's first loadable tool call fitted, when the host did not read it.
+    description: One line naming a skill that fits the turn, when the host did not read it or its procedure stands above.
     trigger_class: assembly_inject
     surface: agent
     planes: [inform]
     envelope:
       vars:
         skill_name: { type: "string", required: true }
+        procedure_above: { type: "bool", required: false }
 
   - id: inject.tool_procedures
     title: Available tool procedures
@@ -697,6 +705,12 @@ anchors:
         result_admits_promote: { type: bool }
         result_admits_reject: { type: bool }
         result_admits_shelve: { type: bool }
+        delivered_nothing_to_land: { type: bool }
+        workers_to_correct_changes: { type: "string[]" }
+        workers_to_correct_findings: { type: "string[]" }
+        failed_workers_to_send_on: { type: "string[]" }
+        write_workers_to_return_to: { type: "string[]" }
+        read_workers_to_return_to: { type: "string[]" }
 
   - id: inject.command_jobs
     title: Live handles inject

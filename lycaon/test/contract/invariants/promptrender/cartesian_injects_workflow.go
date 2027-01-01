@@ -267,6 +267,26 @@ func activeWorkflowFrames() []inject.CoordinatorTurnFrame {
 			},
 		},
 		{
+			RunContext: api.CoordinatorRunContext{WorkflowID: "implement", CurrentPhase: "work"},
+			Runtime: inject.WorkflowRuntimeSnapshot{
+				Phases: []inject.WorkflowPhaseRow{
+					{ID: "work", Next: "work", CompleteWhen: "gates_satisfied", Gates: []inject.WorkflowGateState{{ID: "worker_cycle_ready", Dormant: true}}},
+					{ID: "done", Terminal: true},
+				},
+				PhaseExit: &inject.PhaseExitView{Kind: "proof", AdvancesOnGates: true, Repeats: true, DormantGates: []string{"worker_cycle_ready"}},
+			},
+		},
+		{
+			RunContext: api.CoordinatorRunContext{WorkflowID: "implement", CurrentPhase: "work"},
+			Runtime: inject.WorkflowRuntimeSnapshot{
+				Phases: []inject.WorkflowPhaseRow{
+					{ID: "work", Next: "done", CompleteWhen: "gates_satisfied", Gates: []inject.WorkflowGateState{{ID: "worker_cycle_ready", Dormant: true}}},
+					{ID: "done", Terminal: true},
+				},
+				PhaseExit: &inject.PhaseExitView{Kind: "proof", AdvancesOnGates: true, Repeats: false, DormantGates: []string{"worker_cycle_ready"}},
+			},
+		},
+		{
 			RunContext: api.CoordinatorRunContext{WorkflowID: "simple", CurrentPhase: "work"},
 			Runtime: inject.WorkflowRuntimeSnapshot{
 				Phases:    []inject.WorkflowPhaseRow{{ID: "work", CompleteWhen: "draft ready"}},
@@ -437,7 +457,7 @@ func runWorkerInjectRenders(
 		}
 
 		// RenderWorkerLegInject, RenderWorkerTaskAssignment, taskbrief.RenderPreamble
-		legVariants := workerLegContexts(wr.auth.Offered)
+		legVariants := workerLegContexts()
 		for lIdx, lc := range legVariants {
 			if lIdx > 0 && !firstOfReader[idx] {
 				continue
@@ -465,7 +485,7 @@ func runWorkerInjectRenders(
 	return nil
 }
 
-func workerLegContexts(offered []string) []inject.WorkerLegContext {
+func workerLegContexts() []inject.WorkerLegContext {
 	manyLeaves := make([]string, 260)
 	for i := range manyLeaves {
 		manyLeaves[i] = fmt.Sprintf("leaf-%d", i)
@@ -476,7 +496,6 @@ func workerLegContexts(offered []string) []inject.WorkerLegContext {
 			TopologyPattern: "fanout", WorkspaceKind: api.WorkerWorkspaceKindOwnFolder, RequiresIsolation: true,
 			FailedLeaves:       manyLeaves,
 			CompletionCriteria: append([]string{"Tests pass"}, manyLeaves...),
-			LegTools:           offered,
 			Checklist:          []string{"Inspect target", "Verify"},
 			ScanDigest:         []string{"0 critical findings"},
 			HasPeerFindings:    true,
@@ -489,7 +508,7 @@ func workerLegContexts(offered []string) []inject.WorkerLegContext {
 			ReservedPaths: []inject.ReservedPath{
 				{Path: "pkg/a.go", Worker: "peer-a", LegLabel: "slice-a"},
 				{Path: "pkg/b.go"},
-				{Path: "pkg/parser", Worker: "peer-b"},
+				{Path: "internal/auth/login.go", Worker: "peer-b"},
 			},
 			LayoutTopLevel: []string{"cmd/", "internal/"},
 			ReviewHandle:   "rev-1",

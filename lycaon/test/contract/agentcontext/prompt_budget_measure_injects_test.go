@@ -241,12 +241,9 @@ func measureCoordinatorInjectBlock(
 		workerReader, err := prompts.DeclaredReader(nil, "implement")
 		contractcheck.FailErr(t, "DeclaredReader worker_task_assignment", err)
 		input := inject.WorkerTaskAssignmentInput{
-			Reader:     workerReader,
-			SessionID:  "sess-inject-test",
-			ProjectDir: t.TempDir(),
-			Charter: api.WorkerTaskCharter{
-				Goal: "Implement login fix", DoneWhen: []string{"The scoped auth behavior is corrected."},
-			},
+			Reader:      workerReader,
+			SessionID:   "sess-inject-test",
+			ProjectDir:  t.TempDir(),
 			AgentType:   "implementer",
 			WorkerJobID: "job-budget-fixture",
 			Scope:       api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"internal/auth/**"}},

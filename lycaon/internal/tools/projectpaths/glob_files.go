@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -24,6 +25,10 @@ import (
 type GlobFiles struct {
 	Paths     *ProgramPaths
 	CheckRead func(context.Context, string) error
+	// Review asks a person about a folder that the expansion may not list.
+	Review ReadReview
+	// asked names the places already put to a person for this expansion.
+	asked []string
 }
 
 func (g GlobFiles) checkRead(ctx context.Context, path string) error {
@@ -33,7 +38,21 @@ func (g GlobFiles) checkRead(ctx context.Context, path string) error {
 	return g.CheckRead(ctx, globOperand(path))
 }
 
-var _ commandsurface.GlobFiles = GlobFiles{}
+var _ commandsurface.ReviewedGlobFiles = GlobFiles{}
+
+// Reviewed gives the view that a person's answer about the refused folder opens.
+func (g GlobFiles) Reviewed(ctx context.Context, refusal error) (commandsurface.GlobFiles, error) {
+	var refused globRefusalError
+	if !errors.As(refusal, &refused) || slices.Contains(g.asked, refused.path) {
+		return nil, refusal
+	}
+	paths, err := g.Paths.Reviewed(ctx, refused.path, refused.err, g.Review)
+	if err != nil {
+		return nil, err
+	}
+	g.Paths, g.asked = paths, append(slices.Clone(g.asked), refused.path)
+	return g, nil
+}
 
 // ReservedFolder identifies missing database variables before globbing.
 func (GlobFiles) ReservedFolder(name string) bool { return workspace.NamespaceName(name) }
@@ -177,7 +196,10 @@ func globOperand(path string) string {
 	return path
 }
 
-type globRefusalError struct{ err error }
+type globRefusalError struct {
+	path string
+	err  error
+}
 
 func (e globRefusalError) Error() string   { return e.err.Error() }
 func (e globRefusalError) Unwrap() error   { return e.err }
@@ -199,12 +221,12 @@ func globRefusal(path string, err error) error {
 		if reject.Code == policycode.CommandLimitExceeded {
 			return err
 		}
-		return globRefusalError{err: err}
+		return globRefusalError{path: path, err: err}
 	}
 	if ref, ok := osrefusal.Classify(err, globOperand(path)); ok {
 		data := ref.Facts()
 		data["creation_required"] = false
-		return globRefusalError{err: toolrejection.Restate(err, &toolrejection.ToolReject{Code: policycode.SystemPathUnavailable, Data: data})}
+		return globRefusalError{path: path, err: toolrejection.Restate(err, &toolrejection.ToolReject{Code: policycode.SystemPathUnavailable, Data: data})}
 	}
 	return nil
 }

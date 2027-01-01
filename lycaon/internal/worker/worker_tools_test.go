@@ -35,6 +35,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerplan/plantest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -532,6 +533,11 @@ func TestTaskStartsANamedWorker(t *testing.T) {
 
 	_, err = f.run(t, "task", "call-2", args)
 	wantReject(t, err, policycode.TaskWorkerNameTaken.String())
+	view, viewErr := f.ops.WorkerView(t.Context(), f.coord, "scout")
+	testutil.FailErr(t, "read the worker that has the name", viewErr)
+	if data := toolrejection.AsToolReject(err).Data; data["state"] != string(view.State) || data["worker_takes_instructions"] != view.Admits(workerstate.OpInstruct) || !view.Admits(workerstate.OpInstruct) {
+		t.Fatalf("the refusal says %v, the worker is %+v", data, view)
+	}
 	if countJobs(t, f.db) != 1 {
 		t.Fatal("a refused name enqueued a job")
 	}

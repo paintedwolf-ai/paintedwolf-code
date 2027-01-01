@@ -42,6 +42,10 @@ var coordinatorOccurrenceGates = map[string]bool{
 	// Kick counts of results awaiting landing and of partial workers.
 	"pending_overlays": true,
 	"partial_workers":  true,
+	// Ended commands by how they ended, and how many a notice leaves out.
+	"commands_interrupted": true,
+	"commands_finished":    true,
+	"commands_omitted":     true,
 	// The worker name a notice reports, empty for a round with no worker.
 	"worker": true,
 	// Phase-advanced notice facts when advancing into a held phase.
@@ -51,10 +55,6 @@ var coordinatorOccurrenceGates = map[string]bool{
 	"worker_result":          true,
 	"decision_pending":       true,
 	"progress_closure_armed": true,
-	// What a notice of ended commands says of them together.
-	"commands_finished":    true,
-	"commands_interrupted": true,
-	"commands_omitted":     true,
 	// Worker-finished kick render facts supplied by kick/render.go.
 	"can_resume_wait":       true,
 	"suppress_group_action": true,

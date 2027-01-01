@@ -15,7 +15,7 @@ what: source_history cannot answer — {{ paintedwolf.detail }}.
 cause: The session runs without a configured source ledger, so no recorded provenance exists to query.
 why: Absence of the ledger is stated rather than answered with an empty history, which would read as "nothing ever changed".
 fix: Treat provenance as unknown. Offered Git history tools can establish committed history; reading current bytes cannot establish authorship or prove no changes occurred.
-instead: Branch on Code; treat provenance as unknown, not empty
+instead: Treat provenance as unknown, not empty
 x-paintedwolf-scenarios:
   - id: default
     vars:

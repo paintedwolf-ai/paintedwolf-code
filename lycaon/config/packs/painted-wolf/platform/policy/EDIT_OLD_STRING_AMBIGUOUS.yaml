@@ -13,7 +13,7 @@ what: 'Nothing was written: {{ paintedwolf.occurrences }} lines of {{ paintedwol
 cause: A secret is written into exactly one line.
 why: Writing it to every match could place the secret where it does not belong.
 fix: Add neighboring text from the intended line, or its line number, so that one line matches.
-instead: Branch on Code; narrow the search to one line
+instead: Narrow the search to one line
 x-paintedwolf-scenarios:
   - id: default
     vars:

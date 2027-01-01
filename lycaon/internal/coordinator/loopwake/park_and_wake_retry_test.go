@@ -823,8 +823,8 @@ func TestPromoteEndingIsRecordedAfterSettleFailure(t *testing.T) {
 		if status != "resolved" {
 			t.Fatalf("lease status after retry = %q, want resolved", status)
 		}
-		if winner.Outcome != awaitstore.OutcomeRefused || winner.Handle != "cmd-1" || winner.Report != "promoted-output" {
-			t.Fatalf("winner = %+v, want refused handle=cmd-1 report=promoted-output", winner)
+		if winner.Outcome != awaitstore.OutcomeRunning || winner.Handle != "cmd-1" || winner.Report != "promoted-output" {
+			t.Fatalf("winner = %+v, want running handle=cmd-1 report=promoted-output", winner)
 		}
 		if resumes.Load() != 1 {
 			t.Fatalf("resumes after retry = %d, want 1", resumes.Load())

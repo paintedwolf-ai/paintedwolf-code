@@ -153,7 +153,7 @@ func TestExecutionCaptureMetadataConflictReleasesObservation(t *testing.T) {
 	before, err := file.Stat()
 	testutil.FailErr(t, "stat before metadata change", err)
 	testutil.FailErr(t, "change capture metadata", os.Chtimes(resolved.Abs, before.ModTime(), before.ModTime().Add(time.Second)))
-	_, err = f.revisions.scanFile(t.Context(), resolved, file, before, true)
+	_, err = f.revisions.scanFileAt(t.Context(), resolved, nil, file, before, true)
 	var conflict *ExecutionRevisionConflict
 	if !errors.As(err, &conflict) || memory.InUse() != (toolcontract.ProgramMemoryUsage{}) {
 		t.Fatalf("conflict=%v memory=%+v", err, memory.InUse())

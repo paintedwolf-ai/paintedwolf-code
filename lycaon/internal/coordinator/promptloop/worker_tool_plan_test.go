@@ -64,32 +64,21 @@ func TestWorkerPlanDoesNotRestoreDisabledResearch(t *testing.T) {
 	}
 }
 
-// TestTaskSpawnAllowlistForTurnNilVsEmpty pins the nil-vs-empty distinction taskSpawnAllowlistForTurn
-// carries: nil when the frame has no roster (declared fallback applies), empty non-nil when the
-// roster filtered every agent out — the repoKnownEmpty scenario, where nothing is dispatchable.
-func TestTaskSpawnAllowlistForTurnNilVsEmpty(t *testing.T) {
+// The schema names every agent the surface declares while the project is empty:
+// the first file changes what a dispatch answers, not the offered tools.
+func TestTaskSpawnAllowlistForTurnKeepsAgentsOfAnEmptyProject(t *testing.T) {
 	if got := taskSpawnAllowlistForTurn(inject.CoordinatorTurnFrame{}); got != nil {
 		t.Fatalf("no roster must yield nil, got %#v", got)
 	}
-
-	filtered := inject.CoordinatorTurnFrame{Roster: &inject.AgentRoster{
-		Declared: []string{"implementer", "repo-researcher"},
-		Excluded: []inject.ExcludedAgent{
-			{Name: "implementer", Code: policycode.RepoEmptyReadOnlyWorker.String()},
-			{Name: "repo-researcher", Code: policycode.RepoEmptyReadOnlyWorker.String()},
-		},
-	}}
-	got := taskSpawnAllowlistForTurn(filtered)
-	if got == nil || len(got) != 0 {
-		t.Fatalf("all-excluded roster must yield empty non-nil, got %#v", got)
-	}
-
-	populated := inject.CoordinatorTurnFrame{Roster: &inject.AgentRoster{
-		Declared:  []string{"implementer"},
+	declared := []string{"implementer", "repo-researcher"}
+	empty := taskSpawnAllowlistForTurn(inject.CoordinatorTurnFrame{Roster: &inject.AgentRoster{
+		Declared:  declared,
 		Effective: []string{"implementer"},
-	}}
-	if got := taskSpawnAllowlistForTurn(populated); len(got) != 1 || got[0] != "implementer" {
-		t.Fatalf("effective roster lost: %#v", got)
+		Excluded:  []inject.ExcludedAgent{{Name: "repo-researcher", Code: policycode.RepoEmptyReadOnlyWorker.String()}},
+	}})
+	filled := taskSpawnAllowlistForTurn(inject.CoordinatorTurnFrame{Roster: &inject.AgentRoster{Declared: declared, Effective: declared}})
+	if !slices.Equal(empty, filled) || !slices.Equal(filled, declared) {
+		t.Fatalf("the first file changed the agents of the schema: %v, then %v", empty, filled)
 	}
 }
 
@@ -171,17 +160,20 @@ func TestOrderOfferedPreservesRelativeOrderAcrossMembershipChanges(t *testing.T)
 		return out
 	}
 
-	pc := &promptContext{Deps: ContextDeps{OfferOrder: turnload.NewLedger().OfferOrder}}
+	ledger := turnload.NewLedger()
+	pc := &promptContext{Deps: ContextDeps{OfferOrder: ledger.OfferOrder}}
 	sess := &api.Session{ID: "order-session"}
 
 	// Deterministic first offer: floor sorted alphabetically before joined sorted alphabetically.
 	first := pc.orderOffered(sess, metasFor("zeta", "delta", "beta", "alpha"), toolsurface.Compile([]string{"delta", "beta"}, []string{"zeta", "alpha"}))
+	ledger.RecordOffered(sess.ID, namesOf(first))
 	if got, want := namesOf(first), []string{"beta", "delta", "alpha", "zeta"}; !slices.Equal(got, want) {
 		t.Fatalf("first offer = %v, want %v", got, want)
 	}
 
 	// Retry with the same set in scrambled input order is idempotent.
 	retry := pc.orderOffered(sess, metasFor("alpha", "zeta", "beta", "delta"), toolsurface.Compile([]string{"delta", "beta"}, []string{"zeta", "alpha"}))
+	ledger.RecordOffered(sess.ID, namesOf(retry))
 	if got, want := namesOf(retry), []string{"beta", "delta", "alpha", "zeta"}; !slices.Equal(got, want) {
 		t.Fatalf("retry offer = %v, want %v", got, want)
 	}
@@ -189,30 +181,35 @@ func TestOrderOfferedPreservesRelativeOrderAcrossMembershipChanges(t *testing.T)
 	// Promotion: alpha moves from joined onto the floor, ahead of beta alphabetically,
 	// yet keeps its existing position after delta.
 	promoted := pc.orderOffered(sess, metasFor("alpha", "beta", "delta", "zeta"), toolsurface.Compile([]string{"alpha", "beta", "delta"}, []string{"zeta"}))
+	ledger.RecordOffered(sess.ID, namesOf(promoted))
 	if got, want := namesOf(promoted), []string{"beta", "delta", "alpha", "zeta"}; !slices.Equal(got, want) {
 		t.Fatalf("promoted offer = %v, want %v", got, want)
 	}
 
 	// Demotion: beta leaves the floor for joined yet keeps its existing position ahead of delta.
 	demoted := pc.orderOffered(sess, metasFor("alpha", "beta", "delta", "zeta"), toolsurface.Compile([]string{"alpha", "delta"}, []string{"beta", "zeta"}))
+	ledger.RecordOffered(sess.ID, namesOf(demoted))
 	if got, want := namesOf(demoted), []string{"beta", "delta", "alpha", "zeta"}; !slices.Equal(got, want) {
 		t.Fatalf("demoted offer = %v, want %v", got, want)
 	}
 
 	// Additions: new floor tool (aardvark) and new joined tool (omega) append after survivors.
 	added := pc.orderOffered(sess, metasFor("omega", "aardvark", "alpha", "beta", "delta", "zeta"), toolsurface.Compile([]string{"aardvark", "alpha", "delta"}, []string{"beta", "omega", "zeta"}))
+	ledger.RecordOffered(sess.ID, namesOf(added))
 	if got, want := namesOf(added), []string{"beta", "delta", "alpha", "zeta", "aardvark", "omega"}; !slices.Equal(got, want) {
 		t.Fatalf("added offer = %v, want %v", got, want)
 	}
 
 	// Withdrawal: dropping delta and zeta preserves relative order of all remaining survivors.
 	withdrawn := pc.orderOffered(sess, metasFor("omega", "aardvark", "alpha", "beta"), toolsurface.Compile([]string{"aardvark", "alpha"}, []string{"beta", "omega"}))
+	ledger.RecordOffered(sess.ID, namesOf(withdrawn))
 	if got, want := namesOf(withdrawn), []string{"beta", "alpha", "aardvark", "omega"}; !slices.Equal(got, want) {
 		t.Fatalf("withdrawn offer = %v, want %v", got, want)
 	}
 
 	// Re-addition after withdrawal appends at the end without reordering survivors.
 	readded := pc.orderOffered(sess, metasFor("delta", "omega", "aardvark", "alpha", "beta"), toolsurface.Compile([]string{"aardvark", "alpha", "delta"}, []string{"beta", "omega"}))
+	ledger.RecordOffered(sess.ID, namesOf(readded))
 	if got, want := namesOf(readded), []string{"beta", "alpha", "aardvark", "omega", "delta"}; !slices.Equal(got, want) {
 		t.Fatalf("readded offer = %v, want %v", got, want)
 	}
@@ -622,6 +619,7 @@ func (o *offerSequence) request(t *testing.T) ([]string, []string) {
 		}
 	}
 	o.last = sent
+	o.ledger.RecordOffered(o.sess.ID, namesOf(turn.Metas))
 	return namesOf(turn.Metas), turn.Plan.DeferredNames()
 }
 

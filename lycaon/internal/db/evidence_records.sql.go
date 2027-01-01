@@ -120,6 +120,30 @@ func (q *Queries) InsertEvidenceRecordIfAbsent(ctx context.Context, arg InsertEv
 	return result.RowsAffected()
 }
 
+const latestSourceDelivery = `-- name: LatestSourceDelivery :one
+SELECT line_ranges
+FROM evidence_records
+WHERE session_id = ? AND path = ? AND root_id = ?
+  AND json_type(line_ranges, '$.source_delivery') = 'object'
+ORDER BY ordinal DESC
+LIMIT 1
+`
+
+type LatestSourceDeliveryParams struct {
+	SessionID string `json:"session_id"`
+	Path      string `json:"path"`
+	RootID    string `json:"root_id"`
+}
+
+// LatestSourceDelivery returns the newest source window of one file that the
+// session read, whether or not a later record replaced it.
+func (q *Queries) LatestSourceDelivery(ctx context.Context, arg LatestSourceDeliveryParams) (string, error) {
+	row := q.db.QueryRowContext(ctx, latestSourceDelivery, arg.SessionID, arg.Path, arg.RootID)
+	var line_ranges string
+	err := row.Scan(&line_ranges)
+	return line_ranges, err
+}
+
 const listEvidenceRecords = `-- name: ListEvidenceRecords :many
 
 SELECT project_id, handle, kind, shape, fidelity, source_tool, path, root_id, url, line_ranges, content_blob_sha256, truncated, survey, superseded_by

@@ -1,7 +1,7 @@
-Reconcile the completed scout wave before deciding whether recon is deep enough.
+Reconcile the completed wave of read workers before deciding whether recon is deep enough.
 
 {% if topology_output %}
-**Scout evidence:**
+**What the read workers found:**
 {{ topology_output }}
 {% endif %}
 

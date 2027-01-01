@@ -1,1 +1,1 @@
-Skill `{{ skill_name }}` fits this work.{% if profile_has_skills_read %} Read it with `skills_read({"need":"{{ skill_name }}"})` before continuing if its procedure applies; it grants no tools or permissions.{% endif %}
+{% if procedure_above %}Skill `{{ skill_name }}` also matches the words of this request. Its procedure stands above.{% else %}Skill `{{ skill_name }}` matches the words of this request. If its procedure applies and you have not read it, read it under that name before doing the work; it grants no tools or permissions.{% endif %}

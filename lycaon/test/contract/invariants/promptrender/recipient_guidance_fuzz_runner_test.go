@@ -1295,7 +1295,7 @@ func runWorkerInjectTwoTurnFuzzCheck(
 			case "worker-leg":
 				out, rErr = inject.RenderWorkerLegInject(ctx, bundle.injRender, auth.Reader, sessID, inject.WorkerLegContext{
 					LegID: "leg-fuzz", AgentType: st.AgentID, WorkflowID: "implement", PhaseID: "execute",
-					LegTools: auth.Offered, Checklist: []string{"Verify slice"},
+					Checklist: []string{"Verify slice"},
 				})
 			case "worker-task-assignment":
 				atts := []promptattach.ForwardedAttachment{
@@ -1316,7 +1316,6 @@ func runWorkerInjectTwoTurnFuzzCheck(
 					WorkerName:  "w-fuzz",
 					AgentType:   st.AgentID,
 					HasGit:      st.HasGit,
-					Charter:     api.WorkerTaskCharter{Goal: "Inspect assigned slice", DoneWhen: []string{"Verified"}},
 					Scope:       api.TaskScope{Mode: mode, Paths: []string{"internal/a/**"}},
 					Attachments: atts,
 				})

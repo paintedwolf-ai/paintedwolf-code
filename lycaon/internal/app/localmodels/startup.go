@@ -81,8 +81,10 @@ func start(ctx context.Context, fixture bool, generation configlayout.Generation
 		result.Issue = errors.New("local generation adapter is unavailable")
 		return result
 	}
-	// Memory the host cannot read is zero, which no model fits.
-	memory, _ := hostos.Host{}.PhysicalMemory(ctx)
+	memory, err := hostos.Host{}.PhysicalMemory(ctx)
+	if err != nil {
+		memory = 0 // no model fits
+	}
 	result.Runtime, result.Issue = Build(ctx, Options{Store: result.Store,
 		Binary: binary, MetalLibrary: metal,
 		Authority:   authorityPath,

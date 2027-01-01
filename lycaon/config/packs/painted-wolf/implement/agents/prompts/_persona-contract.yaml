@@ -9,8 +9,6 @@ agents:
     playbook_ids: [worker-leg-default, implement-addenda]
     must_substrings_rendered:
       - "DOOM_LOOP"
-      - "Assignment tools"
-      - "SUBAGENT_MISCONFIGURED"
       - text: "Stale-training check"
         without_web_search: "External facts:"
       - "web_search"

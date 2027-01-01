@@ -220,7 +220,7 @@ func (r recoveredOwedResult) show(ctx context.Context, sessionID string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := owedresults.CloseTx(ctx, tx, sessionID, owedresults.ClosedByOpening, "message", []owedresults.Occurrence{r.job}); err != nil {
+	if _, err := owedresults.CloseTx(ctx, tx, sessionID, "message", []owedresults.Occurrence{r.job}); err != nil {
 		return errors.Join(err, tx.Rollback())
 	}
 	return tx.Commit()

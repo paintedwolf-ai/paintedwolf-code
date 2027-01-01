@@ -13,7 +13,7 @@ what: The program produced {{ paintedwolf.count }} documents from the single doc
 cause: The program emits several values, for example by iterating with `.[]` or using `,` at the top level.
 why: A single document written back as a stream would change what the file is.
 fix: Update the document inside one expression, for example `.items |= map(...)` instead of `.items[] | ...`.
-instead: Branch on Code; make the program return one document
+instead: Make the program return one document
 x-paintedwolf-scenarios:
   - id: default
     vars:

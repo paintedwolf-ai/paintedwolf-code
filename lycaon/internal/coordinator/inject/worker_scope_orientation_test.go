@@ -41,7 +41,6 @@ func TestRenderWorkerTaskAssignmentIncludesFileOrientation(t *testing.T) {
 		Reader:      testWorkerReader(t),
 		SessionID:   "sess-inject-test",
 		ProjectDir:  dir,
-		Charter:     testWorkerCharter("Tune velocity integration in game.py"),
 		AgentType:   "implementer",
 		WorkerJobID: "job-game-1",
 		Scope:       api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"game.py"}},
@@ -87,7 +86,6 @@ func TestRenderWorkerTaskAssignmentSurvivesSymbolRichScopeFile(t *testing.T) {
 		Reader:      testWorkerReader(t),
 		SessionID:   "sess-bounded",
 		ProjectDir:  dir,
-		Charter:     testWorkerCharter("Audit the lockfile"),
 		AgentType:   "security-reviewer",
 		WorkerJobID: "job-bounded-1",
 		Scope:       api.TaskScope{Mode: api.TaskScopeModeRead, Paths: []string{"package-lock.json"}},
@@ -104,23 +102,15 @@ func TestBuildWorkerTaskAssignmentDataBoundsModelAuthoredLists(t *testing.T) {
 	for i := range paths {
 		paths[i] = fmt.Sprintf("src/pkg%03d", i)
 	}
-	facts := make([]string, 30)
-	for i := range facts {
-		facts[i] = fmt.Sprintf("fact %d", i)
-	}
 	data := BuildWorkerTaskAssignmentData(t.Context(), WorkerTaskAssignmentInput{
 		SessionID:   "sess-bounds",
 		ProjectDir:  t.TempDir(),
-		Charter:     api.WorkerTaskCharter{Goal: "g", DoneWhen: []string{"d"}, KnownFacts: facts},
 		AgentType:   "explorer",
 		WorkerJobID: "job-bounds",
 		Scope:       api.TaskScope{Mode: api.TaskScopeModeRead, Paths: paths},
 	})
 	if len(data.ScopePaths) != MaxScopePaths {
 		t.Fatalf("ScopePaths = %d, want %d", len(data.ScopePaths), MaxScopePaths)
-	}
-	if len(data.Charter.KnownFacts) != len(facts) {
-		t.Fatalf("KnownFacts = %d, want %d (charter shown whole)", len(data.Charter.KnownFacts), len(facts))
 	}
 	if len(data.Elisions) != 1 {
 		t.Fatalf("Elisions = %v, want one note for shortened scope paths", data.Elisions)
@@ -133,7 +123,6 @@ func TestRenderWorkerTaskAssignmentCarriesRecordedVerdicts(t *testing.T) {
 		Reader:      testWorkerReader(t),
 		SessionID:   "sess-verdicts",
 		ProjectDir:  t.TempDir(),
-		Charter:     testWorkerCharter("Challenge the claims recorded under evidence_key survey_claims"),
 		AgentType:   "skeptic",
 		WorkerJobID: "job-skeptic-1",
 		Scope:       api.TaskScope{Mode: api.TaskScopeModeRead, Paths: []string{"src"}},
@@ -160,7 +149,6 @@ func TestRenderWorkerTaskAssignmentOmitsTheVerdictBlockWhenNoneRecorded(t *testi
 		Reader:      testWorkerReader(t),
 		SessionID:   "sess-no-verdicts",
 		ProjectDir:  t.TempDir(),
-		Charter:     testWorkerCharter("Survey the attack surface"),
 		AgentType:   "security-reviewer",
 		WorkerJobID: "job-survey-1",
 		Scope:       api.TaskScope{Mode: api.TaskScopeModeRead, Paths: []string{"src"}},
@@ -187,7 +175,6 @@ func TestBuildWorkerTaskAssignmentDataBoundsRecordedVerdicts(t *testing.T) {
 	data := BuildWorkerTaskAssignmentData(t.Context(), WorkerTaskAssignmentInput{
 		SessionID:        "sess-verdict-bounds",
 		ProjectDir:       t.TempDir(),
-		Charter:          api.WorkerTaskCharter{Goal: "g", DoneWhen: []string{"d"}},
 		AgentType:        "skeptic",
 		WorkerJobID:      "job-bounds",
 		RecordedVerdicts: verdicts,

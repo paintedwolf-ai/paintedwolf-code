@@ -293,24 +293,20 @@ func checkWW04CoordinatorWatchSurface(t *testing.T) {
 	if len(cat.SurfaceIDs()) == 0 {
 		t.Fatal("expected non-empty coordinator surface catalog")
 	}
-	managedCount := 0
 	floorWatchCount := 0
 	for _, surfaceID := range cat.SurfaceIDs() {
-		planWithRoot, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: surfaceID}, 1)
+		plan, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: surfaceID}, 1)
 		testutil.FailErr(t, "CompileToolPlan "+surfaceID, err)
-		if planWithRoot.Immediate("watch") {
-			floorWatchCount++
+		if !plan.Immediate("watch") {
+			continue
 		}
-		if surface.AllowsWatchManagement(surfaceID) {
-			managedCount++
-			promoted := planWithRoot.Promote("watch_control")
-			if !promoted.Immediate("watch_control") {
-				t.Fatalf("surface %s allows watch management but Promote(watch_control) did not make it immediate", surfaceID)
-			}
+		floorWatchCount++
+		if !plan.Immediate("watch_control") {
+			t.Fatalf("surface %s starts watches and does not offer watch_control", surfaceID)
 		}
 	}
-	if managedCount == 0 || floorWatchCount == 0 {
-		t.Fatalf("expected non-zero managed (%d) and floor watch (%d) coordinator surfaces", managedCount, floorWatchCount)
+	if floorWatchCount == 0 {
+		t.Fatal("no coordinator surface offers watch")
 	}
 }
 
