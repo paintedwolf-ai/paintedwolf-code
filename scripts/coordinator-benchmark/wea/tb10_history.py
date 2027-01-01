@@ -3,6 +3,7 @@
 from uuid import uuid4
 
 import plan_rows
+import record_rows
 from capture_storage import ledger_path
 from vocab_catalog import require_declared_members
 from harness_requests import source_restore_request, source_write_request
@@ -15,8 +16,9 @@ from wea.tb06_sidecar_runner import (
     _finish_turn_text,
     _http_call,
     _run_agent_edit_turn,
-    _run_write_worker_edit,
 )
+
+from wea.worker_steps import run_write_worker
 
 
 TARGET = "worker_target.txt"
@@ -68,19 +70,19 @@ def exercise_landed_history(app, project, session_id, project_id, root_id, varia
     app.request(prompts, {"operation_id": str(uuid4()), "text": prompt})
     capture(_wait_pending(app, session_id))
     _send_tool_call(app, session_id, "command", plan_rows.add(progress))
-    worker = _run_write_worker_edit(
+    worker = run_write_worker(
         app, db, session_id, goal=f"Edit {TARGET}", scope_paths=[TARGET], worker_name="tb10-history",
         commands=[f"cat {TARGET}", f"edit --path {TARGET} --old-string 'pre-landing line' --new-string 'worker landed line'"],
     )
     handle = worker.get("result_handle")
     checks = {"baseline_version_recorded": bool(baseline), "worker_result_recorded": bool(handle)}
     facts = {"history_checks": checks, "worker_job_id": worker.get("job_id"), "worker_result_id": handle,
-             "baseline_edit_code": _extract_refusal_code(baseline_edit), "worker_dispatch_code": worker.get("task_code")}
+             "baseline_edit_code": _extract_refusal_code(baseline_edit), "worker_dispatch_code": worker.get("start_code")}
     if not handle:
         return facts
 
     before_landing = hash_file(path)["sha256"]
-    _, promotion, request = _send_tool_call(app, session_id, "promote_overlay", {"overlay_id": handle})
+    _, promotion, request = _send_tool_call(app, session_id, "command", record_rows.land(handle))
     capture(request)
     _complete_progress(app, session_id, progress)
     _finish_turn_text(app, session_id)

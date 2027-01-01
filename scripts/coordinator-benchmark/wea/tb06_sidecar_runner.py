@@ -36,15 +36,14 @@ if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
 import plan_rows
+import record_rows
 from capture_storage import config_directory, ledger_path
 from harness_requests import folder_removal_request
 from git_fixture import fixture_git
-from vocab_catalog import worker_unsuccessful
 from wea.evidence_records import RewindRequest
 from wea.checker import check_evidence, record_family_verdict
-from wea.worker_runs import command_observation, dispatched_job, settled_run, undispatched_run
+from wea.worker_steps import call_tool, run_write_worker
 from wea.observers import (
-    wait_child_session,
     EditsObserver,
     hash_file,
     hash_tree,
@@ -61,7 +60,7 @@ from wea.runner import (
     _resolve_engine_root,
     _save_json,
     _send_tool_call,
-    _wait_pending, _wait_tool_result,
+    _wait_pending,
 )
 from wea.tb06_history import (
     REQUIRED_E04_AUTHOR_KINDS,
@@ -72,8 +71,8 @@ from wea.tb06_history import (
     snapshot_rewind_boundary,
 )
 from harness_requests import (
-    complete_leg_request, editor_open_request, source_restore_request, source_transfer_request,
-    source_write_request, tool_call, worker_task,
+    editor_open_request, source_restore_request, source_transfer_request,
+    source_write_request,
 )
 from application_environment import sidecar_overrides
 
@@ -410,114 +409,6 @@ def _finish_session(app: Any, sid: str) -> None:
         pass
 
 
-def _park_wait(app: Any, sid: str, *, kind: str = "next_worker_done", timeout_ms: int = 60000) -> str:
-    req = _wait_pending(app, sid)
-    if "wait" not in (req.get("tools") or ()) and "request_tools" in (req.get("tools") or ()):
-        load_id = str(uuid.uuid4())
-        app.request(
-            "/harness/llm/respond",
-            {"id": req["id"], "tool_calls": [tool_call(load_id, "request_tools", {"need": "wait"})]},
-        )
-        _wait_tool_result(app, sid, load_id)
-        req = _wait_pending(app, sid)
-    call_id = str(uuid.uuid4())
-    app.request(
-        "/harness/llm/respond",
-        {
-            "id": req["id"],
-            "tool_calls": [
-                tool_call(call_id, "wait", {"timeout_ms": timeout_ms, "conditions": [{"kind": kind}]})
-            ],
-        },
-    )
-    return call_id
-
-
-def _settle_child_leg(
-    app: Any,
-    db_path: pathlib.Path,
-    child_sid: str,
-    job_id: str,
-    parent_sid: str,
-    *,
-    brief: str,
-) -> dict[str, Any]:
-    pend = _wait_pending(app, child_sid)
-    leg_res: dict[str, Any] = {}
-    if "complete_leg" in (pend.get("tools") or ()):
-        _, leg_res, _ = _send_tool_call(
-            app,
-            child_sid,
-            "complete_leg",
-            complete_leg_request(brief, [brief]),
-        )
-    else:
-        app.request("/harness/llm/respond", {"id": pend["id"], "content": brief})
-
-    def settled() -> bool:
-        p = app.request(f"/harness/llm/pending?session_id={urllib.parse.quote(child_sid)}")
-        if p.get("pending") and p.get("session_id") == child_sid:
-            app.request("/harness/llm/respond", {"id": p["id"], "content": brief})
-        row = _ro_one(db_path, "SELECT status, error FROM worker_jobs WHERE id=?", (job_id,))
-        if not row:
-            return False
-        if row["status"] == "complete":
-            return True
-        if worker_unsuccessful(row["status"]):
-            raise RuntimeError(f"worker job {job_id} ended in {row['status']}: {row['error']!r}")
-        return False
-
-    app.wait_for(settled, f"worker {job_id} settled", parent_sid)
-    return leg_res
-
-
-def _run_write_worker_edit(
-    app: Any,
-    db_path: pathlib.Path,
-    parent_sid: str,
-    *,
-    goal: str,
-    scope_paths: list[str],
-    commands: list[str],
-    worker_name: str,
-    brief: str = "Applied requested workspace update.",
-    checkpoint_policy: str | None = None,
-) -> dict[str, Any]:
-    _, task_res, _ = _send_tool_call(
-        app,
-        parent_sid,
-        "task",
-        worker_task(
-            "implementer", name=worker_name, goal=goal,
-            done_when=goal, mode="write", paths=scope_paths,
-        ),
-    )
-    job_id = dispatched_job(task_res)
-    task_code = _extract_refusal_code(task_res)
-    if not job_id:
-        return undispatched_run(task_res, task_code)
-    wait_id = _park_wait(app, parent_sid)
-    child_sid = wait_child_session(app, db_path, job_id, parent_sid)
-    cmd_results: list[dict[str, Any]] = []
-    for cmd in commands:
-        _, cres, _ = _send_tool_call(
-            app,
-            child_sid,
-            "command",
-            {"command": cmd},
-            checkpoint_policy=checkpoint_policy,
-        )
-        cmd_results.append(command_observation(cmd, cres, _extract_refusal_code(cres)))
-    leg_res = _settle_child_leg(app, db_path, child_sid, job_id, parent_sid, brief=brief)
-    _wait_tool_result(app, parent_sid, wait_id)
-    hrow = _ro_one(db_path, "SELECT id FROM worker_results WHERE worker_job_id=? ORDER BY created_at DESC LIMIT 1", (job_id,))
-    handle = str(hrow["id"]) if hrow and hrow.get("id") else ""
-    return settled_run(
-        job_id=job_id, child_sid=child_sid, worker_name=worker_name,
-        result_handle=handle, task_res=task_res, cmd_results=cmd_results, leg_res=leg_res,
-    )
-
-
 def _drive_e04_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
     branch = (slot.params or {})["branch"]
     author = (slot.params or {})["author"]
@@ -602,7 +493,7 @@ def _drive_e04_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
                 _start_coordinator_turn(f"Spawn worker for {slot.slot_id} isolation witness.")
                 worker_bytes = b"line1-base\nline2-worker-iso\n"
                 expected_worker_sha = sha256_bytes(worker_bytes)
-                worker_run = _run_write_worker_edit(
+                worker_run = run_write_worker(
                     app,
                     db_path,
                     session_id,
@@ -638,7 +529,7 @@ def _drive_e04_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
                 _start_coordinator_turn(f"Spawn worker-agent for {slot.slot_id}.")
                 worker_bytes = b"line1-base\nline2-agent-wb\n"
                 expected_worker_sha = sha256_bytes(worker_bytes)
-                worker_run = _run_write_worker_edit(
+                worker_run = run_write_worker(
                     app,
                     db_path,
                     session_id,
@@ -676,7 +567,7 @@ def _drive_e04_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
             _start_coordinator_turn(f"Spawn real write worker for {slot.slot_id}.")
             worker_bytes = b"line1-base\nline2-worker\n"
             expected_worker_sha = sha256_bytes(worker_bytes)
-            worker_run = _run_write_worker_edit(
+            worker_run = run_write_worker(
                 app,
                 db_path,
                 session_id,
@@ -701,7 +592,7 @@ def _drive_e04_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
             worker_bytes = b"line1-base\nline2-landed_worker\n"
             expected_worker_sha = sha256_bytes(worker_bytes)
             expected_disk_sha = expected_worker_sha
-            worker_run = _run_write_worker_edit(
+            worker_run = run_write_worker(
                 app,
                 db_path,
                 session_id,
@@ -714,13 +605,7 @@ def _drive_e04_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
                 ],
             )
             handle = worker_run.get("result_handle", "")
-            _, prom_res, _ = _send_tool_call(
-                app,
-                session_id,
-                "promote_overlay",
-                {"overlay_id": handle},
-            )
-            prom_code = _extract_refusal_code(prom_res)
+            _, prom_res, prom_code = call_tool(app, session_id, "command", record_rows.land(handle))
             typed_result.update({
                 "job_id": worker_run.get("job_id", ""),
                 "result_handle": handle,
@@ -738,7 +623,7 @@ def _drive_e04_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
             if branch == "worker_branch":
                 _start_coordinator_turn(f"Spawn worker running shell command for {slot.slot_id}.")
                 expected_worker_sha = sha256_bytes(cmd_bytes)
-                worker_run = _run_write_worker_edit(
+                worker_run = run_write_worker(
                     app,
                     db_path,
                     session_id,
@@ -751,12 +636,7 @@ def _drive_e04_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
                 handle = worker_run.get("result_handle", "")
                 preview_content = ""
                 if handle:
-                    _, prev_res, _ = _send_tool_call(
-                        app,
-                        session_id,
-                        "preview_overlay",
-                        {"overlay_id": handle},
-                    )
+                    _, prev_res, _ = call_tool(app, session_id, "command", record_rows.changes(handle))
                     preview_content = str(prev_res.get("content") or "")
                 worker_read_status = 0
                 worker_read_sha = ""
@@ -827,7 +707,7 @@ def _drive_e04_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
                 _start_coordinator_turn(f"Spawn worker for {slot.slot_id} external isolation witness.")
                 worker_bytes = b"line1-base\nline2-worker-ext-iso\n"
                 expected_worker_sha = sha256_bytes(worker_bytes)
-                worker_run = _run_write_worker_edit(
+                worker_run = run_write_worker(
                     app,
                     db_path,
                     session_id,
@@ -1736,7 +1616,7 @@ def _drive_e07_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
         label = "Edit b.txt only on a worker branch"
         _send_tool_call(app, session_id, "command", plan_rows.add(label))
         try:
-            worker = _run_write_worker_edit(
+            worker = run_write_worker(
                 app, db_path, session_id, goal=label, scope_paths=["b.txt"],
                 worker_name="e07-isolated-mark",
                 commands=["cat b.txt", 'edit --path b.txt --old-string "two" --new-string "two-worker"'],

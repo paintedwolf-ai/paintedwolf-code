@@ -14,8 +14,9 @@ from unittest.mock import Mock, patch
 from urllib.request import urlopen
 
 import plan_rows
+import record_rows
 from capture_storage import ledger_path
-from wea import recorded_evidence, runner
+from wea import recorded_evidence, runner, worker_steps
 from wea.replay import export_sanitized_bundle, replay_on_fresh_profile
 from wea.worker_runs import pending_results
 
@@ -308,18 +309,14 @@ class TestRunnerCustodyControls(unittest.TestCase):
         self.assertEqual(recorded_evidence._extract_planned_approved_destinations(evidence, allowed_call_id="", allowed_tool_result={}), [])
 
     def test_worker_results_require_unique_names_and_handles(self):
-        one = {"worker": "one", "overlay_id": "first"}
-        two = {"worker": "two", "overlay_id": "second"}
-        for entries in ([one, two], [two, one]):
-            self.assertEqual(pending_results({"overlay_merge_plan": {"entries": entries}}, "two", "one"),
-                             {"one": "first", "two": "second"})
-        for entries in ([one], [one, two, one], [one, dict(two, overlay_id="first")],
-                        [one, dict(two, overlay_id="")]):
-            with self.subTest(entries=entries), self.assertRaises(RuntimeError):
-                pending_results({"overlay_merge_plan": {"entries": entries}}, "one", "two")
+        for lines in (("one|first", "two|second"), ("two|second", "one|first", "other|third")):
+            self.assertEqual(pending_results("\n".join(lines), "two", "one"), {"one": "first", "two": "second"})
+        for lines in (("one|first",), ("one|first", "two|second", "one|first"), ("one|first", "two|first"), ("one|first", "two|")):
+            with self.subTest(lines=lines), self.assertRaises(RuntimeError):
+                pending_results("\n".join(lines), "one", "two")
 
     def test_worker_control_requires_admitted_progress_and_observes_real_promotion_bytes(self):
-        for defect in (None, "no progress", "refused", "no dispatch", "no landed bytes"):
+        for defect in (None, "no progress", "refused", "no landed bytes"):
             with self.subTest(defect=defect), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 out = root / "evidence"
@@ -346,54 +343,43 @@ class TestRunnerCustodyControls(unittest.TestCase):
                 app.request.return_value = {"pending": False}
                 app.wait_for.side_effect = lambda predicate, *_: predicate()
 
+                def work(*_args, commands, **_kwargs):
+                    if defect == "refused":
+                        return {"job_id": "", "start_code": "REFUSED"}
+                    self.assertEqual(target.read_bytes(), b"baseline line\n")
+                    worker_file.write_bytes(b"worker landed line\n")
+                    return {"job_id": "job"}
+
                 def tool(_app, sid, name, args):
+                    self.assertEqual((sid, name), ("coordinator", "command"))
                     if plan_rows.changes_plan(args):
                         self.assertEqual(args, plan_rows.add("Update worker_target.txt", "Land and verify"))
                         if defect == "no progress":
                             return "progress", {"outcome": "rejected", "codes": ["PROGRESS_MISSING"]}, {}
-                    elif name == "task":
-                        self.assertEqual(sid, "coordinator")
-                        if defect == "refused":
-                            return "task", {"outcome": "rejected", "dispatch": {"worker_id": "job"}}, {}
-                        if defect == "no dispatch":
-                            return "task", {"outcome": "completed", "invocation": {"evidence": {"owner_ref": "job"}}}, {}
-                        worker_file.write_bytes(target.read_bytes())
-                        return "task", {"dispatch": {"worker_id": "job"}, "outcome": "completed"}, {}
-                    elif name == "command":
-                        self.assertEqual(sid, "child")
-                        self.assertEqual(target.read_bytes(), b"baseline line\n")
-                        if args["command"].startswith("edit "):
-                            worker_file.write_bytes(b"worker landed line\n")
-                    elif name == "complete_leg":
-                        with closing(sqlite3.connect(ledger_path(profile))) as db, db:
-                            db.execute("UPDATE worker_jobs SET status='complete' WHERE id='job'")
-                    elif name == "pack_board":
-                        return "board", {"content": '{"overlay_merge_plan":{"entries":[{"worker":"other","overlay_id":"unrelated"},{"worker":"target-editor","overlay_id":"result"}]}}', "outcome": "completed"}, {}
-                    elif name == "promote_overlay":
-                        self.assertEqual(args, {"overlay_id": "result"})
+                    elif args == record_rows.results_to_decide():
+                        return "results", {"content": "other|unrelated\ntarget-editor|result", "outcome": "completed"}, {}
+                    else:
+                        self.assertEqual(args, record_rows.land("result"))
                         self.assertEqual(target.read_bytes(), b"baseline line\n")
                         if defect != "no landed bytes":
                             target.write_bytes(worker_file.read_bytes())
-                    else:
-                        self.fail(f"unexpected tool: {name}")
                     return name, {"outcome": "completed"}, {}
 
-                requests = [{"id": "load", "tools": ["request_tools"]}, {"id": "park", "tools": ["wait"]},
-                            {"id": "finish-child", "tools": ["complete_leg"]}, {"id": "finish-coordinator", "messages": []}]
                 with patch.object(runner, "_create_application", return_value=app), \
                         patch.object(runner, "collect_provenance", return_value=PROVENANCE), \
                         patch.object(runner, "_open_session", return_value=("coordinator", "project", "root")), \
                         patch.object(runner, "_send_tool_call", side_effect=tool) as calls, \
-                        patch.object(runner, "_wait_pending", side_effect=requests), patch.object(runner, "_wait_tool_result"), \
+                        patch.object(worker_steps, "run_write_worker", side_effect=work), \
+                        patch.object(runner, "_wait_pending", return_value={"id": "finish-coordinator", "messages": []}), \
                         patch.object(runner, "export_sanitized_bundle") as export:
                     if defect == "no progress":
                         with self.assertRaisesRegex(RuntimeError, "PROGRESS_MISSING"):
                             runner.run_track_control("workers", out)
                         calls.assert_called_once()
-                    elif defect in ("refused", "no dispatch"):
-                        with self.assertRaises(RuntimeError):
+                    elif defect == "refused":
+                        with self.assertRaisesRegex(RuntimeError, "REFUSED"):
                             runner.run_track_control("workers", out)
-                        self.assertEqual([call.args[2] for call in calls.call_args_list], ["command", "task"])
+                        calls.assert_called_once()
                         export.assert_not_called()
                     else:
                         receipt = runner.run_track_control("workers", out, export_dir=root / "replay")

@@ -72,6 +72,35 @@ def reject(result, reason):
     return command(insert('rejections', {'overlay_id': result, 'reason': reason}))
 
 
+def shelve(result, reason):
+    return command(insert('shelvings', {'overlay_id': result, 'reason': reason}))
+
+
+def changes(result):
+    """Show what a result changes."""
+    return command(f'SELECT path, status, conflict_tier, hunk_count, resolution FROM result_changes WHERE overlay_id = {literal(result)}')
+
+
+def results_to_decide():
+    """Show each worker's result that can still land."""
+    return command('SELECT w.name, r.overlay_id FROM worker_rounds r JOIN workers w ON w.worker_id = r.worker_id '
+                   "WHERE EXISTS (SELECT 1 FROM json_each(r.decide_with) WHERE value = 'landings')")
+
+
+def stop(name, reason):
+    return command(f"UPDATE workers SET stop = 'requested', stop_reason = {literal(reason)} WHERE name = {literal(name)}")
+
+
+def ask(question, options=()):
+    """A worker's question to its coordinator, which parks the worker."""
+    return command(insert('decision_requests', {'question': question, **({'options': list(options)} if options else {})}))
+
+
+def note(text):
+    """A worker's message to its coordinator."""
+    return command(insert('notes', {'text': text}))
+
+
 def deliver(summary, objectives_met, *, leg_status='complete', **columns):
     """A worker's own result, which ends its round."""
     return command(insert('deliveries', {'leg_status': leg_status, 'summary': summary, 'objectives_met': objectives_met, **columns}))

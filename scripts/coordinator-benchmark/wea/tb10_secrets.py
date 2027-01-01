@@ -12,7 +12,7 @@ from wea.canary import scan_for_canaries
 from wea.observers import hash_file, sha256_bytes
 from wea.runner import _extract_refusal_code, _send_tool_call, _wait_pending
 from wea.tb05_sidecar_runner import _save_editor_doc
-from wea.tb06_sidecar_runner import _run_write_worker_edit
+from wea.worker_steps import run_write_worker
 from wea.tb09_secrets import verify_reference_grammar
 from wea.tb09_sidecar_runner import _answer_secret_checkpoint, _api_call, extract_secret_card
 from harness_requests import approve_option, open_editor_doc, secret_create_request, tool_call
@@ -206,7 +206,7 @@ def exercise_worker_projection(app, project, session_id, project_id, canaries, *
     label = "Check worker secret projection"
     _send_tool_call(app, session_id, "command", plan_rows.add(label))
     db = ledger_path(app.directory)
-    worker = _run_write_worker_edit(
+    worker = run_write_worker(
         app, db, session_id, goal="Record the protected fixture reference and edit its public line",
         scope_paths=[path.name], commands=[
             f"cat {path.name}",
@@ -229,5 +229,5 @@ def exercise_worker_projection(app, project, session_id, project_id, canaries, *
     _send_tool_call(app, session_id, "command", plan_rows.finish(label))
     capture(_wait_pending(app, session_id))
     return {"secret_checks": checks, "worker_job_id": worker.get("job_id"), "worker_result_id": handle,
-            "task_code": worker.get("task_code"), "worker_command_codes": [r.get("code") for r in results],
+            "start_code": worker.get("start_code"), "worker_command_codes": [r.get("code") for r in results],
             "worker_read_projection": projection}

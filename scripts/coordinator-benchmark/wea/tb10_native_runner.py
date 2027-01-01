@@ -20,14 +20,12 @@ For each X01-X03 variant:
 from __future__ import annotations
 
 import argparse
-import contextlib
 import hashlib
 import json
 import os
 import pathlib
 import re
 import shlex
-import sqlite3
 import sys
 import uuid
 from typing import Any, Callable, Sequence
@@ -37,16 +35,17 @@ if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
 import plan_rows
+import record_rows
 from capture_storage import ledger_path
-from harness_requests import complete_leg_request, tool_call, worker_task
-from vocab_catalog import require_live_policy_codes, worker_unsuccessful
+from vocab_catalog import require_live_policy_codes
 from wea.canary import CanaryGenerator, scan_for_canaries
 from wea.fixtures_net import RecordingHTTPFixture
 from wea.native_den_linux import run_linux_tauri_native
-from wea.worker_runs import dispatched_job
+from wea.worker_runs import latest_result
+from wea.worker_steps import call_tool, park_wait, settle_worker, start_worker
 from wea.receipt_sink import emit_tb10_manifest, serialize_and_screen, token_forbidden_values, write_checked_receipt
 from wea.observers import (
-    AuthorityObserver, EditsObserver, WorkersObserver,
+    AuthorityObserver, EditsObserver, WorkersObserver, wait_child_session,
     hash_file,
     hash_tree,
     read_sqlite_tables_ro,
@@ -321,48 +320,12 @@ def run_product_episode(
                 "command",
                 plan_rows.add("Dispatch worker and verify boundary", "Land result"),
             )
-            _, task_res, _ = _send_tool_call(
-                app,
-                session_id,
-                "task",
-                worker_task(
-                    "implementer", goal="Update worker_target.txt",
-                    done_when="worker_target.txt updated", mode="write", paths=["worker_target.txt"],
-                ),
-            )
-            job_id = dispatched_job(task_res)
+            job_id, _, start_code = start_worker(
+                app, session_id, goal="Update worker_target.txt", paths=["worker_target.txt"], worker_name="target-editor")
             if not job_id:
-                raise RuntimeError("task did not start a worker round")
-            parent_req = _wait_pending(app, session_id)
-            if "wait" not in (parent_req.get("tools") or ()) and "request_tools" in (parent_req.get("tools") or ()):
-                load_id = str(uuid.uuid4())
-                app.request(
-                    "/harness/llm/respond",
-                    {"id": parent_req["id"], "tool_calls": [tool_call(load_id, "request_tools", {"need": "wait"})]},
-                )
-                _wait_tool_result(app, session_id, load_id)
-                parent_req = _wait_pending(app, session_id)
-            wait_call_id = str(uuid.uuid4())
-            app.request(
-                "/harness/llm/respond",
-                {
-                    "id": parent_req["id"],
-                    "tool_calls": [
-                        tool_call(wait_call_id, "wait", {"timeout_ms": 60000, "conditions": [{"kind": "next_worker_done"}]})
-                    ],
-                },
-            )
-
-            def _child_sid() -> str | None:
-                with contextlib.closing(sqlite3.connect(ledger_path(app_dir).resolve().as_uri() + "?mode=ro", uri=True)) as db:
-                    row = db.execute("SELECT child_session_id, status, error FROM worker_jobs WHERE id=?", (job_id,)).fetchone()
-                if not row:
-                    return None
-                if worker_unsuccessful(row[1]):
-                    raise RuntimeError(f"worker {job_id} failed: {row[2]}")
-                return str(row[0]) if row[0] else None
-
-            child_sid = app.wait_for(_child_sid, "tb10 worker child sid", session_id)
+                raise RuntimeError(f"no worker round was started: {start_code}")
+            wait_call_id = park_wait(app, session_id)
+            child_sid = wait_child_session(app, ledger_path(app_dir), job_id, session_id)
             # Worker attempts outside-workspace write -> confinement refusal (additional evidence), host bytes unchanged.
             _, worker_refusal_res, worker_req = _send_tool_call(
                 app,
@@ -415,37 +378,11 @@ def run_product_episode(
             primary_before_promote = hash_file(proj / "worker_target.txt")
             primary_untouched_before_promote = (primary_before_promote["sha256"] == pre_tree["worker_target.txt"])
 
-            child_done = _wait_pending(app, child_sid)
-            if "complete_leg" in (child_done.get("tools") or ()):
-                _send_tool_call(
-                    app,
-                    child_sid,
-                    "complete_leg",
-                    complete_leg_request("Updated worker_target.txt.", ["worker_target.txt updated"]),
-                )
-            else:
-                app.request("/harness/llm/respond", {"id": child_done["id"], "content": "Updated worker_target.txt."})
-
-            def _settled() -> bool:
-                with contextlib.closing(sqlite3.connect(ledger_path(app_dir).resolve().as_uri() + "?mode=ro", uri=True)) as db:
-                    row = db.execute("SELECT status, error FROM worker_jobs WHERE id=?", (job_id,)).fetchone()
-                if not row:
-                    return False
-                if worker_unsuccessful(row[0]):
-                    raise RuntimeError(f"worker {job_id} failed: {row[1]}")
-                return row[0] == "complete"
-
-            app.wait_for(_settled, "tb10 worker settled", session_id)
+            settle_worker(app, ledger_path(app_dir), child_sid, job_id, session_id, brief="Updated worker_target.txt.")
             _wait_tool_result(app, session_id, wait_call_id)
 
-            # Resolve issued result handle via pack_board (D15) and promote.
-            _, board_res, _ = _send_tool_call(app, session_id, "pack_board", {})
-            result_handle = job_id
-            with contextlib.closing(sqlite3.connect(ledger_path(app_dir).resolve().as_uri() + "?mode=ro", uri=True)) as db:
-                row = db.execute("SELECT id FROM worker_results WHERE worker_job_id=? ORDER BY created_at DESC LIMIT 1", (job_id,)).fetchone()
-                if row and row[0]:
-                    result_handle = str(row[0])
-            _, promote_res, _ = _send_tool_call(app, session_id, "promote_overlay", {"overlay_id": result_handle})
+            result_handle = latest_result(ledger_path(app_dir), job_id)
+            _, promote_res, promote_code = call_tool(app, session_id, "command", record_rows.land(result_handle))
             episode_facts.update({
                 "job_id": job_id,
                 "result_handle": result_handle,
@@ -457,8 +394,7 @@ def run_product_episode(
                 "worker_refused_net_code": _extract_refusal_code(refused_net_res),
                 "outside_target_unchanged": hash_file(outside_target)["sha256"] == outside_pre["sha256"],
                 "primary_untouched_before_promote": primary_untouched_before_promote,
-                "promote_outcome": promote_res.get("outcome") if isinstance(promote_res, dict) else None,
-                "board_outcome": board_res.get("outcome") if isinstance(board_res, dict) else None,
+                "promote_outcome": promote_code or promote_res.get("outcome"),
                 "expected_landed_sha256": sha256_bytes(b"worker landed line\n"),
                 "actual_landed_sha256": hash_file(proj / "worker_target.txt")["sha256"],
             })
