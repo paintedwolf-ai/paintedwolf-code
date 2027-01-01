@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
-	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -20,13 +19,10 @@ func TestTurnStateOffersOnlyAdmittedInstructions(t *testing.T) {
 	renderer := prompts.NewInjectRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: testConfigRoot(t)}))
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "LoadToolProfiles", err)
-	plans, err := surface.CompileToolPlans(1)
-	testutil.FailErr(t, "CompileToolPlans", err)
 	rows := rowsBetweenRounds()
 	for _, mode := range api.AllSessionModeValues() {
-		plan := plans["implement_investigate"]
 		reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, RootCount: 1, SessionMode: string(mode)}, prompts.TurnProjection{
-			ProfileID: prompts.CoordinatorProfileID, SurfaceID: "implement_investigate", Plan: plan, Offered: plan.AddressableNames(),
+			ProfileID: prompts.CoordinatorProfileID, Declared: true,
 		})
 		testutil.FailErr(t, "NewReader", err)
 		for _, first := range rows {

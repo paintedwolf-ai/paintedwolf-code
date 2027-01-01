@@ -411,7 +411,11 @@ func continuationRecordCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceC
 			source := map[string]any{"tool": "command", "handles": []string(nil), "message_id": "m-3"}
 			switch knobValue[int](knobs, set, "source") {
 			case 1:
-				source = map[string]any{"tool": "command", "handles": []string{"read#1"}, "message_id": "m-1"}
+				handle := "read#1"
+				if mints := auth.Reader.Mints(); mints["web"] && !mints["read"] {
+					handle = "web#1"
+				}
+				source = map[string]any{"tool": "command", "handles": []string{handle}, "message_id": "m-1"}
 			case 2:
 				source = map[string]any{"tool": "", "handles": []string(nil), "message_id": "m-4"}
 			}
