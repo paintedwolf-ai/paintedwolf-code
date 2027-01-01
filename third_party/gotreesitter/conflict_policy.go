@@ -384,10 +384,6 @@ func (p *Parser) deterministicConflictChoiceForDispatch(source []byte, s *glrSta
 		// block/declaration_list repetition shift that the designer-block
 		// boundedness tests were built around.
 		chosen, ok = csharpRepetitionShiftConflictChoice(p.language, tok, actions)
-	case "swift":
-		// Non-repetition: brace/type-expression and navigable-type reduce
-		// selection between distinct nonterminal interpretations.
-		chosen, ok = swiftBraceTypeExpressionConflictChoice(p.language, tok, currentState, actions)
 	case "kotlin":
 		// Non-repetition: suppresses the bundled table's spurious bodiless
 		// object_literal reduction (issue #93).
