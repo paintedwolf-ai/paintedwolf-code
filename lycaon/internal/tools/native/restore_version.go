@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
+	"github.com/lycaon/lycaon/internal/syntaxhealth"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -43,12 +44,6 @@ func restoreBranch(tctx tools.ToolContext, rootID string) sourcebranch.ID {
 }
 
 func (t *RestoreVersionTool) Run(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
-	var overrideErr error
-	ctx, overrideErr = tools.WithSyntaxOverride(ctx, args)
-	if overrideErr != nil {
-		return "", overrideErr
-	}
-
 	path, _ := args["path"].(string)
 	versionID, _ := args["version_id"].(string)
 	baseVersionID, _ := args["base_version_id"].(string)
@@ -320,6 +315,7 @@ func (t *RestoreVersionTool) restoreContent(
 			return "", err
 		}
 		captureFileEdit(tctx, resolved, textEdit{before: before, after: finalContent})
+		tctx.WroteText(ctx, resolved.Abs, syntaxhealth.BeforeText(before), finalContent)
 		afterSuccessfulMutationResolved(ctx, tctx, resolved)
 		receipt := fmt.Sprintf("Restored %s to version %s (%d bytes)", path, targetVersionID, len(finalContent))
 		if note := landed.note(); note != "" {

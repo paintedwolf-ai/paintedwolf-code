@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -502,16 +503,22 @@ func TestSubstituteWorktreeRoots_hasDeclaredBoundaries(t *testing.T) {
 		if strings.Contains(path, filepath.Join("internal", "project", "worktree_binding.go")) {
 			return nil
 		}
-		callers = append(callers, path)
 		_ = file
-		return nil
+		rel, err := filepath.Rel(root, path)
+		callers = append(callers, rel)
+		return err
 	})
 	testutil.FailErr(t, "walk", err)
-	if len(callers) != 3 {
-		t.Fatalf("SubstituteWorktreeRoots callers = %v want exactly 3", callers)
+	slices.Sort(callers)
+	// The store is below the session scope and reads inside its own transaction. It
+	// keeps the key of a file in a linked checkout that is gone, which the scope refuses.
+	want := []string{
+		filepath.Join("internal", "api", "requestscope", "session.go"),
+		filepath.Join("internal", "session", "scope", "service.go"),
+		filepath.Join("internal", "session", "store", "evidence_roots.go"),
+		filepath.Join("internal", "session", "transcript", "navigation_refs.go"),
 	}
-	joined := strings.Join(callers, "\n")
-	if !strings.Contains(joined, filepath.Join("scope", "service.go")) || !strings.Contains(joined, filepath.Join("requestscope", "session.go")) || !strings.Contains(joined, "navigation_refs.go") {
-		t.Fatalf("unexpected callers: %v", callers)
+	if !slices.Equal(callers, want) {
+		t.Fatalf("SubstituteWorktreeRoots callers = %v, want %v", callers, want)
 	}
 }

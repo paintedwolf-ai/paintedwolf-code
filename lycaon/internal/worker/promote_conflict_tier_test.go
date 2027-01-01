@@ -1,18 +1,20 @@
 package worker
 
 import (
-	"errors"
+	"bytes"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
-	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tooloutput"
-	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -137,17 +139,16 @@ func TestConflictMenuNamesWhatItCannotShow(t *testing.T) {
 				if hidden && got.Base+got.Primary+got.Branch != "" {
 					t.Errorf("%s: shows text beside a version it cannot show", state)
 				}
-				want := readyChoice("")
-				switch {
-				case unread:
-					want = readyChoiceUnread
-				case baseState == "large" || projectState == "large" || workerState == "large":
-					want = readyChoiceLarge
-				case opaque:
-					want = readyChoiceOpaque
-				}
-				if got.omitted != want {
-					t.Errorf("%s: omitted %v want %v", state, got.omitted, want)
+				for side, sideState := range map[string]string{"base": baseState, "project": projectState, "worker": workerState} {
+					for listed, wantState := range map[string]string{"could not read: ": "unread", "too large to show: ": "large"} {
+						names := slices.ContainsFunc(got.Summary, func(line string) bool {
+							list, ok := strings.CutPrefix(line, listed)
+							return ok && slices.Contains(strings.Split(list, ", "), side)
+						})
+						if names != (sideState == wantState) {
+							t.Errorf("%s: %q in %q", state, listed+side, got.Summary)
+						}
+					}
 				}
 				// The worker's change is told only against a base that is known.
 				told := !hidden && workerState == "read" && (baseState == "read" || baseState == "absent")
@@ -170,89 +171,79 @@ func TestConflictMenuNamesWhatItCannotShow(t *testing.T) {
 	}
 }
 
-func TestWholeFileChoicesLandReviewedBytes(t *testing.T) {
-	const worker = "worker change\n"
-	for reason, project := range map[readyChoice]string{
-		readyChoiceLarge:  strings.Repeat("p", promoteConflictMaxFileBytes+1),
-		readyChoiceOpaque: "p\x00p",
-	} {
-		actions := reason.actions()
-		if len(actions) != 3 {
-			t.Fatalf("%s actions %v", reason, actions)
-		}
-		for _, action := range actions {
-			t.Run(string(reason)+"/"+string(action), func(t *testing.T) {
-				r := newSharedFileResult(t, func(t *testing.T, file string) { writeProject(t, file, "base\n") }, workerWrites(worker), func(t *testing.T, file string) { writeProject(t, file, project) })
-				_, err := r.service.PreviewForSession(t.Context(), "parent", r.jobID, PromoteDetailHunks, nil)
-				testutil.FailErr(t, "preview", err)
-				promote := func(res api.WorkerPromoteResolution) error {
-					res.Path = sharedFile
-					_, err := r.service.PromoteOverlay(t.Context(), "parent", r.jobID, api.PromoteOverlayInput{Resolutions: []api.WorkerPromoteResolution{res}})
-					return err
-				}
-				err = promote(api.WorkerPromoteResolution{Action: api.WorkerPromoteResolutionActionKeepBoth, Content: "new text\n"})
-				var reject *toolrejection.ToolReject
-				if !errors.As(err, &reject) || reject.Code != policycode.OverlayPromoteResolutionsRequired || reject.Data["whole_file_count"] != 1 {
-					t.Fatalf("unexpected refusal %#v", err)
-				}
-				if choices, _ := reject.Data[string(reason)+"_file_choices"].([]string); len(choices) != 1 {
-					t.Fatalf("missing choices for %s: %v", reason, reject.Data)
-				}
-				testutil.FailErr(t, "land choice", promote(api.WorkerPromoteResolution{Action: action}))
-				got, err := os.ReadFile(r.file)
-				testutil.FailErr(t, "read landed file", err)
-				want := project
-				if action == api.WorkerPromoteResolutionActionKeepTheirs {
-					want = worker
-				}
-				if string(got) != want {
-					t.Fatalf("landed %d bytes, want %d", len(got), len(want))
-				}
-			})
-		}
+// Who changed a file decides whether it conflicts, whatever kind of content it
+// has. Only two different changes need text, to be merged.
+func TestWhoChangedAFileDecidesWhetherItConflicts(t *testing.T) {
+	kinds := map[string]func(version string) []byte{
+		"text":              func(version string) []byte { return []byte("version " + version + "\n") },
+		"binary":            func(version string) []byte { return []byte("\x89PNG\x00\n" + version + "\n\xff") },
+		"unknown encoding":  func(version string) []byte { return []byte("caf\xe9 " + version + "\n") },
+		"text with a mark":  func(version string) []byte { return []byte("\xef\xbb\xbfversion " + version + "\n") },
+		"larger than shown": func(version string) []byte { return []byte(strings.Repeat(version, promoteConflictMaxFileBytes+1)) },
 	}
-}
+	for kind, content := range kinds {
+		for _, base := range []string{"", "1"} {
+			branch, storage := t.TempDir(), t.TempDir()
+			if base != "" {
+				testutil.FailErr(t, "write base", os.WriteFile(filepath.Join(branch, "f"), content(base), 0o644))
+			}
+			blobs := sourceblob.New(filepath.Join(storage, "blobs"))
+			store := workspacebaseline.New(nil, blobs, filepath.Join(storage, "manifests"))
+			saved, err := store.Capture(t.Context(), "job", workspacebaseline.Branch([]projectroot.RootRef{{ID: "root", Path: branch, IsPrimary: true}}, branch))
+			testutil.FailErr(t, "capture baseline", err)
+			baseline, err := workspacebaseline.Open(t.Context(), saved, blobs)
+			testutil.FailErr(t, "open baseline", err)
+			pinned := kind != "larger than shown" || base == ""
+			for _, project := range []string{"", "1", "2"} {
+				for _, worker := range []string{"", "1", "2", "3"} {
+					state := kind + ": base " + base + ", project " + project + ", worker " + worker
+					var held promotePrimarySnapshot
+					if project != "" {
+						held = promotePrimarySnapshot{exists: true, content: content(project), mode: 0o644}
+					}
+					var left []byte
+					live := &liveLanding{mode: 0o644, worker: promotePrimarySnapshot{mode: 0o644}}
+					if worker != "" {
+						left = content(worker)
+						live.worker = promotePrimarySnapshot{exists: true, content: left, mode: 0o644}
+					}
+					got := assessFileContent(t.Context(), "f", baseline, held, live, left, worker != "")
 
-func TestMixedWholeFileChoicesStayWithTheirPath(t *testing.T) {
-	const other = "image.bin"
-	const opaque = "p\x00p"
-	checkpointPath := layeredfs.QualifiedPath{RootID: sharedPath.RootID, Rel: other}
-	r := newSharedFileResult(t, func(t *testing.T, file string) {
-		writeProject(t, file, "base\n")
-		writeProject(t, filepath.Join(filepath.Dir(file), other), "base\n")
-	}, func(t *testing.T, core *layeredfs.Core) {
-		workerWrites("worker\n")(t, core)
-		_, err := core.WriteFile(checkpointPath, []byte("worker\n"), 0644)
-		testutil.FailErr(t, "edit second file", err)
-	}, func(t *testing.T, file string) {
-		writeProject(t, file, strings.Repeat("x", promoteConflictMaxFileBytes+1))
-		writeProject(t, filepath.Join(filepath.Dir(file), other), opaque)
-	})
-	in := api.PromoteOverlayInput{Resolutions: []api.WorkerPromoteResolution{
-		{Path: sharedFile, Content: "not reviewed"}, {Path: other, Content: "not reviewed"},
-	}}
-	_, err := r.service.PromoteOverlay(t.Context(), "parent", r.jobID, in)
-	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != policycode.OverlayPromoteResolutionsRequired || reject.Data["whole_file_count"] != 2 {
-		t.Fatalf("expected both conflicts, got %#v", err)
-	}
-	for key, path := range map[string]string{"large_file_choices": sharedFile, "opaque_file_choices": other} {
-		choices, _ := reject.Data[key].([]string)
-		if len(choices) != 1 || !strings.Contains(choices[0], path) {
-			t.Fatalf("%s = %v, want only %s", key, choices, path)
-		}
-	}
-	in.Resolutions = []api.WorkerPromoteResolution{
-		{Path: sharedFile, Action: api.WorkerPromoteResolutionActionKeepTheirs},
-		{Path: other, Action: api.WorkerPromoteResolutionActionKeepOurs},
-	}
-	_, err = r.service.PromoteOverlay(t.Context(), "parent", r.jobID, in)
-	testutil.FailErr(t, "land both choices", err)
-	for path, want := range map[string]string{sharedFile: "worker\n", other: opaque} {
-		got, err := os.ReadFile(filepath.Join(filepath.Dir(r.file), path))
-		testutil.FailErr(t, "read landed version", err)
-		if string(got) != want {
-			t.Fatalf("landed %d bytes for %s, want %d", len(got), path, len(want))
+					lands := worker
+					switch {
+					case project == worker:
+						if !got.noop {
+							t.Errorf("%s: %+v, want nothing to do", state, got.conflict)
+						}
+						continue
+					case pinned && project == base:
+					case pinned && worker == base:
+						lands = project
+					default:
+						if !got.isConflict || got.landed != nil {
+							t.Errorf("%s: no conflict", state)
+						}
+						continue
+					}
+					if got.isConflict {
+						t.Errorf("%s: conflict %q, want %q to land", state, got.conflict.Reason, lands)
+						continue
+					}
+					switch {
+					case lands == "" && worker == "":
+						if !got.isDelete {
+							t.Errorf("%s: the deletion does not land", state)
+						}
+					case lands == "" || worker == "":
+						if !got.noop {
+							t.Errorf("%s: the project does not stay as it is", state)
+						}
+					case !bytes.Equal(got.landed, content(lands)):
+						t.Errorf("%s: other bytes land than %q", state, lands)
+					}
+				}
+			}
+			testutil.FailErr(t, "close baseline", baseline.Close())
 		}
 	}
 }

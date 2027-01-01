@@ -21,7 +21,6 @@ import (
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
-	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -57,7 +56,6 @@ func prepareMergeMutations(assessment PromoteAssessment) ([]promoteMutation, err
 		}
 		plan := promoteMutation{
 			path: path, live: assessment.live[path], original: append([]byte(nil), snapshot.content...),
-			originalSize: snapshot.size, originalSHA256: snapshot.sha256,
 			originalExists: snapshot.exists, originalMode: snapshot.mode,
 		}
 		if _, drop := deleted[path]; drop {
@@ -72,23 +70,7 @@ func prepareMergeMutations(assessment PromoteAssessment) ([]promoteMutation, err
 			}
 			continue
 		}
-		if result.SourcePath != "" {
-			plan.targetSourcePath = result.SourcePath
-			plan.targetSHA256 = result.SourceSHA256
-			plan.targetSize = result.SourceSize
-			plan.targetExists = true
-			plans = append(plans, plan)
-			continue
-		}
-		// A checkpoint holds the merged bytes themselves.
-		target := []byte(result.Content)
-		if assessment.checkpointID == "" {
-			var err error
-			if target, err = textfile.EncodeBounded(result.Content, result.Encoding, textfile.LimitsForRaw(promoteConflictMaxFileBytes)); err != nil {
-				return nil, err
-			}
-		}
-		plan.target = target
+		plan.target = []byte(result.Content)
 		plan.targetExists = true
 		plans = append(plans, plan)
 	}
@@ -462,11 +444,11 @@ func assessBoundCheckpointTask(ctx context.Context, svc *MergeService, sessionID
 		case checkpoint.ActionDelete:
 			out.DeletedPaths = append(out.DeletedPaths, rel)
 		case checkpoint.ActionWriteRegular, checkpoint.ActionReplaceDirWithRegular:
-			out.MergeResults = append(out.MergeResults, PromoteMergeResult{Path: rel, Content: string(ch.MergedBytes), Encoding: textfile.UTF8})
+			out.MergeResults = append(out.MergeResults, PromoteMergeResult{Path: rel, Content: string(ch.MergedBytes)})
 		case checkpoint.ActionHardLink:
 			if ch.HardLinkSource != nil {
 				if body, has := plannedBytes[*ch.HardLinkSource]; has {
-					out.MergeResults = append(out.MergeResults, PromoteMergeResult{Path: rel, Content: string(body), Encoding: textfile.UTF8})
+					out.MergeResults = append(out.MergeResults, PromoteMergeResult{Path: rel, Content: string(body)})
 				}
 			}
 		case checkpoint.ActionNoop, checkpoint.ActionMkdir, checkpoint.ActionReplaceWithDirectory, checkpoint.ActionSymlink:
@@ -521,7 +503,7 @@ func convertCheckpointConflict(store *checkpoint.Store, prim promotePrimarySnaps
 		switch {
 		case !read:
 			unread = append(unread, side)
-		case exceedsPromoteTextLimit(int64(len(body))):
+		case len(body) > promoteConflictMaxFileBytes:
 			tooLarge = append(tooLarge, side)
 		default:
 			value, ok := openPromoteText(body)
@@ -538,23 +520,12 @@ func convertCheckpointConflict(store *checkpoint.Store, prim promotePrimarySnaps
 		return ""
 	}
 	stored := func(side, sha string) string {
-		body, err := store.ReadBlobLimited(sha, promoteConflictMaxFileBytes)
-		if errors.Is(err, textfile.ErrRawTooLarge) {
-			tooLarge = append(tooLarge, side)
-			return ""
-		}
+		body, err := store.ReadBlob(sha)
 		return text(side, body, err == nil)
 	}
 	project := conf.TargetObservation.Kind == layeredfs.EntryRegular
 	if project {
-		switch {
-		case prim.unread:
-			unread = append(unread, "project")
-		case exceedsPromoteTextLimit(prim.size) || exceedsPromoteTextLimit(int64(len(prim.content))):
-			tooLarge = append(tooLarge, "project")
-		default:
-			out.Primary = text("project", prim.content, true)
-		}
+		out.Primary = text("project", prim.content, !prim.unread)
 	}
 	// A deleted path, a folder and a link have no content digest.
 	worker := conf.WorkerFinal.SHA256 != ""
@@ -579,15 +550,7 @@ func convertCheckpointConflict(store *checkpoint.Store, prim promotePrimarySnaps
 	if opaque && !shared && len(unread) == 0 {
 		out.Reason = api.WorkerPromoteReasonArtifact
 	}
-	switch {
-	case len(unread) > 0:
-		out.omitted = readyChoiceUnread
-	case len(tooLarge) > 0:
-		out.omitted = readyChoiceLarge
-	case opaque:
-		out.omitted = readyChoiceOpaque
-	}
-	if out.omitted != "" {
+	if opaque || len(unread)+len(tooLarge) > 0 {
 		out.Base, out.Primary, out.Branch = "", "", ""
 		return out
 	}

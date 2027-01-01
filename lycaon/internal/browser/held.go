@@ -315,7 +315,14 @@ func (h *HeldPage) actReport(ctx context.Context, results []json.RawMessage, mar
 }
 
 // Snapshot returns the universal {state, snapshot, log, artifact} without closing the page.
+// Its evidence is that of the document the page shows.
 func (h *HeldPage) Snapshot(ctx context.Context, opts SnapshotOpts) (CaptureResult, error) {
+	return h.snapshotWith(ctx, opts, (*pageEvidence).ofShownDocument)
+}
+
+func (h *HeldPage) snapshotWith(
+	ctx context.Context, opts SnapshotOpts, evidence func(*pageEvidence) PageEvidence,
+) (CaptureResult, error) {
 	if h == nil || h.Page == nil || h.Page.GetContext() == nil {
 		return CaptureResult{}, browserengine.Reject(policycode.BrowserUnavailable, map[string]any{"reason": "nil_page"})
 	}
@@ -332,7 +339,7 @@ func (h *HeldPage) Snapshot(ctx context.Context, opts SnapshotOpts) (CaptureResu
 		page,
 		CaptureRequest{Caption: caption, Selector: opts.Selector},
 		h, h.Width, h.Height,
-		h.Evidence.since(evidenceMark{}), nil, h.Projector, h.CaptureScope,
+		evidence(h.Evidence), nil, h.Projector, h.CaptureScope,
 	)
 	out.RoutesActive = h.drive.routes.len()
 	return out, err
@@ -486,7 +493,9 @@ func (h *HeldPage) captureDrive(ctx context.Context, req CaptureRequest) (Captur
 	if err != nil {
 		return CaptureResult{}, err
 	}
-	out, err := h.Snapshot(ctx, SnapshotOpts{Selector: req.Selector, Caption: req.Caption})
+	// The only result of a one-shot capture covers the whole drive, across every document it loaded.
+	wholeDrive := func(ev *pageEvidence) PageEvidence { return ev.since(evidenceMark{}) }
+	out, err := h.snapshotWith(ctx, SnapshotOpts{Selector: req.Selector, Caption: req.Caption}, wholeDrive)
 	if err != nil {
 		return CaptureResult{
 			ActionLog: report.Results,

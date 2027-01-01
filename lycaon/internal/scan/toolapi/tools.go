@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/policycode"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -76,7 +77,7 @@ func RegisterScanTools(reg *tools.DefaultRegistry, coord scanbase.ScanCoordinato
 		}
 		// A query answers for complete scans only.
 		for _, id := range drilldownStringSliceArg(args, "scan_ids") {
-			showScanEnd(tctx.Effects.Out, id, api.CodeScanStatusComplete)
+			tctx.Effects.Out.AddShownEnd(owedresults.KindScan.End(id))
 		}
 		return out, nil
 	}); err != nil {

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/personwait"
 	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -40,7 +41,7 @@ func WithCheckpointExecution(ctx context.Context, wait func(context.Context, str
 // WaitForCheckpoint polls until the checkpoint leaves pending, on WaitContext.
 // A poller that observes waits sees the whole blocked interval.
 func WaitForCheckpoint(ctx context.Context, poller checkpointPoller, checkpointID string) (result *CheckpointResponse, err error) {
-	defer beginHumanWait(ctx)()
+	defer personwait.Begin(ctx)()
 	if wait, ok := ctx.Value(checkpointExecutionKey{}).(func(context.Context, string) (func(context.Context) error, error)); ok {
 		resume, waitErr := wait(ctx, checkpointID)
 		if waitErr != nil {

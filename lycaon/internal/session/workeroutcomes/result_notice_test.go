@@ -50,13 +50,11 @@ func (f finishedTask) ReadTask(_ context.Context, id string) (*api.WorkerTask, b
 	return f.task, id == f.task.ID, nil
 }
 
-// EnvelopeForTerminal carries job identity, completion time, and digest ref,
+// EnvelopeForTerminal carries job identity and completion time,
 // without freezing worker_result at completion time.
 func TestTerminalEnvelopeCarriesIdentityNotFrozenResultNotice(t *testing.T) {
-	digests := workeroutcomes.NewDigests()
-	digests.Put("job-1", "digest-body")
 	finished := time.Date(2026, 12, 22, 14, 0, 0, 0, time.UTC)
-	results := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Digests: digests, Tasks: finishedTask{task: &api.WorkerTask{ID: "job-1", CompletedAt: &finished}}})
+	results := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Tasks: finishedTask{task: &api.WorkerTask{ID: "job-1", CompletedAt: &finished}}})
 	called := false
 	results.SetResultNotices(func(_ context.Context, jobID string) (*anchor.FinishedWorker, int, error) {
 		called = true
@@ -72,9 +70,6 @@ func TestTerminalEnvelopeCarriesIdentityNotFrozenResultNotice(t *testing.T) {
 	}
 	if env.CompletedAt == nil || !env.CompletedAt.Equal(finished) {
 		t.Fatalf("CompletedAt = %v, want the task's %v", env.CompletedAt, finished)
-	}
-	if env.WorkerDigest != "digest-body" {
-		t.Fatalf("WorkerDigest = %q, want %q", env.WorkerDigest, "digest-body")
 	}
 	if _, frozen := env.Vars["worker_result"]; frozen {
 		t.Fatalf("worker_result must not be stored in terminal envelope: %#v", env.Vars)

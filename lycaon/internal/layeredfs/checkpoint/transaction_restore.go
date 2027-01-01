@@ -1,8 +1,6 @@
 package checkpoint
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -134,14 +132,14 @@ func (txn *Transaction) captureRetainedTarget(slot string) (targetImage, error) 
 	if err != nil {
 		return targetImage{}, err
 	}
-	h := sha256.New()
-	if _, err := io.Copy(h, file); err != nil {
+	body, err := io.ReadAll(file)
+	if err != nil {
 		return targetImage{}, err
 	}
 	return targetImage{
 		Kind:     layeredfs.EntryRegular,
 		Mode:     info.Mode().Perm(),
-		SHA256:   hex.EncodeToString(h.Sum(nil)),
+		SHA256:   sha256Hex(body),
 		Size:     info.Size(),
 		Xattrs:   attrs,
 		identity: id,
@@ -226,18 +224,16 @@ func (txn *Transaction) restoreRegularTarget(target targetUndo) error {
 			return restoreTargetFileMetadata(root, target.Path.Rel, before.Mode, before.Xattrs)
 		}
 	}
-	origPath, err := originalBodyPath(txn.originalsDir(), before.SHA256)
+	original, err := txn.readOriginal(before.SHA256)
 	if err != nil {
 		return err
 	}
 	change := PlannedChange{
-		Path:       target.Path,
-		Action:     ActionWriteRegular,
-		Mode:       before.Mode,
-		SourceRoot: txn.originalsDir(), SourcePath: origPath,
-		SourceSize:   before.Size,
-		MergedSHA256: before.SHA256,
-		Xattrs:       before.Xattrs,
+		Path:        target.Path,
+		Action:      ActionWriteRegular,
+		Mode:        before.Mode,
+		MergedBytes: original,
+		Xattrs:      before.Xattrs,
 	}
 	if err := txn.targets.applyPlannedChange(change); err != nil {
 		return err
@@ -320,32 +316,19 @@ func (txn *Transaction) findHardLinkPeer(root *targetRoot, skipRel string, want 
 	return peer, err
 }
 
-func originalBodyPath(originalsDir, sha string) (string, error) {
+func (txn *Transaction) readOriginal(sha string) ([]byte, error) {
 	if !safeComponent(sha) {
-		return "", ErrInvalidManifest
+		return nil, ErrInvalidManifest
 	}
-	p := filepath.Join(originalsDir, sha)
-	info, err := os.Stat(p)
-	if err != nil {
-		return "", fmt.Errorf("checkpoint: original bytes unavailable: %w", err)
-	}
-	if !info.Mode().IsRegular() {
-		return "", fmt.Errorf("checkpoint: original bytes unavailable: %w", ErrInvalidManifest)
-	}
-	return p, nil
-}
-
-func readOriginalBody(originalsDir, sha string) ([]byte, error) {
-	p, err := originalBodyPath(originalsDir, sha)
-	if err != nil {
-		return nil, err
-	}
-	body, err := os.ReadFile(p)
+	body, err := os.ReadFile(filepath.Join(txn.originalsDir(), sha))
 	if err != nil {
 		return nil, fmt.Errorf("checkpoint: original bytes unavailable: %w", err)
 	}
 	if sha256Hex(body) != sha {
 		return nil, fmt.Errorf("%w: original bytes diverged", ErrCorruptBlob)
+	}
+	if body == nil {
+		body = []byte{}
 	}
 	return body, nil
 }

@@ -126,12 +126,10 @@ func (bb04LoopbackGate) SessionLoopbackGrant(context.Context, string, string) (b
 	return true, nil
 }
 
-// TestBB04M06LoopbackHTTPFixture exercises M06 using a fixture-chosen ephemeral
-// loopback port and an independent server-side request log:
-//  1. Successful download writes exact bytes and records 1 request.
-//  2. Interrupted response withholds destination sentinel and does not retry.
-//  3. Server-recorded receipt before connection drop produces no implicit resend.
-func TestBB04M06LoopbackHTTPFixture(t *testing.T) {
+// newLoopbackDownloadFixture runs commands that may request from a server of the
+// test.
+func newLoopbackDownloadFixture(t *testing.T) *programtest.Fixture {
+	t.Helper()
 	f := programtest.New(t, programtest.Options{Tools: []string{"http_request"}})
 	classes, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly, toolcontract.CommandMutation, toolcontract.CommandExternalExec, toolcontract.CommandNetworkEgress)
 	testutil.FailErr(t, "compile HTTP profile effects", err)
@@ -169,6 +167,16 @@ func TestBB04M06LoopbackHTTPFixture(t *testing.T) {
 		return true
 	})
 	t.Cleanup(func() { _ = releaseEgress(context.Background()) })
+	return f
+}
+
+// TestBB04M06LoopbackHTTPFixture exercises M06 using a fixture-chosen ephemeral
+// loopback port and an independent server-side request log:
+//  1. Successful download writes exact bytes and records 1 request.
+//  2. Interrupted response withholds destination sentinel and does not retry.
+//  3. Server-recorded receipt before connection drop produces no implicit resend.
+func TestBB04M06LoopbackHTTPFixture(t *testing.T) {
+	f := newLoopbackDownloadFixture(t)
 
 	var (
 		logMu      sync.Mutex

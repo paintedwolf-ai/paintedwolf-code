@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/fspath"
-	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/personwait"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythoncatalog"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
@@ -317,13 +317,13 @@ func (s *Service) prepareAndLimitRunTime(ctx context.Context, stopLatch *pythonr
 
 // limitRunTime ends ctx once the program has run for limit. Time waiting for a
 // person to answer an approval does not count.
-func limitRunTime(ctx context.Context, clock hitl.WorkClock, limit time.Duration, end context.CancelCauseFunc) context.Context {
+func limitRunTime(ctx context.Context, clock personwait.Clock, limit time.Duration, end context.CancelCauseFunc) context.Context {
 	limited, _ := limitRunTimeWithCause(ctx, clock, limit, end, context.DeadlineExceeded)
 	return limited
 }
 
-func limitRunTimeWithCause(ctx context.Context, clock hitl.WorkClock, limit time.Duration, end context.CancelCauseFunc, cause error) (context.Context, func()) {
-	budget := hitl.NewWorkBudget(clock, limit)
+func limitRunTimeWithCause(ctx context.Context, clock personwait.Clock, limit time.Duration, end context.CancelCauseFunc, cause error) (context.Context, func()) {
+	limited, budget := personwait.Limit(ctx, clock, limit, func() {})
 	stopCh := make(chan struct{})
 	var stopOnce sync.Once
 	stop := func() {
@@ -345,5 +345,5 @@ func limitRunTimeWithCause(ctx context.Context, clock hitl.WorkClock, limit time
 		case <-ctx.Done():
 		}
 	}()
-	return hitl.WithHumanWaitObserver(ctx, budget), stop
+	return limited, stop
 }

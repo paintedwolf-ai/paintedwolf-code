@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/egressgate"
 	"github.com/lycaon/lycaon/internal/errornode"
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -80,6 +81,7 @@ type NativeEffect struct {
 	PrepareReviewed   func(context.Context, map[string]any, tools.ToolContext) (PreparedNativeEffect, error)
 	ValidateCandidate func(ctx context.Context, argv []string) (toolcontract.BoundOperation, commandprogram.ArgvReview, []string, bool)
 	ManagedWrite      *tools.FileSecretWriteRequest
+	TextPlace         secretcap.TextPlace
 }
 
 // sessionScopeRefusal refuses an operation outside its declared session scope.
@@ -147,7 +149,7 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 	if err != nil {
 		return result, err
 	}
-	tc.Invocation.Check = effect.Check
+	tc.Invocation.Check, tc.Invocation.TextPlace = effect.Check, effect.TextPlace
 	for _, grant := range tc.Socket.SocketGrants {
 		_ = socketref.RetainForInvocation(ctx, grant.Binding)
 	}
@@ -215,6 +217,7 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 		return result, err
 	}
 	defer releaseObservation()
+	tc.Invocation.SubmittedCommand = commandsurface.PrimaryCommandLine(observation.submitted, nil)
 	if err := checkLiveProgramProgress(ctx, progressFacts, bound); err != nil {
 		return result, err
 	}

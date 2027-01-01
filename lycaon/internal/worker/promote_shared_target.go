@@ -16,14 +16,17 @@ func (assessment *PromoteAssessment) refuseSharedTargets(promote PromoteRoots, t
 	if err != nil {
 		return err
 	}
-	// Non-live no-ops do not enter the transaction, but still claim their target.
+	// A path that already holds the worker's result still states what its file must contain.
 	planned := make(map[string]bool, len(plans))
 	for _, plan := range plans {
+		if plan.noop {
+			continue
+		}
 		planned[plan.path] = true
 	}
 	for _, path := range assessment.CleanPaths {
-		if held := assessment.primary[path]; assessment.live[path] == nil && held.exists && !planned[path] {
-			plans = append(plans, promoteMutation{path: path, noop: true, original: held.content, originalExists: true, originalMode: held.mode, originalSHA256: held.sha256, originalSize: held.size})
+		if held := assessment.primary[path]; !planned[path] && held.exists {
+			plans = append(plans, promoteMutation{path: path, original: held.content, originalExists: true, originalMode: held.mode, target: held.content, targetExists: true})
 		}
 	}
 	conflicts, err := sharedTargetConflicts(promote, task, plans)
@@ -98,7 +101,6 @@ func sharedTargetConflicts(promote PromoteRoots, task *api.WorkerTask, plans []p
 			if (plan.live == nil || !plan.live.entryOnly) && plan.originalExists {
 				plan.noop = false
 				plan.target, plan.targetExists = plan.original, true
-				plan.targetSHA256, plan.targetSize = plan.originalSHA256, plan.originalSize
 				checked = append(checked, plan)
 			}
 			continue

@@ -169,13 +169,14 @@ func (e *Boundary) readPathGrants(tc *tools.ToolContext) {
 	if e.Approvals == nil || e.Approvals.approvalGate == nil {
 		return
 	}
-	project := strings.TrimSpace(tc.Identity.ProjectID)
-	for _, grant := range e.Approvals.approvalGate.ListGrants(tc.ChatSessionID()) {
+	project, chat := strings.TrimSpace(tc.Identity.ProjectID), tc.ChatSessionID()
+	for _, grant := range e.Approvals.approvalGate.ListGrants(chat) {
 		if grant.Predicate.Category != hitl.ApprovalGrantCategoryPath || grant.Predicate.Path == nil ||
 			grant.GrantedByPersonID == "" || grant.GrantedByPolicy != nil {
 			continue
 		}
-		if grant.Scope == hitl.ApprovalGrantScopeChat && (project == "" || grant.ProjectID == "" || grant.ProjectID == project) || grant.AppliesInProject(project) {
+		inChat := chat != "" && grant.ChatSessionID == chat
+		if grant.Scope == hitl.ApprovalGrantScopeChat && inChat && (project == "" || grant.ProjectID == "" || grant.ProjectID == project) || grant.AppliesInProject(project) {
 			tc.Files.AnsweredPaths = append(tc.Files.AnsweredPaths, *grant.Predicate.Path)
 		}
 	}

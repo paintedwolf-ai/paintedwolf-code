@@ -13,20 +13,21 @@ func TestSurfaceCardTracksRoster(t *testing.T) {
 	card := prompts.SurfaceCard{Label: "investigate", Rule: "rule", PublishesText: true}
 	for _, tc := range []struct {
 		offered  []string
-		mutates  bool
+		reach    prompts.SurfaceReach
 		edit     bool
 		run      bool
 		dispatch bool
 	}{
-		{[]string{"recall"}, true, false, false, false},
-		{[]string{"command"}, false, false, false, false},
-		{[]string{"command"}, true, true, true, false},
-		{[]string{"restore_version"}, false, true, false, false},
-		{[]string{"task"}, false, false, false, true},
-		{[]string{"restore_version", "task"}, true, true, false, true},
-		{[]string{"command", "task"}, true, true, true, true},
+		{[]string{"recall"}, prompts.SurfaceReach{EveryPath: true}, false, false, false},
+		{[]string{"command"}, prompts.SurfaceReach{ChangesFiles: true, CommandRuns: true, EveryPath: true}, true, true, false},
+		{[]string{"command"}, prompts.SurfaceReach{ChangesFiles: true, CommandRuns: true}, false, true, false},
+		{[]string{"command"}, prompts.SurfaceReach{CommandRuns: true, EveryPath: true}, false, true, false},
+		{[]string{"python"}, prompts.SurfaceReach{ChangesFiles: true, EveryPath: true}, true, false, false},
+		{[]string{"restore_version"}, prompts.SurfaceReach{ChangesFiles: true}, false, false, false},
+		{[]string{"task"}, prompts.SurfaceReach{}, false, false, true},
+		{[]string{"restore_version", "task"}, prompts.SurfaceReach{ChangesFiles: true, EveryPath: true}, true, false, true},
 	} {
-		got := prompts.CoordinatorSurfaceCardVars(card, tc.offered, tc.mutates)
+		got := prompts.CoordinatorSurfaceCardVars(card, tc.offered, tc.reach)
 		if got.MayEdit != tc.edit || got.MayRun != tc.run || got.MayDispatch != tc.dispatch ||
 			got.Label != card.Label || got.Rule != card.Rule || !got.PublishesText || len(got.OnlyTools) != 0 {
 			t.Errorf("roster %+v produced %+v", tc, got)
@@ -37,11 +38,11 @@ func TestSurfaceCardTracksRoster(t *testing.T) {
 func TestSurfaceCardParkAndWrapup(t *testing.T) {
 	tools := []string{"wait", "worker_cancel", "answer_decision", "update_progress", "ask_user"}
 	offered := append([]string{"recall"}, tools...)
-	park := prompts.CoordinatorSurfaceCardVars(prompts.SurfaceCard{Label: "waiting on workers"}, offered, false)
+	park := prompts.CoordinatorSurfaceCardVars(prompts.SurfaceCard{Label: "waiting on workers"}, offered, prompts.SurfaceReach{})
 	if !slices.Equal(park.OnlyTools, tools) || park.MayEdit || park.MayRun || park.MayDispatch {
 		t.Fatalf("waiting capabilities = %+v", park)
 	}
-	wrap := prompts.CoordinatorSurfaceCardVars(prompts.SurfaceCard{Label: "wrapup", Rule: "rule"}, offered, false)
+	wrap := prompts.CoordinatorSurfaceCardVars(prompts.SurfaceCard{Label: "wrapup", Rule: "rule"}, offered, prompts.SurfaceReach{})
 	if len(wrap.OnlyTools) != 0 || wrap.MayEdit || wrap.MayRun || wrap.MayDispatch {
 		t.Fatalf("wrapup capabilities = %+v", wrap)
 	}

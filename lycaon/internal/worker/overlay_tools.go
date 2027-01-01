@@ -2,7 +2,6 @@ package worker
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -15,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // OverlayToolDeps provides overlay merge operations.
@@ -58,11 +58,6 @@ func RegisterOverlayTools(reg *tools.DefaultRegistry, deps OverlayToolDeps) erro
 		return fmt.Errorf("registry, overlay merge service and worker results required")
 	}
 	if err := reg.Register("promote_overlay", func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
-		var overrideErr error
-		ctx, overrideErr = tools.WithSyntaxOverride(ctx, args)
-		if overrideErr != nil {
-			return "", overrideErr
-		}
 		handle := strings.TrimSpace(stringArg(args["overlay_id"]))
 		if handle == "" {
 			return "", fmt.Errorf("overlay_id is required")
@@ -93,14 +88,14 @@ func RegisterOverlayTools(reg *tools.DefaultRegistry, deps OverlayToolDeps) erro
 		out, err := deps.Merge.PromoteReviewedOverlay(ctx, tctx.Identity.SessionID, overlayID, in, func(ctx context.Context, authored []AuthoredResolution) error {
 			changes := make([]tools.FileChange, 0, len(authored))
 			for _, file := range authored {
-				changes = append(changes, authoredResolutionChange(tctx, file))
+				changes = append(changes, tools.ContentChange(tctx, file.Path, tools.FileBeforeBytes(file.Before, file.Exists), file.After))
 			}
 			return tctx.ReviewFileChanges(ctx, changes...)
 		})
 		out.ResultHandle = resultHandle
 		var state api.ResultWorkerState
 		if err == nil {
-			tools.ReportSyntaxOverride(ctx, tctx, out.Applied...)
+			reportLandedTexts(ctx, tctx, out.LandedTexts)
 			state = resultWorkerState(ctx, deps.Results, coordinatorActor(tctx), handle)
 		}
 		if tctx.Effects.Out != nil {
@@ -170,7 +165,7 @@ func RegisterOverlayTools(reg *tools.DefaultRegistry, deps OverlayToolDeps) erro
 		if projErr != nil {
 			return "", projErr
 		}
-		raw, err := json.Marshal(projected)
+		raw, err := literaljson.Marshal(projected)
 		if err != nil {
 			return "", err
 		}
@@ -343,15 +338,6 @@ func formatOverlayRejectHostContent(ctx context.Context, overlayID string, out a
 		return "", runErr
 	}
 	return content, runErr
-}
-
-func authoredResolutionChange(tctx tools.ToolContext, file AuthoredResolution) tools.FileChange {
-	return tools.ContentChange(tctx, file.Path, tools.FileBefore{
-		Exists: file.Exists,
-		Bytes:  file.Before,
-		Size:   file.BeforeSize,
-		SHA256: file.BeforeSHA256,
-	}, file.After)
 }
 
 func hasPromoteRejectPayload(out api.WorkerMergeResult) bool {

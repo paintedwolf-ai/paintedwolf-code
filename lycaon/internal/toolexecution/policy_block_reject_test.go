@@ -178,7 +178,7 @@ func TestExecutorCapabilityParseRejectIncludesContractFields(t *testing.T) {
 	executor := NewExecutor(nil, reg, "implement")
 	_, err := executor.Invoke(t.Context(), "command", map[string]any{
 		"command":            "python3 -c pass",
-		"capability_request": map[string]any{"write_root": "receipt.json"},
+		"capability_request": map[string]any{"write_root": "$BUILD_DIR/receipt.json"},
 	}, fixtureToolContext(t.TempDir()))
 	reject := toolrejection.AsToolReject(err)
 	if reject == nil || reject.Code != policycode.SandboxCapabilityRequestInvalid {

@@ -11,15 +11,18 @@ import (
 	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/workercloseout"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/session/workerresults"
 	"github.com/lycaon/lycaon/internal/sourceref"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type workerSummaryDraft struct {
 	input         SummaryInput
+	parent        *api.Session
 	task          *api.WorkerTask
 	childMessages []api.Message
 	report        workercompletion.WorkerCompletionReport
@@ -28,6 +31,7 @@ type workerSummaryDraft struct {
 	hintCode      string
 	status        string
 	body          string
+	maxChars      int
 }
 
 // Append adds a terminal worker row to the parent transcript.
@@ -74,6 +78,11 @@ func (m *Summaries) Append(ctx context.Context, parentID string, in SummaryInput
 	if err != nil {
 		return "", fmt.Errorf("load worker summary parent: %w", err)
 	}
+	// The check of the report and the card it is shown on keep to one limit.
+	maxChars, err := m.limits.WorkerSummaryMaxChars(ctx, parent)
+	if err != nil {
+		return "", err
+	}
 	var proof workercompletion.WorkerCompletionProof
 	var changes workercompletion.WorkspaceChangeObservation
 	if status == string(api.WorkerSummaryStatusNeedsDecision) {
@@ -88,10 +97,6 @@ func (m *Summaries) Append(ctx context.Context, parentID string, in SummaryInput
 	if !in.ReportEvaluated && feedback == nil && status != string(api.WorkerSummaryStatusFailed) {
 		if report.Brief == "" {
 			report.Brief = summary
-		}
-		maxChars, err := m.limits.WorkerSummaryMaxChars(ctx, parent)
-		if err != nil {
-			return "", err
 		}
 		eval, err := workercompletion.EvaluateWorkerSummary(ctx, workercompletion.WorkerSummaryEvalInput{MaxChars: maxChars, AgentType: in.AgentType, Report: report, MissingReport: summary == "" && report.LegStatus == "", ChildSessionID: in.ChildSessionID, ChildMessages: childMessages, ProjectDir: in.ProjectDir, ProjectRoots: in.ProjectRoots, ActiveRootID: in.ActiveRootID, WorkspaceCheck: m.workspaceCheck, WorkspaceChanges: &changes, Hints: m.workflowHints, Ledger: workercloseout.LedgerForMessages(m.evidenceStore, childMessages), Pipeline: m.oarPipeline})
 		if err != nil {
@@ -124,8 +129,8 @@ func (m *Summaries) Append(ctx context.Context, parentID string, in SummaryInput
 		body = strings.TrimSpace(formatted)
 	}
 	return m.completeWorkerSummary(ctx, parentID, workerSummaryDraft{
-		input: in, task: task, childMessages: childMessages, report: report, proof: proof,
-		summary: summary, hintCode: hintCode, status: status, body: body,
+		input: in, parent: parent, task: task, childMessages: childMessages, report: report, proof: proof,
+		summary: summary, hintCode: hintCode, status: status, body: body, maxChars: maxChars,
 	})
 }
 
@@ -190,8 +195,7 @@ func (m *Summaries) completeWorkerSummary(
 		if err != nil {
 			return "", err
 		}
-		// First, since a long list of risks is shown cut.
-		draft.report.RemainingRisk = slices.Insert(slices.Clone(draft.report.RemainingRisk), 0, risk)
+		draft.report.RemainingRisk = append(slices.Clone(draft.report.RemainingRisk), risk)
 	}
 	draft.report = workercompletion.EnrichWorkerCompletionReport(draft.report, proof, draft.status)
 	if decisionReq == nil {
@@ -200,12 +204,6 @@ func (m *Summaries) completeWorkerSummary(
 		))
 	}
 	worker := m.names.Name(ctx, draft.input.JobID)
-	digest := workercompletion.FormatWorkerDigest(
-		draft.input.AgentType, worker, draft.status, draft.summary, proof, draft.report,
-	)
-	if decisionReq != nil {
-		digest = workercompletion.AppendWorkerDecisionDigest(digest, *decisionReq)
-	}
 	nextRound := draft.input.NextRound
 	nextRefused := draft.input.NextRefused
 	if draft.task != nil && draft.task.Result != nil {
@@ -227,7 +225,6 @@ func (m *Summaries) completeWorkerSummary(
 		NextRefused:     string(nextRefused),
 		Summary:         draft.summary,
 		Body:            draft.body,
-		Digest:          digest,
 		Proof:           proof,
 		Report:          draft.report,
 		DecisionRequest: decisionReq,
@@ -244,18 +241,15 @@ func (m *Summaries) completeWorkerSummary(
 		return "", err
 	}
 	env = delivery.Envelope
-	draft.status, digest = env.State, env.Digest
+	draft.status = env.State
 	if delivery.Blocked {
 		draft.input.GroundingOut = nil
 		draft.childMessages = nil
 	}
 	envelope := workercompletion.FormatWorkerCompletionEnvelope(env)
 	if strings.TrimSpace(draft.input.JobID) != "" {
-		if strings.TrimSpace(digest) != "" {
-			m.digests.Put(draft.input.JobID, digest)
-		}
 		if summary := env.Proof.EffectiveChangedSummary(); summary != nil {
-			m.digests.PutChangedSummary(draft.input.JobID, *summary)
+			m.changed.Put(draft.input.JobID, *summary)
 		}
 	}
 	var childAreas projectroot.SessionAreas
@@ -290,7 +284,12 @@ func (m *Summaries) completeWorkerSummary(
 		}
 		occurrenceID = fmt.Sprintf("decision:attempt:%d", draft.input.Attempt)
 	}
-	if err := m.cards.ProjectOccurrence(ctx, parentID, draft.input.JobID, occurrenceID, ws); err != nil {
+	dataDir := ""
+	if m.dataDir != nil {
+		dataDir = m.dataDir()
+	}
+	budget := workerresults.WithReportBudget(draft.maxChars, project.HostDataDir(dataDir, draft.parent.ProjectID))
+	if err := m.cards.ProjectOccurrence(ctx, parentID, draft.input.JobID, occurrenceID, ws, budget); err != nil {
 		return "", err
 	}
 	if err := MergeWorkerUntrustedIntoParent(ctx, m.sessionStore, m.transcriptStore, m.evidenceStore, parentID, draft.input.ChildSessionID); err != nil {

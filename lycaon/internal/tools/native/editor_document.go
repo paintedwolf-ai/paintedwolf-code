@@ -245,17 +245,13 @@ func PublishReviewedDocumentEdit(ctx context.Context, tctx tools.ToolContext, do
 
 // PreviewDocumentEdit describes an edit of an open document for a review that
 // covers more than this edit. The edit applies only to the revision it is
-// pinned to. One that breaks the syntax of the text is refused.
+// pinned to.
 func PreviewDocumentEdit(ctx context.Context, tctx tools.ToolContext, documents tools.EditorDocuments, target DocumentEditTarget, edit tools.EditorDocumentEdit) (tools.FileChange, error) {
 	previews, err := documents.PreviewAgentEdits(ctx, tctx.Identity.ProjectID, []tools.EditorDocumentEdit{edit})
 	if err != nil {
 		return tools.FileChange{}, err
 	}
-	preview := previews[0]
-	if err := rejectIfSyntaxUnhealthy(ctx, edit.ToolName, target.Path, &preview.Before.Text, preview.After); err != nil {
-		return tools.FileChange{}, changeRefused(err)
-	}
-	return editorFileChange(tctx, target, preview), nil
+	return editorFileChange(tctx, target, previews[0]), nil
 }
 
 // keepEditorReservation keeps the file reserved unless the document moved on,

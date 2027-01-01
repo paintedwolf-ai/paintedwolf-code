@@ -112,7 +112,7 @@ func childHadImplementerArtifact(ctx context.Context, projectDir, baseRevision s
 	return artifactAbsent
 }
 
-// childHadSuccessfulMutationTool scans history for a successful file-content mutation.
+// childHadSuccessfulMutationTool scans history for a completed call that changed files.
 func childHadSuccessfulMutationTool(msgs []api.Message) bool {
 	pending := map[string]string{}
 	for _, msg := range msgs {
@@ -133,7 +133,7 @@ func childHadSuccessfulMutationTool(msgs []api.Message) bool {
 			id := strings.TrimSpace(msg.ToolResult.ToolCallID)
 			name, called := pending[id]
 			delete(pending, id)
-			if called && !toolMessageFailed(msg) && toolcontract.ChangesFiles(name) {
+			if called && !toolMessageFailed(msg) && toolcontract.CallChangedFiles(name, msg.ToolResult) {
 				return true
 			}
 		case api.MessageRoleUser, api.MessageRoleSystem:

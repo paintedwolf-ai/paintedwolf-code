@@ -484,9 +484,9 @@ func TestRuleApprovalGateSubstrateInvariant(t *testing.T) {
 				ProjectDir: proj,
 			},
 		}},
-		{"edit outside project", hitl.ProposedAction{
+		{"restore outside project", hitl.ProposedAction{
 			Invocation: hitl.ActionInvocation{
-				Tool:  "edit",
+				Tool:  "restore_version",
 				Files: []string{"/etc/passwd"},
 			},
 			Scope: hitl.ActionScope{

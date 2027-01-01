@@ -9,6 +9,7 @@ import (
 	"os"
 
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/syntaxhealth"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -73,7 +74,7 @@ type WriteResult struct {
 }
 
 // Apply performs the complete native write operation, including scope, review,
-// revision, syntax, attribution and the existing source write door. An error
+// revision, attribution and the existing source write door. An error
 // that came after the content was in place accompanies the result.
 func (t *WriteTool) Apply(ctx context.Context, input WriteInput, tctx tools.ToolContext) (result WriteResult, err error) {
 	if input.Source != nil && (!input.Exact || input.Admission != WriteExecutionPinned) {
@@ -187,14 +188,15 @@ func (t *WriteTool) writeText(ctx context.Context, tctx tools.ToolContext, resol
 			reportTextIntent(tctx, resolved, st, before != nil, finalContent)
 		}
 	}
-	if err := rejectIfSyntaxUnhealthy(ctx, toolcontract.ToolWrite, path, before, finalContent); err != nil {
-		return WriteResult{}, err
-	}
 	landed, err := land(finalContent)
 	if err != nil {
 		return WriteResult{}, err
 	}
 	captureFileEdit(tctx, resolved, textEdit{before: before, after: finalContent})
+	replaced := syntaxhealth.BeforeText(before)
+	// A pinned write of a file whose text was not read says so by its revision.
+	replaced.Unknown = before == nil && input.Destination.Mode != "" && input.Destination.Mode != toolcontract.AbsentRevision
+	tctx.WroteText(ctx, resolved.Abs, replaced, finalContent)
 	afterSuccessfulMutationResolved(ctx, tctx, resolved)
 	return WriteResult{Path: path, Appended: input.Append, InputBytes: len(input.Content), ResultBytes: len(finalContent),
 		Accepted: true, Saved: !landed.editor || landed.saved, HeldVersionID: landed.heldVersionID,

@@ -121,7 +121,7 @@ func (p *Publication) Open(ctx context.Context, destination commandprogram.Outpu
 		err = errors.Join(err, admission.Abandon(ctx, err))
 		return nil, redirectError(destination.Redirect.Operator, destination.Target, err)
 	}
-	return &fileStage{owners: p.Owners, direct: p.Direct, target: target, admission: admission, operator: destination.Redirect.Operator, field: destination.Target,
+	return &fileStage{owners: p.Owners, direct: p.Direct, target: target, admission: admission, operator: destination.Redirect.Operator, field: destination.Target, secretIDs: destination.SecretIDs, tools: tc,
 		spool: spool, ctx: ctx, maximum: maximum, room: tooloutput.NewSpillRoom(ctx, p.Owners.Admission), releaseState: releaseState}, nil
 }
 
@@ -318,7 +318,10 @@ func (o *Owners) applyWrite(ctx context.Context, tc tools.ToolContext, input nat
 // fileStage holds one destination's bytes until the evaluator publishes or
 // abandons them. Staging is bounded by stream_bytes and never touches the file.
 type fileStage struct {
-	direct    bool
+	direct bool
+	// secretIDs names the secrets whose references in the text become values.
+	secretIDs []string
+	tools     tools.ToolContext
 	owners    *Owners
 	target    pinnedTarget
 	operator  string
@@ -367,6 +370,15 @@ func (s *fileStage) Publish(ctx context.Context) (commandprogram.OutputPublished
 	defer s.close()
 	if err != nil {
 		return commandprogram.OutputPublished{}, errors.Join(err, s.admission.Abandon(ctx, err))
+	}
+	if len(s.secretIDs) > 0 && s.admission.PublishText != nil {
+		published, held, err := s.publishSecretText(ctx, reader)
+		if held || err != nil {
+			return published, redirectError(s.operator, s.field, err)
+		}
+		if reader, err = s.spool.Reader(); err != nil {
+			return commandprogram.OutputPublished{}, errors.Join(err, s.admission.Abandon(ctx, err))
+		}
 	}
 	published, err := s.admission.Publish(ctx, func(ctx context.Context, tc tools.ToolContext) (commandprogram.OutputPublished, error) {
 		appendBytes := s.target.append && s.target.pin.Mode != toolcontract.AbsentRevision

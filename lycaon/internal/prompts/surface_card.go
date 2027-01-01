@@ -31,19 +31,30 @@ type SurfaceCardVars struct {
 	OnlyTools []string
 }
 
-// A missing label suppresses the card even when tools are available.
-func CoordinatorSurfaceCardVars(card SurfaceCard, offered []string, commandMutates bool) SurfaceCardVars {
+// SurfaceReach is what the host admits on a turn with its offered tools.
+type SurfaceReach struct {
+	// ChangesFiles says that an offered tool may change files.
+	ChangesFiles bool
+	// CommandRuns says that the offered commands may do more than read.
+	CommandRuns bool
+	// EveryPath says that the enforced write scope covers every project path.
+	EveryPath bool
+}
+
+// CoordinatorSurfaceCardVars derives what a turn may do. A missing label
+// suppresses the card even when tools are available.
+func CoordinatorSurfaceCardVars(card SurfaceCard, offered []string, reach SurfaceReach) SurfaceCardVars {
 	out := SurfaceCardVars{
 		Label:         strings.TrimSpace(card.Label),
 		Rule:          strings.TrimSpace(card.Rule),
 		PublishesText: card.PublishesText,
 	}
 	offeredSet := toolNameSet(offered)
-	out.MayRun = offeredSet[toolcontract.ToolCommand] && commandMutates
-	out.MayEdit = out.MayRun || offeredSet[toolcontract.ToolRestoreVersion]
+	out.MayRun = reach.CommandRuns
+	out.MayEdit = reach.EveryPath && reach.ChangesFiles
 	out.MayDispatch = anyPresent(surfaceCardDispatchTools, offeredSet)
 
-	if !out.MayEdit && !out.MayDispatch && out.Rule == "" {
+	if !out.MayEdit && !out.MayRun && !out.MayDispatch && out.Rule == "" {
 		if names := presentNames(offered, offeredSet); len(names) > 0 && len(names) <= surfaceCardMaxEnumerated {
 			out.OnlyTools = names
 		}

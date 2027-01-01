@@ -273,20 +273,22 @@ func TestRetainedAnswerSurvivesObservingToolsOnly(t *testing.T) {
 		name    string
 		calls   []string
 		results map[string]string
+		refused bool
 		keeps   bool
 	}{
-		{"read-only tool", []string{"read"}, nil, true},
-		{"recall", []string{"recall"}, nil, true},
-		{"bookkeeping", []string{"update_progress"}, nil, true},
-		{"read-only command", []string{"command"}, map[string]string{"command": read}, true},
-		{"command with effects", []string{"command"}, map[string]string{"command": wrote}, false},
-		{"command with uncertain effects", []string{"command"}, map[string]string{"command": maybe}, false},
-		{"command still running", []string{"command"}, map[string]string{"command": running}, false},
-		{"command with unreadable outcome", []string{"command"}, map[string]string{"command": "refused"}, false},
-		{"command with no outcome", []string{"command"}, nil, false},
-		{"write", []string{"write"}, nil, false},
-		{"observer beside a write", []string{"recall", "write"}, nil, false},
-		{"unknown tool", []string{"no_such_tool"}, nil, false},
+		{"read-only tool", []string{"read"}, nil, false, true},
+		{"recall", []string{"recall"}, nil, false, true},
+		{"bookkeeping", []string{"update_progress"}, nil, false, true},
+		{"read-only command", []string{"command"}, map[string]string{"command": read}, false, true},
+		{"command with effects", []string{"command"}, map[string]string{"command": wrote}, false, false},
+		{"command with uncertain effects", []string{"command"}, map[string]string{"command": maybe}, false, false},
+		{"command still running", []string{"command"}, map[string]string{"command": running}, false, false},
+		{"command with unreadable outcome", []string{"command"}, map[string]string{"command": "refused"}, false, false},
+		{"command with no outcome", []string{"command"}, nil, false, false},
+		{"command the host refused", []string{"command"}, map[string]string{"command": "refused"}, true, true},
+		{"write", []string{"write"}, nil, false, false},
+		{"observer beside a write", []string{"recall", "write"}, nil, false, false},
+		{"unknown tool", []string{"no_such_tool"}, nil, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			reg := toolstest.NewRegistry()
@@ -303,11 +305,16 @@ func TestRetainedAnswerSurvivesObservingToolsOnly(t *testing.T) {
 			for _, name := range tc.calls {
 				calls = append(calls, api.ToolCall{ID: name + "-1", Name: name})
 				if output, ok := tc.results[name]; ok {
-					history = append(history, api.Message{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: name, ToolCallID: name + "-1", AssistantMessageID: assistant, Content: output}})
+					result := &api.ToolResult{Tool: name, ToolCallID: name + "-1", AssistantMessageID: assistant, Content: output}
+					if tc.refused {
+						result.Invocation = &api.InvocationReceipt{Status: api.InvocationStatusRejected}
+					}
+					history = append(history, api.Message{Role: api.MessageRoleTool, ToolResult: result})
 				}
 			}
-			settle := loop.Closeout.keepRetainedForObservers(t.Context(), "s", &promptLoopTurnState{}, calls)
-			settle(history, assistant)
+			st := &promptLoopTurnState{}
+			loop.Closeout.retireBeforeEffects(t.Context(), "s", st, calls)
+			loop.Closeout.retireAfterCommands(t.Context(), "s", st, calls, history, assistant)
 			if retained.Active != tc.keeps {
 				t.Fatalf("retained after batch = %t, want %t", retained.Active, tc.keeps)
 			}

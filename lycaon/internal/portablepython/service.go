@@ -24,9 +24,9 @@ import (
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
+	"github.com/lycaon/lycaon/internal/personwait"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythoncatalog"
@@ -219,7 +219,7 @@ type Service struct {
 	runtimeManifest *pythonruntime.ImageManifest
 	catalogManifest pythoncatalog.ImageManifest
 	clock           pythonruntime.Clock
-	workClock       hitl.WorkClock
+	workClock       personwait.Clock
 	jobRegistry     pythonadmission.SessionJobRegistry
 	screener        pythonevidence.SecretScreener
 	retainedStore   *pythonevidence.RetainedArtifactStore

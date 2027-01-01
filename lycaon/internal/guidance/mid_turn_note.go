@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"unicode"
 
 	"github.com/lycaon/lycaon/internal/citationmd"
 	"github.com/lycaon/lycaon/internal/evidence"
@@ -39,13 +40,10 @@ const (
 // MidTurnNoteInput is one completed response's screened text and a snapshot of
 // the evidence observed before its tool batch runs.
 type MidTurnNoteInput struct {
-	Text      string
-	Roots     evidence.CitationRoots
-	SurfaceID string
-	Evidence  CloseoutEvidence
-	// Received is Evidence narrowed to what reached the model since its previous
-	// text. The host attaches from it when the text cites nothing.
-	Received          CloseoutEvidence
+	Text              string
+	Roots             evidence.CitationRoots
+	SurfaceID         string
+	Evidence          CloseoutEvidence
 	Presentable       []string
 	CitationsRequired bool
 	RecentHandles     []string
@@ -65,11 +63,15 @@ type MidTurnNoteAudit struct {
 	Attempted bool
 	// CitationsRequired echoes the requirement this audit applied.
 	CitationsRequired bool
+	// RepairMoot reports directives whose kept answer the calls beside them retired.
+	RepairMoot bool
+	// EvidenceUnreadable reports that the host could not check the text.
+	EvidenceUnreadable bool
 }
 
-// AuditMidTurnNote validates every supplied reference. Text that supplies none
-// gets the host's references to what the model just received, as a final answer
-// does. Neither step reads the prose.
+// AuditMidTurnNote validates every supplied reference. Text that supplies none is
+// withheld where citations are required; the host attaches references only to a
+// final answer. Neither step reads the prose.
 func AuditMidTurnNote(in MidTurnNoteInput) MidTurnNoteAudit {
 	draft := ParseCloseoutDraft(in.Text, DraftParseOptions(in.Roots, in.Evidence.Ledger))
 	audit := MidTurnNoteAudit{Attempted: midTurnCitationCount(draft.Parsed) > 0 || len(draft.Issues) > 0, CitationsRequired: in.CitationsRequired}
@@ -85,6 +87,8 @@ func AuditMidTurnNote(in MidTurnNoteInput) MidTurnNoteAudit {
 	if sources := CloseoutUnobservedImageSources(draft.Parsed, in.Evidence.URLSeen); len(sources) > 0 {
 		return audit.withhold(policycode.MidTurnNoteImageUnobserved.String(), OffenderHintData(sources))
 	}
+	judge := CloseoutJudge{Roots: in.Roots, SurfaceID: in.SurfaceID, Evidence: in.Evidence, Presentable: in.Presentable}
+	draft = judge.narrow(draft, DraftParseOptions(in.Roots, in.Evidence.Ledger))
 	resolved := ResolveDraftCitations(in.Roots, in.SurfaceID, draft, in.Evidence, in.Presentable)
 	var unknownArtifacts, unresolved []string
 	for _, rejected := range resolved.Rejected() {
@@ -103,17 +107,13 @@ func AuditMidTurnNote(in MidTurnNoteInput) MidTurnNoteAudit {
 		if len(draft.CitedEvidence) == 0 && !CloseoutLedgerHasCitableEvidence(in.Evidence) {
 			return audit.withhold(policycode.MidTurnNoteUrlOnlyUnground.String(), OffenderHintData(unresolved))
 		}
-		out := audit.withhold(policycode.MidTurnNoteHandleUnground.String(), midTurnHandleData(GroundingHintData(unresolved, in.Evidence.Ledger), in.RecentHandles))
+		out := audit.withhold(policycode.MidTurnNoteHandleUnground.String(), midTurnHandleData(draftHintData(unresolved, in.Evidence.Ledger), in.RecentHandles))
 		out.Offenders = append([]string(nil), unresolved...)
 		return out
 	}
 	cited := midTurnCitationCount(draft.Parsed) > 0
-	var attached *api.CitationGrounding
 	if !cited && in.CitationsRequired {
-		_, attached = in.Received.BindCurrentSample(CoordinatorCompletionReport{}, in.Roots)
-	}
-	if !cited && in.CitationsRequired && len(attached.CitedEvidence) == 0 && len(attached.CitedURLs) == 0 {
-		return audit.withhold(policycode.MidTurnNoteUngrounded.String(), midTurnHandleData(GroundingHintData(nil, in.Evidence.Ledger), in.RecentHandles))
+		return audit.withhold(policycode.MidTurnNoteUngrounded.String(), nil)
 	}
 	content := strings.TrimSpace(PresentCloseoutMarkdown(draft, resolved))
 	if content == "" && len(draft.ArtifactIDs) == 0 {
@@ -125,10 +125,6 @@ func AuditMidTurnNote(in MidTurnNoteInput) MidTurnNoteAudit {
 		audit.Grounding = BuildCloseoutCitationGrounding(in.Roots, in.SurfaceID, CoordinatorCompletionReport{
 			Synthesis: content, CitedEvidence: draft.CitedEvidence, CitedURLs: draft.CitedURLs,
 		}, in.Evidence, CloseoutGroundingEval{})
-		return audit
-	}
-	if attached != nil {
-		audit.Grounding = attached
 		return audit
 	}
 	audit.Grounding = EvidenceOptionalGrounding(CoordinatorCompletionReport{})
@@ -155,7 +151,7 @@ func midTurnCitationCount(doc citationmd.Document) int {
 		switch occurrence.Kind {
 		case citationmd.KindCitation, citationmd.KindWorkspaceLink, citationmd.KindWebLink:
 			count++
-		case citationmd.KindArtifact, citationmd.KindRepair:
+		case citationmd.KindArtifact, citationmd.KindRepair, citationmd.KindReaderAddress:
 		}
 	}
 	return count
@@ -176,10 +172,38 @@ func midTurnSyntaxOffenders(draft CloseoutDraft) []string {
 	return offenders
 }
 
+// SplitRepairDirectives separates the readable `[cite: c1 => …]` directives in text
+// from its other words. A line that holds nothing else leaves none.
+func SplitRepairDirectives(text string) (words string, directives []string) {
+	const taken = "\x00"
+	var rest strings.Builder
+	at := 0
+	for _, occurrence := range citationmd.Parse(text, midTurnStructuralOptions()).Occurrences {
+		if occurrence.Kind != citationmd.KindRepair {
+			continue
+		}
+		directives = append(directives, occurrence.Token)
+		rest.WriteString(text[at:occurrence.Node.Start] + taken)
+		at = occurrence.Node.End
+	}
+	if len(directives) == 0 {
+		return text, nil
+	}
+	rest.WriteString(text[at:])
+	var kept []string
+	for line := range strings.Lines(rest.String()) {
+		left := strings.ReplaceAll(line, taken, "")
+		if left == line || strings.ContainsFunc(left, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) {
+			kept = append(kept, left)
+		}
+	}
+	return strings.TrimSpace(strings.Join(kept, "")), directives
+}
+
 // midTurnStructuralOptions parse text with no ledger at hand: registered handle
 // kinds are attempts, as in the audit, and bare paths stay prose.
 func midTurnStructuralOptions() citationmd.Options {
-	return citationmd.Options{KnownHandleKind: KnownEvidenceKind(evidence.Ledger{})}
+	return citationmd.Options{KnownHandleKind: KnownEvidenceKind(evidence.Ledger{}), KindNamesNoFile: kindNamesNoFile, ReaderAddress: namesThisMachine}
 }
 
 // MidTurnTextHasSpeech reports whether text says anything once markers and

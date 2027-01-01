@@ -95,14 +95,14 @@ func recoverShippedPromoteJournal(dataDir, jobID string, promote PromoteRoots, t
 			return true, err
 		}
 		snapshot, err := promote.observeProject(task, identity)
-
+		current, exists, mode := snapshot.content, snapshot.exists, snapshot.mode
 		if err != nil {
 			return true, err
 		}
-		if promoteDigestMatches(snapshot.exists, snapshot.mode, snapshot.sha256, mutation.OriginalExists, os.FileMode(mutation.OriginalMode), contentSHA256(mutation.Original)) {
+		if promoteStateMatches(exists, mode, current, mutation.OriginalExists, os.FileMode(mutation.OriginalMode), contentSHA256(mutation.Original)) {
 			continue
 		}
-		if !promoteDigestMatches(snapshot.exists, snapshot.mode, snapshot.sha256, mutation.TargetExists, os.FileMode(mutation.TargetMode), mutation.TargetSHA256) {
+		if !promoteStateMatches(exists, mode, current, mutation.TargetExists, os.FileMode(mutation.TargetMode), mutation.TargetSHA256) {
 			return true, fmt.Errorf("cannot recover promote transaction: %q diverged after interruption", mutation.Path)
 		}
 		restores = append(restores, mutation)
@@ -140,16 +140,17 @@ func inspectShippedPromoteJournal(dataDir, jobID string, promote PromoteRoots, t
 			continue
 		}
 		snapshot, err := promote.observeProject(task, identity)
+		current, exists, mode := snapshot.content, snapshot.exists, snapshot.mode
 		if err != nil {
 			remains.Blocked = errors.Join(remains.Blocked, err)
 			remains.Changed = append(remains.Changed, identity.Primary)
 			continue
 		}
-		if promoteDigestMatches(snapshot.exists, snapshot.mode, snapshot.sha256, mutation.OriginalExists, os.FileMode(mutation.OriginalMode), contentSHA256(mutation.Original)) {
+		if promoteStateMatches(exists, mode, current, mutation.OriginalExists, os.FileMode(mutation.OriginalMode), contentSHA256(mutation.Original)) {
 			continue
 		}
 		remains.Changed = append(remains.Changed, identity.Primary)
-		if !promoteDigestMatches(snapshot.exists, snapshot.mode, snapshot.sha256, mutation.TargetExists, os.FileMode(mutation.TargetMode), mutation.TargetSHA256) {
+		if !promoteStateMatches(exists, mode, current, mutation.TargetExists, os.FileMode(mutation.TargetMode), mutation.TargetSHA256) {
 			remains.Blocked = errors.Join(remains.Blocked, fmt.Errorf("%q diverged after interruption", mutation.Path))
 		}
 	}

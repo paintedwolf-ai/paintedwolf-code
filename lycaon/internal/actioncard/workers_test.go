@@ -18,7 +18,7 @@ func makeWorkerEnvelope(agentType string, status api.WorkerSummaryStatus, summar
 		Worker:    "fixer",
 		AgentType: agentType,
 		State:     string(status),
-		Summary:   summary,
+		Summary:   workercompletionxml.Text(summary),
 	}, "", "  ")
 	return strings.ReplaceAll(string(out), "&#xA;", "\n")
 }

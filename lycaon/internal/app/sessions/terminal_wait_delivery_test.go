@@ -109,7 +109,7 @@ func TestTerminalWaitDeliveryAcrossAdmissionPublicationAndRecovery(t *testing.T)
 	// 3. Running job: arms 1 lease, wakes on report publication with 0 timer ticks.
 	jobRelease := make(chan struct{})
 	runningHandle, err := h.bg.StartProgram(t.Context(), bgprocess.ProgramJobSpec{
-		SessionID: h.sess.ID,
+		SessionID: h.sess.ID, OriginTool: "command",
 		Run: func(ctx context.Context, out, _ io.Writer) (bgprocess.ProgramJobResult, error) {
 			select {
 			case <-jobRelease:
@@ -134,11 +134,7 @@ func TestTerminalWaitDeliveryAcrossAdmissionPublicationAndRecovery(t *testing.T)
 	close(jobRelease)
 	_, _, err = h.bg.Lifecycle.Wait(t.Context(), h.sess.ID, runningHandle)
 	testutil.FailErr(t, "wait running job exit", err)
-	h.procCtrl.HandleCommandCompletion(phaseCtx, bgprocess.Completion{
-		SessionID: h.sess.ID, Handle: runningHandle, OriginTool: "command",
-		TerminationReason: bgprocess.TerminationExited, FinishedAt: h.clock.Now(),
-		Tail: "live-wake-output",
-	})
+	h.procCtrl.HandleCommandCompletion(phaseCtx, h.completionOf(runningHandle))
 	resumedCond := testutil.Receive(t, "terminal wake for running job", h.resumeDone)
 	h.loop.Turns.WaitForAsyncTurns(t.Context())
 	if !strings.Contains(resumedCond.Report, "live-wake-output") || resumedCond.Outcome != "satisfied" {
@@ -207,7 +203,9 @@ func assertPhaseDiagnostics(t *testing.T, sessionID string, phases []awaitstore.
 func assertTerminalWaitRecovery(t *testing.T, h *terminalWaitHarness, phaseCtx context.Context) {
 	t.Helper()
 	// 5. Missing and wrong-session handles + 6. wait/output competition + 7. Restart recovery.
-	otherHandle, _ := h.startAndSettleJob("other-session", "foreign-secret", "")
+	other, err := h.storage.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create other session", err)
+	otherHandle, _ := h.startAndSettleJob(other.ID, "foreign-secret", "")
 	for _, bad := range []string{"missing-handle", otherHandle} {
 		badMsgs := h.runAgentToolTurn(phaseCtx, api.ToolCall{
 			ID:   "wait-bad-" + bad,
@@ -248,7 +246,7 @@ func assertTerminalWaitRecovery(t *testing.T, h *terminalWaitHarness, phaseCtx c
 
 	// Restart recovery: arm lease on unpublished handle, publish while offline, recover into fresh LoopEngine.
 	handle7, comp7 := h.startAndSettleJob(h.sess.ID, "recovered-after-restart\n", "")
-	_, err := h.waitStore.Arm(t.Context(), awaitstore.Lease{
+	_, err = h.waitStore.Arm(t.Context(), awaitstore.Lease{
 		SessionID: h.sess.ID, ProjectID: testdbseed.DefaultProjectID,
 		Conditions: []awaitstore.Condition{{Kind: "process_done", Handles: []string{handle7}}},
 	})

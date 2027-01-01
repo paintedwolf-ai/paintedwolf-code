@@ -31,8 +31,10 @@ func recoveringCases() []recoveringCase {
 	}{
 		{"none", nil},
 		{"held", &workerstate.Round{Held: true}},
+		{"paused", &workerstate.Round{RunPaused: true}},
 		{"queued", &workerstate.Round{Queued: true}},
 		{"running", &workerstate.Round{}},
+		{"asking", &workerstate.Round{DecisionPending: true}},
 		{"settled", &workerstate.Round{Settled: true, Reported: true}},
 	} {
 		for _, cause := range []struct {
@@ -44,6 +46,7 @@ func recoveringCases() []recoveringCase {
 			{"workspace record", workerstate.Facts{Recovery: workerstate.RecordUnavailable}, nil},
 			{"instructions", workerstate.Facts{InstructionsUnreadable: true}, nil},
 			{"latest job", workerstate.Facts{LatestUnreadable: true}, nil},
+			{"unnamed earlier result", workerstate.Facts{ResultUnreadable: true}, nil},
 			{"one earlier result", workerstate.Facts{ResultUnreadable: true}, []string{"result-1"}},
 			{"two earlier results", workerstate.Facts{ResultUnreadable: true}, []string{"result-1", "result-2"}},
 		} {
@@ -72,7 +75,9 @@ func unreadableRosterInputs(reader prompts.Reader) []inject.TurnStateInjectInput
 			Reader: reader,
 			Workers: workerroster.Roster{Rows: []workerroster.Row{{
 				Name: "parser-fix", Agent: "implementer", ScopeMode: "write",
-				State: c.snap.View.State, Reason: c.snap.View.Reason, UnreadableResults: c.snap.ClearableResults(),
+				State: c.snap.View.State, Reason: c.snap.View.Reason,
+				UnreadableResults: c.snap.ClearableResults(),
+				CancelsRound:      c.snap.View.Admits(workerstate.OpCancel),
 			}}}.Vars(),
 		})
 	}

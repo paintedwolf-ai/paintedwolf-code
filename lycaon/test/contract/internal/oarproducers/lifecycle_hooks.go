@@ -80,6 +80,7 @@ func (h *Harness) drainAdvisoriesTo(out *[]FiredOutcome, anchor, evLabel string,
 				RuleID:           adv.Code.String(),
 				EventLabel:       evLabel,
 				Cell:             cell,
+				WhatCopy:         strings.TrimSpace(adv.Copy["what"]),
 				FixCopy:          fix,
 				ActionCopy:       actCopy,
 				CheckClaims:      checkClaims && !cell.IsBoundary,
@@ -282,8 +283,39 @@ func (h *Harness) runCoordinatorPreInvokeHook(ctx context.Context, cells []AuthC
 			h.EvalCount++
 			h.recordRefusal(&out, oar.AnchorCoordinatorPreInvoke, "coordinator.pre_invoke/task_scope", cell, refS, slices.Contains(cell.Auth.Offered, "task"))
 		}
+		if slices.Contains(cell.Auth.Offered, "wait") || cell.IsBoundary {
+			h.waitAfterUnpublishedUpdate(cctx, &out, cell, sess)
+		}
 	}
 	return out
+}
+
+// waitAfterUnpublishedUpdate crosses what the unpublished update held with the
+// handles it could have cited and whether the host could read its evidence.
+func (h *Harness) waitAfterUnpublishedUpdate(ctx context.Context, out *[]FiredOutcome, cell AuthCell, sess *api.Session) {
+	observed := [][]string{nil}
+	for _, tool := range []string{"task", "read"} {
+		if slices.Contains(cell.Auth.Offered, tool) {
+			observed = append(observed, []string{tool + "#1"})
+		}
+	}
+	for _, text := range []string{"Waiting on the worker.", "Waiting on the worker [task#9]."} {
+		for _, handles := range observed {
+			for _, unreadable := range []bool{false, true} {
+				history := []api.Message{
+					{ID: "result", Role: api.MessageRoleTool, EvidenceHandles: handles},
+					{ID: "update", Role: api.MessageRoleAssistant, Content: text, ToolCalls: []api.ToolCall{{ID: "call", Name: "wait"}}},
+				}
+				refusal, _, _ := h.Policy.Block(ctx, oar.AnchorCoordinatorPreInvoke, sess, "wait", nil, func(gc *oar.GuardContext) error {
+					guard.ObserveWaitVisibility(sess, history, "wait", true, gc)
+					gc.Session.MidTurnEvidenceUnreadable = unreadable
+					return nil
+				})
+				h.EvalCount++
+				h.recordRefusal(out, oar.AnchorCoordinatorPreInvoke, "coordinator.pre_invoke/wait_hidden_text", cell, refusal, slices.Contains(cell.Auth.Offered, "wait"))
+			}
+		}
+	}
 }
 
 func pickProgressGatedTool(cell AuthCell) string {
@@ -471,6 +503,7 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell) []Fired
 			}
 		}
 		h.runUnmatchedEdits(cctx, sess, cell, &out)
+		h.runSyntaxFindings(cctx, sess, cell, &out)
 		if slices.Contains(cell.Auth.Offered, "python") || hasCmd || cell.IsBoundary {
 			_ = h.takeAdvisories()
 			outsideFacts := guidance.ToolResultFacts{}.WithPythonOutsidePaths(&guidance.PythonOutsidePaths{
@@ -782,17 +815,41 @@ func (h *Harness) runCoordinatorMidTurnNoteHook(ctx context.Context, cells []Aut
 			h.EvalCount++
 			_ = h.takeAdvisories()
 		}
-		for _, obsCode := range []string{
-			"mid_turn_note_ungrounded",
-			"mid_turn_note_wait_fallback",
-		} {
+		_ = h.takeAdvisories()
+		uncited := oar.NewGuardContext()
+		uncited.Rejection.RejectObservation = "mid_turn_note_ungrounded"
+		uncited.Session.MidTurnCitationsRequired = true
+		_ = h.Policy.MidTurnNoteFeedback(cctx, sess, uncited)
+		h.EvalCount++
+		h.drainAdvisoriesTo(&out, oar.AnchorCoordinatorMidTurnNote, "mid_turn_note/mid_turn_note_ungrounded", cell, len(cell.Auth.Offered) > 0)
+		// What kept the text beside an admitted wait from the user.
+		for _, withheld := range []string{"no_text", "uncited", "unresolved", "unreadable"} {
 			_ = h.takeAdvisories()
 			gc := oar.NewGuardContext()
-			gc.Rejection.RejectObservation = obsCode
-			gc.Session.MidTurnCitationsRequired = true
+			gc.Rejection.RejectObservation = guidance.MidTurnObservation(policycode.MidTurnNoteWaitFallback.String())
+			gc.Session.MidTurnCitationsRequired = withheld == "uncited" || withheld == "unresolved"
+			gc.Session.MidTurnCitationAttempted = withheld == "unresolved"
+			gc.Session.MidTurnEvidenceUnreadable = withheld == "unreadable"
+			if withheld == "unresolved" {
+				gc.PutRejectData(policycode.MidTurnNoteWaitFallback.String(), guidance.OffenderHintData([]string{"read#9"}))
+			}
 			_ = h.Policy.MidTurnNoteFeedback(cctx, sess, gc)
 			h.EvalCount++
-			h.drainAdvisoriesTo(&out, oar.AnchorCoordinatorMidTurnNote, "mid_turn_note/"+obsCode, cell, len(cell.Auth.Offered) > 0)
+			h.drainAdvisoriesTo(&out, oar.AnchorCoordinatorMidTurnNote, "mid_turn_note/wait_fallback/"+withheld, cell, len(cell.Auth.Offered) > 0)
+		}
+		for _, moot := range []bool{false, true} {
+			_ = h.takeAdvisories()
+			offender := "[read#3:9-2]"
+			if moot {
+				offender = "[cite: c1 => read#3:2-9]"
+			}
+			gc := oar.NewGuardContext()
+			gc.Rejection.RejectObservation = guidance.MidTurnObservation(policycode.MidTurnNoteInvalidSyntax.String())
+			gc.Session.MidTurnCitationAttempted, gc.Session.MidTurnRepairMoot = !moot, moot
+			gc.PutRejectData(policycode.MidTurnNoteInvalidSyntax.String(), guidance.OffenderHintData([]string{offender}))
+			_ = h.Policy.MidTurnNoteFeedback(cctx, sess, gc)
+			h.EvalCount++
+			h.drainAdvisoriesTo(&out, oar.AnchorCoordinatorMidTurnNote, fmt.Sprintf("mid_turn_note/invalid_syntax/repair_moot=%t", moot), cell, len(cell.Auth.Offered) > 0)
 		}
 		for _, facts := range []map[string]any{nil, citedRecordFacts(sessID, cell)} {
 			_ = h.takeAdvisories()

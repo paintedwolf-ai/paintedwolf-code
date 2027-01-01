@@ -25,10 +25,8 @@ func (s *MergeService) PromoteOverlay(ctx context.Context, sessionID, overlayID 
 // AuthoredResolution is file content a caller supplied for one conflict. The
 // worker's own changes were reviewed where the worker made them; this was not.
 type AuthoredResolution struct {
-	Path         string
-	Before       []byte
-	BeforeSize   int64
-	BeforeSHA256 string
+	Path   string
+	Before []byte
 	// Exists tells an empty file from an absent one.
 	Exists bool
 	After  []byte
@@ -193,7 +191,7 @@ func (s *MergeService) preparePromoteOverlayPlans(
 }
 
 // prepareCheckpointPromotePlans computes exactly one preview with the final choices.
-// Conflicts, syntax validation, displayed text, document/history plans, and the write all come from it.
+// Conflicts, displayed text, document/history plans, and the write all come from it.
 func (s *MergeService) prepareCheckpointPromotePlans(
 	ctx context.Context,
 	work promoteWork,
@@ -225,7 +223,10 @@ func (s *MergeService) prepareCheckpointPromotePlans(
 			out, rejErr := reopenStaleLiveReview(ctx, s, work, in.Detail, fresh)
 			return promotePlans{}, nil, out, rejErr
 		}
-		return promotePlans{}, nil, api.WorkerMergeResult{}, s.rejectResolution(ctx, work, validated, resolutionByPath, err)
+		return promotePlans{}, nil, api.WorkerMergeResult{}, s.reject(ctx, policycode.OverlayPromoteResolutionsRequired, map[string]any{
+			"job_id": work.overlayID,
+			"reason": err.Error(),
+		})
 	}
 	var choices map[string]checkpoint.ConflictResolution
 	if len(validated) > 0 || len(in.Resolutions) > 0 {
@@ -270,13 +271,6 @@ func (s *MergeService) prepareCheckpointPromotePlans(
 	mergePlans, err := prepareMergeMutations(assessment)
 	if err != nil {
 		return promotePlans{}, nil, api.WorkerMergeResult{}, err
-	}
-	var scopePaths []string
-	if work.task != nil {
-		scopePaths = work.task.EffectiveScope().Paths
-	}
-	if issue := validatePromoteSyntax(ctx, mergePlans, scopePaths); issue != nil {
-		return promotePlans{}, nil, api.WorkerMergeResult{}, s.reject(ctx, policycode.OverlayPromoteSyntaxUnhealthy, issue.rejectData(work.overlayID))
 	}
 	appliedValidated, droppedValidated := partitionPromoteResolutions(validated, resolutionByPath)
 	droppedSet := make(map[string]struct{}, len(droppedValidated))
@@ -392,14 +386,7 @@ func authoredResolutions(work promoteWork, plans []promoteMutation) ([]AuthoredR
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, AuthoredResolution{
-			Path:         identity.Primary,
-			Before:       plan.original,
-			BeforeSize:   plan.originalSize,
-			BeforeSHA256: plan.originalSHA256,
-			Exists:       plan.originalExists,
-			After:        plan.target,
-		})
+		out = append(out, AuthoredResolution{Path: identity.Primary, Before: plan.original, Exists: plan.originalExists, After: plan.target})
 	}
 	return out, nil
 }
@@ -446,7 +433,10 @@ func (s *MergeService) buildValidatedPromotePlans(
 		if errors.Is(err, errHunkConflictReopen) {
 			return promotePlans{}, nil, api.WorkerMergeResult{}, err
 		}
-		return promotePlans{}, nil, api.WorkerMergeResult{}, s.rejectResolution(ctx, work, validated, resolutionByPath, err)
+		return promotePlans{}, nil, api.WorkerMergeResult{}, s.reject(ctx, policycode.OverlayPromoteResolutionsRequired, map[string]any{
+			"job_id": work.overlayID,
+			"reason": err.Error(),
+		})
 	}
 	mergePlans, err := prepareMergeMutations(assessment)
 	if err != nil {
@@ -463,13 +453,6 @@ func (s *MergeService) buildValidatedPromotePlans(
 		}
 	}
 	plans := append(append([]promoteMutation(nil), mergePlans...), resolutionPlans...)
-	var scopePaths []string
-	if work.task != nil {
-		scopePaths = work.task.EffectiveScope().Paths
-	}
-	if issue := validatePromoteSyntax(ctx, plans, scopePaths); issue != nil {
-		return promotePlans{}, nil, api.WorkerMergeResult{}, s.reject(ctx, policycode.OverlayPromoteSyntaxUnhealthy, issue.rejectData(work.overlayID))
-	}
 	appliedValidated, droppedValidated := partitionPromoteResolutions(validated, resolutionByPath)
 	out := promotePlans{siblings: PromoteAssessment{UnknownOverlap: assessment.UnknownOverlap, overlaps: assessment.overlaps}, all: plans, dropped: droppedValidated}
 	return out, unionPromotePaths(assessment.CleanPaths, appliedValidated), api.WorkerMergeResult{}, nil
@@ -540,6 +523,7 @@ func (s *MergeService) applyPromoteOverlayPlans(ctx context.Context, work promot
 	}
 	closeCommittedPromoteTransaction(ctx, tx, work.overlayID)
 	out.OverlayPromotion = facts.overlayPromotion()
+	out.LandedTexts = landedTexts(plans.all)
 	s.reviews.replace(work.overlayID, nil, nil)
 	nameRebasedChildren(s, ctx, &out)
 	return out, nil

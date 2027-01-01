@@ -1,9 +1,7 @@
 package confine
 
 import (
-	"cmp"
 	"net"
-	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -27,8 +25,6 @@ type RefusalContext struct {
 	CommandLine string
 	// Program is the executable of an invocation that runs one program.
 	Program string
-	// FailedExecutable is the argv[0] of a single failed stage.
-	FailedExecutable string
 	// SucceededStages are the command lines of stages that completed with exit 0.
 	SucceededStages []string
 	// Running reports an invocation observed before it ended.
@@ -77,7 +73,7 @@ func (c RefusalContext) programRefusals() ProgramRefusals {
 	case c.Running:
 		return ProgramRefusals{}
 	case len(c.FailedStages) > 0:
-		return ProgramRefusals{Failed: refusedProgram(cmp.Or(c.Program, c.FailedExecutable), strings.Join(c.FailedStages, " | "), c.Refusals)}
+		return ProgramRefusals{Failed: refusedProgram(c.Program, strings.Join(c.FailedStages, " | "), c.Refusals)}
 	case c.TerminationReason != "" && c.TerminationReason != TerminationExited:
 		return ProgramRefusals{Stopped: refusedProgram(c.Program, c.CommandLine, c.Refusals)}
 	}
@@ -122,15 +118,6 @@ func AttributeRefusal(b Boundary, context RefusalContext) StampedRefusal {
 	out.Observation.Refusals = context.Refusals
 	programs := context.programRefusals()
 	out.Observation.RefusedFailed, out.Observation.RefusedStopped = programs.Failed, programs.Stopped
-	if context.FailedExecutable != "" && len(context.FailedStages) == 1 && !context.Running {
-		reader := filepath.Base(context.FailedExecutable)
-		for _, refusal := range context.Refusals.Refusals {
-			if refusal.Recovery == RecoverCredentialStore && (refusal.Process == "" || filepath.Base(refusal.Process) == reader) {
-				out.Observation.FailedCredentialReaders = []string{reader}
-				break
-			}
-		}
-	}
 	if len(context.GitTransports) > 0 {
 		out.Observation.GitTransports = make([]GitTransportObservation, len(context.GitTransports))
 		for i, tr := range context.GitTransports {

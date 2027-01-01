@@ -2,10 +2,8 @@ package checkpoint
 
 import (
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -86,40 +84,8 @@ func (tree *promotionTargets) applyPlannedChange(ch PlannedChange) error {
 	}
 }
 
-func (ch PlannedChange) openSource() (*os.File, error) {
-	rel, err := filepath.Rel(ch.SourceRoot, ch.SourcePath)
-	if err != nil {
-		return nil, err
-	}
-	root, err := fseffect.OpenReadRoot(ch.SourceRoot)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = root.Close() }()
-	file, _, err := root.OpenCanonicalFile(rel)
-	return file, err
-}
-
 func (tree *promotionTargets) writeTargetRegular(root *targetRoot, ch PlannedChange) error {
-	var data []byte
-	var srcFile *os.File
-	if ch.SourcePath != "" {
-		var err error
-		srcFile, err = ch.openSource()
-		if err != nil {
-			return err
-		}
-		defer func() { _ = srcFile.Close() }()
-	} else {
-		data = ch.MergedBytes
-		if data == nil && ch.MergedSHA256 != "" {
-			var err error
-			data, err = tree.store.ReadBlob(ch.MergedSHA256)
-			if err != nil {
-				return err
-			}
-		}
-	}
+	data := ch.MergedBytes
 	var random [16]byte
 	if _, err := rand.Read(random[:]); err != nil {
 		return err
@@ -145,21 +111,7 @@ func (tree *promotionTargets) writeTargetRegular(root *targetRoot, ch PlannedCha
 			}
 		}
 	}()
-	if srcFile != nil {
-		if ch.MergedSHA256 != "" {
-			h := sha256.New()
-			if _, err := io.Copy(io.MultiWriter(file, h), srcFile); err != nil {
-				return err
-			}
-			if hex.EncodeToString(h.Sum(nil)) != ch.MergedSHA256 {
-				return fmt.Errorf("%w: source bytes diverged", ErrCorruptBlob)
-			}
-		} else {
-			if _, err := io.Copy(file, srcFile); err != nil {
-				return err
-			}
-		}
-	} else if _, err := file.Write(data); err != nil {
+	if _, err := file.Write(data); err != nil {
 		return err
 	}
 	if err := applyFileXattrs(file, ch.Xattrs); err != nil {

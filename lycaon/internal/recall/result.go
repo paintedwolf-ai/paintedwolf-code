@@ -16,6 +16,11 @@ type Result struct {
 	// gone rather than absent.
 	Removed int   `json:"removed,omitempty"`
 	Hits    []Hit `json:"hits,omitempty"`
+	// UnknownWorkers are the names an unknown_worker query used. Workers are some
+	// of the scope's workers, newest first, and WorkersOmitted counts the rest.
+	UnknownWorkers []UnknownWorker `json:"unknown_workers,omitempty"`
+	Workers        []string        `json:"workers,omitempty"`
+	WorkersOmitted int             `json:"workers_omitted,omitempty"`
 	// Facets map the scope when a query is too broad to answer with bodies.
 	Facets *Facets `json:"facets,omitempty"`
 	// Truncated is set when the answer hit a display bound.
@@ -32,11 +37,18 @@ type Result struct {
 // OpenFacts states what a search answer leaves open. A degraded answer with
 // hits lacks bodies; one without hits comes from an index that failed.
 func (r *Result) OpenFacts() map[string]any {
+	unknown := make([]map[string]any, len(r.UnknownWorkers))
+	for i, u := range r.UnknownWorkers {
+		unknown[i] = map[string]any{"field": u.Field, "name": u.Name}
+	}
 	return map[string]any{
-		"resolution":     string(r.Resolution),
-		"bodies_missing": r.Resolution == ResolutionExecutorDegraded && len(r.Hits) > 0,
-		"truncated":      r.Truncated,
-		"removed":        r.Removed,
+		"resolution":      string(r.Resolution),
+		"bodies_missing":  r.Resolution == ResolutionExecutorDegraded && len(r.Hits) > 0,
+		"truncated":       r.Truncated,
+		"removed":         r.Removed,
+		"unknown_workers": unknown,
+		"workers":         r.Workers,
+		"workers_omitted": r.WorkersOmitted,
 	}
 }
 

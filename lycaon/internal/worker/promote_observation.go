@@ -3,8 +3,6 @@ package worker
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -61,15 +59,7 @@ func observePromoteFile(root, abs string) (promotePrimarySnapshot, error) {
 	if err != nil {
 		return promotePrimarySnapshot{}, err
 	}
-	hash := sha256.New()
-	var body bytes.Buffer
-	var sink io.Writer = hash
-	if !exceedsPromoteTextLimit(info.Size()) {
-		// An existing empty file must stay distinct from a missing one.
-		body.Grow(max(1, int(info.Size())))
-		sink = io.MultiWriter(hash, &body)
-	}
-	size, err := io.Copy(sink, io.LimitReader(file, info.Size()+1))
+	body, err := io.ReadAll(file)
 	if err != nil {
 		return promotePrimarySnapshot{}, err
 	}
@@ -77,10 +67,10 @@ func observePromoteFile(root, abs string) (promotePrimarySnapshot, error) {
 	if err != nil {
 		return promotePrimarySnapshot{}, err
 	}
-	if size != info.Size() || end.Size() != info.Size() || end.Mode() != info.Mode() || !end.ModTime().Equal(info.ModTime()) {
+	if int64(len(body)) != info.Size() || end.Size() != info.Size() || end.Mode() != info.Mode() || !end.ModTime().Equal(info.ModTime()) {
 		return promotePrimarySnapshot{}, fseffect.ErrPredicateChanged
 	}
-	return promotePrimarySnapshot{exists: true, content: body.Bytes(), size: size, sha256: hex.EncodeToString(hash.Sum(nil)), mode: info.Mode().Perm(), attrs: attrs, id: id, parent: parent}, nil
+	return promotePrimarySnapshot{exists: true, content: body, mode: info.Mode().Perm(), attrs: attrs, id: id, parent: parent}, nil
 }
 
 func (p PromoteRoots) observeProject(task *api.WorkerTask, id promoteIdentity) (promotePrimarySnapshot, error) {
@@ -92,7 +82,7 @@ func (p PromoteRoots) observeProject(task *api.WorkerTask, id promoteIdentity) (
 }
 
 func (s promotePrimarySnapshot) matches(other promotePrimarySnapshot) bool {
-	return s.exists == other.exists && s.id == other.id && s.parent == other.parent && s.mode == other.mode && s.size == other.size && s.sha256 == other.sha256 && bytes.Equal(s.content, other.content) && maps.EqualFunc(s.attrs, other.attrs, bytes.Equal)
+	return s.exists == other.exists && s.id == other.id && s.parent == other.parent && s.mode == other.mode && bytes.Equal(s.content, other.content) && maps.EqualFunc(s.attrs, other.attrs, bytes.Equal)
 }
 
 type promoteEntrySnapshot struct {
@@ -208,7 +198,6 @@ func observeLiveEntry(p PromoteRoots, task *api.WorkerTask, id promoteIdentity) 
 
 type liveLanding struct {
 	project, worker promotePrimarySnapshot
-	workerPath      string
 	mode            os.FileMode
 	overlap         bool
 	entryOnly       bool
@@ -222,7 +211,7 @@ func observeLiveLanding(ctx context.Context, p PromoteRoots, id promoteIdentity,
 	if err != nil {
 		return nil, err
 	}
-	result := &liveLanding{workerPath: id.Branch, project: project, worker: worker, mode: project.mode}
+	result := &liveLanding{project: project, worker: worker, mode: project.mode}
 	if !worker.exists {
 		return result, nil
 	}

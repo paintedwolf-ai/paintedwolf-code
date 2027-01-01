@@ -74,7 +74,7 @@ func (b *WriteRootCheckpointBroker) authorizeReadPath(ctx context.Context, in co
 			ProposedReadPath: proposed,
 		}, nil
 	}
-	if !b.readPathNeedsApproval(proposed, in.ReadDenyPaths) {
+	if !b.readPathNeedsApproval(proposed, in.ReadDenyPaths, in.ControlPlaneScope.Roots) {
 		// No protection covers this read; the declaration needs no grant.
 		return command.SandboxReadPathResult{Authorized: true, ProposedReadPath: proposed}, nil
 	}
@@ -175,13 +175,21 @@ func readPathAskSubject(in command.SandboxReadPathAsk) (pathgrant.Subject, comma
 	return subject, command.SandboxReadPathResult{}, true
 }
 
-func (b *WriteRootCheckpointBroker) readPathNeedsApproval(path string, deniedPaths []string) bool {
+// readPathNeedsApproval reports whether path is protected from the call. own are
+// the folders the call works in: the host keeps a worker out of the folder of all
+// worker branches, which leaves its own branch open. No other protection does.
+func (b *WriteRootCheckpointBroker) readPathNeedsApproval(path string, deniedPaths, own []string) bool {
 	if confine.KeyMaterialPath(path) {
 		return true
 	}
+	ownBranch := slices.ContainsFunc(own, func(root string) bool {
+		root = pathgrant.Canonical(root)
+		return root != "" && confine.PathAtOrUnder(path, root)
+	})
+	managed := confine.WorkerReadDenyRoots(true)
 	for _, denied := range deniedPaths {
 		canonDenied := pathgrant.Canonical(denied)
-		if canonDenied == "" {
+		if canonDenied == "" || ownBranch && slices.Contains(managed, denied) {
 			continue
 		}
 		if confine.PathAtOrUnder(path, canonDenied) || confine.PathAtOrUnder(canonDenied, path) {

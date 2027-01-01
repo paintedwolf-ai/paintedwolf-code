@@ -3,10 +3,12 @@ package inject
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -39,14 +41,14 @@ func RenderTurnStateBlock(ctx context.Context, renderer *prompts.InjectRenderer,
 		"workers_omitted":   in.WorkersOmitted,
 	}
 	// Each state present on the roster gates the guidance for it, and each
-	// result's admitted operations gate the result-action tools offered.
+	// action on a result names the workers whose result admits it.
 	ask := reader.Facts()["session_mode"] == string(api.SessionModeAsk)
 	for _, w := range in.Workers {
 		state, _ := w["state"].(string)
 		if state != "" {
 			occ["workers_"+state] = true
 		}
-		changes := addResultActions(occ, w, state)
+		changes := addResultActions(occ, w)
 		if awaits, _ := w["awaits_acknowledgement"].(bool); awaits && !changes {
 			occ["delivered_nothing_to_land"] = true
 		}
@@ -62,46 +64,49 @@ func RenderTurnStateBlock(ctx context.Context, renderer *prompts.InjectRenderer,
 	return strings.TrimSpace(block), nil
 }
 
-// addResultActions records the operations admitted on a worker's latest result
-// and reports whether any of them concerns changes.
-func addResultActions(occ map[string]any, w map[string]any, state string) bool {
-	rawOps, hasOps := w["result_ops"]
-	ops, _ := rawOps.([]string)
-	if !hasOps && state == string(api.WorkerStateDelivered) {
-		ops = []string{"promote", "reject", "shelve"}
-	}
-	changes := false
+// addResultActions names a worker in the list of each operation that its latest
+// result admits, and reports whether that result has unsettled changes.
+func addResultActions(occ map[string]any, w map[string]any) bool {
+	ops, _ := w["result_ops"].([]string)
 	for _, op := range ops {
-		switch op {
-		case "preview":
-		case "promote", "reject", "shelve":
-			occ["result_admits_"+op] = true
-		default:
-			continue
+		if list, ok := resultActionLists[workerstate.Operation(op)]; ok {
+			addName(occ, list, w)
 		}
-		changes = true
-		occ["has_admitted_result_changes"] = true
 	}
-	return changes
+	return slices.Contains(ops, string(workerstate.OpPreview))
 }
 
-// addInstructable names a worker between rounds in each list that an
-// instruction to it serves. Ask mode refuses one to a write worker. Only a
-// worker with a conversation knows the work it did; a read worker that just
-// delivered is listed for corrections alone, because its result is read first.
+// resultActionLists are the lists that name workers by what their latest result
+// admits. Every result with unsettled changes admits a preview.
+var resultActionLists = map[workerstate.Operation]string{
+	workerstate.OpPreview: "workers_with_unsettled_changes",
+	workerstate.OpPromote: "workers_to_promote",
+	workerstate.OpReject:  "workers_to_reject",
+	workerstate.OpShelve:  "workers_to_shelve",
+}
+
+func addName(occ map[string]any, key string, w map[string]any) {
+	names, _ := occ[key].([]string)
+	name, _ := w["name"].(string)
+	occ[key] = append(names, name)
+}
+
+// addInstructable names a worker in each list that an instruction to it serves.
+// Ask mode refuses one to a write worker. Only a worker with a conversation
+// knows the work it did; a read worker that just delivered is listed for
+// corrections alone, because its result is read first.
 func addInstructable(occ map[string]any, w map[string]any, state string, changes, ask bool) {
 	takes, _ := w["takes_instruction"].(bool)
 	reads := w["scope_mode"] == string(api.TaskScopeModeRead)
 	if !takes || (ask && !reads) {
 		return
 	}
-	add := func(key string) {
-		names, _ := occ[key].([]string)
-		name, _ := w["name"].(string)
-		occ[key] = append(names, name)
-	}
+	add := func(key string) { addName(occ, key, w) }
 	known, _ := w["has_conversation"].(bool)
 	switch api.WorkerState(state) {
+	case api.WorkerStateWorking:
+		add("working_workers_to_redirect")
+		return
 	case api.WorkerStateFailed:
 		add("failed_workers_to_send_on")
 		return

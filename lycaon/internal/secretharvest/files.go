@@ -11,7 +11,7 @@ type fileIdentity struct{ project, root, path string }
 type FileContent struct {
 	ProjectID, RootID, Path string
 	Content                 []byte
-	Held                    func(secretmatch.SecretFingerprint) bool
+	Held                    func(value string) bool
 }
 
 func (r *Runtime) FileValues(projectID string) []Value {

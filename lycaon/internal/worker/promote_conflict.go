@@ -10,14 +10,8 @@ import (
 )
 
 // promoteConflictMaxFileBytes bounds the text that a conflict compares and
-// shows. A larger file still lands.
+// shows. A larger file that only one side changed still lands.
 const promoteConflictMaxFileBytes = 2 << 20 // 2 MiB
-
-// exceedsPromoteTextLimit is the single check for whether a file is too large
-// for text comparison, display, or text-based resolution.
-func exceedsPromoteTextLimit(size int64) bool {
-	return size > promoteConflictMaxFileBytes
-}
 
 // PromoteConflict explains why a path needs coordinator reconcile.
 type PromoteConflict struct {
@@ -31,7 +25,6 @@ type PromoteConflict struct {
 	Summary           []string `json:"summary,omitempty"`
 	// baseUnknown means Base is empty because no base is known.
 	baseUnknown bool
-	omitted     readyChoice
 }
 
 // baseDelta is what the worker changed since the base, or nothing when no base
@@ -46,23 +39,16 @@ func (c PromoteConflict) baseDelta() string {
 // promoteReasonUnreadable marks a path whose versions could not all be read.
 const promoteReasonUnreadable = "unreadable merge inputs"
 
-// PromoteMergeResult is a clean 3-way merge product for one path.
-// When SourcePath is set, the file is streamed directly from disk instead of held in Content.
+// PromoteMergeResult is the exact content one path gets without a conflict.
 type PromoteMergeResult struct {
-	Path         string
-	Content      string
-	Encoding     string
-	SourcePath   string
-	SourceSHA256 string
-	SourceSize   int64
+	Path    string
+	Content string
 }
 
 type promotePrimarySnapshot struct {
 	attrs      map[string][]byte
 	id, parent string
 	content    []byte
-	sha256     string
-	size       int64
 	exists     bool
 	mode       os.FileMode
 	// unread means the file could not be read, so the other fields say nothing.

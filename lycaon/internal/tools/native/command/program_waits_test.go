@@ -5,14 +5,14 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
-	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/personwait"
 )
 
 // After promotion, a program's waits on a person mark its job; one open at
 // promotion is reported from then.
 func TestProgramWaitsFollowTheProgramIntoTheBackground(t *testing.T) {
 	clock := commandprogram.SystemClock()
-	waits := &programWaits{clock: clock, budget: hitl.NewWorkBudget(clock, 30*time.Second)}
+	waits := &programWaits{clock: clock, budget: personwait.NewBudget(clock, 30*time.Second)}
 	begun, ended := 0, 0
 	job := func() func() {
 		begun++

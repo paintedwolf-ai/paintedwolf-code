@@ -101,6 +101,26 @@ func EvaluateWorkerCitations(
 	}
 }
 
+// CitedLineUnobserved reports a finding whose source was observed but whose line was
+// not, and how the finding named it. Quoted text is a claim of its own, and damaged
+// evidence says nothing about its lines, so both stay as written.
+func CitedLineUnobserved(roots evidence.CitationRoots, finding WorkerFindingInput, ev evidence.Ledger) (string, bool) {
+	handle := strings.TrimSpace(finding.Evidence)
+	if finding.Line <= 0 || strings.TrimSpace(finding.Excerpt) != "" || ev.BodyUnavailable(handle) {
+		return "", false
+	}
+	unverifiable := func(f WorkerFindingInput) []string {
+		_, offenders, _, _, _ := resolveWorkerFindingCitations(roots, []WorkerFindingInput{f}, ev)
+		return offenders
+	}
+	offenders := unverifiable(finding)
+	finding.Line, finding.EndLine = 0, 0
+	if len(offenders) == 0 || len(unverifiable(finding)) > 0 {
+		return "", false
+	}
+	return offenders[0], true
+}
+
 // LedgerHasSurveyHandle reports whether the ledger contains a successful survey-kind handle.
 func LedgerHasSurveyHandle(ev evidence.Ledger) bool {
 	binding := evidence.ActiveBinding()

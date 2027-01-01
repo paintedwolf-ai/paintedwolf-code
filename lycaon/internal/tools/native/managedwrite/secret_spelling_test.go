@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -139,8 +140,8 @@ func newSecretRun(t *testing.T, format, value string) *secretRun {
 	run.plain = secrets.Put(t, "plain", "plain-replacement-value", secretcap.ScopeChat, secretcap.OriginGenerated).Reference
 	run.deps.Resolver = managedwrite.ResolverFunc(func(ctx context.Context, tc tools.ToolContext, req managedwrite.ResolveRequest) (*secretcap.Resolution, error) {
 		args := map[string]any{}
-		for _, op := range req.Operands {
-			args[string(op.Role)] = secretmatch.ReferenceToken(op.ID)
+		for i, op := range req.Operands {
+			args[string(op.Role)+strconv.Itoa(i)] = secretmatch.ReferenceToken(op.ID)
 		}
 		return secrets.Service.Resolve(ctx, args, secretcap.ResolveContext{
 			ProjectID: tc.Identity.ProjectID, ChatSessionID: tc.ChatSessionID(), SessionID: tc.Identity.SessionID,

@@ -38,7 +38,7 @@ anchors:
 
   - id: leg.finished
     title: Leg finished
-    description: Worker leg reaches terminal state (re-enter / digest).
+    description: Worker leg reaches terminal state (re-enter).
     trigger_class: manifest_on_reenter
     surface: coordinator
     planes: [inform]
@@ -46,7 +46,6 @@ anchors:
     envelope:
       vars:
         completed_ago: { type: string }
-        worker_digest: { type: string }
         evidence_digest: { type: string }
         batch_phase: { type: string }
         pending_overlays: { type: int }
@@ -69,7 +68,6 @@ anchors:
     envelope:
       vars:
         completed_ago: { type: string }
-        worker_digest: { type: string }
         evidence_digest: { type: string }
         last_worker_decision_request: { type: object }
         worker_result: { type: object }
@@ -327,8 +325,13 @@ anchors:
         retained_document: { type: string }
         document_citation_targets: { type: "object[]" }
         repair_targets: { type: "object[]" }
+        citation_directive: { type: string }
+        link_directive: { type: string }
+        link_directive_url: { type: string }
+        refused_repairs: { type: "object[]" }
+        source_needed: { type: bool }
+        retained_answer_cut: { type: bool }
         repair_observations: { type: string }
-        offenders_sample: { type: string }
         observed_handles_sample: { type: string }
         observed_handles_omitted: { type: int }
         observed_paths_sample: { type: string }
@@ -701,16 +704,17 @@ anchors:
         partial_workers: { type: int }
         workers: { type: "object[]" }
         workers_omitted: { type: int }
-        has_admitted_result_changes: { type: bool }
-        result_admits_promote: { type: bool }
-        result_admits_reject: { type: bool }
-        result_admits_shelve: { type: bool }
+        workers_with_unsettled_changes: { type: "string[]" }
+        workers_to_promote: { type: "string[]" }
+        workers_to_reject: { type: "string[]" }
+        workers_to_shelve: { type: "string[]" }
         delivered_nothing_to_land: { type: bool }
         workers_to_correct_changes: { type: "string[]" }
         workers_to_correct_findings: { type: "string[]" }
         failed_workers_to_send_on: { type: "string[]" }
         write_workers_to_return_to: { type: "string[]" }
         read_workers_to_return_to: { type: "string[]" }
+        working_workers_to_redirect: { type: "string[]" }
 
   - id: inject.command_jobs
     title: Live handles inject
@@ -760,8 +764,9 @@ anchors:
   - id: inject.worker_round
     title: Worker round inject
     description: >-
-      A worker's running round on every request: its standing brief and the
-      instructions the round received, kept after delivery and compaction
+      A worker's running round on every request: its brief and the
+      instructions the round received, or the current instructions and then
+      the brief once an earlier round completed it, kept after delivery and compaction
       until the round delivers, and on a later round how its workspace was
       prepared and what became of its last changes.
     trigger_class: assembly_inject
@@ -772,6 +777,7 @@ anchors:
         round: { type: int, required: true }
         started_by: { type: string }
         has_brief: { type: bool, required: true }
+        brief_done_in: { type: int }
         instruction_count: { type: int, required: true }
         instructions_omitted: { type: int }
         workspace: { type: string }

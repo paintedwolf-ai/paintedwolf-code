@@ -35,7 +35,7 @@ func (l *toolBatch) persistClassifiedToolOutcome(
 	if err := l.enrichToolRow(ctx, sessionID, sess, out.toolName, out.toolArgs, &stored, &transient, out.handleEligible, out.presentation, st); err != nil {
 		return history, err
 	}
-	history, err := l.Projection.appendStorageSafeMessages(ctx, sessionID, history, []api.Message{stored}, []*api.Message{transient}, out.shownEnds, st)
+	history, err := l.Projection.appendStorageSafeMessages(ctx, sessionID, history, []api.Message{stored}, []*api.Message{transient}, st)
 	if err != nil {
 		return history, err
 	}
@@ -178,7 +178,7 @@ func (l *toolBatch) appendParallelOutcomeLocked(
 		return err
 	}
 	rows, transients := []api.Message{stored}, []*api.Message{transient}
-	if err := l.Projection.persistStorageSafeMessages(ctx, commit.sessionID, rows, out.shownEnds); err != nil {
+	if err := l.Projection.persistStorageSafeMessages(ctx, commit.sessionID, rows); err != nil {
 		return err
 	}
 	l.Projection.touchProgress(ctx, commit.st)
@@ -255,7 +255,7 @@ func (l *toolBatch) tagToolHandleOnCommit(ctx context.Context, sessionID string,
 	patchedContent := content
 	if l.Tools.Deps.CommitEvidenceToolResult != nil && sess != nil {
 		artifactID := ""
-		if msg.ToolResult != nil && msg.ToolResult.Visual != nil {
+		if msg.ToolResult != nil && msg.ToolResult.Visual != nil && !view.shownAgain {
 			artifactID = msg.ToolResult.Visual.ID
 		}
 		var err error
@@ -345,6 +345,9 @@ func (l *toolBatch) compactToolWireOnCommit(ctx context.Context, sess *api.Sessi
 		msg.ToolResult.Content = out
 	}
 	msg.CompactedChunk = meta
+	if meta != nil {
+		msg.Loss = max(msg.Loss, api.ResultCut)
+	}
 }
 
 // retrievalSourceLabel formats host-observed retrieval attribution.

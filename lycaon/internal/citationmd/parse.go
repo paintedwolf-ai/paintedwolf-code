@@ -258,6 +258,9 @@ func (b *documentBuilder) linkOccurrence(zone Zone, link *Link) (Occurrence, boo
 	switch {
 	case isWebDestination(dest):
 		occurrence.Kind = KindWebLink
+		if b.opts.ReaderAddress != nil && b.opts.ReaderAddress(dest) {
+			occurrence.Kind = KindReaderAddress
+		}
 	case isSourceDestination(dest):
 		citation, code := sourceCitation(dest, b.opts)
 		if code != "" {

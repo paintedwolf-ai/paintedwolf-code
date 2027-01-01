@@ -1,5 +1,11 @@
 package gotreesitter
 
+import (
+	"bytes"
+	"unicode"
+	"unicode/utf8"
+)
+
 func conflictPolicyChoice(lang *Language, tok Token, currentState StateID, actions []ParseAction) (ParseAction, bool) {
 	return conflictPolicyChoiceForContextAndCompactFrontier(lang, nil, false, tok, currentState, actions, 0, false)
 }
@@ -337,6 +343,9 @@ func (p *Parser) deterministicConflictChoiceForDispatch(source []byte, s *glrSta
 	if reuse != nil {
 		return ParseAction{}, false
 	}
+	if chosen, ok := swiftConflictChoice(p.language, source, s, tok, actions); ok {
+		return chosen, true
+	}
 	if generatedRepeatBoundaryConflict(p.language, actions) {
 		return ParseAction{}, false
 	}
@@ -375,10 +384,6 @@ func (p *Parser) deterministicConflictChoiceForDispatch(source []byte, s *glrSta
 		// block/declaration_list repetition shift that the designer-block
 		// boundedness tests were built around.
 		chosen, ok = csharpRepetitionShiftConflictChoice(p.language, tok, actions)
-	case "swift":
-		// Non-repetition: brace/type-expression and navigable-type reduce
-		// selection between distinct nonterminal interpretations.
-		chosen, ok = swiftBraceTypeExpressionConflictChoice(p.language, tok, currentState, actions)
 	case "kotlin":
 		// Non-repetition: suppresses the bundled table's spurious bodiless
 		// object_literal reduction (issue #93).
@@ -389,6 +394,268 @@ func (p *Parser) deterministicConflictChoiceForDispatch(source []byte, s *glrSta
 		chosen, ok = erlangMacroCallExprConflictChoice(p.language, actions)
 	}
 	return chosen, ok
+}
+
+// swiftConflictChoice settles the conflicts that Swift's own rules decide from
+// the text around them.
+func swiftConflictChoice(lang *Language, source []byte, s *glrStack, tok Token, actions []ParseAction) (ParseAction, bool) {
+	if lang.Name != "swift" || len(actions) < 2 {
+		return ParseAction{}, false
+	}
+	if chosen, ok := swiftOwnershipWordChoice(lang, source, s, tok, actions); ok {
+		return chosen, true
+	}
+	if chosen, ok := swiftNameConflictChoice(lang, source, s, tok, actions); ok {
+		return chosen, true
+	}
+	return swiftTrailingClosureConflictChoice(lang, source, s, tok, actions)
+}
+
+// swiftOwnershipWordChoice decides whether consume, copy or unsafe begins an
+// expression or is an ordinary name. It begins one when a word follows; before a
+// bracket or an operator it is a name, as in copy(x). Behind unsafe and a space
+// any expression may follow, as in unsafe -x, but not a binary operator.
+func swiftOwnershipWordChoice(lang *Language, source []byte, s *glrStack, tok Token, actions []ParseAction) (ParseAction, bool) {
+	var shift, name ParseAction
+	shifts, names := 0, 0
+	for _, action := range actions {
+		switch {
+		case action.Type == ParseActionShift:
+			shift = action
+			shifts++
+		case action.Type == ParseActionReduce && symbolHasName(lang, action.Symbol, "_contextual_simple_identifier"):
+			name = action
+			names++
+		default:
+			return ParseAction{}, false
+		}
+	}
+	if shifts != 1 || names != 1 {
+		return ParseAction{}, false
+	}
+	word := stackEntryNodeSymbol(s.top())
+	if !symbolHasName(lang, word, "consume") && !symbolHasName(lang, word, "copy") && !symbolHasName(lang, word, "unsafe") {
+		return ParseAction{}, false
+	}
+	rest := source[min(int(tok.StartByte), len(source)):]
+	first, _ := utf8.DecodeRune(rest)
+	if symbolHasName(lang, word, "unsafe") && tok.StartByte > s.byteOffset {
+		operand := bytes.TrimLeft(rest, "/=-+!*%<>&|^~?")
+		if next, _ := utf8.DecodeRune(operand); !unicode.IsSpace(next) {
+			return shift, true
+		}
+	}
+	if first == '_' || first == '`' || first == '"' || first == '$' || unicode.IsLetter(first) || unicode.IsDigit(first) {
+		return shift, true
+	}
+	return name, true
+}
+
+// swiftNameConflictChoice decides whether a name is read as a type or a value
+// where both readings accept the same text. Without it the readings double with
+// every name, and which one the tree shows depends on the text around it.
+// Before a dot the name is the type of a member access, one access per dot.
+// Before a call or a closure it is the called value, and after a leading dot a
+// member: .a.b is (.a).b.
+func swiftNameConflictChoice(lang *Language, source []byte, s *glrStack, tok Token, actions []ParseAction) (ParseAction, bool) {
+	if len(actions) != 2 {
+		return ParseAction{}, false
+	}
+	first, second := actions[0], actions[1]
+	if first.Type == ParseActionShift {
+		first, second = second, first
+	}
+	if first.Type != ParseActionReduce {
+		return ParseAction{}, false
+	}
+	beforeDot := symbolHasName(lang, tok.Symbol, ".")
+	implicitMember := beforeDot && swiftImplicitMember(lang, s)
+	if second.Type == ParseActionShift {
+		ok := beforeDot && symbolHasName(lang, first.Symbol, "_navigable_type_expression") &&
+			symbolHasName(lang, stackEntryNodeSymbol(s.top()), "user_type") && !swiftGenericTypeFollows(source, tok.EndByte)
+		return first, ok
+	}
+	if symbolHasName(lang, first.Symbol, "_expression") {
+		first, second = second, first
+	}
+	if second.Type != ParseActionReduce || !symbolHasName(lang, first.Symbol, "_simple_user_type") || !symbolHasName(lang, second.Symbol, "_expression") {
+		return ParseAction{}, false
+	}
+	if beforeDot && !implicitMember {
+		return first, true
+	}
+	return second, implicitMember || symbolHasName(lang, tok.Symbol, "(") || symbolHasName(lang, tok.Symbol, "{")
+}
+
+// swiftGenericTypeFollows reports whether the dotted name at start runs directly
+// into an angle bracket, as in Outer.Inner<Int>(). Only a type can hold that.
+func swiftGenericTypeFollows(source []byte, start uint32) bool {
+	for _, r := range string(source[min(int(start), len(source)):min(int(start)+256, len(source))]) {
+		if r == '<' {
+			return true
+		}
+		if r != '.' && !swiftNameRune(r) {
+			return false
+		}
+	}
+	return false
+}
+
+// swiftTrailingClosureConflictChoice decides whether an opening brace after an
+// expression starts a trailing closure or the body of the enclosing statement.
+// Swift reads it as the body in the header of if, while, for, switch and catch,
+// outside brackets. The table cannot tell the two apart: its states do not
+// record the header. A fork would keep the closure reading alive until the
+// enclosing body lacks its brace, so nested statements would double the stacks.
+func swiftTrailingClosureConflictChoice(lang *Language, source []byte, s *glrStack, tok Token, actions []ParseAction) (ParseAction, bool) {
+	if !symbolHasName(lang, tok.Symbol, "{") {
+		return ParseAction{}, false
+	}
+	var closure, body ParseAction
+	closures, bodies := 0, 0
+	for _, action := range actions {
+		switch action.Type {
+		case ParseActionShift:
+			closure = action
+			closures++
+		case ParseActionReduce:
+			body = action
+			bodies++
+		default:
+			return ParseAction{}, false
+		}
+	}
+	if swiftStackInStatementHeader(lang, s) || swiftObserversFollow(source, tok.EndByte) {
+		return body, bodies == 1
+	}
+	return closure, closures == 1
+}
+
+// swiftObserversFollow reports whether the block at start holds the observers of
+// a stored property, as in var x = a + b { didSet {} }.
+func swiftObserversFollow(source []byte, start uint32) bool {
+	rest := source[min(int(start), len(source)):]
+	for {
+		rest = bytes.TrimLeftFunc(rest, unicode.IsSpace)
+		after, ok := swiftSkipComment(rest)
+		if !ok {
+			after, ok = swiftSkipAttribute(rest)
+		}
+		if !ok {
+			word := rest[:len(rest)-len(bytes.TrimLeftFunc(rest, swiftNameRune))]
+			return string(word) == "willSet" || string(word) == "didSet"
+		}
+		rest = after
+	}
+}
+
+// swiftSkipComment returns the text after the comment that text begins with.
+func swiftSkipComment(text []byte) ([]byte, bool) {
+	if bytes.HasPrefix(text, []byte("//")) {
+		_, rest, _ := bytes.Cut(text, []byte("\n"))
+		return rest, true
+	}
+	if !bytes.HasPrefix(text, []byte("/*")) {
+		return text, false
+	}
+	for depth, i := 1, 2; i+1 < len(text); i++ {
+		switch string(text[i : i+2]) {
+		case "/*":
+			depth++
+			i++
+		case "*/":
+			depth--
+			i++
+		}
+		if depth == 0 {
+			return text[i+1:], true
+		}
+	}
+	return nil, true
+}
+
+// swiftSkipAttribute returns the text after the attribute that text begins with,
+// its arguments included.
+func swiftSkipAttribute(text []byte) ([]byte, bool) {
+	if !bytes.HasPrefix(text, []byte("@")) {
+		return text, false
+	}
+	text = bytes.TrimLeftFunc(text[1:], func(r rune) bool { return r == '.' || swiftNameRune(r) })
+	if !bytes.HasPrefix(text, []byte("(")) {
+		return text, true
+	}
+	for depth, i := 0, 0; i < len(text); i++ {
+		switch text[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+		}
+		if depth == 0 {
+			return text[i+1:], true
+		}
+	}
+	return nil, true
+}
+
+func swiftNameRune(r rune) bool {
+	return r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r)
+}
+
+// swiftStackInStatementHeader reports whether the innermost unclosed token on
+// the stack is a keyword whose statement body follows its header. The while that
+// ends a repeat follows the brace of its body and has none of its own.
+func swiftStackInStatementHeader(lang *Language, s *glrStack) bool {
+	header := false
+	visitStackSymbolNames(lang, s, func(name string) bool {
+		if header {
+			header = name != "}"
+			return false
+		}
+		switch name {
+		case "if", "while", "for", "switch", "catch_keyword":
+			header = true
+			return name == "while"
+		case "{", "(", "[", "guard":
+			return false
+		}
+		return true
+	})
+	return header
+}
+
+// swiftImplicitMember reports whether the name on top of the stack follows the
+// leading dot of an implicit member expression.
+func swiftImplicitMember(lang *Language, s *glrStack) bool {
+	depth, member := 0, false
+	visitStackSymbolNames(lang, s, func(name string) bool {
+		depth++
+		member = depth == 2 && (name == "_dot" || name == ".")
+		return depth < 2
+	})
+	return member
+}
+
+// visitStackSymbolNames passes the symbol names of the nodes on a stack to
+// visit, top first, until it returns false.
+func visitStackSymbolNames(lang *Language, s *glrStack, visit func(name string) bool) {
+	if s == nil {
+		return
+	}
+	more := func(entry stackEntry) bool {
+		if !stackEntryHasNode(entry) {
+			return true
+		}
+		symbol := stackEntryNodeSymbol(entry)
+		return int(symbol) >= len(lang.SymbolNames) || visit(lang.SymbolNames[symbol])
+	}
+	if s.gss.head != nil {
+		for n := s.gss.head; n != nil && more(n.entry); n = n.prev {
+		}
+		return
+	}
+	for i := len(s.entries) - 1; i >= 0 && more(s.entries[i]); i-- {
+	}
 }
 
 func generatedRepeatBoundaryConflict(lang *Language, actions []ParseAction) bool {

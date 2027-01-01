@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -16,14 +17,11 @@ import (
 )
 
 type promotePathVerdict struct {
-	unread       bool
-	conflict     PromoteConflict
-	isConflict   bool
-	merged       string
-	encoding     string
-	sourcePath   string
-	sourceSHA256 string
-	sourceSize   int64
+	unread     bool
+	conflict   PromoteConflict
+	isConflict bool
+	// landed is the exact content that the project gets.
+	landed []byte
 	// noop keeps unchanged paths visible in the merge result.
 	noop bool
 	// isDelete distinguishes tombstones from absent create intents.
@@ -33,7 +31,7 @@ type promotePathVerdict struct {
 }
 
 func unreadableMerge(rel string) promotePathVerdict {
-	return promotePathVerdict{unread: true, isConflict: true, conflict: PromoteConflict{Path: rel, Reason: promoteReasonUnreadable, omitted: readyChoiceUnread}}
+	return promotePathVerdict{unread: true, isConflict: true, conflict: PromoteConflict{Path: rel, Reason: promoteReasonUnreadable}}
 }
 
 // A live folder can arrive at an empty place or share an identical
@@ -45,7 +43,7 @@ func assessLiveFolder(promote *PromoteResult, identity promoteIdentity, path str
 	}
 	project, worker := live.projectEntry, live.workerEntry
 	if !worker.kind.IsDir() || project.exists && (!project.kind.IsDir() || project.perm != worker.perm) {
-		return promotePathVerdict{isConflict: true, conflict: artifactConflict(path)}
+		return promotePathVerdict{isConflict: true, conflict: artifactConflict(path, "one side has a folder here and the other differs in kind or permissions — choose keep_ours, keep_theirs, or drop")}
 	}
 	return promotePathVerdict{live: live, noop: project.exists}
 }
@@ -117,20 +115,17 @@ func assessFileContent(ctx context.Context, rel string, baseline *workspacebasel
 		return unreadableMerge(rel)
 	}
 	basePresent := baseExisted && !baseFile.Deleted
-	if exceedsPromoteTextLimit(baseFile.Size) || exceedsPromoteTextLimit(project.size) || live != nil && exceedsPromoteTextLimit(live.worker.size) {
-		return assessWholeFile(rel, baseFile, basePresent, project, live, branchBytes, branchPresent)
-	}
 
 	switch {
-	case !branchPresent && !project.exists:
+	case !branchPresent && (!project.exists || !basePresent):
 		return promotePathVerdict{noop: true}
 	case !branchPresent:
-		if basePresent && snapshotMatchesBaseline(baseFile, basePresent, project.content, project.exists, project.mode, project.exists) {
+		if snapshotMatchesBaseline(baseFile, basePresent, project.content, true, project.mode, true) {
 			return promotePathVerdict{isDelete: true}
 		}
 		primaryText, primaryTextOK := openPromoteText(project.content)
 		if !primaryTextOK {
-			return promotePathVerdict{isConflict: true, conflict: artifactConflict(rel)}
+			return promotePathVerdict{isConflict: true, conflict: artifactConflict(rel, notMergeable(project.content, branchBytes))}
 		}
 		base, _, err := baseline.Content(ctx, rel)
 		if err != nil {
@@ -146,22 +141,19 @@ func assessFileContent(ctx context.Context, rel string, baseline *workspacebasel
 			},
 		}
 	case !project.exists:
+		if !basePresent {
+			return promotePathVerdict{landed: branchBytes}
+		}
 		var branchMode os.FileMode
 		if live != nil {
 			branchMode = live.worker.mode
 		}
-		if basePresent && snapshotMatchesBaseline(baseFile, basePresent, branchBytes, branchPresent, branchMode, live != nil && live.worker.exists) {
+		if snapshotMatchesBaseline(baseFile, basePresent, branchBytes, true, branchMode, live != nil && live.worker.exists) {
 			return promotePathVerdict{noop: true}
 		}
 		branchText, branchTextOK := openPromoteText(branchBytes)
 		if !branchTextOK {
-			return promotePathVerdict{isConflict: true, conflict: artifactConflict(rel)}
-		}
-		if !basePresent {
-			if _, err := textfile.EncodeBounded(branchText.content, branchText.encoding, textfile.LimitsForRaw(promoteConflictMaxFileBytes)); err != nil {
-				return promotePathVerdict{isConflict: true, conflict: artifactConflict(rel)}
-			}
-			return promotePathVerdict{merged: branchText.content, encoding: branchText.encoding}
+			return promotePathVerdict{isConflict: true, conflict: artifactConflict(rel, notMergeable(project.content, branchBytes))}
 		}
 		base, _, err := baseline.Content(ctx, rel)
 		if err != nil {
@@ -179,92 +171,50 @@ func assessFileContent(ctx context.Context, rel string, baseline *workspacebasel
 		}
 	}
 
-	primaryText, primaryTextOK := openPromoteText(project.content)
-	if !primaryTextOK {
-		return promotePathVerdict{isConflict: true, conflict: artifactConflict(rel)}
+	// Who changed the file decides. Only two different changes are merged, and
+	// only they need text.
+	modeChanges := live != nil && live.mode != project.mode
+	switch {
+	case bytes.Equal(project.content, branchBytes):
+		if !modeChanges {
+			return promotePathVerdict{noop: true}
+		}
+		return promotePathVerdict{landed: branchBytes}
+	case snapshotMatchesBaseline(baseFile, basePresent, project.content, true, 0, false),
+		!basePresent && len(project.content) == 0:
+		return promotePathVerdict{landed: branchBytes}
+	case snapshotMatchesBaseline(baseFile, basePresent, branchBytes, true, 0, false):
+		return promotePathVerdict{landed: project.content}
 	}
+	primaryText, primaryTextOK := openPromoteText(project.content)
 	branchText, branchTextOK := openPromoteText(branchBytes)
-	if !branchTextOK {
-		return promotePathVerdict{isConflict: true, conflict: artifactConflict(rel)}
+	if !primaryTextOK || !branchTextOK {
+		return promotePathVerdict{isConflict: true, conflict: artifactConflict(rel, notMergeable(project.content, branchBytes))}
 	}
 	if len(project.content) > 0 && primaryText.encoding != branchText.encoding {
 		return promotePathVerdict{isConflict: true, conflict: encodingConflict(rel, primaryText, branchText)}
 	}
-	verdict := assessPromotePathWithContent(ctx, primaryText.content, branchText.content, rel, baseline)
-	if verdict.noop && live != nil && live.mode != project.mode {
-		verdict.noop = false
-		verdict.merged = branchText.content
-	}
-	if verdict.isConflict || verdict.noop || verdict.isDelete {
+	merged, verdict := mergePromoteText(ctx, primaryText.content, branchText.content, rel, baseline)
+	if verdict.isConflict {
 		return verdict
 	}
-	if _, err := textfile.EncodeBounded(verdict.merged, branchText.encoding, textfile.LimitsForRaw(promoteConflictMaxFileBytes)); err != nil {
-		return promotePathVerdict{isConflict: true, conflict: artifactConflict(rel)}
+	landed, err := textfile.EncodeBounded(merged, branchText.encoding, textfile.LimitsForRaw(promoteConflictMaxFileBytes))
+	if err != nil {
+		return promotePathVerdict{isConflict: true, conflict: artifactConflict(rel, "the merged text is over 2 MiB or has characters that the file's encoding cannot hold — choose keep_ours, keep_theirs, or drop")}
 	}
-	verdict.encoding = branchText.encoding
-	return verdict
+	return promotePathVerdict{landed: landed}
 }
 
-// When one side has no inline body, decide whole-file changes by digest.
-// A missing body is never an empty file or a valid basis for a line merge.
-func assessWholeFile(rel string, base workspacebaseline.File, basePresent bool, project promotePrimarySnapshot, live *liveLanding, branchBytes []byte, present bool) promotePathVerdict {
-	worker := promotePrimarySnapshot{exists: present}
-	if live != nil {
-		worker = live.worker
-	} else if present {
-		worker.content, worker.size, worker.sha256 = branchBytes, int64(len(branchBytes)), contentSHA256(branchBytes)
-	}
-	unchanged := func(s promotePrimarySnapshot, modeKnown bool) bool {
-		if !s.exists || !basePresent {
-			return s.exists == basePresent
-		}
-		mode := os.FileMode(base.Mode)
-		return mode.IsRegular() && (!modeKnown || mode.Perm() == s.mode) && s.sha256 != "" && s.sha256 == base.SHA256
-	}
-	equal := project.exists == worker.exists && project.sha256 == worker.sha256
-	if equal && (live == nil || live.mode == project.mode) || unchanged(worker, live != nil) {
-		return promotePathVerdict{noop: true}
-	}
-	if equal || unchanged(project, true) {
-		if !worker.exists {
-			return promotePathVerdict{isDelete: true}
-		}
-		if live != nil {
-			return promotePathVerdict{sourcePath: live.workerPath, sourceSize: worker.size, sourceSHA256: worker.sha256}
-		}
-		if text, ok := openPromoteText(worker.content); ok {
-			return promotePathVerdict{merged: text.content, encoding: text.encoding}
-		}
-		return promotePathVerdict{isConflict: true, conflict: artifactConflict(rel)}
-	}
-	conflict := PromoteConflict{Path: rel, Reason: api.WorkerPromoteReasonThreeWayUnresolved, baseUnknown: true, omitted: readyChoiceLarge}
-	if !worker.exists {
-		conflict.Reason = api.WorkerPromoteReasonBranchMissing
-	}
-	if text, ok := openPromoteText(project.content); ok {
-		conflict.Primary = text.content
-	}
-	if text, ok := openPromoteText(worker.content); ok {
-		conflict.Branch = text.content
-	}
-	return promotePathVerdict{isConflict: true, conflict: conflict}
-}
-
-func assessPromotePathWithContent(ctx context.Context, primary, branch, rel string, baseline *workspacebaseline.Reader) promotePathVerdict {
-	rel = filepath.ToSlash(rel)
-	if rel == "" {
-		return promotePathVerdict{}
-	}
+// mergePromoteText merges two different changes of one text, or says how they
+// conflict.
+func mergePromoteText(ctx context.Context, primary, branch, rel string, baseline *workspacebaseline.Reader) (string, promotePathVerdict) {
 	base, _, err := baseline.Content(ctx, rel)
 	if err != nil {
-		return unreadableMerge(rel)
-	}
-	if primary == branch {
-		return promotePathVerdict{noop: true}
+		return "", unreadableMerge(rel)
 	}
 	merged, sections, clean := checkpoint.MergeLines([]byte(base), []byte(primary), []byte(branch))
 	if clean {
-		return promotePathVerdict{merged: string(merged)}
+		return string(merged), promotePathVerdict{}
 	}
 	conflict := PromoteConflict{
 		Path:    rel,
@@ -275,7 +225,7 @@ func assessPromotePathWithContent(ctx context.Context, primary, branch, rel stri
 		Hunks:   conflictSectionsToHunks(sections),
 	}
 	conflict.Summary = buildConflictSummary(conflict)
-	return promotePathVerdict{isConflict: true, conflict: conflict}
+	return "", promotePathVerdict{isConflict: true, conflict: conflict}
 }
 
 func truncateMergeText(s string) string {
@@ -328,11 +278,6 @@ func AssessPromotePaths3Way(ctx context.Context, svc *MergeService, chat ChatRes
 			continue
 		}
 		if verdict.isConflict {
-			if verdict.conflict.omitted == readyChoiceUnread {
-				if _, _, err := preserveProjectResolution(promote.PromoteRoots, task, rel, false); err != nil {
-					verdict.conflict.omitted = readyChoiceUnavailable
-				}
-			}
 			out.Conflicts = append(out.Conflicts, verdict.conflict)
 			continue
 		}
@@ -340,8 +285,7 @@ func AssessPromotePaths3Way(ctx context.Context, svc *MergeService, chat ChatRes
 			seenClean[rel] = struct{}{}
 			out.CleanPaths = append(out.CleanPaths, rel)
 			out.MergeResults = append(out.MergeResults, PromoteMergeResult{
-				Path: rel, Content: verdict.merged, Encoding: verdict.encoding,
-				SourcePath: verdict.sourcePath, SourceSHA256: verdict.sourceSHA256, SourceSize: verdict.sourceSize,
+				Path: rel, Content: string(verdict.landed),
 			})
 		}
 	}
@@ -367,11 +311,21 @@ func openPromoteText(raw []byte) (promoteText, bool) {
 	return promoteText{content: doc.Text(), encoding: doc.Encoding()}, true
 }
 
-func artifactConflict(rel string) PromoteConflict {
+// notMergeable says why two versions of a file need a choice.
+func notMergeable(versions ...[]byte) string {
+	for _, version := range versions {
+		if len(version) > promoteConflictMaxFileBytes {
+			return "a version is over 2 MiB, too large to compare — choose keep_ours, keep_theirs, or drop"
+		}
+	}
+	return "a version cannot be compared as text — choose keep_ours, keep_theirs, or drop"
+}
+
+func artifactConflict(rel, why string) PromoteConflict {
 	return PromoteConflict{
 		Path:    rel,
 		Reason:  api.WorkerPromoteReasonArtifact,
-		omitted: readyChoiceOpaque,
+		Summary: []string{why},
 	}
 }
 
@@ -388,7 +342,7 @@ func encodingConflict(rel string, primary, branch promoteText) PromoteConflict {
 
 func promoteReadConflict(rel string, err error) promotePathVerdict {
 	if errors.Is(err, errNotRegular) {
-		return promotePathVerdict{isConflict: true, conflict: PromoteConflict{Path: rel, Reason: api.WorkerPromoteReasonArtifact, omitted: readyChoiceUnread}}
+		return promotePathVerdict{isConflict: true, conflict: PromoteConflict{Path: rel, Reason: api.WorkerPromoteReasonArtifact}}
 	}
 	return unreadableMerge(rel)
 }

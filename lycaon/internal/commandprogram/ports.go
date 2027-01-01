@@ -237,6 +237,9 @@ type OperationRequest struct {
 	Process ChildProcess
 	// Check reports that a verify judges the command.
 	Check bool
+	// SecretText reports that the command only writes a text with secret
+	// references in it, which its output file turns into their values.
+	SecretText bool
 }
 
 // CheckOutputAdmission checks inherited output prerequisites without opening streams.
@@ -359,6 +362,9 @@ type OutputDestination struct {
 	Target              Field
 	// Check reports that a verify judges the command that writes there.
 	Check bool
+	// SecretIDs names the secrets in a text that the program states whole.
+	// Their references are saved as the values; any other is refused.
+	SecretIDs []string
 }
 
 // OutputPublication opens a redirect destination through its owner. Bytes are

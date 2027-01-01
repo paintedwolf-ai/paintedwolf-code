@@ -127,3 +127,46 @@ func TestPresentedPathLinksNavigate(t *testing.T) {
 		t.Fatal("a space must stay raw so that the frontend's citation index can match the path")
 	}
 }
+
+// A link to this machine tells the reader what to open. It is no source, so nothing
+// has to have observed it, and it satisfies no demand for a citation.
+func TestALinkToThisMachineIsNoCitation(t *testing.T) {
+	t.Parallel()
+	ev := presentationLedger()
+	for _, source := range []string{
+		"Then open http://localhost:8080.",
+		"Then open <http://127.0.0.1:3000/app>.",
+		"Then open [the app](https://app.localhost/start).",
+		"Then open [the app][run].\n\n[run]: http://[::1]:8080/",
+		"It listens on http://0.0.0.0:8080 now.",
+	} {
+		draft := guidance.ParseCloseoutDraft(source, guidance.DraftParseOptions(evidence.CitationRoots{}, ev))
+		resolved := guidance.ResolveDraftCitations(evidence.CitationRoots{}, "implement_investigate", draft, guidance.CloseoutEvidence{Ledger: ev}, nil)
+		if eval := guidance.EvaluateDraftCitations(draft, resolved); eval.Code != "" || draft.CitationCount() != 0 || len(draft.CitedURLs) != 0 {
+			t.Errorf("%q counts %d citations %v and is refused with %q", source, draft.CitationCount(), draft.CitedURLs, eval.Code)
+		}
+	}
+	for _, source := range []string{
+		"Per http://localhost.example.test:8080.",
+		"Per [spec](http://localhost@example.test/).",
+		"Per http://10.0.0.7:8080.",
+	} {
+		if got := onlyOutcome(t, source, evidence.CitationRoots{}, ev); got.Outcome != guidance.CitationNotObserved {
+			t.Errorf("%q is %s, want not observed", source, got.Outcome)
+		}
+	}
+}
+
+// The reader gets the address to open as written, as a link.
+func TestAnAddressToOpenStaysALink(t *testing.T) {
+	t.Parallel()
+	for _, source := range []string{
+		"Then open http://localhost:8080.",
+		"Built [read#3:42]. Then open [the app](http://localhost:8080/).",
+	} {
+		want := strings.Replace(source, "[read#3:42]", "[internal/a.go:42](internal/a.go#L42)", 1)
+		if got := present(source, presentationLedger()); got != want {
+			t.Errorf("%q presents %q, want %q", source, got, want)
+		}
+	}
+}

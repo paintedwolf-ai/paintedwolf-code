@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
@@ -38,7 +37,7 @@ func assertResolvedProfileWriteScope(ctx context.Context, boundary *sandbox.Boun
 	}
 	profile := tctx.ProfileID()
 	projectDir, scopeRel := workerWriteScopeDir(tctx, resolved)
-	if profile == coordinatorProfileID && surface.SurfaceAdmitsProductWrites(tctx.Turn.TurnSurfaceID) {
+	if profile == coordinatorProfileID && toolcontract.SurfaceAdmitsProductWrites(tctx.Turn.TurnSurfaceID) {
 		if progress.IsShadowBoardPath(path) {
 			return &toolrejection.ToolReject{
 				Code: policycode.CoordinatorProgressShadowBoard,

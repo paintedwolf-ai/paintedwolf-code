@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// Two different changes in two encodings need a choice.
 func TestWorkerPromoteRefusesEncodingChangesWithoutWriting(t *testing.T) {
 	primary := t.TempDir()
 	branch := t.TempDir()
@@ -22,6 +23,8 @@ func TestWorkerPromoteRefusesEncodingChangesWithoutWriting(t *testing.T) {
 	after := testutil.EncodeTextFixture(t, "after\n", textfile.UTF8)
 	testutil.FailErr(t, "write primary", os.WriteFile(filepath.Join(primary, path), before, 0o600))
 	baseline := testbaseline.Capture(t, "root", primary)
+	before = testutil.EncodeTextFixture(t, "changed in the project\n", textfile.UTF16LEBOM)
+	testutil.FailErr(t, "change primary", os.WriteFile(filepath.Join(primary, path), before, 0o600))
 	testutil.FailErr(t, "write branch", os.WriteFile(filepath.Join(branch, path), after, 0o600))
 
 	task := promoteTask(t, primary, branch, nil, []string{path})

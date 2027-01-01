@@ -35,16 +35,29 @@ func (tc *ToolContext) BeginInvocation() {
 	tc.Files.contentReviews = &contentReviews{}
 }
 
+// questionTurn admits one question at a time, so steps of a call that run
+// together wait for the first answer instead of asking the same again.
+type questionTurn chan struct{}
+
+func newQuestionTurn() questionTurn { return make(questionTurn, 1) }
+
+func (q questionTurn) take(ctx context.Context) (release func(), err error) {
+	select {
+	case q <- struct{}{}:
+		return func() { <-q }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
 // HostListing holds a person's yes to listing the host's processes for the
 // rest of one call. The call and its steps share it; it allows no signals.
 type HostListing struct {
-	// turn admits one question at a time, so steps that run together wait for
-	// the first answer instead of asking the same again.
-	turn     chan struct{}
+	turn     questionTurn
 	approved bool
 }
 
-func newHostListing() *HostListing { return &HostListing{turn: make(chan struct{}, 1)} }
+func newHostListing() *HostListing { return &HostListing{turn: newQuestionTurn()} }
 
 // Review runs ask, which learns whether the call may already list the host's
 // processes and reports whether a person has now allowed it.
@@ -53,12 +66,11 @@ func (l *HostListing) Review(ctx context.Context, ask func(approved bool) (bool,
 		_, err := ask(false)
 		return err
 	}
-	select {
-	case l.turn <- struct{}{}:
-	case <-ctx.Done():
-		return ctx.Err()
+	release, err := l.turn.take(ctx)
+	if err != nil {
+		return err
 	}
-	defer func() { <-l.turn }()
+	defer release()
 	allowed, err := ask(l.approved)
 	l.approved = l.approved || allowed && err == nil
 	return err

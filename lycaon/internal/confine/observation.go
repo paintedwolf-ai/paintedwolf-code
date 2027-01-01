@@ -49,9 +49,6 @@ type Observation struct {
 	// RefusedFailed are the programs that failed after a refusal, and
 	// RefusedStopped those that were stopped or reached a time limit after one.
 	RefusedFailed, RefusedStopped RefusedPrograms
-	// FailedCredentialReaders pairs a failed executable with the credential
-	// refusal from its own stage before the command merges stage reports.
-	FailedCredentialReaders []string `json:"-"`
 	// GitTransports records ordered host-evidenced transport outcomes per network Git execution.
 	GitTransports []GitTransportObservation
 	// SSHRecoveries records evidenced SSH trust and signing observations per SSH stage.
@@ -105,12 +102,6 @@ func (o Observation) Merge(other Observation) Observation {
 		}
 	}
 	merged.Reviews = mergeReviews(o.Reviews, other.Reviews)
-	merged.FailedCredentialReaders = slices.Clone(o.FailedCredentialReaders)
-	for _, reader := range other.FailedCredentialReaders {
-		if !slices.Contains(merged.FailedCredentialReaders, reader) {
-			merged.FailedCredentialReaders = append(merged.FailedCredentialReaders, reader)
-		}
-	}
 	merged.Running = o.Running || other.Running
 	merged.RunningHandle = cmp.Or(o.RunningHandle, other.RunningHandle)
 	if merged.TerminationReason == "" || (other.TerminationReason != "" && other.TerminationReason != TerminationExited) {

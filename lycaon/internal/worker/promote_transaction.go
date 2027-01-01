@@ -98,17 +98,9 @@ func promoteChanges(promote PromoteRoots, task *api.WorkerTask, plans []promoteM
 		if plan.live.createsDirectory() {
 			change.Action, change.Mode = checkpoint.ActionMkdir, plan.live.workerEntry.perm
 		} else if plan.targetExists {
-			change.Action = checkpoint.ActionWriteRegular
-			if plan.targetSHA256 != "" && plan.target == nil {
-				change.SourceRoot = promote.BranchRoot
-				change.SourcePath = plan.targetSourcePath
-				change.SourceSize = plan.targetSize
-				change.MergedSHA256 = plan.targetSHA256
-			} else {
-				change.MergedBytes = plan.target
-				if change.MergedBytes == nil {
-					change.MergedBytes = []byte{}
-				}
+			change.Action, change.MergedBytes = checkpoint.ActionWriteRegular, plan.target
+			if change.MergedBytes == nil {
+				change.MergedBytes = []byte{}
 			}
 			change.Mode = plan.originalMode.Perm()
 			if plan.live != nil {
@@ -173,11 +165,11 @@ func verifyPromoteOriginal(promote PromoteRoots, task *api.WorkerTask, plan prom
 		}
 		return nil
 	}
+	project, err := promote.observeProject(task, identity)
+	if err != nil {
+		return err
+	}
 	if plan.live != nil {
-		project, err := promote.observeProject(task, identity)
-		if err != nil {
-			return err
-		}
 		worker, err := observePromoteFile(promote.BranchRoot, identity.Branch)
 		if err != nil {
 			return err
@@ -187,15 +179,7 @@ func verifyPromoteOriginal(promote PromoteRoots, task *api.WorkerTask, plan prom
 		}
 		return nil
 	}
-	snap, err := promote.observeProject(task, identity)
-	if err != nil {
-		return err
-	}
-	wantSHA := plan.originalSHA256
-	if wantSHA == "" && plan.originalExists {
-		wantSHA = contentSHA256(plan.original)
-	}
-	if !promoteDigestMatches(snap.exists, snap.mode, snap.sha256, plan.originalExists, plan.originalMode, wantSHA) {
+	if !promoteStateMatches(project.exists, project.mode, project.content, plan.originalExists, plan.originalMode, contentSHA256(plan.original)) {
 		return fmt.Errorf("primary changed while promoting %q", plan.path)
 	}
 	return nil
@@ -301,14 +285,14 @@ func removePromoteRecords(dataDir, jobID string) error {
 	)
 }
 
-func promoteDigestMatches(exists bool, mode os.FileMode, sha string, wantExists bool, wantMode os.FileMode, wantSHA string) bool {
+func promoteStateMatches(exists bool, mode os.FileMode, content []byte, wantExists bool, wantMode os.FileMode, wantSHA string) bool {
 	if exists != wantExists {
 		return false
 	}
 	if !exists {
 		return true
 	}
-	return mode.Perm() == wantMode.Perm() && sha == wantSHA
+	return mode.Perm() == wantMode.Perm() && contentSHA256(content) == wantSHA
 }
 
 func contentSHA256(content []byte) string {

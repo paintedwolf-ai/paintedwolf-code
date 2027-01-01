@@ -55,10 +55,6 @@ var coordinatorOccurrenceGates = map[string]bool{
 	"worker_result":          true,
 	"decision_pending":       true,
 	"progress_closure_armed": true,
-	// What a notice of ended commands says of them together.
-	"commands_finished":    true,
-	"commands_interrupted": true,
-	"commands_omitted":     true,
 	// Worker-finished kick render facts supplied by kick/render.go.
 	"can_resume_wait":       true,
 	"suppress_group_action": true,
@@ -86,7 +82,6 @@ var coordinatorOccurrenceGates = map[string]bool{
 	"fanout_plan":                      true,
 	"gate_obligations":                 true,
 	"completed_ago":                    true,
-	"worker_digest":                    true,
 	"primary_changed":                  true,
 	"changes":                          true, // projectroot.DiffRoots rows in RootsChangedKickData
 	"active_root":                      true, // projectroot.ActiveRoot in RootsChangedKickData
@@ -105,6 +100,14 @@ var coordinatorOccurrenceGates = map[string]bool{
 	"spawnable_reviewers":              true,
 	"review_followup_attempts":         true,
 	"command_external_changed":         true,
+	// How a finished scan ended, what it changed against the scan before it, and the scans still running.
+	"scan_complete":           true,
+	"scan_partial":            true,
+	"scan_compared":           true,
+	"scan_new_count":          true,
+	"scan_new_critical_count": true,
+	"scan_resolved_count":     true,
+	"scans_running":           true,
 }
 
 type coordinatorGateSite struct {

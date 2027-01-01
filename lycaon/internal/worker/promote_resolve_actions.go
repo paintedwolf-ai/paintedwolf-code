@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"slices"
 	"sort"
 	"strings"
 
@@ -20,25 +19,20 @@ import (
 )
 
 type promoteMutation struct {
-	path             string
-	rootID           string
-	original         []byte
-	originalSize     int64
-	originalSHA256   string
-	originalExists   bool
-	originalMode     os.FileMode
-	target           []byte
-	targetSourcePath string
-	targetSHA256     string
-	targetSize       int64
-	targetExists     bool
+	path           string
+	rootID         string
+	original       []byte
+	originalExists bool
+	originalMode   os.FileMode
+	target         []byte
+	targetExists   bool
+	// authored records that the target bytes came from caller-supplied content or hunks.
+	authored bool
 	// notFile means that a side is a folder or a link, which only a checkpoint can land.
 	notFile bool
 	// noop records an observed live path that neither writes nor deletes in the project.
 	noop bool
 	live *liveLanding
-	// authored records that the target bytes came from caller-supplied content or hunks.
-	authored bool
 }
 
 var (
@@ -96,33 +90,25 @@ func verifyReviewedLivePath(shownFiles map[string]reviewedFileObservations, path
 	return nil
 }
 
-func preserveProjectActions() []api.WorkerPromoteResolutionAction {
-	return []api.WorkerPromoteResolutionAction{api.WorkerPromoteResolutionActionKeepOurs, api.WorkerPromoteResolutionActionDrop}
-}
-
-func preserveProjectResolution(promote PromoteRoots, task *api.WorkerTask, path string, checkpointed bool) (promoteMutation, bool, error) {
-	if checkpointed || strings.TrimSpace(task.WorkspaceOverlayPath) != "" {
-		return promoteMutation{}, false, nil
-	}
-	identity, err := promote.locateIdentity(task, path)
-	if err != nil {
-		return promoteMutation{}, false, err
-	}
-	live, err := observeLiveEntry(promote, task, identity)
-	if err != nil {
-		return promoteMutation{}, false, err
-	}
-	return promoteMutation{path: path, rootID: identity.RootID, noop: true, live: live}, true, nil
-}
-
 func preparePromoteResolution(ctx context.Context, promote PromoteRoots, task *api.WorkerTask, res api.WorkerPromoteResolution, store *checkpoint.Store, entry checkpoint.ManifestEntry, shownFiles map[string]reviewedFileObservations) (promoteMutation, bool, error) {
 	path := res.Path
 	if path == "" {
 		return promoteMutation{}, false, nil
 	}
 	action := api.WorkerPromoteResolutionAction(strings.TrimSpace(string(res.Action)))
-	if slices.Contains(preserveProjectActions(), action) {
-		return preserveProjectResolution(promote, task, path, store != nil)
+	if action == api.WorkerPromoteResolutionActionDrop || action == api.WorkerPromoteResolutionActionKeepOurs {
+		if store != nil || strings.TrimSpace(task.WorkspaceOverlayPath) != "" {
+			return promoteMutation{}, false, nil
+		}
+		identity, err := promote.locateIdentity(task, path)
+		if err != nil {
+			return promoteMutation{}, false, err
+		}
+		live, err := observeLiveEntry(promote, task, identity)
+		if err != nil {
+			return promoteMutation{}, false, err
+		}
+		return promoteMutation{path: path, rootID: identity.RootID, noop: true, live: live}, true, nil
 	}
 	identity, err := promote.locateIdentity(task, path)
 	if err != nil {
@@ -149,9 +135,7 @@ func preparePromoteResolution(ctx context.Context, promote PromoteRoots, task *a
 	}
 	original, originalExists, originalMode := project.content, project.exists, project.mode
 	plan := promoteMutation{
-		path: path, rootID: identity.RootID, notFile: special,
-		original: original, originalSize: project.size, originalSHA256: project.sha256,
-		originalExists: originalExists, originalMode: originalMode, targetExists: true,
+		path: path, rootID: identity.RootID, notFile: special, original: original, originalExists: originalExists, originalMode: originalMode, targetExists: true,
 	}
 	var baseline *workspacebaseline.Reader
 	if store == nil {
@@ -178,25 +162,19 @@ func preparePromoteResolution(ctx context.Context, promote PromoteRoots, task *a
 	case api.WorkerPromoteResolutionActionKeepTheirs:
 		if store == nil {
 			plan.target, plan.targetExists = plan.live.worker.content, plan.live.worker.exists
-			if plan.targetExists && (exceedsPromoteTextLimit(plan.live.worker.size) || exceedsPromoteTextLimit(project.size)) {
-				plan.target = nil
-				plan.targetSourcePath, plan.targetSHA256, plan.targetSize = plan.live.workerPath, plan.live.worker.sha256, plan.live.worker.size
-			} else if baseline != nil && plan.targetExists && project.exists {
+			if baseline != nil && plan.targetExists && project.exists {
 				v := assessFileContent(ctx, path, baseline, project, plan.live, plan.target, true)
 				if v.unread {
 					return promoteMutation{}, false, fmt.Errorf("cannot read merge inputs for %q", path)
 				}
-				if !v.isConflict && !v.noop && v.sourcePath == "" {
-					plan.target, err = textfile.EncodeBounded(v.merged, v.encoding, textfile.LimitsForRaw(promoteConflictMaxFileBytes))
+				if !v.isConflict && !v.noop {
+					plan.target = v.landed
 				}
 			}
 		} else if entry.Deleted || entry.Kind == layeredfs.EntryAbsent {
 			plan.targetExists = false
 		}
 	case "", api.WorkerPromoteResolutionActionKeepBoth:
-		if exceedsPromoteTextLimit(project.size) || len(res.Hunks) > 0 && plan.live != nil && exceedsPromoteTextLimit(plan.live.worker.size) {
-			return promoteMutation{}, false, fmt.Errorf("%w for %q", textfile.ErrRawTooLarge, path)
-		}
 		if len(res.Hunks) > 0 {
 			plan.target, err = resolveHunkBytes(ctx, project, path, res.Hunks, shownFiles, store, entry, baseline, plan.live)
 		} else {
@@ -239,16 +217,15 @@ func resolvedPrimaryBytes(original []byte, originalExists bool, path string, res
 	if strings.TrimSpace(res.Content) == "" {
 		return nil, fmt.Errorf("keep_both for %q needs merged content or hunks; choose keep_theirs, keep_ours, or drop for an overlapping edit", path)
 	}
-	limits := textfile.LimitsForRaw(promoteConflictMaxFileBytes)
 	encoding := textfile.UTF8
 	if originalExists {
-		doc, _, err := textfile.Open(original, limits)
+		doc, _, err := textfile.Open(original, resolvedTextLimits(original))
 		if err != nil {
 			return nil, err
 		}
 		encoding = doc.Encoding()
 	}
-	return textfile.EncodeBounded(res.Content, encoding, limits)
+	return textfile.EncodeBounded(res.Content, encoding, resolvedTextLimits(original))
 }
 
 func resolveHunkBytes(
@@ -270,7 +247,7 @@ func resolveHunkBytes(
 	if !originalExists {
 		return nil, errHunkConflictReopen
 	}
-	doc, _, err := textfile.Open(original, textfile.LimitsForRaw(promoteConflictMaxFileBytes))
+	doc, _, err := textfile.Open(original, resolvedTextLimits(original))
 	if err != nil {
 		if hasShown {
 			return nil, errHunkConflictReopen
@@ -292,7 +269,7 @@ func resolveHunkBytes(
 		if baseline == nil {
 			return nil, fmt.Errorf("hunk resolution for %q requires a workspace baseline", path)
 		}
-		wDoc, _, err := textfile.Open(live.worker.content, textfile.LimitsForRaw(promoteConflictMaxFileBytes))
+		wDoc, _, err := textfile.Open(live.worker.content, resolvedTextLimits(live.worker.content))
 		if err != nil || (len(original) > 0 && wDoc.Encoding() != doc.Encoding()) {
 			return nil, errHunkConflictReopen
 		}
@@ -305,11 +282,11 @@ func resolveHunkBytes(
 		if entry.Deleted || entry.DirectoryReplaced || entry.Kind != layeredfs.EntryRegular || entry.Final.SHA256 == "" || len(entry.CandidateBases) != 0 {
 			return nil, errHunkConflictReopen
 		}
-		wRaw, err := store.ReadBlobLimited(entry.Final.SHA256, promoteConflictMaxFileBytes)
+		wRaw, err := store.ReadBlob(entry.Final.SHA256)
 		if err != nil {
 			return nil, err
 		}
-		wDoc, _, err := textfile.Open(wRaw, textfile.LimitsForRaw(promoteConflictMaxFileBytes))
+		wDoc, _, err := textfile.Open(wRaw, resolvedTextLimits(wRaw))
 		if err != nil || (len(original) > 0 && wDoc.Encoding() != doc.Encoding()) {
 			return nil, errHunkConflictReopen
 		}
@@ -318,11 +295,11 @@ func resolveHunkBytes(
 		case entry.Base.Kind == layeredfs.EntryAbsent:
 			baseText = ""
 		case entry.Base.Kind == layeredfs.EntryRegular && entry.Base.SHA256 != "":
-			bRaw, err := store.ReadBlobLimited(entry.Base.SHA256, promoteConflictMaxFileBytes)
+			bRaw, err := store.ReadBlob(entry.Base.SHA256)
 			if err != nil {
 				return nil, err
 			}
-			bDoc, _, err := textfile.Open(bRaw, textfile.LimitsForRaw(promoteConflictMaxFileBytes))
+			bDoc, _, err := textfile.Open(bRaw, resolvedTextLimits(bRaw))
 			if err != nil {
 				return nil, errHunkConflictReopen
 			}
@@ -338,7 +315,7 @@ func resolveHunkBytes(
 	if !clean {
 		return nil, errHunkConflictReopen
 	}
-	return textfile.EncodeBounded(string(merged), doc.Encoding(), textfile.LimitsForRaw(promoteConflictMaxFileBytes))
+	return textfile.EncodeBounded(string(merged), doc.Encoding(), resolvedTextLimits(original))
 }
 
 func splitLinesPreserveTerm(s string) []string {
@@ -369,6 +346,12 @@ func validateHunkRanges(lines []string, path string, hunks []api.WorkerPromoteHu
 		}
 	}
 	return ranges, nil
+}
+
+// resolvedTextLimits leaves room for the project's file, whatever its size, and
+// for what a resolution adds to it.
+func resolvedTextLimits(original []byte) textfile.Limits {
+	return textfile.LimitsForRaw(int64(len(original)) + promoteConflictMaxFileBytes)
 }
 
 func promoteMutationPaths(plans []promoteMutation) []string {

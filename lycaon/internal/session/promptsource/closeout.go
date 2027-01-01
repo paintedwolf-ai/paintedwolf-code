@@ -89,6 +89,7 @@ func (m *Closeout) Build() promptloop.CloseoutDeps {
 		deps.VerificationSummary = m.Verification.VerificationSummary
 	}
 	deps.ClearCloseoutStall = m.Closeouts.ClearCloseoutStall
+	deps.AnswerCommitted = m.Batch.AnswerCommitted
 	deps.AssembleLedgerCloseout = func(ctx context.Context, sessionID, surfaceID string, forcedBy []string, draft guidance.CloseoutDraft, retryCount int) (guidance.CoordinatorCompletionReport, *api.CitationGrounding) {
 		return m.Closeout.Assemble(ctx, sessionID, surfaceID, forcedBy, draft, retryCount)
 	}

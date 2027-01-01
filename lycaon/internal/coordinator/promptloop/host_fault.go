@@ -88,7 +88,10 @@ func (l *toolBatch) closeBatchForHostFault(
 	history []api.Message, calls []api.ToolCall, turnTools []string,
 	lastToolTS *time.Time, st *promptLoopTurnState, fault error,
 ) ([]api.Message, []string, error) {
-	var unread *noticeerr.UnreadError
-	history, turnTools, err := l.settleUnattemptedCalls(ctx, sess, sessionID, assistantID, history, calls, turnTools, lastToolTS, st, errors.As(fault, &unread))
+	cause := notRunBoundary
+	if unread := (*noticeerr.UnreadError)(nil); errors.As(fault, &unread) {
+		cause = notRunWorkflowUnread
+	}
+	history, turnTools, err := l.settleUnattemptedCalls(ctx, sess, sessionID, assistantID, history, calls, turnTools, lastToolTS, st, cause)
 	return history, turnTools, errors.Join(fault, err)
 }

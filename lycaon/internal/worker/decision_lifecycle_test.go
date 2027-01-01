@@ -70,7 +70,7 @@ func TestPendingDecisionControlsDurableWorkerCompletion(t *testing.T) {
 func verifyResumedOutcome(t *testing.T, queue *SQLQueue, decisions sessiondecisions.Store, resolver *SQLDecisionResolver, decision api.WorkerDecisionRequest, held *api.WorkerTask) {
 	t.Helper()
 	ctx := t.Context()
-	results := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Tasks: queue.reads, Decisions: decisions, Digests: workeroutcomes.NewDigests()})
+	results := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Tasks: queue.reads, Decisions: decisions})
 	checkNotice := func(status api.WorkerSummaryStatus, claim *api.WorkerTask) {
 		t.Helper()
 		env, err := results.EnvelopeForTerminal(ctx, held.ParentSessionID, held.ID)

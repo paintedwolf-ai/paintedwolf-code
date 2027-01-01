@@ -354,6 +354,12 @@ func TestAnAnswerThatWasRecordedInPartIsCompletedByTheNext(t *testing.T) {
 	coordinating := workerrecords.Actor{SessionID: "child", Role: workerrecords.RoleCoordinator, PrincipalID: "child"}
 	own, err := f.records.CreateWorker(t.Context(), coordinating, workerrecords.Op{ID: "create-own"}, workerrecords.WorkerSpec{Name: "reader", AgentType: "implementer", ScopeMode: "read", ChildSessionID: "grandchild"})
 	testutil.FailErr(t, "create the worker's worker", err)
+	// A worker gets its session from its first round's job.
+	_, err = f.db.ExecContext(t.Context(), `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
+		VALUES ('job-own', ?, 'child', 'grandchild', 'implementer', 'running', 'p', 'b', ?)`, testdbseed.DefaultProjectID, now)
+	testutil.FailErr(t, "insert its job", err)
+	_, err = f.records.AdmitRound(t.Context(), coordinating, workerrecords.Op{ID: "admit-own"}, own.WorkerID, workerrecords.RoundSpec{JobID: "job-own", ExecutionTarget: "local"})
+	testutil.FailErr(t, "admit its round", err)
 	instruction, err := f.records.AppendMessage(t.Context(), f.coord, workerrecords.Op{ID: "instruct"}, f.workerID, workerrecords.MessageSpec{Body: "go on"})
 	testutil.FailErr(t, "instruct", err)
 	report, err := f.records.AppendMessage(t.Context(), workerrecords.Actor{SessionID: "grandchild", Role: workerrecords.RoleWorker, PrincipalID: "grandchild"}, workerrecords.Op{ID: "report"}, own.WorkerID, workerrecords.MessageSpec{Body: "found it"})
