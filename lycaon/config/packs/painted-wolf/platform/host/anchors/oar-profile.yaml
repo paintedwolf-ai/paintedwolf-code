@@ -257,7 +257,28 @@ host_facts:
    observation: True when the invocation's process was still running when observed.
  - name: paintedwolf.settled_processes
    type: int
-   observation: Number of live processes the host ended when a confined launch settled after the command's own process exited; zero while a job runs or when none remained.
+   observation: Number of processes that the finished invocation's commands had left running and that the host ended; zero while it runs, when none remained, and when they were left running on purpose.
+ - name: paintedwolf.settled_programs
+   type: list<string>
+   observation: Names of the programs counted in settled_processes, each once; empty when the kernel told none.
+ - name: paintedwolf.settled_sandboxed
+   type: bool
+   observation: True when a sandboxed command had left some of the ended processes.
+ - name: paintedwolf.settled_unsandboxed
+   type: bool
+   observation: True when a command without a sandbox had left some of the ended processes.
+ - name: paintedwolf.settled_at_end
+   type: bool
+   observation: True when some were ended because their sandboxed command had ended by itself.
+ - name: paintedwolf.settled_at_stop
+   type: bool
+   observation: True when some were ended because their command was stopped.
+ - name: paintedwolf.settled_at_time_limit
+   type: bool
+   observation: True when some were ended because their command reached its time limit.
+ - name: paintedwolf.output_left_open
+   type: bool
+   observation: True when a command without a sandbox ended by itself and a program it left running still has the command's output open, where the host keeps nothing more.
  - name: paintedwolf.refused_write_paths
    type: list<string>
    observation: Paths the kernel refused the invocation's processes for writing, at any layer; empty when none.
@@ -1510,9 +1531,6 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.fetch_budget_retry_after_seconds
    type: int
-   diagnostic: true
- - name: paintedwolf.git_addressed_session_required
-   type: bool
    diagnostic: true
  - name: paintedwolf.git_command_succeeded
    type: bool

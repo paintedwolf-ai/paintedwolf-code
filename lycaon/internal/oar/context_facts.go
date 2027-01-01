@@ -158,6 +158,13 @@ type ExecutionFacts struct {
 	FailedStages                  []string
 	ProcessRunning                bool
 	SettledProcesses              int64
+	SettledPrograms               []string
+	SettledSandboxed              bool
+	SettledUnsandboxed            bool
+	SettledAtEnd                  bool
+	SettledAtStop                 bool
+	SettledAtTimeLimit            bool
+	OutputLeftOpen                bool
 	GitTransportCause             string
 	GitTransportStage             string
 	GitTransportDestination       string

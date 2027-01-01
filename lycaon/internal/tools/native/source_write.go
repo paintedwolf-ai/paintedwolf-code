@@ -141,9 +141,6 @@ func WriteFzfHistory(ctx context.Context, tctx tools.ToolContext, w fzfhost.Hist
 	if err := assertResolvedProfileWriteScope(ctx, w.Boundary, tctx, target, target.DisplayPath, w.Tool); err != nil {
 		return ProgramWriteScopeReject(ctx, w.Boundary, tctx, tctx.ProfileID(), w.Tool, err)
 	}
-	if err := beforeWorkerMutation(ctx, tctx, target.DisplayPath); err != nil {
-		return err
-	}
 	_, err := applyAgentStream(ctx, tctx, agentStreamRequest{
 		Target: resolvedMutationTarget(target),
 		Source: bytes.NewReader(w.Content),
@@ -525,7 +522,7 @@ func mkdirAgentPathMode(ctx context.Context, tctx tools.ToolContext, target muta
 	var created int
 	effectErr := applyPreparedAgentMutation(ctx, tctx, mutation, journal, func() (writeOutcome, error) {
 		var err error
-		created, err = makeDirectory(target.Location, mode, exact)
+		created, err = makeDirectory(fseffect.MkdirAll, target.Location, mode, exact)
 		if created == 0 {
 			return writeUnchanged, err
 		}
@@ -534,20 +531,22 @@ func mkdirAgentPathMode(ctx context.Context, tctx tools.ToolContext, target muta
 	return created, effectErr
 }
 
-func makeDirectory(loc fseffect.Location, mode *os.FileMode, exact bool) (int, error) {
+func makeDirectory(mkdir func(fseffect.Location, os.FileMode) (int, error), loc fseffect.Location, mode *os.FileMode, exact bool) (int, error) {
 	if mode == nil {
-		return fseffect.MkdirAll(loc, ordinaryDirMode)
+		return mkdir(loc, ordinaryDirMode)
 	}
-	parents, err := fseffect.MkdirAll(fseffect.Location{Root: loc.Root, Rel: filepath.Dir(loc.Rel)}, ordinaryDirMode)
+	parents, err := mkdir(fseffect.Location{Root: loc.Root, Rel: filepath.Dir(loc.Rel)}, ordinaryDirMode)
 	if err != nil {
 		return parents, err
 	}
-	created, err := fseffect.MkdirAll(loc, *mode)
-	if err != nil || created == 0 || !exact {
+	created, err := mkdir(loc, *mode)
+	if created == 0 || !exact {
 		return parents + created, err
 	}
-	_, err = fseffect.UpdateMode(fseffect.ModeUpdateRequest{Location: loc, Update: func(os.FileMode) os.FileMode { return *mode }})
-	return parents + created, err
+	// A folder that was made but not confirmed gets its mode as well, because a
+	// second call finds the folder and leaves it as it is.
+	_, modeErr := fseffect.UpdateMode(fseffect.ModeUpdateRequest{Location: loc, Update: func(os.FileMode) os.FileMode { return *mode }})
+	return parents + created, errors.Join(err, modeErr)
 }
 
 // entryRename is what a rename did, also when it failed.

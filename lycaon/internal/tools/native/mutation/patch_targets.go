@@ -62,7 +62,7 @@ func (o *Owners) CapturePatchTarget(ctx context.Context, tc tools.ToolContext, e
 		}
 	}
 	if newAbs != "" {
-		pinned, err := o.captureDestination(ctx, tc, executionID, newAbs)
+		pinned, err := o.pinDestination(ctx, tc, executionID, newAbs)
 		if err != nil {
 			return target, err
 		}

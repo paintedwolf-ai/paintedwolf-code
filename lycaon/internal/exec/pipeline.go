@@ -14,6 +14,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/argv"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/osprocess"
 )
 
 // PipelineWaitDelay bounds output draining after a command leader exits.
@@ -37,9 +38,9 @@ type StageRun struct {
 	// UserTime and SystemTime are the processor time the stage's process
 	// reported when it was reaped.
 	UserTime, SystemTime time.Duration
-	// SettledProcesses counts processes the host ended when this stage's launch
-	// settled after the stage's own process exited.
-	SettledProcesses int
+	// SettledProcesses are the programs that this stage had left running and that
+	// the host ended.
+	SettledProcesses osprocess.Ended
 }
 
 // ExitStatus reports the stage's exit code, or -1 for a stage that never ran.
@@ -66,9 +67,14 @@ type PipelineResult struct {
 	TimedOut bool
 	// Interrupted records cancellation observed before the stages settled.
 	Interrupted error
-	// SettledProcesses counts processes the host ended when the launch settled
-	// after the command's own processes exited.
-	SettledProcesses int
+	// SettledProcesses are those of all stages.
+	SettledProcesses osprocess.Ended
+	// EndedByItself says that the last stages had ended before a stop or the time
+	// limit reached them, so that what they left running goes on.
+	EndedByItself bool
+	// OutputLeftOpen says that such a program still has the output open. What it
+	// writes there later is not kept.
+	OutputLeftOpen bool
 }
 
 // FinalProcessEnvironment is the environment a launched program receives,
@@ -429,7 +435,7 @@ func startWiredStages(ctx context.Context, wired []wiredStage, plan LaunchPlan, 
 	for i := range wired {
 		err := confine.ValidateProcessInputs(ctx, wired[i].cmd)
 		if err == nil {
-			err = wired[i].cmd.Start()
+			err = wired[i].guard.start(wired[i].cmd)
 		}
 		if err != nil {
 			closePipelineReaders(wired)

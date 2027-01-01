@@ -113,6 +113,6 @@ func endByMark(t *testing.T, want answer) (int, error) {
 	if want == couldNotLook {
 		mark = sandboxmark.At(mark.Path())
 	}
-	_, left := defaultReaperOps().endMarked(mark)
+	_, left := defaultReaperOps().endMarked(mark, func(osprocess.Incarnation) bool { return false })
 	return program, left
 }

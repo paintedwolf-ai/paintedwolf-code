@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hostcmd"
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -62,7 +63,7 @@ func TestRunningObservationNamesItsJob(t *testing.T) {
 	poll := func(running bool) func(tools.ToolContext) {
 		return func(tctx tools.ToolContext) {
 			observeBackgroundOutput(tctx, commandOutput{Handle: "h-1", Running: running},
-				bgprocess.SpawnConfinement(boundary, confine.SpawnFacts{}), "", 0)
+				bgprocess.SpawnConfinement(boundary, confine.SpawnFacts{}), "", osprocess.Ended{})
 		}
 	}
 	for _, tc := range []struct {
