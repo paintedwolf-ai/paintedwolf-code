@@ -125,6 +125,11 @@ func (m *Service) applyProgramEffects(ctx context.Context, sessionID, messageID 
 	if late.FilesChanged {
 		result.FilesChanged = new(true)
 	}
+	for _, relation := range late.RecordsChanged {
+		if !slices.Contains(result.RecordsChanged, relation) {
+			result.RecordsChanged = append(slices.Clone(result.RecordsChanged), relation)
+		}
+	}
 	result.FileEdits = append([]api.FileEditSnapshot(nil), result.FileEdits...)
 	var omitted fileedit.Omitted
 	result.FileEdits, result.FileEditsOmitted = omitted.Merge(

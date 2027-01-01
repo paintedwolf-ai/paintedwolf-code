@@ -61,7 +61,6 @@ func buildNativeRegistry(deps buildDeps) (*tools.DefaultRegistry, *nativeToolSer
 	chownTool := &native.ChownTool{Boundary: boundary}
 	var commandTool *command.CommandTool
 	var checkObserver *native.CheckObserver
-	var commandOutputTool *command.CommandOutputTool
 	var pythonRunner *portablePythonRunner
 
 	if err := registerCommandOperations(reg, deps.nativeConfig); err != nil {
@@ -72,7 +71,7 @@ func buildNativeRegistry(deps buildDeps) (*tools.DefaultRegistry, *nativeToolSer
 	}
 
 	if deps.command != nil {
-		if err := registerCommandToolsWithPython(reg, deps.command, boundary, deps.portablePython, &commandTool, &checkObserver, &commandOutputTool, &pythonRunner); err != nil {
+		if err := registerCommandToolsWithPython(reg, deps.command, boundary, deps.portablePython, &commandTool, &checkObserver, &pythonRunner); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -86,7 +85,7 @@ func buildNativeRegistry(deps buildDeps) (*tools.DefaultRegistry, *nativeToolSer
 	}
 	return reg, &nativeToolServices{
 		Mutations: &MutationServices{writeTool: write, restoreVersionTool: restoreVersion},
-		Commands: &CommandServices{commandTool: commandTool, checkObserver: checkObserver, commandOutputTool: commandOutputTool, pythonRunner: pythonRunner,
+		Commands: &CommandServices{commandTool: commandTool, checkObserver: checkObserver, pythonRunner: pythonRunner,
 			owners: programOwnerTools{boundary: boundary, catalog: catalog, git: deps.git, privateGit: deps.privateGit, registry: reg,
 				operations: mutation.Operations{Write: write, Delete: deleteTool, Move: moveTool, Copy: copyTool, Mkdir: mkdirTool, Chmod: chmod,
 					Chown: chownTool, Times: &native.TimesTool{Boundary: boundary}, Extract: extractArchiveTool}}},

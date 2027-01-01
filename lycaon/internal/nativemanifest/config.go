@@ -33,10 +33,8 @@ const (
 	ScopeTool    = "tool"
 
 	// Live resource facts that add control tools to a compiled surface.
-	ResourceFactCommandJobs = "command_jobs"
-	ResourceFactTerminals   = "terminals"
-	ResourceFactPages       = "pages"
-	ResourceFactWatches     = "watches"
+	ResourceFactTerminals = "terminals"
+	ResourceFactPages     = "pages"
 )
 
 // Config holds native tools, the operations command reaches, and their contracts.
@@ -72,6 +70,8 @@ type Config struct {
 	// RetiredToolClasses declares the classes a retired tool held when a
 	// published build shipped it, so replayed rows keep their meaning.
 	RetiredToolClasses map[string][]string `yaml:"retired_tool_classes"`
+	// RecordOwners are subsystem owners whose records no native tool serves.
+	RecordOwners []string `yaml:"record_owners"`
 	// MutatesPath names tools that write a path their own arguments declare.
 	MutatesPath []string `yaml:"mutates_path"`
 	// MutatesContent names tools whose arguments carry authored file content.
@@ -316,7 +316,7 @@ func (c Config) ValidateApprovalReversibility() error {
 
 func validResourceFact(value string) bool {
 	switch value {
-	case ResourceFactCommandJobs, ResourceFactTerminals, ResourceFactPages, ResourceFactWatches:
+	case ResourceFactTerminals, ResourceFactPages:
 		return true
 	default:
 		return false

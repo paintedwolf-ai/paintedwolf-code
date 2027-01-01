@@ -287,7 +287,9 @@ func Load(path string) (Config, error) {
 func (c Config) Validate(schemas *toolschema.Config, retirements map[string]toolRetirement) error {
 	var problems []string
 
-	if err := validateWaitConditions(c.WaitConditions, toolschema.ConditionKindEnum(schemas.Tools["wait"].Schema)); err != nil {
+	if kinds, err := toolschema.LoadConditionKinds(); err != nil {
+		problems = append(problems, err.Error())
+	} else if err := validateWaitConditions(c.WaitConditions, releasedWaitKinds(kinds)); err != nil {
 		problems = append(problems, err.Error())
 	}
 	if len(c.FallbackTitleKeys) == 0 {

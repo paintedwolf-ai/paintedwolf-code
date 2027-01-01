@@ -5,7 +5,6 @@ on: tool.post_invoke
 selector:
   x-paintedwolf-tools:
     - {class: program_execution}
-    - {family: command_job, class: polls_work}
 requires_facts: [paintedwolf.output_left_open]
 when: paintedwolf.output_left_open
 effect: warn

@@ -34,6 +34,7 @@ type Process struct {
 	running       bool
 	// silent jobs count only against the awaited concurrency ceiling.
 	silent    bool
+	wroteTold bool // the first write was announced
 	continued bool // The foreground program handed execution to a job.
 	run       processruns.Run
 	// settling turns true when the program has ended. running and hasExit turn

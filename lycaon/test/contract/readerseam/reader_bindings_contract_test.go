@@ -129,7 +129,6 @@ func assertInterleavedSessionObservations(t *testing.T, coordVarsA, workerVarsB 
 	assertContractScalar(t, coordVarsA, prompts.ReaderFactSurfaceID, "implement_routing")
 	assertContractScalar(t, coordVarsA, prompts.ReaderFactToolProfile, prompts.CoordinatorProfileID)
 	assertContractScalar(t, coordVarsA, prompts.ReaderFactVisualReviewCadence, "on_request")
-	assertContractScalar(t, coordVarsA, prompts.ReaderFactRecallMayWiden, true)
 
 	// Independent domain assertions for session B (worker, ask mode, non-Git root, web search off).
 	assertContractScalar(t, workerVarsB, prompts.ReaderFactIsCoordinator, false)
@@ -145,7 +144,6 @@ func assertInterleavedSessionObservations(t *testing.T, coordVarsA, workerVarsB 
 	assertContractScalar(t, workerVarsB, prompts.ReaderFactSurfaceID, "")
 	assertContractScalar(t, workerVarsB, prompts.ReaderFactToolProfile, workerProfileID)
 	assertContractScalar(t, workerVarsB, prompts.ReaderFactVisualReviewCadence, "")
-	assertContractScalar(t, workerVarsB, prompts.ReaderFactRecallMayWiden, false)
 
 	// Distinct session scratch directories must never leak across sessions.
 	scratchA, okA := prompts.ReaderFactSessionScratchDir.Read(coordVarsA)

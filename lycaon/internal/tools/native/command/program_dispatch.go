@@ -295,7 +295,7 @@ func (d *ProgramDispatcher) Invoke(ctx context.Context, request commandprogram.O
 		request.Process.Times.Unmeasured()
 	}
 	if reader, only := d.run.recordsOnly(ctx); only {
-		if !native || !recordsScopeCommand(spec.Name) || d.natives[spec.Name].Prepare == nil {
+		if !native || !recordsScopeCommand(spec.Name) || d.natives[spec.Name].Prepare == nil && d.builtins[spec.Name] == nil {
 			reject := recordsScopeReject(spec.Name, reader)
 			return commandprogram.Produced(d.refuseArgv(ctx, spec, request, reject, streams))
 		}
@@ -359,11 +359,7 @@ func (d *ProgramDispatcher) pathOperation(spec toolcontract.CommandSpecification
 
 func (d *ProgramDispatcher) invokeBuiltin(ctx context.Context, spec toolcontract.CommandSpecification, builtin commandprogram.OperationDispatcher, request commandprogram.OperationRequest, streams commandprogram.Streams) (commandprogram.CallOutcome, error) {
 	if request.EffectMode == "" {
-		if m, ok := builtin.(interface {
-			EffectMode(context.Context, commandprogram.OperationRequest) string
-		}); ok {
-			request.EffectMode = m.EffectMode(ctx, request)
-		}
+		request.EffectMode = builtinMode(ctx, spec, builtin, request)
 	}
 	return d.InvokeEvaluator(ctx, request, streams, func(ctx context.Context, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 		if !prefixCommands[spec.Name] {

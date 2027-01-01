@@ -20,7 +20,6 @@ import (
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/nativemanifest"
 	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools/surveyreceipt"
@@ -273,10 +272,7 @@ func (v *BacktickVocab) populateCatalogAndEnvelopeIDs(eff *extpacks.EffectiveCat
 			}
 		}
 	}
-	var baseVerdict map[string]any
-	if meta, ok := schemas.ToolMeta("submit_verdict"); ok {
-		baseVerdict = meta.ArgsSchema
-	}
+	verdicts, verdictsErr := verdictcall.Shipped()
 	if wfReg, err := workflowdef.RegistryFromDirs(""); err == nil {
 		for _, m := range wfReg.All() {
 			v.catalogIDs[m.ID] = true
@@ -302,8 +298,8 @@ func (v *BacktickVocab) populateCatalogAndEnvelopeIDs(eff *extpacks.EffectiveCat
 					for st := range ph.ReviewLoop.ClaimStatuses {
 						v.schemaItems[st] = true
 					}
-					if baseVerdict != nil {
-						if composed, cErr := verdictcall.Compose(baseVerdict, *ph.ReviewLoop, nil); cErr == nil {
+					if verdictsErr == nil {
+						if composed, cErr := verdicts.Compose(*ph.ReviewLoop, nil); cErr == nil {
 							indexSchemaVocabulary(composed, v.schemaItems)
 						}
 					}
@@ -343,12 +339,12 @@ func (v *BacktickVocab) populateCatalogAndEnvelopeIDs(eff *extpacks.EffectiveCat
 		}
 	}
 	for _, lit := range []string{
-		string(recall.ResolutionScopeEmpty), string(api.VerificationSourceMatchDifferentSource),
+		string(api.VerificationSourceMatchDifferentSource),
 		runstate.ReviewBlockedReason, string(api.WorkerSummaryStatusNeedsDecision),
 		string(api.BackgroundProcessTerminationReasonStoppedByUser),
 		"visual_artifact_ids", "superseded_by", "obligations", "scan", "scan_ids", "per_scan",
 		"initialization_required", "off_menu", "review_work_id", "source_evidence",
-		"gates_satisfied", "next_request", "record_request", "fixed_versions",
+		"gates_satisfied", "fixed_versions",
 		"evidence_passed:", "evidence_passed:*", "hitl_consulted:", "hitl_consulted:*", "resolved_by:user",
 		"invoked:false", "invoked:true", "status:rejected", "Cause:", "Fix:",
 	} {

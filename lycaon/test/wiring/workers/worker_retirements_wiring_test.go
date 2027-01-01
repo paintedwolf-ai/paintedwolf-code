@@ -239,9 +239,7 @@ func verifyOverlayHandlesAndWithdraw(
 		t.Fatalf("landed mod.go = %q, want R1 content V = 1", string(landed))
 	}
 
-	call.Identity.ToolCallID = uuid.NewString()
-	_, err = h.ToolRegistry.Run(ctx, "update_progress", h.ProgressUpdateArgs(t, ctx, sess.ID, "## Progress\n- [x] mod-fixer landed\n"), call)
-	testutil.FailErr(t, "update_progress", err)
+	h.WritePlan(t, ctx, sess.ID, "## Progress\n- [x] mod-fixer landed\n")
 
 	run, err := h.Workflows.Manager.Store.Runs.ActiveBySession(ctx, sess.ID)
 	testutil.FailErr(t, "read session workflow run", err)

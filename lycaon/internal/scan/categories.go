@@ -49,25 +49,6 @@ func ResolveScanCategories(in []api.ScanCategory) ([]api.ScanCategory, error) {
 	return normalizeCategories(out), nil
 }
 
-// ParseScanCategoryArgs parses scan_pack (or API) category arrays from JSON tool args.
-func ParseScanCategoryArgs(raw any) ([]api.ScanCategory, error) {
-	return ResolveScanCategories(parseCategoryArgs(raw))
-}
-
-func parseCategoryArgs(raw any) []api.ScanCategory {
-	arr, ok := raw.([]any)
-	if !ok {
-		return nil
-	}
-	out := make([]api.ScanCategory, 0, len(arr))
-	for _, item := range arr {
-		if s, ok := item.(string); ok {
-			out = append(out, api.ScanCategory(strings.TrimSpace(s)))
-		}
-	}
-	return out
-}
-
 // SameCategories compares category sets as multisets, ignoring order.
 func SameCategories(left, right []api.ScanCategory) bool {
 	if len(left) != len(right) {

@@ -903,7 +903,13 @@
       "paintedwolf.git_addressed_session_required": {
         "content_contract": "paintedwolf.git_addressed_session_required",
         "version": 1
-      }
+      },
+      "paintedwolf.wait_allowed_conditions": [
+        "paintedwolf.next_steps"
+      ],
+      "paintedwolf.can_command_output": [
+        "paintedwolf.next_steps"
+      ]
     },
     "tools": {
       "task": [
@@ -1043,31 +1049,28 @@
         "command"
       ],
       "delegate_init": [
-        "plan_from_blueprint"
+        "command"
       ],
       "delegate_decompose": [
-        "plan_from_blueprint",
-        "fanout_plan"
+        "command"
       ],
       "delegate_dispatch": [
         "command"
       ],
       "delegate_status": [
-        "pack_board"
+        "command"
       ],
       "parse_decomposition": [
-        "plan_from_blueprint",
-        "fanout_plan"
+        "command"
       ],
       "parse_delegation_plan": [
-        "plan_from_blueprint",
-        "fanout_plan"
+        "command"
       ],
       "handoff_init": [
         "command"
       ],
       "handoff_health": [
-        "pack_board"
+        "command"
       ],
       "parse_extract_json": {
         "content_contract": "paintedwolf.command_json_programs",
@@ -1082,7 +1085,7 @@
         "version": 1
       },
       "plan_append_review_evidence": [
-        "submit_verdict"
+        "command"
       ],
       "state_query": {
         "content_contract": "paintedwolf.workflow_run_context",
@@ -1093,8 +1096,7 @@
         "version": 1
       },
       "state_update": [
-        "workflow_advance",
-        "workflow_transition"
+        "command"
       ],
       "workflow_user_feedback": {
         "content_contract": "paintedwolf.workflow_run_context",
@@ -1144,6 +1146,66 @@
         "command"
       ],
       "handoff_release_all": [
+        "command"
+      ],
+      "update_progress": [
+        "command"
+      ],
+      "record_finding": [
+        "command"
+      ],
+      "command_output": [
+        "command"
+      ],
+      "wait": [
+        "command"
+      ],
+      "recall": [
+        "command"
+      ],
+      "pack_board": [
+        "command"
+      ],
+      "scan_pack": [
+        "command"
+      ],
+      "scan_list": [
+        "command"
+      ],
+      "scan_query": [
+        "command"
+      ],
+      "scan_summary": [
+        "command"
+      ],
+      "scan_compare": [
+        "command"
+      ],
+      "fanout_plan": [
+        "command"
+      ],
+      "submit_verdict": [
+        "command"
+      ],
+      "workflow_advance": [
+        "command"
+      ],
+      "workflow_transition": [
+        "command"
+      ],
+      "workflow_compose": [
+        "command"
+      ],
+      "workflow_compose_from_template": [
+        "command"
+      ],
+      "workflow_persist": [
+        "command"
+      ],
+      "state_start": [
+        "command"
+      ],
+      "workflow_catalog_summaries": [
         "command"
       ]
     },

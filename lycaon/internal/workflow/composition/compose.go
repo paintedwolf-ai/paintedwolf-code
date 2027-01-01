@@ -47,6 +47,13 @@ type ComposeResult struct {
 	Summary          api.WorkflowSummary
 	EffectiveYAML    string
 	EffectiveSummary api.ComposeEffectiveSummary
+	// AuthoredYAML is the manifest as it was written.
+	AuthoredYAML string
+}
+
+// Composition is what a stored draft keeps of the result.
+func (r *ComposeResult) Composition() *workflowdrafts.Composition {
+	return &workflowdrafts.Composition{AuthoredYAML: r.AuthoredYAML, Summary: r.EffectiveSummary}
 }
 
 // Composer validates and registers session-scoped workflow manifests.
@@ -61,18 +68,32 @@ type Composer struct {
 	Templates    TemplateCatalog
 }
 
-// Compose validates manifest YAML and optionally upserts the session tier.
+// Compose checks a manifest and, unless it is a dry run, stores it for the session.
 func (c *Composer) Compose(ctx context.Context, req ComposeRequest) (*ComposeResult, error) {
 	if c == nil || c.SessionStore == nil {
 		return nil, fmt.Errorf("compose not configured")
 	}
+	result, err := c.Check(req)
+	if err != nil || req.DryRun {
+		return result, err
+	}
+	if !workflowdrafts.IsActor(req.CreatedBy) {
+		return nil, fmt.Errorf("invalid compose actor %q", req.CreatedBy)
+	}
+	if err := c.SessionStore.Upsert(ctx, strings.TrimSpace(req.SessionID), []byte(result.EffectiveYAML), req.CreatedBy, result.Composition()); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+// Check validates a manifest for a session and stores nothing.
+func (c *Composer) Check(req ComposeRequest) (*ComposeResult, error) {
 	if c.Registry == nil {
 		return nil, &ComposeValidationFailed{Errors: []api.ComposeValidationError{{
 			Field: "manifest", Code: "registry_unconfigured", Message: "condition registry required",
 		}}}
 	}
-	sessionID := strings.TrimSpace(req.SessionID)
-	if sessionID == "" {
+	if strings.TrimSpace(req.SessionID) == "" {
 		return nil, &ComposeValidationFailed{Errors: []api.ComposeValidationError{{
 			Field: "session_id", Code: "session_id_required", Message: "session_id required",
 		}}}
@@ -138,18 +159,11 @@ func (c *Composer) Compose(ctx context.Context, req ComposeRequest) (*ComposeRes
 		return nil, err
 	}
 	effSummary := buildEffectiveSummary(extendsRef, parentEff, parentErr, effective, catalog)
-	if !req.DryRun {
-		if !workflowdrafts.IsActor(req.CreatedBy) {
-			return nil, fmt.Errorf("invalid compose actor %q", req.CreatedBy)
-		}
-		if err := c.SessionStore.Upsert(ctx, sessionID, []byte(effectiveYAML), req.CreatedBy, &workflowdrafts.Composition{AuthoredYAML: string(req.ManifestYAML), Summary: effSummary}); err != nil {
-			return nil, err
-		}
-	}
 	return &ComposeResult{
 		Summary:          summary,
 		EffectiveYAML:    effectiveYAML,
 		EffectiveSummary: effSummary,
+		AuthoredYAML:     string(req.ManifestYAML),
 	}, nil
 }
 

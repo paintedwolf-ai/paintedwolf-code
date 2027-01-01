@@ -35,6 +35,7 @@ func (b *serveBuilder) wireWatchQueries(watches *watch.Store) {
 		Database: b.storage.Database, KeyDirectory: b.storage.Directory, Watches: watches,
 		Recipients: watchqueries.NewRecipients(&b.storage, b.sessions, b.execution, b.security, agents),
 		Follow:     followProjectFiles(&b.server),
+		Probes:     b.sessions.Endpoints,
 	}
 	if b.events != nil {
 		config.Hub = b.events.Hub
@@ -45,8 +46,12 @@ func (b *serveBuilder) wireWatchQueries(watches *watch.Store) {
 	queries := watchqueries.New(config)
 	b.watchQueries = queries
 	watches.SetAmbientWakeGate(ambientWakeGate(b.sessions.Manager, b.server.Coordinator.CoordinatorLoop(), queries.Arbiter().OwesTurn))
+	if b.execution.Host != nil && b.execution.Host.Authority != nil {
+		b.sessions.ObserveEndpoints(b.execution.Host.Authority.ApprovalPosture, config.Recipients.Screen, queries.EndpointChanged)
+	}
 	if b.execution.Host != nil && b.execution.Host.Commands != nil {
 		b.execution.Host.Commands.SetWatchBuiltins(queries.Port)
+		b.execution.Host.Commands.SetBeforeWait(b.sessions.Manager.Coordinator.Guards.BeforeWait)
 		b.execution.Host.Commands.SetProgramMaxSleep(programMaxSleep(b.settings.SessionLimits, b.sessions.Manager, b.storage.Sessions.Sessions))
 	}
 	if b.sessions.Manager.Coordinator.Owed != nil {

@@ -59,7 +59,7 @@ func (m *Service) SettledWorkerChecks(ctx context.Context, task *api.WorkerTask)
 	if !canCompare {
 		return empty, nil, nil
 	}
-	revision, digest := m.SettledRevision(ctx, task.WorkspaceRoot)
+	revision, digest := m.Revision(ctx, task.WorkspaceRoot)
 	if err := ctx.Err(); err != nil {
 		return empty, nil, err
 	}

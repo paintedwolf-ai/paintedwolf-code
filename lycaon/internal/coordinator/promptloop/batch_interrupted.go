@@ -114,7 +114,7 @@ func (l *toolBatch) invocationSettlement(
 	}
 	run.sourceRevision, run.sourceRootDigest = invocation.SourceRevisionForRoot(tools.HostWriteRoot(toolCtx))
 	if run.captures.workerReport != nil {
-		run.sourceRevision, run.sourceRootDigest = sourceledger.SettledVerificationState(ctx, toolCtx.Source.Observations, tools.HostWriteRoot(toolCtx))
+		run.sourceRevision, run.sourceRootDigest = sourceledger.VerificationState(ctx, toolCtx.Source.Observations, tools.HostWriteRoot(toolCtx))
 	}
 	if source := run.captures.sourceRun; source != nil {
 		run.sourceRevision, run.sourceRootDigest = source.SourceRevision, source.SourceRootDigest
@@ -299,6 +299,7 @@ func (l *toolBatch) rejectedOutcome(
 		taskCommitted:     run.startedWorker(),
 		operations:        run.captures.operations,
 		planItemCompleted: run.captures.planItemCompleted,
+		operations:        run.captures.operations,
 	}
 }
 

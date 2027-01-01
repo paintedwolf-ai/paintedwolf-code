@@ -1,4 +1,5 @@
 steps:
-  - tool: "update_progress"
-    say: 'Judge the result from its report and account for its handle in progress with {% if load %}{{ load }}, then {% endif %}{{ call }} (`acknowledge_results`).'
+  - record: "result_acknowledgements"
+    set: {result_ref: "RESULT"}
+    say: "Judge the result from its report, then acknowledge it with {% if load %}{{ load }}, then {% endif %}{{ call }}, putting its handle in place of RESULT."
     otherwise: "Judge the result from its report."

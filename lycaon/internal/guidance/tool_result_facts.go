@@ -69,6 +69,8 @@ type ToolResultFacts struct {
 	// could not be read. RecordOutcomeUnknownRelations names the relations known.
 	RecordOutcomesUnknown         bool
 	RecordOutcomeUnknownRelations []recordrelations.Name
+	// RowWrites are the writes in record relations that this call settled.
+	RowWrites []RowWrites
 	// RowSecrets are the columns of rows that this call wrote in which the host
 	// replaced a secret value.
 	RowSecrets rowsecrets.Found
@@ -78,6 +80,54 @@ type ToolResultFacts struct {
 func (f ToolResultFacts) WithRowSecrets(found rowsecrets.Found) ToolResultFacts {
 	f.RowSecrets = f.RowSecrets.With(found)
 	return f
+}
+
+// RowWrites is what one write did in one relation. A repeated fact has the same
+// Write and counts once.
+type RowWrites struct {
+	Relation      recordrelations.Name
+	Write         string
+	Changed, Same int
+	// Unmatched is the form of a statement that succeeded and wrote no row.
+	Unmatched recordrelations.WriteFormKind
+}
+
+// WithRowWrites adds what writes did in record relations.
+func (f ToolResultFacts) WithRowWrites(writes ...RowWrites) ToolResultFacts {
+	out := slices.Clone(f.RowWrites)
+	for _, w := range writes {
+		if !slices.Contains(out, w) {
+			out = append(out, w)
+		}
+	}
+	f.RowWrites = out
+	return f
+}
+
+// RenderRowWrites says for each relation what the writes did there, and for each
+// form of statement that wrote no row that it did not.
+func RenderRowWrites(writes []RowWrites) []string {
+	var lines []string
+	add := func(line string) {
+		if line != "" && !slices.Contains(lines, line) {
+			lines = append(lines, line)
+		}
+	}
+	for _, w := range writes {
+		changed, same := 0, 0
+		for _, other := range writes {
+			if other.Relation == w.Relation {
+				changed, same = changed+other.Changed, same+other.Same
+			}
+		}
+		add(recordrelations.RowsChanged(w.Relation, changed, same))
+	}
+	for _, w := range writes {
+		if rel, ok := recordrelations.Lookup(string(w.Relation)); ok && w.Unmatched != "" {
+			add(recordrelations.Unmatched(rel, w.Unmatched))
+		}
+	}
+	return lines
 }
 
 // RecordOutcomeNotice names the outcome that one record of a relation had, and
@@ -405,6 +455,7 @@ func (f ToolResultFacts) Merge(other ToolResultFacts) ToolResultFacts {
 	next = next.WithLeftOut(other.LeftOut...)
 	next.LeftOutMore = next.LeftOutMore || other.LeftOutMore
 	next = next.WithRowSecrets(other.RowSecrets)
+	next = next.WithRowWrites(other.RowWrites...)
 	next = next.WithRecordOutcomeNotices(other.RecordOutcomeNotices...)
 	if other.RecordOutcomesUnknown {
 		next = next.WithRecordOutcomesUnknown(other.RecordOutcomeUnknownRelations...)

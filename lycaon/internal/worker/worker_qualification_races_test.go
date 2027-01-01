@@ -15,15 +15,14 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/eventoutbox"
-	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
-	"github.com/lycaon/lycaon/internal/nativemanifest"
 	"github.com/lycaon/lycaon/internal/orchestration/orchestrationtest"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
 	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -31,7 +30,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -203,7 +201,6 @@ func newRaceQualificationEnv(t *testing.T) *raceQualificationEnv {
 		Queue:        queue, Agents: agents, Workers: DefaultWorkersConfig(), WorkerRecords: records, Reviews: ops, Plan: plan, ComposePrompt: testComposePrompt,
 	}))
 	testutil.FailErr(t, "register worker tools", RegisterWorkerTools(reg, WorkerToolDeps{Ops: ops, Queue: queue, Tasks: queue.reads, Workers: DefaultWorkersConfig(), Plan: plan, ComposePrompt: testComposePrompt}))
-	testutil.FailErr(t, "register overlay tools", RegisterOverlayTools(reg, OverlayToolDeps{Merge: merge, Results: ops}))
 	testutil.FailErr(t, "register cancel tool", RegisterWorkerCancelTool(reg, CancelToolDeps{Cancel: cancel, Workers: ops}))
 
 	return &raceQualificationEnv{
@@ -234,6 +231,18 @@ func (e *raceQualificationEnv) invoke(t *testing.T, tool, callID string, args ma
 		roster = tools.TurnWorkerRoster{Known: true, Rounds: aff.ObservedRounds}
 	}
 	return e.invokeWithRoster(t, tool, callID, args, roster)
+}
+
+// decide reads the changes of a result or decides on it by a row.
+func (e *raceQualificationEnv) decide(t *testing.T, relation recordrelations.Name, callID string, values map[string]any) (string, *tools.ToolInvocationOut, error) {
+	t.Helper()
+	effects := &tools.ToolInvocationOut{}
+	out, err := decideByRow(t, e.sqlDB, e.merge, e.ops, tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "coord", ProjectID: testdbseed.DefaultProjectID, ToolCallID: callID},
+		Source:   tools.InvocationSource{ActiveRootID: "root-id", Roots: e.roots},
+		Effects:  tools.InvocationEffects{Out: effects},
+	}, relation, values)
+	return out, effects, err
 }
 
 func (e *raceQualificationEnv) invokeWithRoster(t *testing.T, tool, callID string, args map[string]any, roster tools.TurnWorkerRoster) (string, *tools.ToolInvocationOut, error) {
@@ -319,7 +328,7 @@ func TestSerializedPromotionAndActiveExecutionRaces(t *testing.T) {
 		t.Fatalf("missing result handle for job 1: %+v", names1)
 	}
 
-	// promote_overlay enters first and pauses inside idle lane refresh;
+	// the landing enters first and pauses inside idle lane refresh;
 	// concurrent instruct_worker waits on the worker lock and runs on generation 2.
 	enterRefresh := make(chan struct{})
 	exitRefresh := make(chan struct{})
@@ -332,12 +341,12 @@ func TestSerializedPromotionAndActiveExecutionRaces(t *testing.T) {
 	promoteDone := make(chan struct{})
 	go func() {
 		defer close(promoteDone)
-		_, _, promoteErr = e.invoke(t, "promote_overlay", "promote-r1", map[string]any{"overlay_id": names1.Handle})
+		_, _, promoteErr = e.decide(t, recordrelations.Landings, "promote-r1", map[string]any{"overlay_id": names1.Handle})
 	}()
 	select {
 	case <-enterRefresh:
 	case <-promoteDone:
-		t.Fatalf("promote_overlay exited before refresh: %v", promoteErr)
+		t.Fatalf("the landing exited before refresh: %v", promoteErr)
 	}
 
 	instructDone := make(chan struct{})
@@ -350,7 +359,7 @@ func TestSerializedPromotionAndActiveExecutionRaces(t *testing.T) {
 			"worker": "fixer", "instructions": "now add v2",
 		})
 	}()
-	// promote_overlay already holds the lock, so only instruct_worker can stand in lockWorker.
+	// the landing already holds the lock, so only instruct_worker can stand in lockWorker.
 	testutil.WaitFor(t, "instruct_worker waits for the worker lock or passes it", func() bool {
 		select {
 		case <-instructDone:
@@ -363,11 +372,11 @@ func TestSerializedPromotionAndActiveExecutionRaces(t *testing.T) {
 	})
 	select {
 	case <-instructDone:
-		t.Fatal("instruct_worker bypassed in-flight promote_overlay lock")
+		t.Fatal("instruct_worker bypassed the landing lock")
 	default:
 	}
 	close(exitRefresh)
-	testutil.AwaitClosed(t, "promote_overlay finished", promoteDone)
+	testutil.AwaitClosed(t, "the landing finished", promoteDone)
 	testutil.AwaitClosed(t, "instruct_worker finished", instructDone)
 	testutil.FailErr(t, "promote r1", promoteErr)
 	testutil.FailErr(t, "instruct r2", instructErr)
@@ -411,9 +420,9 @@ func TestSerializedPromotionAndActiveExecutionRaces(t *testing.T) {
 
 	// R3 is running/unsettled: rejecting or shelving R2 is refused while R3 is active
 	// (promoting a settled checkpoint while a later round runs is admitted).
-	_, _, err = e.invoke(t, "reject_overlay", "reject-while-working", map[string]any{"overlay_id": names2.Handle})
+	_, _, err = e.decide(t, recordrelations.Rejections, "reject-while-working", map[string]any{"overlay_id": names2.Handle})
 	wantReject(t, err, "RESULT_CHANGES_NOT_ADMITTED")
-	_, _, err = e.invoke(t, ShelveOverlayTool, "shelve-while-working", map[string]any{"overlay_id": names2.Handle, "reason": "wait"})
+	_, _, err = e.decide(t, recordrelations.Shelvings, "shelve-while-working", map[string]any{"overlay_id": names2.Handle, "reason": "wait"})
 	wantReject(t, err, "RESULT_CHANGES_NOT_ADMITTED")
 	_, err = e.merge.RejectOverlay(t.Context(), "coord", job2.ID, "discard")
 	wantReject(t, err, policycode.OverlayRejectWorkerWorking.String())
@@ -444,7 +453,7 @@ func TestRejectionResetAndConcurrentIdleInstructions(t *testing.T) {
 	testutil.FailErr(t, "deliver job 1", e.queue.MarkOutcomeDelivered(t.Context(), job1.ID))
 	names1, _, err := e.records.NamesByJob(t.Context(), job1.ID)
 	testutil.FailErr(t, "names job 1", err)
-	_, _, err = e.invoke(t, "promote_overlay", "promote-r1", map[string]any{"overlay_id": names1.Handle})
+	_, _, err = e.decide(t, recordrelations.Landings, "promote-r1", map[string]any{"overlay_id": names1.Handle})
 	testutil.FailErr(t, "promote r1", err)
 
 	_, effects2, err := e.invoke(t, InstructWorkerTool, "instruct-r2", map[string]any{
@@ -487,7 +496,7 @@ func TestRejectionResetAndConcurrentIdleInstructions(t *testing.T) {
 	names3, _, err := e.records.NamesByJob(t.Context(), job3.ID)
 	testutil.FailErr(t, "names job 3", err)
 
-	_, _, err = e.invoke(t, "reject_overlay", "reject-r3", map[string]any{"overlay_id": names3.Handle, "reason": "start clean"})
+	_, _, err = e.decide(t, recordrelations.Rejections, "reject-r3", map[string]any{"overlay_id": names3.Handle, "reason": "start clean"})
 	testutil.FailErr(t, "reject r3", err)
 
 	affBeforeDual, err := e.ops.Reader.SessionAffordances(t.Context(), e.coord, time.Time{})
@@ -575,7 +584,7 @@ func TestPromotionRefreshFailureHoldAndClosedWorkerCallback(t *testing.T) {
 	}
 	testutil.FailErr(t, "deliver job 1", e.queue.MarkOutcomeDelivered(t.Context(), job1.ID))
 
-	// Inject workspace preparation failure during promote_overlay's idle refresh:
+	// Inject workspace preparation failure during a landing's idle refresh:
 	// promotion still commits landed files, surfaces Error, and next round retries preparation only.
 	e.workspaces.mu.Lock()
 	e.workspaces.failErr = errors.New("disk full during refresh")
@@ -726,47 +735,11 @@ func TestBlockingQuestionStopLineageAndOrdinaryPathContracts(t *testing.T) {
 	}
 
 	// Stale/unknown result handle returns structured recovery facts.
-	_, _, err = e.invoke(t, "promote_overlay", "stale-handle", map[string]any{"overlay_id": "result-nonexistent"})
+	_, _, err = e.decide(t, recordrelations.Landings, "stale-handle", map[string]any{"overlay_id": "result-nonexistent"})
 	wantReject(t, err, "RESULT_HANDLE_UNKNOWN")
 	var reject *toolrejection.ToolReject
 	if !errors.As(err, &reject) || reject.Data["overlay_id"] != "result-nonexistent" {
 		t.Fatalf("unknown handle reject data = %+v", reject)
-	}
-
-	assertCollaborationSchemasExcludeInternalTokens(t)
-}
-
-func assertCollaborationSchemasExcludeInternalTokens(t *testing.T) {
-	t.Helper()
-	nativeCfg, err := nativemanifest.Load()
-	testutil.FailErr(t, "load native manifest", err)
-	schemas, err := extpacks.LoadEffectiveRegistrySchemas(extpackstest.StockCatalog(t))
-	testutil.FailErr(t, "load stock schemas", err)
-	collabTools := []string{
-		"task", "instruct_worker", "worker_cancel",
-		"promote_overlay", "reject_overlay", "shelve_overlay", "preview_overlay",
-		"message_coordinator", "complete_leg",
-	}
-	forbiddenParams := []string{"round_ordinal", "claim_token", "cursor", "page_token", "revision"}
-	for _, name := range collabTools {
-		entry, ok := schemas.Tools[name]
-		if !ok {
-			t.Fatalf("missing collaboration tool %s in stock catalog", name)
-		}
-		if nativeCfg.ApprovalReversibility[name] == "" || nativeCfg.Owner[name] == "" {
-			t.Fatalf("tool %s missing single owner or approval reversibility", name)
-		}
-		raw, err := json.Marshal(entry.Schema)
-		testutil.FailErr(t, "marshal params "+name, err)
-		var params struct {
-			Properties map[string]any `json:"properties"`
-		}
-		_ = json.Unmarshal(raw, &params)
-		for _, forbidden := range forbiddenParams {
-			if _, exists := params.Properties[forbidden]; exists {
-				t.Fatalf("collaboration tool %s exposes internal protocol field %q", name, forbidden)
-			}
-		}
 	}
 }
 
@@ -801,8 +774,8 @@ func TestPreviewOverlayAdmitsPendingNoCheckpointAndRunningSuccessor(t *testing.T
 		if !ok || names.Handle == "" {
 			t.Fatalf("NamesByJob = %+v (ok=%v)", names, ok)
 		}
-		_, _, err = e.invoke(t, "preview_overlay", "preview-no-cp", map[string]any{"overlay_id": names.Handle})
-		testutil.FailErr(t, "preview_overlay without checkpoint", err)
+		_, _, err = e.decide(t, recordrelations.ResultChanges, "preview-no-cp", map[string]any{"overlay_id": names.Handle})
+		testutil.FailErr(t, "preview without checkpoint", err)
 	})
 
 	t.Run("settled_with_checkpoint_while_later_round_running", func(t *testing.T) {
@@ -835,7 +808,7 @@ func TestPreviewOverlayAdmitsPendingNoCheckpointAndRunningSuccessor(t *testing.T
 		})
 		testutil.FailErr(t, "instruct r2", err)
 		_ = e.claimAndBranch(t, eff2.Dispatch.WorkerID, "child-run")
-		_, _, err = e.invoke(t, "preview_overlay", "preview-while-running", map[string]any{"overlay_id": names1.Handle})
-		testutil.FailErr(t, "preview_overlay on r1 while r2 is actively running", err)
+		_, _, err = e.decide(t, recordrelations.ResultChanges, "preview-while-running", map[string]any{"overlay_id": names1.Handle})
+		testutil.FailErr(t, "preview on r1 while r2 is actively running", err)
 	})
 }

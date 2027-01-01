@@ -171,7 +171,7 @@ func buildProgramOutcome(programID string, projection invocation.ProgramProjecti
 		return ProgramOutcome{}, err
 	}
 	out.Status, out.StopCode = result.Status, result.StopCode.String()
-	out.ProgressUpdate, out.SettledProcesses = run.progressOutcome, settledProcesses
+	out.SettledProcesses = settledProcesses
 	return out, nil
 }
 
@@ -468,6 +468,7 @@ func (r *ProgramRuntime) recordProgramStreamDelivery(ctx context.Context, run *p
 	}
 	if window.Stream == "stdout" {
 		settleRecordProvenance(run, resolved.Mappings, creditedRecords)
+		settleShownEnds(run)
 	}
 	return nil
 }

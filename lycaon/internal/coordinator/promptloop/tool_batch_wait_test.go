@@ -89,7 +89,7 @@ func TestWaitVisibilityAtBatchBoundary(t *testing.T) {
 				Projection: ProjectionDeps{AppendMessages: func(context.Context, string, ...api.Message) error { return nil }},
 				Tools: ToolsDeps{PolicyCode: stockPolicyCode, BeforeToolRun: func(_ context.Context, sess *api.Session, history []api.Message, tool string, _ map[string]any) (string, bool, error) {
 					gc := oar.NewGuardContext()
-					guard.ObserveWaitVisibility(sess, history, tool, true, gc)
+					guard.ObserveWaitVisibility(t.Context(), sess, history, tool, nil, true, gc)
 					if oartest.EvaluateHasCode(t, gc, oar.AnchorCoordinatorPreInvoke, policycode.WaitHiddenText.String()) {
 						return "", false, guidance.NewRefusal(policycode.WaitHiddenText, "")
 					}
@@ -241,9 +241,9 @@ func newMidTurnHarness(t *testing.T, surfaceID string) *midTurnHarness {
 		},
 		Tools: ToolsDeps{
 			PolicyCode: stockPolicyCode,
-			BeforeToolRun: func(_ context.Context, sess *api.Session, history []api.Message, tool string, _ map[string]any) (string, bool, error) {
+			BeforeToolRun: func(_ context.Context, sess *api.Session, history []api.Message, tool string, args map[string]any) (string, bool, error) {
 				gc := oar.NewGuardContext()
-				guard.ObserveWaitVisibility(sess, history, tool, surfaceID == publishingSurface, gc)
+				guard.ObserveWaitVisibility(t.Context(), sess, history, tool, args, surfaceID == publishingSurface, gc)
 				if gc.Session.UnpublishedToolTextPending {
 					return "", false, guidance.NewRefusal(policycode.WaitHiddenText, "unpublished")
 				}
@@ -568,8 +568,8 @@ func TestPublicationPrecedesToolsAndToolsAlwaysRun(t *testing.T) {
 			if h.friction != tc.friction {
 				t.Fatalf("friction = %d, want %d", h.friction, tc.friction)
 			}
-			if !tc.note && guard.DeriveWaitVisibility(out).Unpublished != (tc.notice != "") {
-				t.Fatalf("debt = %+v", guard.DeriveWaitVisibility(out))
+			if !tc.note && guard.DeriveWaitVisibility(t.Context(), out).Unpublished != (tc.notice != "") {
+				t.Fatalf("debt = %+v", guard.DeriveWaitVisibility(t.Context(), out))
 			}
 		})
 	}
@@ -626,7 +626,7 @@ func TestPendingDispatchCannotBeCitedBesideItsOwnCall(t *testing.T) {
 	if len(h.notices) != 1 || h.notices[0] != strings.ToLower(policycode.MidTurnNoteHandleUnground.String()) || h.friction != 1 {
 		t.Fatalf("notices = %v, friction = %d", h.notices, h.friction)
 	}
-	if !guard.DeriveWaitVisibility(out).Unpublished {
+	if !guard.DeriveWaitVisibility(t.Context(), out).Unpublished {
 		t.Fatal("withheld text left no debt")
 	}
 }
@@ -711,7 +711,7 @@ func TestNoteStorageOutcomes(t *testing.T) {
 		if !errors.Is(err, boom) || len(h.order) != 0 {
 			t.Fatalf("err=%v order=%v", err, h.order)
 		}
-		if _, ok := noteFor(out.history, "c1"); ok || !guard.DeriveWaitVisibility(out.history).Unpublished {
+		if _, ok := noteFor(out.history, "c1"); ok || !guard.DeriveWaitVisibility(t.Context(), out.history).Unpublished {
 			t.Fatal("a failed commit must stay unpublished")
 		}
 	})
@@ -764,7 +764,7 @@ func TestUnreadableLedgerNeverPublishesAsExempt(t *testing.T) {
 			if h.friction != 0 {
 				t.Fatalf("a host read failure charged the model: %d", h.friction)
 			}
-			if !guard.DeriveWaitVisibility(out).Unpublished {
+			if !guard.DeriveWaitVisibility(t.Context(), out).Unpublished {
 				t.Fatal("unpublished text must be owed")
 			}
 			if len(h.notices) != 1 || h.notices[0] != guidance.MidTurnObservation(policycode.MidTurnNoteEvidenceUnreadable.String()) {

@@ -4,7 +4,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // enrichAccumulator holds the result body and the codes raised against it.
@@ -37,14 +36,6 @@ func (a *enrichAccumulator) render(code policycode.Code, msg string) {
 	}
 	a.facts.HostNote += "\n\n" + AppendOutputBanner("", code.String(), msg)
 	a.facts = a.facts.WithRendered(code)
-}
-
-func (a *enrichAccumulator) raiseRejection(code policycode.Code, msg string) bool {
-	if !a.raise(code, msg) {
-		return false
-	}
-	a.facts = a.facts.WithOutcome(api.ToolResultOutcomeRejected)
-	return true
 }
 
 // appendLine adds a trailing line with no code. Duplicate lines are dropped.

@@ -3,29 +3,17 @@ package inputs
 import (
 	"context"
 	"database/sql"
-	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"strings"
 
-	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 )
 
-// ValidateUserFacingStart allows catalog-tier bundled workflows or composed/persisted overlays.
-
-// SessionScaffoldStore persists per-session workflow proposal state.
-
-// NoteWorkflowStartProposal records the catalog workflow the coordinator recommended.
-func (m *Scaffold) NoteWorkflowStartProposal(ctx context.Context, sessionID, workflowID, version string) error {
-	workflowID = strings.TrimSpace(workflowID)
-	version = strings.TrimSpace(version)
-	if workflowID == "" || version == "" {
-		return workflowdef.ErrUnknownWorkflow
-	}
-	vars, err := m.Store.GetVars(ctx, sessionID)
-	if err != nil {
-		return err
-	}
-	vars = runstate.SetWorkflowStartProposal(vars, workflowID, version, "")
-	return m.Store.UpsertVars(ctx, sessionID, vars)
+// NoteWorkflowStartProposalTx records, with the caller's transaction, the
+// catalog workflow that the coordinator recommends.
+func (m *Scaffold) NoteWorkflowStartProposalTx(ctx context.Context, tx *sql.Tx, sessionID, workflowID, version string) error {
+	return m.Store.UpdateVarsTx(ctx, tx, sessionID, func(vars map[string]any) map[string]any {
+		return runstate.SetWorkflowStartProposal(vars, workflowID, version, "")
+	})
 }
 
 // SetPendingBlueprintLaunchPath stores a seeded blueprint path for the next human start

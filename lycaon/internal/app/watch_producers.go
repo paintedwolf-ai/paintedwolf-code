@@ -136,6 +136,9 @@ func wireProcessOutputWatchProducer(b *serveBuilder, watchStore *watch.Store) {
 			return watchStore.NotifyProcessOutput(ctx, sessionID, handle)
 		}})
 	})
+	if b.watchQueries != nil {
+		bg.Output.SetChangedHook(b.startup.ctx, b.watchQueries.CommandChanged)
+	}
 }
 
 func bindWorkerOutcomeWatches(b *serveBuilder, bridge *worker.SessionOutcomeBridge) {

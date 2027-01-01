@@ -4,12 +4,26 @@ import (
 	"bytes"
 	"fmt"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/toolschema"
 )
 
 type waitCondition struct {
 	Kind         string `yaml:"kind"`
 	Label        string `yaml:"label"`
 	ActivityOnly bool   `yaml:"activity_only"`
+}
+
+// releasedWaitKinds are the conditions a stored call of the released wait tool
+// can hold.
+func releasedWaitKinds(kinds []toolschema.ConditionKind) []string {
+	var out []string
+	for _, kind := range kinds {
+		if kind.Wait {
+			out = append(out, kind.Name)
+		}
+	}
+	return out
 }
 
 func validateWaitConditions(conditions []waitCondition, kinds []string) error {

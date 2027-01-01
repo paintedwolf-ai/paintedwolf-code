@@ -24,7 +24,7 @@ func TestWaitVisibilitySessionRows27To36Fixture(t *testing.T) {
 	c32 := api.Message{ID: "a32", Role: api.MessageRoleAssistant, Content: "The coordinator can't create Books/ [command#1], so I'll delegate.", ToolCalls: call("c-task", "task")}
 	n33 := api.Message{ID: api.MidTurnNoteID("a32"), Role: api.MessageRoleAssistant, Kind: api.MessageKindAgentNote, Content: "The coordinator can't create Books/ command#1, so I'll delegate."}
 	t34 := api.Message{ID: "t34", Role: api.MessageRoleTool, Content: "ok", ToolResult: &api.ToolResult{Tool: "task", ToolCallID: "c-task"}}
-	c35 := api.Message{ID: "a35", Role: api.MessageRoleAssistant, ToolCalls: call("c-wait", "wait")}
+	c35 := api.Message{ID: "a35", Role: api.MessageRoleAssistant, ToolCalls: parked("c-wait")}
 
 	sess := &api.Session{ID: "coordinator", Posture: api.SessionPostureBuild}
 
@@ -33,8 +33,8 @@ func TestWaitVisibilitySessionRows27To36Fixture(t *testing.T) {
 		stored := []api.Message{user, c27, t28, c32, n33, t34, c35}
 		projected := api.FilterPromptHistory(stored)
 
-		gotStored := DeriveWaitVisibility(stored)
-		gotProjected := DeriveWaitVisibility(projected)
+		gotStored := DeriveWaitVisibility(t.Context(), stored)
+		gotProjected := DeriveWaitVisibility(t.Context(), projected)
 		if gotStored != gotProjected {
 			t.Fatalf("I9 violated: stored=%+v projected=%+v", gotStored, gotProjected)
 		}
@@ -42,7 +42,7 @@ func TestWaitVisibilitySessionRows27To36Fixture(t *testing.T) {
 			t.Fatalf("wait at row 35 should not be pending after published note: %+v", gotProjected)
 		}
 		gc := oar.NewGuardContext()
-		ObserveWaitVisibility(sess, projected, "wait", true, gc)
+		ObserveWaitVisibility(t.Context(), sess, projected, "command", parkingArgs, true, gc)
 		if oartest.EvaluateHasCode(t, gc, oar.AnchorCoordinatorPreInvoke, policycode.WaitHiddenText.String()) {
 			t.Fatal("wait at row 35 must not be refused after published note")
 		}
@@ -53,8 +53,8 @@ func TestWaitVisibilitySessionRows27To36Fixture(t *testing.T) {
 		stored := []api.Message{user, c27, t28, c32, t34, c35}
 		projected := api.FilterPromptHistory(stored)
 
-		gotStored := DeriveWaitVisibility(stored)
-		gotProjected := DeriveWaitVisibility(projected)
+		gotStored := DeriveWaitVisibility(t.Context(), stored)
+		gotProjected := DeriveWaitVisibility(t.Context(), projected)
 		if gotStored != gotProjected {
 			t.Fatalf("I9 violated: stored=%+v projected=%+v", gotStored, gotProjected)
 		}
@@ -62,7 +62,7 @@ func TestWaitVisibilitySessionRows27To36Fixture(t *testing.T) {
 			t.Fatalf("expected pending visibility debt for withheld update: %+v", gotProjected)
 		}
 		gc := oar.NewGuardContext()
-		ObserveWaitVisibility(sess, projected, "wait", true, gc)
+		ObserveWaitVisibility(t.Context(), sess, projected, "command", parkingArgs, true, gc)
 		if !oartest.EvaluateHasCode(t, gc, oar.AnchorCoordinatorPreInvoke, policycode.WaitHiddenText.String()) {
 			t.Fatal("wait at row 35 must still be refused when update was withheld")
 		}
@@ -79,10 +79,10 @@ func TestDeriveWaitVisibilityMatchesStoredRowsProperty(t *testing.T) {
 	for trial := range 200 {
 		stored := generateVisibilityIntentWindow(rng, trial)
 		projected := api.FilterPromptHistory(stored)
-		want := DeriveWaitVisibility(stored)
-		got := DeriveWaitVisibility(projected)
+		want := DeriveWaitVisibility(t.Context(), stored)
+		got := DeriveWaitVisibility(t.Context(), projected)
 		if got != want {
-			t.Fatalf("trial %d: I9 violated: DeriveWaitVisibility(projected)=%+v != DeriveWaitVisibility(stored)=%+v\nstored=%+v\nprojected=%+v",
+			t.Fatalf("trial %d: I9 violated: DeriveWaitVisibility(t.Context(), projected)=%+v != DeriveWaitVisibility(t.Context(), stored)=%+v\nstored=%+v\nprojected=%+v",
 				trial, got, want, stored, projected)
 		}
 	}
@@ -127,7 +127,7 @@ func generateVisibilityIntentWindow(rng *rand.Rand, trial int) []api.Message {
 		}
 		tr := &api.ToolResult{Tool: tool, ToolCallID: tcid}
 		// A wait can only be refused for visibility when no note was just published.
-		if isWait && !published && DeriveWaitVisibility(msgs).Pending() {
+		if isWait && !published && DeriveWaitVisibility(t.Context(), msgs).Pending() {
 			tr.Outcome = api.ToolResultOutcomeRejected
 			tr.Codes = []string{policycode.WaitHiddenText.String()}
 		}

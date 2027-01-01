@@ -137,7 +137,7 @@ func (p ToolProfile) WriteOperations() map[string]bool {
 }
 
 func profileHasLoopbackProbe(p ToolProfile) bool {
-	return slices.Contains(p.WaitConditions, "http_ready") || slices.Contains(p.WaitConditions, "port_ready")
+	return slices.Contains(p.CommandEffects.Tokens(), toolcontract.TokenLoopbackProbe)
 }
 
 func intersectStrings(a, b []string) []string {

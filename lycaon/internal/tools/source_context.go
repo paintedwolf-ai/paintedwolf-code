@@ -130,16 +130,3 @@ func (c ToolContext) NoteFileChange(absPath string) {
 		c.Effects.Out.NoteFilesChanged()
 	}
 }
-
-// RecordSourceContext merges a recalled source context into the tool result.
-func (c ToolContext) RecordSourceContext(context *api.SourceContext) {
-	if context == nil || c.Effects.Out == nil {
-		return
-	}
-	for _, target := range context.Locations {
-		c.RecordSourceLocation(target)
-	}
-	if context.Truncated {
-		c.Effects.Out.truncateSourceContext()
-	}
-}

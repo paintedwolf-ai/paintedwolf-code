@@ -1,0 +1,1 @@
+`sqlite3 {{ coordination_records }} "INSERT INTO phase_exits(transition_id) VALUES ('{% if transition %}{{ transition }}{% else %}next{% endif %}')"`

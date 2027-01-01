@@ -3,7 +3,6 @@ package guidance
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"strings"
 	"sync"
 
@@ -65,15 +64,4 @@ func RenderHintFields(ctx context.Context, code string, entry HintEntry, data ma
 	return renderFieldTemplate(view.What, data),
 		renderFieldTemplate(view.Cause, data),
 		renderFieldTemplate(view.Fix, data)
-}
-
-// ProgressReceiptMessage writes a receipt's outcome in the pack's words. The
-// update is already stored, so a missing text leaves the receipt's fields.
-func ProgressReceiptMessage(ctx context.Context, facts map[string]any) string {
-	text, err := RenderGuidance(ctx, "enrich/progress-receipt", facts)
-	if err != nil {
-		slog.WarnContext(ctx, "progress receipt message", "error", err)
-		return ""
-	}
-	return strings.TrimSpace(text)
 }

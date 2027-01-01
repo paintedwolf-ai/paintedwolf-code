@@ -5,7 +5,6 @@ on: tool.post_invoke
 selector:
   x-paintedwolf-tools:
     - {class: program_execution}
-    - {family: command_job, class: polls_work}
 requires_facts:
   - paintedwolf.settled_processes
   - paintedwolf.settled_programs
@@ -33,7 +32,7 @@ x-paintedwolf-scenarios:
       settled_at_end: true
   - id: unsandboxed_command_stopped
     vars:
-      tool: command_output
+      tool: command
       settled_processes: 1
       settled_programs: [colima]
       settled_unsandboxed: true

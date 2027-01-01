@@ -31,7 +31,6 @@ func extractYAMLSets(r *invariants.Run) []LiteralSet {
 	}
 	noticeTemplates(r, out)
 	assessmentFields(r, out)
-	conditionProfiles(r, out)
 	for i, set := range out {
 		if detectorMetadata(set) {
 			out[i].NonSet = "rule provenance or annotation"

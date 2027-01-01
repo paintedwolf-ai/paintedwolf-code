@@ -503,6 +503,7 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof, read *
 	}
 	s.countRows(out.rows)
 	s.empty = out.rows == 0 && !out.truncated
+	s.noteShownEnds(plans, out.rows)
 	if read != nil {
 		read.Rows = out.rows
 		read.Totals = credit.tally.totals()

@@ -143,6 +143,12 @@ host_facts:
    observation: True when the terminal-empty request requires structured output.
  - name: paintedwolf.unpublished_tool_text_pending
    type: bool
+ - name: paintedwolf.parks_on_host_condition
+   type: bool
+   observation: True when this call would wait for something of the host while the user has not received the text before it.
+ - name: paintedwolf.wait_reached
+   type: bool
+   observation: True when the command had already begun and came to a wait that its text did not show.
  - name: paintedwolf.mid_turn_citations_required
    type: bool
  - name: paintedwolf.mid_turn_citation_attempted
@@ -1230,9 +1236,6 @@ host_facts:
  - name: paintedwolf.period_min_year
    type: int
    diagnostic: true
- - name: paintedwolf.wait_allowed_conditions
-   type: list<string>
-   diagnostic: true
  - name: paintedwolf.watch_invalid_fields
    type: list<string>
    diagnostic: true
@@ -1299,35 +1302,8 @@ host_facts:
  - name: paintedwolf.scan_no_engines
    type: bool
    diagnostic: true
- - name: paintedwolf.scan_active
-   type: bool
-   diagnostic: true
- - name: paintedwolf.scan_wait_ended
-   type: bool
-   diagnostic: true
  - name: paintedwolf.scan_failed
    type: bool
-   diagnostic: true
- - name: paintedwolf.scan_not_started
-   type: bool
-   diagnostic: true
- - name: paintedwolf.scan_incomplete
-   type: bool
-   diagnostic: true
- - name: paintedwolf.scan_has_findings
-   type: bool
-   diagnostic: true
- - name: paintedwolf.scan_uncovered
-   type: bool
-   diagnostic: true
- - name: paintedwolf.scan_wait
-   type: string
-   diagnostic: true
- - name: paintedwolf.scan_read
-   type: string
-   diagnostic: true
- - name: paintedwolf.scan_inspection_tools
-   type: string
    diagnostic: true
  - name: paintedwolf.scan_selection_fault
    type: string
@@ -2001,8 +1977,6 @@ host_facts:
    type: bool
  - name: paintedwolf.can_terminal_read
    type: bool
- - name: paintedwolf.can_command_output
-   type: bool
  - name: paintedwolf.grounding_verdict
    type: string
    diagnostic: true
@@ -2134,6 +2108,15 @@ host_facts:
  - name: paintedwolf.tool_record_schema
    type: string
    diagnostic: true
+ - name: paintedwolf.open_transitions
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.next_phase_open
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.leg
+   type: int
+   diagnostic: true
  - name: paintedwolf.tool_record_unplaced
    type: list<string>
    diagnostic: true
@@ -2152,6 +2135,9 @@ host_facts:
    type: bool
  - name: paintedwolf.turn_surface
    type: string
+   diagnostic: true
+ - name: paintedwolf.composition_problems
+   type: list<string>
    diagnostic: true
  - name: paintedwolf.workflow_allowed_agents
    type: list<string>
@@ -2186,13 +2172,7 @@ host_facts:
    type: bool
  - name: paintedwolf.can_skills_read
    type: bool
- - name: paintedwolf.can_wait
-   type: bool
- - name: paintedwolf.can_update_progress
-   type: bool
  - name: paintedwolf.can_fetch_url
-   type: bool
- - name: paintedwolf.can_workflow_advance
    type: bool
  - name: paintedwolf.admitted_process_capability_fields
    type: list<string>
@@ -2616,18 +2596,23 @@ host_facts:
  - name: paintedwolf.earlier_results
    type: list<string>
    diagnostic: true
- - name: paintedwolf.unaccounted_group_ids
+ - name: paintedwolf.unaccounted_examples
    type: list<string>
    diagnostic: true
  - name: paintedwolf.unaccounted_omitted
    type: int
    diagnostic: true
- - name: paintedwolf.unaccounted_groups_omitted
-   type: int
-   diagnostic: true
  - name: paintedwolf.regressed_group_ids
    type: list<string>
    diagnostic: true
+ - name: paintedwolf.regressed_omitted
+   type: int
+   diagnostic: true
+ - name: paintedwolf.open_verdict
+   type: string
+   diagnostic: true
+ - name: paintedwolf.verdict_kept_open
+   type: string
  - name: paintedwolf.citation_faults
    type: string
    diagnostic: true
@@ -3218,10 +3203,6 @@ host_facts:
  - name: paintedwolf.later_round_unsettled
    type: bool
    observation: True when a later round of the worker has not settled.
-   diagnostic: true
- - name: paintedwolf.proposal_not_stored
-   type: bool
-   observation: True when the host could not store the workflow proposal that this call made.
    diagnostic: true
  - name: paintedwolf.promotion_in_flight
    type: bool

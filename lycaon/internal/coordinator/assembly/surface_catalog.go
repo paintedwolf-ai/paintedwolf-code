@@ -249,23 +249,6 @@ func (e *promptSurface) workerProfileID(ctx context.Context, sess *api.Session) 
 	return prompts.ToolProfileForAgent(agentType)
 }
 
-// commandJobsReader is the request Reader the command-jobs ledger renders
-// against, with the wait schema that request carries.
-func (e *promptSurface) commandJobsReader(
-	ctx context.Context,
-	sess *api.Session,
-	coordinator bool,
-	frame inject.CoordinatorTurnFrame,
-	history []api.Message,
-	turn *TurnAssemblyScratch,
-) (prompts.Reader, map[string]any, error) {
-	reader, err := e.recipientReader(ctx, sess, coordinator, frame, history, turn)
-	if err != nil {
-		return prompts.Reader{}, nil, err
-	}
-	return reader, reader.ProjectedSchema("wait"), nil
-}
-
 // recipientReader is what the coordinator or worker reading this turn can do.
 func (e *promptSurface) recipientReader(
 	ctx context.Context,

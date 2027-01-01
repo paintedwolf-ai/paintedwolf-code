@@ -348,7 +348,7 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 	var stored json.RawMessage
 	parked, err := r.Parking.ParkProgram(callCtx, e.callTC, tools.ProgramPark{
 		ProgramID: programID, Reason: reason,
-		Claim: claim,
+		Claim: claim, OnWorkers: e.park.onWorkers,
 		Resume: func() json.RawMessage {
 			stored = e.park.currentResume()
 			return stored
@@ -485,7 +485,7 @@ func recordDetachedEffects(ctx context.Context, effects tools.ProgramEffectSink,
 	raised := run.tc.Effects.Out.TakeFeedback()
 	committed := run.tc.Effects.Out.TakeCommitted()
 	late := tools.ProgramEffects{
-		FilesChanged: committed.FilesChanged(), FileEdits: committed.FileEdits, OmittedEdits: committed.OmittedEdits,
+		FilesChanged: committed.FilesChanged(), RecordsChanged: committed.RecordsWritten(), FileEdits: committed.FileEdits, OmittedEdits: committed.OmittedEdits,
 		SourceContext: committed.SourceContext, Observation: observed, WorkerReport: committed.WorkerReport,
 	}
 	if effects != nil && !late.Empty() {

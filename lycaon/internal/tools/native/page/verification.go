@@ -90,11 +90,11 @@ func (p *pageTransition) finish(ctx context.Context) (*progress.VerificationDeci
 			p.observed.Observed = p.objective.Predicate.Expected
 		}
 	}
-	res, err := p.store.Apply(ctx, p.objective.SessionID, progress.Mutation{}, progress.ApplyOptions{Observation: &p.observed, CurrentArtifact: actual})
+	check, err := p.store.Observe(ctx, p.objective.SessionID, progress.Observed{Observation: p.observed, Artifact: actual})
 	if err != nil {
 		return nil, err
 	}
-	return &res.ObservedCheck.Record.Decision, nil
+	return &check.Record.Decision, nil
 }
 
 func (p *pageTransition) currentArtifact(ctx context.Context) progress.VerificationArtifact {
