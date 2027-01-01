@@ -81,7 +81,7 @@ Leaving is your call, when the gates pass.{% if can_write.phase_exits_insert %} 
 The host advances on its own once the gates pass.
 {% endif %}{% endif %}{% if phase_exit.choice_transitions %}
 **Choice transitions out of this phase**{% if can_write.phase_exits_insert %} — name one in `transition_id`; do not invent phase ids{% endif %}.
-{% for arm in phase_exit.choice_transitions %}- `{{ arm.id }}` — {{ arm.label }}{% if arm.coordinator_may_fire %}{% else %}: {% for a in arm.actors %}{{ a }}{% endfor %} takes this one — you cannot fire it{% endif %}
+{% for arm in phase_exit.choice_transitions %}- `{{ arm.id }}` — {{ arm.label }}{% if not arm.coordinator_may_fire %}: {% for a in arm.actors %}{{ a }}{% endfor %} takes this one — you cannot fire it{% endif %}
 {% endfor %}{% if can_write.phase_exits_insert %}
 {% include "partials/act-leave-phase.md" %}
 {% endif %}{% endif %}{% if phase_exit.depth_param %}
