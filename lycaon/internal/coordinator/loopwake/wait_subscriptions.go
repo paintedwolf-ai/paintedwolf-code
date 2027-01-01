@@ -465,6 +465,12 @@ func (l *WaitSubscriptions) waitWakeAccepted(ctx context.Context, sessionID stri
 	in = l.activeMatchInput(ctx, sessionID, pending)
 	triggers := l.Waits.Triggers(sessionID)
 	accepted = waitEventMatches(triggers, in)
+	// A query cannot see what a running worker asks, so a parked program that
+	// waits for workers ends for it, as a wait on those workers does.
+	if !accepted && anchor.AboutRunningWorker(pending.wake) && l.parkedOnWorkers(sessionID) {
+		accepted = in.aboutRunningRound()
+		return in, accepted, !accepted && in.unread != nil && (in.nameUnread || !NeedsRepair(in.unread))
+	}
 	return in, accepted, in.undecided(triggers, accepted)
 }
 

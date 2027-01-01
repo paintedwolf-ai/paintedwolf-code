@@ -321,3 +321,14 @@ func TestExecutionWaitProcessNeedsAnExplicitDeadlineOrAwaitedJob(t *testing.T) {
 		t.Fatalf("nested activity job=%q", job)
 	}
 }
+
+// A change of the records wakes a program that has no timer and no job.
+func TestExecutionWaitOnRecordsIsReported(t *testing.T) {
+	_, foreground, observed := newWaitActivities(t)
+	unblock := blockActivity(t, foreground, WaitState{Statement: "wait QUERY", Records: true, Workers: true})
+	defer unblock()
+	last := observed.states[len(observed.states)-1]
+	if last.Statement != "wait QUERY" || !last.Records || !last.Workers || !last.Until.IsZero() || len(last.Jobs) != 0 {
+		t.Fatalf("reported %+v", last)
+	}
+}

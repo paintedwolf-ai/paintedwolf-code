@@ -45,6 +45,9 @@ type ProgramPark struct {
 	// Claim takes the park if the program still waits where it asked to park.
 	// The park arms nothing once Claim refuses.
 	Claim func() bool
+	// OnWorkers reports whether the program waits now for records about the
+	// session's workers, whose questions then end the wait.
+	OnWorkers func() bool
 	// Resume is the program owner's own record, after Claim, of how to continue
 	// the program if the host loses it. The lease keeps it for that owner, and
 	// ParkedProgram.KeepResume replaces it as the program goes on.

@@ -100,8 +100,8 @@ func (p *programPark) Block(_ context.Context, state commandprogram.WaitState) (
 	}, nil
 }
 
-// considerLocked signals a wait that ends after the inline budget. A wait only
-// jobs can end has no known wake, so it signals if it still holds the program
+// considerLocked signals a wait that ends after the inline budget. A wait that
+// no timer ends has no known wake, so it signals if it still holds the program
 // when the budget runs out.
 func (p *programPark) considerLocked(blocked *blockedWait) {
 	if p.parked || p.settled {
@@ -196,6 +196,12 @@ func (p *programPark) planWith(plan func(commandprogram.WaitState) json.RawMessa
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.plan = plan
+}
+
+func (p *programPark) onWorkers() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.blocked != nil && p.blocked.state.Workers
 }
 
 func (p *programPark) currentResume() json.RawMessage {

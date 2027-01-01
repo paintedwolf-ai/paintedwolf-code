@@ -39,10 +39,14 @@ func workerSubscription(triggers []WaitTrigger, handles []string) workerWait {
 	return workerWait{next: waitSubscribesNextWorkerDone(triggers), all: waitSubscribesAllWorkersIdle(triggers), handles: handles}
 }
 
-// A held notice can outlive its round. Match it against the job in the
-// reading whose generation guards the wait's settlement.
+// aboutRunningRound matches a notice against the job in the reading whose
+// generation guards the wait's settlement: a held notice can outlive its round.
+func (in waitMatchInput) aboutRunningRound() bool {
+	return in.hasGeneration && !in.nameUnread && in.WholeSet.UnsettledJob(in.Worker, in.Subject)
+}
+
 func (w workerWait) notice(in waitMatchInput) (awaitstore.Condition, bool) {
-	if !in.hasGeneration || in.nameUnread || !in.WholeSet.UnsettledJob(in.Worker, in.Subject) {
+	if !in.aboutRunningRound() {
 		return awaitstore.Condition{}, false
 	}
 	handle := in.workerHandle(in.Subject)

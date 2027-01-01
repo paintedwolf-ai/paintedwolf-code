@@ -42,6 +42,7 @@ func waitBuiltin(jobs *SessionJobs, watches watchcommand.Builtins, maxSleep func
 			return refusedResult(policycode.CommandOperandInvalid), watchcommand.Usage(spec.Name, spec.Argv, parseErr)
 		}
 		if parsed.Kind != queryengine.BuiltinBashJobWait {
+			defer request.HoldRecords(request.Argv[0])()
 			status, err := watches.Wait(ctx, parsed, request.Wait, limit, streams)
 			if err != nil {
 				return readFailure(err), err
