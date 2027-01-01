@@ -180,8 +180,6 @@ func roleScopeAndCardRegistrations() []ReaderBindingRegistration {
 		NewReaderScalarBinding(ReaderFactWriteGlobs, workerSrc(ReaderSourceCatalog), workerApp, ReaderCaptureCatalogProjection, ReaderAbsenceZeroDefault, ReaderAuthorityCatalog),
 		NewReaderScalarBinding(ReaderFactReadScopeSet, coordSrc(ReaderSourceSurface), coordApp, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
 		NewReaderScalarBinding(ReaderFactReadScopeSet, workerSrc(ReaderSourceCatalog), workerApp, ReaderCaptureCatalogProjection, ReaderAbsenceZeroDefault, ReaderAuthorityCatalog),
-		NewReaderScalarBinding(ReaderFactWriteScopeSet, coordSrc(ReaderSourceSurface), coordApp, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
-		NewReaderScalarBinding(ReaderFactWriteScopeSet, workerSrc(ReaderSourceCatalog), workerApp, ReaderCaptureCatalogProjection, ReaderAbsenceZeroDefault, ReaderAuthorityCatalog),
 		NewReaderScalarBinding(ReaderFactVisualReviewCadence, coordSrc(ReaderSourceSurface), coordApp, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
 		NewReaderScalarBinding(ReaderFactVisualReviewCadence, workerSrc(ReaderSourceDerived), workerApp, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
 		NewReaderScalarBinding(ReaderFactRequestableCapabilities, coordSrc(ReaderSourceDerived), coordApp, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),

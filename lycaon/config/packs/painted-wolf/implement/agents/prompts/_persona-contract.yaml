@@ -11,8 +11,6 @@ agents:
       - "DOOM_LOOP"
       - text: "Stale-training check"
         without_web_search: "External facts:"
-      - "web_search"
-      - "fetch_url"
     delta:
       role_title: Implementer
       focus: "Ship the assigned change surface completely; stay inside the brief's paths."

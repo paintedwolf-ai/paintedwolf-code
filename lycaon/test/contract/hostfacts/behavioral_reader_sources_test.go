@@ -122,7 +122,6 @@ var readerScalarBehavioralFamily = map[string]string{
 	"read_globs":               "role_specific",
 	"write_globs":              "role_specific",
 	"read_scope_set":           "role_specific",
-	"write_scope_set":          "role_specific",
 	"visual_review_cadence":    "role_specific",
 	"requestable_capabilities": "role_specific",
 	"surface_card_label":       "role_specific",

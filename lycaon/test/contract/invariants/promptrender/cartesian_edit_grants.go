@@ -34,8 +34,8 @@ func admittedWrites(surfaceID string, effects toolcontract.CommandEffects, offer
 // checkEditGrant reports a turn whose step_writes differs from what the host
 // admits.
 func checkEditGrant(label, surfaceID string, effects toolcontract.CommandEffects, offered []string, vars map[string]any) []string {
-	limited, _ := vars["write_scope_set"].(bool)
-	writes, err := admittedWrites(surfaceID, effects, offered, limited)
+	globs, _ := vars["write_globs"].([]string)
+	writes, err := admittedWrites(surfaceID, effects, offered, sandbox.ScopeSet(globs))
 	if err != nil {
 		return []string{fmt.Sprintf("%s: %v", label, err)}
 	}
