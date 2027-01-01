@@ -42,7 +42,7 @@ func TestCurrentProgressSnapshotUsesRootStoreIndependentlyOfHistory(t *testing.T
 	for _, id := range []string{"root", "child"} {
 		testdbseed.InsertWorkflowRun(t, database, "run-"+id, id, testdbseed.DefaultProjectID)
 	}
-	store := progress.NewSQLStore(database, sessionstore.NewSQL(database))
+	store := progresstest.Over(database, progress.NewSQLStore(database, sessionstore.NewSQL(database)))
 	progresstest.SeedRows(t, store, "root",
 		progresstest.Item{Label: "Deliver"},
 		progresstest.Item{Label: "Verify"},
@@ -63,8 +63,10 @@ func TestCurrentProgressSnapshotUsesRootStoreIndependentlyOfHistory(t *testing.T
 		current := state.ForSession(t.Context(), &api.Session{ID: "child", ParentSessionID: "root", RootSessionID: "root"})
 		var snapshot progress.RequestSnapshot
 		testutil.FailErr(t, "decode authoritative snapshot", json.Unmarshal([]byte(current.ProgressSnapshot), &snapshot))
-		expected, err := store.Snapshot(t.Context(), "root")
+		stored, err := store.Snapshot(t.Context(), "root")
 		testutil.FailErr(t, "read stored snapshot", err)
+		expected, err := progress.ForRequest("root", stored)
+		testutil.FailErr(t, "state the stored snapshot", err)
 		if snapshot.ScopeSessionID != "root" || snapshot.InitializationRequired || !slices.Equal(snapshot.Rows, expected.Rows) || current.ProgressOpenCount != 2 || current.ProgressMissing {
 			t.Fatalf("stored facts were lost: %+v / %+v", snapshot, current)
 		}
