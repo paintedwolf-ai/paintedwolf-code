@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
+	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/session/policyfacts"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
@@ -163,6 +164,7 @@ func TestEvidenceLedgerCompactionIndependence(t *testing.T) {
 	cfg.Enabled = true
 	cfg.ChunkTokenThreshold = 500
 	cfg.ChunkMinSavingsTokens = 100
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 40000, TriggerPct: 50, HardCeilingPct: 60, TargetPct: 40})
 	mgr := newSQLCompactionManager(t, store, cfg)
 
 	ctx := context.Background()
