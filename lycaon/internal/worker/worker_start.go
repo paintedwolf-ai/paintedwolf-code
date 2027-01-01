@@ -68,6 +68,9 @@ type PreparedStart struct {
 	Copied bool
 
 	opID string
+	// taken is the worker that already has the requested name. The transaction
+	// decides, because a repeated call finds the worker it started itself.
+	taken *workerstate.View
 }
 
 // actor is the coordinator that starts the worker.
@@ -263,8 +266,12 @@ func (s *WorkerStarts) completeTask(ctx context.Context, tctx tools.ToolContext,
 
 // nameTaken refuses a start under the name of an existing worker and states
 // what that worker can do now, so the call that gives it the work needs no
-// reading first. An empty view belongs to a worker that took the name meanwhile.
-func nameTaken(name string, view workerstate.View) *toolrejection.ToolReject {
+// reading first. Without a view, the worker took the name meanwhile.
+func nameTaken(name string, taken *workerstate.View) *toolrejection.ToolReject {
+	var view workerstate.View
+	if taken != nil {
+		view = *taken
+	}
 	return &toolrejection.ToolReject{Code: policycode.TaskWorkerNameTaken, Data: map[string]any{
 		"tool": toolcontract.ToolTask, "worker": name, "state": string(view.State),
 		"worker_takes_instructions": view.Admits(workerstate.OpInstruct),
@@ -283,10 +290,10 @@ func (s *WorkerStarts) completeWorker(ctx context.Context, req StartRequest, nam
 	}
 	if name != "" {
 		view, err := s.deps.Reviews.WorkerView(ctx, p.actor(), name)
-		if err == nil {
-			return nameTaken(name, view)
-		}
-		if !errors.Is(err, workerrecords.ErrWorkerNotFound) {
+		switch {
+		case err == nil:
+			p.taken = &view
+		case !errors.Is(err, workerrecords.ErrWorkerNotFound):
 			return fmt.Errorf("read the worker that has the requested name: %w", err)
 		}
 	}
@@ -389,7 +396,7 @@ func (s *WorkerStarts) StartTx(ctx context.Context, tx *sql.Tx, p PreparedStart)
 	}
 	start, err := records.StartWorkerRound(ctx, req)
 	if errors.Is(err, workerrecords.ErrNameTaken) {
-		return StartedRound{}, nameTaken(p.New.Name, workerstate.View{})
+		return StartedRound{}, nameTaken(p.New.Name, p.taken)
 	}
 	if err != nil {
 		var active *ReviewAssignmentActiveError
