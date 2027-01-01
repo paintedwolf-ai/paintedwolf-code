@@ -218,7 +218,7 @@ func (p *Provider) readScanStatus(ctx context.Context, scope SessionSummaryScope
 		anyUnread := slices.ContainsFunc(passes, scanbase.PassWithScans.Unread)
 		var unrooted, unscanned int64
 		for _, folder := range scope.Folders {
-			unplaced, err := view.UnplacedPasses(ctx, folder.RootPath)
+			unplaced, err := view.PassGaps(ctx, "", "", "", folder.RootPath)
 			if err != nil {
 				return err
 			}

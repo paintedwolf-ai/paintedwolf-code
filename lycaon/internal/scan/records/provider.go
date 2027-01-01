@@ -104,7 +104,7 @@ type PassReadSession interface {
 	ScanByID(ctx context.Context, scanID string) (*api.CodeScan, error)
 	SessionScans(ctx context.Context, sessionID, scanID string, withFindings func(canonicalPath string) bool) ([]api.CodeScan, error)
 	ResolveScanPass(ctx context.Context, projectID, rootID, incarnation, canonicalPath, scanID string) (string, bool, error)
-	UnplacedPasses(ctx context.Context, canonicalPath string) ([]scanbase.UnplacedPass, error)
+	PassGaps(ctx context.Context, projectID, rootID, incarnation, canonicalPath string) ([]scanbase.PassGap, error)
 }
 
 type readViewOpener interface {
@@ -121,7 +121,7 @@ type PassStore interface {
 	ListPassesWithScansForProject(ctx context.Context, projectID string, opts scanbase.PassStatusOptions) ([]scanbase.PassWithScans, error)
 	ResolveScanPassForScope(ctx context.Context, projectID, rootID, incarnation, canonicalPath, scanID string) (string, bool, error)
 	ListScopedScans(ctx context.Context, projectID, rootID, incarnation, canonicalPath string, limit int, hydrateFindings bool) ([]api.CodeScan, bool, error)
-	UnplacedPasses(ctx context.Context, canonicalPath string) ([]scanbase.UnplacedPass, error)
+	PassGaps(ctx context.Context, projectID, rootID, incarnation, canonicalPath string) ([]scanbase.PassGap, error)
 }
 
 // AccountingRow is one group's read-only accounting preview row.

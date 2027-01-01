@@ -707,71 +707,33 @@ func (q *Queries) ListFullPassesForWorkflowRun(ctx context.Context, workflowRunI
 }
 
 const listFullPassesInOrder = `-- name: ListFullPassesInOrder :many
-WITH input AS (SELECT CAST(?4 AS TEXT) AS folders),
-pass AS (
-    SELECT p.id, p.canonical_path, p.scanners_json, p.required_roots_json, p.start_order,
-           CAST(CASE WHEN p.started_at != '' THEN p.started_at ELSE p.requested_at END AS TEXT) AS effective_at,
-           CAST(CASE
-             WHEN p.required_roots_json = '[]' THEN 'unrecorded'
-             WHEN NOT json_valid(p.required_roots_json) THEN 'unreadable'
-             WHEN json_type(p.required_roots_json) != 'array' OR json_array_length(p.required_roots_json) = 0 THEN 'unreadable'
-             WHEN EXISTS (
-               SELECT 1 FROM json_each(p.required_roots_json) AS root
-               WHERE CASE WHEN root.type = 'object' AND json_type(root.value, '$.project_id') = 'text'
-                          THEN trim(json_extract(root.value, '$.project_id')) ELSE '' END = ''
-             ) THEN 'unreadable'
-             ELSE 'readable' END AS TEXT) AS roots_state
-    FROM security_full_passes AS p
-    WHERE p.id IN (
-        SELECT id FROM security_full_passes WHERE CAST(?5 AS TEXT) = ''
-        UNION
-        SELECT assessment_id FROM scan_run_facts WHERE scan_id = CAST(?5 AS TEXT)
-        UNION
-        SELECT assessment_id FROM assessment_scan_bindings WHERE scan_id = CAST(?5 AS TEXT)
-    )
+SELECT p.id, p.canonical_path, p.scanners_json, p.required_roots_json, p.start_order,
+       CAST(CASE WHEN p.started_at != '' THEN p.started_at ELSE p.requested_at END AS TEXT) AS effective_at
+FROM security_full_passes AS p
+WHERE p.id IN (
+    SELECT id FROM security_full_passes WHERE CAST(?1 AS TEXT) = ''
+    UNION
+    SELECT assessment_id FROM scan_run_facts WHERE scan_id = CAST(?1 AS TEXT)
+    UNION
+    SELECT assessment_id FROM assessment_scan_bindings WHERE scan_id = CAST(?1 AS TEXT)
 )
-SELECT pass.id, pass.scanners_json, pass.required_roots_json, pass.start_order, pass.effective_at, pass.roots_state
-FROM pass
-WHERE CASE WHEN pass.roots_state = 'readable' THEN EXISTS (
-        SELECT 1 FROM json_each(pass.required_roots_json) AS root
-        WHERE json_extract(root.value, '$.project_id') = CAST(?1 AS TEXT)
-          AND (CAST(?2 AS TEXT) = '' OR json_extract(root.value, '$.root_id') = CAST(?2 AS TEXT))
-          AND (CAST(?3 AS TEXT) = '' OR json_extract(root.value, '$.incarnation') = CAST(?3 AS TEXT))
-      )
-      ELSE pass.canonical_path IN (SELECT folder.value FROM input, json_each(input.folders) AS folder) END
-ORDER BY pass.effective_at DESC, pass.start_order DESC, pass.id DESC
+ORDER BY effective_at DESC, p.start_order DESC, p.id DESC
 `
-
-type ListFullPassesInOrderParams struct {
-	ProjectID   string `json:"project_id"`
-	RootID      string `json:"root_id"`
-	Incarnation string `json:"incarnation"`
-	FoldersJson string `json:"folders_json"`
-	ScanID      string `json:"scan_id"`
-}
 
 type ListFullPassesInOrderRow struct {
 	ID                string `json:"id"`
+	CanonicalPath     string `json:"canonical_path"`
 	ScannersJson      string `json:"scanners_json"`
 	RequiredRootsJson string `json:"required_roots_json"`
 	StartOrder        int64  `json:"start_order"`
 	EffectiveAt       string `json:"effective_at"`
-	RootsState        string `json:"roots_state"`
 }
 
-// The one definition of which passes a project or folder has, and of their order,
-// newest first. Roots are readable when each of them names its project: then the
-// project decides. Otherwise the folder decides that the pass was requested for,
-// and roots_state says whether the roots are damaged or were never recorded. A
-// scan id selects through the indexes of that scan alone.
-func (q *Queries) ListFullPassesInOrder(ctx context.Context, arg ListFullPassesInOrderParams) ([]ListFullPassesInOrderRow, error) {
-	rows, err := q.db.QueryContext(ctx, listFullPassesInOrder,
-		arg.ProjectID,
-		arg.RootID,
-		arg.Incarnation,
-		arg.FoldersJson,
-		arg.ScanID,
-	)
+// Every pass, newest first, or with a scan id those that hold that scan, found
+// through its indexes alone. Which project or folder a pass belongs to is decided
+// where its roots are read.
+func (q *Queries) ListFullPassesInOrder(ctx context.Context, scanID string) ([]ListFullPassesInOrderRow, error) {
+	rows, err := q.db.QueryContext(ctx, listFullPassesInOrder, scanID)
 	if err != nil {
 		return nil, err
 	}
@@ -781,11 +743,11 @@ func (q *Queries) ListFullPassesInOrder(ctx context.Context, arg ListFullPassesI
 		var i ListFullPassesInOrderRow
 		if err := rows.Scan(
 			&i.ID,
+			&i.CanonicalPath,
 			&i.ScannersJson,
 			&i.RequiredRootsJson,
 			&i.StartOrder,
 			&i.EffectiveAt,
-			&i.RootsState,
 		); err != nil {
 			return nil, err
 		}

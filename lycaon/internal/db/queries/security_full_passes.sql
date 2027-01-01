@@ -15,45 +15,21 @@ WHERE canonical_path = sqlc.arg(canonical_path)
 ORDER BY requested_at DESC, rowid DESC
 LIMIT sqlc.arg(max_passes);
 
--- The one definition of which passes a project or folder has, and of their order,
--- newest first. Roots are readable when each of them names its project: then the
--- project decides. Otherwise the folder decides that the pass was requested for,
--- and roots_state says whether the roots are damaged or were never recorded. A
--- scan id selects through the indexes of that scan alone.
+-- Every pass, newest first, or with a scan id those that hold that scan, found
+-- through its indexes alone. Which project or folder a pass belongs to is decided
+-- where its roots are read.
 -- name: ListFullPassesInOrder :many
-WITH input AS (SELECT CAST(sqlc.arg(folders_json) AS TEXT) AS folders),
-pass AS (
-    SELECT p.id, p.canonical_path, p.scanners_json, p.required_roots_json, p.start_order,
-           CAST(CASE WHEN p.started_at != '' THEN p.started_at ELSE p.requested_at END AS TEXT) AS effective_at,
-           CAST(CASE
-             WHEN p.required_roots_json = '[]' THEN 'unrecorded'
-             WHEN NOT json_valid(p.required_roots_json) THEN 'unreadable'
-             WHEN json_type(p.required_roots_json) != 'array' OR json_array_length(p.required_roots_json) = 0 THEN 'unreadable'
-             WHEN EXISTS (
-               SELECT 1 FROM json_each(p.required_roots_json) AS root
-               WHERE CASE WHEN root.type = 'object' AND json_type(root.value, '$.project_id') = 'text'
-                          THEN trim(json_extract(root.value, '$.project_id')) ELSE '' END = ''
-             ) THEN 'unreadable'
-             ELSE 'readable' END AS TEXT) AS roots_state
-    FROM security_full_passes AS p
-    WHERE p.id IN (
-        SELECT id FROM security_full_passes WHERE CAST(sqlc.arg(scan_id) AS TEXT) = ''
-        UNION
-        SELECT assessment_id FROM scan_run_facts WHERE scan_id = CAST(sqlc.arg(scan_id) AS TEXT)
-        UNION
-        SELECT assessment_id FROM assessment_scan_bindings WHERE scan_id = CAST(sqlc.arg(scan_id) AS TEXT)
-    )
+SELECT p.id, p.canonical_path, p.scanners_json, p.required_roots_json, p.start_order,
+       CAST(CASE WHEN p.started_at != '' THEN p.started_at ELSE p.requested_at END AS TEXT) AS effective_at
+FROM security_full_passes AS p
+WHERE p.id IN (
+    SELECT id FROM security_full_passes WHERE CAST(sqlc.arg(scan_id) AS TEXT) = ''
+    UNION
+    SELECT assessment_id FROM scan_run_facts WHERE scan_id = CAST(sqlc.arg(scan_id) AS TEXT)
+    UNION
+    SELECT assessment_id FROM assessment_scan_bindings WHERE scan_id = CAST(sqlc.arg(scan_id) AS TEXT)
 )
-SELECT pass.id, pass.scanners_json, pass.required_roots_json, pass.start_order, pass.effective_at, pass.roots_state
-FROM pass
-WHERE CASE WHEN pass.roots_state = 'readable' THEN EXISTS (
-        SELECT 1 FROM json_each(pass.required_roots_json) AS root
-        WHERE json_extract(root.value, '$.project_id') = CAST(sqlc.arg(project_id) AS TEXT)
-          AND (CAST(sqlc.arg(root_id) AS TEXT) = '' OR json_extract(root.value, '$.root_id') = CAST(sqlc.arg(root_id) AS TEXT))
-          AND (CAST(sqlc.arg(incarnation) AS TEXT) = '' OR json_extract(root.value, '$.incarnation') = CAST(sqlc.arg(incarnation) AS TEXT))
-      )
-      ELSE pass.canonical_path IN (SELECT folder.value FROM input, json_each(input.folders) AS folder) END
-ORDER BY pass.effective_at DESC, pass.start_order DESC, pass.id DESC;
+ORDER BY effective_at DESC, p.start_order DESC, p.id DESC;
 
 -- Scans of one folder, or one scan by id, each with the first of the given passes
 -- that holds it. A changed folder is scanned for whoever works in it, so a scan in

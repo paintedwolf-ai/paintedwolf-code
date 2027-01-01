@@ -94,7 +94,7 @@ func (p *Provider) readScanTotals(ctx context.Context, scope RootScope, req reco
 		if rec == nil || rec.CanonicalPath != scope.CanonicalPath {
 			return &scanbase.DrilldownReject{Code: policycode.ScanNotFound, Data: map[string]any{"scan_id": scanID}}
 		}
-		unplaced, err := p.unplacedRoots(ctx, view, scope, passID)
+		unplaced, err := p.passGaps(ctx, view, scope, passID)
 		if err != nil {
 			return err
 		}
@@ -176,7 +176,7 @@ func (p *Provider) readScanTotalsForPass(ctx context.Context, scope RootScope, r
 			}
 			item = *detail
 		}
-		unplaced, err := p.unplacedRoots(ctx, view, scope, passID)
+		unplaced, err := p.passGaps(ctx, view, scope, passID)
 		if err != nil {
 			return err
 		}
@@ -308,7 +308,7 @@ func (p *Provider) readScanComparison(ctx context.Context, scope RootScope, req 
 		if !oldAllowed || oldRec.CanonicalPath != scope.CanonicalPath {
 			return &scanbase.CompareReject{Code: policycode.ScanCompareProjectMismatch, Data: map[string]any{"old_scan_id": resolvedOld}}
 		}
-		unplaced, err = p.unplacedRoots(ctx, view, scope, newPassID, oldPassID)
+		unplaced, err = p.passGaps(ctx, view, scope, newPassID, oldPassID)
 		return err
 	})
 	if err != nil {

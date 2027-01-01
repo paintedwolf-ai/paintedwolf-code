@@ -259,7 +259,7 @@ func TestFullPassIsNotRecordedWithoutItsRoots(t *testing.T) {
 	}
 	passes, err := store.FullPasses.ListPassesWithScansForProject(t.Context(), "p", scanbase.PassStatusOptions{})
 	testutil.FailErr(t, "list passes", err)
-	rootless, err := store.FullPasses.UnplacedPasses(t.Context(), canonical)
+	rootless, err := store.FullPasses.PassGaps(t.Context(), "", "", "", canonical)
 	testutil.FailErr(t, "list passes without roots", err)
 	if len(passes) != 0 || len(rootless) != 0 {
 		t.Errorf("passes = %+v, without roots = %v, want none", passes, rootless)
