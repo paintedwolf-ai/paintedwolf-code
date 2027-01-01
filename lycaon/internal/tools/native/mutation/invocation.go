@@ -96,7 +96,7 @@ func (inv *invocation) unsupportedForm(word, reason string) error {
 func (inv *invocation) bindStructured(operand string) (projectpaths.BoundPath, error) {
 	bound, err := inv.paths.Bind(inv.ctx, operand, true)
 	if err != nil {
-		return projectpaths.BoundPath{}, err
+		return projectpaths.BoundPath{}, selectionError(operand, err)
 	}
 	if bound.Null {
 		return projectpaths.BoundPath{}, inv.usage(operand, "a filesystem path, not the null device")
@@ -109,7 +109,7 @@ func (inv *invocation) bindStructured(operand string) (projectpaths.BoundPath, e
 func (inv *invocation) bind(operand string, write bool) (projectpaths.BoundPath, error) {
 	bound, err := inv.paths.Bind(inv.ctx, operand, write)
 	if err != nil {
-		return projectpaths.BoundPath{}, err
+		return projectpaths.BoundPath{}, selectionError(operand, err)
 	}
 	if bound.Null {
 		return projectpaths.BoundPath{}, inv.usage(operand, "a filesystem path, not the null device")
@@ -129,6 +129,11 @@ func (inv *invocation) bindInput(operand string) (projectpaths.BoundPath, error)
 	bound, err := inv.bind(operand, false)
 	if err != nil {
 		return projectpaths.BoundPath{}, err
+	}
+	// Binding for reading accepts an address below an ordinary file, and the
+	// copy would report it as a protected path.
+	if _, err := os.Lstat(bound.Resolved.Abs); errors.Is(err, syscall.ENOTDIR) {
+		return projectpaths.BoundPath{}, selectionError(operand, err)
 	}
 	if err := native.SaveResolvedDrafts(inv.ctx, inv.tc, bound.Resolved, true); err != nil {
 		return projectpaths.BoundPath{}, err
@@ -264,7 +269,7 @@ func (inv *invocation) sourcesAndDestination() ([]string, transferDestination, e
 	dest := operands[len(operands)-1]
 	bound, err := inv.bindStructured(dest)
 	if err != nil {
-		return nil, transferDestination{}, selectionError(dest, err)
+		return nil, transferDestination{}, err
 	}
 	info, found, err := bound.Lookup(true)
 	if err != nil {
