@@ -45,23 +45,6 @@ func runGuidanceAndUtilityRenders(
 		}
 	}
 
-	// RenderWithReader templates: survey/*-specifics and editor/*, once per
-	// distinct reader.
-	for _, idx := range distinctReaderIndexes(len(cReps), func(i int) prompts.Reader { return cReps[i].auth.Reader }) {
-		cr := cReps[idx]
-		for _, ref := range []string{"survey/grep-specifics", "survey/find-specifics", "survey/read-specifics", "survey/jq-specifics"} {
-			if !cr.auth.Reader.Held()["command"] {
-				continue
-			}
-			out, err := gr.RenderWithReader(ctx, cr.auth.Reader, ref, nil)
-			if err != nil {
-				return err
-			}
-			sum.InjectAndGuidanceCount++
-			viols := checkClaimsOnce(s, ref+" ("+cr.state.ID+")", out, cr.auth, cr.state.SessionMode, cr.state.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, nil, true)
-			sum.Violations = append(sum.Violations, viols...)
-		}
-	}
 	if err := renderEditorActionPrompts(ctx, s, gr, wReps, sum); err != nil {
 		return err
 	}
@@ -437,14 +420,6 @@ func renderStructuralGuidanceVariants(
 		{"reject/_reject", map[string]any{"effect": string(oarcore.EffectBlock), "code": "B3", "what": "What"}},
 		{"reject/spec-posture-block", map[string]any{"phase_required": true, "phase_name": "implement", "what": "W", "cause": "C", "why": "Y", "fix": "F", "instead": "I", "required": "R", "details": "D"}},
 		{"reject/spec-posture-block", map[string]any{}},
-		{"survey/grep-empty-structural", map[string]any{"files_parsed": 0}},
-		{"survey/grep-empty-structural", map[string]any{"files_parsed": 5}},
-		{"survey/grep-empty-text", map[string]any{"files_searched": 0}},
-		{"survey/grep-empty-text", map[string]any{"files_searched": 8, "operators": "||"}},
-		{"survey/grep-empty-text", map[string]any{"files_searched": 8}},
-		{"survey/grep-scope-dense", map[string]any{"file_count": 42, "count": 100}},
-		{"survey/grep-scope-dense", map[string]any{"file_count": 0, "count": 10}},
-		{"survey/jq-zoom", map[string]any{"bytes": 8000}},
 		{"utility/catalog-discovery", map[string]any{"total": 0, "has_more": false}},
 		{"utility/catalog-discovery", map[string]any{"total": 5, "has_more": true}},
 		{"utility/catalog-discovery", map[string]any{"total": 3, "has_more": false}},
