@@ -2224,11 +2224,13 @@ type CommandActivityStep struct {
 	Outcome     string               `json:"outcome"`
 }
 
-// CommandDatabaseReads What each completed statement of a sqlite3 execution read. Absent when it was not recorded; empty when no statement completed.
+// CommandDatabaseReads What each completed statement of a sqlite3 execution read, and the record changes the execution asked for. Absent when it was not recorded; empty when no statement completed.
 type CommandDatabaseReads struct {
 	Statements []CommandDatabaseStatement `json:"statements"`
 	// Later statements left out at the receipt's size ceiling.
 	Omitted int `json:"omitted,omitempty"`
+	// Record changes that a commit of the execution asked for, one entry for each operation. A refused commit counts, a transaction that was rolled back does not.
+	Writes []CommandDatabaseWrite `json:"writes,omitempty"`
 }
 
 // MarshalJSON encodes each required array or map that is nil as empty.
@@ -2262,6 +2264,14 @@ type CommandDatabaseStatement struct {
 	Rows int `json:"rows"`
 	// Sums of a counting relation by its level. Absent unless every row counts its whole scope.
 	Totals map[string]int64 `json:"totals,omitempty"`
+}
+
+// CommandDatabaseWrite
+type CommandDatabaseWrite struct {
+	// Declared operation on a record relation, such as plan.insert.
+	Operation string `json:"operation"`
+	// Rows the operation was asked for.
+	Rows int `json:"rows"`
 }
 
 // CommandExecutionOutput
@@ -3426,6 +3436,13 @@ type CoordinatorLoopProgress struct {
 	ActivityLabel     string `json:"activity_label,omitempty"`
 	Guarded           bool   `json:"guarded,omitempty"`
 	ProvisionalHidden bool   `json:"provisional_hidden,omitempty"`
+}
+
+// CoordinatorNote What a worker told its coordinator while it kept working.
+type CoordinatorNote struct {
+	Text string `json:"text"`
+	// The worker asks for an answer and goes on without it.
+	NeedsReply bool `json:"needs_reply,omitempty"`
 }
 
 // CoordinatorRunContext
@@ -12294,8 +12311,6 @@ type ToolResult struct {
 	UiVisibility ToolResultUiVisibility `json:"ui_visibility,omitempty"`
 	// Producer-stated worker dispatch identity.
 	Dispatch *WorkerDispatch `json:"dispatch,omitempty"`
-	// What an instruction to a worker did.
-	Instruction *WorkerInstructReceipt `json:"instruction,omitempty"`
 	// Producer-stated asynchronous or lifecycle completion fact.
 	Completion *ToolCompletion `json:"completion,omitempty"`
 	// Report accepted against this worker job's observations and policy.
@@ -12313,6 +12328,8 @@ type ToolResult struct {
 	RecordsChanged []string `json:"records_changed,omitempty"`
 	// Workers that records of the call gave a round, one per round, in the order of the records. Absent when it started none.
 	WorkerStarts []WorkerDispatch `json:"worker_starts,omitempty"`
+	// Notes that a worker's call left for its coordinator, in the order of the records. Absent when it left none.
+	Notes []CoordinatorNote `json:"notes,omitempty"`
 	// Text changes the call made, one per file, from the text before its first write to the text after its last, in the order the files were first written.
 	FileEdits []FileEditSnapshot `json:"file_edits,omitempty"`
 	// Further text changes the call made that file_edits does not hold because the result reached its bound. Source history holds them.
@@ -13534,15 +13551,6 @@ type WorkerHistoryRound struct {
 	WorkerSummary *WorkerSummaryMeta `json:"worker_summary,omitempty"`
 	CreatedAt     string             `json:"created_at"`
 	SettledAt     string             `json:"settled_at,omitempty"`
-}
-
-// WorkerInstructReceipt
-type WorkerInstructReceipt struct {
-	Outcome WorkerInstructOutcome `json:"outcome"`
-	// The worker round the instruction reached.
-	Round int64 `json:"round,omitempty"`
-	// The instruction's place in the worker conversation.
-	InstructionSeq int64 `json:"instruction_seq"`
 }
 
 // WorkerJobChangedFile One overlay-modified file, addressed by root.

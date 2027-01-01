@@ -118,6 +118,8 @@ type ToolInvocationOut struct {
 	operations []string
 	// workerStarts are the workers that those rows gave a round.
 	workerStarts []api.WorkerDispatch
+	// notes are what those rows told the coordinator.
+	notes []api.CoordinatorNote
 	// TurnEffect is what an applied record did to the turn of the call.
 	TurnEffect *TurnEffect
 	// OwnerInvoked is set at the handler boundary.

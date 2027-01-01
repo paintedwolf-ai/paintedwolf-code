@@ -116,31 +116,6 @@ var validTitleFormat = map[TitleFormat]bool{
 // TitleFormatValues lists every specialized title format, sorted.
 func TitleFormatValues() []TitleFormat { return sortedMapKeys(validTitleFormat) }
 
-// ChatItem is how a coordination tool's call reads in the chat: a note keeps
-// the sender working, a question stops it until it is answered. An entry's
-// chat_item is the only definition of which tools reach the coordinator.
-type ChatItem string
-
-const (
-	ChatItemNote     ChatItem = "note"
-	ChatItemQuestion ChatItem = "question"
-)
-
-var validChatItem = map[ChatItem]bool{
-	ChatItemNote:     true,
-	ChatItemQuestion: true,
-}
-
-// ChatItemValues lists every chat item, sorted.
-func ChatItemValues() []ChatItem {
-	out := make([]ChatItem, 0, len(validChatItem))
-	for item := range validChatItem {
-		out = append(out, item)
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
-	return out
-}
-
 // ActivitySalience weights a tool's headline vote.
 type ActivitySalience string
 
@@ -226,7 +201,6 @@ type Entry struct {
 	RunningLabel          string                  `yaml:"running_label"`
 	Visibility            Visibility              `yaml:"visibility"`
 	PathEntry             api.NavigationEntryKind `yaml:"path_entry"`
-	ChatItem              ChatItem                `yaml:"chat_item"`
 	ProgramActivity       ProgramActivity         `yaml:"program_activity"`
 	Discovery             bool                    `yaml:"discovery"`
 	OutputRead            bool                    `yaml:"output_read"`
@@ -246,7 +220,6 @@ type Config struct {
 	ProgramWaits      programWaits     `yaml:"program_waits"`
 	FallbackTitleKeys []string         `yaml:"fallback_title_keys"`
 	RetiredTools      map[string]Entry `yaml:"retired_tools"`
-	RecordCards       map[string]Entry `yaml:"record_cards"`
 	Tools             map[string]Entry `yaml:"tools"`
 }
 
@@ -345,15 +318,6 @@ func (c Config) Validate(schemas *toolschema.Config, retirements map[string]tool
 			}
 		}
 
-		if entry.ChatItem != "" {
-			if !validChatItem[entry.ChatItem] {
-				problems = append(problems, fmt.Sprintf("tool %q: unknown chat_item %q", name, entry.ChatItem))
-			} else if entry.Activity.Role != RoleCoordination {
-				problems = append(problems, fmt.Sprintf(
-					"tool %q: chat_item is declared but activity.role is %q, not coordination", name, entry.Activity.Role))
-			}
-		}
-
 		args := argNames(schema)
 		if entry.PathEntry != "" {
 			if !slices.Contains(api.AllNavigationEntryKindValues(), entry.PathEntry) {
@@ -393,12 +357,6 @@ func (c Config) Validate(schemas *toolschema.Config, retirements map[string]tool
 		}
 	}
 
-	for _, name := range sortedKeys(c.RecordCards) {
-		if _, tool := schemas.Tools[name]; tool {
-			problems = append(problems, fmt.Sprintf("record_cards: %q is a tool", name))
-		}
-		problems = append(problems, validateBaseEntry("record_cards "+name, c.RecordCards[name])...)
-	}
 	problems = append(problems, c.validateRetirements(retirements)...)
 
 	if len(problems) > 0 {
@@ -407,12 +365,11 @@ func (c Config) Validate(schemas *toolschema.Config, retirements map[string]tool
 	return nil
 }
 
-// allEntries returns live tool entries merged with declared retired_tools and
-// record_cards entries.
+// allEntries returns live tool entries merged with declared retired_tools
+// entries.
 func (c Config) allEntries() map[string]Entry {
 	out := make(map[string]Entry, len(c.Tools)+len(c.RetiredTools))
 	maps.Copy(out, c.RetiredTools)
-	maps.Copy(out, c.RecordCards)
 	for name, entry := range c.Tools {
 		out[name] = entry
 	}
@@ -583,17 +540,6 @@ func (c Config) PathEntries() map[string]api.NavigationEntryKind {
 	for name, entry := range c.allEntries() {
 		if entry.PathEntry != "" {
 			out[name] = entry.PathEntry
-		}
-	}
-	return out
-}
-
-// ChatItems is tool → chat item for coordination tools that declare one.
-func (c Config) ChatItems() map[string]ChatItem {
-	out := map[string]ChatItem{}
-	for name, entry := range c.Tools {
-		if entry.ChatItem != "" {
-			out[name] = entry.ChatItem
 		}
 	}
 	return out

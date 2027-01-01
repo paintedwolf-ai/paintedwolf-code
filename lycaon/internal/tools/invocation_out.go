@@ -155,6 +155,7 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 	}
 	o.operations = append(o.operations, child.operations...)
 	o.workerStarts = append(o.workerStarts, child.workerStarts...)
+	o.notes = append(o.notes, child.notes...)
 	o.SourceReads = append(o.SourceReads, child.SourceReads...)
 	for _, tag := range child.SourceDeliveries {
 		o.addSourceDelivery(tag)
@@ -233,6 +234,7 @@ func (o *ToolInvocationOut) TakeCommitted() *ToolInvocationOut {
 	taken.recordsWritten, o.recordsWritten = o.recordsWritten, nil
 	taken.operations, o.operations = o.operations, nil
 	taken.workerStarts, o.workerStarts = o.workerStarts, nil
+	taken.notes, o.notes = o.notes, nil
 	taken.SourceReads, o.SourceReads = o.SourceReads, nil
 	taken.SourceDeliveries, o.SourceDeliveries = o.SourceDeliveries, nil
 	taken.RecordDeliveries, o.RecordDeliveries = o.RecordDeliveries, RecordDeliveries{}
@@ -619,6 +621,17 @@ func (o *ToolInvocationOut) RecordWorkerStart(started api.WorkerDispatch) {
 func (o *ToolInvocationOut) WorkerStarts() (started []api.WorkerDispatch) {
 	o.WithLock(func(o *ToolInvocationOut) { started = slices.Clone(o.workerStarts) })
 	return started
+}
+
+// RecordNote keeps a note that a row of the call left for the coordinator.
+func (o *ToolInvocationOut) RecordNote(note api.CoordinatorNote) {
+	o.WithLock(func(o *ToolInvocationOut) { o.notes = append(o.notes, note) })
+}
+
+// Notes are the notes that rows of the call left for the coordinator, in order.
+func (o *ToolInvocationOut) Notes() (notes []api.CoordinatorNote) {
+	o.WithLock(func(o *ToolInvocationOut) { notes = slices.Clone(o.notes) })
+	return notes
 }
 
 func appendNew(names []string, name string) []string {

@@ -25,12 +25,6 @@
 # generated from here, and a tool with no path_entry leaves its path's kind
 # to the host listing.
 #
-# chat_item marks a coordination tool that reaches the coordinator, and how
-# its call reads in the chat:
-#   note     — the sender keeps working.
-#   question — the sender stops until it is answered.
-# Codegen carries it to toolpresentation.ChatItems (Go).
-#
 # Visible calls form activity spans. activity weights each span's headline:
 #   incidental — bookkeeping that should not rename substantive work.
 #   supporting — orientation and small supporting actions.
@@ -364,14 +358,6 @@ retired_tools:
     title_keys: [worker, reason]
     activity: {headline: "directing workers", salience: primary, role: coordination}
     title_fallback: "Worker"
-
-# record_cards are the cards of a read of record relations.
-record_cards:
-  worker_records:
-    label: "Read worker history"
-    running_label: "Reading worker history…"
-    title_keys: []
-    activity: {headline: "reviewing workers", salience: supporting, role: investigation}
 
 tools:
   process_list:

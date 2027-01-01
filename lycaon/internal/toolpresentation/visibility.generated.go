@@ -5,7 +5,6 @@
 package toolpresentation
 
 import (
-	"maps"
 	"slices"
 	"strings"
 )
@@ -152,7 +151,6 @@ var activityRoles = map[string]string{
 	"wc":                             "investigation",
 	"web_search":                     "research",
 	"worker_cancel":                  "coordination",
-	"worker_records":                 "investigation",
 	"workers_insert":                 "coordination",
 	"workflow_advance":               "coordination",
 	"workflow_catalog_summaries":     "coordination",
@@ -269,7 +267,6 @@ var activityHeadlines = map[string]string{
 	"wc":                             "checking file metadata",
 	"web_search":                     "researching",
 	"worker_cancel":                  "directing workers",
-	"worker_records":                 "reviewing workers",
 	"workers_insert":                 "delegating work",
 	"workflow_advance":               "managing workflow",
 	"workflow_catalog_summaries":     "managing workflow",
@@ -386,7 +383,6 @@ var actionLabels = map[string]string{
 	"wc":                             "Count lines",
 	"web_search":                     "Search the web",
 	"worker_cancel":                  "Cancel worker",
-	"worker_records":                 "Read worker history",
 	"workers_insert":                 "Start worker",
 	"workflow_advance":               "Workflow step",
 	"workflow_catalog_summaries":     "Workflow catalog",
@@ -401,18 +397,6 @@ var actionLabels = map[string]string{
 // Label is the action card name a tool declares, or empty.
 func Label(name string) string {
 	return actionLabels[strings.ToLower(strings.TrimSpace(name))]
-}
-
-var chatItems = map[string]string{}
-
-// ChatItemValues lists every chat item a catalog entry may declare.
-func ChatItemValues() []string {
-	return []string{"note", "question"}
-}
-
-// ChatItems is tool → chat item for coordination tools that declare one.
-func ChatItems() map[string]string {
-	return maps.Clone(chatItems)
 }
 
 var titleFallbacks = map[string]string{

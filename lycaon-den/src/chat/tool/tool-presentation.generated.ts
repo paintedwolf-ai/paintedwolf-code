@@ -224,18 +224,6 @@ export const TOOL_PATH_ENTRY_KINDS: Readonly<
   write: "file",
 };
 
-/** How a coordination tool's call reads in the chat: a note or a question. */
-export type ToolChatItem = "note" | "question";
-
-export const TOOL_CHAT_ITEM = {
-  NOTE: "note",
-  QUESTION: "question",
-} as const satisfies Record<string, ToolChatItem>;
-
-/** Chat item each coordination tool declares; other tools declare none. */
-export const TOOL_CHAT_ITEMS: Readonly<Record<string, ToolChatItem>> = {
-};
-
 /** Action card name each tool declares. */
 export const TOOL_ACTION_LABELS: Readonly<Record<string, string>> = {
   answer_decision: "Answer decision",
@@ -337,7 +325,6 @@ export const TOOL_ACTION_LABELS: Readonly<Record<string, string>> = {
   wc: "Count lines",
   web_search: "Search the web",
   worker_cancel: "Cancel worker",
-  worker_records: "Read worker history",
   workers_insert: "Start worker",
   workflow_advance: "Workflow step",
   workflow_catalog_summaries: "Workflow catalog",
@@ -427,7 +414,6 @@ export const TOOL_CHICKLET_RUNNING_LABELS: Readonly<
   wc: "Counting lines…",
   web_search: "Searching…",
   worker_cancel: "Stopping a worker…",
-  worker_records: "Reading worker history…",
   workers_insert: "Spawning worker…",
   workflow_advance: "Moving to the next phase…",
   workflow_catalog_summaries: "Reading the workflow catalog…",
@@ -685,7 +671,6 @@ export const TOOL_ACTIVITY_PRESENTATION: Readonly<
   wc: { headline: "checking file metadata", weight: 1, role: "investigation" },
   web_search: { headline: "researching", weight: 3, role: "research" },
   worker_cancel: { headline: "directing workers", weight: 3, role: "coordination" },
-  worker_records: { headline: "reviewing workers", weight: 1, role: "investigation" },
   workers_insert: { headline: "delegating work", weight: 6, role: "coordination" },
   workflow_advance: { headline: "managing workflow", weight: 3, role: "coordination" },
   workflow_catalog_summaries: { headline: "managing workflow", weight: 3, role: "coordination" },

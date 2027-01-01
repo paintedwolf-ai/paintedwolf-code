@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // NoteRows applies writes to the notes relation: what a worker tells its
@@ -126,6 +127,11 @@ func (n *NoteRows) send(ctx context.Context, records *workerrecords.Store, c rec
 		return recordcommits.RowResult{}, ToolRejectFromError("notes.insert", to.Name, "", err)
 	}
 	out := recordcommits.RowResult{RowID: receipt.MessageID, Changed: true, Round: receipt.RoundOrdinal}
+	if !spec.Note {
+		if out.Facts, err = json.Marshal(api.CoordinatorNote{Text: spec.Body, NeedsReply: spec.NeedsReply}); err != nil {
+			return recordcommits.RowResult{}, err
+		}
+	}
 	// Only a worker's question has somebody to wake.
 	if !spec.Note && spec.NeedsReply {
 		out.JobID = receipt.JobID

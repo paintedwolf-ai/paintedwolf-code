@@ -135,22 +135,6 @@ func renderTS(cfg Config, retirements map[string]toolRetirement, workerDispatchT
 	}
 	b.WriteString("};\n\n")
 
-	b.WriteString("/** How a coordination tool's call reads in the chat: a note or a question. */\n")
-	writeUnionType(&b, "ToolChatItem", ChatItemValues())
-	b.WriteString("\n")
-	writeUnionConstants(&b, "TOOL_CHAT_ITEM", "ToolChatItem", ChatItemValues())
-	b.WriteString("\n/** Chat item each coordination tool declares; other tools declare none. */\n")
-	b.WriteString("export const TOOL_CHAT_ITEMS: Readonly<Record<string, ToolChatItem>> = {\n")
-	chatItems := cfg.ChatItems()
-	for _, name := range sortedKeys(chatItems) {
-		b.WriteString("  ")
-		b.WriteString(tsKey(name))
-		b.WriteString(": ")
-		b.WriteString(strconv.Quote(string(chatItems[name])))
-		b.WriteString(",\n")
-	}
-	b.WriteString("};\n\n")
-
 	b.WriteString("/** Action card name each tool declares. */\n")
 	b.WriteString("export const TOOL_ACTION_LABELS: Readonly<Record<string, string>> = {\n")
 	actionLabels := cfg.Labels()
@@ -380,7 +364,7 @@ func renderGo(cfg Config, retirements map[string]toolRetirement) []byte {
 	b.WriteString("// Source: lycaon/config/packs/painted-wolf/platform/tools/tool-presentation.yaml\n")
 	b.WriteString("// Source: schemas/agent-public-retirements.json\n\n")
 	b.WriteString("package toolpresentation\n\n")
-	b.WriteString("import (\n\t\"maps\"\n\t\"slices\"\n\t\"strings\"\n)\n\n")
+	b.WriteString("import (\n\t\"slices\"\n\t\"strings\"\n)\n\n")
 	b.WriteString("// Activity roles declared in tool-presentation.yaml.\nconst (\n")
 	for _, role := range ActivityRoles() {
 		fmt.Fprintf(&b, "\tRole%s = %q\n", roleIdent(string(role)), string(role))
@@ -446,22 +430,6 @@ func renderGo(cfg Config, retirements map[string]toolRetirement) []byte {
 	b.WriteString("// Label is the action card name a tool declares, or empty.\n")
 	b.WriteString("func Label(name string) string {\n")
 	b.WriteString("\treturn actionLabels[strings.ToLower(strings.TrimSpace(name))]\n")
-	b.WriteString("}\n")
-	b.WriteString("\nvar chatItems = map[string]string{\n")
-	chatItems := cfg.ChatItems()
-	for _, name := range sortedKeys(chatItems) {
-		fmt.Fprintf(&b, "%q: %q,\n", name, string(chatItems[name]))
-	}
-	b.WriteString("}\n\n")
-	b.WriteString("// ChatItemValues lists every chat item a catalog entry may declare.\n")
-	b.WriteString("func ChatItemValues() []string {\n\treturn []string{")
-	for _, item := range ChatItemValues() {
-		fmt.Fprintf(&b, "%q,", string(item))
-	}
-	b.WriteString("}\n}\n\n")
-	b.WriteString("// ChatItems is tool → chat item for coordination tools that declare one.\n")
-	b.WriteString("func ChatItems() map[string]string {\n")
-	b.WriteString("\treturn maps.Clone(chatItems)\n")
 	b.WriteString("}\n")
 	b.WriteString("\nvar titleFallbacks = map[string]string{\n")
 	fallbacks := cfg.TitleFallbacks()

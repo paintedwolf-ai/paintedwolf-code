@@ -38,7 +38,7 @@ A group's headline comes from catalog-authored tiers and weights with hysteresis
 
 Every call draws one action card from a host-composed `ActionDescriptor`, so every tool family's card has the same shape. A command row describes structural operations over the execution ledger, counted over the whole program, so thousands of repetitions produce counts, not thousands of rows. Its outcome comes from typed receipt facts, never command text or output, and exit zero never proves a program's purpose succeeded.
 
-A `sqlite3` read of host records gets the card its relations name in [`record-relations.yaml`](../lycaon/config/packs/painted-wolf/platform/tools/record-relations.yaml). The receipt states per statement what was read and what was missing. A statement that also reads other tables, reshapes the rows or earns no credit where it could stays a command. Only one complete statement without a `LIMIT` states a number, so an incomplete zero never reads as an absence.
+A `sqlite3` step on one of the host's databases is named by what it asked for, from the labels in [`record-relations.yaml`](../lycaon/config/packs/painted-wolf/platform/tools/record-relations.yaml): the operation it asked for, else the relation it read, else what it did to the database in general. The facts come from its receipt, so a step that still runs has the general label, and a refused change keeps the name of what it asked for. Steps with different labels never share a row. Only one complete statement without a `LIMIT` states a number, so an incomplete zero never reads as an absence.
 
 ### Worker calls
 
@@ -46,7 +46,7 @@ Every call by which the coordinator starts, instructs, stops or waits for a work
 
 Workers open from the **Workers** tab, which lists the session family, nested workers included, from host records and marks the workers that need the person.
 
-The [worker drawer's Activity section](den.md#worker-drawer) draws the child session with this same projection. The rows the coordinator writes into it are typed by kind, never read from their text: a `worker_assignment` row is a `user` item attributed to **Coordinator**, showing that round's instruction, else the brief the round was admitted with, joined by job ID ([`worker-round-join.ts`](../lycaon-den/src/chat/worker/worker-round-join.ts)); a call to a tool whose catalog `chat_item` is `note` draws as a note, and the command that asks the coordinator stays a command row followed by its answer card.
+The [worker drawer's Activity section](den.md#worker-drawer) draws the child session with this same projection. The rows the coordinator writes into it are typed by kind, never read from their text: a `worker_assignment` row is a `user` item attributed to **Coordinator**, showing that round's instruction, else the brief the round was admitted with, joined by job ID ([`worker-round-join.ts`](../lycaon-den/src/chat/worker/worker-round-join.ts)); a note to the coordinator draws as a note from the `notes` fact on its command's result, in place of the command's row when the command did nothing else, and the command that asks the coordinator stays a command row followed by its answer card.
 
 ## Ephemeral overlays
 

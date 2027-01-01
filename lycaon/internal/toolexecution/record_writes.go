@@ -176,6 +176,7 @@ func noteRows(out *tools.ToolInvocationOut, requests []recordrelations.WriteRequ
 			if i < len(requests) {
 				out.RecordOperation(requests[i].Operation)
 				noteWorkerStart(out, requests[i].Operation, part.Rows[i])
+				noteCoordinatorNote(out, part.Rows[i])
 			}
 		}
 	}
@@ -199,6 +200,15 @@ func noteWorkerStart(out *tools.ToolInvocationOut, operation string, row recordc
 		started.Label, started.AgentType, started.ChildSessionID = facts.Worker, facts.AgentType, facts.ChildSessionID
 	}
 	out.RecordWorkerStart(started)
+}
+
+// noteCoordinatorNote states a note that a worker left for its coordinator. One
+// to a worker carries no such fact.
+func noteCoordinatorNote(out *tools.ToolInvocationOut, row recordcommits.RowResult) {
+	var note api.CoordinatorNote
+	if row.Relation == recordrelations.Notes && len(row.Facts) > 0 && json.Unmarshal(row.Facts, &note) == nil {
+		out.RecordNote(note)
+	}
 }
 
 // noteEnd states what the end part of a commit wrote and what it did to the turn.

@@ -10,23 +10,28 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/blobstore"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
-	"github.com/lycaon/lycaon/internal/toolpresentation"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-// settleDatabaseRead settles the fixture's child as one sqlite3 execution.
-func settleDatabaseRead(t *testing.T, f programReceiptFixture, result toolcontract.ProducerResult) string {
+// startDatabaseStep starts the fixture's child as one sqlite3 execution whose
+// review names the database it opened.
+func startDatabaseStep(t *testing.T, f programReceiptFixture, database recordrelations.Database) string {
 	t.Helper()
 	child := f.child(t)
-	f.start(t, child)
+	f.startReviewed(t, child, map[string]any{toolcontract.DatabaseArgument: string(database)})
 	id := child.Invocation().Identity.ExecutionID
 	_, err := f.database.ExecContext(t.Context(), `UPDATE invocation_program_executions SET operation_id='sqlite3',native_command='sqlite3',owner='' WHERE id=?`, id)
-	testutil.FailErr(t, "make the child a database read", err)
-	testutil.FailErr(t, "settle database read", f.recorder.SettleChild(t.Context(), id, toolcontract.ProgramChildSettlement{Result: result, OwnerInvoked: true, DetailReference: "output:done"}))
+	testutil.FailErr(t, "make the child a database step", err)
 	return id
+}
+
+func settleDatabaseStep(t *testing.T, f programReceiptFixture, id string, result toolcontract.ProducerResult) {
+	t.Helper()
+	testutil.FailErr(t, "settle database step", f.recorder.SettleChild(t.Context(), id, toolcontract.ProgramChildSettlement{Result: result, OwnerInvoked: true, DetailReference: "output:done"}))
 }
 
 func onlyActivity(t *testing.T, f programReceiptFixture) wire.CommandActivity {
@@ -44,68 +49,111 @@ func databaseResult(certainty toolcontract.EffectCertainty, statements ...wire.C
 	return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: certainty, DatabaseReads: reads}
 }
 
-// A settled record read has its reader's card. Everything else a database
-// command does stays a command, and only a complete read states a number.
-func TestDatabaseReadCardFollowsItsStatements(t *testing.T) {
+// A step on one of the host's databases is named by what it asked for, from
+// before it runs until it settled, and only a complete read states a number.
+func TestDatabaseStepIsNamedByItsStatements(t *testing.T) {
+	records := recordrelations.RecordsDatabase
+	general := func(d recordrelations.Database) string { return recordrelations.UseLabel(d).Label }
+	changed := func(d recordrelations.Database) string { return recordrelations.ChangeLabel(d, nil).Label }
+	relationLabel := func(name string) string {
+		relation, ok := recordrelations.Lookup(name)
+		if !ok {
+			t.Fatalf("no relation %s", name)
+		}
+		return relation.Label
+	}
 	read := wire.CommandDatabaseStatement{Index: 1, Relations: []string{"observations"}, Rows: 3}
+	plan := wire.CommandDatabaseStatement{Index: 2, Relations: []string{"plan"}, Rows: 1}
 	partial, joined := read, read
 	partial.Missing = []wire.CommandRelationGap{{Relation: "observations", Reason: "shallow_history"}}
 	joined.OtherTables = true
 	stopped := databaseResult(toolcontract.EffectNone, read)
 	stopped.Status = 1
-	recall := toolpresentation.Label("recall")
+	asked := func(certainty toolcontract.EffectCertainty, writes ...wire.CommandDatabaseWrite) toolcontract.ProducerResult {
+		out := databaseResult(certainty, read)
+		out.DatabaseReads.Writes = writes
+		return out
+	}
+	insert := wire.CommandDatabaseWrite{Operation: "plan.insert", Rows: 1}
+	insertLabel := recordrelations.ChangeLabel(records, []wire.CommandDatabaseWrite{insert}).Label
+	mixed := recordrelations.ReadLabel(records, []string{"observations", "plan"}).Label
 	for _, tc := range []struct {
-		name   string
-		result toolcontract.ProducerResult
-		label  string
-		found  int
+		name     string
+		database recordrelations.Database
+		result   toolcontract.ProducerResult
+		label    string
+		found    int
 	}{
-		{"complete read", databaseResult(toolcontract.EffectNone, read), recall, 3},
-		{"stopped after a complete statement", stopped, recall, -1},
-		{"partial read", databaseResult(toolcontract.EffectNone, partial), recall, -1},
-		{"joined with another table", databaseResult(toolcontract.EffectNone, joined), "Run SQL", -1},
-		{"read that also wrote", databaseResult(toolcontract.EffectCompleted, read), "Run SQL", -1},
-		{"nothing completed", databaseResult(toolcontract.EffectNone), "Run SQL", -1},
-		{"not recorded", toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, "Run SQL", -1},
+		{"complete read", records, databaseResult(toolcontract.EffectNone, read), relationLabel("observations"), 3},
+		{"stopped after a complete statement", records, stopped, relationLabel("observations"), -1},
+		{"partial read", records, databaseResult(toolcontract.EffectNone, partial), relationLabel("observations"), -1},
+		{"several relations", records, databaseResult(toolcontract.EffectNone, read, plan), mixed, -1},
+		{"joined with another table", records, databaseResult(toolcontract.EffectNone, joined), mixed, -1},
+		{"change", records, asked(toolcontract.EffectCompleted, insert), insertLabel, -1},
+		{"refused change", records, asked(toolcontract.EffectNone, insert), insertLabel, -1},
+		{"changes of two relations", records, asked(toolcontract.EffectCompleted, insert, wire.CommandDatabaseWrite{Operation: "notes.insert", Rows: 1}), changed(records), -1},
+		{"change of other tables", recordrelations.RootDatabase, databaseResult(toolcontract.EffectCompleted, read), changed(recordrelations.RootDatabase), -1},
+		{"nothing completed", records, databaseResult(toolcontract.EffectNone), general(records), -1},
+		{"not recorded", records, toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, general(records), -1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newProgramReceiptFixture(t)
-			id := settleDatabaseRead(t, f, tc.result)
+			id := startDatabaseStep(t, f, tc.database)
+			if got := onlyActivity(t, f); got.Label != general(tc.database) {
+				t.Errorf("running step is called %q, want %q", got.Label, general(tc.database))
+			}
+			settleDatabaseStep(t, f, id, tc.result)
 			got := onlyActivity(t, f)
 			found := -1
 			if got.Found != nil {
 				found = got.Found.Count
 			}
 			if got.Label != tc.label || found != tc.found {
-				t.Errorf("card = %q found %d, want %q found %d", got.Label, found, tc.label, tc.found)
+				t.Errorf("step = %q found %d, want %q found %d", got.Label, found, tc.label, tc.found)
 			}
 			page, err := f.recorder.ReadProgramPage(t.Context(), f.session, f.program, "", 10)
 			testutil.FailErr(t, "read receipt page", err)
 			at := slices.IndexFunc(page.Executions, func(e wire.CommandExecutionReceipt) bool { return e.ID == id })
 			if at < 0 || !reflect.DeepEqual(page.Executions[at].DatabaseReads, tc.result.DatabaseReads) {
-				t.Errorf("receipt lost what the statements read: %+v", page.Executions)
+				t.Errorf("receipt lost what the statements did: %+v", page.Executions)
 			}
 		})
 	}
 }
 
-// Repetitions share a card only when all of them read the same kind of record,
-// and no single number speaks for them.
-func TestRepeatedDatabaseReadsAllDecideTheCard(t *testing.T) {
-	for other, label := range map[string]string{
-		`{"statements":[{"index":1,"relations":["messages"],"rows":1}]}`:                     toolpresentation.Label("recall"),
-		`{"statements":[{"index":1,"relations":["messages"],"other_tables":true,"rows":1}]}`: "Run SQL",
-		`{"statements":[]}`: "Run SQL",
-		``:                  "Run SQL",
+// Repetitions are named by what all of them did, and no single number speaks
+// for them. One that still runs does not take the name away.
+func TestRepeatedDatabaseStepsAllDecideTheName(t *testing.T) {
+	records := recordrelations.RecordsDatabase
+	observations := recordrelations.ReadLabel(records, []string{"observations"}).Label
+	several := recordrelations.ReadLabel(records, nil).Label
+	general := recordrelations.UseLabel(records).Label
+	for _, tc := range []struct {
+		name, statements string
+		settled          bool
+		label            string
+	}{
+		{"same relation", `{"statements":[{"index":1,"relations":["observations"],"rows":1}]}`, true, observations},
+		{"another relation", `{"statements":[{"index":1,"relations":["plan"],"rows":1}]}`, true, several},
+		{"nothing completed", `{"statements":[]}`, true, general},
+		{"not recorded", ``, true, general},
+		{"still running", ``, false, observations},
 	} {
-		f := newProgramReceiptFixture(t)
-		id := settleDatabaseRead(t, f, databaseResult(toolcontract.EffectNone, wire.CommandDatabaseStatement{Index: 1, Relations: []string{"observations"}, Rows: 3}))
-		repeatExecutions(t, f, id, 2)
-		_, err := f.database.ExecContext(t.Context(), `UPDATE invocation_program_executions SET statements_json=? WHERE id='repeat-2'`, other)
-		testutil.FailErr(t, "record the other repetition", err)
-		if got := onlyActivity(t, f); got.Label != label || got.Found != nil {
-			t.Errorf("with %q the card is %q, found %+v; want %q without a number", other, got.Label, got.Found, label)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			f := newProgramReceiptFixture(t)
+			id := startDatabaseStep(t, f, records)
+			settleDatabaseStep(t, f, id, databaseResult(toolcontract.EffectNone, wire.CommandDatabaseStatement{Index: 1, Relations: []string{"observations"}, Rows: 3}))
+			repeatExecutions(t, f, id, 2)
+			_, err := f.database.ExecContext(t.Context(), `UPDATE invocation_program_executions SET statements_json=?,settled_at=CASE WHEN ? THEN started_at END WHERE id='repeat-2'`, tc.statements, tc.settled)
+			testutil.FailErr(t, "record the other repetition", err)
+			if !tc.settled {
+				_, err = f.database.ExecContext(t.Context(), `UPDATE invocation_program_executions SET state='running' WHERE id='repeat-2'`)
+				testutil.FailErr(t, "leave the other repetition running", err)
+			}
+			if got := onlyActivity(t, f); got.Label != tc.label || got.Found != nil {
+				t.Errorf("step is called %q, found %+v; want %q without a number", got.Label, got.Found, tc.label)
+			}
+		})
 	}
 }
 
