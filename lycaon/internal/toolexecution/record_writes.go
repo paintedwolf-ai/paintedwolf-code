@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/recordaccess"
@@ -31,6 +33,9 @@ type RecordWrites struct {
 	Profiles recordaccess.Profiles
 	// Current brings a tool call's context to the folders that its project has now.
 	Current func(context.Context, tools.ToolContext) (tools.ToolContext, error)
+	// Rules asks the rules of the posture, the workflow and the project about one
+	// row. Without it no row is written.
+	Rules func(ctx context.Context, sessionID string, op recordrelations.WriteOperation, row map[string]any) error
 	// Relations replaces the compiled catalog. Production leaves it nil.
 	Relations []recordrelations.Relation
 }
@@ -59,6 +64,7 @@ func (r *Records) requests(tc tools.ToolContext) *shell.RecordRequestHost {
 			return recordcommits.Admission{Admit: c.admit, Approve: c.approve}
 		},
 		Applied: func(record recordcommits.Record) { noteWrites(tc.Effects.Out, record) },
+		Ended:   func(record recordcommits.Record) { noteEnd(tc.Effects.Out, record) },
 		OnOutcomeNotices: func(res recordcommits.CallOutcomeNoticesResult) {
 			attachOutcomeNotices(tc, res)
 		},
@@ -72,17 +78,40 @@ func noteWrites(out *tools.ToolInvocationOut, record recordcommits.Record) {
 	if out == nil {
 		return
 	}
-	for _, part := range []*recordcommits.Outcome{record.CommitOutcome, record.EndOutcome} {
-		if part == nil || part.Status != recordcommits.StatusApplied {
-			continue
-		}
-		for i := range part.Rows {
-			if part.Rows[i].Changed {
-				out.RecordWritten(string(part.Rows[i].Relation))
+	noteRows(out, record.CommitRequests, record.CommitOutcome)
+	notePlanProgress(out, record)
+}
+
+// noteRows states which relations one part of a commit wrote in, and by which
+// operations. Apply returns one result for each request, in order.
+func noteRows(out *tools.ToolInvocationOut, requests []recordrelations.WriteRequest, part *recordcommits.Outcome) {
+	if part == nil || part.Status != recordcommits.StatusApplied {
+		return
+	}
+	for i := range part.Rows {
+		if part.Rows[i].Changed {
+			out.RecordWritten(string(part.Rows[i].Relation))
+			if i < len(requests) {
+				out.RecordOperation(requests[i].Operation)
 			}
 		}
 	}
-	notePlanProgress(out, record)
+}
+
+// noteEnd states what the end part of a commit wrote and what it did to the turn.
+func noteEnd(out *tools.ToolInvocationOut, record recordcommits.Record) {
+	part := record.EndOutcome
+	if out == nil || part == nil || part.Status != recordcommits.StatusApplied {
+		return
+	}
+	noteRows(out, record.EndRequests, part)
+	for i, request := range record.EndRequests {
+		if request.Turn == recordrelations.TurnContinues || i >= len(part.Rows) {
+			continue
+		}
+		row := part.Rows[i]
+		out.SetTurnEffect(tools.TurnEffect{Kind: request.Turn, Operation: request.Operation, RowID: row.RowID, JobID: row.JobID})
+	}
 }
 
 // notePlanProgress states what a commit did for the plan, as update_progress
@@ -166,12 +195,34 @@ func (c *recordCommit) admit(ctx context.Context, requests []recordrelations.Wri
 		if err := reach.Refuses(relations[i], request, writeMode(tc)); err != nil {
 			return nil, err
 		}
+		if err := c.askRules(ctx, request); err != nil {
+			return nil, err
+		}
 	}
 	preparers := make(map[string]recordcommits.Preparer, len(r.writes.Preparers))
 	for service, preparer := range r.writes.Preparers {
 		preparers[service] = preparer(tc)
 	}
 	return preparers, nil
+}
+
+// askRules has the rules judge a request by its operation and its values. It
+// runs for every declared operation, whatever its approval says, and before
+// anything is prepared or shown to a person.
+func (c *recordCommit) askRules(ctx context.Context, request recordrelations.WriteRequest) error {
+	_, op, ok := recordrelations.OperationOf(c.r.writes.Relations, request)
+	if !ok {
+		return fmt.Errorf("record write names unknown operation %q", request.Operation)
+	}
+	if c.r.writes.Rules == nil {
+		return toolpolicy.ErrRulesUnavailable
+	}
+	row := recordrelations.CloneRow(request.Before)
+	if row == nil {
+		row = map[string]any{}
+	}
+	maps.Copy(row, recordrelations.CloneRow(request.Values))
+	return refusedRequest(request, c.r.writes.Rules(ctx, c.tc.Identity.SessionID, op, row))
 }
 
 // approve applies the person's approval rules to each request. The requests of one commit that need a person are one card,

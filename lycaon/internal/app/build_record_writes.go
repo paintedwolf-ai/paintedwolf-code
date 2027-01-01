@@ -56,6 +56,7 @@ func (b *serveBuilder) bindRecordWrites(workers *worker.WorkerRows) error {
 		Store:     b.sessions.Records,
 		Profiles:  b.execution.Host.Boundary,
 		Current:   b.sessions.Manager.ToolContext.Current,
+		Rules:     b.sessions.Manager.Coordinator.Guards.BeforeRow,
 		Preparers: map[string]func(tools.ToolContext) recordcommits.Preparer{},
 		Minters: map[recordrelations.Name]func(context.Context, string) (int64, error){
 			recordrelations.Plan:       b.boards.Progress.MintItem,

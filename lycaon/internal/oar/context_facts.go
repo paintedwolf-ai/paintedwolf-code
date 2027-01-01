@@ -4,6 +4,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/llm/failure"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -41,7 +42,7 @@ func (f *InvocationFacts) ResolvedClasses() toolcontract.InvocationClasses {
 		return toolcontract.InvocationClasses{}
 	}
 	if !f.compiledClassesSet || f.compiledClassesTool != f.Tool {
-		f.compiledClasses = toolcontract.InvocationClassesOf(f.Tool)
+		f.compiledClasses = recordrelations.InvocationClassesOf(f.Tool)
 		f.compiledClassesTool = f.Tool
 		f.compiledClassesSet = true
 	}

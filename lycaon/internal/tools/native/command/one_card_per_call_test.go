@@ -989,6 +989,7 @@ func TestWholeCommandAnswerHoldsForRecordWrites(t *testing.T) {
 			bench.Open()
 			af.Runtime.Executor.Records.SetWrites(toolexecution.RecordWrites{
 				Store: bench.Store, Relations: recordcommitstest.Relations(), Profiles: boundary,
+				Rules:   recordcommitstest.NoRules,
 				Current: func(_ context.Context, call tools.ToolContext) (tools.ToolContext, error) { return call, nil },
 			})
 			inner := af.Runtime.Owners

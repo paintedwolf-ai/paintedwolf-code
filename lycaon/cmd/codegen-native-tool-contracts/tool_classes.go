@@ -77,7 +77,6 @@ func renderToolClasses(b *bytes.Buffer, cfg nativemanifest.Config, rows []native
 		b.WriteString(",\n")
 	}
 	renderUnlistedClasses(b, cfg.RetiredToolClasses, "retired")
-	renderUnlistedClasses(b, cfg.OperationClasses, "record write")
 	b.WriteString("}\n\n")
 	b.WriteString("var compiledClassMembers = map[Class][]string{\n")
 	for _, class := range classes {
