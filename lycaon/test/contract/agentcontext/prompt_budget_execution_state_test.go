@@ -22,9 +22,13 @@ func measureExecutionStateBlock(ctx context.Context, renderer *prompts.InjectRen
 				receipt.Status, receipt.Invoked, receipt.Failure = api.InvocationStatusCompleted, new(true), nil
 				receipt.SourceVerdict, receipt.SourceRevision, receipt.SourceRootDigest = "failed", strings.Repeat("a", 64), strings.Repeat("b", 64)
 			}
+			var program *api.CommandProgramReceipt
+			if tool == "command" {
+				program = &api.CommandProgramReceipt{ID: "program-" + id, ParentReceiptID: id, State: api.CommandProgramStateCompleted, StatusCode: new(127)}
+			}
 			history = append(history, api.Message{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{
-				Tool: tool, ToolCallID: id, AssistantMessageID: fmt.Sprintf("batch-%d", i), Invocation: receipt,
-				ToolArgs: map[string]any{"command": strings.Repeat("c", 254), "path": strings.Repeat("p", 254), "cwd": "."},
+				Tool: tool, ToolCallID: id, AssistantMessageID: fmt.Sprintf("batch-%d", i), Invocation: receipt, CommandProgram: program,
+				ToolArgs: map[string]any{"verification": tool == "command", "command": strings.Repeat("c", 254), "path": strings.Repeat("p", 254), "cwd": "."},
 			}})
 		}
 	}

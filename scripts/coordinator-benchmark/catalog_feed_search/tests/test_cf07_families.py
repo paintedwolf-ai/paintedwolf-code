@@ -671,7 +671,7 @@ class TestCF07G03AndG04Controls(unittest.TestCase):
                 self.assertEqual((roots[0] / "unreadable_secret.txt").stat().st_mode & 0o777, 0)
                 stdout = "01_first.txt:alpha first\n"
                 return _make_call(stdout=stdout, status_code=2, stderr="unreadable or missing",
-                                  model_msg='{"status":2,"source_verdict":"failed"}\nCommand stderr:\n' + stdout)
+                                  model_msg='{"status":2}\nCommand stderr:\n' + stdout)
             first = len(commands) == 1
             partial = "03_unvisited.txt" in command
             code = "GREP_REGEX_UNSUPPORTED" if " -P " in command and not partial else "GREP_MATCH_BUDGET"
@@ -699,7 +699,7 @@ class TestCF07G03AndG04Controls(unittest.TestCase):
         inc02 = report["incident_replays"]["G03-INC-02"]
         self.assertTrue(inc02["reproduced"])
         for probe in ("rg_probe", "grep_probe"):
-            self.assertTrue(inc02[probe]["model_visibility"]["model_sees_source_verdict_failed"])
+            self.assertTrue(inc02[probe]["model_visibility"]["model_sees_status_2"])
         self.assertFalse(roots[0].exists())
 
     def test_g04_runner_compares_warm_replay_and_scoped_editor_results(self) -> None:
@@ -866,12 +866,11 @@ class TestCF07G03AndG04Controls(unittest.TestCase):
             status_code=2,
             stdout="01_first.txt:alpha first\n",
             stderr="rg: unreadable: Permission denied\n",
-            model_msg='{"status":2} Command stderr:\nrg: unreadable\n01_first.txt:alpha first\n{"source_verdict":"failed"}',
+            model_msg='{"status":2} Command stderr:\nrg: unreadable\n01_first.txt:alpha first\n',
         )
         vis = inspect_model_facing_completeness(inc02)
         self.assertTrue(vis["model_sees_status_2"])
-        self.assertTrue(vis["model_sees_source_verdict_failed"])
-        self.assertEqual(vis["disposition"], "model_notified_failed_verdict_despite_completed_transport")
+        self.assertEqual(vis["disposition"], "model_notified_failed_status_despite_completed_transport")
 
     def test_g04_independent_route_controls_and_strict_gap_scoping(self) -> None:
         ref = {("src/a.txt", 2)}

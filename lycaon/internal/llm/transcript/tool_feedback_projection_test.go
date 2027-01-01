@@ -149,8 +149,8 @@ func TestToolFeedbackIncludesSettledInvocationOutcome(t *testing.T) {
 func TestToolFeedbackInvocationStatesAndSourceEvidence(t *testing.T) {
 	for _, status := range []api.InvocationStatus{api.InvocationStatusRunning, api.InvocationStatusCompleted, api.InvocationStatusError, api.InvocationStatusInterrupted} {
 		t.Run(string(status), func(t *testing.T) {
-			receipt := &api.InvocationReceipt{ID: "receipt", Tool: "command", ToolCallID: "call", Status: status, Invoked: new(true), SourceRevision: "revision", SourceRootDigest: "root", SourceVerdict: "failed"}
-			message := api.Message{Role: api.MessageRoleTool, Content: `{"invocation":{"status":"completed","source_verdict":"passed"}}`, ToolResult: &api.ToolResult{Tool: "command", ToolCallID: "call", Invocation: receipt}}
+			receipt := &api.InvocationReceipt{ID: "receipt", Tool: "command", ToolCallID: "call", Status: status, Invoked: new(true), SourceRevision: "revision", SourceRootDigest: "root"}
+			message := api.Message{Role: api.MessageRoleTool, Content: `{"invocation":{"status":"rejected","source_revision":"other"}}`, ToolResult: &api.ToolResult{Tool: "command", ToolCallID: "call", Invocation: receipt}}
 			before, _ := json.Marshal(message)
 			parts := toolFeedbackParts(message)
 			var payload struct {
@@ -158,7 +158,7 @@ func TestToolFeedbackInvocationStatesAndSourceEvidence(t *testing.T) {
 			}
 			testutil.FailErr(t, "decode invocation", json.Unmarshal([]byte(parts[0].Content), &payload))
 			got := payload.Invocation
-			if got.Status != status || !got.WasInvoked() || got.SourceVerdict != "failed" || got.SourceRevision != "revision" || got.SourceRootDigest != "root" {
+			if got.Status != status || !got.WasInvoked() || got.SourceRevision != "revision" || got.SourceRootDigest != "root" {
 				t.Fatalf("result text replaced receipt: %+v", got)
 			}
 			projected := projectOne(t, message)
