@@ -6,6 +6,14 @@ import "github.com/lycaon/lycaon/internal/oarcore"
 
 // Declared OAR fact keys generated from the effective engine declaration.
 var (
+	KeyLeftOutAsked                             = NewFactKey[[]string]("paintedwolf.left_out_asked", oarcore.TypeListString)
+	KeyLeftOutDenied                            = NewFactKey[[]string]("paintedwolf.left_out_denied", oarcore.TypeListString)
+	KeyLeftOutMore                              = NewFactKey[bool]("paintedwolf.left_out_more", oarcore.TypeBool)
+	KeyNavigationMethod                         = NewFactKey[string]("paintedwolf.navigation_method", oarcore.TypeString)
+	KeyNavigationPending                        = NewFactKey[bool]("paintedwolf.navigation_pending", oarcore.TypeBool)
+	KeyRefusedPathRules                         = NewFactKey[[]string]("paintedwolf.refused_path_rules", oarcore.TypeListString)
+	KeyRefusedRecoveryPaths                     = NewFactKey[[]string]("paintedwolf.refused_recovery_paths", oarcore.TypeListString)
+	KeyRefusedRulePaths                         = NewFactKey[[]string]("paintedwolf.refused_rule_paths", oarcore.TypeListString)
 	KeyActionHostResourceDenials                = NewFactKey[[]string]("paintedwolf.action_host_resource_denials", oarcore.TypeListString)
 	KeyActiveCount                              = NewFactKey[string]("paintedwolf.active_count", oarcore.TypeString)
 	KeyActiveReadCount                          = NewFactKey[int64]("paintedwolf.active_read_count", oarcore.TypeInt)
