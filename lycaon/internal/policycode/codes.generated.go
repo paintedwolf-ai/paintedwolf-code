@@ -22,9 +22,7 @@ var (
 	AskUserCompareOptions                       = Code{"ASK_USER_COMPARE_OPTIONS", api.ToolResultUiVisibilityBenign}
 	AskUserDuringCitationRepair                 = Code{"ASK_USER_DURING_CITATION_REPAIR", api.ToolResultUiVisibilityBenign}
 	AskUserInheritedBlueprintForbidden          = Code{"ASK_USER_INHERITED_BLUEPRINT_FORBIDDEN", api.ToolResultUiVisibilityBenign}
-	AskUserMidBatch                             = Code{"ASK_USER_MID_BATCH", api.ToolResultUiVisibilityBenign}
 	AskUserNoActiveRun                          = Code{"ASK_USER_NO_ACTIVE_RUN", api.ToolResultUiVisibilityBenign}
-	AskUserOperationConflict                    = Code{"ASK_USER_OPERATION_CONFLICT", api.ToolResultUiVisibilityBenign}
 	AskUserOptionsForbidden                     = Code{"ASK_USER_OPTIONS_FORBIDDEN", api.ToolResultUiVisibilityBenign}
 	AskUserOptionsRequired                      = Code{"ASK_USER_OPTIONS_REQUIRED", api.ToolResultUiVisibilityBenign}
 	AskUserOptionsTooMany                       = Code{"ASK_USER_OPTIONS_TOO_MANY", api.ToolResultUiVisibilityBenign}
@@ -125,6 +123,7 @@ var (
 	CompleteLegCoverageInvalid                  = Code{"COMPLETE_LEG_COVERAGE_INVALID", api.ToolResultUiVisibilityBenign}
 	CompleteLegResultNotEarlier                 = Code{"COMPLETE_LEG_RESULT_NOT_EARLIER", api.ToolResultUiVisibilityBenign}
 	CompleteLegReviewAssignmentMissing          = Code{"COMPLETE_LEG_REVIEW_ASSIGNMENT_MISSING", api.ToolResultUiVisibilityBenign}
+	CompleteLegRoundDelivered                   = Code{"COMPLETE_LEG_ROUND_DELIVERED", api.ToolResultUiVisibilityBenign}
 	CompleteLegStatusRequired                   = Code{"COMPLETE_LEG_STATUS_REQUIRED", api.ToolResultUiVisibilityBenign}
 	ContentApplyRejected                        = Code{"CONTENT_APPLY_REJECTED", api.ToolResultUiVisibilityBenign}
 	CoordinationRecordsProfileRequired          = Code{"COORDINATION_RECORDS_PROFILE_REQUIRED", api.ToolResultUiVisibilityBenign}
@@ -287,9 +286,6 @@ var (
 	MeasureSelectorInvalid                      = Code{"MEASURE_SELECTOR_INVALID", api.ToolResultUiVisibilityBenign}
 	MeasureSelectorsBounds                      = Code{"MEASURE_SELECTORS_BOUNDS", api.ToolResultUiVisibilityBenign}
 	MeasureSelectorsRequired                    = Code{"MEASURE_SELECTORS_REQUIRED", api.ToolResultUiVisibilityBenign}
-	MessageCoordinatorAddressedSession          = Code{"MESSAGE_COORDINATOR_ADDRESSED_SESSION", api.ToolResultUiVisibilityBenign}
-	MessageCoordinatorNoWorker                  = Code{"MESSAGE_COORDINATOR_NO_WORKER", api.ToolResultUiVisibilityBenign}
-	MessageCoordinatorReplyUnknown              = Code{"MESSAGE_COORDINATOR_REPLY_UNKNOWN", api.ToolResultUiVisibilityBenign}
 	MetadataTargetHardLinked                    = Code{"METADATA_TARGET_HARD_LINKED", api.ToolResultUiVisibilityBenign}
 	MidTurnNoteArtifactUnknown                  = Code{"MID_TURN_NOTE_ARTIFACT_UNKNOWN", api.ToolResultUiVisibilityBenign}
 	MidTurnNoteEvidenceUnreadable               = Code{"MID_TURN_NOTE_EVIDENCE_UNREADABLE", api.ToolResultUiVisibilityBenign}
@@ -309,6 +305,7 @@ var (
 	MoveNotFound                                = Code{"MOVE_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	MovePathDenied                              = Code{"MOVE_PATH_DENIED", api.ToolResultUiVisibilityBenign}
 	MoveSymlinkEscape                           = Code{"MOVE_SYMLINK_ESCAPE", api.ToolResultUiVisibilityBenign}
+	NoteReplyUnknown                            = Code{"NOTE_REPLY_UNKNOWN", api.ToolResultUiVisibilityBenign}
 	OperationAddressedSessionOnly               = Code{"OPERATION_ADDRESSED_SESSION_ONLY", api.ToolResultUiVisibilityBenign}
 	OptionalProtectedReadWithheld               = Code{"OPTIONAL_PROTECTED_READ_WITHHELD", api.ToolResultUiVisibilityBenign}
 	OrchestratePostureNoPlanWriter              = Code{"ORCHESTRATE_POSTURE_NO_PLAN_WRITER", api.ToolResultUiVisibilityNormal}
@@ -332,7 +329,6 @@ var (
 	OverlayPromotePreviewStale                  = Code{"OVERLAY_PROMOTE_PREVIEW_STALE", api.ToolResultUiVisibilityNormal}
 	OverlayPromoteResolutionsRequired           = Code{"OVERLAY_PROMOTE_RESOLUTIONS_REQUIRED", api.ToolResultUiVisibilityBenign}
 	OverlayPromoteSessionMismatch               = Code{"OVERLAY_PROMOTE_SESSION_MISMATCH", api.ToolResultUiVisibilityBenign}
-	OverlayPromoteSpill                         = Code{"OVERLAY_PROMOTE_SPILL", api.ToolResultUiVisibilityBenign}
 	OverlayPromoteTargetMismatch                = Code{"OVERLAY_PROMOTE_TARGET_MISMATCH", api.ToolResultUiVisibilityBenign}
 	OverlayPromoteTargetUnavailable             = Code{"OVERLAY_PROMOTE_TARGET_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	OverlayRebaseConflict                       = Code{"OVERLAY_REBASE_CONFLICT", api.ToolResultUiVisibilityBenign}
@@ -542,6 +538,7 @@ var (
 	SpecPostureStateForbidden                   = Code{"SPEC_POSTURE_STATE_FORBIDDEN", api.ToolResultUiVisibilityNormal}
 	SpecPostureStubRequired                     = Code{"SPEC_POSTURE_STUB_REQUIRED", api.ToolResultUiVisibilityNormal}
 	SpecPostureUnresolved                       = Code{"SPEC_POSTURE_UNRESOLVED", api.ToolResultUiVisibilityNormal}
+	SpendLimitHoldsWorkers                      = Code{"SPEND_LIMIT_HOLDS_WORKERS", api.ToolResultUiVisibilityBenign}
 	SshAgentIdentitiesRequested                 = Code{"SSH_AGENT_IDENTITIES_REQUESTED", api.ToolResultUiVisibilityBenign}
 	SshAgentUnavailable                         = Code{"SSH_AGENT_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	SshHostKeyChanged                           = Code{"SSH_HOST_KEY_CHANGED", api.ToolResultUiVisibilityBenign}
@@ -654,7 +651,6 @@ var (
 	WorkerProgramsLeftRunning                   = Code{"WORKER_PROGRAMS_LEFT_RUNNING", api.ToolResultUiVisibilityNormal}
 	WorkerReportRequired                        = Code{"WORKER_REPORT_REQUIRED", api.ToolResultUiVisibilityBenign}
 	WorkerResultStatusMissing                   = Code{"WORKER_RESULT_STATUS_MISSING", api.ToolResultUiVisibilityNormal}
-	WorkerRoundCanceled                         = Code{"WORKER_ROUND_CANCELED", api.ToolResultUiVisibilityBenign}
 	WorkerScoutNoSurveyEvidence                 = Code{"WORKER_SCOUT_NO_SURVEY_EVIDENCE", api.ToolResultUiVisibilityBenign}
 	WorkerSpendLimitReached                     = Code{"WORKER_SPEND_LIMIT_REACHED", api.ToolResultUiVisibilityBenign}
 	WorkerSummaryNoArtifact                     = Code{"WORKER_SUMMARY_NO_ARTIFACT", api.ToolResultUiVisibilityBenign}

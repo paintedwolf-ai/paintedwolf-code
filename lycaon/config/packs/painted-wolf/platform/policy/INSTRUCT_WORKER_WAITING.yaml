@@ -2,14 +2,12 @@ spec_version: "1.0"
 id: INSTRUCT_WORKER_WAITING
 kind: schema
 on: tool.rejected
-selector:
-  tools:
-    - instruct_worker
+selector: {}
 requires_facts: [paintedwolf.next_steps, paintedwolf.rejection_code, paintedwolf.worker, paintedwolf.worker_run_paused]
 when: paintedwolf.rejection_code == "INSTRUCT_WORKER_WAITING"
 effect: block
 x-paintedwolf-category: recoverable
-x-paintedwolf-emit: guard:instruct_worker
+x-paintedwolf-emit: guard:tool
 message: '{% if paintedwolf.worker_run_paused %}The worker is held; its workflow run is paused.{% else %}The worker has not started; it is waiting on a prerequisite.{% endif %}'
 what: '{% if paintedwolf.worker_run_paused %}The worker is held; its workflow run is paused.{% else %}The worker has not started; it is waiting on a prerequisite.{% endif %}'
 cause: '{% if paintedwolf.worker_run_paused %}A paused run starts no worker.{% else %}Its prerequisite has not delivered and landed yet.{% endif %}'
@@ -21,11 +19,11 @@ x-paintedwolf-scenarios:
     vars:
       session_role: coordinator
       worker: parser-fix
-      tool: instruct_worker
+      tool: command
       worker_run_paused: false
   - id: run_paused
     vars:
       session_role: coordinator
       worker: parser-fix
-      tool: instruct_worker
+      tool: command
       worker_run_paused: true

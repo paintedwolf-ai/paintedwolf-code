@@ -1,14 +1,10 @@
 steps:
-  - tool: "task"
-    args:
-      scope.mode: "read"
-    say: "For read-only survey or review, use {% if load %}{{ load }}, then {% endif %}{{ call }} with a read-only profile."
-  - tool: "task"
-    args:
-      agent_type: "{{ paintedwolf.agent_type }}"
-      scope.mode: "write"
-    say: "For file edits or host mutations, {% if load %}call {{ load }}, then {% endif %}pass `scope.mode: write` on {{ call }}. Optional paths may guide focus."
-  - tool: "instruct_worker"
-    args:
-      agent_type: "{{ paintedwolf.agent_type }}"
-    say: "When switching an eligible worker to a mutation-capable profile between rounds, {% if load %}call {{ load }}, then {% endif %}use {{ call }} (scope follows the agent)."
+  - record: "workers"
+    set: {name: "NAME", agent_type: "AGENT", scope: {mode: "read"}, brief: {goal: "GOAL", done_when: ["WHEN IT IS DONE"]}}
+    say: "For read-only survey or review, use {% if load %}{{ load }}, then {% endif %}{{ call }} with an agent that only reads."
+  - record: "workers"
+    set: {name: "NAME", agent_type: "{{ paintedwolf.agent_type }}", scope: {mode: "write"}, brief: {goal: "GOAL", done_when: ["WHEN IT IS DONE"]}}
+    say: "For file edits or host mutations, use {% if load %}{{ load }}, then {% endif %}{{ call }}. Optional `paths` in the scope may guide focus."
+  - record: "instructions"
+    set: {worker_id: "WORKER", text: "WHAT TO DO", agent_type: "{{ paintedwolf.agent_type }}"}
+    say: "To move an eligible worker to a mutation-capable agent between rounds, use {% if load %}{{ load }}, then {% endif %}{{ call }} (scope follows the agent)."

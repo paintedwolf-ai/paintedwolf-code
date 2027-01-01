@@ -104,6 +104,9 @@ func vocabulary() (recordrelations.Vocabulary, error) {
 		return recordrelations.Vocabulary{}, err
 	}
 	v := recordrelations.Vocabulary{Owners: map[string]bool{}, Tools: map[string]bool{}, HasCard: func(tool string) bool { return toolpresentation.Label(tool) != "" }, EvidenceKinds: map[string]bool{}}
+	for _, owner := range tools.RowOwners {
+		v.Owners[owner] = true
+	}
 	for tool, owner := range tools.Owner {
 		v.Owners[owner] = true
 		v.Tools[tool] = true

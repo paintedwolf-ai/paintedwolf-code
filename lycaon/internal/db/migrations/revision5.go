@@ -69,7 +69,7 @@ func Revision5() Step {
 		DeclaredVocabularyLists(), DraftStepVisibility(), WorkerChangeSummary(), ScanFindingLedgerView(), JournalDiscriminators(),
 		WorkerRoundSettlement(), WorkerStoppingAndBounds(), WorkerParentGenerations(), PendingCompactionEnrichment(), CheckpointDecisionStamps(), QueueHolds(),
 		PromotionRecoveryState(), WorkerReplyRequests(), WorkerAssignmentState(), ScanPassRequiredRoots(), SourceHistoryEpoch(), ProcessRuns(), WorkerHoldReasons(), WorkerIsolatedWorkspace(), WorkflowPausedChildID(),
-		sqlPart(workerRoundChangesSQL, 0), sqlPart(turnContinuationHandoffSQL, 0), sqlPart(fullPassWorkflowEntrySQL, 0), sqlPart(undecidedWorkerOverlaysSQL, recoveryStorageWriteBytes), workerOutcomeReceipts(), sqlPart(scanWorkerSourceSQL, 0), sqlPart(dropSessionTitleIndexesSQL, 0), sqlPart(landingUndoneSQL, 0), DocumentEntries(), QuestionLedgers(), RecordCommits(), WorkerStartSources(), ReservationRoots(), sqlPart(workerJobRootsSQL, 0), OwedResults(), InvocationReceiptInvoked())
+		sqlPart(workerRoundChangesSQL, 0), sqlPart(turnContinuationHandoffSQL, 0), sqlPart(fullPassWorkflowEntrySQL, 0), sqlPart(undecidedWorkerOverlaysSQL, recoveryStorageWriteBytes), workerOutcomeReceipts(), sqlPart(scanWorkerSourceSQL, 0), sqlPart(dropSessionTitleIndexesSQL, 0), sqlPart(landingUndoneSQL, 0), DocumentEntries(), QuestionLedgers(), RecordCommits(), WorkerStartSources(), ReservationRoots(), sqlPart(workerJobRootsSQL, 0), OwedResults(), InvocationReceiptInvoked(), WorkerDeliveries(), ResultDecisions())
 }
 
 func composeStep(step Step, parts ...Part) Step {

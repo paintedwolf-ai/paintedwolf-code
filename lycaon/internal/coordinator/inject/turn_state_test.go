@@ -133,7 +133,7 @@ func TestTurnStateRosterRendersEveryState(t *testing.T) {
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "LoadToolProfiles", err)
 	stateTools := map[string][]string{
-		"asking":     {"answer_decision"},
+		"asking":     nil,
 		"delivered":  {"preview_overlay", "promote_overlay", "reject_overlay", "shelve_overlay", "instruct_worker"},
 		"failed":     {"instruct_worker"},
 		"idle":       {"instruct_worker"},

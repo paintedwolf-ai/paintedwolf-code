@@ -329,7 +329,7 @@ func pickProgressGatedTool(cell AuthCell) string {
 func (h *Harness) runContentOutputHook(ctx context.Context, cells []AuthCell, emit func(FiredOutcome)) {
 	obsVariants := []oar.ContentObservation{
 		{TextAction: actionenvelope.Observation{Tools: []string{"recall", "read", "command"}, Fenced: true}},
-		{TextAction: actionenvelope.Observation{Tools: []string{"ask_user", "task", "command"}, Fenced: false}},
+		{TextAction: actionenvelope.Observation{Tools: []string{"web_search", "task", "command"}, Fenced: false}},
 		{TextAction: actionenvelope.Observation{Tools: []string{"nonexistent_tool"}, Fenced: true}},
 	}
 	cleanObs := oar.ContentObservation{Segments: []oar.ContentSegment{{Content: "Done.", Role: "assistant", Origin: "model", Authority: "none", TrustTier: "trusted"}}}

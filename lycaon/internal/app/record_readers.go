@@ -263,6 +263,9 @@ func (r recordReaders) bindCoordination(ctx context.Context, tctx tools.ToolCont
 	if r.boards != nil && r.boards.Findings != nil {
 		deps.Findings = r.boards.Findings
 	}
+	if r.sessions != nil && r.sessions.Store != nil {
+		deps.Deliveries = r.sessions.Store.Deliveries
+	}
 	if r.boards != nil && r.boards.Progress != nil && !top.IsWorker {
 		deps.Plan, deps.CheckContent = r.boards.Progress, checkContent(r.host.Boundary, tctx)
 	}
@@ -270,6 +273,9 @@ func (r recordReaders) bindCoordination(ctx context.Context, tctx tools.ToolCont
 		if capabilities := r.security.Capabilities(); capabilities != nil {
 			deps.Secrets = capabilities
 		}
+	}
+	if r.workers != nil && r.workers.Merge != nil && r.stored != nil && !top.IsWorker {
+		deps.Results = appResultSource{merge: r.workers.Merge, results: r.workers.Ops, stored: r.stored.ResultDecisions}
 	}
 	if roster := r.newWorkerRosterSource(tctx.Identity.ProjectID, rootSession); roster != nil {
 		deps.Workers = roster

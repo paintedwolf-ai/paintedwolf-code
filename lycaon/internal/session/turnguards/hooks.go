@@ -14,7 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/session/closeouts"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
-	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/spawn"
@@ -34,17 +33,32 @@ func (m *Service) BeforeTool(
 	return m.beforeTool(ctx, sess, history, tool, args, nil)
 }
 
-// BeforeWorkerRow applies to a row that starts a worker what BeforeTool applies
-// to a task call. starting are the workers that the same commit starts before it.
+// BeforeWorkerRow judges a row that starts a worker. starting are the workers
+// that the same commit starts before it.
 func (m *Service) BeforeWorkerRow(ctx context.Context, sessionID string, args map[string]any, starting []api.WorkerTask) error {
+	return m.beforeRow(ctx, sessionID, startWorkerRow, args, starting)
+}
+
+// BeforeInstructionRow judges a row that instructs a worker.
+func (m *Service) BeforeInstructionRow(ctx context.Context, sessionID string, args map[string]any) error {
+	return m.beforeRow(ctx, sessionID, instructWorkerRow, args, nil)
+}
+
+// The record operations that give a worker work.
+const (
+	startWorkerRow    = "workers.insert"
+	instructWorkerRow = "instructions.insert"
+)
+
+func (m *Service) beforeRow(ctx context.Context, sessionID, operation string, args map[string]any, starting []api.WorkerTask) error {
 	sess, err := m.store.Get(ctx, sessionID)
 	if err != nil {
 		return err
 	}
 	// Only a wait reads the history.
-	_, blocked, err := m.beforeTool(ctx, sess, nil, toolcontract.ToolTask, args, starting)
+	_, blocked, err := m.beforeTool(ctx, sess, nil, operation, args, starting)
 	if err == nil && blocked {
-		err = errors.New("a worker start was stopped without a reason")
+		err = errors.New(operation + " was stopped without a reason")
 	}
 	return err
 }
@@ -58,7 +72,7 @@ func (m *Service) beforeTool(
 	starting []api.WorkerTask,
 ) (string, bool, error) {
 	var identity workeradmission.TaskIdentity
-	if tool == "task" && sess != nil {
+	if tool == startWorkerRow && sess != nil {
 		var err error
 		identity, err = m.taskIdentities.Resolve(ctx, sess.ID, args)
 		if err != nil {
@@ -75,7 +89,7 @@ func (m *Service) beforeTool(
 		return "", blocked, err
 	}
 	implState := m.state.ForSession(ctx, sess)
-	if tool == "task" && implState.WorkflowUnread != nil {
+	if tool == startWorkerRow && implState.WorkflowUnread != nil {
 		return "", false, implState.WorkflowUnread
 	}
 	surfaceID := m.surface.PromptTurnSurfaceID(sess.ID)
@@ -98,7 +112,7 @@ func (m *Service) beforeTool(
 		guard.ObserveProgressMissingBeforeDispatch(sess, progressState.Missing, tool, reviewLoopActive, gc)
 		guard.ObserveProgressReconciliationBeforeDispatch(sess, progressState.OpenSteps, tool, closureBaseline, closureArmed, gc)
 		guard.ObserveCoordinatorBatchPhaseTool(sess, tool, implState, m.Batch.TurnGuard(sess.ID), gc)
-		guard.ObserveCoordinatorSynthesisWrapupTool(surfaceID, tool, tools.ToolOffered(ctx, tool), gc)
+		guard.ObserveCoordinatorSynthesisWrapupTool(surfaceID, tool, offered(ctx, tool), gc)
 		return workeradmission.ObserveTaskDispatch(ctx, guardDeps, sess, identity, gc)
 	}); skip || err != nil {
 		if reject != nil {
@@ -107,6 +121,15 @@ func (m *Service) beforeTool(
 		return "", skip, err
 	}
 	return "", false, nil
+}
+
+// offered reports whether the turn offers a tool, or for a row the command that
+// writes it. What a row may do is its grant.
+func offered(ctx context.Context, tool string) bool {
+	if tool == startWorkerRow || tool == instructWorkerRow {
+		tool = toolcontract.ToolCommand
+	}
+	return tools.ToolOffered(ctx, tool)
 }
 
 func (m *Service) BeforeFinish(
@@ -141,7 +164,14 @@ func (m *Service) BeforeFinish(
 	if sess.IsWorkerChild() {
 		return m.ToolPolicy.FinishBlock(ctx, sess, func(gc *oar.GuardContext) error {
 			if invokeAllowed {
-				if _, _, accepted := workercompletion.AcceptedWorkerReport(history, workercontext.Job(ctx)); workercontext.Job(ctx) == "" || !accepted {
+				delivered := false
+				if job := workercontext.Job(ctx); job != "" {
+					var err error
+					if _, delivered, err = m.deliveries.Get(ctx, job); err != nil {
+						return err
+					}
+				}
+				if !delivered {
 					gc.Rejection.RejectObservation = "worker_report_required"
 				}
 			}

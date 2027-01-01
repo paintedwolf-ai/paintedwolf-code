@@ -39,7 +39,6 @@ import (
 	workflowcomposition "github.com/lycaon/lycaon/internal/workflow/composition"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowdrafts "github.com/lycaon/lycaon/internal/workflow/drafts"
-	workflowinputs "github.com/lycaon/lycaon/internal/workflow/inputs"
 	workflowpersistence "github.com/lycaon/lycaon/internal/workflow/persistence"
 	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
 	workflowruntime "github.com/lycaon/lycaon/internal/workflow/runtime"
@@ -114,9 +113,6 @@ func setupContextualToolsFixtureFull(t *testing.T, posture api.SessionPosture, c
 	}
 	if err := workflowphases.RegisterTransitionTool(rt.Registry, workflowMgr.Phases); err != nil {
 		testutil.FailErr(t, "workflowphases.RegisterTransitionTool failed", err)
-	}
-	if err := workflowinputs.RegisterAskUserTool(rt.Registry, workflowMgr.Asks, rt.Boundary); err != nil {
-		testutil.FailErr(t, "workflowinputs.RegisterAskUserTool failed", err)
 	}
 	planDeps := plantest.Deps(workerrecords.New(sqlDB))
 	planDeps.Plans, planDeps.Approvals = blueprintMgr, blueprintMgr

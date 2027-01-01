@@ -79,8 +79,8 @@ func TestCoverageToolSchemaMatchesWireAndRejectsDecoderIncompatibleDrift(t *test
 	if err := tools.ValidateToolArgs(driftedRevision, revArgs); err != nil {
 		t.Fatalf("drifted revision schema should admit numeric revision, got %v", err)
 	}
-	if _, err := workercompletion.DecodeCompleteLegArgs(revArgs); err == nil {
-		t.Fatalf("DecodeCompleteLegArgs unexpectedly accepted numeric revision")
+	if _, err := workercompletion.DecodeReport(revArgs); err == nil {
+		t.Fatalf("DecodeReport unexpectedly accepted numeric revision")
 	}
 	rawReviewBytes, err := json.Marshal(revArgs["coverage_review"])
 	if err != nil {
@@ -118,8 +118,8 @@ func TestCoverageToolSchemaMatchesWireAndRejectsDecoderIncompatibleDrift(t *test
 	if err := tools.ValidateToolArgs(driftedObligations, oblArgs); err != nil {
 		t.Fatalf("drifted obligations schema should admit integer obligations, got %v", err)
 	}
-	if _, err := workercompletion.DecodeCompleteLegArgs(oblArgs); err == nil {
-		t.Fatalf("DecodeCompleteLegArgs unexpectedly accepted integer obligations")
+	if _, err := workercompletion.DecodeReport(oblArgs); err == nil {
+		t.Fatalf("DecodeReport unexpectedly accepted integer obligations")
 	}
 	rawOblBytes, err := json.Marshal(oblArgs["coverage_review"])
 	if err != nil {
@@ -158,8 +158,8 @@ func TestCoverageToolSchemaMissingOptionalAndNarrowingControls(t *testing.T) {
 	if err := tools.ValidateToolArgs(completeMeta.ArgsSchema, validNoObligations); err != nil {
 		t.Fatalf("valid payload without optional obligations rejected by schema: %v", err)
 	}
-	if _, err := workercompletion.DecodeCompleteLegArgs(validNoObligations); err != nil {
-		t.Fatalf("valid payload without optional obligations rejected by DecodeCompleteLegArgs: %v", err)
+	if _, err := workercompletion.DecodeReport(validNoObligations); err != nil {
+		t.Fatalf("valid payload without optional obligations rejected by DecodeReport: %v", err)
 	}
 	rawBytes, err := json.Marshal(validNoObligations["coverage_review"])
 	if err != nil {

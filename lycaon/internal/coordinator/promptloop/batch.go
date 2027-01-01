@@ -129,6 +129,7 @@ type toolCallOutcome struct {
 	toolMsg            api.Message
 	presentation       toolPresentation
 	taskCommitted      bool
+	operations         []string
 	handleEligible     bool
 	deliveries         []tools.SourceDeliveryTag
 	taskMessageID      string
@@ -189,6 +190,7 @@ func (l *toolBatch) toolContextForCall(ctx context.Context, sess *api.Session, b
 	refreshed.Turn.WorkflowRunID = base.Turn.WorkflowRunID
 	refreshed.Turn.TurnToolPlan = base.Turn.TurnToolPlan
 	refreshed.Turn.CitationRepair = base.Turn.CitationRepair
+	refreshed.Turn.SpendWindDown = base.Turn.SpendWindDown
 	refreshed.Turn.TurnWorkerRoster = tools.TurnWorkerRoster{
 		Known:      base.Turn.TurnWorkerRoster.Known,
 		Unreadable: base.Turn.TurnWorkerRoster.Unreadable,
@@ -308,7 +310,8 @@ func (l *toolBatch) executeToolCallsInTurn(
 	st *promptLoopTurnState,
 ) (toolBatchOutcome, error) {
 	result := toolBatchOutcome{history: history}
-	if st != nil && st.spendSoftStopGranted {
+	baseToolCtx.Turn.SpendWindDown = st != nil && st.spendSoftStopGranted
+	if baseToolCtx.Turn.SpendWindDown {
 		toolCalls = filterSpendSoftStopToolCalls(toolCalls)
 	}
 	toolCalls = reorderToolBatchExecution(l.Context.Deps.Tools, toolCalls)
@@ -400,7 +403,7 @@ func (l *toolBatch) executeToolCallsInTurn(
 		baseImplLoaded = st.turnImplStateLoaded
 	}
 	for _, run := range partitionToolBatchRuns(l.Context.Deps.Tools, toolCalls) {
-		waiting, err := l.Control.instructionWaiting(ctx, st, run[0].Name)
+		waiting, err := l.Control.instructionWaiting(ctx, st)
 		if err != nil {
 			return result, err
 		}
@@ -442,7 +445,7 @@ func (l *toolBatch) executeToolCallsInTurn(
 		if err != nil {
 			return result, err
 		}
-		if slices.ContainsFunc(outcomes, func(out toolCallOutcome) bool { return native.EndsTurn(out.toolName, out.toolMsg.ToolResult) }) {
+		if slices.ContainsFunc(outcomes, func(out toolCallOutcome) bool { return native.EndsTurn(out.toolMsg.ToolResult) }) {
 			return stopBatch(nil)
 		}
 		parked, err := l.Control.hostHITLParked(ctx, sessionID, startHolds)
@@ -504,7 +507,7 @@ func (l *toolBatch) executeSingleToolCallInBatch(
 	if err != nil {
 		return true, err
 	}
-	result.turnTools = l.settleToolRow(ctx, sess, sessionID, out.toolName, out.toolMsg.ToolResult, result.turnTools, st)
+	result.turnTools = l.settleToolRow(ctx, sess, sessionID, out.toolName, out.operations, out.toolMsg.ToolResult, result.turnTools, st)
 	if out.taskCommitted {
 		result.taskEnqueuedThisTurn++
 	}
@@ -513,7 +516,7 @@ func (l *toolBatch) executeSingleToolCallInBatch(
 		return true, err
 	}
 	ends := out.breakToolLoop || loopwake.ParkedCompletionEndsCycle(out.completion) ||
-		native.EndsTurn(out.toolName, out.toolMsg.ToolResult)
+		native.EndsTurn(out.toolMsg.ToolResult)
 	if !ends {
 		if ends, err = l.Control.hostHITLParked(ctx, sessionID, startHolds); err != nil {
 			*result, err = stopBatch(err)
@@ -563,10 +566,10 @@ func (l *turnControl) hostHITLParked(ctx context.Context, sessionID string, hold
 }
 
 // instructionWaiting reports an instruction to the worker that came after the
-// request these calls answer. A report still goes out: settlement opens the
-// next round for the instruction.
-func (l *turnControl) instructionWaiting(ctx context.Context, st *promptLoopTurnState, tool string) (bool, error) {
-	if l == nil || l.Deps.WorkerInstructionWaiting == nil || st == nil || st.workerJobID == "" || tool == toolcontract.ToolCompleteLeg {
+// request these calls answer. A worker's last request still delivers:
+// settlement opens the next round for the instruction.
+func (l *turnControl) instructionWaiting(ctx context.Context, st *promptLoopTurnState) (bool, error) {
+	if l == nil || l.Deps.WorkerInstructionWaiting == nil || st == nil || st.workerJobID == "" || st.proseFinish {
 		return false, nil
 	}
 	waiting, err := l.Deps.WorkerInstructionWaiting(ctx, st.workerJobID)
@@ -655,6 +658,7 @@ func (l *toolBatch) runConcurrentToolBatch(
 				toolMsg:           out.toolMsg,
 				presentation:      out.presentation,
 				taskCommitted:     out.taskCommitted,
+				operations:        out.operations,
 				handleEligible:    out.handleEligible,
 				deliveries:        out.deliveries,
 				taskMessageID:     out.toolMsg.ID,
@@ -720,12 +724,11 @@ func (l *toolBatch) syncAssistantToolCallsOnStore(
 }
 
 // announceToolAskAfterCommit adds the question card after its tool row is durable.
-func (l *toolBatch) announceToolAskAfterCommit(ctx context.Context, sessionID, toolName string, result *api.ToolResult) {
+func (l *toolBatch) announceToolAskAfterCommit(ctx context.Context, sessionID string, result *api.ToolResult) {
 	if l == nil || l.Projection.Deps.AnnouncePendingToolAsk == nil {
 		return
 	}
-	parked := result != nil && result.TurnEffect != nil && result.TurnEffect.Kind == api.TurnEffectKindParks
-	if !parked && toolName != toolcontract.ToolAskUser {
+	if result == nil || result.TurnEffect == nil || result.TurnEffect.Kind != api.TurnEffectKindParks {
 		return
 	}
 	l.Projection.Deps.AnnouncePendingToolAsk(ctx, sessionID)
@@ -738,6 +741,7 @@ type singleToolOutcome struct {
 	presentation   toolPresentation
 	completion     *api.ToolCompletion
 	taskCommitted  bool
+	operations     []string
 	handleEligible bool
 	// deliveries states what each source read covered, for the row's tags.
 	deliveries    []tools.SourceDeliveryTag
@@ -761,6 +765,9 @@ func (l *toolBatch) executeOneToolCall(
 	limits settings.SessionLimits,
 	proseTurn bool,
 ) singleToolOutcome {
+	if proseTurn {
+		toolCtx.Source.AskMode, toolCtx.Turn.Closing = true, true
+	}
 	ctx, _ = withToolOccurrenceContext(ctx, sess, toolCtx)
 	if proseTurn && !workerProseAllowsTool(sess, tc.Name) {
 		return l.refuseToolCall(tc, assistantMessageID, l.Tools.rejectToolOccurrence(ctx, sess, tc, toolCtx, policycode.ToolInvokeProseTurn, nil))
@@ -832,8 +839,8 @@ func (l *toolBatch) executeOneToolCall(
 		toolMsg:           toolMsg,
 		presentation:      run.presentation(toolOrigin, tc.Name),
 		completion:        run.captures.completion,
-		breakToolLoop:     tc.Name == toolcontract.ToolAskUser && run.succeeded(),
-		taskCommitted:     run.startedWorker(tc.Name),
+		taskCommitted:     run.startedWorker(),
+		operations:        run.captures.operations,
 		handleEligible:    sess != nil && toolEvidenceEligible(run, tc.Name, tc.Args),
 		deliveries:        run.captures.sourceDeliveries,
 		planItemCompleted: run.captures.planItemCompleted,

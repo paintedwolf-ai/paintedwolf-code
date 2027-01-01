@@ -375,6 +375,9 @@
       "paintedwolf.can_command_stop": [
         "paintedwolf.next_steps"
       ],
+      "paintedwolf.cited_handle_ranges": [
+        "paintedwolf.citation_faults"
+      ],
       "paintedwolf.can_edit": [
         "paintedwolf.can_command"
       ],
@@ -906,6 +909,12 @@
       "source_history": [
         "command"
       ],
+      "task": [
+        "command"
+      ],
+      "worker_cancel": [
+        "command"
+      ],
       "chmod": [
         "command"
       ],
@@ -1025,13 +1034,13 @@
         "command"
       ],
       "request_budget": [
-        "complete_leg"
+        "command"
       ],
       "extend_worker_budget": [
-        "worker_cancel"
+        "command"
       ],
       "decline_worker_budget": [
-        "worker_cancel"
+        "command"
       ],
       "delegate_init": [
         "plan_from_blueprint"
@@ -1041,7 +1050,7 @@
         "fanout_plan"
       ],
       "delegate_dispatch": [
-        "task"
+        "command"
       ],
       "delegate_status": [
         "pack_board"
@@ -1105,6 +1114,27 @@
         "command"
       ],
       "held_stop": [
+        "command"
+      ],
+      "complete_leg": [
+        "command"
+      ],
+      "ask_user": [
+        "command"
+      ],
+      "request_decision": [
+        "command"
+      ],
+      "answer_decision": [
+        "command"
+      ],
+      "preview_overlay": [
+        "command"
+      ],
+      "promote_overlay": [
+        "command"
+      ],
+      "reject_overlay": [
         "command"
       ],
       "handoff_reserve": [

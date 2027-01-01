@@ -37,7 +37,7 @@ const (
 )
 
 // truncationCodes are the receipts a fitted result may carry.
-var truncationCodes = []policycode.Code{policycode.ToolOutputTruncated, policycode.ToolOutputSpillCapped, policycode.ToolSurveyByteClamped, policycode.OverlayPromoteSpill}
+var truncationCodes = []policycode.Code{policycode.ToolOutputTruncated, policycode.ToolOutputSpillCapped, policycode.ToolSurveyByteClamped}
 
 // refusalCodes are the typed refusals a result past its limits may earn.
 var refusalCodes = []policycode.Code{policycode.ToolResultTooLarge, policycode.ToolOutputSpillCapExceeded, policycode.ToolOutputSpillUnavailable}

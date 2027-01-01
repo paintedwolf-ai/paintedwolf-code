@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -204,7 +205,7 @@ func (l *toolInvocations) rejectToolOccurrence(ctx context.Context, sess *api.Se
 		data["results_pending"] = toolCtx.Turn.ResultsPending
 		data["direct_work_returns"] = toolCtx.Turn.DirectWorkReturns
 		if _, exists := data["can_task"]; !exists {
-			data["can_task"] = reach.Status("task") == toolreach.Callable
+			data["can_task"] = reach.WritesRecord("workers.insert")
 		}
 	}
 	if code == policycode.ToolNotOffered {
@@ -385,14 +386,12 @@ func (l *toolInvocations) toolResultMessage(toolName, toolCallID, assistantMessa
 	}
 }
 
-func isTaskToolName(tool string) bool {
-	return toolcontract.IsClass(tool, toolcontract.ClassTaskDispatch)
-}
-
-// startedWorker reports whether a task call started its worker, whatever became
-// of its output.
-func (t toolInvocation) startedWorker(tool string) bool {
-	return isTaskToolName(tool) && t.captures.dispatch != nil && strings.TrimSpace(t.captures.dispatch.WorkerID) != ""
+// startedWorker reports whether the call started a worker, whatever became of
+// its output.
+func (t toolInvocation) startedWorker() bool {
+	return slices.ContainsFunc(t.captures.operations, func(operation string) bool {
+		return toolcontract.IsClass(operation, toolcontract.ClassTaskDispatch)
+	})
 }
 
 func (l *toolInvocations) overlayIntegrateRejectEndsToolLoop(

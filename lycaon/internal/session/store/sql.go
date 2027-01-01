@@ -12,8 +12,10 @@ import (
 	"github.com/lycaon/lycaon/internal/people/peoplestore"
 	"github.com/lycaon/lycaon/internal/scopedstore"
 	"github.com/lycaon/lycaon/internal/session/promptstate"
+	"github.com/lycaon/lycaon/internal/session/resultdecisions"
 	"github.com/lycaon/lycaon/internal/session/store/checkpointrefs"
 	"github.com/lycaon/lycaon/internal/session/store/completioncues"
+	"github.com/lycaon/lycaon/internal/session/workerdeliveries"
 	"github.com/lycaon/lycaon/internal/visual"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -86,6 +88,9 @@ type Repositories struct {
 	Evidence       EvidenceRepository
 	Rewind         RewindRepository
 	Checkpoints    *checkpointrefs.Store
+	Deliveries     *workerdeliveries.Store
+	// ResultDecisions are the attempts to land, reject or shelve worker changes.
+	ResultDecisions *resultdecisions.Store
 }
 
 func mutationShard(id string) uint {
@@ -141,16 +146,18 @@ func NewSQL(database db.ReadHandle) *Repositories {
 	transcript := &sqlTranscript{core: core}
 	return &Repositories{
 		core: core, People: core.peopleStore,
-		Sessions:       &sqlSessions{core: core},
-		Transcript:     transcript,
-		Compaction:     &sqlCompaction{core: core},
-		Turns:          &sqlTurns{core: core},
-		CompletionCues: completioncues.New(database),
-		Submissions:    &sqlSubmissions{core: core},
-		Attachments:    &sqlAttachmentBlobs{core: core},
-		Evidence:       &sqlEvidence{core: core},
-		Rewind:         &sqlRewind{core: core},
-		Checkpoints:    checkpointrefs.New(database),
+		Sessions:        &sqlSessions{core: core},
+		Transcript:      transcript,
+		Compaction:      &sqlCompaction{core: core},
+		Turns:           &sqlTurns{core: core},
+		CompletionCues:  completioncues.New(database),
+		Submissions:     &sqlSubmissions{core: core},
+		Attachments:     &sqlAttachmentBlobs{core: core},
+		Evidence:        &sqlEvidence{core: core},
+		Rewind:          &sqlRewind{core: core},
+		Checkpoints:     checkpointrefs.New(database),
+		Deliveries:      workerdeliveries.New(database),
+		ResultDecisions: resultdecisions.New(database),
 	}
 }
 

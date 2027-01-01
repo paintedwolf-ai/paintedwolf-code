@@ -62,7 +62,6 @@ var readerScalarBehavioralFamily = map[string]string{
 	"has_file_tools":                      "derived_capability",
 	"recall_may_widen":                    "derived_capability",
 	"can_orient":                          "derived_capability",
-	"can_ask_user_secret":                 "derived_capability",
 	"can_name_secret_variable":            "derived_capability",
 	"can_command_external_selector":       "derived_capability",
 	"can_command_verify":                  "derived_capability",

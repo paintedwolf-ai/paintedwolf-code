@@ -202,7 +202,10 @@ type Deps struct {
 	VisibleRoots      map[string]bool
 	ReviewAssignments map[string]bool
 
-	Workers  WorkerRosterSource
+	Workers    WorkerRosterSource
+	Deliveries DeliverySource
+	// Results is nil for a worker, which decides on nobody's result.
+	Results  ResultSource
 	Overlays OverlaySource
 	Findings findings.Store
 	// Plan is nil for a worker, which has no plan of its own.
@@ -227,9 +230,20 @@ func Bind(target *recordrelations.Readers, deps Deps) {
 	if deps.Workers != nil {
 		target.Workers = deps.readWorkers
 		target.WorkerRounds = deps.readWorkerRounds
+		target.Notes = deps.readNotes
+		target.Instructions = deps.readInstructions
 		target.WorkerReports = deps.readWorkerReports
 		target.WorkerPaths = deps.readWorkerPaths
 		target.PathReservations = deps.readPathReservations
+	}
+	if deps.Deliveries != nil {
+		target.Deliveries = deps.readDeliveries
+	}
+	if deps.Results != nil {
+		target.ResultChanges = recordrelations.CompleteReader(deps.readResultChanges)
+		target.Landings = recordrelations.CompleteReader(deps.readLandings)
+		target.Rejections = recordrelations.CompleteReader(deps.readRejections)
+		target.Shelvings = recordrelations.CompleteReader(deps.readShelvings)
 	}
 	if deps.Overlays != nil {
 		target.OverlayPaths = deps.readOverlayPaths

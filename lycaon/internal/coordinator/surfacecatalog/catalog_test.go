@@ -41,7 +41,7 @@ func TestBundledInvestigateLoadsEveryCapabilityItNames(t *testing.T) {
 			t.Fatalf("implement_investigate loadable tools lack %s", want)
 		}
 	}
-	for _, floor := range []string{"command", "task", "answer_decision", "worker_cancel", "wait", "request_tools"} {
+	for _, floor := range []string{"command", "task", "worker_cancel", "wait", "request_tools"} {
 		if !contains(row.Floor, floor) {
 			t.Fatalf("implement_investigate floor lacks %s", floor)
 		}

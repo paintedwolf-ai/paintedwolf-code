@@ -240,7 +240,7 @@ func (f *replayFixture) mountHostServices() {
 	policy.SetPipeline(pipeline)
 	closeoutSvc := closeouts.New(f.sessionStore.Sessions)
 	f.workerState.SetProgress(f.progressStore)
-	f.guards = turnguards.New(f.sessionStore.Sessions, policy, nil, nil, f.workerState, nil, nil, nil, nil, closeoutSvc, nil, nil)
+	f.guards = turnguards.New(f.sessionStore.Sessions, f.sessionStore.Deliveries, policy, nil, nil, f.workerState, nil, nil, nil, nil, closeoutSvc, nil, nil)
 	f.guards.SetProgress(f.progressStore)
 
 	status := execution.NewStatus(f.sessionStore.Sessions, f.sessionStore.Transcript)
@@ -689,7 +689,7 @@ func TestContinuityReplay_ColdRestartCompactionAndGenuineHold(t *testing.T) {
 		t.Fatalf("cold restart + compaction must preserve parked worker and 2 pending rows, got %+v", disp)
 	}
 
-	// Genuine human ask_user hold must park with SleepHoldPendingAsk, not idle-after-host.
+	// Genuine question to the person must park with SleepHoldPendingAsk, not idle-after-host.
 	f.pendingUserAsk = true
 	f.settlement.Begin(f.sess.ID)
 	testutil.FailErr(t, "finish turn with pending ask", f.settlement.Finish(ctx, f.sess.ID, false, true, ""))

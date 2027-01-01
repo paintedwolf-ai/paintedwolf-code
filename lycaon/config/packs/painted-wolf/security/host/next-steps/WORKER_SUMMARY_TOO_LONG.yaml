@@ -1,3 +1,4 @@
 steps:
-  - tool: "complete_leg"
-    say: "Call {% if load %}{{ load }}, then {% endif %}{{ call }} with a shorter brief."
+  - record: "deliveries"
+    set: {leg_status: "complete", summary: "A SHORTER SUMMARY"}
+    say: "Write the row again with {% if load %}{{ load }}, then {% endif %}{{ call }} and the same status and other columns."

@@ -236,29 +236,17 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 	}
 	lanes := workerLanes(b)
 	b.workerRuntime.Queue.Branches.SetWorkerLanes(lanes)
-	taskDeps := taskToolDeps(b)
-	taskDeps.Lanes = lanes
-	taskDeps.Reviews = workerOps
-	taskDeps.Coordination = workerOps.Coordination
-	b.sessions.Manager.Coordinator.Guards.SetTaskIdentityResolver(taskDeps.IdentityResolver())
+	starts := startDeps(b)
+	starts.Lanes = lanes
+	starts.Reviews = workerOps
+	starts.Coordination = workerOps.Coordination
+	b.sessions.Manager.Coordinator.Guards.SetTaskIdentityResolver(starts.IdentityResolver())
 	b.sessions.Manager.Coordinator.Guards.SetAskInstructionCheck(workerOps.CheckAskInstruction)
 	if b.workflows != nil && b.workflows.Manager != nil {
 		b.workflows.Manager.Verdicts.WorkerJobsSettled = workerOps.Reader.Records.SettledJobs
 		b.workflows.Manager.Verdicts.OnVerdictWorkersAccounted = workerOps.AccountVerdictJobs
 	}
-	if err := worker.RegisterTaskTool(b.execution.Host.Registry, taskDeps); err != nil {
-		return fmt.Errorf("task tool: %w", err)
-	}
-	if err := worker.RegisterAnswerDecisionTool(b.execution.Host.Registry, worker.AnswerDecisionToolDeps{
-		Answer: b.boards.AnswerDecision, Workers: workerOps,
-	}); err != nil {
-		return fmt.Errorf("answer_decision tool: %w", err)
-	}
-	if err := worker.RegisterWorkerTools(b.execution.Host.Registry, worker.WorkerToolDeps{
-		Lanes: lanes, Ops: workerOps, Queue: b.workerRuntime.Queue, Tasks: b.workerRuntime.Tasks, Workers: b.worker.cfg, Plan: b.workerRuntime.Plan, Workflow: b.workflows.Manager.Fanout, ComposePrompt: b.composeWorkerAssignment,
-	}); err != nil {
-		return fmt.Errorf("worker tools: %w", err)
-	}
+	b.boards.DecisionAnswers.Workers = workerOps
 	b.execution.Host.Boundary.SetMergeReconcileAllowlister(promotionstate.ConflictWrites{Previews: b.sessions.Manager.Promotion, ReadTask: b.workerRuntime.Tasks.ReadTask})
 	workerMergeSvc := &worker.MergeService{
 		Lanes: lanes, Queue: b.workerRuntime.Tasks, Branches: b.workerRuntime.Queue.Branches, Store: b.workerRuntime.Promotions, Workspace: b.workerRuntime.Workspace,
@@ -271,6 +259,7 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 		DataDir: b.storage.Directory, Accounted: b.sessions.Manager.Coordinator.ProgressClosure.Release,
 	}
 	workerMergeSvc.Evidence = worker.SourceEvidenceContext{
+		Deliveries:  b.storage.Sessions.Deliveries,
 		Workspaces:  b.sessions.Manager.Workers.Workspaces,
 		JobMessages: b.storage.Sessions.Transcript.GetWorkerJobMessages,
 		SourceRuns:  b.sessions.Manager.Verification.WorkerSourceRuns,
@@ -281,7 +270,7 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 			return b.sessions.Manager.Verification.SourceVerifyCommand(ctx, task.WorkspacePath)
 		},
 	}
-	b.workerRuntime.Merge = workerMergeSvc
+	b.workerRuntime.Merge, b.workerRuntime.Ops = workerMergeSvc, workerOps
 	if err := b.registerRecovery(bootrecovery.Entry{
 		// Reconcile database and worktree state under the lease after graph wiring.
 		Name: "worker-merge-applies", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,
@@ -289,29 +278,36 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 	}); err != nil {
 		return err
 	}
-	cancelDeps := worker.CancelToolDeps{
-		Cancel:  b.workerRuntime.Cancel,
-		Workers: workerOps,
+	if err := b.registerRecovery(bootrecovery.Entry{
+		// What became of a decision is known once its commit and its landing are settled.
+		Name: "result-decisions", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,
+		After: []string{"record-commits", "worker-merge-applies"},
+		Run:   b.storage.Sessions.ResultDecisions.SettleLeft,
+	}); err != nil {
+		return err
 	}
-	if err := worker.RegisterWorkerCancelTool(b.execution.Host.Registry, cancelDeps); err != nil {
-		return fmt.Errorf("worker_cancel tool: %w", err)
+	rounds := &worker.NextRounds{
+		Lanes: lanes, Ops: workerOps, Queue: b.workerRuntime.Queue, Tasks: b.workerRuntime.Tasks, Workers: b.worker.cfg,
+		Plan: b.workerRuntime.Plan, Workflow: b.workflows.Manager.Fanout, ComposePrompt: b.composeWorkerAssignment,
 	}
-	guard := func(ctx context.Context, sessionID string, args map[string]any, earlier []wire.WorkerTask) error {
-		if err := validateWorkerRowTask(b.sessions.Manager.Catalog.ViewForSessionID(ctx, sessionID), args); err != nil {
-			return err
-		}
-		return b.sessions.Manager.Coordinator.Guards.BeforeWorkerRow(ctx, sessionID, args, earlier)
+	stops := worker.StopDeps{Cancel: b.workerRuntime.Cancel, Workers: workerOps}
+	guards := b.sessions.Manager.Coordinator.Guards
+	guard := worker.RowGuard{
+		Start: func(ctx context.Context, sessionID string, args map[string]any, earlier []wire.WorkerTask) error {
+			if err := validateWorkerStart(b.sessions.Manager.Catalog.ViewForSessionID(ctx, sessionID), args); err != nil {
+				return err
+			}
+			return guards.BeforeWorkerRow(ctx, sessionID, args, earlier)
+		},
+		Instruct: guards.BeforeInstructionRow,
 	}
-	if err := b.bindRecordWrites(worker.NewWorkerRows(taskDeps, cancelDeps, b.workerRuntime.Queue, guard)); err != nil {
+	decided := &worker.ResultDecisionRows{Store: b.storage.Sessions.ResultDecisions, Merge: workerMergeSvc, Results: workerOps}
+	rows := worker.NewWorkerRows(starts, stops, b.workerRuntime.Queue, rounds, guard)
+	rows.OnStart(b.sessions.Manager.Coordinator.Batch.TaskEnqueued)
+	if err := b.bindRecordWrites(rows, decided); err != nil {
 		return err
 	}
 	b.sessions.Manager.ProjectControl.SetOpenChanges(workerMergeSvc)
-	if err := worker.RegisterOverlayTools(b.execution.Host.Registry, worker.OverlayToolDeps{
-		Merge:   workerMergeSvc,
-		Results: workerOps,
-	}); err != nil {
-		return fmt.Errorf("overlay tools: %w", err)
-	}
 	if err := tools.ValidateBootToolClaimsHonest(b.execution.Host.Registry); err != nil {
 		return fmt.Errorf("boot tool claims: %w", err)
 	}
@@ -339,17 +335,16 @@ func workerLanes(b *serveBuilder) *worker.WorkerLanes {
 	return lanes
 }
 
-// taskToolDeps wires the task tool to the queue, the workflow's planned legs,
-// and the worker assignment prompt.
-func taskToolDeps(b *serveBuilder) worker.TaskToolDeps {
-	return worker.TaskToolDeps{
+// startDeps wires worker starts to the queue, the workflow's planned legs, and
+// the worker assignment prompt.
+func startDeps(b *serveBuilder) worker.StartDeps {
+	return worker.StartDeps{
 		Queue:         b.workerRuntime.Queue,
 		Tasks:         b.workerRuntime.Tasks,
 		Agents:        b.agents.Registry,
 		Workers:       b.worker.cfg,
 		Workflow:      b.workflows.Manager.Fanout,
 		WorkflowWork:  b.workflows.Manager.Fanout.WorkflowWork,
-		TaskReceipt:   b.workerRuntime.Tasks.TaskReceipt,
 		WorkerRecords: b.boards.WorkerRecords,
 		Plan:          b.workerRuntime.Plan,
 		HeadSHA:       b.git.mgr,

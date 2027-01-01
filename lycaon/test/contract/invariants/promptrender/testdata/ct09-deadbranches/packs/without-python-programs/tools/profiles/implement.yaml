@@ -2,6 +2,8 @@ id: implement
 description: Implementer with Portable Python command programs and yq denied
 command_effects: [read_only, mutation, external_exec, network_egress]
 command_tokens: [session-owned-process-control]
+record_write_operations:
+  - decision_requests.insert
 tools:
   recall: sticky
   restore_version: sticky
@@ -14,7 +16,6 @@ tools:
   pack_board: sticky
   read_findings: sticky
   read_review: sticky
-  request_decision: sticky
   message_coordinator: sticky
   web_search: true
   fetch_url: true

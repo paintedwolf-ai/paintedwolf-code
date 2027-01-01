@@ -158,9 +158,9 @@ func seedWorkerRound(
 }
 
 func wireRealAffordances(state *workeroutcomes.State, reader workerops.Reader) {
-	state.SetWorkerAffordances(func(ctx context.Context, sessionID string, requestedAt time.Time) (workeroutcomes.AffordanceSnapshot, error) {
+	state.SetWorkerAffordances(func(ctx context.Context, sessionID string) (workeroutcomes.AffordanceSnapshot, error) {
 		actor := workerrecords.Actor{SessionID: sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: sessionID}
-		aff, err := reader.SessionAffordances(ctx, actor, requestedAt)
+		aff, err := reader.SessionAffordances(ctx, actor)
 		if err != nil {
 			return workeroutcomes.AffordanceSnapshot{}, err
 		}
@@ -371,8 +371,8 @@ func TestProductionInstructWorkerOneResponseBatchIntegration(t *testing.T) {
 			HostFacts: func(context.Context, *api.Session, string) (prompts.HostFacts, error) {
 				return prompts.HostFacts{Profiles: f.profiles, RootCount: 1, WebSearch: true}, nil
 			},
-			WorkerAffordances: func(ctx context.Context, s *api.Session, h []api.Message) promptloop.WorkerToolAffordances {
-				aff := outcomeState.AffordancesForSession(ctx, s, h)
+			WorkerAffordances: func(ctx context.Context, s *api.Session) promptloop.WorkerToolAffordances {
+				aff := outcomeState.AffordancesForSession(ctx, s)
 				return promptloop.WorkerToolAffordances{
 					Tools: aff.Tools,
 					Roster: tools.TurnWorkerRoster{
@@ -503,7 +503,7 @@ func verifyFailedAffordanceReadBlocksStandingInstruct(t *testing.T, ctx context.
 	standingLedger.Activate(f.sess.ID, []string{worker.InstructWorkerTool}, "keep worker control")
 
 	failingOutcomeState := workeroutcomes.NewState(workeroutcomes.StatePorts{})
-	failingOutcomeState.SetWorkerAffordances(func(context.Context, string, time.Time) (workeroutcomes.AffordanceSnapshot, error) {
+	failingOutcomeState.SetWorkerAffordances(func(context.Context, string) (workeroutcomes.AffordanceSnapshot, error) {
 		return workeroutcomes.AffordanceSnapshot{}, errors.New("store unreadable")
 	})
 	llmUnreadable := &scriptedLLM{
@@ -529,8 +529,8 @@ func verifyFailedAffordanceReadBlocksStandingInstruct(t *testing.T, ctx context.
 			HostFacts: func(context.Context, *api.Session, string) (prompts.HostFacts, error) {
 				return prompts.HostFacts{Profiles: f.profiles, RootCount: 1, WebSearch: true}, nil
 			},
-			WorkerAffordances: func(ctx context.Context, s *api.Session, h []api.Message) promptloop.WorkerToolAffordances {
-				aff := failingOutcomeState.AffordancesForSession(ctx, s, h)
+			WorkerAffordances: func(ctx context.Context, s *api.Session) promptloop.WorkerToolAffordances {
+				aff := failingOutcomeState.AffordancesForSession(ctx, s)
 				return promptloop.WorkerToolAffordances{
 					Tools: aff.Tools,
 					Roster: tools.TurnWorkerRoster{

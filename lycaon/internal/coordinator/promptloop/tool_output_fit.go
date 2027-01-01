@@ -148,9 +148,6 @@ func (l *toolBatch) fitToolOutputToProjectedWire(
 ) (singleToolOutcome, bool) {
 	frameSource := run.presentation(toolOrigin, tc.Name).source
 	effectiveMaxBytes := limits.MaxToolResultBytes
-	if tooloutput.IsOverlayPromoteTool(tc.Name) {
-		effectiveMaxBytes = tooloutput.OverlayToolResultMaxBytes(effectiveMaxBytes)
-	}
 	framing := toolOutputFraming{
 		frameSource:     frameSource,
 		wireHeaderBytes: l.toolWireProjectionOverhead(ctx, sess, tc, toolOrigin, *run, toolCtx),
@@ -230,14 +227,6 @@ func (l *toolBatch) fitMeasuredToolOutput(
 		measuredOverhead := actualWireBytes - len(run.content) - len(projected.facts.HostNote) - datamarkReserve
 		framing.wireHeaderBytes = max(framing.wireHeaderBytes+excess, measuredOverhead)
 	}
-}
-
-func deliveryLimit(limits settings.SessionLimits, toolName string) int {
-	effectiveMaxBytes := limits.MaxToolResultBytes
-	if tooloutput.IsOverlayPromoteTool(toolName) {
-		effectiveMaxBytes = tooloutput.OverlayToolResultMaxBytes(effectiveMaxBytes)
-	}
-	return effectiveMaxBytes
 }
 
 // enforceCommittedToolWireCap verifies a committed tool result still fits

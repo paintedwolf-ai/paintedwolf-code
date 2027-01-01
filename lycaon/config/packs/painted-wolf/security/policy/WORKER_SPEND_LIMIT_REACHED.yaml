@@ -20,4 +20,4 @@ x-paintedwolf-scenarios:
   - id: default
     vars:
       session_role: coordinator
-      tool: task
+      tool: command

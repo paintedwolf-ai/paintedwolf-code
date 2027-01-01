@@ -31,7 +31,6 @@ import (
 	"github.com/lycaon/lycaon/internal/repoinfo"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
-	workertools "github.com/lycaon/lycaon/internal/tools/native/workercontrol"
 	"github.com/lycaon/lycaon/internal/visualscreen"
 	"github.com/lycaon/lycaon/internal/webresearch"
 	"github.com/lycaon/lycaon/internal/worker"
@@ -58,7 +57,6 @@ type Dependencies struct {
 	GitRepoSets              *git.RepoSetCache
 	WorkersCfg               worker.WorkersConfig
 	TestSecretMatcher        *secretmatch.Matcher
-	DecodeCompleteLeg        workertools.CompleteLegDecoder
 	EnsureSecretCapabilities func() error
 }
 

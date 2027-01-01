@@ -25,7 +25,7 @@ Settings panels have one label each: **AI providers** (never bare "Providers" or
 
 ## Policy
 
-- **One name.** A concept has one functional id everywhere, such as `instruct_worker`, with no prefixed second id in rules.
+- **One name.** A concept has one functional id everywhere, such as `update_progress`, with no prefixed second id in rules.
 - **Rename in place.** Change the registry, handler and YAML together; never add a second name for the same concept.
 - **Fail closed.** Contract tests reject forbidden ids in `config/` and rule YAML. Workflow condition ids have a machine denylist, [`internal/conditions/forbidden.go`](../lycaon/internal/conditions/forbidden.go), where each refused id names its successor.
 - **No metaphors.** Ethology words such as `den`, `rally`, `scout` or `critic` are not tool or API names.

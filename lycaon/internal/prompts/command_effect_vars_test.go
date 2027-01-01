@@ -343,16 +343,8 @@ func TestPythonManagedSecretReaderMatrix(t *testing.T) {
 			for _, resolver := range []bool{false, true} {
 				for _, network := range []bool{false, true} {
 					for _, secretField := range []bool{false, true} {
-						t.Run(fmt.Sprintf("%s/offered=%t/resolver=%t/network=%t/secret_field=%t", profileID, offered, resolver, network, secretField), func(t *testing.T) {
-							names := []string{"recall", "ask_user"}
-							responseTypes := []any{"text"}
-							if secretField {
-								responseTypes = append(responseTypes, "secret")
-							}
-							schemas := map[string]map[string]any{"ask_user": {"type": "object", "properties": map[string]any{
-								"response_type": map[string]any{"type": "string", "enum": responseTypes},
-								"secret":        map[string]any{"type": "object"},
-							}}}
+						t.Run(fmt.Sprintf("%s/offered=%t/resolver=%t/network=%t/secret_question=%t", profileID, offered, resolver, network, secretField), func(t *testing.T) {
+							names := []string{"recall"}
 							if offered {
 								names = append(names, "python")
 							}
@@ -363,7 +355,7 @@ func TestPythonManagedSecretReaderMatrix(t *testing.T) {
 							profile := sandbox.ToolProfile{ID: profileID, Tools: toolSetMap(names), CommandEffects: effects}
 							host := prompts.HostFacts{Profiles: []sandbox.ToolProfile{profile}, PythonSession: toolcontract.PythonSession{HasProject: true}, PythonServices: toolcontract.PythonServices{Runtime: true, Resolver: resolver}, RootCount: 1}
 							reader, err := prompts.NewReader(host, prompts.TurnProjection{
-								ProfileID: profileID, Offered: names, ProjectedSchemas: schemas, Plan: toolsurface.Compile(names, nil),
+								ProfileID: profileID, Offered: names, Plan: toolsurface.Compile(names, nil),
 							})
 							testutil.FailErr(t, "create reader", err)
 							facts := reader.Facts()
@@ -371,13 +363,14 @@ func TestPythonManagedSecretReaderMatrix(t *testing.T) {
 							if facts["python_resolves_secrets"] != want {
 								t.Fatal("reader capability differs from request authority")
 							}
+							facts["can_write"] = map[string]bool{"user_questions_insert_secret": secretField}
 							unit, err := engine.Render(t.Context(), "units/python-managed-requests", facts)
 							testutil.FailErr(t, "render managed-secret unit", err)
 							if strings.Contains(unit, `os.environ["NAME"]`) != want {
 								t.Fatal("managed-secret sentence differs from request authority")
 							}
-							if strings.Contains(unit, "response_type: secret") != (want && secretField) {
-								t.Fatal("credential guidance does not match the accepted secret field")
+							if strings.Contains(unit, "a question for a secret") != (want && secretField) {
+								t.Fatal("credential guidance does not match whether a secret may be asked for")
 							}
 							t.Logf("rendered unit (%d bytes): %s", len(unit), unit)
 						})

@@ -438,45 +438,35 @@ func TestSkillRejectsUnknownAnyOfToolsMember(t *testing.T) {
 func TestSkillToolsOfferedForReaderDistinguishesProjectedSchemasBothOrders(t *testing.T) {
 	profiles := []sandbox.ToolProfile{{
 		ID:    "worker",
-		Tools: map[string]bool{"ask_user": true, "terminal_open": true},
+		Tools: map[string]bool{"secret_generate": true, "terminal_open": true},
 	}}
-	makeAskSchema := func(enumVals []any) map[string]any {
-		return map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"response_type": map[string]any{"type": "string", "enum": enumVals},
-				"secret":        map[string]any{"type": "object"},
-			},
-		}
+	mintSchema := func(properties map[string]any) map[string]map[string]any {
+		return map[string]map[string]any{"secret_generate": {"type": "object", "properties": properties}}
 	}
-	wideAsk, err := prompts.NewReader(prompts.HostFacts{
+	wideMint, err := prompts.NewReader(prompts.HostFacts{
 		Profiles:  profiles,
 		RootCount: 1,
 		HasGit:    true,
 		WebSearch: true,
 	}, prompts.TurnProjection{
-		ProfileID: "worker",
-		Offered:   readerDeclaredOffer(profiles, "worker", []string{"ask_user"}, map[string]bool{"ask_user": true}),
-		ProjectedSchemas: map[string]map[string]any{
-			"ask_user": makeAskSchema([]any{"text", "secret"}),
-		},
-		Declared: true,
+		ProfileID:        "worker",
+		Offered:          readerDeclaredOffer(profiles, "worker", []string{"secret_generate"}, map[string]bool{"secret_generate": true}),
+		ProjectedSchemas: mintSchema(map[string]any{"variable": map[string]any{"type": "string"}}),
+		Declared:         true,
 	})
-	testutil.FailErr(t, "wideAsk reader", err)
-	narrowAsk, err := prompts.NewReader(prompts.HostFacts{
+	testutil.FailErr(t, "wideMint reader", err)
+	narrowMint, err := prompts.NewReader(prompts.HostFacts{
 		Profiles:  profiles,
 		RootCount: 1,
 		HasGit:    true,
 		WebSearch: true,
 	}, prompts.TurnProjection{
-		ProfileID: "worker",
-		Offered:   readerDeclaredOffer(profiles, "worker", []string{"ask_user"}, map[string]bool{"ask_user": true}),
-		ProjectedSchemas: map[string]map[string]any{
-			"ask_user": makeAskSchema([]any{"text", "single_choice"}),
-		},
-		Declared: true,
+		ProfileID:        "worker",
+		Offered:          readerDeclaredOffer(profiles, "worker", []string{"secret_generate"}, map[string]bool{"secret_generate": true}),
+		ProjectedSchemas: mintSchema(map[string]any{}),
+		Declared:         true,
 	})
-	testutil.FailErr(t, "narrowAsk reader", err)
+	testutil.FailErr(t, "narrowMint reader", err)
 
 	wideTerminal, err := prompts.NewReader(prompts.HostFacts{
 		Profiles:  profiles,
@@ -525,7 +515,7 @@ func TestSkillToolsOfferedForReaderDistinguishesProjectedSchemasBothOrders(t *te
 		t.Run(order.name, func(t *testing.T) {
 			branched := skills.Skill{
 				Name: "secret-branch-" + order.name,
-				Body: "{% if can_ask_user_secret %}Collect it via `ask_user`.{% else %}Load support via `request_tools`.{% endif %}",
+				Body: "{% if can_name_secret_variable %}Mint it via `secret_generate`.{% else %}Load support via `request_tools`.{% endif %}",
 			}
 			hostRes := skills.Skill{
 				Name:     "host-res-" + order.name,
@@ -533,11 +523,11 @@ func TestSkillToolsOfferedForReaderDistinguishesProjectedSchemasBothOrders(t *te
 				Metadata: map[string]string{"host_resources": "cloud-cli"},
 			}
 			check := func(wide bool) {
-				askReader, verifyReader := narrowAsk, narrowTerminal
+				mintReader, verifyReader := narrowMint, narrowTerminal
 				if wide {
-					askReader, verifyReader = wideAsk, wideTerminal
+					mintReader, verifyReader = wideMint, wideTerminal
 				}
-				if got := toolvocab.SkillToolsOfferedForReader(branched, askReader); got != wide {
+				if got := toolvocab.SkillToolsOfferedForReader(branched, mintReader); got != wide {
 					t.Fatalf("branched offered(wide=%t) = %t, want %t", wide, got, wide)
 				}
 				if got := toolvocab.SkillToolsOfferedForReader(hostRes, verifyReader); got != wide {

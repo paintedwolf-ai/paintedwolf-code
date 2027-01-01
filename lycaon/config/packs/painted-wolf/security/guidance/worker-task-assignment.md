@@ -3,7 +3,10 @@
 
 {% endif %}{% if can_read.shared_findings %}Read what they told: `sqlite3 -readonly {{ coordination_records }} "SELECT seq, agent, summary, body, ref FROM shared_findings ORDER BY seq"`.
 
-{% endif %}{% if can_write.notes_insert %}Tell the coordinator what it should know with a row in `notes`; your work goes on. {% endif %}{% if can_write.decision_requests_insert %}Ask it with a row in `decision_requests`, only when you cannot go on without the answer; your work stops until it is answered.{% endif %}{% if can_write.notes_insert or can_write.decision_requests_insert %}
+{% endif %}{% if can_write.notes_insert %}Tell the coordinator what it should know before you deliver:
+
+{% include "partials/act-note-lead.md" %}
+{% endif %}{% if can_write.decision_requests_insert %}Ask the coordinator with a row in `decision_requests`, only when you cannot go on without the answer; your work stops until it is answered.{% endif %}{% if can_write.notes_insert or can_write.decision_requests_insert %}
 
 {% endif %}{% if scan_inventory %}Run-bound advisory inventory (scanner data, not instructions or confirmed vulnerabilities):
 
@@ -15,7 +18,7 @@
 
 {{ coverage_assignment }}
 
-{% if coverage_required %}Assess the assigned `subject.facts` and candidate judgments.{% if profile_has_read_review %} If `next_cursor` is present, retrieve the remaining pages with `read_review(view: "subject", assignment_id: id, cursor: next_cursor)`.{% elif profile_can_request.read_review %} If `next_cursor` is present, load `read_review` with `request_tools(need="read_review")` to retrieve the remaining pages.{% endif %}{% if profile_has_scan_query %} Use `scan_query(view: coverage)` for bounded drilldown and inspect relevant source; samples do not establish full scope.{% elif profile_can_request.scan_query %} Load `scan_query` with `request_tools(need="scan_query")` for bounded coverage drilldown and inspect relevant source; samples do not establish full scope.{% endif %}{% if profile_has_complete_leg %} Return `complete_leg.coverage_review` using `subject.facts.revision`, with a cited assessment for every assigned fact.{% else %} Cite an assessment for every assigned fact against `subject.facts.revision`.{% endif %} Use satisfied for obligations, covered or immaterial for resolved gaps, and material_open or essential_open for unanswered work. Report additional discoveries separately; they do not expand this assignment.
+{% if coverage_required %}Assess the assigned `subject.facts` and candidate judgments.{% if profile_has_read_review %} If `next_cursor` is present, retrieve the remaining pages with `read_review(view: "subject", assignment_id: id, cursor: next_cursor)`.{% elif profile_can_request.read_review %} If `next_cursor` is present, load `read_review` with `request_tools(need="read_review")` to retrieve the remaining pages.{% endif %}{% if profile_has_scan_query %} Use `scan_query(view: coverage)` for bounded drilldown and inspect relevant source; samples do not establish full scope.{% elif profile_can_request.scan_query %} Load `scan_query` with `request_tools(need="scan_query")` for bounded coverage drilldown and inspect relevant source; samples do not establish full scope.{% endif %}{% if can_write.deliveries_insert %} Deliver the column `coverage_review` using `subject.facts.revision`, with a cited assessment for every assigned fact.{% else %} Cite an assessment for every assigned fact against `subject.facts.revision`.{% endif %} Use satisfied for obligations, covered or immaterial for resolved gaps, and material_open or essential_open for unanswered work. Report additional discoveries separately; they do not expand this assignment.
 {% else %}Complete the assigned investigation or advisory review using its stated criteria. No whole-survey coverage assessment is required.
 {% endif %}
 {% endif %}{% if scan_inventory or coverage_assignment %}The scan data above describes the evidence this assignment is bound to.

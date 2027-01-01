@@ -81,9 +81,6 @@ func surfaceAllowsTool(plan toolsurface.Plan, surfaceID, toolName string) bool {
 
 func turnDenialCode(sess *api.Session, tc *tools.ToolContext, name string) policycode.Code {
 	turn := &tc.Turn
-	if turn.CitationRepair && name == toolcontract.ToolAskUser {
-		return policycode.AskUserDuringCitationRepair
-	}
 	allowed := surfaceAllowsTool(turn.TurnToolPlan, turn.TurnSurfaceID, name)
 	if !allowed && turn.TurnToolPlan.Compiled() && !sess.IsWorkerChild() &&
 		guard.IsCoordinatorProfile(tc.Identity.Agent) && toolcontract.MutatesContent(name) &&
@@ -229,15 +226,14 @@ func (l *promptContext) coordinatorToolsForTurnWithLoaded(
 	floor := plan
 	openWorld := plan.Immediate("request_tools")
 	mcpPlan := tools.PlanMCPTools(all, activated)
-	workerAff := l.derivedWorkerAffordances(ctx, sess, history)
+	workerAff := l.derivedWorkerAffordances(ctx, sess)
 	plan = l.compileRuntimeToolPlan(ctx, selection, plan, frame.RunContext, all, activated, mcpPlan, openWorld, sess, workerAff.Tools...)
 	plan = filterToolPlanForRootCount(plan, rootCount)
 	if ask {
 		plan = clampAskMode(plan, all)
 		if frame.RunContext.RunID == "" {
-			plan = plan.Without("ask_user", toolcontract.ToolUpdateProgress)
+			plan = plan.Without(toolcontract.ToolUpdateProgress)
 		}
-		all = ProjectAskToolMetas(all)
 	}
 	selection.withhold(plan, all)
 	plan = filterToolPlanForPermitted(plan, all, taskAllowlist, selection.decisions)
@@ -301,10 +297,6 @@ func filterToolPlanForPermitted(plan toolsurface.Plan, all []tools.ToolMeta, tas
 			decisions.Withhold(name, modelcall.ToolExcluded)
 			plan = plan.Without(name)
 		}
-	}
-	if taskAllowlist != nil && len(taskAllowlist) == 0 {
-		decisions.Withhold("task", modelcall.ToolSpawnScope)
-		plan = plan.Without("task")
 	}
 	return plan
 }
@@ -448,11 +440,11 @@ func (l *promptContext) liveResources(ctx context.Context, sess *api.Session) to
 	return l.Deps.LiveResources(ctx, sess.ID)
 }
 
-func (l *promptContext) derivedWorkerAffordances(ctx context.Context, sess *api.Session, history []api.Message) WorkerToolAffordances {
+func (l *promptContext) derivedWorkerAffordances(ctx context.Context, sess *api.Session) WorkerToolAffordances {
 	if l == nil || l.Deps.WorkerAffordances == nil || sess == nil || sess.IsWorkerChild() {
 		return WorkerToolAffordances{}
 	}
-	return l.Deps.WorkerAffordances(ctx, sess, history)
+	return l.Deps.WorkerAffordances(ctx, sess)
 }
 
 // taskSpawnAllowlistForTurn returns nil for no roster and empty for no agents.

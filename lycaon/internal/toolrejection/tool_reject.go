@@ -22,11 +22,10 @@ import (
 
 // WorkerMessageTooLarge builds the typed rejection for a worker message whose
 // framed UTF-8 byte length exceeds limit.
-func WorkerMessageTooLarge(tool, field string, bytes, limit int) *ToolReject {
+func WorkerMessageTooLarge(field string, bytes, limit int) *ToolReject {
 	return &ToolReject{
 		Code: policycode.WorkerMessageTooLarge,
 		Data: map[string]any{
-			"tool":            tool,
 			"rejection_field": field,
 			"bytes":           bytes,
 			"cap":             limit,

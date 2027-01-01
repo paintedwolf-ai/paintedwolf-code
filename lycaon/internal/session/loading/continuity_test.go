@@ -32,7 +32,7 @@ func (p staticPolicy) EvaluateInvoke(context.Context, *api.Session, string, map[
 
 func allCoordinatorTestMetas() []tools.ToolMeta {
 	names := []string{
-		"answer_decision", "ask_user", "command", "command_output",
+		"command", "command_output",
 		"fetch_url", "instruct_worker", "pack_board", "preview_overlay", "promote_overlay",
 		"python", "read_findings", "read_review", "recall", "reject_overlay",
 		"request_tools", "secret_generate", "shelve_overlay", "skills_read",
@@ -67,8 +67,8 @@ func TestTurnToolSetsPolicyFiltersFloorAndLoadableTogether(t *testing.T) {
 	if !slices.Contains(surf.Immediate, "command") || !slices.Contains(surf.Immediate, "request_tools") || !slices.Contains(surf.Immediate, "mcp_always_tool") {
 		t.Fatalf("unexpected immediate set: %v", surf.Immediate)
 	}
-	if slices.Contains(surf.Immediate, "ask_user") {
-		t.Fatalf("unpermitted floor tool ask_user leaked into immediate: %v", surf.Immediate)
+	if slices.Contains(surf.Immediate, "pack_board") {
+		t.Fatalf("unpermitted floor tool pack_board leaked into immediate: %v", surf.Immediate)
 	}
 	if slices.Contains(surf.Loadable, "web_search") || slices.Contains(surf.Authorized, "web_search") {
 		t.Fatalf("disabled web_search leaked into surface: loadable=%v auth=%v", surf.Loadable, surf.Authorized)

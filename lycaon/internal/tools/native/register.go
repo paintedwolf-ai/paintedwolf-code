@@ -22,7 +22,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/page"
 	reporttools "github.com/lycaon/lycaon/internal/tools/native/reporting"
 	"github.com/lycaon/lycaon/internal/tools/native/terminal"
-	workertools "github.com/lycaon/lycaon/internal/tools/native/workercontrol"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
@@ -193,29 +192,4 @@ func RegisterUpdateProgressTool(reg *tools.DefaultRegistry, store progress.Store
 		return fmt.Errorf("progress store required")
 	}
 	return reg.Register("update_progress", reporttools.ProgressHandler(store, reconciliation))
-}
-
-func RegisterCompleteLegTool(reg *tools.DefaultRegistry, decode workertools.CompleteLegDecoder) error {
-	if reg == nil {
-		return fmt.Errorf("registry required")
-	}
-	if decode == nil {
-		return fmt.Errorf("complete_leg decoder required")
-	}
-	return reg.Register(workertools.CompleteLegTool, workertools.CompleteLegHandler(decode))
-}
-
-// RegisterMessageCoordinatorTool registers message_coordinator.
-func RegisterMessageCoordinatorTool(reg *tools.DefaultRegistry, deps workertools.MessageCoordinatorDeps) error {
-	if reg == nil {
-		return fmt.Errorf("registry required")
-	}
-	return reg.Register(workertools.MessageCoordinatorTool, workertools.MessageCoordinatorHandler(deps))
-}
-
-func RegisterRequestDecisionTool(reg *tools.DefaultRegistry, deps workertools.RequestDecisionDeps) error {
-	if reg == nil {
-		return fmt.Errorf("registry required")
-	}
-	return reg.Register(workertools.RequestDecisionTool, workertools.DecisionHandler(deps))
 }

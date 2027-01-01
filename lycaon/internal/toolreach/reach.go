@@ -68,6 +68,7 @@ type Request struct {
 	databaseCommands    DatabaseCommands
 	redirectPublication bool
 	recordsDatabase     string
+	recordWrites        map[string]bool
 	rootDatabases       map[string]string
 	schemas             map[string]map[string]any
 	known               bool
@@ -120,6 +121,7 @@ func (r Request) WithProgramTable(table *ProgramTable) Request {
 		r.databaseCommands = nil
 		r.redirectPublication = false
 		r.recordsDatabase = ""
+		r.recordWrites = nil
 		r.rootDatabases = nil
 		return r
 	}
@@ -129,6 +131,7 @@ func (r Request) WithProgramTable(table *ProgramTable) Request {
 	r.databaseCommands = table.databaseCommands
 	r.redirectPublication = table.RedirectPublication()
 	r.recordsDatabase = table.recordsDatabase
+	r.recordWrites = table.recordWrites
 	r.rootDatabases = table.rootDatabases
 	return r
 }
@@ -194,16 +197,6 @@ func (r Request) EnumValues(tool, field string) []string {
 		}
 	}
 	return values
-}
-
-// AskUserAcceptsSecret reports whether ask_user is reachable and its projected
-// schema can request a secret response.
-func (r Request) AskUserAcceptsSecret() bool {
-	if r.Status("ask_user") == Absent {
-		return false
-	}
-	schema, ok := r.ToolSchema("ask_user")
-	return ok && toolschema.AskUserAcceptsSecret(schema)
 }
 
 // Program reports whether a native program can enter the reader's next call.
@@ -316,6 +309,11 @@ func (r Request) RecordsDatabase(relation recordrelations.Name) string {
 	return r.recordsDatabase
 }
 
+// WritesRecord reports whether this request can run the record operation now.
+func (r Request) WritesRecord(operation string) bool {
+	return r.Status(ProgramTool) == Callable && r.recordsDatabase != "" && r.recordWrites[operation]
+}
+
 // RootDatabase is the command word under which this request can query the
 // relation of one folder now, or empty when it cannot.
 func (r Request) RootDatabase(relation recordrelations.Name, rootID string) string {
@@ -371,6 +369,20 @@ func (r Request) RecordCall(statement string) (Call, bool) {
 		return Call{}, false
 	}
 	return ProgramCallWithOperands([]string{"sqlite3", "-readonly", r.recordsDatabase, statement}, []int{2})
+}
+
+// RecordWrite is the call that runs one write of the session records, from a
+// quoted heredoc so that text in it stays as written. It reports false when the
+// turn does not grant the operation.
+func (r Request) RecordWrite(operation, statement string) (Call, bool) {
+	if statement == "" || !r.WritesRecord(operation) {
+		return Call{}, false
+	}
+	call, ok := ProgramCallWithOperands([]string{"sqlite3", r.recordsDatabase, statement}, []int{1})
+	if ok {
+		call.Args = map[string]any{ProgramTool: recordrelations.SQLiteCommand(r.recordsDatabase, statement)}
+	}
+	return call, ok
 }
 
 var plainWord = regexp.MustCompile(`^[A-Za-z0-9_./:=@%+,-]+$`)

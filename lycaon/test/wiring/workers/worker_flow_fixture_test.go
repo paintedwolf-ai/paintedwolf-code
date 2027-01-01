@@ -262,5 +262,5 @@ func delivers(status, brief string) api.ToolCall {
 }
 
 func asks(question, class string) api.ToolCall {
-	return api.ToolCall{ID: uuid.NewString(), Name: "request_decision", Args: map[string]any{"question": question, "blocker_class": class}}
+	return runsOnRecords("INSERT INTO decision_requests(question, blocker_class) VALUES ('" + question + "', '" + class + "');")
 }

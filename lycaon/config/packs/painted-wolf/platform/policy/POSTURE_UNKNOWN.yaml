@@ -20,7 +20,7 @@ x-paintedwolf-scenarios:
       detail: bad args
       path: src/main.go
       profile: coordinator
-      tool: task
+      tool: command
   - id: worker_leg
     vars:
       detail: bad args

@@ -56,7 +56,6 @@ evidence_kinds:
 # by, or with why they prove nothing by themselves.
 tools:
   task:          { produces_evidence: { kind: task } }
-  instruct_worker: { produces_evidence: { kind: task } }
   read:          { produces_evidence: { kind: read } }
   grep:          { produces_evidence: { kind: grep } }
   find:          { produces_evidence: { kind: find } }
@@ -81,10 +80,6 @@ tools:
   python:        { produces_evidence: { kind: command } }
   command_output: { produces_evidence: { kind: command } }
   verify:        { produces_evidence: { kind: command } }
-  preview_overlay: { produces_evidence: { kind: overlay_receipt } }
-  promote_overlay: { produces_evidence: { kind: overlay_receipt } }
-  reject_overlay: { produces_evidence: { kind: overlay_receipt } }
-  shelve_overlay: { produces_evidence: { kind: overlay_receipt } }
   diff:          { produces_evidence: { kind: diff } }
   git_commit:    { produces_evidence: { kind: git_receipt } }
   git_restore:   { produces_evidence: { kind: git_receipt } }
@@ -133,7 +128,6 @@ tools:
   wait: { without_evidence: "Changes the host's own state, which its card shows." }
   watch: { without_evidence: "Changes the host's own state, which its card shows." }
   watch_control: { without_evidence: "Changes the host's own state, which its card shows." }
-  worker_cancel: { without_evidence: "Changes the host's own state, which its card shows." }
   fanout_plan: { without_evidence: "Changes the host's own state, which its card shows." }
   plan_from_blueprint: { without_evidence: "Changes the host's own state, which its card shows." }
   state_start: { without_evidence: "Changes the host's own state, which its card shows." }
@@ -142,15 +136,9 @@ tools:
   workflow_compose: { without_evidence: "Changes the host's own state, which its card shows." }
   workflow_compose_from_template: { without_evidence: "Changes the host's own state, which its card shows." }
   workflow_persist: { without_evidence: "Changes the host's own state, which its card shows." }
-  worker_history: { without_evidence: "Repeats what a worker or reviewer said; the sources it cites are the proof." }
   read_findings: { without_evidence: "Repeats what a worker or reviewer said; the sources it cites are the proof." }
   read_review: { without_evidence: "Repeats what a worker or reviewer said; the sources it cites are the proof." }
   record_finding: { without_evidence: "Repeats what a worker or reviewer said; the sources it cites are the proof." }
   submit_verdict: { without_evidence: "Repeats what a worker or reviewer said; the sources it cites are the proof." }
-  complete_leg: { without_evidence: "Repeats what a worker or reviewer said; the sources it cites are the proof." }
-  ask_user: { without_evidence: "Carries a person's or coordinator's words, not an observation." }
-  answer_decision: { without_evidence: "Carries a person's or coordinator's words, not an observation." }
-  request_decision: { without_evidence: "Carries a person's or coordinator's words, not an observation." }
-  message_coordinator: { without_evidence: "Carries a person's or coordinator's words, not an observation." }
   pack_board: { without_evidence: "Lists the host's own records, which the interface shows." }
   workflow_catalog_summaries: { without_evidence: "Lists the host's own records, which the interface shows." }

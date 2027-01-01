@@ -34,7 +34,7 @@ type SecretCapture func(ctx context.Context, req SecretCaptureRequest) (SecretCa
 // SecretVariableCheck validates an explicit secret variable name before prompting.
 type SecretVariableCheck func(ctx context.Context, projectID, rootSessionID, scope, variable string) (reason, holder string, ok bool, err error)
 
-// SetSecretCapture installs protected storage for secret ask_user responses.
+// SetSecretCapture installs protected storage for secret answers.
 func (m *Asks) SetSecretCapture(capture SecretCapture) {
 	if m != nil {
 		m.SecretCapture = capture
