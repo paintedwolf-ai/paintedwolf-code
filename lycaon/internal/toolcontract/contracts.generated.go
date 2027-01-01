@@ -53,10 +53,8 @@ var compiledContracts = map[string]Contract{
 	"promote_overlay":                {Owner: "worker_merge", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleJournaledMutation, Capabilities: 0},
 	"python":                         {Owner: "processes", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: 0, AskAllowed: true, DisplayOnlyArgs: []string{"purpose"}},
 	"read":                           {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true, PaginatedArguments: []string{"offset", "limit", "symbol", "ranges"}},
-	"read_findings":                  {Owner: "findings", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, AskAllowed: true},
 	"read_review":                    {Owner: "board", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, AskAllowed: true},
 	"recall":                         {Owner: "sessions", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, AskAllowed: true},
-	"record_finding":                 {Owner: "findings", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: 0, AskAllowed: true},
 	"reject_overlay":                 {Owner: "worker_merge", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: 0},
 	"render_view":                    {Owner: "visual", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: 0},
 	"request_decision":               {Owner: "checkpoints", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderTerminal, Lifecycle: LifecycleDBTransaction, Capabilities: 0, AskAllowed: true, SessionScope: SessionScopeWorkerChild},
@@ -82,7 +80,6 @@ var compiledContracts = map[string]Contract{
 	"terminal_read":                  {Owner: "terminals", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEphemeralControl, Capabilities: 0},
 	"terminal_send":                  {Owner: "terminals", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEphemeralControl, Capabilities: CapabilityHeldTerminalInput, SecretReferenceSurface: SecretSurfaceTerminal, KeystrokeArg: "input"},
 	"terminal_snapshot":              {Owner: "terminals", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEphemeralControl, Capabilities: 0},
-	"update_progress":                {Owner: "progress", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: 0, AskAllowed: true, SurveyNeutral: true},
 	"view_image":                     {Owner: "visual", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0},
 	"view_video":                     {Owner: "visual", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0},
 	"wait":                           {Owner: "loop_wake", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderTerminal, Lifecycle: LifecycleDBTransaction, Capabilities: CapabilityLoopbackConnect, AskAllowed: true},
@@ -153,10 +150,8 @@ const (
 	ToolPromoteOverlay              = "promote_overlay"
 	ToolPython                      = "python"
 	ToolRead                        = "read"
-	ToolReadFindings                = "read_findings"
 	ToolReadReview                  = "read_review"
 	ToolRecall                      = "recall"
-	ToolRecordFinding               = "record_finding"
 	ToolRejectOverlay               = "reject_overlay"
 	ToolRenderView                  = "render_view"
 	ToolRequestDecision             = "request_decision"
@@ -182,7 +177,6 @@ const (
 	ToolTerminalRead                = "terminal_read"
 	ToolTerminalSend                = "terminal_send"
 	ToolTerminalSnapshot            = "terminal_snapshot"
-	ToolUpdateProgress              = "update_progress"
 	ToolViewImage                   = "view_image"
 	ToolViewVideo                   = "view_video"
 	ToolWait                        = "wait"
@@ -208,12 +202,10 @@ const (
 	OwnerBrowser          = "browser"
 	OwnerCheckpoints      = "checkpoints"
 	OwnerFilesystem       = "filesystem"
-	OwnerFindings         = "findings"
 	OwnerGit              = "git"
 	OwnerLoopWake         = "loop_wake"
 	OwnerOutboundHttp     = "outbound_http"
 	OwnerProcesses        = "processes"
-	OwnerProgress         = "progress"
 	OwnerScans            = "scans"
 	OwnerSecrets          = "secrets"
 	OwnerSessions         = "sessions"
@@ -503,10 +495,8 @@ var compiledMultiRoot = map[string]MultiRootCapability{
 	"promote_overlay":                MultiRootNone,
 	"python":                         MultiRootCommand,
 	"read":                           MultiRootPathConsume,
-	"read_findings":                  MultiRootNone,
 	"read_review":                    MultiRootNone,
 	"recall":                         MultiRootNone,
-	"record_finding":                 MultiRootNone,
 	"reject_overlay":                 MultiRootNone,
 	"render_view":                    MultiRootNone,
 	"request_decision":               MultiRootNone,
@@ -532,7 +522,6 @@ var compiledMultiRoot = map[string]MultiRootCapability{
 	"terminal_read":                  MultiRootNone,
 	"terminal_send":                  MultiRootNone,
 	"terminal_snapshot":              MultiRootNone,
-	"update_progress":                MultiRootNone,
 	"view_image":                     MultiRootPathConsume,
 	"view_video":                     MultiRootPathConsume,
 	"wait":                           MultiRootNone,
@@ -617,6 +606,7 @@ var compiledRetirements = map[string]Retirement{
 	"process_list":                {Successors: []string{"command"}},
 	"process_signal":              {Successors: []string{"command"}},
 	"read":                        {Successors: []string{"command"}},
+	"record_finding":              {Successors: []string{"command"}},
 	"replace_lines":               {Successors: []string{"command"}},
 	"request_budget":              {Successors: []string{"complete_leg"}},
 	"stat":                        {Successors: []string{"command"}},
@@ -626,6 +616,7 @@ var compiledRetirements = map[string]Retirement{
 	"summarize":                   {Successors: []string{"command"}},
 	"surface_note":                {ContentContract: "paintedwolf.markdown_note"},
 	"survey_repo":                 {Successors: []string{"command"}},
+	"update_progress":             {Successors: []string{"command"}},
 	"verify":                      {Successors: []string{"command"}},
 	"wc":                          {Successors: []string{"command"}},
 	"workflow_user_feedback":      {ContentContract: "paintedwolf.workflow_run_context"},

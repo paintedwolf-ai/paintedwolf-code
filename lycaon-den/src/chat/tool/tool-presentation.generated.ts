@@ -61,7 +61,6 @@ export const TOOL_TITLE_FALLBACKS: Readonly<Record<string, string>> = {
   held_stop: "Held tool call",
   preview_overlay: "Worker changes",
   promote_overlay: "Worker changes",
-  read_findings: "Shared findings",
   read_review: "Review status",
   reject_overlay: "Worker changes",
   render_view: "Visual artifact",
@@ -143,7 +142,6 @@ export const TOOL_CHICKLET_TITLE_KEYS: Readonly<
   promote_overlay: [],
   python: ["script", "module", "code"],
   read: ["symbol", "path"],
-  read_findings: [],
   read_review: ["assignment_id"],
   recall: ["query"],
   record_finding: ["summary"],
@@ -309,7 +307,6 @@ export const TOOL_ACTION_LABELS: Readonly<Record<string, string>> = {
   promote_overlay: "Worker changes",
   python: "Run Python",
   read: "Read file",
-  read_findings: "Read findings",
   read_review: "Read review",
   recall: "Recall",
   record_finding: "Record finding",
@@ -457,9 +454,7 @@ export const TOOL_CHICKLET_RUNNING_LABELS: Readonly<
 export const COORDINATOR_INTERNAL_TOOLS: readonly string[] = [
   "git_status",
   "pack_board",
-  "read_findings",
   "read_review",
-  "update_progress",
 ] as const;
 
 /** Tools visible throughout execution. */
@@ -676,7 +671,6 @@ export const TOOL_ACTIVITY_PRESENTATION: Readonly<
   promote_overlay: { headline: "landing worker changes", weight: 6, role: "mutation" },
   python: { headline: "running Python", weight: 3, role: "command" },
   read: { headline: "reading files", weight: 1, role: "investigation" },
-  read_findings: { headline: "coordinating", weight: 0, role: "coordination" },
   read_review: { headline: "recording review", weight: 1, role: "coordination" },
   recall: { headline: "recalling context", weight: 1, role: "investigation" },
   record_finding: { headline: "recording review", weight: 0, role: "coordination" },
