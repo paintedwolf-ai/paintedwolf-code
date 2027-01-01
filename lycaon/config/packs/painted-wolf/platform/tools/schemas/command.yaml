@@ -5,7 +5,7 @@ description_effects:
   mutation: >-
     File creation, edits, and redirects.
   external_exec: >-
-    `CHECK | verify` records the check's verdict; `verify --help` has other forms.
+    End a command that checks the work with `| verify`. It records whether the commands piped into it passed; `verify --help` has other forms.
     Bare python and python3 use the installed interpreter on the command PATH. Installed programs and `&` jobs cannot open `tool-output/...` paths. `"$(native_path -- PATH)"`
     prints a host path and grants nothing.
   external_exec_read: >-
