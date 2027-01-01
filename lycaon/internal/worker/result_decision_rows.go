@@ -39,9 +39,6 @@ type ResultDecisionRows struct {
 	Shape func(ctx context.Context, sessionID string, columns map[string]any) error
 }
 
-// LandingSchema names the operation schema that describes a landing's columns.
-const LandingSchema = "landings_insert"
-
 var (
 	_ recordcommits.Service  = (*ResultDecisionRows)(nil)
 	_ recordcommits.Preparer = (*ResultDecisionRows)(nil)

@@ -83,3 +83,6 @@ values:
   - id: records_held
     comment: is a write that stopped while waiting for an earlier commit to settle.
     groups: [stopped]
+  - id: records_failed
+    comment: is a record change that an unexpected error in the host stopped.
+    groups: [stopped]

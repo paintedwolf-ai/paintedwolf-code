@@ -219,20 +219,12 @@ var databaseStopProducers = map[shell.ErrorKind]struct {
 		testutil.FailErr(t, "propose the earlier commit", err)
 		_, err = earlier.Prepare(t.Context(), proposal, "root", 1)
 		testutil.FailErr(t, "prepare the earlier commit", err)
-		profile := w.f.defaultProfile
-		profile.Records = []recordrelations.Kind{"session", "root", "coordination", "sandbox"}
-		profile.RecordWriteOperations = recordcommitstest.Operations()
-		w.f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return []sandbox.ToolProfile{profile} })
-		configure := w.f.Configure
-		w.f.Configure = func(tc *tools.ToolContext) {
-			configure(tc)
-			tc.Host.RecordReaders = bench.Readers()
-		}
-		w.f.Host.Executor.Records.SetWrites(toolexecution.RecordWrites{
-			Store: bench.Store, Relations: recordcommitstest.Relations(), Profiles: w.f.Boundary,
-			Rules:   recordcommitstest.NoRules,
-			Current: func(_ context.Context, tc tools.ToolContext) (tools.ToolContext, error) { return tc, nil },
-		})
+		writeRecords(w, bench, nil)
+	}},
+	shell.RecordsFailed: {script: `sqlite3 "$db/` + workspace.RecordsName + `" "INSERT INTO shared_findings(summary, body) VALUES ('later', 'text')"`, before: func(t *testing.T, w databaseWorld) {
+		bench := recordcommitstest.New(t, w.f.Session)
+		bench.Open()
+		writeRecords(w, bench, errors.New("the access of this call could not be read"))
 	}},
 	shell.Recovery: {script: `sqlite3 "$db/root.db" 'SELECT i FROM kept'`, before: func(t *testing.T, w databaseWorld) {
 		testutil.FailErr(t, "empty the saved database", os.Truncate(w.saved(t), 0))
@@ -270,6 +262,25 @@ var databaseStopProducers = map[shell.ErrorKind]struct {
 		}, declindex.FactQuery{})
 		testutil.AwaitClosed(t, "background fill running", held.reached)
 	}},
+}
+
+// writeRecords lets the program write the bench's records. unread is why the
+// host cannot read the call's access at the commit, if it cannot.
+func writeRecords(w databaseWorld, bench *recordcommitstest.Bench, unread error) {
+	profile := w.f.defaultProfile
+	profile.Records = []recordrelations.Kind{"session", "root", "coordination", "sandbox"}
+	profile.RecordWriteOperations = recordcommitstest.Operations()
+	w.f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return []sandbox.ToolProfile{profile} })
+	configure := w.f.Configure
+	w.f.Configure = func(tc *tools.ToolContext) {
+		configure(tc)
+		tc.Host.RecordReaders = bench.Readers()
+	}
+	w.f.Host.Executor.Records.SetWrites(toolexecution.RecordWrites{
+		Store: bench.Store, Relations: recordcommitstest.Relations(), Profiles: w.f.Boundary,
+		Rules:   recordcommitstest.NoRules,
+		Current: func(_ context.Context, tc tools.ToolContext) (tools.ToolContext, error) { return tc, unread },
+	})
 }
 
 // busyRoot is a root whose writer has not finished.

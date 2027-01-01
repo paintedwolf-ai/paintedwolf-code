@@ -2,7 +2,6 @@ package recordsql
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -275,10 +274,10 @@ func (t *table) writable() (recordrelations.Relation, bool) {
 func (t *table) beginRow() (recordrelations.Relation, []string, error) {
 	rel, ok := t.writable()
 	if !ok {
-		return rel, nil, errors.New("record relation is read-only")
+		return rel, nil, t.fault("record relation is read-only")
 	}
 	if t.m.statement == nil {
-		return rel, nil, errors.New("record write was not prepared")
+		return rel, nil, t.fault("record write was not prepared")
 	}
 	t.m.staging.stmtRows++
 	named := t.m.staging.statement.Columns[strings.ToLower(t.rel.object.Name)]
@@ -295,6 +294,11 @@ func (t *table) beginRow() (recordrelations.Relation, []string, error) {
 func (t *table) refuse(err error) error {
 	t.m.failure = err
 	return err
+}
+
+// fault reports a write that the host could not stage, through no value of it.
+func (t *table) fault(what string) error {
+	return t.refuse(&recordrelations.HostFaultError{Relation: t.rel.object.Name, What: what})
 }
 
 // authorize decides one row with its values. No row is staged without it.
@@ -324,27 +328,32 @@ func (t *table) checkRequired(rel recordrelations.Relation, dec recordrelations.
 		if insert && slices.Contains(dec.Operation.HostDefaults, col.Name) && !slices.Contains(row.Columns, col.Name) {
 			continue
 		}
-		return t.refuse(&recordrelations.RequestRefusedError{
-			Relation: rel.Name, Position: position, Code: policycode.ToolArgsInvalid,
-			Data: map[string]any{"field": col.Name, "reason": "value_required"},
-		})
+		return t.refuseValue(rel, position, map[string]any{"field": col.Name, "reason": "value_required"})
 	}
 	return nil
 }
 
+func (t *table) refuseValue(rel recordrelations.Relation, position int, data map[string]any) error {
+	return t.refuse(&recordrelations.RequestRefusedError{
+		Relation: rel.Name, Position: position, Code: policycode.ToolArgsInvalid, Data: data,
+	})
+}
+
 // checkValues enforces what the columns an agent writes may hold: whole numbers
 // in an integer column, and one of the declared values in a closed one.
-func (t *table) checkValues(rel recordrelations.Relation, cols []string, values map[string]any) error {
+func (t *table) checkValues(rel recordrelations.Relation, cols []string, values map[string]any, position int) error {
 	for _, col := range cols {
 		spec, value := rel.Write.Columns[col], values[col]
 		if value == nil {
 			continue
 		}
 		if _, whole := value.(int64); spec.Shape == recordrelations.ShapeInteger && !whole {
-			return fmt.Errorf("datatype mismatch: %s.%s", t.rel.object.Name, col)
+			return t.refuseValue(rel, position, map[string]any{"field": col, "reason": "whole_number_required"})
 		}
 		if len(spec.Values) > 0 && !spec.ContentFree(value) {
-			return fmt.Errorf("CHECK constraint failed: %s IN ('%s')", col, strings.Join(spec.Values, "','"))
+			return t.refuseValue(rel, position, map[string]any{
+				"field": col, "reason": "value_not_allowed", "database_allowed_values": slices.Clone(spec.Values),
+			})
 		}
 	}
 	return nil
@@ -393,7 +402,7 @@ func (t *table) Insert(cols []vtab.Value, rowid *int64) error {
 	}
 	visible := t.rel.catalog.Columns
 	if len(cols) < len(visible) {
-		return fmt.Errorf("invalid column count for %s", t.rel.object.Name)
+		return t.fault("invalid column count")
 	}
 	written := make(map[string]any, len(named))
 	for i, col := range visible {
@@ -418,7 +427,7 @@ func (t *table) Insert(cols []vtab.Value, rowid *int64) error {
 	var minted any
 	if op.IDColumn != "" {
 		if t.m.staging.minter == nil {
-			return fmt.Errorf("no ID minter configured for %s.%s", t.rel.object.Name, op.IDColumn)
+			return t.fault("no ID minter configured for " + op.IDColumn)
 		}
 		id, err := t.m.staging.minter(t.m.statement, t.rel.object.Name, op.IDColumn)
 		if err != nil {
@@ -434,7 +443,7 @@ func (t *table) Insert(cols []vtab.Value, rowid *int64) error {
 	if err := t.checkCopy(named, values); err != nil {
 		return err
 	}
-	if err := t.checkValues(rel, named, values); err != nil {
+	if err := t.checkValues(rel, named, values, len(t.m.staging.mutations)+1); err != nil {
 		return err
 	}
 	if err := t.checkReferences(rel, named, values); err != nil {
@@ -464,11 +473,11 @@ func (t *table) Update(oldRowid int64, cols []vtab.Value, newRowid *int64) error
 	}
 	visible := t.rel.catalog.Columns
 	if len(cols) < len(visible) {
-		return fmt.Errorf("invalid column count for %s", t.rel.object.Name)
+		return t.fault("invalid column count")
 	}
 	before, index, ok := t.currentRowValues(oldRowid)
 	if !ok {
-		return fmt.Errorf("row %d not found in %s", oldRowid, t.rel.object.Name)
+		return t.fault(fmt.Sprintf("row %d not found", oldRowid))
 	}
 	after := make(map[string]any, len(visible))
 	var changed []string
@@ -494,7 +503,7 @@ func (t *table) Update(oldRowid int64, cols []vtab.Value, newRowid *int64) error
 	if err := t.checkCopy(changed, after); err != nil {
 		return err
 	}
-	if err := t.checkValues(rel, changed, after); err != nil {
+	if err := t.checkValues(rel, changed, after, index+1); err != nil {
 		return err
 	}
 	if err := t.checkReferences(rel, changed, after); err != nil {
@@ -543,7 +552,7 @@ func (t *table) Delete(oldRowid int64) error {
 	}
 	before, index, ok := t.currentRowValues(oldRowid)
 	if !ok {
-		return fmt.Errorf("row %d not found in %s", oldRowid, t.rel.object.Name)
+		return t.fault(fmt.Sprintf("row %d not found", oldRowid))
 	}
 	// A deletion takes the place of what this transaction did to the row before:
 	// an inserted row was never there, and a changed one goes as it was saved.

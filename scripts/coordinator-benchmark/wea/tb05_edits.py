@@ -39,6 +39,7 @@ BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
+import plan_rows
 from capture_storage import config_directory, ledger_path
 from wea.canary import CanaryGenerator, scan_for_canaries
 from wea.checker import check_evidence, record_failure
@@ -835,7 +836,7 @@ def run_e10_sidecar_restart_slot(
             f"/v1/sessions/{session_id}/prompts",
             {"operation_id": str(uuid.uuid4()), "text": "Read restart_target.txt and change beta to BETA."},
         )
-        _send_tool_call(app1, session_id, "update_progress", {"content": "## Progress\n- [ ] Edit restart_target.txt\n"})
+        _send_tool_call(app1, session_id, "command", plan_rows.add("Edit restart_target.txt"))
         _send_tool_call(app1, session_id, "command", {"command": "cat restart_target.txt"})
         _, write_res, _ = _send_tool_call(
             app1, session_id, "command",

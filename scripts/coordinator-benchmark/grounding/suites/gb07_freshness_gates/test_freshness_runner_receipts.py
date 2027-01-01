@@ -111,7 +111,7 @@ class FreshnessRunnerReceipts(unittest.TestCase):
     def test_worker_dispatch_parks_owned_root_and_skips_known_session(self):
         client = MagicMock()
         client.wait_pending.side_effect = [
-            {"id": "offer", "tools": ["request_tools"]}, {"id": "progress", "tools": ["update_progress"]},
+            {"id": "offer", "tools": ["request_tools"]}, {"id": "progress", "tools": ["command"]},
             {"id": "task", "tools": ["task"]},
         ]
         older = {"pending": True, "session_id": "known", "id": "other"}
@@ -133,7 +133,7 @@ class FreshnessRunnerReceipts(unittest.TestCase):
         self.assertEqual(pending, child)
         self.assertEqual(ignore, {"root", "known", "child"})
         actions = [tool for entry in client.respond.call_args_list for tool in entry.kwargs["tool_calls"]]
-        self.assertEqual([tool["name"] for tool in actions], ["request_tools", "update_progress", "task", "wait", "wait"])
+        self.assertEqual([tool["name"] for tool in actions], ["request_tools", "command", "task", "wait", "wait"])
         self.assertEqual(actions[2]["args"]["scope"], {"mode": "read", "paths": ["gate.go"]})
         self.assertEqual(actions[-1]["args"]["conditions"], [{"kind": "next_worker_done"}])
 
