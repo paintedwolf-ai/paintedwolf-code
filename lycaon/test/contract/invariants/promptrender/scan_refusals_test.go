@@ -9,9 +9,10 @@ import (
 	"github.com/lycaon/lycaon/test/contract/internal/oarproducers"
 )
 
-// The full sweep owns every state. This test delivers the scan refusals to one
-// recipient for each combination of the calls that can raise them.
-func TestScanRefusalsFollowTheWayThatWasCalled(t *testing.T) {
+// The full sweep owns every state. This test delivers the refusals of scans and
+// of watches to one recipient for each combination of the calls that can raise
+// them.
+func TestScanAndWatchRefusalsSayWhatHappened(t *testing.T) {
 	t.Cleanup(hoststate.HoldAuthorityMemos())
 	ctx := t.Context()
 	stock, err := LoadStock(ctx)
@@ -38,6 +39,7 @@ func TestScanRefusalsFollowTheWayThatWasCalled(t *testing.T) {
 	}
 	var summary CartesianSummary
 	contractcheck.FailErr(t, "deliver scan refusals", runScanRefusals(ctx, stock, h, cells, &summary))
+	contractcheck.FailErr(t, "deliver watch refusals", runWatchRefusals(ctx, stock, h, cells, &summary))
 	if len(summary.Violations) > 0 {
 		t.Fatal(summary.Violations)
 	}
