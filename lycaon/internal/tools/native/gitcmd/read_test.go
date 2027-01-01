@@ -538,7 +538,7 @@ func TestWriteLegWorkerGitFormsRequireTheirManagedView(t *testing.T) {
 		result := h.exec(argv...)
 		refusedAsPrecondition(t, result)
 		reject := toolrejection.AsToolReject(result.err)
-		if reject.Data["reason"] != "git_view_unavailable" || reject.Data["git_view_unavailable"] != true {
+		if reject.Data["reason"] != string(git.RefusedGitViewUnavailable) {
 			t.Fatalf("%v refusal missing managed-view reason: %+v", argv, reject.Data)
 		}
 	}

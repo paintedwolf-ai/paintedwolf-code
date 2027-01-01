@@ -119,7 +119,7 @@ func TestAnIgnoredFileInTheWayReachesThePerson(t *testing.T) {
 		wire.ApiErrorCodeGitCheckoutFailed, wire.ApiErrorCodeGitPullFailed,
 		wire.ApiErrorCodeGitStashFailed, wire.ApiErrorCodeGitDiscardFailed,
 	} {
-		got := answer(code, &git.OperationError{Reason: git.ReasonIgnoredFilesInTheWay, Paths: []string{"conf/.env"}})
+		got := answer(code, &git.OperationError{Reason: git.RefusedIgnoredFilesInTheWay, Paths: []string{"conf/.env"}})
 		if !strings.Contains(got, "conf/.env") {
 			t.Errorf("%s does not name the file: %s", code, got)
 		}
