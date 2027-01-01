@@ -184,6 +184,9 @@ func (e *Metadata) admitTerminalProgram(ctx context.Context, tool, profileID str
 	}
 	data := tc.Turn.OrchestrationFacts(profileID, tool)
 	surface.describeDenied(data, effects)
+	if e.openTerminals != nil {
+		data = toolrejection.WithOpenHandles(data, e.openTerminals(tc.Identity.SessionID))
+	}
 	return &toolrejection.ToolReject{Code: code, FailureClass: api.FailureClassPolicyRejection, OwnerRef: tc.Invocation.Contract.Owner, Data: data}, nil
 }
 

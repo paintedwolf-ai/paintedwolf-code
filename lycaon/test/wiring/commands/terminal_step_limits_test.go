@@ -2,6 +2,7 @@ package commands
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/llm"
@@ -60,6 +61,9 @@ func TestATerminalFollowsThePostureAsCommandDoes(t *testing.T) {
 					t.Errorf("%s changed the project: %t, and command did: %t; approval cards %d: %.600s",
 						witness.tool, changed, allowed, cards, s.toolTextOf(t, witness.id))
 				}
+			}
+			if !allowed && !strings.Contains(s.toolTextOf(t, "start"), opened.ID) {
+				t.Errorf("the refusal does not name the terminal still open, %s: %.600s", opened.ID, s.toolTextOf(t, "start"))
 			}
 			call("read", "terminal_read", map[string]any{"id": opened.ID})
 			var read struct {
