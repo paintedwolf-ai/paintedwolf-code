@@ -60,7 +60,11 @@ func TestCallsThatNameAFileDestinationAreWrites(t *testing.T) {
 	reg, err := conditions.NewDefaultRegistry(conditions.RegistryDeps{})
 	contractcheck.FailErr(t, "build conditions registry", err)
 	for _, tool := range sortedMapKeys(cfg.FileChanges.WhenArg) {
-		meta, arg := requireToolSchema(t, schemas, tool), cfg.FileChanges.WhenArg[tool]
+		arg := cfg.FileChanges.WhenArg[tool]
+		meta, ok := schemas.ToolMeta(tool)
+		if !ok {
+			t.Fatalf("%s has no schema", tool)
+		}
 		requireSchemaProperty(t, meta.ArgsSchema, tool, arg)
 		if schemaRequires(meta.ArgsSchema, arg) {
 			t.Errorf("%s.%s is required, so every call changes files", tool, arg)

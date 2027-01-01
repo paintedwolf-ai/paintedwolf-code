@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/app"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
@@ -88,152 +89,6 @@ func (f fixedRootsRefusal) Get(_ context.Context, projectID string) (*project.Pr
 	return nil, editordoc.ErrNotFound
 }
 
-type realEditorAdapterRefusal struct {
-	service *editordoc.Service
-}
-
-func (a realEditorAdapterRefusal) OpenDocument(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, path string) (tools.EditorDocumentText, bool, error) {
-	d, ok, err := a.service.OpenText(ctx, projectID, branch, rootID, path)
-	if err != nil || !ok {
-		return tools.EditorDocumentText{}, false, err
-	}
-	sha, err := d.DraftSHA256()
-	if err != nil {
-		return tools.EditorDocumentText{}, false, err
-	}
-	return tools.EditorDocumentText{
-		ID: d.ID, FileID: d.FileID, RootID: d.RootID, Path: d.Path,
-		Revision: d.Revision, Text: d.Draft, SHA256: sha, BaseSHA256: d.BaseSHA256,
-		Encoding: d.Encoding, EOL: d.EOL, Dirty: d.Dirty, Diverged: d.Diverged, Absent: d.Absent, ReadWhole: true,
-	}, true, nil
-}
-func (a realEditorAdapterRefusal) FreezeAgentReads(projectID, sessionID string) map[string]documentcore.ReadBasis {
-	return a.service.FreezeAgentReads(projectID, sessionID)
-}
-func (a realEditorAdapterRefusal) RememberAgentRead(projectID, sessionID string, doc tools.EditorDocumentText) {
-	a.service.RememberAgentRead(projectID, sessionID, doc.ID, doc.Revision)
-}
-func (a realEditorAdapterRefusal) RememberAgentReadSpans(projectID, sessionID string, doc tools.EditorDocumentText, spans []documentcore.LineSpan) {
-	a.service.RememberAgentReadSpans(projectID, sessionID, doc.ID, doc.Revision, spans)
-}
-func (a realEditorAdapterRefusal) RememberAgentReadBytes(projectID, sessionID string, doc tools.EditorDocumentText, source documentcore.ReadSource, start, end int64) {
-	a.service.RememberAgentReadBytes(projectID, sessionID, doc.ID, doc.Revision, source, start, end)
-}
-func (a realEditorAdapterRefusal) AdvanceAgentRead(projectID, sessionID string, frozen *tools.AgentReadBases, edit tools.EditorDocumentEdit, doc tools.EditorDocumentText) {
-	a.service.RememberAgentRead(projectID, sessionID, doc.ID, doc.Revision)
-	frozen.AdvanceBasis(doc.ID, documentcore.ReadBasis{Revision: doc.Revision, Whole: true})
-}
-func (a realEditorAdapterRefusal) AgentReadBase(ctx context.Context, projectID, sessionID, documentID string, frozen *tools.AgentReadBases) (tools.EditorDocumentText, error) {
-	var lookup editordoc.ReadBasisLookup
-	if frozen != nil {
-		lookup = frozen.Basis
-	}
-	d, err := a.service.AgentReadBase(ctx, projectID, sessionID, documentID, lookup)
-	if errors.Is(err, editordoc.ErrAgentReadRequired) {
-		return tools.EditorDocumentText{}, tools.ErrEditorReadRequired
-	}
-	if err != nil {
-		return tools.EditorDocumentText{}, err
-	}
-	sha, err := d.DraftSHA256()
-	if err != nil {
-		return tools.EditorDocumentText{}, err
-	}
-	return tools.EditorDocumentText{
-		ID: d.ID, FileID: d.FileID, RootID: d.RootID, Path: d.Path,
-		Revision: d.Revision, Text: d.Draft, SHA256: sha, BaseSHA256: d.BaseSHA256,
-		Encoding: d.Encoding, EOL: d.EOL, Dirty: d.Dirty, Diverged: d.Diverged, Absent: d.Absent,
-		ReadWhole: d.ReadWhole, ReadSpans: append([]documentcore.LineSpan(nil), d.ReadSpans...),
-	}, nil
-}
-func (a realEditorAdapterRefusal) PreviewAgentEdits(ctx context.Context, projectID string, edits []tools.EditorDocumentEdit) ([]tools.EditorDocumentPreview, error) {
-	in := make([]editordoc.AgentEdit, len(edits))
-	for i, e := range edits {
-		in[i] = editordoc.AgentEdit{ProjectID: projectID, DocumentID: e.DocumentID, ExpectedRevision: e.ExpectedRevision, Content: e.Content, Encoding: e.Encoding, EOL: e.EOL, OperationID: e.OperationID}
-	}
-	previews, err := a.service.PreviewAgentEdits(ctx, in)
-	if err != nil {
-		if errors.Is(err, editordoc.ErrRevisionConflict) {
-			return nil, tools.ErrEditorDocumentMoved
-		}
-		return nil, err
-	}
-	out := make([]tools.EditorDocumentPreview, len(previews))
-	for i, p := range previews {
-		sha, _ := p.Before.DraftSHA256()
-		out[i] = tools.EditorDocumentPreview{
-			Before:      tools.EditorDocumentText{ID: p.Before.ID, Revision: p.Before.Revision, Text: p.Before.Draft, SHA256: sha},
-			After:       p.After,
-			AfterSHA256: p.AfterSHA256,
-			BeforeBytes: p.BeforeBytes,
-			AfterBytes:  p.AfterBytes,
-		}
-	}
-	return out, nil
-}
-func (a realEditorAdapterRefusal) ApplyAgentEdit(ctx context.Context, projectID string, edit tools.EditorDocumentEdit) (tools.EditorDocumentApplied, error) {
-	res, err := a.service.ApplyAgentEdit(ctx, editordoc.AgentEdit{
-		ProjectID: projectID, DocumentID: edit.DocumentID, ExpectedRevision: edit.ExpectedRevision, ReviewedRevision: edit.ReviewedRevision,
-		Content: edit.Content, Encoding: edit.Encoding, EOL: edit.EOL, OperationID: edit.OperationID, SessionID: edit.SessionID, Turn: edit.Turn,
-		ToolCallID: edit.ToolCallID, ToolName: edit.ToolName,
-	})
-	if err != nil {
-		if errors.Is(err, editordoc.ErrRevisionConflict) {
-			return tools.EditorDocumentApplied{}, tools.ErrEditorDocumentMoved
-		}
-		return tools.EditorDocumentApplied{}, err
-	}
-	sha, _ := res.Document.DraftSHA256()
-	return tools.EditorDocumentApplied{
-		Saved: res.Saved, HeldVersionID: res.HeldVersionID, PublicationError: res.PublicationError,
-		Document: tools.EditorDocumentText{
-			ID: res.Document.ID, FileID: res.Document.FileID, RootID: res.Document.RootID, Path: res.Document.Path,
-			Revision: res.Document.Revision, Text: res.Document.Draft, SHA256: sha, BaseSHA256: res.Document.BaseSHA256,
-			Encoding: res.Document.Encoding, EOL: res.Document.EOL, Dirty: res.Document.Dirty, Diverged: res.Document.Diverged, Absent: res.Document.Absent,
-		},
-	}, nil
-}
-func (a realEditorAdapterRefusal) ApplyAgentEdits(context.Context, string, []tools.EditorDocumentEdit) ([]tools.EditorDocumentApplied, error) {
-	return nil, nil
-}
-func (a realEditorAdapterRefusal) DocumentRevisions(ctx context.Context, projectID string) (map[string]int64, error) {
-	return a.service.DocumentRevisions(ctx, projectID)
-}
-func (a realEditorAdapterRefusal) FirstTextSince(ctx context.Context, projectID, documentID string, since int64, toolCallID string) (int64, bool, error) {
-	return a.service.FirstTextSince(ctx, projectID, documentID, since, toolCallID)
-}
-func (a realEditorAdapterRefusal) VisitUnsavedDocuments(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, path string, recursive bool, fn func(tools.EditorDocumentState) error) error {
-	return a.service.VisitUnsavedDocuments(ctx, projectID, branch, rootID, path, recursive, func(d editordoc.DocumentPathState) error {
-		return fn(tools.EditorDocumentState{
-			ID: d.ID, RootID: d.RootID, Path: d.Path, Revision: d.Revision,
-		})
-	})
-}
-func (a realEditorAdapterRefusal) RetainRevision(context.Context, string, string, int64) error {
-	return nil
-}
-func (a realEditorAdapterRefusal) SaveForAgentOperation(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, path string, recursive bool, call tools.EditorAgentCall) error {
-	return a.service.SaveForAgentOperation(ctx, projectID, branch, rootID, path, recursive, editordoc.AgentCall{
-		SessionID: call.SessionID, Turn: call.Turn, ToolCallID: call.ToolCallID, ToolName: call.ToolName,
-	})
-}
-func (a realEditorAdapterRefusal) SaveForAgentLaunch(ctx context.Context, projectID string, branch sourcebranch.ID, call tools.EditorAgentCall, include func(string, int64) bool) (tools.EditorLaunchSave, error) {
-	saved, err := a.service.SaveForAgentLaunch(ctx, projectID, branch, editordoc.AgentCall{
-		SessionID: call.SessionID, Turn: call.Turn, ToolCallID: call.ToolCallID, ToolName: call.ToolName,
-	}, include)
-	launch := tools.EditorLaunchSave{}
-	for _, document := range saved.Unsaved {
-		launch.Unsaved = append(launch.Unsaved, tools.EditorUnsavedDocument{RootID: document.RootID, Path: document.Path, Cause: string(document.Cause)})
-	}
-	return launch, err
-}
-func (a realEditorAdapterRefusal) DirtyDocuments(context.Context, string, sourcebranch.ID) ([]tools.EditorDocumentPath, error) {
-	return nil, nil
-}
-func (a realEditorAdapterRefusal) VisitAgentPublications(context.Context, string, sourcebranch.ID, string, int, string, func(tools.EditorDocumentPublicationCandidate) error) error {
-	return nil
-}
-
 type noopPinRecorderRefusal struct{}
 
 func (noopPinRecorderRefusal) AppendRevisionPin(context.Context, string, toolcontract.ExecutionRevision) error {
@@ -310,7 +165,7 @@ func newNoChangeFixture(t *testing.T) *noChangeFixture {
 			SourceWorkspaceKind: api.SourceWorkspaceKindProject,
 			ActiveRootID:        rootRef.ID,
 			Roots:               []projectroot.RootRef{rootRef},
-			EditorDocuments:     realEditorAdapterRefusal{service: svc},
+			EditorDocuments:     app.NewEditorDocumentsAdapter(svc),
 		},
 		Effects: tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
 	}
