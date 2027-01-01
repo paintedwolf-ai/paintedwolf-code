@@ -413,7 +413,7 @@
       "branch_instruction": "Wait for an active command to finish or stop unneeded work before launching another",
       "category": "recoverable",
       "emit": "guard:command_job",
-      "summary": "This session's awaited-command capacity is full.{% if paintedwolf.awaited_capacity_known %} Live jobs at admission: {{ paintedwolf.count }}; configured limit: {{ paintedwolf.max_awaited }}.{% endif %}"
+      "summary": "This session's awaited-command capacity is full.{% if paintedwolf.awaited_capacity_known %} Live jobs at admission: {{ paintedwolf.count }}{% if paintedwolf.live_command_handles %} ({{ paintedwolf.live_command_handles }}){% endif %}; configured limit: {{ paintedwolf.max_awaited }}.{% endif %}"
     },
     "COMMAND_DATABASE_HOST_OWNED": {
       "category": "recoverable",
