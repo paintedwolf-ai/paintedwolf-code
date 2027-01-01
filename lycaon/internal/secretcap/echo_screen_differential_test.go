@@ -20,20 +20,20 @@ var differentialValues = []struct{ name, first, second string }{
 	{"base64", "QUJDREVGR0g", "dGVzdA=="},
 	{"repeated", strings.Repeat("a", 8), strings.Repeat("ab", 4)},
 	{"same", plainEcho, plainEcho},
+	{"lines", "first-line-of-it\nsecond+line/of it\ndata:", "-----BEGIN KEY-----\nQUJDREVGR0hJSktM\nAQAB\n-----END KEY-----"},
 }
 
 // plainScreenOutput performs the original byte-by-byte walk, with the full
 // pattern set at every position. It has no candidate index or bulk-copy path.
 func plainScreenOutput(s *EchoScreen, body string) string {
 	var out strings.Builder
-	for src := []byte(body); len(src) > 0; {
-		n, replacement := s.match(src, true)
-		if replacement == "" {
-			out.WriteByte(src[0])
-		} else {
-			out.WriteString(replacement)
+	for at := 0; at < len(body); {
+		step := s.match([]byte(body), at, true)
+		if step.replacement == "" {
+			step.replacement = body[at : at+step.size]
 		}
-		src = src[n:]
+		out.WriteString(step.replacement)
+		at += step.size
 	}
 	return out.String()
 }

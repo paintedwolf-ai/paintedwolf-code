@@ -2,7 +2,6 @@ package secretcap
 
 import (
 	"fmt"
-	"reflect"
 	"strings"
 	"sync"
 
@@ -11,14 +10,12 @@ import (
 
 // UsageText holds the sentences that tell the model how to use a managed secret.
 type UsageText struct {
-	AnyTool           string `yaml:"any_tool"`
-	AnyToolNoVariable string `yaml:"any_tool_no_variable"`
-	Programs          string `yaml:"programs"`
-	TerminalOpen      string `yaml:"terminal_open"`
-	TerminalSend      string `yaml:"terminal_send"`
-	Arguments         string `yaml:"arguments"`
-	Fallback          string `yaml:"fallback"`
-	Closing           string `yaml:"closing"`
+	AnyTool string `yaml:"any_tool"`
+	// Tools holds the sentence of each native tool that takes a secret.
+	Tools          map[string]string `yaml:"tools"`
+	ConnectedTools string            `yaml:"connected_tools"`
+	Closing        string            `yaml:"closing"`
+	NoTool         string            `yaml:"no_tool"`
 }
 
 var loadUsage = sync.OnceValue(func() UsageText {
@@ -30,22 +27,44 @@ var loadUsage = sync.OnceValue(func() UsageText {
 	if err := config.DecodeYAML(raw, &text); err != nil {
 		panic(fmt.Errorf("parse secret-usage.yaml: %w", err))
 	}
-	fields := reflect.ValueOf(text)
-	for i := range fields.NumField() {
-		if strings.TrimSpace(fields.Field(i).String()) == "" {
-			panic(fmt.Errorf("secret-usage.yaml declares no %s", fields.Type().Field(i).Tag.Get("yaml")))
+	sentences := map[string]string{
+		"any_tool": text.AnyTool, "connected_tools": text.ConnectedTools, "closing": text.Closing, "no_tool": text.NoTool,
+	}
+	for tool, sentence := range text.Tools {
+		sentences["tools."+tool] = sentence
+	}
+	for key, sentence := range sentences {
+		if strings.TrimSpace(sentence) == "" {
+			panic(fmt.Errorf("secret-usage.yaml declares no %s", key))
 		}
 	}
 	return text
 })
 
-// Usage returns the sentences with variable and tools filled in.
-func Usage(variable string, tools []string) UsageText {
+// UsageAnywhere tells how to use the secret where the offered tools are not known.
+func UsageAnywhere(variable string) string {
+	return withVariable(loadUsage().AnyTool, variable)
+}
+
+// UsageIn tells how to use the secret in the offered native tools, and in
+// connected tools when connected holds.
+func UsageIn(variable string, offered []string, connected bool) string {
 	text := loadUsage()
-	fill := strings.NewReplacer("{variable}", variable, "{tools}", strings.Join(tools, " and ")).Replace
-	fields := reflect.ValueOf(&text).Elem()
-	for i := range fields.NumField() {
-		fields.Field(i).SetString(fill(fields.Field(i).String()))
+	var sentences []string
+	for _, tool := range offered {
+		if sentence, ok := text.Tools[tool]; ok {
+			sentences = append(sentences, sentence)
+		}
 	}
-	return text
+	if connected {
+		sentences = append(sentences, text.ConnectedTools)
+	}
+	if len(sentences) == 0 {
+		return text.NoTool
+	}
+	return withVariable(strings.Join(append(sentences, text.Closing), " "), variable)
+}
+
+func withVariable(text, variable string) string {
+	return strings.ReplaceAll(text, "{variable}", variable)
 }

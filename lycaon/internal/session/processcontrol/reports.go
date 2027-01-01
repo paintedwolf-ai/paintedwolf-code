@@ -125,7 +125,7 @@ func endedRunLine(handle string, run processruns.EndedAttempt) string {
 }
 
 // ProcessCompletion reads what the current attempt of a session's handle
-// reported. A held call has no attempts.
+// reported. A terminal has no recorded run, so its report is for attempt 0.
 func (m *Service) ProcessCompletion(ctx context.Context, sessionID, handle string) (watch.ProcessCompletionFact, bool, error) {
 	handle = strings.TrimSpace(handle)
 	fact := watch.ProcessCompletionFact{Handle: handle}

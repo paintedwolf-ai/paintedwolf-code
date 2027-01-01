@@ -229,7 +229,6 @@ func TestOrdinaryWorkspacePreparationSuppliesMountedPartialAttributionFactsWitho
 		t.Fatalf("expected CompletenessPartialKernelCached on tracker facts, got %+v", facts)
 	}
 
-	tr.RecordNegativeLookup(layeredfs.QualifiedPath{RootID: "primary", Rel: "pkg/newfile.go"})
 	receipt, ok := svc.BindVerificationReceipt("job-prod-nfs", "sess-nfs", trunkDir, binding.Root, "chk-nfs-1", "ckpt-nfs", []string{"primary"})
 	if !ok || receipt.ReadAttributionCompleteness != observation.CompletenessPartialKernelCached {
 		t.Fatalf("expected binding to preserve CompletenessPartialKernelCached, got %+v (ok=%v)", receipt, ok)

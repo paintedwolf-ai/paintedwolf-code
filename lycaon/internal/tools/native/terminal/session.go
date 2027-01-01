@@ -69,9 +69,9 @@ func requireTerminalRunning(bg *bgprocess.Registry, sessionID, id string) error 
 // terminalHandleReject maps a failed handle lookup and adds the terminals the
 // session has open.
 func terminalHandleReject(bg *bgprocess.Registry, sessionID, id string, err error) error {
-	mapped := mapTerminalLifecycleReject(err, id)
-	if reject := toolrejection.AsToolReject(mapped); reject != nil {
-		reject.SetOpenHandles(bg.LivePTYs(sessionID))
+	reject, mapped := toolrejection.Amend(mapTerminalLifecycleReject(err, id))
+	if reject != nil {
+		reject.Data = toolrejection.WithOpenHandles(reject.Data, bg.LivePTYs(sessionID))
 	}
 	return mapped
 }

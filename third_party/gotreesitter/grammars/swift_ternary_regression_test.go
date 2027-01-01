@@ -33,8 +33,7 @@ import (
 //     that widening through a follow-token allowlist, swift.bin would
 //     regenerate correctly but multiple times larger and far slower to
 //     build. See buildLexModeMissingRecoveryTokensFunc in
-//     grammargen/diagnostics.go for the narrowing (and its known, accepted
-//     recovery gap — see TestSwiftIncompleteExpressionKnownGap below).
+//     grammargen/diagnostics.go for the narrowing.
 func TestSwiftTernaryExpressionParses(t *testing.T) {
 	lang := SwiftLanguage()
 	cases := []struct {
@@ -86,44 +85,16 @@ func TestSwiftTernaryFreeControlFlowUnaffected(t *testing.T) {
 	}
 }
 
-// TestSwiftIncompleteExpressionKnownGap PINS a known, accepted parse-error
-// recovery gap introduced as a side effect of the missing-token-recovery
-// lex-mode narrowing in grammargen/diagnostics.go's
-// buildLexModeMissingRecoveryTokensFunc (needed to keep swift.bin's compiled
-// DFA state count sane on regeneration — see the package doc comment above).
-//
-// LOUD NOTE: `let x = ` is an incomplete expression — the reference C
-// tree-sitter oracle for Swift flags this as a parse ERROR (missing the
-// right-hand-side expression). Our generated grammar currently does NOT,
-// because missing-token recovery's lookahead widening no longer admits
-// expression-start (identifier/literal) tokens into this state's lex mode,
-// only closing/terminator punctuation and keywords (see the KNOWN GAP note
-// on buildLexModeMissingRecoveryTokensFunc). This test asserts the CURRENT,
-// accepted behavior (HasError() == false) specifically so that behavior
-// cannot drift silently in either direction:
-//
-//   - If a future change narrows recovery further and this starts producing
-//     an ERROR tree for a DIFFERENT reason, investigate before "fixing" this
-//     test.
-//   - If a future recovery-widening experiment (see the diagnostics.go
-//     follow-up note) closes this gap and `let x = ` starts correctly
-//     reporting HasError() == true, UPDATE this test to assert true and
-//     delete this gap note — do not just flip the assertion blindly without
-//     removing the now-stale commentary.
-func TestSwiftIncompleteExpressionKnownGap(t *testing.T) {
+// TestSwiftIncompleteExpressionIsAFault covers a declaration whose value is
+// missing at the end of the file.
+func TestSwiftIncompleteExpressionIsAFault(t *testing.T) {
 	lang := SwiftLanguage()
-	src := []byte("let x = ")
-	parser := gotreesitter.NewParser(lang)
-	tree, err := parser.Parse(src)
+	tree, err := gotreesitter.NewParser(lang).Parse([]byte("let x = "))
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
 	defer tree.Release()
-	root := tree.RootNode()
-	if root.HasError() {
-		t.Fatalf("known gap regression: `let x = ` now reports a parse error (%s) — "+
-			"if this is from the intended recovery-widening fix, update this test to "+
-			"assert HasError()==true and remove the known-gap commentary; otherwise "+
-			"investigate the unrelated cause", root.SExpr(lang))
+	if root := tree.RootNode(); !root.HasError() {
+		t.Fatalf("no fault reported: %s", root.SExpr(lang))
 	}
 }

@@ -210,20 +210,8 @@ func (l *toolInvocations) rejectToolOccurrence(ctx context.Context, sess *api.Se
 		route := oar.RouteTool(reach, tc.Name)
 		data["tool_loadable"] = route.Status == toolreach.Loadable
 		data["tool_retired_to_content"] = toolRetiredToPublishedText(sess, tc.Name, toolCtx.Turn.TurnSurfaceID)
-		if route.Retired {
-			forms := route.Forms
-			if toolCtx.Turn.TurnPrograms != nil {
-				var reachableForms []string
-				for _, form := range route.Forms {
-					if reach.Program(form) {
-						reachableForms = append(reachableForms, form)
-					}
-				}
-				forms = reachableForms
-			}
-			if len(forms) > 0 || (len(route.Forms) == 0 && reach.Status("command") != toolreach.Absent) {
-				data["tool_retired_to_command"], data["tool_command_forms"] = true, forms
-			}
+		if len(route.Forms) > 0 || route.Formless && reach.Status("command") != toolreach.Absent {
+			data["tool_retired_to_command"], data["tool_command_forms"] = true, route.Forms
 		}
 		data["offered_tools"] = append([]string(nil), toolCtx.Turn.TurnOfferedToolNames...)
 		data["tool_discovery_available"] = tools.ToolOffered(ctx, "request_tools") && len(toolCtx.Turn.TurnToolPlan.DeferredNames()) > 0

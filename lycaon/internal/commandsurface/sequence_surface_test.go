@@ -75,25 +75,6 @@ func TestParsePlanAcceptsInlineEnvironment(t *testing.T) {
 	}
 }
 
-// A sequence has no unambiguous stdin target.
-func TestParsePlanRejectsStdinOnSequence(t *testing.T) {
-	for _, args := range []map[string]any{
-		{"command": "cat && wc -l", "stdin": "hello"},
-		{"command": "cat; wc -l", "stdin_from": "in.txt"},
-	} {
-		if _, err := stagesOf(args); !errors.Is(err, ErrStdinWithSequence) {
-			t.Fatalf("stagesOf(%v) error = %v, want %v", args, err, ErrStdinWithSequence)
-		}
-	}
-
-	// A pipeline still feeds its head stage.
-	if _, err := stagesOf(map[string]any{
-		"pipeline": []string{"grep x", "wc -l"}, "stdin": "hello",
-	}); err != nil {
-		t.Fatalf("pipeline with stdin rejected: %v", err)
-	}
-}
-
 // PlanGroups provides the matcher's structured execution view.
 func TestPlanGroupsGroupsPrograms(t *testing.T) {
 	plan, ok := PlanGroups(map[string]any{"command": "go build ./... && ./app -v"})
@@ -108,7 +89,7 @@ func TestPlanGroupsGroupsPrograms(t *testing.T) {
 	}
 
 	// A pipeline is one group holding its stages.
-	plan, ok = PlanGroups(map[string]any{"pipeline": []string{"git log", "head -20"}})
+	plan, ok = PlanGroups(map[string]any{"command": "git log | head -20"})
 	if !ok || len(plan) != 1 || len(plan[0]) != 2 {
 		t.Fatalf("pipeline plan = %v, ok = %v", plan, ok)
 	}

@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcegraph/filefacts"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // maxUnreadFacts is how many changed files are read ahead for a narrow question.
@@ -219,6 +220,9 @@ func (*storedFacts) draftText(ctx context.Context, v *DatabaseView) (map[string]
 	}
 	defer func() { _ = root.Close() }()
 	for _, name := range slices.Sorted(maps.Keys(drafts)) {
+		if v.admitText(name) != nil {
+			continue // files leaves it out.
+		}
 		item, added, err := v.pin(ctx, root, name)
 		if err != nil {
 			return nil, err
@@ -256,6 +260,11 @@ func (*storedFacts) files(ctx context.Context, v *DatabaseView, snap declindex.F
 	partial = snap.Partial
 	for _, f := range snap.Files {
 		taken, err := v.takes(ctx, scanSelection{}, f.Path)
+		var ruled *projectpaths.PathRuleError
+		if errors.As(err, &ruled) {
+			partial = true
+			continue
+		}
 		if err != nil {
 			return nil, false, err
 		}

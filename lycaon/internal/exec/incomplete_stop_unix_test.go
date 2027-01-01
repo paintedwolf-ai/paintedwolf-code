@@ -28,6 +28,14 @@ type stoppedRun struct {
 	started func()
 }
 
+// refuseItsOutput sends the command's output to a file that takes none.
+func (run *stoppedRun) refuseItsOutput(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "out")
+	run.stages[0].Streams.Stdout = argv.Sink{Kind: argv.SinkFile, Path: out}
+	run.opts.Redirect = &RedirectSpec{Commit: refuseOutput}
+	run.opts.Redirect.Bind(out, *testEffectLocation(out))
+}
+
 // deadline is a context that ends the way a deadline does, when the test says so.
 type deadline struct {
 	context.Context
@@ -74,7 +82,7 @@ var commandStarts = map[string]struct {
 	"cancelled and its output refused": {clean: -1, run: func(t *testing.T, run stoppedRun) (int, error) {
 		ctx, cancel := context.WithCancel(t.Context())
 		go func() { run.started(); cancel() }()
-		run.opts.Redirect = &RedirectSpec{Stdout: testOutputTarget(filepath.Join(t.TempDir(), "out"), false), Commit: refuseOutput}
+		run.refuseItsOutput(t)
 		return pipelineOutcome(RunPipeline(ctx, run.stages, run.opts))
 	}, also: func(err error) bool { return errors.Is(err, errOutputRefused) }},
 	"in the background": {clean: -1, run: func(t *testing.T, run stoppedRun) (int, error) {
@@ -85,7 +93,7 @@ var commandStarts = map[string]struct {
 		return pipelineOutcome(job.Wait())
 	}},
 	"in the background and its output refused": {clean: -1, run: func(t *testing.T, run stoppedRun) (int, error) {
-		run.opts.Redirect = &RedirectSpec{Stdout: testOutputTarget(filepath.Join(t.TempDir(), "out"), false), Commit: refuseOutput}
+		run.refuseItsOutput(t)
 		job, err := StartPipelineAsync(context.WithoutCancel(t.Context()), run.stages, run.opts, io.Discard, io.Discard)
 		testutil.FailErr(t, "start", err)
 		run.started()

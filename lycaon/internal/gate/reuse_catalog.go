@@ -14,6 +14,7 @@ import (
 const (
 	FactBoundaryEgress         = "boundary.egress"
 	FactBoundaryExecution      = "boundary.execution"
+	FactUnheldPathRule         = "boundary.unheld_path_rule"
 	FactSecretIssuerUnverified = "secret.issuer_unverified"
 	FactCommandStartedBy       = "command.started_by"
 	FactRuleLayer              = "rule.layer"

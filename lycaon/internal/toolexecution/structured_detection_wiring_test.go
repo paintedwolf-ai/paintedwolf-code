@@ -166,12 +166,11 @@ func TestInspectionArgsFolderVariablesAndDetectionReach(t *testing.T) {
 		}
 	}
 
-	// Pipeline array form is also resolved for pre-run readers.
-	pipeOrig := map[string]any{"pipeline": []any{`cat "$api/go.mod"`, `wc -l`}}
-	pipeInspect := b.inspectionArgsForFolderVariables(t.Context(), "command", pipeOrig, baseTC)
-	gotPipe, ok := pipeInspect["pipeline"].([]any)
-	if !ok || len(gotPipe) != 2 || gotPipe[0] != `cat "`+apiDir+`/go.mod"` || gotPipe[1] != "wc -l" {
-		t.Fatalf("pipeline inspection = %#v", pipeInspect["pipeline"])
+	// Every stage of a pipeline is resolved for pre-run readers.
+	pipe := map[string]any{"command": `cat "$api/go.mod" | wc -l`}
+	inspected := b.inspectionArgsForFolderVariables(t.Context(), "command", pipe, baseTC)
+	if want := `cat "` + apiDir + `/go.mod" | wc -l`; inspected["command"] != want {
+		t.Fatalf("pipeline inspection = %q, want %q", inspected["command"], want)
 	}
 
 	// Changed IFS preserves executable source untouched and leaves unquoted $api unproven.

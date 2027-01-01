@@ -26,7 +26,7 @@ func secretRefusals() []secretRefusal {
 		{"after an open line", unsafe, map[string]any{"secret_after_open_line": true}},
 		{"beside other text", unsafe, map[string]any{"secret_line": 2, "secret_line_text": "KEY=<reference>"}},
 		{"beside a long text", unsafe, map[string]any{"secret_line": 2}},
-		{"line edit", unsafe, map[string]any{"secret_line_edit": true}},
+		{"line edit", unsafe, map[string]any{}},
 		{"here-document", outside, map[string]any{"secret_place": "here_document", "field": "<<"}},
 		{"reference through a variable", outside, map[string]any{"secret_place": "found_text", "field": "<<", "secret_text_part": "$FOUND"}},
 		{"reference from read text", outside, map[string]any{"secret_place": "found_text", "field": "<<"}},

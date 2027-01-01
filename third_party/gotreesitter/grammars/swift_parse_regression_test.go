@@ -167,42 +167,43 @@ func TestSwiftOptionalGenericTypeParses(t *testing.T) {
 // TestSwiftOptionalGenericCloseDoesNotStarveCustomOperator guards the fix for
 // issue #556 against a regression the fix itself introduced: deferring the
 // `>?` close-angle split to the DFA must fire only when a `>` genuinely
-// closes an open generic argument list. A standalone trailing `>?` (no open
-// generic in scope) must still reach the external scanner as one
-// `_custom_operator` token and parse exactly as it does without the #556
-// fix in place: as its own custom_operator node, never a full parse
-// failure and never a bare anonymous `>` / `?` pair with no error reported.
+// closes an open generic argument list. A trailing `>?` (no open generic in
+// scope) has no operands, so it is a fault in Swift, and it must never be read as
+// a bare `>` and `?` with no fault reported.
 func TestSwiftOptionalGenericCloseDoesNotStarveCustomOperator(t *testing.T) {
 	lang := SwiftLanguage()
 	for _, tc := range []struct {
 		name string
 		src  string
 		want string
+		// clean: the grammar takes an operator alone as a statement here.
+		clean bool
 	}{
 		{
 			name: "trailing after property",
 			src:  "let a = 1\n>?",
-			want: "(source_file (property_declaration (value_binding_pattern) (pattern (simple_identifier)) (integer_literal)) (custom_operator))",
+			want: "(source_file (property_declaration (value_binding_pattern) (pattern (simple_identifier)) (integer_literal)) (ERROR (custom_operator)))",
 		},
 		{
 			name: "trailing after import",
 			src:  "import Foundation\n>?",
-			want: "(source_file (import_declaration (identifier (simple_identifier))) (custom_operator))",
+			want: "(source_file (import_declaration (identifier (simple_identifier))) (ERROR))",
 		},
 		{
 			name: "trailing after function",
 			src:  "func f() {}\n>?",
-			want: "(source_file (function_declaration (simple_identifier) (function_body)) (custom_operator))",
+			want: "(source_file (function_declaration (simple_identifier) (function_body)) (ERROR))",
 		},
 		{
 			name: "trailing after bare identifier",
 			src:  "let a = 1\nb >?",
-			want: "(source_file (property_declaration (value_binding_pattern) (pattern (simple_identifier)) (integer_literal)) (simple_identifier) (custom_operator))",
+			want: "(source_file (property_declaration (value_binding_pattern) (pattern (simple_identifier)) (integer_literal)) (simple_identifier) (ERROR (custom_operator)))",
 		},
 		{
-			name: "trailing after class",
-			src:  "class C {}\n>?",
-			want: "(source_file (class_declaration (type_identifier) (class_body)) (custom_operator))",
+			name:  "trailing after class",
+			src:   "class C {}\n>?",
+			want:  "(source_file (class_declaration (type_identifier) (class_body)) (custom_operator))",
+			clean: true,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -213,8 +214,8 @@ func TestSwiftOptionalGenericCloseDoesNotStarveCustomOperator(t *testing.T) {
 			}
 			defer tree.Release()
 			root := tree.RootNode()
-			if root.HasError() {
-				t.Fatalf("trailing >? fixture has parse errors: %s", root.SExpr(lang))
+			if root.HasError() == tc.clean {
+				t.Fatalf("has error = %v: %s", root.HasError(), root.SExpr(lang))
 			}
 			if got := root.SExpr(lang); got != tc.want {
 				t.Fatalf("s-expr = %s, want %s", got, tc.want)

@@ -497,3 +497,50 @@ func setWindowTimer(commands *Commands, timer func() <-chan time.Time) {
 	defer commands.windowsMu.Unlock()
 	commands.windowSettle = timer
 }
+
+// A window answers for every file its processes changed, except those of the
+// chat's scratch folder.
+func TestWindowChangedFilesLeavesOutTheScratchFolder(t *testing.T) {
+	store, ctx, root := openLedgerOnDisk(t)
+	insertChat(t, store, ctx, "s1", "")
+	outsideRoot(t, store, ctx)
+	changedFiles := func(window *OpenCommandWindow) bool {
+		t.Helper()
+		changed, err := window.ChangedFiles(ctx)
+		testutil.FailErr(t, "read window changes", err)
+		return changed
+	}
+	idle := openTestWindow(t, store, ctx, root, "true")
+	closeAndSettle(t, ctx, idle)
+	if changedFiles(idle) {
+		t.Fatal("a window that saw no change reports one")
+	}
+	scratch := outsideDir(t)
+	draft, err := store.Commands.OpenCommandWindow(ctx, CommandWindowInput{
+		ProjectID: "p1", Roots: onDiskRoots(root), Outside: []OutsideRootSpec{{Path: scratch}}, SessionID: "s1", Turn: 3,
+		SessionScratch: scratch, ToolCallID: "call-draft", ToolName: "command", CommandLine: "make draft",
+	})
+	testutil.FailErr(t, "open command window", err)
+	writeRootFile(t, scratch, "draft.txt", "notes\n")
+	closeAndSettle(t, ctx, draft)
+	if changedFiles(draft) {
+		t.Fatal("a scratch file is reported as a change")
+	}
+	beyond := outsideDir(t)
+	installed := openOutsideWindow(t, store, ctx, root, beyond)
+	writeRootFile(t, beyond, "tool.conf", "a = 1\n")
+	closeAndSettle(t, ctx, installed)
+	if !changedFiles(installed) {
+		t.Fatal("a file outside the project is not reported")
+	}
+	window := openTestWindow(t, store, ctx, root, "go generate")
+	writeRootFile(t, root, "generated.go", "package a\n")
+	deliverWrites(ctx, root, "generated.go")
+	closeAndSettle(t, ctx, window)
+	if !changedFiles(window) {
+		t.Fatal("a generated file is not reported")
+	}
+	if changedFiles(idle) {
+		t.Fatal("another window's change is reported")
+	}
+}

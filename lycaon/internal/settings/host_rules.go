@@ -1,10 +1,6 @@
 package settings
 
-import (
-	"strings"
-
-	"github.com/lycaon/lycaon/internal/pathgrant"
-)
+import "strings"
 
 // EvaluateHostRule returns the winning host rule: a deny over any ask, then
 // the most specific pattern, then the later rule.
@@ -35,40 +31,6 @@ func EvaluateHostRule(rules []ApprovalRule, host string) (ApprovalRule, bool) {
 func EvaluateHostRuleLayers(layers ApprovalRuleLayers, host string) (ApprovalRule, bool) {
 	device, deviceOK := EvaluateHostRule(layers.Device, host)
 	project, projectOK := EvaluateHostRule(layers.Project, host)
-	if deviceOK && device.Effect == ApprovalEffectDeny {
-		return device, true
-	}
-	if projectOK && project.Effect == ApprovalEffectDeny {
-		return project, true
-	}
-	if deviceOK {
-		return device, true
-	}
-	return project, projectOK
-}
-
-// EvaluateWriteRootRule returns the winning exact canonical rule.
-func EvaluateWriteRootRule(rules []ApprovalRule, root string) (ApprovalRule, bool) {
-	root = pathgrant.Canonical(root)
-	if root == "" {
-		return ApprovalRule{}, false
-	}
-	var matches []ApprovalRule
-	for _, rule := range rules {
-		if rule.Category != ApprovalCategoryPath {
-			continue
-		}
-		if pathgrant.Covers(pathgrant.Path{Path: rule.Pattern, Access: pathgrant.AccessWrite, Tree: false}, root, pathgrant.AccessWrite) {
-			matches = append(matches, rule)
-		}
-	}
-	return winningRule(matches)
-}
-
-// EvaluateWriteRootRuleLayers preserves deny precedence across policy layers.
-func EvaluateWriteRootRuleLayers(layers ApprovalRuleLayers, root string) (ApprovalRule, bool) {
-	device, deviceOK := EvaluateWriteRootRule(layers.Device, root)
-	project, projectOK := EvaluateWriteRootRule(layers.Project, root)
 	if deviceOK && device.Effect == ApprovalEffectDeny {
 		return device, true
 	}

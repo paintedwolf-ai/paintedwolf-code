@@ -3,7 +3,6 @@ package page
 import (
 	"context"
 	"fmt"
-	"github.com/go-rod/rod/lib/proto"
 	"github.com/lycaon/lycaon/internal/browser"
 	"github.com/lycaon/lycaon/internal/browser/pagesession"
 	"github.com/lycaon/lycaon/internal/progress"
@@ -21,11 +20,11 @@ func documentVersion(ctx context.Context, entry *pagesession.Entry) string {
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
-	tree, err := (proto.PageGetFrameTree{}).Call(entry.Held.Page.Context(ctx))
-	if err != nil || tree.FrameTree == nil || tree.FrameTree.Frame == nil {
+	document, err := browser.ShownDocument(entry.Held.Page.Context(ctx))
+	if err != nil {
 		return ""
 	}
-	return string(tree.FrameTree.Frame.LoaderID)
+	return string(document)
 }
 
 type pageTransition struct {

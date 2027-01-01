@@ -39,13 +39,11 @@ func TestUnmatchedEditAnswersNameTheFile(t *testing.T) {
 		}
 	}))
 
-	outcomes, err := h.RunLifecycleHookProducers(ctx, cells)
-	contractcheck.FailErr(t, "raise reported edits", err)
 	reported := 0
-	for _, out := range outcomes {
+	err = h.RunLifecycleHookProducers(ctx, cells, func(out oarproducers.FiredOutcome) {
 		_, name, ok := strings.Cut(out.EventLabel, policycode.EditDidNotMatch.String()+":")
 		if !ok {
-			continue
+			return
 		}
 		reported++
 		for _, state := range oarproducers.UnmatchedEditStates {
@@ -61,7 +59,8 @@ func TestUnmatchedEditAnswersNameTheFile(t *testing.T) {
 		if viols := checkClaimsOnce(stock, out.EventLabel, out.ActionCopy, out.Cell.Auth, out.Cell.Mode, out.Cell.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, nil, false); len(viols) > 0 {
 			t.Errorf("%s (%s): %v", out.EventLabel, out.Cell.Label, viols)
 		}
-	}
+	})
+	contractcheck.FailErr(t, "raise reported edits", err)
 	if want := len(cells) * len(oarproducers.UnmatchedEditStates); len(cells) == 0 || refused == 0 || reported != want {
 		t.Fatalf("%d recipients: %d refusals and %d reports, want %d reports", len(cells), refused, reported, want)
 	}

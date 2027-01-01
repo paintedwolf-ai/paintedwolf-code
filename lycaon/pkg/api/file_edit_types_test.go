@@ -264,3 +264,23 @@ func TestRecordFileEditBridgesBothEndsAndPreservesAmbiguity(t *testing.T) {
 			held, len(over), heldFileEditBytes(over))
 	}
 }
+
+// The recorded fact decides; a scratch file's edit is none of the project's.
+func TestChangedFilesPrefersTheRecordedFact(t *testing.T) {
+	edits := []api.FileEditSnapshot{{Path: "/scratch/notes.txt", After: "text"}}
+	for name, tc := range map[string]struct {
+		result *api.ToolResult
+		want   bool
+	}{
+		"no result":                {nil, false},
+		"change without an edit":   {&api.ToolResult{FilesChanged: new(true)}, true},
+		"edit of a scratch file":   {&api.ToolResult{FilesChanged: new(false), FileEdits: edits}, false},
+		"stored before the field":  {&api.ToolResult{FileEdits: edits}, true},
+		"stored, edits past bound": {&api.ToolResult{FileEditsOmitted: 1}, true},
+		"stored, no edit":          {&api.ToolResult{}, false},
+	} {
+		if got := tc.result.ChangedFiles(); got != tc.want {
+			t.Errorf("%s: changed files = %t, want %t", name, got, tc.want)
+		}
+	}
+}

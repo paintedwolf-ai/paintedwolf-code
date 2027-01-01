@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"io"
 	"slices"
-	"strings"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -15,22 +14,13 @@ import (
 type EchoScreen struct {
 	mu    sync.RWMutex
 	known map[echoBinding]bool
-	echoPatterns
-	index *echoIndex
+	echoSet
 }
-
-type echoPatterns struct {
-	exact    []echoSpelling
-	embedded []embeddedEcho
-}
-
-type echoBinding struct{ id, value string }
-type echoSpelling struct{ text, reference string }
 
 func (*EchoScreen) Format(s fmt.State, _ rune) { _, _ = io.WriteString(s, "<echo screen>") }
 
-// Add makes newly resolved versions visible on subsequent reads, including bytes
-// buffered while deciding a partial match.
+// Add makes newly resolved versions, and the texts a call made from them, visible
+// on subsequent reads, including bytes buffered while deciding a partial match.
 func (s *EchoScreen) Add(r *Resolution) {
 	bindings := r.echoBindings()
 	if len(bindings) == 0 {
@@ -47,25 +37,19 @@ func (s *EchoScreen) Add(r *Resolution) {
 			continue
 		}
 		s.known[key] = true
-		ref := secretmatch.ReferenceToken(key.id)
-		for _, form := range append(secretmatch.EncodedForms(key.value), key.value) {
-			s.exact = append(s.exact, echoSpelling{form, ref})
-		}
-		for offset := 0; offset < 3; offset++ {
-			s.embedded = append(s.embedded, newEmbeddedEcho(key.value, offset))
+		s.add(key)
+	}
+	for id, texts := range r.spellings {
+		for _, text := range texts {
+			if noted := (echoBinding{id, text}); !s.known[noted] {
+				s.known[noted] = true
+				s.note(id, text)
+			}
 		}
 	}
-	if len(s.known) == previous {
-		return
+	if len(s.known) != previous {
+		s.ready()
 	}
-	slices.SortFunc(s.exact, func(a, b echoSpelling) int {
-		if n := len(b.text) - len(a.text); n != 0 {
-			return n
-		}
-		return strings.Compare(a.reference, b.reference)
-	})
-	slices.SortFunc(s.embedded, func(a, b embeddedEcho) int { return len(b.bits) - len(a.bits) })
-	s.index = indexEchoes(s.echoPatterns)
 }
 
 // Reader rewrites decoded bytes as they arrive, finishing a held prefix even
@@ -99,10 +83,12 @@ func (r *echoReader) Read(dst []byte) (int, error) {
 		if r.end != nil {
 			return 0, r.end
 		}
-		pending := copy(r.buf, r.buf[r.at:])
+		// What was passed on last still decides whether a line stands alone.
+		context := min(r.at, secretmatch.EscapeContext)
+		pending := copy(r.buf, r.buf[r.at-context:])
 		r.buf = slices.Grow(r.buf[:pending], echoChunk)
 		n, err := r.source.Read(r.buf[pending : pending+echoChunk])
-		r.end, r.at = err, 0
+		r.end, r.at = err, context
 		r.buf = r.buf[:pending+n]
 		if n == 0 && err == nil {
 			return 0, nil
@@ -122,54 +108,22 @@ func (r *echoReader) release(dst []byte) int {
 	written := copy(dst, r.replacement)
 	r.replacement = r.replacement[written:]
 	for r.at < len(r.buf) && written < len(dst) {
-		src := r.buf[r.at:]
-		candidates := &s.echoPatterns
-		if len(src) >= 4 && s.index != nil {
-			literal := s.index.literalPrefix(src, len(dst)-written)
-			if literal > 0 {
-				written += copy(dst[written:], src[:literal])
-				r.at += literal
-				continue
-			}
-			candidates = s.index.candidates[echoPair(src[2], src[3])]
-		}
-		consumed, replacement := candidates.match(src, r.end != nil)
-		if consumed == 0 {
-			break
-		}
-		if replacement == "" {
-			dst[written] = r.buf[r.at]
-			written++
-		} else {
-			n := copy(dst[written:], replacement)
-			written += n
-			r.replacement = replacement[n:]
-		}
-		r.at += consumed
-	}
-	return written
-}
-
-func (s *echoPatterns) match(src []byte, final bool) (int, string) {
-	for _, p := range s.exact {
-		n := min(len(src), len(p.text))
-		if string(src[:n]) != p.text[:n] {
+		literal, step := s.next(r.buf, r.at, len(dst)-written, r.end != nil)
+		if literal > 0 {
+			written += copy(dst[written:], r.buf[r.at:r.at+literal])
+			r.at += literal
 			continue
 		}
-		if n == len(p.text) {
-			return n, p.reference
+		if step == moreInput {
+			break
 		}
-		if !final {
-			return 0, ""
+		if step.replacement == "" {
+			step.replacement = string(r.buf[r.at : r.at+step.size])
 		}
+		n := copy(dst[written:], step.replacement)
+		written += n
+		r.replacement = step.replacement[n:]
+		r.at += step.size
 	}
-	for _, p := range s.embedded {
-		switch n := p.match(src, final); {
-		case n > 0:
-			return n, executionRedaction
-		case n == 0:
-			return 0, ""
-		}
-	}
-	return 1, ""
+	return written
 }

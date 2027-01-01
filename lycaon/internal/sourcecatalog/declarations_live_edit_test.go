@@ -238,7 +238,7 @@ func TestLiveWatcherRefreshesDeclarationsAcrossEditModes(t *testing.T) {
 	}
 	listDone := make(chan error, 1)
 	go func() {
-		_, _, err := catalog.ObserveWithin(t.Context(), "proj-listing", []Root{root}, time.Minute)
+		_, err := catalog.Snapshot(t.Context(), "proj-listing", []Root{root})
 		listDone <- err
 	}()
 	<-inListing

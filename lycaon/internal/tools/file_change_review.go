@@ -121,6 +121,13 @@ func (tc ToolContext) checkMutationProgress(ctx context.Context, changes []FileC
 	return nil
 }
 
+// ReviewRuledFiles asks once about the files in a folder that a path rule
+// covers, before one change takes the folder as a whole. That change has its own
+// review, which also reserves a worker's files.
+func (tc ToolContext) ReviewRuledFiles(ctx context.Context, changes []FileChange) error {
+	return tc.reviewFileChanges(ctx, changes)
+}
+
 func (tc ToolContext) reviewFileChanges(ctx context.Context, changes []FileChange) error {
 	var targets []agentpolicy.Target
 	for _, change := range changes {

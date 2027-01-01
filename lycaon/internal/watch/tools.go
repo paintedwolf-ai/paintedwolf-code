@@ -241,11 +241,11 @@ func Reject(ctx context.Context, store *Store, owner Owner, err error) error {
 }
 
 func unknownHandleReject(ctx context.Context, store *Store, owner Owner, handle string) error {
-	reject := &toolrejection.ToolReject{Code: policycode.WatchHandleUnknown, Data: map[string]any{"handle": handle}}
+	facts := map[string]any{"handle": handle}
 	if open, err := ActionableHandles(ctx, store, owner); err == nil {
-		reject.SetOpenHandles(open)
+		facts = toolrejection.WithOpenHandles(facts, open)
 	}
-	return reject
+	return &toolrejection.ToolReject{Code: policycode.WatchHandleUnknown, Data: facts}
 }
 
 func encodeToolJSON(v any) (string, error) {

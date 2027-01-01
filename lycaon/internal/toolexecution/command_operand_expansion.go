@@ -7,7 +7,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcommand"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -98,22 +97,6 @@ func (e *Boundary) rejectRetiredFolderVariables(
 	if cmd, _ := args["command"].(string); strings.TrimSpace(cmd) != "" {
 		return checkSource(cmd)
 	}
-	switch raw := args["pipeline"].(type) {
-	case []any:
-		for _, item := range raw {
-			if s, ok := item.(string); ok {
-				if err := checkSource(s); err != nil {
-					return err
-				}
-			}
-		}
-	case []string:
-		for _, s := range raw {
-			if err := checkSource(s); err != nil {
-				return err
-			}
-		}
-	}
 	return nil
 }
 
@@ -121,7 +104,6 @@ func (e *Boundary) rejectRetiredFolderVariables(
 // proven folder-variable references resolved for pre-run readers (detection,
 // approval, confinement, package preflight, secret inspection) without
 // mutating the executable command source passed to the evaluator.
-// Supports both the command string and pipeline array input forms.
 // A command that runs as written is read as written.
 func (e *Boundary) inspectionArgsForFolderVariables(
 	ctx context.Context,
@@ -140,43 +122,6 @@ func (e *Boundary) inspectionArgsForFolderVariables(
 		if updated, changed := commandsurface.ResolveFolderVariables(ctx, cmd, vars); changed {
 			cloned := maps.Clone(args)
 			cloned["command"] = updated
-			return cloned
-		}
-		return args
-	}
-	switch raw := args["pipeline"].(type) {
-	case []any:
-		changed := false
-		out := make([]any, len(raw))
-		for i, item := range raw {
-			if s, ok := item.(string); ok {
-				if updated, ok := commandsurface.ResolveFolderVariables(ctx, s, vars); ok {
-					out[i] = updated
-					changed = true
-					continue
-				}
-			}
-			out[i] = item
-		}
-		if changed {
-			cloned := maps.Clone(args)
-			cloned["pipeline"] = out
-			return cloned
-		}
-	case []string:
-		changed := false
-		out := make([]string, len(raw))
-		for i, s := range raw {
-			if updated, ok := commandsurface.ResolveFolderVariables(ctx, s, vars); ok {
-				out[i] = updated
-				changed = true
-			} else {
-				out[i] = s
-			}
-		}
-		if changed {
-			cloned := maps.Clone(args)
-			cloned["pipeline"] = out
 			return cloned
 		}
 	}
@@ -209,33 +154,20 @@ func (e *Boundary) expandPlanOperands(
 		return args, nil
 	}
 	tc.Effects.RequestedArgs = args
-	return withStages(args, stages), nil
+	out := maps.Clone(args)
+	out["command"] = commandsurface.RenderStages(stages)
+	return out, nil
 }
 
 // commandDir resolves the directory a plan runs in. A cwd that does not
 // resolve has nothing to expand against: the handler refuses it.
 func commandDir(plan commandsurface.Plan, tc tools.ToolContext) (string, bool) {
-	cwd := plan.IO.Cwd
+	cwd := plan.Cwd
 	if cwd == "" {
 		cwd = "."
 	}
 	dir, err := tools.ApprovalFolderVariablePath(tc, cwd)
 	return dir, err == nil
-}
-
-// withStages returns args carrying stages in the argument form they came in.
-func withStages(args map[string]any, stages []exec.Stage) map[string]any {
-	out := maps.Clone(args)
-	if command, _ := args["command"].(string); strings.TrimSpace(command) != "" {
-		out["command"] = commandsurface.RenderStages(stages)
-		return out
-	}
-	lines := make([]any, len(stages))
-	for i := range stages {
-		lines[i] = stages[i].CommandLine()
-	}
-	out["pipeline"] = lines
-	return out
 }
 
 // retiredScratchReject builds the structured refusal for a retired @scratch

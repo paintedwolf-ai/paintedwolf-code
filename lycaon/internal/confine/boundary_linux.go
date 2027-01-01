@@ -368,6 +368,9 @@ func compileFilesystemPlan(rules FilesystemRules) (linuxsandbox.Filesystem, erro
 		view:        rules.view,
 		loaderFiles: map[string][]string{},
 	}
+	for _, rule := range rules.pathRules {
+		pc.fs.PathRules = append(pc.fs.PathRules, rule.Rule)
+	}
 	for _, rule := range rules.rules {
 		switch rule.op {
 		case opRead:

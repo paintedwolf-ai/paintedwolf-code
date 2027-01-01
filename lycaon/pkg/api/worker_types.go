@@ -172,6 +172,7 @@ const (
 	WorkerPromoteReasonArtifact           = "artifact_opaque"
 	WorkerPromoteReasonEncodingChanged    = "encoding_changed"
 	WorkerPromoteReasonSharedTarget       = "shared_target"
+	WorkerPromoteReasonUnreadable         = "unreadable"
 )
 
 // Clone gives the recipient its own list of worker names.
@@ -234,10 +235,12 @@ type overlayChangedEntry struct {
 // LandedText is one file that a promotion wrote, with its content before and
 // after.
 type LandedText struct {
-	Path    string
-	Before  []byte
-	Existed bool
-	After   []byte
+	Path    string `json:"-"`
+	Before  []byte `json:"-"`
+	Existed bool   `json:"-"`
+	After   []byte `json:"-"`
+	// BeforeLarge means that the earlier content is too large to be here.
+	BeforeLarge bool `json:"-"`
 }
 
 // WorkerMergeResult is the promote_overlay / preview_overlay tool response.

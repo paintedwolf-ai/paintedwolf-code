@@ -51,7 +51,7 @@ func TestToolClassConditionsFollowCatalogDeclarations(t *testing.T) {
 }
 
 // A worker-round call naming an agent is high risk exactly when that agent's
-// tool profile grants a tool that changes files.
+// tool profile can change files.
 func TestHighRiskFollowsNamedAgentProfile(t *testing.T) {
 	t.Parallel()
 	reg, err := conditions.NewDefaultRegistry(conditionstest.Dependencies())
@@ -61,13 +61,12 @@ func TestHighRiskFollowsNamedAgentProfile(t *testing.T) {
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "load tool profiles", err)
 	changesFiles := map[string]bool{}
+	mutation, err := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
+	testutil.FailErr(t, "name the mutation effect", err)
 	for _, profile := range profiles {
-		for tool := range profile.Tools {
-			contract, ok := toolcontract.Lookup(tool)
-			if ok && contract.Supports(toolcontract.CapabilityFileChange) && profile.ToolAllowed(tool) {
-				changesFiles[profile.ID] = true
-			}
-		}
+		runs := profile.ToolAllowed(toolcontract.ToolCommand) || profile.ToolAllowed(toolcontract.ToolPython)
+		changesFiles[profile.ID] = runs && profile.CommandEffects.Allows(mutation) ||
+			profile.ToolAllowed(toolcontract.ToolRestoreVersion) || profile.ToolAllowed(toolcontract.ToolTerminalOpen)
 	}
 	cfg, err := nativemanifest.Load()
 	testutil.FailErr(t, "load native tool manifest", err)

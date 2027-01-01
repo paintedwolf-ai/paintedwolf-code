@@ -109,3 +109,20 @@ func TestReachMarksRoundTripTheEffectSet(t *testing.T) {
 		}
 	}
 }
+
+// Holding command or python is a way to change files exactly when the reader's
+// commands may change them.
+func TestCanChangeFilesFollowsToolsAndEffects(t *testing.T) {
+	read := commandEffectBit(CommandReadOnly)
+	for _, command := range []bool{false, true} {
+		for _, python := range []bool{false, true} {
+			held := map[string]bool{ToolCommand: command, ToolPython: python, ToolRead: true}
+			for effects, mutates := range map[CommandEffects]bool{read: false, read | commandEffectBit(CommandMutation): true} {
+				want := mutates && (command || python)
+				if got := CanChangeFiles(func(tool string) bool { return held[tool] }, effects); got != want {
+					t.Errorf("command %t, python %t, mutation %t: can change files = %t, want %t", command, python, mutates, got, want)
+				}
+			}
+		}
+	}
+}

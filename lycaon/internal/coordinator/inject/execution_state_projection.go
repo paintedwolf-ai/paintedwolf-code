@@ -2,6 +2,8 @@ package inject
 
 import (
 	"context"
+	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -36,9 +38,11 @@ type executionStateRow struct {
 	ChecklistAfter, ToolRequestAfter                      bool
 
 	rawPath, rawCommand, rawCwd, rawRoot string
-	startedAt, settledAt                 time.Time
-	// lastFileChangeSettledAt is the latest settled_at of any earlier
-	// successful call in the window that changed files.
+	// editedPaths are the files the call changed, as a later call would name them.
+	editedPaths          []string
+	startedAt, settledAt time.Time
+	// lastFileChangeSettledAt is the latest settled_at of any earlier call in
+	// the window that changed files.
 	lastFileChangeSettledAt  time.Time
 	missingFileChangeTime    bool
 	completed, failed, check bool
@@ -61,7 +65,7 @@ type executionStateProjection struct {
 
 // projectExecutionState is a pure read of a canonical window, so ages depend
 // only on durable rows and never on what the prompt history retained.
-func projectExecutionState(ctx context.Context, window []api.Message, declared string) executionStateProjection {
+func projectExecutionState(ctx context.Context, window []api.Message, scope ExecutionStateScope) executionStateProjection {
 	messages := window[api.UserIntentBoundary(window):]
 	ages := executionBatchAges(messages)
 	var operations, executions []executionStateRow
@@ -73,25 +77,25 @@ func projectExecutionState(ctx context.Context, window []api.Message, declared s
 		if message.Role != api.MessageRoleTool || !pairedExecutionReceipt(result) {
 			continue
 		}
-		row := newExecutionStateRow(ctx, result, ages[executionBatchID(result)], declared)
+		row := newExecutionStateRow(ctx, result, ages[executionBatchID(result)], scope)
 		row.lastFileChangeSettledAt = latestFileChangeSettledAt
 		row.missingFileChangeTime = missingFileChangeTime
 		if row.completed && row.wasInvoked() {
 			notePrerequisite(operations, result.Tool)
-			if toolcontract.CallChangedFiles(row.Tool, result) {
-				if row.settledAt.IsZero() {
-					missingFileChangeTime = true
-				} else if row.settledAt.After(latestFileChangeSettledAt) {
-					latestFileChangeSettledAt = row.settledAt
-				}
+		}
+		// A change that landed counts, also when a later stage of its call failed.
+		if result.ChangedFiles() {
+			if row.settledAt.IsZero() {
+				missingFileChangeTime = true
+			} else if row.settledAt.After(latestFileChangeSettledAt) {
+				latestFileChangeSettledAt = row.settledAt
 			}
 		}
+		var resolved []executionStateRow
+		operations, resolved = withoutRetiredOperations(operations, row)
+		retired = append(retired, resolved...)
 		if rejectedChange(result) {
 			operations = append(refreshedOperations(operations, row), row)
-		} else if row.completed && row.wasInvoked() {
-			var resolved []executionStateRow
-			operations, resolved = withoutRetiredOperations(operations, row)
-			retired = append(retired, resolved...)
 		}
 		if isExecutionTool(result.Tool) {
 			executions = append(refreshedExecutions(executions, row), row)
@@ -127,7 +131,7 @@ func projectExecutionState(ctx context.Context, window []api.Message, declared s
 	return projection
 }
 
-func newExecutionStateRow(ctx context.Context, result *api.ToolResult, age int, declared string) executionStateRow {
+func newExecutionStateRow(ctx context.Context, result *api.ToolResult, age int, scope ExecutionStateScope) executionStateRow {
 	receipt := result.Invocation
 	row := executionStateRow{
 		Tool: receipt.Tool, CallID: receipt.ToolCallID, Status: string(receipt.Status),
@@ -151,13 +155,21 @@ func newExecutionStateRow(ctx context.Context, result *api.ToolResult, age int, 
 		}
 	}
 	row.rawPath, _ = result.ToolArgs["path"].(string)
+	if row.completed && row.wasInvoked() && toolcontract.ChangesFiles(row.Tool) && row.rawPath != "" {
+		row.editedPaths = append(row.editedPaths, path.Clean(row.rawPath))
+	}
+	for _, edit := range result.FileEdits {
+		if edit.RootID == scope.RootID {
+			row.editedPaths = append(row.editedPaths, edit.Path)
+		}
+	}
 	row.rawCommand, _ = result.ToolArgs["command"].(string)
 	row.rawCwd, _ = result.ToolArgs["cwd"].(string)
 	row.Path, row.Command, row.Cwd = quotedExecutionValue(row.rawPath), quotedExecutionValue(row.rawCommand), quotedExecutionValue(row.rawCwd)
 	if row.Command == "" && result.CommandProgram != nil {
 		row.Command = quotedExecutionValue(commandProgramSubject(result.CommandProgram))
 	}
-	if text, stated := commandprogram.RecordedCheck(ctx, receipt.Tool, result.ToolArgs, declared); stated {
+	if text, stated := commandprogram.RecordedCheck(ctx, receipt.Tool, result.ToolArgs, scope.Check); stated {
 		row.rawCommand, row.check = text, true
 	}
 	for _, feedback := range result.Feedback {
@@ -219,15 +231,16 @@ func refreshedOperations(operations []executionStateRow, repeated executionState
 	return kept
 }
 
-// withoutRetiredOperations resolves rows linked to a completed call: the same
-// operation by tool and argument digest, or a change to the same path.
-func withoutRetiredOperations(operations []executionStateRow, completed executionStateRow) (kept, resolved []executionStateRow) {
+// withoutRetiredOperations resolves rows that a later call answers: the same
+// operation completed, by tool and argument digest, or the same file changed.
+func withoutRetiredOperations(operations []executionStateRow, later executionStateRow) (kept, resolved []executionStateRow) {
+	completed := later.completed && later.wasInvoked()
 	kept = operations[:0]
 	for _, row := range operations {
-		samePath := toolcontract.ChangesFiles(completed.Tool) && toolcontract.ChangesFiles(row.Tool) && row.rawPath != "" && row.rawPath == completed.rawPath
-		sameOperation := completed.ArgsDigest != "" && row.Tool == completed.Tool && row.ArgsDigest == completed.ArgsDigest
-		sameCommand := row.Tool == toolcontract.ToolCommand && completed.Tool == toolcontract.ToolCommand && row.rawCwd == completed.rawCwd &&
-			(row.rawCommand != "" && row.rawCommand == completed.rawCommand || resolvesExecution(row, completed))
+		samePath := toolcontract.ChangesFiles(row.Tool) && row.rawPath != "" && slices.Contains(later.editedPaths, path.Clean(row.rawPath))
+		sameOperation := completed && later.ArgsDigest != "" && row.Tool == later.Tool && row.ArgsDigest == later.ArgsDigest
+		sameCommand := completed && row.Tool == toolcontract.ToolCommand && later.Tool == toolcontract.ToolCommand && row.rawCwd == later.rawCwd &&
+			(row.rawCommand != "" && row.rawCommand == later.rawCommand || resolvesExecution(row, later))
 		if samePath || sameOperation || sameCommand {
 			row.State = reminderResolved
 			resolved = append(resolved, row)

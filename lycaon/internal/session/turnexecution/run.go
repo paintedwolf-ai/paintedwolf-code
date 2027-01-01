@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/promptresult"
 	sessionexecution "github.com/lycaon/lycaon/internal/session/execution"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
+	"github.com/lycaon/lycaon/internal/session/postturn"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/spendguard"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -439,15 +440,12 @@ func (m *Service) executePromptRun(
 		return execution, err
 	}
 	execution.FinalOutputID = result.LastOutputID
-	if hostTurn {
-		if err := m.Transcript.StampHostWaitCloseout(ctx, sessionID, result.Closeout, result.TurnTools); err != nil {
-			return execution, err
-		}
-	}
-	if err := m.PostTurn.After(toolreach.WithRequest(ctx, result.Reach), sessionID, assembly.ProfileID, result.TurnTools); err != nil {
+	if err := m.PostTurn.After(toolreach.WithRequest(ctx, result.Reach), postturn.Ended{
+		SessionID: sessionID, ProfileID: assembly.ProfileID, AnswerID: result.LastAssistantID, Tools: result.TurnTools,
+	}); err != nil {
 		return execution, err
 	}
-	checkpointJSON, err := sessionexecution.FinalizingCheckpoint(sessionID, result.LastAssistantID, result.LastOutputID)
+	checkpointJSON, err := store.FinalizingCheckpoint(result.LastAssistantID, result.LastOutputID)
 	if err != nil {
 		return execution, err
 	}

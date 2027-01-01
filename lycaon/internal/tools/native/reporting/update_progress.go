@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -67,19 +65,8 @@ func ProgressHandler(store progress.Store, reconciliation progress.TxReconciler)
 			}
 		}
 		receipt := progress.NewUpdateReceipt(result, sourceArtifact)
-		receipt.Message = ProgressReceiptMessage(ctx, receipt)
+		receipt.Message = guidance.ProgressReceiptMessage(ctx, receipt.MessageFacts())
 		raw, _ := literaljson.Marshal(receipt)
 		return string(raw), nil
 	}
-}
-
-// ProgressReceiptMessage writes a receipt's outcome in the pack's words. The
-// update is already stored, so a missing text leaves the receipt's fields.
-func ProgressReceiptMessage(ctx context.Context, receipt progress.UpdateReceipt) string {
-	text, err := guidance.RenderGuidance(ctx, "enrich/progress-receipt", receipt.MessageFacts())
-	if err != nil {
-		slog.WarnContext(ctx, "progress receipt message", "error", err)
-		return ""
-	}
-	return strings.TrimSpace(text)
 }

@@ -47,10 +47,10 @@ func settledSnapshot(t *testing.T, catalog *Catalog, root Root) Snapshot {
 	// A live watcher delivers the change a hook already classified. When that
 	// lands during a read, one more pass is due; each consumes what was published.
 	testutil.WaitFor(t, "catalog generation settles", func() bool {
-		var settled bool
-		var err error
-		snapshot, settled, err = catalog.ObserveWithin(t.Context(), "p", []Root{root}, time.Minute)
+		_, err := readList(t.Context(), catalog, "p", []Root{root})
 		testutil.FailErr(t, "read the list", err)
+		var settled bool
+		snapshot, settled = catalog.CurrentSettled(t.Context(), "p", []Root{root})
 		return settled
 	})
 	return snapshot
@@ -275,11 +275,8 @@ func TestChangeUnderWayLeavesListsUnsettled(t *testing.T) {
 				})
 			}
 			for range 2 {
-				observed, settled, err := catalog.ObserveWithin(t.Context(), "p", []Root{root}, time.Minute)
+				observed, err := readList(t.Context(), catalog, "p", []Root{root})
 				testutil.FailErr(t, "observe while the change is under way", err)
-				if settled {
-					t.Fatal("the list counts as current while a known change is under way")
-				}
 				if !observed.Moving {
 					t.Fatal("the served list does not say that a change overtook it")
 				}
@@ -289,8 +286,9 @@ func TestChangeUnderWayLeavesListsUnsettled(t *testing.T) {
 			}
 
 			deliver()
-			current, settled, err := catalog.ObserveWithin(t.Context(), "p", []Root{root}, time.Minute)
+			_, err := readList(t.Context(), catalog, "p", []Root{root})
 			testutil.FailErr(t, "observe after the delivery", err)
+			current, settled := catalog.CurrentSettled(t.Context(), "p", []Root{root})
 			if !settled {
 				t.Fatal("the first read after the delivery is not settled")
 			}

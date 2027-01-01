@@ -79,9 +79,7 @@ func (v *PassReadView) PassesForScope(ctx context.Context, projectID, rootID, in
 	if err != nil {
 		return nil, err
 	}
-	raw, err := qtx.ListFullPassesInOrder(ctx, db.ListFullPassesInOrderParams{
-		ProjectID: projectID, RootID: rootID, Incarnation: incarnation, CanonicalPath: canonicalPath,
-	})
+	raw, err := newPassScope(projectID, rootID, incarnation, canonicalPath).passes(ctx, qtx, "")
 	if err != nil {
 		return nil, err
 	}
@@ -153,8 +151,8 @@ func (v *PassReadView) PassDetail(ctx context.Context, passID, fallbackCanonical
 }
 
 // PassesForProject returns eligible project passes (those bound to projectID
-// with frozen required roots) from the pinned snapshot, hydrating full scan
-// details only for passes selected by opts and leaving unrelated historical
+// with frozen required roots) and the damaged passes of its folders from the
+// pinned snapshot, hydrating full scan details only for passes selected by opts and leaving unrelated historical
 // passes as lightweight scalar summaries.
 func (v *PassReadView) PassesForProject(ctx context.Context, projectID string, opts PassStatusOptions) ([]PassWithScans, error) {
 	projectID = strings.TrimSpace(projectID)
@@ -167,7 +165,7 @@ func (v *PassReadView) PassesForProject(ctx context.Context, projectID string, o
 	if err != nil {
 		return nil, err
 	}
-	raw, err := qtx.ListFullPassesInOrder(ctx, db.ListFullPassesInOrderParams{ProjectID: projectID})
+	raw, err := newPassScope(projectID, "", "", opts.Folders...).passes(ctx, qtx, "")
 	if err != nil {
 		return nil, err
 	}
@@ -226,9 +224,7 @@ func (v *PassReadView) ScopedScans(ctx context.Context, projectID, rootID, incar
 	if err != nil {
 		return nil, false, err
 	}
-	passes, err := qtx.ListFullPassesInOrder(ctx, db.ListFullPassesInOrderParams{
-		ProjectID: projectID, RootID: rootID, Incarnation: incarnation, CanonicalPath: canonicalPath,
-	})
+	passes, err := newPassScope(projectID, rootID, incarnation, canonicalPath).passes(ctx, qtx, "")
 	if err != nil {
 		return nil, false, err
 	}
@@ -347,9 +343,7 @@ func (v *PassReadView) ResolveScanPass(ctx context.Context, projectID, rootID, i
 	if err != nil {
 		return "", false, err
 	}
-	passes, err := qtx.ListFullPassesInOrder(ctx, db.ListFullPassesInOrderParams{
-		ProjectID: projectID, RootID: rootID, Incarnation: incarnation, CanonicalPath: canonicalPath, ScanID: scanID,
-	})
+	passes, err := newPassScope(projectID, rootID, incarnation, canonicalPath).passes(ctx, qtx, scanID)
 	if err != nil {
 		return "", false, err
 	}
@@ -362,11 +356,10 @@ func (v *PassReadView) ResolveScanPass(ctx context.Context, projectID, rootID, i
 	return "", len(outside) > 0 && err == nil, err
 }
 
-// PassIDsWithoutRoots lists legacy passes without frozen roots on canonicalPath
-// using the pinned snapshot.
-func (v *PassReadView) PassIDsWithoutRoots(ctx context.Context, canonicalPath string) ([]string, error) {
-	canonicalPath = strings.TrimSpace(canonicalPath)
-	if v == nil || canonicalPath == "" {
+// PassGaps lists the passes of a scope of which something is not known, using
+// the pinned snapshot.
+func (v *PassReadView) PassGaps(ctx context.Context, projectID, rootID, incarnation, canonicalPath string) ([]PassGap, error) {
+	if v == nil || strings.TrimSpace(canonicalPath) == "" {
 		return nil, nil
 	}
 	v.mu.Lock()
@@ -375,5 +368,15 @@ func (v *PassReadView) PassIDsWithoutRoots(ctx context.Context, canonicalPath st
 	if err != nil {
 		return nil, err
 	}
-	return qtx.ListFullPassIDsWithoutRoots(ctx, canonicalPath)
+	passes, err := newPassScope(projectID, rootID, incarnation, canonicalPath).passes(ctx, qtx, "")
+	if err != nil {
+		return nil, err
+	}
+	var gaps []PassGap
+	for _, pass := range passes {
+		if pass.damaged != nil || len(pass.roots) == 0 {
+			gaps = append(gaps, PassGap{PassID: pass.ID, Damaged: pass.damaged != nil})
+		}
+	}
+	return gaps, nil
 }

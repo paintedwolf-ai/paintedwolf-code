@@ -159,12 +159,17 @@ func askRulesForLayer(rules []ApprovalRule, action hitl.ProposedAction, actionLe
 func containmentFor(action hitl.ProposedAction) gate.Containment {
 	c := gate.Containment{
 		ProcessControl: action.Execution.Contained.ProcessControl, CredentialStore: action.Execution.Contained.CredentialStore, HostExecution: action.Execution.Contained.HostExecution,
+		UnheldPathRules:   action.Execution.Contained.UnheldPathRules,
 		SpawnsProcess:     isProcessSpawningTool(action.Invocation.Tool),
 		FSJailed:          action.Execution.Contained.FSJailed,
 		Egress:            action.Execution.Contained.Egress,
 		DirectIP:          action.Execution.Contained.DirectIP || action.Execution.Contained.Egress == hitl.ContainedEgressDirectIP,
 		SocketCount:       action.Execution.Contained.SocketCount,
 		SocketPathsDigest: action.Execution.Contained.SocketPathsDigest,
+	}
+	if !c.HostExecution && action.Invocation.BoundStages != nil && action.Execution.PackageExecution == nil {
+		// The host opens the files of its own commands, and its rules hold there.
+		c.UnheldPathRules = nil
 	}
 	if action.Egress.AuthorizedDirectIP {
 		c.DirectIP = false

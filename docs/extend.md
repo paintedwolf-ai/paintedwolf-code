@@ -51,7 +51,7 @@ Resolve and compilation produce one immutable contribution frame. Every entry po
 
 ## Host resources
 
-Some pack content configures an existing subsystem rather than declaring a composable unit: provider catalogs, session defaults, posture rules, anchors. It is controlled at pack scope, because disabling one file would break the subsystem's invariants, and each subsystem reads it from one fixed stock path, so an installed pack cannot replace it. The exceptions are additive data: detection rules, and device-only credential-slot units ([Secrets](secrets.md#credential-slot-extensions)). Host tools are discovered only through closed, non-command probes. Everything else is an ordinary resolved unit.
+Some pack content configures an existing subsystem rather than declaring a composable unit: provider catalogs, session defaults, posture rules, anchors. It is controlled at pack scope, because disabling one file would break the subsystem's invariants, and each subsystem reads it from one fixed stock path, so an installed pack cannot replace it. The exceptions are additive data: detection rules, and device-only credential-slot units ([Secrets](secrets.md#credential-argument-advisories)). Host tools are discovered only through closed, non-command probes. Everything else is an ordinary resolved unit.
 
 ## Project scope and authority
 

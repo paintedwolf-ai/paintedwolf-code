@@ -50,7 +50,7 @@ var diagnosticFields = []string{
 	"work_ids", "job_ids", "missing_claim_ids", "expected_claim_ids", "json_open_paths",
 	"json_trailing_members", "json_trailing_belongs_under", "misplaced_fields", "conflict_keys",
 	"issues", "schema_issues", "repairs", "unknown_groups", "unaccounted_group_ids",
-	"completed_actions", "interactive_controls",
+	"input_sent", "navigation_pending", "completed_action_count", "completed_actions", "interactive_controls",
 }
 
 // The canonical result retains every detail. Only the outbound data projection

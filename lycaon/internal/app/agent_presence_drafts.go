@@ -1,7 +1,6 @@
 package app
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"strings"
@@ -91,18 +90,18 @@ func (d presenceDrafts) ReadyFiles(ctx context.Context, jobID string) ([]agentpr
 }
 
 // changedLines fills a file's changed lines when both sides are text. A
-// deleted, binary, or unreadable file leaves the draft whole-file. It reports
+// deleted, binary, very large, or unreadable file leaves the draft whole-file. It reports
 // false for a branch file whose bytes still match the primary file, which
 // promotion would not change.
 func (d presenceDrafts) changedLines(ctx context.Context, p *project.Project, promote *worker.PromoteResult, rootID, scopeRel string, file *agentpresence.DraftFile) bool {
-	primaryBytes, branchBytes, branchPresent, err := promote.ReadPairBytesAt(ctx, rootID, scopeRel)
-	if err == nil && branchPresent && primaryBytes != nil && bytes.Equal(primaryBytes, branchBytes) {
+	primary, branch, branchPresent, err := promote.ReadPairAt(ctx, rootID, scopeRel)
+	if err == nil && branchPresent && primary.SHA256 == branch.SHA256 {
 		return false
 	}
-	if err != nil || !branchPresent || !utf8.Valid(branchBytes) || !utf8.Valid(primaryBytes) {
+	if err != nil || !branchPresent || primary.Large || branch.Large || !utf8.Valid(branch.Body) || !utf8.Valid(primary.Body) {
 		return true
 	}
-	before := string(primaryBytes)
+	before := string(primary.Body)
 	text, open, err := d.documents.PathText(ctx, p, file.RootID, file.Path)
 	if err != nil {
 		return true
@@ -110,7 +109,7 @@ func (d presenceDrafts) changedLines(ctx context.Context, p *project.Project, pr
 	if open {
 		before = text
 	}
-	changes, err := documentcore.ChangedLines(before, strings.ReplaceAll(string(branchBytes), "\r\n", "\n"))
+	changes, err := documentcore.ChangedLines(before, strings.ReplaceAll(string(branch.Body), "\r\n", "\n"))
 	if err != nil {
 		return true
 	}

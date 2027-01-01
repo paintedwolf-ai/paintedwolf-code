@@ -166,10 +166,11 @@ export async function waitUntil(
   {
     timeoutMs = 30_000,
     settleMs = 0,
+    waitedMs = 0,
     label = "condition",
-  }: { timeoutMs?: number; settleMs?: number; label?: string } = {},
+  }: { timeoutMs?: number; settleMs?: number; waitedMs?: number; label?: string } = {},
 ): Promise<Json> {
-  const start = Date.now();
+  const start = Date.now() - waitedMs;
   let settledSince: number | null = null;
   while (Date.now() - start < timeoutMs) {
     if (predicate()) {

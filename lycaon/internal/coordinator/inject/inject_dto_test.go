@@ -20,7 +20,7 @@ func TestBuildActiveWorkflowInjectData_RuntimeFields(t *testing.T) {
 	snap := WorkflowRuntimeSnapshot{
 		Topology: "default-pipeline",
 		Phases: []WorkflowPhaseRow{
-			{ID: "research", CompleteWhen: "topology_stage_complete", BindTopologyStage: "research",
+			{ID: "research", CompleteWhen: "topology_stage_complete", BindTopologyStage: "research", HostStartsWorkers: true,
 				Gates: []WorkflowGateState{{ID: "topology_stage_complete", Satisfied: false}}},
 			{ID: "plan", CompleteWhen: "topology_stage_complete", BindTopologyStage: "plan"},
 		},
@@ -31,6 +31,9 @@ func TestBuildActiveWorkflowInjectData_RuntimeFields(t *testing.T) {
 	}
 	if data.TopologyPhaseID != "research" {
 		t.Fatalf("topology_phase_id = %q", data.TopologyPhaseID)
+	}
+	if !data.HostStartsWorkers {
+		t.Fatal("the current phase lost who starts its workers")
 	}
 	if len(data.Phases) != 2 || !data.Phases[0].IsCurrent {
 		t.Fatalf("phases = %+v", data.Phases)
