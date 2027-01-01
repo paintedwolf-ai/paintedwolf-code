@@ -29,7 +29,7 @@ var profileRows = []profileRow{
 		ID:       "explore_readonly",
 		Grants:   []string{"command"},
 		Eager:    []string{"command", "record_finding", "complete_leg", "request_tools", "skills_read"},
-		Deferred: []string{"page_open", "page_act", "page_close", "capture_page", "},
+		Deferred: []string{"page_open", "page_act", "page_close", "capture_page"},
 		Denied:   []string{"write", "git_commit", "secret_generate", "read", "grep", "find", "list_dir", "jq", "git_status", "git_diff", "git_log", "git_show"},
 		Effects:  []toolcontract.CommandEffectClass{toolcontract.CommandReadOnly},
 	},

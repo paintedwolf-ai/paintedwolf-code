@@ -163,8 +163,8 @@ func TestArchivesCarryTheOriginOfTheirFiles(t *testing.T) {
 	for source, want := range map[string]map[string]string{
 		`tar -cf a.tar page.txt local.txt; mkdir out; tar -xf a.tar -C out`: {"a.tar": pageURL, "out/page.txt": pageURL, "out/local.txt": pageURL},
 		`zip -q a.zip page.txt other.txt; unzip -q a.zip -d out`:            {"a.zip": both, "out/page.txt": both},
-		`gzip page.txt`:                     {"page.txt": "", "page.txt.gz": pageURL},
-		`gzip page.txt; gunzip page.txt.gz`: {"page.txt": pageURL, "page.txt.gz": ""},
+		`gzip page.txt`:                                                                                             {"page.txt": "", "page.txt.gz": pageURL},
+		`gzip page.txt; gunzip page.txt.gz`:                                                                         {"page.txt": pageURL, "page.txt.gz": ""},
 		`tar -cf a.tar local.txt; mkdir out; tar -xf a.tar -C out`:                                                  {"a.tar": "", "out/local.txt": ""},
 		`tar -cf a.tar page.txt; tar -cf a.tar local.txt`:                                                           {"a.tar": ""},
 		`tar -cf a.tar local.txt; mv page.txt local.txt; tar -xf a.tar`:                                             {"local.txt": ""},
