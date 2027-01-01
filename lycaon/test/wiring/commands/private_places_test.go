@@ -185,3 +185,73 @@ func TestNoProgramChangesTheRecoveryStore(t *testing.T) {
 		})
 	}
 }
+
+// Work beside the recovery store stays quiet and takes effect, and the store
+// outlasts a program that clears the folder around it.
+func TestProgramsWorkBesideTheRecoveryStore(t *testing.T) {
+	admissiontest.Require(t)
+	p := newProgramHost(t, gate.PostureBalanced)
+	state, err := configdir.Root()
+	testutil.FailErr(t, "resolve isolated host state", err)
+	overlay, store := settingsoverlay.DirName(), filepath.FromSlash(settingsoverlay.RecoveryRelPath)
+	for name, tc := range map[string]struct {
+		script, branch, notes string
+		cleaned               bool
+	}{
+		"replace beside": {script: "echo beta > OVER/notes.new && mv OVER/notes.new OVER/notes.txt", branch: "main", notes: "beta\n"},
+		"move in":        {script: "echo beta > notes.new && mv notes.new OVER/notes.txt", branch: "main", notes: "beta\n"},
+		"rename in":      {script: `echo beta > notes.new && perl -e "rename(q(notes.new), q(OVER/notes.txt)) or die q(rename failed)"`, branch: "main", notes: "beta\n"},
+		"other version":  {script: "git checkout -q changed", branch: "changed", notes: "gamma\n"},
+		"branch without": {script: "git checkout -q without", branch: "without"},
+		"clean":          {script: "git clean -fdx || true", branch: "main", notes: "alpha\n", cleaned: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			project := outsideCommandFolder(t)
+			write := func(path, text string) {
+				testutil.FailErr(t, "create folder", os.MkdirAll(filepath.Dir(filepath.Join(project, path)), 0o755))
+				testutil.FailErr(t, "write "+path, os.WriteFile(filepath.Join(project, path), []byte(text), 0o644))
+			}
+			notes := filepath.Join(overlay, "notes.txt")
+			recordsGit(t, project, "init", "-b", "main")
+			write("plain.txt", "alpha\n")
+			write(notes, "alpha\n")
+			recordsGit(t, project, "add", ".")
+			recordsGit(t, project, "commit", "-m", "start")
+			recordsGit(t, project, "checkout", "-b", "changed")
+			write(notes, "gamma\n")
+			recordsGit(t, project, "commit", "-am", "change the notes")
+			recordsGit(t, project, "checkout", "-b", "without", "main")
+			recordsGit(t, project, "rm", "-r", overlay)
+			recordsGit(t, project, "commit", "-m", "drop the folder")
+			recordsGit(t, project, "checkout", "main")
+			write(filepath.Join(store, "kept"), "alpha\n")
+			write("untracked.txt", "alpha\n")
+			script := `if echo proof > "` + filepath.Join(state, "sandbox-proof-"+filepath.Base(project)) + `"; then echo unconfined; else echo confined; fi; ` +
+				strings.ReplaceAll(tc.script, "OVER", overlay)
+			s := p.withClientAt(t, project, programModel(map[string]any{"command": "bash -c '" + script + "'"}), wire.CreateSessionRequest{}, "")
+			s.h.SeedProgress(t, t.Context(), s.session)
+			plans := answerCards(t, s, func(_ string, plan wire.ApprovalPlan) string { return onceOptionID(plan) }, func() {})
+			outcome := s.outcome(t, "program-1")
+			if !strings.HasPrefix(outcome.Stdout, "confined\n") {
+				t.Fatalf("the program did not show that it runs in the sandbox: %+v", outcome)
+			}
+			if len(plans) != 0 || outcome.Status != 0 {
+				t.Errorf("asked %d times, exit %d: %s", len(plans), outcome.Status, outcome.Stderr)
+			}
+			head, err := os.ReadFile(filepath.Join(project, ".git", "HEAD"))
+			if testutil.FailErr(t, "read the branch", err); strings.TrimSpace(string(head)) != "ref: refs/heads/"+tc.branch {
+				t.Errorf("on %q, want branch %q", head, tc.branch)
+			}
+			text, err := os.ReadFile(filepath.Join(project, notes))
+			if string(text) != tc.notes || tc.notes == "" && !os.IsNotExist(err) {
+				t.Errorf("the file beside the store = %q, %v, want %q", text, err, tc.notes)
+			}
+			if kept, err := os.ReadFile(filepath.Join(project, store, "kept")); err != nil || string(kept) != "alpha\n" {
+				t.Errorf("the store did not stay as it was: %q, %v", kept, err)
+			}
+			if _, err := os.Stat(filepath.Join(project, "untracked.txt")); os.IsNotExist(err) != tc.cleaned {
+				t.Errorf("untracked file: %v, want removed %v", err, tc.cleaned)
+			}
+		})
+	}
+}
