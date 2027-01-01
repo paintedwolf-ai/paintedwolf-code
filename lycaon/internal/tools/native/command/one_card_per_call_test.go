@@ -988,7 +988,12 @@ func TestWholeCommandAnswerHoldsForRecordWrites(t *testing.T) {
 			bench := recordcommitstest.New(t, af.Session)
 			bench.Open()
 			af.Runtime.Executor.Records.SetWrites(toolexecution.RecordWrites{
-				Store: bench.Store, Relations: recordcommitstest.Relations(), Profiles: boundary,
+				Store: bench.Store, Profiles: boundary,
+				Relations: recordcommitstest.Relations(func(specs map[recordrelations.Name]*recordrelations.WriteSpec) {
+					op := &specs[recordrelations.SharedFindings].Operations[0]
+					op.ReleasedTools = []string{"task"}
+					op.Approval = recordrelations.RowApproval{Tier: recordrelations.TierReversible, Title: "Save a finding", Text: "{summary}"}
+				}),
 				Current: func(_ context.Context, call tools.ToolContext) (tools.ToolContext, error) { return call, nil },
 			})
 			inner := af.Runtime.Owners
@@ -1005,7 +1010,7 @@ func TestWholeCommandAnswerHoldsForRecordWrites(t *testing.T) {
 						// The program's own context writes, as its database commands do.
 						writes := bench.Store.Begin(af.Session, call.Identity.ToolCallID, af.Session)
 						proposal, err := writes.Propose(ctx, "row", []recordrelations.WriteRequest{{
-							Relation: recordrelations.SharedFindings, Service: recordcommitstest.Findings, Operation: "shared_findings.insert", Tool: "task", Op: recordrelations.RequestInsert,
+							Relation: recordrelations.SharedFindings, Service: recordcommitstest.Findings, Operation: "shared_findings.insert", Op: recordrelations.RequestInsert,
 							Columns: []string{"summary"}, Values: map[string]any{"finding_id": "row", "summary": "row"}, ID: "row", Settles: recordrelations.SettleCommit,
 						}}, call.Host.RecordRequests.Admission())
 						if err == nil {

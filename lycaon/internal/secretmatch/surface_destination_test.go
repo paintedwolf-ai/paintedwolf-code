@@ -16,6 +16,7 @@ func TestEverySurfaceNamesItsReceiver(t *testing.T) {
 		SurfaceCommand:     DestinationProcess,
 		SurfaceTerminal:    DestinationProcess,
 		SurfaceFile:        DestinationFile,
+		SurfaceComparison:  DestinationComparison,
 	}
 	for surface := range surfaceFacts {
 		got := surface.DestinationKind()

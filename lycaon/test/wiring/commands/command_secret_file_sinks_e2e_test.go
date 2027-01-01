@@ -28,6 +28,10 @@ type secretSinkRun struct {
 	session string
 	dir     string
 	script  *wiring.CitableScriptLLM
+	// decline answers every card about a secret with no.
+	decline bool
+	// page is what the recording server answers; empty means "ok".
+	page string
 }
 
 func newSecretSinkRun(t *testing.T, opts ...wiring.Option) (*secretSinkRun, *wire.Session) {
@@ -251,12 +255,13 @@ func TestCommandFileSinkAsksBeforeWritingATrackedSecret(t *testing.T) {
 	}
 }
 
-// A builtin's argv, a path operand and a document body are not declared sinks:
-// each form refuses before anything is written.
-func TestCommandSecretReferenceOutsideDeclaredSinksIsRefused(t *testing.T) {
+// Every form that writes a file meets the same screen: without presence, a value
+// that a person holds is not written. A search of the text and a path stop earlier.
+func TestCommandWritesNoHeldValueWithoutPresence(t *testing.T) {
 	run, sess := newSecretSinkRun(t)
 	reference := run.suppliedReference(t, sess)
 	existing := run.seed(t, "existing.env", "keep\n")
+	const screened, searched, outside = "OUTBOUND_SECRET_SCREEN_FAILED", "SECRET_VALUE_OPAQUE", "SECRET_REFERENCE_OUTSIDE_SINK"
 	commands := []string{
 		"{ printf 'TOKEN=" + reference + "\\n'; } > redirect.env",
 		"printf 'TOKEN=" + reference + "\\n' | tee piped.env",
@@ -264,6 +269,7 @@ func TestCommandSecretReferenceOutsideDeclaredSinksIsRefused(t *testing.T) {
 		"sed s/x/y/ > herestring.env <<< 'TOKEN=" + reference + "'",
 		"sed -i s/keep/changed/ '" + reference + "'",
 	}
+	stops := []string{screened, screened, screened, searched, outside}
 	for _, command := range commands {
 		run.script.Steps = append(run.script.Steps, wiring.CitableStep{Command: command})
 	}
@@ -274,8 +280,8 @@ func TestCommandSecretReferenceOutsideDeclaredSinksIsRefused(t *testing.T) {
 		t.Fatalf("outcomes = %d, want %d", len(outcomes), len(commands))
 	}
 	for i, outcome := range outcomes {
-		if outcome.stopCode != "SECRET_REFERENCE_OUTSIDE_SINK" {
-			t.Errorf("%q = %+v", commands[i], outcome)
+		if outcome.stopCode != stops[i] {
+			t.Errorf("%q = %+v, want %s", commands[i], outcome, stops[i])
 		}
 	}
 	for _, name := range []string{"redirect.env", "piped.env", "heredoc.env", "herestring.env"} {
