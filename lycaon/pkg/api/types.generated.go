@@ -13265,7 +13265,6 @@ type WorkerChangeReport struct {
 	ChangesInRecoveryFolder bool `json:"changes_in_recovery_folder,omitempty"`
 	// The workspace that alone holds the changes of a worker that was stopped or failed. Absent once a later result or the recovery folder holds them, and when the workspace is gone.
 	ChangesInWorkspace string           `json:"changes_in_workspace,omitempty"`
-	MutationTools      []string         `json:"mutation_tools,omitempty"`
 	SurveyTools        []string         `json:"survey_tools,omitempty"`
 	ReceiptCount       int              `json:"receipt_count,omitempty"`
 	DiffStat           []WorkerDiffStat `json:"diff_stat,omitempty"`
