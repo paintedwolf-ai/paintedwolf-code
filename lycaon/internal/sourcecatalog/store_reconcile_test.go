@@ -209,7 +209,7 @@ func TestTreeStoreBudgetIncludesOpenStoreAndEvictsClosedLRU(t *testing.T) {
 	c := treeTestCatalog(t)
 	root := Root{ID: "root", Path: t.TempDir()}
 	writeTreeTestFile(t, root.Path, "a.go", "package source")
-	_ = readyIndex(t, c, root)
+	settleIndexRoot(t, c, "project", root)
 	live := projectIndex(t, c, root)
 	old := filepath.Join(c.Trees.treeDir, "old.db")
 	recent := filepath.Join(c.Trees.treeDir, "recent.db")
@@ -223,6 +223,11 @@ func TestTreeStoreBudgetIncludesOpenStoreAndEvictsClosedLRU(t *testing.T) {
 	aged := time.Now().Add(-time.Hour)
 	testutil.FailErr(t, "age LRU fixture", os.Chtimes(old, aged, aged))
 	budget := mustTreeStoreBytes(t, live.file) + mustTreeStoreBytes(t, recent)
+	if _, structure, err := statTreeStore(live.structureFile); err == nil {
+		budget += structure
+	} else if !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("stat the structure store: %v", err)
+	}
 	removed, err := c.Trees.reconcileTreeStores(t.Context(), nil, treeStorePolicy{retention: 24 * time.Hour, maxBytes: budget, vacuumPages: 2048})
 	testutil.FailErr(t, "reconcile shared budget", err)
 	if removed != 1 {
