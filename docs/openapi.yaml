@@ -21170,16 +21170,15 @@ components:
         workflow:
           type: string
           description: Name of the workflow whose content review asks. Absent when a review rule asks.
-        whole_only:
-          type: boolean
-          description: True when this change can only be approved or rejected as a whole, such as a removal or binary change.
         hunks:
           type: array
-          minItems: 1
           description: |
-            Immutable host-authored selectable edits. Hunk ids are the only client-selectable input to partial composition.
+            Immutable host-authored selectable edits. Hunk ids are the only client-selectable input to partial composition. Empty exactly when uncompared is present.
           items:
             $ref: '#/components/schemas/ContentApplyHunk'
+        uncompared:
+          x-go-pointer: true
+          $ref: '#/components/schemas/ContentApplyUncompared'
     ContentApplyResolveBody:
       type: object
       required:
@@ -36539,6 +36538,34 @@ components:
         suppressed_count:
           type: integer
           minimum: 1
+    ContentApplyUncomparedReason:
+      type: string
+      enum:
+        - too_large
+        - not_text
+        - same_text
+    ContentApplyUncompared:
+      x-go-generate: true
+      type: object
+      description: |
+        A change that is decided as a whole, because its content has no comparison: too_large when either version exceeds the size of a comparison, not_text when the content is not plain text, same_text when only the encoding or the line endings change.
+      required:
+        - reason
+        - after_bytes
+      additionalProperties: false
+      properties:
+        reason:
+          $ref: '#/components/schemas/ContentApplyUncomparedReason'
+        before_bytes:
+          x-go-pointer: true
+          type: integer
+          format: int64
+          minimum: 0
+          description: Size of the present file; absent when the change creates it.
+        after_bytes:
+          type: integer
+          format: int64
+          minimum: 0
     PreviewAttachment:
       x-go-generate: true
       type: object
