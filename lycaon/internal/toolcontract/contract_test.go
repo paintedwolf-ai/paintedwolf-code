@@ -39,10 +39,7 @@ func TestUnknownToolFailsConservative(t *testing.T) {
 	}
 }
 
-func TestCompiledOrderAndLifecycle(t *testing.T) {
-	if got := mustContract(t, "wait").Order; got != toolcontract.TurnOrderTerminal {
-		t.Fatalf("wait order = %v", got)
-	}
+func TestCompiledLifecycle(t *testing.T) {
 	if got := mustContract(t, "write").Lifecycle; got != toolcontract.LifecycleEffectAttempt {
 		t.Fatalf("write lifecycle = %v", got)
 	}

@@ -28,24 +28,6 @@ func (p BatchPolicy) String() string {
 	}
 }
 
-// TurnOrder positions control tools in an assistant batch.
-type TurnOrder uint8
-
-const (
-	TurnOrderNormal TurnOrder = iota
-	TurnOrderTerminal
-)
-
-// String returns the catalog order value.
-func (o TurnOrder) String() string {
-	switch o {
-	case TurnOrderTerminal:
-		return nativemanifest.TurnOrderTerminal
-	default:
-		return nativemanifest.TurnOrderNormal
-	}
-}
-
 // Lifecycle describes the invoked subsystem's durability boundary.
 type Lifecycle uint8
 
@@ -223,7 +205,6 @@ type Contract struct {
 	Reversibility         Reversibility
 	Batch                 BatchPolicy
 	BatchConcurrencyLimit int
-	Order                 TurnOrder
 	Lifecycle             Lifecycle
 	AskAllowed            bool
 	Capabilities          Capability
@@ -366,12 +347,12 @@ func (c Contract) Recovery() RecoveryPolicy {
 
 // Digest binds invocation receipts to execution and recovery policy.
 func (c Contract) Digest() string {
-	// The empty fields keep the digests that saved receipts already carry.
+	// The constant fields keep the digests that saved receipts already carry.
 	fields := []string{
 		"invocation-contract-v3", strings.TrimSpace(c.Owner),
 		strconv.Itoa(int(c.Reversibility)), strconv.Itoa(int(c.Batch)),
 		"", strconv.Itoa(c.BatchConcurrencyLimit), "",
-		strconv.Itoa(int(c.Order)), strconv.Itoa(int(c.Lifecycle)),
+		"0", strconv.Itoa(int(c.Lifecycle)),
 		string(c.Evidence()), string(c.Recovery()),
 		strconv.FormatUint(uint64(c.Capabilities), 10),
 	}

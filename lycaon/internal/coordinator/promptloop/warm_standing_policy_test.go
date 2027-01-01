@@ -652,7 +652,7 @@ func TestClosedSurfacePolicyRevocationWithdrawsStillRegisteredNonCatalogTool(t *
 	baseMetas := []tools.ToolMeta{
 		{Name: "read", Description: "Read file", ArgsSchema: map[string]any{"type": "object"}},
 		{Name: "request_tools", Description: "Request tools", ArgsSchema: map[string]any{"type": "object"}},
-		{Name: "wait", Description: "Wait", ArgsSchema: map[string]any{"type": "object"}},
+		{Name: "command", Description: "Run", ArgsSchema: map[string]any{"type": "object"}},
 		mcpPermitted,
 		mcpRevoked,
 		mcpAlwaysRevoked,
