@@ -64,8 +64,10 @@ func (f answeredFixture) storeAnswer(t *testing.T) {
 
 func TestAStoredAnswerEndsItsTurnAtTheNextStart(t *testing.T) {
 	for name, recoverTurns := range map[string]func(context.Context, answeredFixture) ([]Turn, error){
-		"start":   func(ctx context.Context, f answeredFixture) ([]Turn, error) { return f.Turns.RecoverTurns(ctx) },
-		"session": func(ctx context.Context, f answeredFixture) ([]Turn, error) { return f.Turns.RecoverTurnsForSession(ctx, f.session) },
+		"start": func(ctx context.Context, f answeredFixture) ([]Turn, error) { return f.Turns.RecoverTurns(ctx) },
+		"session": func(ctx context.Context, f answeredFixture) ([]Turn, error) {
+			return f.Turns.RecoverTurnsForSession(ctx, f.session)
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx := t.Context()

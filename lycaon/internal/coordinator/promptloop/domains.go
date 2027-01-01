@@ -184,11 +184,11 @@ type ProjectionDeps struct {
 	AppendMessages          func(ctx context.Context, sessionID string, msgs ...api.Message) error
 	// AppendShowingEnds appends msgs and, in the same transaction, closes what
 	// the session is owed for the finished work whose end the first one shows.
-	AppendShowingEnds           func(ctx context.Context, sessionID string, ends []api.ShownEnd, msgs ...api.Message) error
-	Streams                     MessageStreams
-	OnToolReject                func(ctx context.Context, sessionID, toolCallID, code, content string, facts guidance.ToolResultFacts)
-	AnnouncePendingToolAsk      func(ctx context.Context, sessionID string)
-	UpdateMessage               func(ctx context.Context, sessionID, messageID string, msg api.Message) error
+	AppendShowingEnds      func(ctx context.Context, sessionID string, ends []api.ShownEnd, msgs ...api.Message) error
+	Streams                MessageStreams
+	OnToolReject           func(ctx context.Context, sessionID, toolCallID, code, content string, facts guidance.ToolResultFacts)
+	AnnouncePendingToolAsk func(ctx context.Context, sessionID string)
+	UpdateMessage          func(ctx context.Context, sessionID, messageID string, msg api.Message) error
 	// StoreAnswer publishes the answer that ends the running turn, unless guard
 	// no longer holds.
 	StoreAnswer                 func(ctx context.Context, sessionID, messageID string, msg api.Message, guard *store.PromotionVersionGuard) error
