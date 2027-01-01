@@ -71,7 +71,7 @@ it("wait_for without a selector or text is refused", async () => {
 it("select reports the deadline it ran out on when its target never appears", async () => {
   vi.useFakeTimers();
   const driver = installLycaonDriver();
-  const choosing = driver.select({ selector: "#plan", value: "pro", timeout_ms: 1_000 });
+  const choosing = driver.awaitSelect({ selector: "#plan", timeout_ms: 1_000 });
   await vi.advanceTimersByTimeAsync(1_200);
   await expect(choosing).resolves.toMatchObject({
     ok: false,

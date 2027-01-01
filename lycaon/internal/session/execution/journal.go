@@ -14,11 +14,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-type turnFinalizingCheckpoint struct {
-	FinalOutputID string               `json:"final_output_id,omitempty"`
-	Result        *promptresult.Result `json:"result,omitempty"`
-}
-
 func (m *Journal) Begin(ctx context.Context, sess *api.Session, in promptinput.Input) (store.TurnExecution, error) {
 	if m == nil || m.store == nil || sess == nil {
 		return store.TurnExecution{}, fmt.Errorf("turn store unavailable")
@@ -64,22 +59,6 @@ func durableTurnOrigin(sess *api.Session, in promptinput.Input) (store.TurnOrigi
 		return "", fmt.Errorf("execution: host signal kind %q opens no host turn", in.HostSignal.Kind)
 	}
 	return store.TurnOrigin(origin), nil
-}
-
-func FinalizingCheckpoint(sessionID, messageID, finalOutputID string) (string, error) {
-	var result *promptresult.Result
-	if messageID = strings.TrimSpace(messageID); messageID != "" {
-		result = &promptresult.Result{
-			MessageID: messageID,
-		}
-	}
-	raw, err := json.Marshal(turnFinalizingCheckpoint{
-		FinalOutputID: strings.TrimSpace(finalOutputID), Result: result,
-	})
-	if err != nil {
-		return "", fmt.Errorf("encode turn finalizing checkpoint: %w", err)
-	}
-	return string(raw), nil
 }
 
 func (m *Journal) Finish(

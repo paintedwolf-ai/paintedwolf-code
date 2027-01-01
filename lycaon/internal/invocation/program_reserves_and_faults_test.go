@@ -39,9 +39,12 @@ func TestProgramDefinitionsStoredOncePerProgramAcrossLoopExecutions(t *testing.T
 	if hasExecDefinitionCol != 0 {
 		t.Fatal("invocation_program_executions still duplicates definition_json")
 	}
+	admission := feedbackAdmissionFunc(func(context.Context, int64) (func(), error) { return func() {}, nil })
 	for _, bound := range []toolcontract.BoundOperation{firstGrep, secondGrep, thirdGrep, firstWrite, secondWrite} {
-		rebound, err := f.recorder.ReadProgramExecutionBinding(t.Context(), f.session, bound.Invocation().Identity.ExecutionID)
+		feedback, err := f.recorder.ReadProgramFeedback(t.Context(), f.session, f.program, bound.Invocation().Identity.ExecutionID, 1, admission)
 		testutil.FailErr(t, "read execution binding from deduplicated definition", err)
+		rebound := feedback.Binding
+		feedback.Close()
 		if rebound.DefinitionDigest != bound.Definition().Digest() || rebound.DefinitionJSON != string(bound.Definition().Serialized()) {
 			t.Fatalf("definition mismatch: got %s (%s) want %s", rebound.DefinitionDigest, rebound.DefinitionJSON, bound.Definition().Digest())
 		}

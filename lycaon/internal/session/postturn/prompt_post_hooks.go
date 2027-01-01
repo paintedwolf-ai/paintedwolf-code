@@ -23,8 +23,17 @@ func turnCalledUpdateProgress(turnTools []string) bool {
 	return false
 }
 
+// Ended is a turn that the hooks follow.
+type Ended struct {
+	SessionID, ProfileID string
+	// AnswerID is the message the turn ended with, or empty.
+	AnswerID string
+	Tools    []string
+}
+
 // After runs post-turn hooks. Workers skip phase-exit, progress, and grounding.
-func (m *Service) After(ctx context.Context, sessionID, profileID string, turnTools []string) error {
+func (m *Service) After(ctx context.Context, turn Ended) error {
+	sessionID, turnTools := turn.SessionID, turn.Tools
 	isWorker := false
 	if m.sessionStore != nil && m.transcriptStore != nil {
 		if sess, err := m.sessionStore.Get(ctx, strings.TrimSpace(sessionID)); err == nil &&
@@ -35,8 +44,8 @@ func (m *Service) After(ctx context.Context, sessionID, profileID string, turnTo
 	if isWorker {
 		return nil
 	}
-	defer m.commitFeedback(ctx, sessionID)
-	if m.WorkflowExit(ctx, sessionID, profileID, turnTools) {
+	defer m.commitFeedback(ctx, turn)
+	if m.WorkflowExit(ctx, sessionID, turn.ProfileID, turnTools) {
 		return nil
 	}
 	m.ProgressMissing(ctx, sessionID, turnTools)
@@ -60,12 +69,12 @@ func (m *Service) After(ctx context.Context, sessionID, profileID string, turnTo
 // commitFeedback commits feedback on the turn that just ended with that turn, on
 // every way out of the hooks, so it reads as history and not as a condition on the
 // next user message. A failed take stays staged and arrives with the next turn.
-func (m *Service) commitFeedback(ctx context.Context, sessionID string) {
+func (m *Service) commitFeedback(ctx context.Context, turn Ended) {
 	if m.guidance == nil {
 		return
 	}
-	if _, err := m.guidance.TakePolicy(ctx, sessionID); err != nil {
-		slog.WarnContext(ctx, "post-turn feedback not committed", "session_id", sessionID, "err", err)
+	if _, err := m.guidance.TakeTurnPolicy(ctx, turn.SessionID, turn.AnswerID); err != nil {
+		slog.WarnContext(ctx, "post-turn feedback not committed", "session_id", turn.SessionID, "err", err)
 	}
 }
 

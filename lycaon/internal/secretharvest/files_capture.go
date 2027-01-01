@@ -35,8 +35,7 @@ func (c *FileCapture) Observe(file FileContent) error {
 	}
 	current := map[string]Value{}
 	for _, pair := range ParseContainer(file.Path, file.Content) {
-		fp := c.runtime.fp.Fingerprint(pair.Value)
-		if file.Held != nil && file.Held(fp) {
+		if file.Held != nil && file.Held(pair.Value) {
 			continue
 		}
 		current[pair.Value] = c.runtime.fileValue(storedBinding{Name: pair.Name, Container: file.Path, Secret: pair.Value})

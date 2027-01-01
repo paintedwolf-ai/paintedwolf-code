@@ -171,6 +171,24 @@ func TestWaitForTheNextJobTakesOneJob(t *testing.T) {
 	}
 }
 
+// A command that cut its own output shows neither a job's end nor a subscription's
+// fire, so both stay owed.
+func TestACommandThatCutItsOutputShowsNothingOwed(t *testing.T) {
+	f := newProgramFixture(t)
+	released := 0
+	f.Runtime.WatchBuiltins = func(tc tools.ToolContext) watchcommand.Port {
+		return &firedPort{out: tc.Effects.Out, fire: tools.ShownFire{ID: "fire", Release: func() { released++ }}}
+	}
+	call := &tools.ToolInvocationOut{}
+	f.Configure = func(tc *tools.ToolContext) { tc.Effects.Out = call }
+	out, err := f.call(t, t.Context(), "external -- /bin/sh -c 'exit 3' &\nwait $!\nwait '$db/records.db' 'SELECT 1'\nexternal -- /bin/sh -c 'yes line | head -n 200000'")
+	testutil.FailErr(t, "wait, then print more than fits", err)
+	if outcome := decodeOutcome(t, out); !outcome.Truncated || len(call.ShownEnds) != 0 || len(call.ShownFires) != 0 || released != 1 {
+		t.Fatalf("cut output: %t, shown ends %v, fires %d, released %d; want cut output that shows none and frees the fire",
+			outcome.Truncated, call.ShownEnds, len(call.ShownFires), released)
+	}
+}
+
 // A command that fails without a result shows no job's end, so the end stays owed.
 func TestACommandWithoutAResultShowsNoJobsEnd(t *testing.T) {
 	f := newProgramFixture(t)

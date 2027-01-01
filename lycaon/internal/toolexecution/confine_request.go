@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/pathrule"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -150,6 +151,23 @@ func (e *Boundary) SetPathGrantsSource(fn PathGrantsSource) {
 	}
 }
 
+// PathRulesSource returns the path rules that hold for a call's programs.
+type PathRulesSource func(ctx context.Context, scope hitl.ActionScope) []pathrule.Rule
+
+// SetPathRulesSource supplies path rules to review and execution.
+func (e *Boundary) SetPathRulesSource(fn PathRulesSource) {
+	if e != nil {
+		e.pathRulesSource = fn
+	}
+}
+
+// readPathRules carries the path rules that hold now into tc.
+func (e *Boundary) readPathRules(ctx context.Context, tc *tools.ToolContext) {
+	if e != nil && e.pathRulesSource != nil {
+		tc.Files.PathRules = e.pathRulesSource(ctx, tc.ApprovalScope())
+	}
+}
+
 func (e *Boundary) pathGrants(tctx tools.ToolContext) []pathgrant.Path {
 	if e == nil || e.pathGrantsSource == nil {
 		return nil
@@ -191,6 +209,7 @@ func (e *Boundary) actionConfineRequest(ctx context.Context, tctx tools.ToolCont
 	if e != nil && e.pathGrantsSource != nil {
 		tctx.Files.PathGrants = e.pathGrants(tctx)
 	}
+	e.readPathRules(ctx, &tctx)
 	return hitl.ActionConfineRequest(tools.ActionConfineInputsForContext(tctx, e.overlayWriteRoots(ctx, tctx)))
 }
 

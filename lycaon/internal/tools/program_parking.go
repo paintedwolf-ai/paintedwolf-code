@@ -79,6 +79,7 @@ type PromotedProgram struct {
 
 // ProgramEffects is what a program did after its call returned.
 type ProgramEffects struct {
+	FilesChanged  bool
 	FileEdits     []api.FileEditSnapshot
 	OmittedEdits  OmittedFileEdits
 	Observation   *api.ActionFact
@@ -87,7 +88,7 @@ type ProgramEffects struct {
 
 // Empty reports whether nothing happened.
 func (e ProgramEffects) Empty() bool {
-	return len(e.FileEdits) == 0 && e.OmittedEdits.Count == 0 && e.OmittedEdits.Files.Len() == 0 &&
+	return !e.FilesChanged && len(e.FileEdits) == 0 && e.OmittedEdits.Count == 0 && e.OmittedEdits.Files.Len() == 0 &&
 		e.Observation == nil && e.SourceContext == nil
 }
 

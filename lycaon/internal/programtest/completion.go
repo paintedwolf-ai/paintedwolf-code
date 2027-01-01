@@ -23,7 +23,8 @@ func (f *Fixture) recordCompletion(completion bgprocess.Completion) {
 	}
 }
 
-func (f *Fixture) completion(handle string) (bgprocess.Completion, bool) {
+// Completion is the reported end of the job with the handle.
+func (f *Fixture) Completion(handle string) (bgprocess.Completion, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	completion, ok := f.completions[handle]
@@ -50,7 +51,7 @@ func (f *Fixture) RunToCompletion(t testing.TB, source string) (command.ProgramO
 		return outcome, false
 	}
 	if outcome.Refusal == nil {
-		if completion, ok := f.completion(running.Handle); ok && completion.ProgramStop.Code != "" && completion.ProgramStop.Feedback != "" {
+		if completion, ok := f.Completion(running.Handle); ok && completion.ProgramStop.Code != "" && completion.ProgramStop.Feedback != "" {
 			outcome.Refusal = &command.ProgramRefusal{
 				Code:     completion.ProgramStop.Code,
 				Feedback: completion.ProgramStop.Feedback,

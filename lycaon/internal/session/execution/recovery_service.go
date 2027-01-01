@@ -24,6 +24,13 @@ type Recovery struct {
 	codes        registered.SessionCodes
 	calls        CallRecords
 	rejects      *guidance.StaticRejectFormatter
+	// finishAnswered closes a session's turns that a stored answer ended.
+	finishAnswered func(ctx context.Context, sessionID string) error
+}
+
+// SetFinishAnswered sets what closes the turns that a stored answer ended.
+func (m *Recovery) SetFinishAnswered(finish func(ctx context.Context, sessionID string) error) {
+	m.finishAnswered = finish
 }
 
 // CallRecords reads what the owners of a call without a result recorded of it.

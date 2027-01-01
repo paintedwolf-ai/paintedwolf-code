@@ -257,6 +257,10 @@ var doorExemptions = []invariants.Exemption{
 // runVarsHome is the vars primitive's own file.
 const runVarsHome = "internal/workflow/runstate/variables.go"
 
+// runVarsLoader loads the run and hands it to the write it was given, once for
+// each attempt.
+const runVarsLoader = "writeVarsLocked"
+
 // runVarsCallerHoldsLock participates in a wider caller-managed critical section.
 const runVarsCallerHoldsLock = "stampLocked"
 
@@ -275,7 +279,7 @@ var runVars = []invariants.Invariant{{
 	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
-			for _, w := range runVarsWritingFuncs(f.Syntax()) {
+			for _, w := range runVarsWritingFuncs(f.Syntax(), f.Rel == runVarsHome && loadsBeforeItsWrite(f.Syntax())) {
 				site := f.Rel + ":" + invariants.FuncName(w.decl)
 				r.ReportAt(w.writePos, invariants.ID{Call: "check", Finding: "violation", Key: site}, "writes vars outside %s", runVarsHome)
 				w.checkFreshLoad(r, site)
@@ -341,8 +345,9 @@ type runVarsWriter struct {
 }
 
 // runVarsWritingFuncs returns each function that commits the vars row, with the
-// positions of its lock, its run load, and its write.
-func runVarsWritingFuncs(file *ast.File) []runVarsWriter {
+// positions of its lock, its run load, and its write. A write handed to a loader
+// that loads first counts as loaded where the loader is called.
+func runVarsWritingFuncs(file *ast.File, loaderLoads bool) []runVarsWriter {
 	var out []runVarsWriter
 	for _, decl := range file.Decls {
 		fn, ok := decl.(*ast.FuncDecl)
@@ -364,6 +369,10 @@ func runVarsWritingFuncs(file *ast.File) []runVarsWriter {
 				if !w.hasLoad {
 					w.hasLoad, w.loadPos = true, sel.Pos()
 				}
+			case runVarsLoader:
+				if loaderLoads && !w.hasLoad {
+					w.hasLoad, w.loadPos = true, sel.Pos()
+				}
 			case "Lock":
 				if !w.hasLock {
 					w.hasLock, w.lockPos = true, sel.Pos()
@@ -376,6 +385,45 @@ func runVarsWritingFuncs(file *ast.File) []runVarsWriter {
 		}
 	}
 	return out
+}
+
+// loadsBeforeItsWrite reports whether the loader reads the run before it calls
+// the write that it was given.
+func loadsBeforeItsWrite(file *ast.File) bool {
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Body == nil || fn.Name.Name != runVarsLoader {
+			continue
+		}
+		writes := map[string]bool{}
+		for _, param := range fn.Type.Params.List {
+			if _, isFunc := param.Type.(*ast.FuncType); isFunc {
+				for _, name := range param.Names {
+					writes[name.Name] = true
+				}
+			}
+		}
+		var loadPos, writePos token.Pos
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			switch fun := call.Fun.(type) {
+			case *ast.SelectorExpr:
+				if fun.Sel.Name == "Get" && !loadPos.IsValid() {
+					loadPos = call.Pos()
+				}
+			case *ast.Ident:
+				if writes[fun.Name] && !writePos.IsValid() {
+					writePos = call.Pos()
+				}
+			}
+			return true
+		})
+		return loadPos.IsValid() && writePos.IsValid() && loadPos < writePos
+	}
+	return false
 }
 
 // An approved writer still needs a fresh revision read under the lock.

@@ -378,7 +378,7 @@ func (c *programCompiler) validateRedirect(r *syntax.Redirect) {
 		return
 	}
 	switch r.Op {
-	case syntax.RdrOut, syntax.AppOut, syntax.RdrIn:
+	case syntax.RdrOut, syntax.RdrClob, syntax.AppOut, syntax.RdrIn:
 	case syntax.RdrAll, syntax.AppAll:
 		if fd != "" {
 			c.unsupported(r, "unnumbered &> or &>>")

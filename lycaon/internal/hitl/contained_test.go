@@ -3,12 +3,14 @@ package hitl_test
 import (
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/pathrule"
 )
 
 // TestContainedProvenanceMatchesDefaultConfinement asserts the Contained value the
@@ -200,5 +202,38 @@ func TestContainedPreservesReadOnlyRootAuthority(t *testing.T) {
 	}
 	if unavailable := hitl.ContainedFromConfinement(c, false); len(unavailable.ReadRoots) != 0 {
 		t.Fatal("unapplied boundary exposed read authority")
+	}
+}
+
+// With the sandbox switched off the card names the rules that do not hold.
+func TestContainedNamesPathRulesWithoutASandbox(t *testing.T) {
+	admissiontest.Enable(t)
+	t.Setenv("LYCAON_SANDBOX", "off")
+	rules := []pathrule.Rule{
+		{Below: "/", Pattern: "/p/notes.txt", Named: "notes.txt"}, {Below: "/", Pattern: "/p/asked", Named: "asked", Asks: true},
+		{Below: "/", Pattern: "/", Named: "/", Asks: true},
+	}
+	got := hitl.ContainedForRequest(confine.Request{Roots: []string{t.TempDir()}, PathRules: rules})
+	if got.FSJailed || !slices.Equal(got.UnheldPathRules, []string{"/", "notes.txt"}) {
+		t.Errorf("without a sandbox: %+v", got)
+	}
+}
+
+// An approval of a file that does not exist yet is not one for what is put in a
+// folder of that name.
+func TestAnApprovedNewFileOpensNothingBelowIt(t *testing.T) {
+	place := filepath.Join(pathgrant.Canonical(t.TempDir()), "new")
+	for _, tree := range []bool{false, true} {
+		req := hitl.ActionConfineRequest(hitl.ActionConfineInputs{
+			PathRules:  []pathrule.Rule{{Below: "/", Pattern: place, Asks: true}},
+			PathGrants: []pathgrant.Path{{Path: place, Access: pathgrant.AccessWrite, Tree: tree}},
+		})
+		compiled, err := req.PathRules[0].Compile()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if compiled.Holds(place, pathrule.Write) || compiled.Holds(filepath.Join(place, "inside"), pathrule.Write) == tree {
+			t.Errorf("approved with its contents %t: %+v", tree, req.PathRules[0])
+		}
 	}
 }

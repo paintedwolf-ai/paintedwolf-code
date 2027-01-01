@@ -215,7 +215,7 @@ func viewChanges(ctx context.Context, root string, use BranchUse, evidence Branc
 		return paths, true, err
 	}
 	if eng, ok := consumer.LookupBranchEngine(root); ok && eng != nil {
-		paths, err := eng.DivergenceChanges(ctx)
+		paths, err := eng.DivergenceChanges()
 		return paths, true, err
 	}
 	return materializedChanges(ctx, evidence.StateRoot, root, use, evidence.Storage)

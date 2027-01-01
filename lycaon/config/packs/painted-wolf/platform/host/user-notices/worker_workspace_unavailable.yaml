@@ -15,6 +15,13 @@ message: >-
   {%- elif reason == "save_failed" -%}
   Painted Wolf Code could not save the worker’s changes in a checkpoint.
   The edited files remain in {{ folder }}.
+  {%- elif reason == "recovered" -%}
+  Painted Wolf Code could not save the worker’s changes in a checkpoint. What it
+  could keep of them is in {{ folder }}.
+  {%- elif reason == "recovering" -%}
+  Painted Wolf Code could not save the worker’s changes in a checkpoint. It moves
+  what it can keep of them to {{ folder }}, and tries again when it next starts if
+  that fails. If that folder is missing, nothing has been moved there.
   {%- elif reason == "borrowed_objects" -%}
   This project's repository borrows Git objects from {{ folder }}, which is not
   one of the project's folders. No worker changes were applied to the project.
@@ -27,7 +34,7 @@ message: >-
   round. No worker changes were applied to the project.
   {%- endif %}
 suggested_action: >-
-  {% if reason == "missing_repository" or reason == "inspection_failed" or reason == "save_failed" -%}
+  {% if reason == "missing_repository" or reason == "inspection_failed" or reason == "save_failed" or reason == "recovered" or reason == "recovering" -%}
   Copy the files you need and continue with a new worker.
   {%- elif reason == "inspection_folder_unavailable" -%}
   Check whether {{ folder }} is still available, or continue with a new worker.
@@ -65,6 +72,14 @@ scenarios:
     vars:
       reason: inspection_folder_unavailable
       folder: /work/worker
+  - id: recovered
+    vars:
+      reason: recovered
+      folder: /work/recovery/worker/round/intr-view-1
+  - id: recovering
+    vars:
+      reason: recovering
+      folder: /work/recovery/worker/round
   - id: save_failed
     vars:
       reason: save_failed

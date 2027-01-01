@@ -135,8 +135,6 @@ host_facts:
    type: string
  - name: paintedwolf.operation
    type: string
- - name: paintedwolf.command_form
-   type: string
  - name: paintedwolf.response_tools_callable
    type: bool
    observation: True when terminal-empty recovery may request an offered native tool on the frozen request.
@@ -250,7 +248,7 @@ host_facts:
    observation: Closed tokens observed at the confinement boundary (name_resolution_denied, write_denied, socks_proxy, proxy_door_unused, grant and deny outcomes); empty when none were observed.
  - name: paintedwolf.failed_stages
    type: list<string>
-   observation: Command lines of the invocation's stages that have failed so far; empty when none has or when the invocation spawned no process.
+   observation: Command lines of the finished invocation's failed stages; empty when all succeeded, while it runs, or when the invocation spawned no process.
  - name: paintedwolf.process_running
    type: bool
    observation: True when the invocation's process was still running when observed.
@@ -326,6 +324,24 @@ host_facts:
  - name: paintedwolf.refused_terminal_write_paths
    type: list<string>
    observation: Kernel-observed write paths whose floor no approval opens.
+ - name: paintedwolf.refused_rule_paths
+   type: list<string>
+   observation: Paths the kernel refused the invocation's processes because a path rule in the approval settings denies them; empty when none.
+ - name: paintedwolf.refused_path_rules
+   type: list<string>
+   observation: The patterns of those rules, as written; empty when none.
+ - name: paintedwolf.left_out_denied
+   type: list<string>
+   observation: Files the invocation's built-in commands did not read because a path rule in the approval settings denies them; empty when none.
+ - name: paintedwolf.left_out_asked
+   type: list<string>
+   observation: Files the invocation's built-in commands came to but did not read because a path rule asks the user first; empty when none.
+ - name: paintedwolf.left_out_rules
+   type: list<string>
+   observation: The patterns of the rules behind left_out_denied and left_out_asked, as written; empty when none.
+ - name: paintedwolf.left_out_more
+   type: bool
+   observation: True when path rules kept more files out than left_out_denied and left_out_asked name.
  - name: paintedwolf.refused_project_folders
    type: list<string>
    observation: Names project skills or settings are read through where the sandbox refused what the invocation put there; empty when none.
@@ -1322,13 +1338,31 @@ host_facts:
  - name: paintedwolf.secret_place_here_document
    type: bool
    diagnostic: true
+ - name: paintedwolf.secret_place_found_text
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.secret_text_part
+   type: string
+   diagnostic: true
+ - name: paintedwolf.secret_line
+   type: int
+   diagnostic: true
+ - name: paintedwolf.secret_line_text
+   type: string
+   diagnostic: true
+ - name: paintedwolf.secret_value_null
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.secret_after_open_line
+   type: bool
+   diagnostic: true
  - name: paintedwolf.secret_place_redirect
    type: bool
    diagnostic: true
  - name: paintedwolf.secret_place_non_sink_option
    type: bool
    diagnostic: true
- - name: paintedwolf.secret_place_printf
+ - name: paintedwolf.secret_place_text_command
    type: bool
    diagnostic: true
  - name: paintedwolf.secret_sink_options
@@ -1429,6 +1463,24 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.opaque_operation
    type: string
+   diagnostic: true
+ - name: paintedwolf.secret_expression
+   type: string
+   diagnostic: true
+ - name: paintedwolf.secret_expression_defines
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.secret_expression_key
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.secret_expression_encoding
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.secret_expression_structure
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.secret_expression_unused
+   type: bool
    diagnostic: true
  - name: paintedwolf.secret_variable_holder
    type: string
@@ -1855,6 +1907,12 @@ host_facts:
  - name: paintedwolf.navigation_origin
    type: string
    diagnostic: true
+ - name: paintedwolf.navigation_pending
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.navigation_method
+   type: string
+   diagnostic: true
  - name: paintedwolf.navigation_url
    type: string
    diagnostic: true
@@ -2160,6 +2218,8 @@ host_facts:
    type: bool
  - name: paintedwolf.command_yq_edit_reachable
    type: bool
+ - name: paintedwolf.command_text_file_reachable
+   type: bool
  - name: paintedwolf.command_git_config_reachable
    type: bool
  - name: paintedwolf.command_sed_reachable
@@ -2308,8 +2368,6 @@ host_facts:
  - name: paintedwolf.can_read
    type: bool
  - name: paintedwolf.can_write
-   type: bool
- - name: paintedwolf.can_edit
    type: bool
  - name: paintedwolf.can_list_dir
    type: bool
@@ -2605,6 +2663,10 @@ host_facts:
    type: bool
    observation: True when the refused path or variable was a word in command source; false when it came from a tool field.
    diagnostic: true
+ - name: paintedwolf.app_storage
+   type: bool
+   observation: True when the refused path lies in what the app keeps for itself, which no approval opens.
+   diagnostic: true
  - name: paintedwolf.outside_read_asks
    type: bool
    observation: True when a command that names the refused path as an operand asks a person to open it.
@@ -2747,9 +2809,6 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.redirection_issue
    type: string
-   diagnostic: true
- - name: paintedwolf.redirection_conflict
-   type: bool
    diagnostic: true
  - name: paintedwolf.redirection_pipe
    type: bool
@@ -2981,6 +3040,12 @@ host_facts:
  - name: paintedwolf.limit_observation_known
    type: bool
  - name: paintedwolf.jobs_stopped
+   type: int
+   diagnostic: true
+ - name: paintedwolf.input_sent
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.completed_action_count
    type: int
    diagnostic: true
  - name: paintedwolf.step_timeout_ms

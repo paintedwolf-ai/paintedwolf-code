@@ -284,7 +284,7 @@ func (m *Summaries) completeWorkerSummary(
 		}
 		occurrenceID = fmt.Sprintf("decision:attempt:%d", draft.input.Attempt)
 	}
-		dataDir := ""
+	dataDir := ""
 	if m.dataDir != nil {
 		dataDir = m.dataDir()
 	}

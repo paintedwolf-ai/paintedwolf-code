@@ -1077,7 +1077,7 @@ func TestStopAndSettlementInEitherOrder(t *testing.T) {
 			ID:    "job-stop-first",
 			Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
 		}, nil)
-		unsettledJobID, err := f.records.RequestStop(t.Context(), f.coord, workerrecords.Op{ID: "stop"}, f.worker.WorkerID, "")
+		unsettledJobID, err := f.records.RequestStop(t.Context(), f.coord, workerrecords.Op{ID: "stop"}, f.worker.WorkerID, "", false)
 		testutil.FailErr(t, "request stop", err)
 		if unsettledJobID != claimed.ID {
 			t.Fatalf("unsettledJobID = %q, want %q", unsettledJobID, claimed.ID)

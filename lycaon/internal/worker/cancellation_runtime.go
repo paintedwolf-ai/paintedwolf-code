@@ -39,9 +39,11 @@ type UnkeptSpecialsRecorder interface {
 	RecordUnkeptSpecials(ctx context.Context, jobID, root string) error
 }
 
-// RecoveredWorkReader reports paths already preserved in the recovery folder for a job.
+// RecoveredWorkReader finds what is already preserved of a job in the recovery folder.
 type RecoveredWorkReader interface {
-	RecoveredWorkPaths(root, jobID string) ([]string, bool)
+	RecoveredWork(root, jobID string) (workspace.RecoveredWork, bool)
+	// MountedRecoveryFolder is where settling the mounted view of root keeps what no checkpoint holds.
+	MountedRecoveryFolder(root, jobID string) (string, bool)
 }
 
 var _ CanceledWorkRetainer = (*workspace.Manager)(nil)
@@ -139,13 +141,13 @@ func (b *BranchService) retainUnpublishedEnd(ctx context.Context, task *api.Work
 		return nil
 	}
 	if retained != nil {
-		kept.inRecoveryFolder = true
+		kept.recoveryFolder = retained.QuarantineDir
 		if kept.changes.Err == nil {
 			applyRecoveryRecord(kept, retained)
 		}
 		return nil
 	}
-	if kept.unsaved == nil || kept.inRecoveryFolder {
+	if kept.unsaved == nil || kept.recoveryFolder != "" {
 		return nil
 	}
 	if b.keepWorkspace(ctx, task) {
@@ -154,6 +156,10 @@ func (b *BranchService) retainUnpublishedEnd(ctx context.Context, task *api.Work
 		return nil
 	}
 	if alreadySettled {
+		// Settling a mounted view moved there what no checkpoint holds.
+		if saved, ok := b.recoveredWork(task); ok {
+			kept.recovered(saved.Folder, saved.Paths)
+		}
 		return nil
 	}
 	rec, err := b.retainUnpublishedWork(ctx, task)
@@ -185,7 +191,7 @@ func (b *BranchService) settleFailedMountedRuntime(ctx context.Context, task *ap
 		return settlement.Report()
 	}
 	losses := extractWriteLossDetails(settlement.Report())
-	paths, recovered := b.recoveredWorkPaths(task)
+	saved, recovered := b.recoveredWork(task)
 	if !recovered && len(losses) == 0 {
 		return nil
 	}
@@ -199,7 +205,7 @@ func (b *BranchService) settleFailedMountedRuntime(ctx context.Context, task *ap
 				result.ChangeReport = &api.WorkerChangeReport{}
 			}
 			result.ChangeReport.ChangesInRecoveryFolder = true
-			for _, p := range paths {
+			for _, p := range saved.Paths {
 				if p != "" && !slices.Contains(result.ChangeReport.ChangedPaths, p) {
 					result.ChangeReport.ChangedPaths = append(result.ChangeReport.ChangedPaths, p)
 				}
@@ -214,21 +220,41 @@ func (b *BranchService) settleFailedMountedRuntime(ctx context.Context, task *ap
 }
 
 func applyRecoveryRecord(kept *keptChanges, rec *recovery.InterruptedWorkingRecord) {
-	kept.inRecoveryFolder = true
+	paths := make([]string, 0, len(rec.AffectedPaths))
 	for _, p := range rec.AffectedPaths {
-		if p.Rel != "" && !slices.Contains(kept.changes.Paths, p.Rel) {
-			kept.changes.Paths = append(kept.changes.Paths, p.Rel)
+		paths = append(paths, p.Rel)
+	}
+	kept.recovered(rec.QuarantineDir, paths)
+}
+
+// recovered records that folder, in the recovery folder, holds the round's changes.
+func (k *keptChanges) recovered(folder string, paths []string) {
+	k.recoveryFolder = folder
+	for _, path := range paths {
+		if path != "" && !slices.Contains(k.changes.Paths, path) {
+			k.changes.Paths = append(k.changes.Paths, path)
 		}
 	}
 }
 
-func (b *BranchService) recoveredWorkPaths(task *api.WorkerTask) ([]string, bool) {
+func (b *BranchService) recoveredWork(task *api.WorkerTask) (workspace.RecoveredWork, bool) {
 	b.mu.Lock()
 	ws := b.workerWorkspace
 	b.mu.Unlock()
 	reader, ok := ws.(RecoveredWorkReader)
 	if !ok {
-		return nil, false
+		return workspace.RecoveredWork{}, false
 	}
-	return reader.RecoveredWorkPaths(task.WorkspaceRoot, task.ID)
+	return reader.RecoveredWork(task.WorkspaceRoot, task.ID)
+}
+
+func (b *BranchService) mountedRecoveryFolder(task *api.WorkerTask) (string, bool) {
+	b.mu.Lock()
+	ws := b.workerWorkspace
+	b.mu.Unlock()
+	reader, ok := ws.(RecoveredWorkReader)
+	if !ok {
+		return "", false
+	}
+	return reader.MountedRecoveryFolder(task.WorkspaceRoot, task.ID)
 }

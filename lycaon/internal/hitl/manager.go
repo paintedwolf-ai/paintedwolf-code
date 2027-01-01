@@ -3,6 +3,7 @@ package hitl
 
 import (
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/pathrule"
 	"slices"
 	"strings"
 	"time"
@@ -50,8 +51,12 @@ type ActionInvocation struct {
 	Tool          string
 	NativeCommand string // The bound form of Tool, independent of display arguments.
 	ActionEntry
-	Args          map[string]any
-	Files         []string
+	Args  map[string]any
+	Files []string
+	// EntryFiles and ResolvedFiles are the absolute places of Files, in the
+	// same order: the entry a file names, and where a link there leads. A
+	// place that is not known is empty.
+	EntryFiles    []string
 	ResolvedFiles []string
 	// NativePathTargets are the bound command owner's file operands. A present
 	// empty slice means the native form has no file operand.
@@ -165,8 +170,10 @@ type NativePathTarget struct {
 
 // ActionScope binds an action to its project and session context.
 type ActionScope struct {
-	ProjectID          string
-	ProjectDir         string
+	ProjectID  string
+	ProjectDir string
+	// Folders are the project folders of the call. Empty means ProjectDir.
+	Folders            []pathrule.Folder
 	SessionID          string
 	RootSessionID      string
 	SessionScratchRoot string

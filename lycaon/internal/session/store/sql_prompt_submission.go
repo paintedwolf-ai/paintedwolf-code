@@ -315,7 +315,7 @@ func claimPromptSubmissionsTx(ctx context.Context, s *sqlCore, tx *sql.Tx, ids [
 }
 
 // SettleSentPromptsTx completes the receipts of prompts whose message tx stores
-// inside the running turn.
+// inside the running turn, which then owes another answer.
 func (sub *sqlSubmissions) SettleSentPromptsTx(ctx context.Context, tx *sql.Tx, ids []string) error {
 	claimed, all, err := claimPromptSubmissionsTx(ctx, sub.core, tx, ids)
 	if err != nil {
@@ -325,6 +325,11 @@ func (sub *sqlSubmissions) SettleSentPromptsTx(ctx context.Context, tx *sql.Tx, 
 		return fmt.Errorf("the receipts of a sent prompt are no longer claimable")
 	}
 	for _, row := range claimed {
+		if err := sub.core.queries.WithTx(tx).ReopenAnsweredTurn(ctx, db.ReopenAnsweredTurnParams{
+			UpdatedAt: timelayout.Format(time.Now().UTC()), SessionID: row.SessionID,
+		}); err != nil {
+			return err
+		}
 		if err := finishPromptSubmission(ctx, sub.core.queries.WithTx(tx), row.ID, row.ClaimToken, PromptSubmissionComplete, "", PromptSubmissionFailure{}); err != nil {
 			return err
 		}

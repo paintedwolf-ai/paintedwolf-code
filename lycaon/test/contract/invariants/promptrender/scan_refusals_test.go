@@ -9,9 +9,9 @@ import (
 	"github.com/lycaon/lycaon/test/contract/internal/oarproducers"
 )
 
-// refusalCells gives one recipient for each combination of the calls that can
-// raise a refusal. The full sweep owns every state.
-func refusalCells(t *testing.T, tools ...string) (*Stock, *oarproducers.Harness, []oarproducers.AuthCell) {
+// refusalCells loads one recipient for each combination of the named calls'
+// reach and the command forms it admits.
+func refusalCells(t *testing.T, tools []string, programs ...[]string) (*Stock, *oarproducers.Harness, []oarproducers.AuthCell) {
 	t.Helper()
 	t.Cleanup(hoststate.HoldAuthorityMemos())
 	ctx := t.Context()
@@ -32,6 +32,9 @@ func refusalCells(t *testing.T, tools ...string) (*Stock, *oarproducers.Harness,
 		for _, tool := range tools {
 			key += fmt.Sprint("/", cell.Reach.Status(tool))
 		}
+		for _, words := range programs {
+			key += fmt.Sprint("/", cell.Reach.ProgramInvocation(ctx, words...))
+		}
 		if !seen[key] {
 			seen[key] = true
 			cells = append(cells, cell)
@@ -40,8 +43,10 @@ func refusalCells(t *testing.T, tools ...string) (*Stock, *oarproducers.Harness,
 	return stock, h, cells
 }
 
+// The full sweep owns every state. This test delivers the scan refusals to one
+// recipient for each combination of the calls that can raise them.
 func TestScanRefusalsFollowTheWayThatWasCalled(t *testing.T) {
-	stock, h, cells := refusalCells(t, "command", "scan_compare", "scan_pack", "scan_query", "scan_summary", "scan_list")
+	stock, h, cells := refusalCells(t, []string{"command", "scan_compare", "scan_pack", "scan_query", "scan_summary", "scan_list"})
 	var summary CartesianSummary
 	contractcheck.FailErr(t, "deliver scan refusals", runScanRefusals(t.Context(), stock, h, cells, &summary))
 	if len(summary.Violations) > 0 {
@@ -49,8 +54,18 @@ func TestScanRefusalsFollowTheWayThatWasCalled(t *testing.T) {
 	}
 }
 
+func TestSecretRefusalsNameOnlyFormsTheReaderCanRun(t *testing.T) {
+	stock, h, cells := refusalCells(t, []string{"command"},
+		[]string{"tee", "FILE"}, []string{"yq", "-i", ".", "FILE"}, []string{"external"})
+	var summary CartesianSummary
+	contractcheck.FailErr(t, "deliver secret refusals", runSecretRefusals(t.Context(), stock, h, cells, &summary))
+	if len(summary.Violations) > 0 {
+		t.Fatal(summary.Violations)
+	}
+}
+
 func TestPathRefusalsNameThePlaceAndAReachableStep(t *testing.T) {
-	stock, h, cells := refusalCells(t, "command", "view_image", "scan_pack")
+	stock, h, cells := refusalCells(t, []string{"command", "view_image", "scan_pack"})
 	var summary CartesianSummary
 	contractcheck.FailErr(t, "deliver path refusals", runPathRefusals(t.Context(), stock, h, cells, &summary))
 	if len(summary.Violations) > 0 {

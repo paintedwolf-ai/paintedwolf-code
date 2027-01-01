@@ -41,11 +41,13 @@ func ObserveConfine(gc *oar.GuardContext, obs confine.Observation) {
 	gc.Execution.NetworkMode = obs.Network
 	gc.Execution.DenialSubject = obs.DenialSubject
 	gc.Execution.ConfineSignals = append([]string(nil), obs.Signals...)
-	gc.Execution.FailedStages = append([]string(nil), obs.FailedStages...)
+	if !obs.Running {
+		gc.Execution.FailedStages = append([]string(nil), obs.FailedStages...)
+	}
 	gc.Execution.CompletedStages = append([]string(nil), obs.SucceededStages...)
 	gc.Execution.ProcessRunning = obs.Running
 	observeRefusedPrograms(gc, obs)
-	gc.Execution.GHCredentialStoreRefused = len(gc.Refusals.RefusedCredentialStorePaths) > 0 && slices.Contains(obs.FailedCredentialReaders, "gh")
+	gc.Execution.GHCredentialStoreRefused = obs.RefusedFailed.RefusedRecovery("gh", confine.RecoverCredentialStore)
 	data := map[string]any{"tool": gc.Invocation.Tool}
 	if obs.Running && obs.RunningHandle != "" {
 		data["live_command_handles"] = []string{obs.RunningHandle}
@@ -241,7 +243,16 @@ func observeSandboxRefusals(gc *oar.GuardContext, refusals confine.SandboxRefusa
 			// Filesystem layers and their grants are grouped below.
 		}
 	}
+	for _, path := range append(refusals.Paths(confine.AccessWrite), refusals.Paths(confine.AccessRead)...) {
+		if path.Layer == confine.FloorPathRule {
+			gc.Refusals.RefusedRulePaths = appendUnique(gc.Refusals.RefusedRulePaths, path.Path)
+			gc.Refusals.RefusedPathRules = appendUnique(gc.Refusals.RefusedPathRules, path.PathRule)
+		}
+	}
 	for _, path := range refusals.Paths(confine.AccessWrite) {
+		if path.Layer == confine.FloorPathRule {
+			continue
+		}
 		if path.Grant == "" && path.Layer.Recovery().Terminal() {
 			gc.Refusals.RefusedTerminalWritePaths = append(gc.Refusals.RefusedTerminalWritePaths, path.Path)
 			continue
@@ -250,6 +261,9 @@ func observeSandboxRefusals(gc *oar.GuardContext, refusals confine.SandboxRefusa
 		gc.Refusals.OrdinaryWritePaths = append(gc.Refusals.OrdinaryWritePaths, path.Path)
 	}
 	for _, path := range refusals.Paths(confine.AccessRead) {
+		if path.Layer == confine.FloorPathRule {
+			continue
+		}
 		if path.Layer == confine.FloorReadCredentialStore {
 			gc.Refusals.RefusedCredentialStorePaths = appendUnique(gc.Refusals.RefusedCredentialStorePaths, path.Path)
 			continue
@@ -437,6 +451,31 @@ func ObserveSnapshotProgramRunning(gc *oar.GuardContext, raised guidance.ToolRes
 		return
 	}
 	gc.PutRejectData(policycode.SnapshotProgramRunning.String(), raised.FeedbackFor(policycode.SnapshotProgramRunning).Details)
+}
+
+// ObserveLeftOut publishes the files that path rules kept built-in commands from reading.
+func ObserveLeftOut(gc *oar.GuardContext, raised guidance.ToolResultFacts) {
+	if gc == nil {
+		return
+	}
+	for _, left := range raised.LeftOut {
+		if left.Asks {
+			gc.Refusals.LeftOutAsked = appendUnique(gc.Refusals.LeftOutAsked, left.Path)
+		} else {
+			gc.Refusals.LeftOutDenied = appendUnique(gc.Refusals.LeftOutDenied, left.Path)
+		}
+		gc.Refusals.LeftOutRules = appendUnique(gc.Refusals.LeftOutRules, left.Rule)
+	}
+	gc.Refusals.LeftOutMore = raised.LeftOutMore
+}
+
+// ObservePageNavigationPending publishes the document a page was still loading
+// to post-tool policy.
+func ObservePageNavigationPending(gc *oar.GuardContext, raised guidance.ToolResultFacts) {
+	if gc == nil || !raised.HasCode(policycode.PageNavigationPending) {
+		return
+	}
+	gc.PutRejectData(policycode.PageNavigationPending.String(), raised.FeedbackFor(policycode.PageNavigationPending).Details)
 }
 
 // ObserveGrepStoppedFiles publishes a program's stopped grep inputs to

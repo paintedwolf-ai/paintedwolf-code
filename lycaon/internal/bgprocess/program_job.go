@@ -63,6 +63,8 @@ type ProgramJobResult struct {
 	ActivityState  api.CommandActivityState
 	ProgramStop    ProgramStop
 	ProgramReceipt *ProgramReceipt
+	// Feedback is what the job raised that no result has told yet.
+	Feedback []api.ToolFeedback
 	// Observation is how the program ended. The job has its refusals and Git
 	// transports from the stages.
 	Observation *confine.Observation
@@ -141,6 +143,7 @@ func (r *Registry) StartProgram(ctx context.Context, spec ProgramJobSpec) (strin
 				proc.activityState = settled.ActivityState
 				proc.unstarted = settled.ProgramStop.Unstarted
 				proc.resources.programStop = settled.ProgramStop
+				proc.resources.feedback = settled.Feedback
 				proc.resources.releaseNotices = settled.ReleaseNotices
 				proc.programReceipt = settled.ProgramReceipt
 				proc.Stages[0].ExitCode, proc.Stages[0].Failed = &exitCode, failed

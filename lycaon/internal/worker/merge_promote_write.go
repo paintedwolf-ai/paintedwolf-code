@@ -21,7 +21,6 @@ import (
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
-	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -71,15 +70,7 @@ func prepareMergeMutations(assessment PromoteAssessment) ([]promoteMutation, err
 			}
 			continue
 		}
-		// A checkpoint holds the merged bytes themselves.
-		target := []byte(result.Content)
-		if assessment.checkpointID == "" {
-			var err error
-			if target, err = textfile.EncodeBounded(result.Content, result.Encoding, textfile.LimitsForRaw(promoteConflictMaxFileBytes)); err != nil {
-				return nil, err
-			}
-		}
-		plan.target = target
+		plan.target = []byte(result.Content)
 		plan.targetExists = true
 		plans = append(plans, plan)
 	}
@@ -453,11 +444,11 @@ func assessBoundCheckpointTask(ctx context.Context, svc *MergeService, sessionID
 		case checkpoint.ActionDelete:
 			out.DeletedPaths = append(out.DeletedPaths, rel)
 		case checkpoint.ActionWriteRegular, checkpoint.ActionReplaceDirWithRegular:
-			out.MergeResults = append(out.MergeResults, PromoteMergeResult{Path: rel, Content: string(ch.MergedBytes), Encoding: textfile.UTF8})
+			out.MergeResults = append(out.MergeResults, PromoteMergeResult{Path: rel, Content: string(ch.MergedBytes)})
 		case checkpoint.ActionHardLink:
 			if ch.HardLinkSource != nil {
 				if body, has := plannedBytes[*ch.HardLinkSource]; has {
-					out.MergeResults = append(out.MergeResults, PromoteMergeResult{Path: rel, Content: string(body), Encoding: textfile.UTF8})
+					out.MergeResults = append(out.MergeResults, PromoteMergeResult{Path: rel, Content: string(body)})
 				}
 			}
 		case checkpoint.ActionNoop, checkpoint.ActionMkdir, checkpoint.ActionReplaceWithDirectory, checkpoint.ActionSymlink:

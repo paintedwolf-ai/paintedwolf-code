@@ -616,9 +616,10 @@ func citationGroundingCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCa
 }
 
 // citationRepairOfferCase crosses what each rejected reference is with the pages
-// observed and with why the last reply changed nothing. Together they decide which
-// answers the text may offer.
+// observed, with why the last reply changed nothing and, for a first attempt, with a
+// kept answer shown in part. Together they decide which answers the text may offer.
 func citationRepairOfferCase(reps []coordRep) guidanceCase {
+	const reportFence = "```json\n{\"findings\": [{\"id\": \"f1\", \"title\": \"Timeout\", \"where\": [{\"path\": \"gone.go\", \"line\": 7}]}]}\n```"
 	targets := []struct{ label, markdown string }{
 		{"unknown-path", "The timeout moved [gone.go:42]."},
 		{"lines-not-shown", "The timeout moved [src/a.go:42]."},
@@ -626,9 +627,12 @@ func citationRepairOfferCase(reps []coordRep) guidanceCase {
 		{"wrong-excerpt", `The timeout moved [read#1:3 "other text"].`},
 		{"address", "See https://example.test/unseen."},
 		{"labelled-link", "Per [the guide](https://example.test/unseen)."},
+		{"lines-and-address", "The timeout moved [src/a.go:42]. See https://example.test/unseen."},
 		{"path-and-address", "The timeout moved [gone.go:42]. See https://example.test/unseen."},
 		{"damaged-source", `The timeout moved [read#4:3 "moved"].`},
 		{"worker-output", "The timeout moved [leg-a:command#1:42]."},
+		{"report-where", "The timeout moved [read#1].\n\n" + reportFence},
+		{"report-where-and-path", "The timeout moved [gone.go:42].\n\n" + reportFence},
 	}
 	pages := []struct{ label, url string }{
 		{"no-page", ""}, {"observed-page", "https://example.test/seen"}, {"this-machine", "http://localhost:8080/"}, {"project-capture", egress.StaticCaptureOrigin},
@@ -648,7 +652,7 @@ func citationRepairOfferCase(reps []coordRep) guidanceCase {
 	type offer struct {
 		markdown, page string
 		reply          guidance.RepairDefect
-		tools          bool
+		tools, cut     bool
 	}
 	// The sweep moves one input at a time, and these decide the text together.
 	var offers []offer
@@ -657,8 +661,13 @@ func citationRepairOfferCase(reps []coordRep) guidanceCase {
 		for _, page := range pages {
 			for _, reply := range replies {
 				for _, tools := range []bool{true, false} {
-					offers = append(offers, offer{target.markdown, page.url, reply, tools})
-					labels = append(labels, fmt.Sprintf("%s/%s/reply=%s/tools=%t", target.label, page.label, reply.Reason, tools))
+					for _, cut := range []bool{false, true} {
+						if cut && reply.Reason != "" {
+							continue
+						}
+						offers = append(offers, offer{target.markdown, page.url, reply, tools, cut})
+						labels = append(labels, fmt.Sprintf("%s/%s/reply=%s/tools=%t/cut=%t", target.label, page.label, reply.Reason, tools, cut))
+					}
 				}
 			}
 		}
@@ -668,9 +677,8 @@ func citationRepairOfferCase(reps []coordRep) guidanceCase {
 		indexKnob("offer", []string{
 			"repair_targets", "target.web_link", "target.address", "target.use", "target.candidates", "target.defect", "citation_directive", "link_directive",
 			"link_directive_url", "observed_urls_sample", "source_needed", "repair_observations", "drafted_synthesis", "refused_repairs", "refused.reason",
-			"target.body_unavailable", "target.worker_output", "resume_work_allowed",
+			"target.body_unavailable", "target.worker_output", "document_citation_targets", "retained_document", "resume_work_allowed", "retained_answer_cut",
 		}, labels),
-		indexKnob("answer", []string{"retained_answer_cut"}, []string{"whole", "cut"}),
 	}
 	return guidanceCase{
 		unit: "guidance/coordinator-citation-grounding", recipient: interactions.RecipientCoordinator, knobs: knobs,
@@ -687,7 +695,7 @@ func citationRepairOfferCase(reps []coordRep) guidanceCase {
 			}
 			ev := guidance.CloseoutEvidence{Ledger: evidence.AssembleLedgerWithUnavailable(records, map[string]struct{}{"read#4": {}})}
 			var roots evidence.CitationRoots
-			draft := guidance.ParseCloseoutDraft(chosen.markdown, guidance.DraftParseOptions(roots, ev.Ledger))
+			draft := guidance.ReadCloseoutReport(chosen.markdown, guidance.RetainedCloseout{}, true, guidance.DraftParseOptions(roots, ev.Ledger), nil).Draft
 			resolved := guidance.ResolveDraftCitations(roots, "implement_investigate", draft, ev, nil)
 			eval := guidance.EvaluateDraftCitations(draft, resolved)
 			data := guidance.CloseoutRepairHintData(roots, draft, resolved, ev, eval.Offenders)
@@ -695,7 +703,7 @@ func citationRepairOfferCase(reps []coordRep) guidanceCase {
 				maps.Copy(data, guidance.CitationRepairRefusalData([]guidance.RepairDefect{chosen.reply}))
 			}
 			data["drafted_synthesis"] = draft.Synthesis
-			data["retained_answer_cut"] = knobValue[int](knobs, set, "answer") == 1
+			data["retained_answer_cut"] = chosen.cut
 			data["resume_work_allowed"] = chosen.tools
 			data["attempt"], data["max_attempts"] = 1, 3
 			if err := prompts.MergeCoordinatorKickVarsForTools(data, cr.auth.Reader); err != nil {

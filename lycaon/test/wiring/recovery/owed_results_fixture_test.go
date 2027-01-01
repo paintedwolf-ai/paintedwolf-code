@@ -67,6 +67,11 @@ func (g *holdPoint) Open() { g.open.Do(func() { close(g.opened) }) }
 
 func (g *holdPoint) pass(ctx context.Context) error {
 	g.reach.Do(func() { g.reached <- struct{}{} })
+	return g.hold(ctx)
+}
+
+// hold waits like pass, but does not report the arrival.
+func (g *holdPoint) hold(ctx context.Context) error {
 	select {
 	case <-g.opened:
 		return nil
@@ -88,10 +93,15 @@ type owedModel struct {
 	parts atomic.Int32
 	// read is a call a busy session makes once its turn goes on.
 	read *wire.ToolCall
+	// refused receives what the host answered when it did not take the call
+	// that starts the work.
+	refused chan string
+	// goal is what the worker is asked to do.
+	goal string
 }
 
 func newOwedModel(kind owedKind, state owedState) *owedModel {
-	return &owedModel{kind: kind, state: state, work: newHoldPoint(), turn: newHoldPoint()}
+	return &owedModel{kind: kind, state: state, work: newHoldPoint(), turn: newHoldPoint(), refused: make(chan string, 1), goal: "Read main.go."}
 }
 
 func (m *owedModel) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
@@ -102,10 +112,11 @@ func (m *owedModel) Complete(ctx context.Context, req modelcall.CompletionReques
 		return m.worker(ctx, req)
 	}
 	starts := "task"
-	args := wiring.TaskToolArgs("path-explorer", "Read main.go.")
+	args := wiring.TaskToolArgs("path-explorer", m.goal)
 	if m.kind == owedScan {
 		starts, args = "scan_pack", map[string]any{"categories": []any{"security"}, "paths": []any{"main.go"}}
 	}
+	m.reportRefusal(req.Messages)
 	switch {
 	case !calledTool(req.Messages, starts):
 		return toolCall("start-1", starts, args), nil
@@ -134,6 +145,17 @@ func (m *owedModel) Complete(ctx context.Context, req modelcall.CompletionReques
 		return toolCall("look-1", "command", map[string]any{"command": "cat main.go"}), nil
 	}
 	return &modelcall.Completion{Content: "Noted."}, nil
+}
+
+func (m *owedModel) reportRefusal(messages []wire.Message) {
+	for _, msg := range messages {
+		if result := msg.ToolResult; result != nil && result.ToolCallID == "start-1" && result.Outcome != wire.ToolResultOutcomeCompleted {
+			select {
+			case m.refused <- fmt.Sprintf("%s %v: %s", result.Outcome, result.Codes, msg.Content):
+			default:
+			}
+		}
+	}
 }
 
 func shownFinish(messages []wire.Message) bool {
@@ -221,14 +243,15 @@ func calledTool(messages []wire.Message, tool string) bool {
 	})
 }
 
-// gatedScanner finds nothing, once its gate opens.
+// gatedScanner finds nothing, once its gate opens. The host also scans by
+// itself, so an arrival here does not say that the requested work has started.
 type gatedScanner struct {
 	*scannerfixture.MockScanner
 	gate *holdPoint
 }
 
 func (s gatedScanner) Run(ctx context.Context, req scan.ScanRequest) (*scanoutput.Result, error) {
-	if err := s.gate.pass(ctx); err != nil {
+	if err := s.gate.hold(ctx); err != nil {
 		return nil, err
 	}
 	return s.MockScanner.Run(ctx, req)
@@ -255,18 +278,7 @@ func startOwedWork(t *testing.T, h *wiring.Harness, m *owedModel) string {
 		_, err := h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Read main.go.")
 		ended <- err
 	}()
-	select {
-	case <-m.work.reached:
-	case err := <-ended:
-		testutil.FailErr(t, "prompt before the work reaches its gate", err)
-		var started int
-		testutil.FailErr(t, "count started work", h.DB.QueryRowContext(t.Context(),
-			`SELECT (SELECT count(*) FROM worker_jobs) + (SELECT count(*) FROM code_scans)`).Scan(&started))
-		if started == 0 {
-			t.Fatal("the turn ended without starting any work")
-		}
-		testutil.Receive(t, "the work reaches its gate", m.work.reached)
-	}
+	waitForWork(t, h, m, ended)
 	switch m.state {
 	case owedIdle:
 		waitForTurnEnd(t, h, sess.ID)
@@ -278,6 +290,44 @@ func startOwedWork(t *testing.T, h *wiring.Harness, m *owedModel) string {
 		})
 	}
 	return sess.ID
+}
+
+// waitForWork waits until the host has started the requested work, which its
+// gate then holds. It ends the test when the host refused to start it: a busy
+// turn would stay open.
+func waitForWork(t *testing.T, h *wiring.Harness, m *owedModel, ended <-chan error) {
+	t.Helper()
+	testutil.WaitFor(t, "the requested work has started", func() bool {
+		select {
+		case refusal := <-m.refused:
+			m.turn.Open()
+			t.Fatalf("the host did not start the work: %s", refusal)
+		case err := <-ended:
+			testutil.FailErr(t, "prompt before the work has started", err)
+			ended = nil
+			if len(m.refused) == 0 && !requestedWork(t, h) {
+				t.Fatal("the turn ended without starting any work")
+			}
+		default:
+		}
+		if m.kind == owedScan {
+			return requestedWork(t, h)
+		}
+		select {
+		case <-m.work.reached:
+			return true
+		default:
+			return false
+		}
+	})
+}
+
+func requestedWork(t *testing.T, h *wiring.Harness) (started bool) {
+	t.Helper()
+	testutil.FailErr(t, "read the requested work", h.DB.QueryRowContext(t.Context(),
+		`SELECT EXISTS (SELECT 1 FROM worker_jobs) OR EXISTS (SELECT 1 FROM code_scans WHERE "trigger" = ?)`,
+		string(wire.ScanTriggerScanPack)).Scan(&started))
+	return started
 }
 
 // waitForTurnEnd reads the session's turn: a session can stay busy while its

@@ -138,6 +138,14 @@ func bindPythonRootPolicy(authorityCtx context.Context, boundary *sandbox.Bounda
 			return boundary.AssertReadGlobs(authorityCtx, filepath.ToSlash(filepath.Join(scopePrefix, rel)), profile)
 		}
 	}
+	config.AdmitText = func(rel string) error {
+		err := projectpaths.AdmitRuledRead(tc, filepath.Join(root, filepath.FromSlash(rel)))
+		var ruled *projectpaths.PathRuleError
+		if errors.As(err, &ruled) {
+			projectpaths.RecordLeftOut(tc.Effects.Out, ruled)
+		}
+		return err
+	}
 	config.AdmitPath = func(ctx context.Context, rel string, write, directory bool) error {
 		if filterErr != nil {
 			return filterErr

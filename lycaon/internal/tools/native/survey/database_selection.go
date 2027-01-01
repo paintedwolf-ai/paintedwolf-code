@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/sourcescope"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // scanSelection is what a query asks for: every listed file, exact paths, or a
@@ -162,12 +163,30 @@ func (v *DatabaseView) admitEntry(sel scanSelection, e sourcecatalog.Entry) sour
 // language from the rest of the text is left to files asked for by name.
 func (v *DatabaseView) takes(ctx context.Context, sel scanSelection, name string) (bool, error) {
 	if sel.names(name) || v.reads(name) {
-		return true, nil
+		return true, v.admitText(name)
 	}
-	return filekind.StatesLanguage(ctx, name, func() ([]byte, error) { return v.head(ctx, name) })
+	taken, err := filekind.StatesLanguage(ctx, name, func() ([]byte, error) { return v.head(ctx, name) })
+	if !taken || err != nil {
+		return false, err
+	}
+	return true, v.admitText(name)
+}
+
+// admitText refuses a file whose text a path rule keeps closed, saved, unsaved
+// or stored, and puts it on the call's result.
+func (v *DatabaseView) admitText(name string) error {
+	err := projectpaths.AdmitRuledRead(v.Tools, filepath.Join(v.Root.Path, filepath.FromSlash(name)))
+	var ruled *projectpaths.PathRuleError
+	if errors.As(err, &ruled) {
+		projectpaths.RecordLeftOut(v.Tools.Effects.Out, ruled)
+	}
+	return err
 }
 
 func (v *DatabaseView) head(ctx context.Context, name string) ([]byte, error) {
+	if err := v.admitText(name); err != nil {
+		return nil, err
+	}
 	if draft := v.draftsAtPin[name]; draft.ID != "" {
 		h := v.heldText()
 		h.mu.Lock()

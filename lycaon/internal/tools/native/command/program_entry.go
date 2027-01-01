@@ -160,11 +160,14 @@ type programRun struct {
 	root          toolcontract.OperationInvocation
 	parentReceipt string
 	source        string
-	sourcesMu     sync.RWMutex
-	sources       map[string]string
-	catalog       toolcontract.LanguageCatalog
-	commands      map[string]toolcontract.CommandSpecification
-	launch        programLaunch
+	// reported is set when the program's result takes what the program did. A
+	// job that ends later tells its own part.
+	reported  atomic.Bool
+	sourcesMu sync.RWMutex
+	sources   map[string]string
+	catalog   toolcontract.LanguageCatalog
+	commands  map[string]toolcontract.CommandSpecification
+	launch    programLaunch
 
 	// envelope carries the call's launch transport flags (socks_proxy) to each launch.
 	// Call-level capability_request declarations are reviewed once before the program starts.
@@ -274,6 +277,7 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	ctx, err = jobs.BeginProgram(ctx, ProgramJobOrigin{
 		Tool: run.tool, ToolCallID: tc.Identity.ToolCallID, RootSessionID: tc.ChatSessionID(),
 		ToolContext: resultTC, reviewPathRefusals: r.PathRefusals,
+		late: func(ctx context.Context) []api.ToolFeedback { return lateJobFeedback(ctx, r.Effects, run) },
 	})
 	if err != nil {
 		return "", err
@@ -368,7 +372,8 @@ func buildProgramEvaluationPorts(
 		DocumentUnresolvable: func(body string) bool {
 			return secretmatch.ContainsReferenceToken(body) || secretmatch.ContainsMalformedReferenceToken(body)
 		},
-		Executions: dispatcher, Supervision: runSupervision{ProgramSupervisor: supervisor, run: run},
+		SecretReferences: secretmatch.ReferenceIDs,
+		Executions:       dispatcher, Supervision: runSupervision{ProgramSupervisor: supervisor, run: run},
 		Memory:              memory,
 		Clock:               clock,
 		Source:              run.source,

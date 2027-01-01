@@ -320,6 +320,19 @@ func CloseShownTx(ctx context.Context, tx *sql.Tx, sessionID, messageID string, 
 	return err
 }
 
+// StillShown lists the ends that a result shows after what its text lost: a cut
+// keeps the lasting ones, a refusal none. The session stays owed the others.
+func StillShown(ends []api.ShownEnd, loss api.ResultLoss) []api.ShownEnd {
+	switch loss {
+	case api.ResultWhole:
+		return ends
+	case api.ResultCut:
+		return slices.DeleteFunc(slices.Clone(ends), func(end api.ShownEnd) bool { return !end.Stays })
+	default:
+		return nil
+	}
+}
+
 // Sources lists the sources of ends by kind.
 func Sources(ends []api.ShownEnd) map[Kind][]string {
 	if len(ends) == 0 {

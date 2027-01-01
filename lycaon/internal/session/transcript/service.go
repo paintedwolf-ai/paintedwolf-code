@@ -40,6 +40,7 @@ type Transcript interface {
 	ReplaceScreenedMessageIfCurrent(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error)
 	StampMessageScreenGeneration(ctx context.Context, sessionID, messageID string, generation uint64) error
 	ToolResultMessageID(ctx context.Context, sessionID, toolCallID string) (string, error)
+	StoreAnswer(ctx context.Context, sessionID, messageID string, msg api.Message, guard *store.PromotionVersionGuard) (api.Message, error)
 	UpdateMessage(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error)
 }
 

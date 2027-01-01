@@ -11,43 +11,53 @@ import (
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/syntaxhealth"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/exposure"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/native/managedwrite"
 )
 
-// TestManagedWriteScrubsDiagnosticsAcrossBothSinks verifies that when synthetic
-// secret rotation triggers publication/validation failures across both sed and
-// yq sinks, Execute scrubs the returned error while the owning resolution is
-// still alive, before withholding/finishing.
-func TestManagedWriteScrubsDiagnosticsAcrossBothSinks(t *testing.T) {
+// A managed write lands whatever its syntax, and the call states the fault. The
+// line it quotes shows the secret as a reference, also where the line is cut.
+func TestManagedWriteStatesAFaultWithoutItsSecret(t *testing.T) {
+	secret := `qv"7` + strings.Repeat("Hk2mZ9xT4pL8wR3n", 2) + "B6yC1dF5gJ0sV7uK" + strings.Repeat("aE9iO4tXq8Wz5Nc3", 3)
+	for sink, write := range map[string]func(*testing.T, *secretRun){
+		"sed": func(t *testing.T, run *secretRun) {
+			bound, fields := bindCommand(t, "sed", "sed", "-i", `s|"api_key":"placeholder"|"api_key":"`+run.unusual+`"|`, filepath.Base(run.path))
+			request, err := managedwrite.ParseSedRequest(bound, fields)
+			testutil.FailErr(t, "parse sed", err)
+			_, err = managedwrite.Execute(t.Context(), run.deps, run.tc, request)
+			testutil.FailErr(t, "run sed", err)
+			if got := string(run.disk(t)); got != `{"api_key":"`+secret+"\"}\n" {
+				t.Fatalf("the file holds %d bytes, want the line with the value", len(got))
+			}
+		},
+		// yq leaves a sound file, and a later part of the call breaks its line.
+		"yq": func(t *testing.T, run *secretRun) {
+			run.yq(t, "--arg", "v", run.unusual, ".api_key = $v")
+			sound := string(run.disk(t))
+			run.tc.WroteText(t.Context(), run.path, syntaxhealth.BeforeText(&sound), strings.Replace(sound, "}", "}}", 1))
+		},
+	} {
+		t.Run(sink, func(t *testing.T) {
+			run := newSecretRun(t, "json", secret)
+			run.write(t, "{\"api_key\":\"placeholder\"}\n")
+			write(t, run)
+			run.tc.StateSyntaxFindings(t.Context())
+			details, err := json.Marshal(run.out.Facts.FeedbackFor(policycode.SyntaxCheckFindings).Details)
+			testutil.FailErr(t, "encode the findings", err)
+			exposure.Absent(t, string(details), secret[4:16], secret[36:52], secret[56:68])
+			if !strings.Contains(string(details), run.unusual) {
+				t.Fatal("the findings do not quote the line with its reference")
+			}
+		})
+	}
+}
+
+// A refused yq write names its limit without the value it had resolved.
+func TestManagedWriteLimitHidesItsSecret(t *testing.T) {
 	env := newManagedWriteTestEnv(t)
-
-	// 1. sed sink writing an unescaped quote-bearing secret into a JSON file
-	// triggers a real WriteTool syntax-health refusal whose diagnostics/snippets
-	// must never leak the raw secret value.
-	jsonPath := filepath.Join(env.root, "broken.json")
-	testutil.FailErr(t, "seed broken.json", os.WriteFile(jsonPath, []byte("{\"api_key\":\"placeholder\"}\n"), 0o600))
-	sedBound, sedFields := bindCommand(t, "sed", "sed", "-i", `s|"api_key":"placeholder"|"api_key":"`+env.newRef+`"|`, "broken.json")
-	sedReq, err := managedwrite.ParseSedRequest(sedBound, sedFields)
-	testutil.FailErr(t, "parse sed request", err)
-	_, err = managedwrite.Execute(context.Background(), env.deps, env.tc, sedReq)
-	if err == nil {
-		t.Fatal("expected syntax-health refusal on sed writing quote-bearing secret into JSON")
-	}
-	if strings.Contains(err.Error(), env.newSecret) {
-		t.Fatalf("sed failure leaked raw secret in error text: %q", err.Error())
-	}
-	if reject := toolrejection.AsToolReject(err); reject != nil {
-		rawData, mErr := json.Marshal(reject.Data)
-		testutil.FailErr(t, "marshal sed reject data", mErr)
-		if strings.Contains(string(rawData), env.newSecret) {
-			t.Fatalf("sed failure leaked raw secret in ToolReject.Data: %s", string(rawData))
-		}
-	}
-
-	// 2. yq sink triggering a post-resolution MaxFileBytes failure scrubs any
-	// diagnostic without leaking the raw secret value.
 	yamlPath := filepath.Join(env.root, "tiny.yaml")
 	testutil.FailErr(t, "seed tiny.yaml", os.WriteFile(yamlPath, []byte("api_key: a\n"), 0o600))
 	tinyDeps := env.deps
@@ -104,8 +114,8 @@ func TestYqParseRejectsQueryMetadataBeforeResolution(t *testing.T) {
 				t.Fatalf("expected rejection for unsupported query metadata %q, got req=%+v err=%v", expr, req, err)
 			}
 			reject := toolrejection.AsToolReject(err)
-			if reject == nil || reject.Code != policycode.SecretReferenceOutsideSink {
-				t.Fatalf("expected SECRET_REFERENCE_OUTSIDE_SINK, got %+v", err)
+			if reject == nil || reject.Code != policycode.SecretValueOpaque {
+				t.Fatalf("expected SECRET_VALUE_OPAQUE, got %+v", err)
 			}
 		})
 	}

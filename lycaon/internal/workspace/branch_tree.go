@@ -57,7 +57,7 @@ func branchView(ctx context.Context, stateRoot, branchRoot string) (*branchRead,
 // liveChanges returns the logical list and whether its source is the mounted journal.
 func (r *branchRead) liveChanges(ctx context.Context, root string) ([]layeredfs.PathChange, bool, error) {
 	if eng, found := consumer.LookupBranchEngine(root); found && eng != nil {
-		entries, err := eng.DivergenceChanges(ctx)
+		entries, err := eng.DivergenceChanges()
 		return entries, true, err
 	}
 	entries, _, err := adapter.NewEagerCopyAdapter().ChangedEntries(ctx, r.ViewID)

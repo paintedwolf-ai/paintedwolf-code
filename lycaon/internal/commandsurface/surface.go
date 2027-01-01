@@ -20,6 +20,5 @@ func IsCommandSurfaceError(err error) bool {
 		errors.Is(err, argv.ErrRedirectionTargetRequired) ||
 		errors.Is(err, ErrDirectoryChangeCommand) ||
 		errors.Is(err, argv.ErrEnvAssignmentCommand) ||
-		errors.Is(err, ErrStdinWithSequence) ||
 		errors.Is(err, ErrSequenceUnsupported)
 }

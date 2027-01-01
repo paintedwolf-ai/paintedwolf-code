@@ -1,0 +1,5 @@
+{
+  "name": "orders", "rows": [{ "x": 1, "y": -2.5e+10 }, { "x": null, "tags": ["a", "b"] }],
+  "nested": { "deep": { "deeper": [[], {}, [[1, 2], [3]]] } },
+  "text": "a \"quoted\" \u00e9 \\ line\n", "yes": true, "no": false
+}

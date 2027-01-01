@@ -716,7 +716,7 @@ anchors:
         partial_workers: { type: int }
         workers: { type: "object[]" }
         workers_omitted: { type: int }
-        workers_with_unsettled_changes: { type: "string[]" }
+        workers_to_preview: { type: "string[]" }
         workers_to_promote: { type: "string[]" }
         workers_to_reject: { type: "string[]" }
         workers_to_shelve: { type: "string[]" }
@@ -726,6 +726,7 @@ anchors:
         failed_workers_to_send_on: { type: "string[]" }
         write_workers_to_return_to: { type: "string[]" }
         read_workers_to_return_to: { type: "string[]" }
+        working_workers_to_redirect: { type: "string[]" }
 
   - id: inject.command_jobs
     title: Live handles inject

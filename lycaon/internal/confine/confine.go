@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/helperprocess"
 	"github.com/lycaon/lycaon/internal/lineage"
+	"github.com/lycaon/lycaon/internal/pathrule"
 	"github.com/lycaon/lycaon/internal/socketref"
 )
 
@@ -159,6 +160,8 @@ type Confinement struct {
 	ReadRoots []string
 	// ReadDenyPaths are per-action read exclusions.
 	ReadDenyPaths []string
+	// PathRules are the person's path rules that hold for this action.
+	PathRules []pathrule.Rule
 	// View is what this command's mounted worker view keeps out of its reach.
 	View ViewBoundary
 	// EgressOff records the observed deny cause.
@@ -248,7 +251,7 @@ func ConfinementFor(req Request, caller string) (*Confinement, bool) {
 		if len(req.ControlPlanePermits) != 0 {
 			return nil, false
 		}
-		return &Confinement{HostExecution: true, Network: NetworkDirectIP, Roots: append([]string(nil), req.Roots...)}, true
+		return &Confinement{HostExecution: true, Network: NetworkDirectIP, Roots: append([]string(nil), req.Roots...), PathRules: slices.Clone(req.PathRules)}, true
 	}
 	prepared, err := prepareRequest(req)
 	if err != nil {
@@ -273,6 +276,7 @@ func ConfinementFor(req Request, caller string) (*Confinement, bool) {
 		Workspaces:                  WorkspaceRoots{SessionScratch: prepared.SessionScratchRoot, SessionOutput: req.SessionOutputRoot, Action: req.ActionWorkspace, OwnRootsOnly: req.OwnRootsOnly},
 		ReadRoots:                   prepared.ReadRoots,
 		ReadDenyPaths:               prepared.ReadDenyPaths,
+		PathRules:                   slices.Clone(req.PathRules),
 		View:                        prepared.View,
 		SocketGrants:                prepared.SocketGrants,
 		HostServicePaths:            prepared.HostServicePaths,
@@ -459,6 +463,10 @@ func writeFilesystemRules(b *strings.Builder, c Confinement, deny, denyDir strin
 	if err != nil {
 		return err
 	}
+	rules.closePathRules()
+	if err := rules.checkStringLengths(); err != nil {
+		return err
+	}
 	rules.render(b, deny, denyDir)
 	return nil
 }
@@ -466,8 +474,10 @@ func writeFilesystemRules(b *strings.Builder, c Confinement, deny, denyDir strin
 // filesystemRules builds the ordered filesystem policy for a confinement.
 // Later rules override earlier decisions.
 func filesystemRules(c Confinement) (FilesystemRules, error) {
-	rules := FilesystemRules{
-		roots: slices.Clone(c.Roots),
+	rules := FilesystemRules{roots: slices.Clone(c.Roots)}
+	var err error
+	if rules.pathRules, err = holdPathRules(c.PathRules); err != nil {
+		return rules, err
 	}
 	writeRoots, err := c.writeRoots()
 	if err != nil {

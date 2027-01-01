@@ -219,8 +219,7 @@ categories and mutation-tool allowlists; reading a sensitive path or writing a
 lookalike project path must remain silent.
 
 Command and verify pipelines use the same canonical command projection as execution,
-so `PipelineCommandLine` rules see both string commands and structured `pipeline`
-arrays without flattening away stage order.
+so `PipelineCommandLine` rules see the stages of a command in their order.
 
 ## Authoring loop
 

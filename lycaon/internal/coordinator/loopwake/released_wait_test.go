@@ -3,6 +3,7 @@ package loopwake
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"sync"
 	"testing"
 
@@ -421,42 +422,51 @@ func TestReleasedWaitRefusalWhileProcessRunning(t *testing.T) {
 	}
 }
 
-// A wait recovered across a restart ends as itself, and the turn that it starts
-// shows the worker's result once.
-func TestReleasedWaitLeaseRecoveredAcrossRestart(t *testing.T) {
-	ctx := context.Background()
-	storeDB := testdbfixture.Open(t, "wait-recover.db")
-	testdbseed.InsertSession(t, storeDB, "s14", testdbseed.DefaultProjectID)
-
-	waitStore := &awaitstore.Store{DB: storeDB}
-	loop1 := NewLoopEngine()
-	loop1.SetDeps(busyWaitLoopDeps())
-	res, err := runReleasedWait(t, loop1, waitStore, "s14", map[string]any{
-		"timeout_ms": 60_000,
-		"conditions": []any{map[string]any{"kind": "next_worker_done"}},
-	})
-	testutil.FailErr(t, "arm lease before restart", err)
-	if res.Status != "parked" || res.LeaseID == "" {
-		t.Fatalf("pre-restart wait = %+v", res)
+// A stored wait for the next worker resumes the chat with the wait's own end and
+// the worker's result, once, whether or not the host restarted in between.
+func TestStoredWorkerWaitResumesAlikeAcrossRestart(t *testing.T) {
+	for name, restart := range map[string]bool{"same host": false, "restarted host": true} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			storeDB := testdbfixture.Open(t, "wait-recover.db")
+			testdbseed.InsertSession(t, storeDB, "s14", testdbseed.DefaultProjectID)
+			waitStore := &awaitstore.Store{DB: storeDB}
+			start := func() (*LoopEngine, *wakeRecorder, *owedLedger) {
+				loop := NewLoopEngine()
+				t.Cleanup(func() { loop.ForgetSession(ctx, "s14") })
+				deps := waitingLoopDeps()
+				rec := attachRecorder(&deps)
+				owed := trackOwed(&deps)
+				loop.SetDeps(deps)
+				loop.Subscriptions.SetWaitStore(waitStore)
+				return loop, rec, owed
+			}
+			loop, rec, owed := start()
+			res, err := runReleasedWait(t, loop, waitStore, "s14", map[string]any{
+				"timeout_ms": 60_000,
+				"conditions": []any{map[string]any{"kind": "next_worker_done"}},
+			})
+			testutil.FailErr(t, "wait", err)
+			if res.Status != "parked" || res.LeaseID == "" {
+				t.Fatalf("wait = %+v", res)
+			}
+			if restart {
+				loop, rec, owed = start()
+				testutil.FailErr(t, "RecoverWaitLeases", RecoverWaitLeases(ctx, loop.Subscriptions, waitStore))
+			}
+			if !loop.Waits.IsSleeping("s14") {
+				t.Fatal("the chat does not wait")
+			}
+			owed.finish(t, loop, "s14", finishedWorker("job-1"))
+			if loop.Waits.IsSleeping("s14") {
+				t.Fatal("the finished worker did not end the wait")
+			}
+			loop.Turns.WaitForAsyncTurns(ctx)
+			want := []observedWakeEvent{{Channel: "wait_resume", Reason: string(WaitTriggerNextWorkerDone)}}
+			if got := rec.snapshot(); !slices.Equal(got, want) {
+				t.Fatalf("wakes = %+v, want %+v", got, want)
+			}
+			owed.assertShown(t, "job-1")
+		})
 	}
-
-	// Simulated crash/restart: fresh LoopEngine recovers the persisted lease.
-	loop2 := NewLoopEngine()
-	t.Cleanup(func() { loop2.ForgetSession(ctx, "s14") })
-	deps2 := waitingLoopDeps()
-	rec2 := attachRecorder(&deps2)
-	owed := trackOwed(&deps2)
-	loop2.SetDeps(deps2)
-	loop2.Subscriptions.SetWaitStore(waitStore)
-	testutil.FailErr(t, "RecoverWaitLeases", RecoverWaitLeases(ctx, loop2.Subscriptions, waitStore))
-	if !loop2.Waits.IsSleeping("s14") {
-		t.Fatal("expected s14 to be sleeping after RecoverWaitLeases")
-	}
-	owed.finish(t, loop2, "s14", finishedWorker("job-after-restart"))
-	if loop2.Waits.IsSleeping("s14") {
-		t.Fatal("expected recovered s14 sleep to end on worker completion")
-	}
-	loop2.Turns.WaitForAsyncTurns(ctx)
-	assertExactWake(t, "lease_recovered_across_restart", rec2, anchor.ID(WaitTriggerNextWorkerDone))
-	owed.assertShown(t, "job-after-restart")
 }

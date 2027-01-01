@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -14,12 +15,19 @@ import (
 type ReadReview func(ctx context.Context, tc tools.ToolContext, path string) (tools.ToolContext, error)
 
 // Reviewable reports a refused absolute path outside the attached folders that
-// an approval could open. Worker branches and engine state never ask.
+// an approval could open. Worker branches and the app's own storage never ask.
 func Reviewable(tc tools.ToolContext, err error, path string, write bool) bool {
 	reject := toolrejection.AsToolReject(err)
 	return reject != nil && reject.Code == policycode.SurveyPathEscape && filepath.IsAbs(path) &&
 		tc.Source.WorkerBranchRoot == "" &&
-		!confine.ControlPlanePathDenied(path, write, tc.Host.SessionScratchDir, tc.Host.SessionOutputDir)
+		!appStorage(tc, path, write)
+}
+
+// appStorage reports a path in what the app keeps for itself, such as its
+// database and the recovery copies inside a project.
+func appStorage(tc tools.ToolContext, path string, write bool) bool {
+	return confine.ControlPlanePathDenied(path, write, tc.Host.SessionScratchDir, tc.Host.SessionOutputDir) ||
+		settingsoverlay.HasRecoverySegment(path) || settingsoverlay.IsRecoveryOnlyDir(path)
 }
 
 // Reviewed gives the frame that a yes about the refused operand opens. It

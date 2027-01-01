@@ -136,10 +136,8 @@ func factTools(fact string) []string {
 	switch {
 	case isCommandFact(fact):
 		return []string{"command"}
-	case fact == "card_may_edit":
+	case fact == "step_writes":
 		return []string{"restore_version", "command"}
-	case fact == "card_may_run":
-		return []string{"command"}
 	case fact == "card_may_dispatch":
 		return []string{"task", "instruct_worker"}
 	case strings.HasPrefix(fact, "profile_has_"):

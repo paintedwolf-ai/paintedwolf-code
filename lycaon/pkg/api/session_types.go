@@ -460,14 +460,32 @@ type Message struct {
 	// ModelReasoning holds provider-specific replay state outside HTTP and SSE.
 	ModelReasoning *ModelReasoning `json:"-"`
 	// ShownEnds lists the finished work whose end this message shows.
-	// Storing the message closes what the session is owed for them.
+	// Storing the message closes what the session is owed for those that its
+	// text still shows.
 	ShownEnds []ShownEnd `json:"-"`
+	// Loss says how much of the result's text this message lacks.
+	Loss ResultLoss `json:"-"`
 }
+
+// ResultLoss says how much of a result's text the model does not get. A later
+// step can only add to it.
+type ResultLoss int
+
+const (
+	// ResultWhole lacks nothing.
+	ResultWhole ResultLoss = iota
+	// ResultCut lacks a part that did not fit.
+	ResultCut
+	// ResultWithheld gives a refusal in place of the text.
+	ResultWithheld
+)
 
 // ShownEnd names one piece of finished work by its kind and its own id.
 type ShownEnd struct {
 	Kind     string `json:"kind"`
 	SourceID string `json:"source_id"`
+	// Stays says that the message still shows the end once it is shortened.
+	Stays bool `json:"-"`
 }
 
 // ModelReasoning stores provider-specific replay state for one assistant turn.
@@ -721,16 +739,27 @@ func (t *ToolResult) PrimaryCode() string {
 	return t.Codes[0]
 }
 
+// ChangedFiles reports whether the call created, changed, moved or removed a
+// file or folder outside the chat's scratch folder.
+func (t *ToolResult) ChangedFiles() bool {
+	switch {
+	case t == nil:
+		return false
+	case t.FilesChanged != nil:
+		return *t.FilesChanged
+	}
+	return len(t.FileEdits) > 0 || t.FileEditsOmitted > 0
+}
+
 // HasDurableEffect reports whether the result records an effect that
 // outlives the call: a worker dispatch, an overlay promotion, a recorded
-// verdict, or file edits and their previews. Failed calls can still carry
+// verdict, or file changes and their previews. Failed calls can still carry
 // these. A field that records a new durable effect belongs here.
 func (t *ToolResult) HasDurableEffect() bool {
 	return t != nil && (t.Dispatch != nil ||
 		t.OverlayPromotion != nil ||
 		t.Verdict != nil ||
-		t.FileEditsOmitted > 0 ||
-		len(t.FileEdits) > 0 ||
+		t.ChangedFiles() || len(t.FileEdits) > 0 || t.FileEditsOmitted > 0 ||
 		len(t.FileEditPreviews) > 0 ||
 		len(t.PromotionPreviews) > 0)
 }

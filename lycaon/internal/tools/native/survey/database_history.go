@@ -263,6 +263,10 @@ func (b *historyView) list(ctx context.Context) {
 			partial = partial || states
 			return false
 		}
+		if v.admitText(name) != nil {
+			partial = true
+			return false
+		}
 		return true
 	}
 	err := b.tree.Walk(ctx, graph.MaxFiles*4, allow, func(name, blob string) error {

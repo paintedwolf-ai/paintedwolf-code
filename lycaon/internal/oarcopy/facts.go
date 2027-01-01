@@ -102,19 +102,6 @@ var deniedEffectFlags = map[string]string{
 	string(toolcontract.CommandNetworkEgress): "paintedwolf.denied_network_egress",
 }
 
-// FollowsOneValue reports whether a flag restates the one next_action or class
-// of a refusal, so it never varies apart from that value.
-func FollowsOneValue(fact string) bool {
-	for _, flags := range []map[string]string{nextActionFlags, deniedEffectFlags} {
-		for _, flag := range flags {
-			if flag == fact {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 var toolPropertyFactNames = buildToolPropertyFactNames()
 
 func buildToolPropertyFactNames() map[string]bool {
@@ -225,14 +212,16 @@ func DiagnosticFactsFromData(data map[string]any) map[string]any {
 			out["paintedwolf.secret_place_path"] = true
 		case "here_document":
 			out["paintedwolf.secret_place_here_document"] = true
+		case "found_text":
+			out["paintedwolf.secret_place_found_text"] = true
 		case "redirect":
 			out["paintedwolf.secret_place_redirect"] = true
 		case "non_sink_option":
 			out["paintedwolf.secret_place_non_sink_option"] = true
 		}
 	}
-	if cmd, ok := data["native_command"].(string); ok && cmd == "printf" {
-		out["paintedwolf.secret_place_printf"] = true
+	if cmd, ok := data["native_command"].(string); ok && (cmd == "echo" || cmd == "printf") {
+		out["paintedwolf.secret_place_text_command"] = true
 	}
 	if mode, ok := data["session_mode"].(string); ok && mode == "agent" {
 		out["paintedwolf.mode_denied"] = true
@@ -247,11 +236,6 @@ func DiagnosticFactsFromData(data map[string]any) map[string]any {
 			out[flag] = true
 		}
 	}
-	if operation, _ := out["paintedwolf.native_operation"].(string); operation != "" {
-		if form := CommandFormOf(operation); form != "" {
-			out["paintedwolf.command_form"] = form
-		}
-	}
 	return out
 }
 
@@ -263,26 +247,6 @@ func FactsFromData(data map[string]any) map[string]any {
 		PublishToolProperties(out, toolcontract.InvocationClassesOf(tool))
 	}
 	return out
-}
-
-// CommandFormOf returns the single catalog command spelling for an operation
-// or form-tool id. Operations with several command forms (or none) have no
-// canonical spelling and map to "".
-func CommandFormOf(operation string) string {
-	operation = strings.TrimSpace(operation)
-	if operation == "" {
-		return ""
-	}
-	catalog, err := toolcontract.ReadOnlyLanguageV1()
-	if err != nil {
-		return ""
-	}
-	for _, disposition := range catalog.Tools {
-		if disposition.Tool == operation && len(disposition.CommandForms) == 1 {
-			return disposition.CommandForms[0]
-		}
-	}
-	return ""
 }
 
 func publishKey(key string) string {
