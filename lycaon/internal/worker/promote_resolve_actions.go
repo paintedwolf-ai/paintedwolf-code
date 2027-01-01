@@ -167,7 +167,7 @@ func preparePromoteResolution(ctx context.Context, promote PromoteRoots, task *a
 					return promoteMutation{}, false, err
 				}
 				present := found && !file.Deleted
-				if snapshotMatchesBaseline(file, present, plan.target, true, 0, false) {
+				if snapshotMatchesBaseline(file, present, plan.target, 0, false) {
 					plan.target = project.content
 				} else if base := recordedVersion(ctx, baseline, path, file, present); base.read && !project.content.Large && !plan.target.Large {
 					if joined, _, cause := checkpoint.MergeVersions(base.body, project.content.Body, plan.target.Body); cause == "" {
