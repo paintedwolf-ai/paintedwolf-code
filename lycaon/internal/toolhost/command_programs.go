@@ -13,13 +13,16 @@ import (
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sshproxy"
 	"github.com/lycaon/lycaon/internal/textsearch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
@@ -33,6 +36,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/search"
 	"github.com/lycaon/lycaon/internal/tools/native/textutil"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/internal/toolsecrets"
 )
 
 // programOwnerTools are the structured tools the command program owners share.
@@ -56,19 +60,64 @@ type programOwnerTools struct {
 	spills   func(textutil.SpillStorage) textutil.SpillStorage
 	startSSH func(context.Context, sshproxy.DialFunc) (*gitexec.AgentSSH, error)
 	clock    commandprogram.Clock
+	// owed is what a session has not been shown; nil settles nothing by a read.
+	owed OwedEnds
+}
+
+// forApprovedOutput is the call with what was approved for its output.
+func forApprovedOutput(current *tools.ToolContext, target tools.CommandOutputTarget) tools.ToolContext {
+	tc := *current
+	tc.Files.ApprovedFileAccess, tc.Files.OutputApproval = target.Approved, target.Approval
+	return tc
 }
 
 func directProgramOutputAdmission(current *tools.ToolContext) tools.CommandOutputAdmission {
 	return tools.CommandOutputAdmission{Begin: func(_ context.Context, _ commandprogram.OutputDestination, target tools.CommandOutputTarget) (tools.CommandOutputWrite, error) {
 		return tools.CommandOutputWrite{
 			Publish: func(ctx context.Context, apply func(context.Context, tools.ToolContext) (commandprogram.OutputPublished, error)) (commandprogram.OutputPublished, error) {
-				tc := *current
-				tc.Files.ApprovedFileAccess = target.Approved
-				return apply(ctx, tc)
+				return apply(ctx, forApprovedOutput(current, target))
 			},
 			Abandon: func(context.Context, error) error { return nil },
 		}, nil
 	}}
+}
+
+// editedFileAdmission is directProgramOutputAdmission for a command that edits
+// a file it read: a text that names secrets is released to the file first.
+func editedFileAdmission(name string, current *tools.ToolContext) tools.CommandOutputAdmission {
+	direct := directProgramOutputAdmission(current)
+	begin := direct.Begin
+	direct.Begin = func(ctx context.Context, destination commandprogram.OutputDestination, target tools.CommandOutputTarget) (tools.CommandOutputWrite, error) {
+		write, err := begin(ctx, destination, target)
+		write.PublishText = func(ctx context.Context, text tools.CommandOutputText, apply func(context.Context, tools.ToolContext, string) (commandprogram.OutputPublished, error)) (commandprogram.OutputPublished, error) {
+			tc := forApprovedOutput(current, target)
+			if tc.Effects.ResolveFileSecretWrite == nil {
+				return commandprogram.OutputPublished{}, &toolrejection.ToolReject{Code: policycode.SecretReferenceUnavailable}
+			}
+			resolution, err := tc.Effects.ResolveFileSecretWrite(ctx, tc, tools.FileSecretWriteRequest{
+				Command: name, TargetDisplayPath: target.DisplayPath, TargetAbsPath: target.Path, Text: &text,
+			})
+			if err != nil {
+				return commandprogram.OutputPublished{}, err
+			}
+			defer resolution.Finish(ctx)
+			resolved, err := resolution.Substitute(text.Text)
+			if err != nil {
+				resolution.Withhold(ctx)
+				return commandprogram.OutputPublished{}, err
+			}
+			tc.Effects.Secrets = resolution
+			tc.Invocation.Contract.SecretReferenceSurface = toolcontract.SecretSurfaceFile
+			published, err := apply(secretcap.WithResolution(ctx, resolution), tc, resolved)
+			if err != nil {
+				err = toolsecrets.ReferenceEchoesInError(resolution, err)
+				resolution.Withhold(ctx)
+			}
+			return published, err
+		}
+		return write, err
+	}
+	return direct
 }
 
 // compose builds the literal and mutation owners once and returns the
@@ -199,14 +248,16 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 			},
 		}
 		// Every sqlite3 of one command shares it: what one read, none may save.
-		owners.Natives[database] = databaseOperation(t.boundary, t.catalog, memory, paths, shell.NewCopyState(), records)
+		owners.Natives[database] = databaseOperation(t.boundary, t.catalog, memory, paths, shell.NewCopyState(), records, t.owed)
 		for _, name := range pathsText {
-			owners.Natives[name] = command.NativeOperation{Tool: name, WritesReference: managedwrite.WritesReference, SelectMode: func(ctx context.Context, argv commandprogram.Fields) (string, bool) {
+			owners.Natives[name] = command.NativeOperation{Tool: name, WritesReference: func(ctx context.Context, _ commandprogram.BoundArgv, argv commandprogram.Fields) bool {
+				return textOwners.WritesReference(ctx, memory, argv)
+			}, SelectMode: func(ctx context.Context, argv commandprogram.Fields) (string, bool) {
 				return textOwners.SelectMode(ctx, memory, argv)
 			}, Prepare: func(ctx context.Context, frame *projectpaths.ProgramPaths, _ commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
 				request.Invocation.Scope.Directory = frame.Cwd().DisplayPath
 				currentTC := frame.ToolContext()
-				publication := &mutation.Publication{Owners: mutationOwners, Program: mutation.Program{Paths: frame}, Tools: currentTC, Direct: true, Admission: directProgramOutputAdmission(&currentTC)}
+				publication := &mutation.Publication{Owners: mutationOwners, Program: mutation.Program{Paths: frame}, Tools: currentTC, Direct: true, Admission: editedFileAdmission(name, &currentTC)}
 				ports := textutil.Ports{ToolContext: currentTC, Memory: memory, Admission: admission, Publication: publication, Spills: spills}
 				prepared, err := textOwners.PrepareNative(ctx, frame, ports, request)
 				if err != nil {
@@ -214,7 +265,7 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 				}
 				return command.NativePrepared{
 					Mode: prepared.Mode, Review: prepared.Review, Release: prepared.Close, DeferredSource: prepared.DeferredSource,
-					RecordSourceRead: prepared.RecordSourceRead, ManagedWrite: prepared.ManagedWrite.ToToolRequest(),
+					RecordSourceRead: prepared.RecordSourceRead, ManagedWrite: prepared.ManagedWrite.ToToolRequest(), PlacesSecrets: prepared.PlacesSecrets, SecretWriteTools: prepared.SecretWriteTools(),
 					Invoke: func(ctx context.Context, admitted tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 						admittedPaths, err := frame.Rebind(ctx, admitted)
 						if err != nil {
@@ -255,8 +306,8 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 			tool, _ := mutationOwners.Operation(name)
 			owners.Natives[name] = command.NativeOperation{Tool: tool, SelectMode: func(_ context.Context, argv commandprogram.Fields) (string, bool) {
 				return mutationOwners.SelectMode(argv)
-			}, Prepare: func(_ context.Context, frame *projectpaths.ProgramPaths, _ commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
-				prepared, err := mutationOwners.Prepare(mutation.Program{Paths: frame}, request)
+			}, Prepare: func(_ context.Context, frame *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
+				prepared, err := mutationOwners.Prepare(mutation.Program{Paths: frame, Redirects: dispatch.Files().Publication}, request)
 				if err != nil {
 					return command.NativePrepared{}, err
 				}
@@ -265,14 +316,17 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 		}
 		for _, name := range queries {
 			tool, _ := queryOwners.Operation(name)
-			owners.Natives[name] = command.NativeOperation{Tool: tool, WritesReference: managedwrite.WritesReference, SelectMode: func(_ context.Context, argv commandprogram.Fields) (string, bool) {
+			owners.Natives[name] = command.NativeOperation{Tool: tool, WritesReference: func(_ context.Context, bound commandprogram.BoundArgv, argv commandprogram.Fields) bool {
+				return managedwrite.WritesReference(bound, argv)
+			}, SelectMode: func(_ context.Context, argv commandprogram.Fields) (string, bool) {
 				return queryOwners.SelectMode(argv)
 			}, Prepare: func(ctx context.Context, frame *projectpaths.ProgramPaths, _ commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
 				prepared, err := queryOwners.Prepare(ctx, query.Program{Paths: frame}, request)
 				if err != nil {
 					return command.NativePrepared{}, err
 				}
-				return command.NativePrepared{Mode: prepared.Mode, Review: prepared.Review, ManagedWrite: prepared.ManagedWrite.ToToolRequest(), Invoke: prepared.InvokeOwner}, nil
+				denied, _ := prepared.ManagedWrite.LegacyDeniedTools()
+				return command.NativePrepared{Mode: prepared.Mode, Review: prepared.Review, ManagedWrite: prepared.ManagedWrite.ToToolRequest(), SecretWriteTools: denied, PlacesSecrets: prepared.PlacesSecrets, Invoke: prepared.InvokeOwner}, nil
 			}}
 		}
 		if httpNative.Prepare != nil {

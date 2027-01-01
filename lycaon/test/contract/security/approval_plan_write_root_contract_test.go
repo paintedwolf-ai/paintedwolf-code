@@ -96,6 +96,7 @@ func TestWriteRootCardAlwaysHasAnOption(t *testing.T) {
 	mgr.SetCheckpointExpiry(func() time.Duration { return 0 })
 	runtime, _ := setupWriteRootAuthority(t, mgr)
 	broker := &session.WriteRootCheckpointBroker{
+		Authority:   settings.BypassApprovalGate{},
 		Store:       testutil.StandaloneChats{},
 		Checkpoints: mgr, Runtime: runtime,
 		Posture: func(string) gate.Posture { return gate.PostureStrict },
@@ -160,6 +161,7 @@ func TestWriteRootBrokerHomeChildrenWithApprovalsDisabled(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			broker := &session.WriteRootCheckpointBroker{
+				Authority:         settings.BypassApprovalGate{},
 				Store:             testutil.StandaloneChats{},
 				Checkpoints:       hitl.NewCheckpoints(store, unexpectedApproval{cancel}, rec),
 				Runtime:           approvalstate.NewSandboxPathGrantRuntime(),
@@ -184,6 +186,7 @@ func TestWriteRootBrokerRaisesBalancedCardOutsideRoots(t *testing.T) {
 	mgr.SetCheckpointExpiry(func() time.Duration { return 0 })
 	runtime, _ := setupWriteRootAuthority(t, mgr)
 	broker := &session.WriteRootCheckpointBroker{
+		Authority:   settings.BypassApprovalGate{},
 		Store:       testutil.StandaloneChats{},
 		Checkpoints: mgr, Runtime: runtime,
 		Posture: func(string) gate.Posture { return gate.PostureBalanced },
@@ -223,6 +226,7 @@ func TestAdvancedOffGrantsWriteRootWithoutCard(t *testing.T) {
 	mgr := hitl.NewCheckpoints(store, approvalPlanEvents{events: make(chan api.CheckpointEvent, 1)}, rec)
 	runtime := approvalstate.NewSandboxPathGrantRuntime()
 	broker := &session.WriteRootCheckpointBroker{
+		Authority:   settings.BypassApprovalGate{},
 		Store:       testutil.StandaloneChats{},
 		Checkpoints: mgr, Runtime: runtime, ApprovalsDisabled: func(string) bool { return true },
 	}
@@ -256,6 +260,7 @@ func TestWriteRootUsesToolApprovalPlanAndInstallsBeforeRelease(t *testing.T) {
 		release: installRelease,
 	})
 	broker := &session.WriteRootCheckpointBroker{
+		Authority:   settings.BypassApprovalGate{},
 		Store:       testutil.StandaloneChats{},
 		Checkpoints: mgr, Runtime: runtime, Posture: func(string) gate.Posture { return gate.PostureStrict },
 	}
@@ -368,12 +373,7 @@ func TestPathRulesForAWrittenFolderDenyOrAsk(t *testing.T) {
 	denyBroker := &session.WriteRootCheckpointBroker{
 		Store:       testutil.StandaloneChats{},
 		Checkpoints: mgr, Runtime: runtime,
-		Rules: func(context.Context, hitl.ActionScope, string) []settings.ApprovalRule {
-			return []settings.ApprovalRule{{
-				Category: settings.ApprovalCategoryPath,
-				Effect:   settings.ApprovalEffectDeny,
-			}}
-		},
+		Authority: settingstest.Gate(t, settings.ApprovalRule{Category: settings.ApprovalCategoryPath, Pattern: outside, Effect: settings.ApprovalEffectDeny}),
 	}
 	denied, err := denyBroker.Authorize(t.Context(), command.SandboxWriteRootAsk{
 		SessionID: "session", ProjectDir: project, ToolCallID: "deny-call", Command: "build",
@@ -387,14 +387,8 @@ func TestPathRulesForAWrittenFolderDenyOrAsk(t *testing.T) {
 	askBroker := &session.WriteRootCheckpointBroker{
 		Store:       testutil.StandaloneChats{},
 		Checkpoints: mgr, Runtime: runtime,
-		Rules: func(context.Context, hitl.ActionScope, string) []settings.ApprovalRule {
-			return []settings.ApprovalRule{{
-				Category: settings.ApprovalCategoryPath,
-				Pattern:  outside,
-				Effect:   settings.ApprovalEffectAsk,
-			}}
-		},
-		Posture: func(string) gate.Posture { return gate.PostureLight },
+		Authority: settingstest.Gate(t, settings.ApprovalRule{Category: settings.ApprovalCategoryPath, Pattern: outside, Effect: settings.ApprovalEffectAsk}),
+		Posture:   func(string) gate.Posture { return gate.PostureLight },
 	}
 	resultCh := make(chan command.SandboxWriteRootResult, 1)
 	go func() {

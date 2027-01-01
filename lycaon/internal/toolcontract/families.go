@@ -14,14 +14,12 @@ type ResourcePresence struct {
 	CommandJobs bool
 	Terminals   bool
 	Pages       bool
-	Watches     bool
 }
 
 var (
 	familyOf        = map[string]string{}
 	resourceControl = map[string]bool{}
-	// startedControls lists the controls of every resource a launcher starts,
-	// and those of the worker that task starts.
+	// startedControls lists the controls of every resource a launcher starts.
 	startedControls = map[string][]string{}
 )
 
@@ -41,7 +39,6 @@ func init() {
 			startedControls[launcher] = append(startedControls[launcher], compiledResourceImplied[fact]...)
 		}
 	}
-	startedControls[ToolTask] = append(startedControls[ToolTask], compiledWorkerControls...)
 }
 
 // ResourceControl reports a tool that acts only on one kind of live resource,
@@ -154,17 +151,11 @@ func ExpandFamilies(names []string) []string {
 // Implied returns the control tools required by live resources.
 func Implied(presence ResourcePresence) []string {
 	var facts []string
-	if presence.CommandJobs {
-		facts = append(facts, nativemanifest.ResourceFactCommandJobs)
-	}
 	if presence.Terminals {
 		facts = append(facts, nativemanifest.ResourceFactTerminals)
 	}
 	if presence.Pages {
 		facts = append(facts, nativemanifest.ResourceFactPages)
-	}
-	if presence.Watches {
-		facts = append(facts, nativemanifest.ResourceFactWatches)
 	}
 	var out []string
 	seen := map[string]struct{}{}
@@ -218,8 +209,12 @@ func ChangesFiles(name string) bool {
 type InvocationClasses struct {
 	Task, Delegation, State bool
 	Python, Program         bool
-	PayloadChunkable        bool
-	ChangesFiles            bool
+	// StartsRound starts a round of a worker.
+	StartsRound bool
+	// WritesContent carries text that becomes the content of a file.
+	WritesContent    bool
+	PayloadChunkable bool
+	ChangesFiles     bool
 }
 
 // InvocationClassesOf derives the class facts of name from its contract and
@@ -231,9 +226,11 @@ func InvocationClassesOf(name string) InvocationClasses {
 		Delegation: classes.Has(ClassDelegation),
 		Python:     classes.Has(ClassPythonExecution),
 		Program:    classes.Has(ClassProgramExecution),
+
+		StartsRound:   classes.Has(ClassStartsWorkerRound),
+		WritesContent: MutatesContent(name),
 	}
 	if contract, ok := Lookup(strings.TrimSpace(strings.ToLower(name))); ok {
-		out.State = contract.Owner == OwnerWorkflowState
 		out.PayloadChunkable = contract.ChunkablePayload
 		out.ChangesFiles = contract.Supports(CapabilityFileChange)
 	}
@@ -247,11 +244,15 @@ func CanChangeFiles(holds func(tool string) bool, effects CommandEffects) bool {
 }
 
 // FileChangingTools are the held tools that can change project files. command
-// and python do so only with the mutation effect.
+// and python do so only with the mutation effect, and a terminal only where its
+// program may start.
 func FileChangingTools(holds func(tool string) bool, effects CommandEffects) []string {
 	var out []string
 	for _, tool := range workerBranchTools() {
 		if (tool == ToolCommand || tool == ToolPython) && !effects.Allows(commandEffectBit(CommandMutation)) {
+			continue
+		}
+		if IsClass(tool, ClassTerminalProgram) && !effects.Allows(commandEffectBit(CommandExternalExec)) {
 			continue
 		}
 		if holds(tool) {

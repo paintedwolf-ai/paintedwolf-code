@@ -13,7 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/howl/shell"
-	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/policycode/registered"
@@ -100,10 +99,10 @@ func runOARNextStepsMatrix(
 	if err := runWatchRefusals(ctx, s, harness, cells, sum); err != nil {
 		return err
 	}
-	if err := runPlanOAR(ctx, s, harness, cells, sum); err != nil {
+	if err := runScanRefusals(ctx, s, harness, cells, sum); err != nil {
 		return err
 	}
-	if err := runScanRefusals(ctx, s, harness, cells, sum); err != nil {
+	if err := runInterruptedCalls(ctx, s, harness, cells, sum); err != nil {
 		return err
 	}
 	if err := runSecretRefusals(ctx, s, harness, cells, sum); err != nil {
@@ -113,6 +112,9 @@ func runOARNextStepsMatrix(
 		return err
 	}
 	if err := runFolderRefusals(ctx, s, harness, cells, sum); err != nil {
+		return err
+	}
+	if err := runGitRefusals(ctx, s, harness, cells, sum); err != nil {
 		return err
 	}
 	if err := runPathRefusals(ctx, s, harness, cells, sum); err != nil {
@@ -403,7 +405,7 @@ func buildOARBoundaryCells(s *Stock, existing []oarproducers.AuthCell) []oarprod
 	})
 
 	reqMeta, _ := s.Schemas.ToolMeta("request_tools")
-	defAskPlan := toolsurface.Compile([]string{"request_tools"}, []string{"ask_user", "command"})
+	defAskPlan := toolsurface.Compile([]string{"request_tools"}, []string{"web_search", "command"})
 	defAskSchemas := map[string]map[string]any{"request_tools": reqMeta.ArgsSchema}
 	defAskLive := toolreach.Freeze([]string{"request_tools"}, defAskPlan).WithProgramTable(base.ProgramTable).WithSchemas(defAskSchemas)
 	defAskAuth := base
@@ -434,7 +436,7 @@ func buildOARBoundaryCells(s *Stock, existing []oarproducers.AuthCell) []oarprod
 	})
 
 	emptyObj := map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{}}
-	narrowLoaderPlan := toolsurface.Compile([]string{"request_tools", "terminal_send"}, []string{"ask_user", "command"})
+	narrowLoaderPlan := toolsurface.Compile([]string{"request_tools", "terminal_send"}, []string{"web_search", "command"})
 	narrowLoaderReach := toolreach.Freeze([]string{"request_tools", "terminal_send"}, narrowLoaderPlan).
 		WithProgramTable(base.ProgramTable).
 		WithSchemas(map[string]map[string]any{"request_tools": emptyObj, "terminal_send": emptyObj})
@@ -550,13 +552,12 @@ func selectBoundedWorkerRejectionCells(cells []oarproducers.AuthCell) []oarprodu
 	var out []oarproducers.AuthCell
 	seen := map[string]bool{}
 	add := func(c oarproducers.AuthCell) {
-		key := fmt.Sprintf("%s|%t|%t|%t|%t|%t",
+		key := fmt.Sprintf("%s|%t|%t|%t|%t",
 			c.SurfaceID,
 			c.CoordinatingReadOnly,
 			c.DirectWorkReturns,
-			slices.Contains(c.Auth.Offered, "task"),
-			slices.Contains(c.Auth.Offered, "promote_overlay"),
-			slices.Contains(c.Auth.Offered, "preview_overlay"),
+			writesRow(c.Auth.Reader, "workers_insert"),
+			writesRow(c.Auth.Reader, "landings_insert"),
 		)
 		if seen[key] {
 			return
@@ -566,7 +567,7 @@ func selectBoundedWorkerRejectionCells(cells []oarproducers.AuthCell) []oarprodu
 	}
 	// Always keep every non-boundary CoordinatingReadOnly coordinator cell, plus
 	// representative coordinator cells covering DirectWorkReturns false/true and
-	// task and overlay promotion/preview reach.
+	// starting a worker and landing.
 	for _, c := range cells {
 		if c.Role != "coordinator" || c.IsBoundary {
 			continue
@@ -629,14 +630,14 @@ func runBoundedWorkerRejectionMatrix(
 		var sweepCells []oarproducers.AuthCell
 		seenTask := map[bool]bool{}
 		for _, c := range matched {
-			hasTask := slices.Contains(c.Auth.Offered, "task")
+			hasTask := writesRow(c.Auth.Reader, "workers_insert")
 			if c.CoordinatingReadOnly || !seenTask[hasTask] {
 				seenTask[hasTask] = true
 				sweepCells = append(sweepCells, c)
 			}
 		}
 		for _, cell := range sweepCells {
-			canTask := slices.Contains(cell.Auth.Offered, "task")
+			canTask := writesRow(cell.Auth.Reader, "workers_insert")
 			for _, inFlight := range boundedWorkerCountDomain {
 				for _, pending := range boundedWorkerCountDomain {
 					data := map[string]any{
@@ -659,33 +660,14 @@ func runBoundedWorkerRejectionMatrix(
 		}
 	}
 
-	// Sample each reachable preview state only where promotion is offered.
-	reachablePreview := map[bool]bool{}
-	for _, c := range cells {
-		if c.Role != "coordinator" || c.IsBoundary || !slices.Contains(c.Auth.Offered, "promote_overlay") {
-			continue
-		}
-		reachablePreview[slices.Contains(c.Auth.Offered, "preview_overlay")] = true
-	}
-	var overlayCells []oarproducers.AuthCell
-	seenPreview := map[bool]bool{}
+	var landingCells []oarproducers.AuthCell
 	for _, c := range repCells {
-		if !slices.Contains(c.Auth.Offered, "promote_overlay") {
-			continue
-		}
-		hasPreview := slices.Contains(c.Auth.Offered, "preview_overlay")
-		if c.CoordinatingReadOnly || c.SurfaceID == "implement_overlay_promote" || !seenPreview[hasPreview] {
-			seenPreview[hasPreview] = true
-			overlayCells = append(overlayCells, c)
+		if writesRow(c.Auth.Reader, "landings_insert") {
+			landingCells = append(landingCells, c)
 		}
 	}
-	if len(overlayCells) == 0 {
-		return fmt.Errorf("bounded worker rejection matrix selected no promote_overlay coordinator cells")
-	}
-	for hasPreview := range reachablePreview {
-		if !seenPreview[hasPreview] {
-			return fmt.Errorf("bounded worker rejection matrix omitted reachable promote_overlay cell with preview_overlay=%t", hasPreview)
-		}
+	if len(landingCells) == 0 {
+		return fmt.Errorf("bounded worker rejection matrix selected no coordinator that can land a result")
 	}
 
 	if err := sweepUnmatchedEdits(ctx, harness, cells, checkRefusal); err != nil {
@@ -693,7 +675,7 @@ func runBoundedWorkerRejectionMatrix(
 	}
 
 	// 2. OVERLAY_PROMOTE_CONFLICT with paths_omitted at 0, 1, and many, with and without paths that are one file.
-	for _, cell := range overlayCells {
+	for _, cell := range landingCells {
 		for _, omitted := range pathsOmittedDomain {
 			for _, shared := range [][]string{nil, {"internal/auth/login.go", "legacy/auth/login.go"}} {
 				paths := []string{"internal/auth/login.go"}
@@ -712,7 +694,7 @@ func runBoundedWorkerRejectionMatrix(
 					data["shared_file_paths"], data["shared_file_paths_omitted"] = shared, omitted
 					data["content_conflict_count"] = int64(0)
 				}
-				obs := harness.ObserveRejectedTool(ctx, cell, "promote_overlay", map[string]any{"overlay_id": "result-conflict"}, &toolrejection.ToolReject{
+				obs := harness.ObserveRejectedTool(ctx, cell, "command", nil, &toolrejection.ToolReject{
 					Code: policycode.OverlayPromoteConflict,
 					Data: data,
 				})
@@ -722,42 +704,14 @@ func runBoundedWorkerRejectionMatrix(
 		}
 	}
 
-	// 3. OVERLAY_PROMOTE_SPILL (static banner template) with paths_omitted at 0, 1, and many.
+	// 3. RESULT_CHANGES_NOT_ADMITTED (P35) across operation x result_change x later_round_unsettled x promotion_in_flight.
+	runP35ResultChangesNotAdmittedMatrix(ctx, harness, landingCells, checkRefusal)
+	// 5. INSTRUCT_WORKER_RECOVERING across everything a worker recovers from.
+	runInstructRecoveringMatrix(ctx, harness, landingCells, checkRefusal)
+	// 7. TOOL_BATCH_NOT_RUN (static banner template) across what kept the call from starting.
 	cfg, err := guidance.LoadHintConfigStock()
 	if err != nil {
-		return fmt.Errorf("load stock hint config for OVERLAY_PROMOTE_SPILL: %w", err)
+		return fmt.Errorf("load stock hints: %w", err)
 	}
-	formatter := guidance.NewStaticRejectFormatter(cfg)
-	for _, cell := range overlayCells {
-		canCmd := slices.Contains(cell.Auth.Offered, "command")
-		canPreview := slices.Contains(cell.Auth.Offered, "preview_overlay")
-		for _, omitted := range pathsOmittedDomain {
-			for _, readable := range []bool{false, true} {
-				vars := map[string]any{
-					"overlay_id":          "result-spill",
-					"spill_path":          "promote-spills/result-spill.json",
-					"spill_bytes":         int64(32768),
-					"spill_readable":      readable,
-					"can_command":         canCmd,
-					"can_preview_overlay": canPreview,
-					"paths_omitted":       omitted,
-				}
-				rendered, fErr := formatter.Format(compaction.OverlayPromoteSpillCode, vars)
-				if fErr != nil {
-					return fmt.Errorf("format OVERLAY_PROMOTE_SPILL: %w", fErr)
-				}
-				sum.OARRuleEvalCount++
-				lbl := fmt.Sprintf("oar/OVERLAY_PROMOTE_SPILL:paths_omitted=%d:readable=%t (%s)", omitted, readable, cell.Label)
-				viols := checkClaimsOnce(s, lbl, rendered, cell.Auth, cell.Mode, cell.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, nil, false)
-				sum.Violations = append(sum.Violations, viols...)
-				sum.CoordinatingReadOnlyViolations = append(sum.CoordinatingReadOnlyViolations, checkCoordinatingReadOnlyCellRender(lbl, rendered, cell, viols)...)
-			}
-		}
-	}
-	// 4. RESULT_CHANGES_NOT_ADMITTED (P35) across operation x result_change x later_round_unsettled x promotion_in_flight.
-	runP35ResultChangesNotAdmittedMatrix(ctx, harness, overlayCells, checkRefusal)
-	// 5. INSTRUCT_WORKER_RECOVERING across everything a worker recovers from.
-	runInstructRecoveringMatrix(ctx, harness, overlayCells, checkRefusal)
-	// 7. TOOL_BATCH_NOT_RUN (static banner template) across what kept the call from starting.
-	return runBatchNotRunMatrix(s, formatter, cells, sum)
+	return runBatchNotRunMatrix(s, guidance.NewStaticRejectFormatter(cfg), cells, sum)
 }

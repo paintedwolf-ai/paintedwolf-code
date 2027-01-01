@@ -25,7 +25,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/mutation"
 	"github.com/lycaon/lycaon/internal/tools/native/page"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
-	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/rejectinventory"
 )
@@ -56,33 +55,7 @@ func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 
 	ctx := t.Context()
 
-	watchReg := tools.NewDefaultRegistry()
-	if err := watch.RegisterWatchTools(watchReg, watch.ToolDeps{}); err != nil {
-		t.Fatalf("RegisterWatchTools: %v", err)
-	}
-	_, err := watchReg.Run(ctx, "watch", map[string]any{
-		"conditions": []any{map[string]any{"kind": "port_ready", "port": float64(8080)}},
-	}, tools.ToolContext{})
-	witnesses.record(t,
-		"watch port_ready loopback denied",
-		err,
-		policycode.SandboxTryLoopbackConnect.String(),
-		"field github.com/lycaon/lycaon/internal/tools.InvocationLocal.LoopbackConnectGranted",
-		rejectinventory.Source{Function: "github.com/lycaon/lycaon/internal/watch.validateLoopbackAuthority", Target: rejectCarrier, Branch: "case \"port_ready\""},
-	)
-
-	_, err = watchReg.Run(ctx, "watch", map[string]any{
-		"conditions": []any{map[string]any{"kind": "http_ready", "url": "http://127.0.0.1:8080/health"}},
-	}, tools.ToolContext{})
-	witnesses.record(t,
-		"watch http_ready loopback denied",
-		err,
-		policycode.SandboxTryLoopbackConnect.String(),
-		"field github.com/lycaon/lycaon/internal/tools.InvocationLocal.LoopbackConnectGranted",
-		rejectinventory.Source{Function: "github.com/lycaon/lycaon/internal/watch.validateLoopbackAuthority", Target: rejectCarrier, Branch: "case \"http_ready\""},
-	)
-
-	_, err = httpaction.Perform(
+	_, err := httpaction.Perform(
 		ctx,
 		httpaction.Deps{},
 		map[string]any{"url": "http://127.0.0.1:8080/api"},
@@ -168,7 +141,7 @@ func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		err,
 		policycode.ApprovalRuleDenied.String(),
 		"field github.com/lycaon/lycaon/internal/hitl.ApprovalResult.Denied",
-		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.Boundary)(nil), "evaluateOutsideFile"), Target: rejectCarrier},
+		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.Boundary)(nil), "evaluateFileRead"), Target: rejectCarrier},
 	)
 
 	execNoReadPreflight := toolexecution.NewExecutor(nil, nil, "implement")

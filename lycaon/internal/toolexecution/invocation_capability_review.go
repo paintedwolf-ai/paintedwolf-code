@@ -57,9 +57,7 @@ func namedFiles(op commandprogram.ResolvedNativeOperation, tc tools.ToolContext)
 				continue
 			}
 			if path := fspath.CanonicalPath(abs); path != "" {
-				files = append(files, hitl.ShownFile{
-					ActionFile: hitl.ActionFile{Named: name, Path: path, Change: hitl.FileNamed}, Revision: fspath.Revision(path),
-				})
+				files = append(files, hitl.ShowFile(hitl.ActionFile{Named: name, Path: path, Change: hitl.FileNamed}))
 			}
 		}
 	}

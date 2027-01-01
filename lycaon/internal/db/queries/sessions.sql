@@ -60,12 +60,21 @@ FROM sessions
 WHERE status = 'preparing'
 ORDER BY created_at, id;
 
--- name: ListBusySessionIDs :many
+-- A turn or an attempt that still runs was not recovered, so its chat is not
+-- listed. A recovering turn runs again later and holds no chat until then.
+-- name: ListSessionsLeftBusy :many
 SELECT id
 FROM sessions
-WHERE status = 'busy'
+WHERE sessions.status = 'busy' AND sessions.id > sqlc.arg(after)
+  AND NOT EXISTS (
+      SELECT 1 FROM turns
+      WHERE turns.session_id = sessions.id AND (
+          turns.status = 'running'
+          OR EXISTS (SELECT 1 FROM turn_attempts WHERE turn_attempts.turn_id = turns.id AND turn_attempts.status = 'running')
+      )
+  )
 ORDER BY id
-LIMIT ?;
+LIMIT sqlc.arg(page_size);
 
 -- name: GetSessionProjectID :one
 SELECT project_id FROM sessions WHERE id = ?;
@@ -542,6 +551,27 @@ DELETE FROM compaction_spill_refs WHERE session_id = ?;
 
 -- name: DeleteCompactionView :exec
 DELETE FROM compaction_views WHERE session_id = ?;
+
+-- A write that changes nothing a summary reads moves the revision its view was
+-- built from, unless another covered row has changed since. It runs after the
+-- write, so the written row is the one newer row it allows.
+-- name: AdvanceCompactionViewSource :exec
+UPDATE compaction_views SET source_seq = sqlc.arg(seq)
+WHERE compaction_views.session_id = sqlc.arg(session_id)
+  AND compaction_views.covered_through_ord >= sqlc.arg(ord)
+  AND compaction_views.source_seq >= sqlc.arg(previous_seq)
+  AND (
+    SELECT COUNT(*) FROM messages INDEXED BY idx_messages_session_seq_unique
+    WHERE messages.session_id = compaction_views.session_id AND messages.seq > 0
+      AND messages.seq > compaction_views.source_seq
+      AND messages.ord <= compaction_views.covered_through_ord
+  ) <= 1;
+
+-- name: ListCompactionSourceMutations :many
+SELECT id
+FROM messages INDEXED BY idx_messages_session_seq_unique
+WHERE session_id = ? AND ord <= ? AND seq > ? AND seq > 0
+ORDER BY ord;
 
 -- name: InvalidateMessageCompactionView :exec
 DELETE FROM compaction_views

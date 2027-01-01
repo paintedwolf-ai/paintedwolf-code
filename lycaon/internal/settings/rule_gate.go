@@ -467,6 +467,9 @@ func matchedToolName(pattern string, invocation hitl.ActionInvocation) string {
 		names = append(append(names, operations...), identity.command)
 		bound = append(bound, identity.tool, identity.command)
 	}
+	if invocation.Row != nil {
+		names = append(names, invocation.Row.ReleasedTools...)
+	}
 	names = append(names, invocation.EntryTool)
 	if invocation.Check {
 		names = append(names, checkRuleName)
@@ -480,6 +483,10 @@ func matchedToolName(pattern string, invocation hitl.ActionInvocation) string {
 		if name != "" && pattern == ToolClassWrite && toolWritesFiles(name, invocation.Args) {
 			return name
 		}
+	}
+	// A row change states its own files.
+	if row := invocation.Row; row != nil && pattern == ToolClassWrite && slices.ContainsFunc(row.Files, func(file hitl.NativePathTarget) bool { return file.Write }) {
+		return invocation.Tool
 	}
 	return ""
 }

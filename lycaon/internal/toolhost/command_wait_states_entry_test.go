@@ -586,7 +586,7 @@ func TestALongCommandSaysWhatItsSearchesLeftOut(t *testing.T) {
 		f.awaitTimers(t, toolcontract.ProgramInlineWait, 600*time.Second)
 		f.clock.Advance(toolcontract.ProgramInlineWait)
 		result := receive(t, f, done, "the call's result")
-		if !out.Facts.HasCode(policycode.FilesLeftOut) {
+		if len(out.Facts.LeftOut) != 1 {
 			t.Fatalf("does not say that something was left out: %s", result)
 		}
 	})
@@ -603,7 +603,7 @@ func TestALongCommandSaysWhatItsSearchesLeftOut(t *testing.T) {
 		f.awaitTimers(t, 20*time.Second)
 		f.clock.Advance(20 * time.Second)
 		result := receive(t, f, pending.settled, "the parked program's result")
-		if facts := receive(t, f, delivered, "the result's facts"); !facts.HasCode(policycode.FilesLeftOut) {
+		if facts := receive(t, f, delivered, "the result's facts"); len(facts.LeftOut) != 1 {
 			t.Fatalf("does not say that something was left out: %s", result)
 		}
 	})

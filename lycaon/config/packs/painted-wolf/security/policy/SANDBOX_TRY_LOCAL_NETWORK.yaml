@@ -2,7 +2,7 @@ spec_version: "1.0"
 id: SANDBOX_TRY_LOCAL_NETWORK
 kind: policy
 on: tool.post_invoke
-# command_output cannot carry a capability request; the retry is a fresh
+# A running job cannot carry a capability request; the retry is a fresh
 # command call.
 selector:
   x-paintedwolf-tools:

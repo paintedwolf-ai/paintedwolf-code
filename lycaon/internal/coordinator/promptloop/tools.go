@@ -3,15 +3,14 @@ package promptloop
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/agentpresence"
 	"github.com/lycaon/lycaon/internal/curationctx"
-	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/isolation"
@@ -19,7 +18,6 @@ import (
 	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -40,43 +38,6 @@ func warnLedgerUnwired() {
 	})
 }
 
-// toolCaptures holds per-invocation UI metadata.
-type toolCaptures struct {
-	programRefusal           *tools.ProgramRefusalVisibility
-	programProgressPublished bool
-	planItemCompleted        bool
-	sourceContext            *api.SourceContext
-	overlayPromotion         *api.OverlayPromotion
-	ownerRef                 string
-	fileEdits                []api.FileEditSnapshot
-	fileEditsOmitted         int
-	filesChanged             bool
-	visual                   *tools.VisualCapture
-	externalAccess           *api.ExternalAccess
-	displaySubject           string
-	skill                    *api.SkillActivation
-	process                  *api.ToolProcessHandle
-	verdict                  *api.VerdictOutcome
-	commandProgram           *api.CommandProgramReceipt
-	pythonReceiptID          string
-	commandStarted           bool
-	sourceDeliveries         []tools.SourceDeliveryTag
-	shownEnds                []api.ShownEnd
-	loss                     api.ResultLoss
-	sourceRun                *tools.SourceRunCapture
-	listener                 *api.LoopbackListenerFact
-	cardFacts                []api.ActionFact
-	dispatch                 *api.WorkerDispatch
-	instruction              *api.WorkerInstructReceipt
-	workerReport             *api.WorkerReportAcceptance
-	completion               *api.ToolCompletion
-	// retrievedFrom is the handler-observed retrieval host.
-	retrievedFrom string
-	mcpEvidence   *evidence.MCPContent
-	// sourceReads is the project text the handler returned.
-	sourceReads []agentpresence.Read
-}
-
 // toolResultProjection keeps result facts separate from display text.
 type toolResultProjection struct {
 	reject  *toolrejection.ToolReject
@@ -92,12 +53,15 @@ func (p toolResultProjection) withCode(code policycode.Code) toolResultProjectio
 }
 
 // toolInvocation holds one settled call and its side outputs.
-// invoked records whether the action started.
+// invoked records that the action ran; invokedUnknown that the host cannot tell.
 type toolInvocation struct {
-	content string
-	facts   guidance.ToolResultFacts
-	reject  *guidance.Refusal
-	invoked bool
+	content        string
+	facts          guidance.ToolResultFacts
+	reject         *guidance.Refusal
+	invoked        bool
+	invokedUnknown bool
+	// interruption holds the policy facts of a call that was cut off, nil for any other.
+	interruption map[string]any
 	// hostAnswered marks a result produced before the subsystem owner ran.
 	hostAnswered     bool
 	receipt          *api.InvocationReceipt
@@ -108,36 +72,7 @@ type toolInvocation struct {
 	sourceRootDigest string
 }
 
-// [OAR-OPS-6] Parallel captures cannot deliver content withheld by policy.
-func (t *toolInvocation) replaceContent(content string) {
-	t.content = content
-	t.facts.HostNote = ""
-	t.facts.ContentReplaced = true
-	t.captures = toolCaptures{}
-	for i := range t.facts.Feedback {
-		t.facts.Feedback[i].Details = nil
-	}
-	if t.failure != nil {
-		t.failure.Details = nil
-	}
-}
-
 func (t toolInvocation) succeeded() bool { return t.facts.Succeeded() }
-
-// refusedBy replaces this result with a host refusal of it.
-func (t toolInvocation) refusedBy(reject *guidance.Refusal) toolInvocation {
-	if reject == nil {
-		return t
-	}
-	t.content = reject.Body
-	t.captures.mcpEvidence = nil
-	t.captures.loss = api.ResultWithheld
-	t.facts.HostNote = ""
-	// The final refusal selects the card; earlier observations remain attached.
-	t.facts = reject.Facts.Merge(t.facts)
-	t.reject = reject
-	return t
-}
 
 // asReject returns the settled refusal body and facts.
 func (t toolInvocation) asReject() *guidance.Refusal {
@@ -160,13 +95,7 @@ func failedInvocation(content string, captures toolCaptures) toolInvocation {
 // ownerFailureFromError records a subsystem owner's failure and returns the
 // code it raised.
 func ownerFailureFromError(err error, tool string, contract toolcontract.Contract, captures toolCaptures) (*api.InvocationFailure, policycode.Code) {
-	ownerRef := strings.TrimSpace(captures.ownerRef)
-	if ownerRef == "" {
-		ownerRef = strings.TrimSpace(contract.Owner)
-	}
-	if errors.Is(err, context.Canceled) {
-		return &api.InvocationFailure{Code: policycode.ToolOwnerInterrupted.String(), Class: "interrupted", Retryable: true, OwnerRef: ownerRef}, policycode.ToolOwnerInterrupted
-	}
+	ownerRef := invocationFailureOwner(contract, captures)
 	if reject := toolrejection.AsToolReject(err); reject != nil {
 		reject = toolrejection.CompleteFailureMetadata(reject, tool, ownerRef)
 		return &api.InvocationFailure{
@@ -217,6 +146,30 @@ func invocationFailureOwner(contract toolcontract.Contract, captures toolCapture
 		return ownerRef
 	}
 	return strings.TrimSpace(contract.Owner)
+}
+
+// interruptedInvocation answers a call that was cut off. A nil ran means that
+// the host cannot tell how much of it ran.
+func (l *toolInvocations) interruptedInvocation(run completedToolRun, captures toolCaptures, ran *bool) toolInvocation {
+	code := policycode.ToolOwnerInterrupted
+	details := invocation.InterruptedCallFacts(run.call.Name, ran)
+	if refusal, ok := guidance.RefusalFromError(run.runErr); ok {
+		maps.Copy(details, refusal.Facts.FeedbackFor(code).Details)
+	} else if reject := toolrejection.AsToolReject(run.runErr); reject != nil {
+		maps.Copy(details, reject.Data)
+	} else if !errors.Is(run.runErr, context.Canceled) {
+		ownerFailureLog.Warn("tool failed as its turn ended", "tool", run.call.Name, "error", run.runErr)
+	}
+	content := l.toolReject(code, details).Body
+	if output := strings.TrimSpace(run.output); output != "" {
+		content = output + "\n" + content
+	}
+	out := failedInvocation(content, captures)
+	out.receipt, out.contract = run.receipt, run.contract
+	out.noteInterruption(ran, details)
+	out.failure = out.interruptedFailure()
+	out.facts = out.facts.WithFeedback(code, details, nil)
+	return out
 }
 
 // refusedInvocation carries structured refusal facts.
@@ -294,7 +247,6 @@ func (l *toolInvocations) executeToolCall(
 		return toolInvocation{content: err.Error(), facts: guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeError}.WithCode(policycode.ToolOwnerFailed)}
 	}
 	// Open the ledger row before any pre-invoke outcome.
-	invocationID := uuid.NewString()
 	var receipt *api.InvocationReceipt
 	if l.Deps.Invocations == nil {
 		warnLedgerUnwired()
@@ -307,7 +259,6 @@ func (l *toolInvocations) executeToolCall(
 		if err != nil {
 			return toolInvocation{content: err.Error(), facts: guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeError}.WithCode(policycode.ToolOwnerFailed)}
 		}
-		invocationID = receipt.ID
 	}
 	schema := def.Meta.ArgsSchema
 	if offered, ok := toolCtx.Turn.TurnOfferedToolSchemas[tc.Name]; ok {
@@ -318,6 +269,9 @@ func (l *toolInvocations) executeToolCall(
 	}
 	if l.Deps.BeforeToolRun != nil {
 		if out, skip, err := l.Deps.BeforeToolRun(ctx, sess, history, tc.Name, tc.Args); err != nil {
+			if toolrejection.CallInterrupted(ctx, err) {
+				return l.interruptedInvocation(completedToolRun{call: tc, receipt: receipt, contract: def.Contract, runErr: err}, toolCaptures{}, new(false))
+			}
 			// A hook's unrendered rejection takes the same curation as argument checks.
 			if _, rendered := guidance.RefusalFromError(err); !rendered {
 				if reject := toolrejection.AsToolReject(err); reject != nil {
@@ -334,11 +288,10 @@ func (l *toolInvocations) executeToolCall(
 			}
 		}
 	}
-	toolCtx.Invocation = tools.Invocation{
-		ID: invocationID, ProjectID: sess.ProjectID, SessionID: sessionID,
-		MessageID: assistantMessageID, ToolCallID: tc.ID, ToolName: tc.Name,
-		ArgsDigest: argsDigest, ContractDigest: def.Contract.Digest(), Contract: def.Contract,
-	}
+	toolCtx.Invocation = tools.RecordedInvocation(
+		receipt, l.Deps.Invocations,
+		sess.ProjectID, sessionID, assistantMessageID, tc.ID, tc.Name, argsDigest, def.Contract,
+	)
 	activity := l.Projection.beginActivity(ctx, sess, sessionID, api.ActivityKindRunningTool, tc.Name, tc.ID)
 	defer activity.finish()
 	toolCtx.Effects.ReportProgress = activity.report
@@ -358,13 +311,13 @@ func (l *toolInvocations) executeToolCall(
 
 func (l *toolInvocations) finalizeToolRun(ctx context.Context, sess *api.Session, run completedToolRun) (result toolInvocation) {
 	ownerInvoked := run.toolCtx.Effects.Out != nil && run.toolCtx.Effects.Out.OwnerInvoked
-	captures := toolCapturesFrom(run.toolCtx.Effects.Out)
-	if out := run.toolCtx.Effects.Out; run.runErr == nil && out != nil && out.Command.DeliveryReject != nil {
-		reject := out.Command.DeliveryReject
-		run.runErr = l.toolReject(reject.Code, reject.Data).WithCause(reject)
-	}
+	captures := toolCapturesFrom(run.toolCtx)
 	toolContent := run.output
 	defer func() {
+		if program := captures.commandProgram; program != nil && program.State == api.CommandProgramStateInterrupted && result.interruption == nil {
+			ran := invocation.InterruptedRun(ctx, l.Deps.Invocations, run.receipt, true)
+			result.noteInterruption(ran, invocation.InterruptedCallFacts(run.call.Name, ran))
+		}
 		if run.toolCtx.Effects.Out != nil {
 			result.facts = result.facts.Merge(run.toolCtx.Effects.Out.Facts)
 		}
@@ -381,13 +334,22 @@ func (l *toolInvocations) finalizeToolRun(ctx context.Context, sess *api.Session
 				}
 				result.content, result.facts = content, facts
 			}
-			if result.facts.ContentReplaced {
-				result.replaceContent(result.content)
-			}
 			if run.runErr == nil && result.facts.Succeeded() {
 				renewsRepetition := run.advancesRepetitionContext() || strings.EqualFold(strings.TrimSpace(run.call.Name), toolcontract.ToolTerminalSend)
 				_ = l.Nudges.recordDoomLoopAttempt(ctx, run.sessionID, run.responseID, run.call.Name, run.call.Args, nil, renewsRepetition)
 			}
+		}
+		cutOffAndRefused := result.interruption != nil && (result.reject != nil || result.facts.Resolution() == api.ToolResultOutcomeRejected)
+		said := hostWords{content: result.content, facts: result.facts}
+		switch {
+		case result.facts.ContentReplaced:
+			result = l.withholdOutput(ctx, result, said)
+		case cutOffAndRefused:
+			said.keepsText = true
+			if result.reject != nil {
+				said.content = result.reject.Body
+			}
+			result = l.withholdOutput(ctx, result, said)
 		}
 		observability.LogToolInvocation(observability.ToolInvocationCapture{
 			SessionID: run.sessionID, Tool: run.call.Name, Profile: run.toolCtx.Identity.Agent,
@@ -399,12 +361,15 @@ func (l *toolInvocations) finalizeToolRun(ctx context.Context, sess *api.Session
 		captures.shownEnds = slices.DeleteFunc(captures.shownEnds, func(end api.ShownEnd) bool {
 			return end.Kind == string(owedresults.KindWatchFire)
 		})
+	}
+	if toolrejection.CallInterrupted(ctx, run.runErr) {
+		ran := invocation.InterruptedRun(ctx, l.Deps.Invocations, run.receipt, ownerInvoked)
+		return l.interruptedInvocation(run, captures, ran)
+	}
+	if run.runErr != nil {
 		content := run.runErr.Error()
 		if trimmed := strings.TrimSpace(run.output); trimmed != "" {
 			content = trimmed + "\n" + content
-			if l.Deps.AfterToolRun != nil && tooloutput.IsOverlayPromoteTool(run.call.Name) {
-				content = l.Deps.AfterToolRun(ctx, sess, run.call.Name, run.call.Args, content, false, run.toolCtx.Effects.Out)
-			}
 		}
 		// Typed refusals retain their structured facts.
 		if reject, ok := guidance.RefusalFromError(run.runErr); ok {
@@ -444,33 +409,6 @@ func (l *toolInvocations) finalizeToolRun(ctx context.Context, sess *api.Session
 	}
 }
 
-func toolCapturesFrom(out *tools.ToolInvocationOut) toolCaptures {
-	if out == nil {
-		return toolCaptures{}
-	}
-	return toolCaptures{
-		programRefusal:           out.ProgramRefusal,
-		programProgressPublished: out.ProgramProgressPublished(),
-		planItemCompleted:        out.PlanItemCompleted(),
-		workerReport:             out.WorkerReport,
-		displaySubject:           out.DisplaySubject,
-		overlayPromotion:         out.OverlayPromotion,
-		sourceContext:            out.SourceContext,
-		ownerRef:                 out.OwnerRef, fileEdits: out.FileEdits, fileEditsOmitted: out.OmittedEdits.Count, filesChanged: out.FilesChanged(), visual: out.Visual,
-		externalAccess: out.ExternalAccess,
-		skill:          out.Skill, process: out.Process, verdict: out.Verdict,
-		commandProgram: out.CommandProgram, pythonReceiptID: out.PythonReceiptID, commandStarted: out.Command.Started,
-		sourceDeliveries: append([]tools.SourceDeliveryTag(nil), out.SourceDeliveries...),
-		shownEnds:        slices.Concat(out.ShownEnds, tools.FireEnds(out.ShownFires)),
-		sourceRun:        out.SourceRun, dispatch: out.Dispatch, instruction: out.Instruction, completion: out.Completion,
-		listener:      out.Listener,
-		cardFacts:     append([]api.ActionFact(nil), out.CardFacts...),
-		retrievedFrom: out.Retrieval.Source,
-		mcpEvidence:   out.Retrieval.MCP,
-		sourceReads:   out.SourceReads,
-	}
-}
-
 func (l *toolInvocations) settleInvocation(
 	ctx context.Context,
 	run toolInvocation,
@@ -481,7 +419,7 @@ func (l *toolInvocations) settleInvocation(
 		return run, nil
 	}
 	receipt, err := l.Deps.Invocations.Settle(context.WithoutCancel(ctx), run.receipt.ID, invocation.Settlement{
-		Status: status, Invoked: run.invoked, EvidenceKind: evidenceKind,
+		Status: status, Invoked: run.invoked, InvokedUnknown: run.invokedUnknown, EvidenceKind: evidenceKind,
 		EvidenceRef: evidenceRef, OwnerRef: ownerRef, Failure: run.failure,
 		Isolation:      invocationIsolationOf(run),
 		SourceRevision: run.sourceRevision, SourceRootDigest: run.sourceRootDigest,

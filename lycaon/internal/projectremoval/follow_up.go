@@ -3,10 +3,10 @@ package projectremoval
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"slices"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -193,32 +193,13 @@ func (o *Owner) TellAll(ctx context.Context, hold func(projectID string) (func()
 // or in all, and does the work for those that owe something. One that fails
 // keeps no other from it.
 func (o *Owner) eachOpenFolder(ctx context.Context, projectID string, work func(record) error) error {
-	return eachPage(ctx, func(after string) ([]string, error) { return o.Store.openFolders(ctx, projectID, after) }, func(id string) error {
+	return bootrecovery.EachPage(ctx, "removal", func(ctx context.Context, after string) ([]string, error) {
+		return o.Store.openFolders(ctx, projectID, after)
+	}, bootrecovery.Self, func(ctx context.Context, id string) error {
 		row, err := o.recoverOperation(ctx, id)
 		if err != nil || !row.due() {
 			return err
 		}
 		return work(row)
 	})
-}
-
-// eachPage does the work for every operation that the pages name, until ctx ends.
-func eachPage(ctx context.Context, page func(after string) ([]string, error), work func(id string) error) error {
-	after := ""
-	var failed []error
-	for {
-		ids, err := page(after)
-		if err != nil || len(ids) == 0 {
-			return errors.Join(append(failed, err)...)
-		}
-		for _, id := range ids {
-			if err := ctx.Err(); err != nil {
-				return errors.Join(append(failed, err)...)
-			}
-			if err := work(id); err != nil {
-				failed = append(failed, fmt.Errorf("removal %s: %w", id, err))
-			}
-		}
-		after = ids[len(ids)-1]
-	}
 }

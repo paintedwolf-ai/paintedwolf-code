@@ -63,8 +63,15 @@ type SourceContract string
 const (
 	ContractTransactional SourceContract = "transactional"
 	ContractObserved      SourceContract = "observed"
-	ContractClock         SourceContract = "clock"
+	// ContractSnapshot is a store in memory that is read together with the host
+	// store, as of one moment.
+	ContractSnapshot SourceContract = "snapshot"
+	ContractClock    SourceContract = "clock"
 )
+
+// InMemory reports whether the store counts its revisions within one run of the
+// app and announces them itself.
+func (c SourceContract) InMemory() bool { return c == ContractObserved || c == ContractSnapshot }
 
 // RevisionScope is the visibility/ordering scope of a watchable relation.
 type RevisionScope string

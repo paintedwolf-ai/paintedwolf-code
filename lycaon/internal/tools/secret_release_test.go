@@ -3,9 +3,10 @@ package tools_test
 import (
 	"context"
 	"encoding/json"
+	"testing"
+
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/pkg/api"
-	"testing"
 
 	"github.com/lycaon/lycaon/internal/authzcontext"
 	"github.com/lycaon/lycaon/internal/authzcontext/authztest"
@@ -245,6 +246,10 @@ func (g *secretReleaseGateStub) SecretFingerprintsCovered(chatSessionID, project
 
 func (g *secretReleaseGateStub) SecretRedactionStanding(string, []string) bool {
 	return g.standingRedact
+}
+
+func (*secretReleaseGateStub) RulesForPath(context.Context, hitl.ActionScope, string) (asking, denying []hitl.ApprovalRuleMatch, err error) {
+	return nil, nil, nil
 }
 
 func (*secretReleaseGateStub) ReadHolds(context.Context, hitl.ProposedAction) *hitl.ReadHolds {

@@ -5,7 +5,7 @@ go_const_prefix: CompletionLegStatus
 groups:
   unfinished: The leg ended with work left undone.
 tool_schemas:
-  - lycaon/config/packs/painted-wolf/platform/tools/schemas/complete_leg.yaml
+  - lycaon/config/packs/painted-wolf/platform/tools/operation-schemas/deliveries_insert.yaml
 values:
   - id: complete
   - id: partial

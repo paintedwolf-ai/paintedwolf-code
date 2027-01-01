@@ -1,0 +1,5 @@
+code: surface_gated_without_plan
+message: |
+  Surface {{surface}} lists tools that need a plan first, but not command, which writes the plan.
+replacement: |
+  Add command to the surface tools list in coordinator-surfaces.yaml.

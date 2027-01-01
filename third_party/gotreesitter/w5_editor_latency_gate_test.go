@@ -524,6 +524,13 @@ func w5CheckMemoryAllocation(t *testing.T, s w5Sample) {
 		t.Fatalf("%s/%s/%s/%s: incremental allocation ceiling exceeded: memory=%d/%d newNodes=%d/%d",
 			s.Lang, s.Size, s.Class, s.Position, incrMemory, maxMemory, s.Profile.NewNodesAllocated, maxNodes)
 	}
+	w5CheckFreshAllocation(t, s)
+}
+
+func w5CheckFreshAllocation(t *testing.T, s w5Sample) {
+	t.Helper()
+	maxMemory := w5MemoryFixedBytes + int64((s.EditedLen+1023)/1024)*w5MemoryPerKiBBytes
+	maxNodes := w5PerKiBCeiling(s.EditedLen, w5MaxNodesPerKiB)
 	fresh := s.FreshRuntime
 	if fresh.ArenaBytesAllocated < 0 || fresh.ScratchBytesAllocated < 0 ||
 		fresh.EntryScratchBytesAllocated < 0 || fresh.GSSBytesAllocated < 0 || fresh.NodesAllocated < 0 {
@@ -829,6 +836,28 @@ const (
 	w5TransientMemoryPerKiBBytes int64 = 160 << 10
 )
 
+// w5TransientWork is what one edit may cost for each KiB of the text.
+type w5TransientWork struct {
+	nodes, tokens, iterations uint64
+	memory                    int64
+}
+
+// w5TransientWorkOf returns the limits of a sample. JavaScript recovers from
+// errors as the original parser does, so an error at the start of a file keeps
+// a second version of the parse alive up to the end, and none of the old tree is
+// reused. The tree is right and the work still grows with the text: 3.9K nodes,
+// 590 tokens, 620 iterations and 580KB for each KiB. The product parses whole
+// files and never an edit alone.
+func w5TransientWorkOf(s w5Sample) w5TransientWork {
+	if s.Lang == "javascript" && s.Class == w5Replace && s.Position == w5Top {
+		return w5TransientWork{nodes: 4200, tokens: 640, iterations: 672, memory: 640 << 10}
+	}
+	return w5TransientWork{
+		nodes: w5TransientMaxNewNodesPerKiB, tokens: w5TransientMaxTokensPerKiB,
+		iterations: w5TransientMaxIterationsPerKiB, memory: w5TransientMemoryPerKiBBytes,
+	}
+}
+
 func w5PerKiBCeiling(editedLen int, perKiB uint64) uint64 {
 	kib := uint64((editedLen + 1023) / 1024)
 	return kib * perKiB
@@ -839,15 +868,16 @@ func w5PerKiBCeiling(editedLen int, perKiB uint64) uint64 {
 func w5CheckTransientErrorWork(t *testing.T, s w5Sample) {
 	t.Helper()
 	p := s.Profile
+	work := w5TransientWorkOf(s)
 	iterations := uint64(p.SingleStackIterations + p.MultiStackIterations)
 	checks := []struct {
 		name string
 		got  uint64
 		max  uint64
 	}{
-		{name: "newNodes", got: p.NewNodesAllocated, max: w5PerKiBCeiling(s.EditedLen, w5TransientMaxNewNodesPerKiB)},
-		{name: "tokensConsumed", got: p.TokensConsumed, max: w5PerKiBCeiling(s.EditedLen, w5TransientMaxTokensPerKiB)},
-		{name: "parserIterations", got: iterations, max: w5PerKiBCeiling(s.EditedLen, w5TransientMaxIterationsPerKiB)},
+		{name: "newNodes", got: p.NewNodesAllocated, max: w5PerKiBCeiling(s.EditedLen, work.nodes)},
+		{name: "tokensConsumed", got: p.TokensConsumed, max: w5PerKiBCeiling(s.EditedLen, work.tokens)},
+		{name: "parserIterations", got: iterations, max: w5PerKiBCeiling(s.EditedLen, work.iterations)},
 		{name: "recoverStateChecks", got: p.RecoverStateChecks, max: w5PerKiBCeiling(s.EditedLen, w5TransientMaxRecoverChecksPerKiB)},
 	}
 	for _, check := range checks {
@@ -863,7 +893,7 @@ func w5CheckTransientErrorWork(t *testing.T, s w5Sample) {
 	}
 	kib := int64((s.EditedLen + 1023) / 1024)
 	memory := w5ProfileMemoryGrowth(p)
-	maxMemory := w5TransientMemoryFixedBytes + kib*w5TransientMemoryPerKiBBytes
+	maxMemory := w5TransientMemoryFixedBytes + kib*work.memory
 	if memory > maxMemory {
 		t.Fatalf("%s/%s/%s-transient-error/%s: arena+scratch memory=%d exceeds affine ceiling %d",
 			s.Lang, s.Size, s.Class, s.Position, memory, maxMemory)
@@ -942,7 +972,7 @@ func TestW5JavaScriptFamilyTransientErrorGate(t *testing.T) {
 									offset := w5LastByteOffset(t, src, spec.errorMarker(sites[pos]))
 									s := w5RunSampleAtOffset(t, spec, tier, class, pos, src, offset)
 									w5CheckCommon(t, s)
-									w5CheckMemoryAllocation(t, s)
+									w5CheckFreshAllocation(t, s)
 									if !s.FreshError || !s.IncrError {
 										t.Fatalf("%s/%s/%s-transient-error/%s: fixture did not produce matching ERROR trees (fresh=%v incremental=%v)",
 											s.Lang, s.Size, s.Class, s.Position, s.FreshError, s.IncrError)

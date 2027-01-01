@@ -21,6 +21,11 @@ func (BypassApprovalGate) Evaluate(context.Context, hitl.ProposedAction) (*hitl.
 	return &hitl.ApprovalResult{}, nil
 }
 
+// RulesForPath returns nothing under bypass.
+func (BypassApprovalGate) RulesForPath(context.Context, hitl.ActionScope, string) (asking, denying []hitl.ApprovalRuleMatch, err error) {
+	return nil, nil, nil
+}
+
 // ReadHolds holds nothing.
 func (BypassApprovalGate) ReadHolds(context.Context, hitl.ProposedAction) *hitl.ReadHolds { return nil }
 
@@ -49,6 +54,11 @@ func (BypassApprovalGate) PathGrants(string, string) []pathgrant.Path { return n
 
 // PathRules is empty: the switch turns the person's rules off with the gate.
 func (BypassApprovalGate) PathRules(context.Context, hitl.ActionScope) []pathrule.Rule { return nil }
+
+// ClosedPersonalPlaces is empty: nothing asks.
+func (BypassApprovalGate) ClosedPersonalPlaces(context.Context, hitl.ActionScope) []string {
+	return nil
+}
 
 // PortGrants returns nothing under bypass.
 func (BypassApprovalGate) PortGrants(string, string) []hitl.LocalPort { return nil }

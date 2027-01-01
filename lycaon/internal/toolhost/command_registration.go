@@ -361,7 +361,13 @@ func recordCommandPythonPlaces(out *tools.ToolInvocationOut, resp *portablepytho
 
 func executePortablePython(ctx context.Context, svc *portablepython.Service, tc tools.ToolContext, req portablepython.ToolRequest) (*portablepython.ToolResponse, error) {
 	ctx = secretmatch.WithAskAttribution(ctx, secretmatch.AskAttribution{SessionID: tc.Identity.SessionID, RootSessionID: tc.ChatSessionID(), ProjectID: tc.Identity.ProjectID, ToolCallID: tc.Identity.ToolCallID})
-	return svc.ExecuteTool(ctx, req)
+	resp, err := svc.ExecuteTool(ctx, req)
+	if resp != nil && tc.Effects.Out != nil {
+		for _, name := range (programChanges{databases: resp.Databases}).savedDatabases() {
+			tc.Effects.Out.RecordChangedDatabase(name)
+		}
+	}
+	return resp, err
 }
 
 func (p *portablePythonRunner) snapshot() (*portablepython.Service, *sandbox.Boundary, pythonhttp.HTTPAuthority, *toolexecution.Secrets) {
@@ -588,7 +594,6 @@ func registerCommandToolsWithPython(
 	pythonSvc *portablepython.Service,
 	commandTool **command.CommandTool,
 	checkObserver **native.CheckObserver,
-	commandOutputTool **command.CommandOutputTool,
 	pythonRunner **portablePythonRunner,
 ) error {
 	ft := command.NewCommandFailureTracker()
@@ -609,12 +614,8 @@ func registerCommandToolsWithPython(
 	*commandTool = &command.CommandTool{Runner: runner, Boundary: boundary, FailureTracker: ft, Programs: programs}
 	*checkObserver = &native.CheckObserver{Inputs: native.ExecutionRevisions{Boundary: boundary}}
 	programs.CheckObserver = *checkObserver
-	*commandOutputTool = &command.CommandOutputTool{}
 	if err := reg.Register("command", (*commandTool).Run); err != nil {
 		return err
 	}
-	if err := reg.Register("python", pyHandler.Run); err != nil {
-		return err
-	}
-	return reg.Register("command_output", (*commandOutputTool).Run)
+	return reg.Register("python", pyHandler.Run)
 }

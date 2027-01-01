@@ -10,7 +10,7 @@ x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:editor_document
 message: shared document requires an agent read
 what: 'Read `{{ paintedwolf.path }}` before editing its shared document.'
-cause: 'No eligible source observation for this file was available before this response. Partial summaries and grep do not establish an edit base. Your own successful write permits further edits in the same response.'
+cause: 'No read of this file''s current text reached you before this response. Partial summaries and grep do not establish an edit base. Your own successful write permits further edits in the same response.'
 why: A write must be based on text you have seen so concurrent changes can be preserved.
 fix: '{{ paintedwolf.next_steps }} After its result, recompute the edit using source text without displayed line labels.'
 instead: Read this file now; retry the mutation in your next response.

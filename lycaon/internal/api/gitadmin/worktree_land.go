@@ -63,7 +63,7 @@ func (s *Handler) HandleGitWorktreeLand(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		if paths := ignoredInTheWay(err); len(paths) > 0 {
-			s.writeLandBlocked(w, b.BaseBranch, git.ReasonIgnoredFilesInTheWay, landBlockedFacts{conflicts: paths})
+			s.writeLandBlocked(w, b.BaseBranch, string(git.RefusedIgnoredFilesInTheWay), landBlockedFacts{conflicts: paths})
 			return
 		}
 		var conflict *git.MergeConflictError

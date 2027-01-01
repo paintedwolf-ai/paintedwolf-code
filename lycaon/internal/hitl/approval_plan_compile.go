@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -77,7 +78,7 @@ func CompileCheckpointApprovalPlan(req CheckpointRequest) (*ApprovalPlan, error)
 	primaryGate, cited, reasons := PresentDecision(req.Decision)
 	presentation := ApprovalPresentation{
 		FileChanges: fileChanges,
-		Action:      actionLabel(displayAction), Tool: firstNonEmpty(displayAction.Presentation.PresentationTool, displayAction.Invocation.Tool), Command: displayAction.Presentation.Command,
+		Action:      actionLabel(displayAction), Tool: presentedTool(displayAction), Command: displayAction.Presentation.Command,
 		Impact: firstNonEmpty(displayAction.Presentation.EstimatedImpact, "Allow the agent to perform this exact action."),
 		Lead:   leadFact(primaryGate, cited),
 		Gate:   primaryGate, Cited: cited, GrantDelta: req.GrantDelta,
@@ -90,6 +91,10 @@ func CompileCheckpointApprovalPlan(req CheckpointRequest) (*ApprovalPlan, error)
 		presentation.Who = text.explanation.Who
 		presentation.IfWrong = text.explanation.IfWrong
 		presentation.AllowLine = text.explanation.AllowLine
+	}
+	// The sentence of the gate that asks does not replace the row's own.
+	if row := displayAction.Invocation.Row; row != nil {
+		presentation.IfWrong = joinCapabilityCopy(row.IfWrong, presentation.IfWrong)
 	}
 
 	options := coverFurtherStages(approvalOptionsFromOffers(req.GrantOffers, true), displayAction.Presentation.FurtherStages)
@@ -248,13 +253,14 @@ func compiledPathAccessPlan(subjects []pathgrant.Subject, action, displayAction 
 		action,
 		WithPathDecision(req.Decision),
 		WithPathPresentation(
-			firstNonEmpty(displayAction.Presentation.PresentationTool, displayAction.Invocation.Tool),
+			presentedTool(displayAction),
 			displayAction.Presentation.Command,
 			req.ConsequenceBand,
 			req.ConsequenceCode,
 			rules,
 		),
 		WithPathProgramRead(programRead),
+		withPathRow(displayAction.Invocation.Row),
 		WithPathQuietOptions(checkpointQuietOptions(action, req)),
 	)
 }
@@ -285,6 +291,15 @@ func redactedApprovalAction(action ProposedAction) (ProposedAction, error) {
 		return action.Invocation.NativeInputs.inspectAction(action)
 	}
 	action.Invocation.Tool = observability.RedactCaptureText(action.Invocation.Tool)
+	if action.Invocation.Row != nil {
+		row := *action.Invocation.Row
+		row.Text = observability.RedactCaptureText(row.Text)
+		row.Files = slices.Clone(row.Files)
+		for i := range row.Files {
+			row.Files[i].Path = observability.RedactCaptureText(row.Files[i].Path)
+		}
+		action.Invocation.Row = &row
+	}
 	action.Presentation.PresentationTool = observability.RedactCaptureText(action.Presentation.PresentationTool)
 	action.Presentation.Command = observability.RedactCaptureText(action.Presentation.Command)
 	action.Presentation.EstimatedImpact = observability.RedactCaptureText(action.Presentation.EstimatedImpact)
@@ -506,6 +521,12 @@ func genericApprovalSubject(action ProposedAction, title string) (ApprovalSubjec
 			Targets: []ApprovalTarget{{Kind: api.ApprovalTargetKindDestination, Label: host, Details: map[string]any{"tool": action.Invocation.Tool, "args": action.Invocation.Args}}},
 		}, nil
 	}
+	if row := action.Invocation.Row; row != nil {
+		return ApprovalSubject{
+			Kind: ApprovalSubjectAction, Title: row.Title,
+			Targets: []ApprovalTarget{row.target()},
+		}, nil
+	}
 	label := strings.TrimSpace(action.Presentation.Command)
 	if label == "" {
 		if len(action.Invocation.Files) > 0 {
@@ -583,10 +604,21 @@ func actionLabel(action ProposedAction) string {
 	if strings.TrimSpace(action.Presentation.Command) != "" {
 		return "Run command"
 	}
+	if action.Invocation.Row != nil {
+		return action.Invocation.Row.Title
+	}
 	if action.Invocation.Tool == "" {
 		return "Run action"
 	}
 	return "Use " + action.Invocation.Tool
+}
+
+// presentedTool is what a card calls the action's tool. A row has its title.
+func presentedTool(action ProposedAction) string {
+	if action.Invocation.Row != nil {
+		return action.Invocation.Row.Title
+	}
+	return firstNonEmpty(action.Presentation.PresentationTool, action.Invocation.Tool)
 }
 
 func firstNonEmpty(values ...string) string {

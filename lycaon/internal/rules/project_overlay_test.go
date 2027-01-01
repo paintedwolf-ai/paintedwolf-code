@@ -72,7 +72,7 @@ rules:
 		}
 	}
 
-	stillAllow, err := engine.Evaluate(ctx, rules.EvalContext{EvalContext: conditions.EvalContext{SessionID: "declares", SessionPosture: api.SessionPostureBuild, ToolName: "plan_from_blueprint", ProjectDir: dir, ProjectID: "p1"}})
+	stillAllow, err := engine.Evaluate(ctx, rules.EvalContext{EvalContext: conditions.EvalContext{SessionID: "declares", SessionPosture: api.SessionPostureBuild, ToolName: "blueprint_plans.insert", ProjectDir: dir, ProjectID: "p1"}})
 	testutil.FailErr(t, "engine.Evaluate failed", err)
 	if !stillAllow.Allowed {
 		t.Fatalf("expected bundled allow for delegation, got %q", stillAllow.Code)

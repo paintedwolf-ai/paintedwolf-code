@@ -35,6 +35,7 @@ import (
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/secretcap"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -94,14 +95,6 @@ type Retrieval struct {
 	MCP    *evidence.MCPContent
 }
 
-// CommandOutcome says what a program that was evaluated did.
-type CommandOutcome struct {
-	// Started records whether any operation started.
-	Started bool
-	// DeliveryReject records a refused output delivery after evaluation.
-	DeliveryReject *toolrejection.ToolReject
-}
-
 // ToolInvocationOut collects host-side invocation outputs.
 type ToolInvocationOut struct {
 	// DisplaySubject names the resolved target before durable secret screening.
@@ -117,6 +110,14 @@ type ToolInvocationOut struct {
 	// capped in memory at MaxChangedFiles with overflow spilled to an anonymous spool.
 	ChangedFiles ChangedFilesState
 	filesChanged bool
+	// changedDatabases and recordsWritten name the databases the call changed and
+	// the relations it wrote records in.
+	changedDatabases []string
+	recordsWritten   []string
+	// operations are the row operations the call carried out.
+	operations []string
+	// TurnEffect is what an applied record did to the turn of the call.
+	TurnEffect *TurnEffect
 	// OwnerInvoked is set at the handler boundary.
 	OwnerInvoked bool
 	// OwnerRef identifies a concrete resource of the selected subsystem.
@@ -125,7 +126,7 @@ type ToolInvocationOut struct {
 	Facts guidance.ToolResultFacts
 	// Dispatch is a producer-stated worker enqueue outcome.
 	Dispatch *api.WorkerDispatch
-	// Instruction is what an instruct_worker call did.
+	// Instruction is what an instruction to a worker did.
 	Instruction *api.WorkerInstructReceipt
 	// Completion is a producer-stated lifecycle completion outcome.
 	WorkerReport     *api.WorkerReportAcceptance
@@ -283,6 +284,16 @@ type RecordDeliveries struct {
 	// Emitted lists the record pins sqlite3 emitted, before later pipeline
 	// stages, screening or redirection.
 	Emitted []EmittedRecordPin
+	// Ends lists the finished work whose end sqlite3 wrote, before later
+	// pipeline stages or redirection.
+	Ends []EmittedEnd
+}
+
+// EmittedEnd is one end that a sqlite3 stage wrote, with where its stdout went.
+type EmittedEnd struct {
+	End  api.ShownEnd
+	Sink RecordSink
+	Pipe any
 }
 
 // UncreditedRecordRead records an evidence relation read that did not earn
@@ -437,6 +448,8 @@ type InvocationTurn struct {
 	// TurnWorkerRoster freezes the scoped worker observation captured when the
 	// model turn was compiled, for invocation-time round revalidation.
 	TurnWorkerRoster TurnWorkerRoster
+	// Closing marks the call of a worker's last request: it may read and deliver.
+	Closing bool
 	// TurnPrograms freezes which native programs and modes this model turn admits.
 	TurnPrograms *toolreach.ProgramTable
 	// Reader projects the model request that carried the call; it is invalid
@@ -450,6 +463,9 @@ type InvocationTurn struct {
 	WorkersInFlight   int
 	ResultsPending    int
 	DirectWorkReturns bool
+	// SpendWindDown marks the last round before the spend limit, in which no
+	// worker gets work.
+	SpendWindDown bool
 }
 
 // ExplicitWriteTarget records a validated write destination declared for one
@@ -488,6 +504,8 @@ type InvocationFiles struct {
 	AnsweredPaths []pathgrant.Path
 	// PathGrantsSource queries live path grants for this invocation's session and project.
 	PathGrantsSource func(session, project string) []pathgrant.Path `json:"-"`
+	// PersonalPlaces are the person's own folders closed to programs of this call.
+	PersonalPlaces confine.PersonalPlaces
 	// PathRules are the path rules that hold for a program of this call.
 	PathRules []pathrule.Rule
 	// ClosedPlaces are those rules for the files that the host itself opens,
@@ -668,6 +686,10 @@ type InvocationEffects struct {
 	RequestedArgs          map[string]any
 	Secrets                *secretcap.Resolution
 	ResolveFileSecretWrite FileSecretWriteResolver
+	// DerivedTexts are the texts that the running program made from secrets.
+	DerivedTexts secretmatch.DerivedTexts
+	// ResolveInputSecrets puts secrets into a started program's input.
+	ResolveInputSecrets InputSecretResolver
 	// CredentialFiles receives credential-file reads and model-authored writes.
 	CredentialFiles CredentialFiles
 	Out             *ToolInvocationOut
@@ -892,6 +914,8 @@ type Invocation struct {
 	NativeInputs    *hitl.NativeActionInputs
 	NativeOperation *toolcontract.BoundOperation
 	NativeStages    []toolcontract.ExecutionStage
+	// Row is set where the invocation stands for a row change in the host's records.
+	Row *hitl.RowOperation
 	hitl.ActionEntry
 	ID                   string
 	ProjectID            string
@@ -903,10 +927,45 @@ type Invocation struct {
 	ContractDigest       string
 	Contract             toolcontract.Contract
 	DeferredManagedWrite *FileSecretWriteRequest
+	// PlacesSecrets says that the owner works with stand-ins of its secrets.
+	PlacesSecrets bool
 	// TextPlace is where the text a file write carries begins and ends.
 	TextPlace secretcap.TextPlace
 	// SubmittedCommand is the whole command this operation is a step of.
 	SubmittedCommand string
+	// markStarted records on the receipt that the call reaches its handler.
+	markStarted func(context.Context) error
+}
+
+// StartMarker records that a begun receipt's call is being handed to its tool.
+type StartMarker interface {
+	MarkStarted(ctx context.Context, id string) error
+}
+
+// RecordedInvocation binds a begun receipt to its call. The registry marks the
+// receipt before the handler runs, so a receipt without the mark proves that
+// the tool did not run.
+func RecordedInvocation(
+	receipt *api.InvocationReceipt, marker StartMarker,
+	projectID, sessionID, messageID, toolCallID, toolName, argsDigest string,
+	contract toolcontract.Contract,
+) Invocation {
+	inv := Invocation{
+		ProjectID: projectID, SessionID: sessionID, MessageID: messageID,
+		ToolCallID: toolCallID, ToolName: toolName, ArgsDigest: argsDigest,
+		ContractDigest: contract.Digest(), Contract: contract,
+	}
+	if receipt == nil {
+		return inv
+	}
+	inv.ID = receipt.ID
+	inv.markStarted = func(ctx context.Context) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return marker.MarkStarted(context.WithoutCancel(ctx), receipt.ID)
+	}
+	return inv
 }
 
 // Definition is one atomically published registry entry.

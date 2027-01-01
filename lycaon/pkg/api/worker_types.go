@@ -248,6 +248,8 @@ type WorkerMergeResult struct {
 	// OverlayPromotion is host-only transcript metadata.
 	OverlayPromotion *OverlayPromotion `json:"-"`
 	LandedTexts      []LandedText      `json:"-"`
+	// LandedPaths are the absolute paths of what the landing changed.
+	LandedPaths []string `json:"-"`
 	// Repositories says where commits are that the landing could not bring into the project.
 	Repositories string `json:"-"`
 	// Host-only projection inputs (never serialized on the Den API).
@@ -694,14 +696,14 @@ func WorkerTaskLegStatus(task WorkerTask) string {
 	if task.Status != WorkerStatusComplete {
 		return string(task.Status)
 	}
-	if task.Result == nil || task.Result.CompletionReport == nil {
+	if task.Result == nil || task.Result.CompletionReport == nil || task.Result.CompletionReport.LegStatus == "" {
 		return WorkerLegUnreported
 	}
 	return string(task.Result.CompletionReport.LegStatus)
 }
 
 // WorkerLegUnreported is the leg status of a completed worker that returned
-// no completion report.
+// no completion report, or one without a status.
 const WorkerLegUnreported = "unreported"
 
 // WorkerLegOutcomes lists every leg status WorkerTaskLegStatus gives a

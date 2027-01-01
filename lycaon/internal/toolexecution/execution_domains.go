@@ -68,6 +68,8 @@ type Metadata struct {
 	listingProfile  func(context.Context, string) context.Context
 	// recordServes reports whether the host has bound a record write service.
 	recordServes func(service string) bool
+	// openTerminals lists a session's running terminals.
+	openTerminals func(sessionID string) []string
 	// externalHidden withdraws the command schema's external selector copy.
 	externalHidden bool
 }
@@ -150,6 +152,7 @@ type ProcessAuthority struct {
 type Records struct {
 	Approvals *Approvals
 	Boundary  *Boundary
+	Secrets   *Secrets
 	writes    RecordWrites
 }
 
@@ -168,6 +171,7 @@ type Boundary struct {
 	sessionReadOverlay   SessionReadPathOverlay
 	pathGrantsSource     PathGrantsSource
 	pathRulesSource      PathRulesSource
+	personalPlacesSource PersonalPlacesSource
 }
 
 // Secrets owns screening, resolution and held-value release.
@@ -222,7 +226,7 @@ func NewExecutor(policy platform.PolicyEngine, registry *tools.DefaultRegistry, 
 	executor.Boundary = boundary
 	executor.Capabilities = capabilities
 	executor.Process = process
-	executor.Records = &Records{Approvals: approvals, Boundary: boundary}
+	executor.Records = &Records{Approvals: approvals, Boundary: boundary, Secrets: secrets}
 	process.Approvals = approvals
 	process.Boundary = boundary
 	process.Capabilities = capabilities

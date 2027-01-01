@@ -2,6 +2,7 @@ package hitl
 
 import (
 	"context"
+
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/pathrule"
 
@@ -104,6 +105,9 @@ type ApprovalGate interface {
 	// ReadHolds tells which files the action may not read without an answer, so
 	// that a walk leaves them out and an opening asks; nil holds none.
 	ReadHolds(ctx context.Context, action ProposedAction) *ReadHolds
+	// RulesForPath returns the person's path rules that decide about path for a
+	// call: those that deny it, or every one that asks.
+	RulesForPath(ctx context.Context, scope ActionScope, path string) (asking, denying []ApprovalRuleMatch, err error)
 	// GrantOffers returns reusable choices for the gated action.
 	GrantOffers(action ProposedAction, result *ApprovalResult) ([]ApprovalGrantOffer, error)
 	// AbsorbedGrantOffers omits the time rung already supplied by the card.
@@ -167,6 +171,12 @@ type PathGrantReader interface {
 // PathRuleReader lists the path rules that hold for a program of an action.
 type PathRuleReader interface {
 	PathRules(ctx context.Context, scope ActionScope) []pathrule.Rule
+}
+
+// PersonalPlaceReader lists the person's own folders that are closed to the
+// programs of an action, because the gate would ask before it reads them.
+type PersonalPlaceReader interface {
+	ClosedPersonalPlaces(ctx context.Context, scope ActionScope) []string
 }
 
 // PortGrantReader lists active local-port grants visible to a chat session and project.

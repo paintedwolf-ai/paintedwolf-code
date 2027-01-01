@@ -1,0 +1,1 @@
+Reserve a path with `sqlite3 {{ coordination_records }} "INSERT INTO path_reservations(path) VALUES ('<path>')"`{% if can_write.path_reservations_release %} and release it with `sqlite3 {{ coordination_records }} "DELETE FROM path_reservations WHERE path = '<path>'"`{% endif %}.

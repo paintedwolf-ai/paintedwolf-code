@@ -494,7 +494,7 @@ func settle(status int, err error, name string) (toolcontract.ProducerResult, er
 			return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, err
 		}
 		if toolrejection.AsToolReject(err) == nil && toolrejection.HostRefusal(err) == nil {
-			err = errors.Join(&toolrejection.ToolReject{Code: policycode.GitOperationPrecondition, Data: map[string]any{"reason": "git_command_failed", "git_command_failed": true}}, err)
+			err = errors.Join(preconditionReject(git.Refusal(git.RefusedGitCommandFailed)), err)
 		}
 		return settleMutationError(err, toolcontract.EffectNone)
 	}

@@ -77,7 +77,7 @@ var caseEntries = map[string]caseEntry{
 	oar.AnchorCoordinatorCloseoutCheck: {entryBlock, []string{RecipientCoordinator}, ""},
 	oar.AnchorCoordinatorMidTurnNote:   {entryBlock, []string{RecipientCoordinator}, ""},
 	oar.AnchorCoordinatorPostTurn:      {entryBlock, []string{RecipientCoordinator}, ""},
-	oar.AnchorWorkerReportCheck:        {entryBlock, []string{RecipientWorker, RecipientUnscoped}, "complete_leg"},
+	oar.AnchorWorkerReportCheck:        {entryBlock, []string{RecipientWorker, RecipientUnscoped}, "command"},
 }
 
 // surfaceDependentFacts lists every fact whose runtime value depends on
@@ -674,7 +674,7 @@ func (p *CaseProducer) toolKnob(rule *oar.Rule, fallback string, sources []strin
 		// Only a search tool has a run of searches that found nothing.
 		add(toolcontract.ToolGrep)
 	}
-	add(fallback, "command", "recall", "task")
+	add(fallback, "command", "task")
 	add(rule.Tools()...)
 	add(literals("tool", sources...)...)
 	add(literals("paintedwolf.operation", sources...)...)

@@ -1,0 +1,1 @@
+`sqlite3 {{ coordination_records }} "INSERT INTO workflow_proposals(workflow_id, workflow_version) VALUES ('<id>', '<version>')"`. Only the user starts it.

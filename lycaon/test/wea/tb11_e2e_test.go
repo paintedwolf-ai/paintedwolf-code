@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/confine/confinetest"
@@ -116,6 +117,10 @@ func (s *stubMergeStore) ReleaseDisposedBranch(context.Context, string, worker.W
 // real toolexecution.Executor -> hitl.Checkpoints -> ResolveApprovalOption ->
 // post-execution lifecycle is exercised end-to-end.
 type tb11ApprovalGate struct{}
+
+func (tb11ApprovalGate) RulesForPath(context.Context, hitl.ActionScope, string) (asking, denying []hitl.ApprovalRuleMatch, err error) {
+	return nil, nil, nil
+}
 
 func (tb11ApprovalGate) ReadHolds(context.Context, hitl.ProposedAction) *hitl.ReadHolds { return nil }
 

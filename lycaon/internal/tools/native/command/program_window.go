@@ -30,6 +30,7 @@ type programWindow struct {
 	// unobservedFolders lists what the window was due to cover, for a launch
 	// that ran with no window open.
 	unobservedFolders func([]sourceledger.OutsideRootSpec) []api.CommandFolderCoverage
+	scratch           scratchListing
 	clock             commandprogram.Clock
 	once              sync.Once
 	cancel            context.CancelFunc
@@ -68,8 +69,9 @@ func newProgramWindow(tc tools.ToolContext, commandLine string, clock commandpro
 			}
 			return unobservedFolders(tc, specs, outsideOnly || workerEligible)
 		},
-		clock: clock,
-		ready: make(chan struct{}),
+		scratch: scratchListingFor(tc),
+		clock:   clock,
+		ready:   make(chan struct{}),
 	}
 }
 
@@ -162,6 +164,7 @@ func (w *programWindow) settle(ctx context.Context) {
 	outside := append([]string(nil), w.launchedOutside...)
 	w.mu.Unlock()
 	if w.window.open == nil {
+		w.scratch.place(ctx)
 		if len(outside) > 0 {
 			invalidateUnobservedLinkedWriteRoots(w.gitRoots, outside)
 		}

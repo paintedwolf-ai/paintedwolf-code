@@ -46,7 +46,7 @@ func recordedRetirement(t *testing.T, name string) toolcontract.Retirement {
 // refusal leaves extension state as it was.
 func TestPackNamingRetiredToolIsRefusedWithItsSuccessor(t *testing.T) {
 	for _, name := range []string{
-		"handoff_health", "handoff_init", "parse_evaluation", "parse_extract_json", "parse_validate",
+		"handoff_health", "parse_evaluation", "parse_extract_json", "parse_validate",
 		"plan_append_review_evidence", "state_close", "state_query", "state_update", "workflow_user_feedback",
 	} {
 		t.Run(name, func(t *testing.T) {

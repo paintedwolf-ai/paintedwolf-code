@@ -34,6 +34,7 @@ type Process struct {
 	running       bool
 	// silent jobs count only against the awaited concurrency ceiling.
 	silent    bool
+	wroteTold bool // the first write was announced
 	continued bool // The foreground program handed execution to a job.
 	run       processruns.Run
 	// settling turns true when the program has ended. running and hasExit turn
@@ -151,9 +152,12 @@ type processIOState struct {
 	publishMu     sync.Mutex
 	safePublished string
 	// withheld stores masked absolute ranges. Guarded by publishMu.
-	withheld   []cursorRange
-	originTool string
-	toolCallID string
+	withheld []cursorRange
+	// screenedThrough is how far the last screening of the buffer reached, and
+	// lostAt the latest buffer start that lies past it. Guarded by publishMu.
+	screenedThrough, lostAt int64
+	originTool              string
+	toolCallID              string
 	// failure is the run error the exit status does not carry.
 	failure *hostcmd.ExecFailure
 }

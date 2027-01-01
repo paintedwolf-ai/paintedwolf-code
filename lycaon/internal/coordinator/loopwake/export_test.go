@@ -1,12 +1,9 @@
 package loopwake
 
-import (
-	"maps"
-	"slices"
-)
-
-// WaitTriggers lists everything a wait can be on: each condition that can be
-// subscribed to, and a parked command's end.
+// WaitTriggers lists everything that a wait can end on.
 func WaitTriggers() []WaitTrigger {
-	return append(slices.Sorted(maps.Keys(validWaitTriggers)), WaitTriggerProgramDone)
+	return []WaitTrigger{
+		WaitTriggerTimer, WaitTriggerNextWorkerDone, WaitTriggerAllWorkersIdle, WaitTriggerOverlayPromote, WaitTriggerScanDone,
+		WaitTriggerProcessDone, WaitTriggerWatchMatch, WaitTriggerHTTPReady, WaitTriggerPortReady, WaitTriggerProgramDone,
+	}
 }

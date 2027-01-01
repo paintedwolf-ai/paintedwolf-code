@@ -3,6 +3,7 @@ package hitl
 import (
 	"encoding/json"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/identitykey"
@@ -59,6 +60,15 @@ func GrantKey(action ProposedAction) identitykey.Key {
 	identity := tool.With(projectDir, string(args),
 		strings.Join(hostResources, "\x1f"), strings.Join(families, "\x1f"), string(boundary),
 		packageIdentity)
+	// A row's files come from its service and are not among the arguments.
+	if row := action.Invocation.Row; row != nil && len(row.Files) > 0 {
+		files := make([]string, 0, len(row.Files))
+		for _, file := range row.Files {
+			files = append(files, strconv.FormatBool(file.Write)+"\x00"+file.Path)
+		}
+		sort.Strings(files)
+		identity = identity.With("row_files:" + strings.Join(files, "\x1f"))
+	}
 	// Bind reviewed socket authority independently of applied profile overlays.
 	if len(action.Sockets.SocketGrants) != 0 {
 		sockets := make([]string, 0, len(action.Sockets.SocketGrants))

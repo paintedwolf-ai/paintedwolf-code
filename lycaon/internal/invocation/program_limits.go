@@ -25,9 +25,7 @@ type traceChargeMode int
 const (
 	traceChargeNonTerminal traceChargeMode = iota
 	traceChargeChildStart
-	traceChargeProgressStart
 	traceChargeChildSettlement
-	traceChargeProgressSettlement
 	traceChargeProgramSettlement
 )
 
@@ -83,8 +81,6 @@ func chargeProgramTrace(ctx context.Context, tx *sql.Tx, programID string, event
 			return toolrejection.RejectInvalidArguments(policycode.CommandLimitExceeded, map[string]any{"limit_id": "child_executions", "resource_unit": "children", "maximum": limits.children, "observed": totalChildren + 1})
 		}
 		liveChildren++
-	case traceChargeProgressStart:
-		liveProgress = 1
 	case traceChargeChildSettlement:
 		if events > limits.terminalEvents || bytes > limits.terminalBytes {
 			return errors.New("child settlement exceeds reserved terminal budget")
@@ -92,11 +88,6 @@ func chargeProgramTrace(ctx context.Context, tx *sql.Tx, programID string, event
 		if liveChildren > 0 {
 			liveChildren--
 		}
-	case traceChargeProgressSettlement:
-		if events > limits.progressEvents || bytes > limits.progressBytes {
-			return errors.New("progress settlement exceeds reserved terminal budget")
-		}
-		liveProgress = 0
 	case traceChargeProgramSettlement:
 		if events > limits.parentEvents*(1+liveChildren+liveProgress) || bytes > limits.parentBytes*(1+liveChildren+liveProgress) {
 			return errors.New("program settlement exceeds reserved terminal budget")

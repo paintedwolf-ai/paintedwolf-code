@@ -30,8 +30,8 @@ func TestPromptRenderReachFailsOnASeededTemplate(t *testing.T) {
 	seeded := string(stockKick) + "\nTo settle this, call `complete_leg`.\n"
 	// No tool schema has wait_ms, so the argument is stale wherever it is
 	// attributed.
-	staleArg := string(stockKick) + "\nAsk again with `ask_user(prompt=…, wait_ms=500)`.\n"
-	ownArg := string(stockKick) + "{% if profile_has_ask_user %}\nAsk again with `ask_user(prompt=…)`.\n{% endif %}"
+	staleArg := string(stockKick) + "\nAsk again with `web_search(query=…, wait_ms=500)`.\n"
+	ownArg := string(stockKick) + "{% if profile_has_web_search %}\nAsk again with `web_search(query=…)`.\n{% endif %}"
 	recipients := holdCoordinatorRecipients(t)
 	for name, tc := range map[string]struct {
 		overlay string
@@ -41,7 +41,7 @@ func TestPromptRenderReachFailsOnASeededTemplate(t *testing.T) {
 		"stock template":  {want: invariantstest.Passes},
 		"reworded":        {overlay: reworded, want: invariantstest.Passes},
 		"seeded tool":     {overlay: seeded, want: invariantstest.Violates, names: []string{"complete_leg"}},
-		"seeded argument": {overlay: staleArg, want: invariantstest.Violates, names: []string{"wait_ms", "ask_user"}},
+		"seeded argument": {overlay: staleArg, want: invariantstest.Violates, names: []string{"wait_ms", "web_search"}},
 		"own argument":    {overlay: ownArg, want: invariantstest.Passes},
 	} {
 		t.Run(name, func(t *testing.T) {

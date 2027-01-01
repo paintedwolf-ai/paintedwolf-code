@@ -612,22 +612,38 @@ func QualifyAbs(tctx tools.ToolContext, root projectroot.RootRef, abs string) st
 	return projectroot.Qualify(tctx.Source.Roots, tctx.Source.ActiveRootID, root, abs)
 }
 
-// FolderVariables returns the shell variable bindings for the caller's
-// attached/draft folders plus scratch and output. Each value follows the
-// caller's own resolution (workers with a branch receive their branch
-// directories) via tools.CallerRootDir. The outside namespace receives no
-// variable.
-func FolderVariables(tctx tools.ToolContext) map[string]string {
-	vars := make(map[string]string, len(tctx.Source.Roots)+2)
+// NamedFolder is a folder that the caller's programs find in an environment
+// variable, and the directory that the variable names.
+type NamedFolder struct {
+	Root projectroot.RootRef
+	Dir  string
+}
+
+// NamedFolders returns the caller's attached/draft folders that have an
+// environment variable. Each directory follows the caller's own resolution
+// (workers with a branch receive their branch directories) via
+// tools.CallerRootDir. The outside namespace has no variable. Prompts list
+// these folders and FolderVariables sets them.
+func NamedFolders(tctx tools.ToolContext) []NamedFolder {
+	folders := make([]NamedFolder, 0, len(tctx.Source.Roots))
 	for _, r := range tctx.Source.Roots {
 		if r.Outside || r.Path == "" || r.Variable == "" {
 			continue
 		}
-		dir, err := tools.CallerRootDir(tctx, r)
-		if err != nil {
-			continue
+		if dir, err := tools.CallerRootDir(tctx, r); err == nil {
+			folders = append(folders, NamedFolder{Root: r, Dir: dir})
 		}
-		vars[r.Variable] = dir
+	}
+	return folders
+}
+
+// FolderVariables returns the environment variables of the caller's folders
+// plus scratch and output.
+func FolderVariables(tctx tools.ToolContext) map[string]string {
+	folders := NamedFolders(tctx)
+	vars := make(map[string]string, len(folders)+2)
+	for _, folder := range folders {
+		vars[folder.Root.Variable] = folder.Dir
 	}
 	if scratch := strings.TrimSpace(tctx.Host.SessionScratchDir); scratch != "" {
 		vars[projectroot.VirtualScratchLabel] = filepath.Clean(scratch)
@@ -842,11 +858,7 @@ func sessionRel(tc tools.ToolContext, path string) (area, rel, dir string, ok bo
 	if !filepath.IsAbs(path) {
 		return "", "", "", false
 	}
-	areas := projectroot.SessionAreas{
-		Scratch: canonicalSessionDir(tc.Host.SessionScratchDir),
-		Output:  canonicalSessionDir(tc.Host.SessionOutputDir),
-	}
-	display, matched := areas.DisplayAbs(fspath.CanonicalPath(path), "@")
+	display, matched := tc.SessionAreas().DisplayAbs(fspath.CanonicalPath(path), "@")
 	if !matched {
 		return "", "", "", false
 	}
@@ -858,12 +870,4 @@ func sessionRel(tc tools.ToolContext, path string) (area, rel, dir string, ok bo
 		return area, rel, tc.Host.SessionOutputDir, true
 	}
 	return area, rel, tc.Host.SessionScratchDir, true
-}
-
-func canonicalSessionDir(dir string) string {
-	trimmed := strings.TrimSpace(dir)
-	if trimmed == "" {
-		return ""
-	}
-	return fspath.CanonicalPath(trimmed)
 }

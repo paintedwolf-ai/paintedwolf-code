@@ -15,22 +15,22 @@ import (
 
 // folderRefusal is one state of a folder that recorded work belongs to.
 type folderRefusal struct {
-	code  policycode.Code
-	tools []string
-	label string
-	data  map[string]any
+	code       policycode.Code
+	operations []string
+	label      string
+	data       map[string]any
 }
 
 // folderRefusals crosses what the recorded folder is to the chat, the state of
 // that folder, the folder the chat uses now, and whether the work is named.
 func folderRefusals() []folderRefusal {
 	const recorded, used = "/work/web", "/work/copy/web"
-	promote := []string{"promote_overlay"}
-	worker := []string{"task", "instruct_worker"}
+	promote := []string{"landings_insert"}
+	worker := []string{"workers_insert", "instructions_insert"}
 	var out []folderRefusal
 	for _, named := range []bool{true, false} {
 		for _, kind := range []string{"project_folder", "chat_worktree", "other"} {
-			add := func(code policycode.Code, tools []string, status, now string, values map[string]any) {
+			add := func(code policycode.Code, operations []string, status, now string, values map[string]any) {
 				data := map[string]any{"path": recorded, "root_label": "web"}
 				if kind != "other" {
 					data[kind] = true
@@ -55,7 +55,7 @@ func folderRefusals() []folderRefusal {
 				if named {
 					maps.Copy(data, values)
 				}
-				out = append(out, folderRefusal{code: code, tools: tools, data: data,
+				out = append(out, folderRefusal{code: code, operations: operations, data: data,
 					label: fmt.Sprintf("%s:status=%s:now=%s:named=%t", kind, status, now, named)})
 			}
 			result := map[string]any{"overlay_id": "result-1", "worker": "parser-fix"}
@@ -77,7 +77,7 @@ func folderRefusals() []folderRefusal {
 		if status != "" {
 			data["root_status"], label = status, "unreadable"
 		}
-		out = append(out, folderRefusal{code: policycode.WorkerLaneWorkspaceMismatch, tools: worker, label: label, data: data})
+		out = append(out, folderRefusal{code: policycode.WorkerLaneWorkspaceMismatch, operations: worker, label: label, data: data})
 	}
 	return out
 }
@@ -87,17 +87,17 @@ func folderRefusals() []folderRefusal {
 func runFolderRefusals(ctx context.Context, s *Stock, h *oarproducers.Harness, cells []oarproducers.AuthCell, sum *CartesianSummary) error {
 	recipients := map[string][]oarproducers.AuthCell{}
 	var faults []error
-	for _, tool := range []string{"promote_overlay", "task", "instruct_worker"} {
-		recipients[tool] = selectWorkerMessageLimitCells(cells, "coordinator", tool)
-		if len(recipients[tool]) == 0 {
-			faults = append(faults, fmt.Errorf("no coordinator can call %s", tool))
+	for _, operation := range []string{"landings_insert", "workers_insert", "instructions_insert"} {
+		recipients[operation] = selectRowCells(cells, "coordinator", operation)
+		if len(recipients[operation]) == 0 {
+			faults = append(faults, fmt.Errorf("no coordinator can make %s", operation))
 		}
 	}
 	for _, refusal := range folderRefusals() {
-		for _, tool := range refusal.tools {
-			for _, cell := range recipients[tool] {
-				obs := h.ObserveRejectedTool(ctx, cell, tool, nil, &toolrejection.ToolReject{Code: refusal.code, Data: maps.Clone(refusal.data)})
-				label := fmt.Sprintf("folder/%s/%s/%s (%s)", refusal.code, tool, refusal.label, cell.Label)
+		for _, operation := range refusal.operations {
+			for _, cell := range recipients[operation] {
+				obs := h.ObserveRejectedTool(ctx, cell, "command", nil, &toolrejection.ToolReject{Code: refusal.code, Data: maps.Clone(refusal.data)})
+				label := fmt.Sprintf("folder/%s/%s/%s (%s)", refusal.code, operation, refusal.label, cell.Label)
 				if obs.Kind != oarproducers.RefusalDeliveryPolicyRule || obs.Code != refusal.code.String() || obs.HostActions == "" {
 					return fmt.Errorf("%s: the refusal lost its text: %+v", label, obs)
 				}
@@ -120,7 +120,7 @@ func runFolderRefusals(ctx context.Context, s *Stock, h *oarproducers.Harness, c
 func workerRepositoryStates() []map[string]any {
 	missing := []map[string]any{{"repository": "library", "commit": "5f1c0a"}}
 	var unsaved []map[string]any
-	for _, reason := range []privategit.UnsavedReason{privategit.UnsavedOutside, privategit.UnsavedCached, privategit.UnsavedDetached, privategit.UnsavedUnreadable} {
+	for _, reason := range []privategit.UnsavedReason{privategit.UnsavedOutside, privategit.UnsavedNotFollowed, privategit.UnsavedCached, privategit.UnsavedDetached, privategit.UnsavedUnreadable} {
 		unsaved = append(unsaved, map[string]any{"path": "tools/" + string(reason), "reason": string(reason)})
 	}
 	var out []map[string]any
@@ -132,7 +132,7 @@ func workerRepositoryStates() []map[string]any {
 		for _, folder := range []string{"", "/workers/one"} {
 			state := func(more int, lists map[string]any) {
 				data := map[string]any{
-					"landed": landed, "folder": folder, "missing": nil, "more_missing": 0, "kept": nil, "more_kept": 0, "unsaved": nil, "more_unsaved": 0,
+					"landed": landed, "folder": folder, "unread": false, "missing": nil, "more_missing": 0, "kept": nil, "more_kept": 0, "unsaved": nil, "more_unsaved": 0,
 				}
 				for name, list := range lists {
 					data[name], data["more_"+name] = list, more
@@ -150,6 +150,10 @@ func workerRepositoryStates() []map[string]any {
 			}
 			state(0, all)
 			state(3, all)
+			if !landed {
+				state(0, nil)
+				out[len(out)-1]["unread"] = true
+			}
 		}
 	}
 	return out

@@ -527,3 +527,37 @@ func TestHarmlessRefusalsRejectUnclearEntries(t *testing.T) {
 		}
 	}
 }
+
+// Only the kernel's report of a tagged listener rule says that an action
+// listens, and it reaches that action alone, once per port.
+func TestListenReportsReachTheirAction(t *testing.T) {
+	watch := &refusalWatchT{feeds: map[string]*refusalFeed{}, lineages: map[string]*refusalFeed{}, probes: map[string]*refusalProbe{}, state: watchLive}
+	feed, other := watch.register(testTag, FilesystemRules{}), watch.register(strings.Repeat("f", refusalTagBytes*2), FilesystemRules{})
+	deliver := func(message string) {
+		t.Helper()
+		if line, ok := parseStreamLine(streamJSON(t, streamEvent{
+			EventType: "logEvent", EventMessage: message, ProcessImagePath: "/kernel", SenderImagePath: "/System/Library/Extensions" + sandboxSenderSuffix,
+		}), os.Getpid()); ok {
+			watch.deliver(line)
+		}
+	}
+	report := func(port string) string {
+		return "Sandbox: Python(91) allow network-inbound local:*:" + port + "\n" + refusalTagPrefix + testTag + " " + listenMarker + port
+	}
+	told := 0
+	deliver(report("8000"))
+	feed.onListening(func() { told++ })
+	other.onListening(func() { t.Error("another action was told of a listener") })
+	deliver(report("9000"))
+	deliver("2 duplicate reports for " + report("9000"))
+	for _, message := range []string{
+		report("0"), report("70000"), report("http"),
+		"Sandbox: Python(91) deny(1) network-inbound local:*:7000\n" + refusalTagPrefix + testTag + " " + listenMarker + "7000",
+		"Sandbox: Python(91) allow network-inbound local:*:7000\n" + refusalTagPrefix + testTag,
+	} {
+		deliver(message)
+	}
+	if told != 3 || !slices.Equal(feed.listening, []uint16{8000, 9000}) || len(feed.snapshot().Refusals) != 0 {
+		t.Fatalf("told %d times of ports %v, refusals %+v", told, feed.listening, feed.snapshot().Refusals)
+	}
+}

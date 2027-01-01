@@ -90,7 +90,7 @@ func citationSurfaces() []citationSurface {
 		midTurnNoteCitationSurface(),
 		workerReportCitationSurface(),
 		recordFindingCitationSurface(),
-		submitVerdictCitationSurface(),
+		verdictCitationSurface(),
 		workflowRunReportCitationSurface(),
 		repairDirectiveCitationSurface(),
 	}

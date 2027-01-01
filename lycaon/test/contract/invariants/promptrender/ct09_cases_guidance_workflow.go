@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	"github.com/lycaon/lycaon/internal/workflow/runrows"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/casegen"
@@ -39,15 +40,17 @@ func activeWorkflowCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase,
 	}
 	reps := coordinatorRepsBy(pairs,
 		func(cr coordRep) bool {
-			return cr.state.TurnProfile.WorkflowActive || slices.Contains(cr.auth.Offered, "promote_overlay")
+			return cr.state.TurnProfile.WorkflowActive || writesRow(cr.auth.Reader, "landings_insert")
 		},
-		func(cr coordRep) string { return offers(cr.auth, "promote_overlay", "ask_user", "workflow_advance") })
+		func(cr coordRep) string {
+			return fmt.Sprintf("%s|%v", offers(cr.auth, "command"), cr.auth.Reader.Facts()["can_write"])
+		})
 	if len(reps) == 0 {
 		return nil, fmt.Errorf("no stock coordinator on an active run")
 	}
 	gateStates := []string{"open", "failed", "satisfied", "dormant", "none", "open-two", "dormant-two", "failed-two", "failed-coordinator", "unread", "unread-two"}
 	knobs := []casegen.Knob{
-		repKnob([]string{"profile_has_promote_overlay", "profile_has_ask_user", "profile_has_workflow_advance", casegen.AnyFact}, len(reps), func(i int) string { return reps[i].state.ID }),
+		repKnob([]string{"can_write.landings_insert", "can_write.user_questions_insert", "can_write.phase_exits_insert", casegen.AnyFact}, len(reps), func(i int) string { return reps[i].state.ID }),
 		indexKnob("gates", []string{"unsatisfied_gate_leaves", "failed_leaves", "current_phase_gates", "phase_exit.open_gates", "phase_exit.dormant_gates", "phase_exit.unread_gates"}, gateStates),
 		indexKnob("complete_when", []string{"complete_when", "phase_exit.complete_when"}, []string{"none", "set"}),
 		indexKnob("blueprint", []string{"blueprint_approval", "blueprint_approval.status == \"approved\""}, []string{"none", "approved", "invalid"}),
@@ -95,7 +98,7 @@ func activeWorkflowCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase,
 				row.Gates = []inject.WorkflowGateState{{ID: "plan_stub_valid"}, {ID: "hitl_consulted:intake"}}
 				exit.OpenGates = []string{"plan_stub_valid", "hitl_consulted:intake"}
 			case "failed-coordinator":
-				if !slices.Contains(cr.auth.Offered, "workflow_advance") {
+				if !cr.auth.Reader.CanChangeRecord(runrows.LeavePhase) {
 					return guidanceRender{}, nil
 				}
 				row.Gates = []inject.WorkflowGateState{{ID: "plan_stub_valid"}}
@@ -117,9 +120,8 @@ func activeWorkflowCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase,
 				exit.DormantGates = []string{"evidence_passed:plan_review", "evidence_passed:survey_claims"}
 			}
 			if knobValue[int](knobs, set, "advance") == 1 {
-				// The coordinator advances only where workflow_advance is offered
-				// (compileRuntimeToolPlan promotes it for such a run).
-				if !slices.Contains(cr.auth.Offered, "workflow_advance") {
+				// The coordinator advances only where it can write a phase exit.
+				if !cr.auth.Reader.CanChangeRecord(runrows.LeavePhase) {
 					return guidanceRender{}, nil
 				}
 				runCtx.AdvanceWhenGateMet, exit.CoordinatorAdvances = "coordinator", true
@@ -183,14 +185,14 @@ func activeWorkflowCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase,
 			case 1:
 				exit.ChoiceTransitions = []inject.PhaseExitChoiceArm{{ID: "revise", Label: "Send back for revision", Actors: []string{"human"}}}
 			case 2:
-				if !slices.Contains(cr.auth.Offered, "workflow_transition") {
+				if !cr.auth.Reader.CanChangeRecord(runrows.LeavePhase) {
 					return guidanceRender{}, nil
 				}
 				exit.ChoiceTransitions = []inject.PhaseExitChoiceArm{{ID: "revise", Label: "Send back for revision", Actors: []string{"coordinator", "human"}, CoordinatorMayFire: true}}
 			}
 			if knobValue[int](knobs, set, "fanout") == 1 {
 				// A stamped plan renders where the phase dispatches workers.
-				if !slices.Contains(cr.auth.Offered, "task") || !slices.Contains(cr.auth.Offered, "wait") {
+				if !writesRow(cr.auth.Reader, "workers_insert") {
 					return guidanceRender{}, nil
 				}
 				snap.FanoutPlan = "- leg-1: security-reviewer on the HTTP entry points"
@@ -303,11 +305,11 @@ func securityPhaseKickCases(ctx context.Context, e *guidanceCaseEnv) ([]guidance
 func workerRoundNoticeCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
 	reps := coordinatorRepsBy(e.cReps, func(coordRep) bool { return true },
 		func(cr coordRep) string {
-			return offers(cr.auth, "pack_board", "worker_history", "read_findings", "wait", "worker_cancel")
+			return fmt.Sprint(cr.auth.Reader.Facts()["can_write"], cr.auth.Reader.Facts()["can_read"], cr.auth.Reader.Facts()["can_read"], cr.auth.Reader.Facts()["can_write"])
 		})
 	inFlight := []string{kick.RoundInFlightModelCall, kick.RoundInFlightQueued, kick.RoundInFlightTools}
 	knobs := []casegen.Knob{
-		repKnob([]string{"profile_has_pack_board", "profile_has_worker_history", "profile_has_read_findings", "profile_has_wait", "profile_has_worker_cancel"}, len(reps), func(i int) string { return reps[i].state.ID }),
+		repKnob([]string{"coordination_records", "can_read.worker_rounds", "can_read.shared_findings", "can_read.workers", "can_write.workers_stop"}, len(reps), func(i int) string { return reps[i].state.ID }),
 		indexKnob("worker", []string{"worker"}, []string{"named", "unnamed"}),
 		indexKnob("round", []string{"round_ordinal"}, []string{"second", "none"}),
 		indexKnob("work", []string{"workflow_work_id"}, []string{"bound", "none"}),
@@ -382,18 +384,16 @@ var workerResultDispositions = []string{"none", "pending", "landed", "rejected",
 // RenderPendingNudgeParts.
 func workerTaskFinishedCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
 	// A device-owned coordinator profile keeps every stock pack, so its
-	// readers receive this kick too. Preserve offered vs requestable vs
-	// unavailable distinctions for every gated tool on the surface.
+	// readers receive this kick too. Each set of changes and
+	// tables that a reader reaches keeps a recipient.
 	reps := catalogRepsBy(e.cReps, func(cr coordRep) string {
-		return toolReachKey(cr.auth, "promote_overlay", "instruct_worker", "preview_overlay", "worker_history", "update_progress", "wait", "answer_decision", "task")
+		return fmt.Sprintf("%s|%v|%v", toolReachKey(cr.auth, "command"), cr.auth.Reader.Facts()["can_write"], cr.auth.Reader.Facts()["can_read"])
 	})
 	knobs := []casegen.Knob{
 		repKnob([]string{
-			"profile_has_promote_overlay", "profile_has_instruct_worker", "profile_can_request.instruct_worker",
-			"profile_has_preview_overlay", "profile_has_worker_history", "profile_can_request.worker_history",
-			"profile_has_update_progress", "profile_has_wait", "profile_can_request.wait",
-			"profile_has_answer_decision", "profile_can_request.answer_decision",
-			"profile_has_task", "profile_can_request.task", casegen.AnyFact,
+			"can_write.landings_insert", "can_write.instructions_insert", "can_write.workers_insert",
+			"can_write.decision_answers_insert", "can_write.result_acknowledgements_insert",
+			"can_read.result_changes", "can_read.workers", casegen.AnyFact,
 		}, len(reps), func(i int) string { return reps[i].state.ID }),
 		indexKnob("handle", []string{"worker_result.result_handle"}, []string{"named", "none"}),
 		indexKnob("disposition", []string{"worker_result.disposition"}, workerResultDispositions),
@@ -407,9 +407,7 @@ func workerTaskFinishedCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceC
 		// independently (guidancedelivery.kickRenderContext). One knob covers
 		// all four combinations so sweepSettings witnesses both together.
 		indexKnob("roster", []string{"pending_overlays", "partial_workers"}, []string{"none", "pending", "partial", "both"}),
-		// Coupled wait-resumption states: active siblings and open worker
-		// decisions each pair with an interrupted wait lease independently.
-		indexKnob("wait_resume", []string{"siblings_in_flight", "can_resume_wait", "last_worker_decision_request", "decision_pending"}, []string{"none", "siblings", "siblings-resume", "decision", "decision-resume"}),
+		indexKnob("open_work", []string{"siblings_in_flight", "last_worker_decision_request", "decision_pending"}, []string{"none", "siblings", "decision"}),
 		// Delivery mode exercises the unsplit path (RenderPendingNudge), the
 		// split instruction/data path (RenderPendingNudgeParts), and a real
 		// grouped-action suppression with data.
@@ -446,20 +444,13 @@ func workerTaskFinishedCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceC
 				pending, partial = 1, 1
 			}
 			var workersInFlight int
-			var canResumeWait, decisionPending bool
+			var decisionPending bool
 			opts := []kick.KickOption{kick.WithVars(map[string]any{"worker_result": notice})}
-			switch knobValue[int](knobs, set, "wait_resume") {
+			switch knobValue[int](knobs, set, "open_work") {
 			case 1:
 				workersInFlight = 1
 			case 2:
-				workersInFlight, canResumeWait = 1, true
-			case 3:
 				decisionPending = true
-				opts = append(opts, kick.WithWorkerDecisionRequest(api.WorkerDecisionRequest{
-					Question: "Use v2?", Options: []string{"yes", "no"}, BlockerClass: api.WorkerBlockerDecision,
-				}, "impl-1"))
-			case 4:
-				decisionPending, canResumeWait = true, true
 				opts = append(opts, kick.WithWorkerDecisionRequest(api.WorkerDecisionRequest{
 					Question: "Use v2?", Options: []string{"yes", "no"}, BlockerClass: api.WorkerBlockerDecision,
 				}, "impl-1"))
@@ -476,7 +467,7 @@ func workerTaskFinishedCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceC
 			engine.TakePendingKickIDUnless("sess-finished", nil)
 			rc := kick.CoordinatorKickRenderContext{
 				Reader: cr.auth.Reader, WorkersInFlight: workersInFlight, PendingOverlays: pending, PartialWorkers: partial,
-				DecisionPending: decisionPending, CanResumeWait: canResumeWait, SuppressGroupAction: suppress,
+				DecisionPending: decisionPending, SuppressGroupAction: suppress,
 				ProgressClosureArmed: true, ProgressOpenItems: knobValue[int](knobs, set, "progress_open"),
 				DirectWorkReturns: knobValue[bool](knobs, set, "work_returns"),
 			}
@@ -501,9 +492,9 @@ func workerTaskFinishedCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceC
 // the batch phase.
 func scheduledWakeCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
 	reps := coordinatorRepsBy(e.cReps, func(coordRep) bool { return true },
-		func(cr coordRep) string { return offers(cr.auth, "preview_overlay") })
+		func(cr coordRep) string { return fmt.Sprint(readsTable(cr.auth.Reader, "result_changes")) })
 	knobs := []casegen.Knob{
-		repKnob([]string{"profile_has_preview_overlay"}, len(reps), func(i int) string { return reps[i].state.ID }),
+		repKnob([]string{"can_read.result_changes"}, len(reps), func(i int) string { return reps[i].state.ID }),
 		{Name: "pending", Facts: []string{"pending_overlays"}, Values: []any{0, 1, 2}},
 		{Name: "batch", Facts: []string{"batch_phase"}, Values: []any{"", "closed"}, Labels: []string{"open", "closed"}},
 	}
@@ -566,12 +557,12 @@ func skillProcedureCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase,
 func citationGroundingCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
 	reps := coordinatorRepsBy(e.cReps, func(cr coordRep) bool { return cr.auth.Reader.Mints()["read"] },
 		func(cr coordRep) string {
-			return offers(cr.auth, "recall") + fmt.Sprint(cr.auth.Reader.Facts()["session_records"])
+			return fmt.Sprint(cr.auth.Reader.Facts()["session_records"])
 		})
 	sizes := []int{1, 0, guidance.MaxOffenderDisplay + 2}
 	sizeLabels := []string{"one", "none", "over-cap"}
 	knobs := []casegen.Knob{
-		repKnob([]string{"session_records", "profile_has_recall", casegen.AnyFact}, len(reps), func(i int) string { return reps[i].state.ID }),
+		repKnob([]string{"session_records", casegen.AnyFact}, len(reps), func(i int) string { return reps[i].state.ID }),
 		indexKnob("handles", []string{"observed_handles_sample", "observed_handles_omitted"}, sizeLabels),
 		indexKnob("paths", []string{"observed_paths_sample", "observed_paths_omitted"}, sizeLabels),
 		indexKnob("urls", []string{"observed_urls_sample", "observed_urls_omitted"}, sizeLabels),
@@ -673,7 +664,7 @@ func citationRepairOfferCase(reps []coordRep) guidanceCase {
 		}
 	}
 	knobs := []casegen.Knob{
-		repKnob([]string{"session_records", "profile_has_recall", casegen.AnyFact}, len(reps), func(i int) string { return reps[i].state.ID }),
+		repKnob([]string{"session_records", casegen.AnyFact}, len(reps), func(i int) string { return reps[i].state.ID }),
 		indexKnob("offer", []string{
 			"repair_targets", "target.web_link", "target.address", "target.use", "target.candidates", "target.defect", "citation_directive", "link_directive",
 			"link_directive_url", "observed_urls_sample", "source_needed", "repair_observations", "drafted_synthesis", "refused_repairs", "refused.reason",

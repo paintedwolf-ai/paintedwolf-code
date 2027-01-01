@@ -11,13 +11,14 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/sony/gobreaker"
+
 	"github.com/lycaon/lycaon/internal/catalogruntime"
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/credentialstore"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/sony/gobreaker"
 )
 
 const defaultBreakerThreshold = 5

@@ -31,10 +31,12 @@ type invocation struct {
 	request commandprogram.OperationRequest
 	spec    toolcontract.CommandSpecification
 	argv    commandprogram.BoundArgv
-	input   io.Reader
-	stdout  io.Writer
-	stderr  io.Writer
-	status  int
+	// redirects saves a text with secrets as the shell's own > would.
+	redirects commandprogram.OutputPublication
+	input     io.Reader
+	stdout    io.Writer
+	stderr    io.Writer
+	status    int
 	// effects counts mutations that committed, so a later stop reports them.
 	effects   int
 	uncertain bool
@@ -43,7 +45,7 @@ type invocation struct {
 }
 
 func newInvocation(ctx context.Context, p Prepared, tc tools.ToolContext, streams commandprogram.Streams) *invocation {
-	inv := &invocation{ctx: ctx, owners: p.owners, tc: tc, paths: p.program.Paths, request: p.request, spec: p.spec, argv: p.Argv,
+	inv := &invocation{ctx: ctx, owners: p.owners, tc: tc, paths: p.program.Paths, request: p.request, spec: p.spec, argv: p.Argv, redirects: p.program.Redirects,
 		input: streams.Input, stdout: streams.Output, stderr: streams.Error}
 	if inv.input == nil {
 		inv.input = commandprogram.NullInput()
@@ -129,7 +131,7 @@ func (inv *invocation) resolve(operand string, write bool) (projectpaths.BoundPa
 func (inv *invocation) bindStructured(operand string) (projectpaths.BoundPath, error) {
 	bound, err := inv.resolve(operand, true)
 	if err != nil {
-		return projectpaths.BoundPath{}, err
+		return projectpaths.BoundPath{}, selectionError(operand, err)
 	}
 	if bound.Null {
 		return projectpaths.BoundPath{}, inv.usage(operand, "a filesystem path, not the null device")

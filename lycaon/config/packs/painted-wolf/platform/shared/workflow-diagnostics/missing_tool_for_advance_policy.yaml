@@ -1,5 +1,5 @@
 code: missing_tool_for_advance_policy
 message: |
-  Coordinator-controlled advance on phase {{phase}} requires {{tool}} on surface {{surface}}.
+  The coordinator leaves phase {{phase}}, but on surface {{surface}} it cannot do so with {{operation}}.
 replacement: |
-  Add {{tool}} to the surface tools, or set advance.when_gate_met: auto.
+  Offer command on surface {{surface}} and grant {{operation}} in the coordinator's tool profile, or set advance.when_gate_met: auto.

@@ -56,7 +56,7 @@ func newScanPassApp(t *testing.T, shared repochange.SettleStatus) *scanPassApp {
 	t.Setenv("LYCAON_API_TOKEN", "test-token")
 	app, err := Build(t.Context(), testBuildConfig(t, configlayout.FindModuleRoot()))
 	testutil.FailErr(t, "build app", err)
-	t.Cleanup(func() { _ = app.Close() })
+	closeApp(t, app)
 
 	f := &scanPassApp{app: app, dirShared: t.TempDir(), dirApp: t.TempDir()}
 	store, ok := app.DB.(*db.Store)
@@ -256,7 +256,7 @@ func TestBuildWiresWorkflowRunEntryIDIntoScanObligation(t *testing.T) {
 	t.Setenv("LYCAON_API_TOKEN", "test-token")
 	app, err := Build(t.Context(), testBuildConfig(t, configlayout.FindModuleRoot()))
 	testutil.FailErr(t, "build app", err)
-	t.Cleanup(func() { _ = app.Close() })
+	closeApp(t, app)
 
 	store, ok := app.DB.(*db.Store)
 	if !ok {

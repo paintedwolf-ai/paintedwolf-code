@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/sandbox"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 const (
@@ -21,8 +20,6 @@ const (
 	AttachmentSpillDir = "prompt-attachments"
 	// DefaultMaxSpillFileBytes is the hard ceiling for one spill file on disk.
 	DefaultMaxSpillFileBytes = 64 << 20 // 64 MiB
-	// overlayToolResultFloorBytes is the minimum byte budget for preview/promote overlay tools.
-	overlayToolResultFloorBytes = 512 << 10
 )
 
 // IsAgentWireSpillRel reports whether rel is a host-data-relative spill path
@@ -182,21 +179,4 @@ func sanitizeSpillName(raw string) string {
 	raw = strings.ReplaceAll(raw, "\\", "_")
 	raw = strings.ReplaceAll(raw, "/", "_")
 	return raw
-}
-
-// IsOverlayPromoteTool reports coordinator overlay assess/promote tools.
-func IsOverlayPromoteTool(tool string) bool {
-	return toolcontract.IsClass(tool, toolcontract.ClassOverlayPromote)
-}
-
-// OverlayToolResultMaxBytes returns the byte cap for overlay promote tool JSON.
-func OverlayToolResultMaxBytes(sessionMax int) int {
-	if sessionMax <= 0 {
-		return overlayToolResultFloorBytes
-	}
-	boosted := sessionMax * 4
-	if boosted < overlayToolResultFloorBytes {
-		return overlayToolResultFloorBytes
-	}
-	return boosted
 }

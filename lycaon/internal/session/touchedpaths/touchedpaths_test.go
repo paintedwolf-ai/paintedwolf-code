@@ -52,7 +52,7 @@ func TestListDeduplicatesAcrossRootsAndOrdersAuthoredBeforeNewestObserved(t *tes
 		{Handle: "grep#1", Kind: "grep", RootID: "r1", Path: "search_hit.go"},
 	})
 
-	got := touchedpaths.List(
+	got, err := touchedpaths.List(
 		context.Background(),
 		"proj-1",
 		"sess-1",
@@ -62,6 +62,9 @@ func TestListDeduplicatesAcrossRootsAndOrdersAuthoredBeforeNewestObserved(t *tes
 		authored,
 		touchedpaths.MaxCandidates,
 	)
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
 
 	want := []touchedpaths.Path{
 		{RootID: "r1", RelPath: "a.go"},
@@ -93,7 +96,7 @@ func TestListExcludesGrepMatchesSoReadsKeepCap(t *testing.T) {
 		})
 	}
 
-	got := touchedpaths.List(
+	got, err := touchedpaths.List(
 		context.Background(),
 		"proj-1",
 		"sess-1",
@@ -103,6 +106,9 @@ func TestListExcludesGrepMatchesSoReadsKeepCap(t *testing.T) {
 		nil,
 		touchedpaths.MaxCandidates,
 	)
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
 
 	want := []touchedpaths.Path{{RootID: "r1", RelPath: "opened.go"}}
 	if !reflect.DeepEqual(got, want) {
@@ -142,7 +148,7 @@ func TestListAppliesCapAfterDeduplication(t *testing.T) {
 	ledger := stubLedger{ev: evidence.AssembleLedger(records)}
 	authored := stubAuthored{byRoot: map[string][]string{"r1": authoredPaths}}
 
-	got := touchedpaths.List(
+	got, err := touchedpaths.List(
 		context.Background(),
 		"proj-1",
 		"sess-1",
@@ -152,6 +158,9 @@ func TestListAppliesCapAfterDeduplication(t *testing.T) {
 		authored,
 		touchedpaths.MaxCandidates,
 	)
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
 
 	if len(got) != touchedpaths.MaxCandidates {
 		t.Fatalf("len(got) = %d, want %d", len(got), touchedpaths.MaxCandidates)
@@ -169,7 +178,7 @@ func TestListAppliesCapAfterDeduplication(t *testing.T) {
 		}
 	}
 
-	uncapped := touchedpaths.List(
+	uncapped, err := touchedpaths.List(
 		context.Background(),
 		"proj-1",
 		"sess-1",
@@ -179,6 +188,9 @@ func TestListAppliesCapAfterDeduplication(t *testing.T) {
 		authored,
 		0,
 	)
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
 	if len(uncapped) != 80 {
 		t.Fatalf("len(uncapped) = %d, want 80", len(uncapped))
 	}

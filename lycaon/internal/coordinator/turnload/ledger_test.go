@@ -96,7 +96,7 @@ func TestLedgerKeepsTheStandingSetAcrossWarmTurns(t *testing.T) {
 
 func TestLedgerBeginTurnKeepsRequestedToolsAcrossColdIdleBoundaries(t *testing.T) {
 	l := NewLedger()
-	all := []string{"command", "command_output", "edit", "git_commit"}
+	all := []string{"command", "edit", "git_commit"}
 	l.BeginTurn("s1", opening("u1", Boundary{Cache: CacheCold, Reason: ColdFirstTurn}, all...), predict("command", "edit"))
 	// Explicitly requesting an already-predicted tool upgrades its standing source to SourceRequested,
 	// and requesting a deferred tool adds it as SourceRequested.
@@ -121,7 +121,7 @@ func TestRestoreBringsBackTheRecordedStandingSurface(t *testing.T) {
 		{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{
 			ToolCallID: "c1", AssistantMessageID: "a1", Tool: "request_tools", Outcome: api.ToolResultOutcomeCompleted,
 			Content:    `{"need":"compare branches","loaded":["git_compare"],"already_loaded":["git_status"]}`,
-			Invocation: &api.InvocationReceipt{Tool: "request_tools", Owner: "tool_surface", Status: api.InvocationStatusCompleted, Invoked: true},
+			Invocation: &api.InvocationReceipt{Tool: "request_tools", Owner: "tool_surface", Status: api.InvocationStatusCompleted, Invoked: new(true)},
 		}},
 		{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{ToolCallID: "c2", AssistantMessageID: "a1", Tool: "git_status", Outcome: api.ToolResultOutcomeCompleted}},
 		{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{ToolCallID: "c9", AssistantMessageID: "a9", Tool: "write", Outcome: api.ToolResultOutcomeCompleted}},

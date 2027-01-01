@@ -7,8 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/spawn"
-	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/toolreach"
+	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -63,12 +62,13 @@ func (r TaskIdentityResolver) Resolve(ctx context.Context, sessionID string, arg
 		}
 	}
 	if id.AgentType == "" {
+		allowed, _ := toolpolicy.TaskSpawnAllowlistFromContext(ctx)
 		return id, &toolrejection.ToolReject{
 			Code: policycode.ToolArgsInvalid,
 			Data: map[string]any{
-				"reason": "missing_agent_type", "field": "agent_type", "tool": toolcontract.ToolTask,
-				"argument_schema_tool": toolcontract.ToolTask, "missing_required_paths": []string{"agent_type"},
-				"workflow_allowed_agents": toolreach.FromContext(ctx).EnumValues(toolcontract.ToolTask, "agent_type"),
+				"reason": "missing_agent_type", "field": "agent_type",
+				"missing_required_paths":  []string{"agent_type"},
+				"workflow_allowed_agents": allowed,
 			},
 		}
 	}

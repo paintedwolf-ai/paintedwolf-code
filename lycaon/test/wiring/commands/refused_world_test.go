@@ -730,8 +730,6 @@ func pathTemplates() []pathTemplate {
 		command("grep", "grep -r canary '{d}'"),
 		command("list_dir", "ls -la '{d}'"),
 		{covers: "restore_version", tool: "restore_version", args: map[string]any{"path": "{f}"}},
-		{covers: "source_history", tool: "source_history", args: map[string]any{"mode": "version", "path": "{f}"}},
-		{covers: "scan_pack", tool: "scan_pack", args: map[string]any{"paths": []any{"{d}"}}},
 		{covers: "view_image", tool: "view_image", args: map[string]any{"path": "{f}"}},
 		{covers: "view_video", tool: "view_video", args: map[string]any{"path": "{f}"}},
 	}
@@ -768,9 +766,7 @@ func refusalCode(t *testing.T, s *commandProgramSession, tpl pathTemplate) strin
 }
 
 // unwitnessedPathTools are catalog path tools with no path to escape through.
-var unwitnessedPathTools = map[string]string{
-	"pack_board": "its plan argument filters the worker roster by Blueprint name and opens no file",
-}
+var unwitnessedPathTools = map[string]string{}
 
 // catalogPathNames are the tools and operations the catalog says take paths.
 func catalogPathNames(t *testing.T) []string {

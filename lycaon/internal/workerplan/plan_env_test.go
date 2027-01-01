@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/workerplan"
+	"github.com/lycaon/lycaon/internal/workerplan/plantest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -153,8 +154,8 @@ func (e *planEnv) blueprintWith(path, tasksJSON string) {
 
 func (e *planEnv) plan(t *testing.T, op, path string) (workerplan.SeedResult, error) {
 	t.Helper()
-	return e.svc.PlanFromBlueprint(t.Context(), workerplan.SeedRequest{
-		Actor: e.coord, OperationID: op, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: "/repo", BlueprintPath: path,
+	return plantest.Seed(t, e.db, e.svc, op, workerplan.SeedRequest{
+		Actor: e.coord, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: "/repo", BlueprintPath: path,
 	})
 }
 

@@ -89,7 +89,7 @@ func (e *turnContextAssembler) prependCoordinatorRunInject(
 		if err != nil {
 			return nil, fmt.Errorf("implement-spawn inject: %w", err)
 		}
-		if strings.TrimSpace(block) != "" && e.surface.taskOffered(sess, facts.SurfaceID, facts.RootCount) {
+		if strings.TrimSpace(block) != "" && e.surface.startsWorkers(sess, facts.SurfaceID, facts.RootCount) {
 			out = append(out, api.Message{Role: api.MessageRoleSystem, Content: block})
 		}
 	}

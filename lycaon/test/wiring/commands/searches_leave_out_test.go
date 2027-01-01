@@ -60,11 +60,11 @@ func folderReads(t *testing.T) []pathTemplate {
 	return reads
 }
 
-// mustShow are searches, listings and copies that show a file or folder below the
-// folder when no rule covers it.
+// mustShow are searches, listings and archives that show a file or folder below the
+// folder when no rule covers it. A copy asks instead of leaving out.
 var mustShow = []string{
 	"ls -R '{d}'", "tree '{d}'", "du -a '{d}'", "find '{d}' -type f", "grep -r canary '{d}'", "grep -rl canary .", "rg canary '{d}'", "rg --files '{d}'",
-	"diff -r '{d}' sub", "cp -r '{d}' copy; ls -R copy; rm -r copy", "tar -cf all.tar '{d}'; tar -tf all.tar; rm all.tar",
+	"diff -r '{d}' sub", "tar -cf all.tar '{d}'; tar -tf all.tar; rm all.tar",
 	"zip -q -r all.zip '{d}'; unzip -l all.zip; rm all.zip", "ls -R '{d}' | sort",
 	"git status --untracked-files=all", "git diff", "git diff --stat HEAD", "git diff --cached", "git diff --cached --stat", "git diff HEAD -- ':(top)data'",
 	"git log -p", "git log --name-only", "git log -p -- 'data/*.go'", "git show HEAD", "git show --stat HEAD", "git show HEAD^{tree} HEAD:data HEAD",
@@ -313,7 +313,11 @@ func TestPortablePythonAsksAtTheCoveredFileItOpens(t *testing.T) {
 			{name: "denied", effect: "deny", code: policycode.ApprovalRuleDenied},
 		} {
 			t.Run(tc.name+"/"+answer.name, func(t *testing.T) {
-				c := host.inChat(t, ruledAttempt{calls: toolcontract.ToolPython, args: map[string]any{"code": tc.code}}, pathRule(tc.pattern, answer.effect))
+				chat := host.withClient(t, llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{
+					Pattern: "run the program", ToolCalls: []llm.MockToolCall{{ID: "program-1", Name: toolcontract.ToolPython, Args: map[string]any{"code": tc.code}}}, FollowUpText: "Program finished.",
+				}}}), wire.CreateSessionRequest{}, pathRule(tc.pattern, answer.effect))
+				chat.h.SeedProgress(t, t.Context(), chat.session)
+				c := ruledCall{chat, func() error { return chat.prompt(t.Context()) }}
 				c.add(t, boxFiles)
 				c.link(t, tc.links)
 				cards := 0

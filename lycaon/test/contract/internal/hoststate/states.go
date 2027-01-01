@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	sessionprofiles "github.com/lycaon/lycaon/internal/session/profiles"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolsurface"
@@ -108,20 +109,22 @@ func AllPythonHostClasses() []PythonHostClass {
 	}
 }
 
-// writableRelations are the record relations whose service the host binds. The
-// request Reader tests compare this with the assembled host.
-var writableRelations = []recordrelations.Name{
-	recordrelations.Workers, recordrelations.PathReservations, recordrelations.Plan, recordrelations.ResultAcknowledgements, recordrelations.SharedFindings,
-}
-
+// boundRecordServices names the service of every relation that takes writes. The
+// host binds them all: each one that it left out would be a declared write that
+// nothing applies.
 func boundRecordServices() []string {
-	services := make([]string, 0, len(writableRelations))
-	for _, name := range writableRelations {
-		service, err := recordrelations.WriteService(name)
+	var services []string
+	for _, rel := range recordrelations.All() {
+		if rel.Write == nil {
+			continue
+		}
+		service, err := recordrelations.WriteService(rel.Name)
 		if err != nil {
 			panic(err)
 		}
-		services = append(services, service)
+		if !slices.Contains(services, service) {
+			services = append(services, service)
+		}
 	}
 	return services
 }
@@ -186,7 +189,6 @@ type CoordinatorState struct {
 	Roots             []RootSpec
 	ActiveRootID      string
 	RootCount         int
-	ProjectChat       bool
 	HasGit            bool
 	HasAnyGitRoot     bool
 	SessionScratchDir string
@@ -640,7 +642,7 @@ func resolveCoordinatorSeed(
 	if err != nil {
 		return CoordinatorState{}, err
 	}
-	cmdEffects, err := surfacecatalog.AdmittedCommandEffects(narrowed, prompts.CoordinatorProfileID, tp.SurfaceID)
+	cmdEffects, err := surfacecatalog.AdmittedCommandEffects(sandbox.ProfilesFor(narrowed, len(roots) > 0), prompts.CoordinatorProfileID, tp.SurfaceID)
 	if err != nil {
 		return CoordinatorState{}, err
 	}
@@ -657,7 +659,7 @@ func resolveCoordinatorSeed(
 		WorkflowState:   seed.wf, RequestedSurfaceID: seed.surfaceID, RootTopology: seed.roots,
 		Loading: seed.loading, WebSearch: seed.web, Vision: seed.vision,
 		CommandExternalHidden: seed.extHidden, ApprovalPosture: seed.approval,
-		TempState: seed.temp, MCPState: seed.mcp, Roots: roots, ActiveRootID: activeRootID, RootCount: len(roots), ProjectChat: len(roots) > 0,
+		TempState: seed.temp, MCPState: seed.mcp, Roots: roots, ActiveRootID: activeRootID, RootCount: len(roots),
 		HasGit: hasGit, HasAnyGitRoot: anyGit, SessionScratchDir: scratch,
 		SpawnAllowlist: allowlist,
 		RunContext:     runCtx, PhaseBinding: seed.binding, ImplementState: implState, History: history,

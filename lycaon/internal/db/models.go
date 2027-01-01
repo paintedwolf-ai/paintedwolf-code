@@ -1053,7 +1053,7 @@ type InvocationReceipts struct {
 	EvidencePolicy       string         `json:"evidence_policy"`
 	RecoveryPolicy       string         `json:"recovery_policy"`
 	Status               string         `json:"status"`
-	Invoked              int64          `json:"invoked"`
+	Invoked              sql.NullInt64  `json:"invoked"`
 	EvidenceKind         string         `json:"evidence_kind"`
 	EvidenceRef          string         `json:"evidence_ref"`
 	OwnerRef             string         `json:"owner_ref"`
@@ -1559,6 +1559,21 @@ type RecoveryStorage struct {
 	State string `json:"state"`
 }
 
+type ResultDecisions struct {
+	ID                   string         `json:"id"`
+	SessionID            string         `json:"session_id"`
+	Relation             string         `json:"relation"`
+	ResultID             string         `json:"result_id"`
+	RequestJson          string         `json:"request_json"`
+	ToolCallID           string         `json:"tool_call_id"`
+	Outcome              string         `json:"outcome"`
+	Code                 string         `json:"code"`
+	ConflictingPathsJson string         `json:"conflicting_paths_json"`
+	ReportJson           string         `json:"report_json"`
+	RequestedAt          string         `json:"requested_at"`
+	SettledAt            sql.NullString `json:"settled_at"`
+}
+
 type RewindOperations struct {
 	ID                      string         `json:"id"`
 	SessionID               string         `json:"session_id"`
@@ -1705,6 +1720,20 @@ type ScanPassRootProofs struct {
 	Withheld          int64  `json:"withheld"`
 	ProofDigest       string `json:"proof_digest"`
 	RecordedAt        string `json:"recorded_at"`
+}
+
+type ScanRequests struct {
+	ID             string         `json:"id"`
+	SessionID      string         `json:"session_id"`
+	CategoriesJson string         `json:"categories_json"`
+	PathsJson      sql.NullString `json:"paths_json"`
+	StartJson      string         `json:"start_json"`
+	State          string         `json:"state"`
+	PassID         string         `json:"pass_id"`
+	ScanIdsJson    string         `json:"scan_ids_json"`
+	SelectionFault string         `json:"selection_fault"`
+	Error          string         `json:"error"`
+	CreatedAt      string         `json:"created_at"`
 }
 
 type ScanRunFacts struct {
@@ -2932,6 +2961,15 @@ type WorkerDecisions struct {
 	DeliveredAt    sql.NullString `json:"delivered_at"`
 }
 
+type WorkerDeliveries struct {
+	JobID            string `json:"job_id"`
+	ReportJson       string `json:"report_json"`
+	ToolCallID       string `json:"tool_call_id"`
+	SourceRevision   string `json:"source_revision"`
+	SourceRootDigest string `json:"source_root_digest"`
+	AcceptedAt       string `json:"accepted_at"`
+}
+
 type WorkerDependencies struct {
 	WorkerID         string         `json:"worker_id"`
 	DependencyKey    string         `json:"dependency_key"`
@@ -3031,6 +3069,7 @@ type WorkerMessages struct {
 	SenderRole    string        `json:"sender_role"`
 	SenderID      string        `json:"sender_id"`
 	RecipientRole string        `json:"recipient_role"`
+	Kind          string        `json:"kind"`
 	RoundOrdinal  sql.NullInt64 `json:"round_ordinal"`
 	Body          string        `json:"body"`
 	ArtifactRef   string        `json:"artifact_ref"`

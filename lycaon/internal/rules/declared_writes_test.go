@@ -36,9 +36,6 @@ func TestProjectWriteRuleCoversDeclaredWrites(t *testing.T) {
 	}{
 		{"render_view", map[string]any{"markup": "<p>x</p>", "mime": "text/html", "dest": "shot.png"}, true},
 		{"render_view", map[string]any{"markup": "<p>x</p>", "mime": "text/html"}, false},
-		{"workflow_persist", map[string]any{"workflow_id": "hotfix", "version": "1.0.0", "confirm": true}, true},
-		{"promote_overlay", map[string]any{"overlay_id": "result-1"}, true},
-		{"preview_overlay", map[string]any{"overlay_id": "result-1"}, false},
 	} {
 		for _, settingsApply = range []bool{true, false} {
 			outcome, err := engine.Evaluate(t.Context(), rules.EvalContext{EvalContext: conditions.EvalContext{

@@ -16,6 +16,7 @@ import (
 	lycexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/tooloutput"
@@ -47,13 +48,19 @@ type NativeOperation struct {
 	SelectMode func(context.Context, commandprogram.Fields) (string, bool)
 	// WritesReference reports whether a bound form stores a managed secret in
 	// the file it changes.
-	WritesReference func(commandprogram.BoundArgv, commandprogram.Fields) bool
+	WritesReference func(context.Context, commandprogram.BoundArgv, commandprogram.Fields) bool
 }
 
 // NativePrepared is one bound owner invocation: its review record and the
 // single owner call admission reaches.
 type NativePrepared struct {
-	DatabaseBatch toolcontract.DatabaseBatch
+	// PlacesSecrets reports that the owner takes the words with their marks and
+	// only places the secrets.
+	PlacesSecrets bool
+	// SecretWriteTools are the older writing tools whose explicit denial in a
+	// profile also covers this write of a secret.
+	SecretWriteTools []string
+	DatabaseBatch    toolcontract.DatabaseBatch
 	// Mode is the catalog effect mode the bound form selects; empty uses the
 	// evaluator's single declared mode.
 	Mode string
@@ -99,9 +106,9 @@ type ProgramOwners struct {
 	ReviewRead    projectpaths.ReadReview
 	Builtins      func(BuiltinPorts) (builtins map[string]commandprogram.OperationDispatcher, release func(), err error)
 	DeclareLaunch func(ctx context.Context, tc tools.ToolContext, executionID, cwd string, argv []string) error
-	// SettleInvocation runs once at outer invocation end (after program
-	// evaluation and supervised jobs finish) so deferred request effects
-	// surface outcomes and errors through the command result.
+	// SettleInvocation runs once when the foreground has ended. Background jobs
+	// write no records, so nothing waits for them, and the command's result
+	// states what became of the requests.
 	SettleInvocation func(context.Context) error
 }
 
@@ -202,6 +209,8 @@ func (d *ProgramDispatcher) Fork(context.Context) (commandprogram.Dispatch, func
 
 // Launch runs a confined external program from this frame's directory.
 func (d *ProgramDispatcher) Launch(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams) (result commandprogram.CallOutcome, err error) {
+	// The launch itself checks for a found reference, in its variables too.
+	request, _ = publicRequest(request)
 	if err := request.Validate(); err != nil {
 		return commandprogram.Produced(refusedResult(policycode.CommandOperandInvalid), err)
 	}
@@ -270,6 +279,7 @@ func (d *ProgramDispatcher) Invoke(ctx context.Context, request commandprogram.O
 	if err := d.run.supervisor.AdmitChild(ctx); err != nil {
 		return commandprogram.Produced(toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, StopCode: policycode.ToolOwnerInterrupted, EffectCertainty: toolcontract.EffectNone}, err)
 	}
+	request, refusal := publicRequest(request)
 	if resolved, ok, err := commandprogram.ResolveCommand(request.Argv); err == nil && ok && !resolved.ProgramSelector {
 		if bound, err := d.binder.Bind(resolved, request.Argv); err == nil && bound.Help {
 			request.OperationID, request.EffectMode = resolved.Name, toolcontract.HelpEffectMode
@@ -278,13 +288,16 @@ func (d *ProgramDispatcher) Invoke(ctx context.Context, request commandprogram.O
 	}
 	spec, native := d.run.commands[request.Argv[0].Value]
 	launches := !native || spec.ProgramSelector
+	if refusal != nil && !launches {
+		return commandprogram.Produced(d.refuseArgv(ctx, spec, request, refusal, streams))
+	}
 	if !launches && !prefixCommands[spec.Name] {
 		// An in-process owner's processor time is the host's, not its own.
 		request.Process.Times.Unmeasured()
 	}
-	if reader, only := d.run.recordsOnly(ctx); only {
-		if !native || !recordsScopeCommand(spec.Name) || d.natives[spec.Name].Prepare == nil {
-			reject := recordsScopeReject(spec.Name, reader)
+	if limit, only := d.run.recordsOnly(ctx); only {
+		if !native || !recordsScopeCommand(spec.Name) || d.natives[spec.Name].Prepare == nil && d.builtins[spec.Name] == nil {
+			reject := recordsScopeReject(spec.Name, limit)
 			return commandprogram.Produced(d.refuseArgv(ctx, spec, request, reject, streams))
 		}
 	}
@@ -347,16 +360,15 @@ func (d *ProgramDispatcher) pathOperation(spec toolcontract.CommandSpecification
 
 func (d *ProgramDispatcher) invokeBuiltin(ctx context.Context, spec toolcontract.CommandSpecification, builtin commandprogram.OperationDispatcher, request commandprogram.OperationRequest, streams commandprogram.Streams) (commandprogram.CallOutcome, error) {
 	if request.EffectMode == "" {
-		if m, ok := builtin.(interface {
-			EffectMode(context.Context, commandprogram.OperationRequest) string
-		}); ok {
-			request.EffectMode = m.EffectMode(ctx, request)
-		}
+		request.EffectMode = builtinMode(ctx, spec, builtin, request)
 	}
 	return d.InvokeEvaluator(ctx, request, streams, func(ctx context.Context, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 		if !prefixCommands[spec.Name] {
 			// A prefix's nested command notes the job's own process.
 			noteJobNative(ctx, request.Argv.Values())
+		}
+		if commandprogram.CarriesSecretArguments(spec.Name) {
+			request = request.WithMarks()
 		}
 		return builtin.Invoke(ctx, request, streams)
 	})
@@ -398,8 +410,12 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 		return commandprogram.Produced(refusedResult(reject.Code), reject)
 	}
 	spec := d.run.commands[external]
-	if reader, only := d.run.recordsOnly(ctx); only {
-		return commandprogram.Produced(d.refuseArgv(ctx, spec, request, recordsScopeReject(command, reader), streams))
+	if limit, only := d.run.recordsOnly(ctx); only {
+		return commandprogram.Produced(d.refuseArgv(ctx, spec, request, recordsScopeReject(command, limit), streams))
+	}
+	found := foundLaunchReference(request)
+	if found && request.Marked != nil {
+		return commandprogram.Produced(d.refuseArgv(ctx, spec, request, foundSecretReference(command), streams))
 	}
 	argv := externalArgv(request.Argv.Values())
 	if len(argv) == 0 {
@@ -427,6 +443,10 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 	arguments := externalValueArguments(request, line, display)
 	for field, value := range d.run.envelope {
 		arguments[field] = value
+	}
+	if found {
+		// The program gets the text that the command read, as it is.
+		arguments["resolve_secret_references"] = false
 	}
 	child, err := d.prepareDefinition(ctx, definition, request, arguments)
 	if err != nil {
@@ -470,7 +490,7 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 						reject := toolrejection.AsToolReject(argvRejection(spec, err))
 						return refusedResult(reject.Code), reject
 					}
-					return ExternalStages{Boundary: d.run.launch.boundary, ToolContext: admitted, Cwd: cwd, BaseEnvironment: d.run.launch.environment, ObserveStage: observe, DeclareLaunch: d.declareLaunch, window: d.run.window}.Launch(ctx, execution, streams)
+					return launchWithInput(ctx, execution, admitted, streams, ExternalStages{Boundary: d.run.launch.boundary, ToolContext: admitted, Cwd: cwd, BaseEnvironment: d.run.launch.environment, ObserveStage: observe, DeclareLaunch: d.declareLaunch, window: d.run.window})
 				})
 			}}, nil
 		},
@@ -506,9 +526,12 @@ func (d *ProgramDispatcher) refuseUnimplemented(ctx context.Context, spec toolco
 //nolint:funlen // Linear native operation preparation, review handoff, and execution dispatch.
 func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.CommandSpecification, operation NativeOperation, request commandprogram.OperationRequest, streams commandprogram.Streams) (commandprogram.CallOutcome, error) {
 	prepareReq := request
-	if spec.ExplicitEnvironment && len(d.run.launch.environment) > 0 && len(request.Environment) > 0 {
+	if commandprogram.CarriesSecretArguments(spec.Name) {
+		prepareReq = request.WithMarks()
+	}
+	if spec.ExplicitEnvironment && len(d.run.launch.environment) > 0 && len(prepareReq.Environment) > 0 {
 		var explicit []string
-		for _, entry := range request.Environment {
+		for _, entry := range prepareReq.Environment {
 			if !slices.Contains(d.run.launch.environment, entry) {
 				explicit = append(explicit, entry)
 			}
@@ -517,8 +540,12 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 	}
 	prepared, err := operation.Prepare(ctx, d.paths, d, prepareReq)
 	if err != nil {
-		if reader, only := d.run.recordsOnly(ctx); only {
-			return commandprogram.Produced(d.refuseArgv(ctx, spec, request, recordsScopeReject(spec.Name, reader), streams))
+		if limit, only := d.run.recordsOnly(ctx); only {
+			// A database that cannot be opened has a refusal of its own.
+			if form, _ := recordrelations.LookupRecordsCommandForm(spec.Name); !form.ManagedDatabaseOnly {
+				err = recordsScopeReject(spec.Name, limit)
+			}
+			return commandprogram.Produced(d.refuseArgv(ctx, spec, request, err, streams))
 		}
 		if gap := unsupportedForm(spec, err); gap != nil && (operation.Tool != "" || len(operation.Tools) > 0) && d.GapLaunchable(request) {
 			request.Gap = gap
@@ -541,8 +568,8 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 		mode = request.EffectMode
 	}
 	mode = selectEffectMode(spec, mode)
-	if reader, only := d.run.recordsOnly(ctx); only {
-		if scopeErr := checkRecordsScopePrepared(ctx, d, spec, mode, request, prepared, reader); scopeErr != nil {
+	if limit, only := d.run.recordsOnly(ctx); only {
+		if scopeErr := checkRecordsScopePrepared(ctx, d, spec, mode, request, prepared, limit); scopeErr != nil {
 			return commandprogram.Produced(d.refuseArgv(ctx, spec, request, scopeErr, streams))
 		}
 	}
@@ -580,6 +607,9 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 			return operation.Prepare(ctx, frame, d, prepareReq)
 		})
 	}
+	if computesOnSecret(spec, operationDef.Facts().Contract, prepared, request) {
+		return commandprogram.Produced(d.refuseArgv(ctx, spec, request, toolrejection.RejectInvalidArguments(policycode.SecretReferenceOutsideSink, map[string]any{"field": spec.Name, "secret_place": "builtin_argument"}), streams))
+	}
 	bound, err := d.bindOperation(ctx, operationDef, spec, mode, request)
 	if err != nil {
 		return commandprogram.Produced(refusedResult(policycode.CommandNativeFormUnsupported), err)
@@ -611,7 +641,7 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 	effect := toolexecution.NativeEffect{
 		Operation: bound, Streams: runStreams, Arguments: inputs, Argv: &review, Inspection: d.run.capture,
 		CheckOutputs: request.CheckOutputAdmission, Check: request.Check,
-		ManagedWrite: prepared.ManagedWrite, Stage: stage,
+		ManagedWrite: prepared.ManagedWrite, PlacesSecrets: prepared.PlacesSecrets, SecretWriteTools: prepared.SecretWriteTools, Stage: stage,
 		ValidateCandidate: func(ctx context.Context, argv []string) (toolcontract.BoundOperation, commandprogram.ArgvReview, []string, bool) {
 			return d.validateCandidateAlternative(ctx, request, argv)
 		},
@@ -689,7 +719,7 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 				}
 				return d.runProducer(ctx, request, tc, streams, tracker, func(ctx context.Context, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 					noteJobNative(ctx, request.Argv.Values())
-					return actual.Invoke(ctx, tc, streams)
+					return actual.Invoke(ctx, tc, guardInput(request, streams))
 				})
 			}}, nil
 		},

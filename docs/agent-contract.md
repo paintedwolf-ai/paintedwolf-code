@@ -56,7 +56,7 @@ The host keeps the same rule. Coordinator and session behavior come from machine
 - wire fields, manifests and catalog YAML;
 - explicit human actions (approve APIs, workflow start, session flags).
 
-A user message that discusses policy ("we do not allow compatibility steps here") must not queue a kick, set a prompt gate or dispatch work; only an explicit tool call or human action does. A workflow starts only through an explicit host action; a coordinator's `state_start` records a proposal and cannot authorize one.
+A user message that discusses policy ("we do not allow compatibility steps here") must not queue a kick, set a prompt gate or dispatch work; only an explicit tool call or human action does. A workflow starts only through an explicit host action; a coordinator's row in `workflow_proposals` records a proposal and cannot authorize one.
 
 The guard is structural rather than a list of names. A contract test walks the coordinator and session packages and fails when user text reaches a behavior sink, when error prose is parsed instead of a typed error, or when a prompt gate is not registered. Because it matches shape, a new classifier fails under any name. Tool-output compaction likewise routes on tool identity and a class stamped at commit, never on a substring of tool output.
 

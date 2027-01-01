@@ -11,6 +11,39 @@ import (
 	"strings"
 )
 
+const advanceCompactionViewSource = `-- name: AdvanceCompactionViewSource :exec
+UPDATE compaction_views SET source_seq = ?1
+WHERE compaction_views.session_id = ?2
+  AND compaction_views.covered_through_ord >= ?3
+  AND compaction_views.source_seq >= ?4
+  AND (
+    SELECT COUNT(*) FROM messages INDEXED BY idx_messages_session_seq_unique
+    WHERE messages.session_id = compaction_views.session_id AND messages.seq > 0
+      AND messages.seq > compaction_views.source_seq
+      AND messages.ord <= compaction_views.covered_through_ord
+  ) <= 1
+`
+
+type AdvanceCompactionViewSourceParams struct {
+	Seq         int64  `json:"seq"`
+	SessionID   string `json:"session_id"`
+	Ord         int64  `json:"ord"`
+	PreviousSeq int64  `json:"previous_seq"`
+}
+
+// A write that changes nothing a summary reads moves the revision its view was
+// built from, unless another covered row has changed since. It runs after the
+// write, so the written row is the one newer row it allows.
+func (q *Queries) AdvanceCompactionViewSource(ctx context.Context, arg AdvanceCompactionViewSourceParams) error {
+	_, err := q.db.ExecContext(ctx, advanceCompactionViewSource,
+		arg.Seq,
+		arg.SessionID,
+		arg.Ord,
+		arg.PreviousSeq,
+	)
+	return err
+}
+
 const bumpSessionTranscriptOrd = `-- name: BumpSessionTranscriptOrd :exec
 UPDATE sessions SET transcript_ord = transcript_ord + 1 WHERE id = ?
 `
@@ -1464,37 +1497,6 @@ func (q *Queries) ListAttentionCandidateSessions(ctx context.Context) ([]ListAtt
 	return items, nil
 }
 
-const listBusySessionIDs = `-- name: ListBusySessionIDs :many
-SELECT id
-FROM sessions
-WHERE status = 'busy'
-ORDER BY id
-LIMIT ?
-`
-
-func (q *Queries) ListBusySessionIDs(ctx context.Context, limit int64) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, listBusySessionIDs, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		items = append(items, id)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listCommittedRewindOperationsForSweep = `-- name: ListCommittedRewindOperationsForSweep :many
 SELECT id, session_id, anchor_message_id, project_dir, checkpoint_anchor_ids_json, created_at
 FROM rewind_operations
@@ -1534,6 +1536,42 @@ func (q *Queries) ListCommittedRewindOperationsForSweep(ctx context.Context) ([]
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCompactionSourceMutations = `-- name: ListCompactionSourceMutations :many
+SELECT id
+FROM messages INDEXED BY idx_messages_session_seq_unique
+WHERE session_id = ? AND ord <= ? AND seq > ? AND seq > 0
+ORDER BY ord
+`
+
+type ListCompactionSourceMutationsParams struct {
+	SessionID string `json:"session_id"`
+	Ord       int64  `json:"ord"`
+	Seq       int64  `json:"seq"`
+}
+
+func (q *Queries) ListCompactionSourceMutations(ctx context.Context, arg ListCompactionSourceMutationsParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listCompactionSourceMutations, arg.SessionID, arg.Ord, arg.Seq)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -2987,6 +3025,51 @@ func (q *Queries) ListSessions(ctx context.Context) ([]ListSessionsRow, error) {
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSessionsLeftBusy = `-- name: ListSessionsLeftBusy :many
+SELECT id
+FROM sessions
+WHERE sessions.status = 'busy' AND sessions.id > ?1
+  AND NOT EXISTS (
+      SELECT 1 FROM turns
+      WHERE turns.session_id = sessions.id AND (
+          turns.status = 'running'
+          OR EXISTS (SELECT 1 FROM turn_attempts WHERE turn_attempts.turn_id = turns.id AND turn_attempts.status = 'running')
+      )
+  )
+ORDER BY id
+LIMIT ?2
+`
+
+type ListSessionsLeftBusyParams struct {
+	After    string `json:"after"`
+	PageSize int64  `json:"page_size"`
+}
+
+// A turn or an attempt that still runs was not recovered, so its chat is not
+// listed. A recovering turn runs again later and holds no chat until then.
+func (q *Queries) ListSessionsLeftBusy(ctx context.Context, arg ListSessionsLeftBusyParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listSessionsLeftBusy, arg.After, arg.PageSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

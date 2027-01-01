@@ -145,14 +145,13 @@ func rosterMapForCell(cell workerStateMatrixCell, workerName, handle, workspace 
 	return row
 }
 
-var workerToolOps = map[string]workerstate.Operation{
-	"instruct_worker": workerstate.OpInstruct,
-	"answer_decision": workerstate.OpAnswer,
-	"preview_overlay": workerstate.OpPreview,
-	"promote_overlay": workerstate.OpPromote,
-	"reject_overlay":  workerstate.OpReject,
-	"shelve_overlay":  workerstate.OpShelve,
-	"worker_history":  workerstate.OpHistory,
+// workerActs maps the statement of each act to the operation it needs.
+var workerActs = map[string]workerstate.Operation{
+	"INTO instructions":   workerstate.OpInstruct,
+	"FROM result_changes": workerstate.OpPreview,
+	"INTO landings":       workerstate.OpPromote,
+	"INTO rejections":     workerstate.OpReject,
+	"INTO shelvings":      workerstate.OpShelve,
 }
 
 var volatilePromptVars = map[string]bool{

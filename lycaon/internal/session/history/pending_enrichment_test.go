@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -48,6 +49,8 @@ func seedEnrichmentFixture(t *testing.T, cfg compaction.CompactionConfig) (*Serv
 		ThroughOrd: last.Ord,
 		Sources:    sources,
 		Reason:     messageview.ContinuationReasonReferencesOnly,
+		// Only a record with a finding is worth holding its prefix for.
+		Summary: messageview.ContinuationSummary{Facts: []messageview.ContinuationSummaryItem{{Text: "earlier fact", StartOrd: canonical[0].Ord, EndOrd: canonical[0].Ord}}},
 	}
 	testutil.FailErr(t, "publish baseline", sqlStore.Compaction.PutCompactionView(t.Context(), sess.ID, store.CompactionView{
 		Generation:        1,
@@ -89,7 +92,7 @@ func TestPendingEnrichmentDiscretionaryOnceAndOverlappingEpisodes(t *testing.T) 
 		t.Fatal("baseline view missing")
 	}
 
-	// First enrichment on gen 1: spends the single discretionary adoption -> gen 2.
+	// First enrichment on gen 1: spends the single discretionary adoption.
 	enriched1 := messageview.CloneContinuation(view1.Continuation)
 	enriched1.SummaryThroughOrd = canonical[2].Ord
 	enriched1.Summary.Facts = []messageview.ContinuationSummaryItem{{Text: "episode 1 fact", StartOrd: canonical[0].Ord, EndOrd: canonical[2].Ord}}
@@ -110,8 +113,8 @@ func TestPendingEnrichmentDiscretionaryOnceAndOverlappingEpisodes(t *testing.T) 
 
 	after1, ok, err := sqlStore.Compaction.GetCompactionView(ctx, sess.ID)
 	testutil.FailErr(t, "get view after discretionary adoption", err)
-	if !ok || after1.Generation != 2 {
-		t.Fatalf("generation after first discretionary adoption = %d, want 2", after1.Generation)
+	if !ok || after1.Generation != view1.Generation+1 {
+		t.Fatalf("generation after first discretionary adoption = %d, want %d", after1.Generation, view1.Generation+1)
 	}
 
 	// Second enrichment (overlapping/further chunk revision) with no intervening
@@ -130,22 +133,22 @@ func TestPendingEnrichmentDiscretionaryOnceAndOverlappingEpisodes(t *testing.T) 
 		t.Fatalf("staged-only enrichment logged %q, want outcome=staged", logBuf.String())
 	}
 
-	stillGen2, ok, err := sqlStore.Compaction.GetCompactionView(ctx, sess.ID)
+	still, ok, err := sqlStore.Compaction.GetCompactionView(ctx, sess.ID)
 	testutil.FailErr(t, "get active view while second enrichment staged", err)
-	if !ok || stillGen2.Generation != 2 {
-		t.Fatalf("active generation churned to %d, want held at 2", stillGen2.Generation)
+	if !ok || still.Generation != after1.Generation {
+		t.Fatalf("active generation churned to %d, want held at %d", still.Generation, after1.Generation)
 	}
 	pending, hasPending, err := sqlStore.Compaction.GetPendingCompactionEnrichment(ctx, sess.ID)
 	testutil.FailErr(t, "get staged enrichment", err)
-	if !hasPending || pending == nil || pending.SourceGeneration != 2 || pending.ChunkRevision <= 0 {
+	if !hasPending || pending == nil || pending.SourceGeneration != after1.Generation || pending.ChunkRevision <= 0 {
 		t.Fatalf("unexpected staged enrichment: ok=%v pending=%+v", hasPending, pending)
 	}
 
-	// Pure append within budget keeps active view at gen 2 and pending staged.
+	// Pure append within budget keeps the active view and pending staged.
 	testutil.FailErr(t, "append within budget", sqlStore.Transcript.AppendMessages(ctx, sess.ID, turnExchange(900, "short")...))
 	_, err = svc.Load(ctx, sess)
 	testutil.FailErr(t, "load after small append", err)
-	if sess.CompactionGeneration != 2 {
+	if sess.CompactionGeneration != after1.Generation {
 		t.Fatalf("generation changed on pure append within budget: %d", sess.CompactionGeneration)
 	}
 	if _, hasPending, err := sqlStore.Compaction.GetPendingCompactionEnrichment(ctx, sess.ID); err != nil || !hasPending {
@@ -470,7 +473,7 @@ func TestRealSynthesisOutOfOrderSameWatermarkMonotonicRevision(t *testing.T) {
 	if !ok || stagedAfterB == nil || stagedAfterB.Continuation == nil {
 		t.Fatal("expected producer B to stage enrichment")
 	}
-	if len(stagedAfterB.Continuation.Summary.Facts) == 0 || stagedAfterB.Continuation.Summary.Facts[0].Text != "NEWER_PRODUCER_B_FACT" {
+	if !carriesFact(stagedAfterB.Continuation, "NEWER_PRODUCER_B_FACT") {
 		t.Fatalf("unexpected staged facts after B: %+v", stagedAfterB.Continuation.Summary.Facts)
 	}
 	revB := stagedAfterB.ChunkRevision
@@ -485,9 +488,13 @@ func TestRealSynthesisOutOfOrderSameWatermarkMonotonicRevision(t *testing.T) {
 	if stagedAfterA.ChunkRevision != revB {
 		t.Fatalf("late producer A changed chunk revision from %d to %d", revB, stagedAfterA.ChunkRevision)
 	}
-	if len(stagedAfterA.Continuation.Summary.Facts) == 0 || stagedAfterA.Continuation.Summary.Facts[0].Text != "NEWER_PRODUCER_B_FACT" {
+	if !carriesFact(stagedAfterA.Continuation, "NEWER_PRODUCER_B_FACT") {
 		t.Fatalf("late producer A overwrote newer same-watermark candidate: %+v", stagedAfterA.Continuation.Summary.Facts)
 	}
+}
+
+func carriesFact(record *messageview.Continuation, text string) bool {
+	return slices.ContainsFunc(record.Summary.Facts, func(item messageview.ContinuationSummaryItem) bool { return item.Text == text })
 }
 
 type failingGetPendingCompaction struct {
@@ -667,5 +674,6 @@ func publishTestSynthesisOutcome(ctx context.Context, svc *Service, info compact
 	if err != nil {
 		return false, err
 	}
-	return svc.continuationEnricher().publishWithRevision(ctx, info, snapshot, enriched, chunkRevision)
+	sc := compaction.NewSimpleCompactor(compaction.DefaultCompactionConfig(), nil)
+	return svc.continuationEnricher().publishWithRevision(ctx, sc, info, snapshot, enriched, chunkRevision)
 }

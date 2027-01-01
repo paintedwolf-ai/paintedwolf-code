@@ -509,8 +509,8 @@ func TestEditorBridgeReplayUsesOriginalRevisionAndRecordsSingleFileEdit(t *testi
 	if !handled || rev1.Version != 2 {
 		t.Fatalf("initial rev = %+v (handled=%t), want rev 2", rev1, handled)
 	}
-	if len(out.FileEdits) != 1 {
-		t.Fatalf("initial FileEdits = %d, want 1", len(out.FileEdits))
+	if len(out.FileEdits) != 1 || !out.FilesChanged() {
+		t.Fatalf("initial FileEdits = %d, changed %t; want 1 that counts", len(out.FileEdits), out.FilesChanged())
 	}
 
 	// Simulate an intervening edit advancing the live document to revision 3.

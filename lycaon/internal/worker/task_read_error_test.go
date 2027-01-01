@@ -5,7 +5,6 @@ import (
 	"errors"
 	"testing"
 
-	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -20,26 +19,6 @@ func (s *stubFailingTasks) ReadTask(context.Context, string) (*api.WorkerTask, b
 }
 
 type stubNonNilQueue struct{ WorkerQueue }
-type stubNonNilDecisions struct{ sessiondecisions.Store }
-type stubNonNilResolver struct{ DecisionResolver }
-type stubNonNilShown struct{}
-
-func (stubNonNilShown) Take(string, string, api.WorkerDecisionRequest) bool { return false }
-
-func TestAnswerDecisionServicePropagatesTaskReadError(t *testing.T) {
-	boom := errors.New("task store offline")
-	svc := &AnswerDecisionService{
-		Queue:     &stubNonNilQueue{},
-		Tasks:     &stubFailingTasks{err: boom},
-		Decisions: &stubNonNilDecisions{},
-		Resolver:  &stubNonNilResolver{},
-		Shown:     stubNonNilShown{},
-	}
-	_, err := svc.AnswerJob(t.Context(), "sess-1", "w-1", "job-1", "yes", DecisionResolvedByCoordinator)
-	if !errors.Is(err, boom) {
-		t.Fatalf("AnswerJob err = %v, want %v", err, boom)
-	}
-}
 
 func TestRecoverExpiredWorkerJobsReportsTaskReadError(t *testing.T) {
 	boom := errors.New("task read failed")

@@ -95,6 +95,11 @@ export function approvalIdentity(
   return location ? `${kind} · ${location}` : kind;
 }
 
+/** Whether a content decision brings back an older version instead of an edit. */
+export function restoresVersion(tool: string | undefined): boolean {
+  return tool?.trim() === "restore_version";
+}
+
 export function approvalArgsPreview(args: Record<string, unknown>): string {
   const lines: string[] = [];
   for (const [key, value] of Object.entries(args)) {

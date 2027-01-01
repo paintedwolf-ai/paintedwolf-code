@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"github.com/aymanbagabas/go-udiff"
+
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -271,4 +273,12 @@ func cloneStringPointer(value *string) *string {
 	}
 	copy := *value
 	return &copy
+}
+
+// contentApplyTitle says what the person decides about.
+func contentApplyTitle(plan *ContentApplyPlan) string {
+	if plan.Tool == toolcontract.ToolRestoreVersion {
+		return "Restore an earlier version: " + plan.Path
+	}
+	return "Review edit: " + plan.Path
 }

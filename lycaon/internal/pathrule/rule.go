@@ -122,6 +122,32 @@ func (r Rule) OpenEntry(place string, access Access) Rule {
 	return r
 }
 
+// OpenEntries is OpenEntry for the places of one approved action that the rule
+// still keeps closed.
+func (r Rule) OpenEntries(reads, writes []string) Rule {
+	compiled, err := r.Compile()
+	if err != nil || !r.Asks {
+		return r
+	}
+	held := func(places []string, access Access) []string {
+		return slices.DeleteFunc(slices.Clone(places), func(place string) bool { return !compiled.Holds(place, access) })
+	}
+	r.ReadEntries = slices.Concat(r.ReadEntries, held(reads, Read))
+	r.WriteEntries = slices.Concat(r.WriteEntries, held(writes, Write))
+	return r
+}
+
+// LeaveCopy is the rule without what lies in folder, a copy of the person's
+// files that the host judges by where they come from. Only a rule that names an
+// entry wherever it lies would hold for the names in a copy.
+func (r Rule) LeaveCopy(folder string) Rule {
+	if compiled, err := r.Compile(); err != nil || !compiled.cover.Anywhere() {
+		return r
+	}
+	r.Writes = append(slices.Clone(r.Writes), folder)
+	return r
+}
+
 // At is how far path has come through the rule's pattern.
 func (c Compiled) At(path string) pathglob.Progress { return c.cover.At(path) }
 

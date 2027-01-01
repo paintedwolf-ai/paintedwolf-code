@@ -32,6 +32,7 @@ func publishSessionScalars(sessionPub *ReaderSourcePublisher, host HostFacts, ha
 		PublishReaderScalar(sessionPub, ReaderFactSessionMode, host.SessionMode),
 		PublishReaderScalar(sessionPub, ReaderFactSessionScratchDir, strings.TrimSpace(host.SessionScratchDir)),
 		PublishReaderScalar(sessionPub, ReaderFactRootCount, host.RootCount),
+		PublishReaderScalar(sessionPub, ReaderFactClosedPersonalPlaces, host.ClosedPersonalPlaces),
 		PublishReaderScalar(sessionPub, ReaderFactCommandExternalHidden, host.CommandExternalHidden),
 	)
 }
@@ -60,7 +61,7 @@ func publishAllReaderFamilies(
 	vocab ReaderFactVocabulary,
 	webSearch bool,
 	offeredSet, rawCanRequest, reachHeld map[string]bool,
-	readable []string,
+	readable, writable []string,
 	deps *factToolRecorder,
 ) error {
 	profileHasPub, err := pub.ForSource(readerSourceProfileHas)
@@ -103,6 +104,13 @@ func publishAllReaderFamilies(
 		return err
 	}
 	if err := publishCanReadFamily(canReadPub, readable, deps); err != nil {
+		return err
+	}
+	canWritePub, err := pub.ForSource(readerSourceCanWrite)
+	if err != nil {
+		return err
+	}
+	if err := publishCanWriteFamily(canWritePub, writable, deps); err != nil {
 		return err
 	}
 	skillPub, err := pub.ForSource(readerSourceAgentHasSkill)
@@ -219,6 +227,21 @@ func publishCanReadFamily(
 	for _, t := range recordrelations.QueryTables() {
 		can := deps.bool("can_read."+t.Name, slices.Contains(readable, t.Name), "command")
 		if err := PublishReaderFamilyMember(canReadPub, ReaderFamilyCanRead, t.Name, can); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func publishCanWriteFamily(
+	canWritePub *ReaderSourcePublisher,
+	writable []string,
+	deps *factToolRecorder,
+) error {
+	for _, id := range recordrelations.WriteOperations() {
+		name := recordOperationFact(id)
+		can := deps.bool("can_write."+name, slices.Contains(writable, id), "command")
+		if err := PublishReaderFamilyMember(canWritePub, ReaderFamilyCanWrite, name, can); err != nil {
 			return err
 		}
 	}

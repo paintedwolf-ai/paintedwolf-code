@@ -146,7 +146,7 @@ func (c *callApprovals) furtherStages(tc tools.ToolContext, args map[string]any,
 	if c == nil || c.action == tc.EffectActionID() || approval == nil || approval.Decision == nil || len(approval.MatchedRules) == 0 ||
 		len(tc.Invocation.NativeStages) != 1 || len(tc.Invocation.NativeStages[0].Argv) == 0 ||
 		len(approval.FileAccess) > 0 || approval.HostResourceApproval || len(approval.Detections) > 0 ||
-		tc.Invocation.Contract.Supports(toolcontract.CapabilityFileChange) || tc.Invocation.Contract.LandsWorkerFiles ||
+		tc.Invocation.Contract.ChangesFiles() ||
 		slices.ContainsFunc(approval.Shown.Files, func(file hitl.ShownFile) bool { return file.Change != hitl.FileRead }) {
 		return ""
 	}

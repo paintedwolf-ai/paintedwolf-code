@@ -18,12 +18,12 @@ import (
 
 // PolicyContext is input for unified pre-tool policy evaluation.
 type PolicyContext struct {
-	// RecordWriteOperation identifies a row evaluated under a released tool's
-	// approval rules. Direct tool calls leave it empty.
-	RecordWriteOperation string
-	NativeInputs         *hitl.NativeActionInputs
-	NativeOperation      *toolcontract.BoundOperation
-	BoundStages          []toolcontract.ExecutionStage
+	// Row is the operation of a row change in the host's records, whose lasting
+	// name is ToolName. A tool call has none.
+	Row             *hitl.RowOperation
+	NativeInputs    *hitl.NativeActionInputs
+	NativeOperation *toolcontract.BoundOperation
+	BoundStages     []toolcontract.ExecutionStage
 	hitl.ActionEntry
 	ProfileID     string
 	ToolAccess    sandbox.ToolAccess
@@ -124,19 +124,21 @@ type PolicyEngine interface {
 // ToolFilter limits listed tools for a profile.
 type ToolFilter struct {
 	// SurfaceID pins the coordinator declaration for typed native operations.
-	SurfaceID         string
-	ProfileID         string
-	ToolAccess        sandbox.ToolAccess
-	Namespace         string
-	ProjectRootCount  int
-	PythonSession     toolcontract.PythonSession
-	Rootless          bool
-	OmitStandingDraft bool
+	SurfaceID        string
+	ProfileID        string
+	ToolAccess       sandbox.ToolAccess
+	Namespace        string
+	ProjectRootCount int
+	PythonSession    toolcontract.PythonSession
+	Rootless         bool
 	// ProjectID and ProjectDir select the approval rules a turn runs under.
 	ProjectID, ProjectDir string
 	// RecordsDatabase is the quoted command word by which the turn addresses the
 	// session records, or empty when it cannot.
 	RecordsDatabase string
+	// RootDatabases are the quoted command words by which the turn addresses the
+	// database of each folder, by root id.
+	RootDatabases map[string]string
 	// RecordTopology is the turn's session position, which decides the record
 	// relations it can have rows of.
 	RecordTopology recordrelations.Topology

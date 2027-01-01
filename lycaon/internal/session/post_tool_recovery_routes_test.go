@@ -16,11 +16,11 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/settings"
 	confinefixture "github.com/lycaon/lycaon/internal/testsetup/confine"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
-	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -157,17 +157,14 @@ func TestInterfaceStateRefusalsNeverRecommendHostExecution(t *testing.T) {
 	}
 }
 
-// A running command in which a refused program failed can be read, and is never
-// advised to be stopped.
-func TestAFailureInARunningJobOffersOnlyItsOutput(t *testing.T) {
+// A running command in which a refused program failed can be waited for, and is
+// never advised to be stopped.
+func TestAFailureInARunningJobOffersOnlyItsEnd(t *testing.T) {
 	t.Setenv("LYCAON_CONFIG_DIR", filepath.Join(t.TempDir(), "config"))
 	mgr := newPostToolGuidanceManager(t)
 	for offered := 0; offered < 4; offered++ {
 		t.Run(fmt.Sprint(offered), func(t *testing.T) {
-			names, stops := []string{"command"}, offered&1 != 0
-			if offered&2 != 0 {
-				names = append(names, "command_output")
-			}
+			waits, stops := offered&2 != 0, offered&1 != 0
 			refusals := confine.SandboxRefusals{
 				Witness: confine.WitnessKernel, Refusals: []confine.SandboxRefusal{{Operation: "file-read-data", Target: "/protected/input", Grant: "/protected/input", Layer: confine.FloorReadKeyMaterial, Recovery: confine.RecoverReadPath}},
 			}
@@ -175,13 +172,15 @@ func TestAFailureInARunningJobOffersOnlyItsOutput(t *testing.T) {
 				Applied: true, Running: true, RunningHandle: "command-1", Refusals: refusals,
 				RefusedFailed: confine.RefusedPrograms{{Program: "devtool", Commands: []string{"devtool --probe"}, Refusals: refusals}},
 			}
-			ctx := toolreach.WithRequest(t.Context(), toolreach.Offered(names).WithPrograms(func(name string) bool { return stops && name == "kill" }))
+			ctx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command"}).WithPrograms(func(name string) bool {
+				return waits && name == "wait" || stops && name == "kill"
+			}))
 			out, facts := mgr.ToolPolicy.AfterTool(ctx, &api.Session{ID: t.Name()}, "command", map[string]any{}, "{}", 1, guidance.ToolResultFacts{Confine: obs})
 			out += facts.HostNote
 			if !facts.HasCode(policycode.SandboxRefusedProgramFailed) || !strings.Contains(out, "devtool --probe") || !strings.Contains(out, "/protected/input") {
 				t.Fatalf("the failure was not named: %s", out)
 			}
-			assertJobControls(t, "command-1", facts, tools.ToolOffered(ctx, "command_output"), false)
+			assertJobControls(t, "command-1", facts, waits)
 		})
 	}
 }
@@ -323,7 +322,7 @@ func TestLiveSysVIPCPrivateObjectsEmitNoRefusalsOrCardPlans(t *testing.T) {
 	testutil.FailErr(t, "locate test executable", err)
 
 	f := newCapabilityReviewFixture(t, false)
-	broker := &WriteRootCheckpointBroker{Store: testutil.StandaloneChats{}, Checkpoints: f.checkpoints, Runtime: f.checkpoints.write}
+	broker := &WriteRootCheckpointBroker{Authority: settings.BypassApprovalGate{}, Store: testutil.StandaloneChats{}, Checkpoints: f.checkpoints, Runtime: f.checkpoints.write}
 
 	roots := []string{f.context.ActiveRootPath()}
 	if coverDir := os.Getenv("GOCOVERDIR"); coverDir != "" {
@@ -414,7 +413,7 @@ func TestOwnSocketRawPathRefusalRendersReferenceWithoutReview(t *testing.T) {
 	t.Setenv("LYCAON_CONFIG_DIR", filepath.Join(t.TempDir(), "config"))
 	mgr := newPostToolGuidanceManager(t)
 	f := newCapabilityReviewFixture(t, false)
-	broker := &WriteRootCheckpointBroker{Store: testutil.StandaloneChats{}, Checkpoints: f.checkpoints, Runtime: f.checkpoints.write, ReadRuntime: f.checkpoints.read}
+	broker := &WriteRootCheckpointBroker{Authority: settings.BypassApprovalGate{}, Store: testutil.StandaloneChats{}, Checkpoints: f.checkpoints, Runtime: f.checkpoints.write, ReadRuntime: f.checkpoints.read}
 	const sockPath = "/tmp/scratch/app.sock"
 	wantRef, wantURL := confine.SocketEndpointReferences(sockPath)
 

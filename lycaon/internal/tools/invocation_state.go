@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
@@ -326,21 +327,25 @@ func (r *LeftOutRecord) AddCommits(count int) {
 }
 
 // State puts what was left out on the call's result: files under a path rule by
-// name, the others by count and kind. It says nothing when nothing was.
+// name, the others by count and kind. Git's stored objects are named only when
+// they are all that a rule kept out. It says nothing when nothing was.
 func (r *LeftOutRecord) State(out *ToolInvocationOut) {
 	if r == nil || out == nil {
 		return
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if len(r.paths) == 0 {
-		return
-	}
 	count, locations := 0, []string{}
+	var named, stored []guidance.LeftOutPath
 	for _, path := range slices.Sorted(maps.Keys(r.paths)) {
 		held := r.paths[path]
 		if held.Rule != "" {
-			out.Facts = out.Facts.WithLeftOut(guidance.LeftOutPath{Path: path, Rule: held.Rule, Asks: !held.Denies})
+			file := guidance.LeftOutPath{Path: path, Rule: held.Rule, Asks: !held.Denies}
+			if gitrepo.IsStoredObject(path) {
+				stored = append(stored, file)
+			} else {
+				named = append(named, file)
+			}
 			continue
 		}
 		count++
@@ -348,6 +353,11 @@ func (r *LeftOutRecord) State(out *ToolInvocationOut) {
 			locations = append(locations, held.Location)
 		}
 	}
+	if len(named) == 0 {
+		named, stored = stored, nil
+	}
+	out.Facts = out.Facts.WithLeftOut(named...)
+	out.Facts.LeftOutMore = out.Facts.LeftOutMore || len(stored) > 0
 	slices.Sort(locations)
 	if count == 0 && r.commits == 0 && !r.copies {
 		return

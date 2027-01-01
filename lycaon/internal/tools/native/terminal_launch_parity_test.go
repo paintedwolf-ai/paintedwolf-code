@@ -176,7 +176,7 @@ func verifyTerminalInputCompletion(t *testing.T, registry *tools.DefaultRegistry
 }
 
 const terminalLaunchProbeScript = `#!/bin/sh
-printf '%s\n' "${TERMINAL_ENGINE_CANARY-unset}" "$TERMINAL_FIXTURE_VALUE" "$SCRATCH_DIR" "$TMPDIR" "$TMP" "$TEMP" "$PWD" > "$1"
+printf '%s\n' "${TERMINAL_ENGINE_CANARY-unset}" "$TERMINAL_FIXTURE_VALUE" "$scratch" "$TMPDIR" "$TMP" "$TEMP" "$PWD" > "$1"
 printf '%s' "$$" > "$1.pid"
 if [ -t 0 ] && [ -t 1 ]; then
     printf 'tty\n' >> "$1"

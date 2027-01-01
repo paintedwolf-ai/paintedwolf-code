@@ -4,7 +4,6 @@ import (
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,12 +11,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/native/survey"
+	"github.com/lycaon/lycaon/internal/tools/sourcerelations"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/internal/toolfixture"
 )
@@ -94,11 +95,11 @@ git bisect reset`, tc)
 	}
 }
 
-// Once a program's window has settled, the overview lists its effects with
-// their window. A window is observation, not authorship, so the actor stays
-// external. The overview's own wait is bounded by wall time, so the read follows
-// the window's settled signal instead of racing that budget.
-func TestSourceHistoryOverviewACCW02ProgramEffectsListSettled(t *testing.T) {
+// Once a program's window has settled, its changes are in the record. A window is
+// observation, not authorship, so the actor stays external and the row says that
+// it came during the session's command. The read's own wait is bounded by wall
+// time, so it follows the window's settled signal instead of racing that budget.
+func TestAProgramsChangesAreRecordedAsDuringTheCommand(t *testing.T) {
 
 	repochangetest.Acquire(t)
 	f := toolfixture.NewProgramFixture(t)
@@ -136,34 +137,27 @@ func TestSourceHistoryOverviewACCW02ProgramEffectsListSettled(t *testing.T) {
 	for _, window := range windows {
 		testutil.AwaitClosed(t, "program window "+window.ID+" settles", window.Settled)
 	}
-	tool := &survey.SourceHistoryTool{Boundary: f.Seed.Boundary}
-	raw, err := tool.Run(t.Context(), map[string]any{}, tc)
-	contractcheck.FailErr(t, "source_history()", err)
-	var overview struct {
-		Files []struct {
-			Path     string `json:"path"`
-			Actor    string `json:"actor"`
-			WindowID string `json:"window_id"`
-			Settled  *bool  `json:"settled"`
-			During   bool   `json:"during_your_command"`
-		} `json:"files"`
-		OpenWindows []struct {
-			ID string `json:"id"`
-		} `json:"open_windows"`
+	root := tc.Source.Roots[0]
+	readers := &recordrelations.Readers{}
+	sourcerelations.BindRoot(readers, sourcerelations.RootConfig{
+		ProjectID: tc.Identity.ProjectID, SessionID: tc.Identity.SessionID, Root: root, AllRoots: tc.Source.Roots,
+		Branch: sourcebranch.Trunk, History: tc.Source.History,
+		Readable: func(context.Context) (func(string) bool, error) { return func(string) bool { return true }, nil },
+	})
+	rows, gaps, err := readers.SourceChanges(t.Context(), recordrelations.Request{})
+	contractcheck.FailErr(t, "source_changes", err)
+	if len(gaps) > 0 {
+		t.Fatalf("gaps = %+v, want the program settled", gaps)
 	}
-	contractcheck.FailErr(t, "decode overview", json.Unmarshal([]byte(raw), &overview))
-	if len(overview.OpenWindows) != 0 {
-		t.Fatalf("open windows = %+v, want the program settled", overview.OpenWindows)
-	}
-	for _, file := range overview.Files {
-		if file.Path == "gen.txt" {
-			if file.WindowID != out.SourceWindow.ID || file.Settled == nil || !*file.Settled || file.Actor != "external" || !file.During {
-				t.Fatalf("generated row = %+v, want an observed change in settled window %s", file, out.SourceWindow.ID)
+	for _, row := range rows {
+		if row.Path == "gen.txt" {
+			if row.Actor != "external" || row.DuringYourCommand != 1 {
+				t.Fatalf("generated row = %+v, want a change by a program during this session's command", row)
 			}
 			return
 		}
 	}
-	t.Fatalf("overview rows = %+v, want gen.txt", overview.Files)
+	t.Fatalf("rows = %+v, want gen.txt", rows)
 }
 
 // A bisect check is one of the program's external processes, so the window is
@@ -203,7 +197,7 @@ func TestGitBisectRunHoldsTheWindowWhileItsCheckRuns(t *testing.T) {
 	})
 	contractcheck.FailErr(t, "drift during the check", os.WriteFile(filepath.Join(dir, "during.txt"), []byte("live"), 0o644))
 	contractcheck.FailErr(t, "pass during the check", ledger.Inventory.EnsureInventory(t.Context(), sourceledger.InventoryRequest{
-		ProjectID: testdbseed.DefaultProjectID, Roots: []sourceledger.RootSpec{{ID: "r1", Path: dir}}, Force: true, Wait: true,
+		ProjectID: testdbseed.DefaultProjectID, Roots: []sourceledger.RootSpec{{ID: "r1", Path: dir}}, Force: true,
 	}))
 	walk, err := ledger.Walk.QueryWalk(t.Context(), testdbseed.DefaultProjectID, sourceledger.Baseline{}, 200, 0, sourceledger.CommitLens{})
 	contractcheck.FailErr(t, "read walk", err)

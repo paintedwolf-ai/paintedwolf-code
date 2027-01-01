@@ -35,14 +35,13 @@ import (
 
 // CommandServices owns native command configuration and background lifecycle.
 type CommandServices struct {
-	owners            programOwnerTools
-	bgRegistry        *bgprocess.Registry
-	commandTool       *command.CommandTool
-	checkObserver     *native.CheckObserver
-	commandOutputTool *command.CommandOutputTool
-	pythonRunner      *portablePythonRunner
-	reviews           *toolexecution.Approvals
-	paths             *toolexecution.Boundary
+	owners        programOwnerTools
+	bgRegistry    *bgprocess.Registry
+	commandTool   *command.CommandTool
+	checkObserver *native.CheckObserver
+	pythonRunner  *portablePythonRunner
+	reviews       *toolexecution.Approvals
+	paths         *toolexecution.Boundary
 }
 
 // SetPortablePython attaches a live Portable Python service to the direct `python` tool.
@@ -122,11 +121,11 @@ func (r *CommandServices) SetBackgroundRegistry(reg *bgprocess.Registry) {
 	if r.commandTool != nil {
 		r.commandTool.Background = reg
 	}
-	if r.commandOutputTool != nil {
-		r.commandOutputTool.Registry = reg
-	}
 	if programs := r.programs(); programs != nil {
 		programs.Supervisor.Background = reg
+		if programs.Executor != nil {
+			programs.Executor.Metadata.SetOpenTerminals(reg.LivePTYs)
+		}
 		if r.reviews != nil {
 			r.reviews.SetStoppedJobsResolver(programs.Supervisor.HeldJobs)
 		}
@@ -186,6 +185,7 @@ func (r *CommandServices) SetSandboxWriteRootGate(writeRoot command.SandboxWrite
 				ToolName: tool, Command: commandsurface.PrimaryCommandLine(args, nil), ProposedReadPath: path,
 				ExecutionID:        executionID,
 				ReadDenyPaths:      inputs.ReadDenyPaths,
+				PersonalPlaces:     inputs.PersonalPlaces.Closed,
 				ControlPlaneScope:  scope,
 				SessionScratchRoot: tc.Host.SessionScratchDir,
 				SessionOutputRoot:  tc.Host.SessionOutputDir,
@@ -233,6 +233,8 @@ type ProgramServices struct {
 	Sessions       command.SessionOwners
 	Provenance     command.ProgramProvenance
 	SourceObserver invocation.ProgramSourceObserver
+	// RecordSources finds the source locations that delivered record rows come from.
+	RecordSources command.RecordSources
 	// UnreadMessages finds the worker messages a program's output may complete.
 	UnreadMessages messagereads.Unread
 	// SourceRuns records the run evidence of a program that ended parked.
@@ -241,6 +243,8 @@ type ProgramServices struct {
 	ExternalHidden bool
 	// Clock times program waits; nil is the system clock.
 	Clock commandprogram.Clock
+	// Owed lists the finished work that a read of its rows settles.
+	Owed OwedEnds
 	// GitStartSSH starts the managed Git SSH service; nil uses gitexec.StartAgentSSH.
 	GitStartSSH func(context.Context, sshproxy.DialFunc) (*gitexec.AgentSSH, error)
 }
@@ -264,7 +268,7 @@ func (r *CommandServices) SetProgramServices(services ProgramServices) error {
 		return fmt.Errorf("command program evidence services are not configured")
 	}
 	programs.Provenance, programs.SourceObserver = services.Provenance, services.SourceObserver
-	programs.UnreadMessages = services.UnreadMessages
+	programs.UnreadMessages, programs.RecordSources = services.UnreadMessages, services.RecordSources
 	programs.Recorder, programs.Blobs, programs.Projector = services.Recorder, services.Blobs, services.Projector
 	programs.Progress, programs.Sessions, programs.SourceRuns = services.Progress, services.Sessions, services.SourceRuns
 	programs.Supervisor.Interrupter = services.Recorder
@@ -274,6 +278,7 @@ func (r *CommandServices) SetProgramServices(services ProgramServices) error {
 	programs.ExternalHidden = services.ExternalHidden
 	programs.Clock = services.Clock
 	r.owners.clock = services.Clock
+	r.owners.owed = services.Owed
 	r.owners.startSSH = services.GitStartSSH
 	if programs.Executor != nil {
 		programs.Executor.Metadata.SetCommandExternalHidden(services.ExternalHidden)
@@ -314,6 +319,14 @@ func (r *CommandServices) SetDerivedWatches(registrar command.DerivedWatchRegist
 func (r *CommandServices) SetWatchBuiltins(fn func(tools.ToolContext) watchcommand.Port) {
 	if programs := r.programs(); programs != nil {
 		programs.WatchBuiltins = fn
+	}
+}
+
+// SetBeforeWait binds the check that a wait for something of the host passes
+// before it begins.
+func (r *CommandServices) SetBeforeWait(fn func(ctx context.Context, sessionID, callID string) error) {
+	if programs := r.programs(); programs != nil {
+		programs.BeforeWait = fn
 	}
 }
 

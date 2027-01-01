@@ -203,7 +203,7 @@ func buildEvidenceRecord(roots CitationRoots, toolName string, args map[string]a
 		// Skill paths are relative to the skill directory.
 		rec.Fidelity = FidelityStructured
 		captureRecordBody(&rec, content)
-	case "command_output", "task", "instruct_worker", "shelve_overlay", "render_view", "verify", "preview_overlay", "promote_overlay", "reject_overlay", "secret_generate", "secret_list", "secret_revoke":
+	case "command_output", "render_view", "verify", "secret_generate", "secret_list", "secret_revoke":
 		// Result receipts do not establish observations of referenced file contents.
 		rec.Fidelity = FidelityStructured
 		captureRecordBody(&rec, content)

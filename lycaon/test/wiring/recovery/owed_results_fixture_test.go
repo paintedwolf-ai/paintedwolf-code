@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/owedresults"
@@ -41,6 +42,12 @@ const (
 	// owedWatch is a worker whose end the session also watches with a query.
 	owedWatch owedKind = "watch"
 )
+
+// askedScan starts the scan of an owedScan session.
+const askedScan = `sqlite3 "$db/records.db" "INSERT INTO scan_requests(categories, paths) VALUES (json_array('security'), json_array('main.go'))"`
+
+// awaitedScan waits for the end of that scan.
+const awaitedScan = `wait "$db/records.db" "SELECT id FROM tasks WHERE kind = 'scan' AND state = 'done'"`
 
 // watchedEnd is the watch of a worker's end that an owedWatch session registers.
 const watchedEnd = `subscribe "$db/records.db" "SELECT id FROM tasks WHERE kind = 'worker' AND state = 'done'"`
@@ -112,37 +119,35 @@ func (m *owedModel) Complete(ctx context.Context, req modelcall.CompletionReques
 	if workercontext.Job(ctx) != "" {
 		return m.worker(ctx, req)
 	}
-	starts := "task"
-	args := wiring.TaskToolArgs("path-explorer", m.goal)
+	start := wiring.WorkerStart("start-1", wiring.TaskToolArgs("path-explorer", m.goal))
 	if m.kind == owedScan {
-		starts, args = "scan_pack", map[string]any{"categories": []any{"security"}, "paths": []any{"main.go"}}
+		start.Args = map[string]any{"command": askedScan}
 	}
 	m.reportRefusal(req.Messages)
 	switch {
-	case !calledTool(req.Messages, starts):
-		return toolCall("start-1", starts, args), nil
-	case m.kind == owedWatch && !calledTool(req.Messages, "command"):
+	case !calledAs(req.Messages, "start-1"):
+		return &modelcall.Completion{ToolCalls: []wire.ToolCall{start}}, nil
+	case m.kind == owedWatch && !calledAs(req.Messages, "watch-1"):
 		return toolCall("watch-1", "command", map[string]any{"command": watchedEnd}), nil
 	case m.state == owedBusy:
 		if err := m.turn.pass(ctx); err != nil {
 			return nil, err
 		}
-		if m.read != nil && !calledTool(req.Messages, m.read.Name) {
+		if m.read != nil && !calledAs(req.Messages, m.read.ID) {
 			return &modelcall.Completion{ToolCalls: []wire.ToolCall{*m.read}}, nil
 		}
-	case m.state == owedWaiting && !calledTool(req.Messages, "wait"):
-		condition := "all_workers_idle"
+	case m.state == owedWaiting && !calledAs(req.Messages, "wait-1"):
 		if m.kind == owedScan {
-			condition = "scan_done"
+			return toolCall("wait-1", "command", map[string]any{"command": awaitedScan}), nil
 		}
-		return toolCall("wait-1", "wait", map[string]any{"conditions": []any{map[string]any{"kind": condition}}}), nil
+		return toolCall("wait-1", "command", wiring.WaitForWorkers()), nil
 	}
 	if asked, tries := unansweredQuestion(req.Messages); asked {
-		return toolCall(fmt.Sprintf("answer-%d", tries), "answer_decision", map[string]any{"worker": "path-explorer-1", "answer": "1"}), nil
+		return toolCall(fmt.Sprintf("answer-%d", tries), "command", map[string]any{"command": `sqlite3 "$db/records.db" "INSERT INTO decision_answers(request_id, answer) SELECT request_id, '1' FROM decision_requests WHERE state = 'waiting'"`}), nil
 	}
 	// The turn that was shown the finish uses a tool before it answers, so it
 	// can also end between the two.
-	if shownFinish(req.Messages) && !calledTool(req.Messages, "command") {
+	if shownFinish(req.Messages) && m.kind != owedWatch && !calledAs(req.Messages, "look-1") {
 		return toolCall("look-1", "command", map[string]any{"command": "cat main.go"}), nil
 	}
 	return &modelcall.Completion{Content: "Noted."}, nil
@@ -159,27 +164,33 @@ func (m *owedModel) reportRefusal(messages []wire.Message) {
 	}
 }
 
+// calledAs reports whether the session made the call with this ID.
+func calledAs(messages []wire.Message, id string) bool {
+	return slices.ContainsFunc(messages, func(msg wire.Message) bool {
+		return slices.ContainsFunc(msg.ToolCalls, func(call wire.ToolCall) bool { return call.ID == id })
+	})
+}
+
 func shownFinish(messages []wire.Message) bool {
-	return calledTool(messages, "wait") || slices.ContainsFunc(messages, func(msg wire.Message) bool {
+	return calledAs(messages, "wait-1") || slices.ContainsFunc(messages, func(msg wire.Message) bool {
 		return slices.Contains(owedSignals, msg.HostSignalID) || msg.HostSignalID == anchor.LoopWake.String()
 	})
 }
 
 // unansweredQuestion reports whether the worker still waits for its answer, and
 // how often the session has tried. A process can end after the call and before
-// its result, so only a result settles the question. A refusal says that the
-// worker already has its answer.
+// its result, so only a result settles the question.
 func unansweredQuestion(messages []wire.Message) (asked bool, tries int) {
 	for _, msg := range messages {
 		if msg.Role == wire.MessageRoleTool {
-			if strings.Contains(msg.Content, `"status":"resumed"`) || strings.Contains(msg.Content, "Rejected: **`answer_decision`**") {
+			if msg.ToolResult != nil && strings.HasPrefix(msg.ToolResult.ToolCallID, "answer-") && msg.ToolResult.Outcome == wire.ToolResultOutcomeCompleted {
 				return false, tries
 			}
 			continue
 		}
 		asked = asked || msg.Role == wire.MessageRoleUser && strings.Contains(msg.Content, `state="needs_decision"`)
 		for _, call := range msg.ToolCalls {
-			if call.Name == "answer_decision" {
+			if strings.HasPrefix(call.ID, "answer-") {
 				tries++
 			}
 		}
@@ -199,7 +210,7 @@ func (m *owedModel) worker(ctx context.Context, req modelcall.CompletionRequest)
 	// A process can end before it stored the question, so only an answer ends
 	// the asking.
 	if m.kind == owedQuestion && !slices.ContainsFunc(req.Messages, answersWorker) {
-		return toolCall(uuid.NewString(), "request_decision", map[string]any{"question": "Which file?", "options": []any{"main.go", "none"}}), nil
+		return toolCall(uuid.NewString(), "command", map[string]any{"command": `sqlite3 "$db/records.db" "INSERT INTO decision_requests(question, options) VALUES ('Which file?', json_array('main.go', 'none'))"`}), nil
 	}
 	if m.parts.Add(-1) >= 0 {
 		return owedReport("partial", "Read half of main.go.", "The other half is unread."), nil
@@ -243,9 +254,9 @@ func toolCall(id, tool string, args map[string]any) *modelcall.Completion {
 // owedReport ends a round the way a worker does, so the finish that is owed is
 // its report and not a failed round.
 func owedReport(status, brief string, risks ...any) *modelcall.Completion {
-	return toolCall(uuid.NewString(), "complete_leg", map[string]any{
-		"leg_status": status, "brief": brief, "objectives_met": []any{brief}, "remaining_risk": append([]any{}, risks...),
-	})
+	return &modelcall.Completion{ToolCalls: []wire.ToolCall{wiring.Delivery(uuid.NewString(), map[string]any{
+		"leg_status": status, "summary": brief, "objectives_met": []any{brief}, "remaining_risk": append([]any{}, risks...),
+	})}}
 }
 
 func calledTool(messages []wire.Message, tool string) bool {

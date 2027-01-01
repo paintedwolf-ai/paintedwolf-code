@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"testing"
 
@@ -30,7 +31,14 @@ func (p *backgroundRepo) Stop() {
 }
 func (*backgroundRepo) Close() error  { return nil }
 func (*backgroundRepo) Epoch() uint64 { return 0 }
-func (*backgroundRepo) Busy() bool    { return false }
+func (p *backgroundRepo) Busy() bool {
+	select {
+	case <-p.release:
+		return false
+	default:
+		return true
+	}
+}
 
 func (p *backgroundRepo) Wait(ctx context.Context) error {
 	p.once.Do(func() { close(p.entered) })
@@ -58,8 +66,8 @@ func TestBackgroundDrainIncludesRepositorySettlement(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if err := s.WaitForBackground(ctx); err == nil {
-		t.Fatal("canceled WaitForBackground returned nil")
+	if err := s.WaitForBackground(ctx); err == nil || !strings.Contains(err.Error(), "repository analysis") {
+		t.Fatalf("canceled drain = %v, want the unfinished repository analysis named", err)
 	}
 	select {
 	case <-drained:

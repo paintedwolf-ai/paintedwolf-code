@@ -14,7 +14,7 @@ Planning, implementation, review, and human approval all need the same capabilit
 
 ## Manifest model
 
-A phase answers four questions: what work happens here (agent, tool surface, prompt bindings, optional topology), what proves it is done (`complete_when` and its gates), who may leave (the host automatically, the coordinator through `workflow_advance`, or a revision-bound human action), and where it goes (next phase, loop, named choice, child invocation, or terminal state). Each concern is an explicit key; `phaseYAML` is the complete list. Host behaviour follows these declarations, never a phase's id: an optional `role:` (`draft` or `build`) drives the Blueprint card (`unknown` when omitted), and approval readiness follows `human_approval:`.
+A phase answers four questions: what work happens here (agent, tool surface, prompt bindings, optional topology), what proves it is done (`complete_when` and its gates), who may leave (the host automatically, the coordinator through a row in `phase_exits`, or a revision-bound human action), and where it goes (next phase, loop, named choice, child invocation, or terminal state). Each concern is an explicit key; `phaseYAML` is the complete list. Host behaviour follows these declarations, never a phase's id: an optional `role:` (`draft` or `build`) drives the Blueprint card (`unknown` when omitted), and approval readiness follows `human_approval:`.
 
 A choice prompt may declare `reject_options` among its `options`. Whether an answer declines the phase is decided only by that declaration ([`feedback_options.go`](../lycaon/internal/workflow/definition/feedback_options.go)), never by the answer's words; a declined phase does not advance, and `controls.on_decision_reject` pauses or cancels the run when declared.
 
@@ -42,7 +42,7 @@ Closeout is a phase outcome, not a no-tool message. A gated phase closes only wh
 
 ### `review_loop`
 
-A review loop declares who reviews, what evidence they owe, and which verdicts re-enter or leave. A verdict is recorded through `submit_verdict` against the phase's declared schema and cites review evidence; review prose never satisfies the gate. Each reviewer is bound to a sealed subject before its prompt is composed, and its completion is validated against that subject, so reviewer output cannot change its own inputs. A coverage review binds judgment to the host's current coverage revision; counts never decide materiality, and stale or ungrounded assessments cannot advance the phase.
+A review loop declares who reviews, what evidence they owe, and which verdicts re-enter or leave. A verdict is a row in `verdicts`. It is checked against the phase's declared schema and cites review evidence; review prose never satisfies the gate. Each reviewer is bound to a sealed subject before its prompt is composed, and its completion is validated against that subject, so reviewer output cannot change its own inputs. A coverage review binds judgment to the host's current coverage revision; counts never decide materiality, and stale or ungrounded assessments cannot advance the phase.
 
 Repair is separate from adjudication: rejected submissions spend a bounded repair allowance, not review rounds, and an exhausted allowance pauses the run as `review_blocked` with a retained snapshot. That snapshot's report says the review is incomplete and assigns no rating. A committed verdict retains its exact inputs, so the report reads what was accepted rather than a later roster.
 
@@ -60,6 +60,8 @@ The host reads the review from the run's stored definition for each change. If i
 ## Custom workflows
 
 A project workflow lives at `.paintedwolf/workflows/<id>/workflow.yaml`, and the same shape moves into an extension pack without translation. It is user-repo content: it composes the public phase, gate, agent, prompt, and tool-surface vocabulary, but cannot register a new host fact or bypass effect approval. The `overlay` field in `schemas/workflow_vocabulary.json` marks the generic gate kit; a bundled-only leaf in a project workflow fails with `domain_leaf_on_overlay`, wherever it appears. Diagnostics carry stable codes; callers branch on the code, never the copy.
+
+The coordinator writes a workflow for its chat as a row in `workflow_compositions`, which touches no file, and proposes one with `workflow_proposals`; only the user starts it. A row in `workflow_saves` puts a composed workflow into the project. Files under `.paintedwolf/` decide how agents work there, so each save asks once, with the path and the whole file to read, and a project rule against writing that path refuses it. An approval covers exactly the bytes it showed.
 
 ## Blueprints
 

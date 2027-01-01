@@ -85,8 +85,8 @@ func (t *RestoreVersionTool) Run(ctx context.Context, args map[string]any, tctx 
 		ctx, ledger, tctx.Identity.ProjectID, branch, rootID, rel, path, versionID, baseVersionID,
 	)
 	if err != nil {
-		if reject := toolrejection.AsToolReject(err); reject != nil && reject.Data != nil {
-			reject.Data["source_history_offered"] = tools.OffersSourceHistory(tctx)
+		if reject := toolrejection.AsToolReject(err); reject != nil {
+			reject.History = &toolrejection.RecordedFile{RootID: rootID, Path: rel}
 		}
 		return "", err
 	}
@@ -105,9 +105,10 @@ func (t *RestoreVersionTool) Run(ctx context.Context, args map[string]any, tctx 
 		return "", &toolrejection.ToolReject{
 			Code: policycode.SourceVersionUnavailable,
 			Data: map[string]any{
-				"path":       path,
-				"version_id": targetVersionID,
-				"detail":     fmt.Sprintf("exact content for version %s is unavailable", targetVersionID),
+				"path":           path,
+				"version_id":     targetVersionID,
+				"version_binary": errors.Is(err, textfile.ErrBinary),
+				"detail":         fmt.Sprintf("exact content for version %s is unavailable", targetVersionID),
 			},
 		}
 	}
@@ -232,7 +233,7 @@ func restoreAbsentVersion(
 		before    *string
 		beforeSHA string
 	)
-	st, err := loadAgentSourceText(ctx, "restore_version", tctx, resolved)
+	st, err := loadReplacedText(ctx, "restore_version", tctx, resolved)
 	if err == nil {
 		beforeText := st.Content
 		before = &beforeText
@@ -289,7 +290,7 @@ func (t *RestoreVersionTool) restoreContent(
 	path := resolved.DisplayPath
 	return retryEditorOperation(ctx, path, func() (string, error) {
 		var before *string
-		st, err := loadAgentSourceText(ctx, "restore_version", tctx, resolved)
+		st, err := loadReplacedText(ctx, "restore_version", tctx, resolved)
 		if err == nil {
 			beforeText := st.Content
 			before = &beforeText
@@ -310,7 +311,7 @@ func (t *RestoreVersionTool) restoreContent(
 			}
 		}
 
-		landed, err := landEditedText(ctx, tctx, "restore_version", resolved, st, editorTextProposal{Authored: targetContent, Reviewed: finalContent})
+		landed, err := landEditedText(ctx, tctx, "restore_version", resolved, st, editorTextProposal{Authored: targetContent, Reviewed: finalContent, Replaces: true})
 		if err != nil {
 			return "", err
 		}

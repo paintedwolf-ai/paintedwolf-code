@@ -143,10 +143,19 @@ host_facts:
    observation: True when the terminal-empty request requires structured output.
  - name: paintedwolf.unpublished_tool_text_pending
    type: bool
+ - name: paintedwolf.parks_on_host_condition
+   type: bool
+   observation: True when this call would wait for something of the host while the user has not received the text before it.
+ - name: paintedwolf.wait_reached
+   type: bool
+   observation: True when the command had already begun and came to a wait that its text did not show.
  - name: paintedwolf.mid_turn_citations_required
    type: bool
  - name: paintedwolf.mid_turn_citation_attempted
    type: bool
+ - name: paintedwolf.mid_turn_uncited_told
+   type: bool
+   observation: True when this request already told the agent that uncited text stays hidden, and the agent has published no update since.
  - name: paintedwolf.mid_turn_dispatch_observed
    type: bool
    observation: True when the handles a refused wait names include a worker dispatch.
@@ -541,12 +550,6 @@ host_facts:
    type: bool
  - name: paintedwolf.profile_surveys_project_tree
    type: bool
- - name: paintedwolf.ask_user_secret_allowed
-   type: bool
-   observation: True when ask_user is reachable on the request and its projected schema admits secret input.
- - name: paintedwolf.ask_user_loadable_without_schema
-   type: bool
-   observation: True when ask_user is loadable on a non-Ask request and no projected post-load schema is recorded.
  - name: paintedwolf.task_callable
    type: bool
    observation: True when task is callable on the frozen turn request.
@@ -700,6 +703,18 @@ host_facts:
    type: (string) -> int
  - name: paintedwolf.tool_arg_bool
    type: (string) -> bool
+ - name: paintedwolf.call_did_not_run
+   type: bool
+   observation: True when an interrupted tool call never reached its tool.
+   diagnostic: true
+ - name: paintedwolf.call_result_lost
+   type: bool
+   observation: True when an interrupted tool call ran and its result was not kept.
+   diagnostic: true
+ - name: paintedwolf.call_run_unknown
+   type: bool
+   observation: True when the host does not know whether an interrupted tool call ran.
+   diagnostic: true
  - name: paintedwolf.changes_conflicted
    type: list<string>
    diagnostic: true
@@ -880,6 +895,9 @@ host_facts:
  - name: paintedwolf.database_relation
    type: string
    diagnostic: true
+ - name: paintedwolf.database_other_relation
+   type: string
+   diagnostic: true
  - name: paintedwolf.database_column
    type: string
    diagnostic: true
@@ -942,6 +960,12 @@ host_facts:
  - name: paintedwolf.database_unresolved_calls
    type: int
    diagnostic: true
+ - name: paintedwolf.program_unstarted
+   type: int
+   diagnostic: true
+ - name: paintedwolf.program_unstarted_first
+   type: string
+   diagnostic: true
  - name: paintedwolf.database_limited_files
    type: int
    diagnostic: true
@@ -998,6 +1022,9 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.records_kind
    type: string
+   diagnostic: true
+ - name: paintedwolf.records_without_folder
+   type: bool
    diagnostic: true
  - name: paintedwolf.records_only_coordinator
    type: bool
@@ -1093,6 +1120,9 @@ host_facts:
    type: bool
    diagnostic: true
  - name: paintedwolf.parser_nul_byte
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.parser_creation_mask
    type: bool
    diagnostic: true
  - name: paintedwolf.parser_invalid_utf8
@@ -1227,9 +1257,6 @@ host_facts:
  - name: paintedwolf.period_min_year
    type: int
    diagnostic: true
- - name: paintedwolf.wait_allowed_conditions
-   type: list<string>
-   diagnostic: true
  - name: paintedwolf.watch_invalid_fields
    type: list<string>
    diagnostic: true
@@ -1296,35 +1323,8 @@ host_facts:
  - name: paintedwolf.scan_no_engines
    type: bool
    diagnostic: true
- - name: paintedwolf.scan_active
-   type: bool
-   diagnostic: true
- - name: paintedwolf.scan_wait_ended
-   type: bool
-   diagnostic: true
  - name: paintedwolf.scan_failed
    type: bool
-   diagnostic: true
- - name: paintedwolf.scan_not_started
-   type: bool
-   diagnostic: true
- - name: paintedwolf.scan_incomplete
-   type: bool
-   diagnostic: true
- - name: paintedwolf.scan_has_findings
-   type: bool
-   diagnostic: true
- - name: paintedwolf.scan_uncovered
-   type: bool
-   diagnostic: true
- - name: paintedwolf.scan_wait
-   type: string
-   diagnostic: true
- - name: paintedwolf.scan_read
-   type: string
-   diagnostic: true
- - name: paintedwolf.scan_inspection_tools
-   type: string
    diagnostic: true
  - name: paintedwolf.scan_selection_fault
    type: string
@@ -1356,14 +1356,8 @@ host_facts:
  - name: paintedwolf.secret_place_path
    type: bool
    diagnostic: true
- - name: paintedwolf.secret_place_here_document
-   type: bool
-   diagnostic: true
  - name: paintedwolf.secret_place_found_text
    type: bool
-   diagnostic: true
- - name: paintedwolf.secret_text_part
-   type: string
    diagnostic: true
  - name: paintedwolf.secret_line
    type: int
@@ -1377,13 +1371,16 @@ host_facts:
  - name: paintedwolf.secret_after_open_line
    type: bool
    diagnostic: true
+ - name: paintedwolf.secret_comparison
+   type: bool
+   diagnostic: true
  - name: paintedwolf.secret_place_redirect
    type: bool
    diagnostic: true
- - name: paintedwolf.secret_place_non_sink_option
+ - name: paintedwolf.secret_place_replacement
    type: bool
    diagnostic: true
- - name: paintedwolf.secret_place_text_command
+ - name: paintedwolf.secret_place_non_sink_option
    type: bool
    diagnostic: true
  - name: paintedwolf.secret_sink_options
@@ -1485,6 +1482,18 @@ host_facts:
  - name: paintedwolf.opaque_operation
    type: string
    diagnostic: true
+ - name: paintedwolf.secret_in_sql
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.secret_row_tables
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.row_secret_references
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.row_secret_masks
+   type: list<string>
+   diagnostic: true
  - name: paintedwolf.secret_expression
    type: string
    diagnostic: true
@@ -1527,25 +1536,7 @@ host_facts:
  - name: paintedwolf.workspace_image_supported
    type: bool
    diagnostic: true
- - name: paintedwolf.recall_widen_invalid
-   type: bool
-   diagnostic: true
- - name: paintedwolf.recall_allowed_fields
-   type: list<string>
-   diagnostic: true
  - name: paintedwolf.recall_query_time_invalid
-   type: bool
-   diagnostic: true
- - name: paintedwolf.recall_history_mode_invalid
-   type: bool
-   diagnostic: true
- - name: paintedwolf.recall_history_bounds_invalid
-   type: bool
-   diagnostic: true
- - name: paintedwolf.recall_history_body_missing
-   type: bool
-   diagnostic: true
- - name: paintedwolf.recall_history_search_invalid
    type: bool
    diagnostic: true
  - name: paintedwolf.render_total_exceeded
@@ -1766,14 +1757,13 @@ host_facts:
  - name: paintedwolf.git_too_many_pack_files
    type: bool
    diagnostic: true
- - name: paintedwolf.git_ignored_files_in_the_way
-   type: bool
+ - name: paintedwolf.git_operation
+   type: string
+   observation: The merge, rebase, cherry-pick or revert that a refused Git operation found, or missed, under way.
    diagnostic: true
- - name: paintedwolf.git_view_unavailable
-   type: bool
-   diagnostic: true
- - name: paintedwolf.git_command_failed
-   type: bool
+ - name: paintedwolf.git_ref
+   type: string
+   observation: The branch or stash entry that a refused Git operation names.
    diagnostic: true
  - name: paintedwolf.git_pull_branch
    type: string
@@ -1792,18 +1782,6 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.git_pull_upstream
    type: string
-   diagnostic: true
- - name: paintedwolf.git_linked_storage_missing
-   type: bool
-   observation: All linked Git storage parts point to a Git directory that is missing or not a Git directory.
-   diagnostic: true
- - name: paintedwolf.git_marks_of_another_bisect
-   type: bool
-   observation: The checkout holds bisect marks from a bisect that was not started there.
-   diagnostic: true
- - name: paintedwolf.git_storage_link_not_followed
-   type: bool
-   observation: The repository's Git storage contains a symbolic link that is not followed.
    diagnostic: true
  - name: paintedwolf.git_stash_applied
    type: bool
@@ -2000,8 +1978,6 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.can_secret_generate
    type: bool
- - name: paintedwolf.can_ask_user
-   type: bool
  - name: paintedwolf.background_limit
    type: int
    diagnostic: true
@@ -2019,8 +1995,6 @@ host_facts:
  - name: paintedwolf.can_terminal_close
    type: bool
  - name: paintedwolf.can_terminal_read
-   type: bool
- - name: paintedwolf.can_command_output
    type: bool
  - name: paintedwolf.grounding_verdict
    type: string
@@ -2103,24 +2077,6 @@ host_facts:
  - name: paintedwolf.progress_failed_checks
    type: int
    diagnostic: true
- - name: paintedwolf.plan_item_added
-   type: bool
-   diagnostic: true
- - name: paintedwolf.plan_item_removed
-   type: bool
-   diagnostic: true
- - name: paintedwolf.plan_item_moved
-   type: bool
-   diagnostic: true
- - name: paintedwolf.plan_item_relabeled
-   type: bool
-   diagnostic: true
- - name: paintedwolf.plan_item_reopened
-   type: bool
-   diagnostic: true
- - name: paintedwolf.plan_check_changed
-   type: bool
-   diagnostic: true
  - name: paintedwolf.unmet_criteria
    type: list<string>
    diagnostic: true
@@ -2138,6 +2094,33 @@ host_facts:
  - name: paintedwolf.tool_command_forms
    type: list<string>
    diagnostic: true
+ - name: paintedwolf.tool_retired_to_records
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.tool_record_command
+   type: string
+   diagnostic: true
+ - name: paintedwolf.tool_record_reads
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.tool_record_opens
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.tool_record_schema
+   type: string
+   diagnostic: true
+ - name: paintedwolf.open_transitions
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.next_phase_open
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.leg
+   type: int
+   diagnostic: true
+ - name: paintedwolf.tool_record_unplaced
+   type: list<string>
+   diagnostic: true
  - name: paintedwolf.tool_discovery_available
    type: bool
    diagnostic: true
@@ -2151,10 +2134,11 @@ host_facts:
    type: string
  - name: paintedwolf.can_task
    type: bool
- - name: paintedwolf.can_complete_leg
-   type: bool
  - name: paintedwolf.turn_surface
    type: string
+   diagnostic: true
+ - name: paintedwolf.composition_problems
+   type: list<string>
    diagnostic: true
  - name: paintedwolf.workflow_allowed_agents
    type: list<string>
@@ -2189,15 +2173,7 @@ host_facts:
    type: bool
  - name: paintedwolf.can_skills_read
    type: bool
- - name: paintedwolf.can_wait
-   type: bool
- - name: paintedwolf.can_update_progress
-   type: bool
- - name: paintedwolf.can_preview_overlay
-   type: bool
  - name: paintedwolf.can_fetch_url
-   type: bool
- - name: paintedwolf.can_workflow_advance
    type: bool
  - name: paintedwolf.admitted_process_capability_fields
    type: list<string>
@@ -2466,6 +2442,9 @@ host_facts:
  - name: paintedwolf.actual_round
    type: int
    diagnostic: true
+ - name: paintedwolf.observed_round_ended
+   type: bool
+   diagnostic: true
  - name: paintedwolf.kept_unit
    type: string
    diagnostic: true
@@ -2524,15 +2503,6 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.max_rows
    type: int
-   diagnostic: true
- - name: paintedwolf.unknown_ids
-   type: list<string>
-   diagnostic: true
- - name: paintedwolf.unknown_handles
-   type: list<string>
-   diagnostic: true
- - name: paintedwolf.changed_ids
-   type: list<string>
    diagnostic: true
  - name: paintedwolf.unaccounted_handles
    type: list<string>
@@ -2621,19 +2591,24 @@ host_facts:
  - name: paintedwolf.earlier_results
    type: list<string>
    diagnostic: true
- - name: paintedwolf.unaccounted_group_ids
+ - name: paintedwolf.unaccounted_examples
    type: list<string>
    diagnostic: true
  - name: paintedwolf.unaccounted_omitted
    type: int
    diagnostic: true
- - name: paintedwolf.unaccounted_groups_omitted
-   type: int
-   diagnostic: true
  - name: paintedwolf.regressed_group_ids
    type: list<string>
    diagnostic: true
- - name: paintedwolf.cited_handle_ranges
+ - name: paintedwolf.regressed_omitted
+   type: int
+   diagnostic: true
+ - name: paintedwolf.open_verdict
+   type: string
+   diagnostic: true
+ - name: paintedwolf.verdict_kept_open
+   type: string
+ - name: paintedwolf.citation_faults
    type: string
    diagnostic: true
  - name: paintedwolf.offset
@@ -2838,9 +2813,6 @@ host_facts:
  - name: paintedwolf.provider
    type: string
    diagnostic: true
- - name: paintedwolf.pwd
-   type: string
-   diagnostic: true
  - name: paintedwolf.redirect
    type: bool
    diagnostic: true
@@ -2876,9 +2848,6 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.command_exit_status
    type: int
-   diagnostic: true
- - name: paintedwolf.saved_output_paths
-   type: list<string>
    diagnostic: true
  - name: paintedwolf.receipt_token
    type: string
@@ -2933,6 +2902,12 @@ host_facts:
    type: string
    diagnostic: true
  - name: paintedwolf.state
+   type: string
+   diagnostic: true
+ - name: paintedwolf.file_history_database
+   type: string
+   diagnostic: true
+ - name: paintedwolf.file_history_query
    type: string
    diagnostic: true
  - name: paintedwolf.version_binary
@@ -3119,6 +3094,14 @@ host_facts:
  - name: paintedwolf.replacement_args_json
    type: string
    diagnostic: true
+ - name: paintedwolf.denied_by_posture
+   type: bool
+   diagnostic: true
+   observation: Whether the session's posture withholds every refused effect class that the tool profile grants.
+ - name: paintedwolf.denied_by_step
+   type: bool
+   diagnostic: true
+   observation: Whether the tool profile grants every refused effect class, and the current step withholds at least one that the posture leaves.
  - name: paintedwolf.denied_external_exec
    type: bool
    diagnostic: true
@@ -3203,6 +3186,10 @@ host_facts:
  - name: paintedwolf.direct_work_returns
    type: bool
    observation: True when the coordinator flow table selects a surface admitting product writes once all workers finish and all results settle.
+   diagnostic: true
+ - name: paintedwolf.change_action
+   type: string
+   observation: What was asked of the named worker result (preview, promote, reject or shelve).
    diagnostic: true
  - name: paintedwolf.result_change
    type: string

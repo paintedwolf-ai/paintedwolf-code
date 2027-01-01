@@ -70,10 +70,7 @@ func checkWriteClassificationSingleOwner(r *invariants.Run) {
 						}
 					case *ast.SelectorExpr:
 						if sel := pkg.Info.Selections[node]; sel != nil {
-							switch sel.Obj().Name() {
-							case "FileChangeWhenArg", "LandsWorkerFiles":
-								usesFileChangeAxis = true
-							}
+							usesFileChangeAxis = usesFileChangeAxis || sel.Obj().Name() == "FileChangeWhenArg"
 						}
 						if obj := pkg.Info.ObjectOf(node.Sel); obj != nil && obj.Pkg() != nil &&
 							obj.Pkg().Path() == toolContractPkg.Types.Path() && obj.Name() == "CapabilityFileChange" {

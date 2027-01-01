@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/endpointprobe"
 	"github.com/lycaon/lycaon/internal/eventoutbox"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -97,6 +98,12 @@ func (r *Runtime) WireCheckpoints(ctx context.Context, deps CheckpointDependenci
 		return fmt.Errorf("authz: approval gate %T does not implement PathRuleReader", r.ApprovalGate)
 	}
 	deps.Execution.Host.Executor.Boundary.SetPathRulesSource(ruleSource.PathRules)
+	placeSource, ok := r.ApprovalGate.(hitl.PersonalPlaceReader)
+	if !ok {
+		return fmt.Errorf("authz: approval gate %T does not implement PersonalPlaceReader", r.ApprovalGate)
+	}
+	deps.Execution.Host.Executor.Boundary.SetPersonalPlacesSource(placeSource.ClosedPersonalPlaces)
+	r.Manager.Profiles.SetPersonalPlaces(placeSource.ClosedPersonalPlaces)
 	grantStore, ok := deps.Execution.Host.Authority.ApprovalGate().(hitl.CapabilityGrantStore)
 	if !ok {
 		return fmt.Errorf("authz: approval gate %T does not implement CapabilityGrantStore", deps.Execution.Host.Authority.ApprovalGate())
@@ -117,6 +124,7 @@ func (r *Runtime) WireCheckpoints(ctx context.Context, deps CheckpointDependenci
 	loopbackRT.SetPortGrantsSource(portSource.PortGrants, approvalstate.PortDirectionConnect)
 	loopbackProv := session.NewLoopbackProvenance(ctx)
 	r.Manager.SetLoopbackProvenance(loopbackProv)
+	r.loopbackProvenance, r.Endpoints = loopbackProv, endpointprobe.New()
 	releaseOwnedLoopback := confine.SetOwnedLoopbackResolver(ownedLoopbackResolver(loopbackProv, deps.Execution.Host.Authority.ApprovalPosture))
 	deps.Resources.Track("owned-loopback-observation", 22, releaseOwnedLoopback)
 
@@ -169,7 +177,6 @@ func (r *Runtime) WireCheckpoints(ctx context.Context, deps CheckpointDependenci
 		Authority:         deps.Execution.Host.Authority.ApprovalGate(),
 		ApprovalsDisabled: deps.Execution.Host.Authority.ApprovalsDisabled,
 		Posture:           deps.Execution.Host.Authority.ApprovalPosture,
-		Rules:             deps.Execution.Host.Authority.PathRules,
 		Locations:         locations,
 		Authz:             authzRec,
 	}

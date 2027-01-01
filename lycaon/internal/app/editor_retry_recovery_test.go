@@ -45,7 +45,7 @@ func TestCommandReadResolvesIdenticalRejectedEdit(t *testing.T) {
 		commandprogram.Streams{Input: io.NopCloser(strings.NewReader("")), Output: &output, Error: io.Discard})
 	testutil.FailErr(t, "sed read", err)
 	for _, m := range output.mappings {
-		tools.RememberCommandSourceDelivery(ctx, f.tctx, memory, m, output.Bytes()[m.OutputStartByte:m.OutputEndByte])
+		tools.RememberCommandSourceDeliveries(ctx, f.tctx, memory, []tools.CommandSourceRead{{Mapping: m, Delivered: output.Bytes()[m.OutputStartByte:m.OutputEndByte]}})
 	}
 	bases := f.adapter.FreezeAgentReads(f.project.ID, f.session)
 	if len(bases) != 1 {

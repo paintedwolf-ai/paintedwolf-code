@@ -13,20 +13,15 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// WorkerScans binds the scan reader to the worker's current invocation scope.
+// WorkerScans binds the scan reader to the worker's current invocation scope, or
+// none for a worker that cannot query the findings.
 type WorkerScans func(context.Context, *api.Session) (scan.WorkerScanLister, error)
 
 func attachWorkerScanDigest(ctx context.Context, out inject.WorkerLegContext, sess *api.Session, workflowRunID string, bind WorkerScans) (inject.WorkerLegContext, error) {
 	if bind == nil || strings.TrimSpace(sess.WorkspacePath) == "" {
 		return out, nil
 	}
-	var readers []string
-	for _, name := range toolcontract.ScanInspectionTools() {
-		if slices.Contains(out.LegTools, name) {
-			readers = append(readers, name)
-		}
-	}
-	if len(readers) == 0 {
+	if !slices.Contains(out.LegTools, toolcontract.ToolCommand) {
 		return out, nil
 	}
 	list, err := bind(ctx, sess)
@@ -42,9 +37,7 @@ func attachWorkerScanDigest(ctx context.Context, out inject.WorkerLegContext, se
 	if err != nil || len(lines) == 0 {
 		return out, err
 	}
-	heading := bundledhint.Message(ctx, policycode.ScanWorkerEvidence.String(), map[string]any{
-		"scan_inspection_tools": strings.Join(readers, ", "),
-	})
+	heading := bundledhint.Message(ctx, policycode.ScanWorkerEvidence.String(), nil)
 	out.ScanDigest = append([]string{heading}, lines...)
 	return out, nil
 }

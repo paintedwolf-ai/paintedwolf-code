@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/llm"
@@ -62,21 +61,11 @@ func (s *ContentApplyService) RequiresReview(ctx context.Context, tool string, r
 		return ReviewNeed{}, nil
 	}
 	root, path := resolvedRootAndPath(resolved, tctx)
-	if s.Workflow != nil {
-		name, review, err := s.Workflow.ContentReview(ctx, tctx.Identity.SessionID)
-		if err != nil {
-			slog.WarnContext(ctx, "change refused: workflow review could not be read", "session_id", tctx.Identity.SessionID, "error", err)
-			return ReviewNeed{}, (&toolrejection.ToolReject{
-				Code: policycode.WorkflowReviewUnread, FailureClass: api.FailureClassOwnerError, Retryable: true,
-				Data: map[string]any{"path": resolved.DisplayPath, "tool": tool},
-			}).WithCause(err)
-		}
-		if workflowReviewCoversFile(review, tool, pathrule.FoldersIn(tctx.RuleFolders(), root), absoluteIn(root, cmp.Or(resolved.Abs, path))) {
-			return ReviewNeed{Required: true, Workflow: name}, nil
-		}
-	}
-	cfg := s.Review.Get(llm.SettingsScopeProject, root)
-	return ReviewNeed{Required: toolcontract.MutatesContent(tool) && cfg.MatchesReviewPath(tool, root, path) && !s.exceptions(ctx, tctx.Identity.ProjectID).contains(reviewTarget(tctx, resolved), confine.FoldsCase(resolved.Abs))}, nil
+	workflow, required, err := s.need(ctx, reviewScope{
+		tool: tool, session: tctx.Identity.SessionID, project: tctx.Identity.ProjectID, dir: root,
+		folders: pathrule.FoldersIn(tctx.RuleFolders(), root), shown: resolved.DisplayPath,
+	}, []projectroot.FilePlaces{{Own: tools.NewFilePlacer(tctx).Of(absoluteIn(root, cmp.Or(resolved.Abs, path)))}})
+	return ReviewNeed{Required: required, Workflow: workflow}, err
 }
 
 // ReviewNeedForChanges reports whether any prepared file change requires a
@@ -94,27 +83,41 @@ func (s *ContentApplyService) ReviewNeedForChanges(ctx context.Context, tool str
 	if len(fileChanges) == 0 {
 		return "", false, nil
 	}
+	return s.need(ctx, reviewScope{
+		tool: tool, entryTool: action.Invocation.EntryTool, session: action.Scope.SessionID, project: action.Scope.ProjectID, dir: action.Scope.ProjectDir,
+		folders: pathrule.FoldersIn(action.Scope.Folders, action.Scope.ProjectDir), shown: cmp.Or(fileChanges[0].Preview.Path, fileChanges[0].Path),
+	}, action.Invocation.Places)
+}
+
+// reviewScope is the call whose changed files are held against the review rules.
+type reviewScope struct {
+	tool, entryTool       string
+	session, project, dir string
+	folders               []pathrule.Folder
+	// shown is the file that a refusal names.
+	shown string
+}
+
+// need reports whether the workflow in force or a review rule wants a person to
+// see a change of one of the files, each known by all of its places.
+func (s *ContentApplyService) need(ctx context.Context, in reviewScope, files []projectroot.FilePlaces) (string, bool, error) {
 	if s.Workflow != nil {
-		name, review, err := s.Workflow.ContentReview(ctx, action.Scope.SessionID)
+		name, review, err := s.Workflow.ContentReview(ctx, in.session)
 		if err != nil {
-			slog.WarnContext(ctx, "change refused: workflow review could not be read", "session_id", action.Scope.SessionID, "error", err)
-			firstPath := fileChanges[0].Preview.Path
-			if firstPath == "" {
-				firstPath = fileChanges[0].Path
-			}
+			slog.WarnContext(ctx, "change refused: workflow review could not be read", "session_id", in.session, "error", err)
 			return "", false, (&toolrejection.ToolReject{
 				Code: policycode.WorkflowReviewUnread, FailureClass: api.FailureClassOwnerError, Retryable: true,
-				Data: map[string]any{"path": firstPath, "tool": tool},
+				Data: map[string]any{"path": in.shown, "tool": in.tool},
 			}).WithCause(err)
 		}
-		if workflowReviewCoversPlaces(review, tool, action.Invocation.EntryTool, pathrule.FoldersIn(action.Scope.Folders, action.Scope.ProjectDir), action.Invocation.Places) {
+		if workflowReviewCoversPlaces(review, in.tool, in.entryTool, in.folders, files) {
 			return name, true, nil
 		}
 	}
 	if s.Review != nil {
-		skips := s.exceptions(ctx, action.Scope.ProjectID)
+		skips := s.exceptions(ctx, in.project)
 		configs := make(map[string]settings.ReviewConfig)
-		for _, places := range action.Invocation.Places {
+		for _, places := range files {
 			_, covered := places.FindFile(func(aliases []projectroot.Place) bool {
 				var required bool
 				for _, place := range aliases {
@@ -122,19 +125,20 @@ func (s *ContentApplyService) ReviewNeedForChanges(ctx context.Context, tool str
 					if target.Path == "" {
 						target.Path = place.Abs
 					}
+					// Leaving a file out holds for it under each of its names.
 					if skips.contains(target, place.FoldsCase) {
 						return false
 					}
 					root := place.Root.Path
 					if root == "" {
-						root = action.Scope.ProjectDir
+						root = in.dir
 					}
 					cfg, loaded := configs[root]
 					if !loaded {
 						cfg = s.Review.Get(llm.SettingsScopeProject, root)
 						configs[root] = cfg
 					}
-					required = required || cfg.MatchesReviewPath(tool, root, target.Path)
+					required = required || cfg.MatchesReviewPath(in.tool, root, target.Path)
 				}
 				return required
 			})
@@ -231,11 +235,6 @@ func workflowReviewMatchesTool(review *workflowdef.PhaseContentReview, tool, ent
 	})
 }
 
-func workflowReviewCoversFile(review *workflowdef.PhaseContentReview, tool string, folders []pathrule.Folder, path string) bool {
-	return workflowReviewMatchesTool(review, tool, "") && (len(review.Paths) == 0 ||
-		slices.ContainsFunc(review.Paths, func(pattern string) bool { return pathrule.Covers(pattern, folders, path) }))
-}
-
 func workflowReviewCoversPlaces(review *workflowdef.PhaseContentReview, tool, entryTool string, folders []pathrule.Folder, allPlaces []projectroot.FilePlaces) bool {
 	if !workflowReviewMatchesTool(review, tool, entryTool) {
 		return false
@@ -258,13 +257,11 @@ func workflowReviewCoversPlaces(review *workflowdef.PhaseContentReview, tool, en
 }
 
 // PrepareReview decides once whether a file change requires review before the
-// caller chooses between text, removal, or binary handling.
+// caller chooses between text, removal, or binary handling. Where that cannot be
+// read, the review refuses a change, but not text that stays as it is.
 func (s *ContentApplyService) PrepareReview(ctx context.Context, tool string, resolved projectpaths.Resolved, tctx tools.ToolContext) (native.ContentReview, error) {
 	need, err := s.RequiresReview(ctx, tool, resolved, tctx)
-	if err != nil {
-		return nil, err
-	}
-	if !need.Required {
+	if err == nil && !need.Required {
 		return nil, nil
 	}
 	return &preparedContentReview{
@@ -272,6 +269,7 @@ func (s *ContentApplyService) PrepareReview(ctx context.Context, tool string, re
 		tool:     tool,
 		resolved: resolved,
 		workflow: need.Workflow,
+		unread:   err,
 	}, nil
 }
 
@@ -280,10 +278,17 @@ type preparedContentReview struct {
 	tool     string
 	resolved projectpaths.Resolved
 	workflow string
+	// unread is why nobody can be asked.
+	unread error
 }
 
+// ApproveText blocks until the person decides the change, then returns the one
+// host-composed text the tool may write. Text that stays as it is needs no
+// decision.
 func (r *preparedContentReview) ApproveText(ctx context.Context, before *string, after string, tctx tools.ToolContext) (string, error) {
-	path := r.resolved.DisplayPath
+	if before != nil && *before == after {
+		return after, nil
+	}
 	// The invocation's content decisions key on the resolved destination.
 	reviewedPath := r.resolved.Abs
 	// The person reviews the change with managed values echoed as their
@@ -299,7 +304,7 @@ func (r *preparedContentReview) ApproveText(ctx context.Context, before *string,
 			return tctx.Effects.Secrets.RestoreReviewed(final, stringOrEmpty(before), after)
 		}
 	}
-	final, err := r.requestApproval(ctx, fmt.Sprintf("Review edit: %s", path), maskedBefore, maskedAfter, false, tctx)
+	final, err := r.requestApproval(ctx, maskedBefore, maskedAfter, false, tctx)
 	if err != nil {
 		return "", err
 	}
@@ -310,7 +315,6 @@ func (r *preparedContentReview) ApproveText(ctx context.Context, before *string,
 }
 
 func (r *preparedContentReview) ApproveRemoval(ctx context.Context, before *string, tctx tools.ToolContext) error {
-	path := r.resolved.DisplayPath
 	var maskedBefore *string
 	if before != nil {
 		mb := tctx.Effects.Secrets.ReferenceEchoes(*before)
@@ -319,17 +323,19 @@ func (r *preparedContentReview) ApproveRemoval(ctx context.Context, before *stri
 		note := "Binary or non-text file"
 		maskedBefore = &note
 	}
-	_, err := r.requestApproval(ctx, fmt.Sprintf("Review removal: %s", path), maskedBefore, "", true, tctx)
+	_, err := r.requestApproval(ctx, maskedBefore, "", true, tctx)
 	return err
 }
 
 func (r *preparedContentReview) ApproveBinary(ctx context.Context, beforeSummary *string, afterSummary string, tctx tools.ToolContext) error {
-	path := r.resolved.DisplayPath
-	_, err := r.requestApproval(ctx, fmt.Sprintf("Review binary change: %s", path), beforeSummary, afterSummary, true, tctx)
+	_, err := r.requestApproval(ctx, beforeSummary, afterSummary, true, tctx)
 	return err
 }
 
-func (r *preparedContentReview) requestApproval(ctx context.Context, title string, before *string, after string, wholeOnly bool, tctx tools.ToolContext) (*hitl.ContentApplyResolve, error) {
+func (r *preparedContentReview) requestApproval(ctx context.Context, before *string, after string, wholeOnly bool, tctx tools.ToolContext) (*hitl.ContentApplyResolve, error) {
+	if r.unread != nil {
+		return nil, r.unread
+	}
 	path := r.resolved.DisplayPath
 	payload := &hitl.ContentApplyPayload{
 		Tool:       r.tool,
@@ -344,7 +350,6 @@ func (r *preparedContentReview) requestApproval(ctx context.Context, title strin
 	resp, err := r.service.Mgr.RequestCheckpoint(ctx, hitl.CheckpointRequest{
 		SessionID:    tctx.Identity.SessionID,
 		Kind:         api.CheckpointKindContentApply,
-		Title:        title,
 		ProjectID:    tctx.Identity.ProjectID,
 		ContentApply: payload,
 	})

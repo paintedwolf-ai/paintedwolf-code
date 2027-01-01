@@ -41,20 +41,17 @@ func TestRecordFindingPublishesFindingsSSE(t *testing.T) {
 		wire.ToolCall{ID: "observe-finding-source", Name: "command", Args: map[string]any{
 			"command": "cat -n " + ref,
 		}},
-		wire.ToolCall{ID: "record-observed-finding", Name: "record_finding", Args: map[string]any{
-			"summary": "peer-visible finding",
-			"ref":     ref,
-		}},
-		wire.ToolCall{ID: "complete-finding-leg", Name: "complete_leg", Args: map[string]any{
+		wire.ToolCall{ID: "record-observed-finding", Name: "command", Args: RowsCommand("INSERT INTO shared_findings(summary, ref) VALUES ('peer-visible finding', '" + ref + "')")},
+		Delivery("complete-finding-leg", map[string]any{
 			"leg_status":     "partial",
-			"brief":          "Recorded the finding.",
+			"summary":        "Recorded the finding.",
 			"objectives_met": []any{"Recorded a finding about the observed file."},
 			"remaining_risk": []any{"No edit was requested."},
-		}},
+		}),
 	)
 	call := h.CoordinatorToolContext(t, ctx, sess1, dir)
 	call.Identity.ToolCallID = "dispatch-findings-worker"
-	_, err = h.ToolRegistry.Run(ctx, "task", TaskToolArgs("implementer", "Read the file and record a finding.", ref), call)
+	_, err = h.StartWorker(t, call, TaskToolArgs("implementer", "Read the file and record a finding.", ref))
 	testutil.FailErr(t, "dispatch findings worker", err)
 	testutil.FailErr(t, "drain findings worker", DrainPendingWorkerJobs(ctx, h, sess1.ProjectID, ""))
 

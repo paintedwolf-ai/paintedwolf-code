@@ -31,7 +31,7 @@ func recordedExchange(command string, ord int64) []api.Message {
 			ToolCalls: []api.ToolCall{{ID: id, Name: "command", Args: map[string]any{"command": command}}}},
 		{ID: id + "-result", Ord: ord + 1, Role: api.MessageRoleTool,
 			Content: strings.Repeat("build output ", 1000), EvidenceHandles: []string{handle}, ToolResult: &api.ToolResult{
-				Tool: "command", ToolCallID: id,
+				Tool: "command", ToolCallID: id, ToolArgs: map[string]any{"command": command + " | verify"},
 				Invocation:     &api.InvocationReceipt{ID: id, ToolCallID: id, SourceVerdict: "passed"},
 				CommandProgram: &api.CommandProgramReceipt{ParentReceiptID: id, State: "completed", StatusCode: &code},
 			}},
@@ -329,7 +329,7 @@ func TestRecordedContinuationRenderMatrix(t *testing.T) {
 	prefix := ContextMessagesFromAPI(rows)
 	sources, _, err := prepareContinuationSources(prefix)
 	testutil.FailErr(t, "prepare recorded-source fixture", err)
-	baseline := continuationFor(SessionInfo{}, prefix, compactionSummary{}, sources, ErrNoLiteProvider, prefixGapState{}, DefaultCompactionConfig().MaxContinuationSources)
+	baseline := continuationFor(SessionInfo{}, prefix, compactionSummary{}, sources, prefixGapState{}, DefaultCompactionConfig().MaxContinuationSources)
 	for _, tc := range []struct {
 		name         string
 		level        string
@@ -417,22 +417,17 @@ func TestSynthesisAppendsAcceptedPageFacts(t *testing.T) {
 		t.Fatalf("calls = %d, accepted = %+v", calls, accepted)
 	}
 	want := accepted.Summary.Facts
-	list := appendSummaryItems(
-		append(append([]messageview.ContinuationSummaryItem(nil), want...), want[0]),
-		[]messageview.ContinuationSummaryItem{
-			{Text: want[1].Text, StartOrd: 3, EndOrd: 4},
-			{Text: "Third page observation.", StartOrd: 3, EndOrd: 4},
-			{Text: "Beyond the cap.", StartOrd: 3, EndOrd: 4},
-		},
-		3,
-	)
-	wantTail := []messageview.ContinuationSummaryItem{
+	list := mergeSummaryItems(want, []messageview.ContinuationSummaryItem{
 		{Text: want[1].Text, StartOrd: 3, EndOrd: 4},
 		{Text: "Third page observation.", StartOrd: 3, EndOrd: 4},
-		{Text: "Beyond the cap.", StartOrd: 3, EndOrd: 4},
+	})
+	merged := []messageview.ContinuationSummaryItem{
+		want[0],
+		{Text: want[1].Text, StartOrd: 3, EndOrd: 4, EarlierPages: want[1].Pages()},
+		{Text: "Third page observation.", StartOrd: 3, EndOrd: 4},
 	}
-	if !reflect.DeepEqual(list, wantTail) {
-		t.Fatalf("bounded append did not keep newest observations: got %+v, want %+v", list, wantTail)
+	if !reflect.DeepEqual(list, merged) {
+		t.Fatalf("a repeated observation does not rest on both pages at its newest position: got %+v, want %+v", list, merged)
 	}
 	if prior := synthesisContext(accepted, 1); prior != nil {
 		t.Fatal("context bounding left an oversized prior summary")

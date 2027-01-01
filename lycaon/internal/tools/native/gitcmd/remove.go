@@ -145,7 +145,7 @@ func (r *fileMutation) remove() error {
 				return err
 			}
 			if problem != "" {
-				return &toolrejection.ToolReject{Code: policycode.GitOperationPrecondition, Data: map[string]any{"reason": "repository_changed_during_review", "path": entry.path}}
+				return preconditionReject(git.Refusal(git.RefusedRepositoryChanged, entry.path))
 			}
 		}
 		return nil
@@ -173,7 +173,7 @@ func (r *fileMutation) removeFile(tc tools.ToolContext, entry trackedEntry) erro
 			return err
 		}
 		if problem != "" {
-			return &toolrejection.ToolReject{Code: policycode.GitOperationPrecondition, Data: map[string]any{"reason": "repository_changed_during_review", "path": entry.path}}
+			return preconditionReject(git.Refusal(git.RefusedRepositoryChanged, entry.path))
 		}
 		return nil
 	}))

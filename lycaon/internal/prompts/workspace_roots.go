@@ -93,6 +93,7 @@ func activeWorkspaceRoot(roots []projectroot.RootRef, activeRootID string) (proj
 func SetWorkspaceRootRows(vars map[string]any, rows []map[string]any, omitted int) {
 	vars["workspace_roots"] = rows
 	vars["workspace_roots_omitted_count"] = omitted
+	setPythonScratch(vars, rows)
 	vars["sibling_root_variable"] = SiblingRootVariable(rows)
 }
 

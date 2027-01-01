@@ -205,10 +205,10 @@ func measurePromptBudgets(t *testing.T, root string, reg *PromptBudgetRegistry) 
 			"id":      "hitl_consulted:intake",
 			"purpose": "Plan intake is freeform must-consult.",
 			"satisfy": []string{
-				"Call ask_user with task-appropriate questions when no host card is pending.",
+				"Ask the user with task-appropriate questions when no host card is pending.",
 				"When a host question card is already announced, wait for the card — do not re-ask in chat.",
-				"After the user resolves an ask_user card, the host stamps hitl_consulted:intake; keep asking if more forks remain.",
-				"When consultation is complete, call workflow_advance (gates stay blocked until then if the leaf is still unsatisfied).",
+				"After the user answers the question card, the host stamps hitl_consulted:intake; keep asking if more forks remain.",
+				"When consultation is complete, leave the phase (gates stay blocked until then if the leaf is still unsatisfied).",
 			},
 		}}
 		if id == "coordinator-process-finished" {

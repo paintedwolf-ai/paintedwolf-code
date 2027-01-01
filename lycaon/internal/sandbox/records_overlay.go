@@ -2,8 +2,10 @@ package sandbox
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -36,6 +38,45 @@ func (e *OverlayTranslationError) Error() string {
 		return fmt.Sprintf("deny_tools selector %q: %s: %s", e.Selector, e.Reason, e.Detail)
 	}
 	return fmt.Sprintf("deny_tools selector %q: %s", e.Selector, e.Reason)
+}
+
+var releasedToolOperations = sync.OnceValues(func() (map[string][]string, error) {
+	return recordrelations.ResolveReleasedToolOperations(recordrelations.All(), nil, nil)
+})
+
+// ReleasedOperations returns the record operations that stand for the released
+// tools a selector names, sorted.
+func ReleasedOperations(selector string) ([]string, error) {
+	byTool, err := releasedToolOperations()
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for tool, operations := range byTool {
+		if matchToolPattern(strings.TrimSpace(selector), tool) {
+			out = append(out, operations...)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out), nil
+}
+
+// grantReleasedOperations turns a profile's grants of released tools into the
+// operations that stand for them, and takes the retired names out of tools.
+func grantReleasedOperations(tools map[string]ToolMode, named []string) ([]string, error) {
+	granted := slices.Clone(named)
+	for name := range tools {
+		operations, err := ReleasedOperations(name)
+		if err != nil {
+			return nil, err
+		}
+		granted = append(granted, operations...)
+		if _, live := toolcontract.Lookup(name); !live && len(operations) > 0 && !strings.Contains(name, "*") {
+			delete(tools, name)
+		}
+	}
+	slices.Sort(granted)
+	return slices.Compact(granted), nil
 }
 
 // TranslateReleasedSelectors expands each released selector (including globs
@@ -115,6 +156,9 @@ func TranslateReleasedSelectors(
 			}
 			for _, succ := range ret.Successors {
 				if succ == "command" {
+					if _, noRow := recordrelations.CommandForms(matched); noRow {
+						continue
+					}
 					if _, isCmdForm := toolcontract.RetiredCommandForms(matched); isCmdForm || toolcontract.RetiredOperation(matched) {
 						continue
 					}
@@ -139,4 +183,27 @@ func TranslateReleasedSelectors(
 	}
 	sort.Strings(out)
 	return out, nil
+}
+
+// releasedCommandTokens carries what a profile says of the released wait tool
+// over to the tokens of command: one that lists it may wait for the host, and
+// one that denies it may not. The tools that waited or read a job's output
+// leave the profile's list.
+func releasedCommandTokens(raw toolProfileFile, effects, tokens toolcontract.CommandEffects) (toolcontract.CommandEffects, error) {
+	_, waits := raw.Tools["wait"]
+	delete(raw.Tools, "wait")
+	delete(raw.Tools, "command_output")
+	if slices.ContainsFunc(raw.DenyTools, func(pattern string) bool { return matchToolPattern(pattern, "wait") }) {
+		denied, err := toolcontract.NewCommandTokens(toolcontract.TokenAwaitHostCondition, toolcontract.TokenRegisterSubscription)
+		return tokens &^ denied, err
+	}
+	if !waits || effects == 0 {
+		return tokens, nil
+	}
+	granted := []toolcontract.CommandToken{toolcontract.TokenAwaitHostCondition}
+	if slices.Contains(raw.WaitConditions, "http_ready") || slices.Contains(raw.WaitConditions, "port_ready") {
+		granted = append(granted, toolcontract.TokenLoopbackProbe)
+	}
+	carried, err := toolcontract.NewCommandTokens(granted...)
+	return tokens | carried, err
 }

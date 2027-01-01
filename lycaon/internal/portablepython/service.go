@@ -21,6 +21,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
+
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/confine"
@@ -37,7 +39,6 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
 )
 
 const (
@@ -561,6 +562,8 @@ type ToolResponse struct {
 	InlineBudgetBytes        int                                    `json:"inline_budget_bytes,omitempty"`
 	StdoutTruncated          bool                                   `json:"stdout_truncated,omitempty"`
 	StderrTruncated          bool                                   `json:"stderr_truncated,omitempty"`
+	StdoutCut                bool                                   `json:"-"`
+	StderrCut                bool                                   `json:"-"`
 	RetainedStdoutArtifactID string                                 `json:"retained_stdout_artifact_id,omitempty"`
 	RetainedStderrArtifactID string                                 `json:"retained_stderr_artifact_id,omitempty"`
 	RedactedCount            int                                    `json:"redacted_count,omitempty"`
@@ -874,6 +877,8 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		CleanCompletion:    res.CleanCompletion,
 		Stdout:             stdoutBuf.String(),
 		Stderr:             stderrOut,
+		StdoutCut:          res.StdoutCut,
+		StderrCut:          res.StderrCut,
 		Stop:               res.Stop,
 		ReadRefused:        reads.refused,
 		Settlement:         res.Settlement,

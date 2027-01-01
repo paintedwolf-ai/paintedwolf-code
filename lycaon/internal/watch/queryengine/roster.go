@@ -206,7 +206,7 @@ func (r *roster) markAdvanced(ev AdvanceEvent) bool {
 		if sub.State == StateTerminal || sub.Paused {
 			continue
 		}
-		if !subscriptionMatchesAdvance(sub, ev) {
+		if !subscriptionMatchesAdvance(sub, ev) || ev.Rearms && sub.Analysis != nil && !sub.awaitsEmpty() {
 			continue
 		}
 		matched = true
@@ -228,7 +228,7 @@ func subscriptionMatchesAdvance(sub *Subscription, ev AdvanceEvent) bool {
 	}
 	if ev.Kind == AdvanceObserved {
 		return slices.ContainsFunc(sub.Analysis.RevisionInputs, func(input sqlshape.RevisionInput) bool {
-			return input.Contract == sqlshape.ContractObserved && strings.EqualFold(input.Store, ev.Store.Store) && (input.Root == "" || ev.Store.Root == "" || input.Root == ev.Store.Root)
+			return input.Contract.InMemory() && strings.EqualFold(input.Store, ev.Store.Store) && (input.Root == "" || ev.Store.Root == "" || input.Root == ev.Store.Root)
 		})
 	}
 	for k := range sub.Position.Entries {

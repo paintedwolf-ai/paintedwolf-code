@@ -3,6 +3,11 @@ package wiring
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/nativemanifest"
@@ -11,15 +16,12 @@ import (
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	wire "github.com/lycaon/lycaon/pkg/api"
-	"os"
-	"path/filepath"
-	"testing"
-	"time"
 )
 
 type reviewSkipHarness struct {
@@ -281,7 +283,7 @@ func TestContentApplyPartialReturnsOneHostComposedResult(t *testing.T) {
 	}
 	done := make(chan gateResult, 1)
 	go func() {
-		content, gateErr := applyReviewedText(ctx, gate, "edit", projectpaths.Resolved{DisplayPath: "notes.txt"}, &before, "ONE\nkeep a\nkeep b\nTHREE\n", tools.ToolContext{
+		content, gateErr := applyReviewedText(ctx, gate, toolcontract.ToolWrite, projectpaths.Resolved{DisplayPath: "notes.txt"}, &before, "ONE\nkeep a\nkeep b\nTHREE\n", tools.ToolContext{
 			Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: projectDir, IsPrimary: true}},
 				ActiveRootID: "r1"},
 			Identity: tools.InvocationIdentity{SessionID: sess.ID,
@@ -290,18 +292,12 @@ func TestContentApplyPartialReturnsOneHostComposedResult(t *testing.T) {
 		done <- gateResult{content: content, err: gateErr}
 	}()
 
-	var checkpointID, selectedHunk string
-	testutil.WaitFor(t, "the content apply card is pending", func() bool {
-		pending, listErr := h.Sessions.Checkpoints.ListPending(ctx, sess.ID, PtrKind(wire.CheckpointKindContentApply))
-		if listErr != nil || len(pending) != 1 || pending[0].ContentApply == nil || len(pending[0].ContentApply.Hunks) != 2 {
-			return false
-		}
-		checkpointID = pending[0].ID
-		selectedHunk = pending[0].ContentApply.Hunks[1].ID
-		return true
-	})
-	_, err = h.Sessions.Checkpoints.ResolveCheckpoint(ctx, sess.ID, checkpointID, wire.CheckpointKindContentApply, nil, &hitl.ContentApplyResolve{
-		Decision: wire.ContentApplyApprovePartial, ApprovedHunks: []string{selectedHunk},
+	card := WaitForCard(ctx, t, h, sess.ID, wire.CheckpointKindContentApply, done)
+	if card.ContentApply == nil || len(card.ContentApply.Hunks) != 2 {
+		t.Fatalf("content apply card = %+v, want two hunks", card.ContentApply)
+	}
+	_, err = h.Sessions.Checkpoints.ResolveCheckpoint(ctx, sess.ID, card.ID, wire.CheckpointKindContentApply, nil, &hitl.ContentApplyResolve{
+		Decision: wire.ContentApplyApprovePartial, ApprovedHunks: []string{card.ContentApply.Hunks[1].ID},
 	})
 	testutil.FailErr(t, "approve selected host hunk", err)
 	result := <-done

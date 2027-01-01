@@ -2,6 +2,7 @@ package boards
 
 import (
 	"context"
+
 	"github.com/lycaon/lycaon/internal/workerrecords"
 
 	"github.com/lycaon/lycaon/internal/board"
@@ -25,23 +26,23 @@ type ResourceTracker interface {
 
 // Runtime holds the board snapshot, findings, progress, visual, and research runtimes.
 type Runtime struct {
-	Snapshot       *board.SnapshotBuilder
-	Findings       *findings.SQLStore
-	WorkerRecords  *workerrecords.Store
-	WorkerMessages *workermessaging.Delivery
-	Progress       *progress.SQLStore
-	Recall         *recall.Service
-	Visual         visual.Store
-	Calls          *call.SQLManager
-	Grounding      *toolhost.GroundingService
-	RepoProvider   repoinfo.Provider
-	AnswerDecision *worker.AnswerDecisionService
-	BrowserPool    *browser.Pool
-	BrowserRaster  *browser.Rasterizer
-	WebWarmer      *webresearch.Warmer
-	WarmRunner     *webresearch.WarmRunner
-	WebCreds       *webresearch.CredentialStore
-	WebRuntime     webresearch.Runtime
-	WebDiscoverer  webresearch.DirectDiscovererFactory
-	deps           Dependencies
+	Snapshot        *board.SnapshotBuilder
+	Findings        *findings.SQLStore
+	WorkerRecords   *workerrecords.Store
+	WorkerMessages  *workermessaging.Delivery
+	Progress        *progress.SQLStore
+	Recall          *recall.Service
+	Visual          visual.Store
+	Calls           *call.SQLManager
+	Grounding       *toolhost.GroundingService
+	RepoProvider    repoinfo.Provider
+	DecisionAnswers *worker.DecisionAnswerRows
+	BrowserPool     *browser.Pool
+	BrowserRaster   *browser.Rasterizer
+	WebWarmer       *webresearch.Warmer
+	WarmRunner      *webresearch.WarmRunner
+	WebCreds        *webresearch.CredentialStore
+	WebRuntime      webresearch.Runtime
+	WebDiscoverer   webresearch.DirectDiscovererFactory
+	deps            Dependencies
 }

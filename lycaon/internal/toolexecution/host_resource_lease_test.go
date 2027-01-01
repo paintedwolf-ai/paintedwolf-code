@@ -27,6 +27,10 @@ func TestRealizationSocketTargets(t *testing.T) {
 
 type coveringHostResourceGate struct{}
 
+func (coveringHostResourceGate) RulesForPath(context.Context, hitl.ActionScope, string) (asking, denying []hitl.ApprovalRuleMatch, err error) {
+	return nil, nil, nil
+}
+
 func (coveringHostResourceGate) ReadHolds(context.Context, hitl.ProposedAction) *hitl.ReadHolds {
 	return nil
 }

@@ -122,7 +122,7 @@ func enqueuePythonSubjectReviewer(t *testing.T, run *secretSinkRun, parent *api.
 		t.Helper()
 		tc := h.CoordinatorToolContext(t, ctx, parent, run.dir)
 		tc.Effects.Out = &tools.ToolInvocationOut{}
-		_, err := h.ToolRegistry.Run(ctx, "task", args, tc)
+		_, err := h.StartWorker(t, tc, args)
 		testutil.FailErr(t, "start worker", err)
 		if tc.Effects.Out.Dispatch == nil {
 			t.Fatal("task returned no dispatch")
@@ -132,7 +132,7 @@ func enqueuePythonSubjectReviewer(t *testing.T, run *secretSinkRun, parent *api.
 	run.seed(t, "subject.txt", "original\n")
 	run.script.Steps = []wiring.CitableStep{
 		{Command: "printf revised > subject.txt"},
-		{Tool: "complete_leg", Args: map[string]any{"leg_status": "complete", "brief": "Updated the subject.", "objectives_met": []any{"Updated the subject."}}},
+		{Command: wiring.Delivery("", map[string]any{"leg_status": "complete", "summary": "Updated the subject.", "objectives_met": []any{"Updated the subject."}}).Args["command"].(string)},
 	}
 	implementer := wiring.TaskToolArgs("implementer", "Update the subject.", "subject.txt")
 	implementer["name"] = "subject-author"

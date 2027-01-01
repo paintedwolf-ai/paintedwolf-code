@@ -256,6 +256,31 @@ func (q *Queries) CountUnreadCoordinatorWorkerMessages(ctx context.Context, arg 
 	return count, err
 }
 
+const countUnreadWorkerNotes = `-- name: CountUnreadWorkerNotes :one
+SELECT COUNT(*)
+FROM worker_messages m
+LEFT JOIN worker_message_reads r
+  ON r.worker_id = m.worker_id AND r.seq = m.seq AND r.reader_session_id = ?1
+LEFT JOIN worker_message_blocks b
+  ON b.worker_id = m.worker_id AND b.seq = m.seq AND b.reader_session_id = ?1
+WHERE m.worker_id = ?2 AND m.recipient_role = 'worker' AND m.kind = 'note'
+  AND r.seq IS NULL AND b.seq IS NULL
+  AND m.seq <= COALESCE((SELECT MAX(s.message_seq) FROM worker_rounds u JOIN worker_stops s ON s.worker_job_id = u.job_id
+                         WHERE u.worker_id = m.worker_id AND u.settled_at IS NULL), m.seq)
+`
+
+type CountUnreadWorkerNotesParams struct {
+	ReaderSessionID string `json:"reader_session_id"`
+	WorkerID        string `json:"worker_id"`
+}
+
+func (q *Queries) CountUnreadWorkerNotes(ctx context.Context, arg CountUnreadWorkerNotesParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countUnreadWorkerNotes, arg.ReaderSessionID, arg.WorkerID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countWaitingCoordinatorReplyRequests = `-- name: CountWaitingCoordinatorReplyRequests :one
 SELECT COUNT(*)
 FROM worker_reply_requests r
@@ -866,7 +891,7 @@ func (q *Queries) GetWorkerJobNames(ctx context.Context, jobID string) (GetWorke
 }
 
 const getWorkerMessageBySeq = `-- name: GetWorkerMessageBySeq :one
-SELECT id, worker_id, seq, sender_role, sender_id, recipient_role, round_ordinal,
+SELECT id, worker_id, seq, sender_role, sender_id, recipient_role, kind, round_ordinal,
        body, artifact_ref, needs_reply, operation_id, created_at
 FROM worker_messages
 WHERE worker_id = ?1 AND seq = ?2
@@ -887,6 +912,7 @@ func (q *Queries) GetWorkerMessageBySeq(ctx context.Context, arg GetWorkerMessag
 		&i.SenderRole,
 		&i.SenderID,
 		&i.RecipientRole,
+		&i.Kind,
 		&i.RoundOrdinal,
 		&i.Body,
 		&i.ArtifactRef,
@@ -1248,7 +1274,7 @@ SELECT CAST(EXISTS (
     SELECT 1
     FROM worker_rounds r
     JOIN workers w ON w.id = r.worker_id
-    JOIN worker_messages m ON m.worker_id = r.worker_id AND m.recipient_role = 'worker'
+    JOIN worker_messages m ON m.worker_id = r.worker_id AND m.kind = 'instruction'
     WHERE r.job_id = ?1 AND r.settled_at IS NULL
       AND NOT EXISTS (SELECT 1 FROM worker_round_openings o
                       WHERE o.worker_id = r.worker_id AND o.round = r.ordinal AND o.seq = m.seq)
@@ -1359,9 +1385,9 @@ func (q *Queries) InsertWorkerDependency(ctx context.Context, arg InsertWorkerDe
 
 const insertWorkerMessage = `-- name: InsertWorkerMessage :exec
 INSERT INTO worker_messages (
-    id, worker_id, seq, sender_role, sender_id, recipient_role, round_ordinal,
+    id, worker_id, seq, sender_role, sender_id, recipient_role, kind, round_ordinal,
     body, artifact_ref, needs_reply, operation_id, created_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type InsertWorkerMessageParams struct {
@@ -1371,6 +1397,7 @@ type InsertWorkerMessageParams struct {
 	SenderRole    string        `json:"sender_role"`
 	SenderID      string        `json:"sender_id"`
 	RecipientRole string        `json:"recipient_role"`
+	Kind          string        `json:"kind"`
 	RoundOrdinal  sql.NullInt64 `json:"round_ordinal"`
 	Body          string        `json:"body"`
 	ArtifactRef   string        `json:"artifact_ref"`
@@ -1387,6 +1414,7 @@ func (q *Queries) InsertWorkerMessage(ctx context.Context, arg InsertWorkerMessa
 		arg.SenderRole,
 		arg.SenderID,
 		arg.RecipientRole,
+		arg.Kind,
 		arg.RoundOrdinal,
 		arg.Body,
 		arg.ArtifactRef,
@@ -1712,10 +1740,10 @@ func (q *Queries) LatestJobInWorkerPreparation(ctx context.Context, arg LatestJo
 }
 
 const listCurrentWorkerInstructions = `-- name: ListCurrentWorkerInstructions :many
-SELECT m.id, m.worker_id, m.seq, m.sender_role, m.sender_id, m.recipient_role, m.round_ordinal,
+SELECT m.id, m.worker_id, m.seq, m.sender_role, m.sender_id, m.recipient_role, m.kind, m.round_ordinal,
        m.body, m.artifact_ref, m.needs_reply, m.operation_id, m.created_at
 FROM worker_messages m
-WHERE m.worker_id = ?1 AND m.recipient_role = 'worker'
+WHERE m.worker_id = ?1 AND m.kind = 'instruction'
   AND EXISTS (SELECT 1 FROM worker_rounds r
               WHERE r.worker_id = m.worker_id AND r.ordinal > ?2 AND r.ordinal <= ?3
                 AND r.ordinal >= COALESCE((SELECT MAX(s.ordinal) FROM worker_rounds s
@@ -1751,6 +1779,7 @@ func (q *Queries) ListCurrentWorkerInstructions(ctx context.Context, arg ListCur
 			&i.SenderRole,
 			&i.SenderID,
 			&i.RecipientRole,
+			&i.Kind,
 			&i.RoundOrdinal,
 			&i.Body,
 			&i.ArtifactRef,
@@ -1772,7 +1801,7 @@ func (q *Queries) ListCurrentWorkerInstructions(ctx context.Context, arg ListCur
 }
 
 const listOutstandingWorkerMessages = `-- name: ListOutstandingWorkerMessages :many
-SELECT m.id, m.worker_id, m.seq, m.sender_role, m.sender_id, m.recipient_role, m.round_ordinal,
+SELECT m.id, m.worker_id, m.seq, m.sender_role, m.sender_id, m.recipient_role, m.kind, m.round_ordinal,
        m.body, m.artifact_ref, m.needs_reply, m.operation_id, m.created_at
 FROM worker_messages m
 LEFT JOIN worker_round_openings o
@@ -1783,12 +1812,13 @@ LEFT JOIN worker_message_blocks b
   ON b.worker_id = m.worker_id AND b.seq = m.seq AND b.reader_session_id = ?2
 WHERE m.worker_id = ?3
   AND m.recipient_role = ?4
-  AND m.seq > ?5
-  AND (?6 IS NULL OR m.seq <= ?6)
-  AND (CAST(?7 AS INTEGER) = 0 OR o.seq IS NULL)
+  AND (?5 IS NULL OR m.kind = ?5)
+  AND m.seq > ?6
+  AND (?7 IS NULL OR m.seq <= ?7)
+  AND (CAST(?8 AS INTEGER) = 0 OR o.seq IS NULL)
   AND r.seq IS NULL
   AND b.seq IS NULL
-ORDER BY m.seq LIMIT ?8
+ORDER BY m.seq LIMIT ?9
 `
 
 type ListOutstandingWorkerMessagesParams struct {
@@ -1796,6 +1826,7 @@ type ListOutstandingWorkerMessagesParams struct {
 	ReaderSessionID string        `json:"reader_session_id"`
 	WorkerID        string        `json:"worker_id"`
 	RecipientRole   string        `json:"recipient_role"`
+	Kind            interface{}   `json:"kind"`
 	AfterSeq        int64         `json:"after_seq"`
 	MaxSeq          interface{}   `json:"max_seq"`
 	ExcludeOpenings int64         `json:"exclude_openings"`
@@ -1808,6 +1839,7 @@ func (q *Queries) ListOutstandingWorkerMessages(ctx context.Context, arg ListOut
 		arg.ReaderSessionID,
 		arg.WorkerID,
 		arg.RecipientRole,
+		arg.Kind,
 		arg.AfterSeq,
 		arg.MaxSeq,
 		arg.ExcludeOpenings,
@@ -1827,6 +1859,7 @@ func (q *Queries) ListOutstandingWorkerMessages(ctx context.Context, arg ListOut
 			&i.SenderRole,
 			&i.SenderID,
 			&i.RecipientRole,
+			&i.Kind,
 			&i.RoundOrdinal,
 			&i.Body,
 			&i.ArtifactRef,
@@ -2451,7 +2484,7 @@ func (q *Queries) ListWorkerMessageRepliesRange(ctx context.Context, arg ListWor
 }
 
 const listWorkerMessagesBefore = `-- name: ListWorkerMessagesBefore :many
-SELECT id, worker_id, seq, sender_role, sender_id, recipient_role, round_ordinal,
+SELECT id, worker_id, seq, sender_role, sender_id, recipient_role, kind, round_ordinal,
        body, artifact_ref, needs_reply, operation_id, created_at
 FROM worker_messages
 WHERE worker_id = ?1 AND seq < ?2
@@ -2480,6 +2513,7 @@ func (q *Queries) ListWorkerMessagesBefore(ctx context.Context, arg ListWorkerMe
 			&i.SenderRole,
 			&i.SenderID,
 			&i.RecipientRole,
+			&i.Kind,
 			&i.RoundOrdinal,
 			&i.Body,
 			&i.ArtifactRef,
@@ -2674,7 +2708,7 @@ func (q *Queries) ListWorkerRoundLosses(ctx context.Context, jobID string) ([]Li
 }
 
 const listWorkerRoundOpeningMessages = `-- name: ListWorkerRoundOpeningMessages :many
-SELECT m.id, m.worker_id, m.seq, m.sender_role, m.sender_id, m.recipient_role, m.round_ordinal,
+SELECT m.id, m.worker_id, m.seq, m.sender_role, m.sender_id, m.recipient_role, m.kind, m.round_ordinal,
        m.body, m.artifact_ref, m.needs_reply, m.operation_id, m.created_at
 FROM worker_round_openings o
 JOIN worker_messages m ON m.worker_id = o.worker_id AND m.seq = o.seq
@@ -2703,6 +2737,7 @@ func (q *Queries) ListWorkerRoundOpeningMessages(ctx context.Context, arg ListWo
 			&i.SenderRole,
 			&i.SenderID,
 			&i.RecipientRole,
+			&i.Kind,
 			&i.RoundOrdinal,
 			&i.Body,
 			&i.ArtifactRef,

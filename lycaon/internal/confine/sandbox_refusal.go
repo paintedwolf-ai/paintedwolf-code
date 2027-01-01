@@ -1,10 +1,11 @@
 package confine
 
 import (
-	"github.com/lycaon/lycaon/internal/socketref"
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/socketref"
 )
 
 // SandboxRefusal is one operation the kernel refused a process of an action.
@@ -374,6 +375,9 @@ func routeFilesystemRefusal(rules FilesystemRules, r SandboxRefusal, access File
 		return r
 	}
 	r.Layer, r.PathRule = verdict.Layer, verdict.PathRule
+	if rules.staging != "" && PathAtOrUnder(r.Target, rules.staging) {
+		return r
+	}
 	recovery := verdict.Layer.Recovery()
 	if recovery.Terminal() {
 		return routeControlPlaneFileRefusal(r, access)

@@ -121,18 +121,17 @@ func TestPersistCancellationAndRefusedTriggerFolders(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		p.SessionStore = cancelAtCleanup{Store: store, cancel: cancel}
-		var reviewed PersistFile
-		_, err := p.Persist(ctx, PersistRequest{
-			SessionID: "sess-1", ProjectDir: projectDir, WorkflowID: "gamma", Version: "1.0.0", Confirm: true, Trigger: "/gamma",
-			Review: func(_ context.Context, file PersistFile) error { reviewed = file; return nil },
-		})
+		req := PersistRequest{SessionID: "sess-1", ProjectDir: projectDir, WorkflowID: "gamma", Version: "1.0.0", Confirm: true, Trigger: "/gamma"}
+		planned, err := p.Plan(ctx, req)
+		testutil.FailErr(t, "plan gamma", err)
+		_, err = p.Persist(ctx, req)
 		testutil.FailErr(t, "publish gamma", err)
-		if !errors.Is(ctx.Err(), context.Canceled) || reviewed.Rel != ProjectWorkflowOverlayPath("gamma") || len(reviewed.After) == 0 {
-			t.Fatalf("publication did not reach cleanup with reviewed file %q, context %v", reviewed.Rel, ctx.Err())
+		if !errors.Is(ctx.Err(), context.Canceled) {
+			t.Fatalf("publication did not reach cleanup: context %v", ctx.Err())
 		}
-		got, rErr := os.ReadFile(filepath.Join(projectDir, reviewed.Rel))
+		got, rErr := os.ReadFile(planned.File())
 		testutil.FailErr(t, "read published file", rErr)
-		if string(got) != string(reviewed.After) {
+		if string(got) != planned.YAML {
 			t.Fatalf("published file content mismatch")
 		}
 		if _, getErr := store.Get(t.Context(), "sess-1", "gamma", "1.0.0"); !errors.Is(getErr, workflowdrafts.ErrNotFound) {
@@ -140,51 +139,87 @@ func TestPersistCancellationAndRefusedTriggerFolders(t *testing.T) {
 		}
 	})
 
-	t.Run("refused trigger leaves no workflow folder with or without review", func(t *testing.T) {
-		for _, withReview := range []bool{false, true} {
-			name := "without review"
-			if withReview {
-				name = "with review"
-			}
-			t.Run(name, func(t *testing.T) {
-				p, store := newInternalTestPersister(t)
-				projectDir := t.TempDir()
-				testutil.FailErr(t, "seed beta", store.Upsert(t.Context(), "sess-1", []byte(testWorkflowManifest("beta")), workflowdrafts.Coordinator, nil))
-				_, err := p.Persist(t.Context(), PersistRequest{
-					SessionID:  "sess-1",
-					ProjectDir: projectDir,
-					WorkflowID: "beta",
-					Version:    "1.0.0",
-					Confirm:    true,
-					Trigger:    "/shared-trigger",
-				})
-				testutil.FailErr(t, "publish beta", err)
-
-				testutil.FailErr(t, "seed alpha", store.Upsert(t.Context(), "sess-1", []byte(testWorkflowManifest("alpha")), workflowdrafts.Coordinator, nil))
-				req := PersistRequest{
-					SessionID:  "sess-1",
-					ProjectDir: projectDir,
-					WorkflowID: "alpha",
-					Version:    "1.0.0",
-					Confirm:    true,
-					Trigger:    "/shared-trigger",
-				}
-				if withReview {
-					req.Review = func(context.Context, PersistFile) error { return nil }
-				}
-				_, err = p.Persist(t.Context(), req)
-				var vf *ComposeValidationFailed
-				if !errors.As(err, &vf) || len(vf.Errors) == 0 || vf.Errors[0].Code != "trigger_collision" {
-					t.Fatalf("Persist err = %v, want trigger_collision", err)
-				}
-				workflowDir := filepath.Join(projectDir, settingsoverlay.DirName(), "workflows", "alpha")
-				if _, statErr := os.Stat(workflowDir); !os.IsNotExist(statErr) {
-					t.Fatalf("refused trigger created workflow folder %q: %v", workflowDir, statErr)
-				}
-				if !strings.Contains(vf.Errors[0].Message, "/shared-trigger") {
-					t.Fatalf("validation message = %q, want trigger name", vf.Errors[0].Message)
-				}
-			})
+	t.Run("refused trigger leaves no workflow folder", func(t *testing.T) {
+		p, store := newInternalTestPersister(t)
+		projectDir := t.TempDir()
+		for _, id := range []string{"beta", "alpha"} {
+			testutil.FailErr(t, "seed "+id, store.Upsert(t.Context(), "sess-1", []byte(testWorkflowManifest(id)), workflowdrafts.Coordinator, nil))
+		}
+		request := func(id string) PersistRequest {
+			return PersistRequest{SessionID: "sess-1", ProjectDir: projectDir, WorkflowID: id, Version: "1.0.0", Confirm: true, Trigger: "/shared-trigger"}
+		}
+		_, err := p.Persist(t.Context(), request("beta"))
+		testutil.FailErr(t, "publish beta", err)
+		_, err = p.Persist(t.Context(), request("alpha"))
+		var vf *ComposeValidationFailed
+		if !errors.As(err, &vf) || len(vf.Errors) == 0 || vf.Errors[0].Code != "trigger_collision" {
+			t.Fatalf("Persist err = %v, want trigger_collision", err)
+		}
+		workflowDir := filepath.Join(projectDir, settingsoverlay.DirName(), "workflows", "alpha")
+		if _, statErr := os.Stat(workflowDir); !os.IsNotExist(statErr) {
+			t.Fatalf("refused trigger created workflow folder %q: %v", workflowDir, statErr)
+		}
+		if !strings.Contains(vf.Errors[0].Message, "/shared-trigger") {
+			t.Fatalf("validation message = %q, want trigger name", vf.Errors[0].Message)
 		}
 	})
+}
+
+// A publication replaces only the file that it was prepared over, and doing it
+// again changes nothing.
+func TestPublishReplacesOnlyTheFileItWasPreparedOver(t *testing.T) {
+	for name, c := range map[string]struct {
+		before, now string
+		moved       bool
+	}{
+		"a new file":           {},
+		"the file it read":     {before: "one", now: "one"},
+		"a file made since":    {now: "two", moved: true},
+		"a file changed since": {before: "one", now: "two", moved: true},
+		"a file removed since": {before: "one", moved: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p, store := newInternalTestPersister(t)
+			testutil.FailErr(t, "seed draft", store.Upsert(t.Context(), "sess-1", []byte(testWorkflowManifest("alpha")), workflowdrafts.Coordinator, nil))
+			projectDir := t.TempDir()
+			file := filepath.Join(projectDir, filepath.FromSlash(ProjectWorkflowOverlayPath("alpha")))
+			manifest := func(note string) string {
+				if note == "" {
+					return ""
+				}
+				return testWorkflowManifest("alpha") + "# " + note + "\n"
+			}
+			c.before, c.now = manifest(c.before), manifest(c.now)
+			put := func(content string) {
+				if content == "" {
+					if err := os.Remove(file); err != nil && !os.IsNotExist(err) {
+						t.Fatal(err)
+					}
+					return
+				}
+				testutil.FailErr(t, "make the folder", os.MkdirAll(filepath.Dir(file), 0o750))
+				testutil.FailErr(t, "write the file", os.WriteFile(file, []byte(content), 0o600))
+			}
+			put(c.before)
+			planned, err := p.Plan(t.Context(), PersistRequest{SessionID: "sess-1", ProjectDir: projectDir, WorkflowID: "alpha", Version: "1.0.0", Confirm: true, Trigger: "/alpha"})
+			testutil.FailErr(t, "plan", err)
+			put(c.now)
+			want := planned.YAML
+			if c.moved {
+				want = c.now
+			}
+			for range 2 {
+				if err := p.Publish(t.Context(), *planned); errors.Is(err, ErrManifestMoved) != c.moved || (err != nil) != c.moved {
+					t.Fatalf("publish: %v", err)
+				}
+				got, err := os.ReadFile(file)
+				if err != nil && !os.IsNotExist(err) {
+					t.Fatal(err)
+				}
+				if string(got) != want {
+					t.Fatalf("the file holds %q, want %q", got, want)
+				}
+			}
+		})
+	}
 }

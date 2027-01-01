@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/testutil/oartest"
 	"io"
 	"net"
 	"net/http"
@@ -14,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/testutil/oartest"
+
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/citationmd"
 	"github.com/lycaon/lycaon/internal/events"
@@ -21,7 +22,6 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/oar"
-	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/resourcelifecycle"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
@@ -179,7 +179,6 @@ func workflowDomainFixture(v any) *WorkflowDomains {
 	d.Reports, _ = v.(WorkflowReports)
 	d.Recovery, _ = v.(WorkflowRecovery)
 	d.Cleanup, _ = v.(WorkflowCleanup)
-	d.Reviews, _ = v.(WorkflowReviews)
 	return d
 }
 
@@ -236,7 +235,7 @@ func TestCloseoutPhaseGuardAllowsInterimProseAndReportPhase(t *testing.T) {
 
 func TestTaskObservationBlocksPendingPhaseObligation(t *testing.T) {
 	sess := &api.Session{ID: "session-1", AgentType: "coordinator"}
-	gc := oartest.ToolCallContext("task", nil)
+	gc := oartest.ToolCallContext("workers.insert", nil)
 	deps := workeradmission.WorkerCycleGuardDeps{PendingObligations: func(context.Context, string) (workflowfacts.PendingObligations, error) {
 		return workflowfacts.PendingObligations{
 			Phase: "ingest", Kinds: []string{"scan"},
@@ -261,7 +260,7 @@ func TestTaskPolicyRejectsPendingPhaseObligation(t *testing.T) {
 		}, nil
 	}}
 	reject, blocked, err := mgr.ToolPolicy.Block(
-		context.Background(), oar.AnchorCoordinatorPreInvoke, sess, "task",
+		context.Background(), oar.AnchorCoordinatorPreInvoke, sess, "workers.insert",
 		map[string]any{"agent_type": "security-reviewer"},
 		func(gc *oar.GuardContext) error {
 			return workeradmission.ObserveTaskDispatch(context.Background(), deps, sess, workeradmission.TaskIdentity{}, gc)
@@ -281,7 +280,7 @@ func TestTaskPolicyRejectsPendingPhaseObligation(t *testing.T) {
 func TestBeforeToolResolvesTaskIdentityAndRendersRejects(t *testing.T) {
 	ctx := context.Background()
 	mgr, sess, _ := newSynthesisDelayManager(t)
-	progresstest.SeedRows(t, mgr.RewindRuntime.Progress, sess.ID, progress.RowSpec{Label: "active item"})
+	progresstest.SeedRows(t, mgr.RewindRuntime.Progress, sess.ID, progresstest.Item{Label: "active item"})
 
 	resolver := workeradmission.TaskIdentityResolver{
 		WorkflowWork: func(_ context.Context, _, workID string) (spawn.WorkflowWork, bool, error) {
@@ -302,16 +301,16 @@ func TestBeforeToolResolvesTaskIdentityAndRendersRejects(t *testing.T) {
 	}
 	mgr.Coordinator.Guards.SetTaskIdentityResolver(resolver)
 
-	// 1. Valid planned leg resolution through BeforeTool.
-	if _, skip, err := mgr.Coordinator.Guards.BeforeTool(ctx, sess, nil, "task", map[string]any{"workflow_work_id": "work-planned"}); err != nil || skip {
-		t.Fatalf("planned leg BeforeTool: skip=%v err=%v", skip, err)
+	// 1. A planned leg resolves before its worker starts.
+	if err := mgr.Coordinator.Guards.BeforeWorkerRow(ctx, sess.ID, map[string]any{"workflow_work_id": "work-planned"}, nil); err != nil {
+		t.Fatalf("planned leg: %v", err)
 	}
 	// 2. Non-ToolReject error from resolver (WorkflowWork error, bad scope).
 	for _, badArgs := range []map[string]any{
 		{"workflow_work_id": "work-err", "agent_type": "path-explorer"},
 		{"agent_type": "path-explorer", "scope": "not-an-object"},
 	} {
-		if _, _, err := mgr.Coordinator.Guards.BeforeTool(ctx, sess, nil, "task", badArgs); err == nil {
+		if err := mgr.Coordinator.Guards.BeforeWorkerRow(ctx, sess.ID, badArgs, nil); err == nil {
 			t.Fatalf("expected error for args %#v", badArgs)
 		}
 	}
@@ -320,7 +319,7 @@ func TestBeforeToolResolvesTaskIdentityAndRendersRejects(t *testing.T) {
 		{},
 		{"agent_type": "unknown-agent-profile"},
 	} {
-		if _, _, err := mgr.Coordinator.Guards.BeforeTool(ctx, sess, nil, "task", rejectArgs); err == nil {
+		if err := mgr.Coordinator.Guards.BeforeWorkerRow(ctx, sess.ID, rejectArgs, nil); err == nil {
 			t.Fatalf("expected structured reject for args %#v", rejectArgs)
 		}
 	}

@@ -107,6 +107,9 @@ func TestPromptLoopCommandUntilCompleteParksWithZeroIntermediateModelDispatches(
 	if len(client.requests) != 1 {
 		t.Fatalf("model dispatches = %d, want 1 (zero intermediate dispatches)", len(client.requests))
 	}
+	if !out.res.Parked {
+		t.Fatal("the run is told as ended while its command waits")
+	}
 	if !wakes.Waits.IsSleeping(sess.ID) {
 		t.Fatal("session was not parked on wait lease")
 	}

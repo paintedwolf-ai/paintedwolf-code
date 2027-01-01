@@ -3,7 +3,12 @@ package hitl
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
+	"time"
+
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -15,9 +20,6 @@ import (
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
-	"slices"
-	"strings"
-	"time"
 )
 
 // DecisionType is the kind of human decision requested.
@@ -51,9 +53,11 @@ type ActionEntry struct {
 
 // ActionInvocation captures tool invocation facts.
 type ActionInvocation struct {
-	NativeInputs  *NativeActionInputs `json:"-"`
-	BoundStages   []toolcontract.ExecutionStage
-	Tool          string
+	NativeInputs *NativeActionInputs `json:"-"`
+	BoundStages  []toolcontract.ExecutionStage
+	Tool         string
+	// Row is set for a row change in the host's records.
+	Row           *RowOperation
 	NativeCommand string // The bound form of Tool, independent of display arguments.
 	ActionEntry
 	Args  map[string]any
@@ -127,6 +131,27 @@ func (t NativePathTarget) And(next NativePathTarget) NativePathTarget {
 	t.Result += "\n" + next.Result
 	t.RecoveryLoss = t.RecoveryLoss || next.RecoveryLoss
 	return t
+}
+
+// addFiles takes over the files of another action with all that is known of them.
+func (inv *ActionInvocation) addFiles(from ProposedAction) {
+	known := func(paths []string, i int) string {
+		if i < len(paths) {
+			return paths[i]
+		}
+		return ""
+	}
+	for i, target := range from.FileTargets() {
+		var places projectroot.FilePlaces
+		if i < len(from.Invocation.Places) {
+			places = from.Invocation.Places[i]
+		}
+		inv.NativePathTargets = append(inv.NativePathTargets, target)
+		inv.Files = append(inv.Files, target.Path)
+		inv.EntryFiles = append(inv.EntryFiles, known(from.Invocation.EntryFiles, i))
+		inv.ResolvedFiles = append(inv.ResolvedFiles, known(from.Invocation.ResolvedFiles, i))
+		inv.Places = append(inv.Places, places)
+	}
 }
 
 // OnTargets returns the action on those of its file operands that keep accepts.
@@ -349,6 +374,30 @@ type ActionFile struct {
 type ShownFile struct {
 	ActionFile
 	Revision string
+	// Folder identifies the folder at Path. It is empty for anything else, and
+	// where the folder could not be identified.
+	Folder string
+}
+
+// ShowFile records a file of an action as it is now.
+func ShowFile(file ActionFile) ShownFile {
+	shown := ShownFile{ActionFile: file, Revision: fspath.Revision(file.Path)}
+	if shown.Revision == fspath.FolderRevision {
+		shown.Folder, _ = fspath.LastingIdentity(file.Path)
+	}
+	return shown
+}
+
+// stillThere reports whether the folder that was shown is the one there now.
+func (s ShownFile) stillThere() bool {
+	now, err := fspath.LastingIdentity(s.Path)
+	return err == nil && s.Folder != "" && now == s.Folder
+}
+
+// holds reports whether file lies in the folder that was shown. Path is a real
+// place, so what a link in the folder leads to is not in it.
+func (s ShownFile) holds(file ShownFile) bool {
+	return confine.PathAtOrUnder(file.Path, s.Path) && s.stillThere()
 }
 
 // ShownAction is what an approval showed beyond its reasons. It is taken before
@@ -386,7 +435,7 @@ func (a ProposedAction) ActionFiles() []ActionFile {
 func ShowAction(action ProposedAction) ShownAction {
 	shown := ShownAction{AgentPolicy: slices.Clone(action.Mutations.AgentPolicy)}
 	for _, named := range action.ActionFiles() {
-		file := ShownFile{ActionFile: named, Revision: fspath.Revision(named.Path)}
+		file := ShowFile(named)
 		if !slices.Contains(shown.Files, file) {
 			shown.Files = append(shown.Files, file)
 		}
@@ -450,7 +499,7 @@ func WithOwnRevisions(files []ShownFile, written map[string]string) []ShownFile 
 		if !ok || file.Result != "" || file.Change != FileContent && file.Change != FileNamed {
 			continue
 		}
-		file.Revision = revision
+		file.Revision, file.Folder = revision, ""
 		if !slices.Contains(out, file) {
 			out = append(out, file)
 		}
@@ -462,7 +511,7 @@ func WithOwnRevisions(files []ShownFile, written map[string]string) []ShownFile 
 // file: one it reads there, or one it creates. Replacing or removing a file that
 // exists is another question, because the card did not show that file.
 func (s ShownFile) isFolderOver(file ShownFile) bool {
-	return s.Result == "" && (s.Revision == fspath.FolderRevision || s.Revision == fspath.AbsentRevision) &&
+	return s.Result == "" && (s.Revision == fspath.FolderRevision && s.stillThere() || s.Revision == fspath.AbsentRevision) &&
 		s.Path != file.Path && confine.PathAtOrUnder(file.Path, s.Path) &&
 		(file.Change == FileRead || file.Revision == fspath.AbsentRevision)
 }
@@ -477,7 +526,7 @@ func (s ShownFile) covers(file ShownFile, onlyReads bool) bool {
 	if onlyReads {
 		return s.Path == file.Path && (s.Change == FileRead || s.Change == FileNamed)
 	}
-	if s.Path != file.Path || s.Revision != file.Revision || file.RecoveryLoss && !s.RecoveryLoss {
+	if s.Path != file.Path || s.Revision != file.Revision || !inFolder && s.Revision == fspath.FolderRevision && !s.stillThere() || file.RecoveryLoss && !s.RecoveryLoss {
 		return false
 	}
 	switch {
@@ -505,9 +554,9 @@ func (inv ActionInvocation) CallFolderFor(named string) (string, bool) {
 		if strings.TrimSpace(target.Named) != named || target.Change == FileRead {
 			continue
 		}
-		file := ShownFile{ActionFile: target, Revision: fspath.Revision(target.Path)}
+		file := ShowFile(target)
 		for _, own := range inv.CallFiles {
-			folder := ShownFile{ActionFile: own, Revision: fspath.Revision(own.Path)}
+			folder := ShowFile(own)
 			if folder.isFolderOver(file) && folder.covers(file, false) {
 				return folder.Path, true
 			}
@@ -611,12 +660,17 @@ func (review *CurrentActionReview) coversReasons(result *ApprovalResult) bool {
 }
 
 // coversCommand reports whether only rules about the command itself ask, and it
-// was answered. They concern no file, so the answer holds for each one a stage
-// changes; a rule about a program holds for the files its card showed. A
-// detection that names files is about those files, and an answered one is only in
-// the review of the stage that its card showed.
+// was answered. A rule of the person about the command concerns no file, so its
+// answer holds for each one a stage changes. A rule about a program holds for the
+// files its card showed, and a detection for those and for what lies in a folder
+// among them.
 func (review *CurrentActionReview) coversCommand(result *ApprovalResult) bool {
 	if len(result.MatchedRules) == 0 && slices.Contains(result.Decision.Gates(), api.GateUserRule) {
+		return false
+	}
+	if slices.Contains(result.Decision.Gates(), api.GateAuthorityMisuse) && slices.ContainsFunc(result.Shown.Files, func(file ShownFile) bool {
+		return !slices.ContainsFunc(review.Shown.Files, func(shown ShownFile) bool { return shown.covers(file, false) || shown.holds(file) })
+	}) {
 		return false
 	}
 	return !slices.ContainsFunc(result.Decision.Gates(), func(asks api.ApprovalGate) bool {

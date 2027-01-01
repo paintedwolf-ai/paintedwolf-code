@@ -70,19 +70,16 @@ func fileSecretDestination(path string) (id, label string) {
 	return "file:" + path, "Local file: " + path
 }
 
-// checkManagedWriteLegacyDenials honors explicit legacy tool denials (such as
+// checkSecretWriteDenials honors explicit legacy tool denials (such as
 // deny: [write], deny: [edit], or deny: [jq_edit]) so portable command access
 // cannot turn a denied secret mutation into an allowed one.
-func checkManagedWriteLegacyDenials(
+func checkSecretWriteDenials(
 	ctx context.Context,
 	meta *Metadata,
 	profileID string,
 	bound toolcontract.BoundOperation,
-	req *tools.FileSecretWriteRequest,
+	writeTools []string,
 ) error {
-	if req == nil || len(req.LegacyDeniedTools) == 0 {
-		return nil
-	}
 	inv := bound.Invocation()
 	failClosed := func(toolName, reason string) error {
 		return &toolrejection.ToolReject{
@@ -91,8 +88,8 @@ func checkManagedWriteLegacyDenials(
 			OwnerRef:     bound.Definition().ReadOnlyFacts().Contract.Owner,
 			Data: map[string]any{
 				"tool":              toolName,
-				"command":           req.Command,
-				"native_command":    req.Command,
+				"command":           bound.Command(),
+				"native_command":    bound.Command(),
 				"profile":           profileID,
 				"reason":            reason,
 				"source_start_byte": inv.Span.StartByte,
@@ -104,15 +101,15 @@ func checkManagedWriteLegacyDenials(
 		}
 	}
 	if meta == nil || meta.policy == nil {
-		return failClosed(req.LegacyDeniedTools[0], "explicit_tool_denial_unavailable")
+		return failClosed(writeTools[0], "explicit_tool_denial_unavailable")
 	}
 	checker, ok := meta.policy.(interface {
 		ExplicitToolDenied(context.Context, string, string) (bool, error)
 	})
 	if !ok {
-		return failClosed(req.LegacyDeniedTools[0], "explicit_tool_denial_unavailable")
+		return failClosed(writeTools[0], "explicit_tool_denial_unavailable")
 	}
-	for _, legacyTool := range req.LegacyDeniedTools {
+	for _, legacyTool := range writeTools {
 		denied, err := checker.ExplicitToolDenied(ctx, profileID, legacyTool)
 		if err != nil {
 			return err
@@ -135,18 +132,23 @@ func managedFileWriteResolver(secrets *Secrets) tools.FileSecretWriteResolver {
 		for i, id := range req.ReferenceIDs {
 			operands["ref_"+strconv.Itoa(i)] = secretmatch.ReferenceToken(id)
 		}
+		place, screened := secretcap.TextFragment, req.LineOriented
+		if req.Text != nil {
+			operands["text"], place, screened = req.Text.Text, req.Text.Place, true
+		}
 		resolution, err := secrets.secretResolver(ctx, operands, secretcap.ResolveContext{
 			ProjectID:     strings.TrimSpace(tc.Identity.ProjectID),
 			ChatSessionID: tc.ChatSessionID(),
 			SessionID:     strings.TrimSpace(tc.Identity.SessionID),
 			ToolName:      strings.TrimSpace(req.Command),
 			ToolCallID:    tc.Identity.ToolCallID,
+			Derived:       tc.Effects.DerivedTexts,
 		})
 		if err != nil {
 			return nil, secretReferenceReject(err)
 		}
-		if req.LineOriented {
-			if misplaced := resolution.Misplaced(operands, secretcap.TextFragment); misplaced != nil {
+		if screened {
+			if misplaced := resolution.Misplaced(operands, place); misplaced != nil {
 				resolution.Withhold(ctx)
 				resolution.Finish(ctx)
 				return nil, misplacedSecretReject(req.Command, misplaced)

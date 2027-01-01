@@ -1,0 +1,19 @@
+# row_change — approval explanation registry entry.
+# Enriched by ./task codegen:approval-explanations
+
+approval_explanations:
+    row_change:
+        tool: row_change
+        tier_hint: reversible
+        what_changes: '{{ action_label }}.'
+        who_affected: This chat and its workers.
+        if_wrong: '{% if if_wrong %}{{ if_wrong }}{% else %}Only what this app has noted for the chat is changed. None of your files are.{% endif %}'
+        allow_line: this action
+        scenarios:
+            - id: notes
+              vars:
+                action_label: Add an item to the plan
+            - id: work
+              vars:
+                action_label: Start a worker
+                if_wrong: The worker does work that you did not want.

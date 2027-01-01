@@ -17,7 +17,7 @@ func TestBuildSourceInvocationRecordsAndReadsOneDurableHistory(t *testing.T) {
 	t.Setenv("LYCAON_API_TOKEN", "test-source-ports")
 	app, err := Build(t.Context(), testBuildConfig(t, configlayout.FindModuleRoot()))
 	testutil.FailErr(t, "build source graph", err)
-	t.Cleanup(func() { _ = app.Close() })
+	closeApp(t, app)
 	testdbseed.InsertProjectRoot(t, app.DB, testdbseed.DefaultProjectID, t.TempDir())
 	sess, err := app.Sessions.Store.Sessions.Create(t.Context(), wire.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID, Posture: wire.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create source session", err)

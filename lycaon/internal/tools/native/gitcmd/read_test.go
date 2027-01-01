@@ -10,11 +10,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/fileclone"
@@ -509,6 +511,48 @@ func TestResolveSkipsGlobalOptions(t *testing.T) {
 	}
 }
 
+// The runner, the reach that texts are written from, and the read door name the
+// same command for every catalog name that extends a shorter one.
+func TestEveryReaderTakesTheLongestGitName(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	catalog, err := toolcontract.ReadOnlyLanguageV1()
+	testutil.FailErr(t, "load the command catalog", err)
+	longer := 0
+	for _, spec := range catalog.Commands {
+		words := strings.Fields(spec.Name)
+		if len(words) < 3 {
+			continue
+		}
+		longer++
+		shorter := strings.Join(words[:2], " ")
+		for _, tc := range []struct {
+			argv []string
+			want string
+		}{
+			{words, spec.Name},
+			{slices.Concat([]string{"git", "-C", "sub", "--no-pager"}, words[1:]), spec.Name},
+			{[]string{"git", words[1], "--", words[2]}, shorter},
+		} {
+			if got, _ := h.owners.Resolve(argvFields(tc.argv)); got != tc.want {
+				t.Errorf("the runner reads %v as %q, want %q", tc.argv, got, tc.want)
+			}
+			if got, ok := commandmode.Resolve(t.Context(), tc.argv); ok && got.Command != tc.want || !ok && tc.want == spec.Name {
+				t.Errorf("the reach reads %v as %q (%t), want %q", tc.argv, got.Command, ok, tc.want)
+			}
+		}
+		if got, _ := h.owners.Resolve(argvFields([]string{"git", words[1], "-C", "sub", words[2]})); got == spec.Name {
+			t.Errorf("an option inside the name still reads as %q", got)
+		}
+		if got := git.ReadForm(words[1:]); got != spec.ReadsOnly() {
+			t.Errorf("the read door admits %s = %t, want %t", spec.Name, got, spec.ReadsOnly())
+		}
+	}
+	if longer == 0 {
+		t.Fatal("the catalog has no name of three words")
+	}
+}
+
 func TestStreamBoundRefuses(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
@@ -538,7 +582,7 @@ func TestWriteLegWorkerGitFormsRequireTheirManagedView(t *testing.T) {
 		result := h.exec(argv...)
 		refusedAsPrecondition(t, result)
 		reject := toolrejection.AsToolReject(result.err)
-		if reject.Data["reason"] != "git_view_unavailable" || reject.Data["git_view_unavailable"] != true {
+		if reject.Data["reason"] != string(git.RefusedGitViewUnavailable) {
 			t.Fatalf("%v refusal missing managed-view reason: %+v", argv, reject.Data)
 		}
 	}

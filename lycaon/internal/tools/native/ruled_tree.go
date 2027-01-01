@@ -61,6 +61,11 @@ func ReviewRuledChanges(ctx context.Context, tc tools.ToolContext, memory *toolc
 		}
 		if err = r.add(ctx, change.From.Abs, change.To, info); err == nil && info != nil && info.IsDir() && change.Whole {
 			err = r.walk(ctx, change.From.EffectLocation(), change.From.Abs, change.To)
+			if err == nil && change.Op != api.SourceChangeOpCreate && (r.sources.AsksWhole(change.From.Abs) || r.targets.AsksWhole(change.To)) {
+				// The step that takes the folder is reviewed as a change of the
+				// folder, so this card names it with its files.
+				err = r.take(ctx, change.From.Abs, change.To, info)
+			}
 		}
 		if errors.Is(err, errRuleDenies) {
 			break
@@ -180,6 +185,11 @@ func (r *ruledReview) add(ctx context.Context, from, to string, info os.FileInfo
 		r.changes, r.denied = []tools.FileChange{r.change(from, to, info)}, &rule
 		return errRuleDenies
 	}
+	return r.take(ctx, from, to, info)
+}
+
+// take puts an entry on the card and opens it for the steps after the answer.
+func (r *ruledReview) take(ctx context.Context, from, to string, info os.FileInfo) error {
 	release, err := r.memory.ReserveProgramState(ctx, int64(1024+2*(len(from)+len(to))))
 	if err != nil {
 		return err

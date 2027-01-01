@@ -68,6 +68,7 @@ export const APPROVALS_COPY = {
         process: "Programs this chat runs can keep or forward it.",
         service: "This service receives it.",
         model_provider: "The AI provider receives it.",
+        comparison: "Nobody receives it. The command learns whether it matches.",
       },
     },
     elevated: {
@@ -84,6 +85,7 @@ export const APPROVALS_COPY = {
       runCommand: "Run command",
       useTool: (tool: string) => `Use ${tool}`,
       applyChanges: "Apply changes",
+      restoreVersion: "Restore an earlier version",
       /** A checkpoint kind this version cannot show. */
       unknown: "Review a request",
     },
@@ -117,6 +119,7 @@ export const APPROVALS_COPY = {
       service: "service",
       process: "destinations not observed",
       file: "file",
+      comparison: "only the answer leaves",
     } as const satisfies Record<ApprovalSecretDestinationKind, string>,
     /** Host presentation.command when the subject is a path/host/secret, not the argv. */
     causedByLabel: "From",
@@ -265,6 +268,13 @@ export const APPROVALS_COPY = {
         expired: "Edit timed out",
         canceled: "Edit canceled by stop",
         pending: "Edit review",
+      },
+      version_restore: {
+        approved: "Restore approved",
+        rejected: "Restore rejected",
+        expired: "Restore timed out",
+        canceled: "Restore canceled by stop",
+        pending: "Needs approval",
       },
       fallback: {
         approved: "Approved",

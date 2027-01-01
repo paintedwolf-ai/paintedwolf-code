@@ -48,14 +48,14 @@ func TestResultChangesNotAdmittedRoutesMatchAdmittedOperations(t *testing.T) {
 	var coordCell oarproducers.AuthCell
 	var foundCell bool
 	for _, c := range selectBoundedWorkerRejectionCells(cells) {
-		if c.Role == "coordinator" && slices.Contains(c.Auth.Offered, "worker_cancel") && slices.Contains(c.Auth.Offered, "pack_board") {
+		if c.Role == "coordinator" && writesRow(c.Auth.Reader, "workers_stop") {
 			coordCell = c
 			foundCell = true
 			break
 		}
 	}
 	if !foundCell {
-		t.Fatal("no coordinator AuthCell with worker_cancel and pack_board")
+		t.Fatal("no coordinator that can stop a worker")
 	}
 
 	workerCases := []struct {
@@ -73,15 +73,7 @@ func TestResultChangesNotAdmittedRoutesMatchAdmittedOperations(t *testing.T) {
 		{"closed", workerstate.Facts{Closed: true, Latest: &workerstate.Round{Settled: true, Reported: true}}, false},
 	}
 
-	opTools := []struct {
-		op   workerstate.Operation
-		tool string
-	}{
-		{workerstate.OpPreview, "preview_overlay"},
-		{workerstate.OpPromote, "promote_overlay"},
-		{workerstate.OpReject, "reject_overlay"},
-		{workerstate.OpShelve, "shelve_overlay"},
-	}
+	ops := []workerstate.Operation{workerstate.OpPreview, workerstate.OpPromote, workerstate.OpReject, workerstate.OpShelve}
 
 	for _, wc := range workerCases {
 		view := workerstate.Derive(wc.facts)
@@ -98,13 +90,13 @@ func TestResultChangesNotAdmittedRoutesMatchAdmittedOperations(t *testing.T) {
 					PromotionInFlight:   inFlight,
 				}
 				admitted := workerstate.DeriveResult(wc.facts, rf)
-				for _, ot := range opTools {
-					if slices.Contains(admitted, ot.op) {
+				for _, op := range ops {
+					if slices.Contains(admitted, op) {
 						continue
 					}
 					ref := &workerops.Refusal{
 						Worker:        "parser-fix",
-						Op:            ot.op,
+						Op:            op,
 						View:          view,
 						ChangedResult: "result-1",
 						ResultScoped:  true,
@@ -112,14 +104,14 @@ func TestResultChangesNotAdmittedRoutesMatchAdmittedOperations(t *testing.T) {
 						ResultFacts:   rf,
 					}
 					var reject *toolrejection.ToolReject
-					if !errors.As(worker.ToolRejectFromError(ot.tool, "parser-fix", "", ref, "result-1"), &reject) || reject.Code != policycode.ResultChangesNotAdmitted {
-						t.Fatalf("state=%s change=%s inFlight=%v op=%s: producer did not emit RESULT_CHANGES_NOT_ADMITTED: %v", view.State, change, inFlight, ot.op, reject)
+					if !errors.As(worker.ToolRejectFromError("command", "parser-fix", "", ref, "result-1"), &reject) || reject.Code != policycode.ResultChangesNotAdmitted {
+						t.Fatalf("state=%s change=%s inFlight=%v op=%s: producer did not emit RESULT_CHANGES_NOT_ADMITTED: %v", view.State, change, inFlight, op, reject)
 					}
-					obs := harness.ObserveRejectedTool(ctx, coordCell, ot.tool, map[string]any{"overlay_id": "result-1"}, reject)
+					obs := harness.ObserveRejectedTool(ctx, coordCell, "command", nil, reject)
 					if strings.TrimSpace(obs.HostActions) == "" {
-						t.Fatalf("state=%s change=%s inFlight=%v op=%s: RESULT_CHANGES_NOT_ADMITTED rendered no host actions", view.State, change, inFlight, ot.op)
+						t.Fatalf("state=%s change=%s inFlight=%v op=%s: RESULT_CHANGES_NOT_ADMITTED rendered no host actions", view.State, change, inFlight, op)
 					}
-					label := fmt.Sprintf("RESULT_CHANGES_NOT_ADMITTED/%s/%s/inFlight=%v/%s", wc.name, change, inFlight, ot.op)
+					label := fmt.Sprintf("RESULT_CHANGES_NOT_ADMITTED/%s/%s/inFlight=%v/%s", wc.name, change, inFlight, op)
 					if viols := checkClaimsOnce(s, label, obs.HostActions, coordCell.Auth, coordCell.Mode, coordCell.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, nil, false); len(viols) > 0 {
 						t.Errorf("%s: claim violations: %v", label, viols)
 					}
@@ -129,20 +121,20 @@ func TestResultChangesNotAdmittedRoutesMatchAdmittedOperations(t *testing.T) {
 					// is in flight, the worker is not closed/recovering, and a later
 					// round is unsettled.
 					wantStop := !wc.facts.Closed && wc.facts.Recovery == workerstate.NoRecovery && !inFlight && wc.laterUnsettled &&
-						((ot.op == workerstate.OpReject && (change == workerstate.ResultChangeOpen || change == workerstate.ResultChangeShelved)) ||
-							(ot.op == workerstate.OpShelve && change == workerstate.ResultChangeOpen))
+						((op == workerstate.OpReject && (change == workerstate.ResultChangeOpen || change == workerstate.ResultChangeShelved)) ||
+							(op == workerstate.OpShelve && change == workerstate.ResultChangeOpen))
 
-					offersCancel := strings.Contains(obs.HostActions, "worker_cancel")
-					offersAnswer := strings.Contains(obs.HostActions, "answer_decision")
+					offersCancel := strings.Contains(obs.HostActions, "UPDATE workers")
+					offersAnswer := strings.Contains(obs.HostActions, "decision_answers")
 
 					if wantStop && !offersCancel {
-						t.Errorf("%s: expected worker_cancel route, got: %s", label, obs.HostActions)
+						t.Errorf("%s: expected the stop of the worker, got: %s", label, obs.HostActions)
 					}
 					if !wantStop && offersCancel {
-						t.Errorf("%s: unexpectedly offered worker_cancel for %s on %s result: %s", label, ot.op, change, obs.HostActions)
+						t.Errorf("%s: unexpectedly offered the stop for %s on %s result: %s", label, op, change, obs.HostActions)
 					}
 					if offersAnswer {
-						t.Errorf("%s: unexpectedly offered answer_decision (answering never unblocks %s): %s", label, ot.op, obs.HostActions)
+						t.Errorf("%s: unexpectedly offered an answer (answering never unblocks %s): %s", label, op, obs.HostActions)
 					}
 				}
 			}

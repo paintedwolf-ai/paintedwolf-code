@@ -143,7 +143,7 @@ func (m *Service) FormatDoomLoopReject(ctx context.Context, sessionID, tool stri
 	}
 	reject, blocked, err := m.Block(ctx, oar.AnchorToolRejected, sess, tool, args, func(gc *oar.GuardContext) error {
 		m.ObserveDeferredUnactivated(ctx, gc, sess.ID)
-		loopguard.ObserveDoomLoopRepeat(gc, count, tool, repeatedCode, args)
+		loopguard.ObserveDoomLoopRepeat(gc, count, tool, repeatedCode)
 		return nil
 	})
 	if err != nil {
@@ -244,8 +244,10 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 	ObservePageNavigationPending(gc, raised)
 	ObserveRelatedCheck(gc, raised)
 	ObserveDatabaseLimitedFiles(gc, raised)
+	ObserveCommandEndedWithTurn(gc, raised)
 	ObserveGitStashUnfinished(gc, raised)
 	ObserveUnlistedValue(gc, raised)
+	ObserveRowSecrets(gc, raised.RowSecrets)
 	var publication pythonPublication
 	if len(raised.PythonUnresolvedPlaces) > 0 {
 		publication.places, publication.display, publication.total = projectPythonReferencePlaces(raised.PythonUnresolvedPlaces)
@@ -258,7 +260,7 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 	ObserveGitChangeUnrecorded(gc, raised)
 	ObserveSourceParsingFeedback(gc, raised)
 	m.ObserveDeferredUnactivated(ctx, gc, sess.ID)
-	loopguard.ObserveDoomLoopWarn(gc, doomCompletionCountAfter, loopguard.DoomLoopMaxAttempts, tool, args)
+	loopguard.ObserveDoomLoopWarn(gc, doomCompletionCountAfter, loopguard.DoomLoopMaxAttempts, tool)
 	if run, pattern := m.fruitlessSearchRun(sess, tool, args); run > 0 {
 		loopguard.ObserveFruitlessSearch(gc, run, tool, pattern)
 	}

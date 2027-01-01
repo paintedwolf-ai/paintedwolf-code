@@ -459,9 +459,9 @@ func runCoordinatorTwoTurnProperties(
 				return rep, fmt.Errorf("claim violation on %s: %v", stB.ID, viols[0])
 			}
 		}
-		if err := verifyJobGuidanceActions(bundle.stock.Names, hostBlocksB, jobs, evalAuthB); err != nil {
+		if err := verifyJobGuidanceActions(hostBlocksB, jobs, evalAuthB); err != nil {
 			rep.FailedProperty = "turn_b_job_occurrence_obligation"
-			return rep, fmt.Errorf("state=%s instruction=command_output: %w", stB.ID, err)
+			return rep, fmt.Errorf("state=%s instruction=command_jobs: %w", stB.ID, err)
 		}
 		if occ == occNoJob {
 			rep.OmittedOutcome = true
@@ -548,12 +548,12 @@ func runWorkerTwoTurnProperties(
 			rep.FailedProperty = "worker_turn_b_claim_authority"
 			return rep, fmt.Errorf("worker claim violation on %s: %v", stB.ID, viols[0])
 		}
-		jobBlock := inject.RenderCommandJobsBlock(ctx, bundle.injRender, authB.Reader, authB.Schemas["wait"], "sess-fuzz-w", jobs, jobClock, "worker:"+stB.AgentID)
+		jobBlock := inject.RenderCommandJobsBlock(ctx, bundle.injRender, authB.Reader, "sess-fuzz-w", jobs, jobClock, "worker:"+stB.AgentID)
 		var blocks []string
 		if jobBlock != "" {
 			blocks = []string{jobBlock}
 		}
-		if err := verifyJobGuidanceActions(bundle.stock.Names, blocks, jobs, authB); err != nil {
+		if err := verifyJobGuidanceActions(blocks, jobs, authB); err != nil {
 			rep.FailedProperty = "worker_job_occurrence_obligation"
 			return rep, err
 		}
@@ -1579,6 +1579,7 @@ func runCompactionTwoTurnFuzzCheck(
 			ref:  "compaction/continuation-record",
 			occ: map[string]any{
 				"level": "summary", "summary_through_ord": 8, "through_ord": 10,
+				"unsummarized_from_ord": 9, "unsummarized_through_ord": 10,
 				"facts":     []string{"inspected main.go"},
 				"completed": []string{"read package"},
 				"reacquire": []string{"main.go (read#1)"},
@@ -1586,16 +1587,6 @@ func runCompactionTwoTurnFuzzCheck(
 					{"tool": "command", "message_id": "m-2"},
 				},
 			},
-		},
-		{
-			name: "recall-history-continuation",
-			ref:  "recall/history-continuation",
-			occ:  map[string]any{},
-		},
-		{
-			name: "recall-record-request",
-			ref:  "recall/record-request",
-			occ:  map[string]any{"through_ord": 10, "message_id": "m-3"},
 		},
 	}
 	tc := cases[itemSel%len(cases)]

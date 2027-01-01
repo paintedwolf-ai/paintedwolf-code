@@ -277,8 +277,10 @@ type argvBinding struct {
 }
 
 // global binds global-scope forms up to and including the subcommand words.
+// global reads the options before the subcommand, then its words, which stand
+// next to each other.
 func (b *argvBinding) global(subcommand []string) error {
-	for _, name := range subcommand {
+	for i, name := range subcommand {
 		for {
 			if b.index >= len(b.argv) {
 				return b.fail(policycode.CommandOperandInvalid, Field{Span: b.argv[len(b.argv)-1].Span}, "subcommand "+name)
@@ -288,7 +290,7 @@ func (b *argvBinding) global(subcommand []string) error {
 				b.index++
 				break
 			}
-			if !optionWord(word.Value) {
+			if i > 0 || !optionWord(word.Value) {
 				return b.fail(policycode.CommandOperandInvalid, word, "subcommand "+name)
 			}
 			if err := b.option(word, "global"); err != nil {

@@ -9214,17 +9214,23 @@ export interface components {
             ui_visibility?: components["schemas"]["ToolResultUiVisibility"];
             /** @description Producer-stated worker dispatch identity. */
             dispatch?: components["schemas"]["WorkerDispatch"];
-            /** @description What an instruct_worker call did. */
+            /** @description What an instruction to a worker did. */
             instruction?: components["schemas"]["WorkerInstructReceipt"];
             /** @description Producer-stated asynchronous or lifecycle completion fact. */
             completion?: components["schemas"]["ToolCompletion"];
             /** @description Report accepted against this worker job's observations and policy. */
             worker_report?: components["schemas"]["WorkerReportAcceptance"];
+            /** @description The applied record row that ended or parked the turn of this call. Absent when the turn goes on. */
+            turn_effect?: components["schemas"]["TurnEffect"];
             /** @description Transcript reads carry one summary and reference per recorded file edit, in order, in place of the edits' text. */
             file_edit_previews?: components["schemas"]["FileEditPreview"][];
             promotion_previews?: components["schemas"]["FileEditPreview"][];
-            /** @description True when the call created, changed, moved or removed a file or folder, also when file_edits has no text change to show for it. Absent on a result stored before the host recorded it; file_edits and file_edits_omitted are then the only sign. */
+            /** @description True when the call created, changed, moved or removed a file or folder, also when file_edits has no text change to show for it. Changes in the chat's scratch folder do not count, so file_edits can list one while this is false. Absent when the host did not record it; file_edits and file_edits_omitted are then the only sign, unless files_changed_unknown is set. */
             files_changed?: boolean;
+            /** @description True when the call may have changed files and its own record of that is lost, such as after a stop of the host. Absent otherwise. */
+            files_changed_unknown?: boolean;
+            /** @description Relations of the records database in which the call changed a record, such as plan. Absent when it changed none, and for a result stored before the host recorded it. */
+            records_changed?: string[];
             /** @description Text changes the call made, one per file, from the text before its first write to the text after its last, in the order the files were first written. */
             file_edits?: components["schemas"]["FileEditSnapshot"][];
             /** @description Further text changes the call made that file_edits does not hold because the result reached its bound. Source history holds them. */
@@ -9576,7 +9582,7 @@ export interface components {
         /** @enum {string} */
         WorkerSummaryStatus: "complete" | "partial" | "failed" | "canceled" | "held" | "open" | "needs_decision";
         /**
-         * @description Machine class on worker request_decision — never inferred from stderr prose
+         * @description Machine class on a worker's question — never inferred from stderr prose
          * @enum {string}
          */
         WorkerBlockerClass: "decision" | "checkpoint" | "sandbox";
@@ -11187,8 +11193,8 @@ export interface components {
          */
         WorkerPromotePathOutcome: "clean" | "conflict" | "applied" | "dropped";
         /**
-         * @description Language-agnostic conflict classification on preview_overlay /
-         *     promote_overlay path_status and conflict_digest. line_shift — high
+         * @description Language-agnostic conflict classification on
+         *     path_status and conflict_digest. line_shift — high
          *     hunk_count from offset drift after siblings landed. overlapping_edit —
          *     few hunks with distinct primary vs branch bodies. artifact — binary or
          *     opaque bytes; host proposes drop.
@@ -11196,7 +11202,7 @@ export interface components {
          */
         WorkerPromoteConflictTier: "line_shift" | "overlapping_edit" | "artifact";
         /**
-         * @description Host-resolved merge intent for promote_overlay resolutions and
+         * @description Host-resolved merge intent for the resolutions of a landing and
          *     ready_resolutions entries.
          * @enum {string}
          */
@@ -11245,7 +11251,7 @@ export interface components {
             base_delta?: string;
             conflict_tier?: components["schemas"]["WorkerPromoteConflictTier"];
         };
-        /** @description Compact worker goal excerpt returned by preview_overlay. */
+        /** @description Compact worker goal excerpt beside the changes of a result. */
         WorkerOverlayIntent: {
             summary?: string;
             /** @description Optional worker focus hints. They do not filter promotion. */
@@ -11257,7 +11263,7 @@ export interface components {
             status: components["schemas"]["WorkerMergeStatus"];
             conflicts?: string[];
         };
-        /** @description The promote_overlay and preview_overlay tool result. */
+        /** @description What landing a result did or would do. */
         WorkerMergeResult: {
             /** @description The result these changes belong to. */
             result_handle: string;
@@ -11602,7 +11608,7 @@ export interface components {
         PendingFeedback: {
             /** @description Route key and stable identity for the pending input. */
             phase_id: string;
-            /** @description Card question (ask_user one decision; markdown OK; host-capped at 800 code points so the prompt fits the 12rem composer-dock prompt area). */
+            /** @description Card question (one decision; markdown OK; host-capped at 800 code points so the prompt fits the 12rem composer-dock prompt area). */
             prompt: string;
             response_type?: components["schemas"]["FeedbackResponseType"];
             /** @description Choice options for single_choice/multi_choice asks. */
@@ -12810,7 +12816,7 @@ export interface components {
         WorkflowFeedbackMeta: {
             /** @description The workflow phase that asked; absent for a worker's decision */
             phase_id?: string;
-            /** @description Card question shown to the user. ask_user: one decision (prefer choice options); markdown OK for brief context; host-capped at 800 Unicode code points so the prompt fits the 12rem composer-dock prompt area without scrolling. */
+            /** @description Card question shown to the user: one decision (prefer choice options); markdown OK for brief context; host-capped at 800 Unicode code points so the prompt fits the 12rem composer-dock prompt area without scrolling. */
             prompt: string;
             response_type: components["schemas"]["FeedbackResponseType"];
             options?: string[];
@@ -13150,7 +13156,8 @@ export interface components {
             evidence_policy: components["schemas"]["InvocationEvidencePolicy"];
             recovery_policy: components["schemas"]["InvocationRecoveryPolicy"];
             status: components["schemas"]["InvocationStatus"];
-            invoked: boolean;
+            /** @description Whether the tool ran. Null means the host does not know, because the call was interrupted after it was given to the tool. */
+            invoked: boolean | null;
             evidence: components["schemas"]["InvocationEvidence"];
             failure?: components["schemas"]["InvocationFailure"];
             isolation?: components["schemas"]["InvocationIsolation"];
@@ -13347,6 +13354,21 @@ export interface components {
             worker_id: string;
             report: components["schemas"]["WorkerCompletionReport"];
             grounding: components["schemas"]["CitationGrounding"];
+        };
+        /**
+         * @description What an applied record row did to the turn of the call that wrote it.
+         * @enum {string}
+         */
+        TurnEffectKind: "ends" | "parks";
+        /** @description What an applied record row did to the turn of the call that wrote it. */
+        TurnEffect: {
+            kind: components["schemas"]["TurnEffectKind"];
+            /** @description Declared record operation that wrote the row. */
+            operation: string;
+            /** @description ID of the row. */
+            row_id?: string;
+            /** @description Worker job whose round the row ended or parked. Absent for the coordinator's own turn. */
+            job_id?: string;
         };
         /** @description Registered Git checkout that holds an edit outside the attached folders, with the attached folder that checkout mirrors and the file's path within it. */
         FileEditCheckout: {
@@ -13613,7 +13635,7 @@ export interface components {
              * @description Worker workspace key addressing the worker workspace.
              */
             workspace_key: string;
-            /** @description Worker session name (the board name, matching instruct_worker). */
+            /** @description Worker session name (the board name, as its instructions name it). */
             worker_name: string;
             /** Format: uuid */
             root_id: string;
@@ -13980,12 +14002,12 @@ export interface components {
          * @description Host-mediated outbound seam that raised the secret approval.
          * @enum {string}
          */
-        ApprovalSecretSurface: "web_search" | "fetch_url" | "http_request" | "mcp" | "model_request" | "visual_perception" | "command" | "terminal" | "file";
+        ApprovalSecretSurface: "web_search" | "fetch_url" | "http_request" | "mcp" | "model_request" | "visual_perception" | "command" | "terminal" | "file" | "comparison";
         /**
-         * @description Who receives the value. `model_provider` is the configured AI provider and the model reads the send; `service` is an external destination the host addresses by URL; `process` is a local process whose onward destinations this app does not observe; `file` is a local file on disk.
+         * @description Who receives the value. `model_provider` is the configured AI provider and the model reads the send; `service` is an external destination the host addresses by URL; `process` is a local process whose onward destinations this app does not observe; `file` is a local file on disk; `comparison` is nobody: the host compares the value and the command gets only the answer.
          * @enum {string}
          */
-        ApprovalSecretDestinationKind: "model_provider" | "service" | "process" | "file";
+        ApprovalSecretDestinationKind: "model_provider" | "service" | "process" | "file" | "comparison";
         /** @description Reviewed handoff identity. It does not assert onward delivery or authentication. */
         ApprovalSecretRecipient: {
             label: string;
@@ -14172,10 +14194,10 @@ export interface components {
             references: components["schemas"]["NavigationReference"][];
         };
         /**
-         * @description Lifecycle state of a worker's own copy of the project in a session family.
+         * @description Lifecycle state of a worker's own copy of the project in a session family. A worker in state none has no copy; its row holds only its scratch folder.
          * @enum {string}
          */
-        WorkerWorkspaceState: "preparing" | "recovering" | "volume_unavailable" | "ready" | "cleared" | "gone";
+        WorkerWorkspaceState: "preparing" | "recovering" | "volume_unavailable" | "ready" | "cleared" | "gone" | "none";
         WorkerWorkspaceRoot: {
             /** Format: uuid */
             captured_root_id: string;
@@ -15564,6 +15586,11 @@ export interface components {
              * @description The root chat the location belongs to.
              */
             session_id: string;
+            /**
+             * Format: uuid
+             * @description The worker whose row under Workers holds this location. Absent for a location in the outside section.
+             */
+            workspace_key?: string;
             /**
              * Format: uuid
              * @description The project's outside namespace, which addresses the location's files in source history.
@@ -17672,7 +17699,7 @@ export interface components {
         };
         /**
          * @description Files a worker job has changed on its own overlay. These have not landed
-         *     on the project roots — the coordinator lands them with promote_overlay,
+         *     on the project roots — the coordinator lands them,
          *     and only then do they appear on the project's change lens.
          */
         WorkerJobChangesResponse: {
@@ -17998,7 +18025,7 @@ export interface components {
             batch_id: string;
         };
         /**
-         * @description What a session is asking of the human, worst first. `needs_you` means the session is parked on a human answer — a pending checkpoint or an open ask latch — and cannot advance without one. A worker escalation is not in this class: `request_decision` is answered by the coordinator, so it is work in flight, not work waiting on a person. `finished` means an idle session whose newest turn completed after the person last read it: nothing is blocked, but a result is waiting. `running` means a turn is in flight. `error` means the last turn ended in a host failure. Sessions in none of these states are absent from the view — the idle majority is not attention.
+         * @description What a session is asking of the human, worst first. `needs_you` means the session is parked on a human answer — a pending checkpoint or an open ask latch — and cannot advance without one. A worker escalation is not in this class: a worker's question is answered by the coordinator, so it is work in flight, not work waiting on a person. `finished` means an idle session whose newest turn completed after the person last read it: nothing is blocked, but a result is waiting. `running` means a turn is in flight. `error` means the last turn ended in a host failure. Sessions in none of these states are absent from the view — the idle majority is not attention.
          * @enum {string}
          */
         AttentionClass: "needs_you" | "finished" | "running" | "error";
@@ -35948,6 +35975,8 @@ export type WorkerCompletionReport = components["schemas"]["WorkerCompletionRepo
 export type CitationGroundingCheckStatus = components["schemas"]["CitationGroundingCheckStatus"];
 export type CitationGroundingFinding = components["schemas"]["CitationGroundingFinding"];
 export type WorkerReportAcceptance = components["schemas"]["WorkerReportAcceptance"];
+export type TurnEffectKind = components["schemas"]["TurnEffectKind"];
+export type TurnEffect = components["schemas"]["TurnEffect"];
 export type FileEditCheckout = components["schemas"]["FileEditCheckout"];
 export type FileEditSource = components["schemas"]["FileEditSource"];
 export type FileEditReference = components["schemas"]["FileEditReference"];

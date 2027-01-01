@@ -63,7 +63,7 @@ func TestForgetSessionClearsEveryReleasedStore(t *testing.T) {
 
 	const sid = "sess-1"
 	progressStore := progresstest.New(t, sid)
-	progresstest.SeedRows(t, progressStore, sid, progress.RowSpec{Label: "task"})
+	progresstest.SeedRows(t, progressStore, sid, progresstest.Item{Label: "task"})
 	m.SetProgressStore(progressStore)
 	m.Coordinator.ProgressClosure.SetNames(closureTestNames{
 		"job-closure": {Worker: "fixture", Handle: "fixture#1"},

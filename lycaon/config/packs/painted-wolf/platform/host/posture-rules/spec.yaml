@@ -7,17 +7,17 @@ rules:
     when:
       session_is_agent_mode: true
       posture_is: spec
-      tool_is_state: true
+      proposes_workflow: true
     then:
       deny:
         code: SPEC_POSTURE_STATE_FORBIDDEN
         plan_milestone: handoff
-        message: write or edit the plan instead; state tracking tools are build-only
+        message: no other workflow starts while this plan is being written; write or edit the plan instead
 
   - id: spec_posture_disallowed_agent
     when:
       posture_is: spec
-      tool_names_agent: true
+      starts_worker: true
       disallowed_agent: true
     then:
       deny:
@@ -44,56 +44,60 @@ rules:
       deny:
         code: SPEC_POSTURE_DELEGATION_FORBIDDEN
         plan_milestone: handoff
-        message: hand off the approved plan first; until then only task starts workers
+        message: hand off the approved plan first; until then no planned work goes to workers
 
   - id: spec_posture_task_forbidden_awaiting_approval
     when:
       posture_is: spec
-      tool_is_task: true
+      starts_worker: true
       plan_awaiting_approval: true
     then:
       deny:
         code: SPEC_POSTURE_NOT_APPROVED
         plan_milestone: handoff
         min_required: obtain plan approval before dispatching workers
-        message: obtain plan approval before task() — approval gate still open
+        message: the plan is not approved yet, so no worker starts
 
   - id: spec_posture_pack_runner_forbidden
     when:
       posture_is: spec
+      starts_worker: true
       pack_runner_task: true
     then:
       deny:
         code: SPEC_POSTURE_IMPLEMENT_FORBIDDEN
         plan_milestone: handoff
-        message: hand off the approved plan before implementer Task
+        message: hand off the approved plan before a worker implements it
 
   - id: spec_posture_research_phase_skipped
     when:
       posture_is: spec
+      starts_worker: true
       research_task: true
       "phase_skipped:research": true
     then:
       deny:
         code: SPEC_POSTURE_PHASE_SKIPPED
         plan_milestone: research
-        message: Tier skips research — advance per phase path; do not spawn researchers
+        message: this plan skips research; go on with its next phase and start no worker for research
 
   - id: spec_posture_critic_phase_skipped
     when:
       posture_is: spec
+      starts_worker: true
       critic_task: true
       "phase_skipped:review": true
     then:
       deny:
         code: SPEC_POSTURE_PHASE_SKIPPED
         plan_milestone: critics
-        message: Tier skips critics — advance per phase path
+        message: this plan skips the critics; go on with its next phase
 
   - id: spec_posture_stub_required
     when:
       session_is_agent_mode: true
       posture_is: spec
+      starts_worker: true
       critic_task: true
       stub_invalid: true
     then:
@@ -105,6 +109,7 @@ rules:
   - id: spec_posture_research_required
     when:
       posture_is: spec
+      starts_worker: true
       critic_task: true
       research_required: true
       research_satisfied: false

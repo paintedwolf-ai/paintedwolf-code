@@ -3,252 +3,153 @@
 package toolcontract
 
 var compiledContracts = map[string]Contract{
-	"answer_decision":                {Owner: "worker_decisions", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: 0, AskAllowed: true},
-	"ask_user":                       {Owner: "checkpoints", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: 0, AskAllowed: true},
-	"capture_page":                   {Owner: "browser", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityLoopbackConnect, FileChangeWhenArg: "download_dir"},
-	"chmod":                          {Owner: "filesystem", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true},
-	"chown":                          {Owner: "filesystem", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true},
-	"command":                        {Owner: "processes", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityHostResource | CapabilitySocket | CapabilityDirectIP | CapabilityProcessControl | CapabilityCredentialStore | CapabilityHostExecution | CapabilityLocalListen | CapabilityLoopbackConnect | CapabilityTerminalCapture | CapabilityWriteRoot | CapabilityReadPath | CapabilityPackageExecution, AskAllowed: true, SecretReferenceSurface: SecretSurfaceCommand},
-	"command_output":                 {Owner: "processes", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEphemeralControl, Capabilities: 0, AskAllowed: true},
-	"complete_leg":                   {Owner: "workers", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderTerminal, Lifecycle: LifecycleDBTransaction, Capabilities: 0, AskAllowed: true, SessionScope: SessionScopeWorkerChild},
-	"copy":                           {Owner: "filesystem", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true},
-	"delete":                         {Owner: "filesystem", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true},
-	"diff":                           {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true},
-	"extract_archive":                {Owner: "filesystem", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true},
-	"fanout_plan":                    {Owner: "blueprints", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: 0, AskAllowed: true},
-	"fetch_url":                      {Owner: "web_research", Reversibility: ReversibilityRecoverable, Batch: BatchShared, BatchConcurrencyLimit: 4, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: 0, AskAllowed: true},
-	"find":                           {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true, PaginatedArguments: []string{"offset", "max_results"}},
-	"git_blame":                      {Owner: "git", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true},
-	"git_branches":                   {Owner: "git", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true},
-	"git_checkout":                   {Owner: "git", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, SessionScope: SessionScopeAddressed, BoundedInProcess: true},
-	"git_commit":                     {Owner: "git", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: 0, BoundedInProcess: true},
-	"git_compare":                    {Owner: "git", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true},
-	"git_diff":                       {Owner: "git", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true, PaginatedArguments: []string{"offset", "limit", "paths"}},
-	"git_log":                        {Owner: "git", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true},
-	"git_merge":                      {Owner: "git", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, SessionScope: SessionScopeAddressed, BoundedInProcess: true},
-	"git_ref":                        {Owner: "git", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true},
-	"git_restore":                    {Owner: "git", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true},
-	"git_show":                       {Owner: "git", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true},
-	"git_stash":                      {Owner: "git", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, SessionScope: SessionScopeAddressed, BoundedInProcess: true},
-	"git_stash_list":                 {Owner: "git", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true},
-	"git_status":                     {Owner: "git", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true, PaginatedArguments: []string{"offset", "limit", "paths"}},
-	"grep":                           {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true, PaginatedArguments: []string{"offset", "max_matches"}},
-	"http_request":                   {Owner: "outbound_http", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityDirectIP | CapabilityLoopbackConnect, SocketArg: "unix_socket", SecretReferenceSurface: SecretSurfaceHTTPRequest},
-	"instruct_worker":                {Owner: "workers", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDurableJob, Capabilities: 0, AskAllowed: true},
-	"jq":                             {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true, PaginatedArguments: []string{"offset", "limit"}},
-	"list_dir":                       {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true, PaginatedArguments: []string{"offset", "max_entries"}},
-	"measure_page":                   {Owner: "browser", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityLoopbackConnect},
-	"message_coordinator":            {Owner: "workers", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: 0, AskAllowed: true, SessionScope: SessionScopeWorkerChild},
-	"mkdir":                          {Owner: "filesystem", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true},
-	"move":                           {Owner: "filesystem", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true},
-	"pack_board":                     {Owner: "board", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, AskAllowed: true},
-	"page_act":                       {Owner: "browser", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: 0},
-	"page_close":                     {Owner: "browser", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEphemeralControl, Capabilities: 0},
-	"page_open":                      {Owner: "browser", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityLoopbackConnect},
-	"page_snapshot":                  {Owner: "browser", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: 0},
-	"plan_from_blueprint":            {Owner: "blueprints", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: 0},
-	"preview_overlay":                {Owner: "worker_merge", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0},
-	"process_list":                   {Owner: "processes", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0},
-	"process_signal":                 {Owner: "processes", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: 0},
-	"promote_overlay":                {Owner: "worker_merge", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleJournaledMutation, Capabilities: 0, LandsWorkerFiles: true},
-	"python":                         {Owner: "processes", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: 0, AskAllowed: true, DisplayOnlyArgs: []string{"purpose"}},
-	"read":                           {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true, PaginatedArguments: []string{"offset", "limit", "symbol", "ranges"}},
-	"read_findings":                  {Owner: "findings", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, AskAllowed: true},
-	"read_review":                    {Owner: "board", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, AskAllowed: true},
-	"recall":                         {Owner: "sessions", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, AskAllowed: true},
-	"record_finding":                 {Owner: "findings", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: 0, AskAllowed: true},
-	"reject_overlay":                 {Owner: "worker_merge", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: 0},
-	"render_view":                    {Owner: "visual", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: 0, FileChangeWhenArg: "dest"},
-	"request_decision":               {Owner: "checkpoints", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderTerminal, Lifecycle: LifecycleDBTransaction, Capabilities: 0, AskAllowed: true, SessionScope: SessionScopeWorkerChild},
-	"request_tools":                  {Owner: "tool_surface", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEphemeralControl, Capabilities: 0, AskAllowed: true, SurveyNeutral: true},
-	"restore_version":                {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true},
-	"scan_compare":                   {Owner: "scans", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, AskAllowed: true},
-	"scan_list":                      {Owner: "scans", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, AskAllowed: true},
-	"scan_pack":                      {Owner: "scans", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDurableJob, Capabilities: 0},
-	"scan_query":                     {Owner: "scans", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, AskAllowed: true},
-	"scan_summary":                   {Owner: "scans", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, AskAllowed: true},
-	"secret_generate":                {Owner: "secrets", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: 0},
-	"secret_list":                    {Owner: "secrets", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, AskAllowed: true},
-	"secret_revoke":                  {Owner: "secrets", Reversibility: ReversibilityIrreversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: 0},
-	"shelve_overlay":                 {Owner: "worker_merge", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: 0},
-	"skills_read":                    {Owner: "skills", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, AskAllowed: true},
-	"source_history":                 {Owner: "source_ledger", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, AskAllowed: true},
-	"stat":                           {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true},
-	"state_start":                    {Owner: "workflow_state", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: 0},
-	"submit_verdict":                 {Owner: "workflow_verdicts", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: 0},
-	"task":                           {Owner: "workers", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDurableJob, Capabilities: 0, AskAllowed: true},
-	"terminal_close":                 {Owner: "terminals", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEphemeralControl, Capabilities: 0},
-	"terminal_open":                  {Owner: "terminals", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityHostResource | CapabilitySocket | CapabilityLocalListen | CapabilityLoopbackConnect | CapabilityWriteRoot | CapabilityReadPath | CapabilityPackageExecution, SecretReferenceSurface: SecretSurfaceTerminal},
-	"terminal_read":                  {Owner: "terminals", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEphemeralControl, Capabilities: 0},
-	"terminal_send":                  {Owner: "terminals", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEphemeralControl, Capabilities: CapabilityHeldTerminalInput, SecretReferenceSurface: SecretSurfaceTerminal, KeystrokeArg: "input"},
-	"terminal_snapshot":              {Owner: "terminals", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEphemeralControl, Capabilities: 0},
-	"update_progress":                {Owner: "progress", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: 0, AskAllowed: true, SurveyNeutral: true},
-	"view_image":                     {Owner: "visual", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0},
-	"view_video":                     {Owner: "visual", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0},
-	"wait":                           {Owner: "loop_wake", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderTerminal, Lifecycle: LifecycleDBTransaction, Capabilities: CapabilityLoopbackConnect, AskAllowed: true},
-	"watch":                          {Owner: "watches", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: CapabilityLoopbackConnect, AskAllowed: true},
-	"watch_control":                  {Owner: "watches", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: 0, AskAllowed: true},
-	"wc":                             {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true},
-	"web_search":                     {Owner: "web_research", Reversibility: ReversibilityRecoverable, Batch: BatchShared, BatchConcurrencyLimit: 4, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: 0, AskAllowed: true},
-	"worker_cancel":                  {Owner: "workers", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: 0, AskAllowed: true},
-	"worker_history":                 {Owner: "workers", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, AskAllowed: true},
-	"workflow_advance":               {Owner: "workflows", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: 0, AskAllowed: true},
-	"workflow_catalog_summaries":     {Owner: "workflows", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, AskAllowed: true},
-	"workflow_compose":               {Owner: "workflows", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: 0},
-	"workflow_compose_from_template": {Owner: "workflows", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: 0},
-	"workflow_persist":               {Owner: "workflows", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange},
-	"workflow_transition":            {Owner: "workflows", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: 0, AskAllowed: true},
-	"write":                          {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, ChunkablePayload: true, BoundedInProcess: true, SecretReferenceSurface: SecretSurfaceFile, SecretReferenceArgs: []string{"content"}},
+	"capture_page":      {Owner: "browser", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityLoopbackConnect, FileChangeWhenArg: "download_dir"},
+	"chmod":             {Owner: "filesystem", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true},
+	"chown":             {Owner: "filesystem", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true},
+	"command":           {Owner: "processes", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityHostResource | CapabilitySocket | CapabilityDirectIP | CapabilityProcessControl | CapabilityCredentialStore | CapabilityHostExecution | CapabilityLocalListen | CapabilityLoopbackConnect | CapabilityTerminalCapture | CapabilityWriteRoot | CapabilityReadPath | CapabilityPackageExecution, AskAllowed: true, SecretReferenceSurface: SecretSurfaceCommand},
+	"copy":              {Owner: "filesystem", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true},
+	"delete":            {Owner: "filesystem", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true},
+	"diff":              {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchShared, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true},
+	"extract_archive":   {Owner: "filesystem", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true},
+	"fetch_url":         {Owner: "web_research", Reversibility: ReversibilityRecoverable, Batch: BatchShared, BatchConcurrencyLimit: 4, Lifecycle: LifecycleEffectAttempt, Capabilities: 0, AskAllowed: true},
+	"find":              {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchShared, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true, PaginatedArguments: []string{"offset", "max_results"}},
+	"git_blame":         {Owner: "git", Reversibility: ReversibilityReversible, Batch: BatchShared, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true},
+	"git_branches":      {Owner: "git", Reversibility: ReversibilityReversible, Batch: BatchShared, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true},
+	"git_checkout":      {Owner: "git", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, SessionScope: SessionScopeAddressed, BoundedInProcess: true},
+	"git_commit":        {Owner: "git", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Lifecycle: LifecycleEffectAttempt, Capabilities: 0, BoundedInProcess: true},
+	"git_compare":       {Owner: "git", Reversibility: ReversibilityReversible, Batch: BatchShared, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true},
+	"git_diff":          {Owner: "git", Reversibility: ReversibilityReversible, Batch: BatchShared, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true, PaginatedArguments: []string{"offset", "limit", "paths"}},
+	"git_log":           {Owner: "git", Reversibility: ReversibilityReversible, Batch: BatchShared, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true},
+	"git_merge":         {Owner: "git", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, SessionScope: SessionScopeAddressed, BoundedInProcess: true},
+	"git_ref":           {Owner: "git", Reversibility: ReversibilityReversible, Batch: BatchShared, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true},
+	"git_restore":       {Owner: "git", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true},
+	"git_show":          {Owner: "git", Reversibility: ReversibilityReversible, Batch: BatchShared, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true},
+	"git_stash":         {Owner: "git", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, SessionScope: SessionScopeAddressed, BoundedInProcess: true},
+	"git_stash_list":    {Owner: "git", Reversibility: ReversibilityReversible, Batch: BatchShared, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true},
+	"git_status":        {Owner: "git", Reversibility: ReversibilityReversible, Batch: BatchShared, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true, PaginatedArguments: []string{"offset", "limit", "paths"}},
+	"grep":              {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchShared, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true, PaginatedArguments: []string{"offset", "max_matches"}},
+	"http_request":      {Owner: "outbound_http", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityDirectIP | CapabilityLoopbackConnect, SocketArg: "unix_socket", SecretReferenceSurface: SecretSurfaceHTTPRequest},
+	"jq":                {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchShared, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true, PaginatedArguments: []string{"offset", "limit"}},
+	"list_dir":          {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchShared, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true, PaginatedArguments: []string{"offset", "max_entries"}},
+	"measure_page":      {Owner: "browser", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityLoopbackConnect},
+	"mkdir":             {Owner: "filesystem", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true},
+	"move":              {Owner: "filesystem", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true},
+	"page_act":          {Owner: "browser", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Lifecycle: LifecycleEffectAttempt, Capabilities: 0},
+	"page_close":        {Owner: "browser", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Lifecycle: LifecycleEphemeralControl, Capabilities: 0},
+	"page_open":         {Owner: "browser", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityLoopbackConnect},
+	"page_snapshot":     {Owner: "browser", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Lifecycle: LifecycleEffectAttempt, Capabilities: 0},
+	"process_list":      {Owner: "processes", Reversibility: ReversibilityReversible, Batch: BatchSerial, Lifecycle: LifecycleReadOnly, Capabilities: 0},
+	"process_signal":    {Owner: "processes", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Lifecycle: LifecycleEffectAttempt, Capabilities: 0},
+	"python":            {Owner: "processes", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Lifecycle: LifecycleEffectAttempt, Capabilities: 0, AskAllowed: true, DisplayOnlyArgs: []string{"purpose"}},
+	"read":              {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchShared, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true, PaginatedArguments: []string{"offset", "limit", "symbol", "ranges"}},
+	"render_view":       {Owner: "visual", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Lifecycle: LifecycleEffectAttempt, Capabilities: 0, FileChangeWhenArg: "dest"},
+	"request_tools":     {Owner: "tool_surface", Reversibility: ReversibilityReversible, Batch: BatchSerial, Lifecycle: LifecycleEphemeralControl, Capabilities: 0, AskAllowed: true, SurveyNeutral: true},
+	"restore_version":   {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchSerial, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true},
+	"secret_generate":   {Owner: "secrets", Reversibility: ReversibilityReversible, Batch: BatchSerial, Lifecycle: LifecycleDBTransaction, Capabilities: 0},
+	"secret_list":       {Owner: "secrets", Reversibility: ReversibilityReversible, Batch: BatchShared, Lifecycle: LifecycleReadOnly, Capabilities: 0, AskAllowed: true},
+	"secret_revoke":     {Owner: "secrets", Reversibility: ReversibilityIrreversible, Batch: BatchSerial, Lifecycle: LifecycleDBTransaction, Capabilities: 0},
+	"skills_read":       {Owner: "skills", Reversibility: ReversibilityReversible, Batch: BatchShared, Lifecycle: LifecycleReadOnly, Capabilities: 0, AskAllowed: true},
+	"stat":              {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchShared, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true},
+	"terminal_close":    {Owner: "terminals", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Lifecycle: LifecycleEphemeralControl, Capabilities: 0},
+	"terminal_open":     {Owner: "terminals", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityHostResource | CapabilitySocket | CapabilityLocalListen | CapabilityLoopbackConnect | CapabilityWriteRoot | CapabilityReadPath | CapabilityPackageExecution, SecretReferenceSurface: SecretSurfaceTerminal},
+	"terminal_read":     {Owner: "terminals", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Lifecycle: LifecycleEphemeralControl, Capabilities: 0},
+	"terminal_send":     {Owner: "terminals", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Lifecycle: LifecycleEphemeralControl, Capabilities: CapabilityHeldTerminalInput, SecretReferenceSurface: SecretSurfaceTerminal, KeystrokeArg: "input"},
+	"terminal_snapshot": {Owner: "terminals", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Lifecycle: LifecycleEphemeralControl, Capabilities: 0},
+	"view_image":        {Owner: "visual", Reversibility: ReversibilityReversible, Batch: BatchShared, Lifecycle: LifecycleReadOnly, Capabilities: 0},
+	"view_video":        {Owner: "visual", Reversibility: ReversibilityReversible, Batch: BatchShared, Lifecycle: LifecycleReadOnly, Capabilities: 0},
+	"wc":                {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchShared, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true},
+	"web_search":        {Owner: "web_research", Reversibility: ReversibilityRecoverable, Batch: BatchShared, BatchConcurrencyLimit: 4, Lifecycle: LifecycleEffectAttempt, Capabilities: 0, AskAllowed: true},
+	"write":             {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchSerial, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, ChunkablePayload: true, BoundedInProcess: true, SecretReferenceSurface: SecretSurfaceFile, SecretReferenceArgs: []string{"content"}},
 }
 
 // Tool names with a compiled contract.
 const (
-	ToolAnswerDecision              = "answer_decision"
-	ToolAskUser                     = "ask_user"
-	ToolCapturePage                 = "capture_page"
-	ToolChmod                       = "chmod"
-	ToolChown                       = "chown"
-	ToolCommand                     = "command"
-	ToolCommandOutput               = "command_output"
-	ToolCompleteLeg                 = "complete_leg"
-	ToolCopy                        = "copy"
-	ToolDelete                      = "delete"
-	ToolDiff                        = "diff"
-	ToolExtractArchive              = "extract_archive"
-	ToolFanoutPlan                  = "fanout_plan"
-	ToolFetchUrl                    = "fetch_url"
-	ToolFind                        = "find"
-	ToolGitBlame                    = "git_blame"
-	ToolGitBranches                 = "git_branches"
-	ToolGitCheckout                 = "git_checkout"
-	ToolGitCommit                   = "git_commit"
-	ToolGitCompare                  = "git_compare"
-	ToolGitDiff                     = "git_diff"
-	ToolGitLog                      = "git_log"
-	ToolGitMerge                    = "git_merge"
-	ToolGitRef                      = "git_ref"
-	ToolGitRestore                  = "git_restore"
-	ToolGitShow                     = "git_show"
-	ToolGitStash                    = "git_stash"
-	ToolGitStashList                = "git_stash_list"
-	ToolGitStatus                   = "git_status"
-	ToolGrep                        = "grep"
-	ToolHttpRequest                 = "http_request"
-	ToolInstructWorker              = "instruct_worker"
-	ToolJq                          = "jq"
-	ToolListDir                     = "list_dir"
-	ToolMeasurePage                 = "measure_page"
-	ToolMessageCoordinator          = "message_coordinator"
-	ToolMkdir                       = "mkdir"
-	ToolMove                        = "move"
-	ToolPackBoard                   = "pack_board"
-	ToolPageAct                     = "page_act"
-	ToolPageClose                   = "page_close"
-	ToolPageOpen                    = "page_open"
-	ToolPageSnapshot                = "page_snapshot"
-	ToolPlanFromBlueprint           = "plan_from_blueprint"
-	ToolPreviewOverlay              = "preview_overlay"
-	ToolProcessList                 = "process_list"
-	ToolProcessSignal               = "process_signal"
-	ToolPromoteOverlay              = "promote_overlay"
-	ToolPython                      = "python"
-	ToolRead                        = "read"
-	ToolReadFindings                = "read_findings"
-	ToolReadReview                  = "read_review"
-	ToolRecall                      = "recall"
-	ToolRecordFinding               = "record_finding"
-	ToolRejectOverlay               = "reject_overlay"
-	ToolRenderView                  = "render_view"
-	ToolRequestDecision             = "request_decision"
-	ToolRequestTools                = "request_tools"
-	ToolRestoreVersion              = "restore_version"
-	ToolScanCompare                 = "scan_compare"
-	ToolScanList                    = "scan_list"
-	ToolScanPack                    = "scan_pack"
-	ToolScanQuery                   = "scan_query"
-	ToolScanSummary                 = "scan_summary"
-	ToolSecretGenerate              = "secret_generate"
-	ToolSecretList                  = "secret_list"
-	ToolSecretRevoke                = "secret_revoke"
-	ToolShelveOverlay               = "shelve_overlay"
-	ToolSkillsRead                  = "skills_read"
-	ToolSourceHistory               = "source_history"
-	ToolStat                        = "stat"
-	ToolStateStart                  = "state_start"
-	ToolSubmitVerdict               = "submit_verdict"
-	ToolTask                        = "task"
-	ToolTerminalClose               = "terminal_close"
-	ToolTerminalOpen                = "terminal_open"
-	ToolTerminalRead                = "terminal_read"
-	ToolTerminalSend                = "terminal_send"
-	ToolTerminalSnapshot            = "terminal_snapshot"
-	ToolUpdateProgress              = "update_progress"
-	ToolViewImage                   = "view_image"
-	ToolViewVideo                   = "view_video"
-	ToolWait                        = "wait"
-	ToolWatch                       = "watch"
-	ToolWatchControl                = "watch_control"
-	ToolWc                          = "wc"
-	ToolWebSearch                   = "web_search"
-	ToolWorkerCancel                = "worker_cancel"
-	ToolWorkerHistory               = "worker_history"
-	ToolWorkflowAdvance             = "workflow_advance"
-	ToolWorkflowCatalogSummaries    = "workflow_catalog_summaries"
-	ToolWorkflowCompose             = "workflow_compose"
-	ToolWorkflowComposeFromTemplate = "workflow_compose_from_template"
-	ToolWorkflowPersist             = "workflow_persist"
-	ToolWorkflowTransition          = "workflow_transition"
-	ToolWrite                       = "write"
+	ToolCapturePage      = "capture_page"
+	ToolChmod            = "chmod"
+	ToolChown            = "chown"
+	ToolCommand          = "command"
+	ToolCopy             = "copy"
+	ToolDelete           = "delete"
+	ToolDiff             = "diff"
+	ToolExtractArchive   = "extract_archive"
+	ToolFetchUrl         = "fetch_url"
+	ToolFind             = "find"
+	ToolGitBlame         = "git_blame"
+	ToolGitBranches      = "git_branches"
+	ToolGitCheckout      = "git_checkout"
+	ToolGitCommit        = "git_commit"
+	ToolGitCompare       = "git_compare"
+	ToolGitDiff          = "git_diff"
+	ToolGitLog           = "git_log"
+	ToolGitMerge         = "git_merge"
+	ToolGitRef           = "git_ref"
+	ToolGitRestore       = "git_restore"
+	ToolGitShow          = "git_show"
+	ToolGitStash         = "git_stash"
+	ToolGitStashList     = "git_stash_list"
+	ToolGitStatus        = "git_status"
+	ToolGrep             = "grep"
+	ToolHttpRequest      = "http_request"
+	ToolJq               = "jq"
+	ToolListDir          = "list_dir"
+	ToolMeasurePage      = "measure_page"
+	ToolMkdir            = "mkdir"
+	ToolMove             = "move"
+	ToolPageAct          = "page_act"
+	ToolPageClose        = "page_close"
+	ToolPageOpen         = "page_open"
+	ToolPageSnapshot     = "page_snapshot"
+	ToolProcessList      = "process_list"
+	ToolProcessSignal    = "process_signal"
+	ToolPython           = "python"
+	ToolRead             = "read"
+	ToolRenderView       = "render_view"
+	ToolRequestTools     = "request_tools"
+	ToolRestoreVersion   = "restore_version"
+	ToolSecretGenerate   = "secret_generate"
+	ToolSecretList       = "secret_list"
+	ToolSecretRevoke     = "secret_revoke"
+	ToolSkillsRead       = "skills_read"
+	ToolStat             = "stat"
+	ToolTerminalClose    = "terminal_close"
+	ToolTerminalOpen     = "terminal_open"
+	ToolTerminalRead     = "terminal_read"
+	ToolTerminalSend     = "terminal_send"
+	ToolTerminalSnapshot = "terminal_snapshot"
+	ToolViewImage        = "view_image"
+	ToolViewVideo        = "view_video"
+	ToolWc               = "wc"
+	ToolWebSearch        = "web_search"
+	ToolWrite            = "write"
 )
 
 // Contract owners and control families declared in the catalog.
 const (
-	OwnerBlueprints       = "blueprints"
-	OwnerBoard            = "board"
-	OwnerBrowser          = "browser"
-	OwnerCheckpoints      = "checkpoints"
-	OwnerFilesystem       = "filesystem"
-	OwnerFindings         = "findings"
-	OwnerGit              = "git"
-	OwnerLoopWake         = "loop_wake"
-	OwnerOutboundHttp     = "outbound_http"
-	OwnerProcesses        = "processes"
-	OwnerProgress         = "progress"
-	OwnerScans            = "scans"
-	OwnerSecrets          = "secrets"
-	OwnerSessions         = "sessions"
-	OwnerSkills           = "skills"
-	OwnerSourceLedger     = "source_ledger"
-	OwnerTerminals        = "terminals"
-	OwnerToolSurface      = "tool_surface"
-	OwnerVisual           = "visual"
-	OwnerWatches          = "watches"
-	OwnerWebResearch      = "web_research"
-	OwnerWorkerDecisions  = "worker_decisions"
-	OwnerWorkerMerge      = "worker_merge"
-	OwnerWorkers          = "workers"
-	OwnerWorkflowState    = "workflow_state"
-	OwnerWorkflowVerdicts = "workflow_verdicts"
-	OwnerWorkflows        = "workflows"
-	FamilyCommandJob      = "command_job"
-	FamilyPage            = "page"
-	FamilyProcesses       = "processes"
-	FamilyTerminal        = "terminal"
-	FamilyWatch           = "watch"
-	FamilyWebResearch     = "web_research"
+	OwnerBrowser      = "browser"
+	OwnerFilesystem   = "filesystem"
+	OwnerGit          = "git"
+	OwnerOutboundHttp = "outbound_http"
+	OwnerProcesses    = "processes"
+	OwnerSecrets      = "secrets"
+	OwnerSkills       = "skills"
+	OwnerTerminals    = "terminals"
+	OwnerToolSurface  = "tool_surface"
+	OwnerVisual       = "visual"
+	OwnerWebResearch  = "web_research"
+	FamilyPage        = "page"
+	FamilyProcesses   = "processes"
+	FamilyTerminal    = "terminal"
+	FamilyWebResearch = "web_research"
 )
 
 // Tool classes declared under tool_classes.
 const (
 	ClassAskReadOnlySurface Class = 1 << iota
 	ClassCommandSurface
-	ClassDefersPhaseExit
 	ClassDelegation
-	ClassEndsWorkerCycle
 	ClassExecutionReceipt
 	ClassHeldTerminalView
 	ClassInlineSurvey
-	ClassOverlayPromote
 	ClassPageView
 	ClassPartialFileChange
 	ClassPollsWork
@@ -256,87 +157,57 @@ const (
 	ClassProducesVisual
 	ClassProgramExecution
 	ClassPythonExecution
-	ClassResumesWorker
-	ClassScanDrilldown
-	ClassSourceExcerptProjection
 	ClassStartsWorkerRound
 	ClassStaticPageTarget
 	ClassTaskDispatch
-	ClassWorkerLifecycle
+	ClassTerminalProgram
 )
 
 var compiledClasses = map[string]Class{
-	"answer_decision":     ClassResumesWorker | ClassWorkerLifecycle,
-	"ask_user":            ClassDefersPhaseExit,
-	"capture_page":        ClassPageView | ClassProducesVisual,
-	"command":             ClassAskReadOnlySurface | ClassCommandSurface | ClassExecutionReceipt | ClassInlineSurvey | ClassProgramExecution,
-	"command_output":      ClassExecutionReceipt | ClassPollsWork,
-	"complete_leg":        ClassEndsWorkerCycle,
-	"instruct_worker":     ClassDelegation | ClassStartsWorkerRound,
-	"measure_page":        ClassStaticPageTarget,
-	"pack_board":          ClassInlineSurvey | ClassWorkerLifecycle,
-	"page_open":           ClassPageView | ClassStaticPageTarget,
-	"plan_from_blueprint": ClassDelegation,
-	"preview_overlay":     ClassOverlayPromote | ClassWorkerLifecycle,
-	"process_list":        ClassProcessControl,
-	"promote_overlay":     ClassOverlayPromote | ClassWorkerLifecycle,
-	"python":              ClassPythonExecution,
-	"recall":              ClassSourceExcerptProjection,
-	"reject_overlay":      ClassOverlayPromote | ClassWorkerLifecycle,
-	"render_view":         ClassProducesVisual,
-	"request_decision":    ClassEndsWorkerCycle,
-	"scan_list":           ClassScanDrilldown,
-	"scan_query":          ClassScanDrilldown,
-	"scan_summary":        ClassScanDrilldown,
-	"shelve_overlay":      ClassWorkerLifecycle,
-	"source_history":      ClassSourceExcerptProjection,
-	"submit_verdict":      ClassDefersPhaseExit,
-	"task":                ClassStartsWorkerRound | ClassTaskDispatch,
-	"terminal_open":       ClassCommandSurface | ClassExecutionReceipt | ClassHeldTerminalView | ClassProducesVisual,
-	"terminal_read":       ClassExecutionReceipt | ClassPollsWork,
-	"terminal_snapshot":   ClassHeldTerminalView | ClassPollsWork | ClassProducesVisual,
-	"wait":                ClassPollsWork | ClassWorkerLifecycle,
-	"worker_history":      ClassWorkerLifecycle,
-	"workflow_advance":    ClassDefersPhaseExit,
-	"workflow_transition": ClassDefersPhaseExit,
-	"code_rewrite":        ClassPartialFileChange,                                              // retired
-	"delegate_dispatch":   ClassStartsWorkerRound,                                              // retired
-	"edit":                ClassPartialFileChange,                                              // retired
-	"jq_edit":             ClassPartialFileChange,                                              // retired
-	"replace_lines":       ClassPartialFileChange,                                              // retired
-	"verify":              ClassCommandSurface | ClassExecutionReceipt | ClassProgramExecution, // retired
+	"capture_page":           ClassPageView | ClassProducesVisual,
+	"command":                ClassAskReadOnlySurface | ClassCommandSurface | ClassExecutionReceipt | ClassInlineSurvey | ClassProgramExecution,
+	"measure_page":           ClassStaticPageTarget,
+	"page_open":              ClassPageView | ClassStaticPageTarget,
+	"process_list":           ClassProcessControl,
+	"python":                 ClassPythonExecution,
+	"render_view":            ClassProducesVisual,
+	"terminal_open":          ClassCommandSurface | ClassExecutionReceipt | ClassHeldTerminalView | ClassProducesVisual | ClassTerminalProgram,
+	"terminal_read":          ClassExecutionReceipt | ClassPollsWork,
+	"terminal_send":          ClassTerminalProgram,
+	"terminal_snapshot":      ClassHeldTerminalView | ClassPollsWork | ClassProducesVisual,
+	"blueprint_plans.insert": ClassDelegation,                                                     // row operation
+	"instructions.insert":    ClassStartsWorkerRound,                                              // row operation
+	"workers.insert":         ClassStartsWorkerRound | ClassTaskDispatch,                          // row operation
+	"code_rewrite":           ClassPartialFileChange,                                              // retired
+	"delegate_dispatch":      ClassStartsWorkerRound,                                              // retired
+	"edit":                   ClassPartialFileChange,                                              // retired
+	"jq_edit":                ClassPartialFileChange,                                              // retired
+	"replace_lines":          ClassPartialFileChange,                                              // retired
+	"task":                   ClassStartsWorkerRound | ClassTaskDispatch,                          // retired
+	"verify":                 ClassCommandSurface | ClassExecutionReceipt | ClassProgramExecution, // retired
 }
 
 var compiledClassMembers = map[Class][]string{
-	ClassAskReadOnlySurface:      {"command"},
-	ClassCommandSurface:          {"command", "terminal_open"},
-	ClassDefersPhaseExit:         {"ask_user", "workflow_advance", "workflow_transition", "submit_verdict"},
-	ClassDelegation:              {"plan_from_blueprint", "instruct_worker"},
-	ClassEndsWorkerCycle:         {"complete_leg", "request_decision"},
-	ClassExecutionReceipt:        {"command", "terminal_open", "command_output", "terminal_read"},
-	ClassHeldTerminalView:        {"terminal_open", "terminal_snapshot"},
-	ClassInlineSurvey:            {"command", "pack_board"},
-	ClassOverlayPromote:          {"preview_overlay", "promote_overlay", "reject_overlay"},
-	ClassPageView:                {"capture_page", "page_open"},
-	ClassPartialFileChange:       {},
-	ClassPollsWork:               {"command_output", "terminal_read", "terminal_snapshot", "wait"},
-	ClassProcessControl:          {"process_list"},
-	ClassProducesVisual:          {"render_view", "capture_page", "terminal_open", "terminal_snapshot"},
-	ClassProgramExecution:        {"command"},
-	ClassPythonExecution:         {"python"},
-	ClassResumesWorker:           {"answer_decision"},
-	ClassScanDrilldown:           {"scan_list", "scan_summary", "scan_query"},
-	ClassSourceExcerptProjection: {"recall", "source_history"},
-	ClassStartsWorkerRound:       {"task", "instruct_worker"},
-	ClassStaticPageTarget:        {"page_open", "measure_page"},
-	ClassTaskDispatch:            {"task"},
-	ClassWorkerLifecycle:         {"preview_overlay", "promote_overlay", "reject_overlay", "shelve_overlay", "wait", "answer_decision", "pack_board", "worker_history"},
+	ClassAskReadOnlySurface: {"command"},
+	ClassCommandSurface:     {"command", "terminal_open"},
+	ClassDelegation:         {},
+	ClassExecutionReceipt:   {"command", "terminal_open", "terminal_read"},
+	ClassHeldTerminalView:   {"terminal_open", "terminal_snapshot"},
+	ClassInlineSurvey:       {"command"},
+	ClassPageView:           {"capture_page", "page_open"},
+	ClassPartialFileChange:  {},
+	ClassPollsWork:          {"terminal_read", "terminal_snapshot"},
+	ClassProcessControl:     {"process_list"},
+	ClassProducesVisual:     {"render_view", "capture_page", "terminal_open", "terminal_snapshot"},
+	ClassProgramExecution:   {"command"},
+	ClassPythonExecution:    {"python"},
+	ClassStartsWorkerRound:  {},
+	ClassStaticPageTarget:   {"page_open", "measure_page"},
+	ClassTaskDispatch:       {},
+	ClassTerminalProgram:    {"terminal_open", "terminal_send"},
 }
 
 var compiledFamilies = map[string][]string{
-	"command_job": {
-		"command_output",
-	},
 	"page": {
 		"page_act",
 		"page_snapshot",
@@ -351,9 +222,6 @@ var compiledFamilies = map[string][]string{
 		"terminal_read",
 		"terminal_snapshot",
 		"terminal_close",
-	},
-	"watch": {
-		"watch_control",
 	},
 	"web_research": {
 		"web_search",
@@ -381,14 +249,6 @@ var compiledGrantIdentityNeutralArgs = map[string][]string{
 		"limit",
 		"offset",
 	},
-	"scan_pack": {
-		"completion",
-		"timeout_ms",
-	},
-	"source_history": {
-		"before_ordinal",
-		"limit",
-	},
 	"view_image": {
 		"scale",
 		"viewport",
@@ -403,10 +263,6 @@ var compiledGrantIdentityNeutralArgs = map[string][]string{
 }
 
 var compiledResourceImplied = map[string][]string{
-	"command_jobs": {
-		"command_output",
-		"wait",
-	},
 	"pages": {
 		"page_act",
 		"page_snapshot",
@@ -418,29 +274,16 @@ var compiledResourceImplied = map[string][]string{
 		"terminal_snapshot",
 		"terminal_close",
 	},
-	"watches": {
-		"watch_control",
-		"wait",
-	},
 }
 
 var compiledResourceLaunchers = map[string][]string{
-	"command_jobs": {
-		"command",
-		"python",
-	},
 	"pages": {
 		"page_open",
 	},
 	"terminals": {
 		"terminal_open",
 	},
-	"watches": {
-		"watch",
-	},
 }
-
-var compiledWorkerControls = []string{"instruct_worker", "worker_history", "worker_cancel", "answer_decision", "wait"}
 
 // Content mutations include host-produced tools without contract rows.
 var compiledMutatesContent = map[string]struct{}{
@@ -472,102 +315,63 @@ var compiledMutatesPath = map[string]struct{}{
 
 // Unlisted tools are unclassified; declared "none" tools have no path capability.
 var compiledMultiRoot = map[string]MultiRootCapability{
-	"answer_decision":                MultiRootNone,
-	"ask_user":                       MultiRootNone,
-	"capture_page":                   MultiRootNone,
-	"chmod":                          MultiRootPathConsume,
-	"chown":                          MultiRootPathConsume,
-	"command":                        MultiRootCommand,
-	"command_output":                 MultiRootNone,
-	"complete_leg":                   MultiRootNone,
-	"copy":                           MultiRootPathConsume,
-	"delete":                         MultiRootPathConsume,
-	"diff":                           MultiRootPathConsume,
-	"extract_archive":                MultiRootPathConsume,
-	"fanout_plan":                    MultiRootNone,
-	"fetch_url":                      MultiRootNone,
-	"find":                           MultiRootDiscovery,
-	"git_blame":                      MultiRootPathConsume,
-	"git_branches":                   MultiRootPathConsume,
-	"git_checkout":                   MultiRootPathConsume,
-	"git_commit":                     MultiRootPathConsume,
-	"git_compare":                    MultiRootPathConsume,
-	"git_diff":                       MultiRootPathConsume,
-	"git_log":                        MultiRootPathConsume,
-	"git_merge":                      MultiRootPathConsume,
-	"git_ref":                        MultiRootPathConsume,
-	"git_restore":                    MultiRootPathConsume,
-	"git_show":                       MultiRootPathConsume,
-	"git_stash":                      MultiRootPathConsume,
-	"git_stash_list":                 MultiRootPathConsume,
-	"git_status":                     MultiRootPathConsume,
-	"grep":                           MultiRootDiscovery,
-	"http_request":                   MultiRootNone,
-	"instruct_worker":                MultiRootNone,
-	"jq":                             MultiRootPathConsume,
-	"list_dir":                       MultiRootDiscovery,
-	"measure_page":                   MultiRootNone,
-	"message_coordinator":            MultiRootNone,
-	"mkdir":                          MultiRootPathConsume,
-	"move":                           MultiRootPathConsume,
-	"pack_board":                     MultiRootPathConsume,
-	"page_act":                       MultiRootNone,
-	"page_close":                     MultiRootNone,
-	"page_open":                      MultiRootNone,
-	"page_snapshot":                  MultiRootNone,
-	"plan_from_blueprint":            MultiRootNone,
-	"preview_overlay":                MultiRootNone,
-	"process_list":                   MultiRootNone,
-	"process_signal":                 MultiRootNone,
-	"promote_overlay":                MultiRootNone,
-	"python":                         MultiRootCommand,
-	"read":                           MultiRootPathConsume,
-	"read_findings":                  MultiRootNone,
-	"read_review":                    MultiRootNone,
-	"recall":                         MultiRootNone,
-	"record_finding":                 MultiRootNone,
-	"reject_overlay":                 MultiRootNone,
-	"render_view":                    MultiRootNone,
-	"request_decision":               MultiRootNone,
-	"request_tools":                  MultiRootNone,
-	"restore_version":                MultiRootPathConsume,
-	"scan_compare":                   MultiRootNone,
-	"scan_list":                      MultiRootNone,
-	"scan_pack":                      MultiRootPathConsume,
-	"scan_query":                     MultiRootNone,
-	"scan_summary":                   MultiRootNone,
-	"secret_generate":                MultiRootNone,
-	"secret_list":                    MultiRootNone,
-	"secret_revoke":                  MultiRootNone,
-	"shelve_overlay":                 MultiRootNone,
-	"skills_read":                    MultiRootNone,
-	"source_history":                 MultiRootPathConsume,
-	"stat":                           MultiRootPathConsume,
-	"state_start":                    MultiRootNone,
-	"submit_verdict":                 MultiRootNone,
-	"task":                           MultiRootNone,
-	"terminal_close":                 MultiRootNone,
-	"terminal_open":                  MultiRootCommand,
-	"terminal_read":                  MultiRootNone,
-	"terminal_send":                  MultiRootNone,
-	"terminal_snapshot":              MultiRootNone,
-	"update_progress":                MultiRootNone,
-	"view_image":                     MultiRootPathConsume,
-	"view_video":                     MultiRootPathConsume,
-	"wait":                           MultiRootNone,
-	"watch":                          MultiRootNone,
-	"watch_control":                  MultiRootNone,
-	"wc":                             MultiRootPathConsume,
-	"web_search":                     MultiRootNone,
-	"worker_cancel":                  MultiRootNone,
-	"worker_history":                 MultiRootNone,
-	"workflow_advance":               MultiRootNone,
-	"workflow_catalog_summaries":     MultiRootNone,
-	"workflow_compose":               MultiRootNone,
-	"workflow_compose_from_template": MultiRootNone,
-	"workflow_persist":               MultiRootNone,
-	"workflow_transition":            MultiRootNone,
-	"write":                          MultiRootPathConsume,
+	"capture_page":      MultiRootNone,
+	"chmod":             MultiRootPathConsume,
+	"chown":             MultiRootPathConsume,
+	"command":           MultiRootCommand,
+	"copy":              MultiRootPathConsume,
+	"delete":            MultiRootPathConsume,
+	"diff":              MultiRootPathConsume,
+	"extract_archive":   MultiRootPathConsume,
+	"fetch_url":         MultiRootNone,
+	"find":              MultiRootDiscovery,
+	"git_blame":         MultiRootPathConsume,
+	"git_branches":      MultiRootPathConsume,
+	"git_checkout":      MultiRootPathConsume,
+	"git_commit":        MultiRootPathConsume,
+	"git_compare":       MultiRootPathConsume,
+	"git_diff":          MultiRootPathConsume,
+	"git_log":           MultiRootPathConsume,
+	"git_merge":         MultiRootPathConsume,
+	"git_ref":           MultiRootPathConsume,
+	"git_restore":       MultiRootPathConsume,
+	"git_show":          MultiRootPathConsume,
+	"git_stash":         MultiRootPathConsume,
+	"git_stash_list":    MultiRootPathConsume,
+	"git_status":        MultiRootPathConsume,
+	"grep":              MultiRootDiscovery,
+	"http_request":      MultiRootNone,
+	"jq":                MultiRootPathConsume,
+	"list_dir":          MultiRootDiscovery,
+	"measure_page":      MultiRootNone,
+	"mkdir":             MultiRootPathConsume,
+	"move":              MultiRootPathConsume,
+	"page_act":          MultiRootNone,
+	"page_close":        MultiRootNone,
+	"page_open":         MultiRootNone,
+	"page_snapshot":     MultiRootNone,
+	"process_list":      MultiRootNone,
+	"process_signal":    MultiRootNone,
+	"python":            MultiRootCommand,
+	"read":              MultiRootPathConsume,
+	"render_view":       MultiRootNone,
+	"request_tools":     MultiRootNone,
+	"restore_version":   MultiRootPathConsume,
+	"secret_generate":   MultiRootNone,
+	"secret_list":       MultiRootNone,
+	"secret_revoke":     MultiRootNone,
+	"skills_read":       MultiRootNone,
+	"stat":              MultiRootPathConsume,
+	"terminal_close":    MultiRootNone,
+	"terminal_open":     MultiRootCommand,
+	"terminal_read":     MultiRootNone,
+	"terminal_send":     MultiRootNone,
+	"terminal_snapshot": MultiRootNone,
+	"view_image":        MultiRootPathConsume,
+	"view_video":        MultiRootPathConsume,
+	"wc":                MultiRootPathConsume,
+	"web_search":        MultiRootNone,
+	"write":             MultiRootPathConsume,
 }
 
 // Retired tools whose successor is content rather than a call.
@@ -583,72 +387,102 @@ var compiledRetiredToContent = map[string]string{
 
 // Retired tools and the successors schemas/agent-public-retirements.json records.
 var compiledRetirements = map[string]Retirement{
-	"chmod":                       {Successors: []string{"command"}},
-	"chown":                       {Successors: []string{"command"}},
-	"code_rewrite":                {Successors: []string{"command", "python"}},
-	"command_stop":                {Successors: []string{"command"}},
-	"copy":                        {Successors: []string{"command"}},
-	"decline_worker_budget":       {Successors: []string{"worker_cancel"}},
-	"delegate_decompose":          {Successors: []string{"plan_from_blueprint", "fanout_plan"}},
-	"delegate_dispatch":           {Successors: []string{"task"}},
-	"delegate_init":               {Successors: []string{"plan_from_blueprint"}},
-	"delegate_status":             {Successors: []string{"pack_board"}},
-	"delete":                      {Successors: []string{"command"}},
-	"diff":                        {Successors: []string{"command"}},
-	"edit":                        {Successors: []string{"command"}},
-	"extend_worker_budget":        {Successors: []string{"worker_cancel"}},
-	"extract_archive":             {Successors: []string{"command"}},
-	"find":                        {Successors: []string{"command"}},
-	"git_blame":                   {Successors: []string{"command"}},
-	"git_branches":                {Successors: []string{"command"}},
-	"git_checkout":                {Successors: []string{"command"}},
-	"git_commit":                  {Successors: []string{"command"}},
-	"git_compare":                 {Successors: []string{"command"}},
-	"git_diff":                    {Successors: []string{"command"}},
-	"git_log":                     {Successors: []string{"command"}},
-	"git_merge":                   {Successors: []string{"command"}},
-	"git_ref":                     {Successors: []string{"command"}},
-	"git_restore":                 {Successors: []string{"command"}},
-	"git_show":                    {Successors: []string{"command"}},
-	"git_stash":                   {Successors: []string{"command"}},
-	"git_stash_list":              {Successors: []string{"command"}},
-	"git_status":                  {Successors: []string{"command"}},
-	"grep":                        {Successors: []string{"command"}},
-	"handoff_health":              {Successors: []string{"pack_board"}},
-	"handoff_init":                {Successors: []string{"command"}},
-	"handoff_release":             {Successors: []string{"command"}},
-	"handoff_release_all":         {Successors: []string{"command"}},
-	"handoff_reserve":             {Successors: []string{"command"}},
-	"held_result":                 {Successors: []string{"command"}},
-	"held_stop":                   {Successors: []string{"command"}},
-	"http_request":                {Successors: []string{"command"}},
-	"jq":                          {Successors: []string{"command"}},
-	"jq_edit":                     {Successors: []string{"command"}},
-	"list_dir":                    {Successors: []string{"command"}},
-	"mkdir":                       {Successors: []string{"command"}},
-	"move":                        {Successors: []string{"command"}},
-	"parse_decomposition":         {Successors: []string{"plan_from_blueprint", "fanout_plan"}},
-	"parse_delegation_plan":       {Successors: []string{"plan_from_blueprint", "fanout_plan"}},
-	"parse_evaluation":            {ContentContract: "paintedwolf.command_json_programs"},
-	"parse_extract_json":          {ContentContract: "paintedwolf.command_json_programs"},
-	"parse_validate":              {ContentContract: "paintedwolf.command_json_programs"},
-	"plan_append_review_evidence": {Successors: []string{"submit_verdict"}},
-	"process_list":                {Successors: []string{"command"}},
-	"process_signal":              {Successors: []string{"command"}},
-	"read":                        {Successors: []string{"command"}},
-	"replace_lines":               {Successors: []string{"command"}},
-	"request_budget":              {Successors: []string{"complete_leg"}},
-	"stat":                        {Successors: []string{"command"}},
-	"state_close":                 {ContentContract: "paintedwolf.workflow_run_exit"},
-	"state_query":                 {ContentContract: "paintedwolf.workflow_run_context"},
-	"state_update":                {Successors: []string{"workflow_advance", "workflow_transition"}},
-	"summarize":                   {Successors: []string{"command"}},
-	"surface_note":                {ContentContract: "paintedwolf.markdown_note"},
-	"survey_repo":                 {Successors: []string{"command"}},
-	"verify":                      {Successors: []string{"command"}},
-	"wc":                          {Successors: []string{"command"}},
-	"workflow_user_feedback":      {ContentContract: "paintedwolf.workflow_run_context"},
-	"write":                       {Successors: []string{"command"}},
+	"answer_decision":                {Successors: []string{"command"}},
+	"ask_user":                       {Successors: []string{"command"}},
+	"chmod":                          {Successors: []string{"command"}},
+	"chown":                          {Successors: []string{"command"}},
+	"code_rewrite":                   {Successors: []string{"command", "python"}},
+	"command_output":                 {Successors: []string{"command"}},
+	"command_stop":                   {Successors: []string{"command"}},
+	"complete_leg":                   {Successors: []string{"command"}},
+	"copy":                           {Successors: []string{"command"}},
+	"decline_worker_budget":          {Successors: []string{"command"}},
+	"delegate_decompose":             {Successors: []string{"command"}},
+	"delegate_dispatch":              {Successors: []string{"command"}},
+	"delegate_init":                  {Successors: []string{"command"}},
+	"delegate_status":                {Successors: []string{"command"}},
+	"delete":                         {Successors: []string{"command"}},
+	"diff":                           {Successors: []string{"command"}},
+	"edit":                           {Successors: []string{"command"}},
+	"extend_worker_budget":           {Successors: []string{"command"}},
+	"extract_archive":                {Successors: []string{"command"}},
+	"fanout_plan":                    {Successors: []string{"command"}},
+	"find":                           {Successors: []string{"command"}},
+	"git_blame":                      {Successors: []string{"command"}},
+	"git_branches":                   {Successors: []string{"command"}},
+	"git_checkout":                   {Successors: []string{"command"}},
+	"git_commit":                     {Successors: []string{"command"}},
+	"git_compare":                    {Successors: []string{"command"}},
+	"git_diff":                       {Successors: []string{"command"}},
+	"git_log":                        {Successors: []string{"command"}},
+	"git_merge":                      {Successors: []string{"command"}},
+	"git_ref":                        {Successors: []string{"command"}},
+	"git_restore":                    {Successors: []string{"command"}},
+	"git_show":                       {Successors: []string{"command"}},
+	"git_stash":                      {Successors: []string{"command"}},
+	"git_stash_list":                 {Successors: []string{"command"}},
+	"git_status":                     {Successors: []string{"command"}},
+	"grep":                           {Successors: []string{"command"}},
+	"handoff_health":                 {Successors: []string{"command"}},
+	"handoff_init":                   {Successors: []string{"command"}},
+	"handoff_release":                {Successors: []string{"command"}},
+	"handoff_release_all":            {Successors: []string{"command"}},
+	"handoff_reserve":                {Successors: []string{"command"}},
+	"held_result":                    {Successors: []string{"command"}},
+	"held_stop":                      {Successors: []string{"command"}},
+	"http_request":                   {Successors: []string{"command"}},
+	"jq":                             {Successors: []string{"command"}},
+	"jq_edit":                        {Successors: []string{"command"}},
+	"list_dir":                       {Successors: []string{"command"}},
+	"mkdir":                          {Successors: []string{"command"}},
+	"move":                           {Successors: []string{"command"}},
+	"pack_board":                     {Successors: []string{"command"}},
+	"parse_decomposition":            {Successors: []string{"command"}},
+	"parse_delegation_plan":          {Successors: []string{"command"}},
+	"parse_evaluation":               {ContentContract: "paintedwolf.command_json_programs"},
+	"parse_extract_json":             {ContentContract: "paintedwolf.command_json_programs"},
+	"parse_validate":                 {ContentContract: "paintedwolf.command_json_programs"},
+	"plan_append_review_evidence":    {Successors: []string{"command"}},
+	"preview_overlay":                {Successors: []string{"command"}},
+	"process_list":                   {Successors: []string{"command"}},
+	"process_signal":                 {Successors: []string{"command"}},
+	"promote_overlay":                {Successors: []string{"command"}},
+	"read":                           {Successors: []string{"command"}},
+	"recall":                         {Successors: []string{"command"}},
+	"record_finding":                 {Successors: []string{"command"}},
+	"reject_overlay":                 {Successors: []string{"command"}},
+	"replace_lines":                  {Successors: []string{"command"}},
+	"request_budget":                 {Successors: []string{"command"}},
+	"request_decision":               {Successors: []string{"command"}},
+	"scan_compare":                   {Successors: []string{"command"}},
+	"scan_list":                      {Successors: []string{"command"}},
+	"scan_pack":                      {Successors: []string{"command"}},
+	"scan_query":                     {Successors: []string{"command"}},
+	"scan_summary":                   {Successors: []string{"command"}},
+	"source_history":                 {Successors: []string{"command"}},
+	"stat":                           {Successors: []string{"command"}},
+	"state_close":                    {ContentContract: "paintedwolf.workflow_run_exit"},
+	"state_query":                    {ContentContract: "paintedwolf.workflow_run_context"},
+	"state_start":                    {Successors: []string{"command"}},
+	"state_update":                   {Successors: []string{"command"}},
+	"submit_verdict":                 {Successors: []string{"command"}},
+	"summarize":                      {Successors: []string{"command"}},
+	"surface_note":                   {ContentContract: "paintedwolf.markdown_note"},
+	"survey_repo":                    {Successors: []string{"command"}},
+	"task":                           {Successors: []string{"command"}},
+	"update_progress":                {Successors: []string{"command"}},
+	"verify":                         {Successors: []string{"command"}},
+	"wait":                           {Successors: []string{"command"}},
+	"wc":                             {Successors: []string{"command"}},
+	"worker_cancel":                  {Successors: []string{"command"}},
+	"workflow_advance":               {Successors: []string{"command"}},
+	"workflow_catalog_summaries":     {Successors: []string{"command"}},
+	"workflow_compose":               {Successors: []string{"command"}},
+	"workflow_compose_from_template": {Successors: []string{"command"}},
+	"workflow_persist":               {Successors: []string{"command"}},
+	"workflow_transition":            {Successors: []string{"command"}},
+	"workflow_user_feedback":         {ContentContract: "paintedwolf.workflow_run_context"},
+	"write":                          {Successors: []string{"command"}},
 }
 
 // Command operations nothing can run any more.
@@ -659,6 +493,3 @@ var compiledRetiredOperations = map[string]bool{
 	"replace_lines": true,
 	"survey_repo":   true,
 }
-
-// ScanInspectionTools lists scan drilldowns that accept scan identifiers.
-func ScanInspectionTools() []string { return []string{"scan_summary", "scan_query"} }

@@ -179,6 +179,7 @@ func newPipelineApprovalFixtureWith(t *testing.T, rules []settings.ApprovalRule,
 	}
 	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{{
 		ID: "fixture", Tools: allowedTools, CommandEffects: toolcontract.AllCommandEffects() | toolcontract.AllCommandTokens(),
+		RecordWriteOperations: recordcommitstest.Operations(),
 	}})
 	af.Boundary, af.Runtime.Boundary = boundary, boundary
 	testutil.FailErr(t, "register command entry", af.Runtime.Registry.Register("command", func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
@@ -992,7 +993,13 @@ func TestWholeCommandAnswerHoldsForRecordWrites(t *testing.T) {
 			bench := recordcommitstest.New(t, af.Session)
 			bench.Open()
 			af.Runtime.Executor.Records.SetWrites(toolexecution.RecordWrites{
-				Store: bench.Store, Relations: recordcommitstest.Relations(), Profiles: boundary,
+				Store: bench.Store, Profiles: boundary,
+				Relations: recordcommitstest.Relations(func(specs map[recordrelations.Name]*recordrelations.WriteSpec) {
+					op := &specs[recordrelations.SharedFindings].Operations[0]
+					op.ReleasedTools = []string{"task"}
+					op.Approval = recordrelations.RowApproval{Tier: recordrelations.TierReversible, Title: "Save a finding", Text: "{summary}"}
+				}),
+				Rules:   recordcommitstest.NoRules,
 				Current: func(_ context.Context, call tools.ToolContext) (tools.ToolContext, error) { return call, nil },
 			})
 			inner := af.Runtime.Owners
@@ -1009,7 +1016,7 @@ func TestWholeCommandAnswerHoldsForRecordWrites(t *testing.T) {
 						// The program's own context writes, as its database commands do.
 						writes := bench.Store.Begin(af.Session, call.Identity.ToolCallID, af.Session)
 						proposal, err := writes.Propose(ctx, "row", []recordrelations.WriteRequest{{
-							Relation: recordrelations.SharedFindings, Service: recordcommitstest.Findings, Operation: "shared_findings.insert", Tool: "task", Op: recordrelations.RequestInsert,
+							Relation: recordrelations.SharedFindings, Service: recordcommitstest.Findings, Operation: "shared_findings.insert", Op: recordrelations.RequestInsert,
 							Columns: []string{"summary"}, Values: map[string]any{"finding_id": "row", "summary": "row"}, ID: "row", Settles: recordrelations.SettleCommit,
 						}}, call.Host.RecordRequests.Admission())
 						if err == nil {

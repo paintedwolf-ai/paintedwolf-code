@@ -161,17 +161,22 @@ func (p programChanges) saved() int64 { return int64(len(p.names())) }
 
 // names lists what was saved.
 func (p programChanges) names() []string {
-	var names []string
-	if p.databases != nil {
-		for _, root := range p.databases.RootOutcomes {
-			if root.Outcome == portablepython.DatabasePublished {
-				names = append(names, root.Root)
-			}
-		}
-	}
+	names := p.savedDatabases()
 	if p.files != nil {
 		for _, change := range p.files.Published {
 			names = append(names, change.Target.RelPath)
+		}
+	}
+	return names
+}
+
+func (p programChanges) savedDatabases() (names []string) {
+	if p.databases == nil {
+		return nil
+	}
+	for _, root := range p.databases.RootOutcomes {
+		if root.Outcome == portablepython.DatabasePublished {
+			names = append(names, root.Root)
 		}
 	}
 	return names

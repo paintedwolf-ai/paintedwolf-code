@@ -1,5 +1,4 @@
 {% include "partials/coordination-loop.md" %}
-{% include "partials/worker-sibling-notes.md" %}
 
 {% if units.orientation %}
 ## Survey tools

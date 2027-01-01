@@ -249,10 +249,11 @@ func (l ExternalStages) Installed(name string, environment []string) bool {
 	return err == nil
 }
 
-// programEnvironment uses the external launch environment for shell expansion.
+// programEnvironment is the external launch environment. Shell expansion reads
+// it and every program inherits it, so a folder has one name in both.
 func programEnvironment(tc tools.ToolContext) ([]string, error) {
 	confinement, _ := confine.ConfinementFor(hitl.ActionConfineRequest(tools.ActionConfineInputsForContext(tc, nil)), "command_review")
-	launch := agentCommandLaunch(tc, "command", confinement, nil, "")
+	launch := projectpaths.WithFolderVariables(tc, agentCommandLaunch(tc, "command", confinement, nil, ""))
 	opts, err := lycexec.AgentLaunchOptions(launch, "", nil, tc.Host.HostResourcePathExtra)
 	if err != nil {
 		return nil, err

@@ -22,7 +22,13 @@ func admittedWrites(surfaceID string, effects toolcontract.CommandEffects, offer
 	if err != nil {
 		return "", err
 	}
+	// A terminal asks what starting an installed program asks.
+	program, err := toolcontract.ExternalLaunchEffects()
+	if err != nil {
+		return "", err
+	}
 	changes := slices.Contains(offered, toolcontract.ToolRestoreVersion) ||
+		effects.Allows(program) && slices.Contains(offered, toolcontract.ToolTerminalOpen) ||
 		effects.Allows(mutation) && (slices.Contains(offered, toolcontract.ToolCommand) || slices.Contains(offered, toolcontract.ToolPython))
 	switch {
 	case !changes:
@@ -84,7 +90,7 @@ func (r reachTexts) collisions() []string {
 // or run must tell apart each reach the host admits. It compares the rendered
 // texts with each other, so their wording may change.
 func renderCoordinatorEditGrants(ctx context.Context, s *Stock, sum *CartesianSummary) error {
-	tools := []string{toolcontract.ToolCommand, toolcontract.ToolPython, toolcontract.ToolRestoreVersion}
+	tools := []string{toolcontract.ToolCommand, toolcontract.ToolPython, toolcontract.ToolRestoreVersion, toolcontract.ToolTerminalOpen}
 	texts := reachTexts{}
 	sets, err := commandEffectSets()
 	if err != nil {
@@ -102,7 +108,7 @@ func renderCoordinatorEditGrants(ctx context.Context, s *Stock, sum *CartesianSu
 					return err
 				}
 				for held := range 1 << len(tools) {
-					offered := []string{"recall"}
+					offered := []string{"skills_read"}
 					for i, name := range tools {
 						if held&(1<<i) != 0 {
 							offered = append(offered, name)

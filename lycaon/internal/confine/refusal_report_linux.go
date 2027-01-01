@@ -69,8 +69,13 @@ func refusalReport(c Confinement) (*os.File, func()) {
 		defer func() { _ = read.Close() }()
 		scanner := bufio.NewScanner(read)
 		for scanner.Scan() {
-			var r linuxsandbox.Refusal
-			if json.Unmarshal(scanner.Bytes(), &r) != nil || r.Unexamined || r.Operation == "" {
+			var r linuxsandbox.ReportLine
+			malformed := json.Unmarshal(scanner.Bytes(), &r) != nil
+			if !malformed && r.Listening != 0 {
+				feed.listens(r.Listening)
+				continue
+			}
+			if malformed || r.Unexamined || r.Operation == "" {
 				feed.degrade(WitnessIncomplete)
 				continue
 			}

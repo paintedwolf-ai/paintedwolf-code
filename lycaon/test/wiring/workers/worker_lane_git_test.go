@@ -33,7 +33,7 @@ func TestWorkerReadsPrivateGitAcrossRounds(t *testing.T) {
 		api.ToolCall{ID: "status", Name: "command", Args: map[string]any{"command": "git status --short"}},
 		api.ToolCall{ID: "diff", Name: "command", Args: map[string]any{"command": "git diff -- a.go"}},
 		delivers("complete", "Reviewed the changes."))
-	f.run("instruct_worker", map[string]any{"worker": "builder", "instructions": "Inspect your changes."})
+	f.instruct("builder", "Inspect your changes.")
 	f.drain()
 	second := f.result("builder", 2)
 	if first.JobID == second.JobID || f.lane("builder").PreparationRef != lane.PreparationRef {
@@ -132,7 +132,7 @@ func TestWorkerGitPreservesEditsAndResult(t *testing.T) {
 				t.Fatal("first change was not captured")
 			}
 			f.scripts.Push("implementer", append(tc.next, command("contents", "cat a.go"), delivers("complete", "Revised a.go."))...)
-			f.run("instruct_worker", map[string]any{"worker": "builder", "instructions": "Revise a.go."})
+			f.instruct("builder", "Revise a.go.")
 			f.drain()
 			result := f.result("builder", 2)
 			f.wantPrimary("a.go", original)
@@ -145,7 +145,7 @@ func TestWorkerGitPreservesEditsAndResult(t *testing.T) {
 				}
 			}
 			checkGitResults(t, f, f.worker("builder").Worker.ChildSessionID, expected)
-			f.run("promote_overlay", map[string]any{"overlay_id": result.ResultID})
+			f.land(result.ResultID, nil)
 			f.wantPrimary("a.go", tc.want)
 		})
 	}
@@ -176,17 +176,17 @@ func TestWorkerGitAfterRestartAndInASealedReview(t *testing.T) {
 	f := openWorkerFlow(t, state, name, sessionID)
 	diff := api.ToolCall{ID: "inspect", Name: "command", Args: map[string]any{"command": "git diff -- a.go"}}
 	f.scripts.Push("code-reviewer", diff, delivers("complete", "Checked the first version."))
-	f.run("task", map[string]any{
+	f.starts(map[string]any{
 		"name": "reviewer", "agent_type": "code-reviewer", "review_of": subject,
 		"scope": map[string]any{"mode": "read"},
 		"brief": map[string]any{"goal": "Review a.go.", "done_when": []any{"The change is inspected."}},
 	})
 	f.scripts.Push("implementer", writes("a.go", second), diff, delivers("complete", "Updated the version."))
-	f.run("instruct_worker", map[string]any{"worker": "builder", "instructions": "Revise a.go."})
+	f.instruct("builder", "Revise a.go.")
 	f.drain()
 	checkGitResults(t, f, f.worker("reviewer").Worker.ChildSessionID, map[string]string{"inspect": "+var Version = 1"})
 	checkGitResults(t, f, f.worker("builder").Worker.ChildSessionID, map[string]string{"inspect": "+var Version = 2"})
 	f.wantPrimary("a.go", original)
-	f.run("promote_overlay", map[string]any{"overlay_id": f.result("builder", 2).ResultID})
+	f.land(f.result("builder", 2).ResultID, nil)
 	f.wantPrimary("a.go", second)
 }

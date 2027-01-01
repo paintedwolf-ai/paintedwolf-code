@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"slices"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 )
@@ -112,23 +113,23 @@ func (s *SettlementStore) Resume(ctx context.Context, sessionID string) error {
 	if err != nil {
 		return err
 	}
-	var failed error
-	if sessionID != "" {
-		for _, bad := range damaged {
-			if bad.sessionID == sessionID {
-				failed = errors.Join(failed, bad.err)
-			}
+	changes := bootrecovery.Items{Kind: "Python change"}
+	for _, bad := range damaged {
+		if sessionID == "" || bad.sessionID == sessionID {
+			changes.Fail(bad.executionID, bad.err)
 		}
 	}
 	for _, found := range records {
 		if sessionID != "" && found.Scope.SessionID != sessionID {
 			continue
 		}
-		failed = errors.Join(failed, s.work(ctx, found.ExecutionID, func(record *SettlementRecord) error {
-			return s.resume(ctx, record, *places)
-		}))
+		if err := changes.Settle(ctx, found.ExecutionID, func(ctx context.Context) error {
+			return s.work(ctx, found.ExecutionID, func(record *SettlementRecord) error { return s.resume(ctx, record, *places) })
+		}); err != nil {
+			return errors.Join(changes.Err(), err)
+		}
 	}
-	return failed
+	return changes.Err()
 }
 
 func (s *SettlementStore) resume(ctx context.Context, record *SettlementRecord, places SettlementPlaces) error {

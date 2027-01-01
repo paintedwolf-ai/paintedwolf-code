@@ -65,7 +65,7 @@ func TestReaderCommandFactsFollowProfileDenies(t *testing.T) {
 			map[string]any{"profile_command_mutation": true, "can_git_read": true, "can_git_commit": false}},
 		{"deferred command denying git_commit", custom("deferred_no_commit", []string{"request_tools"}, []string{"command"}, readMut, "git_commit"),
 			map[string]any{"can_request_git_commit": false, "can_request_git_read": true}},
-		{"read-only command denying git_blame", custom("ro_no_blame", []string{"command", "source_history"}, nil, readOnly, "git_blame"),
+		{"read-only command denying git_blame", custom("ro_no_blame", []string{"command"}, nil, readOnly, "git_blame"),
 			map[string]any{"can_git_read": false}},
 		{"external exec denying git_*", custom("exec_no_git", []string{"command"}, nil, toolcontract.AllCommandEffects(), "git_*"),
 			map[string]any{"can_git_bisect": false}},

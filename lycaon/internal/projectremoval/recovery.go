@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/project"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -14,7 +15,7 @@ import (
 // since turns can run beside it. A record that it cannot settle keeps no other
 // one from it.
 func (o *Owner) Recover(ctx context.Context) error {
-	return eachPage(ctx, func(after string) ([]string, error) { return o.Store.unsettled(ctx, after) }, func(id string) error {
+	return bootrecovery.EachPage(ctx, "removal", o.Store.unsettled, bootrecovery.Self, func(ctx context.Context, id string) error {
 		row, err := o.recoverOperation(ctx, id)
 		if err != nil || !row.due() {
 			return err

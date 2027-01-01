@@ -71,7 +71,7 @@ func TestBuildRecoveryModeOnIntegrityFailure(t *testing.T) {
 
 	app, err := Build(t.Context(), cfg)
 	testutil.FailErr(t, "Build recovery", err)
-	t.Cleanup(func() { _ = app.Close() })
+	closeApp(t, app)
 
 	if app.Sessions != nil || app.CoordinatorRuntime != nil {
 		t.Fatal("recovery ServeApp must not wire session or coordinator")
@@ -105,7 +105,7 @@ func TestBuildEmptyStoreWithoutRecoveryArtifactsBootsNormally(t *testing.T) {
 
 	app, err := Build(t.Context(), cfg)
 	testutil.FailErr(t, "Build fresh store", err)
-	t.Cleanup(func() { _ = app.Close() })
+	closeApp(t, app)
 	if app.Sessions == nil || app.CoordinatorRuntime == nil {
 		t.Fatal("fresh store must build the normal app")
 	}
@@ -133,7 +133,7 @@ func TestBuildRecoveryModePreservesSchemaMismatch(t *testing.T) {
 
 	app, err := Build(t.Context(), cfg)
 	testutil.FailErr(t, "Build schema mismatch recovery", err)
-	t.Cleanup(func() { _ = app.Close() })
+	closeApp(t, app)
 
 	body := getHealth(t, app.Server)
 	if body["recovery_reason"] != "schema_mismatch" {
@@ -180,7 +180,7 @@ func TestBuildRecoveryModePreservesUnreadableStore(t *testing.T) {
 	testutil.FailErr(t, "write unreadable store", os.WriteFile(cfg.DBPath, want, 0o600))
 	app, err := Build(t.Context(), cfg)
 	testutil.FailErr(t, "Build recovery", err)
-	t.Cleanup(func() { _ = app.Close() })
+	closeApp(t, app)
 	body := getHealth(t, app.Server)
 	if body["status"] != "recovery" || body["recovery_reason"] != "integrity_failed" {
 		t.Fatalf("health = %#v", body)
@@ -202,7 +202,7 @@ func TestRecoveryRouteClosure(t *testing.T) {
 
 	app, err := Build(t.Context(), cfg)
 	testutil.FailErr(t, "Build recovery", err)
-	t.Cleanup(func() { _ = app.Close() })
+	closeApp(t, app)
 
 	cases := []struct {
 		method, path string
@@ -239,7 +239,7 @@ func TestRecoverySnapshotRestoreAuth(t *testing.T) {
 
 	app, err := Build(t.Context(), cfg)
 	testutil.FailErr(t, "Build recovery", err)
-	t.Cleanup(func() { _ = app.Close() })
+	closeApp(t, app)
 
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/backup/restore/recovery-snapshot", nil)
 	w := httptest.NewRecorder()
@@ -259,7 +259,7 @@ func TestRecoverySnapshotFields(t *testing.T) {
 
 	app, err := Build(t.Context(), cfg)
 	testutil.FailErr(t, "Build", err)
-	t.Cleanup(func() { _ = app.Close() })
+	closeApp(t, app)
 
 	body := getHealth(t, app.Server)
 	if body["recovery_snapshot_available"] != true {
@@ -313,7 +313,7 @@ func TestRecoveryRestoreRoundTrip(t *testing.T) {
 
 	app2, err := Build(t.Context(), cfg)
 	testutil.FailErr(t, "Build after restore", err)
-	t.Cleanup(func() { _ = app2.Close() })
+	closeApp(t, app2)
 	if app2.Sessions == nil {
 		t.Fatal("expected normal ServeApp after restore apply")
 	}
@@ -339,7 +339,7 @@ func TestRecoveryRejectsIncompatibleSnapshot(t *testing.T) {
 
 	app, err := Build(t.Context(), cfg)
 	testutil.FailErr(t, "Build recovery", err)
-	t.Cleanup(func() { _ = app.Close() })
+	closeApp(t, app)
 
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/backup/restore/recovery-snapshot", nil)
 	req.Header.Set("Authorization", "Bearer test-token")
@@ -365,7 +365,7 @@ func TestRecoverySnapshotOnHealthyServerUsesConfiguredStorePath(t *testing.T) {
 	cfg.DBPath = filepath.Join(filepath.Dir(cfg.DBPath), "custom.db")
 	app, err := Build(t.Context(), cfg)
 	testutil.FailErr(t, "Build", err)
-	t.Cleanup(func() { _ = app.Close() })
+	closeApp(t, app)
 
 	_, err = app.DB.ExecContext(t.Context(), `INSERT INTO store_meta(key,value) VALUES('custom-restore-probe','captured')`)
 	testutil.FailErr(t, "seed captured custom store", err)
@@ -411,7 +411,7 @@ func TestBootSettlesCommandWindowsAnEarlierProcessLeftRunning(t *testing.T) {
 
 	app, err := Build(t.Context(), cfg)
 	testutil.FailErr(t, "Build failed", err)
-	t.Cleanup(func() { _ = app.Close() })
+	closeApp(t, app)
 	var running int
 	testutil.FailErr(t, "count running windows", app.DB.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM source_command_windows WHERE state = 'running'`).Scan(&running))
 	if running != 0 {

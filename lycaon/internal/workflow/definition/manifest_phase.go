@@ -77,7 +77,7 @@ type ParallelTask struct {
 	MaxWriteWorkers int
 }
 
-// FanoutOptions is phase-level policy for fanout_plan.
+// FanoutOptions is phase-level policy for the plan of its workers.
 type FanoutOptions struct {
 	RequireThreatModel bool
 	RequireTaskCharter bool
@@ -208,11 +208,11 @@ type PhaseTransitionDef struct {
 }
 
 // PhaseAdvancePolicy selects who may advance workflow phases. The zero value is
-// the default: the coordinator calls workflow_advance when gates allow.
+// the default: the coordinator leaves the phase when gates allow.
 type PhaseAdvancePolicy string
 
-// PhaseAdvanceHost: host auto-advances on gate satisfaction; workflow_advance
-// stays off the tool surface.
+// PhaseAdvanceHost: host auto-advances on gate satisfaction, and
+// the coordinator has no exit of its own.
 const PhaseAdvanceHost PhaseAdvancePolicy = "host"
 
 func (p PhaseAdvancePolicy) HostOnly() bool {

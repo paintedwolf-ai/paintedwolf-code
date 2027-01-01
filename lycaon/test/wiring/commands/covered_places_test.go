@@ -10,7 +10,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
@@ -215,6 +217,8 @@ func (c coveredCall) run(t *testing.T, host *programHost, template refusalProjec
 	case "restore_version":
 		call("read-before-write", "command", map[string]any{"command": "cat '" + file + "'"})
 		call("earlier-version", "command", map[string]any{"command": "yq -i '.canary = 1' '" + file + "'"})
+		// A restore replaces the whole file, so the chat must have read this text.
+		call("read-before-restore", "command", map[string]any{"command": "cat '" + file + "'"})
 	}
 	if c.above || c.tracked || strings.HasPrefix(program, "rm -r ") {
 		// Git's own files are closed to these operations whatever a rule says.
@@ -250,6 +254,9 @@ func (c coveredCall) run(t *testing.T, host *programHost, template refusalProjec
 	if effect != "" {
 		testutil.FailErr(t, "write the rule", os.WriteFile(filepath.Join(ruleHolder, settingsoverlay.DirName(), settingsoverlay.BasenameApprovals),
 			fmt.Appendf(nil, "rules:\n  - {category: path, pattern: 'data/secrets/**', effect: %s}\n", effect), 0o600))
+	}
+	if effect == "deny" {
+		s.approve(t, holder, covered, file)
 	}
 	before, beforeGit, beforeCards := treeEntries(t, covered), gitDigest(t, covered), approvalCards(t, s)
 	dir := covered
@@ -295,6 +302,15 @@ func approvalCards(t *testing.T, s *commandProgramSession) int {
 	return cards
 }
 
+// storedCards is what the questions of the session said.
+func storedCards(t *testing.T, s *commandProgramSession) string {
+	t.Helper()
+	var said string
+	testutil.FailErr(t, "read the approvals", s.h.DB.QueryRowContext(t.Context(),
+		`SELECT COALESCE(group_concat(title || ' ' || COALESCE(payload_json, ''), char(10)), '') FROM checkpoints WHERE session_id = ?`, s.session).Scan(&said))
+	return said
+}
+
 // Every form does its work when no rule covers its files, so that what a rule
 // stops in the tests below is stopped by the rule.
 func TestPathCallsSucceedWithoutARule(t *testing.T) {
@@ -321,8 +337,27 @@ func TestPathCallsSucceedWithoutARule(t *testing.T) {
 	}
 }
 
+// approve saves approvals for this chat to change each path and all below it,
+// given on cards that named the rule.
+func (s *commandProgramSession) approve(t *testing.T, paths ...string) {
+	t.Helper()
+	for _, path := range paths {
+		info, err := os.Stat(path)
+		testutil.FailErr(t, "stat an approved path", err)
+		_, err = s.h.Sessions.ApprovalGate.ApplyGrant(hitl.ApprovalGrant{
+			ID: "saved " + path, Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: s.session, ProjectID: s.project,
+			Predicate: hitl.ApprovalGrantPredicate{
+				Category: hitl.ApprovalGrantCategoryPath, Pattern: path,
+				Path: &pathgrant.Path{Path: path, Access: pathgrant.AccessWrite, Tree: info.IsDir(), Rules: []string{"data/secrets/**"}},
+			},
+		})
+		testutil.FailErr(t, "save an approval", err)
+	}
+}
+
 // A path a person's rule denies is neither read nor changed, whichever path
-// operation of the catalog names it or a folder above it, in every folder.
+// operation of the catalog names it or a folder above it, in every folder and
+// whatever approval is saved for it.
 func TestDeniedPathsAreClosedToEveryOperation(t *testing.T) {
 	template := newRefusalTemplate(t)
 	host := newProgramHost(t)
@@ -358,8 +393,12 @@ func TestAskedPathsRaiseOneApprovalPerOperation(t *testing.T) {
 					if answer.name == "approved" && (call.covers == "cd '{d}' && cat < target.json" || call.covers == "gzip -k '{f}' && gunzip -c '{f}.gz'" || strings.Contains(call.covers, " -delete")) {
 						wantCards = 2
 					}
+					// The index goes back to a commit. The file is neither read nor changed.
+					if call.covers == "tracked reset -q HEAD -- '{r}'" {
+						wantCards = 0
+					}
 					if cards != wantCards {
-						t.Errorf("%d approvals, want %d: %s", cards, wantCards, describePath(t, s, call.pathTemplate))
+						t.Errorf("%d approvals, want %d: %s\n%s", cards, wantCards, describePath(t, s, call.pathTemplate), storedCards(t, s))
 					}
 					if answer.name == "declined" && (delivered || len(changed) > 0) {
 						t.Errorf("declined, yet delivered = %v, changed = %v: %s", delivered, changed, describePath(t, s, call.pathTemplate))

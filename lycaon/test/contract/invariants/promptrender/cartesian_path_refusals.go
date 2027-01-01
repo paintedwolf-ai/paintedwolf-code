@@ -26,7 +26,7 @@ type pathRefusal struct {
 func pathRefusals() []pathRefusal {
 	const outside, socket = "/outside/logs", "/var/run/service.sock"
 	return []pathRefusal{
-		{code: policycode.SurveyPathEscape, state: "field", tools: []string{"view_image", "scan_pack"}, data: map[string]any{"path": outside}},
+		{code: policycode.SurveyPathEscape, state: "field", tools: []string{"view_image"}, data: map[string]any{"path": outside}},
 		{code: policycode.SurveyPathEscape, state: "command asks", tools: []string{"command"}, data: map[string]any{"path": outside, "address_in_command": true, "outside_read_asks": true}},
 		{code: policycode.SurveyPathEscape, state: "command cannot ask", tools: []string{"command"}, data: map[string]any{"path": outside, "address_in_command": true, "outside_read_asks": false}, worker: true},
 		{code: policycode.SurveyPathEscape, state: "app storage in a field", tools: []string{"view_image", "scan_pack"}, data: map[string]any{"path": ".paintedwolf/recovery", "app_storage": true}},

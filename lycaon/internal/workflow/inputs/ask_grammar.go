@@ -12,36 +12,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func askUserInputDigest(norm normalizedAskUser) (string, error) {
-	return runstate.CommandDigest("ask_user", struct {
-		Prompt    string                       `json:"prompt"`
-		Purpose   string                       `json:"purpose"`
-		Type      api.FeedbackResponseType     `json:"response_type"`
-		Options   []string                     `json:"options"`
-		Artifacts []string                     `json:"artifacts"`
-		Secret    *workflowdef.SecretInputSpec `json:"secret,omitempty"`
-	}{
-		Prompt: norm.prompt, Purpose: norm.purpose, Type: norm.rt,
-		Options: append([]string(nil), norm.options...), Artifacts: append([]string(nil), norm.artifactRefs...), Secret: norm.secret,
-	})
-}
-func replayUserInputFromVars(
-	vars map[string]any,
-	runID, toolCallID, inputDigest string,
-) (UserInputHandle, bool, error) {
-	toolCallID = strings.TrimSpace(toolCallID)
-	if toolCallID == "" {
-		return UserInputHandle{}, false, nil
-	}
-	ask, ok := runstate.CoordinatorAskFromVars(vars)
-	if !ok || ask.ToolCallID != toolCallID {
-		return UserInputHandle{}, false, nil
-	}
-	if ask.InputDigest == "" || ask.InputDigest != inputDigest {
-		return UserInputHandle{}, false, askUserReject(policycode.AskUserOperationConflict, map[string]any{"tool_call_id": toolCallID})
-	}
-	return UserInputHandle{PhaseID: ask.ID, Prompt: ask.Prompt, ResponseType: ask.ResponseType, Purpose: ask.Purpose, RunID: runID, IssuedRevision: ask.IssuedRevision, Secret: ask.Secret}, true, nil
-}
+// pendingCoordinatorAskFromVars rebuilds a pending ask card.
 func pendingCoordinatorAskFromVars(vars map[string]any) (string, *workflowdef.UserFeedbackPrompt, bool) {
 	if ask, ok := runstate.CoordinatorAskPendingFromVars(vars); ok {
 		return ask.ID, &workflowdef.UserFeedbackPrompt{
@@ -52,6 +23,7 @@ func pendingCoordinatorAskFromVars(vars map[string]any) (string, *workflowdef.Us
 	}
 	return "", nil, false
 }
+
 func normalizeAskUserRequest(req UserInputRequest) (normalizedAskUser, error) {
 	prompt := strings.TrimSpace(req.Prompt)
 	if prompt == "" {
@@ -201,6 +173,9 @@ func normalizeAskUserRequest(req UserInputRequest) (normalizedAskUser, error) {
 		secret:       req.Secret,
 	}, nil
 }
+
+// validateAskPurpose checks that an explicit purpose names a mode and fits the
+// artifact count: clarify carries none, review and compare carry some.
 func validateAskPurpose(raw, purpose string, artifacts int) error {
 	fits := true
 	switch purpose {
@@ -268,6 +243,8 @@ func synthesizeCompareOptions(n int) []string {
 	}
 	return out
 }
+
+// invalidSecretMetadataField names the field only; a value never enters a refusal.
 func invalidSecretMetadataField(secret workflowdef.SecretInputSpec) string {
 	switch {
 	case utf8.RuneCountInString(secret.Name) > 80:
@@ -294,6 +271,8 @@ type normalizedAskUser struct {
 	secret       *workflowdef.SecretInputSpec
 }
 
+// attach records resolved artifact ids: one is a single review subject, two
+// or more are the card's artifact set.
 func (n *normalizedAskUser) attach(ids []string) {
 	switch {
 	case len(ids) == 1:

@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/nativemanifest"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolschema"
 )
 
@@ -69,15 +70,14 @@ func runWithManifest(args []string, stdout io.Writer, load func() (nativemanifes
 	outConditionKindsAPIGo := flags.String("out-condition-kinds-api-go", "", "output path for pkg/api watch condition kinds")
 	outConditionKindsOpenAPI := flags.String("out-condition-kinds-openapi", "", "output path for the OpenAPI watch condition kind fragment")
 	outHTTPArgumentsGo := flags.String("out-http-arguments-go", "", "output path for http_arguments.generated.go")
-	outCheckLimitsGo := flags.String("out-check-limits-go", "", "output path for progress check_limits.generated.go")
 	retirementsPath := flags.String("retirements", "", "path to schemas/agent-public-retirements.json")
 	check := flags.Bool("check", false, "exit 1 if any output is stale")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	if *outGo == "" || *outContractGo == "" || *outHTTPArgumentsGo == "" || *outCheckLimitsGo == "" || *retirementsPath == "" ||
+	if *outGo == "" || *outContractGo == "" || *outHTTPArgumentsGo == "" || *retirementsPath == "" ||
 		*outConditionKindsGo == "" || *outConditionKindsAPIGo == "" || *outConditionKindsOpenAPI == "" {
-		return fmt.Errorf("--out-go, --out-contract-go, --out-condition-kinds-go, --out-condition-kinds-api-go, --out-condition-kinds-openapi, --out-http-arguments-go, --out-check-limits-go and --retirements are required")
+		return fmt.Errorf("--out-go, --out-contract-go, --out-condition-kinds-go, --out-condition-kinds-api-go, --out-condition-kinds-openapi, --out-http-arguments-go and --retirements are required")
 	}
 	retirements, err := loadToolRetirements(*retirementsPath)
 	if err != nil {
@@ -111,11 +111,7 @@ func runWithManifest(args []string, stdout io.Writer, load func() (nativemanifes
 	if err != nil {
 		return err
 	}
-	inspection, err := renderScanInspectionTools(cfg, schemas)
-	if err != nil {
-		return err
-	}
-	contractBody, err = gofmtSource(append(contractBody, inspection...))
+	contractBody, err = gofmtSource(contractBody)
 	if err != nil {
 		return err
 	}
@@ -127,15 +123,7 @@ func runWithManifest(args []string, stdout io.Writer, load func() (nativemanifes
 	if err != nil {
 		return err
 	}
-	limits, err := checkLimits(schemas)
-	if err != nil {
-		return err
-	}
-	checkLimitsBody, err := gofmtSource(renderCheckLimits(limits))
-	if err != nil {
-		return err
-	}
-	conditionKinds, err := loadConditionKindTable()
+	conditionKinds, err := toolschema.LoadConditionKinds()
 	if err != nil {
 		return err
 	}
@@ -155,7 +143,6 @@ func runWithManifest(args []string, stdout io.Writer, load func() (nativemanifes
 		{*outConditionKindsAPIGo, conditionKindsAPIBody, "pkg/api condition kinds"},
 		{*outConditionKindsOpenAPI, renderConditionKindsOpenAPI(conditionKinds), "OpenAPI condition kinds"},
 		{*outHTTPArgumentsGo, httpArgumentsBody, "Go HTTP argument egress"},
-		{*outCheckLimitsGo, checkLimitsBody, "Go check limits"},
 	}
 	return writeOrCheckOutputs(outputs, *check, stdout)
 }
@@ -163,6 +150,9 @@ func runWithManifest(args []string, stdout io.Writer, load func() (nativemanifes
 // validateNativeManifest checks every declared native tool contract table.
 func validateNativeManifest(cfg nativemanifest.Config, retirements map[string]toolRetirement) error {
 	if err := cfg.ValidateToolContracts(); err != nil {
+		return err
+	}
+	if err := cfg.ValidateRowOperationClasses(func(id string) bool { return slices.Contains(recordrelations.WriteOperations(), id) }); err != nil {
 		return err
 	}
 	known := cfg.KnownTool
@@ -254,10 +244,6 @@ func renderContractRow(b *bytes.Buffer, row nativemanifest.ToolContractRow) erro
 	if err != nil {
 		return fmt.Errorf("%s: %w", row.Tool, err)
 	}
-	order, err := turnOrderConstant(row.TurnOrder)
-	if err != nil {
-		return fmt.Errorf("%s: %w", row.Tool, err)
-	}
 	lifecycle, err := lifecycleConstant(row.Lifecycle)
 	if err != nil {
 		return fmt.Errorf("%s: %w", row.Tool, err)
@@ -274,15 +260,10 @@ func renderContractRow(b *bytes.Buffer, row nativemanifest.ToolContractRow) erro
 		b.WriteString(", BatchConcurrencyLimit: ")
 		b.WriteString(strconv.Itoa(row.BatchConcurrencyLimit))
 	}
-	b.WriteString(", Order: ")
-	b.WriteString(order)
 	b.WriteString(", Lifecycle: ")
 	b.WriteString(lifecycle)
 	b.WriteString(", Capabilities: ")
 	b.WriteString(caps)
-	if row.LandsWorkerFiles {
-		b.WriteString(", LandsWorkerFiles: true")
-	}
 	if row.FileChangeWhenArg != "" {
 		b.WriteString(", FileChangeWhenArg: ")
 		b.WriteString(strconv.Quote(row.FileChangeWhenArg))
@@ -385,7 +366,6 @@ func renderToolContracts(cfg nativemanifest.Config, retirements map[string]toolR
 	writeToolArgTable(&b, "compiledGrantIdentityNeutralArgs", cfg.GrantIdentityNeutralArgRows())
 	writeResourceTools(&b, "compiledResourceImplied", cfg.ResourceImpliedFacts(), cfg.ResourceImpliedTools)
 	writeResourceTools(&b, "compiledResourceLaunchers", cfg.ResourceImpliedFacts(), cfg.ResourceLaunchers)
-	fmt.Fprintf(&b, "var compiledWorkerControls = %#v\n\n", cfg.WorkerControls)
 	b.WriteString("// Content mutations include host-produced tools without contract rows.\n")
 	writeToolSet(&b, "compiledMutatesContent", cfg.ContentMutatingTools())
 	b.WriteString("// Path mutations include host-produced tools without contract rows.\n")
@@ -511,17 +491,6 @@ func reversibilityConstant(value string) (string, error) {
 		return "ReversibilityIrreversible", nil
 	default:
 		return "", fmt.Errorf("unknown reversibility %q", value)
-	}
-}
-
-func turnOrderConstant(value string) (string, error) {
-	switch value {
-	case "", nativemanifest.TurnOrderNormal:
-		return "TurnOrderNormal", nil
-	case nativemanifest.TurnOrderTerminal:
-		return "TurnOrderTerminal", nil
-	default:
-		return "", fmt.Errorf("unknown turn_order %q", value)
 	}
 }
 

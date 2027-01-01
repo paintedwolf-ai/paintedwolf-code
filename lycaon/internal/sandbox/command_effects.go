@@ -33,6 +33,16 @@ func (b *Boundary) CommandEffects(ctx context.Context, profileID string) (toolco
 	return ProfileCommandEffects([]ToolProfile{profile}, profileID)
 }
 
+// EffectsHeldByPosture are the profile's command effects that the session's
+// posture withholds.
+func (b *Boundary) EffectsHeldByPosture(ctx context.Context, profileID string) toolcontract.CommandEffects {
+	if b == nil {
+		return 0
+	}
+	profile, _ := b.lookupProfile(ctx, profileID)
+	return profile.HeldByPosture
+}
+
 // CommandOperationAllowed preserves explicit profile denies across both retained
 // operation identities and public command forms without requiring JSON schemas.
 func (b *Boundary) CommandOperationAllowed(ctx context.Context, profileID, identity, command string) (bool, error) {

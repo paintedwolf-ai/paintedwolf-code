@@ -260,6 +260,10 @@ func (d *fakeDispatch) run(ctx context.Context, req OperationRequest, argv, env 
 	case "sleep":
 		<-ctx.Done()
 		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, ctx.Err()
+	case "sqlite3":
+		decided := completed(0)
+		decided.DecidesTurn = true
+		return decided, nil
 	case "rm":
 		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: policycode.ToolNotOffered, EffectCertainty: toolcontract.EffectNone}, &codedError{policycode.ToolNotOffered}
 	}

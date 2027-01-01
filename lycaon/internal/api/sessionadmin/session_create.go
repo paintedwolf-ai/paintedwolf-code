@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/projectview"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/project"
@@ -116,12 +117,12 @@ func (s *Lifecycle) RemoveUnfinishedLaunches(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	for _, id := range ids {
-		if deleteErr := s.SessionStore.Delete(ctx, id); deleteErr != nil && !errors.Is(deleteErr, sessionstore.ErrSessionNotFound) {
-			err = errors.Join(err, deleteErr)
+	return bootrecovery.Each(ctx, "chat", ids, bootrecovery.Self, func(ctx context.Context, id string) error {
+		if err := s.SessionStore.Delete(ctx, id); err != nil && !errors.Is(err, sessionstore.ErrSessionNotFound) {
+			return err
 		}
-	}
-	return err
+		return nil
+	})
 }
 
 // ResumePreparingSessions restarts preparation that an engine stop interrupted.
@@ -132,15 +133,13 @@ func (s *Lifecycle) ResumePreparingSessions(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	for _, id := range ids {
-		if err := ctx.Err(); err != nil {
-			return err
+	return bootrecovery.Each(ctx, "chat", ids, bootrecovery.Self, func(ctx context.Context, id string) error {
+		err := s.resumePreparingSession(ctx, id)
+		if err == nil || errors.Is(err, sessionstore.ErrSessionNotFound) || s.settlePreparation(ctx, id, err) {
+			return nil
 		}
-		if err := s.resumePreparingSession(ctx, id); err != nil && !errors.Is(err, sessionstore.ErrSessionNotFound) {
-			s.settlePreparation(ctx, id, err)
-		}
-	}
-	return nil
+		return err
+	})
 }
 
 func (s *Lifecycle) resumePreparingSession(ctx context.Context, id string) error {

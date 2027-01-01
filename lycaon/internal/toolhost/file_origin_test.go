@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
@@ -121,9 +122,7 @@ func TestCopiedMovedAndRemovedFilesHaveTheRightOrigin(t *testing.T) {
 		t.Run(source, func(t *testing.T) {
 			f := originFixture(t)
 			for line := range strings.SplitSeq(source, "\n") {
-				raw, err := f.Call(t, t.Context(), line)
-				testutil.FailErr(t, "run "+line, err)
-				if out := decodeProgramOutcome(t, raw); (out.Status != 0) != (want.status != 0) {
+				if out, _ := f.RunToCompletion(t, line); (out.Status != 0) != (want.status != 0) {
 					t.Fatalf("%s: status %d, stderr %q", line, out.Status, out.Stderr)
 				}
 			}
@@ -144,9 +143,7 @@ func TestNativeWritersPreserveOriginsAcrossTheirPublicationPaths(t *testing.T) {
 	} {
 		t.Run(script, func(t *testing.T) {
 			f := originFixture(t)
-			raw, err := f.Call(t, t.Context(), script)
-			testutil.FailErr(t, "write native destinations", err)
-			if out := decodeProgramOutcome(t, raw); out.Status != 0 {
+			if out, _ := f.RunToCompletion(t, script); out.Status != 0 {
 				t.Fatalf("status %d, stderr %q", out.Status, out.Stderr)
 			}
 			for path := range want {
@@ -185,9 +182,7 @@ func TestArchivesCarryTheOriginOfTheirFiles(t *testing.T) {
 		t.Run(source, func(t *testing.T) {
 			f := originFixture(t)
 			for line := range strings.SplitSeq(source, "\n") {
-				raw, err := f.Call(t, t.Context(), line)
-				testutil.FailErr(t, "run "+line, err)
-				if out := decodeProgramOutcome(t, raw); out.Status != 0 {
+				if out, _ := f.RunToCompletion(t, line); out.Status != 0 {
 					t.Fatalf("%s: status %d, stderr %q", line, out.Status, out.Stderr)
 				}
 			}
@@ -204,9 +199,7 @@ func TestEmptyDownloadedArchiveLeavesDestinationLocal(t *testing.T) {
 	testutil.FailErr(t, "write empty.zip", os.WriteFile(filepath.Join(f.Dir, "empty.zip"), buf.Bytes(), 0o600))
 	recordOrigin(t, f, "empty.zip", pageURL, false)
 
-	raw, err := f.Call(t, t.Context(), `unzip -q empty.zip -d out/deep`)
-	testutil.FailErr(t, "unzip empty.zip", err)
-	if out := decodeProgramOutcome(t, raw); out.Status != 0 {
+	if out, _ := f.RunToCompletion(t, `unzip -q empty.zip -d out/deep`); out.Status != 0 {
 		t.Fatalf("unzip empty.zip: status %d, stderr %q", out.Status, out.Stderr)
 	}
 	assertFileOrigins(t, f, map[string]string{
@@ -220,9 +213,7 @@ func TestEmptyDownloadedArchiveLeavesDestinationLocal(t *testing.T) {
 func TestAMoveThatOnlyCopiedLeavesBothOrigins(t *testing.T) {
 	f := originFixture(t)
 	locked := filepath.Join(f.Dir, "locked")
-	raw, err := f.Call(t, t.Context(), `mkdir locked; mv page.txt locked`)
-	testutil.FailErr(t, "fill the folder", err)
-	if out := decodeProgramOutcome(t, raw); out.Status != 0 {
+	if out, _ := f.RunToCompletion(t, `mkdir locked; mv page.txt locked`); out.Status != 0 {
 		t.Fatalf("status %d, stderr %q", out.Status, out.Stderr)
 	}
 	testutil.FailErr(t, "lock the folder", os.Chmod(locked, 0o500))
@@ -256,9 +247,7 @@ func TestACopyThatStopsLeavesTheRightOrigins(t *testing.T) {
 // that cannot be read stops it.
 func TestAMovedFolderKeepsOriginsWithoutBeingRead(t *testing.T) {
 	f := originFixture(t)
-	raw, err := f.Call(t, t.Context(), `mkdir repo/keep; cp page.txt local.txt repo/keep`)
-	testutil.FailErr(t, "fill the folder", err)
-	if out := decodeProgramOutcome(t, raw); out.Status != 0 {
+	if out, _ := f.RunToCompletion(t, `mkdir repo/keep; cp page.txt local.txt repo/keep`); out.Status != 0 {
 		t.Fatalf("status %d, stderr %q", out.Status, out.Stderr)
 	}
 	testutil.FailErr(t, "close the folder", os.Chmod(filepath.Join(f.Dir, "repo", "keep"), 0))
@@ -267,9 +256,7 @@ func TestAMovedFolderKeepsOriginsWithoutBeingRead(t *testing.T) {
 			_ = os.Chmod(filepath.Join(f.Dir, dir, "keep"), 0o700)
 		}
 	})
-	raw, err = f.Call(t, t.Context(), `mv repo moved`)
-	testutil.FailErr(t, "move the folder", err)
-	if out := decodeProgramOutcome(t, raw); out.Status != 0 {
+	if out, _ := f.RunToCompletion(t, `mv repo moved`); out.Status != 0 {
 		t.Fatalf("status %d, stderr %q", out.Status, out.Stderr)
 	}
 	assertFileOrigins(t, f, map[string]string{
@@ -309,9 +296,7 @@ func TestContentKeepsItsOriginThroughTheObjectStore(t *testing.T) {
 			f := originFixture(t)
 			startOriginRepository(t, f)
 			for line := range strings.SplitSeq(source, "\n") {
-				raw, err := f.Call(t, t.Context(), line)
-				testutil.FailErr(t, "run "+line, err)
-				if out := decodeProgramOutcome(t, raw); out.Status != 0 {
+				if out, _ := f.RunToCompletion(t, line); out.Status != 0 {
 					t.Fatalf("%s: status %d, stderr %q", line, out.Status, out.Stderr)
 				}
 			}
@@ -323,9 +308,7 @@ func TestContentKeepsItsOriginThroughTheObjectStore(t *testing.T) {
 // A file that Git filled before it failed has the store's origin too.
 func TestAFileRestoredBeforeAFailureHasTheOriginOfTheStore(t *testing.T) {
 	f := originFixture(t)
-	raw, err := f.Call(t, t.Context(), `cp local.txt shelf; git init -q; git add local.txt shelf/local.txt`)
-	testutil.FailErr(t, "fill the store", err)
-	if out := decodeProgramOutcome(t, raw); out.Status != 0 {
+	if out, _ := f.RunToCompletion(t, `cp local.txt shelf; git init -q; git add local.txt shelf/local.txt`); out.Status != 0 {
 		t.Fatalf("status %d, stderr %q", out.Status, out.Stderr)
 	}
 	recordOrigin(t, f, ".git", repoURL, true)
@@ -335,8 +318,8 @@ func TestAFileRestoredBeforeAFailureHasTheOriginOfTheStore(t *testing.T) {
 	locked := filepath.Join(f.Dir, "shelf")
 	testutil.FailErr(t, "lock the folder", os.Chmod(locked, 0o500))
 	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
-	raw, err = f.Call(t, t.Context(), `git restore local.txt shelf/local.txt`)
-	if err == nil && decodeProgramOutcome(t, raw).Status == 0 {
+	raw, err := f.Call(t, t.Context(), `git restore local.txt shelf/local.txt`)
+	if err == nil && settledProgramOutcome(t, f, raw).Status == 0 {
 		t.Fatal("the operation did not fail")
 	}
 	content, err := os.ReadFile(filepath.Join(f.Dir, "local.txt"))
@@ -460,9 +443,7 @@ func TestOriginsStagedBeforeARestartAreRecorded(t *testing.T) {
 	testutil.FailErr(t, "recover publications", f.Runtime.RecoverProgramPublications(t.Context(), func(context.Context, string) (string, error) { return f.OutputDir, nil }))
 	want := map[string]string{"repo/new.txt": "", "repo/other.txt": otherURL, "moved/code.txt": repoURL, "moved/page.txt": pageURL, "moved/local.txt": ""}
 	assertFileOrigins(t, f, want)
-	raw, err := f.Call(t, t.Context(), `cat moved/code.txt > copy.txt`)
-	testutil.FailErr(t, "read a moved file", err)
-	if out := decodeProgramOutcome(t, raw); out.Status != 0 {
+	if out, _ := f.RunToCompletion(t, `cat moved/code.txt > copy.txt`); out.Status != 0 {
 		t.Fatalf("status %d, stderr %q", out.Status, out.Stderr)
 	}
 	assertFileOrigins(t, f, map[string]string{"copy.txt": repoURL})
@@ -473,13 +454,11 @@ func TestOriginsStagedBeforeARestartAreRecorded(t *testing.T) {
 func TestArchiveStopInStagingReopensWithDatabaseAndFilesOnly(t *testing.T) {
 	ctx := t.Context()
 	f := originFixture(t)
-	raw, err := f.Call(t, ctx, `tar -cf bundle.tar page.txt`)
-	testutil.FailErr(t, "pack downloaded archive", err)
-	if out := decodeProgramOutcome(t, raw); out.Status != 0 {
+	if out, _ := f.RunToCompletion(t, `tar -cf bundle.tar page.txt`); out.Status != 0 {
 		t.Fatalf("pack archive status %d, stderr %q", out.Status, out.Stderr)
 	}
 
-	_, err = f.Database.ExecContext(ctx, `CREATE TRIGGER stop_in_staging BEFORE UPDATE ON invocation_program_publications
+	_, err := f.Database.ExecContext(ctx, `CREATE TRIGGER stop_in_staging BEFORE UPDATE ON invocation_program_publications
 		WHEN NEW.state = 'staged'
 		BEGIN SELECT RAISE(ABORT, 'stopped in staging'); END`)
 	testutil.FailErr(t, "install staging stop trigger", err)
@@ -563,16 +542,13 @@ func TestFilesOfUnreadableOriginStayAsTheyAre(t *testing.T) {
 		t.Run(source, func(t *testing.T) {
 			t.Parallel()
 			f := originFixture(t)
-			raw, err := f.Call(t, t.Context(), `tar -cf a.tar page.txt; zip -q a.zip page.txt; gzip -c page.txt > a.gz; git init -q; git add page.txt; cp local.txt page.txt`)
-			testutil.FailErr(t, "make the archives", err)
-			if out := decodeProgramOutcome(t, raw); out.Status != 0 {
+			if out, _ := f.RunToCompletion(t, `tar -cf a.tar page.txt; zip -q a.zip page.txt; gzip -c page.txt > a.gz; git init -q; git add page.txt; cp local.txt page.txt`); out.Status != 0 {
 				t.Fatalf("status %d, stderr %q", out.Status, out.Stderr)
 			}
 			before := projectFiles(t, f.Dir)
 			f.Runtime.Provenance = unreadableOrigins{f.Runtime.Provenance}
-			raw, err = f.Call(t, t.Context(), source)
-			testutil.FailErr(t, "run the command", err)
-			if refusal := decodeProgramOutcome(t, raw).Refusal; refusal == nil || refusal.Code != policycode.FileOriginUnreadable.String() {
+			out, _ := f.RunToCompletion(t, source)
+			if refusal := out.Refusal; refusal == nil || refusal.Code != policycode.FileOriginUnreadable.String() {
 				t.Errorf("not refused for the unreadable origin: %+v", refusal)
 			}
 			if after := projectFiles(t, f.Dir); !maps.Equal(after, before) {
@@ -711,9 +687,7 @@ func TestMoveAndCopyRealOperandsPreserveExternalContentWithAndWithoutURL(t *test
 			} {
 				t.Run(tc.name, func(t *testing.T) {
 					f := seed(t)
-					raw, err := f.Call(t, t.Context(), tc.command)
-					testutil.FailErr(t, "run "+tc.command, err)
-					out := decodeProgramOutcome(t, raw)
+					out, _ := f.RunToCompletion(t, tc.command)
 					if out.Status != tc.wantStatus {
 						t.Fatalf("%s: status = %d, want %d (stderr=%q)", tc.command, out.Status, tc.wantStatus, out.Stderr)
 					}
@@ -778,7 +752,7 @@ func TestAWorkerAndItsChatNameTheSameFileInEveryFolder(t *testing.T) {
 
 			f.Session = worker.ID
 			testdbseed.InsertWorkflowRun(t, f.Database, "worker-run", worker.ID, testdbseed.DefaultProjectID)
-			testutil.FailErr(t, "give the worker its progress", f.ReplaceProgress(progress.RowSpec{Label: "Save the pages", State: progress.ProgressStatePending}))
+			testutil.FailErr(t, "give the worker its progress", f.ReplaceProgress(progresstest.Item{Label: "Save the pages", State: progress.ProgressStatePending}))
 			f.Configure = func(tc *tools.ToolContext) {
 				tc.Source.Roots, tc.Source.ActiveRootID = refs, "vendor"
 				tc.Identity.ParentSessionID, tc.Identity.RootSessionID = chat.ID, chat.ID

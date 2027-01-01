@@ -135,6 +135,8 @@ type Prepared struct {
 // Program is one invocation's logical cwd.
 type Program struct {
 	Paths *projectpaths.ProgramPaths
+	// Redirects saves a text with secrets as the shell's own > would.
+	Redirects commandprogram.OutputPublication
 }
 
 // Prepare binds a reached command through the catalog option grammar. It

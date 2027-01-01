@@ -426,6 +426,7 @@ func TestProtectedReadSetSharesOneReview(t *testing.T) {
 func TestSettledPathRefusalsShareOneFutureReview(t *testing.T) {
 	f := newCapabilityReviewFixture(t, false)
 	broker := &WriteRootCheckpointBroker{
+		Authority:   settings.BypassApprovalGate{},
 		Store:       testutil.StandaloneChats{},
 		Checkpoints: f.checkpoints, Runtime: f.checkpoints.write, ReadRuntime: f.checkpoints.read,
 		ApprovalsDisabled: func(string) bool { return true },
@@ -497,7 +498,7 @@ func TestObservedDirectoryRefusalReviewsOnlyTheRequestedFolder(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newCapabilityReviewFixture(t, false)
-			broker := &WriteRootCheckpointBroker{Store: testutil.StandaloneChats{}, Checkpoints: f.checkpoints, Runtime: f.checkpoints.write}
+			broker := &WriteRootCheckpointBroker{Authority: settings.BypassApprovalGate{}, Store: testutil.StandaloneChats{}, Checkpoints: f.checkpoints, Runtime: f.checkpoints.write}
 			parent, err := filepath.EvalSymlinks(t.TempDir())
 			testutil.FailErr(t, "resolve existing parent", err)
 			target := filepath.Join(parent, "new")
@@ -641,7 +642,7 @@ func TestLiveDirectoryAndFileCreationRefusalReviewParity(t *testing.T) {
 			}
 
 			f := newCapabilityReviewFixture(t, false)
-			broker := &WriteRootCheckpointBroker{Store: testutil.StandaloneChats{}, Checkpoints: f.checkpoints, Runtime: f.checkpoints.write}
+			broker := &WriteRootCheckpointBroker{Authority: settings.BypassApprovalGate{}, Store: testutil.StandaloneChats{}, Checkpoints: f.checkpoints, Runtime: f.checkpoints.write}
 			in := command.PathRefusalReview{
 				SandboxWriteRootAsk: command.SandboxWriteRootAsk{
 					SessionID:  f.context.Identity.SessionID,
@@ -805,7 +806,7 @@ func newPendingCoalesceBroker(t *testing.T) (*WriteRootCheckpointBroker, *contro
 	testutil.FailErr(t, "resolve project dir", err)
 	outsideDir, err := filepath.EvalSymlinks(t.TempDir())
 	testutil.FailErr(t, "resolve outside dir", err)
-	return &WriteRootCheckpointBroker{Store: testutil.StandaloneChats{}, Checkpoints: cp, Runtime: rt}, cp, projectDir, outsideDir
+	return &WriteRootCheckpointBroker{Authority: settings.BypassApprovalGate{}, Store: testutil.StandaloneChats{}, Checkpoints: cp, Runtime: rt}, cp, projectDir, outsideDir
 }
 
 func TestPendingPathRefusalReviewCoalescesWithPreExecutionAsk(t *testing.T) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -13,8 +14,7 @@ import (
 
 func TestImplementDefaultTaskEnqueueWiresToolResultJobID(t *testing.T) {
 	mock := newScriptedLLM().on("task_wire_dispatch",
-		loadSchemasStep("load-task", "task"),
-		toolStep("", call("call_task", "task", wiring.TaskToolArgs("implementer", "Add a health check handler"))),
+		toolStep("", wiring.WorkerStart("call_task", wiring.TaskToolArgs("implementer", "Add a health check handler"))),
 		textStep("Queued implementer."),
 	)
 	h := wiring.BuildForTest(t, wiring.WithLLMClient(mock), wiring.WithoutCoordinatorLoop())
@@ -32,28 +32,15 @@ func TestImplementDefaultTaskEnqueueWiresToolResultJobID(t *testing.T) {
 
 	msgs, err := h.Sessions.Manager.Runner.Transcript.GetMessages(ctx, sess.ID)
 	testutil.FailErr(t, "h.Sessions.Manager.GetMessages failed", err)
-	var dispatch *api.WorkerDispatch
-	for _, msg := range msgs {
-		if msg.ToolResult == nil || msg.ToolResult.ToolCallID != "call_task" {
-			continue
-		}
-		if msg.ToolResult.Outcome != api.ToolResultOutcomeCompleted || msg.ToolResult.Dispatch == nil {
-			t.Fatalf("task tool result = outcome %q dispatch %+v, want completed with a dispatch", msg.ToolResult.Outcome, msg.ToolResult.Dispatch)
-		}
-		dispatch = msg.ToolResult.Dispatch
-	}
-	if dispatch == nil {
-		t.Fatalf("no tool result for call_task among %d messages", len(msgs))
+	completed := slices.ContainsFunc(msgs, func(msg api.Message) bool {
+		return msg.ToolResult != nil && msg.ToolResult.ToolCallID == "call_task" && msg.ToolResult.Outcome == api.ToolResultOutcomeCompleted
+	})
+	if !completed {
+		t.Fatalf("no completed result for call_task among %d messages", len(msgs))
 	}
 	jobs, err := h.Workers.Tasks.ListBySession(ctx, sess.ProjectID, sess.ID)
 	testutil.FailErr(t, "list session jobs", err)
-	for _, job := range jobs {
-		if job.ID == dispatch.WorkerID {
-			if job.AgentType != "implementer" || dispatch.AgentType != job.AgentType {
-				t.Fatalf("dispatch %+v names job with agent %q, want implementer", dispatch, job.AgentType)
-			}
-			return
-		}
+	if len(jobs) != 1 || jobs[0].SourceCall.ID != "call_task" || jobs[0].AgentType != "implementer" {
+		t.Fatalf("jobs = %+v, want one implementer started by call_task", jobs)
 	}
-	t.Fatalf("dispatch worker_id %q names no queued job of the session (%d jobs)", dispatch.WorkerID, len(jobs))
 }

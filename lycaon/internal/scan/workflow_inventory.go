@@ -3,6 +3,7 @@ package scan
 import (
 	"context"
 	"fmt"
+
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
@@ -40,23 +41,17 @@ func WorkflowAdvisoryInventory(ctx context.Context, ledger WorkflowRunScanLister
 	}
 	groups := scanfindings.GroupFindings(findings, 3)
 	total := len(groups)
-	var next *int
-	if total > 50 {
-		offset := 50
-		next = &offset
-		groups = groups[:50]
-	}
+	groups = groups[:min(total, 50)]
 	for i := range groups {
 		groups[i].RootID = rootIDs.For(groups[i].Folder)
 	}
 	data, err := literaljson.Marshal(struct {
 		ScanIDs     []string                    `json:"scan_ids"`
 		Kind        string                      `json:"kind"`
-		View        string                      `json:"view"`
 		Groups      []scanfindings.FindingGroup `json:"groups"`
 		TotalGroups int                         `json:"total_groups"`
-		NextOffset  *int                        `json:"next_offset,omitempty"`
-	}{ids, "sca", "groups", groups, total, next})
+		Omitted     int                         `json:"omitted_groups,omitempty"`
+	}{ids, "sca", groups, total, total - len(groups)})
 	if err != nil {
 		return "", err
 	}

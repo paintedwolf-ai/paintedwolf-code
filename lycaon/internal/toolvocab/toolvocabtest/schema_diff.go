@@ -343,9 +343,6 @@ func collectProjectedSnapshots(ctx context.Context, schemas *toolschema.Config, 
 					if listErr != nil {
 						return nil, listErr
 					}
-					if askClamp {
-						metas = promptloop.ProjectAskToolMetas(metas)
-					}
 					snaps = append(snaps, snapshotFromMetas(fmt.Sprintf("prof/%s/%s/%t/%t", prof.ID, posture.ID, askClamp, extHidden), metas))
 				}
 			}
@@ -359,24 +356,6 @@ func collectProjectedSnapshots(ctx context.Context, schemas *toolschema.Config, 
 			return nil, err
 		}
 		snaps = append(snaps, coordSnaps...)
-	}
-	for i, prof := range profiles {
-		if len(prof.WaitConditions) == 0 {
-			continue
-		}
-		variants := [][]string{nil}
-		for _, cond := range prof.WaitConditions {
-			variants = append(variants, []string{cond})
-		}
-		for vIdx, conds := range variants {
-			cloned := slices.Clone(profiles)
-			cloned[i].WaitConditions = conds
-			metas, err := newExec(cloned, false).Metadata.List(ctx, platform.ToolFilter{ProfileID: prof.ID, ProjectRootCount: 1})
-			if err != nil {
-				return nil, err
-			}
-			snaps = append(snaps, snapshotFromMetas(fmt.Sprintf("wait/%s/%d", prof.ID, vIdx), metas))
-		}
 	}
 	return snaps, nil
 }

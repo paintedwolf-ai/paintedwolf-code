@@ -128,6 +128,37 @@ func (e ExecutionRevisions) OpenNamedStream(ctx context.Context, tctx tools.Tool
 	return stream, err
 }
 
+// OpenNamedDevice opens a character device that the agent named. It may have no
+// end, so nothing is captured and no revision names its bytes. It reports false
+// for any other kind of file.
+func (e ExecutionRevisions) OpenNamedDevice(ctx context.Context, tctx tools.ToolContext, path string) (io.ReadCloser, bool, error) {
+	resolved, err := projectpaths.ResolveRead(ctx, e.Boundary, tctx, path)
+	if err != nil {
+		return nil, false, err
+	}
+	if info, err := os.Stat(resolved.Abs); err != nil || info.Mode()&fs.ModeCharDevice == 0 {
+		return nil, false, nil //nolint:nilerr // the ordinary open reports what is wrong with the path
+	}
+	if err := projectpaths.AdmitRuledRead(tctx, resolved.Abs); err != nil {
+		return nil, false, err
+	}
+	if err := tools.ObserveCommandFileRead(ctx, resolved.Abs); err != nil {
+		return nil, false, err
+	}
+	file, err := projectpaths.OpenSessionFile(ctx, tctx, resolved, nil)
+	if err != nil {
+		return nil, false, err
+	}
+	if err := e.admitOpenedRead(ctx, tctx, resolved, file); err != nil {
+		return nil, false, err
+	}
+	// Another file may have taken the place of the device.
+	if info, err := file.Stat(); err != nil || info.Mode()&fs.ModeCharDevice == 0 {
+		return nil, false, errors.Join(err, file.Close())
+	}
+	return file, true, nil
+}
+
 // OpenWalkedStream pins published disk bytes for an already-resolved path,
 // reusing root when non-nil to avoid re-opening the root directory per file.
 func (e ExecutionRevisions) OpenWalkedStream(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved, root *fseffect.ReadRoot, maxBytes int64) (ExecutionStream, error) {

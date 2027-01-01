@@ -5,10 +5,11 @@ import (
 	"sort"
 	"strings"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/lycaon/lycaon/internal/approvalregistry"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pongoplain"
-	"gopkg.in/yaml.v3"
 )
 
 // Config is the merged on-disk approval_explanations registry.

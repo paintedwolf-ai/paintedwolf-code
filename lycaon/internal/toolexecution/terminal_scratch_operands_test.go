@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/toolstest"
 )
 
 func TestRetiredScratchOperandsRefuseBeforeEffectInAllThreeTools(t *testing.T) {
@@ -56,10 +57,10 @@ func TestRetiredScratchOperandsRefuseBeforeEffectInAllThreeTools(t *testing.T) {
 				_ = os.WriteFile(marker, []byte("ran"), 0o600)
 				return "ok", nil
 			}))
-			exec := NewExecutor(nil, reg, "coordinator")
+			exec := NewExecutor(toolstest.OpenPolicy{}, reg, "implement")
 			tctx := tools.ToolContext{
 				Invocation: tools.Invocation{Contract: catalogContract(t, tool)},
-				Identity:   tools.InvocationIdentity{SessionID: "s1", ToolCallID: "c1", ProjectID: "p1", Agent: "coordinator"},
+				Identity:   tools.InvocationIdentity{SessionID: "s1", ToolCallID: "c1", ProjectID: "p1", Agent: "implement"},
 				Source:     tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Label: "root", Path: root, IsPrimary: true}}, ActiveRootID: "root"},
 				Host:       tools.InvocationHost{SessionScratchDir: scratch},
 			}
@@ -278,7 +279,7 @@ func (h retiredVariableHost) invoke(t *testing.T, toolName string, args map[stri
 			return "ran", nil
 		},
 	}))
-	_, err := NewExecutor(nil, reg, "coordinator").Invoke(context.Background(), toolName, args, h.call)
+	_, err := NewExecutor(toolstest.OpenPolicy{}, reg, "implement").Invoke(context.Background(), toolName, args, h.call)
 	return reached, err
 }
 

@@ -57,33 +57,26 @@ func (b *WriteRootCheckpointBroker) authorizeReadPath(ctx context.Context, in co
 		ProjectID: in.ProjectID, ProjectDir: projectDir, Folders: in.Folders, SessionID: invokingSessionID, RootSessionID: rootSessionID,
 		SessionScratchRoot: in.SessionScratchRoot, SessionOutputRoot: in.SessionOutputRoot,
 	}
-	// Deny rules apply before any shortcut; an unevaluated rule set grants nothing.
-	if b.Authority != nil {
-		evalRes, err := b.Authority.Evaluate(ctx, hitl.ProposedAction{
-			Invocation: hitl.ActionInvocation{Files: []string{proposed}},
-			Scope:      call,
-		})
-		if err != nil {
-			return out, err
-		}
-		if evalRes != nil && evalRes.Denied && len(evalRes.MatchedRules) > 0 {
-			matches := append([]hitl.ApprovalRuleMatch(nil), evalRes.MatchedRules...)
-			b.recordRuleDeny(ctx, invokingSessionID, projectDir, "read_path", map[string]any{"proposed_read_path": proposed}, matches)
-			return command.SandboxReadPathResult{
-				Denied:           true,
-				DenialCause:      isolation.PathDenialApprovalRule,
-				DeniedRules:      matches,
-				ProposedReadPath: proposed,
-			}, nil
-		}
+	approvalMatches, denying, err := b.rulesForPath(ctx, call, proposed)
+	if err != nil {
+		return out, err
+	}
+	if len(denying) > 0 {
+		b.recordRuleDeny(ctx, invokingSessionID, projectDir, "read_path", map[string]any{"proposed_read_path": proposed}, denying)
+		return command.SandboxReadPathResult{
+			Denied:           true,
+			DenialCause:      isolation.PathDenialApprovalRule,
+			DeniedRules:      denying,
+			ProposedReadPath: proposed,
+		}, nil
 	}
 	// An ask rule needs an answer that was given for the path, not for a wider folder.
-	userRules, approvalMatches := askedRules(b.pathRules(ctx, call, proposed), proposed)
+	userRules := askedRules(approvalMatches, proposed)
 	ruled := len(userRules) > 0
 	if !ruled && pathgrant.CoversCanonicalTarget(pathgrant.Path{Path: in.SessionScratchRoot, Access: pathgrant.AccessRead, Tree: true}, proposed, pathgrant.AccessRead) {
 		return command.SandboxReadPathResult{Authorized: true, ProposedReadPath: proposed}, nil
 	}
-	if !ruled && !b.readPathNeedsApproval(proposed, in.ReadDenyPaths, in.ControlPlaneScope.Roots) {
+	if !ruled && !closedToPrograms(proposed, in.PersonalPlaces, in.ControlPlaneScope.Roots) && !b.readPathNeedsApproval(proposed, in.ReadDenyPaths, in.ControlPlaneScope.Roots) {
 		// No protection covers this read; the declaration needs no grant.
 		return command.SandboxReadPathResult{Authorized: true, ProposedReadPath: proposed}, nil
 	}
@@ -166,6 +159,17 @@ func readPathAskSubject(in command.SandboxReadPathAsk) (pathgrant.Subject, comma
 		return pathgrant.Subject{}, command.SandboxReadPathResult{}, false
 	}
 	return subject, command.SandboxReadPathResult{}, true
+}
+
+// closedToPrograms reports whether path lies in, or holds, a closed folder of the
+// person. own are the folders the call works in, which stay open there.
+func closedToPrograms(path string, closed, own []string) bool {
+	return !slices.ContainsFunc(own, func(root string) bool {
+		root = pathgrant.Canonical(root)
+		return root != "" && confine.PathAtOrUnder(path, root)
+	}) && slices.ContainsFunc(closed, func(place string) bool {
+		return confine.PathAtOrUnder(path, place) || confine.PathAtOrUnder(place, path)
+	})
 }
 
 // readPathNeedsApproval reports whether path is protected from the call. own are

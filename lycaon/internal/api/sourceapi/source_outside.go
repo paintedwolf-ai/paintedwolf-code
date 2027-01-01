@@ -3,6 +3,7 @@ package sourceapi
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"path"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/store"
+	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -45,7 +47,11 @@ func chatLocationRoot(dto wire.SourceChatLocation, identity string) sourcetree.R
 	if dto.Kind == string(sourceledger.ChatLocationFile) {
 		root.Path, root.Only = filepath.Dir(dto.Path), filepath.Base(dto.Path)
 	}
-	return sourcetree.Root{Root: root, Label: dto.Label, Unavailable: !dto.Available}
+	label := dto.Label
+	if dto.WorkspaceKey != "" {
+		label = scratchLabel // Its row stands below the worker's name.
+	}
+	return sourcetree.Root{Root: root, Label: label, Unavailable: !dto.Available, Worker: dto.WorkspaceKey}
 }
 
 type chatLocationProjection struct {
@@ -53,7 +59,9 @@ type chatLocationProjection struct {
 	roots   []sourcetree.Root
 }
 
-func (s *Trees) chatLocations(ctx context.Context, scope pagedview.Scope, p *project.Project, chatID string) (chatLocationProjection, error) {
+// chatLocations lists the chat's places outside the project. A worker's scratch
+// belongs to that worker's row, which workerRows names by worker session.
+func (s *Trees) chatLocations(ctx context.Context, scope pagedview.Scope, p *project.Project, chatID string, workerRows map[string]string) (chatLocationProjection, error) {
 	if chatID == "" {
 		return chatLocationProjection{}, nil
 	}
@@ -70,6 +78,10 @@ func (s *Trees) chatLocations(ctx context.Context, scope pagedview.Scope, p *pro
 	if s.SourceLedger == nil || p.Outside.ID == "" {
 		return chatLocationProjection{}, nil
 	}
+	s.Views.Workspace.placeScratch(ctx, p.ID, chatID)
+	for worker := range workerRows {
+		s.Views.Workspace.placeScratch(ctx, p.ID, worker)
+	}
 	locations, err := s.SourceLedger.ChatLocations(ctx, chatID)
 	if err != nil {
 		return chatLocationProjection{}, err
@@ -84,13 +96,22 @@ func (s *Trees) chatLocations(ctx context.Context, scope pagedview.Scope, p *pro
 		if s.Views.Workspace.isProgramTempPath(ctx, dto.Path) {
 			continue
 		}
-		scratch := s.Views.Workspace.labelScratch(ctx, chatID, &dto)
+		owner, scratch := s.Views.Workspace.labelScratch(ctx, chatID, &dto)
+		if scratch && owner != chatID {
+			row, shown := workerRows[owner]
+			if !shown {
+				continue
+			}
+			dto.WorkspaceKey = row
+		}
 		if !scratch && s.LocationAccess != nil && dto.Available {
 			dto.Access = s.LocationAccess(chatID, p.ID, dto.Path, location.Kind == sourceledger.ChatLocationFile)
 		}
 		root := chatLocationRoot(dto, location.AnchorIdentity)
 		if scratch {
 			root.Hide = enginepaths.ProgramTempDirName
+		}
+		if scratch && owner == chatID {
 			out.details = slices.Insert(out.details, scratchCount, dto)
 			out.roots = slices.Insert(out.roots, scratchCount, root)
 			scratchCount++
@@ -102,6 +123,21 @@ func (s *Trees) chatLocations(ctx context.Context, scope pagedview.Scope, p *pro
 	return out, nil
 }
 
+// placeScratch lists what the scratch of the chat or one of its workers already
+// holds, for work that ended without a command's own listing.
+func (s *Workspace) placeScratch(ctx context.Context, projectID, sessionID string) {
+	if s == nil || s.ScratchFolders == nil || s.SourceLedger == nil {
+		return
+	}
+	dirs, err := s.ScratchFolders.DirectoriesFor(ctx, sessionID)
+	if err != nil {
+		return
+	}
+	if err := s.SourceLedger.Commands.PlaceScratch(ctx, projectID, sessionID, dirs.Scratch); err != nil {
+		slog.WarnContext(ctx, "Scratch folder could not be listed", "session_id", sessionID, "error", err)
+	}
+}
+
 // isProgramTempPath reports whether abs is a session's program temp dir or inside it.
 func (s *Workspace) isProgramTempPath(ctx context.Context, abs string) bool {
 	if s == nil {
@@ -111,31 +147,34 @@ func (s *Workspace) isProgramTempPath(ctx context.Context, abs string) bool {
 	return ok && confine.PathAtOrUnder(abs, enginepaths.ProgramTempUnder(folder))
 }
 
+const scratchLabel = "@scratch"
+
 // labelScratch names a chat's own scratch location "@scratch" and a worker's
-// by the worker's title, and reports the session's own write access there.
-func (s *Workspace) labelScratch(ctx context.Context, chatID string, dto *wire.SourceChatLocation) bool {
+// by the worker's title, and reports the session's own write access there. It
+// returns the session whose scratch the location is.
+func (s *Workspace) labelScratch(ctx context.Context, chatID string, dto *wire.SourceChatLocation) (string, bool) {
 	if s == nil {
-		return false
+		return "", false
 	}
 	folder, owner, ok := s.ScratchFolders.OwnerForPath(ctx, dto.Path)
 	if !ok || !confine.PathEqual(folder, dto.Path) {
-		return false
+		return "", false
 	}
-	label := "@scratch"
+	label := scratchLabel
 	if owner != chatID {
 		session, err := s.SessionQueries.Get(ctx, owner)
-		if err != nil || session.ParentSessionID != chatID {
-			return false
+		if err != nil || sessiontree.Root(session) != chatID {
+			return "", false
 		}
 		worker := "worker"
 		if strings.TrimSpace(session.Title) != "" {
 			worker = strings.TrimSpace(session.Title)
 		}
-		label = "@scratch (" + worker + ")"
+		label = scratchLabel + " (" + worker + ")"
 	}
 	dto.Label = label
 	dto.Access = &wire.SourceLocationAccess{Path: dto.Path, Mode: "write", Tree: true, Scope: "chat"}
-	return true
+	return owner, true
 }
 
 // ownsScratch reports whether abs lies in the scratch of chat or one of its workers.
@@ -151,7 +190,7 @@ func (s *Workspace) ownsScratch(ctx context.Context, chatID, abs string) bool {
 		return false
 	}
 	session, err := s.SessionQueries.Get(ctx, owner)
-	return err == nil && session.ParentSessionID == chatID
+	return err == nil && sessiontree.Root(session) == chatID
 }
 
 // ownsSessionArea reports whether abs lies in the scratch or session-output of chat or one of its workers.
@@ -170,7 +209,7 @@ func (s *Workspace) ownsSessionArea(ctx context.Context, chatID, abs string) boo
 		return false
 	}
 	session, err := s.SessionQueries.Get(ctx, owner)
-	return err == nil && session.ParentSessionID == chatID
+	return err == nil && sessiontree.Root(session) == chatID
 }
 
 // isOutsideProgramTempPath reports whether abs lies inside a session's program temp dir.

@@ -3,15 +3,15 @@ package evidence_test
 import (
 	"context"
 	"encoding/json"
-	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance/ledgertest"
 	"github.com/lycaon/lycaon/internal/scan"
 
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
-	scantoolapi "github.com/lycaon/lycaon/internal/scan/toolapi"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/scantest"
@@ -129,40 +129,6 @@ func TestScanQueryLedgerHandleGroundsTypedCitation(t *testing.T) {
 	}
 }
 
-func TestScanPackRealWireJSONGroundsPerScanPreview(t *testing.T) {
-	dir := t.TempDir()
-	flagged := "pkg/auth/token.go"
-	message := "Hardcoded credential in source"
-	payload, err := literaljson.Marshal(scantoolapi.ScanPackToolResult{
-		ScanIDs: []string{"engine-1"},
-		Status:  api.CodeScanStatusComplete,
-		PerScan: []scantoolapi.ScanPackPerScan{{
-			ScanID:    "engine-1",
-			ScannerID: "lycaon-secrets",
-			Status:    api.CodeScanStatusComplete,
-			Guidance: []api.ScanGuidanceSummary{{
-				File:    flagged,
-				Message: message,
-				RuleID:  "gitleaks:github-pat",
-				Code:    "SCAN_HARDCODED_SECRET",
-			}},
-		}},
-		FindingsCount: 1,
-	})
-	testutil.FailErr(t, "marshal ScanPackToolResult failed", err)
-
-	rec := evidence.BuildEvidenceRecord(evidence.CitationRoots{ProjectDir: dir}, "scan_pack", map[string]any{}, evidence.ToolOutput{Body: string(payload)})
-	if len(rec.Body) == 0 {
-		t.Fatal("scan_pack record must capture body")
-	}
-	if ok, _ := evidence.VerifyRecord(rec, evidence.Claim{Excerpt: message}); !ok {
-		t.Fatal("guidance_preview message must ground")
-	}
-	if ok, _ := evidence.VerifyRecord(rec, evidence.Claim{Path: flagged}); !ok {
-		t.Fatalf("preview file %q must index", flagged)
-	}
-}
-
 func TestScanSummaryRealWireJSONIndexesGuidanceFile(t *testing.T) {
 	dir := t.TempDir()
 	flagged := "app/models/user.rb"
@@ -184,23 +150,6 @@ func TestScanSummaryRealWireJSONIndexesGuidanceFile(t *testing.T) {
 	}
 	if ok, _ := evidence.VerifyRecord(rec, evidence.Claim{Excerpt: "Unsafe deserialization"}); !ok {
 		t.Fatal("summary guidance message must ground")
-	}
-}
-
-func TestScanListRealWireJSONCapturesEmptyHint(t *testing.T) {
-	dir := t.TempDir()
-	body, err := literaljson.Marshal(scantoolapi.NewListScansResponse(t.Context(), nil))
-	testutil.FailErr(t, "marshal ListScansResponse failed", err)
-
-	rec := evidence.BuildEvidenceRecord(evidence.CitationRoots{ProjectDir: dir}, "scan_list", nil, evidence.ToolOutput{Body: string(body)})
-	if len(rec.Body) == 0 {
-		t.Fatal("scan_list must capture body for SCAN_LIST_EMPTY hint grounding")
-	}
-	if ok, _ := evidence.VerifyRecord(rec, evidence.Claim{Excerpt: "SCAN_LIST_EMPTY"}); !ok {
-		// Hint text is bundled — verify hint_code at minimum appears in body.
-		if ok, _ := evidence.VerifyRecord(rec, evidence.Claim{Excerpt: `"hint_code":"SCAN_LIST_EMPTY"`}); !ok {
-			t.Fatal("empty list hint_code must appear in captured body")
-		}
 	}
 }
 

@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/decisions"
 	"github.com/lycaon/lycaon/internal/session/decisions/decisionstest"
 	"github.com/lycaon/lycaon/internal/session/spendguard"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/session/verification"
 	"github.com/lycaon/lycaon/internal/session/workercloseout"
@@ -113,6 +114,12 @@ func (q sourceEvidenceWorkerQueue) ListBySession(context.Context, string, string
 
 func workerSourceEvidenceCloseoutHarness(t *testing.T) (*Host, *api.Session, *api.WorkerTask, []api.Message) {
 	t.Helper()
+	mgr, child, task, _ := workerCloseoutHarness(t)
+	return mgr, child, task, nil
+}
+
+func workerCloseoutHarness(t *testing.T) (*Host, *api.Session, *api.WorkerTask, *sessionstore.Repositories) {
+	t.Helper()
 	mgr, parent, repositories := newSynthesisDelayManager(t)
 	mgr.Verification.SetRevisionSource(func(_ context.Context, root string) (string, string) {
 		return invocation.SourceRevisionForRoot(root)
@@ -176,7 +183,7 @@ func TestWorkerDecisionPauseAllowsHandoff(t *testing.T) {
 	if _, putErr := decisions.Put(ctx, api.WorkerDecisionRequest{ChildSessionID: child.ID, WorkerID: task.ID, Question: "Choose the contract", Options: []string{"A", "B"}}); putErr != nil {
 		testutil.FailErr(t, "record worker decision", putErr)
 	}
-	reject, blocked := mgr.Coordinator.Guards.BeforeFinish(ctx, child, history, "Waiting for a decision", guidance.CloseoutDraft{}, "", true, []string{"request_decision"}, true)
+	reject, blocked := mgr.Coordinator.Guards.BeforeFinish(ctx, child, history, "Waiting for a decision", guidance.CloseoutDraft{}, "", true, []string{"command"}, true)
 	if blocked || reject != nil {
 		t.Fatalf("accepted decision forced worker closeout: blocked=%v reject=%v", blocked, reject)
 	}
@@ -205,7 +212,7 @@ func TestUnreadableWorkerDecisionStopsTheAttempt(t *testing.T) {
 	testutil.FailErr(t, "record worker decision", err)
 
 	mgr.SetDecisionStore(&unreadableDecisions{SQL: stored, failing: 1})
-	reject, blocked := mgr.Coordinator.Guards.BeforeFinish(ctx, child, history, "Waiting for a decision", guidance.CloseoutDraft{}, "", true, []string{"request_decision"}, true)
+	reject, blocked := mgr.Coordinator.Guards.BeforeFinish(ctx, child, history, "Waiting for a decision", guidance.CloseoutDraft{}, "", true, []string{"command"}, true)
 	if !blocked || !errors.Is(reject, guidance.ErrCloseoutStopped) {
 		t.Fatalf("finish: blocked = %v, reject = %v, want the turn stopped", blocked, reject)
 	}

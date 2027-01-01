@@ -38,21 +38,28 @@ func (e *HostFaultError) NoticeHostFault() (tool string, callRan bool) { return 
 // settlementHostFault replaces a call's result with the host fault that kept
 // its outcome from the ledger. The owner's content is withheld: it has not
 // crossed the delivery policy that a recorded result crosses.
-func (l *toolBatch) settlementHostFault(tc api.ToolCall, assistantMessageID string, run toolInvocation, cause error) singleToolOutcome {
-	fault := &HostFaultError{Tool: tc.Name, CallRan: run.invoked, Cause: cause}
+func (l *toolBatch) settlementHostFault(ctx context.Context, sess *api.Session, sessionID string, tc api.ToolCall, assistantMessageID string, run toolInvocation, cause error) singleToolOutcome {
+	fault := &HostFaultError{Tool: tc.Name, CallRan: run.invoked || run.invokedUnknown, Cause: cause}
 	var receipt *api.InvocationReceipt
 	var refused *invocation.SettlementRefusedError
 	if errors.As(cause, &refused) && refused.Receipt != nil {
 		receipt = refused.Receipt
-		fault.CallRan = receipt.Invoked
+		fault.CallRan = !receipt.NotInvoked()
 	}
 	reject := l.Tools.toolReject(policycode.InvocationSettlementRefused, map[string]any{"tool": tc.Name})
 	// The copy renders as a refusal; the call failed rather than being refused.
 	facts := reject.Facts
 	facts.Outcome = api.ToolResultOutcomeError
-	msg := l.Tools.toolResultMessage(tc.Name, tc.ID, assistantMessageID, tc.Args, reject.Body, facts)
+	run = l.Tools.withholdOutput(ctx, run, hostWords{content: reject.Body, facts: facts})
+	// The row's first code is the one the ledger states, also for a call that was
+	// cut off, whose text starts with the interruption.
+	run.facts = facts.Merge(run.facts)
+	msg := l.Tools.composeToolResultMessage(ctx, sess, sessionID, tc, assistantMessageID, api.MessageOriginTool, &run)
 	msg.ToolResult.Invocation = receipt
-	return singleToolOutcome{toolName: tc.Name, toolMsg: msg, endTurn: fault}
+	return singleToolOutcome{
+		toolName: tc.Name, toolMsg: msg, endTurn: fault,
+		taskCommitted: run.startedWorker(), operations: run.captures.operations, planItemCompleted: run.captures.planItemCompleted,
+	}
 }
 
 // unreadReview is the failed read or missing phase of a workflow's review a

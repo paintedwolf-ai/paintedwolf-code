@@ -3,6 +3,11 @@ package wiring
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+
 	"github.com/lycaon/lycaon/internal/citationmd"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -22,10 +27,6 @@ import (
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	workflowruntime "github.com/lycaon/lycaon/internal/workflow/runtime"
 	"github.com/lycaon/lycaon/pkg/api"
-	"slices"
-	"strings"
-	"sync/atomic"
-	"testing"
 )
 
 var errUnreadable = errors.New("store cannot be read")
@@ -123,10 +124,10 @@ func TestUnreadWorkflowPolicyHoldsWhatItGoverns(t *testing.T) {
 			return refusal(guards.SourceEvidence(ctx, sess, nil, surface, true))
 		}},
 		"task dispatch": {[]string{readRun, readWorkflow}, func() error {
-			return workeradmission.ObserveTaskDispatch(ctx, guards.WorkerAdmission(), sess, workeradmission.TaskIdentity{}, oartest.ToolCallContext("task", nil))
+			return workeradmission.ObserveTaskDispatch(ctx, guards.WorkerAdmission(), sess, workeradmission.TaskIdentity{}, oartest.ToolCallContext("workers.insert", nil))
 		}},
 		"task while a question may be open": {[]string{readRun, readWorkflow, readVars}, func() error {
-			_, _, err := guards.BeforeTool(ctx, sess, nil, "task", TaskToolArgs(orchestration.ProfilePathExplorer, "Read the project.", "."))
+			err := guards.BeforeWorkerRow(ctx, sess.ID, TaskToolArgs(orchestration.ProfilePathExplorer, "Read the project.", "."), nil)
 			return err
 		}},
 		"plan prerequisite": {[]string{readRun, readWorkflow}, func() error {

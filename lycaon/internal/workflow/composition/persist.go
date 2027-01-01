@@ -39,19 +39,6 @@ type PersistRequest struct {
 	Trigger        string
 	SessionPosture api.SessionPosture
 	CreatedBy      workflowdrafts.Actor
-	// Review decides on the prepared file before anything is created. A person
-	// who persists directly has already decided.
-	Review func(ctx context.Context, file PersistFile) error
-}
-
-// PersistFile is the exact replacement a persist is about to publish.
-type PersistFile struct {
-	// Rel is relative to the project folder.
-	Rel    string
-	Before []byte
-	// Exists tells an empty file from an absent one.
-	Exists bool
-	After  []byte
 }
 
 // PersistResult is a successful persist outcome.
@@ -71,8 +58,53 @@ type Persister struct {
 	Policy       *ComposePolicy
 }
 
+// Publication is a session draft that is checked and ready to be written into
+// the project.
+type Publication struct {
+	ProjectDir string `json:"project_dir"`
+	// Dir and Path are the folder and file, Path relative to the project.
+	Dir     string                `json:"dir"`
+	Path    string                `json:"path"`
+	YAML    string                `json:"yaml"`
+	Draft   workflowdrafts.Record `json:"draft"`
+	Summary api.WorkflowSummary   `json:"summary"`
+	// Trigger is the trigger in force once the file is published.
+	Trigger string `json:"trigger,omitempty"`
+	// Before is the file the publication replaces; Exists tells an empty file
+	// from an absent one.
+	Before []byte `json:"before,omitempty"`
+	Exists bool   `json:"exists,omitempty"`
+}
+
+// File is the absolute path that Publish replaces.
+func (p Publication) File() string { return filepath.Join(p.Dir, config.WorkflowManifestName) }
+
+func (p Publication) target() fseffect.Location {
+	return fseffect.Location{Root: p.Dir, Rel: config.WorkflowManifestName}
+}
+
 // Persist validates and atomically writes a session workflow to the project overlay.
 func (p *Persister) Persist(ctx context.Context, req PersistRequest) (*PersistResult, error) {
+	for {
+		publication, err := p.Plan(ctx, req)
+		if err != nil {
+			return nil, err
+		}
+		if err := p.Publish(ctx, *publication); errors.Is(err, ErrManifestMoved) {
+			continue
+		} else if err != nil {
+			return nil, err
+		}
+		if err := p.SessionStore.DeletePublished(context.WithoutCancel(ctx), publication.Draft); err != nil {
+			return nil, fmt.Errorf("workflow published to %s, but removing draft failed: %w", publication.Path, err)
+		}
+		return &PersistResult{Path: publication.Path, Summary: publication.Summary}, nil
+	}
+}
+
+// Plan checks that a session draft may become a workflow of the project, and
+// writes nothing.
+func (p *Persister) Plan(ctx context.Context, req PersistRequest) (*Publication, error) {
 	if p == nil || p.SessionStore == nil {
 		return nil, fmt.Errorf("persist not configured")
 	}
@@ -162,40 +194,43 @@ func (p *Persister) Persist(ctx context.Context, req PersistRequest) (*PersistRe
 		return nil, err
 	}
 	path := ProjectWorkflowOverlayPath(featureDir)
-	validatePublication := func() error {
-		if trigger := strings.TrimSpace(effective.Trigger); trigger != "" {
-			if collision := p.checkTriggerCollision(projectDir, workflowdef.ManifestKey(workflowID, version), featureDir, trigger); collision != nil {
-				return collision
-			}
-		}
-		issues, vErr := workflowcatalog.ValidatePublication(projectDir, path, []byte(yamlOut))
-		if vErr != nil {
-			return vErr
-		}
-		if len(issues) > 0 {
-			return &ComposeValidationFailed{Errors: issues}
-		}
-		return nil
-	}
-	target := fseffect.Location{
-		Root: filepath.Join(projectDir, settingsoverlay.DirName(), "workflows", featureDir),
-		Rel:  config.WorkflowManifestName,
-	}
-	if err := publishManifest(ctx, projectDir, target, PersistFile{Rel: path, After: []byte(yamlOut)}, req.Review, validatePublication); err != nil {
-		return nil, err
-	}
-	if err := p.SessionStore.DeletePublished(context.WithoutCancel(ctx), *rec); err != nil {
-		return nil, fmt.Errorf("workflow published to %s, but removing draft failed: %w", path, err)
-	}
+	dir := filepath.Join(projectDir, settingsoverlay.DirName(), "workflows", featureDir)
 	summary := effective.Summary()
 	summary.Scope = api.WorkflowScopeProject
-	return &PersistResult{
-		Path:    path,
-		Summary: summary,
-	}, nil
+	publication := &Publication{
+		ProjectDir: projectDir, Dir: dir, Path: path, YAML: yamlOut, Draft: *rec, Summary: summary,
+		Trigger: strings.TrimSpace(effective.Trigger),
+	}
+	if publication.Before, publication.Exists, err = readManifest(publication.target()); err != nil {
+		return nil, err
+	}
+	if err := p.checkPublication(publication); err != nil {
+		return nil, err
+	}
+	return publication, nil
 }
 
-var errManifestMoved = errors.New("the project workflow changed during its review")
+// checkPublication checks the prepared file against the project's other workflows.
+func (p *Persister) checkPublication(pub *Publication) error {
+	if pub.Trigger != "" {
+		key := workflowdef.ManifestKey(pub.Draft.WorkflowID, pub.Draft.Version)
+		if collision := p.checkTriggerCollision(pub.ProjectDir, key, filepath.Base(pub.Dir), pub.Trigger); collision != nil {
+			return collision
+		}
+	}
+	issues, err := workflowcatalog.ValidatePublication(pub.ProjectDir, pub.Path, []byte(pub.YAML))
+	if err != nil {
+		return err
+	}
+	if len(issues) > 0 {
+		return &ComposeValidationFailed{Errors: issues}
+	}
+	return nil
+}
+
+// ErrManifestMoved reports that the workflow file is no longer the one the
+// publication was prepared over.
+var ErrManifestMoved = errors.New("the project workflow changed after it was read")
 
 type projectPublishLock struct {
 	ch   chan struct{}
@@ -249,71 +284,56 @@ func lockProjectPublish(ctx context.Context, projectDir string) (func(), error) 
 	}
 }
 
-// publishManifest replaces target with file.After once review admits it over the
-// current file. Trigger and project-catalog checks run before each review and
-// again under the project's publication lock right before replacement. A file
-// that moves while a person decides is reviewed again.
-func publishManifest(
-	ctx context.Context,
-	projectDir string,
-	target fseffect.Location,
-	file PersistFile,
-	review func(context.Context, PersistFile) error,
-	validate func() error,
-) error {
-	for {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if review != nil {
-			if validate != nil {
-				if err := validate(); err != nil {
-					return err
-				}
-			}
-			var err error
-			if file.Before, file.Exists, err = readManifest(target); err != nil {
-				return err
-			}
-			if err := review(ctx, file); err != nil {
-				return err
-			}
-		}
-		err := func() error {
-			unlock, err := lockProjectPublish(ctx, projectDir)
-			if err != nil {
-				return err
-			}
-			defer unlock()
-			checkReady := func() error {
-				if err := ctx.Err(); err != nil {
-					return err
-				}
-				if review != nil {
-					current, exists, err := readManifest(target)
-					if err != nil {
-						return err
-					}
-					if exists != file.Exists || !bytes.Equal(current, file.Before) {
-						return errManifestMoved
-					}
-				}
-				if validate != nil {
-					return validate()
-				}
-				return nil
-			}
-			if err := checkReady(); err != nil {
-				return err
-			}
-			return replaceManifest(target, file.After, func(fseffect.Target, fseffect.Result) error {
-				return checkReady()
-			})
-		}()
-		if !errors.Is(err, errManifestMoved) {
-			return err
+// Publish puts a prepared workflow into the project. The file and the project's
+// other workflows are checked again under the project's publication lock.
+// Publishing the same workflow twice changes nothing.
+func (p *Persister) Publish(ctx context.Context, pub Publication) error {
+	unlock, err := lockProjectPublish(ctx, pub.ProjectDir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err := p.Check(ctx, pub); err != nil {
+		return err
+	}
+	return replaceManifest(pub.target(), []byte(pub.YAML), func(fseffect.Target, fseffect.Result) error { return p.Check(ctx, pub) })
+}
+
+// Check reports what keeps a prepared workflow from being published now.
+func (p *Persister) Check(ctx context.Context, pub Publication) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	current, exists, err := readManifest(pub.target())
+	if err != nil {
+		return err
+	}
+	published := exists && bytes.Equal(current, []byte(pub.YAML))
+	if !published && (exists != pub.Exists || !bytes.Equal(current, pub.Before)) {
+		return ErrManifestMoved
+	}
+	return p.checkPublication(&pub)
+}
+
+// Beside refuses a publication that cannot be in the project together with
+// others that are prepared with it: one file holds one workflow, and one
+// trigger starts one.
+func (p Publication) Beside(others []Publication) error {
+	for _, other := range others {
+		switch {
+		case other.File() == p.File():
+			return &ComposeValidationFailed{Errors: []api.ComposeValidationError{{
+				Field: "workflow_id", Code: "workflow_file_taken",
+				Message: fmt.Sprintf("workflow %q is saved twice at once; the project keeps one version of it", p.Draft.WorkflowID),
+			}}}
+		case p.Trigger != "" && other.Trigger == p.Trigger:
+			return &ComposeValidationFailed{Errors: []api.ComposeValidationError{{
+				Field: "trigger", Code: "trigger_collision",
+				Message: fmt.Sprintf("trigger %q already declared by %s", p.Trigger, workflowdef.ManifestKey(other.Draft.WorkflowID, other.Draft.Version)),
+			}}}
 		}
 	}
+	return nil
 }
 
 func replaceManifest(target fseffect.Location, content []byte, unmoved func(fseffect.Target, fseffect.Result) error) error {

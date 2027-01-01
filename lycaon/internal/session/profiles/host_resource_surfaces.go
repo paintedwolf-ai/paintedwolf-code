@@ -115,7 +115,7 @@ func (m *Service) ToolProfile(ctx context.Context, sess *api.Session, profileID 
 	}
 	for _, profile := range view.ToolProfiles {
 		if profile.ID == profileID {
-			return profile, true
+			return sandbox.ProfilesFor([]sandbox.ToolProfile{profile}, m.hasFolder(ctx, sess))[0], true
 		}
 	}
 	return sandbox.ToolProfile{}, false

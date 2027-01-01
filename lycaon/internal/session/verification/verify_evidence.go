@@ -205,16 +205,8 @@ func (m *Service) EvidenceRootFor(sess *api.Session) string {
 }
 
 func BackgroundOutcome(completion bgprocess.Completion) string {
-	if completion.BoundaryRefusal != "" {
-		return api.SourceVerdictUnverifiable
-	}
-	if completion.TerminationReason.IsStopped() || completion.TerminationReason == bgprocess.TerminationTimedOut {
-		return api.SourceVerdictFailed
-	}
-	if completion.ExitCode == 0 && completion.Failure == nil {
-		return api.SourceVerdictPassed
-	}
-	return api.SourceVerdictFailed
+	verdict, _ := completion.TerminationReason.Verdict(completion.BoundaryRefusal, completion.ExitCode == 0 && completion.Failure == nil)
+	return verdict
 }
 
 func verifyVerdict(outcome string) evidence.GateVerdict {
@@ -425,7 +417,7 @@ func (m *Service) evaluateGateEvidence(ctx context.Context, sess *api.Session, h
 			if rootErr != nil {
 				return false, false, false, false, "", fmt.Errorf("resolve verification workspace root: %w", rootErr)
 			}
-			currentRevision, currentRootDigest = m.SettledRevision(ctx, root)
+			currentRevision, currentRootDigest = m.Revision(ctx, root)
 		}
 		attempts++
 		revision, _ := rec.Artifacts["source_revision"].(string)
@@ -487,15 +479,6 @@ func (m *Service) Revision(ctx context.Context, root string) (string, string) {
 		return m.verificationSource(ctx, root)
 	}
 	return sourceledger.VerificationState(ctx, m.sourceObservations, root)
-}
-
-// SettledRevision flushes the root's watcher barrier before evaluating
-// authoritative verification gates.
-func (m *Service) SettledRevision(ctx context.Context, root string) (string, string) {
-	if m.verificationSource != nil {
-		return m.verificationSource(ctx, root)
-	}
-	return sourceledger.SettledVerificationState(ctx, m.sourceObservations, root)
 }
 
 // boundaryTime is the current user-intent boundary; older evidence does not count.

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"net/url"
 	"path/filepath"
 	"strings"
 
@@ -23,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command/messagereads"
+	"github.com/lycaon/lycaon/internal/tools/native/command/outputwindow"
 )
 
 func resolveOutputMappings(ctx context.Context, recorder *invocation.SQLRecorder, run *programRun, mappings []toolcontract.StreamSourceMapping, streamLen int64) *commandprogram.MappingBuffer {
@@ -113,72 +113,94 @@ func parseOutputSource(sourceID, outputDir string) (programID, stream string, ok
 	return prog, ext, true
 }
 
-func (r *ProgramRuntime) commitStreamSourceDeliveries(ctx context.Context, run *programRun, programID, ref string, screenedBytes []byte, mappings []toolcontract.StreamSourceMapping, ranges [][2]int64, creditedRecords map[string]bool) {
-	observer := r.SourceObserver
+// commitStreamSourceDeliveries records what the delivered parts of one stream
+// show of their sources.
+func (r *ProgramRuntime) commitStreamSourceDeliveries(ctx context.Context, run *programRun, programID, ref string, parts []outputwindow.Part, mappings []toolcontract.StreamSourceMapping, creditedRecords map[string]bool) {
 	responseID := run.parentReceipt
 	if responseID == "" {
 		responseID = programID
 	}
-	for _, rng := range ranges {
-		winStart, winEnd := rng[0], rng[1]
-		if winEnd <= winStart || winEnd-winStart > int64(len(screenedBytes)) {
-			continue
-		}
-		proj, err := commandprogram.ProjectStreamMappings(ctx, run.memory, mappings, winStart, winEnd-winStart, commandprogram.MappingExactSlice)
+	var deliveries [][]evidence.DeliveredLine
+	var reads []tools.CommandSourceRead
+	for _, part := range parts {
+		proj, err := commandprogram.ProjectStreamMappings(ctx, run.memory, mappings, part.Start, int64(len(part.Data)), commandprogram.MappingExactSlice)
 		if err != nil || proj == nil {
 			continue
 		}
 		for _, group := range evidence.GroupDeliveries(messagereads.Without(proj.Mappings)) {
 			var lines []evidence.DeliveredLine
 			for _, m := range group {
-				streamStart, streamEnd := winStart+m.OutputStartByte, winStart+m.OutputEndByte
-				if streamStart < winStart || streamEnd <= streamStart || streamEnd-winStart > int64(len(screenedBytes)) {
+				if m.OutputStartByte < 0 || m.OutputEndByte <= m.OutputStartByte || m.OutputEndByte > int64(len(part.Data)) {
 					lines = nil
 					break
 				}
-				delivered := screenedBytes[streamStart-winStart : streamEnd-winStart]
+				delivered := part.Data[m.OutputStartByte:m.OutputEndByte]
 				if !strings.HasPrefix(m.Source.SourceID, "record:") {
-					tools.RememberCommandSourceDelivery(ctx, run.tc, run.memory, m, delivered)
+					reads = append(reads, tools.CommandSourceRead{Mapping: m, Delivered: delivered})
 				}
-				local := m
-				local.OutputStartByte, local.OutputEndByte = streamStart, streamEnd
-				lines = append(lines, evidence.DeliveredLine{Mapping: local, Bytes: delivered})
+				m.OutputStartByte += part.Start
+				m.OutputEndByte += part.Start
+				lines = append(lines, evidence.DeliveredLine{Mapping: m, Bytes: delivered})
 			}
-			if len(lines) == 0 || observer == nil || r.Recorder == nil {
-				continue
+			if len(lines) > 0 {
+				deliveries = append(deliveries, lines)
 			}
-			if strings.HasPrefix(lines[0].Mapping.Source.SourceID, "record:") {
-				commitRecordDelivery(ctx, r.Recorder, r.sessionResources(run.tc.Identity.SessionID), run, observer, programID, ref, responseID, lines, creditedRecords)
-				continue
-			}
-			commitSourceDelivery(ctx, r.Recorder, r.sessionResources(run.tc.Identity.SessionID), run, observer, programID, ref, responseID, lines)
 		}
-		_ = proj.Close()
+		_ = proj.Close() // The deliveries hold copies.
+	}
+	tools.RememberCommandSourceDeliveries(ctx, run.tc, run.memory, reads)
+	if r.SourceObserver == nil || r.Recorder == nil {
+		return
+	}
+	admission := r.sessionResources(run.tc.Identity.SessionID)
+	captured := capturedSource{largest: map[toolcontract.SourcePin]int{}}
+	defer captured.close()
+	for _, lines := range deliveries {
+		source := lines[0].Mapping.Source
+		captured.largest[source] = max(captured.largest[source], deliveredBytes(lines))
+	}
+	var shown []evidence.ShownRecord
+	for _, lines := range deliveries {
+		if strings.HasPrefix(lines[0].Mapping.Source.SourceID, "record:") {
+			if row, credited := commitRecordDelivery(ctx, r.Recorder, admission, run, r.SourceObserver, programID, ref, responseID, lines, creditedRecords); credited {
+				shown = append(shown, row)
+			}
+			continue
+		}
+		commitSourceDelivery(ctx, r.Recorder, admission, run, r.SourceObserver, programID, ref, responseID, &captured, lines)
+	}
+	if r.RecordSources == nil || len(shown) == 0 {
+		return
+	}
+	// Without its locations the answer is still whole and citable.
+	if sources, err := r.RecordSources(ctx, run.tc, shown); err == nil {
+		run.tc.RecordSourceContext(sources)
 	}
 }
 
-func commitRecordDelivery(ctx context.Context, recorder *invocation.SQLRecorder, admission invocation.ProgramFeedbackAdmission, run *programRun, observer invocation.ProgramSourceObserver, programID, ref, responseID string, lines []evidence.DeliveredLine, credited map[string]bool) {
+// commitRecordDelivery credits one delivered record row, once in a stream.
+func commitRecordDelivery(ctx context.Context, recorder *invocation.SQLRecorder, admission invocation.ProgramFeedbackAdmission, run *programRun, observer invocation.ProgramSourceObserver, programID, ref, responseID string, lines []evidence.DeliveredLine, credited map[string]bool) (row evidence.ShownRecord, ok bool) {
 	first := lines[0].Mapping
-	relName, identity, ok := evidence.ParseRecordSourcePin(first.Source.SourceID)
-	if !ok {
-		return
+	relName, identity, named := evidence.ParseRecordSourcePin(first.Source.SourceID)
+	if !named {
+		return row, false
 	}
-	rel, ok := recordrelations.Lookup(relName)
-	if !ok || !rel.Evidence.Carried() {
-		return
+	rel, known := recordrelations.Lookup(relName)
+	if !known || !rel.Evidence.Carried() {
+		return row, false
 	}
 	if credited[first.Source.SourceID] {
-		return
+		return row, false
 	}
-	merged, delivered, ok := evidence.JoinRecordFragments(lines)
-	if !ok {
-		return
+	merged, delivered, whole := evidence.JoinRecordFragments(lines)
+	if !whole {
+		return row, false
 	}
 	last := lines[len(lines)-1].Mapping
 	deliveryID := fmt.Sprintf("%s:%d:%d", ref, first.OutputStartByte, last.OutputEndByte)
 	obs, err := evidence.ConfirmDeliveredRecord(relName, identity, string(rel.Evidence.Kind), first.Source, delivered, merged, responseID, deliveryID)
 	if err != nil {
-		return
+		return row, false
 	}
 	delivery := invocation.ProgramSourceDelivery{
 		SessionID:       run.tc.Identity.SessionID,
@@ -189,14 +211,20 @@ func commitRecordDelivery(ctx context.Context, recorder *invocation.SQLRecorder,
 		OutputEndByte:   last.OutputEndByte,
 	}
 	settlement, _ := recorder.CommitProgramSourceDelivery(ctx, delivery, observer, admission)
-	if strings.TrimSpace(settlement.SourceOwnerReference) != "" {
-		credited[first.Source.SourceID] = true
-		tagRecordDelivery(run, settlement.SourceOwnerReference, relName, identity)
-		if handle, err := url.PathUnescape(identity); err == nil && rel.Name == recordrelations.ProcessDetails {
-			// Only a row of an ended command holds content.
-			run.tc.Effects.Out.AddShownEnd(owedresults.KindProcess.End(handle))
-		}
+	if strings.TrimSpace(settlement.SourceOwnerReference) == "" {
+		return row, false
 	}
+	credited[first.Source.SourceID] = true
+	tagRecordDelivery(run, settlement.SourceOwnerReference, relName, identity)
+	row, err = evidence.NewShownRecord(relName, identity, delivered)
+	if err != nil {
+		return row, false
+	}
+	if rel.Name == recordrelations.ProcessDetails {
+		// Only a row of an ended command holds content.
+		run.tc.Effects.Out.AddShownEnd(owedresults.KindProcess.End(row.Identity[0]))
+	}
+	return row, true
 }
 
 func tagRecordDelivery(run *programRun, reference, relation, identity string) {
@@ -211,17 +239,12 @@ func tagRecordDelivery(run *programRun, reference, relation, identity string) {
 }
 
 // commitSourceDelivery records one delivered window as one observation.
-func commitSourceDelivery(ctx context.Context, recorder *invocation.SQLRecorder, admission invocation.ProgramFeedbackAdmission, run *programRun, observer invocation.ProgramSourceObserver, programID, ref, responseID string, lines []evidence.DeliveredLine) {
+func commitSourceDelivery(ctx context.Context, recorder *invocation.SQLRecorder, admission invocation.ProgramFeedbackAdmission, run *programRun, observer invocation.ProgramSourceObserver, programID, ref, responseID string, source *capturedSource, lines []evidence.DeliveredLine) {
 	first, last := lines[0].Mapping, lines[len(lines)-1].Mapping
-	var deliveredBytes int
-	for _, line := range lines {
-		deliveredBytes += len(line.Bytes)
-	}
-	relPath, captured, release, ok := loadCapturedSourceForPin(ctx, run, first.Source, deliveredBytes)
-	if !ok {
+	if !source.load(ctx, run, first.Source) {
 		return
 	}
-	defer release()
+	relPath, captured := source.path, source.text
 	deliveryID := fmt.Sprintf("%s:%d:%d", ref, first.OutputStartByte, last.OutputEndByte)
 	var obs evidence.DeliveredSourceObservation
 	var err error
@@ -229,7 +252,7 @@ func commitSourceDelivery(ctx context.Context, recorder *invocation.SQLRecorder,
 		obs, err = evidence.ConfirmDeliveredLines(relPath, first.Source, captured, lines, responseID, deliveryID)
 	} else {
 		local := first
-		local.OutputStartByte, local.OutputEndByte = 0, int64(deliveredBytes)
+		local.OutputStartByte, local.OutputEndByte = 0, int64(deliveredBytes(lines))
 		obs, err = evidence.ConfirmDeliveredSource(relPath, first.Source, captured, lines[0].Bytes, local, responseID, deliveryID)
 	}
 	if err != nil {
@@ -259,6 +282,42 @@ func tagDelivery(run *programRun, reference, path string, obs evidence.Delivered
 	run.tc.Effects.Out.AddSourceDelivery(tools.SourceDeliveryTag{
 		Handle: handle, Coverage: hostmarker.FormatEvidenceCoverage(path, fact.StartLine, fact.EndLine),
 	})
+}
+
+// capturedSource holds the source of the delivery being recorded, so the
+// deliveries of one source that follow each other share one reading of its file.
+type capturedSource struct {
+	// largest is the size of each source's largest delivery, which its admission covers.
+	largest map[toolcontract.SourcePin]int
+	pin     toolcontract.SourcePin
+	path    string
+	text    []byte
+	release func()
+	ok      bool
+}
+
+func (c *capturedSource) load(ctx context.Context, run *programRun, pin toolcontract.SourcePin) bool {
+	if c.pin != pin {
+		c.close()
+		c.pin = pin
+		c.path, c.text, c.release, c.ok = loadCapturedSourceForPin(ctx, run, pin, c.largest[pin])
+	}
+	return c.ok
+}
+
+func (c *capturedSource) close() {
+	if c.release != nil {
+		c.release()
+	}
+	c.text, c.release, c.ok = nil, nil, false
+}
+
+func deliveredBytes(lines []evidence.DeliveredLine) int {
+	var n int
+	for _, line := range lines {
+		n += len(line.Bytes)
+	}
+	return n
 }
 
 // Capturing source for optional read credit never makes a successful output fail.
@@ -375,6 +434,36 @@ func reasonForPipedRecordPin(sourceID string, startPipe any, edges map[any]pipeS
 		}
 	}
 	return ""
+}
+
+// settleShownEnds states on the call's result the ends that sqlite3 wrote and
+// the program printed.
+func settleShownEnds(run *programRun) {
+	if run.tc.Effects.Out == nil {
+		return
+	}
+	var ends []tools.EmittedEnd
+	run.tc.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) {
+		ends, out.RecordDeliveries.Ends = out.RecordDeliveries.Ends, nil
+	})
+	edges := run.snapshotPipeEdges()
+	for _, emitted := range ends {
+		if emitted.Sink == tools.RecordSinkStdout || emitted.Sink == tools.RecordSinkPiped && pipePrints(emitted.Pipe, edges) {
+			run.tc.Effects.Out.AddShownEnd(emitted.End)
+		}
+	}
+}
+
+// pipePrints reports whether the stages after pipe end in the program's stdout.
+func pipePrints(pipe any, edges map[any]pipeStageDisposition) bool {
+	for range edges {
+		edge, ok := edges[pipe]
+		if !ok || edge.topLevel {
+			return ok
+		}
+		pipe = edge.nextPipe
+	}
+	return false
 }
 
 func settleRecordProvenance(run *programRun, finalMappings []toolcontract.StreamSourceMapping, creditedRecords map[string]bool) {

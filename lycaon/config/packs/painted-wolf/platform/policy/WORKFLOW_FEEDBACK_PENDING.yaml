@@ -2,9 +2,7 @@ spec_version: "1.0"
 id: WORKFLOW_FEEDBACK_PENDING
 kind: policy
 on: tool.rejected
-selector:
-  tools:
-    - workflow_transition
+selector: {}
 requires_facts: [paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "WORKFLOW_FEEDBACK_PENDING"
 effect: block
@@ -18,4 +16,4 @@ fix: Read the pending input in the current workflow state and wait for the user 
 instead: Continue after the host records the response and updates workflow readiness.
 x-paintedwolf-scenarios:
   - id: default
-    vars: {tool: workflow_transition, phase: clarify}
+    vars: {phase: clarify}

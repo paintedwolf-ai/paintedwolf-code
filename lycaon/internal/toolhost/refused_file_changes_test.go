@@ -4,7 +4,16 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/app"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
@@ -40,13 +49,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/pkg/api"
-	"io"
-	"os"
-	"os/exec"
-	"path/filepath"
-	"strings"
-	"testing"
-	"time"
 )
 
 // noChangesNothingReviewCallers maps every production caller of
@@ -64,8 +66,7 @@ var noChangesNothingReviewCallers = map[string]string{
 	"internal/tools/native/gitcmd/file_mutation.go:(*fileMutation).reviewContext": "git_rm",
 	"internal/tools/native/source_approval.go:reviewAgentMutation":                "native_mv",
 	"internal/tools/native/source_approval.go:reviewHeldAgentMutation":            "python_write",
-	"internal/worker/overlay_tools.go:RegisterOverlayTools":                       "document_edit",
-	"internal/workflow/persist_tools.go:RegisterPersistTool":                      "document_edit",
+	"internal/worker/result_decision_rows.go:(*ResultDecisionRows).land":          "document_edit",
 }
 
 type noChangeFixture struct {
@@ -696,7 +697,8 @@ func TestReviewPatternsCoverTheSamePathsInEveryRule(t *testing.T) {
 		{root + "/src/**", "docs/main.go", false},
 		{linked + "/src/*.go", "src/main.go", true},
 		{filepath.Dir(root) + "/elsewhere", "src/main.go", false},
-		{"../**", "src/main.go", false},
+		{"../**", "src/main.go", true},
+		{"../elsewhere/**", "src/main.go", false},
 	} {
 		for name, asker := range askers {
 			t.Run(name+"/"+tc.pattern+"/"+tc.path, func(t *testing.T) {
@@ -724,6 +726,67 @@ type fixedWorkflowReview struct {
 
 func (f fixedWorkflowReview) ContentReview(context.Context, string) (string, *workflowdef.PhaseContentReview, error) {
 	return f.name, f.review, nil
+}
+
+// A change is reviewed or not whichever question is asked about it, also where
+// its file is named through a link in the project.
+func TestBothReviewQuestionsAgreeAboutAFile(t *testing.T) {
+	root := t.TempDir()
+	testutil.FailErr(t, "make the folder", os.MkdirAll(filepath.Join(root, "real"), 0o755))
+	testutil.FailErr(t, "link the folder", os.Symlink("real", filepath.Join(root, "link")))
+	tctx := tools.ToolContext{Source: tools.InvocationSource{
+		Roots: []projectroot.RootRef{{ID: "root", Path: root, IsPrimary: true}}, ActiveRootID: "root",
+	}}
+	empty, err := settings.NewReviewStoreAt(filepath.Join(t.TempDir(), "review.yaml"))
+	testutil.FailErr(t, "create review rules", err)
+	for pattern, covers := range map[string]bool{"real/**": true, "link/**": true, "other/**": false} {
+		review, err := settings.NewReviewStoreAt(filepath.Join(t.TempDir(), "review.yaml"))
+		testutil.FailErr(t, "create review rules", err)
+		testutil.FailErr(t, "store review rule", review.PutGlobal(settings.ReviewConfig{ReviewPaths: []settings.ContentReviewRule{{Path: pattern}}}))
+		for source, svc := range map[string]*toolhost.ContentApplyService{
+			"review rule": {Mgr: undecided{}, Review: review},
+			"workflow":    {Mgr: undecided{}, Review: empty, Workflow: workflowPaths{pattern}},
+		} {
+			for _, rel := range []string{"real/a.go", "link/a.go"} {
+				file := filepath.Join(root, filepath.FromSlash(rel))
+				change := tools.ContentChange(tctx, file, tools.FileBefore{}, []byte("new\n"))
+				need, err := svc.RequiresReview(t.Context(), "write", projectpaths.Resolved{Abs: file, DisplayPath: rel}, tctx)
+				testutil.FailErr(t, "ask about the file", err)
+				_, required, err := svc.ReviewNeedForChanges(t.Context(), "write", hitl.ProposedAction{
+					Invocation: hitl.ActionInvocation{Places: []projectroot.FilePlaces{tools.NewFilePlacer(tctx).OfChange(t.Context(), change, file)}},
+					Scope:      hitl.ActionScope{ProjectDir: root, Folders: tctx.RuleFolders()},
+				}, []tools.FileChange{change})
+				testutil.FailErr(t, "ask about the change", err)
+				// A rule for the link's name does not cover the real name.
+				want := covers && (pattern != "link/**" || rel == "link/a.go")
+				if need.Required != want || required != want {
+					t.Errorf("%s %s about %s: the file %v, the change %v, want %v", source, pattern, rel, need.Required, required, want)
+				}
+			}
+		}
+	}
+}
+
+// Where a workflow's review cannot be read, a change is refused, and text that
+// stays as it is goes through.
+func TestUnreadReviewRefusesOnlyAChange(t *testing.T) {
+	review, err := settings.NewReviewStoreAt(filepath.Join(t.TempDir(), "review.yaml"))
+	testutil.FailErr(t, "create review store", err)
+	svc := &toolhost.ContentApplyService{Mgr: undecided{}, Review: review, Workflow: failingWorkflowReview{err: errors.New("store unavailable")}}
+	root := t.TempDir()
+	tctx := tools.ToolContext{Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: root, IsPrimary: true}}, ActiveRootID: "root"}}
+	prepared, err := svc.PrepareReview(t.Context(), "write", projectpaths.Resolved{Abs: filepath.Join(root, "a.go"), DisplayPath: "a.go"}, tctx)
+	testutil.FailErr(t, "prepare the review", err)
+	before := "same\n"
+	if got, err := prepared.ApproveText(t.Context(), &before, before, tctx); err != nil || got != before {
+		t.Errorf("unchanged text: %q, %v", got, err)
+	}
+	_, changed := prepared.ApproveText(t.Context(), &before, "other\n", tctx)
+	for name, err := range map[string]error{"text": changed, "removal": prepared.ApproveRemoval(t.Context(), &before, tctx)} {
+		if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.WorkflowReviewUnread {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
 }
 
 func TestRequiresReviewUsesResolvedSecondFolder(t *testing.T) {

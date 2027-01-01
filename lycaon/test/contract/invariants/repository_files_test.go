@@ -22,12 +22,14 @@ func TestRepositoryReaderRules(t *testing.T) {
 		"lycaon/internal/layeredfs/recovery/stub.go":  "package recovery\n",
 		"lycaon/internal/workspace/stub.go":           "package workspace\n",
 		"lycaon/internal/layeredfs/privategit/private_repo.go": "package privategit\n\nimport \"os\"\n\n" +
-			"func openPrivateRepo(dir string) (*os.Root, error) { return os.OpenRoot(dir) }\n\n" +
+			"func openPrivateRepo(dir string) (*os.Root, error) { return openFolderBelow(dir) }\n\n" +
+			"func openFolderBelow(dir string) (*os.Root, error) { return os.OpenRoot(dir) }\n\n" +
 			"func openFolderIn(root *os.Root) (*os.File, error) { return root.Open(\".\") }\n\n" +
 			"func write(name string) (*os.File, error) { return os.OpenFile(name, os.O_CREATE|os.O_WRONLY, 0o600) }\n\n" +
 			"var _, _, _ = openPrivateRepo, openFolderIn, write\n",
 	}
 	resolver := invariantstest.Rule(t, forbiddencalls.Family, "a-repository-is-found-by-the-resolver")
+	resolver.Exempt = nil // None of its places are in the fixture.
 	for _, tc := range []struct {
 		args string
 		want invariantstest.Outcome
@@ -60,7 +62,7 @@ func config(dir string) string { return filepath.Join(` + tc.args + `) }
 		return e.Key != "internal/gitrepo/repository_file.go:OpenFileIn"
 	})
 	folders.Exempt = slices.DeleteFunc(slices.Clone(folders.Exempt), func(e invariants.Exemption) bool {
-		return e.Key != "internal/layeredfs/privategit/private_repo.go:openPrivateRepo"
+		return e.Key != "internal/layeredfs/privategit/private_repo.go:openFolderBelow"
 	})
 	reader := func(body string) map[string]string {
 		return invariantstest.With(clean, map[string]string{
@@ -91,6 +93,84 @@ func config(dir string) string { return filepath.Join(` + tc.args + `) }
 				const file = "internal/layeredfs/privategit/bypass.go"
 				invariantstest.ExpectSite(t, result.Violations, "lycaon/"+file, 5, result.Violations[0].Column, invariants.ID{Call: "check", Finding: "violation", Key: file + ":" + tc.owner})
 			}
+		})
+	}
+}
+
+func TestAHeldViewStartsNoProcess(t *testing.T) {
+	t.Parallel()
+	rule := invariantstest.Rule(t, forbiddencalls.Family, "a-held-view-starts-no-process")
+	for step, at := range map[string]struct {
+		file, owner string
+		line        int
+	}{
+		"Files":  {},
+		"Index":  {"internal/layeredfs/privategit/read.go", "list", 14},
+		"Shared": {"internal/gitrepo/read.go", "Read", 5},
+	} {
+		t.Run(step, func(t *testing.T) {
+			t.Parallel()
+			result := invariants.Evaluate(invariantstest.Fixture(t, map[string]string{
+				"lycaon/internal/gitexec/git.go": "package gitexec\n\nfunc Run() {}\n",
+				"lycaon/internal/layeredfs/privategit/read.go": `package privategit
+
+import (
+	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/gitrepo"
+)
+
+func Files() {}
+
+func Shared() { gitrepo.Read() }
+
+func Index() { list() }
+
+func list() { gitexec.Run() }
+`,
+				"lycaon/internal/gitrepo/read.go": "package gitrepo\n\nimport \"os\"\n\nfunc Read() { _, _ = os.StartProcess(\"git\", nil, nil) }\n",
+				"lycaon/internal/layeredfs/core.go": `package layeredfs
+
+type Core struct{}
+
+func (c *Core) BeginCheckpointBarrier() {}
+
+func (c *Core) CheckpointBarrierValid() {}
+
+func (c *Core) EndCheckpointBarrier() {}
+
+func (c *Core) SyncGitOverlayTo() {}
+`,
+				"lycaon/internal/layeredfs/checkpoint/publisher.go": `package checkpoint
+
+type GitReader interface{ Hold() }
+
+type Publisher struct{}
+
+func (p *Publisher) heldChanges() {}
+
+func (p *Publisher) captureView() {}
+
+var _ = []func(*Publisher){(*Publisher).heldChanges, (*Publisher).captureView}
+`,
+				"lycaon/internal/workspace/hold.go": `package workspace
+
+import "github.com/lycaon/lycaon/internal/layeredfs/privategit"
+
+type gitHold struct{}
+
+func (h *gitHold) BeforeHold() { privategit.Index() }
+
+func (h *gitHold) Hold() { privategit.` + step + `() }
+
+var _, _ = (*gitHold).BeforeHold, (*gitHold).Hold
+`,
+			}), rule)
+			if at.file == "" {
+				invariantstest.Expect(t, result, invariantstest.Passes, 0)
+				return
+			}
+			invariantstest.Expect(t, result, invariantstest.Violates, 0)
+			invariantstest.ExpectSite(t, result.Violations, "lycaon/"+at.file, at.line, result.Violations[0].Column, invariants.ID{Call: "check", Finding: "violation", Key: at.file + ":" + at.owner})
 		})
 	}
 }

@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/owedresults"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/sourceref"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -146,6 +147,13 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 		o.ChangedFiles.Omitted += child.ChangedFiles.Omitted
 		o.truncateSourceContext()
 	}
+	for _, name := range child.changedDatabases {
+		o.changedDatabases = appendNew(o.changedDatabases, name)
+	}
+	for _, name := range child.recordsWritten {
+		o.recordsWritten = appendNew(o.recordsWritten, name)
+	}
+	o.operations = append(o.operations, child.operations...)
 	o.SourceReads = append(o.SourceReads, child.SourceReads...)
 	for _, tag := range child.SourceDeliveries {
 		o.addSourceDelivery(tag)
@@ -156,15 +164,23 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 	for _, pin := range child.RecordDeliveries.Emitted {
 		o.addEmittedRecordPin(pin)
 	}
+	if child.WorkerReport != nil {
+		o.WorkerReport = child.WorkerReport
+	}
 	if child.Listener != nil {
 		o.Listener = child.Listener
 	}
 	if child.ExternalAccess != nil {
 		o.ExternalAccess = child.ExternalAccess
 	}
+	if o.TurnEffect == nil {
+		o.TurnEffect = child.TurnEffect
+	}
 	if child.PlanItemCompleted() {
 		o.MarkPlanItemCompleted()
 	}
+	o.Command.Signaled = append(o.Command.Signaled, child.Command.Signaled...)
+	child.Command.Signaled = nil
 	switch scope {
 	case MergeStageOK:
 		for _, item := range child.Facts.Feedback {
@@ -181,6 +197,8 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 		o.Facts = o.Facts.WithSystemRefusal(child.Facts.SystemRefusal)
 		o.Facts = o.Facts.WithLeftOut(child.Facts.LeftOut...)
 		o.Facts.LeftOutMore = o.Facts.LeftOutMore || child.Facts.LeftOutMore
+		o.Facts = o.Facts.WithRowSecrets(child.Facts.RowSecrets)
+		o.Facts = o.Facts.WithRowWrites(child.Facts.RowWrites...)
 		o.Facts = o.Facts.WithRecordOutcomeNotices(child.Facts.RecordOutcomeNotices...)
 		if child.Facts.RecordOutcomesUnknown {
 			o.Facts = o.Facts.WithRecordOutcomesUnknown(child.Facts.RecordOutcomeUnknownRelations...)
@@ -191,9 +209,6 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 		o.Command.Started = o.Command.Started || child.Command.Started
 		o.ShownFires = append(o.ShownFires, child.ShownFires...)
 		child.ShownFires = nil
-		if child.Command.DeliveryReject != nil {
-			o.Command.DeliveryReject = child.Command.DeliveryReject
-		}
 	}
 }
 
@@ -213,15 +228,37 @@ func (o *ToolInvocationOut) TakeCommitted() *ToolInvocationOut {
 	taken.writtenSecrets = slices.Clone(o.writtenSecrets)
 	taken.ChangedFiles = o.ChangedFiles
 	o.ChangedFiles = ChangedFilesState{}
+	taken.changedDatabases, o.changedDatabases = o.changedDatabases, nil
+	taken.recordsWritten, o.recordsWritten = o.recordsWritten, nil
+	taken.operations, o.operations = o.operations, nil
 	taken.SourceReads, o.SourceReads = o.SourceReads, nil
 	taken.SourceDeliveries, o.SourceDeliveries = o.SourceDeliveries, nil
 	taken.RecordDeliveries, o.RecordDeliveries = o.RecordDeliveries, RecordDeliveries{}
+	taken.WorkerReport, o.WorkerReport = o.WorkerReport, nil
 	taken.Listener, o.Listener = o.Listener, nil
 	taken.ExternalAccess, o.ExternalAccess = o.ExternalAccess, nil
+	taken.TurnEffect, o.TurnEffect = o.TurnEffect, nil
 	if o.planItemCompleted.Swap(false) {
 		taken.MarkPlanItemCompleted()
 	}
 	return taken
+}
+
+// CommandOutcome says what a program that was evaluated did.
+type CommandOutcome struct {
+	// Started records whether any operation started.
+	Started bool
+	// Signaled lists the programs that kill and pkill signaled, in order.
+	Signaled []SignaledProgram
+}
+
+// SignaledProgram is one running program that got a signal. Handle names a job
+// of the session and PID a process under one. The signal is no proof of its end.
+type SignaledProgram struct {
+	Handle  string `json:"handle,omitempty"`
+	PID     int    `json:"pid,omitempty"`
+	Command string `json:"command,omitempty"`
+	Signal  string `json:"signal"`
 }
 
 // ShownFire is a subscription fire that a program printed.
@@ -527,12 +564,64 @@ func (o *ToolInvocationOut) spillChangedFile(ctx context.Context, absPath string
 	}
 }
 
+// RecordChangedDatabase names a database that the call changed.
+func (o *ToolInvocationOut) RecordChangedDatabase(name string) {
+	o.WithLock(func(o *ToolInvocationOut) { o.changedDatabases = appendNew(o.changedDatabases, name) })
+}
+
+// RecordWritten names a relation in which the call changed a record.
+func (o *ToolInvocationOut) RecordWritten(relation string) {
+	o.WithLock(func(o *ToolInvocationOut) { o.recordsWritten = appendNew(o.recordsWritten, relation) })
+}
+
+// RecordsWritten lists the relations in which the call changed a record.
+func (o *ToolInvocationOut) RecordsWritten() (relations []string) {
+	o.WithLock(func(o *ToolInvocationOut) { relations = slices.Clone(o.recordsWritten) })
+	return relations
+}
+
+// TurnEffect is the applied record row that ends the turn of its call or parks it.
+type TurnEffect struct {
+	Kind recordrelations.TurnRule
+	// Operation is the declared write, RowID the row, and JobID the worker's job.
+	Operation, RowID, JobID string
+}
+
+// SetTurnEffect records the row that decides how the call's turn goes on. The
+// first one holds, because a call has at most one.
+func (o *ToolInvocationOut) SetTurnEffect(effect TurnEffect) {
+	o.WithLock(func(o *ToolInvocationOut) {
+		if o.TurnEffect == nil {
+			o.TurnEffect = &effect
+		}
+	})
+}
+
+// RecordOperation notes a row operation that the call carried out, once for each row.
+func (o *ToolInvocationOut) RecordOperation(id string) {
+	o.WithLock(func(o *ToolInvocationOut) { o.operations = append(o.operations, id) })
+}
+
+// Operations are the row operations that the call carried out, in order.
+func (o *ToolInvocationOut) Operations() (ids []string) {
+	o.WithLock(func(o *ToolInvocationOut) { ids = slices.Clone(o.operations) })
+	return ids
+}
+
+func appendNew(names []string, name string) []string {
+	if name == "" || slices.Contains(names, name) {
+		return names
+	}
+	return append(names, name)
+}
+
 // NoteFilesChanged states that the call changed a file beyond the chat's scratch folder.
 func (o *ToolInvocationOut) NoteFilesChanged() {
 	o.WithLock(func(o *ToolInvocationOut) { o.filesChanged = true })
 }
 
-// FilesChanged reports whether the call changed a file beyond the chat's scratch folder.
+// FilesChanged reports whether the call changed a file beyond the chat's scratch
+// folder. FileEdits alone do not tell: they can lie in the scratch folder.
 func (o *ToolInvocationOut) FilesChanged() (changed bool) {
 	o.WithLock(func(o *ToolInvocationOut) { changed = o.filesChanged })
 	return changed
@@ -599,12 +688,6 @@ func walkChangedFilesReader(r io.Reader, fn func(absPath string) error) error {
 		}
 	}
 	return scanner.Err()
-}
-
-// TruncateSourceContext marks the invocation's SourceContext as truncated so
-// incomplete lists cannot establish unique bare-name abbreviations.
-func (o *ToolInvocationOut) TruncateSourceContext() {
-	o.WithLock(func(o *ToolInvocationOut) { o.truncateSourceContext() })
 }
 
 func (o *ToolInvocationOut) truncateSourceContext() {

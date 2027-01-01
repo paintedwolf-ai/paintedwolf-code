@@ -53,6 +53,9 @@ type Location struct {
 	UnlessPublic bool `yaml:"unless_public"`
 	// ExistingFallback applies to existing paths after specific path and name rules.
 	ExistingFallback bool `yaml:"existing_fallback"`
+	// ClosedToPrograms keeps the contents of the paths from sandboxed programs
+	// while the approval gate would ask about reading them.
+	ClosedToPrograms bool `yaml:"closed_to_programs"`
 }
 
 // catalogVersion rejects overlays with unknown shapes.
@@ -147,10 +150,14 @@ func Load(layers ...Layer) (*Catalog, error) {
 	}
 
 	cat := &Catalog{}
+	personal := fspath.PersonalFolders(home)
 	for _, loc := range merged {
 		for _, raw := range loc.Paths {
 			if expanded := expand(raw, home); expanded != "" {
 				cat.prefixes = append(cat.prefixes, prefixEntry{loc: loc, prefix: expanded})
+			}
+			if name, inHome := strings.CutPrefix(strings.TrimSpace(raw), "~/"); inHome && personal[name] != "" {
+				cat.prefixes = append(cat.prefixes, prefixEntry{loc: loc, prefix: fspath.CanonicalPath(personal[name])})
 			}
 		}
 		for _, glob := range loc.Names {
@@ -183,6 +190,22 @@ func (c *Catalog) ProtectedPaths() []string {
 			out = append(out, entry.prefix)
 		}
 	}
+	return out
+}
+
+// PathsClosedToPrograms returns the expanded paths of the entries that stay
+// closed to sandboxed programs while reading them would ask.
+func (c *Catalog) PathsClosedToPrograms() []string {
+	if c == nil {
+		return nil
+	}
+	var out []string
+	for _, entry := range c.prefixes {
+		if entry.loc.ClosedToPrograms && !slices.Contains(out, entry.prefix) {
+			out = append(out, entry.prefix)
+		}
+	}
+	slices.Sort(out)
 	return out
 }
 
@@ -241,6 +264,9 @@ func (l Layer) read() ([]Location, error) {
 			}
 			if loc.ExistingFallback && (loc.Protected || len(loc.Names) != 0 || loc.Mode != ModeRead) {
 				return nil, fmt.Errorf("sensitivepath: %s: %s: existing_fallback applies only to ordinary read paths", name, loc.ID)
+			}
+			if loc.ClosedToPrograms && (loc.Protected || loc.ExistingFallback || len(loc.Paths) == 0 || !loc.Mode.covers(ModeRead)) {
+				return nil, fmt.Errorf("sensitivepath: %s: %s: closed_to_programs applies only to ordinary read paths", name, loc.ID)
 			}
 			out = append(out, loc)
 		}

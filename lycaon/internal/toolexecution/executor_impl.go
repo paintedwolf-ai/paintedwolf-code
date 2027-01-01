@@ -102,6 +102,11 @@ func (e *Executor) Invoke(ctx context.Context, qualifiedName string, args map[st
 		}
 		return "", e.Rejections.rejectBeforeInvoke(ctx, qualifiedName, profileID, args, reject)
 	}
+	if reject, err := e.Metadata.admitTerminalProgram(ctx, qualifiedName, profileID, tc); err != nil {
+		return "", err
+	} else if reject != nil {
+		return "", e.Rejections.rejectBeforeInvoke(ctx, qualifiedName, profileID, args, reject)
+	}
 	if reject, err := admitCredentialFiles(ctx, qualifiedName, tc); err != nil {
 		return "", err
 	} else if reject != nil {
@@ -245,6 +250,9 @@ func (e *Executor) validateInvocation(
 
 // withAskModeState adds the mode the chat has now, when it left ask mode since.
 func withAskModeState(ctx context.Context, tc tools.ToolContext, reject *toolrejection.ToolReject) *toolrejection.ToolReject {
+	if tc.Turn.Closing {
+		return &toolrejection.ToolReject{Code: policycode.ToolInvokeProseTurn, Data: map[string]any{"tool": reject.Data["tool"]}}
+	}
 	reject = reject.Clone()
 	chatMode, chatOK := hostctx.RoundMode(ctx, tc.ChatSessionID())
 	sessMode, sessOK := hostctx.RoundMode(ctx, tc.Identity.SessionID)

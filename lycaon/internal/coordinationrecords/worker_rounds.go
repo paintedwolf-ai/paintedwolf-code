@@ -71,7 +71,13 @@ func (d Deps) readWorkerRounds(ctx context.Context, req recordrelations.Request)
 		if err != nil {
 			return nil, nil, err
 		}
-		out, err = d.appendRoundHistory(out, w, rounds, messages, states)
+		var decide map[string][]recordrelations.Name
+		if d.Results != nil {
+			if decide, err = d.Results.DecideWith(ctx, d.effectiveRootSession(), w, rounds); err != nil {
+				return nil, nil, err
+			}
+		}
+		out, err = d.appendRoundHistory(out, w, rounds, messages, states, decide)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -95,7 +101,7 @@ func compareOrdinal(a, b *int64) int {
 	}
 }
 
-func (d Deps) appendRoundHistory(out []recordrelations.WorkerRoundsRow, w workerrecords.Worker, rounds []workerrecords.Round, messages []workerrecords.Message, states map[int64]workerrecords.MessageState) ([]recordrelations.WorkerRoundsRow, error) {
+func (d Deps) appendRoundHistory(out []recordrelations.WorkerRoundsRow, w workerrecords.Worker, rounds []workerrecords.Round, messages []workerrecords.Message, states map[int64]workerrecords.MessageState, decide map[string][]recordrelations.Name) ([]recordrelations.WorkerRoundsRow, error) {
 	base := recordrelations.WorkerRoundsRow{WorkerId: w.ID, AgentType: strPtr(w.AgentType), ScopeMode: strPtr(api.TaskScopeMode(w.ScopeMode))}
 	byRound := make(map[int64][]workerrecords.Message)
 	for _, m := range messages {
@@ -119,6 +125,9 @@ func (d Deps) appendRoundHistory(out []recordrelations.WorkerRoundsRow, w worker
 		}
 		row.ResultHandle = strPtr(r.ResultID)
 		row.OverlayId = row.ResultHandle
+		if with, known := decide[r.ResultID]; known {
+			row.DecideWith = jsonPtr(append([]recordrelations.Name{}, with...))
+		}
 		row.CreatedAt = r.CreatedAt
 		if len(byRound[r.Ordinal]) == 0 {
 			out = append(out, row)

@@ -66,6 +66,8 @@ func (redactingScreener) ScreenText(text string) (string, int) {
 	return text, 0
 }
 
+func (redactingScreener) ScreenableEnd(_ string, end int) int { return end }
+
 type capturedWarnRecord struct {
 	level slog.Level
 	msg   string

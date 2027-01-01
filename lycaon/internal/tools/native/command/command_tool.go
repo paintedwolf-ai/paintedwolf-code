@@ -238,19 +238,7 @@ func VerdictFor(res *hostcmd.Result) (string, string) {
 	if res == nil {
 		return api.SourceVerdictUnverifiable, "boundary_refused"
 	}
-	if res.BoundaryRefusal != "" {
-		return api.SourceVerdictUnverifiable, "boundary_refused"
-	}
-	switch {
-	case res.TerminationReason == string(bgprocess.TerminationTimedOut):
-		return api.SourceVerdictUnverifiable, "host_deadline"
-	case bgprocess.TerminationReason(res.TerminationReason).IsStopped():
-		return api.SourceVerdictUnverifiable, "host_stopped"
-	}
-	if res.OK {
-		return api.SourceVerdictPassed, ""
-	}
-	return api.SourceVerdictFailed, ""
+	return bgprocess.TerminationReason(res.TerminationReason).Verdict(res.BoundaryRefusal, res.OK)
 }
 
 // StampSourceRun attaches terminal evidence to the invocation receipt.
