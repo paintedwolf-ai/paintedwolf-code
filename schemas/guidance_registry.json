@@ -1041,10 +1041,10 @@
       "summary": "fetch_url refused the destination: {{ paintedwolf.detail }}."
     },
     "FETCH_URL_BODY_TOO_LARGE": {
-      "branch_instruction": "Branch on Code FETCH_URL_BODY_TOO_LARGE; choose a bounded source",
+      "branch_instruction": "Download it and read it in parts, or hand the address on.",
       "category": "recoverable",
       "emit": "guard:fetch_url",
-      "summary": "fetch_url response exceeded the {{ paintedwolf.max_bytes }}-byte body cap (observed at least {{ paintedwolf.bytes }} bytes)."
+      "summary": "This document or picture is larger than the {{ paintedwolf.max_bytes }} bytes that fetch_url reads."
     },
     "FETCH_URL_BUDGET_EXCEEDED": {
       "branch_instruction": "Use retained evidence until the actual session window permits another fetch",
@@ -1092,7 +1092,7 @@
       "branch_instruction": "Use supported evidence or report the gap.",
       "category": "recoverable",
       "emit": "guard:fetch_url",
-      "summary": "fetch_url cannot read Content-Type {{ paintedwolf.content_type }}."
+      "summary": "fetch_url could not read this {% if paintedwolf.content_type %}`{{ paintedwolf.content_type }}` {% endif %}source."
     },
     "FILE_CHANGE_APPROVAL_UNAVAILABLE": {
       "branch_instruction": "Do not retry the file change through another command while approval is unavailable.",
