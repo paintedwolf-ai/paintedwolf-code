@@ -48,14 +48,19 @@ except OSError as refused: print("refused", refused.errno)
 		hides   []string
 		cards   int
 		request string
+		// told says that the result names what the walk left out.
+		told bool
 	}{
-		"walk in Python":    {posture: gate.PostureBalanced, call: func() (string, map[string]any) { return python(walkHome + "print(open(\"main.txt\").read())\n") }, shows: []string{plain, own}, hides: []string{letter, table}},
-		"walk in the shell": {posture: gate.PostureBalanced, call: func() (string, map[string]any) { return shell(walk) }, shows: []string{plain, own}, hides: []string{letter, table}},
-		"walk in strict":    {posture: gate.PostureStrict, call: func() (string, map[string]any) { return shell(walk) }, shows: []string{plain, own}, hides: []string{letter, table}},
+		"walk in Python":    {posture: gate.PostureBalanced, call: func() (string, map[string]any) { return python(walkHome + "print(open(\"main.txt\").read())\n") }, shows: []string{plain, own}, hides: []string{letter, table}, told: true},
+		"walk in the shell": {posture: gate.PostureBalanced, call: func() (string, map[string]any) { return shell(walk) }, shows: []string{plain, own}, hides: []string{letter, table}, told: true},
+		"walk in strict":    {posture: gate.PostureStrict, call: func() (string, map[string]any) { return shell(walk) }, shows: []string{plain, own}, hides: []string{letter, table}, told: true},
 		"walk in light":     {posture: gate.PostureLight, call: func() (string, map[string]any) { return shell(walk) }, shows: []string{plain, own, letter, table}},
-		"named file":        {posture: gate.PostureBalanced, call: func() (string, map[string]any) { return python(named) }, hides: []string{table}},
+		"built-in search": {posture: gate.PostureBalanced, call: func() (string, map[string]any) {
+			return "command", map[string]any{"command": "grep -rs word . && rg word"}
+		}, shows: []string{own}},
+		"named file": {posture: gate.PostureBalanced, call: func() (string, map[string]any) { return python(named) }, hides: []string{table}},
 		"requested folder": {posture: gate.PostureBalanced, call: func() (string, map[string]any) { return shell(walk) },
-			request: "Downloads", cards: 1, shows: []string{plain, own, table}, hides: []string{letter}},
+			request: "Downloads", cards: 1, shows: []string{plain, own, table}, hides: []string{letter}, told: true},
 		"approved new file": {posture: gate.PostureBalanced, call: func() (string, map[string]any) {
 			return "command", map[string]any{"command": `bash -c 'echo "the made word" > "$HOME/Downloads/made.txt"; cat "$HOME/Downloads/made.txt"'`,
 				"capability_request": map[string]any{"write_root": filepath.Join(home, "Downloads", "made.txt")}}
@@ -88,7 +93,7 @@ except OSError as refused: print("refused", refused.errno)
 				t.Errorf("%d cards, want %d: %+v", len(plans), tc.cards, asked(plans))
 			}
 			got := s.toolText(t)
-			if left := strings.HasPrefix(name, "walk") && len(tc.hides) > 0; left != strings.Contains(got, policycode.OptionalProtectedReadWithheld.String()) {
+			if left := tc.told; left != strings.Contains(got, policycode.OptionalProtectedReadWithheld.String()) {
 				t.Errorf("the result says that something was left out = %v, want %v: %s", !left, left, got)
 			}
 			for _, word := range tc.shows {
